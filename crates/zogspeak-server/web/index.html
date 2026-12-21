@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZOGSPEAK</title>
+<link rel="icon" href="/icon.png">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="login" class="screen">
+  <form id="login-form" class="card">
+    <img src="/icon.png" alt="" width="84" height="84">
+    <h1>ZOGSPEAK</h1>
+    <p id="login-server" class="muted">Rejoindre le serveur depuis votre navigateur</p>
+    <label>Pseudo<input id="nick" maxlength="32" autocomplete="nickname" required></label>
+    <label>Mot de passe du serveur <span class="muted">(si demandé)</span><input id="password" type="password" autocomplete="off"></label>
+    <button class="primary" type="submit">Rejoindre</button>
+    <p id="login-error" class="error" hidden></p>
+    <p class="muted small">Votre identité est liée à ce navigateur : aucun compte à créer.</p>
+  </form>
+</div>
+
+<div id="app" class="screen" hidden>
+  <aside id="side">
+    <header>
+      <img src="/icon.png" alt="" width="28" height="28">
+      <div><div id="server-name"></div><div id="server-count" class="muted small"></div></div>
+    </header>
+    <div id="tree"></div>
+    <footer>
+      <div id="me"><span class="dot" id="me-dot"></span><span id="me-name"></span><span id="me-tag" class="muted"></span></div>
+      <div class="meter"><div id="meter-fill"></div><div id="meter-mark"></div></div>
+      <div class="row">
+        <button id="btn-mic" title="Couper ou activer le micro">Micro</button>
+        <button id="btn-deaf" title="Couper ou activer le son">Son</button>
+        <button id="btn-settings" title="Réglages">Réglages</button>
+        <button id="btn-quit" class="danger" title="Quitter le serveur">Quitter</button>
+      </div>
+    </footer>
+  </aside>
+  <main>
+    <section id="viewer" hidden>
+      <div class="viewer-bar"><span id="viewer-title"></span><span><button id="viewer-full">Plein écran</button> <button id="viewer-close">Fermer</button></span></div>
+      <canvas id="screen"></canvas>
+    </section>
+    <nav id="tabs"></nav>
+    <div id="motd" class="muted small"></div>
+    <div id="messages"></div>
+    <div id="uploads"></div>
+    <form id="composer">
+      <button type="button" id="btn-file" title="Joindre un fichier">+</button>
+      <input type="file" id="file-input" multiple hidden>
+      <input id="chat-input" maxlength="2000" placeholder="Écrire un message…" autocomplete="off">
+      <button class="primary" type="submit">Envoyer</button>
+    </form>
+  </main>
+</div>
+
+<div id="menu" class="menu" hidden></div>
+<div id="modal" class="modal" hidden><div class="card" id="modal-card"></div></div>
+<div id="toasts"></div>
+<script src="/app.js"></script>
+</body>
+</html>

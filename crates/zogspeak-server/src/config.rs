@@ -25,8 +25,21 @@ pub struct Config {
     pub max_file_mb: u64,
     /// Nombre de messages d'historique conservés par canal.
     pub history_size: usize,
-    /// Ouvre automatiquement le port sur la box (UPnP). Inutile sur un VPS.
+    /// Ouvre automatiquement le port sur la box (UPnP, NAT-PMP). Inutile sur un VPS.
     pub upnp: bool,
+    /// Cherche l'adresse publique à communiquer (une requête STUN au démarrage).
+    pub public_ip_lookup: bool,
+    /// Serveur STUN utilisé pour connaître l'adresse publique.
+    pub stun_server: String,
+    /// Client web : permet de rejoindre le serveur depuis un navigateur (HTTPS).
+    pub web: bool,
+    /// Port TCP du client web (0 = même numéro que le port UDP).
+    pub web_port: u16,
+    /// Certificat TLS (PEM) pour le client web, par exemple Let's Encrypt.
+    /// Sans certificat, le navigateur affiche un avertissement à la première visite.
+    pub web_cert: Option<String>,
+    /// Clé privée (PEM) associée à `web_cert`.
+    pub web_key: Option<String>,
     /// Dossier des données (certificat, rôles, bannissements, fichiers, historique).
     /// Relatif au fichier de configuration.
     pub data_dir: String,
@@ -94,6 +107,12 @@ impl Default for Config {
             max_file_mb: 0,
             history_size: 100,
             upnp: true,
+            public_ip_lookup: true,
+            stun_server: "stun.l.google.com:19302".into(),
+            web: true,
+            web_port: 0,
+            web_cert: None,
+            web_key: None,
             data_dir: "zogspeak-data".into(),
             permissions: MemberPermissions::default(),
             channels: vec![
@@ -117,6 +136,9 @@ const HEADER: &str = "\
 #   max_clients = 0                 0 = illimité
 #   max_file_mb = 0                 taille max des fichiers, 0 = illimité
 #   upnp = true                     ouverture automatique du port sur la box
+#   web = true                      accès depuis un navigateur (https://adresse:9987)
+#   web_cert / web_key              certificat PEM (Let's Encrypt) pour le client web
+#   public_ip_lookup = true         affiche l'adresse publique (requête STUN)
 #
 # Un canal peut avoir : topic, parent (nom d'un canal déclaré avant),
 # password, max_clients.

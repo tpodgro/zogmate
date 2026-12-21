@@ -1,6 +1,7 @@
 //! Gestion d'une connexion client : poignée de main, flux de contrôle,
 //! flux secondaires (fichiers, partage d'écran), datagrammes voix.
 
+use crate::link::Link;
 use crate::state::{CLIENT_QUEUE, Server};
 use crate::{store, tls};
 use anyhow::{Context, Result};
@@ -59,7 +60,7 @@ pub async fn handle_connection(server: Arc<Server>, incoming: quinn::Incoming) -
     let (tx, mut rx) = mpsc::channel::<ServerMsg>(CLIENT_QUEUE);
     let registered = match rejection {
         Some(r) => Err(r),
-        None => server.register(&nickname, identity, conn.clone(), tx),
+        None => server.register(&nickname, identity, Link::Quic(conn.clone()), tx),
     };
     let (id, greetings) = match registered {
         Ok(v) => v,
@@ -143,45 +144,52 @@ pub async fn handle_connection(server: Arc<Server>, incoming: quinn::Incoming) -
 
 async fn control_loop(server: &Server, id: ClientId, recv: &mut quinn::RecvStream) -> Result<()> {
     while let Some(msg) = read_msg_limit::<ClientMsg>(recv, MAX_CLIENT_FRAME).await? {
-        let result = match msg {
-            ClientMsg::Hello { .. } => Err("déjà connecté".to_string()),
-            ClientMsg::JoinChannel { channel, password } => {
-                server.join_channel(id, channel, password.as_deref())
-            }
-            ClientMsg::CreateChannel {
-                name,
-                parent,
-                password,
-                permanent,
-            } => server.create_channel(id, &name, parent, password, permanent),
-            ClientMsg::DeleteChannel { channel } => server.delete_channel(id, channel),
-            ClientMsg::SetState { muted, deafened } => {
-                server.set_state(id, muted, deafened);
-                Ok(())
-            }
-            ClientMsg::Chat { target, text, file } => server.chat(id, target, &text, file),
-            ClientMsg::Ping { nonce } => {
-                server.reply(id, ServerMsg::Pong { nonce });
-                Ok(())
-            }
-            ClientMsg::UsePrivilegeKey { key } => server.use_privilege_key(id, &key),
-            ClientMsg::Kick { client, reason } => server.kick(id, client, &reason),
-            ClientMsg::Ban {
-                client,
-                reason,
-                minutes,
-            } => server.ban(id, client, &reason, minutes),
-            ClientMsg::Unban { index } => server.unban(id, index),
-            ClientMsg::ListBans => server.list_bans(id),
-            ClientMsg::Move { client, channel } => server.move_client(id, client, channel),
-            ClientMsg::SetRole { client, role } => server.set_role(id, client, role),
-            ClientMsg::ScreenWatch { client, watch } => server.screen_watch(id, client, watch),
-        };
+        let result = dispatch(server, id, msg);
         if let Err(message) = result {
             server.reply(id, ServerMsg::Error { message });
         }
     }
     Ok(())
+}
+
+/// Exécute une commande de contrôle (commune aux clients natifs et web).
+pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), String> {
+    match msg {
+        ClientMsg::Hello { .. } => Err("déjà connecté".to_string()),
+        ClientMsg::JoinChannel { channel, password } => {
+            server.join_channel(id, channel, password.as_deref())
+        }
+        ClientMsg::CreateChannel {
+            name,
+            parent,
+            password,
+            permanent,
+        } => server.create_channel(id, &name, parent, password, permanent),
+        ClientMsg::DeleteChannel { channel } => server.delete_channel(id, channel),
+        ClientMsg::SetState { muted, deafened } => {
+            server.set_state(id, muted, deafened);
+            Ok(())
+        }
+        ClientMsg::Chat { target, text, file } => server.chat(id, target, &text, file),
+        ClientMsg::Ping { nonce } => {
+            server.reply(id, ServerMsg::Pong { nonce });
+            Ok(())
+        }
+        ClientMsg::UsePrivilegeKey { key } => server.use_privilege_key(id, &key),
+        ClientMsg::Kick { client, reason } => server.kick(id, client, &reason),
+        ClientMsg::Ban {
+            client,
+            reason,
+            minutes,
+        } => server.ban(id, client, &reason, minutes),
+        ClientMsg::Unban { index } => server.unban(id, index),
+        ClientMsg::ListBans => server.list_bans(id),
+        ClientMsg::Move { client, channel } => server.move_client(id, client, channel),
+        ClientMsg::SetRole { client, role } => server.set_role(id, client, role),
+        ClientMsg::ScreenWatch { client, watch } => server.screen_watch(id, client, watch),
+        ClientMsg::FriendRequest { client } => server.friend_request(id, client),
+        ClientMsg::FriendAnswer { client, accept } => server.friend_answer(id, client, accept),
+    }
 }
 
 async fn handle_stream(
@@ -221,15 +229,32 @@ async fn upload(
     mime: String,
 ) -> Result<(), String> {
     server.check_upload(id, size)?;
+    write_msg(send, &StreamResponse::UploadReady)
+        .await
+        .map_err(|e| e.to_string())?;
+    let info = store_upload(server, id, recv, name, size, mime).await?;
+    write_msg(send, &StreamResponse::UploadDone(info))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Enregistre `size` octets lus sur `recv` comme nouveau fichier du serveur.
+/// L'appelant a déjà vérifié les droits (`check_upload`).
+pub async fn store_upload<R: tokio::io::AsyncRead + Unpin>(
+    server: &Server,
+    id: ClientId,
+    recv: &mut R,
+    name: String,
+    size: u64,
+    mime: String,
+) -> Result<FileInfo, String> {
     let file_id = store::random_hex(16);
     let (path, meta) =
         store::file_paths(&server.files_dir, &file_id).ok_or("identifiant invalide")?;
     let part = path.with_extension("part");
     let io = |e: std::io::Error| format!("erreur d'écriture sur le serveur : {e}");
 
-    write_msg(send, &StreamResponse::UploadReady)
-        .await
-        .map_err(|e| e.to_string())?;
     let mut file = tokio::fs::File::create(&part).await.map_err(io)?;
     let mut received = 0u64;
     let mut buf = vec![0u8; 64 * 1024];
@@ -237,11 +262,11 @@ async fn upload(
         while received < size {
             let want = buf.len().min((size - received) as usize);
             match recv.read(&mut buf[..want]).await {
-                Ok(Some(n)) => {
+                Ok(0) => return Err("envoi interrompu".to_string()),
+                Ok(n) => {
                     file.write_all(&buf[..n]).await.map_err(io)?;
                     received += n as u64;
                 }
-                Ok(None) => return Err("envoi interrompu".to_string()),
                 Err(e) => return Err(format!("envoi interrompu : {e}")),
             }
         }
@@ -276,10 +301,7 @@ async fn upload(
     let json = serde_json::to_vec(&info).map_err(|e| e.to_string())?;
     tokio::fs::write(&meta, json).await.map_err(io)?;
     tracing::info!(id, file = %info.name, size, "fichier reçu");
-    write_msg(send, &StreamResponse::UploadDone(info))
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    Ok(info)
 }
 
 async fn download(

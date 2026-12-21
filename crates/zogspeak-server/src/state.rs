@@ -1,6 +1,7 @@
 //! État partagé du serveur : canaux, clients, rôles, relais voix et écran.
 
 use crate::config::{Config, MemberPermissions};
+use crate::link::{self, Link};
 use crate::store::{self, SavedChannel, Store, now};
 use anyhow::{Result, bail};
 use bytes::Bytes;
@@ -64,7 +65,7 @@ impl Drop for Share {
 
 struct Client {
     info: ClientInfo,
-    conn: quinn::Connection,
+    link: Link,
     tx: mpsc::Sender<ServerMsg>,
     ip: IpAddr,
     chat_tokens: f32,
@@ -101,6 +102,8 @@ pub struct Server {
     pub max_connections_per_ip: u32,
     pub max_file_bytes: u64,
     pub files_dir: PathBuf,
+    /// Port TCP du client web, renseigné au démarrage (0 = désactivé).
+    pub web_port: std::sync::atomic::AtomicU16,
     perms: MemberPermissions,
     inner: Mutex<Inner>,
 }
@@ -193,6 +196,7 @@ impl Server {
             max_connections_per_ip: cfg.max_connections_per_ip,
             max_file_bytes: cfg.max_file_mb.saturating_mul(1024 * 1024),
             files_dir,
+            web_port: std::sync::atomic::AtomicU16::new(0),
             perms: cfg.permissions.clone(),
             inner: Mutex::new(inner),
         })
@@ -227,10 +231,10 @@ impl Server {
         &self,
         nickname: &str,
         identity: String,
-        conn: quinn::Connection,
+        link: Link,
         tx: mpsc::Sender<ServerMsg>,
     ) -> Result<(ClientId, Vec<ServerMsg>), String> {
-        let ip = conn.remote_address().ip().to_canonical();
+        let ip = link.ip();
         let mut st = self.lock();
         if let Some(ban) = st.store.find_ban(&identity, &ip.to_string()) {
             let until = match ban.until {
@@ -284,7 +288,7 @@ impl Server {
             id,
             Client {
                 info,
-                conn,
+                link,
                 tx,
                 ip,
                 chat_tokens: CHAT_BURST,
@@ -305,6 +309,7 @@ impl Server {
             channels: st.channels.values().map(|c| c.info.clone()).collect(),
             clients: st.clients.values().map(|c| c.info.clone()).collect(),
             permissions: self.permissions_for(role),
+            web_port: self.web_port.load(std::sync::atomic::Ordering::Relaxed),
         };
         let default = st.default_channel;
         let history = ServerMsg::History {
@@ -689,7 +694,7 @@ impl Server {
         for c in st.clients.values() {
             if c.info.id != from && c.info.channel == ch && !c.info.deafened {
                 // Échec = client saturé ou parti : on jette le paquet, c'est de la voix.
-                let _ = c.conn.send_datagram(packet.clone());
+                c.link.send_voice(&packet);
             }
         }
     }
@@ -767,7 +772,7 @@ impl Server {
         };
         if let Some(t) = st.clients.get_mut(&target) {
             t.leave_reason = Some(text.clone());
-            t.conn.close(2u32.into(), text.as_bytes());
+            t.link.close(2, &text);
         }
         Ok(())
     }
@@ -798,7 +803,7 @@ impl Server {
             }
         );
         t.leave_reason = Some(text.clone());
-        t.conn.close(3u32.into(), text.as_bytes());
+        t.link.close(3, &text);
         let ban = BanInfo {
             identity: Some(t.info.identity.clone()),
             // On ne bannit jamais l'adresse locale (ce serait bannir l'hôte).
@@ -872,6 +877,50 @@ impl Server {
             .collect();
         for id in ids {
             self.apply_role_locked(&mut st, id, role);
+        }
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------
+    // Amis (le serveur ne fait que relayer : la liste d'amis reste chez le client)
+    // -----------------------------------------------------------------------
+
+    fn take_chat_token(c: &mut Client) -> Res {
+        let elapsed = c.chat_last.elapsed().as_secs_f32();
+        c.chat_last = Instant::now();
+        c.chat_tokens = (c.chat_tokens + elapsed).min(CHAT_BURST);
+        if c.chat_tokens < 1.0 {
+            return Err("vous envoyez des messages trop vite".into());
+        }
+        c.chat_tokens -= 1.0;
+        Ok(())
+    }
+
+    pub fn friend_request(&self, from: ClientId, to: ClientId) -> Res {
+        let mut st = self.lock();
+        let Some(sender) = st.clients.get_mut(&from) else {
+            return Ok(());
+        };
+        Self::take_chat_token(sender)?;
+        let Some(t) = st.clients.get(&to) else {
+            return Err("utilisateur déconnecté".into());
+        };
+        if from != to {
+            Self::send_to(t, &ServerMsg::FriendRequest { from });
+        }
+        Ok(())
+    }
+
+    pub fn friend_answer(&self, from: ClientId, to: ClientId, accept: bool) -> Res {
+        let mut st = self.lock();
+        let Some(sender) = st.clients.get_mut(&from) else {
+            return Ok(());
+        };
+        Self::take_chat_token(sender)?;
+        if let Some(t) = st.clients.get(&to)
+            && from != to
+        {
+            Self::send_to(t, &ServerMsg::FriendAnswer { from, accept });
         }
         Ok(())
     }
@@ -1009,7 +1058,7 @@ impl Server {
         let Some(v) = st.clients.get(&viewer) else {
             return Ok(());
         };
-        let (v_channel, v_conn) = (v.info.channel, v.conn.clone());
+        let (v_channel, v_link) = (v.info.channel, v.link.clone());
         let Some(s) = st.clients.get_mut(&sharer) else {
             return Err("utilisateur déconnecté".into());
         };
@@ -1029,21 +1078,33 @@ impl Server {
         share.viewers.insert(viewer, Viewer { tx, synced: false });
         share.request_keyframe();
         tokio::spawn(async move {
-            let Ok(mut out) = v_conn.open_uni().await else {
-                return;
-            };
-            if zogspeak_proto::write_msg(&mut out, &ScreenStreamHeader { sharer })
-                .await
-                .is_err()
-            {
-                return;
-            }
-            while let Some(frame) = rx.recv().await {
-                if out.write_all(&frame).await.is_err() {
-                    return;
+            match v_link {
+                Link::Quic(conn) => {
+                    let Ok(mut out) = conn.open_uni().await else {
+                        return;
+                    };
+                    if zogspeak_proto::write_msg(&mut out, &ScreenStreamHeader { sharer })
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                    while let Some(frame) = rx.recv().await {
+                        if out.write_all(&frame).await.is_err() {
+                            return;
+                        }
+                    }
+                    let _ = out.finish();
+                }
+                Link::Web(web) => {
+                    while let Some(frame) = rx.recv().await {
+                        let msg = link::web_frame(link::WEB_SCREEN, &sharer.to_le_bytes(), &frame);
+                        if web.bin.send(msg).await.is_err() {
+                            return;
+                        }
+                    }
                 }
             }
-            let _ = out.finish();
         });
         Ok(())
     }
@@ -1055,7 +1116,7 @@ impl Server {
     fn send_to(c: &Client, msg: &ServerMsg) {
         if c.tx.try_send(msg.clone()).is_err() {
             tracing::warn!(client = c.info.id, "file d'envoi pleine, déconnexion");
-            c.conn.close(1u32.into(), "connexion trop lente".as_bytes());
+            c.link.close(1, "connexion trop lente");
         }
     }
 

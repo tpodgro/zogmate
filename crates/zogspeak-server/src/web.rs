@@ -1,0 +1,611 @@
+//! Client web : un petit serveur HTTPS intégré qui sert la page du client et
+//! relie les navigateurs au serveur vocal par WebSocket.
+//!
+//! * `GET /`            page du client (fichiers embarqués dans l'exécutable)
+//! * `GET /ws`          WebSocket : contrôle en JSON, voix et écran en binaire
+//! * `POST /upload`     envoi d'un fichier (jeton de session requis)
+//! * `GET /file/<id>`   téléchargement d'un fichier (jeton de session requis)
+//!
+//! Un navigateur n'a pas de certificat client : son identité est dérivée d'un
+//! secret aléatoire qu'il conserve (`localStorage`).
+
+use crate::conn::{dispatch, store_upload};
+use crate::link::{Link, WEB_QUEUE, WEB_VOICE, WebLink};
+use crate::state::{CLIENT_QUEUE, Server};
+use crate::store;
+use bytes::Bytes;
+use futures_util::{SinkExt, StreamExt};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{mpsc, watch};
+use tokio_rustls::TlsAcceptor;
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
+use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
+use zogspeak_proto::{ClientId, ClientMsg, MAX_CLIENT_FRAME, ServerMsg, ct_eq};
+
+const INDEX_HTML: &str = include_str!("../web/index.html");
+const APP_JS: &str = include_str!("../web/app.js");
+const STYLE_CSS: &str = include_str!("../web/style.css");
+const WORKLET_JS: &str = include_str!("../web/worklet.js");
+const ICON_PNG: &[u8] = include_bytes!("../web/icon.png");
+
+/// Connexions HTTP simultanées au maximum (protection mémoire).
+const MAX_CONNECTIONS: usize = 1024;
+const MAX_HEAD: usize = 16 * 1024;
+const HEAD_TIMEOUT: Duration = Duration::from_secs(20);
+
+const SECURITY_HEADERS: &str = "X-Content-Type-Options: nosniff\r\n\
+Referrer-Policy: no-referrer\r\n\
+X-Frame-Options: DENY\r\n";
+const PAGE_CSP: &str = "Content-Security-Policy: default-src 'self'; img-src 'self' blob: data:; \
+media-src 'self' blob:; connect-src 'self' wss:; style-src 'self' 'unsafe-inline'; \
+frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n";
+
+pub struct Web {
+    server: Arc<Server>,
+    /// Jeton de session → client connecté (pour les fichiers).
+    tokens: Mutex<HashMap<String, ClientId>>,
+    connections: AtomicUsize,
+}
+
+type Stream = BufReader<tokio_rustls::server::TlsStream<TcpStream>>;
+
+pub fn spawn(listener: TcpListener, tls: rustls::ServerConfig, server: Arc<Server>) {
+    let acceptor = TlsAcceptor::from(Arc::new(tls));
+    let web = Arc::new(Web {
+        server,
+        tokens: Mutex::new(HashMap::new()),
+        connections: AtomicUsize::new(0),
+    });
+    tokio::spawn(async move {
+        loop {
+            let Ok((tcp, remote)) = listener.accept().await else {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            };
+            if web.connections.load(Ordering::Relaxed) >= MAX_CONNECTIONS {
+                continue;
+            }
+            let _ = tcp.set_nodelay(true);
+            web.connections.fetch_add(1, Ordering::Relaxed);
+            let web = web.clone();
+            let acceptor = acceptor.clone();
+            tokio::spawn(async move {
+                if let Ok(Ok(tls)) = tokio::time::timeout(HEAD_TIMEOUT, acceptor.accept(tcp)).await
+                    && let Err(e) = web.clone().handle(BufReader::new(tls), remote).await
+                {
+                    tracing::debug!(%remote, "web : {e}");
+                }
+                web.connections.fetch_sub(1, Ordering::Relaxed);
+            });
+        }
+    });
+}
+
+struct Request {
+    method: String,
+    path: String,
+    query: HashMap<String, String>,
+    headers: HashMap<String, String>,
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'%' if i + 3 <= b.len() => {
+                let hex = std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or("");
+                match u8::from_str_radix(hex, 16) {
+                    Ok(v) => {
+                        out.push(v);
+                        i += 3;
+                    }
+                    Err(_) => {
+                        out.push(b'%');
+                        i += 1;
+                    }
+                }
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            c => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+async fn read_request(stream: &mut Stream) -> Result<Option<Request>, String> {
+    let mut head = String::new();
+    let mut first = true;
+    let mut req: Option<Request> = None;
+    loop {
+        let mut line = String::new();
+        let n = (&mut *stream)
+            .take((MAX_HEAD - head.len()) as u64 + 1)
+            .read_line(&mut line)
+            .await
+            .map_err(|e| e.to_string())?;
+        if n == 0 {
+            return if first {
+                Ok(None)
+            } else {
+                Err("requête tronquée".into())
+            };
+        }
+        head.push_str(&line);
+        if head.len() > MAX_HEAD {
+            return Err("en-têtes trop longs".into());
+        }
+        let line = line.trim_end_matches(['\r', '\n']);
+        if first {
+            first = false;
+            let mut parts = line.split(' ');
+            let (Some(method), Some(target)) = (parts.next(), parts.next()) else {
+                return Err("requête invalide".into());
+            };
+            let (path, qs) = target.split_once('?').unwrap_or((target, ""));
+            let query = qs
+                .split('&')
+                .filter_map(|kv| kv.split_once('='))
+                .map(|(k, v)| (k.to_string(), percent_decode(v)))
+                .collect();
+            req = Some(Request {
+                method: method.to_string(),
+                path: path.to_string(),
+                query,
+                headers: HashMap::new(),
+            });
+        } else if line.is_empty() {
+            return Ok(req);
+        } else if let (Some(r), Some((k, v))) = (req.as_mut(), line.split_once(':')) {
+            r.headers
+                .insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+        }
+    }
+}
+
+async fn respond(
+    stream: &mut Stream,
+    status: &str,
+    content_type: &str,
+    extra: &str,
+    body: &[u8],
+) -> Result<(), String> {
+    let head = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n{SECURITY_HEADERS}{extra}\r\n",
+        body.len()
+    );
+    stream
+        .write_all(head.as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
+    stream.write_all(body).await.map_err(|e| e.to_string())?;
+    stream.flush().await.map_err(|e| e.to_string())
+}
+
+async fn respond_error(stream: &mut Stream, status: &str, message: &str) -> Result<(), String> {
+    respond(
+        stream,
+        status,
+        "text/plain; charset=utf-8",
+        "",
+        message.as_bytes(),
+    )
+    .await
+}
+
+/// Types affichables directement par le navigateur sans risque de script.
+fn inline_safe(mime: &str) -> bool {
+    matches!(
+        mime,
+        "image/png"
+            | "image/jpeg"
+            | "image/gif"
+            | "image/webp"
+            | "image/bmp"
+            | "video/mp4"
+            | "video/webm"
+            | "audio/mpeg"
+            | "audio/ogg"
+            | "audio/wav"
+            | "audio/flac"
+            | "audio/aac"
+    )
+}
+
+impl Web {
+    fn client_for(&self, req: &Request) -> Option<ClientId> {
+        let token = req.query.get("t")?;
+        self.tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(token)
+            .copied()
+    }
+
+    async fn handle(self: Arc<Self>, mut stream: Stream, remote: SocketAddr) -> Result<(), String> {
+        loop {
+            let req = match tokio::time::timeout(HEAD_TIMEOUT, read_request(&mut stream)).await {
+                Ok(Ok(Some(r))) => r,
+                Ok(Ok(None)) | Err(_) => return Ok(()),
+                Ok(Err(e)) => {
+                    let _ = respond_error(&mut stream, "400 Bad Request", &e).await;
+                    return Ok(());
+                }
+            };
+            let cache = "Cache-Control: no-cache\r\n";
+            match (req.method.as_str(), req.path.as_str()) {
+                ("GET", "/") | ("GET", "/index.html") => {
+                    let extra = format!("{PAGE_CSP}{cache}");
+                    respond(
+                        &mut stream,
+                        "200 OK",
+                        "text/html; charset=utf-8",
+                        &extra,
+                        INDEX_HTML.as_bytes(),
+                    )
+                    .await?
+                }
+                ("GET", "/app.js") => {
+                    respond(
+                        &mut stream,
+                        "200 OK",
+                        "text/javascript; charset=utf-8",
+                        cache,
+                        APP_JS.as_bytes(),
+                    )
+                    .await?
+                }
+                ("GET", "/worklet.js") => {
+                    respond(
+                        &mut stream,
+                        "200 OK",
+                        "text/javascript; charset=utf-8",
+                        cache,
+                        WORKLET_JS.as_bytes(),
+                    )
+                    .await?
+                }
+                ("GET", "/style.css") => {
+                    respond(
+                        &mut stream,
+                        "200 OK",
+                        "text/css; charset=utf-8",
+                        cache,
+                        STYLE_CSS.as_bytes(),
+                    )
+                    .await?
+                }
+                ("GET", "/icon.png") | ("GET", "/favicon.ico") => {
+                    respond(
+                        &mut stream,
+                        "200 OK",
+                        "image/png",
+                        "Cache-Control: max-age=86400\r\n",
+                        ICON_PNG,
+                    )
+                    .await?
+                }
+                ("GET", "/ws") => return self.websocket(stream, req, remote).await,
+                ("POST", "/upload") => {
+                    if !self.upload(&mut stream, &req).await? {
+                        // Corps non lu : la connexion ne peut pas être réutilisée.
+                        return Ok(());
+                    }
+                }
+                ("GET", p) if p.starts_with("/file/") => self.download(&mut stream, &req).await?,
+                _ => respond_error(&mut stream, "404 Not Found", "introuvable").await?,
+            }
+        }
+    }
+
+    /// Renvoie `false` si la connexion doit être fermée.
+    async fn upload(&self, stream: &mut Stream, req: &Request) -> Result<bool, String> {
+        let Some(id) = self.client_for(req) else {
+            respond_error(stream, "403 Forbidden", "session invalide").await?;
+            return Ok(false);
+        };
+        let Some(size) = req
+            .headers
+            .get("content-length")
+            .and_then(|v| v.parse::<u64>().ok())
+        else {
+            respond_error(stream, "411 Length Required", "taille manquante").await?;
+            return Ok(false);
+        };
+        if let Err(e) = self.server.check_upload(id, size) {
+            respond_error(stream, "403 Forbidden", &e).await?;
+            return Ok(false);
+        }
+        let name = req.query.get("name").cloned().unwrap_or_default();
+        let mime = req.headers.get("content-type").cloned().unwrap_or_default();
+        match store_upload(&self.server, id, stream, name, size, mime).await {
+            Ok(info) => {
+                let body = serde_json::to_vec(&info).map_err(|e| e.to_string())?;
+                respond(stream, "200 OK", "application/json", "", &body).await?;
+                Ok(true)
+            }
+            Err(e) => {
+                let _ = respond_error(stream, "500 Internal Server Error", &e).await;
+                Ok(false)
+            }
+        }
+    }
+
+    async fn download(&self, stream: &mut Stream, req: &Request) -> Result<(), String> {
+        if self.client_for(req).is_none() {
+            return respond_error(stream, "403 Forbidden", "session invalide").await;
+        }
+        let file_id = &req.path["/file/".len()..];
+        let files = &self.server.files_dir;
+        let (Some(info), Some((path, _))) = (
+            store::read_file_info(files, file_id),
+            store::file_paths(files, file_id),
+        ) else {
+            return respond_error(stream, "404 Not Found", "fichier introuvable").await;
+        };
+        let Ok(mut file) = tokio::fs::File::open(&path).await else {
+            return respond_error(stream, "404 Not Found", "fichier introuvable").await;
+        };
+        let size = file.metadata().await.map(|m| m.len()).unwrap_or(info.size);
+        let inline = inline_safe(&info.mime) && !req.query.contains_key("dl");
+        // Nom de fichier encodé (RFC 5987) ; jamais d'affichage direct d'un
+        // type capable d'exécuter du script sur l'origine du serveur.
+        let encoded: String = info
+            .name
+            .bytes()
+            .map(|b| {
+                if b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_') {
+                    (b as char).to_string()
+                } else {
+                    format!("%{b:02X}")
+                }
+            })
+            .collect();
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {size}\r\n\
+Content-Disposition: {}; filename*=UTF-8''{encoded}\r\n\
+Content-Security-Policy: default-src 'none'; sandbox\r\n\
+Cache-Control: private, max-age=3600\r\n{SECURITY_HEADERS}\r\n",
+            if inline {
+                info.mime.as_str()
+            } else {
+                "application/octet-stream"
+            },
+            if inline { "inline" } else { "attachment" },
+        );
+        stream
+            .write_all(head.as_bytes())
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut left = size;
+        while left > 0 {
+            let want = buf.len().min(left as usize);
+            let n = file
+                .read(&mut buf[..want])
+                .await
+                .map_err(|e| e.to_string())?;
+            if n == 0 {
+                return Err("fichier tronqué".into());
+            }
+            stream
+                .write_all(&buf[..n])
+                .await
+                .map_err(|e| e.to_string())?;
+            left -= n as u64;
+        }
+        stream.flush().await.map_err(|e| e.to_string())
+    }
+
+    async fn websocket(
+        self: Arc<Self>,
+        mut stream: Stream,
+        req: Request,
+        remote: SocketAddr,
+    ) -> Result<(), String> {
+        let is_upgrade = req
+            .headers
+            .get("upgrade")
+            .is_some_and(|v| v.eq_ignore_ascii_case("websocket"));
+        let Some(key) = req.headers.get("sec-websocket-key").filter(|_| is_upgrade) else {
+            return respond_error(&mut stream, "400 Bad Request", "WebSocket attendu").await;
+        };
+        // Refuse les pages d'autres sites qui tenteraient d'utiliser ce serveur.
+        if let (Some(origin), Some(host)) = (req.headers.get("origin"), req.headers.get("host"))
+            && origin.split("://").nth(1) != Some(host.as_str())
+        {
+            return respond_error(&mut stream, "403 Forbidden", "origine refusée").await;
+        }
+        let head = format!(
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+Sec-WebSocket-Accept: {}\r\n\r\n",
+            derive_accept_key(key.as_bytes())
+        );
+        stream
+            .write_all(head.as_bytes())
+            .await
+            .map_err(|e| e.to_string())?;
+        stream.flush().await.map_err(|e| e.to_string())?;
+        let config = WebSocketConfig::default()
+            .max_message_size(Some(64 * 1024))
+            .max_frame_size(Some(64 * 1024));
+        let ws = WebSocketStream::from_raw_socket(stream, Role::Server, Some(config)).await;
+        self.session(ws, remote).await
+    }
+
+    async fn session(
+        self: Arc<Self>,
+        mut ws: WebSocketStream<Stream>,
+        remote: SocketAddr,
+    ) -> Result<(), String> {
+        #[derive(Deserialize)]
+        struct Hello {
+            nickname: String,
+            password: Option<String>,
+            secret: String,
+        }
+        let first = tokio::time::timeout(Duration::from_secs(15), ws.next())
+            .await
+            .map_err(|_| "délai de connexion dépassé")?;
+        let Some(Ok(Message::Text(text))) = first else {
+            return Err("premier message inattendu".into());
+        };
+        let hello: Hello = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        let secret_ok = (32..=128).contains(&hello.secret.len())
+            && hello.secret.bytes().all(|b| b.is_ascii_alphanumeric());
+
+        let server = &self.server;
+        let rejection = if !secret_ok {
+            Some("identité du navigateur invalide".to_string())
+        } else if let Some(pw) = &server.password
+            && !hello.password.as_deref().is_some_and(|p| ct_eq(p, pw))
+        {
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            Some("mot de passe incorrect".to_string())
+        } else {
+            None
+        };
+        let identity: String = Sha256::digest(format!("zogspeak-web:{}", hello.secret))
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+
+        let (tx, mut rx) = mpsc::channel::<ServerMsg>(CLIENT_QUEUE);
+        let (bin_tx, mut bin_rx) = mpsc::channel::<Bytes>(WEB_QUEUE);
+        let (close_tx, mut close_rx) = watch::channel::<Option<String>>(None);
+        let link = Link::Web(WebLink {
+            ip: remote.ip().to_canonical(),
+            bin: bin_tx,
+            close: close_tx,
+        });
+        let registered = match rejection {
+            Some(r) => Err(r),
+            None => server.register(&hello.nickname, identity.clone(), link, tx),
+        };
+        let (id, greetings) = match registered {
+            Ok(v) => v,
+            Err(reason) => {
+                let _ = send_json(&mut ws, &ServerMsg::Rejected { reason }).await;
+                let _ = ws.close(None).await;
+                return Ok(());
+            }
+        };
+        let token = store::random_hex(16);
+        self.tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(token.clone(), id);
+        tracing::info!(%remote, id, nick = %server.nickname(id), client = "navigateur", "connexion");
+
+        let result: Result<&str, String> = async {
+            let session = serde_json::json!({ "Session": { "token": token, "identity": identity } });
+            ws.send(Message::text(session.to_string()))
+                .await
+                .map_err(|e| e.to_string())?;
+            for g in &greetings {
+                send_json(&mut ws, g).await?;
+            }
+            let mut idle = tokio::time::interval(Duration::from_secs(20));
+            let mut last_seen = tokio::time::Instant::now();
+            loop {
+                tokio::select! {
+                    msg = rx.recv() => {
+                        let Some(msg) = msg else { return Ok("déconnexion") };
+                        send_json(&mut ws, &msg).await?;
+                    }
+                    bin = bin_rx.recv() => {
+                        let Some(bin) = bin else { return Ok("déconnexion") };
+                        ws.send(Message::binary(bin)).await.map_err(|e| e.to_string())?;
+                    }
+                    _ = close_rx.changed() => {
+                        let reason = close_rx.borrow().clone().unwrap_or_default();
+                        let _ = send_json(&mut ws, &ServerMsg::Rejected { reason }).await;
+                        return Ok("déconnexion");
+                    }
+                    _ = idle.tick() => {
+                        if last_seen.elapsed() > Duration::from_secs(60) {
+                            return Ok("connexion perdue");
+                        }
+                    }
+                    incoming = ws.next() => {
+                        last_seen = tokio::time::Instant::now();
+                        match incoming {
+                            Some(Ok(Message::Text(text))) => {
+                                if text.len() > MAX_CLIENT_FRAME {
+                                    return Err("message trop long".into());
+                                }
+                                let msg: ClientMsg = serde_json::from_str(&text)
+                                    .map_err(|e| format!("message invalide : {e}"))?;
+                                if let Err(message) = dispatch(server, id, msg) {
+                                    server.reply(id, ServerMsg::Error { message });
+                                }
+                            }
+                            Some(Ok(Message::Binary(data))) => {
+                                if data.first() == Some(&WEB_VOICE) {
+                                    server.relay_voice(id, &data[1..]);
+                                }
+                            }
+                            Some(Ok(Message::Close(_))) | None => return Ok("déconnexion"),
+                            Some(Ok(_)) => {}
+                            Some(Err(_)) => return Ok("connexion perdue"),
+                        }
+                    }
+                }
+            }
+        }
+        .await;
+
+        let reason = match &result {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::debug!(id, "web : {e}");
+                "connexion perdue"
+            }
+        };
+        tracing::info!(%remote, id, "{reason}");
+        self.tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&token);
+        server.unregister(id, reason);
+        let _ = tokio::time::timeout(Duration::from_secs(2), ws.close(None)).await;
+        Ok(())
+    }
+}
+
+async fn send_json(ws: &mut WebSocketStream<Stream>, msg: &ServerMsg) -> Result<(), String> {
+    let text = serde_json::to_string(msg).map_err(|e| e.to_string())?;
+    ws.send(Message::text(text))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_percent_encoding() {
+        assert_eq!(percent_decode("photo%20de%20vacances.png"), "photo de vacances.png");
+        assert_eq!(percent_decode("%C3%A9t%C3%A9+2026"), "été 2026");
+        assert_eq!(percent_decode("100%"), "100%");
+        assert_eq!(percent_decode("%zz"), "%zz");
+    }
+}

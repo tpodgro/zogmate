@@ -29,6 +29,10 @@ tracing-subscriber.workspace = true
 igd-next = "0.18.0"
 getrandom = "0.4.4"
 serde_json = "1.0.157"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+sha2.workspace = true
+futures-util = "0.3.34"
 
 [build-dependencies]
 winresource = "0.1.34"

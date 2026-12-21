@@ -20,9 +20,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 /// Identifiant ALPN négocié pendant la poignée de main TLS.
-pub const ALPN: &[u8] = b"zogspeak/2";
+pub const ALPN: &[u8] = b"zogspeak/3";
 /// Port par défaut (UDP).
 pub const DEFAULT_PORT: u16 = 9987;
 
@@ -218,6 +218,15 @@ pub enum ClientMsg {
         client: ClientId,
         watch: bool,
     },
+    /// Demande d'ami adressée à un utilisateur connecté.
+    FriendRequest {
+        client: ClientId,
+    },
+    /// Réponse à une demande d'ami.
+    FriendAnswer {
+        client: ClientId,
+        accept: bool,
+    },
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -233,6 +242,8 @@ pub enum ServerMsg {
         channels: Vec<ChannelInfo>,
         clients: Vec<ClientInfo>,
         permissions: Permissions,
+        /// Port TCP du client web (0 = désactivé).
+        web_port: u16,
     },
     Rejected {
         reason: String,
@@ -273,6 +284,14 @@ pub enum ServerMsg {
     },
     Pong {
         nonce: u64,
+    },
+    /// Demande d'ami reçue (le serveur ne fait que relayer).
+    FriendRequest {
+        from: ClientId,
+    },
+    FriendAnswer {
+        from: ClientId,
+        accept: bool,
     },
 }
 
@@ -577,6 +596,36 @@ pub fn identity_of(cert_der: &[u8]) -> String {
         .collect()
 }
 
+/// Tag court et stable dérivé de l'identité : `PSEUDO#TAG` désigne un
+/// utilisateur sans compte ni serveur central. Cinq caractères sans lettres
+/// ambiguës (pas de I, L, O, U).
+pub fn tag_of(identity: &str) -> String {
+    const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let mut bits: u64 = 0;
+    for c in identity.bytes().take(8) {
+        bits = (bits << 4) | (c as char).to_digit(16).unwrap_or(0) as u64;
+    }
+    (0..5)
+        .map(|i| ALPHABET[((bits >> (27 - i * 5)) & 31) as usize] as char)
+        .collect()
+}
+
+/// Forme normalisée d'un tag saisi à la main (majuscules, lettres ambiguës).
+pub fn normalize_tag(input: &str) -> String {
+    input
+        .trim()
+        .trim_start_matches('#')
+        .to_ascii_uppercase()
+        .chars()
+        .map(|c| match c {
+            'O' => '0',
+            'I' | 'L' => '1',
+            'U' => 'V',
+            c => c,
+        })
+        .collect()
+}
+
 /// Comparaison en temps constant (mots de passe, clés).
 pub fn ct_eq(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
@@ -610,6 +659,17 @@ pub fn seq_diff(a: u16, b: u16) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tags_are_stable_and_readable() {
+        let id = "a3f09c1b77e2";
+        let tag = tag_of(id);
+        assert_eq!(tag.len(), 5);
+        assert_eq!(tag, tag_of(id));
+        assert_ne!(tag, tag_of("b3f09c1b77e2"));
+        assert_eq!(normalize_tag(&format!("#{}", tag.to_lowercase())), tag);
+        assert_eq!(normalize_tag("oil0u"), "0110V");
+    }
 
     #[test]
     fn frame_roundtrip() {

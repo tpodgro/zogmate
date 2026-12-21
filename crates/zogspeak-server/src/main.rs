@@ -15,7 +15,7 @@ struct Args {
     /// Remplace l'adresse d'écoute de la config (ex. 0.0.0.0:9987).
     #[arg(short, long)]
     bind: Option<std::net::SocketAddr>,
-    /// N'essaie pas d'ouvrir le port sur la box (UPnP).
+    /// N'essaie pas d'ouvrir le port sur la box (UPnP, NAT-PMP).
     #[arg(long)]
     no_upnp: bool,
 }
@@ -73,38 +73,88 @@ async fn run(args: Args) -> Result<()> {
 
     // Adresses à communiquer.
     let local = upnp::local_ip_towards("1.1.1.1:53".parse().unwrap());
-    let mut mapped = false;
-    let mut public = None;
-    if cfg.upnp && !args.no_upnp && local.is_some_and(is_private) {
-        match tokio::task::spawn_blocking(move || upnp::map_port(port)).await? {
-            Ok(m) => {
-                mapped = true;
-                public = m.external_ip;
-                tokio::spawn(upnp::keep_alive(port));
-            }
-            Err(e) => tracing::debug!("UPnP : {e}"),
-        }
-    }
-    println!("  Sur ce PC          : 127.0.0.1");
+    let behind_box = local.is_some_and(is_private);
+    let web_port = running.web_port;
+    println!("  Sur ce PC          : 127.0.0.1{}", port_suffix(port));
     if let Some(ip) = local {
-        if is_private(ip) {
+        if behind_box {
             println!("  Sur votre réseau   : {ip}{}", port_suffix(port));
         } else {
             println!("  Adresse à partager : {ip}{}", port_suffix(port));
         }
     }
-    match (mapped, public) {
-        (true, Some(ip)) => {
-            println!(
-                "  Depuis Internet    : {ip}{}   (port ouvert automatiquement)",
-                port_suffix(port)
-            )
+
+    // Ouverture automatique du port et adresse publique.
+    let mut mapping: Option<upnp::Mapping> = None;
+    let try_map = cfg.upnp && !args.no_upnp && behind_box;
+    if try_map {
+        println!("  Ouverture automatique du port sur la box...");
+        match tokio::task::spawn_blocking(move || upnp::map_port(port, web_port)).await? {
+            Ok(m) => mapping = Some(m),
+            Err(e) => tracing::debug!("ouverture du port : {e}"),
         }
-        (true, None) => println!("  Depuis Internet    : port ouvert automatiquement sur la box"),
-        (false, _) if local.is_some_and(is_private) => {
-            println!("  Depuis Internet    : redirigez le port UDP {port} de votre box vers ce PC")
+        tokio::spawn(upnp::keep_alive(port, web_port, mapping.is_some()));
+    }
+    let stun = cfg.stun_server.clone();
+    let public = if cfg.public_ip_lookup && behind_box {
+        tokio::task::spawn_blocking(move || upnp::public_ip(&stun)).await?
+    } else {
+        None
+    };
+    let box_ip = mapping.as_ref().and_then(|m| m.external_ip);
+    // La box n'a pas elle-même d'adresse publique : l'opérateur partage une
+    // adresse entre plusieurs abonnés (4G/5G, certaines offres fibre).
+    let shared_address = match (box_ip, public) {
+        (Some(b), Some(p)) => b != p,
+        (Some(b), None) => is_private(b) || is_cgnat(b),
+        _ => false,
+    };
+    let share_ip = public.or(box_ip).or(local.filter(|_| !behind_box));
+    if behind_box {
+        match (&mapping, share_ip) {
+            (Some(m), Some(ip)) if !shared_address => println!(
+                "  Depuis Internet    : {ip}{}   (port ouvert automatiquement, {})",
+                port_suffix(port),
+                m.method.label()
+            ),
+            (Some(m), None) => println!(
+                "  Depuis Internet    : port ouvert automatiquement ({})",
+                m.method.label()
+            ),
+            (Some(_), Some(ip)) => {
+                println!("  Depuis Internet    : INACCESSIBLE avec cette connexion.");
+                println!("    Le port est ouvert sur la box, mais votre opérateur partage l'adresse");
+                println!("    {ip} entre plusieurs abonnés (4G/5G ou fibre sans IP fixe).");
+                println!("    Demandez une « IP fixe / full stack » à l'opérateur, ou hébergez sur un VPS.");
+            }
+            (None, _) if try_map => {
+                let ip = share_ip.map(|i| i.to_string()).unwrap_or("votre adresse publique".into());
+                println!("  Depuis Internet    : la box n'a pas accepté l'ouverture automatique.");
+                println!("    Activez « UPnP » dans l'interface de la box : le serveur réessaie");
+                println!("    tout seul toutes les 90 secondes, sans redémarrage.");
+                println!("    Sinon, redirigez à la main le port UDP {port} vers ce PC.");
+                println!("    Adresse à donner ensuite : {ip}{}", port_suffix(port));
+            }
+            (None, _) => {
+                println!("  Depuis Internet    : ouverture automatique désactivée (upnp = false).")
+            }
         }
-        _ => {}
+    }
+    if let Some(wp) = web_port {
+        println!();
+        let host = share_ip
+            .filter(|_| !shared_address)
+            .or(local)
+            .map(|i| i.to_string())
+            .unwrap_or("127.0.0.1".into());
+        println!("  Depuis un navigateur : https://{host}:{wp}");
+        if !running.web_trusted_cert {
+            println!("    (avertissement de sécurité à la première visite : « Paramètres avancés »");
+            println!("     puis « Continuer ». Un certificat peut être fourni avec web_cert/web_key.)");
+        }
+        if behind_box && mapping.as_ref().is_some_and(|m| !m.tcp) {
+            println!("    Le port TCP {wp} n'a pas pu être ouvert sur la box : accès web limité au réseau local.");
+        }
     }
     if let Some(key) = running.server.privilege_key() {
         println!();
@@ -125,8 +175,9 @@ async fn run(args: Args) -> Result<()> {
         running.endpoint.wait_idle(),
     )
     .await;
-    if mapped {
-        let _ = tokio::task::spawn_blocking(move || upnp::unmap_port(port)).await;
+    if let Some(m) = mapping {
+        let _ = tokio::task::spawn_blocking(move || upnp::unmap_port(port, web_port, m.method))
+            .await;
     }
     Ok(())
 }
@@ -153,6 +204,11 @@ fn port_suffix(port: u16) -> String {
     } else {
         format!(":{port}")
     }
+}
+
+/// Plage 100.64.0.0/10 réservée aux opérateurs (adresses partagées).
+fn is_cgnat(ip: std::net::IpAddr) -> bool {
+    matches!(ip, std::net::IpAddr::V4(v4) if v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64)
 }
 
 fn is_private(ip: std::net::IpAddr) -> bool {

@@ -145,3 +145,36 @@ pub fn peer_identity(conn: &quinn::Connection) -> Option<String> {
     let certs = any.downcast::<Vec<CertificateDer<'static>>>().ok()?;
     certs.first().map(|c| zogspeak_proto::identity_of(c))
 }
+
+/// Configuration TLS du client web (HTTPS). Utilise le certificat fourni
+/// dans la configuration, sinon le certificat auto-signé du serveur.
+pub fn web_config(
+    cert: CertificateDer<'static>,
+    key: PrivateKeyDer<'static>,
+    pem: Option<(&Path, &Path)>,
+) -> Result<rustls::ServerConfig> {
+    use rustls::pki_types::pem::PemObject;
+    let (chain, key) = match pem {
+        Some((cert_path, key_path)) => {
+            let chain: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(cert_path)
+                .with_context(|| format!("lecture de {}", cert_path.display()))?
+                .collect::<Result<_, _>>()
+                .with_context(|| format!("certificat invalide : {}", cert_path.display()))?;
+            if chain.is_empty() {
+                anyhow::bail!("aucun certificat dans {}", cert_path.display());
+            }
+            let key = PrivateKeyDer::from_pem_file(key_path)
+                .with_context(|| format!("clé invalide : {}", key_path.display()))?;
+            (chain, key)
+        }
+        None => (vec![cert], key),
+    };
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let mut cfg = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(chain, key)?;
+    cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(cfg)
+}
