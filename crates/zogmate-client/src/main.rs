@@ -24,6 +24,8 @@ mod settings;
 mod stage;
 #[path = "gui/theme.rs"]
 mod theme;
+#[path = "gui/update_ui.rs"]
+mod update_ui;
 
 use eframe::egui::{self, Color32, RichText};
 use i18n::tr;
@@ -326,6 +328,7 @@ struct App {
     stage: stage::Stage,
     /// Appairage et synchronisation des appareils du compte.
     account: account_ui::AccountUi,
+    updates: update_ui::UpdateUi,
 }
 
 impl App {
@@ -444,6 +447,7 @@ impl App {
             video: None,
             stage: Default::default(),
             account: Default::default(),
+            updates: Default::default(),
         }
     }
 
@@ -1289,6 +1293,7 @@ impl eframe::App for App {
         }
         self.poll_events();
         self.account_tick(ctx);
+        self.update_tick(ctx);
 
         // Appuyer pour parler : touche globale sous Windows, sinon F9 ou le
         // bouton quand la fenêtre est au premier plan.
@@ -3040,6 +3045,7 @@ impl App {
                         }
                     }
                 });
+                changed |= update_ui::settings_section(ui, &mut s.check_updates, &mut self.updates);
 
                 }
                 if tab == 1 {

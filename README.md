@@ -50,6 +50,9 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   transporte votre identité sur un autre appareil. Vous y retrouvez votre
   tag, vos rôles, vos amis, vos favoris et vos préférences, qui restent
   ensuite synchronisés (voir « Mes appareils » plus bas).
+- **Mises à jour** : l'application signale une nouvelle version dans un
+  bandeau ; « Mettre à jour » la télécharge, l'installe et relance Zogmate,
+  sans repasser par le site (version installée sous Windows).
 - **Français et anglais** : l'application et l'installeur prennent la langue
   du système, modifiable dans les réglages.
 - **Règles et modération** : règlement à accepter en entrant, rôles

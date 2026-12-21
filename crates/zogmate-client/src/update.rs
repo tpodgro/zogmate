@@ -1,0 +1,267 @@
+//! Mises à jour : l'application demande à GitHub quelle est la dernière
+//! version publiée, la télécharge si l'utilisateur le veut, puis lance
+//! l'installeur qui remplace l'application et la relance.
+//!
+//! Rien n'est envoyé à part la requête elle-même (pas d'identifiant, pas de
+//! statistiques). La vérification se coupe dans les réglages.
+
+use anyhow::{Context, Result, bail};
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// Dernière version publiée du projet.
+const LATEST: &str = "https://api.github.com/repos/tpodgro/zogmate/releases/latest";
+/// Page des versions, pour ceux qui mettent à jour à la main.
+pub const RELEASES_PAGE: &str = "https://github.com/tpodgro/zogmate/releases/latest";
+/// Seule origine acceptée pour un fichier à installer.
+const DOWNLOAD_PREFIX: &str = "https://github.com/tpodgro/zogmate/releases/download/";
+const INSTALLER_NAME: &str = "Zogmate-Setup.exe";
+/// Garde-fou : un installeur fait une dizaine de Mo.
+const MAX_SIZE: u64 = 200 * 1024 * 1024;
+
+/// Version de cette application.
+pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
+
+/// Une version plus récente que celle qui tourne.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Release {
+    /// Numéro sans le « v » (« 0.9.0 »).
+    pub version: String,
+    /// Page de la version (notes, fichiers).
+    pub page: String,
+    /// Adresse de l'installeur Windows, s'il est joint à la version.
+    pub installer: Option<String>,
+    /// Taille de l'installeur en octets.
+    pub size: u64,
+}
+
+/// Comment cette copie de l'application a été installée.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// Par l'installeur Windows : la mise à jour se fait toute seule.
+    Installed,
+    /// Par le Microsoft Store, qui s'occupe des mises à jour.
+    Store,
+    /// Archive portable, Linux, macOS : on indique où télécharger.
+    Manual,
+}
+
+/// Devine le type d'installation d'après l'emplacement de l'exécutable.
+pub fn kind() -> Kind {
+    let Ok(exe) = std::env::current_exe() else {
+        return Kind::Manual;
+    };
+    if exe
+        .components()
+        .any(|c| c.as_os_str().eq_ignore_ascii_case("WindowsApps"))
+    {
+        return Kind::Store;
+    }
+    let installed = cfg!(windows)
+        && exe
+            .parent()
+            .is_some_and(|dir| dir.join("Desinstaller.exe").exists());
+    if installed {
+        Kind::Installed
+    } else {
+        Kind::Manual
+    }
+}
+
+/// Découpe « 0.10.2 » (ou « v0.10.2 », « 0.10.2-beta ») en nombres.
+fn parse(version: &str) -> Option<[u64; 3]> {
+    let core = version.trim().trim_start_matches('v');
+    let core = core.split(['-', '+']).next()?;
+    let mut parts = core.split('.');
+    let mut out = [0u64; 3];
+    for slot in &mut out {
+        *slot = parts.next()?.parse().ok()?;
+    }
+    parts.next().is_none().then_some(out)
+}
+
+/// Vrai si `candidate` est une version plus récente que `current`.
+pub fn newer(current: &str, candidate: &str) -> bool {
+    match (parse(current), parse(candidate)) {
+        (Some(a), Some(b)) => b > a,
+        _ => false,
+    }
+}
+
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_recv_response(Some(Duration::from_secs(20)))
+        .user_agent(concat!("Zogmate/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .into()
+}
+
+/// Lit la réponse de GitHub. Séparé du réseau pour être testé.
+fn read_release(json: &str, current: &str) -> Result<Option<Release>> {
+    let value: serde_json::Value =
+        serde_json::from_str(json).context("réponse de GitHub illisible")?;
+    if value["draft"].as_bool().unwrap_or(false) || value["prerelease"].as_bool().unwrap_or(false) {
+        return Ok(None);
+    }
+    let tag = value["tag_name"]
+        .as_str()
+        .context("réponse de GitHub illisible")?;
+    if !newer(current, tag) {
+        return Ok(None);
+    }
+    let mut release = Release {
+        version: tag.trim_start_matches('v').to_string(),
+        page: RELEASES_PAGE.to_string(),
+        installer: None,
+        size: 0,
+    };
+    for asset in value["assets"].as_array().into_iter().flatten() {
+        let url = asset["browser_download_url"].as_str().unwrap_or_default();
+        if asset["name"].as_str() == Some(INSTALLER_NAME) && url.starts_with(DOWNLOAD_PREFIX) {
+            release.installer = Some(url.to_string());
+            release.size = asset["size"].as_u64().unwrap_or(0);
+        }
+    }
+    Ok(Some(release))
+}
+
+/// Demande à GitHub s'il existe une version plus récente.
+pub fn check() -> Result<Option<Release>> {
+    let body = agent()
+        .get(LATEST)
+        .header("Accept", "application/vnd.github+json")
+        .call()
+        .context("vérification des mises à jour impossible")?
+        .body_mut()
+        .read_to_string()
+        .context("vérification des mises à jour impossible")?;
+    read_release(&body, CURRENT)
+}
+
+/// Télécharge l'installeur dans le dossier temporaire. `progress` reçoit le
+/// nombre d'octets reçus.
+pub fn download(release: &Release, progress: impl Fn(u64)) -> Result<PathBuf> {
+    let url = release
+        .installer
+        .as_deref()
+        .context("cette version n'a pas d'installeur")?;
+    if !url.starts_with(DOWNLOAD_PREFIX) {
+        bail!("adresse de téléchargement inattendue");
+    }
+    let mut response = agent()
+        .get(url)
+        .config()
+        .timeout_recv_body(Some(Duration::from_secs(600)))
+        .build()
+        .call()
+        .context("téléchargement de la mise à jour impossible")?;
+    let path = std::env::temp_dir().join(format!("Zogmate-Setup-{}.exe", release.version));
+    let mut file = std::fs::File::create(&path).context("écriture de la mise à jour impossible")?;
+    let mut reader = response.body_mut().as_reader();
+    let mut buffer = vec![0u8; 64 * 1024];
+    let mut received = 0u64;
+    loop {
+        let n = reader
+            .read(&mut buffer)
+            .context("téléchargement de la mise à jour interrompu")?;
+        if n == 0 {
+            break;
+        }
+        received += n as u64;
+        if received > MAX_SIZE {
+            bail!("mise à jour trop volumineuse");
+        }
+        file.write_all(&buffer[..n])
+            .context("écriture de la mise à jour impossible")?;
+        progress(received);
+    }
+    file.flush().ok();
+    if release.size > 0 && received != release.size {
+        bail!("téléchargement de la mise à jour incomplet");
+    }
+    Ok(path)
+}
+
+/// Lance l'installeur en mode silencieux : Windows demande l'accord de
+/// l'utilisateur (droits d'administrateur), l'installeur attend que
+/// l'application se ferme, la remplace puis la relance. L'appelant doit
+/// fermer l'application juste après.
+#[cfg(windows)]
+pub fn launch_installer(path: &std::path::Path) -> Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let wide = |s: &std::ffi::OsStr| -> Vec<u16> { s.encode_wide().chain(Some(0)).collect() };
+    let file = wide(path.as_os_str());
+    let verb = wide("open".as_ref());
+    let args = wide("/S /RELANCER".as_ref());
+    // SAFETY: chaînes UTF-16 terminées par zéro, valides pendant l'appel.
+    let code = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            args.as_ptr(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // D'après la documentation, une valeur supérieure à 32 signale un succès.
+    if code as usize > 32 {
+        Ok(())
+    } else {
+        bail!("lancement de la mise à jour refusé")
+    }
+}
+
+#[cfg(not(windows))]
+pub fn launch_installer(_path: &std::path::Path) -> Result<()> {
+    bail!("mise à jour automatique disponible sous Windows uniquement")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_compare_by_number() {
+        assert!(newer("0.8.0", "0.9.0"));
+        assert!(newer("0.9.0", "v0.10.0"));
+        assert!(newer("0.8.0", "0.8.1"));
+        assert!(newer("0.8.9", "1.0.0"));
+        assert!(!newer("0.8.0", "0.8.0"));
+        assert!(!newer("0.8.0", "v0.7.9"));
+        assert!(!newer("0.8.0", "n'importe quoi"));
+        assert!(!newer("0.8.0", "0.9"));
+    }
+
+    #[test]
+    fn reads_a_github_release() {
+        let json = r#"{"tag_name":"v0.9.0","draft":false,"prerelease":false,"assets":[
+            {"name":"Zogmate-windows-portable.zip","size":1,"browser_download_url":"https://github.com/tpodgro/zogmate/releases/download/v0.9.0/Zogmate-windows-portable.zip"},
+            {"name":"Zogmate-Setup.exe","size":7800000,"browser_download_url":"https://github.com/tpodgro/zogmate/releases/download/v0.9.0/Zogmate-Setup.exe"}]}"#;
+        let release = read_release(json, "0.8.0").unwrap().unwrap();
+        assert_eq!(release.version, "0.9.0");
+        assert_eq!(release.size, 7_800_000);
+        assert!(
+            release
+                .installer
+                .unwrap()
+                .ends_with("/v0.9.0/Zogmate-Setup.exe")
+        );
+        // Déjà à jour, ou version d'essai : rien à proposer.
+        assert!(read_release(json, "0.9.0").unwrap().is_none());
+        let beta = json.replace(r#""prerelease":false"#, r#""prerelease":true"#);
+        assert!(read_release(&beta, "0.8.0").unwrap().is_none());
+    }
+
+    #[test]
+    fn refuses_an_installer_from_elsewhere() {
+        let json = r#"{"tag_name":"v0.9.0","assets":[
+            {"name":"Zogmate-Setup.exe","size":5,"browser_download_url":"https://exemple.org/Zogmate-Setup.exe"}]}"#;
+        let release = read_release(json, "0.8.0").unwrap().unwrap();
+        assert!(release.installer.is_none());
+    }
+}

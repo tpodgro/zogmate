@@ -3,6 +3,8 @@
 
 Unicode true
 !include "MUI2.nsh"
+!include "FileFunc.nsh"
+!include "Sections.nsh"
 
 !ifndef VERSION
   !define VERSION "0.0.0"
@@ -69,6 +71,21 @@ FunctionEnd
 Section "$(SEC_Client)" SecClient
   SectionIn RO
   SetOutPath "$INSTDIR"
+  ; Mise à jour lancée depuis l'application : on attend qu'elle se ferme
+  ; (15 secondes au plus) avant de remplacer son fichier.
+  StrCpy $0 0
+  wait_app:
+    IfFileExists "$INSTDIR\zogmate.exe" 0 app_closed
+    ClearErrors
+    FileOpen $1 "$INSTDIR\zogmate.exe" a
+    IfErrors 0 app_free
+    IntOp $0 $0 + 1
+    IntCmp $0 30 app_closed
+    Sleep 500
+    Goto wait_app
+  app_free:
+    FileClose $1
+  app_closed:
   File "${BIN}\zogmate.exe"
   File /oname=LISEZMOI.txt "..\README.md"
   File /oname=LICENCE-MIT.txt "..\LICENSE-MIT"
@@ -116,6 +133,27 @@ LangString DESC_Server ${LANG_FRENCH} "Permet d'héberger votre propre serveur s
   !insertmacro MUI_DESCRIPTION_TEXT ${SecClient} $(DESC_Client)
   !insertmacro MUI_DESCRIPTION_TEXT ${SecServer} $(DESC_Server)
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
+
+; Mise à jour silencieuse (/S) : on garde le choix fait à l'installation.
+; Si le serveur n'avait pas été installé, on ne l'ajoute pas.
+Function .onInit
+  IfSilent 0 init_done
+  IfFileExists "$INSTDIR\zogmate.exe" 0 init_done
+  IfFileExists "$INSTDIR\zogmate-server.exe" init_done 0
+  !insertmacro UnselectSection ${SecServer}
+  init_done:
+FunctionEnd
+
+; Avec /RELANCER (mise à jour depuis l'application), on rouvre Zogmate.
+Function .onInstSuccess
+  IfSilent 0 success_done
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/RELANCER" $1
+  IfErrors success_done
+  Call LaunchApp
+  success_done:
+FunctionEnd
 
 Section "Uninstall"
   nsExec::Exec 'netsh advfirewall firewall delete rule name="Zogmate Serveur"'

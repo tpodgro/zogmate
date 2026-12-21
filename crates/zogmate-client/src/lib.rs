@@ -9,4 +9,5 @@ pub mod screen;
 pub mod session;
 pub mod share_audio;
 pub mod sounds;
+pub mod update;
 pub mod video;

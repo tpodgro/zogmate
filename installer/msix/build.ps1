@@ -49,7 +49,7 @@ $manifest = $manifest.Replace("@PUBLISHER_DISPLAY_NAME@", $display).Replace("@VE
 # Index des icônes par taille (resources.pri).
 Push-Location $work
 try {
-    & $makepri createconfig /cf priconfig.xml /dl en-US /pv 10.0.0 /o
+    & $makepri createconfig /cf priconfig.xml /dq en-US /pv 10.0.0 /o
     if ($LASTEXITCODE -ne 0) { throw "makepri createconfig a échoué" }
     & $makepri new /pr . /cf priconfig.xml /mn AppxManifest.xml /of resources.pri /o
     if ($LASTEXITCODE -ne 0) { throw "makepri new a échoué" }

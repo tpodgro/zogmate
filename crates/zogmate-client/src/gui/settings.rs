@@ -90,6 +90,8 @@ pub struct Settings {
     pub language: String,
     /// Garder les appareils du même compte synchronisés.
     pub sync_devices: bool,
+    /// Vérifier au lancement si une nouvelle version est publiée.
+    pub check_updates: bool,
     /// Dernière modification des réglages partagés (secondes Unix).
     pub account_updated: u64,
 }
@@ -132,6 +134,7 @@ impl Default for Settings {
             direct_calls: true,
             language: "auto".into(),
             sync_devices: false,
+            check_updates: true,
             account_updated: 0,
         }
     }

@@ -46,13 +46,15 @@ chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 openh264 = "0.9.10"
 mp4 = "0.14.0"
 symphonia = { version = "0.5", default-features = false, features = ["aac"] }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+serde_json = "1.0.157"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = { version = "0.13", features = ["randr"] }
 
 [target.'cfg(windows)'.dependencies]
 wasapi = "0.28.0"
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Graphics_Dwm", "Win32_Storage_Xps", "Win32_System_Threading", "Win32_Globalization"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Graphics_Dwm", "Win32_Storage_Xps", "Win32_System_Threading", "Win32_Globalization", "Win32_UI_Shell"] }
 
 [dev-dependencies]
 mainline = "8"

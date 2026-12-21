@@ -21,6 +21,17 @@ ce que vous lui demandez de faire :
   salon privé est déposée de la même façon, chiffrée avec une clé connue de
   vos seuls amis. Un appel va directement de votre machine à celle de votre
   ami, qui voit donc votre adresse IP.
+- **Mises à jour** (désactivables dans Réglages, Apparence) : au lancement
+  puis toutes les six heures, l'application demande à GitHub
+  (`api.github.com`) le numéro de la dernière version publiée. GitHub voit
+  votre adresse IP et le numéro de version de l'application, rien d'autre.
+  Le fichier de mise à jour est téléchargé depuis GitHub quand vous cliquez
+  sur « Mettre à jour ». La version du Microsoft Store ne fait pas cette
+  demande : le Store s'en charge.
+- **Mes appareils** : un code d'appairage ou la synchronisation déposent
+  votre compte ou vos réglages, chiffrés, dans la même table de hachage
+  distribuée. Seul le détenteur du code, ou de la clé de votre compte, peut
+  les lire.
 
 Vos réglages, votre liste d'amis et votre clé d'identité restent sur votre
 ordinateur (`%APPDATA%\Zogmate` sous Windows). L'installeur n'envoie rien ;
