@@ -72,7 +72,9 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   installer, à l'adresse `https://adresse-du-serveur:9987`. La page reprend
   l'interface de l'application : mêmes panneaux, mêmes menus, mêmes thèmes,
   mêmes gestes (voix, chat, fichiers, amis, modération, visionnage des
-  partages d'écran).
+  partages d'écran). Sur téléphone, la discussion prend tout l'écran, les
+  canaux et les membres s'ouvrent dans des tiroirs et les menus montent du
+  bas de l'écran.
 - **Amis sans compte** : chaque ordinateur a un tag unique, du type
   `TOMAZKI#EUW99`. Ajoutez vos amis, voyez quand ils se connectent et sur quel
   serveur vous les avez vus pour la dernière fois. Avec son **code ami**, vous
@@ -194,6 +196,13 @@ un autre a été allumé dans les deux heures qui précèdent.
 
 Le serveur intègre une page web : `https://adresse:9987`. Elle fonctionne avec
 Chrome, Edge et Firefox récents (le micro passe par WebCodecs).
+
+La page s'adapte aux téléphones : un appui sur un canal le rejoint, un appui
+sur une personne ouvre son menu, un appui long sur un canal ouvre ses options,
+et un grand bouton « Maintenir pour parler » remplace la touche du clavier.
+L'écran reste allumé pendant la connexion. Un téléphone qui met le navigateur
+en arrière-plan coupe le micro de la page : c'est une limite des navigateurs
+mobiles, la page se reconnecte au retour.
 
 Sans nom de domaine, le serveur utilise un certificat auto-signé : le
 navigateur affiche un avertissement à la première visite (*Paramètres avancés*

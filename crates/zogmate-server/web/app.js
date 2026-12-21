@@ -213,6 +213,7 @@ function leave(reason) {
   closeMenu();
   $('app').hidden = true;
   $('login').hidden = false;
+  setNav(false); letSleep();
   $('modal').hidden = true;
   const err = $('login-error');
   err.hidden = !reason;
@@ -422,6 +423,7 @@ function onWelcome(v) {
   else if (v.motd) S.chats.set('c', [{ sys: v.motd }]);
   $('login').hidden = true;
   $('app').hidden = false;
+  keepAwake();
   $('server-name').textContent = v.server_name;
   $('server-name').title = v.server_name;
   document.title = `${v.server_name} · Zogmate`;
@@ -986,6 +988,7 @@ function renderPeople() {
   const shown = narrow() ? S.peopleOver : S.showPeople;
   $('app').classList.toggle('no-people', !shown);
   $('btn-people').classList.toggle('on', shown);
+  syncScrim();
   const tabs = $('people-tabs');
   tabs.textContent = '';
   const pending = S.friendRequests.length;
@@ -1073,7 +1076,7 @@ function renderPeople() {
 const narrow = () => innerWidth <= 1000;
 $('btn-people').onclick = (e) => {
   e.stopPropagation();
-  if (narrow()) S.peopleOver = !S.peopleOver;
+  if (narrow()) { S.peopleOver = !S.peopleOver; setNav(false); }
   else { S.showPeople = !S.showPeople; store.set('showPeople', S.showPeople); }
   renderPeople();
 };
@@ -1082,11 +1085,95 @@ document.addEventListener('click', (e) => {
 });
 let wasNarrow = narrow();
 addEventListener('resize', () => {
+  if (!phone()) setNav(false);
   if (narrow() === wasNarrow) return;
   wasNarrow = narrow();
   S.peopleOver = false;
   if (!$('app').hidden) renderPeople();
 });
+
+// --- Téléphone : tiroir des canaux, gestes tactiles, clavier virtuel --------------------------
+// Sous 640 px la discussion occupe tout l'écran ; les canaux s'ouvrent dans un
+// tiroir à gauche et les membres dans un tiroir à droite.
+const phone = () => innerWidth <= 640;
+function setNav(open) {
+  $('app').classList.toggle('nav-open', open);
+  syncScrim();
+}
+function syncScrim() {
+  $('scrim').hidden = !(phone() && ($('app').classList.contains('nav-open') || S.peopleOver));
+}
+$('btn-nav').onclick = (e) => {
+  e.stopPropagation();
+  S.peopleOver = false; renderPeople();
+  setNav(!$('app').classList.contains('nav-open'));
+};
+$('scrim').onclick = () => { setNav(false); if (S.peopleOver) { S.peopleOver = false; renderPeople(); } };
+$('btn-mic2').onclick = () => $('btn-mic').click();
+// Au doigt il n'y a ni double-clic ni clic droit : un appui sur un canal le
+// rejoint, un appui sur une personne ouvre son menu, un appui sur un message
+// montre ses outils. L'appui long ouvre le menu d'un canal.
+let touchInput = false;
+addEventListener('pointerdown', (e) => { touchInput = e.pointerType === 'touch'; }, true);
+const fakeMouse = (type, node, x, y) => node.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+let longPressed = 0;
+document.addEventListener('click', (e) => {
+  if (!touchInput || !(e.target instanceof Element)) return;
+  if (Date.now() - longPressed < 700) return;
+  if (e.target.closest('button, a, input, select, video, audio, img')) return;
+  const chan = e.target.closest('.chan');
+  if (chan) {
+    if (!chan.classList.contains('current')) fakeMouse('dblclick', chan, e.clientX, e.clientY);
+    setNav(false);
+    return;
+  }
+  const who = e.target.closest('.user, .person');
+  if (who) { fakeMouse('contextmenu', who, e.clientX, e.clientY); return; }
+  const msg = e.target.closest('.msg');
+  for (const m of document.querySelectorAll('.msg.sel')) if (m !== msg) m.classList.remove('sel');
+  if (msg && !String(getSelection())) msg.classList.toggle('sel');
+});
+// iOS n'émet pas « contextmenu » sur un appui long : on le fabrique.
+const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+if (IOS) {
+  let timer = 0, at = null;
+  addEventListener('touchstart', (e) => {
+    clearTimeout(timer);
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0], node = e.target instanceof Element && e.target.closest('.chan, .user, .person, .tab, #tree');
+    if (!node) return;
+    at = { x: t.clientX, y: t.clientY };
+    timer = setTimeout(() => { longPressed = Date.now(); fakeMouse('contextmenu', e.target, at.x, at.y); }, 550);
+  }, { passive: true });
+  addEventListener('touchmove', (e) => {
+    const t = e.touches[0];
+    if (at && t && Math.hypot(t.clientX - at.x, t.clientY - at.y) > 10) clearTimeout(timer);
+  }, { passive: true });
+  for (const ev of ['touchend', 'touchcancel']) addEventListener(ev, () => clearTimeout(timer), { passive: true });
+}
+// Hauteur réellement visible : le clavier virtuel ne doit pas recouvrir la zone
+// de saisie ni les menus ouverts en bas d'écran.
+const vv = window.visualViewport;
+function fitViewport() {
+  if (!vv) return;
+  const root = document.documentElement.style;
+  root.setProperty('--app-h', Math.round(vv.height) + 'px');
+  root.setProperty('--kb', Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop)) + 'px');
+  if (vv.offsetTop) scrollTo(0, 0);
+  if (phone() && document.activeElement === $('chat-input')) { const box = $('messages'); box.scrollTop = box.scrollHeight; }
+}
+if (vv) { vv.addEventListener('resize', fitViewport); vv.addEventListener('scroll', fitViewport); fitViewport(); }
+// L'écran reste allumé pendant qu'on est connecté en vocal (téléphone posé sur la table).
+let wakeLock = null;
+async function keepAwake() {
+  if (!('wakeLock' in navigator) || wakeLock || $('app').hidden || document.visibilityState !== 'visible') return;
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release', () => { wakeLock = null; });
+  } catch { wakeLock = null; }
+}
+document.addEventListener('visibilitychange', keepAwake);
+function letSleep() { if (wakeLock) wakeLock.release().catch(() => {}); }
 
 // --- Discussion ----------------------------------------------------------------------------
 function chatKey(msg) {
@@ -1131,7 +1218,7 @@ function selectTab(key) {
   S.tab = key;
   S.unread.delete(key);
   renderTabs(); renderChat();
-  $('chat-input').focus();
+  if (!touchInput) $('chat-input').focus();
 }
 
 function tabLabel(key) {
@@ -1300,7 +1387,7 @@ const EMOJI_TABS = ['🕘', '😀', '👋', '🐶', '🍔', '🚗', '⚽', '💡
 const EMOJI_TAB_NAMES = ['Récents', 'Visages et émotions', 'Personnes et gestes', 'Animaux et nature', 'Nourriture et boissons', 'Voyages et lieux', 'Activités', 'Objets', 'Symboles', 'Drapeaux'];
 function insertEmoji(e) {
   const input = $('chat-input');
-  input.value += e; input.oninput(); input.focus();
+  input.value += e; input.oninput(); if (!touchInput) input.focus();
   const recent = store.get('emojis', []).filter((x) => x !== e);
   recent.unshift(e);
   store.set('emojis', recent.slice(0, 27));
@@ -1354,7 +1441,7 @@ $('btn-emoji').onclick = (ev) => openPicker(ev, (menu) => {
   search.onclick = (e) => e.stopPropagation();
   menu.append(search, tabs, grid);
   fill();
-  search.focus();
+  if (!touchInput) search.focus();
 });
 
 // --- GIF : recherche sur GIPHY. Rien n'est demandé à GIPHY avant l'ouverture de ce panneau,
@@ -1424,7 +1511,7 @@ $('btn-gif').onclick = (ev) => openPicker(ev, (menu) => {
   search.onclick = (e) => e.stopPropagation();
   menu.append(search, grid, credit);
   load();
-  search.focus();
+  if (!touchInput) search.focus();
 });
 $('chat-input').oninput = () => $('btn-send').classList.toggle('ready', !!$('chat-input').value.trim());
 
@@ -1679,6 +1766,11 @@ function renderButtons() {
   deaf.classList.toggle('off', S.deafened);
   $('meter-mark').style.left = Math.max(0, Math.min(100, ((S.settings.threshold + 70) / 70) * 100)) + '%';
   $('meter-mark').hidden = S.settings.mode !== 'vad';
+  const mic2 = $('btn-mic2');
+  setIcon(mic2, S.muted ? 'micOff' : 'mic');
+  mic2.title = micBtn.title;
+  mic2.classList.toggle('off', S.muted);
+  $('ptt-touch').hidden = S.settings.mode !== 'ptt';
   const hint = $('ptt-hint');
   hint.hidden = S.settings.mode !== 'ptt';
   hint.textContent = `Maintenir « ${S.settings.pttKey} » ou ce bouton pour parler`;
@@ -1709,7 +1801,7 @@ $('btn-quit').onclick = confirmLeave;
 $('me-tag').onclick = () => { const me = S.clients.get(S.me); if (me) copy(`${me.nickname}#${tagOf(me.identity)}`, 'Tag copié.'); };
 
 const keyName = (e) => (e.code === 'Space' ? 'Espace' : e.key.length === 1 ? e.key.toUpperCase() : e.key);
-const setPtt = (on) => { pttDown = on; $('ptt-hint').classList.toggle('down', on); };
+const setPtt = (on) => { pttDown = on; $('ptt-hint').classList.toggle('down', on); $('ptt-touch').classList.toggle('down', on); };
 addEventListener('keydown', (e) => {
   if (S.settings.mode === 'ptt' && keyName(e) === S.settings.pttKey && !e.repeat) {
     if (document.activeElement.tagName !== 'INPUT' || e.key.length > 1) { setPtt(true); e.preventDefault(); }
@@ -1717,8 +1809,11 @@ addEventListener('keydown', (e) => {
 });
 addEventListener('keyup', (e) => { if (keyName(e) === S.settings.pttKey) setPtt(false); });
 addEventListener('blur', () => setPtt(false));
-$('ptt-hint').onpointerdown = () => setPtt(true);
-for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) $('ptt-hint').addEventListener(ev, () => setPtt(false));
+for (const id of ['ptt-hint', 'ptt-touch']) {
+  $(id).onpointerdown = () => setPtt(true);
+  $(id).oncontextmenu = (e) => e.preventDefault();
+  for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) $(id).addEventListener(ev, () => setPtt(false));
+}
 
 function openSettings() {
   modal((card, close) => {
@@ -1840,6 +1935,7 @@ setIcon($('btn-settings'), 'gear');
 setIcon($('rail-settings'), 'gear');
 setIcon($('btn-quit'), 'close');
 setIcon($('btn-people'), 'people');
+setIcon($('btn-nav'), 'menu');
 setIcon($('btn-file'), 'clip');
 document.querySelector('.drop-icon').append(icon('download', 48));
 $('nick').value = store.get('nick', '');

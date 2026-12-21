@@ -2,7 +2,8 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#141518">
 <title>Zogmate</title>
 <link rel="icon" href="icon.png">
 <link rel="stylesheet" href="style.css">
@@ -67,12 +68,15 @@
       </div>
     </section>
     <div id="chat-head">
+      <button id="btn-nav" class="ghost" title="Canaux et réglages"></button>
       <nav id="tabs"></nav>
       <span id="topic" class="muted small clip"></span>
+      <button id="btn-mic2" class="ghost"></button>
       <button id="btn-people" class="ghost" title="Afficher ou masquer les membres et les amis"></button>
     </div>
     <div id="messages"></div>
     <div id="uploads"></div>
+    <button type="button" id="ptt-touch" hidden>Maintenir pour parler</button>
     <form id="composer">
       <button type="button" id="btn-file" class="ghost" title="Envoyer un fichier (ou glissez-le dans la fenêtre)"></button>
       <input type="file" id="file-input" multiple hidden>
@@ -88,6 +92,7 @@
   </aside>
 </div>
 
+<div id="scrim" hidden></div>
 <div id="menu" class="menu" hidden></div>
 <div id="modal" class="modal" hidden><div class="card" id="modal-card"></div></div>
 <div id="toasts"></div>
