@@ -1,12 +1,16 @@
 //! Client Zogmate : interface graphique.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[path = "gui/calls.rs"]
+mod calls;
 #[path = "gui/extras.rs"]
 mod extras;
 #[path = "gui/host.rs"]
 mod host;
 #[path = "gui/host_ui.rs"]
 mod host_ui;
+#[path = "gui/player.rs"]
+mod player;
 #[path = "gui/ptt.rs"]
 mod ptt;
 #[path = "gui/settings.rs"]
@@ -119,6 +123,9 @@ struct ServerView {
     roles: Vec<RoleStyle>,
     /// Clés de rendez-vous reçues avec les demandes d'ami.
     friend_keys: HashMap<ClientId, String>,
+    /// Demandes envoyées sans rien afficher, pour échanger les clés de
+    /// rendez-vous avec un ami ajouté avant qu'elles existent.
+    silent_requests: HashSet<ClientId>,
 }
 
 impl ServerView {
@@ -178,6 +185,8 @@ enum ImgState {
 enum Purpose {
     Image(String),
     Open,
+    /// Lire cette vidéo dans le fil de discussion.
+    Play,
     Save,
 }
 
@@ -290,6 +299,9 @@ struct App {
     settings_tab: usize,
     wordmark: [egui::TextureHandle; 2],
     extras: extras::Extras,
+    calls: calls::Calls,
+    /// Vidéo en cours de lecture dans le tchat.
+    video: Option<player::VideoUi>,
 }
 
 impl App {
@@ -403,6 +415,8 @@ impl App {
             settings_tab: 0,
             wordmark,
             extras: extras::Extras::default(),
+            calls: calls::Calls::default(),
+            video: None,
         }
     }
 
@@ -493,6 +507,7 @@ impl App {
             self.page = Page::Home;
         }
         self.extras.preview = None;
+        self.video = None;
         self.textures.clear();
         self.transfers.clear();
         self.downloads.clear();
@@ -560,6 +575,7 @@ impl App {
                             self.toast(format!("Impossible d'ouvrir {} : {e}", file.name), true);
                         }
                     }
+                    Some(Purpose::Play) => self.start_video(&file, &path),
                     Some(Purpose::Save) | None => {
                         self.toast(format!("« {} » enregistré.", file.name), false)
                     }
@@ -628,8 +644,13 @@ impl App {
             let fingerprint = std::mem::take(&mut self.pending_fingerprint);
             let pw = Some(self.form_password.clone()).filter(|p| !p.is_empty());
             let address = self.form_server.trim().to_string();
-            self.settings.remember_server(&address, &server_name, pw);
-            self.settings.save();
+            // Un appel direct n'est pas un serveur à retenir.
+            let call = address.starts_with("appel:")
+                || Some(&address) == self.calls.local_address().as_ref();
+            if !call {
+                self.settings.remember_server(&address, &server_name, pw);
+                self.settings.save();
+            }
             if !rules.is_empty() {
                 let hash = zogmate_proto::identity_of(rules.as_bytes());
                 if self.settings.accepted_rules.get(&fingerprint) != Some(&hash) {
@@ -659,6 +680,7 @@ impl App {
                 sent_requests: HashSet::new(),
                 roles,
                 friend_keys: HashMap::new(),
+                silent_requests: HashSet::new(),
             };
             if !view.motd.is_empty() {
                 view.channel_log.push(Line::Info(view.motd.clone()));
@@ -668,6 +690,7 @@ impl App {
             self.page = Page::Server;
             for c in &present {
                 self.note_friend(c, false);
+                self.exchange_keys(c);
             }
             self.controls.play(Sound::Connected);
             if !self.settings.accept_pokes {
@@ -918,7 +941,12 @@ impl App {
             } => {
                 v.friend_keys.insert(from, rendezvous);
                 // On ignore les réponses à des demandes qu'on n'a pas envoyées.
-                if v.sent_requests.remove(&from)
+                if v.silent_requests.remove(&from) {
+                    v.sent_requests.remove(&from);
+                    if accept && let Some(c) = v.clients.get(&from) {
+                        new_friend = Some(c.clone());
+                    }
+                } else if v.sent_requests.remove(&from)
                     && let Some(c) = v.clients.get(&from)
                 {
                     if accept {
@@ -939,6 +967,7 @@ impl App {
         }
         if let Some(c) = seen {
             self.note_friend(&c, false);
+            self.exchange_keys(&c);
         }
         if let Some(c) = new_friend {
             self.note_friend(&c, true);
@@ -968,6 +997,26 @@ impl App {
         }
     }
 
+    /// Ami connu sans clé de rendez-vous (ajouté avec une ancienne version) :
+    /// une demande silencieuse fait échanger les clés, ce qui permet ensuite
+    /// de s'appeler directement.
+    fn exchange_keys(&mut self, c: &ClientInfo) {
+        let missing = self
+            .settings
+            .friends
+            .iter()
+            .any(|f| f.identity == c.identity && f.rendezvous.is_empty());
+        let Some(v) = &mut self.view else { return };
+        if !missing || c.id == v.me || !v.silent_requests.insert(c.id) {
+            return;
+        }
+        v.sent_requests.insert(c.id);
+        self.send(ClientMsg::FriendRequest {
+            client: c.id,
+            rendezvous: self.settings.rendezvous.clone(),
+        });
+    }
+
     /// Met à jour (ou ajoute) un ami vu sur le serveur courant.
     fn note_friend(&mut self, c: &ClientInfo, add: bool) {
         let Some(v) = &self.view else { return };
@@ -975,6 +1024,7 @@ impl App {
             return;
         }
         let (address, server) = (v.address.clone(), v.name.clone());
+        let call = self.in_call();
         let key = v.friend_keys.get(&c.id).cloned().unwrap_or_default();
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -988,8 +1038,10 @@ impl App {
         {
             Some(f) => {
                 f.name = c.nickname.clone();
-                f.last_server = address;
-                f.last_server_name = server;
+                if !call {
+                    f.last_server = address;
+                    f.last_server_name = server;
+                }
                 f.last_seen = now;
                 if !key.is_empty() {
                     f.rendezvous = key;
@@ -998,8 +1050,8 @@ impl App {
             None if add => self.settings.friends.push(settings::Friend {
                 identity: c.identity.clone(),
                 name: c.nickname.clone(),
-                last_server: address,
-                last_server_name: server,
+                last_server: if call { String::new() } else { address },
+                last_server_name: if call { String::new() } else { server },
                 last_seen: now,
                 rendezvous: key,
             }),
@@ -1075,6 +1127,48 @@ impl App {
             file: file.clone(),
             dest: path,
         });
+    }
+
+    /// Lit une vidéo dans le fil (ou met en pause celle qui joue déjà).
+    fn play_video(&mut self, file: &FileInfo) {
+        if !zogmate_proto::valid_file_id(&file.id) {
+            return;
+        }
+        if let Some(v) = &self.video
+            && v.file_id == file.id
+        {
+            v.toggle();
+            return;
+        }
+        let path = Self::cache_path(file);
+        if path.exists() {
+            self.start_video(file, &path);
+            return;
+        }
+        self.downloads.insert(path.clone(), Purpose::Play);
+        self.cmd(Command::Download {
+            file: file.clone(),
+            dest: path,
+        });
+    }
+
+    fn start_video(&mut self, file: &FileInfo, path: &std::path::Path) {
+        self.video = None;
+        match player::VideoUi::open(
+            &file.id,
+            path,
+            self.settings.output_device.clone(),
+            &self.ctx,
+        ) {
+            Ok(v) => self.video = Some(v),
+            Err(e) => {
+                // Format que le lecteur intégré ne connaît pas : lecteur du système.
+                tracing::info!("lecteur intégré : {e:#}");
+                if let Err(e) = open::that(path) {
+                    self.toast(format!("Impossible d'ouvrir {} : {e}", file.name), true);
+                }
+            }
+        }
     }
 
     fn save_file(&mut self, file: &FileInfo) {
@@ -1188,6 +1282,7 @@ impl eframe::App for App {
             self.dialog = Dialog::ConfirmLeave;
         }
         self.host_tick(ctx);
+        self.calls_tick(ctx);
         self.extras_tick(ctx, frame);
         if self.page == Page::Server && self.view.is_none() {
             self.page = Page::Home;
@@ -1208,6 +1303,7 @@ impl eframe::App for App {
         self.ui_settings(ctx);
         self.ui_dialog(ctx);
         self.ui_poke_banner(ctx);
+        self.ui_call_banner(ctx);
         self.ui_toasts(ctx);
         self.ui_drop_overlay(ctx);
     }
@@ -1493,7 +1589,7 @@ impl App {
                                     let mut lost = false;
                                     ui.horizontal(|ui| {
                                         for (label, value, hint, pw) in [
-                                            ("Adresse du serveur", &mut self.form_server, "82.64.10.20 ou mon-serveur.fr", false),
+                                            ("Adresse du serveur", &mut self.form_server, "Nom#CODE ou adresse IP", false),
                                             ("Pseudo", &mut self.settings.nickname, "", false),
                                             ("Mot de passe (si demandé)", &mut self.form_password, "", true),
                                         ] {
@@ -1732,28 +1828,72 @@ impl App {
         let name = v.name.clone();
         let web_port = v.web_port;
         let fav = self.settings.is_favorite(&address);
-        if ui
-            .button(if fav {
-                "★  Retirer des favoris"
-            } else {
-                "☆  Ajouter aux favoris"
-            })
-            .clicked()
+        let call = self.in_call();
+        // Sur le serveur que j'héberge, l'invitation porte son nom public
+        // (ou l'adresse Internet), pas l'adresse locale 127.0.0.1.
+        let mine = self
+            .hosting
+            .running()
+            .filter(|_| address == self.hosting.local_address());
+        let invite = match &mine {
+            Some(run) => run.name.as_ref().map(|(n, _)| n.clone()).or_else(|| {
+                let reach = run.reach.lock().ok()?.clone()?;
+                reach.share_ip.map(|ip| {
+                    if run.port == zogmate_proto::DEFAULT_PORT {
+                        ip.to_string()
+                    } else {
+                        format!("{ip}:{}", run.port)
+                    }
+                })
+            }),
+            None => Some(address.clone()),
+        };
+        let named = address.contains('#');
+        if call {
+            ui.label(
+                RichText::new("Appel direct, chiffré de bout en bout")
+                    .color(pal().dim)
+                    .small(),
+            );
+            ui.label(
+                RichText::new("Pour inviter : accueil, double-clic sur un ami")
+                    .color(pal().dim)
+                    .small(),
+            );
+        }
+        if !call
+            && mine.is_none()
+            && ui
+                .button(if fav {
+                    "★  Retirer des favoris"
+                } else {
+                    "☆  Ajouter aux favoris"
+                })
+                .clicked()
         {
             self.settings.set_favorite(&address, &name, !fav);
             self.settings.save();
             ui.close();
         }
-        if ui
-            .button("🔗  Copier le lien d'invitation")
-            .on_hover_text("Lien zogmate:// : ouvre l'application et rejoint ce serveur")
-            .clicked()
+        if !call
+            && let Some(invite) = &invite
+            && ui
+                .button(if invite.contains('#') {
+                    "🔗  Copier le nom du serveur"
+                } else {
+                    "🔗  Copier l'adresse d'invitation"
+                })
+                .on_hover_text(format!("{invite}\nÀ coller dans « Rejoindre un serveur »"))
+                .clicked()
         {
-            ui.ctx().copy_text(format!("zogmate://{address}"));
-            self.toast("Lien d'invitation copié.", false);
+            ui.ctx().copy_text(invite.clone());
+            self.toast("Invitation copiée.", false);
             ui.close();
         }
         if web_port != 0
+            && !call
+            && !named
+            && mine.is_none()
             && ui
                 .button("🌐  Copier le lien navigateur")
                 .on_hover_text("Permet de rejoindre depuis un navigateur, sans rien installer")
@@ -2108,6 +2248,8 @@ impl App {
             self.form_server = address;
             self.form_password = password;
             self.connect(ctx);
+        } else if let Action::Call(identity) = a {
+            self.call_friend(ctx, &identity);
         } else {
             self.apply(a);
         }
@@ -2239,6 +2381,7 @@ impl App {
             Action::Toast(text) => self.toast(text, false),
             Action::OpenSettings => self.settings_open = true,
             Action::Leave => self.dialog = Dialog::ConfirmLeave,
+            Action::Call(_) => {}
             Action::AskPoke(client) => {
                 self.dialog = Dialog::Poke {
                     client,
@@ -2575,6 +2718,7 @@ impl App {
             ChatTab::Channel => "Aucun message pour l'instant. Dites bonjour !",
         };
         let images = &self.images;
+        let video = &mut self.video;
         let my_identity = self.my_identity.as_str();
         let can_delete_all = v.perms.delete_messages;
         let pointer = ui.ctx().pointer_hover_pos();
@@ -2634,7 +2778,7 @@ impl App {
                                     ui.add(egui::Label::new(&m.text).wrap().selectable(true));
                                 }
                                 if let Some(f) = &m.file {
-                                    draw_attachment(ui, f, images, &mut file_actions);
+                                    draw_attachment(ui, f, images, video, &mut file_actions);
                                 }
                             });
                         });
@@ -2763,6 +2907,7 @@ impl App {
                         self.open_file(&file);
                     }
                 }
+                FileAct::Play => self.play_video(&file),
                 FileAct::Save => self.save_file(&file),
                 FileAct::KeepGif => self.keep_gif(&file),
             }
@@ -2994,7 +3139,10 @@ impl App {
                 changed |= ui.add_enabled(s.accept_pokes, egui::Checkbox::new(&mut s.poke_shake, "Un poke fait trembler la fenêtre")).changed();
                 ui.add_space(10.0);
                 ui.heading("Appels directs");
-                changed |= ui.checkbox(&mut s.direct_calls, "Recevoir les appels directs de mes amis").on_hover_text("Ouvre un port sur votre box pour que vos amis puissent vous appeler sans serveur").changed();
+                changed |= ui.checkbox(&mut s.direct_calls, "Appels directs entre amis (sans serveur)").on_hover_text("Ouvre un port sur votre box pour que vos amis puissent vous joindre directement. Seuls vos amis peuvent appeler.").changed();
+                let (ok, status) = self.calls.status();
+                ui.label(RichText::new(status).color(if ok { pal().green } else { pal().dim }).small());
+                ui.label(RichText::new("Pour appeler : accueil, double-clic sur un ami. La conversation va directement d'un PC à l'autre, chiffrée de bout en bout.").color(pal().dim).small());
                 }
               });
               });
@@ -3541,6 +3689,8 @@ enum Action {
     OpenSettings,
     Leave,
     AskPoke(ClientId),
+    /// Appelle un ami directement, ou l'invite dans l'appel en cours.
+    Call(String),
     DeleteMessage(u64),
     OpenServer,
 }
@@ -3840,6 +3990,8 @@ fn safe_to_open(f: &FileInfo) -> bool {
 
 enum FileAct {
     Open,
+    /// Lire la vidéo sur place.
+    Play,
     Save,
     /// Garder ce GIF dans ma collection.
     KeepGif,
@@ -3849,6 +4001,7 @@ fn draw_attachment(
     ui: &mut egui::Ui,
     f: &FileInfo,
     images: &HashMap<String, ImgState>,
+    playing: &mut Option<player::VideoUi>,
     actions: &mut Vec<(FileAct, FileInfo)>,
 ) {
     if f.is_image() {
@@ -3904,8 +4057,17 @@ fn draw_attachment(
     } else {
         "📄"
     };
+    if video
+        && let Some(v) = playing
+        && v.file_id == f.id
+    {
+        if v.ui(ui) {
+            *playing = None;
+        }
+        return;
+    }
     if video {
-        // Vignette cliquable : la lecture se fait dans le lecteur du système.
+        // Vignette cliquable : la lecture se fait sur place.
         let size = egui::vec2(ui.available_width().min(360.0), 150.0);
         let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
         let hovered = r.hovered();
@@ -3937,9 +4099,13 @@ fn draw_attachment(
         );
         let r = r.on_hover_text("Lire la vidéo (clic droit pour l'enregistrer)");
         if r.clicked() {
-            actions.push((FileAct::Open, f.clone()));
+            actions.push((FileAct::Play, f.clone()));
         }
         r.context_menu(|ui| {
+            if ui.button("Ouvrir avec le lecteur du système").clicked() {
+                actions.push((FileAct::Open, f.clone()));
+                ui.close();
+            }
             if ui.button("Enregistrer sous…").clicked() {
                 actions.push((FileAct::Save, f.clone()));
                 ui.close();

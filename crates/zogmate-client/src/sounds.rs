@@ -26,11 +26,13 @@ pub enum Sound {
     Friend,
     /// Quelqu'un me poke : volontairement insistant.
     Poke,
+    /// Appel direct entrant (répété tant que ça sonne).
+    Ring,
     Error,
 }
 
 impl Sound {
-    pub const ALL: [Sound; 12] = [
+    pub const ALL: [Sound; 14] = [
         Sound::Connected,
         Sound::Join,
         Sound::Leave,
@@ -42,6 +44,8 @@ impl Sound {
         Sound::Undeafen,
         Sound::ShareStart,
         Sound::Friend,
+        Sound::Poke,
+        Sound::Ring,
         Sound::Error,
     ];
 
@@ -65,6 +69,12 @@ impl Sound {
                 (880.0, 140, 70),
                 (1174.7, 210, 70),
                 (1568.0, 280, 220),
+            ],
+            Sound::Ring => &[
+                (659.25, 0, 180),
+                (783.99, 170, 180),
+                (987.77, 340, 180),
+                (783.99, 510, 320),
             ],
             Sound::Error => &[(311.13, 0, 140), (233.08, 120, 260)],
         }
@@ -127,7 +137,7 @@ mod tests {
         for s in Sound::ALL {
             let data = s.render();
             let secs = data.len() as f32 / SAMPLE_RATE as f32;
-            assert!((0.1..0.8).contains(&secs), "{s:?} dure {secs} s");
+            assert!((0.1..1.0).contains(&secs), "{s:?} dure {secs} s");
             let peak = data.iter().fold(0f32, |m, v| m.max(v.abs()));
             assert!(peak > 0.05 && peak < 0.6, "{s:?} crête {peak}");
             // Pas de clic à la fin : le son s'éteint.

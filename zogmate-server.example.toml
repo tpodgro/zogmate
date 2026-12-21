@@ -37,6 +37,10 @@ public_ip_lookup = true
 stun_server = "stun.l.google.com:19302"
 
 # Client web : rejoindre depuis un navigateur à https://adresse:9987
+# Publie l'adresse (chiffrée) dans l'annuaire décentralisé : vos amis se
+# connectent avec le nom du serveur (Nom#CODE) au lieu d'une adresse IP.
+announce = true
+
 web = true
 web_port = 0                  # 0 = même numéro que le port UDP
 # Certificat reconnu (Let's Encrypt) pour éviter l'avertissement du navigateur :

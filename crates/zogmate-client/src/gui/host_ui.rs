@@ -214,6 +214,17 @@ impl App {
                                                 ui.add(egui::Label::new(RichText::new(text).color(p.text)).wrap());
                                             });
                                             ui.add_space(4.0);
+                                            if let Some((name, status)) = &run.name {
+                                                use zogmate_server::names::Published;
+                                                let hint = match status.lock().map(|s| s.clone()).unwrap_or_default() {
+                                                    Published::Ok => "À donner à vos amis à la place de l'adresse IP : il suit le serveur si votre adresse change".to_string(),
+                                                    Published::Pending => "Publication dans l'annuaire en cours…".to_string(),
+                                                    Published::Failed(e) => format!("Pas encore publié ({e}) : nouvel essai automatique"),
+                                                };
+                                                if share_row(ui, "Nom du serveur", name, &hint) {
+                                                    copied = Some("Nom du serveur copié.");
+                                                }
+                                            }
                                             if let Some(ip) = r.share_ip.filter(|_| !r.shared_address) {
                                                 if share_row(ui, "Adresse Internet", &format!("{ip}{suffix}"), "Adresse directe de ce PC") {
                                                     copied = Some("Adresse copiée.");
@@ -296,6 +307,13 @@ impl App {
                                     });
                                     changed |= ui.checkbox(&mut cfg.upnp, "Ouvrir automatiquement le port sur la box (UPnP, NAT-PMP)").changed();
                                     changed |= ui.checkbox(&mut cfg.web, "Autoriser l'accès depuis un navigateur").changed();
+                                    changed |= ui
+                                        .checkbox(&mut cfg.announce, "Publier le nom du serveur (pour se connecter sans adresse IP)")
+                                        .on_hover_text(
+                                            "L'adresse est déposée chiffrée dans un annuaire décentralisé : seul quelqu'un \
+                                             qui connaît le nom du serveur peut la retrouver.",
+                                        )
+                                        .changed();
                                 });
                             });
                             if changed {

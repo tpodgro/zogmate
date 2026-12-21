@@ -401,6 +401,16 @@ pub enum ClientMsg {
     GetSettings,
     /// Modifie les réglages du serveur (administrateur).
     UpdateSettings(ServerSettings),
+    /// Appel direct : envoyé à la place de `Hello` au salon privé d'un ami
+    /// pour le faire sonner. `ticket` indique où rejoindre l'appel.
+    Ring {
+        nickname: String,
+        ticket: String,
+    },
+    /// Appel direct : laisse entrer cette identité dans le salon (invitation).
+    Allow {
+        identity: String,
+    },
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.

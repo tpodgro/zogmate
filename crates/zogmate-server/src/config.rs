@@ -31,6 +31,9 @@ pub struct Config {
     pub public_ip_lookup: bool,
     /// Serveur STUN utilisé pour connaître l'adresse publique.
     pub stun_server: String,
+    /// Publie l'adresse du serveur, chiffrée, dans l'annuaire décentralisé :
+    /// on peut alors le rejoindre avec son nom (`Nom#CODE`) plutôt qu'une IP.
+    pub announce: bool,
     /// Client web : permet de rejoindre le serveur depuis un navigateur (HTTPS).
     pub web: bool,
     /// Port TCP du client web (0 = même numéro que le port UDP).
@@ -109,6 +112,7 @@ impl Default for Config {
             upnp: true,
             public_ip_lookup: true,
             stun_server: "stun.l.google.com:19302".into(),
+            announce: true,
             web: true,
             web_port: 0,
             web_cert: None,

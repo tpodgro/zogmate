@@ -1,0 +1,355 @@
+//! Noms de serveur : se connecter avec `MonServeur#K7QF2M9XPA` plutôt
+//! qu'avec une adresse IP.
+//!
+//! Il n'y a pas de serveur central. L'adresse courante du serveur est
+//! déposée dans l'annuaire décentralisé « Mainline DHT » (celui de
+//! BitTorrent, des millions de nœuds), sous une clé dérivée du code et
+//! **chiffrée** avec ce même code : seul quelqu'un qui connaît le nom peut
+//! retrouver l'adresse. Le code est par ailleurs le début de l'empreinte du
+//! certificat du serveur, vérifiée à la connexion : personne ne peut se
+//! faire passer pour le serveur, même en déposant une fausse adresse.
+//!
+//! Le même mécanisme sert aux appels directs entre amis, avec comme secret
+//! la clé de rendez-vous que deux amis se sont échangée.
+
+use anyhow::{Context, Result, anyhow, bail};
+use mainline::{Dht, MutableItem, SigningKey, async_dht::AsyncDht};
+use ring::aead;
+use sha2::{Digest, Sha256};
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// Longueur du code (base 32 : 50 bits de l'empreinte du certificat).
+pub const CODE_LEN: usize = 10;
+const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/// Code d'un serveur, dérivé de l'empreinte de son certificat.
+pub fn code_of(fingerprint: &str) -> String {
+    let mut bits: u64 = 0;
+    for c in fingerprint
+        .chars()
+        .filter(|c| c.is_ascii_hexdigit())
+        .take(13)
+    {
+        bits = (bits << 4) | c.to_digit(16).unwrap_or(0) as u64;
+    }
+    // 13 chiffres hexadécimaux = 52 bits ; on garde les 50 premiers.
+    bits >>= 2;
+    (0..CODE_LEN)
+        .map(|i| ALPHABET[((bits >> (45 - i * 5)) & 31) as usize] as char)
+        .collect()
+}
+
+/// Nom à partager : `Nom-du-serveur#CODE`. Seul le code compte pour se
+/// connecter ; le nom devant est là pour s'y retrouver.
+pub fn share_name(name: &str, fingerprint: &str) -> String {
+    let mut slug = String::new();
+    for c in name.trim().chars() {
+        if c.is_alphanumeric() {
+            slug.push(c);
+        } else if !slug.ends_with('-') && !slug.is_empty() {
+            slug.push('-');
+        }
+    }
+    let slug: String = slug.trim_end_matches('-').chars().take(24).collect();
+    let slug = if slug.is_empty() {
+        "Serveur".to_string()
+    } else {
+        slug
+    };
+    format!("{slug}#{}", code_of(fingerprint))
+}
+
+/// Code contenu dans une adresse saisie (`Nom#CODE`, `#CODE`), s'il y en a un.
+pub fn parse_code(address: &str) -> Option<String> {
+    let (_, code) = address.trim().rsplit_once('#')?;
+    let code = zogmate_proto::normalize_tag(code);
+    (code.len() == CODE_LEN && code.bytes().all(|b| ALPHABET.contains(&b))).then_some(code)
+}
+
+/// Secret d'annuaire d'un serveur public (connu de qui a son nom).
+pub fn server_secret(code: &str) -> String {
+    format!("zogmate-serveur:{code}")
+}
+
+/// Secret d'annuaire d'une personne (sa clé de rendez-vous, donnée à ses amis).
+pub fn friend_secret(rendezvous: &str) -> String {
+    format!("zogmate-ami:{rendezvous}")
+}
+
+fn derive(label: &str, secret: &str) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(label.as_bytes());
+    h.update([0]);
+    h.update(secret.as_bytes());
+    h.finalize().into()
+}
+
+fn seal(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>> {
+    let key = aead::LessSafeKey::new(
+        aead::UnboundKey::new(&aead::CHACHA20_POLY1305, key).map_err(|_| anyhow!("clé"))?,
+    );
+    let mut nonce = [0u8; 12];
+    getrandom::fill(&mut nonce).map_err(|e| anyhow!("aléa : {e}"))?;
+    let mut data = plain.to_vec();
+    key.seal_in_place_append_tag(
+        aead::Nonce::assume_unique_for_key(nonce),
+        aead::Aad::empty(),
+        &mut data,
+    )
+    .map_err(|_| anyhow!("chiffrement"))?;
+    let mut out = nonce.to_vec();
+    out.extend_from_slice(&data);
+    Ok(out)
+}
+
+fn open(key: &[u8; 32], sealed: &[u8]) -> Option<Vec<u8>> {
+    if sealed.len() < 12 + 16 {
+        return None;
+    }
+    let key = aead::LessSafeKey::new(aead::UnboundKey::new(&aead::CHACHA20_POLY1305, key).ok()?);
+    let nonce = aead::Nonce::try_assume_unique_for_key(&sealed[..12]).ok()?;
+    let mut data = sealed[12..].to_vec();
+    let plain = key
+        .open_in_place(nonce, aead::Aad::empty(), &mut data)
+        .ok()?;
+    Some(plain.to_vec())
+}
+
+fn encode(addrs: &[SocketAddr]) -> String {
+    addrs
+        .iter()
+        .take(6)
+        .map(|a| a.to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn decode(text: &str) -> Vec<SocketAddr> {
+    text.lines()
+        .filter_map(|l| l.trim().parse().ok())
+        .take(6)
+        .collect()
+}
+
+/// Accès à l'annuaire décentralisé.
+pub struct Directory {
+    dht: AsyncDht,
+}
+
+impl Directory {
+    /// Rejoint l'annuaire. `bootstrap` : nœuds d'entrée (tests) ; sinon ceux
+    /// du réseau public.
+    pub fn start(bootstrap: Option<&[String]>) -> Result<Self> {
+        let mut builder = Dht::builder();
+        if let Some(nodes) = bootstrap {
+            builder.bootstrap(nodes);
+        }
+        let dht = builder.build().context("démarrage de l'annuaire")?;
+        Ok(Self {
+            dht: dht.as_async(),
+        })
+    }
+
+    async fn ready(&self) -> Result<()> {
+        if !self.dht.bootstrapped().await {
+            bail!("annuaire injoignable (pas d'accès à Internet, ou UDP bloqué)");
+        }
+        Ok(())
+    }
+
+    /// Dépose les adresses, chiffrées, sous la clé dérivée de `secret`.
+    pub async fn publish(&self, secret: &str, addrs: &[SocketAddr]) -> Result<()> {
+        self.ready().await?;
+        let signer = SigningKey::from_bytes(&derive("zogmate-signature", secret));
+        let value = seal(
+            &derive("zogmate-chiffrement", secret),
+            encode(addrs).as_bytes(),
+        )?;
+        let seq = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let item = MutableItem::new(signer, &value, seq, None);
+        self.dht
+            .put_mutable(item, None)
+            .await
+            .map_err(|e| anyhow!("publication dans l'annuaire : {e}"))?;
+        Ok(())
+    }
+
+    /// Retrouve les adresses déposées sous `secret` (les plus récentes).
+    pub async fn resolve(&self, secret: &str) -> Result<Vec<SocketAddr>> {
+        self.ready().await?;
+        let signer = SigningKey::from_bytes(&derive("zogmate-signature", secret));
+        let public = signer.verifying_key().to_bytes();
+        let item = self.dht.get_mutable_most_recent(&public, None).await;
+        let Some(item) = item else {
+            return Ok(Vec::new());
+        };
+        let plain = open(&derive("zogmate-chiffrement", secret), item.value())
+            .ok_or_else(|| anyhow!("entrée d'annuaire illisible"))?;
+        Ok(decode(&String::from_utf8_lossy(&plain)))
+    }
+}
+
+/// Annuaire partagé par tout le programme (un seul nœud, démarré au besoin).
+/// `ZOGMATE_DHT_BOOTSTRAP` (adresses séparées par des virgules) remplace les
+/// nœuds d'entrée publics, pour les essais.
+pub fn directory() -> Result<Arc<Directory>> {
+    static SHARED: OnceLock<Mutex<Option<Arc<Directory>>>> = OnceLock::new();
+    let mut slot = SHARED
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .map_err(|_| anyhow!("annuaire indisponible"))?;
+    if let Some(d) = slot.as_ref() {
+        return Ok(d.clone());
+    }
+    let custom: Option<Vec<String>> = std::env::var("ZOGMATE_DHT_BOOTSTRAP").ok().map(|v| {
+        v.split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    });
+    let dir = Arc::new(Directory::start(custom.as_deref())?);
+    *slot = Some(dir.clone());
+    Ok(dir)
+}
+
+/// État de la publication, pour l'afficher.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Published {
+    #[default]
+    Pending,
+    Ok,
+    Failed(String),
+}
+
+/// Publie régulièrement l'adresse sous `secret`. `addresses` est appelée à
+/// chaque tour (l'adresse publique peut changer). Les entrées de l'annuaire
+/// expirent au bout de deux heures environ : on republie toutes les 20 min.
+pub async fn announce_loop(
+    secret: String,
+    addresses: impl Fn() -> Vec<SocketAddr> + Send + Sync + 'static,
+    status: Arc<Mutex<Published>>,
+) {
+    let addresses = Arc::new(addresses);
+    let mut failures = 0u32;
+    loop {
+        let lookup = addresses.clone();
+        let addrs = tokio::task::spawn_blocking(move || lookup())
+            .await
+            .unwrap_or_default();
+        let result = async {
+            if addrs.is_empty() {
+                bail!("adresse de cette machine inconnue");
+            }
+            directory()?.publish(&secret, &addrs).await
+        }
+        .await;
+        let wait = match &result {
+            Ok(()) => {
+                failures = 0;
+                Duration::from_secs(20 * 60)
+            }
+            Err(e) => {
+                tracing::debug!("annuaire : {e:#}");
+                failures += 1;
+                Duration::from_secs(30 * failures.min(10) as u64)
+            }
+        };
+        if let Ok(mut s) = status.lock() {
+            *s = match result {
+                Ok(()) => Published::Ok,
+                Err(e) => Published::Failed(format!("{e:#}")),
+            };
+        }
+        tokio::time::sleep(wait).await;
+    }
+}
+
+/// Adresses à publier pour un serveur qui écoute sur `port` : l'adresse
+/// publique (STUN) puis celle du réseau local, pour les proches sous le
+/// même toit.
+pub fn machine_addresses(port: u16, stun: &str, lookup_public: bool) -> Vec<SocketAddr> {
+    let mut out: Vec<SocketAddr> = Vec::new();
+    let local = crate::upnp::local_ip_towards("1.1.1.1:53".parse().unwrap());
+    let behind_box = local.is_some_and(crate::host::is_private);
+    let public: Option<IpAddr> = if behind_box && lookup_public {
+        crate::upnp::public_ip(stun)
+    } else {
+        None
+    };
+    for ip in [public, local].into_iter().flatten() {
+        let addr = SocketAddr::new(ip, port);
+        if !out.contains(&addr) {
+            out.push(addr);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codes() {
+        let fp = "AB:CD:EF:01:23:45:67:89:AB:CD";
+        let code = code_of(fp);
+        assert_eq!(code.len(), CODE_LEN);
+        assert_eq!(code, code_of(&fp.to_lowercase().replace(':', "")));
+        assert_ne!(code, code_of("AB:CD:EF:01:23:55:67:89"));
+        let name = share_name("Les copains d'abord !", fp);
+        assert_eq!(name, format!("Les-copains-d-abord#{code}"));
+        assert_eq!(parse_code(&name), Some(code.clone()));
+        assert_eq!(
+            parse_code(&format!(" #{} ", code.to_lowercase())),
+            Some(code)
+        );
+        assert_eq!(parse_code("82.64.10.20"), None);
+        assert_eq!(parse_code("serveur#court"), None);
+    }
+
+    #[test]
+    fn sealed_addresses() {
+        let key = derive("zogmate-chiffrement", "secret");
+        let addrs: Vec<SocketAddr> = vec![
+            "82.64.10.20:9987".parse().unwrap(),
+            "192.168.1.20:9987".parse().unwrap(),
+        ];
+        let sealed = seal(&key, encode(&addrs).as_bytes()).unwrap();
+        assert!(!sealed.windows(5).any(|w| w == b"82.64"));
+        assert_eq!(
+            decode(&String::from_utf8(open(&key, &sealed).unwrap()).unwrap()),
+            addrs
+        );
+        assert!(open(&derive("zogmate-chiffrement", "autre"), &sealed).is_none());
+    }
+
+    #[test]
+    fn publish_and_resolve_on_a_test_network() {
+        let testnet = mainline::Testnet::new(8).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let a = Directory::start(Some(&testnet.bootstrap)).unwrap();
+            let b = Directory::start(Some(&testnet.bootstrap)).unwrap();
+            let secret = server_secret("K7QF2M9XPA");
+            assert!(b.resolve(&secret).await.unwrap().is_empty());
+            let addrs: Vec<SocketAddr> = vec!["82.64.10.20:9987".parse().unwrap()];
+            a.publish(&secret, &addrs).await.unwrap();
+            assert_eq!(b.resolve(&secret).await.unwrap(), addrs);
+            // Sans le bon nom, rien à trouver.
+            assert!(
+                b.resolve(&server_secret("AAAAAAAAAA"))
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+        });
+    }
+}

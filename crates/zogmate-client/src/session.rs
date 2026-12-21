@@ -178,6 +178,41 @@ impl Drop for Session {
     }
 }
 
+/// Appel direct : fait sonner le salon privé d'un ami (`server` au format
+/// `ami:<clé de rendez-vous>:<identité>`) en lui indiquant où nous rejoindre.
+pub fn ring_blocking(
+    server: &str,
+    home: &std::path::Path,
+    nickname: &str,
+    ticket: &str,
+) -> Result<()> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(async {
+        let c = net::connect(server, home).await?;
+        let (mut send, mut recv) = c.conn.open_bi().await?;
+        write_msg(
+            &mut send,
+            &ClientMsg::Ring {
+                nickname: nickname.to_string(),
+                ticket: ticket.to_string(),
+            },
+        )
+        .await?;
+        let answer = tokio::time::timeout(Duration::from_secs(8), read_msg::<ServerMsg>(&mut recv))
+            .await
+            .context("pas de réponse")??;
+        c.conn.close(0u32.into(), b"");
+        let _ = tokio::time::timeout(Duration::from_secs(1), c.endpoint.wait_idle()).await;
+        match answer {
+            Some(ServerMsg::Notice { .. }) => Ok(()),
+            Some(ServerMsg::Rejected { reason }) => bail!("{reason}"),
+            _ => bail!("réponse inattendue"),
+        }
+    })
+}
+
 #[derive(Clone)]
 struct Ctx {
     events: std::sync::mpsc::Sender<Event>,

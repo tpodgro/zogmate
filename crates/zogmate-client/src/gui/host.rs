@@ -15,6 +15,8 @@ pub struct HostRun {
     pub web_port: Option<u16>,
     /// Accessibilité depuis Internet, connue quelques secondes après le démarrage.
     pub reach: Mutex<Option<Reach>>,
+    /// Nom à partager à la place de l'adresse IP, et état de sa publication.
+    pub name: Option<(String, Arc<Mutex<zogmate_server::names::Published>>)>,
 }
 
 #[derive(Clone)]
@@ -163,6 +165,7 @@ impl Hosting {
                     port: running.addr.port(),
                     web_port: running.web_port,
                     reach: Mutex::new(None),
+                    name: zogmate_server::host::announce(&cfg, &running),
                 });
                 set(&state, HostState::Running(run.clone()));
                 repaint.request_repaint();

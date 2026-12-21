@@ -77,6 +77,35 @@ pub async fn open(cfg: &Config, running: &Running, allow_upnp: bool) -> Reach {
     }
 }
 
+/// Publie l'adresse du serveur dans l'annuaire décentralisé, sous son nom
+/// (voir [`crate::names`]). Renvoie le nom à partager et l'état de la
+/// publication ; `None` si l'option est désactivée.
+pub fn announce(
+    cfg: &Config,
+    running: &Running,
+) -> Option<(
+    String,
+    std::sync::Arc<std::sync::Mutex<crate::names::Published>>,
+)> {
+    if !cfg.announce {
+        return None;
+    }
+    let name = crate::names::share_name(&running.server.settings().name, &running.fingerprint);
+    let secret = crate::names::server_secret(&crate::names::code_of(&running.fingerprint));
+    let status = std::sync::Arc::new(std::sync::Mutex::new(crate::names::Published::Pending));
+    let (port, stun, lookup) = (
+        running.addr.port(),
+        cfg.stun_server.clone(),
+        cfg.public_ip_lookup,
+    );
+    tokio::spawn(crate::names::announce_loop(
+        secret,
+        move || crate::names::machine_addresses(port, &stun, lookup),
+        status.clone(),
+    ));
+    Some((name, status))
+}
+
 /// Arrête proprement : ferme les connexions et retire la redirection de port.
 pub async fn close(running: &Running, reach: &Reach) {
     running

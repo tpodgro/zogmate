@@ -13,6 +13,7 @@ use zogmate_server::config::Config;
 
 struct TestServer {
     addr: String,
+    fingerprint: String,
     key: Option<String>,
     web_port: Option<u16>,
     dir: PathBuf,
@@ -42,6 +43,7 @@ fn server(name: &str, tweak: impl FnOnce(&mut Config)) -> TestServer {
     let running = rt.block_on(async { zogmate_server::start(&cfg, &dir.join("data")).unwrap() });
     TestServer {
         addr: running.addr.to_string(),
+        fingerprint: running.fingerprint.clone(),
         key: running.server.privilege_key(),
         web_port: running.web_port,
         dir,
@@ -490,6 +492,165 @@ fn friend_requests_are_relayed() {
         _ => None,
     });
     assert!(!accept);
+}
+
+#[test]
+fn connects_with_a_server_name() {
+    use zogmate_server::names;
+    // Annuaire d'essai local à la place du réseau public.
+    let testnet = mainline::Testnet::new(8).unwrap();
+    unsafe { std::env::set_var("ZOGMATE_DHT_BOOTSTRAP", testnet.bootstrap.join(",")) };
+
+    let srv = server("names", |_| {});
+    let code = names::code_of(&srv.fingerprint);
+    let name = names::share_name("Les copains", &srv.fingerprint);
+    assert_eq!(name, format!("Les-copains#{code}"));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let addr: std::net::SocketAddr = srv.addr.parse().unwrap();
+    rt.block_on(async {
+        names::directory()
+            .unwrap()
+            .publish(&names::server_secret(&code), &[addr])
+            .await
+            .unwrap();
+    });
+
+    // Le nom suffit pour entrer.
+    let mut by_name = TestServer {
+        addr: name.clone(),
+        fingerprint: srv.fingerprint.clone(),
+        key: None,
+        web_port: None,
+        dir: srv.dir.clone(),
+        _rt: tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap(),
+    };
+    let alice = join(&by_name, "Alice");
+    assert!(alice.me > 0);
+
+    // Un nom inconnu : message clair.
+    by_name.addr = "Inconnu#0000000000".into();
+    let s = connect_as(&by_name, "Bob", None, TransmitMode::Vad);
+    let reason = wait(&s, "refus", |ev| match ev {
+        Event::Disconnected { reason } => Some(reason),
+        _ => None,
+    });
+    assert!(reason.contains("aucun serveur en ligne"), "{reason}");
+
+    // Une fausse adresse déposée sous le nom d'un autre serveur est rejetée :
+    // le code ne correspond pas au certificat présenté.
+    let fake_code = "ZZZZZZZZZZ";
+    rt.block_on(async {
+        names::directory()
+            .unwrap()
+            .publish(&names::server_secret(fake_code), &[addr])
+            .await
+            .unwrap();
+    });
+    by_name.addr = format!("Faux#{fake_code}");
+    let s = connect_as(&by_name, "Carol", None, TransmitMode::Vad);
+    let reason = wait(&s, "usurpation", |ev| match ev {
+        Event::Disconnected { reason } => Some(reason),
+        _ => None,
+    });
+    assert!(reason.contains("n'est pas celui"), "{reason}");
+}
+
+#[test]
+fn direct_call_between_friends() {
+    use zogmate_client::net;
+    let dir = tmp("call");
+    let identity = |nick: &str| {
+        let (cert, _) = net::load_or_create_identity(&dir.join(format!("home-{nick}"))).unwrap();
+        zogmate_proto::identity_of(&cert)
+    };
+    let (alice, bob) = (identity("Alice"), identity("Bob"));
+
+    // Le salon d'Alice présente son certificat d'identité et n'admet que Bob.
+    let data = dir.join("salon");
+    std::fs::create_dir_all(&data).unwrap();
+    for (from, to) in [
+        ("identity-cert.der", "server-cert.der"),
+        ("identity-key.der", "server-key.der"),
+    ] {
+        std::fs::copy(dir.join("home-Alice").join(from), data.join(to)).unwrap();
+    }
+    let cfg = Config {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        upnp: false,
+        web: false,
+        announce: false,
+        ..Default::default()
+    };
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let running = rt.block_on(async { zogmate_server::start(&cfg, &data).unwrap() });
+    running
+        .server
+        .set_lounge([bob.clone()].into_iter().collect());
+    let addr = running.addr;
+    let ticket = format!("appel:{alice}@{addr}");
+    let lounge = |address: String| TestServer {
+        addr: address,
+        fingerprint: String::new(),
+        key: None,
+        web_port: None,
+        dir: dir.clone(),
+        _rt: tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap(),
+    };
+
+    // Bob fait sonner Alice : elle reçoit son invitation, sans qu'il entre.
+    zogmate_client::session::ring_blocking(&ticket, &dir.join("home-Bob"), "Bob", "appel:chez-bob")
+        .unwrap();
+    let rings = running.server.take_rings();
+    assert_eq!(rings.len(), 1);
+    assert_eq!(
+        (rings[0].identity.as_str(), rings[0].ticket.as_str()),
+        (bob.as_str(), "appel:chez-bob")
+    );
+    assert!(running.server.snapshot().is_empty());
+
+    // Une inconnue ne peut ni sonner ni entrer.
+    let err =
+        zogmate_client::session::ring_blocking(&ticket, &dir.join("home-Carol"), "Carol", "x")
+            .unwrap_err();
+    assert!(format!("{err:#}").contains("amis"), "{err:#}");
+    let s = connect_as(&lounge(ticket.clone()), "Carol", None, TransmitMode::Vad);
+    let reason = wait(&s, "refus", |ev| match ev {
+        Event::Disconnected { reason } => Some(reason),
+        _ => None,
+    });
+    assert!(reason.contains("amis"), "{reason}");
+    assert!(running.server.take_rings().is_empty());
+
+    // Bob entre dans l'appel avec l'invitation, puis invite Carol.
+    let bob_in = join(&lounge(ticket.clone()), "Bob");
+    bob_in.s.msg(ClientMsg::Allow {
+        identity: identity("Carol"),
+    });
+    std::thread::sleep(Duration::from_millis(400));
+    let carol_in = join(&lounge(ticket.clone()), "Carol");
+    assert_ne!(carol_in.me, bob_in.me);
+
+    // Une invitation qui annonce une autre identité que celle de la machine
+    // jointe est refusée : on ne parle qu'à la bonne personne.
+    let forged = format!("appel:{bob}@{addr}");
+    let s = connect_as(&lounge(forged), "Dave", None, TransmitMode::Vad);
+    let reason = wait(&s, "usurpation", |ev| match ev {
+        Event::Disconnected { reason } => Some(reason),
+        _ => None,
+    });
+    assert!(reason.contains("n'est pas celle de votre ami"), "{reason}");
+    drop(rt);
 }
 
 fn become_admin(srv: &TestServer, c: &Client) {

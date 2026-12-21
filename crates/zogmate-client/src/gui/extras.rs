@@ -589,6 +589,11 @@ impl App {
     fn friends_list(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let p = pal();
         let connected = self.view.is_some();
+        let call_label = if self.in_call() {
+            "📞  Inviter dans l'appel"
+        } else {
+            "📞  Appeler"
+        };
         if let Some(v) = &self.view {
             for id in &v.friend_requests {
                 let Some(c) = v.clients.get(id) else { continue };
@@ -678,6 +683,15 @@ impl App {
                     actions.push(Action::Join(c.channel));
                     ui.close();
                 }
+                if !self.in_call()
+                    && ui
+                        .button("📞  Appeler")
+                        .on_hover_text("Appel direct, sans passer par un serveur")
+                        .clicked()
+                {
+                    actions.push(Action::Call(f.identity.clone()));
+                    ui.close();
+                }
                 if ui.button("Retirer des amis").clicked() {
                     actions.push(Action::RemoveFriend(f.identity.clone()));
                     ui.close();
@@ -710,13 +724,35 @@ impl App {
                     .view
                     .as_ref()
                     .is_none_or(|v| v.address != f.last_server);
-            let r = r.on_hover_text(format!("{}#{}", f.name, f.tag()));
+            let r = r.on_hover_text(format!(
+                "{}#{}\nDouble-clic : {}",
+                f.name,
+                f.tag(),
+                if self.in_call() {
+                    "l'inviter dans l'appel"
+                } else {
+                    "l'appeler directement"
+                }
+            ));
+            if r.double_clicked() {
+                actions.push(Action::Call(f.identity.clone()));
+            }
             r.context_menu(|ui| {
                 ui.label(
                     RichText::new(format!("{}#{}", f.name, f.tag()))
                         .color(p.dim)
                         .small(),
                 );
+                if ui
+                    .button(call_label)
+                    .on_hover_text(
+                        "Appel direct, chiffré de bout en bout, sans passer par un serveur",
+                    )
+                    .clicked()
+                {
+                    actions.push(Action::Call(f.identity.clone()));
+                    ui.close();
+                }
                 if elsewhere
                     && ui
                         .button(format!("Aller sur {}", f.last_server_name))

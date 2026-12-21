@@ -4,6 +4,7 @@ pub mod config;
 mod conn;
 pub mod host;
 pub mod link;
+pub mod names;
 pub mod state;
 pub mod store;
 pub mod tls;

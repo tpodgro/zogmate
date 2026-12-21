@@ -15,9 +15,9 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
 - **Canaux** : sous-canaux, mots de passe, limites de places, canaux temporaires.
 - **Chat** : par canal avec historique, à tout le serveur, ou en messages
   privés. **Envoi de fichiers** en les glissant n'importe où dans la fenêtre :
-  les images s'affichent dans la conversation ; vidéos, sons et PDF s'ouvrent
-  avec le lecteur de votre système (ils se lisent directement dans le
-  navigateur).
+  les images s'affichent dans la conversation et **les vidéos s'y lisent
+  directement** (MP4 en H.264, avec le son, pause et déplacement) ; sons et
+  PDF s'ouvrent avec le lecteur de votre système.
 - **Tchat comme sur Discord** : collez une image, des fichiers ou un long
   texte (envoyé comme document `message.txt`), émojis, **GIF animés** avec
   votre collection personnelle, suppression de ses messages (et de ceux des
@@ -27,6 +27,12 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
 - **Héberger depuis l'application** : un onglet dédié démarre le serveur sur
   votre PC, ouvre le port, affiche les adresses à partager et qui est
   connecté. Le serveur rejoint vos favoris : s'y connecter le redémarre.
+- **Nom de serveur à la place de l'adresse IP** : un serveur se partage sous
+  la forme `MonServeur#K7QF2M9XTB`. Vos amis tapent ce nom, jamais votre
+  adresse (voir « Noms de serveur » plus bas).
+- **Appels directs** : double-cliquez sur un ami pour l'appeler sans passer
+  par un serveur, d'une machine à l'autre, chiffré de bout en bout. Vous
+  pouvez inviter d'autres amis dans l'appel (voix, tchat, fichiers, écran).
 - **Glisser-déposer des utilisateurs** : un modérateur déplace quelqu'un en le
   faisant glisser sur un canal ; se glisser soi-même revient à changer de canal.
 - **Partage d'écran** : un clic pour partager, un clic pour regarder, avec
@@ -56,9 +62,13 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
 |---|---|---|
 | ![Accueil](assets/screenshots/accueil.png) | ![Hébergement](assets/screenshots/hebergement.png) | ![Client web](assets/screenshots/navigateur.png) |
 
+| Appel direct entre amis | Vidéo lue dans le tchat |
+|---|---|
+| ![Appel](assets/screenshots/appel.png) | ![Vidéo](assets/screenshots/video.png) |
+
 ## Installer (Windows)
 
-Lancez **`Zogmate-Setup-0.5.0.exe`**. Il installe l'application, crée les
+Lancez **`Zogmate-Setup-0.6.0.exe`**. Il installe l'application, crée les
 raccourcis et, si vous cochez « Serveur », ajoute la règle de pare-feu.
 
 Les exécutables ne sont pas signés : Windows SmartScreen peut afficher
@@ -71,8 +81,9 @@ complémentaires* puis *Exécuter quand même*.
 
 1. Dans Zogmate, cliquez sur l'icône **Héberger** (en bas de la barre de
    gauche), choisissez un nom puis **Démarrer le serveur**.
-2. L'onglet affiche l'**adresse à donner à vos amis** (et le lien pour les
-   navigateurs). Le port est ouvert automatiquement sur votre box.
+2. L'onglet affiche le **nom du serveur à donner à vos amis** (du type
+   `MonServeur#K7QF2M9XTB`), ainsi que l'adresse et le lien pour les
+   navigateurs. Le port est ouvert automatiquement sur votre box.
 3. Cliquez sur **Rejoindre mon serveur** : vous y êtes administrateur d'office.
    **Personnaliser** ouvre les paramètres (rôles, permissions, règlement).
 
@@ -95,6 +106,43 @@ clairement quand il les détecte :
   ou rediriger le port UDP 9987 (et TCP 9987 pour le navigateur) à la main ;
 - l'opérateur partage une adresse IP entre plusieurs abonnés (4G/5G, certaines
   offres fibre) : demandez une « IP fixe » ou hébergez sur un VPS.
+
+### Noms de serveur
+
+Plutôt que votre adresse IP, donnez le **nom du serveur** : le nom que vous
+avez choisi, suivi d'un code de dix caractères (`MonServeur#K7QF2M9XTB`).
+Seul le code compte ; il est tiré de l'identité du serveur, donc unique et
+impossible à imiter. Il ne change pas quand votre adresse IP change.
+
+Il n'y a pas de serveur central. Le serveur dépose son adresse courante,
+**chiffrée avec une clé tirée du code**, dans un annuaire décentralisé (la
+table de hachage distribuée « Mainline », un réseau public de millions de
+machines). L'application de vos amis la retrouve avec le code, puis vérifie
+que le serveur joint est bien celui que le code désigne.
+
+Ce que cela protège, et ce que cela ne protège pas :
+
+- votre adresse n'apparaît plus dans vos messages ni dans les captures
+  d'écran, et quelqu'un qui n'a pas le code ne peut pas la retrouver ;
+- une personne qui a le code et se connecte peut techniquement voir l'adresse
+  de la machine qui l'héberge, comme pour tout serveur hébergé chez soi. Pour
+  la cacher même à vos invités, hébergez le serveur sur un VPS.
+
+Sur un serveur en ligne de commande, le nom s'affiche au démarrage ; `announce
+= false` dans la configuration désactive l'annonce.
+
+### Appels directs
+
+Chaque application tient un petit salon privé qui n'accepte que vos amis.
+Double-cliquez sur un ami (ou clic droit, **Appeler**) : son application
+sonne, il répond, et vous voilà dans un appel avec voix, tchat, fichiers et
+partage d'écran. Pendant l'appel, appeler un autre ami l'invite à vous
+rejoindre. La conversation va directement de votre machine à la sienne.
+
+Pour pouvoir s'appeler, deux amis doivent s'être retrouvés une fois sur un
+même serveur avec la version 0.6 ou plus : leurs applications y échangent la
+clé qui leur permet ensuite de se retrouver sans serveur. Les appels directs
+se désactivent dans les réglages.
 
 ### Rejoindre depuis un navigateur
 
@@ -188,6 +236,14 @@ quelqu'un de rang égal ou supérieur.
 - **Amis** : la liste d'amis reste sur votre ordinateur. Le serveur relaie les
   demandes mais ne stocke rien. Un ami est reconnu par sa clé, pas par son
   pseudo : personne ne peut se faire passer pour lui.
+- **Noms de serveur** : l'adresse déposée dans l'annuaire est chiffrée et
+  signée avec des clés tirées du code ; le client refuse tout serveur dont le
+  certificat ne correspond pas au code.
+- **Appels directs** : TLS 1.3 de bout en bout entre les deux machines,
+  identités vérifiées des deux côtés. Le salon n'admet que vos amis (et les
+  personnes qu'un participant invite) ; les autres ne peuvent ni entrer ni
+  faire sonner. L'adresse du salon est chiffrée avec une clé connue de vos
+  seuls amis.
 - **Service Linux durci** : utilisateur dédié sans privilèges, système de
   fichiers en lecture seule hors du dossier de données.
 
@@ -197,7 +253,7 @@ quelqu'un de rang égal ou supérieur.
 |---|---|
 | Serveur, 6 personnes dont 2 navigateurs, voix + partage d'écran | **8 Mo de RAM**, CPU négligeable |
 | Cœur du client (voix + réseau, sans fenêtre) | 7 à 10 Mo |
-| Installeur Windows | 6 Mo |
+| Installeur Windows | 8 Mo |
 | Serveur (binaire) | 5 Mo |
 
 Le serveur ne décode jamais l'audio ni l'image : il relaie des paquets.
@@ -208,8 +264,9 @@ Le serveur ne décode jamais l'audio ni l'image : il relaie des paquets.
 crates/
   zogmate-proto/   protocole (messages, paquets voix, trames d'écran)
   zogmate-server/  serveur : canaux, rôles, relais, fichiers, historique,
-                    ouverture de port, client web (web/)
-  zogmate-client/  cœur du client (audio, réseau, écran) + interface (egui)
+                    ouverture de port, noms de serveur, client web (web/)
+  zogmate-client/  cœur du client (audio, réseau, écran, lecteur vidéo)
+                    + interface (egui), appels directs
 installer/          installeur Windows (NSIS)
 deploy/             installation Linux (systemd)
 ```
@@ -237,9 +294,10 @@ cargo build --release      # target/release/zogmate et zogmate-server
 cargo test                 # tests unitaires + scénarios de bout en bout
 ```
 
-- **Windows** : rien d'autre que Rust.
-- **Linux** : `sudo apt install libasound2-dev` (client).
-- Installeur : `makensis -DVERSION=0.4.0 -DBIN=../target/release installer/zogmate.nsi`
+- **Windows** : Rust et un compilateur C++ (le décodeur vidéo OpenH264 est
+  compilé avec l'application).
+- **Linux** : `sudo apt install libasound2-dev g++` (client).
+- Installeur Windows depuis Linux (MinGW, NSIS) : `installer/build-windows.sh 0.6.0`
 
 ## État et limites connues
 
@@ -247,6 +305,18 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   (GDI) et la touche globale n'ont pas encore été essayées sur une vraie machine.
 - L'ouverture automatique du port n'a pas pu être essayée sur une vraie box
   (seules les parties calculables sont testées automatiquement).
+- Noms de serveur et appels directs : essayés sur un annuaire de test local
+  (deux applications sur une même machine), pas encore sur l'annuaire public
+  réel ni entre deux box. Un nom ou un ami peut mettre quelques secondes à
+  être trouvé, et jusqu'à une minute juste après le démarrage.
+- Appels directs : l'appel est hébergé par celui qui appelle, dont la box doit
+  laisser entrer la connexion (UPnP, comme pour un serveur). Derrière une
+  adresse IP partagée (4G/5G), on peut recevoir un appel mais pas en lancer.
+  Si celui qui a lancé l'appel raccroche, l'appel se termine pour tous.
+- Lecteur vidéo : MP4/MOV en H.264 avec son AAC. Les autres formats (WebM,
+  HEVC, AV1) s'ouvrent dans le lecteur du système. Le son est joué en mono.
+  Le H.264 est un format breveté : le décodeur libre OpenH264 est ici compilé
+  depuis ses sources.
 - Client web : essayé avec Chrome. La voix passe par TCP (WebSocket), donc un
   peu plus sensible aux pertes réseau que l'application. Le navigateur peut
   regarder un partage d'écran mais pas encore partager le sien.
@@ -270,7 +340,7 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - [ ] Annuaire optionnel pour voir ses amis en ligne sur tous les serveurs
 - [ ] Certificat Let's Encrypt automatique pour le client web
 - [ ] Annulation d'écho et contrôle automatique du gain
-- [ ] Lecture des vidéos dans l'application (aujourd'hui : lecteur du système)
+- [ ] Relais optionnel pour les appels quand aucune des deux box ne s'ouvre
 - [ ] Recherche de GIF en ligne, émojis en couleur
 - [ ] Signature des exécutables Windows, mises à jour automatiques
 - [ ] Applications mobiles

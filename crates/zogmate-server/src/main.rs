@@ -152,6 +152,13 @@ async fn run(args: Args) -> Result<()> {
             );
         }
     }
+    if let Some((name, _)) = host::announce(&cfg, &running) {
+        println!();
+        println!("  Nom du serveur     : {name}");
+        println!(
+            "    À donner à la place de l'adresse IP : il suit le serveur si son adresse change."
+        );
+    }
     if let Some(key) = running.server.privilege_key() {
         println!();
         println!("  CLÉ ADMINISTRATEUR (usage unique) : {key}");

@@ -31,6 +31,25 @@ pub async fn handle_connection(server: Arc<Server>, incoming: quinn::Incoming) -
     .context("délai de Hello dépassé")??
     .context("flux fermé avant Hello")?;
 
+    // Appel direct : un ami fait sonner ce salon privé, sans y entrer.
+    if let ClientMsg::Ring { nickname, ticket } = &hello {
+        let result = if server.admits(&identity) {
+            server.ring(identity, nickname, ticket)
+        } else {
+            Err("cette personne n'accepte que les appels de ses amis".to_string())
+        };
+        let answer = match result {
+            Ok(()) => ServerMsg::Notice {
+                message: "appel signalé".into(),
+            },
+            Err(reason) => ServerMsg::Rejected { reason },
+        };
+        write_msg(&mut send, &answer).await?;
+        let _ = send.finish();
+        let _ = tokio::time::timeout(Duration::from_secs(2), conn.closed()).await;
+        return Ok(());
+    }
+
     let ClientMsg::Hello {
         protocol,
         nickname,
@@ -41,7 +60,9 @@ pub async fn handle_connection(server: Arc<Server>, incoming: quinn::Incoming) -
         anyhow::bail!("premier message inattendu");
     };
 
-    let rejection = if protocol != PROTOCOL_VERSION {
+    let rejection = if !server.admits(&identity) {
+        Some("cette personne n'accepte que les appels de ses amis".to_string())
+    } else if protocol != PROTOCOL_VERSION {
         Some(if protocol < PROTOCOL_VERSION {
             "votre client Zogmate est trop ancien : mettez-le à jour".to_string()
         } else {
@@ -201,6 +222,8 @@ pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), Str
         ClientMsg::DeleteMessage { id: message } => server.delete_message(id, message),
         ClientMsg::GetSettings => server.get_settings(id),
         ClientMsg::UpdateSettings(s) => server.update_settings(id, s),
+        ClientMsg::Ring { .. } => Err("appel inattendu".to_string()),
+        ClientMsg::Allow { identity } => server.allow(id, &identity),
     }
 }
 

@@ -106,7 +106,20 @@ pub struct Server {
     pub files_dir: PathBuf,
     /// Port TCP du client web, renseigné au démarrage (0 = désactivé).
     pub web_port: std::sync::atomic::AtomicU16,
+    /// Salon privé (appels directs) : seules ces identités peuvent entrer.
+    /// `None` pour un serveur ordinaire, ouvert à tous.
+    lounge: std::sync::RwLock<Option<std::collections::HashSet<String>>>,
+    /// Appels entrants en attente (salon privé), lus par l'application.
+    rings: Mutex<Vec<Ring>>,
     inner: Mutex<Inner>,
+}
+
+/// Un ami fait sonner ce salon : il propose de rejoindre l'appel `ticket`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ring {
+    pub identity: String,
+    pub nickname: String,
+    pub ticket: String,
 }
 
 type Res = Result<(), String>;
@@ -211,6 +224,8 @@ impl Server {
             max_connections_per_ip: cfg.max_connections_per_ip,
             files_dir,
             web_port: std::sync::atomic::AtomicU16::new(0),
+            lounge: std::sync::RwLock::new(None),
+            rings: Mutex::new(Vec::new()),
             inner: Mutex::new(inner),
         })
     }
@@ -275,6 +290,81 @@ impl Server {
             },
         );
         Ok(())
+    }
+
+    /// Passe en salon privé : seules les identités données (les amis du
+    /// propriétaire) peuvent entrer ou faire sonner. Les invités déjà admis
+    /// par `allow` le restent.
+    pub fn set_lounge(&self, friends: std::collections::HashSet<String>) {
+        let mut lounge = self.lounge.write().unwrap_or_else(|e| e.into_inner());
+        let mut set = friends;
+        if let Some(old) = lounge.as_ref() {
+            set.extend(old.iter().filter(|i| i.starts_with('+')).cloned());
+        }
+        *lounge = Some(set);
+    }
+
+    /// Cette identité a-t-elle le droit d'entrer ?
+    pub fn admits(&self, identity: &str) -> bool {
+        match self
+            .lounge
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            None => true,
+            Some(set) => set.contains(identity) || set.contains(&format!("+{identity}")),
+        }
+    }
+
+    /// Un participant invite quelqu'un dans le salon privé.
+    pub fn allow(&self, actor: ClientId, identity: &str) -> Res {
+        if !self.lock().clients.contains_key(&actor) {
+            return Err("non connecté".into());
+        }
+        let valid = identity.len() == 64 && identity.bytes().all(|b| b.is_ascii_hexdigit());
+        let mut lounge = self.lounge.write().unwrap_or_else(|e| e.into_inner());
+        match lounge.as_mut() {
+            Some(set) if valid => {
+                if set.len() < 500 {
+                    set.insert(format!("+{}", identity.to_ascii_lowercase()));
+                }
+                Ok(())
+            }
+            Some(_) => Err("identité invalide".into()),
+            None => Err("les invitations ne concernent que les appels directs".into()),
+        }
+    }
+
+    /// Un ami fait sonner le salon (sans y entrer).
+    pub fn ring(&self, identity: String, nickname: &str, ticket: &str) -> Res {
+        if self
+            .lounge
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_none()
+        {
+            return Err("ce serveur ne reçoit pas d'appels directs".into());
+        }
+        let nickname: String = nickname.trim().chars().take(32).collect();
+        if ticket.len() > 600 || nickname.is_empty() {
+            return Err("appel invalide".into());
+        }
+        let mut rings = self.rings.lock().unwrap_or_else(|e| e.into_inner());
+        rings.retain(|r| r.identity != identity);
+        if rings.len() < 20 {
+            rings.push(Ring {
+                identity,
+                nickname,
+                ticket: ticket.to_string(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Appels entrants reçus depuis la dernière lecture.
+    pub fn take_rings(&self) -> Vec<Ring> {
+        std::mem::take(&mut *self.rings.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
     /// Donne le rôle administrateur à une identité (le propriétaire qui héberge).

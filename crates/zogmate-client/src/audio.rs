@@ -390,6 +390,42 @@ where
     Ok(stream)
 }
 
+/// Joue un son sans être connecté à un serveur (appel entrant, par exemple) :
+/// ouvre brièvement la sortie audio, puis la referme.
+pub fn play_standalone(device: Option<String>, sound: crate::sounds::Sound, volume: f32) {
+    std::thread::spawn(move || {
+        let run = || -> Result<()> {
+            use cpal::traits::StreamTrait;
+            let device = find_device(false, &device)?;
+            let (stream, mut prod, rate) = open_output(&device)?;
+            stream.play()?;
+            let data = sound.render();
+            if data.is_empty() {
+                return Ok(());
+            }
+            let step = SAMPLE_RATE as f64 / rate as f64;
+            let total = (data.len() as f64 / step) as usize;
+            let mut i = 0;
+            while i < total {
+                while i < total {
+                    let s = data[((i as f64 * step) as usize).min(data.len() - 1)];
+                    if prod.try_push(s * volume.clamp(0.0, 1.5)).is_err() {
+                        break;
+                    }
+                    i += 1;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            // Laisse le tampon se vider avant de fermer la sortie.
+            std::thread::sleep(Duration::from_millis(600));
+            Ok(())
+        };
+        if let Err(e) = run() {
+            tracing::debug!("son hors connexion : {e:#}");
+        }
+    });
+}
+
 fn open_output(device: &cpal::Device) -> Result<(cpal::Stream, Prod, u32)> {
     let supported = device
         .default_output_config()
@@ -742,6 +778,39 @@ fn mixer_thread(
             resampler.process(&mix, scratch);
             prod.push_slice(scratch);
         }
+    }
+}
+
+/// Sortie audio indépendante (lecteur vidéo) : flux, file d'échantillons
+/// mono et fréquence de la carte son.
+pub struct PlayerOutput {
+    _stream: cpal::Stream,
+    prod: Prod,
+    pub rate: u32,
+}
+
+impl PlayerOutput {
+    pub fn open(device: &Option<String>) -> Result<Self> {
+        use cpal::traits::StreamTrait;
+        let device = find_device(false, device)?;
+        let (stream, prod, rate) = open_output(&device)?;
+        stream.play()?;
+        Ok(Self {
+            _stream: stream,
+            prod,
+            rate,
+        })
+    }
+
+    /// Place libre dans la file, en échantillons.
+    pub fn vacant(&self) -> usize {
+        use ringbuf::traits::Observer;
+        self.prod.vacant_len()
+    }
+
+    pub fn push(&mut self, samples: &[f32]) {
+        use ringbuf::traits::Producer;
+        self.prod.push_slice(samples);
     }
 }
 

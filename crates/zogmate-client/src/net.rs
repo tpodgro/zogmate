@@ -175,6 +175,9 @@ pub struct Connected {
 /// Forme normalisée `hôte:port` d'une adresse saisie par l'utilisateur.
 pub fn server_key(server: &str) -> String {
     let server = server.trim();
+    if let Some(code) = zogmate_server::names::parse_code(server) {
+        return format!("#{code}");
+    }
     let port = zogmate_proto::DEFAULT_PORT;
     if server.parse::<SocketAddr>().is_ok() {
         server.to_string()
@@ -243,7 +246,118 @@ pub fn load_or_create_identity(
 
 /// Se connecte. `dir` : dossier de configuration (identité, serveurs connus).
 pub async fn connect(server: &str, dir: &Path) -> Result<Connected> {
-    let (key, addr) = resolve(server).await?;
+    use zogmate_server::names;
+    // Appel direct : salon privé d'un ami, retrouvé grâce à la clé de
+    // rendez-vous échangée entre amis (`ami:<clé>:<identité>`), ou désigné
+    // par une invitation (`appel:<identité>@adresse,adresse`). Dans les deux
+    // cas le salon doit présenter le certificat de cette personne.
+    if let Some(rest) = server.strip_prefix("ami:") {
+        let (rendezvous, identity) = rest.split_once(':').context("adresse d'ami invalide")?;
+        let addrs = names::directory()?
+            .resolve(&names::friend_secret(rendezvous))
+            .await
+            .context("recherche de votre ami")?;
+        if addrs.is_empty() {
+            bail!("injoignable pour l'instant (hors ligne, ou appels directs désactivés)");
+        }
+        return connect_identity(addrs, identity, dir).await;
+    }
+    if let Some(rest) = server.strip_prefix("appel:") {
+        let (identity, list) = rest.split_once('@').context("invitation invalide")?;
+        let addrs: Vec<SocketAddr> = list
+            .split(',')
+            .filter_map(|a| a.trim().parse().ok())
+            .take(6)
+            .collect();
+        if addrs.is_empty() {
+            bail!("invitation sans adresse");
+        }
+        return connect_identity(addrs, identity, dir).await;
+    }
+    let Some(code) = names::parse_code(server) else {
+        let (key, addr) = resolve(server).await?;
+        return connect_to(&key, addr, dir).await;
+    };
+    // Nom de serveur : l'adresse courante vient de l'annuaire décentralisé.
+    let key = server_key(server);
+    let addrs = names::directory()?
+        .resolve(&names::server_secret(&code))
+        .await
+        .context("recherche du serveur par son nom")?;
+    if addrs.is_empty() {
+        bail!(
+            "aucun serveur en ligne sous ce nom pour l'instant (vérifiez le code après le #, \
+             ou que le serveur est bien démarré)"
+        );
+    }
+    // Le code est le début de l'empreinte du certificat : une fausse adresse
+    // déposée dans l'annuaire ne trompe personne.
+    connect_any(key, addrs, dir, move |fp| names::code_of(fp) == code)
+        .await
+        .map_err(|e| match e {
+            Mismatch::Wrong => anyhow!("le serveur trouvé n'est pas celui que désigne ce nom"),
+            Mismatch::Failed(e) => e,
+        })
+}
+
+async fn connect_identity(addrs: Vec<SocketAddr>, identity: &str, dir: &Path) -> Result<Connected> {
+    let wanted = identity.to_ascii_lowercase();
+    connect_any(format!("ami:{wanted}"), addrs, dir, {
+        let wanted = wanted.clone();
+        move |fp| fp.replace(':', "").to_ascii_lowercase() == wanted
+    })
+    .await
+    .map_err(|e| match e {
+        Mismatch::Wrong => {
+            anyhow!("la machine jointe n'est pas celle de votre ami : appel abandonné")
+        }
+        Mismatch::Failed(e) => e,
+    })
+}
+
+enum Mismatch {
+    /// Une machine a répondu, mais pas avec le certificat attendu.
+    Wrong,
+    Failed(anyhow::Error),
+}
+
+/// Essaie toutes les adresses en même temps et garde la première connexion
+/// dont le certificat passe `check`.
+async fn connect_any(
+    key: String,
+    addrs: Vec<SocketAddr>,
+    dir: &Path,
+    check: impl Fn(&str) -> bool,
+) -> std::result::Result<Connected, Mismatch> {
+    let mut set = tokio::task::JoinSet::new();
+    for addr in addrs {
+        let (key, dir) = (key.clone(), dir.to_path_buf());
+        set.spawn(async move { connect_to(&key, addr, &dir).await });
+    }
+    let mut last = Mismatch::Failed(anyhow!("injoignable"));
+    while let Some(done) = set.join_next().await {
+        match done {
+            Ok(Ok(c)) if check(&c.fingerprint) => return Ok(c),
+            Ok(Ok(c)) => {
+                c.conn.close(0u32.into(), b"mauvaise machine");
+                if c.first_time {
+                    forget_server(dir, &key);
+                }
+                last = Mismatch::Wrong;
+            }
+            Ok(Err(e)) => {
+                if !matches!(last, Mismatch::Wrong) {
+                    last = Mismatch::Failed(e);
+                }
+            }
+            Err(_) => {}
+        }
+    }
+    Err(last)
+}
+
+async fn connect_to(key: &str, addr: SocketAddr, dir: &Path) -> Result<Connected> {
+    let key = key.to_string();
     let mut known = load_known(dir);
     let expected = known.get(&key).cloned();
 

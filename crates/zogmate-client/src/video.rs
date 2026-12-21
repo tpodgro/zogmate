@@ -1,0 +1,610 @@
+//! Lecteur vidéo intégré : fichiers MP4/MOV en H.264 avec son AAC, soit la
+//! très grande majorité des vidéos de téléphones, d'enregistreurs d'écran et
+//! de clips. Tout est décodé dans l'application (OpenH264 pour l'image,
+//! Symphonia pour le son) : aucun codec à installer. Les autres formats sont
+//! refusés à l'ouverture, pour que l'interface les confie au lecteur du système.
+
+use crate::audio::PlayerOutput;
+use anyhow::{Context, Result, anyhow, bail};
+use openh264::OpenH264API;
+use openh264::decoder::{Decoder, DecoderConfig, Flush};
+use openh264::formats::YUVSource;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, VecDeque};
+use std::fs::File;
+use std::io::BufReader;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use symphonia::core::audio::{Channels, SampleBuffer};
+use symphonia::core::codecs::{CODEC_TYPE_AAC, CodecParameters, Decoder as _, DecoderOptions};
+use symphonia::core::formats::Packet;
+use symphonia::default::codecs::AacDecoder;
+
+type Reader = mp4::Mp4Reader<BufReader<File>>;
+
+/// Une image prête à afficher.
+pub struct Frame {
+    pub rgba: Vec<u8>,
+    pub width: usize,
+    pub height: usize,
+    /// Change à chaque nouvelle image.
+    pub serial: u64,
+}
+
+#[derive(Clone, Default)]
+pub struct Status {
+    pub position: f64,
+    pub duration: f64,
+    pub playing: bool,
+    pub ended: bool,
+}
+
+#[derive(Default)]
+struct State {
+    frame: Option<Arc<Frame>>,
+    status: Status,
+    seek: Option<f64>,
+    stop: bool,
+    volume: f32,
+}
+
+pub struct Player {
+    state: Arc<Mutex<State>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+struct Track {
+    id: u32,
+    timescale: f64,
+    count: u32,
+}
+
+struct Video {
+    track: Track,
+    /// SPS et PPS, déjà au format Annex B.
+    header: Vec<u8>,
+    /// Taille du préfixe de longueur des unités NAL.
+    nal_len: usize,
+    /// Images clés (numéros d'échantillons), vide si toutes le sont.
+    sync: Vec<u32>,
+}
+
+struct Audio {
+    track: Track,
+    decoder: AacDecoder,
+}
+
+impl Player {
+    /// Ouvre une vidéo et affiche sa première image, en pause. Échoue tout
+    /// de suite si le format n'est pas lisible ici.
+    pub fn open(
+        path: &Path,
+        device: Option<String>,
+        volume: f32,
+        wake: impl Fn() + Send + 'static,
+    ) -> Result<Self> {
+        let file = File::open(path)?;
+        let size = file.metadata()?.len();
+        let reader = mp4::Mp4Reader::read_header(BufReader::new(file), size)
+            .map_err(|_| anyhow!("ce n'est pas une vidéo MP4"))?;
+        let video = find_video(&reader)?;
+        let audio = find_audio(&reader);
+        let duration = reader.duration().as_secs_f64();
+        new_decoder().map_err(|e| anyhow!("décodeur vidéo indisponible : {e}"))?;
+
+        let state = Arc::new(Mutex::new(State {
+            status: Status {
+                duration,
+                ..Status::default()
+            },
+            volume,
+            ..State::default()
+        }));
+        let shared = state.clone();
+        let thread = std::thread::Builder::new()
+            .name("video".into())
+            .spawn(move || run(reader, video, audio, device, shared, wake))?;
+        Ok(Self {
+            state,
+            thread: Some(thread),
+        })
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
+        f(&mut self.state.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    pub fn status(&self) -> Status {
+        self.with(|s| s.status.clone())
+    }
+
+    /// Dernière image décodée.
+    pub fn frame(&self) -> Option<Arc<Frame>> {
+        self.with(|s| s.frame.clone())
+    }
+
+    pub fn set_playing(&self, playing: bool) {
+        self.with(|s| {
+            if playing && s.status.ended {
+                s.seek = Some(0.0);
+            }
+            s.status.playing = playing;
+        });
+    }
+
+    pub fn seek(&self, seconds: f64) {
+        self.with(|s| s.seek = Some(seconds));
+    }
+
+    pub fn set_volume(&self, volume: f32) {
+        self.with(|s| s.volume = volume);
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        self.with(|s| s.stop = true);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// Décodeur qui garde les images en attente de réordonnancement (images B)
+/// au lieu de les vider après chaque paquet.
+fn new_decoder() -> Result<Decoder, openh264::Error> {
+    let config = DecoderConfig::new().flush_after_decode(Flush::NoFlush);
+    Decoder::with_api_config(OpenH264API::from_source(), config)
+}
+
+fn find_video(reader: &Reader) -> Result<Video> {
+    let mut other = false;
+    for t in reader.tracks().values() {
+        if !matches!(t.track_type(), Ok(mp4::TrackType::Video)) {
+            continue;
+        }
+        if !matches!(t.media_type(), Ok(mp4::MediaType::H264)) {
+            other = true;
+            continue;
+        }
+        let stbl = &t.trak.mdia.minf.stbl;
+        let avc1 = stbl.stsd.avc1.as_ref().context("piste vidéo incomplète")?;
+        let mut header = Vec::new();
+        for set in [t.sequence_parameter_set()?, t.picture_parameter_set()?] {
+            header.extend_from_slice(&[0, 0, 0, 1]);
+            header.extend_from_slice(set);
+        }
+        return Ok(Video {
+            track: Track {
+                id: t.track_id(),
+                timescale: t.timescale().max(1) as f64,
+                count: t.sample_count(),
+            },
+            header,
+            nal_len: (avc1.avcc.length_size_minus_one & 3) as usize + 1,
+            sync: stbl
+                .stss
+                .as_ref()
+                .map(|s| s.entries.clone())
+                .unwrap_or_default(),
+        });
+    }
+    if other {
+        bail!("format vidéo non pris en charge par le lecteur intégré (H.264 uniquement)");
+    }
+    bail!("aucune piste vidéo")
+}
+
+/// Piste son AAC, si elle existe et se décode ici (sinon lecture muette).
+fn find_audio(reader: &Reader) -> Option<Audio> {
+    reader.tracks().values().find_map(|t| {
+        if !matches!(t.media_type(), Ok(mp4::MediaType::AAC)) {
+            return None;
+        }
+        let (profile, freq, chans) = (
+            t.audio_profile().ok()? as u8,
+            t.sample_freq_index().ok()?,
+            t.channel_config().ok()? as u8,
+        );
+        let index = freq as u8;
+        // AudioSpecificConfig : type d'objet (5 bits), fréquence (4), canaux (4).
+        let config = [(profile << 3) | (index >> 1), (index << 7) | (chans << 3)];
+        let mut params = CodecParameters::new();
+        params
+            .for_codec(CODEC_TYPE_AAC)
+            .with_sample_rate(freq.freq())
+            .with_channels(if chans == 1 {
+                Channels::FRONT_LEFT
+            } else {
+                Channels::FRONT_LEFT | Channels::FRONT_RIGHT
+            })
+            .with_extra_data(Box::new(config));
+        let decoder = AacDecoder::try_new(&params, &DecoderOptions::default()).ok()?;
+        Some(Audio {
+            track: Track {
+                id: t.track_id(),
+                timescale: t.timescale().max(1) as f64,
+                count: t.sample_count(),
+            },
+            decoder,
+        })
+    })
+}
+
+/// Dernier échantillon de la piste qui commence à `seconds` ou avant.
+fn sample_at(reader: &mut Reader, track: &Track, seconds: f64) -> u32 {
+    let target = (seconds * track.timescale) as u64;
+    let (mut lo, mut hi) = (1u32, track.count.max(1));
+    while lo < hi {
+        let mid = lo + (hi - lo).div_ceil(2);
+        match reader.read_sample(track.id, mid) {
+            Ok(Some(s)) if s.start_time <= target => lo = mid,
+            _ => hi = mid - 1,
+        }
+    }
+    lo
+}
+
+/// Rééchantillonnage linéaire vers la carte son, en mono.
+#[derive(Default)]
+struct Resampler {
+    phase: f64,
+    last: f32,
+}
+
+impl Resampler {
+    fn feed(
+        &mut self,
+        input: &[f32],
+        channels: usize,
+        from: u32,
+        to: u32,
+        gain: f32,
+        out: &mut Vec<f32>,
+    ) {
+        let step = from as f64 / to.max(1) as f64;
+        let channels = channels.max(1);
+        let mono = |i: usize| -> f32 {
+            let frame = &input[i * channels..(i + 1) * channels];
+            frame.iter().sum::<f32>() / channels as f32
+        };
+        let frames = input.len() / channels;
+        // `phase` est la position dans l'entrée ; -1 désigne `last`.
+        while self.phase < frames as f64 - 1.0 {
+            let i = self.phase.floor();
+            let frac = (self.phase - i) as f32;
+            let a = if i < 0.0 { self.last } else { mono(i as usize) };
+            let b = mono((i + 1.0) as usize);
+            out.push((a + (b - a) * frac) * gain);
+            self.phase += step;
+        }
+        if frames > 0 {
+            self.last = mono(frames - 1);
+            self.phase -= frames as f64;
+        }
+    }
+}
+
+fn run(
+    mut reader: Reader,
+    video: Video,
+    mut audio: Option<Audio>,
+    device: Option<String>,
+    state: Arc<Mutex<State>>,
+    wake: impl Fn(),
+) {
+    let Ok(mut decoder) = new_decoder() else {
+        return;
+    };
+    let mut output = audio
+        .as_ref()
+        .and_then(|_| PlayerOutput::open(&device).ok());
+    let mut resampler = Resampler::default();
+    let duration = state.lock().map(|s| s.status.duration).unwrap_or(0.0);
+
+    let (mut v_next, mut a_next) = (1u32, 1u32);
+    let mut ready: VecDeque<(f64, Frame)> = VecDeque::new();
+    // Les images sortent du décodeur dans l'ordre d'affichage : chacune
+    // prend le plus petit horodatage encore en attente.
+    let mut stamps: BinaryHeap<Reverse<i64>> = BinaryHeap::new();
+    let mut skip_until = 0.0f64;
+    let mut clock_base = 0.0f64;
+    let mut clock_at: Option<Instant> = None;
+    // Montrer la prochaine image sans attendre l'horloge (ouverture, saut).
+    let mut force_show = true;
+    let mut flushed = false;
+    let mut serial = 0u64;
+    let mut annexb: Vec<u8> = Vec::new();
+    let mut pcm: Vec<f32> = Vec::new();
+
+    loop {
+        let (playing, volume) = {
+            let Ok(mut s) = state.lock() else { return };
+            if s.stop {
+                return;
+            }
+            if let Some(t) = s.seek.take() {
+                let t = t.clamp(0.0, (duration - 0.05).max(0.0));
+                let at = sample_at(&mut reader, &video.track, t);
+                v_next = match video.sync.partition_point(|&k| k <= at) {
+                    0 if !video.sync.is_empty() => 1,
+                    n if !video.sync.is_empty() => video.sync[n - 1],
+                    _ => at,
+                };
+                if let Some(a) = &audio {
+                    a_next = sample_at(&mut reader, &a.track, t);
+                }
+                if let Ok(d) = new_decoder() {
+                    decoder = d;
+                }
+                ready.clear();
+                stamps.clear();
+                resampler = Resampler::default();
+                skip_until = t;
+                clock_base = t;
+                clock_at = None;
+                force_show = true;
+                flushed = false;
+                s.status.ended = false;
+                s.status.position = t;
+            }
+            (s.status.playing, s.volume)
+        };
+        match (playing, clock_at) {
+            (true, None) => clock_at = Some(Instant::now()),
+            (false, Some(at)) => {
+                clock_base += at.elapsed().as_secs_f64();
+                clock_at = None;
+            }
+            _ => {}
+        }
+        let clock = clock_base + clock_at.map_or(0.0, |at| at.elapsed().as_secs_f64());
+        if !playing && !force_show {
+            std::thread::sleep(Duration::from_millis(25));
+            continue;
+        }
+
+        // Son : on garde un quart de seconde d'avance dans la file.
+        if playing && let (Some(a), Some(out)) = (&mut audio, &mut output) {
+            while a_next <= a.track.count {
+                let Ok(Some(sample)) = reader.read_sample(a.track.id, a_next) else {
+                    a_next += 1;
+                    continue;
+                };
+                let at = sample.start_time as f64 / a.track.timescale;
+                if at > clock + 0.25 || out.vacant() < out.rate as usize / 8 {
+                    break;
+                }
+                a_next += 1;
+                if at < clock - 0.3 {
+                    continue;
+                }
+                let packet = Packet::new_from_slice(
+                    0,
+                    sample.start_time,
+                    sample.duration as u64,
+                    &sample.bytes,
+                );
+                if let Ok(decoded) = a.decoder.decode(&packet) {
+                    let spec = *decoded.spec();
+                    let mut buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
+                    buf.copy_interleaved_ref(decoded);
+                    pcm.clear();
+                    resampler.feed(
+                        buf.samples(),
+                        spec.channels.count(),
+                        spec.rate,
+                        out.rate,
+                        volume,
+                        &mut pcm,
+                    );
+                    out.push(&pcm);
+                }
+            }
+        }
+
+        // Image : on décode une image d'avance.
+        if ready.is_empty() {
+            if v_next <= video.track.count {
+                let sample = reader.read_sample(video.track.id, v_next).ok().flatten();
+                v_next += 1;
+                let Some(sample) = sample else { continue };
+                annexb.clear();
+                if sample.is_sync {
+                    annexb.extend_from_slice(&video.header);
+                }
+                let mut data = &sample.bytes[..];
+                while data.len() > video.nal_len {
+                    let len = data[..video.nal_len]
+                        .iter()
+                        .fold(0usize, |n, &b| (n << 8) | b as usize);
+                    let end = (video.nal_len + len).min(data.len());
+                    annexb.extend_from_slice(&[0, 0, 0, 1]);
+                    annexb.extend_from_slice(&data[video.nal_len..end]);
+                    data = &data[end..];
+                }
+                stamps.push(Reverse(
+                    sample.start_time as i64 + sample.rendering_offset as i64,
+                ));
+                if let Ok(Some(yuv)) = decoder.decode(&annexb) {
+                    let at = stamps
+                        .pop()
+                        .map_or(0.0, |Reverse(t)| t as f64 / video.track.timescale);
+                    // Images d'avant le point demandé, ou en retard : on ne
+                    // perd pas de temps à les convertir.
+                    let late = !force_show && at < clock - 0.15;
+                    if at + 1e-6 >= skip_until && !late {
+                        serial += 1;
+                        ready.push_back((at, to_frame(&yuv, serial)));
+                    }
+                }
+            } else if !flushed {
+                flushed = true;
+                if let Ok(rest) = decoder.flush_remaining() {
+                    for yuv in rest {
+                        let at = stamps
+                            .pop()
+                            .map_or(0.0, |Reverse(t)| t as f64 / video.track.timescale);
+                        serial += 1;
+                        ready.push_back((at, to_frame(&yuv, serial)));
+                    }
+                }
+            } else if force_show || clock >= duration {
+                // Fin de la vidéo.
+                force_show = false;
+                clock_base = duration;
+                clock_at = None;
+                if let Ok(mut s) = state.lock() {
+                    s.status.playing = false;
+                    s.status.ended = true;
+                    s.status.position = duration;
+                }
+                wake();
+                continue;
+            } else {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        match ready.front() {
+            Some(&(at, _)) if force_show || at <= clock => {
+                let (at, frame) = ready.pop_front().expect("image présente");
+                if force_show {
+                    // L'horloge repart de l'image montrée.
+                    clock_base = at;
+                    if clock_at.is_some() {
+                        clock_at = Some(Instant::now());
+                    }
+                    force_show = false;
+                }
+                if let Ok(mut s) = state.lock() {
+                    s.frame = Some(Arc::new(frame));
+                    s.status.position = at;
+                }
+                wake();
+            }
+            Some(&(at, _)) => {
+                std::thread::sleep(Duration::from_secs_f64((at - clock).clamp(0.001, 0.01)));
+            }
+            None => {}
+        }
+    }
+}
+
+fn to_frame(yuv: &openh264::decoder::DecodedYUV<'_>, serial: u64) -> Frame {
+    let (width, height) = yuv.dimensions();
+    let mut rgba = vec![0u8; width * height * 4];
+    yuv.write_rgba8(&mut rgba);
+    Frame {
+        rgba,
+        width,
+        height,
+        serial,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wait(what: &str, mut done: impl FnMut() -> bool) {
+        let start = Instant::now();
+        while !done() {
+            assert!(
+                start.elapsed() < Duration::from_secs(15),
+                "délai dépassé : {what}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn plays_an_mp4() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/essai.mp4");
+        let player = Player::open(&path, None, 1.0, || {}).expect("ouverture");
+        // Première image affichée sans lancer la lecture.
+        wait("première image", || player.frame().is_some());
+        let first = player.frame().unwrap();
+        assert_eq!((first.width, first.height), (320, 180));
+        assert!(first.rgba.iter().any(|&b| b > 40), "image noire");
+        let status = player.status();
+        assert!(
+            !status.playing && (status.duration - 2.0).abs() < 0.2,
+            "durée {}",
+            status.duration
+        );
+
+        // Lecture jusqu'au bout, à vitesse réelle.
+        let start = Instant::now();
+        player.set_playing(true);
+        wait("fin de la vidéo", || player.status().ended);
+        let took = start.elapsed().as_secs_f64();
+        assert!((1.5..4.0).contains(&took), "lecture en {took:.2} s");
+        let shown = player.frame().unwrap().serial;
+        assert!(shown >= 40, "images décodées : {shown}");
+
+        // Saut au milieu, en pause : l'image demandée s'affiche.
+        let before = player.frame().unwrap().serial;
+        player.seek(1.0);
+        wait("image après le saut", || {
+            player.frame().unwrap().serial != before
+        });
+        let status = player.status();
+        assert!(
+            (status.position - 1.0).abs() < 0.1,
+            "position {}",
+            status.position
+        );
+        assert!(!status.ended);
+    }
+
+    #[test]
+    fn refuses_other_files() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        assert!(Player::open(&path, None, 1.0, || {}).is_err());
+    }
+}
+
+#[cfg(test)]
+mod audio_tests {
+    use super::*;
+
+    #[test]
+    fn decodes_the_sound_track() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/essai.mp4");
+        let file = File::open(&path).unwrap();
+        let size = file.metadata().unwrap().len();
+        let mut reader = mp4::Mp4Reader::read_header(BufReader::new(file), size).unwrap();
+        let mut audio = find_audio(&reader).expect("piste son");
+        let (mut resampler, mut out) = (Resampler::default(), Vec::new());
+        let mut frames = 0usize;
+        for id in 1..=audio.track.count {
+            let sample = reader.read_sample(audio.track.id, id).unwrap().unwrap();
+            let packet =
+                Packet::new_from_slice(0, sample.start_time, sample.duration as u64, &sample.bytes);
+            let decoded = audio.decoder.decode(&packet).expect("décodage AAC");
+            let spec = *decoded.spec();
+            frames += decoded.frames();
+            let mut buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
+            buf.copy_interleaved_ref(decoded);
+            resampler.feed(
+                buf.samples(),
+                spec.channels.count(),
+                spec.rate,
+                48_000,
+                1.0,
+                &mut out,
+            );
+        }
+        // Deux secondes de sinus à 44,1 kHz, ramenées à 48 kHz.
+        assert!((80_000..96_000).contains(&frames), "{frames} échantillons");
+        let expected = frames as f64 * 48_000.0 / 44_100.0;
+        assert!(
+            (out.len() as f64 - expected).abs() < 50.0,
+            "{} pour {expected}",
+            out.len()
+        );
+        let rms = (out.iter().map(|s| s * s).sum::<f32>() / out.len() as f32).sqrt();
+        assert!(rms > 0.02, "son trop faible : {rms}");
+    }
+}
