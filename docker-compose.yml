@@ -1,0 +1,11 @@
+# docker compose up -d      puis : docker compose logs   (adresse et clé administrateur)
+services:
+  zogspeak:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "9987:9987/udp"
+    volumes:
+      - zogspeak-data:/data
+volumes:
+  zogspeak-data:

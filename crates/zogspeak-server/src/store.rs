@@ -89,17 +89,32 @@ impl Store {
             }
         }
         let mut out = String::new();
-        let mut all: Vec<(&String, &ChatMessage)> =
-            history.iter().flat_map(|(c, q)| q.iter().map(move |m| (c, m))).collect();
+        let mut all: Vec<(&String, &ChatMessage)> = history
+            .iter()
+            .flat_map(|(c, q)| q.iter().map(move |m| (c, m)))
+            .collect();
         all.sort_by_key(|(_, m)| m.id);
         for (channel, msg) in all {
-            out.push_str(&serde_json::to_string(&HistoryLine { channel: channel.clone(), msg: msg.clone() })?);
+            out.push_str(&serde_json::to_string(&HistoryLine {
+                channel: channel.clone(),
+                msg: msg.clone(),
+            })?);
             out.push('\n');
         }
         write_atomic(&hist_path, out.as_bytes())?;
-        let history_file = std::fs::OpenOptions::new().append(true).create(true).open(&hist_path).ok();
+        let history_file = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(&hist_path)
+            .ok();
 
-        let mut store = Self { dir: dir.to_path_buf(), persist, history, history_size, history_file };
+        let mut store = Self {
+            dir: dir.to_path_buf(),
+            persist,
+            history,
+            history_size,
+            history_file,
+        };
         store.save();
         Ok(store)
     }
@@ -150,16 +165,24 @@ impl Store {
     // ---- Rôles ----
 
     pub fn role_of(&self, identity: &str) -> Role {
-        self.persist.roles.get(identity).map(|r| r.role).unwrap_or_default()
+        self.persist
+            .roles
+            .get(identity)
+            .map(|r| r.role)
+            .unwrap_or_default()
     }
 
     pub fn set_role(&mut self, identity: &str, nickname: &str, role: Role) {
         if role == Role::Member {
             self.persist.roles.remove(identity);
         } else {
-            self.persist
-                .roles
-                .insert(identity.to_string(), RoleEntry { role, nickname: nickname.to_string() });
+            self.persist.roles.insert(
+                identity.to_string(),
+                RoleEntry {
+                    role,
+                    nickname: nickname.to_string(),
+                },
+            );
         }
         self.save();
     }
@@ -211,7 +234,9 @@ impl Store {
     }
 
     pub fn forget_channel(&mut self, name: &str, parent: Option<&str>) {
-        self.persist.channels.retain(|c| !(c.name == name && c.parent.as_deref() == parent));
+        self.persist
+            .channels
+            .retain(|c| !(c.name == name && c.parent.as_deref() == parent));
         self.save();
     }
 
@@ -232,11 +257,14 @@ impl Store {
         if q.len() > self.history_size {
             q.pop_front();
         }
-        if let Some(f) = self.history_file.as_mut() {
-            if let Ok(mut line) = serde_json::to_string(&HistoryLine { channel: channel.to_string(), msg: msg.clone() }) {
-                line.push('\n');
-                let _ = f.write_all(line.as_bytes());
-            }
+        if let Some(f) = self.history_file.as_mut()
+            && let Ok(mut line) = serde_json::to_string(&HistoryLine {
+                channel: channel.to_string(),
+                msg: msg.clone(),
+            })
+        {
+            line.push('\n');
+            let _ = f.write_all(line.as_bytes());
         }
     }
 
@@ -245,7 +273,10 @@ impl Store {
             .get(channel)
             .map(|q| {
                 q.iter()
-                    .map(|m| ChatMessage { from: 0, ..m.clone() })
+                    .map(|m| ChatMessage {
+                        from: 0,
+                        ..m.clone()
+                    })
                     .collect()
             })
             .unwrap_or_default()

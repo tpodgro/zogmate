@@ -46,7 +46,11 @@ pub struct MemberPermissions {
 
 impl Default for MemberPermissions {
     fn default() -> Self {
-        Self { upload_files: true, share_screen: true, create_channels: true }
+        Self {
+            upload_files: true,
+            share_screen: true,
+            create_channels: true,
+        }
     }
 }
 

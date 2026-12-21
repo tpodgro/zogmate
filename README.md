@@ -1,124 +1,184 @@
-<p align="center"><img src="assets/zogspeak-logo.png" width="160" alt="Logo ZOGSPEAK"></p>
+<p align="center"><img src="assets/icon.png" width="140" alt="Logo ZOGSPEAK"></p>
 
 # ZOGSPEAK
 
-**Chat vocal léger, 100 % open source, écrit en Rust.** L'esprit de TeamSpeak
-(serveur que vous hébergez vous-même, voix de haute qualité, quasiment aucune
-ressource consommée), sans le code propriétaire.
+**Chat vocal léger, 100 % libre, écrit en Rust.** L'esprit de TeamSpeak : un
+serveur que vous hébergez vous-même, une voix de haute qualité et très peu de
+ressources consommées. Sans licence, sans limite de places, sans compte à créer.
 
-| | ZOGSPEAK 0.1 (mesuré) | Pour comparaison |
-|---|---|---|
-| RAM du serveur avec 2 clients qui parlent | **~6 Mo** | |
-| RAM du client (audio + réseau) | **~8 Mo** | |
-| CPU du serveur (2 voix, 14 s) | **< 10 ms au total** | |
-| Taille du serveur / du client (Windows) | **3,6 Mo / 5,6 Mo**, sans DLL | |
-| Codec | Opus 48 kHz, 48 kbit/s, FEC | même codec que TeamSpeak |
-| Chiffrement | TLS 1.3 obligatoire (QUIC) | |
-| Ports à ouvrir | **1 seul port UDP** (9987) | TS : UDP 9987 + TCP 10011/30033 |
+![Fenêtre principale](assets/screenshots/principal.png)
+
+## Ce que ça fait
+
+- **Voix** : Opus 48 kHz, suppression de bruit, détection de la voix ou
+  « appuyer pour parler » (touche globale sous Windows), volume par personne.
+- **Canaux** : sous-canaux, mots de passe, limites de places, canaux temporaires.
+- **Chat** : par canal avec historique, messages privés, **envoi de fichiers**
+  (glisser-déposer). Les images s'affichent dans la conversation ; vidéos, sons
+  et PDF s'ouvrent avec le lecteur de votre système.
+- **Partage d'écran** : un clic pour partager, un clic pour regarder.
+- **Règles et modération** : règlement à accepter en entrant, rôles
+  (membre, modérateur, administrateur), expulsion, bannissement temporaire ou
+  définitif, déplacement d'utilisateurs, permissions réglables.
+- **Sécurité** : tout est chiffré (TLS 1.3), identité du serveur vérifiée,
+  identité de chaque utilisateur par clé (pas de mot de passe à voler).
+- **Un seul port UDP** (9987) pour tout.
+
+![Partage d'écran](assets/screenshots/partage-ecran.png)
+
+## Installer (Windows)
+
+Lancez **`ZOGSPEAK-Setup-0.2.0.exe`**. Il installe l'application, crée les
+raccourcis et, si vous cochez « Serveur », ajoute la règle de pare-feu.
+
+Les exécutables ne sont pas signés : Windows SmartScreen peut afficher
+« Windows a protégé votre ordinateur ». Cliquez sur *Informations
+complémentaires* puis *Exécuter quand même*.
+
+## Héberger un serveur
+
+### Sur votre PC Windows
+
+1. Dans ZOGSPEAK, cliquez sur **« Héberger un serveur sur ce PC »** (ou lancez
+   « Serveur ZOGSPEAK » depuis le menu Démarrer).
+2. La fenêtre du serveur affiche l'**adresse à donner à vos amis** et une
+   **clé administrateur**. Le port est ouvert automatiquement sur votre box
+   (UPnP). Si votre box le refuse, redirigez le port UDP 9987 vers votre PC.
+3. Dans ZOGSPEAK : menu **Serveur → Utiliser une clé de privilège**, collez la
+   clé : vous êtes administrateur.
+
+Le serveur fonctionne tant que sa fenêtre reste ouverte.
+
+### Sur un VPS Linux
+
+```sh
+tar xzf zogspeak-server-0.2.0-linux-x86_64.tar.gz
+cd zogspeak-server
+sudo ./install.sh
+```
+
+Le script installe un binaire statique (aucune dépendance), crée un service
+systemd durci qui démarre avec la machine, ouvre le port dans `ufw` ou
+`firewalld`, puis affiche l'adresse et la clé administrateur.
+Pensez à autoriser le **port UDP 9987** dans le pare-feu de votre hébergeur.
+
+```sh
+sudo journalctl -u zogspeak | grep CLÉ     # retrouver la clé administrateur
+sudoedit /var/lib/zogspeak/zogspeak-server.toml && sudo systemctl restart zogspeak
+```
+
+### Avec Docker
+
+```sh
+docker compose up -d && docker compose logs
+```
+
+### Configuration
+
+Le serveur crée `zogspeak-server.toml` au premier lancement ; rien n'est
+obligatoire. Voir [`zogspeak-server.example.toml`](zogspeak-server.example.toml)
+pour toutes les options : nom, règlement, mot de passe, canaux, permissions des
+membres, limites. **Par défaut il n'y a aucune limite** de places ni de taille
+de fichier ; vous pouvez en fixer si votre serveur est public.
+
+Sauvegardez le dossier `zogspeak-data` : il contient l'identité du serveur,
+les rôles, les bannissements, l'historique et les fichiers.
+
+## Rôles
+
+| | Membre | Modérateur | Administrateur |
+|---|---|---|---|
+| Parler, écrire, messages privés | ✔ | ✔ | ✔ |
+| Envoyer des fichiers, partager son écran, créer un canal temporaire | réglable | ✔ | ✔ |
+| Entrer dans les canaux protégés ou pleins | | ✔ | ✔ |
+| Expulser, bannir, déplacer, supprimer un canal temporaire | | ✔ | ✔ |
+| Créer ou supprimer un canal permanent, nommer des modérateurs | | | ✔ |
+
+Clic droit sur un utilisateur ou un canal pour agir. On ne peut jamais agir sur
+quelqu'un de rang égal ou supérieur.
+
+## Sécurité
+
+- **Chiffrement** : QUIC + TLS 1.3 pour la voix, le chat, les fichiers et l'écran.
+- **Identité du serveur** : le client retient le certificat du serveur à la
+  première connexion. Si quelqu'un tente ensuite de se faire passer pour ce
+  serveur, la connexion est refusée avec un message clair.
+- **Identité des utilisateurs** : une clé créée au premier lancement. Rôles et
+  bannissements y sont attachés ; il n'y a aucun mot de passe de compte.
+- **Clé administrateur à usage unique**, générée par le serveur tant qu'aucun
+  administrateur n'existe.
+- **Fichiers** : noms nettoyés, identifiants aléatoires de 128 bits, jamais de
+  chemin fourni par un client. Le client n'ouvre directement que les images,
+  vidéos, sons, PDF et textes ; **un fichier reçu n'est jamais exécuté**.
+- **Anti-abus** : anti-flood du chat, plafond de paquets voix, tailles de
+  messages bornées, files d'attente bornées (un client lent est déconnecté au
+  lieu de faire gonfler la mémoire), délai sur les mauvais mots de passe,
+  limite de connexions par adresse IP en option.
+- **Service Linux durci** : utilisateur dédié sans privilèges, système de
+  fichiers en lecture seule hors du dossier de données.
+
+## Légèreté (mesuré sous Linux)
+
+| | |
+|---|---|
+| Serveur, 4 personnes, voix + partage d'écran | **7 Mo de RAM**, CPU négligeable |
+| Cœur du client (voix + réseau, sans fenêtre) | 7 à 10 Mo |
+| Installeur Windows | 6 Mo |
+| Serveur (binaire) | 5 Mo |
+
+Le serveur ne décode jamais l'audio ni l'image : il relaie des paquets.
 
 ## Architecture
 
 ```
-┌──────────── client (zogspeak) ────────────┐        ┌──── serveur (zogspeak-server) ────┐
-│ micro ─▶ RNNoise ─▶ VAD ─▶ Opus ─▶ datagramme ═══╗   │                                  │
-│                                           │   ║   │  relais : copie le paquet aux     │
-│ haut-parleurs ◀─ mixage ◀─ Opus/FEC/PLC ◀─ gigue ◀══╝═▶│  membres du même canal (pas de    │
-│                                           │  QUIC  │  décodage ⇒ quasi zéro CPU)       │
-│ commandes / chat ◀────────── flux fiable ═══════════▶│  canaux, pseudos, chat, mots de  │
-└───────────────────────────────────────────┘        │  passe, état muet/sourd           │
-                                                     └──────────────────────────────────┘
-```
-
-* **Une seule connexion QUIC** (crate `quinn`) par client : un flux fiable pour
-  le contrôle, des *datagrammes non fiables* pour la voix (pas de
-  retransmission ⇒ pas de latence ajoutée). Tout est chiffré en TLS 1.3.
-* **Serveur = simple relais** : il ne décode jamais l'audio, il fait suivre les
-  paquets Opus aux autres membres du canal. C'est ce qui le rend si léger.
-* **Opus** via `unsafe-libopus` (libopus traduite en Rust) : aucune bibliothèque C
-  à installer, même sous Windows. Trames de 20 ms, FEC intégré pour masquer les
-  pertes, dissimulation de perte (PLC) quand un paquet manque.
-* **Suppression de bruit RNNoise** (`nnnoiseless`, Rust pur) activée par défaut.
-* **Tampon de gigue** par locuteur (40 ms) : remet les paquets dans l'ordre,
-  récupère les pertes via FEC, rattrape la latence si elle s'accumule.
-* **Sécurité « TOFU »** : le serveur génère son certificat au premier lancement ;
-  le client épingle son empreinte à la première connexion et refuse ensuite tout
-  autre certificat (comme les identités serveur de TeamSpeak).
-* **Protections mémoire** : file d'envoi bornée par client (un client trop lent
-  est déconnecté au lieu de faire gonfler la RAM), tailles de trames limitées.
-
-```
 crates/
-  zogspeak-proto/   protocole commun (messages, format des paquets voix)
-  zogspeak-server/  serveur
-  zogspeak-client/  client en ligne de commande
+  zogspeak-proto/   protocole (messages, paquets voix, trames d'écran)
+  zogspeak-server/  serveur : canaux, rôles, relais, fichiers, historique, UPnP
+  zogspeak-client/  cœur du client (audio, réseau, écran) + interface (egui)
+installer/          installeur Windows (NSIS)
+deploy/             installation Linux (systemd)
 ```
 
-## Démarrage rapide
+Une seule connexion QUIC par client :
 
-### Serveur
-
-```sh
-zogspeak-server            # crée zogspeak-server.toml et zogspeak-data/ au 1er lancement
-```
-
-Ouvrez/redirigez le **port UDP 9987** sur votre box. Voir
-[`zogspeak-server.example.toml`](zogspeak-server.example.toml) pour les canaux,
-mots de passe, limites.
-
-### Client
-
-```sh
-zogspeak --list-devices                       # voir micros et sorties
-zogspeak 192.168.1.10 --nick Thomas           # se connecter (port 9987 par défaut)
-zogspeak mon.serveur.fr:9987 -n Thomas -c Jeux --mode toggle
-```
-
-Commandes dans le client :
-
-```
-/list                 arborescence des canaux et utilisateurs
-/join <canal> [mdp]   rejoindre un canal
-/create <nom> [mdp]   créer un canal temporaire (supprimé quand il se vide)
-/mute  /deaf          couper le micro / le son
-/talk                 activer/désactiver l'émission (mode toggle)
-/mode vad|continuous|toggle
-/vad <dB>             seuil de détection de voix (défaut -45)
-/volume <x>           volume de sortie
-/msg <pseudo> <txt>   message privé        /all <txt>   message serveur
-/stats                ping, paquets envoyés/reçus/perdus
-<texte>               message au canal
-```
-
-Options utiles : `--bitrate 64000` (qualité), `--no-denoise`,
-`--input-device "Yeti"`, `--output-device "Casque"`, `--test-tone` (bip de test
-au lieu du micro).
+| Flux | Usage |
+|---|---|
+| Datagrammes non fiables | voix (Opus, trames de 20 ms, FEC) |
+| Flux de contrôle | canaux, chat, modération |
+| Un flux par transfert | envoi et réception de fichiers |
+| Un flux par partage | images d'écran (seules les zones modifiées, en JPEG) |
 
 ## Compiler
 
-Rust stable ≥ 1.85 (édition 2024).
+Rust stable ≥ 1.88.
 
 ```sh
-cargo build --release
-# binaires : target/release/zogspeak(.exe) et target/release/zogspeak-server(.exe)
+cargo build --release      # target/release/zogspeak et zogspeak-server
+cargo test                 # tests unitaires + scénarios de bout en bout
 ```
 
-* **Windows** : rien d'autre que Rust (outils MSVC installés par `rustup`).
-* **Linux** : `sudo apt install libasound2-dev` (ALSA, pour le client).
-* **macOS** : rien de plus.
+- **Windows** : rien d'autre que Rust.
+- **Linux** : `sudo apt install libasound2-dev` (client).
+- Installeur : `makensis -DVERSION=0.2.0 -DBIN=../target/release installer/zogspeak.nsi`
 
-Tests : `cargo test`.
+## État et limites connues
+
+- Les versions Windows sont compilées depuis Linux ; la capture d'écran Windows
+  (GDI) et la touche globale n'ont pas encore été essayées sur une vraie machine.
+- L'ouverture automatique du port sur la box (UPnP) n'a pas pu être essayée
+  faute de box ; en cas d'échec, le serveur indique le port à rediriger.
+- Le partage d'écran envoie les zones modifiées en JPEG : excellent pour un
+  bureau, du code ou un document, plus gourmand qu'un codec vidéo pour un jeu
+  ou un film en plein écran. Il partage l'écran principal, sans le son.
+- Linux : capture d'écran sous X11 uniquement. macOS : pas de partage d'écran.
 
 ## Feuille de route
 
-- [x] Serveur : canaux permanents/temporaires, sous-canaux, mots de passe, limites, chat
-- [x] Client CLI : voix Opus, RNNoise, VAD, toggle, muet/sourd, gigue + FEC/PLC
-- [ ] **Interface graphique** (egui ou Slint) avec arborescence et voyants de parole
-- [ ] **Push-to-talk** avec touche globale (nécessite l'interface graphique)
-- [ ] Identités utilisateur (paire de clés) + groupes de permissions (admin, modérateur…)
-- [ ] Kick / ban / déplacer un utilisateur, volumes par utilisateur
-- [ ] Rééchantillonnage haute qualité, annulation d'écho, contrôle de gain automatique
-- [ ] Persistance des canaux créés, journal d'administration
-- [ ] Envoi de fichiers, signets de serveurs
+- [ ] Codec vidéo (H.264 / AV1) pour le partage d'écran, choix de l'écran ou d'une fenêtre, son du PC
+- [ ] Annulation d'écho et contrôle automatique du gain
+- [ ] Interface d'administration (éditer canaux et permissions sans fichier)
+- [ ] Signature des exécutables Windows, mises à jour automatiques
+- [ ] Applications mobiles
 
 ## Licence
 

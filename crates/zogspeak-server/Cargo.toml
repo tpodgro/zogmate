@@ -1,6 +1,6 @@
 [package]
 name = "zogspeak-server"
-description = "Serveur vocal ZOGSPEAK"
+description = "Serveur ZOGSPEAK"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -29,3 +29,6 @@ tracing-subscriber.workspace = true
 igd-next = "0.18.0"
 getrandom = "0.4.4"
 serde_json = "1.0.157"
+
+[build-dependencies]
+winresource = "0.1.34"

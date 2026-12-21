@@ -122,7 +122,10 @@ pub struct FileInfo {
 
 impl FileInfo {
     pub fn is_image(&self) -> bool {
-        matches!(self.mime.as_str(), "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/bmp")
+        matches!(
+            self.mime.as_str(),
+            "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/bmp"
+        )
     }
 }
 
@@ -159,23 +162,62 @@ pub enum ClientMsg {
         server_password: Option<String>,
         client_name: String,
     },
-    JoinChannel { channel: ChannelId, password: Option<String> },
-    CreateChannel { name: String, parent: Option<ChannelId>, password: Option<String>, permanent: bool },
-    DeleteChannel { channel: ChannelId },
-    SetState { muted: bool, deafened: bool },
+    JoinChannel {
+        channel: ChannelId,
+        password: Option<String>,
+    },
+    CreateChannel {
+        name: String,
+        parent: Option<ChannelId>,
+        password: Option<String>,
+        permanent: bool,
+    },
+    DeleteChannel {
+        channel: ChannelId,
+    },
+    SetState {
+        muted: bool,
+        deafened: bool,
+    },
     /// `file` : identifiant d'un fichier déjà envoyé via un flux `Upload`.
-    Chat { target: ChatTarget, text: String, file: Option<String> },
-    Ping { nonce: u64 },
+    Chat {
+        target: ChatTarget,
+        text: String,
+        file: Option<String>,
+    },
+    Ping {
+        nonce: u64,
+    },
     /// Clé affichée par le serveur à son premier lancement : donne le rôle administrateur.
-    UsePrivilegeKey { key: String },
-    Kick { client: ClientId, reason: String },
-    Ban { client: ClientId, reason: String, minutes: Option<u32> },
-    Unban { index: u32 },
+    UsePrivilegeKey {
+        key: String,
+    },
+    Kick {
+        client: ClientId,
+        reason: String,
+    },
+    Ban {
+        client: ClientId,
+        reason: String,
+        minutes: Option<u32>,
+    },
+    Unban {
+        index: u32,
+    },
     ListBans,
-    Move { client: ClientId, channel: ChannelId },
-    SetRole { client: ClientId, role: Role },
+    Move {
+        client: ClientId,
+        channel: ChannelId,
+    },
+    SetRole {
+        client: ClientId,
+        role: Role,
+    },
     /// S'abonner / se désabonner du partage d'écran d'un membre du canal.
-    ScreenWatch { client: ClientId, watch: bool },
+    ScreenWatch {
+        client: ClientId,
+        watch: bool,
+    },
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -192,23 +234,46 @@ pub enum ServerMsg {
         clients: Vec<ClientInfo>,
         permissions: Permissions,
     },
-    Rejected { reason: String },
+    Rejected {
+        reason: String,
+    },
     ChannelCreated(ChannelInfo),
-    ChannelDeleted { id: ChannelId },
+    ChannelDeleted {
+        id: ChannelId,
+    },
     ClientJoined(ClientInfo),
-    ClientLeft { id: ClientId, reason: String },
-    ClientMoved { id: ClientId, channel: ChannelId },
-    ClientState { id: ClientId, muted: bool, deafened: bool },
+    ClientLeft {
+        id: ClientId,
+        reason: String,
+    },
+    ClientMoved {
+        id: ClientId,
+        channel: ChannelId,
+    },
+    ClientState {
+        id: ClientId,
+        muted: bool,
+        deafened: bool,
+    },
     /// Changement de rôle ou d'état de partage d'écran.
     ClientUpdated(ClientInfo),
     Permissions(Permissions),
     Chat(ChatMessage),
     /// Derniers messages d'un canal, envoyés quand on y entre.
-    History { channel: ChannelId, messages: Vec<ChatMessage> },
+    History {
+        channel: ChannelId,
+        messages: Vec<ChatMessage>,
+    },
     Bans(Vec<BanInfo>),
-    Notice { message: String },
-    Error { message: String },
-    Pong { nonce: u64 },
+    Notice {
+        message: String,
+    },
+    Error {
+        message: String,
+    },
+    Pong {
+        nonce: u64,
+    },
 }
 
 // ---------------------------------------------------------------------------
@@ -219,8 +284,14 @@ pub enum ServerMsg {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum StreamRequest {
     /// Suivi de `size` octets bruts.
-    Upload { name: String, size: u64, mime: String },
-    Download { file_id: String },
+    Upload {
+        name: String,
+        size: u64,
+        mime: String,
+    },
+    Download {
+        file_id: String,
+    },
     /// Suivi de trames d'écran (`write_screen_frame`).
     ScreenShare,
 }
@@ -234,7 +305,9 @@ pub enum StreamResponse {
     ScreenReady,
     /// Le serveur demande une image complète (nouveau spectateur).
     KeyframeRequest,
-    Error { message: String },
+    Error {
+        message: String,
+    },
 }
 
 /// En-tête d'un flux unidirectionnel serveur → spectateur.
@@ -294,7 +367,9 @@ pub async fn read_screen_frame_raw(recv: &mut quinn::RecvStream) -> Result<Optio
     let mut buf = BytesMut::with_capacity(5 + len);
     buf.put_slice(&head);
     buf.resize(5 + len, 0);
-    recv.read_exact(&mut buf[5..]).await.context("lecture de l'image")?;
+    recv.read_exact(&mut buf[5..])
+        .await
+        .context("lecture de l'image")?;
     Ok(Some((buf.freeze(), head[4] & SCREEN_FLAG_KEYFRAME != 0)))
 }
 
@@ -307,7 +382,10 @@ pub fn decode_screen_frame(raw: &[u8]) -> Result<ScreenFrame> {
 
 /// Devine le type MIME d'après l'extension (suffisant pour l'affichage).
 pub fn guess_mime(name: &str) -> &'static str {
-    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
     match ext.as_str() {
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
@@ -341,12 +419,19 @@ pub fn sanitize_filename(name: &str) -> String {
         .take(120)
         .collect();
     let cleaned = cleaned.trim().trim_matches('.').to_string();
-    if cleaned.is_empty() { "fichier".to_string() } else { cleaned }
+    if cleaned.is_empty() {
+        "fichier".to_string()
+    } else {
+        cleaned
+    }
 }
 
 /// Un identifiant de fichier valide : exactement 32 chiffres hexadécimaux.
 pub fn valid_file_id(id: &str) -> bool {
-    id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    id.len() == 32
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
 // ---------------------------------------------------------------------------
@@ -486,7 +571,10 @@ pub fn fingerprint(cert_der: &[u8]) -> String {
 
 /// Identité d'un client : SHA-256 de son certificat, en hexadécimal.
 pub fn identity_of(cert_der: &[u8]) -> String {
-    Sha256::digest(cert_der).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(cert_der)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// Comparaison en temps constant (mots de passe, clés).
@@ -557,7 +645,17 @@ mod tests {
 
     #[test]
     fn screen_frame_roundtrip() {
-        let f = ScreenFrame { width: 640, height: 360, rects: vec![ScreenRect { x: 0, y: 64, w: 128, h: 64, jpeg: vec![9; 300] }] };
+        let f = ScreenFrame {
+            width: 640,
+            height: 360,
+            rects: vec![ScreenRect {
+                x: 0,
+                y: 64,
+                w: 128,
+                h: 64,
+                jpeg: vec![9; 300],
+            }],
+        };
         let raw = encode_screen_frame(&f, true).unwrap();
         assert_eq!(raw[4], SCREEN_FLAG_KEYFRAME);
         assert_eq!(decode_screen_frame(&raw).unwrap(), f);

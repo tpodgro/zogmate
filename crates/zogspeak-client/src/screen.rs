@@ -30,7 +30,12 @@ pub struct ShareOptions {
 
 impl Default for ShareOptions {
     fn default() -> Self {
-        Self { max_height: 1080, fps: 15, quality: 70, test_pattern: false }
+        Self {
+            max_height: 1080,
+            fps: 15,
+            quality: 70,
+            test_pattern: false,
+        }
     }
 }
 
@@ -39,7 +44,7 @@ impl Default for ShareOptions {
 // ---------------------------------------------------------------------------
 
 pub enum Capturer {
-    Native(platform::Native),
+    Native(Box<platform::Native>),
     Pattern { t: u32 },
 }
 
@@ -48,7 +53,7 @@ impl Capturer {
         if test_pattern {
             Ok(Self::Pattern { t: 0 })
         } else {
-            Ok(Self::Native(platform::Native::new()?))
+            Ok(Self::Native(Box::new(platform::Native::new()?)))
         }
     }
 
@@ -83,7 +88,11 @@ pub fn test_pattern(w: u32, h: u32, t: u32) -> Frame {
             bgra[i..i + 4].copy_from_slice(&[255, 255, 255, 255]);
         }
     }
-    Frame { width: w, height: h, bgra }
+    Frame {
+        width: w,
+        height: h,
+        bgra,
+    }
 }
 
 #[cfg(windows)]
@@ -129,19 +138,38 @@ mod platform {
                 bi.bmiHeader.biBitCount = 32;
                 bi.bmiHeader.biCompression = BI_RGB as u32;
                 let mut bits: *mut core::ffi::c_void = null_mut();
-                let bitmap = CreateDIBSection(screen_dc, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+                let bitmap =
+                    CreateDIBSection(screen_dc, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
                 if bitmap.is_null() || bits.is_null() || mem_dc.is_null() {
                     ReleaseDC(null_mut(), screen_dc);
                     bail!("impossible de préparer la capture d'écran");
                 }
                 SelectObject(mem_dc, bitmap as HGDIOBJ);
-                Ok(Self { screen_dc, mem_dc, bitmap, bits: bits as *mut u8, w, h })
+                Ok(Self {
+                    screen_dc,
+                    mem_dc,
+                    bitmap,
+                    bits: bits as *mut u8,
+                    w,
+                    h,
+                })
             }
         }
 
         pub fn frame(&mut self) -> Result<Frame> {
             unsafe {
-                if BitBlt(self.mem_dc, 0, 0, self.w, self.h, self.screen_dc, 0, 0, SRCCOPY | CAPTUREBLT) == 0 {
+                if BitBlt(
+                    self.mem_dc,
+                    0,
+                    0,
+                    self.w,
+                    self.h,
+                    self.screen_dc,
+                    0,
+                    0,
+                    SRCCOPY | CAPTUREBLT,
+                ) == 0
+                {
                     bail!("la capture d'écran a échoué");
                 }
                 // BitBlt ne copie pas le curseur : on le dessine par-dessus.
@@ -172,7 +200,11 @@ mod platform {
                 GdiFlush();
                 let len = (self.w * self.h * 4) as usize;
                 let bgra = std::slice::from_raw_parts(self.bits, len).to_vec();
-                Ok(Frame { width: self.w as u32, height: self.h as u32, bgra })
+                Ok(Frame {
+                    width: self.w as u32,
+                    height: self.h as u32,
+                    bgra,
+                })
             }
         }
     }
@@ -226,7 +258,11 @@ mod platform {
             for px in bgra.chunks_exact_mut(4) {
                 px[3] = 255;
             }
-            Ok(Frame { width: self.w as u32, height: self.h as u32, bgra })
+            Ok(Frame {
+                width: self.w as u32,
+                height: self.h as u32,
+                bgra,
+            })
         }
     }
 }
@@ -279,13 +315,24 @@ impl Encoder {
 
     /// Encode une image. Renvoie `None` si rien n'a changé.
     /// Le booléen indique une image clé (complète).
-    pub fn encode(&mut self, mut frame: Frame, force_key: bool) -> Result<Option<(ScreenFrame, bool)>> {
-        if frame.width == 0 || frame.height == 0 || frame.bgra.len() != (frame.width * frame.height * 4) as usize {
+    pub fn encode(
+        &mut self,
+        mut frame: Frame,
+        force_key: bool,
+    ) -> Result<Option<(ScreenFrame, bool)>> {
+        if frame.width == 0
+            || frame.height == 0
+            || frame.bgra.len() != (frame.width * frame.height * 4) as usize
+        {
             bail!("image capturée invalide");
         }
         // Réduction éventuelle (toujours à des dimensions paires, ≤ 65535).
         let (mut w, mut h) = (frame.width, frame.height);
-        let max_h = if self.opts.max_height == 0 { 4320 } else { self.opts.max_height };
+        let max_h = if self.opts.max_height == 0 {
+            4320
+        } else {
+            self.opts.max_height
+        };
         if h > max_h {
             w = (w as u64 * max_h as u64 / h as u64) as u32;
             h = max_h;
@@ -294,24 +341,36 @@ impl Encoder {
         h = (h & !1).clamp(2, 16384);
         let pixels: &[u8] = if (w, h) != (frame.width, frame.height) {
             self.scaled.resize((w * h * 4) as usize, 0);
-            let src = fir::images::Image::from_slice_u8(frame.width, frame.height, &mut frame.bgra, fir::PixelType::U8x4)
-                .map_err(|e| anyhow!("redimensionnement : {e}"))?;
-            let mut dst = fir::images::Image::from_slice_u8(w, h, &mut self.scaled, fir::PixelType::U8x4)
-                .map_err(|e| anyhow!("redimensionnement : {e}"))?;
+            let src = fir::images::Image::from_slice_u8(
+                frame.width,
+                frame.height,
+                &mut frame.bgra,
+                fir::PixelType::U8x4,
+            )
+            .map_err(|e| anyhow!("redimensionnement : {e}"))?;
+            let mut dst =
+                fir::images::Image::from_slice_u8(w, h, &mut self.scaled, fir::PixelType::U8x4)
+                    .map_err(|e| anyhow!("redimensionnement : {e}"))?;
             let opts = fir::ResizeOptions::new()
                 .resize_alg(fir::ResizeAlg::Convolution(fir::FilterType::Bilinear))
                 .use_alpha(false);
-            self.resizer.resize(&src, &mut dst, &opts).map_err(|e| anyhow!("redimensionnement : {e}"))?;
+            self.resizer
+                .resize(&src, &mut dst, &opts)
+                .map_err(|e| anyhow!("redimensionnement : {e}"))?;
             &self.scaled
         } else {
             &frame.bgra
         };
         let (w, h) = (w as usize, h as usize);
 
-        let key = force_key || self.width != w || self.height != h || self.prev.len() != pixels.len();
+        let key =
+            force_key || self.width != w || self.height != h || self.prev.len() != pixels.len();
         let rects: Vec<(usize, usize, usize, usize)> = if key {
             // Image clé : bandes horizontales (limite la taille de chaque JPEG).
-            (0..h).step_by(TILE * 4).map(|y| (0, y, w, (TILE * 4).min(h - y))).collect()
+            (0..h)
+                .step_by(TILE * 4)
+                .map(|y| (0, y, w, (TILE * 4).min(h - y)))
+                .collect()
         } else {
             dirty_rects(&self.prev, pixels, w, h)
         };
@@ -324,22 +383,41 @@ impl Encoder {
             self.scratch.clear();
             for row in y..y + rh {
                 let start = (row * w + x) * 4;
-                self.scratch.extend_from_slice(&pixels[start..start + rw * 4]);
+                self.scratch
+                    .extend_from_slice(&pixels[start..start + rw * 4]);
             }
             let mut jpeg = Vec::with_capacity(rw * rh / 4);
             let mut enc = jpeg_encoder::Encoder::new(&mut jpeg, self.opts.quality.clamp(1, 100));
             // Pas de sous-échantillonnage de la couleur : le texte reste net.
             enc.set_sampling_factor(jpeg_encoder::SamplingFactor::R_4_4_4);
-            enc.encode(&self.scratch, rw as u16, rh as u16, jpeg_encoder::ColorType::Bgra)
-                .map_err(|e| anyhow!("encodage JPEG : {e}"))?;
-            out.push(ScreenRect { x: x as u16, y: y as u16, w: rw as u16, h: rh as u16, jpeg });
+            enc.encode(
+                &self.scratch,
+                rw as u16,
+                rh as u16,
+                jpeg_encoder::ColorType::Bgra,
+            )
+            .map_err(|e| anyhow!("encodage JPEG : {e}"))?;
+            out.push(ScreenRect {
+                x: x as u16,
+                y: y as u16,
+                w: rw as u16,
+                h: rh as u16,
+                jpeg,
+            });
         }
 
         self.prev.clear();
         self.prev.extend_from_slice(pixels);
         self.width = w;
         self.height = h;
-        Ok(Some((ScreenFrame { width: w as u16, height: h as u16, rects: out }, key)))
+        Ok(Some((
+            ScreenFrame {
+                width: w as u16,
+                height: h as u16,
+                rects: out,
+            },
+            key,
+        )))
     }
 }
 
@@ -379,7 +457,10 @@ fn dirty_rects(prev: &[u8], cur: &[u8], w: usize, h: usize) -> Vec<(usize, usize
         // Fusion verticale avec les bandes de la rangée précédente.
         let mut next_open = Vec::new();
         for run in runs {
-            if let Some(pos) = open.iter().position(|o| o.0 == run.0 && o.2 == run.2 && o.3 < TILE * 8) {
+            if let Some(pos) = open
+                .iter()
+                .position(|o| o.0 == run.0 && o.2 == run.2 && o.3 < TILE * 8)
+            {
                 let mut o = open.swap_remove(pos);
                 o.3 += run.3;
                 next_open.push(o);
@@ -427,13 +508,18 @@ pub fn decode(frame: &ScreenFrame) -> Result<Decoded> {
         if w == 0 || h == 0 || x + w > width || y + h > height {
             bail!("rectangle hors de l'image");
         }
-        let img = image::load_from_memory_with_format(&r.jpeg, image::ImageFormat::Jpeg)?.to_rgba8();
+        let img =
+            image::load_from_memory_with_format(&r.jpeg, image::ImageFormat::Jpeg)?.to_rgba8();
         if img.width() as usize != w || img.height() as usize != h {
             bail!("taille de rectangle incohérente");
         }
         rects.push((x, y, w, h, img.into_raw()));
     }
-    Ok(Decoded { width, height, rects })
+    Ok(Decoded {
+        width,
+        height,
+        rects,
+    })
 }
 
 impl ScreenView {
@@ -459,23 +545,41 @@ mod tests {
 
     #[test]
     fn keyframe_then_delta() {
-        let mut enc = Encoder::new(ShareOptions { max_height: 0, fps: 10, quality: 90, test_pattern: true });
+        let mut enc = Encoder::new(ShareOptions {
+            max_height: 0,
+            fps: 10,
+            quality: 90,
+            test_pattern: true,
+        });
         let mut view = ScreenView::default();
 
-        let (f1, key) = enc.encode(test_pattern(640, 360, 1), false).unwrap().unwrap();
+        let (f1, key) = enc
+            .encode(test_pattern(640, 360, 1), false)
+            .unwrap()
+            .unwrap();
         assert!(key);
         view.apply(decode(&f1).unwrap());
         assert_eq!((view.width, view.height), (640, 360));
 
         // Même image : rien à envoyer.
-        assert!(enc.encode(test_pattern(640, 360, 1), false).unwrap().is_none());
+        assert!(
+            enc.encode(test_pattern(640, 360, 1), false)
+                .unwrap()
+                .is_none()
+        );
 
         // Le carré bouge : seules quelques tuiles partent.
-        let (f2, key) = enc.encode(test_pattern(640, 360, 2), false).unwrap().unwrap();
+        let (f2, key) = enc
+            .encode(test_pattern(640, 360, 2), false)
+            .unwrap()
+            .unwrap();
         assert!(!key);
         let key_bytes: usize = f1.rects.iter().map(|r| r.jpeg.len()).sum();
         let delta_bytes: usize = f2.rects.iter().map(|r| r.jpeg.len()).sum();
-        assert!(delta_bytes * 4 < key_bytes, "delta {delta_bytes} vs clé {key_bytes}");
+        assert!(
+            delta_bytes * 4 < key_bytes,
+            "delta {delta_bytes} vs clé {key_bytes}"
+        );
         view.apply(decode(&f2).unwrap());
 
         // L'image reconstruite ressemble à l'originale (JPEG = pertes légères).
@@ -492,14 +596,32 @@ mod tests {
 
     #[test]
     fn downscale() {
-        let mut enc = Encoder::new(ShareOptions { max_height: 180, fps: 10, quality: 70, test_pattern: true });
-        let (f, _) = enc.encode(test_pattern(640, 360, 1), false).unwrap().unwrap();
+        let mut enc = Encoder::new(ShareOptions {
+            max_height: 180,
+            fps: 10,
+            quality: 70,
+            test_pattern: true,
+        });
+        let (f, _) = enc
+            .encode(test_pattern(640, 360, 1), false)
+            .unwrap()
+            .unwrap();
         assert_eq!((f.width, f.height), (320, 180));
     }
 
     #[test]
     fn rejects_bad_rect() {
-        let f = ScreenFrame { width: 10, height: 10, rects: vec![ScreenRect { x: 8, y: 0, w: 8, h: 8, jpeg: vec![] }] };
+        let f = ScreenFrame {
+            width: 10,
+            height: 10,
+            rects: vec![ScreenRect {
+                x: 8,
+                y: 0,
+                w: 8,
+                h: 8,
+                jpeg: vec![],
+            }],
+        };
         assert!(decode(&f).is_err());
     }
 }

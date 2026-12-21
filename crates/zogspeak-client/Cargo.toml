@@ -1,6 +1,6 @@
 [package]
 name = "zogspeak-client"
-description = "Client vocal ZOGSPEAK"
+description = "ZOGSPEAK"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -37,6 +37,7 @@ eframe = { version = "0.32", default-features = false, features = ["glow", "defa
 egui_extras = { version = "0.32", default-features = false, features = ["image"] }
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
 open = "5"
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = "0.13"
@@ -46,3 +47,6 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphic
 
 [dev-dependencies]
 zogspeak-server = { path = "../zogspeak-server" }
+
+[build-dependencies]
+winresource = "0.1.34"

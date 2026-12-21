@@ -14,17 +14,24 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 use zogspeak_proto::{
     ChatTarget, ClientId, ClientMsg, FileInfo, PROTOCOL_VERSION, ScreenStreamHeader, ServerMsg,
-    StreamRequest, StreamResponse, decode_screen_frame, encode_screen_frame, guess_mime,
-    read_msg, read_screen_frame_raw, sanitize_filename, write_msg,
+    StreamRequest, StreamResponse, decode_screen_frame, encode_screen_frame, guess_mime, read_msg,
+    read_screen_frame_raw, sanitize_filename, write_msg,
 };
 
 pub enum Command {
     /// Message de contrôle simple (rejoindre un canal, chat, modération…).
     Send(ClientMsg),
     /// Envoie un fichier puis le publie dans le chat.
-    SendFile { target: ChatTarget, path: PathBuf, text: String },
+    SendFile {
+        target: ChatTarget,
+        path: PathBuf,
+        text: String,
+    },
     /// Télécharge un fichier vers `dest`.
-    Download { file: FileInfo, dest: PathBuf },
+    Download {
+        file: FileInfo,
+        dest: PathBuf,
+    },
     StartShare(ShareOptions),
     StopShare,
     Watch(ClientId),
@@ -34,19 +41,44 @@ pub enum Command {
 
 #[derive(Debug)]
 pub enum Event {
-    Connected { fingerprint: String, first_time: bool },
+    Connected {
+        fingerprint: String,
+        first_time: bool,
+    },
     Server(ServerMsg),
     /// L'audio n'a pas pu démarrer (pas de micro, etc.) : on reste connecté.
     AudioError(String),
-    Transfer { id: u64, name: String, done: u64, total: u64, upload: bool },
-    UploadDone { id: u64 },
-    DownloadDone { id: u64, file: FileInfo, path: PathBuf },
-    TransferFailed { id: u64, name: String, error: String },
+    Transfer {
+        id: u64,
+        name: String,
+        done: u64,
+        total: u64,
+        upload: bool,
+    },
+    UploadDone {
+        id: u64,
+    },
+    DownloadDone {
+        id: u64,
+        file: FileInfo,
+        path: PathBuf,
+    },
+    TransferFailed {
+        id: u64,
+        name: String,
+        error: String,
+    },
     ShareStarted,
-    ShareStopped { error: Option<String> },
+    ShareStopped {
+        error: Option<String>,
+    },
     /// Le flux d'écran d'un utilisateur s'est terminé.
-    ScreenEnded { sharer: ClientId },
-    Disconnected { reason: String },
+    ScreenEnded {
+        sharer: ClientId,
+    },
+    Disconnected {
+        reason: String,
+    },
 }
 
 pub struct ConnectParams {
@@ -89,10 +121,15 @@ impl Session {
         let thread = std::thread::Builder::new()
             .name("zog-session".into())
             .spawn(move || {
-                let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                let rt = match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
                     Ok(rt) => rt,
                     Err(e) => {
-                        ctx.emit(Event::Disconnected { reason: e.to_string() });
+                        ctx.emit(Event::Disconnected {
+                            reason: e.to_string(),
+                        });
                         return;
                     }
                 };
@@ -103,7 +140,14 @@ impl Session {
                 ctx.emit(Event::Disconnected { reason });
             })
             .expect("création du thread de session");
-        Session { cmd: cmd_tx, events: ev_rx, controls, screens, next_transfer, thread: Some(thread) }
+        Session {
+            cmd: cmd_tx,
+            events: ev_rx,
+            controls,
+            screens,
+            next_transfer,
+            thread: Some(thread),
+        }
     }
 
     pub fn send(&self, cmd: Command) {
@@ -153,8 +197,12 @@ async fn run(
     mut cmd_rx: mpsc::UnboundedReceiver<Command>,
     ctx: Ctx,
 ) -> Result<String> {
-    let net::Connected { conn, endpoint, fingerprint, first_time } =
-        net::connect(&params.server, &params.home).await?;
+    let net::Connected {
+        conn,
+        endpoint,
+        fingerprint,
+        first_time,
+    } = net::connect(&params.server, &params.home).await?;
 
     let (mut send, mut recv) = conn.open_bi().await?;
     write_msg(
@@ -176,7 +224,10 @@ async fn run(
         ServerMsg::Rejected { reason } => bail!("connexion refusée : {reason}"),
         other => bail!("réponse inattendue du serveur : {other:?}"),
     }
-    ctx.emit(Event::Connected { fingerprint, first_time });
+    ctx.emit(Event::Connected {
+        fingerprint,
+        first_time,
+    });
     ctx.emit(Event::Server(welcome));
 
     // Audio (les flux cpal doivent rester sur ce thread).
@@ -314,7 +365,9 @@ fn close_reason(conn: &quinn::Connection) -> String {
                 _ => text,
             }
         }
-        Some(quinn::ConnectionError::TimedOut) => "connexion perdue (plus de réponse du serveur)".into(),
+        Some(quinn::ConnectionError::TimedOut) => {
+            "connexion perdue (plus de réponse du serveur)".into()
+        }
         Some(e) => format!("connexion perdue : {e}"),
         None => "le serveur a fermé la connexion".into(),
     }
@@ -326,13 +379,36 @@ fn part_path(dest: &std::path::Path) -> PathBuf {
     PathBuf::from(s)
 }
 
-async fn upload(conn: &quinn::Connection, ctx: &Ctx, id: u64, path: &std::path::Path) -> Result<FileInfo> {
-    let mut file = tokio::fs::File::open(path).await.context("ouverture du fichier")?;
+async fn upload(
+    conn: &quinn::Connection,
+    ctx: &Ctx,
+    id: u64,
+    path: &std::path::Path,
+) -> Result<FileInfo> {
+    let mut file = tokio::fs::File::open(path)
+        .await
+        .context("ouverture du fichier")?;
     let size = file.metadata().await?.len();
-    let name = sanitize_filename(&path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+    let name = sanitize_filename(
+        &path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default(),
+    );
     let (mut send, mut recv) = conn.open_bi().await?;
-    write_msg(&mut send, &StreamRequest::Upload { name: name.clone(), size, mime: guess_mime(&name).into() }).await?;
-    match read_msg::<StreamResponse>(&mut recv).await?.context("pas de réponse")? {
+    write_msg(
+        &mut send,
+        &StreamRequest::Upload {
+            name: name.clone(),
+            size,
+            mime: guess_mime(&name).into(),
+        },
+    )
+    .await?;
+    match read_msg::<StreamResponse>(&mut recv)
+        .await?
+        .context("pas de réponse")?
+    {
         StreamResponse::UploadReady => {}
         StreamResponse::Error { message } => bail!("{message}"),
         other => bail!("réponse inattendue : {other:?}"),
@@ -340,23 +416,40 @@ async fn upload(conn: &quinn::Connection, ctx: &Ctx, id: u64, path: &std::path::
     let mut buf = vec![0u8; 64 * 1024];
     let mut done = 0u64;
     let mut last = Instant::now();
-    ctx.emit(Event::Transfer { id, name: name.clone(), done, total: size, upload: true });
+    ctx.emit(Event::Transfer {
+        id,
+        name: name.clone(),
+        done,
+        total: size,
+        upload: true,
+    });
     loop {
         let n = file.read(&mut buf).await?;
         if n == 0 {
             break;
         }
-        send.write_all(&buf[..n]).await.map_err(|_| anyhow!("envoi interrompu"))?;
+        send.write_all(&buf[..n])
+            .await
+            .map_err(|_| anyhow!("envoi interrompu"))?;
         done += n as u64;
         if last.elapsed() > Duration::from_millis(100) {
             last = Instant::now();
-            ctx.emit(Event::Transfer { id, name: name.clone(), done, total: size, upload: true });
+            ctx.emit(Event::Transfer {
+                id,
+                name: name.clone(),
+                done,
+                total: size,
+                upload: true,
+            });
         }
     }
     if done != size {
         bail!("le fichier a changé pendant l'envoi");
     }
-    match read_msg::<StreamResponse>(&mut recv).await?.context("pas de réponse")? {
+    match read_msg::<StreamResponse>(&mut recv)
+        .await?
+        .context("pas de réponse")?
+    {
         StreamResponse::UploadDone(info) => {
             let _ = send.finish();
             Ok(info)
@@ -366,11 +459,26 @@ async fn upload(conn: &quinn::Connection, ctx: &Ctx, id: u64, path: &std::path::
     }
 }
 
-async fn download(conn: &quinn::Connection, ctx: &Ctx, id: u64, file: &FileInfo, dest: &std::path::Path) -> Result<()> {
+async fn download(
+    conn: &quinn::Connection,
+    ctx: &Ctx,
+    id: u64,
+    file: &FileInfo,
+    dest: &std::path::Path,
+) -> Result<()> {
     let (mut send, mut recv) = conn.open_bi().await?;
-    write_msg(&mut send, &StreamRequest::Download { file_id: file.id.clone() }).await?;
+    write_msg(
+        &mut send,
+        &StreamRequest::Download {
+            file_id: file.id.clone(),
+        },
+    )
+    .await?;
     let _ = send.finish();
-    let info = match read_msg::<StreamResponse>(&mut recv).await?.context("pas de réponse")? {
+    let info = match read_msg::<StreamResponse>(&mut recv)
+        .await?
+        .context("pas de réponse")?
+    {
         StreamResponse::DownloadReady(info) => info,
         StreamResponse::Error { message } => bail!("{message}"),
         other => bail!("réponse inattendue : {other:?}"),
@@ -379,11 +487,17 @@ async fn download(conn: &quinn::Connection, ctx: &Ctx, id: u64, file: &FileInfo,
         tokio::fs::create_dir_all(dir).await.ok();
     }
     let part = part_path(dest);
-    let mut out = tokio::fs::File::create(&part).await.context("création du fichier")?;
+    let mut out = tokio::fs::File::create(&part)
+        .await
+        .context("création du fichier")?;
     let mut buf = vec![0u8; 64 * 1024];
     let mut done = 0u64;
     let mut last = Instant::now();
-    while let Some(n) = recv.read(&mut buf).await.map_err(|_| anyhow!("téléchargement interrompu"))? {
+    while let Some(n) = recv
+        .read(&mut buf)
+        .await
+        .map_err(|_| anyhow!("téléchargement interrompu"))?
+    {
         done += n as u64;
         if done > info.size {
             bail!("le serveur envoie plus de données que prévu");
@@ -391,7 +505,13 @@ async fn download(conn: &quinn::Connection, ctx: &Ctx, id: u64, file: &FileInfo,
         out.write_all(&buf[..n]).await?;
         if last.elapsed() > Duration::from_millis(100) {
             last = Instant::now();
-            ctx.emit(Event::Transfer { id, name: info.name.clone(), done, total: info.size, upload: false });
+            ctx.emit(Event::Transfer {
+                id,
+                name: info.name.clone(),
+                done,
+                total: info.size,
+                upload: false,
+            });
         }
     }
     out.flush().await?;
@@ -403,10 +523,18 @@ async fn download(conn: &quinn::Connection, ctx: &Ctx, id: u64, file: &FileInfo,
     Ok(())
 }
 
-async fn share_screen(conn: &quinn::Connection, ctx: &Ctx, opts: ShareOptions, stop: Arc<AtomicBool>) -> Result<()> {
+async fn share_screen(
+    conn: &quinn::Connection,
+    ctx: &Ctx,
+    opts: ShareOptions,
+    stop: Arc<AtomicBool>,
+) -> Result<()> {
     let (mut send, mut recv) = conn.open_bi().await?;
     write_msg(&mut send, &StreamRequest::ScreenShare).await?;
-    match read_msg::<StreamResponse>(&mut recv).await?.context("pas de réponse")? {
+    match read_msg::<StreamResponse>(&mut recv)
+        .await?
+        .context("pas de réponse")?
+    {
         StreamResponse::ScreenReady => {}
         StreamResponse::Error { message } => bail!("{message}"),
         other => bail!("réponse inattendue : {other:?}"),
@@ -419,7 +547,9 @@ async fn share_screen(conn: &quinn::Connection, ctx: &Ctx, opts: ShareOptions, s
         tokio::spawn(async move {
             loop {
                 match read_msg::<StreamResponse>(&mut recv).await {
-                    Ok(Some(StreamResponse::KeyframeRequest)) => force_key.store(true, Ordering::Relaxed),
+                    Ok(Some(StreamResponse::KeyframeRequest)) => {
+                        force_key.store(true, Ordering::Relaxed)
+                    }
                     Ok(Some(_)) => {}
                     // Flux fermé par le serveur (changement de canal, etc.).
                     _ => {
@@ -435,34 +565,40 @@ async fn share_screen(conn: &quinn::Connection, ctx: &Ctx, opts: ShareOptions, s
     // cadence s'adapte toute seule au débit montant disponible.
     let (frame_tx, mut frame_rx) = mpsc::channel::<Result<bytes::Bytes>>(1);
     let capture_stop = stop.clone();
-    let thread = std::thread::Builder::new().name("zog-screen".into()).spawn(move || {
-        let run = || -> Result<()> {
-            let mut capturer = screen::Capturer::new(opts.test_pattern)?;
-            let mut encoder = screen::Encoder::new(opts);
-            let interval = Duration::from_millis(1000 / opts.fps.clamp(1, 60) as u64);
-            let mut last_key = Instant::now();
-            while !capture_stop.load(Ordering::Relaxed) {
-                let started = Instant::now();
-                // Image clé sur demande, et de toute façon toutes les 10 s.
-                let key = force_key.swap(false, Ordering::Relaxed) || last_key.elapsed() > Duration::from_secs(10);
-                if let Some((frame, is_key)) = encoder.encode(capturer.frame()?, key)? {
-                    if is_key {
-                        last_key = Instant::now();
+    let thread = std::thread::Builder::new()
+        .name("zog-screen".into())
+        .spawn(move || {
+            let run = || -> Result<()> {
+                let mut capturer = screen::Capturer::new(opts.test_pattern)?;
+                let mut encoder = screen::Encoder::new(opts);
+                let interval = Duration::from_millis(1000 / opts.fps.clamp(1, 60) as u64);
+                let mut last_key = Instant::now();
+                while !capture_stop.load(Ordering::Relaxed) {
+                    let started = Instant::now();
+                    // Image clé sur demande, et de toute façon toutes les 10 s.
+                    let key = force_key.swap(false, Ordering::Relaxed)
+                        || last_key.elapsed() > Duration::from_secs(10);
+                    if let Some((frame, is_key)) = encoder.encode(capturer.frame()?, key)? {
+                        if is_key {
+                            last_key = Instant::now();
+                        }
+                        if frame_tx
+                            .blocking_send(Ok(encode_screen_frame(&frame, is_key)?))
+                            .is_err()
+                        {
+                            break;
+                        }
                     }
-                    if frame_tx.blocking_send(Ok(encode_screen_frame(&frame, is_key)?)).is_err() {
-                        break;
+                    if let Some(rest) = interval.checked_sub(started.elapsed()) {
+                        std::thread::sleep(rest);
                     }
                 }
-                if let Some(rest) = interval.checked_sub(started.elapsed()) {
-                    std::thread::sleep(rest);
-                }
+                Ok(())
+            };
+            if let Err(e) = run() {
+                let _ = frame_tx.blocking_send(Err(e));
             }
-            Ok(())
-        };
-        if let Err(e) = run() {
-            let _ = frame_tx.blocking_send(Err(e));
-        }
-    })?;
+        })?;
 
     ctx.emit(Event::ShareStarted);
     let mut result = Ok(());
@@ -487,10 +623,14 @@ async fn share_screen(conn: &quinn::Connection, ctx: &Ctx, opts: ShareOptions, s
 }
 
 async fn watch_stream(mut stream: quinn::RecvStream, ctx: Ctx) {
-    let Ok(Some(ScreenStreamHeader { sharer })) = read_msg::<ScreenStreamHeader>(&mut stream).await else {
+    let Ok(Some(ScreenStreamHeader { sharer })) = read_msg::<ScreenStreamHeader>(&mut stream).await
+    else {
         return;
     };
-    ctx.screens.lock().unwrap().insert(sharer, ScreenView::default());
+    ctx.screens
+        .lock()
+        .unwrap()
+        .insert(sharer, ScreenView::default());
     while let Ok(Some((raw, _key))) = read_screen_frame_raw(&mut stream).await {
         // Décodage JPEG hors du thread réseau.
         let decoded = tokio::task::spawn_blocking(move || {

@@ -1,21 +1,50 @@
-# Configuration du serveur ZOGSPEAK.
-# Copiez ce fichier en « zogspeak-server.toml » à côté de l'exécutable,
-# ou lancez le serveur une première fois : il en crée un par défaut.
+# Exemple de configuration du serveur ZOGSPEAK.
+#
+# Au premier lancement, le serveur crée lui-même « zogspeak-server.toml » :
+# ce fichier n'est qu'un aide-mémoire de toutes les options.
+# Toutes les clés sont optionnelles. Redémarrez le serveur après modification.
 
-name = "Serveur ZOGSPEAK"
-motd = "Bienvenue sur ZOGSPEAK !"
-# Port UDP à ouvrir / rediriger sur la box (un seul port pour tout).
+name = "Mon serveur"
+motd = "Bienvenue !"
+
+# Règlement : chaque nouveau venu doit l'accepter avant d'entrer.
+rules = """
+1. Respect entre membres.
+2. Pas de spam ni de publicité.
+3. Les modérateurs ont le dernier mot.
+"""
+
+# Port UDP d'écoute (un seul port pour la voix, le chat, les fichiers, l'écran).
 bind = "0.0.0.0:9987"
+
+# Mot de passe pour entrer sur le serveur (supprimez la ligne pour un serveur ouvert).
 # password = "secret"
-max_clients = 64
-# Dossier du certificat du serveur. Ne le supprimez pas : les clients
-# l'ont épinglé et refuseraient un nouveau certificat (protection anti-usurpation).
+
+# Aucune limite par défaut : 0 = illimité.
+max_clients = 0               # nombre de personnes connectées
+max_connections_per_ip = 0    # connexions par adresse IP (utile contre les abus)
+max_file_mb = 0               # taille maximale d'un fichier envoyé, en Mo
+
+# Messages conservés par canal et montrés aux nouveaux arrivants.
+history_size = 100
+
+# Ouverture automatique du port sur la box (PC personnel). Sans effet sur un VPS.
+upnp = true
+
+# Certificat, rôles, bannissements, historique et fichiers. À sauvegarder.
 data_dir = "zogspeak-data"
 
-# Canaux permanents. Le premier est le canal par défaut.
+# Ce que les simples membres ont le droit de faire
+# (modérateurs et administrateurs peuvent toujours tout faire).
+[permissions]
+upload_files = true
+share_screen = true
+create_channels = true
+
+# Canaux permanents. Le premier est le canal d'arrivée.
 [[channels]]
 name = "Accueil"
-topic = "Canal par défaut"
+topic = "Canal d'arrivée"
 
 [[channels]]
 name = "Jeux"
@@ -31,4 +60,3 @@ password = "chut"
 
 [[channels]]
 name = "AFK"
-topic = "Absent"

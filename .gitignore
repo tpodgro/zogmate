@@ -1,3 +1,4 @@
 target/
+dist/
 zogspeak-data/
 zogspeak-server.toml

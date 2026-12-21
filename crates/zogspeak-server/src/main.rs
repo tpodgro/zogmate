@@ -75,7 +75,7 @@ async fn run(args: Args) -> Result<()> {
     let local = upnp::local_ip_towards("1.1.1.1:53".parse().unwrap());
     let mut mapped = false;
     let mut public = None;
-    if cfg.upnp && !args.no_upnp && local.is_some_and(|ip| is_private(ip)) {
+    if cfg.upnp && !args.no_upnp && local.is_some_and(is_private) {
         match tokio::task::spawn_blocking(move || upnp::map_port(port)).await? {
             Ok(m) => {
                 mapped = true;
@@ -95,12 +95,15 @@ async fn run(args: Args) -> Result<()> {
     }
     match (mapped, public) {
         (true, Some(ip)) => {
-            println!("  Depuis Internet    : {ip}{}   (port ouvert automatiquement)", port_suffix(port))
+            println!(
+                "  Depuis Internet    : {ip}{}   (port ouvert automatiquement)",
+                port_suffix(port)
+            )
         }
         (true, None) => println!("  Depuis Internet    : port ouvert automatiquement sur la box"),
-        (false, _) if local.is_some_and(is_private) => println!(
-            "  Depuis Internet    : redirigez le port UDP {port} de votre box vers ce PC"
-        ),
+        (false, _) if local.is_some_and(is_private) => {
+            println!("  Depuis Internet    : redirigez le port UDP {port} de votre box vers ce PC")
+        }
         _ => {}
     }
     if let Some(key) = running.server.privilege_key() {
@@ -112,18 +115,44 @@ async fn run(args: Args) -> Result<()> {
     println!("  Serveur démarré. Ctrl+C pour arrêter.");
     println!();
 
-    tokio::signal::ctrl_c().await?;
+    shutdown_signal().await;
     tracing::info!("arrêt demandé");
-    running.endpoint.close(0u32.into(), "arrêt du serveur".as_bytes());
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), running.endpoint.wait_idle()).await;
+    running
+        .endpoint
+        .close(0u32.into(), "arrêt du serveur".as_bytes());
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        running.endpoint.wait_idle(),
+    )
+    .await;
     if mapped {
         let _ = tokio::task::spawn_blocking(move || upnp::unmap_port(port)).await;
     }
     Ok(())
 }
 
+/// Attend Ctrl+C, ou SIGTERM sous Unix (systemd, Docker).
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}
+
 fn port_suffix(port: u16) -> String {
-    if port == zogspeak_proto::DEFAULT_PORT { String::new() } else { format!(":{port}") }
+    if port == zogspeak_proto::DEFAULT_PORT {
+        String::new()
+    } else {
+        format!(":{port}")
+    }
 }
 
 fn is_private(ip: std::net::IpAddr) -> bool {

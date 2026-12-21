@@ -183,23 +183,19 @@ impl Speaker {
     }
 }
 
-pub fn list_devices() -> Result<()> {
+/// Noms des périphériques d'entrée et de sortie (pour les réglages).
+pub fn device_names() -> (Vec<String>, Vec<String>) {
     let host = cpal::default_host();
-    println!("Hôte audio : {:?}", host.id());
-    let name = |d: &cpal::Device| {
-        d.description()
-            .map(|d| d.name().to_string())
-            .unwrap_or_default()
-    };
-    println!("Entrées :");
-    for d in host.input_devices()? {
-        println!("  - {}", name(&d));
-    }
-    println!("Sorties :");
-    for d in host.output_devices()? {
-        println!("  - {}", name(&d));
-    }
-    Ok(())
+    let name = |d: cpal::Device| d.description().map(|d| d.name().to_string()).ok();
+    let inputs = host
+        .input_devices()
+        .map(|it| it.filter_map(name).collect())
+        .unwrap_or_default();
+    let outputs = host
+        .output_devices()
+        .map(|it| it.filter_map(name).collect())
+        .unwrap_or_default();
+    (inputs, outputs)
 }
 
 fn find_device(input: bool, wanted: &Option<String>) -> Result<cpal::Device> {
@@ -239,6 +235,9 @@ pub fn start(
     controls: Arc<Controls>,
     conn: quinn::Connection,
 ) -> Result<AudioSession> {
+    // Les réglages sont réutilisés d'une connexion à l'autre.
+    controls.stop.store(false, Ordering::Relaxed);
+    controls.transmitting.store(false, Ordering::Relaxed);
     let mut streams = Vec::new();
     let mut threads = Vec::new();
     let speakers: Arc<Mutex<HashMap<ClientId, Speaker>>> = Arc::default();
@@ -551,7 +550,9 @@ fn capture_thread(
         }
 
         let level = rms_db(&frame);
-        controls.input_level_db.store(level as i32, Ordering::Relaxed);
+        controls
+            .input_level_db
+            .store(level as i32, Ordering::Relaxed);
         let wants = match controls.mode() {
             TransmitMode::Continuous => true,
             TransmitMode::PushToTalk => controls.ptt_down.load(Ordering::Relaxed),
@@ -646,7 +647,11 @@ fn mixer_thread(
         mix.fill(0.0);
         active.clear();
         {
-            let volumes = controls.user_volume.lock().map(|v| v.clone()).unwrap_or_default();
+            let volumes = controls
+                .user_volume
+                .lock()
+                .map(|v| v.clone())
+                .unwrap_or_default();
             let mut sp = speakers.lock().unwrap();
             sp.retain(|_, s| s.last_seen.elapsed() < Duration::from_secs(30));
             for (id, s) in sp.iter_mut() {

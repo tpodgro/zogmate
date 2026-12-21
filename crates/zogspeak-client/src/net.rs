@@ -127,20 +127,41 @@ pub struct Connected {
     pub first_time: bool,
 }
 
-/// Résout `hôte[:port]`.
-pub async fn resolve(server: &str) -> Result<(String, SocketAddr)> {
+/// Forme normalisée `hôte:port` d'une adresse saisie par l'utilisateur.
+pub fn server_key(server: &str) -> String {
+    let server = server.trim();
     let port = zogspeak_proto::DEFAULT_PORT;
-    let with_port = if server.parse::<SocketAddr>().is_ok() {
+    if server.parse::<SocketAddr>().is_ok() {
         server.to_string()
     } else if server.starts_with('[') {
-        format!("{server}:{port}") // [ipv6] sans port
+        if server.ends_with(']') {
+            format!("{server}:{port}")
+        } else {
+            server.to_string()
+        }
     } else {
         match server.matches(':').count() {
             0 => format!("{server}:{port}"),
             1 => server.to_string(),
             _ => format!("[{server}]:{port}"), // ipv6 nue
         }
-    };
+    }
+}
+
+/// Début du message d'erreur quand l'identité d'un serveur connu a changé.
+pub const IDENTITY_CHANGED: &str = "L'identité de ce serveur a changé";
+
+/// Oublie l'identité épinglée d'un serveur (après réinstallation légitime).
+pub fn forget_server(dir: &Path, server: &str) {
+    let mut known = load_known(dir);
+    if known.remove(&server_key(server)).is_some() {
+        let _ = save_known(dir, &known);
+    }
+}
+
+/// Résout `hôte[:port]`.
+pub async fn resolve(server: &str) -> Result<(String, SocketAddr)> {
+    let with_port = server_key(server);
     let addr = tokio::net::lookup_host(&with_port)
         .await
         .with_context(|| format!("résolution de {with_port}"))?
@@ -152,19 +173,27 @@ pub async fn resolve(server: &str) -> Result<(String, SocketAddr)> {
 /// Identité de l'utilisateur : un certificat auto-signé créé au premier
 /// lancement. Son empreinte identifie l'utilisateur auprès des serveurs
 /// (rôles, bannissements) sans compte ni mot de passe.
-pub fn load_or_create_identity(dir: &Path) -> Result<(CertificateDer<'static>, PrivateKeyDer<'static>)> {
+pub fn load_or_create_identity(
+    dir: &Path,
+) -> Result<(CertificateDer<'static>, PrivateKeyDer<'static>)> {
     std::fs::create_dir_all(dir).with_context(|| format!("création de {}", dir.display()))?;
     let cert_path = dir.join("identity-cert.der");
     let key_path = dir.join("identity-key.der");
     if let (Ok(cert), Ok(key)) = (std::fs::read(&cert_path), std::fs::read(&key_path)) {
-        return Ok((CertificateDer::from(cert), PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key))));
+        return Ok((
+            CertificateDer::from(cert),
+            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key)),
+        ));
     }
     let ck = rcgen::generate_simple_self_signed(vec!["zogspeak-user".to_string()])?;
     let cert = ck.cert.der().to_vec();
     let key = ck.signing_key.serialize_der();
     std::fs::write(&cert_path, &cert)?;
     std::fs::write(&key_path, &key)?;
-    Ok((CertificateDer::from(cert), PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key))))
+    Ok((
+        CertificateDer::from(cert),
+        PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key)),
+    ))
 }
 
 /// Se connecte. `dir` : dossier de configuration (identité, serveurs connus).
@@ -210,6 +239,11 @@ pub async fn connect(server: &str, dir: &Path) -> Result<Connected> {
         .await
         .map_err(|_| anyhow!("pas de réponse de {key} (serveur éteint ou port UDP bloqué ?)"))?
         .map_err(|e| match e {
+        _ if expected.is_some() && *verifier.seen.lock().unwrap() != expected => anyhow!(
+            "{IDENTITY_CHANGED} depuis votre dernière visite. Soit il a été réinstallé, \
+             soit quelqu'un essaie de se faire passer pour lui. En cas de doute, \
+             demandez confirmation à son administrateur."
+        ),
         quinn::ConnectionError::TimedOut => {
             anyhow!("pas de réponse de {key} (serveur éteint ou port UDP bloqué ?)")
         }

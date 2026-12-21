@@ -22,13 +22,21 @@ pub async fn handle_connection(server: Arc<Server>, incoming: quinn::Incoming) -
     let (mut send, mut recv) = tokio::time::timeout(Duration::from_secs(10), conn.accept_bi())
         .await
         .context("délai de poignée de main dépassé")??;
-    let hello: ClientMsg =
-        tokio::time::timeout(Duration::from_secs(10), read_msg_limit(&mut recv, MAX_CLIENT_FRAME))
-            .await
-            .context("délai de Hello dépassé")??
-            .context("flux fermé avant Hello")?;
+    let hello: ClientMsg = tokio::time::timeout(
+        Duration::from_secs(10),
+        read_msg_limit(&mut recv, MAX_CLIENT_FRAME),
+    )
+    .await
+    .context("délai de Hello dépassé")??
+    .context("flux fermé avant Hello")?;
 
-    let ClientMsg::Hello { protocol, nickname, server_password, client_name } = hello else {
+    let ClientMsg::Hello {
+        protocol,
+        nickname,
+        server_password,
+        client_name,
+    } = hello
+    else {
         anyhow::bail!("premier message inattendu");
     };
 
@@ -63,7 +71,11 @@ pub async fn handle_connection(server: Arc<Server>, incoming: quinn::Incoming) -
             return Ok(());
         }
     };
-    let client_name: String = client_name.chars().filter(|c| !c.is_control()).take(40).collect();
+    let client_name: String = client_name
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(40)
+        .collect();
     tracing::info!(%remote, id, nick = %server.nickname(id), client = %client_name, "connexion");
     for g in &greetings {
         write_msg(&mut send, g).await?;
@@ -107,8 +119,10 @@ pub async fn handle_connection(server: Arc<Server>, incoming: quinn::Incoming) -
 
     let result = control_loop(&server, id, &mut recv).await;
     // Fermeture volontaire par le client = déconnexion normale.
-    let closed_by_client =
-        matches!(conn.close_reason(), Some(quinn::ConnectionError::ApplicationClosed(_)));
+    let closed_by_client = matches!(
+        conn.close_reason(),
+        Some(quinn::ConnectionError::ApplicationClosed(_))
+    );
     let reason = match result {
         Ok(()) => "déconnexion",
         Err(_) if closed_by_client => "déconnexion",
@@ -134,9 +148,12 @@ async fn control_loop(server: &Server, id: ClientId, recv: &mut quinn::RecvStrea
             ClientMsg::JoinChannel { channel, password } => {
                 server.join_channel(id, channel, password.as_deref())
             }
-            ClientMsg::CreateChannel { name, parent, password, permanent } => {
-                server.create_channel(id, &name, parent, password, permanent)
-            }
+            ClientMsg::CreateChannel {
+                name,
+                parent,
+                password,
+                permanent,
+            } => server.create_channel(id, &name, parent, password, permanent),
             ClientMsg::DeleteChannel { channel } => server.delete_channel(id, channel),
             ClientMsg::SetState { muted, deafened } => {
                 server.set_state(id, muted, deafened);
@@ -149,7 +166,11 @@ async fn control_loop(server: &Server, id: ClientId, recv: &mut quinn::RecvStrea
             }
             ClientMsg::UsePrivilegeKey { key } => server.use_privilege_key(id, &key),
             ClientMsg::Kick { client, reason } => server.kick(id, client, &reason),
-            ClientMsg::Ban { client, reason, minutes } => server.ban(id, client, &reason, minutes),
+            ClientMsg::Ban {
+                client,
+                reason,
+                minutes,
+            } => server.ban(id, client, &reason, minutes),
             ClientMsg::Unban { index } => server.unban(id, index),
             ClientMsg::ListBans => server.list_bans(id),
             ClientMsg::Move { client, channel } => server.move_client(id, client, channel),
@@ -169,11 +190,13 @@ async fn handle_stream(
     mut send: quinn::SendStream,
     mut recv: quinn::RecvStream,
 ) -> Result<()> {
-    let req: StreamRequest =
-        tokio::time::timeout(Duration::from_secs(10), read_msg_limit(&mut recv, MAX_CLIENT_FRAME))
-            .await
-            .context("délai dépassé")??
-            .context("flux vide")?;
+    let req: StreamRequest = tokio::time::timeout(
+        Duration::from_secs(10),
+        read_msg_limit(&mut recv, MAX_CLIENT_FRAME),
+    )
+    .await
+    .context("délai dépassé")??
+    .context("flux vide")?;
     let result = match req {
         StreamRequest::Upload { name, size, mime } => {
             upload(&server, id, &mut send, &mut recv, name, size, mime).await
@@ -199,11 +222,14 @@ async fn upload(
 ) -> Result<(), String> {
     server.check_upload(id, size)?;
     let file_id = store::random_hex(16);
-    let (path, meta) = store::file_paths(&server.files_dir, &file_id).ok_or("identifiant invalide")?;
+    let (path, meta) =
+        store::file_paths(&server.files_dir, &file_id).ok_or("identifiant invalide")?;
     let part = path.with_extension("part");
     let io = |e: std::io::Error| format!("erreur d'écriture sur le serveur : {e}");
 
-    write_msg(send, &StreamResponse::UploadReady).await.map_err(|e| e.to_string())?;
+    write_msg(send, &StreamResponse::UploadReady)
+        .await
+        .map_err(|e| e.to_string())?;
     let mut file = tokio::fs::File::create(&part).await.map_err(io)?;
     let mut received = 0u64;
     let mut buf = vec![0u8; 64 * 1024];
@@ -229,12 +255,20 @@ async fn upload(
         return Err(e);
     }
     let name = sanitize_filename(&name);
-    let mime: String = mime.chars().filter(|c| c.is_ascii_graphic()).take(80).collect();
+    let mime: String = mime
+        .chars()
+        .filter(|c| c.is_ascii_graphic())
+        .take(80)
+        .collect();
     // Le type vient de l'extension : on ne fait pas confiance à celui annoncé.
     let guessed = zogspeak_proto::guess_mime(&name);
     let info = FileInfo {
         id: file_id,
-        mime: if guessed == "application/octet-stream" && !mime.is_empty() { mime } else { guessed.into() },
+        mime: if guessed == "application/octet-stream" && !mime.is_empty() {
+            mime
+        } else {
+            guessed.into()
+        },
         name,
         size,
     };
@@ -242,15 +276,25 @@ async fn upload(
     let json = serde_json::to_vec(&info).map_err(|e| e.to_string())?;
     tokio::fs::write(&meta, json).await.map_err(io)?;
     tracing::info!(id, file = %info.name, size, "fichier reçu");
-    write_msg(send, &StreamResponse::UploadDone(info)).await.map_err(|e| e.to_string())?;
+    write_msg(send, &StreamResponse::UploadDone(info))
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
-async fn download(server: &Server, send: &mut quinn::SendStream, file_id: &str) -> Result<(), String> {
+async fn download(
+    server: &Server,
+    send: &mut quinn::SendStream,
+    file_id: &str,
+) -> Result<(), String> {
     let info = store::read_file_info(&server.files_dir, file_id).ok_or("fichier introuvable")?;
     let (path, _) = store::file_paths(&server.files_dir, file_id).ok_or("fichier introuvable")?;
-    let mut file = tokio::fs::File::open(&path).await.map_err(|_| "fichier introuvable")?;
-    write_msg(send, &StreamResponse::DownloadReady(info)).await.map_err(|e| e.to_string())?;
+    let mut file = tokio::fs::File::open(&path)
+        .await
+        .map_err(|_| "fichier introuvable")?;
+    write_msg(send, &StreamResponse::DownloadReady(info))
+        .await
+        .map_err(|e| e.to_string())?;
     let mut buf = vec![0u8; 64 * 1024];
     loop {
         let n = file.read(&mut buf).await.map_err(|e| e.to_string())?;
