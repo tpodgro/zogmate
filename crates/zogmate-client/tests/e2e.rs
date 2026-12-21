@@ -28,6 +28,10 @@ fn tmp(name: &str) -> PathBuf {
 }
 
 fn server(name: &str, tweak: impl FnOnce(&mut Config)) -> TestServer {
+    try_server(name, tweak).unwrap()
+}
+
+fn try_server(name: &str, tweak: impl FnOnce(&mut Config)) -> anyhow::Result<TestServer> {
     let dir = tmp(name);
     let mut cfg = Config {
         bind: "127.0.0.1:0".parse().unwrap(),
@@ -40,15 +44,15 @@ fn server(name: &str, tweak: impl FnOnce(&mut Config)) -> TestServer {
         .enable_all()
         .build()
         .unwrap();
-    let running = rt.block_on(async { zogmate_server::start(&cfg, &dir.join("data")).unwrap() });
-    TestServer {
+    let running = rt.block_on(async { zogmate_server::start(&cfg, &dir.join("data")) })?;
+    Ok(TestServer {
         addr: running.addr.to_string(),
         fingerprint: running.fingerprint.clone(),
         key: running.server.privilege_key(),
         web_port: running.web_port,
         dir,
         _rt: rt,
-    }
+    })
 }
 
 struct Client {
@@ -498,9 +502,22 @@ fn detects_server_impersonation() {
 
     // Un autre serveur (autre certificat) prend la même adresse.
     let port: u16 = addr.rsplit(':').next().unwrap().parse().unwrap();
-    let mut fake = server("pin-b", |c| {
-        c.bind = format!("127.0.0.1:{port}").parse().unwrap()
-    });
+    // Le port vient d'être libéré : un autre test lancé en parallèle peut
+    // l'occuper un instant, on réessaie.
+    let mut tries = 0;
+    let mut fake = loop {
+        match try_server("pin-b", |c| {
+            c.bind = format!("127.0.0.1:{port}").parse().unwrap()
+        }) {
+            Ok(s) => break s,
+            Err(e) if tries < 50 => {
+                tries += 1;
+                eprintln!("port {port} encore pris ({e:#}), nouvel essai");
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            Err(e) => panic!("{e:#}"),
+        }
+    };
     fake.dir = home; // même dossier client : même liste de serveurs connus
     let s = connect_as(&fake, "Alice", None, TransmitMode::Vad);
     let reason = wait(&s, "refus", |ev| match ev {
