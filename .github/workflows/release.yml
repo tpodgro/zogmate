@@ -1,0 +1,61 @@
+name: Release Windows
+
+# Fabrique l'installeur Windows à partir d'une étiquette vX.Y.Z, sur les
+# machines de GitHub : c'est cette origine vérifiable que demande SignPath
+# Foundation pour signer. La signature elle-même se branche plus bas une fois
+# le projet accepté.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Version
+        id: v
+        shell: bash
+        run: echo "version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+      - run: cargo build --release -p zogmate-client -p zogmate-server --bins
+      - name: Installeur (NSIS)
+        shell: bash
+        run: |
+          choco install nsis -y --no-progress
+          mkdir -p dist
+          "/c/Program Files (x86)/NSIS/makensis.exe" -V2 \
+            -DVERSION=${{ steps.v.outputs.version }} \
+            -DBIN=../target/release \
+            -DOUT=../dist/Zogmate-Setup-${{ steps.v.outputs.version }}.exe \
+            installer/zogmate.nsi
+      - name: Installeur non signé
+        id: unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: zogmate-windows-unsigned
+          path: dist/Zogmate-Setup-${{ steps.v.outputs.version }}.exe
+
+      # --- Signature par SignPath Foundation -------------------------------
+      # À activer une fois le projet accepté : renseigner les variables du
+      # dépôt SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG,
+      # SIGNPATH_POLICY_SLUG et le secret SIGNPATH_API_TOKEN. Chaque demande
+      # reste à approuver à la main dans SignPath.
+      - name: Signature (SignPath)
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist/signed
+      - name: Installeur signé
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: zogmate-windows-signed
+          path: dist/signed

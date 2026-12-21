@@ -345,6 +345,21 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - [ ] Signature des exécutables Windows, mises à jour automatiques
 - [ ] Applications mobiles
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate
+by [SignPath Foundation](https://signpath.org) (candidature en cours : tant
+qu'elle n'est pas acceptée, les exécutables Windows ne sont pas signés).
+
+- Les exécutables signés sont fabriqués par GitHub Actions à partir de ce
+  dépôt (`.github/workflows/release.yml`), jamais sur un poste personnel.
+- Rôles : auteurs (committers) et relecteurs, les propriétaires de ce dépôt ;
+  approbateur de chaque signature, le propriétaire du dépôt. Toute
+  contribution extérieure est relue avant d'être fusionnée.
+- Confidentialité : ce programme ne transmet aucune information à des
+  systèmes en réseau sauf à la demande de l'utilisateur. Détail dans
+  [PRIVACY.md](PRIVACY.md).
+
 ## Licence
 
 Double licence **MIT** ou **Apache 2.0**, au choix
