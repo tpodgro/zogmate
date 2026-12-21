@@ -14,9 +14,9 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 use zogmate_proto::{
-    ChatTarget, ClientId, ClientMsg, FileInfo, PROTOCOL_VERSION, ScreenStreamHeader, ServerMsg,
-    StreamRequest, StreamResponse, decode_screen_frame, encode_screen_frame, guess_mime, read_msg,
-    read_screen_frame_raw, sanitize_filename, write_msg,
+    ChatTarget, ClientId, ClientMsg, FileInfo, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION,
+    ScreenStreamHeader, ServerMsg, StreamRequest, StreamResponse, decode_screen_frame,
+    encode_screen_frame, guess_mime, read_msg, read_screen_frame_raw, sanitize_filename, write_msg,
 };
 
 pub enum Command {
@@ -248,33 +248,47 @@ async fn run(
     mut cmd_rx: mpsc::UnboundedReceiver<Command>,
     ctx: Ctx,
 ) -> Result<String> {
-    let net::Connected {
-        conn,
-        endpoint,
-        fingerprint,
-        first_time,
-    } = net::connect(&params.server, &params.home).await?;
-
-    let (mut send, mut recv) = conn.open_bi().await?;
-    write_msg(
-        &mut send,
-        &ClientMsg::Hello {
-            protocol: PROTOCOL_VERSION,
-            nickname: params.nickname.clone(),
-            server_password: params.password.clone(),
-            client_name: format!("Zogmate {}", env!("CARGO_PKG_VERSION")),
-        },
-    )
-    .await?;
-    let welcome = tokio::time::timeout(Duration::from_secs(10), read_msg::<ServerMsg>(&mut recv))
-        .await
-        .context("le serveur ne répond pas")??
-        .context("connexion fermée par le serveur")?;
-    match &welcome {
-        ServerMsg::Welcome { .. } => {}
-        ServerMsg::Rejected { reason } => bail!("connexion refusée : {reason}"),
-        other => bail!("réponse inattendue du serveur : {other:?}"),
-    }
+    // Version du protocole : la plus récente, puis la précédente si le
+    // serveur est plus ancien (il refuse alors la connexion).
+    let mut protocol = PROTOCOL_VERSION;
+    let (conn, endpoint, fingerprint, first_time, mut send, mut recv, welcome) = loop {
+        let net::Connected {
+            conn,
+            endpoint,
+            fingerprint,
+            first_time,
+        } = net::connect(&params.server, &params.home).await?;
+        let (mut send, mut recv) = conn.open_bi().await?;
+        write_msg(
+            &mut send,
+            &ClientMsg::Hello {
+                protocol,
+                nickname: params.nickname.clone(),
+                server_password: params.password.clone(),
+                client_name: format!("Zogmate {}", env!("CARGO_PKG_VERSION")),
+            },
+        )
+        .await?;
+        let welcome =
+            tokio::time::timeout(Duration::from_secs(10), read_msg::<ServerMsg>(&mut recv))
+                .await
+                .context("le serveur ne répond pas")??
+                .context("connexion fermée par le serveur")?;
+        match &welcome {
+            ServerMsg::Welcome { .. } => {}
+            ServerMsg::Rejected { reason }
+                if protocol > MIN_PROTOCOL_VERSION
+                    && reason.contains("trop ancien pour votre client") =>
+            {
+                conn.close(0u32.into(), b"version");
+                protocol -= 1;
+                continue;
+            }
+            ServerMsg::Rejected { reason } => bail!("connexion refusée : {reason}"),
+            other => bail!("réponse inattendue du serveur : {other:?}"),
+        }
+        break (conn, endpoint, fingerprint, first_time, send, recv, welcome);
+    };
     ctx.emit(Event::Connected {
         fingerprint,
         first_time,

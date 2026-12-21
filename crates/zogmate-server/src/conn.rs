@@ -10,8 +10,9 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 use zogmate_proto::{
-    ClientId, ClientMsg, FileInfo, MAX_CLIENT_FRAME, PROTOCOL_VERSION, ServerMsg, StreamRequest,
-    StreamResponse, read_msg_limit, read_screen_frame_raw, sanitize_filename, write_msg,
+    ClientId, ClientMsg, FileInfo, MAX_CLIENT_FRAME, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION,
+    ServerMsg, StreamRequest, StreamResponse, read_msg_limit, read_screen_frame_raw,
+    sanitize_filename, write_msg,
 };
 
 pub async fn handle_connection(server: Arc<Server>, incoming: quinn::Incoming) -> Result<()> {
@@ -65,8 +66,8 @@ pub async fn handle_connection(server: Arc<Server>, incoming: quinn::Incoming) -
 
     let rejection = if !server.admits(&identity) {
         Some("cette personne n'accepte que les appels de ses amis".to_string())
-    } else if protocol != PROTOCOL_VERSION {
-        Some(if protocol < PROTOCOL_VERSION {
+    } else if !(MIN_PROTOCOL_VERSION..=PROTOCOL_VERSION).contains(&protocol) {
+        Some(if protocol < MIN_PROTOCOL_VERSION {
             "votre client Zogmate est trop ancien : mettez-le à jour".to_string()
         } else {
             "ce serveur est trop ancien pour votre client".to_string()
@@ -82,7 +83,7 @@ pub async fn handle_connection(server: Arc<Server>, incoming: quinn::Incoming) -
     let (tx, mut rx) = mpsc::channel::<ServerMsg>(CLIENT_QUEUE);
     let registered = match rejection {
         Some(r) => Err(r),
-        None => server.register(&nickname, identity, Link::Quic(conn.clone()), tx),
+        None => server.register(&nickname, identity, Link::Quic(conn.clone()), tx, protocol),
     };
     let (id, greetings) = match registered {
         Ok(v) => v,
@@ -248,6 +249,7 @@ pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), Str
             Ok(())
         }
         ClientMsg::DeleteMessage { id: message } => server.delete_message(id, message),
+        ClientMsg::React { id: message, emoji } => server.react(id, message, &emoji),
         ClientMsg::GetSettings => server.get_settings(id),
         ClientMsg::UpdateSettings(s) => server.update_settings(id, s),
         ClientMsg::Ring { .. } => Err("appel inattendu".to_string()),

@@ -20,14 +20,23 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 8;
+pub const PROTOCOL_VERSION: u32 = 9;
+/// Plus ancienne version encore acceptée. La 9 ajoute les réactions aux
+/// messages : un client 8 ne les reçoit pas, et un client 9 refusé par un
+/// serveur 8 se reconnecte en version 8 (sans réactions).
+pub const MIN_PROTOCOL_VERSION: u32 = 8;
+/// Nombre maximal d'émojis différents en réaction à un même message.
+pub const MAX_REACTIONS: usize = 20;
+/// Taille maximale d'une réaction (un émoji, octets UTF-8).
+pub const MAX_REACTION_BYTES: usize = 32;
 /// Nombre de voix proposées pour lire le message d'un poke : 1 féminine,
 /// 2 masculine, 3 grave, 4 aiguë. 0 = le message n'est pas lu.
 pub const POKE_VOICES: u8 = 4;
 /// Début du billet d'une demande d'ami envoyée sans serveur commun :
 /// `ami:<clé de rendez-vous de l'expéditeur>`.
 pub const FRIEND_TICKET: &str = "ami:";
-/// Identifiant ALPN négocié pendant la poignée de main TLS.
+/// Identifiant ALPN négocié pendant la poignée de main TLS. Il ne change
+/// plus : la version se négocie dans `Hello`.
 pub const ALPN: &[u8] = b"zogmate/8";
 /// Port par défaut (UDP).
 pub const DEFAULT_PORT: u16 = 9987;
@@ -437,6 +446,25 @@ pub struct ChatMessage {
     pub file: Option<FileInfo>,
 }
 
+/// Un émoji posé sur un message, et qui l'a posé.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Reaction {
+    pub emoji: String,
+    /// Identités, dans l'ordre d'arrivée.
+    pub by: Vec<String>,
+    /// Pseudos correspondants, pour l'infobulle.
+    pub names: Vec<String>,
+}
+
+/// Une réaction acceptable : un émoji court (quelques caractères, dont au
+/// moins un hors ASCII), sans espace ni caractère de contrôle.
+pub fn valid_reaction(emoji: &str) -> bool {
+    emoji.len() <= MAX_REACTION_BYTES
+        && emoji.chars().count() <= 10
+        && !emoji.is_ascii()
+        && !emoji.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BanInfo {
     pub identity: Option<String>,
@@ -575,6 +603,12 @@ pub enum ClientMsg {
         parent: Option<ChannelId>,
         before: Option<ChannelId>,
     },
+    /// Ajoute ma réaction (un émoji) à un message, ou la retire si elle y
+    /// est déjà. Protocole 9.
+    React {
+        id: u64,
+        emoji: String,
+    },
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -672,6 +706,11 @@ pub enum ServerMsg {
         from: ClientId,
         accept: bool,
         rendezvous: String,
+    },
+    /// Réactions d'un message (liste complète ; vide = aucune). Protocole 9.
+    Reactions {
+        id: u64,
+        reactions: Vec<Reaction>,
     },
 }
 

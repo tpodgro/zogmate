@@ -38,6 +38,9 @@ pub struct Extras {
     /// Ma collection de GIF (chargée à l'ouverture du sélecteur).
     gifs: Option<Vec<(PathBuf, Arc<[u8]>)>>,
     pub emoji_picker: super::emoji::Picker,
+    /// Sélecteur d'émojis pour réagir à un message, et ce message.
+    pub react_picker: super::emoji::Picker,
+    pub react_for: Option<u64>,
     gif: GifPicker,
 }
 

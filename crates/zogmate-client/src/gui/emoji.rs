@@ -346,6 +346,12 @@ pub struct Picker {
     opened: bool,
 }
 
+impl Picker {
+    pub fn is_open(&self) -> bool {
+        self.opened
+    }
+}
+
 fn index_of(chars: &str) -> Option<u16> {
     let key: String = chars.chars().filter(|c| *c != VARIANT).collect();
     TABLE.by_chars.get(&key).copied()
@@ -353,6 +359,25 @@ fn index_of(chars: &str) -> Option<u16> {
 
 /// Bouton « émoji » du tchat. Renvoie l'émoji choisi.
 pub fn button(ui: &mut egui::Ui, picker: &mut Picker, recent: &[String]) -> Option<&'static str> {
+    picker_button(
+        ui,
+        picker,
+        recent,
+        "😀",
+        tr("Émojis"),
+        egui::vec2(28.0, 24.0),
+    )
+}
+
+/// Bouton qui ouvre le sélecteur d'émojis, avec `face` pour visage.
+pub fn picker_button(
+    ui: &mut egui::Ui,
+    picker: &mut Picker,
+    recent: &[String],
+    face: &str,
+    tip: &str,
+    size: egui::Vec2,
+) -> Option<&'static str> {
     const COLUMNS: usize = 9;
     const TILE: f32 = 30.0;
     let p = pal();
@@ -360,7 +385,7 @@ pub fn button(ui: &mut egui::Ui, picker: &mut Picker, recent: &[String]) -> Opti
     let mut chosen = None;
     let config = egui::containers::menu::MenuConfig::default()
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-    let button = egui::Button::new("").min_size(egui::vec2(28.0, 24.0));
+    let button = egui::Button::new("").min_size(size);
     let mut open = false;
     let (response, _) = egui::containers::menu::MenuButton::from_button(button)
         .config(config)
@@ -496,7 +521,7 @@ pub fn button(ui: &mut egui::Ui, picker: &mut Picker, recent: &[String]) -> Opti
         picker.search.clear();
     }
     // Le visage du bouton est lui aussi en couleur.
-    if let Some(i) = index_of("😀") {
+    if let Some(i) = index_of(face) {
         let lit = response.hovered() || open;
         paint(
             ui,
@@ -509,8 +534,101 @@ pub fn button(ui: &mut egui::Ui, picker: &mut Picker, recent: &[String]) -> Opti
             },
         );
     }
-    response.on_hover_text(tr("Émojis"));
+    response.on_hover_text(tip);
     chosen
+}
+
+/// Petit bouton portant un émoji en couleur. Vrai si cliqué.
+pub fn emoji_button(ui: &mut egui::Ui, chars: &str, side: f32, tip: &str) -> bool {
+    let p = pal();
+    let (rect, r) = ui.allocate_exact_size(egui::Vec2::splat(side + 8.0), egui::Sense::click());
+    if r.hovered() {
+        ui.painter().rect_filled(rect, 6.0, p.hover);
+    }
+    let s = if r.hovered() { side + 2.0 } else { side };
+    let inner = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(s));
+    if !paint_named(ui, chars, inner, Color32::WHITE) {
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            chars,
+            FontId::proportional(side * 0.8),
+            p.text,
+        );
+    }
+    r.on_hover_text(tip).clicked()
+}
+
+/// Réactions sous un message : une pastille par émoji avec son nombre,
+/// mise en avant si j'en suis. Renvoie l'émoji cliqué (ajout ou retrait).
+pub fn reactions(
+    ui: &mut egui::Ui,
+    list: &[zogmate_proto::Reaction],
+    me: &str,
+    enabled: bool,
+) -> Option<String> {
+    let p = pal();
+    let mut clicked = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+        for r in list {
+            let mine = r.by.iter().any(|b| b == me);
+            let count = r.by.len().to_string();
+            let font = FontId::proportional(12.5);
+            let color = if mine { p.strong } else { p.text };
+            let galley = ui.painter().layout_no_wrap(count, font, color);
+            let size = egui::vec2(8.0 + 16.0 + 5.0 + galley.size().x + 9.0, 24.0);
+            let sense = if enabled {
+                egui::Sense::click()
+            } else {
+                egui::Sense::hover()
+            };
+            let (rect, resp) = ui.allocate_exact_size(size, sense);
+            let fill = if mine {
+                super::theme::mix(p.raised, p.accent, 0.28)
+            } else if resp.hovered() {
+                p.hover
+            } else {
+                p.raised
+            };
+            ui.painter().rect_filled(rect, 12.0, fill);
+            if mine {
+                ui.painter().rect_stroke(
+                    rect,
+                    12.0,
+                    egui::Stroke::new(1.0_f32, p.accent),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            let icon = egui::Rect::from_center_size(
+                egui::pos2(rect.left() + 8.0 + 8.0, rect.center().y),
+                egui::Vec2::splat(16.0),
+            );
+            if !paint_named(ui, &r.emoji, icon, Color32::WHITE) {
+                ui.painter().text(
+                    icon.center(),
+                    egui::Align2::CENTER_CENTER,
+                    &r.emoji,
+                    FontId::proportional(13.0),
+                    p.text,
+                );
+            }
+            let text_pos = egui::pos2(icon.right() + 5.0, rect.center().y - galley.size().y / 2.0);
+            ui.painter().galley(text_pos, galley, color);
+            let names = r.names.join(", ");
+            let tip = if mine && enabled {
+                tf!("{} · cliquez pour retirer votre réaction", names)
+            } else if enabled {
+                tf!("{} · cliquez pour réagir aussi", names)
+            } else {
+                names
+            };
+            if resp.on_hover_text(tip).clicked() {
+                clicked = Some(r.emoji.clone());
+            }
+        }
+    });
+    clicked
 }
 
 #[cfg(test)]

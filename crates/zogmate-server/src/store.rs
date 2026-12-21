@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use zogmate_proto::{BanInfo, ChatMessage, FileInfo, Role};
+use zogmate_proto::{BanInfo, ChatMessage, FileInfo, Reaction, Role};
 
 pub fn now() -> u64 {
     std::time::SystemTime::now()
@@ -69,6 +69,8 @@ struct Persist {
 struct HistoryLine {
     channel: String,
     msg: ChatMessage,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    reactions: Vec<Reaction>,
 }
 
 pub struct Store {
@@ -77,6 +79,8 @@ pub struct Store {
     history: HashMap<String, VecDeque<ChatMessage>>,
     history_size: usize,
     history_file: Option<std::fs::File>,
+    /// Réactions par message (historique et messages récents).
+    reactions: HashMap<u64, Vec<Reaction>>,
 }
 
 impl Store {
@@ -95,45 +99,38 @@ impl Store {
         // canal, et on réécrit le fichier pour qu'il ne grossisse pas sans fin.
         let hist_path = dir.join("history.jsonl");
         let mut history: HashMap<String, VecDeque<ChatMessage>> = HashMap::new();
+        let mut reactions: HashMap<u64, Vec<Reaction>> = HashMap::new();
         if let Ok(text) = std::fs::read_to_string(&hist_path) {
             for line in text.lines() {
                 if let Ok(h) = serde_json::from_str::<HistoryLine>(line) {
                     persist.next_message_id = persist.next_message_id.max(h.msg.id + 1);
+                    if !h.reactions.is_empty() {
+                        reactions.insert(h.msg.id, h.reactions);
+                    }
                     let q = history.entry(h.channel).or_default();
                     q.push_back(h.msg);
-                    if q.len() > history_size {
-                        q.pop_front();
+                    if q.len() > history_size
+                        && let Some(old) = q.pop_front()
+                    {
+                        reactions.remove(&old.id);
                     }
                 }
             }
         }
-        let mut out = String::new();
-        let mut all: Vec<(&String, &ChatMessage)> = history
-            .iter()
-            .flat_map(|(c, q)| q.iter().map(move |m| (c, m)))
-            .collect();
-        all.sort_by_key(|(_, m)| m.id);
-        for (channel, msg) in all {
-            out.push_str(&serde_json::to_string(&HistoryLine {
-                channel: channel.clone(),
-                msg: msg.clone(),
-            })?);
-            out.push('\n');
-        }
-        write_atomic(&hist_path, out.as_bytes())?;
-        let history_file = std::fs::OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(&hist_path)
-            .ok();
-
         let mut store = Self {
             dir: dir.to_path_buf(),
             persist,
             history,
             history_size,
-            history_file,
+            history_file: None,
+            reactions,
         };
+        write_atomic(&hist_path, store.history_text().as_bytes())?;
+        store.history_file = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(&hist_path)
+            .ok();
         store.save();
         Ok(store)
     }
@@ -282,13 +279,16 @@ impl Store {
         }
         let q = self.history.entry(channel.to_string()).or_default();
         q.push_back(msg.clone());
-        if q.len() > self.history_size {
-            q.pop_front();
+        if q.len() > self.history_size
+            && let Some(old) = q.pop_front()
+        {
+            self.reactions.remove(&old.id);
         }
         if let Some(f) = self.history_file.as_mut()
             && let Ok(mut line) = serde_json::to_string(&HistoryLine {
                 channel: channel.to_string(),
                 msg: msg.clone(),
+                reactions: Vec::new(),
             })
         {
             line.push('\n');
@@ -316,15 +316,52 @@ impl Store {
 
     /// Retire un message de l'historique (mémoire et fichier).
     pub fn remove_history(&mut self, id: u64) {
+        self.reactions.remove(&id);
         let mut found = false;
         for q in self.history.values_mut() {
             let before = q.len();
             q.retain(|m| m.id != id);
             found |= q.len() != before;
         }
-        if !found {
-            return;
+        if found {
+            self.rewrite_history();
         }
+    }
+
+    /// Canal (clé d'historique) d'un message gardé dans l'historique.
+    pub fn history_channel(&self, id: u64) -> Option<String> {
+        self.history
+            .iter()
+            .find(|(_, q)| q.iter().any(|m| m.id == id))
+            .map(|(c, _)| c.clone())
+    }
+
+    pub fn reactions(&self, id: u64) -> Vec<Reaction> {
+        self.reactions.get(&id).cloned().unwrap_or_default()
+    }
+
+    /// Change les réactions d'un message. `live` : messages récents encore
+    /// connus hors historique ; les réactions des autres sont oubliées.
+    pub fn set_reactions(&mut self, id: u64, list: Vec<Reaction>, live: &[u64]) {
+        if list.is_empty() {
+            self.reactions.remove(&id);
+        } else {
+            self.reactions.insert(id, list);
+        }
+        let in_history: std::collections::HashSet<u64> = self
+            .history
+            .values()
+            .flat_map(|q| q.iter().map(|m| m.id))
+            .collect();
+        self.reactions
+            .retain(|k, _| in_history.contains(k) || live.contains(k));
+        if in_history.contains(&id) {
+            self.rewrite_history();
+        }
+    }
+
+    /// Tout l'historique, une ligne JSON par message, du plus ancien au plus récent.
+    fn history_text(&self) -> String {
         let mut all: Vec<(&String, &ChatMessage)> = self
             .history
             .iter()
@@ -336,14 +373,19 @@ impl Store {
             if let Ok(line) = serde_json::to_string(&HistoryLine {
                 channel: channel.clone(),
                 msg: msg.clone(),
+                reactions: self.reactions(msg.id),
             }) {
                 out.push_str(&line);
                 out.push('\n');
             }
         }
+        out
+    }
+
+    fn rewrite_history(&mut self) {
         let path = self.dir.join("history.jsonl");
         self.history_file = None;
-        if write_atomic(&path, out.as_bytes()).is_ok() {
+        if write_atomic(&path, self.history_text().as_bytes()).is_ok() {
             self.history_file = std::fs::OpenOptions::new().append(true).open(&path).ok();
         }
     }

@@ -48,6 +48,8 @@ use zogmate_proto::{
 };
 
 /// Taille maximale des images affichées automatiquement dans le chat.
+/// Réactions proposées d'un clic sur un message.
+const QUICK_REACTIONS: [&str; 5] = ["👍", "❤️", "😂", "😮", "😢"];
 const AUTO_IMAGE_MAX: u64 = 20 * 1024 * 1024;
 
 fn main() -> eframe::Result {
@@ -137,6 +139,10 @@ struct ServerView {
     /// Demandes envoyées sans rien afficher, pour échanger les clés de
     /// rendez-vous avec un ami ajouté avant qu'elles existent.
     silent_requests: HashSet<ClientId>,
+    /// Le serveur gère les réactions aux messages (protocole 9).
+    can_react: bool,
+    /// Réactions par message.
+    reactions: HashMap<u64, Vec<zogmate_proto::Reaction>>,
 }
 
 impl ServerView {
@@ -744,6 +750,7 @@ impl App {
 
     fn handle_server(&mut self, msg: ServerMsg) {
         if let ServerMsg::Welcome {
+            protocol,
             your_id,
             server_name,
             motd,
@@ -798,6 +805,8 @@ impl App {
                 roles,
                 friend_keys: HashMap::new(),
                 silent_requests: HashSet::new(),
+                can_react: protocol >= 9,
+                reactions: HashMap::new(),
             };
             if !view.motd.is_empty() {
                 view.channel_log.push(Line::Info(view.motd.clone()));
@@ -1025,7 +1034,15 @@ impl App {
                 new_icon = Some(icon);
             }
             ServerMsg::Settings(s) => server_settings = Some(s),
+            ServerMsg::Reactions { id, reactions } => {
+                if reactions.is_empty() {
+                    v.reactions.remove(&id);
+                } else {
+                    v.reactions.insert(id, reactions);
+                }
+            }
             ServerMsg::MessageDeleted { id } => {
+                v.reactions.remove(&id);
                 let keep = |l: &Line| !matches!(l, Line::Msg(m) if m.id == id);
                 v.channel_log.retain(keep);
                 v.server_log.retain(keep);
@@ -2664,6 +2681,10 @@ impl App {
                 }
             }
             Action::DeleteMessage(id) => self.send(ClientMsg::DeleteMessage { id }),
+            Action::React(id, emoji) => {
+                self.settings.use_emoji(&emoji);
+                self.send(ClientMsg::React { id, emoji });
+            }
             Action::OpenServer => {
                 if self.view.is_some() {
                     self.page = Page::Server;
@@ -2929,8 +2950,16 @@ impl App {
         let video = &mut self.video;
         let my_identity = self.my_identity.as_str();
         let can_delete_all = v.perms.delete_messages;
+        let can_react = v.can_react;
+        let reactions = &v.reactions;
         let pointer = ui.ctx().pointer_hover_pos();
         let mut hovered_msg: Option<(egui::Rect, &ChatMessage)> = None;
+        // Le sélecteur de réaction ouvert garde les outils de son message.
+        let pinned = self
+            .extras
+            .react_for
+            .filter(|_| self.extras.react_picker.is_open());
+        let mut pinned_msg: Option<(egui::Rect, &ChatMessage)> = None;
         let area = egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .stick_to_bottom(true);
@@ -2988,10 +3017,19 @@ impl App {
                                 if let Some(f) = &m.file {
                                     draw_attachment(ui, f, images, video, &mut file_actions);
                                 }
+                                if let Some(list) = reactions.get(&m.id)
+                                    && let Some(e) =
+                                        emoji::reactions(ui, list, my_identity, can_react)
+                                {
+                                    msg_actions.push(Action::React(m.id, e));
+                                }
                             });
                         });
                         let mut rect = row.response.rect;
                         rect.max.x = ui.max_rect().right();
+                        if pinned == Some(m.id) {
+                            pinned_msg = Some((rect, m));
+                        }
                         if pointer.is_some_and(|pos| {
                             rect.expand(2.0).contains(pos) && ui.clip_rect().contains(pos)
                         }) {
@@ -3008,11 +3046,12 @@ impl App {
                 );
             }
         });
-        // Outils du message survolé : copier, supprimer.
-        if let Some((rect, m)) = hovered_msg {
+        // Outils du message survolé : réagir, copier, supprimer.
+        let mut react_open: Option<u64> = None;
+        if let Some((rect, m)) = pinned_msg.or(hovered_msg) {
             let mine = !m.from_identity.is_empty() && m.from_identity == my_identity;
             let can_delete = mine || can_delete_all;
-            if !m.text.is_empty() || can_delete {
+            if !m.text.is_empty() || can_delete || can_react {
                 egui::Area::new(egui::Id::new("msg_tools"))
                     .order(egui::Order::Foreground)
                     .pivot(egui::Align2::RIGHT_TOP)
@@ -3026,6 +3065,28 @@ impl App {
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 2.0;
+                                    if can_react {
+                                        for q in QUICK_REACTIONS {
+                                            if emoji::emoji_button(ui, q, 18.0, tr("Réagir")) {
+                                                msg_actions
+                                                    .push(Action::React(m.id, q.to_string()));
+                                            }
+                                        }
+                                        if let Some(e) = emoji::picker_button(
+                                            ui,
+                                            &mut self.extras.react_picker,
+                                            &self.settings.recent_emojis,
+                                            "🙂",
+                                            tr("Ajouter une réaction"),
+                                            egui::vec2(26.0, 26.0),
+                                        ) {
+                                            msg_actions.push(Action::React(m.id, e.to_string()));
+                                        }
+                                        if self.extras.react_picker.is_open() {
+                                            react_open = Some(m.id);
+                                        }
+                                        ui.separator();
+                                    }
                                     if !m.text.is_empty()
                                         && tinted(
                                             ui,
@@ -3062,6 +3123,9 @@ impl App {
             }
         }
 
+        if react_open.is_some() {
+            self.extras.react_for = react_open;
+        }
         if let Some(to) = switch_to {
             if let Some(v) = &mut self.view {
                 v.tab = to;
@@ -4167,6 +4231,7 @@ enum Action {
     /// Appelle un ami directement, ou l'invite dans l'appel en cours.
     Call(String),
     DeleteMessage(u64),
+    React(u64, String),
     OpenServer,
 }
 

@@ -41,6 +41,7 @@ const S = {
   showPeople: store.get('showPeople', innerWidth > 1000), peopleTab: 'members',
   friendRequests: [], sentRequests: new Set(), talking: new Set(),
   watching: 0, pingAt: 0, dragUser: 0, dragChannel: 0, bans: null,
+  reactions: new Map(),
 };
 
 // --- Icônes (tracés vectoriels : même rendu sur tous les systèmes) -----------
@@ -248,7 +249,7 @@ function onControl(m) {
   const [kind, v] = typeof m === 'string' ? [m, null] : Object.entries(m)[0];
   switch (kind) {
     case 'Session': S.token = v.token; S.identity = v.identity; renderServerIcon(); break;
-    case 'Welcome': onWelcome(v); break;
+    case 'Welcome': S.reactions.clear(); onWelcome(v); break;
     case 'Rejected': leave(v.reason ? `Déconnecté : ${v.reason}` : 'Déconnecté.'); break;
     case 'ChannelCreated': case 'ChannelUpdated': S.channels.set(v.id, v); renderTree(); renderTabs(); break;
     case 'ChannelDeleted': S.channels.delete(v.id); renderTree(); break;
@@ -334,7 +335,19 @@ function onControl(m) {
       renderAll();
       break;
     }
+    case 'Reactions': {
+      if (v.reactions.length) S.reactions.set(v.id, v.reactions); else S.reactions.delete(v.id);
+      const row = document.querySelector(`#messages .msg[data-id="${v.id}"]`);
+      if (row) {
+        const box = $('messages');
+        const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+        row.querySelector('.content').append(reactionsEl(v.id));
+        if (stick) box.scrollTop = box.scrollHeight;
+      }
+      break;
+    }
     case 'MessageDeleted': {
+      S.reactions.delete(v.id);
       for (const [key, lines] of S.chats) S.chats.set(key, lines.filter((m) => m.id !== v.id));
       renderChat();
       break;
@@ -1342,11 +1355,22 @@ function appendLine(m, scroll) {
     }
     if (m.text) { const body = el('div', 'body'); linkify(body, m.text); content.append(body); }
     if (m.file) content.append(attachment(m.file, box, stick || m.from === S.me));
+    if (m.id) { row.dataset.id = m.id; content.append(reactionsEl(m.id)); }
     row.append(gutter, content);
-    // Outils au survol : copier, supprimer (ses messages, ou tous avec le droit de modération).
+    // Outils au survol : réagir, copier, supprimer (ses messages, ou tous avec le droit de modération).
     const mine = m.from_identity && m.from_identity === S.identity;
-    if (m.text || mine || S.perms.delete_messages) {
+    if (m.id || m.text || mine || S.perms.delete_messages) {
       const tools = el('div', 'tools');
+      if (m.id) {
+        for (const q of QUICK_REACTIONS) {
+          const b = el('button', 'react', q); b.type = 'button'; b.title = 'Réagir';
+          b.onclick = () => react(m.id, q);
+          tools.append(b);
+        }
+        const more = el('button', 'react more', '+'); more.type = 'button'; more.title = 'Ajouter une réaction';
+        more.onclick = (ev) => openPicker(ev, (menu) => buildEmojiPicker(menu, (e) => { closeMenu(); react(m.id, e); }));
+        tools.append(more);
+      }
       if (m.text) {
         const c = el('button', '', 'Copier'); c.type = 'button';
         c.onclick = () => { navigator.clipboard && navigator.clipboard.writeText(m.text); toast('Message copié.'); };
@@ -1363,6 +1387,28 @@ function appendLine(m, scroll) {
     box.append(row);
   }
   if (scroll && (stick || m.from === S.me)) box.scrollTop = box.scrollHeight;
+}
+
+// --- Réactions : un émoji posé sur un message, retiré d'un second clic ------------------------
+const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢'];
+function react(id, emoji) {
+  send({ React: { id, emoji } });
+  rememberEmoji(emoji);
+}
+function reactionsEl(id) {
+  const old = document.querySelector(`#messages .msg[data-id="${id}"] .reactions`);
+  if (old) old.remove();
+  const box = el('div', 'reactions');
+  for (const r of S.reactions.get(id) || []) {
+    const mine = r.by.includes(S.identity);
+    const b = el('button', 'reaction' + (mine ? ' mine' : ''));
+    b.type = 'button';
+    b.append(el('span', 'e', r.emoji), el('span', 'n', String(r.by.length)));
+    b.title = r.names.join(', ') + (mine ? ' · cliquez pour retirer votre réaction' : ' · cliquez pour réagir aussi');
+    b.onclick = (ev) => { ev.stopPropagation(); react(id, r.emoji); };
+    box.append(b);
+  }
+  return box;
 }
 
 function currentTarget() {
@@ -1385,12 +1431,15 @@ $('composer').onsubmit = (e) => {
 const EMOJI_TABLE = window.EMOJI || [];
 const EMOJI_TABS = ['🕘', '😀', '👋', '🐶', '🍔', '🚗', '⚽', '💡', '❤️', '🏁'];
 const EMOJI_TAB_NAMES = ['Récents', 'Visages et émotions', 'Personnes et gestes', 'Animaux et nature', 'Nourriture et boissons', 'Voyages et lieux', 'Activités', 'Objets', 'Symboles', 'Drapeaux'];
-function insertEmoji(e) {
-  const input = $('chat-input');
-  input.value += e; input.oninput(); if (!touchInput) input.focus();
+function rememberEmoji(e) {
   const recent = store.get('emojis', []).filter((x) => x !== e);
   recent.unshift(e);
   store.set('emojis', recent.slice(0, 27));
+}
+function insertEmoji(e) {
+  const input = $('chat-input');
+  input.value += e; input.oninput(); if (!touchInput) input.focus();
+  rememberEmoji(e);
 }
 // Menu ancré au-dessus de la zone de saisie, qui reste ouvert pendant qu'on choisit.
 function openPicker(ev, build) {
@@ -1405,7 +1454,9 @@ function openPicker(ev, build) {
   menu.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
   menu.style.top = Math.max(8, r.top - h - 8) + 'px';
 }
-$('btn-emoji').onclick = (ev) => openPicker(ev, (menu) => {
+$('btn-emoji').onclick = (ev) => openPicker(ev, (menu) => buildEmojiPicker(menu, insertEmoji));
+// Sélecteur d'émojis (récents, catégories, recherche) ; `pick` reçoit l'émoji choisi.
+function buildEmojiPicker(menu, pick) {
   const search = el('input'); search.type = 'search'; search.placeholder = 'Rechercher un émoji';
   const tabs = el('div', 'emoji-tabs');
   const grid = el('div', 'emoji-grid');
@@ -1427,7 +1478,7 @@ $('btn-emoji').onclick = (ev) => openPicker(ev, (menu) => {
     const frag = document.createDocumentFragment();
     for (const e of list.slice(0, 500)) {
       const b = el('button', '', e[1]); b.type = 'button'; b.title = e[2];
-      b.onclick = (ev2) => { ev2.stopPropagation(); insertEmoji(e[1]); };
+      b.onclick = (ev2) => { ev2.stopPropagation(); pick(e[1]); };
       frag.append(b);
     }
     grid.append(frag);
@@ -1442,7 +1493,7 @@ $('btn-emoji').onclick = (ev) => openPicker(ev, (menu) => {
   menu.append(search, tabs, grid);
   fill();
   if (!touchInput) search.focus();
-});
+}
 
 // --- GIF : recherche sur GIPHY. Rien n'est demandé à GIPHY avant l'ouverture de ce panneau,
 // et le GIF choisi est envoyé comme un fichier : ceux qui le reçoivent ne contactent pas GIPHY.

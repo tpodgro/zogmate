@@ -80,6 +80,8 @@ struct Client {
     share: Option<Share>,
     leave_reason: Option<String>,
     accept_pokes: bool,
+    /// Le client comprend les réactions (protocole 9, client web).
+    reactions: bool,
 }
 
 struct Channel {
@@ -497,8 +499,10 @@ impl Server {
         identity: String,
         link: Link,
         tx: mpsc::Sender<ServerMsg>,
+        protocol: u32,
     ) -> Result<(ClientId, Vec<ServerMsg>), String> {
         let ip = link.ip();
+        let reactions = protocol >= 9;
         let mut st = self.lock();
         if let Some(ban) = st.store.find_ban(&identity, &ip.to_string()) {
             let until = match ban.until {
@@ -565,6 +569,7 @@ impl Server {
                 share: None,
                 leave_reason: None,
                 accept_pokes: true,
+                reactions,
             },
         );
 
@@ -582,11 +587,9 @@ impl Server {
             icon: self.icon_of(&settings),
         };
         let default = st.default_channel;
-        let history = ServerMsg::History {
-            channel: default,
-            messages: st.store.history(&Self::channel_key(&st, default)),
-        };
-        Ok((id, vec![welcome, history]))
+        let mut out = vec![welcome];
+        out.extend(Self::history_msgs(&st, default, reactions));
+        Ok((id, out))
     }
 
     pub fn unregister(&self, id: ClientId, reason: &str) {
@@ -616,6 +619,25 @@ impl Server {
     // -----------------------------------------------------------------------
 
     /// Clé stable d'un canal pour l'historique : son chemin « Parent/Nom ».
+    /// Historique d'un canal, suivi des réactions de ses messages.
+    fn history_msgs(st: &Inner, channel: ChannelId, reactions: bool) -> Vec<ServerMsg> {
+        let messages = st.store.history(&Self::channel_key(st, channel));
+        let mut out = Vec::new();
+        if reactions {
+            for m in &messages {
+                let list = st.store.reactions(m.id);
+                if !list.is_empty() {
+                    out.push(ServerMsg::Reactions {
+                        id: m.id,
+                        reactions: list,
+                    });
+                }
+            }
+        }
+        out.insert(0, ServerMsg::History { channel, messages });
+        out
+    }
+
     fn channel_key(st: &Inner, id: ChannelId) -> String {
         let mut parts = Vec::new();
         let mut cur = Some(id);
@@ -680,12 +702,10 @@ impl Server {
             c.info.channel = channel;
         }
         Self::broadcast_locked(st, &ServerMsg::ClientMoved { id, channel });
-        let history = ServerMsg::History {
-            channel,
-            messages: st.store.history(&Self::channel_key(st, channel)),
-        };
         if let Some(c) = st.clients.get(&id) {
-            Self::send_to(c, &history);
+            for m in Self::history_msgs(st, channel, c.reactions) {
+                Self::send_to(c, &m);
+            }
         }
         Self::cleanup_channel_locked(st, old);
         Ok(())
@@ -1145,6 +1165,90 @@ impl Server {
                 }
             }
             _ => Self::broadcast_locked(&st, &out),
+        }
+        Ok(())
+    }
+
+    /// Ajoute ou retire la réaction `emoji` de `actor` sur un message qu'il
+    /// voit, et prévient ceux qui voient ce message.
+    pub fn react(&self, actor: ClientId, id: u64, emoji: &str) -> Res {
+        if !zogmate_proto::valid_reaction(emoji) {
+            return Err("réaction invalide".into());
+        }
+        let mut st = self.lock();
+        let Some(a) = st.clients.get_mut(&actor) else {
+            return Ok(());
+        };
+        // Même seau à jetons que les messages : pas d'avalanche de réactions.
+        let elapsed = a.chat_last.elapsed().as_secs_f32();
+        a.chat_last = Instant::now();
+        a.chat_tokens = (a.chat_tokens + elapsed).min(CHAT_BURST);
+        if a.chat_tokens < 0.5 {
+            return Err("vous réagissez trop vite".into());
+        }
+        a.chat_tokens -= 0.5;
+        let identity = a.info.identity.clone();
+        let nickname = a.info.nickname.clone();
+        // Qui voit ce message ?
+        enum Seen {
+            All,
+            Channel(String),
+            Pair(ClientId, String),
+        }
+        let recent = st.recent.iter().find(|(m, _, _)| *m == id).cloned();
+        let seen = match recent {
+            Some((_, author, ChatTarget::Client(to))) => Seen::Pair(to, author),
+            Some((_, _, ChatTarget::Server)) => Seen::All,
+            Some((_, _, ChatTarget::Channel(ch))) => Seen::Channel(Self::channel_key(&st, ch)),
+            None => match st.store.history_channel(id) {
+                Some(key) => Seen::Channel(key),
+                None => return Err("message introuvable (trop ancien)".into()),
+            },
+        };
+        let sees = |st: &Inner, c: &Client| match &seen {
+            Seen::All => true,
+            Seen::Channel(key) => Self::channel_key(st, c.info.channel) == *key,
+            Seen::Pair(to, author) => c.info.id == *to || c.info.identity == *author,
+        };
+        if !st.clients.get(&actor).is_some_and(|c| sees(&st, c)) {
+            return Err("vous ne voyez pas ce message".into());
+        }
+        let mut list = st.store.reactions(id);
+        match list.iter().position(|r| r.emoji == emoji) {
+            Some(i) => {
+                let r = &mut list[i];
+                if let Some(j) = r.by.iter().position(|b| *b == identity) {
+                    r.by.remove(j);
+                    if j < r.names.len() {
+                        r.names.remove(j);
+                    }
+                } else {
+                    r.by.push(identity);
+                    r.names.push(nickname);
+                }
+                if r.by.is_empty() {
+                    list.remove(i);
+                }
+            }
+            None => {
+                if list.len() >= zogmate_proto::MAX_REACTIONS {
+                    return Err("trop de réactions différentes sur ce message".into());
+                }
+                list.push(zogmate_proto::Reaction {
+                    emoji: emoji.to_string(),
+                    by: vec![identity],
+                    names: vec![nickname],
+                });
+            }
+        }
+        let live: Vec<u64> = st.recent.iter().map(|(m, _, _)| *m).collect();
+        st.store.set_reactions(id, list.clone(), &live);
+        let out = ServerMsg::Reactions {
+            id,
+            reactions: list,
+        };
+        for c in st.clients.values().filter(|c| c.reactions && sees(&st, c)) {
+            Self::send_to(c, &out);
         }
         Ok(())
     }

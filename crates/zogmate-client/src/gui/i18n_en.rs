@@ -823,6 +823,10 @@ pub static EN: &[(&str, &str)] = &[
     ("arrêté, cliquez pour l'ouvrir", "stopped, click to open it"),
     ("+  Héberger un autre serveur", "+  Host another server"),
     ("🗑  Supprimer ce serveur", "🗑  Delete this server"),
+    ("Ajouter une réaction", "Add a reaction"),
+    ("Réagir", "React"),
+    ("{} · cliquez pour retirer votre réaction", "{} · click to remove your reaction"),
+    ("{} · cliquez pour réagir aussi", "{} · click to react too"),
 ];
 
 #[rustfmt::skip]
@@ -872,4 +876,8 @@ pub static EN_DYN: &[(&str, &str)] = &[
     ("téléchargement du GIF interrompu: {}", "GIF download interrupted: {}"),
     ("réponse de GIPHY illisible: {}", "unreadable answer from GIPHY: {}"),
     ("votre rôle ne peut pas déplacer un canal", "your role cannot move a channel"),
+    ("réaction invalide", "invalid reaction"),
+    ("vous réagissez trop vite", "you are reacting too fast"),
+    ("vous ne voyez pas ce message", "you cannot see this message"),
+    ("trop de réactions différentes sur ce message", "too many different reactions on this message"),
 ];

@@ -1566,3 +1566,60 @@ fn server_icon_reaches_everyone() {
     });
     assert_eq!(icon, None);
 }
+
+#[test]
+fn reacting_to_messages() {
+    let srv = server("react", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let reactions = |c: &Client, what: &str, id: u64| {
+        wait(&c.s, what, |ev| match ev {
+            Event::Server(ServerMsg::Reactions { id: i, reactions }) if i == id => Some(reactions),
+            _ => None,
+        })
+    };
+
+    let id = say(&alice, "on joue ce soir ?");
+    bob.s.msg(ClientMsg::React {
+        id,
+        emoji: "👍".into(),
+    });
+    let list = reactions(&alice, "réaction de Bob", id);
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].emoji, "👍");
+    assert_eq!(list[0].names, ["Bob"]);
+
+    // Un second clic retire la réaction.
+    bob.s.msg(ClientMsg::React {
+        id,
+        emoji: "👍".into(),
+    });
+    assert!(reactions(&alice, "réaction retirée", id).is_empty());
+
+    // Du texte n'est pas une réaction.
+    bob.s.msg(ClientMsg::React {
+        id,
+        emoji: "spam spam".into(),
+    });
+    let err = wait(&bob.s, "réaction refusée", |ev| match ev {
+        Event::Server(ServerMsg::Error { message }) => Some(message),
+        _ => None,
+    });
+    assert!(err.contains("réaction"), "{err}");
+
+    // Les réactions suivent l'historique.
+    alice.s.msg(ClientMsg::React {
+        id,
+        emoji: "❤️".into(),
+    });
+    let list = reactions(&bob, "cœur d'Alice", id);
+    assert_eq!(list[0].emoji, "❤️");
+    drop(bob);
+    let carol = connect_as(&srv, "Carol", None, TransmitMode::Continuous);
+    let list = wait(&carol, "réactions de l'historique", |ev| match ev {
+        Event::Server(ServerMsg::Reactions { id: i, reactions }) if i == id => Some(reactions),
+        _ => None,
+    });
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].names, ["Alice"]);
+}

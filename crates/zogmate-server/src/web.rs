@@ -524,7 +524,13 @@ Sec-WebSocket-Accept: {}\r\n\r\n",
         });
         let registered = match rejection {
             Some(r) => Err(r),
-            None => server.register(&hello.nickname, identity.clone(), link, tx),
+            None => server.register(
+                &hello.nickname,
+                identity.clone(),
+                link,
+                tx,
+                zogmate_proto::PROTOCOL_VERSION,
+            ),
         };
         let (id, greetings) = match registered {
             Ok(v) => v,
