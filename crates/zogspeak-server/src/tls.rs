@@ -1,5 +1,9 @@
 use anyhow::{Context, Result};
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, UnixTime};
+use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
+use rustls::client::danger::HandshakeSignatureValid;
+use rustls::{DigitallySignedStruct, DistinguishedName, SignatureScheme};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -53,15 +57,57 @@ fn write_private(path: &Path, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Accepte n'importe quel certificat client : il ne sert pas à *autoriser*
+/// mais à *identifier* (son empreinte est l'identité stable de l'utilisateur,
+/// à laquelle sont attachés rôles et bannissements). La preuve de possession
+/// de la clé privée est vérifiée par TLS.
+#[derive(Debug)]
+struct AnyClientCert {
+    provider: Arc<CryptoProvider>,
+}
+
+impl ClientCertVerifier for AnyClientCert {
+    fn root_hint_subjects(&self) -> &[DistinguishedName] {
+        &[]
+    }
+    fn verify_client_cert(
+        &self,
+        _end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _now: UnixTime,
+    ) -> Result<ClientCertVerified, rustls::Error> {
+        Ok(ClientCertVerified::assertion())
+    }
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls12_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+    }
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls13_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+    }
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.provider.signature_verification_algorithms.supported_schemes()
+    }
+}
+
 pub fn server_config(
     cert: CertificateDer<'static>,
     key: PrivateKeyDer<'static>,
 ) -> Result<quinn::ServerConfig> {
     #[allow(deprecated)] // ring : compile partout sans CMake/NASM
     let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let mut tls = rustls::ServerConfig::builder_with_provider(provider)
+    let mut tls = rustls::ServerConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])?
-        .with_no_client_auth()
+        .with_client_cert_verifier(Arc::new(AnyClientCert { provider }))
         .with_single_cert(vec![cert], key)?;
     tls.alpn_protocols = vec![zogspeak_proto::ALPN.to_vec()];
 
@@ -72,12 +118,18 @@ pub fn server_config(
     transport
         .max_idle_timeout(Some(Duration::from_secs(30).try_into()?))
         .keep_alive_interval(Some(Duration::from_secs(5)))
-        // Un seul flux bidirectionnel (contrôle) par client suffit.
-        .max_concurrent_bidi_streams(1u32.into())
+        // Contrôle + quelques transferts de fichiers + partage d'écran.
+        .max_concurrent_bidi_streams(8u32.into())
         .max_concurrent_uni_streams(0u32.into())
-        // Petits tampons : la voix n'a pas besoin de gros débit.
         .datagram_receive_buffer_size(Some(64 * 1024))
         .datagram_send_buffer_size(64 * 1024);
     cfg.transport_config(Arc::new(transport));
     Ok(cfg)
+}
+
+/// Identité (empreinte du certificat) du client connecté.
+pub fn peer_identity(conn: &quinn::Connection) -> Option<String> {
+    let any = conn.peer_identity()?;
+    let certs = any.downcast::<Vec<CertificateDer<'static>>>().ok()?;
+    certs.first().map(|c| zogspeak_proto::identity_of(c))
 }

@@ -29,14 +29,15 @@ use zogspeak_proto::{
 type Prod = <HeapRb<f32> as Split>::Prod;
 type Cons = <HeapRb<f32> as Split>::Cons;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
 pub enum TransmitMode {
     /// Détection automatique de la voix.
+    #[default]
     Vad,
     /// Émission continue.
     Continuous,
-    /// Émission activée/désactivée par la commande /talk.
-    Toggle,
+    /// Appuyer pour parler.
+    PushToTalk,
 }
 
 impl TransmitMode {
@@ -46,7 +47,7 @@ impl TransmitMode {
     fn from_u8(v: u8) -> Self {
         match v {
             1 => Self::Continuous,
-            2 => Self::Toggle,
+            2 => Self::PushToTalk,
             _ => Self::Vad,
         }
     }
@@ -57,7 +58,12 @@ pub struct Controls {
     pub muted: AtomicBool,
     pub deafened: AtomicBool,
     mode: AtomicU8,
-    pub talk_toggle: AtomicBool,
+    /// Touche « appuyer pour parler » enfoncée.
+    pub ptt_down: AtomicBool,
+    /// Niveau du micro en dBFS (pour l'indicateur des réglages).
+    pub input_level_db: AtomicI32,
+    /// Volume par utilisateur (1.0 par défaut, 0.0 = muet localement).
+    pub user_volume: Mutex<HashMap<ClientId, f32>>,
     pub vad_db: AtomicI32,
     volume_bits: AtomicU32,
     pub transmitting: AtomicBool,
@@ -74,7 +80,9 @@ impl Controls {
             muted: AtomicBool::new(false),
             deafened: AtomicBool::new(false),
             mode: AtomicU8::new(mode.to_u8()),
-            talk_toggle: AtomicBool::new(false),
+            ptt_down: AtomicBool::new(false),
+            input_level_db: AtomicI32::new(-90),
+            user_volume: Mutex::new(HashMap::new()),
             vad_db: AtomicI32::new(vad_db),
             volume_bits: AtomicU32::new(volume.to_bits()),
             transmitting: AtomicBool::new(false),
@@ -543,9 +551,10 @@ fn capture_thread(
         }
 
         let level = rms_db(&frame);
+        controls.input_level_db.store(level as i32, Ordering::Relaxed);
         let wants = match controls.mode() {
             TransmitMode::Continuous => true,
-            TransmitMode::Toggle => controls.talk_toggle.load(Ordering::Relaxed),
+            TransmitMode::PushToTalk => controls.ptt_down.load(Ordering::Relaxed),
             TransmitMode::Vad => {
                 if level > controls.vad_db.load(Ordering::Relaxed) as f32 {
                     hangover = HANGOVER_FRAMES;
@@ -637,6 +646,7 @@ fn mixer_thread(
         mix.fill(0.0);
         active.clear();
         {
+            let volumes = controls.user_volume.lock().map(|v| v.clone()).unwrap_or_default();
             let mut sp = speakers.lock().unwrap();
             sp.retain(|_, s| s.last_seen.elapsed() < Duration::from_secs(30));
             for (id, s) in sp.iter_mut() {
@@ -653,8 +663,9 @@ fn mixer_thread(
                 };
                 if res.is_ok() {
                     active.insert(*id);
+                    let vol = volumes.get(id).copied().unwrap_or(1.0);
                     for (m, p) in mix.iter_mut().zip(pcm.iter()) {
-                        *m += *p as f32 / 32768.0;
+                        *m += *p as f32 / 32768.0 * vol;
                     }
                 }
             }

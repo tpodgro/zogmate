@@ -1,0 +1,283 @@
+//! Données persistantes du serveur : rôles, bannissements, clé de privilège,
+//! canaux créés par les administrateurs, historique du chat, fichiers.
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use zogspeak_proto::{BanInfo, ChatMessage, FileInfo, Role};
+
+pub fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Chaîne hexadécimale aléatoire (source : générateur du système).
+pub fn random_hex(bytes: usize) -> String {
+    let mut buf = vec![0u8; bytes];
+    getrandom::fill(&mut buf).expect("générateur aléatoire du système indisponible");
+    buf.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RoleEntry {
+    pub role: Role,
+    pub nickname: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedChannel {
+    pub name: String,
+    pub parent: Option<String>,
+    pub password: Option<String>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Persist {
+    /// Clé à usage unique donnant le rôle administrateur.
+    privilege_key: Option<String>,
+    roles: BTreeMap<String, RoleEntry>,
+    bans: Vec<BanInfo>,
+    channels: Vec<SavedChannel>,
+    next_message_id: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct HistoryLine {
+    channel: String,
+    msg: ChatMessage,
+}
+
+pub struct Store {
+    dir: PathBuf,
+    persist: Persist,
+    history: HashMap<String, VecDeque<ChatMessage>>,
+    history_size: usize,
+    history_file: Option<std::fs::File>,
+}
+
+impl Store {
+    pub fn open(dir: &Path, history_size: usize) -> Result<Self> {
+        std::fs::create_dir_all(dir.join("files"))
+            .with_context(|| format!("création de {}", dir.display()))?;
+        let state_path = dir.join("server-state.json");
+        let mut persist: Persist = match std::fs::read_to_string(&state_path) {
+            Ok(t) => serde_json::from_str(&t)
+                .with_context(|| format!("{} est corrompu", state_path.display()))?,
+            Err(_) => Persist::default(),
+        };
+        persist.next_message_id = persist.next_message_id.max(1);
+
+        // Historique : on recharge, on ne garde que les N derniers messages par
+        // canal, et on réécrit le fichier pour qu'il ne grossisse pas sans fin.
+        let hist_path = dir.join("history.jsonl");
+        let mut history: HashMap<String, VecDeque<ChatMessage>> = HashMap::new();
+        if let Ok(text) = std::fs::read_to_string(&hist_path) {
+            for line in text.lines() {
+                if let Ok(h) = serde_json::from_str::<HistoryLine>(line) {
+                    persist.next_message_id = persist.next_message_id.max(h.msg.id + 1);
+                    let q = history.entry(h.channel).or_default();
+                    q.push_back(h.msg);
+                    if q.len() > history_size {
+                        q.pop_front();
+                    }
+                }
+            }
+        }
+        let mut out = String::new();
+        let mut all: Vec<(&String, &ChatMessage)> =
+            history.iter().flat_map(|(c, q)| q.iter().map(move |m| (c, m))).collect();
+        all.sort_by_key(|(_, m)| m.id);
+        for (channel, msg) in all {
+            out.push_str(&serde_json::to_string(&HistoryLine { channel: channel.clone(), msg: msg.clone() })?);
+            out.push('\n');
+        }
+        write_atomic(&hist_path, out.as_bytes())?;
+        let history_file = std::fs::OpenOptions::new().append(true).create(true).open(&hist_path).ok();
+
+        let mut store = Self { dir: dir.to_path_buf(), persist, history, history_size, history_file };
+        store.save();
+        Ok(store)
+    }
+
+    fn save(&mut self) {
+        let path = self.dir.join("server-state.json");
+        match serde_json::to_vec_pretty(&self.persist) {
+            Ok(data) => {
+                if let Err(e) = write_atomic(&path, &data) {
+                    tracing::error!("impossible d'enregistrer {} : {e}", path.display());
+                }
+            }
+            Err(e) => tracing::error!("sérialisation de l'état : {e}"),
+        }
+    }
+
+    // ---- Clé de privilège ----
+
+    /// Crée la clé d'administration s'il n'y a encore aucun administrateur.
+    pub fn ensure_privilege_key(&mut self) -> Option<String> {
+        let has_admin = self.persist.roles.values().any(|r| r.role == Role::Admin);
+        if has_admin {
+            if self.persist.privilege_key.take().is_some() {
+                self.save();
+            }
+            return None;
+        }
+        if self.persist.privilege_key.is_none() {
+            self.persist.privilege_key = Some(random_hex(12));
+            self.save();
+        }
+        self.persist.privilege_key.clone()
+    }
+
+    pub fn redeem_privilege_key(&mut self, key: &str, identity: &str, nickname: &str) -> bool {
+        let ok = self
+            .persist
+            .privilege_key
+            .as_deref()
+            .is_some_and(|k| zogspeak_proto::ct_eq(k, key.trim()));
+        if ok {
+            self.persist.privilege_key = None;
+            self.set_role(identity, nickname, Role::Admin);
+        }
+        ok
+    }
+
+    // ---- Rôles ----
+
+    pub fn role_of(&self, identity: &str) -> Role {
+        self.persist.roles.get(identity).map(|r| r.role).unwrap_or_default()
+    }
+
+    pub fn set_role(&mut self, identity: &str, nickname: &str, role: Role) {
+        if role == Role::Member {
+            self.persist.roles.remove(identity);
+        } else {
+            self.persist
+                .roles
+                .insert(identity.to_string(), RoleEntry { role, nickname: nickname.to_string() });
+        }
+        self.save();
+    }
+
+    // ---- Bannissements ----
+
+    pub fn find_ban(&mut self, identity: &str, ip: &str) -> Option<BanInfo> {
+        let t = now();
+        let before = self.persist.bans.len();
+        self.persist.bans.retain(|b| b.until.is_none_or(|u| u > t));
+        if self.persist.bans.len() != before {
+            self.save();
+        }
+        self.persist
+            .bans
+            .iter()
+            .find(|b| b.identity.as_deref() == Some(identity) || b.ip.as_deref() == Some(ip))
+            .cloned()
+    }
+
+    pub fn add_ban(&mut self, ban: BanInfo) {
+        self.persist.bans.push(ban);
+        self.save();
+    }
+
+    pub fn bans(&self) -> Vec<BanInfo> {
+        self.persist.bans.clone()
+    }
+
+    pub fn remove_ban(&mut self, index: usize) -> bool {
+        if index < self.persist.bans.len() {
+            self.persist.bans.remove(index);
+            self.save();
+            true
+        } else {
+            false
+        }
+    }
+
+    // ---- Canaux créés par les administrateurs ----
+
+    pub fn saved_channels(&self) -> Vec<SavedChannel> {
+        self.persist.channels.clone()
+    }
+
+    pub fn save_channel(&mut self, ch: SavedChannel) {
+        self.persist.channels.push(ch);
+        self.save();
+    }
+
+    pub fn forget_channel(&mut self, name: &str, parent: Option<&str>) {
+        self.persist.channels.retain(|c| !(c.name == name && c.parent.as_deref() == parent));
+        self.save();
+    }
+
+    // ---- Historique ----
+
+    pub fn next_message_id(&mut self) -> u64 {
+        let id = self.persist.next_message_id;
+        self.persist.next_message_id += 1;
+        id
+    }
+
+    pub fn push_history(&mut self, channel: &str, msg: &ChatMessage) {
+        if self.history_size == 0 {
+            return;
+        }
+        let q = self.history.entry(channel.to_string()).or_default();
+        q.push_back(msg.clone());
+        if q.len() > self.history_size {
+            q.pop_front();
+        }
+        if let Some(f) = self.history_file.as_mut() {
+            if let Ok(mut line) = serde_json::to_string(&HistoryLine { channel: channel.to_string(), msg: msg.clone() }) {
+                line.push('\n');
+                let _ = f.write_all(line.as_bytes());
+            }
+        }
+    }
+
+    pub fn history(&self, channel: &str) -> Vec<ChatMessage> {
+        self.history
+            .get(channel)
+            .map(|q| {
+                q.iter()
+                    .map(|m| ChatMessage { from: 0, ..m.clone() })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    // ---- Fichiers ----
+
+    pub fn files_dir(&self) -> PathBuf {
+        self.dir.join("files")
+    }
+}
+
+/// Chemins d'un fichier stocké. L'identifiant est validé : jamais de chemin
+/// fourni par un client.
+pub fn file_paths(files_dir: &Path, id: &str) -> Option<(PathBuf, PathBuf)> {
+    if !zogspeak_proto::valid_file_id(id) {
+        return None;
+    }
+    Some((files_dir.join(id), files_dir.join(format!("{id}.json"))))
+}
+
+pub fn read_file_info(files_dir: &Path, id: &str) -> Option<FileInfo> {
+    let (data, meta) = file_paths(files_dir, id)?;
+    if !data.exists() {
+        return None;
+    }
+    serde_json::from_str(&std::fs::read_to_string(meta).ok()?).ok()
+}
+
+pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, data)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}

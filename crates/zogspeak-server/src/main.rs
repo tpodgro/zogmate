@@ -1,206 +1,134 @@
 //! Serveur vocal ZOGSPEAK.
 
-mod config;
-mod state;
-mod tls;
-
-use anyhow::{Context, Result};
+use anyhow::Result;
 use clap::Parser;
-use state::{CLIENT_QUEUE, Server};
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
-use tokio::sync::mpsc;
 use tracing_subscriber::EnvFilter;
-use zogspeak_proto::{ClientId, ClientMsg, PROTOCOL_VERSION, ServerMsg, read_msg, write_msg};
+use zogspeak_server::{config, upnp};
 
 #[derive(Parser, Debug)]
 #[command(name = "zogspeak-server", version, about = "Serveur vocal ZOGSPEAK")]
 struct Args {
     /// Fichier de configuration (créé s'il n'existe pas).
-    #[arg(short, long, default_value = "zogspeak-server.toml")]
-    config: PathBuf,
+    #[arg(short, long)]
+    config: Option<PathBuf>,
     /// Remplace l'adresse d'écoute de la config (ex. 0.0.0.0:9987).
     #[arg(short, long)]
     bind: Option<std::net::SocketAddr>,
+    /// N'essaie pas d'ouvrir le port sur la box (UPnP).
+    #[arg(long)]
+    no_upnp: bool,
 }
 
-fn main() -> Result<()> {
+fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
+        .with_target(false)
         .init();
 
     // Deux threads suffisent largement : le relais voix est très peu coûteux.
-    tokio::runtime::Builder::new_multi_thread()
+    let result = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
-        .build()?
-        .block_on(run(Args::parse()))
+        .build()
+        .map_err(anyhow::Error::from)
+        .and_then(|rt| rt.block_on(run(Args::parse())));
+    if let Err(e) = result {
+        eprintln!("\nERREUR : {e:#}");
+        pause_if_double_clicked();
+        std::process::exit(1);
+    }
+}
+
+/// Sous Windows, si le serveur a été lancé par double-clic, la console se
+/// fermerait avant qu'on puisse lire l'erreur.
+fn pause_if_double_clicked() {
+    #[cfg(windows)]
+    {
+        if std::env::var_os("PROMPT").is_none() {
+            eprintln!("Appuyez sur Entrée pour fermer.");
+            let _ = std::io::stdin().read_line(&mut String::new());
+        }
+    }
 }
 
 async fn run(args: Args) -> Result<()> {
-    let mut cfg = config::Config::load_or_create(&args.config)?;
+    let config_path = args.config.unwrap_or_else(config::default_config_path);
+    let mut cfg = config::Config::load_or_create(&config_path)?;
     if let Some(b) = args.bind {
         cfg.bind = b;
     }
-    let (cert, key) = tls::load_or_generate(cfg.data_dir.as_ref())?;
-    let fp = zogspeak_proto::fingerprint(&cert);
-    let endpoint = quinn::Endpoint::server(tls::server_config(cert, key)?, cfg.bind)
-        .with_context(|| format!("impossible d'écouter sur {}", cfg.bind))?;
-    let server = Arc::new(Server::new(&cfg)?);
+    let data_dir = cfg.data_path(&config_path);
+    let running = zogspeak_server::start(&cfg, &data_dir)?;
+    let port = running.addr.port();
 
-    tracing::info!(
-        "« {} » à l'écoute sur udp://{}",
-        cfg.name,
-        endpoint.local_addr()?
-    );
-    tracing::info!("empreinte du certificat : {fp}");
+    println!();
+    println!("  ZOGSPEAK — « {} »", cfg.name);
+    println!("  Configuration : {}", config_path.display());
+    println!("  Données       : {}", data_dir.display());
+    println!("  Empreinte     : {}", running.fingerprint);
+    println!();
 
-    loop {
-        tokio::select! {
-            incoming = endpoint.accept() => {
-                let Some(incoming) = incoming else { break };
-                let server = server.clone();
-                tokio::spawn(async move {
-                    let remote = incoming.remote_address();
-                    if let Err(e) = handle_connection(server, incoming).await {
-                        tracing::debug!(%remote, "connexion terminée : {e:#}");
-                    }
-                });
+    // Adresses à communiquer.
+    let local = upnp::local_ip_towards("1.1.1.1:53".parse().unwrap());
+    let mut mapped = false;
+    let mut public = None;
+    if cfg.upnp && !args.no_upnp && local.is_some_and(|ip| is_private(ip)) {
+        match tokio::task::spawn_blocking(move || upnp::map_port(port)).await? {
+            Ok(m) => {
+                mapped = true;
+                public = m.external_ip;
+                tokio::spawn(upnp::keep_alive(port));
             }
-            _ = tokio::signal::ctrl_c() => {
-                tracing::info!("arrêt demandé");
-                break;
-            }
+            Err(e) => tracing::debug!("UPnP : {e}"),
         }
     }
-    endpoint.close(0u32.into(), b"arret du serveur");
-    endpoint.wait_idle().await;
+    println!("  Sur ce PC          : 127.0.0.1");
+    if let Some(ip) = local {
+        if is_private(ip) {
+            println!("  Sur votre réseau   : {ip}{}", port_suffix(port));
+        } else {
+            println!("  Adresse à partager : {ip}{}", port_suffix(port));
+        }
+    }
+    match (mapped, public) {
+        (true, Some(ip)) => {
+            println!("  Depuis Internet    : {ip}{}   (port ouvert automatiquement)", port_suffix(port))
+        }
+        (true, None) => println!("  Depuis Internet    : port ouvert automatiquement sur la box"),
+        (false, _) if local.is_some_and(is_private) => println!(
+            "  Depuis Internet    : redirigez le port UDP {port} de votre box vers ce PC"
+        ),
+        _ => {}
+    }
+    if let Some(key) = running.server.privilege_key() {
+        println!();
+        println!("  CLÉ ADMINISTRATEUR (usage unique) : {key}");
+        println!("  Dans le client : menu Serveur → « Utiliser une clé de privilège ».");
+    }
+    println!();
+    println!("  Serveur démarré. Ctrl+C pour arrêter.");
+    println!();
+
+    tokio::signal::ctrl_c().await?;
+    tracing::info!("arrêt demandé");
+    running.endpoint.close(0u32.into(), "arrêt du serveur".as_bytes());
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), running.endpoint.wait_idle()).await;
+    if mapped {
+        let _ = tokio::task::spawn_blocking(move || upnp::unmap_port(port)).await;
+    }
     Ok(())
 }
 
-async fn handle_connection(server: Arc<Server>, incoming: quinn::Incoming) -> Result<()> {
-    let conn = incoming.await?;
-    let remote = conn.remote_address();
-
-    // Le client doit ouvrir le flux de contrôle et dire bonjour rapidement.
-    let (mut send, mut recv) = tokio::time::timeout(Duration::from_secs(10), conn.accept_bi())
-        .await
-        .context("délai de poignée de main dépassé")??;
-    let hello: ClientMsg = tokio::time::timeout(Duration::from_secs(10), read_msg(&mut recv))
-        .await
-        .context("délai de Hello dépassé")??
-        .context("flux fermé avant Hello")?;
-
-    let ClientMsg::Hello {
-        protocol,
-        nickname,
-        server_password,
-        client_name,
-    } = hello
-    else {
-        anyhow::bail!("premier message inattendu");
-    };
-    let reject = |reason: &str| ServerMsg::Rejected {
-        reason: reason.to_string(),
-    };
-    if protocol != PROTOCOL_VERSION {
-        write_msg(&mut send, &reject("version de protocole incompatible")).await?;
-        let _ = send.finish();
-        return Ok(());
-    }
-    if let Some(pw) = &server.password
-        && server_password.as_deref() != Some(pw.as_str())
-    {
-        write_msg(&mut send, &reject("mot de passe incorrect")).await?;
-        let _ = send.finish();
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        return Ok(());
-    }
-
-    let (tx, mut rx) = mpsc::channel::<ServerMsg>(CLIENT_QUEUE);
-    let (id, welcome) = match server.register(&nickname, conn.clone(), tx) {
-        Ok(v) => v,
-        Err(reason) => {
-            write_msg(&mut send, &reject(&reason)).await?;
-            let _ = send.finish();
-            return Ok(());
-        }
-    };
-    tracing::info!(%remote, id, nick = %server.nickname(id), client = %client_name, "connexion");
-    write_msg(&mut send, &welcome).await?;
-
-    // Tâche d'écriture : vide la file de messages vers le client.
-    let writer = tokio::spawn(async move {
-        while let Some(msg) = rx.recv().await {
-            if write_msg(&mut send, &msg).await.is_err() {
-                break;
-            }
-        }
-    });
-
-    // Tâche voix : relaie les datagrammes reçus.
-    let voice = {
-        let server = server.clone();
-        let conn = conn.clone();
-        tokio::spawn(async move {
-            while let Ok(dgram) = conn.read_datagram().await {
-                server.relay_voice(id, &dgram);
-            }
-        })
-    };
-
-    let result = control_loop(&server, id, &mut recv).await;
-    // Fermeture volontaire par le client = déconnexion normale.
-    let closed_by_client = matches!(
-        conn.close_reason(),
-        Some(quinn::ConnectionError::ApplicationClosed(_))
-    );
-    let reason = match result {
-        Ok(()) => "déconnexion".to_string(),
-        Err(_) if closed_by_client => "déconnexion".to_string(),
-        Err(e) => {
-            tracing::debug!(id, "fin du contrôle : {e:#}");
-            "connexion perdue".to_string()
-        }
-    };
-
-    tracing::info!(%remote, id, "{reason}");
-    server.unregister(id, &reason);
-    voice.abort();
-    writer.abort();
-    conn.close(0u32.into(), b"bye");
-    tracing::debug!(clients = server.client_count(), "clients restants");
-    Ok(())
+fn port_suffix(port: u16) -> String {
+    if port == zogspeak_proto::DEFAULT_PORT { String::new() } else { format!(":{port}") }
 }
 
-async fn control_loop(server: &Server, id: ClientId, recv: &mut quinn::RecvStream) -> Result<()> {
-    while let Some(msg) = read_msg::<ClientMsg>(recv).await? {
-        let result = match msg {
-            ClientMsg::Hello { .. } => Err("déjà connecté".to_string()),
-            ClientMsg::JoinChannel { channel, password } => {
-                server.join_channel(id, channel, password.as_deref())
-            }
-            ClientMsg::CreateChannel {
-                name,
-                parent,
-                password,
-            } => server.create_channel(id, &name, parent, password),
-            ClientMsg::SetState { muted, deafened } => {
-                server.set_state(id, muted, deafened);
-                Ok(())
-            }
-            ClientMsg::Chat { target, text } => server.chat(id, target, &text),
-            ClientMsg::Ping { nonce } => {
-                server.reply(id, ServerMsg::Pong { nonce });
-                Ok(())
-            }
-        };
-        if let Err(message) = result {
-            server.reply(id, ServerMsg::Error { message });
-        }
+fn is_private(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.is_private() || v4.is_link_local() || v4.is_loopback(),
+        std::net::IpAddr::V6(v6) => v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00,
     }
-    Ok(())
 }

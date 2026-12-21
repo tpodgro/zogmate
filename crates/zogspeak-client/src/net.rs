@@ -4,11 +4,11 @@
 use anyhow::{Context, Result, anyhow, bail};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
-use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureScheme};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -20,6 +20,7 @@ pub fn crypto_provider() -> Arc<CryptoProvider> {
 
 #[derive(Debug)]
 struct PinnedVerifier {
+    known_path: PathBuf,
     provider: Arc<CryptoProvider>,
     expected: Option<String>,
     seen: Mutex<Option<String>>,
@@ -41,7 +42,7 @@ impl ServerCertVerifier for PinnedVerifier {
                 "L'EMPREINTE DU SERVEUR A CHANGÉ ! attendue {exp}, reçue {fp}. \
                  Possible usurpation. Si le serveur a vraiment été réinstallé, \
                  supprimez son entrée dans {}",
-                known_servers_path().display()
+                self.known_path.display()
             ))),
             _ => Ok(ServerCertVerified::assertion()),
         }
@@ -99,19 +100,19 @@ pub fn config_dir() -> PathBuf {
     PathBuf::from(".zogspeak")
 }
 
-fn known_servers_path() -> PathBuf {
-    config_dir().join("known_servers.toml")
+fn known_servers_path(dir: &Path) -> PathBuf {
+    dir.join("known_servers.toml")
 }
 
-fn load_known() -> BTreeMap<String, String> {
-    std::fs::read_to_string(known_servers_path())
+fn load_known(dir: &Path) -> BTreeMap<String, String> {
+    std::fs::read_to_string(known_servers_path(dir))
         .ok()
         .and_then(|t| toml::from_str(&t).ok())
         .unwrap_or_default()
 }
 
-fn save_known(map: &BTreeMap<String, String>) -> Result<()> {
-    let path = known_servers_path();
+fn save_known(dir: &Path, map: &BTreeMap<String, String>) -> Result<()> {
+    let path = known_servers_path(dir);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -148,13 +149,34 @@ pub async fn resolve(server: &str) -> Result<(String, SocketAddr)> {
     Ok((with_port, addr))
 }
 
-pub async fn connect(server: &str) -> Result<Connected> {
+/// Identité de l'utilisateur : un certificat auto-signé créé au premier
+/// lancement. Son empreinte identifie l'utilisateur auprès des serveurs
+/// (rôles, bannissements) sans compte ni mot de passe.
+pub fn load_or_create_identity(dir: &Path) -> Result<(CertificateDer<'static>, PrivateKeyDer<'static>)> {
+    std::fs::create_dir_all(dir).with_context(|| format!("création de {}", dir.display()))?;
+    let cert_path = dir.join("identity-cert.der");
+    let key_path = dir.join("identity-key.der");
+    if let (Ok(cert), Ok(key)) = (std::fs::read(&cert_path), std::fs::read(&key_path)) {
+        return Ok((CertificateDer::from(cert), PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key))));
+    }
+    let ck = rcgen::generate_simple_self_signed(vec!["zogspeak-user".to_string()])?;
+    let cert = ck.cert.der().to_vec();
+    let key = ck.signing_key.serialize_der();
+    std::fs::write(&cert_path, &cert)?;
+    std::fs::write(&key_path, &key)?;
+    Ok((CertificateDer::from(cert), PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key))))
+}
+
+/// Se connecte. `dir` : dossier de configuration (identité, serveurs connus).
+pub async fn connect(server: &str, dir: &Path) -> Result<Connected> {
     let (key, addr) = resolve(server).await?;
-    let mut known = load_known();
+    let mut known = load_known(dir);
     let expected = known.get(&key).cloned();
 
+    let (id_cert, id_key) = load_or_create_identity(dir)?;
     let provider = crypto_provider();
     let verifier = Arc::new(PinnedVerifier {
+        known_path: known_servers_path(dir),
         provider: provider.clone(),
         expected: expected.clone(),
         seen: Mutex::new(None),
@@ -163,7 +185,7 @@ pub async fn connect(server: &str) -> Result<Connected> {
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .dangerous()
         .with_custom_certificate_verifier(verifier.clone())
-        .with_no_client_auth();
+        .with_client_auth_cert(vec![id_cert], id_key)?;
     tls.alpn_protocols = vec![zogspeak_proto::ALPN.to_vec()];
 
     let mut transport = quinn::TransportConfig::default();
@@ -187,7 +209,18 @@ pub async fn connect(server: &str) -> Result<Connected> {
     let conn = tokio::time::timeout(Duration::from_secs(10), endpoint.connect(addr, "zogspeak")?)
         .await
         .map_err(|_| anyhow!("pas de réponse de {key} (serveur éteint ou port UDP bloqué ?)"))?
-        .map_err(|e| anyhow!("connexion à {key} : {e}"))?;
+        .map_err(|e| match e {
+        quinn::ConnectionError::TimedOut => {
+            anyhow!("pas de réponse de {key} (serveur éteint ou port UDP bloqué ?)")
+        }
+        quinn::ConnectionError::ConnectionClosed(c)
+            if c.reason.as_ref().windows(4).any(|w| w == b"ALPN" || w == b"alpn")
+                || format!("{c}").contains("120") =>
+        {
+            anyhow!("version incompatible entre ce client et le serveur {key} : mettez les deux à jour")
+        }
+        e => anyhow!("connexion à {key} : {e}"),
+    })?;
 
     let Some(fp) = verifier.seen.lock().unwrap().clone() else {
         bail!("le serveur n'a présenté aucun certificat");
@@ -195,7 +228,7 @@ pub async fn connect(server: &str) -> Result<Connected> {
     let first_time = expected.is_none();
     if first_time {
         known.insert(key, fp.clone());
-        if let Err(e) = save_known(&known) {
+        if let Err(e) = save_known(dir, &known) {
             tracing::warn!("impossible d'enregistrer l'empreinte : {e}");
         }
     }

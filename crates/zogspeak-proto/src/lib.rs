@@ -20,9 +20,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 /// Identifiant ALPN négocié pendant la poignée de main TLS.
-pub const ALPN: &[u8] = b"zogspeak/1";
+pub const ALPN: &[u8] = b"zogspeak/2";
 /// Port par défaut (UDP).
 pub const DEFAULT_PORT: u16 = 9987;
 
@@ -35,7 +35,9 @@ pub const FRAME_SAMPLES: usize = (SAMPLE_RATE * FRAME_MS / 1000) as usize;
 /// Taille max d'un paquet Opus qu'on accepte.
 pub const MAX_OPUS_PACKET: usize = 1275;
 /// Taille max d'une trame de contrôle (protection mémoire).
-pub const MAX_CONTROL_FRAME: usize = 64 * 1024;
+pub const MAX_CONTROL_FRAME: usize = 1024 * 1024;
+/// Taille max d'un message envoyé par un client (le serveur est plus strict).
+pub const MAX_CLIENT_FRAME: usize = 16 * 1024;
 
 pub type ClientId = u32;
 pub type ChannelId = u32;
@@ -43,14 +45,42 @@ pub type ChannelId = u32;
 /// Indicateur : dernier paquet d'une prise de parole.
 pub const VOICE_FLAG_END: u8 = 0b0000_0001;
 
+/// Rôles, du moins au plus privilégié.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum Role {
+    #[default]
+    Member,
+    Moderator,
+    Admin,
+}
+
+impl Role {
+    pub fn label(self) -> &'static str {
+        match self {
+            Role::Member => "membre",
+            Role::Moderator => "modérateur",
+            Role::Admin => "administrateur",
+        }
+    }
+}
+
+/// Ce que ce client a le droit de faire (calculé par le serveur).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct Permissions {
+    pub upload: bool,
+    pub screen_share: bool,
+    pub create_channels: bool,
+    /// Taille maximale d'un fichier en octets (0 = illimité).
+    pub max_file_bytes: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ChannelInfo {
     pub id: ChannelId,
     pub parent: Option<ChannelId>,
     pub name: String,
     pub topic: String,
-    /// Canal permanent (défini dans la config) ou temporaire (créé par un
-    /// utilisateur, supprimé quand il est vide).
+    /// Canal permanent ou temporaire (supprimé quand il est vide).
     pub permanent: bool,
     pub has_password: bool,
     pub max_clients: Option<u32>,
@@ -63,19 +93,64 @@ pub struct ClientInfo {
     pub channel: ChannelId,
     pub muted: bool,
     pub deafened: bool,
+    pub role: Role,
+    /// Partage son écran en ce moment.
+    pub sharing: bool,
+    /// Empreinte de l'identité (clé publique) : stable d'une connexion à l'autre.
+    pub identity: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum ChatTarget {
-    /// Tout le serveur.
+    /// Tout le serveur (non archivé).
     Server,
-    /// Le canal courant de l'émetteur.
-    Channel,
-    /// Message privé.
+    /// Un canal (archivé dans l'historique).
+    Channel(ChannelId),
+    /// Message privé (jamais stocké sur le serveur).
     Client(ClientId),
 }
 
-/// Messages envoyés par le client.
+/// Fichier déposé sur le serveur.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FileInfo {
+    /// Identifiant aléatoire de 128 bits (hexadécimal) : impossible à deviner.
+    pub id: String,
+    pub name: String,
+    pub size: u64,
+    pub mime: String,
+}
+
+impl FileInfo {
+    pub fn is_image(&self) -> bool {
+        matches!(self.mime.as_str(), "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/bmp")
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChatMessage {
+    pub id: u64,
+    /// Secondes depuis l'époque Unix (UTC).
+    pub time: u64,
+    /// 0 si l'auteur n'est plus connecté (message d'historique).
+    pub from: ClientId,
+    pub from_name: String,
+    pub target: ChatTarget,
+    pub text: String,
+    pub file: Option<FileInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BanInfo {
+    pub identity: Option<String>,
+    pub ip: Option<String>,
+    pub nickname: String,
+    pub reason: String,
+    pub by: String,
+    /// Fin du bannissement (secondes Unix), `None` = définitif.
+    pub until: Option<u64>,
+}
+
+/// Messages envoyés par le client sur le flux de contrôle.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum ClientMsg {
     Hello {
@@ -84,29 +159,26 @@ pub enum ClientMsg {
         server_password: Option<String>,
         client_name: String,
     },
-    JoinChannel {
-        channel: ChannelId,
-        password: Option<String>,
-    },
-    CreateChannel {
-        name: String,
-        parent: Option<ChannelId>,
-        password: Option<String>,
-    },
-    SetState {
-        muted: bool,
-        deafened: bool,
-    },
-    Chat {
-        target: ChatTarget,
-        text: String,
-    },
-    Ping {
-        nonce: u64,
-    },
+    JoinChannel { channel: ChannelId, password: Option<String> },
+    CreateChannel { name: String, parent: Option<ChannelId>, password: Option<String>, permanent: bool },
+    DeleteChannel { channel: ChannelId },
+    SetState { muted: bool, deafened: bool },
+    /// `file` : identifiant d'un fichier déjà envoyé via un flux `Upload`.
+    Chat { target: ChatTarget, text: String, file: Option<String> },
+    Ping { nonce: u64 },
+    /// Clé affichée par le serveur à son premier lancement : donne le rôle administrateur.
+    UsePrivilegeKey { key: String },
+    Kick { client: ClientId, reason: String },
+    Ban { client: ClientId, reason: String, minutes: Option<u32> },
+    Unban { index: u32 },
+    ListBans,
+    Move { client: ClientId, channel: ChannelId },
+    SetRole { client: ClientId, role: Role },
+    /// S'abonner / se désabonner du partage d'écran d'un membre du canal.
+    ScreenWatch { client: ClientId, watch: bool },
 }
 
-/// Messages envoyés par le serveur.
+/// Messages envoyés par le serveur sur le flux de contrôle.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum ServerMsg {
     Welcome {
@@ -114,41 +186,167 @@ pub enum ServerMsg {
         your_id: ClientId,
         server_name: String,
         motd: String,
+        /// Règlement du serveur (vide = aucun).
+        rules: String,
         channels: Vec<ChannelInfo>,
         clients: Vec<ClientInfo>,
+        permissions: Permissions,
     },
-    Rejected {
-        reason: String,
-    },
+    Rejected { reason: String },
     ChannelCreated(ChannelInfo),
-    ChannelDeleted {
-        id: ChannelId,
-    },
+    ChannelDeleted { id: ChannelId },
     ClientJoined(ClientInfo),
-    ClientLeft {
-        id: ClientId,
-        reason: String,
-    },
-    ClientMoved {
-        id: ClientId,
-        channel: ChannelId,
-    },
-    ClientState {
-        id: ClientId,
-        muted: bool,
-        deafened: bool,
-    },
-    Chat {
-        from: ClientId,
-        target: ChatTarget,
-        text: String,
-    },
-    Error {
-        message: String,
-    },
-    Pong {
-        nonce: u64,
-    },
+    ClientLeft { id: ClientId, reason: String },
+    ClientMoved { id: ClientId, channel: ChannelId },
+    ClientState { id: ClientId, muted: bool, deafened: bool },
+    /// Changement de rôle ou d'état de partage d'écran.
+    ClientUpdated(ClientInfo),
+    Permissions(Permissions),
+    Chat(ChatMessage),
+    /// Derniers messages d'un canal, envoyés quand on y entre.
+    History { channel: ChannelId, messages: Vec<ChatMessage> },
+    Bans(Vec<BanInfo>),
+    Notice { message: String },
+    Error { message: String },
+    Pong { nonce: u64 },
+}
+
+// ---------------------------------------------------------------------------
+// Flux secondaires (fichiers, partage d'écran)
+// ---------------------------------------------------------------------------
+
+/// Premier message d'un flux bidirectionnel ouvert par le client (hors contrôle).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum StreamRequest {
+    /// Suivi de `size` octets bruts.
+    Upload { name: String, size: u64, mime: String },
+    Download { file_id: String },
+    /// Suivi de trames d'écran (`write_screen_frame`).
+    ScreenShare,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum StreamResponse {
+    UploadReady,
+    UploadDone(FileInfo),
+    /// Suivi des octets bruts du fichier.
+    DownloadReady(FileInfo),
+    ScreenReady,
+    /// Le serveur demande une image complète (nouveau spectateur).
+    KeyframeRequest,
+    Error { message: String },
+}
+
+/// En-tête d'un flux unidirectionnel serveur → spectateur.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ScreenStreamHeader {
+    pub sharer: ClientId,
+}
+
+/// Rectangle d'image encodé en JPEG.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ScreenRect {
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
+    pub jpeg: Vec<u8>,
+}
+
+/// Une image du partage d'écran : seuls les rectangles modifiés sont envoyés.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ScreenFrame {
+    pub width: u16,
+    pub height: u16,
+    pub rects: Vec<ScreenRect>,
+}
+
+pub const SCREEN_FLAG_KEYFRAME: u8 = 1;
+/// Taille max d'une trame d'écran encodée.
+pub const MAX_SCREEN_FRAME: usize = 16 * 1024 * 1024;
+
+/// Trame d'écran sur le fil : `[longueur u32 LE][drapeaux u8][postcard]`.
+/// Le serveur relaie le corps tel quel, sans le décoder.
+pub fn encode_screen_frame(frame: &ScreenFrame, keyframe: bool) -> Result<Bytes> {
+    let body = postcard::to_stdvec(frame).context("sérialisation")?;
+    if body.len() > MAX_SCREEN_FRAME {
+        bail!("image trop grande");
+    }
+    let mut b = BytesMut::with_capacity(5 + body.len());
+    b.put_u32_le(body.len() as u32);
+    b.put_u8(if keyframe { SCREEN_FLAG_KEYFRAME } else { 0 });
+    b.put_slice(&body);
+    Ok(b.freeze())
+}
+
+/// Lit une trame d'écran brute : renvoie (trame complète avec en-tête, image clé ?).
+pub async fn read_screen_frame_raw(recv: &mut quinn::RecvStream) -> Result<Option<(Bytes, bool)>> {
+    let mut head = [0u8; 5];
+    match recv.read_exact(&mut head).await {
+        Ok(()) => {}
+        Err(quinn::ReadExactError::FinishedEarly(0)) => return Ok(None),
+        Err(e) => return Err(e).context("lecture de l'en-tête"),
+    }
+    let len = u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as usize;
+    if len > MAX_SCREEN_FRAME {
+        bail!("image trop grande ({len} octets)");
+    }
+    let mut buf = BytesMut::with_capacity(5 + len);
+    buf.put_slice(&head);
+    buf.resize(5 + len, 0);
+    recv.read_exact(&mut buf[5..]).await.context("lecture de l'image")?;
+    Ok(Some((buf.freeze(), head[4] & SCREEN_FLAG_KEYFRAME != 0)))
+}
+
+pub fn decode_screen_frame(raw: &[u8]) -> Result<ScreenFrame> {
+    if raw.len() < 5 {
+        bail!("trame tronquée");
+    }
+    postcard::from_bytes(&raw[5..]).context("désérialisation de l'image")
+}
+
+/// Devine le type MIME d'après l'extension (suffisant pour l'affichage).
+pub fn guess_mime(name: &str) -> &'static str {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mkv" => "video/x-matroska",
+        "mov" => "video/quicktime",
+        "avi" => "video/x-msvideo",
+        "mp3" => "audio/mpeg",
+        "ogg" | "oga" | "opus" => "audio/ogg",
+        "wav" => "audio/wav",
+        "flac" => "audio/flac",
+        "m4a" | "aac" => "audio/aac",
+        "pdf" => "application/pdf",
+        "zip" => "application/zip",
+        "txt" | "log" | "md" => "text/plain",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Nom de fichier sûr : sans chemin, sans caractères de contrôle ni caractères
+/// interdits sous Windows.
+pub fn sanitize_filename(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or("");
+    let cleaned: String = base
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*'))
+        .take(120)
+        .collect();
+    let cleaned = cleaned.trim().trim_matches('.').to_string();
+    if cleaned.is_empty() { "fichier".to_string() } else { cleaned }
+}
+
+/// Un identifiant de fichier valide : exactement 32 chiffres hexadécimaux.
+pub fn valid_file_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
 // ---------------------------------------------------------------------------
@@ -178,6 +376,14 @@ pub async fn write_msg<T: Serialize>(send: &mut quinn::SendStream, msg: &T) -> R
 pub async fn read_msg<T: for<'de> Deserialize<'de>>(
     recv: &mut quinn::RecvStream,
 ) -> Result<Option<T>> {
+    read_msg_limit(recv, MAX_CONTROL_FRAME).await
+}
+
+/// Comme [`read_msg`] avec une taille maximale explicite.
+pub async fn read_msg_limit<T: for<'de> Deserialize<'de>>(
+    recv: &mut quinn::RecvStream,
+    max: usize,
+) -> Result<Option<T>> {
     let mut len = [0u8; 4];
     match recv.read_exact(&mut len).await {
         Ok(()) => {}
@@ -185,7 +391,7 @@ pub async fn read_msg<T: for<'de> Deserialize<'de>>(
         Err(e) => return Err(e).context("lecture de l'en-tête"),
     }
     let len = u32::from_le_bytes(len) as usize;
-    if len > MAX_CONTROL_FRAME {
+    if len > max {
         bail!("trame trop grande ({len} octets)");
     }
     let mut buf = vec![0u8; len];
@@ -278,6 +484,21 @@ pub fn fingerprint(cert_der: &[u8]) -> String {
         .join(":")
 }
 
+/// Identité d'un client : SHA-256 de son certificat, en hexadécimal.
+pub fn identity_of(cert_der: &[u8]) -> String {
+    Sha256::digest(cert_der).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Comparaison en temps constant (mots de passe, clés).
+pub fn ct_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let mut diff = (a.len() ^ b.len()) as u8;
+    for i in 0..a.len().max(b.len()) {
+        diff |= a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0xff);
+    }
+    diff == 0 && a.len() == b.len()
+}
+
 /// Nettoie un pseudo / nom de canal : pas de caractères de contrôle, longueur bornée.
 pub fn sanitize_name(s: &str, max_chars: usize) -> Option<String> {
     let cleaned: String = s
@@ -332,6 +553,24 @@ mod tests {
         assert_eq!(down.seq, 65535);
         assert_eq!(down.flags, VOICE_FLAG_END);
         assert_eq!(down.opus, &opus);
+    }
+
+    #[test]
+    fn screen_frame_roundtrip() {
+        let f = ScreenFrame { width: 640, height: 360, rects: vec![ScreenRect { x: 0, y: 64, w: 128, h: 64, jpeg: vec![9; 300] }] };
+        let raw = encode_screen_frame(&f, true).unwrap();
+        assert_eq!(raw[4], SCREEN_FLAG_KEYFRAME);
+        assert_eq!(decode_screen_frame(&raw).unwrap(), f);
+    }
+
+    #[test]
+    fn filenames() {
+        assert_eq!(sanitize_filename("../../etc/passwd"), "passwd");
+        assert_eq!(sanitize_filename("C:\\Users\\x\\photo?.png"), "photo.png");
+        assert_eq!(sanitize_filename(".."), "fichier");
+        assert!(valid_file_id("0123456789abcdef0123456789abcdef"));
+        assert!(!valid_file_id("../0123456789abcdef0123456789ab"));
+        assert_eq!(guess_mime("Vacances.JPG"), "image/jpeg");
     }
 
     #[test]
