@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installation du serveur Zogmate sur un VPS Linux (systemd).
 #
-#   tar xzf zogmate-server-linux-x86_64.tar.gz && cd zogmate-server && sudo ./install.sh
+#   tar xzf zogmate-server-linux-x86_64.tar.gz && cd zogmate-server-* && sudo ./deploy/install.sh
 #
 # Le script est relançable : il met à jour le binaire sans toucher aux données.
 set -eu
@@ -15,7 +15,10 @@ if [ "$(id -u)" -ne 0 ]; then
     echo "Lancez ce script avec sudo : sudo ./install.sh" >&2
     exit 1
 fi
-if [ ! -f "$HERE/zogmate-server" ]; then
+# Le binaire est à côté du script, ou un dossier au-dessus (archive des releases).
+SRC="$HERE/zogmate-server"
+[ -f "$SRC" ] || SRC="$HERE/../zogmate-server"
+if [ ! -f "$SRC" ]; then
     echo "Binaire zogmate-server introuvable à côté du script." >&2
     exit 1
 fi
@@ -29,7 +32,7 @@ if ! id zogmate >/dev/null 2>&1; then
     useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin zogmate
 fi
 install -d -o zogmate -g zogmate -m 750 "$DATA"
-install -m 755 "$HERE/zogmate-server" "$BIN"
+install -m 755 "$SRC" "$BIN"
 
 cat > /etc/systemd/system/zogmate.service <<UNIT
 [Unit]

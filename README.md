@@ -218,9 +218,9 @@ web_key  = "/etc/letsencrypt/live/mon-serveur.fr/privkey.pem"
 ### Sur un VPS Linux
 
 ```sh
-tar xzf zogmate-server-0.4.0-linux-x86_64.tar.gz
-cd zogmate-server
-sudo ./install.sh
+tar xzf zogmate-server-linux-x86_64.tar.gz
+cd zogmate-server-*
+sudo ./deploy/install.sh
 ```
 
 Le script installe un binaire statique (aucune dépendance), crée un service
