@@ -821,6 +821,23 @@ fn direct_call_between_friends() {
     assert!(reason.contains("amis"), "{reason}");
     assert!(running.server.take_rings().is_empty());
 
+    // Mais elle peut déposer une demande d'ami (elle a reçu le code ami) :
+    // la demande arrive avec son identité, sans qu'elle entre.
+    let key = "c".repeat(40);
+    zogmate_client::session::ring_blocking(
+        &ticket,
+        &dir.join("home-Carol"),
+        "Carol",
+        &format!("{}{key}", zogmate_proto::FRIEND_TICKET),
+    )
+    .unwrap();
+    let rings = running.server.take_rings();
+    assert_eq!(rings.len(), 1);
+    assert_eq!(rings[0].nickname, "Carol");
+    assert_eq!(rings[0].ticket, format!("ami:{key}"));
+    assert_ne!(rings[0].identity, bob);
+    assert!(running.server.snapshot().is_empty());
+
     // Bob entre dans l'appel avec l'invitation, puis invite Carol.
     let bob_in = join(&lounge(ticket.clone()), "Bob");
     bob_in.s.msg(ClientMsg::Allow {
@@ -872,15 +889,37 @@ fn pokes_respect_preferences_and_roles() {
     let alice = join(&srv, "Alice");
     let bob = join(&srv, "Bob");
 
+    let next_poke = |who: &Client| {
+        wait(&who.s, "poke", |ev| match ev {
+            Event::Server(ServerMsg::Poke {
+                from,
+                message,
+                voice,
+            }) => Some((from, message, voice)),
+            _ => None,
+        })
+    };
+    // Le petit mot arrive avec la voix choisie pour le lire.
     alice.s.msg(ClientMsg::Poke {
         client: bob.me,
         message: "Tu viens ?".into(),
+        voice: 3,
     });
-    let (from, message) = wait(&bob.s, "poke", |ev| match ev {
-        Event::Server(ServerMsg::Poke { from, message }) => Some((from, message)),
-        _ => None,
+    assert_eq!(next_poke(&bob), (alice.me, "Tu viens ?".to_string(), 3));
+    // Une voix inconnue, ou une voix sans message, n'est pas transmise.
+    alice.s.msg(ClientMsg::Poke {
+        client: bob.me,
+        message: "Encore".into(),
+        voice: 9,
     });
-    assert_eq!((from, message.as_str()), (alice.me, "Tu viens ?"));
+    assert_eq!(next_poke(&bob).2, 0);
+    std::thread::sleep(Duration::from_millis(3200));
+    alice.s.msg(ClientMsg::Poke {
+        client: bob.me,
+        message: "  ".into(),
+        voice: 2,
+    });
+    assert_eq!(next_poke(&bob), (alice.me, String::new(), 0));
 
     // Bob ne veut plus être poké.
     bob.s.msg(ClientMsg::SetPrefs {
@@ -890,6 +929,7 @@ fn pokes_respect_preferences_and_roles() {
     alice.s.msg(ClientMsg::Poke {
         client: bob.me,
         message: String::new(),
+        voice: 0,
     });
     let err = wait(&alice.s, "poke refusé", |ev| match ev {
         Event::Server(ServerMsg::Error { message }) => Some(message),
@@ -922,6 +962,7 @@ fn pokes_respect_preferences_and_roles() {
     bob.s.msg(ClientMsg::Poke {
         client: alice.me,
         message: String::new(),
+        voice: 0,
     });
     let err = wait(&bob.s, "poke interdit", |ev| match ev {
         Event::Server(ServerMsg::Error { message }) => Some(message),

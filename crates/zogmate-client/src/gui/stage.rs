@@ -65,6 +65,8 @@ pub struct Stage {
     picker: Option<Picker>,
     /// Ce que je partage en ce moment (titre, avec le son).
     pub sharing: Option<(String, bool)>,
+    /// Partage affiché en plein écran.
+    fullscreen: Option<ClientId>,
 }
 
 impl Default for Stage {
@@ -77,6 +79,7 @@ impl Default for Stage {
             expanded: false,
             picker: None,
             sharing: None,
+            fullscreen: None,
         }
     }
 }
@@ -506,6 +509,7 @@ impl App {
         let mut close = None;
         let mut swap = None;
         let mut front = None;
+        let mut fullscreen = None;
         for (i, (id, rect)) in shown.iter().zip(&rects).enumerate() {
             let name = names.get(id).cloned().unwrap_or_default();
             let side = layout == Layout::Focus && i > 0 && shown.len() > 1;
@@ -520,6 +524,7 @@ impl App {
                 }
                 TileAct::Front => front = Some(*id),
                 TileAct::Dropped(other) => swap = Some((other, *id)),
+                TileAct::Fullscreen => fullscreen = Some(*id),
             }
         }
 
@@ -612,10 +617,54 @@ impl App {
         if let Some(id) = close {
             self.unwatch(id);
         }
+        if let Some(id) = fullscreen {
+            self.stage.fullscreen = Some(id);
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+        }
         for id in watch_more {
             self.apply(super::Action::Watch(id));
         }
         self.stage.expanded
+    }
+
+    /// Partage en plein écran : il occupe toute la fenêtre, sans rien autour.
+    /// Renvoie vrai tant qu'il est affiché.
+    pub(super) fn ui_stage_fullscreen(&mut self, ctx: &egui::Context) -> bool {
+        let Some(id) = self.stage.fullscreen else {
+            return false;
+        };
+        let name = self.view.as_ref().map(|v| v.nick(id));
+        let watching = self.view.as_ref().is_some_and(|v| v.watching.contains(&id));
+        let leave = |app: &mut Self| {
+            app.stage.fullscreen = None;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+        };
+        let Some(name) = name.filter(|_| watching && self.page == super::Page::Server) else {
+            leave(self);
+            return false;
+        };
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            leave(self);
+            return false;
+        }
+        self.refresh_texture(ctx, id);
+        let mut act = TileAct::None;
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(Color32::BLACK))
+            .show(ctx, |ui| {
+                let rect = ui.max_rect();
+                act = self.stage_tile(ui, rect, id, &name, false);
+            });
+        match act {
+            TileAct::Close => {
+                leave(self);
+                self.unwatch(id);
+            }
+            TileAct::Fullscreen => leave(self),
+            _ => {}
+        }
+        true
     }
 
     /// Une tuile : l'image du partage, son nom et ses commandes au survol.
@@ -734,49 +783,118 @@ impl App {
             if !hovered || rect.width() < 150.0 {
                 return;
             }
+            // En haut à droite : seulement la croix.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let small = |ui: &mut egui::Ui, text: &str, tip: &str| {
-                    tinted(
-                        ui,
-                        true,
-                        Color32::TRANSPARENT,
-                        egui::Button::new(RichText::new(text).color(Color32::WHITE)).small(),
-                    )
-                    .on_hover_text(tip)
-                    .clicked()
-                };
-                if small(ui, "✖", tr("Ne plus regarder ce partage")) {
-                    act = TileAct::Close;
-                }
-                if self.stage.order.len() > 1 {
-                    let (text, tip) = if self.stage.solo.is_some() {
-                        (tr("Tous"), tr("Réafficher tous les partages"))
-                    } else {
-                        (tr("Seul"), tr("Afficher ce partage seul (ou double clic)"))
-                    };
-                    if small(ui, text, tip) {
-                        act = TileAct::Solo;
-                    }
-                }
-                if rect.width() >= 300.0
-                    && let Some(v) = bar(ui, 70.0, volume / 1.5, tr("Volume du son de ce partage"))
-                {
-                    new_volume = Some(v * 1.5);
-                }
-                if small(
+                if tinted(
                     ui,
-                    if muted { "🔇" } else { "🔉" },
-                    if muted {
-                        tr("Réactiver le son de ce partage")
-                    } else {
-                        tr("Couper le son de ce partage")
-                    },
-                ) {
-                    new_volume = Some(if muted { 1.0 } else { 0.0 });
+                    true,
+                    Color32::TRANSPARENT,
+                    egui::Button::new(RichText::new("✖").color(Color32::WHITE)).small(),
+                )
+                .on_hover_text(tr("Ne plus regarder ce partage"))
+                .clicked()
+                {
+                    act = TileAct::Close;
                 }
             });
         };
         controls(&mut strip_ui);
+        // En bas à droite, au survol : les commandes d'un lecteur.
+        if hovered && rect.width() >= 150.0 && rect.height() >= 90.0 {
+            let muted = volume <= 0.0;
+            let wide = rect.width() >= 320.0;
+            let several = self.stage.order.len() > 1 && self.stage.fullscreen.is_none();
+            let width = 86.0 + if wide { 82.0 } else { 0.0 } + if several { 52.0 } else { 0.0 };
+            let bar_rect = egui::Rect::from_min_size(
+                egui::pos2(rect.right() - width - 8.0, rect.bottom() - 38.0),
+                egui::vec2(width, 30.0),
+            );
+            painter.rect_filled(bar_rect, 8.0, Color32::from_black_alpha(190));
+            let mut bar_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(bar_rect.shrink2(egui::vec2(6.0, 3.0)))
+                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
+            );
+            let ui = &mut bar_ui;
+            ui.visuals_mut().override_text_color = Some(Color32::WHITE);
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let small = |ui: &mut egui::Ui, text: &str, tip: &str| {
+                tinted(
+                    ui,
+                    true,
+                    Color32::TRANSPARENT,
+                    egui::Button::new(RichText::new(text).color(Color32::WHITE)).small(),
+                )
+                .on_hover_text(tip)
+                .clicked()
+            };
+            // Plein écran.
+            let full = self.stage.fullscreen == Some(id);
+            if small(
+                ui,
+                "⛶",
+                if full {
+                    tr("Quitter le plein écran (Échap)")
+                } else {
+                    tr("Plein écran")
+                },
+            ) {
+                act = TileAct::Fullscreen;
+            }
+            // Qualité du flux.
+            let quality = self.textures.get(&id).map(|(tex, _)| tex.size());
+            ui.menu_button(RichText::new("⚙").color(Color32::WHITE), |ui| {
+                ui.set_max_width(260.0);
+                match quality {
+                    Some([w, h]) => {
+                        ui.label(bold(tf!("Image reçue : {} × {}", w, h), 13.5));
+                    }
+                    None => {
+                        ui.label(tr("En attente de l'image…"));
+                    }
+                }
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(tf!(
+                            "La résolution et le nombre d'images par seconde sont choisis par {} \
+                             (Réglages, Partage d'écran) : le même flux est envoyé à tous ceux qui regardent.",
+                            name
+                        ))
+                        .color(pal().dim)
+                        .small(),
+                    )
+                    .wrap(),
+                );
+            })
+            .response
+            .on_hover_text(tr("Qualité du partage"));
+            if several {
+                let (text, tip) = if self.stage.solo.is_some() {
+                    (tr("Tous"), tr("Réafficher tous les partages"))
+                } else {
+                    (tr("Seul"), tr("Afficher ce partage seul (ou double clic)"))
+                };
+                if small(ui, text, tip) {
+                    act = TileAct::Solo;
+                }
+            }
+            // Volume : curseur, et l'icône coupe ou remet le son.
+            if wide && let Some(v) = bar(ui, 70.0, volume / 1.5, tr("Volume du son de ce partage"))
+            {
+                new_volume = Some(v * 1.5);
+            }
+            if small(
+                ui,
+                if muted { "🔇" } else { "🔉" },
+                if muted {
+                    tr("Réactiver le son de ce partage")
+                } else {
+                    tr("Couper le son de ce partage")
+                },
+            ) {
+                new_volume = Some(if muted { 1.0 } else { 0.0 });
+            }
+        }
         if let Some(v) = new_volume
             && let Ok(mut m) = self.controls.share_volume.lock()
         {
@@ -805,6 +923,8 @@ enum TileAct {
     Front,
     /// Une autre tuile a été déposée sur celle-ci.
     Dropped(ClientId),
+    /// Entrer en plein écran, ou en sortir.
+    Fullscreen,
 }
 
 /// Séparation que l'on fait glisser. Renvoie le déplacement en pixels.

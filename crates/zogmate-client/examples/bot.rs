@@ -96,6 +96,7 @@ fn main() {
                         s.msg(ClientMsg::Poke {
                             client: c.id,
                             message: "Tu viens jouer ?".into(),
+                            voice: 1,
                         });
                     }
                 }

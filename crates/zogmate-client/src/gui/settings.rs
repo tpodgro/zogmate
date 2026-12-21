@@ -21,6 +21,24 @@ pub struct Bookmark {
     /// Image du serveur (identifiant du fichier rangé dans le cache).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// Dossier où ce favori est rangé (0 = aucun).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub folder: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// Un dossier de serveurs dans la barre de gauche.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Folder {
+    pub id: u32,
+    #[serde(default)]
+    pub name: String,
+    /// Déplié : ses serveurs sont visibles.
+    #[serde(default)]
+    pub open: bool,
 }
 
 /// Un ami : identifié par son identité (clé publique), sans compte.
@@ -39,6 +57,9 @@ pub struct Friend {
     /// Clé de rendez-vous de cet ami : sert à le retrouver sans serveur.
     #[serde(default)]
     pub rendezvous: String,
+    /// Ajouté avec son code ami : ma demande ne lui est pas encore parvenue.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pending: bool,
 }
 
 impl Friend {
@@ -97,6 +118,16 @@ pub struct Settings {
     pub check_updates: bool,
     /// Dernière modification des réglages partagés (secondes Unix).
     pub account_updated: u64,
+    /// Dossiers de serveurs de la barre de gauche.
+    pub folders: Vec<Folder>,
+    /// Derniers émojis utilisés, le plus récent en premier.
+    pub recent_emojis: Vec<String>,
+    /// Clé GIPHY personnelle (vide : celle fournie avec l'application).
+    pub giphy_key: String,
+    /// Lire à voix haute le message d'un poke quand l'expéditeur le demande.
+    pub poke_speech: bool,
+    /// Dernière voix choisie pour mes pokes (0 = aucune).
+    pub poke_voice: u8,
 }
 
 impl Default for Settings {
@@ -139,6 +170,11 @@ impl Default for Settings {
             sync_devices: false,
             check_updates: true,
             account_updated: 0,
+            folders: Vec::new(),
+            recent_emojis: Vec::new(),
+            giphy_key: String::new(),
+            poke_speech: true,
+            poke_voice: 1,
         }
     }
 }
@@ -162,6 +198,7 @@ impl Settings {
             s.rendezvous = zogmate_client::net::random_hex(20);
             s.save();
         }
+        s.tidy_folders();
         s
     }
 
@@ -223,6 +260,7 @@ impl Settings {
             r.rendezvous = self.rendezvous.clone();
         }
         *self = r;
+        self.tidy_folders();
         true
     }
 
@@ -278,6 +316,7 @@ impl Settings {
                 favorite,
                 hosted: false,
                 icon,
+                folder: 0,
             },
         );
         // Au plus 8 serveurs récents, en plus des favoris.
@@ -289,6 +328,138 @@ impl Settings {
             recents += 1;
             recents <= 8
         });
+    }
+
+    /// Retient un émoji utilisé, pour l'onglet « Récents ».
+    pub fn use_emoji(&mut self, emoji: &str) {
+        self.recent_emojis.retain(|e| e != emoji);
+        self.recent_emojis.insert(0, emoji.to_string());
+        self.recent_emojis.truncate(super::emoji::RECENT);
+    }
+
+    // --- Dossiers de serveurs ------------------------------------------
+
+    pub fn folder(&self, id: u32) -> Option<&Folder> {
+        self.folders.iter().find(|f| f.id == id)
+    }
+
+    /// Oublie les dossiers vides et les rangements devenus invalides.
+    pub fn tidy_folders(&mut self) {
+        let known: Vec<u32> = self.folders.iter().map(|f| f.id).collect();
+        for b in &mut self.servers {
+            if b.folder != 0 && (!b.favorite || !known.contains(&b.folder)) {
+                b.folder = 0;
+            }
+        }
+        let used: Vec<u32> = self.servers.iter().map(|b| b.folder).collect();
+        self.folders.retain(|f| used.contains(&f.id));
+    }
+
+    /// Déplace le favori `address` juste après le favori d'indice `after`.
+    fn move_after(&mut self, address: &str, after: &str) {
+        let Some(from) = self.servers.iter().position(|b| b.address == address) else {
+            return;
+        };
+        let b = self.servers.remove(from);
+        let at = self
+            .servers
+            .iter()
+            .position(|x| x.address == after)
+            .map_or(self.servers.len(), |i| i + 1);
+        self.servers.insert(at, b);
+    }
+
+    /// Un favori est déposé sur un autre : il rejoint son dossier, ou les
+    /// deux forment un nouveau dossier.
+    pub fn group_servers(&mut self, dragged: &str, target: &str) {
+        if dragged == target {
+            return;
+        }
+        let Some(folder) = self
+            .servers
+            .iter()
+            .find(|b| b.address == target && b.favorite)
+            .map(|b| b.folder)
+        else {
+            return;
+        };
+        if !self.is_favorite(dragged) {
+            return;
+        }
+        let folder = if folder != 0 {
+            folder
+        } else {
+            let id = self.folders.iter().map(|f| f.id).max().unwrap_or(0) + 1;
+            self.folders.push(Folder {
+                id,
+                name: String::new(),
+                open: true,
+            });
+            id
+        };
+        for b in &mut self.servers {
+            if b.address == dragged || b.address == target {
+                b.folder = folder;
+            }
+        }
+        self.move_after(dragged, target);
+        self.tidy_folders();
+    }
+
+    /// Un favori est déposé sur un dossier : il s'y range, en dernier.
+    pub fn move_to_folder(&mut self, dragged: &str, folder: u32) {
+        if self.folder(folder).is_none() || !self.is_favorite(dragged) {
+            return;
+        }
+        let last = self
+            .servers
+            .iter()
+            .rev()
+            .find(|b| b.folder == folder && b.address != dragged)
+            .map(|b| b.address.clone());
+        if let Some(b) = self.servers.iter_mut().find(|b| b.address == dragged) {
+            b.folder = folder;
+        }
+        if let Some(last) = last {
+            self.move_after(dragged, &last);
+        }
+        self.tidy_folders();
+    }
+
+    /// Sort un favori de son dossier : il se place juste en dessous.
+    pub fn leave_folder(&mut self, address: &str) {
+        let Some(folder) = self
+            .servers
+            .iter()
+            .find(|b| b.address == address)
+            .map(|b| b.folder)
+            .filter(|f| *f != 0)
+        else {
+            return;
+        };
+        let last = self
+            .servers
+            .iter()
+            .rev()
+            .find(|b| b.folder == folder && b.address != address)
+            .map(|b| b.address.clone());
+        if let Some(b) = self.servers.iter_mut().find(|b| b.address == address) {
+            b.folder = 0;
+        }
+        if let Some(last) = last {
+            self.move_after(address, &last);
+        }
+        self.tidy_folders();
+    }
+
+    /// Défait un dossier : ses serveurs restent en favoris, à la même place.
+    pub fn dissolve_folder(&mut self, folder: u32) {
+        for b in &mut self.servers {
+            if b.folder == folder {
+                b.folder = 0;
+            }
+        }
+        self.tidy_folders();
     }
 
     pub fn is_favorite(&self, address: &str) -> bool {
@@ -303,6 +474,9 @@ impl Settings {
             Some(i) => {
                 let mut b = self.servers.remove(i);
                 b.favorite = favorite;
+                if !favorite {
+                    b.folder = 0;
+                }
                 let at = self
                     .servers
                     .iter()
@@ -325,6 +499,7 @@ impl Settings {
                         favorite: true,
                         hosted: false,
                         icon: None,
+                        folder: 0,
                     },
                 );
             }
@@ -346,6 +521,7 @@ mod tests {
             last_server_name: "Ici".into(),
             last_seen: seen,
             rendezvous: "r".repeat(40),
+            pending: false,
         };
         let bookmark = |address: &str, hosted: bool| Bookmark {
             address: address.into(),
@@ -354,6 +530,7 @@ mod tests {
             favorite: true,
             hosted,
             icon: None,
+            folder: 0,
         };
         // Appareil d'origine.
         let mut a = Settings {
@@ -396,5 +573,59 @@ mod tests {
         // Les deux appareils partagent désormais exactement la même chose.
         assert_eq!(b.shared_toml(), shared);
         assert!(!b.apply_shared("ceci n'est pas du TOML ["));
+    }
+
+    #[test]
+    fn folders_group_and_release_servers() {
+        let mut s = Settings::default();
+        for name in ["a", "b", "c", "d"] {
+            s.set_favorite(name, name, true);
+        }
+        let order = |s: &Settings| -> Vec<(String, u32)> {
+            s.servers
+                .iter()
+                .map(|b| (b.address.clone(), b.folder))
+                .collect()
+        };
+        // « d » déposé sur « a » : nouveau dossier, « d » vient juste après « a ».
+        s.group_servers("d", "a");
+        let folder = s.folders[0].id;
+        assert_eq!(
+            order(&s),
+            [
+                ("a".to_string(), folder),
+                ("d".to_string(), folder),
+                ("b".to_string(), 0),
+                ("c".to_string(), 0)
+            ]
+        );
+        // « c » déposé sur le dossier : rangé en dernier.
+        s.move_to_folder("c", folder);
+        assert_eq!(s.servers[2].address, "c");
+        assert_eq!(s.servers[2].folder, folder);
+        // « b » déposé sur un membre du dossier : il le rejoint, sans en créer un autre.
+        s.group_servers("b", "d");
+        assert_eq!(s.folders.len(), 1);
+        assert!(s.servers.iter().all(|b| b.folder == folder));
+        // Sortie d'un serveur : il se place sous le dossier.
+        s.leave_folder("a");
+        assert_eq!(s.servers.last().unwrap().address, "a");
+        assert_eq!(s.servers.last().unwrap().folder, 0);
+        // Retirer des favoris sort du dossier ; un dossier vide disparaît.
+        s.dissolve_folder(folder);
+        assert!(s.folders.is_empty());
+        assert!(s.servers.iter().all(|b| b.folder == 0));
+        // Se déposer sur soi-même ne crée rien.
+        s.group_servers("a", "a");
+        assert!(s.folders.is_empty());
+    }
+
+    #[test]
+    fn recent_emojis_keep_the_latest_first() {
+        let mut s = Settings::default();
+        s.use_emoji("😀");
+        s.use_emoji("👍");
+        s.use_emoji("😀");
+        assert_eq!(s.recent_emojis, ["😀", "👍"]);
     }
 }

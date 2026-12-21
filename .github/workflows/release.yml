@@ -17,6 +17,9 @@ on:
 
 env:
   TAG: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
+  # Clé GIPHY incluse dans l'application et le serveur publiés (recherche de
+  # GIF). Sans ce secret, chacun saisit sa propre clé dans les réglages.
+  ZOGMATE_GIPHY_KEY: ${{ secrets.GIPHY_API_KEY }}
 
 permissions:
   contents: write

@@ -162,6 +162,7 @@ function send(msg) {
 
 function connect(nickname, password) {
   S.closing = false;
+  S.login = { nickname, password };
   const url = new URL(api('ws'), document.baseURI);
   url.protocol = url.protocol === 'http:' ? 'ws:' : 'wss:';
   url.search = '';
@@ -173,11 +174,36 @@ function connect(nickname, password) {
     if (typeof ev.data === 'string') onControl(JSON.parse(ev.data));
     else onBinary(new Uint8Array(ev.data));
   };
-  ws.onclose = () => { if (!S.closing) leave('Connexion au serveur perdue.'); };
+  ws.onclose = () => { if (S.ws === ws && !S.closing) lost(); };
+}
+
+// Connexion coupée sans l'avoir demandé (réseau, veille, onglet endormi) : on
+// revient tout seul, dans le même canal, sans perdre le fil des discussions.
+const RETRY_DELAYS = [1000, 2000, 4000, 8000, 15000, 30000];
+function lost() {
+  S.ws = null;
+  if ($('app').hidden || !S.login) return leave('Connexion au serveur perdue.');
+  const me = S.clients.get(S.me);
+  const channel = me && S.channels.get(me.channel);
+  if (!S.resume) {
+    S.resume = { attempt: 0, channel: channel ? channel.name : null };
+    toast('Connexion perdue, reconnexion en cours…', { error: true });
+  }
+  const r = S.resume;
+  if (r.attempt >= RETRY_DELAYS.length) {
+    S.resume = null;
+    return leave('Connexion au serveur perdue.');
+  }
+  clearTimeout(r.timer);
+  r.timer = setTimeout(() => {
+    if (S.resume !== r || S.closing) return;
+    connect(S.login.nickname, S.login.password);
+  }, RETRY_DELAYS[r.attempt++]);
 }
 
 function leave(reason) {
   S.closing = true;
+  if (S.resume) { clearTimeout(S.resume.timer); S.resume = null; }
   if (S.ws) { try { S.ws.close(); } catch { /* déjà fermé */ } }
   S.ws = null;
   stopMic();
@@ -316,6 +342,7 @@ function onControl(m) {
       const c = S.clients.get(v.from);
       if (!c || !S.settings.pokes) break;
       beep('poke');
+      if (v.voice && v.message && S.settings.pokeSpeech !== false && S.settings.sounds && !S.deafened) setTimeout(() => speakPoke(v.message, v.voice), 900);
       const text = `${c.nickname} vous a poké` + (v.message ? ` : ${v.message}` : ' !');
       toast('👉 ' + text, { long: true });
       if (!S.chats.has('c')) S.chats.set('c', []);
@@ -382,9 +409,17 @@ function onWelcome(v) {
   S.perms = v.permissions;
   S.roles = v.roles || [];
   S.icon = v.icon || null;
-  S.chats = new Map(); S.unread = new Map(); S.dms = []; S.dmMeta = new Map(); S.tab = 'c';
+  const resumed = S.resume;
+  S.resume = null;
+  if (resumed) {
+    // Retour après une coupure : les discussions restent affichées.
+    clearTimeout(resumed.timer);
+  } else {
+    S.chats = new Map(); S.unread = new Map(); S.dms = []; S.dmMeta = new Map(); S.tab = 'c';
+  }
   S.friendRequests = []; S.sentRequests = new Set(); S.talking = new Set(); S.bans = null;
-  if (v.motd) S.chats.set('c', [{ sys: v.motd }]);
+  if (resumed) { if (!S.chats.has('c')) S.chats.set('c', []); S.chats.get('c').push({ sys: 'Connexion rétablie.' }); }
+  else if (v.motd) S.chats.set('c', [{ sys: v.motd }]);
   $('login').hidden = true;
   $('app').hidden = false;
   $('server-name').textContent = v.server_name;
@@ -403,6 +438,14 @@ function onWelcome(v) {
   renderAll(); renderChat();
   pushState();
   if (!S.settings.pokes) send({ SetPrefs: { accept_pokes: false } });
+  if (resumed) {
+    const back = resumed.channel && [...S.channels.values()].find((c) => c.name === resumed.channel);
+    if (back && back.id !== me.channel && (!back.has_password || myRank() >= 1)) {
+      send({ JoinChannel: { channel: back.id, password: null } });
+    }
+    toast('Connexion rétablie.');
+    return;
+  }
   beep('connect');
   if (v.rules && store.get('rules', '') !== v.rules) {
     modal((card, close) => {
@@ -607,7 +650,7 @@ function joinChannel(c) {
 }
 
 // --- Menus contextuels ---------------------------------------------------------------
-function closeMenu() { $('menu').hidden = true; }
+function closeMenu() { $('menu').hidden = true; $('menu').className = 'menu'; }
 function openMenu(ev, build) {
   const menu = $('menu');
   const fill = (builder) => {
@@ -698,9 +741,43 @@ function userMenu(u, ev) {
   });
 }
 
+// Voix proposées pour lire le petit mot d'un poke (mêmes numéros que l'application).
+const POKE_VOICES = [['Non, sans voix', 0], ['Voix féminine', 1], ['Voix masculine', 2], ['Voix grave', 3], ['Voix aiguë', 4]];
+function speakPoke(text, voice) {
+  if (!voice || !text || !('speechSynthesis' in window)) return;
+  const u = new SpeechSynthesisUtterance(String(text).slice(0, 200));
+  const lang = (navigator.language || 'fr-FR');
+  u.lang = lang;
+  // Les voix dépendent du navigateur et du système : on règle la hauteur et le débit.
+  const [pitch, rate] = { 1: [1.15, 1], 2: [0.8, 1], 3: [0.35, 0.9], 4: [1.9, 1.1] }[voice] || [1, 1];
+  u.pitch = pitch; u.rate = rate; u.volume = Math.min(1, S.settings.volume / 100);
+  const voices = speechSynthesis.getVoices().filter((v) => v.lang && v.lang.slice(0, 2) === lang.slice(0, 2));
+  const wanted = voice === 2 || voice === 3 ? /male|homme|paul|thomas|henri|daniel|david|george/i : /female|femme|hortense|julie|amelie|amélie|marie|zira|susan|samantha/i;
+  const match = voices.find((v) => wanted.test(v.name) && !(wanted.source.startsWith('male') && /female/i.test(v.name)));
+  if (match) u.voice = match; else if (voices[0]) u.voice = voices[0];
+  speechSynthesis.cancel();
+  speechSynthesis.speak(u);
+}
 function pokeDialog(u) {
-  const text = prompt(`Poker ${u.nickname} : petit mot (facultatif)`, '');
-  if (text !== null) send({ Poke: { client: u.id, message: text.trim().slice(0, 100) } });
+  dialog(`Poker ${u.nickname}`, (card, ok) => {
+    card.append(el('p', 'muted small', 'Un son retentit chez lui et sa fenêtre tremble, sauf s\'il a désactivé les pokes.'));
+    const field = (label, input) => { const l = el('label', '', label); l.append(input); card.append(l); return input; };
+    const text = field('Petit mot (facultatif)', el('input'));
+    text.maxLength = 100; text.placeholder = '« Tu viens ? »';
+    const voice = field('Lu à voix haute chez lui', el('select'));
+    for (const [label, n] of POKE_VOICES) { const o = el('option', '', label); o.value = n; voice.append(o); }
+    voice.value = String(store.get('pokeVoice', 1));
+    const listen = el('button', '', '▶  Écouter'); listen.type = 'button';
+    listen.onclick = () => speakPoke(text.value.trim(), +voice.value);
+    card.append(listen);
+    card.append(el('p', 'muted small', 'La voix est celle de son appareil : elle peut différer de l\'écoute ici.'));
+    setTimeout(() => text.focus(), 0);
+    ok('👉  Poker', () => {
+      const message = text.value.trim().slice(0, 100);
+      store.set('pokeVoice', +voice.value);
+      send({ Poke: { client: u.id, message, voice: message ? +voice.value : 0 } });
+    });
+  });
 }
 
 function serverMenu(ev) {
@@ -904,8 +981,11 @@ function personRow(name, sub, friend, online) {
 }
 
 function renderPeople() {
-  $('app').classList.toggle('no-people', !S.showPeople);
-  $('btn-people').classList.toggle('on', S.showPeople);
+  // Fenêtre étroite : le panneau passe par-dessus le tchat, il ne s'ouvre
+  // donc que sur demande et se referme dès qu'on clique ailleurs.
+  const shown = narrow() ? S.peopleOver : S.showPeople;
+  $('app').classList.toggle('no-people', !shown);
+  $('btn-people').classList.toggle('on', shown);
   const tabs = $('people-tabs');
   tabs.textContent = '';
   const pending = S.friendRequests.length;
@@ -990,7 +1070,23 @@ function renderPeople() {
   }
   list.scrollTop = scroll;
 }
-$('btn-people').onclick = () => { S.showPeople = !S.showPeople; store.set('showPeople', S.showPeople); renderPeople(); };
+const narrow = () => innerWidth <= 1000;
+$('btn-people').onclick = (e) => {
+  e.stopPropagation();
+  if (narrow()) S.peopleOver = !S.peopleOver;
+  else { S.showPeople = !S.showPeople; store.set('showPeople', S.showPeople); }
+  renderPeople();
+};
+document.addEventListener('click', (e) => {
+  if (narrow() && S.peopleOver && !e.target.closest('#people, .menu, .modal')) { S.peopleOver = false; renderPeople(); }
+});
+let wasNarrow = narrow();
+addEventListener('resize', () => {
+  if (narrow() === wasNarrow) return;
+  wasNarrow = narrow();
+  S.peopleOver = false;
+  if (!$('app').hidden) renderPeople();
+});
 
 // --- Discussion ----------------------------------------------------------------------------
 function chatKey(msg) {
@@ -1197,22 +1293,139 @@ $('composer').onsubmit = (e) => {
   input.value = '';
   $('btn-send').classList.remove('ready');
 };
-const EMOJIS = '😀 😁 😂 😃 😄 😅 😆 😉 😊 😋 😎 😍 😘 😜 😐 😒 😔 😢 😭 😡 😱 😴 😇 😈 💀 👻 💩 👍 👎 👌 👊 ✌ 👋 👏 🙏 💪 👉 👀 ❤ 💔 💕 ⭐ ✨ 🔥 💥 💯 ✔ ❌ ❗ ❓ 💤 🎵 🎮 🎲 🎯 🏆 🎉 🎁 🎂 🍺 🍕 ☕ 🚀 💣 💰 💡 🐶 🐱 🐸 🐵 🐧 🌙 ☀ ⚡ ❄ 🌈 🍀'.split(' ');
-$('btn-emoji').onclick = (ev) => {
-  openMenu(ev, (m) => {
-    const grid = el('div', 'emoji-grid');
-    for (const e of EMOJIS) {
-      const b = el('button', '', e); b.type = 'button';
-      b.onclick = (ev2) => {
-        ev2.stopPropagation();
-        const input = $('chat-input');
-        input.value += e; input.oninput(); input.focus();
+// --- Émojis : toute la table, par catégorie, avec recherche ----------------------------------
+// window.EMOJI : [catégorie, caractères, nom français, nom anglais, mots-clés].
+const EMOJI_TABLE = window.EMOJI || [];
+const EMOJI_TABS = ['🕘', '😀', '👋', '🐶', '🍔', '🚗', '⚽', '💡', '❤️', '🏁'];
+const EMOJI_TAB_NAMES = ['Récents', 'Visages et émotions', 'Personnes et gestes', 'Animaux et nature', 'Nourriture et boissons', 'Voyages et lieux', 'Activités', 'Objets', 'Symboles', 'Drapeaux'];
+function insertEmoji(e) {
+  const input = $('chat-input');
+  input.value += e; input.oninput(); input.focus();
+  const recent = store.get('emojis', []).filter((x) => x !== e);
+  recent.unshift(e);
+  store.set('emojis', recent.slice(0, 27));
+}
+// Menu ancré au-dessus de la zone de saisie, qui reste ouvert pendant qu'on choisit.
+function openPicker(ev, build) {
+  ev.stopPropagation();
+  const menu = $('menu');
+  menu.textContent = '';
+  menu.className = 'menu picker';
+  build(menu);
+  menu.hidden = false;
+  const r = ev.currentTarget.getBoundingClientRect();
+  const w = menu.offsetWidth, h = menu.offsetHeight;
+  menu.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
+  menu.style.top = Math.max(8, r.top - h - 8) + 'px';
+}
+$('btn-emoji').onclick = (ev) => openPicker(ev, (menu) => {
+  const search = el('input'); search.type = 'search'; search.placeholder = 'Rechercher un émoji';
+  const tabs = el('div', 'emoji-tabs');
+  const grid = el('div', 'emoji-grid');
+  let tab = store.get('emojis', []).length ? 0 : 1;
+  const fill = () => {
+    const q = search.value.trim().toLowerCase();
+    const words = q.split(/\s+/).filter(Boolean);
+    let list;
+    if (words.length) list = EMOJI_TABLE.filter((e) => words.every((w) => e[4].includes(w)));
+    else if (tab === 0) {
+      const known = new Map(EMOJI_TABLE.map((e) => [e[1], e]));
+      list = store.get('emojis', []).map((c) => known.get(c)).filter(Boolean);
+    } else list = EMOJI_TABLE.filter((e) => e[0] === tab - 1);
+    tabs.hidden = words.length > 0;
+    [...tabs.children].forEach((b, i) => b.classList.toggle('on', i === tab));
+    grid.textContent = '';
+    grid.scrollTop = 0;
+    if (!list.length) grid.append(el('div', 'empty', words.length ? 'Aucun émoji ne correspond.' : 'Vos émojis récents apparaîtront ici.'));
+    const frag = document.createDocumentFragment();
+    for (const e of list.slice(0, 500)) {
+      const b = el('button', '', e[1]); b.type = 'button'; b.title = e[2];
+      b.onclick = (ev2) => { ev2.stopPropagation(); insertEmoji(e[1]); };
+      frag.append(b);
+    }
+    grid.append(frag);
+  };
+  EMOJI_TABS.forEach((icon, i) => {
+    const b = el('button', '', icon); b.type = 'button'; b.title = EMOJI_TAB_NAMES[i];
+    b.onclick = (e) => { e.stopPropagation(); tab = i; fill(); };
+    tabs.append(b);
+  });
+  search.oninput = fill;
+  search.onclick = (e) => e.stopPropagation();
+  menu.append(search, tabs, grid);
+  fill();
+  search.focus();
+});
+
+// --- GIF : recherche sur GIPHY. Rien n'est demandé à GIPHY avant l'ouverture de ce panneau,
+// et le GIF choisi est envoyé comme un fichier : ceux qui le reçoivent ne contactent pas GIPHY.
+const GIPHY_KEY = (document.querySelector('meta[name="zogmate-giphy"]') || {}).content || '';
+const giphyUrl = (u) => { try { const x = new URL(u); return x.protocol === 'https:' && (x.hostname === 'giphy.com' || x.hostname.endsWith('.giphy.com')) ? x.href : null; } catch { return null; } };
+$('btn-gif').hidden = !GIPHY_KEY;
+$('btn-gif').onclick = (ev) => openPicker(ev, (menu) => {
+  const search = el('input'); search.type = 'search'; search.placeholder = 'Rechercher sur GIPHY';
+  const grid = el('div', 'gif-grid');
+  const credit = el('div', 'gif-credit', 'Powered by GIPHY');
+  let timer = 0, run = 0, sending = false;
+  const load = async () => {
+    const mine = ++run;
+    const q = search.value.trim().slice(0, 50);
+    const common = `api_key=${encodeURIComponent(GIPHY_KEY)}&limit=24&rating=pg-13&bundle=messaging_non_clips`;
+    const lang = (navigator.language || 'fr').slice(0, 2);
+    const url = q ? `https://api.giphy.com/v1/gifs/search?${common}&q=${encodeURIComponent(q)}&lang=${lang}` : `https://api.giphy.com/v1/gifs/trending?${common}`;
+    grid.textContent = '';
+    grid.append(el('div', 'empty', 'Recherche…'));
+    let data;
+    try {
+      const res = await fetch(url);
+      if (res.status === 429) throw new Error('trop de recherches pour l\'instant, réessayez dans quelques minutes');
+      if (!res.ok) throw new Error('GIPHY a refusé la recherche');
+      data = (await res.json()).data || [];
+    } catch (e) {
+      if (mine !== run) return;
+      grid.textContent = '';
+      grid.append(el('div', 'empty', `Recherche impossible : ${e.message}.`));
+      return;
+    }
+    if (mine !== run) return;
+    grid.textContent = '';
+    if (!data.length) grid.append(el('div', 'empty', 'Aucun GIF trouvé.'));
+    for (const g of data) {
+      const im = g.images || {};
+      const pick = (...names) => { for (const n of names) { const u = im[n] && giphyUrl(im[n].url); if (u) return u; } return null; };
+      const full = pick('downsized', 'fixed_height', 'fixed_width');
+      const preview = pick('fixed_width_small', 'fixed_width_downsampled', 'fixed_width');
+      const still = pick('fixed_width_small_still', 'fixed_width_still') || preview;
+      if (!full || !preview) continue;
+      const b = el('button'); b.type = 'button'; b.title = String(g.title || 'Envoyer ce GIF').slice(0, 80);
+      const img = el('img'); img.loading = 'lazy'; img.alt = ''; img.src = still; img.referrerPolicy = 'no-referrer';
+      b.onmouseenter = () => { img.src = preview; };
+      b.onmouseleave = () => { img.src = still; };
+      b.onclick = async (e) => {
+        e.stopPropagation();
+        if (sending) return;
+        sending = true; b.classList.add('busy');
+        try {
+          const blob = await (await fetch(full, { referrerPolicy: 'no-referrer' })).blob();
+          if (blob.size > 12 * 1024 * 1024) throw new Error('GIF trop volumineux');
+          const id = String(g.id || 'gif').replace(/[^a-z0-9]/gi, '').slice(0, 40);
+          uploadFile(new File([blob], `giphy-${id}.gif`, { type: 'image/gif' }));
+          closeMenu();
+        } catch (err) {
+          toast(`GIF non envoyé : ${err.message}.`, { error: true });
+        }
+        sending = false; b.classList.remove('busy');
       };
+      b.append(img);
       grid.append(b);
     }
-    m.node(grid);
-  });
-};
+  };
+  search.oninput = () => { clearTimeout(timer); timer = setTimeout(load, 450); };
+  search.onclick = (e) => e.stopPropagation();
+  menu.append(search, grid, credit);
+  load();
+  search.focus();
+});
 $('chat-input').oninput = () => $('btn-send').classList.toggle('ready', !!$('chat-input').value.trim());
 
 // --- Fichiers : bouton, collage, ou glisser-déposer n'importe où dans la fenêtre ------------
@@ -1404,6 +1617,19 @@ async function startMic() {
     }
     node.port.onmessage = (e) => onMicFrame(e.data.frame, e.data.rms);
     mic = { stream, node, enc, src, sink };
+    // Micro débranché ou repris par le système : on en reprend un autre,
+    // sans quitter le serveur.
+    stream.getAudioTracks().forEach((t) => {
+      t.onended = () => {
+        if (!mic || mic.stream !== stream) return;
+        stopMic();
+        toast('Le micro a été débranché. Recherche d\'un autre micro…', { error: true });
+        setTimeout(async () => {
+          if (!S.ws || mic) return;
+          if (!(await startMic())) { S.muted = true; pushState(); renderButtons(); }
+        }, 800);
+      };
+    });
     S.micOk = true;
     return true;
   } catch (e) {
@@ -1531,8 +1757,10 @@ function openSettings() {
     const sl = el('label', 'check'); sl.append(snd, 'Sons de notification'); card.append(sl);
     const pk = el('input'); pk.type = 'checkbox'; pk.checked = S.settings.pokes;
     const pl = el('label', 'check'); pl.append(pk, 'Accepter les pokes'); card.append(pl);
+    const ps = el('input'); ps.type = 'checkbox'; ps.checked = S.settings.pokeSpeech !== false;
+    const psl = el('label', 'check'); psl.append(ps, 'Lire à voix haute le message d\'un poke'); card.append(psl);
     const apply = () => {
-      Object.assign(S.settings, { mode: mode.value, threshold: +thr.value, pttKey: ptt.value, volume: +vol.value, sounds: snd.checked, pokes: pk.checked });
+      Object.assign(S.settings, { mode: mode.value, threshold: +thr.value, pttKey: ptt.value, volume: +vol.value, sounds: snd.checked, pokes: pk.checked, pokeSpeech: ps.checked });
       send({ SetPrefs: { accept_pokes: pk.checked } });
       store.set('settings', S.settings);
       if (master) master.gain.value = S.settings.volume / 100;
@@ -1540,7 +1768,7 @@ function openSettings() {
       vol.parentElement.firstChild.textContent = `Volume général (${S.settings.volume} %)`;
       renderButtons();
     };
-    for (const i of [mode, thr, vol, snd, pk]) i.oninput = apply;
+    for (const i of [mode, thr, vol, snd, pk, ps]) i.oninput = apply;
     ptt.onkeyup = apply;
     const row = el('div', 'row end');
     const ok = el('button', 'primary', 'Fermer');
@@ -1574,6 +1802,7 @@ function closeViewer() {
 }
 $('viewer-close').onclick = closeViewer;
 $('viewer-full').onclick = () => (document.fullscreenElement ? document.exitFullscreen() : $('viewer').requestFullscreen());
+$('screen').ondblclick = $('viewer-full').onclick;
 
 function onScreen(data) {
   const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
@@ -1592,7 +1821,7 @@ function onScreen(data) {
   frameChain = frameChain.then(async () => {
     const bitmaps = await Promise.all(rects.map((r) => createImageBitmap(r.blob)));
     const canvas = $('screen');
-    if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
+    if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; $('viewer-quality').textContent = `${width} × ${height}`; $('viewer-quality').title = 'Image reçue. La qualité est choisie par la personne qui partage.'; }
     const ctx = canvas.getContext('2d');
     rects.forEach((r, k) => { ctx.drawImage(bitmaps[k], r.x, r.y); bitmaps[k].close(); });
   }).catch(() => {});
@@ -1668,3 +1897,19 @@ $('login-form').onsubmit = async (e) => {
   else renderButtons();
 };
 addEventListener('beforeunload', () => { S.closing = true; });
+// De retour sur l'onglet : le son reprend s'il avait été mis en pause, et la
+// reconnexion n'attend pas la fin de son délai.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  if (audio && audio.state !== 'running') audio.resume().catch(() => {});
+  if (S.resume && !S.ws) {
+    clearTimeout(S.resume.timer);
+    connect(S.login.nickname, S.login.password);
+  }
+});
+addEventListener('online', () => {
+  if (S.resume && !S.ws) {
+    clearTimeout(S.resume.timer);
+    connect(S.login.nickname, S.login.password);
+  }
+});

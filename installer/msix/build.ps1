@@ -1,6 +1,6 @@
 # Fabrique le paquet MSIX de Zogmate pour le Microsoft Store.
 #
-#   installer/msix/build.ps1 -Version 0.9.0 -Bin target/release -Out dist/Zogmate.msix
+#   installer/msix/build.ps1 -Version 0.10.0 -Bin target/release -Out dist/Zogmate.msix
 #
 # L'identité du paquet se lit dans Partner Center (Identité du produit) et se
 # donne par les variables d'environnement MSIX_IDENTITY_NAME, MSIX_PUBLISHER et

@@ -81,7 +81,30 @@ pub struct Calls {
         std::sync::mpsc::Sender<RingResult>,
         std::sync::mpsc::Receiver<RingResult>,
     )>,
+    /// Demandes d'ami reçues sans serveur commun, en attente de réponse.
+    pub asks: Vec<FriendAsk>,
+    /// Demandes d'ami que j'envoie : identité de l'ami, remise ou non.
+    deliveries: Option<(
+        std::sync::mpsc::Sender<Delivery>,
+        std::sync::mpsc::Receiver<Delivery>,
+    )>,
+    /// Dernière tentative de remise, et tentative en cours.
+    delivered_at: Option<Instant>,
+    delivering: usize,
 }
+
+/// Issue de la remise d'une demande d'ami : identité de l'ami, remise ou non.
+type Delivery = (String, bool);
+
+/// Quelqu'un qui possède mon code ami demande à m'ajouter.
+pub struct FriendAsk {
+    pub identity: String,
+    pub name: String,
+    pub rendezvous: String,
+}
+
+/// Délai entre deux tentatives de remise des demandes d'ami en attente.
+const DELIVERY_PAUSE: Duration = Duration::from_secs(90);
 
 impl Calls {
     fn state(&self) -> LoungeState {
@@ -263,9 +286,16 @@ async fn watch_lounge(server: Arc<Server>, watch: Arc<Mutex<Watch>>, repaint: eg
             admitted = w.admitted.clone();
             server.set_lounge(admitted.clone());
         }
+        // Une demande d'ami ne fait pas sonner : elle attend dans la liste d'amis.
+        let call = rings
+            .iter()
+            .any(|r| !r.ticket.starts_with(zogmate_proto::FRIEND_TICKET));
         if !rings.is_empty() {
             w.rings.extend(rings);
             w.rings.truncate(20);
+            repaint.request_repaint();
+        }
+        if call {
             w.ringing = Some((Instant::now(), None));
             repaint.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
                 egui::UserAttentionType::Critical,
@@ -355,6 +385,7 @@ impl App {
             Err(_) => Vec::new(),
         };
 
+        self.deliver_friend_requests(ctx);
         let nick = self.settings.nickname.trim().to_string();
         if self.settings.direct_calls && !nick.is_empty() && !self.my_identity.is_empty() {
             self.calls.start(
@@ -366,6 +397,11 @@ impl App {
             self.calls.stop();
         }
         for ring in rings {
+            if let Some(key) = ring.ticket.strip_prefix(zogmate_proto::FRIEND_TICKET) {
+                let key = key.to_string();
+                self.friend_asked(ring.identity, ring.nickname, key);
+                continue;
+            }
             let friend = self
                 .settings
                 .friends
@@ -395,6 +431,193 @@ impl App {
                 None => self.toast(tf!("Ça sonne chez {}…", name), false),
                 Some(e) => self.toast(tf!("{} : {}", name, e), true),
             }
+        }
+    }
+
+    /// Une demande d'ami arrive par mon salon privé.
+    fn friend_asked(&mut self, identity: String, name: String, key: String) {
+        let valid = key.len() == 40 && key.bytes().all(|b| b.is_ascii_hexdigit());
+        if !valid || identity.eq_ignore_ascii_case(&self.my_identity) {
+            return;
+        }
+        if let Some(f) = self
+            .settings
+            .friends
+            .iter_mut()
+            .find(|f| f.identity.eq_ignore_ascii_case(&identity))
+        {
+            // Déjà ami : la demande confirme simplement sa clé.
+            if f.rendezvous != key || f.pending {
+                f.rendezvous = key;
+                f.pending = false;
+                self.settings.save();
+            }
+            return;
+        }
+        if self.calls.asks.iter().any(|a| a.identity == identity) || self.calls.asks.len() >= 20 {
+            return;
+        }
+        self.controls.play(Sound::Friend);
+        self.toast(tf!("{} veut vous ajouter en ami.", name), false);
+        self.calls.asks.push(FriendAsk {
+            identity,
+            name,
+            rendezvous: key,
+        });
+    }
+
+    /// Réponse à une demande d'ami reçue sans serveur commun.
+    pub(super) fn answer_ask(&mut self, identity: &str, accept: bool) {
+        let Some(i) = self.calls.asks.iter().position(|a| a.identity == identity) else {
+            return;
+        };
+        let ask = self.calls.asks.remove(i);
+        if !accept {
+            return;
+        }
+        self.toast(
+            tf!("{} fait maintenant partie de vos amis.", ask.name),
+            false,
+        );
+        self.settings.friends.push(super::settings::Friend {
+            identity: ask.identity,
+            name: ask.name,
+            last_server: String::new(),
+            last_server_name: String::new(),
+            last_seen: 0,
+            rendezvous: ask.rendezvous,
+            // Il m'a peut-être ajouté depuis un autre appareil : ma demande
+            // lui confirme que c'est réciproque.
+            pending: true,
+        });
+        self.settings.save();
+        self.calls.delivered_at = None;
+    }
+
+    /// Ajoute un ami à partir de son code, même s'il est hors ligne. La
+    /// demande lui est remise dès qu'il est joignable.
+    pub(super) fn add_friend_by_code(&mut self, code: zogmate_client::friendcode::FriendCode) {
+        if code.identity.eq_ignore_ascii_case(&self.my_identity) {
+            self.toast(tr("C'est votre propre code ami."), true);
+            return;
+        }
+        match self
+            .settings
+            .friends
+            .iter_mut()
+            .find(|f| f.identity.eq_ignore_ascii_case(&code.identity))
+        {
+            Some(f) => {
+                f.rendezvous = code.rendezvous;
+                f.pending = true;
+                let name = f.name.clone();
+                self.toast(tf!("{} est déjà dans vos amis.", name), false);
+            }
+            None => {
+                self.toast(
+                    tf!(
+                        "{} est ajouté. Sa demande lui sera remise dès qu'il sera en ligne.",
+                        code.name
+                    ),
+                    false,
+                );
+                self.calls.asks.retain(|a| a.identity != code.identity);
+                self.settings.friends.push(super::settings::Friend {
+                    identity: code.identity,
+                    name: code.name,
+                    last_server: String::new(),
+                    last_server_name: String::new(),
+                    last_seen: 0,
+                    rendezvous: code.rendezvous,
+                    pending: true,
+                });
+            }
+        }
+        self.settings.save();
+        self.calls.delivered_at = None;
+    }
+
+    /// Mon code ami, à donner à quelqu'un pour qu'il m'ajoute.
+    pub(super) fn my_friend_code(&self) -> Option<String> {
+        zogmate_client::friendcode::encode(
+            &self.settings.nickname,
+            &self.my_identity,
+            &self.settings.rendezvous,
+        )
+    }
+
+    /// Remet les demandes d'ami en attente à ceux qui sont joignables.
+    fn deliver_friend_requests(&mut self, ctx: &egui::Context) {
+        let results: Vec<(String, bool)> = match &self.calls.deliveries {
+            Some((_, rx)) => rx.try_iter().collect(),
+            None => Vec::new(),
+        };
+        for (identity, delivered) in results {
+            self.calls.delivering = self.calls.delivering.saturating_sub(1);
+            if !delivered {
+                continue;
+            }
+            if let Some(f) = self
+                .settings
+                .friends
+                .iter_mut()
+                .find(|f| f.identity == identity && f.pending)
+            {
+                f.pending = false;
+                let name = f.name.clone();
+                self.settings.save();
+                self.toast(tf!("Votre demande d'ami est arrivée chez {}.", name), false);
+            }
+        }
+        let nick = self.settings.nickname.trim().to_string();
+        if self.calls.delivering > 0
+            || nick.is_empty()
+            || self.my_identity.is_empty()
+            || self
+                .calls
+                .delivered_at
+                .is_some_and(|t| t.elapsed() < DELIVERY_PAUSE)
+        {
+            return;
+        }
+        let waiting: Vec<(String, String)> = self
+            .settings
+            .friends
+            .iter()
+            .filter(|f| f.pending && f.rendezvous.len() == 40)
+            .map(|f| (f.identity.clone(), f.rendezvous.clone()))
+            .take(8)
+            .collect();
+        self.calls.delivered_at = Some(Instant::now());
+        if waiting.is_empty() {
+            return;
+        }
+        let tx = self
+            .calls
+            .deliveries
+            .get_or_insert_with(std::sync::mpsc::channel)
+            .0
+            .clone();
+        let ticket = format!(
+            "{}{}",
+            zogmate_proto::FRIEND_TICKET,
+            self.settings.rendezvous
+        );
+        self.calls.delivering = waiting.len();
+        for (identity, rendezvous) in waiting {
+            let (tx, ctx, nick, ticket) = (tx.clone(), ctx.clone(), nick.clone(), ticket.clone());
+            std::thread::spawn(move || {
+                let target = format!("ami:{rendezvous}:{identity}");
+                let delivered = zogmate_client::session::ring_blocking(
+                    &target,
+                    &net::config_dir(),
+                    &nick,
+                    &ticket,
+                )
+                .is_ok();
+                let _ = tx.send((identity, delivered));
+                ctx.request_repaint();
+            });
         }
     }
 

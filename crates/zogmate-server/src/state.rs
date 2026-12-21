@@ -1150,7 +1150,7 @@ impl Server {
     }
 
     /// Poke : signal sonore et visuel chez le destinataire.
-    pub fn poke(&self, from: ClientId, to: ClientId, message: &str) -> Res {
+    pub fn poke(&self, from: ClientId, to: ClientId, message: &str, voice: u8) -> Res {
         let mut st = self.lock();
         let Some(sender) = st.clients.get_mut(&from) else {
             return Ok(());
@@ -1180,7 +1180,19 @@ impl Server {
             return Err(format!("{} n'accepte pas les pokes", t.info.nickname));
         }
         let message: String = message.trim().chars().take(100).collect();
-        Self::send_to(t, &ServerMsg::Poke { from, message });
+        let voice = if message.is_empty() || voice > zogmate_proto::POKE_VOICES {
+            0
+        } else {
+            voice
+        };
+        Self::send_to(
+            t,
+            &ServerMsg::Poke {
+                from,
+                message,
+                voice,
+            },
+        );
         Ok(())
     }
 

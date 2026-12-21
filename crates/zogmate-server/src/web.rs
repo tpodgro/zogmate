@@ -34,6 +34,24 @@ use zogmate_proto::{ClientId, ClientMsg, MAX_CLIENT_FRAME, ServerMsg};
 
 pub(crate) const INDEX_HTML: &str = include_str!("../web/index.html");
 pub(crate) const APP_JS: &str = include_str!("../web/app.js");
+/// Table des émojis du sélecteur (fabriquée par `tools/gen-emoji.py`).
+pub(crate) const EMOJI_JS: &str = include_str!("../web/emoji.js");
+/// Clé GIPHY fournie avec le serveur, fixée à la compilation. Sans elle, le
+/// client web n'affiche pas la recherche de GIF.
+const GIPHY_KEY: Option<&str> = option_env!("ZOGMATE_GIPHY_KEY");
+
+/// La page d'accueil, avec la clé GIPHY si le serveur en a une. `head` est
+/// ajouté au début de l'en-tête (la passerelle s'y annonce).
+pub(crate) fn index_page(head: &str) -> String {
+    let key = GIPHY_KEY
+        .map(str::trim)
+        .filter(|k| k.len() >= 16 && k.chars().all(|c| c.is_ascii_alphanumeric()));
+    let giphy = match key {
+        Some(k) => format!("<meta name=\"zogmate-giphy\" content=\"{k}\">"),
+        None => String::new(),
+    };
+    INDEX_HTML.replacen("<head>", &format!("<head>\n{head}{giphy}"), 1)
+}
 pub(crate) const STYLE_CSS: &str = include_str!("../web/style.css");
 pub(crate) const WORKLET_JS: &str = include_str!("../web/worklet.js");
 pub(crate) const ICON_PNG: &[u8] = include_bytes!("../web/icon.png");
@@ -46,8 +64,9 @@ const HEAD_TIMEOUT: Duration = Duration::from_secs(20);
 pub(crate) const SECURITY_HEADERS: &str = "X-Content-Type-Options: nosniff\r\n\
 Referrer-Policy: no-referrer\r\n\
 X-Frame-Options: DENY\r\n";
-pub(crate) const PAGE_CSP: &str = "Content-Security-Policy: default-src 'self'; img-src 'self' blob: data:; \
-media-src 'self' blob:; connect-src 'self' wss:; style-src 'self' 'unsafe-inline'; \
+pub(crate) const PAGE_CSP: &str = "Content-Security-Policy: default-src 'self'; \
+img-src 'self' blob: data: https://*.giphy.com; media-src 'self' blob:; \
+connect-src 'self' wss: https://api.giphy.com https://*.giphy.com; style-src 'self' 'unsafe-inline'; \
 frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n";
 
 pub struct Web {
@@ -258,7 +277,17 @@ impl Web {
                         "200 OK",
                         "text/html; charset=utf-8",
                         &extra,
-                        INDEX_HTML.as_bytes(),
+                        index_page("").as_bytes(),
+                    )
+                    .await?
+                }
+                ("GET", "/emoji.js") => {
+                    respond(
+                        &mut stream,
+                        "200 OK",
+                        "text/javascript; charset=utf-8",
+                        "Cache-Control: max-age=86400\r\n",
+                        EMOJI_JS.as_bytes(),
                     )
                     .await?
                 }
@@ -537,9 +566,13 @@ Sec-WebSocket-Accept: {}\r\n\r\n",
                         return Ok("déconnexion");
                     }
                     _ = idle.tick() => {
-                        if last_seen.elapsed() > Duration::from_secs(60) {
+                        if last_seen.elapsed() > Duration::from_secs(90) {
                             return Ok("connexion perdue");
                         }
+                        // Le navigateur répond de lui-même à ce signal, même
+                        // quand l'onglet est en arrière-plan et que ses
+                        // minuteries sont ralenties : la connexion reste en vie.
+                        send_timed(&mut ws, Message::Ping(Default::default())).await?;
                     }
                     incoming = ws.next() => {
                         last_seen = tokio::time::Instant::now();

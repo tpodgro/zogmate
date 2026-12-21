@@ -28,6 +28,18 @@ ce que vous lui demandez de faire :
   Le fichier de mise à jour est téléchargé depuis GitHub quand vous cliquez
   sur « Mettre à jour ». La version du Microsoft Store ne fait pas cette
   demande : le Store s'en charge.
+- **Recherche de GIF** : rien n'est demandé à GIPHY tant que vous n'ouvrez
+  pas l'onglet GIPHY du sélecteur de GIF. À ce moment, vos mots de recherche
+  partent vers `api.giphy.com` et les aperçus sont téléchargés depuis GIPHY,
+  qui voit votre adresse IP. Le GIF choisi est ensuite envoyé comme un fichier
+  ordinaire : ceux qui le reçoivent ne contactent pas GIPHY. Votre collection
+  « Mes GIF » reste sur votre ordinateur.
+- **Code ami** : il contient votre pseudo, votre identité et la clé qui permet
+  de joindre votre application. Qui le possède peut vous envoyer une demande
+  d'ami et, si vos appels directs sont activés, trouver l'adresse IP de votre
+  application : ne le donnez qu'aux personnes que vous voulez retrouver.
+- **Voix du poke** : le message est lu par la synthèse vocale de votre
+  système, sur votre ordinateur. Rien n'est envoyé à un service en ligne.
 - **Mes appareils** : un code d'appairage ou la synchronisation déposent
   votre compte ou vos réglages, chiffrés, dans la même table de hachage
   distribuée. Seul le détenteur du code, ou de la clé de votre compte, peut

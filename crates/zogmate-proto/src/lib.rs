@@ -20,9 +20,15 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 7;
+pub const PROTOCOL_VERSION: u32 = 8;
+/// Nombre de voix proposées pour lire le message d'un poke : 1 féminine,
+/// 2 masculine, 3 grave, 4 aiguë. 0 = le message n'est pas lu.
+pub const POKE_VOICES: u8 = 4;
+/// Début du billet d'une demande d'ami envoyée sans serveur commun :
+/// `ami:<clé de rendez-vous de l'expéditeur>`.
+pub const FRIEND_TICKET: &str = "ami:";
 /// Identifiant ALPN négocié pendant la poignée de main TLS.
-pub const ALPN: &[u8] = b"zogmate/7";
+pub const ALPN: &[u8] = b"zogmate/8";
 /// Port par défaut (UDP).
 pub const DEFAULT_PORT: u16 = 9987;
 
@@ -525,6 +531,10 @@ pub enum ClientMsg {
         client: ClientId,
         #[serde(default)]
         message: String,
+        /// Voix qui lit le message chez le destinataire (voir `POKE_VOICES`,
+        /// 0 = aucune).
+        #[serde(default)]
+        voice: u8,
     },
     /// Accepter ou non de recevoir des pokes.
     SetPrefs {
@@ -606,6 +616,9 @@ pub enum ServerMsg {
     Poke {
         from: ClientId,
         message: String,
+        /// Voix demandée par l'expéditeur pour lire le message (0 = aucune).
+        #[serde(default)]
+        voice: u8,
     },
     Rejected {
         reason: String,

@@ -33,7 +33,10 @@ pub async fn handle_connection(server: Arc<Server>, incoming: quinn::Incoming) -
 
     // Appel direct : un ami fait sonner ce salon privé, sans y entrer.
     if let ClientMsg::Ring { nickname, ticket } = &hello {
-        let result = if server.admits(&identity) {
+        // Une demande d'ami peut venir de quelqu'un qui n'est pas encore admis :
+        // elle ne fait pas sonner, elle attend une réponse dans la liste d'amis.
+        let result = if server.admits(&identity) || ticket.starts_with(zogmate_proto::FRIEND_TICKET)
+        {
             server.ring(identity, nickname, ticket)
         } else {
             Err("cette personne n'accepte que les appels de ses amis".to_string())
@@ -235,7 +238,11 @@ pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), Str
             accept,
             rendezvous,
         } => server.friend_answer(id, client, accept, clip(rendezvous)),
-        ClientMsg::Poke { client, message } => server.poke(id, client, &message),
+        ClientMsg::Poke {
+            client,
+            message,
+            voice,
+        } => server.poke(id, client, &message, voice),
         ClientMsg::SetPrefs { accept_pokes } => {
             server.set_prefs(id, accept_pokes);
             Ok(())

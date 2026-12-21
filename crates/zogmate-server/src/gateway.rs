@@ -19,7 +19,9 @@
 //! qu'elle relaie : c'est le prix d'une connexion sans avertissement.
 
 use crate::names;
-use crate::web::{APP_JS, ICON_PNG, INDEX_HTML, PAGE_CSP, SECURITY_HEADERS, STYLE_CSS, WORKLET_JS};
+use crate::web::{
+    APP_JS, EMOJI_JS, ICON_PNG, PAGE_CSP, SECURITY_HEADERS, STYLE_CSS, WORKLET_JS, index_page,
+};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -422,7 +424,7 @@ impl Gateway {
                 .await
             }
             "/app/" | "/app/index.html" if get => {
-                let page = INDEX_HTML.replacen("<head>", &format!("<head>\n{GATEWAY_META}"), 1);
+                let page = index_page(GATEWAY_META);
                 let extra = format!("{PAGE_CSP}{cache}");
                 respond(
                     &mut stream,
@@ -440,6 +442,16 @@ impl Gateway {
                     "text/javascript; charset=utf-8",
                     cache,
                     APP_JS.as_bytes(),
+                )
+                .await
+            }
+            "/app/emoji.js" if get => {
+                respond(
+                    &mut stream,
+                    "200 OK",
+                    "text/javascript; charset=utf-8",
+                    "Cache-Control: max-age=86400\r\n",
+                    EMOJI_JS.as_bytes(),
                 )
                 .await
             }

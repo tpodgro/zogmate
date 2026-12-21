@@ -23,11 +23,17 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   directement** (MP4 en H.264, avec le son, pause et déplacement) ; sons et
   PDF s'ouvrent avec le lecteur de votre système.
 - **Tchat comme sur Discord** : collez une image, des fichiers ou un long
-  texte (envoyé comme document `message.txt`), émojis, **GIF animés** avec
-  votre collection personnelle, suppression de ses messages (et de ceux des
-  autres pour la modération), Maj+Entrée pour aller à la ligne.
+  texte (envoyé comme document `message.txt`), **tous les émojis en couleur**
+  avec recherche, **GIF animés** avec recherche sur GIPHY et collection
+  personnelle, suppression de ses messages (et de ceux des autres pour la
+  modération), Maj+Entrée pour aller à la ligne.
 - **Poke** : attire l'attention de quelqu'un (son, bannière, fenêtre qui
-  tremble). Réglable par rôle, et chacun peut refuser les pokes.
+  tremble). Le petit mot peut être **lu à voix haute** chez lui, avec la voix
+  que vous choisissez. Réglable par rôle, et chacun peut refuser les pokes ou
+  la lecture.
+- **Dossiers de serveurs** : glissez un serveur sur un autre dans la barre de
+  gauche pour les ranger ensemble, glissez-en d'autres dans le dossier, clic
+  droit pour le renommer ou le défaire.
 - **Héberger depuis l'application** : un onglet dédié démarre le serveur sur
   votre PC, ouvre le port, affiche les adresses à partager et qui est
   connecté. Le serveur rejoint vos favoris : s'y connecter le redémarre.
@@ -69,7 +75,8 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   partages d'écran).
 - **Amis sans compte** : chaque ordinateur a un tag unique, du type
   `TOMAZKI#EUW99`. Ajoutez vos amis, voyez quand ils se connectent et sur quel
-  serveur vous les avez vus pour la dernière fois.
+  serveur vous les avez vus pour la dernière fois. Avec son **code ami**, vous
+  ajoutez quelqu'un même s'il est hors ligne et sans serveur commun.
 - **Serveurs favoris** dans une barre latérale, **sons de notification**
   (arrivées, départs, messages, micro), **sept thèmes** dont un clair ; la barre
   de titre de la fenêtre prend la couleur du thème (Windows 11).
@@ -377,7 +384,7 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - **Windows** : Rust et un compilateur C++ (le décodeur vidéo OpenH264 est
   compilé avec l'application).
 - **Linux** : `sudo apt install libasound2-dev g++` (client).
-- Installeur Windows depuis Linux (MinGW, NSIS) : `installer/build-windows.sh 0.9.0`
+- Installeur Windows depuis Linux (MinGW, NSIS) : `installer/build-windows.sh 0.10.0`
 
 ## État et limites connues
 
@@ -412,14 +419,26 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - Amis : pas de serveur central, donc la présence d'un ami n'est visible que
   sur le serveur où vous êtes connecté. Hors de là, Zogmate indique le dernier
   serveur où il a été vu. Une demande d'ami se fait entre deux personnes
-  connectées au même serveur.
+  connectées au même serveur, ou avec un code ami (bouton ➕, « Ajouter un
+  ami ») : la demande arrive alors quand les deux applications sont ouvertes
+  et que les appels directs sont activés chez celui qui la reçoit.
+- Recherche de GIF : elle demande une clé GIPHY, fournie dans les versions
+  publiées quand le secret `GIPHY_API_KEY` du dépôt est renseigné, ou saisie
+  par chacun dans Réglages, « Tchat et pokes ». Une clé gratuite est limitée
+  à 100 recherches par heure.
+- Voix du poke : c'est la synthèse vocale du système de celui qui écoute
+  (Windows, macOS, `spd-say` ou `espeak` sous Linux, le navigateur pour le
+  client web). L'expéditeur choisit un genre de voix, pas une voix précise.
+- Partage d'écran : la résolution et le nombre d'images par seconde sont
+  choisis par celui qui partage. Ceux qui regardent ont le plein écran, le
+  volume et la fermeture, mais reçoivent tous le même flux.
 - Le partage d'écran envoie les zones modifiées en JPEG : excellent pour un
   bureau, du code ou un document, plus gourmand qu'un codec vidéo pour un jeu
   ou un film en plein écran.
 - La barre de titre colorée demande Windows 11 ; sous Windows 10 elle passe
   seulement en sombre ou clair. Le collage d'image par Ctrl+V est géré sous
   Windows ; ailleurs, passez par le bouton « + » du tchat.
-- Les émojis s'affichent en une seule couleur dans l'application.
+- Émojis : les teintes de peau s'affichent avec l'émoji de base.
 - Linux : capture d'écran sous X11 uniquement. macOS : pas de partage d'écran.
 
 ## Feuille de route
@@ -431,7 +450,8 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - [ ] Certificat Let's Encrypt automatique pour le client web
 - [ ] Annulation d'écho et contrôle automatique du gain
 - [ ] Relais optionnel pour les appels quand aucune des deux box ne s'ouvre
-- [ ] Recherche de GIF en ligne, émojis en couleur
+- [x] Recherche de GIF en ligne, émojis en couleur
+- [ ] Qualité du partage d'écran réglable par celui qui regarde
 - [ ] Signature des exécutables Windows, mises à jour automatiques
 - [ ] Applications mobiles
 
@@ -455,3 +475,9 @@ qu'elle n'est pas acceptée, les exécutables Windows ne sont pas signés).
 Double licence **MIT** ou **Apache 2.0**, au choix
 ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).
 Zogmate n'est ni affilié ni compatible avec TeamSpeak.
+
+Les images des émojis viennent de [Twemoji](https://github.com/jdecked/twemoji)
+(© Twitter, Inc. et autres contributeurs, licence CC-BY 4.0), la table des
+émojis de [emoji-data](https://github.com/iamcal/emoji-data) (MIT) et leurs
+mots-clés français du CLDR d'Unicode. `tools/gen-emoji.py` les rassemble. La
+recherche de GIF utilise l'API de GIPHY (« Powered by GIPHY »).

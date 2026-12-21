@@ -8,6 +8,8 @@ mod i18n;
 mod account_ui;
 #[path = "gui/calls.rs"]
 mod calls;
+#[path = "gui/emoji.rs"]
+mod emoji;
 #[path = "gui/extras.rs"]
 mod extras;
 #[path = "gui/host.rs"]
@@ -226,6 +228,11 @@ struct Transfer {
 
 enum Dialog {
     None,
+    /// Nom d'un dossier de serveurs.
+    RenameFolder {
+        id: u32,
+        name: String,
+    },
     PrivilegeKey(String),
     CreateChannel {
         parent: Option<ChannelId>,
@@ -277,6 +284,8 @@ enum Dialog {
     Poke {
         client: ClientId,
         message: String,
+        /// Voix qui lira le message chez lui (0 = aucune).
+        voice: u8,
     },
 }
 
@@ -801,7 +810,7 @@ impl App {
         let mut answer: Option<ClientId> = None;
         let mut server_settings: Option<ServerSettings> = None;
         let mut new_icon: Option<Option<FileInfo>> = None;
-        let mut poke: Option<(String, String)> = None;
+        let mut poke: Option<(String, String, u8)> = None;
         let controls = &self.controls;
         let presence = self.settings.sound_presence;
         let messages = self.settings.sound_messages;
@@ -1003,9 +1012,13 @@ impl App {
                     dm.lines.retain(keep);
                 }
             }
-            ServerMsg::Poke { from, message } => {
+            ServerMsg::Poke {
+                from,
+                message,
+                voice,
+            } => {
                 if let Some(c) = v.clients.get(&from) {
-                    poke = Some((c.nickname.clone(), message));
+                    poke = Some((c.nickname.clone(), message, voice));
                 }
             }
             ServerMsg::FriendRequest { from, rendezvous } => {
@@ -1074,8 +1087,8 @@ impl App {
         if let Some(icon) = new_icon {
             self.set_server_icon(icon);
         }
-        if let Some((name, message)) = poke {
-            self.receive_poke(name, message);
+        if let Some((name, message, voice)) = poke {
+            self.receive_poke(name, message, voice);
         }
         if let Some((t, e)) = toast {
             self.toast(t, e);
@@ -1193,6 +1206,7 @@ impl App {
                 last_server_name: if call { String::new() } else { server },
                 last_seen: now,
                 rendezvous: key,
+                pending: false,
             }),
             None => return,
         }
@@ -1432,14 +1446,17 @@ impl eframe::App for App {
         if self.page == Page::Server && self.view.is_none() {
             self.page = Page::Home;
         }
-        self.ui_rail(ctx);
-        match self.page {
-            Page::Server => self.ui_main(ctx),
-            Page::Home => {
-                self.ui_friends(ctx);
-                self.ui_home(ctx);
+        // Un partage en plein écran occupe toute la fenêtre.
+        if !self.ui_stage_fullscreen(ctx) {
+            self.ui_rail(ctx);
+            match self.page {
+                Page::Server => self.ui_main(ctx),
+                Page::Home => {
+                    self.ui_friends(ctx);
+                    self.ui_home(ctx);
+                }
+                Page::Host => self.ui_host(ctx),
             }
-            Page::Host => self.ui_host(ctx),
         }
         if self.view.is_some() {
             // Voyants de parole : rafraîchissement régulier.
@@ -1465,12 +1482,11 @@ impl App {
             .view
             .as_ref()
             .map(|v| v.friend_requests.len())
-            .unwrap_or(0);
+            .unwrap_or(0)
+            + self.calls.asks.len();
         let hosting = self.hosting.active();
-        let mut go: Option<usize> = None;
+        let mut out = RailOut::default();
         let mut go_page: Option<Page> = None;
-        let mut edit: Option<usize> = None;
-        let mut unfav: Option<usize> = None;
         let mut add = false;
         let mut add_friend = false;
         egui::SidePanel::left("rail")
@@ -1515,114 +1531,57 @@ impl App {
                     egui::ScrollArea::vertical()
                         .max_height((ui.available_height() - 104.0).max(40.0))
                         .show(ui, |ui| {
+                            // Favoris dans l'ordre, les dossiers à la place de leur premier serveur.
+                            let mut items: Vec<(u32, Vec<usize>)> = Vec::new();
                             for (i, b) in self.settings.servers.iter().enumerate() {
                                 if !b.favorite {
                                     continue;
                                 }
-                                let connected = current.as_deref() == Some(b.address.as_str());
-                                let active = connected && page == Page::Server;
-                                let label = if b.name.is_empty() {
-                                    &b.address
-                                } else {
-                                    &b.name
-                                };
-                                let (rect, r) = ui.allocate_exact_size(
-                                    egui::vec2(66.0, 46.0),
-                                    egui::Sense::click(),
-                                );
-                                if active {
-                                    rail_marker(ui, rect, 28.0);
-                                } else if r.hovered() {
-                                    rail_marker(ui, rect, 14.0);
-                                } else if connected {
-                                    rail_marker(ui, rect, 8.0);
+                                match items
+                                    .iter_mut()
+                                    .find(|(f, _)| b.folder != 0 && *f == b.folder)
+                                {
+                                    Some((_, members)) => members.push(i),
+                                    None => items.push((b.folder, vec![i])),
                                 }
-                                let lit = active || connected || r.hovered();
-                                let fill = if lit {
-                                    name_color(label)
-                                } else {
-                                    theme::mix(p.raised, name_color(label), 0.35)
-                                };
-                                // Carré arrondi quand actif, rond sinon (comme une icône de serveur).
-                                let radius = if lit { 14 } else { 22 };
-                                let square = egui::Rect::from_center_size(
-                                    rect.center(),
-                                    egui::vec2(44.0, 44.0),
-                                );
-                                let picture = b
-                                    .icon
-                                    .as_ref()
-                                    .and_then(|id| self.icons.get(id))
-                                    .and_then(|texture| texture.as_ref());
-                                if let Some(texture) = picture {
-                                    // Image choisie par l'administrateur du serveur.
-                                    let tint = if lit {
-                                        Color32::WHITE
-                                    } else {
-                                        Color32::from_gray(170)
-                                    };
-                                    egui::Image::new(texture)
-                                        .corner_radius(radius)
-                                        .tint(tint)
-                                        .paint_at(ui, square);
-                                } else {
-                                    ui.painter().rect_filled(square, radius, fill);
-                                    ui.painter().text(
-                                        rect.center(),
-                                        egui::Align2::CENTER_CENTER,
-                                        initials(label),
-                                        egui::FontId::new(
-                                            15.0,
-                                            egui::FontFamily::Name("bold".into()),
+                            }
+                            let rail = RailView {
+                                servers: &self.settings.servers,
+                                icons: &self.icons,
+                                current: current.as_deref(),
+                                page,
+                                hosting,
+                            };
+                            for (folder, members) in &items {
+                                if *folder == 0 {
+                                    rail.server(ui, members[0], &mut out);
+                                    continue;
+                                }
+                                let info = self.settings.folder(*folder);
+                                let open = info.is_some_and(|f| f.open);
+                                let name = info.map(|f| f.name.as_str()).unwrap_or("");
+                                // Fond commun au dossier déplié, peint derrière ses serveurs.
+                                let backdrop = ui.painter().add(egui::Shape::Noop);
+                                let top = ui.cursor().top();
+                                rail.folder(ui, *folder, name, members, open, &mut out);
+                                if open {
+                                    for &i in members {
+                                        rail.server(ui, i, &mut out);
+                                    }
+                                    let rect = egui::Rect::from_x_y_ranges(
+                                        ui.max_rect().center().x - 27.0
+                                            ..=ui.max_rect().center().x + 27.0,
+                                        top - 3.0..=ui.cursor().top() - 5.0,
+                                    );
+                                    ui.painter().set(
+                                        backdrop,
+                                        egui::Shape::rect_filled(
+                                            rect,
+                                            18.0,
+                                            theme::mix(p.rail, p.raised, 0.75),
                                         ),
-                                        Color32::WHITE,
                                     );
                                 }
-                                if connected {
-                                    rail_badge(
-                                        ui,
-                                        rect.center() + egui::vec2(16.0, 16.0),
-                                        "",
-                                        p.green,
-                                    );
-                                } else if b.hosted {
-                                    let color = if hosting { p.green } else { p.dim };
-                                    rail_badge(
-                                        ui,
-                                        rect.center() + egui::vec2(16.0, 16.0),
-                                        "⌂",
-                                        color,
-                                    );
-                                }
-                                let tip = if b.hosted {
-                                    tf!(
-                                        "{}\nHébergé sur ce PC : {}",
-                                        label,
-                                        if hosting {
-                                            tr("en ligne")
-                                        } else {
-                                            tr("cliquez pour le démarrer et le rejoindre")
-                                        }
-                                    )
-                                } else if connected {
-                                    tf!("{}\nConnecté", label)
-                                } else {
-                                    tf!("{}\n{}", label, b.address)
-                                };
-                                let r = r.on_hover_text(tip);
-                                if r.clicked() && !active {
-                                    go = Some(i);
-                                }
-                                r.context_menu(|ui| {
-                                    if ui.button(tr("Modifier…")).clicked() {
-                                        edit = Some(i);
-                                        ui.close();
-                                    }
-                                    if !b.hosted && ui.button(tr("Retirer des favoris")).clicked() {
-                                        unfav = Some(i);
-                                        ui.close();
-                                    }
-                                });
                             }
                             let (rect, r) = ui
                                 .allocate_exact_size(egui::vec2(66.0, 46.0), egui::Sense::click());
@@ -1693,7 +1652,17 @@ impl App {
         if let Some(page) = go_page {
             self.page = page;
         }
-        if let Some(i) = go {
+        // Un favori lâché dans la barre, hors de tout serveur : il sort de son dossier.
+        if out.dropped.is_none()
+            && !out.kept
+            && let Some(d) = egui::DragAndDrop::payload::<DragServer>(ctx)
+            && ctx.input(|i| i.pointer.any_released())
+            && ctx.pointer_interact_pos().is_some_and(|pos| pos.x < 66.0)
+        {
+            out.dropped = Some(RailDrop::Out(d.0.clone()));
+        }
+        server_ghost(ctx, &self.settings.servers);
+        if let Some(i) = out.go {
             let b = self.settings.servers[i].clone();
             if current.as_deref() == Some(b.address.as_str()) {
                 self.page = Page::Server;
@@ -1708,7 +1677,7 @@ impl App {
         if add_friend {
             self.apply(Action::AskAddFriend);
         }
-        if let Some(i) = edit {
+        if let Some(i) = out.edit {
             let b = &self.settings.servers[i];
             self.dialog = Dialog::EditFavorite {
                 original: Some(b.address.clone()),
@@ -1717,10 +1686,41 @@ impl App {
                 password: b.password.clone().unwrap_or_default(),
             };
         }
-        if let Some(i) = unfav {
+        if let Some(i) = out.unfav {
             let b = self.settings.servers[i].clone();
             self.settings.set_favorite(&b.address, &b.name, false);
+            self.settings.tidy_folders();
             self.settings.save();
+        }
+        if let Some(drop) = out.dropped.take() {
+            match drop {
+                RailDrop::OnServer(dragged, target) => {
+                    self.settings.group_servers(&dragged, &target)
+                }
+                RailDrop::OnFolder(dragged, folder) => {
+                    self.settings.move_to_folder(&dragged, folder)
+                }
+                RailDrop::Out(dragged) => self.settings.leave_folder(&dragged),
+            }
+            self.settings.save();
+        }
+        if let Some(id) = out.toggle
+            && let Some(f) = self.settings.folders.iter_mut().find(|f| f.id == id)
+        {
+            f.open = !f.open;
+            self.settings.save();
+        }
+        if let Some(id) = out.dissolve {
+            self.settings.dissolve_folder(id);
+            self.settings.save();
+        }
+        if let Some(id) = out.rename {
+            let name = self
+                .settings
+                .folder(id)
+                .map(|f| f.name.clone())
+                .unwrap_or_default();
+            self.dialog = Dialog::RenameFolder { id, name };
         }
         if add {
             self.dialog = Dialog::EditFavorite {
@@ -2145,10 +2145,13 @@ impl App {
             .map(|f| f.identity.clone())
             .collect();
 
+        // Les panneaux se redimensionnent entre des bornes qui laissent
+        // toujours sa place au tchat.
+        let spare = (ctx.screen_rect().width() - 66.0 - 360.0).max(420.0);
         egui::SidePanel::left("tree")
             .resizable(true)
             .default_width(270.0)
-            .min_width(220.0)
+            .width_range(220.0..=(spare - 200.0).clamp(220.0, 420.0))
             .show_separator_line(false)
             .frame(egui::Frame::new().fill(p.panel))
             .show(ctx, |ui| {
@@ -2381,10 +2384,11 @@ impl App {
             .iter()
             .map(|f| f.identity.clone())
             .collect();
+        let spare = (ctx.screen_rect().width() - 66.0 - 360.0).max(420.0);
         egui::SidePanel::right("people")
             .resizable(true)
             .default_width(236.0)
-            .min_width(200.0)
+            .width_range(200.0..=(spare - 220.0).clamp(200.0, 380.0))
             .show_separator_line(false)
             .frame(
                 egui::Frame::new()
@@ -2610,18 +2614,8 @@ impl App {
                 self.settings.friends.retain(|f| f.identity != identity);
                 self.settings.save();
             }
-            Action::AskAddFriend => {
-                if self.view.is_some() {
-                    self.page = Page::Server;
-                    self.dialog = Dialog::AddFriend(String::new());
-                } else {
-                    self.toast(
-                        tr("Connectez-vous d'abord à un serveur où se trouve votre ami : la demande \
-                         passe par ce serveur."),
-                        false,
-                    );
-                }
-            }
+            Action::AskAddFriend => self.dialog = Dialog::AddFriend(String::new()),
+            Action::AnswerAsk(identity, accept) => self.answer_ask(&identity, accept),
             Action::ConnectTo(_) => {}
             Action::Toast(text) => self.toast(text, false),
             Action::OpenSettings => self.settings_open = true,
@@ -2631,6 +2625,7 @@ impl App {
                 self.dialog = Dialog::Poke {
                     client,
                     message: String::new(),
+                    voice: self.settings.poke_voice,
                 }
             }
             Action::DeleteMessage(id) => self.send(ClientMsg::DeleteMessage { id }),
@@ -2817,18 +2812,33 @@ impl App {
                                 .on_hover_text(tr("Joindre : fichier, image copiée (ou glissez un fichier dans la fenêtre)"));
                             });
                             let tools_w = 214.0;
-                            let r = ui.add(
-                                egui::TextEdit::multiline(&mut self.chat_input)
-                                    .hint_text(hint)
-                                    .char_limit(2000)
-                                    .frame(false)
-                                    .desired_rows(1)
-                                    .return_key(Some(egui::KeyboardShortcut::new(
-                                        egui::Modifiers::SHIFT,
-                                        egui::Key::Enter,
-                                    )))
-                                    .desired_width((ui.available_width() - tools_w).max(60.0)),
-                            );
+                            // Les émojis saisis s'affichent en couleur, comme dans les messages.
+                            let font = egui::TextStyle::Body.resolve(ui.style());
+                            let ink = ui.visuals().widgets.inactive.text_color();
+                            let mut laid: Option<emoji::Laid> = None;
+                            let mut layouter =
+                                |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
+                                    let l = emoji::layout(ui, text.as_str(), font.clone(), ink, wrap);
+                                    let galley = l.galley.clone();
+                                    laid = Some(l);
+                                    galley
+                                };
+                            let edit = egui::TextEdit::multiline(&mut self.chat_input)
+                                .hint_text(hint)
+                                .char_limit(2000)
+                                .frame(false)
+                                .desired_rows(1)
+                                .return_key(Some(egui::KeyboardShortcut::new(
+                                    egui::Modifiers::SHIFT,
+                                    egui::Key::Enter,
+                                )))
+                                .desired_width((ui.available_width() - tools_w).max(60.0))
+                                .layouter(&mut layouter)
+                                .show(ui);
+                            if let Some(l) = &laid {
+                                l.paint_clipped(ui, edit.galley_pos, edit.text_clip_rect);
+                            }
+                            let r = edit.response;
                             self.extras.chat_focused = r.has_focus();
                             if r.has_focus()
                                 && ui.input(|i| {
@@ -2837,8 +2847,13 @@ impl App {
                             {
                                 send_now = true;
                             }
-                            if let Some(e) = extras::emoji_button(ui) {
+                            if let Some(e) = emoji::button(
+                                ui,
+                                &mut self.extras.emoji_picker,
+                                &self.settings.recent_emojis,
+                            ) {
                                 self.chat_input.push_str(e);
+                                self.settings.use_emoji(e);
                                 r.request_focus();
                             }
                             if can_upload {
@@ -2933,7 +2948,7 @@ impl App {
                                     });
                                 }
                                 if !m.text.is_empty() {
-                                    ui.add(egui::Label::new(&m.text).wrap().selectable(true));
+                                    emoji::label(ui, &m.text);
                                 }
                                 if let Some(f) = &m.file {
                                     draw_attachment(ui, f, images, video, &mut file_actions);
@@ -3310,6 +3325,21 @@ impl App {
                     .changed();
                 changed |= ui.checkbox(&mut s.accept_pokes, tr("Accepter les pokes")).on_hover_text(tr("Décochez pour ne plus être dérangé : personne ne pourra vous poker")).changed();
                 changed |= ui.add_enabled(s.accept_pokes, egui::Checkbox::new(&mut s.poke_shake, tr("Un poke fait trembler la fenêtre"))).changed();
+                changed |= ui.add_enabled(s.accept_pokes, egui::Checkbox::new(&mut s.poke_speech, tr("Lire à voix haute le message d'un poke"))).on_hover_text(tr("Quand celui qui vous poke l'a demandé, son petit mot est lu par la synthèse vocale de ce PC")).changed();
+                ui.add_space(10.0);
+                ui.heading(tr("GIF"));
+                ui.label(RichText::new(tr("La recherche de GIF passe par GIPHY. Laissez vide pour utiliser la clé fournie avec Zogmate, ou collez la vôtre (gratuite sur developers.giphy.com).")).color(pal().dim).small());
+                ui.horizontal(|ui| {
+                    ui.label(tr("Clé GIPHY :"));
+                    changed |= ui.add(egui::TextEdit::singleline(&mut s.giphy_key).char_limit(64).password(true).desired_width(260.0)).changed();
+                    let state = match (zogmate_client::giphy::key(&s.giphy_key), s.giphy_key.trim().is_empty()) {
+                        (Some(_), true) => tr("clé de Zogmate"),
+                        (Some(_), false) => tr("votre clé"),
+                        (None, true) => tr("aucune clé"),
+                        (None, false) => tr("clé invalide"),
+                    };
+                    ui.label(RichText::new(state).color(pal().dim).small());
+                });
                 ui.add_space(10.0);
                 ui.heading(tr("Appels directs"));
                 changed |= ui.checkbox(&mut s.direct_calls, tr("Appels directs entre amis (sans serveur)")).on_hover_text(tr("Ouvre un port sur votre box pour que vos amis puissent vous joindre directement. Seuls vos amis peuvent appeler.")).changed();
@@ -3364,6 +3394,8 @@ impl App {
         let mut keep = true;
         let mut leave = false;
         let mut pending_action: Option<Action> = None;
+        let mut friend_code: Option<zogmate_client::friendcode::FriendCode> = None;
+        let mut copied_code = false;
         let mut icon_error: Option<String> = None;
         let admin = self.view.as_ref().is_some_and(|v| v.perms.manage_channels);
         let modal_frame = egui::Frame::popup(&ctx.style())
@@ -3607,53 +3639,114 @@ impl App {
                             }
                         });
                     }
-                    Dialog::AddFriend(input) => {
-                        ui.heading(tr("Ajouter un ami"));
-                        ui.label(
-                        tr("Saisissez son tag, par exemple TOMAZKI#EUW99. Il doit être connecté au \
-                         même serveur que vous : la demande lui est envoyée tout de suite."),
-                    );
-                        ui.add(
-                            egui::TextEdit::singleline(input)
-                                .hint_text(tr("PSEUDO#TAG"))
+                    Dialog::RenameFolder { id, name } => {
+                        ui.heading(tr("Nom du dossier"));
+                        let r = ui.add(
+                            egui::TextEdit::singleline(name)
+                                .char_limit(32)
+                                .hint_text(tr("Par exemple : Jeux"))
                                 .desired_width(f32::INFINITY),
                         );
-                        let valid = input.contains('#') || input.trim().len() == 5;
-                        if buttons(ui, tr("Envoyer la demande"), valid, &mut keep) || (enter && valid) {
-                            let wanted = input.trim().to_string();
-                            let (name, tag) = match wanted.rsplit_once('#') {
-                                Some((n, t)) => {
-                                    (n.trim().to_lowercase(), zogmate_proto::normalize_tag(t))
+                        r.request_focus();
+                        if buttons(ui, tr("Enregistrer"), true, &mut keep) || enter {
+                            if let Some(f) = self.settings.folders.iter_mut().find(|f| f.id == *id) {
+                                f.name = name.trim().to_string();
+                                self.settings.save();
+                            }
+                            keep = false;
+                        }
+                    }
+                    Dialog::AddFriend(input) => {
+                        ui.heading(tr("Ajouter un ami"));
+                        ui.label(tr(
+                            "Collez son code ami : cela fonctionne même s'il est hors ligne, la demande \
+                             lui arrive dès qu'il ouvre Zogmate. S'il est connecté au même serveur que \
+                             vous, son tag suffit, par exemple TOMAZKI#EUW99.",
+                        ));
+                        ui.add(
+                            egui::TextEdit::singleline(input)
+                                .hint_text(tr("Code ami ou PSEUDO#TAG"))
+                                .desired_width(f32::INFINITY),
+                        );
+                        let code = zogmate_client::friendcode::parse(input);
+                        let tag = input.contains('#') || input.trim().len() == 5;
+                        let valid = code.is_some() || tag;
+                        ui.add_space(8.0);
+                        egui::Frame::new()
+                            .fill(pal().raised)
+                            .corner_radius(10)
+                            .inner_margin(10)
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.label(bold(tr("Mon code ami"), 14.0));
+                                ui.label(
+                                    RichText::new(tr(
+                                        "Donnez-le à la personne qui veut vous ajouter. Ne le publiez pas : \
+                                         qui le possède peut vous envoyer une demande d'ami.",
+                                    ))
+                                    .color(pal().dim)
+                                    .small(),
+                                );
+                                match self.my_friend_code() {
+                                    Some(mine) => {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&mine).monospace().size(12.0),
+                                            )
+                                            .wrap_mode(egui::TextWrapMode::Wrap)
+                                            .selectable(true),
+                                        );
+                                        if ui.button(tr("📋  Copier mon code ami")).clicked() {
+                                            ui.ctx().copy_text(mine);
+                                            copied_code = true;
+                                        }
+                                    }
+                                    None => {
+                                        ui.label(tr("Choisissez d'abord un pseudo dans les réglages."));
+                                    }
                                 }
-                                None => (String::new(), zogmate_proto::normalize_tag(&wanted)),
-                            };
-                            let found = self.view.as_ref().and_then(|v| {
-                                v.clients
-                                    .values()
-                                    .find(|c| {
-                                        c.id != v.me
-                                            && zogmate_proto::tag_of(&c.identity) == tag
-                                            && (name.is_empty()
-                                                || c.nickname.to_lowercase() == name)
-                                    })
-                                    .or_else(|| {
-                                        v.clients.values().find(|c| {
+                            });
+                        if buttons(ui, tr("Envoyer la demande"), valid, &mut keep) || (enter && valid) {
+                            if let Some(code) = code {
+                                friend_code = Some(code);
+                                keep = false;
+                            } else {
+                                let wanted = input.trim().to_string();
+                                let (name, tag) = match wanted.rsplit_once('#') {
+                                    Some((n, t)) => {
+                                        (n.trim().to_lowercase(), zogmate_proto::normalize_tag(t))
+                                    }
+                                    None => (String::new(), zogmate_proto::normalize_tag(&wanted)),
+                                };
+                                let found = self.view.as_ref().and_then(|v| {
+                                    v.clients
+                                        .values()
+                                        .find(|c| {
                                             c.id != v.me
                                                 && zogmate_proto::tag_of(&c.identity) == tag
+                                                && (name.is_empty()
+                                                    || c.nickname.to_lowercase() == name)
                                         })
-                                    })
-                                    .map(|c| c.id)
-                            });
-                            match found {
-                            Some(id) => {
-                                pending_action = Some(Action::AddFriend(id));
-                                keep = false;
+                                        .or_else(|| {
+                                            v.clients.values().find(|c| {
+                                                c.id != v.me
+                                                    && zogmate_proto::tag_of(&c.identity) == tag
+                                            })
+                                        })
+                                        .map(|c| c.id)
+                                });
+                                match found {
+                                    Some(id) => {
+                                        pending_action = Some(Action::AddFriend(id));
+                                        keep = false;
+                                    }
+                                    None => self.toast(
+                                        tr("Personne avec ce tag n'est connecté au même serveur que vous. \
+                                         Demandez-lui son code ami : il fonctionne partout."),
+                                        true,
+                                    ),
+                                }
                             }
-                            None => self.toast(
-                                tr("Personne avec ce tag n'est connecté à ce serveur pour l'instant."),
-                                true,
-                            ),
-                        }
                         }
                     }
                     Dialog::EditFavorite {
@@ -3755,7 +3848,11 @@ impl App {
                             keep = false;
                         }
                     }
-                    Dialog::Poke { client, message } => {
+                    Dialog::Poke {
+                        client,
+                        message,
+                        voice,
+                    } => {
                         let nick = self
                             .view
                             .as_ref()
@@ -3776,11 +3873,57 @@ impl App {
                                 .desired_width(f32::INFINITY),
                         );
                         r.request_focus();
+                        // Voix qui lit le petit mot chez le destinataire.
+                        let has_text = !message.trim().is_empty();
+                        ui.add_space(4.0);
+                        ui.add_enabled_ui(has_text, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(tr("Lu à voix haute :"));
+                                let current = zogmate_client::tts::Voice::from_wire(*voice);
+                                egui::ComboBox::from_id_salt("poke_voice")
+                                    .selected_text(match current {
+                                        Some(v) => tr(v.label()),
+                                        None => tr("Non, sans voix"),
+                                    })
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(voice, 0, tr("Non, sans voix"));
+                                        for v in zogmate_client::tts::Voice::ALL {
+                                            ui.selectable_value(voice, v.wire(), tr(v.label()));
+                                        }
+                                    });
+                                if let Some(v) = current
+                                    && ui
+                                        .button(tr("▶  Écouter"))
+                                        .on_hover_text(tr("Écouter ce que cela donne avec les voix de ce PC"))
+                                        .clicked()
+                                {
+                                    zogmate_client::tts::speak(
+                                        message.trim(),
+                                        v,
+                                        i18n::lang() == i18n::Lang::En,
+                                        self.settings.sound_volume,
+                                        Duration::ZERO,
+                                    );
+                                }
+                            });
+                        });
+                        ui.label(
+                            RichText::new(tr(
+                                "La voix est celle installée sur son PC : elle peut différer de l'écoute ici.",
+                            ))
+                            .color(pal().dim)
+                            .small(),
+                        );
                         if buttons(ui, tr("👉  Poker"), true, &mut keep) || enter {
                             self.send(ClientMsg::Poke {
                                 client: *client,
                                 message: message.trim().to_string(),
+                                voice: if has_text { *voice } else { 0 },
                             });
+                            if self.settings.poke_voice != *voice {
+                                self.settings.poke_voice = *voice;
+                                self.settings.save();
+                            }
                             keep = false;
                         }
                     }
@@ -3843,6 +3986,12 @@ impl App {
         }
         if let Some(a) = pending_action {
             self.apply(a);
+        }
+        if let Some(code) = friend_code {
+            self.add_friend_by_code(code);
+        }
+        if copied_code {
+            self.toast(tr("Code ami copié."), false);
         }
         if let Some(e) = icon_error {
             self.toast(tf!("Image refusée : {}", e), true);
@@ -3971,6 +4120,8 @@ enum Action {
     ToggleShare,
     AddFriend(ClientId),
     AnswerFriend(ClientId, bool),
+    /// Réponse à une demande d'ami reçue sans serveur commun (identité).
+    AnswerAsk(String, bool),
     RemoveFriend(String),
     AskAddFriend,
     ConnectTo(String),
@@ -4753,6 +4904,310 @@ fn tinted(
 }
 
 /// Repère blanc sur le bord de la bande des serveurs (serveur actif ou survolé).
+/// Favori en cours de glisser-déposer dans la barre des serveurs (son adresse).
+#[derive(Clone)]
+struct DragServer(String);
+
+/// Où un favori a été lâché.
+enum RailDrop {
+    /// Sur un autre favori : (déplacé, cible).
+    OnServer(String, String),
+    /// Sur un dossier.
+    OnFolder(String, u32),
+    /// Dans la barre, hors de tout dossier.
+    Out(String),
+}
+
+/// Ce que l'utilisateur a demandé dans la barre des serveurs.
+#[derive(Default)]
+struct RailOut {
+    go: Option<usize>,
+    edit: Option<usize>,
+    unfav: Option<usize>,
+    dropped: Option<RailDrop>,
+    /// Dossier à plier ou déplier, à défaire, à renommer.
+    toggle: Option<u32>,
+    dissolve: Option<u32>,
+    rename: Option<u32>,
+    /// Un favori a été relâché là où il était.
+    kept: bool,
+}
+
+struct RailView<'a> {
+    servers: &'a [settings::Bookmark],
+    icons: &'a HashMap<String, Option<egui::TextureHandle>>,
+    current: Option<&'a str>,
+    page: Page,
+    hosting: bool,
+}
+
+impl RailView<'_> {
+    fn label(b: &settings::Bookmark) -> &str {
+        if b.name.is_empty() {
+            &b.address
+        } else {
+            &b.name
+        }
+    }
+
+    /// Image du serveur, ou ses initiales sur sa couleur.
+    fn face(
+        &self,
+        ui: &egui::Ui,
+        b: &settings::Bookmark,
+        square: egui::Rect,
+        radius: u8,
+        lit: bool,
+    ) {
+        let p = pal();
+        let label = Self::label(b);
+        let picture = b
+            .icon
+            .as_ref()
+            .and_then(|id| self.icons.get(id))
+            .and_then(|texture| texture.as_ref());
+        if let Some(texture) = picture {
+            let tint = if lit {
+                Color32::WHITE
+            } else {
+                Color32::from_gray(170)
+            };
+            egui::Image::new(texture)
+                .corner_radius(radius)
+                .tint(tint)
+                .paint_at(ui, square);
+        } else {
+            let fill = if lit {
+                name_color(label)
+            } else {
+                theme::mix(p.raised, name_color(label), 0.35)
+            };
+            ui.painter().rect_filled(square, radius, fill);
+            let size = square.width() * 0.34;
+            let text = if square.width() < 30.0 {
+                initials(label).chars().take(1).collect()
+            } else {
+                initials(label)
+            };
+            ui.painter().text(
+                square.center(),
+                egui::Align2::CENTER_CENTER,
+                text,
+                egui::FontId::new(size.max(9.0), egui::FontFamily::Name("bold".into())),
+                Color32::WHITE,
+            );
+        }
+    }
+
+    /// Un favori. On peut le glisser sur un autre pour former un dossier.
+    fn server(&self, ui: &mut egui::Ui, i: usize, out: &mut RailOut) {
+        let p = pal();
+        let b = &self.servers[i];
+        let connected = self.current == Some(b.address.as_str());
+        let active = connected && self.page == Page::Server;
+        let label = Self::label(b);
+        let (rect, r) =
+            ui.allocate_exact_size(egui::vec2(66.0, 46.0), egui::Sense::click_and_drag());
+        if r.drag_started() {
+            r.dnd_set_drag_payload(DragServer(b.address.clone()));
+        }
+        let target = r
+            .dnd_hover_payload::<DragServer>()
+            .is_some_and(|d| d.0 != b.address);
+        if active {
+            rail_marker(ui, rect, 28.0);
+        } else if r.hovered() {
+            rail_marker(ui, rect, 14.0);
+        } else if connected {
+            rail_marker(ui, rect, 8.0);
+        }
+        let lit = active || connected || r.hovered() || target;
+        // Carré arrondi quand actif, rond sinon (comme une icône de serveur).
+        let radius = if lit { 14 } else { 22 };
+        let square = egui::Rect::from_center_size(rect.center(), egui::vec2(44.0, 44.0));
+        self.face(ui, b, square, radius, lit);
+        if target {
+            ui.painter().rect_stroke(
+                square.expand(3.0),
+                17.0,
+                egui::Stroke::new(2.0_f32, p.accent),
+                egui::StrokeKind::Outside,
+            );
+        }
+        if connected {
+            rail_badge(ui, rect.center() + egui::vec2(16.0, 16.0), "", p.green);
+        } else if b.hosted {
+            let color = if self.hosting { p.green } else { p.dim };
+            rail_badge(ui, rect.center() + egui::vec2(16.0, 16.0), "⌂", color);
+        }
+        if let Some(d) = r.dnd_release_payload::<DragServer>() {
+            if d.0 == b.address {
+                // Relâché sur lui-même : rien ne bouge.
+                out.kept = true;
+            } else {
+                out.dropped = Some(RailDrop::OnServer(d.0.clone(), b.address.clone()));
+            }
+        }
+        let tip = if b.hosted {
+            tf!(
+                "{}\nHébergé sur ce PC : {}",
+                label,
+                if self.hosting {
+                    tr("en ligne")
+                } else {
+                    tr("cliquez pour le démarrer et le rejoindre")
+                }
+            )
+        } else if connected {
+            tf!("{}\nConnecté", label)
+        } else {
+            tf!("{}\n{}", label, b.address)
+        };
+        let r = if r.dragged() { r } else { r.on_hover_text(tip) };
+        if r.clicked() && !active {
+            out.go = Some(i);
+        }
+        r.context_menu(|ui| {
+            if ui.button(tr("Modifier…")).clicked() {
+                out.edit = Some(i);
+                ui.close();
+            }
+            if b.folder != 0 && ui.button(tr("Sortir du dossier")).clicked() {
+                out.dropped = Some(RailDrop::Out(b.address.clone()));
+                ui.close();
+            }
+            if !b.hosted && ui.button(tr("Retirer des favoris")).clicked() {
+                out.unfav = Some(i);
+                ui.close();
+            }
+        });
+    }
+
+    /// L'icône d'un dossier : ses premiers serveurs en miniature quand il est
+    /// plié, un petit dossier quand il est déplié.
+    fn folder(
+        &self,
+        ui: &mut egui::Ui,
+        id: u32,
+        name: &str,
+        members: &[usize],
+        open: bool,
+        out: &mut RailOut,
+    ) {
+        let p = pal();
+        let (rect, r) = ui.allocate_exact_size(egui::vec2(66.0, 46.0), egui::Sense::click());
+        let target = r.dnd_hover_payload::<DragServer>().is_some();
+        let inside = members
+            .iter()
+            .any(|&i| self.current == Some(self.servers[i].address.as_str()));
+        if !open {
+            if inside && self.page == Page::Server {
+                rail_marker(ui, rect, 28.0);
+            } else if r.hovered() {
+                rail_marker(ui, rect, 14.0);
+            } else if inside {
+                rail_marker(ui, rect, 8.0);
+            }
+        }
+        let square = egui::Rect::from_center_size(rect.center(), egui::vec2(44.0, 44.0));
+        let fill = if r.hovered() || target {
+            theme::mix(p.raised, p.accent, 0.35)
+        } else {
+            theme::mix(p.raised, p.accent, 0.15)
+        };
+        if open {
+            let side = if r.hovered() { 28.0 } else { 24.0 };
+            emoji::paint_named(
+                ui,
+                "📂",
+                egui::Rect::from_center_size(square.center(), egui::Vec2::splat(side)),
+                Color32::WHITE,
+            );
+        } else {
+            ui.painter().rect_filled(square, 14.0, fill);
+            for (n, &i) in members.iter().take(4).enumerate() {
+                let center = square.center()
+                    + egui::vec2(
+                        if n % 2 == 0 { -9.5 } else { 9.5 },
+                        if n < 2 { -9.5 } else { 9.5 },
+                    );
+                let small = egui::Rect::from_center_size(center, egui::vec2(16.0, 16.0));
+                self.face(ui, &self.servers[i], small, 8, true);
+            }
+            if inside {
+                rail_badge(ui, rect.center() + egui::vec2(16.0, 16.0), "", p.green);
+            }
+        }
+        if target {
+            ui.painter().rect_stroke(
+                square.expand(3.0),
+                17.0,
+                egui::Stroke::new(2.0_f32, p.accent),
+                egui::StrokeKind::Outside,
+            );
+        }
+        if let Some(d) = r.dnd_release_payload::<DragServer>() {
+            out.dropped = Some(RailDrop::OnFolder(d.0.clone(), id));
+        }
+        let names: Vec<&str> = members
+            .iter()
+            .map(|&i| Self::label(&self.servers[i]))
+            .collect();
+        let title = if name.is_empty() {
+            tr("Dossier").to_string()
+        } else {
+            name.to_string()
+        };
+        let r = r.on_hover_text(format!("{title}\n{}", names.join(", ")));
+        if r.clicked() {
+            out.toggle = Some(id);
+        }
+        r.context_menu(|ui| {
+            if ui.button(tr("Renommer…")).clicked() {
+                out.rename = Some(id);
+                ui.close();
+            }
+            if ui
+                .button(tr("Défaire le dossier"))
+                .on_hover_text(tr("Les serveurs restent dans vos favoris"))
+                .clicked()
+            {
+                out.dissolve = Some(id);
+                ui.close();
+            }
+        });
+    }
+}
+
+/// Pastille qui suit le pointeur pendant qu'on déplace un favori.
+fn server_ghost(ctx: &egui::Context, servers: &[settings::Bookmark]) {
+    let Some(d) = egui::DragAndDrop::payload::<DragServer>(ctx) else {
+        return;
+    };
+    let (Some(pos), Some(b)) = (
+        ctx.pointer_interact_pos(),
+        servers.iter().find(|b| b.address == d.0),
+    ) else {
+        return;
+    };
+    let label = RailView::label(b);
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::new("drag_server"),
+    ));
+    let center = pos + egui::vec2(18.0, 14.0);
+    painter.circle_filled(center, 17.0, name_color(label));
+    painter.circle_stroke(center, 17.0, egui::Stroke::new(2.0_f32, pal().accent));
+    painter.text(
+        center,
+        egui::Align2::CENTER_CENTER,
+        initials(label),
+        egui::FontId::new(12.0, egui::FontFamily::Name("bold".into())),
+        Color32::WHITE,
+    );
+    ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+}
+
 fn rail_marker(ui: &egui::Ui, rect: egui::Rect, height: f32) {
     let mark = egui::Rect::from_center_size(
         egui::pos2(rect.left() + 1.5, rect.center().y),

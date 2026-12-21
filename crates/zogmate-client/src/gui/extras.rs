@@ -37,6 +37,99 @@ pub struct Extras {
     pub chat_focused: bool,
     /// Ma collection de GIF (chargée à l'ouverture du sélecteur).
     gifs: Option<Vec<(PathBuf, Arc<[u8]>)>>,
+    pub emoji_picker: super::emoji::Picker,
+    gif: GifPicker,
+}
+
+/// Ce que rapportent les téléchargements du sélecteur de GIF.
+enum GifEvent {
+    /// Réponse à la recherche numéro N.
+    Results(u64, Result<Vec<zogmate_client::giphy::Gif>, String>),
+    /// Une image de la grille : adresse et contenu.
+    Image(String, Vec<u8>),
+    /// Le GIF choisi est prêt à être envoyé.
+    Ready(Result<PathBuf, String>),
+}
+
+struct GifPicker {
+    /// 0 : GIPHY, 1 : ma collection.
+    tab: usize,
+    query: String,
+    /// Dernière frappe, pour attendre la fin de la saisie.
+    typed: Option<Instant>,
+    /// Recherche déjà lancée pour ces mots.
+    searched: Option<String>,
+    generation: u64,
+    loading: bool,
+    error: Option<String>,
+    results: Vec<zogmate_client::giphy::Gif>,
+    images: std::collections::HashMap<String, Arc<[u8]>>,
+    requested: std::collections::HashSet<String>,
+    /// Identifiant du GIF en cours de téléchargement pour l'envoi.
+    sending: Option<String>,
+    open: bool,
+    focused: bool,
+    tx: std::sync::mpsc::Sender<GifEvent>,
+    rx: std::sync::mpsc::Receiver<GifEvent>,
+}
+
+impl Default for GifPicker {
+    fn default() -> Self {
+        let (tx, rx) = std::sync::mpsc::channel();
+        Self {
+            tab: 0,
+            query: String::new(),
+            typed: None,
+            searched: None,
+            generation: 0,
+            loading: false,
+            error: None,
+            results: Vec::new(),
+            images: Default::default(),
+            requested: Default::default(),
+            sending: None,
+            open: false,
+            focused: false,
+            tx,
+            rx,
+        }
+    }
+}
+
+/// Une case de la grille de GIF : l'image, ou un fond en attendant.
+fn gif_tile(
+    ui: &mut egui::Ui,
+    size: egui::Vec2,
+    image: Option<(String, Arc<[u8]>)>,
+    busy: bool,
+) -> egui::Response {
+    let p = pal();
+    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+    ui.painter()
+        .rect_filled(rect, 8.0, if r.hovered() { p.hover } else { p.raised });
+    if let Some((uri, bytes)) = image {
+        egui::Image::from_bytes(uri, bytes)
+            .corner_radius(6)
+            .maintain_aspect_ratio(true)
+            .fit_to_exact_size(rect.shrink(3.0).size())
+            .paint_at(ui, rect.shrink(3.0));
+    }
+    if busy {
+        ui.painter()
+            .rect_filled(rect, 8.0, Color32::from_black_alpha(140));
+        egui::Spinner::new().paint_at(
+            ui,
+            egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(24.0)),
+        );
+    } else if r.hovered() {
+        ui.painter().rect_stroke(
+            rect,
+            8.0,
+            egui::Stroke::new(2.0_f32, p.accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+    r
 }
 
 fn gif_dir() -> PathBuf {
@@ -228,75 +321,306 @@ impl App {
         }
     }
 
-    /// Bouton « GIF » du tchat. Renvoie le GIF choisi, à envoyer.
+    /// Bouton « GIF » du tchat : recherche sur GIPHY et collection
+    /// personnelle. Renvoie le GIF choisi, à envoyer.
     pub(super) fn gif_button(&mut self, ui: &mut egui::Ui) -> Option<PathBuf> {
+        const TILE: egui::Vec2 = egui::vec2(164.0, 112.0);
+        const GAP: f32 = 6.0;
         let p = pal();
+        let ctx = ui.ctx().clone();
         let mut chosen = None;
         let mut add = false;
         let mut remove: Option<PathBuf> = None;
+        let mut open_settings = false;
+        let mut error: Option<String> = None;
+
+        // Ce que les téléchargements en cours ont rapporté.
+        let events: Vec<GifEvent> = self.extras.gif.rx.try_iter().collect();
+        for event in events {
+            match event {
+                GifEvent::Results(generation, result) => {
+                    if generation != self.extras.gif.generation {
+                        continue;
+                    }
+                    self.extras.gif.loading = false;
+                    match result {
+                        Ok(list) => {
+                            self.extras.gif.error = None;
+                            self.extras.gif.results = list;
+                        }
+                        Err(e) => self.extras.gif.error = Some(e),
+                    }
+                }
+                GifEvent::Image(url, bytes) => {
+                    if self.extras.gif.open {
+                        self.extras.gif.images.insert(url, bytes.into());
+                    }
+                }
+                GifEvent::Ready(result) => {
+                    self.extras.gif.sending = None;
+                    match result {
+                        Ok(path) => chosen = Some(path),
+                        Err(e) => error = Some(e),
+                    }
+                }
+            }
+        }
+
+        let key = zogmate_client::giphy::key(&self.settings.giphy_key);
+        let english = super::i18n::lang() == super::i18n::Lang::En;
+        let mut open = false;
         let config = egui::containers::menu::MenuConfig::default()
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
         let button = egui::Button::new(bold(tr("GIF"), 11.5).color(p.dim));
-        let (response, inner) = egui::containers::menu::MenuButton::from_button(button)
+        let (response, _) = egui::containers::menu::MenuButton::from_button(button)
             .config(config)
             .ui(ui, |ui| {
-                ui.set_min_width(396.0);
-                ui.set_max_width(396.0);
+                open = true;
+                let width = TILE.x * 3.0 + GAP * 2.0;
+                ui.set_min_width(width);
+                ui.set_max_width(width);
+                let gif = &mut self.extras.gif;
                 ui.horizontal(|ui| {
-                    ui.label(bold(tr("Mes GIF"), 15.0));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button(tr("➕  Ajouter…")).on_hover_text(tr("Ajouter des fichiers .gif à votre collection")).clicked() {
-                            add = true;
+                    for (tab, label) in [(0, tr("GIPHY")), (1, tr("Mes GIF"))] {
+                        let selected = gif.tab == tab;
+                        let text = if selected {
+                            bold(label, 14.5)
+                        } else {
+                            RichText::new(label).color(p.dim).size(14.5)
+                        };
+                        if ui.selectable_label(selected, text).clicked() {
+                            gif.tab = tab;
                         }
-                    });
-                });
-                let gifs = self.extras.gifs.get_or_insert_with(load_gifs);
-                if gifs.is_empty() {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(
-                                tr("Votre collection est vide. Ajoutez des fichiers .gif, ou faites un clic droit \
-                                 sur un GIF reçu puis « Ajouter à mes GIF »."),
-                            )
-                            .color(p.dim),
-                        )
-                        .wrap(),
-                    );
-                }
-                egui::ScrollArea::vertical().max_height(330.0).show(ui, |ui| {
-                    for row in gifs.chunks(3) {
-                        ui.horizontal(|ui| {
-                            for (path, bytes) in row {
-                                let uri = format!("bytes://gif-{}", path.display());
-                                let (rect, r) = ui.allocate_exact_size(egui::vec2(124.0, 96.0), egui::Sense::click());
-                                ui.painter().rect_filled(rect, 8.0, if r.hovered() { p.hover } else { p.raised });
-                                egui::Image::from_bytes(uri, bytes.clone())
-                                    .corner_radius(6)
-                                    .maintain_aspect_ratio(true)
-                                    .fit_to_exact_size(rect.shrink(3.0).size())
-                                    .paint_at(ui, rect.shrink(3.0));
-                                if r.hovered() {
-                                    ui.painter().rect_stroke(rect, 8.0, egui::Stroke::new(2.0_f32, p.accent), egui::StrokeKind::Inside);
-                                }
-                                if r.clicked() {
-                                    chosen = Some(path.clone());
-                                }
-                                r.context_menu(|ui| {
-                                    if ui.button(tr("Retirer de ma collection")).clicked() {
-                                        remove = Some(path.clone());
-                                        ui.close();
-                                    }
-                                });
+                    }
+                    if gif.tab == 1 {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .button(tr("➕  Ajouter…"))
+                                .on_hover_text(tr("Ajouter des fichiers .gif à votre collection"))
+                                .clicked()
+                            {
+                                add = true;
                             }
                         });
                     }
                 });
-                if chosen.is_some() {
-                    ui.close();
+                if gif.tab == 1 {
+                    let gifs = self.extras.gifs.get_or_insert_with(load_gifs);
+                    if gifs.is_empty() {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(tr(
+                                    "Votre collection est vide. Ajoutez des fichiers .gif, ou faites un clic droit \
+                                     sur un GIF reçu puis « Ajouter à mes GIF ».",
+                                ))
+                                .color(p.dim),
+                            )
+                            .wrap(),
+                        );
+                    }
+                    egui::ScrollArea::vertical()
+                        .id_salt("mes-gifs")
+                        .max_height(420.0)
+                        .min_scrolled_height(420.0)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
+                            for row in gifs.chunks(3) {
+                                ui.horizontal(|ui| {
+                                    for (path, bytes) in row {
+                                        let uri = format!("bytes://gif-{}", path.display());
+                                        let r = gif_tile(ui, TILE, Some((uri, bytes.clone())), false);
+                                        if r.clicked() {
+                                            chosen = Some(path.clone());
+                                        }
+                                        r.context_menu(|ui| {
+                                            if ui.button(tr("Retirer de ma collection")).clicked() {
+                                                remove = Some(path.clone());
+                                                ui.close();
+                                            }
+                                        });
+                                    }
+                                });
+                            }
+                        });
+                    return;
+                }
+
+                // --- GIPHY ---------------------------------------------------
+                let Some(key) = &key else {
+                    ui.add_space(6.0);
+                    ui.add(
+                        egui::Label::new(tr(
+                            "La recherche de GIF passe par GIPHY et demande une clé. Créez-en une \
+                             gratuitement sur developers.giphy.com, puis collez-la dans Réglages, \
+                             « Tchat et pokes ».",
+                        ))
+                        .wrap(),
+                    );
+                    ui.add_space(4.0);
+                    if ui.button(tr("⚙  Ouvrir les réglages")).clicked() {
+                        open_settings = true;
+                    }
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(tr("Votre collection « Mes GIF » fonctionne sans clé."))
+                            .color(p.dim)
+                            .small(),
+                    );
+                    return;
+                };
+                let search = ui.add(
+                    egui::TextEdit::singleline(&mut gif.query)
+                        .hint_text(tr("Rechercher sur GIPHY"))
+                        .desired_width(f32::INFINITY),
+                );
+                if !gif.focused {
+                    gif.focused = true;
+                    search.request_focus();
+                }
+                if search.changed() {
+                    gif.typed = Some(Instant::now());
+                }
+                // La recherche part quand la frappe s'arrête un instant.
+                let wanted = gif.query.trim().to_string();
+                let settled = gif.typed.is_none_or(|t| t.elapsed() > Duration::from_millis(450));
+                if gif.searched.as_deref() != Some(wanted.as_str()) {
+                    if settled {
+                        gif.searched = Some(wanted.clone());
+                        gif.generation += 1;
+                        gif.loading = true;
+                        let (tx, generation, key, ctx) =
+                            (gif.tx.clone(), gif.generation, key.clone(), ctx.clone());
+                        std::thread::spawn(move || {
+                            let result = zogmate_client::giphy::search(&key, &wanted, english, 0)
+                                .map_err(|e| format!("{e:#}"));
+                            let _ = tx.send(GifEvent::Results(generation, result));
+                            ctx.request_repaint();
+                        });
+                    } else {
+                        ctx.request_repaint_after(Duration::from_millis(120));
+                    }
+                }
+                if let Some(e) = &gif.error {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(tf!("Recherche impossible : {}", super::i18n::te(e)))
+                                .color(p.red),
+                        )
+                        .wrap(),
+                    );
+                } else if gif.loading && gif.results.is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(RichText::new(tr("Recherche…")).color(p.dim));
+                    });
+                } else if !gif.loading && gif.results.is_empty() && gif.searched.is_some() {
+                    ui.label(RichText::new(tr("Aucun GIF trouvé.")).color(p.dim));
+                }
+                let mut wanted_images: Vec<String> = Vec::new();
+                let mut picked: Option<zogmate_client::giphy::Gif> = None;
+                egui::ScrollArea::vertical()
+                    .id_salt(("giphy", gif.generation))
+                    .max_height(388.0)
+                    .min_scrolled_height(388.0)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
+                        for row in gif.results.chunks(3) {
+                            ui.horizontal(|ui| {
+                                for g in row {
+                                    let (rect, _) = ui.allocate_exact_size(TILE, egui::Sense::hover());
+                                    if !ui.is_rect_visible(rect) {
+                                        continue;
+                                    }
+                                    let hovered = ui.rect_contains_pointer(rect);
+                                    // Image fixe dans la grille, animée au survol.
+                                    let moving = hovered
+                                        .then(|| gif.images.get(&g.preview).map(|b| (&g.preview, b)))
+                                        .flatten();
+                                    let shown = moving.or_else(|| gif.images.get(&g.still).map(|b| (&g.still, b)));
+                                    if hovered && !gif.images.contains_key(&g.preview) {
+                                        wanted_images.push(g.preview.clone());
+                                    }
+                                    if shown.is_none() {
+                                        wanted_images.push(g.still.clone());
+                                    }
+                                    let image = shown.map(|(url, bytes)| (format!("bytes://giphy-{url}"), bytes.clone()));
+                                    let busy = gif.sending.as_deref() == Some(g.id.as_str());
+                                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                                    let r = gif_tile(&mut child, TILE, image, busy);
+                                    if r.on_hover_text(if g.title.is_empty() { tr("Envoyer ce GIF") } else { g.title.as_str() }).clicked()
+                                        && gif.sending.is_none()
+                                    {
+                                        picked = Some(g.clone());
+                                    }
+                                }
+                            });
+                        }
+                    });
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Powered by GIPHY").color(p.dim).small());
+                    if gif.loading && !gif.results.is_empty() {
+                        ui.spinner();
+                    }
+                });
+                // Téléchargements à lancer : aperçus, puis le GIF choisi.
+                for url in wanted_images {
+                    if gif.requested.len() < 400 && gif.requested.insert(url.clone()) {
+                        let (tx, ctx) = (gif.tx.clone(), ctx.clone());
+                        std::thread::spawn(move || {
+                            if let Ok(bytes) = zogmate_client::giphy::fetch(&url, 3 * 1024 * 1024) {
+                                let _ = tx.send(GifEvent::Image(url, bytes));
+                                ctx.request_repaint();
+                            }
+                        });
+                    }
+                }
+                if let Some(g) = picked {
+                    gif.sending = Some(g.id.clone());
+                    let (tx, ctx) = (gif.tx.clone(), ctx.clone());
+                    std::thread::spawn(move || {
+                        let result = zogmate_client::giphy::fetch(&g.full, zogmate_client::giphy::MAX_GIF)
+                            .map_err(|e| format!("{e:#}"))
+                            .and_then(|bytes| {
+                                let path = App::paste_file(&format!("giphy-{}.gif", g.id))
+                                    .ok_or_else(|| "dossier temporaire inaccessible".to_string())?;
+                                std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+                                Ok(path)
+                            });
+                        let _ = tx.send(GifEvent::Ready(result));
+                        ctx.request_repaint();
+                    });
                 }
             });
-        let _ = inner;
-        response.on_hover_text(tr("Envoyer un GIF de votre collection"));
+        // À la fermeture, les images téléchargées sont libérées.
+        let gif = &mut self.extras.gif;
+        if gif.open && !open {
+            for url in gif.images.keys() {
+                ctx.forget_image(&format!("bytes://giphy-{url}"));
+            }
+            gif.images.clear();
+            gif.requested.clear();
+            gif.results.clear();
+            gif.searched = None;
+            gif.query.clear();
+            gif.error = None;
+            gif.focused = false;
+            self.extras.gifs = None;
+        }
+        gif.open = open;
+        if chosen.is_some() {
+            egui::Popup::close_all(&ctx);
+        }
+        response.on_hover_text(tr("Chercher un GIF sur GIPHY ou dans votre collection"));
+        if open_settings {
+            self.settings_open = true;
+            self.settings_tab = 4;
+            egui::Popup::close_all(&ctx);
+        }
+        if let Some(e) = error {
+            self.toast(tf!("GIF non envoyé : {}", super::i18n::te(e)), true);
+        }
         if add
             && let Some(paths) = rfd::FileDialog::new()
                 .set_title(tr("Ajouter des GIF"))
@@ -322,11 +646,30 @@ impl App {
     // Poke
     // -----------------------------------------------------------------------
 
-    pub(super) fn receive_poke(&mut self, from: String, message: String) {
+    pub(super) fn receive_poke(&mut self, from: String, message: String, voice: u8) {
         if !self.settings.accept_pokes {
             return;
         }
         self.controls.play(Sound::Poke);
+        // Le petit mot est lu juste après le son, si l'expéditeur l'a demandé.
+        let deafened = self
+            .controls
+            .deafened
+            .load(std::sync::atomic::Ordering::Relaxed);
+        if let Some(voice) = zogmate_client::tts::Voice::from_wire(voice)
+            && self.settings.poke_speech
+            && self.settings.sounds
+            && !deafened
+            && !message.is_empty()
+        {
+            zogmate_client::tts::speak(
+                &message,
+                voice,
+                super::i18n::lang() == super::i18n::Lang::En,
+                self.settings.sound_volume,
+                Duration::from_millis(900),
+            );
+        }
         let ctx = self.ctx.clone();
         ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
             egui::UserAttentionType::Critical,
@@ -527,7 +870,7 @@ impl App {
         egui::SidePanel::left("friends")
             .resizable(true)
             .default_width(270.0)
-            .min_width(220.0)
+            .width_range(220.0..=(ctx.screen_rect().width() - 66.0 - 420.0).clamp(220.0, 420.0))
             .show_separator_line(false)
             .frame(egui::Frame::new().fill(p.panel))
             .show(ctx, |ui| {
@@ -642,13 +985,42 @@ impl App {
                     });
             }
         }
+        // Demandes reçues grâce à mon code ami, sans serveur commun.
+        for ask in &self.calls.asks {
+            ui.add_space(6.0);
+            egui::Frame::new()
+                .fill(theme::mix(p.panel, p.accent, 0.18))
+                .corner_radius(10)
+                .inner_margin(10)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(
+                        egui::Label::new(tf!(
+                            "{}#{} veut vous ajouter en ami.",
+                            ask.name,
+                            zogmate_proto::tag_of(&ask.identity)
+                        ))
+                        .wrap(),
+                    );
+                    ui.horizontal(|ui| {
+                        let ok =
+                            egui::Button::new(RichText::new(tr("Accepter")).color(Color32::WHITE));
+                        if tinted(ui, true, p.accent, ok).clicked() {
+                            actions.push(Action::AnswerAsk(ask.identity.clone(), true));
+                        }
+                        if ui.button(tr("Refuser")).clicked() {
+                            actions.push(Action::AnswerAsk(ask.identity.clone(), false));
+                        }
+                    });
+                });
+        }
         if self.settings.friends.is_empty() {
             ui.add_space(10.0);
             ui.add(
                 egui::Label::new(
                     RichText::new(tr(
-                        "Pas encore d'amis. Sur un serveur, faites un clic droit sur \
-                             quelqu'un puis « Ajouter en ami », ou saisissez son tag.",
+                        "Pas encore d'amis. Cliquez sur ➕ et collez le code ami de quelqu'un, \
+                             ou sur un serveur faites un clic droit sur lui puis « Ajouter en ami ».",
                     ))
                     .color(p.dim),
                 )
@@ -806,68 +1178,6 @@ fn load_gifs() -> Vec<(PathBuf, Arc<[u8]>)> {
         }
     }
     out
-}
-
-// ---------------------------------------------------------------------------
-// Émojis
-// ---------------------------------------------------------------------------
-
-const EMOJIS: &[(&str, &str)] = &[
-    (
-        "Visages",
-        "😀 😁 😂 😃 😄 😅 😆 😉 😊 😋 😎 😍 😘 😜 😝 😐 😒 😓 😔 😕 😖 😞 😠 😡 😢 😭 😨 😱 😳 😴 😷 😇 😈 👿 💀 👻 👽 💩",
-    ),
-    (
-        "Gestes",
-        "👍 👎 👌 👊 ✊ ✌ 👋 👏 🙏 💪 👉 👈 👆 👇 🙌 👀 💋 👑",
-    ),
-    (
-        "Cœurs et symboles",
-        "❤ 💔 💕 💖 💙 💚 💛 💜 ⭐ ✨ 🔥 💥 💯 ✔ ❌ ❗ ❓ 💤 💬 🎵 🎶",
-    ),
-    (
-        "Jeux et fêtes",
-        "🎮 🎲 🎯 🏆 🎉 🎁 🎂 🍺 🍻 🍕 🍔 ☕ 🚀 💣 💰 💡 📷 🎧 🎤 ⚽ 🏀",
-    ),
-    (
-        "Animaux et nature",
-        "🐶 🐱 🐭 🐰 🐻 🐼 🐸 🐵 🐔 🐧 🐢 🐍 🐟 🐝 🌙 ☀ ⚡ ❄ 🌈 🌹 🍀",
-    ),
-];
-
-/// Bouton « émoji » du tchat. Renvoie l'émoji choisi.
-pub fn emoji_button(ui: &mut egui::Ui) -> Option<&'static str> {
-    let p = pal();
-    let mut chosen = None;
-    let config = egui::containers::menu::MenuConfig::default()
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-    let button = egui::Button::new(RichText::new("😀").size(16.0));
-    let (response, _) = egui::containers::menu::MenuButton::from_button(button)
-        .config(config)
-        .ui(ui, |ui| {
-            ui.set_min_width(330.0);
-            ui.set_max_width(330.0);
-            egui::ScrollArea::vertical()
-                .max_height(300.0)
-                .show(ui, |ui| {
-                    for (title, list) in EMOJIS {
-                        ui.label(RichText::new(tr(title).to_uppercase()).color(p.dim).small());
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
-                            for e in list.split(' ') {
-                                let b = egui::Button::new(RichText::new(e).size(20.0))
-                                    .min_size(egui::vec2(34.0, 34.0));
-                                if tinted(ui, true, Color32::TRANSPARENT, b).clicked() {
-                                    chosen = Some(e);
-                                }
-                            }
-                        });
-                        ui.add_space(4.0);
-                    }
-                });
-        });
-    response.on_hover_text(tr("Émojis"));
-    chosen
 }
 
 // ---------------------------------------------------------------------------

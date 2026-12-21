@@ -59,8 +59,12 @@
   </aside>
   <main>
     <section id="viewer" hidden>
-      <div class="viewer-bar"><span id="viewer-title" class="strong"></span><span><button id="viewer-full">Plein écran</button> <button id="viewer-close">Fermer</button></span></div>
+      <div class="viewer-bar"><span id="viewer-title" class="strong"></span><button id="viewer-close" class="ghost" title="Ne plus regarder ce partage">✕</button></div>
       <canvas id="screen"></canvas>
+      <div class="viewer-tools">
+        <span id="viewer-quality" class="small"></span>
+        <button id="viewer-full" class="ghost" title="Plein écran">⛶</button>
+      </div>
     </section>
     <div id="chat-head">
       <nav id="tabs"></nav>
@@ -74,6 +78,7 @@
       <input type="file" id="file-input" multiple hidden>
       <input id="chat-input" maxlength="2000" autocomplete="off">
       <button type="button" id="btn-emoji" class="ghost" title="Émojis">😀</button>
+      <button type="button" id="btn-gif" class="ghost" title="Chercher un GIF sur GIPHY" hidden>GIF</button>
       <button id="btn-send" type="submit">Envoyer</button>
     </form>
   </main>
@@ -88,6 +93,7 @@
 <div id="toasts"></div>
 <div id="drop" hidden><div class="drop-frame"><div class="drop-icon"></div><div id="drop-title"></div><div id="drop-sub"></div></div></div>
 <div id="drag-ghost" hidden></div>
+<script src="emoji.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
