@@ -4,9 +4,19 @@ name: Release
 # GitHub et publie la version. C'est cette origine vérifiable que demande
 # SignPath Foundation pour signer ; la signature se branche plus bas une fois
 # le projet accepté.
+# Peut aussi se lancer à la main : onglet Actions, Release, « Run workflow »,
+# en indiquant le numéro de version (par exemple 0.8.0).
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Numéro de version à publier, sans le v (exemple : 0.8.0)"
+        required: true
+
+env:
+  TAG: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
 
 permissions:
   contents: write
@@ -21,7 +31,7 @@ jobs:
       - name: Installeur et archive portable
         shell: bash
         run: |
-          V="${GITHUB_REF_NAME#v}"
+          V="${TAG#v}"
           choco install nsis -y --no-progress
           mkdir -p dist "Zogmate-$V"
           "/c/Program Files (x86)/NSIS/makensis.exe" -V2 -DVERSION="$V" \
@@ -65,7 +75,7 @@ jobs:
       - run: cargo build --release --target x86_64-unknown-linux-musl -p zogmate-server --bins
       - name: Archive du serveur
         run: |
-          V="${GITHUB_REF_NAME#v}"
+          V="${TAG#v}"
           mkdir -p dist "zogmate-server-$V/deploy"
           cp target/x86_64-unknown-linux-musl/release/zogmate-server README.md \
             zogmate-server.example.toml "zogmate-server-$V/"
@@ -86,6 +96,8 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          name: Zogmate ${{ github.ref_name }}
+          tag_name: ${{ env.TAG }}
+          target_commitish: ${{ github.sha }}
+          name: Zogmate ${{ env.TAG }}
           generate_release_notes: true
           files: files/*
