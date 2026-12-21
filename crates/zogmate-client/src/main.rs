@@ -139,8 +139,15 @@ struct ServerView {
     /// Demandes envoyées sans rien afficher, pour échanger les clés de
     /// rendez-vous avec un ami ajouté avant qu'elles existent.
     silent_requests: HashSet<ClientId>,
-    /// Le serveur gère les réactions aux messages (protocole 9).
+    /// Le serveur gère les réactions, le chuchotement et l'écoute ouverte
+    /// (protocole 9).
     can_react: bool,
+    /// À qui je chuchote.
+    whisper_to: Option<ClientId>,
+    /// Canaux en écoute ouverte.
+    open_channels: HashSet<ChannelId>,
+    /// Qui écoute quel canal ouvert (moi compris).
+    listening: HashMap<ClientId, ChannelId>,
     /// Réactions par message.
     reactions: HashMap<u64, Vec<zogmate_proto::Reaction>>,
 }
@@ -313,6 +320,9 @@ struct App {
     settings: Settings,
     controls: Arc<Controls>,
     ptt_key: Arc<AtomicU32>,
+    whisper_key: Arc<AtomicU32>,
+    /// Choix en cours d'une touche : appuyer pour parler (0) ou chuchoter (1).
+    capturing_whisper: bool,
     session: Option<Session>,
     view: Option<ServerView>,
     // Écran de connexion
@@ -434,14 +444,19 @@ impl App {
             .map(|(cert, _)| zogmate_proto::identity_of(&cert))
             .unwrap_or_default();
         let ptt_key = Arc::new(AtomicU32::new(settings.ptt_key));
+        let whisper_key = Arc::new(AtomicU32::new(settings.whisper_key));
         if ptt::GLOBAL {
-            // Surveille la touche même quand la fenêtre est en arrière-plan.
-            let (controls, key) = (controls.clone(), ptt_key.clone());
+            // Surveille les touches même quand la fenêtre est en arrière-plan.
+            let (controls, key, wkey) = (controls.clone(), ptt_key.clone(), whisper_key.clone());
             std::thread::spawn(move || {
                 loop {
                     controls
                         .ptt_down
                         .store(ptt::is_down(key.load(Ordering::Relaxed)), Ordering::Relaxed);
+                    controls.whisper_down.store(
+                        ptt::is_down(wkey.load(Ordering::Relaxed)),
+                        Ordering::Relaxed,
+                    );
                     std::thread::sleep(Duration::from_millis(10));
                 }
             });
@@ -460,6 +475,8 @@ impl App {
             settings,
             controls,
             ptt_key,
+            whisper_key,
+            capturing_whisper: false,
             session: None,
             view: None,
             form_server,
@@ -807,6 +824,9 @@ impl App {
                 silent_requests: HashSet::new(),
                 can_react: protocol >= 9,
                 reactions: HashMap::new(),
+                whisper_to: None,
+                open_channels: HashSet::new(),
+                listening: HashMap::new(),
             };
             if !view.motd.is_empty() {
                 view.channel_log.push(Line::Info(view.motd.clone()));
@@ -883,6 +903,11 @@ impl App {
                 v.clients.insert(c.id, c);
             }
             ServerMsg::ClientLeft { id, reason } => {
+                v.listening.remove(&id);
+                if v.whisper_to == Some(id) {
+                    v.whisper_to = None;
+                    controls.whisper_armed.store(false, Ordering::Relaxed);
+                }
                 if let Some(c) = v.clients.remove(&id) {
                     if c.channel == v.my_channel() {
                         if presence {
@@ -1034,6 +1059,15 @@ impl App {
                 new_icon = Some(icon);
             }
             ServerMsg::Settings(s) => server_settings = Some(s),
+            ServerMsg::OpenChannels { ids } => {
+                v.open_channels = ids.into_iter().collect();
+            }
+            ServerMsg::Listening { client, channel } => {
+                match channel {
+                    Some(ch) => v.listening.insert(client, ch),
+                    None => v.listening.remove(&client),
+                };
+            }
             ServerMsg::Reactions { id, reactions } => {
                 if reactions.is_empty() {
                     v.reactions.remove(&id);
@@ -1458,6 +1492,8 @@ impl eframe::App for App {
             self.controls
                 .ptt_down
                 .store(key || self.ptt_button, Ordering::Relaxed);
+            let whisper = ctx.input(|i| i.key_down(egui::Key::F10));
+            self.controls.whisper_down.store(whisper, Ordering::Relaxed);
         } else if self.ptt_button {
             self.controls.ptt_down.store(true, Ordering::Relaxed);
         }
@@ -2262,6 +2298,103 @@ impl App {
                     .show_inside(ui, |ui| {
                         self.ui_self_bar(ui, me_talking, &mut actions);
                     });
+                // Chuchotement choisi, canal écouté : rappel et bouton pour arrêter.
+                let status = self.view.as_ref().map(|v| {
+                    (
+                        v.whisper_to
+                            .and_then(|id| v.clients.get(&id))
+                            .map(|c| c.nickname.clone()),
+                        v.listening.get(&v.me).map(|ch| v.channel_name(*ch)),
+                    )
+                });
+                if let Some((whisper, listen)) = status
+                    && (whisper.is_some() || listen.is_some())
+                {
+                    egui::TopBottomPanel::bottom("voice_status")
+                        .show_separator_line(false)
+                        .frame(
+                            egui::Frame::new()
+                                .fill(theme::mix(p.rail, p.accent, 0.12))
+                                .inner_margin(egui::Margin::symmetric(10, 6)),
+                        )
+                        .show_inside(ui, |ui| {
+                            if let Some(name) = whisper {
+                                ui.horizontal(|ui| {
+                                    let (r, _) = ui.allocate_exact_size(
+                                        egui::Vec2::splat(16.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    emoji::paint_named(ui, "🤫", r, Color32::WHITE);
+                                    let active = self.controls.whispering.load(Ordering::Relaxed);
+                                    let key = if !ptt::GLOBAL {
+                                        "F10".to_string()
+                                    } else if self.settings.whisper_key == 0 {
+                                        tr("aucune touche").to_string()
+                                    } else {
+                                        ptt::key_name(self.settings.whisper_key)
+                                    };
+                                    let text = if active {
+                                        tf!("Vous chuchotez à {}", name)
+                                    } else {
+                                        tf!("Chuchoter à {} : {}", name, key)
+                                    };
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(text).small().color(if active {
+                                                p.strong
+                                            } else {
+                                                p.text
+                                            }),
+                                        )
+                                        .truncate(),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui
+                                                .small_button("✕")
+                                                .on_hover_text(tr("Ne plus chuchoter"))
+                                                .clicked()
+                                            {
+                                                actions.push(Action::Whisper(None));
+                                            }
+                                        },
+                                    );
+                                });
+                            }
+                            if let Some(ch) = listen {
+                                ui.horizontal(|ui| {
+                                    let (r, _) = ui.allocate_exact_size(
+                                        egui::Vec2::splat(16.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    emoji::paint_named(ui, "👂", r, Color32::WHITE);
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(tf!("Vous écoutez « {} »", ch))
+                                                .small()
+                                                .color(p.text),
+                                        )
+                                        .truncate(),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui
+                                                .small_button("✕")
+                                                .on_hover_text(tr("Arrêter d'écouter"))
+                                                .clicked()
+                                            {
+                                                actions.push(Action::Listen(None));
+                                            }
+                                        },
+                                    );
+                                });
+                            }
+                        });
+                    // Le voyant de chuchotement doit s'éteindre de lui-même.
+                    ui.ctx().request_repaint_after(Duration::from_millis(250));
+                }
                 let Some(v) = &self.view else { return };
                 egui::Frame::new()
                     .inner_margin(egui::Margin::symmetric(8, 4))
@@ -2681,6 +2814,25 @@ impl App {
                 }
             }
             Action::DeleteMessage(id) => self.send(ClientMsg::DeleteMessage { id }),
+            Action::Whisper(target) => {
+                if let Some(v) = &mut self.view {
+                    v.whisper_to = target;
+                }
+                self.controls
+                    .whisper_armed
+                    .store(target.is_some(), Ordering::Relaxed);
+                self.send(ClientMsg::SetWhisper { target });
+                if target.is_some() && self.settings.whisper_key == 0 && ptt::GLOBAL {
+                    self.toast(
+                        tr("Choisissez une touche pour chuchoter dans Réglages, Audio."),
+                        false,
+                    );
+                }
+            }
+            Action::SetOpenListen(channel, open) => {
+                self.send(ClientMsg::SetOpenListen { channel, open })
+            }
+            Action::Listen(channel) => self.send(ClientMsg::Listen { channel }),
             Action::React(id, emoji) => {
                 self.settings.use_emoji(&emoji);
                 self.send(ClientMsg::React { id, emoji });
@@ -3368,6 +3520,46 @@ impl App {
                         }
                     });
                 }
+                // Chuchoter : la voix ne va qu'à la personne choisie, tant que
+                // la touche est tenue (quel que soit le mode de transmission).
+                ui.horizontal(|ui| {
+                    ui.label(tr("Chuchoter :"));
+                    if ptt::GLOBAL {
+                        if self.capturing_whisper {
+                            ui.label(RichText::new(tr("appuyez sur une touche…")).color(pal().accent));
+                            if let Some(vk) = ptt::any_down().filter(|&vk| vk != s.ptt_key || s.mode != TransmitMode::PushToTalk) {
+                                s.whisper_key = vk;
+                                self.capturing_whisper = false;
+                                changed = true;
+                            }
+                            ui.ctx().request_repaint_after(Duration::from_millis(30));
+                        } else {
+                            let name = if s.whisper_key == 0 {
+                                tr("aucune").to_string()
+                            } else {
+                                ptt::key_name(s.whisper_key)
+                            };
+                            ui.label(RichText::new(name).strong());
+                            if ui.button(tr("Changer…")).clicked() {
+                                self.capturing_whisper = true;
+                            }
+                            if s.whisper_key != 0 && ui.button(tr("Retirer")).clicked() {
+                                s.whisper_key = 0;
+                                changed = true;
+                            }
+                        }
+                    } else {
+                        ui.label(tr("touche F10 (quand la fenêtre est au premier plan)"));
+                    }
+                });
+                ui.label(
+                    RichText::new(tr(
+                        "Clic droit sur quelqu'un, « Chuchoter », puis maintenez la touche : \
+                         seule cette personne vous entend, même dans un autre canal.",
+                    ))
+                    .small()
+                    .color(pal().dim),
+                );
                 changed |= ui
                     .add(egui::Slider::new(&mut s.volume, 0.0..=2.0).text(tr("Volume de sortie")))
                     .changed();
@@ -3471,6 +3663,8 @@ impl App {
                 .store(self.settings.vad_db, Ordering::Relaxed);
             self.controls.set_volume(self.settings.volume);
             self.ptt_key.store(self.settings.ptt_key, Ordering::Relaxed);
+            self.whisper_key
+                .store(self.settings.whisper_key, Ordering::Relaxed);
             self.settings.save();
         }
         self.settings_tab = tab;
@@ -4232,6 +4426,10 @@ enum Action {
     Call(String),
     DeleteMessage(u64),
     React(u64, String),
+    /// Choisit (ou oublie) la personne à qui chuchoter.
+    Whisper(Option<ClientId>),
+    SetOpenListen(ChannelId, bool),
+    Listen(Option<ChannelId>),
     OpenServer,
 }
 
@@ -4253,6 +4451,18 @@ fn draw_channels(
     let p = pal();
     let admin = v.perms.manage_channels;
     let staff = v.my_role() >= Role::Moderator || admin;
+    // Qui me chuchote en ce moment.
+    let whisperers: HashSet<ClientId> = controls
+        .whispers_in
+        .lock()
+        .map(|w| {
+            w.iter()
+                .filter(|(_, t)| t.elapsed() < Duration::from_millis(600))
+                .map(|(id, _)| *id)
+                .collect()
+        })
+        .unwrap_or_default();
+    let my_listen = v.listening.get(&v.me).copied();
     let mut children: Vec<&ChannelInfo> =
         v.channels.values().filter(|c| c.parent == parent).collect();
     children.sort_by_key(|c| (c.position, c.id));
@@ -4261,6 +4471,10 @@ fn draw_channels(
             v.clients.values().filter(|c| c.channel == ch.id).collect();
         members.sort_by_key(|c| c.nickname.to_lowercase());
         let current = v.my_channel() == ch.id;
+        let open = v.open_channels.contains(&ch.id);
+        let listened = my_listen == Some(ch.id);
+        // On peut regarder les partages d'écran de son canal, et du canal ouvert qu'on écoute.
+        let can_watch = current || listened;
         let indent = depth as f32 * 14.0;
 
         // Ligne du canal.
@@ -4368,21 +4582,43 @@ fn draw_channels(
             ),
             color,
         );
+        let mut right_edge = row.right() - 10.0;
         if let Some(max) = ch.max_clients {
-            ui.painter().text(
-                egui::pos2(row.right() - 10.0, row.center().y),
+            let r = ui.painter().text(
+                egui::pos2(right_edge, row.center().y),
                 egui::Align2::RIGHT_CENTER,
                 format!("{}/{max}", members.len()),
                 egui::FontId::proportional(11.5),
                 p.dim,
             );
+            right_edge = r.left() - 6.0;
         }
-        let r = r.on_hover_text(if current {
+        if open {
+            // Écoute ouverte : une oreille, en couleur quand je l'écoute.
+            let ear = egui::Rect::from_center_size(
+                egui::pos2(right_edge - 8.0, row.center().y),
+                egui::Vec2::splat(15.0),
+            );
+            let tint = if listened {
+                Color32::WHITE
+            } else {
+                Color32::from_white_alpha(150)
+            };
+            emoji::paint_named(ui, "👂", ear, tint);
+        }
+        let hint = if current {
             tr("Vous êtes ici").to_string()
-        } else if ch.topic.is_empty() {
-            tr("Double-cliquez pour rejoindre").to_string()
+        } else if listened {
+            tr("Vous écoutez ce canal sans y être (clic droit pour arrêter)").to_string()
+        } else if open {
+            tr("Écoute ouverte : clic droit, « Écouter ce canal », pour l'entendre sans le rejoindre. Double-cliquez pour rejoindre.").to_string()
         } else {
-            tf!("{}\nDouble-cliquez pour rejoindre", ch.topic)
+            tr("Double-cliquez pour rejoindre").to_string()
+        };
+        let r = r.on_hover_text(if ch.topic.is_empty() {
+            hint
+        } else {
+            format!("{}\n{hint}", ch.topic)
         });
         if r.double_clicked() {
             actions.push(Action::Join(ch.id));
@@ -4391,6 +4627,32 @@ fn draw_channels(
             if !current && ui.button(tr("Rejoindre")).clicked() {
                 actions.push(Action::Join(ch.id));
                 ui.close();
+            }
+            if v.can_react && open && !current {
+                if listened {
+                    if ui.button(tr("Arrêter d'écouter")).clicked() {
+                        actions.push(Action::Listen(None));
+                        ui.close();
+                    }
+                } else if ui
+                    .button(tr("Écouter ce canal"))
+                    .on_hover_text(tr("Entendez ce canal (et regardez ses partages d'écran) en restant dans le vôtre. On ne vous y entend pas."))
+                    .clicked()
+                {
+                    actions.push(Action::Listen(Some(ch.id)));
+                    ui.close();
+                }
+            }
+            if v.can_react && (admin || (staff && !ch.permanent)) {
+                let mut on = open;
+                if ui
+                    .checkbox(&mut on, tr("Écoute ouverte"))
+                    .on_hover_text(tr("Tout le monde peut écouter ce canal depuis un autre canal, sans le rejoindre (pratique pendant un stream)."))
+                    .changed()
+                {
+                    actions.push(Action::SetOpenListen(ch.id, on));
+                    ui.close();
+                }
             }
             if (admin || (staff && !ch.permanent)) && ui.button(tr("Modifier le canal…")).clicked()
             {
@@ -4476,6 +4738,15 @@ fn draw_channels(
             if friends.contains(&c.identity) {
                 icon("♥", p.red);
             }
+            if whisperers.contains(&c.id) || (is_me && controls.whispering.load(Ordering::Relaxed))
+            {
+                let r = egui::Rect::from_center_size(
+                    egui::pos2(right - 7.0, row.center().y),
+                    egui::Vec2::splat(15.0),
+                );
+                emoji::paint_named(ui, "🤫", r, Color32::WHITE);
+                right -= 20.0;
+            }
             let mut watch_rect = None;
             if c.sharing {
                 let w = 46.0;
@@ -4519,7 +4790,7 @@ fn draw_channels(
                 c.nickname,
                 zogmate_proto::tag_of(&c.identity),
                 if c.sharing && !is_me {
-                    if current {
+                    if can_watch {
                         tr("\nCliquez sur ÉCRAN pour regarder son partage")
                     } else {
                         tr("\nRejoignez son canal pour regarder son écran")
@@ -4536,11 +4807,43 @@ fn draw_channels(
             if !is_me {
                 let on_live = watch_rect
                     .is_some_and(|w| r.interact_pointer_pos().is_some_and(|pos| w.contains(pos)));
-                if r.clicked() && on_live && current {
+                if r.clicked() && on_live && can_watch {
                     actions.push(Action::Watch(c.id));
                 } else if r.double_clicked() {
                     actions.push(Action::OpenDm(c.id));
                 }
+                r.context_menu(|ui| user_menu(ui, v, c, controls, friends, actions));
+            }
+        }
+        // Ceux qui écoutent ce canal depuis le leur.
+        let mut listeners: Vec<&ClientInfo> = v
+            .listening
+            .iter()
+            .filter(|(_, l)| **l == ch.id)
+            .filter_map(|(id, _)| v.clients.get(id))
+            .collect();
+        listeners.sort_by_key(|c| c.nickname.to_lowercase());
+        for c in listeners {
+            let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 22.0), egui::Sense::click());
+            let row = rect.with_min_x(rect.left() + indent + 18.0);
+            let ear = egui::Rect::from_center_size(
+                egui::pos2(row.left() + 16.0, row.center().y),
+                egui::Vec2::splat(13.0),
+            );
+            emoji::paint_named(ui, "👂", ear, Color32::from_white_alpha(170));
+            ui.painter().with_clip_rect(row).text(
+                egui::pos2(row.left() + 34.0, row.center().y),
+                egui::Align2::LEFT_CENTER,
+                &c.nickname,
+                egui::FontId::proportional(12.5),
+                p.dim,
+            );
+            let r = r.on_hover_text(tf!(
+                "{} écoute ce canal depuis « {} »",
+                c.nickname,
+                v.channel_name(c.channel)
+            ));
+            if c.id != v.me {
                 r.context_menu(|ui| user_menu(ui, v, c, controls, friends, actions));
             }
         }
@@ -5528,9 +5831,27 @@ fn user_menu(
         actions.push(Action::OpenDm(c.id));
         ui.close();
     }
-    if c.sharing && current && ui.button(tr("🖥  Regarder son écran")).clicked() {
+    let listened = v.listening.get(&v.me) == Some(&c.channel);
+    if c.sharing && (current || listened) && ui.button(tr("🖥  Regarder son écran")).clicked() {
         actions.push(Action::Watch(c.id));
         ui.close();
+    }
+    if v.can_react {
+        if v.whisper_to == Some(c.id) {
+            if ui.button(tr("Ne plus chuchoter")).clicked() {
+                actions.push(Action::Whisper(None));
+                ui.close();
+            }
+        } else if ui
+            .button(tr("Chuchoter"))
+            .on_hover_text(tr(
+                "Maintenez votre touche « Chuchoter » : seule cette personne vous entend.",
+            ))
+            .clicked()
+        {
+            actions.push(Action::Whisper(Some(c.id)));
+            ui.close();
+        }
     }
     if v.perms.poke
         && ui

@@ -82,6 +82,8 @@ pub struct Settings {
     pub output_device: Option<String>,
     /// Code de touche virtuelle Windows pour « appuyer pour parler ».
     pub ptt_key: u32,
+    /// Touche à maintenir pour chuchoter (0 = aucune).
+    pub whisper_key: u32,
     pub share_height: u32,
     pub share_fps: u32,
     /// Partager le son avec l'écran (dernier choix).
@@ -148,6 +150,7 @@ impl Default for Settings {
             input_device: None,
             output_device: None,
             ptt_key: 0xA3, // Ctrl droit
+            whisper_key: 0,
             share_height: 1080,
             share_fps: 15,
             share_audio: true,
@@ -211,6 +214,7 @@ impl Settings {
         s.input_device = None;
         s.output_device = None;
         s.ptt_key = d.ptt_key;
+        s.whisper_key = d.whisper_key;
         s.volume = d.volume;
         s.vad_db = d.vad_db;
         s.stage_layout = d.stage_layout;
@@ -238,6 +242,7 @@ impl Settings {
         r.input_device = self.input_device.clone();
         r.output_device = self.output_device.clone();
         r.ptt_key = self.ptt_key;
+        r.whisper_key = self.whisper_key;
         r.volume = self.volume;
         r.vad_db = self.vad_db;
         r.stage_layout = self.stage_layout;

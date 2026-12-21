@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use zogmate_proto::{
     ClientId, FRAME_SAMPLES, MAX_OPUS_PACKET, SAMPLE_RATE, VOICE_FLAG_END, VOICE_FLAG_SHARE,
-    VoiceDown, VoiceUp,
+    VOICE_FLAG_WHISPER, VoiceDown, VoiceUp,
 };
 
 /// Clé d'un flux audio reçu : l'émetteur, et s'il s'agit du son de son
@@ -65,6 +65,14 @@ pub struct Controls {
     mode: AtomicU8,
     /// Touche « appuyer pour parler » enfoncée.
     pub ptt_down: AtomicBool,
+    /// Touche « chuchoter » enfoncée.
+    pub whisper_down: AtomicBool,
+    /// Un destinataire de chuchotement est choisi (et le serveur sait chuchoter).
+    pub whisper_armed: AtomicBool,
+    /// Je chuchote en ce moment.
+    pub whispering: AtomicBool,
+    /// Qui me chuchote, et quand pour la dernière fois.
+    pub whispers_in: Mutex<HashMap<ClientId, Instant>>,
     /// Niveau du micro en dBFS (pour l'indicateur des réglages).
     pub input_level_db: AtomicI32,
     /// Volume par utilisateur (1.0 par défaut, 0.0 = muet localement).
@@ -94,6 +102,10 @@ impl Controls {
             deafened: AtomicBool::new(false),
             mode: AtomicU8::new(mode.to_u8()),
             ptt_down: AtomicBool::new(false),
+            whisper_down: AtomicBool::new(false),
+            whisper_armed: AtomicBool::new(false),
+            whispering: AtomicBool::new(false),
+            whispers_in: Mutex::new(HashMap::new()),
             input_level_db: AtomicI32::new(-90),
             user_volume: Mutex::new(HashMap::new()),
             share_volume: Mutex::new(HashMap::new()),
@@ -205,6 +217,15 @@ impl VoiceRx {
             return;
         };
         self.controls.rx_packets.fetch_add(1, Ordering::Relaxed);
+        if pkt.flags & VOICE_FLAG_WHISPER != 0
+            && let Ok(mut w) = self.controls.whispers_in.lock()
+        {
+            if pkt.flags & VOICE_FLAG_END != 0 {
+                w.remove(&pkt.sender);
+            } else {
+                w.insert(pkt.sender, Instant::now());
+            }
+        }
         let mut speakers = self.speakers.lock().unwrap();
         let key = (pkt.sender, pkt.flags & VOICE_FLAG_SHARE != 0);
         let sp = speakers.entry(key).or_insert_with(Speaker::new);
@@ -609,6 +630,7 @@ fn capture_thread(
     let mut seq: u16 = 0;
     let mut hangover = 0u32;
     let mut was_sending = false;
+    let mut was_whisper = false;
     const HANGOVER_FRAMES: u32 = 15; // 300 ms après la dernière syllabe
 
     while !controls.stop.load(Ordering::Relaxed) {
@@ -651,7 +673,21 @@ fn capture_thread(
                 }
             }
         };
-        let send = wants && !controls.muted.load(Ordering::Relaxed);
+        // Chuchoter passe avant le reste : tant que la touche est tenue, la
+        // voix ne va qu'à la personne choisie.
+        let mut whisper = controls.whisper_down.load(Ordering::Relaxed)
+            && controls.whisper_armed.load(Ordering::Relaxed);
+        let mut send = (wants || whisper) && !controls.muted.load(Ordering::Relaxed);
+        if was_sending && send && whisper != was_whisper {
+            // On change de destinataire : cette trame termine d'abord la
+            // prise de parole précédente, la suivante ouvre la nouvelle.
+            send = false;
+            whisper = was_whisper;
+        }
+        was_whisper = whisper;
+        controls
+            .whispering
+            .store(send && whisper, Ordering::Relaxed);
 
         if send || was_sending {
             for (p, f) in pcm.iter_mut().zip(frame.iter()) {
@@ -659,7 +695,8 @@ fn capture_thread(
             }
             match encoder.encode(&pcm, &mut packet) {
                 Ok(n) => {
-                    let flags = if send { 0 } else { VOICE_FLAG_END };
+                    let flags = if send { 0 } else { VOICE_FLAG_END }
+                        | if whisper { VOICE_FLAG_WHISPER } else { 0 };
                     let dgram = VoiceUp {
                         seq,
                         flags,

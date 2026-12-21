@@ -203,6 +203,7 @@ impl Calls {
                         parent: None,
                         password: None,
                         max_clients: None,
+                        open_listen: false,
                     }],
                     ..Config::default()
                 };

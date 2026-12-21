@@ -250,6 +250,9 @@ pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), Str
         }
         ClientMsg::DeleteMessage { id: message } => server.delete_message(id, message),
         ClientMsg::React { id: message, emoji } => server.react(id, message, &emoji),
+        ClientMsg::SetWhisper { target } => server.set_whisper(id, target),
+        ClientMsg::SetOpenListen { channel, open } => server.set_open_listen(id, channel, open),
+        ClientMsg::Listen { channel } => server.listen(id, channel),
         ClientMsg::GetSettings => server.get_settings(id),
         ClientMsg::UpdateSettings(s) => server.update_settings(id, s),
         ClientMsg::Ring { .. } => Err("appel inattendu".to_string()),

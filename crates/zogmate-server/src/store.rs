@@ -45,6 +45,8 @@ pub struct LayoutChannel {
     pub topic: String,
     pub password: Option<String>,
     pub max_clients: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open_listen: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]

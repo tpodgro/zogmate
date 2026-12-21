@@ -1623,3 +1623,133 @@ fn reacting_to_messages() {
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].names, ["Alice"]);
 }
+
+/// Paquets voix reçus par `c` pendant `ms` millisecondes.
+fn received_during(c: &Client, ms: u64) -> u64 {
+    let before = c.s.controls.rx_packets.load(Ordering::Relaxed);
+    std::thread::sleep(Duration::from_millis(ms));
+    c.s.controls.rx_packets.load(Ordering::Relaxed) - before
+}
+
+fn move_to(c: &mut Client, channel: u32) {
+    c.s.msg(ClientMsg::JoinChannel {
+        channel,
+        password: None,
+    });
+    let me = c.me;
+    wait(&c.s, "changement de canal", |ev| match ev {
+        Event::Server(ServerMsg::ClientMoved { id, channel: ch }) if id == me => Some(ch),
+        _ => None,
+    });
+    c.channel = channel;
+}
+
+#[test]
+fn whispering_and_open_listening() {
+    let srv = server("whisper", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let mut carol = join(&srv, "Carol");
+    // Seule Alice parle.
+    bob.s.controls.muted.store(true, Ordering::Relaxed);
+    carol.s.controls.muted.store(true, Ordering::Relaxed);
+    let other = alice.channel + 1;
+    move_to(&mut carol, other);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(received_during(&bob, 400) > 5, "Bob entend Alice");
+    assert_eq!(received_during(&carol, 400), 0, "Carol est ailleurs");
+
+    // Alice chuchote à Carol : seule Carol l'entend, dans un autre canal.
+    alice.s.msg(ClientMsg::SetWhisper {
+        target: Some(carol.me),
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    alice
+        .s
+        .controls
+        .whisper_armed
+        .store(true, Ordering::Relaxed);
+    alice.s.controls.whisper_down.store(true, Ordering::Relaxed);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        received_during(&carol, 500) > 5,
+        "Carol entend le chuchotement"
+    );
+    assert!(
+        carol
+            .s
+            .controls
+            .whispers_in
+            .lock()
+            .unwrap()
+            .contains_key(&alice.me),
+        "Carol sait qu'on lui chuchote"
+    );
+    assert_eq!(
+        received_during(&bob, 400),
+        0,
+        "Bob n'entend pas le chuchotement"
+    );
+    alice
+        .s
+        .controls
+        .whisper_down
+        .store(false, Ordering::Relaxed);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        received_during(&bob, 400) > 5,
+        "Bob entend de nouveau Alice"
+    );
+
+    // Écoute ouverte : refusée tant que le canal n'est pas ouvert.
+    carol.s.msg(ClientMsg::Listen {
+        channel: Some(alice.channel),
+    });
+    let err = wait(&carol.s, "écoute refusée", |ev| match ev {
+        Event::Server(ServerMsg::Error { message }) => Some(message),
+        _ => None,
+    });
+    assert!(err.contains("écoute ouverte"), "{err}");
+    become_admin(&srv, &alice);
+    alice.s.msg(ClientMsg::SetOpenListen {
+        channel: alice.channel,
+        open: true,
+    });
+    let open = wait(&carol.s, "canaux ouverts", |ev| match ev {
+        Event::Server(ServerMsg::OpenChannels { ids }) if !ids.is_empty() => Some(ids),
+        _ => None,
+    });
+    assert_eq!(open, [alice.channel]);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(received_during(&carol, 400), 0, "pas encore à l'écoute");
+    carol.s.msg(ClientMsg::Listen {
+        channel: Some(alice.channel),
+    });
+    let carol_id = carol.me;
+    wait(&bob.s, "Carol écoute", |ev| match ev {
+        Event::Server(ServerMsg::Listening { client, channel }) if client == carol_id => {
+            Some(channel)
+        }
+        _ => None,
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(
+        received_during(&carol, 500) > 5,
+        "Carol entend le canal d'Alice"
+    );
+
+    // Fermer le canal arrête l'écoute.
+    alice.s.msg(ClientMsg::SetOpenListen {
+        channel: alice.channel,
+        open: false,
+    });
+    wait(&carol.s, "fin de l'écoute", |ev| match ev {
+        Event::Server(ServerMsg::Listening {
+            client,
+            channel: None,
+        }) if client == carol_id => Some(()),
+        _ => None,
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(received_during(&carol, 400), 0, "Carol n'entend plus");
+}

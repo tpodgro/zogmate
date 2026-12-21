@@ -62,6 +62,9 @@ pub const VOICE_FLAG_END: u8 = 0b0000_0001;
 /// Indicateur : son d'un partage d'écran (et non la voix de l'émetteur).
 /// Le serveur ne le relaie qu'aux personnes qui regardent ce partage.
 pub const VOICE_FLAG_SHARE: u8 = 0b0000_0010;
+/// Indicateur : chuchotement, relayé à la seule personne choisie avec
+/// `ClientMsg::SetWhisper` (protocole 9).
+pub const VOICE_FLAG_WHISPER: u8 = 0b0000_0100;
 
 /// Rôles, du moins au plus privilégié.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Default)]
@@ -609,6 +612,21 @@ pub enum ClientMsg {
         id: u64,
         emoji: String,
     },
+    /// Personne à qui vont mes paquets voix marqués « chuchotement »
+    /// (`None` = personne). Protocole 9.
+    SetWhisper {
+        target: Option<ClientId>,
+    },
+    /// Ouvre ou ferme l'écoute d'un canal aux personnes des autres canaux.
+    /// Protocole 9.
+    SetOpenListen {
+        channel: ChannelId,
+        open: bool,
+    },
+    /// Écoute un canal ouvert en plus du sien (`None` = arrêter). Protocole 9.
+    Listen {
+        channel: Option<ChannelId>,
+    },
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -711,6 +729,16 @@ pub enum ServerMsg {
     Reactions {
         id: u64,
         reactions: Vec<Reaction>,
+    },
+    /// Canaux en écoute ouverte (liste complète). Protocole 9.
+    OpenChannels {
+        ids: Vec<ChannelId>,
+    },
+    /// Quelqu'un écoute un canal ouvert en plus du sien (`None` = plus).
+    /// Protocole 9.
+    Listening {
+        client: ClientId,
+        channel: Option<ChannelId>,
     },
 }
 

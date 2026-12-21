@@ -25,8 +25,15 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
 - **Tchat comme sur Discord** : collez une image, des fichiers ou un long
   texte (envoyé comme document `message.txt`), **tous les émojis en couleur**
   avec recherche, **GIF animés** avec recherche sur GIPHY et collection
-  personnelle, suppression de ses messages (et de ceux des autres pour la
-  modération), Maj+Entrée pour aller à la ligne.
+  personnelle, **réactions par émoji** sur les messages, suppression de ses
+  messages (et de ceux des autres pour la modération), Maj+Entrée pour aller
+  à la ligne.
+- **Chuchoter** : clic droit sur quelqu'un, « Chuchoter », puis maintenez la
+  touche choisie dans les réglages : seule cette personne vous entend, même
+  si elle est dans un autre canal.
+- **Écoute ouverte** : un canal marqué « Écoute ouverte » s'écoute depuis un
+  autre canal, sans le rejoindre ni y être entendu (pratique pendant un
+  stream, dont on peut aussi regarder l'écran).
 - **Poke** : attire l'attention de quelqu'un (son, bannière, fenêtre qui
   tremble). Le petit mot peut être **lu à voix haute** chez lui, avec la voix
   que vous choisissez. Réglable par rôle, et chacun peut refuser les pokes ou
@@ -36,7 +43,9 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   droit pour le renommer ou le défaire.
 - **Héberger depuis l'application** : un onglet dédié démarre le serveur sur
   votre PC, ouvre le port, affiche les adresses à partager et qui est
-  connecté. Le serveur rejoint vos favoris : s'y connecter le redémarre.
+  connecté. Il ne démarre que si vous le demandez. Hébergez-en plusieurs
+  (chacun son port, ses salons et ses membres), et supprimez ceux qui ne
+  servent plus.
 - **Nom de serveur à la place de l'adresse IP** : un serveur se partage sous
   la forme `MonServeur#K7QF2M9XTB`. Vos amis tapent ce nom, jamais votre
   adresse (voir « Noms de serveur » plus bas).
@@ -437,7 +446,13 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   à 100 recherches par heure.
 - Voix du poke : c'est la synthèse vocale du système de celui qui écoute
   (Windows, macOS, `spd-say` ou `espeak` sous Linux, le navigateur pour le
-  client web). L'expéditeur choisit un genre de voix, pas une voix précise.
+  client web). L'expéditeur choisit un genre de voix, pas une voix précise :
+  chaque réglage prend une voix différente du système quand il en a
+  plusieurs (sous Windows, les voix récentes comme Hortense, Julie et Paul
+  comptent), et sinon change nettement la hauteur et le débit.
+- Réactions, chuchotement et écoute ouverte demandent un serveur 0.11 ou
+  plus récent. L'application se connecte toujours aux serveurs 0.10, sans
+  ces trois fonctions.
 - Partage d'écran : la résolution et le nombre d'images par seconde sont
   choisis par celui qui partage. Ceux qui regardent ont le plein écran, le
   volume et la fermeture, mais reçoivent tous le même flux.

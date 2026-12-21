@@ -48,19 +48,56 @@ impl Voice {
         }
     }
 
-    /// Hauteur (-10 à 10) et débit (-10 à 10) appliqués à la voix.
+    /// Hauteur (-10 à 10) et débit (-10 à 10) appliqués à la voix quand on
+    /// ne choisit pas une voix précise du système.
     fn tuning(self) -> (i32, i32) {
         match self {
-            Voice::Female => (0, 0),
-            Voice::Male => (-3, 0),
-            Voice::Deep => (-10, -2),
-            Voice::High => (10, 2),
+            Voice::Female => (2, 0),
+            Voice::Male => (-5, -1),
+            Voice::Deep => (-10, -4),
+            Voice::High => (10, 4),
+        }
+    }
+
+    /// Quelle voix du système prendre, avec quelle hauteur et quel débit,
+    /// selon le nombre de voix féminines et masculines installées pour la
+    /// langue. Les quatre réglages doivent s'entendre nettement : chacun
+    /// prend une voix différente quand il y en a assez, et sinon force
+    /// franchement la hauteur et le débit.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn plan(self, females: usize, males: usize) -> (Pick, i32, i32) {
+        use Pick::{Default, Female as F, Male as M};
+        match self {
+            Voice::Female if females > 0 => (F(0), 0, 0),
+            Voice::Female if males > 0 => (M(0), 5, 1),
+            Voice::Male if males > 0 => (M(0), 0, 0),
+            Voice::Male if females > 0 => (F(0), -5, -1),
+            Voice::Deep if males > 1 => (M(1), -5, -2),
+            Voice::Deep if males > 0 => (M(0), -10, -3),
+            Voice::Deep if females > 0 => (F(0), -10, -4),
+            Voice::High if females > 1 => (F(1), 6, 2),
+            Voice::High if females > 0 => (F(0), 10, 4),
+            Voice::High if males > 0 => (M(0), 10, 4),
+            v => {
+                let (pitch, rate) = v.tuning();
+                (Default, pitch, rate)
+            }
         }
     }
 
     fn female(self) -> bool {
         matches!(self, Voice::Female | Voice::High)
     }
+}
+
+/// Voix du système retenue : la n-ième voix féminine ou masculine de la
+/// langue, ou celle que le système choisit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+enum Pick {
+    Female(usize),
+    Male(usize),
+    Default,
 }
 
 /// Une seule lecture à la fois : les suivantes sont ignorées tant qu'elle dure.
@@ -85,9 +122,16 @@ pub fn speak(text: &str, voice: Voice, english: bool, volume: f32, delay: std::t
     }
 }
 
-/// Texte balisé pour la synthèse vocale de Windows (SAPI).
+/// Texte balisé pour la synthèse vocale de Windows (SAPI). `chosen` : une
+/// voix précise est déjà réglée, seules la hauteur et le débit s'appliquent.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn sapi_markup(text: &str, voice: Voice, english: bool) -> String {
+fn sapi_markup(
+    text: &str,
+    voice: Voice,
+    english: bool,
+    tuning: (i32, i32),
+    chosen: bool,
+) -> String {
     let mut escaped = String::with_capacity(text.len() + 16);
     for c in text.chars() {
         match c {
@@ -99,34 +143,100 @@ fn sapi_markup(text: &str, voice: Voice, english: bool) -> String {
             c => escaped.push(c),
         }
     }
-    let (pitch, rate) = voice.tuning();
+    let (pitch, rate) = tuning;
+    let body =
+        format!("<pitch absmiddle=\"{pitch}\"><rate absspeed=\"{rate}\">{escaped}</rate></pitch>");
+    if chosen {
+        return body;
+    }
     // 40C : français, 409 : anglais. Sans voix de cette langue ou de ce
     // genre, Windows garde sa voix par défaut.
     let language = if english { "409" } else { "40C" };
     let gender = if voice.female() { "Female" } else { "Male" };
-    format!(
-        "<voice required=\"Language={language}\" optional=\"Gender={gender}\">\
-         <pitch absmiddle=\"{pitch}\"><rate absspeed=\"{rate}\">{escaped}</rate></pitch></voice>"
-    )
+    format!("<voice required=\"Language={language}\" optional=\"Gender={gender}\">{body}</voice>")
 }
 
 #[cfg(windows)]
 mod system {
-    use super::Voice;
-    use windows::Win32::Media::Speech::{ISpVoice, SpVoice};
-    use windows::Win32::System::Com::{
-        CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+    use super::{Pick, Voice};
+    use windows::Win32::Media::Speech::{
+        ISpObjectToken, ISpObjectTokenCategory, ISpVoice, SpObjectTokenCategory, SpVoice,
     };
-    use windows::core::PCWSTR;
+    use windows::Win32::System::Com::{
+        CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+        CoUninitialize,
+    };
+    use windows::core::{PCWSTR, w};
 
     /// `SPF_IS_XML` : le texte contient des balises.
     const IS_XML: u32 = 8;
 
+    /// Voix de Windows : celles d'aujourd'hui (OneCore, souvent plusieurs par
+    /// langue) puis les voix classiques.
+    const CATEGORIES: [PCWSTR; 2] = [
+        w!("HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech_OneCore\\Voices"),
+        w!("HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech\\Voices"),
+    ];
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain([0]).collect()
+    }
+
+    /// Nom d'une voix, sans le suffixe des voix classiques, pour ne pas
+    /// compter deux fois la même.
+    unsafe fn name_of(token: &ISpObjectToken) -> String {
+        unsafe {
+            let Ok(key) = token.OpenKey(w!("Attributes")) else {
+                return String::new();
+            };
+            let Ok(p) = key.GetStringValue(w!("Name")) else {
+                return String::new();
+            };
+            let name = p.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(p.0 as *const _));
+            name.trim_end_matches(" Desktop").to_lowercase()
+        }
+    }
+
+    /// Voix installées pour cette langue et ce genre, sans doublon.
+    unsafe fn voices(language: &str, gender: &str) -> Vec<ISpObjectToken> {
+        let required = wide(&format!("Language={language};Gender={gender}"));
+        let mut seen: Vec<String> = Vec::new();
+        let mut out = Vec::new();
+        for category in CATEGORIES {
+            unsafe {
+                let Ok(cat) = CoCreateInstance::<_, ISpObjectTokenCategory>(
+                    &SpObjectTokenCategory,
+                    None,
+                    CLSCTX_ALL,
+                ) else {
+                    continue;
+                };
+                if cat.SetId(category, false).is_err() {
+                    continue;
+                }
+                let Ok(list) = cat.EnumTokens(PCWSTR(required.as_ptr()), PCWSTR::null()) else {
+                    continue;
+                };
+                let mut count = 0u32;
+                if list.GetCount(&mut count).is_err() {
+                    continue;
+                }
+                for i in 0..count {
+                    let Ok(token) = list.Item(i) else { continue };
+                    let name = name_of(&token);
+                    if !name.is_empty() && seen.contains(&name) {
+                        continue;
+                    }
+                    seen.push(name);
+                    out.push(token);
+                }
+            }
+        }
+        out
+    }
+
     pub fn speak(text: &str, voice: Voice, english: bool, volume: f32) -> Result<(), String> {
-        let markup: Vec<u16> = super::sapi_markup(text, voice, english)
-            .encode_utf16()
-            .chain([0])
-            .collect();
         // SAFETY: COM est initialisé puis libéré sur ce fil, qui ne sert qu'à
         // cette lecture ; `markup` se termine par un zéro et vit jusqu'à la
         // fin de l'appel, qui ne rend la main qu'une fois la lecture finie.
@@ -136,7 +246,25 @@ mod system {
                 return Err(format!("{init:?}"));
             }
             let result = (|| -> windows::core::Result<()> {
+                let language = if english { "409" } else { "40C" };
+                let females = voices(language, "Female");
+                let males = voices(language, "Male");
+                let (pick, pitch, rate) = voice.plan(females.len(), males.len());
+                let token = match pick {
+                    Pick::Female(i) => females.get(i),
+                    Pick::Male(i) => males.get(i),
+                    Pick::Default => None,
+                };
                 let sp: ISpVoice = CoCreateInstance(&SpVoice, None, CLSCTX_ALL)?;
+                // Une voix récente refusée par l'ancien moteur : on garde
+                // celle du système, avec la hauteur et le débit.
+                let chosen = token.is_some_and(|t| sp.SetVoice(t).is_ok());
+                let tuning = if chosen {
+                    (pitch, rate)
+                } else {
+                    voice.tuning()
+                };
+                let markup = wide(&super::sapi_markup(text, voice, english, tuning, chosen));
                 sp.SetVolume((volume * 100.0).round() as u16)?;
                 sp.Speak(PCWSTR(markup.as_ptr()), IS_XML, None)
             })();
@@ -171,7 +299,12 @@ mod system {
                 .then_some(())
                 .ok_or_else(|| "say".into());
         }
-        let kind = if voice.female() { "female1" } else { "male1" };
+        let kind = match voice {
+            Voice::Female => "female1",
+            Voice::Male => "male1",
+            Voice::Deep => "male2",
+            Voice::High => "female2",
+        };
         let spd = [
             "-w".to_string(),
             "-l".into(),
@@ -190,7 +323,12 @@ mod system {
         if run("spd-say", &spd) {
             return Ok(());
         }
-        let variant = if voice.female() { "+f3" } else { "+m3" };
+        let variant = match voice {
+            Voice::Female => "+f3",
+            Voice::Male => "+m3",
+            Voice::Deep => "+m7",
+            Voice::High => "+f5",
+        };
         let espeak = [
             "-v".to_string(),
             format!("{language}{variant}"),
@@ -226,7 +364,13 @@ mod tests {
 
     #[test]
     fn markup_escapes_the_message() {
-        let m = sapi_markup("a < b & \"c\" </voice>", Voice::Deep, false);
+        let m = sapi_markup(
+            "a < b & \"c\" </voice>",
+            Voice::Deep,
+            false,
+            Voice::Deep.tuning(),
+            false,
+        );
         assert!(
             m.contains("a &lt; b &amp; &quot;c&quot; &lt;/voice&gt;"),
             "{m}"
@@ -234,6 +378,40 @@ mod tests {
         assert!(m.starts_with("<voice required=\"Language=40C\" optional=\"Gender=Male\">"));
         assert!(m.contains("<pitch absmiddle=\"-10\">"));
         assert_eq!(m.matches("</voice>").count(), 1);
-        assert!(sapi_markup("hi", Voice::High, true).contains("Language=409"));
+        let high = sapi_markup("hi", Voice::High, true, Voice::High.tuning(), false);
+        assert!(high.contains("Language=409"));
+        // Voix déjà choisie : pas de balise de voix, seulement hauteur et débit.
+        let chosen = sapi_markup("hi", Voice::Male, false, (0, 0), true);
+        assert!(!chosen.contains("<voice"), "{chosen}");
+    }
+
+    #[test]
+    fn the_four_voices_differ() {
+        // Quelles que soient les voix installées, deux réglages ne donnent
+        // jamais la même voix avec la même hauteur.
+        for females in 0..4 {
+            for males in 0..4 {
+                let plans: Vec<_> = Voice::ALL.iter().map(|v| v.plan(females, males)).collect();
+                for (i, a) in plans.iter().enumerate() {
+                    for b in &plans[i + 1..] {
+                        assert!(a != b, "{females} f, {males} m : {plans:?}");
+                        if a.0 == b.0 {
+                            assert!((a.1 - b.1).abs() >= 5, "{females} f, {males} m : {plans:?}");
+                        }
+                    }
+                }
+            }
+        }
+        // Avec deux voix de chaque, quatre voix différentes.
+        let picks: Vec<_> = Voice::ALL.iter().map(|v| v.plan(2, 2).0).collect();
+        assert_eq!(
+            picks,
+            [
+                Pick::Female(0),
+                Pick::Male(0),
+                Pick::Male(1),
+                Pick::Female(1)
+            ]
+        );
     }
 }

@@ -83,6 +83,9 @@ pub struct ChannelConfig {
     pub password: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_clients: Option<u32>,
+    /// Écoute ouverte : on peut l'écouter depuis un autre canal.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open_listen: bool,
 }
 
 impl ChannelConfig {
@@ -93,6 +96,7 @@ impl ChannelConfig {
             parent: parent.map(Into::into),
             password: None,
             max_clients: None,
+            open_listen: false,
         }
     }
 }

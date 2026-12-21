@@ -80,13 +80,20 @@ struct Client {
     share: Option<Share>,
     leave_reason: Option<String>,
     accept_pokes: bool,
-    /// Le client comprend les réactions (protocole 9, client web).
+    /// Le client comprend le protocole 9 : réactions, chuchotement, écoute
+    /// ouverte (client 9 ou client web).
     reactions: bool,
+    /// Destinataire de mes chuchotements.
+    whisper: Option<ClientId>,
+    /// Canal ouvert que j'écoute en plus du mien.
+    listening: Option<ChannelId>,
 }
 
 struct Channel {
     info: ChannelInfo,
     password: Option<String>,
+    /// Écoute ouverte aux personnes des autres canaux.
+    open: bool,
 }
 
 struct Inner {
@@ -164,6 +171,7 @@ impl Server {
                             position: rank as u32,
                         },
                         password: ch.password.clone(),
+                        open: ch.open_listen,
                     },
                 );
             }
@@ -203,6 +211,7 @@ impl Server {
                         position: id,
                     },
                     password: ch.password.clone(),
+                    open: ch.open_listen,
                 },
             );
         }
@@ -234,6 +243,7 @@ impl Server {
                         position: id,
                     },
                     password: saved.password.clone(),
+                    open: false,
                 },
             );
         }
@@ -570,6 +580,8 @@ impl Server {
                 leave_reason: None,
                 accept_pokes: true,
                 reactions,
+                whisper: None,
+                listening: None,
             },
         );
 
@@ -589,6 +601,17 @@ impl Server {
         let default = st.default_channel;
         let mut out = vec![welcome];
         out.extend(Self::history_msgs(&st, default, reactions));
+        if reactions {
+            out.push(Self::open_channels_msg(&st));
+            for c in st.clients.values() {
+                if let Some(ch) = c.listening {
+                    out.push(ServerMsg::Listening {
+                        client: c.info.id,
+                        channel: Some(ch),
+                    });
+                }
+            }
+        }
         Ok((id, out))
     }
 
@@ -619,6 +642,130 @@ impl Server {
     // -----------------------------------------------------------------------
 
     /// Clé stable d'un canal pour l'historique : son chemin « Parent/Nom ».
+    fn open_channels_msg(st: &Inner) -> ServerMsg {
+        ServerMsg::OpenChannels {
+            ids: st
+                .channels
+                .values()
+                .filter(|c| c.open)
+                .map(|c| c.info.id)
+                .collect(),
+        }
+    }
+
+    /// Envoie aux clients du protocole 9.
+    fn broadcast_v9_locked(st: &Inner, msg: &ServerMsg) {
+        for c in st.clients.values().filter(|c| c.reactions) {
+            Self::send_to(c, msg);
+        }
+    }
+
+    /// Arrête l'écoute de ceux qui n'ont plus le droit d'écouter leur canal
+    /// (fermé, supprimé, ou rejoint pour de bon).
+    fn check_listeners_locked(st: &mut Inner) {
+        let stale: Vec<ClientId> = st
+            .clients
+            .values()
+            .filter(|c| {
+                c.listening.is_some_and(|l| {
+                    l == c.info.channel || !st.channels.get(&l).is_some_and(|ch| ch.open)
+                })
+            })
+            .map(|c| c.info.id)
+            .collect();
+        for id in stale {
+            if let Some(c) = st.clients.get_mut(&id) {
+                c.listening = None;
+            }
+            Self::broadcast_v9_locked(
+                st,
+                &ServerMsg::Listening {
+                    client: id,
+                    channel: None,
+                },
+            );
+        }
+    }
+
+    /// Choisit à qui vont mes chuchotements.
+    pub fn set_whisper(&self, id: ClientId, target: Option<ClientId>) -> Res {
+        let mut st = self.lock();
+        if target.is_some_and(|t| t == id || !st.clients.contains_key(&t)) {
+            return Err("destinataire du chuchotement inconnu".into());
+        }
+        if let Some(c) = st.clients.get_mut(&id) {
+            c.whisper = target;
+        }
+        Ok(())
+    }
+
+    /// Ouvre ou ferme l'écoute d'un canal depuis les autres canaux.
+    pub fn set_open_listen(&self, id: ClientId, channel: ChannelId, open: bool) -> Res {
+        let mut st = self.lock();
+        let Some(actor) = st.clients.get(&id) else {
+            return Ok(());
+        };
+        let role = actor.info.role;
+        let manage = self.permissions_for(role).manage_channels;
+        let Some(ch) = st.channels.get_mut(&channel) else {
+            return Err("canal inconnu".into());
+        };
+        if (role < Role::Moderator && !manage) || (ch.info.permanent && !manage) {
+            return Err("permission refusée".into());
+        }
+        if ch.open == open {
+            return Ok(());
+        }
+        ch.open = open;
+        let permanent = ch.info.permanent;
+        let msg = Self::open_channels_msg(&st);
+        Self::broadcast_v9_locked(&st, &msg);
+        Self::check_listeners_locked(&mut st);
+        if permanent {
+            Self::save_layout_locked(&mut st);
+        }
+        Ok(())
+    }
+
+    /// Écoute un canal ouvert en plus du sien, ou arrête.
+    pub fn listen(&self, id: ClientId, channel: Option<ChannelId>) -> Res {
+        let mut st = self.lock();
+        let Some(me) = st.clients.get(&id) else {
+            return Ok(());
+        };
+        if let Some(ch) = channel {
+            if !st.channels.get(&ch).is_some_and(|c| c.open) {
+                return Err("ce canal n'est pas en écoute ouverte".into());
+            }
+            if me.info.channel == ch {
+                return Err("vous êtes déjà dans ce canal".into());
+            }
+        }
+        if me.listening == channel {
+            return Ok(());
+        }
+        // L'écoute d'un autre canal arrête les partages d'écran qu'on y regardait.
+        let old = me.listening;
+        if let Some(c) = st.clients.get_mut(&id) {
+            c.listening = channel;
+        }
+        if let Some(old) = old {
+            for c in st.clients.values_mut().filter(|c| c.info.channel == old) {
+                if let Some(share) = c.share.as_mut() {
+                    share.viewers.remove(&id);
+                }
+            }
+        }
+        Self::broadcast_v9_locked(
+            &st,
+            &ServerMsg::Listening {
+                client: id,
+                channel,
+            },
+        );
+        Ok(())
+    }
+
     /// Historique d'un canal, suivi des réactions de ses messages.
     fn history_msgs(st: &Inner, channel: ChannelId, reactions: bool) -> Vec<ServerMsg> {
         let messages = st.store.history(&Self::channel_key(st, channel));
@@ -702,6 +849,7 @@ impl Server {
             c.info.channel = channel;
         }
         Self::broadcast_locked(st, &ServerMsg::ClientMoved { id, channel });
+        Self::check_listeners_locked(st);
         if let Some(c) = st.clients.get(&id) {
             for m in Self::history_msgs(st, channel, c.reactions) {
                 Self::send_to(c, &m);
@@ -773,6 +921,7 @@ impl Server {
             Channel {
                 info,
                 password: password.clone(),
+                open: false,
             },
         );
         if permanent {
@@ -835,6 +984,7 @@ impl Server {
         }
         st.channels.remove(&channel);
         Self::broadcast_locked(&st, &ServerMsg::ChannelDeleted { id: channel });
+        Self::check_listeners_locked(&mut st);
         if permanent {
             st.store.forget_channel(&name, parent_name.as_deref());
             Self::save_layout_locked(&mut st);
@@ -870,6 +1020,7 @@ impl Server {
                     topic: ch.info.topic.clone(),
                     password: ch.password.clone(),
                     max_clients: ch.info.max_clients,
+                    open_listen: ch.open,
                 });
                 todo.push((Some(id), Some(layout.len() - 1)));
             }
@@ -1016,6 +1167,7 @@ impl Server {
             let parent = ch.info.parent;
             st.channels.remove(&id);
             Self::broadcast_locked(st, &ServerMsg::ChannelDeleted { id });
+            Self::check_listeners_locked(st);
             current = parent;
         }
     }
@@ -1354,9 +1506,23 @@ impl Server {
             return;
         }
         let ch = sender.info.channel;
+        let whisper = sender.whisper;
         let packet = VoiceUp::relay(from, datagram);
+        if up.flags & zogmate_proto::VOICE_FLAG_WHISPER != 0 {
+            // Chuchotement : à la seule personne choisie, où qu'elle soit.
+            if let Some(c) = whisper.and_then(|w| st.clients.get(&w))
+                && c.info.id != from
+                && !c.info.deafened
+            {
+                c.link.send_voice(&packet);
+            }
+            return;
+        }
         for c in st.clients.values() {
-            if c.info.id != from && c.info.channel == ch && !c.info.deafened {
+            if c.info.id != from
+                && (c.info.channel == ch || c.listening == Some(ch))
+                && !c.info.deafened
+            {
                 // Échec = client saturé ou parti : on jette le paquet, c'est de la voix.
                 c.link.send_voice(&packet);
             }
@@ -1757,7 +1923,7 @@ impl Server {
         let Some(v) = st.clients.get(&viewer) else {
             return Ok(());
         };
-        let (v_channel, v_link) = (v.info.channel, v.link.clone());
+        let (v_channel, v_link, v_listening) = (v.info.channel, v.link.clone(), v.listening);
         let Some(s) = st.clients.get_mut(&sharer) else {
             return Err("utilisateur déconnecté".into());
         };
@@ -1767,7 +1933,8 @@ impl Server {
             }
             return Ok(());
         }
-        if s.info.channel != v_channel {
+        // Même canal, ou canal en écoute ouverte que j'écoute.
+        if s.info.channel != v_channel && v_listening != Some(s.info.channel) {
             return Err("vous devez être dans le même canal".into());
         }
         let Some(share) = s.share.as_mut() else {

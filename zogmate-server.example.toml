@@ -64,6 +64,7 @@ topic = "Canal d'arrivée"
 
 [[channels]]
 name = "Jeux"
+open_listen = true     # écoute ouverte : s'écoute depuis un autre canal
 
 [[channels]]
 name = "Escouade 1"
