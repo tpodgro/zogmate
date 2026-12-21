@@ -134,3 +134,5 @@ footer { border-top: 1px solid var(--line); padding: 32px 0; }
   .btn, .cards article, .dl-card { transition: none; }
 }
 .two > *, .dl > *, .cards > *, .steps > * { min-width: 0; }
+
+[hidden] { display: none !important; }
