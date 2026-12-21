@@ -599,6 +599,71 @@ fn connects_with_a_server_name() {
             .unwrap();
     });
 
+    // Passerelle web : elle retrouve le serveur par son nom, vérifie son
+    // identité, et refuse de servir de porte vers un réseau privé.
+    rt.block_on(async {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use zogmate_server::gateway::{self, Options};
+        async fn start(allow_private: bool) -> u16 {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let options = Options {
+                allow_private,
+                ..Default::default()
+            };
+            tokio::spawn(gateway::serve(listener, options));
+            port
+        }
+        async fn get(port: u16, path: &str) -> String {
+            let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .unwrap();
+            tcp.write_all(format!("GET {path} HTTP/1.1\r\nHost: essai\r\n\r\n").as_bytes())
+                .await
+                .unwrap();
+            let mut answer = String::new();
+            tcp.read_to_string(&mut answer).await.unwrap();
+            answer
+        }
+        let open = start(true).await;
+        let page = get(open, "/app/").await;
+        assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+        assert!(page.contains("zogmate-gateway"));
+        let by_name = get(open, &format!("/app/gw/Les-copains%23{code}/check")).await;
+        assert!(by_name.contains("\"ok\":true"), "{by_name}");
+        let by_address = get(
+            open,
+            &format!("/app/gw/{}/check", srv.addr.replace(':', "%3A")),
+        )
+        .await;
+        assert!(by_address.contains("\"ok\":true"), "{by_address}");
+        // Un autre serveur publié sous ce nom serait refusé : le code est
+        // l'empreinte du vrai serveur.
+        let other = names::code_of("AB:CD:EF:01:23:45:67:89");
+        names::directory()
+            .unwrap()
+            .publish(&names::server_secret(&other), &[addr])
+            .await
+            .unwrap();
+        let forged = get(open, &format!("/app/gw/Faux%23{other}/check")).await;
+        assert!(forged.contains("n'est pas celui"), "{forged}");
+        // Seules les routes du client web sont relayées.
+        let route = get(open, &format!("/app/gw/Les-copains%23{code}/admin")).await;
+        assert!(route.starts_with("HTTP/1.1 404"), "{route}");
+        // Une passerelle publique ne donne pas accès à la machine ni au
+        // réseau local.
+        let closed = start(false).await;
+        let private = get(
+            closed,
+            &format!("/app/gw/{}/check", srv.addr.replace(':', "%3A")),
+        )
+        .await;
+        assert!(
+            private.contains("pas joignable depuis Internet"),
+            "{private}"
+        );
+    });
+
     // Même annuaire d'essai : appairage d'un deuxième appareil par code.
     {
         use zogmate_client::account::{self, Bundle};

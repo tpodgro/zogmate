@@ -4,15 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Zogmate</title>
-<link rel="icon" href="/icon.png">
-<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div id="login" class="screen">
   <form id="login-form" class="card">
-    <img src="/icon.png" alt="" width="84" height="84">
+    <img src="icon.png" alt="" width="84" height="84">
     <h1>Zogmate</h1>
     <p id="login-server" class="muted">Rejoindre le serveur depuis votre navigateur</p>
+    <label id="server-row" hidden>Serveur<input id="server" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="MonServeur#K7QF2M9XTB ou adresse"></label>
     <label>Pseudo<input id="nick" maxlength="32" autocomplete="nickname" required></label>
     <label>Mot de passe du serveur <span class="muted">(si demandé)</span><input id="password" type="password" autocomplete="off"></label>
     <button class="primary big" type="submit">Rejoindre</button>
@@ -23,7 +24,7 @@
 
 <div id="app" class="screen" hidden>
   <nav id="rail">
-    <img class="rail-logo" src="/icon.png" alt="Zogmate" width="44" height="44">
+    <img class="rail-logo" src="icon.png" alt="Zogmate" width="44" height="44">
     <div class="rail-sep"></div>
     <div class="rail-item active" id="rail-server"></div>
     <div class="grow"></div>
@@ -87,6 +88,6 @@
 <div id="toasts"></div>
 <div id="drop" hidden><div class="drop-frame"><div class="drop-icon"></div><div id="drop-title"></div><div id="drop-sub"></div></div></div>
 <div id="drag-ghost" hidden></div>
-<script src="/app.js"></script>
+<script src="app.js"></script>
 </body>
 </html>

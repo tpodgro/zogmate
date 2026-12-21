@@ -88,6 +88,13 @@ jobs:
             zogmate-server.example.toml "zogmate-server-$V/"
           cp deploy/install.sh deploy/uninstall.sh "zogmate-server-$V/deploy/"
           tar czf dist/zogmate-server-linux-x86_64.tar.gz "zogmate-server-$V"
+      - name: Archive du site et de la passerelle web
+        run: |
+          V="${TAG#v}"
+          mkdir -p "zogmate-web-$V"
+          cp target/x86_64-unknown-linux-musl/release/zogmate-web deploy/install-web.sh "zogmate-web-$V/"
+          cp -r docs "zogmate-web-$V/site"
+          tar czf dist/zogmate-web-linux-x86_64.tar.gz "zogmate-web-$V"
       - uses: actions/upload-artifact@v4
         with:
           name: linux

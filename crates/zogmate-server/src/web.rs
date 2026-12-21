@@ -32,21 +32,21 @@ use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 use zogmate_proto::{ClientId, ClientMsg, MAX_CLIENT_FRAME, ServerMsg};
 
-const INDEX_HTML: &str = include_str!("../web/index.html");
-const APP_JS: &str = include_str!("../web/app.js");
-const STYLE_CSS: &str = include_str!("../web/style.css");
-const WORKLET_JS: &str = include_str!("../web/worklet.js");
-const ICON_PNG: &[u8] = include_bytes!("../web/icon.png");
+pub(crate) const INDEX_HTML: &str = include_str!("../web/index.html");
+pub(crate) const APP_JS: &str = include_str!("../web/app.js");
+pub(crate) const STYLE_CSS: &str = include_str!("../web/style.css");
+pub(crate) const WORKLET_JS: &str = include_str!("../web/worklet.js");
+pub(crate) const ICON_PNG: &[u8] = include_bytes!("../web/icon.png");
 
 /// Connexions HTTP simultanées au maximum (protection mémoire).
 const MAX_CONNECTIONS: usize = 1024;
 const MAX_HEAD: usize = 16 * 1024;
 const HEAD_TIMEOUT: Duration = Duration::from_secs(20);
 
-const SECURITY_HEADERS: &str = "X-Content-Type-Options: nosniff\r\n\
+pub(crate) const SECURITY_HEADERS: &str = "X-Content-Type-Options: nosniff\r\n\
 Referrer-Policy: no-referrer\r\n\
 X-Frame-Options: DENY\r\n";
-const PAGE_CSP: &str = "Content-Security-Policy: default-src 'self'; img-src 'self' blob: data:; \
+pub(crate) const PAGE_CSP: &str = "Content-Security-Policy: default-src 'self'; img-src 'self' blob: data:; \
 media-src 'self' blob:; connect-src 'self' wss:; style-src 'self' 'unsafe-inline'; \
 frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n";
 

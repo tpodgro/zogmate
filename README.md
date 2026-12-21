@@ -218,6 +218,34 @@ sudo journalctl -u zogmate | grep CLÉ     # retrouver la clé administrateur
 sudoedit /var/lib/zogmate/zogmate-server.toml && sudo systemctl restart zogmate
 ```
 
+### Site et client web sur un VPS
+
+`zogmate-web` sert le site de présentation et un client web public : vos
+visiteurs ouvrent `https://votre.domaine/app/`, tapent un nom de serveur
+(`MonServeur#K7QF2M9XTB`) ou une adresse, et discutent sans rien installer et
+sans avertissement de certificat. Un lien `https://votre.domaine/app/?s=NOM`
+ouvre directement un serveur.
+
+```sh
+tar xzf zogmate-web-linux-x86_64.tar.gz && cd zogmate-web-*
+sudo ./install-web.sh votre.domaine
+```
+
+Le script installe un service systemd qui écoute en local, et s'occupe du
+certificat HTTPS avec Caddy si les ports 80 et 443 sont libres ; sinon il
+affiche le bloc à ajouter à votre nginx ou à votre Caddy.
+
+À savoir :
+
+- la passerelle retrouve le serveur dans l'annuaire et, pour un nom de
+  serveur, vérifie que c'est bien lui (le code du nom est l'empreinte de son
+  certificat). Une adresse IP seule ne permet pas cette vérification ;
+- ce qu'elle relaie (voix, messages, fichiers, écrans) passe par votre VPS,
+  qui le voit en clair et en paie le débit. L'application installée, elle, se
+  connecte toujours directement au serveur ;
+- elle refuse les adresses privées ou locales, pour ne pas servir de porte
+  d'entrée vers le réseau du VPS.
+
 ### Avec Docker
 
 ```sh

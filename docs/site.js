@@ -51,3 +51,13 @@
     });
   });
 })();
+
+// Le client web (« Utiliser dans le navigateur ») n'existe que là où la
+// passerelle zogmate-web sert ce site : ailleurs (GitHub Pages, fichier
+// ouvert depuis le disque), ses liens restent cachés.
+(function () {
+  var served = location.protocol.indexOf('http') === 0 && !/\.github\.io$/.test(location.hostname);
+  if (!served) return;
+  var links = document.querySelectorAll('.webapp');
+  for (var i = 0; i < links.length; i++) links[i].hidden = false;
+})();

@@ -16,6 +16,12 @@ const store = {
   set(k, v) { try { localStorage.setItem('zog.' + k, JSON.stringify(v)); } catch { /* stockage indisponible */ } },
 };
 
+// Passerelle : la page est servie par un site public qui relaie vers le
+// serveur choisi (son nom ou son adresse est dans l'adresse de la page).
+const GATEWAY = !!document.querySelector('meta[name="zogmate-gateway"]');
+let TARGET = GATEWAY ? (new URLSearchParams(location.search).get('s') || '').trim() : '';
+const api = (path) => (GATEWAY ? `gw/${encodeURIComponent(TARGET)}/${path}` : path);
+
 const VOICE = 1, SCREEN = 2, FLAG_END = 1;
 const ROLE_RANK = { Member: 0, Moderator: 1, Admin: 2 };
 const ROLE_DEFAULT = { Member: 'Membre', Moderator: 'Modérateur', Admin: 'Administrateur' };
@@ -124,10 +130,13 @@ function applyTheme() {
 
 // --- Connexion ----------------------------------------------------------------
 function secret() {
-  let s = store.get('secret', '');
+  // Un secret par serveur derrière une passerelle : un serveur ne doit pas
+  // pouvoir se faire passer pour vous sur un autre.
+  const key = GATEWAY ? `secret:${TARGET.toLowerCase()}` : 'secret';
+  let s = store.get(key, '');
   if (!/^[0-9a-f]{64}$/.test(s)) {
     s = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, '0')).join('');
-    store.set('secret', s);
+    store.set(key, s);
   }
   return s;
 }
@@ -138,7 +147,10 @@ function send(msg) {
 
 function connect(nickname, password) {
   S.closing = false;
-  const ws = new WebSocket(`wss://${location.host}/ws`);
+  const url = new URL(api('ws'), document.baseURI);
+  url.protocol = url.protocol === 'http:' ? 'ws:' : 'wss:';
+  url.search = '';
+  const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
   S.ws = ws;
   ws.onopen = () => ws.send(JSON.stringify({ nickname, password: password || null, secret: secret() }));
@@ -669,7 +681,7 @@ function pokeDialog(u) {
 
 function serverMenu(ev) {
   openMenu(ev, (m) => {
-    m.item('Copier le lien navigateur', () => copy(location.origin, 'Lien navigateur copié.'));
+    m.item('Copier le lien navigateur', () => copy(GATEWAY ? location.href : location.origin, 'Lien navigateur copié.'));
     m.sep();
     m.item('Utiliser une clé de privilège…', () => dialog('Clé de privilège', (card, ok) => {
       card.append(el('div', 'muted', 'Clé affichée par le serveur à son premier lancement : elle donne le rôle administrateur.'));
@@ -1067,7 +1079,7 @@ function fmtTime(secs) {
 }
 
 function attachment(file, box, stick) {
-  const url = `/file/${file.id}?t=${S.token}`;
+  const url = `${api(`file/${file.id}`)}?t=${S.token}`;
   const scroll = () => { if (stick) box.scrollTop = box.scrollHeight; };
   if (['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp'].includes(file.mime)) {
     const img = el('img'); img.src = url; img.alt = file.name; img.loading = 'lazy';
@@ -1190,7 +1202,7 @@ function uploadFile(file) {
   line.append(bar, label);
   $('uploads').append(line);
   const xhr = new XMLHttpRequest();
-  xhr.open('POST', `/upload?t=${S.token}&name=${encodeURIComponent(file.name)}`);
+  xhr.open('POST', `${api('upload')}?t=${S.token}&name=${encodeURIComponent(file.name)}`);
   xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
   xhr.upload.onprogress = (e) => {
     if (!e.lengthComputable) return;
@@ -1343,7 +1355,7 @@ async function startMic() {
   }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
-    await audio.audioWorklet.addModule('/worklet.js');
+    await audio.audioWorklet.addModule('worklet.js');
     const src = audio.createMediaStreamSource(stream);
     const node = new AudioWorkletNode(audio, 'zog-capture', { numberOfInputs: 1, numberOfOutputs: 1 });
     const sink = audio.createGain();
@@ -1578,12 +1590,52 @@ setIcon($('btn-people'), 'people');
 setIcon($('btn-file'), 'clip');
 document.querySelector('.drop-icon').append(icon('download', 48));
 $('nick').value = store.get('nick', '');
+if (GATEWAY) {
+  $('server-row').hidden = false;
+  $('server').required = true;
+  $('server').value = TARGET || store.get('server', '');
+  $('login-server').textContent = 'Rejoindre un serveur depuis votre navigateur';
+}
+
+// Passerelle : vérifie que le serveur demandé existe et répond, et garde son
+// nom dans l'adresse de la page pour qu'elle puisse être partagée.
+async function chooseServer() {
+  TARGET = $('server').value.trim();
+  if (!TARGET) return false;
+  const fail = (text) => {
+    const err = $('login-error');
+    err.textContent = text;
+    err.hidden = false;
+    return false;
+  };
+  let answer;
+  try {
+    answer = await (await fetch(api('check'), { cache: 'no-store' })).json();
+  } catch {
+    return fail('La passerelle ne répond pas. Réessayez dans un instant.');
+  }
+  if (!answer.ok) {
+    const why = answer.error || 'serveur injoignable';
+    return fail(why[0].toUpperCase() + why.slice(1) + '.');
+  }
+  store.set('server', TARGET);
+  history.replaceState(null, '', `?s=${encodeURIComponent(TARGET)}`);
+  return true;
+}
+
 $('login-form').onsubmit = async (e) => {
   e.preventDefault();
   const nickname = $('nick').value.trim();
   if (!nickname) return;
   store.set('nick', nickname);
   $('login-error').hidden = true;
+  if (GATEWAY) {
+    const button = $('login-form').querySelector('button[type="submit"]');
+    button.disabled = true;
+    const found = await chooseServer();
+    button.disabled = false;
+    if (!found) return;
+  }
   try { await startAudio(); } catch { /* le son démarrera au prochain clic */ }
   S.muted = true; S.deafened = false; S.micOk = false;
   connect(nickname, $('password').value);

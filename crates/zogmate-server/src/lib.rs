@@ -2,6 +2,7 @@
 
 pub mod config;
 mod conn;
+pub mod gateway;
 pub mod host;
 pub mod link;
 pub mod names;
