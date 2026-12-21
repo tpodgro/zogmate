@@ -185,6 +185,8 @@ pub fn apply(ctx: &egui::Context, id: &str) {
     v.hyperlink_color = p.accent;
     v.selection.bg_fill = mix(p.chat, p.accent, 0.45);
     v.selection.stroke = Stroke::new(1.0_f32, p.strong);
+    // Curseur « main » sur tout ce qui se clique, comme dans un navigateur.
+    v.interact_cursor = Some(egui::CursorIcon::PointingHand);
     v.warn_fg_color = p.gold;
     v.error_fg_color = p.red;
     let radius = CornerRadius::same(8);
@@ -201,7 +203,8 @@ pub fn apply(ctx: &egui::Context, id: &str) {
     w.inactive.corner_radius = radius;
     w.hovered.bg_fill = p.hover;
     w.hovered.weak_bg_fill = p.hover;
-    w.hovered.bg_stroke = Stroke::NONE;
+    // Survol bien visible : fond plus clair et fin liseré.
+    w.hovered.bg_stroke = Stroke::new(1.0_f32, mix(p.hover, p.strong, 0.22));
     w.hovered.fg_stroke = Stroke::new(1.0_f32, p.strong);
     w.hovered.corner_radius = radius;
     w.hovered.expansion = 0.0;

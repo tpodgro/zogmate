@@ -93,9 +93,13 @@ struct ServerView {
     clients: HashMap<ClientId, ClientInfo>,
     perms: Permissions,
     channel_log: Vec<Line>,
+    /// Messages envoyés à tout le serveur (onglet « Tout le serveur »).
+    server_log: Vec<Line>,
+    channel_unread: u32,
+    server_unread: u32,
     dms: BTreeMap<ClientId, Dm>,
-    /// Conversation affichée : `None` = canal courant, sinon message privé.
-    active_dm: Option<ClientId>,
+    /// Conversation affichée.
+    tab: ChatTab,
     watching: HashSet<ClientId>,
     sharing: bool,
     bans: Option<Vec<BanInfo>>,
@@ -129,6 +133,15 @@ impl ServerView {
             .map(|c| c.nickname.clone())
             .unwrap_or_else(|| "?".into())
     }
+}
+
+/// Onglets de discussion, identiques à ceux du client web.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum ChatTab {
+    #[default]
+    Channel,
+    Server,
+    Dm(ClientId),
 }
 
 enum ImgState {
@@ -527,8 +540,11 @@ impl App {
                 clients: clients.into_iter().map(|c| (c.id, c)).collect(),
                 perms: permissions,
                 channel_log: Vec::new(),
+                server_log: Vec::new(),
+                channel_unread: 0,
+                server_unread: 0,
                 dms: BTreeMap::new(),
-                active_dm: None,
+                tab: ChatTab::Channel,
                 watching: HashSet::new(),
                 sharing: false,
                 bans: None,
@@ -592,8 +608,8 @@ impl App {
                     && let Some(dm) = v.dms.remove(&old)
                 {
                     v.dms.insert(c.id, dm);
-                    if v.active_dm == Some(old) {
-                        v.active_dm = Some(c.id);
+                    if v.tab == ChatTab::Dm(old) {
+                        v.tab = ChatTab::Dm(c.id);
                     }
                 }
                 v.clients.insert(c.id, c);
@@ -625,6 +641,7 @@ impl App {
                     if id == v.me {
                         // Nouveau canal : l'historique arrive juste après.
                         v.channel_log.clear();
+                        v.channel_unread = 0;
                         v.watching.clear();
                         v.sharing = false;
                         self.textures.clear();
@@ -691,17 +708,31 @@ impl App {
                 }
                 let mine = m.from == v.me;
                 match m.target.clone() {
-                    ChatTarget::Channel(_) | ChatTarget::Server => {
+                    ChatTarget::Channel(_) => {
                         // Dans le canal : un son seulement si on regarde ailleurs.
-                        if !mine && messages && (!focused || v.active_dm.is_some()) {
+                        let shown = v.tab == ChatTab::Channel;
+                        if !mine && messages && (!focused || !shown) {
                             controls.play(Sound::Message);
                         }
+                        if !mine && !shown {
+                            v.channel_unread += 1;
+                        }
                         v.channel_log.push(Line::Msg(m))
+                    }
+                    ChatTarget::Server => {
+                        let shown = v.tab == ChatTab::Server;
+                        if !mine && messages && (!focused || !shown) {
+                            controls.play(Sound::Message);
+                        }
+                        if !mine && !shown {
+                            v.server_unread += 1;
+                        }
+                        v.server_log.push(Line::Msg(m))
                     }
                     ChatTarget::Client(to) => {
                         let other = if mine { to } else { m.from };
                         let name = v.nick(other);
-                        let unread = v.active_dm != Some(other) && !mine;
+                        let unread = v.tab != ChatTab::Dm(other) && !mine;
                         if !mine && messages {
                             controls.play(Sound::Message);
                         }
@@ -904,9 +935,10 @@ impl App {
 
     fn chat_target(&self) -> Option<ChatTarget> {
         let v = self.view.as_ref()?;
-        Some(match v.active_dm {
-            Some(id) => ChatTarget::Client(id),
-            None => ChatTarget::Channel(v.my_channel()),
+        Some(match v.tab {
+            ChatTab::Dm(id) => ChatTarget::Client(id),
+            ChatTab::Server => ChatTarget::Server,
+            ChatTab::Channel => ChatTarget::Channel(v.my_channel()),
         })
     }
 
@@ -1012,6 +1044,7 @@ impl eframe::App for App {
         self.ui_settings(ctx);
         self.ui_dialog(ctx);
         self.ui_toasts(ctx);
+        self.ui_drop_overlay(ctx);
     }
 }
 
@@ -1241,9 +1274,8 @@ impl App {
                                         let button = egui::Button::new(
                                             RichText::new(label).color(Color32::WHITE).size(15.0),
                                         )
-                                        .fill(p.accent)
                                         .min_size(egui::vec2(170.0, 36.0));
-                                        if ui.add(button).clicked() {
+                                        if tinted(ui, true, p.accent, button).clicked() {
                                             do_connect = true;
                                         }
                                         if server_exe().is_some()
@@ -1330,9 +1362,8 @@ impl App {
                                                 ui.horizontal(|ui| {
                                                     let b1 = egui::Button::new(
                                                         RichText::new("Rejoindre").color(Color32::WHITE),
-                                                    )
-                                                    .fill(p.accent);
-                                                    if ui.add_enabled(!self.connecting, b1).clicked() {
+                                                    );
+                                                    if tinted(ui, !self.connecting, p.accent, b1).clicked() {
                                                         join = Some(i);
                                                     }
                                                     if ui.button("Modifier").clicked() {
@@ -1588,7 +1619,7 @@ impl App {
                                 let mut sub =
                                     format!("{count} connecté{}", if count > 1 { "s" } else { "" });
                                 if role > Role::Member {
-                                    sub.push_str(&format!(" · vous êtes {}", role.label()));
+                                    sub.push_str(&format!(" · {}", role.label()));
                                 }
                                 ui.label(RichText::new(sub).color(p.dim).small());
                             });
@@ -1636,6 +1667,9 @@ impl App {
                     });
             });
 
+        if let Some(v) = &self.view {
+            drag_ghost(ctx, v);
+        }
         for a in actions {
             self.apply(a);
         }
@@ -1797,6 +1831,9 @@ impl App {
                                 for c in list {
                                     let sub = v.channel_name(c.channel);
                                     let r = person_row(ui, &c.nickname, &sub, friends.contains(&c.identity), Some(true));
+                                    if c.id == v.me || can_move(v, c) {
+                                        r.dnd_set_drag_payload(DragUser(c.id));
+                                    }
                                     if c.id != v.me {
                                         if r.double_clicked() {
                                             actions.push(Action::OpenDm(c.id));
@@ -1850,9 +1887,8 @@ impl App {
                                             ui.horizontal(|ui| {
                                                 let ok = egui::Button::new(
                                                     RichText::new("Accepter").color(Color32::WHITE),
-                                                )
-                                                .fill(p.accent);
-                                                if ui.add(ok).clicked() {
+                                                );
+                                                if tinted(ui, true, p.accent, ok).clicked() {
                                                     actions.push(Action::AnswerFriend(*id, true));
                                                 }
                                                 if ui.button("Refuser").clicked() {
@@ -2018,7 +2054,7 @@ impl App {
                     dm.name = name;
                     dm.identity = identity;
                     dm.unread = 0;
-                    v.active_dm = Some(id);
+                    v.tab = ChatTab::Dm(id);
                     self.scroll_to_bottom = true;
                 }
             }
@@ -2197,54 +2233,57 @@ impl App {
     fn ui_chat(&mut self, ui: &mut egui::Ui) {
         let p = pal();
         let mut file_actions: Vec<(bool, FileInfo)> = Vec::new();
-        let mut switch_to: Option<Option<ClientId>> = None;
+        let mut switch_to: Option<ChatTab> = None;
         let mut close_dm = None;
         let mut pick_files = false;
         let mut send_now = false;
         let mut toggle_people = false;
 
-        // En-tête : conversation en cours, onglets des messages privés.
+        // En-tête : onglets (canal, tout le serveur, messages privés).
         if let Some(v) = &self.view {
             let head = egui::vec2(ui.available_width(), 32.0);
             ui.allocate_ui_with_layout(
                 head,
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
-                    let label = format!("# {}", v.channel_name(v.my_channel()));
-                    let selected = v.active_dm.is_none();
-                    let text = if selected {
-                        bold(label, 15.0)
-                    } else {
-                        RichText::new(label).color(p.dim).size(15.0)
-                    };
-                    if ui
-                        .add(egui::Button::new(text).fill(if selected {
-                            p.raised
-                        } else {
-                            Color32::TRANSPARENT
-                        }))
-                        .clicked()
-                    {
-                        switch_to = Some(None);
-                    }
-                    for (id, dm) in &v.dms {
-                        let selected = v.active_dm == Some(*id);
-                        let mut text = if selected {
-                            bold(format!("@ {}", dm.name), 14.5)
-                        } else {
-                            RichText::new(format!("@ {}", dm.name)).color(p.dim)
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let mut chat_tab =
+                        |ui: &mut egui::Ui, tab: ChatTab, label: String, unread: u32| {
+                            let selected = v.tab == tab;
+                            let text = if unread > 0 && !selected {
+                                bold(format!("{label}  {unread}"), 14.5).color(p.accent)
+                            } else if selected {
+                                bold(label, 14.5)
+                            } else {
+                                RichText::new(label).color(p.dim).size(14.5)
+                            };
+                            let r = tinted(ui, true, ghost(selected), egui::Button::new(text));
+                            if r.clicked() {
+                                switch_to = Some(tab);
+                            }
+                            r
                         };
-                        if dm.unread > 0 {
-                            text =
-                                bold(format!("@ {}  {}", dm.name, dm.unread), 14.5).color(p.accent);
-                        }
-                        let r = ui.add(egui::Button::new(text).fill(if selected {
-                            p.raised
-                        } else {
-                            Color32::TRANSPARENT
-                        }));
-                        if r.clicked() {
-                            switch_to = Some(Some(*id));
+                    chat_tab(
+                        ui,
+                        ChatTab::Channel,
+                        format!("# {}", v.channel_name(v.my_channel())),
+                        v.channel_unread,
+                    )
+                    .on_hover_text("Discussion du canal où vous êtes");
+                    chat_tab(
+                        ui,
+                        ChatTab::Server,
+                        "Tout le serveur".into(),
+                        v.server_unread,
+                    )
+                    .on_hover_text("Message visible par toutes les personnes connectées");
+                    for (id, dm) in &v.dms {
+                        let r = chat_tab(ui, ChatTab::Dm(*id), format!("@ {}", dm.name), dm.unread)
+                            .on_hover_text(
+                                "Message privé (clic du milieu ou clic droit pour fermer)",
+                            );
+                        if r.middle_clicked() {
+                            close_dm = Some(*id);
                         }
                         r.context_menu(|ui| {
                             if ui.button("Fermer la conversation").clicked() {
@@ -2255,12 +2294,7 @@ impl App {
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let on = self.settings.show_people;
-                        if ui
-                            .add(egui::Button::new("👥").fill(if on {
-                                p.raised
-                            } else {
-                                Color32::TRANSPARENT
-                            }))
+                        if tinted(ui, true, ghost(on), egui::Button::new("👥"))
                             .on_hover_text("Afficher ou masquer les membres et les amis")
                             .clicked()
                         {
@@ -2315,9 +2349,12 @@ impl App {
                     );
                 }
                 let hint = match &self.view {
-                    Some(v) => match v.active_dm {
-                        Some(id) => format!("Message privé pour {}…", v.nick(id)),
-                        None => format!("Écrire dans # {}…", v.channel_name(v.my_channel())),
+                    Some(v) => match v.tab {
+                        ChatTab::Dm(id) => format!("Écrire à @ {}…", v.nick(id)),
+                        ChatTab::Server => "Écrire à tout le serveur…".to_string(),
+                        ChatTab::Channel => {
+                            format!("Écrire dans # {}…", v.channel_name(v.my_channel()))
+                        }
                     },
                     None => String::new(),
                 };
@@ -2328,14 +2365,14 @@ impl App {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             let can_upload = self.view.as_ref().is_some_and(|v| v.perms.upload);
-                            if ui
-                                .add_enabled(
-                                    can_upload,
-                                    egui::Button::new(RichText::new("📎").size(16.0))
-                                        .fill(Color32::TRANSPARENT),
-                                )
-                                .on_hover_text("Envoyer un fichier (ou glissez-le dans la fenêtre)")
-                                .clicked()
+                            if tinted(
+                                ui,
+                                can_upload,
+                                Color32::TRANSPARENT,
+                                egui::Button::new(RichText::new("📎").size(16.0)),
+                            )
+                            .on_hover_text("Envoyer un fichier (ou glissez-le dans la fenêtre)")
+                            .clicked()
                             {
                                 pick_files = true;
                             }
@@ -2357,13 +2394,9 @@ impl App {
                                     Color32::WHITE
                                 } else {
                                     p.dim
-                                }))
-                                .fill(if ready {
-                                    p.accent
-                                } else {
-                                    p.hover
-                                });
-                            if ui.add(button).clicked() {
+                                }));
+                            let base = if ready { p.accent } else { p.hover };
+                            if tinted(ui, true, base, button).clicked() {
                                 send_now = true;
                             }
                         });
@@ -2374,9 +2407,17 @@ impl App {
         // Messages.
         let stick = std::mem::take(&mut self.scroll_to_bottom);
         let Some(v) = &self.view else { return };
-        let lines: &[Line] = match v.active_dm {
-            Some(id) => v.dms.get(&id).map(|d| d.lines.as_slice()).unwrap_or(&[]),
-            None => &v.channel_log,
+        let lines: &[Line] = match v.tab {
+            ChatTab::Dm(id) => v.dms.get(&id).map(|d| d.lines.as_slice()).unwrap_or(&[]),
+            ChatTab::Server => &v.server_log,
+            ChatTab::Channel => &v.channel_log,
+        };
+        let empty_hint = match v.tab {
+            ChatTab::Server => {
+                "Aucun message pour tout le serveur. Ce que vous écrivez ici est vu par tous les connectés."
+            }
+            ChatTab::Dm(_) => "Aucun message privé pour l'instant.",
+            ChatTab::Channel => "Aucun message pour l'instant. Dites bonjour !",
         };
         let images = &self.images;
         let area = egui::ScrollArea::vertical()
@@ -2387,9 +2428,7 @@ impl App {
             if lines.is_empty() {
                 ui.add_space(30.0);
                 ui.vertical_centered(|ui| {
-                    ui.label(
-                        RichText::new("Aucun message pour l'instant. Dites bonjour !").color(p.dim),
-                    );
+                    ui.label(RichText::new(empty_hint).color(p.dim));
                 });
             }
             let mut last_author: Option<(String, u64)> = None;
@@ -2415,7 +2454,7 @@ impl App {
                         }
                         ui.horizontal_top(|ui| {
                             if grouped {
-                                ui.add_space(38.0);
+                                ui.add_space(38.0 + ui.spacing().item_spacing.x);
                             } else {
                                 avatar(ui, &m.from_name, 38.0, false);
                             }
@@ -2430,13 +2469,6 @@ impl App {
                                         ui.label(
                                             RichText::new(fmt_time(m.time)).color(p.dim).small(),
                                         );
-                                        if m.target == ChatTarget::Server {
-                                            ui.label(
-                                                RichText::new("annonce serveur")
-                                                    .color(p.accent)
-                                                    .small(),
-                                            );
-                                        }
                                     });
                                 }
                                 if !m.text.is_empty() {
@@ -2461,9 +2493,15 @@ impl App {
 
         if let Some(to) = switch_to {
             if let Some(v) = &mut self.view {
-                v.active_dm = to;
-                if let Some(dm) = to.and_then(|id| v.dms.get_mut(&id)) {
-                    dm.unread = 0;
+                v.tab = to;
+                match to {
+                    ChatTab::Channel => v.channel_unread = 0,
+                    ChatTab::Server => v.server_unread = 0,
+                    ChatTab::Dm(id) => {
+                        if let Some(dm) = v.dms.get_mut(&id) {
+                            dm.unread = 0;
+                        }
+                    }
                 }
             }
             self.scroll_to_bottom = true;
@@ -2472,8 +2510,8 @@ impl App {
             && let Some(v) = &mut self.view
         {
             v.dms.remove(&id);
-            if v.active_dm == Some(id) {
-                v.active_dm = None;
+            if v.tab == ChatTab::Dm(id) {
+                v.tab = ChatTab::Channel;
             }
         }
         if pick_files
@@ -2892,9 +2930,9 @@ impl App {
                             });
                         ui.separator();
                         ui.horizontal(|ui| {
-                            let accept = egui::Button::new("J'accepte")
-                                .fill(pal().accent.gamma_multiply(0.8));
-                            if ui.add(accept).clicked() {
+                            let accept =
+                                egui::Button::new(RichText::new("J'accepte").color(Color32::WHITE));
+                            if tinted(ui, true, pal().accent, accept).clicked() {
                                 if let Some(v) = &self.view {
                                     self.settings
                                         .accepted_rules
@@ -3075,6 +3113,75 @@ impl App {
         }
     }
 
+    /// Voile affiché pendant qu'on survole la fenêtre avec des fichiers.
+    fn ui_drop_overlay(&self, ctx: &egui::Context) {
+        let count = ctx.input(|i| i.raw.hovered_files.len());
+        if count == 0 && std::env::var_os("ZOGSPEAK_TEST_DROP").is_none() {
+            return;
+        }
+        let p = pal();
+        let (title, sub) = match &self.view {
+            Some(v) if !v.perms.upload => (
+                "Envoi de fichiers désactivé".to_string(),
+                "Ce serveur n'accepte pas les fichiers.".to_string(),
+            ),
+            Some(v) => {
+                let dest = match v.tab {
+                    ChatTab::Channel => format!("# {}", v.channel_name(v.my_channel())),
+                    ChatTab::Server => "tout le serveur".to_string(),
+                    ChatTab::Dm(id) => format!("@ {}", v.nick(id)),
+                };
+                (
+                    format!("Déposez pour envoyer dans {dest}"),
+                    "Images, vidéos, sons ou tout autre fichier".to_string(),
+                )
+            }
+            None => (
+                "Rejoignez d'abord un serveur".to_string(),
+                "Les fichiers s'envoient dans une discussion.".to_string(),
+            ),
+        };
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::new("drop_overlay"),
+        ));
+        let screen = ctx.screen_rect();
+        painter.rect_filled(
+            screen,
+            0.0,
+            theme::mix(p.rail, p.accent, 0.25).gamma_multiply(0.92),
+        );
+        let frame = screen.shrink(18.0);
+        painter.rect_stroke(
+            frame,
+            18.0,
+            egui::Stroke::new(3.0_f32, p.accent),
+            egui::StrokeKind::Inside,
+        );
+        let c = screen.center();
+        painter.text(
+            c - egui::vec2(0.0, 44.0),
+            egui::Align2::CENTER_CENTER,
+            "⬇",
+            egui::FontId::proportional(44.0),
+            p.strong,
+        );
+        painter.text(
+            c + egui::vec2(0.0, 8.0),
+            egui::Align2::CENTER_CENTER,
+            title,
+            egui::FontId::new(22.0, egui::FontFamily::Name("bold".into())),
+            p.strong,
+        );
+        painter.text(
+            c + egui::vec2(0.0, 38.0),
+            egui::Align2::CENTER_CENTER,
+            sub,
+            egui::FontId::proportional(14.0),
+            p.text,
+        );
+    }
+
     fn ui_toasts(&mut self, ctx: &egui::Context) {
         self.toasts
             .retain(|t| t.at.elapsed() < Duration::from_secs(if t.error { 8 } else { 5 }));
@@ -3157,12 +3264,18 @@ fn draw_channels(
         let width = ui.available_width();
         let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::click());
         let row = rect.with_min_x(rect.left() + indent);
-        if current {
-            ui.painter().rect_filled(row, 8.0, p.raised);
+        // Le fond est décidé après les membres : un utilisateur glissé au-dessus
+        // de n'importe quelle ligne du canal met tout le canal en évidence.
+        let bg = ui.painter().add(egui::Shape::Noop);
+        let base_fill = if current {
+            Some(p.raised)
         } else if r.hovered() {
-            ui.painter()
-                .rect_filled(row, 8.0, theme::mix(p.panel, p.raised, 0.6));
-        }
+            Some(theme::mix(p.panel, p.raised, 0.6))
+        } else {
+            None
+        };
+        let mut drag_over: Option<ClientId> = r.dnd_hover_payload::<DragUser>().map(|d| d.0);
+        let mut dropped: Option<ClientId> = r.dnd_release_payload::<DragUser>().map(|d| d.0);
         let color = if current {
             p.strong
         } else if r.hovered() {
@@ -3233,7 +3346,24 @@ fn draw_channels(
             } else {
                 speaking.contains(&c.id)
             };
-            let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::click());
+            // On peut glisser quelqu'un vers un autre canal si on a le droit de
+            // le déplacer ; se glisser soi-même revient à rejoindre le canal.
+            let movable = is_me || can_move(v, c);
+            let sense = if movable {
+                egui::Sense::click_and_drag()
+            } else {
+                egui::Sense::click()
+            };
+            let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 30.0), sense);
+            if movable {
+                r.dnd_set_drag_payload(DragUser(c.id));
+            }
+            if let Some(d) = r.dnd_hover_payload::<DragUser>() {
+                drag_over = Some(d.0);
+            }
+            if let Some(d) = r.dnd_release_payload::<DragUser>() {
+                dropped = Some(d.0);
+            }
             let row = rect.with_min_x(rect.left() + indent + 18.0);
             if r.hovered() {
                 ui.painter()
@@ -3326,8 +3456,12 @@ fn draw_channels(
                     } else {
                         "\nRejoignez son canal pour regarder son écran"
                     }
+                } else if is_me {
+                    "\nGlissez-vous sur un canal pour le rejoindre"
+                } else if movable {
+                    "\nDouble-clic : message privé · glissez-le sur un canal pour le déplacer"
                 } else {
-                    ""
+                    "\nDouble-clic : message privé"
                 }
             );
             let r = r.on_hover_text(tip);
@@ -3341,6 +3475,30 @@ fn draw_channels(
                 }
                 r.context_menu(|ui| user_menu(ui, v, c, controls, friends, actions));
             }
+        }
+        // Dépôt d'un utilisateur glissé sur ce canal.
+        let elsewhere = |id: ClientId| v.clients.get(&id).is_some_and(|c| c.channel != ch.id);
+        if drag_over.is_some_and(elsewhere) {
+            ui.painter().set(
+                bg,
+                egui::Shape::Rect(egui::epaint::RectShape::new(
+                    row,
+                    8.0,
+                    theme::mix(p.panel, p.accent, 0.28),
+                    egui::Stroke::new(1.5_f32, p.accent),
+                    egui::StrokeKind::Inside,
+                )),
+            );
+        } else if let Some(fill) = base_fill {
+            ui.painter()
+                .set(bg, egui::Shape::rect_filled(row, 8.0, fill));
+        }
+        if let Some(id) = dropped.filter(|id| elsewhere(*id)) {
+            actions.push(if id == v.me {
+                Action::Join(ch.id)
+            } else {
+                Action::Move(id, ch.id)
+            });
         }
         draw_channels(
             ui,
@@ -3408,31 +3566,87 @@ fn draw_attachment(
             _ => {}
         }
     }
+    let p = pal();
+    let video = f.mime.starts_with("video/");
+    let audio = f.mime.starts_with("audio/");
     let icon = if f.is_image() {
         "🖼"
-    } else if f.mime.starts_with("video/") {
+    } else if video {
         "🎞"
-    } else if f.mime.starts_with("audio/") {
+    } else if audio {
         "🎵"
     } else {
         "📄"
     };
-    egui::Frame::group(ui.style())
-        .inner_margin(8.0)
+    if video {
+        // Vignette cliquable : la lecture se fait dans le lecteur du système.
+        let size = egui::vec2(ui.available_width().min(360.0), 150.0);
+        let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+        let hovered = r.hovered();
+        ui.painter()
+            .rect_filled(rect, 10.0, Color32::from_rgb(8, 9, 12));
+        let c = rect.center();
+        ui.painter().circle_filled(
+            c,
+            26.0,
+            if hovered {
+                p.accent
+            } else {
+                Color32::from_white_alpha(40)
+            },
+        );
+        ui.painter().text(
+            c + egui::vec2(2.0, 0.0),
+            egui::Align2::CENTER_CENTER,
+            "▶",
+            egui::FontId::proportional(22.0),
+            Color32::WHITE,
+        );
+        ui.painter().with_clip_rect(rect.shrink(8.0)).text(
+            rect.left_bottom() + egui::vec2(12.0, -10.0),
+            egui::Align2::LEFT_BOTTOM,
+            format!("{}  ·  {}", f.name, fmt_size(f.size)),
+            egui::FontId::proportional(12.0),
+            Color32::from_gray(210),
+        );
+        let r = r.on_hover_text("Lire la vidéo (clic droit pour l'enregistrer)");
+        if r.clicked() {
+            actions.push((true, f.clone()));
+        }
+        r.context_menu(|ui| {
+            if ui.button("Enregistrer sous…").clicked() {
+                actions.push((false, f.clone()));
+                ui.close();
+            }
+        });
+        return;
+    }
+    egui::Frame::new()
+        .fill(p.raised)
+        .corner_radius(10)
+        .inner_margin(egui::Margin::symmetric(10, 8))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(icon).size(22.0));
                 ui.vertical(|ui| {
-                    ui.label(RichText::new(&f.name).strong());
-                    ui.label(RichText::new(fmt_size(f.size)).color(pal().dim).small());
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.label(bold(f.name.as_str(), 14.0));
+                    ui.label(RichText::new(fmt_size(f.size)).color(p.dim).small());
                 });
+                ui.add_space(6.0);
                 if safe_to_open(f) {
-                    let label = if f.is_image() { "Afficher" } else { "Ouvrir" };
-                    if ui.button(label).clicked() {
+                    let label = if f.is_image() {
+                        "Afficher"
+                    } else if audio {
+                        "▶  Écouter"
+                    } else {
+                        "Ouvrir"
+                    };
+                    if tinted(ui, true, p.hover, egui::Button::new(label)).clicked() {
                         actions.push((true, f.clone()));
                     }
                 }
-                if ui.button("Enregistrer…").clicked() {
+                if tinted(ui, true, p.hover, egui::Button::new("⬇  Enregistrer")).clicked() {
                     actions.push((false, f.clone()));
                 }
             });
@@ -3472,8 +3686,8 @@ fn buttons(ui: &mut egui::Ui, ok: &str, enabled: bool, keep: &mut bool) -> bool 
     let mut confirmed = false;
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        let button = egui::Button::new(ok).fill(pal().accent.gamma_multiply(0.8));
-        if ui.add_enabled(enabled, button).clicked() {
+        let button = egui::Button::new(RichText::new(ok).color(Color32::WHITE));
+        if tinted(ui, enabled, pal().accent, button).clicked() {
             confirmed = true;
         }
         if ui.button("Annuler").clicked() {
@@ -3558,7 +3772,7 @@ fn name_color(name: &str) -> Color32 {
 
 /// Sujet du canal courant (rien pour une conversation privée).
 fn selected_topic(v: &ServerView) -> Option<String> {
-    if v.active_dm.is_some() {
+    if v.tab != ChatTab::Channel {
         return None;
     }
     v.channels.get(&v.my_channel()).map(|c| c.topic.clone())
@@ -3630,13 +3844,22 @@ fn round_button(
 ) -> egui::Response {
     let p = pal();
     let (rect, r) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::click());
+    let down = r.is_pointer_button_down_on();
     let fill = match active {
         Some(c) if r.hovered() => c,
         Some(c) => theme::mix(p.raised, c, 0.75),
-        None if r.hovered() => p.hover,
+        None if down => theme::mix(p.hover, p.accent, 0.35),
+        None if r.hovered() => theme::mix(p.hover, p.strong, 0.10),
         None => p.raised,
     };
     ui.painter().circle_filled(rect.center(), 18.0, fill);
+    if r.hovered() {
+        ui.painter().circle_stroke(
+            rect.center(),
+            17.5,
+            egui::Stroke::new(1.0_f32, theme::mix(fill, p.strong, 0.30)),
+        );
+    }
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
@@ -3649,6 +3872,46 @@ fn round_button(
         },
     );
     r.on_hover_text(tip)
+}
+
+/// Fond d'un bouton « fantôme » : transparent, ou relevé s'il est sélectionné.
+fn ghost(selected: bool) -> Color32 {
+    if selected {
+        pal().raised
+    } else {
+        Color32::TRANSPARENT
+    }
+}
+
+/// Bouton à fond coloré qui réagit quand même au survol et au clic (egui
+/// fige le fond dès qu'on appelle `Button::fill`). `base` transparent donne
+/// un bouton discret qui ne se révèle qu'au survol.
+fn tinted(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    base: Color32,
+    button: egui::Button<'_>,
+) -> egui::Response {
+    let p = pal();
+    let (hover, down) = if base == Color32::TRANSPARENT || base == p.raised {
+        (p.hover, theme::mix(p.hover, p.accent, 0.35))
+    } else {
+        (
+            theme::mix(base, Color32::WHITE, 0.16),
+            theme::mix(base, Color32::BLACK, 0.18),
+        )
+    };
+    ui.scope(|ui| {
+        let w = &mut ui.visuals_mut().widgets;
+        w.inactive.weak_bg_fill = base;
+        w.inactive.bg_fill = base;
+        w.hovered.weak_bg_fill = hover;
+        w.hovered.bg_fill = hover;
+        w.active.weak_bg_fill = down;
+        w.active.bg_fill = down;
+        ui.add_enabled(enabled, button)
+    })
+    .inner
 }
 
 /// Repère blanc sur le bord de la bande des serveurs (serveur actif ou survolé).
@@ -3681,12 +3944,7 @@ fn tab(ui: &mut egui::Ui, current: &mut PeopleTab, value: PeopleTab, label: Stri
     } else {
         RichText::new(label).color(p.dim)
     };
-    let button = egui::Button::new(text).fill(if selected {
-        p.raised
-    } else {
-        Color32::TRANSPARENT
-    });
-    if ui.add(button).clicked() {
+    if tinted(ui, true, ghost(selected), egui::Button::new(text)).clicked() {
         *current = value;
     }
 }
@@ -3701,7 +3959,7 @@ fn person_row(
 ) -> egui::Response {
     let p = pal();
     let width = ui.available_width();
-    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 40.0), egui::Sense::click());
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 40.0), egui::Sense::click_and_drag());
     if r.hovered() {
         ui.painter().rect_filled(rect, 8.0, p.raised);
     }
@@ -3752,6 +4010,59 @@ fn person_row(
     r
 }
 
+/// Utilisateur en cours de glisser-déposer vers un canal.
+#[derive(Clone, Copy)]
+struct DragUser(ClientId);
+
+/// Ai-je le droit de déplacer cette personne (modérateur ou plus, et rang supérieur) ?
+fn can_move(v: &ServerView, c: &ClientInfo) -> bool {
+    let mine = v.my_role();
+    mine >= Role::Moderator && c.role < mine
+}
+
+/// Étiquette qui suit le curseur pendant qu'on glisse un utilisateur.
+fn drag_ghost(ctx: &egui::Context, v: &ServerView) {
+    let Some(d) = egui::DragAndDrop::payload::<DragUser>(ctx) else {
+        return;
+    };
+    let (Some(pos), Some(c)) = (ctx.pointer_interact_pos(), v.clients.get(&d.0)) else {
+        return;
+    };
+    let p = pal();
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::new("drag_user"),
+    ));
+    let font = egui::FontId::new(13.5, egui::FontFamily::Name("bold".into()));
+    let galley = painter.layout_no_wrap(c.nickname.clone(), font, p.strong);
+    let rect = egui::Rect::from_min_size(
+        pos + egui::vec2(14.0, 10.0),
+        egui::vec2(galley.size().x + 46.0, 30.0),
+    );
+    painter.rect(
+        rect,
+        15.0,
+        p.raised,
+        egui::Stroke::new(1.5_f32, p.accent),
+        egui::StrokeKind::Inside,
+    );
+    let center = egui::pos2(rect.left() + 16.0, rect.center().y);
+    painter.circle_filled(center, 10.0, avatar_color(&c.nickname));
+    painter.text(
+        center,
+        egui::Align2::CENTER_CENTER,
+        initials(&c.nickname).chars().take(1).collect::<String>(),
+        egui::FontId::new(10.0, egui::FontFamily::Name("bold".into())),
+        Color32::WHITE,
+    );
+    painter.galley(
+        egui::pos2(rect.left() + 32.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        p.strong,
+    );
+    ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+}
+
 /// Menu contextuel d'un utilisateur (arbre des canaux et liste des membres).
 fn user_menu(
     ui: &mut egui::Ui,
@@ -3763,7 +4074,6 @@ fn user_menu(
 ) {
     let p = pal();
     let my_role = v.my_role();
-    let staff = my_role >= Role::Moderator;
     let current = c.channel == v.my_channel();
     ui.label(bold(c.nickname.as_str(), 14.5));
     ui.label(
@@ -3798,7 +4108,7 @@ fn user_menu(
             vols.insert(c.id, vol);
         }
     }
-    if staff && c.role < my_role {
+    if can_move(v, c) {
         ui.separator();
         ui.menu_button("Déplacer vers", |ui| {
             for target in v.channels.values().filter(|t| t.id != c.channel) {

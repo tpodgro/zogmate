@@ -13,9 +13,13 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
 - **Voix** : Opus 48 kHz, suppression de bruit, détection de la voix ou
   « appuyer pour parler » (touche globale sous Windows), volume par personne.
 - **Canaux** : sous-canaux, mots de passe, limites de places, canaux temporaires.
-- **Chat** : par canal avec historique, messages privés, **envoi de fichiers**
-  (glisser-déposer). Les images s'affichent dans la conversation ; vidéos, sons
-  et PDF s'ouvrent avec le lecteur de votre système.
+- **Chat** : par canal avec historique, à tout le serveur, ou en messages
+  privés. **Envoi de fichiers** en les glissant n'importe où dans la fenêtre :
+  les images s'affichent dans la conversation ; vidéos, sons et PDF s'ouvrent
+  avec le lecteur de votre système (ils se lisent directement dans le
+  navigateur).
+- **Glisser-déposer des utilisateurs** : un modérateur déplace quelqu'un en le
+  faisant glisser sur un canal ; se glisser soi-même revient à changer de canal.
 - **Partage d'écran** : un clic pour partager, un clic pour regarder.
 - **Règles et modération** : règlement à accepter en entrant, rôles
   (membre, modérateur, administrateur), expulsion, bannissement temporaire ou
@@ -23,8 +27,10 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
 - **Sécurité** : tout est chiffré (TLS 1.3), identité du serveur vérifiée,
   identité de chaque utilisateur par clé (pas de mot de passe à voler).
 - **Depuis un navigateur** : vos amis peuvent rejoindre le serveur sans rien
-  installer, à l'adresse `https://adresse-du-serveur:9987` (voix, chat,
-  fichiers, visionnage des partages d'écran).
+  installer, à l'adresse `https://adresse-du-serveur:9987`. La page reprend
+  l'interface de l'application : mêmes panneaux, mêmes menus, mêmes thèmes,
+  mêmes gestes (voix, chat, fichiers, amis, modération, visionnage des
+  partages d'écran).
 - **Amis sans compte** : chaque ordinateur a un tag unique, du type
   `TOMAZKI#EUW99`. Ajoutez vos amis, voyez quand ils se connectent et sur quel
   serveur vous les avez vus pour la dernière fois.
@@ -39,7 +45,7 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
 
 ## Installer (Windows)
 
-Lancez **`ZOGSPEAK-Setup-0.3.0.exe`**. Il installe l'application, crée les
+Lancez **`ZOGSPEAK-Setup-0.4.0.exe`**. Il installe l'application, crée les
 raccourcis et, si vous cochez « Serveur », ajoute la règle de pare-feu.
 
 Les exécutables ne sont pas signés : Windows SmartScreen peut afficher
@@ -94,7 +100,7 @@ web_key  = "/etc/letsencrypt/live/mon-serveur.fr/privkey.pem"
 ### Sur un VPS Linux
 
 ```sh
-tar xzf zogspeak-server-0.3.0-linux-x86_64.tar.gz
+tar xzf zogspeak-server-0.4.0-linux-x86_64.tar.gz
 cd zogspeak-server
 sudo ./install.sh
 ```
@@ -215,7 +221,7 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 
 - **Windows** : rien d'autre que Rust.
 - **Linux** : `sudo apt install libasound2-dev` (client).
-- Installeur : `makensis -DVERSION=0.3.0 -DBIN=../target/release installer/zogspeak.nsi`
+- Installeur : `makensis -DVERSION=0.4.0 -DBIN=../target/release installer/zogspeak.nsi`
 
 ## État et limites connues
 
