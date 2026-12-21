@@ -4,6 +4,7 @@
 use crate::audio::{self, AudioOptions, Controls};
 use crate::net;
 use crate::screen::{self, ScreenView, ShareOptions};
+use crate::share_audio::Target;
 use anyhow::{Context, Result, anyhow, bail};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -72,6 +73,8 @@ pub enum Event {
     ShareStopped {
         error: Option<String>,
     },
+    /// Le son du partage n'a pas pu démarrer (l'image continue).
+    ShareSoundFailed(String),
     /// Le flux d'écran d'un utilisateur s'est terminé.
     ScreenEnded {
         sharer: ClientId,
@@ -611,7 +614,7 @@ async fn share_screen(
         .name("zog-screen".into())
         .spawn(move || {
             let run = || -> Result<()> {
-                let mut capturer = screen::Capturer::new(opts.test_pattern)?;
+                let mut capturer = screen::Capturer::new(opts.source)?;
                 let mut encoder = screen::Encoder::new(opts);
                 let interval = Duration::from_millis(1000 / opts.fps.clamp(1, 60) as u64);
                 let mut last_key = Instant::now();
@@ -650,6 +653,29 @@ async fn share_screen(
                 let _ = frame_tx.blocking_send(Err(e));
             }
         })?;
+
+    // Son du partage, dans son propre thread.
+    if opts.audio {
+        let target = match opts.source {
+            screen::Source::Pattern => Some(Target::Tone),
+            screen::Source::Window(_) => screen::source_pid(opts.source).map(Target::Process),
+            _ => Some(Target::Desktop),
+        };
+        let (conn, stop, ctx) = (conn.clone(), stop.clone(), ctx.clone());
+        std::thread::Builder::new()
+            .name("zog-share-son".into())
+            .spawn(move || {
+                let result = match target {
+                    Some(t) => crate::share_audio::run(t, conn, stop.clone()),
+                    None => Err(anyhow!("programme de la fenêtre introuvable")),
+                };
+                if let Err(e) = result
+                    && !stop.load(Ordering::Relaxed)
+                {
+                    ctx.emit(Event::ShareSoundFailed(format!("{e:#}")));
+                }
+            })?;
+    }
 
     ctx.emit(Event::ShareStarted);
     let mut result = Ok(());

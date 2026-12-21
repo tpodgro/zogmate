@@ -11,31 +11,107 @@ use fast_image_resize as fir;
 use zogmate_proto::{ScreenFrame, ScreenRect};
 
 /// Image capturée, en BGRA 8 bits (ordre natif de Windows et de X11).
+#[derive(Clone)]
 pub struct Frame {
     pub width: u32,
     pub height: u32,
     pub bgra: Vec<u8>,
 }
 
+/// Ce qui est partagé.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Source {
+    /// Un écran entier (0 = écran principal).
+    #[default]
+    Primary,
+    Screen(u32),
+    /// Une seule fenêtre, désignée par son identifiant système.
+    Window(u64),
+    /// Mire animée (tests).
+    Pattern,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShareOptions {
+    pub source: Source,
+    /// Partager aussi le son (tout l'ordinateur pour un écran, l'application
+    /// seule pour une fenêtre).
+    pub audio: bool,
     /// Hauteur maximale envoyée (0 = résolution native).
     pub max_height: u32,
     pub fps: u32,
     /// Qualité JPEG (1-100).
     pub quality: u8,
-    /// Mire animée au lieu de l'écran (tests).
-    pub test_pattern: bool,
 }
 
 impl Default for ShareOptions {
     fn default() -> Self {
         Self {
+            source: Source::Primary,
+            audio: false,
             max_height: 1080,
             fps: 15,
             quality: 70,
-            test_pattern: false,
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Sources disponibles
+// ---------------------------------------------------------------------------
+
+/// Un écran ou une fenêtre que l'on peut partager.
+pub struct SourceInfo {
+    pub source: Source,
+    pub title: String,
+    /// Précision affichée sous le titre (taille de l'écran, nom du programme).
+    pub detail: String,
+    /// Processus propriétaire d'une fenêtre (0 pour un écran).
+    pub pid: u32,
+    /// Vignette de ce qui serait partagé.
+    pub thumb: Option<Frame>,
+}
+
+/// Écrans puis fenêtres partageables, avec une vignette de chacun.
+/// Peut prendre quelques dixièmes de seconde : à appeler hors de l'interface.
+pub fn list_sources() -> Vec<SourceInfo> {
+    let mut list = platform::list();
+    for s in &mut list {
+        s.thumb = Capturer::new(s.source)
+            .and_then(|mut c| c.frame())
+            .ok()
+            .map(|f| thumbnail(&f, 320));
+    }
+    // Une fenêtre dont on ne peut pas obtenir d'image ne se partage pas.
+    list.retain(|s| s.thumb.is_some() || !matches!(s.source, Source::Window(_)));
+    list
+}
+
+/// Processus à écouter pour le son d'une fenêtre partagée.
+pub fn source_pid(source: Source) -> Option<u32> {
+    match source {
+        Source::Window(id) => platform::window_pid(id),
+        _ => None,
+    }
+}
+
+/// Réduction rapide (sans filtrage) à `max_w` pixels de large au plus.
+pub fn thumbnail(f: &Frame, max_w: u32) -> Frame {
+    let step = f.width.div_ceil(max_w.max(1)).max(1) as usize;
+    let (fw, fh) = (f.width as usize, f.height as usize);
+    let (w, h) = ((fw / step).max(1), (fh / step).max(1));
+    let mut bgra = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        let row = (y * step).min(fh - 1) * fw;
+        for x in 0..w {
+            let s = (row + (x * step).min(fw - 1)) * 4;
+            bgra.extend_from_slice(&[f.bgra[s], f.bgra[s + 1], f.bgra[s + 2], 255]);
+        }
+    }
+    Frame {
+        width: w as u32,
+        height: h as u32,
+        bgra,
     }
 }
 
@@ -49,11 +125,10 @@ pub enum Capturer {
 }
 
 impl Capturer {
-    pub fn new(test_pattern: bool) -> Result<Self> {
-        if test_pattern {
-            Ok(Self::Pattern { t: 0 })
-        } else {
-            Ok(Self::Native(Box::new(platform::Native::new()?)))
+    pub fn new(source: Source) -> Result<Self> {
+        match source {
+            Source::Pattern => Ok(Self::Pattern { t: 0 }),
+            other => Ok(Self::Native(Box::new(platform::Native::new(other)?))),
         }
     }
 
@@ -97,39 +172,194 @@ pub fn test_pattern(w: u32, h: u32, t: u32) -> Frame {
 
 #[cfg(windows)]
 mod platform {
-    use super::Frame;
+    use super::{Frame, Source, SourceInfo};
     use anyhow::{Result, bail};
     use std::ptr::null_mut;
+    use windows_sys::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM, POINT, RECT};
+    use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
     use windows_sys::Win32::Graphics::Gdi::*;
+    use windows_sys::Win32::Storage::Xps::{PW_CLIENTONLY, PrintWindow};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-    /// Capture de l'écran principal par GDI (aucune dépendance, fonctionne sur
-    /// toutes les versions de Windows).
-    pub struct Native {
-        screen_dc: HDC,
-        mem_dc: HDC,
+    /// Demande à PrintWindow le contenu réellement affiché (fenêtres
+    /// accélérées par la carte graphique : navigateurs, jeux fenêtrés…).
+    const PW_RENDERFULLCONTENT: u32 = 2;
+
+    /// Écrans, le principal d'abord puis de gauche à droite.
+    fn monitors() -> Vec<RECT> {
+        unsafe extern "system" fn each(
+            monitor: HMONITOR,
+            _dc: HDC,
+            _rect: *mut RECT,
+            out: LPARAM,
+        ) -> BOOL {
+            unsafe {
+                let out = &mut *(out as *mut Vec<(bool, RECT)>);
+                let mut info: MONITORINFO = std::mem::zeroed();
+                info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+                if GetMonitorInfoW(monitor, &mut info) != 0 {
+                    // MONITORINFOF_PRIMARY
+                    out.push((info.dwFlags & 1 != 0, info.rcMonitor));
+                }
+            }
+            1
+        }
+        let mut found: Vec<(bool, RECT)> = Vec::new();
+        unsafe {
+            EnumDisplayMonitors(
+                null_mut(),
+                std::ptr::null(),
+                Some(each),
+                &mut found as *mut _ as LPARAM,
+            );
+        }
+        found.sort_by_key(|(primary, r)| (!*primary, r.left, r.top));
+        found.into_iter().map(|(_, r)| r).collect()
+    }
+
+    fn window_title(hwnd: HWND) -> String {
+        let mut buf = [0u16; 256];
+        let n = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+        String::from_utf16_lossy(&buf[..n.max(0) as usize])
+    }
+
+    fn pid_of(hwnd: HWND) -> u32 {
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        pid
+    }
+
+    /// Nom du programme (sans dossier ni « .exe »).
+    fn process_name(pid: u32) -> String {
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if h.is_null() {
+                return String::new();
+            }
+            let mut buf = [0u16; 512];
+            let mut len = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len);
+            CloseHandle(h);
+            if ok == 0 {
+                return String::new();
+            }
+            let path = String::from_utf16_lossy(&buf[..len as usize]);
+            let file = path.rsplit(['\\', '/']).next().unwrap_or("");
+            file.strip_suffix(".exe")
+                .or_else(|| file.strip_suffix(".EXE"))
+                .unwrap_or(file)
+                .to_string()
+        }
+    }
+
+    fn client_size(hwnd: HWND) -> (i32, i32) {
+        let mut r: RECT = unsafe { std::mem::zeroed() };
+        unsafe { GetClientRect(hwnd, &mut r) };
+        (r.right - r.left, r.bottom - r.top)
+    }
+
+    /// Fenêtres que l'on proposerait dans la barre des tâches.
+    fn windows() -> Vec<HWND> {
+        unsafe extern "system" fn each(hwnd: HWND, out: LPARAM) -> BOOL {
+            unsafe {
+                let out = &mut *(out as *mut Vec<HWND>);
+                if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+                    return 1;
+                }
+                let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+                if ex & WS_EX_TOOLWINDOW != 0 {
+                    return 1;
+                }
+                if !GetWindow(hwnd, GW_OWNER).is_null() && ex & WS_EX_APPWINDOW == 0 {
+                    return 1;
+                }
+                let mut cloaked = 0u32;
+                DwmGetWindowAttribute(
+                    hwnd,
+                    DWMWA_CLOAKED as u32,
+                    &mut cloaked as *mut u32 as *mut _,
+                    4,
+                );
+                if cloaked != 0 {
+                    return 1;
+                }
+                out.push(hwnd);
+            }
+            1
+        }
+        let mut found: Vec<HWND> = Vec::new();
+        unsafe { EnumWindows(Some(each), &mut found as *mut _ as LPARAM) };
+        found
+    }
+
+    pub fn list() -> Vec<SourceInfo> {
+        let mut out = Vec::new();
+        let screens = monitors();
+        for (i, r) in screens.iter().enumerate() {
+            out.push(SourceInfo {
+                source: Source::Screen(i as u32),
+                title: if screens.len() == 1 {
+                    "Écran entier".to_string()
+                } else {
+                    format!("Écran {}", i + 1)
+                },
+                detail: format!(
+                    "{} × {}{}",
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    if i == 0 && screens.len() > 1 {
+                        " · principal"
+                    } else {
+                        ""
+                    }
+                ),
+                pid: 0,
+                thumb: None,
+            });
+        }
+        let me = std::process::id();
+        for hwnd in windows() {
+            let pid = pid_of(hwnd);
+            let title = window_title(hwnd);
+            let (w, h) = client_size(hwnd);
+            if pid == me || title.is_empty() || title == "Program Manager" || w < 32 || h < 32 {
+                continue;
+            }
+            out.push(SourceInfo {
+                source: Source::Window(hwnd as usize as u64),
+                title,
+                detail: process_name(pid),
+                pid,
+                thumb: None,
+            });
+        }
+        out
+    }
+
+    pub fn window_pid(id: u64) -> Option<u32> {
+        let hwnd = id as usize as HWND;
+        if unsafe { IsWindow(hwnd) } == 0 {
+            return None;
+        }
+        Some(pid_of(hwnd)).filter(|p| *p != 0)
+    }
+
+    /// Image en mémoire dans laquelle GDI dessine.
+    struct Surface {
+        dc: HDC,
         bitmap: HBITMAP,
         bits: *mut u8,
         w: i32,
         h: i32,
     }
 
-    // Les handles GDI ne sont utilisés que par le thread de capture.
-    unsafe impl Send for Native {}
-
-    impl Native {
-        pub fn new() -> Result<Self> {
+    impl Surface {
+        fn new(screen_dc: HDC, w: i32, h: i32) -> Result<Self> {
             unsafe {
-                let w = GetSystemMetrics(SM_CXSCREEN);
-                let h = GetSystemMetrics(SM_CYSCREEN);
-                if w <= 0 || h <= 0 {
-                    bail!("taille d'écran inconnue");
-                }
-                let screen_dc = GetDC(null_mut());
-                if screen_dc.is_null() {
-                    bail!("accès à l'écran refusé");
-                }
-                let mem_dc = CreateCompatibleDC(screen_dc);
+                let dc = CreateCompatibleDC(screen_dc);
                 let mut bi: BITMAPINFO = std::mem::zeroed();
                 bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
                 bi.bmiHeader.biWidth = w;
@@ -140,14 +370,18 @@ mod platform {
                 let mut bits: *mut core::ffi::c_void = null_mut();
                 let bitmap =
                     CreateDIBSection(screen_dc, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-                if bitmap.is_null() || bits.is_null() || mem_dc.is_null() {
-                    ReleaseDC(null_mut(), screen_dc);
+                if bitmap.is_null() || bits.is_null() || dc.is_null() {
+                    if !bitmap.is_null() {
+                        DeleteObject(bitmap as HGDIOBJ);
+                    }
+                    if !dc.is_null() {
+                        DeleteDC(dc);
+                    }
                     bail!("impossible de préparer la capture d'écran");
                 }
-                SelectObject(mem_dc, bitmap as HGDIOBJ);
+                SelectObject(dc, bitmap as HGDIOBJ);
                 Ok(Self {
-                    screen_dc,
-                    mem_dc,
+                    dc,
                     bitmap,
                     bits: bits as *mut u8,
                     w,
@@ -156,32 +390,198 @@ mod platform {
             }
         }
 
+        fn frame(&self) -> Frame {
+            let len = (self.w * self.h * 4) as usize;
+            let bgra = unsafe { std::slice::from_raw_parts(self.bits, len).to_vec() };
+            Frame {
+                width: self.w as u32,
+                height: self.h as u32,
+                bgra,
+            }
+        }
+    }
+
+    impl Drop for Surface {
+        fn drop(&mut self) {
+            unsafe {
+                DeleteDC(self.dc);
+                DeleteObject(self.bitmap as HGDIOBJ);
+            }
+        }
+    }
+
+    /// Capture par GDI (aucune dépendance, fonctionne sur toutes les versions
+    /// de Windows) : un écran par BitBlt, une fenêtre par PrintWindow, ce qui
+    /// la capture même recouverte par une autre.
+    pub struct Native {
+        /// Fenêtre partagée, ou nul pour un écran.
+        hwnd: HWND,
+        /// Coin haut gauche de l'écran partagé dans le bureau.
+        origin: (i32, i32),
+        screen_dc: HDC,
+        surface: Surface,
+        /// Dernière image d'une fenêtre (réutilisée quand elle est réduite).
+        last: Option<Frame>,
+    }
+
+    // Les handles GDI ne sont utilisés que par le thread de capture.
+    unsafe impl Send for Native {}
+
+    impl Native {
+        pub fn new(source: Source) -> Result<Self> {
+            let (hwnd, origin, w, h) = match source {
+                Source::Window(id) => {
+                    let hwnd = id as usize as HWND;
+                    if unsafe { IsWindow(hwnd) } == 0 {
+                        bail!("cette fenêtre n'existe plus");
+                    }
+                    let (w, h) = client_size(hwnd);
+                    (hwnd, (0, 0), w.max(2), h.max(2))
+                }
+                other => {
+                    let screens = monitors();
+                    let index = match other {
+                        Source::Screen(i) => i as usize,
+                        _ => 0,
+                    };
+                    match screens.get(index).or(screens.first()) {
+                        Some(r) => (
+                            null_mut(),
+                            (r.left, r.top),
+                            r.right - r.left,
+                            r.bottom - r.top,
+                        ),
+                        None => unsafe {
+                            (
+                                null_mut(),
+                                (0, 0),
+                                GetSystemMetrics(SM_CXSCREEN),
+                                GetSystemMetrics(SM_CYSCREEN),
+                            )
+                        },
+                    }
+                }
+            };
+            if w <= 0 || h <= 0 {
+                bail!("taille d'écran inconnue");
+            }
+            unsafe {
+                let screen_dc = GetDC(null_mut());
+                if screen_dc.is_null() {
+                    bail!("accès à l'écran refusé");
+                }
+                match Surface::new(screen_dc, w, h) {
+                    Ok(surface) => Ok(Self {
+                        hwnd,
+                        origin,
+                        screen_dc,
+                        surface,
+                        last: None,
+                    }),
+                    Err(e) => {
+                        ReleaseDC(null_mut(), screen_dc);
+                        Err(e)
+                    }
+                }
+            }
+        }
+
         pub fn frame(&mut self) -> Result<Frame> {
+            if self.hwnd.is_null() {
+                self.screen_frame()
+            } else {
+                self.window_frame()
+            }
+        }
+
+        fn screen_frame(&mut self) -> Result<Frame> {
             unsafe {
                 if BitBlt(
-                    self.mem_dc,
+                    self.surface.dc,
                     0,
                     0,
-                    self.w,
-                    self.h,
+                    self.surface.w,
+                    self.surface.h,
                     self.screen_dc,
-                    0,
-                    0,
+                    self.origin.0,
+                    self.origin.1,
                     SRCCOPY | CAPTUREBLT,
                 ) == 0
                 {
                     bail!("la capture d'écran a échoué");
                 }
-                // BitBlt ne copie pas le curseur : on le dessine par-dessus.
+                self.draw_cursor(self.origin);
+                GdiFlush();
+            }
+            Ok(self.surface.frame())
+        }
+
+        fn window_frame(&mut self) -> Result<Frame> {
+            unsafe {
+                if IsWindow(self.hwnd) == 0 {
+                    bail!("la fenêtre partagée a été fermée");
+                }
+                let (w, h) = client_size(self.hwnd);
+                // Fenêtre réduite dans la barre des tâches : on garde la
+                // dernière image, comme une pause.
+                if IsIconic(self.hwnd) != 0 || w < 2 || h < 2 {
+                    return Ok(match &self.last {
+                        Some(f) => f.clone(),
+                        None => self.surface.frame(),
+                    });
+                }
+                if (w, h) != (self.surface.w, self.surface.h) {
+                    self.surface = Surface::new(self.screen_dc, w, h)?;
+                }
+                if PrintWindow(
+                    self.hwnd,
+                    self.surface.dc,
+                    PW_CLIENTONLY | PW_RENDERFULLCONTENT,
+                ) == 0
+                {
+                    // Très anciennes versions de Windows : copie directe de
+                    // ce que la fenêtre affiche à l'écran.
+                    let dc = GetDC(self.hwnd);
+                    let ok = !dc.is_null()
+                        && BitBlt(self.surface.dc, 0, 0, w, h, dc, 0, 0, SRCCOPY) != 0;
+                    if !dc.is_null() {
+                        ReleaseDC(self.hwnd, dc);
+                    }
+                    if !ok {
+                        bail!("la capture de la fenêtre a échoué");
+                    }
+                }
+                // Le curseur n'apparaît que s'il survole cette fenêtre.
+                let mut pos: POINT = std::mem::zeroed();
+                if GetCursorPos(&mut pos) != 0 {
+                    let root = GetAncestor(self.hwnd, GA_ROOT);
+                    let under = GetAncestor(WindowFromPoint(pos), GA_ROOT);
+                    if !root.is_null() && root == under {
+                        let mut corner = POINT { x: 0, y: 0 };
+                        ClientToScreen(self.hwnd, &mut corner);
+                        self.draw_cursor((corner.x, corner.y));
+                    }
+                }
+                GdiFlush();
+            }
+            let frame = self.surface.frame();
+            self.last = Some(frame.clone());
+            Ok(frame)
+        }
+
+        /// BitBlt et PrintWindow ne copient pas le curseur : on le dessine
+        /// par-dessus. `origin` = position à l'écran du coin de l'image.
+        unsafe fn draw_cursor(&self, origin: (i32, i32)) {
+            unsafe {
                 let mut ci: CURSORINFO = std::mem::zeroed();
                 ci.cbSize = std::mem::size_of::<CURSORINFO>() as u32;
                 if GetCursorInfo(&mut ci) != 0 && ci.flags & CURSOR_SHOWING != 0 {
                     let mut ii: ICONINFO = std::mem::zeroed();
                     if GetIconInfo(ci.hCursor, &mut ii) != 0 {
                         DrawIconEx(
-                            self.mem_dc,
-                            ci.ptScreenPos.x - ii.xHotspot as i32,
-                            ci.ptScreenPos.y - ii.yHotspot as i32,
+                            self.surface.dc,
+                            ci.ptScreenPos.x - origin.0 - ii.xHotspot as i32,
+                            ci.ptScreenPos.y - origin.1 - ii.yHotspot as i32,
                             ci.hCursor,
                             0,
                             0,
@@ -197,14 +597,6 @@ mod platform {
                         }
                     }
                 }
-                GdiFlush();
-                let len = (self.w * self.h * 4) as usize;
-                let bgra = std::slice::from_raw_parts(self.bits, len).to_vec();
-                Ok(Frame {
-                    width: self.w as u32,
-                    height: self.h as u32,
-                    bgra,
-                })
             }
         }
     }
@@ -212,8 +604,6 @@ mod platform {
     impl Drop for Native {
         fn drop(&mut self) {
             unsafe {
-                DeleteDC(self.mem_dc);
-                DeleteObject(self.bitmap as HGDIOBJ);
                 ReleaseDC(null_mut(), self.screen_dc);
             }
         }
@@ -222,35 +612,212 @@ mod platform {
 
 #[cfg(target_os = "linux")]
 mod platform {
-    use super::Frame;
+    use super::{Frame, Source, SourceInfo};
     use anyhow::{Context, Result, bail};
     use x11rb::connection::Connection;
-    use x11rb::protocol::xproto::{ConnectionExt, ImageFormat};
+    use x11rb::protocol::randr::ConnectionExt as _;
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, ImageFormat, MapState};
+    use x11rb::rust_connection::RustConnection;
+
+    fn connect() -> Result<(RustConnection, u32, u16, u16)> {
+        let (conn, screen_num) = x11rb::connect(None).context(
+            "capture d'écran indisponible (serveur X11 introuvable ; Wayland pur n'est pas encore géré)",
+        )?;
+        let screen = &conn.setup().roots[screen_num];
+        let (root, w, h) = (screen.root, screen.width_in_pixels, screen.height_in_pixels);
+        Ok((conn, root, w, h))
+    }
+
+    /// Écrans (x, y, largeur, hauteur), le principal d'abord.
+    fn monitors(conn: &RustConnection, root: u32, w: u16, h: u16) -> Vec<(i16, i16, u16, u16)> {
+        let mut list: Vec<(bool, i16, i16, u16, u16)> = conn
+            .randr_get_monitors(root, true)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map(|r| {
+                r.monitors
+                    .iter()
+                    .filter(|m| m.width > 0 && m.height > 0)
+                    .map(|m| (m.primary, m.x, m.y, m.width, m.height))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if list.is_empty() {
+            return vec![(0, 0, w, h)];
+        }
+        list.sort_by_key(|m| (!m.0, m.1, m.2));
+        list.into_iter().map(|m| (m.1, m.2, m.3, m.4)).collect()
+    }
+
+    fn atom(conn: &RustConnection, name: &str) -> Option<u32> {
+        Some(
+            conn.intern_atom(false, name.as_bytes())
+                .ok()?
+                .reply()
+                .ok()?
+                .atom,
+        )
+    }
+
+    fn property(conn: &RustConnection, window: u32, prop: u32) -> Option<Vec<u8>> {
+        let r = conn
+            .get_property(false, window, prop, AtomEnum::ANY, 0, 4096)
+            .ok()?
+            .reply()
+            .ok()?;
+        (!r.value.is_empty()).then_some(r.value)
+    }
+
+    fn title_of(conn: &RustConnection, window: u32) -> String {
+        let utf8 = atom(conn, "_NET_WM_NAME").and_then(|a| property(conn, window, a));
+        let raw = utf8.or_else(|| property(conn, window, AtomEnum::WM_NAME.into()));
+        raw.map(|v| String::from_utf8_lossy(&v).trim().to_string())
+            .unwrap_or_default()
+    }
+
+    fn pid_of(conn: &RustConnection, window: u32) -> u32 {
+        atom(conn, "_NET_WM_PID")
+            .and_then(|a| property(conn, window, a))
+            .filter(|v| v.len() >= 4)
+            .map(|v| u32::from_ne_bytes([v[0], v[1], v[2], v[3]]))
+            .unwrap_or(0)
+    }
+
+    pub fn list() -> Vec<SourceInfo> {
+        let Ok((conn, root, w, h)) = connect() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let screens = monitors(&conn, root, w, h);
+        for (i, m) in screens.iter().enumerate() {
+            out.push(SourceInfo {
+                source: Source::Screen(i as u32),
+                title: if screens.len() == 1 {
+                    "Écran entier".to_string()
+                } else {
+                    format!("Écran {}", i + 1)
+                },
+                detail: format!("{} × {}", m.2, m.3),
+                pid: 0,
+                thumb: None,
+            });
+        }
+        // Fenêtres déclarées par le gestionnaire de fenêtres, sinon les
+        // fenêtres de premier niveau.
+        let managed: Option<Vec<u32>> = atom(&conn, "_NET_CLIENT_LIST")
+            .and_then(|a| {
+                conn.get_property(false, root, a, AtomEnum::WINDOW, 0, 4096)
+                    .ok()?
+                    .reply()
+                    .ok()
+            })
+            .and_then(|r| r.value32().map(|v| v.collect::<Vec<u32>>()))
+            .filter(|v| !v.is_empty());
+        let candidates = managed.unwrap_or_else(|| {
+            conn.query_tree(root)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .map(|r| r.children)
+                .unwrap_or_default()
+        });
+        let me = std::process::id();
+        for window in candidates {
+            let viewable = conn
+                .get_window_attributes(window)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .is_some_and(|a| a.map_state == MapState::VIEWABLE);
+            let title = title_of(&conn, window);
+            let pid = pid_of(&conn, window);
+            if !viewable || title.is_empty() || pid == me {
+                continue;
+            }
+            let detail = std::fs::read_to_string(format!("/proc/{pid}/comm"))
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default();
+            out.push(SourceInfo {
+                source: Source::Window(window as u64),
+                title,
+                detail,
+                pid,
+                thumb: None,
+            });
+        }
+        out
+    }
+
+    pub fn window_pid(id: u64) -> Option<u32> {
+        let (conn, ..) = connect().ok()?;
+        Some(pid_of(&conn, id as u32)).filter(|p| *p != 0)
+    }
 
     /// Capture X11 (fonctionne aussi sous XWayland pour les fenêtres X11).
     pub struct Native {
-        conn: x11rb::rust_connection::RustConnection,
+        conn: RustConnection,
         root: u32,
-        w: u16,
-        h: u16,
+        /// Fenêtre partagée, ou zone de l'écran.
+        window: Option<u32>,
+        area: (i16, i16, u16, u16),
+        last: Option<Frame>,
     }
 
     impl Native {
-        pub fn new() -> Result<Self> {
-            let (conn, screen_num) = x11rb::connect(None)
-                .context("capture d'écran indisponible (serveur X11 introuvable ; Wayland pur n'est pas encore géré)")?;
-            let screen = &conn.setup().roots[screen_num];
-            let (root, w, h) = (screen.root, screen.width_in_pixels, screen.height_in_pixels);
-            Ok(Self { conn, root, w, h })
+        pub fn new(source: Source) -> Result<Self> {
+            let (conn, root, w, h) = connect()?;
+            let (window, area) = match source {
+                Source::Window(id) => {
+                    conn.get_geometry(id as u32)?
+                        .reply()
+                        .context("cette fenêtre n'existe plus")?;
+                    (Some(id as u32), (0, 0, 0, 0))
+                }
+                other => {
+                    let screens = monitors(&conn, root, w, h);
+                    let index = match other {
+                        Source::Screen(i) => i as usize,
+                        _ => 0,
+                    };
+                    (None, *screens.get(index).unwrap_or(&screens[0]))
+                }
+            };
+            Ok(Self {
+                conn,
+                root,
+                window,
+                area,
+                last: None,
+            })
         }
 
         pub fn frame(&mut self) -> Result<Frame> {
+            let (drawable, x, y, w, h) = match self.window {
+                None => (
+                    self.root,
+                    self.area.0,
+                    self.area.1,
+                    self.area.2,
+                    self.area.3,
+                ),
+                Some(window) => {
+                    let g = self
+                        .conn
+                        .get_geometry(window)?
+                        .reply()
+                        .map_err(|_| anyhow::anyhow!("la fenêtre partagée a été fermée"))?;
+                    (window, 0, 0, g.width, g.height)
+                }
+            };
             let img = self
                 .conn
-                .get_image(ImageFormat::Z_PIXMAP, self.root, 0, 0, self.w, self.h, !0)?
-                .reply()
-                .context("capture X11")?;
-            let expected = self.w as usize * self.h as usize * 4;
+                .get_image(ImageFormat::Z_PIXMAP, drawable, x, y, w, h, !0)?
+                .reply();
+            let img = match (img, &self.last) {
+                (Ok(img), _) => img,
+                // Fenêtre masquée ou en partie hors de l'écran : dernière image.
+                (Err(_), Some(last)) if self.window.is_some() => return Ok(last.clone()),
+                (Err(e), _) => return Err(e).context("capture X11"),
+            };
+            let expected = w as usize * h as usize * 4;
             if img.data.len() != expected {
                 bail!("format d'écran X11 non géré (profondeur {})", img.depth);
             }
@@ -258,24 +825,36 @@ mod platform {
             for px in bgra.as_chunks_mut::<4>().0 {
                 px[3] = 255;
             }
-            Ok(Frame {
-                width: self.w as u32,
-                height: self.h as u32,
+            let frame = Frame {
+                width: w as u32,
+                height: h as u32,
                 bgra,
-            })
+            };
+            if self.window.is_some() {
+                self.last = Some(frame.clone());
+            }
+            Ok(frame)
         }
     }
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
 mod platform {
-    use super::Frame;
+    use super::{Frame, Source, SourceInfo};
     use anyhow::{Result, bail};
 
     pub struct Native;
 
+    pub fn list() -> Vec<SourceInfo> {
+        Vec::new()
+    }
+
+    pub fn window_pid(_id: u64) -> Option<u32> {
+        None
+    }
+
     impl Native {
-        pub fn new() -> Result<Self> {
+        pub fn new(_source: Source) -> Result<Self> {
             bail!("le partage d'écran n'est pas encore disponible sur ce système")
         }
         pub fn frame(&mut self) -> Result<Frame> {
@@ -579,7 +1158,7 @@ mod tests {
             max_height: 0,
             fps: 10,
             quality: 90,
-            test_pattern: true,
+            ..Default::default()
         });
         let mut view = ScreenView::default();
 
@@ -635,8 +1214,7 @@ mod tests {
         let mut enc = Encoder::new(ShareOptions {
             max_height: 180,
             fps: 10,
-            quality: 70,
-            test_pattern: true,
+            ..Default::default()
         });
         let (f, _) = enc
             .encode(test_pattern(640, 360, 1), false)

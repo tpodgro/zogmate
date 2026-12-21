@@ -171,7 +171,7 @@ impl VideoUi {
 
 /// Barre de progression cliquable et glissable. Renvoie la nouvelle valeur
 /// (de 0 à 1) quand l'utilisateur la change.
-fn bar(ui: &mut egui::Ui, width: f32, value: f32, tip: &str) -> Option<f32> {
+pub(super) fn bar(ui: &mut egui::Ui, width: f32, value: f32, tip: &str) -> Option<f32> {
     let p = pal();
     let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 16.0), egui::Sense::click_and_drag());
     let r = if tip.is_empty() {

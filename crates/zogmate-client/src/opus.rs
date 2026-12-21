@@ -58,6 +58,38 @@ impl Encoder {
         Ok(enc)
     }
 
+    /// Encodeur mono 48 kHz réglé pour la musique et les sons d'un
+    /// ordinateur (son d'un partage d'écran).
+    pub fn music(bitrate: i32) -> Result<Self> {
+        let mut err = 0;
+        let st = unsafe {
+            ffi::opus_encoder_create(SAMPLE_RATE as i32, 1, ffi::OPUS_APPLICATION_AUDIO, &mut err)
+        };
+        if st.is_null() || err != ffi::OPUS_OK {
+            bail!("création de l'encodeur Opus : erreur {err}");
+        }
+        let enc = Self { st };
+        unsafe {
+            check(
+                ffi::opus_encoder_ctl!(st, ffi::OPUS_SET_BITRATE_REQUEST, bitrate),
+                "bitrate",
+            )?;
+            check(
+                ffi::opus_encoder_ctl!(st, ffi::OPUS_SET_COMPLEXITY_REQUEST, 9),
+                "complexity",
+            )?;
+            check(
+                ffi::opus_encoder_ctl!(st, ffi::OPUS_SET_INBAND_FEC_REQUEST, 1),
+                "fec",
+            )?;
+            check(
+                ffi::opus_encoder_ctl!(st, ffi::OPUS_SET_PACKET_LOSS_PERC_REQUEST, 5),
+                "loss",
+            )?;
+        }
+        Ok(enc)
+    }
+
     /// Encode exactement une trame de 20 ms.
     pub fn encode(
         &mut self,

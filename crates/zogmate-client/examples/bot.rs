@@ -1,5 +1,5 @@
 //! Client automatique pour les démonstrations et les tests manuels :
-//! `cargo run --example bot -- 127.0.0.1 Alice [--share] [--file chemin] [--say "texte"] [--channel Nom]`
+//! `cargo run --example bot -- 127.0.0.1 Alice [--share] [--share-sound] [--file chemin] [--say "texte"] [--channel Nom]`
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -85,7 +85,8 @@ fn main() {
                 }
                 if flag("--share") {
                     s.send(Command::StartShare(ShareOptions {
-                        test_pattern: true,
+                        source: zogmate_client::screen::Source::Pattern,
+                        audio: flag("--share-sound"),
                         ..Default::default()
                     }));
                 }

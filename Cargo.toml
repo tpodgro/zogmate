@@ -6,7 +6,7 @@ members = ["crates/zogmate-proto", "crates/zogmate-server", "crates/zogmate-clie
 version = "0.7.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/zogmate/zogmate"
+repository = "https://github.com/tpodgro/zogmate"
 
 [workspace.dependencies]
 zogmate-proto = { path = "crates/zogmate-proto" }

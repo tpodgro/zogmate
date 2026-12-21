@@ -75,6 +75,8 @@ struct Client {
     chat_last: Instant,
     voice_count: u32,
     voice_window: Instant,
+    share_count: u32,
+    share_window: Instant,
     share: Option<Share>,
     leave_reason: Option<String>,
     accept_pokes: bool,
@@ -545,6 +547,8 @@ impl Server {
                 chat_last: now_i,
                 voice_count: 0,
                 voice_window: now_i,
+                share_count: 0,
+                share_window: now_i,
                 share: None,
                 leave_reason: None,
                 accept_pokes: true,
@@ -1170,13 +1174,39 @@ impl Server {
     /// Relaie un paquet voix vers les autres membres du canal.
     /// Appelé pour chaque datagramme : doit rester très rapide.
     pub fn relay_voice(&self, from: ClientId, datagram: &[u8]) {
-        if VoiceUp::decode(datagram).is_none() {
+        let Some(up) = VoiceUp::decode(datagram) else {
             return;
-        }
+        };
         let mut st = self.lock();
         let Some(sender) = st.clients.get_mut(&from) else {
             return;
         };
+        if up.flags & zogmate_proto::VOICE_FLAG_SHARE != 0 {
+            // Son d'un partage d'écran : uniquement pour ses spectateurs,
+            // indépendamment du micro (coupé ou non) de l'émetteur.
+            if sender.share_window.elapsed() >= Duration::from_secs(1) {
+                sender.share_window = Instant::now();
+                sender.share_count = 0;
+            }
+            sender.share_count += 1;
+            if sender.share_count > VOICE_PER_SEC {
+                return;
+            }
+            let Some(share) = sender.share.as_ref() else {
+                return;
+            };
+            let viewers: Vec<ClientId> = share.viewers.keys().copied().collect();
+            let packet = VoiceUp::relay(from, datagram);
+            for v in viewers {
+                if let Some(c) = st.clients.get(&v)
+                    && !c.info.deafened
+                    && matches!(c.link, Link::Quic(_))
+                {
+                    c.link.send_voice(&packet);
+                }
+            }
+            return;
+        }
         if sender.info.muted {
             return;
         }

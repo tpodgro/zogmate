@@ -438,6 +438,9 @@ impl App {
         }
         let p = pal();
         let mut stop = false;
+        // Aperçu plus petit quand on regarde aussi d'autres partages.
+        let watching = self.view.as_ref().is_some_and(|v| !v.watching.is_empty());
+        let max_h = if watching { 110.0 } else { 220.0 };
         egui::Frame::new()
             .fill(p.panel)
             .corner_radius(12)
@@ -447,7 +450,14 @@ impl App {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("●").color(p.red));
-                    ui.label(bold("Vous partagez votre écran", 14.5));
+                    let (title, sound) = match &self.stage.sharing {
+                        Some((title, sound)) => (format!("Vous partagez : {title}"), *sound),
+                        None => ("Vous partagez votre écran".to_string(), false),
+                    };
+                    ui.add(egui::Label::new(bold(title, 14.5)).truncate());
+                    if sound {
+                        ui.label(RichText::new("🔊 avec le son").color(p.dim).size(12.5));
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if tinted(
                             ui,
@@ -474,7 +484,7 @@ impl App {
                         Some((tex, _)) => {
                             let size = tex.size_vec2();
                             let scale =
-                                (ui.available_width() / size.x).min(220.0 / size.y).min(1.0);
+                                (ui.available_width() / size.x).min(max_h / size.y).min(1.0);
                             ui.vertical_centered(|ui| {
                                 ui.add(egui::Image::new((tex.id(), size * scale)).corner_radius(6))
                                     .on_hover_text(

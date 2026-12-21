@@ -15,6 +15,8 @@ mod player;
 mod ptt;
 #[path = "gui/settings.rs"]
 mod settings;
+#[path = "gui/stage.rs"]
+mod stage;
 #[path = "gui/theme.rs"]
 mod theme;
 
@@ -28,7 +30,6 @@ use std::time::{Duration, Instant};
 use theme::{bold, pal};
 use zogmate_client::audio::{self, AudioOptions, Controls, TransmitMode};
 use zogmate_client::net;
-use zogmate_client::screen::ShareOptions;
 use zogmate_client::session::{Command, ConnectParams, Event, Session};
 use zogmate_client::sounds::Sound;
 use zogmate_proto::{
@@ -314,6 +315,8 @@ struct App {
     calls: calls::Calls,
     /// Vidéo en cours de lecture dans le tchat.
     video: Option<player::VideoUi>,
+    /// Partages d'écran regardés et choix de ce qu'on partage.
+    stage: stage::Stage,
 }
 
 impl App {
@@ -429,6 +432,7 @@ impl App {
             extras: extras::Extras::default(),
             calls: calls::Calls::default(),
             video: None,
+            stage: Default::default(),
         }
     }
 
@@ -614,9 +618,16 @@ impl App {
                 if let Some(v) = &mut self.view {
                     v.sharing = false;
                 }
+                self.stage.sharing = None;
                 if let Some(e) = error {
                     self.toast(format!("Partage d'écran arrêté : {e}"), true);
                 }
+            }
+            Event::ShareSoundFailed(e) => {
+                if let Some((_, sound)) = &mut self.stage.sharing {
+                    *sound = false;
+                }
+                self.toast(format!("Le partage continue sans le son : {e}"), true);
             }
             Event::ScreenEnded { sharer } => {
                 if let Some(v) = &mut self.view {
@@ -1314,6 +1325,7 @@ impl eframe::App for App {
         }
         self.ui_settings(ctx);
         self.ui_dialog(ctx);
+        self.ui_share_picker(ctx);
         self.ui_poke_banner(ctx);
         self.ui_call_banner(ctx);
         self.ui_toasts(ctx);
@@ -1841,8 +1853,9 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(14, 8)),
             )
             .show(ctx, |ui| {
-                self.ui_screens(ui);
-                self.ui_chat(ui);
+                if !self.ui_stage(ui) {
+                    self.ui_chat(ui);
+                }
             });
     }
 
@@ -2508,86 +2521,9 @@ impl App {
                 if v.sharing {
                     self.cmd(Command::StopShare);
                 } else {
-                    self.cmd(Command::StartShare(ShareOptions {
-                        max_height: self.settings.share_height,
-                        fps: self.settings.share_fps,
-                        quality: 70,
-                        test_pattern: std::env::var_os("ZOGMATE_TEST_PATTERN").is_some(),
-                    }));
+                    self.open_share_picker();
                 }
             }
-        }
-    }
-
-    /// Écrans partagés en cours de visionnage, au-dessus du chat.
-    fn ui_screens(&mut self, ui: &mut egui::Ui) {
-        self.ui_share_preview(ui);
-        let Some(v) = &self.view else { return };
-        if v.watching.is_empty() {
-            return;
-        }
-        let Some(session) = &self.session else { return };
-        let watching: Vec<ClientId> = v.watching.iter().copied().collect();
-        let mut close = None;
-        let max_h = (ui.available_height() * 0.62).max(160.0) / watching.len() as f32;
-        for id in watching {
-            // Mise à jour de la texture si une nouvelle image est arrivée.
-            {
-                let screens = session.screens.lock().unwrap();
-                if let Some(view) = screens.get(&id).filter(|s| s.width > 0) {
-                    let stale = self
-                        .textures
-                        .get(&id)
-                        .is_none_or(|(_, ver)| *ver != view.version);
-                    if stale {
-                        let img = egui::ColorImage::from_rgba_unmultiplied(
-                            [view.width, view.height],
-                            &view.rgba,
-                        );
-                        match self.textures.get_mut(&id) {
-                            Some((tex, ver)) => {
-                                tex.set(img, egui::TextureOptions::LINEAR);
-                                *ver = view.version;
-                            }
-                            None => {
-                                let tex = ui.ctx().load_texture(
-                                    format!("screen-{id}"),
-                                    img,
-                                    egui::TextureOptions::LINEAR,
-                                );
-                                self.textures.insert(id, (tex, view.version));
-                            }
-                        }
-                    }
-                }
-            }
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("🖥 Écran de {}", v.nick(id))).strong());
-                if ui.small_button("✖ Fermer").clicked() {
-                    close = Some(id);
-                }
-            });
-            match self.textures.get(&id) {
-                Some((tex, _)) => {
-                    let size = tex.size_vec2();
-                    let scale = (ui.available_width() / size.x).min(max_h / size.y).min(1.0);
-                    ui.vertical_centered(|ui| ui.image((tex.id(), size * scale)));
-                }
-                None => {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label("En attente de l'image…");
-                    });
-                }
-            }
-            ui.separator();
-        }
-        if let Some(id) = close {
-            if let Some(v) = &mut self.view {
-                v.watching.remove(&id);
-            }
-            self.textures.remove(&id);
-            self.cmd(Command::Unwatch(id));
         }
     }
 

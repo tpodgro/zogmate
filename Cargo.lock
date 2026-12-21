@@ -4504,6 +4504,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "wasapi"
+version = "0.28.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32e4ed60842571ae526fc0acb9b6fdba517eb22d32611ab1f5b7bec128e12425"
+dependencies = [
+ "log",
+ "num-integer",
+ "thiserror 2.0.21",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "wasi"
 version = "0.11.1+wasi-snapshot-preview1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5524,6 +5537,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "unsafe-libopus",
+ "wasapi",
  "windows-sys 0.59.0",
  "winresource",
  "x11rb",

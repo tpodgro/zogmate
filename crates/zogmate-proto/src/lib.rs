@@ -20,9 +20,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 /// Identifiant ALPN négocié pendant la poignée de main TLS.
-pub const ALPN: &[u8] = b"zogmate/5";
+pub const ALPN: &[u8] = b"zogmate/6";
 /// Port par défaut (UDP).
 pub const DEFAULT_PORT: u16 = 9987;
 
@@ -44,6 +44,9 @@ pub type ChannelId = u32;
 
 /// Indicateur : dernier paquet d'une prise de parole.
 pub const VOICE_FLAG_END: u8 = 0b0000_0001;
+/// Indicateur : son d'un partage d'écran (et non la voix de l'émetteur).
+/// Le serveur ne le relaie qu'aux personnes qui regardent ce partage.
+pub const VOICE_FLAG_SHARE: u8 = 0b0000_0010;
 
 /// Rôles, du moins au plus privilégié.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Default)]

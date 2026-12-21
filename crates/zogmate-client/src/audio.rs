@@ -23,8 +23,13 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, O
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use zogmate_proto::{
-    ClientId, FRAME_SAMPLES, MAX_OPUS_PACKET, SAMPLE_RATE, VOICE_FLAG_END, VoiceDown, VoiceUp,
+    ClientId, FRAME_SAMPLES, MAX_OPUS_PACKET, SAMPLE_RATE, VOICE_FLAG_END, VOICE_FLAG_SHARE,
+    VoiceDown, VoiceUp,
 };
+
+/// Clé d'un flux audio reçu : l'émetteur, et s'il s'agit du son de son
+/// partage d'écran (vrai) ou de sa voix (faux).
+type Speakers = Arc<Mutex<HashMap<(ClientId, bool), Speaker>>>;
 
 type Prod = <HeapRb<f32> as Split>::Prod;
 type Cons = <HeapRb<f32> as Split>::Cons;
@@ -64,6 +69,10 @@ pub struct Controls {
     pub input_level_db: AtomicI32,
     /// Volume par utilisateur (1.0 par défaut, 0.0 = muet localement).
     pub user_volume: Mutex<HashMap<ClientId, f32>>,
+    /// Volume du son de chaque partage d'écran regardé (1.0 par défaut).
+    pub share_volume: Mutex<HashMap<ClientId, f32>>,
+    /// Partages d'écran dont on reçoit du son en ce moment.
+    pub share_sound: Mutex<HashSet<ClientId>>,
     pub vad_db: AtomicI32,
     volume_bits: AtomicU32,
     pub transmitting: AtomicBool,
@@ -87,6 +96,8 @@ impl Controls {
             ptt_down: AtomicBool::new(false),
             input_level_db: AtomicI32::new(-90),
             user_volume: Mutex::new(HashMap::new()),
+            share_volume: Mutex::new(HashMap::new()),
+            share_sound: Mutex::new(HashSet::new()),
             vad_db: AtomicI32::new(vad_db),
             volume_bits: AtomicU32::new(volume.to_bits()),
             transmitting: AtomicBool::new(false),
@@ -159,7 +170,7 @@ pub struct AudioSession {
     _streams: Vec<cpal::Stream>,
     threads: Vec<std::thread::JoinHandle<()>>,
     controls: Arc<Controls>,
-    speakers: Arc<Mutex<HashMap<ClientId, Speaker>>>,
+    speakers: Speakers,
 }
 
 impl Drop for AudioSession {
@@ -183,7 +194,7 @@ impl AudioSession {
 
 #[derive(Clone)]
 pub struct VoiceRx {
-    speakers: Arc<Mutex<HashMap<ClientId, Speaker>>>,
+    speakers: Speakers,
     controls: Arc<Controls>,
 }
 
@@ -195,7 +206,8 @@ impl VoiceRx {
         };
         self.controls.rx_packets.fetch_add(1, Ordering::Relaxed);
         let mut speakers = self.speakers.lock().unwrap();
-        let sp = speakers.entry(pkt.sender).or_insert_with(Speaker::new);
+        let key = (pkt.sender, pkt.flags & VOICE_FLAG_SHARE != 0);
+        let sp = speakers.entry(key).or_insert_with(Speaker::new);
         sp.last_seen = Instant::now();
         sp.jitter
             .push(pkt.seq, pkt.opus, pkt.flags & VOICE_FLAG_END != 0);
@@ -275,7 +287,7 @@ pub fn start(
     controls.transmitting.store(false, Ordering::Relaxed);
     let mut streams = Vec::new();
     let mut threads = Vec::new();
-    let speakers: Arc<Mutex<HashMap<ClientId, Speaker>>> = Arc::default();
+    let speakers: Speakers = Arc::default();
 
     // ---- Capture ----
     let source = if opts.test_tone {
@@ -686,14 +698,11 @@ enum Sink {
     },
 }
 
-fn mixer_thread(
-    mut sink: Sink,
-    speakers: Arc<Mutex<HashMap<ClientId, Speaker>>>,
-    controls: Arc<Controls>,
-) {
+fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
     let mut mix = [0f32; FRAME_SAMPLES];
     let mut pcm = [0i16; FRAME_SAMPLES];
     let mut active = HashSet::new();
+    let mut sounding = HashSet::new();
 
     while !controls.stop.load(Ordering::Relaxed) {
         // On produit une trame quand la sortie en a besoin : c'est l'horloge
@@ -717,15 +726,21 @@ fn mixer_thread(
 
         mix.fill(0.0);
         active.clear();
+        sounding.clear();
         {
             let volumes = controls
                 .user_volume
                 .lock()
                 .map(|v| v.clone())
                 .unwrap_or_default();
+            let share_volumes = controls
+                .share_volume
+                .lock()
+                .map(|v| v.clone())
+                .unwrap_or_default();
             let mut sp = speakers.lock().unwrap();
             sp.retain(|_, s| s.last_seen.elapsed() < Duration::from_secs(30));
-            for (id, s) in sp.iter_mut() {
+            for ((id, share), s) in sp.iter_mut() {
                 let Some(dec) = s.decoder.as_mut() else {
                     continue;
                 };
@@ -738,8 +753,13 @@ fn mixer_thread(
                     }
                 };
                 if res.is_ok() {
-                    active.insert(*id);
-                    let vol = volumes.get(id).copied().unwrap_or(1.0);
+                    let vol = if *share {
+                        sounding.insert(*id);
+                        share_volumes.get(id).copied().unwrap_or(1.0)
+                    } else {
+                        active.insert(*id);
+                        volumes.get(id).copied().unwrap_or(1.0)
+                    };
                     for (m, p) in mix.iter_mut().zip(pcm.iter()) {
                         *m += *p as f32 / 32768.0 * vol;
                     }
@@ -750,6 +770,11 @@ fn mixer_thread(
             && *s != active
         {
             s.clone_from(&active);
+        }
+        if let Ok(mut s) = controls.share_sound.lock()
+            && *s != sounding
+        {
+            s.clone_from(&sounding);
         }
 
         let gain = if controls.deafened.load(Ordering::Relaxed) {

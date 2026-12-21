@@ -60,6 +60,12 @@ pub struct Settings {
     pub ptt_key: u32,
     pub share_height: u32,
     pub share_fps: u32,
+    /// Partager le son avec l'écran (dernier choix).
+    pub share_audio: bool,
+    /// Disposition des partages regardés en même temps.
+    pub stage_layout: super::stage::Layout,
+    /// Part de la hauteur donnée aux partages, au-dessus du tchat.
+    pub stage_height: f32,
     pub auto_download_images: bool,
     /// Règlements acceptés : empreinte du serveur -> condensé du règlement.
     pub accepted_rules: BTreeMap<String, String>,
@@ -102,6 +108,9 @@ impl Default for Settings {
             ptt_key: 0xA3, // Ctrl droit
             share_height: 1080,
             share_fps: 15,
+            share_audio: true,
+            stage_layout: Default::default(),
+            stage_height: 0.58,
             auto_download_images: true,
             accepted_rules: BTreeMap::new(),
             theme: "zogmate".into(),

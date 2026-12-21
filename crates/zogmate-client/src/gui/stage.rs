@@ -1,0 +1,1047 @@
+//! Partages d'écran : choix de ce qu'on partage (écran ou application) et
+//! « scène » où l'on regarde un ou plusieurs partages avec une disposition
+//! réglable (grille, colonnes, lignes, focus).
+
+use super::player::bar;
+use super::theme::{self, bold, pal};
+use super::{App, buttons, tinted};
+use eframe::egui::{self, Color32, RichText};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::mpsc;
+use zogmate_client::screen::{self, ShareOptions, Source, SourceInfo};
+use zogmate_client::session::Command;
+use zogmate_proto::ClientId;
+
+/// Disposition des partages regardés en même temps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Layout {
+    /// Mosaïque : toutes les tuiles à la même taille.
+    #[default]
+    Grid,
+    /// Côte à côte, largeurs réglables.
+    Columns,
+    /// L'un au-dessus de l'autre, hauteurs réglables.
+    Rows,
+    /// Un partage en grand, les autres en vignettes sur le côté.
+    Focus,
+}
+
+const LAYOUTS: [(Layout, &str, &str); 4] = [
+    (Layout::Grid, "Grille", "Tous les partages à la même taille"),
+    (
+        Layout::Columns,
+        "Colonnes",
+        "Côte à côte : faites glisser les séparations pour régler les largeurs",
+    ),
+    (
+        Layout::Rows,
+        "Lignes",
+        "L'un au-dessus de l'autre : faites glisser les séparations pour régler les hauteurs",
+    ),
+    (
+        Layout::Focus,
+        "Focus",
+        "Un partage en grand, les autres en vignettes : cliquez sur une vignette pour l'agrandir",
+    ),
+];
+
+/// Tuile en cours de déplacement (pour changer l'ordre).
+struct DragTile(ClientId);
+
+pub struct Stage {
+    /// Ordre d'affichage des partages regardés.
+    order: Vec<ClientId>,
+    /// Poids de chaque tuile (largeur en colonnes, hauteur en lignes).
+    weights: HashMap<ClientId, f32>,
+    /// Part de la largeur donnée au partage principal en mode Focus.
+    focus_split: f32,
+    /// Partage affiché seul (double clic).
+    solo: Option<ClientId>,
+    /// La scène occupe toute la zone centrale (tchat masqué).
+    expanded: bool,
+    /// Fenêtre de choix de ce qu'on partage.
+    picker: Option<Picker>,
+    /// Ce que je partage en ce moment (titre, avec le son).
+    pub sharing: Option<(String, bool)>,
+}
+
+impl Default for Stage {
+    fn default() -> Self {
+        Self {
+            order: Vec::new(),
+            weights: HashMap::new(),
+            focus_split: 0.76,
+            solo: None,
+            expanded: false,
+            picker: None,
+            sharing: None,
+        }
+    }
+}
+
+struct Item {
+    info: SourceInfo,
+    texture: Option<egui::TextureHandle>,
+}
+
+struct Picker {
+    rx: mpsc::Receiver<Vec<SourceInfo>>,
+    items: Option<Vec<Item>>,
+    /// 0 = écrans, 1 = applications.
+    tab: usize,
+    selected: Option<Source>,
+    audio: bool,
+}
+
+/// Le son de l'ordinateur ne se capture pour l'instant que sous Windows
+/// (la mire de test a son propre son, pour les essais).
+fn sound_available(source: Option<Source>) -> bool {
+    cfg!(windows) || source == Some(Source::Pattern)
+}
+
+fn load_sources(ctx: &egui::Context) -> mpsc::Receiver<Vec<SourceInfo>> {
+    let (tx, rx) = mpsc::channel();
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        let mut list = screen::list_sources();
+        if std::env::var_os("ZOGMATE_TEST_PATTERN").is_some() {
+            list.insert(
+                0,
+                SourceInfo {
+                    source: Source::Pattern,
+                    title: "Mire de test".into(),
+                    detail: "640 × 360".into(),
+                    pid: 0,
+                    thumb: Some(screen::thumbnail(&screen::test_pattern(640, 360, 3), 320)),
+                },
+            );
+        }
+        let _ = tx.send(list);
+        ctx.request_repaint();
+    });
+    rx
+}
+
+impl App {
+    // -----------------------------------------------------------------------
+    // Choix de ce qu'on partage
+    // -----------------------------------------------------------------------
+
+    pub(super) fn open_share_picker(&mut self) {
+        self.stage.picker = Some(Picker {
+            rx: load_sources(&self.ctx),
+            items: None,
+            tab: 0,
+            selected: None,
+            audio: self.settings.share_audio,
+        });
+    }
+
+    pub(super) fn ui_share_picker(&mut self, ctx: &egui::Context) {
+        let Some(mut picker) = self.stage.picker.take() else {
+            return;
+        };
+        if self.view.is_none() {
+            return;
+        }
+        if let Ok(list) = picker.rx.try_recv() {
+            let items: Vec<Item> = list
+                .into_iter()
+                .enumerate()
+                .map(|(i, mut info)| {
+                    let texture = info.thumb.take().map(|f| {
+                        let mut rgba = f.bgra;
+                        for px in rgba.as_chunks_mut::<4>().0 {
+                            px.swap(0, 2);
+                        }
+                        ctx.load_texture(
+                            format!("source-{i}"),
+                            egui::ColorImage::from_rgba_unmultiplied(
+                                [f.width as usize, f.height as usize],
+                                &rgba,
+                            ),
+                            egui::TextureOptions::LINEAR,
+                        )
+                    });
+                    Item { info, texture }
+                })
+                .collect();
+            // On garde le choix s'il existe toujours, sinon le premier écran.
+            if !items.iter().any(|i| Some(i.info.source) == picker.selected) {
+                picker.selected = items.first().map(|i| i.info.source);
+            }
+            picker.items = Some(items);
+        }
+
+        let p = pal();
+        let mut keep = true;
+        let mut start = false;
+        let mut reload = false;
+        let frame = egui::Frame::popup(&ctx.style())
+            .inner_margin(20)
+            .corner_radius(14);
+        let modal = egui::Modal::new(egui::Id::new("share-picker"))
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                ui.set_width(700.0);
+                ui.horizontal(|ui| {
+                    ui.heading("Que voulez-vous partager ?");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .button("Actualiser")
+                            .on_hover_text("Relire la liste des écrans et des fenêtres ouvertes")
+                            .clicked()
+                        {
+                            reload = true;
+                        }
+                    });
+                });
+                let Some(items) = &picker.items else {
+                    ui.add_space(40.0);
+                    ui.vertical_centered(|ui| {
+                        ui.spinner();
+                        ui.label(RichText::new("Recherche des écrans et des fenêtres…").color(p.dim));
+                    });
+                    ui.add_space(40.0);
+                    if ui.button("Annuler").clicked() {
+                        keep = false;
+                    }
+                    return;
+                };
+                let is_window = |s: Source| matches!(s, Source::Window(_));
+                let counts = [
+                    items.iter().filter(|i| !is_window(i.info.source)).count(),
+                    items.iter().filter(|i| is_window(i.info.source)).count(),
+                ];
+                ui.horizontal(|ui| {
+                    for (i, label) in ["Écrans", "Applications"].into_iter().enumerate() {
+                        let text = format!("{label}  {}", counts[i]);
+                        if ui.selectable_label(picker.tab == i, text).clicked() && picker.tab != i {
+                            picker.tab = i;
+                            // Le choix suit l'onglet affiché.
+                            picker.selected = items
+                                .iter()
+                                .find(|it| is_window(it.info.source) == (i == 1))
+                                .map(|it| it.info.source);
+                        }
+                    }
+                });
+                ui.separator();
+                let shown: Vec<&Item> = items
+                    .iter()
+                    .filter(|i| is_window(i.info.source) == (picker.tab == 1))
+                    .collect();
+                egui::ScrollArea::vertical()
+                    .max_height(372.0)
+                    .min_scrolled_height(372.0)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if shown.is_empty() {
+                            ui.add_space(30.0);
+                            ui.vertical_centered(|ui| {
+                                ui.label(RichText::new(if picker.tab == 1 {
+                                    "Aucune fenêtre ouverte à partager. Une fenêtre réduite dans \
+                                     la barre des tâches n'apparaît pas : affichez-la puis \
+                                     cliquez sur Actualiser."
+                                } else {
+                                    "Aucun écran trouvé."
+                                })
+                                .color(p.dim));
+                            });
+                            return;
+                        }
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
+                            for item in shown {
+                                let selected = picker.selected == Some(item.info.source);
+                                let r = source_card(ui, item, selected);
+                                if r.clicked() {
+                                    picker.selected = Some(item.info.source);
+                                }
+                                if r.double_clicked() {
+                                    picker.selected = Some(item.info.source);
+                                    start = true;
+                                }
+                            }
+                        });
+                    });
+                ui.separator();
+                let chosen = items.iter().find(|i| Some(i.info.source) == picker.selected);
+                let can_sound = sound_available(picker.selected);
+                ui.add_enabled_ui(can_sound, |ui| {
+                    let mut on = picker.audio && can_sound;
+                    if ui.checkbox(&mut on, "Partager aussi le son").changed() {
+                        picker.audio = on;
+                    }
+                });
+                let hint = if !can_sound {
+                    "Le son de l'ordinateur ne peut être partagé que depuis Windows pour le moment."
+                        .to_string()
+                } else {
+                    match chosen.map(|i| (&i.info, is_window(i.info.source))) {
+                        Some((info, true)) if !info.detail.is_empty() => format!(
+                            "Les spectateurs entendront uniquement le son de {}.",
+                            info.detail
+                        ),
+                        Some((_, true)) => {
+                            "Les spectateurs entendront uniquement le son de cette application."
+                                .to_string()
+                        }
+                        _ => "Les spectateurs entendront tout le son de l'ordinateur, sauf les \
+                              voix de Zogmate."
+                            .to_string(),
+                    }
+                };
+                ui.label(RichText::new(hint).color(p.dim).size(12.5));
+                ui.label(
+                    RichText::new(format!(
+                        "Qualité : {} · {} images par seconde (modifiable dans Réglages, Partage d'écran).",
+                        match self.settings.share_height {
+                            0 => "résolution d'origine".to_string(),
+                            h => format!("{h}p"),
+                        },
+                        self.settings.share_fps
+                    ))
+                    .color(p.dim)
+                    .size(12.5),
+                );
+                if buttons(ui, "Partager", chosen.is_some(), &mut keep) {
+                    start = true;
+                }
+            });
+        if modal.should_close() {
+            keep = false;
+        }
+        if reload {
+            picker.rx = load_sources(ctx);
+            picker.items = None;
+        }
+        if start
+            && let Some(item) = picker
+                .items
+                .as_ref()
+                .and_then(|l| l.iter().find(|i| Some(i.info.source) == picker.selected))
+        {
+            let source = item.info.source;
+            let audio = picker.audio && sound_available(Some(source));
+            self.settings.share_audio = picker.audio;
+            self.settings.save();
+            self.stage.sharing = Some((item.info.title.clone(), audio));
+            self.cmd(Command::StartShare(ShareOptions {
+                source,
+                audio,
+                max_height: self.settings.share_height,
+                fps: self.settings.share_fps,
+                quality: 70,
+            }));
+            return;
+        }
+        if keep {
+            self.stage.picker = Some(picker);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Scène : les partages que je regarde
+    // -----------------------------------------------------------------------
+
+    fn unwatch(&mut self, id: ClientId) {
+        if let Some(v) = &mut self.view {
+            v.watching.remove(&id);
+        }
+        self.textures.remove(&id);
+        self.cmd(Command::Unwatch(id));
+    }
+
+    /// Met à jour la texture d'un partage si une nouvelle image est arrivée.
+    fn refresh_texture(&mut self, ctx: &egui::Context, id: ClientId) {
+        let Some(session) = &self.session else { return };
+        let screens = session.screens.lock().unwrap();
+        let Some(view) = screens.get(&id).filter(|s| s.width > 0) else {
+            return;
+        };
+        if self
+            .textures
+            .get(&id)
+            .is_some_and(|(_, ver)| *ver == view.version)
+        {
+            return;
+        }
+        let img = egui::ColorImage::from_rgba_unmultiplied([view.width, view.height], &view.rgba);
+        match self.textures.get_mut(&id) {
+            Some((tex, ver)) => {
+                tex.set(img, egui::TextureOptions::LINEAR);
+                *ver = view.version;
+            }
+            None => {
+                let tex =
+                    ctx.load_texture(format!("screen-{id}"), img, egui::TextureOptions::LINEAR);
+                self.textures.insert(id, (tex, view.version));
+            }
+        }
+    }
+
+    /// Dessine la scène au-dessus du tchat. Renvoie vrai si elle occupe toute
+    /// la place (le tchat n'est alors pas affiché).
+    pub(super) fn ui_stage(&mut self, ui: &mut egui::Ui) -> bool {
+        self.ui_share_preview(ui);
+        let Some(v) = &self.view else { return false };
+        // L'ordre suit ce qu'on regarde : les nouveaux partages à la fin.
+        let mut watched: Vec<ClientId> = v.watching.iter().copied().collect();
+        watched.sort_unstable();
+        self.stage.order.retain(|id| watched.contains(id));
+        for id in watched {
+            if !self.stage.order.contains(&id) {
+                self.stage.order.push(id);
+            }
+        }
+        if self.stage.order.is_empty() {
+            self.stage.expanded = false;
+            self.stage.solo = None;
+            return false;
+        }
+        let my_channel = v.my_channel();
+        let others: Vec<(ClientId, String)> = v
+            .clients
+            .values()
+            .filter(|c| {
+                c.sharing && c.id != v.me && c.channel == my_channel && !v.watching.contains(&c.id)
+            })
+            .map(|c| (c.id, c.nickname.clone()))
+            .collect();
+        let names: HashMap<ClientId, String> = self
+            .stage
+            .order
+            .iter()
+            .map(|id| (*id, v.nick(*id)))
+            .collect();
+        for id in self.stage.order.clone() {
+            self.refresh_texture(ui.ctx(), id);
+        }
+        if self
+            .stage
+            .solo
+            .is_some_and(|s| !self.stage.order.contains(&s))
+        {
+            self.stage.solo = None;
+        }
+
+        let p = pal();
+        let total = self.stage.order.len();
+        let mut watch_more = Vec::new();
+        let mut layout = self.settings.stage_layout;
+
+        // ---- Barre de la scène ----
+        ui.horizontal(|ui| {
+            ui.label(bold(
+                match total {
+                    1 => "Partage d'écran".to_string(),
+                    n => format!("{n} partages d'écran"),
+                },
+                14.5,
+            ));
+            if self.stage.solo.is_some() && total > 1 {
+                if ui
+                    .button("Tout afficher")
+                    .on_hover_text("Revenir à tous les partages")
+                    .clicked()
+                {
+                    self.stage.solo = None;
+                }
+            } else if total > 1 {
+                ui.add_space(6.0);
+                for (l, label, tip) in LAYOUTS {
+                    if ui
+                        .selectable_label(layout == l, label)
+                        .on_hover_text(tip)
+                        .clicked()
+                    {
+                        layout = l;
+                    }
+                }
+            }
+            for (id, name) in &others {
+                if ui
+                    .button(format!("＋ {name}"))
+                    .on_hover_text("Regarder aussi ce partage")
+                    .clicked()
+                {
+                    watch_more.push(*id);
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (label, tip) = if self.stage.expanded {
+                    ("Réduire", "Réafficher le tchat sous les partages")
+                } else {
+                    ("Agrandir", "Donner toute la place aux partages")
+                };
+                if ui.button(label).on_hover_text(tip).clicked() {
+                    self.stage.expanded = !self.stage.expanded;
+                }
+            });
+        });
+        if layout != self.settings.stage_layout {
+            self.settings.stage_layout = layout;
+            self.settings.save();
+        }
+
+        // ---- Zone des tuiles ----
+        let avail = ui.available_size();
+        let height = if self.stage.expanded {
+            (avail.y - 6.0).max(120.0)
+        } else {
+            (avail.y * self.settings.stage_height.clamp(0.2, 0.85))
+                .min(avail.y - 150.0)
+                .max(140.0)
+        };
+        let (area, _) = ui.allocate_exact_size(egui::vec2(avail.x, height), egui::Sense::hover());
+
+        let shown: Vec<ClientId> = match self.stage.solo {
+            Some(id) => vec![id],
+            None => self.stage.order.clone(),
+        };
+        let gap = 6.0;
+        let weights: Vec<f32> = shown
+            .iter()
+            .map(|id| self.stage.weights.get(id).copied().unwrap_or(1.0))
+            .collect();
+        let rects = tile_rects(layout, area, &weights, self.stage.focus_split, gap);
+
+        let mut close = None;
+        let mut swap = None;
+        let mut front = None;
+        for (i, (id, rect)) in shown.iter().zip(&rects).enumerate() {
+            let name = names.get(id).cloned().unwrap_or_default();
+            let side = layout == Layout::Focus && i > 0 && shown.len() > 1;
+            match self.stage_tile(ui, *rect, *id, &name, side) {
+                TileAct::None => {}
+                TileAct::Close => close = Some(*id),
+                TileAct::Solo => {
+                    self.stage.solo = match self.stage.solo {
+                        Some(_) => None,
+                        None => Some(*id),
+                    }
+                }
+                TileAct::Front => front = Some(*id),
+                TileAct::Dropped(other) => swap = Some((other, *id)),
+            }
+        }
+
+        // ---- Séparations réglables ----
+        if self.stage.solo.is_none() && shown.len() > 1 {
+            match layout {
+                Layout::Columns | Layout::Rows => {
+                    let horizontal = layout == Layout::Columns;
+                    let sum: f32 = weights.iter().sum();
+                    let length = if horizontal {
+                        area.width()
+                    } else {
+                        area.height()
+                    };
+                    for i in 0..shown.len() - 1 {
+                        let handle = if horizontal {
+                            egui::Rect::from_min_max(
+                                egui::pos2(rects[i].right() - 2.0, area.top()),
+                                egui::pos2(rects[i + 1].left() + 2.0, area.bottom()),
+                            )
+                        } else {
+                            egui::Rect::from_min_max(
+                                egui::pos2(area.left(), rects[i].bottom() - 2.0),
+                                egui::pos2(area.right(), rects[i + 1].top() + 2.0),
+                            )
+                        };
+                        let moved = divider(ui, handle, horizontal, ("stage-div", i));
+                        if moved != 0.0 {
+                            let d = moved / length * sum;
+                            let min = sum * 0.12;
+                            let (a, b) = (weights[i], weights[i + 1]);
+                            let d = d.clamp(min - a, b - min);
+                            if d.is_finite() && a + d >= min && b - d >= min {
+                                self.stage.weights.insert(shown[i], a + d);
+                                self.stage.weights.insert(shown[i + 1], b - d);
+                            }
+                        }
+                    }
+                }
+                Layout::Focus => {
+                    let handle = egui::Rect::from_min_max(
+                        egui::pos2(rects[0].right() - 2.0, area.top()),
+                        egui::pos2(rects[1].left() + 2.0, area.bottom()),
+                    );
+                    let moved = divider(ui, handle, true, ("stage-div", 0));
+                    if moved != 0.0 {
+                        self.stage.focus_split =
+                            (self.stage.focus_split + moved / area.width()).clamp(0.4, 0.9);
+                    }
+                }
+                Layout::Grid => {}
+            }
+        }
+
+        // ---- Poignée entre la scène et le tchat ----
+        if !self.stage.expanded {
+            let (handle, _) =
+                ui.allocate_exact_size(egui::vec2(avail.x, 10.0), egui::Sense::hover());
+            let r = ui.interact(handle, ui.id().with("stage-height"), egui::Sense::drag());
+            let active = r.hovered() || r.dragged();
+            if active {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+            }
+            ui.painter().rect_filled(
+                egui::Rect::from_center_size(handle.center(), egui::vec2(44.0, 4.0)),
+                2.0,
+                if active { p.accent } else { p.line },
+            );
+            if r.dragged() {
+                self.settings.stage_height =
+                    (self.settings.stage_height + r.drag_delta().y / avail.y).clamp(0.2, 0.85);
+            }
+            if r.drag_stopped() {
+                self.settings.save();
+            }
+            r.on_hover_text("Faites glisser pour régler la hauteur des partages");
+        }
+
+        if let Some((a, b)) = swap {
+            let pos = |id| self.stage.order.iter().position(|x| *x == id);
+            if let (Some(i), Some(j)) = (pos(a), pos(b)) {
+                self.stage.order.swap(i, j);
+            }
+        }
+        if let Some(id) = front
+            && let Some(i) = self.stage.order.iter().position(|x| *x == id)
+        {
+            self.stage.order.swap(0, i);
+        }
+        if let Some(id) = close {
+            self.unwatch(id);
+        }
+        for id in watch_more {
+            self.apply(super::Action::Watch(id));
+        }
+        self.stage.expanded
+    }
+
+    /// Une tuile : l'image du partage, son nom et ses commandes au survol.
+    fn stage_tile(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        id: ClientId,
+        name: &str,
+        side: bool,
+    ) -> TileAct {
+        let p = pal();
+        let mut act = TileAct::None;
+        let painter = ui.painter().clone();
+        painter.rect_filled(rect, 8.0, Color32::from_rgb(9, 9, 12));
+        let r = ui.interact(
+            rect,
+            ui.id().with(("stage-tile", id)),
+            egui::Sense::click_and_drag(),
+        );
+        r.dnd_set_drag_payload(DragTile(id));
+
+        match self.textures.get(&id) {
+            Some((tex, _)) => {
+                let size = tex.size_vec2();
+                let inner = rect.shrink(2.0);
+                let scale = (inner.width() / size.x).min(inner.height() / size.y);
+                let img = egui::Rect::from_center_size(inner.center(), size * scale);
+                painter.image(
+                    tex.id(),
+                    img,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            }
+            None => {
+                painter.text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "En attente de l'image…",
+                    egui::FontId::proportional(13.0),
+                    Color32::from_gray(170),
+                );
+            }
+        }
+
+        // Une autre tuile est déposée ici : on échange les places.
+        if let Some(d) = r.dnd_hover_payload::<DragTile>()
+            && d.0 != id
+        {
+            painter.rect_stroke(
+                rect,
+                8.0,
+                egui::Stroke::new(2.0_f32, p.accent),
+                egui::StrokeKind::Inside,
+            );
+        }
+        if let Some(d) = r.dnd_release_payload::<DragTile>()
+            && d.0 != id
+        {
+            act = TileAct::Dropped(d.0);
+        }
+
+        let hovered = ui.rect_contains_pointer(rect);
+        let sounding = self
+            .controls
+            .share_sound
+            .lock()
+            .is_ok_and(|s| s.contains(&id));
+        let volume = self
+            .controls
+            .share_volume
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&id).copied())
+            .unwrap_or(1.0);
+
+        // Bandeau : nom, son, commandes.
+        let strip = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 30.0));
+        painter.rect_filled(
+            strip,
+            egui::CornerRadius {
+                nw: 8,
+                ne: 8,
+                sw: 0,
+                se: 0,
+            },
+            Color32::from_black_alpha(if hovered { 190 } else { 110 }),
+        );
+        let mut new_volume = None;
+        // Interface enfant posée sur la tuile : elle ne déplace rien autour.
+        let mut strip_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(strip.shrink2(egui::vec2(8.0, 3.0)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        let mut controls = |ui: &mut egui::Ui| {
+            ui.set_clip_rect(strip);
+            ui.visuals_mut().override_text_color = Some(Color32::WHITE);
+            let muted = volume <= 0.0;
+            ui.label(
+                RichText::new(if muted {
+                    "🔇"
+                } else if sounding {
+                    "🔊"
+                } else {
+                    "🖥"
+                })
+                .color(if sounding && !muted {
+                    p.green
+                } else {
+                    Color32::from_gray(200)
+                }),
+            );
+            ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
+            if !hovered || rect.width() < 150.0 {
+                return;
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let small = |ui: &mut egui::Ui, text: &str, tip: &str| {
+                    tinted(
+                        ui,
+                        true,
+                        Color32::TRANSPARENT,
+                        egui::Button::new(RichText::new(text).color(Color32::WHITE)).small(),
+                    )
+                    .on_hover_text(tip)
+                    .clicked()
+                };
+                if small(ui, "✖", "Ne plus regarder ce partage") {
+                    act = TileAct::Close;
+                }
+                if self.stage.order.len() > 1 {
+                    let (text, tip) = if self.stage.solo.is_some() {
+                        ("Tous", "Réafficher tous les partages")
+                    } else {
+                        ("Seul", "Afficher ce partage seul (ou double clic)")
+                    };
+                    if small(ui, text, tip) {
+                        act = TileAct::Solo;
+                    }
+                }
+                if rect.width() >= 300.0
+                    && let Some(v) = bar(ui, 70.0, volume / 1.5, "Volume du son de ce partage")
+                {
+                    new_volume = Some(v * 1.5);
+                }
+                if small(
+                    ui,
+                    if muted { "🔇" } else { "🔉" },
+                    if muted {
+                        "Réactiver le son de ce partage"
+                    } else {
+                        "Couper le son de ce partage"
+                    },
+                ) {
+                    new_volume = Some(if muted { 1.0 } else { 0.0 });
+                }
+            });
+        };
+        controls(&mut strip_ui);
+        if let Some(v) = new_volume
+            && let Ok(mut m) = self.controls.share_volume.lock()
+        {
+            m.insert(id, v);
+        }
+
+        if matches!(act, TileAct::None) {
+            if r.double_clicked() && self.stage.order.len() > 1 {
+                act = TileAct::Solo;
+            } else if r.clicked() && side {
+                act = TileAct::Front;
+            }
+        }
+        if side && hovered {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        act
+    }
+}
+
+enum TileAct {
+    None,
+    Close,
+    Solo,
+    /// Vignette cliquée en mode Focus : elle devient le partage principal.
+    Front,
+    /// Une autre tuile a été déposée sur celle-ci.
+    Dropped(ClientId),
+}
+
+/// Séparation que l'on fait glisser. Renvoie le déplacement en pixels.
+fn divider(ui: &mut egui::Ui, rect: egui::Rect, horizontal: bool, id: impl std::hash::Hash) -> f32 {
+    let r = ui.interact(rect, ui.id().with(id), egui::Sense::drag());
+    let active = r.hovered() || r.dragged();
+    if active {
+        ui.ctx().set_cursor_icon(if horizontal {
+            egui::CursorIcon::ResizeHorizontal
+        } else {
+            egui::CursorIcon::ResizeVertical
+        });
+        let line = if horizontal {
+            egui::Rect::from_center_size(rect.center(), egui::vec2(3.0, rect.height()))
+        } else {
+            egui::Rect::from_center_size(rect.center(), egui::vec2(rect.width(), 3.0))
+        };
+        ui.painter().rect_filled(line, 1.5, pal().accent);
+    }
+    if !r.dragged() {
+        return 0.0;
+    }
+    if horizontal {
+        r.drag_delta().x
+    } else {
+        r.drag_delta().y
+    }
+}
+
+/// Emplacement de chaque tuile selon la disposition.
+pub(super) fn tile_rects(
+    layout: Layout,
+    area: egui::Rect,
+    weights: &[f32],
+    focus_split: f32,
+    gap: f32,
+) -> Vec<egui::Rect> {
+    let n = weights.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    if n == 1 {
+        return vec![area];
+    }
+    // Partage d'une longueur selon les poids, séparations comprises.
+    let split = |from: f32, length: f32, weights: &[f32]| -> Vec<(f32, f32)> {
+        let usable = (length - gap * (weights.len() - 1) as f32).max(1.0);
+        let sum: f32 = weights.iter().sum::<f32>().max(0.001);
+        let mut at = from;
+        weights
+            .iter()
+            .map(|w| {
+                let size = usable * w / sum;
+                let piece = (at, size);
+                at += size + gap;
+                piece
+            })
+            .collect()
+    };
+    match layout {
+        Layout::Columns => split(area.left(), area.width(), weights)
+            .into_iter()
+            .map(|(x, w)| {
+                egui::Rect::from_min_size(egui::pos2(x, area.top()), egui::vec2(w, area.height()))
+            })
+            .collect(),
+        Layout::Rows => split(area.top(), area.height(), weights)
+            .into_iter()
+            .map(|(y, h)| {
+                egui::Rect::from_min_size(egui::pos2(area.left(), y), egui::vec2(area.width(), h))
+            })
+            .collect(),
+        Layout::Focus => {
+            let main_w = (area.width() - gap) * focus_split.clamp(0.4, 0.9);
+            let mut out = vec![egui::Rect::from_min_size(
+                area.min,
+                egui::vec2(main_w, area.height()),
+            )];
+            let x = area.left() + main_w + gap;
+            let w = area.right() - x;
+            let equal = vec![1.0; n - 1];
+            for (y, h) in split(area.top(), area.height(), &equal) {
+                out.push(egui::Rect::from_min_size(
+                    egui::pos2(x, y),
+                    egui::vec2(w, h),
+                ));
+            }
+            out
+        }
+        Layout::Grid => {
+            // Le nombre de colonnes qui donne les plus grandes images 16:9.
+            let mut best = (1, 0.0f32);
+            for cols in 1..=n {
+                let rows = n.div_ceil(cols);
+                let w = (area.width() - gap * (cols - 1) as f32) / cols as f32;
+                let h = (area.height() - gap * (rows - 1) as f32) / rows as f32;
+                let shown = w.min(h * 16.0 / 9.0);
+                if shown > best.1 {
+                    best = (cols, shown);
+                }
+            }
+            let cols = best.0;
+            let rows = n.div_ceil(cols);
+            let w = (area.width() - gap * (cols - 1) as f32) / cols as f32;
+            let h = (area.height() - gap * (rows - 1) as f32) / rows as f32;
+            (0..n)
+                .map(|i| {
+                    let (row, col) = (i / cols, i % cols);
+                    // Dernière rangée incomplète : centrée.
+                    let in_row = if row == rows - 1 {
+                        n - row * cols
+                    } else {
+                        cols
+                    };
+                    let offset = (cols - in_row) as f32 * (w + gap) / 2.0;
+                    egui::Rect::from_min_size(
+                        egui::pos2(
+                            area.left() + offset + col as f32 * (w + gap),
+                            area.top() + row as f32 * (h + gap),
+                        ),
+                        egui::vec2(w, h),
+                    )
+                })
+                .collect()
+        }
+    }
+}
+
+/// Carte d'un écran ou d'une fenêtre dans le choix du partage.
+fn source_card(ui: &mut egui::Ui, item: &Item, selected: bool) -> egui::Response {
+    let p = pal();
+    let size = egui::vec2(216.0, 172.0);
+    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+    let fill = if selected {
+        theme::mix(p.raised, p.accent, 0.18)
+    } else if r.hovered() {
+        p.hover
+    } else {
+        p.raised
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, 10.0, fill);
+    painter.rect_stroke(
+        rect,
+        10.0,
+        egui::Stroke::new(
+            if selected { 2.0_f32 } else { 1.0 },
+            if selected { p.accent } else { p.line },
+        ),
+        egui::StrokeKind::Inside,
+    );
+    let thumb =
+        egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 8.0), egui::vec2(200.0, 113.0));
+    painter.rect_filled(thumb, 6.0, Color32::from_rgb(9, 9, 12));
+    if let Some(tex) = &item.texture {
+        let s = tex.size_vec2();
+        let scale = (thumb.width() / s.x).min(thumb.height() / s.y);
+        painter.image(
+            tex.id(),
+            egui::Rect::from_center_size(thumb.center(), s * scale),
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    }
+    let text = |pos: egui::Pos2, s: &str, font: egui::FontId, color: Color32| {
+        let galley = painter.layout_job({
+            let mut job = egui::text::LayoutJob::single_section(
+                s.to_string(),
+                egui::TextFormat {
+                    font_id: font,
+                    color,
+                    ..Default::default()
+                },
+            );
+            job.wrap = egui::text::TextWrapping::truncate_at_width(200.0);
+            job
+        });
+        painter.galley(pos, galley, color);
+    };
+    text(
+        rect.min + egui::vec2(8.0, 127.0),
+        &item.info.title,
+        egui::FontId::new(13.5, egui::FontFamily::Name("bold".into())),
+        p.strong,
+    );
+    text(
+        rect.min + egui::vec2(8.0, 147.0),
+        &item.info.detail,
+        egui::FontId::proportional(12.0),
+        p.dim,
+    );
+    r.on_hover_text(&item.info.title)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn area() -> egui::Rect {
+        egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(900.0, 500.0))
+    }
+
+    /// Les tuiles restent dans la zone et ne se chevauchent pas.
+    fn check(rects: &[egui::Rect]) {
+        let a = area().expand(0.01);
+        for (i, r) in rects.iter().enumerate() {
+            assert!(a.contains_rect(*r), "tuile {i} hors de la zone : {r:?}");
+            assert!(r.width() > 20.0 && r.height() > 20.0);
+            for other in &rects[i + 1..] {
+                assert!(!r.shrink(0.5).intersects(other.shrink(0.5)));
+            }
+        }
+    }
+
+    #[test]
+    fn every_layout_fits() {
+        for layout in [Layout::Grid, Layout::Columns, Layout::Rows, Layout::Focus] {
+            for n in 1..=7 {
+                let rects = tile_rects(layout, area(), &vec![1.0; n], 0.76, 6.0);
+                assert_eq!(rects.len(), n);
+                check(&rects);
+            }
+        }
+    }
+
+    #[test]
+    fn weights_change_the_split() {
+        let r = tile_rects(Layout::Columns, area(), &[2.0, 1.0], 0.76, 6.0);
+        assert!((r[0].width() - 2.0 * r[1].width()).abs() < 0.01);
+        let r = tile_rects(Layout::Focus, area(), &[1.0, 1.0, 1.0], 0.6, 6.0);
+        assert!(r[0].width() > r[1].width());
+        assert!((r[1].height() - r[2].height()).abs() < 0.01);
+    }
+}

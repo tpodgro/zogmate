@@ -145,6 +145,16 @@ impl Directory {
         let mut builder = Dht::builder();
         if let Some(nodes) = bootstrap {
             builder.bootstrap(nodes);
+            // Annuaire d'essai sur cette machine : on reste sur la boucle
+            // locale (Windows et macOS n'y accèdent pas autrement).
+            let local = !nodes.is_empty()
+                && nodes.iter().all(|n| {
+                    n.parse::<SocketAddr>()
+                        .is_ok_and(|a| a.ip().is_loopback() || a.ip().is_unspecified())
+                });
+            if local {
+                builder.bind_address(std::net::Ipv4Addr::LOCALHOST);
+            }
         }
         let dht = builder.build().context("démarrage de l'annuaire")?;
         Ok(Self {

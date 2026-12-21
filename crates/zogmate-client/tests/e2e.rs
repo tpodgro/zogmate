@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use zogmate_client::audio::{AudioOptions, Controls, TransmitMode};
-use zogmate_client::screen::ShareOptions;
+use zogmate_client::screen::{ShareOptions, Source};
 use zogmate_client::session::{Command, ConnectParams, Event, Session};
 use zogmate_proto::{ChatTarget, ClientId, ClientMsg, Role, ServerMsg};
 use zogmate_server::config::Config;
@@ -351,10 +351,10 @@ fn screen_share() {
     let bob = join(&srv, "Bob");
 
     alice.s.send(Command::StartShare(ShareOptions {
+        source: Source::Pattern,
         max_height: 0,
         fps: 20,
-        quality: 70,
-        test_pattern: true,
+        ..Default::default()
     }));
     wait(&bob.s, "annonce du partage", |ev| match ev {
         Event::Server(ServerMsg::ClientUpdated(c)) if c.id == alice.me && c.sharing => Some(()),
@@ -396,12 +396,87 @@ fn screen_share() {
     });
 }
 
+/// Le son d'un partage n'arrive qu'aux personnes qui le regardent, même si
+/// le micro de celui qui partage est coupé, et on peut suivre deux partages
+/// à la fois.
+#[test]
+fn share_sound_and_several_streams() {
+    let srv = server("sharesound", |_| {});
+    // Mode « appuyer pour parler » sans appui : personne n'émet de voix.
+    let join_quiet = |nick: &str| {
+        let s = connect_as(&srv, nick, None, TransmitMode::PushToTalk);
+        let me = wait(&s, "bienvenue", |ev| match ev {
+            Event::Server(ServerMsg::Welcome { your_id, .. }) => Some(your_id),
+            Event::Disconnected { reason } => panic!("{reason}"),
+            _ => None,
+        });
+        (s, me)
+    };
+    let (alice, alice_id) = join_quiet("Alice");
+    let (bob, bob_id) = join_quiet("Bob");
+    let (carol, _) = join_quiet("Carol");
+    let (dave, _) = join_quiet("Dave");
+
+    let share = |s: &Session, audio: bool| {
+        s.send(Command::StartShare(ShareOptions {
+            source: Source::Pattern,
+            audio,
+            max_height: 0,
+            fps: 20,
+            ..Default::default()
+        }));
+        wait(s, "partage démarré", |ev| {
+            matches!(ev, Event::ShareStarted).then_some(())
+        });
+    };
+    share(&alice, true);
+    share(&bob, false);
+
+    // Carol regarde les deux partages, Dave aucun.
+    carol.send(Command::Watch(alice_id));
+    carol.send(Command::Watch(bob_id));
+    let start = Instant::now();
+    loop {
+        let versions: Vec<u64> = {
+            let screens = carol.screens.lock().unwrap();
+            [alice_id, bob_id]
+                .iter()
+                .map(|id| screens.get(id).map(|s| s.version).unwrap_or(0))
+                .collect()
+        };
+        let sound = carol.controls.share_sound.lock().unwrap().clone();
+        if versions.iter().all(|v| *v >= 3) && sound.contains(&alice_id) {
+            assert!(!sound.contains(&bob_id), "Bob partage sans le son");
+            break;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "images {versions:?}, son {sound:?}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Le son du partage n'est pas une prise de parole.
+    assert!(carol.controls.speaking.lock().unwrap().is_empty());
+    // Dave ne regarde rien : il ne reçoit aucun paquet audio.
+    assert_eq!(dave.controls.rx_packets.load(Ordering::Relaxed), 0);
+    assert!(dave.controls.share_sound.lock().unwrap().is_empty());
+
+    // Carol ferme le partage d'Alice : le son s'arrête, l'image de Bob reste.
+    carol.send(Command::Unwatch(alice_id));
+    std::thread::sleep(Duration::from_millis(400));
+    let before = carol.controls.rx_packets.load(Ordering::Relaxed);
+    let bob_version = carol.screens.lock().unwrap()[&bob_id].version;
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(carol.controls.rx_packets.load(Ordering::Relaxed), before);
+    assert!(carol.screens.lock().unwrap()[&bob_id].version > bob_version);
+}
+
 #[test]
 fn share_disabled_for_members() {
     let srv = server("noshare", |c| c.permissions.share_screen = false);
     let alice = join(&srv, "Alice");
     alice.s.send(Command::StartShare(ShareOptions {
-        test_pattern: true,
+        source: Source::Pattern,
         ..Default::default()
     }));
     let err = wait(&alice.s, "refus", |ev| match ev {
@@ -499,7 +574,13 @@ fn connects_with_a_server_name() {
     use zogmate_server::names;
     // Annuaire d'essai local à la place du réseau public.
     let testnet = mainline::Testnet::new(8).unwrap();
-    unsafe { std::env::set_var("ZOGMATE_DHT_BOOTSTRAP", testnet.bootstrap.join(",")) };
+    // Adresses de la boucle locale : Windows et macOS n'envoient pas vers 0.0.0.0.
+    let nodes: Vec<String> = testnet
+        .bootstrap
+        .iter()
+        .map(|n| n.replace("0.0.0.0", "127.0.0.1"))
+        .collect();
+    unsafe { std::env::set_var("ZOGMATE_DHT_BOOTSTRAP", nodes.join(",")) };
 
     let srv = server("names", |_| {});
     let code = names::code_of(&srv.fingerprint);
