@@ -2,6 +2,8 @@
 
 # Zogmate
 
+**Site : <https://tpodgro.github.io/zogmate/>**
+
 **Chat vocal léger, 100 % libre, écrit en Rust.** L'esprit de TeamSpeak : un
 serveur que vous hébergez vous-même, une voix de haute qualité et très peu de
 ressources consommées. Sans licence, sans limite de places, sans compte à créer.
@@ -70,7 +72,7 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
 
 ## Installer (Windows)
 
-Lancez **`Zogmate-Setup-0.7.0.exe`**. Il installe l'application, crée les
+Téléchargez [`Zogmate-Setup.exe`](https://github.com/tpodgro/zogmate/releases/latest/download/Zogmate-Setup.exe) et lancez-le. Il installe l'application, crée les
 raccourcis et, si vous cochez « Serveur », ajoute la règle de pare-feu.
 
 Les exécutables ne sont pas signés : Windows SmartScreen peut afficher
@@ -350,7 +352,7 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 ## Code signing policy
 
 Free code signing provided by [SignPath.io](https://signpath.io), certificate
-by [SignPath Foundation](https://signpath.org) (candidature en cours : tant
+by [SignPath Foundation](https://signpath.org) (candidature en préparation : tant
 qu'elle n'est pas acceptée, les exécutables Windows ne sont pas signés).
 
 - Les exécutables signés sont fabriqués par GitHub Actions à partir de ce

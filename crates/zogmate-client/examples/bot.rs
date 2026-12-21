@@ -1,5 +1,5 @@
 //! Client automatique pour les démonstrations et les tests manuels :
-//! `cargo run --example bot -- 127.0.0.1 Alice [--share] [--file chemin] [--say "texte"]`
+//! `cargo run --example bot -- 127.0.0.1 Alice [--share] [--file chemin] [--say "texte"] [--channel Nom]`
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -47,13 +47,27 @@ fn main() {
     loop {
         match s.events.recv_timeout(Duration::from_secs(3600)) {
             Ok(Event::Server(ServerMsg::Welcome {
-                your_id, clients, ..
+                your_id,
+                clients,
+                channels,
+                ..
             })) => {
                 channel = clients
                     .iter()
                     .find(|c| c.id == your_id)
                     .map(|c| c.channel)
                     .unwrap_or(1);
+                // `--channel Nom` : rejoint ce canal avant de parler.
+                if let Some(wanted) = value("--channel")
+                    && let Some(c) = channels.iter().find(|c| c.name == wanted)
+                {
+                    channel = c.id;
+                    s.msg(ClientMsg::JoinChannel {
+                        channel: c.id,
+                        password: None,
+                    });
+                    std::thread::sleep(Duration::from_millis(300));
+                }
                 println!("{nick} connecté");
                 if let Some(text) = value("--say") {
                     s.msg(ClientMsg::Chat {
