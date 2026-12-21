@@ -1,6 +1,6 @@
-<p align="center"><img src="assets/icon.png" width="140" alt="Logo ZOGSPEAK"></p>
+<p align="center"><img src="assets/zogmate-logo.png" width="420" alt="Zogmate"></p>
 
-# ZOGSPEAK
+# Zogmate
 
 **Chat vocal léger, 100 % libre, écrit en Rust.** L'esprit de TeamSpeak : un
 serveur que vous hébergez vous-même, une voix de haute qualité et très peu de
@@ -18,12 +18,24 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   les images s'affichent dans la conversation ; vidéos, sons et PDF s'ouvrent
   avec le lecteur de votre système (ils se lisent directement dans le
   navigateur).
+- **Tchat comme sur Discord** : collez une image, des fichiers ou un long
+  texte (envoyé comme document `message.txt`), émojis, **GIF animés** avec
+  votre collection personnelle, suppression de ses messages (et de ceux des
+  autres pour la modération), Maj+Entrée pour aller à la ligne.
+- **Poke** : attire l'attention de quelqu'un (son, bannière, fenêtre qui
+  tremble). Réglable par rôle, et chacun peut refuser les pokes.
+- **Héberger depuis l'application** : un onglet dédié démarre le serveur sur
+  votre PC, ouvre le port, affiche les adresses à partager et qui est
+  connecté. Le serveur rejoint vos favoris : s'y connecter le redémarre.
 - **Glisser-déposer des utilisateurs** : un modérateur déplace quelqu'un en le
   faisant glisser sur un canal ; se glisser soi-même revient à changer de canal.
-- **Partage d'écran** : un clic pour partager, un clic pour regarder.
+- **Partage d'écran** : un clic pour partager, un clic pour regarder, avec
+  l'aperçu de ce que vous diffusez.
 - **Règles et modération** : règlement à accepter en entrant, rôles
   (membre, modérateur, administrateur), expulsion, bannissement temporaire ou
-  définitif, déplacement d'utilisateurs, permissions réglables.
+  définitif, déplacement d'utilisateurs. L'administrateur règle tout depuis
+  l'application : nom, accueil, règlement, mot de passe, **nom et couleur des
+  rôles**, et une grille de **permissions par rôle**.
 - **Sécurité** : tout est chiffré (TLS 1.3), identité du serveur vérifiée,
   identité de chaque utilisateur par clé (pas de mot de passe à voler).
 - **Depuis un navigateur** : vos amis peuvent rejoindre le serveur sans rien
@@ -35,17 +47,18 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   `TOMAZKI#EUW99`. Ajoutez vos amis, voyez quand ils se connectent et sur quel
   serveur vous les avez vus pour la dernière fois.
 - **Serveurs favoris** dans une barre latérale, **sons de notification**
-  (arrivées, départs, messages, micro), **six thèmes** dont un clair.
+  (arrivées, départs, messages, micro), **sept thèmes** dont un clair ; la barre
+  de titre de la fenêtre prend la couleur du thème (Windows 11).
 - **Un seul numéro de port** (9987) : UDP pour l'application, TCP pour le
   navigateur.
 
-| Accueil : favoris et amis | Depuis un navigateur |
-|---|---|
-| ![Accueil](assets/screenshots/accueil.png) | ![Client web](assets/screenshots/navigateur.png) |
+| Accueil : amis et favoris | Héberger son serveur | Depuis un navigateur |
+|---|---|---|
+| ![Accueil](assets/screenshots/accueil.png) | ![Hébergement](assets/screenshots/hebergement.png) | ![Client web](assets/screenshots/navigateur.png) |
 
 ## Installer (Windows)
 
-Lancez **`ZOGSPEAK-Setup-0.4.0.exe`**. Il installe l'application, crée les
+Lancez **`Zogmate-Setup-0.5.0.exe`**. Il installe l'application, crée les
 raccourcis et, si vous cochez « Serveur », ajoute la règle de pare-feu.
 
 Les exécutables ne sont pas signés : Windows SmartScreen peut afficher
@@ -56,14 +69,16 @@ complémentaires* puis *Exécuter quand même*.
 
 ### Sur votre PC Windows
 
-1. Dans ZOGSPEAK, cliquez sur **« Héberger un serveur sur ce PC »** (ou lancez
-   « Serveur ZOGSPEAK » depuis le menu Démarrer).
-2. La fenêtre du serveur affiche l'**adresse à donner à vos amis** et une
-   **clé administrateur**. Le port est ouvert automatiquement sur votre box.
-3. Dans ZOGSPEAK : menu du serveur **☰ → Utiliser une clé de privilège**,
-   collez la clé : vous êtes administrateur.
+1. Dans Zogmate, cliquez sur l'icône **Héberger** (en bas de la barre de
+   gauche), choisissez un nom puis **Démarrer le serveur**.
+2. L'onglet affiche l'**adresse à donner à vos amis** (et le lien pour les
+   navigateurs). Le port est ouvert automatiquement sur votre box.
+3. Cliquez sur **Rejoindre mon serveur** : vous y êtes administrateur d'office.
+   **Personnaliser** ouvre les paramètres (rôles, permissions, règlement).
 
-Le serveur fonctionne tant que sa fenêtre reste ouverte.
+Le serveur tourne dans l'application, sans fenêtre de terminal, tant que
+Zogmate reste ouvert. Il est ajouté à vos favoris : au prochain lancement,
+cliquer dessus le redémarre et vous y connecte.
 
 #### Ouverture automatique du port
 
@@ -100,8 +115,8 @@ web_key  = "/etc/letsencrypt/live/mon-serveur.fr/privkey.pem"
 ### Sur un VPS Linux
 
 ```sh
-tar xzf zogspeak-server-0.4.0-linux-x86_64.tar.gz
-cd zogspeak-server
+tar xzf zogmate-server-0.4.0-linux-x86_64.tar.gz
+cd zogmate-server
 sudo ./install.sh
 ```
 
@@ -112,8 +127,8 @@ Pensez à autoriser le **port 9987 en UDP et en TCP** dans le pare-feu de votre
 hébergeur (TCP sert au client web).
 
 ```sh
-sudo journalctl -u zogspeak | grep CLÉ     # retrouver la clé administrateur
-sudoedit /var/lib/zogspeak/zogspeak-server.toml && sudo systemctl restart zogspeak
+sudo journalctl -u zogmate | grep CLÉ     # retrouver la clé administrateur
+sudoedit /var/lib/zogmate/zogmate-server.toml && sudo systemctl restart zogmate
 ```
 
 ### Avec Docker
@@ -124,13 +139,13 @@ docker compose up -d && docker compose logs
 
 ### Configuration
 
-Le serveur crée `zogspeak-server.toml` au premier lancement ; rien n'est
-obligatoire. Voir [`zogspeak-server.example.toml`](zogspeak-server.example.toml)
+Le serveur crée `zogmate-server.toml` au premier lancement ; rien n'est
+obligatoire. Voir [`zogmate-server.example.toml`](zogmate-server.example.toml)
 pour toutes les options : nom, règlement, mot de passe, canaux, permissions des
 membres, limites. **Par défaut il n'y a aucune limite** de places ni de taille
 de fichier ; vous pouvez en fixer si votre serveur est public.
 
-Sauvegardez le dossier `zogspeak-data` : il contient l'identité du serveur,
+Sauvegardez le dossier `zogmate-data` : il contient l'identité du serveur,
 les rôles, les bannissements, l'historique et les fichiers.
 
 ## Rôles
@@ -138,10 +153,13 @@ les rôles, les bannissements, l'historique et les fichiers.
 | | Membre | Modérateur | Administrateur |
 |---|---|---|---|
 | Parler, écrire, messages privés | ✔ | ✔ | ✔ |
-| Envoyer des fichiers, partager son écran, créer un canal temporaire | réglable | ✔ | ✔ |
+| Envoyer des fichiers, partager son écran, créer un canal temporaire, poker | réglable | réglable | ✔ |
+| Déplacer, expulser, bannir, supprimer les messages des autres | réglable | réglable | ✔ |
 | Entrer dans les canaux protégés ou pleins | | ✔ | ✔ |
-| Expulser, bannir, déplacer, supprimer un canal temporaire | | ✔ | ✔ |
-| Créer ou supprimer un canal permanent, nommer des modérateurs | | | ✔ |
+| Créer ou supprimer un canal permanent, donner un rôle, régler le serveur | | | ✔ |
+
+Le nom et la couleur de chaque rôle se changent dans **☰ → Paramètres du
+serveur**, ainsi que la grille des permissions.
 
 Clic droit sur un utilisateur ou un canal pour agir. On ne peut jamais agir sur
 quelqu'un de rang égal ou supérieur.
@@ -188,10 +206,10 @@ Le serveur ne décode jamais l'audio ni l'image : il relaie des paquets.
 
 ```
 crates/
-  zogspeak-proto/   protocole (messages, paquets voix, trames d'écran)
-  zogspeak-server/  serveur : canaux, rôles, relais, fichiers, historique,
+  zogmate-proto/   protocole (messages, paquets voix, trames d'écran)
+  zogmate-server/  serveur : canaux, rôles, relais, fichiers, historique,
                     ouverture de port, client web (web/)
-  zogspeak-client/  cœur du client (audio, réseau, écran) + interface (egui)
+  zogmate-client/  cœur du client (audio, réseau, écran) + interface (egui)
 installer/          installeur Windows (NSIS)
 deploy/             installation Linux (systemd)
 ```
@@ -215,13 +233,13 @@ sans transcodage.
 Rust stable ≥ 1.88.
 
 ```sh
-cargo build --release      # target/release/zogspeak et zogspeak-server
+cargo build --release      # target/release/zogmate et zogmate-server
 cargo test                 # tests unitaires + scénarios de bout en bout
 ```
 
 - **Windows** : rien d'autre que Rust.
 - **Linux** : `sudo apt install libasound2-dev` (client).
-- Installeur : `makensis -DVERSION=0.4.0 -DBIN=../target/release installer/zogspeak.nsi`
+- Installeur : `makensis -DVERSION=0.4.0 -DBIN=../target/release installer/zogmate.nsi`
 
 ## État et limites connues
 
@@ -233,12 +251,16 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   peu plus sensible aux pertes réseau que l'application. Le navigateur peut
   regarder un partage d'écran mais pas encore partager le sien.
 - Amis : pas de serveur central, donc la présence d'un ami n'est visible que
-  sur le serveur où vous êtes connecté. Hors de là, ZOGSPEAK indique le dernier
+  sur le serveur où vous êtes connecté. Hors de là, Zogmate indique le dernier
   serveur où il a été vu. Une demande d'ami se fait entre deux personnes
   connectées au même serveur.
 - Le partage d'écran envoie les zones modifiées en JPEG : excellent pour un
   bureau, du code ou un document, plus gourmand qu'un codec vidéo pour un jeu
   ou un film en plein écran. Il partage l'écran principal, sans le son.
+- La barre de titre colorée demande Windows 11 ; sous Windows 10 elle passe
+  seulement en sombre ou clair. Le collage d'image par Ctrl+V est géré sous
+  Windows ; ailleurs, passez par le bouton « + » du tchat.
+- Les émojis s'affichent en une seule couleur dans l'application.
 - Linux : capture d'écran sous X11 uniquement. macOS : pas de partage d'écran.
 
 ## Feuille de route
@@ -248,7 +270,8 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - [ ] Annuaire optionnel pour voir ses amis en ligne sur tous les serveurs
 - [ ] Certificat Let's Encrypt automatique pour le client web
 - [ ] Annulation d'écho et contrôle automatique du gain
-- [ ] Interface d'administration (éditer canaux et permissions sans fichier)
+- [ ] Lecture des vidéos dans l'application (aujourd'hui : lecteur du système)
+- [ ] Recherche de GIF en ligne, émojis en couleur
 - [ ] Signature des exécutables Windows, mises à jour automatiques
 - [ ] Applications mobiles
 
@@ -256,4 +279,4 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 
 Double licence **MIT** ou **Apache 2.0**, au choix
 ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).
-ZOGSPEAK n'est ni affilié ni compatible avec TeamSpeak.
+Zogmate n'est ni affilié ni compatible avec TeamSpeak.

@@ -5173,10 +5173,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
-name = "zogspeak-client"
-version = "0.4.0"
+name = "zogmate-client"
+version = "0.5.0"
 dependencies = [
  "anyhow",
+ "arboard",
  "bytes",
  "chrono",
  "cpal",
@@ -5184,11 +5185,13 @@ dependencies = [
  "egui_extras",
  "fast_image_resize",
  "futures-util",
+ "getrandom 0.4.4",
  "image",
  "jpeg-encoder",
  "nnnoiseless",
  "open",
  "quinn",
+ "raw-window-handle",
  "rcgen",
  "rfd",
  "ringbuf",
@@ -5206,13 +5209,13 @@ dependencies = [
  "windows-sys 0.59.0",
  "winresource",
  "x11rb",
- "zogspeak-proto",
- "zogspeak-server",
+ "zogmate-proto",
+ "zogmate-server",
 ]
 
 [[package]]
-name = "zogspeak-proto"
-version = "0.4.0"
+name = "zogmate-proto"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -5224,8 +5227,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "zogspeak-server"
-version = "0.4.0"
+name = "zogmate-server"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -5246,7 +5249,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "winresource",
- "zogspeak-proto",
+ "zogmate-proto",
 ]
 
 [[package]]

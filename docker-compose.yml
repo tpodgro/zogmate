@@ -1,12 +1,12 @@
 # docker compose up -d      puis : docker compose logs   (adresse et clé administrateur)
 services:
-  zogspeak:
+  zogmate:
     build: .
     restart: unless-stopped
     ports:
       - "9987:9987/udp"
       - "9987:9987/tcp"   # client web (navigateur)
     volumes:
-      - zogspeak-data:/data
+      - zogmate-data:/data
 volumes:
-  zogspeak-data:
+  zogmate-data:

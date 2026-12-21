@@ -1,0 +1,320 @@
+//! Connexion QUIC au serveur, avec épinglage du certificat à la première
+//! connexion (« trust on first use »), comme les identités serveur TeamSpeak.
+
+use anyhow::{Context, Result, anyhow, bail};
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
+use rustls::{DigitallySignedStruct, SignatureScheme};
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// Fournisseur crypto *ring* : pur Rust + asm, compile partout sans CMake/NASM.
+#[allow(deprecated)]
+pub fn crypto_provider() -> Arc<CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
+#[derive(Debug)]
+struct PinnedVerifier {
+    known_path: PathBuf,
+    provider: Arc<CryptoProvider>,
+    expected: Option<String>,
+    seen: Mutex<Option<String>>,
+}
+
+impl ServerCertVerifier for PinnedVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        let fp = zogmate_proto::fingerprint(end_entity);
+        *self.seen.lock().unwrap() = Some(fp.clone());
+        match &self.expected {
+            Some(exp) if *exp != fp => Err(rustls::Error::General(format!(
+                "L'EMPREINTE DU SERVEUR A CHANGÉ ! attendue {exp}, reçue {fp}. \
+                 Possible usurpation. Si le serveur a vraiment été réinstallé, \
+                 supprimez son entrée dans {}",
+                self.known_path.display()
+            ))),
+            _ => Ok(ServerCertVerified::assertion()),
+        }
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.provider
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
+}
+
+pub fn config_dir() -> PathBuf {
+    if let Some(p) = std::env::var_os("ZOGMATE_HOME") {
+        return PathBuf::from(p);
+    }
+    #[cfg(windows)]
+    if let Some(p) = std::env::var_os("APPDATA") {
+        return PathBuf::from(p).join("Zogmate");
+    }
+    if let Some(p) = std::env::var_os("XDG_CONFIG_HOME") {
+        return PathBuf::from(p).join("zogmate");
+    }
+    if let Some(p) = std::env::var_os("HOME") {
+        return PathBuf::from(p).join(".config").join("zogmate");
+    }
+    PathBuf::from(".zogmate")
+}
+
+/// Reprend les réglages et l'identité de l'ancienne application (ZOGSPEAK)
+/// à la première ouverture : le tag et les amis sont conservés. Rien n'est
+/// supprimé dans l'ancien dossier. Renvoie vrai si une reprise a eu lieu.
+pub fn migrate_legacy_dir() -> bool {
+    if std::env::var_os("ZOGMATE_HOME").is_some() {
+        return false;
+    }
+    let new = config_dir();
+    if new.exists() {
+        return false;
+    }
+    let Some(parent) = new.parent() else {
+        return false;
+    };
+    let old = ["ZOGSPEAK", "zogspeak"]
+        .iter()
+        .map(|n| parent.join(n))
+        .find(|p| p.join("identity-key.der").exists());
+    let Some(old) = old else { return false };
+    if std::fs::create_dir_all(&new).is_err() {
+        return false;
+    }
+    for name in [
+        "identity-cert.der",
+        "identity-key.der",
+        "settings.toml",
+        "known_servers.toml",
+    ] {
+        let _ = std::fs::copy(old.join(name), new.join(name));
+    }
+    true
+}
+
+/// Chaîne hexadécimale aléatoire (2 caractères par octet).
+pub fn random_hex(bytes: usize) -> String {
+    use std::fmt::Write;
+    let mut buf = vec![0u8; bytes];
+    let _ = getrandom::fill(&mut buf);
+    let mut out = String::with_capacity(bytes * 2);
+    for b in buf {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
+fn known_servers_path(dir: &Path) -> PathBuf {
+    dir.join("known_servers.toml")
+}
+
+fn load_known(dir: &Path) -> BTreeMap<String, String> {
+    std::fs::read_to_string(known_servers_path(dir))
+        .ok()
+        .and_then(|t| toml::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+fn save_known(dir: &Path, map: &BTreeMap<String, String>) -> Result<()> {
+    let path = known_servers_path(dir);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(&path, toml::to_string(map)?)?;
+    Ok(())
+}
+
+pub struct Connected {
+    pub conn: quinn::Connection,
+    pub endpoint: quinn::Endpoint,
+    pub fingerprint: String,
+    pub first_time: bool,
+}
+
+/// Forme normalisée `hôte:port` d'une adresse saisie par l'utilisateur.
+pub fn server_key(server: &str) -> String {
+    let server = server.trim();
+    let port = zogmate_proto::DEFAULT_PORT;
+    if server.parse::<SocketAddr>().is_ok() {
+        server.to_string()
+    } else if server.starts_with('[') {
+        if server.ends_with(']') {
+            format!("{server}:{port}")
+        } else {
+            server.to_string()
+        }
+    } else {
+        match server.matches(':').count() {
+            0 => format!("{server}:{port}"),
+            1 => server.to_string(),
+            _ => format!("[{server}]:{port}"), // ipv6 nue
+        }
+    }
+}
+
+/// Début du message d'erreur quand l'identité d'un serveur connu a changé.
+pub const IDENTITY_CHANGED: &str = "L'identité de ce serveur a changé";
+
+/// Oublie l'identité épinglée d'un serveur (après réinstallation légitime).
+pub fn forget_server(dir: &Path, server: &str) {
+    let mut known = load_known(dir);
+    if known.remove(&server_key(server)).is_some() {
+        let _ = save_known(dir, &known);
+    }
+}
+
+/// Résout `hôte[:port]`.
+pub async fn resolve(server: &str) -> Result<(String, SocketAddr)> {
+    let with_port = server_key(server);
+    let addr = tokio::net::lookup_host(&with_port)
+        .await
+        .with_context(|| format!("résolution de {with_port}"))?
+        .next()
+        .ok_or_else(|| anyhow!("aucune adresse pour {with_port}"))?;
+    Ok((with_port, addr))
+}
+
+/// Identité de l'utilisateur : un certificat auto-signé créé au premier
+/// lancement. Son empreinte identifie l'utilisateur auprès des serveurs
+/// (rôles, bannissements) sans compte ni mot de passe.
+pub fn load_or_create_identity(
+    dir: &Path,
+) -> Result<(CertificateDer<'static>, PrivateKeyDer<'static>)> {
+    std::fs::create_dir_all(dir).with_context(|| format!("création de {}", dir.display()))?;
+    let cert_path = dir.join("identity-cert.der");
+    let key_path = dir.join("identity-key.der");
+    if let (Ok(cert), Ok(key)) = (std::fs::read(&cert_path), std::fs::read(&key_path)) {
+        return Ok((
+            CertificateDer::from(cert),
+            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key)),
+        ));
+    }
+    let ck = rcgen::generate_simple_self_signed(vec!["zogmate-user".to_string()])?;
+    let cert = ck.cert.der().to_vec();
+    let key = ck.signing_key.serialize_der();
+    std::fs::write(&cert_path, &cert)?;
+    std::fs::write(&key_path, &key)?;
+    Ok((
+        CertificateDer::from(cert),
+        PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key)),
+    ))
+}
+
+/// Se connecte. `dir` : dossier de configuration (identité, serveurs connus).
+pub async fn connect(server: &str, dir: &Path) -> Result<Connected> {
+    let (key, addr) = resolve(server).await?;
+    let mut known = load_known(dir);
+    let expected = known.get(&key).cloned();
+
+    let (id_cert, id_key) = load_or_create_identity(dir)?;
+    let provider = crypto_provider();
+    let verifier = Arc::new(PinnedVerifier {
+        known_path: known_servers_path(dir),
+        provider: provider.clone(),
+        expected: expected.clone(),
+        seen: Mutex::new(None),
+    });
+    let mut tls = rustls::ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])?
+        .dangerous()
+        .with_custom_certificate_verifier(verifier.clone())
+        .with_client_auth_cert(vec![id_cert], id_key)?;
+    tls.alpn_protocols = vec![zogmate_proto::ALPN.to_vec()];
+
+    let mut transport = quinn::TransportConfig::default();
+    transport
+        .max_idle_timeout(Some(Duration::from_secs(30).try_into()?))
+        .keep_alive_interval(Some(Duration::from_secs(5)))
+        .datagram_receive_buffer_size(Some(64 * 1024));
+    let mut cfg = quinn::ClientConfig::new(Arc::new(
+        quinn::crypto::rustls::QuicClientConfig::try_from(tls)?,
+    ));
+    cfg.transport_config(Arc::new(transport));
+
+    let bind: SocketAddr = if addr.is_ipv6() {
+        "[::]:0".parse()?
+    } else {
+        "0.0.0.0:0".parse()?
+    };
+    let mut endpoint = quinn::Endpoint::client(bind)?;
+    endpoint.set_default_client_config(cfg);
+
+    let conn = tokio::time::timeout(Duration::from_secs(10), endpoint.connect(addr, "zogmate")?)
+        .await
+        .map_err(|_| anyhow!("pas de réponse de {key} (serveur éteint ou port UDP bloqué ?)"))?
+        .map_err(|e| match e {
+        _ if expected.is_some() && *verifier.seen.lock().unwrap() != expected => anyhow!(
+            "{IDENTITY_CHANGED} depuis votre dernière visite. Soit il a été réinstallé, \
+             soit quelqu'un essaie de se faire passer pour lui. En cas de doute, \
+             demandez confirmation à son administrateur."
+        ),
+        quinn::ConnectionError::TimedOut => {
+            anyhow!("pas de réponse de {key} (serveur éteint ou port UDP bloqué ?)")
+        }
+        quinn::ConnectionError::ConnectionClosed(c)
+            if c.reason.as_ref().windows(4).any(|w| w == b"ALPN" || w == b"alpn")
+                || format!("{c}").contains("120") =>
+        {
+            anyhow!("version incompatible entre ce client et le serveur {key} : mettez les deux à jour")
+        }
+        e => anyhow!("connexion à {key} : {e}"),
+    })?;
+
+    let Some(fp) = verifier.seen.lock().unwrap().clone() else {
+        bail!("le serveur n'a présenté aucun certificat");
+    };
+    let first_time = expected.is_none();
+    if first_time {
+        known.insert(key, fp.clone());
+        if let Err(e) = save_known(dir, &known) {
+            tracing::warn!("impossible d'enregistrer l'empreinte : {e}");
+        }
+    }
+    Ok(Connected {
+        conn,
+        endpoint,
+        fingerprint: fp,
+        first_time,
+    })
+}

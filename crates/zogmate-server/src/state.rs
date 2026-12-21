@@ -1,0 +1,1363 @@
+//! État partagé du serveur : canaux, clients, rôles, relais voix et écran.
+
+use crate::config::Config;
+use crate::link::{self, Link};
+use crate::store::{self, SavedChannel, Store, now};
+use anyhow::{Result, bail};
+use bytes::Bytes;
+use std::collections::{BTreeMap, HashMap};
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
+use zogmate_proto::{
+    BanInfo, ChannelId, ChannelInfo, ChatMessage, ChatTarget, ClientId, ClientInfo, Permissions,
+    Role, RolePerms, ScreenStreamHeader, ServerMsg, ServerSettings, StreamResponse, VoiceUp, ct_eq,
+    sanitize_name,
+};
+
+/// File d'envoi bornée par client : un client trop lent est déconnecté au
+/// lieu de faire grossir la mémoire du serveur.
+pub const CLIENT_QUEUE: usize = 256;
+pub const MAX_NICK: usize = 32;
+pub const MAX_CHANNEL_NAME: usize = 40;
+pub const MAX_CHAT: usize = 2000;
+/// Images en attente par spectateur avant de sauter jusqu'à la prochaine image clé.
+const VIEWER_QUEUE: usize = 8;
+/// Anti-flood du chat : rafale de 6 messages puis 1 message par seconde.
+const CHAT_BURST: f32 = 6.0;
+/// Nombre de messages récents dont on retient l'auteur (suppression).
+const RECENT_MESSAGES: usize = 5000;
+/// Paquets voix max par seconde et par client (50 en usage normal).
+const VOICE_PER_SEC: u32 = 120;
+
+struct Viewer {
+    tx: mpsc::Sender<Bytes>,
+    synced: bool,
+}
+
+struct Share {
+    generation: u64,
+    viewers: HashMap<ClientId, Viewer>,
+    ctrl: mpsc::Sender<StreamResponse>,
+    reader: Option<tokio::task::AbortHandle>,
+    last_key_request: Option<Instant>,
+}
+
+impl Share {
+    fn request_keyframe(&mut self) {
+        if self
+            .last_key_request
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(500))
+        {
+            return;
+        }
+        self.last_key_request = Some(Instant::now());
+        let _ = self.ctrl.try_send(StreamResponse::KeyframeRequest);
+    }
+}
+
+impl Drop for Share {
+    fn drop(&mut self) {
+        if let Some(r) = self.reader.take() {
+            r.abort();
+        }
+    }
+}
+
+struct Client {
+    info: ClientInfo,
+    link: Link,
+    tx: mpsc::Sender<ServerMsg>,
+    ip: IpAddr,
+    chat_tokens: f32,
+    chat_last: Instant,
+    voice_count: u32,
+    voice_window: Instant,
+    share: Option<Share>,
+    leave_reason: Option<String>,
+    accept_pokes: bool,
+}
+
+struct Channel {
+    info: ChannelInfo,
+    password: Option<String>,
+    /// Déclaré dans le fichier de configuration (non supprimable à chaud).
+    from_config: bool,
+}
+
+struct Inner {
+    clients: HashMap<ClientId, Client>,
+    channels: BTreeMap<ChannelId, Channel>,
+    next_client: ClientId,
+    next_channel: ChannelId,
+    default_channel: ChannelId,
+    share_generation: u64,
+    store: Store,
+    /// Derniers messages : (id, identité de l'auteur, destination), pour la suppression.
+    recent: std::collections::VecDeque<(u64, String, ChatTarget)>,
+}
+
+pub struct Server {
+    /// Réglages modifiables à chaud par un administrateur.
+    settings: std::sync::RwLock<ServerSettings>,
+    pub max_connections_per_ip: u32,
+    pub files_dir: PathBuf,
+    /// Port TCP du client web, renseigné au démarrage (0 = désactivé).
+    pub web_port: std::sync::atomic::AtomicU16,
+    inner: Mutex<Inner>,
+}
+
+type Res = Result<(), String>;
+
+impl Server {
+    pub fn new(cfg: &Config, data_dir: &Path) -> Result<Self> {
+        let store = Store::open(data_dir, cfg.history_size)?;
+        let mut inner = Inner {
+            clients: HashMap::new(),
+            channels: BTreeMap::new(),
+            next_client: 1,
+            next_channel: 1,
+            default_channel: 1,
+            share_generation: 0,
+            store,
+            recent: Default::default(),
+        };
+        let mut by_name: HashMap<String, ChannelId> = HashMap::new();
+        for ch in &cfg.channels {
+            let parent = match &ch.parent {
+                Some(p) => match by_name.get(p) {
+                    Some(id) => Some(*id),
+                    None => {
+                        bail!(
+                            "canal « {} » : parent « {p} » inconnu (déclarez-le avant)",
+                            ch.name
+                        )
+                    }
+                },
+                None => None,
+            };
+            let Some(name) = sanitize_name(&ch.name, MAX_CHANNEL_NAME) else {
+                bail!("nom de canal vide");
+            };
+            let id = inner.next_channel;
+            inner.next_channel += 1;
+            by_name.insert(ch.name.clone(), id);
+            inner.channels.insert(
+                id,
+                Channel {
+                    info: ChannelInfo {
+                        id,
+                        parent,
+                        name,
+                        topic: ch.topic.clone(),
+                        permanent: true,
+                        has_password: ch.password.is_some(),
+                        max_clients: ch.max_clients,
+                    },
+                    password: ch.password.clone(),
+                    from_config: true,
+                },
+            );
+        }
+        // Canaux permanents créés par les administrateurs depuis le client.
+        for saved in inner.store.saved_channels() {
+            let parent = saved.parent.as_ref().and_then(|p| by_name.get(p).copied());
+            if saved.parent.is_some() && parent.is_none() || by_name.contains_key(&saved.name) {
+                continue;
+            }
+            let id = inner.next_channel;
+            inner.next_channel += 1;
+            by_name.insert(saved.name.clone(), id);
+            inner.channels.insert(
+                id,
+                Channel {
+                    info: ChannelInfo {
+                        id,
+                        parent,
+                        name: saved.name.clone(),
+                        topic: String::new(),
+                        permanent: true,
+                        has_password: saved.password.is_some(),
+                        max_clients: None,
+                    },
+                    password: saved.password.clone(),
+                    from_config: false,
+                },
+            );
+        }
+        inner.default_channel = *inner.channels.keys().next().expect("au moins un canal");
+        let files_dir = inner.store.files_dir();
+        // Les réglages modifiés depuis l'application priment sur le fichier.
+        let mut settings = inner.store.settings().unwrap_or_else(|| ServerSettings {
+            name: cfg.name.clone(),
+            motd: cfg.motd.clone(),
+            rules: cfg.rules.trim().to_string(),
+            password: cfg.password.clone(),
+            max_clients: cfg.max_clients,
+            max_file_mb: cfg.max_file_mb,
+            member: RolePerms {
+                upload: cfg.permissions.upload_files,
+                screen_share: cfg.permissions.share_screen,
+                create_channels: cfg.permissions.create_channels,
+                ..RolePerms::default()
+            },
+            ..ServerSettings::default()
+        });
+        settings.sanitize();
+        Ok(Self {
+            settings: std::sync::RwLock::new(settings),
+            max_connections_per_ip: cfg.max_connections_per_ip,
+            files_dir,
+            web_port: std::sync::atomic::AtomicU16::new(0),
+            inner: Mutex::new(inner),
+        })
+    }
+
+    /// Copie des réglages courants.
+    pub fn settings(&self) -> ServerSettings {
+        self.settings
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Applique de nouveaux réglages (hébergeur ou administrateur) et prévient tout le monde.
+    pub fn apply_settings(&self, mut new: ServerSettings) {
+        new.sanitize();
+        *self.settings.write().unwrap_or_else(|e| e.into_inner()) = new.clone();
+        let mut st = self.lock();
+        st.store.set_settings(new.clone());
+        Self::broadcast_locked(
+            &st,
+            &ServerMsg::ServerInfo {
+                name: new.name.clone(),
+                motd: new.motd.clone(),
+                roles: new.roles.clone(),
+            },
+        );
+        for c in st.clients.values() {
+            Self::send_to(
+                c,
+                &ServerMsg::Permissions(Self::perms_of(&new, c.info.role)),
+            );
+        }
+    }
+
+    pub fn get_settings(&self, actor: ClientId) -> Res {
+        let st = self.lock();
+        let Some(a) = st.clients.get(&actor) else {
+            return Ok(());
+        };
+        if a.info.role < Role::Admin {
+            return Err("seul un administrateur peut voir les réglages du serveur".into());
+        }
+        Self::send_to(a, &ServerMsg::Settings(self.settings()));
+        Ok(())
+    }
+
+    pub fn update_settings(&self, actor: ClientId, new: ServerSettings) -> Res {
+        {
+            let st = self.lock();
+            let Some(a) = st.clients.get(&actor) else {
+                return Ok(());
+            };
+            if a.info.role < Role::Admin {
+                return Err("seul un administrateur peut modifier le serveur".into());
+            }
+        }
+        self.apply_settings(new);
+        self.reply(
+            actor,
+            ServerMsg::Notice {
+                message: "Réglages du serveur enregistrés.".into(),
+            },
+        );
+        Ok(())
+    }
+
+    /// Donne le rôle administrateur à une identité (le propriétaire qui héberge).
+    pub fn set_owner(&self, identity: &str, nickname: &str) {
+        let mut st = self.lock();
+        st.store.set_role(identity, nickname, Role::Admin);
+        let ids: Vec<ClientId> = st
+            .clients
+            .values()
+            .filter(|c| c.info.identity == identity)
+            .map(|c| c.info.id)
+            .collect();
+        for id in ids {
+            self.apply_role_locked(&mut st, id, Role::Admin);
+        }
+    }
+
+    /// Personnes connectées et nom de leur canal (pour l'écran d'hébergement).
+    pub fn snapshot(&self) -> Vec<(ClientInfo, String)> {
+        let st = self.lock();
+        st.clients
+            .values()
+            .map(|c| {
+                let ch = st
+                    .channels
+                    .get(&c.info.channel)
+                    .map(|c| c.info.name.clone())
+                    .unwrap_or_default();
+                (c.info.clone(), ch)
+            })
+            .collect()
+    }
+
+    pub fn password_ok(&self, given: Option<&str>) -> bool {
+        match &self.settings().password {
+            Some(pw) => given.is_some_and(|g| ct_eq(g, pw)),
+            None => true,
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+        // Un panic dans une section critique ne doit pas bloquer tout le serveur.
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Clé d'administration à usage unique (tant qu'aucun administrateur n'existe).
+    pub fn privilege_key(&self) -> Option<String> {
+        self.lock().store.ensure_privilege_key()
+    }
+
+    fn permissions_for(&self, role: Role) -> Permissions {
+        Self::perms_of(&self.settings(), role)
+    }
+
+    fn perms_of(s: &ServerSettings, role: Role) -> Permissions {
+        let r = match role {
+            Role::Admin => RolePerms::ALL,
+            Role::Moderator => s.moderator,
+            Role::Member => s.member,
+        };
+        Permissions {
+            upload: r.upload,
+            screen_share: r.screen_share,
+            create_channels: r.create_channels,
+            poke: r.poke,
+            move_users: r.move_users,
+            kick: r.kick,
+            ban: r.ban,
+            delete_messages: r.delete_messages,
+            max_file_bytes: s.max_file_mb.saturating_mul(1024 * 1024),
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Connexion / déconnexion
+    // -----------------------------------------------------------------------
+
+    /// Enregistre un nouveau client. Renvoie son id et les messages d'accueil.
+    pub fn register(
+        &self,
+        nickname: &str,
+        identity: String,
+        link: Link,
+        tx: mpsc::Sender<ServerMsg>,
+    ) -> Result<(ClientId, Vec<ServerMsg>), String> {
+        let ip = link.ip();
+        let mut st = self.lock();
+        if let Some(ban) = st.store.find_ban(&identity, &ip.to_string()) {
+            let until = match ban.until {
+                Some(u) => format!(" (encore {} min)", u.saturating_sub(now()) / 60 + 1),
+                None => String::new(),
+            };
+            return Err(format!(
+                "vous êtes banni de ce serveur{until} : {}",
+                ban.reason
+            ));
+        }
+        let settings = self.settings();
+        if settings.max_clients > 0 && st.clients.len() as u32 >= settings.max_clients {
+            return Err("serveur plein".into());
+        }
+        if self.max_connections_per_ip > 0
+            && st.clients.values().filter(|c| c.ip == ip).count() as u32
+                >= self.max_connections_per_ip
+        {
+            return Err("trop de connexions depuis cette adresse".into());
+        }
+        let Some(base) = sanitize_name(nickname, MAX_NICK) else {
+            return Err("pseudo invalide".into());
+        };
+        // Pseudo unique : on ajoute un suffixe si besoin.
+        let mut nick = base.clone();
+        let mut n = 2;
+        while st
+            .clients
+            .values()
+            .any(|c| c.info.nickname.to_lowercase() == nick.to_lowercase())
+        {
+            nick = format!("{base} ({n})");
+            n += 1;
+        }
+        let id = st.next_client;
+        st.next_client = st.next_client.wrapping_add(1).max(1);
+        let role = st.store.role_of(&identity);
+        let info = ClientInfo {
+            id,
+            nickname: nick,
+            channel: st.default_channel,
+            muted: false,
+            deafened: false,
+            role,
+            sharing: false,
+            identity,
+        };
+        Self::broadcast_locked(&st, &ServerMsg::ClientJoined(info.clone()));
+        let now_i = Instant::now();
+        st.clients.insert(
+            id,
+            Client {
+                info,
+                link,
+                tx,
+                ip,
+                chat_tokens: CHAT_BURST,
+                chat_last: now_i,
+                voice_count: 0,
+                voice_window: now_i,
+                share: None,
+                leave_reason: None,
+                accept_pokes: true,
+            },
+        );
+
+        let welcome = ServerMsg::Welcome {
+            protocol: zogmate_proto::PROTOCOL_VERSION,
+            your_id: id,
+            server_name: settings.name.clone(),
+            motd: settings.motd.clone(),
+            rules: settings.rules.clone(),
+            roles: settings.roles.clone(),
+            channels: st.channels.values().map(|c| c.info.clone()).collect(),
+            clients: st.clients.values().map(|c| c.info.clone()).collect(),
+            permissions: Self::perms_of(&settings, role),
+            web_port: self.web_port.load(std::sync::atomic::Ordering::Relaxed),
+        };
+        let default = st.default_channel;
+        let history = ServerMsg::History {
+            channel: default,
+            messages: st.store.history(&Self::channel_key(&st, default)),
+        };
+        Ok((id, vec![welcome, history]))
+    }
+
+    pub fn unregister(&self, id: ClientId, reason: &str) {
+        let mut st = self.lock();
+        Self::detach_screen_locked(&mut st, id);
+        let Some(client) = st.clients.remove(&id) else {
+            return;
+        };
+        let reason = client
+            .leave_reason
+            .clone()
+            .unwrap_or_else(|| reason.to_string());
+        Self::broadcast_locked(&st, &ServerMsg::ClientLeft { id, reason });
+        Self::cleanup_channel_locked(&mut st, client.info.channel);
+    }
+
+    pub fn nickname(&self, id: ClientId) -> String {
+        self.lock()
+            .clients
+            .get(&id)
+            .map(|c| c.info.nickname.clone())
+            .unwrap_or_default()
+    }
+
+    // -----------------------------------------------------------------------
+    // Canaux
+    // -----------------------------------------------------------------------
+
+    /// Clé stable d'un canal pour l'historique : son chemin « Parent/Nom ».
+    fn channel_key(st: &Inner, id: ChannelId) -> String {
+        let mut parts = Vec::new();
+        let mut cur = Some(id);
+        while let Some(c) = cur.and_then(|c| st.channels.get(&c)) {
+            parts.push(c.info.name.clone());
+            cur = c.info.parent;
+            if parts.len() > 16 {
+                break;
+            }
+        }
+        parts.reverse();
+        parts.join("/")
+    }
+
+    pub fn join_channel(&self, id: ClientId, channel: ChannelId, password: Option<&str>) -> Res {
+        let mut st = self.lock();
+        self.join_locked(&mut st, id, channel, password, false)
+    }
+
+    fn join_locked(
+        &self,
+        st: &mut Inner,
+        id: ClientId,
+        channel: ChannelId,
+        password: Option<&str>,
+        force: bool,
+    ) -> Res {
+        let Some(ch) = st.channels.get(&channel) else {
+            return Err("canal inconnu".into());
+        };
+        let staff = st
+            .clients
+            .get(&id)
+            .is_some_and(|c| c.info.role >= Role::Moderator);
+        if !force && !staff {
+            if let Some(pw) = &ch.password
+                && !password.is_some_and(|p| ct_eq(p, pw))
+            {
+                return Err("mot de passe du canal incorrect".into());
+            }
+            if let Some(max) = ch.info.max_clients {
+                let n = st
+                    .clients
+                    .values()
+                    .filter(|c| c.info.channel == channel)
+                    .count() as u32;
+                if n >= max {
+                    return Err("canal plein".into());
+                }
+            }
+        }
+        let Some(client) = st.clients.get(&id) else {
+            return Err("client inconnu".into());
+        };
+        let old = client.info.channel;
+        if old == channel {
+            return Ok(());
+        }
+        // On quitte l'ancien canal : fin des partages d'écran liés.
+        Self::detach_screen_locked(st, id);
+        if let Some(c) = st.clients.get_mut(&id) {
+            c.info.channel = channel;
+        }
+        Self::broadcast_locked(st, &ServerMsg::ClientMoved { id, channel });
+        let history = ServerMsg::History {
+            channel,
+            messages: st.store.history(&Self::channel_key(st, channel)),
+        };
+        if let Some(c) = st.clients.get(&id) {
+            Self::send_to(c, &history);
+        }
+        Self::cleanup_channel_locked(st, old);
+        Ok(())
+    }
+
+    pub fn create_channel(
+        &self,
+        id: ClientId,
+        name: &str,
+        parent: Option<ChannelId>,
+        password: Option<String>,
+        permanent: bool,
+    ) -> Res {
+        let Some(name) = sanitize_name(name, MAX_CHANNEL_NAME) else {
+            return Err("nom de canal invalide".into());
+        };
+        let password = password.filter(|p| !p.is_empty());
+        let mut st = self.lock();
+        let Some(actor) = st.clients.get(&id) else {
+            return Ok(());
+        };
+        let role = actor.info.role;
+        if !self.permissions_for(role).create_channels {
+            return Err("vous n'avez pas le droit de créer des canaux".into());
+        }
+        if permanent && role < Role::Admin {
+            return Err("seul un administrateur peut créer un canal permanent".into());
+        }
+        if st.channels.len() >= 2000 {
+            return Err("trop de canaux".into());
+        }
+        if let Some(p) = parent
+            && !st.channels.contains_key(&p)
+        {
+            return Err("canal parent inconnu".into());
+        }
+        if st
+            .channels
+            .values()
+            .any(|c| c.info.parent == parent && c.info.name.to_lowercase() == name.to_lowercase())
+        {
+            return Err("un canal porte déjà ce nom".into());
+        }
+        let new_id = st.next_channel;
+        st.next_channel += 1;
+        let info = ChannelInfo {
+            id: new_id,
+            parent,
+            name: name.clone(),
+            topic: String::new(),
+            permanent,
+            has_password: password.is_some(),
+            max_clients: None,
+        };
+        Self::broadcast_locked(&st, &ServerMsg::ChannelCreated(info.clone()));
+        st.channels.insert(
+            new_id,
+            Channel {
+                info,
+                password: password.clone(),
+                from_config: false,
+            },
+        );
+        if permanent {
+            let parent_name = parent
+                .and_then(|p| st.channels.get(&p))
+                .map(|c| c.info.name.clone());
+            st.store.save_channel(SavedChannel {
+                name,
+                parent: parent_name,
+                password,
+            });
+        } else {
+            // Le créateur rejoint directement son canal temporaire.
+            self.join_locked(&mut st, id, new_id, None, true)?;
+        }
+        Ok(())
+    }
+
+    pub fn delete_channel(&self, id: ClientId, channel: ChannelId) -> Res {
+        let mut st = self.lock();
+        let Some(actor) = st.clients.get(&id) else {
+            return Ok(());
+        };
+        let role = actor.info.role;
+        let Some(ch) = st.channels.get(&channel) else {
+            return Err("canal inconnu".into());
+        };
+        if ch.from_config {
+            return Err("ce canal est défini dans le fichier de configuration du serveur".into());
+        }
+        if role < Role::Moderator || (ch.info.permanent && role < Role::Admin) {
+            return Err("permission refusée".into());
+        }
+        if st.channels.values().any(|c| c.info.parent == Some(channel)) {
+            return Err("supprimez d'abord les sous-canaux".into());
+        }
+        let name = ch.info.name.clone();
+        let parent_name = ch
+            .info
+            .parent
+            .and_then(|p| st.channels.get(&p))
+            .map(|c| c.info.name.clone());
+        let permanent = ch.info.permanent;
+        let default = st.default_channel;
+        let members: Vec<ClientId> = st
+            .clients
+            .values()
+            .filter(|c| c.info.channel == channel)
+            .map(|c| c.info.id)
+            .collect();
+        // On rend le canal permanent le temps de le vider, pour éviter une
+        // double suppression par le nettoyage automatique.
+        if let Some(c) = st.channels.get_mut(&channel) {
+            c.info.permanent = true;
+        }
+        for m in members {
+            let _ = self.join_locked(&mut st, m, default, None, true);
+        }
+        st.channels.remove(&channel);
+        Self::broadcast_locked(&st, &ServerMsg::ChannelDeleted { id: channel });
+        if permanent {
+            st.store.forget_channel(&name, parent_name.as_deref());
+        }
+        Ok(())
+    }
+
+    /// Supprime un canal temporaire devenu vide (et sans sous-canaux).
+    fn cleanup_channel_locked(st: &mut Inner, channel: ChannelId) {
+        let mut current = Some(channel);
+        while let Some(id) = current {
+            let Some(ch) = st.channels.get(&id) else {
+                return;
+            };
+            if ch.info.permanent
+                || st.clients.values().any(|c| c.info.channel == id)
+                || st.channels.values().any(|c| c.info.parent == Some(id))
+            {
+                return;
+            }
+            let parent = ch.info.parent;
+            st.channels.remove(&id);
+            Self::broadcast_locked(st, &ServerMsg::ChannelDeleted { id });
+            current = parent;
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // État, chat, voix
+    // -----------------------------------------------------------------------
+
+    pub fn set_state(&self, id: ClientId, muted: bool, deafened: bool) {
+        let mut st = self.lock();
+        let Some(c) = st.clients.get_mut(&id) else {
+            return;
+        };
+        // Sourdine implique micro coupé, comme sur TeamSpeak.
+        let muted = muted || deafened;
+        if c.info.muted == muted && c.info.deafened == deafened {
+            return;
+        }
+        c.info.muted = muted;
+        c.info.deafened = deafened;
+        Self::broadcast_locked(
+            &st,
+            &ServerMsg::ClientState {
+                id,
+                muted,
+                deafened,
+            },
+        );
+    }
+
+    pub fn chat(
+        &self,
+        from: ClientId,
+        target: ChatTarget,
+        text: &str,
+        file: Option<String>,
+    ) -> Res {
+        let text: String = text.chars().take(MAX_CHAT).collect();
+        let text = text.trim().to_string();
+        if text.is_empty() && file.is_none() {
+            return Ok(());
+        }
+        let file = match file {
+            Some(id) => Some(
+                store::read_file_info(&self.files_dir, &id)
+                    .ok_or_else(|| "fichier inconnu".to_string())?,
+            ),
+            None => None,
+        };
+        let mut st = self.lock();
+        let Some(sender) = st.clients.get_mut(&from) else {
+            return Ok(());
+        };
+        // Anti-flood (seau à jetons).
+        let elapsed = sender.chat_last.elapsed().as_secs_f32();
+        sender.chat_last = Instant::now();
+        sender.chat_tokens = (sender.chat_tokens + elapsed).min(CHAT_BURST);
+        if sender.chat_tokens < 1.0 {
+            return Err("vous envoyez des messages trop vite".into());
+        }
+        sender.chat_tokens -= 1.0;
+        let from_name = sender.info.nickname.clone();
+        let from_identity = sender.info.identity.clone();
+        let sender_channel = sender.info.channel;
+
+        let mut msg = ChatMessage {
+            id: 0,
+            time: now(),
+            from,
+            from_name,
+            from_identity: from_identity.clone(),
+            target: target.clone(),
+            text,
+            file,
+        };
+        msg.id = st.store.next_message_id();
+        st.recent.push_back((msg.id, from_identity, target.clone()));
+        if st.recent.len() > RECENT_MESSAGES {
+            st.recent.pop_front();
+        }
+        match target {
+            ChatTarget::Server => {
+                Self::broadcast_locked(&st, &ServerMsg::Chat(msg));
+            }
+            ChatTarget::Channel(ch) => {
+                if ch != sender_channel {
+                    return Err("vous n'êtes pas dans ce canal".into());
+                }
+                if st.channels.get(&ch).is_some_and(|c| c.info.permanent) {
+                    let key = Self::channel_key(&st, ch);
+                    st.store.push_history(&key, &msg);
+                }
+                let out = ServerMsg::Chat(msg);
+                for c in st.clients.values().filter(|c| c.info.channel == ch) {
+                    Self::send_to(c, &out);
+                }
+            }
+            ChatTarget::Client(to) => {
+                let out = ServerMsg::Chat(msg);
+                let Some(dest) = st.clients.get(&to) else {
+                    return Err("destinataire déconnecté".into());
+                };
+                Self::send_to(dest, &out);
+                if to != from
+                    && let Some(s) = st.clients.get(&from)
+                {
+                    Self::send_to(s, &out);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Supprime un message : le sien, ou n'importe lequel avec le droit adéquat.
+    pub fn delete_message(&self, actor: ClientId, id: u64) -> Res {
+        let mut st = self.lock();
+        let Some(a) = st.clients.get(&actor) else {
+            return Ok(());
+        };
+        let identity = a.info.identity.clone();
+        let may_all = self.permissions_for(a.info.role).delete_messages;
+        let recent = st.recent.iter().find(|(m, _, _)| *m == id).cloned();
+        let author = match &recent {
+            Some((_, author, _)) => Some(author.clone()),
+            None => st.store.history_author(id),
+        };
+        let Some(author) = author else {
+            return Err("message introuvable (trop ancien)".into());
+        };
+        if author != identity && !may_all {
+            return Err("vous ne pouvez supprimer que vos propres messages".into());
+        }
+        st.store.remove_history(id);
+        let out = ServerMsg::MessageDeleted { id };
+        match recent.map(|(_, _, t)| t) {
+            // Message privé : seuls les deux interlocuteurs sont prévenus.
+            Some(ChatTarget::Client(to)) => {
+                for c in st
+                    .clients
+                    .values()
+                    .filter(|c| c.info.id == to || c.info.identity == author)
+                {
+                    Self::send_to(c, &out);
+                }
+            }
+            _ => Self::broadcast_locked(&st, &out),
+        }
+        Ok(())
+    }
+
+    /// Poke : signal sonore et visuel chez le destinataire.
+    pub fn poke(&self, from: ClientId, to: ClientId, message: &str) -> Res {
+        let mut st = self.lock();
+        let Some(sender) = st.clients.get_mut(&from) else {
+            return Ok(());
+        };
+        let role = sender.info.role;
+        // Un poke coûte plus cher qu'un message : pas de harcèlement.
+        let elapsed = sender.chat_last.elapsed().as_secs_f32();
+        sender.chat_last = Instant::now();
+        sender.chat_tokens = (sender.chat_tokens + elapsed).min(CHAT_BURST);
+        if !self.permissions_for(role).poke {
+            return Err("votre rôle ne permet pas d'envoyer de poke sur ce serveur".into());
+        }
+        let Some(sender) = st.clients.get_mut(&from) else {
+            return Ok(());
+        };
+        if sender.chat_tokens < 3.0 {
+            return Err("doucement sur les pokes : réessayez dans quelques secondes".into());
+        }
+        sender.chat_tokens -= 3.0;
+        let Some(t) = st.clients.get(&to) else {
+            return Err("utilisateur déconnecté".into());
+        };
+        if from == to {
+            return Ok(());
+        }
+        if !t.accept_pokes {
+            return Err(format!("{} n'accepte pas les pokes", t.info.nickname));
+        }
+        let message: String = message.trim().chars().take(100).collect();
+        Self::send_to(t, &ServerMsg::Poke { from, message });
+        Ok(())
+    }
+
+    pub fn set_prefs(&self, id: ClientId, accept_pokes: bool) {
+        if let Some(c) = self.lock().clients.get_mut(&id) {
+            c.accept_pokes = accept_pokes;
+        }
+    }
+
+    /// Relaie un paquet voix vers les autres membres du canal.
+    /// Appelé pour chaque datagramme : doit rester très rapide.
+    pub fn relay_voice(&self, from: ClientId, datagram: &[u8]) {
+        if VoiceUp::decode(datagram).is_none() {
+            return;
+        }
+        let mut st = self.lock();
+        let Some(sender) = st.clients.get_mut(&from) else {
+            return;
+        };
+        if sender.info.muted {
+            return;
+        }
+        if sender.voice_window.elapsed() >= Duration::from_secs(1) {
+            sender.voice_window = Instant::now();
+            sender.voice_count = 0;
+        }
+        sender.voice_count += 1;
+        if sender.voice_count > VOICE_PER_SEC {
+            return;
+        }
+        let ch = sender.info.channel;
+        let packet = VoiceUp::relay(from, datagram);
+        for c in st.clients.values() {
+            if c.info.id != from && c.info.channel == ch && !c.info.deafened {
+                // Échec = client saturé ou parti : on jette le paquet, c'est de la voix.
+                c.link.send_voice(&packet);
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Modération
+    // -----------------------------------------------------------------------
+
+    pub fn use_privilege_key(&self, id: ClientId, key: &str) -> Res {
+        let mut st = self.lock();
+        let Some(c) = st.clients.get(&id) else {
+            return Ok(());
+        };
+        let (identity, nick) = (c.info.identity.clone(), c.info.nickname.clone());
+        if !st.store.redeem_privilege_key(key, &identity, &nick) {
+            return Err("clé de privilège invalide ou déjà utilisée".into());
+        }
+        tracing::info!(
+            id,
+            nick,
+            "clé de privilège utilisée : nouvel administrateur"
+        );
+        self.apply_role_locked(&mut st, id, Role::Admin);
+        Ok(())
+    }
+
+    fn apply_role_locked(&self, st: &mut Inner, id: ClientId, role: Role) {
+        let Some(c) = st.clients.get_mut(&id) else {
+            return;
+        };
+        c.info.role = role;
+        let info = c.info.clone();
+        Self::send_to(c, &ServerMsg::Permissions(self.permissions_for(role)));
+        Self::send_to(
+            c,
+            &ServerMsg::Notice {
+                message: format!("Vous êtes maintenant {}.", role.label()),
+            },
+        );
+        Self::broadcast_locked(st, &ServerMsg::ClientUpdated(info));
+    }
+
+    /// Vérifie que `actor` a le droit demandé et un rôle supérieur à la cible.
+    fn check_power(
+        &self,
+        st: &Inner,
+        actor: ClientId,
+        target: ClientId,
+        allowed: fn(&Permissions) -> bool,
+    ) -> Result<String, String> {
+        let Some(a) = st.clients.get(&actor) else {
+            return Err("client inconnu".into());
+        };
+        let Some(t) = st.clients.get(&target) else {
+            return Err("utilisateur déconnecté".into());
+        };
+        if !allowed(&self.permissions_for(a.info.role)) {
+            return Err("permission refusée".into());
+        }
+        if actor != target && t.info.role >= a.info.role {
+            return Err(
+                "vous ne pouvez pas agir sur un utilisateur de rang égal ou supérieur".into(),
+            );
+        }
+        Ok(a.info.nickname.clone())
+    }
+
+    pub fn kick(&self, actor: ClientId, target: ClientId, reason: &str) -> Res {
+        let mut st = self.lock();
+        let by = self.check_power(&st, actor, target, |p| p.kick)?;
+        let reason: String = reason.chars().take(200).collect();
+        let text = if reason.trim().is_empty() {
+            format!("expulsé par {by}")
+        } else {
+            format!("expulsé par {by} : {}", reason.trim())
+        };
+        if let Some(t) = st.clients.get_mut(&target) {
+            t.leave_reason = Some(text.clone());
+            t.link.close(2, &text);
+        }
+        Ok(())
+    }
+
+    pub fn ban(
+        &self,
+        actor: ClientId,
+        target: ClientId,
+        reason: &str,
+        minutes: Option<u32>,
+    ) -> Res {
+        let mut st = self.lock();
+        let by = self.check_power(&st, actor, target, |p| p.ban)?;
+        if actor == target {
+            return Err("vous ne pouvez pas vous bannir vous-même".into());
+        }
+        let reason: String = reason.chars().take(200).collect();
+        let reason = reason.trim().to_string();
+        let Some(t) = st.clients.get_mut(&target) else {
+            return Ok(());
+        };
+        let text = format!(
+            "banni par {by} : {}",
+            if reason.is_empty() {
+                "sans motif"
+            } else {
+                &reason
+            }
+        );
+        t.leave_reason = Some(text.clone());
+        t.link.close(3, &text);
+        let ban = BanInfo {
+            identity: Some(t.info.identity.clone()),
+            // On ne bannit jamais l'adresse locale (ce serait bannir l'hôte).
+            ip: (!t.ip.is_loopback()).then(|| t.ip.to_string()),
+            nickname: t.info.nickname.clone(),
+            reason,
+            by,
+            until: minutes.map(|m| now() + m as u64 * 60),
+        };
+        st.store.add_ban(ban);
+        Ok(())
+    }
+
+    pub fn list_bans(&self, actor: ClientId) -> Res {
+        let st = self.lock();
+        let Some(a) = st.clients.get(&actor) else {
+            return Ok(());
+        };
+        if !self.permissions_for(a.info.role).ban {
+            return Err("permission refusée".into());
+        }
+        Self::send_to(a, &ServerMsg::Bans(st.store.bans()));
+        Ok(())
+    }
+
+    pub fn unban(&self, actor: ClientId, index: u32) -> Res {
+        let mut st = self.lock();
+        let Some(a) = st.clients.get(&actor) else {
+            return Ok(());
+        };
+        if !self.permissions_for(a.info.role).ban {
+            return Err("permission refusée".into());
+        }
+        if !st.store.remove_ban(index as usize) {
+            return Err("bannissement introuvable".into());
+        }
+        if let Some(a) = st.clients.get(&actor) {
+            Self::send_to(a, &ServerMsg::Bans(st.store.bans()));
+        }
+        Ok(())
+    }
+
+    pub fn move_client(&self, actor: ClientId, target: ClientId, channel: ChannelId) -> Res {
+        let mut st = self.lock();
+        self.check_power(&st, actor, target, |p| p.move_users)?;
+        self.join_locked(&mut st, target, channel, None, true)
+    }
+
+    pub fn set_role(&self, actor: ClientId, target: ClientId, role: Role) -> Res {
+        let mut st = self.lock();
+        let Some(a) = st.clients.get(&actor) else {
+            return Ok(());
+        };
+        if a.info.role < Role::Admin {
+            return Err("seul un administrateur peut changer les rôles".into());
+        }
+        if actor == target {
+            return Err("vous ne pouvez pas changer votre propre rôle".into());
+        }
+        let Some(t) = st.clients.get(&target) else {
+            return Err("utilisateur déconnecté".into());
+        };
+        let (identity, nick) = (t.info.identity.clone(), t.info.nickname.clone());
+        st.store.set_role(&identity, &nick, role);
+        // Le rôle suit l'identité : toutes ses connexions sont mises à jour.
+        let ids: Vec<ClientId> = st
+            .clients
+            .values()
+            .filter(|c| c.info.identity == identity)
+            .map(|c| c.info.id)
+            .collect();
+        for id in ids {
+            self.apply_role_locked(&mut st, id, role);
+        }
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------
+    // Amis (le serveur ne fait que relayer : la liste d'amis reste chez le client)
+    // -----------------------------------------------------------------------
+
+    fn take_chat_token(c: &mut Client) -> Res {
+        let elapsed = c.chat_last.elapsed().as_secs_f32();
+        c.chat_last = Instant::now();
+        c.chat_tokens = (c.chat_tokens + elapsed).min(CHAT_BURST);
+        if c.chat_tokens < 1.0 {
+            return Err("vous envoyez des messages trop vite".into());
+        }
+        c.chat_tokens -= 1.0;
+        Ok(())
+    }
+
+    pub fn friend_request(&self, from: ClientId, to: ClientId, rendezvous: String) -> Res {
+        let mut st = self.lock();
+        let Some(sender) = st.clients.get_mut(&from) else {
+            return Ok(());
+        };
+        Self::take_chat_token(sender)?;
+        let Some(t) = st.clients.get(&to) else {
+            return Err("utilisateur déconnecté".into());
+        };
+        if from != to {
+            Self::send_to(t, &ServerMsg::FriendRequest { from, rendezvous });
+        }
+        Ok(())
+    }
+
+    pub fn friend_answer(
+        &self,
+        from: ClientId,
+        to: ClientId,
+        accept: bool,
+        rendezvous: String,
+    ) -> Res {
+        let mut st = self.lock();
+        let Some(sender) = st.clients.get_mut(&from) else {
+            return Ok(());
+        };
+        Self::take_chat_token(sender)?;
+        if let Some(t) = st.clients.get(&to)
+            && from != to
+        {
+            Self::send_to(
+                t,
+                &ServerMsg::FriendAnswer {
+                    from,
+                    accept,
+                    rendezvous,
+                },
+            );
+        }
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------
+    // Fichiers
+    // -----------------------------------------------------------------------
+
+    pub fn check_upload(&self, id: ClientId, size: u64) -> Res {
+        let st = self.lock();
+        let Some(c) = st.clients.get(&id) else {
+            return Err("client inconnu".into());
+        };
+        if !self.permissions_for(c.info.role).upload {
+            return Err("l'envoi de fichiers est désactivé sur ce serveur".into());
+        }
+        let max_mb = self.settings().max_file_mb;
+        if max_mb > 0 && size > max_mb.saturating_mul(1024 * 1024) {
+            return Err(format!("fichier trop volumineux (maximum {max_mb} Mo)"));
+        }
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------
+    // Partage d'écran
+    // -----------------------------------------------------------------------
+
+    /// Démarre un partage. Renvoie un numéro de génération à repasser aux
+    /// autres appels (protège contre les courses arrêt/redémarrage).
+    pub fn start_share(
+        &self,
+        id: ClientId,
+        ctrl: mpsc::Sender<StreamResponse>,
+    ) -> Result<u64, String> {
+        let mut st = self.lock();
+        st.share_generation += 1;
+        let generation = st.share_generation;
+        let Some(c) = st.clients.get_mut(&id) else {
+            return Err("client inconnu".into());
+        };
+        if !self.permissions_for(c.info.role).screen_share {
+            return Err("le partage d'écran est désactivé sur ce serveur".into());
+        }
+        c.share = Some(Share {
+            generation,
+            viewers: HashMap::new(),
+            ctrl,
+            reader: None,
+            last_key_request: None,
+        });
+        c.info.sharing = true;
+        let info = c.info.clone();
+        Self::broadcast_locked(&st, &ServerMsg::ClientUpdated(info));
+        Ok(generation)
+    }
+
+    pub fn set_share_reader(
+        &self,
+        id: ClientId,
+        generation: u64,
+        handle: tokio::task::AbortHandle,
+    ) {
+        let mut st = self.lock();
+        match st.clients.get_mut(&id).and_then(|c| c.share.as_mut()) {
+            Some(s) if s.generation == generation => s.reader = Some(handle),
+            _ => handle.abort(),
+        }
+    }
+
+    pub fn stop_share(&self, id: ClientId, generation: u64) {
+        let mut st = self.lock();
+        let Some(c) = st.clients.get_mut(&id) else {
+            return;
+        };
+        if c.share.as_ref().is_some_and(|s| s.generation == generation) {
+            Self::stop_share_locked(&mut st, id);
+        }
+    }
+
+    fn stop_share_locked(st: &mut Inner, id: ClientId) {
+        let Some(c) = st.clients.get_mut(&id) else {
+            return;
+        };
+        if c.share.take().is_some() {
+            c.info.sharing = false;
+            let info = c.info.clone();
+            Self::broadcast_locked(st, &ServerMsg::ClientUpdated(info));
+        }
+    }
+
+    /// Arrête le partage de `id` et le retire des spectateurs des autres.
+    fn detach_screen_locked(st: &mut Inner, id: ClientId) {
+        Self::stop_share_locked(st, id);
+        for c in st.clients.values_mut() {
+            if let Some(s) = c.share.as_mut() {
+                s.viewers.remove(&id);
+            }
+        }
+    }
+
+    /// Distribue une image aux spectateurs. Un spectateur trop lent saute
+    /// jusqu'à la prochaine image clé au lieu de ralentir tout le monde.
+    pub fn screen_frame(&self, id: ClientId, generation: u64, frame: Bytes, keyframe: bool) {
+        let mut st = self.lock();
+        let Some(share) = st.clients.get_mut(&id).and_then(|c| c.share.as_mut()) else {
+            return;
+        };
+        if share.generation != generation {
+            return;
+        }
+        let mut need_key = false;
+        share.viewers.retain(|_, v| !v.tx.is_closed());
+        for v in share.viewers.values_mut() {
+            if !v.synced && !keyframe {
+                need_key = true;
+                continue;
+            }
+            match v.tx.try_send(frame.clone()) {
+                Ok(()) => v.synced = true,
+                Err(_) => {
+                    v.synced = false;
+                    need_key = true;
+                }
+            }
+        }
+        if need_key {
+            share.request_keyframe();
+        }
+    }
+
+    pub fn screen_watch(&self, viewer: ClientId, sharer: ClientId, watch: bool) -> Res {
+        let mut st = self.lock();
+        let Some(v) = st.clients.get(&viewer) else {
+            return Ok(());
+        };
+        let (v_channel, v_link) = (v.info.channel, v.link.clone());
+        let Some(s) = st.clients.get_mut(&sharer) else {
+            return Err("utilisateur déconnecté".into());
+        };
+        if !watch {
+            if let Some(share) = s.share.as_mut() {
+                share.viewers.remove(&viewer);
+            }
+            return Ok(());
+        }
+        if s.info.channel != v_channel {
+            return Err("vous devez être dans le même canal".into());
+        }
+        let Some(share) = s.share.as_mut() else {
+            return Err("cet utilisateur ne partage pas son écran".into());
+        };
+        let (tx, mut rx) = mpsc::channel::<Bytes>(VIEWER_QUEUE);
+        share.viewers.insert(viewer, Viewer { tx, synced: false });
+        share.request_keyframe();
+        tokio::spawn(async move {
+            match v_link {
+                Link::Quic(conn) => {
+                    let Ok(mut out) = conn.open_uni().await else {
+                        return;
+                    };
+                    if zogmate_proto::write_msg(&mut out, &ScreenStreamHeader { sharer })
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                    while let Some(frame) = rx.recv().await {
+                        if out.write_all(&frame).await.is_err() {
+                            return;
+                        }
+                    }
+                    let _ = out.finish();
+                }
+                Link::Web(web) => {
+                    while let Some(frame) = rx.recv().await {
+                        let msg = link::web_frame(link::WEB_SCREEN, &sharer.to_le_bytes(), &frame);
+                        if web.bin.send(msg).await.is_err() {
+                            return;
+                        }
+                    }
+                }
+            }
+        });
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------
+    // Envoi
+    // -----------------------------------------------------------------------
+
+    fn send_to(c: &Client, msg: &ServerMsg) {
+        if c.tx.try_send(msg.clone()).is_err() {
+            tracing::warn!(client = c.info.id, "file d'envoi pleine, déconnexion");
+            c.link.close(1, "connexion trop lente");
+        }
+    }
+
+    fn broadcast_locked(st: &Inner, msg: &ServerMsg) {
+        for c in st.clients.values() {
+            Self::send_to(c, msg);
+        }
+    }
+
+    /// Envoie un message à un seul client.
+    pub fn reply(&self, id: ClientId, msg: ServerMsg) {
+        let st = self.lock();
+        if let Some(c) = st.clients.get(&id) {
+            Self::send_to(c, &msg);
+        }
+    }
+
+    pub fn client_count(&self) -> usize {
+        self.lock().clients.len()
+    }
+}

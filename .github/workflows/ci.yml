@@ -25,9 +25,9 @@ jobs:
       - run: cargo build --release
       - uses: actions/upload-artifact@v4
         with:
-          name: zogspeak-${{ matrix.os }}
+          name: zogmate-${{ matrix.os }}
           path: |
-            target/release/zogspeak
-            target/release/zogspeak-server
-            target/release/zogspeak.exe
-            target/release/zogspeak-server.exe
+            target/release/zogmate
+            target/release/zogmate-server
+            target/release/zogmate.exe
+            target/release/zogmate-server.exe

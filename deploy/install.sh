@@ -1,45 +1,45 @@
 #!/bin/sh
-# Installation du serveur ZOGSPEAK sur un VPS Linux (systemd).
+# Installation du serveur Zogmate sur un VPS Linux (systemd).
 #
-#   tar xzf zogspeak-server-linux-x86_64.tar.gz && cd zogspeak-server && sudo ./install.sh
+#   tar xzf zogmate-server-linux-x86_64.tar.gz && cd zogmate-server && sudo ./install.sh
 #
 # Le script est relançable : il met à jour le binaire sans toucher aux données.
 set -eu
 
-PORT="${ZOGSPEAK_PORT:-9987}"
-DATA=/var/lib/zogspeak
-BIN=/usr/local/bin/zogspeak-server
+PORT="${ZOGMATE_PORT:-9987}"
+DATA=/var/lib/zogmate
+BIN=/usr/local/bin/zogmate-server
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 if [ "$(id -u)" -ne 0 ]; then
     echo "Lancez ce script avec sudo : sudo ./install.sh" >&2
     exit 1
 fi
-if [ ! -f "$HERE/zogspeak-server" ]; then
-    echo "Binaire zogspeak-server introuvable à côté du script." >&2
+if [ ! -f "$HERE/zogmate-server" ]; then
+    echo "Binaire zogmate-server introuvable à côté du script." >&2
     exit 1
 fi
 if ! command -v systemctl >/dev/null 2>&1; then
-    echo "systemd est requis. Sans systemd, lancez simplement ./zogspeak-server (ou utilisez Docker)." >&2
+    echo "systemd est requis. Sans systemd, lancez simplement ./zogmate-server (ou utilisez Docker)." >&2
     exit 1
 fi
 
 # Utilisateur système dédié, sans shell ni mot de passe.
-if ! id zogspeak >/dev/null 2>&1; then
-    useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin zogspeak
+if ! id zogmate >/dev/null 2>&1; then
+    useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin zogmate
 fi
-install -d -o zogspeak -g zogspeak -m 750 "$DATA"
-install -m 755 "$HERE/zogspeak-server" "$BIN"
+install -d -o zogmate -g zogmate -m 750 "$DATA"
+install -m 755 "$HERE/zogmate-server" "$BIN"
 
-cat > /etc/systemd/system/zogspeak.service <<UNIT
+cat > /etc/systemd/system/zogmate.service <<UNIT
 [Unit]
-Description=Serveur ZOGSPEAK
+Description=Serveur Zogmate
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-User=zogspeak
-Group=zogspeak
+User=zogmate
+Group=zogmate
 WorkingDirectory=$DATA
 ExecStart=$BIN --no-upnp --bind 0.0.0.0:$PORT
 Restart=on-failure
@@ -64,8 +64,8 @@ WantedBy=multi-user.target
 UNIT
 
 systemctl daemon-reload
-systemctl enable zogspeak >/dev/null 2>&1
-systemctl restart zogspeak
+systemctl enable zogmate >/dev/null 2>&1
+systemctl restart zogmate
 
 # Pare-feu : ouvre le port UDP si ufw ou firewalld est actif.
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
@@ -77,11 +77,11 @@ fi
 
 sleep 2
 echo
-echo "ZOGSPEAK est installé et démarre automatiquement avec la machine."
+echo "Zogmate est installé et démarre automatiquement avec la machine."
 echo
-journalctl -u zogspeak -n 25 --no-pager -o cat 2>/dev/null | grep -E "ZOGSPEAK|Adresse|CLÉ|Empreinte" || true
+journalctl -u zogmate -n 25 --no-pager -o cat 2>/dev/null | grep -E "Zogmate|Adresse|CLÉ|Empreinte" || true
 echo
-echo "  Configuration : $DATA/zogspeak-server.toml   (puis : sudo systemctl restart zogspeak)"
-echo "  Journal       : journalctl -u zogspeak -f"
-echo "  Clé admin     : sudo journalctl -u zogspeak | grep CLÉ"
+echo "  Configuration : $DATA/zogmate-server.toml   (puis : sudo systemctl restart zogmate)"
+echo "  Journal       : journalctl -u zogmate -f"
+echo "  Clé admin     : sudo journalctl -u zogmate | grep CLÉ"
 echo "  Chez votre hébergeur, pensez à autoriser le port UDP $PORT dans le pare-feu du VPS."

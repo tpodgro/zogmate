@@ -1,0 +1,98 @@
+//! Serveur vocal Zogmate (bibliothèque : utilisée par l'exécutable et les tests).
+
+pub mod config;
+mod conn;
+pub mod host;
+pub mod link;
+pub mod state;
+pub mod store;
+pub mod tls;
+pub mod upnp;
+mod web;
+
+use anyhow::{Context, Result};
+use state::Server;
+use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::Arc;
+
+pub struct Running {
+    pub endpoint: quinn::Endpoint,
+    pub server: Arc<Server>,
+    pub addr: SocketAddr,
+    pub fingerprint: String,
+    /// Port TCP du client web, s'il est actif.
+    pub web_port: Option<u16>,
+    /// Le client web utilise un certificat reconnu (pas d'avertissement).
+    pub web_trusted_cert: bool,
+}
+
+/// Démarre le serveur et renvoie immédiatement (les connexions sont traitées
+/// en tâches de fond).
+pub fn start(cfg: &config::Config, data_dir: &Path) -> Result<Running> {
+    let (cert, key) = tls::load_or_generate(data_dir)?;
+    let fingerprint = zogmate_proto::fingerprint(&cert);
+    let server = Arc::new(Server::new(cfg, data_dir)?);
+    let endpoint =
+        quinn::Endpoint::server(tls::server_config(cert.clone(), key.clone_key())?, cfg.bind)
+            .with_context(|| {
+                format!(
+                    "impossible d'écouter sur {} (un autre serveur Zogmate tourne déjà ?)",
+                    cfg.bind
+                )
+            })?;
+    let addr = endpoint.local_addr()?;
+    {
+        let endpoint = endpoint.clone();
+        let server = server.clone();
+        tokio::spawn(async move {
+            while let Some(incoming) = endpoint.accept().await {
+                let server = server.clone();
+                tokio::spawn(async move {
+                    let remote = incoming.remote_address();
+                    if let Err(e) = conn::handle_connection(server, incoming).await {
+                        tracing::debug!(%remote, "connexion terminée : {e:#}");
+                    }
+                });
+            }
+        });
+    }
+    let mut web_port = None;
+    let web_trusted_cert = cfg.web_cert.is_some();
+    if cfg.web {
+        let pem = match (&cfg.web_cert, &cfg.web_key) {
+            (Some(c), Some(k)) => Some((Path::new(c), Path::new(k))),
+            (None, None) => None,
+            _ => anyhow::bail!("web_cert et web_key doivent être renseignés ensemble"),
+        };
+        let tls = tls::web_config(cert, key, pem)?;
+        let port = if cfg.web_port == 0 {
+            addr.port()
+        } else {
+            cfg.web_port
+        };
+        let bind = SocketAddr::new(cfg.bind.ip(), port);
+        // Le client web est un plus : s'il ne peut pas démarrer, la voix fonctionne quand même.
+        match std::net::TcpListener::bind(bind).and_then(|l| {
+            l.set_nonblocking(true)?;
+            tokio::net::TcpListener::from_std(l)
+        }) {
+            Ok(listener) => {
+                web_port = Some(port);
+                server
+                    .web_port
+                    .store(port, std::sync::atomic::Ordering::Relaxed);
+                web::spawn(listener, tls, server.clone());
+            }
+            Err(e) => tracing::warn!("client web désactivé : port TCP {port} indisponible ({e})"),
+        }
+    }
+    Ok(Running {
+        endpoint,
+        server,
+        addr,
+        fingerprint,
+        web_port,
+        web_trusted_cert,
+    })
+}

@@ -1,0 +1,59 @@
+[package]
+name = "zogmate-client"
+description = "Zogmate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "zogmate_client"
+path = "src/lib.rs"
+
+[[bin]]
+name = "zogmate"
+path = "src/main.rs"
+
+[dependencies]
+zogmate-proto.workspace = true
+anyhow.workspace = true
+bytes.workspace = true
+quinn.workspace = true
+rustls.workspace = true
+rcgen.workspace = true
+serde.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+cpal = "0.18"
+ringbuf = "0.4"
+unsafe-libopus = "0.2"
+nnnoiseless = { version = "0.5", default-features = false }
+jpeg-encoder = { version = "0.6", features = ["simd"] }
+fast_image_resize = "5"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
+eframe = { version = "0.32", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+egui_extras = { version = "0.32", default-features = false, features = ["image", "gif", "webp"] }
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
+open = "5"
+getrandom = "0.4.4"
+zogmate-server = { path = "../zogmate-server" }
+raw-window-handle = "0.6"
+arboard = { version = "3", default-features = false, features = ["image-data"] }
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = "0.13"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Graphics_Dwm"] }
+
+[dev-dependencies]
+futures-util = "0.3.34"
+serde_json = "1.0.157"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+
+[build-dependencies]
+winresource = "0.1.34"

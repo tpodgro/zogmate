@@ -1,0 +1,395 @@
+//! Gestion d'une connexion client : poignée de main, flux de contrôle,
+//! flux secondaires (fichiers, partage d'écran), datagrammes voix.
+
+use crate::link::Link;
+use crate::state::{CLIENT_QUEUE, Server};
+use crate::{store, tls};
+use anyhow::{Context, Result};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::mpsc;
+use zogmate_proto::{
+    ClientId, ClientMsg, FileInfo, MAX_CLIENT_FRAME, PROTOCOL_VERSION, ServerMsg, StreamRequest,
+    StreamResponse, read_msg_limit, read_screen_frame_raw, sanitize_filename, write_msg,
+};
+
+pub async fn handle_connection(server: Arc<Server>, incoming: quinn::Incoming) -> Result<()> {
+    let conn = incoming.await?;
+    let remote = conn.remote_address();
+    let identity = tls::peer_identity(&conn).context("client sans identité")?;
+
+    // Le client doit ouvrir le flux de contrôle et dire bonjour rapidement.
+    let (mut send, mut recv) = tokio::time::timeout(Duration::from_secs(10), conn.accept_bi())
+        .await
+        .context("délai de poignée de main dépassé")??;
+    let hello: ClientMsg = tokio::time::timeout(
+        Duration::from_secs(10),
+        read_msg_limit(&mut recv, MAX_CLIENT_FRAME),
+    )
+    .await
+    .context("délai de Hello dépassé")??
+    .context("flux fermé avant Hello")?;
+
+    let ClientMsg::Hello {
+        protocol,
+        nickname,
+        server_password,
+        client_name,
+    } = hello
+    else {
+        anyhow::bail!("premier message inattendu");
+    };
+
+    let rejection = if protocol != PROTOCOL_VERSION {
+        Some(if protocol < PROTOCOL_VERSION {
+            "votre client Zogmate est trop ancien : mettez-le à jour".to_string()
+        } else {
+            "ce serveur est trop ancien pour votre client".to_string()
+        })
+    } else if !server.password_ok(server_password.as_deref()) {
+        // Ralentit les essais de mots de passe.
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        Some("mot de passe incorrect".to_string())
+    } else {
+        None
+    };
+
+    let (tx, mut rx) = mpsc::channel::<ServerMsg>(CLIENT_QUEUE);
+    let registered = match rejection {
+        Some(r) => Err(r),
+        None => server.register(&nickname, identity, Link::Quic(conn.clone()), tx),
+    };
+    let (id, greetings) = match registered {
+        Ok(v) => v,
+        Err(reason) => {
+            write_msg(&mut send, &ServerMsg::Rejected { reason }).await?;
+            let _ = send.finish();
+            // Laisse le temps au message d'arriver avant de fermer.
+            let _ = tokio::time::timeout(Duration::from_secs(2), conn.closed()).await;
+            return Ok(());
+        }
+    };
+    let client_name: String = client_name
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(40)
+        .collect();
+    tracing::info!(%remote, id, nick = %server.nickname(id), client = %client_name, "connexion");
+    for g in &greetings {
+        write_msg(&mut send, g).await?;
+    }
+
+    // Tâche d'écriture : vide la file de messages vers le client.
+    let writer = tokio::spawn(async move {
+        while let Some(msg) = rx.recv().await {
+            if write_msg(&mut send, &msg).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    // Tâche voix : relaie les datagrammes reçus.
+    let voice = {
+        let server = server.clone();
+        let conn = conn.clone();
+        tokio::spawn(async move {
+            while let Ok(dgram) = conn.read_datagram().await {
+                server.relay_voice(id, &dgram);
+            }
+        })
+    };
+
+    // Flux secondaires : fichiers et partage d'écran.
+    let streams = {
+        let server = server.clone();
+        let conn = conn.clone();
+        tokio::spawn(async move {
+            while let Ok((send, recv)) = conn.accept_bi().await {
+                let server = server.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = handle_stream(server, id, send, recv).await {
+                        tracing::debug!(id, "flux secondaire : {e:#}");
+                    }
+                });
+            }
+        })
+    };
+
+    let result = control_loop(&server, id, &mut recv).await;
+    // Fermeture volontaire par le client = déconnexion normale.
+    let closed_by_client = matches!(
+        conn.close_reason(),
+        Some(quinn::ConnectionError::ApplicationClosed(_))
+    );
+    let reason = match result {
+        Ok(()) => "déconnexion",
+        Err(_) if closed_by_client => "déconnexion",
+        Err(e) => {
+            tracing::debug!(id, "fin du contrôle : {e:#}");
+            "connexion perdue"
+        }
+    };
+
+    tracing::info!(%remote, id, "{reason}");
+    server.unregister(id, reason);
+    voice.abort();
+    writer.abort();
+    streams.abort();
+    conn.close(0u32.into(), b"bye");
+    Ok(())
+}
+
+async fn control_loop(server: &Server, id: ClientId, recv: &mut quinn::RecvStream) -> Result<()> {
+    while let Some(msg) = read_msg_limit::<ClientMsg>(recv, MAX_CLIENT_FRAME).await? {
+        let result = dispatch(server, id, msg);
+        if let Err(message) = result {
+            server.reply(id, ServerMsg::Error { message });
+        }
+    }
+    Ok(())
+}
+
+/// Exécute une commande de contrôle (commune aux clients natifs et web).
+pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), String> {
+    match msg {
+        ClientMsg::Hello { .. } => Err("déjà connecté".to_string()),
+        ClientMsg::JoinChannel { channel, password } => {
+            server.join_channel(id, channel, password.as_deref())
+        }
+        ClientMsg::CreateChannel {
+            name,
+            parent,
+            password,
+            permanent,
+        } => server.create_channel(id, &name, parent, password, permanent),
+        ClientMsg::DeleteChannel { channel } => server.delete_channel(id, channel),
+        ClientMsg::SetState { muted, deafened } => {
+            server.set_state(id, muted, deafened);
+            Ok(())
+        }
+        ClientMsg::Chat { target, text, file } => server.chat(id, target, &text, file),
+        ClientMsg::Ping { nonce } => {
+            server.reply(id, ServerMsg::Pong { nonce });
+            Ok(())
+        }
+        ClientMsg::UsePrivilegeKey { key } => server.use_privilege_key(id, &key),
+        ClientMsg::Kick { client, reason } => server.kick(id, client, &reason),
+        ClientMsg::Ban {
+            client,
+            reason,
+            minutes,
+        } => server.ban(id, client, &reason, minutes),
+        ClientMsg::Unban { index } => server.unban(id, index),
+        ClientMsg::ListBans => server.list_bans(id),
+        ClientMsg::Move { client, channel } => server.move_client(id, client, channel),
+        ClientMsg::SetRole { client, role } => server.set_role(id, client, role),
+        ClientMsg::ScreenWatch { client, watch } => server.screen_watch(id, client, watch),
+        ClientMsg::FriendRequest { client, rendezvous } => {
+            server.friend_request(id, client, clip(rendezvous))
+        }
+        ClientMsg::FriendAnswer {
+            client,
+            accept,
+            rendezvous,
+        } => server.friend_answer(id, client, accept, clip(rendezvous)),
+        ClientMsg::Poke { client, message } => server.poke(id, client, &message),
+        ClientMsg::SetPrefs { accept_pokes } => {
+            server.set_prefs(id, accept_pokes);
+            Ok(())
+        }
+        ClientMsg::DeleteMessage { id: message } => server.delete_message(id, message),
+        ClientMsg::GetSettings => server.get_settings(id),
+        ClientMsg::UpdateSettings(s) => server.update_settings(id, s),
+    }
+}
+
+/// Les clés de rendez-vous sont de courtes chaînes hexadécimales.
+fn clip(s: String) -> String {
+    s.chars()
+        .filter(|c| c.is_ascii_hexdigit())
+        .take(64)
+        .collect()
+}
+
+async fn handle_stream(
+    server: Arc<Server>,
+    id: ClientId,
+    mut send: quinn::SendStream,
+    mut recv: quinn::RecvStream,
+) -> Result<()> {
+    let req: StreamRequest = tokio::time::timeout(
+        Duration::from_secs(10),
+        read_msg_limit(&mut recv, MAX_CLIENT_FRAME),
+    )
+    .await
+    .context("délai dépassé")??
+    .context("flux vide")?;
+    let result = match req {
+        StreamRequest::Upload { name, size, mime } => {
+            upload(&server, id, &mut send, &mut recv, name, size, mime).await
+        }
+        StreamRequest::Download { file_id } => download(&server, &mut send, &file_id).await,
+        StreamRequest::ScreenShare => return screen_share(server, id, send, recv).await,
+    };
+    if let Err(message) = result {
+        let _ = write_msg(&mut send, &StreamResponse::Error { message }).await;
+    }
+    let _ = send.finish();
+    Ok(())
+}
+
+async fn upload(
+    server: &Server,
+    id: ClientId,
+    send: &mut quinn::SendStream,
+    recv: &mut quinn::RecvStream,
+    name: String,
+    size: u64,
+    mime: String,
+) -> Result<(), String> {
+    server.check_upload(id, size)?;
+    write_msg(send, &StreamResponse::UploadReady)
+        .await
+        .map_err(|e| e.to_string())?;
+    let info = store_upload(server, id, recv, name, size, mime).await?;
+    write_msg(send, &StreamResponse::UploadDone(info))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Enregistre `size` octets lus sur `recv` comme nouveau fichier du serveur.
+/// L'appelant a déjà vérifié les droits (`check_upload`).
+pub async fn store_upload<R: tokio::io::AsyncRead + Unpin>(
+    server: &Server,
+    id: ClientId,
+    recv: &mut R,
+    name: String,
+    size: u64,
+    mime: String,
+) -> Result<FileInfo, String> {
+    let file_id = store::random_hex(16);
+    let (path, meta) =
+        store::file_paths(&server.files_dir, &file_id).ok_or("identifiant invalide")?;
+    let part = path.with_extension("part");
+    let io = |e: std::io::Error| format!("erreur d'écriture sur le serveur : {e}");
+
+    let mut file = tokio::fs::File::create(&part).await.map_err(io)?;
+    let mut received = 0u64;
+    let mut buf = vec![0u8; 64 * 1024];
+    let outcome: Result<(), String> = async {
+        while received < size {
+            let want = buf.len().min((size - received) as usize);
+            // Un envoi qui n'avance plus pendant une minute est abandonné.
+            let read = tokio::time::timeout(Duration::from_secs(60), recv.read(&mut buf[..want]));
+            match read.await {
+                Err(_) | Ok(Ok(0)) => return Err("envoi interrompu".to_string()),
+                Ok(Ok(n)) => {
+                    file.write_all(&buf[..n]).await.map_err(io)?;
+                    received += n as u64;
+                }
+                Ok(Err(e)) => return Err(format!("envoi interrompu : {e}")),
+            }
+        }
+        file.flush().await.map_err(io)?;
+        Ok(())
+    }
+    .await;
+    drop(file);
+    if let Err(e) = outcome {
+        let _ = tokio::fs::remove_file(&part).await;
+        return Err(e);
+    }
+    let name = sanitize_filename(&name);
+    let mime: String = mime
+        .chars()
+        .filter(|c| c.is_ascii_graphic())
+        .take(80)
+        .collect();
+    // Le type vient de l'extension : on ne fait pas confiance à celui annoncé.
+    let guessed = zogmate_proto::guess_mime(&name);
+    let info = FileInfo {
+        id: file_id,
+        mime: if guessed == "application/octet-stream" && !mime.is_empty() {
+            mime
+        } else {
+            guessed.into()
+        },
+        name,
+        size,
+    };
+    tokio::fs::rename(&part, &path).await.map_err(io)?;
+    let json = serde_json::to_vec(&info).map_err(|e| e.to_string())?;
+    tokio::fs::write(&meta, json).await.map_err(io)?;
+    tracing::info!(id, file = %info.name, size, "fichier reçu");
+    Ok(info)
+}
+
+async fn download(
+    server: &Server,
+    send: &mut quinn::SendStream,
+    file_id: &str,
+) -> Result<(), String> {
+    let info = store::read_file_info(&server.files_dir, file_id).ok_or("fichier introuvable")?;
+    let (path, _) = store::file_paths(&server.files_dir, file_id).ok_or("fichier introuvable")?;
+    let mut file = tokio::fs::File::open(&path)
+        .await
+        .map_err(|_| "fichier introuvable")?;
+    write_msg(send, &StreamResponse::DownloadReady(info))
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).await.map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        // Client parti : inutile de signaler une erreur.
+        if send.write_all(&buf[..n]).await.is_err() {
+            break;
+        }
+    }
+    Ok(())
+}
+
+async fn screen_share(
+    server: Arc<Server>,
+    id: ClientId,
+    mut send: quinn::SendStream,
+    mut recv: quinn::RecvStream,
+) -> Result<()> {
+    let (ctrl_tx, mut ctrl_rx) = mpsc::channel::<StreamResponse>(4);
+    let generation = match server.start_share(id, ctrl_tx) {
+        Ok(g) => g,
+        Err(message) => {
+            write_msg(&mut send, &StreamResponse::Error { message }).await?;
+            let _ = send.finish();
+            return Ok(());
+        }
+    };
+    write_msg(&mut send, &StreamResponse::ScreenReady).await?;
+
+    // Lecture des images : tâche séparée, annulée quand le partage s'arrête.
+    let reader = {
+        let server = server.clone();
+        tokio::spawn(async move {
+            while let Ok(Some((frame, key))) = read_screen_frame_raw(&mut recv).await {
+                server.screen_frame(id, generation, frame, key);
+            }
+            server.stop_share(id, generation);
+        })
+    };
+    server.set_share_reader(id, generation, reader.abort_handle());
+
+    // Demandes d'image clé vers le partageur ; se termine quand le partage
+    // est retiré de l'état (le canal de contrôle est alors fermé).
+    while let Some(msg) = ctrl_rx.recv().await {
+        if write_msg(&mut send, &msg).await.is_err() {
+            break;
+        }
+    }
+    server.stop_share(id, generation);
+    let _ = send.finish();
+    Ok(())
+}

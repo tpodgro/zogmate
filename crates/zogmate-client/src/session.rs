@@ -1,0 +1,665 @@
+//! Session client : tout le réseau et l'audio tournent dans un thread dédié.
+//! L'interface envoie des [`Command`] et reçoit des [`Event`].
+
+use crate::audio::{self, AudioOptions, Controls};
+use crate::net;
+use crate::screen::{self, ScreenView, ShareOptions};
+use anyhow::{Context, Result, anyhow, bail};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::mpsc;
+use zogmate_proto::{
+    ChatTarget, ClientId, ClientMsg, FileInfo, PROTOCOL_VERSION, ScreenStreamHeader, ServerMsg,
+    StreamRequest, StreamResponse, decode_screen_frame, encode_screen_frame, guess_mime, read_msg,
+    read_screen_frame_raw, sanitize_filename, write_msg,
+};
+
+pub enum Command {
+    /// Message de contrôle simple (rejoindre un canal, chat, modération…).
+    Send(ClientMsg),
+    /// Envoie un fichier puis le publie dans le chat.
+    SendFile {
+        target: ChatTarget,
+        path: PathBuf,
+        text: String,
+    },
+    /// Télécharge un fichier vers `dest`.
+    Download {
+        file: FileInfo,
+        dest: PathBuf,
+    },
+    StartShare(ShareOptions),
+    StopShare,
+    Watch(ClientId),
+    Unwatch(ClientId),
+    Disconnect,
+}
+
+#[derive(Debug)]
+pub enum Event {
+    Connected {
+        fingerprint: String,
+        first_time: bool,
+    },
+    Server(ServerMsg),
+    /// L'audio n'a pas pu démarrer (pas de micro, etc.) : on reste connecté.
+    AudioError(String),
+    Transfer {
+        id: u64,
+        name: String,
+        done: u64,
+        total: u64,
+        upload: bool,
+    },
+    UploadDone {
+        id: u64,
+    },
+    DownloadDone {
+        id: u64,
+        file: FileInfo,
+        path: PathBuf,
+    },
+    TransferFailed {
+        id: u64,
+        name: String,
+        error: String,
+    },
+    ShareStarted,
+    ShareStopped {
+        error: Option<String>,
+    },
+    /// Le flux d'écran d'un utilisateur s'est terminé.
+    ScreenEnded {
+        sharer: ClientId,
+    },
+    Disconnected {
+        reason: String,
+    },
+}
+
+pub struct ConnectParams {
+    pub server: String,
+    pub nickname: String,
+    pub password: Option<String>,
+    /// Dossier de configuration (identité, serveurs connus).
+    pub home: PathBuf,
+    pub audio: AudioOptions,
+    pub controls: Arc<Controls>,
+    /// Appelé à chaque nouvel événement (pour réveiller l'interface).
+    pub notify: Arc<dyn Fn() + Send + Sync>,
+}
+
+pub type Screens = Arc<Mutex<HashMap<ClientId, ScreenView>>>;
+
+pub struct Session {
+    cmd: mpsc::UnboundedSender<Command>,
+    pub events: std::sync::mpsc::Receiver<Event>,
+    pub controls: Arc<Controls>,
+    /// Écrans partagés en cours de visionnage.
+    pub screens: Screens,
+    /// Aperçu de mon propre partage d'écran.
+    pub preview: Arc<Mutex<ScreenView>>,
+    next_transfer: Arc<AtomicU64>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Session {
+    pub fn connect(params: ConnectParams) -> Session {
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let (ev_tx, ev_rx) = std::sync::mpsc::channel();
+        let controls = params.controls.clone();
+        let screens: Screens = Arc::default();
+        let preview: Arc<Mutex<ScreenView>> = Arc::default();
+        let next_transfer = Arc::new(AtomicU64::new(1));
+        let ctx = Ctx {
+            events: ev_tx,
+            notify: params.notify.clone(),
+            screens: screens.clone(),
+            preview: preview.clone(),
+            next_transfer: next_transfer.clone(),
+        };
+        let thread = std::thread::Builder::new()
+            .name("zog-session".into())
+            .spawn(move || {
+                let rt = match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(rt) => rt,
+                    Err(e) => {
+                        ctx.emit(Event::Disconnected {
+                            reason: e.to_string(),
+                        });
+                        return;
+                    }
+                };
+                let reason = match rt.block_on(run(params, cmd_rx, ctx.clone())) {
+                    Ok(reason) => reason,
+                    Err(e) => format!("{e:#}"),
+                };
+                ctx.emit(Event::Disconnected { reason });
+            })
+            .expect("création du thread de session");
+        Session {
+            cmd: cmd_tx,
+            events: ev_rx,
+            controls,
+            screens,
+            preview,
+            next_transfer,
+            thread: Some(thread),
+        }
+    }
+
+    pub fn send(&self, cmd: Command) {
+        let _ = self.cmd.send(cmd);
+    }
+
+    pub fn msg(&self, msg: ClientMsg) {
+        self.send(Command::Send(msg));
+    }
+
+    /// Identifiant qu'aura le prochain transfert (pour suivre sa progression).
+    pub fn peek_transfer_id(&self) -> u64 {
+        self.next_transfer.load(Ordering::Relaxed)
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = self.cmd.send(Command::Disconnect);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Ctx {
+    events: std::sync::mpsc::Sender<Event>,
+    notify: Arc<dyn Fn() + Send + Sync>,
+    screens: Screens,
+    preview: Arc<Mutex<ScreenView>>,
+    next_transfer: Arc<AtomicU64>,
+}
+
+impl Ctx {
+    fn emit(&self, ev: Event) {
+        let _ = self.events.send(ev);
+        (self.notify)();
+    }
+}
+
+struct ShareHandle {
+    stop: Arc<AtomicBool>,
+}
+
+async fn run(
+    params: ConnectParams,
+    mut cmd_rx: mpsc::UnboundedReceiver<Command>,
+    ctx: Ctx,
+) -> Result<String> {
+    let net::Connected {
+        conn,
+        endpoint,
+        fingerprint,
+        first_time,
+    } = net::connect(&params.server, &params.home).await?;
+
+    let (mut send, mut recv) = conn.open_bi().await?;
+    write_msg(
+        &mut send,
+        &ClientMsg::Hello {
+            protocol: PROTOCOL_VERSION,
+            nickname: params.nickname.clone(),
+            server_password: params.password.clone(),
+            client_name: format!("Zogmate {}", env!("CARGO_PKG_VERSION")),
+        },
+    )
+    .await?;
+    let welcome = tokio::time::timeout(Duration::from_secs(10), read_msg::<ServerMsg>(&mut recv))
+        .await
+        .context("le serveur ne répond pas")??
+        .context("connexion fermée par le serveur")?;
+    match &welcome {
+        ServerMsg::Welcome { .. } => {}
+        ServerMsg::Rejected { reason } => bail!("connexion refusée : {reason}"),
+        other => bail!("réponse inattendue du serveur : {other:?}"),
+    }
+    ctx.emit(Event::Connected {
+        fingerprint,
+        first_time,
+    });
+    ctx.emit(Event::Server(welcome));
+
+    // Audio (les flux cpal doivent rester sur ce thread).
+    let audio = match audio::start(params.audio, params.controls.clone(), conn.clone()) {
+        Ok(a) => Some(a),
+        Err(e) => {
+            ctx.emit(Event::AudioError(format!("{e:#}")));
+            None
+        }
+    };
+    if let Some(rx) = audio.as_ref().map(|a| a.receiver()) {
+        let voice_conn = conn.clone();
+        tokio::spawn(async move {
+            while let Ok(d) = voice_conn.read_datagram().await {
+                rx.on_datagram(&d);
+            }
+        });
+    }
+
+    // Flux de contrôle : lecture.
+    let (srv_tx, mut srv_rx) = mpsc::channel::<Result<Option<ServerMsg>>>(64);
+    tokio::spawn(async move {
+        loop {
+            let r = read_msg::<ServerMsg>(&mut recv).await;
+            let stop = !matches!(r, Ok(Some(_)));
+            if srv_tx.send(r).await.is_err() || stop {
+                break;
+            }
+        }
+    });
+
+    // Flux de contrôle : écriture (partagée avec les tâches d'envoi de fichiers).
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<ClientMsg>();
+    tokio::spawn(async move {
+        while let Some(m) = out_rx.recv().await {
+            if write_msg(&mut send, &m).await.is_err() {
+                break;
+            }
+        }
+        let _ = send.finish();
+    });
+
+    // Partages d'écran entrants.
+    {
+        let conn = conn.clone();
+        let ctx = ctx.clone();
+        tokio::spawn(async move {
+            while let Ok(stream) = conn.accept_uni().await {
+                tokio::spawn(watch_stream(stream, ctx.clone()));
+            }
+        });
+    }
+
+    let mut share: Option<ShareHandle> = None;
+    let reason = loop {
+        tokio::select! {
+            msg = srv_rx.recv() => match msg {
+                Some(Ok(Some(m))) => ctx.emit(Event::Server(m)),
+                _ => break close_reason(&conn),
+            },
+            cmd = cmd_rx.recv() => match cmd {
+                None | Some(Command::Disconnect) => break String::new(),
+                Some(Command::Send(m)) => { let _ = out_tx.send(m); }
+                Some(Command::SendFile { target, path, text }) => {
+                    let id = ctx.next_transfer.fetch_add(1, Ordering::Relaxed);
+                    let (conn, ctx, out_tx) = (conn.clone(), ctx.clone(), out_tx.clone());
+                    tokio::spawn(async move {
+                        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                        match upload(&conn, &ctx, id, &path).await {
+                            Ok(info) => {
+                                let _ = out_tx.send(ClientMsg::Chat { target, text, file: Some(info.id) });
+                                ctx.emit(Event::UploadDone { id });
+                            }
+                            Err(e) => ctx.emit(Event::TransferFailed { id, name, error: format!("{e:#}") }),
+                        }
+                    });
+                }
+                Some(Command::Download { file, dest }) => {
+                    let id = ctx.next_transfer.fetch_add(1, Ordering::Relaxed);
+                    let (conn, ctx) = (conn.clone(), ctx.clone());
+                    tokio::spawn(async move {
+                        match download(&conn, &ctx, id, &file, &dest).await {
+                            Ok(()) => ctx.emit(Event::DownloadDone { id, file, path: dest }),
+                            Err(e) => {
+                                let _ = tokio::fs::remove_file(part_path(&dest)).await;
+                                ctx.emit(Event::TransferFailed { id, name: file.name, error: format!("{e:#}") })
+                            }
+                        }
+                    });
+                }
+                Some(Command::StartShare(opts)) => {
+                    if let Some(old) = share.take() {
+                        old.stop.store(true, Ordering::Relaxed);
+                    }
+                    let stop = Arc::new(AtomicBool::new(false));
+                    share = Some(ShareHandle { stop: stop.clone() });
+                    let (conn, ctx) = (conn.clone(), ctx.clone());
+                    tokio::spawn(async move {
+                        let error = share_screen(&conn, &ctx, opts, stop).await.err().map(|e| format!("{e:#}"));
+                        ctx.emit(Event::ShareStopped { error });
+                    });
+                }
+                Some(Command::StopShare) => {
+                    if let Some(old) = share.take() {
+                        old.stop.store(true, Ordering::Relaxed);
+                    }
+                }
+                Some(Command::Watch(client)) => {
+                    let _ = out_tx.send(ClientMsg::ScreenWatch { client, watch: true });
+                }
+                Some(Command::Unwatch(client)) => {
+                    let _ = out_tx.send(ClientMsg::ScreenWatch { client, watch: false });
+                    ctx.screens.lock().unwrap().remove(&client);
+                }
+            },
+        }
+    };
+
+    if let Some(s) = share.take() {
+        s.stop.store(true, Ordering::Relaxed);
+    }
+    drop(audio);
+    conn.close(0u32.into(), b"bye");
+    let _ = tokio::time::timeout(Duration::from_secs(1), endpoint.wait_idle()).await;
+    Ok(reason)
+}
+
+/// Raison lisible de la fin de connexion (expulsion, arrêt du serveur…).
+fn close_reason(conn: &quinn::Connection) -> String {
+    match conn.close_reason() {
+        Some(quinn::ConnectionError::ApplicationClosed(c)) => {
+            let text = String::from_utf8_lossy(&c.reason).to_string();
+            match text.as_str() {
+                "" | "bye" => "le serveur a fermé la connexion".into(),
+                _ => text,
+            }
+        }
+        Some(quinn::ConnectionError::TimedOut) => {
+            "connexion perdue (plus de réponse du serveur)".into()
+        }
+        Some(e) => format!("connexion perdue : {e}"),
+        None => "le serveur a fermé la connexion".into(),
+    }
+}
+
+fn part_path(dest: &std::path::Path) -> PathBuf {
+    let mut s = dest.as_os_str().to_owned();
+    s.push(".part");
+    PathBuf::from(s)
+}
+
+async fn upload(
+    conn: &quinn::Connection,
+    ctx: &Ctx,
+    id: u64,
+    path: &std::path::Path,
+) -> Result<FileInfo> {
+    let mut file = tokio::fs::File::open(path)
+        .await
+        .context("ouverture du fichier")?;
+    let size = file.metadata().await?.len();
+    let name = sanitize_filename(
+        &path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default(),
+    );
+    let (mut send, mut recv) = conn.open_bi().await?;
+    write_msg(
+        &mut send,
+        &StreamRequest::Upload {
+            name: name.clone(),
+            size,
+            mime: guess_mime(&name).into(),
+        },
+    )
+    .await?;
+    match read_msg::<StreamResponse>(&mut recv)
+        .await?
+        .context("pas de réponse")?
+    {
+        StreamResponse::UploadReady => {}
+        StreamResponse::Error { message } => bail!("{message}"),
+        other => bail!("réponse inattendue : {other:?}"),
+    }
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut done = 0u64;
+    let mut last = Instant::now();
+    ctx.emit(Event::Transfer {
+        id,
+        name: name.clone(),
+        done,
+        total: size,
+        upload: true,
+    });
+    loop {
+        let n = file.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        send.write_all(&buf[..n])
+            .await
+            .map_err(|_| anyhow!("envoi interrompu"))?;
+        done += n as u64;
+        if last.elapsed() > Duration::from_millis(100) {
+            last = Instant::now();
+            ctx.emit(Event::Transfer {
+                id,
+                name: name.clone(),
+                done,
+                total: size,
+                upload: true,
+            });
+        }
+    }
+    if done != size {
+        bail!("le fichier a changé pendant l'envoi");
+    }
+    match read_msg::<StreamResponse>(&mut recv)
+        .await?
+        .context("pas de réponse")?
+    {
+        StreamResponse::UploadDone(info) => {
+            let _ = send.finish();
+            Ok(info)
+        }
+        StreamResponse::Error { message } => bail!("{message}"),
+        other => bail!("réponse inattendue : {other:?}"),
+    }
+}
+
+async fn download(
+    conn: &quinn::Connection,
+    ctx: &Ctx,
+    id: u64,
+    file: &FileInfo,
+    dest: &std::path::Path,
+) -> Result<()> {
+    let (mut send, mut recv) = conn.open_bi().await?;
+    write_msg(
+        &mut send,
+        &StreamRequest::Download {
+            file_id: file.id.clone(),
+        },
+    )
+    .await?;
+    let _ = send.finish();
+    let info = match read_msg::<StreamResponse>(&mut recv)
+        .await?
+        .context("pas de réponse")?
+    {
+        StreamResponse::DownloadReady(info) => info,
+        StreamResponse::Error { message } => bail!("{message}"),
+        other => bail!("réponse inattendue : {other:?}"),
+    };
+    if let Some(dir) = dest.parent() {
+        tokio::fs::create_dir_all(dir).await.ok();
+    }
+    let part = part_path(dest);
+    let mut out = tokio::fs::File::create(&part)
+        .await
+        .context("création du fichier")?;
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut done = 0u64;
+    let mut last = Instant::now();
+    while let Some(n) = recv
+        .read(&mut buf)
+        .await
+        .map_err(|_| anyhow!("téléchargement interrompu"))?
+    {
+        done += n as u64;
+        if done > info.size {
+            bail!("le serveur envoie plus de données que prévu");
+        }
+        out.write_all(&buf[..n]).await?;
+        if last.elapsed() > Duration::from_millis(100) {
+            last = Instant::now();
+            ctx.emit(Event::Transfer {
+                id,
+                name: info.name.clone(),
+                done,
+                total: info.size,
+                upload: false,
+            });
+        }
+    }
+    out.flush().await?;
+    drop(out);
+    if done != info.size {
+        bail!("téléchargement incomplet");
+    }
+    tokio::fs::rename(&part, dest).await?;
+    Ok(())
+}
+
+async fn share_screen(
+    conn: &quinn::Connection,
+    ctx: &Ctx,
+    opts: ShareOptions,
+    stop: Arc<AtomicBool>,
+) -> Result<()> {
+    let (mut send, mut recv) = conn.open_bi().await?;
+    write_msg(&mut send, &StreamRequest::ScreenShare).await?;
+    match read_msg::<StreamResponse>(&mut recv)
+        .await?
+        .context("pas de réponse")?
+    {
+        StreamResponse::ScreenReady => {}
+        StreamResponse::Error { message } => bail!("{message}"),
+        other => bail!("réponse inattendue : {other:?}"),
+    }
+
+    // Le serveur demande une image complète quand un spectateur arrive.
+    let force_key = Arc::new(AtomicBool::new(true));
+    {
+        let (force_key, stop) = (force_key.clone(), stop.clone());
+        tokio::spawn(async move {
+            loop {
+                match read_msg::<StreamResponse>(&mut recv).await {
+                    Ok(Some(StreamResponse::KeyframeRequest)) => {
+                        force_key.store(true, Ordering::Relaxed)
+                    }
+                    Ok(Some(_)) => {}
+                    // Flux fermé par le serveur (changement de canal, etc.).
+                    _ => {
+                        stop.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                }
+            }
+        });
+    }
+
+    // Capture + encodage dans un thread ; la file de taille 1 fait que la
+    // cadence s'adapte toute seule au débit montant disponible.
+    let (frame_tx, mut frame_rx) = mpsc::channel::<Result<bytes::Bytes>>(1);
+    let capture_stop = stop.clone();
+    let (preview, notify) = (ctx.preview.clone(), ctx.notify.clone());
+    let thread = std::thread::Builder::new()
+        .name("zog-screen".into())
+        .spawn(move || {
+            let run = || -> Result<()> {
+                let mut capturer = screen::Capturer::new(opts.test_pattern)?;
+                let mut encoder = screen::Encoder::new(opts);
+                let interval = Duration::from_millis(1000 / opts.fps.clamp(1, 60) as u64);
+                let mut last_key = Instant::now();
+                let mut last_preview: Option<Instant> = None;
+                while !capture_stop.load(Ordering::Relaxed) {
+                    let started = Instant::now();
+                    // Image clé sur demande, et de toute façon toutes les 10 s.
+                    let key = force_key.swap(false, Ordering::Relaxed)
+                        || last_key.elapsed() > Duration::from_secs(10);
+                    if let Some((frame, is_key)) = encoder.encode(capturer.frame()?, key)? {
+                        if is_key {
+                            last_key = Instant::now();
+                        }
+                        // Aperçu local, quelques images par seconde suffisent.
+                        if last_preview.is_none_or(|t| t.elapsed() > Duration::from_millis(200)) {
+                            last_preview = Some(Instant::now());
+                            if let Ok(mut view) = preview.lock() {
+                                encoder.preview_into(&mut view, 640);
+                            }
+                            notify();
+                        }
+                        if frame_tx
+                            .blocking_send(Ok(encode_screen_frame(&frame, is_key)?))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    if let Some(rest) = interval.checked_sub(started.elapsed()) {
+                        std::thread::sleep(rest);
+                    }
+                }
+                Ok(())
+            };
+            if let Err(e) = run() {
+                let _ = frame_tx.blocking_send(Err(e));
+            }
+        })?;
+
+    ctx.emit(Event::ShareStarted);
+    let mut result = Ok(());
+    while let Some(item) = frame_rx.recv().await {
+        match item {
+            Ok(bytes) => {
+                if send.write_all(&bytes).await.is_err() {
+                    break;
+                }
+            }
+            Err(e) => {
+                result = Err(e);
+                break;
+            }
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    drop(frame_rx);
+    let _ = send.finish();
+    let _ = tokio::task::spawn_blocking(move || thread.join()).await;
+    result
+}
+
+async fn watch_stream(mut stream: quinn::RecvStream, ctx: Ctx) {
+    let Ok(Some(ScreenStreamHeader { sharer })) = read_msg::<ScreenStreamHeader>(&mut stream).await
+    else {
+        return;
+    };
+    ctx.screens
+        .lock()
+        .unwrap()
+        .insert(sharer, ScreenView::default());
+    while let Ok(Some((raw, _key))) = read_screen_frame_raw(&mut stream).await {
+        // Décodage JPEG hors du thread réseau.
+        let decoded = tokio::task::spawn_blocking(move || {
+            decode_screen_frame(&raw).and_then(|f| screen::decode(&f))
+        })
+        .await;
+        let Ok(Ok(decoded)) = decoded else { break };
+        match ctx.screens.lock().unwrap().get_mut(&sharer) {
+            Some(view) => view.apply(decoded),
+            None => break, // l'utilisateur a fermé la fenêtre
+        }
+        (ctx.notify)();
+    }
+    ctx.screens.lock().unwrap().remove(&sharer);
+    ctx.emit(Event::ScreenEnded { sharer });
+}

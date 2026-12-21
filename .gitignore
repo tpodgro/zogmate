@@ -1,4 +1,4 @@
 target/
 dist/
-zogspeak-data/
-zogspeak-server.toml
+zogmate-data/
+zogmate-server.toml
