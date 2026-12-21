@@ -515,10 +515,9 @@ Sec-WebSocket-Accept: {}\r\n\r\n",
         tracing::info!(%remote, id, nick = %server.nickname(id), client = "navigateur", "connexion");
 
         let result: Result<&str, String> = async {
-            let session = serde_json::json!({ "Session": { "token": token, "identity": identity } });
-            ws.send(Message::text(session.to_string()))
-                .await
-                .map_err(|e| e.to_string())?;
+            let session =
+                serde_json::json!({ "Session": { "token": token, "identity": identity } });
+            send_timed(&mut ws, Message::text(session.to_string())).await?;
             for g in &greetings {
                 send_json(&mut ws, g).await?;
             }
@@ -532,7 +531,7 @@ Sec-WebSocket-Accept: {}\r\n\r\n",
                     }
                     bin = bin_rx.recv() => {
                         let Some(bin) = bin else { return Ok("déconnexion") };
-                        ws.send(Message::binary(bin)).await.map_err(|e| e.to_string())?;
+                        send_timed(&mut ws, Message::binary(bin)).await?;
                     }
                     _ = close_rx.changed() => {
                         let reason = close_rx.borrow().clone().unwrap_or_default();
@@ -590,11 +589,18 @@ Sec-WebSocket-Accept: {}\r\n\r\n",
     }
 }
 
+/// Envoi borné dans le temps : un navigateur qui ne lit plus est déconnecté
+/// au lieu de bloquer sa session indéfiniment.
+async fn send_timed(ws: &mut WebSocketStream<Stream>, msg: Message) -> Result<(), String> {
+    match tokio::time::timeout(Duration::from_secs(20), ws.send(msg)).await {
+        Ok(r) => r.map_err(|e| e.to_string()),
+        Err(_) => Err("navigateur trop lent".into()),
+    }
+}
+
 async fn send_json(ws: &mut WebSocketStream<Stream>, msg: &ServerMsg) -> Result<(), String> {
     let text = serde_json::to_string(msg).map_err(|e| e.to_string())?;
-    ws.send(Message::text(text))
-        .await
-        .map_err(|e| e.to_string())
+    send_timed(ws, Message::text(text)).await
 }
 
 #[cfg(test)]
@@ -603,7 +609,10 @@ mod tests {
 
     #[test]
     fn decodes_percent_encoding() {
-        assert_eq!(percent_decode("photo%20de%20vacances.png"), "photo de vacances.png");
+        assert_eq!(
+            percent_decode("photo%20de%20vacances.png"),
+            "photo de vacances.png"
+        );
         assert_eq!(percent_decode("%C3%A9t%C3%A9+2026"), "été 2026");
         assert_eq!(percent_decode("100%"), "100%");
         assert_eq!(percent_decode("%zz"), "%zz");

@@ -28,8 +28,20 @@ max_file_mb = 0               # taille maximale d'un fichier envoyé, en Mo
 # Messages conservés par canal et montrés aux nouveaux arrivants.
 history_size = 100
 
-# Ouverture automatique du port sur la box (PC personnel). Sans effet sur un VPS.
+# Ouverture automatique du port sur la box (PC personnel) : UPnP puis NAT-PMP,
+# avec nouvel essai toutes les 90 secondes en cas d'échec. Sans effet sur un VPS.
 upnp = true
+
+# Affiche l'adresse publique à partager (une requête STUN au démarrage).
+public_ip_lookup = true
+stun_server = "stun.l.google.com:19302"
+
+# Client web : rejoindre depuis un navigateur à https://adresse:9987
+web = true
+web_port = 0                  # 0 = même numéro que le port UDP
+# Certificat reconnu (Let's Encrypt) pour éviter l'avertissement du navigateur :
+# web_cert = "/etc/letsencrypt/live/mon-serveur.fr/fullchain.pem"
+# web_key = "/etc/letsencrypt/live/mon-serveur.fr/privkey.pem"
 
 # Certificat, rôles, bannissements, historique et fichiers. À sauvegarder.
 data_dir = "zogspeak-data"

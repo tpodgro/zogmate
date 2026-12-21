@@ -1,5 +1,5 @@
 ; Installeur Windows de ZOGSPEAK (NSIS).
-; Construction : makensis -DVERSION=0.2.0 -DBIN=<dossier des .exe> installer/zogspeak.nsi
+; Construction : makensis -DVERSION=0.3.0 -DBIN=<dossier des .exe> installer/zogspeak.nsi
 
 Unicode true
 !include "MUI2.nsh"

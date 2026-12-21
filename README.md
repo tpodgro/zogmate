@@ -22,13 +22,24 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   définitif, déplacement d'utilisateurs, permissions réglables.
 - **Sécurité** : tout est chiffré (TLS 1.3), identité du serveur vérifiée,
   identité de chaque utilisateur par clé (pas de mot de passe à voler).
-- **Un seul port UDP** (9987) pour tout.
+- **Depuis un navigateur** : vos amis peuvent rejoindre le serveur sans rien
+  installer, à l'adresse `https://adresse-du-serveur:9987` (voix, chat,
+  fichiers, visionnage des partages d'écran).
+- **Amis sans compte** : chaque ordinateur a un tag unique, du type
+  `TOMAZKI#EUW99`. Ajoutez vos amis, voyez quand ils se connectent et sur quel
+  serveur vous les avez vus pour la dernière fois.
+- **Serveurs favoris** dans une barre latérale, **sons de notification**
+  (arrivées, départs, messages, micro), **six thèmes** dont un clair.
+- **Un seul numéro de port** (9987) : UDP pour l'application, TCP pour le
+  navigateur.
 
-![Partage d'écran](assets/screenshots/partage-ecran.png)
+| Accueil : favoris et amis | Depuis un navigateur |
+|---|---|
+| ![Accueil](assets/screenshots/accueil.png) | ![Client web](assets/screenshots/navigateur.png) |
 
 ## Installer (Windows)
 
-Lancez **`ZOGSPEAK-Setup-0.2.0.exe`**. Il installe l'application, crée les
+Lancez **`ZOGSPEAK-Setup-0.3.0.exe`**. Il installe l'application, crée les
 raccourcis et, si vous cochez « Serveur », ajoute la règle de pare-feu.
 
 Les exécutables ne sont pas signés : Windows SmartScreen peut afficher
@@ -42,17 +53,48 @@ complémentaires* puis *Exécuter quand même*.
 1. Dans ZOGSPEAK, cliquez sur **« Héberger un serveur sur ce PC »** (ou lancez
    « Serveur ZOGSPEAK » depuis le menu Démarrer).
 2. La fenêtre du serveur affiche l'**adresse à donner à vos amis** et une
-   **clé administrateur**. Le port est ouvert automatiquement sur votre box
-   (UPnP). Si votre box le refuse, redirigez le port UDP 9987 vers votre PC.
-3. Dans ZOGSPEAK : menu **Serveur → Utiliser une clé de privilège**, collez la
-   clé : vous êtes administrateur.
+   **clé administrateur**. Le port est ouvert automatiquement sur votre box.
+3. Dans ZOGSPEAK : menu du serveur **☰ → Utiliser une clé de privilège**,
+   collez la clé : vous êtes administrateur.
 
 Le serveur fonctionne tant que sa fenêtre reste ouverte.
+
+#### Ouverture automatique du port
+
+Le serveur essaie, dans l'ordre : UPnP par découverte, UPnP en s'adressant
+directement à la box (utile quand le PC a plusieurs cartes réseau ou un
+pare-feu strict), puis NAT-PMP. Il affiche ensuite l'adresse publique à
+partager. Si rien ne passe, il **réessaie tout seul toutes les 90 secondes** :
+il suffit d'activer UPnP dans l'interface de la box, sans relancer le serveur.
+
+Deux cas ne peuvent pas être résolus par un logiciel, et le serveur le dit
+clairement quand il les détecte :
+
+- la box n'a ni UPnP ni NAT-PMP (ou ils sont désactivés) : il faut l'activer,
+  ou rediriger le port UDP 9987 (et TCP 9987 pour le navigateur) à la main ;
+- l'opérateur partage une adresse IP entre plusieurs abonnés (4G/5G, certaines
+  offres fibre) : demandez une « IP fixe » ou hébergez sur un VPS.
+
+### Rejoindre depuis un navigateur
+
+Le serveur intègre une page web : `https://adresse:9987`. Elle fonctionne avec
+Chrome, Edge et Firefox récents (le micro passe par WebCodecs).
+
+Sans nom de domaine, le serveur utilise un certificat auto-signé : le
+navigateur affiche un avertissement à la première visite (*Paramètres avancés*
+puis *Continuer*). Pour le supprimer, donnez un vrai certificat au serveur :
+
+```toml
+web_cert = "/etc/letsencrypt/live/mon-serveur.fr/fullchain.pem"
+web_key  = "/etc/letsencrypt/live/mon-serveur.fr/privkey.pem"
+```
+
+`web = false` désactive complètement le client web.
 
 ### Sur un VPS Linux
 
 ```sh
-tar xzf zogspeak-server-0.2.0-linux-x86_64.tar.gz
+tar xzf zogspeak-server-0.3.0-linux-x86_64.tar.gz
 cd zogspeak-server
 sudo ./install.sh
 ```
@@ -60,7 +102,8 @@ sudo ./install.sh
 Le script installe un binaire statique (aucune dépendance), crée un service
 systemd durci qui démarre avec la machine, ouvre le port dans `ufw` ou
 `firewalld`, puis affiche l'adresse et la clé administrateur.
-Pensez à autoriser le **port UDP 9987** dans le pare-feu de votre hébergeur.
+Pensez à autoriser le **port 9987 en UDP et en TCP** dans le pare-feu de votre
+hébergeur (TCP sert au client web).
 
 ```sh
 sudo journalctl -u zogspeak | grep CLÉ     # retrouver la clé administrateur
@@ -114,6 +157,13 @@ quelqu'un de rang égal ou supérieur.
   messages bornées, files d'attente bornées (un client lent est déconnecté au
   lieu de faire gonfler la mémoire), délai sur les mauvais mots de passe,
   limite de connexions par adresse IP en option.
+- **Client web** : HTTPS uniquement, politique de sécurité du contenu stricte,
+  origine des WebSocket vérifiée, fichiers servis en téléchargement (seuls les
+  images, sons et vidéos s'affichent, dans un bac à sable), jeton de session
+  requis pour lire ou envoyer un fichier.
+- **Amis** : la liste d'amis reste sur votre ordinateur. Le serveur relaie les
+  demandes mais ne stocke rien. Un ami est reconnu par sa clé, pas par son
+  pseudo : personne ne peut se faire passer pour lui.
 - **Service Linux durci** : utilisateur dédié sans privilèges, système de
   fichiers en lecture seule hors du dossier de données.
 
@@ -121,7 +171,7 @@ quelqu'un de rang égal ou supérieur.
 
 | | |
 |---|---|
-| Serveur, 4 personnes, voix + partage d'écran | **7 Mo de RAM**, CPU négligeable |
+| Serveur, 6 personnes dont 2 navigateurs, voix + partage d'écran | **8 Mo de RAM**, CPU négligeable |
 | Cœur du client (voix + réseau, sans fenêtre) | 7 à 10 Mo |
 | Installeur Windows | 6 Mo |
 | Serveur (binaire) | 5 Mo |
@@ -133,7 +183,8 @@ Le serveur ne décode jamais l'audio ni l'image : il relaie des paquets.
 ```
 crates/
   zogspeak-proto/   protocole (messages, paquets voix, trames d'écran)
-  zogspeak-server/  serveur : canaux, rôles, relais, fichiers, historique, UPnP
+  zogspeak-server/  serveur : canaux, rôles, relais, fichiers, historique,
+                    ouverture de port, client web (web/)
   zogspeak-client/  cœur du client (audio, réseau, écran) + interface (egui)
 installer/          installeur Windows (NSIS)
 deploy/             installation Linux (systemd)
@@ -148,6 +199,11 @@ Une seule connexion QUIC par client :
 | Un flux par transfert | envoi et réception de fichiers |
 | Un flux par partage | images d'écran (seules les zones modifiées, en JPEG) |
 
+Les navigateurs passent par HTTPS et un WebSocket sur le même numéro de port
+en TCP : contrôle en JSON, voix Opus et images d'écran en messages binaires.
+Le serveur relaie les mêmes paquets Opus entre clients natifs et navigateurs,
+sans transcodage.
+
 ## Compiler
 
 Rust stable ≥ 1.88.
@@ -159,14 +215,21 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 
 - **Windows** : rien d'autre que Rust.
 - **Linux** : `sudo apt install libasound2-dev` (client).
-- Installeur : `makensis -DVERSION=0.2.0 -DBIN=../target/release installer/zogspeak.nsi`
+- Installeur : `makensis -DVERSION=0.3.0 -DBIN=../target/release installer/zogspeak.nsi`
 
 ## État et limites connues
 
 - Les versions Windows sont compilées depuis Linux ; la capture d'écran Windows
   (GDI) et la touche globale n'ont pas encore été essayées sur une vraie machine.
-- L'ouverture automatique du port sur la box (UPnP) n'a pas pu être essayée
-  faute de box ; en cas d'échec, le serveur indique le port à rediriger.
+- L'ouverture automatique du port n'a pas pu être essayée sur une vraie box
+  (seules les parties calculables sont testées automatiquement).
+- Client web : essayé avec Chrome. La voix passe par TCP (WebSocket), donc un
+  peu plus sensible aux pertes réseau que l'application. Le navigateur peut
+  regarder un partage d'écran mais pas encore partager le sien.
+- Amis : pas de serveur central, donc la présence d'un ami n'est visible que
+  sur le serveur où vous êtes connecté. Hors de là, ZOGSPEAK indique le dernier
+  serveur où il a été vu. Une demande d'ami se fait entre deux personnes
+  connectées au même serveur.
 - Le partage d'écran envoie les zones modifiées en JPEG : excellent pour un
   bureau, du code ou un document, plus gourmand qu'un codec vidéo pour un jeu
   ou un film en plein écran. Il partage l'écran principal, sans le son.
@@ -175,6 +238,9 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 ## Feuille de route
 
 - [ ] Codec vidéo (H.264 / AV1) pour le partage d'écran, choix de l'écran ou d'une fenêtre, son du PC
+- [ ] Partage d'écran depuis le navigateur, voix du navigateur en WebTransport (UDP)
+- [ ] Annuaire optionnel pour voir ses amis en ligne sur tous les serveurs
+- [ ] Certificat Let's Encrypt automatique pour le client web
 - [ ] Annulation d'écho et contrôle automatique du gain
 - [ ] Interface d'administration (éditer canaux et permissions sans fichier)
 - [ ] Signature des exécutables Windows, mises à jour automatiques

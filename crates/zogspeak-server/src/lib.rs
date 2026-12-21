@@ -33,12 +33,13 @@ pub fn start(cfg: &config::Config, data_dir: &Path) -> Result<Running> {
     let fingerprint = zogspeak_proto::fingerprint(&cert);
     let server = Arc::new(Server::new(cfg, data_dir)?);
     let endpoint =
-        quinn::Endpoint::server(tls::server_config(cert.clone(), key.clone_key())?, cfg.bind).with_context(|| {
-            format!(
-                "impossible d'écouter sur {} (un autre serveur ZOGSPEAK tourne déjà ?)",
-                cfg.bind
-            )
-        })?;
+        quinn::Endpoint::server(tls::server_config(cert.clone(), key.clone_key())?, cfg.bind)
+            .with_context(|| {
+                format!(
+                    "impossible d'écouter sur {} (un autre serveur ZOGSPEAK tourne déjà ?)",
+                    cfg.bind
+                )
+            })?;
     let addr = endpoint.local_addr()?;
     {
         let endpoint = endpoint.clone();

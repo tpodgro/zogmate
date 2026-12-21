@@ -261,13 +261,15 @@ pub async fn store_upload<R: tokio::io::AsyncRead + Unpin>(
     let outcome: Result<(), String> = async {
         while received < size {
             let want = buf.len().min((size - received) as usize);
-            match recv.read(&mut buf[..want]).await {
-                Ok(0) => return Err("envoi interrompu".to_string()),
-                Ok(n) => {
+            // Un envoi qui n'avance plus pendant une minute est abandonné.
+            let read = tokio::time::timeout(Duration::from_secs(60), recv.read(&mut buf[..want]));
+            match read.await {
+                Err(_) | Ok(Ok(0)) => return Err("envoi interrompu".to_string()),
+                Ok(Ok(n)) => {
                     file.write_all(&buf[..n]).await.map_err(io)?;
                     received += n as u64;
                 }
-                Err(e) => return Err(format!("envoi interrompu : {e}")),
+                Ok(Err(e)) => return Err(format!("envoi interrompu : {e}")),
             }
         }
         file.flush().await.map_err(io)?;

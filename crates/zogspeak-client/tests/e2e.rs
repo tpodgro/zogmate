@@ -14,6 +14,7 @@ use zogspeak_server::config::Config;
 struct TestServer {
     addr: String,
     key: Option<String>,
+    web_port: Option<u16>,
     dir: PathBuf,
     _rt: tokio::runtime::Runtime,
 }
@@ -42,6 +43,7 @@ fn server(name: &str, tweak: impl FnOnce(&mut Config)) -> TestServer {
     TestServer {
         addr: running.addr.to_string(),
         key: running.server.privilege_key(),
+        web_port: running.web_port,
         dir,
         _rt: rt,
     }
@@ -440,4 +442,206 @@ fn detects_server_impersonation() {
     wait(&s, "connexion", |ev| {
         matches!(ev, Event::Server(ServerMsg::Welcome { .. })).then_some(())
     });
+}
+
+#[test]
+fn friend_requests_are_relayed() {
+    let srv = server("friends", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+
+    alice.s.msg(ClientMsg::FriendRequest { client: bob.me });
+    let from = wait(&bob.s, "demande d'ami", |ev| match ev {
+        Event::Server(ServerMsg::FriendRequest { from }) => Some(from),
+        _ => None,
+    });
+    assert_eq!(from, alice.me);
+
+    bob.s.msg(ClientMsg::FriendAnswer {
+        client: alice.me,
+        accept: true,
+    });
+    let (from, accept) = wait(&alice.s, "réponse", |ev| match ev {
+        Event::Server(ServerMsg::FriendAnswer { from, accept }) => Some((from, accept)),
+        _ => None,
+    });
+    assert_eq!((from, accept), (bob.me, true));
+
+    // Un refus est relayé de la même façon.
+    bob.s.msg(ClientMsg::FriendRequest { client: alice.me });
+    wait(&alice.s, "demande inverse", |ev| match ev {
+        Event::Server(ServerMsg::FriendRequest { from }) if from == bob.me => Some(()),
+        _ => None,
+    });
+    alice.s.msg(ClientMsg::FriendAnswer {
+        client: bob.me,
+        accept: false,
+    });
+    let accept = wait(&bob.s, "refus", |ev| match ev {
+        Event::Server(ServerMsg::FriendAnswer { accept, .. }) => Some(accept),
+        _ => None,
+    });
+    assert!(!accept);
+}
+
+/// Vérificateur TLS qui accepte le certificat auto-signé du serveur de test.
+#[derive(Debug)]
+struct NoVerify(Arc<rustls::crypto::CryptoProvider>);
+
+impl rustls::client::danger::ServerCertVerifier for NoVerify {
+    fn verify_server_cert(
+        &self,
+        _: &rustls::pki_types::CertificateDer<'_>,
+        _: &[rustls::pki_types::CertificateDer<'_>],
+        _: &rustls::pki_types::ServerName<'_>,
+        _: &[u8],
+        _: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+    fn verify_tls12_signature(
+        &self,
+        m: &[u8],
+        c: &rustls::pki_types::CertificateDer<'_>,
+        d: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(m, c, d, &self.0.signature_verification_algorithms)
+    }
+    fn verify_tls13_signature(
+        &self,
+        m: &[u8],
+        c: &rustls::pki_types::CertificateDer<'_>,
+        d: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(m, c, d, &self.0.signature_verification_algorithms)
+    }
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+#[test]
+fn web_client_joins_talks_and_chats() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio_tungstenite::tungstenite::Message;
+
+    let srv = server("web", |_| {});
+    let port = srv.web_port.expect("client web actif par défaut");
+    let bob = join(&srv, "Bob");
+
+    let provider = zogspeak_client::net::crypto_provider();
+    let tls = rustls::ClientConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(NoVerify(provider)))
+        .with_no_client_auth();
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(tls));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+
+    rt.block_on(async {
+        let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+        // La page du client est servie en HTTPS, avec ses en-têtes de sécurité.
+        let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let mut http = connector.connect(name.clone(), tcp).await.unwrap();
+        http.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        let mut page = Vec::new();
+        let _ = http.read_to_end(&mut page).await;
+        let page = String::from_utf8_lossy(&page);
+        assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");
+        assert!(page.contains("Content-Security-Policy"));
+        assert!(page.contains("ZOGSPEAK"));
+
+        // Un fichier ne se télécharge pas sans session valide.
+        let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let mut http = connector.connect(name.clone(), tcp).await.unwrap();
+        let req = format!(
+            "GET /file/{}?t=faux HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+            "0".repeat(32)
+        );
+        http.write_all(req.as_bytes()).await.unwrap();
+        let mut resp = Vec::new();
+        let _ = http.read_to_end(&mut resp).await;
+        assert!(String::from_utf8_lossy(&resp).starts_with("HTTP/1.1 403"));
+
+        // Connexion WebSocket comme le ferait un navigateur.
+        let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let stream = connector.connect(name, tcp).await.unwrap();
+        let url = format!("wss://localhost:{port}/ws");
+        let (mut ws, _) = tokio_tungstenite::client_async(url, stream).await.unwrap();
+        let hello = serde_json::json!({
+            "nickname": "Navigateur",
+            "password": null,
+            "secret": "a".repeat(64),
+        });
+        ws.send(Message::text(hello.to_string())).await.unwrap();
+
+        let mut me = 0u64;
+        let mut voice_from_bob = 0;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        // Bienvenue (JSON) puis voix de Bob (binaire, préfixe 1).
+        while me == 0 || voice_from_bob < 20 {
+            let msg = tokio::time::timeout_at(deadline, ws.next())
+                .await
+                .expect("délai dépassé")
+                .expect("flux fermé")
+                .unwrap();
+            match msg {
+                Message::Text(t) => {
+                    let v: serde_json::Value = serde_json::from_str(&t).unwrap();
+                    if let Some(w) = v.get("Welcome") {
+                        me = w["your_id"].as_u64().unwrap();
+                        assert_eq!(w["web_port"].as_u64(), Some(port as u64));
+                    }
+                }
+                Message::Binary(b) if b.first() == Some(&1) => {
+                    let sender = u32::from_le_bytes([b[1], b[2], b[3], b[4]]);
+                    assert_eq!(sender, bob.me);
+                    voice_from_bob += 1;
+                }
+                _ => {}
+            }
+        }
+
+        // Le navigateur parle : Bob (client natif) reçoit les paquets.
+        let before = bob.s.controls.rx_packets.load(Ordering::Relaxed);
+        for seq in 0u16..30 {
+            let mut pkt = vec![1u8];
+            pkt.extend_from_slice(&seq.to_le_bytes());
+            pkt.push(0);
+            pkt.extend_from_slice(&[0xf8, 0xff, 0xfe]); // trame Opus de silence
+            ws.send(Message::binary(pkt)).await.unwrap();
+        }
+        let chat = serde_json::json!({ "Chat": { "target": { "Channel": bob.channel }, "text": "bonjour du web", "file": null } });
+        ws.send(Message::text(chat.to_string())).await.unwrap();
+        let text = wait(&bob.s, "message du navigateur", |ev| match ev {
+            Event::Server(ServerMsg::Chat(m)) => Some((m.from as u64, m.text)),
+            _ => None,
+        });
+        assert_eq!(text, (me, "bonjour du web".to_string()));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while bob.s.controls.rx_packets.load(Ordering::Relaxed) < before + 25 {
+            assert!(Instant::now() < deadline, "voix du navigateur non reçue");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        // Un message invalide ferme la session sans faire tomber le serveur.
+        ws.send(Message::text("{\"Inconnu\":1}")).await.unwrap();
+        let closed = tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(Ok(m)) = ws.next().await {
+                if m.is_close() {
+                    break;
+                }
+            }
+        })
+        .await;
+        assert!(closed.is_ok(), "la session aurait dû être fermée");
+    });
+    assert!(srv.key.is_some());
 }

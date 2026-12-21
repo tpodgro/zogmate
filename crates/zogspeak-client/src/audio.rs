@@ -72,6 +72,10 @@ pub struct Controls {
     pub rx_packets: AtomicU64,
     pub lost_frames: AtomicU64,
     pub stop: AtomicBool,
+    /// Sons de notification en cours de lecture (échantillons, position).
+    sfx: Mutex<Vec<(Arc<[f32]>, usize)>>,
+    sfx_bank: crate::sounds::SoundBank,
+    sfx_volume_bits: AtomicU32,
 }
 
 impl Controls {
@@ -91,6 +95,9 @@ impl Controls {
             rx_packets: AtomicU64::new(0),
             lost_frames: AtomicU64::new(0),
             stop: AtomicBool::new(false),
+            sfx: Mutex::new(Vec::new()),
+            sfx_bank: crate::sounds::SoundBank::default(),
+            sfx_volume_bits: AtomicU32::new(1f32.to_bits()),
         })
     }
     pub fn mode(&self) -> TransmitMode {
@@ -101,6 +108,34 @@ impl Controls {
     }
     pub fn volume(&self) -> f32 {
         f32::from_bits(self.volume_bits.load(Ordering::Relaxed))
+    }
+    /// Volume des sons de notification (0 = désactivés).
+    pub fn set_sfx_volume(&self, v: f32) {
+        self.sfx_volume_bits
+            .store(v.clamp(0.0, 2.0).to_bits(), Ordering::Relaxed);
+    }
+    /// Joue un son de notification (audible une fois connecté à un serveur).
+    pub fn play(&self, sound: crate::sounds::Sound) {
+        if f32::from_bits(self.sfx_volume_bits.load(Ordering::Relaxed)) <= 0.0 {
+            return;
+        }
+        if let Ok(mut q) = self.sfx.lock()
+            && q.len() < 8
+        {
+            q.push((self.sfx_bank.get(sound), 0));
+        }
+    }
+    /// Ajoute les sons en cours à une trame de sortie.
+    fn mix_sfx(&self, mix: &mut [f32]) {
+        let vol = f32::from_bits(self.sfx_volume_bits.load(Ordering::Relaxed));
+        let Ok(mut q) = self.sfx.lock() else { return };
+        for (data, pos) in q.iter_mut() {
+            for (m, s) in mix.iter_mut().zip(&data[*pos..]) {
+                *m += s * vol;
+            }
+            *pos = (*pos + mix.len()).min(data.len());
+        }
+        q.retain(|(data, pos)| *pos < data.len());
     }
     pub fn set_volume(&self, v: f32) {
         self.volume_bits
@@ -687,8 +722,13 @@ fn mixer_thread(
             controls.volume()
         };
         for m in mix.iter_mut() {
+            *m *= gain;
+        }
+        // Les notifications restent audibles même son coupé, comme sur Discord.
+        controls.mix_sfx(&mut mix);
+        for m in mix.iter_mut() {
             // Écrêtage doux pour que plusieurs voix superposées ne saturent pas.
-            *m = (*m * gain).tanh();
+            *m = m.tanh();
         }
 
         if let Sink::Device {

@@ -69,10 +69,10 @@ systemctl restart zogspeak
 
 # Pare-feu : ouvre le port UDP si ufw ou firewalld est actif.
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
-    ufw allow "$PORT/udp" >/dev/null && echo "Pare-feu ufw : port UDP $PORT ouvert."
+    ufw allow "$PORT/udp" >/dev/null && ufw allow "$PORT/tcp" >/dev/null && echo "Pare-feu ufw : port $PORT ouvert (UDP et TCP)."
 elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
-    firewall-cmd --permanent --add-port="$PORT/udp" >/dev/null && firewall-cmd --reload >/dev/null
-    echo "Pare-feu firewalld : port UDP $PORT ouvert."
+    firewall-cmd --permanent --add-port="$PORT/udp" >/dev/null && firewall-cmd --permanent --add-port="$PORT/tcp" >/dev/null && firewall-cmd --reload >/dev/null
+    echo "Pare-feu firewalld : port $PORT ouvert (UDP et TCP)."
 fi
 
 sleep 2

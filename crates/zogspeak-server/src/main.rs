@@ -123,12 +123,18 @@ async fn run(args: Args) -> Result<()> {
             ),
             (Some(_), Some(ip)) => {
                 println!("  Depuis Internet    : INACCESSIBLE avec cette connexion.");
-                println!("    Le port est ouvert sur la box, mais votre opérateur partage l'adresse");
+                println!(
+                    "    Le port est ouvert sur la box, mais votre opérateur partage l'adresse"
+                );
                 println!("    {ip} entre plusieurs abonnés (4G/5G ou fibre sans IP fixe).");
-                println!("    Demandez une « IP fixe / full stack » à l'opérateur, ou hébergez sur un VPS.");
+                println!(
+                    "    Demandez une « IP fixe / full stack » à l'opérateur, ou hébergez sur un VPS."
+                );
             }
             (None, _) if try_map => {
-                let ip = share_ip.map(|i| i.to_string()).unwrap_or("votre adresse publique".into());
+                let ip = share_ip
+                    .map(|i| i.to_string())
+                    .unwrap_or("votre adresse publique".into());
                 println!("  Depuis Internet    : la box n'a pas accepté l'ouverture automatique.");
                 println!("    Activez « UPnP » dans l'interface de la box : le serveur réessaie");
                 println!("    tout seul toutes les 90 secondes, sans redémarrage.");
@@ -149,17 +155,23 @@ async fn run(args: Args) -> Result<()> {
             .unwrap_or("127.0.0.1".into());
         println!("  Depuis un navigateur : https://{host}:{wp}");
         if !running.web_trusted_cert {
-            println!("    (avertissement de sécurité à la première visite : « Paramètres avancés »");
-            println!("     puis « Continuer ». Un certificat peut être fourni avec web_cert/web_key.)");
+            println!(
+                "    (avertissement de sécurité à la première visite : « Paramètres avancés »"
+            );
+            println!(
+                "     puis « Continuer ». Un certificat peut être fourni avec web_cert/web_key.)"
+            );
         }
         if behind_box && mapping.as_ref().is_some_and(|m| !m.tcp) {
-            println!("    Le port TCP {wp} n'a pas pu être ouvert sur la box : accès web limité au réseau local.");
+            println!(
+                "    Le port TCP {wp} n'a pas pu être ouvert sur la box : accès web limité au réseau local."
+            );
         }
     }
     if let Some(key) = running.server.privilege_key() {
         println!();
         println!("  CLÉ ADMINISTRATEUR (usage unique) : {key}");
-        println!("  Dans le client : menu Serveur → « Utiliser une clé de privilège ».");
+        println!("  Dans le client : menu du serveur (☰) → « Utiliser une clé de privilège ».");
     }
     println!();
     println!("  Serveur démarré. Ctrl+C pour arrêter.");
@@ -176,8 +188,8 @@ async fn run(args: Args) -> Result<()> {
     )
     .await;
     if let Some(m) = mapping {
-        let _ = tokio::task::spawn_blocking(move || upnp::unmap_port(port, web_port, m.method))
-            .await;
+        let _ =
+            tokio::task::spawn_blocking(move || upnp::unmap_port(port, web_port, m.method)).await;
     }
     Ok(())
 }

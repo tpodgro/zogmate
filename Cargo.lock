@@ -5174,7 +5174,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zogspeak-client"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -5183,6 +5183,7 @@ dependencies = [
  "eframe",
  "egui_extras",
  "fast_image_resize",
+ "futures-util",
  "image",
  "jpeg-encoder",
  "nnnoiseless",
@@ -5193,8 +5194,11 @@ dependencies = [
  "ringbuf",
  "rustls",
  "serde",
+ "serde_json",
  "sha2",
  "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
  "toml 0.9.12+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
@@ -5208,7 +5212,7 @@ dependencies = [
 
 [[package]]
 name = "zogspeak-proto"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -5221,7 +5225,7 @@ dependencies = [
 
 [[package]]
 name = "zogspeak-server"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "bytes",
