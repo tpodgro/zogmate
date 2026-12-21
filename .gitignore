@@ -2,3 +2,7 @@ target/
 dist/
 zogmate-data/
 zogmate-server.toml
+zogspeak-data/
+*.der
+*.pem
+*.key
