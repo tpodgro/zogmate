@@ -35,9 +35,25 @@ pub struct SavedChannel {
     pub password: Option<String>,
 }
 
+/// Un canal de la disposition enregistrée (voir `Persist::layout`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LayoutChannel {
+    pub name: String,
+    /// Rang du canal parent dans la liste (toujours avant celui-ci).
+    pub parent: Option<usize>,
+    #[serde(default)]
+    pub topic: String,
+    pub password: Option<String>,
+    pub max_clients: Option<u32>,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Persist {
+    /// Disposition complète des canaux permanents, dès qu'elle a été
+    /// modifiée depuis l'application : elle prime alors sur le fichier de
+    /// configuration et sur `channels`.
+    layout: Option<Vec<LayoutChannel>>,
     /// Clé à usage unique donnant le rôle administrateur.
     privilege_key: Option<String>,
     roles: BTreeMap<String, RoleEntry>,
@@ -226,6 +242,15 @@ impl Store {
     }
 
     // ---- Canaux créés par les administrateurs ----
+
+    pub fn layout(&self) -> Option<Vec<LayoutChannel>> {
+        self.persist.layout.clone()
+    }
+
+    pub fn save_layout(&mut self, layout: Vec<LayoutChannel>) {
+        self.persist.layout = Some(layout);
+        self.save();
+    }
 
     pub fn saved_channels(&self) -> Vec<SavedChannel> {
         self.persist.channels.clone()

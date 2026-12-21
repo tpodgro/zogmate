@@ -20,9 +20,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 /// Identifiant ALPN négocié pendant la poignée de main TLS.
-pub const ALPN: &[u8] = b"zogmate/4";
+pub const ALPN: &[u8] = b"zogmate/5";
 /// Port par défaut (UDP).
 pub const DEFAULT_PORT: u16 = 9987;
 
@@ -233,6 +233,9 @@ pub struct ChannelInfo {
     pub permanent: bool,
     pub has_password: bool,
     pub max_clients: Option<u32>,
+    /// Rang parmi les canaux de même parent (ordre d'affichage).
+    #[serde(default)]
+    pub position: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -411,6 +414,23 @@ pub enum ClientMsg {
     Allow {
         identity: String,
     },
+    /// Modifie un canal. `password` : `None` avec `keep_password` laisse le
+    /// mot de passe tel quel, `None` sans l'enlève.
+    EditChannel {
+        channel: ChannelId,
+        name: String,
+        topic: String,
+        password: Option<String>,
+        keep_password: bool,
+        max_clients: Option<u32>,
+    },
+    /// Déplace un canal sous `parent` (racine si `None`), juste avant le
+    /// canal `before` (à la fin si `None`).
+    MoveChannel {
+        channel: ChannelId,
+        parent: Option<ChannelId>,
+        before: Option<ChannelId>,
+    },
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -452,6 +472,8 @@ pub enum ServerMsg {
         reason: String,
     },
     ChannelCreated(ChannelInfo),
+    /// Canal modifié ou déplacé.
+    ChannelUpdated(ChannelInfo),
     ChannelDeleted {
         id: ChannelId,
     },

@@ -13,7 +13,9 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
 - **Voix** : Opus 48 kHz, suppression de bruit, détection de la voix ou
   « appuyer pour parler » (touche globale sous Windows), volume par personne.
 - **Canaux** : sous-canaux, mots de passe, limites de places, canaux temporaires.
-- **Chat** : par canal avec historique, à tout le serveur, ou en messages
+  Clic droit sur un canal pour le modifier, clic droit dans le vide pour en
+  créer un, et un administrateur les réorganise en les faisant glisser.
+- **Chat** : par canal avec historique, à tout le serveur (onglet Global), ou en messages
   privés. **Envoi de fichiers** en les glissant n'importe où dans la fenêtre :
   les images s'affichent dans la conversation et **les vidéos s'y lisent
   directement** (MP4 en H.264, avec le son, pause et déplacement) ; sons et
@@ -68,7 +70,7 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
 
 ## Installer (Windows)
 
-Lancez **`Zogmate-Setup-0.6.1.exe`**. Il installe l'application, crée les
+Lancez **`Zogmate-Setup-0.7.0.exe`**. Il installe l'application, crée les
 raccourcis et, si vous cochez « Serveur », ajoute la règle de pare-feu.
 
 Les exécutables ne sont pas signés : Windows SmartScreen peut afficher
@@ -297,7 +299,7 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - **Windows** : Rust et un compilateur C++ (le décodeur vidéo OpenH264 est
   compilé avec l'application).
 - **Linux** : `sudo apt install libasound2-dev g++` (client).
-- Installeur Windows depuis Linux (MinGW, NSIS) : `installer/build-windows.sh 0.6.1`
+- Installeur Windows depuis Linux (MinGW, NSIS) : `installer/build-windows.sh 0.7.0`
 
 ## État et limites connues
 

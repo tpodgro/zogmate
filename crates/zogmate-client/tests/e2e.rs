@@ -959,3 +959,193 @@ fn web_client_joins_talks_and_chats() {
     });
     assert!(srv.key.is_some());
 }
+
+/// Canaux reçus à la connexion, dans l'ordre d'affichage : (nom, nom du parent).
+fn channel_tree(channels: &[zogmate_proto::ChannelInfo]) -> Vec<(String, Option<String>)> {
+    let name = |id: u32| channels.iter().find(|c| c.id == id).unwrap().name.clone();
+    let mut out = Vec::new();
+    let mut todo = vec![None];
+    while let Some(parent) = todo.pop() {
+        let mut kids: Vec<_> = channels.iter().filter(|c| c.parent == parent).collect();
+        kids.sort_by_key(|c| (c.position, c.id));
+        for c in kids {
+            out.push((c.name.clone(), c.parent.map(name)));
+            todo.insert(0, Some(c.id));
+        }
+    }
+    out
+}
+
+fn welcome_channels(s: &Session) -> Vec<zogmate_proto::ChannelInfo> {
+    wait(s, "bienvenue", |ev| match ev {
+        Event::Server(ServerMsg::Welcome { channels, .. }) => Some(channels),
+        Event::Disconnected { reason } => panic!("connexion échouée : {reason}"),
+        _ => None,
+    })
+}
+
+#[test]
+fn editing_and_moving_channels() {
+    let srv = server("channels", |_| {});
+    let s = connect_as(&srv, "Alice", None, TransmitMode::Continuous);
+    let channels = welcome_channels(&s);
+    let id = |n: &str| {
+        channels
+            .iter()
+            .find(|c| c.name == n)
+            .unwrap_or_else(|| panic!("canal {n}"))
+            .id
+    };
+    let (accueil, discussion, jeux, afk) = (id("Accueil"), id("Discussion"), id("Jeux"), id("AFK"));
+    let me = Client {
+        s,
+        me: 0,
+        channel: accueil,
+    };
+    let refused = |what: &str| {
+        wait(&me.s, what, |ev| match ev {
+            Event::Server(ServerMsg::Error { message }) => Some(message),
+            _ => None,
+        })
+    };
+
+    // Un simple membre ne peut ni modifier ni déplacer.
+    me.s.msg(ClientMsg::MoveChannel {
+        channel: afk,
+        parent: None,
+        before: Some(accueil),
+    });
+    assert!(refused("déplacement refusé").contains("administrateur"));
+
+    // Administrateur : je retrouve mon identifiant pour `become_admin`.
+    let my_id = {
+        me.s.msg(ClientMsg::Chat {
+            target: ChatTarget::Channel(accueil),
+            text: "qui suis-je".into(),
+            file: None,
+        });
+        wait(&me.s, "écho", |ev| match ev {
+            Event::Server(ServerMsg::Chat(m)) if m.text == "qui suis-je" => Some(m.from),
+            _ => None,
+        })
+    };
+    let me = Client { me: my_id, ..me };
+    become_admin(&srv, &me);
+    let updated = |what: &str, want: u32| {
+        wait(&me.s, what, |ev| match ev {
+            Event::Server(ServerMsg::ChannelUpdated(c)) if c.id == want => Some(c),
+            Event::Server(ServerMsg::Error { message }) => panic!("{what} : {message}"),
+            _ => None,
+        })
+    };
+    let refused = |what: &str| {
+        wait(&me.s, what, |ev| match ev {
+            Event::Server(ServerMsg::Error { message }) => Some(message),
+            _ => None,
+        })
+    };
+
+    // Modification : nom, sujet, mot de passe, places.
+    me.s.msg(ClientMsg::EditChannel {
+        channel: discussion,
+        name: "Salon".into(),
+        topic: "On papote".into(),
+        password: Some("secret".into()),
+        keep_password: false,
+        max_clients: Some(5),
+    });
+    let c = updated("canal modifié", discussion);
+    assert_eq!((c.name.as_str(), c.topic.as_str()), ("Salon", "On papote"));
+    assert!(c.has_password && c.max_clients == Some(5));
+    // Garder le mot de passe en changeant autre chose.
+    me.s.msg(ClientMsg::EditChannel {
+        channel: discussion,
+        name: "Salon".into(),
+        topic: String::new(),
+        password: None,
+        keep_password: true,
+        max_clients: None,
+    });
+    let c = updated("mot de passe gardé", discussion);
+    assert!(c.has_password && c.max_clients.is_none() && c.topic.is_empty());
+    // Deux canaux voisins ne portent pas le même nom.
+    me.s.msg(ClientMsg::EditChannel {
+        channel: afk,
+        name: "salon".into(),
+        topic: String::new(),
+        password: None,
+        keep_password: true,
+        max_clients: None,
+    });
+    assert!(refused("doublon").contains("déjà"));
+
+    // Déplacements : AFK tout en haut, Salon dans Jeux.
+    me.s.msg(ClientMsg::MoveChannel {
+        channel: afk,
+        parent: None,
+        before: Some(accueil),
+    });
+    assert_eq!(updated("AFK en tête", afk).position, 0);
+    me.s.msg(ClientMsg::MoveChannel {
+        channel: discussion,
+        parent: Some(jeux),
+        before: None,
+    });
+    assert_eq!(updated("Salon dans Jeux", discussion).parent, Some(jeux));
+    // Pas dans lui-même ni dans un de ses sous-canaux.
+    me.s.msg(ClientMsg::MoveChannel {
+        channel: jeux,
+        parent: Some(discussion),
+        before: None,
+    });
+    assert!(refused("boucle").contains("lui-même"));
+    // Le canal d'accueil ne se supprime pas.
+    me.s.msg(ClientMsg::DeleteChannel { channel: accueil });
+    assert!(refused("accueil").contains("accueil"));
+
+    let expected: Vec<(String, Option<String>)> = [
+        ("AFK", None),
+        ("Accueil", None),
+        ("Jeux", None),
+        ("Escouade 1", Some("Jeux")),
+        ("Escouade 2", Some("Jeux")),
+        ("Salon", Some("Jeux")),
+    ]
+    .iter()
+    .map(|(n, p)| (n.to_string(), p.map(str::to_string)))
+    .collect();
+
+    // Un nouvel arrivant voit la nouvelle disposition.
+    let bob = connect_as(&srv, "Bob", None, TransmitMode::Continuous);
+    assert_eq!(channel_tree(&welcome_channels(&bob)), expected);
+    drop(bob);
+    drop(me);
+
+    // Et elle survit à un redémarrage du serveur.
+    let TestServer { dir, _rt, .. } = srv;
+    drop(_rt);
+    let cfg = Config {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        upnp: false,
+        ..Default::default()
+    };
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let running = rt.block_on(async { zogmate_server::start(&cfg, &dir.join("data")).unwrap() });
+    let again = TestServer {
+        addr: running.addr.to_string(),
+        fingerprint: running.fingerprint.clone(),
+        key: None,
+        web_port: running.web_port,
+        dir,
+        _rt: rt,
+    };
+    let carol = connect_as(&again, "Carol", None, TransmitMode::Continuous);
+    let channels = welcome_channels(&carol);
+    assert_eq!(channel_tree(&channels), expected);
+    let salon = channels.iter().find(|c| c.name == "Salon").unwrap();
+    assert!(salon.has_password, "mot de passe conservé");
+}

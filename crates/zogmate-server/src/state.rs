@@ -83,8 +83,6 @@ struct Client {
 struct Channel {
     info: ChannelInfo,
     password: Option<String>,
-    /// Déclaré dans le fichier de configuration (non supprimable à chaud).
-    from_config: bool,
 }
 
 struct Inner {
@@ -138,7 +136,37 @@ impl Server {
             recent: Default::default(),
         };
         let mut by_name: HashMap<String, ChannelId> = HashMap::new();
-        for ch in &cfg.channels {
+        // Disposition modifiée depuis l'application : elle remplace les
+        // canaux du fichier de configuration.
+        let layout = inner.store.layout().filter(|l| !l.is_empty());
+        if let Some(layout) = &layout {
+            let mut ids: Vec<ChannelId> = Vec::new();
+            for (rank, ch) in layout.iter().enumerate() {
+                let id = inner.next_channel;
+                inner.next_channel += 1;
+                let parent = ch.parent.and_then(|p| ids.get(p).copied());
+                ids.push(id);
+                inner.channels.insert(
+                    id,
+                    Channel {
+                        info: ChannelInfo {
+                            id,
+                            parent,
+                            name: ch.name.clone(),
+                            topic: ch.topic.clone(),
+                            permanent: true,
+                            has_password: ch.password.is_some(),
+                            max_clients: ch.max_clients,
+                            position: rank as u32,
+                        },
+                        password: ch.password.clone(),
+                    },
+                );
+            }
+        }
+        let from_file: &[crate::config::ChannelConfig] =
+            if layout.is_some() { &[] } else { &cfg.channels };
+        for ch in from_file {
             let parent = match &ch.parent {
                 Some(p) => match by_name.get(p) {
                     Some(id) => Some(*id),
@@ -168,14 +196,19 @@ impl Server {
                         permanent: true,
                         has_password: ch.password.is_some(),
                         max_clients: ch.max_clients,
+                        position: id,
                     },
                     password: ch.password.clone(),
-                    from_config: true,
                 },
             );
         }
         // Canaux permanents créés par les administrateurs depuis le client.
-        for saved in inner.store.saved_channels() {
+        for saved in inner
+            .store
+            .saved_channels()
+            .into_iter()
+            .filter(|_| layout.is_none())
+        {
             let parent = saved.parent.as_ref().and_then(|p| by_name.get(p).copied());
             if saved.parent.is_some() && parent.is_none() || by_name.contains_key(&saved.name) {
                 continue;
@@ -194,9 +227,9 @@ impl Server {
                         permanent: true,
                         has_password: saved.password.is_some(),
                         max_clients: None,
+                        position: id,
                     },
                     password: saved.password.clone(),
-                    from_config: false,
                 },
             );
         }
@@ -688,6 +721,13 @@ impl Server {
             permanent,
             has_password: password.is_some(),
             max_clients: None,
+            position: st
+                .channels
+                .values()
+                .filter(|c| c.info.parent == parent)
+                .map(|c| c.info.position + 1)
+                .max()
+                .unwrap_or(0),
         };
         Self::broadcast_locked(&st, &ServerMsg::ChannelCreated(info.clone()));
         st.channels.insert(
@@ -695,7 +735,6 @@ impl Server {
             Channel {
                 info,
                 password: password.clone(),
-                from_config: false,
             },
         );
         if permanent {
@@ -707,6 +746,7 @@ impl Server {
                 parent: parent_name,
                 password,
             });
+            Self::save_layout_locked(&mut st);
         } else {
             // Le créateur rejoint directement son canal temporaire.
             self.join_locked(&mut st, id, new_id, None, true)?;
@@ -723,8 +763,8 @@ impl Server {
         let Some(ch) = st.channels.get(&channel) else {
             return Err("canal inconnu".into());
         };
-        if ch.from_config {
-            return Err("ce canal est défini dans le fichier de configuration du serveur".into());
+        if channel == st.default_channel {
+            return Err("le canal d'accueil ne peut pas être supprimé".into());
         }
         if role < Role::Moderator || (ch.info.permanent && role < Role::Admin) {
             return Err("permission refusée".into());
@@ -758,7 +798,165 @@ impl Server {
         Self::broadcast_locked(&st, &ServerMsg::ChannelDeleted { id: channel });
         if permanent {
             st.store.forget_channel(&name, parent_name.as_deref());
+            Self::save_layout_locked(&mut st);
         }
+        Ok(())
+    }
+
+    /// Canaux de même parent, dans l'ordre d'affichage.
+    fn siblings_locked(st: &Inner, parent: Option<ChannelId>) -> Vec<ChannelId> {
+        let mut list: Vec<(u32, ChannelId)> = st
+            .channels
+            .values()
+            .filter(|c| c.info.parent == parent)
+            .map(|c| (c.info.position, c.info.id))
+            .collect();
+        list.sort();
+        list.into_iter().map(|(_, id)| id).collect()
+    }
+
+    /// Enregistre la disposition des canaux permanents (parents d'abord).
+    fn save_layout_locked(st: &mut Inner) {
+        let mut layout: Vec<store::LayoutChannel> = Vec::new();
+        let mut todo: Vec<(Option<ChannelId>, Option<usize>)> = vec![(None, None)];
+        while let Some((parent, rank)) = todo.pop() {
+            for id in Self::siblings_locked(st, parent) {
+                let ch = &st.channels[&id];
+                if !ch.info.permanent {
+                    continue;
+                }
+                layout.push(store::LayoutChannel {
+                    name: ch.info.name.clone(),
+                    parent: rank,
+                    topic: ch.info.topic.clone(),
+                    password: ch.password.clone(),
+                    max_clients: ch.info.max_clients,
+                });
+                todo.push((Some(id), Some(layout.len() - 1)));
+            }
+        }
+        st.store.save_layout(layout);
+    }
+
+    /// Modifie le nom, le sujet, le mot de passe et le nombre de places d'un canal.
+    #[allow(clippy::too_many_arguments)]
+    pub fn edit_channel(
+        &self,
+        id: ClientId,
+        channel: ChannelId,
+        name: &str,
+        topic: &str,
+        password: Option<String>,
+        keep_password: bool,
+        max_clients: Option<u32>,
+    ) -> Res {
+        let Some(name) = sanitize_name(name, MAX_CHANNEL_NAME) else {
+            return Err("nom de canal invalide".into());
+        };
+        let topic: String = topic
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(200)
+            .collect();
+        let mut st = self.lock();
+        let Some(actor) = st.clients.get(&id) else {
+            return Ok(());
+        };
+        let role = actor.info.role;
+        let Some(ch) = st.channels.get(&channel) else {
+            return Err("canal inconnu".into());
+        };
+        if role < Role::Moderator || (ch.info.permanent && role < Role::Admin) {
+            return Err("permission refusée".into());
+        }
+        let parent = ch.info.parent;
+        if st.channels.values().any(|c| {
+            c.info.id != channel
+                && c.info.parent == parent
+                && c.info.name.to_lowercase() == name.to_lowercase()
+        }) {
+            return Err("un canal porte déjà ce nom".into());
+        }
+        let Some(ch) = st.channels.get_mut(&channel) else {
+            return Ok(());
+        };
+        ch.info.name = name;
+        ch.info.topic = topic;
+        if !keep_password {
+            ch.password = password.filter(|p| !p.is_empty());
+            ch.info.has_password = ch.password.is_some();
+        }
+        ch.info.max_clients = max_clients.filter(|&n| n > 0).map(|n| n.min(9999));
+        let (info, permanent) = (ch.info.clone(), ch.info.permanent);
+        Self::broadcast_locked(&st, &ServerMsg::ChannelUpdated(info));
+        if permanent {
+            Self::save_layout_locked(&mut st);
+        }
+        Ok(())
+    }
+
+    /// Déplace un canal sous `parent`, juste avant `before` (à la fin sinon).
+    pub fn move_channel(
+        &self,
+        id: ClientId,
+        channel: ChannelId,
+        parent: Option<ChannelId>,
+        before: Option<ChannelId>,
+    ) -> Res {
+        let mut st = self.lock();
+        let Some(actor) = st.clients.get(&id) else {
+            return Ok(());
+        };
+        if actor.info.role < Role::Admin {
+            return Err("seul un administrateur peut déplacer un canal".into());
+        }
+        let Some(ch) = st.channels.get(&channel) else {
+            return Err("canal inconnu".into());
+        };
+        let (name, permanent) = (ch.info.name.to_lowercase(), ch.info.permanent);
+        // Pas dans lui-même ni dans un de ses sous-canaux.
+        let mut cur = parent;
+        while let Some(p) = cur {
+            if p == channel {
+                return Err("un canal ne peut pas être placé dans lui-même".into());
+            }
+            let Some(c) = st.channels.get(&p) else {
+                return Err("canal parent inconnu".into());
+            };
+            if permanent && !c.info.permanent {
+                return Err("un canal permanent ne peut pas aller dans un canal temporaire".into());
+            }
+            cur = c.info.parent;
+        }
+        if st.channels.values().any(|c| {
+            c.info.id != channel && c.info.parent == parent && c.info.name.to_lowercase() == name
+        }) {
+            return Err("un canal porte déjà ce nom à cet endroit".into());
+        }
+        let mut order = Self::siblings_locked(&st, parent);
+        order.retain(|&c| c != channel);
+        let at = before
+            .and_then(|b| order.iter().position(|&c| c == b))
+            .unwrap_or(order.len());
+        order.insert(at, channel);
+        for (rank, cid) in order.into_iter().enumerate() {
+            let Some(c) = st.channels.get_mut(&cid) else {
+                continue;
+            };
+            let moved = cid == channel && c.info.parent != parent;
+            if moved || c.info.position != rank as u32 {
+                c.info.parent = if cid == channel {
+                    parent
+                } else {
+                    c.info.parent
+                };
+                c.info.position = rank as u32;
+                let info = c.info.clone();
+                Self::broadcast_locked(&st, &ServerMsg::ChannelUpdated(info));
+            }
+        }
+        Self::save_layout_locked(&mut st);
         Ok(())
     }
 

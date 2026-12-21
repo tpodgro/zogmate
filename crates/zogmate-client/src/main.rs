@@ -103,7 +103,7 @@ struct ServerView {
     clients: HashMap<ClientId, ClientInfo>,
     perms: Permissions,
     channel_log: Vec<Line>,
-    /// Messages envoyés à tout le serveur (onglet « Tout le serveur »).
+    /// Messages envoyés à tout le serveur (onglet « Global »).
     server_log: Vec<Line>,
     channel_unread: u32,
     server_unread: u32,
@@ -205,6 +205,18 @@ enum Dialog {
         name: String,
         password: String,
         permanent: bool,
+    },
+    EditChannel {
+        channel: ChannelId,
+        name: String,
+        topic: String,
+        /// Le canal a déjà un mot de passe.
+        protected: bool,
+        /// Changer (ou retirer) le mot de passe.
+        change_password: bool,
+        password: String,
+        /// Nombre de places, vide pour illimité.
+        limit: String,
     },
     ChannelPassword {
         channel: ChannelId,
@@ -721,7 +733,7 @@ impl App {
         match msg {
             ServerMsg::Welcome { .. } | ServerMsg::Pong { .. } => {}
             ServerMsg::Rejected { reason } => toast = Some((reason, true)),
-            ServerMsg::ChannelCreated(c) => {
+            ServerMsg::ChannelCreated(c) | ServerMsg::ChannelUpdated(c) => {
                 v.channels.insert(c.id, c);
             }
             ServerMsg::ChannelDeleted { id } => {
@@ -2057,12 +2069,42 @@ impl App {
                                     &friends,
                                     &mut actions,
                                 );
+                                // Le vide sous les canaux : clic droit pour créer un
+                                // canal, et dépôt d'un canal pour le mettre à la fin.
+                                let rest = egui::vec2(
+                                    ui.available_width(),
+                                    ui.available_height().max(48.0),
+                                );
+                                let (rect, r) = ui.allocate_exact_size(rest, egui::Sense::click());
+                                if r.dnd_hover_payload::<DragChannel>().is_some() {
+                                    ui.painter().hline(
+                                        rect.x_range(),
+                                        rect.top() + 2.0,
+                                        egui::Stroke::new(2.0_f32, p.accent),
+                                    );
+                                }
+                                if let Some(d) = r.dnd_release_payload::<DragChannel>() {
+                                    actions.push(Action::MoveChannel {
+                                        channel: d.0,
+                                        parent: None,
+                                        before: None,
+                                    });
+                                }
+                                if v.perms.create_channels {
+                                    r.context_menu(|ui| {
+                                        if ui.button("➕  Créer un canal…").clicked() {
+                                            actions.push(Action::CreateRoot);
+                                            ui.close();
+                                        }
+                                    });
+                                }
                             });
                     });
             });
 
         if let Some(v) = &self.view {
             drag_ghost(ctx, v);
+            channel_ghost(ctx, v);
         }
         for a in actions {
             self.apply(a);
@@ -2300,6 +2342,40 @@ impl App {
                 }
             }
             Action::DeleteChannel(ch) => self.send(ClientMsg::DeleteChannel { channel: ch }),
+            Action::CreateRoot => {
+                let admin = self
+                    .view
+                    .as_ref()
+                    .is_some_and(|v| v.my_role() == Role::Admin);
+                self.dialog = Dialog::CreateChannel {
+                    parent: None,
+                    name: String::new(),
+                    password: String::new(),
+                    permanent: admin,
+                }
+            }
+            Action::EditChannel(ch) => {
+                if let Some(c) = self.view.as_ref().and_then(|v| v.channels.get(&ch)) {
+                    self.dialog = Dialog::EditChannel {
+                        channel: ch,
+                        name: c.name.clone(),
+                        topic: c.topic.clone(),
+                        protected: c.has_password,
+                        change_password: false,
+                        password: String::new(),
+                        limit: c.max_clients.map(|n| n.to_string()).unwrap_or_default(),
+                    };
+                }
+            }
+            Action::MoveChannel {
+                channel,
+                parent,
+                before,
+            } => self.send(ClientMsg::MoveChannel {
+                channel,
+                parent,
+                before,
+            }),
             Action::OpenDm(id) => {
                 self.page = Page::Server;
                 if let Some(v) = &mut self.view {
@@ -2558,13 +2634,8 @@ impl App {
                         v.channel_unread,
                     )
                     .on_hover_text("Discussion du canal où vous êtes");
-                    chat_tab(
-                        ui,
-                        ChatTab::Server,
-                        "Tout le serveur".into(),
-                        v.server_unread,
-                    )
-                    .on_hover_text("Message visible par toutes les personnes connectées");
+                    chat_tab(ui, ChatTab::Server, "Global".into(), v.server_unread)
+                        .on_hover_text("Message visible par toutes les personnes connectées");
                     for (id, dm) in &v.dms {
                         let r = chat_tab(ui, ChatTab::Dm(*id), format!("@ {}", dm.name), dm.unread)
                             .on_hover_text(
@@ -2639,7 +2710,7 @@ impl App {
                 let hint = match &self.view {
                     Some(v) => match v.tab {
                         ChatTab::Dm(id) => format!("Écrire à @ {}…", v.nick(id)),
-                        ChatTab::Server => "Écrire à tout le serveur…".to_string(),
+                        ChatTab::Server => "Écrire dans Global…".to_string(),
                         ChatTab::Channel => {
                             format!("Écrire dans # {}…", v.channel_name(v.my_channel()))
                         }
@@ -2727,7 +2798,7 @@ impl App {
         };
         let empty_hint = match v.tab {
             ChatTab::Server => {
-                "Aucun message pour tout le serveur. Ce que vous écrivez ici est vu par tous les connectés."
+                "Aucun message dans Global. Ce que vous écrivez ici est vu par tous les connectés au serveur."
             }
             ChatTab::Dm(_) => "Aucun message privé pour l'instant.",
             ChatTab::Channel => "Aucun message pour l'instant. Dites bonjour !",
@@ -3279,6 +3350,74 @@ impl App {
                             keep = false;
                         }
                     }
+                    Dialog::EditChannel {
+                        channel,
+                        name,
+                        topic,
+                        protected,
+                        change_password,
+                        password,
+                        limit,
+                    } => {
+                        ui.heading("Modifier le canal");
+                        ui.label("Nom");
+                        ui.add(
+                            egui::TextEdit::singleline(name)
+                                .char_limit(40)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.label("Sujet (affiché au survol)");
+                        ui.add(
+                            egui::TextEdit::singleline(topic)
+                                .char_limit(200)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.label("Mot de passe");
+                        if *protected && !*change_password {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("🔒 Ce canal est protégé.").color(pal().dim),
+                                );
+                                if ui.button("Changer ou retirer").clicked() {
+                                    *change_password = true;
+                                }
+                            });
+                        } else {
+                            let hint = if *protected {
+                                "Nouveau mot de passe (vide : le retirer)"
+                            } else {
+                                "Aucun (laisser vide pour un canal ouvert)"
+                            };
+                            let r = ui.add(
+                                egui::TextEdit::singleline(password)
+                                    .password(true)
+                                    .hint_text(hint)
+                                    .desired_width(f32::INFINITY),
+                            );
+                            if r.changed() {
+                                *change_password = true;
+                            }
+                        }
+                        ui.label("Nombre de places (vide : illimité)");
+                        ui.add(
+                            egui::TextEdit::singleline(limit)
+                                .char_limit(4)
+                                .hint_text("Illimité")
+                                .desired_width(90.0),
+                        );
+                        limit.retain(|c| c.is_ascii_digit());
+                        if buttons(ui, "Enregistrer", !name.trim().is_empty(), &mut keep) {
+                            self.send(ClientMsg::EditChannel {
+                                channel: *channel,
+                                name: name.trim().to_string(),
+                                topic: topic.trim().to_string(),
+                                password: Some(password.clone()).filter(|p| !p.is_empty()),
+                                keep_password: !*change_password,
+                                max_clients: limit.parse().ok().filter(|&n: &u32| n > 0),
+                            });
+                            keep = false;
+                        }
+                    }
                     Dialog::ChannelPassword { channel, password } => {
                         ui.heading("Canal protégé");
                         ui.label("Mot de passe du canal");
@@ -3597,7 +3736,7 @@ impl App {
             Some(v) => {
                 let dest = match v.tab {
                     ChatTab::Channel => format!("# {}", v.channel_name(v.my_channel())),
-                    ChatTab::Server => "tout le serveur".to_string(),
+                    ChatTab::Server => "Global".to_string(),
                     ChatTab::Dm(id) => format!("@ {}", v.nick(id)),
                 };
                 (
@@ -3685,6 +3824,13 @@ impl App {
 enum Action {
     Join(ChannelId),
     CreateSub(ChannelId),
+    CreateRoot,
+    EditChannel(ChannelId),
+    MoveChannel {
+        channel: ChannelId,
+        parent: Option<ChannelId>,
+        before: Option<ChannelId>,
+    },
     DeleteChannel(ChannelId),
     OpenDm(ClientId),
     Watch(ClientId),
@@ -3727,7 +3873,11 @@ fn draw_channels(
     }
     let p = pal();
     let staff = v.my_role() >= Role::Moderator;
-    for ch in v.channels.values().filter(|c| c.parent == parent) {
+    let admin = v.my_role() == Role::Admin;
+    let mut children: Vec<&ChannelInfo> =
+        v.channels.values().filter(|c| c.parent == parent).collect();
+    children.sort_by_key(|c| (c.position, c.id));
+    for (rank, ch) in children.iter().copied().enumerate() {
         let mut members: Vec<&ClientInfo> =
             v.clients.values().filter(|c| c.channel == ch.id).collect();
         members.sort_by_key(|c| c.nickname.to_lowercase());
@@ -3736,8 +3886,68 @@ fn draw_channels(
 
         // Ligne du canal.
         let width = ui.available_width();
-        let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::click());
+        // Un administrateur peut saisir un canal pour le changer de place.
+        let sense = if admin {
+            egui::Sense::click_and_drag()
+        } else {
+            egui::Sense::click()
+        };
+        let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 30.0), sense);
         let row = rect.with_min_x(rect.left() + indent);
+        if admin {
+            r.dnd_set_drag_payload(DragChannel(ch.id));
+        }
+        // Canal glissé au-dessus de celui-ci : le tiers haut le place avant,
+        // le tiers bas après, le milieu en fait un sous-canal.
+        let zone = |pos: egui::Pos2| {
+            let t = (pos.y - rect.top()) / rect.height();
+            if t < 0.3 {
+                0
+            } else if t > 0.7 {
+                2
+            } else {
+                1
+            }
+        };
+        let pointer = ui.ctx().pointer_interact_pos();
+        if let (Some(d), Some(pos)) = (r.dnd_hover_payload::<DragChannel>(), pointer)
+            && d.0 != ch.id
+        {
+            let stroke = egui::Stroke::new(2.0_f32, p.accent);
+            match zone(pos) {
+                0 => ui.painter().hline(row.x_range(), rect.top(), stroke),
+                2 => ui.painter().hline(row.x_range(), rect.bottom(), stroke),
+                _ => ui
+                    .painter()
+                    .rect_stroke(row, 8.0, stroke, egui::StrokeKind::Inside),
+            };
+        }
+        if let (Some(d), Some(pos)) = (r.dnd_release_payload::<DragChannel>(), pointer)
+            && d.0 != ch.id
+        {
+            // « Après » ce canal : avant le suivant (autre que celui qu'on déplace).
+            let after = children[rank + 1..]
+                .iter()
+                .map(|c| c.id)
+                .find(|&id| id != d.0);
+            actions.push(match zone(pos) {
+                0 => Action::MoveChannel {
+                    channel: d.0,
+                    parent,
+                    before: Some(ch.id),
+                },
+                2 => Action::MoveChannel {
+                    channel: d.0,
+                    parent,
+                    before: after,
+                },
+                _ => Action::MoveChannel {
+                    channel: d.0,
+                    parent: Some(ch.id),
+                    before: None,
+                },
+            });
+        }
         // Le fond est décidé après les membres : un utilisateur glissé au-dessus
         // de n'importe quelle ligne du canal met tout le canal en évidence.
         let bg = ui.painter().add(egui::Shape::Noop);
@@ -3801,6 +4011,10 @@ fn draw_channels(
         r.context_menu(|ui| {
             if !current && ui.button("Rejoindre").clicked() {
                 actions.push(Action::Join(ch.id));
+                ui.close();
+            }
+            if (admin || (staff && !ch.permanent)) && ui.button("Modifier le canal…").clicked() {
+                actions.push(Action::EditChannel(ch.id));
                 ui.close();
             }
             if v.perms.create_channels && ui.button("Créer un sous-canal…").clicked() {
@@ -4501,6 +4715,40 @@ fn person_row(
         p.dim,
     );
     r
+}
+
+/// Canal en cours de glisser-déposer (pour le changer de place).
+#[derive(Clone, Copy)]
+struct DragChannel(ChannelId);
+
+/// Étiquette qui suit le pointeur pendant qu'on déplace un canal.
+fn channel_ghost(ctx: &egui::Context, v: &ServerView) {
+    let Some(d) = egui::DragAndDrop::payload::<DragChannel>(ctx) else {
+        return;
+    };
+    let (Some(pos), Some(c)) = (ctx.pointer_interact_pos(), v.channels.get(&d.0)) else {
+        return;
+    };
+    let p = pal();
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::new("drag_channel"),
+    ));
+    let font = egui::FontId::new(13.5, egui::FontFamily::Name("bold".into()));
+    let galley = painter.layout_no_wrap(format!("🔊  {}", c.name), font, p.strong);
+    let rect = egui::Rect::from_min_size(
+        pos + egui::vec2(14.0, 10.0),
+        galley.size() + egui::vec2(24.0, 12.0),
+    );
+    painter.rect(
+        rect,
+        8.0,
+        p.raised,
+        egui::Stroke::new(1.5_f32, p.accent),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(rect.min + egui::vec2(12.0, 6.0), galley, p.strong);
+    ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
 }
 
 /// Utilisateur en cours de glisser-déposer vers un canal.

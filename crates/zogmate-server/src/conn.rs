@@ -185,6 +185,27 @@ pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), Str
             permanent,
         } => server.create_channel(id, &name, parent, password, permanent),
         ClientMsg::DeleteChannel { channel } => server.delete_channel(id, channel),
+        ClientMsg::EditChannel {
+            channel,
+            name,
+            topic,
+            password,
+            keep_password,
+            max_clients,
+        } => server.edit_channel(
+            id,
+            channel,
+            &name,
+            &topic,
+            password,
+            keep_password,
+            max_clients,
+        ),
+        ClientMsg::MoveChannel {
+            channel,
+            parent,
+            before,
+        } => server.move_channel(id, channel, parent, before),
         ClientMsg::SetState { muted, deafened } => {
             server.set_state(id, muted, deafened);
             Ok(())

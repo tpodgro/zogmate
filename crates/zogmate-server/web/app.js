@@ -34,7 +34,7 @@ const S = {
   friends: store.get('friends', {}), userVolume: store.get('userVolume', {}),
   showPeople: store.get('showPeople', innerWidth > 1000), peopleTab: 'members',
   friendRequests: [], sentRequests: new Set(), talking: new Set(),
-  watching: 0, pingAt: 0, dragUser: 0, bans: null,
+  watching: 0, pingAt: 0, dragUser: 0, dragChannel: 0, bans: null,
 };
 
 // --- Icônes (tracés vectoriels : même rendu sur tous les systèmes) -----------
@@ -190,7 +190,7 @@ function onControl(m) {
     case 'Session': S.token = v.token; S.identity = v.identity; break;
     case 'Welcome': onWelcome(v); break;
     case 'Rejected': leave(v.reason ? `Déconnecté : ${v.reason}` : 'Déconnecté.'); break;
-    case 'ChannelCreated': S.channels.set(v.id, v); renderTree(); renderTabs(); break;
+    case 'ChannelCreated': case 'ChannelUpdated': S.channels.set(v.id, v); renderTree(); renderTabs(); break;
     case 'ChannelDeleted': S.channels.delete(v.id); renderTree(); break;
     case 'ClientJoined': {
       if (S.friends[v.identity]) {
@@ -386,13 +386,15 @@ function onWelcome(v) {
 function renderAll() { renderTree(); renderTabs(); renderPeople(); }
 
 // --- Arbre des canaux -------------------------------------------------------------
+const byPosition = (a, b) => (a.position || 0) - (b.position || 0) || a.id - b.id;
+
 function renderTree() {
   const tree = $('tree');
   const scroll = tree.scrollTop;
   tree.textContent = '';
   const mine = myChannel();
   const byParent = new Map();
-  for (const c of [...S.channels.values()].sort((a, b) => a.id - b.id)) {
+  for (const c of [...S.channels.values()].sort(byPosition)) {
     const k = c.parent || 0;
     if (!byParent.has(k)) byParent.set(k, []);
     byParent.get(k).push(c);
@@ -410,7 +412,8 @@ function renderTree() {
       if (c.max_clients) row.append(el('span', 'count', `${members.length}/${c.max_clients}`));
       row.title = current ? 'Vous êtes ici' : (c.topic ? c.topic + '\n' : '') + 'Double-cliquez pour rejoindre';
       row.ondblclick = () => joinChannel(c);
-      row.oncontextmenu = (ev) => { ev.preventDefault(); channelMenu(c, ev); };
+      row.oncontextmenu = (ev) => { ev.preventDefault(); ev.stopPropagation(); channelMenu(c, ev); };
+      if (myRank() === 2) dragChannel(row, c);
       tree.append(row);
       for (const u of members) tree.append(userRow(u, c, depth, current));
       add(c.id, depth + 1);
@@ -502,6 +505,59 @@ $('tree').addEventListener('drop', (ev) => {
   else send({ Move: { client: id, channel: c.id } });
 });
 
+// --- Glisser-déposer d'un canal pour le changer de place (administrateur) -------------
+function dragChannel(row, c) {
+  row.draggable = true;
+  row.addEventListener('dragstart', (ev) => {
+    S.dragChannel = c.id;
+    ev.dataTransfer.effectAllowed = 'move';
+    ev.dataTransfer.setData('text/plain', c.name);
+  });
+  row.addEventListener('dragend', () => { S.dragChannel = 0; clearChannelDrop(); });
+}
+function clearChannelDrop() {
+  for (const n of document.querySelectorAll('.drop-before, .drop-after, .drop-into, .drop-end')) n.classList.remove('drop-before', 'drop-after', 'drop-into', 'drop-end');
+}
+// Où tomberait le canal : tiers haut = avant, tiers bas = après, milieu = sous-canal.
+function channelDropTarget(ev) {
+  const row = ev.target.closest && ev.target.closest('.chan');
+  if (!row) return { end: true };
+  const c = S.channels.get(+row.dataset.ch);
+  if (!c || c.id === S.dragChannel) return null;
+  const r = row.getBoundingClientRect(), t = (ev.clientY - r.top) / r.height;
+  return { row, c, zone: t < 0.3 ? 'before' : t > 0.7 ? 'after' : 'into' };
+}
+$('tree').addEventListener('dragover', (ev) => {
+  if (!S.dragChannel) return;
+  clearChannelDrop();
+  const t = channelDropTarget(ev);
+  if (!t) return;
+  ev.preventDefault();
+  ev.dataTransfer.dropEffect = 'move';
+  if (t.end) $('tree').classList.add('drop-end');
+  else t.row.classList.add('drop-' + t.zone);
+});
+$('tree').addEventListener('drop', (ev) => {
+  if (!S.dragChannel) return;
+  ev.preventDefault();
+  const t = channelDropTarget(ev), channel = S.dragChannel;
+  clearChannelDrop();
+  if (!t) return;
+  if (t.end) return send({ MoveChannel: { channel, parent: null, before: null } });
+  const parent = t.c.parent || null;
+  if (t.zone === 'into') return send({ MoveChannel: { channel, parent: t.c.id, before: null } });
+  if (t.zone === 'before') return send({ MoveChannel: { channel, parent, before: t.c.id } });
+  const siblings = [...S.channels.values()].filter((x) => (x.parent || null) === parent).sort(byPosition);
+  const next = siblings.slice(siblings.indexOf(t.c) + 1).find((x) => x.id !== channel);
+  send({ MoveChannel: { channel, parent, before: next ? next.id : null } });
+});
+// Clic droit dans le vide sous les canaux : créer un canal.
+$('tree').addEventListener('contextmenu', (ev) => {
+  if (ev.target.closest('.chan, .user')) return;
+  ev.preventDefault();
+  if (S.perms.create_channels) openMenu(ev, (m) => m.item('Créer un canal…', () => createChannel(null)));
+});
+
 function joinChannel(c) {
   if (c.id === myChannel()) return;
   if (!c.has_password || myRank() >= 1) return send({ JoinChannel: { channel: c.id, password: null } });
@@ -561,6 +617,7 @@ function channelMenu(c, ev) {
   if (current && !S.perms.create_channels && myRank() < 1) return;
   openMenu(ev, (m) => {
     if (!current) m.item('Rejoindre', () => joinChannel(c));
+    if (myRank() === 2 || (myRank() === 1 && !c.permanent)) m.item('Modifier le canal…', () => editChannel(c));
     if (S.perms.create_channels) m.item('Créer un sous-canal…', () => createChannel(c.id));
     if (myRank() >= 1) m.item('Supprimer le canal', () => send({ DeleteChannel: { channel: c.id } }));
   });
@@ -590,7 +647,7 @@ function userMenu(u, ev) {
     if (below(u) && (S.perms.move_users || S.perms.kick || S.perms.ban)) m.sep();
     if (canMove(u)) {
       m.sub('Déplacer vers', (s) => {
-        for (const c of [...S.channels.values()].sort((a, b) => a.id - b.id)) {
+        for (const c of [...S.channels.values()].sort(byPosition)) {
           if (c.id !== u.channel) s.item(c.name, () => send({ Move: { client: u.id, channel: c.id } }));
         }
       });
@@ -683,6 +740,38 @@ function createChannel(parent) {
     ok('Créer', () => {
       if (!name.value.trim()) return false;
       send({ CreateChannel: { name: name.value.trim(), parent, password: pw.value || null, permanent: perm.checked } });
+    });
+    return name;
+  });
+}
+
+function editChannel(c) {
+  dialog('Modifier le canal', (card, ok) => {
+    const name = el('input'); name.maxLength = 40; name.value = c.name;
+    const topic = el('input'); topic.maxLength = 200; topic.value = c.topic || '';
+    const pw = el('input'); pw.type = 'password';
+    pw.placeholder = c.has_password ? 'Inchangé' : 'Aucun';
+    const limit = el('input'); limit.type = 'number'; limit.min = 0; limit.max = 9999; limit.placeholder = 'Illimité';
+    limit.value = c.max_clients || '';
+    const l1 = el('label', '', 'Nom'); l1.append(name);
+    const l2 = el('label', '', 'Sujet (affiché au survol)'); l2.append(topic);
+    const l3 = el('label', '', 'Mot de passe'); l3.append(pw);
+    const l4 = el('label', '', 'Nombre de places (vide : illimité)'); l4.append(limit);
+    card.append(l1, l2, l3);
+    const remove = el('input'); remove.type = 'checkbox';
+    if (c.has_password) {
+      const l5 = el('label', 'check'); l5.append(remove, 'Retirer le mot de passe');
+      card.append(l5);
+    }
+    card.append(l4);
+    ok('Enregistrer', () => {
+      if (!name.value.trim()) return false;
+      send({ EditChannel: {
+        channel: c.id, name: name.value.trim(), topic: topic.value.trim(),
+        password: remove.checked ? null : (pw.value || null),
+        keep_password: !remove.checked && !pw.value,
+        max_clients: +limit.value > 0 ? Math.min(+limit.value, 9999) : null,
+      } });
     });
     return name;
   });
@@ -915,7 +1004,7 @@ function selectTab(key) {
 
 function tabLabel(key) {
   if (key === 'c') return '# ' + (channelName(myChannel()) || 'Canal');
-  if (key === 's') return 'Tout le serveur';
+  if (key === 's') return 'Global';
   const c = S.clients.get(+key.slice(1));
   return '@ ' + (c ? c.nickname : (S.dmMeta.get(key) || {}).name || 'déconnecté');
 }
@@ -938,7 +1027,7 @@ function renderTabs() {
   const topic = S.tab === 'c' ? (S.channels.get(myChannel()) || {}).topic || '' : '';
   $('topic').textContent = topic;
   $('topic').title = topic;
-  $('chat-input').placeholder = S.tab === 'c' ? `Écrire dans ${tabLabel('c')}…` : S.tab === 's' ? 'Écrire à tout le serveur…' : `Écrire à ${tabLabel(S.tab)}…`;
+  $('chat-input').placeholder = S.tab === 'c' ? `Écrire dans ${tabLabel('c')}…` : S.tab === 's' ? 'Écrire dans Global…' : `Écrire à ${tabLabel(S.tab)}…`;
 }
 
 let lastAuthor = null; // regroupe les messages successifs d'un même auteur
@@ -949,7 +1038,7 @@ function renderChat() {
   const lines = S.chats.get(S.tab) || [];
   if (!lines.length) {
     box.append(el('div', 'empty', S.tab === 's'
-      ? 'Aucun message pour tout le serveur. Ce que vous écrivez ici est vu par tous les connectés.'
+      ? 'Aucun message dans Global. Ce que vous écrivez ici est vu par tous les connectés au serveur.'
       : S.tab === 'c' ? "Aucun message pour l'instant. Dites bonjour !" : "Aucun message privé pour l'instant."));
   }
   for (const m of lines) appendLine(m, false);
@@ -1135,7 +1224,7 @@ let dropDepth = 0;
 function showDrop(on) {
   if (on) {
     const ok = !!S.perms.upload;
-    $('drop-title').textContent = ok ? `Déposez pour envoyer dans ${S.tab === 's' ? 'tout le serveur' : tabLabel(S.tab)}` : 'Envoi de fichiers désactivé';
+    $('drop-title').textContent = ok ? `Déposez pour envoyer dans ${tabLabel(S.tab)}` : 'Envoi de fichiers désactivé';
     $('drop-sub').textContent = ok ? 'Images, vidéos, sons ou tout autre fichier' : "Ce serveur n'accepte pas les fichiers.";
   }
   $('drop').hidden = !on;
