@@ -1,0 +1,30 @@
+name: Site
+
+# Publie le dossier docs/ sur la branche gh-pages, servie par GitHub Pages
+# à l'adresse https://tpodgro.github.io/zogmate/
+on:
+  push:
+    branches: [main]
+    paths: ["docs/**", ".github/workflows/site.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: site
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Mettre à jour gh-pages
+        run: |
+          git config user.name "${{ github.repository_owner }}"
+          git config user.email "${{ github.repository_owner }}@users.noreply.github.com"
+          git subtree split --prefix docs -b gh-pages
+          git push --force origin gh-pages
