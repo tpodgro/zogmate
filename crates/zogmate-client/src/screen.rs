@@ -136,7 +136,7 @@ mod platform {
                 bi.bmiHeader.biHeight = -h; // lignes de haut en bas
                 bi.bmiHeader.biPlanes = 1;
                 bi.bmiHeader.biBitCount = 32;
-                bi.bmiHeader.biCompression = BI_RGB as u32;
+                bi.bmiHeader.biCompression = BI_RGB;
                 let mut bits: *mut core::ffi::c_void = null_mut();
                 let bitmap =
                     CreateDIBSection(screen_dc, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
@@ -255,7 +255,7 @@ mod platform {
                 bail!("format d'écran X11 non géré (profondeur {})", img.depth);
             }
             let mut bgra = img.data;
-            for px in bgra.chunks_exact_mut(4) {
+            for px in bgra.as_chunks_mut::<4>().0 {
                 px[3] = 255;
             }
             Ok(Frame {
@@ -615,7 +615,13 @@ mod tests {
         // L'image reconstruite ressemble à l'originale (JPEG = pertes légères).
         let orig = test_pattern(640, 360, 2);
         let mut err = 0u64;
-        for (o, v) in orig.bgra.chunks_exact(4).zip(view.rgba.chunks_exact(4)) {
+        for (o, v) in orig
+            .bgra
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(view.rgba.as_chunks::<4>().0)
+        {
             err += (o[2] as i64 - v[0] as i64).unsigned_abs()
                 + (o[1] as i64 - v[1] as i64).unsigned_abs()
                 + (o[0] as i64 - v[2] as i64).unsigned_abs();
