@@ -273,9 +273,19 @@ impl Server {
             .clone()
     }
 
+    /// Image du serveur, si elle existe encore et convient.
+    fn icon_of(&self, settings: &ServerSettings) -> Option<zogmate_proto::FileInfo> {
+        let info = store::read_file_info(&self.files_dir, settings.icon.as_deref()?)?;
+        (info.is_image() && info.size <= zogmate_proto::MAX_ICON_BYTES).then_some(info)
+    }
+
     /// Applique de nouveaux réglages (hébergeur ou administrateur) et prévient tout le monde.
     pub fn apply_settings(&self, mut new: ServerSettings) {
         new.sanitize();
+        // L'image doit être un fichier image déjà envoyé, de taille raisonnable.
+        if self.icon_of(&new).is_none() {
+            new.icon = None;
+        }
         *self.settings.write().unwrap_or_else(|e| e.into_inner()) = new.clone();
         let mut st = self.lock();
         st.store.set_settings(new.clone());
@@ -285,6 +295,7 @@ impl Server {
                 name: new.name.clone(),
                 motd: new.motd.clone(),
                 roles: new.roles.clone(),
+                icon: self.icon_of(&new),
             },
         );
         for c in st.clients.values() {
@@ -455,12 +466,14 @@ impl Server {
     }
 
     fn perms_of(s: &ServerSettings, role: Role) -> Permissions {
-        let r = match role {
-            Role::Admin => RolePerms::ALL,
-            Role::Moderator => s.moderator,
-            Role::Member => s.member,
-        };
+        let r = s.perms(role);
         Permissions {
+            manage_channels: r.manage_channels,
+            global_chat: r.global_chat,
+            kick_power: r.kick_power,
+            ban_power: r.ban_power,
+            move_power: r.move_power,
+            max_ban_hours: r.max_ban_hours,
             upload: r.upload,
             screen_share: r.screen_share,
             create_channels: r.create_channels,
@@ -566,6 +579,7 @@ impl Server {
             clients: st.clients.values().map(|c| c.info.clone()).collect(),
             permissions: Self::perms_of(&settings, role),
             web_port: self.web_port.load(std::sync::atomic::Ordering::Relaxed),
+            icon: self.icon_of(&settings),
         };
         let default = st.default_channel;
         let history = ServerMsg::History {
@@ -697,8 +711,8 @@ impl Server {
         if !self.permissions_for(role).create_channels {
             return Err("vous n'avez pas le droit de créer des canaux".into());
         }
-        if permanent && role < Role::Admin {
-            return Err("seul un administrateur peut créer un canal permanent".into());
+        if permanent && !self.permissions_for(role).manage_channels {
+            return Err("votre rôle ne peut pas créer de canal permanent".into());
         }
         if st.channels.len() >= 2000 {
             return Err("trop de canaux".into());
@@ -770,7 +784,8 @@ impl Server {
         if channel == st.default_channel {
             return Err("le canal d'accueil ne peut pas être supprimé".into());
         }
-        if role < Role::Moderator || (ch.info.permanent && role < Role::Admin) {
+        let manage = self.permissions_for(role).manage_channels;
+        if (role < Role::Moderator && !manage) || (ch.info.permanent && !manage) {
             return Err("permission refusée".into());
         }
         if st.channels.values().any(|c| c.info.parent == Some(channel)) {
@@ -871,7 +886,8 @@ impl Server {
         let Some(ch) = st.channels.get(&channel) else {
             return Err("canal inconnu".into());
         };
-        if role < Role::Moderator || (ch.info.permanent && role < Role::Admin) {
+        let manage = self.permissions_for(role).manage_channels;
+        if (role < Role::Moderator && !manage) || (ch.info.permanent && !manage) {
             return Err("permission refusée".into());
         }
         let parent = ch.info.parent;
@@ -912,8 +928,8 @@ impl Server {
         let Some(actor) = st.clients.get(&id) else {
             return Ok(());
         };
-        if actor.info.role < Role::Admin {
-            return Err("seul un administrateur peut déplacer un canal".into());
+        if !self.permissions_for(actor.info.role).manage_channels {
+            return Err("votre rôle ne peut pas déplacer un canal".into());
         }
         let Some(ch) = st.channels.get(&channel) else {
             return Err("canal inconnu".into());
@@ -1044,6 +1060,9 @@ impl Server {
         let from_name = sender.info.nickname.clone();
         let from_identity = sender.info.identity.clone();
         let sender_channel = sender.info.channel;
+        if target == ChatTarget::Server && !self.permissions_for(sender.info.role).global_chat {
+            return Err("votre rôle ne peut pas écrire dans le tchat global".into());
+        }
 
         let mut msg = ChatMessage {
             id: 0,
@@ -1266,13 +1285,14 @@ impl Server {
         Self::broadcast_locked(st, &ServerMsg::ClientUpdated(info));
     }
 
-    /// Vérifie que `actor` a le droit demandé et un rôle supérieur à la cible.
+    /// Vérifie que `actor` a le droit demandé et une force supérieure à la
+    /// protection du rôle de la cible. `allowed` rend le droit et la force.
     fn check_power(
         &self,
         st: &Inner,
         actor: ClientId,
         target: ClientId,
-        allowed: fn(&Permissions) -> bool,
+        allowed: fn(&Permissions) -> (bool, u8),
     ) -> Result<String, String> {
         let Some(a) = st.clients.get(&actor) else {
             return Err("client inconnu".into());
@@ -1280,20 +1300,28 @@ impl Server {
         let Some(t) = st.clients.get(&target) else {
             return Err("utilisateur déconnecté".into());
         };
-        if !allowed(&self.permissions_for(a.info.role)) {
+        let settings = self.settings();
+        let (granted, power) = allowed(&Self::perms_of(&settings, a.info.role));
+        if !granted {
             return Err("permission refusée".into());
         }
-        if actor != target && t.info.role >= a.info.role {
-            return Err(
-                "vous ne pouvez pas agir sur un utilisateur de rang égal ou supérieur".into(),
-            );
+        if actor != target {
+            if t.info.role == Role::Admin {
+                return Err("un administrateur est intouchable".into());
+            }
+            let protection = settings.perms(t.info.role).protection;
+            if !Permissions::overcomes(power, protection) {
+                return Err(format!(
+                    "votre force ({power}) ne dépasse pas la protection de ce rôle ({protection})"
+                ));
+            }
         }
         Ok(a.info.nickname.clone())
     }
 
     pub fn kick(&self, actor: ClientId, target: ClientId, reason: &str) -> Res {
         let mut st = self.lock();
-        let by = self.check_power(&st, actor, target, |p| p.kick)?;
+        let by = self.check_power(&st, actor, target, |p| (p.kick, p.kick_power))?;
         let reason: String = reason.chars().take(200).collect();
         let text = if reason.trim().is_empty() {
             format!("expulsé par {by}")
@@ -1315,9 +1343,23 @@ impl Server {
         minutes: Option<u32>,
     ) -> Res {
         let mut st = self.lock();
-        let by = self.check_power(&st, actor, target, |p| p.ban)?;
+        let by = self.check_power(&st, actor, target, |p| (p.ban, p.ban_power))?;
         if actor == target {
             return Err("vous ne pouvez pas vous bannir vous-même".into());
+        }
+        let limit = st
+            .clients
+            .get(&actor)
+            .map(|a| self.permissions_for(a.info.role).max_ban_hours)
+            .unwrap_or(0);
+        if limit > 0 {
+            let too_long = match minutes {
+                None => true,
+                Some(m) => m as u64 > limit as u64 * 60,
+            };
+            if too_long {
+                return Err(format!("votre rôle ne peut pas bannir plus de {limit} h"));
+            }
         }
         let reason: String = reason.chars().take(200).collect();
         let reason = reason.trim().to_string();
@@ -1378,7 +1420,7 @@ impl Server {
 
     pub fn move_client(&self, actor: ClientId, target: ClientId, channel: ChannelId) -> Res {
         let mut st = self.lock();
-        self.check_power(&st, actor, target, |p| p.move_users)?;
+        self.check_power(&st, actor, target, |p| (p.move_users, p.move_power))?;
         self.join_locked(&mut st, target, channel, None, true)
     }
 

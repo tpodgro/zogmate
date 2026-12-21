@@ -18,6 +18,9 @@ pub struct Bookmark {
     /// Serveur hébergé par cette application : s'y connecter le démarre.
     #[serde(default)]
     pub hosted: bool,
+    /// Image du serveur (identifiant du fichier rangé dans le cache).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 /// Un ami : identifié par son identité (clé publique), sans compte.
@@ -235,7 +238,23 @@ impl Settings {
 
     /// Mémorise un serveur (le plus récent en premier). Les favoris gardent
     /// leur place et ne sont jamais retirés automatiquement.
+    /// Retient l'image d'un serveur connu. Renvoie vrai si elle a changé.
+    pub fn set_icon(&mut self, address: &str, icon: Option<String>) -> bool {
+        match self.servers.iter_mut().find(|b| b.address == address) {
+            Some(b) if b.icon != icon => {
+                b.icon = icon;
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub fn remember_server(&mut self, address: &str, name: &str, password: Option<String>) {
+        let icon = self
+            .servers
+            .iter()
+            .find(|b| b.address == address)
+            .and_then(|b| b.icon.clone());
         if let Some(b) = self.servers.iter_mut().find(|b| b.address == address) {
             b.name = name.into();
             b.password = password.clone();
@@ -258,6 +277,7 @@ impl Settings {
                 password,
                 favorite,
                 hosted: false,
+                icon,
             },
         );
         // Au plus 8 serveurs récents, en plus des favoris.
@@ -304,6 +324,7 @@ impl Settings {
                         password: None,
                         favorite: true,
                         hosted: false,
+                        icon: None,
                     },
                 );
             }
@@ -332,6 +353,7 @@ mod tests {
             password: None,
             favorite: true,
             hosted,
+            icon: None,
         };
         // Appareil d'origine.
         let mut a = Settings {

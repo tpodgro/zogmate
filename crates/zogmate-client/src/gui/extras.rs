@@ -874,12 +874,37 @@ pub fn emoji_button(ui: &mut egui::Ui) -> Option<&'static str> {
 // Réglages du serveur (administrateur)
 // ---------------------------------------------------------------------------
 
+/// Ce que l'administrateur demande pour l'image du serveur.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum IconAction {
+    None,
+    Pick,
+    Remove,
+}
+
+/// Prépare l'image d'un serveur : carré de 128 pixels, en PNG, dans un
+/// fichier temporaire prêt à être envoyé.
+pub fn prepare_icon(source: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    let bytes = std::fs::read(source).map_err(|e| e.to_string())?;
+    let img = image::load_from_memory(&bytes)
+        .map_err(|_| tr("ce fichier n'est pas une image lisible").to_string())?;
+    let img = img.resize_to_fill(128, 128, image::imageops::FilterType::Lanczos3);
+    let dir = net::config_dir().join("cache");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join("icone-serveur.png");
+    img.save_with_format(&path, image::ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
 /// Renvoie vrai quand l'administrateur enregistre.
 pub fn server_settings_ui(
     ui: &mut egui::Ui,
     s: &mut ServerSettings,
     tab: &mut usize,
     keep: &mut bool,
+    icon: Option<&egui::TextureHandle>,
+    icon_action: &mut IconAction,
 ) -> bool {
     let p = pal();
     ui.heading(tr("Paramètres du serveur"));
@@ -903,6 +928,41 @@ pub fn server_settings_ui(
         ui.set_min_height(380.0);
         match *tab {
             0 => {
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(64.0, 64.0), egui::Sense::hover());
+                    match icon {
+                        Some(texture) if s.icon.is_some() => {
+                            egui::Image::new(texture).corner_radius(16).paint_at(ui, rect);
+                        }
+                        _ => {
+                            ui.painter().rect_filled(rect, 16.0, p.raised);
+                            ui.painter().text(
+                                rect.center(),
+                                egui::Align2::CENTER_CENTER,
+                                super::initials(&s.name),
+                                egui::FontId::new(22.0, egui::FontFamily::Name("bold".into())),
+                                p.strong,
+                            );
+                        }
+                    }
+                    ui.vertical(|ui| {
+                        ui.label(bold(tr("Image du serveur"), 14.0));
+                        ui.label(
+                            RichText::new(tr("Affichée dans la barre des serveurs de chaque membre, à la place des initiales."))
+                                .color(p.dim)
+                                .small(),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui.button(tr("Choisir une image…")).clicked() {
+                                *icon_action = IconAction::Pick;
+                            }
+                            if s.icon.is_some() && ui.button(tr("Retirer")).clicked() {
+                                *icon_action = IconAction::Remove;
+                            }
+                        });
+                    });
+                });
+                ui.add_space(6.0);
                 ui.label(tr("Nom du serveur"));
                 ui.add(egui::TextEdit::singleline(&mut s.name).char_limit(48).desired_width(f32::INFINITY));
                 ui.label(tr("Message d'accueil"));
@@ -985,10 +1045,12 @@ pub fn server_settings_ui(
                     ui.label(bold(name(2, tr("Administrateur")), 13.5));
                     ui.end_row();
                     type Field = fn(&mut RolePerms) -> &mut bool;
-                    let rows: [(&str, &str, Field); 8] = [
+                    let rows: [(&str, &str, Field); 10] = [
                         (tr("Envoyer des fichiers"), tr("Images, vidéos, sons, documents"), |r| &mut r.upload),
                         (tr("Partager son écran"), "", |r| &mut r.screen_share),
                         (tr("Créer des canaux"), tr("Canaux temporaires"), |r| &mut r.create_channels),
+                        (tr("Gérer les canaux"), tr("Créer, modifier, déplacer et supprimer les canaux permanents"), |r| &mut r.manage_channels),
+                        (tr("Écrire dans le tchat global"), tr("L'onglet Global, lu par tout le serveur"), |r| &mut r.global_chat),
                         (tr("Poker"), tr("Envoyer un poke aux autres"), |r| &mut r.poke),
                         (tr("Déplacer des membres"), tr("Vers un autre canal"), |r| &mut r.move_users),
                         (tr("Expulser"), "", |r| &mut r.kick),
@@ -1007,12 +1069,53 @@ pub fn server_settings_ui(
                         ui.end_row();
                     }
                 });
-                ui.add_space(4.0);
+                ui.add_space(10.0);
+                ui.label(bold(tr("Force et protection"), 14.5));
                 ui.label(
-                    RichText::new(tr("Une action de modération ne s'applique qu'à une personne de rang inférieur."))
-                        .color(p.dim)
-                        .small(),
+                    RichText::new(tr(
+                        "Expulser, bannir ou déplacer quelqu'un demande une force supérieure à la \
+                         protection de son rôle. Par défaut un modérateur (force 50) agit sur les \
+                         membres (protection 0) mais pas sur un autre modérateur (protection 50) : \
+                         montez sa force au-dessus de 50 pour le lui permettre. Un administrateur \
+                         agit sur tous et reste intouchable.",
+                    ))
+                    .color(p.dim)
+                    .small(),
                 );
+                ui.add_space(4.0);
+                egui::Grid::new("srv_powers").num_columns(4).spacing([22.0, 8.0]).show(ui, |ui| {
+                    ui.label("");
+                    ui.label(bold(name(0, tr("Membre")), 13.5));
+                    ui.label(bold(name(1, tr("Modérateur")), 13.5));
+                    ui.label(bold(name(2, tr("Administrateur")), 13.5));
+                    ui.end_row();
+                    type Power = fn(&mut RolePerms) -> &mut u8;
+                    let rows: [(&str, &str, Power, &str); 4] = [
+                        (tr("Force d'expulsion"), tr("Sert si le rôle a le droit d'expulser"), |r| &mut r.kick_power, tr("maximale")),
+                        (tr("Force de bannissement"), tr("Sert si le rôle a le droit de bannir"), |r| &mut r.ban_power, tr("maximale")),
+                        (tr("Force de déplacement"), tr("Sert si le rôle a le droit de déplacer"), |r| &mut r.move_power, tr("maximale")),
+                        (tr("Protection"), tr("Force qu'il faut dépasser pour agir sur ce rôle"), |r| &mut r.protection, tr("intouchable")),
+                    ];
+                    for (label, hint, field, admin) in rows {
+                        ui.label(label).on_hover_text(hint);
+                        ui.add(egui::DragValue::new(field(&mut s.member)).range(0..=zogmate_proto::MAX_POWER));
+                        ui.add(egui::DragValue::new(field(&mut s.moderator)).range(0..=zogmate_proto::MAX_POWER));
+                        ui.label(RichText::new(admin).color(p.dim));
+                        ui.end_row();
+                    }
+                    ui.label(tr("Durée maximale d'un bannissement"))
+                        .on_hover_text(tr("En heures. 0 : sans limite, bannissement définitif compris"));
+                    for perms in [&mut s.member, &mut s.moderator] {
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(&mut perms.max_ban_hours).range(0..=87_600).suffix(" h"));
+                            if perms.max_ban_hours == 0 {
+                                ui.label(RichText::new(tr("sans limite")).color(p.dim).small());
+                            }
+                        });
+                    }
+                    ui.label(RichText::new(tr("sans limite")).color(p.dim));
+                    ui.end_row();
+                });
             }
         }
     });

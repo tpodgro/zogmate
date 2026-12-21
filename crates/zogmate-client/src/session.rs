@@ -28,6 +28,11 @@ pub enum Command {
         path: PathBuf,
         text: String,
     },
+    /// Envoie l'image du serveur (administrateur) : le fichier est déposé
+    /// sans être publié dans le chat.
+    UploadIcon {
+        path: PathBuf,
+    },
     /// Télécharge un fichier vers `dest`.
     Download {
         file: FileInfo,
@@ -59,6 +64,8 @@ pub enum Event {
     UploadDone {
         id: u64,
     },
+    /// L'image du serveur est déposée : reste à l'enregistrer dans les réglages.
+    IconUploaded(FileInfo),
     DownloadDone {
         id: u64,
         file: FileInfo,
@@ -344,6 +351,20 @@ async fn run(
                             Ok(info) => {
                                 let _ = out_tx.send(ClientMsg::Chat { target, text, file: Some(info.id) });
                                 ctx.emit(Event::UploadDone { id });
+                            }
+                            Err(e) => ctx.emit(Event::TransferFailed { id, name, error: format!("{e:#}") }),
+                        }
+                    });
+                }
+                Some(Command::UploadIcon { path }) => {
+                    let id = ctx.next_transfer.fetch_add(1, Ordering::Relaxed);
+                    let (conn, ctx) = (conn.clone(), ctx.clone());
+                    tokio::spawn(async move {
+                        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                        match upload(&conn, &ctx, id, &path).await {
+                            Ok(info) => {
+                                ctx.emit(Event::UploadDone { id });
+                                ctx.emit(Event::IconUploaded(info));
                             }
                             Err(e) => ctx.emit(Event::TransferFailed { id, name, error: format!("{e:#}") }),
                         }

@@ -20,9 +20,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 6;
+pub const PROTOCOL_VERSION: u32 = 7;
 /// Identifiant ALPN négocié pendant la poignée de main TLS.
-pub const ALPN: &[u8] = b"zogmate/6";
+pub const ALPN: &[u8] = b"zogmate/7";
 /// Port par défaut (UDP).
 pub const DEFAULT_PORT: u16 = 9987;
 
@@ -79,7 +79,31 @@ pub struct RolePerms {
     pub kick: bool,
     pub ban: bool,
     pub delete_messages: bool,
+    /// Créer, modifier, déplacer et supprimer les canaux permanents.
+    pub manage_channels: bool,
+    /// Écrire dans le tchat de tout le serveur (onglet Global).
+    pub global_chat: bool,
+    /// Force d'expulsion, de bannissement et de déplacement (0 à 100) : une
+    /// action sur quelqu'un demande une force supérieure à la protection de
+    /// son rôle.
+    pub kick_power: u8,
+    pub ban_power: u8,
+    pub move_power: u8,
+    /// Protection du rôle face aux actions des autres (0 à 100).
+    pub protection: u8,
+    /// Durée maximale d'un bannissement en heures (0 = sans limite, y
+    /// compris définitif).
+    pub max_ban_hours: u32,
 }
+
+/// Taille maximale de l'image d'un serveur.
+pub const MAX_ICON_BYTES: u64 = 512 * 1024;
+
+/// Force et protection les plus hautes qu'un rôle réglable puisse avoir.
+/// L'administrateur est au-dessus : il agit sur tous et personne n'agit sur lui.
+pub const MAX_POWER: u8 = 100;
+/// Protection d'un administrateur, hors d'atteinte de toute force.
+pub const ADMIN_PROTECTION: u8 = u8::MAX;
 
 impl Default for RolePerms {
     /// Droits d'un membre par défaut.
@@ -93,6 +117,13 @@ impl Default for RolePerms {
             kick: false,
             ban: false,
             delete_messages: false,
+            manage_channels: false,
+            global_chat: true,
+            kick_power: 50,
+            ban_power: 50,
+            move_power: 50,
+            protection: 0,
+            max_ban_hours: 0,
         }
     }
 }
@@ -107,7 +138,40 @@ impl RolePerms {
         kick: true,
         ban: true,
         delete_messages: true,
+        manage_channels: true,
+        global_chat: true,
+        kick_power: ADMIN_PROTECTION,
+        ban_power: ADMIN_PROTECTION,
+        move_power: ADMIN_PROTECTION,
+        protection: ADMIN_PROTECTION,
+        max_ban_hours: 0,
     };
+
+    /// Droits d'un modérateur par défaut : tout sauf la gestion des canaux
+    /// permanents, avec une force qui ne dépasse pas la protection de son
+    /// propre rôle (un modérateur n'agit pas sur un autre modérateur).
+    pub const MODERATOR: RolePerms = RolePerms {
+        manage_channels: false,
+        kick_power: 50,
+        ban_power: 50,
+        move_power: 50,
+        protection: 50,
+        ..RolePerms::ALL
+    };
+
+    fn sanitize(&mut self) {
+        self.kick_power = self.kick_power.min(MAX_POWER);
+        self.ban_power = self.ban_power.min(MAX_POWER);
+        self.move_power = self.move_power.min(MAX_POWER);
+        self.protection = self.protection.min(MAX_POWER);
+        // Dix ans : au-delà, autant ne pas mettre de limite.
+        self.max_ban_hours = self.max_ban_hours.min(87_600);
+    }
+}
+
+/// Fichiers de réglages d'avant les forces et protections.
+fn legacy_perms() -> u32 {
+    0
 }
 
 /// Nom et couleur d'un rôle, personnalisables par serveur.
@@ -116,6 +180,10 @@ pub struct RoleStyle {
     pub name: String,
     /// Couleur 0xRRGGBB.
     pub color: u32,
+    /// Protection du rôle (recopiée des droits du rôle par le serveur) : les
+    /// clients s'en servent pour ne proposer que les actions possibles.
+    #[serde(default)]
+    pub protection: u8,
 }
 
 /// Noms et couleurs par défaut des trois rôles (membre, modérateur, administrateur).
@@ -124,14 +192,17 @@ pub fn default_role_styles() -> Vec<RoleStyle> {
         RoleStyle {
             name: "Membre".into(),
             color: 0x8d8f99,
+            protection: 0,
         },
         RoleStyle {
             name: "Modérateur".into(),
             color: 0x3d8bfd,
+            protection: 50,
         },
         RoleStyle {
             name: "Administrateur".into(),
             color: 0xf2b84b,
+            protection: ADMIN_PROTECTION,
         },
     ]
 }
@@ -152,6 +223,11 @@ pub struct ServerSettings {
     pub roles: Vec<RoleStyle>,
     pub member: RolePerms,
     pub moderator: RolePerms,
+    /// Image du serveur : identifiant d'un fichier image envoyé au serveur.
+    pub icon: Option<String>,
+    /// Version du modèle de droits (pour reprendre d'anciens réglages).
+    #[serde(default = "legacy_perms")]
+    pub perms_version: u32,
 }
 
 impl Default for ServerSettings {
@@ -165,7 +241,9 @@ impl Default for ServerSettings {
             max_file_mb: 0,
             roles: default_role_styles(),
             member: RolePerms::default(),
-            moderator: RolePerms::ALL,
+            moderator: RolePerms::MODERATOR,
+            icon: None,
+            perms_version: 1,
         }
     }
 }
@@ -206,6 +284,34 @@ impl ServerSettings {
                 None => self.roles.push(d),
             }
         }
+        if self.icon.as_deref().is_some_and(|id| !valid_file_id(id)) {
+            self.icon = None;
+        }
+        // Anciens réglages : un modérateur n'agissait que sur les membres.
+        if self.perms_version < 1 {
+            self.moderator.protection = 50;
+            self.perms_version = 1;
+        }
+        self.member.sanitize();
+        self.moderator.sanitize();
+        // La protection affichée aux clients suit les droits des rôles.
+        let protections = [
+            self.member.protection,
+            self.moderator.protection,
+            ADMIN_PROTECTION,
+        ];
+        for (style, protection) in self.roles.iter_mut().zip(protections) {
+            style.protection = protection;
+        }
+    }
+
+    /// Droits d'un rôle : ceux réglés par l'administrateur, ou tous pour lui.
+    pub fn perms(&self, role: Role) -> RolePerms {
+        match role {
+            Role::Admin => RolePerms::ALL,
+            Role::Moderator => self.moderator,
+            Role::Member => self.member,
+        }
     }
 }
 
@@ -224,6 +330,31 @@ pub struct Permissions {
     pub delete_messages: bool,
     /// Taille maximale d'un fichier en octets (0 = illimité).
     pub max_file_bytes: u64,
+    /// Gérer les canaux permanents.
+    #[serde(default)]
+    pub manage_channels: bool,
+    /// Écrire dans le tchat de tout le serveur.
+    #[serde(default)]
+    pub global_chat: bool,
+    /// Forces d'action : il faut dépasser la protection du rôle visé.
+    #[serde(default)]
+    pub kick_power: u8,
+    #[serde(default)]
+    pub ban_power: u8,
+    #[serde(default)]
+    pub move_power: u8,
+    /// Durée maximale d'un bannissement en heures (0 = sans limite).
+    #[serde(default)]
+    pub max_ban_hours: u32,
+}
+
+impl Permissions {
+    /// Vrai si une force permet d'agir sur un rôle de cette protection.
+    pub fn overcomes(power: u8, protection: u8) -> bool {
+        // Un administrateur a la force maximale et la protection maximale :
+        // il agit sur tous les autres rôles et personne n'agit sur lui.
+        power > protection
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -453,12 +584,17 @@ pub enum ServerMsg {
         web_port: u16,
         /// Nom et couleur des rôles (membre, modérateur, administrateur).
         roles: Vec<RoleStyle>,
+        /// Image du serveur, à télécharger comme un fichier.
+        #[serde(default)]
+        icon: Option<FileInfo>,
     },
-    /// Le nom, le message d'accueil ou les rôles du serveur ont changé.
+    /// Le nom, le message d'accueil, l'image ou les rôles du serveur ont changé.
     ServerInfo {
         name: String,
         motd: String,
         roles: Vec<RoleStyle>,
+        #[serde(default)]
+        icon: Option<FileInfo>,
     },
     /// Réglages complets, envoyés à un administrateur qui les demande.
     Settings(ServerSettings),

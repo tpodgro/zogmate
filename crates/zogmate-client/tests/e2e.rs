@@ -1204,7 +1204,7 @@ fn editing_and_moving_channels() {
         parent: None,
         before: Some(accueil),
     });
-    assert!(refused("déplacement refusé").contains("administrateur"));
+    assert!(refused("déplacement refusé").contains("votre rôle"));
 
     // Administrateur : je retrouve mon identifiant pour `become_admin`.
     let my_id = {
@@ -1337,4 +1337,191 @@ fn editing_and_moving_channels() {
     assert_eq!(channel_tree(&channels), expected);
     let salon = channels.iter().find(|c| c.name == "Salon").unwrap();
     assert!(salon.has_password, "mot de passe conservé");
+}
+
+/// Erreur renvoyée par le serveur à la dernière demande.
+fn refusal(c: &Client) -> String {
+    wait(&c.s, "refus", |ev| match ev {
+        Event::Server(ServerMsg::Error { message }) => Some(message),
+        _ => None,
+    })
+}
+
+fn set_role(admin: &Client, target: &Client, role: Role) {
+    admin.s.msg(ClientMsg::SetRole {
+        client: target.me,
+        role,
+    });
+    wait(&target.s, "nouveau rôle", |ev| match ev {
+        Event::Server(ServerMsg::ClientUpdated(i)) if i.id == target.me && i.role == role => {
+            Some(())
+        }
+        _ => None,
+    });
+}
+
+fn settings_of(admin: &Client) -> zogmate_proto::ServerSettings {
+    admin.s.msg(ClientMsg::GetSettings);
+    wait(&admin.s, "réglages", |ev| match ev {
+        Event::Server(ServerMsg::Settings(s)) => Some(s),
+        _ => None,
+    })
+}
+
+#[test]
+fn power_and_protection_between_roles() {
+    let srv = server("forces", |_| {});
+    let admin = join(&srv, "Alice");
+    become_admin(&srv, &admin);
+    let mod1 = join(&srv, "Bob");
+    let mod2 = join(&srv, "Carol");
+    let member = join(&srv, "Dan");
+    set_role(&admin, &mod1, Role::Moderator);
+    set_role(&admin, &mod2, Role::Moderator);
+
+    // Par défaut : un modérateur n'agit pas sur un autre modérateur.
+    mod1.s.msg(ClientMsg::Kick {
+        client: mod2.me,
+        reason: String::new(),
+    });
+    let err = refusal(&mod1);
+    assert!(
+        err.contains("force (50)") && err.contains("protection de ce rôle (50)"),
+        "{err}"
+    );
+    // Un administrateur est intouchable, quelle que soit la force.
+    mod1.s.msg(ClientMsg::Ban {
+        client: admin.me,
+        reason: String::new(),
+        minutes: Some(5),
+    });
+    assert!(refusal(&mod1).contains("intouchable"));
+
+    // L'administrateur règle les rôles : bannissements d'un jour au plus
+    // pour les modérateurs, et la force d'expulsion qui leur permet d'agir
+    // entre eux.
+    let mut settings = settings_of(&admin);
+    assert_eq!(settings.moderator.protection, 50);
+    assert_eq!(settings.roles[1].protection, 50);
+    settings.moderator.kick_power = 60;
+    settings.moderator.max_ban_hours = 24;
+    admin.s.msg(ClientMsg::UpdateSettings(settings));
+    let perms = wait(&mod1.s, "nouvelles permissions", |ev| match ev {
+        Event::Server(ServerMsg::Permissions(p)) => Some(p),
+        _ => None,
+    });
+    assert_eq!(
+        (perms.kick_power, perms.ban_power, perms.max_ban_hours),
+        (60, 50, 24)
+    );
+
+    // Bannir un membre : pas définitivement, ni plus d'un jour.
+    mod1.s.msg(ClientMsg::Ban {
+        client: member.me,
+        reason: String::new(),
+        minutes: None,
+    });
+    assert!(refusal(&mod1).contains("24 h"));
+    // Bannir un autre modérateur reste impossible (force 50)...
+    mod1.s.msg(ClientMsg::Ban {
+        client: mod2.me,
+        reason: String::new(),
+        minutes: Some(10),
+    });
+    assert!(refusal(&mod1).contains("protection"));
+    // ... mais l'expulser est maintenant permis (force 60).
+    mod1.s.msg(ClientMsg::Kick {
+        client: mod2.me,
+        reason: "entre collègues".into(),
+    });
+    let reason = wait(&mod2.s, "expulsion", |ev| match ev {
+        Event::Disconnected { reason } => Some(reason),
+        _ => None,
+    });
+    assert!(reason.contains("expulsé par Bob"), "{reason}");
+
+    // Tchat global réservé : un membre ne peut plus y écrire.
+    let mut settings = settings_of(&admin);
+    settings.member.global_chat = false;
+    admin.s.msg(ClientMsg::UpdateSettings(settings));
+    wait(&member.s, "permissions du membre", |ev| match ev {
+        Event::Server(ServerMsg::Permissions(p)) if !p.global_chat => Some(()),
+        _ => None,
+    });
+    member.s.msg(ClientMsg::Chat {
+        target: ChatTarget::Server,
+        text: "bonjour à tous".into(),
+        file: None,
+    });
+    assert!(refusal(&member).contains("tchat global"));
+}
+
+#[test]
+fn server_icon_reaches_everyone() {
+    let srv = server("icone", |_| {});
+    let admin = join(&srv, "Alice");
+    become_admin(&srv, &admin);
+    let bob = join(&srv, "Bob");
+
+    // Petite image PNG valide.
+    let source = srv.dir.join("logo.png");
+    image::RgbaImage::from_pixel(32, 32, image::Rgba([255, 80, 43, 255]))
+        .save(&source)
+        .unwrap();
+    admin.s.send(Command::UploadIcon {
+        path: source.clone(),
+    });
+    let file = wait(&admin.s, "image déposée", |ev| match ev {
+        Event::IconUploaded(file) => Some(file),
+        Event::TransferFailed { error, .. } => panic!("échec : {error}"),
+        _ => None,
+    });
+    let mut settings = settings_of(&admin);
+    settings.icon = Some(file.id.clone());
+    admin.s.msg(ClientMsg::UpdateSettings(settings));
+    let icon = wait(&bob.s, "image annoncée", |ev| match ev {
+        Event::Server(ServerMsg::ServerInfo { icon, .. }) => Some(icon),
+        _ => None,
+    })
+    .expect("image du serveur");
+    assert_eq!(icon.id, file.id);
+    let dest = srv.dir.join("icone-recue");
+    bob.s.send(Command::Download {
+        file: icon,
+        dest: dest.clone(),
+    });
+    wait(&bob.s, "téléchargement", |ev| match ev {
+        Event::DownloadDone { .. } => Some(()),
+        Event::TransferFailed { error, .. } => panic!("échec : {error}"),
+        _ => None,
+    });
+    assert_eq!(
+        std::fs::read(&dest).unwrap(),
+        std::fs::read(&source).unwrap()
+    );
+
+    // Un nouvel arrivant la reçoit dès l'accueil.
+    let carol = connect_as(&srv, "Carol", None, TransmitMode::Vad);
+    let welcome = wait(&carol, "bienvenue", |ev| match ev {
+        Event::Server(ServerMsg::Welcome { icon, .. }) => Some(icon),
+        _ => None,
+    });
+    assert_eq!(welcome.map(|f| f.id), Some(file.id));
+
+    // Un fichier qui n'est pas une image est écarté.
+    let text = srv.dir.join("notes.txt");
+    std::fs::write(&text, "pas une image").unwrap();
+    admin.s.send(Command::UploadIcon { path: text });
+    let not_image = wait(&admin.s, "fichier déposé", |ev| match ev {
+        Event::IconUploaded(file) => Some(file),
+        _ => None,
+    });
+    let mut settings = settings_of(&admin);
+    settings.icon = Some(not_image.id);
+    admin.s.msg(ClientMsg::UpdateSettings(settings));
+    let icon = wait(&bob.s, "image retirée", |ev| match ev {
+        Event::Server(ServerMsg::ServerInfo { icon, .. }) => Some(icon),
+        _ => None,
+    });
+    assert_eq!(icon, None);
 }

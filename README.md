@@ -270,14 +270,27 @@ les rôles, les bannissements, l'historique et les fichiers.
 | Parler, écrire, messages privés | ✔ | ✔ | ✔ |
 | Envoyer des fichiers, partager son écran, créer un canal temporaire, poker | réglable | réglable | ✔ |
 | Déplacer, expulser, bannir, supprimer les messages des autres | réglable | réglable | ✔ |
+| Gérer les canaux permanents, écrire dans le chat Global | réglable | réglable | ✔ |
 | Entrer dans les canaux protégés ou pleins | | ✔ | ✔ |
-| Créer ou supprimer un canal permanent, donner un rôle, régler le serveur | | | ✔ |
+| Donner un rôle, régler le serveur, choisir l'image du serveur | | | ✔ |
 
-Le nom et la couleur de chaque rôle se changent dans **☰ → Paramètres du
-serveur**, ainsi que la grille des permissions.
+Tout se règle dans **☰ → Paramètres du serveur** : le nom et la couleur de
+chaque rôle, la grille des permissions, et la grille **Force et protection**.
 
-Clic droit sur un utilisateur ou un canal pour agir. On ne peut jamais agir sur
-quelqu'un de rang égal ou supérieur.
+Chaque rôle a une force pour déplacer, une pour expulser et une pour bannir,
+ainsi qu'une protection, de 0 à 100. Une action n'est possible que si la force
+de celui qui agit dépasse la protection du rôle visé. Par défaut un modérateur
+a 50 partout : il peut agir sur les membres mais pas sur un autre modérateur.
+Montez sa force au-dessus de 50 pour le lui permettre. On peut aussi limiter la
+durée des bannissements qu'un rôle peut prononcer.
+
+L'administrateur est intouchable : personne ne peut le déplacer, l'expulser ou
+le bannir, et il a toujours tous les droits au niveau le plus élevé.
+
+L'administrateur peut choisir une **image de serveur**. Elle remplace les deux
+lettres dans la barre des serveurs, dans l'app comme dans le navigateur.
+
+Clic droit sur un utilisateur ou un canal pour agir.
 
 ## Sécurité
 
@@ -364,7 +377,7 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - **Windows** : Rust et un compilateur C++ (le décodeur vidéo OpenH264 est
   compilé avec l'application).
 - **Linux** : `sudo apt install libasound2-dev g++` (client).
-- Installeur Windows depuis Linux (MinGW, NSIS) : `installer/build-windows.sh 0.8.0`
+- Installeur Windows depuis Linux (MinGW, NSIS) : `installer/build-windows.sh 0.9.0`
 
 ## État et limites connues
 

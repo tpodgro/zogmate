@@ -147,6 +147,21 @@ impl ServerView {
     fn my_role(&self) -> Role {
         self.my().map(|c| c.role).unwrap_or_default()
     }
+    /// Ma force suffit-elle à agir sur quelqu'un de ce rôle ? Il faut
+    /// dépasser la protection du rôle ; un administrateur est intouchable.
+    fn overcomes(&self, power: u8, role: Role) -> bool {
+        let index = match role {
+            Role::Member => 0,
+            Role::Moderator => 1,
+            Role::Admin => 2,
+        };
+        let protection = match (self.roles.get(index), role) {
+            (_, Role::Admin) => zogmate_proto::ADMIN_PROTECTION,
+            (Some(style), _) => style.protection,
+            (None, _) => 0,
+        };
+        zogmate_proto::Permissions::overcomes(power, protection)
+    }
     fn channel_name(&self, id: ChannelId) -> String {
         self.channels
             .get(&id)
@@ -195,6 +210,8 @@ enum ImgState {
 enum Purpose {
     Image(String),
     Open,
+    /// Image d'un serveur, rangée dans le cache des icônes.
+    Icon,
     /// Lire cette vidéo dans le fil de discussion.
     Play,
     Save,
@@ -300,6 +317,11 @@ struct App {
     downloads: HashMap<PathBuf, Purpose>,
     transfers: BTreeMap<u64, Transfer>,
     textures: HashMap<ClientId, (egui::TextureHandle, u64)>,
+    /// Images de serveur déjà chargées (identifiant de fichier → texture ;
+    /// `None` : fichier absent ou illisible).
+    icons: HashMap<String, Option<egui::TextureHandle>>,
+    /// Image envoyée depuis les réglages du serveur, à charger pour l'aperçu.
+    pending_icon: Option<String>,
     logo: egui::TextureHandle,
     ptt_button: bool,
     scroll_to_bottom: bool,
@@ -427,6 +449,8 @@ impl App {
             downloads: HashMap::new(),
             transfers: BTreeMap::new(),
             textures: HashMap::new(),
+            icons: HashMap::new(),
+            pending_icon: None,
             logo,
             ptt_button: false,
             scroll_to_bottom: false,
@@ -595,6 +619,22 @@ impl App {
             Event::UploadDone { id } => {
                 self.transfers.remove(&id);
             }
+            Event::IconUploaded(file) => {
+                // Copie dans le cache pour l'aperçu, puis dans le brouillon des
+                // réglages : l'administrateur enregistre ensuite.
+                let cached = icon_path(&file.id);
+                if let Some(dir) = cached.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let source = zogmate_client::net::config_dir()
+                    .join("cache")
+                    .join("icone-serveur.png");
+                let _ = std::fs::copy(source, cached);
+                if let Dialog::ServerSettings(settings, _) = &mut self.dialog {
+                    settings.icon = Some(file.id.clone());
+                }
+                self.pending_icon = Some(file.id);
+            }
             Event::DownloadDone { id, file, path } => {
                 self.transfers.remove(&id);
                 match self.downloads.remove(&path) {
@@ -604,6 +644,10 @@ impl App {
                             Err(_) => ImgState::Failed,
                         };
                         self.images.insert(fid, state);
+                    }
+                    Some(Purpose::Icon) => {
+                        // Rechargée à la prochaine image affichée.
+                        self.icons.retain(|_, texture| texture.is_some());
                     }
                     Some(Purpose::Open) => {
                         if let Err(e) = open::that(&path) {
@@ -679,6 +723,7 @@ impl App {
             permissions,
             web_port,
             roles,
+            icon,
             ..
         } = msg
         {
@@ -729,6 +774,7 @@ impl App {
             }
             let present: Vec<ClientInfo> = view.clients.values().cloned().collect();
             self.view = Some(view);
+            self.set_server_icon(icon);
             self.page = Page::Server;
             for c in &present {
                 self.note_friend(c, false);
@@ -754,6 +800,7 @@ impl App {
         let mut new_friend: Option<ClientInfo> = None;
         let mut answer: Option<ClientId> = None;
         let mut server_settings: Option<ServerSettings> = None;
+        let mut new_icon: Option<Option<FileInfo>> = None;
         let mut poke: Option<(String, String)> = None;
         let controls = &self.controls;
         let presence = self.settings.sound_presence;
@@ -936,10 +983,16 @@ impl App {
             ServerMsg::Bans(b) => v.bans = Some(b),
             ServerMsg::Notice { message } => toast = Some((message, false)),
             ServerMsg::Error { message } => toast = Some((capitalize(&i18n::td(&message)), true)),
-            ServerMsg::ServerInfo { name, motd, roles } => {
+            ServerMsg::ServerInfo {
+                name,
+                motd,
+                roles,
+                icon,
+            } => {
                 v.name = name;
                 v.motd = motd;
                 v.roles = roles;
+                new_icon = Some(icon);
             }
             ServerMsg::Settings(s) => server_settings = Some(s),
             ServerMsg::MessageDeleted { id } => {
@@ -1018,6 +1071,9 @@ impl App {
         if let Some(s) = server_settings {
             self.dialog = Dialog::ServerSettings(Box::new(s), 0);
         }
+        if let Some(icon) = new_icon {
+            self.set_server_icon(icon);
+        }
         if let Some((name, message)) = poke {
             self.receive_poke(name, message);
         }
@@ -1030,6 +1086,53 @@ impl App {
                     self.ensure_image(&f);
                 }
             }
+        }
+    }
+
+    /// Retient l'image du serveur courant (pour la barre des favoris) et la
+    /// télécharge si elle n'est pas encore dans le cache.
+    fn set_server_icon(&mut self, icon: Option<FileInfo>) {
+        let Some(address) = self.view.as_ref().map(|v| v.address.clone()) else {
+            return;
+        };
+        let id = icon.as_ref().map(|f| f.id.clone());
+        if self.settings.set_icon(&address, id) {
+            self.settings.save();
+        }
+        let Some(file) = icon else { return };
+        let dest = icon_path(&file.id);
+        if dest.exists() || self.downloads.contains_key(&dest) {
+            return;
+        }
+        if let Some(dir) = dest.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        self.downloads.insert(dest.clone(), Purpose::Icon);
+        self.cmd(Command::Download { file, dest });
+    }
+
+    /// Charge les images des serveurs favoris qui ne le sont pas encore.
+    fn load_icons(&mut self, ctx: &egui::Context) {
+        let wanted: Vec<String> = self
+            .settings
+            .servers
+            .iter()
+            .filter_map(|b| b.icon.clone())
+            .chain(self.pending_icon.take())
+            .filter(|id| !self.icons.contains_key(id))
+            .collect();
+        for id in wanted {
+            let texture = std::fs::read(icon_path(&id))
+                .ok()
+                .and_then(|bytes| image::load_from_memory(&bytes).ok())
+                .map(|img| {
+                    let img = img
+                        .resize_to_fill(96, 96, image::imageops::FilterType::Triangle)
+                        .to_rgba8();
+                    let pixels = egui::ColorImage::from_rgba_unmultiplied([96, 96], img.as_raw());
+                    ctx.load_texture(format!("icone-{id}"), pixels, egui::TextureOptions::LINEAR)
+                });
+            self.icons.insert(id, texture);
         }
     }
 
@@ -1294,6 +1397,7 @@ impl eframe::App for App {
         self.poll_events();
         self.account_tick(ctx);
         self.update_tick(ctx);
+        self.load_icons(ctx);
 
         // Appuyer pour parler : touche globale sous Windows, sinon F9 ou le
         // bouton quand la fenêtre est au premier plan.
@@ -1441,21 +1545,39 @@ impl App {
                                 };
                                 // Carré arrondi quand actif, rond sinon (comme une icône de serveur).
                                 let radius = if lit { 14 } else { 22 };
-                                ui.painter().rect_filled(
-                                    egui::Rect::from_center_size(
-                                        rect.center(),
-                                        egui::vec2(44.0, 44.0),
-                                    ),
-                                    radius,
-                                    fill,
-                                );
-                                ui.painter().text(
+                                let square = egui::Rect::from_center_size(
                                     rect.center(),
-                                    egui::Align2::CENTER_CENTER,
-                                    initials(label),
-                                    egui::FontId::new(15.0, egui::FontFamily::Name("bold".into())),
-                                    Color32::WHITE,
+                                    egui::vec2(44.0, 44.0),
                                 );
+                                let picture = b
+                                    .icon
+                                    .as_ref()
+                                    .and_then(|id| self.icons.get(id))
+                                    .and_then(|texture| texture.as_ref());
+                                if let Some(texture) = picture {
+                                    // Image choisie par l'administrateur du serveur.
+                                    let tint = if lit {
+                                        Color32::WHITE
+                                    } else {
+                                        Color32::from_gray(170)
+                                    };
+                                    egui::Image::new(texture)
+                                        .corner_radius(radius)
+                                        .tint(tint)
+                                        .paint_at(ui, square);
+                                } else {
+                                    ui.painter().rect_filled(square, radius, fill);
+                                    ui.painter().text(
+                                        rect.center(),
+                                        egui::Align2::CENTER_CENTER,
+                                        initials(label),
+                                        egui::FontId::new(
+                                            15.0,
+                                            egui::FontFamily::Name("bold".into()),
+                                        ),
+                                        Color32::WHITE,
+                                    );
+                                }
                                 if connected {
                                     rail_badge(
                                         ui,
@@ -2378,10 +2500,7 @@ impl App {
             }
             Action::DeleteChannel(ch) => self.send(ClientMsg::DeleteChannel { channel: ch }),
             Action::CreateRoot => {
-                let admin = self
-                    .view
-                    .as_ref()
-                    .is_some_and(|v| v.my_role() == Role::Admin);
+                let admin = self.view.as_ref().is_some_and(|v| v.perms.manage_channels);
                 self.dialog = Dialog::CreateChannel {
                     parent: None,
                     name: String::new(),
@@ -3245,10 +3364,8 @@ impl App {
         let mut keep = true;
         let mut leave = false;
         let mut pending_action: Option<Action> = None;
-        let admin = self
-            .view
-            .as_ref()
-            .is_some_and(|v| v.my_role() == Role::Admin);
+        let mut icon_error: Option<String> = None;
+        let admin = self.view.as_ref().is_some_and(|v| v.perms.manage_channels);
         let modal_frame = egui::Frame::popup(&ctx.style())
             .inner_margin(20)
             .corner_radius(14);
@@ -3257,7 +3374,7 @@ impl App {
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 ui.set_width(match &dialog {
-                    Dialog::ServerSettings(..) => 640.0,
+                    Dialog::ServerSettings(..) => 720.0,
                     Dialog::Rules { .. } | Dialog::Bans => 520.0,
                     _ => 460.0,
                 });
@@ -3592,7 +3709,46 @@ impl App {
                         }
                     }
                     Dialog::ServerSettings(settings, tab) => {
-                        if extras::server_settings_ui(ui, settings, tab, &mut keep) {
+                        let texture = settings
+                            .icon
+                            .as_ref()
+                            .and_then(|id| self.icons.get(id))
+                            .and_then(|texture| texture.as_ref());
+                        let mut action = extras::IconAction::None;
+                        let save = extras::server_settings_ui(
+                            ui,
+                            settings,
+                            tab,
+                            &mut keep,
+                            texture,
+                            &mut action,
+                        );
+                        match action {
+                            extras::IconAction::None => {}
+                            extras::IconAction::Remove => settings.icon = None,
+                            extras::IconAction::Pick => {
+                                // Essais sans fenêtre de choix de fichier.
+                                #[cfg(debug_assertions)]
+                                let preset = std::env::var_os("ZOGMATE_TEST_ICON").map(PathBuf::from);
+                                #[cfg(not(debug_assertions))]
+                                let preset: Option<PathBuf> = None;
+                                let picked = preset.or_else(|| {
+                                    rfd::FileDialog::new()
+                                        .add_filter(
+                                            tr("Images"),
+                                            &["png", "jpg", "jpeg", "webp", "gif", "bmp"],
+                                        )
+                                        .pick_file()
+                                });
+                                if let Some(source) = picked {
+                                    match extras::prepare_icon(&source) {
+                                        Ok(path) => self.cmd(Command::UploadIcon { path }),
+                                        Err(e) => icon_error = Some(e),
+                                    }
+                                }
+                            }
+                        }
+                        if save {
                             let mut wanted = (**settings).clone();
                             wanted.sanitize();
                             self.send(ClientMsg::UpdateSettings(wanted));
@@ -3687,6 +3843,9 @@ impl App {
         }
         if let Some(a) = pending_action {
             self.apply(a);
+        }
+        if let Some(e) = icon_error {
+            self.toast(tf!("Image refusée : {}", e), true);
         }
     }
 
@@ -3841,8 +4000,8 @@ fn draw_channels(
         return;
     }
     let p = pal();
-    let staff = v.my_role() >= Role::Moderator;
-    let admin = v.my_role() == Role::Admin;
+    let admin = v.perms.manage_channels;
+    let staff = v.my_role() >= Role::Moderator || admin;
     let mut children: Vec<&ChannelInfo> =
         v.channels.values().filter(|c| c.parent == parent).collect();
     children.sort_by_key(|c| (c.position, c.id));
@@ -4463,6 +4622,11 @@ fn selected_topic(v: &ServerView) -> Option<String> {
 // ---------------------------------------------------------------------------
 
 /// Une ou deux initiales pour les icônes de serveur et les avatars.
+/// Fichier du cache où est rangée l'image d'un serveur.
+fn icon_path(id: &str) -> PathBuf {
+    zogmate_client::net::config_dir().join("icones").join(id)
+}
+
 fn initials(name: &str) -> String {
     let mut words = name
         .split(|c: char| !c.is_alphanumeric())
@@ -4727,7 +4891,15 @@ struct DragUser(ClientId);
 
 /// Ai-je le droit de déplacer cette personne (modérateur ou plus, et rang supérieur) ?
 fn can_move(v: &ServerView, c: &ClientInfo) -> bool {
-    v.perms.move_users && c.role < v.my_role()
+    v.perms.move_users && v.overcomes(v.perms.move_power, c.role)
+}
+
+fn can_kick(v: &ServerView, c: &ClientInfo) -> bool {
+    v.perms.kick && v.overcomes(v.perms.kick_power, c.role)
+}
+
+fn can_ban(v: &ServerView, c: &ClientInfo) -> bool {
+    v.perms.ban && v.overcomes(v.perms.ban_power, c.role)
 }
 
 /// Étiquette qui suit le curseur pendant qu'on glisse un utilisateur.
@@ -4827,8 +4999,7 @@ fn user_menu(
             vols.insert(c.id, vol);
         }
     }
-    let below = c.role < my_role;
-    if below && (v.perms.move_users || v.perms.kick || v.perms.ban) {
+    if can_move(v, c) || can_kick(v, c) || can_ban(v, c) {
         ui.separator();
     }
     if can_move(v, c) {
@@ -4841,11 +5012,11 @@ fn user_menu(
             }
         });
     }
-    if below && v.perms.kick && ui.button(tr("Expulser…")).clicked() {
+    if can_kick(v, c) && ui.button(tr("Expulser…")).clicked() {
         actions.push(Action::Kick(c.id));
         ui.close();
     }
-    if below && v.perms.ban && ui.button(tr("Bannir…")).clicked() {
+    if can_ban(v, c) && ui.button(tr("Bannir…")).clicked() {
         actions.push(Action::Ban(c.id));
         ui.close();
     }

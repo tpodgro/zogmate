@@ -87,6 +87,21 @@ function nameColor(name) {
   const c = NAME_COLORS[hashName(name) % 8];
   return S.settings.theme === 'clair' ? `color-mix(in srgb, ${c}, #000 45%)` : c;
 }
+// Image du serveur dans la barre de gauche (ou ses initiales).
+function renderServerIcon() {
+  const rail = $('rail-server');
+  rail.replaceChildren();
+  if (S.icon && S.token) {
+    const img = el('img', 'rail-icon');
+    img.alt = '';
+    img.src = `${api(`file/${S.icon.id}`)}?t=${S.token}`;
+    img.onerror = () => { rail.textContent = initials(S.serverName || ''); };
+    rail.append(img);
+  } else {
+    rail.textContent = initials(S.serverName || '');
+  }
+}
+
 function initials(name) {
   const w = name.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   if (!w.length) return '?';
@@ -183,8 +198,14 @@ setInterval(() => { if (S.ws) { S.pingAt = performance.now(); send({ Ping: { non
 // --- Messages de contrôle -------------------------------------------------------
 const myChannel = () => (S.clients.get(S.me) || {}).channel;
 const myRank = () => ROLE_RANK[(S.clients.get(S.me) || {}).role] || 0;
-const below = (u) => (ROLE_RANK[u.role] || 0) < myRank();
-const canMove = (u) => !!S.perms.move_users && below(u);
+// Agir sur quelqu'un demande une force supérieure à la protection de son rôle
+// (un administrateur a 255 : il agit sur tous et reste intouchable).
+const protectionOf = (u) => (u.role === 'Admin' ? 255 : ((S.roles || [])[ROLE_INDEX[u.role]] || {}).protection || 0);
+const overcomes = (power, u) => (power || 0) > protectionOf(u);
+const canMove = (u) => !!S.perms.move_users && overcomes(S.perms.move_power, u);
+const canKick = (u) => !!S.perms.kick && overcomes(S.perms.kick_power, u);
+const canBan = (u) => !!S.perms.ban && overcomes(S.perms.ban_power, u);
+const manages = () => !!S.perms.manage_channels;
 const nick = (id) => (S.clients.get(id) || {}).nickname || '?';
 const channelName = (id) => (S.channels.get(id) || {}).name || '';
 const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -199,7 +220,7 @@ function sys(key, text) {
 function onControl(m) {
   const [kind, v] = typeof m === 'string' ? [m, null] : Object.entries(m)[0];
   switch (kind) {
-    case 'Session': S.token = v.token; S.identity = v.identity; break;
+    case 'Session': S.token = v.token; S.identity = v.identity; renderServerIcon(); break;
     case 'Welcome': onWelcome(v); break;
     case 'Rejected': leave(v.reason ? `Déconnecté : ${v.reason}` : 'Déconnecté.'); break;
     case 'ChannelCreated': case 'ChannelUpdated': S.channels.set(v.id, v); renderTree(); renderTabs(); break;
@@ -279,7 +300,8 @@ function onControl(m) {
     case 'Error': toast(capitalize(v.message), { error: true }); break;
     case 'Pong': break;
     case 'ServerInfo': {
-      S.serverName = v.name; S.roles = v.roles;
+      S.serverName = v.name; S.roles = v.roles; S.icon = v.icon || null;
+      renderServerIcon();
       $('server-name').textContent = v.name; $('server-name').title = v.name;
       document.title = `${v.name} · Zogmate`;
       renderAll();
@@ -359,6 +381,7 @@ function onWelcome(v) {
   S.clients = new Map(v.clients.map((c) => [c.id, c]));
   S.perms = v.permissions;
   S.roles = v.roles || [];
+  S.icon = v.icon || null;
   S.chats = new Map(); S.unread = new Map(); S.dms = []; S.dmMeta = new Map(); S.tab = 'c';
   S.friendRequests = []; S.sentRequests = new Set(); S.talking = new Set(); S.bans = null;
   if (v.motd) S.chats.set('c', [{ sys: v.motd }]);
@@ -368,7 +391,7 @@ function onWelcome(v) {
   $('server-name').title = v.server_name;
   document.title = `${v.server_name} · Zogmate`;
   const rail = $('rail-server');
-  rail.textContent = initials(v.server_name);
+  renderServerIcon();
   rail.style.background = avatarColor(v.server_name);
   rail.title = v.server_name;
   const me = S.clients.get(S.me);
@@ -425,7 +448,7 @@ function renderTree() {
       row.title = current ? 'Vous êtes ici' : (c.topic ? c.topic + '\n' : '') + 'Double-cliquez pour rejoindre';
       row.ondblclick = () => joinChannel(c);
       row.oncontextmenu = (ev) => { ev.preventDefault(); ev.stopPropagation(); channelMenu(c, ev); };
-      if (myRank() === 2) dragChannel(row, c);
+      if (manages()) dragChannel(row, c);
       tree.append(row);
       for (const u of members) tree.append(userRow(u, c, depth, current));
       add(c.id, depth + 1);
@@ -626,12 +649,13 @@ addEventListener('keydown', (e) => {
 
 function channelMenu(c, ev) {
   const current = c.id === myChannel();
-  if (current && !S.perms.create_channels && myRank() < 1) return;
+  if (current && !S.perms.create_channels && myRank() < 1 && !manages()) return;
   openMenu(ev, (m) => {
     if (!current) m.item('Rejoindre', () => joinChannel(c));
-    if (myRank() === 2 || (myRank() === 1 && !c.permanent)) m.item('Modifier le canal…', () => editChannel(c));
+    const editable = manages() || (myRank() >= 1 && !c.permanent);
+    if (editable) m.item('Modifier le canal…', () => editChannel(c));
     if (S.perms.create_channels) m.item('Créer un sous-canal…', () => createChannel(c.id));
-    if (myRank() >= 1) m.item('Supprimer le canal', () => send({ DeleteChannel: { channel: c.id } }));
+    if (editable) m.item('Supprimer le canal', () => send({ DeleteChannel: { channel: c.id } }));
   });
 }
 
@@ -656,7 +680,7 @@ function userMenu(u, ev) {
     row.append(vol, el('span', 'muted', 'Volume'));
     m.node(row);
     if (S.perms.poke) m.item('👉  Poke', () => pokeDialog(u));
-    if (below(u) && (S.perms.move_users || S.perms.kick || S.perms.ban)) m.sep();
+    if (canMove(u) || canKick(u) || canBan(u)) m.sep();
     if (canMove(u)) {
       m.sub('Déplacer vers', (s) => {
         for (const c of [...S.channels.values()].sort(byPosition)) {
@@ -664,8 +688,8 @@ function userMenu(u, ev) {
         }
       });
     }
-    if (below(u) && S.perms.kick) m.item('Expulser…', () => kickDialog(u));
-    if (below(u) && S.perms.ban) m.item('Bannir…', () => banDialog(u));
+    if (canKick(u)) m.item('Expulser…', () => kickDialog(u));
+    if (canBan(u)) m.item('Bannir…', () => banDialog(u));
     if (myRank() === 2) {
       m.sub('Rôle', (s) => {
         for (const role of ['Member', 'Moderator', 'Admin']) s.item(roleName(role), () => send({ SetRole: { client: u.id, role } }), { checked: u.role === role });
@@ -691,7 +715,7 @@ function serverMenu(ev) {
       return input;
     }));
     if (S.perms.create_channels) m.item('Créer un canal…', () => createChannel(null));
-    if (myRank() >= 1) m.item('Bannissements…', () => { S.bans = null; send('ListBans'); showBans(); });
+    if (S.perms.ban) m.item('Bannissements…', () => { S.bans = null; send('ListBans'); showBans(); });
     m.sep();
     m.item('Se déconnecter', confirmLeave, { cls: 'danger' });
   });
@@ -743,7 +767,7 @@ function createChannel(parent) {
     card.append(l1, l2);
     const perm = el('input'); perm.type = 'checkbox';
     const note = el('div', 'muted small', 'Un canal temporaire disparaît quand il est vide.');
-    if (myRank() === 2) {
+    if (manages()) {
       const l3 = el('label', 'check'); l3.append(perm, 'Canal permanent');
       card.append(l3);
       perm.onchange = () => { note.hidden = perm.checked; };
