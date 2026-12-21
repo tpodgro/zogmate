@@ -10,15 +10,11 @@ sans avertissement SmartScreen. L'inscription est gratuite pour un particulier.
    d'identité et un selfie.
 2. Dans **Partner Center**, « Apps and games », « New product », « MSIX or PWA
    app », puis réserver le nom **Zogmate**.
-3. Ouvrir « Product management », « Product identity » et relever trois valeurs :
-   - `Package/Identity/Name` (du type `12345Nom.Zogmate`) ;
-   - `Package/Identity/Publisher` (du type `CN=XXXXXXXX-XXXX-...`) ;
-   - `Package/Properties/PublisherDisplayName`.
-4. Les enregistrer dans le dépôt GitHub : Settings, « Secrets and variables »,
-   Actions, onglet **Variables**, « New repository variable » :
-   - `MSIX_IDENTITY_NAME`
-   - `MSIX_PUBLISHER`
-   - `MSIX_PUBLISHER_DISPLAY_NAME`
+3. L'identité du produit (« Product management », « Product identity ») est
+   déjà inscrite dans `installer/msix/build.ps1` : `TOMAZKI.Zogmate`. Rien à
+   régler dans le dépôt.
+4. Identifiant Store : `9PPCV5705M6T`, page
+   <https://apps.microsoft.com/detail/9PPCV5705M6T>.
 5. Fabriquer le paquet : onglet Actions, « Paquet Store », « Run workflow ».
    Une fois terminé, télécharger l'artefact `msix` en bas de la page du job :
    il contient `Zogmate-Store.msix`. (Chaque version publiée par « Release »

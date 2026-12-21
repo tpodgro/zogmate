@@ -2,10 +2,10 @@
 #
 #   installer/msix/build.ps1 -Version 0.10.0 -Bin target/release -Out dist/Zogmate.msix
 #
-# L'identité du paquet se lit dans Partner Center (Identité du produit) et se
-# donne par les variables d'environnement MSIX_IDENTITY_NAME, MSIX_PUBLISHER et
-# MSIX_PUBLISHER_DISPLAY_NAME. Sans elles, le paquet reçoit une identité
-# d'essai : il se construit, mais le Store le refuserait.
+# L'identité du paquet est celle que Partner Center a attribuée à Zogmate
+# (Identité du produit). Un autre éditeur la remplace par les variables
+# d'environnement MSIX_IDENTITY_NAME, MSIX_PUBLISHER et
+# MSIX_PUBLISHER_DISPLAY_NAME.
 #
 # Le paquet n'est pas signé ici : le Microsoft Store le signe après validation.
 param(
@@ -20,9 +20,9 @@ function Value($name, $default) {
     $v = [Environment]::GetEnvironmentVariable($name)
     if ([string]::IsNullOrWhiteSpace($v)) { $default } else { $v }
 }
-$identity = Value "MSIX_IDENTITY_NAME" "Zogmate.Essai"
-$publisher = Value "MSIX_PUBLISHER" "CN=Zogmate"
-$display = Value "MSIX_PUBLISHER_DISPLAY_NAME" "Zogmate"
+$identity = Value "MSIX_IDENTITY_NAME" "TOMAZKI.Zogmate"
+$publisher = Value "MSIX_PUBLISHER" "CN=683599A3-0189-4C97-92C8-4F14962DC73A"
+$display = Value "MSIX_PUBLISHER_DISPLAY_NAME" "TOMAZKI"
 
 # Outils du SDK Windows (version la plus récente installée).
 $kits = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
