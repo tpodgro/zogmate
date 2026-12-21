@@ -1326,6 +1326,7 @@ impl App {
         let mut edit: Option<usize> = None;
         let mut unfav: Option<usize> = None;
         let mut add = false;
+        let mut add_friend = false;
         egui::SidePanel::left("rail")
             .exact_width(66.0)
             .resizable(false)
@@ -1462,16 +1463,27 @@ impl App {
                                 .allocate_exact_size(egui::vec2(66.0, 46.0), egui::Sense::click());
                             let fill = if r.hovered() { p.green } else { p.raised };
                             ui.painter().circle_filled(rect.center(), 22.0, fill);
-                            ui.painter().text(
-                                rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                "+",
-                                egui::FontId::proportional(24.0),
-                                if r.hovered() { Color32::WHITE } else { p.green },
-                            );
-                            if r.on_hover_text("Ajouter un serveur aux favoris").clicked() {
-                                add = true;
+                            // Croix dessinée (et non le caractère « + ») : centrée au pixel.
+                            let ink = if r.hovered() { Color32::WHITE } else { p.green };
+                            let c = rect.center();
+                            for size in [egui::vec2(16.0, 2.0), egui::vec2(2.0, 16.0)] {
+                                ui.painter().rect_filled(
+                                    egui::Rect::from_center_size(c, size),
+                                    1.0,
+                                    ink,
+                                );
                             }
+                            let r = r.on_hover_text("Ajouter un serveur ou un ami");
+                            egui::Popup::menu(&r).show(|ui| {
+                                if ui.button("🖧  Ajouter un serveur").clicked() {
+                                    add = true;
+                                    ui.close();
+                                }
+                                if ui.button("👤  Ajouter un ami").clicked() {
+                                    add_friend = true;
+                                    ui.close();
+                                }
+                            });
                         });
                 });
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
@@ -1527,6 +1539,9 @@ impl App {
                 self.form_password = b.password.unwrap_or_default();
                 self.connect(ctx);
             }
+        }
+        if add_friend {
+            self.apply(Action::AskAddFriend);
         }
         if let Some(i) = edit {
             let b = &self.settings.servers[i];

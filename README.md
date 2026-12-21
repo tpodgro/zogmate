@@ -68,7 +68,7 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
 
 ## Installer (Windows)
 
-Lancez **`Zogmate-Setup-0.6.0.exe`**. Il installe l'application, crée les
+Lancez **`Zogmate-Setup-0.6.1.exe`**. Il installe l'application, crée les
 raccourcis et, si vous cochez « Serveur », ajoute la règle de pare-feu.
 
 Les exécutables ne sont pas signés : Windows SmartScreen peut afficher
@@ -297,7 +297,7 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - **Windows** : Rust et un compilateur C++ (le décodeur vidéo OpenH264 est
   compilé avec l'application).
 - **Linux** : `sudo apt install libasound2-dev g++` (client).
-- Installeur Windows depuis Linux (MinGW, NSIS) : `installer/build-windows.sh 0.6.0`
+- Installeur Windows depuis Linux (MinGW, NSIS) : `installer/build-windows.sh 0.6.1`
 
 ## État et limites connues
 
