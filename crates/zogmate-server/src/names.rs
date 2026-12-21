@@ -204,6 +204,119 @@ impl Directory {
     }
 }
 
+/// Taille utile d'un morceau : une entrée de l'annuaire est limitée à
+/// 1000 octets, chiffrement et en-tête compris.
+const BLOB_CHUNK: usize = 880;
+/// Nombre maximal de morceaux (environ 56 Ko).
+const BLOB_MAX_CHUNKS: usize = 64;
+
+impl Directory {
+    fn blob_key(secret: &str, index: usize) -> (SigningKey, [u8; 32]) {
+        let part = format!("{secret}/{index}");
+        (
+            SigningKey::from_bytes(&derive("zogmate-signature", &part)),
+            derive("zogmate-chiffrement", &part),
+        )
+    }
+
+    /// Dépose des données quelconques, chiffrées avec `secret`, découpées
+    /// en morceaux. `stamp` date le dépôt (le plus récent l'emporte).
+    pub async fn put_blob(&self, secret: &str, data: &[u8], stamp: u64) -> Result<()> {
+        self.ready().await?;
+        let chunks: Vec<&[u8]> = if data.is_empty() {
+            vec![&[]]
+        } else {
+            data.chunks(BLOB_CHUNK).collect()
+        };
+        if chunks.len() > BLOB_MAX_CHUNKS {
+            bail!("données trop volumineuses pour l'annuaire");
+        }
+        // Le premier morceau part en dernier : tant qu'il n'est pas là, un
+        // lecteur voit l'ancien dépôt (ou rien), jamais un mélange.
+        for (index, chunk) in chunks.iter().enumerate().rev() {
+            let (signer, key) = Self::blob_key(secret, index);
+            let mut plain = Vec::with_capacity(chunk.len() + 10);
+            plain.extend_from_slice(&stamp.to_le_bytes());
+            plain.push(chunks.len() as u8);
+            plain.push(index as u8);
+            plain.extend_from_slice(chunk);
+            let item = MutableItem::new(signer, &seal(&key, &plain)?, stamp as i64, None);
+            self.dht
+                .put_mutable(item, None)
+                .await
+                .map_err(|e| anyhow!("publication dans l'annuaire : {e}"))?;
+        }
+        Ok(())
+    }
+
+    /// Relit des données déposées par [`Directory::put_blob`] et leur date.
+    /// `None` : rien sous ce secret (ou dépôt incomplet).
+    pub async fn get_blob(&self, secret: &str) -> Result<Option<(Vec<u8>, u64)>> {
+        self.ready().await?;
+        let mut data = Vec::new();
+        let mut expected: Option<(u64, usize)> = None;
+        let mut index = 0;
+        loop {
+            let (signer, key) = Self::blob_key(secret, index);
+            let public = signer.verifying_key().to_bytes();
+            let Some(item) = self.dht.get_mutable_most_recent(&public, None).await else {
+                return Ok(None);
+            };
+            let Some(plain) = open(&key, item.value()).filter(|p| p.len() >= 10) else {
+                return Ok(None);
+            };
+            let stamp = u64::from_le_bytes(plain[..8].try_into().unwrap_or_default());
+            let (count, at) = (plain[8] as usize, plain[9] as usize);
+            if at != index || count == 0 || count > BLOB_MAX_CHUNKS {
+                return Ok(None);
+            }
+            match expected {
+                None => expected = Some((stamp, count)),
+                // Morceau d'un autre dépôt : écriture en cours, on repassera.
+                Some(e) if e != (stamp, count) => return Ok(None),
+                Some(_) => {}
+            }
+            data.extend_from_slice(&plain[10..]);
+            index += 1;
+            if index >= count {
+                return Ok(Some((data, stamp)));
+            }
+        }
+    }
+}
+
+/// Chiffre des données avec un mot de passe (fichier de compte exporté) :
+/// sel aléatoire, PBKDF2-SHA256, ChaCha20-Poly1305.
+pub fn seal_with_password(password: &str, plain: &[u8]) -> Result<Vec<u8>> {
+    let mut salt = [0u8; 16];
+    getrandom::fill(&mut salt).map_err(|e| anyhow!("aléa : {e}"))?;
+    let mut out = salt.to_vec();
+    out.extend_from_slice(&seal(&stretch(password, &salt), plain)?);
+    Ok(out)
+}
+
+/// Déchiffre ce qu'a produit [`seal_with_password`]. `None` : mauvais mot
+/// de passe ou fichier abîmé.
+pub fn open_with_password(password: &str, sealed: &[u8]) -> Option<Vec<u8>> {
+    if sealed.len() < 16 {
+        return None;
+    }
+    let (salt, rest) = sealed.split_at(16);
+    open(&stretch(password, salt), rest)
+}
+
+fn stretch(password: &str, salt: &[u8]) -> [u8; 32] {
+    let mut key = [0u8; 32];
+    ring::pbkdf2::derive(
+        ring::pbkdf2::PBKDF2_HMAC_SHA256,
+        std::num::NonZeroU32::new(200_000).expect("non nul"),
+        salt,
+        password.as_bytes(),
+        &mut key,
+    );
+    key
+}
+
 /// Annuaire partagé par tout le programme (un seul nœud, démarré au besoin).
 /// `ZOGMATE_DHT_BOOTSTRAP` (adresses séparées par des virgules) remplace les
 /// nœuds d'entrée publics, pour les essais.

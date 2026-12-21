@@ -1,6 +1,8 @@
 //! Client Zogmate : interface graphique.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[path = "gui/account_ui.rs"]
+mod account_ui;
 #[path = "gui/calls.rs"]
 mod calls;
 #[path = "gui/extras.rs"]
@@ -317,6 +319,8 @@ struct App {
     video: Option<player::VideoUi>,
     /// Partages d'écran regardés et choix de ce qu'on partage.
     stage: stage::Stage,
+    /// Appairage et synchronisation des appareils du compte.
+    account: account_ui::AccountUi,
 }
 
 impl App {
@@ -433,6 +437,7 @@ impl App {
             calls: calls::Calls::default(),
             video: None,
             stage: Default::default(),
+            account: Default::default(),
         }
     }
 
@@ -1276,6 +1281,7 @@ impl eframe::App for App {
             self.connect(ctx);
         }
         self.poll_events();
+        self.account_tick(ctx);
 
         // Appuyer pour parler : touche globale sous Windows, sinon F9 ou le
         // bouton quand la fenêtre est au premier plan.
@@ -2964,7 +2970,7 @@ impl App {
                 ui.vertical(|ui| {
                     ui.set_width(170.0);
                     ui.spacing_mut().item_spacing.y = 4.0;
-                    for (i, label) in ["Apparence", "Sons", "Voix et micro", "Partage d'écran", "Tchat et pokes"].iter().enumerate() {
+                    for (i, label) in ["Apparence", "Sons", "Voix et micro", "Partage d'écran", "Tchat et pokes", "Mes appareils"].iter().enumerate() {
                         let text = if tab == i { bold(*label, 14.5) } else { RichText::new(*label).color(pal().dim).size(14.5) };
                         let b = egui::Button::new(text).min_size(egui::vec2(170.0, 34.0));
                         if tinted(ui, true, ghost(tab == i), b).clicked() {
@@ -2974,6 +2980,8 @@ impl App {
                 });
                 ui.add_space(6.0);
               egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(size.y).show(ui, |ui| {
+              // La zone hérite de la disposition horizontale : on repart en colonne.
+              ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
                 ui.set_width(ui.available_width() - 8.0);
                 let s = &mut self.settings;
                 if tab == 0 {
@@ -3166,6 +3174,10 @@ impl App {
                 ui.label(RichText::new(status).color(if ok { pal().green } else { pal().dim }).small());
                 ui.label(RichText::new("Pour appeler : accueil, double-clic sur un ami. La conversation va directement d'un PC à l'autre, chiffrée de bout en bout.").color(pal().dim).small());
                 }
+                if tab == 5 {
+                    self.ui_account(ui);
+                }
+              });
               });
               });
             });

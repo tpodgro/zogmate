@@ -1,0 +1,287 @@
+//! Le même compte sur plusieurs appareils, sans serveur de comptes.
+//!
+//! Un « compte » Zogmate, c'est l'identité de l'appareil (un certificat et
+//! sa clé, d'où viennent le tag, les rôles et les amis) et les réglages.
+//! Pour l'avoir ailleurs :
+//!
+//! * **Appairage par code** : l'appareil d'origine dépose le compte, chiffré
+//!   avec un code à usage unique, dans l'annuaire décentralisé ; le nouvel
+//!   appareil le relit avec ce code. Rien n'est lisible sans le code.
+//! * **Fichier de compte** : la même chose dans un fichier protégé par un
+//!   mot de passe (sauvegarde, ou appareil sans accès à l'annuaire).
+//! * **Synchronisation** : les appareils d'un même compte déposent ensuite
+//!   leurs réglages partagés sous un secret tiré de la clé du compte ; le
+//!   dépôt le plus récent l'emporte.
+
+use anyhow::{Context, Result, anyhow, bail};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::path::Path;
+use zogmate_server::names;
+
+/// Longueur du code d'appairage (base 32 : 100 bits).
+pub const CODE_LEN: usize = 20;
+const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+/// En-tête d'un fichier de compte.
+const FILE_MAGIC: &[u8] = b"ZOGMATE-COMPTE-1\n";
+
+/// Ce qui passe d'un appareil à l'autre.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Bundle {
+    /// Certificat et clé de l'identité (DER, en hexadécimal).
+    pub cert: String,
+    pub key: String,
+    /// Réglages partagés, au format TOML.
+    pub settings: String,
+    /// Date de dernière modification des réglages (secondes Unix).
+    pub updated: u64,
+}
+
+impl Bundle {
+    /// Compte de cet appareil, avec ses réglages partagés.
+    pub fn from_device(dir: &Path, settings: String, updated: u64) -> Result<Self> {
+        let cert = std::fs::read(dir.join("identity-cert.der")).context("identité introuvable")?;
+        let key = std::fs::read(dir.join("identity-key.der")).context("identité introuvable")?;
+        Ok(Self {
+            cert: hex(&cert),
+            key: hex(&key),
+            settings,
+            updated,
+        })
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        Ok(toml::to_string(self)?.into_bytes())
+    }
+
+    pub fn decode(data: &[u8]) -> Result<Self> {
+        let b: Self = toml::from_str(std::str::from_utf8(data).context("compte illisible")?)
+            .context("compte illisible")?;
+        if unhex(&b.cert).is_none() || unhex(&b.key).is_none() {
+            bail!("compte illisible");
+        }
+        Ok(b)
+    }
+
+    /// Identité transportée (celle d'où vient le tag).
+    pub fn identity(&self) -> String {
+        zogmate_proto::identity_of(&unhex(&self.cert).unwrap_or_default())
+    }
+
+    /// Installe l'identité sur cet appareil. L'ancienne est gardée à côté
+    /// (`identity-*.der.ancien`) au cas où.
+    pub fn install_identity(&self, dir: &Path) -> Result<()> {
+        let cert = unhex(&self.cert).context("compte illisible")?;
+        let key = unhex(&self.key).context("compte illisible")?;
+        std::fs::create_dir_all(dir)?;
+        for (name, data) in [("identity-cert.der", cert), ("identity-key.der", key)] {
+            let path = dir.join(name);
+            if let Ok(old) = std::fs::read(&path)
+                && old != data
+            {
+                let _ = std::fs::write(dir.join(format!("{name}.ancien")), old);
+            }
+            std::fs::write(&path, data).with_context(|| format!("écriture de {name}"))?;
+        }
+        Ok(())
+    }
+}
+
+fn hex(data: &[u8]) -> String {
+    data.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    if text.is_empty() || text.len() % 2 != 0 {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
+/// Nouveau code d'appairage, à lire ou à recopier : `ABCDE-FGHJK-MNPQR-STVWX`.
+pub fn new_code() -> String {
+    let mut bytes = [0u8; CODE_LEN];
+    let _ = getrandom::fill(&mut bytes);
+    let raw: String = bytes
+        .iter()
+        .map(|b| ALPHABET[(b & 31) as usize] as char)
+        .collect();
+    format_code(&raw)
+}
+
+fn format_code(raw: &str) -> String {
+    raw.as_bytes()
+        .chunks(5)
+        .map(|c| String::from_utf8_lossy(c).to_string())
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+/// Remet un code saisi à la main sous sa forme canonique (majuscules,
+/// lettres ambiguës corrigées, tirets ignorés). `None` s'il est incomplet.
+pub fn normalize_code(input: &str) -> Option<String> {
+    let raw: String = input
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| match c.to_ascii_uppercase() {
+            'O' => '0',
+            'I' | 'L' => '1',
+            'U' => 'V',
+            c => c,
+        })
+        .collect();
+    (raw.len() == CODE_LEN && raw.bytes().all(|b| ALPHABET.contains(&b))).then(|| format_code(&raw))
+}
+
+fn pairing_secret(code: &str) -> String {
+    format!("zogmate-appairage:{code}")
+}
+
+/// Secret sous lequel les appareils d'un même compte se synchronisent :
+/// seul qui possède la clé du compte peut le calculer.
+pub fn sync_secret(dir: &Path) -> Result<String> {
+    let key = std::fs::read(dir.join("identity-key.der")).context("identité introuvable")?;
+    let mut h = Sha256::new();
+    h.update(b"zogmate-compte\0");
+    h.update(&key);
+    Ok(format!("zogmate-compte:{}", hex(&h.finalize())))
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Dépose le compte sous un code d'appairage (appareil d'origine).
+pub async fn offer(code: &str, bundle: &Bundle) -> Result<()> {
+    let code = normalize_code(code).context("code d'appairage invalide")?;
+    names::directory()?
+        .put_blob(&pairing_secret(&code), &bundle.encode()?, now())
+        .await
+}
+
+/// Retire le compte déposé sous un code (fin ou annulation de l'appairage).
+/// L'annuaire ne sait pas effacer : on remplace par un dépôt vide.
+pub async fn withdraw(code: &str) -> Result<()> {
+    let code = normalize_code(code).context("code d'appairage invalide")?;
+    names::directory()?
+        .put_blob(&pairing_secret(&code), b"", now())
+        .await
+}
+
+/// Relit le compte déposé sous un code (nouvel appareil).
+pub async fn claim(code: &str) -> Result<Bundle> {
+    let code = normalize_code(code)
+        .ok_or_else(|| anyhow!("code incomplet : il compte 20 lettres et chiffres"))?;
+    match names::directory()?.get_blob(&pairing_secret(&code)).await? {
+        Some((data, _)) if !data.is_empty() => Bundle::decode(&data),
+        _ => bail!(
+            "aucun compte trouvé avec ce code : vérifiez-le, et que la fenêtre \
+             d'appairage est toujours ouverte sur l'autre appareil"
+        ),
+    }
+}
+
+/// Dépose les réglages partagés pour les autres appareils du compte.
+pub async fn push_settings(secret: &str, settings: &str, updated: u64) -> Result<()> {
+    names::directory()?
+        .put_blob(secret, settings.as_bytes(), updated)
+        .await
+}
+
+/// Réglages partagés les plus récents déposés par un appareil du compte.
+pub async fn pull_settings(secret: &str) -> Result<Option<(String, u64)>> {
+    Ok(names::directory()?
+        .get_blob(secret)
+        .await?
+        .and_then(|(data, stamp)| Some((String::from_utf8(data).ok()?, stamp))))
+}
+
+/// Écrit le compte dans un fichier protégé par un mot de passe.
+pub fn export_file(path: &Path, password: &str, bundle: &Bundle) -> Result<()> {
+    if password.chars().count() < 8 {
+        bail!("le mot de passe doit compter au moins 8 caractères");
+    }
+    let mut out = FILE_MAGIC.to_vec();
+    out.extend_from_slice(&names::seal_with_password(password, &bundle.encode()?)?);
+    std::fs::write(path, out).with_context(|| format!("écriture de {}", path.display()))
+}
+
+/// Relit un fichier de compte.
+pub fn import_file(path: &Path, password: &str) -> Result<Bundle> {
+    let data = std::fs::read(path).with_context(|| format!("lecture de {}", path.display()))?;
+    let sealed = data
+        .strip_prefix(FILE_MAGIC)
+        .context("ce fichier n'est pas un compte Zogmate")?;
+    let plain = names::open_with_password(password, sealed)
+        .context("mot de passe incorrect, ou fichier abîmé")?;
+    Bundle::decode(&plain)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bundle() -> Bundle {
+        Bundle {
+            cert: hex(b"certificat"),
+            key: hex(b"cle privee"),
+            settings: "nickname = \"Thomas\"\n".into(),
+            updated: 42,
+        }
+    }
+
+    #[test]
+    fn codes() {
+        let code = new_code();
+        assert_eq!(code.len(), CODE_LEN + 3);
+        assert_eq!(normalize_code(&code), Some(code.clone()));
+        assert_eq!(
+            normalize_code(&code.to_lowercase().replace('-', " ")),
+            Some(code.clone())
+        );
+        assert_ne!(code, new_code());
+        // Lettres ambiguës : O comme 0, I et L comme 1.
+        assert_eq!(
+            normalize_code("OIL00-00000-00000-00000"),
+            Some("01100-00000-00000-00000".into())
+        );
+        assert_eq!(normalize_code("ABCDE-FGHJK"), None);
+    }
+
+    #[test]
+    fn file_round_trip() {
+        let dir = std::env::temp_dir().join(format!("zogmate-compte-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("compte.zogmate");
+        let b = bundle();
+        assert!(export_file(&path, "court", &b).is_err());
+        export_file(&path, "un bon mot de passe", &b).unwrap();
+        let raw = std::fs::read(&path).unwrap();
+        assert!(!raw.windows(6).any(|w| w == b"Thomas"));
+        assert_eq!(import_file(&path, "un bon mot de passe").unwrap(), b);
+        let err = import_file(&path, "mauvais mot de passe").unwrap_err();
+        assert!(format!("{err:#}").contains("mot de passe"));
+
+        // L'identité s'installe et l'ancienne est conservée à côté.
+        std::fs::write(dir.join("identity-cert.der"), b"ancien").unwrap();
+        b.install_identity(&dir).unwrap();
+        assert_eq!(
+            std::fs::read(dir.join("identity-cert.der")).unwrap(),
+            b"certificat"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("identity-cert.der.ancien")).unwrap(),
+            b"ancien"
+        );
+        assert_eq!(
+            Bundle::from_device(&dir, b.settings.clone(), 42).unwrap(),
+            b
+        );
+    }
+}

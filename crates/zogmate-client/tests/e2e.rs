@@ -599,6 +599,49 @@ fn connects_with_a_server_name() {
             .unwrap();
     });
 
+    // Même annuaire d'essai : appairage d'un deuxième appareil par code.
+    {
+        use zogmate_client::account::{self, Bundle};
+        let bundle = Bundle {
+            cert: "00ff".into(),
+            key: "a1b2".into(),
+            // Assez long pour être découpé en plusieurs morceaux.
+            settings: (0..120)
+                .map(|i| format!("serveur{i} = \"Les-copains#{i:010}\"\n"))
+                .collect(),
+            updated: 7,
+        };
+        assert!(bundle.settings.len() > 3000);
+        let code = account::new_code();
+        rt.block_on(async {
+            account::offer(&code, &bundle).await.unwrap();
+            // Le code se saisit sans tirets ni majuscules.
+            let typed = code.to_lowercase().replace('-', "");
+            assert_eq!(account::claim(&typed).await.unwrap(), bundle);
+            // Mauvais code : rien, avec un message clair.
+            let err = account::claim(&account::new_code()).await.unwrap_err();
+            assert!(format!("{err:#}").contains("aucun compte"), "{err:#}");
+            // Une fois l'appairage terminé, le code ne donne plus rien.
+            tokio::time::sleep(Duration::from_millis(1100)).await;
+            account::withdraw(&code).await.unwrap();
+            assert!(account::claim(&code).await.is_err());
+
+            // Synchronisation : le dépôt le plus récent l'emporte.
+            let secret = "zogmate-compte:essai";
+            assert_eq!(account::pull_settings(secret).await.unwrap(), None);
+            account::push_settings(secret, "theme = \"nuit\"", 100)
+                .await
+                .unwrap();
+            account::push_settings(secret, "theme = \"jour\"", 200)
+                .await
+                .unwrap();
+            assert_eq!(
+                account::pull_settings(secret).await.unwrap(),
+                Some(("theme = \"jour\"".to_string(), 200))
+            );
+        });
+    }
+
     // Le nom suffit pour entrer.
     let mut by_name = TestServer {
         addr: name.clone(),

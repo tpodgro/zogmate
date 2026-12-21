@@ -1,5 +1,6 @@
 //! Cœur du client Zogmate : réseau, audio, partage d'écran, transferts.
 
+pub mod account;
 pub mod audio;
 mod jitter;
 pub mod net;

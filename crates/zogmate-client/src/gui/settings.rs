@@ -86,6 +86,10 @@ pub struct Settings {
     pub rendezvous: String,
     /// Appels directs entre amis (ouvre un port pour être joignable).
     pub direct_calls: bool,
+    /// Garder les appareils du même compte synchronisés.
+    pub sync_devices: bool,
+    /// Dernière modification des réglages partagés (secondes Unix).
+    pub account_updated: u64,
 }
 
 impl Default for Settings {
@@ -124,6 +128,8 @@ impl Default for Settings {
             poke_shake: true,
             rendezvous: String::new(),
             direct_calls: true,
+            sync_devices: false,
+            account_updated: 0,
         }
     }
 }
@@ -148,6 +154,65 @@ impl Settings {
             s.save();
         }
         s
+    }
+
+    /// Réglages communs à tous les appareils du compte, au format TOML :
+    /// tout sauf ce qui dépend de la machine (périphériques audio, touche
+    /// pour parler, volumes, serveurs hébergés ici).
+    pub fn shared_toml(&self) -> String {
+        let d = Settings::default();
+        let mut s = self.clone();
+        s.input_device = None;
+        s.output_device = None;
+        s.ptt_key = d.ptt_key;
+        s.volume = d.volume;
+        s.vad_db = d.vad_db;
+        s.stage_layout = d.stage_layout;
+        s.stage_height = d.stage_height;
+        s.sync_devices = false;
+        s.account_updated = 0;
+        s.servers.retain(|b| !b.hosted);
+        // « Vu pour la dernière fois » change sans cesse : chaque appareil
+        // garde le sien.
+        for f in &mut s.friends {
+            f.last_seen = 0;
+            f.last_server.clear();
+            f.last_server_name.clear();
+        }
+        toml::to_string(&s).unwrap_or_default()
+    }
+
+    /// Adopte les réglages partagés d'un autre appareil du compte, en
+    /// gardant ce qui est propre à celui-ci. Faux si le texte est illisible.
+    pub fn apply_shared(&mut self, text: &str) -> bool {
+        let Ok(mut r) = toml::from_str::<Settings>(text) else {
+            return false;
+        };
+        r.input_device = self.input_device.clone();
+        r.output_device = self.output_device.clone();
+        r.ptt_key = self.ptt_key;
+        r.volume = self.volume;
+        r.vad_db = self.vad_db;
+        r.stage_layout = self.stage_layout;
+        r.stage_height = self.stage_height;
+        r.sync_devices = self.sync_devices;
+        r.account_updated = self.account_updated;
+        let mut servers: Vec<Bookmark> =
+            self.servers.iter().filter(|b| b.hosted).cloned().collect();
+        servers.extend(r.servers.into_iter().filter(|b| !b.hosted));
+        r.servers = servers;
+        for f in &mut r.friends {
+            if let Some(mine) = self.friends.iter().find(|m| m.identity == f.identity) {
+                f.last_seen = mine.last_seen;
+                f.last_server = mine.last_server.clone();
+                f.last_server_name = mine.last_server_name.clone();
+            }
+        }
+        if r.rendezvous.len() != 40 {
+            r.rendezvous = self.rendezvous.clone();
+        }
+        *self = r;
+        true
     }
 
     pub fn save(&self) {
@@ -236,5 +301,70 @@ impl Settings {
             }
             None => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_settings_keep_device_specifics() {
+        let friend = |name: &str, seen: u64| Friend {
+            identity: format!("id-{name}"),
+            name: name.into(),
+            last_server: "ici".into(),
+            last_server_name: "Ici".into(),
+            last_seen: seen,
+            rendezvous: "r".repeat(40),
+        };
+        let bookmark = |address: &str, hosted: bool| Bookmark {
+            address: address.into(),
+            name: address.into(),
+            password: None,
+            favorite: true,
+            hosted,
+        };
+        // Appareil d'origine.
+        let mut a = Settings {
+            nickname: "Thomas".into(),
+            theme: "nuit".into(),
+            input_device: Some("Micro A".into()),
+            ptt_key: 0x41,
+            rendezvous: "a".repeat(40),
+            ..Default::default()
+        };
+        a.servers = vec![
+            bookmark("Les-copains#0123456789", false),
+            bookmark("127.0.0.1", true),
+        ];
+        a.friends = vec![friend("Léa", 500)];
+        let shared = a.shared_toml();
+        assert!(!shared.contains("Micro A"));
+        assert!(!shared.contains("127.0.0.1"), "serveur hébergé partagé");
+
+        // Nouvel appareil, avec ses propres périphériques et son serveur.
+        let mut b = Settings {
+            nickname: "Autre".into(),
+            input_device: Some("Micro B".into()),
+            ptt_key: 0x42,
+            sync_devices: true,
+            ..Default::default()
+        };
+        b.servers = vec![bookmark("192.168.1.2", true)];
+        b.friends = vec![friend("Léa", 900)];
+        assert!(b.apply_shared(&shared));
+        assert_eq!(b.nickname, "Thomas");
+        assert_eq!(b.theme, "nuit");
+        assert_eq!(b.rendezvous, a.rendezvous);
+        assert_eq!(b.input_device.as_deref(), Some("Micro B"));
+        assert_eq!(b.ptt_key, 0x42);
+        assert!(b.sync_devices);
+        let addresses: Vec<&str> = b.servers.iter().map(|s| s.address.as_str()).collect();
+        assert_eq!(addresses, ["192.168.1.2", "Les-copains#0123456789"]);
+        assert_eq!(b.friends[0].last_seen, 900);
+        // Les deux appareils partagent désormais exactement la même chose.
+        assert_eq!(b.shared_toml(), shared);
+        assert!(!b.apply_shared("ceci n'est pas du TOML ["));
     }
 }

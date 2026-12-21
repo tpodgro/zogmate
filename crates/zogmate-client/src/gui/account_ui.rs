@@ -1,0 +1,546 @@
+//! Réglages « Compte et appareils » : retrouver le même compte (identité,
+//! favoris, amis, préférences) sur plusieurs appareils.
+
+use super::theme::{bold, pal};
+use super::{App, tinted};
+use eframe::egui::{self, Color32, RichText};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
+use zogmate_client::account::{self, Bundle};
+use zogmate_client::net;
+
+/// Durée de validité d'un code d'appairage.
+const OFFER_TIME: Duration = Duration::from_secs(10 * 60);
+/// Délai entre deux synchronisations quand rien ne change.
+const SYNC_EVERY: Duration = Duration::from_secs(3 * 60);
+/// Attente après une modification avant de la publier (on les regroupe).
+const SYNC_DEBOUNCE: Duration = Duration::from_secs(20);
+
+#[derive(Clone, PartialEq)]
+enum OfferState {
+    Publishing,
+    Ready,
+    Failed(String),
+}
+
+struct Offer {
+    code: String,
+    started: Instant,
+    state: Arc<Mutex<OfferState>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for Offer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+#[derive(Default)]
+struct SyncShared {
+    enabled: bool,
+    /// Réglages partagés de cet appareil et leur date.
+    local: Option<(String, u64)>,
+    dirty: bool,
+    /// Réglages plus récents venus d'un autre appareil, à appliquer.
+    incoming: Option<(String, u64)>,
+    /// Dernière synchronisation réussie, ou message d'erreur.
+    last_ok: Option<Instant>,
+    error: Option<String>,
+    started: bool,
+}
+
+#[derive(Default)]
+pub struct AccountUi {
+    offer: Option<Offer>,
+    join_code: String,
+    join: Option<mpsc::Receiver<Result<Bundle, String>>>,
+    /// Compte récupéré, en attente de confirmation.
+    found: Option<Bundle>,
+    password: String,
+    message: Option<(String, bool)>,
+    sync: Arc<Mutex<SyncShared>>,
+    last_shared: String,
+    checked: Option<Instant>,
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Exécute une tâche réseau hors de l'interface.
+fn runtime() -> Option<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()
+}
+
+fn sync_thread(shared: Arc<Mutex<SyncShared>>, ctx: egui::Context) {
+    let Some(rt) = runtime() else { return };
+    let Ok(secret) = account::sync_secret(&net::config_dir()) else {
+        return;
+    };
+    let mut last_cycle: Option<Instant> = None;
+    let mut dirty_since: Option<Instant> = None;
+    loop {
+        std::thread::sleep(Duration::from_secs(2));
+        let (enabled, local, dirty) = {
+            let s = shared.lock().unwrap();
+            (s.enabled, s.local.clone(), s.dirty)
+        };
+        let Some((settings, updated)) = local.filter(|_| enabled) else {
+            continue;
+        };
+        if dirty && dirty_since.is_none() {
+            dirty_since = Some(Instant::now());
+        }
+        let due = last_cycle.is_none_or(|t| t.elapsed() > SYNC_EVERY)
+            || dirty_since.is_some_and(|t| t.elapsed() > SYNC_DEBOUNCE);
+        if !due {
+            continue;
+        }
+        shared.lock().unwrap().dirty = false;
+        dirty_since = None;
+        last_cycle = Some(Instant::now());
+        let result = rt.block_on(async {
+            match account::pull_settings(&secret).await? {
+                // Un autre appareil a des réglages plus récents.
+                Some((remote, stamp)) if stamp > updated => Ok(Some((remote, stamp))),
+                // Les nôtres sont plus récents (ou les premiers) : on publie.
+                other => {
+                    if other.is_none_or(|(_, stamp)| stamp < updated) {
+                        account::push_settings(&secret, &settings, updated).await?;
+                    }
+                    Ok::<_, anyhow::Error>(None)
+                }
+            }
+        });
+        let mut s = shared.lock().unwrap();
+        match result {
+            Ok(incoming) => {
+                if incoming.is_some() {
+                    s.incoming = incoming;
+                }
+                s.last_ok = Some(Instant::now());
+                s.error = None;
+            }
+            Err(e) => s.error = Some(format!("{e:#}")),
+        }
+        drop(s);
+        ctx.request_repaint();
+    }
+}
+
+impl App {
+    fn my_bundle(&self) -> Result<Bundle, String> {
+        Bundle::from_device(
+            &net::config_dir(),
+            self.settings.shared_toml(),
+            self.settings.account_updated,
+        )
+        .map_err(|e| format!("{e:#}"))
+    }
+
+    /// À appeler régulièrement : suit les changements de réglages et
+    /// applique ceux qui arrivent d'un autre appareil.
+    pub(super) fn account_tick(&mut self, ctx: &egui::Context) {
+        if !self.settings.sync_devices {
+            return;
+        }
+        // Même fenêtre au repos, on repasse ici toutes les quelques secondes.
+        ctx.request_repaint_after(Duration::from_secs(3));
+        if self
+            .account
+            .checked
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(2))
+        {
+            return;
+        }
+        self.account.checked = Some(Instant::now());
+
+        // Réglages venus d'un autre appareil.
+        let incoming = self.account.sync.lock().unwrap().incoming.take();
+        if let Some((text, stamp)) = incoming
+            && stamp > self.settings.account_updated
+            && self.settings.apply_shared(&text)
+        {
+            self.settings.account_updated = stamp;
+            self.settings.save();
+            self.account.last_shared = self.settings.shared_toml();
+            super::theme::apply(ctx, &self.settings.theme);
+            self.toast(
+                "Réglages mis à jour depuis un autre de vos appareils",
+                false,
+            );
+        }
+
+        // Changement local : on le date et on le signale.
+        let shared = self.settings.shared_toml();
+        let changed = shared != self.account.last_shared;
+        if changed && !self.account.last_shared.is_empty() {
+            self.settings.account_updated = now();
+            self.settings.save();
+        }
+        let mut s = self.account.sync.lock().unwrap();
+        s.enabled = true;
+        if changed || s.local.is_none() {
+            s.local = Some((shared.clone(), self.settings.account_updated));
+            s.dirty = true;
+        }
+        if !s.started {
+            s.started = true;
+            let (state, ctx) = (self.account.sync.clone(), ctx.clone());
+            let _ = std::thread::Builder::new()
+                .name("zog-compte".into())
+                .spawn(move || sync_thread(state, ctx));
+        }
+        drop(s);
+        self.account.last_shared = shared;
+    }
+
+    fn start_offer(&mut self) {
+        let bundle = match self.my_bundle() {
+            Ok(b) => b,
+            Err(e) => {
+                self.account.message = Some((e, true));
+                return;
+            }
+        };
+        let code = account::new_code();
+        let state = Arc::new(Mutex::new(OfferState::Publishing));
+        let stop = Arc::new(AtomicBool::new(false));
+        {
+            let (code, state, stop, ctx) =
+                (code.clone(), state.clone(), stop.clone(), self.ctx.clone());
+            std::thread::spawn(move || {
+                let Some(rt) = runtime() else { return };
+                let result = rt.block_on(account::offer(&code, &bundle));
+                *state.lock().unwrap() = match result {
+                    Ok(()) => OfferState::Ready,
+                    Err(e) => OfferState::Failed(format!("{e:#}")),
+                };
+                ctx.request_repaint();
+                // Le code reste valable jusqu'à la fermeture ou l'expiration,
+                // puis le dépôt est remplacé par du vide.
+                let started = Instant::now();
+                while !stop.load(Ordering::Relaxed) && started.elapsed() < OFFER_TIME {
+                    std::thread::sleep(Duration::from_millis(300));
+                }
+                let _ = rt.block_on(account::withdraw(&code));
+            });
+        }
+        self.account.offer = Some(Offer {
+            code,
+            started: Instant::now(),
+            state,
+            stop,
+        });
+        // Les deux appareils resteront synchronisés.
+        if !self.settings.sync_devices {
+            self.settings.sync_devices = true;
+            self.settings.save();
+        }
+    }
+
+    /// Adopte le compte reçu, puis relance l'application.
+    fn adopt(&mut self, bundle: Bundle, ctx: &egui::Context) {
+        if let Err(e) = bundle.install_identity(&net::config_dir()) {
+            self.account.message = Some((format!("{e:#}"), true));
+            return;
+        }
+        if !self.settings.apply_shared(&bundle.settings) {
+            self.account.message = Some((
+                "Identité installée, mais les réglages du compte sont illisibles.".into(),
+                true,
+            ));
+        }
+        self.settings.account_updated = bundle.updated;
+        self.settings.sync_devices = true;
+        self.settings.save();
+        // L'identité est lue au démarrage : on relance pour repartir proprement.
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::process::Command::new(exe).spawn();
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    pub(super) fn ui_account(&mut self, ui: &mut egui::Ui) {
+        let p = pal();
+        let dim = |text: &str| RichText::new(text).color(p.dim).size(12.5);
+        let tag = zogmate_proto::tag_of(&self.my_identity);
+        ui.heading("Mes appareils");
+        ui.label(bold(format!("{}#{tag}", self.settings.nickname), 15.0));
+        ui.label(dim(
+            "Votre compte vit sur vos appareils, pas sur un serveur : c'est votre identité \
+             (d'où viennent votre tag, vos rôles et vos amis), vos favoris et vos préférences. \
+             Appairez un autre appareil pour l'y retrouver à l'identique.",
+        ));
+        if let Some((text, error)) = &self.account.message {
+            ui.label(RichText::new(text).color(if *error { p.red } else { p.green }));
+        }
+
+        // Résultat d'une récupération en cours.
+        if let Some(rx) = &self.account.join
+            && let Ok(result) = rx.try_recv()
+        {
+            self.account.join = None;
+            match result {
+                Ok(bundle) => {
+                    self.account.found = Some(bundle);
+                    self.account.message = None;
+                }
+                Err(e) => self.account.message = Some((e, true)),
+            }
+        }
+
+        // ---- Ajouter un appareil (depuis celui-ci) ----
+        ui.add_space(10.0);
+        ui.label(bold("Ajouter un appareil", 14.5));
+        let mut close_offer = false;
+        match &self.account.offer {
+            None => {
+                ui.label(dim(
+                    "Sur cet appareil, créez un code. Sur le nouvel appareil, ouvrez \
+                     Réglages, Mes appareils, puis saisissez-le.",
+                ));
+                if tinted(
+                    ui,
+                    true,
+                    p.accent,
+                    egui::Button::new(
+                        RichText::new("Créer un code d'appairage").color(Color32::WHITE),
+                    ),
+                )
+                .clicked()
+                {
+                    self.start_offer();
+                }
+            }
+            Some(offer) => {
+                let state = offer.state.lock().unwrap().clone();
+                let left = OFFER_TIME.saturating_sub(offer.started.elapsed());
+                match state {
+                    OfferState::Publishing => {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label("Préparation du code…");
+                        });
+                    }
+                    OfferState::Failed(e) => {
+                        ui.label(RichText::new(format!("Appairage impossible : {e}")).color(p.red));
+                        ui.label(dim(
+                            "Sans accès à l'annuaire, utilisez un fichier de compte (plus bas).",
+                        ));
+                    }
+                    OfferState::Ready if left.is_zero() => {
+                        ui.label(RichText::new("Ce code a expiré.").color(p.dim));
+                    }
+                    OfferState::Ready => {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(&offer.code)
+                                    .monospace()
+                                    .size(22.0)
+                                    .color(p.strong),
+                            );
+                            if ui.button("Copier").clicked() {
+                                ui.ctx().copy_text(offer.code.clone());
+                            }
+                        });
+                        ui.label(dim(&format!(
+                            "Valable encore {} min {:02} s, pour un seul appairage. Ne le donnez \
+                             à personne : il donne accès à votre compte.",
+                            left.as_secs() / 60,
+                            left.as_secs() % 60
+                        )));
+                        ui.ctx().request_repaint_after(Duration::from_secs(1));
+                    }
+                }
+                if ui.button("Terminer").clicked() {
+                    close_offer = true;
+                }
+            }
+        }
+        if close_offer {
+            self.account.offer = None;
+        }
+
+        // ---- Retrouver mon compte (sur ce nouvel appareil) ----
+        ui.add_space(12.0);
+        ui.label(bold("Retrouver mon compte sur cet appareil", 14.5));
+        let mut adopt = None;
+        let mut forget = false;
+        if let Some(found) = &self.account.found {
+            let theirs = zogmate_proto::tag_of(&found.identity());
+            if found.identity() == self.my_identity {
+                ui.label(RichText::new("Cet appareil utilise déjà ce compte.").color(p.green));
+                if ui.button("Fermer").clicked() {
+                    forget = true;
+                }
+            } else {
+                ui.label(format!(
+                    "Compte trouvé : #{theirs}. Cet appareil prendra son identité, ses favoris, \
+                     ses amis et ses préférences."
+                ));
+                ui.label(dim(&format!(
+                    "L'identité actuelle de cet appareil (#{tag}) sera remplacée ; une copie \
+                     est conservée dans le dossier de Zogmate. L'application redémarre ensuite."
+                )));
+                ui.horizontal(|ui| {
+                    if tinted(
+                        ui,
+                        true,
+                        p.accent,
+                        egui::Button::new(
+                            RichText::new("Utiliser ce compte").color(Color32::WHITE),
+                        ),
+                    )
+                    .clicked()
+                    {
+                        adopt = Some(found.clone());
+                    }
+                    if ui.button("Annuler").clicked() {
+                        forget = true;
+                    }
+                });
+            }
+        } else {
+            ui.label(dim("Saisissez le code affiché sur votre autre appareil."));
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.account.join_code)
+                        .hint_text("XXXXX-XXXXX-XXXXX-XXXXX")
+                        .font(egui::TextStyle::Monospace)
+                        .char_limit(32)
+                        .desired_width(250.0),
+                );
+                let ready = account::normalize_code(&self.account.join_code).is_some();
+                if self.account.join.is_some() {
+                    ui.spinner();
+                } else if ui
+                    .add_enabled(ready, egui::Button::new("Récupérer mon compte"))
+                    .clicked()
+                {
+                    let (tx, rx) = mpsc::channel();
+                    let (code, ctx) = (self.account.join_code.clone(), ui.ctx().clone());
+                    std::thread::spawn(move || {
+                        let result = match runtime() {
+                            Some(rt) => rt
+                                .block_on(account::claim(&code))
+                                .map_err(|e| format!("{e:#}")),
+                            None => Err("démarrage impossible".to_string()),
+                        };
+                        let _ = tx.send(result);
+                        ctx.request_repaint();
+                    });
+                    self.account.join = Some(rx);
+                    self.account.message = None;
+                }
+            });
+        }
+        if forget {
+            self.account.found = None;
+        }
+        if let Some(bundle) = adopt {
+            self.adopt(bundle, ui.ctx());
+        }
+
+        // ---- Fichier de compte ----
+        ui.add_space(12.0);
+        ui.label(bold("Fichier de compte", 14.5));
+        ui.label(dim(
+            "Une sauvegarde de votre compte dans un fichier protégé par un mot de passe : \
+             pour un appareil sans accès à l'annuaire, ou pour ne jamais perdre votre identité.",
+        ));
+        ui.horizontal(|ui| {
+            ui.label("Mot de passe");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.account.password)
+                    .password(true)
+                    .hint_text("8 caractères au moins")
+                    .desired_width(200.0),
+            );
+        });
+        let strong = self.account.password.chars().count() >= 8;
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(strong, egui::Button::new("Exporter mon compte…"))
+                .clicked()
+                && let Some(path) = rfd::FileDialog::new()
+                    .set_file_name("mon-compte.zogmate")
+                    .save_file()
+            {
+                let result = self.my_bundle().and_then(|b| {
+                    account::export_file(&path, &self.account.password, &b)
+                        .map_err(|e| format!("{e:#}"))
+                });
+                self.account.message = Some(match result {
+                    Ok(()) => (
+                        "Compte exporté. Gardez ce fichier et son mot de passe en lieu sûr.".into(),
+                        false,
+                    ),
+                    Err(e) => (e, true),
+                });
+            }
+            if ui
+                .add_enabled(
+                    !self.account.password.is_empty(),
+                    egui::Button::new("Importer un fichier de compte…"),
+                )
+                .clicked()
+                && let Some(path) = rfd::FileDialog::new()
+                    .add_filter("Compte Zogmate", &["zogmate"])
+                    .pick_file()
+            {
+                match account::import_file(&path, &self.account.password) {
+                    Ok(bundle) => {
+                        self.account.found = Some(bundle);
+                        self.account.message = None;
+                    }
+                    Err(e) => self.account.message = Some((format!("{e:#}"), true)),
+                }
+            }
+        });
+
+        // ---- Synchronisation ----
+        ui.add_space(12.0);
+        ui.label(bold("Synchronisation", 14.5));
+        let mut sync = self.settings.sync_devices;
+        if ui
+            .checkbox(&mut sync, "Garder mes appareils synchronisés")
+            .on_hover_text(
+                "Favoris, amis et préférences suivent d'un appareil à l'autre. Les réglages \
+                 propres à chaque appareil (micro, haut-parleurs, touche pour parler) restent \
+                 séparés.",
+            )
+            .changed()
+        {
+            self.settings.sync_devices = sync;
+            self.settings.save();
+            self.account.sync.lock().unwrap().enabled = sync;
+        }
+        if sync {
+            let s = self.account.sync.lock().unwrap();
+            let status = match (&s.error, s.last_ok) {
+                (Some(e), _) => format!("Synchronisation en attente : {e}"),
+                (None, Some(t)) => match t.elapsed().as_secs() {
+                    0..=59 => "Synchronisé à l'instant.".to_string(),
+                    secs => format!("Synchronisé il y a {} min.", secs / 60),
+                },
+                (None, None) => "Première synchronisation en cours…".to_string(),
+            };
+            drop(s);
+            ui.label(dim(&status));
+            ui.label(dim(
+                "Les réglages voyagent chiffrés avec la clé de votre compte, par l'annuaire \
+                 décentralisé : aucun serveur ne peut les lire. Un appareil éteint se met à \
+                 jour à son prochain lancement, si un autre a été allumé dans les deux heures.",
+            ));
+        }
+    }
+}
