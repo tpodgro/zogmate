@@ -1,0 +1,208 @@
+//! Connexion QUIC au serveur, avec épinglage du certificat à la première
+//! connexion (« trust on first use »), comme les identités serveur TeamSpeak.
+
+use anyhow::{Context, Result, anyhow, bail};
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::{DigitallySignedStruct, SignatureScheme};
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// Fournisseur crypto *ring* : pur Rust + asm, compile partout sans CMake/NASM.
+#[allow(deprecated)]
+pub fn crypto_provider() -> Arc<CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
+#[derive(Debug)]
+struct PinnedVerifier {
+    provider: Arc<CryptoProvider>,
+    expected: Option<String>,
+    seen: Mutex<Option<String>>,
+}
+
+impl ServerCertVerifier for PinnedVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        let fp = zogspeak_proto::fingerprint(end_entity);
+        *self.seen.lock().unwrap() = Some(fp.clone());
+        match &self.expected {
+            Some(exp) if *exp != fp => Err(rustls::Error::General(format!(
+                "L'EMPREINTE DU SERVEUR A CHANGÉ ! attendue {exp}, reçue {fp}. \
+                 Possible usurpation. Si le serveur a vraiment été réinstallé, \
+                 supprimez son entrée dans {}",
+                known_servers_path().display()
+            ))),
+            _ => Ok(ServerCertVerified::assertion()),
+        }
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.provider
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
+}
+
+pub fn config_dir() -> PathBuf {
+    if let Some(p) = std::env::var_os("ZOGSPEAK_HOME") {
+        return PathBuf::from(p);
+    }
+    #[cfg(windows)]
+    if let Some(p) = std::env::var_os("APPDATA") {
+        return PathBuf::from(p).join("ZOGSPEAK");
+    }
+    if let Some(p) = std::env::var_os("XDG_CONFIG_HOME") {
+        return PathBuf::from(p).join("zogspeak");
+    }
+    if let Some(p) = std::env::var_os("HOME") {
+        return PathBuf::from(p).join(".config").join("zogspeak");
+    }
+    PathBuf::from(".zogspeak")
+}
+
+fn known_servers_path() -> PathBuf {
+    config_dir().join("known_servers.toml")
+}
+
+fn load_known() -> BTreeMap<String, String> {
+    std::fs::read_to_string(known_servers_path())
+        .ok()
+        .and_then(|t| toml::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+fn save_known(map: &BTreeMap<String, String>) -> Result<()> {
+    let path = known_servers_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(&path, toml::to_string(map)?)?;
+    Ok(())
+}
+
+pub struct Connected {
+    pub conn: quinn::Connection,
+    pub endpoint: quinn::Endpoint,
+    pub fingerprint: String,
+    pub first_time: bool,
+}
+
+/// Résout `hôte[:port]`.
+pub async fn resolve(server: &str) -> Result<(String, SocketAddr)> {
+    let port = zogspeak_proto::DEFAULT_PORT;
+    let with_port = if server.parse::<SocketAddr>().is_ok() {
+        server.to_string()
+    } else if server.starts_with('[') {
+        format!("{server}:{port}") // [ipv6] sans port
+    } else {
+        match server.matches(':').count() {
+            0 => format!("{server}:{port}"),
+            1 => server.to_string(),
+            _ => format!("[{server}]:{port}"), // ipv6 nue
+        }
+    };
+    let addr = tokio::net::lookup_host(&with_port)
+        .await
+        .with_context(|| format!("résolution de {with_port}"))?
+        .next()
+        .ok_or_else(|| anyhow!("aucune adresse pour {with_port}"))?;
+    Ok((with_port, addr))
+}
+
+pub async fn connect(server: &str) -> Result<Connected> {
+    let (key, addr) = resolve(server).await?;
+    let mut known = load_known();
+    let expected = known.get(&key).cloned();
+
+    let provider = crypto_provider();
+    let verifier = Arc::new(PinnedVerifier {
+        provider: provider.clone(),
+        expected: expected.clone(),
+        seen: Mutex::new(None),
+    });
+    let mut tls = rustls::ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])?
+        .dangerous()
+        .with_custom_certificate_verifier(verifier.clone())
+        .with_no_client_auth();
+    tls.alpn_protocols = vec![zogspeak_proto::ALPN.to_vec()];
+
+    let mut transport = quinn::TransportConfig::default();
+    transport
+        .max_idle_timeout(Some(Duration::from_secs(30).try_into()?))
+        .keep_alive_interval(Some(Duration::from_secs(5)))
+        .datagram_receive_buffer_size(Some(64 * 1024));
+    let mut cfg = quinn::ClientConfig::new(Arc::new(
+        quinn::crypto::rustls::QuicClientConfig::try_from(tls)?,
+    ));
+    cfg.transport_config(Arc::new(transport));
+
+    let bind: SocketAddr = if addr.is_ipv6() {
+        "[::]:0".parse()?
+    } else {
+        "0.0.0.0:0".parse()?
+    };
+    let mut endpoint = quinn::Endpoint::client(bind)?;
+    endpoint.set_default_client_config(cfg);
+
+    let conn = tokio::time::timeout(Duration::from_secs(10), endpoint.connect(addr, "zogspeak")?)
+        .await
+        .map_err(|_| anyhow!("pas de réponse de {key} (serveur éteint ou port UDP bloqué ?)"))?
+        .map_err(|e| anyhow!("connexion à {key} : {e}"))?;
+
+    let Some(fp) = verifier.seen.lock().unwrap().clone() else {
+        bail!("le serveur n'a présenté aucun certificat");
+    };
+    let first_time = expected.is_none();
+    if first_time {
+        known.insert(key, fp.clone());
+        if let Err(e) = save_known(&known) {
+            tracing::warn!("impossible d'enregistrer l'empreinte : {e}");
+        }
+    }
+    Ok(Connected {
+        conn,
+        endpoint,
+        fingerprint: fp,
+        first_time,
+    })
+}
