@@ -152,14 +152,30 @@ fn translate_dynamic(text: &str, depth: usize) -> String {
             return fill_with(en, |i| parts.get(i).cloned());
         }
     }
-    // Chaîne d'erreurs « contexte : cause » : on traduit chaque maillon.
-    if let Some((head, tail)) = text.split_once(" : ") {
-        let (h, t) = (
-            translate_dynamic(head, depth + 1),
-            translate_dynamic(tail, depth + 1),
-        );
-        if h != head || t != tail {
-            return format!("{h}: {t}");
+    // Chaîne d'erreurs « contexte : cause » (ou « context: cause » quand le
+    // début est déjà traduit) : on traduit chaque maillon.
+    for separator in [" : ", ": "] {
+        if let Some((head, tail)) = text.split_once(separator) {
+            let (h, t) = (
+                translate_dynamic(head, depth + 1),
+                translate_dynamic(tail, depth + 1),
+            );
+            if h != head || t != tail {
+                return format!("{h}: {t}");
+            }
+        }
+    }
+    // Message du serveur déjà mis en majuscule par l'interface.
+    let mut chars = text.chars();
+    if let Some(first) = chars.next().filter(|c| c.is_uppercase()) {
+        let lower: String = first.to_lowercase().chain(chars).collect();
+        let translated = translate_dynamic(&lower, 4);
+        if translated != lower {
+            let mut c = translated.chars();
+            return match c.next() {
+                Some(f) => f.to_uppercase().chain(c).collect(),
+                None => translated,
+            };
         }
     }
     text.to_string()
@@ -197,6 +213,12 @@ fn capture<'a>(pattern: &str, text: &'a str) -> Option<Vec<&'a str>> {
     rest.is_empty().then_some(out)
 }
 
+/// Cause d'erreur (texte venu du réseau ou d'une bibliothèque) dans la
+/// langue de l'interface, pour l'insérer dans une phrase.
+pub fn te(cause: impl std::fmt::Display) -> String {
+    td(&cause.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,7 +235,10 @@ mod tests {
             capture("{} a rejoint {}", "Léa a rejoint Jeux"),
             Some(vec!["Léa", "Jeux"])
         );
-        assert_eq!(capture("canal « {} » créé", "canal « Jeux » créé"), Some(vec!["Jeux"]));
+        assert_eq!(
+            capture("canal « {} » créé", "canal « Jeux » créé"),
+            Some(vec!["Jeux"])
+        );
         assert_eq!(capture("exact", "exact"), Some(vec![]));
         assert_eq!(capture("exact", "exact non"), None);
         assert_eq!(capture("{} est parti", "rien à voir"), None);
@@ -239,6 +264,23 @@ mod tests {
         CURRENT.store(Lang::En as u8, Ordering::Relaxed);
         // Inconnu : inchangé.
         assert_eq!(td("message jamais vu"), "message jamais vu");
+        assert_eq!(td("canal plein"), "channel full");
+        assert_eq!(td("Canal plein"), "Channel full");
+        assert_eq!(td("expulsé par Léa : spam"), "kicked by Léa: spam");
+        assert_eq!(
+            td("connexion refusée : mot de passe incorrect"),
+            "connection refused: wrong password"
+        );
+        // Début déjà en anglais, cause encore en français.
+        assert_eq!(
+            td("Disconnected: le serveur a fermé la connexion"),
+            "Disconnected: the server closed the connection"
+        );
+        assert_eq!(tr("Annuler"), "Cancel");
+        assert_eq!(
+            tf!("{} a rejoint le canal", "Léa"),
+            "Léa joined the channel"
+        );
         CURRENT.store(Lang::Fr as u8, Ordering::Relaxed);
         assert_eq!(td("Annuler"), "Annuler");
     }

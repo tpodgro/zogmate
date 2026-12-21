@@ -39,8 +39,19 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   pouvez inviter d'autres amis dans l'appel (voix, tchat, fichiers, écran).
 - **Glisser-déposer des utilisateurs** : un modérateur déplace quelqu'un en le
   faisant glisser sur un canal ; se glisser soi-même revient à changer de canal.
-- **Partage d'écran** : un clic pour partager, un clic pour regarder, avec
-  l'aperçu de ce que vous diffusez.
+- **Partage d'écran** : choisissez un écran ou une seule application, avec
+  un aperçu de chacun. Le son suit ce choix : tout le son du PC pour un écran,
+  uniquement celui de l'application pour une application (Windows). Quand
+  plusieurs personnes partagent dans le même canal, regardez un flux ou
+  plusieurs à la fois : grille, colonnes, lignes ou un grand flux avec les
+  autres en vignettes, séparations à faire glisser, volume par flux.
+- **Le même compte sur tous vos appareils** : sans base de comptes, un code
+  d'appairage à usage unique (ou un fichier protégé par mot de passe)
+  transporte votre identité sur un autre appareil. Vous y retrouvez votre
+  tag, vos rôles, vos amis, vos favoris et vos préférences, qui restent
+  ensuite synchronisés (voir « Mes appareils » plus bas).
+- **Français et anglais** : l'application et l'installeur prennent la langue
+  du système, modifiable dans les réglages.
 - **Règles et modération** : règlement à accepter en entrant, rôles
   (membre, modérateur, administrateur), expulsion, bannissement temporaire ou
   définitif, déplacement d'utilisateurs. L'administrateur règle tout depuis
@@ -147,6 +158,27 @@ Pour pouvoir s'appeler, deux amis doivent s'être retrouvés une fois sur un
 même serveur avec la version 0.6 ou plus : leurs applications y échangent la
 clé qui leur permet ensuite de se retrouver sans serveur. Les appels directs
 se désactivent dans les réglages.
+
+### Mes appareils
+
+Votre compte, c'est la clé d'identité rangée sur votre appareil : c'est elle
+que les serveurs reconnaissent pour vous rendre votre tag et vos rôles. Pour
+l'avoir sur un deuxième appareil, ouvrez Réglages, « Mes appareils » :
+
+- sur l'appareil déjà configuré, créez un **code d'appairage** (valable dix
+  minutes, utilisable une fois) ;
+- sur le nouvel appareil, tapez ce code. Zogmate redémarre avec votre compte.
+
+Le compte voyage chiffré par l'annuaire décentralisé : seul celui qui a le
+code peut le lire, et il est retiré dès qu'il a servi. Sans accès à
+l'annuaire, exportez un **fichier de compte** protégé par un mot de passe et
+importez-le sur l'autre appareil.
+
+Les appareils appairés gardent ensuite en commun le pseudo, les favoris, les
+amis, le thème et les préférences (chiffrés avec la clé du compte). Restent
+propres à chaque appareil : micro et haut-parleurs, touche pour parler,
+volume, langue. Un appareil éteint se met à jour à son prochain lancement si
+un autre a été allumé dans les deux heures qui précèdent.
 
 ### Rejoindre depuis un navigateur
 
@@ -301,12 +333,20 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - **Windows** : Rust et un compilateur C++ (le décodeur vidéo OpenH264 est
   compilé avec l'application).
 - **Linux** : `sudo apt install libasound2-dev g++` (client).
-- Installeur Windows depuis Linux (MinGW, NSIS) : `installer/build-windows.sh 0.7.0`
+- Installeur Windows depuis Linux (MinGW, NSIS) : `installer/build-windows.sh 0.8.0`
 
 ## État et limites connues
 
-- Les versions Windows sont compilées depuis Linux ; la capture d'écran Windows
-  (GDI) et la touche globale n'ont pas encore été essayées sur une vraie machine.
+- Les versions Windows sont compilées depuis Linux ; la capture d'un écran ou
+  d'une application, la capture du son (WASAPI) et la touche globale n'ont pas
+  encore été essayées sur une vraie machine. Certaines applications dessinées
+  par la carte graphique (jeux en plein écran) peuvent donner une image noire
+  en partage d'application : partagez alors l'écran.
+- Le son d'un partage est capté sous Windows 10 (version 2004) ou plus récent,
+  et diffusé en mono. Sous Linux le partage se fait sans le son.
+- Mes appareils : essayé sur un annuaire de test local. Avec le même compte
+  sur deux appareils allumés en même temps, l'appel direct d'un ami arrive
+  sur celui qui s'est annoncé en dernier.
 - L'ouverture automatique du port n'a pas pu être essayée sur une vraie box
   (seules les parties calculables sont testées automatiquement).
 - Noms de serveur et appels directs : essayés sur un annuaire de test local
@@ -323,14 +363,15 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   depuis ses sources.
 - Client web : essayé avec Chrome. La voix passe par TCP (WebSocket), donc un
   peu plus sensible aux pertes réseau que l'application. Le navigateur peut
-  regarder un partage d'écran mais pas encore partager le sien.
+  regarder un partage d'écran (un seul à la fois, sans le son du partage) mais
+  pas encore partager le sien. La page web est en français uniquement.
 - Amis : pas de serveur central, donc la présence d'un ami n'est visible que
   sur le serveur où vous êtes connecté. Hors de là, Zogmate indique le dernier
   serveur où il a été vu. Une demande d'ami se fait entre deux personnes
   connectées au même serveur.
 - Le partage d'écran envoie les zones modifiées en JPEG : excellent pour un
   bureau, du code ou un document, plus gourmand qu'un codec vidéo pour un jeu
-  ou un film en plein écran. Il partage l'écran principal, sans le son.
+  ou un film en plein écran.
 - La barre de titre colorée demande Windows 11 ; sous Windows 10 elle passe
   seulement en sombre ou clair. Le collage d'image par Ctrl+V est géré sous
   Windows ; ailleurs, passez par le bouton « + » du tchat.
@@ -339,7 +380,8 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 
 ## Feuille de route
 
-- [ ] Codec vidéo (H.264 / AV1) pour le partage d'écran, choix de l'écran ou d'une fenêtre, son du PC
+- [ ] Codec vidéo (H.264 / AV1) pour le partage d'écran, son du partage en stéréo
+- [ ] Client web en anglais, plusieurs flux et son du partage dans le navigateur
 - [ ] Partage d'écran depuis le navigateur, voix du navigateur en WebTransport (UDP)
 - [ ] Annuaire optionnel pour voir ses amis en ligne sur tous les serveurs
 - [ ] Certificat Let's Encrypt automatique pour le client web

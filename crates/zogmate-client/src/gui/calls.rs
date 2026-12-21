@@ -9,6 +9,7 @@
 //! la conversation passe directement d'une machine à l'autre, chiffrée de
 //! bout en bout (TLS 1.3, identités vérifiées des deux côtés).
 
+use super::i18n::tr;
 use super::theme::{self, bold, pal};
 use super::{App, tinted};
 use eframe::egui::{self, Color32, RichText};
@@ -97,16 +98,22 @@ impl Calls {
     /// Texte d'état pour les réglages.
     pub fn status(&self) -> (bool, String) {
         match self.state() {
-            LoungeState::Off => (false, "Désactivés.".into()),
-            LoungeState::Starting => (false, "Démarrage…".into()),
-            LoungeState::Failed(e) => (false, format!("Impossible de les activer : {e}")),
+            LoungeState::Off => (false, tr("Désactivés.").into()),
+            LoungeState::Starting => (false, tr("Démarrage…").into()),
+            LoungeState::Failed(e) => (
+                false,
+                tf!("Impossible de les activer : {}", super::i18n::te(e)),
+            ),
             LoungeState::On(run) => {
                 match run.published.lock().map(|p| p.clone()).unwrap_or_default() {
-                    Published::Ok => (true, "Prêt : vos amis peuvent vous appeler.".into()),
-                    Published::Pending => (false, "Annonce à vos amis en cours…".into()),
+                    Published::Ok => (true, tr("Prêt : vos amis peuvent vous appeler.").into()),
+                    Published::Pending => (false, tr("Annonce à vos amis en cours…").into()),
                     Published::Failed(e) => (
                         false,
-                        format!("Pas encore joignable ({e}) : nouvel essai automatique."),
+                        tf!(
+                            "Pas encore joignable ({}) : nouvel essai automatique.",
+                            super::i18n::te(e)
+                        ),
                     ),
                 }
             }
@@ -158,10 +165,10 @@ impl Calls {
                     && std::fs::copy(home.join("identity-key.der"), data.join("server-key.der"))
                         .is_ok();
                 if !copied {
-                    return fail("identité introuvable".into());
+                    return fail(tr("identité introuvable").into());
                 }
                 let mut cfg = Config {
-                    name: format!("Appel de {}", me.1),
+                    name: tf!("Appel de {}", me.1),
                     motd: String::new(),
                     bind: SocketAddr::from(([0, 0, 0, 0], LOUNGE_PORT)),
                     web: false,
@@ -311,7 +318,7 @@ impl App {
             if inc.at.elapsed() > RING_TIME {
                 let name = inc.name.clone();
                 self.calls.incoming = None;
-                self.toast(format!("Appel manqué de {name}."), false);
+                self.toast(tf!("Appel manqué de {}.", name), false);
             }
             ctx.request_repaint_after(Duration::from_millis(300));
         }
@@ -385,8 +392,8 @@ impl App {
         };
         for (name, error) in results {
             match error {
-                None => self.toast(format!("Ça sonne chez {name}…"), false),
-                Some(e) => self.toast(format!("{name} : {e}"), true),
+                None => self.toast(tf!("Ça sonne chez {}…", name), false),
+                Some(e) => self.toast(tf!("{} : {}", name, e), true),
             }
         }
     }
@@ -451,18 +458,15 @@ impl App {
         };
         if friend.rendezvous.is_empty() {
             self.toast(
-                format!(
-                    "Pour appeler {}, retrouvez-vous une fois sur un même serveur avec cette version : \
-                     vos applications échangeront la clé qui permet de se joindre directement.",
-                    friend.name
-                ),
+                tf!("Pour appeler {}, retrouvez-vous une fois sur un même serveur avec cette version : \
+                     vos applications échangeront la clé qui permet de se joindre directement.", friend.name),
                 false,
             );
             return;
         }
         let Some(local) = self.calls.local_address() else {
             let (_, status) = self.calls.status();
-            self.toast(format!("Appels directs indisponibles. {status}"), true);
+            self.toast(tf!("Appels directs indisponibles. {}", status), true);
             return;
         };
         if self.in_call() {
@@ -479,7 +483,7 @@ impl App {
                     identity: friend.identity.clone(),
                 });
             }
-            self.toast(format!("Invitation envoyée à {}…", friend.name), false);
+            self.toast(tf!("Invitation envoyée à {}…", friend.name), false);
             self.ring_friend(ctx, identity, foreign.then_some(address));
             return;
         }
@@ -489,7 +493,7 @@ impl App {
         self.form_server = local;
         self.form_password.clear();
         self.connect(ctx);
-        self.toast(format!("Appel de {}…", friend.name), false);
+        self.toast(tf!("Appel de {}…", friend.name), false);
         self.ring_friend(ctx, identity, None);
     }
 
@@ -526,27 +530,29 @@ impl App {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("📞").size(30.0));
                             ui.vertical(|ui| {
-                                ui.label(bold(format!("{} vous appelle", inc.name), 17.0));
+                                ui.label(bold(tf!("{} vous appelle", inc.name), 17.0));
                                 ui.label(
                                     RichText::new(if busy {
-                                        "Répondre vous fait quitter le serveur actuel."
+                                        tr("Répondre vous fait quitter le serveur actuel.")
                                     } else {
-                                        "Appel direct, chiffré de bout en bout."
+                                        tr("Appel direct, chiffré de bout en bout.")
                                     })
                                     .color(p.text)
                                     .small(),
                                 );
                             });
                             ui.add_space(10.0);
-                            let yes =
-                                egui::Button::new(RichText::new("Répondre").color(Color32::WHITE))
-                                    .min_size(egui::vec2(96.0, 34.0));
+                            let yes = egui::Button::new(
+                                RichText::new(tr("Répondre")).color(Color32::WHITE),
+                            )
+                            .min_size(egui::vec2(96.0, 34.0));
                             if tinted(ui, true, p.green, yes).clicked() {
                                 answer = true;
                             }
-                            let no =
-                                egui::Button::new(RichText::new("Refuser").color(Color32::WHITE))
-                                    .min_size(egui::vec2(86.0, 34.0));
+                            let no = egui::Button::new(
+                                RichText::new(tr("Refuser")).color(Color32::WHITE),
+                            )
+                            .min_size(egui::vec2(86.0, 34.0));
                             if tinted(ui, true, p.red, no).clicked() {
                                 refuse = true;
                             }

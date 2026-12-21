@@ -25,7 +25,7 @@ SetCompressor /SOLID lzma
 !define MUI_UNICON "..\assets\zogmate.ico"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN
-!define MUI_FINISHPAGE_RUN_TEXT "Lancer Zogmate"
+!define MUI_FINISHPAGE_RUN_TEXT "$(TXT_Run)"
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchApp
 
 !insertmacro MUI_PAGE_WELCOME
@@ -35,9 +35,27 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
+; L'installeur prend la langue de Windows : français si Windows est en
+; français, anglais (première langue déclarée) dans tous les autres cas.
+!insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "French"
 
+LangString TXT_Run ${LANG_ENGLISH} "Launch Zogmate"
+LangString TXT_Run ${LANG_FRENCH} "Lancer Zogmate"
+LangString SEC_Client ${LANG_ENGLISH} "Zogmate (application)"
+LangString SEC_Client ${LANG_FRENCH} "Zogmate (application)"
+LangString SEC_Server ${LANG_ENGLISH} "Server (to host on this PC)"
+LangString SEC_Server ${LANG_FRENCH} "Serveur (pour héberger sur ce PC)"
+LangString LNK_Server ${LANG_ENGLISH} "Zogmate Server"
+LangString LNK_Server ${LANG_FRENCH} "Serveur Zogmate"
+LangString TXT_Publisher ${LANG_ENGLISH} "Zogmate (free software)"
+LangString TXT_Publisher ${LANG_FRENCH} "Zogmate (logiciel libre)"
+
 VIProductVersion "${VERSION}.0"
+VIAddVersionKey /LANG=${LANG_ENGLISH} "ProductName" "Zogmate"
+VIAddVersionKey /LANG=${LANG_ENGLISH} "FileDescription" "Zogmate Setup"
+VIAddVersionKey /LANG=${LANG_ENGLISH} "FileVersion" "${VERSION}"
+VIAddVersionKey /LANG=${LANG_ENGLISH} "LegalCopyright" "Free software (MIT / Apache-2.0)"
 VIAddVersionKey /LANG=${LANG_FRENCH} "ProductName" "Zogmate"
 VIAddVersionKey /LANG=${LANG_FRENCH} "FileDescription" "Installation de Zogmate"
 VIAddVersionKey /LANG=${LANG_FRENCH} "FileVersion" "${VERSION}"
@@ -48,7 +66,7 @@ Function LaunchApp
   Exec '"$WINDIR\explorer.exe" "$INSTDIR\zogmate.exe"'
 FunctionEnd
 
-Section "Zogmate (application)" SecClient
+Section "$(SEC_Client)" SecClient
   SectionIn RO
   SetOutPath "$INSTDIR"
   File "${BIN}\zogmate.exe"
@@ -72,7 +90,7 @@ Section "Zogmate (application)" SecClient
   !define UNINST "Software\Microsoft\Windows\CurrentVersion\Uninstall\Zogmate"
   WriteRegStr HKLM "${UNINST}" "DisplayName" "Zogmate"
   WriteRegStr HKLM "${UNINST}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKLM "${UNINST}" "Publisher" "Zogmate (logiciel libre)"
+  WriteRegStr HKLM "${UNINST}" "Publisher" "$(TXT_Publisher)"
   WriteRegStr HKLM "${UNINST}" "DisplayIcon" "$INSTDIR\zogmate.exe"
   WriteRegStr HKLM "${UNINST}" "UninstallString" '"$INSTDIR\Desinstaller.exe"'
   WriteRegStr HKLM "${UNINST}" "InstallLocation" "$INSTDIR"
@@ -80,16 +98,18 @@ Section "Zogmate (application)" SecClient
   WriteRegDWORD HKLM "${UNINST}" "NoRepair" 1
 SectionEnd
 
-Section "Serveur (pour héberger sur ce PC)" SecServer
+Section "$(SEC_Server)" SecServer
   SetOutPath "$INSTDIR"
   File "${BIN}\zogmate-server.exe"
   File "..\zogmate-server.example.toml"
-  CreateShortcut "$SMPROGRAMS\Zogmate\Serveur Zogmate.lnk" "$INSTDIR\zogmate-server.exe"
+  CreateShortcut "$SMPROGRAMS\Zogmate\$(LNK_Server).lnk" "$INSTDIR\zogmate-server.exe"
   ; Autorise le serveur dans le pare-feu Windows.
   nsExec::Exec 'netsh advfirewall firewall delete rule name="Zogmate Serveur"'
   nsExec::Exec 'netsh advfirewall firewall add rule name="Zogmate Serveur" dir=in action=allow program="$INSTDIR\zogmate-server.exe" enable=yes profile=any'
 SectionEnd
 
+LangString DESC_Client ${LANG_ENGLISH} "The app to talk, chat, share your screen and your files."
+LangString DESC_Server ${LANG_ENGLISH} "Lets you host your own server on this PC. Adds a rule to the Windows firewall."
 LangString DESC_Client ${LANG_FRENCH} "Le logiciel pour parler, discuter, partager son écran et ses fichiers."
 LangString DESC_Server ${LANG_FRENCH} "Permet d'héberger votre propre serveur sur ce PC. Ajoute une règle au pare-feu Windows."
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
@@ -109,6 +129,7 @@ Section "Uninstall"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\Zogmate\Zogmate.lnk"
   Delete "$SMPROGRAMS\Zogmate\Serveur Zogmate.lnk"
+  Delete "$SMPROGRAMS\Zogmate\Zogmate Server.lnk"
   RMDir "$SMPROGRAMS\Zogmate"
   Delete "$DESKTOP\Zogmate.lnk"
   DeleteRegKey HKCR "zogmate"

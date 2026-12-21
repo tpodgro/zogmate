@@ -1,6 +1,7 @@
 //! Réglages « Compte et appareils » : retrouver le même compte (identité,
 //! favoris, amis, préférences) sur plusieurs appareils.
 
+use super::i18n::tr;
 use super::theme::{bold, pal};
 use super::{App, tinted};
 use eframe::egui::{self, Color32, RichText};
@@ -174,7 +175,7 @@ impl App {
             self.account.last_shared = self.settings.shared_toml();
             super::theme::apply(ctx, &self.settings.theme);
             self.toast(
-                "Réglages mis à jour depuis un autre de vos appareils",
+                tr("Réglages mis à jour depuis un autre de vos appareils"),
                 false,
             );
         }
@@ -255,7 +256,7 @@ impl App {
         }
         if !self.settings.apply_shared(&bundle.settings) {
             self.account.message = Some((
-                "Identité installée, mais les réglages du compte sont illisibles.".into(),
+                tr("Identité installée, mais les réglages du compte sont illisibles.").into(),
                 true,
             ));
         }
@@ -273,13 +274,13 @@ impl App {
         let p = pal();
         let dim = |text: &str| RichText::new(text).color(p.dim).size(12.5);
         let tag = zogmate_proto::tag_of(&self.my_identity);
-        ui.heading("Mes appareils");
+        ui.heading(tr("Mes appareils"));
         ui.label(bold(format!("{}#{tag}", self.settings.nickname), 15.0));
-        ui.label(dim(
+        ui.label(dim(tr(
             "Votre compte vit sur vos appareils, pas sur un serveur : c'est votre identité \
              (d'où viennent votre tag, vos rôles et vos amis), vos favoris et vos préférences. \
              Appairez un autre appareil pour l'y retrouver à l'identique.",
-        ));
+        )));
         if let Some((text, error)) = &self.account.message {
             ui.label(RichText::new(text).color(if *error { p.red } else { p.green }));
         }
@@ -300,20 +301,20 @@ impl App {
 
         // ---- Ajouter un appareil (depuis celui-ci) ----
         ui.add_space(10.0);
-        ui.label(bold("Ajouter un appareil", 14.5));
+        ui.label(bold(tr("Ajouter un appareil"), 14.5));
         let mut close_offer = false;
         match &self.account.offer {
             None => {
-                ui.label(dim(
+                ui.label(dim(tr(
                     "Sur cet appareil, créez un code. Sur le nouvel appareil, ouvrez \
                      Réglages, Mes appareils, puis saisissez-le.",
-                ));
+                )));
                 if tinted(
                     ui,
                     true,
                     p.accent,
                     egui::Button::new(
-                        RichText::new("Créer un code d'appairage").color(Color32::WHITE),
+                        RichText::new(tr("Créer un code d'appairage")).color(Color32::WHITE),
                     ),
                 )
                 .clicked()
@@ -328,17 +329,20 @@ impl App {
                     OfferState::Publishing => {
                         ui.horizontal(|ui| {
                             ui.spinner();
-                            ui.label("Préparation du code…");
+                            ui.label(tr("Préparation du code…"));
                         });
                     }
                     OfferState::Failed(e) => {
-                        ui.label(RichText::new(format!("Appairage impossible : {e}")).color(p.red));
-                        ui.label(dim(
+                        ui.label(
+                            RichText::new(tf!("Appairage impossible : {}", super::i18n::te(e)))
+                                .color(p.red),
+                        );
+                        ui.label(dim(tr(
                             "Sans accès à l'annuaire, utilisez un fichier de compte (plus bas).",
-                        ));
+                        )));
                     }
                     OfferState::Ready if left.is_zero() => {
-                        ui.label(RichText::new("Ce code a expiré.").color(p.dim));
+                        ui.label(RichText::new(tr("Ce code a expiré.")).color(p.dim));
                     }
                     OfferState::Ready => {
                         ui.horizontal(|ui| {
@@ -348,20 +352,20 @@ impl App {
                                     .size(22.0)
                                     .color(p.strong),
                             );
-                            if ui.button("Copier").clicked() {
+                            if ui.button(tr("Copier")).clicked() {
                                 ui.ctx().copy_text(offer.code.clone());
                             }
                         });
-                        ui.label(dim(&format!(
-                            "Valable encore {} min {:02} s, pour un seul appairage. Ne le donnez \
+                        ui.label(dim(&tf!(
+                            "Valable encore {} min {} s, pour un seul appairage. Ne le donnez \
                              à personne : il donne accès à votre compte.",
                             left.as_secs() / 60,
-                            left.as_secs() % 60
+                            format!("{:02}", left.as_secs() % 60)
                         )));
                         ui.ctx().request_repaint_after(Duration::from_secs(1));
                     }
                 }
-                if ui.button("Terminer").clicked() {
+                if ui.button(tr("Terminer")).clicked() {
                     close_offer = true;
                 }
             }
@@ -372,24 +376,26 @@ impl App {
 
         // ---- Retrouver mon compte (sur ce nouvel appareil) ----
         ui.add_space(12.0);
-        ui.label(bold("Retrouver mon compte sur cet appareil", 14.5));
+        ui.label(bold(tr("Retrouver mon compte sur cet appareil"), 14.5));
         let mut adopt = None;
         let mut forget = false;
         if let Some(found) = &self.account.found {
             let theirs = zogmate_proto::tag_of(&found.identity());
             if found.identity() == self.my_identity {
-                ui.label(RichText::new("Cet appareil utilise déjà ce compte.").color(p.green));
-                if ui.button("Fermer").clicked() {
+                ui.label(RichText::new(tr("Cet appareil utilise déjà ce compte.")).color(p.green));
+                if ui.button(tr("Fermer")).clicked() {
                     forget = true;
                 }
             } else {
-                ui.label(format!(
-                    "Compte trouvé : #{theirs}. Cet appareil prendra son identité, ses favoris, \
-                     ses amis et ses préférences."
+                ui.label(tf!(
+                    "Compte trouvé : #{}. Cet appareil prendra son identité, ses favoris, \
+                     ses amis et ses préférences.",
+                    theirs
                 ));
-                ui.label(dim(&format!(
-                    "L'identité actuelle de cet appareil (#{tag}) sera remplacée ; une copie \
-                     est conservée dans le dossier de Zogmate. L'application redémarre ensuite."
+                ui.label(dim(&tf!(
+                    "L'identité actuelle de cet appareil (#{}) sera remplacée ; une copie \
+                     est conservée dans le dossier de Zogmate. L'application redémarre ensuite.",
+                    tag
                 )));
                 ui.horizontal(|ui| {
                     if tinted(
@@ -397,20 +403,22 @@ impl App {
                         true,
                         p.accent,
                         egui::Button::new(
-                            RichText::new("Utiliser ce compte").color(Color32::WHITE),
+                            RichText::new(tr("Utiliser ce compte")).color(Color32::WHITE),
                         ),
                     )
                     .clicked()
                     {
                         adopt = Some(found.clone());
                     }
-                    if ui.button("Annuler").clicked() {
+                    if ui.button(tr("Annuler")).clicked() {
                         forget = true;
                     }
                 });
             }
         } else {
-            ui.label(dim("Saisissez le code affiché sur votre autre appareil."));
+            ui.label(dim(tr(
+                "Saisissez le code affiché sur votre autre appareil.",
+            )));
             ui.horizontal(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.account.join_code)
@@ -423,7 +431,7 @@ impl App {
                 if self.account.join.is_some() {
                     ui.spinner();
                 } else if ui
-                    .add_enabled(ready, egui::Button::new("Récupérer mon compte"))
+                    .add_enabled(ready, egui::Button::new(tr("Récupérer mon compte")))
                     .clicked()
                 {
                     let (tx, rx) = mpsc::channel();
@@ -433,7 +441,7 @@ impl App {
                             Some(rt) => rt
                                 .block_on(account::claim(&code))
                                 .map_err(|e| format!("{e:#}")),
-                            None => Err("démarrage impossible".to_string()),
+                            None => Err(tr("démarrage impossible").to_string()),
                         };
                         let _ = tx.send(result);
                         ctx.request_repaint();
@@ -452,24 +460,24 @@ impl App {
 
         // ---- Fichier de compte ----
         ui.add_space(12.0);
-        ui.label(bold("Fichier de compte", 14.5));
-        ui.label(dim(
+        ui.label(bold(tr("Fichier de compte"), 14.5));
+        ui.label(dim(tr(
             "Une sauvegarde de votre compte dans un fichier protégé par un mot de passe : \
              pour un appareil sans accès à l'annuaire, ou pour ne jamais perdre votre identité.",
-        ));
+        )));
         ui.horizontal(|ui| {
-            ui.label("Mot de passe");
+            ui.label(tr("Mot de passe"));
             ui.add(
                 egui::TextEdit::singleline(&mut self.account.password)
                     .password(true)
-                    .hint_text("8 caractères au moins")
+                    .hint_text(tr("8 caractères au moins"))
                     .desired_width(200.0),
             );
         });
         let strong = self.account.password.chars().count() >= 8;
         ui.horizontal(|ui| {
             if ui
-                .add_enabled(strong, egui::Button::new("Exporter mon compte…"))
+                .add_enabled(strong, egui::Button::new(tr("Exporter mon compte…")))
                 .clicked()
                 && let Some(path) = rfd::FileDialog::new()
                     .set_file_name("mon-compte.zogmate")
@@ -481,7 +489,8 @@ impl App {
                 });
                 self.account.message = Some(match result {
                     Ok(()) => (
-                        "Compte exporté. Gardez ce fichier et son mot de passe en lieu sûr.".into(),
+                        tr("Compte exporté. Gardez ce fichier et son mot de passe en lieu sûr.")
+                            .into(),
                         false,
                     ),
                     Err(e) => (e, true),
@@ -490,11 +499,11 @@ impl App {
             if ui
                 .add_enabled(
                     !self.account.password.is_empty(),
-                    egui::Button::new("Importer un fichier de compte…"),
+                    egui::Button::new(tr("Importer un fichier de compte…")),
                 )
                 .clicked()
                 && let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Compte Zogmate", &["zogmate"])
+                    .add_filter(tr("Compte Zogmate"), &["zogmate"])
                     .pick_file()
             {
                 match account::import_file(&path, &self.account.password) {
@@ -509,15 +518,15 @@ impl App {
 
         // ---- Synchronisation ----
         ui.add_space(12.0);
-        ui.label(bold("Synchronisation", 14.5));
+        ui.label(bold(tr("Synchronisation"), 14.5));
         let mut sync = self.settings.sync_devices;
         if ui
-            .checkbox(&mut sync, "Garder mes appareils synchronisés")
-            .on_hover_text(
+            .checkbox(&mut sync, tr("Garder mes appareils synchronisés"))
+            .on_hover_text(tr(
                 "Favoris, amis et préférences suivent d'un appareil à l'autre. Les réglages \
                  propres à chaque appareil (micro, haut-parleurs, touche pour parler) restent \
                  séparés.",
-            )
+            ))
             .changed()
         {
             self.settings.sync_devices = sync;
@@ -527,20 +536,20 @@ impl App {
         if sync {
             let s = self.account.sync.lock().unwrap();
             let status = match (&s.error, s.last_ok) {
-                (Some(e), _) => format!("Synchronisation en attente : {e}"),
+                (Some(e), _) => tf!("Synchronisation en attente : {}", super::i18n::te(e)),
                 (None, Some(t)) => match t.elapsed().as_secs() {
-                    0..=59 => "Synchronisé à l'instant.".to_string(),
-                    secs => format!("Synchronisé il y a {} min.", secs / 60),
+                    0..=59 => tr("Synchronisé à l'instant.").to_string(),
+                    secs => tf!("Synchronisé il y a {} min.", secs / 60),
                 },
-                (None, None) => "Première synchronisation en cours…".to_string(),
+                (None, None) => tr("Première synchronisation en cours…").to_string(),
             };
             drop(s);
             ui.label(dim(&status));
-            ui.label(dim(
+            ui.label(dim(tr(
                 "Les réglages voyagent chiffrés avec la clé de votre compte, par l'annuaire \
                  décentralisé : aucun serveur ne peut les lire. Un appareil éteint se met à \
                  jour à son prochain lancement, si un autre a été allumé dans les deux heures.",
-            ));
+            )));
         }
     }
 }

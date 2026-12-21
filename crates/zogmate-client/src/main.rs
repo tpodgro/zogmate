@@ -1,6 +1,9 @@
 //! Client Zogmate : interface graphique.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[macro_use]
+#[path = "gui/i18n.rs"]
+mod i18n;
 #[path = "gui/account_ui.rs"]
 mod account_ui;
 #[path = "gui/calls.rs"]
@@ -23,6 +26,7 @@ mod stage;
 mod theme;
 
 use eframe::egui::{self, Color32, RichText};
+use i18n::tr;
 use settings::Settings;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -62,7 +66,7 @@ fn main() -> eframe::Result {
 
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/icon.png")).ok();
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Zogmate")
+        .with_title(tr("Zogmate"))
         .with_inner_size([1180.0, 720.0])
         .with_min_inner_size([760.0, 460.0])
         .with_drag_and_drop(true);
@@ -70,7 +74,7 @@ fn main() -> eframe::Result {
         viewport = viewport.with_icon(icon);
     }
     eframe::run_native(
-        "Zogmate",
+        tr("Zogmate"),
         eframe::NativeOptions {
             viewport,
             ..Default::default()
@@ -151,8 +155,9 @@ impl ServerView {
     fn role_name(&self, role: Role) -> String {
         self.roles
             .get(role as usize)
-            .map(|r| r.name.clone())
-            .unwrap_or_else(|| capitalize(role.label()))
+            // Les noms par défaut du serveur sont en français.
+            .map(|r| i18n::td(&r.name))
+            .unwrap_or_else(|| capitalize(&i18n::td(role.label())))
     }
     fn role_color(&self, role: Role) -> Color32 {
         match self.roles.get(role as usize) {
@@ -363,6 +368,7 @@ impl App {
         });
 
         let settings = Settings::load();
+        i18n::set(&settings.language);
         theme::apply(ctx, &settings.theme);
         let hosting = host::Hosting::new(&settings.nickname);
         let controls = Controls::new(settings.mode, settings.vad_db, settings.volume);
@@ -442,8 +448,9 @@ impl App {
     }
 
     fn toast(&mut self, text: impl Into<String>, error: bool) {
+        // Les messages du serveur et du réseau arrivent en français.
         self.toasts.push(Toast {
-            text: text.into(),
+            text: i18n::td(&text.into()),
             error,
             at: Instant::now(),
         });
@@ -469,11 +476,11 @@ impl App {
         let server = self.form_server.trim().to_string();
         let nick = self.settings.nickname.trim().to_string();
         if server.is_empty() {
-            self.connect_error = Some("Indiquez l'adresse du serveur.".into());
+            self.connect_error = Some(tr("Indiquez l'adresse du serveur.").into());
             return;
         }
         if nick.is_empty() {
-            self.connect_error = Some("Choisissez un pseudo.".into());
+            self.connect_error = Some(tr("Choisissez un pseudo.").into());
             return;
         }
         self.settings.save();
@@ -556,11 +563,14 @@ impl App {
             } => {
                 self.pending_fingerprint = fingerprint;
                 if first_time {
-                    self.toast("Nouveau serveur : son identité a été enregistrée.", false);
+                    self.toast(
+                        tr("Nouveau serveur : son identité a été enregistrée."),
+                        false,
+                    );
                 }
             }
             Event::Server(msg) => self.handle_server(msg),
-            Event::AudioError(e) => self.toast(format!("Audio indisponible : {e}"), true),
+            Event::AudioError(e) => self.toast(tf!("Audio indisponible : {}", e), true),
             Event::Transfer {
                 id,
                 name,
@@ -593,12 +603,12 @@ impl App {
                     }
                     Some(Purpose::Open) => {
                         if let Err(e) = open::that(&path) {
-                            self.toast(format!("Impossible d'ouvrir {} : {e}", file.name), true);
+                            self.toast(tf!("Impossible d'ouvrir {} : {}", file.name, e), true);
                         }
                     }
                     Some(Purpose::Play) => self.start_video(&file, &path),
                     Some(Purpose::Save) | None => {
-                        self.toast(format!("« {} » enregistré.", file.name), false)
+                        self.toast(tf!("« {} » enregistré.", file.name), false)
                     }
                 }
             }
@@ -610,7 +620,7 @@ impl App {
                     }
                 }
                 self.toast(
-                    format!("Transfert de « {name} » impossible : {error}"),
+                    tf!("Transfert de « {} » impossible : {}", name, error),
                     true,
                 );
             }
@@ -625,14 +635,14 @@ impl App {
                 }
                 self.stage.sharing = None;
                 if let Some(e) = error {
-                    self.toast(format!("Partage d'écran arrêté : {e}"), true);
+                    self.toast(tf!("Partage d'écran arrêté : {}", e), true);
                 }
             }
             Event::ShareSoundFailed(e) => {
                 if let Some((_, sound)) = &mut self.stage.sharing {
                     *sound = false;
                 }
-                self.toast(format!("Le partage continue sans le son : {e}"), true);
+                self.toast(tf!("Le partage continue sans le son : {}", e), true);
             }
             Event::ScreenEnded { sharer } => {
                 if let Some(v) = &mut self.view {
@@ -645,7 +655,7 @@ impl App {
                 self.disconnect();
                 if !reason.is_empty() {
                     self.connect_error = Some(if was_connected {
-                        format!("Déconnecté : {reason}")
+                        tf!("Déconnecté : {}", i18n::te(reason))
                     } else {
                         capitalize(&reason)
                     });
@@ -758,7 +768,7 @@ impl App {
             ServerMsg::ClientJoined(c) => {
                 if friends.iter().any(|f| f.identity == c.identity) {
                     controls.play(Sound::Friend);
-                    toast = Some((format!("{} vient de se connecter.", c.nickname), false));
+                    toast = Some((tf!("{} vient de se connecter.", c.nickname), false));
                     seen = Some(c.clone());
                 } else if c.channel == v.my_channel() && presence {
                     controls.play(Sound::Join);
@@ -788,12 +798,15 @@ impl App {
                         if presence {
                             controls.play(Sound::Leave);
                         }
-                        v.channel_log
-                            .push(Line::Info(format!("{} est parti ({reason})", c.nickname)));
+                        v.channel_log.push(Line::Info(tf!(
+                            "{} est parti ({})",
+                            c.nickname,
+                            reason
+                        )));
                     }
                     if let Some(dm) = v.dms.get_mut(&id) {
                         dm.lines
-                            .push(Line::Info(format!("{} s'est déconnecté", c.nickname)));
+                            .push(Line::Info(tf!("{} s'est déconnecté", c.nickname)));
                     }
                 }
                 v.watching.remove(&id);
@@ -820,13 +833,13 @@ impl App {
                             controls.play(Sound::Join);
                         }
                         v.channel_log
-                            .push(Line::Info(format!("{name} a rejoint le canal")));
+                            .push(Line::Info(tf!("{} a rejoint le canal", name)));
                     } else if old == mine {
                         if presence {
                             controls.play(Sound::Leave);
                         }
                         v.channel_log
-                            .push(Line::Info(format!("{name} a quitté le canal")));
+                            .push(Line::Info(tf!("{} a quitté le canal", name)));
                     }
                 }
             }
@@ -846,10 +859,7 @@ impl App {
                     v.watching.remove(&c.id);
                 } else if c.channel == v.my_channel() && c.id != v.me && !was_sharing {
                     controls.play(Sound::ShareStart);
-                    v.channel_log.push(Line::Info(format!(
-                        "{} partage son écran : cliquez sur « ÉCRAN » à côté de son nom pour regarder",
-                        c.nickname
-                    )));
+                    v.channel_log.push(Line::Info(tf!("{} partage son écran : cliquez sur « ÉCRAN » à côté de son nom pour regarder", c.nickname)));
                 }
                 v.clients.insert(c.id, c);
             }
@@ -921,7 +931,7 @@ impl App {
             }
             ServerMsg::Bans(b) => v.bans = Some(b),
             ServerMsg::Notice { message } => toast = Some((message, false)),
-            ServerMsg::Error { message } => toast = Some((capitalize(&message), true)),
+            ServerMsg::Error { message } => toast = Some((capitalize(&i18n::td(&message)), true)),
             ServerMsg::ServerInfo { name, motd, roles } => {
                 v.name = name;
                 v.motd = motd;
@@ -952,7 +962,7 @@ impl App {
                         v.friend_requests.push(from);
                         controls.play(Sound::Friend);
                         toast = Some((
-                            format!(
+                            tf!(
                                 "{}#{} veut vous ajouter en ami : répondez dans la liste d'amis (accueil).",
                                 c.nickname,
                                 zogmate_proto::tag_of(&c.identity)
@@ -979,16 +989,10 @@ impl App {
                 {
                     if accept {
                         controls.play(Sound::Friend);
-                        toast = Some((
-                            format!("{} a accepté votre demande d'ami.", c.nickname),
-                            false,
-                        ));
+                        toast = Some((tf!("{} a accepté votre demande d'ami.", c.nickname), false));
                         new_friend = Some(c.clone());
                     } else {
-                        toast = Some((
-                            format!("{} a refusé votre demande d'ami.", c.nickname),
-                            false,
-                        ));
+                        toast = Some((tf!("{} a refusé votre demande d'ami.", c.nickname), false));
                     }
                 }
             }
@@ -1146,7 +1150,7 @@ impl App {
         let path = Self::cache_path(file);
         if path.exists() {
             if let Err(e) = open::that(&path) {
-                self.toast(format!("Impossible d'ouvrir le fichier : {e}"), true);
+                self.toast(tf!("Impossible d'ouvrir le fichier : {}", e), true);
             }
             return;
         }
@@ -1193,7 +1197,7 @@ impl App {
                 // Format que le lecteur intégré ne connaît pas : lecteur du système.
                 tracing::info!("lecteur intégré : {e:#}");
                 if let Err(e) = open::that(path) {
-                    self.toast(format!("Impossible d'ouvrir {} : {e}", file.name), true);
+                    self.toast(tf!("Impossible d'ouvrir {} : {}", file.name, e), true);
                 }
             }
         }
@@ -1225,7 +1229,10 @@ impl App {
         };
         let Some(v) = &self.view else { return };
         if !v.perms.upload {
-            self.toast("L'envoi de fichiers est désactivé sur ce serveur.", true);
+            self.toast(
+                tr("L'envoi de fichiers est désactivé sur ce serveur."),
+                true,
+            );
             return;
         }
         let max = v.perms.max_file_bytes;
@@ -1236,7 +1243,7 @@ impl App {
             let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
             if max > 0 && size > max {
                 self.toast(
-                    format!(
+                    tf!(
                         "« {} » dépasse la limite du serveur ({}).",
                         file_name(&path),
                         fmt_size(max)
@@ -1389,7 +1396,7 @@ impl App {
                             p.red,
                         );
                     }
-                    if r.on_hover_text("Accueil : amis et serveurs").clicked() {
+                    if r.on_hover_text(tr("Accueil : amis et serveurs")).clicked() {
                         go_page = Some(Page::Home);
                     }
                     let (line, _) =
@@ -1461,29 +1468,30 @@ impl App {
                                     );
                                 }
                                 let tip = if b.hosted {
-                                    format!(
-                                        "{label}\nHébergé sur ce PC : {}",
+                                    tf!(
+                                        "{}\nHébergé sur ce PC : {}",
+                                        label,
                                         if hosting {
-                                            "en ligne"
+                                            tr("en ligne")
                                         } else {
-                                            "cliquez pour le démarrer et le rejoindre"
+                                            tr("cliquez pour le démarrer et le rejoindre")
                                         }
                                     )
                                 } else if connected {
-                                    format!("{label}\nConnecté")
+                                    tf!("{}\nConnecté", label)
                                 } else {
-                                    format!("{label}\n{}", b.address)
+                                    tf!("{}\n{}", label, b.address)
                                 };
                                 let r = r.on_hover_text(tip);
                                 if r.clicked() && !active {
                                     go = Some(i);
                                 }
                                 r.context_menu(|ui| {
-                                    if ui.button("Modifier…").clicked() {
+                                    if ui.button(tr("Modifier…")).clicked() {
                                         edit = Some(i);
                                         ui.close();
                                     }
-                                    if !b.hosted && ui.button("Retirer des favoris").clicked() {
+                                    if !b.hosted && ui.button(tr("Retirer des favoris")).clicked() {
                                         unfav = Some(i);
                                         ui.close();
                                     }
@@ -1503,13 +1511,13 @@ impl App {
                                     ink,
                                 );
                             }
-                            let r = r.on_hover_text("Ajouter un serveur ou un ami");
+                            let r = r.on_hover_text(tr("Ajouter un serveur ou un ami"));
                             egui::Popup::menu(&r).show(|ui| {
-                                if ui.button("🖧  Ajouter un serveur").clicked() {
+                                if ui.button(tr("🖧  Ajouter un serveur")).clicked() {
                                     add = true;
                                     ui.close();
                                 }
-                                if ui.button("👤  Ajouter un ami").clicked() {
+                                if ui.button(tr("👤  Ajouter un ami")).clicked() {
                                     add_friend = true;
                                     ui.close();
                                 }
@@ -1518,7 +1526,7 @@ impl App {
                 });
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;
-                    if round_button(ui, "⚙", "Réglages", None).clicked() {
+                    if round_button(ui, "⚙", tr("Réglages"), None).clicked() {
                         self.settings_open = true;
                     }
                     let (rect, r) =
@@ -1546,9 +1554,9 @@ impl App {
                         rail_badge(ui, rect.center() + egui::vec2(16.0, 16.0), "", p.green);
                     }
                     let tip = if hosting {
-                        "Mon serveur : en ligne"
+                        tr("Mon serveur : en ligne")
                     } else {
-                        "Héberger un serveur sur ce PC"
+                        tr("Héberger un serveur sur ce PC")
                     };
                     if r.on_hover_text(tip).clicked() {
                         go_page = Some(Page::Host);
@@ -1620,13 +1628,13 @@ impl App {
                             let size = mark.size_vec2();
                             ui.image((mark.id(), size * (52.0 / size.y.max(1.0))));
                             ui.label(
-                                RichText::new("Chat vocal léger, libre et sans compte")
+                                RichText::new(tr("Chat vocal léger, libre et sans compte"))
                                     .color(p.dim),
                             );
                             ui.add_space(12.0);
 
                             card(ui, |ui| {
-                                ui.label(bold("Rejoindre un serveur", 16.0));
+                                ui.label(bold(tr("Rejoindre un serveur"), 16.0));
                                 ui.add_space(2.0);
                                 let enabled = !self.connecting;
                                 ui.add_enabled_ui(enabled, |ui| {
@@ -1634,9 +1642,9 @@ impl App {
                                     let mut lost = false;
                                     ui.horizontal(|ui| {
                                         for (label, value, hint, pw) in [
-                                            ("Adresse du serveur", &mut self.form_server, "Nom#CODE ou adresse IP", false),
-                                            ("Pseudo", &mut self.settings.nickname, "", false),
-                                            ("Mot de passe (si demandé)", &mut self.form_password, "", true),
+                                            (tr("Adresse du serveur"), &mut self.form_server, tr("Nom#CODE ou adresse IP"), false),
+                                            (tr("Pseudo"), &mut self.settings.nickname, "", false),
+                                            (tr("Mot de passe (si demandé)"), &mut self.form_password, "", true),
                                         ] {
                                             ui.vertical(|ui| {
                                                 ui.set_width(col);
@@ -1658,7 +1666,7 @@ impl App {
                                     }
                                     ui.add_space(6.0);
                                     ui.horizontal(|ui| {
-                                        let label = if self.connecting { "Connexion…" } else { "Se connecter" };
+                                        let label = if self.connecting { tr("Connexion…") } else { tr("Se connecter") };
                                         let button = egui::Button::new(
                                             RichText::new(label).color(Color32::WHITE).size(15.0),
                                         )
@@ -1668,12 +1676,12 @@ impl App {
                                         }
                                         if ui
                                             .add(
-                                                egui::Button::new("🖧  Héberger mon serveur")
+                                                egui::Button::new(tr("🖧  Héberger mon serveur"))
                                                     .min_size(egui::vec2(0.0, 36.0)),
                                             )
                                             .on_hover_text(
-                                                "Transforme ce PC en serveur, directement depuis \
-                                                 l'application : vos amis vous rejoignent chez vous.",
+                                                tr("Transforme ce PC en serveur, directement depuis \
+                                                 l'application : vos amis vous rejoignent chez vous."),
                                             )
                                             .clicked()
                                         {
@@ -1684,18 +1692,18 @@ impl App {
                                 if self.connecting {
                                     ui.horizontal(|ui| {
                                         ui.spinner();
-                                        if ui.button("Annuler").clicked() {
+                                        if ui.button(tr("Annuler")).clicked() {
                                             self.disconnect();
                                         }
                                     });
                                 }
-                                if let Some(err) = self.connect_error.clone() {
+                                if let Some(err) = self.connect_error.as_deref().map(i18n::td) {
                                     ui.add(egui::Label::new(RichText::new(&err).color(p.red)).wrap());
                                     if err.contains(net::IDENTITY_CHANGED)
                                         && ui
-                                            .button("Faire confiance à la nouvelle identité")
+                                            .button(tr("Faire confiance à la nouvelle identité"))
                                             .on_hover_text(
-                                                "Uniquement si vous savez que le serveur a été réinstallé",
+                                                tr("Uniquement si vous savez que le serveur a été réinstallé"),
                                             )
                                             .clicked()
                                     {
@@ -1706,15 +1714,15 @@ impl App {
                             });
 
                             ui.add_space(16.0);
-                            ui.label(bold("Favoris", 16.0));
+                            ui.label(bold(tr("Favoris"), 16.0));
                             let favs: Vec<usize> = (0..self.settings.servers.len())
                                 .filter(|i| self.settings.servers[*i].favorite)
                                 .collect();
                             if favs.is_empty() {
                                 ui.label(
                                     RichText::new(
-                                        "Aucun favori pour l'instant. Cliquez sur l'étoile d'un serveur \
-                                         récent, ou sur le « + » de la barre de gauche.",
+                                        tr("Aucun favori pour l'instant. Cliquez sur l'étoile d'un serveur \
+                                         récent, ou sur le « + » de la barre de gauche."),
                                     )
                                     .color(p.dim),
                                 );
@@ -1747,17 +1755,17 @@ impl App {
                                                 });
                                                 ui.horizontal(|ui| {
                                                     let b1 = egui::Button::new(
-                                                        RichText::new("Rejoindre").color(Color32::WHITE),
+                                                        RichText::new(tr("Rejoindre")).color(Color32::WHITE),
                                                     );
                                                     if tinted(ui, !self.connecting, p.accent, b1).clicked() {
                                                         join = Some(i);
                                                     }
-                                                    if ui.button("Modifier").clicked() {
+                                                    if ui.button(tr("Modifier")).clicked() {
                                                         edit = Some(i);
                                                     }
                                                     if ui
                                                         .button(RichText::new("★").color(p.gold))
-                                                        .on_hover_text("Retirer des favoris")
+                                                        .on_hover_text(tr("Retirer des favoris"))
                                                         .clicked()
                                                     {
                                                         toggle_fav = Some(i);
@@ -1774,7 +1782,7 @@ impl App {
                                 .collect();
                             if !recents.is_empty() {
                                 ui.add_space(16.0);
-                                ui.label(bold("Récents", 16.0));
+                                ui.label(bold(tr("Récents"), 16.0));
                                 for i in recents {
                                     let b = &self.settings.servers[i];
                                     let label = if b.name.is_empty() { &b.address } else { &b.name };
@@ -1791,18 +1799,18 @@ impl App {
                                                 ui.with_layout(
                                                     egui::Layout::right_to_left(egui::Align::Center),
                                                     |ui| {
-                                                        if ui.button("✖").on_hover_text("Oublier ce serveur").clicked() {
+                                                        if ui.button("✖").on_hover_text(tr("Oublier ce serveur")).clicked() {
                                                             forget = Some(i);
                                                         }
                                                         if ui
                                                             .button("☆")
-                                                            .on_hover_text("Ajouter aux favoris")
+                                                            .on_hover_text(tr("Ajouter aux favoris"))
                                                             .clicked()
                                                         {
                                                             toggle_fav = Some(i);
                                                         }
                                                         if ui
-                                                            .add_enabled(!self.connecting, egui::Button::new("Rejoindre"))
+                                                            .add_enabled(!self.connecting, egui::Button::new(tr("Rejoindre")))
                                                             .clicked()
                                                         {
                                                             join = Some(i);
@@ -1897,12 +1905,12 @@ impl App {
         let named = address.contains('#');
         if call {
             ui.label(
-                RichText::new("Appel direct, chiffré de bout en bout")
+                RichText::new(tr("Appel direct, chiffré de bout en bout"))
                     .color(pal().dim)
                     .small(),
             );
             ui.label(
-                RichText::new("Pour inviter : accueil, double-clic sur un ami")
+                RichText::new(tr("Pour inviter : accueil, double-clic sur un ami"))
                     .color(pal().dim)
                     .small(),
             );
@@ -1911,9 +1919,9 @@ impl App {
             && mine.is_none()
             && ui
                 .button(if fav {
-                    "★  Retirer des favoris"
+                    tr("★  Retirer des favoris")
                 } else {
-                    "☆  Ajouter aux favoris"
+                    tr("☆  Ajouter aux favoris")
                 })
                 .clicked()
         {
@@ -1925,15 +1933,15 @@ impl App {
             && let Some(invite) = &invite
             && ui
                 .button(if invite.contains('#') {
-                    "🔗  Copier le nom du serveur"
+                    tr("🔗  Copier le nom du serveur")
                 } else {
-                    "🔗  Copier l'adresse d'invitation"
+                    tr("🔗  Copier l'adresse d'invitation")
                 })
-                .on_hover_text(format!("{invite}\nÀ coller dans « Rejoindre un serveur »"))
+                .on_hover_text(tf!("{}\nÀ coller dans « Rejoindre un serveur »", invite))
                 .clicked()
         {
             ui.ctx().copy_text(invite.clone());
-            self.toast("Invitation copiée.", false);
+            self.toast(tr("Invitation copiée."), false);
             ui.close();
         }
         if web_port != 0
@@ -1941,21 +1949,26 @@ impl App {
             && !named
             && mine.is_none()
             && ui
-                .button("🌐  Copier le lien navigateur")
-                .on_hover_text("Permet de rejoindre depuis un navigateur, sans rien installer")
+                .button(tr("🌐  Copier le lien navigateur"))
+                .on_hover_text(tr(
+                    "Permet de rejoindre depuis un navigateur, sans rien installer",
+                ))
                 .clicked()
         {
             ui.ctx()
                 .copy_text(format!("https://{}:{web_port}", host_only(&address)));
-            self.toast("Lien navigateur copié.", false);
+            self.toast(tr("Lien navigateur copié."), false);
             ui.close();
         }
         ui.separator();
-        if ui.button("🔑  Utiliser une clé de privilège…").clicked() {
+        if ui
+            .button(tr("🔑  Utiliser une clé de privilège…"))
+            .clicked()
+        {
             self.dialog = Dialog::PrivilegeKey(String::new());
             ui.close();
         }
-        if can_create && ui.button("➕  Créer un canal…").clicked() {
+        if can_create && ui.button(tr("➕  Créer un canal…")).clicked() {
             self.dialog = Dialog::CreateChannel {
                 parent: None,
                 name: String::new(),
@@ -1964,15 +1977,15 @@ impl App {
             };
             ui.close();
         }
-        if staff && ui.button("🚫  Bannissements…").clicked() {
+        if staff && ui.button(tr("🚫  Bannissements…")).clicked() {
             self.send(ClientMsg::ListBans);
             self.dialog = Dialog::Bans;
             ui.close();
         }
         if admin
             && ui
-                .button("⚙  Paramètres du serveur…")
-                .on_hover_text("Nom, accueil, règlement, rôles et permissions")
+                .button(tr("⚙  Paramètres du serveur…"))
+                .on_hover_text(tr("Nom, accueil, règlement, rôles et permissions"))
                 .clicked()
         {
             self.send(ClientMsg::GetSettings);
@@ -1980,7 +1993,7 @@ impl App {
         }
         ui.separator();
         if ui
-            .button(RichText::new("Se déconnecter").color(pal().red))
+            .button(RichText::new(tr("Se déconnecter")).color(pal().red))
             .clicked()
         {
             self.disconnect();
@@ -2033,11 +2046,9 @@ impl App {
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
                                 ui.add(egui::Label::new(bold(name, 16.0)).truncate())
-                                    .on_hover_text(format!(
-                                        "Empreinte du serveur :\n{fingerprint}"
-                                    ));
+                                    .on_hover_text(tf!("Empreinte du serveur :\n{}", fingerprint));
                                 let mut sub =
-                                    format!("{count} connecté{}", if count > 1 { "s" } else { "" });
+                                    tf!("{} connecté{}", count, if count > 1 { "s" } else { "" });
                                 if role > Role::Member
                                     && let Some(v) = &self.view
                                 {
@@ -2053,7 +2064,7 @@ impl App {
                                 |ui| {
                                     ui.menu_button("☰", |ui| self.server_menu(ui))
                                         .response
-                                        .on_hover_text("Menu du serveur");
+                                        .on_hover_text(tr("Menu du serveur"));
                                 },
                             );
                         });
@@ -2111,7 +2122,7 @@ impl App {
                                 }
                                 if v.perms.create_channels {
                                     r.context_menu(|ui| {
-                                        if ui.button("➕  Créer un canal…").clicked() {
+                                        if ui.button(tr("➕  Créer un canal…")).clicked() {
                                             actions.push(Action::CreateRoot);
                                             ui.close();
                                         }
@@ -2154,12 +2165,12 @@ impl App {
                         egui::Label::new(RichText::new(&tag).color(p.dim).small())
                             .sense(egui::Sense::click()),
                     )
-                    .on_hover_text(
+                    .on_hover_text(tr(
                         "Votre tag : cliquez pour copier « pseudo#TAG » et le donner à vos amis",
-                    );
+                    ));
                 if r.clicked() {
                     ui.ctx().copy_text(format!("{nick}{tag}"));
-                    actions.push(Action::Toast("Tag copié.".into()));
+                    actions.push(Action::Toast(tr("Tag copié.").into()));
                 }
             });
         });
@@ -2170,9 +2181,9 @@ impl App {
                 ui,
                 if muted { "🔇" } else { "🎤" },
                 if muted {
-                    "Activer le micro"
+                    tr("Activer le micro")
                 } else {
-                    "Couper le micro"
+                    tr("Couper le micro")
                 },
                 muted.then_some(p.red),
             )
@@ -2184,9 +2195,9 @@ impl App {
                 ui,
                 if deaf { "🔕" } else { "🔊" },
                 if deaf {
-                    "Réactiver le son"
+                    tr("Réactiver le son")
                 } else {
-                    "Couper le son"
+                    tr("Couper le son")
                 },
                 deaf.then_some(p.red),
             )
@@ -2199,9 +2210,9 @@ impl App {
                     ui,
                     "🖥",
                     if v.sharing {
-                        "Arrêter le partage d'écran"
+                        tr("Arrêter le partage d'écran")
                     } else {
-                        "Partager votre écran avec le canal"
+                        tr("Partager votre écran avec le canal")
                     },
                     v.sharing.then_some(p.green),
                 )
@@ -2209,21 +2220,21 @@ impl App {
             {
                 actions.push(Action::ToggleShare);
             }
-            if round_button(ui, "⚙", "Réglages", None).clicked() {
+            if round_button(ui, "⚙", tr("Réglages"), None).clicked() {
                 actions.push(Action::OpenSettings);
             }
-            if round_button(ui, "✖", "Se déconnecter du serveur", None).clicked() {
+            if round_button(ui, "✖", tr("Se déconnecter du serveur"), None).clicked() {
                 actions.push(Action::Leave);
             }
         });
         if self.controls.mode() == TransmitMode::PushToTalk {
             let hint = if ptt::GLOBAL {
-                format!(
+                tf!(
                     "Maintenir « {} » pour parler",
                     ptt::key_name(self.settings.ptt_key)
                 )
             } else {
-                "Maintenir F9 ou ce bouton pour parler".to_string()
+                tr("Maintenir F9 ou ce bouton pour parler").to_string()
             };
             let r =
                 ui.add(egui::Button::new(RichText::new(hint).small()).sense(egui::Sense::drag()));
@@ -2446,7 +2457,7 @@ impl App {
                         client: id,
                         rendezvous: self.settings.rendezvous.clone(),
                     });
-                    self.toast(format!("Demande d'ami envoyée à {name}."), false);
+                    self.toast(tf!("Demande d'ami envoyée à {}.", name), false);
                 }
             }
             Action::AnswerFriend(id, accept) => {
@@ -2466,7 +2477,7 @@ impl App {
                 if let (true, Some(c)) = (accept, client) {
                     self.note_friend(&c, true);
                     self.toast(
-                        format!("{} fait maintenant partie de vos amis.", c.nickname),
+                        tf!("{} fait maintenant partie de vos amis.", c.nickname),
                         false,
                     );
                 }
@@ -2481,8 +2492,8 @@ impl App {
                     self.dialog = Dialog::AddFriend(String::new());
                 } else {
                     self.toast(
-                        "Connectez-vous d'abord à un serveur où se trouve votre ami : la demande \
-                         passe par ce serveur.",
+                        tr("Connectez-vous d'abord à un serveur où se trouve votre ami : la demande \
+                         passe par ce serveur."),
                         false,
                     );
                 }
@@ -2557,7 +2568,7 @@ impl App {
                         |ui: &mut egui::Ui, tab: ChatTab, label: String, unread: u32| {
                             let selected = v.tab == tab;
                             let text = if unread > 0 && !selected {
-                                bold(format!("{label}  {unread}"), 14.5).color(p.accent)
+                                bold(tf!("{}  {}", label, unread), 14.5).color(p.accent)
                             } else if selected {
                                 bold(label, 14.5)
                             } else {
@@ -2575,19 +2586,19 @@ impl App {
                         format!("# {}", v.channel_name(v.my_channel())),
                         v.channel_unread,
                     )
-                    .on_hover_text("Discussion du canal où vous êtes");
-                    chat_tab(ui, ChatTab::Server, "Global".into(), v.server_unread)
-                        .on_hover_text("Message visible par toutes les personnes connectées");
+                    .on_hover_text(tr("Discussion du canal où vous êtes"));
+                    chat_tab(ui, ChatTab::Server, tr("Global").into(), v.server_unread)
+                        .on_hover_text(tr("Message visible par toutes les personnes connectées"));
                     for (id, dm) in &v.dms {
                         let r = chat_tab(ui, ChatTab::Dm(*id), format!("@ {}", dm.name), dm.unread)
-                            .on_hover_text(
+                            .on_hover_text(tr(
                                 "Message privé (clic du milieu ou clic droit pour fermer)",
-                            );
+                            ));
                         if r.middle_clicked() {
                             close_dm = Some(*id);
                         }
                         r.context_menu(|ui| {
-                            if ui.button("Fermer la conversation").clicked() {
+                            if ui.button(tr("Fermer la conversation")).clicked() {
                                 close_dm = Some(*id);
                                 ui.close();
                             }
@@ -2596,7 +2607,7 @@ impl App {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let on = self.settings.show_people;
                         if tinted(ui, true, ghost(on), egui::Button::new("👥"))
-                            .on_hover_text("Afficher ou masquer la liste des membres")
+                            .on_hover_text(tr("Afficher ou masquer la liste des membres"))
                             .clicked()
                         {
                             toggle_people = true;
@@ -2636,25 +2647,20 @@ impl App {
                     } else {
                         t.done as f32 / t.total as f32
                     };
-                    let verb = if t.upload { "Envoi" } else { "Réception" };
+                    let verb = if t.upload { tr("Envoi") } else { tr("Réception") };
                     ui.add(
                         egui::ProgressBar::new(frac)
                             .fill(p.accent)
-                            .text(format!(
-                                "{verb} de {} : {} / {}",
-                                t.name,
-                                fmt_size(t.done),
-                                fmt_size(t.total)
-                            ))
+                            .text(tf!("{} de {} : {} / {}", verb, t.name, fmt_size(t.done), fmt_size(t.total)))
                             .desired_height(16.0),
                     );
                 }
                 let hint = match &self.view {
                     Some(v) => match v.tab {
-                        ChatTab::Dm(id) => format!("Écrire à @ {}…", v.nick(id)),
-                        ChatTab::Server => "Écrire dans Global…".to_string(),
+                        ChatTab::Dm(id) => tf!("Écrire à @ {}…", v.nick(id)),
+                        ChatTab::Server => tr("Écrire dans Global…").to_string(),
                         ChatTab::Channel => {
-                            format!("Écrire dans # {}…", v.channel_name(v.my_channel()))
+                            tf!("Écrire dans # {}…", v.channel_name(v.my_channel()))
                         }
                     },
                     None => String::new(),
@@ -2668,14 +2674,14 @@ impl App {
                             let can_upload = self.view.as_ref().is_some_and(|v| v.perms.upload);
                             ui.add_enabled_ui(can_upload, |ui| {
                                 ui.menu_button(RichText::new("➕").size(15.0), |ui| {
-                                    if ui.button("📎  Envoyer des fichiers…").clicked() {
+                                    if ui.button(tr("📎  Envoyer des fichiers…")).clicked() {
                                         pick_files = true;
                                         ui.close();
                                     }
                                     if ui
-                                        .button("📋  Coller une image ou un fichier")
+                                        .button(tr("📋  Coller une image ou un fichier"))
                                         .on_hover_text(
-                                            "Envoie l'image ou les fichiers copiés (comme Ctrl+V dans la zone de texte)",
+                                            tr("Envoie l'image ou les fichiers copiés (comme Ctrl+V dans la zone de texte)"),
                                         )
                                         .clicked()
                                     {
@@ -2684,7 +2690,7 @@ impl App {
                                     }
                                 })
                                 .response
-                                .on_hover_text("Joindre : fichier, image copiée (ou glissez un fichier dans la fenêtre)");
+                                .on_hover_text(tr("Joindre : fichier, image copiée (ou glissez un fichier dans la fenêtre)"));
                             });
                             let tools_w = 214.0;
                             let r = ui.add(
@@ -2716,7 +2722,7 @@ impl App {
                             }
                             let ready = !self.chat_input.trim().is_empty();
                             let button =
-                                egui::Button::new(RichText::new("Envoyer").color(if ready {
+                                egui::Button::new(RichText::new(tr("Envoyer")).color(if ready {
                                     Color32::WHITE
                                 } else {
                                     p.dim
@@ -2739,11 +2745,11 @@ impl App {
             ChatTab::Channel => &v.channel_log,
         };
         let empty_hint = match v.tab {
-            ChatTab::Server => {
-                "Aucun message dans Global. Ce que vous écrivez ici est vu par tous les connectés au serveur."
-            }
-            ChatTab::Dm(_) => "Aucun message privé pour l'instant.",
-            ChatTab::Channel => "Aucun message pour l'instant. Dites bonjour !",
+            ChatTab::Server => tr(
+                "Aucun message dans Global. Ce que vous écrivez ici est vu par tous les connectés au serveur.",
+            ),
+            ChatTab::Dm(_) => tr("Aucun message privé pour l'instant."),
+            ChatTab::Channel => tr("Aucun message pour l'instant. Dites bonjour !"),
         };
         let images = &self.images;
         let video = &mut self.video;
@@ -2853,11 +2859,12 @@ impl App {
                                             Color32::TRANSPARENT,
                                             egui::Button::new("📋"),
                                         )
-                                        .on_hover_text("Copier le texte")
+                                        .on_hover_text(tr("Copier le texte"))
                                         .clicked()
                                     {
                                         ui.ctx().copy_text(m.text.clone());
-                                        msg_actions.push(Action::Toast("Message copié.".into()));
+                                        msg_actions
+                                            .push(Action::Toast(tr("Message copié.").into()));
                                     }
                                     if can_delete
                                         && tinted(
@@ -2867,9 +2874,9 @@ impl App {
                                             egui::Button::new(RichText::new("🗑").color(p.red)),
                                         )
                                         .on_hover_text(if mine {
-                                            "Supprimer mon message"
+                                            tr("Supprimer mon message")
                                         } else {
-                                            "Supprimer ce message (modération)"
+                                            tr("Supprimer ce message (modération)")
                                         })
                                         .clicked()
                                     {
@@ -2906,7 +2913,7 @@ impl App {
         }
         if pick_files
             && let Some(paths) = rfd::FileDialog::new()
-                .set_title("Envoyer des fichiers")
+                .set_title(tr("Envoyer des fichiers"))
                 .pick_files()
         {
             self.send_files(paths);
@@ -2960,7 +2967,7 @@ impl App {
             (ctx.screen_rect().width() - 80.0).clamp(520.0, 860.0),
             (ctx.screen_rect().height() - 110.0).clamp(300.0, 620.0),
         );
-        egui::Window::new("Réglages")
+        egui::Window::new(tr("Réglages"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -2970,7 +2977,7 @@ impl App {
                 ui.vertical(|ui| {
                     ui.set_width(170.0);
                     ui.spacing_mut().item_spacing.y = 4.0;
-                    for (i, label) in ["Apparence", "Sons", "Voix et micro", "Partage d'écran", "Tchat et pokes", "Mes appareils"].iter().enumerate() {
+                    for (i, label) in [tr("Apparence"), tr("Sons"), tr("Voix et micro"), tr("Partage d'écran"), tr("Tchat et pokes"), tr("Mes appareils")].iter().enumerate() {
                         let text = if tab == i { bold(*label, 14.5) } else { RichText::new(*label).color(pal().dim).size(14.5) };
                         let b = egui::Button::new(text).min_size(egui::vec2(170.0, 34.0));
                         if tinted(ui, true, ghost(tab == i), b).clicked() {
@@ -2985,7 +2992,18 @@ impl App {
                 ui.set_width(ui.available_width() - 8.0);
                 let s = &mut self.settings;
                 if tab == 0 {
-                ui.heading("Apparence");
+                ui.heading(tr("Langue"));
+                ui.horizontal(|ui| {
+                    for (id, label) in [("auto", tr("Langue du système")), ("fr", "Français"), ("en", "English")] {
+                        if ui.selectable_label(s.language == id, label).clicked() && s.language != id {
+                            s.language = id.to_string();
+                            i18n::set(&s.language);
+                            changed = true;
+                        }
+                    }
+                });
+                ui.add_space(10.0);
+                ui.heading(tr("Apparence"));
                 ui.horizontal_wrapped(|ui| {
                     for t in &theme::THEMES {
                         let selected = s.theme == t.id;
@@ -3005,7 +3023,7 @@ impl App {
                         ui.painter().text(
                             rect.min + egui::vec2(44.0, 38.0),
                             egui::Align2::LEFT_CENTER,
-                            t.name,
+                            tr(t.name),
                             egui::FontId::proportional(11.0),
                             t.text,
                         );
@@ -3015,7 +3033,7 @@ impl App {
                             egui::Stroke::new(2.0_f32, if selected { pal().accent } else { pal().line }),
                             egui::StrokeKind::Inside,
                         );
-                        if r.on_hover_text(t.name).clicked() && !selected {
+                        if r.on_hover_text(tr(t.name)).clicked() && !selected {
                             s.theme = t.id.to_string();
                             theme_changed = true;
                             changed = true;
@@ -3025,25 +3043,25 @@ impl App {
 
                 }
                 if tab == 1 {
-                ui.heading("Sons de notification");
-                changed |= ui.checkbox(&mut s.sounds, "Activer les sons").changed();
+                ui.heading(tr("Sons de notification"));
+                changed |= ui.checkbox(&mut s.sounds, tr("Activer les sons")).changed();
                 ui.add_enabled_ui(s.sounds, |ui| {
                     changed |= ui
-                        .add(egui::Slider::new(&mut s.sound_volume, 0.1..=1.5).text("Volume des sons"))
+                        .add(egui::Slider::new(&mut s.sound_volume, 0.1..=1.5).text(tr("Volume des sons")))
                         .changed();
                     changed |= ui
-                        .checkbox(&mut s.sound_presence, "Arrivées et départs dans mon canal")
+                        .checkbox(&mut s.sound_presence, tr("Arrivées et départs dans mon canal"))
                         .changed();
                     changed |= ui
-                        .checkbox(&mut s.sound_messages, "Nouveaux messages")
+                        .checkbox(&mut s.sound_messages, tr("Nouveaux messages"))
                         .changed();
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("Écouter :").color(pal().dim).small());
+                        ui.label(RichText::new(tr("Écouter :")).color(pal().dim).small());
                         for (sound, label) in [
-                            (Sound::Join, "arrivée"),
-                            (Sound::Leave, "départ"),
+                            (Sound::Join, tr("arrivée")),
+                            (Sound::Leave, tr("départ")),
                             (Sound::Message, "message"),
-                            (Sound::Mute, "micro coupé"),
+                            (Sound::Mute, tr("micro coupé")),
                             (Sound::Friend, "ami"),
                         ] {
                             if ui.small_button(label).clicked() {
@@ -3053,7 +3071,7 @@ impl App {
                     });
                     if !connected {
                         ui.label(
-                            RichText::new("L'écoute fonctionne une fois connecté à un serveur.")
+                            RichText::new(tr("L'écoute fonctionne une fois connecté à un serveur."))
                                 .color(pal().dim)
                                 .small(),
                         );
@@ -3062,12 +3080,12 @@ impl App {
 
                 }
                 if tab == 2 {
-                ui.heading("Voix");
+                ui.heading(tr("Voix"));
                 ui.horizontal(|ui| {
                     for (mode, label) in [
-                        (TransmitMode::Vad, "Détection de la voix"),
-                        (TransmitMode::PushToTalk, "Appuyer pour parler"),
-                        (TransmitMode::Continuous, "Continu"),
+                        (TransmitMode::Vad, tr("Détection de la voix")),
+                        (TransmitMode::PushToTalk, tr("Appuyer pour parler")),
+                        (TransmitMode::Continuous, tr("Continu")),
                     ] {
                         changed |= ui.selectable_value(&mut s.mode, mode, label).changed();
                     }
@@ -3076,8 +3094,8 @@ impl App {
                     changed |= ui
                         .add(
                             egui::Slider::new(&mut s.vad_db, -70..=-10)
-                                .suffix(" dB")
-                                .text("Seuil de déclenchement"),
+                                .suffix(tr(" dB"))
+                                .text(tr("Seuil de déclenchement")),
                         )
                         .changed();
                     let level = self.controls.input_level_db.load(Ordering::Relaxed);
@@ -3085,15 +3103,15 @@ impl App {
                     let color = if level > s.vad_db { pal().green } else { Color32::from_gray(110) };
                     ui.add(egui::ProgressBar::new(frac).fill(color).desired_height(8.0))
                         .on_hover_text(
-                            "Niveau du micro (visible une fois connecté). Vert : vous êtes entendu.",
+                            tr("Niveau du micro (visible une fois connecté). Vert : vous êtes entendu."),
                         );
                 }
                 if s.mode == TransmitMode::PushToTalk {
                     ui.horizontal(|ui| {
                         if ptt::GLOBAL {
-                            ui.label("Touche :");
+                            ui.label(tr("Touche :"));
                             if self.capturing_key {
-                                ui.label(RichText::new("appuyez sur une touche…").color(pal().accent));
+                                ui.label(RichText::new(tr("appuyez sur une touche…")).color(pal().accent));
                                 if let Some(vk) = ptt::any_down() {
                                     s.ptt_key = vk;
                                     self.capturing_key = false;
@@ -3102,40 +3120,40 @@ impl App {
                                 ui.ctx().request_repaint_after(Duration::from_millis(30));
                             } else {
                                 ui.label(RichText::new(ptt::key_name(s.ptt_key)).strong());
-                                if ui.button("Changer…").clicked() {
+                                if ui.button(tr("Changer…")).clicked() {
                                     self.capturing_key = true;
                                 }
                             }
                         } else {
-                            ui.label("Touche : F9 (quand la fenêtre est au premier plan)");
+                            ui.label(tr("Touche : F9 (quand la fenêtre est au premier plan)"));
                         }
                     });
                 }
                 changed |= ui
-                    .add(egui::Slider::new(&mut s.volume, 0.0..=2.0).text("Volume de sortie"))
+                    .add(egui::Slider::new(&mut s.volume, 0.0..=2.0).text(tr("Volume de sortie")))
                     .changed();
 
                 ui.add_space(10.0);
-                ui.heading("Périphériques");
+                ui.heading(tr("Périphériques"));
                 ui.label(
-                    RichText::new("Pris en compte à la prochaine connexion.").color(pal().dim).small(),
+                    RichText::new(tr("Pris en compte à la prochaine connexion.")).color(pal().dim).small(),
                 );
                 if let Some((inputs, outputs)) = &self.devices {
-                    changed |= device_combo(ui, "Micro", &mut s.input_device, inputs);
-                    changed |= device_combo(ui, "Sortie", &mut s.output_device, outputs);
+                    changed |= device_combo(ui, tr("Micro"), &mut s.input_device, inputs);
+                    changed |= device_combo(ui, tr("Sortie"), &mut s.output_device, outputs);
                 }
                 changed |=
-                    ui.checkbox(&mut s.denoise, "Suppression du bruit de fond (RNNoise)").changed();
+                    ui.checkbox(&mut s.denoise, tr("Suppression du bruit de fond (RNNoise)")).changed();
                 ui.horizontal(|ui| {
-                    ui.label("Qualité de la voix");
+                    ui.label(tr("Qualité de la voix"));
                     egui::ComboBox::from_id_salt("bitrate")
-                        .selected_text(format!("{} kbit/s", s.bitrate / 1000))
+                        .selected_text(tf!("{} kbit/s", s.bitrate / 1000))
                         .show_ui(ui, |ui| {
                             for (b, label) in [
-                                (24_000, "24 kbit/s (économe)"),
-                                (48_000, "48 kbit/s (recommandé)"),
-                                (64_000, "64 kbit/s (haute qualité)"),
-                                (96_000, "96 kbit/s (musique)"),
+                                (24_000, tr("24 kbit/s (économe)")),
+                                (48_000, tr("48 kbit/s (recommandé)")),
+                                (64_000, tr("64 kbit/s (haute qualité)")),
+                                (96_000, tr("96 kbit/s (musique)")),
                             ] {
                                 changed |= ui.selectable_value(&mut s.bitrate, b, label).changed();
                             }
@@ -3144,15 +3162,15 @@ impl App {
 
                 }
                 if tab == 3 {
-                ui.heading("Partage d'écran");
+                ui.heading(tr("Partage d'écran"));
                 ui.horizontal(|ui| {
-                    ui.label("Résolution");
-                    for (h, label) in [(720, "720p"), (1080, "1080p"), (0, "Native")] {
+                    ui.label(tr("Résolution"));
+                    for (h, label) in [(720, "720p"), (1080, "1080p"), (0, tr("Native"))] {
                         changed |= ui.selectable_value(&mut s.share_height, h, label).changed();
                     }
                 });
                 ui.horizontal(|ui| {
-                    ui.label("Images par seconde");
+                    ui.label(tr("Images par seconde"));
                     for fps in [5, 10, 15, 30] {
                         changed |=
                             ui.selectable_value(&mut s.share_fps, fps, fps.to_string()).changed();
@@ -3161,18 +3179,18 @@ impl App {
 
                 }
                 if tab == 4 {
-                ui.heading("Chat");
+                ui.heading(tr("Chat"));
                 changed |= ui
-                    .checkbox(&mut s.auto_download_images, "Afficher automatiquement les images")
+                    .checkbox(&mut s.auto_download_images, tr("Afficher automatiquement les images"))
                     .changed();
-                changed |= ui.checkbox(&mut s.accept_pokes, "Accepter les pokes").on_hover_text("Décochez pour ne plus être dérangé : personne ne pourra vous poker").changed();
-                changed |= ui.add_enabled(s.accept_pokes, egui::Checkbox::new(&mut s.poke_shake, "Un poke fait trembler la fenêtre")).changed();
+                changed |= ui.checkbox(&mut s.accept_pokes, tr("Accepter les pokes")).on_hover_text(tr("Décochez pour ne plus être dérangé : personne ne pourra vous poker")).changed();
+                changed |= ui.add_enabled(s.accept_pokes, egui::Checkbox::new(&mut s.poke_shake, tr("Un poke fait trembler la fenêtre"))).changed();
                 ui.add_space(10.0);
-                ui.heading("Appels directs");
-                changed |= ui.checkbox(&mut s.direct_calls, "Appels directs entre amis (sans serveur)").on_hover_text("Ouvre un port sur votre box pour que vos amis puissent vous joindre directement. Seuls vos amis peuvent appeler.").changed();
+                ui.heading(tr("Appels directs"));
+                changed |= ui.checkbox(&mut s.direct_calls, tr("Appels directs entre amis (sans serveur)")).on_hover_text(tr("Ouvre un port sur votre box pour que vos amis puissent vous joindre directement. Seuls vos amis peuvent appeler.")).changed();
                 let (ok, status) = self.calls.status();
                 ui.label(RichText::new(status).color(if ok { pal().green } else { pal().dim }).small());
-                ui.label(RichText::new("Pour appeler : accueil, double-clic sur un ami. La conversation va directement d'un PC à l'autre, chiffrée de bout en bout.").color(pal().dim).small());
+                ui.label(RichText::new(tr("Pour appeler : accueil, double-clic sur un ami. La conversation va directement d'un PC à l'autre, chiffrée de bout en bout.")).color(pal().dim).small());
                 }
                 if tab == 5 {
                     self.ui_account(ui);
@@ -3241,14 +3259,14 @@ impl App {
                 match &mut dialog {
                     Dialog::None => keep = false,
                     Dialog::PrivilegeKey(key) => {
-                        ui.heading("Clé de privilège");
+                        ui.heading(tr("Clé de privilège"));
                         ui.label(
-                            "Collez la clé affichée par le serveur à son premier démarrage pour \
-                         devenir administrateur.",
+                            tr("Collez la clé affichée par le serveur à son premier démarrage pour \
+                         devenir administrateur."),
                         );
                         ui.add(egui::TextEdit::singleline(key).desired_width(f32::INFINITY));
                         let valid = !key.trim().is_empty();
-                        if buttons(ui, "Valider", valid, &mut keep) || (enter && valid) {
+                        if buttons(ui, tr("Valider"), valid, &mut keep) || (enter && valid) {
                             self.send(ClientMsg::UsePrivilegeKey {
                                 key: key.trim().to_string(),
                             });
@@ -3262,33 +3280,33 @@ impl App {
                         permanent,
                     } => {
                         ui.heading(if parent.is_some() {
-                            "Créer un sous-canal"
+                            tr("Créer un sous-canal")
                         } else {
-                            "Créer un canal"
+                            tr("Créer un canal")
                         });
-                        ui.label("Nom");
+                        ui.label(tr("Nom"));
                         ui.add(
                             egui::TextEdit::singleline(name)
                                 .char_limit(40)
                                 .desired_width(f32::INFINITY),
                         );
-                        ui.label("Mot de passe (facultatif)");
+                        ui.label(tr("Mot de passe (facultatif)"));
                         ui.add(
                             egui::TextEdit::singleline(password)
                                 .password(true)
                                 .desired_width(f32::INFINITY),
                         );
                         if admin {
-                            ui.checkbox(permanent, "Canal permanent");
+                            ui.checkbox(permanent, tr("Canal permanent"));
                         }
                         if !*permanent {
                             ui.label(
-                                RichText::new("Un canal temporaire disparaît quand il est vide.")
+                                RichText::new(tr("Un canal temporaire disparaît quand il est vide."))
                                     .color(pal().dim)
                                     .small(),
                             );
                         }
-                        if buttons(ui, "Créer", !name.trim().is_empty(), &mut keep) {
+                        if buttons(ui, tr("Créer"), !name.trim().is_empty(), &mut keep) {
                             self.send(ClientMsg::CreateChannel {
                                 name: name.trim().to_string(),
                                 parent: *parent,
@@ -3307,34 +3325,34 @@ impl App {
                         password,
                         limit,
                     } => {
-                        ui.heading("Modifier le canal");
-                        ui.label("Nom");
+                        ui.heading(tr("Modifier le canal"));
+                        ui.label(tr("Nom"));
                         ui.add(
                             egui::TextEdit::singleline(name)
                                 .char_limit(40)
                                 .desired_width(f32::INFINITY),
                         );
-                        ui.label("Sujet (affiché au survol)");
+                        ui.label(tr("Sujet (affiché au survol)"));
                         ui.add(
                             egui::TextEdit::singleline(topic)
                                 .char_limit(200)
                                 .desired_width(f32::INFINITY),
                         );
-                        ui.label("Mot de passe");
+                        ui.label(tr("Mot de passe"));
                         if *protected && !*change_password {
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new("🔒 Ce canal est protégé.").color(pal().dim),
+                                    RichText::new(tr("🔒 Ce canal est protégé.")).color(pal().dim),
                                 );
-                                if ui.button("Changer ou retirer").clicked() {
+                                if ui.button(tr("Changer ou retirer")).clicked() {
                                     *change_password = true;
                                 }
                             });
                         } else {
                             let hint = if *protected {
-                                "Nouveau mot de passe (vide : le retirer)"
+                                tr("Nouveau mot de passe (vide : le retirer)")
                             } else {
-                                "Aucun (laisser vide pour un canal ouvert)"
+                                tr("Aucun (laisser vide pour un canal ouvert)")
                             };
                             let r = ui.add(
                                 egui::TextEdit::singleline(password)
@@ -3346,15 +3364,15 @@ impl App {
                                 *change_password = true;
                             }
                         }
-                        ui.label("Nombre de places (vide : illimité)");
+                        ui.label(tr("Nombre de places (vide : illimité)"));
                         ui.add(
                             egui::TextEdit::singleline(limit)
                                 .char_limit(4)
-                                .hint_text("Illimité")
+                                .hint_text(tr("Illimité"))
                                 .desired_width(90.0),
                         );
                         limit.retain(|c| c.is_ascii_digit());
-                        if buttons(ui, "Enregistrer", !name.trim().is_empty(), &mut keep) {
+                        if buttons(ui, tr("Enregistrer"), !name.trim().is_empty(), &mut keep) {
                             self.send(ClientMsg::EditChannel {
                                 channel: *channel,
                                 name: name.trim().to_string(),
@@ -3367,14 +3385,14 @@ impl App {
                         }
                     }
                     Dialog::ChannelPassword { channel, password } => {
-                        ui.heading("Canal protégé");
-                        ui.label("Mot de passe du canal");
+                        ui.heading(tr("Canal protégé"));
+                        ui.label(tr("Mot de passe du canal"));
                         ui.add(
                             egui::TextEdit::singleline(password)
                                 .password(true)
                                 .desired_width(f32::INFINITY),
                         );
-                        if buttons(ui, "Entrer", true, &mut keep) || enter {
+                        if buttons(ui, tr("Entrer"), true, &mut keep) || enter {
                             self.send(ClientMsg::JoinChannel {
                                 channel: *channel,
                                 password: Some(password.clone()),
@@ -3388,14 +3406,14 @@ impl App {
                             .as_ref()
                             .map(|v| v.nick(*client))
                             .unwrap_or_default();
-                        ui.heading(format!("Expulser {nick}"));
-                        ui.label("Motif (facultatif)");
+                        ui.heading(tf!("Expulser {}", nick));
+                        ui.label(tr("Motif (facultatif)"));
                         ui.add(
                             egui::TextEdit::singleline(reason)
                                 .char_limit(200)
                                 .desired_width(f32::INFINITY),
                         );
-                        if buttons(ui, "Expulser", true, &mut keep) {
+                        if buttons(ui, tr("Expulser"), true, &mut keep) {
                             self.send(ClientMsg::Kick {
                                 client: *client,
                                 reason: reason.clone(),
@@ -3413,25 +3431,25 @@ impl App {
                             .as_ref()
                             .map(|v| v.nick(*client))
                             .unwrap_or_default();
-                        ui.heading(format!("Bannir {nick}"));
-                        ui.label("Motif");
+                        ui.heading(tf!("Bannir {}", nick));
+                        ui.label(tr("Motif"));
                         ui.add(
                             egui::TextEdit::singleline(reason)
                                 .char_limit(200)
                                 .desired_width(f32::INFINITY),
                         );
                         ui.horizontal(|ui| {
-                            ui.label("Durée");
+                            ui.label(tr("Durée"));
                             for (m, label) in [
-                                (Some(60), "1 heure"),
-                                (Some(1440), "1 jour"),
-                                (Some(10080), "1 semaine"),
-                                (None, "Définitif"),
+                                (Some(60), tr("1 heure")),
+                                (Some(1440), tr("1 jour")),
+                                (Some(10080), tr("1 semaine")),
+                                (None, tr("Définitif")),
                             ] {
                                 ui.selectable_value(minutes, m, label);
                             }
                         });
-                        if buttons(ui, "Bannir", true, &mut keep) {
+                        if buttons(ui, tr("Bannir"), true, &mut keep) {
                             self.send(ClientMsg::Ban {
                                 client: *client,
                                 reason: reason.clone(),
@@ -3441,7 +3459,7 @@ impl App {
                         }
                     }
                     Dialog::Rules { text, hash } => {
-                        ui.heading("Règlement du serveur");
+                        ui.heading(tr("Règlement du serveur"));
                         egui::ScrollArea::vertical()
                             .max_height(300.0)
                             .show(ui, |ui| {
@@ -3450,7 +3468,7 @@ impl App {
                         ui.separator();
                         ui.horizontal(|ui| {
                             let accept =
-                                egui::Button::new(RichText::new("J'accepte").color(Color32::WHITE));
+                                egui::Button::new(RichText::new(tr("J'accepte")).color(Color32::WHITE));
                             if tinted(ui, true, pal().accent, accept).clicked() {
                                 if let Some(v) = &self.view {
                                     self.settings
@@ -3460,25 +3478,25 @@ impl App {
                                 }
                                 keep = false;
                             }
-                            if ui.button("Refuser et quitter le serveur").clicked() {
+                            if ui.button(tr("Refuser et quitter le serveur")).clicked() {
                                 keep = false;
                                 leave = true;
                             }
                         });
                     }
                     Dialog::AddFriend(input) => {
-                        ui.heading("Ajouter un ami");
+                        ui.heading(tr("Ajouter un ami"));
                         ui.label(
-                        "Saisissez son tag, par exemple TOMAZKI#EUW99. Il doit être connecté au \
-                         même serveur que vous : la demande lui est envoyée tout de suite.",
+                        tr("Saisissez son tag, par exemple TOMAZKI#EUW99. Il doit être connecté au \
+                         même serveur que vous : la demande lui est envoyée tout de suite."),
                     );
                         ui.add(
                             egui::TextEdit::singleline(input)
-                                .hint_text("PSEUDO#TAG")
+                                .hint_text(tr("PSEUDO#TAG"))
                                 .desired_width(f32::INFINITY),
                         );
                         let valid = input.contains('#') || input.trim().len() == 5;
-                        if buttons(ui, "Envoyer la demande", valid, &mut keep) || (enter && valid) {
+                        if buttons(ui, tr("Envoyer la demande"), valid, &mut keep) || (enter && valid) {
                             let wanted = input.trim().to_string();
                             let (name, tag) = match wanted.rsplit_once('#') {
                                 Some((n, t)) => {
@@ -3509,7 +3527,7 @@ impl App {
                                 keep = false;
                             }
                             None => self.toast(
-                                "Personne avec ce tag n'est connecté à ce serveur pour l'instant.",
+                                tr("Personne avec ce tag n'est connecté à ce serveur pour l'instant."),
                                 true,
                             ),
                         }
@@ -3522,32 +3540,32 @@ impl App {
                         password,
                     } => {
                         ui.heading(if original.is_some() {
-                            "Modifier le serveur"
+                            tr("Modifier le serveur")
                         } else {
-                            "Ajouter un serveur aux favoris"
+                            tr("Ajouter un serveur aux favoris")
                         });
-                        ui.label("Nom affiché");
+                        ui.label(tr("Nom affiché"));
                         ui.add(
                             egui::TextEdit::singleline(name)
                                 .char_limit(40)
-                                .hint_text("Le serveur des copains")
+                                .hint_text(tr("Le serveur des copains"))
                                 .desired_width(f32::INFINITY),
                         );
-                        ui.label("Adresse");
+                        ui.label(tr("Adresse"));
                         ui.add(
                             egui::TextEdit::singleline(address)
                                 .char_limit(80)
-                                .hint_text("82.64.10.20 ou mon-serveur.fr")
+                                .hint_text(tr("82.64.10.20 ou mon-serveur.fr"))
                                 .desired_width(f32::INFINITY),
                         );
-                        ui.label("Mot de passe (facultatif)");
+                        ui.label(tr("Mot de passe (facultatif)"));
                         ui.add(
                             egui::TextEdit::singleline(password)
                                 .password(true)
                                 .desired_width(f32::INFINITY),
                         );
                         let valid = !address.trim().is_empty();
-                        if buttons(ui, "Enregistrer", valid, &mut keep) || (enter && valid) {
+                        if buttons(ui, tr("Enregistrer"), valid, &mut keep) || (enter && valid) {
                             let addr = address
                                 .trim()
                                 .trim_start_matches("zogmate://")
@@ -3581,22 +3599,22 @@ impl App {
                             .as_ref()
                             .map(|v| v.nick(*client))
                             .unwrap_or_default();
-                        ui.heading(format!("Poker {nick}"));
+                        ui.heading(tf!("Poker {}", nick));
                         ui.label(
                             RichText::new(
-                                "Un son retentit chez lui et sa fenêtre tremble, sauf s'il a \
-                                 désactivé les pokes.",
+                                tr("Un son retentit chez lui et sa fenêtre tremble, sauf s'il a \
+                                 désactivé les pokes."),
                             )
                             .color(pal().dim),
                         );
                         let r = ui.add(
                             egui::TextEdit::singleline(message)
                                 .char_limit(100)
-                                .hint_text("Petit mot (facultatif) : « Tu viens ? »")
+                                .hint_text(tr("Petit mot (facultatif) : « Tu viens ? »"))
                                 .desired_width(f32::INFINITY),
                         );
                         r.request_focus();
-                        if buttons(ui, "👉  Poker", true, &mut keep) || enter {
+                        if buttons(ui, tr("👉  Poker"), true, &mut keep) || enter {
                             self.send(ClientMsg::Poke {
                                 client: *client,
                                 message: message.trim().to_string(),
@@ -3605,21 +3623,21 @@ impl App {
                         }
                     }
                     Dialog::ConfirmLeave => {
-                        ui.heading("Quitter le serveur ?");
-                        ui.label("Vous serez déconnecté du salon vocal.");
-                        if buttons(ui, "Se déconnecter", true, &mut keep) || enter {
+                        ui.heading(tr("Quitter le serveur ?"));
+                        ui.label(tr("Vous serez déconnecté du salon vocal."));
+                        if buttons(ui, tr("Se déconnecter"), true, &mut keep) || enter {
                             leave = true;
                         }
                     }
                     Dialog::Bans => {
-                        ui.heading("Bannissements");
+                        ui.heading(tr("Bannissements"));
                         let bans = self.view.as_ref().and_then(|v| v.bans.clone());
                         match bans {
                             None => {
                                 ui.spinner();
                             }
                             Some(b) if b.is_empty() => {
-                                ui.label("Personne n'est banni.");
+                                ui.label(tr("Personne n'est banni."));
                             }
                             Some(bans) => {
                                 egui::ScrollArea::vertical()
@@ -3627,29 +3645,26 @@ impl App {
                                     .show(ui, |ui| {
                                         for (i, b) in bans.iter().enumerate() {
                                             ui.horizontal(|ui| {
-                                                if ui.small_button("Lever").clicked() {
+                                                if ui.small_button(tr("Lever")).clicked() {
                                                     self.send(ClientMsg::Unban { index: i as u32 });
                                                 }
                                                 let until = match b.until {
-                                                    Some(u) => format!("jusqu'au {}", fmt_time(u)),
-                                                    None => "définitif".into(),
+                                                    Some(u) => tf!("jusqu'au {}", fmt_time(u)),
+                                                    None => tr("définitif").into(),
                                                 };
                                                 let reason = if b.reason.is_empty() {
-                                                    "sans motif"
+                                                    tr("sans motif")
                                                 } else {
                                                     &b.reason
                                                 };
-                                                ui.label(format!(
-                                                    "{} : {reason}, par {} ({until})",
-                                                    b.nickname, b.by
-                                                ));
+                                                ui.label(tf!("{} : {}, par {} ({})", b.nickname, reason, b.by, until));
                                             });
                                         }
                                     });
                             }
                         }
                         ui.add_space(6.0);
-                        if ui.button("Fermer").clicked() {
+                        if ui.button(tr("Fermer")).clicked() {
                             keep = false;
                         }
                     }
@@ -3678,23 +3693,23 @@ impl App {
         let p = pal();
         let (title, sub) = match &self.view {
             Some(v) if !v.perms.upload => (
-                "Envoi de fichiers désactivé".to_string(),
-                "Ce serveur n'accepte pas les fichiers.".to_string(),
+                tr("Envoi de fichiers désactivé").to_string(),
+                tr("Ce serveur n'accepte pas les fichiers.").to_string(),
             ),
             Some(v) => {
                 let dest = match v.tab {
                     ChatTab::Channel => format!("# {}", v.channel_name(v.my_channel())),
-                    ChatTab::Server => "Global".to_string(),
+                    ChatTab::Server => tr("Global").to_string(),
                     ChatTab::Dm(id) => format!("@ {}", v.nick(id)),
                 };
                 (
-                    format!("Déposez pour envoyer dans {dest}"),
-                    "Images, vidéos, sons ou tout autre fichier".to_string(),
+                    tf!("Déposez pour envoyer dans {}", dest),
+                    tr("Images, vidéos, sons ou tout autre fichier").to_string(),
                 )
             }
             None => (
-                "Rejoignez d'abord un serveur".to_string(),
-                "Les fichiers s'envoient dans une discussion.".to_string(),
+                tr("Rejoignez d'abord un serveur").to_string(),
+                tr("Les fichiers s'envoient dans une discussion.").to_string(),
             ),
         };
         let painter = ctx.layer_painter(egui::LayerId::new(
@@ -3947,29 +3962,30 @@ fn draw_channels(
             );
         }
         let r = r.on_hover_text(if current {
-            "Vous êtes ici".to_string()
+            tr("Vous êtes ici").to_string()
         } else if ch.topic.is_empty() {
-            "Double-cliquez pour rejoindre".to_string()
+            tr("Double-cliquez pour rejoindre").to_string()
         } else {
-            format!("{}\nDouble-cliquez pour rejoindre", ch.topic)
+            tf!("{}\nDouble-cliquez pour rejoindre", ch.topic)
         });
         if r.double_clicked() {
             actions.push(Action::Join(ch.id));
         }
         r.context_menu(|ui| {
-            if !current && ui.button("Rejoindre").clicked() {
+            if !current && ui.button(tr("Rejoindre")).clicked() {
                 actions.push(Action::Join(ch.id));
                 ui.close();
             }
-            if (admin || (staff && !ch.permanent)) && ui.button("Modifier le canal…").clicked() {
+            if (admin || (staff && !ch.permanent)) && ui.button(tr("Modifier le canal…")).clicked()
+            {
                 actions.push(Action::EditChannel(ch.id));
                 ui.close();
             }
-            if v.perms.create_channels && ui.button("Créer un sous-canal…").clicked() {
+            if v.perms.create_channels && ui.button(tr("Créer un sous-canal…")).clicked() {
                 actions.push(Action::CreateSub(ch.id));
                 ui.close();
             }
-            if staff && ui.button("Supprimer le canal").clicked() {
+            if staff && ui.button(tr("Supprimer le canal")).clicked() {
                 actions.push(Action::DeleteChannel(ch.id));
                 ui.close();
             }
@@ -4057,7 +4073,7 @@ fn draw_channels(
                 ui.painter().text(
                     live.center(),
                     egui::Align2::CENTER_CENTER,
-                    "ÉCRAN",
+                    tr("ÉCRAN"),
                     egui::FontId::new(9.5, egui::FontFamily::Name("bold".into())),
                     Color32::WHITE,
                 );
@@ -4088,16 +4104,16 @@ fn draw_channels(
                 zogmate_proto::tag_of(&c.identity),
                 if c.sharing && !is_me {
                     if current {
-                        "\nCliquez sur ÉCRAN pour regarder son partage"
+                        tr("\nCliquez sur ÉCRAN pour regarder son partage")
                     } else {
-                        "\nRejoignez son canal pour regarder son écran"
+                        tr("\nRejoignez son canal pour regarder son écran")
                     }
                 } else if is_me {
-                    "\nGlissez-vous sur un canal pour le rejoindre"
+                    tr("\nGlissez-vous sur un canal pour le rejoindre")
                 } else if movable {
-                    "\nDouble-clic : message privé · glissez-le sur un canal pour le déplacer"
+                    tr("\nDouble-clic : message privé · glissez-le sur un canal pour le déplacer")
                 } else {
-                    "\nDouble-clic : message privé"
+                    tr("\nDouble-clic : message privé")
                 }
             );
             let r = r.on_hover_text(tip);
@@ -4196,16 +4212,16 @@ fn draw_attachment(
                     .sense(egui::Sense::click());
                 let r = ui
                     .add(img)
-                    .on_hover_text(format!("{} (cliquer pour ouvrir)", f.name));
+                    .on_hover_text(tf!("{} (cliquer pour ouvrir)", f.name));
                 if r.clicked() {
                     actions.push((FileAct::Open, f.clone()));
                 }
                 r.context_menu(|ui| {
-                    if ui.button("Enregistrer sous…").clicked() {
+                    if ui.button(tr("Enregistrer sous…")).clicked() {
                         actions.push((FileAct::Save, f.clone()));
                         ui.close();
                     }
-                    if f.mime == "image/gif" && ui.button("★  Ajouter à mes GIF").clicked() {
+                    if f.mime == "image/gif" && ui.button(tr("★  Ajouter à mes GIF")).clicked() {
                         actions.push((FileAct::KeepGif, f.clone()));
                         ui.close();
                     }
@@ -4215,7 +4231,7 @@ fn draw_attachment(
             Some(ImgState::Loading) => {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new(format!("Chargement de {}…", f.name)).color(pal().dim));
+                    ui.label(RichText::new(tf!("Chargement de {}…", f.name)).color(pal().dim));
                 });
                 return;
             }
@@ -4274,16 +4290,16 @@ fn draw_attachment(
             egui::FontId::proportional(12.0),
             Color32::from_gray(210),
         );
-        let r = r.on_hover_text("Lire la vidéo (clic droit pour l'enregistrer)");
+        let r = r.on_hover_text(tr("Lire la vidéo (clic droit pour l'enregistrer)"));
         if r.clicked() {
             actions.push((FileAct::Play, f.clone()));
         }
         r.context_menu(|ui| {
-            if ui.button("Ouvrir avec le lecteur du système").clicked() {
+            if ui.button(tr("Ouvrir avec le lecteur du système")).clicked() {
                 actions.push((FileAct::Open, f.clone()));
                 ui.close();
             }
-            if ui.button("Enregistrer sous…").clicked() {
+            if ui.button(tr("Enregistrer sous…")).clicked() {
                 actions.push((FileAct::Save, f.clone()));
                 ui.close();
             }
@@ -4305,17 +4321,17 @@ fn draw_attachment(
                 ui.add_space(6.0);
                 if safe_to_open(f) {
                     let label = if f.is_image() {
-                        "Afficher"
+                        tr("Afficher")
                     } else if audio {
-                        "▶  Écouter"
+                        tr("▶  Écouter")
                     } else {
-                        "Ouvrir"
+                        tr("Ouvrir")
                     };
                     if tinted(ui, true, p.hover, egui::Button::new(label)).clicked() {
                         actions.push((FileAct::Open, f.clone()));
                     }
                 }
-                if tinted(ui, true, p.hover, egui::Button::new("⬇  Enregistrer")).clicked() {
+                if tinted(ui, true, p.hover, egui::Button::new(tr("⬇  Enregistrer"))).clicked() {
                     actions.push((FileAct::Save, f.clone()));
                 }
             });
@@ -4336,11 +4352,11 @@ fn device_combo(
             .selected_text(
                 value
                     .clone()
-                    .unwrap_or_else(|| "Par défaut du système".into()),
+                    .unwrap_or_else(|| tr("Par défaut du système").into()),
             )
             .show_ui(ui, |ui| {
                 changed |= ui
-                    .selectable_value(value, None, "Par défaut du système")
+                    .selectable_value(value, None, tr("Par défaut du système"))
                     .changed();
                 for n in names {
                     changed |= ui.selectable_value(value, Some(n.clone()), n).changed();
@@ -4359,7 +4375,7 @@ fn buttons(ui: &mut egui::Ui, ok: &str, enabled: bool, keep: &mut bool) -> bool 
         if tinted(ui, enabled, pal().accent, button).clicked() {
             confirmed = true;
         }
-        if ui.button("Annuler").clicked() {
+        if ui.button(tr("Annuler")).clicked() {
             *keep = false;
         }
     });
@@ -4381,17 +4397,17 @@ fn capitalize(s: &str) -> String {
 }
 
 fn fmt_size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["o", "Ko", "Mo", "Go"];
+    let units = [tr("o"), tr("Ko"), tr("Mo"), tr("Go")];
     let mut v = bytes as f64;
     let mut u = 0;
-    while v >= 1024.0 && u < UNITS.len() - 1 {
+    while v >= 1024.0 && u < units.len() - 1 {
         v /= 1024.0;
         u += 1;
     }
     if u == 0 {
-        format!("{bytes} o")
+        tf!("{} o", bytes)
     } else {
-        format!("{v:.1} {}", UNITS[u])
+        format!("{v:.1} {}", units[u])
     }
 }
 
@@ -4644,7 +4660,7 @@ fn person_row(
         .painter()
         .with_clip_rect(rect.shrink2(egui::vec2(4.0, 0.0)));
     let title = if friend {
-        format!("{name} ★")
+        tf!("{} ★", name)
     } else {
         name.to_string()
     };
@@ -4770,37 +4786,37 @@ fn user_menu(
             .color(p.dim),
     );
     ui.separator();
-    if ui.button("✉  Message privé").clicked() {
+    if ui.button(tr("✉  Message privé")).clicked() {
         actions.push(Action::OpenDm(c.id));
         ui.close();
     }
-    if c.sharing && current && ui.button("🖥  Regarder son écran").clicked() {
+    if c.sharing && current && ui.button(tr("🖥  Regarder son écran")).clicked() {
         actions.push(Action::Watch(c.id));
         ui.close();
     }
     if v.perms.poke
         && ui
-            .button("👉  Poke")
-            .on_hover_text("Attire son attention : un son, et sa fenêtre tremble")
+            .button(tr("👉  Poke"))
+            .on_hover_text(tr("Attire son attention : un son, et sa fenêtre tremble"))
             .clicked()
     {
         actions.push(Action::AskPoke(c.id));
         ui.close();
     }
     if friends.contains(&c.identity) {
-        if ui.button("Retirer des amis").clicked() {
+        if ui.button(tr("Retirer des amis")).clicked() {
             actions.push(Action::RemoveFriend(c.identity.clone()));
             ui.close();
         }
     } else if v.sent_requests.contains(&c.id) {
-        ui.add_enabled(false, egui::Button::new("Demande d'ami envoyée"));
-    } else if ui.button("★  Ajouter en ami").clicked() {
+        ui.add_enabled(false, egui::Button::new(tr("Demande d'ami envoyée")));
+    } else if ui.button(tr("★  Ajouter en ami")).clicked() {
         actions.push(Action::AddFriend(c.id));
         ui.close();
     }
     if let Ok(mut vols) = controls.user_volume.lock() {
         let mut vol = vols.get(&c.id).copied().unwrap_or(1.0);
-        let slider = egui::Slider::new(&mut vol, 0.0..=2.0).text("Volume");
+        let slider = egui::Slider::new(&mut vol, 0.0..=2.0).text(tr("Volume"));
         if ui.add(slider).changed() {
             vols.insert(c.id, vol);
         }
@@ -4810,7 +4826,7 @@ fn user_menu(
         ui.separator();
     }
     if can_move(v, c) {
-        ui.menu_button("Déplacer vers", |ui| {
+        ui.menu_button(tr("Déplacer vers"), |ui| {
             for target in v.channels.values().filter(|t| t.id != c.channel) {
                 if ui.button(&target.name).clicked() {
                     actions.push(Action::Move(c.id, target.id));
@@ -4819,16 +4835,16 @@ fn user_menu(
             }
         });
     }
-    if below && v.perms.kick && ui.button("Expulser…").clicked() {
+    if below && v.perms.kick && ui.button(tr("Expulser…")).clicked() {
         actions.push(Action::Kick(c.id));
         ui.close();
     }
-    if below && v.perms.ban && ui.button("Bannir…").clicked() {
+    if below && v.perms.ban && ui.button(tr("Bannir…")).clicked() {
         actions.push(Action::Ban(c.id));
         ui.close();
     }
     if my_role == Role::Admin {
-        ui.menu_button("Rôle", |ui| {
+        ui.menu_button(tr("Rôle"), |ui| {
             for role in [Role::Member, Role::Moderator, Role::Admin] {
                 if ui.radio(c.role == role, v.role_name(role)).clicked() {
                     actions.push(Action::SetRole(c.id, role));

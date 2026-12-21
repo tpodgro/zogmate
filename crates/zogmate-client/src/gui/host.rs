@@ -1,6 +1,7 @@
 //! Hébergement d'un serveur directement dans l'application : le serveur
 //! tourne dans ce processus, sans terminal ni second programme.
 
+use super::i18n::tr;
 use eframe::egui;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -50,11 +51,17 @@ impl Hosting {
         let cfg = if cfg_path.exists() {
             Config::load_or_create(&cfg_path).unwrap_or_default()
         } else {
-            Config {
-                name: format!("Serveur de {}", nickname.trim()),
-                motd: "Bienvenue !".into(),
+            // Premier serveur : canaux de départ dans la langue de l'interface.
+            let mut cfg = Config {
+                name: tf!("Serveur de {}", nickname.trim()),
+                motd: tr("Bienvenue !").into(),
                 ..Config::default()
+            };
+            for channel in &mut cfg.channels {
+                channel.name = crate::i18n::td(&channel.name);
+                channel.parent = channel.parent.as_deref().map(crate::i18n::td);
             }
+            cfg
         };
         Self {
             state: Arc::new(Mutex::new(HostState::Stopped)),
@@ -104,7 +111,7 @@ impl Hosting {
 
     pub fn save_config(&mut self) {
         if let Err(e) = self.cfg.save(&self.cfg_path) {
-            self.log(format!("Configuration non enregistrée : {e:#}"));
+            self.log(tf!("Configuration non enregistrée : {}", format!("{e:#}")));
         }
     }
 
@@ -118,7 +125,7 @@ impl Hosting {
         }
         self.save_config();
         self.known.clear();
-        self.log("Démarrage du serveur…");
+        self.log(tr("Démarrage du serveur…"));
         let cfg = self.cfg.clone();
         let data_dir = cfg.data_path(&self.cfg_path);
         let state = self.state.clone();
@@ -187,7 +194,7 @@ impl Hosting {
     pub fn stop(&mut self) {
         if let Some(tx) = self.stop.take() {
             let _ = tx.send(());
-            self.log("Serveur arrêté.");
+            self.log(tr("Serveur arrêté."));
         }
         if matches!(self.state(), HostState::Failed(_))
             && let Ok(mut g) = self.state.lock()
@@ -219,10 +226,10 @@ impl Hosting {
             .map(|c| c.1.clone())
             .collect();
         for n in joined {
-            self.log(format!("{n} s'est connecté"));
+            self.log(tf!("{} s'est connecté", n));
         }
         for n in left {
-            self.log(format!("{n} s'est déconnecté"));
+            self.log(tf!("{} s'est déconnecté", n));
         }
         self.known = now;
         let s = run.server.settings();

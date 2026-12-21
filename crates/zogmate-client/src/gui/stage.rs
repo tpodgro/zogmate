@@ -2,6 +2,7 @@
 //! « scène » où l'on regarde un ou plusieurs partages avec une disposition
 //! réglable (grille, colonnes, lignes, focus).
 
+use super::i18n::tr;
 use super::player::bar;
 use super::theme::{self, bold, pal};
 use super::{App, buttons, tinted};
@@ -110,7 +111,7 @@ fn load_sources(ctx: &egui::Context) -> mpsc::Receiver<Vec<SourceInfo>> {
                 0,
                 SourceInfo {
                     source: Source::Pattern,
-                    title: "Mire de test".into(),
+                    title: tr("Mire de test").into(),
                     detail: "640 × 360".into(),
                     pid: 0,
                     thumb: Some(screen::thumbnail(&screen::test_pattern(640, 360, 3), 320)),
@@ -187,11 +188,11 @@ impl App {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 ui.set_width(700.0);
                 ui.horizontal(|ui| {
-                    ui.heading("Que voulez-vous partager ?");
+                    ui.heading(tr("Que voulez-vous partager ?"));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .button("Actualiser")
-                            .on_hover_text("Relire la liste des écrans et des fenêtres ouvertes")
+                            .button(tr("Actualiser"))
+                            .on_hover_text(tr("Relire la liste des écrans et des fenêtres ouvertes"))
                             .clicked()
                         {
                             reload = true;
@@ -202,10 +203,10 @@ impl App {
                     ui.add_space(40.0);
                     ui.vertical_centered(|ui| {
                         ui.spinner();
-                        ui.label(RichText::new("Recherche des écrans et des fenêtres…").color(p.dim));
+                        ui.label(RichText::new(tr("Recherche des écrans et des fenêtres…")).color(p.dim));
                     });
                     ui.add_space(40.0);
-                    if ui.button("Annuler").clicked() {
+                    if ui.button(tr("Annuler")).clicked() {
                         keep = false;
                     }
                     return;
@@ -216,8 +217,8 @@ impl App {
                     items.iter().filter(|i| is_window(i.info.source)).count(),
                 ];
                 ui.horizontal(|ui| {
-                    for (i, label) in ["Écrans", "Applications"].into_iter().enumerate() {
-                        let text = format!("{label}  {}", counts[i]);
+                    for (i, label) in [tr("Écrans"), tr("Applications")].into_iter().enumerate() {
+                        let text = tf!("{}  {}", label, counts[i]);
                         if ui.selectable_label(picker.tab == i, text).clicked() && picker.tab != i {
                             picker.tab = i;
                             // Le choix suit l'onglet affiché.
@@ -242,11 +243,11 @@ impl App {
                             ui.add_space(30.0);
                             ui.vertical_centered(|ui| {
                                 ui.label(RichText::new(if picker.tab == 1 {
-                                    "Aucune fenêtre ouverte à partager. Une fenêtre réduite dans \
+                                    tr("Aucune fenêtre ouverte à partager. Une fenêtre réduite dans \
                                      la barre des tâches n'apparaît pas : affichez-la puis \
-                                     cliquez sur Actualiser."
+                                     cliquez sur Actualiser.")
                                 } else {
-                                    "Aucun écran trouvé."
+                                    tr("Aucun écran trouvé.")
                                 })
                                 .color(p.dim));
                             });
@@ -272,42 +273,35 @@ impl App {
                 let can_sound = sound_available(picker.selected);
                 ui.add_enabled_ui(can_sound, |ui| {
                     let mut on = picker.audio && can_sound;
-                    if ui.checkbox(&mut on, "Partager aussi le son").changed() {
+                    if ui.checkbox(&mut on, tr("Partager aussi le son")).changed() {
                         picker.audio = on;
                     }
                 });
                 let hint = if !can_sound {
-                    "Le son de l'ordinateur ne peut être partagé que depuis Windows pour le moment."
+                    tr("Le son de l'ordinateur ne peut être partagé que depuis Windows pour le moment.")
                         .to_string()
                 } else {
                     match chosen.map(|i| (&i.info, is_window(i.info.source))) {
-                        Some((info, true)) if !info.detail.is_empty() => format!(
-                            "Les spectateurs entendront uniquement le son de {}.",
-                            info.detail
-                        ),
+                        Some((info, true)) if !info.detail.is_empty() => tf!("Les spectateurs entendront uniquement le son de {}.", info.detail),
                         Some((_, true)) => {
-                            "Les spectateurs entendront uniquement le son de cette application."
+                            tr("Les spectateurs entendront uniquement le son de cette application.")
                                 .to_string()
                         }
-                        _ => "Les spectateurs entendront tout le son de l'ordinateur, sauf les \
-                              voix de Zogmate."
+                        _ => tr("Les spectateurs entendront tout le son de l'ordinateur, sauf les \
+                              voix de Zogmate.")
                             .to_string(),
                     }
                 };
                 ui.label(RichText::new(hint).color(p.dim).size(12.5));
                 ui.label(
-                    RichText::new(format!(
-                        "Qualité : {} · {} images par seconde (modifiable dans Réglages, Partage d'écran).",
-                        match self.settings.share_height {
-                            0 => "résolution d'origine".to_string(),
+                    RichText::new(tf!("Qualité : {} · {} images par seconde (modifiable dans Réglages, Partage d'écran).", match self.settings.share_height {
+                            0 => tr("résolution d'origine").to_string(),
                             h => format!("{h}p"),
-                        },
-                        self.settings.share_fps
-                    ))
+                        }, self.settings.share_fps))
                     .color(p.dim)
                     .size(12.5),
                 );
-                if buttons(ui, "Partager", chosen.is_some(), &mut keep) {
+                if buttons(ui, tr("Partager"), chosen.is_some(), &mut keep) {
                     start = true;
                 }
             });
@@ -328,7 +322,7 @@ impl App {
             let audio = picker.audio && sound_available(Some(source));
             self.settings.share_audio = picker.audio;
             self.settings.save();
-            self.stage.sharing = Some((item.info.title.clone(), audio));
+            self.stage.sharing = Some((source_texts(&item.info).0, audio));
             self.cmd(Command::StartShare(ShareOptions {
                 source,
                 audio,
@@ -437,15 +431,15 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(bold(
                 match total {
-                    1 => "Partage d'écran".to_string(),
-                    n => format!("{n} partages d'écran"),
+                    1 => tr("Partage d'écran").to_string(),
+                    n => tf!("{} partages d'écran", n),
                 },
                 14.5,
             ));
             if self.stage.solo.is_some() && total > 1 {
                 if ui
-                    .button("Tout afficher")
-                    .on_hover_text("Revenir à tous les partages")
+                    .button(tr("Tout afficher"))
+                    .on_hover_text(tr("Revenir à tous les partages"))
                     .clicked()
                 {
                     self.stage.solo = None;
@@ -454,8 +448,8 @@ impl App {
                 ui.add_space(6.0);
                 for (l, label, tip) in LAYOUTS {
                     if ui
-                        .selectable_label(layout == l, label)
-                        .on_hover_text(tip)
+                        .selectable_label(layout == l, tr(label))
+                        .on_hover_text(tr(tip))
                         .clicked()
                     {
                         layout = l;
@@ -464,8 +458,8 @@ impl App {
             }
             for (id, name) in &others {
                 if ui
-                    .button(format!("＋ {name}"))
-                    .on_hover_text("Regarder aussi ce partage")
+                    .button(tf!("＋ {}", name))
+                    .on_hover_text(tr("Regarder aussi ce partage"))
                     .clicked()
                 {
                     watch_more.push(*id);
@@ -473,9 +467,9 @@ impl App {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (label, tip) = if self.stage.expanded {
-                    ("Réduire", "Réafficher le tchat sous les partages")
+                    (tr("Réduire"), tr("Réafficher le tchat sous les partages"))
                 } else {
-                    ("Agrandir", "Donner toute la place aux partages")
+                    (tr("Agrandir"), tr("Donner toute la place aux partages"))
                 };
                 if ui.button(label).on_hover_text(tip).clicked() {
                     self.stage.expanded = !self.stage.expanded;
@@ -601,7 +595,7 @@ impl App {
             if r.drag_stopped() {
                 self.settings.save();
             }
-            r.on_hover_text("Faites glisser pour régler la hauteur des partages");
+            r.on_hover_text(tr("Faites glisser pour régler la hauteur des partages"));
         }
 
         if let Some((a, b)) = swap {
@@ -661,7 +655,7 @@ impl App {
                 painter.text(
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
-                    "En attente de l'image…",
+                    tr("En attente de l'image…"),
                     egui::FontId::proportional(13.0),
                     Color32::from_gray(170),
                 );
@@ -751,21 +745,21 @@ impl App {
                     .on_hover_text(tip)
                     .clicked()
                 };
-                if small(ui, "✖", "Ne plus regarder ce partage") {
+                if small(ui, "✖", tr("Ne plus regarder ce partage")) {
                     act = TileAct::Close;
                 }
                 if self.stage.order.len() > 1 {
                     let (text, tip) = if self.stage.solo.is_some() {
-                        ("Tous", "Réafficher tous les partages")
+                        (tr("Tous"), tr("Réafficher tous les partages"))
                     } else {
-                        ("Seul", "Afficher ce partage seul (ou double clic)")
+                        (tr("Seul"), tr("Afficher ce partage seul (ou double clic)"))
                     };
                     if small(ui, text, tip) {
                         act = TileAct::Solo;
                     }
                 }
                 if rect.width() >= 300.0
-                    && let Some(v) = bar(ui, 70.0, volume / 1.5, "Volume du son de ce partage")
+                    && let Some(v) = bar(ui, 70.0, volume / 1.5, tr("Volume du son de ce partage"))
                 {
                     new_volume = Some(v * 1.5);
                 }
@@ -773,9 +767,9 @@ impl App {
                     ui,
                     if muted { "🔇" } else { "🔉" },
                     if muted {
-                        "Réactiver le son de ce partage"
+                        tr("Réactiver le son de ce partage")
                     } else {
-                        "Couper le son de ce partage"
+                        tr("Couper le son de ce partage")
                     },
                 ) {
                     new_volume = Some(if muted { 1.0 } else { 0.0 });
@@ -990,19 +984,32 @@ fn source_card(ui: &mut egui::Ui, item: &Item, selected: bool) -> egui::Response
         });
         painter.galley(pos, galley, color);
     };
+    let (title, detail) = source_texts(&item.info);
     text(
         rect.min + egui::vec2(8.0, 127.0),
-        &item.info.title,
+        &title,
         egui::FontId::new(13.5, egui::FontFamily::Name("bold".into())),
         p.strong,
     );
     text(
         rect.min + egui::vec2(8.0, 147.0),
-        &item.info.detail,
+        &detail,
         egui::FontId::proportional(12.0),
         p.dim,
     );
-    r.on_hover_text(&item.info.title)
+    r.on_hover_text(title)
+}
+
+/// Titre et détail d'une source dans la langue de l'interface. Les titres
+/// de fenêtres appartiennent aux applications : on n'y touche pas.
+fn source_texts(info: &screen::SourceInfo) -> (String, String) {
+    if matches!(info.source, Source::Window(_)) {
+        return (info.title.clone(), info.detail.clone());
+    }
+    (
+        super::i18n::td(&info.title),
+        info.detail.replace(" · principal", tr(" · principal")),
+    )
 }
 
 #[cfg(test)]

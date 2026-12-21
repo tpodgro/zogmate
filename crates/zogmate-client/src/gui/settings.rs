@@ -86,6 +86,8 @@ pub struct Settings {
     pub rendezvous: String,
     /// Appels directs entre amis (ouvre un port pour être joignable).
     pub direct_calls: bool,
+    /// Langue de l'interface : `auto` (celle du système), `fr` ou `en`.
+    pub language: String,
     /// Garder les appareils du même compte synchronisés.
     pub sync_devices: bool,
     /// Dernière modification des réglages partagés (secondes Unix).
@@ -128,6 +130,7 @@ impl Default for Settings {
             poke_shake: true,
             rendezvous: String::new(),
             direct_calls: true,
+            language: "auto".into(),
             sync_devices: false,
             account_updated: 0,
         }
@@ -171,6 +174,7 @@ impl Settings {
         s.stage_height = d.stage_height;
         s.sync_devices = false;
         s.account_updated = 0;
+        s.language = d.language;
         s.servers.retain(|b| !b.hosted);
         // « Vu pour la dernière fois » change sans cesse : chaque appareil
         // garde le sien.
@@ -195,6 +199,7 @@ impl Settings {
         r.vad_db = self.vad_db;
         r.stage_layout = self.stage_layout;
         r.stage_height = self.stage_height;
+        r.language = self.language.clone();
         r.sync_devices = self.sync_devices;
         r.account_updated = self.account_updated;
         let mut servers: Vec<Bookmark> =

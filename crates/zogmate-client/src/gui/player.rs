@@ -1,6 +1,7 @@
 //! Lecteur vidéo dans le fil de discussion (voir `zogmate_client::video`).
 
 use super::theme::pal;
+use crate::i18n::tr;
 use eframe::egui::{self, Color32, RichText};
 use std::path::Path;
 use zogmate_client::video::Player;
@@ -128,7 +129,7 @@ impl VideoUi {
                         let icon = if status.playing { "⏸" } else { "▶" };
                         if ui
                             .add(egui::Button::new(icon).frame(false))
-                            .on_hover_text("Lecture / pause")
+                            .on_hover_text(tr("Lecture / pause"))
                             .clicked()
                         {
                             self.toggle();
@@ -146,12 +147,12 @@ impl VideoUi {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
                                 .add(egui::Button::new("✖").frame(false))
-                                .on_hover_text("Fermer la vidéo")
+                                .on_hover_text(tr("Fermer la vidéo"))
                                 .clicked()
                             {
                                 close = true;
                             }
-                            if let Some(v) = bar(ui, 54.0, self.volume, "Volume") {
+                            if let Some(v) = bar(ui, 54.0, self.volume, tr("Volume")) {
                                 self.volume = v;
                                 self.player.set_volume(v);
                             }

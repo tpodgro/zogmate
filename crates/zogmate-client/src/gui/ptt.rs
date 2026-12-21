@@ -1,5 +1,6 @@
 //! Touche « appuyer pour parler ». Sous Windows elle est globale : elle
 //! fonctionne même quand Zogmate est en arrière-plan (en jeu, par exemple).
+use crate::i18n::tr;
 
 #[cfg(windows)]
 mod imp {
@@ -36,38 +37,38 @@ pub use imp::*;
 
 pub fn key_name(vk: u32) -> String {
     match vk {
-        0x02 => "Clic droit".into(),
-        0x04 => "Clic molette".into(),
-        0x05 => "Souris 4".into(),
-        0x06 => "Souris 5".into(),
-        0x08 => "Retour arrière".into(),
-        0x09 => "Tab".into(),
-        0x0D => "Entrée".into(),
-        0x14 => "Verr. Maj".into(),
-        0x1B => "Échap".into(),
-        0x20 => "Espace".into(),
-        0x21 => "Page préc.".into(),
-        0x22 => "Page suiv.".into(),
-        0x23 => "Fin".into(),
-        0x24 => "Début".into(),
-        0x25 => "Flèche gauche".into(),
-        0x26 => "Flèche haut".into(),
-        0x27 => "Flèche droite".into(),
-        0x28 => "Flèche bas".into(),
-        0x2D => "Inser".into(),
-        0x2E => "Suppr".into(),
+        0x02 => tr("Clic droit").into(),
+        0x04 => tr("Clic molette").into(),
+        0x05 => tr("Souris 4").into(),
+        0x06 => tr("Souris 5").into(),
+        0x08 => tr("Retour arrière").into(),
+        0x09 => tr("Tab").into(),
+        0x0D => tr("Entrée").into(),
+        0x14 => tr("Verr. Maj").into(),
+        0x1B => tr("Échap").into(),
+        0x20 => tr("Espace").into(),
+        0x21 => tr("Page préc.").into(),
+        0x22 => tr("Page suiv.").into(),
+        0x23 => tr("Fin").into(),
+        0x24 => tr("Début").into(),
+        0x25 => tr("Flèche gauche").into(),
+        0x26 => tr("Flèche haut").into(),
+        0x27 => tr("Flèche droite").into(),
+        0x28 => tr("Flèche bas").into(),
+        0x2D => tr("Inser").into(),
+        0x2E => tr("Suppr").into(),
         0x30..=0x39 | 0x41..=0x5A => char::from_u32(vk)
             .map(|c| c.to_string())
             .unwrap_or_default(),
-        0x60..=0x69 => format!("Pavé num. {}", vk - 0x60),
+        0x60..=0x69 => tf!("Pavé num. {}", vk - 0x60),
         0x70..=0x87 => format!("F{}", vk - 0x6F),
-        0xA0 => "Maj gauche".into(),
-        0xA1 => "Maj droite".into(),
-        0xA2 => "Ctrl gauche".into(),
-        0xA3 => "Ctrl droit".into(),
-        0xA4 => "Alt gauche".into(),
-        0xA5 => "Alt Gr".into(),
+        0xA0 => tr("Maj gauche").into(),
+        0xA1 => tr("Maj droite").into(),
+        0xA2 => tr("Ctrl gauche").into(),
+        0xA3 => tr("Ctrl droit").into(),
+        0xA4 => tr("Alt gauche").into(),
+        0xA5 => tr("Alt Gr").into(),
         0xC0 => "²".into(),
-        other => format!("Touche {other:#04X}"),
+        other => tf!("Touche {}", format!("{other:#04X}")),
     }
 }

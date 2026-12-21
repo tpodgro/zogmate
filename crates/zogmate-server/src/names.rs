@@ -458,9 +458,16 @@ mod tests {
             .enable_all()
             .build()
             .unwrap();
+        // Adresses de la boucle locale : Windows et macOS n'envoient pas
+        // vers 0.0.0.0.
+        let bootstrap: Vec<String> = testnet
+            .bootstrap
+            .iter()
+            .map(|n| n.replace("0.0.0.0", "127.0.0.1"))
+            .collect();
         rt.block_on(async {
-            let a = Directory::start(Some(&testnet.bootstrap)).unwrap();
-            let b = Directory::start(Some(&testnet.bootstrap)).unwrap();
+            let a = Directory::start(Some(&bootstrap)).unwrap();
+            let b = Directory::start(Some(&bootstrap)).unwrap();
             let secret = server_secret("K7QF2M9XPA");
             assert!(b.resolve(&secret).await.unwrap().is_empty());
             let addrs: Vec<SocketAddr> = vec!["82.64.10.20:9987".parse().unwrap()];
