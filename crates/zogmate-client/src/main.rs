@@ -54,7 +54,7 @@ fn main() -> eframe::Result {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn,mainline=off")),
         )
         .init();
 
@@ -343,11 +343,15 @@ struct App {
     focused: bool,
     ctx: egui::Context,
     page: Page,
-    /// Serveur hébergé dans l'application.
-    hosting: host::Hosting,
+    /// Serveurs hébergés dans l'application.
+    hostings: Vec<host::Hosting>,
+    /// Serveur hébergé affiché dans l'onglet « Héberger ».
+    host_sel: usize,
+    /// Confirmation de suppression du serveur hébergé affiché.
+    host_delete: bool,
     host_polled: Instant,
-    /// Connexion à lancer dès que le serveur hébergé a démarré.
-    pending_host_connect: bool,
+    /// Connexion à lancer dès que ce serveur hébergé (adresse locale) a démarré.
+    pending_host_connect: Option<String>,
     open_settings_after_join: bool,
     settings_tab: usize,
     wordmark: [egui::TextureHandle; 2],
@@ -404,7 +408,16 @@ impl App {
         let settings = Settings::load();
         i18n::set(&settings.language);
         theme::apply(ctx, &settings.theme);
-        let hosting = host::Hosting::new(&settings.nickname);
+        let mut settings = settings;
+        let hostings = host::Hosting::load_all(&settings.nickname);
+        // Favori d'un serveur hébergé qui n'existe plus sur ce PC.
+        let before = settings.servers.len();
+        settings
+            .servers
+            .retain(|b| !b.hosted || hostings.iter().any(|h| h.local_address() == b.address));
+        if settings.servers.len() != before {
+            settings.save();
+        }
         let controls = Controls::new(settings.mode, settings.vad_db, settings.volume);
         controls.set_sfx_volume(if settings.sounds {
             settings.sound_volume
@@ -469,9 +482,11 @@ impl App {
             focused: true,
             ctx: ctx.clone(),
             page: Page::Home,
-            hosting,
+            hostings,
+            host_sel: 0,
+            host_delete: false,
             host_polled: Instant::now(),
-            pending_host_connect: false,
+            pending_host_connect: None,
             open_settings_after_join: false,
             settings_tab: 0,
             wordmark,
@@ -522,22 +537,28 @@ impl App {
         }
         self.settings.save();
         self.connect_error = None;
-        // Un serveur hébergé par cette application démarre avec la connexion.
-        let hosted = server == self.hosting.local_address()
-            && self
-                .settings
+        // Un serveur hébergé par cette application ne démarre que si on le
+        // demande : arrêté, on ouvre sa page pour le démarrer (ou le supprimer).
+        let hosted = self.hosted_at(&server).filter(|_| {
+            self.settings
                 .servers
                 .iter()
-                .any(|b| b.address == server && b.hosted);
-        if hosted && self.hosting.running().is_none() {
-            if !self.hosting.active() {
-                self.start_hosting(ctx);
+                .any(|b| b.address == server && b.hosted)
+        });
+        if let Some(i) = hosted
+            && self.hostings[i].running().is_none()
+        {
+            if self.hostings[i].active() {
+                self.pending_host_connect = Some(server);
+                self.connecting = true;
+            } else {
+                self.host_sel = i;
+                self.host_delete = false;
+                self.page = Page::Host;
             }
-            self.pending_host_connect = true;
-            self.connecting = true;
             return;
         }
-        if self.hosting.running().is_some() && server == self.hosting.local_address() {
+        if self.hosted_running(&server).is_some() {
             // Notre propre serveur : son identité est sûre, même réinstallé.
             net::forget_server(&net::config_dir(), &server);
         }
@@ -566,7 +587,7 @@ impl App {
         self.session = None;
         self.view = None;
         self.connecting = false;
-        self.pending_host_connect = false;
+        self.pending_host_connect = None;
         self.dialog = Dialog::None;
         if self.page == Page::Server {
             self.page = Page::Home;
@@ -1484,7 +1505,13 @@ impl App {
             .map(|v| v.friend_requests.len())
             .unwrap_or(0)
             + self.calls.asks.len();
-        let hosting = self.hosting.active();
+        let hosting = self.hostings.iter().any(|h| h.active());
+        let online: Vec<String> = self
+            .hostings
+            .iter()
+            .filter(|h| h.running().is_some())
+            .map(|h| h.local_address())
+            .collect();
         let mut out = RailOut::default();
         let mut go_page: Option<Page> = None;
         let mut add = false;
@@ -1550,7 +1577,7 @@ impl App {
                                 icons: &self.icons,
                                 current: current.as_deref(),
                                 page,
-                                hosting,
+                                online: &online,
                             };
                             for (folder, members) in &items {
                                 if *folder == 0 {
@@ -1664,7 +1691,18 @@ impl App {
         server_ghost(ctx, &self.settings.servers);
         if let Some(i) = out.go {
             let b = self.settings.servers[i].clone();
-            if current.as_deref() == Some(b.address.as_str()) {
+            let stopped_here = b.hosted
+                && self
+                    .hosted_at(&b.address)
+                    .is_some_and(|h| !self.hostings[h].active());
+            if stopped_here {
+                // Mon serveur arrêté : sa page, pour le démarrer si je veux.
+                if let Some(h) = self.hosted_at(&b.address) {
+                    self.host_sel = h;
+                    self.host_delete = false;
+                }
+                self.page = Page::Host;
+            } else if current.as_deref() == Some(b.address.as_str()) {
                 self.page = Page::Server;
             } else {
                 self.disconnect();
@@ -2012,10 +2050,7 @@ impl App {
         let call = self.in_call();
         // Sur le serveur que j'héberge, l'invitation porte son nom public
         // (ou l'adresse Internet), pas l'adresse locale 127.0.0.1.
-        let mine = self
-            .hosting
-            .running()
-            .filter(|_| address == self.hosting.local_address());
+        let mine = self.hosted_running(&address);
         let invite = match &mine {
             Some(run) => run.name.as_ref().map(|(n, _)| n.clone()).or_else(|| {
                 let reach = run.reach.lock().ok()?.clone()?;
@@ -4938,7 +4973,8 @@ struct RailView<'a> {
     icons: &'a HashMap<String, Option<egui::TextureHandle>>,
     current: Option<&'a str>,
     page: Page,
-    hosting: bool,
+    /// Adresses locales des serveurs hébergés en ligne.
+    online: &'a [String],
 }
 
 impl RailView<'_> {
@@ -5037,7 +5073,11 @@ impl RailView<'_> {
         if connected {
             rail_badge(ui, rect.center() + egui::vec2(16.0, 16.0), "", p.green);
         } else if b.hosted {
-            let color = if self.hosting { p.green } else { p.dim };
+            let color = if self.online.contains(&b.address) {
+                p.green
+            } else {
+                p.dim
+            };
             rail_badge(ui, rect.center() + egui::vec2(16.0, 16.0), "⌂", color);
         }
         if let Some(d) = r.dnd_release_payload::<DragServer>() {
@@ -5052,10 +5092,10 @@ impl RailView<'_> {
             tf!(
                 "{}\nHébergé sur ce PC : {}",
                 label,
-                if self.hosting {
+                if self.online.contains(&b.address) {
                     tr("en ligne")
                 } else {
-                    tr("cliquez pour le démarrer et le rejoindre")
+                    tr("arrêté, cliquez pour l'ouvrir")
                 }
             )
         } else if connected {

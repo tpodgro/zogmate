@@ -34,43 +34,156 @@ pub struct Hosting {
     thread: Option<std::thread::JoinHandle<()>>,
     pub cfg: Config,
     pub cfg_path: PathBuf,
+    /// Dossier du serveur (configuration et données).
+    dir: PathBuf,
     /// Journal d'activité affiché dans l'onglet (heure, texte).
     pub journal: Vec<(String, String)>,
     known: Vec<(String, String)>,
+}
+
+/// Adresse locale d'un serveur hébergé sur ce port.
+pub fn local_address(port: u16) -> String {
+    if port == zogmate_proto::DEFAULT_PORT {
+        "127.0.0.1".into()
+    } else {
+        format!("127.0.0.1:{port}")
+    }
 }
 
 fn clock() -> String {
     chrono::Local::now().format("%H:%M").to_string()
 }
 
+/// Fichier de configuration d'un serveur hébergé, dans son dossier.
+const CONFIG_FILE: &str = "zogmate-server.toml";
+
+/// Numéro d'un dossier de serveur hébergé : « serveur » (1), « serveur-2 »…
+fn dir_number(name: &str) -> Option<u32> {
+    if name == "serveur" {
+        return Some(1);
+    }
+    name.strip_prefix("serveur-")?
+        .parse()
+        .ok()
+        .filter(|n| *n > 1)
+}
+
+fn dir_for(number: u32) -> PathBuf {
+    let base = zogmate_client::net::config_dir();
+    if number <= 1 {
+        base.join("serveur")
+    } else {
+        base.join(format!("serveur-{number}"))
+    }
+}
+
 impl Hosting {
-    pub fn new(nickname: &str) -> Self {
-        let cfg_path = zogmate_client::net::config_dir()
-            .join("serveur")
-            .join("zogmate-server.toml");
-        let cfg = if cfg_path.exists() {
-            Config::load_or_create(&cfg_path).unwrap_or_default()
-        } else {
-            // Premier serveur : canaux de départ dans la langue de l'interface.
-            let mut cfg = Config {
-                name: tf!("Serveur de {}", nickname.trim()),
-                motd: tr("Bienvenue !").into(),
-                ..Config::default()
-            };
-            for channel in &mut cfg.channels {
-                channel.name = crate::i18n::td(&channel.name);
-                channel.parent = channel.parent.as_deref().map(crate::i18n::td);
-            }
-            cfg
+    /// Les serveurs hébergés sur ce PC, chacun dans son dossier. Sans aucun
+    /// serveur, un brouillon (enregistré au premier démarrage).
+    pub fn load_all(nickname: &str) -> Vec<Hosting> {
+        let mut found: Vec<(u32, PathBuf)> = std::fs::read_dir(zogmate_client::net::config_dir())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let n = dir_number(&e.file_name().to_string_lossy())?;
+                let path = e.path();
+                path.join(CONFIG_FILE).is_file().then_some((n, path))
+            })
+            .collect();
+        found.sort();
+        let mut all: Vec<Hosting> = found
+            .into_iter()
+            .map(|(_, dir)| Self::open(dir, nickname))
+            .collect();
+        if all.is_empty() {
+            all.push(Self::fresh(nickname));
+        }
+        all
+    }
+
+    /// Premier serveur, pas encore enregistré.
+    pub fn fresh(nickname: &str) -> Self {
+        Self::draft(dir_for(1), nickname, zogmate_proto::DEFAULT_PORT, 1)
+    }
+
+    /// Un nouveau serveur, à côté des autres : dossier, port et nom libres.
+    pub fn create(existing: &[Hosting], nickname: &str) -> Hosting {
+        let number = existing.iter().map(|h| h.number()).max().unwrap_or(0) + 1;
+        let used: Vec<u16> = existing.iter().map(|h| h.cfg.bind.port()).collect();
+        let port = (zogmate_proto::DEFAULT_PORT..u16::MAX)
+            .find(|p| !used.contains(p))
+            .unwrap_or(zogmate_proto::DEFAULT_PORT);
+        let mut h = Self::draft(dir_for(number), nickname, port, existing.len() + 1);
+        h.save_config();
+        h
+    }
+
+    fn open(dir: PathBuf, nickname: &str) -> Self {
+        let cfg = Config::load_or_create(&dir.join(CONFIG_FILE)).unwrap_or_default();
+        let mut h = Self::draft(dir, nickname, cfg.bind.port(), 1);
+        h.cfg = cfg;
+        h
+    }
+
+    /// Serveur pas encore enregistré : canaux de départ dans la langue de
+    /// l'interface.
+    fn draft(dir: PathBuf, nickname: &str, port: u16, rank: usize) -> Self {
+        let mut name = tf!("Serveur de {}", nickname.trim());
+        if rank > 1 {
+            name = format!("{name} {rank}");
+        }
+        let mut cfg = Config {
+            name,
+            motd: tr("Bienvenue !").into(),
+            ..Config::default()
         };
+        cfg.bind.set_port(port);
+        for channel in &mut cfg.channels {
+            channel.name = crate::i18n::td(&channel.name);
+            channel.parent = channel.parent.as_deref().map(crate::i18n::td);
+        }
         Self {
             state: Arc::new(Mutex::new(HostState::Stopped)),
             stop: None,
             thread: None,
             cfg,
-            cfg_path,
+            cfg_path: dir.join(CONFIG_FILE),
+            dir,
             journal: Vec::new(),
             known: Vec::new(),
+        }
+    }
+
+    fn number(&self) -> u32 {
+        self.dir
+            .file_name()
+            .and_then(|n| dir_number(&n.to_string_lossy()))
+            .unwrap_or(1)
+    }
+
+    /// Arrête le serveur puis efface son dossier : configuration, identité,
+    /// historique et fichiers.
+    pub fn delete(mut self) -> std::io::Result<()> {
+        self.shutdown();
+        // Seulement un dossier de serveur hébergé, jamais autre chose.
+        let ours = self
+            .dir
+            .file_name()
+            .is_some_and(|n| dir_number(&n.to_string_lossy()).is_some());
+        if ours && self.dir.exists() {
+            std::fs::remove_dir_all(&self.dir)?;
+        }
+        Ok(())
+    }
+
+    /// Attend la fin du serveur (et la fermeture du port sur la box).
+    fn shutdown(&mut self) {
+        if let Some(tx) = self.stop.take() {
+            let _ = tx.send(());
+        }
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
         }
     }
 
@@ -94,12 +207,7 @@ impl Hosting {
 
     /// Adresse pour s'y connecter depuis ce PC.
     pub fn local_address(&self) -> String {
-        let port = self.cfg.bind.port();
-        if port == zogmate_proto::DEFAULT_PORT {
-            "127.0.0.1".into()
-        } else {
-            format!("127.0.0.1:{port}")
-        }
+        local_address(self.cfg.bind.port())
     }
 
     pub fn log(&mut self, text: impl Into<String>) {
@@ -248,11 +356,6 @@ impl Hosting {
 impl Drop for Hosting {
     fn drop(&mut self) {
         // Retire la redirection de port avant de quitter.
-        if let Some(tx) = self.stop.take() {
-            let _ = tx.send(());
-        }
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
+        self.shutdown();
     }
 }

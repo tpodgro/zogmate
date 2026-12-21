@@ -813,6 +813,16 @@ pub static EN: &[(&str, &str)] = &[
     ("La résolution et le nombre d'images par seconde sont choisis par {} (Réglages, Partage d'écran) : le même flux est envoyé à tous ceux qui regardent.", "The resolution and frame rate are chosen by {} (Settings, Screen sharing): the same stream is sent to everyone watching."),
     ("Pas encore d'amis. Cliquez sur ➕ et collez le code ami de quelqu'un, ou sur un serveur faites un clic droit sur lui puis « Ajouter en ami ».", "No friends yet. Click ➕ and paste someone's friend code, or on a server right-click them then “Add as friend”."),
     ("Personne avec ce tag n'est connecté au même serveur que vous. Demandez-lui son code ami : il fonctionne partout.", "Nobody with this tag is connected to the same server as you. Ask for their friend code: it works everywhere."),
+    ("Chaque serveur a ses salons, ses membres et son port", "Each server has its own channels, members and port"),
+    ("Efface ce serveur et tout son contenu de ce PC", "Erases this server and everything in it from this PC"),
+    ("Sans nom", "Untitled"),
+    ("Serveur « {} » supprimé.", "Server \"{}\" deleted."),
+    ("Suppression incomplète : {}", "Deletion incomplete: {}"),
+    ("Supprimer définitivement", "Delete permanently"),
+    ("Supprimer « {} » ? Le serveur s'arrête, et ses salons, rôles, messages, fichiers et son identité sont effacés de ce PC. C'est définitif.", "Delete \"{}\"? The server stops, and its channels, roles, messages, files and identity are erased from this PC. This cannot be undone."),
+    ("arrêté, cliquez pour l'ouvrir", "stopped, click to open it"),
+    ("+  Héberger un autre serveur", "+  Host another server"),
+    ("🗑  Supprimer ce serveur", "🗑  Delete this server"),
 ];
 
 #[rustfmt::skip]

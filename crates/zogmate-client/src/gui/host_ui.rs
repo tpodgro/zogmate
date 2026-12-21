@@ -1,67 +1,133 @@
 //! Onglet « Héberger » : démarrer, partager et surveiller son serveur.
 
-use super::host::HostState;
+use super::host::{HostRun, HostState, Hosting, local_address};
 use super::i18n::tr;
 use super::theme::{self, bold, pal};
 use super::{App, Page, avatar, card, tinted};
 use eframe::egui::{self, Color32, RichText};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 impl App {
-    /// Démarre l'hébergement (le propriétaire devient administrateur).
-    pub(super) fn start_hosting(&mut self, ctx: &egui::Context) {
+    /// Le serveur hébergé affiché dans l'onglet « Héberger ».
+    pub(super) fn host_index(&self) -> usize {
+        self.host_sel.min(self.hostings.len().saturating_sub(1))
+    }
+
+    /// Le serveur hébergé ici qui répond à cette adresse locale.
+    pub(super) fn hosted_at(&self, address: &str) -> Option<usize> {
+        self.hostings
+            .iter()
+            .position(|h| h.local_address() == address)
+    }
+
+    /// Le serveur hébergé ici, en ligne, qui répond à cette adresse locale.
+    pub(super) fn hosted_running(&self, address: &str) -> Option<Arc<HostRun>> {
+        self.hosted_at(address)
+            .and_then(|i| self.hostings[i].running())
+    }
+
+    /// Démarre un serveur hébergé (le propriétaire devient administrateur).
+    pub(super) fn start_hosting(&mut self, i: usize, ctx: &egui::Context) {
         let owner = (
             self.my_identity.clone(),
             self.settings.nickname.trim().to_string(),
         );
-        self.hosting.start(owner, ctx.clone());
+        if let Some(h) = self.hostings.get_mut(i) {
+            h.start(owner, ctx.clone());
+        }
+    }
+
+    /// Ajoute un serveur hébergé et l'affiche.
+    fn new_hosting(&mut self) {
+        for h in &mut self.hostings {
+            h.save_config();
+        }
+        let h = Hosting::create(&self.hostings, &self.settings.nickname);
+        self.hostings.push(h);
+        self.host_sel = self.hostings.len() - 1;
+        self.host_delete = false;
+    }
+
+    /// Arrête et efface un serveur hébergé, et son favori.
+    fn delete_hosting(&mut self, i: usize) {
+        let address = self.hostings[i].local_address();
+        if self.view.as_ref().is_some_and(|v| v.address == address) || self.connecting {
+            self.disconnect();
+        }
+        let name = self.hostings[i].cfg.name.clone();
+        let h = self.hostings.remove(i);
+        match h.delete() {
+            Ok(()) => self.toast(tf!("Serveur « {} » supprimé.", name), false),
+            Err(e) => self.toast(tf!("Suppression incomplète : {}", format!("{e}")), true),
+        }
+        self.settings
+            .servers
+            .retain(|b| !(b.hosted && b.address == address));
+        self.settings.save();
+        if self.hostings.is_empty() {
+            self.hostings.push(Hosting::fresh(&self.settings.nickname));
+        }
+        self.host_sel = i.min(self.hostings.len() - 1);
+        self.host_delete = false;
     }
 
     /// Suivi de l'hébergement, appelé à chaque image.
     pub(super) fn host_tick(&mut self, ctx: &egui::Context) {
         if self.host_polled.elapsed() > Duration::from_millis(900) {
             self.host_polled = Instant::now();
-            self.hosting.poll();
+            for h in &mut self.hostings {
+                h.poll();
+            }
         }
-        match self.hosting.state() {
-            HostState::Running(_) => {
-                // Un serveur hébergé ici est toujours dans les favoris.
-                let addr = self.hosting.local_address();
-                let name = self.hosting.cfg.name.clone();
-                let known = self
-                    .settings
-                    .servers
-                    .iter()
-                    .any(|b| b.address == addr && b.hosted && b.favorite && b.name == name);
-                if !known {
-                    self.settings.set_favorite(&addr, &name, true);
-                    if let Some(b) = self.settings.servers.iter_mut().find(|b| b.address == addr) {
-                        b.hosted = true;
-                        b.name = name;
+        for i in 0..self.hostings.len() {
+            let addr = self.hostings[i].local_address();
+            let pending = self.pending_host_connect.as_deref() == Some(addr.as_str());
+            match self.hostings[i].state() {
+                HostState::Running(_) => {
+                    // Un serveur hébergé ici est toujours dans les favoris.
+                    let name = self.hostings[i].cfg.name.clone();
+                    let known = self
+                        .settings
+                        .servers
+                        .iter()
+                        .any(|b| b.address == addr && b.hosted && b.favorite && b.name == name);
+                    if !known {
+                        self.settings.set_favorite(&addr, &name, true);
+                        if let Some(b) =
+                            self.settings.servers.iter_mut().find(|b| b.address == addr)
+                        {
+                            b.hosted = true;
+                            b.name = name;
+                        }
+                        self.settings.save();
                     }
-                    self.settings.save();
+                    if pending {
+                        self.pending_host_connect = None;
+                        self.form_server = addr;
+                        self.form_password =
+                            self.hostings[i].cfg.password.clone().unwrap_or_default();
+                        // L'identité du serveur local peut avoir changé (réinstallation).
+                        self.connecting = false;
+                        self.connect(ctx);
+                    }
                 }
-                if std::mem::take(&mut self.pending_host_connect) {
-                    self.form_server = addr;
-                    self.form_password = self.hosting.cfg.password.clone().unwrap_or_default();
-                    // L'identité du serveur local peut avoir changé (réinstallation).
-                    self.connecting = false;
-                    self.connect(ctx);
+                HostState::Failed(e) => {
+                    if pending {
+                        self.pending_host_connect = None;
+                        self.connecting = false;
+                        self.connect_error = Some(tf!(
+                            "Impossible de démarrer le serveur : {}",
+                            super::i18n::te(&e)
+                        ));
+                    }
                 }
-            }
-            HostState::Failed(e) => {
-                if std::mem::take(&mut self.pending_host_connect) {
-                    self.connecting = false;
-                    self.connect_error = Some(tf!(
-                        "Impossible de démarrer le serveur : {}",
-                        super::i18n::te(e)
-                    ));
-                }
-            }
-            HostState::Starting => ctx.request_repaint_after(Duration::from_millis(200)),
-            HostState::Stopped => {
-                if std::mem::take(&mut self.pending_host_connect) {
-                    self.connecting = false;
+                HostState::Starting => ctx.request_repaint_after(Duration::from_millis(200)),
+                HostState::Stopped => {
+                    if pending {
+                        self.pending_host_connect = None;
+                        self.connecting = false;
+                    }
                 }
             }
         }
@@ -69,7 +135,11 @@ impl App {
 
     pub(super) fn ui_host(&mut self, ctx: &egui::Context) {
         let p = pal();
-        let state = self.hosting.state();
+        let sel = self.host_index();
+        let state = self.hostings[sel].state();
+        let mut pick: Option<usize> = None;
+        let mut add = false;
+        let mut delete = false;
         let mut start = false;
         let mut stop = false;
         let mut join = false;
@@ -78,7 +148,7 @@ impl App {
         let connected_here = self
             .view
             .as_ref()
-            .is_some_and(|v| v.address == self.hosting.local_address());
+            .is_some_and(|v| v.address == self.hostings[sel].local_address());
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(p.chat).inner_margin(egui::Margin::symmetric(24, 18)))
             .show(ctx, |ui| {
@@ -111,7 +181,51 @@ impl App {
                                 )
                                 .color(p.dim),
                             );
-                            ui.add_space(12.0);
+                            ui.add_space(10.0);
+
+                            // --- Mes serveurs : un onglet par serveur hébergé ---
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                                for (i, h) in self.hostings.iter().enumerate() {
+                                    let color = match h.state() {
+                                        HostState::Running(_) => p.green,
+                                        HostState::Starting => p.gold,
+                                        HostState::Failed(_) => p.red,
+                                        HostState::Stopped => p.dim,
+                                    };
+                                    let name = if h.cfg.name.trim().is_empty() {
+                                        tr("Sans nom").to_string()
+                                    } else {
+                                        h.cfg.name.clone()
+                                    };
+                                    let mut text = egui::text::LayoutJob::default();
+                                    RichText::new("● ").color(color).append_to(
+                                        &mut text,
+                                        ui.style(),
+                                        egui::FontSelection::Default,
+                                        egui::Align::Center,
+                                    );
+                                    RichText::new(name).color(p.strong).append_to(
+                                        &mut text,
+                                        ui.style(),
+                                        egui::FontSelection::Default,
+                                        egui::Align::Center,
+                                    );
+                                    let b = egui::Button::selectable(i == sel, text)
+                                        .min_size(egui::vec2(0.0, 30.0));
+                                    if ui.add(b).clicked() {
+                                        pick = Some(i);
+                                    }
+                                }
+                                if ui
+                                    .add(egui::Button::new(tr("+  Héberger un autre serveur")).min_size(egui::vec2(0.0, 30.0)))
+                                    .on_hover_text(tr("Chaque serveur a ses salons, ses membres et son port"))
+                                    .clicked()
+                                {
+                                    add = true;
+                                }
+                            });
+                            ui.add_space(10.0);
 
                             let running = matches!(state, HostState::Running(_));
                             let busy = matches!(state, HostState::Starting);
@@ -119,16 +233,19 @@ impl App {
                             // --- Identité du serveur et bouton principal ---
                             card(ui, |ui| {
                                 ui.horizontal(|ui| {
-                                    avatar(ui, &self.hosting.cfg.name, 52.0, true);
+                                    avatar(ui, &self.hostings[sel].cfg.name, 52.0, true);
                                     ui.vertical(|ui| {
                                         ui.label(RichText::new(tr("NOM DU SERVEUR")).color(p.dim).small());
                                         let r = ui.add_enabled(
                                             !running && !busy,
-                                            egui::TextEdit::singleline(&mut self.hosting.cfg.name)
+                                            egui::TextEdit::singleline(&mut self.hostings[sel].cfg.name)
                                                 .char_limit(48)
                                                 .margin(egui::vec2(10.0, 8.0))
                                                 .desired_width(320.0),
                                         );
+                                        if r.lost_focus() {
+                                            self.hostings[sel].save_config();
+                                        }
                                         if running {
                                             r.on_disabled_hover_text(
                                                 tr("Serveur en ligne : changez le nom avec « Personnaliser »"),
@@ -163,7 +280,7 @@ impl App {
                                         let label = if busy { tr("Démarrage…") } else { tr("▶  Démarrer le serveur") };
                                         let b = egui::Button::new(RichText::new(label).color(Color32::WHITE).size(15.0))
                                             .min_size(egui::vec2(220.0, 36.0));
-                                        let ok = !busy && !self.hosting.cfg.name.trim().is_empty();
+                                        let ok = !busy && !self.hostings[sel].cfg.name.trim().is_empty();
                                         if tinted(ui, ok, p.accent, b).clicked() {
                                             start = true;
                                         }
@@ -174,6 +291,42 @@ impl App {
                                 });
                                 if let HostState::Failed(e) = &state {
                                     ui.add(egui::Label::new(RichText::new(e).color(p.red)).wrap());
+                                }
+                                ui.add_space(4.0);
+                                if self.host_delete {
+                                    egui::Frame::new()
+                                        .fill(theme::mix(p.raised, p.red, 0.14))
+                                        .corner_radius(10)
+                                        .inner_margin(egui::Margin::symmetric(12, 10))
+                                        .show(ui, |ui| {
+                                            ui.set_width(ui.available_width());
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(tf!(
+                                                        "Supprimer « {} » ? Le serveur s'arrête, et ses salons, rôles, messages, \
+                                                         fichiers et son identité sont effacés de ce PC. C'est définitif.",
+                                                        self.hostings[sel].cfg.name
+                                                    ))
+                                                    .color(p.text),
+                                                )
+                                                .wrap(),
+                                            );
+                                            ui.horizontal(|ui| {
+                                                let b = egui::Button::new(RichText::new(tr("Supprimer définitivement")).color(Color32::WHITE));
+                                                if tinted(ui, true, p.red, b).clicked() {
+                                                    delete = true;
+                                                }
+                                                if ui.button(tr("Annuler")).clicked() {
+                                                    self.host_delete = false;
+                                                }
+                                            });
+                                        });
+                                } else if ui
+                                    .add(egui::Button::new(RichText::new(tr("🗑  Supprimer ce serveur")).color(p.dim).small()).frame(false))
+                                    .on_hover_text(tr("Efface ce serveur et tout son contenu de ce PC"))
+                                    .clicked()
+                                {
+                                    self.host_delete = true;
                                 }
                             });
 
@@ -278,13 +431,14 @@ impl App {
                             // --- Options ---
                             ui.add_space(12.0);
                             let mut changed = false;
+                            let mut old_address: Option<String> = None;
                             card(ui, |ui| {
                                 ui.label(bold(tr("Options"), 16.0));
                                 if running || busy {
                                     ui.label(RichText::new(tr("Arrêtez le serveur pour modifier ces options.")).color(p.dim).small());
                                 }
                                 ui.add_enabled_ui(!running && !busy, |ui| {
-                                    let cfg = &mut self.hosting.cfg;
+                                    let cfg = &mut self.hostings[sel].cfg;
                                     egui::Grid::new("host_opts").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
                                         ui.label(tr("Mot de passe (facultatif)"));
                                         let mut pw = cfg.password.clone().unwrap_or_default();
@@ -304,6 +458,7 @@ impl App {
                                         ui.label(tr("Port"));
                                         let mut port = cfg.bind.port();
                                         if ui.add(egui::DragValue::new(&mut port).range(1024..=65535)).changed() {
+                                            old_address = Some(local_address(cfg.bind.port()));
                                             cfg.bind.set_port(port);
                                             changed = true;
                                         }
@@ -321,15 +476,23 @@ impl App {
                                 });
                             });
                             if changed {
-                                self.hosting.save_config();
+                                self.hostings[sel].save_config();
+                            }
+                            // Le favori de ce serveur suit son nouveau port.
+                            if let Some(old) = old_address {
+                                let new = self.hostings[sel].local_address();
+                                if let Some(b) = self.settings.servers.iter_mut().find(|b| b.hosted && b.address == old) {
+                                    b.address = new;
+                                    self.settings.save();
+                                }
                             }
 
                             // --- Journal ---
-                            if !self.hosting.journal.is_empty() {
+                            if !self.hostings[sel].journal.is_empty() {
                                 ui.add_space(12.0);
                                 card(ui, |ui| {
                                     ui.label(bold(tr("Journal"), 16.0));
-                                    for (time, text) in self.hosting.journal.iter().rev().take(40) {
+                                    for (time, text) in self.hostings[sel].journal.iter().rev().take(40) {
                                         ui.horizontal(|ui| {
                                             ui.label(RichText::new(time).color(p.dim).small());
                                             ui.add(egui::Label::new(RichText::new(text).color(p.text)).wrap());
@@ -346,13 +509,24 @@ impl App {
             self.toast(text, false);
         }
         if start {
-            self.start_hosting(ctx);
+            self.start_hosting(sel, ctx);
+        }
+        if let Some(i) = pick {
+            self.host_sel = i;
+            self.host_delete = false;
+        }
+        if add {
+            self.new_hosting();
+        }
+        if delete {
+            self.delete_hosting(sel);
+            return;
         }
         if stop {
             if connected_here {
                 self.disconnect();
             }
-            self.hosting.stop();
+            self.hostings[sel].stop();
         }
         if join || customize {
             if connected_here {
@@ -363,8 +537,8 @@ impl App {
             } else {
                 self.disconnect();
                 self.open_settings_after_join = customize;
-                self.form_server = self.hosting.local_address();
-                self.form_password = self.hosting.cfg.password.clone().unwrap_or_default();
+                self.form_server = self.hostings[sel].local_address();
+                self.form_password = self.hostings[sel].cfg.password.clone().unwrap_or_default();
                 self.connect(ctx);
             }
         }
