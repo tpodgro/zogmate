@@ -359,6 +359,7 @@ pub async fn announce_loop(
 ) {
     let addresses = Arc::new(addresses);
     let mut failures = 0u32;
+    let mut published_once = false;
     loop {
         let lookup = addresses.clone();
         let addrs = tokio::task::spawn_blocking(move || lookup())
@@ -373,11 +374,23 @@ pub async fn announce_loop(
         .await;
         let wait = match &result {
             Ok(()) => {
+                if failures > 0 || !published_once {
+                    tracing::info!("annuaire : nom du serveur publié");
+                }
+                published_once = true;
                 failures = 0;
                 Duration::from_secs(20 * 60)
             }
             Err(e) => {
-                tracing::debug!("annuaire : {e:#}");
+                // Un échec isolé est normal au démarrage (annuaire pas encore
+                // joint) : on ne le signale qu'à partir du troisième d'affilée.
+                if failures == 2 {
+                    tracing::warn!(
+                        "annuaire : publication impossible pour l'instant ({e:#}), nouvel essai régulier"
+                    );
+                } else {
+                    tracing::debug!("annuaire : {e:#}");
+                }
                 failures += 1;
                 Duration::from_secs(30 * failures.min(10) as u64)
             }

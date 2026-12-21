@@ -6,7 +6,14 @@
 # Le script est relançable : il met à jour le binaire sans toucher aux données.
 set -eu
 
-PORT="${ZOGMATE_PORT:-9987}"
+# Port : celui demandé, sinon celui du service déjà installé, sinon 9987.
+# Une mise à jour garde donc le port choisi à la première installation.
+UNIT_FILE=/etc/systemd/system/zogmate.service
+OLD_PORT=""
+if [ -f "$UNIT_FILE" ]; then
+    OLD_PORT="$(sed -n 's/^ExecStart=.*--bind [^ ]*:\([0-9][0-9]*\).*$/\1/p' "$UNIT_FILE" | head -n 1)"
+fi
+PORT="${ZOGMATE_PORT:-${OLD_PORT:-9987}}"
 DATA=/var/lib/zogmate
 BIN=/usr/local/bin/zogmate-server
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -34,7 +41,7 @@ fi
 install -d -o zogmate -g zogmate -m 750 "$DATA"
 install -m 755 "$SRC" "$BIN"
 
-cat > /etc/systemd/system/zogmate.service <<UNIT
+cat > "$UNIT_FILE" <<UNIT
 [Unit]
 Description=Serveur Zogmate
 After=network-online.target

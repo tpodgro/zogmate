@@ -23,7 +23,11 @@ struct Args {
 fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+            // La bibliothèque de l'annuaire annonce comme une erreur un premier
+            // contact raté qu'elle rattrape seule : son état est résumé par nos
+            // propres lignes « annuaire : ... ».
+            EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| EnvFilter::new("info,mainline=off")),
         )
         .with_target(false)
         .init();
