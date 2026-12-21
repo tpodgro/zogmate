@@ -1,0 +1,30 @@
+name: Paquet Store
+
+# Construit le paquet MSIX quand sa recette change, pour vérifier qu'il se
+# fabrique. Le paquet d'une version publiée vient du workflow Release.
+on:
+  push:
+    branches: [main]
+    paths: ["installer/msix/**", ".github/workflows/msix.yml"]
+  workflow_dispatch:
+
+jobs:
+  msix:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release -p zogmate-client --bin zogmate
+      - name: Paquet MSIX
+        shell: pwsh
+        env:
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          installer/msix/build.ps1 -Version $v -Out dist/Zogmate-Store.msix
+      - uses: actions/upload-artifact@v4
+        with:
+          name: msix
+          path: dist/Zogmate-Store.msix

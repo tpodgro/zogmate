@@ -40,6 +40,13 @@ jobs:
             LICENSE-MIT LICENSE-APACHE zogmate-server.example.toml "Zogmate-$V/"
           cp README.md "Zogmate-$V/LISEZMOI.txt"
           7z a -tzip dist/Zogmate-windows-portable.zip "Zogmate-$V"
+      - name: Paquet pour le Microsoft Store
+        shell: pwsh
+        env:
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+        run: installer/msix/build.ps1 -Version $env:TAG.TrimStart('v') -Out dist/Zogmate-Store.msix
       - name: Fichiers non signés
         id: unsigned
         uses: actions/upload-artifact@v4
