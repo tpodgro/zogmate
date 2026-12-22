@@ -58,6 +58,19 @@ pub fn item(ui: &mut egui::Ui, icon: &str, label: &str) -> egui::Response {
     ui.button(text(icon, label))
 }
 
+/// Ligne de menu qui s'active et se désactive : une coche à droite quand
+/// c'est actif.
+pub fn check(ui: &mut egui::Ui, icon: &str, label: &str, on: bool) -> egui::Response {
+    let p = pal();
+    let color = on.then_some(p.strong);
+    let r = ui.button(text_sized(icon, label, 14.5, color));
+    let center = egui::pos2(ui.max_rect().right() - 14.0, r.rect.center().y);
+    if on {
+        paint(ui.painter(), CHECK, center, 17.0, p.accent);
+    }
+    r
+}
+
 /// Ligne de menu pour une action qui détruit ou exclut.
 pub fn danger(ui: &mut egui::Ui, icon: &str, label: &str) -> egui::Response {
     ui.button(text_sized(icon, label, 14.5, Some(pal().red)))

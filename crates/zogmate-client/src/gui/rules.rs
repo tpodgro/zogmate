@@ -4,7 +4,8 @@ use crate::theme::pal;
 use crate::{Action, ServerView, bold, emoji, i18n, icons, profile};
 use eframe::egui::{self, Color32, RichText};
 use zogmate_proto::{
-    ChannelId, ChannelRule, ClientInfo, CustomRole, Permissions, Role, RoleKey, RoleStyle,
+    ChannelId, ChannelRule, ChannelSilence, ClientInfo, CustomRole, Permissions, Role, RoleKey,
+    RoleStyle,
 };
 
 pub const NO_POKE_QUIET: &str =
@@ -135,48 +136,110 @@ impl ServerView {
         })
     }
 
+    pub fn silence(&self, channel: ChannelId) -> ChannelSilence {
+        let known = self.silences.get(&channel).copied();
+        known.unwrap_or(ChannelSilence {
+            channel,
+            text: false,
+            voice: false,
+        })
+    }
+
+    /// Les messages sont désactivés ici, et mon rôle n'y échappe pas.
+    pub fn text_off(&self, channel: ChannelId) -> bool {
+        self.silence(channel).text
+            && self.my_role() < Role::Moderator
+            && !self.perms.manage_channels
+    }
+
+    /// Puis-je regarder les partages d'écran de ce canal ? Depuis un autre
+    /// canal, il faut avoir de quoi y entrer.
+    pub fn may_watch(&self, channel: ChannelId) -> bool {
+        self.my_channel() == channel
+            || self.listening.get(&self.me) == Some(&channel)
+            || self.far_watch
+                && !self.locked_out(channel)
+                && (self.my_role() >= Role::Moderator
+                    || self.unlocked.contains(&channel)
+                    || self.channels.get(&channel).is_some_and(|c| !c.has_password))
+    }
+
     /// Entrées du menu d'un canal.
     pub fn rule_menu(&self, ui: &mut egui::Ui, channel: ChannelId, actions: &mut Vec<Action>) {
         let mut rule = self.rule(channel);
-        let mut locked = rule.lock.is_some();
-        let lock = ui
-            .checkbox(&mut locked, tr("Verrouillé"))
+        let locked = rule.lock.is_some();
+        if icons::check(ui, icons::LOCKED, tr("Verrouillé"), locked)
             .on_hover_text(tr(
                 "Plus personne ne peut entrer, sauf les rôles choisis dans « Modifier le canal ». \
                  Ceux qui y sont déjà restent.",
             ))
-            .changed();
-        let quiet = ui
-            .checkbox(&mut rule.quiet, tr("Ne pas déranger"))
-            .on_hover_text(tr(
-                "Impossible de poker les personnes de ce canal, sauf entre elles",
-            ))
-            .changed();
-        if lock {
-            rule.lock = locked.then(|| self.default_lock());
-        }
-        if lock || quiet {
+            .clicked()
+        {
+            rule.lock = (!locked).then(|| self.default_lock());
             actions.push(Action::SetRule(rule));
+            return ui.close();
+        }
+        if icons::check(ui, icons::QUIET, tr("Ne pas déranger"), rule.quiet)
+            .on_hover_text(tr(NO_POKE_HERE))
+            .clicked()
+        {
+            rule.quiet = !rule.quiet;
+            actions.push(Action::SetRule(rule));
+            return ui.close();
+        }
+        if !self.far_watch {
+            return;
+        }
+        let mut silence = self.silence(channel);
+        if icons::check(ui, icons::FORUM, tr(TEXT_OFF), silence.text)
+            .on_hover_text(tr(TEXT_OFF_TIP))
+            .clicked()
+        {
+            silence.text = !silence.text;
+            actions.push(Action::SetSilence(silence));
+            return ui.close();
+        }
+        if !self.text_only(channel)
+            && icons::check(ui, icons::MIC_OFF, tr(VOICE_OFF), silence.voice)
+                .on_hover_text(tr(VOICE_OFF_TIP))
+                .clicked()
+        {
+            silence.voice = !silence.voice;
+            actions.push(Action::SetSilence(silence));
             ui.close();
         }
     }
 }
 
+const NO_POKE_HERE: &str = "Impossible de poker les personnes de ce canal, sauf entre elles";
+const TEXT_OFF: &str = "Messages interdits";
+const TEXT_OFF_TIP: &str =
+    "Personne ne peut écrire dans ce canal, sauf ceux qui peuvent gérer les canaux";
+const VOICE_OFF: &str = "Voix interdite";
+const VOICE_OFF_TIP: &str = "Personne n'est entendu dans ce canal, et le soundboard y est coupé. \
+     Le son des partages d'écran et les chuchotements passent.";
+
 /// Règles d'un canal en cours de modification.
 #[derive(Clone, PartialEq)]
-pub struct RuleEdit(pub ChannelRule);
+pub struct RuleEdit(pub ChannelRule, pub ChannelSilence);
 
 impl RuleEdit {
     pub fn new(v: &ServerView, channel: ChannelId) -> Self {
-        Self(v.rule(channel))
+        Self(v.rule(channel), v.silence(channel))
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, v: &ServerView) {
-        let rule = &mut self.0;
+    pub fn ui(&mut self, ui: &mut egui::Ui, v: &ServerView, text_only: bool) {
+        let Self(rule, silence) = self;
+        if v.far_watch {
+            ui.checkbox(&mut silence.text, tr(TEXT_OFF))
+                .on_hover_text(tr(TEXT_OFF_TIP));
+            if !text_only {
+                ui.checkbox(&mut silence.voice, tr(VOICE_OFF))
+                    .on_hover_text(tr(VOICE_OFF_TIP));
+            }
+        }
         ui.checkbox(&mut rule.quiet, tr("Ne pas déranger"))
-            .on_hover_text(tr(
-                "Impossible de poker les personnes de ce canal, sauf entre elles",
-            ));
+            .on_hover_text(tr(NO_POKE_HERE));
         let mut locked = rule.lock.is_some();
         if ui
             .checkbox(&mut locked, tr("Verrouillé"))

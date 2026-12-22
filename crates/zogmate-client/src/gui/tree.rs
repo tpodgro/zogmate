@@ -184,7 +184,10 @@ impl<'a> Tree<'a> {
             egui::Sense::click()
         };
         let width = ui.available_width();
-        let (rect, r) = ui.allocate_exact_size(egui::vec2(width, ROW), sense);
+        // Une identité propre à la ligne : sans elle, un clic commencé ici se
+        // terminerait sur la personne qui prend sa place quand la liste bouge.
+        let (_, rect) = ui.allocate_space(egui::vec2(width, ROW));
+        let r = ui.interact(rect, egui::Id::new(("ligne-canal", ch.id)), sense);
         let row = rect.with_min_x(rect.left() + indent);
         if manage {
             r.dnd_set_drag_payload(DragChannel(ch.id));
@@ -251,6 +254,10 @@ impl<'a> Tree<'a> {
         if v.quiet(ch.id) {
             mark(icons::QUIET, p.dim);
         }
+        let silence = v.silence(ch.id);
+        if silence.voice {
+            mark(icons::MIC_OFF, p.dim);
+        }
         if open {
             mark(icons::HEARING, if listened { p.accent } else { p.dim });
         }
@@ -293,6 +300,14 @@ impl<'a> Tree<'a> {
             hint.push('\n');
             hint.push_str(tr("Ne pas déranger : pas de poke venu d'un autre canal"));
         }
+        if silence.text {
+            hint.push('\n');
+            hint.push_str(tr("Les messages sont désactivés dans ce canal"));
+        }
+        if silence.voice {
+            hint.push('\n');
+            hint.push_str(tr("La voix est désactivée dans ce canal"));
+        }
         let r = if dragging {
             r
         } else {
@@ -328,6 +343,9 @@ impl<'a> Tree<'a> {
             actions.push(Action::Read(ch.id));
         }
         r.context_menu(|ui| {
+            // Chaque entrée tient sur une ligne.
+            ui.set_width(264.0);
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             if !text_only
                 && !mine
                 && icons::item(ui, icons::JOIN, tr("Entrer dans le canal")).clicked()
@@ -363,17 +381,14 @@ impl<'a> Tree<'a> {
             if edit || v.perms.create_channels {
                 ui.separator();
             }
-            if v.can_react && edit && !text_only {
-                let mut on = open;
-                if ui
-                    .checkbox(&mut on, tr("Écoute ouverte"))
+            if v.can_react && edit && !text_only
+                && icons::check(ui, icons::HEARING, tr("Écoute ouverte"), open)
                     .on_hover_text(tr("Tout le monde peut écouter ce canal depuis un autre canal, sans le rejoindre (pratique pendant un stream)."))
-                    .changed()
+                    .clicked()
                 {
-                    actions.push(Action::SetOpenListen(ch.id, on));
+                    actions.push(Action::SetOpenListen(ch.id, !open));
                     ui.close();
                 }
-            }
             if v.social && edit {
                 v.rule_menu(ui, ch.id, actions);
             }
@@ -464,8 +479,7 @@ impl<'a> Tree<'a> {
         } else {
             self.speaking.contains(&c.id)
         };
-        // On regarde les partages d'écran de son canal, et du canal ouvert qu'on écoute.
-        let can_watch = v.my_channel() == ch.id || v.listening.get(&v.me) == Some(&ch.id);
+        let can_watch = v.may_watch(ch.id);
         // On glisse quelqu'un vers un autre canal si on a le droit de le
         // déplacer ; se glisser soi-même revient à y entrer.
         let movable = is_me || can_move(v, c);
@@ -475,7 +489,8 @@ impl<'a> Tree<'a> {
             egui::Sense::click()
         };
         let width = ui.available_width();
-        let (rect, r) = ui.allocate_exact_size(egui::vec2(width, ROW), sense);
+        let (_, rect) = ui.allocate_space(egui::vec2(width, ROW));
+        let r = ui.interact(rect, egui::Id::new(("ligne-personne", c.id)), sense);
         if movable {
             r.dnd_set_drag_payload(DragUser(c.id));
         }
@@ -597,6 +612,14 @@ impl<'a> Tree<'a> {
             tr("Clic : profil. Double-clic : message privé")
         });
         let r = emoji::tip(r, tip);
+        // Je viens de changer de canal : la liste a bougé sous la souris, un clic
+        // de trop visait encore le canal.
+        if v.moved_at
+            .is_some_and(|at| at.elapsed() < chat::DOUBLE_CLICK)
+            && r.clicked()
+        {
+            return;
+        }
         let card = || {
             Action::Card(profile::Card {
                 identity: c.identity.clone(),
@@ -646,7 +669,9 @@ impl<'a> Tree<'a> {
         listeners.sort_by_key(|c| c.nickname.to_lowercase());
         for c in listeners {
             let width = ui.available_width();
-            let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 24.0), egui::Sense::click());
+            let (_, rect) = ui.allocate_space(egui::vec2(width, 24.0));
+            let id = egui::Id::new(("ligne-ecoute", c.id));
+            let r = ui.interact(rect, id, egui::Sense::click());
             let row = rect.with_min_x(rect.left() + indent + 16.0);
             let y = row.center().y;
             icons::paint(

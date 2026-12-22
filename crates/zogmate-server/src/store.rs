@@ -64,6 +64,10 @@ pub struct LayoutChannel {
     pub quiet: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lock: Option<Vec<RoleKey>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_text: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_voice: bool,
     /// Canal des personnes inactives.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub afk: bool,
@@ -108,6 +112,19 @@ struct Persist {
     custom_roles: Vec<CustomRole>,
     /// Minutes d'inactivité avant le déplacement (0 = jamais).
     afk_minutes: u16,
+    /// Messages éphémères ou sensibles.
+    marks: BTreeMap<u64, Mark>,
+}
+
+/// Ce qu'un message a de particulier.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mark {
+    /// Heure (Unix) à laquelle il s'efface (0 = jamais).
+    pub expires: u64,
+    pub sensitive: bool,
+    /// Fichier à effacer avec lui.
+    pub file: Option<String>,
 }
 
 /// Clé des messages épinglés de l'onglet Global. Un nom de canal ne peut pas
@@ -511,6 +528,59 @@ impl Store {
         }
         if self.persist.pins.remove(key).is_some() {
             self.save();
+        }
+    }
+
+    // ---- Messages éphémères et sensibles ----
+
+    pub fn mark(&self, id: u64) -> Option<&Mark> {
+        self.persist.marks.get(&id)
+    }
+
+    /// `live` : messages récents encore connus hors historique ; les marques
+    /// permanentes des messages oubliés partent avec eux.
+    pub fn set_mark(&mut self, id: u64, mark: Mark, live: &[u64]) {
+        let known: HashSet<u64> = self
+            .history
+            .values()
+            .flatten()
+            .chain(self.persist.pins.values().flatten())
+            .map(|m| m.id)
+            .chain(live.iter().copied())
+            .collect();
+        self.persist
+            .marks
+            .retain(|k, m| m.expires > 0 || known.contains(k));
+        self.persist.marks.insert(id, mark);
+        self.save();
+    }
+
+    /// Messages dont l'heure est passée.
+    pub fn expired(&self, now: u64) -> Vec<u64> {
+        let marks = self.persist.marks.iter();
+        marks
+            .filter(|(_, m)| m.expires > 0 && m.expires <= now)
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// Oublie la marque d'un message effacé, et efface son fichier si rien
+    /// d'autre ne s'en sert.
+    pub fn drop_mark(&mut self, id: u64) {
+        let Some(mark) = self.persist.marks.remove(&id) else {
+            return;
+        };
+        self.save();
+        let Some(file) = mark.file else { return };
+        let used = self
+            .history
+            .values()
+            .flatten()
+            .any(|m| m.file.as_ref().is_some_and(|f| f.id == file))
+            || serde_json::to_string(&self.persist).is_ok_and(|s| s.contains(&file));
+        if !used && let Some((data, meta)) = file_paths(&self.files_dir(), &file) {
+            let _ = std::fs::remove_file(data);
+            let _ = std::fs::remove_file(meta);
         }
     }
 

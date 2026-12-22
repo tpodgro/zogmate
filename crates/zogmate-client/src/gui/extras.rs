@@ -188,7 +188,7 @@ impl App {
         {
             self.extras.swept = Some(Instant::now());
             let chat = self.images.values().filter_map(|s| match s {
-                super::ImgState::Ready(picture) => Some(picture),
+                super::ImgState::Ready(picture) => Some(&**picture),
                 _ => None,
             });
             let mine = self.extras.gifs.iter().flatten().map(|(_, p)| p);
@@ -838,9 +838,7 @@ impl App {
         let p = pal();
         let mut stop = false;
         let mut change = false;
-        // Aperçu plus petit quand on regarde aussi d'autres partages.
-        let watching = self.view.as_ref().is_some_and(|v| !v.watching.is_empty());
-        let max_h = if watching { 150.0 } else { 320.0 };
+        let max_h = 320.0;
         egui::Frame::new()
             .fill(p.panel)
             .corner_radius(12)

@@ -104,10 +104,17 @@ enum Pick {
 static BUSY: AtomicBool = AtomicBool::new(false);
 
 /// Lit `text` à voix haute après `delay`, sans bloquer. `volume` va de 0 à 1.
-pub fn speak(text: &str, voice: Voice, english: bool, volume: f32, delay: std::time::Duration) {
+/// Rend `false` si une autre lecture est en cours : celle-ci n'aura pas lieu.
+pub fn speak(
+    text: &str,
+    voice: Voice,
+    english: bool,
+    volume: f32,
+    delay: std::time::Duration,
+) -> bool {
     let text: String = text.chars().filter(|c| !c.is_control()).take(200).collect();
     if text.trim().is_empty() || BUSY.swap(true, Ordering::SeqCst) {
-        return;
+        return false;
     }
     let volume = volume.clamp(0.0, 1.0);
     let spawned = std::thread::Builder::new()
@@ -120,6 +127,7 @@ pub fn speak(text: &str, voice: Voice, english: bool, volume: f32, delay: std::t
     if spawned.is_err() {
         BUSY.store(false, Ordering::SeqCst);
     }
+    spawned.is_ok()
 }
 
 /// Texte balisé pour la synthèse vocale de Windows (SAPI). `chosen` : une

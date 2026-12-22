@@ -153,12 +153,6 @@ pub fn find(text: &str) -> Vec<Span> {
     out
 }
 
-/// Vrai si ce texte contient au moins un émoji connu.
-pub fn any(text: &str) -> bool {
-    let table = &*TABLE;
-    text.chars().any(|c| table.first.contains(&c)) && !find(text).is_empty()
-}
-
 fn texture(ctx: &egui::Context) -> egui::TextureHandle {
     let id = egui::Id::new("planche-emoji");
     if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
@@ -213,6 +207,18 @@ pub struct Laid {
 /// Prépare la mise en page de `text`. Sans émoji, c'est une mise en page
 /// ordinaire.
 pub fn layout(ui: &egui::Ui, text: &str, font: FontId, color: Color32, wrap_width: f32) -> Laid {
+    layout_with(ui, text, &[], font, color, wrap_width)
+}
+
+/// Comme [`layout`], avec des adresses web soulignées.
+fn layout_with(
+    ui: &egui::Ui,
+    text: &str,
+    links: &[WebLink],
+    font: FontId,
+    color: Color32,
+    wrap_width: f32,
+) -> Laid {
     let spans = find(text);
     let size = (font.size * 1.22).round();
     let mut job = LayoutJob::default();
@@ -222,8 +228,32 @@ pub fn layout(ui: &egui::Ui, text: &str, font: FontId, color: Color32, wrap_widt
         color,
         ..Default::default()
     };
+    let accent = pal().accent;
+    let blue = egui::TextFormat {
+        color: accent,
+        underline: egui::Stroke::new(1.0_f32, accent),
+        ..plain.clone()
+    };
+    // Ajoute `bytes` du texte, les adresses dans leur couleur.
+    let write = |job: &mut LayoutJob, bytes: std::ops::Range<usize>, mut gap: f32| {
+        let mut at = bytes.start;
+        for (link, _) in links {
+            let (a, b) = (link.start.max(at), link.end.min(bytes.end));
+            if a >= b {
+                continue;
+            }
+            if a > at {
+                job.append(&text[at..a], std::mem::take(&mut gap), plain.clone());
+            }
+            job.append(&text[a..b], std::mem::take(&mut gap), blue.clone());
+            at = b;
+        }
+        if at < bytes.end {
+            job.append(&text[at..bytes.end], gap, plain.clone());
+        }
+    };
     if spans.is_empty() {
-        job.append(text, 0.0, plain);
+        write(&mut job, 0..text.len(), 0.0);
     } else {
         let hidden = egui::TextFormat {
             font_id: font.clone(),
@@ -242,7 +272,7 @@ pub fn layout(ui: &egui::Ui, text: &str, font: FontId, color: Color32, wrap_widt
         let mut gap = 0.0;
         for span in &spans {
             if span.bytes.start > at {
-                job.append(&text[at..span.bytes.start], gap, plain.clone());
+                write(&mut job, at..span.bytes.start, gap);
                 gap = 0.0;
             }
             let first = text[span.bytes.clone()].chars().next().unwrap_or(' ');
@@ -257,7 +287,7 @@ pub fn layout(ui: &egui::Ui, text: &str, font: FontId, color: Color32, wrap_widt
             at = span.bytes.end;
         }
         if at < text.len() {
-            job.append(&text[at..], gap, plain);
+            write(&mut job, at..text.len(), gap);
         } else if gap > 0.0 {
             // Un émoji en fin de texte : la place de l'image compte dans la largeur.
             job.append("\u{200b}", gap, tail);
@@ -309,16 +339,53 @@ impl Laid {
 }
 
 /// Un texte de message, sélectionnable, avec ses émojis en couleur.
-pub fn label(ui: &mut egui::Ui, text: &str) -> egui::Response {
-    if !any(text) {
-        return ui.add(egui::Label::new(text).wrap().selectable(true));
-    }
+pub fn label(ui: &mut egui::Ui, text: &str) {
     let font = egui::TextStyle::Body.resolve(ui.style());
-    let color = ui.visuals().text_color();
-    let laid = layout(ui, text, font, color, ui.available_width());
-    let r = ui.add(egui::Label::new(laid.galley.clone()).selectable(true));
+    linked(ui, text, font, ui.visuals().text_color());
+}
+
+type WebLink = (std::ops::Range<usize>, String);
+
+/// Texte sélectionnable, émojis en couleur ; un clic sur une adresse web
+/// l'ouvre dans le navigateur.
+fn linked(ui: &mut egui::Ui, text: &str, font: FontId, color: Color32) {
+    let links = zogmate_proto::find_web_links(text);
+    let width = ui.available_width();
+    let laid = layout_with(ui, text, &links, font, color, width);
+    let mut label = egui::Label::new(laid.galley.clone()).selectable(true);
+    if !links.is_empty() {
+        label = label.sense(egui::Sense::click());
+    }
+    let r = ui.add(label);
     laid.paint(ui, r.rect.min);
-    r
+    if links.is_empty() {
+        return;
+    }
+    // L'adresse sous la souris, si elle y est vraiment (et pas au bout de la
+    // ligne, dans le vide).
+    let under = r.hover_pos().and_then(|pos| {
+        let at = pos - r.rect.min;
+        let on_text = laid
+            .galley
+            .rows
+            .iter()
+            .any(|row| row.rect().contains(at.to_pos2()));
+        let index = laid.galley.cursor_from_pos(at).index;
+        let byte = text.char_indices().nth(index).map_or(text.len(), |c| c.0);
+        let mut found = links.iter().filter(|_| on_text);
+        found.find(|(range, _)| range.contains(&byte))
+    });
+    let Some((_, url)) = under else { return };
+    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    if r.clicked() {
+        let _ = open::that_detached(url);
+    }
+    r.context_menu(|ui| {
+        if super::icons::item(ui, super::icons::COPY, tr("Copier le lien")).clicked() {
+            ui.ctx().copy_text(url.clone());
+            ui.close();
+        }
+    });
 }
 
 /// Coupe un texte (avec « … ») pour qu'il tienne sur une ligne de `width`.
@@ -403,42 +470,7 @@ pub fn paragraph(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) -> eg
 
 /// Texte de plusieurs lignes dont les adresses web s'ouvrent d'un clic.
 pub fn rich(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) {
-    let mut before = String::new();
-    let flush = |ui: &mut egui::Ui, text: &mut String| {
-        let shown = text.trim_end_matches('\n');
-        if !shown.trim().is_empty() {
-            paragraph(ui, shown, size, color);
-        }
-        text.clear();
-    };
-    for line in text.lines() {
-        if !line.contains("https://") && !line.contains("http://") {
-            before.push_str(line);
-            before.push('\n');
-            continue;
-        }
-        for word in line.split_inclusive(' ') {
-            // Une adresse douteuse reste du texte.
-            let link = word.trim();
-            let link = link.trim_end_matches(['.', ',', ')', ';']);
-            if link.starts_with("http") && zogmate_proto::clean_link(link).is_some() {
-                flush(ui, &mut before);
-                let shown = egui::RichText::new(link).size(size).color(pal().accent);
-                let label = egui::Label::new(shown).truncate();
-                let r = ui.add(label.sense(egui::Sense::click()));
-                if r.hovered() {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-                if r.on_hover_text(link).clicked() {
-                    let _ = open::that(link);
-                }
-            } else {
-                before.push_str(word);
-            }
-        }
-        before.push('\n');
-    }
-    flush(ui, &mut before);
+    linked(ui, text, FontId::proportional(size), color);
 }
 
 /// Ligne de menu dont le texte peut contenir des émojis.

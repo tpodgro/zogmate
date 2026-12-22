@@ -5,7 +5,7 @@ use super::i18n::tr;
 use super::theme::{self, bold, pal};
 use super::{
     Action, App, ChatTab, Dialog, FileAct, ImgState, Line, Page, ServerView, avatar, capitalize,
-    draw_attachment, emoji, fmt_size, fmt_time, follow, icons, name_color, tinted,
+    draw_attachment, emoji, fmt_size, fmt_time, follow, icons, marks, name_color, tinted,
 };
 use eframe::egui::{self, Color32, RichText};
 use std::collections::HashMap;
@@ -42,6 +42,8 @@ pub struct ChatUi {
     /// Lien à suivre une fois connecté à cet autre serveur.
     pub after_join: Option<(String, u64)>,
     pins_open: bool,
+    /// Éphémère ou sensible : modes du prochain message.
+    pub next: marks::Composer,
     /// Onglet affiché à l'image précédente.
     shown_tab: Option<ChatTab>,
 }
@@ -213,7 +215,10 @@ fn card_of(m: &ChatMessage, anchor: egui::Rect) -> Action {
 }
 
 /// Première ligne d'un message, pour une citation.
-fn excerpt(m: &ChatMessage) -> String {
+fn excerpt(v: &ServerView, m: &ChatMessage) -> String {
+    if v.veiled(m.id) {
+        return tr("Contenu sensible").to_string();
+    }
     let line = m.text.split_whitespace().collect::<Vec<_>>().join(" ");
     match (&m.file, line.is_empty()) {
         (Some(f), true) => f.name.clone(),
@@ -289,7 +294,7 @@ fn quote(ui: &mut egui::Ui, v: &ServerView, link: &MessageLink) -> egui::Respons
             };
             (
                 format!("{place} · {} · {}", m.from_name, fmt_time(m.time)),
-                excerpt(m),
+                excerpt(v, m),
             )
         }
         (true, None) if matches!(v.links.get(&link.id), Some(Some(None))) => (
@@ -923,7 +928,7 @@ impl App {
         emoji::paint_line(
             ui,
             egui::pos2(rect.left() + 34.0, y),
-            &format!("{} : {}", last.from_name, excerpt(last)),
+            &format!("{} : {}", last.from_name, excerpt(v, last)),
             egui::FontId::proportional(13.0),
             p.text,
             side.left() - rect.left() - 46.0,
@@ -994,6 +999,14 @@ impl App {
                                             },
                                         );
                                     });
+                                    if v.veiled(m.id) {
+                                        let text = tr("Contenu sensible");
+                                        let text = icons::text(icons::EYE, text);
+                                        if ui.button(text).clicked() {
+                                            actions.push(Action::Reveal(m.id));
+                                        }
+                                        return;
+                                    }
                                     if !m.text.is_empty() {
                                         emoji::paragraph(ui, &m.text, 13.5, p.text);
                                     }
@@ -1077,6 +1090,35 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
                         });
                     ui.add_space(4.0);
                 }
+                // Messages interdits ici : la zone de saisie laisse la place.
+                let closed = self
+                    .view
+                    .as_ref()
+                    .is_some_and(|v| matches!(v.tab, ChatTab::Channel(c) if v.text_off(c)));
+                if closed {
+                    self.extras.chat_focused = false;
+                    egui::Frame::new()
+                        .fill(p.raised)
+                        .corner_radius(12)
+                        .inner_margin(egui::Margin::symmetric(12, 11))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.label(icons::text_sized(
+                                icons::LOCKED,
+                                tr("Les messages sont désactivés dans ce canal"),
+                                13.5,
+                                Some(p.dim),
+                            ));
+                        });
+                    ui.add_space(4.0);
+                    return;
+                }
+                let can_mark = self.view.as_ref().is_some_and(|v| v.far_watch);
+                if can_mark {
+                    self.chat.next.reminder(ui);
+                } else {
+                    self.chat.next = Default::default();
+                }
                 let hint = match &self.view {
                     Some(v) => match v.tab {
                         ChatTab::Dm(id) => tf!("Écrire à {}…", v.nick(id)),
@@ -1118,7 +1160,8 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
                                     }
                                 });
                             }
-                            let tools_w = 34.0 * if can_upload { 3.0 } else { 2.0 } + 18.0;
+                            let tools = 2 + can_upload as u8 + can_mark as u8;
+                            let tools_w = 34.0 * f32::from(tools) + 18.0;
                             // Les émojis saisis s'affichent en couleur, comme dans les messages.
                             let font = egui::TextStyle::Body.resolve(ui.style());
                             let ink = ui.visuals().widgets.inactive.text_color();
@@ -1176,6 +1219,9 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
                             if can_upload {
                                 send_gif = self.gif_button(ui);
                             }
+                            if can_mark {
+                                self.chat.next.button(ui);
+                            }
                             let ready = !self.chat_input.trim().is_empty();
                             let color = if ready { p.accent } else { p.dim };
                             if icons::button_with(
@@ -1228,8 +1274,7 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
             let pins = v.pins.get(&place);
             let chat = &mut self.chat;
             // Rien ne réagit sous une fenêtre ouverte par-dessus la discussion.
-            let tools_layer =
-                egui::LayerId::new(egui::Order::Foreground, egui::Id::new("msg_tools"));
+            let tools_layer = egui::LayerId::new(egui::Order::Middle, egui::Id::new("msg_tools"));
             let pointer = ui.ctx().pointer_hover_pos().filter(|pos| {
                 let top = ui.ctx().layer_id_at(*pos);
                 top.is_none_or(|l| l == ui.layer_id() || l == tools_layer)
@@ -1313,6 +1358,7 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
                                     ui.label(RichText::new(fmt_time(m.time)).color(p.dim).small());
                                 });
                             }
+                            let veiled = v.veiled(m.id);
                             let editing = chat.editing.as_mut().filter(|(id, _)| *id == m.id);
                             if let Some((_, text)) = editing {
                                 let r = emoji::composer(ui, ("modifier", m.id), text, MAX_TEXT);
@@ -1350,7 +1396,7 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
                                 if cancel {
                                     chat.editing = None;
                                 }
-                            } else {
+                            } else if !veiled {
                                 for part in parts(&m.text) {
                                     match part {
                                         Part::Text(t) => {
@@ -1369,8 +1415,15 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
                                     );
                                 }
                             }
-                            if let Some(f) = &m.file {
+                            if veiled {
+                                if marks::veil(ui, m, image_h, images) {
+                                    msg_actions.push(Action::Reveal(m.id));
+                                }
+                            } else if let Some(f) = &m.file {
                                 draw_attachment(ui, f, image_h, images, video, &mut file_actions);
+                            }
+                            if v.marks_line(ui, m.id) {
+                                msg_actions.push(Action::Reveal(m.id));
                             }
                             if let Some(list) = v.reactions.get(&m.id)
                                 && let Some(e) =
@@ -1449,11 +1502,12 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
                 let mine = !m.from_identity.is_empty() && m.from_identity == my_identity;
                 let can_delete = mine || v.perms.delete_messages;
                 let can_link = v.modern && !v.tag.is_empty() && !matches!(v.tab, ChatTab::Dm(_));
-                let can_edit = mine && v.modern && !m.text.is_empty();
+                let closed = place.is_some_and(|c| v.text_off(c));
+                let can_edit = mine && v.modern && !m.text.is_empty() && !closed && !v.veiled(m.id);
                 if can_delete || can_link || v.can_react {
                     let top = (rect.top() - 14.0).max(view.top());
                     egui::Area::new(egui::Id::new("msg_tools"))
-                        .order(egui::Order::Foreground)
+                        .order(egui::Order::Middle)
                         .pivot(egui::Align2::RIGHT_TOP)
                         .fixed_pos(egui::pos2(rect.right() - 6.0, top))
                         .show(ui.ctx(), |ui| {
@@ -1594,6 +1648,10 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
                 }
                 FileAct::Play => self.play_video(&file),
                 FileAct::Save => self.save_file(&file),
+                FileAct::Volume(v) => {
+                    self.settings.media_volume = v;
+                    self.unsaved = Some(Instant::now());
+                }
                 FileAct::KeepGif => self.keep_gif(&file),
             }
         }

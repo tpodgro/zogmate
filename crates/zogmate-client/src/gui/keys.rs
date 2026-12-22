@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
-use zogmate_client::audio::{Controls, TransmitMode};
+use zogmate_client::audio::{self, Controls, TransmitMode};
 use zogmate_client::session::{self, Command, Session};
 use zogmate_proto::{ClientId, ClientMsg};
 
@@ -44,6 +44,8 @@ struct Capture {
     /// qu'elles n'ont pas été relâchées. Windows en croit parfois une tenue
     /// alors qu'elle ne l'est plus, et elle serait choisie d'office.
     held: Vec<u32>,
+    /// Touches déjà retenues : le choix est fait quand on en relâche une.
+    taken: Vec<u32>,
 }
 
 enum Caught {
@@ -54,17 +56,25 @@ enum Caught {
 impl Capture {
     fn catch(&mut self, down: &[u32]) -> Option<Caught> {
         self.held.retain(|k| down.contains(k));
-        let fresh: Vec<u32> = down
-            .iter()
-            .copied()
-            .filter(|k| !self.held.contains(k))
-            .collect();
+        let mut fresh = down.to_vec();
+        fresh.retain(|k| !self.held.contains(k));
         // Alt Gr enfonce aussi Ctrl gauche.
-        match fresh.iter().find(|k| **k == 0xA5).or(fresh.first()) {
-            Some(0x1B) => Some(Caught::Cancel),
-            Some(k) => Some(Caught::Key(*k)),
-            None => None,
+        if fresh.contains(&0xA5) {
+            fresh.retain(|k| *k != 0xA2);
+            self.taken.retain(|k| *k != 0xA2);
         }
+        if fresh.contains(&0x1B) {
+            return Some(Caught::Cancel);
+        }
+        if self.taken.iter().any(|k| !fresh.contains(k)) {
+            return Some(Caught::Key(ptt::combo(&self.taken)));
+        }
+        for k in fresh {
+            if self.taken.len() < 2 && !self.taken.contains(&k) {
+                self.taken.push(k);
+            }
+        }
+        None
     }
 }
 
@@ -104,7 +114,14 @@ impl Keys {
         self.capture = Some(Capture {
             purpose,
             held: ptt::all_down(),
+            taken: Vec::new(),
         });
+    }
+
+    /// Touches retenues jusqu'ici, à montrer pendant le choix.
+    fn so_far(&self) -> Option<String> {
+        let taken = &self.capture.as_ref()?.taken;
+        (!taken.is_empty()).then(|| ptt::combo_name(ptt::combo(taken)))
     }
 
     pub fn cancel(&mut self) {
@@ -112,30 +129,58 @@ impl Keys {
     }
 }
 
+/// Quel raccourci est tenu en ce moment.
+#[derive(Default)]
+struct Held {
+    /// Touches vues relâchées. Celle que Windows croit tenue depuis le début
+    /// n'y est pas, et ne ferait que chuchoter.
+    free: HashSet<u32>,
+    active: Option<u32>,
+}
+
+impl Held {
+    /// À qui chuchoter (0 = à personne). Le raccourci le plus long l'emporte,
+    /// et relâcher une touche sur deux ne fait pas passer à une autre personne.
+    fn step(&mut self, keys: &[(u32, ClientId)], down: impl Fn(u32) -> bool) -> ClientId {
+        let all: HashSet<u32> = keys.iter().flat_map(|(k, _)| ptt::parts(*k)).collect();
+        self.free.retain(|k| all.contains(k));
+        self.free.extend(all.iter().copied().filter(|k| !down(*k)));
+        if let Some(combo) = self.active
+            && !ptt::parts(combo).all(&down)
+        {
+            for k in ptt::parts(combo).filter(|k| down(*k)) {
+                self.free.remove(&k);
+            }
+            self.active = None;
+        }
+        let mut best: Option<(u32, ClientId)> = None;
+        for &(combo, id) in keys {
+            let len = ptt::parts(combo).count();
+            let on = len > 0 && ptt::parts(combo).all(|k| down(k) && self.free.contains(&k));
+            let kept = best.is_none_or(|(b, _)| len > ptt::parts(b).count());
+            if on && kept {
+                best = Some((combo, id));
+            }
+        }
+        self.active = best.map(|(combo, _)| combo);
+        best.map_or(0, |(_, id)| id)
+    }
+}
+
 fn watch(controls: &Controls, shared: &Shared) {
     let mut last = 0;
-    let mut free: HashSet<u32> = HashSet::new();
+    let mut held = Held::default();
     let mut reported = Instant::now();
     loop {
         std::thread::sleep(Duration::from_millis(10));
         let ptt = shared.ptt.load(Ordering::Relaxed);
-        controls
-            .ptt_down
-            .store(ptt::is_down(ptt), Ordering::Relaxed);
+        controls.ptt_down.store(ptt::held(ptt), Ordering::Relaxed);
         let mut keys = shared.whisper.lock().map_or(Vec::new(), |k| k.clone());
         let reply = shared.reply.load(Ordering::Relaxed);
-        keys.push((reply, controls.whisper.last_in()));
-        // Une touche ne compte qu'une fois vue relâchée : celle que Windows
-        // croit tenue depuis le début ne ferait que chuchoter.
-        free.retain(|k| keys.iter().any(|(key, _)| key == k));
-        let mut want = 0;
-        for (key, id) in keys {
-            if !ptt::is_down(key) {
-                free.insert(key);
-            } else if want == 0 && free.contains(&key) {
-                want = id;
-            }
-        }
+        // Personne à qui répondre : la voix ne part pas pour autant au canal.
+        let last_in = Some(controls.whisper.last_in()).filter(|&id| id != 0);
+        keys.push((reply, last_in.unwrap_or(audio::NOBODY)));
+        let want = held.step(&keys, ptt::is_down);
         let report = shared.report.load(Ordering::Relaxed)
             && reported.elapsed() > Duration::from_secs(45)
             && ptt::idle() < Duration::from_secs(45);
@@ -149,6 +194,7 @@ fn watch(controls: &Controls, shared: &Shared) {
             // réponse du serveur.
             if let Some(link) = &link
                 && want != 0
+                && want != audio::NOBODY
             {
                 session::whisper(controls, link, Some(want));
             }
@@ -170,14 +216,16 @@ impl App {
         ptt::feed(ctx);
         let mut keys: Vec<(u32, ClientId)> = Vec::new();
         let mut report = false;
-        if let Some(v) = self.view.as_ref().filter(|v| v.can_react) {
+        if let Some(v) = &self.view {
             report = v.social;
             for k in &self.settings.whisper_keys {
                 let there = v
                     .clients
                     .values()
-                    .find(|c| c.identity == k.identity && c.id != v.me);
-                keys.extend(there.map(|c| (k.key, c.id)));
+                    .find(|c| c.identity == k.identity && c.id != v.me && v.can_react);
+                // Absente : la touche coupe le micro, au lieu de laisser partir
+                // au canal ce qui ne lui était pas destiné.
+                keys.push((k.key, there.map_or(audio::NOBODY, |c| c.id)));
             }
         }
         let shared = &self.keys.shared;
@@ -211,7 +259,7 @@ impl App {
 
     fn assign_key(&mut self, purpose: Purpose, key: u32) {
         let s = &mut self.settings;
-        let talk = s.mode == TransmitMode::PushToTalk && key == s.ptt_key;
+        let talk = s.mode == TransmitMode::PushToTalk && ptt::includes(key, s.ptt_key);
         if purpose != Purpose::Talk && talk {
             self.toast(
                 tr("Cette touche sert déjà à parler : choisissez-en une autre."),
@@ -220,8 +268,11 @@ impl App {
             return;
         }
         // Une touche ne sert qu'à une chose : elle quitte son ancien usage.
-        s.whisper_keys.retain(|k| k.key != key);
-        if s.reply_key == key {
+        // Un raccourci qui contient la touche pour parler ouvrirait d'abord le
+        // micro à tout le canal.
+        let taken = |k: u32| k == key || (purpose == Purpose::Talk && ptt::includes(k, key));
+        s.whisper_keys.retain(|k| !taken(k.key));
+        if taken(s.reply_key) {
             s.reply_key = 0;
         }
         match purpose {
@@ -234,7 +285,7 @@ impl App {
                 s.whisper_keys.retain(|k| k.identity != identity);
                 let text = tf!(
                     "Maintenez {} pour chuchoter à {}.",
-                    ptt::key_name(key),
+                    ptt::combo_name(key),
                     name
                 );
                 s.whisper_keys.push(WhisperKey {
@@ -256,7 +307,11 @@ impl App {
             .as_ref()
             .is_some_and(|c| c.purpose == purpose);
         if waiting {
-            ui.label(RichText::new(tr("appuyez sur une touche…")).color(pal().accent));
+            let text = match self.keys.so_far() {
+                Some(name) => format!("{name}…"),
+                None => tr("appuyez sur une ou deux touches…").to_string(),
+            };
+            ui.label(RichText::new(text).color(pal().accent));
             if ui.button(tr("Annuler")).clicked() {
                 self.keys.cancel();
             }
@@ -265,7 +320,7 @@ impl App {
         let name = if key == 0 {
             tr("aucune").to_string()
         } else {
-            ptt::key_name(key)
+            ptt::combo_name(key)
         };
         ui.label(RichText::new(name).strong());
         if ui.button(tr("Changer…")).clicked() {
@@ -295,8 +350,9 @@ impl App {
         ui.heading(tr("Chuchoter"));
         ui.label(
             RichText::new(tr(
-                "Donnez une touche à chaque personne : tant que vous la tenez, elle seule vous \
-                 entend, même dans un autre canal.",
+                "Donnez à chaque personne une touche, ou deux à tenir ensemble (Ctrl + F par \
+                 exemple). Tant que vous les tenez, elle seule vous entend, même dans un autre \
+                 canal.",
             ))
             .small()
             .color(pal().dim),
@@ -375,9 +431,12 @@ impl App {
         let key = key.clone().find(|k| k.identity == identity).map(|k| k.key);
         if self.keys.capturing() {
             ui.label(
-                RichText::new(tr("Appuyez sur la touche de votre choix…"))
-                    .size(15.0)
-                    .color(pal().accent),
+                RichText::new(match self.keys.so_far() {
+                    Some(name) => format!("{name}…"),
+                    None => tr("Appuyez sur une touche, ou sur deux ensemble…").to_string(),
+                })
+                .size(15.0)
+                .color(pal().accent),
             );
         }
         ui.label(
@@ -390,7 +449,7 @@ impl App {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             if let Some(key) = key {
-                ui.label(tf!("Touche actuelle : {}", ptt::key_name(key)));
+                ui.label(tf!("Touche actuelle : {}", ptt::combo_name(key)));
                 if ui.button(tr("Retirer")).clicked() {
                     self.settings
                         .whisper_keys
@@ -415,17 +474,59 @@ mod tests {
     #[test]
     fn a_key_believed_held_is_not_chosen() {
         // « J » (0x4A) passe pour enfoncée depuis le début.
-        let mut c = Capture {
-            purpose: Purpose::Reply,
-            held: vec![0x4A],
+        let chosen = |held: &[u32], steps: &[&[u32]]| {
+            let mut c = Capture {
+                purpose: Purpose::Reply,
+                held: held.to_vec(),
+                taken: Vec::new(),
+            };
+            steps.iter().find_map(|s| c.catch(s)).map(|c| match c {
+                Caught::Key(k) => k,
+                Caught::Cancel => 0,
+            })
         };
-        assert!(c.catch(&[0x4A]).is_none());
-        assert!(matches!(c.catch(&[0x4A, 0x74]), Some(Caught::Key(0x74))));
+        assert_eq!(chosen(&[0x4A], &[&[0x4A], &[0x4A]]), None);
+        assert_eq!(
+            chosen(&[0x4A], &[&[0x4A], &[0x4A, 0x74], &[0x4A]]),
+            Some(0x74)
+        );
         // Relâchée puis pressée pour de bon, elle peut être choisie.
-        assert!(c.catch(&[]).is_none());
-        assert!(matches!(c.catch(&[0x4A]), Some(Caught::Key(0x4A))));
+        assert_eq!(chosen(&[0x4A], &[&[], &[0x4A], &[]]), Some(0x4A));
         // Alt Gr arrive avec Ctrl gauche ; Échap annule.
-        assert!(matches!(c.catch(&[0xA2, 0xA5]), Some(Caught::Key(0xA5))));
-        assert!(matches!(c.catch(&[0x1B]), Some(Caught::Cancel)));
+        assert_eq!(chosen(&[], &[&[0xA2], &[0xA2, 0xA5], &[]]), Some(0xA5));
+        assert_eq!(chosen(&[], &[&[0x1B]]), Some(0));
+        // Deux touches : dans n'importe quel ordre, une troisième est ignorée.
+        let ctrl_f = ptt::combo(&[0xA2, 0x46]);
+        assert_eq!(
+            chosen(&[], &[&[0x46], &[0x46, 0xA2], &[0xA2]]),
+            Some(ctrl_f)
+        );
+        assert_eq!(
+            chosen(&[], &[&[0xA2, 0x46], &[0xA2, 0x46, 0x47], &[]]),
+            Some(ctrl_f)
+        );
+        assert!(ptt::includes(ctrl_f, 0x46) && !ptt::includes(0x46, ctrl_f));
+    }
+
+    #[test]
+    fn a_shortcut_never_reaches_someone_else() {
+        const F5: u32 = 0x74;
+        const CTRL: u32 = 0xA2;
+        let keys = [(F5, 1), (ptt::combo(&[CTRL, F5]), 2), (0, 3)];
+        let mut held = Held::default();
+        let mut step = |down: &[u32]| held.step(&keys, |k| down.contains(&k));
+        // Croit-on F5 tenue dès le début : elle ne compte pas.
+        assert_eq!(step(&[F5]), 0);
+        assert_eq!(step(&[]), 0);
+        assert_eq!(step(&[F5]), 1);
+        assert_eq!(step(&[]), 0);
+        // Ctrl + F5 : pour l'autre personne, et Ctrl relâché en premier ne fait
+        // pas passer à la première.
+        assert_eq!(step(&[CTRL]), 0);
+        assert_eq!(step(&[CTRL, F5]), 2);
+        assert_eq!(step(&[F5]), 0);
+        assert_eq!(step(&[F5]), 0);
+        assert_eq!(step(&[]), 0);
+        assert_eq!(step(&[F5]), 1);
     }
 }

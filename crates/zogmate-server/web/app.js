@@ -48,6 +48,8 @@ const S = {
   opened: [], unlocked: new Set(), activity: new Set(),
   // Personnalisation (canal textuel, bannières), épingles, messages modifiés ou cités.
   tag: '', banner: null, extras: new Map(), pins: new Map(), edited: new Set(), links: new Map(),
+  // Messages éphémères ou sensibles, et modes du prochain message.
+  marks: new Map(), next: { lifetime: 0, sensitive: false },
   editing: null, goto: 0, highlight: 0, afterJoin: null,
   muted: false, deafened: false, micOk: false,
   settings: Object.assign({ mode: 'vad', threshold: -45, pttKey: 'F9', volume: 100, voices: 100, board: 70, sounds: true, pokes: true, theme: 'zogmate' }, store.get('settings', {})),
@@ -58,7 +60,7 @@ const S = {
   customRoles: [], roleKeys: new Map(), channelRules: new Map(), afk: { minutes: 0, channel: null },
   profile: Object.assign({ set: false, avatar: '', data: '', about: '' }, store.get('profile', {})),
   friendRequests: [], sentRequests: new Set(), talking: new Set(),
-  watching: 0, pingAt: 0, dragUser: 0, dragChannel: 0, bans: null,
+  silences: null, watching: 0, pingAt: 0, dragUser: 0, dragChannel: 0, bans: null,
   reactions: new Map(),
   // Écoute ouverte : canaux ouverts, et qui écoute quoi. Chuchotement : à qui.
   openChannels: new Set(), listening: new Map(), whispersIn: new Map(), lastWhisper: 0,
@@ -223,21 +225,80 @@ function toast(text, opts = {}) {
 }
 
 let audio = null; // AudioContext, créé au premier clic (exigence des navigateurs)
-function beep(kind) {
-  if (!audio || !S.settings.sounds || S.deafened) return;
-  const notes = { join: [523, 784], leave: [784, 523], message: [880, 1175], connect: [523, 659, 784], friend: [659, 880, 1047], mute: [392], unmute: [587], share: [587, 880], poke: [988, 740, 988, 740, 1319] }[kind];
-  if (!notes) return;
-  let t = audio.currentTime + 0.01;
-  for (const f of notes) {
-    const o = audio.createOscillator(), g = audio.createGain();
-    o.type = 'sine'; o.frequency.value = f;
-    g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(0.12, t + 0.015);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
-    o.connect(g).connect(audio.destination);
-    o.start(t); o.stop(t + 0.18);
-    t += 0.09;
+// Mêmes sons que l'application (`sounds.rs`) : chaque évènement a sa matière en
+// plus de sa mélodie. [matière, fréquence de départ, d'arrivée, début, durée, force]
+const SOUNDS = {
+  connect: [['soft', 261.63, 261.63, 0, 620, 0.55], ['bell', 523.25, 523.25, 0, 420, 0.7], ['bell', 783.99, 783.99, 120, 420, 0.7], ['bell', 1046.5, 1046.5, 240, 560, 0.8]],
+  join: [['wood', 392, 392, 0, 90, 1], ['wood', 659.25, 659.25, 110, 190, 1]],
+  leave: [['air', 1500, 320, 0, 240, 0.8], ['soft', 170, 95, 190, 210, 1.3]],
+  moved: [['air', 500, 3800, 0, 230, 1], ['wood', 880, 880, 200, 90, 0.6]],
+  message: [['drop', 520, 1250, 0, 90, 1], ['drop', 780, 1750, 95, 90, 0.7]],
+  mute: [['wood', 233.08, 185, 0, 130, 1.3]],
+  unmute: [['wood', 932.33, 932.33, 0, 50, 1.2], ['wood', 1244.5, 1244.5, 65, 90, 1.2]],
+  deafen: [['soft', 620, 130, 0, 330, 1.1]],
+  undeafen: [['soft', 130, 620, 0, 330, 1.1]],
+  share: [['buzz', 220, 220, 0, 380, 0.55], ['buzz', 329.63, 329.63, 60, 340, 0.5], ['buzz', 440, 440, 120, 420, 0.5]],
+  friend: [['bell', 1568, 1568, 0, 160, 0.6], ['bell', 1318.5, 1318.5, 110, 160, 0.6], ['bell', 2093, 2093, 220, 420, 0.7]],
+  poke: [['wood', 311.13, 280, 0, 90, 1.5], ['wood', 311.13, 280, 120, 90, 1.5], ['wood', 311.13, 280, 240, 90, 1.5], ['buzz', 740, 1108.7, 380, 240, 0.8]],
+};
+// Partiels [rapport, force], montée en ms, vitesse d'extinction.
+const TIMBRES = {
+  soft: [[[1, 1], [2, 0.2]], 12, 2],
+  bell: [[[1, 0.8], [2.76, 0.4], [5.4, 0.2]], 2, 4],
+  wood: [[[1, 1], [3.93, 0.5], [9.2, 0.15]], 1.5, 6],
+  drop: [[[1, 1]], 4, 1.5],
+  buzz: [[[1, 0.6], [3, 0.35], [5, 0.22], [7, 0.15], [9, 0.1]], 10, 1.2],
+  air: [[], 5, 0.5],
+};
+// Ce que dit la voix à la place du son, quand on l'a choisie.
+const SPOKEN = {
+  connect: 'Connecté', join: "Quelqu'un arrive", leave: "Quelqu'un est parti", moved: 'Canal changé', mute: 'Micro coupé',
+  unmute: 'Micro activé', deafen: 'Son coupé', undeafen: 'Son activé', share: "Partage d'écran",
+};
+function renderSound(layers, rate) {
+  const total = Math.max(...layers.map((l) => l[3] + l[4])) + 60;
+  const out = new Float32Array(Math.round((total / 1000) * rate));
+  for (const [timbre, from, to, startMs, durMs, gain] of layers) {
+    const [partials, attackMs, fall] = TIMBRES[timbre];
+    const start = Math.round((startMs / 1000) * rate), len = Math.round((durMs / 1000) * rate), attack = (attackMs / 1000) * rate;
+    let phase = 0, low = 0, band = 0;
+    for (let i = 0; i < len && start + i < out.length; i++) {
+      const t = i / len, freq = from * (to / from) ** t;
+      const env = Math.min(1, i / attack) * Math.exp(-t * fall) * Math.min(1, (1 - t) / 0.2);
+      let v = 0;
+      if (timbre === 'air') {
+        const f = 2 * Math.sin((Math.PI * freq) / rate);
+        low += f * band;
+        band += f * (Math.random() * 2 - 1 - low - 0.35 * band);
+        v = band * 1.5 * Math.sin(Math.PI * t);
+      } else {
+        phase += freq / rate;
+        for (const [ratio, amp] of partials) v += amp * Math.sin(2 * Math.PI * phase * ratio) * Math.exp(-t * fall * (ratio - 1) * 0.4);
+      }
+      out[start + i] += v * env * gain * 0.17;
+    }
   }
+  return out;
+}
+const soundBuffers = {};
+function beep(kind) {
+  if (!S.settings.sounds || (S.deafened && kind !== 'deafen')) return;
+  if (S.settings.soundVoice && SPOKEN[kind] && 'speechSynthesis' in window && !speechSynthesis.speaking) {
+    const u = new SpeechSynthesisUtterance(SPOKEN[kind]);
+    u.lang = 'fr-FR'; u.volume = Math.min(1, S.settings.volume / 100);
+    speechSynthesis.speak(u);
+    return;
+  }
+  if (!audio || !SOUNDS[kind]) return;
+  if (!soundBuffers[kind]) {
+    const data = renderSound(SOUNDS[kind], audio.sampleRate);
+    soundBuffers[kind] = audio.createBuffer(1, data.length, audio.sampleRate);
+    soundBuffers[kind].copyToChannel(data, 0);
+  }
+  const src = audio.createBufferSource();
+  src.buffer = soundBuffers[kind];
+  src.connect(audio.destination);
+  src.start();
 }
 
 function applyTheme() {
@@ -339,6 +400,17 @@ const myKey = () => { const me = S.clients.get(S.me); return me ? keyOf(me) : 0;
 const lockOf = (id) => (S.channelRules.get(id) || {}).lock || null;
 const isQuiet = (id) => !!(S.channelRules.get(id) || {}).quiet;
 const lockedOut = (id) => !!lockOf(id) && myRank() < 2 && !lockOf(id).includes(myKey());
+// Canaux où les messages ou la voix sont interdits (null : serveur plus ancien).
+const NO_SILENCE = { text: false, voice: false };
+const silenceOf = (id) => (S.silences && S.silences.get(id)) || NO_SILENCE;
+const textOff = (id) => silenceOf(id).text && myRank() < 1 && !manages();
+const tabClosed = () => !!tabChannel() && textOff(tabChannel());
+// Regarder un partage depuis un autre canal demande d'avoir de quoi y entrer.
+function mayWatch(id) {
+  if (id === myChannel() || S.listening.get(S.me) === id) return true;
+  const c = S.channels.get(id);
+  return !!S.silences && !!c && !lockedOut(id) && !needsPassword(c);
+}
 const LOCKED = "Ce canal est verrouillé : votre rôle ne permet pas d'y entrer.";
 // Un verrou posé en un clic laisse passer les modérateurs, et moi.
 const defaultLock = () => {
@@ -387,6 +459,8 @@ function onControl(m) {
     case 'CustomRoles': S.customRoles = v; renderAll(); break;
     case 'RoleKeys': for (const [id, key] of v) S.roleKeys.set(id, key); renderAll(); break;
     case 'ChannelRules': S.channelRules = new Map(v.map((r) => [r.channel, r])); renderTree(); renderInfo(); break;
+    case 'ChannelSilences': S.silences = new Map(v.map((x) => [x.channel, x])); renderNext(); renderTree(); renderInfo(); renderTabs(); refreshTools(); break;
+    case 'ScreenEnded': if (S.watching === v.sharer) { closeViewer(); toast("Vous n'avez plus accès au canal de ce partage."); } break;
     case 'Afk': S.afk = v; renderInfo(); break;
     case 'WhisperTo': whisperReady(v.target || 0); break;
     case 'SoundPlayed': hearSound(v.from, v.sound); break;
@@ -434,7 +508,7 @@ function onControl(m) {
       c.channel = v.channel;
       if (v.id === S.me) {
         // Nouveau canal : l'historique arrive juste après, sauf si un onglet le lisait déjà.
-        closeViewer();
+        if (!S.silences) closeViewer(); // un serveur plus ancien arrête la diffusion
         if (!S.opened.includes(old)) forgetLog(old);
         S.activity.delete(v.channel); S.unlocked.add(v.channel); S.unread.delete('c' + v.channel);
         if (S.tab[0] === 'c') S.tab = 'c' + v.channel;
@@ -443,10 +517,11 @@ function onControl(m) {
           S.opened = S.opened.filter((id) => id !== v.channel);
           send({ ReadChannel: { channel: v.channel, open: false, password: null } });
         }
-        beep('join');
+        movedAt = Date.now();
+        beep('moved');
       } else if (v.channel === mine) { beep('join'); sys(here(), `${c.nickname} a rejoint le canal`); }
       else if (old === mine) { beep('leave'); sys(here(), `${c.nickname} a quitté le canal`); }
-      if (S.watching === v.id && v.channel !== myChannel()) closeViewer();
+      if (S.watching === v.id && !mayWatch(v.channel)) closeViewer();
       renderAll(); if (v.id === S.me) renderChat(); break;
     }
     case 'ClientState': {
@@ -556,10 +631,11 @@ function onControl(m) {
       }
       break;
     }
+    case 'Marked':
+      for (const [id, k] of v) S.marks.set(id, { until: k.lifetime ? Date.now() + k.lifetime * 1000 : 0, sensitive: k.sensitive, shown: !!(S.marks.get(id) || {}).shown });
+      break;
     case 'MessageDeleted': {
-      S.reactions.delete(v.id);
-      for (const [key, lines] of S.chats) S.chats.set(key, lines.filter((m) => m.id !== v.id));
-      renderChat();
+      dropMessage(v.id);
       break;
     }
     case 'Poke': {
@@ -640,7 +716,7 @@ function onWelcome(v) {
     S.chats = new Map(); S.unread = new Map(); S.dms = []; S.dmMeta = new Map(); S.opened = []; S.unlocked = new Set();
     S.tab = here();
   }
-  S.activity = new Set(); S.extras = new Map(); S.pins = new Map(); S.edited = new Set(); S.links = new Map();
+  S.activity = new Set(); S.extras = new Map(); S.pins = new Map(); S.edited = new Set(); S.links = new Map(); S.marks = new Map();
   S.tag = ''; S.banner = null; S.editing = null; S.goto = 0;
   S.profiles = new Map(); S.presence = new Map(); S.abouts = new Map(); S.board = null; S.played = new Map(); S.rules = v.rules || ''; S.motd = v.motd || '';
   S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.afk = { minutes: 0, channel: null };
@@ -752,6 +828,7 @@ function renderTree() {
       const listened = S.listening.get(S.me) === c.id;
       row.append(icon(text ? 'tag' : 'volume', 18), el('span', 'grow clip', c.name));
       if (open) row.append(icon('hearing', 15, listened ? 'accent' : ''));
+      if (silenceOf(c.id).voice) row.append(icon('micOff', 14, '', 'La voix est désactivée dans ce canal'));
       if (isQuiet(c.id)) row.append(icon('quiet', 14, '', "Ne pas déranger : pas de poke venu d'un autre canal"));
       if (lockOf(c.id)) row.append(icon('locked', 15, lockedOut(c.id) ? 'red' : 'gold', lockedOut(c.id) ? "Verrouillé : votre rôle ne permet pas d'y entrer" : "Verrouillé, mais votre rôle permet d'y entrer"));
       if (c.has_password) row.append(icon('lock', 14));
@@ -799,7 +876,7 @@ function userRow(u, c, current) {
   if (played) state.append(el('span', 'played', played));
   if (u.sharing) {
     const live = el('button', 'badge-live' + (S.watching === u.id ? ' watching' : ''), 'ÉCRAN');
-    if (!isMe && current) live.onclick = (ev) => { ev.stopPropagation(); watch(u.id); };
+    if (!isMe && mayWatch(u.channel)) live.onclick = (ev) => { ev.stopPropagation(); watch(u.id); };
     state.append(live);
   }
   // Toujours dans le même ordre : micro et son tout à droite.
@@ -811,7 +888,7 @@ function userRow(u, c, current) {
   if (u.deafened) state.append(icon('headsetOff', 16, 'red', "Son coupé : n'entend personne"));
   line.append(state);
   line.title = `${u.nickname}#${tagOf(u.identity)}` + (u.sharing && !isMe
-    ? (current ? '\nCliquez sur ÉCRAN pour regarder son partage' : '\nEntrez dans son canal pour regarder son écran')
+    ? (mayWatch(u.channel) ? '\nCliquez sur ÉCRAN pour regarder son partage' : '\nEntrez dans son canal pour regarder son écran')
     : isMe ? '\nClic : votre profil · glissez-vous sur un canal pour y entrer'
       : '\nClic : profil · double-clic : message privé' + (movable ? ' · glissez cette personne sur un canal pour la déplacer' : ''));
   onPerson(line, u);
@@ -1081,6 +1158,8 @@ addEventListener('keydown', (e) => {
   if (!$('modal').hidden && $('modal').dataset.locked !== '1') $('modal').hidden = true;
 });
 
+const TEXT_OFF_TIP = 'Personne ne peut écrire dans ce canal, sauf ceux qui peuvent gérer les canaux';
+const VOICE_OFF_TIP = "Personne n'est entendu dans ce canal, et le soundboard y est coupé. Les chuchotements passent.";
 function channelMenu(c, ev) {
   const current = c.id === myChannel(), text = textOnly(c.id);
   openMenu(ev, (m) => {
@@ -1101,6 +1180,11 @@ function channelMenu(c, ev) {
       const rule = S.channelRules.get(c.id) || { channel: c.id, quiet: false, lock: null };
       m.item('Verrouillé', () => send({ SetChannelRule: { ...rule, lock: rule.lock ? null : defaultLock() } }), { icon: 'locked', checked: !!rule.lock });
       m.item('Ne pas déranger', () => send({ SetChannelRule: { ...rule, quiet: !rule.quiet } }), { icon: 'quiet', checked: rule.quiet });
+      if (S.silences) {
+        const { text: noText, voice } = silenceOf(c.id);
+        m.item('Messages interdits', () => send({ SetChannelSilence: { channel: c.id, text: !noText, voice } }), { icon: 'forum', checked: noText }).title = TEXT_OFF_TIP;
+        if (!text) m.item('Voix interdite', () => send({ SetChannelSilence: { channel: c.id, text: noText, voice: !voice } }), { icon: 'micOff', checked: voice }).title = VOICE_OFF_TIP;
+      }
     }
     if (editable) m.item('Modifier le canal…', () => editChannel(c), { icon: 'edit' });
     if (S.perms.create_channels) m.item('Créer un sous-canal…', () => createChannel(c.id), { icon: 'add' });
@@ -1119,7 +1203,7 @@ function userMenu(u, ev) {
     m.title(u.nickname, '#' + tagOf(u.identity));
     m.sep();
     m.item('Message privé', () => openDm(u.id), { icon: 'mail' });
-    if (u.sharing && (u.channel === myChannel() || S.listening.get(S.me) === u.channel)) m.item('Regarder son écran', () => watch(u.id), { icon: 'eye' });
+    if (u.sharing && mayWatch(u.channel)) m.item('Regarder son écran', () => watch(u.id), { icon: 'eye' });
     m.item('Touche pour chuchoter…', () => whisperKeyDialog(u), { icon: 'key' });
     if (S.friends[u.identity]) m.item('Retirer des amis', () => removeFriend(u.identity), { icon: 'heart' });
     else if (S.sentRequests.has(u.id)) m.item("Demande d'ami envoyée", () => {}, { disabled: true, icon: 'check' });
@@ -1408,10 +1492,16 @@ function ruleEditor(card, c) {
   }
   const show = () => { who.hidden = !locked.checked; };
   locked.onchange = show; show();
+  const hush = silenceOf(c.id);
+  const [noText, l3] = check('Messages interdits', hush.text), [noVoice, l4] = check('Voix interdite', hush.voice);
+  l3.title = TEXT_OFF_TIP; l4.title = VOICE_OFF_TIP;
+  l4.hidden = textOnly(c.id);
   card.append(l1, l2, who);
+  if (S.silences) card.append(l3, l4);
   return () => {
     const rule = { channel: c.id, quiet: quiet.checked, lock: locked.checked ? [...keys].sort((a, b) => a - b) : null };
     if (JSON.stringify([rule.quiet, rule.lock]) !== JSON.stringify([old.quiet, old.lock])) send({ SetChannelRule: rule });
+    if (S.silences && (noText.checked !== hush.text || noVoice.checked !== hush.voice)) send({ SetChannelSilence: { channel: c.id, text: noText.checked, voice: noVoice.checked } });
   };
 }
 // Options du serveur : personnes inactives et soundboard.
@@ -1894,6 +1984,10 @@ function renderTabs() {
   $('topic').textContent = topic;
   $('topic').title = topic;
   $('chat-input').placeholder = id ? `Écrire dans ${tabLabel(S.tab)}…` : S.tab === 's' ? 'Écrire à tout le serveur…' : `Écrire à ${tabLabel(S.tab)}…`;
+  const closed = tabClosed();
+  $('composer').hidden = closed;
+  renderNext();
+  $('composer-closed').hidden = !closed;
   // Un canal vocal lu sans y être : un bouton pour y entrer.
   const visit = $('visit');
   visit.hidden = !id || id === mine || textOnly(id);
@@ -1934,7 +2028,7 @@ function renderBanner() {
 }
 
 // --- Messages épinglés -----------------------------------------------------------------------
-const excerpt = (m) => m.text.replace(/\s+/g, ' ').trim().slice(0, 160) || (m.file ? m.file.name : '');
+const excerpt = (m) => (veiled(m.id) ? 'Contenu sensible' : '') || m.text.replace(/\s+/g, ' ').trim().slice(0, 160) || (m.file ? m.file.name : '');
 function renderPins() {
   const pins = S.pins.get(S.tab) || [], bar = $('pins');
   bar.hidden = !pins.length;
@@ -2092,15 +2186,22 @@ function fillBody(parent, text) {
   const rest = last ? text.slice(last).trim() : text;
   if (rest) linkify(parent, rest);
 }
+// Une ponctuation collée à la fin n'est pas dans l'adresse ; une parenthèse
+// fermée n'y est que si l'adresse l'a ouverte.
 function linkify(parent, text) {
-  const re = /https?:\/\/[^\s<>"']+/g;
+  const re = /(?<![\p{L}\p{N}])(?:https?:\/\/|www\.)[^\s<>"«»]+/gu;
+  const count = (s, c) => s.split(c).length - 1;
   let last = 0, m;
   while ((m = re.exec(text))) {
+    let link = m[0];
+    while (/[.,;:!?'*\]…]$/.test(link) || (link.endsWith(')') && count(link, ')') > count(link, '('))) link = link.slice(0, -1);
+    const href = safeLink(link.startsWith('www.') ? 'https://' + link : link);
+    if (!href || (link.startsWith('www.') && link.length < 7)) continue;
     parent.append(text.slice(last, m.index));
-    const a = el('a', '', m[0]);
-    a.href = m[0]; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    const a = el('a', '', link);
+    a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = `Ouvrir ${href}`;
     parent.append(a);
-    last = m.index + m[0].length;
+    last = m.index + link.length;
   }
   parent.append(text.slice(last));
 }
@@ -2113,6 +2214,49 @@ function fmtTime(secs) {
   return `${d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })} ${hm}`;
 }
 
+// Volume des vidéos et des sons du tchat : le même partout, gardé d'une fois sur l'autre.
+let mediaVolume = Math.max(0, Math.min(100, store.get('mediaVolume', 100)));
+function setMediaVolume(v) {
+  mediaVolume = Math.max(0, Math.min(100, Math.round(v)));
+  store.set('mediaVolume', mediaVolume);
+  for (const bar of document.querySelectorAll('.media-bar')) bar.sync();
+}
+function downloadLink(file, cls = 'btn') {
+  const save = el('a', cls);
+  save.append(icon('download', 16), ' Télécharger');
+  save.href = fileUrl(file) + '&dl=1'; save.download = file.name; save.title = `Télécharger ${file.name}`;
+  return save;
+}
+// Sous un lecteur : volume au pour cent près (molette et flèches comprises) et téléchargement.
+function mediaBar(media, file) {
+  const bar = el('div', 'media-bar'), range = el('input'), num = el('input'), mute = el('button', 'ghost');
+  mute.type = 'button';
+  range.type = 'range'; range.min = 0; range.max = 100; range.title = 'Volume (molette : 1 % à la fois)';
+  num.type = 'number'; num.min = 0; num.max = 100; num.title = 'Volume exact, en %';
+  range.setAttribute('aria-label', 'Volume'); num.setAttribute('aria-label', 'Volume en pour cent');
+  bar.sync = () => {
+    // L'oreille entend mal les écarts en haut de l'échelle : la course suit le carré.
+    media.volume = (mediaVolume / 100) ** 2;
+    range.value = mediaVolume;
+    if (document.activeElement !== num) num.value = mediaVolume;
+    setIcon(mute, media.muted || !mediaVolume ? 'volumeOff' : 'volume', 17);
+    mute.title = media.muted ? 'Remettre le son' : 'Couper le son';
+  };
+  range.oninput = () => { media.muted = false; setMediaVolume(+range.value); };
+  num.oninput = () => { if (num.value !== '') { media.muted = false; setMediaVolume(+num.value); } };
+  num.onblur = bar.sync;
+  range.addEventListener('wheel', (e) => { e.preventDefault(); media.muted = false; setMediaVolume(mediaVolume + (e.deltaY < 0 ? 1 : -1)); }, { passive: false });
+  mute.onclick = () => { media.muted = !media.muted; bar.sync(); };
+  // Le volume a aussi pu être changé dans les commandes du navigateur.
+  media.onvolumechange = () => {
+    const v = Math.round(Math.sqrt(media.volume) * 100);
+    if (Math.abs(v - mediaVolume) > 1) setMediaVolume(v); else bar.sync();
+  };
+  bar.append(mute, range, num, el('span', 'muted', '%'), el('span', 'grow'), downloadLink(file));
+  bar.sync();
+  return bar;
+}
+
 const fileUrl = (file) => `${api(`file/${file.id}`)}?t=${S.token}`;
 function attachment(file) {
   const url = fileUrl(file);
@@ -2121,28 +2265,31 @@ function attachment(file) {
     img.title = `${file.name} (cliquer pour ouvrir)`;
     img.onclick = () => window.open(url, '_blank', 'noopener');
     img.onload = followChat;
-    return img;
+    const box = el('div', 'picture'), save = downloadLink(file, 'save');
+    save.lastChild.remove();
+    save.setAttribute('aria-label', save.title);
+    box.append(img, save);
+    return box;
   }
   if (['video/mp4', 'video/webm'].includes(file.mime)) {
     const v = el('video'); v.src = url; v.controls = true; v.preload = 'metadata'; v.title = file.name;
     v.onloadedmetadata = followChat;
-    return v;
+    const box = el('div', 'video');
+    box.append(v, mediaBar(v, file));
+    return box;
   }
   const audioOk = ['audio/mpeg', 'audio/ogg', 'audio/wav', 'audio/flac', 'audio/aac'].includes(file.mime);
   const card = el('div', 'file');
   const meta = el('div', 'meta');
   meta.append(el('div', 'strong clip', file.name), el('div', 'muted small', fmtSize(file.size)));
   card.append(icon(audioOk ? 'music' : 'file', 24), meta);
-  const save = el('a', 'btn');
-  save.append(icon('download', 16), ' Enregistrer');
-  save.href = url + '&dl=1'; save.download = file.name;
-  card.append(save);
   if (audioOk) {
     const a = el('audio'); a.src = url; a.controls = true; a.preload = 'none';
-    const wrap = el('div');
-    wrap.append(card, a);
+    const wrap = el('div', 'sound');
+    wrap.append(card, a, mediaBar(a, file));
     return wrap;
   }
+  card.append(downloadLink(file));
   return card;
 }
 
@@ -2161,6 +2308,119 @@ function appendLine(m, scroll) {
   }
   if (scroll) followChat();
 }
+
+// --- Messages éphémères et sensibles ---------------------------------------------------------
+const LIFETIMES = [10, 60, 300, 3600, 86400, 604800], MAX_LIFETIME = 2592000;
+const human = (s) => (s < 60 ? `${s} s` : s < 3600 ? `${Math.ceil(s / 60)} min` : s < 86400 ? `${Math.ceil(s / 3600)} h` : `${Math.ceil(s / 86400)} j`);
+const veiled = (id) => { const k = S.marks.get(id); return !!k && k.sensitive && !k.shown; };
+const secondsLeft = (k) => Math.max(1, Math.ceil((k.until - Date.now()) / 1000));
+function sendChat(target, text, file, marks = S.next) {
+  if (S.silences && (marks.lifetime || marks.sensitive)) send({ ChatMarked: { target, text, file, marks: { ...marks } } });
+  else send({ Chat: { target, text, file } });
+}
+function dropMessage(id) {
+  S.reactions.delete(id); S.marks.delete(id); S.edited.delete(id);
+  if (S.links.has(id)) S.links.set(id, null);
+  for (const [key, lines] of S.chats) S.chats.set(key, lines.filter((m) => m.id !== id));
+  renderChat();
+}
+function toggleVeil(id) {
+  const k = S.marks.get(id);
+  if (!k) return;
+  k.shown = !k.shown;
+  refreshMessage(id); renderQuotes(id); renderPins();
+}
+setInterval(() => {
+  for (const [id, k] of S.marks) if (k.until && Date.now() > k.until + 1000) dropMessage(id);
+  for (const n of document.querySelectorAll('[data-left]')) { const k = S.marks.get(+n.dataset.left); if (k) n.textContent = `s'efface dans ${human(secondsLeft(k))}`; }
+}, 1000);
+// Texte illisible de même allure : il ne dépend que de la place des espaces.
+function cipher(text, id) {
+  const signs = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789#%&@$+=';
+  let seed = (id * 2654435761) >>> 0 || 1;
+  return [...text].map((c) => {
+    seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; seed >>>= 0;
+    return /\s/.test(c) ? c : signs[seed % signs.length];
+  }).join('');
+}
+function veil(m) {
+  const box = el('div', 'veil'), show = () => toggleVeil(m.id), tip = "Contenu sensible : cliquer pour l'afficher";
+  if (m.text) {
+    const line = el('button', 'veil-text'); line.type = 'button'; line.title = tip; line.onclick = show;
+    line.setAttribute('aria-label', tip);
+    line.append(icon('eye', 18), el('span', '', cipher(m.text, m.id)));
+    box.append(line);
+  }
+  if (m.file) {
+    const image = m.file.mime.startsWith('image/'), video = m.file.mime.startsWith('video/');
+    const b = el('button', 'veil-file' + (image || video ? ' media' : '')); b.type = 'button'; b.title = tip; b.onclick = show;
+    if (image || video) {
+      const pic = el(image ? 'img' : 'video');
+      pic.src = fileUrl(m.file); if (image) pic.alt = ''; else { pic.preload = 'metadata'; pic.muted = true; }
+      pic.onload = pic.onloadedmetadata = followChat;
+      b.append(pic);
+    }
+    const label = el('span', 'veil-label');
+    label.append(icon('eye', 28), image ? 'Image sensible' : video ? 'Vidéo sensible' : 'Fichier sensible');
+    b.append(label);
+    box.append(b);
+  }
+  return box;
+}
+// Sous un message : le temps qui lui reste, et de quoi recacher son contenu.
+function marksLine(id) {
+  const k = S.marks.get(id), line = el('div', 'marks');
+  if (k.until) {
+    const left = el('span', '', `s'efface dans ${human(secondsLeft(k))}`); left.dataset.left = id;
+    line.append(icon('recent', 14), left);
+  }
+  if (k.sensitive && k.shown) {
+    const hide = el('button', 'ghost'); hide.type = 'button'; hide.title = 'Contenu sensible : le cacher de nouveau';
+    hide.append(icon('eye', 14), ' Masquer'); hide.onclick = () => toggleVeil(id);
+    line.append(hide);
+  }
+  return line;
+}
+function setNext(change) { Object.assign(S.next, change); renderNext(); }
+function renderNext() {
+  const box = $('next'), on = !!S.silences && (S.next.lifetime > 0 || S.next.sensitive);
+  $('btn-marks').hidden = !S.silences;
+  $('btn-marks').classList.toggle('on', on);
+  box.hidden = !on || tabClosed();
+  box.textContent = '';
+  const chip = (glyph, text, off) => {
+    const c = el('span', 'chip'), x = el('button', 'ghost'); x.type = 'button'; x.title = 'Désactiver pour les prochains messages';
+    setIcon(x, 'close', 14); x.onclick = () => setNext(off);
+    c.append(icon(glyph, 15), text, x); box.append(c);
+  };
+  if (S.next.lifetime) chip('recent', `Éphémère : ${human(S.next.lifetime)}`, { lifetime: 0 });
+  if (S.next.sensitive) chip('eye', 'Contenu sensible', { sensitive: false });
+}
+function buildMarksMenu(menu) {
+  menu.className = 'menu marks-menu';
+  menu.textContent = '';
+  const again = () => buildMarksMenu(menu);
+  const eye = el('button', S.next.sensitive ? 'checked' : ''); eye.type = 'button';
+  eye.title = "Le texte est chiffré, l'image ou la vidéo floutée, jusqu'à ce qu'on clique sur l'œil";
+  eye.append(icon('eye', 17), el('span', '', 'Contenu sensible'));
+  eye.onclick = () => { setNext({ sensitive: !S.next.sensitive }); again(); };
+  const times = el('div', 'times');
+  for (const s of [0, ...LIFETIMES]) {
+    const b = el('button', S.next.lifetime === s ? 'on' : '', s ? human(s) : 'Jamais'); b.type = 'button';
+    b.onclick = () => { setNext({ lifetime: s }); again(); };
+    times.append(b);
+  }
+  const n = el('input'), unit = el('select'), own = el('div', 'own');
+  n.type = 'number'; n.min = 1; n.value = 30; n.setAttribute('aria-label', 'Autre durée');
+  for (const [s, name] of [[1, 'secondes'], [60, 'minutes'], [3600, 'heures'], [86400, 'jours']]) { const o = el('option', '', name); o.value = s; unit.append(o); }
+  unit.value = 60; unit.setAttribute('aria-label', 'Unité');
+  const ok = el('button', '', 'OK'); ok.type = 'button';
+  ok.onclick = () => { const s = Math.round(+n.value * +unit.value); if (s > 0) { setNext({ lifetime: Math.min(s, MAX_LIFETIME) }); closeMenu(); } };
+  n.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); ok.onclick(); } };
+  own.append(n, unit, ok);
+  menu.append(eye, el('hr'), el('div', 'sub muted small', 'Effacer le message après'), times, el('div', 'sub muted small', 'Autre durée'), own);
+}
+$('btn-marks').onclick = (ev) => openPicker(ev, buildMarksMenu);
 
 function messageRow(m, grouped) {
   const row = el('div', 'msg' + (grouped ? '' : ' first'));
@@ -2181,13 +2441,15 @@ function messageRow(m, grouped) {
   }
   const editing = m.id && S.editing === m.id;
   if (editing) content.append(messageEditor(m));
+  else if (veiled(m.id)) content.append(veil(m));
   else if (m.text) {
     const body = el('div', 'body');
     fillBody(body, m.text);
     if (S.edited.has(m.id)) body.append(el('span', 'edited', '(modifié)'));
     content.append(body);
   }
-  if (m.file) content.append(attachment(m.file));
+  if (m.file && !veiled(m.id)) content.append(attachment(m.file));
+  if (S.marks.has(m.id)) content.append(marksLine(m.id));
   if (m.id) { row.dataset.id = m.id; content.append(reactionsEl(m.id)); }
   row.append(gutter, content);
   if (!editing) { const tools = messageTools(m); if (tools) row.append(tools); }
@@ -2211,7 +2473,7 @@ function messageTools(m) {
     tools.append(b);
   }
   add('react', 'Réagir avec un autre émoji', (ev) => openPicker(ev, (menu) => buildEmojiPicker(menu, (e) => { closeMenu(); react(m.id, e); })));
-  if (mine && m.text) add('edit', 'Modifier mon message', () => startEdit(m.id));
+  if (mine && m.text && !tabClosed() && !veiled(m.id)) add('edit', 'Modifier mon message', () => startEdit(m.id));
   if (S.tag && !dm) add('link', 'Copier le lien du message', () => copyLink(m.id));
   if (!dm && canPin()) {
     const on = (S.pins.get(chatKey(m)) || []).some((p) => p.id === m.id);
@@ -2307,7 +2569,7 @@ $('composer').onsubmit = (e) => {
   const input = $('chat-input');
   const text = input.value.trim();
   if (!text) return;
-  send({ Chat: { target: currentTarget(), text, file: null } });
+  sendChat(currentTarget(), text, null);
   input.value = '';
   input.oninput();
 };
@@ -2464,9 +2726,10 @@ $('chat-input').oninput = () => { const area = $('chat-input'); $('btn-send').cl
 
 // --- Fichiers : bouton, collage, ou glisser-déposer n'importe où dans la fenêtre ------------
 function uploadFile(file) {
+  if (tabClosed()) return toast('Les messages sont désactivés dans ce canal.', { error: true });
   if (!S.perms.upload) return toast("L'envoi de fichiers est désactivé sur ce serveur.", { error: true });
   if (S.perms.max_file_bytes && file.size > S.perms.max_file_bytes) return toast(`« ${file.name} » dépasse la limite du serveur (${fmtSize(S.perms.max_file_bytes)}).`, { error: true });
-  const target = currentTarget();
+  const target = currentTarget(), marks = { ...S.next };
   const line = el('div', 'upload');
   const bar = el('i'), label = el('span', '', `Envoi de ${file.name} : 0 %`);
   bar.style.width = '0';
@@ -2482,7 +2745,7 @@ function uploadFile(file) {
   };
   xhr.onload = () => {
     line.remove();
-    if (xhr.status === 200) send({ Chat: { target, text: '', file: JSON.parse(xhr.responseText).id } });
+    if (xhr.status === 200) sendChat(target, '', JSON.parse(xhr.responseText).id, marks);
     else toast(`Envoi refusé : ${xhr.responseText || xhr.status}`, { error: true });
   };
   xhr.onerror = () => { line.remove(); toast(`Envoi de ${file.name} interrompu.`, { error: true }); };
@@ -2586,6 +2849,7 @@ function dropPeer(id) {
 // premiers mots iraient sinon à la personne d'avant.
 const whisper = { held: 0, asked: 0, ready: 0, pending: 0 };
 function askWhisper(id) {
+  if (id < 0) return;
   if (whisper.asked === id) return;
   whisper.asked = id;
   whisper.pending++;
@@ -2607,27 +2871,48 @@ function saveWhisperKey(identity, key, name) {
   store.set('whisperKeys', S.whisperKeys);
   renderVoiceStatus();
 }
-function whisperTarget(key) {
+// Un raccourci tient en une ou deux touches : « F7 », « Control + F ».
+const comboParts = (combo) => (combo ? combo.split(' + ') : []);
+const showCombo = (combo) => comboParts(combo).map((k) => ({ Control: 'Ctrl', Shift: 'Maj', ' ': 'Espace' }[k] || k)).join(' + ');
+const usesTalkKey = (combo) => S.settings.mode === 'ptt' && comboParts(combo).includes(S.settings.pttKey);
+// Les personnes et leur raccourci, puis la réponse : -1 si personne n'est au bout.
+function whisperTarget(combo) {
   for (const [identity, k] of Object.entries(S.whisperKeys)) {
-    const u = k.key === key && personHere(identity);
-    if (u && u.id !== S.me) return u.id;
+    if (k.key !== combo) continue;
+    const u = personHere(identity);
+    return u && u.id !== S.me ? u.id : -1;
   }
-  return key === S.settings.replyKey && S.clients.has(S.lastWhisper) ? S.lastWhisper : 0;
+  return S.clients.has(S.lastWhisper) ? S.lastWhisper : -1;
+}
+const whisperCombos = () => [...Object.values(S.whisperKeys).map((k) => k.key), S.settings.replyKey].filter(Boolean);
+// Champ qui retient une ou deux touches tenues ensemble.
+function comboInput(value, done) {
+  const input = el('input');
+  input.readOnly = true; input.combo = value || ''; input.value = showCombo(input.combo);
+  const down = new Map();
+  const set = (combo) => { input.combo = combo; input.value = showCombo(combo); };
+  input.onkeydown = (e) => {
+    if (e.key === 'Escape' || e.key === 'Tab') return;
+    e.preventDefault(); e.stopPropagation();
+    if (e.repeat) return;
+    if (e.key === 'Backspace') { down.clear(); set(''); if (done) done(); return; }
+    if (down.size >= 2) down.clear();
+    down.set(e.code, keyName(e));
+    set([...new Set(down.values())].join(' + '));
+  };
+  input.onkeyup = (e) => { const last = down.delete(e.code) && !down.size; if (last && done) done(); };
+  input.onblur = () => down.clear();
+  return input;
 }
 function whisperKeyDialog(u) {
   dialog(`Chuchoter à ${u.nickname}`, (card, ok) => {
-    const input = el('input'); input.readOnly = true; input.placeholder = 'Appuyez sur la touche de votre choix…';
-    input.value = (S.whisperKeys[u.identity] || {}).key || '';
-    input.onkeydown = (e) => {
-      if (e.key === 'Escape') return;
-      e.preventDefault(); e.stopPropagation();
-      input.value = e.key === 'Backspace' ? '' : keyName(e);
-    };
-    card.append(el('div', 'muted small', 'Tant que vous la tiendrez, seule cette personne vous entendra, même dans un autre canal. La page doit être au premier plan. Retour arrière pour aucune.'), input);
+    const input = comboInput((S.whisperKeys[u.identity] || {}).key);
+    input.placeholder = 'Appuyez sur une ou deux touches…';
+    card.append(el('div', 'muted small', 'Une touche, ou deux tenues ensemble. Tant que vous les tiendrez, seule cette personne vous entendra, même dans un autre canal. La page doit être au premier plan. Retour arrière pour aucune.'), input);
     ok('Enregistrer', () => {
-      if (S.settings.mode === 'ptt' && input.value === S.settings.pttKey) { toast('Cette touche sert déjà à parler : choisissez-en une autre.', { error: true }); return false; }
-      saveWhisperKey(u.identity, input.value, u.nickname);
-      if (input.value) toast(`Maintenez ${input.value} pour chuchoter à ${u.nickname}.`);
+      if (usesTalkKey(input.combo)) { toast('Cette touche sert déjà à parler : choisissez-en une autre.', { error: true }); return false; }
+      saveWhisperKey(u.identity, input.combo, u.nickname);
+      if (input.combo) toast(`Maintenez ${input.value} pour chuchoter à ${u.nickname}.`);
     });
     return input;
   });
@@ -2641,6 +2926,11 @@ function renderVoiceStatus() {
   if (to) {
     const line = el('div', 'vs-line on');
     line.append(icon('whisper', 16, 'accent'), el('span', 'grow clip', `Vous chuchotez à ${to.nickname}`));
+    box.append(line);
+  }
+  if (whisper.held < 0) {
+    const line = el('div', 'vs-line');
+    line.append(icon('whisper', 16, 'dim'), el('span', 'grow clip', 'Personne au bout de cette touche : rien ne part'));
     box.append(line);
   }
   const ch = S.listening.get(S.me);
@@ -2691,7 +2981,7 @@ function onVoice(data) {
 
 // --- Voix : émission --------------------------------------------------------------------
 let mic = null; // { stream, node, enc }
-let seq = 0, encTs = 0, hang = 0, talking = false, pttDown = false, whispering = false;
+let seq = 0, encTs = 0, hang = 0, talking = false, pttDown = false, whispering = false, afterWhisper = 0, pause = 0;
 const flagQueue = [];
 
 let worklets = null, audioReady = false; // modules de worklet.js chargés
@@ -2784,10 +3074,12 @@ function onMicFrame(frame, rms) {
   $('meter-fill').style.width = Math.max(0, Math.min(100, ((db + 70) / 70) * 100)) + '%';
   let want;
   // Chuchoter passe avant le reste : la voix ne va qu'à la personne choisie.
-  const aimed = whisper.held > 0;
-  let hushed = aimed && !whisper.pending && whisper.ready === whisper.held;
+  // Personne au bout de la touche : rien ne part, surtout pas vers le canal.
+  const aimed = whisper.held !== 0;
+  let hushed = whisper.held > 0 && !whisper.pending && whisper.ready === whisper.held;
   if (S.muted || !S.ws || (aimed && !hushed)) want = false;
   else if (hushed) want = true;
+  else if (silenceOf(myChannel()).voice) want = false;
   else if (S.settings.mode === 'ptt') want = pttDown;
   else if (S.settings.mode === 'always') want = true;
   else {
@@ -2795,9 +3087,20 @@ function onMicFrame(frame, rms) {
     else if (hang > 0) hang--;
     want = hang > 0;
   }
+  // La touche vient d'être relâchée : la fin de la phrase chuchotée ne doit pas
+  // partir dans le canal. On attend une courte pause, ou deux secondes.
+  if (aimed) { afterWhisper = 100; pause = 0; hang = 0; }
+  else if (afterWhisper && S.settings.mode !== 'ptt') {
+    afterWhisper--;
+    pause = db > S.settings.threshold ? 0 : pause + 1;
+    if (pause >= 10) afterWhisper = 0;
+    want = false;
+  }
   if (!want && !talking) return;
   // Changement de destinataire : cette trame termine d'abord la prise de parole en cours.
-  if (talking && want && hushed !== whispering) { want = false; hushed = whispering; }
+  // Elle est coupée tout de suite : ce qu'elle contient ne la concerne plus.
+  const cut = talking && (aimed || whispering) && !(want && hushed === whispering);
+  if (talking && (!want || hushed !== whispering)) { want = false; hushed = whispering; }
   whispering = hushed;
   // La dernière trame d'une prise de parole porte le drapeau de fin.
   flagQueue.push((want ? 0 : FLAG_END) | (hushed ? FLAG_WHISPER : 0));
@@ -2807,7 +3110,7 @@ function onMicFrame(frame, rms) {
   const fade = 240;
   if (!talking) for (let i = 0; i < fade; i++) frame[i] *= i / fade;
   if (!want) {
-    const end = frame.length - 360;
+    const end = cut ? fade : frame.length - 360;
     for (let i = 0; i < frame.length - end + fade; i++) frame[end - fade + i] *= Math.max(0, 1 - i / fade);
   }
   if (want !== talking) { talking = want; setTalking(S.me, want); }
@@ -2856,7 +3159,7 @@ $('btn-deaf').onclick = () => {
   if (S.deafened) S.muted = true;
   else if (mic) S.muted = false;
   pushState();
-  beep(S.deafened ? 'mute' : 'unmute');
+  beep(S.deafened ? 'deafen' : 'undeafen');
 };
 $('btn-quit').onclick = confirmLeave;
 $('me-tag').onclick = () => { const me = S.clients.get(S.me); if (me) copy(`${me.nickname}#${tagOf(me.identity)}`, 'Tag copié.'); };
@@ -2871,15 +3174,32 @@ addEventListener('keydown', (e) => {
 });
 addEventListener('keyup', (e) => { if (keyName(e) === S.settings.pttKey) setPtt(false); });
 addEventListener('blur', () => setPtt(false));
+// Touches tenues, et raccourci en cours. Le plus long l'emporte ; relâcher une
+// de ses touches l'arrête, sans jamais passer à celui d'une autre personne.
+const keysDown = new Map();
 let hushKey = '';
 const setHeld = (id) => { if (whisper.held !== id) { whisper.held = id; if (id) askWhisper(id); renderVoiceStatus(); } };
+const heldKeys = (combo) => { const names = [...keysDown.values()]; return comboParts(combo).every((k) => names.includes(k)); };
+function letGo() { if (hushKey && !heldKeys(hushKey)) { hushKey = ''; setHeld(0); } }
 addEventListener('keydown', (e) => {
-  if (e.repeat || !S.ws || (typing() && e.key.length === 1)) return;
-  const key = keyName(e), id = whisperTarget(key);
-  if (id) { hushKey = key; setHeld(id); e.preventDefault(); }
+  if (e.repeat || !S.ws) return;
+  const key = keyName(e);
+  keysDown.set(e.code || key, key);
+  // En écrivant, seule une touche qui n'écrit rien peut servir.
+  const usable = (c) => !typing() || comboParts(c).some((k) => k.length > 1 && !['Shift', 'Espace', 'AltGraph'].includes(k));
+  const size = (c) => comboParts(c).length;
+  const combo = whisperCombos().filter((c) => comboParts(c).includes(key) && heldKeys(c) && usable(c) && !usesTalkKey(c)).sort((a, b) => size(b) - size(a))[0];
+  if (!combo || size(combo) <= size(hushKey)) return;
+  hushKey = combo;
+  setHeld(whisperTarget(combo));
+  e.preventDefault();
 });
-addEventListener('keyup', (e) => { if (keyName(e) === hushKey) { hushKey = ''; setHeld(0); } });
-addEventListener('blur', () => { hushKey = ''; setHeld(0); });
+addEventListener('keyup', (e) => {
+  // Sur Mac, les touches tenues avec Commande n'annoncent pas leur relâchement.
+  if (e.key === 'Meta') keysDown.clear(); else keysDown.delete(e.code || keyName(e));
+  letGo();
+});
+addEventListener('blur', () => { keysDown.clear(); letGo(); });
 // Le serveur sait ainsi qui se sert encore de son appareil (canal AFK).
 let activeAt = 0;
 for (const ev of ['pointermove', 'pointerdown', 'keydown', 'wheel']) {
@@ -2930,10 +3250,12 @@ function openSettings() {
     const ptt = field('Touche pour parler (cliquer puis appuyer sur une touche ; la page doit être au premier plan)', el('input'));
     ptt.readOnly = true; ptt.value = S.settings.pttKey;
     ptt.onkeydown = (e) => { e.preventDefault(); e.stopPropagation(); ptt.value = keyName(e); apply(); };
-    const wsp = field('Touche pour répondre à qui vient de me chuchoter (Retour arrière pour aucune)', el('input'));
-    wsp.readOnly = true; wsp.value = S.settings.replyKey || '';
+    const wsp = field('Touche pour répondre à qui vient de me chuchoter : une, ou deux ensemble (Retour arrière pour aucune)', comboInput(S.settings.replyKey, () => {
+      if (usesTalkKey(wsp.combo)) { toast('Cette touche sert déjà à parler : choisissez-en une autre.', { error: true }); wsp.combo = wsp.value = ''; }
+      if (wsp.combo) saveWhisperKey('', wsp.combo);
+      apply(); drawKeys();
+    }));
     wsp.placeholder = 'aucune';
-    wsp.onkeydown = (e) => { e.preventDefault(); e.stopPropagation(); wsp.value = e.key === 'Backspace' ? '' : keyName(e); if (wsp.value) saveWhisperKey('', wsp.value); apply(); drawKeys(); };
     // Les personnes qui ont leur propre touche.
     const people = el('div', 'whisper-keys');
     const drawKeys = () => {
@@ -2941,7 +3263,7 @@ function openSettings() {
       for (const [identity, k] of Object.entries(S.whisperKeys)) {
         const line = el('div', 'row'), x = el('button', 'ghost sq'); x.type = 'button'; x.title = 'Retirer cette touche'; setIcon(x, 'close', 15);
         x.onclick = () => { saveWhisperKey(identity, '', ''); drawKeys(); };
-        line.append(el('span', 'grow clip', `Chuchoter à ${k.name}`), el('span', 'strong', k.key), x);
+        line.append(el('span', 'grow clip', `Chuchoter à ${k.name}`), el('span', 'strong', showCombo(k.key)), x);
         people.append(line);
       }
       if (!people.childElementCount) people.append(el('div', 'muted small', "Pour chuchoter à quelqu'un, donnez-lui une touche : clic droit sur cette personne, « Touche pour chuchoter… »."));
@@ -2956,12 +3278,19 @@ function openSettings() {
     brd.type = 'range'; brd.min = 0; brd.max = 150; brd.value = S.settings.board;
     const snd = el('input'); snd.type = 'checkbox'; snd.checked = S.settings.sounds;
     const sl = el('label', 'check'); sl.append(snd, 'Sons de notification'); card.append(sl);
+    const snv = el('input'); snv.type = 'checkbox'; snv.checked = !!S.settings.soundVoice;
+    const svl = el('label', 'check'); svl.append(snv, 'Une voix annonce les évènements, comme sur TeamSpeak'); card.append(svl);
+    const listen = el('div', 'sound-tests');
+    for (const [kind, name] of [['join', 'arrivée'], ['leave', 'départ'], ['moved', 'changement de canal'], ['message', 'message'], ['mute', 'micro coupé'], ['unmute', 'micro activé'], ['deafen', 'son coupé'], ['undeafen', 'son activé'], ['share', "partage d'écran"], ['friend', 'ami'], ['poke', 'poke'], ['connect', 'connexion']]) {
+      const b = el('button', 'small', name); b.type = 'button'; b.onclick = () => beep(kind); listen.append(b);
+    }
+    card.append(el('div', 'muted small', 'Écouter :'), listen);
     const pk = el('input'); pk.type = 'checkbox'; pk.checked = S.settings.pokes;
     const pl = el('label', 'check'); pl.append(pk, 'Accepter les pokes'); card.append(pl);
     const ps = el('input'); ps.type = 'checkbox'; ps.checked = S.settings.pokeSpeech !== false;
     const psl = el('label', 'check'); psl.append(ps, 'Lire à voix haute le message d\'un poke'); card.append(psl);
     const apply = () => {
-      Object.assign(S.settings, { mode: mode.value, threshold: +thr.value, pttKey: ptt.value, replyKey: wsp.value, volume: +vol.value, voices: +all.value, board: +brd.value, sounds: snd.checked, pokes: pk.checked, pokeSpeech: ps.checked });
+      Object.assign(S.settings, { mode: mode.value, threshold: +thr.value, pttKey: ptt.value, replyKey: wsp.combo, volume: +vol.value, voices: +all.value, board: +brd.value, sounds: snd.checked, soundVoice: snv.checked, pokes: pk.checked, pokeSpeech: ps.checked });
       send({ SetPrefs: { accept_pokes: pk.checked } });
       store.set('settings', S.settings);
       applyVolumes();
@@ -2971,9 +3300,8 @@ function openSettings() {
       brd.parentElement.firstChild.textContent = `Volume du soundboard (${S.settings.board} %)`;
       renderButtons();
     };
-    for (const i of [mode, thr, vol, all, brd, snd, pk, ps]) i.oninput = apply;
+    for (const i of [mode, thr, vol, all, brd, snd, snv, pk, ps]) i.oninput = apply;
     ptt.onkeyup = apply;
-    wsp.onkeyup = apply;
     const row = el('div', 'row end');
     const ok = el('button', 'primary', 'Fermer');
     ok.onclick = () => { apply(); close(); };
@@ -2998,11 +3326,13 @@ function facesChanged() {
 }
 
 // Un clic sur une personne ouvre sa carte, deux clics sa conversation.
-let lastPerson = { id: 0, at: 0 };
+let lastPerson = { id: 0, at: 0 }, movedAt = 0;
 function onPerson(node, u) {
   node.onclick = (e) => {
     if (Date.now() - longPressed < 700) return;
     e.stopPropagation();
+    // Je viens de changer de canal : la liste a bougé sous la souris.
+    if (Date.now() - movedAt < DOUBLE_CLICK) return;
     const twice = lastPerson.id === u.id && Date.now() - lastPerson.at < DOUBLE_CLICK;
     lastPerson = twice ? { id: 0, at: 0 } : { id: u.id, at: Date.now() };
     if (twice && u.id !== S.me) { closeCard(); openDm(u.id); setNav(false); } else showCard(u.identity, u.nickname, node);
@@ -3215,14 +3545,13 @@ function renderInfo() {
     if (c.topic) box.append(el('div', 'muted', c.topic));
     const about = S.abouts.get(id);
     if (about) section('Description', about);
-    else box.append(el('div', 'section', 'DESCRIPTION'), el('div', 'muted', "Ce canal n'a pas encore de description."));
-    if (manages() || (myRank() >= 1 && !c.permanent)) {
+    if (about && (manages() || (myRank() >= 1 && !c.permanent))) {
       const b = el('button', 'with-icon'); b.append(icon('edit', 15), 'Modifier');
       b.title = 'Description, bannière et réglages de ce canal';
       b.onclick = () => editChannel(c);
       box.append(b);
     }
-    for (const [on, glyph, text] of [[c.max_clients && !textOnly(id), 'people', `${c.max_clients} places`], [c.has_password, 'lock', 'Protégé par un mot de passe'], [lockOf(id), 'locked', 'Verrouillé'], [isQuiet(id), 'quiet', 'Ne pas déranger'], [S.afk.minutes && S.afk.channel === id, 'recent', `On y est déplacé après ${S.afk.minutes} min d'inactivité`], [S.openChannels.has(id), 'hearing', 'Écoute ouverte']]) {
+    for (const [on, glyph, text] of [[c.max_clients && !textOnly(id), 'people', `${c.max_clients} places`], [c.has_password, 'lock', 'Protégé par un mot de passe'], [lockOf(id), 'locked', 'Verrouillé'], [isQuiet(id), 'quiet', 'Ne pas déranger'], [silenceOf(id).text, 'forum', 'Messages interdits'], [silenceOf(id).voice, 'micOff', 'Voix interdite'], [S.afk.minutes && S.afk.channel === id, 'recent', `On y est déplacé après ${S.afk.minutes} min d'inactivité`], [S.openChannels.has(id), 'hearing', 'Écoute ouverte']]) {
       if (!on) continue;
       const l = el('div', 'fact muted'); l.append(icon(glyph, 15), el('span', '', text)); box.append(l);
     }
@@ -3379,6 +3708,7 @@ function watch(id) {
   const c = S.clients.get(id);
   $('viewer-title').textContent = `Écran de ${c ? c.nickname : ''}`;
   $('viewer').hidden = false;
+  placeViewer();
   send({ ScreenWatch: { client: id, watch: true } });
   renderTree();
 }
@@ -3390,6 +3720,37 @@ function closeViewer() {
   if (document.fullscreenElement) document.exitFullscreen();
   if (!$('app').hidden) renderTree();
 }
+// Fenêtre indépendante : on la déplace par sa barre, on l'agrandit par son coin,
+// et elle reste ouverte quand on change de canal ou de discussion.
+let viewerRect = store.get('viewerRect', null);
+function placeViewer() {
+  const box = $('viewer');
+  if (box.hidden) return;
+  const small = innerWidth <= 640;
+  const wide = small ? innerWidth - 16 : Math.min(640, innerWidth * 0.5);
+  const r = viewerRect || { w: wide, h: wide * 0.5625 + 40, x: innerWidth - wide - (small ? 8 : 24), y: small ? 58 : 64 };
+  const w = Math.max(240, Math.min(r.w, innerWidth - 8)), h = Math.max(170, Math.min(r.h, innerHeight - 8));
+  const x = Math.max(4, Math.min(r.x, innerWidth - w - 4)), y = Math.max(4, Math.min(r.y, innerHeight - h - 4));
+  Object.assign(box.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
+}
+function dragViewer(handle, move) {
+  handle.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.target.closest('button') || document.fullscreenElement) return;
+    e.preventDefault();
+    const b = $('viewer').getBoundingClientRect(), from = { x: b.x, y: b.y, w: b.width, h: b.height };
+    handle.setPointerCapture(e.pointerId);
+    handle.onpointermove = (m) => { viewerRect = { ...from, ...move(from, m.clientX - e.clientX, m.clientY - e.clientY) }; placeViewer(); };
+    handle.onpointerup = handle.onpointercancel = () => {
+      handle.onpointermove = handle.onpointerup = handle.onpointercancel = null;
+      const n = $('viewer').getBoundingClientRect();
+      viewerRect = { x: n.x, y: n.y, w: n.width, h: n.height };
+      store.set('viewerRect', viewerRect);
+    };
+  });
+}
+dragViewer($('viewer-bar'), (f, dx, dy) => ({ x: f.x + dx, y: f.y + dy }));
+dragViewer($('viewer-grip'), (f, dx, dy) => ({ w: Math.min(f.w + dx, innerWidth - f.x - 4), h: Math.min(f.h + dy, innerHeight - f.y - 4) }));
+addEventListener('resize', placeViewer);
 $('viewer-close').onclick = closeViewer;
 $('viewer-full').onclick = () => (document.fullscreenElement ? document.exitFullscreen() : $('viewer').requestFullscreen());
 $('screen').ondblclick = $('viewer-full').onclick;
@@ -3436,6 +3797,7 @@ setIcon($('btn-board'), 'music', 20);
 setIcon($('btn-nav'), 'menu', 20);
 setIcon($('btn-file'), 'attach', 20);
 setIcon($('btn-emoji'), 'mood', 21);
+setIcon($('btn-marks'), 'recent', 20);
 setIcon($('btn-send'), 'send', 20);
 setIcon($('btn-rename'), 'edit', 17);
 setIcon($('viewer-close'), 'close');

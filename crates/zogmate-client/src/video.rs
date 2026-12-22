@@ -18,7 +18,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use symphonia::core::audio::{Channels, SampleBuffer};
 use symphonia::core::codecs::{CODEC_TYPE_AAC, CodecParameters, Decoder as _, DecoderOptions};
-use symphonia::core::formats::Packet;
+use symphonia::core::formats::{FormatReader, Packet, SeekMode, SeekTo};
+use symphonia::core::io::MediaSourceStream;
+use symphonia::core::probe::Hint;
+use symphonia::core::units::{Time, TimeBase};
 use symphonia::default::codecs::AacDecoder;
 
 type Reader = mp4::Mp4Reader<BufReader<File>>;
@@ -70,6 +73,19 @@ struct Video {
     sync: Vec<u32>,
 }
 
+/// Fichier son en cours de lecture.
+struct Song {
+    format: Box<dyn FormatReader>,
+    decoder: Box<dyn symphonia::core::codecs::Decoder>,
+    track: u32,
+    base: TimeBase,
+}
+
+fn seconds(base: TimeBase, ts: u64) -> f64 {
+    let t = base.calc_time(ts);
+    t.seconds as f64 + t.frac
+}
+
 struct Audio {
     track: Track,
     decoder: AacDecoder,
@@ -105,6 +121,56 @@ impl Player {
         let thread = std::thread::Builder::new()
             .name("video".into())
             .spawn(move || run(reader, video, audio, device, shared, wake))?;
+        Ok(Self {
+            state,
+            thread: Some(thread),
+        })
+    }
+
+    /// Ouvre un fichier son (MP3, WAV, OGG, FLAC, M4A), en pause.
+    pub fn open_audio(
+        path: &Path,
+        device: Option<String>,
+        volume: f32,
+        wake: impl Fn() + Send + 'static,
+    ) -> Result<Self> {
+        let mut hint = Hint::new();
+        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+            hint.with_extension(ext);
+        }
+        let source = MediaSourceStream::new(Box::new(File::open(path)?), Default::default());
+        let format = symphonia::default::get_probe()
+            .format(&hint, source, &Default::default(), &Default::default())
+            .map_err(|_| anyhow!("ce fichier n'est pas un son lisible ici"))?
+            .format;
+        let track = format.default_track().context("aucune piste son")?;
+        let params = &track.codec_params;
+        let decoder = symphonia::default::get_codecs()
+            .make(params, &DecoderOptions::default())
+            .map_err(|_| anyhow!("ce format de son n'est pas lisible ici"))?;
+        let base = params
+            .time_base
+            .or(params.sample_rate.map(|r| TimeBase::new(1, r)))
+            .context("durée inconnue")?;
+        let duration = params.n_frames.map_or(0.0, |n| seconds(base, n));
+        let song = Song {
+            track: track.id,
+            base,
+            format,
+            decoder,
+        };
+        let state = Arc::new(Mutex::new(State {
+            status: Status {
+                duration,
+                ..Status::default()
+            },
+            volume,
+            ..State::default()
+        }));
+        let shared = state.clone();
+        let thread = std::thread::Builder::new()
+            .name("son".into())
+            .spawn(move || run_audio(song, device, shared, wake))?;
         Ok(Self {
             state,
             thread: Some(thread),
@@ -491,6 +557,115 @@ fn run(
     }
 }
 
+fn run_audio(mut song: Song, device: Option<String>, state: Arc<Mutex<State>>, wake: impl Fn()) {
+    let mut output = PlayerOutput::open(&device).ok();
+    let mut resampler = Resampler::default();
+    let mut pcm: Vec<f32> = Vec::new();
+    let mut base = 0.0f64;
+    let mut since: Option<Instant> = None;
+    let mut pending: Option<Packet> = None;
+    // Fin du dernier morceau décodé, et de tout le fichier une fois atteinte.
+    let mut end = 0.0f64;
+    let mut over = false;
+    let mut told = Instant::now();
+    loop {
+        let (playing, volume) = {
+            let Ok(mut s) = state.lock() else { return };
+            if s.stop {
+                return;
+            }
+            if let Some(t) = s.seek.take() {
+                let last = (s.status.duration - 0.05).max(0.0);
+                let t = t.clamp(0.0, last);
+                let to = SeekTo::Time {
+                    time: Time::from(t),
+                    track_id: Some(song.track),
+                };
+                let at = song.format.seek(SeekMode::Accurate, to);
+                song.decoder.reset();
+                resampler = Resampler::default();
+                pending = None;
+                base = at.map_or(t, |a| seconds(song.base, a.actual_ts));
+                since = None;
+                end = base;
+                over = false;
+                s.status.ended = false;
+                s.status.position = base;
+            }
+            (s.status.playing, s.volume)
+        };
+        match (playing, since) {
+            (true, None) => since = Some(Instant::now()),
+            (false, Some(at)) => {
+                base += at.elapsed().as_secs_f64();
+                since = None;
+            }
+            _ => {}
+        }
+        if !playing {
+            std::thread::sleep(Duration::from_millis(25));
+            continue;
+        }
+        let clock = base + since.map_or(0.0, |at| at.elapsed().as_secs_f64());
+        // Un quart de seconde d'avance dans la file de la carte son.
+        while !over {
+            let packet = match pending.take() {
+                Some(p) => p,
+                None => match song.format.next_packet() {
+                    Ok(p) if p.track_id() == song.track => p,
+                    Ok(_) => continue,
+                    Err(_) => {
+                        over = true;
+                        break;
+                    }
+                },
+            };
+            let at = seconds(song.base, packet.ts());
+            let full = output
+                .as_ref()
+                .is_some_and(|o| o.vacant() < o.rate as usize / 4);
+            if at > clock + 0.25 || full {
+                pending = Some(packet);
+                break;
+            }
+            end = seconds(song.base, packet.ts() + packet.dur());
+            let Ok(decoded) = song.decoder.decode(&packet) else {
+                continue;
+            };
+            let Some(out) = &mut output else { continue };
+            let spec = *decoded.spec();
+            let mut buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
+            buf.copy_interleaved_ref(decoded);
+            pcm.clear();
+            resampler.feed(
+                buf.samples(),
+                spec.channels.count(),
+                spec.rate,
+                out.rate,
+                volume,
+                &mut pcm,
+            );
+            out.push(&pcm);
+        }
+        let ended = over && clock >= end;
+        if let Ok(mut s) = state.lock() {
+            s.status.duration = s.status.duration.max(end);
+            s.status.position = if ended { s.status.duration } else { clock };
+            if ended {
+                s.status.playing = false;
+                s.status.ended = true;
+                base = end;
+                since = None;
+            }
+        }
+        if ended || told.elapsed() > Duration::from_millis(200) {
+            told = Instant::now();
+            wake();
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+
 fn to_frame(yuv: &openh264::decoder::DecodedYUV<'_>, serial: u64) -> Frame {
     let (width, height) = yuv.dimensions();
     let mut rgba = vec![0u8; width * height * 4];
@@ -556,6 +731,32 @@ mod tests {
             status.position
         );
         assert!(!status.ended);
+    }
+
+    #[test]
+    fn plays_a_sound_file() {
+        let path = std::env::temp_dir().join(format!("zogmate-son-{}.wav", std::process::id()));
+        let samples: Vec<i16> = (0..48_000).map(|i| ((i % 100) * 50) as i16).collect();
+        std::fs::write(&path, zogmate_proto::board::to_wav(&samples)).unwrap();
+        let length = samples.len() as f64 / zogmate_proto::board::BOARD_RATE as f64;
+        let player = Player::open_audio(&path, None, 1.0, || {}).expect("ouverture");
+        let status = player.status();
+        assert!(!status.playing && (status.duration - length).abs() < 0.05);
+        player.seek(length - 0.5);
+        let start = Instant::now();
+        player.set_playing(true);
+        wait("fin du son", || player.status().ended);
+        let took = start.elapsed().as_secs_f64();
+        assert!((0.3..2.0).contains(&took), "lecture en {took:.2} s");
+        // Relancé après la fin, il repart du début.
+        player.set_playing(true);
+        wait("reprise", || {
+            !player.status().ended && player.status().position < 0.5
+        });
+        drop(player);
+        let _ = std::fs::remove_file(path);
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        assert!(Player::open_audio(&path, None, 1.0, || {}).is_err());
     }
 
     #[test]

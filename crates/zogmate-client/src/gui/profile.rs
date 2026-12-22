@@ -688,16 +688,13 @@ impl App {
                 if !c.topic.is_empty() {
                     emoji::paragraph(ui, &c.topic, 13.0, p.dim);
                 }
-                section(ui, tr("Description"));
+                // Sans description, rien : ni titre, ni bouton.
                 let about = v.abouts.get(&id).map_or("", String::as_str);
-                if about.is_empty() {
-                    ui.label(
-                        RichText::new(tr("Ce canal n'a pas encore de description.")).color(p.dim),
-                    );
-                } else {
+                if !about.is_empty() {
+                    section(ui, tr("Description"));
                     emoji::rich(ui, about, 13.5, p.text);
                 }
-                if v.may_edit(id) {
+                if !about.is_empty() && v.may_edit(id) {
                     ui.add_space(6.0);
                     let b = icons::text_sized(icons::EDIT, tr("Modifier"), 13.0, None);
                     if ui
@@ -717,6 +714,19 @@ impl App {
                 }
                 if v.lock(id).is_some() {
                     facts.push((icons::LOCKED, tr("Verrouillé").into()));
+                }
+                let silence = v.silence(id);
+                if silence.text {
+                    facts.push((
+                        icons::FORUM,
+                        tr("Les messages sont désactivés dans ce canal").into(),
+                    ));
+                }
+                if silence.voice {
+                    facts.push((
+                        icons::MIC_OFF,
+                        tr("La voix est désactivée dans ce canal").into(),
+                    ));
                 }
                 if v.quiet(id) {
                     facts.push((icons::QUIET, tr("Ne pas déranger").into()));

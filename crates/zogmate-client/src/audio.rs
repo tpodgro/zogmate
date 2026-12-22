@@ -61,6 +61,10 @@ impl TransmitMode {
     }
 }
 
+/// Une touche pour chuchoter est tenue, mais il n'y a personne au bout : le
+/// micro se tait.
+pub const NOBODY: ClientId = ClientId::MAX;
+
 /// Chuchotement en cours. Le serveur doit savoir à qui il va avant que la voix
 /// parte : sinon ses premiers mots iraient à la personne d'avant.
 #[derive(Default)]
@@ -129,6 +133,9 @@ impl Whisper {
     /// serveur n'est pas prêt, rien ne doit partir.
     fn state(&self) -> Option<bool> {
         let want = self.target()?;
+        if want == NOBODY {
+            return Some(false);
+        }
         Some(
             self.pending.load(Ordering::Relaxed) == 0 && self.ready.load(Ordering::Relaxed) == want,
         )
@@ -142,6 +149,8 @@ pub struct Controls {
     pub muted: AtomicBool,
     pub deafened: AtomicBool,
     mode: AtomicU8,
+    /// La voix est désactivée dans mon canal : seuls les chuchotements partent.
+    pub silenced: AtomicBool,
     /// Touche « appuyer pour parler » enfoncée.
     pub ptt_down: AtomicBool,
     /// À qui je chuchote, et si le serveur est prêt.
@@ -174,6 +183,8 @@ pub struct Controls {
     /// Sons de notification en cours de lecture (échantillons, position).
     sfx: Mutex<Vec<(Arc<[f32]>, usize)>>,
     sfx_bank: crate::sounds::SoundBank,
+    /// Notifications dites par une voix : 0 non, 1 en français, 2 en anglais.
+    sfx_voice: AtomicU8,
     sfx_volume_bits: AtomicU32,
     /// Sons du soundboard en cours de lecture (échantillons, position).
     board: Mutex<Vec<(Vec<f32>, usize)>>,
@@ -189,6 +200,7 @@ impl Controls {
             ptt_down: AtomicBool::new(false),
             whisper: Whisper::default(),
             whispering: AtomicBool::new(false),
+            silenced: AtomicBool::new(false),
             whispers_in: Mutex::new(HashMap::new()),
             input_level_db: AtomicI32::new(-90),
             user_volume: Mutex::new(HashMap::new()),
@@ -206,6 +218,7 @@ impl Controls {
             stop: AtomicBool::new(false),
             sfx: Mutex::new(Vec::new()),
             sfx_bank: crate::sounds::SoundBank::default(),
+            sfx_voice: AtomicU8::new(0),
             sfx_volume_bits: AtomicU32::new(1f32.to_bits()),
             board: Mutex::new(Vec::new()),
             board_volume_bits: AtomicU32::new(1f32.to_bits()),
@@ -236,9 +249,28 @@ impl Controls {
         self.sfx_volume_bits
             .store(v.clamp(0.0, 2.0).to_bits(), Ordering::Relaxed);
     }
+    /// Une voix annonce les évènements qui ont une phrase, à la place du son.
+    pub fn set_sfx_voice(&self, on: bool, english: bool) {
+        let how = if on { 1 + english as u8 } else { 0 };
+        self.sfx_voice.store(how, Ordering::Relaxed);
+    }
     /// Joue un son de notification (audible une fois connecté à un serveur).
     pub fn play(&self, sound: crate::sounds::Sound) {
-        if f32::from_bits(self.sfx_volume_bits.load(Ordering::Relaxed)) <= 0.0 {
+        let volume = f32::from_bits(self.sfx_volume_bits.load(Ordering::Relaxed));
+        if volume <= 0.0 {
+            return;
+        }
+        let voice = self.sfx_voice.load(Ordering::Relaxed);
+        if voice > 0
+            && let Some(text) = sound.spoken(voice == 2)
+            && crate::tts::speak(
+                text,
+                crate::tts::Voice::ALL[0],
+                voice == 2,
+                volume,
+                Duration::ZERO,
+            )
+        {
             return;
         }
         if let Ok(mut q) = self.sfx.lock()
@@ -827,6 +859,11 @@ fn capture_thread(
     let mut was_sending = false;
     let mut was_whisper = false;
     const HANGOVER_FRAMES: u32 = 15; // 300 ms après la dernière syllabe
+    // Touche de chuchotement relâchée au milieu d'un mot : la fin ne doit pas
+    // partir au canal. On attend un court silence, deux secondes au plus.
+    const SETTLE_FRAMES: u32 = 100;
+    const PAUSE_FRAMES: u32 = 10;
+    let (mut was_held, mut settle, mut pause) = (false, 0u32, 0u32);
 
     while !controls.stop.load(Ordering::Relaxed) {
         if !source.next_frame(&mut frame) {
@@ -872,8 +909,20 @@ fn capture_thread(
         // voix ne va qu'à la personne choisie.
         let state = controls.whisper.state();
         let mut whisper = state == Some(true);
-        let mut send =
-            (wants || whisper) && state != Some(false) && !controls.muted.load(Ordering::Relaxed);
+        let aloud = controls.mode() == TransmitMode::PushToTalk;
+        if was_held && state.is_none() && !aloud {
+            (settle, pause) = (SETTLE_FRAMES, 0);
+        }
+        was_held = state.is_some();
+        if settle > 0 {
+            let loud = level > controls.vad_db.load(Ordering::Relaxed) as f32;
+            pause = if loud { 0 } else { pause + 1 };
+            settle = if pause >= PAUSE_FRAMES { 0 } else { settle - 1 };
+            hangover = 0;
+        }
+        let blocked = state == Some(false)
+            || (settle > 0 || controls.silenced.load(Ordering::Relaxed)) && !whisper;
+        let mut send = (wants || whisper) && !blocked && !controls.muted.load(Ordering::Relaxed);
         if was_sending && send && whisper != was_whisper {
             // On change de destinataire : cette trame termine d'abord la
             // prise de parole précédente, la suivante ouvre la nouvelle.

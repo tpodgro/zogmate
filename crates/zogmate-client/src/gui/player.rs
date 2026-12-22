@@ -1,17 +1,30 @@
-//! Lecteur vidéo dans le fil de discussion (voir `zogmate_client::video`).
+//! Lecteur de vidéos et de sons dans le fil de discussion (voir
+//! `zogmate_client::video`).
 
 use super::icons;
-use super::theme::pal;
+use super::theme::{bold, pal};
 use crate::i18n::tr;
 use eframe::egui::{self, Color32, RichText};
 use std::path::Path;
-use zogmate_client::video::Player;
+use zogmate_client::video::{Player, Status};
+use zogmate_proto::FileInfo;
 
 pub struct VideoUi {
     pub file_id: String,
     player: Player,
     texture: Option<(u64, egui::TextureHandle)>,
     volume: f32,
+    /// Nom d'un son : pas d'image, seulement les commandes.
+    title: Option<String>,
+}
+
+/// Ce que la personne demande au lecteur.
+#[derive(Default)]
+pub struct Asked {
+    pub close: bool,
+    pub save: bool,
+    /// Volume choisi, à garder pour la suite.
+    pub volume: Option<f32>,
 }
 
 fn clock(seconds: f64) -> String {
@@ -19,21 +32,35 @@ fn clock(seconds: f64) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
+/// L'oreille juge le niveau par paliers : sans cette courbe, presque tout se
+/// jouerait dans les premiers pour cent du curseur.
+fn gain(volume: f32) -> f32 {
+    volume * volume
+}
+
 impl VideoUi {
     pub fn open(
-        file_id: &str,
+        file: &FileInfo,
         path: &Path,
         device: Option<String>,
+        volume: f32,
         ctx: &egui::Context,
     ) -> anyhow::Result<Self> {
         let ctx = ctx.clone();
-        let player = Player::open(path, device, 1.0, move || ctx.request_repaint())?;
+        let wake = move || ctx.request_repaint();
+        let audio = file.mime.starts_with("audio/");
+        let player = if audio {
+            Player::open_audio(path, device, gain(volume), wake)?
+        } else {
+            Player::open(path, device, gain(volume), wake)?
+        };
         player.set_playing(true);
         Ok(Self {
-            file_id: file_id.to_string(),
+            file_id: file.id.clone(),
             player,
             texture: None,
-            volume: 1.0,
+            volume,
+            title: audio.then(|| file.name.clone()),
         })
     }
 
@@ -41,9 +68,7 @@ impl VideoUi {
         self.player.set_playing(!self.player.status().playing);
     }
 
-    /// Dessine le lecteur. Renvoie `true` si l'utilisateur le ferme.
-    pub fn ui(&mut self, ui: &mut egui::Ui) -> bool {
-        let p = pal();
+    pub fn ui(&mut self, ui: &mut egui::Ui) -> Asked {
         if let Some(frame) = self.player.frame()
             && self
                 .texture
@@ -73,102 +98,147 @@ impl VideoUi {
             .filter(|s| s.x > 0.0 && s.y > 0.0)
             .map_or(16.0 / 9.0, |s| s.x / s.y);
         let max = egui::vec2(ui.available_width().min(520.0), 320.0);
-        let width = max.x.min(max.y * ratio).max(240.0);
-        let size = egui::vec2(width, width / ratio);
-        let mut close = false;
+        // Assez large pour toutes les commandes, même pour une vidéo debout.
+        let width = max.x.min((max.y * ratio).max(420.0));
+        let size = egui::vec2(width, (width / ratio).min(max.y));
+        let mut asked = Asked::default();
         ui.vertical(|ui| {
             ui.set_width(size.x);
             ui.spacing_mut().item_spacing.y = 0.0;
-            let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
-            let corners = egui::CornerRadius {
-                nw: 10,
-                ne: 10,
-                sw: 0,
-                se: 0,
-            };
-            ui.painter().rect_filled(rect, corners, Color32::BLACK);
-            match &self.texture {
-                Some((_, tex)) => {
-                    egui::Image::new(tex)
-                        .corner_radius(corners)
-                        .paint_at(ui, rect);
-                }
-                None => {
-                    ui.put(
-                        egui::Rect::from_center_size(rect.center(), egui::vec2(24.0, 24.0)),
-                        egui::Spinner::new(),
-                    );
-                }
+            if self.title.is_none() {
+                self.picture(ui, size, &status);
             }
-            if !status.playing && self.texture.is_some() {
-                let c = rect.center();
-                ui.painter()
-                    .circle_filled(c, 26.0, Color32::from_black_alpha(150));
-                let icon = if status.ended {
-                    icons::REFRESH
-                } else {
-                    icons::PLAY
-                };
-                icons::paint(ui.painter(), icon, c, 32.0, Color32::WHITE);
-            }
-            if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                self.toggle();
-            }
-            egui::Frame::new()
-                .fill(p.raised)
-                .corner_radius(egui::CornerRadius {
-                    nw: 0,
-                    ne: 0,
-                    sw: 10,
-                    se: 10,
-                })
-                .inner_margin(egui::Margin::symmetric(8, 5))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        let (icon, tip) = if status.playing {
-                            (icons::PAUSE, tr("Mettre en pause"))
-                        } else {
-                            (icons::PLAY, tr("Lire"))
-                        };
-                        if icons::button(ui, icon, tip).clicked() {
-                            self.toggle();
-                        }
-                        ui.label(
-                            RichText::new(format!(
-                                "{} / {}",
-                                clock(status.position),
-                                clock(status.duration)
-                            ))
-                            .size(11.5)
-                            .color(p.dim),
-                        );
-                        // À droite : fermeture et volume ; la barre prend le reste.
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if icons::button(ui, icons::CLOSE, tr("Fermer la vidéo")).clicked() {
-                                close = true;
-                            }
-                            if let Some(v) = bar(ui, 54.0, self.volume, tr("Volume")) {
-                                self.volume = v;
-                                self.player.set_volume(v);
-                            }
-                            ui.label(icons::text_sized(icons::VOLUME, "", 13.0, Some(p.dim)));
-                            let width = (ui.available_width() - 4.0).max(40.0);
-                            let at = (status.position / status.duration.max(0.1)) as f32;
-                            if let Some(v) = bar(ui, width, at, "") {
-                                self.player.seek(v as f64 * status.duration);
-                            }
-                        });
-                    });
-                });
+            self.controls(ui, &status, &mut asked);
         });
-        close
+        asked
+    }
+
+    fn picture(&self, ui: &mut egui::Ui, size: egui::Vec2, status: &Status) {
+        let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+        let corners = egui::CornerRadius {
+            nw: 10,
+            ne: 10,
+            sw: 0,
+            se: 0,
+        };
+        ui.painter().rect_filled(rect, corners, Color32::BLACK);
+        match &self.texture {
+            Some((_, tex)) => {
+                let s = tex.size_vec2();
+                let shown = s * (rect.width() / s.x).min(rect.height() / s.y);
+                let whole = (shown.x - rect.width()).abs() < 1.0;
+                egui::Image::new(tex)
+                    .corner_radius(if whole { corners } else { Default::default() })
+                    .paint_at(ui, egui::Rect::from_center_size(rect.center(), shown));
+            }
+            None => {
+                ui.put(
+                    egui::Rect::from_center_size(rect.center(), egui::vec2(24.0, 24.0)),
+                    egui::Spinner::new(),
+                );
+            }
+        }
+        if !status.playing && self.texture.is_some() {
+            let c = rect.center();
+            ui.painter()
+                .circle_filled(c, 26.0, Color32::from_black_alpha(150));
+            let icon = if status.ended {
+                icons::REFRESH
+            } else {
+                icons::PLAY
+            };
+            icons::paint(ui.painter(), icon, c, 32.0, Color32::WHITE);
+        }
+        if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            self.toggle();
+        }
+    }
+
+    fn controls(&mut self, ui: &mut egui::Ui, status: &Status, asked: &mut Asked) {
+        let p = pal();
+        let top = if self.title.is_some() { 10 } else { 0 };
+        let frame = egui::Frame::new()
+            .fill(p.raised)
+            .corner_radius(egui::CornerRadius {
+                nw: top,
+                ne: top,
+                sw: 10,
+                se: 10,
+            })
+            .inner_margin(egui::Margin::symmetric(8, 5));
+        frame.show(ui, |ui| {
+            if let Some(title) = &self.title {
+                ui.horizontal(|ui| {
+                    ui.label(icons::text_sized(icons::MUSIC, "", 15.0, Some(p.accent)));
+                    ui.add(egui::Label::new(bold(title.as_str(), 13.5)).truncate());
+                });
+            }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let (icon, tip) = if status.playing {
+                    (icons::PAUSE, tr("Mettre en pause"))
+                } else {
+                    (icons::PLAY, tr("Lire"))
+                };
+                if icons::button(ui, icon, tip).clicked() {
+                    self.toggle();
+                }
+                let time = format!("{} / {}", clock(status.position), clock(status.duration));
+                ui.label(RichText::new(time).size(11.5).color(p.dim));
+                // À droite : fermer, télécharger, volume ; la barre prend le reste.
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if icons::button(ui, icons::CLOSE, tr("Fermer le lecteur")).clicked() {
+                        asked.close = true;
+                    }
+                    if icons::button(ui, icons::DOWNLOAD, tr("Télécharger")).clicked() {
+                        asked.save = true;
+                    }
+                    if let Some(v) = volume(ui, 90.0, self.volume, 1.0) {
+                        self.volume = v;
+                        self.player.set_volume(gain(v));
+                        asked.volume = Some(v);
+                    }
+                    ui.label(icons::text_sized(icons::VOLUME, "", 13.0, Some(p.dim)));
+                    let width = (ui.available_width() - 4.0).max(40.0);
+                    let at = (status.position / status.duration.max(0.1)) as f32;
+                    if let Some(v) = bar(ui, width, at, 0.0, "") {
+                        self.player.seek(v as f64 * status.duration);
+                    }
+                });
+            });
+        });
     }
 }
 
+/// Curseur de volume et son pourcentage, que l'on peut aussi écrire. À poser
+/// dans une ligne remplie de droite à gauche. `max` : 1.0 pour 100 %.
+pub(super) fn volume(ui: &mut egui::Ui, width: f32, value: f32, max: f32) -> Option<f32> {
+    let mut new = None;
+    let mut percent = (value * 100.0).round();
+    ui.scope(|ui| {
+        ui.style_mut().override_font_id = Some(egui::FontId::proportional(11.5));
+        ui.spacing_mut().interact_size = egui::vec2(46.0, 20.0);
+        let tip = tr("Volume : cliquez pour écrire un nombre, ou faites glisser");
+        let number = egui::DragValue::new(&mut percent)
+            .range(0.0..=max * 100.0)
+            .speed(0.4)
+            .fixed_decimals(0)
+            .suffix(" %");
+        if ui.add(number).on_hover_text(tip).changed() {
+            new = Some(percent / 100.0);
+        }
+    });
+    let tip = tr("Volume : glissez, ou tournez la molette pour avancer de 1 %");
+    if let Some(v) = bar(ui, width, value / max, 0.01 / max, tip) {
+        new = Some((v * max * 100.0).round() / 100.0);
+    }
+    new.filter(|v| (v - value).abs() > 0.001)
+}
+
 /// Barre de progression cliquable et glissable. Renvoie la nouvelle valeur
-/// (de 0 à 1) quand l'utilisateur la change.
-pub(super) fn bar(ui: &mut egui::Ui, width: f32, value: f32, tip: &str) -> Option<f32> {
+/// (de 0 à 1) quand l'utilisateur la change. `step` : ce que vaut un cran de
+/// la molette (0 : elle fait défiler la page, comme ailleurs).
+fn bar(ui: &mut egui::Ui, width: f32, value: f32, step: f32, tip: &str) -> Option<f32> {
     let p = pal();
     let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 16.0), egui::Sense::click_and_drag());
     let r = if tip.is_empty() {
@@ -193,6 +263,19 @@ pub(super) fn bar(ui: &mut egui::Ui, width: f32, value: f32, tip: &str) -> Optio
             6.0,
             Color32::WHITE,
         );
+    }
+    if step > 0.0 && r.hovered() {
+        let turned = ui.input_mut(|i| {
+            i.smooth_scroll_delta = egui::Vec2::ZERO;
+            let wheel = |e: &egui::Event| match e {
+                egui::Event::MouseWheel { delta, .. } if delta.y != 0.0 => delta.y.signum(),
+                _ => 0.0,
+            };
+            i.events.iter().map(wheel).sum::<f32>()
+        });
+        if turned != 0.0 {
+            return Some((value + turned * step).clamp(0.0, 1.0));
+        }
     }
     let pos = r.interact_pointer_pos()?;
     (r.clicked() || r.dragged()).then(|| ((pos.x - rect.left()) / width).clamp(0.0, 1.0))

@@ -71,7 +71,14 @@ mod imp {
 
     pub fn feed(ctx: &egui::Context) {
         let (down, busy) = ctx.input(|i| {
-            let down = i.keys_down.iter().filter_map(|k| code(*k)).collect();
+            let mut down: BTreeSet<u32> = i.keys_down.iter().filter_map(|k| code(*k)).collect();
+            // Le côté n'est pas connu : on dit « gauche ».
+            let m = i.modifiers;
+            for (on, vk) in [(m.shift, 0xA0), (m.ctrl, 0xA2), (m.alt, 0xA4)] {
+                if on {
+                    down.insert(vk);
+                }
+            }
             (down, !i.events.is_empty())
         });
         if let Ok(mut d) = DOWN.lock() {
@@ -99,7 +106,36 @@ mod imp {
 
 pub use imp::*;
 
-pub fn key_name(vk: u32) -> String {
+/// Un raccourci est une touche, ou deux touches tenues ensemble : la seconde
+/// est rangée dans les 16 bits du haut (0 = une seule touche).
+pub fn parts(combo: u32) -> impl Iterator<Item = u32> {
+    [combo & 0xFFFF, combo >> 16]
+        .into_iter()
+        .filter(|k| *k != 0)
+}
+
+/// Raccourci fait de ces touches (deux au plus), Ctrl, Alt et Maj en premier.
+pub fn combo(keys: &[u32]) -> u32 {
+    let mut keys = keys.to_vec();
+    keys.sort_by_key(|k| (!matches!(k, 0xA0..=0xA5 | 0x5B | 0x5C), *k));
+    keys.first().copied().unwrap_or(0) | keys.get(1).copied().unwrap_or(0) << 16
+}
+
+/// Toutes les touches de `inner` sont-elles dans `outer` ?
+pub fn includes(outer: u32, inner: u32) -> bool {
+    inner != 0 && parts(inner).all(|k| parts(outer).any(|o| o == k))
+}
+
+/// Toutes les touches du raccourci sont-elles tenues ?
+pub fn held(combo: u32) -> bool {
+    combo != 0 && parts(combo).all(is_down)
+}
+
+pub fn combo_name(combo: u32) -> String {
+    parts(combo).map(key_name).collect::<Vec<_>>().join(" + ")
+}
+
+fn key_name(vk: u32) -> String {
     match vk {
         0x02 => tr("Clic droit").into(),
         0x04 => tr("Clic molette").into(),
@@ -132,6 +168,7 @@ pub fn key_name(vk: u32) -> String {
         0xA3 => tr("Ctrl droit").into(),
         0xA4 => tr("Alt gauche").into(),
         0xA5 => tr("Alt Gr").into(),
+        0x5B | 0x5C => "Windows".into(),
         0xC0 => "²".into(),
         other => tf!("Touche {}", format!("{other:#04X}")),
     }

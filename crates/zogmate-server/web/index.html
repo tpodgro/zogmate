@@ -62,14 +62,6 @@
     </footer>
   </aside>
   <main>
-    <section id="viewer" hidden>
-      <div class="viewer-bar"><span id="viewer-title" class="strong"></span><button id="viewer-close" class="ghost" title="Ne plus regarder ce partage"></button></div>
-      <canvas id="screen"></canvas>
-      <div class="viewer-tools">
-        <span id="viewer-quality" class="small"></span>
-        <button id="viewer-full" class="ghost" title="Plein écran"></button>
-      </div>
-    </section>
     <div id="chat-head">
       <button id="btn-nav" class="ghost" title="Canaux et réglages"></button>
       <div id="tabs" role="tablist"></div>
@@ -84,11 +76,14 @@
     <div id="visit" hidden></div>
     <div id="uploads"></div>
     <button type="button" id="ptt-touch" hidden>Maintenir pour parler</button>
+    <div id="composer-closed" class="muted" hidden>Les messages sont désactivés dans ce canal</div>
+    <div id="next" hidden></div>
     <form id="composer">
       <button type="button" id="btn-file" class="ghost" title="Envoyer un fichier (ou glissez-le dans la fenêtre)"></button>
       <input type="file" id="file-input" multiple hidden>
       <textarea id="chat-input" rows="1" maxlength="2000" autocomplete="off"></textarea>
       <button type="button" id="btn-emoji" class="ghost" title="Émojis"></button>
+      <button type="button" id="btn-marks" class="ghost" title="Message éphémère ou sensible" hidden></button>
       <button type="button" id="btn-gif" class="ghost" title="Chercher un GIF sur GIPHY" hidden>GIF</button>
       <button id="btn-send" type="submit" title="Envoyer (Entrée)"></button>
     </form>
@@ -98,6 +93,15 @@
     <div id="people-list"></div>
     <div id="info" hidden></div>
   </aside>
+  <section id="viewer" hidden>
+    <div id="viewer-bar" class="viewer-bar" title="Glissez pour déplacer"><span id="viewer-title" class="strong clip"></span><button id="viewer-close" class="ghost" title="Ne plus regarder ce partage"></button></div>
+    <canvas id="screen"></canvas>
+    <div class="viewer-tools">
+      <span id="viewer-quality" class="small"></span>
+      <button id="viewer-full" class="ghost" title="Plein écran"></button>
+    </div>
+    <div id="viewer-grip" title="Glissez pour agrandir ou réduire"></div>
+  </section>
 </div>
 
 <div id="scrim" hidden></div>

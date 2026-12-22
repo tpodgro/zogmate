@@ -74,6 +74,20 @@ pub fn start(cfg: &config::Config, data_dir: &Path) -> Result<Running> {
             }
         });
     }
+    {
+        // Messages éphémères : effacés à la seconde près.
+        let server = Arc::downgrade(&server);
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
+            loop {
+                tick.tick().await;
+                match server.upgrade() {
+                    Some(server) => server.erase_expired(),
+                    None => return,
+                }
+            }
+        });
+    }
     let mut web_port = None;
     let web_trusted_cert = cfg.web_cert.is_some();
     if cfg.web {

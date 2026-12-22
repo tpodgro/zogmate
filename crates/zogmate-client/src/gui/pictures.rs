@@ -63,6 +63,16 @@ pub struct Picture {
     /// Taille d'origine, en pixels.
     pub size: egui::Vec2,
     shown: RefCell<Shown>,
+    /// Version floue, pour un contenu caché.
+    blurred: RefCell<Blurred>,
+}
+
+#[derive(Default)]
+enum Blurred {
+    #[default]
+    None,
+    Coming(Receiver<egui::ColorImage>),
+    Ready(egui::TextureHandle),
 }
 
 impl Picture {
@@ -99,6 +109,7 @@ impl Picture {
             animated,
             size: egui::vec2(w as f32, h as f32),
             shown: RefCell::default(),
+            blurred: RefCell::default(),
         })
     }
 
@@ -202,6 +213,38 @@ impl Picture {
         self.size * (max.x / self.size.x).min(max.y / self.size.y)
     }
 
+    /// Peint une version de l'image où rien ne se reconnaît. Elle est calculée
+    /// à part : la vraie n'est jamais envoyée à la carte graphique.
+    pub fn paint_blurred(&self, ui: &egui::Ui, rect: egui::Rect, radius: u8) {
+        if !ui.is_rect_visible(rect) {
+            return;
+        }
+        let mut b = self.blurred.borrow_mut();
+        if matches!(*b, Blurred::None) {
+            let (tx, rx) = sync_channel(1);
+            let (source, ctx) = (self.source.clone(), ui.ctx().clone());
+            std::thread::spawn(move || {
+                if let Some(img) = blur(&source) {
+                    let _ = tx.send(img);
+                    ctx.request_repaint();
+                }
+            });
+            *b = Blurred::Coming(rx);
+        }
+        if let Blurred::Coming(rx) = &*b
+            && let Ok(img) = rx.try_recv()
+        {
+            let options = egui::TextureOptions::LINEAR;
+            *b = Blurred::Ready(ui.ctx().load_texture("flou", img, options));
+        }
+        if let Blurred::Ready(t) = &*b {
+            egui::Image::new((t.id(), rect.size()))
+                .maintain_aspect_ratio(false)
+                .corner_radius(radius)
+                .paint_at(ui, rect);
+        }
+    }
+
     /// Peint l'image entière dans `rect`.
     pub fn paint(&self, ui: &egui::Ui, rect: egui::Rect, radius: u8) -> bool {
         if !ui.is_rect_visible(rect) {
@@ -239,6 +282,13 @@ fn decode(source: &Source) -> Option<egui::ColorImage> {
     static TURN: Mutex<()> = Mutex::new(());
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     Some(to_egui(upright(source, MAX_SIDE)?.into_rgba8(), MAX_SIDE))
+}
+
+/// Quelques taches de couleur : une image de 64 points de côté au plus, étalée.
+fn blur(source: &Source) -> Option<egui::ColorImage> {
+    let small = upright(source, 64)?.into_rgba8();
+    let sigma = small.width().max(small.height()) as f32 / 14.0;
+    Some(to_egui(image::imageops::blur(&small, sigma.max(1.0)), 64))
 }
 
 /// L'image dans le bon sens, réduite à `max` de côté.

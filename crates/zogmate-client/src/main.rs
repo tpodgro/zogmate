@@ -26,6 +26,8 @@ mod host_ui;
 mod icons;
 #[path = "gui/keys.rs"]
 mod keys;
+#[path = "gui/marks.rs"]
+mod marks;
 #[path = "gui/pictures.rs"]
 mod pictures;
 #[path = "gui/player.rs"]
@@ -214,6 +216,14 @@ struct ServerView {
     role_keys: HashMap<ClientId, zogmate_proto::RoleKey>,
     /// Canaux verrouillés ou « Ne pas déranger ».
     channel_rules: HashMap<ChannelId, zogmate_proto::ChannelRule>,
+    /// Le serveur connaît le protocole 12 : canaux sans messages ou sans voix,
+    /// et partages regardés depuis un autre canal.
+    far_watch: bool,
+    /// Messages éphémères ou sensibles.
+    marks: HashMap<u64, marks::Known>,
+    /// Dernier changement de canal de ma part.
+    moved_at: Option<Instant>,
+    silences: HashMap<ChannelId, zogmate_proto::ChannelSilence>,
     /// Minutes d'inactivité (0 = jamais) et canal où l'on est déplacé.
     afk: (u16, Option<ChannelId>),
     board: Option<board::Board>,
@@ -316,7 +326,7 @@ enum ChatTab {
 
 enum ImgState {
     Loading,
-    Ready(pictures::Picture),
+    Ready(Box<pictures::Picture>),
     Failed,
 }
 
@@ -557,6 +567,7 @@ impl App {
         i18n::set(&settings.language);
         theme::apply(ctx, &settings.theme);
         let mut settings = settings;
+        marks::purge();
         let hostings = host::Hosting::load_all(&settings.nickname);
         // Favori d'un serveur hébergé qui n'existe plus sur ce PC.
         let before = settings.servers.len();
@@ -572,6 +583,7 @@ impl App {
         } else {
             0.0
         });
+        controls.set_sfx_voice(settings.sound_voice, i18n::lang() == i18n::Lang::En);
         controls.set_voice_volume(settings.voice_volume);
         controls.set_board_volume(settings.board_volume);
         let my_identity = net::load_or_create_identity(&net::config_dir())
@@ -851,7 +863,7 @@ impl App {
                 match self.downloads.remove(&path) {
                     Some(Purpose::Image(fid)) => {
                         let state = match pictures::Picture::from_file(&path) {
-                            Some(picture) => ImgState::Ready(picture),
+                            Some(picture) => ImgState::Ready(Box::new(picture)),
                             None => ImgState::Failed,
                         };
                         self.images.insert(fid, state);
@@ -1017,6 +1029,10 @@ impl App {
                 custom: HashMap::new(),
                 links: HashMap::new(),
                 social: protocol >= 11,
+                far_watch: protocol >= 12,
+                marks: HashMap::new(),
+                moved_at: None,
+                silences: HashMap::new(),
                 custom_roles: Vec::new(),
                 role_keys: HashMap::new(),
                 channel_rules: HashMap::new(),
@@ -1135,6 +1151,13 @@ impl App {
             ServerMsg::ChannelRules(list) => {
                 v.channel_rules = list.into_iter().map(|r| (r.channel, r)).collect();
             }
+            ServerMsg::ChannelSilences(list) => {
+                v.silences = list.into_iter().map(|s| (s.channel, s)).collect();
+            }
+            ServerMsg::ScreenEnded { sharer } => {
+                v.watching.remove(&sharer);
+                self.textures.remove(&sharer);
+            }
             ServerMsg::Afk { minutes, channel } => v.afk = (minutes, channel),
             ServerMsg::Rejected { reason } => toast = Some((reason, true)),
             ServerMsg::ChannelCreated(c) | ServerMsg::ChannelUpdated(c) => {
@@ -1217,9 +1240,13 @@ impl App {
                         if close_reading {
                             v.opened.retain(|c| *c != channel);
                         }
-                        v.watching.clear();
+                        // Un serveur plus ancien arrête les partages regardés.
+                        if !v.far_watch {
+                            v.watching.clear();
+                            self.textures.clear();
+                        }
                         v.sharing = false;
-                        self.textures.clear();
+                        v.moved_at = Some(Instant::now());
                         self.scroll_to_bottom = true;
                         controls.play(Sound::Moved);
                     } else if channel == mine {
@@ -1291,6 +1318,9 @@ impl App {
                 for m in messages {
                     if let Some(f) = &m.file {
                         new_files.push(f.clone());
+                        if v.marks.get(&m.id).is_some_and(|k| k.is_ephemeral()) {
+                            marks::note_file(f);
+                        }
                     }
                     log.lines.push(Line::Msg(m));
                 }
@@ -1301,6 +1331,9 @@ impl App {
             ServerMsg::Chat(m) => {
                 if let Some(f) = &m.file {
                     new_files.push(f.clone());
+                    if v.marks.get(&m.id).is_some_and(|k| k.is_ephemeral()) {
+                        marks::note_file(f);
+                    }
                 }
                 let mine = m.from == v.me;
                 match m.target.clone() {
@@ -1380,20 +1413,10 @@ impl App {
                 }
             }
             ServerMsg::MessageDeleted { id } => {
-                v.reactions.remove(&id);
-                let keep = |l: &Line| !matches!(l, Line::Msg(m) if m.id == id);
-                v.edited.remove(&id);
-                if let Some(link) = v.links.get_mut(&id) {
-                    *link = Some(None);
-                }
-                for log in v.logs.values_mut() {
-                    log.lines.retain(keep);
-                }
-                v.server_log.retain(keep);
-                for dm in v.dms.values_mut() {
-                    dm.lines.retain(keep);
-                }
+                self.drop_message(id);
+                return;
             }
+            ServerMsg::Marked(list) => v.learn_marks(list),
             ServerMsg::Poke {
                 from,
                 message,
@@ -1655,7 +1678,7 @@ impl App {
         let path = Self::cache_path(file);
         if let Some(picture) = pictures::Picture::from_file(&path) {
             self.images
-                .insert(file.id.clone(), ImgState::Ready(picture));
+                .insert(file.id.clone(), ImgState::Ready(Box::new(picture)));
             return;
         }
         self.images.insert(file.id.clone(), ImgState::Loading);
@@ -1711,9 +1734,10 @@ impl App {
     fn start_video(&mut self, file: &FileInfo, path: &std::path::Path) {
         self.video = None;
         match player::VideoUi::open(
-            &file.id,
+            file,
             path,
             self.settings.output_device.clone(),
+            self.settings.media_volume,
             &self.ctx,
         ) {
             Ok(v) => self.video = Some(v),
@@ -1752,6 +1776,10 @@ impl App {
             return;
         };
         let Some(v) = &self.view else { return };
+        if matches!(target, ChatTarget::Channel(c) if v.text_off(c)) {
+            self.toast(tr("Les messages sont désactivés dans ce canal"), true);
+            return;
+        }
         if !v.perms.upload {
             self.toast(
                 tr("L'envoi de fichiers est désactivé sur ce serveur."),
@@ -1780,6 +1808,7 @@ impl App {
                 target: target.clone(),
                 path,
                 text: String::new(),
+                marks: self.chat.next.marks,
             });
         }
         self.scroll_to_bottom = true;
@@ -1791,10 +1820,20 @@ impl App {
             return;
         }
         if let Some(target) = self.chat_target() {
-            self.send(ClientMsg::Chat {
-                target,
-                text,
-                file: None,
+            let marks = self.chat.next.marks;
+            self.send(if marks == Default::default() {
+                ClientMsg::Chat {
+                    target,
+                    text,
+                    file: None,
+                }
+            } else {
+                ClientMsg::ChatMarked {
+                    target,
+                    text,
+                    file: None,
+                    marks,
+                }
             });
             self.chat_input.clear();
             self.scroll_to_bottom = true;
@@ -1812,6 +1851,7 @@ impl eframe::App for App {
             self.connect(ctx);
         }
         self.poll_events();
+        self.drop_expired();
         for e in emoji::sync(ctx, &self.settings.recent_emojis) {
             self.settings.use_emoji(e);
         }
@@ -1842,6 +1882,11 @@ impl eframe::App for App {
         }
 
         self.focused = ctx.input(|i| i.focused);
+        let silent = self
+            .view
+            .as_ref()
+            .is_some_and(|v| v.silence(v.my_channel()).voice);
+        self.controls.silenced.store(silent, Ordering::Relaxed);
         if std::mem::take(&mut self.confirm_leave) && self.view.is_some() {
             self.dialog = Dialog::ConfirmLeave;
         }
@@ -1862,6 +1907,8 @@ impl eframe::App for App {
                 }
                 Page::Host => self.ui_host(ctx),
             }
+            // Les partages regardés restent là, quelle que soit la page.
+            self.ui_stage(ctx);
         }
         if self.view.is_some() {
             // Les voyants de parole réveillent l'interface quand ils changent :
@@ -2424,9 +2471,8 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(14, 8)),
             )
             .show(ctx, |ui| {
-                if !self.ui_stage(ui) {
-                    self.ui_chat(ui);
-                }
+                self.ui_share_preview(ui);
+                self.ui_chat(ui);
             });
     }
 
@@ -2685,7 +2731,10 @@ impl App {
                     let held = self.controls.whisper.target();
                     let person = held.and_then(|id| v.clients.get(&id));
                     (
-                        person.map(|c| c.nickname.clone()),
+                        match held {
+                            Some(audio::NOBODY) => Some(None),
+                            _ => person.map(|c| Some(c.nickname.clone())),
+                        },
                         v.listening.get(&v.me).map(|ch| v.channel_name(*ch)),
                     )
                 });
@@ -2709,10 +2758,13 @@ impl App {
                                         Some(p.accent),
                                     ));
                                     let active = self.controls.whispering.load(Ordering::Relaxed);
-                                    let text = if active {
-                                        tf!("Vous chuchotez à {}", name)
-                                    } else {
-                                        tf!("Chuchoter à {}", name)
+                                    let text = match name {
+                                        None => {
+                                            tr("Personne au bout de cette touche : rien ne part")
+                                                .to_string()
+                                        }
+                                        Some(n) if active => tf!("Vous chuchotez à {}", n),
+                                        Some(n) => tf!("Chuchoter à {}", n),
                                     };
                                     ui.add(
                                         egui::Label::new(
@@ -2937,7 +2989,7 @@ impl App {
             let hint = if ptt::GLOBAL {
                 tf!(
                     "Maintenir « {} » pour parler",
-                    ptt::key_name(self.settings.ptt_key)
+                    ptt::combo_name(self.settings.ptt_key)
                 )
             } else {
                 tr("Maintenir F9 ou ce bouton pour parler").to_string()
@@ -3220,6 +3272,7 @@ impl App {
                     }
                 });
             }
+            Action::SetSilence(s) => self.send(ClientMsg::SetChannelSilence(s)),
             Action::SetRule(rule) => self.send(ClientMsg::SetChannelRule(rule)),
             Action::AddFriend(id) => {
                 let name = self
@@ -3272,6 +3325,11 @@ impl App {
                     client,
                     message: String::new(),
                     voice: self.settings.poke_voice,
+                }
+            }
+            Action::Reveal(id) => {
+                if let Some(v) = &mut self.view {
+                    v.toggle_veil(id);
                 }
             }
             Action::DeleteMessage(id) => self.send(ClientMsg::DeleteMessage { id }),
@@ -3446,14 +3504,26 @@ impl App {
                     changed |= ui
                         .checkbox(&mut s.sound_messages, tr("Nouveaux messages"))
                         .changed();
+                    changed |= ui
+                        .checkbox(&mut s.sound_voice, tr("Une voix annonce les évènements, comme sur TeamSpeak"))
+                        .on_hover_text(tr("Arrivées, départs, micro, son et partages d'écran. Les messages et les pokes gardent leur son."))
+                        .changed();
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(tr("Écouter :")).color(pal().dim).small());
                         for (sound, label) in [
                             (Sound::Join, tr("arrivée")),
                             (Sound::Leave, tr("départ")),
                             (Sound::Message, "message"),
+                            (Sound::Moved, tr("changement de canal")),
                             (Sound::Mute, tr("micro coupé")),
-                            (Sound::Friend, "ami"),
+                            (Sound::Unmute, tr("micro activé")),
+                            (Sound::Deafen, tr("son coupé")),
+                            (Sound::Undeafen, tr("son activé")),
+                            (Sound::ShareStart, tr("partage d'écran")),
+                            (Sound::Friend, tr("ami")),
+                            (Sound::Poke, "poke"),
+                            (Sound::Ring, tr("appel")),
+                            (Sound::Connected, tr("connexion")),
                         ] {
                             if ui.small_button(label).clicked() {
                                 preview = Some(sound);
@@ -3599,6 +3669,8 @@ impl App {
         if theme_changed {
             theme::apply(ctx, &self.settings.theme);
         }
+        self.controls
+            .set_sfx_voice(self.settings.sound_voice, i18n::lang() == i18n::Lang::En);
         if let Some(sound) = preview {
             self.controls.play(sound);
         }
@@ -3823,7 +3895,7 @@ impl App {
                             limit.retain(|c| c.is_ascii_digit());
                         }
                         if let Some(v) = self.view.as_ref().filter(|v| v.social) {
-                            rule.ui(ui, v);
+                            rule.ui(ui, v, *text_only);
                         }
                         if custom {
                             ui.separator();
@@ -3855,8 +3927,12 @@ impl App {
                                 });
                             }
                             let known = self.view.as_ref().map(|v| rules::RuleEdit::new(v, *channel));
-                            if social && known.as_ref() != Some(rule) {
+                            if social && known.as_ref().map(|k| &k.0) != Some(&rule.0) {
                                 self.send(ClientMsg::SetChannelRule(rule.0.clone()));
+                            }
+                            let far = self.view.as_ref().is_some_and(|v| v.far_watch);
+                            if far && known.is_some_and(|k| k.1 != rule.1) {
+                                self.send(ClientMsg::SetChannelSilence(rule.1));
                             }
                             let before = self.view.as_ref().and_then(|v| v.custom.get(channel));
                             let same = before.is_some_and(|c| c.text_only) == *text_only
@@ -4567,6 +4643,8 @@ impl App {
 // ---------------------------------------------------------------------------
 
 enum Action {
+    /// Montre ou recache un contenu sensible.
+    Reveal(u64),
     /// Ouvre la carte de profil de quelqu'un.
     Card(profile::Card),
     Board(board::BoardAct),
@@ -4599,6 +4677,7 @@ enum Action {
     SetRole(ClientId, zogmate_proto::RoleKey),
     /// Verrou et « Ne pas déranger » d'un canal.
     SetRule(zogmate_proto::ChannelRule),
+    SetSilence(zogmate_proto::ChannelSilence),
     ToggleMute,
     ToggleDeaf,
     ToggleShare,
@@ -4644,6 +4723,8 @@ enum FileAct {
     /// Lire la vidéo sur place.
     Play,
     Save,
+    /// Garder ce volume pour les prochaines lectures.
+    Volume(f32),
     /// Garder ce GIF dans ma collection.
     KeepGif,
 }
@@ -4656,6 +4737,7 @@ fn draw_attachment(
     playing: &mut Option<player::VideoUi>,
     actions: &mut Vec<(FileAct, FileInfo)>,
 ) {
+    let download = tr("Télécharger");
     if f.is_image() {
         match images.get(&f.id) {
             Some(ImgState::Ready(picture)) => {
@@ -4668,8 +4750,24 @@ fn draw_attachment(
                 if r.clicked() {
                     actions.push((FileAct::Open, f.clone()));
                 }
+                // Au survol, de quoi la télécharger d'un clic.
+                let corner = egui::Rect::from_min_size(
+                    rect.right_top() + egui::vec2(-36.0, 6.0),
+                    egui::Vec2::splat(30.0),
+                );
+                if rect.width() > 90.0 && ui.rect_contains_pointer(rect) {
+                    let b = ui.interact(corner, r.id.with("save"), egui::Sense::click());
+                    let shade = if b.hovered() { 230 } else { 170 };
+                    ui.painter()
+                        .rect_filled(corner, 7.0, Color32::from_black_alpha(shade));
+                    let c = corner.center();
+                    icons::paint(ui.painter(), icons::DOWNLOAD, c, 19.0, Color32::WHITE);
+                    if b.on_hover_text(download).clicked() {
+                        actions.push((FileAct::Save, f.clone()));
+                    }
+                }
                 r.context_menu(|ui| {
-                    if ui.button(tr("Enregistrer sous…")).clicked() {
+                    if icons::item(ui, icons::DOWNLOAD, download).clicked() {
                         actions.push((FileAct::Save, f.clone()));
                         ui.close();
                     }
@@ -4704,11 +4802,18 @@ fn draw_attachment(
     } else {
         icons::FILE
     };
-    if video
+    if (video || audio)
         && let Some(v) = playing
         && v.file_id == f.id
     {
-        if v.ui(ui) {
+        let asked = v.ui(ui);
+        if asked.save {
+            actions.push((FileAct::Save, f.clone()));
+        }
+        if let Some(volume) = asked.volume {
+            actions.push((FileAct::Volume(volume), f.clone()));
+        }
+        if asked.close {
             *playing = None;
         }
         return;
@@ -4738,7 +4843,24 @@ fn draw_attachment(
             egui::FontId::proportional(12.0),
             Color32::from_gray(210),
         );
-        let r = r.on_hover_text(tr("Lire la vidéo (clic droit pour l'enregistrer)"));
+        let r = r.on_hover_text(tr("Lire la vidéo"));
+        let corner = egui::Rect::from_min_size(
+            rect.right_top() + egui::vec2(-36.0, 6.0),
+            egui::Vec2::splat(30.0),
+        );
+        let save = ui.interact(corner, r.id.with("save"), egui::Sense::click());
+        let tint = if save.hovered() { 255 } else { 170 };
+        let c = corner.center();
+        icons::paint(
+            ui.painter(),
+            icons::DOWNLOAD,
+            c,
+            20.0,
+            Color32::from_gray(tint),
+        );
+        if save.on_hover_text(download).clicked() {
+            actions.push((FileAct::Save, f.clone()));
+        }
         if r.clicked() {
             actions.push((FileAct::Play, f.clone()));
         }
@@ -4747,7 +4869,7 @@ fn draw_attachment(
                 actions.push((FileAct::Open, f.clone()));
                 ui.close();
             }
-            if ui.button(tr("Enregistrer sous…")).clicked() {
+            if icons::item(ui, icons::DOWNLOAD, download).clicked() {
                 actions.push((FileAct::Save, f.clone()));
                 ui.close();
             }
@@ -4776,14 +4898,15 @@ fn draw_attachment(
                         tr("Ouvrir")
                     };
                     if tinted(ui, true, p.hover, egui::Button::new(label)).clicked() {
-                        actions.push((FileAct::Open, f.clone()));
+                        let act = if audio { FileAct::Play } else { FileAct::Open };
+                        actions.push((act, f.clone()));
                     }
                 }
                 if tinted(
                     ui,
                     true,
                     p.hover,
-                    egui::Button::new(icons::text(icons::DOWNLOAD, tr("Enregistrer"))),
+                    egui::Button::new(icons::text(icons::DOWNLOAD, download)),
                 )
                 .clicked()
                 {
@@ -5541,7 +5664,6 @@ fn user_menu(
 ) {
     let p = pal();
     let my_role = v.my_role();
-    let current = c.channel == v.my_channel();
     ui.set_max_width(260.0);
     emoji::title(ui, &c.nickname, 14.5);
     ui.label(
@@ -5554,9 +5676,8 @@ fn user_menu(
         actions.push(Action::OpenDm(c.id));
         ui.close();
     }
-    let listened = v.listening.get(&v.me) == Some(&c.channel);
     if c.sharing
-        && (current || listened)
+        && v.may_watch(c.channel)
         && icons::item(ui, icons::EYE, tr("Regarder son écran")).clicked()
     {
         actions.push(Action::Watch(c.id));
@@ -5689,7 +5810,7 @@ mod tests {
             .iter()
             .map(|f| {
                 let picture = pictures::Picture::from_bytes(bytes.clone()).unwrap();
-                (f.id.clone(), ImgState::Ready(picture))
+                (f.id.clone(), ImgState::Ready(Box::new(picture)))
             })
             .collect();
         let input = egui::RawInput {

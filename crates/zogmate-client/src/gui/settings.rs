@@ -103,8 +103,10 @@ pub struct Settings {
     pub share_audio: bool,
     /// Disposition des partages regardés en même temps.
     pub stage_layout: super::stage::Layout,
-    /// Part de la hauteur donnée aux partages, au-dessus du tchat.
-    pub stage_height: f32,
+    /// Place de la fenêtre des partages : gauche, haut, largeur, hauteur.
+    pub stage_rect: Option<[f32; 4]>,
+    /// Volume du lecteur de vidéos et de sons.
+    pub media_volume: f32,
     pub auto_download_images: bool,
     /// Règlements acceptés : empreinte du serveur -> condensé du règlement.
     pub accepted_rules: BTreeMap<String, String>,
@@ -113,6 +115,8 @@ pub struct Settings {
     pub sounds: bool,
     pub sound_volume: f32,
     pub sound_presence: bool,
+    /// Une voix annonce les évènements, comme sur TeamSpeak.
+    pub sound_voice: bool,
     pub sound_messages: bool,
     pub friends: Vec<Friend>,
     /// Panneau de droite (membres) visible.
@@ -186,13 +190,15 @@ impl Default for Settings {
             hide_share_preview: false,
             share_audio: true,
             stage_layout: Default::default(),
-            stage_height: 0.58,
+            stage_rect: None,
+            media_volume: 1.0,
             auto_download_images: true,
             accepted_rules: BTreeMap::new(),
             theme: "zogmate".into(),
             sounds: true,
             sound_volume: 0.8,
             sound_presence: true,
+            sound_voice: false,
             sound_messages: true,
             friends: Vec::new(),
             show_people: true,
@@ -262,7 +268,8 @@ impl Settings {
         s.user_volumes = d.user_volumes;
         s.share_volumes = d.share_volumes;
         s.stage_layout = d.stage_layout;
-        s.stage_height = d.stage_height;
+        s.stage_rect = d.stage_rect;
+        s.media_volume = d.media_volume;
         s.sync_devices = false;
         s.account_updated = 0;
         s.language = d.language;
@@ -295,7 +302,8 @@ impl Settings {
         r.user_volumes = self.user_volumes.clone();
         r.share_volumes = self.share_volumes.clone();
         r.stage_layout = self.stage_layout;
-        r.stage_height = self.stage_height;
+        r.stage_rect = self.stage_rect;
+        r.media_volume = self.media_volume;
         r.language = self.language.clone();
         r.sync_devices = self.sync_devices;
         r.account_updated = self.account_updated;

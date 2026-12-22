@@ -4,7 +4,7 @@
 
 use super::i18n::tr;
 use super::icons;
-use super::player::bar;
+use super::player;
 use super::theme::{self, bold, pal};
 use super::{App, buttons, tinted};
 use eframe::egui::{self, Color32, RichText};
@@ -60,7 +60,7 @@ pub struct Stage {
     focus_split: f32,
     /// Partage affiché seul (double clic).
     solo: Option<ClientId>,
-    /// La scène occupe toute la zone centrale (tchat masqué).
+    /// La fenêtre des partages occupe toute l'application.
     expanded: bool,
     /// Fenêtre de choix de ce qu'on partage.
     picker: Option<Picker>,
@@ -414,11 +414,10 @@ impl App {
         }
     }
 
-    /// Dessine la scène au-dessus du tchat. Renvoie vrai si elle occupe toute
-    /// la place (le tchat n'est alors pas affiché).
-    pub(super) fn ui_stage(&mut self, ui: &mut egui::Ui) -> bool {
-        self.ui_share_preview(ui);
-        let Some(v) = &self.view else { return false };
+    /// Les partages regardés, dans une fenêtre posée sur l'application : elle
+    /// se déplace, s'agrandit et reste là quand on change de canal ou de page.
+    pub(super) fn ui_stage(&mut self, ctx: &egui::Context) {
+        let Some(v) = &self.view else { return };
         // L'ordre suit ce qu'on regarde : les nouveaux partages à la fin.
         let mut watched: Vec<ClientId> = v.watching.iter().copied().collect();
         watched.sort_unstable();
@@ -431,14 +430,62 @@ impl App {
         if self.stage.order.is_empty() {
             self.stage.expanded = false;
             self.stage.solo = None;
-            return false;
+            return;
         }
-        let my_channel = v.my_channel();
+        let p = pal();
+        let screen = ctx.screen_rect();
+        let frame = egui::Frame::new()
+            .fill(p.panel)
+            .stroke(egui::Stroke::new(1.0_f32, p.line))
+            .corner_radius(12)
+            .shadow(ctx.style().visuals.window_shadow)
+            .inner_margin(egui::Margin::symmetric(8, 6));
+        let mut window = egui::Window::new("partages")
+            .id(egui::Id::new(("partages", self.stage.expanded)))
+            .title_bar(false)
+            .collapsible(false)
+            .frame(frame)
+            .min_size([300.0, 190.0]);
+        window = if self.stage.expanded {
+            window.fixed_rect(screen.shrink2(egui::vec2(18.0, 14.0)))
+        } else {
+            let place = match self.settings.stage_rect {
+                Some([x, y, w, h]) => egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h)),
+                None => {
+                    let size = egui::vec2(screen.width() * 0.5, screen.height() * 0.52);
+                    let corner = screen.right_top() + egui::vec2(-size.x - 24.0, 56.0);
+                    egui::Rect::from_min_size(corner, size)
+                }
+            };
+            window
+                .default_rect(place.intersect(screen.shrink(8.0)))
+                .resizable(true)
+        };
+        let shown = window.show(ctx, |ui| self.stage_content(ui));
+        let Some(shown) = shown else { return };
+        // Les outils des messages passent dessous.
+        if !self.settings_open {
+            ctx.move_to_top(shown.response.layer_id);
+        }
+        // Sa place est gardée une fois la souris relâchée.
+        if !self.stage.expanded && !ctx.input(|i| i.pointer.any_down()) {
+            let r = shown.response.rect;
+            let now = [r.left(), r.top(), r.width(), r.height()].map(f32::round);
+            let known = self.settings.stage_rect;
+            if known.is_none_or(|k| k.iter().zip(now).any(|(a, b)| (a - b).abs() > 2.0)) {
+                self.settings.stage_rect = Some(now);
+                self.unsaved = Some(std::time::Instant::now());
+            }
+        }
+    }
+
+    fn stage_content(&mut self, ui: &mut egui::Ui) {
+        let Some(v) = &self.view else { return };
         let others: Vec<(ClientId, String)> = v
             .clients
             .values()
             .filter(|c| {
-                c.sharing && c.id != v.me && c.channel == my_channel && !v.watching.contains(&c.id)
+                c.sharing && c.id != v.me && v.may_watch(c.channel) && !v.watching.contains(&c.id)
             })
             .map(|c| (c.id, c.nickname.clone()))
             .collect();
@@ -459,8 +506,8 @@ impl App {
             self.stage.solo = None;
         }
 
-        let p = pal();
         let total = self.stage.order.len();
+        let mut close_all = false;
         let mut watch_more = Vec::new();
         let mut layout = self.settings.stage_layout;
 
@@ -503,12 +550,14 @@ impl App {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (label, tip) = if self.stage.expanded {
-                    (tr("Réduire"), tr("Réafficher le tchat sous les partages"))
+                let tip = tr("Fermer : ne plus rien regarder");
+                close_all = icons::button(ui, icons::CLOSE, tip).clicked();
+                let (icon, tip) = if self.stage.expanded {
+                    (icons::FULLSCREEN_EXIT, tr("Revenir à la petite fenêtre"))
                 } else {
-                    (tr("Agrandir"), tr("Donner toute la place aux partages"))
+                    (icons::FULLSCREEN, tr("Occuper toute l'application"))
                 };
-                if ui.button(label).on_hover_text(tip).clicked() {
+                if icons::button(ui, icon, tip).clicked() {
                     self.stage.expanded = !self.stage.expanded;
                 }
             });
@@ -519,15 +568,7 @@ impl App {
         }
 
         // ---- Zone des tuiles ----
-        let avail = ui.available_size();
-        let height = if self.stage.expanded {
-            (avail.y - 6.0).max(120.0)
-        } else {
-            (avail.y * self.settings.stage_height.clamp(0.2, 0.85))
-                .min(avail.y - 230.0)
-                .max(140.0)
-        };
-        let (area, _) = ui.allocate_exact_size(egui::vec2(avail.x, height), egui::Sense::hover());
+        let (area, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
 
         let shown: Vec<ClientId> = match self.stage.solo {
             Some(id) => vec![id],
@@ -613,30 +654,6 @@ impl App {
             }
         }
 
-        // ---- Poignée entre la scène et le tchat ----
-        if !self.stage.expanded {
-            let (handle, _) =
-                ui.allocate_exact_size(egui::vec2(avail.x, 10.0), egui::Sense::hover());
-            let r = ui.interact(handle, ui.id().with("stage-height"), egui::Sense::drag());
-            let active = r.hovered() || r.dragged();
-            if active {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
-            }
-            ui.painter().rect_filled(
-                egui::Rect::from_center_size(handle.center(), egui::vec2(44.0, 4.0)),
-                2.0,
-                if active { p.accent } else { p.line },
-            );
-            if r.dragged() {
-                self.settings.stage_height =
-                    (self.settings.stage_height + r.drag_delta().y / avail.y).clamp(0.2, 0.85);
-            }
-            if r.drag_stopped() {
-                self.settings.save();
-            }
-            r.on_hover_text(tr("Faites glisser pour régler la hauteur des partages"));
-        }
-
         if let Some((a, b)) = swap {
             let pos = |id| self.stage.order.iter().position(|x| *x == id);
             if let (Some(i), Some(j)) = (pos(a), pos(b)) {
@@ -659,7 +676,11 @@ impl App {
         for id in watch_more {
             self.apply(super::Action::Watch(id));
         }
-        self.stage.expanded
+        if close_all {
+            for id in std::mem::take(&mut self.stage.order) {
+                self.unwatch(id);
+            }
+        }
     }
 
     /// Partage en plein écran : il occupe toute la fenêtre, sans rien autour.
@@ -712,14 +733,22 @@ impl App {
     ) -> TileAct {
         let p = pal();
         let mut act = TileAct::None;
+        let several = self.stage.order.len() > 1 && self.stage.fullscreen.is_none();
         let painter = ui.painter().clone();
         painter.rect_filled(rect, 8.0, Color32::from_rgb(9, 9, 12));
         let r = ui.interact(
             rect,
             ui.id().with(("stage-tile", id)),
-            egui::Sense::click_and_drag(),
+            // Seule, elle laisse glisser la fenêtre entière.
+            if several {
+                egui::Sense::click_and_drag()
+            } else {
+                egui::Sense::click()
+            },
         );
-        r.dnd_set_drag_payload(DragTile(id));
+        if several {
+            r.dnd_set_drag_payload(DragTile(id));
+        }
 
         match self.textures.get(&id) {
             Some((tex, _)) => {
@@ -842,8 +871,7 @@ impl App {
         if hovered && rect.width() >= 150.0 && rect.height() >= 90.0 {
             let muted = volume <= 0.0;
             let wide = rect.width() >= 320.0;
-            let several = self.stage.order.len() > 1 && self.stage.fullscreen.is_none();
-            let width = 86.0 + if wide { 82.0 } else { 0.0 } + if several { 52.0 } else { 0.0 };
+            let width = 86.0 + if wide { 188.0 } else { 0.0 } + if several { 52.0 } else { 0.0 };
             let bar_rect = egui::Rect::from_min_size(
                 egui::pos2(rect.right() - width - 8.0, rect.bottom() - 38.0),
                 egui::vec2(width, 30.0),
@@ -925,9 +953,8 @@ impl App {
                 }
             }
             // Volume : curseur, et l'icône coupe ou remet le son.
-            if wide && let Some(v) = bar(ui, 70.0, volume / 1.5, tr("Volume du son de ce partage"))
-            {
-                new_volume = Some(v * 1.5);
+            if wide && let Some(v) = player::volume(ui, 84.0, volume, 1.5) {
+                new_volume = Some(v);
             }
             if small(
                 ui,
@@ -959,8 +986,12 @@ impl App {
         }
 
         if matches!(act, TileAct::None) {
-            if r.double_clicked() && self.stage.order.len() > 1 {
-                act = TileAct::Solo;
+            if r.double_clicked() {
+                act = if several {
+                    TileAct::Solo
+                } else {
+                    TileAct::Fullscreen
+                };
             } else if r.clicked() && side {
                 act = TileAct::Front;
             }

@@ -10,7 +10,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 use zogmate_proto::{
-    ClientId, ClientMsg, FileInfo, MAX_CLIENT_FRAME, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION,
+    ClientId, ClientMsg, FileInfo, MAX_CLIENT_FRAME, MIN_PROTOCOL_VERSION, Marks, PROTOCOL_VERSION,
     ServerMsg, StreamRequest, StreamResponse, read_msg_limit, read_screen_frame_raw,
     sanitize_filename, write_msg,
 };
@@ -225,7 +225,15 @@ pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), Str
             server.set_state(id, muted, deafened);
             Ok(())
         }
-        ClientMsg::Chat { target, text, file } => server.chat(id, target, &text, file),
+        ClientMsg::Chat { target, text, file } => {
+            server.chat(id, target, &text, file, Marks::default())
+        }
+        ClientMsg::ChatMarked {
+            target,
+            text,
+            file,
+            marks,
+        } => server.chat(id, target, &text, file, marks),
         ClientMsg::Ping { nonce } => {
             server.reply(id, ServerMsg::Pong { nonce });
             Ok(())
@@ -305,6 +313,7 @@ pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), Str
         ClientMsg::SetCustomRoles { roles } => server.set_custom_roles(id, roles),
         ClientMsg::AssignRole { client, role } => server.assign_role(id, client, role),
         ClientMsg::SetChannelRule(rule) => server.set_channel_rule(id, rule),
+        ClientMsg::SetChannelSilence(s) => server.set_channel_silence(id, s),
         ClientMsg::SetAfk { minutes, channel } => server.set_afk(id, minutes, channel),
         // `touch` a déjà noté l'activité.
         ClientMsg::Active => Ok(()),

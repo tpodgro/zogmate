@@ -75,11 +75,25 @@ fn main() {
                         deafened: flag("--deaf"),
                     });
                 }
+                // `--secret` : contenu sensible. `--life 60` : effacé après 60 s.
+                let marks = zogmate_proto::Marks {
+                    lifetime: value("--life").and_then(|v| v.parse().ok()).unwrap_or(0),
+                    sensitive: flag("--secret"),
+                };
                 if let Some(text) = value("--say") {
-                    s.msg(ClientMsg::Chat {
-                        target: ChatTarget::Channel(channel),
-                        text,
-                        file: None,
+                    s.msg(if marks == Default::default() {
+                        ClientMsg::Chat {
+                            target: ChatTarget::Channel(channel),
+                            text,
+                            file: None,
+                        }
+                    } else {
+                        ClientMsg::ChatMarked {
+                            target: ChatTarget::Channel(channel),
+                            text,
+                            file: None,
+                            marks,
+                        }
                     });
                 }
                 if let Some(path) = value("--file") {
@@ -87,6 +101,7 @@ fn main() {
                         target: ChatTarget::Channel(channel),
                         path: path.into(),
                         text: String::new(),
+                        marks,
                     });
                 }
                 if flag("--share") {

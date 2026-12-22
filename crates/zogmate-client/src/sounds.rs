@@ -49,61 +49,187 @@ impl Sound {
         Sound::Error,
     ];
 
-    /// Notes (fréquence en Hz, début en ms, durée en ms).
-    fn notes(self) -> &'static [(f32, u32, u32)] {
+    /// Chaque son a sa matière en plus de sa mélodie : on le reconnaît même
+    /// d'une oreille distraite. `beep` du client web (`app.js`) joue les mêmes.
+    fn layers(self) -> &'static [Layer] {
+        use Timbre::*;
         match self {
-            Sound::Connected => &[(523.25, 0, 160), (659.25, 90, 160), (783.99, 180, 260)],
-            Sound::Join => &[(587.33, 0, 120), (880.0, 85, 200)],
-            Sound::Leave => &[(880.0, 0, 120), (587.33, 85, 200)],
-            Sound::Moved => &[(659.25, 0, 100), (659.25, 110, 160)],
-            Sound::Message => &[(987.77, 0, 70), (1318.5, 60, 150)],
-            Sound::Mute => &[(440.0, 0, 90), (349.23, 70, 130)],
-            Sound::Unmute => &[(349.23, 0, 90), (440.0, 70, 130)],
-            Sound::Deafen => &[(329.63, 0, 100), (220.0, 80, 180)],
-            Sound::Undeafen => &[(220.0, 0, 100), (329.63, 80, 180)],
-            Sound::ShareStart => &[(523.25, 0, 90), (783.99, 70, 90), (1046.5, 140, 200)],
-            Sound::Friend => &[(783.99, 0, 110), (1046.5, 95, 110), (1318.5, 190, 260)],
+            // Trois cloches qui montent et restent : « c'est ouvert ».
+            Sound::Connected => &[
+                Layer(Soft, 261.63, 261.63, 0, 620, 0.55),
+                Layer(Bell, 523.25, 523.25, 0, 420, 0.7),
+                Layer(Bell, 783.99, 783.99, 120, 420, 0.7),
+                Layer(Bell, 1046.5, 1046.5, 240, 560, 0.8),
+            ],
+            // On toque puis ça s'éclaire.
+            Sound::Join => &[
+                Layer(Wood, 392.0, 392.0, 0, 90, 1.0),
+                Layer(Wood, 659.25, 659.25, 110, 190, 1.0),
+            ],
+            // Une porte qui se referme : du souffle vers le grave, puis un choc sourd.
+            Sound::Leave => &[
+                Layer(Air, 1500.0, 320.0, 0, 240, 0.8),
+                Layer(Soft, 170.0, 95.0, 190, 210, 1.3),
+            ],
+            // Un déplacement : le souffle seul, vers l'aigu.
+            Sound::Moved => &[
+                Layer(Air, 500.0, 3800.0, 0, 230, 1.0),
+                Layer(Wood, 880.0, 880.0, 200, 90, 0.6),
+            ],
+            // Une goutte d'eau.
+            Sound::Message => &[
+                Layer(Drop, 520.0, 1250.0, 0, 90, 1.0),
+                Layer(Drop, 780.0, 1750.0, 95, 90, 0.7),
+            ],
+            // Un interrupteur : un cran grave pour couper, deux crans aigus pour rouvrir.
+            Sound::Mute => &[Layer(Wood, 233.08, 185.0, 0, 130, 1.3)],
+            Sound::Unmute => &[
+                Layer(Wood, 932.33, 932.33, 0, 50, 1.2),
+                Layer(Wood, 1244.5, 1244.5, 65, 90, 1.2),
+            ],
+            // Le monde s'éloigne, ou revient.
+            Sound::Deafen => &[Layer(Soft, 620.0, 130.0, 0, 330, 1.1)],
+            Sound::Undeafen => &[Layer(Soft, 130.0, 620.0, 0, 330, 1.1)],
+            // Un écran qui s'allume : un accord tenu, bourdonnant.
+            Sound::ShareStart => &[
+                Layer(Buzz, 220.0, 220.0, 0, 380, 0.55),
+                Layer(Buzz, 329.63, 329.63, 60, 340, 0.5),
+                Layer(Buzz, 440.0, 440.0, 120, 420, 0.5),
+            ],
+            // Une petite boîte à musique.
+            Sound::Friend => &[
+                Layer(Bell, 1568.0, 1568.0, 0, 160, 0.6),
+                Layer(Bell, 1318.5, 1318.5, 110, 160, 0.6),
+                Layer(Bell, 2093.0, 2093.0, 220, 420, 0.7),
+            ],
+            // Trois coups francs à la porte, puis un appel : on ne peut pas le rater.
             Sound::Poke => &[
-                (880.0, 0, 70),
-                (1174.7, 70, 70),
-                (880.0, 140, 70),
-                (1174.7, 210, 70),
-                (1568.0, 280, 220),
+                Layer(Wood, 311.13, 280.0, 0, 90, 1.5),
+                Layer(Wood, 311.13, 280.0, 120, 90, 1.5),
+                Layer(Wood, 311.13, 280.0, 240, 90, 1.5),
+                Layer(Buzz, 740.0, 1108.7, 380, 240, 0.8),
             ],
+            // La sonnerie d'un téléphone : deux fréquences proches qui battent.
             Sound::Ring => &[
-                (659.25, 0, 180),
-                (783.99, 170, 180),
-                (987.77, 340, 180),
-                (783.99, 510, 320),
+                Layer(Bell, 880.0, 880.0, 0, 330, 0.65),
+                Layer(Bell, 698.46, 698.46, 0, 330, 0.65),
+                Layer(Bell, 880.0, 880.0, 380, 420, 0.65),
+                Layer(Bell, 698.46, 698.46, 380, 420, 0.65),
             ],
-            Sound::Error => &[(311.13, 0, 140), (233.08, 120, 260)],
+            // Deux grognements graves.
+            Sound::Error => &[
+                Layer(Buzz, 155.56, 155.56, 0, 120, 0.9),
+                Layer(Buzz, 116.54, 116.54, 150, 220, 0.9),
+            ],
         }
     }
 
-    /// Calcule les échantillons (mono, 48 kHz) : notes douces, proches d'un
-    /// carillon, avec attaque courte et extinction progressive.
+    /// Ce que dit la voix à la place du son, quand on l'a choisie. Les autres
+    /// sons n'ont pas de phrase : ils reviennent trop souvent.
+    pub fn spoken(self, english: bool) -> Option<&'static str> {
+        let (fr, en) = match self {
+            Sound::Connected => ("Connecté", "Connected"),
+            Sound::Join => ("Quelqu'un arrive", "Someone joined"),
+            Sound::Leave => ("Quelqu'un est parti", "Someone left"),
+            Sound::Moved => ("Canal changé", "Channel switched"),
+            Sound::Mute => ("Micro coupé", "Microphone muted"),
+            Sound::Unmute => ("Micro activé", "Microphone activated"),
+            Sound::Deafen => ("Son coupé", "Sound muted"),
+            Sound::Undeafen => ("Son activé", "Sound resumed"),
+            Sound::ShareStart => ("Partage d'écran", "Screen sharing started"),
+            _ => return None,
+        };
+        Some(if english { en } else { fr })
+    }
+
+    /// Calcule les échantillons (mono, 48 kHz).
     pub fn render(self) -> Arc<[f32]> {
         let rate = SAMPLE_RATE as f32;
-        let notes = self.notes();
-        let total_ms = notes.iter().map(|(_, s, d)| s + d).max().unwrap_or(0) + 60;
+        let layers = self.layers();
+        let total_ms = layers.iter().map(|l| l.3 + l.4).max().unwrap_or(0) + 60;
         let mut out = vec![0f32; (total_ms as f32 / 1000.0 * rate) as usize];
-        for &(freq, start_ms, dur_ms) in notes {
+        for &Layer(timbre, from, to, start_ms, dur_ms, gain) in layers {
             let start = (start_ms as f32 / 1000.0 * rate) as usize;
-            let len = ((dur_ms + 60) as f32 / 1000.0 * rate) as usize;
-            let attack = 0.004 * rate;
-            let decay = dur_ms as f32 / 1000.0 * rate / 3.5;
-            for i in 0..len.min(out.len().saturating_sub(start)) {
-                let t = i as f32;
-                let env = (t / attack).min(1.0) * (-t / decay).exp();
-                let phase = std::f32::consts::TAU * freq * t / rate;
-                // Fondamentale + deux harmoniques légères pour un timbre plus chaud.
-                let s = phase.sin() + 0.28 * (2.0 * phase).sin() + 0.09 * (3.0 * phase).sin();
-                out[start + i] += s * env * 0.16;
+            let len = (dur_ms as f32 / 1000.0 * rate) as usize;
+            let (partials, attack_ms, fall) = timbre.shape();
+            let attack = attack_ms / 1000.0 * rate;
+            let (mut phase, mut seed, mut low, mut band) = (0f32, 0x2545_f491u32, 0f32, 0f32);
+            for i in 0..len.min(out.len() - start) {
+                let t = i as f32 / len as f32;
+                let freq = from * (to / from).powf(t);
+                // L'extinction finit exactement à zéro : pas de clic au bout.
+                let end = ((1.0 - t) / 0.2).min(1.0);
+                let env = (i as f32 / attack).min(1.0) * (-t * fall).exp() * end;
+                let s = if timbre == Timbre::Air {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 17;
+                    seed ^= seed << 5;
+                    let noise = seed as f32 / u32::MAX as f32 * 2.0 - 1.0;
+                    // Filtre passe-bande dont le centre suit `freq`.
+                    let f = 2.0 * (std::f32::consts::PI * freq / rate).sin();
+                    low += f * band;
+                    band += f * (noise - low - 0.35 * band);
+                    // Un souffle enfle puis retombe.
+                    band * 1.5 * (std::f32::consts::PI * t).sin()
+                } else {
+                    phase += freq / rate;
+                    let turn = std::f32::consts::TAU * phase;
+                    // Les harmoniques hautes d'une cloche ou du bois meurent d'abord.
+                    let tone = |&(ratio, amp): &(f32, f32)| {
+                        amp * (turn * ratio).sin() * (-t * fall * (ratio - 1.0) * 0.4).exp()
+                    };
+                    partials.iter().map(tone).sum()
+                };
+                out[start + i] += s * env * gain * 0.17;
             }
         }
         out.into()
     }
 }
+
+/// Matière d'un son.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Timbre {
+    /// Rond et doux.
+    Soft,
+    /// Cloche : partiels inharmoniques, longue résonance.
+    Bell,
+    /// Bois frappé, très bref.
+    Wood,
+    /// Goutte : presque pure, la hauteur glisse.
+    Drop,
+    /// Bourdonnant, comme un appareil.
+    Buzz,
+    /// Souffle, sans note.
+    Air,
+}
+
+impl Timbre {
+    /// Partiels (rapport, force), montée en ms, vitesse d'extinction.
+    fn shape(self) -> (&'static [(f32, f32)], f32, f32) {
+        match self {
+            Timbre::Soft => (&[(1.0, 1.0), (2.0, 0.2)], 12.0, 2.0),
+            Timbre::Bell => (&[(1.0, 0.8), (2.76, 0.4), (5.4, 0.2)], 2.0, 4.0),
+            Timbre::Wood => (&[(1.0, 1.0), (3.93, 0.5), (9.2, 0.15)], 1.5, 6.0),
+            Timbre::Drop => (&[(1.0, 1.0)], 4.0, 1.5),
+            Timbre::Buzz => (
+                &[
+                    (1.0, 0.6),
+                    (3.0, 0.35),
+                    (5.0, 0.22),
+                    (7.0, 0.15),
+                    (9.0, 0.1),
+                ],
+                10.0,
+                1.2,
+            ),
+            Timbre::Air => (&[], 5.0, 0.5),
+        }
+    }
+}
+
+/// Matière, fréquence de départ et d'arrivée (Hz), début et durée (ms), force.
+struct Layer(Timbre, f32, f32, u32, u32, f32);
 
 /// Bibliothèque des sons, calculée une seule fois.
 pub struct SoundBank {
@@ -143,5 +269,47 @@ mod tests {
             // Pas de clic à la fin : le son s'éteint.
             assert!(data[data.len() - 1].abs() < 0.01, "{s:?}");
         }
+    }
+
+    /// Deux sons ne doivent pas se confondre : on compare leur contenu en
+    /// fréquences, tranche par tranche.
+    #[test]
+    fn sounds_do_not_look_alike() {
+        let prints: Vec<_> = Sound::ALL
+            .iter()
+            .map(|s| (*s, print(&s.render())))
+            .collect();
+        for (i, (a, x)) in prints.iter().enumerate() {
+            for (b, y) in &prints[i + 1..] {
+                let dot: f32 = x.iter().zip(y).map(|(p, q)| p * q).sum();
+                assert!(dot < 0.8, "{a:?} et {b:?} se ressemblent ({dot:.2})");
+            }
+        }
+    }
+
+    /// Énergie de 24 bandes (de 100 Hz à 6 kHz) sur 8 tranches de 100 ms.
+    fn print(data: &[f32]) -> Vec<f32> {
+        let mut out = Vec::new();
+        for slice in 0..8 {
+            let from = (slice * 4800).min(data.len());
+            let part = &data[from..(from + 4800).min(data.len())];
+            for band in 0..24 {
+                let freq = 100.0 * 60f32.powf(band as f32 / 23.0);
+                // Fenêtre courte : la bande est assez large pour ne rien manquer.
+                let mut power = 0f32;
+                for chunk in part.chunks(480) {
+                    let (mut re, mut im) = (0f32, 0f32);
+                    for (i, s) in chunk.iter().enumerate() {
+                        let a = std::f32::consts::TAU * freq * i as f32 / SAMPLE_RATE as f32;
+                        re += s * a.cos();
+                        im += s * a.sin();
+                    }
+                    power += re * re + im * im;
+                }
+                out.push(power.sqrt());
+            }
+        }
+        let norm = out.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-9);
+        out.iter().map(|v| v / norm).collect()
     }
 }

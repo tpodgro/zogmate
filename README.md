@@ -21,14 +21,19 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
 - **Chat** : par canal avec historique, à tout le serveur (onglet Global), ou en messages
   privés. **Envoi de fichiers** en les glissant n'importe où dans la fenêtre :
   les images s'affichent dans la conversation et **les vidéos s'y lisent
-  directement** (MP4 en H.264, avec le son, pause et déplacement) ; sons et
-  PDF s'ouvrent avec le lecteur de votre système.
+  directement** (MP4 en H.264, avec le son, pause et déplacement), les sons
+  aussi. Volume réglable au pour cent près, et tout se télécharge d'un clic.
+  Les adresses web deviennent des liens.
 - **Tchat comme sur Discord** : collez une image, des fichiers ou un long
   texte (envoyé comme document `message.txt`), **tous les émojis en couleur**
   avec recherche, **GIF animés** avec recherche sur GIPHY et collection
   personnelle, **réactions par émoji** sur les messages, **modification** et
   suppression de ses messages (et suppression de ceux des autres pour la
   modération), Maj+Entrée pour aller à la ligne.
+- **Messages éphémères** : choisissez une durée (de quelques secondes à
+  30 jours), et le serveur efface le message et son fichier à l'heure dite.
+- **Contenu sensible** : texte chiffré, image et vidéo floutées, jusqu'à ce
+  qu'on clique sur l'œil.
 - **Discussions en onglets** : un clic sur un canal ouvre sa discussion sans
   y entrer, un double clic y entre. Les onglets se ferment, sauf Global et
   votre canal.
@@ -42,19 +47,23 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   ouvre sa carte, avec son temps de connexion et d'inactivité.
 - **Soundboard** : quatorze sons fournis, et ceux que vous ajoutez au serveur
   (MP3, WAV, OGG, FLAC ou M4A). Chacun règle leur volume chez soi.
-- **Chuchoter** : une touche par personne (clic droit, « Touche pour
+- **Chuchoter** : une touche, ou deux ensemble, par personne (clic droit, « Touche pour
   chuchoter… », ou Réglages, « Voix et micro »). Tant que vous la tenez, seule
   cette personne vous entend, même dans un autre canal. Une autre touche
   répond à la dernière personne qui vous a chuchoté.
 - **Écoute ouverte** : un canal marqué « Écoute ouverte » s'écoute depuis un
   autre canal, sans le rejoindre ni y être entendu (pratique pendant un
-  stream, dont on peut aussi regarder l'écran).
+  stream).
+- **Streams d'un autre canal** : un partage d'écran se regarde sans rejoindre
+  son canal, dans une fenêtre flottante qu'on déplace, agrandit et ferme.
 - **Poke** : attire l'attention de quelqu'un (son, bannière, fenêtre qui
   tremble). Le petit mot peut être **lu à voix haute** chez lui, avec la voix
   que vous choisissez. Réglable par rôle, et chacun peut refuser les pokes ou
   la lecture. Pas de poke vers quelqu'un qui partage son écran.
 - **Règles par canal** : « Ne pas déranger » refuse les pokes venus d'ailleurs,
-  « Verrouiller » ne laisse plus entrer que les rôles choisis.
+  « Verrouiller » ne laisse plus entrer que les rôles choisis, « Messages
+  interdits » réserve l'écriture à ceux qui gèrent les canaux, et « Voix
+  interdite » coupe micros et soundboard (les chuchotements passent).
 - **Canal AFK** : en option, les personnes inactives y sont déplacées après le
   délai de votre choix (30 minutes par défaut).
 - **Dossiers de serveurs** : glissez un serveur sur un autre dans la barre de
@@ -496,6 +505,13 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   déranger », verrouillage et canal AFK demandent un serveur 0.13 ou plus
   récent. Les rôles se créent et se règlent depuis l'application, pas depuis
   le navigateur.
+- Messages éphémères et sensibles, canaux sans messages ou sans voix, et
+  streams regardés depuis un autre canal demandent un serveur 0.14 ou plus
+  récent. Une application plus ancienne ne reçoit pas les contenus sensibles :
+  elle lit qu'il faut se mettre à jour.
+- Un message éphémère disparaît du serveur et des écrans, mais personne ne
+  peut empêcher quelqu'un de l'avoir copié, photographié ou enregistré avant.
+  « Sensible » cache un contenu à l'affichage : le serveur, lui, le connaît.
 - Touches pour parler et chuchoter : elles marchent partout sous Windows ;
   sous Linux, macOS et dans un navigateur, seulement quand la fenêtre de
   Zogmate est au premier plan.

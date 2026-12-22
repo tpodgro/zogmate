@@ -12,10 +12,10 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use zogmate_proto::{
-    BanInfo, Banner, BannerRef, ChannelExtra, ChannelId, ChannelInfo, ChannelRule, ChatMessage,
-    ChatTarget, ClientId, ClientInfo, CustomRole, CustomSound, FIRST_CUSTOM_ROLE, Permissions,
-    Profile, Role, RoleKey, RolePerms, ScreenStreamHeader, ServerMsg, ServerSettings, SoundRef,
-    StreamResponse, VoiceUp, board, ct_eq, sanitize_name,
+    BanInfo, Banner, BannerRef, ChannelExtra, ChannelId, ChannelInfo, ChannelRule, ChannelSilence,
+    ChatMessage, ChatTarget, ClientId, ClientInfo, CustomRole, CustomSound, FIRST_CUSTOM_ROLE,
+    Marks, Permissions, Profile, Role, RoleKey, RolePerms, ScreenStreamHeader, ServerMsg,
+    ServerSettings, SoundRef, StreamResponse, VoiceUp, board, ct_eq, sanitize_name,
 };
 
 /// File d'envoi bornée par client : un client trop lent est déconnecté au
@@ -116,6 +116,9 @@ const V9: u32 = 9;
 const V10: u32 = 10;
 /// Protocole des profils, des descriptions de canaux et du soundboard.
 const V11: u32 = 11;
+/// Protocole des canaux sans messages ou sans voix, et des partages regardés
+/// depuis un autre canal.
+const V12: u32 = 12;
 /// Temps entre deux sons d'une même personne.
 const SOUND_PAUSE: Duration = Duration::from_millis(1500);
 
@@ -161,6 +164,10 @@ struct Channel {
     /// Verrouillé : les seuls rôles qui peuvent entrer, avec les
     /// administrateurs.
     lock: Option<Vec<RoleKey>>,
+    /// Pas de messages, sauf de l'équipe.
+    no_text: bool,
+    /// Pas de voix ni de soundboard.
+    no_voice: bool,
     /// Canal où vont les personnes inactives.
     afk: bool,
 }
@@ -192,6 +199,10 @@ impl Inner {
     }
 }
 
+/// Ce que lit un client trop ancien à la place d'un contenu sensible.
+const SENSITIVE: &str = "[Contenu sensible : mettez Zogmate à jour pour le voir]";
+const NO_TEXT: &str = "les messages sont désactivés dans ce canal";
+const NO_VOICE: &str = "la voix est désactivée dans ce canal";
 const LOCKED: &str = "ce canal est verrouillé : votre rôle ne permet pas d'y entrer";
 
 pub struct Server {
@@ -265,6 +276,8 @@ impl Server {
                         about: ch.about.clone(),
                         quiet: ch.quiet,
                         lock: ch.lock.clone(),
+                        no_text: ch.no_text,
+                        no_voice: ch.no_voice,
                         afk: ch.afk,
                     },
                 );
@@ -311,6 +324,8 @@ impl Server {
                     about: String::new(),
                     quiet: false,
                     lock: None,
+                    no_text: false,
+                    no_voice: false,
                     afk: false,
                 },
             );
@@ -349,6 +364,8 @@ impl Server {
                     about: String::new(),
                     quiet: false,
                     lock: None,
+                    no_text: false,
+                    no_voice: false,
                     afk: false,
                 },
             );
@@ -744,9 +761,11 @@ impl Server {
         let mut out = vec![welcome];
         if protocol >= V10 {
             out.push(self.extras_msg(&st));
+            let pins = st.store.pins(store::GLOBAL);
+            out.extend(Self::marks_msg(&st, protocol, &pins));
             out.push(ServerMsg::Pins {
                 channel: None,
-                messages: st.store.pins(store::GLOBAL),
+                messages: Self::veiled(&st, protocol, pins),
             });
         }
         out.extend(Self::history_msgs(&st, default, protocol));
@@ -781,6 +800,9 @@ impl Server {
             ));
             out.push(Self::rules_msg(&st));
             out.push(Self::afk_msg(&st));
+            if protocol >= V12 {
+                out.push(Self::silences_msg(&st));
+            }
             // En dernier : le client sait alors tout du serveur.
             out.push(Self::soundboard_msg(&st));
         }
@@ -861,6 +883,7 @@ impl Server {
                 },
             );
         }
+        Self::check_viewers_locked(st);
     }
 
     /// Choisit à qui vont mes chuchotements.
@@ -965,10 +988,13 @@ impl Server {
         };
         let messages: Vec<ChatMessage> = st.store.history(&key).into_iter().map(here).collect();
         let mut out = Vec::new();
+        let marks = Self::marks_msg(st, protocol, &messages);
         if protocol >= V10 {
+            let pins: Vec<ChatMessage> = st.store.pins(&key).into_iter().map(here).collect();
+            out.extend(Self::marks_msg(st, protocol, &pins));
             out.push(ServerMsg::Pins {
                 channel: Some(channel),
-                messages: st.store.pins(&key).into_iter().map(here).collect(),
+                messages: Self::veiled(st, protocol, pins),
             });
             let ids: Vec<u64> = messages
                 .iter()
@@ -990,8 +1016,62 @@ impl Server {
                 }
             }
         }
+        let messages = Self::veiled(st, protocol, messages);
         out.insert(0, ServerMsg::History { channel, messages });
+        out.splice(0..0, marks);
         out
+    }
+
+    /// Ce que ces messages ont de particulier, pour les clients qui savent
+    /// l'afficher.
+    fn marks_msg(st: &Inner, protocol: u32, messages: &[ChatMessage]) -> Option<ServerMsg> {
+        let now = now();
+        let marks: Vec<(u64, Marks)> = messages
+            .iter()
+            .filter_map(|m| Some((m.id, st.store.mark(m.id)?)))
+            .map(|(id, m)| {
+                let left = m.expires.saturating_sub(now).max(1) as u32;
+                let marks = Marks {
+                    lifetime: if m.expires > 0 { left } else { 0 },
+                    sensitive: m.sensitive,
+                };
+                (id, marks)
+            })
+            .collect();
+        (protocol >= V12 && !marks.is_empty()).then_some(ServerMsg::Marked(marks))
+    }
+
+    /// Un client trop ancien pour cacher un contenu sensible ne le reçoit pas.
+    fn veiled(st: &Inner, protocol: u32, mut messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
+        if protocol < V12 {
+            for m in &mut messages {
+                if st.store.mark(m.id).is_some_and(|k| k.sensitive) {
+                    m.text = SENSITIVE.into();
+                    m.file = None;
+                }
+            }
+        }
+        messages
+    }
+
+    /// Envoie un message de tchat, précédé de ce qu'il a de particulier.
+    fn send_chat(st: &Inner, c: &Client, msg: &ChatMessage) {
+        let list = std::slice::from_ref(msg);
+        if let Some(marks) = Self::marks_msg(st, c.protocol, list) {
+            Self::send_to(c, &marks);
+        }
+        for m in Self::veiled(st, c.protocol, list.to_vec()) {
+            Self::send_to(c, &ServerMsg::Chat(m));
+        }
+    }
+
+    /// Efface les messages éphémères dont l'heure est passée.
+    pub fn erase_expired(&self) {
+        let mut st = self.lock();
+        for id in st.store.expired(now()) {
+            let seen = Self::find_locked(&st, id).map(|(_, seen)| seen);
+            Self::erase_locked(&mut st, id, seen);
+        }
     }
 
     /// Clé stable d'un canal pour l'historique : son chemin « Parent/Nom ».
@@ -1136,8 +1216,13 @@ impl Server {
             return Ok(());
         }
         let already_reading = client.reading.contains(&channel);
-        // On quitte l'ancien canal : fin des partages d'écran liés.
-        Self::detach_screen_locked(st, id);
+        // On quitte l'ancien canal : fin de son propre partage. Ceux qu'on
+        // regarde continuent (une version plus ancienne les referme).
+        if client.protocol < V12 {
+            Self::detach_screen_locked(st, id);
+        } else {
+            Self::stop_share_locked(st, id);
+        }
         if let Some(c) = st.clients.get_mut(&id) {
             c.info.channel = channel;
             c.unlocked.insert(channel);
@@ -1247,6 +1332,8 @@ impl Server {
                 about: String::new(),
                 quiet: false,
                 lock: None,
+                no_text: false,
+                no_voice: false,
                 afk: false,
             },
         );
@@ -1358,6 +1445,8 @@ impl Server {
                     about: ch.about.clone(),
                     quiet: ch.quiet,
                     lock: ch.lock.clone(),
+                    no_text: ch.no_text,
+                    no_voice: ch.no_voice,
                     afk: ch.afk,
                 });
                 todo.push((Some(id), Some(layout.len() - 1)));
@@ -1430,6 +1519,7 @@ impl Server {
             Self::end_reading(&mut st, channel, |c| {
                 c.info.role >= Role::Moderator || c.info.channel == channel
             });
+            Self::check_viewers_locked(&mut st);
         }
         if permanent {
             Self::save_layout_locked(&mut st);
@@ -1560,6 +1650,7 @@ impl Server {
         target: ChatTarget,
         text: &str,
         file: Option<String>,
+        marks: Marks,
     ) -> Res {
         let text: String = text.chars().take(MAX_CHAT).collect();
         let text = text.trim().to_string();
@@ -1592,6 +1683,15 @@ impl Server {
         {
             return Err("vous n'êtes pas dans ce canal".into());
         }
+        let (role, key) = (sender.info.role, sender.key);
+        if let ChatTarget::Channel(ch) = target
+            && !self.may_write(&st, ch, role, key)
+        {
+            return Err(NO_TEXT.into());
+        }
+        let Some(sender) = st.clients.get(&from) else {
+            return Ok(());
+        };
         if target == ChatTarget::Server && !self.permissions_for(sender.key).global_chat {
             return Err("votre rôle ne peut pas écrire dans le tchat global".into());
         }
@@ -1616,18 +1716,35 @@ impl Server {
         if st.recent.len() > RECENT_MESSAGES {
             st.recent.pop_front();
         }
+        if marks != Marks::default() {
+            let lifetime = marks.lifetime.min(zogmate_proto::MAX_LIFETIME);
+            let mark = store::Mark {
+                expires: if lifetime > 0 {
+                    msg.time + u64::from(lifetime)
+                } else {
+                    0
+                },
+                sensitive: marks.sensitive,
+                file: (lifetime > 0)
+                    .then(|| msg.file.as_ref().map(|f| f.id.clone()))
+                    .flatten(),
+            };
+            let live: Vec<u64> = st.recent.iter().map(|m| m.id).collect();
+            st.store.set_mark(msg.id, mark, &live);
+        }
         match target {
             ChatTarget::Server => {
-                Self::broadcast_locked(&st, &ServerMsg::Chat(msg));
+                for c in st.clients.values() {
+                    Self::send_chat(&st, c, &msg);
+                }
             }
             ChatTarget::Channel(ch) => {
                 if st.channels.get(&ch).is_some_and(|c| c.info.permanent) {
                     let key = Self::channel_key(&st, ch);
                     st.store.push_history(&key, &msg);
                 }
-                let out = ServerMsg::Chat(msg);
                 for c in st.clients.values().filter(|c| c.sees(ch)) {
-                    Self::send_to(c, &out);
+                    Self::send_chat(&st, c, &msg);
                 }
                 // Les autres savent seulement qu'il s'y passe quelque chose.
                 let protected = st.channels.get(&ch).is_some_and(|c| c.info.has_password);
@@ -1638,15 +1755,14 @@ impl Server {
                 }
             }
             ChatTarget::Client(to) => {
-                let out = ServerMsg::Chat(msg);
                 let Some(dest) = st.clients.get(&to) else {
                     return Err("destinataire déconnecté".into());
                 };
-                Self::send_to(dest, &out);
+                Self::send_chat(&st, dest, &msg);
                 if to != from
                     && let Some(s) = st.clients.get(&from)
                 {
-                    Self::send_to(s, &out);
+                    Self::send_chat(&st, s, &msg);
                 }
             }
         }
@@ -1667,25 +1783,37 @@ impl Server {
         if msg.from_identity != identity && !may_all {
             return Err("vous ne pouvez supprimer que vos propres messages".into());
         }
+        Self::erase_locked(&mut st, id, Some(seen));
+        Ok(())
+    }
+
+    /// Retire un message de partout. `seen` : où il se trouve, si on le sait
+    /// encore.
+    fn erase_locked(st: &mut Inner, id: u64, seen: Option<Seen>) {
         st.recent.retain(|m| m.id != id);
         st.store.remove_history(id);
         let out = ServerMsg::MessageDeleted { id };
         // Message privé : seuls les deux interlocuteurs sont prévenus. Sinon
         // tout le monde l'est, car certains l'ont pu lire puis changer de canal.
-        let private = matches!(seen, Seen::Pair(..));
-        for c in st.clients.values().filter(|c| !private || seen.by(c)) {
-            Self::send_to(c, &out);
+        let pair = seen.as_ref().filter(|s| matches!(s, Seen::Pair(..)));
+        for c in st.clients.values() {
+            if pair.is_none_or(|s| s.by(c)) {
+                Self::send_to(c, &out);
+            }
         }
-        if let Some(key) = seen.pins_key(&st) {
+        if let Some(seen) = seen
+            && let Some(key) = seen.pins_key(st)
+        {
             let mut pins = st.store.pins(&key);
             let before = pins.len();
             pins.retain(|m| m.id != id);
             if pins.len() != before {
                 st.store.set_pins(&key, pins);
-                Self::send_pins(&st, &seen);
+                Self::send_pins(st, &seen);
             }
         }
-        Ok(())
+        // En dernier : son fichier n'est plus cité nulle part.
+        st.store.drop_mark(id);
     }
 
     /// Retrouve un message encore connu, et qui le voit.
@@ -1724,11 +1852,17 @@ impl Server {
         };
         Self::take_chat_token(a)?;
         let identity = a.info.identity.clone();
+        let (role, key) = (a.info.role, a.key);
         let Some((msg, seen)) = Self::find_locked(&st, id) else {
             return Err("message introuvable (trop ancien)".into());
         };
         if msg.from_identity != identity {
             return Err("vous ne pouvez modifier que vos propres messages".into());
+        }
+        if let Seen::Channel(ch) = seen
+            && !self.may_write(&st, ch, role, key)
+        {
+            return Err(NO_TEXT.into());
         }
         // Le contenu d'un message privé n'est pas gardé ici : l'application
         // sait s'il portait un fichier.
@@ -1744,8 +1878,12 @@ impl Server {
         }
         let pinned = st.store.edit_message(id, &text);
         let out = ServerMsg::MessageEdited { id, text };
+        let since = match st.store.mark(id) {
+            Some(m) if m.sensitive => V12,
+            _ => V10,
+        };
         for c in st.clients.values() {
-            if c.protocol >= V10 && seen.by(c) {
+            if c.protocol >= since && seen.by(c) {
                 Self::send_to(c, &out);
             }
         }
@@ -1795,10 +1933,13 @@ impl Server {
         for m in &mut messages {
             m.target = channel.map_or(ChatTarget::Server, ChatTarget::Channel);
         }
-        let out = ServerMsg::Pins { channel, messages };
         for c in st.clients.values() {
             if c.protocol >= V10 && seen.by(c) {
-                Self::send_to(c, &out);
+                if let Some(marks) = Self::marks_msg(st, c.protocol, &messages) {
+                    Self::send_to(c, &marks);
+                }
+                let messages = Self::veiled(st, c.protocol, messages.clone());
+                Self::send_to(c, &ServerMsg::Pins { channel, messages });
             }
         }
     }
@@ -1860,6 +2001,11 @@ impl Server {
                 Seen::Pair(..) => false,
             })
             .map(|(m, _)| m);
+        let list: Vec<ChatMessage> = message.into_iter().collect();
+        if let Some(marks) = Self::marks_msg(&st, a.protocol, &list) {
+            Self::send_to(a, &marks);
+        }
+        let message = Self::veiled(&st, a.protocol, list).pop();
         Self::send_to(a, &ServerMsg::Found { id, message });
     }
 
@@ -2056,6 +2202,54 @@ impl Server {
         )
     }
 
+    fn silences_msg(st: &Inner) -> ServerMsg {
+        ServerMsg::ChannelSilences(
+            st.channels
+                .values()
+                .filter(|c| c.no_text || c.no_voice)
+                .map(|c| ChannelSilence {
+                    channel: c.info.id,
+                    text: c.no_text,
+                    voice: c.no_voice,
+                })
+                .collect(),
+        )
+    }
+
+    /// Ce rôle peut-il écrire dans ce canal ? Quand les messages y sont
+    /// désactivés, seule l'équipe le peut.
+    fn may_write(&self, st: &Inner, channel: ChannelId, role: Role, key: RoleKey) -> bool {
+        !st.channels.get(&channel).is_some_and(|c| c.no_text)
+            || role >= Role::Moderator
+            || self.permissions_for(key).manage_channels
+    }
+
+    /// Interdit les messages ou la voix dans un canal.
+    pub fn set_channel_silence(&self, actor: ClientId, s: ChannelSilence) -> Res {
+        let mut st = self.lock();
+        let Some(a) = st.clients.get(&actor) else {
+            return Ok(());
+        };
+        let manage = self.permissions_for(a.key).manage_channels;
+        let role = a.info.role;
+        let Some(ch) = st.channels.get_mut(&s.channel) else {
+            return Err("canal inconnu".into());
+        };
+        if !manage && (role < Role::Moderator || ch.info.permanent) {
+            return Err("votre rôle ne peut pas personnaliser un canal".into());
+        }
+        if (ch.no_text, ch.no_voice) == (s.text, s.voice) {
+            return Ok(());
+        }
+        (ch.no_text, ch.no_voice) = (s.text, s.voice);
+        let permanent = ch.info.permanent;
+        Self::broadcast_since(&st, V12, &Self::silences_msg(&st));
+        if permanent {
+            Self::save_layout_locked(&mut st);
+        }
+        Ok(())
+    }
+
     /// « Ne pas déranger » et verrou d'un canal.
     pub fn set_channel_rule(&self, actor: ClientId, rule: ChannelRule) -> Res {
         let channel = rule.channel;
@@ -2239,6 +2433,14 @@ impl Server {
         };
         if !known {
             return Err("ce son n'existe plus".into());
+        }
+        let silent = st
+            .clients
+            .get(&id)
+            .and_then(|c| st.channels.get(&c.info.channel))
+            .is_some_and(|ch| ch.no_voice);
+        if silent {
+            return Err(NO_VOICE.into());
         }
         let Some(c) = st.clients.get_mut(&id) else {
             return Ok(());
@@ -2534,6 +2736,9 @@ impl Server {
             {
                 c.link.send_voice(&packet);
             }
+            return;
+        }
+        if st.channels.get(&ch).is_some_and(|c| c.no_voice) {
             return;
         }
         for c in st.clients.values() {
@@ -3018,12 +3223,50 @@ impl Server {
         }
     }
 
+    /// Peut-on regarder les partages de ce canal ? Il faut y être, l'écouter,
+    /// ou avoir de quoi y entrer.
+    fn may_watch(st: &Inner, viewer: &Client, channel: ChannelId) -> bool {
+        if viewer.info.channel == channel || viewer.listening == Some(channel) {
+            return true;
+        }
+        st.channels.get(&channel).is_some_and(|ch| {
+            ch.lets_in(viewer) && Self::check_password(st, viewer.info.id, ch, None).is_ok()
+        })
+    }
+
+    /// Retire les spectateurs qui n'ont plus accès au canal d'un partage.
+    fn check_viewers_locked(st: &mut Inner) {
+        let mut stale: Vec<(ClientId, ClientId)> = Vec::new();
+        for c in st.clients.values() {
+            let Some(share) = &c.share else { continue };
+            for id in share.viewers.keys() {
+                let ok = st
+                    .clients
+                    .get(id)
+                    .is_some_and(|v| Self::may_watch(st, v, c.info.channel));
+                if !ok {
+                    stale.push((c.info.id, *id));
+                }
+            }
+        }
+        for (sharer, viewer) in stale {
+            if let Some(share) = st.clients.get_mut(&sharer).and_then(|c| c.share.as_mut()) {
+                share.viewers.remove(&viewer);
+            }
+            if let Some(v) = st.clients.get(&viewer).filter(|v| v.protocol >= V12) {
+                Self::send_to(v, &ServerMsg::ScreenEnded { sharer });
+            }
+        }
+    }
+
     pub fn screen_watch(&self, viewer: ClientId, sharer: ClientId, watch: bool) -> Res {
         let mut st = self.lock();
         let Some(v) = st.clients.get(&viewer) else {
             return Ok(());
         };
-        let (v_channel, v_link, v_listening) = (v.info.channel, v.link.clone(), v.listening);
+        let v_link = v.link.clone();
+        let channel = st.clients.get(&sharer).map(|s| s.info.channel);
+        let allowed = channel.is_some_and(|ch| Self::may_watch(&st, v, ch));
         let Some(s) = st.clients.get_mut(&sharer) else {
             return Err("utilisateur déconnecté".into());
         };
@@ -3033,9 +3276,8 @@ impl Server {
             }
             return Ok(());
         }
-        // Même canal, ou canal en écoute ouverte que j'écoute.
-        if s.info.channel != v_channel && v_listening != Some(s.info.channel) {
-            return Err("vous devez être dans le même canal".into());
+        if !allowed {
+            return Err("ce partage est dans un canal protégé : entrez-y d'abord".into());
         }
         let Some(share) = s.share.as_mut() else {
             return Err("cet utilisateur ne partage pas son écran".into());

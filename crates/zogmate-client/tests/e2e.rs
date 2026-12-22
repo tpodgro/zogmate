@@ -9,7 +9,8 @@ use zogmate_client::audio::{AudioOptions, Controls, TransmitMode};
 use zogmate_client::screen::{ShareOptions, Source};
 use zogmate_client::session::{self, Command, ConnectParams, Deposit, Event, Session};
 use zogmate_proto::{
-    ChannelRule, ChatTarget, ClientId, ClientMsg, CustomRole, Role, ServerMsg, SoundRef,
+    ChannelRule, ChannelSilence, ChatTarget, ClientId, ClientMsg, CustomRole, Marks, Role,
+    ServerMsg, SoundRef,
 };
 use zogmate_server::config::Config;
 
@@ -196,6 +197,7 @@ fn file_transfer() {
         target: ChatTarget::Channel(alice.channel),
         path: src,
         text: "regarde".into(),
+        marks: Default::default(),
     });
     let file = wait(&bob.s, "message avec fichier", |ev| match ev {
         Event::Server(ServerMsg::Chat(m)) => m.file,
@@ -241,6 +243,7 @@ fn file_size_limit() {
         target: ChatTarget::Channel(alice.channel),
         path: src,
         text: String::new(),
+        marks: Default::default(),
     });
     let err = wait(&alice.s, "refus", |ev| match ev {
         Event::TransferFailed { error, .. } => Some(error),
@@ -1765,8 +1768,13 @@ fn whispering_and_open_listening() {
     assert!(to_carol <= 1, "Carol n'entend rien de plus : {to_carol}");
     assert!(received_during(&bob, 300) > 5, "Bob entend le sien");
     assert_eq!(bob.s.controls.whisper.last_in(), alice.me);
+    // Touche relâchée au milieu d'un mot : le canal n'entend rien avant une
+    // pause, ou deux secondes si Alice ne s'arrête pas.
     alice.s.controls.whisper.want(0);
     std::thread::sleep(Duration::from_millis(300));
+    let tail = received_during(&bob, 800);
+    assert_eq!(tail, 0, "la fin du chuchotement n'est pas pour le canal");
+    std::thread::sleep(Duration::from_millis(1200));
     assert!(
         received_during(&bob, 400) > 5,
         "Bob entend de nouveau Alice"
@@ -2696,4 +2704,218 @@ fn idle_people_move_to_the_afk_channel() {
         .map(|(c, _)| c.id)
         .collect();
     assert_eq!(there, [bob.me], "Alice et Carol n'ont pas bougé");
+}
+
+/// Canal sans messages ou sans voix : les membres sont refusés, ceux qui
+/// gèrent les canaux écrivent encore, et un chuchotement passe toujours.
+#[test]
+fn channels_without_messages_or_voice() {
+    let srv = server("silences", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let carol = join(&srv, "Carol");
+    become_admin(&srv, &alice);
+    alice.s.controls.muted.store(true, Ordering::Relaxed);
+    carol.s.controls.muted.store(true, Ordering::Relaxed);
+    let home = alice.channel;
+    let silence = |c: &Client, text, voice| {
+        c.s.msg(ClientMsg::SetChannelSilence(ChannelSilence {
+            channel: home,
+            text,
+            voice,
+        }))
+    };
+    let silences = |c: &Client| {
+        hear(c, "interdictions", |m| match m {
+            ServerMsg::ChannelSilences(s) if !s.is_empty() => Some(s),
+            _ => None,
+        })
+    };
+    let write = |c: &Client, text: &str| {
+        c.s.msg(ClientMsg::Chat {
+            target: ChatTarget::Channel(home),
+            text: text.into(),
+            file: None,
+        })
+    };
+
+    // Un membre ne décide pas de ces règles.
+    silence(&bob, true, true);
+    refusal(&bob);
+    let before = say(&bob, "avant");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(received_during(&carol, 400) > 5, "Carol entend Bob");
+
+    silence(&alice, true, true);
+    let now = silences(&carol);
+    assert!(now.len() == 1 && now[0].text && now[0].voice);
+    write(&bob, "après");
+    assert!(refusal(&bob).contains("messages"));
+    bob.s.msg(ClientMsg::EditMessage {
+        id: before,
+        text: "changé".into(),
+    });
+    assert!(refusal(&bob).contains("messages"));
+    write(&alice, "annonce");
+    hear(&carol, "annonce", |m| match m {
+        ServerMsg::Chat(m) if m.text == "annonce" => Some(()),
+        ServerMsg::Chat(m) => panic!("message inattendu : {}", m.text),
+        _ => None,
+    });
+
+    // Personne n'entend Bob, sauf celle à qui il chuchote.
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(received_during(&carol, 400), 0, "la voix est coupée");
+    session::whisper(&bob.s.controls, &bob.s.sender(), Some(carol.me));
+    std::thread::sleep(Duration::from_millis(200));
+    bob.s.controls.whisper.want(carol.me);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(received_during(&carol, 400) > 5, "le chuchotement passe");
+    assert_eq!(received_during(&alice, 400), 0, "Carol seule l'entend");
+
+    // Gardé après un redémarrage.
+    drop((alice.s, bob.s, carol.s));
+    std::thread::sleep(Duration::from_millis(300));
+    let srv = restart(srv);
+    let dave = join(&srv, "Dave");
+    let kept = silences(&dave);
+    assert!(kept.len() == 1 && kept[0].text && kept[0].voice);
+}
+
+/// Un partage se regarde depuis un autre canal, et survit aux déplacements de
+/// celui qui regarde, tant que le canal du partage lui reste ouvert.
+#[test]
+fn watching_a_share_from_another_channel() {
+    let srv = server("loin", |_| {});
+    let alice = join(&srv, "Alice");
+    let mut bob = join(&srv, "Bob");
+    let mut carol = join(&srv, "Carol");
+    become_admin(&srv, &alice);
+    let (home, other) = (alice.channel, alice.channel + 1);
+    move_to(&mut bob, other);
+    bob.s.send(Command::StartShare(ShareOptions {
+        source: Source::Pattern,
+        fps: 20,
+        ..Default::default()
+    }));
+    hear(&carol, "partage", |m| match m {
+        ServerMsg::ClientUpdated(c) if c.id == bob.me && c.sharing => Some(()),
+        _ => None,
+    });
+    let version = |c: &Client| {
+        let screens = c.s.screens.lock().unwrap();
+        screens.get(&bob.me).map_or(0, |s| s.version)
+    };
+    let more = |c: &Client, what: &str| {
+        let (from, start) = (version(c), Instant::now());
+        while version(c) < from + 3 {
+            assert!(start.elapsed() < Duration::from_secs(8), "{what}");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    };
+    carol.s.send(Command::Watch(bob.me));
+    more(&carol, "vu depuis un autre canal");
+    move_to(&mut carol, other);
+    more(&carol, "vu après être entrée");
+    move_to(&mut carol, home);
+    more(&carol, "vu après être sortie");
+
+    // Le canal se verrouille : la diffusion s'arrête pour Carol, et elle ne
+    // peut pas la reprendre.
+    alice.s.msg(ClientMsg::SetChannelRule(ChannelRule {
+        channel: other,
+        quiet: false,
+        lock: Some(vec![1]),
+    }));
+    wait(&carol.s, "fin de la diffusion", |ev| {
+        matches!(ev, Event::ScreenEnded { .. }).then_some(())
+    });
+    carol.s.send(Command::Watch(bob.me));
+    assert!(refusal(&carol).contains("protégé"));
+}
+
+/// Un message éphémère s'efface partout, fichier compris, même si le serveur
+/// a redémarré entre-temps ; un contenu sensible est annoncé avant d'arriver.
+#[test]
+fn ephemeral_and_sensitive_messages() {
+    let srv = server("marques", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let home = ChatTarget::Channel(alice.channel);
+    let marks = |lifetime, sensitive| Marks {
+        lifetime,
+        sensitive,
+    };
+    let send = |target: ChatTarget, text: &str, marks| {
+        alice.s.msg(ClientMsg::ChatMarked {
+            target,
+            text: text.into(),
+            file: None,
+            marks,
+        })
+    };
+    // Rend la marque annoncée juste avant le message, et le message.
+    let receive = |c: &Client| {
+        let list = hear(c, "marque", |m| match m {
+            ServerMsg::Marked(list) => Some(list),
+            ServerMsg::Chat(m) => panic!("message arrivé avant sa marque : {}", m.text),
+            _ => None,
+        });
+        let msg = hear(c, "message", |m| match m {
+            ServerMsg::Chat(m) => Some(m),
+            _ => None,
+        });
+        assert_eq!((list.len(), list[0].0), (1, msg.id));
+        (list[0].1, msg)
+    };
+    let gone = |c: &Client, id: u64| {
+        hear(c, "effacement", |m| match m {
+            ServerMsg::MessageDeleted { id: i } if i == id => Some(()),
+            _ => None,
+        })
+    };
+
+    // Un message privé, puis un fichier dans le canal.
+    send(ChatTarget::Client(bob.me), "secret", marks(1, true));
+    let (m, private) = receive(&bob);
+    assert!(m.sensitive && m.lifetime == 1);
+    gone(&bob, private.id);
+    let path = srv.dir.join("photo.txt");
+    std::fs::write(&path, b"contenu").unwrap();
+    alice.s.send(Command::SendFile {
+        target: home.clone(),
+        path,
+        text: String::new(),
+        marks: marks(2, false),
+    });
+    let (_, posted) = receive(&bob);
+    let stored = srv.dir.join("data/files").join(&posted.file.unwrap().id);
+    assert!(stored.exists());
+    gone(&bob, posted.id);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!stored.exists(), "le fichier reste sur le serveur");
+
+    // Après un redémarrage : le sensible reste sensible, l'éphémère s'efface.
+    send(home.clone(), "caché", marks(0, true));
+    let (_, hidden) = receive(&bob);
+    send(home, "bref", marks(4, false));
+    let (_, brief) = receive(&bob);
+    drop((alice.s, bob.s));
+    std::thread::sleep(Duration::from_millis(300));
+    let srv = restart(srv);
+    let carol = join(&srv, "Carol");
+    let list = hear(&carol, "marques", |m| match m {
+        ServerMsg::Marked(list) => Some(list),
+        _ => None,
+    });
+    assert!(list.contains(&(hidden.id, marks(0, true))));
+    assert!(list.iter().any(|(id, m)| *id == brief.id && m.lifetime > 0));
+    gone(&carol, brief.id);
+    let dave = join(&srv, "Dave");
+    let kept = hear(&dave, "historique", |m| match m {
+        ServerMsg::History { messages, .. } => Some(messages),
+        _ => None,
+    });
+    assert!(kept.iter().all(|m| m.id != brief.id));
+    assert!(kept.iter().any(|m| m.text == "caché"));
 }

@@ -20,13 +20,14 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 11;
+pub const PROTOCOL_VERSION: u32 = 12;
 /// Plus ancienne version encore acceptée. Une version ne fait qu'ajouter des
 /// messages à la fin des énumérations : la 9 les réactions, le chuchotement
 /// et l'écoute ouverte ; la 10 la modification des messages et du pseudo, les
 /// messages épinglés, la lecture d'un canal sans y entrer, les canaux
 /// textuels et les bannières ; la 11 les profils, la description des canaux
-/// et le soundboard. Le serveur n'envoie à un client que ce qu'il
+/// et le soundboard ; la 12 les canaux sans messages ou sans voix et les
+/// partages d'écran regardés depuis un autre canal. Le serveur n'envoie à un client que ce qu'il
 /// comprend, et un client refusé par un serveur plus ancien se reconnecte
 /// avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 8;
@@ -402,6 +403,16 @@ pub struct ChannelRule {
     pub lock: Option<Vec<RoleKey>>,
 }
 
+/// Ce qui est interdit dans un canal (protocole 12).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChannelSilence {
+    pub channel: ChannelId,
+    /// Pas de messages, sauf de l'équipe.
+    pub text: bool,
+    /// Pas de voix ni de soundboard, pour personne.
+    pub voice: bool,
+}
+
 /// Ce que ce client a le droit de faire (calculé par le serveur).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct Permissions {
@@ -500,6 +511,18 @@ impl FileInfo {
             "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/bmp"
         )
     }
+}
+
+/// Durée de vie la plus longue d'un message éphémère : 30 jours.
+pub const MAX_LIFETIME: u32 = 30 * 24 * 3600;
+
+/// Ce qu'un message a de particulier.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Marks {
+    /// Secondes qui lui restent avant d'être effacé (0 : il reste).
+    pub lifetime: u32,
+    /// Son contenu reste caché tant qu'on ne demande pas à le voir.
+    pub sensitive: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -641,6 +664,49 @@ pub fn find_message_links(text: &str) -> Vec<MessageLink> {
             tag: tag.to_string(),
             id,
         });
+    }
+    out
+}
+
+/// Adresses web d'un texte : octets occupés, et adresse à ouvrir. Une
+/// ponctuation collée à la fin n'en fait pas partie.
+pub fn find_web_links(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(start) = ["https://", "http://", "www."]
+        .iter()
+        .filter_map(|p| text[from..].find(p))
+        .min()
+        .map(|at| from + at)
+    {
+        let rest = &text[start..];
+        let mut link = &rest[..rest
+            .find(|c: char| c.is_whitespace() || c.is_control() || "<>\"«»".contains(c))
+            .unwrap_or(rest.len())];
+        from = start + link.len().max(4);
+        if text[..start].ends_with(|c: char| c.is_alphanumeric()) {
+            continue;
+        }
+        // Une parenthèse fermée n'est gardée que si l'adresse l'a ouverte.
+        while let Some(last) = link.chars().last() {
+            let extra = match last {
+                ')' => link.matches(')').count() > link.matches('(').count(),
+                c => ".,;:!?'*]…".contains(c),
+            };
+            if !extra {
+                break;
+            }
+            link = &link[..link.len() - last.len_utf8()];
+        }
+        let url = match link.starts_with("www.") {
+            true => format!("https://{link}"),
+            false => link.to_string(),
+        };
+        let host = url.split_once("://").map_or("", |(_, h)| h);
+        let named = host.starts_with(|c: char| c.is_alphanumeric() || c == '[');
+        if named && (!link.starts_with("www.") || link.len() > 6) && url.len() <= 2000 {
+            out.push((start..start + link.len(), url));
+        }
     }
     out
 }
@@ -914,6 +980,15 @@ pub enum ClientMsg {
     },
     /// La personne se sert de son appareil, même sans parler ni écrire.
     Active,
+    /// Interdit les messages ou la voix dans un canal.
+    SetChannelSilence(ChannelSilence),
+    /// Comme `Chat`, pour un message éphémère ou au contenu sensible.
+    ChatMarked {
+        target: ChatTarget,
+        text: String,
+        file: Option<String>,
+        marks: Marks,
+    },
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -1104,6 +1179,14 @@ pub enum ServerMsg {
         minutes: u16,
         channel: Option<ChannelId>,
     },
+    /// Canaux sans messages ou sans voix (liste complète).
+    ChannelSilences(Vec<ChannelSilence>),
+    /// Le partage que je regardais ne m'est plus envoyé.
+    ScreenEnded {
+        sharer: ClientId,
+    },
+    /// Messages éphémères ou sensibles. Arrive toujours avant eux.
+    Marked(Vec<(u64, Marks)>),
 }
 
 // ---------------------------------------------------------------------------
@@ -1606,5 +1689,39 @@ mod tests {
         assert_eq!(sanitize_name("  Zog\u{7}gy ", 32).as_deref(), Some("Zoggy"));
         assert_eq!(sanitize_name("   ", 32), None);
         assert_eq!(sanitize_name("abcdef", 3).as_deref(), Some("abc"));
+    }
+
+    #[test]
+    fn web_links_are_found_in_a_text() {
+        let found = |t: &str| -> Vec<String> {
+            let links = find_web_links(t);
+            for (r, url) in &links {
+                assert!(url.ends_with(&t[r.clone()]));
+            }
+            links.into_iter().map(|l| l.1).collect()
+        };
+        assert_eq!(
+            found("voir https://a.fr/x?y=1, puis (http://b.fr/c_(d)) et www.c.fr."),
+            [
+                "https://a.fr/x?y=1",
+                "http://b.fr/c_(d)",
+                "https://www.c.fr"
+            ]
+        );
+        assert_eq!(
+            found("«https://é.fr/ça»\nhttps://b.fr"),
+            ["https://é.fr/ça", "https://b.fr"]
+        );
+        for none in [
+            "",
+            "https://",
+            "http://.",
+            "www.",
+            "awww.fr",
+            "ftp://a.fr",
+            "a.fr",
+        ] {
+            assert!(found(none).is_empty(), "{none}");
+        }
     }
 }
