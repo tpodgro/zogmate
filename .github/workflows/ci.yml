@@ -3,6 +3,8 @@ name: CI
 # Vérifie chaque envoi. Les fichiers à télécharger sont fabriqués par
 # release.yml : ici, on compile sans les longues optimisations de la version
 # finale, et on garde les dépendances déjà compilées d'une fois sur l'autre.
+# macOS, qui n'est pas distribué et attend souvent une machine libre, est vérifié
+# à part, dans macos.yml.
 on:
   push:
     branches: [main]
@@ -26,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
