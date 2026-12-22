@@ -412,7 +412,7 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - **Windows** : Rust et un compilateur C++ (le décodeur vidéo OpenH264 est
   compilé avec l'application).
 - **Linux** : `sudo apt install libasound2-dev g++` (client).
-- Installeur Windows depuis Linux (MinGW, NSIS) : `installer/build-windows.sh 0.10.0`
+- Installeur Windows depuis Linux (MinGW, NSIS) : `installer/build-windows.sh <version>`
 
 ## État et limites connues
 
