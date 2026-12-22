@@ -2069,9 +2069,11 @@ function onScreen(data) {
     rects.push({ x, y, w, h, blob: new Blob([data.subarray(i, i + len)], { type: 'image/jpeg' }) });
     i += len;
   }
-  // Les images sont dessinées dans l'ordre d'arrivée.
+  // Décodées dès leur arrivée, plusieurs à la fois, mais dessinées dans l'ordre.
+  const decoded = Promise.all(rects.map((r) => createImageBitmap(r.blob)));
+  decoded.catch(() => {});
   frameChain = frameChain.then(async () => {
-    const bitmaps = await Promise.all(rects.map((r) => createImageBitmap(r.blob)));
+    const bitmaps = await decoded;
     const canvas = $('screen');
     if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; $('viewer-quality').textContent = `${width} × ${height}`; $('viewer-quality').title = 'Image reçue. La qualité est choisie par la personne qui partage.'; }
     const ctx = canvas.getContext('2d');

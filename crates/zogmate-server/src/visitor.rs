@@ -17,6 +17,9 @@ use std::time::{Duration, Instant};
 pub const HEADER: &str = "X-Zogmate-Visitor";
 /// Valeur envoyée quand la passerelle ne connaît pas cette adresse.
 pub const UNKNOWN: &str = "unknown";
+/// Passerelle publique du projet, reconnue d'office par tous les serveurs.
+/// Pour s'en passer : `trusted_gateways = []` dans la configuration.
+pub const OFFICIAL_GATEWAY: &str = "zogmate.zogma.club";
 /// Durée pendant laquelle l'adresse d'un nom de domaine déclaré est gardée.
 const NAMES_CACHE: Duration = Duration::from_secs(300);
 /// Passerelles non déclarées signalées au journal, au maximum.

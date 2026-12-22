@@ -380,7 +380,10 @@ async fn connect_to(key: &str, addr: SocketAddr, dir: &Path) -> Result<Connected
     transport
         .max_idle_timeout(Some(Duration::from_secs(30).try_into()?))
         .keep_alive_interval(Some(Duration::from_secs(5)))
-        .datagram_receive_buffer_size(Some(64 * 1024));
+        .datagram_receive_buffer_size(Some(64 * 1024))
+        // Peu d'attente cachée : un partage d'écran s'adapte dès que la
+        // connexion ne suit plus, au lieu de prendre des secondes de retard.
+        .send_window(1024 * 1024);
     let mut cfg = quinn::ClientConfig::new(Arc::new(
         quinn::crypto::rustls::QuicClientConfig::try_from(tls)?,
     ));

@@ -50,9 +50,9 @@ web_port = 0                  # 0 = même numéro que le port UDP
 # Passerelles web de confiance (adresse IP ou nom de domaine). Leurs visiteurs
 # arrivent avec l'adresse de la passerelle ; si elle est déclarée ici, le
 # serveur retient l'adresse réelle qu'elle annonce pour chacun, et une limite
-# ou un bannissement ne vise que la bonne personne. Une passerelle installée
-# sur la même machine est reconnue d'office.
-# trusted_gateways = ["zogmate.exemple.org"]
+# ou un bannissement ne vise que la bonne personne. Celle du projet est déjà
+# déclarée ; une passerelle installée sur la même machine est reconnue d'office.
+trusted_gateways = ["zogmate.zogma.club"]
 
 # Certificat, rôles, bannissements, historique et fichiers. À sauvegarder.
 data_dir = "zogmate-data"

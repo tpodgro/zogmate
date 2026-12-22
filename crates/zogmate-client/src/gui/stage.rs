@@ -366,7 +366,7 @@ impl App {
         {
             return;
         }
-        let img = egui::ColorImage::from_rgba_unmultiplied([view.width, view.height], &view.rgba);
+        let img = egui::ColorImage::from_rgba_premultiplied([view.width, view.height], &view.rgba);
         match self.textures.get_mut(&id) {
             Some((tex, ver)) => {
                 tex.set(img, egui::TextureOptions::LINEAR);

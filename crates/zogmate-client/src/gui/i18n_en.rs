@@ -847,6 +847,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Écoute ouverte", "Open listening"),
     ("Écoute ouverte : clic droit, « Écouter ce canal », pour l'entendre sans le rejoindre. Double-cliquez pour rejoindre.", "Open listening: right-click, \"Listen to this channel\", to hear it without joining. Double-click to join."),
     ("Écouter ce canal", "Listen to this channel"),
+    ("Masqué, l'aperçu ne consomme plus rien. Vos spectateurs voient toujours votre partage.", "When hidden, the preview uses no resources. Your viewers still see your share."),
 ];
 
 #[rustfmt::skip]

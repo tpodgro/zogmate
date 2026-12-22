@@ -9,6 +9,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -103,6 +104,9 @@ pub struct ConnectParams {
     pub notify: Arc<dyn Fn() + Send + Sync>,
 }
 
+/// Largeur maximale de l'aperçu de mon partage.
+const PREVIEW_WIDTH: usize = 1280;
+
 pub type Screens = Arc<Mutex<HashMap<ClientId, ScreenView>>>;
 
 pub struct Session {
@@ -113,6 +117,8 @@ pub struct Session {
     pub screens: Screens,
     /// Aperçu de mon propre partage d'écran.
     pub preview: Arc<Mutex<ScreenView>>,
+    /// Faux : l'aperçu est masqué, il n'est plus calculé.
+    pub show_preview: Arc<AtomicBool>,
     next_transfer: Arc<AtomicU64>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -124,12 +130,14 @@ impl Session {
         let controls = params.controls.clone();
         let screens: Screens = Arc::default();
         let preview: Arc<Mutex<ScreenView>> = Arc::default();
+        let show_preview = Arc::new(AtomicBool::new(true));
         let next_transfer = Arc::new(AtomicU64::new(1));
         let ctx = Ctx {
             events: ev_tx,
             notify: params.notify.clone(),
             screens: screens.clone(),
             preview: preview.clone(),
+            show_preview: show_preview.clone(),
             next_transfer: next_transfer.clone(),
         };
         let thread = std::thread::Builder::new()
@@ -160,6 +168,7 @@ impl Session {
             controls,
             screens,
             preview,
+            show_preview,
             next_transfer,
             thread: Some(thread),
         }
@@ -229,6 +238,7 @@ struct Ctx {
     notify: Arc<dyn Fn() + Send + Sync>,
     screens: Screens,
     preview: Arc<Mutex<ScreenView>>,
+    show_preview: Arc<AtomicBool>,
     next_transfer: Arc<AtomicU64>,
 }
 
@@ -645,41 +655,74 @@ async fn share_screen(
     let (frame_tx, mut frame_rx) = mpsc::channel::<Result<bytes::Bytes>>(1);
     let capture_stop = stop.clone();
     let (preview, notify) = (ctx.preview.clone(), ctx.notify.clone());
+    let show_preview = ctx.show_preview.clone();
     let thread = std::thread::Builder::new()
         .name("zog-screen".into())
         .spawn(move || {
             let run = || -> Result<()> {
-                let mut capturer = screen::Capturer::new(opts.source)?;
+                let interval = Duration::from_secs_f64(1.0 / opts.fps.clamp(1, 60) as f64);
+                let captured = capture_frames(opts.source, interval, capture_stop.clone())?;
                 let mut encoder = screen::Encoder::new(opts);
-                let interval = Duration::from_millis(1000 / opts.fps.clamp(1, 60) as u64);
+                let mut pace = screen::Pace::new(opts.quality);
                 let mut last_key = Instant::now();
+                let mut last_change = Instant::now();
+                // Des zones affichées ont été envoyées en qualité réduite.
+                let mut degraded = false;
                 let mut last_preview: Option<Instant> = None;
+                let mut stale_preview = true;
                 while !capture_stop.load(Ordering::Relaxed) {
-                    let started = Instant::now();
+                    let frame = match captured.recv_timeout(Duration::from_millis(200)) {
+                        Ok(frame) => frame?,
+                        Err(RecvTimeoutError::Timeout) => continue,
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    };
                     // Image clé sur demande, et de toute façon toutes les 10 s.
-                    let key = force_key.swap(false, Ordering::Relaxed)
-                        || last_key.elapsed() > Duration::from_secs(10);
-                    if let Some((frame, is_key)) = encoder.encode(capturer.frame()?, key)? {
-                        if is_key {
-                            last_key = Instant::now();
-                        }
-                        // Aperçu local, quelques images par seconde suffisent.
-                        if last_preview.is_none_or(|t| t.elapsed() > Duration::from_millis(200)) {
-                            last_preview = Some(Instant::now());
-                            if let Ok(mut view) = preview.lock() {
-                                encoder.preview_into(&mut view, 640);
-                            }
-                            notify();
-                        }
-                        if frame_tx
-                            .blocking_send(Ok(encode_screen_frame(&frame, is_key)?))
-                            .is_err()
-                        {
-                            break;
-                        }
+                    let requested = force_key.swap(false, Ordering::Relaxed);
+                    if requested {
+                        pace.key_requested();
                     }
-                    if let Some(rest) = interval.checked_sub(started.elapsed()) {
-                        std::thread::sleep(rest);
+                    // L'image s'est arrêtée : on la renvoie nette.
+                    let sharpen = degraded && last_change.elapsed() > Duration::from_millis(600);
+                    let quality = if sharpen {
+                        opts.quality
+                    } else {
+                        pace.quality()
+                    };
+                    encoder.set_quality(quality);
+                    let key = requested || sharpen || last_key.elapsed() > Duration::from_secs(10);
+                    let encoded = encoder.encode(frame, key)?;
+                    stale_preview |= encoded.is_some();
+                    // Aperçu local : fluide sans peser, et rien du tout s'il est masqué.
+                    if stale_preview
+                        && show_preview.load(Ordering::Relaxed)
+                        && last_preview.is_none_or(|t| t.elapsed() > Duration::from_millis(60))
+                    {
+                        last_preview = Some(Instant::now());
+                        stale_preview = false;
+                        if let Ok(mut view) = preview.lock() {
+                            encoder.preview_into(&mut view, PREVIEW_WIDTH)?;
+                        }
+                        notify();
+                    }
+                    let Some((frame, is_key)) = encoded else {
+                        continue;
+                    };
+                    if is_key {
+                        last_key = Instant::now();
+                    }
+                    if !key {
+                        last_change = Instant::now();
+                    }
+                    degraded = quality < opts.quality || (degraded && !is_key);
+                    let bytes = encode_screen_frame(&frame, is_key)?;
+                    let queued = Instant::now();
+                    if frame_tx.blocking_send(Ok(bytes)).is_err() {
+                        break;
+                    }
+                    // Une image clé est bien plus lourde : son attente ne dit
+                    // rien de la suite.
+                    if !is_key {
+                        pace.sent(queued.elapsed(), interval);
                     }
                 }
                 Ok(())
@@ -732,6 +775,39 @@ async fn share_screen(
     let _ = send.finish();
     let _ = tokio::task::spawn_blocking(move || thread.join()).await;
     result
+}
+
+/// Capture dans son propre thread : une image se prépare pendant que la
+/// précédente s'encode. Si l'encodage ou l'envoi ne suit pas, la capture attend.
+fn capture_frames(
+    source: screen::Source,
+    interval: Duration,
+    stop: Arc<AtomicBool>,
+) -> Result<std::sync::mpsc::Receiver<Result<screen::Frame>>> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("zog-capture".into())
+        .spawn(move || {
+            let mut capturer = match screen::Capturer::new(source) {
+                Ok(capturer) => capturer,
+                Err(e) => {
+                    let _ = tx.send(Err(e));
+                    return;
+                }
+            };
+            let mut next = Instant::now();
+            while !stop.load(Ordering::Relaxed) {
+                let frame = capturer.frame();
+                let failed = frame.is_err();
+                if tx.send(frame).is_err() || failed {
+                    return;
+                }
+                // Cadence régulière, sans chercher à rattraper un retard.
+                next = (next + interval).max(Instant::now());
+                std::thread::sleep(next - Instant::now());
+            }
+        })?;
+    Ok(rx)
 }
 
 async fn watch_stream(mut stream: quinn::RecvStream, ctx: Ctx) {

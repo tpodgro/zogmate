@@ -3602,7 +3602,7 @@ impl App {
                 });
                 ui.horizontal(|ui| {
                     ui.label(tr("Images par seconde"));
-                    for fps in [5, 10, 15, 30] {
+                    for fps in [5, 10, 15, 30, 45, 60] {
                         changed |=
                             ui.selectable_value(&mut s.share_fps, fps, fps.to_string()).changed();
                     }
@@ -4925,8 +4925,11 @@ fn draw_attachment(
                     "image/webp" => ".webp",
                     _ => "",
                 };
+                // Taille fixe : par défaut, egui réduit l'image à la hauteur encore
+                // libre sous les messages, jusqu'à la faire disparaître.
+                let size = egui::vec2(ui.available_width().min(420.0), 280.0);
                 let img = egui::Image::from_bytes(format!("bytes://{}{ext}", f.id), bytes.clone())
-                    .max_size(egui::vec2(ui.available_width().min(420.0), 280.0))
+                    .fit_to_exact_size(size)
                     .corner_radius(6)
                     .sense(egui::Sense::click());
                 let r = ui
@@ -5929,4 +5932,65 @@ fn avatar_color(name: &str) -> Color32 {
         .bytes()
         .fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
     PALETTE[h as usize % PALETTE.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Plusieurs images à la suite gardent toutes la même taille, même quand le
+    /// chat est déjà rempli.
+    #[test]
+    fn images_keep_their_size_when_the_chat_is_full() {
+        let ctx = egui::Context::default();
+        egui_extras::install_image_loaders(&ctx);
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(400, 200)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let bytes: Arc<[u8]> = png.into_inner().into();
+        let files: Vec<FileInfo> = (0..4)
+            .map(|i| FileInfo {
+                id: format!("{i:032}"),
+                name: "image.png".into(),
+                size: bytes.len() as u64,
+                mime: "image/png".into(),
+            })
+            .collect();
+        let images = files
+            .iter()
+            .map(|f| (f.id.clone(), ImgState::Ready(bytes.clone())))
+            .collect();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600.0, 400.0),
+            )),
+            ..Default::default()
+        };
+        let mut heights = Vec::new();
+        // Quelques images de rendu : le décodage se fait en arrière-plan.
+        for _ in 0..20 {
+            heights.clear();
+            let _ = ctx.run(input.clone(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        for f in &files {
+                            let row = ui.horizontal_top(|ui| {
+                                ui.vertical(|ui| {
+                                    draw_attachment(ui, f, &images, &mut None, &mut Vec::new());
+                                });
+                            });
+                            heights.push(row.response.rect.height());
+                        }
+                    });
+                });
+            });
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(
+            heights.iter().all(|h| (h - 210.0).abs() < 2.0),
+            "{heights:?}"
+        );
+    }
 }

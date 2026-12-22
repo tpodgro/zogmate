@@ -271,8 +271,10 @@ affiche le bloc à ajouter à votre nginx ou à votre Caddy.
 - elle refuse les adresses privées ou locales, pour ne pas servir de porte
   d'entrée vers le réseau du VPS ;
 - elle annonce au serveur l'adresse réelle de chaque visiteur. Un serveur
-  installé sur la même machine s'y fie d'office ; ailleurs, déclarez-la dans
-  sa configuration : `trusted_gateways = ["votre.domaine"]`. Sinon, la limite
+  installé sur la même machine s'y fie d'office, et tous les serveurs
+  connaissent déjà celle du projet (`zogmate.zogma.club`). Pour une autre,
+  déclarez-la dans la configuration du serveur :
+  `trusted_gateways = ["votre.domaine"]`. Sinon, la limite
   de connexions par adresse compte ensemble tous les visiteurs de cette
   passerelle, et un bannissement repose sur une adresse non vérifiée ;
 - derrière un nginx déjà en place, il faut la ligne

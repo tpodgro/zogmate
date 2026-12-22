@@ -8,6 +8,8 @@
 
 use anyhow::{Result, anyhow, bail};
 use fast_image_resize as fir;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 use zogmate_proto::{ScreenFrame, ScreenRect};
 
 /// Image capturée, en BGRA 8 bits (ordre natif de Windows et de X11).
@@ -868,6 +870,104 @@ mod platform {
 // ---------------------------------------------------------------------------
 
 const TILE: usize = 64;
+/// Hauteur maximale d'un rectangle : assez bas pour répartir une image entière
+/// sur plusieurs cœurs.
+const STRIP: usize = TILE * 2;
+/// En dessous, démarrer des threads coûte plus que l'encodage lui-même.
+const PARALLEL_PIXELS: usize = 200_000;
+/// Qualité JPEG la plus basse quand la connexion ne suit pas.
+const MIN_QUALITY: u8 = 30;
+
+/// Applique `f` à chaque rectangle, sur plusieurs cœurs si l'image est grande.
+/// Au plus la moitié du processeur : le jeu partagé garde le reste.
+fn for_each_rect<T: Sync, R: Send>(
+    items: &[T],
+    pixels: usize,
+    f: impl Fn(&T) -> Result<R> + Sync,
+) -> Result<Vec<R>> {
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let workers = (cores / 2).clamp(1, 6).min(items.len());
+    if workers < 2 || pixels < PARALLEL_PIXELS {
+        return items.iter().map(f).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let mut done: Vec<(usize, Result<R>)> = std::thread::scope(|scope| {
+        let work = || {
+            let mut mine = Vec::new();
+            loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(item) = items.get(i) else {
+                    return mine;
+                };
+                mine.push((i, f(item)));
+            }
+        };
+        let others: Vec<_> = (1..workers).map(|_| scope.spawn(work)).collect();
+        let mut all = work();
+        for other in others {
+            all.extend(other.join().expect("thread d'image"));
+        }
+        all
+    });
+    done.sort_by_key(|(i, _)| *i);
+    done.into_iter().map(|(_, r)| r).collect()
+}
+
+/// Adapte la qualité à la connexion : quand les images attendent pour partir,
+/// mieux vaut les alléger que ralentir la cadence.
+pub struct Pace {
+    max: u8,
+    quality: u8,
+    /// Dernier changement de qualité.
+    changed: Instant,
+    last_request: Option<Instant>,
+}
+
+impl Pace {
+    pub fn new(max: u8) -> Self {
+        Self {
+            max: max.clamp(MIN_QUALITY, 100),
+            quality: max.clamp(MIN_QUALITY, 100),
+            changed: Instant::now(),
+            last_request: None,
+        }
+    }
+
+    pub fn quality(&self) -> u8 {
+        self.quality
+    }
+
+    /// Une image a attendu `waited` avant de pouvoir partir.
+    pub fn sent(&mut self, waited: Duration, interval: Duration) {
+        if waited > interval / 2 {
+            self.lower();
+        } else if waited < interval / 10
+            && self.quality < self.max
+            && self.changed.elapsed() > Duration::from_secs(1)
+        {
+            self.quality = (self.quality + 5).min(self.max);
+            self.changed = Instant::now();
+        }
+    }
+
+    /// Le serveur réclame une image complète. Plusieurs demandes rapprochées :
+    /// un spectateur n'arrive pas à suivre.
+    pub fn key_requested(&mut self) {
+        let now = Instant::now();
+        if self
+            .last_request
+            .is_some_and(|t| now - t < Duration::from_secs(3))
+        {
+            self.lower();
+        }
+        self.last_request = Some(now);
+    }
+
+    fn lower(&mut self) {
+        self.quality = self.quality.saturating_sub(10).max(MIN_QUALITY);
+        self.changed = Instant::now();
+    }
+}
 
 pub struct Encoder {
     opts: ShareOptions,
@@ -876,7 +976,8 @@ pub struct Encoder {
     height: usize,
     resizer: fir::Resizer,
     scaled: Vec<u8>,
-    scratch: Vec<u8>,
+    /// Aperçu en cours de réduction.
+    small: Vec<u8>,
 }
 
 impl Encoder {
@@ -888,7 +989,7 @@ impl Encoder {
             height: 0,
             resizer: fir::Resizer::new(),
             scaled: Vec::new(),
-            scratch: Vec::new(),
+            small: Vec::new(),
         }
     }
 
@@ -947,8 +1048,8 @@ impl Encoder {
         let rects: Vec<(usize, usize, usize, usize)> = if key {
             // Image clé : bandes horizontales (limite la taille de chaque JPEG).
             (0..h)
-                .step_by(TILE * 4)
-                .map(|y| (0, y, w, (TILE * 4).min(h - y)))
+                .step_by(STRIP)
+                .map(|y| (0, y, w, STRIP.min(h - y)))
                 .collect()
         } else {
             dirty_rects(&self.prev, pixels, w, h)
@@ -957,33 +1058,38 @@ impl Encoder {
             return Ok(None);
         }
 
-        let mut out = Vec::with_capacity(rects.len());
-        for (x, y, rw, rh) in rects {
-            self.scratch.clear();
+        let quality = self.opts.quality.clamp(1, 100);
+        let area = rects.iter().map(|r| r.2 * r.3).sum();
+        let out = for_each_rect(&rects, area, |&(x, y, rw, rh)| {
+            let mut scratch = Vec::with_capacity(rw * rh * 4);
             for row in y..y + rh {
                 let start = (row * w + x) * 4;
-                self.scratch
-                    .extend_from_slice(&pixels[start..start + rw * 4]);
+                scratch.extend_from_slice(&pixels[start..start + rw * 4]);
             }
             let mut jpeg = Vec::with_capacity(rw * rh / 4);
-            let mut enc = jpeg_encoder::Encoder::new(&mut jpeg, self.opts.quality.clamp(1, 100));
-            // Pas de sous-échantillonnage de la couleur : le texte reste net.
-            enc.set_sampling_factor(jpeg_encoder::SamplingFactor::R_4_4_4);
+            let mut enc = jpeg_encoder::Encoder::new(&mut jpeg, quality);
+            // Pas de sous-échantillonnage de la couleur (le texte reste net),
+            // sauf quand il faut alléger l'image pour tenir la cadence.
+            enc.set_sampling_factor(if quality < 55 {
+                jpeg_encoder::SamplingFactor::R_4_2_0
+            } else {
+                jpeg_encoder::SamplingFactor::R_4_4_4
+            });
             enc.encode(
-                &self.scratch,
+                &scratch,
                 rw as u16,
                 rh as u16,
                 jpeg_encoder::ColorType::Bgra,
             )
             .map_err(|e| anyhow!("encodage JPEG : {e}"))?;
-            out.push(ScreenRect {
+            Ok(ScreenRect {
                 x: x as u16,
                 y: y as u16,
                 w: rw as u16,
                 h: rh as u16,
                 jpeg,
-            });
-        }
+            })
+        })?;
 
         self.prev.clear();
         self.prev.extend_from_slice(pixels);
@@ -1001,32 +1107,50 @@ impl Encoder {
 }
 
 impl Encoder {
-    /// Vignette de la dernière image envoyée (pour l'aperçu de son propre
-    /// partage), réduite à `max_w` pixels de large au plus.
-    pub fn preview_into(&self, view: &mut ScreenView, max_w: usize) {
+    /// Qualité JPEG des prochaines images.
+    pub fn set_quality(&mut self, quality: u8) {
+        self.opts.quality = quality;
+    }
+
+    /// Aperçu de la dernière image envoyée (pour voir son propre partage),
+    /// réduit à `max_w` pixels de large au plus.
+    pub fn preview_into(&mut self, view: &mut ScreenView, max_w: usize) -> Result<()> {
         if self.width == 0 || self.prev.len() != self.width * self.height * 4 {
-            return;
+            return Ok(());
         }
-        let step = self.width.div_ceil(max_w.max(1)).max(1);
-        let (w, h) = (self.width / step, self.height / step);
-        if w == 0 || h == 0 {
-            return;
-        }
+        let w = self.width.min(max_w.max(1));
+        let h = (self.height * w / self.width).max(1);
+        let pixels: &[u8] = if w == self.width {
+            &self.prev
+        } else {
+            self.small.resize(w * h * 4, 0);
+            let src = fir::images::ImageRef::new(
+                self.width as u32,
+                self.height as u32,
+                &self.prev,
+                fir::PixelType::U8x4,
+            )?;
+            let mut dst = fir::images::Image::from_slice_u8(
+                w as u32,
+                h as u32,
+                &mut self.small,
+                fir::PixelType::U8x4,
+            )?;
+            let opts = fir::ResizeOptions::new()
+                .resize_alg(fir::ResizeAlg::Convolution(fir::FilterType::Bilinear))
+                .use_alpha(false);
+            self.resizer.resize(&src, &mut dst, &opts)?;
+            &self.small
+        };
         view.width = w;
         view.height = h;
         view.rgba.resize(w * h * 4, 255);
-        for y in 0..h {
-            let row = y * step * self.width * 4;
-            for x in 0..w {
-                let s = row + x * step * 4;
-                let d = (y * w + x) * 4;
-                view.rgba[d] = self.prev[s + 2];
-                view.rgba[d + 1] = self.prev[s + 1];
-                view.rgba[d + 2] = self.prev[s];
-                view.rgba[d + 3] = 255;
-            }
+        let (from, to) = (pixels.as_chunks::<4>().0, view.rgba.as_chunks_mut::<4>().0);
+        for (d, s) in to.iter_mut().zip(from) {
+            *d = [s[2], s[1], s[0], 255];
         }
         view.version += 1;
+        Ok(())
     }
 }
 
@@ -1068,7 +1192,7 @@ fn dirty_rects(prev: &[u8], cur: &[u8], w: usize, h: usize) -> Vec<(usize, usize
         for run in runs {
             if let Some(pos) = open
                 .iter()
-                .position(|o| o.0 == run.0 && o.2 == run.2 && o.3 < TILE * 8)
+                .position(|o| o.0 == run.0 && o.2 == run.2 && o.3 < STRIP)
             {
                 let mut o = open.swap_remove(pos);
                 o.3 += run.3;
@@ -1111,8 +1235,12 @@ pub fn decode(frame: &ScreenFrame) -> Result<Decoded> {
     if width == 0 || height == 0 || width > 16384 || height > 16384 {
         bail!("dimensions invalides");
     }
-    let mut rects = Vec::with_capacity(frame.rects.len());
-    for r in &frame.rects {
+    let area = frame
+        .rects
+        .iter()
+        .map(|r| r.w as usize * r.h as usize)
+        .sum();
+    let rects = for_each_rect(&frame.rects, area, |r| {
         let (x, y, w, h) = (r.x as usize, r.y as usize, r.w as usize, r.h as usize);
         if w == 0 || h == 0 || x + w > width || y + h > height {
             bail!("rectangle hors de l'image");
@@ -1122,8 +1250,8 @@ pub fn decode(frame: &ScreenFrame) -> Result<Decoded> {
         if img.width() as usize != w || img.height() as usize != h {
             bail!("taille de rectangle incohérente");
         }
-        rects.push((x, y, w, h, img.into_raw()));
-    }
+        Ok((x, y, w, h, img.into_raw()))
+    })?;
     Ok(Decoded {
         width,
         height,
@@ -1207,6 +1335,61 @@ mod tests {
         }
         let mean = err as f64 / (640.0 * 360.0 * 3.0);
         assert!(mean < 4.0, "erreur moyenne {mean}");
+    }
+
+    #[test]
+    fn quality_follows_the_connection() {
+        let interval = Duration::from_millis(16);
+        let mut pace = Pace::new(70);
+        // Les images partent sans attendre : rien ne bouge.
+        pace.sent(Duration::ZERO, interval);
+        assert_eq!(pace.quality(), 70);
+        // Elles attendent : la qualité baisse, jusqu'à un plancher.
+        pace.sent(interval, interval);
+        assert_eq!(pace.quality(), 60);
+        for _ in 0..20 {
+            pace.sent(interval, interval);
+        }
+        assert_eq!(pace.quality(), MIN_QUALITY);
+        // Puis remonte quand la connexion respire.
+        pace.changed -= Duration::from_secs(2);
+        pace.sent(Duration::ZERO, interval);
+        assert_eq!(pace.quality(), MIN_QUALITY + 5);
+        // Un nouveau spectateur n'y change rien, un spectateur à la traîne si.
+        let mut pace = Pace::new(70);
+        pace.key_requested();
+        assert_eq!(pace.quality(), 70);
+        pace.key_requested();
+        assert_eq!(pace.quality(), 60);
+    }
+
+    #[test]
+    fn large_frames_and_preview() {
+        let mut enc = Encoder::new(ShareOptions {
+            max_height: 0,
+            ..Default::default()
+        });
+        let (f, _) = enc
+            .encode(test_pattern(1920, 1080, 1), true)
+            .unwrap()
+            .unwrap();
+        // Les bandes, encodées en parallèle, restent dans l'ordre.
+        assert!(f.rects.windows(2).all(|r| r[0].y < r[1].y));
+        let mut view = ScreenView::default();
+        view.apply(decode(&f).unwrap());
+        assert_eq!((view.width, view.height), (1920, 1080));
+        let mut preview = ScreenView::default();
+        enc.preview_into(&mut preview, 1280).unwrap();
+        assert_eq!((preview.width, preview.height), (1280, 720));
+        // Mêmes couleurs que l'image envoyée, au même endroit.
+        for (x, y) in [(100, 100), (1000, 200), (640, 700)] {
+            let small = (y * 1280 + x) * 4;
+            let big = (y * 3 / 2 * 1920 + x * 3 / 2) * 4;
+            for c in 0..3 {
+                let gap = preview.rgba[small + c].abs_diff(view.rgba[big + c]);
+                assert!(gap < 8, "({x}, {y}) canal {c} : {gap}");
+            }
+        }
     }
 
     #[test]

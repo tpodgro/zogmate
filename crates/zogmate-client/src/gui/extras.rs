@@ -26,7 +26,6 @@ struct PokeBanner {
 pub struct Extras {
     /// Texture de l'aperçu de mon partage d'écran et sa version.
     pub preview: Option<(egui::TextureHandle, u64)>,
-    hide_preview: bool,
     poke: Option<PokeBanner>,
     /// Tremblement de la fenêtre : début et position d'origine.
     shake: Option<(Instant, egui::Pos2)>,
@@ -763,7 +762,13 @@ impl App {
             return;
         }
         let Some(session) = &self.session else { return };
-        if let Ok(view) = session.preview.lock()
+        let hidden = self.settings.hide_share_preview;
+        session
+            .show_preview
+            .store(!hidden, std::sync::atomic::Ordering::Relaxed);
+        if hidden {
+            self.extras.preview = None;
+        } else if let Ok(view) = session.preview.lock()
             && view.width > 0
             && self
                 .extras
@@ -772,7 +777,7 @@ impl App {
                 .is_none_or(|(_, ver)| *ver != view.version)
         {
             let img =
-                egui::ColorImage::from_rgba_unmultiplied([view.width, view.height], &view.rgba);
+                egui::ColorImage::from_rgba_premultiplied([view.width, view.height], &view.rgba);
             match &mut self.extras.preview {
                 Some((tex, ver)) => {
                     tex.set(img, egui::TextureOptions::LINEAR);
@@ -790,7 +795,7 @@ impl App {
         let mut stop = false;
         // Aperçu plus petit quand on regarde aussi d'autres partages.
         let watching = self.view.as_ref().is_some_and(|v| !v.watching.is_empty());
-        let max_h = if watching { 110.0 } else { 220.0 };
+        let max_h = if watching { 150.0 } else { 320.0 };
         egui::Frame::new()
             .fill(p.panel)
             .corner_radius(12)
@@ -819,17 +824,22 @@ impl App {
                         {
                             stop = true;
                         }
-                        let label = if self.extras.hide_preview {
+                        let label = if hidden {
                             tr("Afficher l'aperçu")
                         } else {
                             tr("Masquer l'aperçu")
                         };
-                        if ui.button(label).clicked() {
-                            self.extras.hide_preview = !self.extras.hide_preview;
+                        if ui
+                            .button(label)
+                            .on_hover_text(tr("Masqué, l'aperçu ne consomme plus rien. Vos spectateurs voient toujours votre partage."))
+                            .clicked()
+                        {
+                            self.settings.hide_share_preview = !hidden;
+                            self.settings.save();
                         }
                     });
                 });
-                if !self.extras.hide_preview {
+                if !hidden {
                     match &self.extras.preview {
                         Some((tex, _)) => {
                             let size = tex.size_vec2();

@@ -86,6 +86,8 @@ pub struct Settings {
     pub whisper_key: u32,
     pub share_height: u32,
     pub share_fps: u32,
+    /// Masquer l'aperçu de mon propre partage (il n'est alors plus calculé).
+    pub hide_share_preview: bool,
     /// Partager le son avec l'écran (dernier choix).
     pub share_audio: bool,
     /// Disposition des partages regardés en même temps.
@@ -153,6 +155,7 @@ impl Default for Settings {
             whisper_key: 0,
             share_height: 1080,
             share_fps: 15,
+            hide_share_preview: false,
             share_audio: true,
             stage_layout: Default::default(),
             stage_height: 0.58,
