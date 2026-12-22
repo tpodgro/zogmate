@@ -29,6 +29,8 @@ code { font: 0.9em ui-monospace, "Cascadia Code", Consolas, monospace; backgroun
 .btn.small { padding: 8px 14px; font-size: 14px; border-radius: 9px; color: #fff; }
 .btn.ghost { background: transparent; border-color: var(--line); color: var(--text); }
 .btn.ghost:hover { border-color: var(--accent); color: var(--strong); background: transparent; }
+.btn.store { background: var(--strong); color: #14151a; }
+.btn.store:hover { background: #e4e6ee; }
 
 .hero { position: relative; padding: 72px 0 40px; text-align: center; overflow: hidden; }
 .glow { position: absolute; inset: -200px 0 auto; height: 620px; background: radial-gradient(600px 320px at 50% 40%, rgba(255, 80, 43, .28), transparent 70%); pointer-events: none; }
@@ -92,6 +94,7 @@ pre code { background: none; border: 0; padding: 0; color: var(--text); white-sp
 .dl-card span { color: var(--dim); font-size: 14.5px; }
 .dl-card em { font-style: normal; font: 13px ui-monospace, Consolas, monospace; color: var(--accent2); margin-top: 6px; }
 .dl-card.main { background: linear-gradient(135deg, rgba(255, 80, 43, .22), rgba(255, 138, 61, .08)); border-color: rgba(255, 80, 43, .6); }
+.dl-card.wide { grid-column: 1 / -1; }
 .warn { margin: 22px 0 14px; padding: 16px 18px; border: 1px solid rgba(255, 190, 80, .35); background: rgba(255, 190, 80, .07); border-radius: 12px; font-size: 14.5px; color: var(--text); }
 .warn b { color: #ffcf7a; }
 
@@ -104,7 +107,7 @@ details p { margin: 0; padding: 0 18px 18px; color: var(--dim); font-size: 15.5p
 .plain { padding-left: 20px; color: var(--dim); font-size: 15.5px; }
 .plain li { margin-bottom: 10px; }
 .plain b { color: var(--strong); }
-#signing p { color: var(--text); }
+#origin .plain { margin-top: 28px; }
 
 footer { border-top: 1px solid var(--line); padding: 32px 0; }
 .foot { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
