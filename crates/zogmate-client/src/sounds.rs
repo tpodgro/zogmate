@@ -16,6 +16,8 @@ pub enum Sound {
     Moved,
     /// Nouveau message.
     Message,
+    /// On m'a tagué dans un message.
+    Mention,
     Mute,
     Unmute,
     Deafen,
@@ -32,12 +34,13 @@ pub enum Sound {
 }
 
 impl Sound {
-    pub const ALL: [Sound; 14] = [
+    pub const ALL: [Sound; 15] = [
         Sound::Connected,
         Sound::Join,
         Sound::Leave,
         Sound::Moved,
         Sound::Message,
+        Sound::Mention,
         Sound::Mute,
         Sound::Unmute,
         Sound::Deafen,
@@ -80,6 +83,12 @@ impl Sound {
             Sound::Message => &[
                 Layer(Drop, 520.0, 1250.0, 0, 90, 1.0),
                 Layer(Drop, 780.0, 1750.0, 95, 90, 0.7),
+            ],
+            // La goutte, puis une cloche claire : un message, mais pour moi.
+            Sound::Mention => &[
+                Layer(Drop, 520.0, 1250.0, 0, 90, 0.9),
+                Layer(Bell, 1174.7, 1174.7, 110, 130, 0.7),
+                Layer(Bell, 1760.0, 1760.0, 230, 380, 0.8),
             ],
             // Un interrupteur : un cran grave pour couper, deux crans aigus pour rouvrir.
             Sound::Mute => &[Layer(Wood, 233.08, 185.0, 0, 130, 1.3)],

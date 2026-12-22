@@ -218,7 +218,8 @@ function initialsBadge(name, size, square) {
 function toast(text, opts = {}) {
   // Le même message deux fois de suite ne s'affiche qu'une fois.
   for (const old of [...$('toasts').children]) if (old.textContent === text) old.remove();
-  const t = el('div', 'toast' + (opts.error ? ' error' : ''));
+  const t = el('div', 'toast' + (opts.error ? ' error' : opts.go ? ' go' : ''));
+  if (opts.go) t.onclick = () => { t.remove(); goTo(opts.go); };
   t.append(icon(opts.icon || (opts.error ? 'info' : 'check'), 17), el('span', '', text));
   $('toasts').append(t);
   setTimeout(() => t.remove(), opts.long ? 12000 : opts.error ? 8000 : 5000);
@@ -233,6 +234,7 @@ const SOUNDS = {
   leave: [['air', 1500, 320, 0, 240, 0.8], ['soft', 170, 95, 190, 210, 1.3]],
   moved: [['air', 500, 3800, 0, 230, 1], ['wood', 880, 880, 200, 90, 0.6]],
   message: [['drop', 520, 1250, 0, 90, 1], ['drop', 780, 1750, 95, 90, 0.7]],
+  mention: [['drop', 520, 1250, 0, 90, 0.9], ['bell', 1174.7, 1174.7, 110, 130, 0.7], ['bell', 1760, 1760, 230, 380, 0.8]],
   mute: [['wood', 233.08, 185, 0, 130, 1.3]],
   unmute: [['wood', 932.33, 932.33, 0, 50, 1.2], ['wood', 1244.5, 1244.5, 65, 90, 1.2]],
   deafen: [['soft', 620, 130, 0, 330, 1.1]],
@@ -631,6 +633,11 @@ function onControl(m) {
       }
       break;
     }
+    case 'Mentioned':
+      S.activity.add(v.channel); renderTree();
+      noticeMention(v.from_name, `« ${channelName(v.channel)} »`, v.id);
+      if (!isQuiet(myChannel())) beep('mention');
+      break;
     case 'Marked':
       for (const [id, k] of v) S.marks.set(id, { until: k.lifetime ? Date.now() + k.lifetime * 1000 : 0, sensitive: k.sensitive, shown: !!(S.marks.get(id) || {}).shown });
       break;
@@ -1912,6 +1919,13 @@ function onChat(msg, live) {
   const mine = msg.from === S.me;
   if (key === S.tab) appendLine(msg, true);
   else if (!mine) { S.unread.set(key, (S.unread.get(key) || 0) + 1); if (key[0] === 'c') renderTree(); }
+  // Tagué : un son à part, même si le message est sous les yeux.
+  if (!mine && mentionsMe(msg.text)) {
+    if (key !== S.tab && key[0] !== 'd') noticeMention(msg.from_name, key === 's' ? 'Global' : `« ${channelName(+key.slice(1))} »`, msg.id);
+    if (key === here() || !isQuiet(myChannel())) beep('mention');
+    renderTabs();
+    return;
+  }
   // Un son seulement si on regarde ailleurs (ou pour un message privé).
   // Un canal lu sans y être reste silencieux.
   if (!mine && (key[0] !== 'c' || key === here()) && (key !== S.tab || document.hidden || key[0] === 'd')) beep('message');
@@ -2028,7 +2042,7 @@ function renderBanner() {
 }
 
 // --- Messages épinglés -----------------------------------------------------------------------
-const excerpt = (m) => (veiled(m.id) ? 'Contenu sensible' : '') || m.text.replace(/\s+/g, ' ').trim().slice(0, 160) || (m.file ? m.file.name : '');
+const excerpt = (m) => (veiled(m.id) ? 'Contenu sensible' : '') || plainText(m.text).replace(/\s+/g, ' ').trim().slice(0, 160) || (m.file ? m.file.name : '');
 function renderPins() {
   const pins = S.pins.get(S.tab) || [], bar = $('pins');
   bar.hidden = !pins.length;
@@ -2179,31 +2193,315 @@ function fillBody(parent, text) {
   let last = 0;
   for (const m of text.matchAll(MESSAGE_LINK)) {
     const before = text.slice(last, m.index).trim();
-    if (before) linkify(parent, before);
+    if (before) formatted(parent, before);
     parent.append(quote(m[1], m[2], +m[3]));
     last = m.index + m[0].length;
   }
   const rest = last ? text.slice(last).trim() : text;
-  if (rest) linkify(parent, rest);
+  if (rest) formatted(parent, rest);
+}
+
+// --- Mise en forme : mêmes règles que `format.rs` du protocole ----------------------------------
+const MARKS = [['**', 'b'], ['__', 'u'], ['~~', 's'], ['*', 'i'], ['_', 'i']];
+// [nom français, nom anglais, avant, après, description]
+const COMMANDS = [
+  ['quote', 'citation', '> ', '', 'Citation'], ['code', 'code', '```\n', '\n```', 'Bloc de code'],
+  ['gras', 'bold', '**', '**', 'Gras (Ctrl+B)'], ['italique', 'italic', '*', '*', 'Italique (Ctrl+I)'],
+  ['souligne', 'underline', '__', '__', 'Souligné (Ctrl+U)'], ['barre', 'strike', '~~', '~~', 'Barré'],
+];
+const WORD = /[\p{L}\p{N}]/u;
+// « /quote texte » devient « > texte ».
+function expandCommand(text) {
+  const m = text.match(/^\/(\S+)\s+(\S[^]*)$/);
+  const c = m && COMMANDS.find((x) => x[0] === m[1].toLowerCase() || x[1] === m[1].toLowerCase());
+  if (!c) return text;
+  const full = c[3] ? c[2] + m[2] + c[3] : m[2].split('\n').map((l) => c[2] + l).join('\n');
+  return [...full].length > 2000 ? text : full;
+}
+// Blocs d'un message : { kind: 'text' | 'quote' | 'code', runs: [[texte, styles]] }.
+function formatText(text) {
+  const out = [];
+  const lines = (part) => {
+    let quoted = false, held = [];
+    const push = () => {
+      const s = held.join('\n').replace(/^\n+|\n+$/g, '');
+      if (s.trim()) out.push({ kind: quoted ? 'quote' : 'text', runs: inlineRuns(s) });
+      held = [];
+    };
+    for (const line of part.split('\n')) {
+      const q = line.startsWith('> ');
+      if (q !== quoted) { push(); quoted = q; }
+      held.push(q ? line.slice(2) : line);
+    }
+    push();
+  };
+  let rest = text;
+  for (;;) {
+    const a = rest.indexOf('```'), b = a < 0 ? -1 : rest.indexOf('```', a + 3);
+    if (b < 0) break;
+    let code = rest.slice(a + 3, b);
+    if (!code.trim()) break;
+    lines(rest.slice(0, a));
+    const nl = code.indexOf('\n');
+    if (nl >= 0 && code.slice(nl).trim() && /^[\p{L}\p{N}]*$/u.test(code.slice(0, nl).trim())) code = code.slice(nl + 1);
+    out.push({ kind: 'code', runs: [[code.trimEnd(), '']] });
+    rest = rest.slice(b + 3);
+  }
+  lines(rest);
+  return out;
+}
+function inlineRuns(text) {
+  // Code et adresses web : rien n'y est mis en forme.
+  const kept = [];
+  for (const m of text.matchAll(/`(?=[^`]*[^`\s][^`]*`)[^`]+`/g)) kept.push([m.index, m.index + m[0].length, true]);
+  for (const m of text.matchAll(webLinks())) {
+    const end = m.index + trimLink(m[0]).length;
+    if (!kept.some(([a, b]) => a < end && m.index < b)) kept.push([m.index, end, false]);
+  }
+  kept.sort((a, b) => a[0] - b[0]);
+  const keptAt = (at) => kept.find(([a, b]) => a <= at && at < b);
+  const out = [];
+  const push = (a, b, style) => {
+    if (a >= b) return;
+    const last = out[out.length - 1];
+    if (last && last[1] === style) last[0] += text.slice(a, b); else out.push([text.slice(a, b), style]);
+  };
+  const opens = (at, mark) => {
+    const before = text.slice(0, at).slice(-2), after = text.slice(at + mark.length, at + mark.length + 1);
+    const free = mark === '*' ? !/[\p{L}\p{N}]$/u.test(before) : mark[0] !== '_' || !before || /[\s([{"'«*~_]$/.test(before);
+    return free && !!after && !/\s/.test(after);
+  };
+  const close = (from, end, mark) => {
+    for (let at = from; at < end;) {
+      const k = keptAt(at);
+      if (k) { at = k[1]; continue; }
+      if (text[at] !== mark[0]) { at++; continue; }
+      let run = 1;
+      while (at + run < end && text[at + run] === mark[0]) run++;
+      const place = at + Math.max(0, run - mark.length), fits = mark.length === 1 ? run === 1 || run === 3 : run >= 2;
+      const word = mark !== '**' && mark !== '~~' && WORD.test(String.fromCodePoint(text.codePointAt(at + run) || 32));
+      if (fits && place > from && !word && !/\s/.test(text[at - 1])) return place;
+      at += run;
+    }
+    return -1;
+  };
+  const walk = (start, end, style) => {
+    let at = start, from = start;
+    const dead = new Set();
+    while (at < end) {
+      const k = keptAt(at);
+      if (k) {
+        if (k[2]) { push(from, at, style); push(k[0] + 1, k[1] - 1, style + 'c'); from = k[1]; }
+        at = k[1];
+        continue;
+      }
+      const mark = MARKS.find(([m]) => text.startsWith(m, at) && at + m.length <= end);
+      if (!mark) { at++; continue; }
+      const [m, flag] = mark;
+      let stop = -1;
+      if (!style.includes(flag) && !dead.has(m) && opens(at, m)) { stop = close(at + m.length, end, m); if (stop < 0) dead.add(m); }
+      if (stop < 0) { at += m.length; continue; }
+      push(from, at, style);
+      walk(at + m.length, stop, style + flag);
+      at = from = stop + m.length;
+    }
+    push(from, end, style);
+  };
+  walk(0, text.length, '');
+  return out;
+}
+const plainText = (text) => formatText(text).map((b) => b.runs.map((r) => r[0]).join('')).join('\n');
+function formatted(parent, text) {
+  if (!/[*_~`>]/.test(text)) return linkify(parent, text);
+  const blocks = formatText(text);
+  for (const b of blocks) {
+    if (b.kind === 'code') {
+      const box = el('div', 'code'), copy = el('button', 'ghost');
+      copy.type = 'button'; copy.title = 'Copier le code'; setIcon(copy, 'copy', 15);
+      copy.onclick = (e) => { e.stopPropagation(); navigator.clipboard.writeText(b.runs[0][0]).then(() => toast('Code copié.')).catch(() => {}); };
+      box.append(el('pre', '', b.runs[0][0]), copy);
+      parent.append(box);
+      continue;
+    }
+    // Un message d'un seul paragraphe garde sa forme habituelle.
+    const box = blocks.length === 1 && b.kind === 'text' ? parent : el('div', b.kind === 'quote' ? 'cite' : '');
+    for (const [part, style] of b.runs) {
+      if (!style) { linkify(box, part); continue; }
+      const code = style.includes('c');
+      const run = el(code ? 'code' : 'span', [...style].map((f) => 'f-' + f).join(' '));
+      if (code) run.textContent = part; else linkify(run, part);
+      box.append(run);
+    }
+    if (box !== parent) parent.append(box);
+  }
 }
 // Une ponctuation collée à la fin n'est pas dans l'adresse ; une parenthèse
 // fermée n'y est que si l'adresse l'a ouverte.
+const webLinks = () => /(?<![\p{L}\p{N}])(?:https?:\/\/|www\.)[^\s<>"«»]+/gu;
+function trimLink(link) {
+  const count = (c) => link.split(c).length - 1;
+  while (/[.,;:!?'*\]…]$/.test(link) || (link.endsWith(')') && count(')') > count('('))) link = link.slice(0, -1);
+  return link;
+}
 function linkify(parent, text) {
-  const re = /(?<![\p{L}\p{N}])(?:https?:\/\/|www\.)[^\s<>"«»]+/gu;
-  const count = (s, c) => s.split(c).length - 1;
+  const re = webLinks();
   let last = 0, m;
   while ((m = re.exec(text))) {
-    let link = m[0];
-    while (/[.,;:!?'*\]…]$/.test(link) || (link.endsWith(')') && count(link, ')') > count(link, '('))) link = link.slice(0, -1);
+    const link = trimLink(m[0]);
     const href = safeLink(link.startsWith('www.') ? 'https://' + link : link);
     if (!href || (link.startsWith('www.') && link.length < 7)) continue;
-    parent.append(text.slice(last, m.index));
+    tagged(parent, text.slice(last, m.index));
     const a = el('a', '', link);
     a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = `Ouvrir ${href}`;
     parent.append(a);
     last = m.index + link.length;
   }
+  tagged(parent, text.slice(last));
+}
+
+// --- Personnes taguées : « @pseudo » ------------------------------------------------------------
+// Même règle que `find_mentions` du protocole : le pseudo le plus long l'emporte,
+// sans tenir compte des majuscules, et le mot doit s'arrêter là.
+function findMentions(text, names) {
+  const out = [];
+  let end = 0;
+  for (const { index } of text.matchAll(/(?<![\p{L}\p{N}])@/gu)) {
+    if (index < end) continue;
+    let best = null;
+    for (const name of names) {
+      const word = text.slice(index + 1, index + 1 + name.length);
+      if (!name || (best && best.length >= name.length) || word.toLowerCase() !== name.toLowerCase()) continue;
+      if (!/^_*[\p{L}\p{N}]/u.test(text.slice(index + 1 + name.length))) best = name;
+    }
+    if (best) { end = index + 1 + best.length; out.push({ from: index, to: end, name: best }); }
+  }
+  return out;
+}
+const mentionsMe = (text) => {
+  const me = S.clients.get(S.me);
+  return !!me && text.includes('@') && findMentions(text, [...S.clients.values()].map((c) => c.nickname)).some((m) => m.name === me.nickname);
+};
+// Personnes connectées, et auteurs de messages partis depuis : pseudo → identité.
+function knownPeople() {
+  const people = new Map();
+  for (const c of S.clients.values()) if (!people.has(c.nickname)) people.set(c.nickname, c.identity);
+  for (const m of S.chats.get(S.tab) || []) if (m.from_name && !people.has(m.from_name)) people.set(m.from_name, m.from_identity);
+  return people;
+}
+function tagged(parent, text) {
+  if (!text.includes('@')) return parent.append(text);
+  const people = knownPeople();
+  let last = 0;
+  for (const m of findMentions(text, [...people.keys()])) {
+    const identity = people.get(m.name);
+    const tag = el('button', 'tag' + (identity && identity === S.identity ? ' me' : ''), text.slice(m.from, m.to));
+    tag.type = 'button';
+    tag.onclick = (e) => { e.stopPropagation(); if (identity) showCard(identity, m.name, tag); };
+    parent.append(text.slice(last, m.from), tag);
+    last = m.to;
+  }
   parent.append(text.slice(last));
+}
+const noticeMention = (who, place, id) => toast(`${who} vous a tagué dans ${place}`, { go: id, icon: 'forum', long: true });
+
+// Entoure la sélection d'une marque, ou l'en débarrasse si elle l'est déjà.
+function wrapSelection(area, mark) {
+  const n = mark.length, text = area.value;
+  let a = area.selectionStart, b = area.selectionEnd;
+  const before = text.slice(0, a);
+  const marked = before.endsWith(mark) && text.startsWith(mark, b) && (n > 1 || !before.endsWith('**') || before.endsWith('***'));
+  if (marked) { area.setRangeText(text.slice(a, b), a - n, b + n); a -= n; b -= n; }
+  else if (text.length + 2 * n > area.maxLength) return;
+  else { area.setRangeText(mark + text.slice(a, b) + mark, a, b); a += n; b += n; }
+  area.setSelectionRange(a, b);
+  area.dispatchEvent(new Event('input', { bubbles: true }));
+}
+// Liste proposée au-dessus de la zone de texte : des pseudos dès qu'on tape
+// « @ », les commandes de mise en forme pour un « / » en début de message.
+function mentionPicker(area) {
+  const box = el('div', 'mentions'); box.hidden = true;
+  let list = [], at = -1, sel = 0, closed = -1;
+  const hide = () => { box.hidden = true; list = []; box.remove(); };
+  const choose = (i) => {
+    const end = area.selectionStart;
+    if (Array.isArray(list[i])) {
+      const [, , left, right] = list[i];
+      closed = at;
+      area.setRangeText(left + right, 0, end);
+      area.setSelectionRange(left.length, left.length);
+      hide(); area.focus();
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+      return;
+    }
+    const name = list[i].nickname;
+    const space = area.value[end] === ' ' ? '' : ' ';
+    if (area.maxLength > 0 && area.value.length + name.length + 2 - (end - at) > area.maxLength) return hide();
+    closed = at;
+    area.setRangeText('@' + name + space, at, end, 'end');
+    if (!space) area.setSelectionRange(area.selectionStart + 1, area.selectionStart + 1);
+    hide(); area.focus();
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const draw = () => {
+    box.textContent = '';
+    box.append(el('div', 'muted small', Array.isArray(list[0]) ? 'Mettre en forme' : "Taguer quelqu'un"));
+    list.forEach((c, i) => {
+      const b = el('button', i === sel ? 'sel' : ''); b.type = 'button'; b.tabIndex = -1;
+      if (Array.isArray(c)) b.append(el('span', 'strong clip grow', '/' + c[0]), el('span', 'muted small what', c[4]));
+      else b.append(avatar(c.nickname, 24, c.identity), el('span', 'strong clip grow', c.nickname), el('span', 'muted small clip', channelName(c.channel)));
+      // La zone de texte garde le focus.
+      b.onpointerdown = (e) => e.preventDefault();
+      b.onpointermove = () => { if (sel !== i) { sel = i; for (const [n, x] of box.querySelectorAll('button').entries()) x.classList.toggle('sel', n === i); } };
+      b.onclick = (e) => { e.stopPropagation(); choose(i); };
+      box.append(b);
+    });
+    const r = area.getBoundingClientRect();
+    box.hidden = false;
+    document.body.append(box);
+    box.style.left = Math.max(8, Math.min(r.left, innerWidth - box.offsetWidth - 8)) + 'px';
+    box.style.top = Math.max(8, r.top - box.offsetHeight - 10) + 'px';
+  };
+  const update = () => {
+    const before = area.value.slice(0, area.selectionStart);
+    const typed = before.match(/^\/(\p{L}*)$/u);
+    if (typed) {
+      const q = typed[1].toLowerCase();
+      list = COMMANDS.filter((c) => c[0].startsWith(q) || c[1].startsWith(q));
+      if (!list.length || closed === 0) return hide();
+      if (at !== 0) sel = 0;
+      at = 0; sel = Math.min(sel, list.length - 1);
+      return draw();
+    }
+    const m = area.selectionStart === area.selectionEnd && before.match(/(?<![\p{L}\p{N}])@((?! )[^@\n]{0,32})$/u);
+    if (!m) { closed = -1; return hide(); }
+    if (closed === m.index) return hide();
+    closed = -1;
+    if (at !== m.index) sel = 0;
+    at = m.index;
+    const q = m[1].toLowerCase();
+    const rank = (n) => (n.startsWith(q) ? 0 : n.split(/\s+/).some((w) => w.startsWith(q)) ? 1 : n.includes(q) ? 2 : 3);
+    const near = tabChannel() || myChannel(), dm = S.tab[0] === 'd' ? +S.tab.slice(1) : 0;
+    list = [...S.clients.values()].filter((c) => c.id !== S.me && (!dm || c.id === dm))
+      .map((c) => ({ c, k: rank(c.nickname.toLowerCase()), far: c.channel === near ? 0 : 1 })).filter((x) => x.k < 3)
+      .sort((a, b) => a.k - b.k || a.far - b.far || a.c.nickname.localeCompare(b.c.nickname)).slice(0, 6).map((x) => x.c);
+    if (!list.length || (list.length === 1 && list[0].nickname === m[1])) return hide();
+    sel = Math.min(sel, list.length - 1);
+    draw();
+  };
+  area.addEventListener('input', update);
+  area.addEventListener('click', update);
+  area.addEventListener('blur', hide);
+  // Avant les autres touches de la zone : Entrée choisit au lieu d'envoyer.
+  area.addEventListener('keydown', (e) => {
+    const mark = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && { b: '**', i: '*', u: '__' }[e.key.toLowerCase()];
+    if (mark) { e.preventDefault(); wrapSelection(area, mark); return; }
+    if (box.hidden || e.isComposing) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { sel = (sel + (e.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length; draw(); }
+    else if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') choose(sel);
+    else if (e.key === 'Escape') { closed = at; hide(); }
+    else return;
+    e.preventDefault(); e.stopImmediatePropagation();
+  }, true);
 }
 
 const fmtSize = (n) => (n < 1024 ? `${n} o` : n < 1048576 ? `${(n / 1024).toFixed(1)} Ko` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} Mo` : `${(n / 1073741824).toFixed(2)} Go`);
@@ -2424,6 +2722,7 @@ $('btn-marks').onclick = (ev) => openPicker(ev, buildMarksMenu);
 
 function messageRow(m, grouped) {
   const row = el('div', 'msg' + (grouped ? '' : ' first'));
+  if (m.from !== S.me && mentionsMe(m.text)) row.classList.add('tagged');
   const gutter = el('div', 'gutter');
   if (!grouped) {
     const av = avatar(m.from_name, 38, m.from_identity);
@@ -2517,11 +2816,12 @@ function messageEditor(m) {
   const box = el('div', 'editor');
   const area = el('textarea'); area.rows = 1; area.maxLength = 2000; area.value = m.text;
   const save = () => {
-    const text = area.value.trim();
+    const text = expandCommand(area.value.trim());
     if (!text && !m.file) return toast('Un message ne peut pas être vide : supprimez-le plutôt.', { error: true });
     if (text !== m.text) send({ EditMessage: { id: m.id, text } });
     stopEdit();
   };
+  mentionPicker(area);
   area.oninput = () => grow(area);
   area.onkeydown = (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); save(); }
@@ -2567,12 +2867,13 @@ function currentTarget() {
 $('composer').onsubmit = (e) => {
   e.preventDefault();
   const input = $('chat-input');
-  const text = input.value.trim();
+  const text = expandCommand(input.value.trim());
   if (!text) return;
   sendChat(currentTarget(), text, null);
   input.value = '';
   input.oninput();
 };
+mentionPicker($('chat-input'));
 $('chat-input').onkeydown = (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('composer').requestSubmit(); }
   // Flèche haut dans une zone vide : corriger son dernier message.
@@ -3281,7 +3582,7 @@ function openSettings() {
     const snv = el('input'); snv.type = 'checkbox'; snv.checked = !!S.settings.soundVoice;
     const svl = el('label', 'check'); svl.append(snv, 'Une voix annonce les évènements, comme sur TeamSpeak'); card.append(svl);
     const listen = el('div', 'sound-tests');
-    for (const [kind, name] of [['join', 'arrivée'], ['leave', 'départ'], ['moved', 'changement de canal'], ['message', 'message'], ['mute', 'micro coupé'], ['unmute', 'micro activé'], ['deafen', 'son coupé'], ['undeafen', 'son activé'], ['share', "partage d'écran"], ['friend', 'ami'], ['poke', 'poke'], ['connect', 'connexion']]) {
+    for (const [kind, name] of [['join', 'arrivée'], ['leave', 'départ'], ['moved', 'changement de canal'], ['message', 'message'], ['mention', 'tag'], ['mute', 'micro coupé'], ['unmute', 'micro activé'], ['deafen', 'son coupé'], ['undeafen', 'son activé'], ['share', "partage d'écran"], ['friend', 'ami'], ['poke', 'poke'], ['connect', 'connexion']]) {
       const b = el('button', 'small', name); b.type = 'button'; b.onclick = () => beep(kind); listen.append(b);
     }
     card.append(el('div', 'muted small', 'Écouter :'), listen);

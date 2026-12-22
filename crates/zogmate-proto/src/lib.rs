@@ -61,6 +61,7 @@ pub const MAX_CONTROL_FRAME: usize = 1024 * 1024;
 pub const MAX_CLIENT_FRAME: usize = 16 * 1024;
 
 pub mod board;
+pub mod format;
 
 pub type ClientId = u32;
 pub type ChannelId = u32;
@@ -711,6 +712,50 @@ pub fn find_web_links(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
     out
 }
 
+/// Personnes taguées (« @pseudo ») dans un texte : octets occupés, et rang dans
+/// `names`. Un pseudo peut contenir des espaces : le plus long l'emporte.
+pub fn find_mentions<S: AsRef<str>>(
+    text: &str,
+    names: &[S],
+) -> Vec<(std::ops::Range<usize>, usize)> {
+    let mut out: Vec<(std::ops::Range<usize>, usize)> = Vec::new();
+    for (at, _) in text.match_indices('@') {
+        // Ni dans une adresse électronique, ni dans un pseudo déjà trouvé.
+        if text[..at].ends_with(|c: char| c.is_alphanumeric())
+            || out.last().is_some_and(|(r, _)| r.end > at)
+        {
+            continue;
+        }
+        let rest = &text[at + 1..];
+        let best = names
+            .iter()
+            .enumerate()
+            .filter_map(|(i, name)| Some((starts_with_name(rest, name.as_ref())?, i)))
+            .max_by_key(|(len, _)| *len);
+        if let Some((len, i)) = best {
+            out.push((at..at + 1 + len, i));
+        }
+    }
+    out
+}
+
+/// Octets pris par `name` au début de `text`, sans tenir compte des majuscules
+/// et à condition que le mot s'arrête là.
+fn starts_with_name(text: &str, name: &str) -> Option<usize> {
+    let mut rest = text.chars();
+    for n in name.chars() {
+        let c = rest.next()?;
+        if c != n && !c.to_lowercase().eq(n.to_lowercase()) {
+            return None;
+        }
+    }
+    let rest = rest.as_str();
+    // « @jean_x » n'est pas Jean, mais « _@jean_ » l'est, en italique.
+    let word = rest.trim_start_matches('_');
+    let done = !name.is_empty() && !word.starts_with(char::is_alphanumeric);
+    done.then(|| text.len() - rest.len())
+}
+
 /// Un émoji posé sur un message, et qui l'a posé.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Reaction {
@@ -1187,6 +1232,12 @@ pub enum ServerMsg {
     },
     /// Messages éphémères ou sensibles. Arrive toujours avant eux.
     Marked(Vec<(u64, Marks)>),
+    /// Quelqu'un m'a tagué dans un canal dont je ne reçois pas les messages.
+    Mentioned {
+        id: u64,
+        channel: ChannelId,
+        from_name: String,
+    },
 }
 
 // ---------------------------------------------------------------------------
@@ -1689,6 +1740,27 @@ mod tests {
         assert_eq!(sanitize_name("  Zog\u{7}gy ", 32).as_deref(), Some("Zoggy"));
         assert_eq!(sanitize_name("   ", 32), None);
         assert_eq!(sanitize_name("abcdef", 3).as_deref(), Some("abc"));
+    }
+
+    #[test]
+    fn mentions_are_found_in_a_text() {
+        let names = ["Zoé", "Jean", "Jean Luc", "TOMAZKI"];
+        let found = |text: &str| -> Vec<(String, usize)> {
+            let list = find_mentions(text, &names);
+            list.into_iter()
+                .map(|(r, i)| (text[r].to_string(), i))
+                .collect()
+        };
+        assert_eq!(
+            found("@Jean Luc et @jean, viens @TOMAZKI!"),
+            [
+                ("@Jean Luc".to_string(), 2),
+                ("@jean".to_string(), 1),
+                ("@TOMAZKI".to_string(), 3)
+            ]
+        );
+        assert_eq!(found("(@ZOÉ)"), [("@ZOÉ".to_string(), 0)]);
+        assert!(found("moi@jean.fr @Jeanne @ Jean @inconnu @jean_x @").is_empty());
     }
 
     #[test]

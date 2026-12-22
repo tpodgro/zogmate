@@ -1746,6 +1746,32 @@ impl Server {
                 for c in st.clients.values().filter(|c| c.sees(ch)) {
                     Self::send_chat(&st, c, &msg);
                 }
+                // Une personne taguée ailleurs est prévenue, si elle peut venir lire.
+                if msg.text.contains('@')
+                    && let Some(place) = st.channels.get(&ch)
+                {
+                    let away: Vec<&Client> = st
+                        .clients
+                        .values()
+                        .filter(|c| c.protocol >= V12 && !c.sees(ch) && place.lets_in(c))
+                        .filter(|c| Self::check_password(&st, c.info.id, place, None).is_ok())
+                        .collect();
+                    let names: Vec<&str> = away.iter().map(|c| c.info.nickname.as_str()).collect();
+                    let mut told: Vec<usize> = zogmate_proto::find_mentions(&msg.text, &names)
+                        .into_iter()
+                        .map(|(_, i)| i)
+                        .collect();
+                    told.sort_unstable();
+                    told.dedup();
+                    for i in told {
+                        let out = ServerMsg::Mentioned {
+                            id: msg.id,
+                            channel: ch,
+                            from_name: msg.from_name.clone(),
+                        };
+                        Self::send_to(away[i], &out);
+                    }
+                }
                 // Les autres savent seulement qu'il s'y passe quelque chose.
                 let protected = st.channels.get(&ch).is_some_and(|c| c.info.has_password);
                 for c in st.clients.values().filter(|c| {

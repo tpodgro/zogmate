@@ -2919,3 +2919,54 @@ fn ephemeral_and_sensitive_messages() {
     assert!(kept.iter().all(|m| m.id != brief.id));
     assert!(kept.iter().any(|m| m.text == "caché"));
 }
+
+/// Une personne taguée dans un canal qu'elle ne lit pas est prévenue, sauf si
+/// ce canal lui est fermé.
+#[test]
+fn tagging_someone_in_another_channel() {
+    let srv = server("tags", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    become_admin(&srv, &alice);
+    let make = |name: &str, password: Option<&str>| {
+        alice.s.msg(ClientMsg::CreateChannel {
+            name: name.into(),
+            parent: None,
+            password: password.map(Into::into),
+            permanent: true,
+        });
+        hear(&alice, "canal créé", |m| match m {
+            ServerMsg::ChannelCreated(c) if c.name == name => Some(c.id),
+            _ => None,
+        })
+    };
+    let say_in = |channel, text: &str| {
+        alice.s.msg(ClientMsg::Chat {
+            target: ChatTarget::Channel(channel),
+            text: text.into(),
+            file: None,
+        })
+    };
+    let (secret, open) = (make("Secret", Some("chut")), make("Salon ouvert", None));
+    for channel in [secret, open] {
+        alice.s.msg(ClientMsg::JoinChannel {
+            channel,
+            password: Some("chut".into()),
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        say_in(channel, "salut @Bobby");
+        say_in(channel, "tu viens **@bob** ? @BOB !");
+    }
+    say_in(open, "fin @bob");
+    // Rien du canal à mot de passe, et un seul avis par message.
+    for _ in 0..2 {
+        let (channel, from) = hear(&bob, "tag", |m| match m {
+            ServerMsg::Mentioned {
+                channel, from_name, ..
+            } => Some((channel, from_name)),
+            ServerMsg::Chat(m) => panic!("message inattendu : {}", m.text),
+            _ => None,
+        });
+        assert_eq!((channel, from.as_str()), (open, "Alice"));
+    }
+}

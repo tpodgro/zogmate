@@ -30,6 +30,12 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   personnelle, **réactions par émoji** sur les messages, **modification** et
   suppression de ses messages (et suppression de ceux des autres pour la
   modération), Maj+Entrée pour aller à la ligne.
+- **Taguer quelqu'un** : tapez `@` et choisissez son pseudo. La personne est
+  prévenue par un son et une notification, même si elle est dans un autre
+  canal (sauf si ce canal lui est fermé).
+- **Mise en forme** : `**gras**`, `*italique*`, `__souligné__`, `~~barré~~`,
+  `` `code` ``, bloc entre deux « ``` », citation avec « > ». Ou tapez `/`
+  (`/quote`, `/code`, `/gras`…), ou Ctrl+B, Ctrl+I et Ctrl+U.
 - **Messages éphémères** : choisissez une durée (de quelques secondes à
   30 jours), et le serveur efface le message et son fichier à l'heure dite.
 - **Contenu sensible** : texte chiffré, image et vidéo floutées, jusqu'à ce
@@ -509,6 +515,9 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   streams regardés depuis un autre canal demandent un serveur 0.14 ou plus
   récent. Une application plus ancienne ne reçoit pas les contenus sensibles :
   elle lit qu'il faut se mettre à jour.
+- Être prévenu d'un tag dans un canal qu'on ne lit pas demande un serveur
+  0.14 ou plus récent. Une application plus ancienne affiche les marques de
+  mise en forme (`**`, `>`…) telles quelles.
 - Un message éphémère disparaît du serveur et des écrans, mais personne ne
   peut empêcher quelqu'un de l'avoir copié, photographié ou enregistré avant.
   « Sensible » cache un contenu à l'affichage : le serveur, lui, le connaît.

@@ -1144,6 +1144,17 @@ pub static EN: &[(&str, &str)] = &[
     ("min", "min"),
     ("h", "h"),
     ("j", "d"),
+    ("Taguer quelqu'un", "Tag someone"),
+    ("Mettre en forme", "Format text"),
+    ("{} vous a tagué dans {}", "{} tagged you in {}"),
+    ("tag", "tag"),
+    ("Citation", "Quote"),
+    ("Bloc de code", "Code block"),
+    ("Gras (Ctrl+B)", "Bold (Ctrl+B)"),
+    ("Italique (Ctrl+I)", "Italic (Ctrl+I)"),
+    ("Souligné (Ctrl+U)", "Underline (Ctrl+U)"),
+    ("Barré", "Strikethrough"),
+    ("Copier le code", "Copy code"),
 ];
 
 #[rustfmt::skip]

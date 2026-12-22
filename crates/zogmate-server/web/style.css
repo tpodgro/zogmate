@@ -357,6 +357,28 @@ html { min-width: 320px; }
 .msg { position: relative; }
 .msg .tools { display: none; position: absolute; right: 6px; top: -10px; gap: 2px; padding: 2px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
 .msg:hover { background: color-mix(in srgb, var(--chat), var(--raised) 30%); border-radius: 8px; }
+.msg.tagged { background: color-mix(in srgb, var(--chat), var(--accent) 12%); box-shadow: inset 3px 0 0 var(--accent); border-radius: 4px; }
+.body .tag { display: inline; padding: 0 3px; border: 0; border-radius: 4px; font: inherit; font-weight: 600; color: var(--accent); background: color-mix(in srgb, transparent, var(--accent) 20%); cursor: pointer; }
+.body .tag:hover { background: color-mix(in srgb, transparent, var(--accent) 36%); }
+.body .tag.me { color: #fff; background: var(--accent); }
+.body .f-b { font-weight: 700; } .body .f-i { font-style: italic; } .body .f-u { text-decoration: underline; } .body .f-s { text-decoration: line-through; }
+.body .f-u.f-s { text-decoration: underline line-through; }
+.body code { padding: 1px 5px; border-radius: 5px; background: var(--rail); font: 0.9em ui-monospace, Consolas, monospace; }
+.body .cite { margin: 2px 0; padding-left: 10px; border-left: 3px solid var(--dim); color: color-mix(in srgb, var(--text), var(--dim) 45%); }
+.body .code { position: relative; margin: 4px 0; padding: 8px 11px; border-radius: 8px; background: var(--rail); }
+.body .code pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 0.9em/1.45 ui-monospace, Consolas, monospace; }
+.body .code button { position: absolute; top: 4px; right: 4px; padding: 4px; line-height: 0; opacity: 0; background: var(--raised); border-radius: 6px; }
+.body .code:hover button, .body .code button:focus-visible { opacity: 1; }
+@media (pointer: coarse) { .body .code button { opacity: 1; } }
+.mentions button .small.what { max-width: none; white-space: nowrap; }
+.mentions { position: fixed; z-index: 45; width: 280px; max-width: calc(100vw - 16px); padding: 7px; display: flex; flex-direction: column; gap: 2px; background: var(--raised); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 34px #0009; }
+.mentions[hidden] { display: none; }
+.mentions > .small { padding: 1px 6px 4px; }
+.mentions button { display: flex; align-items: center; gap: 9px; padding: 4px 7px; border: 0; border-radius: 8px; background: none; color: var(--strong); text-align: left; cursor: pointer; }
+.mentions button .small { flex: none; max-width: 92px; }
+.mentions button.sel { background: var(--hover); }
+.toast.go { cursor: pointer; border-color: color-mix(in srgb, var(--panel), var(--accent) 55%); }
+.toast.go .ic { color: var(--accent); }
 .msg:hover .tools { display: flex; z-index: 2; }
 .msg .tools button { width: 30px; height: 28px; display: grid; place-items: center; background: transparent; border: 0; color: color-mix(in srgb, var(--dim), var(--text) 45%); padding: 0; border-radius: 6px; cursor: pointer; }
 .msg .tools button:hover { background: var(--hover); color: var(--strong); }

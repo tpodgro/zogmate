@@ -28,6 +28,8 @@ mod icons;
 mod keys;
 #[path = "gui/marks.rs"]
 mod marks;
+#[path = "gui/mentions.rs"]
+mod mentions;
 #[path = "gui/pictures.rs"]
 mod pictures;
 #[path = "gui/player.rs"]
@@ -447,6 +449,8 @@ enum Page {
 
 struct Toast {
     text: String,
+    /// Message à montrer quand on clique dessus.
+    go: Option<u64>,
     error: bool,
     at: Instant,
 }
@@ -661,6 +665,7 @@ impl App {
         self.toasts.retain(|t| t.text != text);
         self.toasts.push(Toast {
             text,
+            go: None,
             error,
             at: Instant::now(),
         });
@@ -1115,6 +1120,8 @@ impl App {
         let Some(v) = &mut self.view else { return };
         let mut toast: Option<(String, bool)> = None;
         let mut new_files: Vec<FileInfo> = Vec::new();
+        // On m'a tagué : ce qu'il faut afficher si le message est ailleurs.
+        let mut mention: Option<Option<(String, u64)>> = None;
         let mut seen: Option<ClientInfo> = None;
         let mut new_friend: Option<ClientInfo> = None;
         let mut answer: Option<ClientId> = None;
@@ -1336,6 +1343,30 @@ impl App {
                     }
                 }
                 let mine = m.from == v.me;
+                // Tagué : un son à part, même si le message est sous mes yeux.
+                let tagged = !mine && v.mentions_me(&m.text);
+                if tagged {
+                    let (tab, place) = match &m.target {
+                        ChatTarget::Channel(c) => {
+                            let place = tf!("« {} »", v.channel_name(*c));
+                            (ChatTab::Channel(*c), Some(place))
+                        }
+                        ChatTarget::Server => (ChatTab::Server, Some(tr("Global").to_string())),
+                        ChatTarget::Client(_) => (ChatTab::Dm(m.from), None),
+                    };
+                    // En privé, l'onglet et son compteur suffisent.
+                    let text = place.filter(|_| v.tab != tab).map(|place| {
+                        let text = tf!("{} vous a tagué dans {}", m.from_name, place);
+                        (text, m.id)
+                    });
+                    mention = Some(text);
+                    // « Ne pas déranger » : pas de son venu d'ailleurs.
+                    let mine = v.my_channel();
+                    if messages && (tab == ChatTab::Channel(mine) || !v.quiet(mine)) {
+                        controls.play(Sound::Mention);
+                    }
+                }
+                let messages = messages && !tagged;
                 match m.target.clone() {
                     ChatTarget::Channel(channel) => {
                         // Dans le canal : un son seulement si on regarde ailleurs.
@@ -1417,6 +1448,19 @@ impl App {
                 return;
             }
             ServerMsg::Marked(list) => v.learn_marks(list),
+            ServerMsg::Mentioned {
+                id,
+                channel,
+                from_name,
+            } => {
+                v.activity.insert(channel);
+                let place = tf!("« {} »", v.channel_name(channel));
+                let text = tf!("{} vous a tagué dans {}", from_name, place);
+                if messages && !v.quiet(v.my_channel()) {
+                    controls.play(Sound::Mention);
+                }
+                mention = Some(Some((text, id)));
+            }
             ServerMsg::Poke {
                 from,
                 message,
@@ -1518,6 +1562,20 @@ impl App {
         }
         if let Some((t, e)) = toast {
             self.toast(t, e);
+        }
+        if let Some(elsewhere) = mention {
+            if !focused {
+                self.ctx
+                    .send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                        egui::UserAttentionType::Informational,
+                    ));
+            }
+            if let Some((text, id)) = elsewhere {
+                self.toast(text, false);
+                if let Some(t) = self.toasts.last_mut() {
+                    t.go = Some(id);
+                }
+            }
         }
         if self.settings.auto_download_images {
             for f in new_files {
@@ -1815,7 +1873,7 @@ impl App {
     }
 
     fn send_chat(&mut self) {
-        let text = self.chat_input.trim().to_string();
+        let text = chat::written(&self.chat_input);
         if text.is_empty() {
             return;
         }
@@ -3514,6 +3572,7 @@ impl App {
                             (Sound::Join, tr("arrivée")),
                             (Sound::Leave, tr("départ")),
                             (Sound::Message, "message"),
+                            (Sound::Mention, tr("tag")),
                             (Sound::Moved, tr("changement de canal")),
                             (Sound::Mute, tr("micro coupé")),
                             (Sound::Unmute, tr("micro activé")),
@@ -4604,11 +4663,14 @@ impl App {
     }
 
     fn ui_toasts(&mut self, ctx: &egui::Context) {
-        self.toasts
-            .retain(|t| t.at.elapsed() < Duration::from_secs(if t.error { 8 } else { 5 }));
+        self.toasts.retain(|t| {
+            let long = t.error || t.go.is_some();
+            t.at.elapsed() < Duration::from_secs(if long { 8 } else { 5 })
+        });
         if self.toasts.is_empty() {
             return;
         }
+        let mut go = None;
         egui::Area::new(egui::Id::new("toasts"))
             .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-14.0, -60.0))
             .order(egui::Order::Foreground)
@@ -4616,12 +4678,14 @@ impl App {
                 ui.set_max_width(380.0);
                 for t in &self.toasts {
                     let p = pal();
-                    let (icon, tint, fill) = if t.error {
+                    let (icon, tint, fill) = if t.go.is_some() {
+                        (icons::FORUM, p.accent, p.raised)
+                    } else if t.error {
                         (icons::INFO, p.red, theme::mix(p.panel, p.red, 0.22))
                     } else {
                         (icons::CHECK, p.green, p.raised)
                     };
-                    egui::Frame::popup(ui.style())
+                    let shown = egui::Frame::popup(ui.style())
                         .fill(fill)
                         .stroke(egui::Stroke::new(1.0_f32, theme::mix(p.panel, tint, 0.45)))
                         .corner_radius(10)
@@ -4632,8 +4696,21 @@ impl App {
                                 emoji::paragraph(ui, &t.text, 14.0, p.strong);
                             });
                         });
+                    if t.go.is_some() {
+                        let id = ui.id().with(("aller", t.go));
+                        let r = ui
+                            .interact(shown.response.rect, id, egui::Sense::click())
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if r.clicked() {
+                            go = t.go;
+                        }
+                    }
                 }
             });
+        if let Some(id) = go {
+            self.toasts.retain(|t| t.go != Some(id));
+            self.go_to(id);
+        }
         ctx.request_repaint_after(Duration::from_millis(500));
     }
 }

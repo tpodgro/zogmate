@@ -21,7 +21,7 @@ use zogmate_proto::{
 const QUICK_REACTIONS: [&str; 4] = ["👍", "❤️", "😂", "😮"];
 /// Un second clic dans ce délai entre dans le canal au lieu de le lire.
 pub const DOUBLE_CLICK: Duration = Duration::from_millis(500);
-const MAX_TEXT: usize = 2000;
+pub const MAX_TEXT: usize = 2000;
 
 /// État du tchat propre à l'affichage.
 #[derive(Default)]
@@ -44,6 +44,9 @@ pub struct ChatUi {
     pins_open: bool,
     /// Éphémère ou sensible : modes du prochain message.
     pub next: marks::Composer,
+    /// Pseudos proposés après un « @ ».
+    mention: super::mentions::Picker,
+    mention_edit: super::mentions::Picker,
     /// Onglet affiché à l'image précédente.
     shown_tab: Option<ChatTab>,
 }
@@ -214,12 +217,24 @@ fn card_of(m: &ChatMessage, anchor: egui::Rect) -> Action {
     })
 }
 
+/// Message prêt à partir : sans espaces autour, commande (« /quote … »)
+/// remplacée par sa mise en forme.
+pub fn written(text: &str) -> String {
+    let text = text.trim();
+    let full = zogmate_proto::format::expand_command(text);
+    if full.chars().count() > MAX_TEXT {
+        return text.to_string();
+    }
+    full
+}
+
 /// Première ligne d'un message, pour une citation.
 fn excerpt(v: &ServerView, m: &ChatMessage) -> String {
     if v.veiled(m.id) {
         return tr("Contenu sensible").to_string();
     }
-    let line = m.text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = zogmate_proto::format::plain_text(&m.text);
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
     match (&m.file, line.is_empty()) {
         (Some(f), true) => f.name.clone(),
         _ => line.chars().take(160).collect(),
@@ -638,7 +653,7 @@ impl App {
         let Some((id, text)) = self.chat.editing.take() else {
             return;
         };
-        let text = text.trim().to_string();
+        let text = written(&text);
         let Some(v) = &self.view else { return };
         let Some((_, m)) = v.find(id) else { return };
         if text == m.text {
@@ -1008,7 +1023,8 @@ impl App {
                                         return;
                                     }
                                     if !m.text.is_empty() {
-                                        emoji::paragraph(ui, &m.text, 13.5, p.text);
+                                        let text = zogmate_proto::format::plain_text(&m.text);
+                                        emoji::paragraph(ui, &text, 13.5, p.text);
                                     }
                                     if let Some(f) = &m.file {
                                         ui.label(icons::text_sized(
@@ -1174,6 +1190,7 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
                                     galley
                                 };
                             let empty = self.chat_input.is_empty();
+                            let picked = self.chat.mention.keys(ui, &mut self.chat_input);
                             let edit = egui::TextEdit::multiline(&mut self.chat_input)
                                 .char_limit(MAX_TEXT)
                                 .frame(false)
@@ -1196,6 +1213,10 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
                                 emoji::paint_line(ui, at, &hint, font, p.dim, area.width());
                             }
                             let r = edit.response;
+                            if let Some(v) = &self.view {
+                                let text = &mut self.chat_input;
+                                self.chat.mention.show(ui, &r, v, text, picked);
+                            }
                             self.extras.chat_focused = r.has_focus();
                             if r.has_focus() {
                                 let (enter, up) = ui.input(|i| {
@@ -1261,6 +1282,7 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
                 ChatTab::Dm(_) => tr("Aucun message privé pour l'instant."),
                 ChatTab::Channel(_) => tr("Aucun message pour l'instant. Dites bonjour !"),
             };
+            let people = v.people(lines);
             let images = &self.images;
             let video = &mut self.video;
             let my_identity = self.my_identity.as_str();
@@ -1325,6 +1347,7 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
                     if !grouped {
                         ui.add_space(8.0);
                     }
+                    let tag_back = ui.painter().add(egui::Shape::Noop);
                     let backdrop = ui.painter().add(egui::Shape::Noop);
                     let row = ui.horizontal_top(|ui| {
                         if grouped {
@@ -1361,7 +1384,9 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
                             let veiled = v.veiled(m.id);
                             let editing = chat.editing.as_mut().filter(|(id, _)| *id == m.id);
                             if let Some((_, text)) = editing {
+                                let picked = chat.mention_edit.keys(ui, text);
                                 let r = emoji::composer(ui, ("modifier", m.id), text, MAX_TEXT);
+                                chat.mention_edit.show(ui, &r, v, text, picked);
                                 if std::mem::take(&mut chat.edit_focus) {
                                     r.request_focus();
                                     r.scroll_to_me(None);
@@ -1400,7 +1425,9 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
                                 for part in parts(&m.text) {
                                     match part {
                                         Part::Text(t) => {
-                                            emoji::label(ui, t);
+                                            if let Some(i) = emoji::message(ui, t, &people) {
+                                                msg_actions.push(Action::Card(people[i].card(ui)));
+                                            }
                                         }
                                         Part::Link(link) => {
                                             if quote(ui, v, &link).clicked() {
@@ -1435,6 +1462,19 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
                     });
                     let mut rect = row.response.rect;
                     rect.max.x = ui.max_rect().right();
+                    // Message où je suis tagué : fond teinté et trait à gauche.
+                    if m.from != v.me && v.mentions_me(&m.text) {
+                        let area = rect.expand2(egui::vec2(6.0, 1.5));
+                        let mut bar = area;
+                        bar.set_width(3.0);
+                        ui.painter().set(
+                            tag_back,
+                            egui::Shape::Vec(vec![
+                                egui::Shape::rect_filled(area, 4.0, p.accent.gamma_multiply(0.1)),
+                                egui::Shape::rect_filled(bar, 2.0, p.accent),
+                            ]),
+                        );
+                    }
                     // Message montré : bandeau de couleur qui s'efface.
                     if let Some((id, at, seen)) = &mut chat.highlight
                         && *id == m.id

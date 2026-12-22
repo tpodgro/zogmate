@@ -10,6 +10,7 @@ use super::theme::pal;
 use eframe::egui::{self, Color32, FontId, RichText, text::LayoutJob};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
+use zogmate_proto::format::{Block, BlockKind, Style};
 
 const SHEET: &[u8] = include_bytes!("../../assets/emoji.png");
 const DATA: &str = include_str!("../../assets/emoji.tsv");
@@ -207,14 +208,34 @@ pub struct Laid {
 /// Prépare la mise en page de `text`. Sans émoji, c'est une mise en page
 /// ordinaire.
 pub fn layout(ui: &egui::Ui, text: &str, font: FontId, color: Color32, wrap_width: f32) -> Laid {
-    layout_with(ui, text, &[], font, color, wrap_width)
+    layout_with(ui, text, &[], &[], font, color, wrap_width)
 }
 
-/// Comme [`layout`], avec des adresses web soulignées.
+/// Donne à un morceau de texte l'aspect de son style.
+fn dress(format: &mut egui::TextFormat, style: &Style) {
+    let line = egui::Stroke::new(1.0_f32, format.color);
+    if style.bold {
+        format.font_id.family = egui::FontFamily::Name("bold".into());
+    }
+    if style.code {
+        format.font_id = FontId::monospace(format.font_id.size * 0.92);
+        format.background = pal().rail;
+    }
+    format.italics |= style.italic;
+    if style.underline {
+        format.underline = line;
+    }
+    if style.strike {
+        format.strikethrough = line;
+    }
+}
+
+/// Comme [`layout`], avec des adresses web soulignées et des personnes taguées.
 fn layout_with(
     ui: &egui::Ui,
     text: &str,
-    links: &[WebLink],
+    links: &[Link],
+    styles: &[Styled],
     font: FontId,
     color: Color32,
     wrap_width: f32,
@@ -234,22 +255,33 @@ fn layout_with(
         underline: egui::Stroke::new(1.0_f32, accent),
         ..plain.clone()
     };
-    // Ajoute `bytes` du texte, les adresses dans leur couleur.
+    let tag = [(0.2, accent), (1.0, Color32::WHITE)].map(|(fill, color)| egui::TextFormat {
+        font_id: FontId::new(font.size, egui::FontFamily::Name("bold".into())),
+        color,
+        background: accent.gamma_multiply(fill),
+        ..Default::default()
+    });
+    // Ajoute `bytes` du texte, les adresses et les tags dans leur couleur.
     let write = |job: &mut LayoutJob, bytes: std::ops::Range<usize>, mut gap: f32| {
         let mut at = bytes.start;
-        for (link, _) in links {
-            let (a, b) = (link.start.max(at), link.end.min(bytes.end));
-            if a >= b {
-                continue;
+        while at < bytes.end {
+            let link = links.iter().find(|(r, _)| r.end > at);
+            let style = styles.get(styles.partition_point(|(r, _)| r.end <= at));
+            // Le morceau s'arrête au premier changement d'aspect.
+            let edges = [link.map(|l| &l.0), style.map(|s| &s.0)];
+            let next = edges.into_iter().flatten().flat_map(|r| [r.start, r.end]);
+            let end = next.filter(|e| *e > at).min().unwrap_or(bytes.end);
+            let end = end.min(bytes.end);
+            let mut format = match link.filter(|(r, _)| r.start <= at) {
+                None => plain.clone(),
+                Some((_, Target::Web(_))) => blue.clone(),
+                Some((_, Target::Person(_, me))) => tag[usize::from(*me)].clone(),
+            };
+            if let Some((_, style)) = style.filter(|(r, _)| r.start <= at) {
+                dress(&mut format, style);
             }
-            if a > at {
-                job.append(&text[at..a], std::mem::take(&mut gap), plain.clone());
-            }
-            job.append(&text[a..b], std::mem::take(&mut gap), blue.clone());
-            at = b;
-        }
-        if at < bytes.end {
-            job.append(&text[at..bytes.end], gap, plain.clone());
+            job.append(&text[at..end], std::mem::take(&mut gap), format);
+            at = end;
         }
     };
     if spans.is_empty() {
@@ -338,20 +370,135 @@ impl Laid {
     }
 }
 
-/// Un texte de message, sélectionnable, avec ses émojis en couleur.
-pub fn label(ui: &mut egui::Ui, text: &str) {
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    linked(ui, text, font, ui.visuals().text_color());
+/// Partie d'un texte qui réagit au clic.
+enum Target {
+    Web(String),
+    /// Personne taguée : son rang dans la liste, et si c'est moi.
+    Person(usize, bool),
 }
 
-type WebLink = (std::ops::Range<usize>, String);
+type Link = (std::ops::Range<usize>, Target);
+type Styled = (std::ops::Range<usize>, Style);
 
-/// Texte sélectionnable, émojis en couleur ; un clic sur une adresse web
-/// l'ouvre dans le navigateur.
-fn linked(ui: &mut egui::Ui, text: &str, font: FontId, color: Color32) {
-    let links = zogmate_proto::find_web_links(text);
+/// Un texte de message, sélectionnable, avec ses émojis en couleur. Un clic
+/// sur une adresse web l'ouvre dans le navigateur ; un clic sur une personne
+/// taguée rend son rang dans `people`.
+pub fn message(ui: &mut egui::Ui, text: &str, people: &[super::mentions::Person]) -> Option<usize> {
+    let p = pal();
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let ink = ui.visuals().text_color();
+    // Sans marque, rien à mettre en forme : c'est le cas le plus courant.
+    if !text.contains(['*', '_', '~', '`', '>']) {
+        return linked(ui, text, &[], font, ink, people);
+    }
+    let blocks = ui.memory_mut(|m| m.caches.cache::<Formatted>().get(text));
+    let mut clicked = None;
+    for block in blocks.iter() {
+        let styles = &block.styles;
+        let hit = match block.kind {
+            BlockKind::Text => linked(ui, &block.text, styles, font.clone(), ink, people),
+            BlockKind::Quote => {
+                let margin = egui::Margin {
+                    left: 12,
+                    ..Default::default()
+                };
+                let shown = egui::Frame::new().inner_margin(margin).show(ui, |ui| {
+                    let ink = super::theme::mix(p.text, p.dim, 0.45);
+                    linked(ui, &block.text, styles, font.clone(), ink, people)
+                });
+                let mut bar = shown.response.rect;
+                bar.set_width(3.0);
+                ui.painter().rect_filled(bar, 1.5, p.dim);
+                shown.inner
+            }
+            BlockKind::Code => {
+                code_block(ui, &block.text, font.size);
+                None
+            }
+        };
+        clicked = clicked.or(hit);
+    }
+    clicked
+}
+
+/// Messages mis en forme, gardés d'une image à l'autre.
+type Formatted = egui::util::cache::FrameCache<Arc<Vec<Block>>, Formatter>;
+
+#[derive(Default)]
+struct Formatter;
+
+impl egui::util::cache::ComputerMut<&str, Arc<Vec<Block>>> for Formatter {
+    fn compute(&mut self, text: &str) -> Arc<Vec<Block>> {
+        Arc::new(zogmate_proto::format::format_text(text))
+    }
+}
+
+/// Bloc de code, avec un bouton pour le copier au survol.
+fn code_block(ui: &mut egui::Ui, code: &str, size: f32) {
+    let p = pal();
+    let shown = egui::Frame::new()
+        .fill(p.rail)
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(10, 7))
+        .show(ui, |ui| {
+            ui.set_width((ui.available_width() - 6.0).max(40.0));
+            paragraph_in(ui, code, FontId::monospace(size * 0.92), p.text);
+        });
+    let area = shown.response.rect;
+    if ui.rect_contains_pointer(area) {
+        let corner = egui::pos2(area.right() - 28.0, area.top() + 3.0);
+        let spot = egui::Rect::from_min_size(corner, egui::Vec2::splat(25.0));
+        let r = ui
+            .interact(spot, shown.response.id.with("copier"), egui::Sense::click())
+            .on_hover_text(tr("Copier le code"));
+        let fill = if r.hovered() { p.hover } else { p.raised };
+        ui.painter().rect_filled(spot, 6.0, fill);
+        super::icons::paint(
+            ui.painter(),
+            super::icons::COPY,
+            spot.center(),
+            15.0,
+            p.text,
+        );
+        if r.clicked() {
+            ui.ctx().copy_text(code.to_string());
+        }
+    }
+}
+
+fn paragraph_in(ui: &mut egui::Ui, text: &str, font: FontId, color: Color32) {
+    let laid = layout(ui, text, font, color, ui.available_width());
+    let r = ui.add(egui::Label::new(laid.galley.clone()).selectable(true));
+    laid.paint(ui, r.rect.min);
+}
+
+fn linked(
+    ui: &mut egui::Ui,
+    text: &str,
+    styles: &[Styled],
+    font: FontId,
+    color: Color32,
+    people: &[super::mentions::Person],
+) -> Option<usize> {
+    let mut links: Vec<Link> = zogmate_proto::find_web_links(text)
+        .into_iter()
+        .map(|(range, url)| (range, Target::Web(url)))
+        .collect();
+    if text.contains('@') {
+        for (range, i) in zogmate_proto::find_mentions(text, people) {
+            if !links.iter().any(|(r, _)| r.contains(&range.start)) {
+                links.push((range, Target::Person(i, people[i].me)));
+            }
+        }
+        links.sort_by_key(|(range, _)| range.start);
+    }
+    // Dans du code, une adresse ou un « @ » n'est que du texte.
+    links.retain(|(link, _)| {
+        let mut code = styles.iter().filter(|(_, s)| s.code);
+        !code.any(|(r, _)| r.start < link.end && link.start < r.end)
+    });
     let width = ui.available_width();
-    let laid = layout_with(ui, text, &links, font, color, width);
+    let laid = layout_with(ui, text, &links, styles, font, color, width);
     let mut label = egui::Label::new(laid.galley.clone()).selectable(true);
     if !links.is_empty() {
         label = label.sense(egui::Sense::click());
@@ -359,7 +506,7 @@ fn linked(ui: &mut egui::Ui, text: &str, font: FontId, color: Color32) {
     let r = ui.add(label);
     laid.paint(ui, r.rect.min);
     if links.is_empty() {
-        return;
+        return None;
     }
     // L'adresse sous la souris, si elle y est vraiment (et pas au bout de la
     // ligne, dans le vide).
@@ -375,8 +522,12 @@ fn linked(ui: &mut egui::Ui, text: &str, font: FontId, color: Color32) {
         let mut found = links.iter().filter(|_| on_text);
         found.find(|(range, _)| range.contains(&byte))
     });
-    let Some((_, url)) = under else { return };
+    let (_, target) = under?;
     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    let url = match target {
+        Target::Web(url) => url,
+        Target::Person(i, _) => return r.clicked().then_some(*i),
+    };
     if r.clicked() {
         let _ = open::that_detached(url);
     }
@@ -386,6 +537,7 @@ fn linked(ui: &mut egui::Ui, text: &str, font: FontId, color: Color32) {
             ui.close();
         }
     });
+    None
 }
 
 /// Coupe un texte (avec « … ») pour qu'il tienne sur une ligne de `width`.
@@ -470,7 +622,7 @@ pub fn paragraph(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) -> eg
 
 /// Texte de plusieurs lignes dont les adresses web s'ouvrent d'un clic.
 pub fn rich(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) {
-    linked(ui, text, FontId::proportional(size), color);
+    linked(ui, text, &[], FontId::proportional(size), color, &[]);
 }
 
 /// Ligne de menu dont le texte peut contenir des émojis.
