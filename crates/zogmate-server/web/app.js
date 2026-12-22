@@ -347,10 +347,8 @@ function onControl(m) {
       if (v.reactions.length) S.reactions.set(v.id, v.reactions); else S.reactions.delete(v.id);
       const row = document.querySelector(`#messages .msg[data-id="${v.id}"]`);
       if (row) {
-        const box = $('messages');
-        const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
         row.querySelector('.content').append(reactionsEl(v.id));
-        if (stick) box.scrollTop = box.scrollHeight;
+        followChat();
       }
       break;
     }
@@ -1307,6 +1305,21 @@ function renderTabs() {
   $('chat-input').placeholder = S.tab === 'c' ? `Écrire dans ${tabLabel('c')}…` : S.tab === 's' ? 'Écrire dans Global…' : `Écrire à ${tabLabel(S.tab)}…`;
 }
 
+// Le tchat suit le dernier message tant qu'on ne remonte pas la conversation :
+// message reçu, image qui finit de se charger, partage d'écran qui prend la place.
+let following = true, lastTop = 0;
+function followChat() {
+  const box = $('messages');
+  if (following) box.scrollTop = box.scrollHeight;
+}
+$('messages').addEventListener('scroll', () => {
+  const box = $('messages');
+  if (box.scrollHeight - box.scrollTop - box.clientHeight < 80) following = true;
+  else if (box.scrollTop < lastTop) following = false;
+  lastTop = box.scrollTop;
+});
+new ResizeObserver(followChat).observe($('messages'));
+
 let lastAuthor = null; // regroupe les messages successifs d'un même auteur
 function renderChat() {
   const box = $('messages');
@@ -1319,7 +1332,8 @@ function renderChat() {
       : S.tab === 'c' ? "Aucun message pour l'instant. Dites bonjour !" : "Aucun message privé pour l'instant."));
   }
   for (const m of lines) appendLine(m, false);
-  box.scrollTop = box.scrollHeight;
+  following = true;
+  followChat();
 }
 
 function linkify(parent, text) {
@@ -1343,19 +1357,18 @@ function fmtTime(secs) {
   return `${d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })} ${hm}`;
 }
 
-function attachment(file, box, stick) {
+function attachment(file) {
   const url = `${api(`file/${file.id}`)}?t=${S.token}`;
-  const scroll = () => { if (stick) box.scrollTop = box.scrollHeight; };
   if (['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp'].includes(file.mime)) {
     const img = el('img'); img.src = url; img.alt = file.name; img.loading = 'lazy';
     img.title = `${file.name} (cliquer pour ouvrir)`;
     img.onclick = () => window.open(url, '_blank', 'noopener');
-    img.onload = scroll;
+    img.onload = followChat;
     return img;
   }
   if (['video/mp4', 'video/webm'].includes(file.mime)) {
     const v = el('video'); v.src = url; v.controls = true; v.preload = 'metadata'; v.title = file.name;
-    v.onloadedmetadata = scroll;
+    v.onloadedmetadata = followChat;
     return v;
   }
   const audioOk = ['audio/mpeg', 'audio/ogg', 'audio/wav', 'audio/flac', 'audio/aac'].includes(file.mime);
@@ -1378,7 +1391,7 @@ function attachment(file, box, stick) {
 
 function appendLine(m, scroll) {
   const box = $('messages');
-  const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  if (scroll && m.from === S.me) following = true;
   const hint = box.querySelector('.empty');
   if (hint) hint.remove();
   if (m.sys !== undefined) {
@@ -1399,7 +1412,7 @@ function appendLine(m, scroll) {
       content.append(head);
     }
     if (m.text) { const body = el('div', 'body'); linkify(body, m.text); content.append(body); }
-    if (m.file) content.append(attachment(m.file, box, stick || m.from === S.me));
+    if (m.file) content.append(attachment(m.file));
     if (m.id) { row.dataset.id = m.id; content.append(reactionsEl(m.id)); }
     row.append(gutter, content);
     // Outils au survol : réagir, copier, supprimer (ses messages, ou tous avec le droit de modération).
@@ -1431,7 +1444,7 @@ function appendLine(m, scroll) {
     }
     box.append(row);
   }
-  if (scroll && (stick || m.from === S.me)) box.scrollTop = box.scrollHeight;
+  if (scroll) followChat();
 }
 
 // --- Réactions : un émoji posé sur un message, retiré d'un second clic ------------------------

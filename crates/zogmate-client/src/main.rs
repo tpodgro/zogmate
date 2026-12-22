@@ -12,6 +12,8 @@ mod calls;
 mod emoji;
 #[path = "gui/extras.rs"]
 mod extras;
+#[path = "gui/follow.rs"]
+mod follow;
 #[path = "gui/host.rs"]
 mod host;
 #[path = "gui/host_ui.rs"]
@@ -350,6 +352,7 @@ struct App {
     logo: egui::TextureHandle,
     ptt_button: bool,
     scroll_to_bottom: bool,
+    follow: follow::Follow,
     /// Lancé depuis un lien d'invitation : connexion directe.
     auto_connect: bool,
     /// Identité de cet ordinateur (d'où vient le tag `pseudo#TAG`).
@@ -499,6 +502,7 @@ impl App {
             logo,
             ptt_button: false,
             scroll_to_bottom: false,
+            follow: Default::default(),
             auto_connect,
             my_identity,
             confirm_leave: false,
@@ -3084,7 +3088,9 @@ impl App {
             });
 
         // Messages.
-        let stick = std::mem::take(&mut self.scroll_to_bottom);
+        if std::mem::take(&mut self.scroll_to_bottom) {
+            self.follow.resume();
+        }
         let Some(v) = &self.view else { return };
         let lines: &[Line] = match v.tab {
             ChatTab::Dm(id) => v.dms.get(&id).map(|d| d.lines.as_slice()).unwrap_or(&[]),
@@ -3115,7 +3121,8 @@ impl App {
         let area = egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .stick_to_bottom(true);
-        area.show(ui, |ui| {
+        let image_h = follow::image_height(ui.available_height());
+        let shown = area.show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 3.0;
             if lines.is_empty() {
                 ui.add_space(30.0);
@@ -3167,7 +3174,14 @@ impl App {
                                     emoji::label(ui, &m.text);
                                 }
                                 if let Some(f) = &m.file {
-                                    draw_attachment(ui, f, images, video, &mut file_actions);
+                                    draw_attachment(
+                                        ui,
+                                        f,
+                                        image_h,
+                                        images,
+                                        video,
+                                        &mut file_actions,
+                                    );
                                 }
                                 if let Some(list) = reactions.get(&m.id)
                                     && let Some(e) =
@@ -3191,13 +3205,8 @@ impl App {
                 }
             }
             ui.add_space(6.0);
-            if stick {
-                ui.scroll_to_cursor_animation(
-                    Some(egui::Align::BOTTOM),
-                    egui::style::ScrollAnimation::none(),
-                );
-            }
         });
+        self.follow.update(ui.ctx(), shown);
         // Outils du message survolé : réagir, copier, supprimer.
         let mut react_open: Option<u64> = None;
         if let Some((rect, m)) = pinned_msg.or(hovered_msg) {
@@ -4912,6 +4921,7 @@ enum FileAct {
 fn draw_attachment(
     ui: &mut egui::Ui,
     f: &FileInfo,
+    max_height: f32,
     images: &HashMap<String, ImgState>,
     playing: &mut Option<player::VideoUi>,
     actions: &mut Vec<(FileAct, FileInfo)>,
@@ -4927,7 +4937,7 @@ fn draw_attachment(
                 };
                 // Taille fixe : par défaut, egui réduit l'image à la hauteur encore
                 // libre sous les messages, jusqu'à la faire disparaître.
-                let size = egui::vec2(ui.available_width().min(420.0), 280.0);
+                let size = egui::vec2(ui.available_width().min(420.0), max_height);
                 let img = egui::Image::from_bytes(format!("bytes://{}{ext}", f.id), bytes.clone())
                     .fit_to_exact_size(size)
                     .corner_radius(6)
@@ -5978,7 +5988,14 @@ mod tests {
                         for f in &files {
                             let row = ui.horizontal_top(|ui| {
                                 ui.vertical(|ui| {
-                                    draw_attachment(ui, f, &images, &mut None, &mut Vec::new());
+                                    draw_attachment(
+                                        ui,
+                                        f,
+                                        280.0,
+                                        &images,
+                                        &mut None,
+                                        &mut Vec::new(),
+                                    );
                                 });
                             });
                             heights.push(row.response.rect.height());

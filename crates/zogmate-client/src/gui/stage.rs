@@ -490,7 +490,7 @@ impl App {
             (avail.y - 6.0).max(120.0)
         } else {
             (avail.y * self.settings.stage_height.clamp(0.2, 0.85))
-                .min(avail.y - 150.0)
+                .min(avail.y - 230.0)
                 .max(140.0)
         };
         let (area, _) = ui.allocate_exact_size(egui::vec2(avail.x, height), egui::Sense::hover());

@@ -5582,7 +5582,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zogmate-client"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "anyhow",
  "arboard",
@@ -5630,7 +5630,7 @@ dependencies = [
 
 [[package]]
 name = "zogmate-proto"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "anyhow",
  "bytes",
@@ -5643,7 +5643,7 @@ dependencies = [
 
 [[package]]
 name = "zogmate-server"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "anyhow",
  "bytes",
