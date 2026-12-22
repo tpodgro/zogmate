@@ -127,9 +127,16 @@ honnêtement :
 
 **What's new in this version**
 
-> Pick a screen or a single application to share, with its sound. Watch
-> several streams at once in a customizable split view. Pair several devices
-> to one account. The app is now available in English and French.
+> CHAT: tag someone with @, format text (bold, italic, quotes, code), edit
+> your messages, react with emoji, pin messages, send disappearing or
+> sensitive messages.
+> VOICE: whisper to one person with a key, custom shortcuts to mute the
+> microphone or the sound, soundboard, crackling fixed.
+> STREAMS: up to 60 frames per second, change the shared window without
+> stopping, watch from another channel in a floating window.
+> SERVERS: profiles, banners, channel descriptions, locked channels, Do not
+> disturb, automatic AFK channel, custom roles.
+> New notification sounds and a lighter, clearer interface.
 
 **Product features**
 
@@ -202,10 +209,16 @@ open source, team chat
 
 **Nouveautés de cette version**
 
-> Choisissez un écran ou une seule application à partager, avec son audio.
-> Regardez plusieurs flux à la fois dans un écran partagé réglable. Appairez
-> plusieurs appareils sur un même compte. L'application existe maintenant en
-> français et en anglais.
+> TCHAT : taguez quelqu'un avec @, mettez en forme (gras, italique, citation,
+> code), modifiez vos messages, réagissez avec un émoji, épinglez, envoyez des
+> messages éphémères ou sensibles.
+> VOIX : chuchotez à une personne avec une touche, choisissez vos raccourcis
+> pour couper le micro ou le son, soundboard, grésillements corrigés.
+> STREAMS : jusqu'à 60 images par seconde, changement de fenêtre sans couper
+> le partage, visionnage depuis un autre canal dans une fenêtre flottante.
+> SERVEURS : profils, bannières, descriptions de canal, canaux verrouillés,
+> « Ne pas déranger », canal AFK automatique, rôles sur mesure.
+> Nouveaux sons de notification, interface plus claire et plus légère.
 
 **Fonctionnalités**
 
