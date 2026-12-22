@@ -1,9 +1,8 @@
 name: Release
 
 # Une étiquette vX.Y.Z fabrique les fichiers à télécharger sur les machines de
-# GitHub et publie la version. C'est cette origine vérifiable que demande
-# SignPath Foundation pour signer ; la signature se branche plus bas une fois
-# le projet accepté.
+# GitHub et publie la version. Seul le paquet du Microsoft Store est signé, par
+# Microsoft, après validation.
 # Peut aussi se lancer à la main : onglet Actions, Release, « Run workflow »,
 # en indiquant le numéro de version (par exemple 0.8.0).
 on:
@@ -50,29 +49,10 @@ jobs:
           MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
           MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
         run: installer/msix/build.ps1 -Version $env:TAG.TrimStart('v') -Out dist/Zogmate-Store.msix
-      - name: Fichiers non signés
-        id: unsigned
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: windows
           path: dist/
-
-      # --- Signature par SignPath Foundation -------------------------------
-      # À activer une fois le projet accepté : renseigner les variables du
-      # dépôt SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG,
-      # SIGNPATH_POLICY_SLUG et le secret SIGNPATH_API_TOKEN. Chaque demande
-      # reste à approuver à la main dans SignPath.
-      - name: Signature (SignPath)
-        if: vars.SIGNPATH_ORGANIZATION_ID != ''
-        uses: signpath/github-action-submit-signing-request@v1
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
-          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
-          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
-          wait-for-completion: true
-          output-artifact-directory: dist/signed
 
   linux:
     runs-on: ubuntu-latest

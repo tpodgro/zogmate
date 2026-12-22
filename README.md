@@ -2,7 +2,7 @@
 
 # Zogmate
 
-**Site : <https://tpodgro.github.io/zogmate/>**
+**Site : <https://tpodgro.github.io/zogmate/>** · **[Microsoft Store](https://apps.microsoft.com/detail/9PPCV5705M6T)**
 
 **Chat vocal léger, 100 % libre, écrit en Rust.** L'esprit de TeamSpeak : un
 serveur que vous hébergez vous-même, une voix de haute qualité et très peu de
@@ -145,10 +145,15 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
 
 ## Installer (Windows)
 
-Téléchargez [`Zogmate-Setup.exe`](https://github.com/tpodgro/zogmate/releases/latest/download/Zogmate-Setup.exe) et lancez-le. Il installe l'application, crée les
+Le plus simple : **[Zogmate sur le Microsoft Store](https://apps.microsoft.com/detail/9PPCV5705M6T)**.
+Cette version est signée par Microsoft, s'installe sans avertissement et se met
+à jour toute seule.
+
+Sinon, téléchargez [`Zogmate-Setup.exe`](https://github.com/tpodgro/zogmate/releases/latest/download/Zogmate-Setup.exe) et lancez-le. Il installe l'application, crée les
 raccourcis et, si vous cochez « Serveur », ajoute la règle de pare-feu.
 
-Les exécutables ne sont pas signés : Windows SmartScreen peut afficher
+L'installeur et la version portable ne sont pas signés (un certificat coûte
+plusieurs centaines d'euros, pour un logiciel gratuit) : Windows SmartScreen peut afficher
 « Windows a protégé votre ordinateur ». Cliquez sur *Informations
 complémentaires* puis *Exécuter quand même*.
 
@@ -561,23 +566,18 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - [ ] Relais optionnel pour les appels quand aucune des deux box ne s'ouvre
 - [x] Recherche de GIF en ligne, émojis en couleur
 - [ ] Qualité du partage d'écran réglable par celui qui regarde
-- [ ] Signature des exécutables Windows, mises à jour automatiques
 - [ ] Applications mobiles
 
-## Code signing policy
+## Origine des fichiers
 
-Free code signing provided by [SignPath.io](https://signpath.io), certificate
-by [SignPath Foundation](https://signpath.org) (candidature en préparation : tant
-qu'elle n'est pas acceptée, les exécutables Windows ne sont pas signés).
-
-- Les exécutables signés sont fabriqués par GitHub Actions à partir de ce
-  dépôt (`.github/workflows/release.yml`), jamais sur un poste personnel.
-- Rôles : auteurs (committers) et relecteurs, les propriétaires de ce dépôt ;
-  approbateur de chaque signature, le propriétaire du dépôt. Toute
-  contribution extérieure est relue avant d'être fusionnée.
-- Confidentialité : ce programme ne transmet aucune information à des
-  systèmes en réseau sauf à la demande de l'utilisateur. Détail dans
-  [PRIVACY.md](PRIVACY.md).
+- Tous les fichiers publiés, paquet du Microsoft Store compris, sont fabriqués
+  par GitHub Actions à partir de ce dépôt (`.github/workflows/release.yml`),
+  jamais sur un poste personnel.
+- La version du Microsoft Store est signée par Microsoft. L'installeur et la
+  version portable ne sont pas signés ; GitHub affiche l'empreinte SHA-256 de
+  chaque fichier sur la page des versions.
+- Toute contribution extérieure est relue avant d'être fusionnée.
+- Aucune télémétrie. Détail dans [PRIVACY.md](PRIVACY.md).
 
 ## Licence
 
