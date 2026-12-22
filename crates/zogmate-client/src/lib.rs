@@ -2,6 +2,7 @@
 
 pub mod account;
 pub mod audio;
+mod dsp;
 pub mod friendcode;
 pub mod giphy;
 mod jitter;

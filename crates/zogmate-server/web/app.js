@@ -210,8 +210,7 @@ function leave(reason) {
   if (S.ws) { try { S.ws.close(); } catch { /* déjà fermé */ } }
   S.ws = null;
   stopMic();
-  for (const p of peers.values()) { try { p.dec.close(); } catch { /* déjà fermé */ } }
-  peers.clear();
+  for (const id of [...peers.keys()]) dropPeer(id);
   closeViewer();
   closeMenu();
   $('app').hidden = true;
@@ -287,6 +286,7 @@ function onControl(m) {
       S.friendRequests = S.friendRequests.filter((id) => id !== v.id);
       S.sentRequests.delete(v.id);
       S.talking.delete(v.id);
+      dropPeer(v.id);
       if (S.watching === v.id) closeViewer();
       renderAll(); break;
     }
@@ -1703,28 +1703,30 @@ function peer(id) {
   const c = S.clients.get(id);
   gain.gain.value = ((c && S.userVolume[c.identity]) ?? 100) / 100;
   gain.connect(master);
-  p = { gain, next: 0, ts: 0, timer: 0, dec: null };
+  const play = new AudioWorkletNode(audio, 'zog-play', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1] });
+  play.connect(gain);
+  p = { gain, play, ts: 0, timer: 0, dec: null };
   p.dec = new AudioDecoder({
     output: (ad) => {
       const pcm = pcmOf(ad);
-      const rate = ad.sampleRate;
       ad.close();
-      const buf = audio.createBuffer(1, pcm.length, rate);
-      buf.getChannelData(0).set(pcm);
-      const src = audio.createBufferSource();
-      src.buffer = buf;
-      src.connect(p.gain);
-      const now = audio.currentTime;
-      // Petit tampon anti-gigue : 60 ms d'avance, recalé si on a pris du retard ou trop d'avance.
-      if (p.next < now + 0.005 || p.next > now + 0.6) p.next = now + 0.06;
-      src.start(p.next);
-      p.next += buf.duration;
+      play.port.postMessage(pcm, [pcm.buffer]);
     },
-    error: () => { peers.delete(id); },
+    error: () => dropPeer(id),
   });
   p.dec.configure({ codec: 'opus', sampleRate: 48000, numberOfChannels: 1 });
   peers.set(id, p);
   return p;
+}
+
+function dropPeer(id) {
+  const p = peers.get(id);
+  if (!p) return;
+  peers.delete(id);
+  try { p.dec.close(); } catch { /* déjà fermé */ }
+  p.play.port.postMessage('close');
+  p.play.disconnect();
+  p.gain.disconnect();
 }
 
 // --- Chuchotement : la voix ne va qu'à une personne, tant que la touche est tenue ---------
@@ -1770,7 +1772,7 @@ function setTalking(id, on) {
 }
 
 function onVoice(data) {
-  if (S.deafened || !audio || data.length < 8) return;
+  if (S.deafened || !audioReady || data.length < 8) return;
   const dv = new DataView(data.buffer, data.byteOffset);
   const sender = dv.getUint32(1, true);
   const flags = data[7];
@@ -1780,8 +1782,10 @@ function onVoice(data) {
     try {
       p.dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: p.ts, duration: 20000, data: opus }));
       p.ts += 20000;
-    } catch { peers.delete(sender); }
+    } catch { dropPeer(sender); }
   }
+  // Fin de la prise de parole : ce qui reste est joué jusqu'au bout, puis en fondu.
+  if ((flags & FLAG_END) && p.dec.state === 'configured') p.dec.flush().then(() => p.play.port.postMessage('end'), () => {});
   setTalking(sender, !(flags & FLAG_END));
   if (flags & FLAG_WHISPER) {
     const was = isWhispering(sender);
@@ -1799,11 +1803,15 @@ let mic = null; // { stream, node, enc }
 let seq = 0, encTs = 0, hang = 0, talking = false, pttDown = false, whispering = false;
 const flagQueue = [];
 
+let worklets = null, audioReady = false; // modules de worklet.js chargés
+
 async function startAudio() {
   if (!audio) {
     audio = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
     master = audio.createGain();
     master.connect(audio.destination);
+    worklets = audio.audioWorklet.addModule('worklet.js').then(() => { audioReady = true; });
+    worklets.catch(() => {});
   }
   master.gain.value = S.settings.volume / 100;
   if (audio.state !== 'running') await audio.resume();
@@ -1817,7 +1825,7 @@ async function startMic() {
   }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
-    await audio.audioWorklet.addModule('worklet.js');
+    await worklets;
     const src = audio.createMediaStreamSource(stream);
     const node = new AudioWorkletNode(audio, 'zog-capture', { numberOfInputs: 1, numberOfOutputs: 1 });
     const sink = audio.createGain();
@@ -1893,6 +1901,15 @@ function onMicFrame(frame, rms) {
   whispering = whisper;
   // La dernière trame d'une prise de parole porte le drapeau de fin.
   flagQueue.push((want ? 0 : FLAG_END) | (whisper ? FLAG_WHISPER : 0));
+  // Première et dernière trames en fondu : une coupure nette s'entend comme un clic.
+  // Opus rend le son avec 6,5 ms de retard : la fin doit être muette avant le
+  // bout de la trame, sinon le fondu n'arrive jamais chez les autres.
+  const fade = 240;
+  if (!talking) for (let i = 0; i < fade; i++) frame[i] *= i / fade;
+  if (!want) {
+    const end = frame.length - 360;
+    for (let i = 0; i < frame.length - end + fade; i++) frame[end - fade + i] *= Math.max(0, 1 - i / fade);
+  }
   if (want !== talking) { talking = want; setTalking(S.me, want); }
   try {
     mic.enc.encode(new AudioData({ format: 'f32-planar', sampleRate: 48000, numberOfFrames: frame.length, numberOfChannels: 1, timestamp: encTs, data: frame }));

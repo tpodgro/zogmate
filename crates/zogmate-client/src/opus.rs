@@ -137,6 +137,13 @@ impl Decoder {
         Ok(Self { st })
     }
 
+    /// Repart de zéro (nouvelle prise de parole : l'encodeur a fait de même).
+    pub fn reset(&mut self) {
+        unsafe {
+            ffi::opus_decoder_ctl!(self.st, ffi::OPUS_RESET_STATE,);
+        }
+    }
+
     /// Décode un paquet. `None` = paquet perdu (dissimulation de perte).
     /// `fec` = reconstruire la trame *précédente* à partir des données FEC du paquet.
     pub fn decode(
@@ -199,5 +206,57 @@ mod tests {
         assert!(energy > 1e9, "le signal décodé est trop faible");
         // Perte de paquet : la dissimulation doit produire une trame complète.
         assert_eq!(dec.decode(None, false, &mut out).unwrap(), FRAME_SAMPLES);
+    }
+
+    /// Une voix dont un paquet sur dix manque : rien ne doit sortir plus fort
+    /// que la même voix reçue en entier.
+    #[test]
+    fn a_lost_packet_never_bangs() {
+        for (bitrate, fec) in [
+            (24_000, false),
+            (24_000, true),
+            (48_000, false),
+            (48_000, true),
+            (128_000, false),
+        ] {
+            let mut encoder = Encoder::new(bitrate).unwrap();
+            let mut decoder = Decoder::new().unwrap();
+            let mut packets = Vec::new();
+            for f in 0..200 {
+                let mut pcm = [0i16; FRAME_SAMPLES];
+                for (i, s) in pcm.iter_mut().enumerate() {
+                    let t = (f * FRAME_SAMPLES + i) as f32 / SAMPLE_RATE as f32;
+                    // Fondamentale et harmoniques, avec un rythme de syllabes.
+                    let voice: f32 = (1..18)
+                        .map(|h| (t * 130.0 * h as f32 * std::f32::consts::TAU).sin() / h as f32)
+                        .sum();
+                    let syllable = 0.6 + 0.4 * (t * 4.0 * std::f32::consts::TAU).sin();
+                    *s = (voice * syllable * 4_000.0) as i16;
+                }
+                let mut packet = [0u8; MAX_OPUS_PACKET];
+                let n = encoder.encode(&pcm, &mut packet).unwrap();
+                packets.push(packet[..n].to_vec());
+            }
+            let mut pcm = [0i16; FRAME_SAMPLES];
+            let mut whole = Decoder::new().unwrap();
+            let mut loudest = 0;
+            for packet in &packets {
+                whole.decode(Some(packet), false, &mut pcm).unwrap();
+                loudest = loudest.max(pcm.iter().map(|s| (*s as i32).abs()).max().unwrap());
+            }
+            for f in 0..199 {
+                if f % 10 == 5 {
+                    let next = fec.then(|| packets[f + 1].as_slice());
+                    decoder.decode(next, fec, &mut pcm).unwrap();
+                } else {
+                    decoder.decode(Some(&packets[f]), false, &mut pcm).unwrap();
+                }
+                let peak = pcm.iter().map(|s| (*s as i32).abs()).max().unwrap();
+                assert!(
+                    peak < loudest * 3 / 2,
+                    "{bitrate} bit/s, FEC {fec}, trame {f} : {peak} pour une voix à {loudest}"
+                );
+            }
+        }
     }
 }

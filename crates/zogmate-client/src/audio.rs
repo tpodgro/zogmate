@@ -11,6 +11,7 @@
 //! Les rappels cpal (temps réel) ne font que copier dans / hors d'anneaux sans
 //! verrou : tout le travail coûteux se fait dans deux threads dédiés.
 
+use crate::dsp::{self, Limiter, Resampler};
 use crate::jitter::{JitterBuffer, Next};
 use crate::opus::{Decoder, Encoder};
 use anyhow::{Context, Result, anyhow};
@@ -19,7 +20,9 @@ use cpal::{FromSample, SampleFormat, SizedSample};
 use ringbuf::HeapRb;
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{
+    AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering,
+};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use zogmate_proto::{
@@ -239,6 +242,10 @@ pub struct Speaker {
     jitter: JitterBuffer,
     decoder: Option<Decoder>,
     last_seen: Instant,
+    /// Dernier échantillon joué, pour finir en douceur.
+    last: f32,
+    /// Une prise de parole est en cours de lecture.
+    live: bool,
 }
 
 impl Speaker {
@@ -247,7 +254,59 @@ impl Speaker {
             jitter: JitterBuffer::default(),
             decoder: Decoder::new().ok(),
             last_seen: Instant::now(),
+            last: 0.0,
+            live: false,
         }
+    }
+
+    /// Trame suivante de ce locuteur. Renvoie vrai s'il parle ; `out` est
+    /// alors à mixer, comme au moment où il vient de se taire (`None` : rien
+    /// à jouer).
+    fn render(&mut self, out: &mut [f32; FRAME_SAMPLES], controls: &Controls) -> Option<bool> {
+        let decoder = self.decoder.as_mut()?;
+        let next = self.jitter.pop();
+        if next == Next::Silent {
+            if !self.live {
+                return None;
+            }
+            self.live = false;
+            dsp::tail(out, self.last);
+            self.last = 0.0;
+            return Some(false);
+        }
+        let starting = !std::mem::replace(&mut self.live, true);
+        if starting {
+            decoder.reset();
+        }
+        let mut pcm = [0i16; FRAME_SAMPLES];
+        let mut decode = |packet: Option<&[u8]>, fec, out: &mut [f32; FRAME_SAMPLES]| {
+            // Paquet illisible : silence plutôt que la trame précédente.
+            if decoder.decode(packet, fec, &mut pcm).is_err() {
+                pcm.fill(0);
+            }
+            for (o, p) in out.iter_mut().zip(&pcm) {
+                *o = *p as f32 / 32768.0;
+            }
+        };
+        match next {
+            Next::Silent => return None,
+            Next::Frame(data) => decode(Some(&data), false, out),
+            Next::Merge(first, second) => {
+                let mut end = [0f32; FRAME_SAMPLES];
+                decode(Some(&first), false, out);
+                decode(Some(&second), false, &mut end);
+                dsp::crossfade(out, &end);
+            }
+            Next::Lost { next } => {
+                controls.lost_frames.fetch_add(1, Ordering::Relaxed);
+                decode(next.as_deref(), next.is_some(), out)
+            }
+        }
+        if starting {
+            dsp::fade_in(out);
+        }
+        self.last = out[FRAME_SAMPLES - 1];
+        Some(true)
     }
 }
 
@@ -344,12 +403,13 @@ pub fn start(
         }
     } else {
         let device = find_device(false, &opts.output_device)?;
-        let (stream, prod, rate) = open_output(&device)?;
+        let (stream, prod, rate, needs) = open_output(&device)?;
         streams.push(stream);
         Sink::Device {
             prod,
             resampler: Resampler::new(SAMPLE_RATE, rate),
-            target: (rate as usize * 40) / 1000,
+            rate: rate as usize,
+            needs,
             scratch: Vec::with_capacity(FRAME_SAMPLES * 4),
         }
     };
@@ -430,7 +490,7 @@ pub fn play_standalone(device: Option<String>, sound: crate::sounds::Sound, volu
         let run = || -> Result<()> {
             use cpal::traits::StreamTrait;
             let device = find_device(false, &device)?;
-            let (stream, mut prod, rate) = open_output(&device)?;
+            let (stream, mut prod, rate, _) = open_output(&device)?;
             stream.play()?;
             let data = sound.render();
             if data.is_empty() {
@@ -459,7 +519,16 @@ pub fn play_standalone(device: Option<String>, sound: crate::sounds::Sound, volu
     });
 }
 
-fn open_output(device: &cpal::Device) -> Result<(cpal::Stream, Prod, u32)> {
+/// Ce que la carte son réclame, mesuré pendant la lecture.
+#[derive(Default)]
+struct OutputNeeds {
+    /// Plus gros bloc demandé d'un coup, en échantillons.
+    block: AtomicUsize,
+    /// Fois où il n'y avait plus rien à lui donner.
+    underruns: AtomicU32,
+}
+
+fn open_output(device: &cpal::Device) -> Result<(cpal::Stream, Prod, u32, Arc<OutputNeeds>)> {
     let supported = device
         .default_output_config()
         .context("configuration de la sortie")?;
@@ -467,82 +536,61 @@ fn open_output(device: &cpal::Device) -> Result<(cpal::Stream, Prod, u32)> {
     let config: cpal::StreamConfig = supported.into();
     let rate = config.sample_rate;
     let (prod, cons) = HeapRb::<f32>::new(rate as usize / 2).split();
+    let needs = Arc::new(OutputNeeds::default());
     let stream = match format {
-        SampleFormat::F32 => build_output::<f32>(device, config, cons),
-        SampleFormat::I16 => build_output::<i16>(device, config, cons),
-        SampleFormat::I32 => build_output::<i32>(device, config, cons),
-        SampleFormat::U16 => build_output::<u16>(device, config, cons),
-        SampleFormat::U8 => build_output::<u8>(device, config, cons),
+        SampleFormat::F32 => build_output::<f32>(device, config, cons, needs.clone()),
+        SampleFormat::I16 => build_output::<i16>(device, config, cons, needs.clone()),
+        SampleFormat::I32 => build_output::<i32>(device, config, cons, needs.clone()),
+        SampleFormat::U16 => build_output::<u16>(device, config, cons, needs.clone()),
+        SampleFormat::U8 => build_output::<u8>(device, config, cons, needs.clone()),
         other => Err(anyhow!("format d'échantillon non géré : {other}")),
     }?;
-    Ok((stream, prod, rate))
+    Ok((stream, prod, rate, needs))
 }
 
 fn build_output<T>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
     mut cons: Cons,
+    needs: Arc<OutputNeeds>,
 ) -> Result<cpal::Stream>
 where
     T: SizedSample + FromSample<f32>,
 {
     let channels = config.channels as usize;
+    // 5 ms pour s'éteindre ou revenir quand les données manquent, au lieu d'un
+    // saut brutal qui claque.
+    let fade = 200.0 / config.sample_rate as f32;
+    let (mut last, mut gain) = (0f32, 0f32);
+    let mut dry = true;
     let stream = device.build_output_stream(
         config,
         move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+            needs
+                .block
+                .fetch_max(data.len() / channels, Ordering::Relaxed);
             for frame in data.chunks_mut(channels) {
-                let s = T::from_sample_(cons.try_pop().unwrap_or(0.0));
-                frame.fill(s);
+                match cons.try_pop() {
+                    Some(s) => {
+                        last = s;
+                        gain = (gain + fade).min(1.0);
+                        dry = false;
+                    }
+                    None => {
+                        gain = (gain - fade).max(0.0);
+                        if !dry {
+                            dry = true;
+                            needs.underruns.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                }
+                frame.fill(T::from_sample_(last * gain));
             }
         },
         |e| tracing::warn!("erreur haut-parleurs : {e}"),
         None,
     )?;
     Ok(stream)
-}
-
-// ---------------------------------------------------------------------------
-// Rééchantillonnage linéaire (léger, suffisant pour la voix ; inactif quand le
-// périphérique tourne déjà à 48 kHz, ce qui est le cas le plus courant).
-// ---------------------------------------------------------------------------
-
-pub struct Resampler {
-    step: f64,
-    pos: f64,
-    last: f32,
-    passthrough: bool,
-}
-
-impl Resampler {
-    pub fn new(from: u32, to: u32) -> Self {
-        Self {
-            step: from as f64 / to as f64,
-            pos: 0.0,
-            last: 0.0,
-            passthrough: from == to,
-        }
-    }
-
-    pub fn process(&mut self, input: &[f32], out: &mut Vec<f32>) {
-        if self.passthrough {
-            out.extend_from_slice(input);
-            return;
-        }
-        if input.is_empty() {
-            return;
-        }
-        // Indice -1 = dernier échantillon du bloc précédent.
-        let at = |i: isize| if i < 0 { self.last } else { input[i as usize] };
-        let len = input.len() as f64;
-        while self.pos.floor() + 1.0 < len {
-            let i = self.pos.floor() as isize;
-            let frac = (self.pos - i as f64) as f32;
-            out.push(at(i) + (at(i + 1) - at(i)) * frac);
-            self.pos += self.step;
-        }
-        self.pos -= len;
-        self.last = input[input.len() - 1];
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -621,6 +669,8 @@ fn capture_thread(
     controls: Arc<Controls>,
     conn: quinn::Connection,
 ) {
+    raise_priority();
+    let mut limiter = Limiter::default();
     let mut denoiser = denoise.then(nnnoiseless::DenoiseState::new);
     let mut frame = [0f32; FRAME_SAMPLES];
     let mut scaled = [0f32; FRAME_SAMPLES];
@@ -690,6 +740,15 @@ fn capture_thread(
             .store(send && whisper, Ordering::Relaxed);
 
         if send || was_sending {
+            // Début et fin en douceur : relâcher la touche ou couper le micro au
+            // milieu d'un mot ferait sinon claquer le son chez les autres.
+            if !was_sending {
+                dsp::fade_in(&mut frame);
+            }
+            if !send {
+                dsp::fade_out(&mut frame);
+            }
+            limiter.process(&mut frame);
             for (p, f) in pcm.iter_mut().zip(frame.iter()) {
                 *p = (f.clamp(-1.0, 1.0) * 32767.0) as i16;
             }
@@ -727,7 +786,8 @@ enum Sink {
     Device {
         prod: Prod,
         resampler: Resampler,
-        target: usize,
+        rate: usize,
+        needs: Arc<OutputNeeds>,
         scratch: Vec<f32>,
     },
     Null {
@@ -735,9 +795,35 @@ enum Sink {
     },
 }
 
+impl Sink {
+    /// Échantillons à garder d'avance : 40 ms, davantage si la carte son
+    /// demande de gros blocs (Bluetooth) ou s'est déjà trouvée à court.
+    fn target(rate: usize, needs: &OutputNeeds) -> usize {
+        let block = needs.block.load(Ordering::Relaxed);
+        let shortages = needs.underruns.load(Ordering::Relaxed).min(8) as usize;
+        let wanted = (rate * 40 / 1000).max(block + rate * 25 / 1000) + shortages * rate / 100;
+        wanted.min(rate * 300 / 1000)
+    }
+}
+
+/// Le son passe avant le reste : un jeu qui occupe tout le processeur ne doit
+/// pas le hacher. Ces threads ne travaillent qu'une fraction de milliseconde.
+fn raise_priority() {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+        };
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    }
+}
+
 fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
     let mut mix = [0f32; FRAME_SAMPLES];
-    let mut pcm = [0i16; FRAME_SAMPLES];
+    let mut voice = [0f32; FRAME_SAMPLES];
+    let mut limiter = Limiter::default();
+    let mut last_gain = controls.volume();
+    raise_priority();
     let mut active = HashSet::new();
     let mut sounding = HashSet::new();
 
@@ -745,7 +831,9 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
         // On produit une trame quand la sortie en a besoin : c'est l'horloge
         // de la carte son qui cadence tout, sans dérive.
         let ready = match &mut sink {
-            Sink::Device { prod, target, .. } => prod.occupied_len() < *target,
+            Sink::Device {
+                prod, rate, needs, ..
+            } => prod.occupied_len() < Sink::target(*rate, needs),
             Sink::Null { next } => {
                 let now = Instant::now();
                 if now >= *next {
@@ -778,28 +866,16 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
             let mut sp = speakers.lock().unwrap();
             sp.retain(|_, s| s.last_seen.elapsed() < Duration::from_secs(30));
             for ((id, share), s) in sp.iter_mut() {
-                let Some(dec) = s.decoder.as_mut() else {
+                let Some(talking) = s.render(&mut voice, &controls) else {
                     continue;
                 };
-                let res = match s.jitter.pop() {
-                    Next::Silent => continue,
-                    Next::Frame(data) => dec.decode(Some(&data), false, &mut pcm),
-                    Next::Lost { next } => {
-                        controls.lost_frames.fetch_add(1, Ordering::Relaxed);
-                        dec.decode(next.as_deref(), next.is_some(), &mut pcm)
-                    }
-                };
-                if res.is_ok() {
-                    let vol = if *share {
-                        sounding.insert(*id);
-                        share_volumes.get(id).copied().unwrap_or(1.0)
-                    } else {
-                        active.insert(*id);
-                        volumes.get(id).copied().unwrap_or(1.0)
-                    };
-                    for (m, p) in mix.iter_mut().zip(pcm.iter()) {
-                        *m += *p as f32 / 32768.0 * vol;
-                    }
+                let volumes = if *share { &share_volumes } else { &volumes };
+                let vol = volumes.get(id).copied().unwrap_or(1.0);
+                if talking {
+                    if *share { &mut sounding } else { &mut active }.insert(*id);
+                }
+                for (m, v) in mix.iter_mut().zip(&voice) {
+                    *m += v * vol;
                 }
             }
         }
@@ -819,15 +895,12 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
         } else {
             controls.volume()
         };
-        for m in mix.iter_mut() {
-            *m *= gain;
-        }
+        dsp::ramp(&mut mix, last_gain, gain);
+        last_gain = gain;
         // Les notifications restent audibles même son coupé, comme sur Discord.
         controls.mix_sfx(&mut mix);
-        for m in mix.iter_mut() {
-            // Écrêtage doux pour que plusieurs voix superposées ne saturent pas.
-            *m = m.tanh();
-        }
+        // Plusieurs voix superposées ne doivent pas saturer.
+        limiter.process(&mut mix);
 
         if let Sink::Device {
             prod,
@@ -855,7 +928,7 @@ impl PlayerOutput {
     pub fn open(device: &Option<String>) -> Result<Self> {
         use cpal::traits::StreamTrait;
         let device = find_device(false, device)?;
-        let (stream, prod, rate) = open_output(&device)?;
+        let (stream, prod, rate, _) = open_output(&device)?;
         stream.play()?;
         Ok(Self {
             _stream: stream,
@@ -879,25 +952,59 @@ impl PlayerOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn resampler_ratio() {
-        let mut r = Resampler::new(44_100, 48_000);
-        let mut out = Vec::new();
-        let input = vec![0.5f32; 441];
-        for _ in 0..100 {
-            r.process(&input, &mut out);
+    /// Rend la voix d'un locuteur dont chaque paquet arrive avec un retard
+    /// variable, et compte les sauts du signal.
+    fn play_with_jitter(delay_ms: impl Fn(u32) -> u32) -> (u64, usize) {
+        let controls = Controls::new(TransmitMode::Vad, -45, 1.0);
+        let mut encoder = Encoder::new(48_000).unwrap();
+        let mut speaker = Speaker::new();
+        let mut arrivals: Vec<(u32, u16, Vec<u8>)> = Vec::new();
+        for n in 0..500u32 {
+            let mut pcm = [0i16; FRAME_SAMPLES];
+            for (i, s) in pcm.iter_mut().enumerate() {
+                let t = (n as usize * FRAME_SAMPLES + i) as f32 / SAMPLE_RATE as f32;
+                *s = ((t * 200.0 * std::f32::consts::TAU).sin() * 8000.0) as i16;
+            }
+            let mut packet = [0u8; MAX_OPUS_PACKET];
+            let len = encoder.encode(&pcm, &mut packet).unwrap();
+            arrivals.push((n * 20 + delay_ms(n), n as u16, packet[..len].to_vec()));
         }
-        // 44 100 échantillons -> ~48 000
-        assert!((out.len() as i64 - 48_000).abs() <= 2, "{}", out.len());
-        assert!(out.iter().skip(1).all(|&s| (s - 0.5).abs() < 1e-6));
+        let mut sound = Vec::new();
+        let mut frame = [0f32; FRAME_SAMPLES];
+        for tick in 0..520 {
+            let now = tick * 20 + 7;
+            for (_, seq, data) in arrivals.iter().filter(|a| a.0 <= now && a.0 + 20 > now) {
+                speaker.jitter.push(*seq, data, false);
+            }
+            match speaker.render(&mut frame, &controls) {
+                Some(_) => sound.extend_from_slice(&frame),
+                None => sound.extend_from_slice(&[0.0; FRAME_SAMPLES]),
+            }
+        }
+        // Un sinus de 200 Hz à ce niveau ne varie jamais de plus de 0,0065
+        // d'un échantillon à l'autre.
+        let jumps = sound
+            .windows(2)
+            .filter(|w| (w[1] - w[0]).abs() > 0.03)
+            .count();
+        (controls.lost_frames.load(Ordering::Relaxed), jumps)
     }
 
     #[test]
-    fn resampler_passthrough() {
-        let mut r = Resampler::new(48_000, 48_000);
-        let mut out = Vec::new();
-        r.process(&[1.0, 2.0], &mut out);
-        assert_eq!(out, vec![1.0, 2.0]);
+    fn steady_network_is_perfect() {
+        // Les seules trames masquées sont celles qui suivent la fin.
+        assert_eq!(play_with_jitter(|_| 30), (5, 0));
+    }
+
+    #[test]
+    fn irregular_network_does_not_crackle() {
+        // Wi-Fi chargé : de 0 à 60 ms de retard, sans ordre particulier.
+        let (hidden, jumps) = play_with_jitter(|n| (n.wrapping_mul(2_654_435_761) >> 16) % 60);
+        assert!(hidden < 15, "{hidden} trames masquées");
+        assert_eq!(jumps, 0);
+        // La connexion ralentit de 45 ms au milieu et y reste.
+        let (hidden, jumps) = play_with_jitter(|n| if n < 200 { 10 } else { 55 });
+        assert!(hidden < 12, "{hidden} trames masquées");
+        assert_eq!(jumps, 0);
     }
 }

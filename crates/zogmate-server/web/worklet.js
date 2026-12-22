@@ -26,3 +26,74 @@ class ZogCapture extends AudioWorkletProcessor {
   }
 }
 registerProcessor('zog-capture', ZogCapture);
+
+// Lecture de la voix d'une personne. Les trames décodées s'empilent ici ; on
+// garde un peu d'avance, et davantage quand la connexion est irrégulière. S'il
+// n'y a plus rien à jouer, le son s'éteint en douceur au lieu de claquer.
+const FADE = 240; // 5 ms
+const LEAD_MIN = 1920, LEAD_MAX = 9600; // 40 à 200 ms
+class ZogPlay extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.queue = [];
+    this.off = 0;     // position dans la première trame
+    this.held = 0;    // échantillons en attente
+    this.lead = 2880; // avance voulue avant de commencer (60 ms)
+    this.playing = false;
+    this.gain = 0;
+    this.last = 0;    // dernier échantillon joué, prolongé pendant le fondu
+    this.ended = false;
+    this.calm = 0;
+    this.skip = false;
+    this.closed = false;
+    this.port.onmessage = (e) => {
+      if (e.data === 'end') { this.ended = true; return; }
+      if (e.data === 'close') { this.closed = true; return; }
+      this.ended = false;
+      this.queue.push(e.data);
+      this.held += e.data.length;
+      // Trop de retard accumulé : on saute ce qui dépasse, sous un fondu.
+      if (this.held > this.lead + 14400) this.skip = true;
+    };
+  }
+  next() {
+    const f = this.queue[0];
+    const v = f[this.off++];
+    this.held--;
+    if (this.off === f.length) { this.queue.shift(); this.off = 0; }
+    return v;
+  }
+  process(_, outputs) {
+    const out = outputs[0][0];
+    for (let i = 0; i < out.length; i++) {
+      if (!this.playing && this.held && (this.held >= this.lead || this.ended)) this.playing = true;
+      if (this.playing && this.held && !this.skip) {
+        // Fin de la prise de parole : on baisse avant le dernier échantillon.
+        const step = this.ended && this.held <= FADE ? -1 : 1;
+        this.gain = Math.max(0, Math.min(1, this.gain + step / FADE));
+        this.last = this.next();
+        out[i] = this.last * this.gain;
+        // Une longue période sans accroc : on réduit peu à peu l'avance.
+        if (++this.calm > 480000) { this.calm = 0; this.lead = Math.max(LEAD_MIN, this.lead - 480); }
+      } else if (this.playing) {
+        // Plus rien à jouer, ou un saut à faire : fondu, puis on refait de l'avance.
+        this.gain = Math.max(0, this.gain - 1 / FADE);
+        if (this.skip && this.held) this.last = this.next();
+        out[i] = this.last * this.gain;
+        if (this.gain === 0) {
+          if (this.skip) {
+            while (this.held > this.lead) this.next();
+            this.skip = false;
+          } else {
+            this.playing = false;
+            if (!this.ended) this.lead = Math.min(LEAD_MAX, this.lead + 960);
+          }
+          this.calm = 0;
+          this.last = 0;
+        }
+      } else out[i] = 0;
+    }
+    return !this.closed;
+  }
+}
+registerProcessor('zog-play', ZogPlay);

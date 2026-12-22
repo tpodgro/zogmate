@@ -1,15 +1,26 @@
 //! Tampon de gigue par locuteur : remet les paquets dans l'ordre, absorbe
 //! les variations de délai du réseau et signale les pertes au décodeur.
+//!
+//! Le délai s'adapte à la connexion : un paquet en retard n'est pas une perte.
+//! On le masque et on l'attend, ce qui allonge le tampon d'une trame. Quand la
+//! connexion redevient régulière, une trame est fondue dans la suivante pour
+//! revenir à un délai court.
 
 use std::collections::BTreeMap;
 use zogmate_proto::seq_diff;
 
-/// Trames à accumuler avant de commencer la lecture (2 × 20 ms = 40 ms).
-const PREBUFFER: usize = 2;
-/// Au-delà, on saute des trames pour ne pas accumuler de latence.
-const MAX_BUFFERED: usize = 10;
-/// Pertes consécutives avant de considérer que le locuteur s'est tu.
+/// Trames à accumuler avant de commencer la lecture (2 × 20 ms = 40 ms), au
+/// minimum et au maximum selon la connexion.
+const MIN_PREBUFFER: usize = 2;
+const MAX_PREBUFFER: usize = 8;
+/// Trames d'avance au-delà du délai voulu qu'on rattrape tout de suite.
+const EXCESS: usize = 4;
+/// Au-delà, on jette : la connexion s'est figée puis a tout livré d'un coup.
+const MAX_BUFFERED: usize = 25;
+/// Trames masquées de suite avant de considérer que le locuteur s'est tu.
 const MAX_CONSECUTIVE_LOSS: u32 = 5;
+/// Durée d'observation avant de raccourcir le délai (3 s).
+const WINDOW: u32 = 150;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Next {
@@ -17,40 +28,57 @@ pub enum Next {
     Silent,
     /// Trame normale.
     Frame(Vec<u8>),
+    /// Deux trames à fondre en une seule, pour rattraper du retard.
+    Merge(Vec<u8>, Vec<u8>),
     /// Trame perdue ; si le paquet suivant est présent, on peut s'en servir
     /// pour la reconstruire via FEC.
     Lost { next: Option<Vec<u8>> },
 }
 
-#[derive(Default)]
 pub struct JitterBuffer {
     packets: BTreeMap<u16, (Vec<u8>, bool)>,
     next_seq: Option<u16>,
     playing: bool,
     losses: u32,
-    end_reached: bool,
+    /// Trames à accumuler avant la prochaine prise de parole.
+    target: usize,
+    /// Plus petite avance observée, et trames jouées depuis.
+    lowest: usize,
+    observed: u32,
+}
+
+impl Default for JitterBuffer {
+    fn default() -> Self {
+        Self {
+            packets: BTreeMap::new(),
+            next_seq: None,
+            playing: false,
+            losses: 0,
+            target: MIN_PREBUFFER,
+            lowest: usize::MAX,
+            observed: 0,
+        }
+    }
 }
 
 impl JitterBuffer {
     pub fn push(&mut self, seq: u16, data: &[u8], end: bool) {
         if let Some(next) = self.next_seq {
-            if self.playing && seq_diff(seq, next) < 0 {
-                return; // trop tard
-            }
             // Rebouclage / gros saut (nouvelle prise de parole après un long silence).
             if seq_diff(seq, next).abs() > 1000 {
                 self.reset();
+            } else if self.playing && seq_diff(seq, next) < 0 {
+                return; // trop tard
             }
         }
         self.packets.insert(seq, (data.to_vec(), end));
         if !self.playing {
             // Le paquet de séquence la plus ancienne (en tenant compte du rebouclage).
-            let first = self.oldest().expect("non vide");
-            self.next_seq = Some(first);
-            if self.packets.len() >= PREBUFFER || end {
+            self.next_seq = self.oldest();
+            if self.packets.len() >= self.target || end {
                 self.playing = true;
                 self.losses = 0;
-                self.end_reached = false;
+                self.observe_again();
             }
         }
     }
@@ -75,7 +103,29 @@ impl JitterBuffer {
         self.next_seq = None;
         self.playing = false;
         self.losses = 0;
-        self.end_reached = false;
+    }
+
+    fn observe_again(&mut self) {
+        self.lowest = usize::MAX;
+        self.observed = 0;
+    }
+
+    /// Faut-il fondre deux trames en une ? Oui si l'avance déborde, ou si
+    /// elle n'a servi à rien depuis un moment.
+    fn should_merge(&mut self) -> bool {
+        let depth = self.packets.len();
+        if depth > self.target + EXCESS {
+            return true;
+        }
+        self.lowest = self.lowest.min(depth);
+        self.observed += 1;
+        if self.observed < WINDOW {
+            return false;
+        }
+        let spare = self.lowest > MIN_PREBUFFER;
+        self.observe_again();
+        self.target = (self.target - 1).max(MIN_PREBUFFER);
+        spare
     }
 
     /// Trame suivante à jouer (appelé toutes les 20 ms).
@@ -83,37 +133,60 @@ impl JitterBuffer {
         if !self.playing {
             return Next::Silent;
         }
-        // Trop de retard accumulé : on rattrape.
-        while self.packets.len() > MAX_BUFFERED {
-            if let Some(old) = self.oldest() {
-                self.packets.remove(&old);
-                self.next_seq = self.oldest();
+        if self.packets.len() > MAX_BUFFERED {
+            while self.packets.len() > self.target {
+                if let Some(old) = self.oldest() {
+                    self.packets.remove(&old);
+                }
             }
+            self.next_seq = self.oldest();
         }
         let Some(seq) = self.next_seq else {
             self.reset();
             return Next::Silent;
         };
+        if self.packets.is_empty() {
+            // Rien n'est arrivé : la suite est en retard. On masque sans
+            // avancer, pour la jouer quand elle arrivera.
+            if self.losses == 0 {
+                self.target = (self.target + 1).min(MAX_PREBUFFER);
+                self.observe_again();
+            }
+            self.losses += 1;
+            if self.losses > MAX_CONSECUTIVE_LOSS {
+                self.reset();
+                return Next::Silent;
+            }
+            return Next::Lost { next: None };
+        }
+        let merge = self.should_merge();
         self.next_seq = Some(seq.wrapping_add(1));
         match self.packets.remove(&seq) {
             Some((data, end)) => {
                 self.losses = 0;
-                if end {
-                    self.end_reached = true;
-                }
-                if self.end_reached && self.packets.is_empty() {
+                if end && self.packets.is_empty() {
                     self.playing = false;
                     self.next_seq = None;
+                }
+                let after = seq.wrapping_add(1);
+                if merge
+                    && !end
+                    && self.packets.len() > 1
+                    && self.packets.get(&after).is_some_and(|(_, end)| !end)
+                    && let Some((second, _)) = self.packets.remove(&after)
+                {
+                    self.next_seq = Some(after.wrapping_add(1));
+                    return Next::Merge(data, second);
                 }
                 Next::Frame(data)
             }
             None => {
                 self.losses += 1;
-                if self.losses > MAX_CONSECUTIVE_LOSS
-                    || (self.end_reached && self.packets.is_empty())
-                {
-                    self.reset();
-                    return Next::Silent;
+                if self.losses > MAX_CONSECUTIVE_LOSS {
+                    // Long trou : on reprend à ce qui est arrivé.
+                    self.next_seq = self.oldest();
+                    self.losses = 0;
+                    return Next::Lost { next: None };
                 }
                 let next = self
                     .packets
@@ -190,5 +263,62 @@ mod tests {
         }
         assert_eq!(jb.pop(), Next::Silent);
         assert!(!jb.is_active());
+    }
+
+    #[test]
+    fn late_packets_are_played_not_dropped() {
+        let mut jb = JitterBuffer::default();
+        jb.push(1, &[1], false);
+        jb.push(2, &[2], false);
+        assert_eq!(jb.pop(), frame(1));
+        assert_eq!(jb.pop(), frame(2));
+        // Le paquet 3 arrive juste après l'instant où il aurait dû être joué,
+        // et tous les suivants avec le même retard : un seul trou, puis rien.
+        assert_eq!(jb.pop(), Next::Lost { next: None });
+        for n in 3..100 {
+            jb.push(n, &[n as u8], false);
+            assert_eq!(jb.pop(), frame(n as u8));
+        }
+    }
+
+    #[test]
+    fn delay_shrinks_when_the_network_is_steady() {
+        let mut jb = JitterBuffer::default();
+        // Un à-coup a rempli le tampon.
+        for n in 0..6 {
+            jb.push(n, &[0], false);
+        }
+        let mut merged = 0;
+        for n in 6..1500 {
+            jb.push(n, &[0], false);
+            match jb.pop() {
+                Next::Merge(..) => merged += 1,
+                Next::Frame(_) => {}
+                other => panic!("{other:?}"),
+            }
+        }
+        assert!((2..=5).contains(&merged), "{merged}");
+        assert!(jb.packets.len() <= MIN_PREBUFFER + 1);
+    }
+
+    #[test]
+    fn a_quick_pause_does_not_chop_the_next_sentence() {
+        let mut jb = JitterBuffer::default();
+        jb.push(1, &[1], true);
+        jb.push(2, &[2], false);
+        jb.push(3, &[3], false);
+        for n in 1..60 {
+            assert_eq!(jb.pop(), frame(n));
+            jb.push(n as u16 + 3, &[n + 3], false);
+        }
+    }
+
+    #[test]
+    fn long_freeze_then_burst() {
+        let mut jb = JitterBuffer::default();
+        for n in 0..60 {
+            jb.push(n, &[n as u8], false);
+        }
+        assert!(matches!(jb.pop(), Next::Frame(d) if d[0] > 50));
     }
 }
