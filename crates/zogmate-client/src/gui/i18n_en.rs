@@ -972,6 +972,11 @@ pub static EN: &[(&str, &str)] = &[
     ("Écrire à {}…", "Write to {}…"),
     ("Épingler ce message", "Pin this message"),
     ("Vous lisez ce canal sans y être.", "You are reading this channel without being in it."),
+    ("Que voulez-vous montrer à la place ?", "What do you want to show instead?"),
+    ("Changer", "Switch"),
+    ("Changer de fenêtre ou d'écran", "Switch window or screen"),
+    ("Le partage n'a pas changé : {}", "Your share did not change: {}"),
+    ("capture interrompue", "capture interrupted"),
 ];
 
 #[rustfmt::skip]

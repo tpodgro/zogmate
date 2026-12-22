@@ -8,7 +8,7 @@
 use crate::opus::Encoder;
 use anyhow::Result;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::time::{Duration, Instant};
 use zogmate_proto::{
     FRAME_MS, FRAME_SAMPLES, MAX_OPUS_PACKET, SAMPLE_RATE, VOICE_FLAG_END, VOICE_FLAG_SHARE,
@@ -64,8 +64,15 @@ impl Capture {
 
 /// Capture et envoie le son jusqu'à ce que `stop` passe à vrai.
 /// Une erreur signifie que le son n'a pas pu démarrer ou s'est interrompu ;
-/// le partage de l'image continue sans lui.
-pub fn run(target: Target, conn: quinn::Connection, stop: Arc<AtomicBool>) -> Result<()> {
+/// le partage de l'image continue sans lui. `seq` numérote les paquets et
+/// survit à un changement de source : ceux qui écoutent n'entendent pas de
+/// retour en arrière.
+pub fn run(
+    target: Target,
+    conn: quinn::Connection,
+    stop: Arc<AtomicBool>,
+    seq: Arc<AtomicU16>,
+) -> Result<()> {
     let mut capture = match target {
         Target::Tone => Capture::Tone {
             phase: 0.0,
@@ -77,7 +84,6 @@ pub fn run(target: Target, conn: quinn::Connection, stop: Arc<AtomicBool>) -> Re
     let mut pending: Vec<f32> = Vec::with_capacity(FRAME_SAMPLES * 8);
     let mut pcm = [0i16; FRAME_SAMPLES];
     let mut packet = [0u8; MAX_OPUS_PACKET];
-    let mut seq: u16 = 0;
     let mut silent = SILENCE_FRAMES;
     let mut sending = false;
 
@@ -102,19 +108,30 @@ pub fn run(target: Target, conn: quinn::Connection, stop: Arc<AtomicBool>) -> Re
                 let flags = VOICE_FLAG_SHARE | if send { 0 } else { VOICE_FLAG_END };
                 let _ = conn.send_datagram(
                     VoiceUp {
-                        seq,
+                        seq: seq.fetch_add(1, Ordering::Relaxed),
                         flags,
                         opus: &packet[..n],
                     }
                     .encode(),
                 );
-                seq = seq.wrapping_add(1);
                 if !send {
                     encoder.reset();
                 }
             }
             sending = send;
         }
+    }
+    // Fin nette pour ceux qui écoutent encore (partage qui continue sans son).
+    if sending {
+        let n = encoder.encode(&[0i16; FRAME_SAMPLES], &mut packet)?;
+        let _ = conn.send_datagram(
+            VoiceUp {
+                seq: seq.fetch_add(1, Ordering::Relaxed),
+                flags: VOICE_FLAG_SHARE | VOICE_FLAG_END,
+                opus: &packet[..n],
+            }
+            .encode(),
+        );
     }
     Ok(())
 }

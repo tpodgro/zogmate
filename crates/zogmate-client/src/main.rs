@@ -850,13 +850,28 @@ impl App {
                     v.sharing = false;
                 }
                 self.stage.sharing = None;
+                self.stage.next_sharing = None;
                 if let Some(e) = error {
                     self.toast(tf!("Partage d'écran arrêté : {}", e), true);
                 }
             }
+            Event::ShareChanged(source) => {
+                if self
+                    .stage
+                    .next_sharing
+                    .as_ref()
+                    .is_some_and(|s| s.source == source)
+                {
+                    self.stage.sharing = self.stage.next_sharing.take();
+                }
+            }
+            Event::ShareChangeFailed(e) => {
+                self.stage.next_sharing = None;
+                self.toast(tf!("Le partage n'a pas changé : {}", e), true);
+            }
             Event::ShareSoundFailed(e) => {
-                if let Some((_, sound)) = &mut self.stage.sharing {
-                    *sound = false;
+                if let Some(s) = &mut self.stage.sharing {
+                    s.sound = false;
                 }
                 self.toast(tf!("Le partage continue sans le son : {}", e), true);
             }

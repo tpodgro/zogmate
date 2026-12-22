@@ -146,6 +146,34 @@ fn paste_dir() -> PathBuf {
     net::config_dir().join("cache").join("collage")
 }
 
+/// Crayon posé en bas à droite de l'aperçu de mon partage. Vrai au clic.
+fn edit_badge(ui: &egui::Ui, image: egui::Rect) -> bool {
+    let tip = tr("Changer de fenêtre ou d'écran");
+    let spot = egui::Rect::from_min_size(
+        image.right_bottom() - egui::Vec2::splat(42.0),
+        egui::Vec2::splat(34.0),
+    );
+    let r = ui
+        .interact(spot, ui.id().with("share-edit"), egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(tip);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+    let fill = if r.hovered() {
+        pal().accent
+    } else {
+        Color32::from_black_alpha(190)
+    };
+    ui.painter().circle_filled(spot.center(), 17.0, fill);
+    icons::paint(
+        ui.painter(),
+        icons::EDIT,
+        spot.center(),
+        19.0,
+        Color32::WHITE,
+    );
+    r.clicked()
+}
+
 impl App {
     // -----------------------------------------------------------------------
     // Suivi à chaque image : barre de titre, tremblement, collage
@@ -795,6 +823,7 @@ impl App {
         }
         let p = pal();
         let mut stop = false;
+        let mut change = false;
         // Aperçu plus petit quand on regarde aussi d'autres partages.
         let watching = self.view.as_ref().is_some_and(|v| !v.watching.is_empty());
         let max_h = if watching { 150.0 } else { 320.0 };
@@ -806,15 +835,10 @@ impl App {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("●").color(p.red));
                     let (title, sound) = match &self.stage.sharing {
-                        Some((title, sound)) => (tf!("Vous partagez : {}", title), *sound),
+                        Some(s) => (tf!("Vous partagez : {}", s.title), s.sound),
                         None => (tr("Vous partagez votre écran").to_string(), false),
                     };
-                    ui.add(egui::Label::new(bold(title, 14.5)).truncate());
-                    if sound {
-                        ui.label(icons::text_sized(icons::VOLUME, tr("avec le son"), 12.5, Some(p.dim)));
-                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if tinted(
                             ui,
@@ -839,6 +863,22 @@ impl App {
                             self.settings.hide_share_preview = !hidden;
                             self.settings.save();
                         }
+                        // Sans l'aperçu, le crayon se range ici.
+                        if hidden
+                            && icons::button(ui, icons::EDIT, tr("Changer de fenêtre ou d'écran"))
+                                .clicked()
+                        {
+                            change = true;
+                        }
+                        if sound {
+                            ui.label(icons::text_sized(icons::VOLUME, "", 14.0, Some(p.dim)))
+                                .on_hover_text(tr("avec le son"));
+                        }
+                        // Le titre prend ce qui reste, et se coupe au besoin.
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.label(RichText::new("●").color(p.red));
+                            ui.add(egui::Label::new(bold(title, 14.5)).truncate());
+                        });
                     });
                 });
                 if !hidden {
@@ -848,10 +888,16 @@ impl App {
                             let scale =
                                 (ui.available_width() / size.x).min(max_h / size.y).min(1.0);
                             ui.vertical_centered(|ui| {
-                                ui.add(egui::Image::new((tex.id(), size * scale)).corner_radius(6))
+                                let r = ui
+                                    .add(
+                                        egui::Image::new((tex.id(), size * scale)).corner_radius(6),
+                                    )
                                     .on_hover_text(tr(
                                         "Ce que voient les personnes qui regardent votre partage",
                                     ));
+                                if ui.rect_contains_pointer(r.rect) {
+                                    change |= edit_badge(ui, r.rect);
+                                }
                             });
                         }
                         None => {
@@ -868,6 +914,8 @@ impl App {
         ui.add_space(6.0);
         if stop {
             self.apply(Action::ToggleShare);
+        } else if change {
+            self.open_share_picker();
         }
     }
 

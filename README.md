@@ -63,7 +63,8 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   faisant glisser sur un canal ; se glisser soi-même revient à changer de canal.
 - **Partage d'écran** : choisissez un écran ou une seule application, avec
   un aperçu de chacun. Le son suit ce choix : tout le son du PC pour un écran,
-  uniquement celui de l'application pour une application (Windows). Quand
+  uniquement celui de l'application pour une application (Windows). Le crayon
+  sur votre aperçu change d'écran ou de fenêtre sans couper le partage. Quand
   plusieurs personnes partagent dans le même canal, regardez un flux ou
   plusieurs à la fois : grille, colonnes, lignes ou un grand flux avec les
   autres en vignettes, séparations à faire glisser, volume par flux.

@@ -387,6 +387,44 @@ fn screen_share() {
         std::thread::sleep(Duration::from_millis(50));
     }
 
+    // Une source introuvable ne coupe rien.
+    alice.s.send(Command::ChangeShare(ShareOptions {
+        source: Source::Window(0),
+        ..Default::default()
+    }));
+    wait(&alice.s, "changement refusé", |ev| match ev {
+        Event::ShareChangeFailed(_) => Some(()),
+        Event::ShareStopped { error } => panic!("partage coupé : {error:?}"),
+        _ => None,
+    });
+
+    // Changer de source en cours de route : Bob suit, sans fin de partage.
+    alice.s.send(Command::ChangeShare(ShareOptions {
+        source: Source::Pattern,
+        max_height: 180,
+        fps: 20,
+        ..Default::default()
+    }));
+    wait(&alice.s, "changement fait", |ev| match ev {
+        Event::ShareChanged(Source::Pattern) => Some(()),
+        Event::ShareStopped { error } => panic!("partage coupé : {error:?}"),
+        _ => None,
+    });
+    let start = Instant::now();
+    while bob
+        .s
+        .screens
+        .lock()
+        .unwrap()
+        .get(&alice.me)
+        .map(|s| (s.width, s.height))
+        .expect("Bob ne regarde plus rien")
+        != (320, 180)
+    {
+        assert!(start.elapsed() < Duration::from_secs(8), "image inchangée");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
     alice.s.send(Command::StopShare);
     wait(&bob.s, "fin du partage", |ev| {
         matches!(ev, Event::ScreenEnded { .. }).then_some(())

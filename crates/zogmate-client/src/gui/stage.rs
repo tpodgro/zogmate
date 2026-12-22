@@ -64,8 +64,10 @@ pub struct Stage {
     expanded: bool,
     /// Fenêtre de choix de ce qu'on partage.
     picker: Option<Picker>,
-    /// Ce que je partage en ce moment (titre, avec le son).
-    pub sharing: Option<(String, bool)>,
+    /// Ce que je partage en ce moment.
+    pub sharing: Option<Sharing>,
+    /// Ce qui le remplacera dès que la nouvelle source sera ouverte.
+    pub next_sharing: Option<Sharing>,
     /// Partage affiché en plein écran.
     fullscreen: Option<ClientId>,
 }
@@ -80,9 +82,17 @@ impl Default for Stage {
             expanded: false,
             picker: None,
             sharing: None,
+            next_sharing: None,
             fullscreen: None,
         }
     }
+}
+
+/// Ce que je partage.
+pub struct Sharing {
+    pub source: Source,
+    pub title: String,
+    pub sound: bool,
 }
 
 struct Item {
@@ -97,6 +107,8 @@ struct Picker {
     tab: usize,
     selected: Option<Source>,
     audio: bool,
+    /// Remplace le partage en cours au lieu d'en démarrer un.
+    change: bool,
 }
 
 /// Le son de l'ordinateur ne se capture pour l'instant que sous Windows
@@ -134,12 +146,15 @@ impl App {
     // -----------------------------------------------------------------------
 
     pub(super) fn open_share_picker(&mut self) {
+        // Pendant un partage : part de ce qui est montré.
+        let current = self.stage.sharing.as_ref().map(|s| s.source);
         self.stage.picker = Some(Picker {
             rx: load_sources(&self.ctx),
             items: None,
-            tab: 0,
-            selected: None,
+            tab: matches!(current, Some(Source::Window(_))) as usize,
+            selected: current,
             audio: self.settings.share_audio,
+            change: current.is_some(),
         });
     }
 
@@ -175,6 +190,7 @@ impl App {
             // On garde le choix s'il existe toujours, sinon le premier écran.
             if !items.iter().any(|i| Some(i.info.source) == picker.selected) {
                 picker.selected = items.first().map(|i| i.info.source);
+                picker.tab = 0;
             }
             picker.items = Some(items);
         }
@@ -192,7 +208,11 @@ impl App {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 ui.set_width(700.0);
                 ui.horizontal(|ui| {
-                    ui.heading(tr("Que voulez-vous partager ?"));
+                    ui.heading(if picker.change {
+                        tr("Que voulez-vous montrer à la place ?")
+                    } else {
+                        tr("Que voulez-vous partager ?")
+                    });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
                             .button(tr("Actualiser"))
@@ -305,7 +325,8 @@ impl App {
                     .color(p.dim)
                     .size(12.5),
                 );
-                if buttons(ui, tr("Partager"), chosen.is_some(), &mut keep) {
+                let label = if picker.change { tr("Changer") } else { tr("Partager") };
+                if buttons(ui, label, chosen.is_some(), &mut keep) {
                     start = true;
                 }
             });
@@ -326,14 +347,26 @@ impl App {
             let audio = picker.audio && sound_available(Some(source));
             self.settings.share_audio = picker.audio;
             self.settings.save();
-            self.stage.sharing = Some((source_texts(&item.info).0, audio));
-            self.cmd(Command::StartShare(ShareOptions {
+            let sharing = Sharing {
+                source,
+                title: source_texts(&item.info).0,
+                sound: audio,
+            };
+            let opts = ShareOptions {
                 source,
                 audio,
                 max_height: self.settings.share_height,
                 fps: self.settings.share_fps,
                 quality: 70,
-            }));
+            };
+            // Le partage a pu s'arrêter pendant le choix : on en démarre un.
+            if self.view.as_ref().is_some_and(|v| v.sharing) {
+                self.stage.next_sharing = Some(sharing);
+                self.cmd(Command::ChangeShare(opts));
+            } else {
+                self.stage.sharing = Some(sharing);
+                self.cmd(Command::StartShare(opts));
+            }
             return;
         }
         if keep {

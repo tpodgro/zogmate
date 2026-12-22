@@ -3,13 +3,13 @@
 
 use crate::audio::{self, AudioOptions, Controls};
 use crate::net;
-use crate::screen::{self, ScreenView, ShareOptions};
+use crate::screen::{self, ScreenView, ShareOptions, Source};
 use crate::share_audio::Target;
 use anyhow::{Context, Result, anyhow, bail};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::RecvTimeoutError;
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -44,6 +44,9 @@ pub enum Command {
         dest: PathBuf,
     },
     StartShare(ShareOptions),
+    /// Partage autre chose sans interrompre le partage en cours (en démarre un
+    /// s'il vient de s'arrêter).
+    ChangeShare(ShareOptions),
     StopShare,
     Watch(ClientId),
     Unwatch(ClientId),
@@ -84,6 +87,10 @@ pub enum Event {
         error: String,
     },
     ShareStarted,
+    /// Le partage montre maintenant cette source.
+    ShareChanged(Source),
+    /// La nouvelle source n'a pas pu s'ouvrir ; le partage n'a pas bougé.
+    ShareChangeFailed(String),
     ShareStopped {
         error: Option<String>,
     },
@@ -257,6 +264,8 @@ impl Ctx {
 
 struct ShareHandle {
     stop: Arc<AtomicBool>,
+    /// Source demandée en cours de partage, prise par le thread de capture.
+    change: Arc<Mutex<Option<ShareOptions>>>,
 }
 
 async fn run(
@@ -421,15 +430,23 @@ async fn run(
                         }
                     });
                 }
-                Some(Command::StartShare(opts)) => {
+                Some(Command::ChangeShare(opts))
+                    if share.as_ref().is_some_and(|s| !s.stop.load(Ordering::Relaxed)) =>
+                {
+                    if let Some(s) = &share {
+                        *s.change.lock().unwrap() = Some(opts);
+                    }
+                }
+                Some(Command::StartShare(opts) | Command::ChangeShare(opts)) => {
                     if let Some(old) = share.take() {
                         old.stop.store(true, Ordering::Relaxed);
                     }
                     let stop = Arc::new(AtomicBool::new(false));
-                    share = Some(ShareHandle { stop: stop.clone() });
+                    let change = Arc::new(Mutex::new(None));
+                    share = Some(ShareHandle { stop: stop.clone(), change: change.clone() });
                     let (conn, ctx) = (conn.clone(), ctx.clone());
                     tokio::spawn(async move {
-                        let error = share_screen(&conn, &ctx, opts, stop).await.err().map(|e| format!("{e:#}"));
+                        let error = share_screen(&conn, &ctx, opts, stop, change).await.err().map(|e| format!("{e:#}"));
                         ctx.emit(Event::ShareStopped { error });
                     });
                 }
@@ -626,11 +643,74 @@ async fn download(
     Ok(())
 }
 
+/// Son d'un partage, dans son propre thread ; il s'arrête avec cette valeur.
+struct ShareSound {
+    target: Option<Target>,
+    seq: Arc<AtomicU16>,
+    running: Option<(Arc<AtomicBool>, std::thread::JoinHandle<()>)>,
+}
+
+impl ShareSound {
+    /// Fait suivre le son de ce qui est partagé. Rien ne bouge si c'est déjà
+    /// ce son-là (d'un écran à l'autre, par exemple).
+    fn follow(&mut self, opts: &ShareOptions, conn: &quinn::Connection, ctx: &Ctx) {
+        let target = match opts.source {
+            _ if !opts.audio => None,
+            screen::Source::Pattern => Some(Target::Tone),
+            screen::Source::Window(_) => match screen::source_pid(opts.source) {
+                Some(pid) => Some(Target::Process(pid)),
+                None => {
+                    ctx.emit(Event::ShareSoundFailed(
+                        "programme de la fenêtre introuvable".into(),
+                    ));
+                    None
+                }
+            },
+            _ => Some(Target::Desktop),
+        };
+        let alive = self.running.as_ref().is_some_and(|(_, t)| !t.is_finished());
+        if target == self.target && (alive || target.is_none()) {
+            return;
+        }
+        self.target = target;
+        let old = self.running.take();
+        if let Some((stop, _)) = &old {
+            stop.store(true, Ordering::Relaxed);
+        }
+        let Some(target) = target else { return };
+        let stop = Arc::new(AtomicBool::new(false));
+        let (conn, ctx, seq, flag) = (conn.clone(), ctx.clone(), self.seq.clone(), stop.clone());
+        let thread = std::thread::Builder::new()
+            .name("zog-share-son".into())
+            .spawn(move || {
+                // Jamais deux sons à la fois.
+                if let Some((_, old)) = old {
+                    let _ = old.join();
+                }
+                if let Err(e) = crate::share_audio::run(target, conn, flag.clone(), seq)
+                    && !flag.load(Ordering::Relaxed)
+                {
+                    ctx.emit(Event::ShareSoundFailed(format!("{e:#}")));
+                }
+            });
+        self.running = thread.ok().map(|t| (stop, t));
+    }
+}
+
+impl Drop for ShareSound {
+    fn drop(&mut self) {
+        if let Some((stop, _)) = &self.running {
+            stop.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
 async fn share_screen(
     conn: &quinn::Connection,
     ctx: &Ctx,
-    opts: ShareOptions,
+    mut opts: ShareOptions,
     stop: Arc<AtomicBool>,
+    change: Arc<Mutex<Option<ShareOptions>>>,
 ) -> Result<()> {
     let (mut send, mut recv) = conn.open_bi().await?;
     write_msg(&mut send, &StreamRequest::ScreenShare).await?;
@@ -670,12 +750,15 @@ async fn share_screen(
     let capture_stop = stop.clone();
     let (preview, notify) = (ctx.preview.clone(), ctx.notify.clone());
     let show_preview = ctx.show_preview.clone();
+    let (sound_conn, events) = (conn.clone(), ctx.clone());
     let thread = std::thread::Builder::new()
         .name("zog-screen".into())
         .spawn(move || {
-            let run = || -> Result<()> {
-                let interval = Duration::from_secs_f64(1.0 / opts.fps.clamp(1, 60) as f64);
-                let captured = capture_frames(opts.source, interval, capture_stop.clone())?;
+            let mut run = || -> Result<()> {
+                let period =
+                    |o: &ShareOptions| Duration::from_secs_f64(1.0 / o.fps.clamp(1, 60) as f64);
+                let mut interval = period(&opts);
+                let mut captured = capture_frames(opts.source, interval, capture_stop.clone())?;
                 let mut encoder = screen::Encoder::new(opts);
                 let mut pace = screen::Pace::new(opts.quality);
                 let mut last_key = Instant::now();
@@ -684,9 +767,58 @@ async fn share_screen(
                 let mut degraded = false;
                 let mut last_preview: Option<Instant> = None;
                 let mut stale_preview = true;
+                let mut sound = ShareSound {
+                    target: None,
+                    seq: Arc::default(),
+                    running: None,
+                };
+                sound.follow(&opts, &sound_conn, &events);
+                // Nouvelle source, ouverte pendant que l'ancienne continue.
+                let mut next = None;
                 while !capture_stop.load(Ordering::Relaxed) {
-                    let frame = match captured.recv_timeout(Duration::from_millis(200)) {
-                        Ok(frame) => frame?,
+                    let asked = change.lock().unwrap().take();
+                    if let Some(o) = asked {
+                        match capture_frames(o.source, period(&o), capture_stop.clone()) {
+                            Ok(rx) => next = Some((o, rx)),
+                            Err(e) => events.emit(Event::ShareChangeFailed(format!("{e:#}"))),
+                        }
+                    }
+                    let mut first = None;
+                    if let Some((o, rx)) = next.take() {
+                        match rx.try_recv() {
+                            // On ne bascule qu'avec une image en main.
+                            Ok(Ok(frame)) => {
+                                opts = o;
+                                interval = period(&opts);
+                                captured = rx;
+                                encoder = screen::Encoder::new(opts);
+                                pace = screen::Pace::new(opts.quality);
+                                degraded = false;
+                                last_change = Instant::now();
+                                last_preview = None;
+                                events.emit(Event::ShareChanged(opts.source));
+                                sound.follow(&opts, &sound_conn, &events);
+                                first = Some(frame);
+                            }
+                            Ok(Err(e)) => events.emit(Event::ShareChangeFailed(format!("{e:#}"))),
+                            Err(TryRecvError::Empty) => next = Some((o, rx)),
+                            Err(TryRecvError::Disconnected) => {
+                                events.emit(Event::ShareChangeFailed("capture interrompue".into()))
+                            }
+                        }
+                    }
+                    let received = match first {
+                        Some(frame) => Ok(Ok(frame)),
+                        None => captured.recv_timeout(Duration::from_millis(200)),
+                    };
+                    let frame = match received {
+                        Ok(Ok(frame)) => frame,
+                        // L'ancienne source vient de disparaître : la nouvelle arrive.
+                        Ok(Err(_)) | Err(RecvTimeoutError::Disconnected) if next.is_some() => {
+                            std::thread::sleep(Duration::from_millis(10));
+                            continue;
+                        }
+                        Ok(Err(e)) => return Err(e),
                         Err(RecvTimeoutError::Timeout) => continue,
                         Err(RecvTimeoutError::Disconnected) => break,
                     };
@@ -745,29 +877,6 @@ async fn share_screen(
                 let _ = frame_tx.blocking_send(Err(e));
             }
         })?;
-
-    // Son du partage, dans son propre thread.
-    if opts.audio {
-        let target = match opts.source {
-            screen::Source::Pattern => Some(Target::Tone),
-            screen::Source::Window(_) => screen::source_pid(opts.source).map(Target::Process),
-            _ => Some(Target::Desktop),
-        };
-        let (conn, stop, ctx) = (conn.clone(), stop.clone(), ctx.clone());
-        std::thread::Builder::new()
-            .name("zog-share-son".into())
-            .spawn(move || {
-                let result = match target {
-                    Some(t) => crate::share_audio::run(t, conn, stop.clone()),
-                    None => Err(anyhow!("programme de la fenêtre introuvable")),
-                };
-                if let Err(e) = result
-                    && !stop.load(Ordering::Relaxed)
-                {
-                    ctx.emit(Event::ShareSoundFailed(format!("{e:#}")));
-                }
-            })?;
-    }
 
     ctx.emit(Event::ShareStarted);
     let mut result = Ok(());
