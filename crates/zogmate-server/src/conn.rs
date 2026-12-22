@@ -306,10 +306,10 @@ pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), Str
         ClientMsg::SetChannelAbout { channel, about } => {
             server.set_channel_about(id, channel, &about)
         }
-        ClientMsg::PlaySound { sound } => server.play_sound(id, sound),
-        ClientMsg::AddSound { name, emoji, file } => server.add_sound(id, &name, &emoji, &file),
-        ClientMsg::RemoveSound { id: sound } => server.remove_sound(id, sound),
-        ClientMsg::SetSoundboard { enabled } => server.set_soundboard(id, enabled),
+        ClientMsg::PlaySound { .. }
+        | ClientMsg::AddSound { .. }
+        | ClientMsg::RemoveSound { .. }
+        | ClientMsg::SetSoundboard { .. } => Err("le soundboard n'existe plus".into()),
         ClientMsg::SetCustomRoles { roles } => server.set_custom_roles(id, roles),
         ClientMsg::AssignRole { client, role } => server.assign_role(id, client, role),
         ClientMsg::SetChannelRule(rule) => server.set_channel_rule(id, rule),

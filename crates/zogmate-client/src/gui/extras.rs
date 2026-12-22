@@ -893,6 +893,19 @@ impl App {
                         });
                     });
                 });
+                let audience = self.view.as_ref().and_then(|v| v.audience(v.me));
+                if let Some(names) = audience {
+                    let text = if names.is_empty() {
+                        tr("Personne ne regarde pour l'instant").to_string()
+                    } else {
+                        tf!("Regardé par : {}", names.join(", "))
+                    };
+                    ui.horizontal(|ui| {
+                        let eye = icons::text_sized(icons::EYE, "", 14.0, Some(p.dim));
+                        ui.label(eye);
+                        emoji::paragraph(ui, &text, 13.0, p.dim);
+                    });
+                }
                 if !hidden {
                     match &self.extras.preview {
                         Some((tex, _)) => {

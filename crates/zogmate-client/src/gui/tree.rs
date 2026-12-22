@@ -3,8 +3,7 @@
 use super::i18n::tr;
 use super::theme::{self, pal};
 use super::{
-    Action, DragUser, ServerView, board, can_move, chat, emoji, icons, paint_avatar, profile,
-    user_menu,
+    Action, DragUser, ServerView, can_move, chat, emoji, icons, paint_avatar, profile, user_menu,
 };
 use eframe::egui::{self, Color32, FontFamily, FontId};
 use std::collections::HashSet;
@@ -554,7 +553,12 @@ impl<'a> Tree<'a> {
         let mut live = None;
         if c.sharing {
             let watching = v.watching.contains(&c.id);
-            let galley = painter.layout_no_wrap(tr("ÉCRAN").to_string(), bold(9.5), Color32::WHITE);
+            let audience = v.audience(c.id).unwrap_or_default();
+            let mut label = tr("ÉCRAN").to_string();
+            if !audience.is_empty() {
+                label.push_str(&format!(" · {}", audience.len()));
+            }
+            let galley = painter.layout_no_wrap(label, bold(9.5), Color32::WHITE);
             let w = galley.size().x + 14.0;
             let pill =
                 egui::Rect::from_min_size(egui::pos2(right - w, y - 9.0), egui::vec2(w, 18.0));
@@ -562,16 +566,6 @@ impl<'a> Tree<'a> {
             painter.galley(pill.center() - galley.size() / 2.0, galley, Color32::WHITE);
             right -= w + 6.0;
             live = Some(pill);
-        }
-        // Il vient de jouer un son : son émoji, un court instant.
-        if let Some((face, at)) = v.played.get(&c.id)
-            && let Some(left) = board::SHOWN.checked_sub(at.elapsed())
-        {
-            let spot =
-                egui::Rect::from_center_size(egui::pos2(right - 10.0, y), egui::Vec2::splat(18.0));
-            emoji::paint_named(ui, face, spot, Color32::WHITE);
-            right -= 24.0;
-            ui.ctx().request_repaint_after(left);
         }
         let ink = if talking { p.strong } else { p.text };
         let font = if is_me {
@@ -598,6 +592,10 @@ impl<'a> Tree<'a> {
             if s.is_empty() {
                 tip.push_str(&v.role_name(v.key_of(c)));
             }
+        }
+        if let Some(names) = v.audience(c.id).filter(|a| !a.is_empty()) {
+            tip.push('\n');
+            tip.push_str(&tf!("Regardé par : {}", names.join(", ")));
         }
         tip.push('\n');
         tip.push_str(if c.sharing && !is_me && can_watch {

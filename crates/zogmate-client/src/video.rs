@@ -737,8 +737,20 @@ mod tests {
     fn plays_a_sound_file() {
         let path = std::env::temp_dir().join(format!("zogmate-son-{}.wav", std::process::id()));
         let samples: Vec<i16> = (0..48_000).map(|i| ((i % 100) * 50) as i16).collect();
-        std::fs::write(&path, zogmate_proto::board::to_wav(&samples)).unwrap();
-        let length = samples.len() as f64 / zogmate_proto::board::BOARD_RATE as f64;
+        // WAV mono, 32 kHz, 16 bits.
+        const RATE: u32 = 32_000;
+        let data = samples.len() as u32 * 2;
+        let mut wav = b"RIFF".to_vec();
+        wav.extend((36 + data).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        for v in [16, 1 | 1 << 16, RATE, RATE * 2, 2 | 16 << 16] {
+            wav.extend(v.to_le_bytes());
+        }
+        wav.extend(b"data");
+        wav.extend(data.to_le_bytes());
+        wav.extend(samples.iter().flat_map(|s| s.to_le_bytes()));
+        std::fs::write(&path, wav).unwrap();
+        let length = samples.len() as f64 / RATE as f64;
         let player = Player::open_audio(&path, None, 1.0, || {}).expect("ouverture");
         let status = player.status();
         assert!(!status.playing && (status.duration - length).abs() < 0.05);

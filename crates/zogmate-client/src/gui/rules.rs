@@ -216,7 +216,7 @@ const TEXT_OFF: &str = "Messages interdits";
 const TEXT_OFF_TIP: &str =
     "Personne ne peut écrire dans ce canal, sauf ceux qui peuvent gérer les canaux";
 const VOICE_OFF: &str = "Voix interdite";
-const VOICE_OFF_TIP: &str = "Personne n'est entendu dans ce canal, et le soundboard y est coupé. \
+const VOICE_OFF_TIP: &str = "Personne n'est entendu dans ce canal. \
      Le son des partages d'écran et les chuchotements passent.";
 
 /// Règles d'un canal en cours de modification.
@@ -281,7 +281,6 @@ pub struct Extra {
     pub afk: bool,
     pub afk_minutes: u16,
     pub afk_channel: Option<ChannelId>,
-    pub board: bool,
     /// Canaux où l'on peut envoyer les personnes inactives.
     channels: Vec<(ChannelId, String)>,
 }
@@ -301,7 +300,6 @@ impl Extra {
             afk: minutes > 0 && afk_channel.is_some(),
             afk_minutes: if minutes > 0 { minutes } else { 30 },
             afk_channel,
-            board: v.board.as_ref().is_none_or(|b| b.enabled),
             channels: channels.iter().map(|c| (c.id, c.name.clone())).collect(),
         }
     }
@@ -353,9 +351,6 @@ impl Extra {
             .color(p.dim)
             .small(),
         );
-        ui.add_space(12.0);
-        ui.label(bold(tr("Soundboard"), 14.5));
-        ui.checkbox(&mut self.board, tr("Soundboard activé sur ce serveur"));
     }
 }
 

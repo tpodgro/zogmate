@@ -256,20 +256,6 @@ fn inline_safe(mime: &str) -> bool {
     )
 }
 
-/// Le contenu d'un son ne change pas d'une version à l'autre, la liste si.
-pub(crate) const BOARD_CACHE: &str = "Cache-Control: max-age=3600\r\n";
-
-/// Sons fournis du soundboard : `list.json` (noms et émojis) et `<rang>.wav`.
-pub(crate) fn board_file(name: &str) -> Option<(&'static str, Vec<u8>)> {
-    use zogmate_proto::board;
-    if name == "list.json" {
-        let list = serde_json::to_vec(&board::BUILTIN).ok()?;
-        return Some(("application/json", list));
-    }
-    let samples = board::render(name.strip_suffix(".wav")?.parse().ok()?)?;
-    Some(("audio/wav", board::to_wav(&samples)))
-}
-
 impl Web {
     fn client_for(&self, req: &Request) -> Option<ClientId> {
         let token = req.query.get("t")?;
@@ -353,12 +339,6 @@ impl Web {
                     )
                     .await?
                 }
-                ("GET", p) if p.starts_with("/board/") => match board_file(&p["/board/".len()..]) {
-                    Some((mime, body)) => {
-                        respond(&mut stream, "200 OK", mime, BOARD_CACHE, &body).await?
-                    }
-                    None => respond_error(&mut stream, "404 Not Found", "introuvable").await?,
-                },
                 ("GET", "/ws") => return self.websocket(stream, req, remote).await,
                 ("POST", "/upload") => {
                     if !self.upload(&mut stream, &req).await? {

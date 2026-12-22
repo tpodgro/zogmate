@@ -541,7 +541,7 @@ fn linked(
 }
 
 /// Coupe un texte (avec « … ») pour qu'il tienne sur une ligne de `width`.
-fn fit(ui: &egui::Ui, text: &str, font: &FontId, color: Color32, width: f32) -> Laid {
+pub fn fit(ui: &egui::Ui, text: &str, font: &FontId, color: Color32, width: f32) -> Laid {
     let full = layout(ui, text, font.clone(), color, f32::INFINITY);
     if full.galley.size().x <= width || text.is_empty() {
         return full;

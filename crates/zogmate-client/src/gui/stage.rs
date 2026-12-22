@@ -805,6 +805,12 @@ impl App {
             .and_then(|m| m.get(&id).copied())
             .unwrap_or(1.0);
 
+        let audience: Vec<String> = self
+            .view
+            .as_ref()
+            .and_then(|v| v.audience(id))
+            .map_or(Vec::new(), |a| a.into_iter().map(String::from).collect());
+
         // Bandeau : nom, son, commandes.
         let strip = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 30.0));
         painter.rect_filled(
@@ -842,6 +848,21 @@ impl App {
             };
             ui.label(icons::text_sized(icon, "", 14.0, Some(tint)));
             ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
+            if !audience.is_empty() && rect.width() >= 150.0 {
+                let gray = Color32::from_gray(200);
+                // Les pseudos s'il y a la place, sinon leur nombre.
+                let mut text = audience.len().to_string();
+                if rect.width() >= 380.0 {
+                    text = audience[..audience.len().min(3)].join(", ");
+                    if audience.len() > 3 {
+                        text.push_str(&format!(" +{}", audience.len() - 3));
+                    }
+                }
+                let eye = icons::text_sized(icons::EYE, &text, 13.0, Some(gray));
+                ui.add_space(4.0);
+                ui.label(eye)
+                    .on_hover_text(tf!("Regardé par : {}", audience.join(", ")));
+            }
             if !hovered || rect.width() < 150.0 {
                 return;
             }

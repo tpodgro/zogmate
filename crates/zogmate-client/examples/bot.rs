@@ -42,6 +42,7 @@ fn main() {
             1.0,
         ),
         notify: Arc::new(|| {}),
+        follow: Arc::new(|_| {}),
     });
     let mut channel = 0;
     loop {
@@ -124,6 +125,12 @@ fn main() {
                 if let Some(key) = value("--key") {
                     s.msg(ClientMsg::UsePrivilegeKey { key });
                 }
+            }
+            // `--watch` : regarde tous les partages d'écran.
+            Ok(Event::Server(ServerMsg::ClientUpdated(c)))
+                if c.sharing && c.nickname != nick && flag("--watch") =>
+            {
+                s.send(Command::Watch(c.id));
             }
             Ok(Event::Disconnected { reason }) => {
                 println!("{nick} déconnecté : {reason}");

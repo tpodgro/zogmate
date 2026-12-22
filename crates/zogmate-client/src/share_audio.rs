@@ -2,7 +2,7 @@
 //!
 //! Écran entier : tout ce que joue l'ordinateur, sauf Zogmate lui-même (pour
 //! ne pas renvoyer aux autres leur propre voix). Fenêtre : uniquement le son
-//! du programme partagé. Le son part dans des datagrammes voix marqués
+//! du programme partagé, là encore sans Zogmate. Le son part dans des datagrammes voix marqués
 //! [`VOICE_FLAG_SHARE`], que le serveur ne relaie qu'aux spectateurs.
 
 use crate::opus::Encoder;
@@ -24,6 +24,21 @@ pub enum Target {
     Process(u32),
     /// Son de test (robots, essais automatiques).
     Tone,
+}
+
+/// Son d'une fenêtre qui appartient au programme `pid`. Windows y ajoute celui
+/// de tous les programmes qu'il a lancés : si Zogmate en fait partie (lancé
+/// depuis l'Explorateur, par exemple), les voix partiraient avec. On prend
+/// alors tout le reste de l'ordinateur. La fenêtre de Zogmate n'a pas de son.
+pub fn of_program(pid: u32) -> Option<Target> {
+    let me = std::process::id();
+    if pid == me {
+        None
+    } else if platform::ancestors(me).contains(&pid) {
+        Some(Target::Desktop)
+    } else {
+        Some(Target::Process(pid))
+    }
 }
 
 /// Débit du son partagé : musique et vidéos, pas seulement de la voix.
@@ -136,12 +151,36 @@ pub fn run(
     Ok(())
 }
 
+/// Remonte de parent en parent. Un numéro de programme resservi après sa
+/// fermeture n'est pas un parent : il est né après son enfant supposé.
+#[cfg(any(windows, test))]
+fn climb(pid: u32, parent: impl Fn(u32) -> Option<u32>, born: impl Fn(u32) -> u64) -> Vec<u32> {
+    let mut out: Vec<u32> = Vec::new();
+    let mut at = pid;
+    while let Some(up) = parent(at) {
+        if up == 0 || up == pid || out.contains(&up) || born(up) > born(at) {
+            break;
+        }
+        out.push(up);
+        at = up;
+    }
+    out
+}
+
 #[cfg(windows)]
 mod platform {
     use super::Target;
     use anyhow::{Result, anyhow};
     use std::collections::VecDeque;
     use wasapi::{AudioCaptureClient, AudioClient, Direction, Handle, SampleType, StreamMode};
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
 
     /// Écoute de ce que jouent des programmes (« process loopback » de
     /// WASAPI, Windows 10 version 2004 et suivantes).
@@ -153,6 +192,44 @@ mod platform {
     }
 
     const CHANNELS: usize = 2;
+
+    /// Programmes qui ont lancé `pid`, du plus proche au plus lointain.
+    pub fn ancestors(pid: u32) -> Vec<u32> {
+        let mut parents = std::collections::HashMap::new();
+        unsafe {
+            let list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if list == INVALID_HANDLE_VALUE {
+                return Vec::new();
+            }
+            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+            entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            let mut more = Process32FirstW(list, &mut entry);
+            while more != 0 {
+                parents.insert(entry.th32ProcessID, entry.th32ParentProcessID);
+                more = Process32NextW(list, &mut entry);
+            }
+            CloseHandle(list);
+        }
+        super::climb(pid, |p| parents.get(&p).copied(), born)
+    }
+
+    /// Heure de lancement d'un programme (0 si on ne peut pas la lire).
+    fn born(pid: u32) -> u64 {
+        unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if process.is_null() {
+                return 0;
+            }
+            let mut times: [FILETIME; 4] = std::mem::zeroed();
+            let [start, end, kernel, user] = &mut times;
+            let ok = GetProcessTimes(process, start, end, kernel, user);
+            CloseHandle(process);
+            if ok == 0 {
+                return 0;
+            }
+            (times[0].dwHighDateTime as u64) << 32 | times[0].dwLowDateTime as u64
+        }
+    }
 
     impl Loopback {
         pub fn open(target: Target) -> Result<Self> {
@@ -242,6 +319,10 @@ mod platform {
 
     pub struct Loopback;
 
+    pub fn ancestors(_pid: u32) -> Vec<u32> {
+        Vec::new()
+    }
+
     impl Loopback {
         pub fn open(_target: Target) -> Result<Self> {
             bail!("la capture du son de l'ordinateur n'existe pour l'instant que sous Windows")
@@ -250,5 +331,31 @@ mod platform {
         pub fn read(&mut self, _out: &mut Vec<f32>) -> Result<()> {
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn climbs_to_the_programs_that_launched_us() {
+        // 10 a lancé 20, qui a lancé 30 ; 40 est un numéro resservi.
+        let parent = |p| match p {
+            30 => Some(20),
+            20 => Some(10),
+            10 => Some(40),
+            _ => None,
+        };
+        let born = |p| if p == 40 { 99 } else { p as u64 };
+        assert_eq!(climb(30, parent, born), [20, 10]);
+        assert!(climb(7, parent, born).is_empty());
+        // Une boucle s'arrête.
+        assert_eq!(climb(1, |p| Some(3 - p), |_| 0), [2]);
+    }
+
+    #[test]
+    fn our_own_window_has_no_sound() {
+        assert_eq!(of_program(std::process::id()), None);
     }
 }

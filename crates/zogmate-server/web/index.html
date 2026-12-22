@@ -54,7 +54,6 @@
       <div class="controls">
         <button class="round" id="btn-mic"></button>
         <button class="round" id="btn-deaf"></button>
-        <button class="round" id="btn-board" title="Soundboard" hidden></button>
         <button class="round" id="btn-settings" title="Réglages"></button>
         <button class="round" id="btn-quit" title="Quitter le serveur"></button>
       </div>
@@ -94,7 +93,7 @@
     <div id="info" hidden></div>
   </aside>
   <section id="viewer" hidden>
-    <div id="viewer-bar" class="viewer-bar" title="Glissez pour déplacer"><span id="viewer-title" class="strong clip"></span><button id="viewer-close" class="ghost" title="Ne plus regarder ce partage"></button></div>
+    <div id="viewer-bar" class="viewer-bar" title="Glissez pour déplacer"><span id="viewer-title" class="strong clip"></span><span id="viewer-audience" class="small" hidden></span><button id="viewer-close" class="ghost" title="Ne plus regarder ce partage"></button></div>
     <canvas id="screen"></canvas>
     <div class="viewer-tools">
       <span id="viewer-quality" class="small"></span>

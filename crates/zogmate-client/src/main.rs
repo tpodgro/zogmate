@@ -6,8 +6,6 @@
 mod i18n;
 #[path = "gui/account_ui.rs"]
 mod account_ui;
-#[path = "gui/board.rs"]
-mod board;
 #[path = "gui/calls.rs"]
 mod calls;
 #[path = "gui/chat.rs"]
@@ -30,6 +28,8 @@ mod keys;
 mod marks;
 #[path = "gui/mentions.rs"]
 mod mentions;
+#[path = "gui/overlay.rs"]
+mod overlay;
 #[path = "gui/pictures.rs"]
 mod pictures;
 #[path = "gui/player.rs"]
@@ -38,6 +38,8 @@ mod player;
 mod profile;
 #[path = "gui/ptt.rs"]
 mod ptt;
+#[path = "gui/raster.rs"]
+mod raster;
 #[path = "gui/rules.rs"]
 mod rules;
 #[path = "gui/settings.rs"]
@@ -73,6 +75,7 @@ use zogmate_proto::{
 /// Onglet « Mon profil » des réglages.
 const TAB_PROFILE: usize = 6;
 const TAB_KEYS: usize = 7;
+const TAB_OVERLAY: usize = 8;
 /// Lignes gardées par conversation.
 const MAX_LINES: usize = 300;
 /// Taille maximale des images affichées automatiquement dans le chat.
@@ -201,8 +204,8 @@ struct ServerView {
     custom: HashMap<ChannelId, ChannelExtra>,
     /// Messages cités par un lien : `None` tant que le serveur n'a pas répondu.
     links: HashMap<u64, Option<Option<ChatMessage>>>,
-    /// Le serveur connaît le protocole 11 : profils, descriptions de canaux
-    /// et soundboard.
+    /// Le serveur connaît le protocole 11 : profils et descriptions de
+    /// canaux.
     social: bool,
     /// Profils par identité.
     profiles: HashMap<String, zogmate_proto::Profile>,
@@ -227,14 +230,28 @@ struct ServerView {
     /// Dernier changement de canal de ma part.
     moved_at: Option<Instant>,
     silences: HashMap<ChannelId, zogmate_proto::ChannelSilence>,
+    /// Qui regarde chaque partage d'écran, si le serveur le dit.
+    viewers: HashMap<ClientId, Vec<ClientId>>,
     /// Minutes d'inactivité (0 = jamais) et canal où l'on est déplacé.
     afk: (u16, Option<ChannelId>),
-    board: Option<board::Board>,
-    /// Dernier son joué par chacun (son émoji).
-    played: HashMap<ClientId, (String, Instant)>,
+    /// Le serveur a fini de se décrire.
+    described: bool,
 }
 
 impl ServerView {
+    /// Pseudos de ceux qui regardent le partage de `sharer`, ou `None` si le
+    /// serveur est trop ancien pour le dire.
+    fn audience(&self, sharer: ClientId) -> Option<Vec<&str>> {
+        let known = self.viewers.get(&sharer)?;
+        let mut names: Vec<&str> = known
+            .iter()
+            .filter_map(|id| self.clients.get(id))
+            .map(|c| c.nickname.as_str())
+            .collect();
+        names.sort_by_key(|n| n.to_lowercase());
+        Some(names)
+    }
+
     fn my(&self) -> Option<&ClientInfo> {
         self.clients.get(&self.me)
     }
@@ -343,8 +360,6 @@ enum Purpose {
     Save,
     /// Image de profil.
     Face(String),
-    /// Son du soundboard à jouer dès qu'il est là, à ce volume.
-    Board(f32),
 }
 
 struct Transfer {
@@ -385,8 +400,6 @@ enum Dialog {
         about: String,
         rule: rules::RuleEdit,
     },
-    /// Son à ajouter au soundboard.
-    AddSound(board::NewSound),
     ChannelPassword {
         channel: ChannelId,
         password: String,
@@ -522,7 +535,8 @@ struct App {
     account: account_ui::AccountUi,
     updates: update_ui::UpdateUi,
     profile: profile::ProfileUi,
-    board: board::BoardUi,
+    overlay: overlay::Overlay,
+    overlay_ui: overlay::OverlayUi,
     /// Volumes modifiés, pas encore écrits sur le disque.
     unsaved: Option<Instant>,
 }
@@ -592,11 +606,16 @@ impl App {
         });
         controls.set_sfx_voice(settings.sound_voice, i18n::lang() == i18n::Lang::En);
         controls.set_voice_volume(settings.voice_volume);
-        controls.set_board_volume(settings.board_volume);
         let my_identity = net::load_or_create_identity(&net::config_dir())
             .map(|(cert, _)| zogmate_proto::identity_of(&cert))
             .unwrap_or_default();
-        let keys = keys::Keys::start(controls.clone(), settings.ptt_key, cc.egui_ctx.clone());
+        let overlay = overlay::Overlay::new(controls.clone(), &settings.overlay);
+        let keys = keys::Keys::start(
+            controls.clone(),
+            overlay.clone(),
+            settings.ptt_key,
+            cc.egui_ctx.clone(),
+        );
         let auto_connect = invite.is_some();
         let form_server = invite
             .or_else(|| settings.servers.first().map(|b| b.address.clone()))
@@ -656,7 +675,8 @@ impl App {
             account: Default::default(),
             updates: Default::default(),
             profile: Default::default(),
-            board: Default::default(),
+            overlay,
+            overlay_ui: Default::default(),
             unsaved: None,
         }
     }
@@ -741,7 +761,13 @@ impl App {
         self.connecting = true;
         self.view = None;
         let ctx = ctx.clone();
-        let notify: Arc<dyn Fn() + Send + Sync> = Arc::new(move || ctx.request_repaint());
+        let overlay = self.overlay.clone();
+        let notify: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            overlay.wake();
+            ctx.request_repaint();
+        });
+        self.overlay.forget();
+        let overlay = self.overlay.clone();
         self.controls.on_change(notify.clone());
         self.session = Some(Session::connect(ConnectParams {
             server,
@@ -758,6 +784,7 @@ impl App {
             },
             controls: self.controls.clone(),
             notify,
+            follow: Arc::new(move |event| overlay.follow(event)),
         }));
         self.keys.attach(self.session.as_ref());
     }
@@ -765,6 +792,7 @@ impl App {
     fn disconnect(&mut self) {
         self.keys.attach(None);
         self.session = None;
+        self.overlay.forget();
         self.view = None;
         self.connecting = false;
         self.pending_host_connect = None;
@@ -834,10 +862,6 @@ impl App {
                 file,
             } => self.avatar_deposited(file),
             Event::Deposited {
-                kind: Deposit::Sound,
-                file,
-            } => self.sound_deposited(file),
-            Event::Deposited {
                 kind: Deposit::Banner,
                 file,
             } => {
@@ -878,7 +902,6 @@ impl App {
                         self.images.insert(fid, state);
                     }
                     Some(Purpose::Face(fid)) => self.face_arrived(fid, &file.name, &path),
-                    Some(Purpose::Board(gain)) => self.play_sound_file(&path, gain),
                     Some(Purpose::Icon) => {
                         // Rechargée à la prochaine image affichée.
                         self.icons.retain(|_, texture| texture.is_some());
@@ -1052,8 +1075,8 @@ impl App {
                 presence: HashMap::new(),
                 abouts: HashMap::new(),
                 rules: rules.clone(),
-                board: None,
-                played: HashMap::new(),
+                described: false,
+                viewers: HashMap::new(),
             };
             view.tab = ChatTab::Channel(view.my_channel());
             if !view.motd.is_empty() {
@@ -1105,17 +1128,13 @@ impl App {
                 }
                 return;
             }
-            ServerMsg::Soundboard { enabled, sounds } => {
+            // Le soundboard n'existe plus. Ce message arrive juste après les
+            // profils déjà connus : c'est le moment d'envoyer le mien.
+            ServerMsg::Soundboard { .. } => {
                 let Some(v) = &mut self.view else { return };
-                // Le premier arrive juste après les profils déjà connus.
-                let first = v.board.replace(board::Board { enabled, sounds }).is_none();
-                if first {
+                if !std::mem::replace(&mut v.described, true) {
                     self.send_profile();
                 }
-                return;
-            }
-            ServerMsg::SoundPlayed { from, sound } => {
-                self.hear_sound(from, sound);
                 return;
             }
             ServerMsg::ClientJoined(ref c) => self.restore_volume(c.id, &c.identity),
@@ -1159,6 +1178,9 @@ impl App {
             | ServerMsg::WhisperTo { .. } => {}
             ServerMsg::CustomRoles(roles) => v.custom_roles = roles,
             ServerMsg::RoleKeys(keys) => v.role_keys.extend(keys),
+            ServerMsg::Viewers { sharer, viewers } => {
+                v.viewers.insert(sharer, viewers);
+            }
             ServerMsg::ChannelRules(list) => {
                 v.channel_rules = list.into_iter().map(|r| (r.channel, r)).collect();
             }
@@ -1223,8 +1245,8 @@ impl App {
                     }
                 }
                 v.watching.remove(&id);
+                v.viewers.remove(&id);
                 v.presence.remove(&id);
-                v.played.remove(&id);
                 v.friend_requests.retain(|r| *r != id);
                 v.sent_requests.remove(&id);
             }
@@ -1303,6 +1325,7 @@ impl App {
                 }
                 if !c.sharing {
                     v.watching.remove(&c.id);
+                    v.viewers.remove(&c.id);
                 } else if c.channel == v.my_channel() && c.id != v.me && !was_sharing {
                     controls.play(Sound::ShareStart);
                     v.info(tf!("{} partage son écran : cliquez sur « ÉCRAN » à côté de son nom pour regarder", c.nickname));
@@ -1920,10 +1943,10 @@ impl eframe::App for App {
         self.load_icons(ctx);
         self.load_my_face();
         self.profile_tick();
-        self.board_tick();
         self.volumes_tick(ctx);
 
         self.keys_tick(ctx);
+        self.overlay_tick(ctx);
         if self.ptt_button {
             self.controls.ptt_down.store(true, Ordering::Relaxed);
         }
@@ -3037,9 +3060,6 @@ impl App {
                     actions.push(Action::ToggleShare);
                 }
             }
-            if let Some(act) = self.board_button(ui, size) {
-                actions.push(Action::Board(act));
-            }
             if round_button(ui, icons::SETTINGS, tr("Réglages"), None, size).clicked() {
                 actions.push(Action::OpenSettings);
             }
@@ -3201,7 +3221,6 @@ impl App {
                 }
             }
             Action::Card(card) => self.show_card(card),
-            Action::Board(act) => self.board_act(act),
             Action::Read(ch) => self.read_channel(ch),
             Action::Unread(ch) => {
                 if let Some(v) = &mut self.view {
@@ -3477,7 +3496,7 @@ impl App {
                 ui.vertical(|ui| {
                     ui.set_width(170.0);
                     ui.spacing_mut().item_spacing.y = 4.0;
-                    for (i, label) in [(TAB_PROFILE, tr("Mon profil")), (0, tr("Apparence")), (1, tr("Sons")), (2, tr("Voix et micro")), (TAB_KEYS, tr("Raccourcis")), (3, tr("Partage d'écran")), (4, tr("Tchat et pokes")), (5, tr("Mes appareils"))] {
+                    for (i, label) in [(TAB_PROFILE, tr("Mon profil")), (0, tr("Apparence")), (1, tr("Sons")), (2, tr("Voix et micro")), (TAB_KEYS, tr("Raccourcis")), (TAB_OVERLAY, tr("Overlay")), (3, tr("Partage d'écran")), (4, tr("Tchat et pokes")), (5, tr("Mes appareils"))] {
                         let text = if tab == i { bold(label, 14.5) } else { RichText::new(label).color(pal().dim).size(14.5) };
                         let b = egui::Button::new(text).min_size(egui::vec2(170.0, 34.0));
                         if tinted(ui, true, ghost(tab == i), b).clicked() {
@@ -3629,9 +3648,6 @@ impl App {
                     .add(profile::percent(&mut s.voice_volume, 2.0).text(tr("Volume de toutes les voix")))
                     .on_hover_text(tr("Baisse ou monte toutes les personnes d'un coup, sans toucher au son des partages d'écran ni au volume choisi pour chacun."))
                     .changed();
-                changed |= ui
-                    .add(profile::percent(&mut s.board_volume, 1.5).text(tr("Volume du soundboard")))
-                    .changed();
 
                 ui.add_space(10.0);
                 ui.heading(tr("Périphériques"));
@@ -3712,6 +3728,9 @@ impl App {
                 if tab == 5 {
                     self.ui_account(ui);
                 }
+                if tab == TAB_OVERLAY {
+                    self.ui_overlay_settings(ui);
+                }
                 if tab == TAB_KEYS {
                     self.ui_keys(ui);
                 }
@@ -3742,7 +3761,6 @@ impl App {
                 .store(self.settings.vad_db, Ordering::Relaxed);
             self.controls.set_volume(self.settings.volume);
             self.controls.set_voice_volume(self.settings.voice_volume);
-            self.controls.set_board_volume(self.settings.board_volume);
             self.keys.set_ptt(self.settings.ptt_key);
             self.settings.save();
         }
@@ -3771,7 +3789,6 @@ impl App {
         let mut copied_code = false;
         let mut icon_error: Option<String> = None;
         let mut pick_banner = false;
-        let mut new_sound = false;
         let mut note: Option<&str> = None;
         let mut unlock: Option<(ChannelId, Option<String>)> = None;
         let mut follow: Option<zogmate_proto::MessageLink> = None;
@@ -4001,39 +4018,6 @@ impl App {
                                     banner: banner.wanted(),
                                 });
                             }
-                            keep = false;
-                        }
-                    }
-                    Dialog::AddSound(sound) => {
-                        ui.heading(tr("Ajouter un son"));
-                        ui.label(tr("Nom et émoji"));
-                        ui.horizontal(|ui| {
-                            let (rect, _) = ui.allocate_exact_size(
-                                egui::Vec2::splat(34.0),
-                                egui::Sense::hover(),
-                            );
-                            emoji::paint_named(ui, &sound.emoji, rect.shrink(4.0), Color32::WHITE);
-                            if let Some(e) = emoji::button(
-                                ui,
-                                &mut self.board.picker,
-                                &self.settings.recent_emojis,
-                            ) {
-                                sound.emoji = e.to_string();
-                            }
-                            emoji::field(ui, "son", &mut sound.name, 24, tr("Nom du son"));
-                        });
-                        let secs = sound.samples.len() as f32 / zogmate_proto::board::BOARD_RATE as f32;
-                        ui.horizontal(|ui| {
-                            if ui.button(icons::text(icons::PLAY, tr("Écouter"))).clicked() {
-                                self.controls.play_board(&sound.samples, 1.0);
-                            }
-                            ui.label(
-                                RichText::new(tf!("{} s", format!("{secs:.1}"))).color(pal().dim),
-                            );
-                        });
-                        let valid = !sound.name.trim().is_empty();
-                        if buttons(ui, tr("Ajouter"), valid, &mut keep) {
-                            new_sound = true;
                             keep = false;
                         }
                     }
@@ -4413,9 +4397,6 @@ impl App {
                                         channel: new.afk_channel,
                                     });
                                 }
-                                if new.board != old.board {
-                                    self.send(ClientMsg::SetSoundboard { enabled: new.board });
-                                }
                             }
                             keep = false;
                         }
@@ -4550,9 +4531,6 @@ impl App {
         // Le règlement doit être accepté ou refusé explicitement.
         if modal.should_close() && !matches!(dialog, Dialog::Rules { .. }) {
             keep = false;
-        }
-        if new_sound && let Dialog::AddSound(sound) = &dialog {
-            self.deposit_sound(sound);
         }
         if leave {
             self.disconnect();
@@ -4721,7 +4699,6 @@ enum Action {
     Reveal(u64),
     /// Ouvre la carte de profil de quelqu'un.
     Card(profile::Card),
-    Board(board::BoardAct),
     Join(ChannelId),
     /// Affiche le tchat d'un canal sans y entrer.
     Read(ChannelId),

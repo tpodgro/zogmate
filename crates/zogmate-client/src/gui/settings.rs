@@ -149,9 +149,9 @@ pub struct Settings {
     pub poke_speech: bool,
     /// Dernière voix choisie pour mes pokes (0 = aucune).
     pub poke_voice: u8,
-    /// Volume de toutes les voix d'un coup, et du soundboard.
+    /// Volume de toutes les voix d'un coup.
     pub voice_volume: f32,
-    pub board_volume: f32,
+    pub overlay: super::overlay::Options,
     /// Volume choisi pour chaque personne et pour son partage d'écran, par
     /// identité (seulement ce qui diffère de 100 %).
     pub user_volumes: BTreeMap<String, f32>,
@@ -219,7 +219,7 @@ impl Default for Settings {
             poke_speech: true,
             poke_voice: 1,
             voice_volume: 1.0,
-            board_volume: 0.7,
+            overlay: Default::default(),
             user_volumes: BTreeMap::new(),
             share_volumes: BTreeMap::new(),
             side_info: false,
@@ -273,7 +273,7 @@ impl Settings {
         s.volume = d.volume;
         s.vad_db = d.vad_db;
         s.voice_volume = d.voice_volume;
-        s.board_volume = d.board_volume;
+        s.overlay = d.overlay;
         s.user_volumes = d.user_volumes;
         s.share_volumes = d.share_volumes;
         s.stage_layout = d.stage_layout;
@@ -308,7 +308,7 @@ impl Settings {
         r.volume = self.volume;
         r.vad_db = self.vad_db;
         r.voice_volume = self.voice_volume;
-        r.board_volume = self.board_volume;
+        r.overlay = self.overlay.clone();
         r.user_volumes = self.user_volumes.clone();
         r.share_volumes = self.share_volumes.clone();
         r.stage_layout = self.stage_layout;

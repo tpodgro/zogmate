@@ -187,9 +187,6 @@ pub struct Controls {
     /// Notifications dites par une voix : 0 non, 1 en français, 2 en anglais.
     sfx_voice: AtomicU8,
     sfx_volume_bits: AtomicU32,
-    /// Sons du soundboard en cours de lecture (échantillons, position).
-    board: Mutex<Vec<(Vec<f32>, usize)>>,
-    board_volume_bits: AtomicU32,
 }
 
 impl Controls {
@@ -221,8 +218,6 @@ impl Controls {
             sfx_bank: crate::sounds::SoundBank::default(),
             sfx_voice: AtomicU8::new(0),
             sfx_volume_bits: AtomicU32::new(1f32.to_bits()),
-            board: Mutex::new(Vec::new()),
-            board_volume_bits: AtomicU32::new(1f32.to_bits()),
         })
     }
     pub fn on_change(&self, wake: Wake) {
@@ -305,36 +300,6 @@ impl Controls {
         for (data, pos) in q.iter_mut() {
             for (m, s) in mix.iter_mut().zip(&data[*pos..]) {
                 *m += s * vol;
-            }
-            *pos = (*pos + mix.len()).min(data.len());
-        }
-        q.retain(|(data, pos)| *pos < data.len());
-    }
-    pub fn set_board_volume(&self, v: f32) {
-        self.board_volume_bits
-            .store(v.clamp(0.0, 2.0).to_bits(), Ordering::Relaxed);
-    }
-    /// Joue un son du soundboard (au format de `zogmate_proto::board`).
-    pub fn play_board(&self, samples: &[i16], gain: f32) {
-        let gain = gain * f32::from_bits(self.board_volume_bits.load(Ordering::Relaxed));
-        if gain <= 0.0 || self.deafened.load(Ordering::Relaxed) {
-            return;
-        }
-        let input: Vec<f32> = samples.iter().map(|s| *s as f32 / 32768.0 * gain).collect();
-        let mut out = Vec::new();
-        dsp::Resampler::new(zogmate_proto::board::BOARD_RATE, SAMPLE_RATE)
-            .process(&input, &mut out);
-        if let Ok(mut q) = self.board.lock()
-            && q.len() < 6
-        {
-            q.push((out, 0));
-        }
-    }
-    fn mix_board(&self, mix: &mut [f32]) {
-        let Ok(mut q) = self.board.lock() else { return };
-        for (data, pos) in q.iter_mut() {
-            for (m, s) in mix.iter_mut().zip(&data[*pos..]) {
-                *m += s;
             }
             *pos = (*pos + mix.len()).min(data.len());
         }
@@ -1115,7 +1080,6 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
             controls.changed();
         }
 
-        controls.mix_board(&mut mix);
         let gain = if controls.deafened.load(Ordering::Relaxed) {
             0.0
         } else {

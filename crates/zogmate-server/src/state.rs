@@ -13,9 +13,9 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use zogmate_proto::{
     BanInfo, Banner, BannerRef, ChannelExtra, ChannelId, ChannelInfo, ChannelRule, ChannelSilence,
-    ChatMessage, ChatTarget, ClientId, ClientInfo, CustomRole, CustomSound, FIRST_CUSTOM_ROLE,
-    Marks, Permissions, Profile, Role, RoleKey, RolePerms, ScreenStreamHeader, ServerMsg,
-    ServerSettings, SoundRef, StreamResponse, VoiceUp, board, ct_eq, sanitize_name,
+    ChatMessage, ChatTarget, ClientId, ClientInfo, CustomRole, FIRST_CUSTOM_ROLE, Marks,
+    Permissions, Profile, Role, RoleKey, RolePerms, ScreenStreamHeader, ServerMsg, ServerSettings,
+    StreamResponse, VoiceUp, ct_eq, sanitize_name,
 };
 
 /// File d'envoi bornée par client : un client trop lent est déconnecté au
@@ -98,8 +98,6 @@ struct Client {
     /// écrit ou agi.
     since: Instant,
     active: Instant,
-    /// Dernier son joué au soundboard.
-    sound_last: Option<Instant>,
 }
 
 impl Client {
@@ -114,13 +112,13 @@ const V9: u32 = 9;
 /// Protocole de la modification, des messages épinglés, de la lecture d'un
 /// canal sans y entrer et de la personnalisation.
 const V10: u32 = 10;
-/// Protocole des profils, des descriptions de canaux et du soundboard.
+/// Protocole des profils, et des descriptions de canaux.
 const V11: u32 = 11;
 /// Protocole des canaux sans messages ou sans voix, et des partages regardés
 /// depuis un autre canal.
 const V12: u32 = 12;
-/// Temps entre deux sons d'une même personne.
-const SOUND_PAUSE: Duration = Duration::from_millis(1500);
+/// Protocole de la liste de ceux qui regardent un partage.
+const V13: u32 = 13;
 
 /// Qui voit un message.
 enum Seen {
@@ -166,7 +164,7 @@ struct Channel {
     lock: Option<Vec<RoleKey>>,
     /// Pas de messages, sauf de l'équipe.
     no_text: bool,
-    /// Pas de voix ni de soundboard.
+    /// Pas de voix.
     no_voice: bool,
     /// Canal où vont les personnes inactives.
     afk: bool,
@@ -202,7 +200,6 @@ impl Inner {
 /// Ce que lit un client trop ancien à la place d'un contenu sensible.
 const SENSITIVE: &str = "[Contenu sensible : mettez Zogmate à jour pour le voir]";
 const NO_TEXT: &str = "les messages sont désactivés dans ce canal";
-const NO_VOICE: &str = "la voix est désactivée dans ce canal";
 const LOCKED: &str = "ce canal est verrouillé : votre rôle ne permet pas d'y entrer";
 
 pub struct Server {
@@ -740,7 +737,6 @@ impl Server {
                 listening: None,
                 since: now_i,
                 active: now_i,
-                sound_last: None,
             },
         );
 
@@ -803,8 +799,15 @@ impl Server {
             if protocol >= V12 {
                 out.push(Self::silences_msg(&st));
             }
-            // En dernier : le client sait alors tout du serveur.
-            out.push(Self::soundboard_msg(&st));
+            if protocol >= V13 {
+                out.extend(st.clients.values().filter_map(Self::viewers_msg));
+            }
+            // En dernier : le client sait alors tout du serveur. Le soundboard
+            // n'existe plus, les versions qui l'ont encore le voient coupé.
+            out.push(ServerMsg::Soundboard {
+                enabled: false,
+                sounds: Vec::new(),
+            });
         }
         Ok((id, out))
     }
@@ -2436,120 +2439,6 @@ impl Server {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // Soundboard
-    // -----------------------------------------------------------------------
-
-    fn soundboard_msg(st: &Inner) -> ServerMsg {
-        ServerMsg::Soundboard {
-            enabled: st.store.soundboard_on(),
-            sounds: st.store.sounds().to_vec(),
-        }
-    }
-
-    /// Joue un son chez tous ceux qui entendent mon canal.
-    pub fn play_sound(&self, id: ClientId, sound: SoundRef) -> Res {
-        let mut st = self.lock();
-        if !st.store.soundboard_on() {
-            return Err("le soundboard est coupé sur ce serveur".into());
-        }
-        let known = match sound {
-            SoundRef::Builtin(i) => (i as usize) < board::BUILTIN.len(),
-            SoundRef::Custom(i) => st.store.sounds().iter().any(|s| s.id == i),
-        };
-        if !known {
-            return Err("ce son n'existe plus".into());
-        }
-        let silent = st
-            .clients
-            .get(&id)
-            .and_then(|c| st.channels.get(&c.info.channel))
-            .is_some_and(|ch| ch.no_voice);
-        if silent {
-            return Err(NO_VOICE.into());
-        }
-        let Some(c) = st.clients.get_mut(&id) else {
-            return Ok(());
-        };
-        if c.sound_last.is_some_and(|t| t.elapsed() < SOUND_PAUSE) {
-            return Err("doucement sur le soundboard : un son à la fois".into());
-        }
-        c.sound_last = Some(Instant::now());
-        let channel = c.info.channel;
-        let msg = ServerMsg::SoundPlayed { from: id, sound };
-        for c in st.clients.values().filter(|c| {
-            c.protocol >= V11 && (c.info.channel == channel || c.listening == Some(channel))
-        }) {
-            Self::send_to(c, &msg);
-        }
-        Ok(())
-    }
-
-    fn may_edit_sounds(&self, st: &Inner, actor: ClientId) -> bool {
-        st.clients.get(&actor).is_some_and(|a| {
-            a.info.role >= Role::Moderator || self.permissions_for(a.key).manage_channels
-        })
-    }
-
-    pub fn add_sound(&self, actor: ClientId, name: &str, emoji: &str, file: &str) -> Res {
-        if !self.may_edit_sounds(&self.lock(), actor) {
-            return Err("votre rôle ne peut pas ajouter de sons".into());
-        }
-        let name = sanitize_name(name, 24).ok_or("donnez un nom à ce son")?;
-        let emoji = if zogmate_proto::valid_reaction(emoji) {
-            emoji.to_string()
-        } else {
-            "🔊".to_string()
-        };
-        // Lu en entier et vérifié ici : chacun le recevra tel quel.
-        let info = store::read_file_info(&self.files_dir, file)
-            .filter(|f| f.size <= board::MAX_SOUND_BYTES)
-            .ok_or("le fichier de ce son est introuvable ou trop long")?;
-        let good = store::file_paths(&self.files_dir, file)
-            .and_then(|(path, _)| std::fs::read(path).ok())
-            .is_some_and(|bytes| board::from_wav(&bytes).is_some());
-        if !good {
-            return Err("ce fichier n'est pas un son lisible".into());
-        }
-        let mut st = self.lock();
-        let mut sounds = st.store.sounds().to_vec();
-        if sounds.len() >= board::MAX_SOUNDS {
-            return Err("le soundboard est plein : retirez d'abord un son".into());
-        }
-        let id = sounds.iter().map(|s| s.id).max().unwrap_or(0) + 1;
-        sounds.push(CustomSound {
-            id,
-            name,
-            emoji,
-            file: info,
-        });
-        st.store.set_sounds(sounds);
-        Self::broadcast_since(&st, V11, &Self::soundboard_msg(&st));
-        Ok(())
-    }
-
-    pub fn remove_sound(&self, actor: ClientId, id: u32) -> Res {
-        let mut st = self.lock();
-        if !self.may_edit_sounds(&st, actor) {
-            return Err("votre rôle ne peut pas retirer de sons".into());
-        }
-        let mut sounds = st.store.sounds().to_vec();
-        sounds.retain(|s| s.id != id);
-        st.store.set_sounds(sounds);
-        Self::broadcast_since(&st, V11, &Self::soundboard_msg(&st));
-        Ok(())
-    }
-
-    pub fn set_soundboard(&self, actor: ClientId, enabled: bool) -> Res {
-        let mut st = self.lock();
-        if st.clients.get(&actor).map(|a| a.info.role) < Some(Role::Admin) {
-            return Err("seul un administrateur peut modifier le serveur".into());
-        }
-        st.store.set_soundboard(enabled);
-        Self::broadcast_since(&st, V11, &Self::soundboard_msg(&st));
-        Ok(())
-    }
-
     pub fn set_server_banner(&self, actor: ClientId, banner: Option<BannerRef>) -> Res {
         let banner = self.check_banner(banner)?;
         let mut st = self.lock();
@@ -3172,6 +3061,7 @@ impl Server {
         c.info.sharing = true;
         let info = c.info.clone();
         Self::broadcast_locked(&st, &ServerMsg::ClientUpdated(info));
+        Self::tell_viewers(&st, id);
         Ok(generation)
     }
 
@@ -3212,10 +3102,33 @@ impl Server {
     /// Arrête le partage de `id` et le retire des spectateurs des autres.
     fn detach_screen_locked(st: &mut Inner, id: ClientId) {
         Self::stop_share_locked(st, id);
+        let mut left = Vec::new();
         for c in st.clients.values_mut() {
-            if let Some(s) = c.share.as_mut() {
-                s.viewers.remove(&id);
+            if let Some(s) = c.share.as_mut()
+                && s.viewers.remove(&id).is_some()
+            {
+                left.push(c.info.id);
             }
+        }
+        for sharer in left {
+            Self::tell_viewers(st, sharer);
+        }
+    }
+
+    fn viewers_msg(sharer: &Client) -> Option<ServerMsg> {
+        let share = sharer.share.as_ref()?;
+        let mut viewers: Vec<ClientId> = share.viewers.keys().copied().collect();
+        viewers.sort_unstable();
+        Some(ServerMsg::Viewers {
+            sharer: sharer.info.id,
+            viewers,
+        })
+    }
+
+    /// Dit à tous qui regarde maintenant ce partage.
+    fn tell_viewers(st: &Inner, sharer: ClientId) {
+        if let Some(msg) = st.clients.get(&sharer).and_then(Self::viewers_msg) {
+            Self::broadcast_since(st, V13, &msg);
         }
     }
 
@@ -3230,7 +3143,9 @@ impl Server {
             return;
         }
         let mut need_key = false;
+        let before = share.viewers.len();
         share.viewers.retain(|_, v| !v.tx.is_closed());
+        let changed = share.viewers.len() != before;
         for v in share.viewers.values_mut() {
             if !v.synced && !keyframe {
                 need_key = true;
@@ -3246,6 +3161,9 @@ impl Server {
         }
         if need_key {
             share.request_keyframe();
+        }
+        if changed {
+            Self::tell_viewers(&st, id);
         }
     }
 
@@ -3279,6 +3197,7 @@ impl Server {
             if let Some(share) = st.clients.get_mut(&sharer).and_then(|c| c.share.as_mut()) {
                 share.viewers.remove(&viewer);
             }
+            Self::tell_viewers(st, sharer);
             if let Some(v) = st.clients.get(&viewer).filter(|v| v.protocol >= V12) {
                 Self::send_to(v, &ServerMsg::ScreenEnded { sharer });
             }
@@ -3297,8 +3216,9 @@ impl Server {
             return Err("utilisateur déconnecté".into());
         };
         if !watch {
-            if let Some(share) = s.share.as_mut() {
-                share.viewers.remove(&viewer);
+            let left = s.share.as_mut().and_then(|s| s.viewers.remove(&viewer));
+            if left.is_some() {
+                Self::tell_viewers(&st, sharer);
             }
             return Ok(());
         }
@@ -3311,6 +3231,7 @@ impl Server {
         let (tx, mut rx) = mpsc::channel::<Bytes>(VIEWER_QUEUE);
         share.viewers.insert(viewer, Viewer { tx, synced: false });
         share.request_keyframe();
+        Self::tell_viewers(&st, sharer);
         tokio::spawn(async move {
             match v_link {
                 Link::Quic(conn) => {

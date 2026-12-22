@@ -28,8 +28,6 @@ pub enum Deposit {
     Banner,
     /// Mon image de profil.
     Avatar,
-    /// Son du soundboard.
-    Sound,
 }
 
 pub enum Command {
@@ -127,6 +125,8 @@ pub struct ConnectParams {
     pub controls: Arc<Controls>,
     /// Appelé à chaque nouvel événement (pour réveiller l'interface).
     pub notify: Arc<dyn Fn() + Send + Sync>,
+    /// Voit passer chaque évènement avant l'interface, sans l'attendre.
+    pub follow: Arc<dyn Fn(&Event) + Send + Sync>,
 }
 
 /// Largeur maximale de l'aperçu de mon partage.
@@ -160,6 +160,7 @@ impl Session {
         let ctx = Ctx {
             events: ev_tx,
             notify: params.notify.clone(),
+            follow: params.follow.clone(),
             screens: screens.clone(),
             preview: preview.clone(),
             show_preview: show_preview.clone(),
@@ -277,6 +278,7 @@ pub fn ring_blocking(
 struct Ctx {
     events: std::sync::mpsc::Sender<Event>,
     notify: Arc<dyn Fn() + Send + Sync>,
+    follow: Arc<dyn Fn(&Event) + Send + Sync>,
     screens: Screens,
     preview: Arc<Mutex<ScreenView>>,
     show_preview: Arc<AtomicBool>,
@@ -285,6 +287,7 @@ struct Ctx {
 
 impl Ctx {
     fn emit(&self, ev: Event) {
+        (self.follow)(&ev);
         let _ = self.events.send(ev);
         (self.notify)();
     }
@@ -699,7 +702,7 @@ impl ShareSound {
             _ if !opts.audio => None,
             screen::Source::Pattern => Some(Target::Tone),
             screen::Source::Window(_) => match screen::source_pid(opts.source) {
-                Some(pid) => Some(Target::Process(pid)),
+                Some(pid) => crate::share_audio::of_program(pid),
                 None => {
                     ctx.emit(Event::ShareSoundFailed(
                         "programme de la fenêtre introuvable".into(),

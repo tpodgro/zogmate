@@ -54,8 +54,10 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   la liste des membres et les informations du canal (icône « i »).
 - **Profils** : une image et un petit texte par personne. Un clic sur quelqu'un
   ouvre sa carte, avec son temps de connexion et d'inactivité.
-- **Soundboard** : quatorze sons fournis, et ceux que vous ajoutez au serveur
-  (MP3, WAV, OGG, FLAC ou M4A). Chacun règle leur volume chez soi.
+- **Overlay en jeu** : par-dessus vos jeux, qui est dans votre canal, qui
+  parle, qui a coupé son micro ou son son. Cinq styles, la place et la taille
+  de votre choix, visible en jeu seulement ou tout le temps (Réglages,
+  « Overlay »).
 - **Chuchoter** : une touche, ou deux ensemble, par personne (clic droit, « Touche pour
   chuchoter… », ou Réglages, « Voix et micro »). Tant que vous la tenez, seule
   cette personne vous entend, même dans un autre canal. Une autre touche
@@ -72,7 +74,7 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
 - **Règles par canal** : « Ne pas déranger » refuse les pokes venus d'ailleurs,
   « Verrouiller » ne laisse plus entrer que les rôles choisis, « Messages
   interdits » réserve l'écriture à ceux qui gèrent les canaux, et « Voix
-  interdite » coupe micros et soundboard (les chuchotements passent).
+  interdite » coupe les micros (les chuchotements passent).
 - **Canal AFK** : en option, les personnes inactives y sont déplacées après le
   délai de votre choix (30 minutes par défaut).
 - **Dossiers de serveurs** : glissez un serveur sur un autre dans la barre de
@@ -510,7 +512,7 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   sans y entrer, épingler, citer, les canaux textuels et les bannières
   demandent un serveur 0.12 ou plus récent. Une application plus ancienne se
   connecte toujours à un serveur 0.12, sans ces fonctions.
-- Profils, soundboard, descriptions de canal, rôles dupliqués, « Ne pas
+- Profils, descriptions de canal, rôles dupliqués, « Ne pas
   déranger », verrouillage et canal AFK demandent un serveur 0.13 ou plus
   récent. Les rôles se créent et se règlent depuis l'application, pas depuis
   le navigateur.
@@ -524,6 +526,15 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - Un message éphémère disparaît du serveur et des écrans, mais personne ne
   peut empêcher quelqu'un de l'avoir copié, photographié ou enregistré avant.
   « Sensible » cache un contenu à l'affichage : le serveur, lui, le connaît.
+- Voir qui regarde un partage d'écran demande un serveur 0.15 ou plus récent.
+  Le soundboard des versions 0.13 et 0.14 n'existe plus : un serveur 0.15 le
+  coupe aussi pour les applications plus anciennes.
+- Overlay : il n'existe que dans l'application (Windows, et Linux avec X11 ou
+  XWayland). Un jeu en plein écran exclusif le cache ; en plein écran fenêtré
+  ou sans bordure, il reste visible.
+- Son d'un partage d'écran : Zogmate en est exclu, mais pas un Zogmate ouvert
+  dans un navigateur sur le même PC : Windows n'y voit que le son du
+  navigateur.
 - Raccourcis, touches pour parler et chuchoter : elles marchent partout sous Windows ;
   sous Linux, macOS et dans un navigateur, seulement quand la fenêtre de
   Zogmate est au premier plan.

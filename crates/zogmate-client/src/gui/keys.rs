@@ -1,6 +1,7 @@
 //! Touches pour parler, chuchoter et agir (couper le micro, le son…) : surveillance (même fenêtre en
 //! arrière-plan sous Windows), choix d'une touche, une touche par personne.
 use crate::i18n::tr;
+use crate::overlay::Overlay;
 use crate::settings::WhisperKey;
 use crate::theme::pal;
 use crate::{App, Dialog, emoji, icons, ptt};
@@ -26,16 +27,18 @@ pub enum Act {
     Louder,
     Quieter,
     Window,
+    Overlay,
 }
 
 impl Act {
-    pub const ALL: [Act; 6] = [
+    pub const ALL: [Act; 7] = [
         Act::Mute,
         Act::Deafen,
         Act::Share,
         Act::Louder,
         Act::Quieter,
         Act::Window,
+        Act::Overlay,
     ];
 
     /// Nom dans le fichier de réglages.
@@ -47,6 +50,7 @@ impl Act {
             Act::Louder => "volume-plus",
             Act::Quieter => "volume-moins",
             Act::Window => "fenetre",
+            Act::Overlay => "overlay",
         }
     }
 
@@ -57,6 +61,7 @@ impl Act {
             Act::Share => icons::SCREEN,
             Act::Louder | Act::Quieter => icons::VOLUME,
             Act::Window => icons::OPEN,
+            Act::Overlay => icons::EYE,
         }
     }
 
@@ -68,6 +73,7 @@ impl Act {
             Act::Louder => tr("Monter le volume général"),
             Act::Quieter => tr("Baisser le volume général"),
             Act::Window => tr("Afficher ou réduire Zogmate"),
+            Act::Overlay => tr("Afficher ou masquer l'overlay"),
         }
     }
 }
@@ -147,11 +153,11 @@ pub struct Keys {
 }
 
 impl Keys {
-    pub fn start(controls: Arc<Controls>, ptt: u32, ctx: egui::Context) -> Self {
+    pub fn start(controls: Arc<Controls>, overlay: Overlay, ptt: u32, ctx: egui::Context) -> Self {
         let shared = Arc::new(Shared::default());
         shared.ptt.store(ptt, Ordering::Relaxed);
         let watched = shared.clone();
-        std::thread::spawn(move || watch(&controls, &watched, &ctx));
+        std::thread::spawn(move || watch(&controls, &overlay, &watched, &ctx));
         Self {
             shared,
             capture: None,
@@ -262,7 +268,7 @@ fn writes(combo: u32) -> bool {
     })
 }
 
-fn watch(controls: &Controls, shared: &Shared, ctx: &egui::Context) {
+fn watch(controls: &Controls, overlay: &Overlay, shared: &Shared, ctx: &egui::Context) {
     let mut last = 0;
     let mut last_act = 0;
     let mut held_acts = Held::default();
@@ -288,6 +294,7 @@ fn watch(controls: &Controls, shared: &Shared, ctx: &egui::Context) {
         {
             let link = shared.link.lock().ok().and_then(|l| l.clone());
             match link {
+                _ if *what == Act::Overlay => overlay.flip(),
                 Some(link) => act(controls, shared, &link, *what),
                 None if *what == Act::Window => {
                     if let Ok(mut asked) = shared.asked.lock() {
@@ -428,7 +435,7 @@ impl App {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 }
             }
-            Act::Mute | Act::Deafen => {}
+            Act::Mute | Act::Deafen | Act::Overlay => {}
         }
     }
 
@@ -487,7 +494,7 @@ impl App {
     }
 
     /// Une touche, avec de quoi la changer ou la retirer.
-    fn key_row(&mut self, ui: &mut egui::Ui, purpose: Purpose, key: u32) {
+    pub fn key_row(&mut self, ui: &mut egui::Ui, purpose: Purpose, key: u32) {
         let waiting = self
             .keys
             .capture

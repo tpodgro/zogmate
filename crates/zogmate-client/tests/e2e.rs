@@ -82,6 +82,7 @@ fn connect_as(srv: &TestServer, nick: &str, password: Option<&str>, mode: Transm
         },
         controls: Controls::new(mode, -45, 1.0),
         notify: Arc::new(|| {}),
+        follow: Arc::new(|_| {}),
     })
 }
 
@@ -2353,7 +2354,7 @@ fn poke(from: &Client, to: &Client) {
 }
 
 #[test]
-fn profiles_channel_descriptions_and_soundboard() {
+fn profiles_and_channel_descriptions() {
     let srv = server("profils", |_| {});
     let alice = join(&srv, "Alice");
     let bob = join(&srv, "Bob");
@@ -2403,44 +2404,10 @@ fn profiles_channel_descriptions_and_soundboard() {
     };
     assert_eq!(hear(&bob, "description", is_about), "Le salon");
 
-    // Soundboard : un son fourni, puis un son ajouté.
-    let played = |c: &Client| {
-        hear(c, "son joué", |m| match m {
-            ServerMsg::SoundPlayed { from, sound } => Some((from, sound)),
-            _ => None,
-        })
-    };
-    let ding = SoundRef::Builtin(0);
-    bob.s.msg(ClientMsg::PlaySound { sound: ding });
-    assert_eq!(played(&alice), (bob.me, ding));
-    let wav = srv.dir.join("bip.wav");
-    std::fs::write(&wav, zogmate_proto::board::to_wav(&[1000; 4000])).unwrap();
-    let file = deposit(&alice, Deposit::Sound, wav);
-    let add = |c: &Client| {
-        c.s.msg(ClientMsg::AddSound {
-            name: "Bip".into(),
-            emoji: "🔊".into(),
-            file: file.clone(),
-        })
-    };
-    add(&bob);
-    refusal(&bob);
-    add(&alice);
-    let id = hear(&bob, "son ajouté", |m| match m {
-        ServerMsg::Soundboard { sounds, .. } => sounds.first().map(|s| s.id),
-        _ => None,
+    // Le soundboard n'existe plus : une ancienne version est refusée.
+    bob.s.msg(ClientMsg::PlaySound {
+        sound: SoundRef::Builtin(0),
     });
-    std::thread::sleep(Duration::from_millis(1600));
-    let bip = SoundRef::Custom(id);
-    bob.s.msg(ClientMsg::PlaySound { sound: bip });
-    assert_eq!(played(&alice), (bob.me, bip));
-    alice.s.msg(ClientMsg::SetSoundboard { enabled: false });
-    hear(&bob, "soundboard coupé", |m| match m {
-        ServerMsg::Soundboard { enabled: false, .. } => Some(()),
-        _ => None,
-    });
-    std::thread::sleep(Duration::from_millis(1600));
-    bob.s.msg(ClientMsg::PlaySound { sound: ding });
     refusal(&bob);
 
     // Tout est là pour qui arrive après un redémarrage.
@@ -2454,13 +2421,6 @@ fn profiles_channel_descriptions_and_soundboard() {
         _ => None,
     });
     assert_eq!(text, "Le salon");
-    hear(&carol, "soundboard gardé", |m| match m {
-        ServerMsg::Soundboard { enabled, sounds } => {
-            assert!(!enabled && sounds.len() == 1);
-            Some(())
-        }
-        _ => None,
-    });
 }
 
 #[test]
@@ -2813,7 +2773,27 @@ fn watching_a_share_from_another_channel() {
             std::thread::sleep(Duration::from_millis(30));
         }
     };
+    // Tout le monde sait qui regarde, même depuis un autre canal.
+    let audience = |wanted: &[ClientId]| {
+        hear(&alice, "spectateurs", |m| match m {
+            ServerMsg::Viewers { sharer, viewers } if sharer == bob.me => {
+                (viewers == wanted).then_some(())
+            }
+            _ => None,
+        })
+    };
+    audience(&[]);
     carol.s.send(Command::Watch(bob.me));
+    audience(&[carol.me]);
+    let dave = join(&srv, "Dave");
+    hear(&dave, "spectateurs à l'arrivée", |m| match m {
+        ServerMsg::Viewers { viewers, .. } => (viewers == [carol.me]).then_some(()),
+        _ => None,
+    });
+    dave.s.send(Command::Watch(bob.me));
+    audience(&[carol.me, dave.me]);
+    drop(dave);
+    audience(&[carol.me]);
     more(&carol, "vu depuis un autre canal");
     move_to(&mut carol, other);
     more(&carol, "vu après être entrée");
@@ -2830,6 +2810,7 @@ fn watching_a_share_from_another_channel() {
     wait(&carol.s, "fin de la diffusion", |ev| {
         matches!(ev, Event::ScreenEnded { .. }).then_some(())
     });
+    audience(&[]);
     carol.s.send(Command::Watch(bob.me));
     assert!(refusal(&carol).contains("protégé"));
 }

@@ -106,9 +106,9 @@ struct Persist {
     /// Messages épinglés par canal (clé d'historique, ou `GLOBAL`).
     pins: BTreeMap<String, Vec<ChatMessage>>,
     profiles: Vec<SavedProfile>,
-    /// Sons ajoutés au soundboard.
+    /// Sons du soundboard d'avant la 0.15 : lus pour effacer leurs fichiers.
+    #[serde(skip_serializing)]
     sounds: Vec<CustomSound>,
-    soundboard_off: bool,
     custom_roles: Vec<CustomRole>,
     /// Minutes d'inactivité avant le déplacement (0 = jamais).
     afk_minutes: u16,
@@ -210,6 +210,12 @@ impl Store {
             .create(true)
             .open(&hist_path)
             .ok();
+        for sound in std::mem::take(&mut store.persist.sounds) {
+            if let Some((data, meta)) = file_paths(&store.files_dir(), &sound.file.id) {
+                let _ = std::fs::remove_file(data);
+                let _ = std::fs::remove_file(meta);
+            }
+        }
         store.save();
         Ok(store)
     }
@@ -648,24 +654,6 @@ impl Store {
             // Enregistré avec la prochaine modification : rien ne presse.
             p.seen = now();
         }
-    }
-
-    pub fn sounds(&self) -> &[CustomSound] {
-        &self.persist.sounds
-    }
-
-    pub fn set_sounds(&mut self, sounds: Vec<CustomSound>) {
-        self.persist.sounds = sounds;
-        self.save();
-    }
-
-    pub fn soundboard_on(&self) -> bool {
-        !self.persist.soundboard_off
-    }
-
-    pub fn set_soundboard(&mut self, on: bool) {
-        self.persist.soundboard_off = !on;
-        self.save();
     }
 
     pub fn banner(&self) -> Option<Banner> {

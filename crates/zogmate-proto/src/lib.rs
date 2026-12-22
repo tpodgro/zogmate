@@ -20,14 +20,15 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 12;
+pub const PROTOCOL_VERSION: u32 = 13;
 /// Plus ancienne version encore acceptée. Une version ne fait qu'ajouter des
 /// messages à la fin des énumérations : la 9 les réactions, le chuchotement
 /// et l'écoute ouverte ; la 10 la modification des messages et du pseudo, les
 /// messages épinglés, la lecture d'un canal sans y entrer, les canaux
 /// textuels et les bannières ; la 11 les profils, la description des canaux
 /// et le soundboard ; la 12 les canaux sans messages ou sans voix et les
-/// partages d'écran regardés depuis un autre canal. Le serveur n'envoie à un client que ce qu'il
+/// partages d'écran regardés depuis un autre canal ; la 13 la liste de ceux
+/// qui regardent un partage. Le serveur n'envoie à un client que ce qu'il
 /// comprend, et un client refusé par un serveur plus ancien se reconnecte
 /// avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 8;
@@ -60,7 +61,6 @@ pub const MAX_CONTROL_FRAME: usize = 1024 * 1024;
 /// Taille max d'un message envoyé par un client (le serveur est plus strict).
 pub const MAX_CLIENT_FRAME: usize = 16 * 1024;
 
-pub mod board;
 pub mod format;
 
 pub type ClientId = u32;
@@ -410,7 +410,7 @@ pub struct ChannelSilence {
     pub channel: ChannelId,
     /// Pas de messages, sauf de l'équipe.
     pub text: bool,
-    /// Pas de voix ni de soundboard, pour personne.
+    /// Pas de voix, pour personne.
     pub voice: bool,
 }
 
@@ -577,22 +577,20 @@ pub struct Profile {
     pub about: String,
 }
 
-/// Son ajouté au soundboard d'un serveur.
+/// Son du soundboard, retiré en 0.15 : le type reste pour que les versions
+/// d'avant et d'après se comprennent.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CustomSound {
     pub id: u32,
     pub name: String,
     pub emoji: String,
-    /// Fichier WAV au format de [`board`].
     pub file: FileInfo,
 }
 
-/// Un son du soundboard.
+/// Un son du soundboard (retiré en 0.15, voir [`CustomSound`]).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub enum SoundRef {
-    /// Son fourni avec Zogmate (rang dans [`board::BUILTIN`]).
     Builtin(u8),
-    /// Son ajouté sur ce serveur.
     Custom(u32),
 }
 
@@ -990,11 +988,10 @@ pub enum ClientMsg {
         channel: ChannelId,
         about: String,
     },
-    /// Joue un son du soundboard dans mon canal.
+    /// Les quatre messages du soundboard, retiré en 0.15 : refusés.
     PlaySound {
         sound: SoundRef,
     },
-    /// Ajoute un son : un fichier déjà envoyé, au format de [`board`].
     AddSound {
         name: String,
         emoji: String,
@@ -1003,7 +1000,6 @@ pub enum ClientMsg {
     RemoveSound {
         id: u32,
     },
-    /// Autorise ou coupe le soundboard sur tout le serveur (administrateur).
     SetSoundboard {
         enabled: bool,
     },
@@ -1198,12 +1194,13 @@ pub enum ServerMsg {
         channel: ChannelId,
         about: String,
     },
-    /// Soundboard du serveur (état complet).
+    /// Soundboard, retiré en 0.15 : toujours coupé et vide. Marque la fin de ce
+    /// qui décrit le serveur à la connexion.
     Soundboard {
         enabled: bool,
         sounds: Vec<CustomSound>,
     },
-    /// Quelqu'un joue un son dans mon canal.
+    /// N'est plus envoyé depuis la 0.15.
     SoundPlayed {
         from: ClientId,
         sound: SoundRef,
@@ -1237,6 +1234,12 @@ pub enum ServerMsg {
         id: u64,
         channel: ChannelId,
         from_name: String,
+    },
+    // ---- Protocole 13 ----
+    /// Qui regarde le partage d'écran de `sharer` (liste complète).
+    Viewers {
+        sharer: ClientId,
+        viewers: Vec<ClientId>,
     },
 }
 
