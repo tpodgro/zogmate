@@ -3165,7 +3165,37 @@ function whisperReady(id) {
 }
 // Chaque personne peut avoir sa touche ; une autre répond à qui vient de chuchoter.
 S.whisperKeys = store.get('whisperKeys', {}); // identité -> { key, name }
+// Raccourcis des autres fonctions : nom -> touches.
+S.shortcuts = store.get('shortcuts', {});
+const SHORTCUTS = [
+  ['mute', 'Couper ou réactiver le micro', () => $('btn-mic').click()],
+  ['deafen', 'Couper ou réactiver le son', () => $('btn-deaf').click()],
+  ['louder', 'Monter le volume général', () => stepVolume(10)],
+  ['quieter', 'Baisser le volume général', () => stepVolume(-10)],
+];
+function stepVolume(step) {
+  S.settings.volume = Math.max(0, Math.min(200, Math.round((S.settings.volume + step) / 5) * 5));
+  store.set('settings', S.settings);
+  applyVolumes();
+  for (const t of document.querySelectorAll('.toast.volume')) t.remove();
+  if ($('set-volume')) $('set-volume').value = S.settings.volume;
+  toast(`Volume général : ${S.settings.volume} %`);
+  $('toasts').lastElementChild.classList.add('volume');
+}
+// Une touche ne sert qu'à une chose : elle quitte son ancien usage.
+function saveShortcut(name, key) {
+  if (key) {
+    saveWhisperKey('', key);
+    for (const [n, k] of Object.entries(S.shortcuts)) if (k === key) delete S.shortcuts[n];
+    S.shortcuts[name] = key;
+  } else delete S.shortcuts[name];
+  store.set('shortcuts', S.shortcuts);
+  renderButtons();
+}
+const withShortcut = (tip, name) => (S.shortcuts[name] ? `${tip} (${showCombo(S.shortcuts[name])})` : tip);
 function saveWhisperKey(identity, key, name) {
+  if (key) for (const [n, k] of Object.entries(S.shortcuts)) if (k === key) { delete S.shortcuts[n]; store.set('shortcuts', S.shortcuts); }
+
   for (const [id, k] of Object.entries(S.whisperKeys)) if (k.key === key) delete S.whisperKeys[id];
   if (key && S.settings.replyKey === key) { S.settings.replyKey = ''; store.set('settings', S.settings); }
   if (identity) { if (key) S.whisperKeys[identity] = { key, name }; else delete S.whisperKeys[identity]; }
@@ -3424,10 +3454,10 @@ function onMicFrame(frame, rms) {
 function renderButtons() {
   const micBtn = $('btn-mic'), deaf = $('btn-deaf');
   setIcon(micBtn, S.muted ? 'micOff' : 'mic', 20);
-  micBtn.title = S.muted ? 'Réactiver le micro' : 'Couper le micro';
+  micBtn.title = withShortcut(S.muted ? 'Réactiver le micro' : 'Couper le micro', 'mute');
   micBtn.classList.toggle('off', S.muted);
   setIcon(deaf, S.deafened ? 'headsetOff' : 'headset', 20);
-  deaf.title = S.deafened ? 'Réactiver le son' : 'Couper le son (et le micro)';
+  deaf.title = withShortcut(S.deafened ? 'Réactiver le son' : 'Couper le son (et le micro)', 'deafen');
   deaf.classList.toggle('off', S.deafened);
   $('meter-mark').style.left = Math.max(0, Math.min(100, ((S.settings.threshold + 70) / 70) * 100)) + '%';
   $('meter-mark').hidden = S.settings.mode !== 'vad';
@@ -3489,7 +3519,9 @@ addEventListener('keydown', (e) => {
   // En écrivant, seule une touche qui n'écrit rien peut servir.
   const usable = (c) => !typing() || comboParts(c).some((k) => k.length > 1 && !['Shift', 'Espace', 'AltGraph'].includes(k));
   const size = (c) => comboParts(c).length;
-  const combo = whisperCombos().filter((c) => comboParts(c).includes(key) && heldKeys(c) && usable(c) && !usesTalkKey(c)).sort((a, b) => size(b) - size(a))[0];
+  const combo = [...whisperCombos(), ...Object.values(S.shortcuts)].filter((c) => comboParts(c).includes(key) && heldKeys(c) && usable(c) && !usesTalkKey(c)).sort((a, b) => size(b) - size(a))[0];
+  const act = SHORTCUTS.find(([name]) => combo && S.shortcuts[name] === combo);
+  if (act) { e.preventDefault(); if (hushKey && size(combo) > size(hushKey)) { hushKey = ''; setHeld(0); } act[2](); return; }
   if (!combo || size(combo) <= size(hushKey)) return;
   hushKey = combo;
   setHeld(whisperTarget(combo));
@@ -3554,7 +3586,7 @@ function openSettings() {
     const wsp = field('Touche pour répondre à qui vient de me chuchoter : une, ou deux ensemble (Retour arrière pour aucune)', comboInput(S.settings.replyKey, () => {
       if (usesTalkKey(wsp.combo)) { toast('Cette touche sert déjà à parler : choisissez-en une autre.', { error: true }); wsp.combo = wsp.value = ''; }
       if (wsp.combo) saveWhisperKey('', wsp.combo);
-      apply(); drawKeys();
+      apply(); drawKeys(); drawActs();
     }));
     wsp.placeholder = 'aucune';
     // Les personnes qui ont leur propre touche.
@@ -3570,9 +3602,24 @@ function openSettings() {
       if (!people.childElementCount) people.append(el('div', 'muted small', "Pour chuchoter à quelqu'un, donnez-lui une touche : clic droit sur cette personne, « Touche pour chuchoter… »."));
     };
     drawKeys();
-    card.append(people);
+    const acts = el('div', 'shortcuts');
+    const drawActs = () => {
+      acts.textContent = '';
+      for (const [name, label] of SHORTCUTS) {
+        const line = el('label', '', ''), input = comboInput(S.shortcuts[name], () => {
+          if (usesTalkKey(input.combo)) toast('Cette touche sert déjà à parler : choisissez-en une autre.', { error: true });
+          else { saveShortcut(name, input.combo); if (wsp.combo !== S.settings.replyKey) { wsp.combo = S.settings.replyKey; wsp.value = showCombo(wsp.combo); } drawKeys(); }
+          drawActs();
+        });
+        input.placeholder = 'aucune';
+        line.append(el('span', 'grow', label), input);
+        acts.append(line);
+      }
+    };
+    drawActs();
+    card.append(people, el('div', 'strong', 'Raccourcis'), el('div', 'muted small', 'Une touche, ou deux ensemble, quand la page est au premier plan. Retour arrière pour aucune.'), acts);
     const vol = field(`Volume général (${S.settings.volume} %)`, el('input'));
-    vol.type = 'range'; vol.min = 0; vol.max = 200; vol.value = S.settings.volume;
+    vol.type = 'range'; vol.min = 0; vol.max = 200; vol.value = S.settings.volume; vol.id = 'set-volume';
     const all = field(`Volume de toutes les voix (${S.settings.voices} %)`, el('input'));
     all.type = 'range'; all.min = 0; all.max = 200; all.value = S.settings.voices;
     const brd = field(`Volume du soundboard (${S.settings.board} %)`, el('input'));

@@ -72,6 +72,7 @@ use zogmate_proto::{
 
 /// Onglet « Mon profil » des réglages.
 const TAB_PROFILE: usize = 6;
+const TAB_KEYS: usize = 7;
 /// Lignes gardées par conversation.
 const MAX_LINES: usize = 300;
 /// Taille maximale des images affichées automatiquement dans le chat.
@@ -451,6 +452,8 @@ struct Toast {
     text: String,
     /// Message à montrer quand on clique dessus.
     go: Option<u64>,
+    /// Annonce du volume : la suivante la remplace.
+    volume: bool,
     error: bool,
     at: Instant,
 }
@@ -593,7 +596,7 @@ impl App {
         let my_identity = net::load_or_create_identity(&net::config_dir())
             .map(|(cert, _)| zogmate_proto::identity_of(&cert))
             .unwrap_or_default();
-        let keys = keys::Keys::start(controls.clone(), settings.ptt_key);
+        let keys = keys::Keys::start(controls.clone(), settings.ptt_key, cc.egui_ctx.clone());
         let auto_connect = invite.is_some();
         let form_server = invite
             .or_else(|| settings.servers.first().map(|b| b.address.clone()))
@@ -666,6 +669,7 @@ impl App {
         self.toasts.push(Toast {
             text,
             go: None,
+            volume: false,
             error,
             at: Instant::now(),
         });
@@ -1698,10 +1702,7 @@ impl App {
     }
 
     fn sync_state(&self) {
-        self.send(ClientMsg::SetState {
-            muted: self.controls.muted.load(Ordering::Relaxed),
-            deafened: self.controls.deafened.load(Ordering::Relaxed),
-        });
+        self.send(keys::state_of(&self.controls));
     }
 
     // -----------------------------------------------------------------------
@@ -3012,7 +3013,8 @@ impl App {
             } else {
                 (icons::MIC, tr("Couper le micro"))
             };
-            if round_button(ui, icon, tip, muted.then_some(p.red), size).clicked() {
+            let tip = self.with_shortcut(tip, keys::Act::Mute);
+            if round_button(ui, icon, &tip, muted.then_some(p.red), size).clicked() {
                 actions.push(Action::ToggleMute);
             }
             let (icon, tip) = if deaf {
@@ -3020,7 +3022,8 @@ impl App {
             } else {
                 (icons::HEADSET, tr("Couper le son (et le micro)"))
             };
-            if round_button(ui, icon, tip, deaf.then_some(p.red), size).clicked() {
+            let tip = self.with_shortcut(tip, keys::Act::Deafen);
+            if round_button(ui, icon, &tip, deaf.then_some(p.red), size).clicked() {
                 actions.push(Action::ToggleDeaf);
             }
             if v.perms.screen_share {
@@ -3029,7 +3032,8 @@ impl App {
                 } else {
                     (icons::SCREEN, tr("Partager votre écran avec le canal"))
                 };
-                if round_button(ui, icon, tip, v.sharing.then_some(p.green), size).clicked() {
+                let tip = self.with_shortcut(tip, keys::Act::Share);
+                if round_button(ui, icon, &tip, v.sharing.then_some(p.green), size).clicked() {
                     actions.push(Action::ToggleShare);
                 }
             }
@@ -3415,21 +3419,11 @@ impl App {
                 }
             }
             Action::ToggleMute => {
-                let now = !self.controls.muted.load(Ordering::Relaxed);
-                self.controls
-                    .play(if now { Sound::Mute } else { Sound::Unmute });
-                self.controls.muted.store(now, Ordering::Relaxed);
-                if !now {
-                    self.controls.deafened.store(false, Ordering::Relaxed);
-                }
+                self.controls.toggle_muted();
                 self.sync_state();
             }
             Action::ToggleDeaf => {
-                let now = !self.controls.deafened.load(Ordering::Relaxed);
-                self.controls
-                    .play(if now { Sound::Deafen } else { Sound::Undeafen });
-                self.controls.deafened.store(now, Ordering::Relaxed);
-                self.controls.muted.store(now, Ordering::Relaxed);
+                self.controls.toggle_deafened();
                 self.sync_state();
             }
             Action::ToggleShare => {
@@ -3483,7 +3477,7 @@ impl App {
                 ui.vertical(|ui| {
                     ui.set_width(170.0);
                     ui.spacing_mut().item_spacing.y = 4.0;
-                    for (i, label) in [(TAB_PROFILE, tr("Mon profil")), (0, tr("Apparence")), (1, tr("Sons")), (2, tr("Voix et micro")), (3, tr("Partage d'écran")), (4, tr("Tchat et pokes")), (5, tr("Mes appareils"))] {
+                    for (i, label) in [(TAB_PROFILE, tr("Mon profil")), (0, tr("Apparence")), (1, tr("Sons")), (2, tr("Voix et micro")), (TAB_KEYS, tr("Raccourcis")), (3, tr("Partage d'écran")), (4, tr("Tchat et pokes")), (5, tr("Mes appareils"))] {
                         let text = if tab == i { bold(label, 14.5) } else { RichText::new(label).color(pal().dim).size(14.5) };
                         let b = egui::Button::new(text).min_size(egui::vec2(170.0, 34.0));
                         if tinted(ui, true, ghost(tab == i), b).clicked() {
@@ -3626,7 +3620,7 @@ impl App {
                             tr("Niveau du micro (visible une fois connecté). Vert : vous êtes entendu."),
                         );
                 }
-                self.ui_keys(ui);
+                ui.scope(|ui| self.ui_talk_key(ui));
                 let s = &mut self.settings;
                 changed |= ui
                     .add(profile::percent(&mut s.volume, 2.0).text(tr("Volume général")))
@@ -3717,6 +3711,9 @@ impl App {
                 }
                 if tab == 5 {
                     self.ui_account(ui);
+                }
+                if tab == TAB_KEYS {
+                    self.ui_keys(ui);
                 }
                 if tab == TAB_PROFILE {
                     self.ui_profile_settings(ui);

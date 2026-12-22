@@ -1,4 +1,4 @@
-//! Touches pour parler et chuchoter : surveillance (même fenêtre en
+//! Touches pour parler, chuchoter et agir (couper le micro, le son…) : surveillance (même fenêtre en
 //! arrière-plan sous Windows), choix d'une touche, une touche par personne.
 use crate::i18n::tr;
 use crate::settings::WhisperKey;
@@ -14,6 +14,64 @@ use zogmate_client::audio::{self, Controls, TransmitMode};
 use zogmate_client::session::{self, Command, Session};
 use zogmate_proto::{ClientId, ClientMsg};
 
+/// Hauteur d'une ligne de réglage : celle de ses boutons, pour centrer le texte.
+const ROW: f32 = 29.0;
+
+/// Ce qu'un raccourci peut faire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Act {
+    Mute,
+    Deafen,
+    Share,
+    Louder,
+    Quieter,
+    Window,
+}
+
+impl Act {
+    pub const ALL: [Act; 6] = [
+        Act::Mute,
+        Act::Deafen,
+        Act::Share,
+        Act::Louder,
+        Act::Quieter,
+        Act::Window,
+    ];
+
+    /// Nom dans le fichier de réglages.
+    pub fn id(self) -> &'static str {
+        match self {
+            Act::Mute => "micro",
+            Act::Deafen => "son",
+            Act::Share => "partage",
+            Act::Louder => "volume-plus",
+            Act::Quieter => "volume-moins",
+            Act::Window => "fenetre",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Act::Mute => icons::MIC,
+            Act::Deafen => icons::HEADSET,
+            Act::Share => icons::SCREEN,
+            Act::Louder | Act::Quieter => icons::VOLUME,
+            Act::Window => icons::OPEN,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Act::Mute => tr("Couper ou réactiver le micro"),
+            Act::Deafen => tr("Couper ou réactiver le son"),
+            Act::Share => tr("Partager l'écran, ou arrêter"),
+            Act::Louder => tr("Monter le volume général"),
+            Act::Quieter => tr("Baisser le volume général"),
+            Act::Window => tr("Afficher ou réduire Zogmate"),
+        }
+    }
+}
+
 /// Ce que l'interface dit au fil qui surveille les touches.
 #[derive(Default)]
 struct Shared {
@@ -21,6 +79,10 @@ struct Shared {
     reply: AtomicU32,
     /// Touches pour chuchoter, et à qui. Les premières l'emportent.
     whisper: Mutex<Vec<(u32, ClientId)>>,
+    /// Raccourcis des fonctions, et leur rang dans [`Act::ALL`] plus un.
+    acts: Mutex<Vec<(u32, u32)>>,
+    /// Fonctions demandées, que l'interface doit encore exécuter.
+    asked: Mutex<Vec<Act>>,
     link: Mutex<Option<UnboundedSender<Command>>>,
     /// Le serveur veut savoir si l'on se sert de l'ordinateur.
     report: AtomicBool,
@@ -30,6 +92,7 @@ struct Shared {
 #[derive(Clone, PartialEq)]
 pub enum Purpose {
     Talk,
+    Act(Act),
     /// Chuchoter à la dernière personne qui m'a chuchoté.
     Reply,
     Person {
@@ -84,11 +147,11 @@ pub struct Keys {
 }
 
 impl Keys {
-    pub fn start(controls: Arc<Controls>, ptt: u32) -> Self {
+    pub fn start(controls: Arc<Controls>, ptt: u32, ctx: egui::Context) -> Self {
         let shared = Arc::new(Shared::default());
         shared.ptt.store(ptt, Ordering::Relaxed);
         let watched = shared.clone();
-        std::thread::spawn(move || watch(&controls, &watched));
+        std::thread::spawn(move || watch(&controls, &watched, &ctx));
         Self {
             shared,
             capture: None,
@@ -167,8 +230,42 @@ impl Held {
     }
 }
 
-fn watch(controls: &Controls, shared: &Shared) {
+/// Coupe le micro ou le son sans attendre l'interface : la fenêtre peut être
+/// réduite. Le reste lui est confié.
+fn act(controls: &Controls, shared: &Shared, link: &UnboundedSender<Command>, act: Act) {
+    match act {
+        Act::Mute => controls.toggle_muted(),
+        Act::Deafen => controls.toggle_deafened(),
+        _ => {
+            if let Ok(mut asked) = shared.asked.lock() {
+                asked.push(act);
+            }
+            return;
+        }
+    }
+    let _ = link.send(Command::Send(state_of(controls)));
+}
+
+pub fn state_of(controls: &Controls) -> ClientMsg {
+    ClientMsg::SetState {
+        muted: controls.muted.load(Ordering::Relaxed),
+        deafened: controls.deafened.load(Ordering::Relaxed),
+    }
+}
+
+/// Le raccourci n'est-il fait que de touches qui écrivent ? En pleine frappe
+/// d'un message, il ne doit alors rien déclencher.
+fn writes(combo: u32) -> bool {
+    ptt::parts(combo).all(|k| {
+        matches!(k, 0x08 | 0x0D | 0x10 | 0x20..=0x28 | 0x2E | 0x30..=0x5A | 0x60..=0x6F
+            | 0xA0 | 0xA1 | 0xBA..=0xE2)
+    })
+}
+
+fn watch(controls: &Controls, shared: &Shared, ctx: &egui::Context) {
     let mut last = 0;
+    let mut last_act = 0;
+    let mut held_acts = Held::default();
     let mut held = Held::default();
     let mut reported = Instant::now();
     loop {
@@ -180,6 +277,27 @@ fn watch(controls: &Controls, shared: &Shared) {
         // Personne à qui répondre : la voix ne part pas pour autant au canal.
         let last_in = Some(controls.whisper.last_in()).filter(|&id| id != 0);
         keys.push((reply, last_in.unwrap_or(audio::NOBODY)));
+        // Ctrl + F5 pour une fonction ne chuchote pas à qui a F5, et l'inverse.
+        let mut acts = shared.acts.lock().map_or(Vec::new(), |a| a.clone());
+        let known = acts.len();
+        acts.extend(keys.iter().map(|(combo, _)| (*combo, 0)));
+        keys.extend(acts[..known].iter().map(|(combo, _)| (*combo, 0)));
+        let now = held_acts.step(&acts, ptt::is_down);
+        if now != std::mem::replace(&mut last_act, now)
+            && let Some(what) = Act::ALL.get((now as usize).wrapping_sub(1))
+        {
+            let link = shared.link.lock().ok().and_then(|l| l.clone());
+            match link {
+                Some(link) => act(controls, shared, &link, *what),
+                None if *what == Act::Window => {
+                    if let Ok(mut asked) = shared.asked.lock() {
+                        asked.push(*what);
+                    }
+                }
+                None => {}
+            }
+            ctx.request_repaint();
+        }
         let want = held.step(&keys, ptt::is_down);
         let report = shared.report.load(Ordering::Relaxed)
             && reported.elapsed() > Duration::from_secs(45)
@@ -239,6 +357,28 @@ impl App {
             *known = keys;
         }
 
+        // Rien ne se déclenche pendant qu'on choisit une touche.
+        let writing = self.focused && ctx.wants_keyboard_input();
+        let mut acts: Vec<(u32, u32)> = Vec::new();
+        if !self.keys.capturing() {
+            for (i, act) in Act::ALL.iter().enumerate() {
+                let key = self.settings.shortcut(*act);
+                if key != 0 && !(writing && writes(key)) {
+                    acts.push((key, i as u32 + 1));
+                }
+            }
+        }
+        if let Ok(mut known) = self.keys.shared.acts.lock()
+            && *known != acts
+        {
+            *known = acts;
+        }
+        let asked = self.keys.shared.asked.lock();
+        let asked = asked.map_or(Vec::new(), |mut a| std::mem::take(&mut *a));
+        for act in asked {
+            self.run_shortcut(ctx, act);
+        }
+
         // La fenêtre qui demandait une touche a été fermée.
         if !self.settings_open && !matches!(self.dialog, Dialog::WhisperKey { .. }) {
             self.keys.cancel();
@@ -254,6 +394,49 @@ impl App {
         };
         if let Caught::Key(key) = caught {
             self.assign_key(capture.purpose, key);
+        }
+    }
+
+    /// Fonctions que le fil des touches ne peut pas faire seul.
+    fn run_shortcut(&mut self, ctx: &egui::Context, act: Act) {
+        match act {
+            Act::Share => {
+                self.apply(crate::Action::ToggleShare);
+                // Il faut choisir quoi partager : la fenêtre passe devant.
+                if self.view.as_ref().is_some_and(|v| !v.sharing) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
+            }
+            Act::Louder | Act::Quieter => {
+                let step = if act == Act::Louder { 0.1 } else { -0.1 };
+                let volume = (self.settings.volume + step).clamp(0.0, 2.0);
+                self.settings.volume = (volume * 20.0).round() / 20.0;
+                self.controls.set_volume(self.settings.volume);
+                self.settings.save();
+                let percent = (self.settings.volume * 100.0).round() as i32;
+                self.toasts.retain(|t| !t.volume);
+                self.toast(tf!("Volume général : {} %", percent), false);
+                if let Some(t) = self.toasts.last_mut() {
+                    t.volume = true;
+                }
+            }
+            Act::Window => {
+                let hide = self.focused;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(hide));
+                if !hide {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
+            }
+            Act::Mute | Act::Deafen => {}
+        }
+    }
+
+    /// Infobulle d'un bouton, avec son raccourci s'il en a un.
+    pub fn with_shortcut(&self, tip: &str, act: Act) -> String {
+        match self.settings.shortcut(act) {
+            0 => tip.to_string(),
+            key => format!("{tip} ({})", ptt::combo_name(key)),
         }
     }
 
@@ -275,7 +458,11 @@ impl App {
         if taken(s.reply_key) {
             s.reply_key = 0;
         }
+        s.shortcuts.retain(|_, k| !taken(*k));
         match purpose {
+            Purpose::Act(act) => {
+                s.shortcuts.insert(act.id().to_string(), key);
+            }
             Purpose::Talk => {
                 s.ptt_key = key;
                 self.keys.set_ptt(key);
@@ -332,21 +519,56 @@ impl App {
                     .settings
                     .whisper_keys
                     .retain(|k| k.identity != identity),
+                Purpose::Act(act) => {
+                    self.settings.shortcuts.remove(act.id());
+                }
                 _ => self.settings.reply_key = 0,
             }
             self.settings.save();
         }
     }
 
-    /// Réglages des touches (onglet « Voix et micro »).
-    pub fn ui_keys(&mut self, ui: &mut egui::Ui) {
+    /// La touche pour parler, quand il en faut une.
+    pub fn ui_talk_key(&mut self, ui: &mut egui::Ui) {
+        ui.spacing_mut().interact_size.y = ROW;
         if self.settings.mode == TransmitMode::PushToTalk {
             ui.horizontal(|ui| {
                 ui.label(tr("Touche pour parler :"));
                 self.key_row(ui, Purpose::Talk, self.settings.ptt_key);
             });
         }
-        ui.add_space(10.0);
+    }
+
+    /// Réglages des touches (onglet « Raccourcis »).
+    pub fn ui_keys(&mut self, ui: &mut egui::Ui) {
+        ui.heading(tr("Raccourcis"));
+        ui.label(
+            RichText::new(if ptt::GLOBAL {
+                tr(
+                    "Une touche, ou deux ensemble. Les raccourcis marchent partout, même en jeu ou \
+                     quand Zogmate est réduit. Une lettre seule ne fait rien pendant que vous \
+                     écrivez dans Zogmate.",
+                )
+            } else {
+                tr("Une touche, ou deux ensemble, quand la fenêtre de Zogmate est au premier plan.")
+            })
+            .small()
+            .color(pal().dim),
+        );
+        self.ui_talk_key(ui);
+        egui::Grid::new("raccourcis")
+            .num_columns(2)
+            .spacing(egui::vec2(18.0, 7.0))
+            .show(ui, |ui| {
+                for act in Act::ALL {
+                    ui.label(icons::text(act.icon(), act.label()));
+                    ui.horizontal(|ui| {
+                        self.key_row(ui, Purpose::Act(act), self.settings.shortcut(act));
+                    });
+                    ui.end_row();
+                }
+            });
+        ui.add_space(12.0);
         ui.heading(tr("Chuchoter"));
         ui.label(
             RichText::new(tr(
@@ -412,15 +634,6 @@ impl App {
             ui.label(tr("Répondre à qui vient de me chuchoter :"));
             self.key_row(ui, Purpose::Reply, self.settings.reply_key);
         });
-        if !ptt::GLOBAL {
-            ui.label(
-                RichText::new(tr(
-                    "Sur ce système, les touches marchent quand la fenêtre est au premier plan.",
-                ))
-                .small()
-                .color(pal().dim),
-            );
-        }
     }
 
     /// Fenêtre « Touche pour chuchoter à… ». Renvoie faux quand c'est fini.
@@ -506,6 +719,13 @@ mod tests {
             Some(ctrl_f)
         );
         assert!(ptt::includes(ctrl_f, 0x46) && !ptt::includes(0x46, ctrl_f));
+    }
+
+    #[test]
+    fn letters_wait_while_writing() {
+        assert!(writes(0x4D) && writes(ptt::combo(&[0xA0, 0x4D])) && writes(0x20));
+        // F8, Ctrl + M, bouton de souris.
+        assert!(!writes(0x77) && !writes(ptt::combo(&[0xA2, 0x4D])) && !writes(0x05));
     }
 
     #[test]

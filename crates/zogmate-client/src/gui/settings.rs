@@ -95,6 +95,8 @@ pub struct Settings {
     pub reply_key: u32,
     /// Touches pour chuchoter à une personne précise.
     pub whisper_keys: Vec<WhisperKey>,
+    /// Raccourcis des autres fonctions (couper le micro, le son…).
+    pub shortcuts: std::collections::BTreeMap<String, u32>,
     pub share_height: u32,
     pub share_fps: u32,
     /// Masquer l'aperçu de mon propre partage (il n'est alors plus calculé).
@@ -185,6 +187,7 @@ impl Default for Settings {
             ptt_key: if cfg!(windows) { 0xA3 } else { 0x78 },
             reply_key: 0,
             whisper_keys: Vec::new(),
+            shortcuts: Default::default(),
             share_height: 1080,
             share_fps: 15,
             hide_share_preview: false,
@@ -250,6 +253,11 @@ impl Settings {
         s
     }
 
+    /// Touches de ce raccourci (0 = aucune).
+    pub fn shortcut(&self, act: super::keys::Act) -> u32 {
+        self.shortcuts.get(act.id()).copied().unwrap_or(0)
+    }
+
     /// Réglages communs à tous les appareils du compte, au format TOML :
     /// tout sauf ce qui dépend de la machine (périphériques audio, touche
     /// pour parler, volumes, serveurs hébergés ici).
@@ -261,6 +269,7 @@ impl Settings {
         s.ptt_key = d.ptt_key;
         s.reply_key = d.reply_key;
         s.whisper_keys = d.whisper_keys;
+        s.shortcuts = d.shortcuts;
         s.volume = d.volume;
         s.vad_db = d.vad_db;
         s.voice_volume = d.voice_volume;
@@ -295,6 +304,7 @@ impl Settings {
         r.ptt_key = self.ptt_key;
         r.reply_key = self.reply_key;
         r.whisper_keys = self.whisper_keys.clone();
+        r.shortcuts = self.shortcuts.clone();
         r.volume = self.volume;
         r.vad_db = self.vad_db;
         r.voice_volume = self.voice_volume;

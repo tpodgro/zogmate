@@ -1155,6 +1155,16 @@ pub static EN: &[(&str, &str)] = &[
     ("Souligné (Ctrl+U)", "Underline (Ctrl+U)"),
     ("Barré", "Strikethrough"),
     ("Copier le code", "Copy code"),
+    ("Couper ou réactiver le micro", "Mute or unmute the microphone"),
+    ("Couper ou réactiver le son", "Mute or unmute the sound"),
+    ("Partager l'écran, ou arrêter", "Share the screen, or stop"),
+    ("Monter le volume général", "Raise the overall volume"),
+    ("Baisser le volume général", "Lower the overall volume"),
+    ("Afficher ou réduire Zogmate", "Show or minimise Zogmate"),
+    ("Volume général : {} %", "Overall volume: {}%"),
+    ("Raccourcis", "Shortcuts"),
+    ("Une touche, ou deux ensemble. Les raccourcis marchent partout, même en jeu ou quand Zogmate est réduit. Une lettre seule ne fait rien pendant que vous écrivez dans Zogmate.", "One key, or two together. Shortcuts work everywhere, even in a game or when Zogmate is minimised. A single letter does nothing while you are typing in Zogmate."),
+    ("Une touche, ou deux ensemble, quand la fenêtre de Zogmate est au premier plan.", "One key, or two together, when the Zogmate window is in the foreground."),
 ];
 
 #[rustfmt::skip]

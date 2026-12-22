@@ -14,6 +14,7 @@
 use crate::dsp::{self, Limiter, Resampler};
 use crate::jitter::{JitterBuffer, Next};
 use crate::opus::{Decoder, Encoder};
+use crate::sounds::Sound;
 use anyhow::{Context, Result, anyhow};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
@@ -241,6 +242,24 @@ impl Controls {
     pub fn set_mode(&self, m: TransmitMode) {
         self.mode.store(m.to_u8(), Ordering::Relaxed);
     }
+    /// Coupe ou réactive le micro ; le réactiver rend aussi le son.
+    pub fn toggle_muted(&self) {
+        let now = !self.muted.load(Ordering::Relaxed);
+        self.play(if now { Sound::Mute } else { Sound::Unmute });
+        self.muted.store(now, Ordering::Relaxed);
+        if !now {
+            self.deafened.store(false, Ordering::Relaxed);
+        }
+    }
+
+    /// Coupe ou réactive le son, et le micro avec lui.
+    pub fn toggle_deafened(&self) {
+        let now = !self.deafened.load(Ordering::Relaxed);
+        self.play(if now { Sound::Deafen } else { Sound::Undeafen });
+        self.deafened.store(now, Ordering::Relaxed);
+        self.muted.store(now, Ordering::Relaxed);
+    }
+
     pub fn volume(&self) -> f32 {
         f32::from_bits(self.volume_bits.load(Ordering::Relaxed))
     }

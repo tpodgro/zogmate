@@ -36,6 +36,9 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
 - **Mise en forme** : `**gras**`, `*italique*`, `__souligné__`, `~~barré~~`,
   `` `code` ``, bloc entre deux « ``` », citation avec « > ». Ou tapez `/`
   (`/quote`, `/code`, `/gras`…), ou Ctrl+B, Ctrl+I et Ctrl+U.
+- **Raccourcis clavier** (Réglages, « Raccourcis ») : couper le micro ou le
+  son, partager l'écran, régler le volume, afficher ou réduire la fenêtre.
+  Une touche ou deux ensemble, même en jeu sous Windows.
 - **Messages éphémères** : choisissez une durée (de quelques secondes à
   30 jours), et le serveur efface le message et son fichier à l'heure dite.
 - **Contenu sensible** : texte chiffré, image et vidéo floutées, jusqu'à ce
@@ -521,7 +524,7 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - Un message éphémère disparaît du serveur et des écrans, mais personne ne
   peut empêcher quelqu'un de l'avoir copié, photographié ou enregistré avant.
   « Sensible » cache un contenu à l'affichage : le serveur, lui, le connaît.
-- Touches pour parler et chuchoter : elles marchent partout sous Windows ;
+- Raccourcis, touches pour parler et chuchoter : elles marchent partout sous Windows ;
   sous Linux, macOS et dans un navigateur, seulement quand la fenêtre de
   Zogmate est au premier plan.
 - Partage d'écran : la résolution et le nombre d'images par seconde sont

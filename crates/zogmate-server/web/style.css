@@ -519,6 +519,7 @@ textarea.about { width: 100%; font: inherit; }
 textarea.about { color: var(--text); }
 .lock-roles { padding-left: 24px; display: flex; flex-wrap: wrap; gap: 4px 14px; } .lock-roles .small { width: 100%; }
 .lock-roles[hidden] { display: none; }
+.shortcuts { display: flex; flex-direction: column; gap: 6px; } .shortcuts label { display: flex; flex-direction: row; align-items: center; gap: 12px; } .shortcuts input { width: 170px; flex: none; }
 .whisper-keys { display: flex; flex-direction: column; gap: 2px; } .whisper-keys .row { align-items: center; }
 @media (max-width: 640px) {
   #card { left: 0; right: 0; bottom: 0; width: 100%; border-radius: 16px 16px 0 0; padding-bottom: env(safe-area-inset-bottom); }
