@@ -253,6 +253,32 @@ pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), Str
         ClientMsg::SetWhisper { target } => server.set_whisper(id, target),
         ClientMsg::SetOpenListen { channel, open } => server.set_open_listen(id, channel, open),
         ClientMsg::Listen { channel } => server.listen(id, channel),
+        ClientMsg::EditMessage { id: message, text } => server.edit_message(id, message, &text),
+        ClientMsg::SetNickname { nickname } => server.set_nickname(id, &nickname),
+        ClientMsg::PinMessage {
+            id: message,
+            pinned,
+        } => server.pin_message(id, message, pinned),
+        ClientMsg::ReadChannel {
+            channel,
+            open,
+            password,
+        } => server.read_channel(id, channel, open, password.as_deref()),
+        ClientMsg::CreateTextChannel {
+            name,
+            parent,
+            password,
+        } => server.create_text_channel(id, &name, parent, password),
+        ClientMsg::SetChannelExtra {
+            channel,
+            text_only,
+            banner,
+        } => server.set_channel_extra(id, channel, text_only, banner),
+        ClientMsg::SetServerBanner { banner } => server.set_server_banner(id, banner),
+        ClientMsg::FindMessage { id: message } => {
+            server.locate_message(id, message);
+            Ok(())
+        }
         ClientMsg::GetSettings => server.get_settings(id),
         ClientMsg::UpdateSettings(s) => server.update_settings(id, s),
         ClientMsg::Ring { .. } => Err("appel inattendu".to_string()),

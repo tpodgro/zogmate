@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Fabrique les icônes communes à l'application et au client web.
+
+Une seule liste, un seul dessin : l'application lit une petite police
+(`assets/icons.ttf`) et ses constantes (`gui/icons.rs`), le client web lit la
+table `ICONS` de `app.js`.
+
+Dessins : Material Symbols Rounded (Google, licence Apache 2.0).
+
+    npm pack @material-symbols/svg-400 && tar xzf material-symbols-*.tgz
+    pip install fonttools
+    python3 tools/gen-icons.py package/rounded
+"""
+import re
+import sys
+from pathlib import Path
+
+from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.cu2quPen import Cu2QuPen
+from fontTools.pens.transformPen import TransformPen
+from fontTools.pens.ttGlyphPen import TTGlyphPen
+from fontTools.svgLib.path import parse_path
+
+ROOT = Path(__file__).resolve().parent.parent
+EM = 960
+
+# Nom dans le code -> (dessin, plein, à quoi il sert).
+ICONS = {
+    "MIC": ("mic", 1, "micro ouvert"),
+    "MIC_OFF": ("mic_off", 1, "micro coupé"),
+    "HEADSET": ("headphones", 1, "son actif"),
+    "HEADSET_OFF": ("headset_off", 1, "son coupé"),
+    "SCREEN": ("screen_share", 1, "partager son écran"),
+    "SCREEN_STOP": ("stop_screen_share", 1, "arrêter le partage"),
+    "MONITOR": ("desktop_windows", 1, "écran d'une personne"),
+    "SETTINGS": ("settings", 1, "réglages"),
+    "LEAVE": ("logout", 0, "quitter le serveur"),
+    "JOIN": ("login", 0, "entrer dans un canal"),
+    "EDIT": ("edit", 1, "modifier"),
+    "PIN": ("keep", 1, "épingler"),
+    "PIN_OFF": ("keep_off", 1, "détacher"),
+    "LINK": ("link", 0, "lien"),
+    "DELETE": ("delete", 1, "supprimer"),
+    "COPY": ("content_copy", 1, "copier"),
+    "PASTE": ("content_paste", 1, "coller"),
+    "ADD": ("add", 0, "ajouter"),
+    "CLOSE": ("close", 0, "fermer"),
+    "CHECK": ("check", 0, "valider"),
+    "MENU": ("menu", 0, "menu"),
+    "MORE": ("more_vert", 0, "autres actions"),
+    "PEOPLE": ("group", 1, "membres"),
+    "PERSON": ("person", 1, "personne"),
+    "PERSON_ADD": ("person_add", 1, "ajouter un ami"),
+    "STAR": ("star", 1, "favori"),
+    "STAR_EMPTY": ("star", 0, "pas en favori"),
+    "LOCK": ("lock", 1, "canal protégé"),
+    "VOLUME": ("volume_up", 1, "canal vocal, volume"),
+    "VOLUME_OFF": ("volume_off", 1, "volume à zéro"),
+    "TAG": ("tag", 0, "canal textuel"),
+    "GLOBAL": ("public", 0, "tout le serveur, web"),
+    "HEARING": ("hearing", 0, "écoute ouverte"),
+    "HEART": ("favorite", 1, "ami"),
+    "SHIELD": ("shield", 1, "modérateur"),
+    "CROWN": ("crown", 1, "administrateur"),
+    "ATTACH": ("attach_file", 0, "joindre"),
+    "MOOD": ("mood", 0, "émojis"),
+    "REACT": ("add_reaction", 0, "réagir"),
+    "GIF": ("gif_box", 1, "GIF"),
+    "SEND": ("send", 1, "envoyer"),
+    "DOWNLOAD": ("download", 0, "télécharger"),
+    "FILE": ("description", 1, "fichier"),
+    "IMAGE": ("image", 1, "image"),
+    "IMAGE_ADD": ("add_photo_alternate", 1, "choisir une image"),
+    "MOVIE": ("movie", 1, "vidéo"),
+    "MUSIC": ("music_note", 1, "son"),
+    "PLAY": ("play_arrow", 1, "lire"),
+    "PAUSE": ("pause", 1, "pause"),
+    "STOP": ("stop", 1, "arrêter"),
+    "FULLSCREEN": ("fullscreen", 0, "plein écran"),
+    "FULLSCREEN_EXIT": ("fullscreen_exit", 0, "quitter le plein écran"),
+    "CALL": ("call", 1, "appeler"),
+    "CALL_END": ("call_end", 1, "raccrocher"),
+    "MAIL": ("mail", 1, "message privé"),
+    "FORUM": ("forum", 1, "discussions"),
+    "SERVER": ("dns", 1, "serveur"),
+    "HOME": ("home", 1, "hébergé ici"),
+    "KEY": ("key", 1, "clé"),
+    "BLOCK": ("block", 0, "bannissement"),
+    "EYE": ("visibility", 1, "regarder"),
+    "POKE": ("waving_hand", 1, "poke"),
+    "WHISPER": ("record_voice_over", 1, "chuchoter"),
+    "SEARCH": ("search", 0, "rechercher"),
+    "BACK": ("arrow_back", 0, "retour"),
+    "NEXT": ("chevron_right", 0, "suite"),
+    "PALETTE": ("palette", 1, "apparence"),
+    "RECENT": ("schedule", 0, "récents"),
+    "FOLDER": ("folder", 1, "dossier"),
+    "FOLDER_OPEN": ("folder_open", 1, "dossier déplié"),
+    "OPEN": ("open_in_new", 0, "ouvrir ailleurs"),
+    "REFRESH": ("refresh", 0, "recommencer"),
+    "DEVICES": ("computer", 1, "appareils"),
+    "TUNE": ("tune", 0, "options"),
+    "BANNER": ("wallpaper", 1, "bannière"),
+    "INFO": ("info", 1, "information"),
+    "REPLY": ("reply", 1, "répondre"),
+    "POWER": ("power_settings_new", 0, "démarrer"),
+    "MOVE": ("drag_indicator", 0, "déplacer"),
+}
+
+
+def path_of(source: Path, symbol: str, filled: int) -> str:
+    svg = (source / f"{symbol}{'-fill' if filled else ''}.svg").read_text()
+    return re.search(r'<path d="([^"]+)"', svg).group(1)
+
+
+def main() -> None:
+    source = Path(sys.argv[1])
+    paths = {name: path_of(source, s, f) for name, (s, f, _) in ICONS.items()}
+
+    glyphs = {".notdef": TTGlyphPen(None).glyph()}
+    cmap = {}
+    for i, (name, d) in enumerate(paths.items()):
+        pen = TTGlyphPen(None)
+        # L'axe vertical est inversé entre une police et un SVG.
+        parse_path(d, TransformPen(Cu2QuPen(pen, 1.0), (1, 0, 0, -1, 0, 0)))
+        glyphs[name] = pen.glyph()
+        cmap[0xE000 + i] = name
+    fb = FontBuilder(EM, isTTF=True)
+    fb.setupGlyphOrder(list(glyphs))
+    fb.setupCharacterMap(cmap)
+    fb.setupGlyf(glyphs)
+    fb.setupHorizontalMetrics({g: (EM, 0) for g in glyphs})
+    fb.setupHorizontalHeader(ascent=EM, descent=0)
+    fb.setupNameTable({"familyName": "Zogmate Icons", "styleName": "Regular"})
+    fb.setupOS2(sTypoAscender=EM, sTypoDescender=0, usWinAscent=EM, usWinDescent=0)
+    fb.setupPost()
+    # Date fixe : le même dessin donne le même fichier.
+    fb.updateHead(created=0, modified=0)
+    fb.font.recalcTimestamp = False
+    fb.save(ROOT / "crates/zogmate-client/assets/icons.ttf")
+
+    lines = [
+        "// Fichier produit par `tools/gen-icons.py` : ne pas modifier à la main.",
+        "",
+    ]
+    for i, (name, (_, _, use)) in enumerate(ICONS.items()):
+        lines += [f"/// Icône : {use}.", f'pub const {name}: &str = "\\u{{{0xE000 + i:x}}}";']
+    (ROOT / "crates/zogmate-client/src/gui/icon_table.rs").write_text("\n".join(lines) + "\n")
+
+    js = ["const ICONS = {"]
+    for name, d in paths.items():
+        first, *rest = name.lower().split("_")
+        js.append(f"  {first + ''.join(w.title() for w in rest)}: '{d}',")
+    js.append("};")
+    app = ROOT / "crates/zogmate-server/web/app.js"
+    text = app.read_text()
+    text, n = re.subn(r"const ICONS = \{.*?\n\};", lambda _: "\n".join(js), text, count=1, flags=re.S)
+    assert n == 1, "table ICONS introuvable dans app.js"
+    app.write_text(text)
+    print(f"{len(ICONS)} icônes")
+
+
+main()

@@ -24,6 +24,12 @@ impl Follow {
         self.on = true;
     }
 
+    /// Laisse la conversation où elle est (on montre un message précis).
+    pub fn release(&mut self) {
+        self.on = false;
+        self.offset = 0.0;
+    }
+
     /// À appeler juste après avoir dessiné la zone. `stick_to_bottom` d'egui ne
     /// suffit pas : il compare des positions au bit près, et décroche au
     /// moindre arrondi.

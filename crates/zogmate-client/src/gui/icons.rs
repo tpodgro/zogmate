@@ -1,0 +1,131 @@
+//! Icônes de l'interface : une petite police (`tools/gen-icons.py`), la même
+//! collection que le client web, et les boutons qui les portent.
+
+use super::theme::{self, pal};
+use eframe::egui::{self, Align2, Color32, FontFamily, FontId, text::LayoutJob};
+
+#[allow(dead_code)]
+#[path = "icon_table.rs"]
+mod table;
+pub use table::*;
+
+/// La police des icônes, à installer avec celles du texte.
+pub const FONT: &[u8] = include_bytes!("../../assets/icons.ttf");
+
+fn font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("icons".into()))
+}
+
+/// Peint une icône centrée sur `center`.
+pub fn paint(
+    painter: &egui::Painter,
+    icon: &str,
+    center: egui::Pos2,
+    size: f32,
+    color: Color32,
+) -> egui::Rect {
+    // La police des icônes n'a pas de marge : son carré est centré tel quel.
+    let galley = painter.layout_no_wrap(icon.to_string(), font(size), color);
+    let rect = Align2::CENTER_CENTER.anchor_size(center, galley.size());
+    painter.galley(rect.min, galley, color);
+    rect
+}
+
+/// Une icône suivie d'un texte, pour un bouton ou un menu. La couleur suit
+/// l'état du bouton, sauf si `color` en impose une.
+pub fn text_sized(icon: &str, text: &str, size: f32, color: Option<Color32>) -> LayoutJob {
+    let color = color.unwrap_or(Color32::PLACEHOLDER);
+    let format = |font_id| egui::TextFormat {
+        font_id,
+        color,
+        valign: egui::Align::Center,
+        ..Default::default()
+    };
+    let mut job = LayoutJob::default();
+    job.append(icon, 0.0, format(font((size * 1.18).round())));
+    if !text.is_empty() {
+        job.append(text, 8.0, format(FontId::proportional(size)));
+    }
+    job
+}
+
+pub fn text(icon: &str, label: &str) -> LayoutJob {
+    text_sized(icon, label, 14.5, None)
+}
+
+/// Ligne de menu : icône, texte, sur toute la largeur.
+pub fn item(ui: &mut egui::Ui, icon: &str, label: &str) -> egui::Response {
+    ui.button(text(icon, label))
+}
+
+/// Ligne de menu pour une action qui détruit ou exclut.
+pub fn danger(ui: &mut egui::Ui, icon: &str, label: &str) -> egui::Response {
+    ui.button(text_sized(icon, label, 14.5, Some(pal().red)))
+}
+
+/// Bouton carré discret : l'icône seule, un fond au survol.
+pub fn button(ui: &mut egui::Ui, icon: &str, tip: &str) -> egui::Response {
+    button_with(ui, icon, tip, 28.0, None, false)
+}
+
+/// Comme [`button`] ; `side` : côté, `color` : teinte de l'icône, `lit` :
+/// état enclenché.
+pub fn button_with(
+    ui: &mut egui::Ui,
+    icon: &str,
+    tip: &str,
+    side: f32,
+    color: Option<Color32>,
+    lit: bool,
+) -> egui::Response {
+    let p = pal();
+    let (rect, r) = ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::click());
+    let r = r.on_hover_text(tip);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+    let enabled = ui.is_enabled();
+    let hot = enabled && r.hovered();
+    if r.is_pointer_button_down_on() {
+        ui.painter()
+            .rect_filled(rect, 7.0, theme::mix(p.hover, p.accent, 0.35));
+    } else if hot || lit {
+        ui.painter()
+            .rect_filled(rect, 7.0, if hot { p.hover } else { p.raised });
+    }
+    let ink = match color {
+        Some(c) => c,
+        None if hot || lit => p.strong,
+        None => theme::mix(p.dim, p.text, 0.35),
+    };
+    let ink = if enabled {
+        ink
+    } else {
+        ink.gamma_multiply(0.4)
+    };
+    paint(
+        ui.painter(),
+        icon,
+        rect.center(),
+        (side * 0.66).round(),
+        ink,
+    );
+    r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Chaque icône citée dans le code existe dans la police.
+    #[test]
+    fn every_icon_is_drawn() {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        let _ = ctx.run(Default::default(), |ctx| {
+            for icon in [MIC, HEADSET_OFF, EDIT, PIN, TAG, MOVE] {
+                let c = icon.chars().next().unwrap();
+                assert!(ctx.fonts(|f| f.has_glyph(&font(16.0), c)), "{c:?}");
+                assert!(ctx.fonts(|f| f.glyph_width(&font(16.0), c)) > 15.0);
+            }
+        });
+    }
+}

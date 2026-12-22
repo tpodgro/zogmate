@@ -29,7 +29,6 @@
     <div class="rail-sep"></div>
     <div class="rail-item active" id="rail-server"></div>
     <div class="grow"></div>
-    <button class="round" id="rail-settings" title="Réglages"></button>
   </nav>
   <aside id="side">
     <header>
@@ -39,52 +38,57 @@
       </div>
       <button id="btn-menu" class="square" title="Menu du serveur"></button>
     </header>
+    <div id="server-banner" hidden></div>
     <div id="tree"></div>
     <div id="voice-status" hidden></div>
     <footer>
       <div id="me">
-        <span id="me-avatar"></span>
-        <div class="clip">
-          <div id="me-name" class="strong clip"></div>
+        <span id="me-avatar" title="Glissez-vous sur un canal pour y entrer"></span>
+        <div class="grow clip">
+          <div id="me-name" class="strong clip" title="Changer de pseudo"></div>
           <button id="me-tag" class="link small" title="Votre tag : cliquez pour copier « pseudo#TAG » et le donner à vos amis"></button>
         </div>
+        <button id="btn-rename" class="ghost sq" title="Changer de pseudo"></button>
       </div>
       <div class="meter" title="Niveau de votre micro"><div id="meter-fill"></div><div id="meter-mark"></div></div>
       <div class="controls">
         <button class="round" id="btn-mic"></button>
         <button class="round" id="btn-deaf"></button>
         <button class="round" id="btn-settings" title="Réglages"></button>
-        <button class="round" id="btn-quit" title="Se déconnecter du serveur"></button>
+        <button class="round" id="btn-quit" title="Quitter le serveur"></button>
       </div>
       <button id="ptt-hint" class="small" hidden></button>
     </footer>
   </aside>
   <main>
     <section id="viewer" hidden>
-      <div class="viewer-bar"><span id="viewer-title" class="strong"></span><button id="viewer-close" class="ghost" title="Ne plus regarder ce partage">✕</button></div>
+      <div class="viewer-bar"><span id="viewer-title" class="strong"></span><button id="viewer-close" class="ghost" title="Ne plus regarder ce partage"></button></div>
       <canvas id="screen"></canvas>
       <div class="viewer-tools">
         <span id="viewer-quality" class="small"></span>
-        <button id="viewer-full" class="ghost" title="Plein écran">⛶</button>
+        <button id="viewer-full" class="ghost" title="Plein écran"></button>
       </div>
     </section>
     <div id="chat-head">
       <button id="btn-nav" class="ghost" title="Canaux et réglages"></button>
-      <nav id="tabs"></nav>
+      <div id="tabs" role="tablist"></div>
       <span id="topic" class="muted small clip"></span>
       <button id="btn-mic2" class="ghost"></button>
       <button id="btn-people" class="ghost" title="Afficher ou masquer les membres et les amis"></button>
     </div>
+    <div id="chat-banner" hidden></div>
+    <button type="button" id="pins" hidden></button>
     <div id="messages"></div>
+    <div id="visit" hidden></div>
     <div id="uploads"></div>
     <button type="button" id="ptt-touch" hidden>Maintenir pour parler</button>
     <form id="composer">
       <button type="button" id="btn-file" class="ghost" title="Envoyer un fichier (ou glissez-le dans la fenêtre)"></button>
       <input type="file" id="file-input" multiple hidden>
-      <input id="chat-input" maxlength="2000" autocomplete="off">
-      <button type="button" id="btn-emoji" class="ghost" title="Émojis">😀</button>
+      <textarea id="chat-input" rows="1" maxlength="2000" autocomplete="off"></textarea>
+      <button type="button" id="btn-emoji" class="ghost" title="Émojis"></button>
       <button type="button" id="btn-gif" class="ghost" title="Chercher un GIF sur GIPHY" hidden>GIF</button>
-      <button id="btn-send" type="submit">Envoyer</button>
+      <button id="btn-send" type="submit" title="Envoyer (Entrée)"></button>
     </form>
   </main>
   <aside id="people">

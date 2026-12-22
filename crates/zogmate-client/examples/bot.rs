@@ -1,5 +1,5 @@
 //! Client automatique pour les démonstrations et les tests manuels :
-//! `cargo run --example bot -- 127.0.0.1 Alice [--share] [--share-sound] [--file chemin] [--say "texte"] [--channel Nom]`
+//! `cargo run --example bot -- 127.0.0.1 Alice [--share] [--share-sound] [--file chemin] [--say "texte"] [--channel Nom] [--mute] [--deaf]`
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -69,6 +69,12 @@ fn main() {
                     std::thread::sleep(Duration::from_millis(300));
                 }
                 println!("{nick} connecté");
+                if flag("--mute") || flag("--deaf") {
+                    s.msg(ClientMsg::SetState {
+                        muted: true,
+                        deafened: flag("--deaf"),
+                    });
+                }
                 if let Some(text) = value("--say") {
                     s.msg(ClientMsg::Chat {
                         target: ChatTarget::Channel(channel),

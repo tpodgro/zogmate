@@ -1,0 +1,1632 @@
+//! Le tchat : onglets, messages, modification sur place, messages épinglés,
+//! liens vers un message et bannières.
+
+use super::i18n::tr;
+use super::theme::{self, bold, pal};
+use super::{
+    Action, App, ChatTab, Dialog, FileAct, ImgState, Line, Page, ServerView, avatar, capitalize,
+    draw_attachment, emoji, fmt_size, fmt_time, follow, icons, name_color, tinted,
+};
+use eframe::egui::{self, Color32, RichText};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+use zogmate_client::session::Command;
+use zogmate_proto::{
+    Banner, BannerRef, ChannelId, ChatMessage, ChatTarget, ClientMsg, FileInfo, MessageLink, Role,
+    ServerMsg,
+};
+
+/// Réactions proposées d'un clic sur un message.
+const QUICK_REACTIONS: [&str; 4] = ["👍", "❤️", "😂", "😮"];
+/// Un second clic dans ce délai entre dans le canal au lieu de le lire.
+const DOUBLE_CLICK: Duration = Duration::from_millis(350);
+const MAX_TEXT: usize = 2000;
+
+/// État du tchat propre à l'affichage.
+#[derive(Default)]
+pub struct ChatUi {
+    /// Message en cours de modification et son nouveau texte.
+    editing: Option<(u64, String)>,
+    /// Donner le focus au champ de modification à la prochaine image.
+    edit_focus: bool,
+    /// Message à montrer : arrivé quand, déjà affiché à l'écran ?
+    highlight: Option<(u64, Instant, bool)>,
+    /// Message demandé au serveur pour y aller.
+    goto: Option<u64>,
+    /// Canal ouvert par un clic simple (peut-être le premier d'un double clic).
+    clicked: Option<(ChannelId, Instant)>,
+    /// Canal protégé cliqué : son mot de passe est demandé si aucun second
+    /// clic n'arrive.
+    ask: Option<(ChannelId, Instant)>,
+    /// Lien à suivre une fois connecté à cet autre serveur.
+    pub after_join: Option<(String, u64)>,
+    pins_open: bool,
+    /// Onglet affiché à l'image précédente.
+    shown_tab: Option<ChatTab>,
+}
+
+impl ChatUi {
+    /// Ce canal vient-il d'être ouvert par le premier clic d'un double clic ?
+    pub fn opened_by_double_click(&mut self, channel: ChannelId) -> bool {
+        self.clicked
+            .take_if(|(c, _)| *c == channel)
+            .is_some_and(|(_, at)| at.elapsed() < Duration::from_secs(2))
+    }
+
+    pub fn cancel_click(&mut self) {
+        self.ask = None;
+    }
+}
+
+/// Bannière en cours de réglage dans une boîte de dialogue.
+#[derive(Default, Clone, PartialEq)]
+pub struct BannerEdit {
+    pub image: Option<FileInfo>,
+    pub link: String,
+}
+
+impl BannerEdit {
+    pub fn new(banner: Option<&Banner>) -> Self {
+        match banner {
+            Some(b) => Self {
+                image: Some(b.image.clone()),
+                link: b.link.clone(),
+            },
+            None => Self::default(),
+        }
+    }
+
+    pub fn set_image(&mut self, file: FileInfo) {
+        self.image = Some(file);
+    }
+
+    pub fn wanted(&self) -> Option<BannerRef> {
+        self.image.as_ref().map(|f| BannerRef {
+            file: f.id.clone(),
+            link: self.link.trim().to_string(),
+        })
+    }
+
+    pub fn valid(&self) -> bool {
+        zogmate_proto::clean_link(&self.link).is_some()
+    }
+
+    /// Aperçu, choix de l'image et du lien. Vrai pour choisir une image.
+    pub fn ui(&mut self, ui: &mut egui::Ui, images: &HashMap<String, ImgState>) -> bool {
+        let p = pal();
+        let mut pick = false;
+        if let Some(file) = &self.image {
+            let width = ui.available_width();
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 84.0), egui::Sense::hover());
+            ui.painter().rect_filled(rect, 10.0, p.rail);
+            if !paint_cover(ui, images, file, rect, 10) {
+                icons::paint(ui.painter(), icons::BANNER, rect.center(), 28.0, p.dim);
+            }
+        }
+        ui.horizontal(|ui| {
+            let label = if self.image.is_some() {
+                tr("Changer l'image")
+            } else {
+                tr("Choisir une image")
+            };
+            if ui
+                .button(icons::text(icons::IMAGE_ADD, label))
+                .on_hover_text(tr("Une image large, par exemple 1200 × 300"))
+                .clicked()
+            {
+                pick = true;
+            }
+            if self.image.is_some() && icons::danger(ui, icons::DELETE, tr("Retirer")).clicked() {
+                *self = Self::default();
+            }
+        });
+        if self.image.is_some() {
+            ui.label(tr("Lien ouvert d'un clic (facultatif)"));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.link)
+                    .char_limit(500)
+                    .hint_text("https://…")
+                    .desired_width(f32::INFINITY)
+                    .margin(egui::vec2(8.0, 6.0)),
+            );
+            if !self.valid() {
+                ui.label(
+                    RichText::new(tr("Le lien doit commencer par https://"))
+                        .color(p.red)
+                        .small(),
+                );
+            }
+        }
+        pick
+    }
+}
+
+/// Peint une image qui couvre tout `rect`, coupée au centre. Faux si elle
+/// n'est pas encore chargée.
+pub fn paint_cover(
+    ui: &egui::Ui,
+    images: &HashMap<String, ImgState>,
+    file: &FileInfo,
+    rect: egui::Rect,
+    radius: u8,
+) -> bool {
+    let Some(size) = image_size(ui, images, file) else {
+        return false;
+    };
+    let scale = (rect.width() / size.x).max(rect.height() / size.y);
+    let seen = rect.size() / (size * scale);
+    let uv = egui::Rect::from_center_size(egui::pos2(0.5, 0.5), seen);
+    if let Some(ImgState::Ready(bytes)) = images.get(&file.id) {
+        egui::Image::from_bytes(image_uri(file), bytes.clone())
+            .uv(uv)
+            .maintain_aspect_ratio(false)
+            .corner_radius(radius)
+            .paint_at(ui, rect);
+    }
+    true
+}
+
+/// L'extension dans l'adresse fait jouer les GIF et WebP animés.
+pub fn image_uri(file: &FileInfo) -> String {
+    let ext = match file.mime.as_str() {
+        "image/gif" => ".gif",
+        "image/webp" => ".webp",
+        _ => "",
+    };
+    format!("bytes://{}{ext}", file.id)
+}
+
+fn image_size(
+    ui: &egui::Ui,
+    images: &HashMap<String, ImgState>,
+    file: &FileInfo,
+) -> Option<egui::Vec2> {
+    let Some(ImgState::Ready(bytes)) = images.get(&file.id) else {
+        return None;
+    };
+    egui::Image::from_bytes(image_uri(file), bytes.clone())
+        .load_and_calc_size(ui, egui::Vec2::splat(4096.0))
+        .filter(|s| s.x > 0.0 && s.y > 0.0)
+}
+
+/// Prépare une bannière : une image fixe trop grande est réduite, un GIF part
+/// tel quel.
+pub fn prepare_banner(source: &std::path::Path) -> Result<PathBuf, String> {
+    let bytes = std::fs::read(source).map_err(|e| e.to_string())?;
+    let max = zogmate_proto::MAX_BANNER_BYTES;
+    let img = image::load_from_memory(&bytes)
+        .map_err(|_| tr("ce fichier n'est pas une image lisible").to_string())?;
+    let animated = bytes.starts_with(b"GIF8");
+    if animated || (bytes.len() as u64 <= 512 * 1024 && img.width() <= 1600) {
+        return if bytes.len() as u64 <= max {
+            Ok(source.to_path_buf())
+        } else {
+            Err(tr("ce GIF est trop lourd (4 Mo au plus)").to_string())
+        };
+    }
+    let img = img.resize(1600, 1600, image::imageops::FilterType::Lanczos3);
+    let dir = zogmate_client::net::config_dir().join("cache");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // Le JPEG ne garde pas la transparence : ces images-là restent en PNG.
+    let opaque = !img.color().has_alpha() || img.to_rgba8().pixels().all(|px| px[3] == 255);
+    let (path, format) = if opaque {
+        (dir.join("banniere.jpg"), image::ImageFormat::Jpeg)
+    } else {
+        (dir.join("banniere.png"), image::ImageFormat::Png)
+    };
+    if opaque {
+        img.to_rgb8().save_with_format(&path, format)
+    } else {
+        img.save_with_format(&path, format)
+    }
+    .map_err(|e| e.to_string())?;
+    match std::fs::metadata(&path) {
+        Ok(m) if m.len() > max => Err(tr("cette image est trop lourde").to_string()),
+        _ => Ok(path),
+    }
+}
+
+/// Première ligne d'un message, pour une citation.
+fn excerpt(m: &ChatMessage) -> String {
+    let line = m.text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match (&m.file, line.is_empty()) {
+        (Some(f), true) => f.name.clone(),
+        _ => line.chars().take(160).collect(),
+    }
+}
+
+/// Texte d'un message, coupé autour de ses liens vers d'autres messages.
+enum Part<'a> {
+    Text(&'a str),
+    Link(MessageLink),
+}
+
+fn parts(text: &str) -> Vec<Part<'_>> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for link in zogmate_proto::find_message_links(text) {
+        let before = text[at..link.bytes.start].trim();
+        if !before.is_empty() {
+            out.push(Part::Text(before));
+        }
+        at = link.bytes.end;
+        out.push(Part::Link(link));
+    }
+    let rest = if at == 0 { text } else { text[at..].trim() };
+    if !rest.is_empty() {
+        out.push(Part::Text(rest));
+    }
+    out
+}
+
+/// Citation d'un message : trait de couleur, lieu, auteur et début du texte.
+fn quote(ui: &mut egui::Ui, v: &ServerView, link: &MessageLink) -> egui::Response {
+    let p = pal();
+    let here = link.tag == v.tag;
+    let known = v
+        .find(link.id)
+        .map(|(_, m)| m)
+        .or_else(|| v.links.get(&link.id).and_then(|l| l.as_ref()?.as_ref()));
+    let width = ui.available_width().min(460.0);
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 46.0), egui::Sense::click());
+    let fill = if r.hovered() {
+        p.hover
+    } else {
+        theme::mix(p.chat, p.raised, 0.8)
+    };
+    ui.painter().rect_filled(rect, 8.0, fill);
+    let bar = egui::Rect::from_min_size(rect.min, egui::vec2(4.0, rect.height()));
+    let round = egui::CornerRadius {
+        nw: 8,
+        sw: 8,
+        ne: 0,
+        se: 0,
+    };
+    ui.painter().rect_filled(bar, round, p.accent);
+    icons::paint(
+        ui.painter(),
+        icons::FORUM,
+        egui::pos2(rect.left() + 24.0, rect.center().y),
+        20.0,
+        p.accent,
+    );
+    let (head, body) = match (here, known) {
+        (false, _) => (
+            tr("Message d'un autre serveur").to_string(),
+            link.address.clone(),
+        ),
+        (true, Some(m)) => {
+            let place = match &m.target {
+                ChatTarget::Channel(c) => format!("# {}", v.channel_name(*c)),
+                ChatTarget::Server => tr("Global").to_string(),
+                ChatTarget::Client(_) => tr("Message privé").to_string(),
+            };
+            (
+                format!("{place} · {} · {}", m.from_name, fmt_time(m.time)),
+                excerpt(m),
+            )
+        }
+        (true, None) if matches!(v.links.get(&link.id), Some(Some(None))) => (
+            tr("Message introuvable").to_string(),
+            tr("Il a été supprimé, ou vous n'y avez pas accès.").to_string(),
+        ),
+        (true, None) => (tr("Lien vers un message").to_string(), "…".to_string()),
+    };
+    let left = rect.left() + 42.0;
+    let room = rect.right() - left - 10.0;
+    let small = egui::FontId::proportional(11.5);
+    let body_font = egui::FontId::proportional(13.5);
+    emoji::paint_line(
+        ui,
+        egui::pos2(left, rect.top() + 14.0),
+        &head,
+        small,
+        p.dim,
+        room,
+    );
+    emoji::paint_line(
+        ui,
+        egui::pos2(left, rect.top() + 31.0),
+        &body,
+        body_font,
+        p.text,
+        room,
+    );
+    r.on_hover_text(tr("Aller à ce message"))
+}
+
+/// Onglet du tchat. Renvoie le clic sur l'onglet et sur sa croix.
+fn tab_button(
+    ui: &mut egui::Ui,
+    icon: &str,
+    label: &str,
+    unread: u32,
+    selected: bool,
+    closable: bool,
+) -> (egui::Response, bool) {
+    let p = pal();
+    let family = if selected || unread > 0 {
+        egui::FontFamily::Name("bold".into())
+    } else {
+        egui::FontFamily::Proportional
+    };
+    let font = egui::FontId::new(14.0, family);
+    let measured = emoji::layout(ui, label, font.clone(), p.text, f32::INFINITY)
+        .galley
+        .size()
+        .x;
+    let text_w = measured.min(150.0).ceil() + 2.0;
+    let count = (unread > 0 && !selected).then(|| unread.min(99).to_string());
+    let extra = if count.is_some() { 24.0 } else { 0.0 } + if closable { 22.0 } else { 0.0 };
+    let size = egui::vec2(10.0 + 18.0 + 5.0 + text_w + extra + 10.0, 32.0);
+    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+    let hot = r.hovered();
+    if selected || hot {
+        let fill = if selected {
+            p.raised
+        } else {
+            theme::mix(p.chat, p.raised, 0.6)
+        };
+        ui.painter().rect_filled(rect, 8.0, fill);
+    }
+    let ink = if selected || unread > 0 {
+        p.strong
+    } else if hot {
+        p.text
+    } else {
+        p.dim
+    };
+    let y = rect.center().y;
+    let tint = if selected { p.accent } else { ink };
+    icons::paint(
+        ui.painter(),
+        icon,
+        egui::pos2(rect.left() + 19.0, y),
+        17.0,
+        tint,
+    );
+    emoji::paint_line(
+        ui,
+        egui::pos2(rect.left() + 33.0, y),
+        label,
+        font,
+        ink,
+        text_w,
+    );
+    let mut right = rect.right() - 6.0;
+    let mut closed = false;
+    if closable {
+        let spot =
+            egui::Rect::from_center_size(egui::pos2(right - 9.0, y), egui::Vec2::splat(20.0));
+        let x = ui
+            .interact(spot, r.id.with("fermer"), egui::Sense::click())
+            .on_hover_text(tr("Fermer cet onglet"));
+        if x.hovered() {
+            ui.painter().rect_filled(spot, 6.0, p.hover);
+        }
+        let ink = if x.hovered() { p.strong } else { p.dim };
+        icons::paint(ui.painter(), icons::CLOSE, spot.center(), 14.0, ink);
+        closed = x.clicked();
+        right -= 24.0;
+    }
+    if let Some(n) = count {
+        let c = egui::pos2(right - 9.0, y);
+        let pill = egui::Rect::from_center_size(c, egui::vec2(20.0, 17.0));
+        ui.painter().rect_filled(pill, 8.5, p.accent);
+        ui.painter().text(
+            c,
+            egui::Align2::CENTER_CENTER,
+            n,
+            egui::FontId::new(11.0, egui::FontFamily::Name("bold".into())),
+            Color32::WHITE,
+        );
+    }
+    (r, closed)
+}
+
+impl App {
+    // -----------------------------------------------------------------------
+    // Messages du serveur
+    // -----------------------------------------------------------------------
+
+    /// Traite ce qui concerne le tchat ; rend les autres messages.
+    pub(super) fn handle_chat(&mut self, msg: ServerMsg) -> Option<ServerMsg> {
+        let Some(v) = &mut self.view else {
+            return Some(msg);
+        };
+        let mut banners: Vec<FileInfo> = Vec::new();
+        match msg {
+            ServerMsg::MessageEdited { id, text } => {
+                v.edited.insert(id);
+                let logs = v.logs.values_mut().map(|l| &mut l.lines);
+                let dms = v.dms.values_mut().map(|d| &mut d.lines);
+                for line in logs.chain(dms).chain([&mut v.server_log]).flatten() {
+                    if let Line::Msg(m) = line
+                        && m.id == id
+                    {
+                        m.text = text.clone();
+                    }
+                }
+                if let Some(Some(Some(m))) = v.links.get_mut(&id) {
+                    m.text = text;
+                }
+            }
+            ServerMsg::Edited { ids } => v.edited.extend(ids),
+            ServerMsg::Pins { channel, messages } => {
+                v.pins.insert(channel, messages);
+            }
+            ServerMsg::Extras {
+                tag,
+                banner,
+                channels,
+            } => {
+                v.tag = tag;
+                banners.extend(banner.iter().map(|b| b.image.clone()));
+                banners.extend(
+                    channels
+                        .iter()
+                        .filter_map(|c| c.banner.as_ref())
+                        .map(|b| b.image.clone()),
+                );
+                v.banner = banner;
+                v.custom = channels.into_iter().map(|c| (c.id, c)).collect();
+                // Lien suivi depuis un autre serveur : on y est.
+                if let Some((tag, id)) = self.chat.after_join.take()
+                    && tag == v.tag
+                {
+                    self.chat.goto = Some(id);
+                    self.send(ClientMsg::FindMessage { id });
+                }
+            }
+            ServerMsg::Activity { channel } => {
+                if !v.reads(channel) {
+                    v.activity.insert(channel);
+                }
+            }
+            ServerMsg::ReadEnded { channel } => {
+                let name = v.channel_name(channel);
+                v.unlocked.remove(&channel);
+                v.forget(channel);
+                self.toast(tf!("« {} » n'est plus accessible en lecture.", name), false);
+            }
+            ServerMsg::Found { id, message } => {
+                v.links.insert(id, Some(message.clone()));
+                if self.chat.goto == Some(id) {
+                    self.chat.goto = None;
+                    match message {
+                        Some(m) => {
+                            match m.target {
+                                ChatTarget::Channel(c) => self.read_channel(c),
+                                _ => v.tab = ChatTab::Server,
+                            }
+                            self.chat.highlight = Some((id, Instant::now(), false));
+                        }
+                        None => self.toast(
+                            tr("Ce message n'existe plus, ou vous n'y avez pas accès."),
+                            true,
+                        ),
+                    }
+                }
+            }
+            other => return Some(other),
+        }
+        for file in banners {
+            self.ensure_image(&file);
+        }
+        None
+    }
+
+    /// Tâches du tchat à chaque image.
+    pub(super) fn chat_tick(&mut self) {
+        if let Some((ch, at)) = self.chat.ask {
+            if at.elapsed() < DOUBLE_CLICK {
+                self.ctx.request_repaint_after(DOUBLE_CLICK);
+            } else {
+                self.chat.ask = None;
+                self.dialog = Dialog::ChannelPassword {
+                    channel: ch,
+                    password: String::new(),
+                    read: true,
+                };
+            }
+        }
+        // Les messages cités par un lien sont demandés au serveur une seule fois.
+        let Some(v) = &mut self.view else {
+            self.chat.editing = None;
+            self.chat.highlight = None;
+            return;
+        };
+        if !v.modern || v.tag.is_empty() {
+            return;
+        }
+        let mut wanted = Vec::new();
+        for line in v.lines(v.tab) {
+            if let Line::Msg(m) = line
+                && m.text.contains("zogmate://")
+            {
+                for link in zogmate_proto::find_message_links(&m.text) {
+                    if link.tag == v.tag && !v.links.contains_key(&link.id) {
+                        wanted.push(link.id);
+                    }
+                }
+            }
+        }
+        for id in wanted.into_iter().take(20) {
+            v.links.insert(id, None);
+            if let Some(s) = &self.session {
+                s.msg(ClientMsg::FindMessage { id });
+            }
+        }
+    }
+
+    /// Faut-il demander le mot de passe de ce canal ?
+    pub(super) fn needs_password(&self, ch: ChannelId) -> bool {
+        self.view.as_ref().is_some_and(|v| {
+            v.channels.get(&ch).is_some_and(|c| c.has_password)
+                && v.my_role() < Role::Moderator
+                && !(v.modern && v.unlocked.contains(&ch))
+        })
+    }
+
+    /// Affiche le tchat d'un canal, sans y entrer.
+    pub(super) fn read_channel(&mut self, ch: ChannelId) {
+        self.page = Page::Server;
+        let locked = self.needs_password(ch);
+        let Some(v) = &mut self.view else { return };
+        if v.reads(ch) {
+            v.tab = ChatTab::Channel(ch);
+            if let Some(log) = v.logs.get_mut(&ch) {
+                log.unread = 0;
+            }
+            self.scroll_to_bottom = true;
+            return;
+        }
+        // Un serveur plus ancien ne montre que le canal où l'on est.
+        if !v.modern {
+            return;
+        }
+        if locked {
+            self.chat.ask = Some((ch, Instant::now()));
+            return;
+        }
+        self.chat.clicked = Some((ch, Instant::now()));
+        self.open_channel(ch, None);
+    }
+
+    /// Ouvre l'onglet d'un canal et demande son contenu au serveur.
+    pub(super) fn open_channel(&mut self, ch: ChannelId, password: Option<String>) {
+        let Some(v) = &mut self.view else { return };
+        v.activity.remove(&ch);
+        v.opened.push(ch);
+        v.logs.insert(ch, Default::default());
+        v.tab = ChatTab::Channel(ch);
+        self.scroll_to_bottom = true;
+        self.send(ClientMsg::ReadChannel {
+            channel: ch,
+            open: true,
+            password,
+        });
+    }
+
+    pub(super) fn go_to(&mut self, id: u64) {
+        let Some(v) = &mut self.view else { return };
+        self.chat.pins_open = false;
+        self.page = Page::Server;
+        if let Some((tab, _)) = v.find(id) {
+            v.tab = tab;
+            self.chat.highlight = Some((id, Instant::now(), false));
+        } else {
+            self.chat.goto = Some(id);
+            self.send(ClientMsg::FindMessage { id });
+        }
+    }
+
+    pub(super) fn open_link(&mut self, link: MessageLink) {
+        match &self.view {
+            Some(v) if v.tag == link.tag => self.go_to(link.id),
+            _ => self.dialog = Dialog::OtherServer(link),
+        }
+    }
+
+    pub(super) fn copy_link(&mut self, id: u64) {
+        let Some(v) = &self.view else { return };
+        let address = self.invite_address().unwrap_or_else(|| v.address.clone());
+        let link = zogmate_proto::message_link(&address.replace(' ', "-"), &v.tag, id);
+        self.ctx.copy_text(link);
+        self.toast(
+            tr("Lien copié : collez-le dans un message pour citer celui-ci."),
+            false,
+        );
+    }
+
+    fn finish_edit(&mut self) {
+        let Some((id, text)) = self.chat.editing.take() else {
+            return;
+        };
+        let text = text.trim().to_string();
+        let Some(v) = &self.view else { return };
+        let Some((_, m)) = v.find(id) else { return };
+        if text == m.text {
+            return;
+        }
+        if text.is_empty() && m.file.is_none() {
+            self.toast(
+                tr("Un message ne peut pas être vide : supprimez-le plutôt."),
+                true,
+            );
+            return;
+        }
+        self.send(ClientMsg::EditMessage { id, text });
+    }
+
+    /// Reprend mon dernier message de cette conversation pour le corriger.
+    fn edit_last(&mut self) {
+        let Some(v) = &self.view else { return };
+        let last = v.lines(v.tab).iter().rev().find_map(|l| match l {
+            Line::Msg(m) if m.from_identity == self.my_identity && !m.text.is_empty() => Some(m),
+            _ => None,
+        });
+        if let Some(m) = last.filter(|_| v.modern) {
+            self.chat.editing = Some((m.id, m.text.clone()));
+            self.chat.edit_focus = true;
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Affichage
+    // -----------------------------------------------------------------------
+
+    fn ui_chat_tabs(&mut self, ui: &mut egui::Ui) {
+        let p = pal();
+        let Some(v) = &self.view else { return };
+        let mut go: Option<ChatTab> = None;
+        let mut close: Option<ChatTab> = None;
+        let mut toggle_people = false;
+        let shown = self.chat.shown_tab.replace(v.tab);
+        let row = egui::vec2(ui.available_width(), 34.0);
+        let center = egui::Layout::left_to_right(egui::Align::Center);
+        ui.allocate_ui_with_layout(row, center, |ui| {
+            ui.set_height(34.0);
+            let on = self.settings.show_people;
+            let bar_w = (ui.available_width() - 38.0).max(80.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(bar_w, 34.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    egui::ScrollArea::horizontal()
+                        .id_salt("onglets")
+                        .scroll_bar_visibility(
+                            egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                        )
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                let mine = v.my_channel();
+                                let mut tabs = vec![ChatTab::Server, ChatTab::Channel(mine)];
+                                tabs.extend(
+                                    v.opened
+                                        .iter()
+                                        .filter(|c| **c != mine)
+                                        .map(|c| ChatTab::Channel(*c)),
+                                );
+                                tabs.extend(v.dms.keys().map(|d| ChatTab::Dm(*d)));
+                                for tab in tabs {
+                                    let selected = v.tab == tab;
+                                    let (icon, label, unread, closable, tip) = match tab {
+                                        ChatTab::Server => (
+                                            icons::GLOBAL,
+                                            tr("Global").to_string(),
+                                            v.server_unread,
+                                            false,
+                                            tr("Tout le serveur : vu par toutes les personnes connectées")
+                                                .to_string(),
+                                        ),
+                                        ChatTab::Channel(c) => {
+                                            let topic = v
+                                                .channels
+                                                .get(&c)
+                                                .map(|c| c.topic.clone())
+                                                .unwrap_or_default();
+                                            let what = if c == mine {
+                                                tr("Le canal où vous êtes")
+                                            } else {
+                                                tr("Canal lu sans y être")
+                                            };
+                                            (
+                                                if v.text_only(c) || c != mine {
+                                                    icons::TAG
+                                                } else {
+                                                    icons::VOLUME
+                                                },
+                                                v.channel_name(c),
+                                                v.logs.get(&c).map_or(0, |l| l.unread),
+                                                c != mine,
+                                                if topic.is_empty() {
+                                                    what.to_string()
+                                                } else {
+                                                    format!("{topic}\n{what}")
+                                                },
+                                            )
+                                        }
+                                        ChatTab::Dm(id) => {
+                                            let dm = &v.dms[&id];
+                                            (
+                                                icons::PERSON,
+                                                dm.name.clone(),
+                                                dm.unread,
+                                                true,
+                                                tf!("Conversation privée avec {}", dm.name),
+                                            )
+                                        }
+                                    };
+                                    let (r, closed) =
+                                        tab_button(ui, icon, &label, unread, selected, closable);
+                                    // L'onglet qu'on vient d'ouvrir reste visible.
+                                    if selected && shown != Some(tab) {
+                                        r.scroll_to_me(None);
+                                    }
+                                    if closed || (closable && r.middle_clicked()) {
+                                        close = Some(tab);
+                                    } else if r.clicked() {
+                                        go = Some(tab);
+                                    }
+                                    let r = emoji::tip(r, tip);
+                                    if closable {
+                                        r.context_menu(|ui| {
+                                            if icons::item(ui, icons::CLOSE, tr("Fermer l'onglet"))
+                                                .clicked()
+                                            {
+                                                close = Some(tab);
+                                                ui.close();
+                                            }
+                                        });
+                                    }
+                                }
+                            });
+                        });
+                },
+            );
+            let tip = if on {
+                tr("Masquer la liste des membres")
+            } else {
+                tr("Afficher la liste des membres")
+            };
+            if icons::button_with(ui, icons::PEOPLE, tip, 30.0, None, on).clicked() {
+                toggle_people = true;
+            }
+        });
+        let (line, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+        ui.painter().rect_filled(line, 0.0, p.line);
+        if toggle_people {
+            self.settings.show_people = !self.settings.show_people;
+            self.settings.save();
+        }
+        if let Some(tab) = go
+            && let Some(v) = &mut self.view
+        {
+            v.tab = tab;
+            match tab {
+                ChatTab::Channel(c) => v.logs.entry(c).or_default().unread = 0,
+                ChatTab::Server => v.server_unread = 0,
+                ChatTab::Dm(id) => {
+                    if let Some(dm) = v.dms.get_mut(&id) {
+                        dm.unread = 0;
+                    }
+                }
+            }
+            self.scroll_to_bottom = true;
+        }
+        match close {
+            Some(ChatTab::Channel(c)) => self.apply(Action::Unread(c)),
+            Some(ChatTab::Dm(id)) => {
+                if let Some(v) = &mut self.view {
+                    v.dms.remove(&id);
+                    if v.tab == ChatTab::Dm(id) {
+                        v.tab = ChatTab::Channel(v.my_channel());
+                        self.scroll_to_bottom = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Bannière du canal affiché (ou du serveur, dans Global).
+    fn ui_banner(&self, ui: &mut egui::Ui) {
+        let Some(v) = &self.view else { return };
+        let banner = match v.tab {
+            ChatTab::Server => v.banner.as_ref(),
+            ChatTab::Channel(c) => v.custom.get(&c).and_then(|c| c.banner.as_ref()),
+            ChatTab::Dm(_) => None,
+        };
+        let Some(b) = banner else { return };
+        // Les messages passent d'abord : pas de bannière sous un partage d'écran.
+        let room = ui.available_height();
+        if room < 340.0 {
+            return;
+        }
+        let width = ui.available_width();
+        let Some(size) = image_size(ui, &self.images, &b.image) else {
+            return;
+        };
+        let height = (width * size.y / size.x)
+            .min(room * 0.28)
+            .clamp(56.0, 190.0);
+        ui.add_space(8.0);
+        self.banner_image(ui, b, height);
+    }
+
+    /// Bannière sur toute la largeur ; un clic ouvre son lien.
+    pub(super) fn banner_image(&self, ui: &mut egui::Ui, b: &Banner, height: f32) {
+        let size = egui::vec2(ui.available_width(), height);
+        let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+        if !paint_cover(ui, &self.images, &b.image, rect, 12) {
+            ui.painter().rect_filled(rect, 12.0, pal().raised);
+        }
+        if b.link.is_empty() {
+            return;
+        }
+        let p = pal();
+        if r.hovered() {
+            ui.painter().rect_stroke(
+                rect,
+                12.0,
+                egui::Stroke::new(2.0_f32, p.accent),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let spot = rect.right_top() + egui::vec2(-20.0, 20.0);
+        ui.painter()
+            .circle_filled(spot, 13.0, Color32::from_black_alpha(150));
+        icons::paint(ui.painter(), icons::OPEN, spot, 15.0, Color32::WHITE);
+        let r = r.on_hover_text(tf!("Ouvrir {}", b.link));
+        if r.clicked() {
+            // Le serveur n'accepte que des liens web ; on ne lui fait pas confiance.
+            if let Some(link) = zogmate_proto::clean_link(&b.link).filter(|l| !l.is_empty()) {
+                let _ = open::that(link);
+            }
+        }
+    }
+
+    /// Rappel des messages épinglés, et leur liste d'un clic.
+    fn ui_pins(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let p = pal();
+        let Some(v) = &self.view else { return };
+        let place = match v.tab {
+            ChatTab::Channel(c) => Some(c),
+            ChatTab::Server => None,
+            ChatTab::Dm(_) => return,
+        };
+        let Some(pins) = v.pins.get(&place).filter(|l| !l.is_empty()) else {
+            return;
+        };
+        let Some(last) = pins.last() else { return };
+        ui.add_space(6.0);
+        let width = ui.available_width();
+        let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 32.0), egui::Sense::click());
+        let fill = if r.hovered() || self.chat.pins_open {
+            theme::mix(p.raised, p.accent, 0.14)
+        } else {
+            theme::mix(p.chat, p.raised, 0.7)
+        };
+        ui.painter().rect_filled(rect, 8.0, fill);
+        let y = rect.center().y;
+        icons::paint(
+            ui.painter(),
+            icons::PIN,
+            egui::pos2(rect.left() + 18.0, y),
+            17.0,
+            p.accent,
+        );
+        let count = if pins.len() > 1 {
+            tf!("{} messages épinglés", pins.len())
+        } else {
+            tr("Message épinglé").to_string()
+        };
+        let side = ui.painter().text(
+            egui::pos2(rect.right() - 12.0, y),
+            egui::Align2::RIGHT_CENTER,
+            count,
+            egui::FontId::proportional(11.5),
+            p.dim,
+        );
+        emoji::paint_line(
+            ui,
+            egui::pos2(rect.left() + 34.0, y),
+            &format!("{} : {}", last.from_name, excerpt(last)),
+            egui::FontId::proportional(13.0),
+            p.text,
+            side.left() - rect.left() - 46.0,
+        );
+        let r = r.on_hover_text(tr("Voir les messages épinglés"));
+        if r.clicked() {
+            self.chat.pins_open = !self.chat.pins_open;
+        }
+        let can_pin = v.perms.delete_messages || v.perms.manage_channels;
+        let mut open = self.chat.pins_open;
+        egui::Popup::from_response(&r)
+            .open_bool(&mut open)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .width(width.min(520.0))
+            .show(|ui| {
+                ui.label(bold(tr("Messages épinglés"), 15.0));
+                egui::ScrollArea::vertical()
+                    .max_height(320.0)
+                    .show(ui, |ui| {
+                        for m in pins.iter().rev() {
+                            egui::Frame::new()
+                                .fill(p.raised)
+                                .corner_radius(10)
+                                .inner_margin(10)
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.horizontal(|ui| {
+                                        avatar(ui, &m.from_name, 24.0, false);
+                                        ui.vertical(|ui| {
+                                            ui.spacing_mut().item_spacing.y = 0.0;
+                                            let width = (ui.available_width() - 64.0).max(60.0);
+                                            ui.set_max_width(width);
+                                            emoji::title(ui, &m.from_name, 13.5);
+                                            ui.label(
+                                                RichText::new(fmt_time(m.time))
+                                                    .color(p.dim)
+                                                    .small(),
+                                            );
+                                        });
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if can_pin
+                                                    && icons::button(
+                                                        ui,
+                                                        icons::PIN_OFF,
+                                                        tr("Détacher ce message"),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    actions.push(Action::Pin(m.id, false));
+                                                }
+                                                if icons::button(
+                                                    ui,
+                                                    icons::JOIN,
+                                                    tr("Aller à ce message"),
+                                                )
+                                                .clicked()
+                                                {
+                                                    actions.push(Action::GoTo(m.id));
+                                                }
+                                            },
+                                        );
+                                    });
+                                    if !m.text.is_empty() {
+                                        emoji::paragraph(ui, &m.text, 13.5, p.text);
+                                    }
+                                    if let Some(f) = &m.file {
+                                        ui.label(icons::text_sized(
+                                            icons::ATTACH,
+                                            &f.name,
+                                            12.5,
+                                            Some(p.dim),
+                                        ));
+                                    }
+                                });
+                        }
+                    });
+            });
+        self.chat.pins_open = open;
+    }
+
+    pub(super) fn ui_chat(&mut self, ui: &mut egui::Ui) {
+        let p = pal();
+        let mut file_actions: Vec<(FileAct, FileInfo)> = Vec::new();
+        let mut pick_files = false;
+        let mut paste = false;
+        let mut send_gif: Option<PathBuf> = None;
+        let mut msg_actions: Vec<Action> = Vec::new();
+        let mut send_now = false;
+        let mut edit_last = false;
+
+        self.ui_chat_tabs(ui);
+
+        // Zone de saisie (en bas), transferts en cours juste au-dessus.
+        egui::TopBottomPanel::bottom("chat_input")
+            .show_separator_line(false)
+            .frame(egui::Frame::NONE)
+            .show_inside(ui, |ui| {
+                ui.add_space(4.0);
+                for t in self.transfers.values() {
+                    let frac = if t.total == 0 {
+                        1.0
+                    } else {
+                        t.done as f32 / t.total as f32
+                    };
+                    let verb = if t.upload { tr("Envoi") } else { tr("Réception") };
+                    ui.add(
+                        egui::ProgressBar::new(frac)
+                            .fill(p.accent)
+                            .text(tf!("{} de {} : {} / {}", verb, t.name, fmt_size(t.done), fmt_size(t.total)))
+                            .desired_height(16.0),
+                    );
+                }
+                // Canal vocal lu de l'extérieur : le rappeler, et proposer d'y entrer.
+                let visited = self.view.as_ref().and_then(|v| match v.tab {
+                    ChatTab::Channel(c) if c != v.my_channel() && !v.text_only(c) => Some(c),
+                    _ => None,
+                });
+                if let Some(c) = visited {
+                    egui::Frame::new()
+                        .fill(theme::mix(p.chat, p.raised, 0.55))
+                        .corner_radius(9)
+                        .inner_margin(egui::Margin::symmetric(10, 3))
+                        .show(ui, |ui| {
+                            let row = egui::vec2(ui.available_width(), 28.0);
+let ltr = egui::Layout::left_to_right(egui::Align::Center);
+ui.allocate_ui_with_layout(row, ltr, |ui| {
+                                ui.label(
+                                    RichText::new(tr("Vous lisez ce canal sans y être."))
+                                        .size(13.0)
+                                        .color(p.dim),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if icons::item(ui, icons::JOIN, tr("Entrer")).clicked() {
+                                            msg_actions.push(Action::Join(c));
+                                        }
+                                    },
+                                );
+                            });
+                        });
+                    ui.add_space(4.0);
+                }
+                let hint = match &self.view {
+                    Some(v) => match v.tab {
+                        ChatTab::Dm(id) => tf!("Écrire à {}…", v.nick(id)),
+                        ChatTab::Server => tr("Écrire à tout le serveur…").to_string(),
+                        ChatTab::Channel(c) => tf!("Écrire dans {}…", v.channel_name(c)),
+                    },
+                    None => String::new(),
+                };
+                egui::Frame::new()
+                    .fill(p.raised)
+                    .corner_radius(12)
+                    .inner_margin(egui::Margin::symmetric(6, 5))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            let can_upload = self.view.as_ref().is_some_and(|v| v.perms.upload);
+                            if can_upload {
+                                let r = icons::button_with(
+                                    ui,
+                                    icons::ADD,
+                                    tr("Joindre un fichier ou une image copiée"),
+                                    30.0,
+                                    None,
+                                    false,
+                                );
+                                egui::Popup::menu(&r).show(|ui| {
+                                    if icons::item(ui, icons::ATTACH, tr("Envoyer des fichiers…")).clicked() {
+                                        pick_files = true;
+                                        ui.close();
+                                    }
+                                    if icons::item(ui, icons::PASTE, tr("Coller une image ou un fichier"))
+                                        .on_hover_text(
+                                            tr("Envoie l'image ou les fichiers copiés (comme Ctrl+V dans la zone de texte)"),
+                                        )
+                                        .clicked()
+                                    {
+                                        paste = true;
+                                        ui.close();
+                                    }
+                                });
+                            }
+                            let tools_w = 34.0 * if can_upload { 3.0 } else { 2.0 } + 18.0;
+                            // Les émojis saisis s'affichent en couleur, comme dans les messages.
+                            let font = egui::TextStyle::Body.resolve(ui.style());
+                            let ink = ui.visuals().widgets.inactive.text_color();
+                            let mut laid: Option<emoji::Laid> = None;
+                            let mut layouter =
+                                |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
+                                    let l = emoji::layout(ui, text.as_str(), font.clone(), ink, wrap);
+                                    let galley = l.galley.clone();
+                                    laid = Some(l);
+                                    galley
+                                };
+                            let empty = self.chat_input.is_empty();
+                            let edit = egui::TextEdit::multiline(&mut self.chat_input)
+                                .char_limit(MAX_TEXT)
+                                .frame(false)
+                                .margin(egui::vec2(4.0, 5.0))
+                                .desired_rows(1)
+                                .return_key(Some(egui::KeyboardShortcut::new(
+                                    egui::Modifiers::SHIFT,
+                                    egui::Key::Enter,
+                                )))
+                                .desired_width((ui.available_width() - tools_w).max(60.0))
+                                .layouter(&mut layouter)
+                                .show(ui);
+                            if let Some(l) = &laid {
+                                l.paint_clipped(ui, edit.galley_pos, edit.text_clip_rect);
+                            }
+                            if empty {
+                                let area = edit.text_clip_rect;
+                                let font = egui::TextStyle::Body.resolve(ui.style());
+                                let at = egui::pos2(area.left(), area.center().y);
+                                emoji::paint_line(ui, at, &hint, font, p.dim, area.width());
+                            }
+                            let r = edit.response;
+                            self.extras.chat_focused = r.has_focus();
+                            if r.has_focus() {
+                                let (enter, up) = ui.input(|i| {
+                                    (
+                                        i.key_pressed(egui::Key::Enter) && !i.modifiers.shift,
+                                        i.key_pressed(egui::Key::ArrowUp),
+                                    )
+                                });
+                                send_now |= enter;
+                                edit_last = up && empty;
+                            }
+                            if let Some(e) = emoji::button(
+                                ui,
+                                &mut self.extras.emoji_picker,
+                                &self.settings.recent_emojis,
+                            ) {
+                                emoji::insert(ui.ctx(), r.id, &mut self.chat_input, e, MAX_TEXT);
+                                self.settings.use_emoji(e);
+                                r.request_focus();
+                            }
+                            if can_upload {
+                                send_gif = self.gif_button(ui);
+                            }
+                            let ready = !self.chat_input.trim().is_empty();
+                            let color = if ready { p.accent } else { p.dim };
+                            if icons::button_with(
+                                ui,
+                                icons::SEND,
+                                tr("Envoyer (Entrée)"),
+                                30.0,
+                                Some(color),
+                                false,
+                            )
+                            .clicked()
+                            {
+                                send_now = true;
+                            }
+                        });
+                    });
+                ui.add_space(4.0);
+            });
+
+        self.ui_banner(ui);
+        self.ui_pins(ui, &mut msg_actions);
+
+        // Messages.
+        if std::mem::take(&mut self.scroll_to_bottom) && self.chat.highlight.is_none() {
+            self.follow.resume();
+        }
+        let mut done_edit = false;
+        let mut start_edit: Option<(u64, String)> = None;
+        let mut react_open: Option<u64> = None;
+        let mut lost = false;
+        if let Some(v) = &self.view {
+            let lines = v.lines(v.tab);
+            let empty_hint = match v.tab {
+                ChatTab::Server => tr(
+                    "Aucun message dans Global. Ce que vous écrivez ici est vu par tous les connectés au serveur.",
+                ),
+                ChatTab::Dm(_) => tr("Aucun message privé pour l'instant."),
+                ChatTab::Channel(_) => tr("Aucun message pour l'instant. Dites bonjour !"),
+            };
+            let images = &self.images;
+            let video = &mut self.video;
+            let my_identity = self.my_identity.as_str();
+            let can_pin = v.modern
+                && (v.perms.delete_messages || v.perms.manage_channels)
+                && !matches!(v.tab, ChatTab::Dm(_));
+            let place = match v.tab {
+                ChatTab::Channel(c) => Some(c),
+                _ => None,
+            };
+            let pins = v.pins.get(&place);
+            let chat = &mut self.chat;
+            let pointer = ui.ctx().pointer_hover_pos();
+            let mut hovered_msg: Option<(egui::Rect, &ChatMessage)> = None;
+            // Le sélecteur de réaction ouvert garde les outils de son message.
+            let held = self
+                .extras
+                .react_for
+                .filter(|_| self.extras.react_picker.is_open());
+            let mut held_msg: Option<(egui::Rect, &ChatMessage)> = None;
+            let target = chat.highlight.filter(|h| !h.2).map(|h| h.0);
+            if target.is_some() {
+                self.follow.release();
+            }
+            let mut found = false;
+            let area = egui::ScrollArea::vertical()
+                .id_salt(("fil", v.tab))
+                .auto_shrink([false, false])
+                .stick_to_bottom(chat.highlight.is_none());
+            let image_h = follow::image_height(ui.available_height());
+            let shown = area.show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 3.0;
+                if lines.is_empty() {
+                    ui.add_space(40.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(icons::text_sized(icons::FORUM, "", 34.0, Some(p.hover)));
+                        ui.label(RichText::new(empty_hint).color(p.dim));
+                    });
+                }
+                let mut last_author: Option<(&str, u64)> = None;
+                for line in lines {
+                    let m = match line {
+                        Line::Info(text) => {
+                            ui.horizontal(|ui| {
+                                ui.add_space(46.0);
+                                emoji::paragraph(ui, text, 11.5, p.dim);
+                            });
+                            last_author = None;
+                            continue;
+                        }
+                        Line::Msg(m) => m,
+                    };
+                    // Regroupe les messages successifs d'un même auteur.
+                    let grouped = last_author
+                        .is_some_and(|(n, t)| n == m.from_name && m.time.saturating_sub(t) < 300);
+                    last_author = Some((&m.from_name, m.time));
+                    if !grouped {
+                        ui.add_space(8.0);
+                    }
+                    let backdrop = ui.painter().add(egui::Shape::Noop);
+                    let row = ui.horizontal_top(|ui| {
+                        if grouped {
+                            ui.add_space(38.0 + ui.spacing().item_spacing.x);
+                        } else {
+                            avatar(ui, &m.from_name, 38.0, false);
+                        }
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            if !grouped {
+                                ui.horizontal(|ui| {
+                                    let font = egui::FontId::new(
+                                        14.5,
+                                        egui::FontFamily::Name("bold".into()),
+                                    );
+                                    let color = name_color(&m.from_name);
+                                    emoji::line(
+                                        ui,
+                                        &m.from_name,
+                                        font,
+                                        color,
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.label(RichText::new(fmt_time(m.time)).color(p.dim).small());
+                                });
+                            }
+                            let editing = chat.editing.as_mut().filter(|(id, _)| *id == m.id);
+                            if let Some((_, text)) = editing {
+                                let r = emoji::composer(ui, ("modifier", m.id), text, MAX_TEXT);
+                                if std::mem::take(&mut chat.edit_focus) {
+                                    r.request_focus();
+                                    r.scroll_to_me(None);
+                                }
+                                let (enter, escape) = ui.input(|i| {
+                                    (
+                                        i.key_pressed(egui::Key::Enter) && !i.modifiers.shift,
+                                        i.key_pressed(egui::Key::Escape),
+                                    )
+                                });
+                                let mut cancel = escape;
+                                done_edit |= enter && (r.has_focus() || r.lost_focus());
+                                ui.horizontal(|ui| {
+                                    let save = egui::Button::new(icons::text_sized(
+                                        icons::CHECK,
+                                        tr("Enregistrer"),
+                                        12.5,
+                                        Some(Color32::WHITE),
+                                    ))
+                                    .small();
+                                    done_edit |= tinted(ui, true, p.accent, save).clicked();
+                                    cancel |=
+                                        ui.add(egui::Button::new(tr("Annuler")).small()).clicked();
+                                    ui.label(
+                                        RichText::new(tr(
+                                            "Entrée pour enregistrer, Échap pour annuler",
+                                        ))
+                                        .color(p.dim)
+                                        .small(),
+                                    );
+                                });
+                                if cancel {
+                                    chat.editing = None;
+                                }
+                            } else {
+                                for part in parts(&m.text) {
+                                    match part {
+                                        Part::Text(t) => {
+                                            emoji::label(ui, t);
+                                        }
+                                        Part::Link(link) => {
+                                            if quote(ui, v, &link).clicked() {
+                                                msg_actions.push(Action::OpenLink(link));
+                                            }
+                                        }
+                                    }
+                                }
+                                if v.edited.contains(&m.id) {
+                                    ui.label(
+                                        RichText::new(tr("(modifié)")).color(p.dim).size(10.5),
+                                    );
+                                }
+                            }
+                            if let Some(f) = &m.file {
+                                draw_attachment(ui, f, image_h, images, video, &mut file_actions);
+                            }
+                            if let Some(list) = v.reactions.get(&m.id)
+                                && let Some(e) =
+                                    emoji::reactions(ui, list, my_identity, v.can_react)
+                            {
+                                msg_actions.push(Action::React(m.id, e));
+                            }
+                        });
+                    });
+                    let mut rect = row.response.rect;
+                    rect.max.x = ui.max_rect().right();
+                    // Message montré : bandeau de couleur qui s'efface.
+                    if let Some((id, at, seen)) = &mut chat.highlight
+                        && *id == m.id
+                    {
+                        found = true;
+                        if !*seen {
+                            *seen = true;
+                            *at = Instant::now();
+                            ui.scroll_to_rect(rect, Some(egui::Align::Center));
+                        }
+                        let left = 1.0 - (at.elapsed().as_secs_f32() / 3.0).min(1.0);
+                        ui.painter().set(
+                            backdrop,
+                            egui::Shape::rect_filled(
+                                rect.expand2(egui::vec2(6.0, 3.0)),
+                                8.0,
+                                p.accent.gamma_multiply(0.30 * left),
+                            ),
+                        );
+                        ui.ctx().request_repaint();
+                    } else if pointer.is_some_and(|pos| {
+                        rect.expand(1.5).contains(pos) && ui.clip_rect().contains(pos)
+                    }) && ui.ctx().dragged_id().is_none()
+                    {
+                        ui.painter().set(
+                            backdrop,
+                            egui::Shape::rect_filled(
+                                rect.expand2(egui::vec2(6.0, 1.5)),
+                                6.0,
+                                theme::mix(p.chat, p.raised, 0.35),
+                            ),
+                        );
+                    }
+                    if held == Some(m.id) {
+                        held_msg = Some((rect, m));
+                    }
+                    if pointer.is_some_and(|pos| {
+                        rect.expand(2.0).contains(pos) && ui.clip_rect().contains(pos)
+                    }) {
+                        hovered_msg = Some((rect, m));
+                    }
+                }
+                ui.add_space(6.0);
+            });
+            let view = shown.inner_rect;
+            self.follow.update(ui.ctx(), shown);
+            match chat.highlight {
+                Some((_, at, true)) if at.elapsed() > Duration::from_secs(3) => {
+                    chat.highlight = None;
+                }
+                // Le fil est arrivé et le message n'y est pas : trop ancien.
+                Some((_, at, false)) if !found && at.elapsed() > Duration::from_secs(2) => {
+                    chat.highlight = None;
+                    lost = true;
+                }
+                Some((_, _, false)) => ui.ctx().request_repaint_after(Duration::from_millis(200)),
+                _ => {}
+            }
+
+            // Outils du message survolé.
+            let tools = held_msg
+                .or(hovered_msg)
+                .filter(|(_, m)| chat.editing.as_ref().is_none_or(|(id, _)| *id != m.id));
+            if let Some((rect, m)) = tools {
+                let mine = !m.from_identity.is_empty() && m.from_identity == my_identity;
+                let can_delete = mine || v.perms.delete_messages;
+                let can_link = v.modern && !v.tag.is_empty() && !matches!(v.tab, ChatTab::Dm(_));
+                let can_edit = mine && v.modern && !m.text.is_empty();
+                if can_delete || can_link || v.can_react {
+                    let top = (rect.top() - 14.0).max(view.top());
+                    egui::Area::new(egui::Id::new("msg_tools"))
+                        .order(egui::Order::Foreground)
+                        .pivot(egui::Align2::RIGHT_TOP)
+                        .fixed_pos(egui::pos2(rect.right() - 6.0, top))
+                        .show(ui.ctx(), |ui| {
+                            egui::Frame::new()
+                                .fill(p.panel)
+                                .stroke(egui::Stroke::new(1.0_f32, p.line))
+                                .corner_radius(9)
+                                .inner_margin(3)
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 1.0;
+                                        if v.can_react {
+                                            for q in QUICK_REACTIONS {
+                                                if emoji::emoji_button(ui, q, 18.0, tr("Réagir")) {
+                                                    msg_actions
+                                                        .push(Action::React(m.id, q.to_string()));
+                                                }
+                                            }
+                                            if let Some(e) = emoji::picker_button(
+                                                ui,
+                                                &mut self.extras.react_picker,
+                                                &self.settings.recent_emojis,
+                                                icons::REACT,
+                                                tr("Réagir avec un autre émoji"),
+                                                egui::vec2(28.0, 28.0),
+                                            ) {
+                                                msg_actions
+                                                    .push(Action::React(m.id, e.to_string()));
+                                            }
+                                            if self.extras.react_picker.is_open() {
+                                                react_open = Some(m.id);
+                                            }
+                                        }
+                                        if can_edit
+                                            && icons::button(
+                                                ui,
+                                                icons::EDIT,
+                                                tr("Modifier mon message"),
+                                            )
+                                            .clicked()
+                                        {
+                                            start_edit = Some((m.id, m.text.clone()));
+                                        }
+                                        if can_link
+                                            && icons::button(
+                                                ui,
+                                                icons::LINK,
+                                                tr("Copier le lien du message"),
+                                            )
+                                            .clicked()
+                                        {
+                                            msg_actions.push(Action::CopyLink(m.id));
+                                        }
+                                        if can_pin {
+                                            let on = pins
+                                                .is_some_and(|l| l.iter().any(|x| x.id == m.id));
+                                            let (icon, tip) = if on {
+                                                (icons::PIN_OFF, tr("Détacher ce message"))
+                                            } else {
+                                                (icons::PIN, tr("Épingler ce message"))
+                                            };
+                                            if icons::button(ui, icon, tip).clicked() {
+                                                msg_actions.push(Action::Pin(m.id, !on));
+                                            }
+                                        }
+                                        if can_delete
+                                            && icons::button_with(
+                                                ui,
+                                                icons::DELETE,
+                                                if mine {
+                                                    tr("Supprimer mon message")
+                                                } else {
+                                                    tr("Supprimer ce message (modération)")
+                                                },
+                                                28.0,
+                                                Some(p.red),
+                                                false,
+                                            )
+                                            .clicked()
+                                        {
+                                            msg_actions.push(Action::DeleteMessage(m.id));
+                                        }
+                                    });
+                                });
+                        });
+                }
+            }
+        }
+
+        if lost {
+            self.toast(
+                tr("Ce message est trop ancien : il n'est plus dans la conversation."),
+                false,
+            );
+        }
+        if let Some(edit) = start_edit {
+            self.chat.editing = Some(edit);
+            self.chat.edit_focus = true;
+        } else if edit_last {
+            self.edit_last();
+        }
+        if done_edit {
+            self.finish_edit();
+        }
+        if react_open.is_some() {
+            self.extras.react_for = react_open;
+        }
+        if pick_files
+            && let Some(paths) = rfd::FileDialog::new()
+                .set_title(tr("Envoyer des fichiers"))
+                .pick_files()
+        {
+            self.send_files(paths);
+        }
+        if send_now {
+            self.send_chat();
+        }
+        if paste {
+            self.paste_clipboard(true);
+        }
+        if let Some(path) = send_gif {
+            self.send_files(vec![path]);
+        }
+        for a in msg_actions {
+            self.apply(a);
+        }
+        for (act, file) in file_actions {
+            match act {
+                FileAct::Open => {
+                    // Affichage d'une image non encore chargée, ou ouverture.
+                    let ready = matches!(self.images.get(&file.id), Some(ImgState::Ready(_)));
+                    if file.is_image() && !ready {
+                        self.images.remove(&file.id);
+                        self.ensure_image(&file);
+                    } else {
+                        self.open_file(&file);
+                    }
+                }
+                FileAct::Play => self.play_video(&file),
+                FileAct::Save => self.save_file(&file),
+                FileAct::KeepGif => self.keep_gif(&file),
+            }
+        }
+    }
+
+    /// Choisit une image de bannière et l'envoie au serveur.
+    pub(super) fn pick_banner(&mut self) {
+        // Essais sans fenêtre de choix de fichier.
+        #[cfg(debug_assertions)]
+        let preset = std::env::var_os("ZOGMATE_TEST_BANNER").map(PathBuf::from);
+        #[cfg(not(debug_assertions))]
+        let preset: Option<PathBuf> = None;
+        let picked = preset.or_else(|| {
+            rfd::FileDialog::new()
+                .add_filter(tr("Images"), &["png", "jpg", "jpeg", "webp", "gif", "bmp"])
+                .pick_file()
+        });
+        let Some(source) = picked else { return };
+        match prepare_banner(&source) {
+            Ok(path) => self.cmd(Command::UploadBanner { path }),
+            Err(e) => self.toast(capitalize(&tf!("image refusée : {}", e)), true),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_split_the_text() {
+        let text = "regarde zogmate://a.fr/m/ab12-7 et dis-moi";
+        let out: Vec<String> = parts(text)
+            .into_iter()
+            .map(|p| match p {
+                Part::Text(t) => t.to_string(),
+                Part::Link(l) => format!("<{}>", l.id),
+            })
+            .collect();
+        assert_eq!(out, ["regarde", "<7>", "et dis-moi"]);
+        // Sans lien, le texte garde sa mise en forme.
+        assert!(matches!(parts("  a\n b")[..], [Part::Text("  a\n b")]));
+    }
+}

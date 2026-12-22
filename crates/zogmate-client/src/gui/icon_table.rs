@@ -1,0 +1,160 @@
+// Fichier produit par `tools/gen-icons.py` : ne pas modifier à la main.
+
+/// Icône : micro ouvert.
+pub const MIC: &str = "\u{e000}";
+/// Icône : micro coupé.
+pub const MIC_OFF: &str = "\u{e001}";
+/// Icône : son actif.
+pub const HEADSET: &str = "\u{e002}";
+/// Icône : son coupé.
+pub const HEADSET_OFF: &str = "\u{e003}";
+/// Icône : partager son écran.
+pub const SCREEN: &str = "\u{e004}";
+/// Icône : arrêter le partage.
+pub const SCREEN_STOP: &str = "\u{e005}";
+/// Icône : écran d'une personne.
+pub const MONITOR: &str = "\u{e006}";
+/// Icône : réglages.
+pub const SETTINGS: &str = "\u{e007}";
+/// Icône : quitter le serveur.
+pub const LEAVE: &str = "\u{e008}";
+/// Icône : entrer dans un canal.
+pub const JOIN: &str = "\u{e009}";
+/// Icône : modifier.
+pub const EDIT: &str = "\u{e00a}";
+/// Icône : épingler.
+pub const PIN: &str = "\u{e00b}";
+/// Icône : détacher.
+pub const PIN_OFF: &str = "\u{e00c}";
+/// Icône : lien.
+pub const LINK: &str = "\u{e00d}";
+/// Icône : supprimer.
+pub const DELETE: &str = "\u{e00e}";
+/// Icône : copier.
+pub const COPY: &str = "\u{e00f}";
+/// Icône : coller.
+pub const PASTE: &str = "\u{e010}";
+/// Icône : ajouter.
+pub const ADD: &str = "\u{e011}";
+/// Icône : fermer.
+pub const CLOSE: &str = "\u{e012}";
+/// Icône : valider.
+pub const CHECK: &str = "\u{e013}";
+/// Icône : menu.
+pub const MENU: &str = "\u{e014}";
+/// Icône : autres actions.
+pub const MORE: &str = "\u{e015}";
+/// Icône : membres.
+pub const PEOPLE: &str = "\u{e016}";
+/// Icône : personne.
+pub const PERSON: &str = "\u{e017}";
+/// Icône : ajouter un ami.
+pub const PERSON_ADD: &str = "\u{e018}";
+/// Icône : favori.
+pub const STAR: &str = "\u{e019}";
+/// Icône : pas en favori.
+pub const STAR_EMPTY: &str = "\u{e01a}";
+/// Icône : canal protégé.
+pub const LOCK: &str = "\u{e01b}";
+/// Icône : canal vocal, volume.
+pub const VOLUME: &str = "\u{e01c}";
+/// Icône : volume à zéro.
+pub const VOLUME_OFF: &str = "\u{e01d}";
+/// Icône : canal textuel.
+pub const TAG: &str = "\u{e01e}";
+/// Icône : tout le serveur, web.
+pub const GLOBAL: &str = "\u{e01f}";
+/// Icône : écoute ouverte.
+pub const HEARING: &str = "\u{e020}";
+/// Icône : ami.
+pub const HEART: &str = "\u{e021}";
+/// Icône : modérateur.
+pub const SHIELD: &str = "\u{e022}";
+/// Icône : administrateur.
+pub const CROWN: &str = "\u{e023}";
+/// Icône : joindre.
+pub const ATTACH: &str = "\u{e024}";
+/// Icône : émojis.
+pub const MOOD: &str = "\u{e025}";
+/// Icône : réagir.
+pub const REACT: &str = "\u{e026}";
+/// Icône : GIF.
+pub const GIF: &str = "\u{e027}";
+/// Icône : envoyer.
+pub const SEND: &str = "\u{e028}";
+/// Icône : télécharger.
+pub const DOWNLOAD: &str = "\u{e029}";
+/// Icône : fichier.
+pub const FILE: &str = "\u{e02a}";
+/// Icône : image.
+pub const IMAGE: &str = "\u{e02b}";
+/// Icône : choisir une image.
+pub const IMAGE_ADD: &str = "\u{e02c}";
+/// Icône : vidéo.
+pub const MOVIE: &str = "\u{e02d}";
+/// Icône : son.
+pub const MUSIC: &str = "\u{e02e}";
+/// Icône : lire.
+pub const PLAY: &str = "\u{e02f}";
+/// Icône : pause.
+pub const PAUSE: &str = "\u{e030}";
+/// Icône : arrêter.
+pub const STOP: &str = "\u{e031}";
+/// Icône : plein écran.
+pub const FULLSCREEN: &str = "\u{e032}";
+/// Icône : quitter le plein écran.
+pub const FULLSCREEN_EXIT: &str = "\u{e033}";
+/// Icône : appeler.
+pub const CALL: &str = "\u{e034}";
+/// Icône : raccrocher.
+pub const CALL_END: &str = "\u{e035}";
+/// Icône : message privé.
+pub const MAIL: &str = "\u{e036}";
+/// Icône : discussions.
+pub const FORUM: &str = "\u{e037}";
+/// Icône : serveur.
+pub const SERVER: &str = "\u{e038}";
+/// Icône : hébergé ici.
+pub const HOME: &str = "\u{e039}";
+/// Icône : clé.
+pub const KEY: &str = "\u{e03a}";
+/// Icône : bannissement.
+pub const BLOCK: &str = "\u{e03b}";
+/// Icône : regarder.
+pub const EYE: &str = "\u{e03c}";
+/// Icône : poke.
+pub const POKE: &str = "\u{e03d}";
+/// Icône : chuchoter.
+pub const WHISPER: &str = "\u{e03e}";
+/// Icône : rechercher.
+pub const SEARCH: &str = "\u{e03f}";
+/// Icône : retour.
+pub const BACK: &str = "\u{e040}";
+/// Icône : suite.
+pub const NEXT: &str = "\u{e041}";
+/// Icône : apparence.
+pub const PALETTE: &str = "\u{e042}";
+/// Icône : récents.
+pub const RECENT: &str = "\u{e043}";
+/// Icône : dossier.
+pub const FOLDER: &str = "\u{e044}";
+/// Icône : dossier déplié.
+pub const FOLDER_OPEN: &str = "\u{e045}";
+/// Icône : ouvrir ailleurs.
+pub const OPEN: &str = "\u{e046}";
+/// Icône : recommencer.
+pub const REFRESH: &str = "\u{e047}";
+/// Icône : appareils.
+pub const DEVICES: &str = "\u{e048}";
+/// Icône : options.
+pub const TUNE: &str = "\u{e049}";
+/// Icône : bannière.
+pub const BANNER: &str = "\u{e04a}";
+/// Icône : information.
+pub const INFO: &str = "\u{e04b}";
+/// Icône : répondre.
+pub const REPLY: &str = "\u{e04c}";
+/// Icône : démarrer.
+pub const POWER: &str = "\u{e04d}";
+/// Icône : déplacer.
+pub const MOVE: &str = "\u{e04e}";

@@ -321,6 +321,322 @@ pub fn label(ui: &mut egui::Ui, text: &str) -> egui::Response {
     r
 }
 
+/// Coupe un texte (avec « … ») pour qu'il tienne sur une ligne de `width`.
+fn fit(ui: &egui::Ui, text: &str, font: &FontId, color: Color32, width: f32) -> Laid {
+    let full = layout(ui, text, font.clone(), color, f32::INFINITY);
+    if full.galley.size().x <= width || text.is_empty() {
+        return full;
+    }
+    // Position du caractère qui déborde, puis recul jusqu'à ce que « … » tienne.
+    let room = (width - ui.fonts(|f| f.glyph_width(font, '…')) - 1.0).max(0.0);
+    let cut = full.galley.cursor_from_pos(egui::vec2(room, 1.0)).index;
+    let ends: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
+    let mut cut = cut.min(ends.len());
+    loop {
+        // Jamais au milieu d'un émoji composé.
+        let at = ends.get(cut).copied().unwrap_or(text.len());
+        if let Some(s) = full
+            .spans
+            .iter()
+            .find(|s| s.bytes.start < at && at < s.bytes.end)
+        {
+            cut = s.char_index;
+        }
+        let at = ends.get(cut).copied().unwrap_or(text.len());
+        let short = format!("{}…", text[..at].trim_end());
+        let laid = layout(ui, &short, font.clone(), color, f32::INFINITY);
+        if laid.galley.size().x <= width || cut == 0 {
+            return laid;
+        }
+        cut -= 1;
+    }
+}
+
+/// Peint un texte d'une ligne, émojis en couleur, centré en hauteur sur
+/// `left_center` et coupé à `width`. Renvoie la place occupée.
+pub fn paint_line(
+    ui: &egui::Ui,
+    left_center: egui::Pos2,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    width: f32,
+) -> egui::Rect {
+    let laid = fit(ui, text, &font, color, width.max(0.0));
+    let size = laid.galley.size();
+    let pos = egui::pos2(left_center.x, left_center.y - size.y / 2.0);
+    ui.painter().galley(pos, laid.galley.clone(), color);
+    laid.paint(ui, pos);
+    egui::Rect::from_min_size(pos, size)
+}
+
+/// Un nom ou un titre sur une ligne, émojis en couleur, coupé s'il est trop
+/// long pour la place disponible.
+pub fn line(
+    ui: &mut egui::Ui,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    sense: egui::Sense,
+) -> egui::Response {
+    let laid = fit(ui, text, &font, color, ui.available_width());
+    let (rect, r) = ui.allocate_exact_size(laid.galley.size(), sense);
+    ui.painter().galley(rect.min, laid.galley.clone(), color);
+    laid.paint(ui, rect.min);
+    r
+}
+
+/// Titre en gras, émojis en couleur.
+pub fn title(ui: &mut egui::Ui, text: &str, size: f32) -> egui::Response {
+    let font = FontId::new(size, egui::FontFamily::Name("bold".into()));
+    line(ui, text, font, pal().strong, egui::Sense::hover())
+}
+
+/// Texte de plusieurs lignes, émojis en couleur.
+pub fn paragraph(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) -> egui::Response {
+    let width = ui.available_width();
+    let laid = layout(ui, text, FontId::proportional(size), color, width);
+    let r = ui.add(egui::Label::new(laid.galley.clone()).selectable(true));
+    laid.paint(ui, r.rect.min);
+    r
+}
+
+/// Ligne de menu dont le texte peut contenir des émojis.
+pub fn item(ui: &mut egui::Ui, icon: &str, text: &str) -> egui::Response {
+    let font = FontId::proportional(14.5);
+    let ink = pal().text;
+    let laid = fit(ui, text, &font, ink, 220.0);
+    let size = egui::vec2(laid.galley.size().x + 40.0, 26.0);
+    let size = size.max(egui::vec2(ui.available_width().min(260.0), 0.0));
+    let r = ui.add(egui::Button::new("").min_size(size));
+    let y = r.rect.center().y;
+    super::icons::paint(
+        ui.painter(),
+        icon,
+        egui::pos2(r.rect.left() + 16.0, y),
+        17.0,
+        ink,
+    );
+    paint_line(
+        ui,
+        egui::pos2(r.rect.left() + 32.0, y),
+        text,
+        font,
+        ink,
+        r.rect.width() - 36.0,
+    );
+    r
+}
+
+/// Infobulle, émojis en couleur.
+pub fn tip(r: egui::Response, text: impl Into<String>) -> egui::Response {
+    let text = text.into();
+    r.on_hover_ui(|ui| {
+        let ink = ui.visuals().text_color();
+        paragraph(ui, &text, 13.0, ink);
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Saisie
+// ---------------------------------------------------------------------------
+
+/// Émojis récents, partagés par tous les champs de l'application.
+#[derive(Clone, Default)]
+struct Shared {
+    recent: Arc<Vec<String>>,
+    used: Vec<&'static str>,
+}
+
+/// À appeler à chaque image : donne les émojis récents aux champs de saisie et
+/// renvoie ceux qui viennent d'être choisis.
+pub fn sync(ctx: &egui::Context, recent: &[String]) -> Vec<&'static str> {
+    ctx.data_mut(|d| {
+        let shared = d.get_temp_mut_or_default::<Shared>(egui::Id::new("emojis-communs"));
+        if shared.recent.as_slice() != recent {
+            shared.recent = Arc::new(recent.to_vec());
+        }
+        std::mem::take(&mut shared.used)
+    })
+}
+
+/// Insère `add` à l'endroit du curseur du champ `id` (à la fin s'il n'en a pas).
+pub fn insert(ctx: &egui::Context, id: egui::Id, value: &mut String, add: &str, limit: usize) {
+    if value.chars().count() + add.chars().count() > limit {
+        return;
+    }
+    let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+    let count = value.chars().count();
+    let range = state.cursor.char_range();
+    let (from, to) = match range {
+        Some(r) => {
+            let r = r.as_sorted_char_range();
+            (r.start.min(count), r.end.min(count))
+        }
+        None => (count, count),
+    };
+    let byte = |n: usize| value.char_indices().nth(n).map_or(value.len(), |(i, _)| i);
+    let (a, b) = (byte(from), byte(to));
+    value.replace_range(a..b, add);
+    let at = egui::text::CCursor::new(from + add.chars().count());
+    state
+        .cursor
+        .set_char_range(Some(egui::text::CCursorRange::one(at)));
+    state.store(ctx, id);
+}
+
+/// Champ d'une ligne dont les émojis s'affichent en couleur, avec le bouton
+/// qui les propose.
+pub fn field(
+    ui: &mut egui::Ui,
+    key: &str,
+    value: &mut String,
+    limit: usize,
+    hint: &str,
+) -> egui::Response {
+    entry(ui, key, value, limit, hint, 1)
+}
+
+/// Comme [`field`], sur `rows` lignes.
+pub fn entry(
+    ui: &mut egui::Ui,
+    key: &str,
+    value: &mut String,
+    limit: usize,
+    hint: &str,
+    rows: usize,
+) -> egui::Response {
+    const BUTTON: f32 = 28.0;
+    let p = pal();
+    let id = ui.make_persistent_id(("saisie-emoji", key));
+    let ctx = ui.ctx().clone();
+    let picker = ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<Arc<std::sync::Mutex<Picker>>>(id)
+            .clone()
+    });
+    let recent = ctx.data(|d| {
+        d.get_temp::<Shared>(egui::Id::new("emojis-communs"))
+            .unwrap_or_default()
+            .recent
+    });
+    let back = ui.painter().add(egui::Shape::Noop);
+    let inner = ui
+        .horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let ink = ui.visuals().text_color();
+            let mut laid: Option<Laid> = None;
+            let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
+                let wrap = if rows > 1 { wrap } else { f32::INFINITY };
+                let l = layout(ui, text.as_str(), font.clone(), ink, wrap);
+                let galley = l.galley.clone();
+                laid = Some(l);
+                galley
+            };
+            let width = (ui.available_width() - BUTTON - 6.0).max(40.0);
+            let edit = if rows > 1 {
+                egui::TextEdit::multiline(value).desired_rows(rows)
+            } else {
+                egui::TextEdit::singleline(value)
+            };
+            let out = edit
+                .id(id.with("texte"))
+                .char_limit(limit)
+                .hint_text(hint)
+                .frame(false)
+                .margin(egui::vec2(8.0, 6.0))
+                .desired_width(width)
+                .layouter(&mut layouter)
+                .show(ui);
+            if let Some(l) = &laid {
+                l.paint_clipped(ui, out.galley_pos, out.text_clip_rect);
+            }
+            let mut response = out.response;
+            // Le bouton reste collé au bord droit, quelle que soit la saisie.
+            let rest = egui::vec2(ui.available_width(), BUTTON);
+            let right = egui::Layout::right_to_left(egui::Align::Center);
+            let chosen = ui
+                .allocate_ui_with_layout(rest, right, |ui| {
+                    picker_button(
+                        ui,
+                        &mut *picker.lock().ok()?,
+                        &recent,
+                        super::icons::MOOD,
+                        tr("Émojis"),
+                        egui::vec2(BUTTON, BUTTON),
+                    )
+                })
+                .inner;
+            if let Some(e) = chosen {
+                insert(&ctx, response.id, value, e, limit);
+                ctx.data_mut(|d| {
+                    d.get_temp_mut_or_default::<Shared>(egui::Id::new("emojis-communs"))
+                        .used
+                        .push(e)
+                });
+                response.request_focus();
+                response.mark_changed();
+            }
+            response
+        })
+        .response;
+    // Le cadre englobe le texte et son bouton.
+    let r = ui.ctx().read_response(id.with("texte"));
+    let focused = r.as_ref().is_some_and(|r| r.has_focus());
+    let stroke = if focused {
+        egui::Stroke::new(1.0_f32, p.accent)
+    } else {
+        egui::Stroke::NONE
+    };
+    ui.painter().set(
+        back,
+        egui::Shape::Rect(egui::epaint::RectShape::new(
+            inner.rect,
+            8.0,
+            p.rail,
+            stroke,
+            egui::StrokeKind::Inside,
+        )),
+    );
+    r.unwrap_or(inner)
+}
+
+/// Zone de texte sans bouton, émojis en couleur : Entrée valide, Maj+Entrée
+/// va à la ligne.
+pub fn composer(
+    ui: &mut egui::Ui,
+    key: impl std::hash::Hash,
+    value: &mut String,
+    limit: usize,
+) -> egui::Response {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let ink = ui.visuals().text_color();
+    let mut laid: Option<Laid> = None;
+    let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
+        let l = layout(ui, text.as_str(), font.clone(), ink, wrap);
+        let galley = l.galley.clone();
+        laid = Some(l);
+        galley
+    };
+    ui.visuals_mut().selection.stroke.color = pal().accent;
+    let out = egui::TextEdit::multiline(value)
+        .id(egui::Id::new(("saisie-libre", key)))
+        .char_limit(limit)
+        .desired_rows(1)
+        .return_key(egui::KeyboardShortcut::new(
+            egui::Modifiers::SHIFT,
+            egui::Key::Enter,
+        ))
+        .margin(egui::vec2(10.0, 7.0))
+        .desired_width(f32::INFINITY)
+        .layouter(&mut layouter)
+        .show(ui);
+    if let Some(l) = &laid {
+        l.paint_clipped(ui, out.galley_pos, out.text_clip_rect);
+    }
+    out.response
+}
+
 // ---------------------------------------------------------------------------
 // Sélecteur
 // ---------------------------------------------------------------------------
@@ -363,13 +679,13 @@ pub fn button(ui: &mut egui::Ui, picker: &mut Picker, recent: &[String]) -> Opti
         ui,
         picker,
         recent,
-        "😀",
+        super::icons::MOOD,
         tr("Émojis"),
-        egui::vec2(28.0, 24.0),
+        egui::Vec2::splat(30.0),
     )
 }
 
-/// Bouton qui ouvre le sélecteur d'émojis, avec `face` pour visage.
+/// Bouton qui ouvre le sélecteur d'émojis, avec l'icône `face`.
 pub fn picker_button(
     ui: &mut egui::Ui,
     picker: &mut Picker,
@@ -385,7 +701,10 @@ pub fn picker_button(
     let mut chosen = None;
     let config = egui::containers::menu::MenuConfig::default()
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-    let button = egui::Button::new("").min_size(size);
+    let button = egui::Button::new("")
+        .min_size(size)
+        .corner_radius(7)
+        .fill(Color32::TRANSPARENT);
     let mut open = false;
     let (response, _) = egui::containers::menu::MenuButton::from_button(button)
         .config(config)
@@ -429,11 +748,11 @@ pub fn picker_button(
                         let inner =
                             egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(18.0));
                         let tip = if tab == 0 {
-                            ui.painter().text(
+                            super::icons::paint(
+                                ui.painter(),
+                                super::icons::RECENT,
                                 rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                "🕘",
-                                FontId::proportional(15.0),
+                                18.0,
                                 if selected { p.text } else { p.dim },
                             );
                             tr("Récents")
@@ -520,20 +839,22 @@ pub fn picker_button(
     if !open {
         picker.search.clear();
     }
-    // Le visage du bouton est lui aussi en couleur.
-    if let Some(i) = index_of(face) {
-        let lit = response.hovered() || open;
-        paint(
-            ui,
-            i,
-            egui::Rect::from_center_size(response.rect.center(), egui::Vec2::splat(18.0)),
-            if lit {
-                Color32::WHITE
-            } else {
-                Color32::from_gray(190)
-            },
-        );
+    // `Button::fill` fige le fond : le survol est peint ici.
+    let lit = response.hovered() || open;
+    if lit {
+        ui.painter().rect_filled(response.rect, 7.0, p.hover);
     }
+    super::icons::paint(
+        ui.painter(),
+        face,
+        response.rect.center(),
+        20.0,
+        if lit {
+            p.strong
+        } else {
+            super::theme::mix(p.dim, p.text, 0.35)
+        },
+    );
     response.on_hover_text(tip);
     chosen
 }

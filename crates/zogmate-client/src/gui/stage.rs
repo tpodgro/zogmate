@@ -3,6 +3,7 @@
 //! réglable (grille, colonnes, lignes, focus).
 
 use super::i18n::tr;
+use super::icons;
 use super::player::bar;
 use super::theme::{self, bold, pal};
 use super::{App, buttons, tinted};
@@ -765,20 +766,19 @@ impl App {
             ui.set_clip_rect(strip);
             ui.visuals_mut().override_text_color = Some(Color32::WHITE);
             let muted = volume <= 0.0;
-            ui.label(
-                RichText::new(if muted {
-                    "🔇"
-                } else if sounding {
-                    "🔊"
-                } else {
-                    "🖥"
-                })
-                .color(if sounding && !muted {
-                    p.green
-                } else {
-                    Color32::from_gray(200)
-                }),
-            );
+            let icon = if muted {
+                icons::VOLUME_OFF
+            } else if sounding {
+                icons::VOLUME
+            } else {
+                icons::MONITOR
+            };
+            let tint = if sounding && !muted {
+                p.green
+            } else {
+                Color32::from_gray(200)
+            };
+            ui.label(icons::text_sized(icon, "", 14.0, Some(tint)));
             ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
             if !hovered || rect.width() < 150.0 {
                 return;
@@ -789,7 +789,13 @@ impl App {
                     ui,
                     true,
                     Color32::TRANSPARENT,
-                    egui::Button::new(RichText::new("✖").color(Color32::WHITE)).small(),
+                    egui::Button::new(icons::text_sized(
+                        icons::CLOSE,
+                        "",
+                        14.0,
+                        Some(Color32::WHITE),
+                    ))
+                    .small(),
                 )
                 .on_hover_text(tr("Ne plus regarder ce partage"))
                 .clicked()
@@ -818,12 +824,15 @@ impl App {
             let ui = &mut bar_ui;
             ui.visuals_mut().override_text_color = Some(Color32::WHITE);
             ui.spacing_mut().item_spacing.x = 4.0;
-            let small = |ui: &mut egui::Ui, text: &str, tip: &str| {
+            let glyph = |icon: &str| -> egui::WidgetText {
+                icons::text_sized(icon, "", 14.0, Some(Color32::WHITE)).into()
+            };
+            let small = |ui: &mut egui::Ui, text: egui::WidgetText, tip: &str| {
                 tinted(
                     ui,
                     true,
                     Color32::TRANSPARENT,
-                    egui::Button::new(RichText::new(text).color(Color32::WHITE)).small(),
+                    egui::Button::new(text).small(),
                 )
                 .on_hover_text(tip)
                 .clicked()
@@ -832,7 +841,11 @@ impl App {
             let full = self.stage.fullscreen == Some(id);
             if small(
                 ui,
-                "⛶",
+                glyph(if full {
+                    icons::FULLSCREEN_EXIT
+                } else {
+                    icons::FULLSCREEN
+                }),
                 if full {
                     tr("Quitter le plein écran (Échap)")
                 } else {
@@ -843,7 +856,7 @@ impl App {
             }
             // Qualité du flux.
             let quality = self.textures.get(&id).map(|(tex, _)| tex.size());
-            ui.menu_button(RichText::new("⚙").color(Color32::WHITE), |ui| {
+            ui.menu_button(glyph(icons::SETTINGS), |ui| {
                 ui.set_max_width(260.0);
                 match quality {
                     Some([w, h]) => {
@@ -874,7 +887,7 @@ impl App {
                 } else {
                     (tr("Seul"), tr("Afficher ce partage seul (ou double clic)"))
                 };
-                if small(ui, text, tip) {
+                if small(ui, RichText::new(text).color(Color32::WHITE).into(), tip) {
                     act = TileAct::Solo;
                 }
             }
@@ -885,7 +898,11 @@ impl App {
             }
             if small(
                 ui,
-                if muted { "🔇" } else { "🔉" },
+                glyph(if muted {
+                    icons::VOLUME_OFF
+                } else {
+                    icons::VOLUME
+                }),
                 if muted {
                     tr("Réactiver le son de ce partage")
                 } else {

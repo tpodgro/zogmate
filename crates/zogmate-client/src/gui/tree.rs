@@ -1,0 +1,684 @@
+//! Arborescence des canaux : lignes, personnes, menus et glisser-déposer.
+
+use super::i18n::tr;
+use super::theme::{self, pal};
+use super::{
+    Action, DragUser, ServerView, avatar_color, can_move, emoji, icons, initials, user_menu,
+};
+use eframe::egui::{self, Color32, FontFamily, FontId};
+use std::collections::HashSet;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+use zogmate_client::audio::Controls;
+use zogmate_proto::{ChannelId, ChannelInfo, ClientId, ClientInfo, Role};
+
+/// Canal en cours de glisser-déposer (pour le changer de place).
+#[derive(Clone, Copy)]
+pub struct DragChannel(pub ChannelId);
+
+const ROW: f32 = 32.0;
+const INDENT: f32 = 14.0;
+
+fn bold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("bold".into()))
+}
+
+pub struct Tree<'a> {
+    pub v: &'a ServerView,
+    pub speaking: &'a HashSet<ClientId>,
+    pub me_talking: bool,
+    pub controls: &'a Controls,
+    pub friends: &'a HashSet<String>,
+    /// Qui me chuchote en ce moment.
+    whisperers: HashSet<ClientId>,
+}
+
+impl<'a> Tree<'a> {
+    pub fn new(
+        v: &'a ServerView,
+        speaking: &'a HashSet<ClientId>,
+        me_talking: bool,
+        controls: &'a Controls,
+        friends: &'a HashSet<String>,
+    ) -> Self {
+        let whisperers = controls
+            .whispers_in
+            .lock()
+            .map(|w| {
+                w.iter()
+                    .filter(|(_, t)| t.elapsed() < Duration::from_millis(600))
+                    .map(|(id, _)| *id)
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self {
+            v,
+            speaking,
+            me_talking,
+            controls,
+            friends,
+            whisperers,
+        }
+    }
+
+    /// Peut-on déposer cette personne dans ce canal ?
+    fn accepts(&self, user: ClientId, ch: ChannelId) -> bool {
+        !self.v.text_only(ch) && self.v.clients.get(&user).is_some_and(|c| c.channel != ch)
+    }
+
+    pub fn show(
+        &self,
+        ui: &mut egui::Ui,
+        parent: Option<ChannelId>,
+        depth: usize,
+        actions: &mut Vec<Action>,
+    ) {
+        if depth > 12 {
+            return;
+        }
+        let mut children: Vec<&ChannelInfo> = self
+            .v
+            .channels
+            .values()
+            .filter(|c| c.parent == parent)
+            .collect();
+        children.sort_by_key(|c| (c.position, c.id));
+        for (rank, ch) in children.iter().enumerate() {
+            let indent = depth as f32 * INDENT;
+            let top = ui.cursor().top();
+            // Fond de tout le bloc (canal et occupants), décidé à la fin.
+            let block = ui.painter().add(egui::Shape::Noop);
+            self.channel(ui, ch, &children[rank + 1..], indent, actions);
+            let mut members: Vec<&ClientInfo> = self
+                .v
+                .clients
+                .values()
+                .filter(|c| c.channel == ch.id)
+                .collect();
+            members.sort_by_key(|c| c.nickname.to_lowercase());
+            for c in members {
+                self.member(ui, ch, c, indent, actions);
+            }
+            self.listeners(ui, ch, indent, actions);
+            let rect = egui::Rect::from_min_max(
+                egui::pos2(ui.max_rect().left() + indent, top),
+                egui::pos2(ui.max_rect().right(), ui.cursor().top() - 2.0),
+            );
+            self.drop_zone(ui, ch, rect, block, actions);
+            self.show(ui, Some(ch.id), depth + 1, actions);
+        }
+    }
+
+    /// Tout le bloc d'un canal reçoit une personne : son titre comme la ligne
+    /// de n'importe lequel de ses occupants.
+    fn drop_zone(
+        &self,
+        ui: &egui::Ui,
+        ch: &ChannelInfo,
+        rect: egui::Rect,
+        block: egui::layers::ShapeIdx,
+        actions: &mut Vec<Action>,
+    ) {
+        let ctx = ui.ctx();
+        let Some(user) = egui::DragAndDrop::payload::<DragUser>(ctx) else {
+            return;
+        };
+        let over = ctx
+            .pointer_interact_pos()
+            .is_some_and(|pos| rect.contains(pos) && ui.clip_rect().contains(pos));
+        if !over {
+            return;
+        }
+        if !self.accepts(user.0, ch.id) {
+            if self.v.text_only(ch.id) {
+                ctx.set_cursor_icon(egui::CursorIcon::NotAllowed);
+            }
+            return;
+        }
+        let p = pal();
+        ui.painter().set(
+            block,
+            egui::Shape::Rect(egui::epaint::RectShape::new(
+                rect,
+                9.0,
+                theme::mix(p.panel, p.accent, 0.24),
+                egui::Stroke::new(1.5_f32, p.accent),
+                egui::StrokeKind::Inside,
+            )),
+        );
+        if ctx.input(|i| i.pointer.any_released()) {
+            egui::DragAndDrop::clear_payload(ctx);
+            actions.push(if user.0 == self.v.me {
+                Action::Join(ch.id)
+            } else {
+                Action::Move(user.0, ch.id)
+            });
+        }
+    }
+
+    fn channel(
+        &self,
+        ui: &mut egui::Ui,
+        ch: &ChannelInfo,
+        next: &[&ChannelInfo],
+        indent: f32,
+        actions: &mut Vec<Action>,
+    ) {
+        let (p, v) = (pal(), self.v);
+        let manage = v.perms.manage_channels;
+        let staff = v.my_role() >= Role::Moderator || manage;
+        let mine = v.my_channel() == ch.id;
+        let text_only = v.text_only(ch.id);
+        let read = v.tab == super::ChatTab::Channel(ch.id);
+        let opened = v.opened.contains(&ch.id);
+        let open = v.open_channels.contains(&ch.id);
+        let listened = v.listening.get(&v.me) == Some(&ch.id);
+        let news = v.activity.contains(&ch.id)
+            || v.logs.get(&ch.id).is_some_and(|l| l.unread > 0 && !read);
+
+        // Un administrateur peut saisir un canal pour le changer de place.
+        let sense = if manage {
+            egui::Sense::click_and_drag()
+        } else {
+            egui::Sense::click()
+        };
+        let width = ui.available_width();
+        let (rect, r) = ui.allocate_exact_size(egui::vec2(width, ROW), sense);
+        let row = rect.with_min_x(rect.left() + indent);
+        if manage {
+            r.dnd_set_drag_payload(DragChannel(ch.id));
+        }
+        let dragging = egui::DragAndDrop::has_any_payload(ui.ctx());
+        if read && !dragging {
+            ui.painter().rect_filled(row, 9.0, p.raised);
+        } else if r.hovered() && !dragging {
+            ui.painter()
+                .rect_filled(row, 9.0, theme::mix(p.panel, p.raised, 0.6));
+        }
+        self.reorder(ui, ch, next, &r, row, actions);
+
+        let y = row.center().y;
+        let strong = mine || news;
+        let ink = if strong {
+            p.strong
+        } else if r.hovered() || read {
+            p.text
+        } else {
+            p.dim
+        };
+        // Du nouveau que je n'ai pas lu : un point sur le bord.
+        if news {
+            ui.painter()
+                .circle_filled(egui::pos2(row.left() + 1.0, y), 3.5, p.strong);
+        }
+        let icon = if text_only { icons::TAG } else { icons::VOLUME };
+        let tint = if mine { p.accent } else { ink };
+        icons::paint(
+            ui.painter(),
+            icon,
+            egui::pos2(row.left() + 18.0, y),
+            18.0,
+            tint,
+        );
+        // À droite, du bord vers le nom : places, cadenas, écoute ouverte.
+        let mut right = row.right() - 10.0;
+        if let Some(max) = ch.max_clients.filter(|_| !text_only) {
+            let n = v.clients.values().filter(|c| c.channel == ch.id).count();
+            let r = ui.painter().text(
+                egui::pos2(right, y),
+                egui::Align2::RIGHT_CENTER,
+                format!("{n}/{max}"),
+                FontId::proportional(11.5),
+                p.dim,
+            );
+            right = r.left() - 6.0;
+        }
+        let mut mark = |icon: &str, tint: Color32| {
+            icons::paint(ui.painter(), icon, egui::pos2(right - 7.0, y), 15.0, tint);
+            right -= 19.0;
+        };
+        if ch.has_password {
+            mark(icons::LOCK, p.dim);
+        }
+        if open {
+            mark(icons::HEARING, if listened { p.accent } else { p.dim });
+        }
+        let font = if strong {
+            bold(14.5)
+        } else {
+            FontId::proportional(14.5)
+        };
+        let left = row.left() + 34.0;
+        emoji::paint_line(ui, egui::pos2(left, y), &ch.name, font, ink, right - left);
+
+        let how = if text_only {
+            tr("Canal textuel : cliquez pour le lire et y écrire")
+        } else if mine {
+            tr("Vous êtes ici. Cliquez pour voir sa discussion")
+        } else if v.modern {
+            tr("Cliquez pour lire sa discussion, double-cliquez pour y entrer")
+        } else {
+            tr("Double-cliquez pour y entrer")
+        };
+        let mut hint = how.to_string();
+        if listened {
+            hint.push('\n');
+            hint.push_str(tr("Vous écoutez ce canal sans y être"));
+        } else if open && !mine {
+            hint.push('\n');
+            hint.push_str(tr(
+                "Écoute ouverte : clic droit pour l'écouter sans y entrer",
+            ));
+        }
+        let r = if dragging {
+            r
+        } else {
+            let topic = if ch.topic.is_empty() {
+                hint
+            } else {
+                format!("{}\n{hint}", ch.topic)
+            };
+            emoji::tip(r, topic)
+        };
+        if r.double_clicked() {
+            actions.push(Action::Join(ch.id));
+        } else if r.clicked() {
+            actions.push(Action::Read(ch.id));
+        }
+        r.context_menu(|ui| {
+            if !text_only
+                && !mine
+                && icons::item(ui, icons::JOIN, tr("Entrer dans le canal")).clicked()
+            {
+                actions.push(Action::Join(ch.id));
+                ui.close();
+            }
+            if (v.modern || mine)
+                && icons::item(ui, icons::FORUM, tr("Lire la discussion")).clicked()
+            {
+                actions.push(Action::Read(ch.id));
+                ui.close();
+            }
+            if opened && !mine && icons::item(ui, icons::CLOSE, tr("Fermer l'onglet")).clicked() {
+                actions.push(Action::Unread(ch.id));
+                ui.close();
+            }
+            if v.can_react && open && !mine {
+                let (label, to) = if listened {
+                    (tr("Arrêter d'écouter"), None)
+                } else {
+                    (tr("Écouter ce canal"), Some(ch.id))
+                };
+                if icons::item(ui, icons::HEARING, label)
+                    .on_hover_text(tr("Entendez ce canal (et regardez ses partages d'écran) en restant dans le vôtre. On ne vous y entend pas."))
+                    .clicked()
+                {
+                    actions.push(Action::Listen(to));
+                    ui.close();
+                }
+            }
+            let edit = manage || (staff && !ch.permanent);
+            if edit || v.perms.create_channels {
+                ui.separator();
+            }
+            if v.can_react && edit && !text_only {
+                let mut on = open;
+                if ui
+                    .checkbox(&mut on, tr("Écoute ouverte"))
+                    .on_hover_text(tr("Tout le monde peut écouter ce canal depuis un autre canal, sans le rejoindre (pratique pendant un stream)."))
+                    .changed()
+                {
+                    actions.push(Action::SetOpenListen(ch.id, on));
+                    ui.close();
+                }
+            }
+            if edit && icons::item(ui, icons::EDIT, tr("Modifier le canal…")).clicked() {
+                actions.push(Action::EditChannel(ch.id));
+                ui.close();
+            }
+            if v.perms.create_channels
+                && icons::item(ui, icons::ADD, tr("Créer un sous-canal…")).clicked()
+            {
+                actions.push(Action::CreateSub(ch.id));
+                ui.close();
+            }
+            if edit && icons::danger(ui, icons::DELETE, tr("Supprimer le canal")).clicked() {
+                actions.push(Action::DeleteChannel(ch.id));
+                ui.close();
+            }
+        });
+    }
+
+    /// Canal glissé au-dessus de celui-ci : le tiers haut le place avant, le
+    /// tiers bas après, le milieu en fait un sous-canal.
+    fn reorder(
+        &self,
+        ui: &egui::Ui,
+        ch: &ChannelInfo,
+        next: &[&ChannelInfo],
+        r: &egui::Response,
+        row: egui::Rect,
+        actions: &mut Vec<Action>,
+    ) {
+        // `dnd_release_payload` viderait aussi le dépôt d'une personne.
+        if !egui::DragAndDrop::has_payload_of_type::<DragChannel>(ui.ctx()) {
+            return;
+        }
+        let Some(pos) = ui.ctx().pointer_interact_pos() else {
+            return;
+        };
+        let t = (pos.y - row.top()) / row.height();
+        let zone = if t < 0.3 {
+            0
+        } else if t > 0.7 {
+            2
+        } else {
+            1
+        };
+        let stroke = egui::Stroke::new(2.0_f32, pal().accent);
+        if r.dnd_hover_payload::<DragChannel>()
+            .is_some_and(|d| d.0 != ch.id)
+        {
+            match zone {
+                0 => ui.painter().hline(row.x_range(), row.top(), stroke),
+                2 => ui.painter().hline(row.x_range(), row.bottom(), stroke),
+                _ => ui
+                    .painter()
+                    .rect_stroke(row, 8.0, stroke, egui::StrokeKind::Inside),
+            };
+        }
+        if let Some(d) = r.dnd_release_payload::<DragChannel>()
+            && d.0 != ch.id
+        {
+            let (parent, before) = match zone {
+                0 => (ch.parent, Some(ch.id)),
+                // « Après » ce canal : avant le suivant (autre que celui qu'on déplace).
+                2 => (ch.parent, next.iter().map(|c| c.id).find(|&id| id != d.0)),
+                _ => (Some(ch.id), None),
+            };
+            actions.push(Action::MoveChannel {
+                channel: d.0,
+                parent,
+                before,
+            });
+        }
+    }
+
+    fn member(
+        &self,
+        ui: &mut egui::Ui,
+        ch: &ChannelInfo,
+        c: &ClientInfo,
+        indent: f32,
+        actions: &mut Vec<Action>,
+    ) {
+        let (p, v) = (pal(), self.v);
+        let is_me = c.id == v.me;
+        let talking = if is_me {
+            self.me_talking
+        } else {
+            self.speaking.contains(&c.id)
+        };
+        // On regarde les partages d'écran de son canal, et du canal ouvert qu'on écoute.
+        let can_watch = v.my_channel() == ch.id || v.listening.get(&v.me) == Some(&ch.id);
+        // On glisse quelqu'un vers un autre canal si on a le droit de le
+        // déplacer ; se glisser soi-même revient à y entrer.
+        let movable = is_me || can_move(v, c);
+        let sense = if movable {
+            egui::Sense::click_and_drag()
+        } else {
+            egui::Sense::click()
+        };
+        let width = ui.available_width();
+        let (rect, r) = ui.allocate_exact_size(egui::vec2(width, ROW), sense);
+        if movable {
+            r.dnd_set_drag_payload(DragUser(c.id));
+        }
+        let carried = egui::DragAndDrop::payload::<DragUser>(ui.ctx()).is_some_and(|d| d.0 == c.id);
+        let dragging = egui::DragAndDrop::has_any_payload(ui.ctx());
+        let fade = if carried { 0.35 } else { 1.0 };
+        let row = rect.with_min_x(rect.left() + indent + 16.0);
+        if r.hovered() && !dragging {
+            ui.painter()
+                .rect_filled(row, 9.0, theme::mix(p.panel, p.raised, 0.6));
+        }
+        let y = row.center().y;
+        let center = egui::pos2(row.left() + 18.0, y);
+        let painter = ui.painter();
+        painter.circle_filled(center, 12.0, avatar_color(&c.nickname).gamma_multiply(fade));
+        painter.text(
+            center,
+            egui::Align2::CENTER_CENTER,
+            initials(&c.nickname).chars().take(1).collect::<String>(),
+            bold(11.0),
+            Color32::WHITE.gamma_multiply(fade),
+        );
+        if talking {
+            painter.circle_stroke(center, 13.5, egui::Stroke::new(2.0_f32, p.green));
+        }
+        // États à droite : micro et son d'abord, toujours à la même place.
+        let mut right = row.right() - 9.0;
+        let mut states: Vec<&str> = Vec::new();
+        let mut mark = |icon: &str, tint: Color32| {
+            icons::paint(
+                painter,
+                icon,
+                egui::pos2(right - 8.0, y),
+                16.0,
+                tint.gamma_multiply(fade),
+            );
+            right -= 20.0;
+        };
+        if c.deafened {
+            mark(icons::HEADSET_OFF, p.red);
+            states.push(tr("Son coupé : n'entend personne"));
+        }
+        if c.muted {
+            mark(icons::MIC_OFF, p.red);
+            states.push(tr("Micro coupé"));
+        }
+        if self.whisperers.contains(&c.id)
+            || (is_me && self.controls.whispering.load(Ordering::Relaxed))
+        {
+            mark(icons::WHISPER, p.accent);
+            states.push(tr("Chuchote en ce moment"));
+        }
+        if c.role == Role::Admin {
+            mark(icons::CROWN, p.gold);
+        } else if c.role == Role::Moderator {
+            mark(icons::SHIELD, p.accent);
+        }
+        if c.role > Role::Member {
+            states.push("");
+        }
+        if self.friends.contains(&c.identity) {
+            mark(icons::HEART, p.red);
+            states.push(tr("Dans vos amis"));
+        }
+        let mut live = None;
+        if c.sharing {
+            let watching = v.watching.contains(&c.id);
+            let galley = painter.layout_no_wrap(tr("ÉCRAN").to_string(), bold(9.5), Color32::WHITE);
+            let w = galley.size().x + 14.0;
+            let pill =
+                egui::Rect::from_min_size(egui::pos2(right - w, y - 9.0), egui::vec2(w, 18.0));
+            painter.rect_filled(pill, 9.0, if watching { p.green } else { p.red });
+            painter.galley(pill.center() - galley.size() / 2.0, galley, Color32::WHITE);
+            right -= w + 6.0;
+            live = Some(pill);
+        }
+        let ink = if talking { p.strong } else { p.text };
+        let font = if is_me {
+            bold(14.0)
+        } else {
+            FontId::proportional(14.0)
+        };
+        let left = row.left() + 38.0;
+        emoji::paint_line(
+            ui,
+            egui::pos2(left, y),
+            &c.nickname,
+            font,
+            ink.gamma_multiply(fade),
+            right - left,
+        );
+        if dragging {
+            return;
+        }
+        let mut tip = format!("{}#{}", c.nickname, zogmate_proto::tag_of(&c.identity));
+        for s in states {
+            tip.push('\n');
+            tip.push_str(if s.is_empty() { "" } else { s });
+            if s.is_empty() {
+                tip.push_str(&v.role_name(c.role));
+            }
+        }
+        tip.push('\n');
+        tip.push_str(if c.sharing && !is_me && can_watch {
+            tr("Cliquez sur ÉCRAN pour regarder son partage")
+        } else if c.sharing && !is_me {
+            tr("Entrez dans son canal pour regarder son écran")
+        } else if is_me {
+            tr("Glissez-vous sur un canal pour y entrer")
+        } else if movable {
+            tr("Double-clic : message privé. Glissez cette personne sur un canal pour la déplacer")
+        } else {
+            tr("Double-clic : message privé")
+        });
+        let r = emoji::tip(r, tip);
+        if is_me {
+            r.context_menu(|ui| {
+                if icons::item(ui, icons::EDIT, tr("Changer de pseudo…")).clicked() {
+                    actions.push(Action::Rename);
+                    ui.close();
+                }
+            });
+            return;
+        }
+        let on_live =
+            live.is_some_and(|w| r.interact_pointer_pos().is_some_and(|pos| w.contains(pos)));
+        if r.clicked() && on_live && can_watch {
+            actions.push(Action::Watch(c.id));
+        } else if r.double_clicked() {
+            actions.push(Action::OpenDm(c.id));
+        }
+        r.context_menu(|ui| user_menu(ui, v, c, self.controls, self.friends, actions));
+    }
+
+    /// Ceux qui écoutent ce canal depuis le leur.
+    fn listeners(
+        &self,
+        ui: &mut egui::Ui,
+        ch: &ChannelInfo,
+        indent: f32,
+        actions: &mut Vec<Action>,
+    ) {
+        let (p, v) = (pal(), self.v);
+        let mut listeners: Vec<&ClientInfo> = v
+            .listening
+            .iter()
+            .filter(|(_, l)| **l == ch.id)
+            .filter_map(|(id, _)| v.clients.get(id))
+            .collect();
+        listeners.sort_by_key(|c| c.nickname.to_lowercase());
+        for c in listeners {
+            let width = ui.available_width();
+            let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 24.0), egui::Sense::click());
+            let row = rect.with_min_x(rect.left() + indent + 16.0);
+            let y = row.center().y;
+            icons::paint(
+                ui.painter(),
+                icons::HEARING,
+                egui::pos2(row.left() + 18.0, y),
+                14.0,
+                p.dim,
+            );
+            let left = row.left() + 38.0;
+            emoji::paint_line(
+                ui,
+                egui::pos2(left, y),
+                &c.nickname,
+                FontId::proportional(12.5),
+                p.dim,
+                row.right() - left - 8.0,
+            );
+            let r = emoji::tip(
+                r,
+                tf!(
+                    "{} écoute ce canal depuis « {} »",
+                    c.nickname,
+                    v.channel_name(c.channel)
+                ),
+            );
+            if c.id != v.me {
+                r.context_menu(|ui| user_menu(ui, v, c, self.controls, self.friends, actions));
+            }
+        }
+    }
+}
+
+/// Étiquette qui suit le pointeur : ce qu'on déplace, et ce qui va se passer.
+fn ghost(ctx: &egui::Context, id: &str, icon: Option<&str>, name: &str, hint: &str) {
+    let Some(pos) = ctx.pointer_interact_pos() else {
+        return;
+    };
+    let p = pal();
+    egui::Area::new(egui::Id::new(id))
+        .order(egui::Order::Tooltip)
+        .interactable(false)
+        .fixed_pos(pos + egui::vec2(14.0, 10.0))
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(p.raised)
+                .stroke(egui::Stroke::new(1.5_f32, p.accent))
+                .corner_radius(12)
+                .inner_margin(egui::Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    ui.set_max_width(260.0);
+                    ui.horizontal(|ui| {
+                        match icon {
+                            Some(icon) => {
+                                ui.label(icons::text_sized(icon, "", 14.0, Some(p.accent)));
+                            }
+                            None => {
+                                super::avatar(ui, name, 22.0, false);
+                            }
+                        }
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            emoji::title(ui, name, 13.5);
+                            if !hint.is_empty() {
+                                ui.label(egui::RichText::new(hint).color(p.dim).small());
+                            }
+                        });
+                    });
+                });
+        });
+    ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+}
+
+pub fn user_ghost(ctx: &egui::Context, v: &ServerView) {
+    if let Some(d) = egui::DragAndDrop::payload::<DragUser>(ctx)
+        && let Some(c) = v.clients.get(&d.0)
+    {
+        let hint = if c.id == v.me {
+            tr("Déposez-vous sur un canal")
+        } else {
+            tr("Déposez sur un canal")
+        };
+        ghost(ctx, "drag_user", None, &c.nickname, hint);
+    }
+}
+
+pub fn channel_ghost(ctx: &egui::Context, v: &ServerView) {
+    if let Some(d) = egui::DragAndDrop::payload::<DragChannel>(ctx)
+        && let Some(c) = v.channels.get(&d.0)
+    {
+        let icon = if v.text_only(c.id) {
+            icons::TAG
+        } else {
+            icons::VOLUME
+        };
+        ghost(ctx, "drag_channel", Some(icon), &c.name, "");
+    }
+}

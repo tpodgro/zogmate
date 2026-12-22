@@ -1,5 +1,6 @@
 //! Lecteur vidéo dans le fil de discussion (voir `zogmate_client::video`).
 
+use super::icons;
 use super::theme::pal;
 use crate::i18n::tr;
 use eframe::egui::{self, Color32, RichText};
@@ -103,13 +104,12 @@ impl VideoUi {
                 let c = rect.center();
                 ui.painter()
                     .circle_filled(c, 26.0, Color32::from_black_alpha(150));
-                ui.painter().text(
-                    c + egui::vec2(2.0, 0.0),
-                    egui::Align2::CENTER_CENTER,
-                    if status.ended { "⟲" } else { "▶" },
-                    egui::FontId::proportional(22.0),
-                    Color32::WHITE,
-                );
+                let icon = if status.ended {
+                    icons::REFRESH
+                } else {
+                    icons::PLAY
+                };
+                icons::paint(ui.painter(), icon, c, 32.0, Color32::WHITE);
             }
             if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.toggle();
@@ -126,12 +126,12 @@ impl VideoUi {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
-                        let icon = if status.playing { "⏸" } else { "▶" };
-                        if ui
-                            .add(egui::Button::new(icon).frame(false))
-                            .on_hover_text(tr("Lecture / pause"))
-                            .clicked()
-                        {
+                        let (icon, tip) = if status.playing {
+                            (icons::PAUSE, tr("Mettre en pause"))
+                        } else {
+                            (icons::PLAY, tr("Lire"))
+                        };
+                        if icons::button(ui, icon, tip).clicked() {
                             self.toggle();
                         }
                         ui.label(
@@ -145,18 +145,14 @@ impl VideoUi {
                         );
                         // À droite : fermeture et volume ; la barre prend le reste.
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add(egui::Button::new("✖").frame(false))
-                                .on_hover_text(tr("Fermer la vidéo"))
-                                .clicked()
-                            {
+                            if icons::button(ui, icons::CLOSE, tr("Fermer la vidéo")).clicked() {
                                 close = true;
                             }
                             if let Some(v) = bar(ui, 54.0, self.volume, tr("Volume")) {
                                 self.volume = v;
                                 self.player.set_volume(v);
                             }
-                            ui.label(RichText::new("🔊").size(12.0).color(p.dim));
+                            ui.label(icons::text_sized(icons::VOLUME, "", 13.0, Some(p.dim)));
                             let width = (ui.available_width() - 4.0).max(40.0);
                             let at = (status.position / status.duration.max(0.1)) as f32;
                             if let Some(v) = bar(ui, width, at, "") {

@@ -4,10 +4,10 @@
 use crate::visitor::Origin;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use zogmate_proto::{BanInfo, ChatMessage, FileInfo, Reaction, Role};
+use zogmate_proto::{BanInfo, Banner, ChatMessage, FileInfo, Reaction, Role};
 
 pub fn now() -> u64 {
     std::time::SystemTime::now()
@@ -48,6 +48,10 @@ pub struct LayoutChannel {
     pub max_clients: Option<u32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub open_listen: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub text_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner: Option<Banner>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -66,7 +70,17 @@ struct Persist {
     /// Réglages modifiés depuis l'application (priment sur le fichier de configuration).
     #[serde(default)]
     settings: Option<zogmate_proto::ServerSettings>,
+    /// Marque du serveur, tirée au hasard une fois pour toutes, qui figure
+    /// dans les liens vers les messages.
+    tag: String,
+    banner: Option<Banner>,
+    /// Messages épinglés par canal (clé d'historique, ou `GLOBAL`).
+    pins: BTreeMap<String, Vec<ChatMessage>>,
 }
+
+/// Clé des messages épinglés de l'onglet Global. Un nom de canal ne peut pas
+/// être vide, il n'y a donc pas de confusion possible.
+pub const GLOBAL: &str = "";
 
 #[derive(Serialize, Deserialize)]
 struct HistoryLine {
@@ -74,6 +88,8 @@ struct HistoryLine {
     msg: ChatMessage,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     reactions: Vec<Reaction>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    edited: bool,
 }
 
 pub struct Store {
@@ -84,6 +100,8 @@ pub struct Store {
     history_file: Option<std::fs::File>,
     /// Réactions par message (historique et messages récents).
     reactions: HashMap<u64, Vec<Reaction>>,
+    /// Messages de l'historique modifiés par leur auteur.
+    edited: HashSet<u64>,
 }
 
 impl Store {
@@ -97,12 +115,16 @@ impl Store {
             Err(_) => Persist::default(),
         };
         persist.next_message_id = persist.next_message_id.max(1);
+        if persist.tag.is_empty() {
+            persist.tag = random_hex(4);
+        }
 
         // Historique : on recharge, on ne garde que les N derniers messages par
         // canal, et on réécrit le fichier pour qu'il ne grossisse pas sans fin.
         let hist_path = dir.join("history.jsonl");
         let mut history: HashMap<String, VecDeque<ChatMessage>> = HashMap::new();
         let mut reactions: HashMap<u64, Vec<Reaction>> = HashMap::new();
+        let mut edited: HashSet<u64> = HashSet::new();
         if let Ok(text) = std::fs::read_to_string(&hist_path) {
             for line in text.lines() {
                 if let Ok(h) = serde_json::from_str::<HistoryLine>(line) {
@@ -110,12 +132,16 @@ impl Store {
                     if !h.reactions.is_empty() {
                         reactions.insert(h.msg.id, h.reactions);
                     }
+                    if h.edited {
+                        edited.insert(h.msg.id);
+                    }
                     let q = history.entry(h.channel).or_default();
                     q.push_back(h.msg);
                     if q.len() > history_size
                         && let Some(old) = q.pop_front()
                     {
                         reactions.remove(&old.id);
+                        edited.remove(&old.id);
                     }
                 }
             }
@@ -127,6 +153,7 @@ impl Store {
             history_size,
             history_file: None,
             reactions,
+            edited,
         };
         write_atomic(&hist_path, store.history_text().as_bytes())?;
         store.history_file = std::fs::OpenOptions::new()
@@ -290,12 +317,14 @@ impl Store {
             && let Some(old) = q.pop_front()
         {
             self.reactions.remove(&old.id);
+            self.edited.remove(&old.id);
         }
         if let Some(f) = self.history_file.as_mut()
             && let Ok(mut line) = serde_json::to_string(&HistoryLine {
                 channel: channel.to_string(),
                 msg: msg.clone(),
                 reactions: Vec::new(),
+                edited: false,
             })
         {
             line.push('\n');
@@ -312,18 +341,134 @@ impl Store {
         self.save();
     }
 
-    /// Identité de l'auteur d'un message archivé.
-    pub fn history_author(&self, id: u64) -> Option<String> {
-        self.history
-            .values()
-            .flat_map(|q| q.iter())
-            .find(|m| m.id == id)
-            .map(|m| m.from_identity.clone())
+    /// Un message archivé ou épinglé, et la clé de son canal.
+    pub fn find_message(&self, id: u64) -> Option<(&str, &ChatMessage)> {
+        let archived = self.history.iter().map(|(c, q)| (c, q.iter()));
+        archived
+            .flat_map(|(c, q)| q.map(move |m| (c.as_str(), m)))
+            .chain(
+                self.persist
+                    .pins
+                    .iter()
+                    .flat_map(|(c, list)| list.iter().map(move |m| (c.as_str(), m))),
+            )
+            .find(|(_, m)| m.id == id)
+    }
+
+    /// Change le texte d'un message, dans l'historique comme dans les messages
+    /// épinglés. Vrai s'il était épinglé.
+    pub fn edit_message(&mut self, id: u64, text: &str) -> bool {
+        let mut archived = false;
+        for m in self.history.values_mut().flatten().filter(|m| m.id == id) {
+            m.text = text.to_string();
+            archived = true;
+        }
+        if archived {
+            self.edited.insert(id);
+            self.rewrite_history();
+        }
+        let mut pinned = false;
+        for m in self.persist.pins.values_mut().flatten() {
+            if m.id == id {
+                m.text = text.to_string();
+                pinned = true;
+            }
+        }
+        if pinned {
+            self.save();
+        }
+        pinned
+    }
+
+    pub fn is_edited(&self, id: u64) -> bool {
+        self.edited.contains(&id)
+    }
+
+    /// Un canal a changé de nom ou de place : son historique et ses messages
+    /// épinglés suivent, comme ceux de ses sous-canaux.
+    pub fn rename_channel(&mut self, old: &str, new: &str) {
+        if old == new {
+            return;
+        }
+        let below = format!("{old}/");
+        let moved = |key: &str| {
+            if key == old {
+                Some(new.to_string())
+            } else {
+                key.strip_prefix(&below).map(|rest| format!("{new}/{rest}"))
+            }
+        };
+        let keys: Vec<String> = self.history.keys().cloned().collect();
+        let mut changed = false;
+        let mut taken = Vec::new();
+        for key in keys {
+            if let Some(to) = moved(&key)
+                && let Some(q) = self.history.remove(&key)
+            {
+                taken.push((to, q));
+                changed = true;
+            }
+        }
+        self.history.extend(taken);
+        if changed {
+            self.rewrite_history();
+        }
+        let pins = std::mem::take(&mut self.persist.pins);
+        self.persist.pins = pins
+            .into_iter()
+            .map(|(key, list)| (moved(&key).unwrap_or(key), list))
+            .collect();
+        self.save();
+    }
+
+    /// Un canal est supprimé : son historique et ses messages épinglés aussi.
+    pub fn drop_channel(&mut self, key: &str) {
+        if let Some(q) = self.history.remove(key) {
+            for m in q {
+                self.reactions.remove(&m.id);
+                self.edited.remove(&m.id);
+            }
+            self.rewrite_history();
+        }
+        if self.persist.pins.remove(key).is_some() {
+            self.save();
+        }
+    }
+
+    // ---- Messages épinglés ----
+
+    pub fn pins(&self, key: &str) -> Vec<ChatMessage> {
+        self.persist.pins.get(key).cloned().unwrap_or_default()
+    }
+
+    pub fn set_pins(&mut self, key: &str, list: Vec<ChatMessage>) {
+        if list.is_empty() {
+            self.persist.pins.remove(key);
+        } else {
+            self.persist.pins.insert(key.to_string(), list);
+        }
+        self.save();
+    }
+
+    // ---- Personnalisation ----
+
+    pub fn tag(&self) -> &str {
+        &self.persist.tag
+    }
+
+    pub fn banner(&self) -> Option<Banner> {
+        self.persist.banner.clone()
+    }
+
+    pub fn set_banner(&mut self, banner: Option<Banner>) {
+        self.persist.banner = banner;
+        self.save();
     }
 
     /// Retire un message de l'historique (mémoire et fichier).
     pub fn remove_history(&mut self, id: u64) {
         self.reactions.remove(&id);
+        self.edited.remove(&id);
         let mut found = false;
         for q in self.history.values_mut() {
             let before = q.len();
@@ -333,14 +478,6 @@ impl Store {
         if found {
             self.rewrite_history();
         }
-    }
-
-    /// Canal (clé d'historique) d'un message gardé dans l'historique.
-    pub fn history_channel(&self, id: u64) -> Option<String> {
-        self.history
-            .iter()
-            .find(|(_, q)| q.iter().any(|m| m.id == id))
-            .map(|(c, _)| c.clone())
     }
 
     pub fn reactions(&self, id: u64) -> Vec<Reaction> {
@@ -381,6 +518,7 @@ impl Store {
                 channel: channel.clone(),
                 msg: msg.clone(),
                 reactions: self.reactions(msg.id),
+                edited: self.edited.contains(&msg.id),
             }) {
                 out.push_str(&line);
                 out.push('\n');

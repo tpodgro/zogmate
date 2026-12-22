@@ -1369,6 +1369,16 @@ fn editing_and_moving_channels() {
     drop(me);
 
     // Et elle survit à un redémarrage du serveur.
+    let again = restart(srv);
+    let carol = connect_as(&again, "Carol", None, TransmitMode::Continuous);
+    let channels = welcome_channels(&carol);
+    assert_eq!(channel_tree(&channels), expected);
+    let salon = channels.iter().find(|c| c.name == "Salon").unwrap();
+    assert!(salon.has_password, "mot de passe conservé");
+}
+
+/// Arrête ce serveur, puis le relance sur les mêmes données.
+fn restart(srv: TestServer) -> TestServer {
     let TestServer { dir, _rt, .. } = srv;
     drop(_rt);
     let cfg = Config {
@@ -1382,19 +1392,14 @@ fn editing_and_moving_channels() {
         .build()
         .unwrap();
     let running = rt.block_on(async { zogmate_server::start(&cfg, &dir.join("data")).unwrap() });
-    let again = TestServer {
+    TestServer {
         addr: running.addr.to_string(),
         fingerprint: running.fingerprint.clone(),
         key: None,
         web_port: running.web_port,
         dir,
         _rt: rt,
-    };
-    let carol = connect_as(&again, "Carol", None, TransmitMode::Continuous);
-    let channels = welcome_channels(&carol);
-    assert_eq!(channel_tree(&channels), expected);
-    let salon = channels.iter().find(|c| c.name == "Salon").unwrap();
-    assert!(salon.has_password, "mot de passe conservé");
+    }
 }
 
 /// Erreur renvoyée par le serveur à la dernière demande.
@@ -1884,4 +1889,380 @@ fn web_visitors_keep_their_own_address_through_the_gateway() {
         .await
         .expect("Carol ne voit pas arriver Dave");
     });
+}
+
+fn say_in(c: &Client, target: ChatTarget, text: &str) -> u64 {
+    c.s.msg(ClientMsg::Chat {
+        target,
+        text: text.into(),
+        file: None,
+    });
+    wait(&c.s, "écho du message", |ev| match ev {
+        Event::Server(ServerMsg::Chat(m)) if m.text == text => Some(m.id),
+        Event::Server(ServerMsg::Error { message }) => panic!("refusé : {message}"),
+        _ => None,
+    })
+}
+
+fn edited(c: &Client, id: u64) -> String {
+    wait(&c.s, "message modifié", |ev| match ev {
+        Event::Server(ServerMsg::MessageEdited { id: i, text }) if i == id => Some(text),
+        _ => None,
+    })
+}
+
+fn pins(c: &Client, place: Option<u32>) -> Vec<(u64, String)> {
+    wait(&c.s, "messages épinglés", |ev| match ev {
+        Event::Server(ServerMsg::Pins { channel, messages }) if channel == place => {
+            Some(messages.into_iter().map(|m| (m.id, m.text)).collect())
+        }
+        _ => None,
+    })
+}
+
+fn extras(
+    c: &Client,
+) -> (
+    Option<zogmate_proto::Banner>,
+    Vec<zogmate_proto::ChannelExtra>,
+) {
+    wait(&c.s, "personnalisation", |ev| match ev {
+        Event::Server(ServerMsg::Extras {
+            banner, channels, ..
+        }) => Some((banner, channels)),
+        _ => None,
+    })
+}
+
+#[test]
+fn editing_messages_and_nickname() {
+    let srv = server("edit", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+
+    let id = say(&alice, "rdv a 20h");
+    bob.s.msg(ClientMsg::EditMessage {
+        id,
+        text: "piraté".into(),
+    });
+    assert!(refusal(&bob).contains("vos propres messages"));
+    alice.s.msg(ClientMsg::EditMessage {
+        id,
+        text: "rdv à 21h".into(),
+    });
+    assert_eq!(edited(&bob, id), "rdv à 21h");
+    alice.s.msg(ClientMsg::EditMessage {
+        id,
+        text: "  ".into(),
+    });
+    assert!(refusal(&alice).contains("vide"));
+
+    // Message privé : seul le destinataire est prévenu.
+    let dm = say_in(&alice, ChatTarget::Client(bob.me), "secret");
+    alice.s.msg(ClientMsg::EditMessage {
+        id: dm,
+        text: "corrigé".into(),
+    });
+    assert_eq!(edited(&bob, dm), "corrigé");
+
+    // Pseudo changé sans se reconnecter ; un pseudo pris est refusé.
+    alice.s.msg(ClientMsg::SetNickname {
+        nickname: "bob".into(),
+    });
+    assert!(refusal(&alice).contains("déjà pris"));
+    alice.s.msg(ClientMsg::SetNickname {
+        nickname: "Alicia 🦊".into(),
+    });
+    let name = wait(&bob.s, "nouveau pseudo", |ev| match ev {
+        Event::Server(ServerMsg::ClientUpdated(c)) if c.id == alice.me => Some(c.nickname),
+        _ => None,
+    });
+    assert_eq!(name, "Alicia 🦊");
+
+    // Un nouvel arrivant voit le texte corrigé, signalé comme modifié.
+    let carol = connect_as(&srv, "Carol", None, TransmitMode::Vad);
+    let history = wait(&carol, "historique", |ev| match ev {
+        Event::Server(ServerMsg::History { messages, .. }) => Some(messages),
+        _ => None,
+    });
+    assert_eq!(history[0].text, "rdv à 21h");
+    let ids = wait(&carol, "messages modifiés", |ev| match ev {
+        Event::Server(ServerMsg::Edited { ids }) => Some(ids),
+        _ => None,
+    });
+    assert_eq!(ids, [id]);
+}
+
+#[test]
+fn reading_a_channel_without_joining() {
+    let srv = server("read", |_| {});
+    let alice = join(&srv, "Alice");
+    become_admin(&srv, &alice);
+    let mut bob = join(&srv, "Bob");
+    let other = alice.channel + 1;
+
+    // On n'écrit pas dans un canal qu'on n'a pas ouvert.
+    alice.s.msg(ClientMsg::Chat {
+        target: ChatTarget::Channel(other),
+        text: "?".into(),
+        file: None,
+    });
+    assert!(refusal(&alice).contains("dans ce canal"));
+
+    move_to(&mut bob, other);
+    say(&bob, "ici Bob");
+    // Alice, qui ne lit pas, sait seulement qu'il s'y passe quelque chose.
+    let active = wait(&alice.s, "activité", |ev| match ev {
+        Event::Server(ServerMsg::Activity { channel }) => Some(channel),
+        _ => None,
+    });
+    assert_eq!(active, other);
+    alice.s.msg(ClientMsg::ReadChannel {
+        channel: other,
+        open: true,
+        password: None,
+    });
+    let history = wait(&alice.s, "historique", |ev| match ev {
+        Event::Server(ServerMsg::History { channel, messages }) if channel == other => {
+            Some(messages)
+        }
+        _ => None,
+    });
+    assert_eq!(history.len(), 1);
+    // Elle y répond sans avoir changé de canal, et Bob le lit.
+    say_in(&alice, ChatTarget::Channel(other), "réponse d'Alice");
+    wait(&bob.s, "réponse", |ev| match ev {
+        Event::Server(ServerMsg::ClientMoved { .. }) => panic!("personne n'a bougé"),
+        Event::Server(ServerMsg::Chat(m)) if m.text == "réponse d'Alice" => Some(()),
+        _ => None,
+    });
+    assert!(bob.s.controls.rx_packets.load(Ordering::Relaxed) < 1_000);
+
+    // Fermé : plus rien n'arrive.
+    alice.s.msg(ClientMsg::ReadChannel {
+        channel: other,
+        open: false,
+        password: None,
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    say(&bob, "tu es là ?");
+    wait(&alice.s, "simple activité", |ev| match ev {
+        Event::Server(ServerMsg::Chat(m)) if m.text == "tu es là ?" => {
+            panic!("le canal est fermé")
+        }
+        Event::Server(ServerMsg::Activity { .. }) => Some(()),
+        _ => None,
+    });
+
+    // Un canal protégé demande son mot de passe.
+    let carol = join(&srv, "Carol");
+    alice.s.msg(ClientMsg::EditChannel {
+        channel: other,
+        name: "Secret".into(),
+        topic: String::new(),
+        password: Some("sésame".into()),
+        keep_password: false,
+        max_clients: None,
+    });
+    wait(&carol.s, "canal protégé", |ev| match ev {
+        Event::Server(ServerMsg::ChannelUpdated(c)) if c.has_password => Some(()),
+        _ => None,
+    });
+    let read = |password: Option<&str>| {
+        carol.s.msg(ClientMsg::ReadChannel {
+            channel: other,
+            open: true,
+            password: password.map(Into::into),
+        })
+    };
+    read(None);
+    assert!(refusal(&carol).contains("mot de passe"));
+    read(Some("sésame"));
+    let history = wait(&carol.s, "historique protégé", |ev| match ev {
+        Event::Server(ServerMsg::History { messages, .. }) if !messages.is_empty() => {
+            Some(messages)
+        }
+        _ => None,
+    });
+    // Le canal a été renommé : son historique l'a suivi.
+    assert_eq!(history.len(), 3);
+    // Changer le mot de passe ferme la lecture aux personnes de l'extérieur.
+    alice.s.msg(ClientMsg::EditChannel {
+        channel: other,
+        name: "Secret".into(),
+        topic: String::new(),
+        password: Some("autre".into()),
+        keep_password: false,
+        max_clients: None,
+    });
+    wait(&carol.s, "lecture terminée", |ev| match ev {
+        Event::Server(ServerMsg::ReadEnded { channel }) => Some(channel),
+        _ => None,
+    });
+}
+
+#[test]
+fn pins_links_and_text_channels() {
+    let srv = server("pins", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    become_admin(&srv, &alice);
+    let discussion = alice.channel + 1;
+
+    // Épingler demande un droit.
+    let id = say(&alice, "règles du salon");
+    bob.s.msg(ClientMsg::PinMessage { id, pinned: true });
+    assert!(refusal(&bob).contains("épingler"));
+    alice.s.msg(ClientMsg::PinMessage { id, pinned: true });
+    let here = Some(alice.channel);
+    while pins(&bob, here).is_empty() {}
+    // Modifier le message met à jour sa copie épinglée.
+    alice.s.msg(ClientMsg::EditMessage {
+        id,
+        text: "règles du salon, v2".into(),
+    });
+    assert_eq!(pins(&bob, here), [(id, "règles du salon, v2".to_string())]);
+
+    // Un message du tchat global s'épingle aussi.
+    let global = say_in(&alice, ChatTarget::Server, "bienvenue à tous");
+    alice.s.msg(ClientMsg::PinMessage {
+        id: global,
+        pinned: true,
+    });
+    let list = loop {
+        let list = pins(&bob, None);
+        if !list.is_empty() {
+            break list;
+        }
+    };
+    assert_eq!(list[0].0, global);
+
+    // Lien vers un message : on sait où il est et ce qu'il dit.
+    let find = |c: &Client, id: u64| {
+        c.s.msg(ClientMsg::FindMessage { id });
+        wait(&c.s, "message retrouvé", |ev| match ev {
+            Event::Server(ServerMsg::Found { id: i, message }) if i == id => Some(message),
+            _ => None,
+        })
+    };
+    let found = find(&bob, id).expect("visible");
+    assert_eq!(found.target, ChatTarget::Channel(alice.channel));
+    assert_eq!(found.text, "règles du salon, v2");
+    assert!(find(&bob, 999_999).is_none());
+    // Un message privé ne se retrouve pas par son numéro.
+    let dm = say_in(&alice, ChatTarget::Client(alice.me), "note à moi-même");
+    assert!(find(&bob, dm).is_none());
+
+    // Canal textuel : ses occupants reviennent à l'accueil, personne n'y entre.
+    let mut bob = bob;
+    move_to(&mut bob, discussion);
+    alice.s.msg(ClientMsg::SetChannelExtra {
+        channel: alice.channel,
+        text_only: true,
+        banner: None,
+    });
+    assert!(refusal(&alice).contains("accueil"));
+    alice.s.msg(ClientMsg::SetChannelExtra {
+        channel: discussion,
+        text_only: true,
+        banner: None,
+    });
+    let back = wait(&bob.s, "retour à l'accueil", |ev| match ev {
+        Event::Server(ServerMsg::ClientMoved { id, channel }) if id == bob.me => Some(channel),
+        _ => None,
+    });
+    assert_eq!(back, alice.channel);
+    bob.s.msg(ClientMsg::JoinChannel {
+        channel: discussion,
+        password: None,
+    });
+    assert!(refusal(&bob).contains("textuel"));
+    bob.s.msg(ClientMsg::ReadChannel {
+        channel: discussion,
+        open: true,
+        password: None,
+    });
+    let written = say_in(&bob, ChatTarget::Channel(discussion), "on peut y écrire");
+
+    // Créer directement un canal textuel, avec un émoji dans le nom.
+    alice.s.msg(ClientMsg::CreateTextChannel {
+        name: "📣 annonces".into(),
+        parent: None,
+        password: None,
+    });
+    let (_, list) = loop {
+        let e = extras(&bob);
+        if e.1.len() == 2 {
+            break e;
+        }
+    };
+    assert!(list.iter().all(|c| c.text_only));
+
+    // Bannières : une image et un lien sûr, sinon refus.
+    let source = srv.dir.join("banniere.png");
+    image::RgbaImage::from_pixel(64, 16, image::Rgba([255, 80, 43, 255]))
+        .save(&source)
+        .unwrap();
+    alice.s.send(Command::UploadBanner { path: source });
+    let file = wait(&alice.s, "bannière déposée", |ev| match ev {
+        Event::BannerUploaded(file) => Some(file),
+        _ => None,
+    });
+    let banner = |link: &str| {
+        Some(zogmate_proto::BannerRef {
+            file: file.id.clone(),
+            link: link.into(),
+        })
+    };
+    alice.s.msg(ClientMsg::SetServerBanner {
+        banner: banner("javascript:alert(1)"),
+    });
+    assert!(refusal(&alice).contains("https"));
+    bob.s.msg(ClientMsg::SetServerBanner {
+        banner: banner("https://zogma.club"),
+    });
+    assert!(refusal(&bob).contains("administrateur"));
+    alice.s.msg(ClientMsg::SetServerBanner {
+        banner: banner("https://zogma.club"),
+    });
+    let (server_banner, _) = extras(&bob);
+    assert_eq!(server_banner.unwrap().link, "https://zogma.club");
+    alice.s.msg(ClientMsg::SetChannelExtra {
+        channel: discussion,
+        text_only: true,
+        banner: banner(""),
+    });
+    assert!(extras(&bob).1.iter().any(|c| c.banner.is_some()));
+
+    // Déplacer le canal garde son historique ; tout survit à un redémarrage.
+    alice.s.msg(ClientMsg::MoveChannel {
+        channel: discussion,
+        parent: Some(alice.channel + 2),
+        before: None,
+    });
+    wait(&bob.s, "canal déplacé", |ev| match ev {
+        Event::Server(ServerMsg::ChannelUpdated(c)) if c.id == discussion && c.parent.is_some() => {
+            Some(())
+        }
+        _ => None,
+    });
+    drop(alice);
+    drop(bob);
+    let srv = restart(srv);
+    let carol = connect_as(&srv, "Carol", None, TransmitMode::Vad);
+    let channels = welcome_channels(&carol);
+    let carol = Client {
+        s: carol,
+        me: 0,
+        channel: 0,
+    };
+    let (server_banner, list) = extras(&carol);
+    assert!(server_banner.is_some());
+    assert_eq!(list.len(), 2);
+    assert_eq!(pins(&carol, None).len(), 1);
+    let accueil = channels.iter().find(|c| c.name == "Accueil").unwrap().id;
+    assert_eq!(pins(&carol, Some(accueil)).len(), 1);
+    let found = find(&carol, written).expect("archivé");
+    let moved = channels.iter().find(|c| c.name == "Discussion").unwrap();
+    assert_eq!(found.target, ChatTarget::Channel(moved.id));
 }

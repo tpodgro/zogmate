@@ -20,10 +20,14 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 9;
-/// Plus ancienne version encore acceptée. La 9 ajoute les réactions aux
-/// messages : un client 8 ne les reçoit pas, et un client 9 refusé par un
-/// serveur 8 se reconnecte en version 8 (sans réactions).
+pub const PROTOCOL_VERSION: u32 = 10;
+/// Plus ancienne version encore acceptée. Une version ne fait qu'ajouter des
+/// messages à la fin des énumérations : la 9 les réactions, le chuchotement
+/// et l'écoute ouverte ; la 10 la modification des messages et du pseudo, les
+/// messages épinglés, la lecture d'un canal sans y entrer, les canaux
+/// textuels et les bannières. Le serveur n'envoie à un client que ce qu'il
+/// comprend, et un client refusé par un serveur plus ancien se reconnecte
+/// avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 8;
 /// Nombre maximal d'émojis différents en réaction à un même message.
 pub const MAX_REACTIONS: usize = 20;
@@ -116,6 +120,13 @@ pub struct RolePerms {
 
 /// Taille maximale de l'image d'un serveur.
 pub const MAX_ICON_BYTES: u64 = 512 * 1024;
+
+/// Taille maximale d'une bannière.
+pub const MAX_BANNER_BYTES: u64 = 4 * 1024 * 1024;
+/// Nombre maximal de messages épinglés par canal.
+pub const MAX_PINS: usize = 50;
+/// Nombre maximal de canaux lus en même temps sans y être.
+pub const MAX_READING: usize = 30;
 
 /// Force et protection les plus hautes qu'un rôle réglable puisse avoir.
 /// L'administrateur est au-dessus : il agit sur tous et personne n'agit sur lui.
@@ -449,6 +460,93 @@ pub struct ChatMessage {
     pub file: Option<FileInfo>,
 }
 
+/// Image de présentation affichée en haut d'un canal ou du serveur.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Banner {
+    pub image: FileInfo,
+    /// Page ouverte d'un clic (vide = aucune).
+    pub link: String,
+}
+
+/// Bannière demandée par un client : un fichier déjà envoyé et un lien.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct BannerRef {
+    pub file: String,
+    #[serde(default)]
+    pub link: String,
+}
+
+/// Personnalisation d'un canal (protocole 10).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChannelExtra {
+    pub id: ChannelId,
+    /// Canal textuel : on y écrit, on n'y entre pas en vocal.
+    pub text_only: bool,
+    pub banner: Option<Banner>,
+}
+
+/// Nettoie le lien d'une bannière : une adresse web, ou rien.
+pub fn clean_link(link: &str) -> Option<String> {
+    let link = link.trim();
+    if link.is_empty() {
+        return Some(String::new());
+    }
+    let web = link.starts_with("https://") || link.starts_with("http://");
+    let clean = link.len() <= 500 && !link.chars().any(|c| c.is_whitespace() || c.is_control());
+    (web && clean).then(|| link.to_string())
+}
+
+/// Lien vers un message : `zogmate://<serveur>/m/<marque du serveur>-<numéro>`.
+/// La marque évite de prendre le message d'un autre serveur pour celui-ci.
+pub fn message_link(address: &str, tag: &str, id: u64) -> String {
+    format!("zogmate://{address}/m/{tag}-{id}")
+}
+
+/// Un lien vers un message trouvé dans un texte.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageLink {
+    /// Octets occupés dans le texte.
+    pub bytes: std::ops::Range<usize>,
+    pub address: String,
+    pub tag: String,
+    pub id: u64,
+}
+
+/// Repère les liens vers des messages dans un texte.
+pub fn find_message_links(text: &str) -> Vec<MessageLink> {
+    const SCHEME: &str = "zogmate://";
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(at) = text[from..].find(SCHEME) {
+        let start = from + at;
+        let end = text[start..]
+            .find(char::is_whitespace)
+            .map_or(text.len(), |n| start + n);
+        from = end;
+        let Some((address, rest)) = text[start + SCHEME.len()..end].rsplit_once("/m/") else {
+            continue;
+        };
+        let Some((tag, number)) = rest.split_once('-') else {
+            continue;
+        };
+        // Une ponctuation collée au lien ne fait pas partie du numéro.
+        let digits = number.bytes().take_while(u8::is_ascii_digit).count();
+        let Ok(id) = number[..digits].parse() else {
+            continue;
+        };
+        if tag.is_empty() || !tag.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        out.push(MessageLink {
+            bytes: start..end - (number.len() - digits),
+            address: address.to_string(),
+            tag: tag.to_string(),
+            id,
+        });
+    }
+    out
+}
+
 /// Un émoji posé sur un message, et qui l'a posé.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Reaction {
@@ -627,6 +725,47 @@ pub enum ClientMsg {
     Listen {
         channel: Option<ChannelId>,
     },
+    // ---- Protocole 10 ----
+    /// Change le texte d'un de mes messages.
+    EditMessage {
+        id: u64,
+        text: String,
+    },
+    /// Change mon pseudo sans me reconnecter.
+    SetNickname {
+        nickname: String,
+    },
+    /// Épingle un message, ou le détache.
+    PinMessage {
+        id: u64,
+        pinned: bool,
+    },
+    /// Lit (et écrit dans) le tchat d'un canal sans y entrer, ou arrête.
+    ReadChannel {
+        channel: ChannelId,
+        open: bool,
+        password: Option<String>,
+    },
+    /// Crée un canal textuel (toujours permanent).
+    CreateTextChannel {
+        name: String,
+        parent: Option<ChannelId>,
+        password: Option<String>,
+    },
+    /// Personnalise un canal.
+    SetChannelExtra {
+        channel: ChannelId,
+        text_only: bool,
+        banner: Option<BannerRef>,
+    },
+    /// Change la bannière du serveur (administrateur).
+    SetServerBanner {
+        banner: Option<BannerRef>,
+    },
+    /// Demande où se trouve un message et ce qu'il dit (lien vers un message).
+    FindMessage {
+        id: u64,
+    },
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -739,6 +878,43 @@ pub enum ServerMsg {
     Listening {
         client: ClientId,
         channel: Option<ChannelId>,
+    },
+    // ---- Protocole 10 ----
+    /// Un message a été modifié par son auteur.
+    MessageEdited {
+        id: u64,
+        text: String,
+    },
+    /// Messages de l'historique qui ont été modifiés.
+    Edited {
+        ids: Vec<u64>,
+    },
+    /// Messages épinglés (liste complète, du plus ancien au plus récent) d'un
+    /// canal, ou de l'onglet Global (`None`).
+    Pins {
+        channel: Option<ChannelId>,
+        messages: Vec<ChatMessage>,
+    },
+    /// Personnalisation du serveur (état complet) : marque des liens vers
+    /// les messages, bannière, et canaux qui sortent de l'ordinaire.
+    Extras {
+        tag: String,
+        banner: Option<Banner>,
+        channels: Vec<ChannelExtra>,
+    },
+    /// Nouveau message dans un canal que je ne lis pas.
+    Activity {
+        channel: ChannelId,
+    },
+    /// Fin de la lecture d'un canal, décidée par le serveur.
+    ReadEnded {
+        channel: ChannelId,
+    },
+    /// Réponse à `FindMessage`. `message` est vide si le message n'existe plus
+    /// ou n'est pas visible.
+    Found {
+        id: u64,
+        message: Option<ChatMessage>,
     },
 }
 
@@ -1183,6 +1359,58 @@ mod tests {
         assert_eq!(seq_diff(1, 65535), 2);
         assert_eq!(seq_diff(65535, 1), -2);
         assert_eq!(seq_diff(10, 10), 0);
+    }
+
+    #[test]
+    fn message_links() {
+        let link = message_link("jeux.fr:9987", "a1b2", 42);
+        let text = format!("voir {link}, puis zogmate://jeux.fr et {link}");
+        let found = find_message_links(&text);
+        assert_eq!(found.len(), 2);
+        assert_eq!(&text[found[0].bytes.clone()], link);
+        assert_eq!(found[0].address, "jeux.fr:9987");
+        assert_eq!((found[1].tag.as_str(), found[1].id), ("a1b2", 42));
+        assert!(find_message_links("zogmate://a/m/zz-1 zogmate://a/m/ab-x").is_empty());
+    }
+
+    #[test]
+    fn banner_links() {
+        assert_eq!(
+            clean_link(" https://a.fr/x ").as_deref(),
+            Some("https://a.fr/x")
+        );
+        assert_eq!(clean_link("").as_deref(), Some(""));
+        assert_eq!(clean_link("javascript:alert(1)"), None);
+        assert_eq!(clean_link("https://a.fr/ x"), None);
+    }
+
+    /// Les nouveautés s'ajoutent à la fin : un client déjà installé doit lire
+    /// les anciens messages exactement comme avant.
+    #[test]
+    fn older_messages_keep_their_encoding() {
+        let index = |m: &ServerMsg| postcard::to_stdvec(m).unwrap()[0];
+        assert_eq!(index(&ServerMsg::OpenChannels { ids: vec![] }), 24);
+        assert_eq!(
+            index(&ServerMsg::Listening {
+                client: 1,
+                channel: None
+            }),
+            25
+        );
+        let info = ChannelInfo {
+            id: 1,
+            parent: None,
+            name: "a".into(),
+            topic: String::new(),
+            permanent: true,
+            has_password: false,
+            max_clients: None,
+            position: 0,
+        };
+        assert_eq!(
+            postcard::to_stdvec(&info).unwrap(),
+            [1, 0, 1, b'a', 0, 1, 0, 0, 0]
+        );
     }
 
     #[test]

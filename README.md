@@ -25,9 +25,16 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
 - **Tchat comme sur Discord** : collez une image, des fichiers ou un long
   texte (envoyé comme document `message.txt`), **tous les émojis en couleur**
   avec recherche, **GIF animés** avec recherche sur GIPHY et collection
-  personnelle, **réactions par émoji** sur les messages, suppression de ses
-  messages (et de ceux des autres pour la modération), Maj+Entrée pour aller
-  à la ligne.
+  personnelle, **réactions par émoji** sur les messages, **modification** et
+  suppression de ses messages (et suppression de ceux des autres pour la
+  modération), Maj+Entrée pour aller à la ligne.
+- **Discussions en onglets** : un clic sur un canal ouvre sa discussion sans
+  y entrer, un double clic y entre. Les onglets se ferment, sauf Global et
+  votre canal.
+- **Un serveur à votre image** : canaux **textuels**, **messages épinglés**,
+  **liens vers un message** affichés comme une citation cliquable,
+  **bannières** avec lien pour le serveur ou un canal, émojis dans les noms de
+  canaux, les sujets et les pseudos. Le pseudo se change sans se reconnecter.
 - **Chuchoter** : clic droit sur quelqu'un, « Chuchoter », puis maintenez la
   touche choisie dans les réglages : seule cette personne vous entend, même
   si elle est dans un autre canal.
@@ -463,6 +470,10 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - Réactions, chuchotement et écoute ouverte demandent un serveur 0.11 ou
   plus récent. L'application se connecte toujours aux serveurs 0.10, sans
   ces trois fonctions.
+- Modifier un message, changer de pseudo en restant connecté, lire un canal
+  sans y entrer, épingler, citer, les canaux textuels et les bannières
+  demandent un serveur 0.12 ou plus récent. Une application plus ancienne se
+  connecte toujours à un serveur 0.12, sans ces fonctions.
 - Partage d'écran : la résolution et le nombre d'images par seconde sont
   choisis par celui qui partage. Ceux qui regardent ont le plein écran, le
   volume et la fermeture, mais reçoivent tous le même flux.
@@ -515,3 +526,7 @@ Les images des émojis viennent de [Twemoji](https://github.com/jdecked/twemoji)
 émojis de [emoji-data](https://github.com/iamcal/emoji-data) (MIT) et leurs
 mots-clés français du CLDR d'Unicode. `tools/gen-emoji.py` les rassemble. La
 recherche de GIF utilise l'API de GIPHY (« Powered by GIPHY »).
+
+Les icônes de l'interface viennent de
+[Material Symbols](https://github.com/google/material-design-icons) (Google,
+Apache 2.0) ; `tools/gen-icons.py` les assemble.

@@ -10,6 +10,7 @@
 //! bout en bout (TLS 1.3, identités vérifiées des deux côtés).
 
 use super::i18n::tr;
+use super::icons;
 use super::theme::{self, bold, pal};
 use super::{App, tinted};
 use eframe::egui::{self, Color32, RichText};
@@ -204,6 +205,7 @@ impl Calls {
                         password: None,
                         max_clients: None,
                         open_listen: false,
+                        text_only: false,
                     }],
                     ..Config::default()
                 };
@@ -752,7 +754,7 @@ impl App {
                     .show(ui, |ui| {
                         ui.set_max_width(440.0);
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("📞").size(30.0));
+                            ui.label(icons::text_sized(icons::CALL, "", 28.0, Some(p.green)));
                             ui.vertical(|ui| {
                                 ui.label(bold(tf!("{} vous appelle", inc.name), 17.0));
                                 ui.label(

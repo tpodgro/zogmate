@@ -2,6 +2,7 @@
 
 use super::host::{HostRun, HostState, Hosting, local_address};
 use super::i18n::tr;
+use super::icons;
 use super::theme::{self, bold, pal};
 use super::{App, Page, avatar, card, tinted};
 use eframe::egui::{self, Color32, RichText};
@@ -233,7 +234,7 @@ impl App {
                             // --- Identité du serveur et bouton principal ---
                             card(ui, |ui| {
                                 ui.horizontal(|ui| {
-                                    avatar(ui, &self.hostings[sel].cfg.name, 52.0, true);
+                                    self.server_avatar(ui, &self.hostings[sel].local_address(), &self.hostings[sel].cfg.name, 52.0);
                                     ui.vertical(|ui| {
                                         ui.label(RichText::new(tr("NOM DU SERVEUR")).color(p.dim).small());
                                         let r = ui.add_enabled(
@@ -263,22 +264,22 @@ impl App {
                                             join = true;
                                         }
                                         if ui
-                                            .add(egui::Button::new(tr("🎨  Personnaliser")).min_size(egui::vec2(0.0, 36.0)))
+                                            .add(egui::Button::new(icons::text(icons::PALETTE, tr("Personnaliser"))).min_size(egui::vec2(0.0, 36.0)))
                                             .on_hover_text(tr("Nom, message d'accueil, règlement, rôles et permissions"))
                                             .clicked()
                                         {
                                             customize = true;
                                         }
                                         if ui
-                                            .add(egui::Button::new(RichText::new(tr("⏹  Arrêter")).color(p.red)).min_size(egui::vec2(0.0, 36.0)))
+                                            .add(egui::Button::new(icons::text_sized(icons::STOP, tr("Arrêter"), 14.5, Some(p.red))).min_size(egui::vec2(0.0, 36.0)))
                                             .on_hover_text(tr("Déconnecte tout le monde et referme le port"))
                                             .clicked()
                                         {
                                             stop = true;
                                         }
                                     } else {
-                                        let label = if busy { tr("Démarrage…") } else { tr("▶  Démarrer le serveur") };
-                                        let b = egui::Button::new(RichText::new(label).color(Color32::WHITE).size(15.0))
+                                        let label = if busy { tr("Démarrage…") } else { tr("Démarrer le serveur") };
+                                        let b = egui::Button::new(icons::text_sized(icons::PLAY, label, 15.0, Some(Color32::WHITE)))
                                             .min_size(egui::vec2(220.0, 36.0));
                                         let ok = !busy && !self.hostings[sel].cfg.name.trim().is_empty();
                                         if tinted(ui, ok, p.accent, b).clicked() {
@@ -322,7 +323,7 @@ impl App {
                                             });
                                         });
                                 } else if ui
-                                    .add(egui::Button::new(RichText::new(tr("🗑  Supprimer ce serveur")).color(p.dim).small()).frame(false))
+                                    .add(egui::Button::new(icons::text_sized(icons::DELETE, tr("Supprimer ce serveur"), 12.5, Some(p.dim))).frame(false))
                                     .on_hover_text(tr("Efface ce serveur et tout son contenu de ce PC"))
                                     .clicked()
                                 {

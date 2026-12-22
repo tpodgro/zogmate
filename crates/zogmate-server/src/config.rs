@@ -90,6 +90,9 @@ pub struct ChannelConfig {
     /// Écoute ouverte : on peut l'écouter depuis un autre canal.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub open_listen: bool,
+    /// Canal textuel : on y écrit, on n'y entre pas en vocal.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub text_only: bool,
 }
 
 impl ChannelConfig {
@@ -101,6 +104,7 @@ impl ChannelConfig {
             password: None,
             max_clients: None,
             open_listen: false,
+            text_only: false,
         }
     }
 }
@@ -154,7 +158,7 @@ const HEADER: &str = "\
 #   public_ip_lookup = true         affiche l'adresse publique (requête STUN)
 #
 # Un canal peut avoir : topic, parent (nom d'un canal déclaré avant),
-# password, max_clients.
+# password, max_clients, open_listen (écoute ouverte), text_only (canal textuel).
 
 ";
 

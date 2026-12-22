@@ -297,7 +297,7 @@ pub(super) fn settings_section(ui: &mut egui::Ui, check: &mut bool, u: &mut Upda
         .color(p.dim)
         .size(12.5),
     );
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui
             .add_enabled(!u.checking, egui::Button::new(tr("Vérifier maintenant")))
             .clicked()

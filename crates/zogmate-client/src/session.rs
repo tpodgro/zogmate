@@ -34,6 +34,10 @@ pub enum Command {
     UploadIcon {
         path: PathBuf,
     },
+    /// Dépose l'image d'une bannière, sans la publier dans le chat.
+    UploadBanner {
+        path: PathBuf,
+    },
     /// Télécharge un fichier vers `dest`.
     Download {
         file: FileInfo,
@@ -67,6 +71,8 @@ pub enum Event {
     },
     /// L'image du serveur est déposée : reste à l'enregistrer dans les réglages.
     IconUploaded(FileInfo),
+    /// L'image d'une bannière est déposée : reste à l'enregistrer.
+    BannerUploaded(FileInfo),
     DownloadDone {
         id: u64,
         file: FileInfo,
@@ -380,7 +386,11 @@ async fn run(
                         }
                     });
                 }
-                Some(Command::UploadIcon { path }) => {
+                Some(cmd @ (Command::UploadIcon { .. } | Command::UploadBanner { .. })) => {
+                    let banner = matches!(cmd, Command::UploadBanner { .. });
+                    let (Command::UploadIcon { path } | Command::UploadBanner { path }) = cmd else {
+                        continue;
+                    };
                     let id = ctx.next_transfer.fetch_add(1, Ordering::Relaxed);
                     let (conn, ctx) = (conn.clone(), ctx.clone());
                     tokio::spawn(async move {
@@ -388,7 +398,11 @@ async fn run(
                         match upload(&conn, &ctx, id, &path).await {
                             Ok(info) => {
                                 ctx.emit(Event::UploadDone { id });
-                                ctx.emit(Event::IconUploaded(info));
+                                ctx.emit(if banner {
+                                    Event::BannerUploaded(info)
+                                } else {
+                                    Event::IconUploaded(info)
+                                });
                             }
                             Err(e) => ctx.emit(Event::TransferFailed { id, name, error: format!("{e:#}") }),
                         }

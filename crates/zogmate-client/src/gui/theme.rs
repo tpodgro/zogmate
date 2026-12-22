@@ -306,5 +306,15 @@ pub fn install_fonts(ctx: &egui::Context) {
     fonts
         .families
         .insert(FontFamily::Name("bold".into()), bold_family);
+    fonts.font_data.insert(
+        "icons".into(),
+        std::sync::Arc::new(egui::FontData::from_static(super::icons::FONT)),
+    );
+    // Les autres polices suivent, pour les caractères que celle-ci n'a pas.
+    let mut icon_family = vec!["icons".to_string()];
+    icon_family.extend(fonts.families[&FontFamily::Proportional].iter().cloned());
+    fonts
+        .families
+        .insert(FontFamily::Name("icons".into()), icon_family);
     ctx.set_fonts(fonts);
 }

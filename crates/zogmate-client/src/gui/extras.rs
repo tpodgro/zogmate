@@ -1,10 +1,13 @@
 //! Compléments de l'interface : amis à gauche, pokes, collage, émojis, GIF,
 //! aperçu du partage d'écran, réglages du serveur, barre de titre.
 
+use super::emoji;
 use super::i18n::tr;
+use super::icons;
 use super::theme::{self, bold, pal};
 use super::{Action, App, Page, avatar, fmt_time, ghost, person_row, settings, tinted};
 use eframe::egui::{self, Color32, RichText};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -396,8 +399,7 @@ impl App {
                     }
                     if gif.tab == 1 {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .button(tr("➕  Ajouter…"))
+                            if icons::item(ui, icons::ADD, tr("Ajouter…"))
                                 .on_hover_text(tr("Ajouter des fichiers .gif à votre collection"))
                                 .clicked()
                             {
@@ -460,7 +462,7 @@ impl App {
                         .wrap(),
                     );
                     ui.add_space(4.0);
-                    if ui.button(tr("⚙  Ouvrir les réglages")).clicked() {
+                    if icons::item(ui, icons::SETTINGS, tr("Ouvrir les réglages")).clicked() {
                         open_settings = true;
                     }
                     ui.add_space(4.0);
@@ -474,7 +476,7 @@ impl App {
                 let search = ui.add(
                     egui::TextEdit::singleline(&mut gif.query)
                         .hint_text(tr("Rechercher sur GIPHY"))
-                        .desired_width(f32::INFINITY),
+                        .desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)),
                 );
                 if !gif.focused {
                     gif.focused = true;
@@ -687,11 +689,11 @@ impl App {
         }
         if let Some(v) = &mut self.view {
             let text = if message.is_empty() {
-                tf!("👉 {} vous a poké", from)
+                tf!("{} vous a poké", from)
             } else {
-                tf!("👉 {} vous a poké : {}", from, message)
+                tf!("{} vous a poké : {}", from, message)
             };
-            v.channel_log.push(super::Line::Info(text));
+            v.info(text);
         }
         self.extras.poke = Some(PokeBanner {
             from,
@@ -721,7 +723,7 @@ impl App {
                     .show(ui, |ui| {
                         ui.set_max_width(420.0);
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("👉").size(30.0));
+                            ui.label(icons::text_sized(icons::POKE, "", 28.0, Some(p.gold)));
                             ui.vertical(|ui| {
                                 ui.label(bold(tf!("{} vous a poké !", b.from), 17.0));
                                 if !b.message.is_empty() {
@@ -811,7 +813,7 @@ impl App {
                     };
                     ui.add(egui::Label::new(bold(title, 14.5)).truncate());
                     if sound {
-                        ui.label(RichText::new(tr("🔊 avec le son")).color(p.dim).size(12.5));
+                        ui.label(icons::text_sized(icons::VOLUME, tr("avec le son"), 12.5, Some(p.dim)));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if tinted(
@@ -894,7 +896,7 @@ impl App {
                         ui.horizontal(|ui| {
                             ui.label(bold(tr("Amis"), 16.0));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if tinted(ui, true, p.raised, egui::Button::new(tr("➕  Ajouter")))
+                                if tinted(ui, true, p.raised, egui::Button::new(icons::text(icons::ADD, tr("Ajouter"))))
                                     .on_hover_text(tr("Ajouter un ami avec son tag (PSEUDO#TAG)"))
                                     .clicked()
                                 {
@@ -916,7 +918,7 @@ impl App {
                                 ui.vertical(|ui| {
                                     ui.spacing_mut().item_spacing.y = 0.0;
                                     ui.add(egui::Label::new(bold(tr("Connecté en vocal"), 12.5).color(p.green)).truncate());
-                                    ui.add(egui::Label::new(RichText::new(tf!("{} · # {}", name, channel)).color(p.dim).small()).truncate());
+                                    emoji::line(ui, &format!("{name} · {channel}"), egui::FontId::proportional(11.5), p.dim, egui::Sense::hover());
                                 });
                             });
                             if tinted(ui, true, p.raised, egui::Button::new(tr("Revenir au serveur")).min_size(egui::vec2(ui.available_width(), 26.0))).clicked() {
@@ -931,11 +933,14 @@ impl App {
                                 avatar(ui, &nick, 34.0, false);
                                 ui.vertical(|ui| {
                                     ui.spacing_mut().item_spacing.y = 0.0;
-                                    ui.add(egui::Label::new(bold(nick.as_str(), 14.0)).truncate());
+                                    emoji::title(ui, &nick, 14.0);
                                     ui.label(RichText::new(&tag).color(p.dim).small());
                                 });
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if tinted(ui, true, p.raised, egui::Button::new(tr("Copier")))
+                                    if icons::button(ui, icons::EDIT, tr("Changer de pseudo")).clicked() {
+                                        actions.push(Action::Rename);
+                                    }
+                                    if icons::button(ui, icons::COPY, tr("Copier votre tag"))
                                         .on_hover_text(tr("Copier votre tag « pseudo#TAG » pour le donner à vos amis"))
                                         .clicked()
                                     {
@@ -962,9 +967,9 @@ impl App {
         let p = pal();
         let connected = self.view.is_some();
         let call_label = if self.in_call() {
-            tr("📞  Inviter dans l'appel")
+            tr("Inviter dans l'appel")
         } else {
-            tr("📞  Appeler")
+            tr("Appeler")
         };
         if let Some(v) = &self.view {
             for id in &v.friend_requests {
@@ -1077,7 +1082,7 @@ impl App {
                         .color(p.dim)
                         .small(),
                 );
-                if ui.button(tr("✉  Message privé")).clicked() {
+                if icons::item(ui, icons::MAIL, tr("Message privé")).clicked() {
                     actions.push(Action::OpenDm(c.id));
                     ui.close();
                 }
@@ -1086,8 +1091,7 @@ impl App {
                     ui.close();
                 }
                 if !self.in_call()
-                    && ui
-                        .button(tr("📞  Appeler"))
+                    && icons::item(ui, icons::CALL, tr("Appeler"))
                         .on_hover_text(tr("Appel direct, sans passer par un serveur"))
                         .clicked()
                 {
@@ -1221,6 +1225,7 @@ pub fn prepare_icon(source: &std::path::Path) -> Result<std::path::PathBuf, Stri
 }
 
 /// Renvoie vrai quand l'administrateur enregistre.
+#[allow(clippy::too_many_arguments)]
 pub fn server_settings_ui(
     ui: &mut egui::Ui,
     s: &mut ServerSettings,
@@ -1228,7 +1233,13 @@ pub fn server_settings_ui(
     keep: &mut bool,
     icon: Option<&egui::TextureHandle>,
     icon_action: &mut IconAction,
+    banner: Option<(
+        &mut super::chat::BannerEdit,
+        &HashMap<String, super::ImgState>,
+    )>,
+    pick_banner: &mut bool,
 ) -> bool {
+    let banner_ok = banner.as_ref().is_none_or(|(b, _)| b.valid());
     let p = pal();
     ui.heading(tr("Paramètres du serveur"));
     ui.horizontal(|ui| {
@@ -1249,6 +1260,8 @@ pub fn server_settings_ui(
     ui.separator();
     egui::ScrollArea::vertical().max_height(380.0).auto_shrink([false, true]).show(ui, |ui| {
         ui.set_min_height(380.0);
+        // Place de la barre de défilement.
+        ui.set_max_width(ui.available_width() - 14.0);
         match *tab {
             0 => {
                 ui.horizontal(|ui| {
@@ -1287,27 +1300,27 @@ pub fn server_settings_ui(
                 });
                 ui.add_space(6.0);
                 ui.label(tr("Nom du serveur"));
-                ui.add(egui::TextEdit::singleline(&mut s.name).char_limit(48).desired_width(f32::INFINITY));
+                ui.add(egui::TextEdit::singleline(&mut s.name).char_limit(48).desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)));
                 ui.label(tr("Message d'accueil"));
-                ui.add(
-                    egui::TextEdit::multiline(&mut s.motd)
-                        .char_limit(500)
-                        .desired_rows(2)
-                        .hint_text(tr("Affiché à chaque personne qui arrive"))
-                        .desired_width(f32::INFINITY),
-                );
+                emoji::entry(ui, "accueil", &mut s.motd, 500, tr("Affiché à chaque personne qui arrive"), 2);
+                if let Some((banner, images)) = banner {
+                    ui.add_space(4.0);
+                    ui.label(bold(tr("Bannière du serveur"), 14.0));
+                    ui.label(
+                        RichText::new(tr("Affichée au-dessus de la liste des canaux et dans la discussion Global."))
+                            .color(p.dim)
+                            .small(),
+                    );
+                    *pick_banner |= banner.ui(ui, images);
+                    ui.add_space(4.0);
+                }
                 ui.label(tr("Règlement (à accepter pour entrer, facultatif)"));
-                ui.add(
-                    egui::TextEdit::multiline(&mut s.rules)
-                        .char_limit(4000)
-                        .desired_rows(5)
-                        .desired_width(f32::INFINITY),
-                );
+                emoji::entry(ui, "reglement", &mut s.rules, 4000, "", 5);
                 egui::Grid::new("srv_general").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
                     ui.label(tr("Mot de passe du serveur"));
                     let mut pw = s.password.clone().unwrap_or_default();
                     if ui
-                        .add(egui::TextEdit::singleline(&mut pw).char_limit(128).hint_text("aucun").desired_width(240.0))
+                        .add(egui::TextEdit::singleline(&mut pw).char_limit(128).hint_text("aucun").desired_width(240.0).margin(egui::vec2(8.0, 6.0)))
                         .changed()
                     {
                         s.password = Some(pw).filter(|p| !p.is_empty());
@@ -1343,10 +1356,13 @@ pub fn server_settings_ui(
                             if ui.color_edit_button_srgb(&mut rgb).changed() {
                                 role.color = ((rgb[0] as u32) << 16) | ((rgb[1] as u32) << 8) | rgb[2] as u32;
                             }
-                            ui.add(egui::TextEdit::singleline(&mut role.name).char_limit(24).desired_width(200.0));
-                            ui.label(
-                                bold(role.name.as_str(), 14.0).color(Color32::from_rgb(rgb[0], rgb[1], rgb[2])),
-                            );
+                            ui.scope(|ui| {
+                                ui.set_max_width(230.0);
+                                emoji::field(ui, &format!("role{i}"), &mut role.name, 24, "");
+                            });
+                            let ink = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+                            let font = egui::FontId::new(14.0, egui::FontFamily::Name("bold".into()));
+                            emoji::line(ui, &role.name, font, ink, egui::Sense::hover());
                             ui.label(RichText::new(hints.get(i).copied().unwrap_or_default()).color(p.dim).small());
                         });
                     });
@@ -1378,7 +1394,7 @@ pub fn server_settings_ui(
                         (tr("Déplacer des membres"), tr("Vers un autre canal"), |r| &mut r.move_users),
                         (tr("Expulser"), "", |r| &mut r.kick),
                         (tr("Bannir"), tr("Et gérer les bannissements"), |r| &mut r.ban),
-                        (tr("Supprimer les messages"), tr("Ceux des autres (chacun peut supprimer les siens)"), |r| &mut r.delete_messages),
+                        (tr("Supprimer et épingler des messages"), tr("Supprimer ceux des autres (chacun peut supprimer les siens), épingler les messages importants"), |r| &mut r.delete_messages),
                     ];
                     for (label, hint, field) in rows {
                         let r = ui.label(label);
@@ -1442,7 +1458,12 @@ pub fn server_settings_ui(
             }
         }
     });
-    super::buttons(ui, tr("Enregistrer"), !s.name.trim().is_empty(), keep)
+    super::buttons(
+        ui,
+        tr("Enregistrer"),
+        banner_ok && !s.name.trim().is_empty(),
+        keep,
+    )
 }
 
 // ---------------------------------------------------------------------------
