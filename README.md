@@ -269,7 +269,15 @@ affiche le bloc à ajouter à votre nginx ou à votre Caddy.
   qui le voit en clair et en paie le débit. L'application installée, elle, se
   connecte toujours directement au serveur ;
 - elle refuse les adresses privées ou locales, pour ne pas servir de porte
-  d'entrée vers le réseau du VPS.
+  d'entrée vers le réseau du VPS ;
+- elle annonce au serveur l'adresse réelle de chaque visiteur. Un serveur
+  installé sur la même machine s'y fie d'office ; ailleurs, déclarez-la dans
+  sa configuration : `trusted_gateways = ["votre.domaine"]`. Sinon, la limite
+  de connexions par adresse compte ensemble tous les visiteurs de cette
+  passerelle, et un bannissement repose sur une adresse non vérifiée ;
+- derrière un nginx déjà en place, il faut la ligne
+  `proxy_set_header X-Forwarded-For $remote_addr;` (elle est dans le bloc
+  affiché par le script). Caddy le fait tout seul.
 
 ### Avec Docker
 

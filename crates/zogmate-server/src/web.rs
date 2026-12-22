@@ -13,6 +13,7 @@ use crate::conn::{dispatch, store_upload};
 use crate::link::{Link, WEB_QUEUE, WEB_VOICE, WebLink};
 use crate::state::{CLIENT_QUEUE, Server};
 use crate::store;
+use crate::visitor::{self, Gateways, Origin};
 use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
@@ -74,16 +75,23 @@ pub struct Web {
     /// Jeton de session → client connecté (pour les fichiers).
     tokens: Mutex<HashMap<String, ClientId>>,
     connections: AtomicUsize,
+    gateways: Gateways,
 }
 
 type Stream = BufReader<tokio_rustls::server::TlsStream<TcpStream>>;
 
-pub fn spawn(listener: TcpListener, tls: rustls::ServerConfig, server: Arc<Server>) {
+pub fn spawn(
+    listener: TcpListener,
+    tls: rustls::ServerConfig,
+    server: Arc<Server>,
+    gateways: Gateways,
+) {
     let acceptor = TlsAcceptor::from(Arc::new(tls));
     let web = Arc::new(Web {
         server,
         tokens: Mutex::new(HashMap::new()),
         connections: AtomicUsize::new(0),
+        gateways,
     });
     tokio::spawn(async move {
         loop {
@@ -476,13 +484,23 @@ Sec-WebSocket-Accept: {}\r\n\r\n",
             .max_message_size(Some(64 * 1024))
             .max_frame_size(Some(64 * 1024));
         let ws = WebSocketStream::from_raw_socket(stream, Role::Server, Some(config)).await;
-        self.session(ws, remote).await
+        let local = ws.get_ref().get_ref().get_ref().0.local_addr();
+        let claimed = req.headers.get(&visitor::HEADER.to_ascii_lowercase());
+        let origin = self
+            .gateways
+            .origin(
+                remote.ip(),
+                local.ok().map(|a| a.ip()),
+                claimed.map(String::as_str),
+            )
+            .await;
+        self.session(ws, origin).await
     }
 
     async fn session(
         self: Arc<Self>,
         mut ws: WebSocketStream<Stream>,
-        remote: SocketAddr,
+        origin: Origin,
     ) -> Result<(), String> {
         #[derive(Deserialize)]
         struct Hello {
@@ -517,8 +535,9 @@ Sec-WebSocket-Accept: {}\r\n\r\n",
         let (tx, mut rx) = mpsc::channel::<ServerMsg>(CLIENT_QUEUE);
         let (bin_tx, mut bin_rx) = mpsc::channel::<Bytes>(WEB_QUEUE);
         let (close_tx, mut close_rx) = watch::channel::<Option<String>>(None);
+        let ip = origin.ip;
         let link = Link::Web(WebLink {
-            ip: remote.ip().to_canonical(),
+            origin,
             bin: bin_tx,
             close: close_tx,
         });
@@ -545,7 +564,7 @@ Sec-WebSocket-Accept: {}\r\n\r\n",
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(token.clone(), id);
-        tracing::info!(%remote, id, nick = %server.nickname(id), client = "navigateur", "connexion");
+        tracing::info!(%ip, id, nick = %server.nickname(id), client = "navigateur", "connexion");
 
         let result: Result<&str, String> = async {
             let session =
@@ -615,7 +634,7 @@ Sec-WebSocket-Accept: {}\r\n\r\n",
                 "connexion perdue"
             }
         };
-        tracing::info!(%remote, id, "{reason}");
+        tracing::info!(%ip, id, "{reason}");
         self.tokens
             .lock()
             .unwrap_or_else(|e| e.into_inner())

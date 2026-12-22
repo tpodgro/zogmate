@@ -102,6 +102,8 @@ NGINX_BLOCK="server {
         proxy_set_header Upgrade \$http_upgrade;
         proxy_set_header Connection \"upgrade\";
         proxy_set_header Host \$host;
+        # Adresse réelle de chaque visiteur (limites et bannissements).
+        proxy_set_header X-Forwarded-For \$remote_addr;
         proxy_read_timeout 1h;
         proxy_send_timeout 1h;
         proxy_buffering off;
@@ -116,6 +118,18 @@ busy() {
 echo
 echo "La passerelle tourne sur 127.0.0.1:$PORT et démarre avec la machine."
 echo
+
+# Mise à jour : un nginx configuré avant la 0.11.1 ne transmet pas l'adresse
+# des visiteurs, les serveurs les verraient tous avec celle du VPS.
+if [ -d /etc/nginx ]; then
+    for conf in $(grep -rlsE "proxy_pass[[:space:]]+http://(127\.0\.0\.1|localhost):$PORT" /etc/nginx); do
+        grep -qi "X-Forwarded-For" "$conf" && continue
+        echo "À FAIRE : dans $conf, à côté des autres proxy_set_header, ajoutez"
+        echo "    proxy_set_header X-Forwarded-For \$remote_addr;"
+        echo "puis : nginx -t && systemctl reload nginx"
+        echo
+    done
+fi
 
 if command -v caddy >/dev/null 2>&1 && [ -f /etc/caddy/Caddyfile ]; then
     if grep -q "^$DOMAIN" /etc/caddy/Caddyfile; then

@@ -19,6 +19,7 @@
 //! qu'elle relaie : c'est le prix d'une connexion sans avertissement.
 
 use crate::names;
+use crate::visitor::{self, parse_address};
 use crate::web::{
     APP_JS, EMOJI_JS, ICON_PNG, PAGE_CSP, SECURITY_HEADERS, STYLE_CSS, WORKLET_JS, index_page,
 };
@@ -28,7 +29,7 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -61,6 +62,9 @@ pub struct Options {
     pub allow_private: bool,
     /// Nombre de connexions simultanées.
     pub max_connections: usize,
+    /// Serveurs web de confiance placés devant la passerelle, en plus de
+    /// celui de cette machine.
+    pub trusted_proxies: Vec<IpAddr>,
 }
 
 impl Default for Options {
@@ -70,6 +74,7 @@ impl Default for Options {
             site: None,
             allow_private: false,
             max_connections: 2000,
+            trusted_proxies: Vec::new(),
         }
     }
 }
@@ -202,6 +207,9 @@ struct Gateway {
     connections: AtomicUsize,
     /// Code de serveur → adresses trouvées dans l'annuaire.
     resolved: Mutex<HashMap<String, (Instant, Vec<SocketAddr>)>>,
+    /// Le serveur web placé devant ne transmet pas l'adresse des visiteurs :
+    /// déjà signalé au journal.
+    proxy_reported: AtomicBool,
 }
 
 struct Head {
@@ -376,8 +384,30 @@ fn site_file(root: &Path, request_path: &str) -> Option<PathBuf> {
     Some(path)
 }
 
+/// Voir [`Gateway::visitor`]. `None` : l'adresse n'est pas connue.
+fn visitor_address(head: &Head, remote: IpAddr, proxies: &[IpAddr]) -> Option<IpAddr> {
+    let remote = remote.to_canonical();
+    if !remote.is_loopback() && !proxies.iter().any(|p| p.to_canonical() == remote) {
+        return Some(remote);
+    }
+    // Chaque relais ajoute à la fin l'adresse qu'il a vue ; ce qui précède
+    // vient du visiteur et ne prouve rien.
+    let forwarded = head
+        .headers
+        .iter()
+        .rev()
+        .find(|(name, _)| name.eq_ignore_ascii_case("x-forwarded-for"))
+        .map(|(_, list)| list.rsplit(',').next().unwrap_or_default())
+        .or_else(|| head.header("x-real-ip"))?;
+    parse_address(forwarded).filter(|ip| !ip.is_loopback())
+}
+
 impl Gateway {
-    async fn handle(self: &Arc<Self>, mut stream: Downstream) -> Result<(), String> {
+    async fn handle(
+        self: &Arc<Self>,
+        mut stream: Downstream,
+        remote: IpAddr,
+    ) -> Result<(), String> {
         let head = match tokio::time::timeout(HEAD_TIMEOUT, read_head(&mut stream)).await {
             Ok(Ok(Some(head))) => head,
             Ok(Ok(None)) | Err(_) => return Ok(()),
@@ -487,7 +517,7 @@ impl Gateway {
             }
             path if path.starts_with("/app/gw/") => {
                 let rest = path["/app/gw/".len()..].to_string();
-                self.relay(stream, head, &rest).await
+                self.relay(stream, head, &rest, remote).await
             }
             path if path.starts_with("/app/") => {
                 respond(
@@ -642,11 +672,26 @@ impl Gateway {
         Err(last)
     }
 
+    /// Adresse du visiteur : celle de la connexion, ou celle que transmet le
+    /// serveur web de confiance placé devant la passerelle.
+    fn visitor(&self, head: &Head, remote: IpAddr) -> Option<IpAddr> {
+        let visitor = visitor_address(head, remote, &self.options.trusted_proxies);
+        if visitor.is_none() && !self.proxy_reported.swap(true, Ordering::Relaxed) {
+            tracing::warn!(
+                "le serveur web placé devant la passerelle ne transmet pas l'adresse des \
+                 visiteurs : les serveurs les verront tous avec la même. Avec nginx, ajoutez \
+                 « proxy_set_header X-Forwarded-For $remote_addr; » puis rechargez-le."
+            );
+        }
+        visitor
+    }
+
     async fn relay(
         self: &Arc<Self>,
         mut down: Downstream,
         head: Head,
         rest: &str,
+        remote: IpAddr,
     ) -> Result<(), String> {
         let Some((server, action)) = rest.split_once('/') else {
             return respond_json(&mut down, "404 Not Found", false, "introuvable").await;
@@ -723,6 +768,16 @@ impl Gateway {
                 request.push_str(&format!("{name}: {value}\r\n"));
             }
         }
+        // L'adresse du visiteur, que le serveur ne voit pas lui-même. Celle que
+        // le visiteur aurait écrite dans cet en-tête n'est pas reprise.
+        request.push_str(&format!(
+            "{}: {}\r\n",
+            visitor::HEADER,
+            match self.visitor(&head, remote) {
+                Some(ip) => ip.to_string(),
+                None => visitor::UNKNOWN.into(),
+            }
+        ));
         request.push_str(if websocket {
             "Connection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
         } else {
@@ -805,6 +860,7 @@ pub async fn serve(listener: TcpListener, options: Options) {
         connector: TlsConnector::from(Arc::new(tls)),
         connections: AtomicUsize::new(0),
         resolved: Mutex::new(HashMap::new()),
+        proxy_reported: AtomicBool::new(false),
     });
     loop {
         let Ok((tcp, remote)) = listener.accept().await else {
@@ -818,7 +874,7 @@ pub async fn serve(listener: TcpListener, options: Options) {
         gateway.connections.fetch_add(1, Ordering::Relaxed);
         let gateway = gateway.clone();
         tokio::spawn(async move {
-            if let Err(e) = gateway.handle(BufReader::new(tcp)).await {
+            if let Err(e) = gateway.handle(BufReader::new(tcp), remote.ip()).await {
                 tracing::debug!(%remote, "passerelle : {e}");
             }
             gateway.connections.fetch_sub(1, Ordering::Relaxed);
@@ -852,6 +908,57 @@ mod tests {
         assert!(parse_target("Les-copains#K7").is_err());
         assert!(parse_target("hôte/chemin").is_err());
         assert!(parse_target("exemple.org:port").is_err());
+    }
+
+    #[test]
+    fn visitor_behind_a_proxy() {
+        let head = |headers: &[(&str, &str)]| Head {
+            method: "GET".into(),
+            path: "/".into(),
+            query: String::new(),
+            headers: headers
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        };
+        let ip = |text: &str| text.parse::<IpAddr>().unwrap();
+        let local = ip("127.0.0.1");
+        let seen = |headers: &[(&str, &str)], remote| visitor_address(&head(headers), remote, &[]);
+        assert_eq!(
+            seen(&[("X-Forwarded-For", "192.0.2.7")], local),
+            Some(ip("192.0.2.7"))
+        );
+        // Le visiteur a écrit lui-même le début de la liste, ou X-Real-IP.
+        assert_eq!(
+            seen(&[("x-forwarded-for", "198.51.100.1, 192.0.2.7")], local),
+            Some(ip("192.0.2.7"))
+        );
+        assert_eq!(
+            seen(
+                &[
+                    ("X-Real-IP", "198.51.100.1"),
+                    ("X-Forwarded-For", "198.51.100.2"),
+                    ("X-Forwarded-For", "192.0.2.7"),
+                ],
+                local
+            ),
+            Some(ip("192.0.2.7"))
+        );
+        assert_eq!(
+            seen(&[("X-Real-IP", "192.0.2.7")], local),
+            Some(ip("192.0.2.7"))
+        );
+        // Rien, ou rien d'utilisable.
+        assert_eq!(seen(&[], local), None);
+        assert_eq!(seen(&[("X-Forwarded-For", "unknown")], local), None);
+        // Sans relais de confiance, seule la connexion compte.
+        let direct = ip("203.0.113.5");
+        let forged = [("X-Forwarded-For", "192.0.2.7")];
+        assert_eq!(seen(&forged, direct), Some(direct));
+        assert_eq!(
+            visitor_address(&head(&forged), direct, &[direct]),
+            Some(ip("192.0.2.7"))
+        );
     }
 
     #[test]

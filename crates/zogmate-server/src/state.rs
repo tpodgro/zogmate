@@ -3,10 +3,10 @@
 use crate::config::Config;
 use crate::link::{self, Link};
 use crate::store::{self, SavedChannel, Store, now};
+use crate::visitor::Origin;
 use anyhow::{Result, bail};
 use bytes::Bytes;
 use std::collections::{BTreeMap, HashMap};
-use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -70,7 +70,7 @@ struct Client {
     info: ClientInfo,
     link: Link,
     tx: mpsc::Sender<ServerMsg>,
-    ip: IpAddr,
+    origin: Origin,
     chat_tokens: f32,
     chat_last: Instant,
     voice_count: u32,
@@ -511,10 +511,10 @@ impl Server {
         tx: mpsc::Sender<ServerMsg>,
         protocol: u32,
     ) -> Result<(ClientId, Vec<ServerMsg>), String> {
-        let ip = link.ip();
+        let origin = link.origin();
         let reactions = protocol >= 9;
         let mut st = self.lock();
-        if let Some(ban) = st.store.find_ban(&identity, &ip.to_string()) {
+        if let Some(ban) = st.store.find_ban(&identity, &origin) {
             let until = match ban.until {
                 Some(u) => format!(" (encore {} min)", u.saturating_sub(now()) / 60 + 1),
                 None => String::new(),
@@ -529,7 +529,11 @@ impl Server {
             return Err("serveur plein".into());
         }
         if self.max_connections_per_ip > 0
-            && st.clients.values().filter(|c| c.ip == ip).count() as u32
+            && st
+                .clients
+                .values()
+                .filter(|c| c.origin.ip == origin.ip)
+                .count() as u32
                 >= self.max_connections_per_ip
         {
             return Err("trop de connexions depuis cette adresse".into());
@@ -569,7 +573,7 @@ impl Server {
                 info,
                 link,
                 tx,
-                ip,
+                origin,
                 chat_tokens: CHAT_BURST,
                 chat_last: now_i,
                 voice_count: 0,
@@ -1660,8 +1664,7 @@ impl Server {
         t.link.close(3, &text);
         let ban = BanInfo {
             identity: Some(t.info.identity.clone()),
-            // On ne bannit jamais l'adresse locale (ce serait bannir l'hôte).
-            ip: (!t.ip.is_loopback()).then(|| t.ip.to_string()),
+            ip: t.origin.ban.clone(),
             nickname: t.info.nickname.clone(),
             reason,
             by,

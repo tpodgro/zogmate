@@ -1,7 +1,7 @@
 //! Lien vers un client : connexion QUIC (client natif) ou WebSocket (navigateur).
 
+use crate::visitor::Origin;
 use bytes::{BufMut, Bytes, BytesMut};
-use std::net::IpAddr;
 use tokio::sync::{mpsc, watch};
 
 /// Préfixes des messages binaires envoyés aux navigateurs.
@@ -12,7 +12,8 @@ pub const WEB_QUEUE: usize = 64;
 
 #[derive(Clone)]
 pub struct WebLink {
-    pub ip: IpAddr,
+    /// Adresse du visiteur, y compris derrière une passerelle web.
+    pub origin: Origin,
     /// Voix et images d'écran, déjà préfixées.
     pub bin: mpsc::Sender<Bytes>,
     /// Motif de fermeture demandé par le serveur (expulsion, lenteur...).
@@ -26,10 +27,10 @@ pub enum Link {
 }
 
 impl Link {
-    pub fn ip(&self) -> IpAddr {
+    pub fn origin(&self) -> Origin {
         match self {
-            Link::Quic(c) => c.remote_address().ip().to_canonical(),
-            Link::Web(w) => w.ip,
+            Link::Quic(c) => Origin::direct(c.remote_address().ip()),
+            Link::Web(w) => w.origin.clone(),
         }
     }
 

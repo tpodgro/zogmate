@@ -1770,3 +1770,118 @@ fn whispering_and_open_listening() {
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(received_during(&carol, 400), 0, "Carol n'entend plus");
 }
+
+/// Des visiteurs d'une même passerelle web gardent chacun leur adresse : ni la
+/// limite par adresse, ni un bannissement ne les touche tous à la fois.
+#[test]
+fn web_visitors_keep_their_own_address_through_the_gateway() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    use zogmate_server::gateway::{self, Options};
+    type Ws = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
+
+    let srv = server("passerelle-adresses", |cfg| {
+        cfg.max_connections_per_ip = 1;
+    });
+    let alice = join(&srv, "Alice");
+    become_admin(&srv, &alice);
+
+    /// Entre par la passerelle, comme derrière un nginx qui a vu `address`.
+    async fn enter(
+        port: u16,
+        srv: &TestServer,
+        address: &str,
+        nick: &str,
+    ) -> Result<(Ws, u32), String> {
+        let server = srv.addr.replace(':', "%3A");
+        let mut req = format!("ws://127.0.0.1:{port}/app/gw/{server}/ws")
+            .into_client_request()
+            .unwrap();
+        // Le visiteur tente aussi de se faire passer pour quelqu'un d'autre.
+        let headers = req.headers_mut();
+        let forwarded = format!("198.51.100.1, {address}");
+        headers.insert("X-Forwarded-For", forwarded.parse().unwrap());
+        headers.insert("X-Zogmate-Visitor", "198.51.100.1".parse().unwrap());
+        let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        let (mut ws, _) = tokio_tungstenite::client_async(req, tcp).await.unwrap();
+        // Chaque pseudo a sa propre identité de navigateur.
+        let secret: String = nick.chars().cycle().take(64).collect();
+        let hello = serde_json::json!({ "nickname": nick, "password": null, "secret": secret });
+        ws.send(Message::text(hello.to_string())).await.unwrap();
+        loop {
+            let msg = tokio::time::timeout(Duration::from_secs(10), ws.next())
+                .await
+                .expect("délai dépassé")
+                .expect("flux fermé")
+                .unwrap();
+            let Message::Text(text) = msg else { continue };
+            let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+            if let Some(w) = v.get("Welcome") {
+                return Ok((ws, w["your_id"].as_u64().unwrap() as u32));
+            }
+            if let Some(r) = v.get("Rejected") {
+                return Err(r["reason"].as_str().unwrap().to_string());
+            }
+        }
+    }
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let options = Options {
+            allow_private: true,
+            ..Default::default()
+        };
+        tokio::spawn(gateway::serve(listener, options));
+
+        // Une connexion par adresse : la deuxième depuis la même est refusée,
+        // un visiteur venu d'ailleurs entre.
+        let (_bob, bob_id) = enter(port, &srv, "192.0.2.7", "Bob").await.unwrap();
+        let refused = enter(port, &srv, "192.0.2.7", "Bis").await.err().unwrap();
+        assert!(refused.contains("trop de connexions"), "{refused}");
+        let (mut carol, _) = enter(port, &srv, "192.0.2.8", "Carol").await.unwrap();
+
+        // Bannir Bob bannit son adresse, même avec une nouvelle identité...
+        alice.s.msg(ClientMsg::Ban {
+            client: bob_id,
+            reason: "essai".into(),
+            minutes: None,
+        });
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        let banned = loop {
+            let reason = enter(port, &srv, "192.0.2.7", "Bobby").await.err();
+            match reason {
+                Some(r) if r.contains("banni") => break r,
+                _ => assert!(tokio::time::Instant::now() < deadline, "{reason:?}"),
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        assert!(banned.contains("essai"), "{banned}");
+
+        // ... et personne d'autre : ni ceux qui sont là, ni ceux qui arrivent.
+        let (_dave, dave_id) = enter(port, &srv, "192.0.2.9", "Dave").await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let msg = carol.next().await.expect("Carol déconnectée").unwrap();
+                assert!(!msg.is_close(), "Carol déconnectée");
+                if let Message::Text(text) = msg {
+                    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+                    let joined = v.get("ClientJoined").map(|c| c.to_string());
+                    if joined.is_some_and(|c| c.contains(&format!("\"id\":{dave_id}"))) {
+                        break;
+                    }
+                }
+            }
+        })
+        .await
+        .expect("Carol ne voit pas arriver Dave");
+    });
+}

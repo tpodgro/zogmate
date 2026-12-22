@@ -1,6 +1,7 @@
 //! Données persistantes du serveur : rôles, bannissements, clé de privilège,
 //! canaux créés par les administrateurs, historique du chat, fichiers.
 
+use crate::visitor::Origin;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -207,17 +208,21 @@ impl Store {
 
     // ---- Bannissements ----
 
-    pub fn find_ban(&mut self, identity: &str, ip: &str) -> Option<BanInfo> {
+    pub fn find_ban(&mut self, identity: &str, origin: &Origin) -> Option<BanInfo> {
         let t = now();
         let before = self.persist.bans.len();
         self.persist.bans.retain(|b| b.until.is_none_or(|u| u > t));
         if self.persist.bans.len() != before {
             self.save();
         }
+        let ip = origin.ip.to_string();
         self.persist
             .bans
             .iter()
-            .find(|b| b.identity.as_deref() == Some(identity) || b.ip.as_deref() == Some(ip))
+            .find(|b| {
+                b.identity.as_deref() == Some(identity)
+                    || b.ip.is_some() && (b.ip == origin.ban || b.ip.as_ref() == Some(&ip))
+            })
             .cloned()
     }
 

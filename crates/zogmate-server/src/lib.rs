@@ -10,6 +10,7 @@ pub mod state;
 pub mod store;
 pub mod tls;
 pub mod upnp;
+pub mod visitor;
 mod web;
 
 use anyhow::{Context, Result};
@@ -84,7 +85,8 @@ pub fn start(cfg: &config::Config, data_dir: &Path) -> Result<Running> {
                 server
                     .web_port
                     .store(port, std::sync::atomic::Ordering::Relaxed);
-                web::spawn(listener, tls, server.clone());
+                let gateways = visitor::Gateways::new(&cfg.trusted_gateways);
+                web::spawn(listener, tls, server.clone(), gateways);
             }
             Err(e) => tracing::warn!("client web désactivé : port TCP {port} indisponible ({e})"),
         }

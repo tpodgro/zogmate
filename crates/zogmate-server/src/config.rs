@@ -43,6 +43,10 @@ pub struct Config {
     pub web_cert: Option<String>,
     /// Clé privée (PEM) associée à `web_cert`.
     pub web_key: Option<String>,
+    /// Passerelles web de confiance (adresse IP ou nom de domaine) : le serveur
+    /// croit l'adresse qu'elles annoncent pour chaque visiteur. Une passerelle
+    /// installée sur la même machine est reconnue d'office.
+    pub trusted_gateways: Vec<String>,
     /// Dossier des données (certificat, rôles, bannissements, fichiers, historique).
     /// Relatif au fichier de configuration.
     pub data_dir: String,
@@ -121,6 +125,7 @@ impl Default for Config {
             web_port: 0,
             web_cert: None,
             web_key: None,
+            trusted_gateways: Vec::new(),
             data_dir: "zogmate-data".into(),
             permissions: MemberPermissions::default(),
             channels: vec![

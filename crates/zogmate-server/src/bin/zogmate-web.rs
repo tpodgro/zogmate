@@ -27,6 +27,11 @@ struct Args {
     /// donner accès au réseau de la machine qui l'héberge.
     #[arg(long)]
     allow_private: bool,
+    /// Adresse d'un serveur web placé devant la passerelle sur une autre
+    /// machine : elle croit alors l'adresse de visiteur qu'il transmet
+    /// (X-Forwarded-For). Celui de cette machine est reconnu d'office.
+    #[arg(long = "trusted-proxy", value_name = "IP")]
+    trusted_proxies: Vec<std::net::IpAddr>,
     /// Nombre de connexions simultanées.
     #[arg(long, default_value_t = 2000)]
     max_connections: usize,
@@ -61,6 +66,7 @@ async fn main() -> anyhow::Result<()> {
             site: args.site,
             allow_private: args.allow_private,
             max_connections: args.max_connections,
+            trusted_proxies: args.trusted_proxies,
         },
     )
     .await;
