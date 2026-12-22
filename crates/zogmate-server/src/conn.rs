@@ -177,6 +177,17 @@ async fn control_loop(server: &Server, id: ClientId, recv: &mut quinn::RecvStrea
 
 /// Exécute une commande de contrôle (commune aux clients natifs et web).
 pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), String> {
+    // Ce que l'application envoie d'elle-même n'est pas une activité.
+    if !matches!(
+        msg,
+        ClientMsg::Ping { .. }
+            | ClientMsg::GetPresence { .. }
+            | ClientMsg::SetPrefs { .. }
+            | ClientMsg::FindMessage { .. }
+            | ClientMsg::SetProfile { .. }
+    ) {
+        server.touch(id);
+    }
     match msg {
         ClientMsg::Hello { .. } => Err("déjà connecté".to_string()),
         ClientMsg::JoinChannel { channel, password } => {
@@ -279,6 +290,24 @@ pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), Str
             server.locate_message(id, message);
             Ok(())
         }
+        ClientMsg::SetProfile { avatar, about } => server.set_profile(id, avatar, &about),
+        ClientMsg::GetPresence { client } => {
+            server.presence(id, client);
+            Ok(())
+        }
+        ClientMsg::SetChannelAbout { channel, about } => {
+            server.set_channel_about(id, channel, &about)
+        }
+        ClientMsg::PlaySound { sound } => server.play_sound(id, sound),
+        ClientMsg::AddSound { name, emoji, file } => server.add_sound(id, &name, &emoji, &file),
+        ClientMsg::RemoveSound { id: sound } => server.remove_sound(id, sound),
+        ClientMsg::SetSoundboard { enabled } => server.set_soundboard(id, enabled),
+        ClientMsg::SetCustomRoles { roles } => server.set_custom_roles(id, roles),
+        ClientMsg::AssignRole { client, role } => server.assign_role(id, client, role),
+        ClientMsg::SetChannelRule(rule) => server.set_channel_rule(id, rule),
+        ClientMsg::SetAfk { minutes, channel } => server.set_afk(id, minutes, channel),
+        // `touch` a déjà noté l'activité.
+        ClientMsg::Active => Ok(()),
         ClientMsg::GetSettings => server.get_settings(id),
         ClientMsg::UpdateSettings(s) => server.update_settings(id, s),
         ClientMsg::Ring { .. } => Err("appel inattendu".to_string()),

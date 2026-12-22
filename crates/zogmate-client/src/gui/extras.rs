@@ -4,16 +4,17 @@
 use super::emoji;
 use super::i18n::tr;
 use super::icons;
+use super::pictures::Picture;
+use super::rules;
 use super::theme::{self, bold, pal};
 use super::{Action, App, Page, avatar, fmt_time, ghost, person_row, settings, tinted};
 use eframe::egui::{self, Color32, RichText};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 use zogmate_client::net;
 use zogmate_client::sounds::Sound;
-use zogmate_proto::{ClientInfo, FileInfo, RolePerms, ServerSettings};
+use zogmate_proto::{ClientInfo, CustomRole, FileInfo, Role, RolePerms, RoleStyle, ServerSettings};
 
 /// Au-delà, un texte collé part comme fichier `message.txt` (comme sur Discord).
 const LONG_PASTE: usize = 1800;
@@ -38,7 +39,9 @@ pub struct Extras {
     /// La zone de saisie du tchat a le focus.
     pub chat_focused: bool,
     /// Ma collection de GIF (chargée à l'ouverture du sélecteur).
-    gifs: Option<Vec<(PathBuf, Arc<[u8]>)>>,
+    gifs: Option<Vec<(PathBuf, Picture)>>,
+    /// Dernier passage pour oublier les images qu'on ne voit plus.
+    swept: Option<Instant>,
     pub emoji_picker: super::emoji::Picker,
     /// Sélecteur d'émojis pour réagir à un message, et ce message.
     pub react_picker: super::emoji::Picker,
@@ -68,7 +71,7 @@ struct GifPicker {
     loading: bool,
     error: Option<String>,
     results: Vec<zogmate_client::giphy::Gif>,
-    images: std::collections::HashMap<String, Arc<[u8]>>,
+    images: std::collections::HashMap<String, Picture>,
     requested: std::collections::HashSet<String>,
     /// Identifiant du GIF en cours de téléchargement pour l'envoi.
     sending: Option<String>,
@@ -105,19 +108,16 @@ impl Default for GifPicker {
 fn gif_tile(
     ui: &mut egui::Ui,
     size: egui::Vec2,
-    image: Option<(String, Arc<[u8]>)>,
+    image: Option<&Picture>,
     busy: bool,
 ) -> egui::Response {
     let p = pal();
     let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
     ui.painter()
         .rect_filled(rect, 8.0, if r.hovered() { p.hover } else { p.raised });
-    if let Some((uri, bytes)) = image {
-        egui::Image::from_bytes(uri, bytes)
-            .corner_radius(6)
-            .maintain_aspect_ratio(true)
-            .fit_to_exact_size(rect.shrink(3.0).size())
-            .paint_at(ui, rect.shrink(3.0));
+    if let Some(picture) = image {
+        let size = picture.fit(rect.shrink(3.0).size());
+        picture.paint(ui, egui::Rect::from_center_size(rect.center(), size), 6);
     }
     if busy {
         ui.painter()
@@ -180,6 +180,23 @@ impl App {
     // -----------------------------------------------------------------------
 
     pub(super) fn extras_tick(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        // Les images qu'on ne voit plus sont rendues à la mémoire.
+        if self
+            .extras
+            .swept
+            .is_none_or(|t| t.elapsed() > Duration::from_secs(1))
+        {
+            self.extras.swept = Some(Instant::now());
+            let chat = self.images.values().filter_map(|s| match s {
+                super::ImgState::Ready(picture) => Some(picture),
+                _ => None,
+            });
+            let mine = self.extras.gifs.iter().flatten().map(|(_, p)| p);
+            self.sweep_faces();
+            for picture in chat.chain(mine).chain(self.extras.gif.images.values()) {
+                picture.sweep();
+            }
+        }
         if self.extras.titlebar != self.settings.theme {
             if self.extras.titlebar.is_empty() {
                 // Premier passage : on en profite pour vider les anciens collages.
@@ -385,8 +402,10 @@ impl App {
                     }
                 }
                 GifEvent::Image(url, bytes) => {
-                    if self.extras.gif.open {
-                        self.extras.gif.images.insert(url, bytes.into());
+                    if self.extras.gif.open
+                        && let Some(picture) = Picture::from_bytes(bytes.into())
+                    {
+                        self.extras.gif.images.insert(url, picture);
                     }
                 }
                 GifEvent::Ready(result) => {
@@ -459,9 +478,8 @@ impl App {
                             ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
                             for row in gifs.chunks(3) {
                                 ui.horizontal(|ui| {
-                                    for (path, bytes) in row {
-                                        let uri = format!("bytes://gif-{}", path.display());
-                                        let r = gif_tile(ui, TILE, Some((uri, bytes.clone())), false);
+                                    for (path, picture) in row {
+                                        let r = gif_tile(ui, TILE, Some(picture), false);
                                         if r.clicked() {
                                             chosen = Some(path.clone());
                                         }
@@ -568,19 +586,18 @@ impl App {
                                     let hovered = ui.rect_contains_pointer(rect);
                                     // Image fixe dans la grille, animée au survol.
                                     let moving = hovered
-                                        .then(|| gif.images.get(&g.preview).map(|b| (&g.preview, b)))
+                                        .then(|| gif.images.get(&g.preview))
                                         .flatten();
-                                    let shown = moving.or_else(|| gif.images.get(&g.still).map(|b| (&g.still, b)));
+                                    let shown = moving.or_else(|| gif.images.get(&g.still));
                                     if hovered && !gif.images.contains_key(&g.preview) {
                                         wanted_images.push(g.preview.clone());
                                     }
                                     if shown.is_none() {
                                         wanted_images.push(g.still.clone());
                                     }
-                                    let image = shown.map(|(url, bytes)| (format!("bytes://giphy-{url}"), bytes.clone()));
                                     let busy = gif.sending.as_deref() == Some(g.id.as_str());
                                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-                                    let r = gif_tile(&mut child, TILE, image, busy);
+                                    let r = gif_tile(&mut child, TILE, shown, busy);
                                     if r.on_hover_text(if g.title.is_empty() { tr("Envoyer ce GIF") } else { g.title.as_str() }).clicked()
                                         && gif.sending.is_none()
                                     {
@@ -628,9 +645,6 @@ impl App {
         // À la fermeture, les images téléchargées sont libérées.
         let gif = &mut self.extras.gif;
         if gif.open && !open {
-            for url in gif.images.keys() {
-                ctx.forget_image(&format!("bytes://giphy-{url}"));
-            }
             gif.images.clear();
             gif.requested.clear();
             gif.results.clear();
@@ -978,7 +992,7 @@ impl App {
                             let nick = self.settings.nickname.trim().to_string();
                             let tag = format!("#{}", zogmate_proto::tag_of(&self.my_identity));
                             ui.horizontal(|ui| {
-                                avatar(ui, &nick, 34.0, false);
+                                avatar(ui, &nick, self.my_face(), 34.0, false);
                                 ui.vertical(|ui| {
                                     ui.spacing_mut().item_spacing.y = 0.0;
                                     emoji::title(ui, &nick, 14.0);
@@ -1120,7 +1134,7 @@ impl App {
                 continue;
             };
             let sub = v.channel_name(c.channel);
-            let r = person_row(ui, &c.nickname, &sub, true, Some(true));
+            let r = person_row(ui, &c.nickname, v.face(&c.identity), &sub, true, Some(true));
             if r.double_clicked() {
                 actions.push(Action::OpenDm(c.id));
             }
@@ -1172,7 +1186,7 @@ impl App {
             } else {
                 tf!("vu sur {} · {}", f.last_server_name, fmt_time(f.last_seen))
             };
-            let r = person_row(ui, &f.name, &sub, true, Some(false));
+            let r = person_row(ui, &f.name, None, &sub, true, Some(false));
             let elsewhere = !f.last_server.is_empty()
                 && self
                     .view
@@ -1225,7 +1239,7 @@ impl App {
     }
 }
 
-fn load_gifs() -> Vec<(PathBuf, Arc<[u8]>)> {
+fn load_gifs() -> Vec<(PathBuf, Picture)> {
     let mut out = Vec::new();
     let Ok(dir) = std::fs::read_dir(gif_dir()) else {
         return out;
@@ -1238,8 +1252,8 @@ fn load_gifs() -> Vec<(PathBuf, Arc<[u8]>)> {
     paths.sort();
     for path in paths.into_iter().take(60) {
         let small = std::fs::metadata(&path).is_ok_and(|m| m.len() <= GIF_MAX);
-        if small && let Ok(bytes) = std::fs::read(&path) {
-            out.push((path, bytes.into()));
+        if small && let Some(picture) = Picture::from_file(&path) {
+            out.push((path, picture));
         }
     }
     out
@@ -1286,15 +1300,16 @@ pub fn server_settings_ui(
         &HashMap<String, super::ImgState>,
     )>,
     pick_banner: &mut bool,
+    mut extra: Option<&mut rules::Extra>,
 ) -> bool {
     let banner_ok = banner.as_ref().is_none_or(|(b, _)| b.valid());
     let p = pal();
     ui.heading(tr("Paramètres du serveur"));
     ui.horizontal(|ui| {
-        for (i, label) in [tr("Général"), tr("Rôles"), tr("Permissions")]
-            .iter()
-            .enumerate()
-        {
+        let tabs = [tr("Général"), tr("Rôles"), tr("Permissions"), tr("Options")];
+        // Un serveur plus ancien n'a pas d'options.
+        let count = if extra.is_some() { 4 } else { 3 };
+        for (i, label) in tabs.iter().take(count).enumerate() {
             let text = if *tab == i {
                 bold(*label, 14.5)
             } else {
@@ -1306,10 +1321,12 @@ pub fn server_settings_ui(
         }
     });
     ui.separator();
-    egui::ScrollArea::vertical().max_height(380.0).auto_shrink([false, true]).show(ui, |ui| {
+    let view = ui.available_width();
+    egui::ScrollArea::new([*tab == 2, true]).max_height(380.0).auto_shrink([false, true]).show(ui, |ui| {
         ui.set_min_height(380.0);
         // Place de la barre de défilement.
-        ui.set_max_width(ui.available_width() - 14.0);
+        let width = view - 14.0;
+        ui.set_max_width(if *tab == 2 { f32::INFINITY } else { width });
         match *tab {
             0 => {
                 ui.horizontal(|ui| {
@@ -1396,25 +1413,41 @@ pub fn server_settings_ui(
                 ui.label(RichText::new(tr("Donnez à chaque rôle le nom et la couleur de votre choix.")).color(p.dim));
                 ui.add_space(4.0);
                 let hints = [tr("Rôle de base, donné à tout le monde"), tr("Aide à la modération"), tr("Tous les droits")];
-                for (i, role) in s.roles.iter_mut().enumerate().rev() {
-                    egui::Frame::new().fill(p.raised).corner_radius(10).inner_margin(10).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            let mut rgb = [(role.color >> 16) as u8, (role.color >> 8) as u8, role.color as u8];
-                            if ui.color_edit_button_srgb(&mut rgb).changed() {
-                                role.color = ((rgb[0] as u32) << 16) | ((rgb[1] as u32) << 8) | rgb[2] as u32;
+                let mut copy: Option<(Role, RoleStyle, RolePerms)> = None;
+                let room = extra.as_ref().map(|x| rules::free_key(&x.roles).is_some());
+                let perms = [s.member, s.moderator, RolePerms::ALL];
+                for (i, base) in [(2, Role::Moderator), (1, Role::Moderator), (0, Role::Member)] {
+                    let Some(style) = s.roles.get_mut(i) else { continue };
+                    let act = rules::role_card(ui, &format!("role{i}"), style, hints[i], room, false);
+                    if act.is_some() {
+                        copy = Some((base, style.clone(), perms[i]));
+                    }
+                    // Les rôles ajoutés, sous celui dont ils partent.
+                    if i == 2 {
+                        continue;
+                    }
+                    let Some(x) = extra.as_deref_mut() else { continue };
+                    let mut removed = None;
+                    for r in x.roles.iter_mut().filter(|r| r.base == base) {
+                        let hint = tr("Rôle ajouté : ses droits sont dans « Permissions »");
+                        match rules::role_card(ui, &format!("role{}", r.id), &mut r.style, hint, room, true) {
+                            Some(rules::RoleAct::Duplicate) => {
+                                copy = Some((base, r.style.clone(), r.perms));
                             }
-                            ui.scope(|ui| {
-                                ui.set_max_width(230.0);
-                                emoji::field(ui, &format!("role{i}"), &mut role.name, 24, "");
-                            });
-                            let ink = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
-                            let font = egui::FontId::new(14.0, egui::FontFamily::Name("bold".into()));
-                            emoji::line(ui, &role.name, font, ink, egui::Sense::hover());
-                            ui.label(RichText::new(hints.get(i).copied().unwrap_or_default()).color(p.dim).small());
-                        });
-                    });
-                    ui.add_space(4.0);
+                            Some(rules::RoleAct::Remove) => removed = Some(r.id),
+                            None => {}
+                        }
+                    }
+                    if let Some(id) = removed {
+                        x.roles.retain(|r| r.id != id);
+                    }
+                }
+                if let (Some((base, mut style, perms)), Some(x)) = (copy, extra.as_deref_mut())
+                    && let Some(id) = rules::free_key(&x.roles)
+                {
+                    let name = tf!("{} (copie)", style.name.trim_end_matches(tr(" (copie)")));
+                    style.name = name.chars().take(24).collect();
+                    x.roles.push(CustomRole { id, base, style, perms });
                 }
                 ui.label(
                     RichText::new(tr("Pour donner un rôle : clic droit sur une personne, puis « Rôle »."))
@@ -1422,14 +1455,25 @@ pub fn server_settings_ui(
                         .small(),
                 );
             }
+            3 => {
+                if let Some(x) = extra {
+                    x.ui(ui);
+                }
+            }
             _ => {
+                // Une colonne par rôle : ceux d'origine, puis ceux ajoutés.
+                let mut added: Vec<&mut CustomRole> = extra.map(|x| x.roles.iter_mut().collect()).unwrap_or_default();
+                let columns = 4 + added.len();
                 let names: Vec<String> = s.roles.iter().map(|r| r.name.clone()).collect();
                 let name = |i: usize, d: &str| names.get(i).cloned().unwrap_or_else(|| d.to_string());
-                egui::Grid::new("srv_perms").num_columns(4).spacing([22.0, 8.0]).show(ui, |ui| {
+                egui::Grid::new("srv_perms").num_columns(columns).spacing([22.0, 8.0]).show(ui, |ui| {
                     ui.label("");
                     ui.label(bold(name(0, tr("Membre")), 13.5));
                     ui.label(bold(name(1, tr("Modérateur")), 13.5));
                     ui.label(bold(name(2, tr("Administrateur")), 13.5));
+                    for r in &added {
+                        ui.label(bold(&r.style.name, 13.5).color(rules::color_of(&r.style)));
+                    }
                     ui.end_row();
                     type Field = fn(&mut RolePerms) -> &mut bool;
                     let rows: [(&str, &str, Field); 10] = [
@@ -1453,12 +1497,17 @@ pub fn server_settings_ui(
                         ui.checkbox(field(&mut s.moderator), "");
                         let mut yes = true;
                         ui.add_enabled(false, egui::Checkbox::new(&mut yes, ""));
+                        for r in &mut added {
+                            ui.checkbox(field(&mut r.perms), "");
+                        }
                         ui.end_row();
                     }
                 });
                 ui.add_space(10.0);
                 ui.label(bold(tr("Force et protection"), 14.5));
-                ui.label(
+                ui.scope(|ui| {
+ ui.set_max_width(width);
+ui.label(
                     RichText::new(tr(
                         "Expulser, bannir ou déplacer quelqu'un demande une force supérieure à la \
                          protection de son rôle. Par défaut un modérateur (force 50) agit sur les \
@@ -1469,12 +1518,16 @@ pub fn server_settings_ui(
                     .color(p.dim)
                     .small(),
                 );
+});
                 ui.add_space(4.0);
-                egui::Grid::new("srv_powers").num_columns(4).spacing([22.0, 8.0]).show(ui, |ui| {
+                egui::Grid::new("srv_powers").num_columns(columns).spacing([22.0, 8.0]).show(ui, |ui| {
                     ui.label("");
                     ui.label(bold(name(0, tr("Membre")), 13.5));
                     ui.label(bold(name(1, tr("Modérateur")), 13.5));
                     ui.label(bold(name(2, tr("Administrateur")), 13.5));
+                    for r in &added {
+                        ui.label(bold(&r.style.name, 13.5).color(rules::color_of(&r.style)));
+                    }
                     ui.end_row();
                     type Power = fn(&mut RolePerms) -> &mut u8;
                     let rows: [(&str, &str, Power, &str); 4] = [
@@ -1488,19 +1541,27 @@ pub fn server_settings_ui(
                         ui.add(egui::DragValue::new(field(&mut s.member)).range(0..=zogmate_proto::MAX_POWER));
                         ui.add(egui::DragValue::new(field(&mut s.moderator)).range(0..=zogmate_proto::MAX_POWER));
                         ui.label(RichText::new(admin).color(p.dim));
+                        for r in &mut added {
+                            ui.add(egui::DragValue::new(field(&mut r.perms)).range(0..=zogmate_proto::MAX_POWER));
+                        }
                         ui.end_row();
                     }
                     ui.label(tr("Durée maximale d'un bannissement"))
                         .on_hover_text(tr("En heures. 0 : sans limite, bannissement définitif compris"));
-                    for perms in [&mut s.member, &mut s.moderator] {
+                    let limit = |ui: &mut egui::Ui, perms: &mut RolePerms| {
                         ui.horizontal(|ui| {
                             ui.add(egui::DragValue::new(&mut perms.max_ban_hours).range(0..=87_600).suffix(" h"));
                             if perms.max_ban_hours == 0 {
                                 ui.label(RichText::new(tr("sans limite")).color(p.dim).small());
                             }
                         });
-                    }
+                    };
+                    limit(ui, &mut s.member);
+                    limit(ui, &mut s.moderator);
                     ui.label(RichText::new(tr("sans limite")).color(p.dim));
+                    for r in &mut added {
+                        limit(ui, &mut r.perms);
+                    }
                     ui.end_row();
                 });
             }

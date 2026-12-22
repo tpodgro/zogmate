@@ -7,7 +7,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use zogmate_proto::{BanInfo, Banner, ChatMessage, FileInfo, Reaction, Role};
+use zogmate_proto::{
+    BanInfo, Banner, ChatMessage, CustomRole, CustomSound, FileInfo, Profile, Reaction, Role,
+    RoleKey,
+};
 
 pub fn now() -> u64 {
     std::time::SystemTime::now()
@@ -27,6 +30,9 @@ pub fn random_hex(bytes: usize) -> String {
 pub struct RoleEntry {
     pub role: Role,
     pub nickname: String,
+    /// Rôle ajouté (0 = aucun).
+    #[serde(default)]
+    pub custom: RoleKey,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -52,7 +58,26 @@ pub struct LayoutChannel {
     pub text_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub banner: Option<Banner>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub about: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock: Option<Vec<RoleKey>>,
+    /// Canal des personnes inactives.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub afk: bool,
 }
+
+/// Profil gardé, et quand il a servi pour la dernière fois.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SavedProfile {
+    profile: Profile,
+    seen: u64,
+}
+
+/// Profils gardés : au-delà, les plus anciens sont oubliés.
+const MAX_PROFILES: usize = 400;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -76,6 +101,13 @@ struct Persist {
     banner: Option<Banner>,
     /// Messages épinglés par canal (clé d'historique, ou `GLOBAL`).
     pins: BTreeMap<String, Vec<ChatMessage>>,
+    profiles: Vec<SavedProfile>,
+    /// Sons ajoutés au soundboard.
+    sounds: Vec<CustomSound>,
+    soundboard_off: bool,
+    custom_roles: Vec<CustomRole>,
+    /// Minutes d'inactivité avant le déplacement (0 = jamais).
+    afk_minutes: u16,
 }
 
 /// Clé des messages épinglés de l'onglet Global. Un nom de canal ne peut pas
@@ -218,14 +250,61 @@ impl Store {
             .unwrap_or_default()
     }
 
+    /// Rôle précis : celui ajouté s'il existe encore, sinon celui d'origine.
+    pub fn key_of(&self, identity: &str) -> RoleKey {
+        let Some(entry) = self.persist.roles.get(identity) else {
+            return 0;
+        };
+        match self.custom_role(entry.custom) {
+            Some(r) => r.id,
+            None => entry.role as RoleKey,
+        }
+    }
+
+    pub fn custom_roles(&self) -> &[CustomRole] {
+        &self.persist.custom_roles
+    }
+
+    pub fn custom_role(&self, key: RoleKey) -> Option<&CustomRole> {
+        self.persist.custom_roles.iter().find(|r| r.id == key)
+    }
+
+    pub fn set_custom_roles(&mut self, roles: Vec<CustomRole>) {
+        self.persist.custom_roles = roles;
+        // Un rôle supprimé rend son rôle de base à ceux qui l'avaient. Son
+        // numéro peut resservir : il ne doit rester à personne.
+        let left: HashSet<RoleKey> = self.persist.custom_roles.iter().map(|r| r.id).collect();
+        self.persist.roles.retain(|_, e| {
+            if !left.contains(&e.custom) {
+                e.custom = 0;
+            }
+            e.custom != 0 || e.role != Role::Member
+        });
+        self.save();
+    }
+
+    pub fn afk_minutes(&self) -> u16 {
+        self.persist.afk_minutes
+    }
+
+    pub fn set_afk_minutes(&mut self, minutes: u16) {
+        self.persist.afk_minutes = minutes;
+        self.save();
+    }
+
     pub fn set_role(&mut self, identity: &str, nickname: &str, role: Role) {
-        if role == Role::Member {
+        self.set_role_key(identity, nickname, role, 0);
+    }
+
+    pub fn set_role_key(&mut self, identity: &str, nickname: &str, role: Role, custom: RoleKey) {
+        if role == Role::Member && custom == 0 {
             self.persist.roles.remove(identity);
         } else {
             self.persist.roles.insert(
                 identity.to_string(),
                 RoleEntry {
                     role,
+                    custom,
                     nickname: nickname.to_string(),
                 },
             );
@@ -454,6 +533,69 @@ impl Store {
 
     pub fn tag(&self) -> &str {
         &self.persist.tag
+    }
+
+    pub fn profiles(&self) -> impl Iterator<Item = &Profile> {
+        self.persist.profiles.iter().map(|p| &p.profile)
+    }
+
+    /// Enregistre un profil (vide = oublié). Renvoie faux s'il n'a pas changé.
+    pub fn set_profile(&mut self, profile: Profile) -> bool {
+        let list = &mut self.persist.profiles;
+        let old = list
+            .iter()
+            .position(|p| p.profile.identity == profile.identity);
+        let empty = profile.avatar.is_none() && profile.about.is_empty();
+        let same = match old {
+            Some(i) => list[i].profile == profile,
+            None => empty,
+        };
+        if same {
+            return false;
+        }
+        if let Some(i) = old {
+            list.remove(i);
+        }
+        if !empty {
+            list.push(SavedProfile {
+                profile,
+                seen: now(),
+            });
+        }
+        if list.len() > MAX_PROFILES
+            && let Some(i) = (0..list.len()).min_by_key(|&i| list[i].seen)
+        {
+            list.remove(i);
+        }
+        self.save();
+        true
+    }
+
+    /// Cette personne vient de passer : son profil reste.
+    pub fn touch_profile(&mut self, identity: &str) {
+        let mut all = self.persist.profiles.iter_mut();
+        if let Some(p) = all.find(|p| p.profile.identity == identity) {
+            // Enregistré avec la prochaine modification : rien ne presse.
+            p.seen = now();
+        }
+    }
+
+    pub fn sounds(&self) -> &[CustomSound] {
+        &self.persist.sounds
+    }
+
+    pub fn set_sounds(&mut self, sounds: Vec<CustomSound>) {
+        self.persist.sounds = sounds;
+        self.save();
+    }
+
+    pub fn soundboard_on(&self) -> bool {
+        !self.persist.soundboard_off
+    }
+
+    pub fn set_soundboard(&mut self, on: bool) {
+        self.persist.soundboard_off = !on;
+        self.save();
     }
 
     pub fn banner(&self) -> Option<Banner> {

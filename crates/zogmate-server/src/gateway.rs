@@ -21,7 +21,8 @@
 use crate::names;
 use crate::visitor::{self, parse_address};
 use crate::web::{
-    APP_JS, EMOJI_JS, ICON_PNG, PAGE_CSP, SECURITY_HEADERS, STYLE_CSS, WORKLET_JS, index_page,
+    APP_JS, BOARD_CACHE, EMOJI_JS, ICON_PNG, PAGE_CSP, SECURITY_HEADERS, STYLE_CSS, WORKLET_JS,
+    board_file, index_page,
 };
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::CryptoProvider;
@@ -518,6 +519,13 @@ impl Gateway {
             path if path.starts_with("/app/gw/") => {
                 let rest = path["/app/gw/".len()..].to_string();
                 self.relay(stream, head, &rest, remote).await
+            }
+            path if get && path.starts_with("/app/board/") => {
+                let (status, (mime, body)) = match board_file(&path["/app/board/".len()..]) {
+                    Some(found) => ("200 OK", found),
+                    None => ("404 Not Found", ("text/plain", Vec::new())),
+                };
+                respond(&mut stream, status, mime, BOARD_CACHE, &body).await
             }
             path if path.starts_with("/app/") => {
                 respond(

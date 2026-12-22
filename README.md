@@ -13,7 +13,8 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
 ## Ce que ça fait
 
 - **Voix** : Opus 48 kHz, suppression de bruit, détection de la voix ou
-  « appuyer pour parler » (touche globale sous Windows), volume par personne.
+  « appuyer pour parler » (touche globale sous Windows), volume par personne
+  gardé d'une connexion à l'autre, et volume général de toutes les voix.
 - **Canaux** : sous-canaux, mots de passe, limites de places, canaux temporaires.
   Clic droit sur un canal pour le modifier, clic droit dans le vide pour en
   créer un, et un administrateur les réorganise en les faisant glisser.
@@ -35,16 +36,27 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   **liens vers un message** affichés comme une citation cliquable,
   **bannières** avec lien pour le serveur ou un canal, émojis dans les noms de
   canaux, les sujets et les pseudos. Le pseudo se change sans se reconnecter.
-- **Chuchoter** : clic droit sur quelqu'un, « Chuchoter », puis maintenez la
-  touche choisie dans les réglages : seule cette personne vous entend, même
-  si elle est dans un autre canal.
+- **Description et bannière par canal** : le panneau de droite bascule entre
+  la liste des membres et les informations du canal (icône « i »).
+- **Profils** : une image et un petit texte par personne. Un clic sur quelqu'un
+  ouvre sa carte, avec son temps de connexion et d'inactivité.
+- **Soundboard** : quatorze sons fournis, et ceux que vous ajoutez au serveur
+  (MP3, WAV, OGG, FLAC ou M4A). Chacun règle leur volume chez soi.
+- **Chuchoter** : une touche par personne (clic droit, « Touche pour
+  chuchoter… », ou Réglages, « Voix et micro »). Tant que vous la tenez, seule
+  cette personne vous entend, même dans un autre canal. Une autre touche
+  répond à la dernière personne qui vous a chuchoté.
 - **Écoute ouverte** : un canal marqué « Écoute ouverte » s'écoute depuis un
   autre canal, sans le rejoindre ni y être entendu (pratique pendant un
   stream, dont on peut aussi regarder l'écran).
 - **Poke** : attire l'attention de quelqu'un (son, bannière, fenêtre qui
   tremble). Le petit mot peut être **lu à voix haute** chez lui, avec la voix
   que vous choisissez. Réglable par rôle, et chacun peut refuser les pokes ou
-  la lecture.
+  la lecture. Pas de poke vers quelqu'un qui partage son écran.
+- **Règles par canal** : « Ne pas déranger » refuse les pokes venus d'ailleurs,
+  « Verrouiller » ne laisse plus entrer que les rôles choisis.
+- **Canal AFK** : en option, les personnes inactives y sont déplacées après le
+  délai de votre choix (30 minutes par défaut).
 - **Dossiers de serveurs** : glissez un serveur sur un autre dans la barre de
   gauche pour les ranger ensemble, glissez-en d'autres dans le dossier, clic
   droit pour le renommer ou le défaire.
@@ -82,7 +94,8 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   (membre, modérateur, administrateur), expulsion, bannissement temporaire ou
   définitif, déplacement d'utilisateurs. L'administrateur règle tout depuis
   l'application : nom, accueil, règlement, mot de passe, **nom et couleur des
-  rôles**, et une grille de **permissions par rôle**.
+  rôles**, une grille de **permissions par rôle**, et des rôles
+  supplémentaires créés en **dupliquant** un rôle existant.
 - **Sécurité** : tout est chiffré (TLS 1.3), identité du serveur vérifiée,
   identité de chaque utilisateur par clé (pas de mot de passe à voler).
 - **Depuis un navigateur** : vos amis peuvent rejoindre le serveur sans rien
@@ -320,6 +333,10 @@ les rôles, les bannissements, l'historique et les fichiers.
 Tout se règle dans **☰ → Paramètres du serveur** : le nom et la couleur de
 chaque rôle, la grille des permissions, et la grille **Force et protection**.
 
+« Dupliquer » crée un rôle supplémentaire (vingt au plus) à partir d'un rôle
+membre ou modérateur, avec sa couleur et ses permissions, à modifier ensuite.
+Une application plus ancienne que la 0.13 affiche le rôle d'origine.
+
 Chaque rôle a une force pour déplacer, une pour expulser et une pour bannir,
 ainsi qu'une protection, de 0 à 100. Une action n'est possible que si la force
 de celui qui agit dépasse la protection du rôle visé. Par défaut un modérateur
@@ -475,6 +492,13 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   sans y entrer, épingler, citer, les canaux textuels et les bannières
   demandent un serveur 0.12 ou plus récent. Une application plus ancienne se
   connecte toujours à un serveur 0.12, sans ces fonctions.
+- Profils, soundboard, descriptions de canal, rôles dupliqués, « Ne pas
+  déranger », verrouillage et canal AFK demandent un serveur 0.13 ou plus
+  récent. Les rôles se créent et se règlent depuis l'application, pas depuis
+  le navigateur.
+- Touches pour parler et chuchoter : elles marchent partout sous Windows ;
+  sous Linux, macOS et dans un navigateur, seulement quand la fenêtre de
+  Zogmate est au premier plan.
 - Partage d'écran : la résolution et le nombre d'images par seconde sont
   choisis par celui qui partage. Ceux qui regardent ont le plein écran, le
   volume et la fermeture, mais reçoivent tous le même flux.

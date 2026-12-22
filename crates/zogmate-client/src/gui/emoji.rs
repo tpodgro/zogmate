@@ -401,6 +401,46 @@ pub fn paragraph(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) -> eg
     r
 }
 
+/// Texte de plusieurs lignes dont les adresses web s'ouvrent d'un clic.
+pub fn rich(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) {
+    let mut before = String::new();
+    let flush = |ui: &mut egui::Ui, text: &mut String| {
+        let shown = text.trim_end_matches('\n');
+        if !shown.trim().is_empty() {
+            paragraph(ui, shown, size, color);
+        }
+        text.clear();
+    };
+    for line in text.lines() {
+        if !line.contains("https://") && !line.contains("http://") {
+            before.push_str(line);
+            before.push('\n');
+            continue;
+        }
+        for word in line.split_inclusive(' ') {
+            // Une adresse douteuse reste du texte.
+            let link = word.trim();
+            let link = link.trim_end_matches(['.', ',', ')', ';']);
+            if link.starts_with("http") && zogmate_proto::clean_link(link).is_some() {
+                flush(ui, &mut before);
+                let shown = egui::RichText::new(link).size(size).color(pal().accent);
+                let label = egui::Label::new(shown).truncate();
+                let r = ui.add(label.sense(egui::Sense::click()));
+                if r.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if r.on_hover_text(link).clicked() {
+                    let _ = open::that(link);
+                }
+            } else {
+                before.push_str(word);
+            }
+        }
+        before.push('\n');
+    }
+    flush(ui, &mut before);
+}
+
 /// Ligne de menu dont le texte peut contenir des émojis.
 pub fn item(ui: &mut egui::Ui, icon: &str, text: &str) -> egui::Response {
     let font = FontId::proportional(14.5);
@@ -609,6 +649,30 @@ pub fn composer(
     value: &mut String,
     limit: usize,
 ) -> egui::Response {
+    let send = egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter);
+    lines(ui, key, value, limit, 1, send)
+}
+
+/// Zone de texte de plusieurs lignes, émojis en couleur : Entrée va à la ligne.
+pub fn area(
+    ui: &mut egui::Ui,
+    key: impl std::hash::Hash,
+    value: &mut String,
+    limit: usize,
+    rows: usize,
+) -> egui::Response {
+    let enter = egui::KeyboardShortcut::new(egui::Modifiers::NONE, egui::Key::Enter);
+    lines(ui, key, value, limit, rows, enter)
+}
+
+fn lines(
+    ui: &mut egui::Ui,
+    key: impl std::hash::Hash,
+    value: &mut String,
+    limit: usize,
+    rows: usize,
+    newline: egui::KeyboardShortcut,
+) -> egui::Response {
     let font = egui::TextStyle::Body.resolve(ui.style());
     let ink = ui.visuals().text_color();
     let mut laid: Option<Laid> = None;
@@ -622,11 +686,8 @@ pub fn composer(
     let out = egui::TextEdit::multiline(value)
         .id(egui::Id::new(("saisie-libre", key)))
         .char_limit(limit)
-        .desired_rows(1)
-        .return_key(egui::KeyboardShortcut::new(
-            egui::Modifiers::SHIFT,
-            egui::Key::Enter,
-        ))
+        .desired_rows(rows)
+        .return_key(newline)
         .margin(egui::vec2(10.0, 7.0))
         .desired_width(f32::INFINITY)
         .layouter(&mut layouter)

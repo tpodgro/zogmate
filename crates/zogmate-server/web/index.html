@@ -43,7 +43,7 @@
     <div id="voice-status" hidden></div>
     <footer>
       <div id="me">
-        <span id="me-avatar" title="Glissez-vous sur un canal pour y entrer"></span>
+        <span id="me-avatar" title="Votre profil. Glissez-vous sur un canal pour y entrer"></span>
         <div class="grow clip">
           <div id="me-name" class="strong clip" title="Changer de pseudo"></div>
           <button id="me-tag" class="link small" title="Votre tag : cliquez pour copier « pseudo#TAG » et le donner à vos amis"></button>
@@ -54,6 +54,7 @@
       <div class="controls">
         <button class="round" id="btn-mic"></button>
         <button class="round" id="btn-deaf"></button>
+        <button class="round" id="btn-board" title="Soundboard" hidden></button>
         <button class="round" id="btn-settings" title="Réglages"></button>
         <button class="round" id="btn-quit" title="Quitter le serveur"></button>
       </div>
@@ -74,7 +75,8 @@
       <div id="tabs" role="tablist"></div>
       <span id="topic" class="muted small clip"></span>
       <button id="btn-mic2" class="ghost"></button>
-      <button id="btn-people" class="ghost" title="Afficher ou masquer les membres et les amis"></button>
+      <button id="btn-info" class="ghost" title="Description et bannière"></button>
+      <button id="btn-people" class="ghost" title="Membres et amis"></button>
     </div>
     <div id="chat-banner" hidden></div>
     <button type="button" id="pins" hidden></button>
@@ -94,10 +96,12 @@
   <aside id="people">
     <div id="people-tabs"></div>
     <div id="people-list"></div>
+    <div id="info" hidden></div>
   </aside>
 </div>
 
 <div id="scrim" hidden></div>
+<div id="card" hidden></div>
 <div id="menu" class="menu" hidden></div>
 <div id="modal" class="modal" hidden><div class="card" id="modal-card"></div></div>
 <div id="toasts"></div>

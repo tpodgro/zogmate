@@ -7,8 +7,10 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use zogmate_client::audio::{AudioOptions, Controls, TransmitMode};
 use zogmate_client::screen::{ShareOptions, Source};
-use zogmate_client::session::{Command, ConnectParams, Event, Session};
-use zogmate_proto::{ChatTarget, ClientId, ClientMsg, Role, ServerMsg};
+use zogmate_client::session::{self, Command, ConnectParams, Deposit, Event, Session};
+use zogmate_proto::{
+    ChannelRule, ChatTarget, ClientId, ClientMsg, CustomRole, Role, ServerMsg, SoundRef,
+};
 use zogmate_server::config::Config;
 
 struct TestServer {
@@ -16,6 +18,7 @@ struct TestServer {
     fingerprint: String,
     key: Option<String>,
     web_port: Option<u16>,
+    server: Arc<zogmate_server::state::Server>,
     dir: PathBuf,
     _rt: tokio::runtime::Runtime,
 }
@@ -50,6 +53,7 @@ fn try_server(name: &str, tweak: impl FnOnce(&mut Config)) -> anyhow::Result<Tes
         fingerprint: running.fingerprint.clone(),
         key: running.server.privilege_key(),
         web_port: running.web_port,
+        server: running.server.clone(),
         dir,
         _rt: rt,
     })
@@ -768,6 +772,7 @@ fn connects_with_a_server_name() {
         fingerprint: srv.fingerprint.clone(),
         key: None,
         web_port: None,
+        server: srv.server.clone(),
         dir: srv.dir.clone(),
         _rt: tokio::runtime::Builder::new_current_thread()
             .build()
@@ -846,6 +851,7 @@ fn direct_call_between_friends() {
         fingerprint: String::new(),
         key: None,
         web_port: None,
+        server: running.server.clone(),
         dir: dir.clone(),
         _rt: tokio::runtime::Builder::new_current_thread()
             .build()
@@ -1435,6 +1441,7 @@ fn restart(srv: TestServer) -> TestServer {
         fingerprint: running.fingerprint.clone(),
         key: None,
         web_port: running.web_port,
+        server: running.server.clone(),
         dir,
         _rt: rt,
     }
@@ -1569,11 +1576,12 @@ fn server_icon_reaches_everyone() {
     image::RgbaImage::from_pixel(32, 32, image::Rgba([255, 80, 43, 255]))
         .save(&source)
         .unwrap();
-    admin.s.send(Command::UploadIcon {
+    admin.s.send(Command::Upload {
+        kind: Deposit::Icon,
         path: source.clone(),
     });
     let file = wait(&admin.s, "image déposée", |ev| match ev {
-        Event::IconUploaded(file) => Some(file),
+        Event::Deposited { file, .. } => Some(file),
         Event::TransferFailed { error, .. } => panic!("échec : {error}"),
         _ => None,
     });
@@ -1612,9 +1620,12 @@ fn server_icon_reaches_everyone() {
     // Un fichier qui n'est pas une image est écarté.
     let text = srv.dir.join("notes.txt");
     std::fs::write(&text, "pas une image").unwrap();
-    admin.s.send(Command::UploadIcon { path: text });
+    admin.s.send(Command::Upload {
+        kind: Deposit::Icon,
+        path: text,
+    });
     let not_image = wait(&admin.s, "fichier déposé", |ev| match ev {
-        Event::IconUploaded(file) => Some(file),
+        Event::Deposited { file, .. } => Some(file),
         _ => None,
     });
     let mut settings = settings_of(&admin);
@@ -1720,16 +1731,10 @@ fn whispering_and_open_listening() {
     assert_eq!(received_during(&carol, 400), 0, "Carol est ailleurs");
 
     // Alice chuchote à Carol : seule Carol l'entend, dans un autre canal.
-    alice.s.msg(ClientMsg::SetWhisper {
-        target: Some(carol.me),
-    });
+    let aim = |id| session::whisper(&alice.s.controls, &alice.s.sender(), Some(id));
+    aim(carol.me);
     std::thread::sleep(Duration::from_millis(200));
-    alice
-        .s
-        .controls
-        .whisper_armed
-        .store(true, Ordering::Relaxed);
-    alice.s.controls.whisper_down.store(true, Ordering::Relaxed);
+    alice.s.controls.whisper.want(carol.me);
     std::thread::sleep(Duration::from_millis(300));
     assert!(
         received_during(&carol, 500) > 5,
@@ -1750,11 +1755,17 @@ fn whispering_and_open_listening() {
         0,
         "Bob n'entend pas le chuchotement"
     );
-    alice
-        .s
-        .controls
-        .whisper_down
-        .store(false, Ordering::Relaxed);
+    // Touche de Bob, puis de nouveau celle de Carol : rien ne part à la
+    // mauvaise personne pendant que le serveur change de destinataire.
+    alice.s.controls.whisper.want(0);
+    std::thread::sleep(Duration::from_millis(200));
+    aim(bob.me);
+    alice.s.controls.whisper.want(bob.me);
+    let to_carol = received_during(&carol, 400);
+    assert!(to_carol <= 1, "Carol n'entend rien de plus : {to_carol}");
+    assert!(received_during(&bob, 300) > 5, "Bob entend le sien");
+    assert_eq!(bob.s.controls.whisper.last_in(), alice.me);
+    alice.s.controls.whisper.want(0);
     std::thread::sleep(Duration::from_millis(300));
     assert!(
         received_during(&bob, 400) > 5,
@@ -2241,9 +2252,12 @@ fn pins_links_and_text_channels() {
     image::RgbaImage::from_pixel(64, 16, image::Rgba([255, 80, 43, 255]))
         .save(&source)
         .unwrap();
-    alice.s.send(Command::UploadBanner { path: source });
+    alice.s.send(Command::Upload {
+        kind: Deposit::Banner,
+        path: source,
+    });
     let file = wait(&alice.s, "bannière déposée", |ev| match ev {
-        Event::BannerUploaded(file) => Some(file),
+        Event::Deposited { file, .. } => Some(file),
         _ => None,
     });
     let banner = |link: &str| {
@@ -2303,4 +2317,383 @@ fn pins_links_and_text_channels() {
     let found = find(&carol, written).expect("archivé");
     let moved = channels.iter().find(|c| c.name == "Discussion").unwrap();
     assert_eq!(found.target, ChatTarget::Channel(moved.id));
+}
+
+/// Attend un message du serveur qui convient.
+fn hear<T>(c: &Client, what: &str, mut f: impl FnMut(ServerMsg) -> Option<T>) -> T {
+    wait(&c.s, what, |ev| match ev {
+        Event::Server(m) => f(m),
+        _ => None,
+    })
+}
+
+fn deposit(c: &Client, kind: Deposit, path: PathBuf) -> String {
+    c.s.send(Command::Upload { kind, path });
+    wait(&c.s, "fichier déposé", |ev| match ev {
+        Event::Deposited { file, .. } => Some(file.id),
+        Event::TransferFailed { error, .. } => panic!("{error}"),
+        _ => None,
+    })
+}
+
+fn poke(from: &Client, to: &Client) {
+    from.s.msg(ClientMsg::Poke {
+        client: to.me,
+        message: String::new(),
+        voice: 0,
+    });
+}
+
+#[test]
+fn profiles_channel_descriptions_and_soundboard() {
+    let srv = server("profils", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    become_admin(&srv, &alice);
+
+    // Image et texte de profil, vus par les autres et gardés.
+    let image = srv.dir.join("moi.png");
+    image::RgbImage::from_pixel(64, 64, image::Rgb([200, 40, 40]))
+        .save(&image)
+        .unwrap();
+    let avatar = deposit(&alice, Deposit::Avatar, image);
+    alice.s.msg(ClientMsg::SetProfile {
+        avatar: Some(avatar.clone()),
+        about: "  Bonjour\u{7} !  ".into(),
+    });
+    let mine = |m: ServerMsg| match m {
+        ServerMsg::Profiles(p) => p.into_iter().find(|p| !p.about.is_empty()),
+        _ => None,
+    };
+    let seen = hear(&bob, "profil", mine);
+    assert_eq!(seen.about, "Bonjour !");
+    assert_eq!(seen.avatar.as_ref().map(|f| &f.id), Some(&avatar));
+    bob.s.msg(ClientMsg::GetPresence { client: alice.me });
+    let (connected, idle) = hear(&bob, "présence", |m| match m {
+        ServerMsg::Presence {
+            client,
+            connected,
+            idle,
+        } if client == alice.me => Some((connected, idle)),
+        _ => None,
+    });
+    assert!(connected < 20 && idle <= connected);
+
+    // Description d'un canal : l'administrateur seulement.
+    let about = |c: &Client| {
+        c.s.msg(ClientMsg::SetChannelAbout {
+            channel: alice.channel,
+            about: "Le salon".into(),
+        })
+    };
+    about(&bob);
+    assert!(refusal(&bob).contains("personnaliser"));
+    about(&alice);
+    let is_about = |m: ServerMsg| match m {
+        ServerMsg::ChannelAbout { channel, about } if channel == alice.channel => Some(about),
+        _ => None,
+    };
+    assert_eq!(hear(&bob, "description", is_about), "Le salon");
+
+    // Soundboard : un son fourni, puis un son ajouté.
+    let played = |c: &Client| {
+        hear(c, "son joué", |m| match m {
+            ServerMsg::SoundPlayed { from, sound } => Some((from, sound)),
+            _ => None,
+        })
+    };
+    let ding = SoundRef::Builtin(0);
+    bob.s.msg(ClientMsg::PlaySound { sound: ding });
+    assert_eq!(played(&alice), (bob.me, ding));
+    let wav = srv.dir.join("bip.wav");
+    std::fs::write(&wav, zogmate_proto::board::to_wav(&[1000; 4000])).unwrap();
+    let file = deposit(&alice, Deposit::Sound, wav);
+    let add = |c: &Client| {
+        c.s.msg(ClientMsg::AddSound {
+            name: "Bip".into(),
+            emoji: "🔊".into(),
+            file: file.clone(),
+        })
+    };
+    add(&bob);
+    refusal(&bob);
+    add(&alice);
+    let id = hear(&bob, "son ajouté", |m| match m {
+        ServerMsg::Soundboard { sounds, .. } => sounds.first().map(|s| s.id),
+        _ => None,
+    });
+    std::thread::sleep(Duration::from_millis(1600));
+    let bip = SoundRef::Custom(id);
+    bob.s.msg(ClientMsg::PlaySound { sound: bip });
+    assert_eq!(played(&alice), (bob.me, bip));
+    alice.s.msg(ClientMsg::SetSoundboard { enabled: false });
+    hear(&bob, "soundboard coupé", |m| match m {
+        ServerMsg::Soundboard { enabled: false, .. } => Some(()),
+        _ => None,
+    });
+    std::thread::sleep(Duration::from_millis(1600));
+    bob.s.msg(ClientMsg::PlaySound { sound: ding });
+    refusal(&bob);
+
+    // Tout est là pour qui arrive après un redémarrage.
+    drop((alice.s, bob.s));
+    std::thread::sleep(Duration::from_millis(300));
+    let srv = restart(srv);
+    let carol = join(&srv, "Carol");
+    assert_eq!(hear(&carol, "profil gardé", mine), seen);
+    let text = hear(&carol, "description gardée", |m| match m {
+        ServerMsg::ChannelAbout { about, .. } => Some(about),
+        _ => None,
+    });
+    assert_eq!(text, "Le salon");
+    hear(&carol, "soundboard gardé", |m| match m {
+        ServerMsg::Soundboard { enabled, sounds } => {
+            assert!(!enabled && sounds.len() == 1);
+            Some(())
+        }
+        _ => None,
+    });
+}
+
+#[test]
+fn locked_and_quiet_channels() {
+    let srv = server("regles", |_| {});
+    let alice = join(&srv, "Alice");
+    let mut bob = join(&srv, "Bob");
+    let carol = join(&srv, "Carol");
+    become_admin(&srv, &alice);
+    let other = alice.channel + 1;
+    let rule = |c: &Client, channel, quiet, lock: Option<Vec<u8>>| {
+        c.s.msg(ClientMsg::SetChannelRule(ChannelRule {
+            channel,
+            quiet,
+            lock,
+        }))
+    };
+    let rules = |c: &Client| {
+        hear(c, "règles", |m| match m {
+            ServerMsg::ChannelRules(r) => Some(r),
+            _ => None,
+        })
+    };
+    let enter = |c: &Client| {
+        c.s.msg(ClientMsg::JoinChannel {
+            channel: other,
+            password: None,
+        })
+    };
+
+    // On ne poke pas quelqu'un qui partage son écran.
+    bob.s.send(Command::StartShare(ShareOptions {
+        source: Source::Pattern,
+        ..Default::default()
+    }));
+    hear(&carol, "partage", |m| match m {
+        ServerMsg::ClientUpdated(c) if c.id == bob.me && c.sharing => Some(()),
+        _ => None,
+    });
+    poke(&carol, &bob);
+    assert!(refusal(&carol).contains("partage son écran"));
+    bob.s.send(Command::StopShare);
+    hear(&carol, "fin du partage", |m| match m {
+        ServerMsg::ClientUpdated(c) if c.id == bob.me && !c.sharing => Some(()),
+        _ => None,
+    });
+
+    // Un membre ne change pas les règles ; l'accueil ne se verrouille pas.
+    rule(&bob, other, true, None);
+    refusal(&bob);
+    rule(&alice, alice.channel, false, Some(vec![1]));
+    assert!(refusal(&alice).contains("accueil"));
+
+    // « Ne pas déranger » : pas de poke venu d'ailleurs, même d'un administrateur.
+    move_to(&mut bob, other);
+    rule(&alice, other, true, None);
+    assert!(rules(&carol).last().unwrap().quiet);
+    std::thread::sleep(Duration::from_millis(3200));
+    poke(&carol, &bob);
+    assert!(refusal(&carol).contains("Ne pas déranger"));
+    poke(&alice, &bob);
+    assert!(refusal(&alice).contains("Ne pas déranger"));
+
+    // Verrouillé : ni entrer ni lire, sauf rôle suffisant. Bob y reste.
+    rule(&alice, other, true, Some(vec![1]));
+    assert_eq!(rules(&carol).last().unwrap().lock, Some(vec![1]));
+    enter(&carol);
+    assert!(refusal(&carol).contains("verrouillé"));
+    carol.s.msg(ClientMsg::ReadChannel {
+        channel: other,
+        open: true,
+        password: None,
+    });
+    assert!(refusal(&carol).contains("verrouillé"));
+    set_role(&alice, &carol, Role::Moderator);
+    enter(&carol);
+    let moved = |who: ClientId| {
+        move |m: ServerMsg| match m {
+            ServerMsg::ClientMoved { id, channel } if id == who => Some(channel),
+            _ => None,
+        }
+    };
+    assert_eq!(hear(&bob, "Carol entre", moved(carol.me)), other);
+    // Dans le même canal, le poke passe.
+    std::thread::sleep(Duration::from_millis(3200));
+    poke(&carol, &bob);
+    hear(&bob, "poke", |m| match m {
+        ServerMsg::Poke { from, .. } if from == carol.me => Some(()),
+        _ => None,
+    });
+
+    // Les règles restent après un redémarrage.
+    drop((alice.s, bob.s, carol.s));
+    std::thread::sleep(Duration::from_millis(300));
+    let srv = restart(srv);
+    let dave = join(&srv, "Dave");
+    let kept = rules(&dave);
+    assert!(kept.len() == 1 && kept[0].quiet && kept[0].lock == Some(vec![1]));
+}
+
+#[test]
+fn duplicated_roles() {
+    let srv = server("roles", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    become_admin(&srv, &alice);
+    let settings = settings_of(&alice);
+    let copy = |id| {
+        let mut r = CustomRole {
+            id,
+            base: Role::Moderator,
+            style: settings.roles[1].clone(),
+            perms: settings.moderator,
+        };
+        r.style.name = "Animateur".into();
+        r.perms.ban = false;
+        r.perms.manage_channels = true;
+        r
+    };
+    let set = |c: &Client, roles| c.s.msg(ClientMsg::SetCustomRoles { roles });
+    set(&bob, vec![copy(10)]);
+    refusal(&bob);
+    // Un numéro réservé ou en double est écarté.
+    set(&alice, vec![copy(10), copy(2), copy(10)]);
+    let roles = hear(&bob, "rôles", |m| match m {
+        ServerMsg::CustomRoles(r) if !r.is_empty() => Some(r),
+        _ => None,
+    });
+    assert_eq!(roles, vec![copy(10)]);
+
+    alice.s.msg(ClientMsg::AssignRole {
+        client: bob.me,
+        role: 10,
+    });
+    let perms = |c: &Client| {
+        hear(c, "droits", |m| match m {
+            ServerMsg::Permissions(p) => Some(p),
+            _ => None,
+        })
+    };
+    let p = perms(&bob);
+    assert!(p.kick && !p.ban && p.manage_channels);
+    let key_of_bob = |c: &Client| {
+        hear(c, "rôle de Bob", |m| match m {
+            ServerMsg::RoleKeys(k) => k.first().map(|k| k.1),
+            _ => None,
+        })
+    };
+    assert_eq!(key_of_bob(&alice), 10);
+
+    // Il est gardé d'une connexion à l'autre et après un redémarrage.
+    drop((alice.s, bob.s));
+    std::thread::sleep(Duration::from_millis(300));
+    let srv = restart(srv);
+    let alice = join(&srv, "Alice");
+    let s = connect_as(&srv, "Bob", None, TransmitMode::Continuous);
+    let (me, p) = wait(&s, "bienvenue", |ev| match ev {
+        Event::Server(ServerMsg::Welcome {
+            your_id,
+            permissions,
+            clients,
+            ..
+        }) => {
+            // Une version plus ancienne verrait son rôle de base.
+            let me = clients.iter().find(|c| c.id == your_id).unwrap();
+            assert_eq!(me.role, Role::Moderator);
+            Some((your_id, permissions))
+        }
+        _ => None,
+    });
+    let bob = Client { s, me, channel: 0 };
+    assert!(p.manage_channels && !p.ban);
+    assert_eq!(key_of_bob(&alice), 10);
+
+    // Supprimé, il rend le rôle de base.
+    alice.s.msg(ClientMsg::SetCustomRoles { roles: vec![] });
+    let p = perms(&bob);
+    assert!(p.ban && !p.manage_channels);
+}
+
+#[test]
+fn idle_people_move_to_the_afk_channel() {
+    let srv = server("afk", |_| {});
+    let quiet = |nick: &str| {
+        let s = connect_as(&srv, nick, None, TransmitMode::PushToTalk);
+        let me = wait(&s, "bienvenue", |ev| match ev {
+            Event::Server(ServerMsg::Welcome { your_id, .. }) => Some(your_id),
+            _ => None,
+        });
+        Client { s, me, channel: 0 }
+    };
+    let alice = quiet("Alice");
+    let bob = quiet("Bob");
+    let carol = quiet("Carol");
+    become_admin(&srv, &alice);
+    let afk = |c: &Client, minutes| {
+        c.s.msg(ClientMsg::SetAfk {
+            minutes,
+            channel: None,
+        })
+    };
+    afk(&bob, 30);
+    refusal(&bob);
+    // Sans canal désigné, un canal « AFK » est créé.
+    afk(&alice, 30);
+    let channel = hear(&bob, "réglage AFK", |m| match m {
+        ServerMsg::Afk {
+            minutes: 30,
+            channel,
+        } => channel,
+        _ => None,
+    });
+    // Carol partage son écran, Alice vient de bouger sa souris.
+    carol.s.send(Command::StartShare(ShareOptions {
+        source: Source::Pattern,
+        ..Default::default()
+    }));
+    hear(&bob, "partage", |m| match m {
+        ServerMsg::ClientUpdated(c) if c.id == carol.me && c.sharing => Some(()),
+        _ => None,
+    });
+    std::thread::sleep(Duration::from_millis(1200));
+    alice.s.msg(ClientMsg::Active);
+    std::thread::sleep(Duration::from_millis(200));
+    srv.server.move_idle(Duration::from_secs(1));
+    let moved = hear(&bob, "déplacement", |m| match m {
+        ServerMsg::ClientMoved { id, channel } => Some((id, channel)),
+        _ => None,
+    });
+    assert_eq!(moved, (bob.me, channel));
+    let note = hear(&bob, "explication", |m| match m {
+        ServerMsg::Notice { message } => Some(message),
+        _ => None,
+    });
+    assert!(note.contains("AFK") && note.contains("30 min"), "{note}");
+    let there: Vec<_> = srv
+        .server
+        .snapshot()
+        .into_iter()
+        .filter(|(_, ch)| ch == "AFK")
+        .map(|(c, _)| c.id)
+        .collect();
+    assert_eq!(there, [bob.me], "Alice et Carol n'ont pas bougé");
 }

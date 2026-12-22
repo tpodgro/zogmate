@@ -20,12 +20,13 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 10;
+pub const PROTOCOL_VERSION: u32 = 11;
 /// Plus ancienne version encore acceptée. Une version ne fait qu'ajouter des
 /// messages à la fin des énumérations : la 9 les réactions, le chuchotement
 /// et l'écoute ouverte ; la 10 la modification des messages et du pseudo, les
 /// messages épinglés, la lecture d'un canal sans y entrer, les canaux
-/// textuels et les bannières. Le serveur n'envoie à un client que ce qu'il
+/// textuels et les bannières ; la 11 les profils, la description des canaux
+/// et le soundboard. Le serveur n'envoie à un client que ce qu'il
 /// comprend, et un client refusé par un serveur plus ancien se reconnecte
 /// avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 8;
@@ -57,6 +58,8 @@ pub const MAX_OPUS_PACKET: usize = 1275;
 pub const MAX_CONTROL_FRAME: usize = 1024 * 1024;
 /// Taille max d'un message envoyé par un client (le serveur est plus strict).
 pub const MAX_CLIENT_FRAME: usize = 16 * 1024;
+
+pub mod board;
 
 pub type ClientId = u32;
 pub type ChannelId = u32;
@@ -123,6 +126,12 @@ pub const MAX_ICON_BYTES: u64 = 512 * 1024;
 
 /// Taille maximale d'une bannière.
 pub const MAX_BANNER_BYTES: u64 = 4 * 1024 * 1024;
+/// Taille maximale d'une image de profil.
+pub const MAX_AVATAR_BYTES: u64 = 512 * 1024;
+/// Longueurs maximales d'un texte de profil et de la description d'un canal,
+/// en caractères.
+pub const MAX_ABOUT: usize = 190;
+pub const MAX_CHANNEL_ABOUT: usize = 2000;
 /// Nombre maximal de messages épinglés par canal.
 pub const MAX_PINS: usize = 50;
 /// Nombre maximal de canaux lus en même temps sans y être.
@@ -344,6 +353,55 @@ impl ServerSettings {
     }
 }
 
+/// Désigne un rôle, d'origine ou ajouté : 0 membre, 1 modérateur,
+/// 2 administrateur, puis les rôles ajoutés à partir de [`FIRST_CUSTOM_ROLE`].
+pub type RoleKey = u8;
+pub const FIRST_CUSTOM_ROLE: RoleKey = 10;
+/// Nombre maximal de rôles ajoutés sur un serveur.
+pub const MAX_CUSTOM_ROLES: usize = 20;
+
+/// Rôle ajouté par un administrateur, copié d'un autre (protocole 11). Les
+/// versions plus anciennes voient son rôle de base.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CustomRole {
+    pub id: RoleKey,
+    /// Membre ou modérateur.
+    pub base: Role,
+    pub style: RoleStyle,
+    pub perms: RolePerms,
+}
+
+/// Remet une liste de rôles ajoutés dans des bornes raisonnables.
+pub fn sanitize_custom_roles(roles: Vec<CustomRole>) -> Vec<CustomRole> {
+    let mut seen = std::collections::HashSet::new();
+    roles
+        .into_iter()
+        .filter(|r| r.id >= FIRST_CUSTOM_ROLE && seen.insert(r.id))
+        .take(MAX_CUSTOM_ROLES)
+        .map(|mut r| {
+            r.base = r.base.min(Role::Moderator);
+            r.style.name = clean_text(&r.style.name.replace('\n', " "), 24);
+            if r.style.name.is_empty() {
+                r.style.name = "Rôle".into();
+            }
+            r.style.color &= 0xff_ffff;
+            r.perms.sanitize();
+            r.style.protection = r.perms.protection;
+            r
+        })
+        .collect()
+}
+
+/// Règles d'un canal (protocole 11).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChannelRule {
+    pub channel: ChannelId,
+    /// « Ne pas déranger » : seules les personnes du canal peuvent se poker.
+    pub quiet: bool,
+    /// Verrouillé : seuls ces rôles (et les administrateurs) peuvent entrer.
+    pub lock: Option<Vec<RoleKey>>,
+}
+
 /// Ce que ce client a le droit de faire (calculé par le serveur).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct Permissions {
@@ -483,6 +541,46 @@ pub struct ChannelExtra {
     /// Canal textuel : on y écrit, on n'y entre pas en vocal.
     pub text_only: bool,
     pub banner: Option<Banner>,
+}
+
+/// Profil d'une personne sur un serveur (protocole 11).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct Profile {
+    pub identity: String,
+    /// Image de profil, à télécharger comme un fichier.
+    pub avatar: Option<FileInfo>,
+    /// Quelques mots, choisis par la personne.
+    pub about: String,
+}
+
+/// Son ajouté au soundboard d'un serveur.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CustomSound {
+    pub id: u32,
+    pub name: String,
+    pub emoji: String,
+    /// Fichier WAV au format de [`board`].
+    pub file: FileInfo,
+}
+
+/// Un son du soundboard.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+pub enum SoundRef {
+    /// Son fourni avec Zogmate (rang dans [`board::BUILTIN`]).
+    Builtin(u8),
+    /// Son ajouté sur ce serveur.
+    Custom(u32),
+}
+
+/// Nettoie un texte libre : longueur limitée, pas de caractère de contrôle
+/// (les retours à la ligne restent).
+pub fn clean_text(text: &str, max: usize) -> String {
+    let text: String = text
+        .chars()
+        .filter(|c| *c == '\n' || !c.is_control())
+        .take(max)
+        .collect();
+    text.trim().to_string()
 }
 
 /// Nettoie le lien d'une bannière : une adresse web, ou rien.
@@ -766,6 +864,56 @@ pub enum ClientMsg {
     FindMessage {
         id: u64,
     },
+    // ---- Protocole 11 ----
+    /// Mon image de profil (un fichier déjà envoyé) et mon texte.
+    SetProfile {
+        avatar: Option<String>,
+        about: String,
+    },
+    /// Demande depuis quand quelqu'un est connecté et inactif.
+    GetPresence {
+        client: ClientId,
+    },
+    /// Change la description d'un canal.
+    SetChannelAbout {
+        channel: ChannelId,
+        about: String,
+    },
+    /// Joue un son du soundboard dans mon canal.
+    PlaySound {
+        sound: SoundRef,
+    },
+    /// Ajoute un son : un fichier déjà envoyé, au format de [`board`].
+    AddSound {
+        name: String,
+        emoji: String,
+        file: String,
+    },
+    RemoveSound {
+        id: u32,
+    },
+    /// Autorise ou coupe le soundboard sur tout le serveur (administrateur).
+    SetSoundboard {
+        enabled: bool,
+    },
+    /// Remplace la liste des rôles ajoutés (administrateur).
+    SetCustomRoles {
+        roles: Vec<CustomRole>,
+    },
+    /// Donne un rôle, d'origine ou ajouté, à quelqu'un (administrateur).
+    AssignRole {
+        client: ClientId,
+        role: RoleKey,
+    },
+    SetChannelRule(ChannelRule),
+    /// Déplace les personnes inactives depuis `minutes` (0 = jamais) vers
+    /// `channel`, créé s'il manque (administrateur).
+    SetAfk {
+        minutes: u16,
+        channel: Option<ChannelId>,
+    },
+    /// La personne se sert de son appareil, même sans parler ni écrire.
+    Active,
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -915,6 +1063,46 @@ pub enum ServerMsg {
     Found {
         id: u64,
         message: Option<ChatMessage>,
+    },
+    // ---- Protocole 11 ----
+    /// Profils connus (à la connexion, en plusieurs fois), ou un profil modifié.
+    Profiles(Vec<Profile>),
+    /// Réponse à `GetPresence`, en secondes.
+    Presence {
+        client: ClientId,
+        connected: u64,
+        idle: u64,
+    },
+    /// Description d'un canal (vide = aucune).
+    ChannelAbout {
+        channel: ChannelId,
+        about: String,
+    },
+    /// Soundboard du serveur (état complet).
+    Soundboard {
+        enabled: bool,
+        sounds: Vec<CustomSound>,
+    },
+    /// Quelqu'un joue un son dans mon canal.
+    SoundPlayed {
+        from: ClientId,
+        sound: SoundRef,
+    },
+    /// Réponse à `SetWhisper` : mes chuchotements vont maintenant à cette
+    /// personne.
+    WhisperTo {
+        target: Option<ClientId>,
+    },
+    /// Rôles ajoutés (liste complète).
+    CustomRoles(Vec<CustomRole>),
+    /// Rôle précis de certaines personnes.
+    RoleKeys(Vec<(ClientId, RoleKey)>),
+    /// Canaux qui ont une règle (liste complète).
+    ChannelRules(Vec<ChannelRule>),
+    /// Réglage du déplacement des personnes inactives.
+    Afk {
+        minutes: u16,
+        channel: Option<ChannelId>,
     },
 }
 

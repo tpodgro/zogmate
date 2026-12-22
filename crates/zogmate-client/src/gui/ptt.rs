@@ -12,24 +12,88 @@ mod imp {
         vk != 0 && unsafe { GetAsyncKeyState(vk as i32) } as u16 & 0x8000 != 0
     }
 
-    /// Première touche actuellement enfoncée (pour le choix de la touche).
-    pub fn any_down() -> Option<u32> {
+    /// Touches enfoncées (pour le choix d'une touche).
+    pub fn all_down() -> Vec<u32> {
         // On ignore les codes génériques (Maj/Ctrl/Alt sans côté) au profit
         // des codes gauche/droite, et le clic gauche qui sert à cliquer.
         (2u32..=254)
             .filter(|vk| !matches!(vk, 0x10..=0x12))
-            .find(|&vk| is_down(vk))
+            .filter(|&vk| is_down(vk))
+            .collect()
+    }
+
+    pub fn feed(_ctx: &eframe::egui::Context) {}
+
+    /// Temps depuis la dernière touche ou le dernier mouvement de souris.
+    pub fn idle() -> std::time::Duration {
+        use windows_sys::Win32::System::SystemInformation::GetTickCount;
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+        let mut info = LASTINPUTINFO {
+            cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+            dwTime: 0,
+        };
+        let ms = unsafe {
+            if GetLastInputInfo(&mut info) == 0 {
+                return std::time::Duration::MAX;
+            }
+            GetTickCount().wrapping_sub(info.dwTime)
+        };
+        std::time::Duration::from_millis(ms as u64)
     }
 }
 
+/// Ailleurs, seules les touches reçues par la fenêtre sont connues.
 #[cfg(not(windows))]
 mod imp {
+    use eframe::egui;
+    use std::collections::BTreeSet;
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
     pub const GLOBAL: bool = false;
-    pub fn is_down(_vk: u32) -> bool {
-        false
+
+    static DOWN: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+
+    fn code(key: egui::Key) -> Option<u32> {
+        let name = key.name();
+        if let [c] = name.as_bytes()
+            && c.is_ascii_alphanumeric()
+        {
+            return Some(*c as u32);
+        }
+        if key == egui::Key::Escape {
+            return Some(0x1B);
+        }
+        let n: u32 = name.strip_prefix('F')?.parse().ok()?;
+        (1..=24).contains(&n).then_some(0x6F + n)
     }
-    pub fn any_down() -> Option<u32> {
-        None
+
+    pub fn feed(ctx: &egui::Context) {
+        let (down, busy) = ctx.input(|i| {
+            let down = i.keys_down.iter().filter_map(|k| code(*k)).collect();
+            (down, !i.events.is_empty())
+        });
+        if let Ok(mut d) = DOWN.lock() {
+            *d = down;
+        }
+        if busy && let Ok(mut l) = LAST.lock() {
+            *l = Some(Instant::now());
+        }
+    }
+
+    pub fn is_down(vk: u32) -> bool {
+        DOWN.lock().is_ok_and(|d| d.contains(&vk))
+    }
+
+    pub fn all_down() -> Vec<u32> {
+        DOWN.lock()
+            .map_or(Vec::new(), |d| d.iter().copied().collect())
+    }
+
+    pub fn idle() -> Duration {
+        let last = LAST.lock().ok().and_then(|l| *l);
+        last.map_or(Duration::MAX, |l| l.elapsed())
     }
 }
 

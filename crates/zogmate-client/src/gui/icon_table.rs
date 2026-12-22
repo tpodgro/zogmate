@@ -158,3 +158,7 @@ pub const REPLY: &str = "\u{e04c}";
 pub const POWER: &str = "\u{e04d}";
 /// Icône : déplacer.
 pub const MOVE: &str = "\u{e04e}";
+/// Icône : ne pas déranger.
+pub const QUIET: &str = "\u{e04f}";
+/// Icône : canal verrouillé.
+pub const LOCKED: &str = "\u{e050}";

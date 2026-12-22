@@ -214,7 +214,8 @@ pub fn apply(ctx: &egui::Context, id: &str) {
     w.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.line);
     w.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.text);
     w.noninteractive.corner_radius = radius;
-    w.inactive.bg_fill = p.raised;
+    // Cases à cocher et rails des curseurs : visibles sur tous les fonds.
+    w.inactive.bg_fill = mix(p.raised, p.strong, 0.22);
     w.inactive.weak_bg_fill = p.raised;
     w.inactive.bg_stroke = Stroke::NONE;
     w.inactive.fg_stroke = Stroke::new(1.0_f32, p.text);

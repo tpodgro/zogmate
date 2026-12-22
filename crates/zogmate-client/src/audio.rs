@@ -61,6 +61,82 @@ impl TransmitMode {
     }
 }
 
+/// Chuchotement en cours. Le serveur doit savoir à qui il va avant que la voix
+/// parte : sinon ses premiers mots iraient à la personne d'avant.
+#[derive(Default)]
+pub struct Whisper {
+    /// À qui la touche tenue en ce moment chuchote (0 = aucune touche).
+    want: AtomicU32,
+    /// Dernière personne donnée au serveur, et celle qu'il a confirmée.
+    asked: AtomicU32,
+    ready: AtomicU32,
+    /// Demandes encore sans réponse.
+    pending: AtomicU32,
+    /// Dernière personne qui m'a chuchoté.
+    last_in: AtomicU32,
+}
+
+impl Whisper {
+    pub fn want(&self, target: ClientId) {
+        self.want.store(target, Ordering::Relaxed);
+    }
+
+    /// Dernière personne qui m'a chuchoté (0 = personne).
+    pub fn last_in(&self) -> ClientId {
+        self.last_in.load(Ordering::Relaxed)
+    }
+
+    /// Personne visée par la touche tenue.
+    pub fn target(&self) -> Option<ClientId> {
+        Some(self.want.load(Ordering::Relaxed)).filter(|&t| t != 0)
+    }
+
+    /// Note une demande au serveur. Faux si elle est inutile.
+    pub(crate) fn ask(&self, target: ClientId) -> bool {
+        if self.asked.swap(target, Ordering::Relaxed) == target {
+            return false;
+        }
+        self.pending.fetch_add(1, Ordering::Relaxed);
+        true
+    }
+
+    pub(crate) fn answered(&self, target: ClientId) {
+        self.ready.store(target, Ordering::Relaxed);
+        // Seul le fil de la connexion en retire : pas de course ici.
+        if self.pending.load(Ordering::Relaxed) > 0 {
+            self.pending.fetch_sub(1, Ordering::Relaxed);
+        }
+        // Refusée (la personne vient de partir) : la prochaine fois, on
+        // redemande.
+        if self.pending.load(Ordering::Relaxed) == 0 {
+            self.asked.store(target, Ordering::Relaxed);
+        }
+    }
+
+    pub(crate) fn reset(&self) {
+        for v in [
+            &self.want,
+            &self.asked,
+            &self.ready,
+            &self.pending,
+            &self.last_in,
+        ] {
+            v.store(0, Ordering::Relaxed);
+        }
+    }
+
+    /// `None` : pas de chuchotement. `Some(false)` : la touche est tenue mais le
+    /// serveur n'est pas prêt, rien ne doit partir.
+    fn state(&self) -> Option<bool> {
+        let want = self.target()?;
+        Some(
+            self.pending.load(Ordering::Relaxed) == 0 && self.ready.load(Ordering::Relaxed) == want,
+        )
+    }
+}
+
+type Wake = Arc<dyn Fn() + Send + Sync>;
+
 /// Réglages partagés entre l'interface et les threads audio.
 pub struct Controls {
     pub muted: AtomicBool,
@@ -68,10 +144,8 @@ pub struct Controls {
     mode: AtomicU8,
     /// Touche « appuyer pour parler » enfoncée.
     pub ptt_down: AtomicBool,
-    /// Touche « chuchoter » enfoncée.
-    pub whisper_down: AtomicBool,
-    /// Un destinataire de chuchotement est choisi (et le serveur sait chuchoter).
-    pub whisper_armed: AtomicBool,
+    /// À qui je chuchote, et si le serveur est prêt.
+    pub whisper: Whisper,
     /// Je chuchote en ce moment.
     pub whispering: AtomicBool,
     /// Qui me chuchote, et quand pour la dernière fois.
@@ -86,7 +160,12 @@ pub struct Controls {
     pub share_sound: Mutex<HashSet<ClientId>>,
     pub vad_db: AtomicI32,
     volume_bits: AtomicU32,
+    /// Volume de toutes les voix d'un coup (sans les partages d'écran).
+    voice_volume_bits: AtomicU32,
     pub transmitting: AtomicBool,
+    /// Appelé quand un voyant change (qui parle, si on m'entend) : l'interface
+    /// n'a pas à se redessiner sans cesse pour le vérifier.
+    wake: Mutex<Option<Wake>>,
     pub speaking: Mutex<HashSet<ClientId>>,
     pub tx_packets: AtomicU64,
     pub rx_packets: AtomicU64,
@@ -96,6 +175,9 @@ pub struct Controls {
     sfx: Mutex<Vec<(Arc<[f32]>, usize)>>,
     sfx_bank: crate::sounds::SoundBank,
     sfx_volume_bits: AtomicU32,
+    /// Sons du soundboard en cours de lecture (échantillons, position).
+    board: Mutex<Vec<(Vec<f32>, usize)>>,
+    board_volume_bits: AtomicU32,
 }
 
 impl Controls {
@@ -105,8 +187,7 @@ impl Controls {
             deafened: AtomicBool::new(false),
             mode: AtomicU8::new(mode.to_u8()),
             ptt_down: AtomicBool::new(false),
-            whisper_down: AtomicBool::new(false),
-            whisper_armed: AtomicBool::new(false),
+            whisper: Whisper::default(),
             whispering: AtomicBool::new(false),
             whispers_in: Mutex::new(HashMap::new()),
             input_level_db: AtomicI32::new(-90),
@@ -115,7 +196,9 @@ impl Controls {
             share_sound: Mutex::new(HashSet::new()),
             vad_db: AtomicI32::new(vad_db),
             volume_bits: AtomicU32::new(volume.to_bits()),
+            voice_volume_bits: AtomicU32::new(1f32.to_bits()),
             transmitting: AtomicBool::new(false),
+            wake: Mutex::new(None),
             speaking: Mutex::new(HashSet::new()),
             tx_packets: AtomicU64::new(0),
             rx_packets: AtomicU64::new(0),
@@ -124,7 +207,20 @@ impl Controls {
             sfx: Mutex::new(Vec::new()),
             sfx_bank: crate::sounds::SoundBank::default(),
             sfx_volume_bits: AtomicU32::new(1f32.to_bits()),
+            board: Mutex::new(Vec::new()),
+            board_volume_bits: AtomicU32::new(1f32.to_bits()),
         })
+    }
+    pub fn on_change(&self, wake: Wake) {
+        if let Ok(mut w) = self.wake.lock() {
+            *w = Some(wake);
+        }
+    }
+    fn changed(&self) {
+        let wake = self.wake.lock().ok().and_then(|w| w.clone());
+        if let Some(wake) = wake {
+            wake();
+        }
     }
     pub fn mode(&self) -> TransmitMode {
         TransmitMode::from_u8(self.mode.load(Ordering::Relaxed))
@@ -162,6 +258,53 @@ impl Controls {
             *pos = (*pos + mix.len()).min(data.len());
         }
         q.retain(|(data, pos)| *pos < data.len());
+    }
+    pub fn set_board_volume(&self, v: f32) {
+        self.board_volume_bits
+            .store(v.clamp(0.0, 2.0).to_bits(), Ordering::Relaxed);
+    }
+    /// Joue un son du soundboard (au format de `zogmate_proto::board`).
+    pub fn play_board(&self, samples: &[i16], gain: f32) {
+        let gain = gain * f32::from_bits(self.board_volume_bits.load(Ordering::Relaxed));
+        if gain <= 0.0 || self.deafened.load(Ordering::Relaxed) {
+            return;
+        }
+        let input: Vec<f32> = samples.iter().map(|s| *s as f32 / 32768.0 * gain).collect();
+        let mut out = Vec::new();
+        dsp::Resampler::new(zogmate_proto::board::BOARD_RATE, SAMPLE_RATE)
+            .process(&input, &mut out);
+        if let Ok(mut q) = self.board.lock()
+            && q.len() < 6
+        {
+            q.push((out, 0));
+        }
+    }
+    fn mix_board(&self, mix: &mut [f32]) {
+        let Ok(mut q) = self.board.lock() else { return };
+        for (data, pos) in q.iter_mut() {
+            for (m, s) in mix.iter_mut().zip(&data[*pos..]) {
+                *m += s;
+            }
+            *pos = (*pos + mix.len()).min(data.len());
+        }
+        q.retain(|(data, pos)| *pos < data.len());
+    }
+    /// Volume que j'ai choisi pour cette personne.
+    pub fn user_volume(&self, id: ClientId) -> f32 {
+        let volumes = self.user_volume.lock();
+        volumes.map_or(1.0, |v| v.get(&id).copied().unwrap_or(1.0))
+    }
+    pub fn set_user_volume(&self, id: ClientId, volume: f32) {
+        if let Ok(mut v) = self.user_volume.lock() {
+            v.insert(id, volume);
+        }
+    }
+    pub fn voice_volume(&self) -> f32 {
+        f32::from_bits(self.voice_volume_bits.load(Ordering::Relaxed))
+    }
+    pub fn set_voice_volume(&self, v: f32) {
+        self.voice_volume_bits
+            .store(v.clamp(0.0, 2.0).to_bits(), Ordering::Relaxed);
     }
     pub fn set_volume(&self, v: f32) {
         self.volume_bits
@@ -227,6 +370,8 @@ impl VoiceRx {
                 w.remove(&pkt.sender);
             } else {
                 w.insert(pkt.sender, Instant::now());
+                let last = &self.controls.whisper.last_in;
+                last.store(pkt.sender, Ordering::Relaxed);
             }
         }
         let mut speakers = self.speakers.lock().unwrap();
@@ -725,9 +870,10 @@ fn capture_thread(
         };
         // Chuchoter passe avant le reste : tant que la touche est tenue, la
         // voix ne va qu'à la personne choisie.
-        let mut whisper = controls.whisper_down.load(Ordering::Relaxed)
-            && controls.whisper_armed.load(Ordering::Relaxed);
-        let mut send = (wants || whisper) && !controls.muted.load(Ordering::Relaxed);
+        let state = controls.whisper.state();
+        let mut whisper = state == Some(true);
+        let mut send =
+            (wants || whisper) && state != Some(false) && !controls.muted.load(Ordering::Relaxed);
         if was_sending && send && whisper != was_whisper {
             // On change de destinataire : cette trame termine d'abord la
             // prise de parole précédente, la suivante ouvre la nouvelle.
@@ -774,7 +920,9 @@ fn capture_thread(
             }
         }
         was_sending = send;
-        controls.transmitting.store(send, Ordering::Relaxed);
+        if controls.transmitting.swap(send, Ordering::Relaxed) != send {
+            controls.changed();
+        }
     }
 }
 
@@ -858,6 +1006,7 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
                 .lock()
                 .map(|v| v.clone())
                 .unwrap_or_default();
+            let voices = controls.voice_volume();
             let share_volumes = controls
                 .share_volume
                 .lock()
@@ -869,8 +1018,12 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
                 let Some(talking) = s.render(&mut voice, &controls) else {
                     continue;
                 };
-                let volumes = if *share { &share_volumes } else { &volumes };
-                let vol = volumes.get(id).copied().unwrap_or(1.0);
+                let (volumes, all) = if *share {
+                    (&share_volumes, 1.0)
+                } else {
+                    (&volumes, voices)
+                };
+                let vol = volumes.get(id).copied().unwrap_or(1.0) * all;
                 if talking {
                     if *share { &mut sounding } else { &mut active }.insert(*id);
                 }
@@ -883,13 +1036,18 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
             && *s != active
         {
             s.clone_from(&active);
+            drop(s);
+            controls.changed();
         }
         if let Ok(mut s) = controls.share_sound.lock()
             && *s != sounding
         {
             s.clone_from(&sounding);
+            drop(s);
+            controls.changed();
         }
 
+        controls.mix_board(&mut mix);
         let gain = if controls.deafened.load(Ordering::Relaxed) {
             0.0
         } else {

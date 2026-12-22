@@ -68,6 +68,15 @@ impl Friend {
     }
 }
 
+/// Touche qui chuchote à une personne, toujours la même.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhisperKey {
+    pub identity: String,
+    /// Pseudo au moment du choix, pour s'y retrouver dans les réglages.
+    pub name: String,
+    pub key: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -82,8 +91,10 @@ pub struct Settings {
     pub output_device: Option<String>,
     /// Code de touche virtuelle Windows pour « appuyer pour parler ».
     pub ptt_key: u32,
-    /// Touche à maintenir pour chuchoter (0 = aucune).
-    pub whisper_key: u32,
+    /// Touche pour chuchoter à la dernière personne qui m'a chuchoté (0 = aucune).
+    pub reply_key: u32,
+    /// Touches pour chuchoter à une personne précise.
+    pub whisper_keys: Vec<WhisperKey>,
     pub share_height: u32,
     pub share_fps: u32,
     /// Masquer l'aperçu de mon propre partage (il n'est alors plus calculé).
@@ -132,6 +143,21 @@ pub struct Settings {
     pub poke_speech: bool,
     /// Dernière voix choisie pour mes pokes (0 = aucune).
     pub poke_voice: u8,
+    /// Volume de toutes les voix d'un coup, et du soundboard.
+    pub voice_volume: f32,
+    pub board_volume: f32,
+    /// Volume choisi pour chaque personne et pour son partage d'écran, par
+    /// identité (seulement ce qui diffère de 100 %).
+    pub user_volumes: BTreeMap<String, f32>,
+    pub share_volumes: BTreeMap<String, f32>,
+    /// Le panneau de droite montre la description du canal, pas les membres.
+    pub side_info: bool,
+    /// Mon profil a été réglé au moins une fois (sinon celui que le serveur
+    /// connaît déjà n'est pas remplacé).
+    pub profile_set: bool,
+    /// Nom du fichier de mon image de profil (il contient son condensé).
+    pub avatar: String,
+    pub about: String,
 }
 
 impl Default for Settings {
@@ -151,8 +177,10 @@ impl Default for Settings {
             bitrate: 48_000,
             input_device: None,
             output_device: None,
-            ptt_key: 0xA3, // Ctrl droit
-            whisper_key: 0,
+            // Ctrl droit ; F9 là où l'on ne reçoit pas les touches seules.
+            ptt_key: if cfg!(windows) { 0xA3 } else { 0x78 },
+            reply_key: 0,
+            whisper_keys: Vec::new(),
             share_height: 1080,
             share_fps: 15,
             hide_share_preview: false,
@@ -181,6 +209,14 @@ impl Default for Settings {
             giphy_key: String::new(),
             poke_speech: true,
             poke_voice: 1,
+            voice_volume: 1.0,
+            board_volume: 0.7,
+            user_volumes: BTreeMap::new(),
+            share_volumes: BTreeMap::new(),
+            side_info: false,
+            profile_set: false,
+            avatar: String::new(),
+            about: String::new(),
         }
     }
 }
@@ -217,9 +253,14 @@ impl Settings {
         s.input_device = None;
         s.output_device = None;
         s.ptt_key = d.ptt_key;
-        s.whisper_key = d.whisper_key;
+        s.reply_key = d.reply_key;
+        s.whisper_keys = d.whisper_keys;
         s.volume = d.volume;
         s.vad_db = d.vad_db;
+        s.voice_volume = d.voice_volume;
+        s.board_volume = d.board_volume;
+        s.user_volumes = d.user_volumes;
+        s.share_volumes = d.share_volumes;
         s.stage_layout = d.stage_layout;
         s.stage_height = d.stage_height;
         s.sync_devices = false;
@@ -245,9 +286,14 @@ impl Settings {
         r.input_device = self.input_device.clone();
         r.output_device = self.output_device.clone();
         r.ptt_key = self.ptt_key;
-        r.whisper_key = self.whisper_key;
+        r.reply_key = self.reply_key;
+        r.whisper_keys = self.whisper_keys.clone();
         r.volume = self.volume;
         r.vad_db = self.vad_db;
+        r.voice_volume = self.voice_volume;
+        r.board_volume = self.board_volume;
+        r.user_volumes = self.user_volumes.clone();
+        r.share_volumes = self.share_volumes.clone();
         r.stage_layout = self.stage_layout;
         r.stage_height = self.stage_height;
         r.language = self.language.clone();

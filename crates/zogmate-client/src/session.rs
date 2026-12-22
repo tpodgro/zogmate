@@ -20,22 +20,32 @@ use zogmate_proto::{
     encode_screen_frame, guess_mime, read_msg, read_screen_frame_raw, sanitize_filename, write_msg,
 };
 
+/// À quoi servira un fichier déposé sans être publié.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Deposit {
+    /// Image du serveur (administrateur).
+    Icon,
+    Banner,
+    /// Mon image de profil.
+    Avatar,
+    /// Son du soundboard.
+    Sound,
+}
+
 pub enum Command {
     /// Message de contrôle simple (rejoindre un canal, chat, modération…).
     Send(ClientMsg),
+    /// Choisit à qui vont mes chuchotements (voir [`whisper`]).
+    Whisper(Option<ClientId>),
     /// Envoie un fichier puis le publie dans le chat.
     SendFile {
         target: ChatTarget,
         path: PathBuf,
         text: String,
     },
-    /// Envoie l'image du serveur (administrateur) : le fichier est déposé
-    /// sans être publié dans le chat.
-    UploadIcon {
-        path: PathBuf,
-    },
-    /// Dépose l'image d'une bannière, sans la publier dans le chat.
-    UploadBanner {
+    /// Dépose un fichier sur le serveur sans le publier dans le chat.
+    Upload {
+        kind: Deposit,
         path: PathBuf,
     },
     /// Télécharge un fichier vers `dest`.
@@ -72,10 +82,11 @@ pub enum Event {
     UploadDone {
         id: u64,
     },
-    /// L'image du serveur est déposée : reste à l'enregistrer dans les réglages.
-    IconUploaded(FileInfo),
-    /// L'image d'une bannière est déposée : reste à l'enregistrer.
-    BannerUploaded(FileInfo),
+    /// Un fichier est déposé : reste à dire au serveur à quoi il sert.
+    Deposited {
+        kind: Deposit,
+        file: FileInfo,
+    },
     DownloadDone {
         id: u64,
         file: FileInfo,
@@ -191,6 +202,11 @@ impl Session {
         let _ = self.cmd.send(cmd);
     }
 
+    /// Pour envoyer des commandes depuis un autre fil.
+    pub fn sender(&self) -> mpsc::UnboundedSender<Command> {
+        self.cmd.clone()
+    }
+
     pub fn msg(&self, msg: ClientMsg) {
         self.send(Command::Send(msg));
     }
@@ -207,6 +223,17 @@ impl Drop for Session {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+    }
+}
+
+/// Dit au serveur à qui vont mes chuchotements, s'il ne le sait pas déjà.
+pub fn whisper(
+    controls: &Controls,
+    link: &mpsc::UnboundedSender<Command>,
+    target: Option<ClientId>,
+) {
+    if controls.whisper.ask(target.unwrap_or(0)) {
+        let _ = link.send(Command::Whisper(target));
     }
 }
 
@@ -320,6 +347,8 @@ async fn run(
     });
     ctx.emit(Event::Server(welcome));
 
+    let controls = params.controls.clone();
+    controls.whisper.reset();
     // Audio (les flux cpal doivent rester sur ce thread).
     let audio = match audio::start(params.audio, params.controls.clone(), conn.clone()) {
         Ok(a) => Some(a),
@@ -375,12 +404,26 @@ async fn run(
     let reason = loop {
         tokio::select! {
             msg = srv_rx.recv() => match msg {
+                Some(Ok(Some(ServerMsg::WhisperTo { target }))) => {
+                    controls.whisper.answered(target.unwrap_or(0));
+                }
                 Some(Ok(Some(m))) => ctx.emit(Event::Server(m)),
                 _ => break close_reason(&conn),
             },
             cmd = cmd_rx.recv() => match cmd {
                 None | Some(Command::Disconnect) => break String::new(),
                 Some(Command::Send(m)) => { let _ = out_tx.send(m); }
+                Some(Command::Whisper(target)) => {
+                    let _ = out_tx.send(ClientMsg::SetWhisper { target });
+                    if protocol < 11 {
+                        // Ce serveur ne répond pas : on lui laisse le temps.
+                        let controls = controls.clone();
+                        tokio::spawn(async move {
+                            tokio::time::sleep(Duration::from_millis(250)).await;
+                            controls.whisper.answered(target.unwrap_or(0));
+                        });
+                    }
+                }
                 Some(Command::SendFile { target, path, text }) => {
                     let id = ctx.next_transfer.fetch_add(1, Ordering::Relaxed);
                     let (conn, ctx, out_tx) = (conn.clone(), ctx.clone(), out_tx.clone());
@@ -395,11 +438,7 @@ async fn run(
                         }
                     });
                 }
-                Some(cmd @ (Command::UploadIcon { .. } | Command::UploadBanner { .. })) => {
-                    let banner = matches!(cmd, Command::UploadBanner { .. });
-                    let (Command::UploadIcon { path } | Command::UploadBanner { path }) = cmd else {
-                        continue;
-                    };
+                Some(Command::Upload { kind, path }) => {
                     let id = ctx.next_transfer.fetch_add(1, Ordering::Relaxed);
                     let (conn, ctx) = (conn.clone(), ctx.clone());
                     tokio::spawn(async move {
@@ -407,11 +446,7 @@ async fn run(
                         match upload(&conn, &ctx, id, &path).await {
                             Ok(info) => {
                                 ctx.emit(Event::UploadDone { id });
-                                ctx.emit(if banner {
-                                    Event::BannerUploaded(info)
-                                } else {
-                                    Event::IconUploaded(info)
-                                });
+                                ctx.emit(Event::Deposited { kind, file: info });
                             }
                             Err(e) => ctx.emit(Event::TransferFailed { id, name, error: format!("{e:#}") }),
                         }

@@ -11,7 +11,7 @@ use eframe::egui::{self, Color32, RichText};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use zogmate_client::session::Command;
+use zogmate_client::session::{Command, Deposit};
 use zogmate_proto::{
     Banner, BannerRef, ChannelId, ChatMessage, ChatTarget, ClientMsg, FileInfo, MessageLink, Role,
     ServerMsg,
@@ -20,7 +20,7 @@ use zogmate_proto::{
 /// Réactions proposées d'un clic sur un message.
 const QUICK_REACTIONS: [&str; 4] = ["👍", "❤️", "😂", "😮"];
 /// Un second clic dans ce délai entre dans le canal au lieu de le lire.
-const DOUBLE_CLICK: Duration = Duration::from_millis(350);
+pub const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 const MAX_TEXT: usize = 2000;
 
 /// État du tchat propre à l'affichage.
@@ -151,43 +151,10 @@ pub fn paint_cover(
     rect: egui::Rect,
     radius: u8,
 ) -> bool {
-    let Some(size) = image_size(ui, images, file) else {
-        return false;
-    };
-    let scale = (rect.width() / size.x).max(rect.height() / size.y);
-    let seen = rect.size() / (size * scale);
-    let uv = egui::Rect::from_center_size(egui::pos2(0.5, 0.5), seen);
-    if let Some(ImgState::Ready(bytes)) = images.get(&file.id) {
-        egui::Image::from_bytes(image_uri(file), bytes.clone())
-            .uv(uv)
-            .maintain_aspect_ratio(false)
-            .corner_radius(radius)
-            .paint_at(ui, rect);
+    match images.get(&file.id) {
+        Some(ImgState::Ready(picture)) => picture.cover(ui, rect, radius),
+        _ => false,
     }
-    true
-}
-
-/// L'extension dans l'adresse fait jouer les GIF et WebP animés.
-pub fn image_uri(file: &FileInfo) -> String {
-    let ext = match file.mime.as_str() {
-        "image/gif" => ".gif",
-        "image/webp" => ".webp",
-        _ => "",
-    };
-    format!("bytes://{}{ext}", file.id)
-}
-
-fn image_size(
-    ui: &egui::Ui,
-    images: &HashMap<String, ImgState>,
-    file: &FileInfo,
-) -> Option<egui::Vec2> {
-    let Some(ImgState::Ready(bytes)) = images.get(&file.id) else {
-        return None;
-    };
-    egui::Image::from_bytes(image_uri(file), bytes.clone())
-        .load_and_calc_size(ui, egui::Vec2::splat(4096.0))
-        .filter(|s| s.x > 0.0 && s.y > 0.0)
 }
 
 /// Prépare une bannière : une image fixe trop grande est réduite, un GIF part
@@ -225,6 +192,24 @@ pub fn prepare_banner(source: &std::path::Path) -> Result<PathBuf, String> {
         Ok(m) if m.len() > max => Err(tr("cette image est trop lourde").to_string()),
         _ => Ok(path),
     }
+}
+
+/// Rend l'image de l'auteur cliquable, pour ouvrir sa carte.
+fn clickable(ui: &egui::Ui, r: &egui::Response, message: u64) -> bool {
+    let id = ui.id().with(("auteur", message));
+    let r = ui.interact(r.rect, id, egui::Sense::click());
+    if r.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    r.clicked()
+}
+
+fn card_of(m: &ChatMessage, anchor: egui::Rect) -> Action {
+    Action::Card(super::profile::Card {
+        identity: m.from_identity.clone(),
+        name: m.from_name.clone(),
+        anchor,
+    })
 }
 
 /// Première ligne d'un message, pour une citation.
@@ -574,6 +559,10 @@ impl App {
         self.page = Page::Server;
         let locked = self.needs_password(ch);
         let Some(v) = &mut self.view else { return };
+        if !v.reads(ch) && v.modern && v.locked_out(ch) {
+            self.toast(tr(crate::rules::LOCKED), true);
+            return;
+        }
         if v.reads(ch) {
             v.tab = ChatTab::Channel(ch);
             if let Some(log) = v.logs.get_mut(&ch) {
@@ -682,14 +671,13 @@ impl App {
         let Some(v) = &self.view else { return };
         let mut go: Option<ChatTab> = None;
         let mut close: Option<ChatTab> = None;
-        let mut toggle_people = false;
+        let mut side = None;
         let shown = self.chat.shown_tab.replace(v.tab);
         let row = egui::vec2(ui.available_width(), 34.0);
         let center = egui::Layout::left_to_right(egui::Align::Center);
         ui.allocate_ui_with_layout(row, center, |ui| {
             ui.set_height(34.0);
-            let on = self.settings.show_people;
-            let bar_w = (ui.available_width() - 38.0).max(80.0);
+            let bar_w = (ui.available_width() - 72.0).max(80.0);
             ui.allocate_ui_with_layout(
                 egui::vec2(bar_w, 34.0),
                 egui::Layout::top_down(egui::Align::Min),
@@ -788,20 +776,15 @@ impl App {
                         });
                 },
             );
-            let tip = if on {
-                tr("Masquer la liste des membres")
-            } else {
-                tr("Afficher la liste des membres")
-            };
-            if icons::button_with(ui, icons::PEOPLE, tip, 30.0, None, on).clicked() {
-                toggle_people = true;
-            }
+            ui.spacing_mut().item_spacing.x = 4.0;
+            side = self.side_buttons(ui);
         });
         let (line, _) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
         ui.painter().rect_filled(line, 0.0, p.line);
-        if toggle_people {
-            self.settings.show_people = !self.settings.show_people;
+        if let Some((open, info)) = side {
+            self.settings.show_people = open;
+            self.settings.side_info = info;
             self.settings.save();
         }
         if let Some(tab) = go
@@ -843,15 +826,19 @@ impl App {
             ChatTab::Dm(_) => None,
         };
         let Some(b) = banner else { return };
+        if self.banner_beside() {
+            return;
+        }
         // Les messages passent d'abord : pas de bannière sous un partage d'écran.
         let room = ui.available_height();
         if room < 340.0 {
             return;
         }
         let width = ui.available_width();
-        let Some(size) = image_size(ui, &self.images, &b.image) else {
+        let Some(ImgState::Ready(picture)) = self.images.get(&b.image.id) else {
             return;
         };
+        let size = picture.size;
         let height = (width * size.y / size.x)
             .min(room * 0.28)
             .clamp(56.0, 190.0);
@@ -964,7 +951,13 @@ impl App {
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
                                     ui.horizontal(|ui| {
-                                        avatar(ui, &m.from_name, 24.0, false);
+                                        avatar(
+                                            ui,
+                                            &m.from_name,
+                                            v.face(&m.from_identity),
+                                            24.0,
+                                            false,
+                                        );
                                         ui.vertical(|ui| {
                                             ui.spacing_mut().item_spacing.y = 0.0;
                                             let width = (ui.available_width() - 64.0).max(60.0);
@@ -1037,7 +1030,9 @@ impl App {
             .frame(egui::Frame::NONE)
             .show_inside(ui, |ui| {
                 ui.add_space(4.0);
-                for t in self.transfers.values() {
+                // Les petites images reçues (profils, bannières) passent sans bruit.
+                let small = zogmate_proto::MAX_AVATAR_BYTES;
+                for t in self.transfers.values().filter(|t| t.upload || t.total > small) {
                     let frac = if t.total == 0 {
                         1.0
                     } else {
@@ -1232,7 +1227,13 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
             };
             let pins = v.pins.get(&place);
             let chat = &mut self.chat;
-            let pointer = ui.ctx().pointer_hover_pos();
+            // Rien ne réagit sous une fenêtre ouverte par-dessus la discussion.
+            let tools_layer =
+                egui::LayerId::new(egui::Order::Foreground, egui::Id::new("msg_tools"));
+            let pointer = ui.ctx().pointer_hover_pos().filter(|pos| {
+                let top = ui.ctx().layer_id_at(*pos);
+                top.is_none_or(|l| l == ui.layer_id() || l == tools_layer)
+            });
             let mut hovered_msg: Option<(egui::Rect, &ChatMessage)> = None;
             // Le sélecteur de réaction ouvert garde les outils de son message.
             let held = self
@@ -1284,7 +1285,11 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
                         if grouped {
                             ui.add_space(38.0 + ui.spacing().item_spacing.x);
                         } else {
-                            avatar(ui, &m.from_name, 38.0, false);
+                            let face = v.face(&m.from_identity);
+                            let r = avatar(ui, &m.from_name, face, 38.0, false);
+                            if clickable(ui, &r, m.id) {
+                                msg_actions.push(card_of(m, r.rect));
+                            }
                         }
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 2.0;
@@ -1295,13 +1300,16 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
                                         egui::FontFamily::Name("bold".into()),
                                     );
                                     let color = name_color(&m.from_name);
-                                    emoji::line(
+                                    let r = emoji::line(
                                         ui,
                                         &m.from_name,
                                         font,
                                         color,
-                                        egui::Sense::hover(),
+                                        egui::Sense::click(),
                                     );
+                                    if r.clicked() && !m.from_identity.is_empty() {
+                                        msg_actions.push(card_of(m, r.rect));
+                                    }
                                     ui.label(RichText::new(fmt_time(m.time)).color(p.dim).small());
                                 });
                             }
@@ -1605,7 +1613,10 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
         });
         let Some(source) = picked else { return };
         match prepare_banner(&source) {
-            Ok(path) => self.cmd(Command::UploadBanner { path }),
+            Ok(path) => self.cmd(Command::Upload {
+                kind: Deposit::Banner,
+                path,
+            }),
             Err(e) => self.toast(capitalize(&tf!("image refusée : {}", e)), true),
         }
     }

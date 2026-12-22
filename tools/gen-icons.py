@@ -105,6 +105,8 @@ ICONS = {
     "REPLY": ("reply", 1, "répondre"),
     "POWER": ("power_settings_new", 0, "démarrer"),
     "MOVE": ("drag_indicator", 0, "déplacer"),
+    "QUIET": ("do_not_disturb_on", 1, "ne pas déranger"),
+    "LOCKED": ("lock_person", 1, "canal verrouillé"),
 }
 
 

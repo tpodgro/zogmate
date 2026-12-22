@@ -945,10 +945,17 @@ impl App {
                 new_volume = Some(if muted { 1.0 } else { 0.0 });
             }
         }
-        if let Some(v) = new_volume
-            && let Ok(mut m) = self.controls.share_volume.lock()
-        {
-            m.insert(id, v);
+        if let Some(vol) = new_volume {
+            if let Ok(mut m) = self.controls.share_volume.lock() {
+                m.insert(id, vol);
+            }
+            let identity = self
+                .view
+                .as_ref()
+                .and_then(|v| v.clients.get(&id))
+                .map(|c| c.identity.clone())
+                .unwrap_or_default();
+            self.remember_volume(&identity, vol, true);
         }
 
         if matches!(act, TileAct::None) {

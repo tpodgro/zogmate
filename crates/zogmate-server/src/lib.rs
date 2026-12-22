@@ -60,6 +60,20 @@ pub fn start(cfg: &config::Config, data_dir: &Path) -> Result<Running> {
             }
         });
     }
+    {
+        // Personnes inactives : une vérification de temps en temps suffit.
+        let server = Arc::downgrade(&server);
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(15));
+            loop {
+                tick.tick().await;
+                match server.upgrade() {
+                    Some(server) => server.sweep_idle(),
+                    None => return,
+                }
+            }
+        });
+    }
     let mut web_port = None;
     let web_trusted_cert = cfg.web_cert.is_some();
     if cfg.web {

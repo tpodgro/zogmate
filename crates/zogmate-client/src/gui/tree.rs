@@ -3,7 +3,8 @@
 use super::i18n::tr;
 use super::theme::{self, pal};
 use super::{
-    Action, DragUser, ServerView, avatar_color, can_move, emoji, icons, initials, user_menu,
+    Action, DragUser, ServerView, board, can_move, chat, emoji, icons, paint_avatar, profile,
+    user_menu,
 };
 use eframe::egui::{self, Color32, FontFamily, FontId};
 use std::collections::HashSet;
@@ -240,6 +241,16 @@ impl<'a> Tree<'a> {
         if ch.has_password {
             mark(icons::LOCK, p.dim);
         }
+        let locked = v.lock(ch.id).is_some();
+        if locked {
+            mark(
+                icons::LOCKED,
+                if v.locked_out(ch.id) { p.red } else { p.gold },
+            );
+        }
+        if v.quiet(ch.id) {
+            mark(icons::QUIET, p.dim);
+        }
         if open {
             mark(icons::HEARING, if listened { p.accent } else { p.dim });
         }
@@ -270,6 +281,18 @@ impl<'a> Tree<'a> {
                 "Écoute ouverte : clic droit pour l'écouter sans y entrer",
             ));
         }
+        if locked {
+            hint.push('\n');
+            hint.push_str(if v.locked_out(ch.id) {
+                tr("Verrouillé : votre rôle ne permet pas d'y entrer")
+            } else {
+                tr("Verrouillé, mais votre rôle permet d'y entrer")
+            });
+        }
+        if v.quiet(ch.id) {
+            hint.push('\n');
+            hint.push_str(tr("Ne pas déranger : pas de poke venu d'un autre canal"));
+        }
         let r = if dragging {
             r
         } else {
@@ -280,9 +303,28 @@ impl<'a> Tree<'a> {
             };
             emoji::tip(r, topic)
         };
-        if r.double_clicked() {
-            actions.push(Action::Join(ch.id));
-        } else if r.clicked() {
+        // Deux appuis sur la même ligne y font entrer, dès le second, sans
+        // attendre le relâchement ni exiger que la souris n'ait pas bougé.
+        let key = egui::Id::new("canal-appuye");
+        let now = std::time::Instant::now();
+        type Press = (ChannelId, std::time::Instant);
+        if r.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
+            let last = ui.data(|d| d.get_temp::<Press>(key));
+            if last.is_some_and(|(c, at)| c == ch.id && now - at < chat::DOUBLE_CLICK) {
+                ui.data_mut(|d| d.remove::<Press>(key));
+                actions.push(Action::Join(ch.id));
+            } else {
+                ui.data_mut(|d| d.insert_temp(key, (ch.id, now)));
+            }
+        }
+        // Un simple clic l'ouvre, même si la souris a glissé de quelques
+        // points (un administrateur peut alors avoir commencé à le déplacer).
+        let let_go = r.clicked() || (r.drag_stopped() && r.contains_pointer());
+        if let_go
+            && ui
+                .data(|d| d.get_temp::<Press>(key))
+                .is_some_and(|p| p.0 == ch.id)
+        {
             actions.push(Action::Read(ch.id));
         }
         r.context_menu(|ui| {
@@ -331,6 +373,9 @@ impl<'a> Tree<'a> {
                     actions.push(Action::SetOpenListen(ch.id, on));
                     ui.close();
                 }
+            }
+            if v.social && edit {
+                v.rule_menu(ui, ch.id, actions);
             }
             if edit && icons::item(ui, icons::EDIT, tr("Modifier le canal…")).clicked() {
                 actions.push(Action::EditChannel(ch.id));
@@ -445,14 +490,10 @@ impl<'a> Tree<'a> {
         let y = row.center().y;
         let center = egui::pos2(row.left() + 18.0, y);
         let painter = ui.painter();
-        painter.circle_filled(center, 12.0, avatar_color(&c.nickname).gamma_multiply(fade));
-        painter.text(
-            center,
-            egui::Align2::CENTER_CENTER,
-            initials(&c.nickname).chars().take(1).collect::<String>(),
-            bold(11.0),
-            Color32::WHITE.gamma_multiply(fade),
-        );
+        paint_avatar(ui, center, 12.0, &c.nickname, v.face(&c.identity));
+        if carried {
+            painter.circle_filled(center, 12.0, p.panel.gamma_multiply(0.65));
+        }
         if talking {
             painter.circle_stroke(center, 13.5, egui::Stroke::new(2.0_f32, p.green));
         }
@@ -488,7 +529,7 @@ impl<'a> Tree<'a> {
         } else if c.role == Role::Moderator {
             mark(icons::SHIELD, p.accent);
         }
-        if c.role > Role::Member {
+        if v.key_of(c) > 0 {
             states.push("");
         }
         if self.friends.contains(&c.identity) {
@@ -506,6 +547,16 @@ impl<'a> Tree<'a> {
             painter.galley(pill.center() - galley.size() / 2.0, galley, Color32::WHITE);
             right -= w + 6.0;
             live = Some(pill);
+        }
+        // Il vient de jouer un son : son émoji, un court instant.
+        if let Some((face, at)) = v.played.get(&c.id)
+            && let Some(left) = board::SHOWN.checked_sub(at.elapsed())
+        {
+            let spot =
+                egui::Rect::from_center_size(egui::pos2(right - 10.0, y), egui::Vec2::splat(18.0));
+            emoji::paint_named(ui, face, spot, Color32::WHITE);
+            right -= 24.0;
+            ui.ctx().request_repaint_after(left);
         }
         let ink = if talking { p.strong } else { p.text };
         let font = if is_me {
@@ -530,7 +581,7 @@ impl<'a> Tree<'a> {
             tip.push('\n');
             tip.push_str(if s.is_empty() { "" } else { s });
             if s.is_empty() {
-                tip.push_str(&v.role_name(c.role));
+                tip.push_str(&v.role_name(v.key_of(c)));
             }
         }
         tip.push('\n');
@@ -539,14 +590,24 @@ impl<'a> Tree<'a> {
         } else if c.sharing && !is_me {
             tr("Entrez dans son canal pour regarder son écran")
         } else if is_me {
-            tr("Glissez-vous sur un canal pour y entrer")
+            tr("Cliquez pour voir votre profil. Glissez-vous sur un canal pour y entrer")
         } else if movable {
-            tr("Double-clic : message privé. Glissez cette personne sur un canal pour la déplacer")
+            tr("Clic : profil. Double-clic : message privé. Glissez cette personne sur un canal pour la déplacer")
         } else {
-            tr("Double-clic : message privé")
+            tr("Clic : profil. Double-clic : message privé")
         });
         let r = emoji::tip(r, tip);
+        let card = || {
+            Action::Card(profile::Card {
+                identity: c.identity.clone(),
+                name: c.nickname.clone(),
+                anchor: row,
+            })
+        };
         if is_me {
+            if r.clicked() {
+                actions.push(card());
+            }
             r.context_menu(|ui| {
                 if icons::item(ui, icons::EDIT, tr("Changer de pseudo…")).clicked() {
                     actions.push(Action::Rename);
@@ -561,6 +622,8 @@ impl<'a> Tree<'a> {
             actions.push(Action::Watch(c.id));
         } else if r.double_clicked() {
             actions.push(Action::OpenDm(c.id));
+        } else if r.clicked() {
+            actions.push(card());
         }
         r.context_menu(|ui| user_menu(ui, v, c, self.controls, self.friends, actions));
     }
@@ -618,7 +681,14 @@ impl<'a> Tree<'a> {
 }
 
 /// Étiquette qui suit le pointeur : ce qu'on déplace, et ce qui va se passer.
-fn ghost(ctx: &egui::Context, id: &str, icon: Option<&str>, name: &str, hint: &str) {
+fn ghost(
+    ctx: &egui::Context,
+    id: &str,
+    icon: Option<&str>,
+    face: Option<&super::pictures::Picture>,
+    name: &str,
+    hint: &str,
+) {
     let Some(pos) = ctx.pointer_interact_pos() else {
         return;
     };
@@ -641,7 +711,7 @@ fn ghost(ctx: &egui::Context, id: &str, icon: Option<&str>, name: &str, hint: &s
                                 ui.label(icons::text_sized(icon, "", 14.0, Some(p.accent)));
                             }
                             None => {
-                                super::avatar(ui, name, 22.0, false);
+                                super::avatar(ui, name, face, 22.0, false);
                             }
                         }
                         ui.vertical(|ui| {
@@ -666,7 +736,8 @@ pub fn user_ghost(ctx: &egui::Context, v: &ServerView) {
         } else {
             tr("Déposez sur un canal")
         };
-        ghost(ctx, "drag_user", None, &c.nickname, hint);
+        let face = v.face(&c.identity);
+        ghost(ctx, "drag_user", None, face, &c.nickname, hint);
     }
 }
 
@@ -679,6 +750,6 @@ pub fn channel_ghost(ctx: &egui::Context, v: &ServerView) {
         } else {
             icons::VOLUME
         };
-        ghost(ctx, "drag_channel", Some(icon), &c.name, "");
+        ghost(ctx, "drag_channel", Some(icon), None, &c.name, "");
     }
 }
