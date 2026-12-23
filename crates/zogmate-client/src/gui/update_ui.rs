@@ -14,6 +14,16 @@ use zogmate_client::update::{self, Kind, Release};
 /// Délai entre deux vérifications quand l'application reste ouverte.
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
 
+/// Au lancement, on n'attend pas la réponse de GitHub plus longtemps.
+const START_WAIT: Duration = Duration::from_secs(3);
+
+/// Où en est la mise à jour faite au lancement.
+enum Startup {
+    Pending,
+    Since(Instant),
+    Done,
+}
+
 enum Msg {
     Checked(Result<Option<Release>, String>),
     Downloaded(Result<std::path::PathBuf, String>),
@@ -39,6 +49,7 @@ pub(super) struct UpdateUi {
     checking: bool,
     /// « Plus tard » : le bandeau reste caché jusqu'au prochain lancement.
     later: bool,
+    startup: Startup,
     /// Résultat de la dernière vérification, pour les réglages.
     note: Option<(String, bool)>,
 }
@@ -52,6 +63,7 @@ impl Default for UpdateUi {
             last_check: None,
             checking: false,
             later: false,
+            startup: Startup::Pending,
             note: None,
         }
     }
@@ -79,6 +91,7 @@ impl UpdateUi {
                         page: update::RELEASES_PAGE.into(),
                         installer: None,
                         size: 0,
+                        sha256: None,
                     })),
                     Err(_) => result,
                 };
@@ -122,6 +135,13 @@ impl App {
         if self.settings.check_updates && due {
             u.check(ctx);
         }
+        self.update_poll(ctx);
+        self.ui_update_banner(ctx);
+    }
+
+    /// Suit la vérification et le téléchargement en cours.
+    fn update_poll(&mut self, ctx: &egui::Context) {
+        let u = &mut self.updates;
         while let Some(msg) = u.rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             match msg {
                 Msg::Checked(result) => {
@@ -146,6 +166,12 @@ impl App {
                     let State::Downloading(release, _) = std::mem::take(&mut u.state) else {
                         continue;
                     };
+                    if result.is_ok() {
+                        // Si l'installation échoue, le prochain lancement ne
+                        // la retente pas tout seul : pas de boucle.
+                        self.settings.update_tried = release.version.clone();
+                        self.settings.save();
+                    }
                     let launched = result.and_then(|path| {
                         update::launch_installer(&path).map_err(|e| format!("{e:#}"))
                     });
@@ -161,7 +187,62 @@ impl App {
                 }
             }
         }
-        self.ui_update_banner(ctx);
+    }
+
+    /// Au lancement, avant tout le reste : cherche une version plus récente,
+    /// l'installe et relance. Renvoie vrai tant que cet écran occupe la fenêtre.
+    pub(super) fn update_at_start(&mut self, ctx: &egui::Context) -> bool {
+        let since = match self.updates.startup {
+            Startup::Done => return false,
+            Startup::Since(t) => t,
+            Startup::Pending => {
+                // Ouverte par un lien d'invitation : on rejoint d'abord.
+                if self.updates.kind != Kind::Installed
+                    || !self.settings.check_updates
+                    || !self.settings.auto_update
+                    || self.auto_connect
+                {
+                    self.updates.startup = Startup::Done;
+                    return false;
+                }
+                let now = Instant::now();
+                self.updates.startup = Startup::Since(now);
+                self.updates.check(ctx);
+                now
+            }
+        };
+        self.update_poll(ctx);
+        let u = &mut self.updates;
+        let mut done = match &u.state {
+            State::Idle => !u.checking || since.elapsed() >= START_WAIT,
+            State::Available(r)
+                if r.installer.is_none() || r.version == self.settings.update_tried =>
+            {
+                true
+            }
+            State::Available(r) => {
+                let release = r.clone();
+                u.download(release, ctx);
+                false
+            }
+            State::Downloading(..) | State::Installing => false,
+            State::Failed(..) => true,
+        };
+        if !done {
+            done = splash(ctx, self.logo.id(), &u.state);
+            if done && let State::Downloading(release, _) = std::mem::take(&mut u.state) {
+                // « Plus tard » : le téléchargement s'arrête là, le bandeau
+                // reste caché jusqu'au prochain lancement.
+                u.rx = None;
+                u.state = State::Available(release);
+                u.later = true;
+            }
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        if done {
+            u.startup = Startup::Done;
+        }
+        !done
     }
 
     fn ui_update_banner(&mut self, ctx: &egui::Context) {
@@ -223,7 +304,7 @@ impl App {
                                     let _ = open::that(&release.page);
                                 }
                             }
-                            if auto {
+                            if auto && matches!(u.state, State::Available(_)) {
                                 ui.label(
                                     RichText::new(tr(
                                         "L'application se ferme, se met à jour puis se relance.",
@@ -269,8 +350,55 @@ impl App {
     }
 }
 
+/// L'écran du lancement : le logo, ce qui se passe, l'avancement. Renvoie vrai
+/// si « Plus tard » a été cliqué.
+fn splash(ctx: &egui::Context, logo: egui::TextureId, state: &State) -> bool {
+    let p = pal();
+    let mut later = false;
+    egui::CentralPanel::default()
+        .frame(egui::Frame::new().fill(p.panel))
+        .show(ctx, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.add_space((ui.available_height() / 2.0 - 120.0).max(20.0));
+                ui.add(egui::Image::new((logo, egui::Vec2::splat(96.0))));
+                ui.add_space(18.0);
+                match state {
+                    State::Downloading(release, received) => {
+                        ui.label(bold(
+                            tf!("Téléchargement de Zogmate {}…", release.version),
+                            16.0,
+                        ));
+                        ui.add_space(10.0);
+                        let done = received.load(Ordering::Relaxed) as f32;
+                        ui.add(
+                            egui::ProgressBar::new(done / release.size.max(1) as f32)
+                                .desired_width(280.0)
+                                .desired_height(8.0),
+                        );
+                        ui.add_space(14.0);
+                        later = ui.button(tr("Plus tard")).clicked();
+                    }
+                    State::Installing => {
+                        ui.label(bold(tr("Installation de la mise à jour…"), 16.0));
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(tr("Zogmate se relance tout seul.")).color(p.dim));
+                    }
+                    _ => {
+                        ui.label(RichText::new(tr("Recherche de mises à jour…")).color(p.dim));
+                    }
+                }
+            });
+        });
+    later
+}
+
 /// Section « Mises à jour » des réglages. Renvoie vrai si le réglage a changé.
-pub(super) fn settings_section(ui: &mut egui::Ui, check: &mut bool, u: &mut UpdateUi) -> bool {
+pub(super) fn settings_section(
+    ui: &mut egui::Ui,
+    check: &mut bool,
+    auto: &mut bool,
+    u: &mut UpdateUi,
+) -> bool {
     let p = pal();
     ui.add_space(10.0);
     ui.heading(tr("Mises à jour"));
@@ -283,12 +411,20 @@ pub(super) fn settings_section(ui: &mut egui::Ui, check: &mut bool, u: &mut Upda
         );
         return false;
     }
-    let changed = ui
+    let mut changed = ui
         .checkbox(
             check,
             tr("Me prévenir quand une nouvelle version est disponible"),
         )
         .changed();
+    if u.kind == Kind::Installed {
+        changed |= ui
+            .add_enabled(
+                *check,
+                egui::Checkbox::new(auto, tr("L'installer automatiquement au lancement")),
+            )
+            .changed();
+    }
     ui.label(
         RichText::new(tr(
             "Zogmate demande à GitHub le numéro de la dernière version, au lancement puis \

@@ -209,7 +209,8 @@ impl Config {
 
 /// Emplacement par défaut du fichier de configuration : le dossier courant
 /// s'il est accessible en écriture (VPS, dossier portable), sinon le dossier
-/// de données de l'utilisateur (installation dans « Program Files »).
+/// de données de l'utilisateur. Une version installée sous Windows y va
+/// toujours : son dossier est remplacé par les mises à jour.
 pub fn default_config_path() -> PathBuf {
     const NAME: &str = "zogmate-server.toml";
     let local = PathBuf::from(NAME);
@@ -217,7 +218,8 @@ pub fn default_config_path() -> PathBuf {
         return local;
     }
     let probe = PathBuf::from(".zogmate-write-test");
-    if std::fs::write(&probe, b"").is_ok() {
+    let installed = Path::new("Desinstaller.exe").exists();
+    if !installed && std::fs::write(&probe, b"").is_ok() {
         let _ = std::fs::remove_file(&probe);
         return local;
     }

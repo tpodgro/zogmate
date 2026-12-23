@@ -1,11 +1,13 @@
 //! Mises à jour : l'application demande à GitHub quelle est la dernière
-//! version publiée, la télécharge si l'utilisateur le veut, puis lance
-//! l'installeur qui remplace l'application et la relance.
+//! version publiée, la télécharge, puis lance l'installeur qui remplace
+//! l'application et la relance. Tout se fait au lancement, sans rien demander,
+//! sauf si l'utilisateur a coupé ce réglage.
 //!
 //! Rien n'est envoyé à part la requête elle-même (pas d'identifiant, pas de
 //! statistiques). La vérification se coupe dans les réglages.
 
 use anyhow::{Context, Result, bail};
+use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -34,6 +36,8 @@ pub struct Release {
     pub installer: Option<String>,
     /// Taille de l'installeur en octets.
     pub size: u64,
+    /// Empreinte SHA-256 du fichier annoncée par GitHub, en hexadécimal.
+    pub sha256: Option<String>,
 }
 
 /// Comment cette copie de l'application a été installée.
@@ -49,6 +53,10 @@ pub enum Kind {
 
 /// Devine le type d'installation d'après l'emplacement de l'exécutable.
 pub fn kind() -> Kind {
+    #[cfg(debug_assertions)]
+    if std::env::var_os("ZOGMATE_UPDATE_URL").is_some() {
+        return Kind::Installed;
+    }
     let Ok(exe) = std::env::current_exe() else {
         return Kind::Manual;
     };
@@ -89,6 +97,23 @@ pub fn newer(current: &str, candidate: &str) -> bool {
     }
 }
 
+/// Adresse interrogée. En développement, un faux GitHub peut la remplacer.
+fn latest() -> String {
+    #[cfg(debug_assertions)]
+    if let Ok(url) = std::env::var("ZOGMATE_UPDATE_URL") {
+        return url;
+    }
+    LATEST.to_string()
+}
+
+fn trusted(url: &str) -> bool {
+    #[cfg(debug_assertions)]
+    if std::env::var_os("ZOGMATE_UPDATE_URL").is_some() {
+        return url.starts_with("http://127.0.0.1:");
+    }
+    url.starts_with(DOWNLOAD_PREFIX)
+}
+
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(10)))
@@ -116,12 +141,17 @@ fn read_release(json: &str, current: &str) -> Result<Option<Release>> {
         page: RELEASES_PAGE.to_string(),
         installer: None,
         size: 0,
+        sha256: None,
     };
     for asset in value["assets"].as_array().into_iter().flatten() {
         let url = asset["browser_download_url"].as_str().unwrap_or_default();
-        if asset["name"].as_str() == Some(INSTALLER_NAME) && url.starts_with(DOWNLOAD_PREFIX) {
+        if asset["name"].as_str() == Some(INSTALLER_NAME) && trusted(url) {
             release.installer = Some(url.to_string());
             release.size = asset["size"].as_u64().unwrap_or(0);
+            release.sha256 = asset["digest"]
+                .as_str()
+                .and_then(|d| d.strip_prefix("sha256:"))
+                .map(str::to_ascii_lowercase);
         }
     }
     Ok(Some(release))
@@ -130,7 +160,7 @@ fn read_release(json: &str, current: &str) -> Result<Option<Release>> {
 /// Demande à GitHub s'il existe une version plus récente.
 pub fn check() -> Result<Option<Release>> {
     let body = agent()
-        .get(LATEST)
+        .get(latest())
         .header("Accept", "application/vnd.github+json")
         .call()
         .context("vérification des mises à jour impossible")?
@@ -147,7 +177,7 @@ pub fn download(release: &Release, progress: impl Fn(u64)) -> Result<PathBuf> {
         .installer
         .as_deref()
         .context("cette version n'a pas d'installeur")?;
-    if !url.starts_with(DOWNLOAD_PREFIX) {
+    if !trusted(url) {
         bail!("adresse de téléchargement inattendue");
     }
     let mut response = agent()
@@ -162,6 +192,7 @@ pub fn download(release: &Release, progress: impl Fn(u64)) -> Result<PathBuf> {
     let mut reader = response.body_mut().as_reader();
     let mut buffer = vec![0u8; 64 * 1024];
     let mut received = 0u64;
+    let mut hash = Sha256::new();
     loop {
         let n = reader
             .read(&mut buffer)
@@ -173,6 +204,7 @@ pub fn download(release: &Release, progress: impl Fn(u64)) -> Result<PathBuf> {
         if received > MAX_SIZE {
             bail!("mise à jour trop volumineuse");
         }
+        hash.update(&buffer[..n]);
         file.write_all(&buffer[..n])
             .context("écriture de la mise à jour impossible")?;
         progress(received);
@@ -181,12 +213,19 @@ pub fn download(release: &Release, progress: impl Fn(u64)) -> Result<PathBuf> {
     if release.size > 0 && received != release.size {
         bail!("téléchargement de la mise à jour incomplet");
     }
+    if let Some(expected) = &release.sha256 {
+        let found: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        if found != *expected {
+            let _ = std::fs::remove_file(&path);
+            bail!("fichier de mise à jour abîmé");
+        }
+    }
     Ok(path)
 }
 
-/// Lance l'installeur en mode silencieux : Windows demande l'accord de
-/// l'utilisateur (droits d'administrateur), l'installeur attend que
-/// l'application se ferme, la remplace puis la relance. L'appelant doit
+/// Lance l'installeur en mode silencieux : il attend que l'application se
+/// ferme, la remplace puis la relance. Il s'installe dans le dossier de
+/// l'utilisateur, Windows ne demande donc rien. L'appelant doit
 /// fermer l'application juste après.
 #[cfg(windows)]
 pub fn launch_installer(path: &std::path::Path) -> Result<()> {
@@ -241,10 +280,11 @@ mod tests {
     fn reads_a_github_release() {
         let json = r#"{"tag_name":"v0.9.0","draft":false,"prerelease":false,"assets":[
             {"name":"Zogmate-windows-portable.zip","size":1,"browser_download_url":"https://github.com/tpodgro/zogmate/releases/download/v0.9.0/Zogmate-windows-portable.zip"},
-            {"name":"Zogmate-Setup.exe","size":7800000,"browser_download_url":"https://github.com/tpodgro/zogmate/releases/download/v0.9.0/Zogmate-Setup.exe"}]}"#;
+            {"name":"Zogmate-Setup.exe","size":7800000,"digest":"sha256:ABCD","browser_download_url":"https://github.com/tpodgro/zogmate/releases/download/v0.9.0/Zogmate-Setup.exe"}]}"#;
         let release = read_release(json, "0.8.0").unwrap().unwrap();
         assert_eq!(release.version, "0.9.0");
         assert_eq!(release.size, 7_800_000);
+        assert_eq!(release.sha256.as_deref(), Some("abcd"));
         assert!(
             release
                 .installer

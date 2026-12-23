@@ -137,6 +137,10 @@ pub struct Settings {
     pub sync_devices: bool,
     /// Vérifier au lancement si une nouvelle version est publiée.
     pub check_updates: bool,
+    /// L'installer aussi, sans rien demander.
+    pub auto_update: bool,
+    /// Version que cet appareil a déjà tenté d'installer tout seul.
+    pub update_tried: String,
     /// Dernière modification des réglages partagés (secondes Unix).
     pub account_updated: u64,
     /// Dossiers de serveurs de la barre de gauche.
@@ -212,6 +216,8 @@ impl Default for Settings {
             language: "auto".into(),
             sync_devices: false,
             check_updates: true,
+            auto_update: true,
+            update_tried: String::new(),
             account_updated: 0,
             folders: Vec::new(),
             recent_emojis: Vec::new(),
@@ -281,6 +287,7 @@ impl Settings {
         s.media_volume = d.media_volume;
         s.sync_devices = false;
         s.account_updated = 0;
+        s.update_tried.clear();
         s.language = d.language;
         s.servers.retain(|b| !b.hosted);
         // « Vu pour la dernière fois » change sans cesse : chaque appareil
@@ -317,6 +324,7 @@ impl Settings {
         r.language = self.language.clone();
         r.sync_devices = self.sync_devices;
         r.account_updated = self.account_updated;
+        r.update_tried = self.update_tried.clone();
         let mut servers: Vec<Bookmark> =
             self.servers.iter().filter(|b| b.hosted).cloned().collect();
         servers.extend(r.servers.into_iter().filter(|b| !b.hosted));

@@ -18,9 +18,11 @@ Unicode true
 
 Name "Zogmate"
 OutFile "${OUT}"
-InstallDir "$PROGRAMFILES64\Zogmate"
-InstallDirRegKey HKLM "Software\Zogmate" "InstallDir"
-RequestExecutionLevel admin
+; Installation dans le dossier de l'utilisateur : ni l'installation ni les mises
+; à jour automatiques ne demandent les droits d'administrateur.
+InstallDir "$LOCALAPPDATA\Programs\Zogmate"
+InstallDirRegKey HKCU "Software\Zogmate" "InstallDir"
+RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !define MUI_ICON "..\assets\zogmate.ico"
@@ -63,9 +65,37 @@ VIAddVersionKey /LANG=${LANG_FRENCH} "FileDescription" "Installation de Zogmate"
 VIAddVersionKey /LANG=${LANG_FRENCH} "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=${LANG_FRENCH} "LegalCopyright" "Logiciel libre (MIT / Apache-2.0)"
 
-; Lance l'application sans les droits administrateur de l'installeur.
 Function LaunchApp
-  Exec '"$WINDIR\explorer.exe" "$INSTDIR\zogmate.exe"'
+  Exec '"$INSTDIR\zogmate.exe"'
+FunctionEnd
+
+; Jusqu'à la 0.16.0, Zogmate s'installait dans « Program Files ». On retire cette
+; ancienne copie : Windows demande une dernière fois l'accord de l'utilisateur.
+; S'il refuse, elle reste et on ne le lui redemande plus.
+Function RemoveOldCopy
+  ReadRegStr $2 HKLM "Software\Zogmate" "InstallDir"
+  StrCmp $2 "" old_done
+  StrCmp $2 "$INSTDIR" old_done
+  IfFileExists "$2\Desinstaller.exe" 0 old_done
+  ReadRegStr $3 HKCU "Software\Zogmate" "OldCopyKept"
+  StrCmp $3 "1" old_done
+  WriteRegStr HKCU "Software\Zogmate" "OldCopyKept" "1"
+  ; L'application qui a lancé la mise à jour finit de se fermer.
+  Sleep 3000
+  ClearErrors
+  ExecShell "runas" "$2\Desinstaller.exe" "/S" SW_HIDE
+  IfErrors old_done
+  StrCpy $0 0
+  wait_old:
+    IfFileExists "$2\Desinstaller.exe" 0 old_gone
+    IntOp $0 $0 + 1
+    IntCmp $0 60 old_done
+    Sleep 500
+    Goto wait_old
+  old_gone:
+  ; Le temps que ses raccourcis et ses clés de registre partent aussi.
+  Sleep 1500
+  old_done:
 FunctionEnd
 
 Section "$(SEC_Client)" SecClient
@@ -86,6 +116,8 @@ Section "$(SEC_Client)" SecClient
   app_free:
     FileClose $1
   app_closed:
+  Call RemoveOldCopy
+  SetOutPath "$INSTDIR"
   File "${BIN}\zogmate.exe"
   File /oname=LISEZMOI.txt "..\README.md"
   File /oname=LICENCE-MIT.txt "..\LICENSE-MIT"
@@ -96,23 +128,23 @@ Section "$(SEC_Client)" SecClient
   CreateShortcut "$DESKTOP\Zogmate.lnk" "$INSTDIR\zogmate.exe"
 
   ; Liens d'invitation zogmate://adresse
-  WriteRegStr HKCR "zogmate" "" "URL:Zogmate"
-  WriteRegStr HKCR "zogmate" "URL Protocol" ""
-  WriteRegStr HKCR "zogmate\DefaultIcon" "" "$INSTDIR\zogmate.exe,0"
-  WriteRegStr HKCR "zogmate\shell\open\command" "" '"$INSTDIR\zogmate.exe" "%1"'
+  WriteRegStr HKCU "Software\Classes\zogmate" "" "URL:Zogmate"
+  WriteRegStr HKCU "Software\Classes\zogmate" "URL Protocol" ""
+  WriteRegStr HKCU "Software\Classes\zogmate\DefaultIcon" "" "$INSTDIR\zogmate.exe,0"
+  WriteRegStr HKCU "Software\Classes\zogmate\shell\open\command" "" '"$INSTDIR\zogmate.exe" "%1"'
 
   ; Désinstallation (Paramètres > Applications)
-  WriteRegStr HKLM "Software\Zogmate" "InstallDir" "$INSTDIR"
+  WriteRegStr HKCU "Software\Zogmate" "InstallDir" "$INSTDIR"
   WriteUninstaller "$INSTDIR\Desinstaller.exe"
   !define UNINST "Software\Microsoft\Windows\CurrentVersion\Uninstall\Zogmate"
-  WriteRegStr HKLM "${UNINST}" "DisplayName" "Zogmate"
-  WriteRegStr HKLM "${UNINST}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKLM "${UNINST}" "Publisher" "$(TXT_Publisher)"
-  WriteRegStr HKLM "${UNINST}" "DisplayIcon" "$INSTDIR\zogmate.exe"
-  WriteRegStr HKLM "${UNINST}" "UninstallString" '"$INSTDIR\Desinstaller.exe"'
-  WriteRegStr HKLM "${UNINST}" "InstallLocation" "$INSTDIR"
-  WriteRegDWORD HKLM "${UNINST}" "NoModify" 1
-  WriteRegDWORD HKLM "${UNINST}" "NoRepair" 1
+  WriteRegStr HKCU "${UNINST}" "DisplayName" "Zogmate"
+  WriteRegStr HKCU "${UNINST}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "${UNINST}" "Publisher" "$(TXT_Publisher)"
+  WriteRegStr HKCU "${UNINST}" "DisplayIcon" "$INSTDIR\zogmate.exe"
+  WriteRegStr HKCU "${UNINST}" "UninstallString" '"$INSTDIR\Desinstaller.exe"'
+  WriteRegStr HKCU "${UNINST}" "InstallLocation" "$INSTDIR"
+  WriteRegDWORD HKCU "${UNINST}" "NoModify" 1
+  WriteRegDWORD HKCU "${UNINST}" "NoRepair" 1
 SectionEnd
 
 Section "$(SEC_Server)" SecServer
@@ -120,15 +152,12 @@ Section "$(SEC_Server)" SecServer
   File "${BIN}\zogmate-server.exe"
   File "..\zogmate-server.example.toml"
   CreateShortcut "$SMPROGRAMS\Zogmate\$(LNK_Server).lnk" "$INSTDIR\zogmate-server.exe"
-  ; Autorise le serveur dans le pare-feu Windows.
-  nsExec::Exec 'netsh advfirewall firewall delete rule name="Zogmate Serveur"'
-  nsExec::Exec 'netsh advfirewall firewall add rule name="Zogmate Serveur" dir=in action=allow program="$INSTDIR\zogmate-server.exe" enable=yes profile=any'
 SectionEnd
 
 LangString DESC_Client ${LANG_ENGLISH} "The app to talk, chat, share your screen and your files."
-LangString DESC_Server ${LANG_ENGLISH} "Lets you host your own server on this PC. Adds a rule to the Windows firewall."
+LangString DESC_Server ${LANG_ENGLISH} "Lets you host your own server on this PC."
 LangString DESC_Client ${LANG_FRENCH} "Le logiciel pour parler, discuter, partager son écran et ses fichiers."
-LangString DESC_Server ${LANG_FRENCH} "Permet d'héberger votre propre serveur sur ce PC. Ajoute une règle au pare-feu Windows."
+LangString DESC_Server ${LANG_FRENCH} "Permet d'héberger votre propre serveur sur ce PC."
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecClient} $(DESC_Client)
   !insertmacro MUI_DESCRIPTION_TEXT ${SecServer} $(DESC_Server)
@@ -138,8 +167,13 @@ LangString DESC_Server ${LANG_FRENCH} "Permet d'héberger votre propre serveur s
 ; Si le serveur n'avait pas été installé, on ne l'ajoute pas.
 Function .onInit
   IfSilent 0 init_done
-  IfFileExists "$INSTDIR\zogmate.exe" 0 init_done
-  IfFileExists "$INSTDIR\zogmate-server.exe" init_done 0
+  StrCpy $2 "$INSTDIR"
+  IfFileExists "$2\zogmate.exe" init_known 0
+  ReadRegStr $2 HKLM "Software\Zogmate" "InstallDir"
+  StrCmp $2 "" init_done
+  IfFileExists "$2\zogmate.exe" 0 init_done
+  init_known:
+  IfFileExists "$2\zogmate-server.exe" init_done 0
   !insertmacro UnselectSection ${SecServer}
   init_done:
 FunctionEnd
@@ -156,7 +190,6 @@ Function .onInstSuccess
 FunctionEnd
 
 Section "Uninstall"
-  nsExec::Exec 'netsh advfirewall firewall delete rule name="Zogmate Serveur"'
   Delete "$INSTDIR\zogmate.exe"
   Delete "$INSTDIR\zogmate-server.exe"
   Delete "$INSTDIR\zogmate-server.example.toml"
@@ -170,9 +203,9 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\Zogmate\Zogmate Server.lnk"
   RMDir "$SMPROGRAMS\Zogmate"
   Delete "$DESKTOP\Zogmate.lnk"
-  DeleteRegKey HKCR "zogmate"
-  DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Zogmate"
-  DeleteRegKey HKLM "Software\Zogmate"
+  DeleteRegKey HKCU "Software\Classes\zogmate"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Zogmate"
+  DeleteRegKey HKCU "Software\Zogmate"
   ; Les réglages, l'identité et les données du serveur (%APPDATA%\Zogmate)
   ; sont conservés volontairement.
 SectionEnd

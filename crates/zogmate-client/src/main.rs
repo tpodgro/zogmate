@@ -1943,6 +1943,9 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if self.update_at_start(ctx) {
+            return;
+        }
         if std::mem::take(&mut self.auto_connect) {
             self.connect(ctx);
         }
@@ -3575,7 +3578,7 @@ impl App {
                         }
                     }
                 });
-                changed |= update_ui::settings_section(ui, &mut s.check_updates, &mut self.updates);
+                changed |= update_ui::settings_section(ui, &mut s.check_updates, &mut s.auto_update, &mut self.updates);
 
                 }
                 if tab == 1 {

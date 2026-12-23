@@ -111,9 +111,10 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   transporte votre identité sur un autre appareil. Vous y retrouvez votre
   tag, vos rôles, vos amis, vos favoris et vos préférences, qui restent
   ensuite synchronisés (voir « Mes appareils » plus bas).
-- **Mises à jour** : l'application signale une nouvelle version dans un
-  bandeau ; « Mettre à jour » la télécharge, l'installe et relance Zogmate,
-  sans repasser par le site (version installée sous Windows).
+- **Mises à jour automatiques** : au lancement, Zogmate installe la nouvelle
+  version s'il y en a une, puis se relance (version installée sous Windows,
+  réglage désactivable). S'il est déjà ouvert, un bandeau la propose. La
+  version du Microsoft Store est mise à jour par le Store.
 - **Français et anglais** : l'application et l'installeur prennent la langue
   du système, modifiable dans les réglages.
 - **Règles et modération** : règlement à accepter en entrant, rôles
@@ -156,8 +157,10 @@ Le plus simple : **[Zogmate sur le Microsoft Store](https://apps.microsoft.com/d
 Cette version est signée par Microsoft, s'installe sans avertissement et se met
 à jour toute seule.
 
-Sinon, téléchargez [`Zogmate-Setup.exe`](https://github.com/tpodgro/zogmate/releases/latest/download/Zogmate-Setup.exe) et lancez-le. Il installe l'application, crée les
-raccourcis et, si vous cochez « Serveur », ajoute la règle de pare-feu.
+Sinon, téléchargez [`Zogmate-Setup.exe`](https://github.com/tpodgro/zogmate/releases/latest/download/Zogmate-Setup.exe) et lancez-le. Il installe l'application dans votre dossier
+utilisateur, sans droits d'administrateur, et crée les raccourcis. Si une
+ancienne version se trouve dans « Program Files », Windows demande une dernière
+fois votre accord pour la retirer.
 
 L'installeur et la version portable ne sont pas signés (un certificat coûte
 plusieurs centaines d'euros, pour un logiciel gratuit) : Windows SmartScreen peut afficher

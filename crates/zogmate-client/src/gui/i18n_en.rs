@@ -1122,6 +1122,9 @@ pub static EN: &[(&str, &str)] = &[
     ("octobre", "October"),
     ("novembre", "November"),
     ("décembre", "December"),
+    ("L'installer automatiquement au lancement", "Install it automatically at launch"),
+    ("Recherche de mises à jour…", "Checking for updates…"),
+    ("Zogmate se relance tout seul.", "Zogmate restarts by itself."),
 ];
 
 #[rustfmt::skip]
@@ -1201,4 +1204,5 @@ pub static EN_DYN: &[(&str, &str)] = &[
     ("ce sondage est terminé", "this poll is closed"),
     ("seul son auteur peut terminer ce sondage", "only its author can close this poll"),
     ("un sondage ou un évènement ne se modifie pas", "a poll or an event can't be edited"),
+    ("fichier de mise à jour abîmé", "damaged update file"),
 ];

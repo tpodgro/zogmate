@@ -25,8 +25,9 @@ ce que vous lui demandez de faire :
   puis toutes les six heures, l'application demande à GitHub
   (`api.github.com`) le numéro de la dernière version publiée. GitHub voit
   votre adresse IP et le numéro de version de l'application, rien d'autre.
-  Le fichier de mise à jour est téléchargé depuis GitHub quand vous cliquez
-  sur « Mettre à jour ». La version du Microsoft Store ne fait pas cette
+  Le fichier de mise à jour est téléchargé depuis GitHub, au lancement si les
+  mises à jour automatiques sont actives, sinon quand vous cliquez sur
+  « Mettre à jour ». La version du Microsoft Store ne fait pas cette
   demande : le Store s'en charge.
 - **Recherche de GIF** : rien n'est demandé à GIPHY tant que vous n'ouvrez
   pas l'onglet GIPHY du sélecteur de GIF. À ce moment, vos mots de recherche
