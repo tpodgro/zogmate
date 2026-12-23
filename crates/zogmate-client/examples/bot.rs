@@ -178,7 +178,7 @@ fn main() {
                     }
                 }
             }
-            Ok(Event::Disconnected { reason }) => {
+            Ok(Event::Disconnected { reason, .. }) => {
                 println!("{nick} déconnecté : {reason}");
                 break;
             }

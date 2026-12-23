@@ -224,3 +224,47 @@ pub const MARKER: &str = "\u{e06d}";
 pub const STYLE: &str = "\u{e06e}";
 /// Icône : GIF de séries et de films.
 pub const TV: &str = "\u{e06f}";
+/// Icône : halo autour d'un partage en plein écran.
+pub const GLOW: &str = "\u{e070}";
+/// Icône : mise à jour.
+pub const UPDATE: &str = "\u{e071}";
+/// Icône : rôle, diamant.
+pub const DIAMOND: &str = "\u{e072}";
+/// Icône : rôle, éclair.
+pub const BOLT: &str = "\u{e073}";
+/// Icône : rôle, flamme.
+pub const FIRE: &str = "\u{e074}";
+/// Icône : rôle, trophée.
+pub const TROPHY: &str = "\u{e075}";
+/// Icône : rôle, médaille.
+pub const MEDAL: &str = "\u{e076}";
+/// Icône : rôle, fusée.
+pub const ROCKET: &str = "\u{e077}";
+/// Icône : rôle, épées.
+pub const SWORDS: &str = "\u{e078}";
+/// Icône : rôle, manette.
+pub const GAMEPAD: &str = "\u{e079}";
+/// Icône : rôle, outil.
+pub const TOOL: &str = "\u{e07a}";
+/// Icône : rôle, crâne.
+pub const SKULL: &str = "\u{e07b}";
+/// Icône : rôle, patte.
+pub const PAW: &str = "\u{e07c}";
+/// Icône : rôle, feuille.
+pub const LEAF: &str = "\u{e07d}";
+/// Icône : rôle, vérifié.
+pub const VERIFIED: &str = "\u{e07e}";
+/// Icône : rôle, marteau.
+pub const GAVEL: &str = "\u{e07f}";
+/// Icône : rôle, mégaphone.
+pub const MEGAPHONE: &str = "\u{e080}";
+/// Icône : rôle, robot.
+pub const ROBOT: &str = "\u{e081}";
+/// Icône : rôle, flocon.
+pub const SNOW: &str = "\u{e082}";
+/// Icône : rôle, lune.
+pub const MOON: &str = "\u{e083}";
+/// Icône : rôle, poignée de main.
+pub const HANDSHAKE: &str = "\u{e084}";
+/// Icône : rôle, études.
+pub const SCHOOL: &str = "\u{e085}";

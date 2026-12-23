@@ -15,7 +15,7 @@ use zogmate_proto::card::{Card, CardBody, GOING, MAYBE};
 use zogmate_proto::rights::{self, Access, ChannelAccess, Rights};
 use zogmate_proto::{
     BanInfo, Banner, BannerRef, ChannelExtra, ChannelId, ChannelInfo, ChannelRule, ChannelSilence,
-    ChatMessage, ChatTarget, ClientId, ClientInfo, CustomRole, FIRST_CUSTOM_ROLE, MAX_CHAT,
+    ChatMessage, ChatTarget, ClientId, ClientInfo, CustomRole, FIRST_CUSTOM_ROLE, Look, MAX_CHAT,
     MAX_CHAT_OLD, Marks, Permissions, Profile, Role, RoleKey, RolePerms, ScreenStreamHeader,
     ServerMsg, ServerSettings, StreamResponse, VoiceUp, ct_eq, sanitize_name,
 };
@@ -137,6 +137,8 @@ const V13: u32 = 13;
 const V14: u32 = 14;
 /// Protocole des droits précis et de l'accès réglé canal par canal.
 const V16: u32 = 16;
+/// Protocole des icônes de rôles et des apparences.
+const V17: u32 = 17;
 
 /// Qui voit un message.
 enum Seen {
@@ -831,6 +833,37 @@ impl Server {
         Ok(())
     }
 
+    /// Choisit les icônes des rôles.
+    pub fn set_role_icons(&self, actor: ClientId, list: Vec<(RoleKey, String)>) -> Res {
+        let mut st = self.lock();
+        let Some(a) = st.clients.get(&actor) else {
+            return Ok(());
+        };
+        if a.info.role < Role::Admin {
+            return Err("seul un administrateur peut modifier les rôles".into());
+        }
+        let mut list = zogmate_proto::sanitize_role_icons(list);
+        list.retain(|(k, _)| *k <= Role::Admin as RoleKey || st.store.custom_role(*k).is_some());
+        st.store.set_role_icons(list);
+        Self::broadcast_since(&st, V17, &ServerMsg::RoleIcons(st.store.role_icons()));
+        Ok(())
+    }
+
+    /// Change la couleur de mon pseudo et ma pastille.
+    pub fn set_look(&self, id: ClientId, mut look: Look) -> Res {
+        look.sanitize();
+        let mut st = self.lock();
+        let Some(c) = st.clients.get_mut(&id) else {
+            return Ok(());
+        };
+        Self::take_chat_token(c)?;
+        look.identity = c.info.identity.clone();
+        if st.store.set_look(look.clone()) {
+            Self::broadcast_since(&st, V17, &ServerMsg::Looks(vec![look]));
+        }
+        Ok(())
+    }
+
     fn accesses_msg(st: &Inner) -> ServerMsg {
         ServerMsg::ChannelAccesses(
             st.channels
@@ -1169,6 +1202,11 @@ impl Server {
                 out.push(self.role_rights_msg(&st));
                 out.push(Self::accesses_msg(&st));
                 out.push(Self::muzzled_msg(&st));
+            }
+            if protocol >= V17 {
+                out.push(ServerMsg::RoleIcons(st.store.role_icons()));
+                let looks: Vec<Look> = st.store.looks().cloned().collect();
+                out.extend(looks.chunks(200).map(|l| ServerMsg::Looks(l.to_vec())));
             }
             // En dernier : le client sait alors tout du serveur. Le soundboard
             // n'existe plus, les versions qui l'ont encore le voient coupé.

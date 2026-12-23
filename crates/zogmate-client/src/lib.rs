@@ -6,6 +6,7 @@ mod dsp;
 pub mod friendcode;
 pub mod giphy;
 mod jitter;
+pub mod mic;
 pub mod net;
 mod opus;
 pub mod screen;

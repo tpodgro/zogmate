@@ -74,7 +74,7 @@ pub struct Stage {
     /// Ce qui le remplacera dès que la nouvelle source sera ouverte.
     pub next_sharing: Option<Sharing>,
     /// Partage affiché en plein écran.
-    fullscreen: Option<ClientId>,
+    pub(super) fullscreen: Option<ClientId>,
     /// Partages agrandis à la molette.
     zooms: HashMap<ClientId, Zoom>,
     /// Où la souris emmène la fenêtre des partages.
@@ -193,6 +193,20 @@ fn load_sources(ctx: &egui::Context) -> mpsc::Receiver<Vec<SourceInfo>> {
         ctx.request_repaint();
     });
     rx
+}
+
+/// Contour lumineux aux couleurs du thème : en plein écran, on ne confond plus
+/// le partage de quelqu'un avec son propre écran.
+fn glow(painter: &egui::Painter, rect: egui::Rect) {
+    const DEPTH: usize = 26;
+    let accent = pal().accent;
+    for i in 0..DEPTH {
+        let fade = 1.0 - i as f32 / DEPTH as f32;
+        let color = accent.gamma_multiply(if i < 3 { 1.0 } else { fade * fade * 0.6 });
+        let line = egui::Stroke::new(1.0_f32, color);
+        let edge = rect.shrink(i as f32);
+        painter.rect_stroke(edge, 0.0, line, egui::StrokeKind::Inside);
+    }
 }
 
 impl App {
@@ -1084,6 +1098,9 @@ impl App {
             .show(ctx, |ui| {
                 let rect = ui.max_rect();
                 act = self.stage_tile(ui, rect, id, &name, false);
+                if self.settings.stage_glow {
+                    glow(ui.painter(), rect);
+                }
             });
         match act {
             TileAct::Close => {
@@ -1133,7 +1150,7 @@ impl App {
                 let scale = (inner.width() / size.x).min(inner.height() / size.y);
                 if !side {
                     // La molette sur les commandes du bas règle le volume.
-                    let tools = egui::pos2(rect.right() - 334.0, rect.bottom() - 42.0);
+                    let tools = egui::pos2(rect.right() - 362.0, rect.bottom() - 42.0);
                     let on_image = |m: &egui::Pos2| m.x < tools.x || m.y < tools.y;
                     if let Some(m) = r.hover_pos().filter(on_image) {
                         look.wheel(ui, m - inner.center());
@@ -1295,7 +1312,12 @@ impl App {
             let width = 86.0
                 + if wide { 188.0 } else { 0.0 }
                 + if several { 52.0 } else { 0.0 }
-                + if zoom.is_some() { 58.0 } else { 0.0 };
+                + if zoom.is_some() { 58.0 } else { 0.0 }
+                + if self.stage.fullscreen == Some(id) {
+                    28.0
+                } else {
+                    0.0
+                };
             let bar_rect = egui::Rect::from_min_size(
                 egui::pos2(rect.right() - width - 8.0, rect.bottom() - 38.0),
                 egui::vec2(width, 30.0),
@@ -1338,6 +1360,21 @@ impl App {
                 },
             ) {
                 act = TileAct::Fullscreen;
+            }
+            // Halo du plein écran.
+            if full {
+                let on = self.settings.stage_glow;
+                let color = if on { pal().accent } else { Color32::WHITE };
+                let icon = icons::text_sized(icons::GLOW, "", 14.0, Some(color));
+                let tip = if on {
+                    tr("Enlever le halo")
+                } else {
+                    tr("Halo : montre que ce n'est pas votre écran")
+                };
+                if small(ui, icon.into(), tip) {
+                    self.settings.stage_glow = !on;
+                    self.settings.save();
+                }
             }
             // Agrandie : un clic revient à l'image entière.
             if let Some(zoom) = zoom {

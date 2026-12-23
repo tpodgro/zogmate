@@ -1,7 +1,8 @@
 //! Mises à jour : l'application demande à GitHub quelle est la dernière
 //! version publiée, la télécharge, puis lance l'installeur qui remplace
-//! l'application et la relance. Tout se fait au lancement, sans rien demander,
-//! sauf si l'utilisateur a coupé ce réglage.
+//! l'application et la relance. Tout se fait au lancement, ou pendant que
+//! l'application est ouverte après un court avertissement, sauf si
+//! l'utilisateur a coupé ce réglage.
 //!
 //! Rien n'est envoyé à part la requête elle-même (pas d'identifiant, pas de
 //! statistiques). La vérification se coupe dans les réglages.
@@ -11,6 +12,73 @@ use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::time::Duration;
+
+/// Mises à jour de la version du Microsoft Store.
+#[cfg(windows)]
+pub mod store {
+    use anyhow::{Context, Result, bail};
+    use windows::Services::Store::{StoreContext, StorePackageUpdateState};
+
+    /// Télécharge en silence la nouvelle version, s'il y en a une, et renvoie
+    /// son numéro. Rien si l'utilisateur a coupé les mises à jour automatiques
+    /// du Store, ou si sa connexion est limitée.
+    pub fn download() -> Result<Option<String>> {
+        let store = StoreContext::GetDefault()?;
+        if !store.CanSilentlyDownloadStorePackageUpdates()? {
+            return Ok(None);
+        }
+        let updates = store.GetAppAndOptionalStorePackageUpdatesAsync()?.join()?;
+        if updates.Size()? == 0 {
+            return Ok(None);
+        }
+        let version = updates.GetAt(0)?.Package()?.Id()?.Version()?;
+        let done = store
+            .TrySilentDownloadStorePackageUpdatesAsync(&updates)?
+            .join()?;
+        if done.OverallState()? != StorePackageUpdateState::Completed {
+            return Ok(None);
+        }
+        Ok(Some(format!(
+            "{}.{}.{}",
+            version.Major, version.Minor, version.Build
+        )))
+    }
+
+    /// Installe ce qui a été téléchargé. Windows ferme l'application, puis la
+    /// rouvre : on ne revient ici qu'en cas d'échec.
+    pub fn install() -> Result<()> {
+        use windows_sys::Win32::System::Recovery::{
+            RESTART_NO_CRASH, RESTART_NO_HANG, RESTART_NO_REBOOT, RegisterApplicationRestart,
+        };
+        // SAFETY: sans argument de ligne de commande.
+        unsafe {
+            RegisterApplicationRestart(
+                std::ptr::null(),
+                RESTART_NO_CRASH | RESTART_NO_HANG | RESTART_NO_REBOOT,
+            );
+        }
+        let store = StoreContext::GetDefault()?;
+        let updates = store.GetAppAndOptionalStorePackageUpdatesAsync()?.join()?;
+        let done = store
+            .TrySilentDownloadAndInstallStorePackageUpdatesAsync(&updates)?
+            .join()
+            .context("installation par le Microsoft Store")?;
+        if done.OverallState()? != StorePackageUpdateState::Completed {
+            bail!("le Microsoft Store n'a pas installé la mise à jour");
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+pub mod store {
+    pub fn download() -> anyhow::Result<Option<String>> {
+        Ok(None)
+    }
+    pub fn install() -> anyhow::Result<()> {
+        Ok(())
+    }
+}
 
 /// Dernière version publiée du projet.
 const LATEST: &str = "https://api.github.com/repos/tpodgro/zogmate/releases/latest";

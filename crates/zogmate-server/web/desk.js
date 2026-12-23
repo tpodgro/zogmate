@@ -241,7 +241,6 @@ function roleChips(box, order, current, fn) {
   box.append(row);
   return row;
 }
-const hex = (n) => '#' + n.toString(16).padStart(6, '0');
 
 // --- Réglages du serveur ---------------------------------------------------------
 let deskTab = 'identity';
@@ -252,7 +251,7 @@ function openServerDesk(tab) {
 function showServerDesk(settings) {
   if (desk && desk.kind === 'server') return;
   const lists = () => ({
-    settings, banner: S.banner ? { image: S.banner.image, link: S.banner.link } : null, roles: S.customRoles,
+    settings, banner: S.banner ? { image: S.banner.image, link: S.banner.link } : null, roles: S.customRoles, icons: Object.fromEntries(S.roleIcons),
     afk: { minutes: S.afk.minutes || 30, on: S.afk.minutes > 0 && S.channels.has(S.afk.channel), channel: S.channels.has(S.afk.channel) ? S.afk.channel : null },
     rights: Object.fromEntries(fine() ? roleOrder().map((k) => [k, rightsOf(k)]) : []),
   });
@@ -289,6 +288,7 @@ function saveServer(d) {
   if (!same(now.settings, was.settings)) send({ UpdateSettings: now.settings });
   if (!same(now.banner, was.banner)) send({ SetServerBanner: { banner: sentBanner(now.banner) } });
   if (!same(now.roles, was.roles)) send({ SetCustomRoles: { roles: now.roles } });
+  if (!same(now.icons, was.icons)) send({ SetRoleIcons: Object.entries(now.icons).map(([k, i]) => [+k, i]) });
   if (!same(now.afk, was.afk)) send({ SetAfk: { minutes: now.afk.on ? now.afk.minutes : 0, channel: now.afk.channel } });
   if (!same(now.rights, was.rights)) send({ SetRoleRights: Object.entries(now.rights).map(([k, r]) => [+k, r]) });
 }
@@ -365,6 +365,7 @@ const SERVER_PAGES = {
         const from = key === 2 ? { style: s.roles[1], perms: s.moderator } : { style, perms };
         now.roles.push(copyOf({ id, base: rank ? 'Moderator' : 'Member', style: { ...from.style, name: [...`${from.style.name} (copie)`].slice(0, 24).join('') }, perms: from.perms }));
         if (fine()) now.rights[id] = now.rights[key === 2 ? 1 : key];
+        const from2 = now.icons[key === 2 ? 1 : key]; if (from2) now.icons[id] = from2;
         d.role = id; drawDesk();
       });
       more.title = 'Copie du rôle affiché, à renommer et à régler';
@@ -379,9 +380,19 @@ const SERVER_PAGES = {
     color.type = 'color'; color.value = hex(style.color); color.title = 'Couleur du rôle'; color.setAttribute('aria-label', color.title);
     color.oninput = () => { style.color = parseInt(color.value.slice(1), 16); label.style.setProperty('--role', color.value); deskFoot(); };
     side.append(name, color);
+    if (S.looks) {
+      const b = el('button', 'role-pick'), staff = custom ? rank > 0 : key > 0;
+      b.type = 'button'; b.title = "Choisir l'icône du rôle"; b.setAttribute('aria-label', b.title);
+      b.append(roleBadge(now.icons[key], key, staff, 19, readable(style.color), '') || icon('add', 17, 'dim'));
+      b.onclick = (ev) => openPicker(ev, (menu) => rolePicker(menu, key, staff, readable(style.color), (chosen) => {
+        if (chosen) now.icons[key] = chosen; else delete now.icons[key];
+        closeMenu(); drawDesk(true);
+      }));
+      side.append(b);
+    }
     if (custom) {
       const x = el('button', 'ghost sq danger'); x.type = 'button'; x.title = 'Supprimer ce rôle'; x.setAttribute('aria-label', x.title); setIcon(x, 'delete', 18);
-      x.onclick = () => { now.roles = now.roles.filter((r) => r !== custom); delete now.rights[key]; d.role = rank; drawDesk(); };
+      x.onclick = () => { now.roles = now.roles.filter((r) => r !== custom); delete now.rights[key]; delete now.icons[key]; d.role = rank; drawDesk(); };
       side.append(x);
     }
     deskRow(head, 'Nom et couleur', about, side, { wide: true });
@@ -637,10 +648,58 @@ function openSettings(tab) {
 }
 const setPref = (key, value) => { S.settings[key] = value; store.set('settings', S.settings); };
 const SOUND_TESTS = [['join', 'arrivée'], ['leave', 'départ'], ['moved', 'changement de canal'], ['message', 'message'], ['mention', 'tag'], ['mute', 'micro coupé'], ['unmute', 'micro activé'], ['deafen', 'son coupé'], ['undeafen', 'son activé'], ['share', "partage d'écran"], ['friend', 'ami'], ['poke', 'poke'], ['connect', 'connexion'], ['disconnect', 'déconnexion']];
+// Mon apparence : s'applique aussitôt, et part une fois le choix posé.
+let lookTimer = 0;
+function lookPage(box, nick) {
+  const g = deskGroup(box, 'Mon apparence'), look = S.look;
+  const changed = () => {
+    look.set = true;
+    store.set('look', look);
+    clearTimeout(lookTimer);
+    lookTimer = setTimeout(sendLook, 500);
+  };
+  const pick = (key, auto, label, hint, more) => {
+    const side = el('div', 'look-color'), input = el('input');
+    input.type = 'color'; input.value = look[key] != null ? hex(look[key]) : auto; input.setAttribute('aria-label', label);
+    input.oninput = () => { look[key] = parseInt(input.value.slice(1), 16); changed(); if (more) more.update(); };
+    input.onchange = () => drawDesk(true);
+    if (more) side.append(more.node);
+    if (look[key] != null) side.append(deskButton('Automatique', '', () => { look[key] = null; changed(); drawDesk(true); }));
+    side.append(input);
+    deskRow(g, label, hint, side, { wide: true });
+  };
+  const shown = el('span', 'strong clip', nick), paint = () => { shown.style.color = nameColor(nick, look); };
+  paint();
+  pick('name', NAME_COLORS[hashName(nick) % 8], 'Couleur de mon pseudo', 'Dans le tchat et sur votre profil, pour tout le monde', { node: shown, update: paint });
+  pick('badge', avatarColor(nick), 'Couleur de ma pastille', "Ce qu'on voit tant que vous n'avez pas d'image");
+  const mark = el('input'), side = el('div', 'look-color'), smile = el('button', 'ghost sq');
+  mark.value = look.mark; mark.maxLength = 16; mark.placeholder = [...initials(nick)][0]; mark.setAttribute('aria-label', 'Texte de ma pastille');
+  mark.onchange = () => { look.mark = cleanMark(mark.value); changed(); drawDesk(true); };
+  smile.type = 'button'; smile.title = 'Choisir un émoji'; smile.setAttribute('aria-label', smile.title); setIcon(smile, 'mood', 20);
+  smile.onclick = (ev) => openPicker(ev, (menu) => buildEmojiPicker(menu, (e) => { look.mark = cleanMark(e); changed(); closeMenu(); drawDesk(true); }));
+  side.append(mark, smile);
+  deskRow(g, 'Texte de ma pastille', 'Une ou deux lettres, ou un émoji. Vide : la première lettre du pseudo', side, { wide: true });
+  if (!S.looks) deskNote(box, "Ce serveur ne montre pas encore les apparences : il faut qu'il passe à la 0.19.");
+}
+// Icônes possibles d'un rôle, puis tous les émojis.
+function rolePicker(menu, key, staff, color, chosen) {
+  const page = el('div', 'role-icons'), row = el('div', 'row'), grid = el('div', 'grid');
+  row.append(deskButton('Sans icône', '', () => chosen('none')));
+  if (staff) row.append(deskButton("Celle d'origine", '', () => chosen('')));
+  for (const name of ROLE_ICONS) {
+    const b = el('button'), i = icon(name, 20); b.type = 'button'; b.setAttribute('aria-label', name); i.style.color = color;
+    b.append(i); b.onclick = () => chosen(name); grid.append(b);
+  }
+  page.append(row, grid);
+  menu.append(page);
+  const more = el('div', 'pk-page');
+  menu.append(more);
+  buildEmojiPicker(more, chosen);
+}
 const PREF_PAGES = {
   profile(box, d) {
     const me = S.clients.get(S.me) || { nickname: '?' }, next = d.now, g = deskGroup(box), line = el('div', 'desk-media'), side = el('div'), row = el('div', 'row'), file = el('input');
-    const face = initialsBadge(me.nickname, 88, false);
+    const face = initialsBadge(me.nickname, 88, false, S.look);
     if (next.data) { const img = el('img'); img.alt = ''; img.src = next.data; face.append(img); }
     file.type = 'file'; file.accept = 'image/*'; file.hidden = true;
     const pick = deskButton(next.data ? "Changer l'image" : 'Choisir une image', 'imageAdd', () => file.click());
@@ -655,6 +714,7 @@ const PREF_PAGES = {
     side.append(el('div', 'strong clip', me.nickname), row);
     line.append(face, side); g.append(line);
     deskRow(g, 'Pseudo', `#${tagOf(me.identity || '')}`, deskButton('Changer…', 'edit', () => { d.close(); renameDialog(); }));
+    lookPage(box, me.nickname);
     deskText(box, 'À propos de moi', '', next.about, 190, 3, '', (v) => { next.about = v; });
     if (!S.social) deskNote(box, "Ce serveur utilise une version de Zogmate sans profils : il faut qu'il passe à la 0.13.");
   },
@@ -668,6 +728,8 @@ const PREF_PAGES = {
       ptt.onkeydown = (e) => { if (e.key === 'Tab' || e.key === 'Escape') return; e.preventDefault(); e.stopPropagation(); ptt.value = keyName(e); setPref('pttKey', ptt.value); renderButtons(); };
       deskRow(g, 'Touche pour parler', 'Cliquez, puis appuyez sur la touche. La page doit être au premier plan', ptt);
     }
+    deskSlide(g, 'Volume de mon micro', 'Le calibrage le règle pour vous', s.micGain || 0, [-15, 30], ' dB', (v) => { setPref('micGain', v); applyMicGain(); }, 0.5);
+    deskRow(g, 'Calibrer mon micro', 'Dix secondes, pour être entendu au même niveau que tout le monde', deskButton('Calibrer', 'mic', () => { desk.close(); openCalibration(); }));
     const o = deskGroup(box, 'Entendre les autres');
     const vol = (key) => (v) => { setPref(key, v); applyVolumes(); };
     deskSlide(o, 'Volume général', '', s.volume, [0, 200], ' %', vol('volume'));
@@ -706,6 +768,12 @@ const PREF_PAGES = {
     const s = S.settings, g = deskGroup(box);
     deskToggle(g, 'Accepter les pokes', 'Sinon, personne ne peut vous poker', s.pokes, (on) => { setPref('pokes', on); send({ SetPrefs: { accept_pokes: on } }); }, { redraw: true });
     deskToggle(g, "Lire à voix haute le message d'un poke", "Quand celui qui vous poke l'a demandé", s.pokeSpeech !== false, (on) => setPref('pokeSpeech', on), { off: !s.pokes });
+    const b = deskGroup(box, 'Personnes bloquées'), all = Object.entries(S.blocked);
+    for (const [identity, x] of all) {
+      const what = x.pokes && x.whispers ? 'Pokes et chuchotements' : x.pokes ? 'Pokes' : 'Chuchotements';
+      deskRow(b, x.name, `#${tagOf(identity)} · ${what}`, deskButton('Débloquer', '', () => { setBlock(identity, x.name, { pokes: false, whispers: false }); drawDesk(true); }));
+    }
+    if (!all.length) deskNote(b, "Personne. Un clic droit sur quelqu'un permet de bloquer ses pokes ou ses chuchotements.");
   },
   keys(box) {
     const taken = () => { toast('Cette touche sert déjà à parler : choisissez-en une autre.', { error: true }); drawDesk(true); };

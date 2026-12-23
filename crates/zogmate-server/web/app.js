@@ -42,7 +42,19 @@ const customRole = (key) => S.customRoles.find((r) => r.id === key);
 const keyOf = (u) => { const k = S.roleKeys.get(u.id); return customRole(k) ? k : ROLE_RANK[u.role] || 0; };
 const roleStyle = (key) => (customRole(key) || {}).style || (S.roles || [])[key];
 const roleName = (key) => (roleStyle(key) || {}).name || ROLE_DEFAULT[key] || 'Membre';
-const roleColor = (key) => { const r = roleStyle(key); return r ? '#' + r.color.toString(16).padStart(6, '0') : ''; };
+const roleColor = (key) => { const r = roleStyle(key); return r ? readable(r.color) : ''; };
+const roleIsStaff = (key) => { const r = customRole(key); return r ? r.base !== 'Member' : key > 0; };
+// Icônes proposées pour les rôles : la même liste que `look.rs`.
+const ROLE_ICONS = ['crown', 'shield', 'star', 'diamond', 'trophy', 'medal', 'verified', 'gavel', 'key', 'bolt', 'fire', 'rocket', 'swords', 'gamepad', 'skull', 'robot', 'paw', 'leaf', 'snow', 'moon', 'heart', 'handshake', 'megaphone', 'mic', 'music', 'movie', 'palette', 'code', 'tool', 'school'];
+// `chosen` vide : celle d'origine du rôle. Rien si le rôle n'en a pas.
+function roleBadge(chosen, key, staff, size, color, tip) {
+  const name = chosen || (key === 2 ? 'crown' : staff ? 'shield' : 'none');
+  if (name === 'none') return null;
+  if (ROLE_ICONS.includes(name)) { const i = icon(name, size, '', tip); i.style.color = color; return i; }
+  const e = el('span', 'role-emoji', name); e.style.fontSize = `${Math.round(size * 0.86)}px`; e.title = tip || '';
+  return e;
+}
+const roleIcon = (key, size) => roleBadge(S.roleIcons.get(key), key, roleIsStaff(key), size, roleColor(key), roleName(key));
 // Tous les rôles, du plus au moins important.
 const roleOrder = () => {
   const added = (base) => S.customRoles.filter((r) => r.base === base).map((r) => r.id);
@@ -81,7 +93,10 @@ const S = {
   silences: null, watching: 0, pingAt: 0, dragUser: 0, dragChannel: 0, bans: null,
   reactions: new Map(),
   // Écoute ouverte : canaux ouverts, et qui écoute quoi. Chuchotement : à qui.
-  openChannels: new Set(), listening: new Map(), whispersIn: new Map(), lastWhisper: 0,
+  openChannels: new Set(), listening: new Map(), whispersIn: new Map(), lastWhisper: 0, keys: new Map(),
+  // Apparence de chacun (`null` : serveur d'avant la 0.19), icônes des rôles,
+  // et ce que je bloque : identité -> { name, pokes, whispers }.
+  looks: null, roleIcons: new Map(), look: Object.assign({ set: false, name: null, badge: null, mark: '' }, store.get('look', {})), blocked: store.get('blocked', {}),
 };
 
 // --- Icônes (tracés vectoriels : même rendu sur tous les systèmes) -----------
@@ -198,6 +213,28 @@ const ICONS = {
   marker: 'M140 0q-25 0-42.5-18T80-61q0-25 18-42.5t43-17.5h679q25 0 42.5 17.5T880-61q0 25-18 43T819 0H140Zm441-474L466-589 284-407l115 115 182-182Zm-72-158 115 115 186-186-115-115-186 186Zm-64-21 200 200-194 194q-19 19-52.5 19T346-259l-11-11-25 25q-8 8-19.5 13t-23.5 5h-94q-10 0-13.5-9.5T163-253l94-94-4-4q-22-22-21.5-55.5T254-462l191-191Zm0 0 210-210q17-17 43-17t43 17l112 112q17 17 16.5 45.5T852-660L645-453 445-653Z',
   style: 'm244-381-37 105q-2 7-8.5 11.5T184-260q-13 0-20-10t-2-22l143-392q3-8 9-12t14-4h19q8 0 14 4t9 12l144 392q5 12-2.5 22T491-260q-8 0-14.5-4t-8.5-12l-37-105H244Zm16-44h155l-77-217h-2l-76 217Zm406 175q-51 0-83.5-26T550-346q0-47 35.5-75.5T678-450q26 0 48.5 4.5T765-433v-18q0-38-20.5-58.5T685-530q-17 0-34 5t-31 16q-8 6-16 3.5t-13-9.5q-5-7-3.5-15.5T598-545q20-13 42-19t45-6q62 0 93.5 31t31.5 93v164q0 9-6.5 15.5T788-260q-9 0-15.5-6.5T766-282v-20h-4q-16 26-43.5 39T666-250Zm0-38q36 0 68-30t32-76q-16-8-38-13t-43-5q-42 0-65.5 17.5T596-346q0 26 20.5 42t49.5 16Z',
   tv: 'M140-200q-24 0-42-18t-18-42v-520q0-24 18-42t42-18h680q24 0 42 18t18 42v520q0 24-18 42t-42 18H630v50q0 12.75-8.62 21.37Q612.75-120 600-120H360q-12.75 0-21.37-8.63Q330-137.25 330-150v-50H140Zm0-60h680v-520H140v520Zm0 0v-520 520Z',
+  glow: 'M263.5-458.5Q255-450 242-450H70q-13 0-21.5-8.5T40-480q0-13 8.5-21.5T70-510h172q13 0 21.5 8.5T272-480q0 13-8.5 21.5ZM332-628q-9 9-21 9t-21-9l-38-38q-9-9-9-21t9-21q9-9 21-9t21 9l38 38q9 9 9 21t-9 21Zm118-90v-172q0-13 8.5-21.5T480-920q13 0 21.5 8.5T510-890v172q0 13-8.5 21.5T480-688q-13 0-21.5-8.5T450-718Zm178 90q-9-9-9-21t9-21l38-38q9-9 21-9t21 9q9 9 9 21t-9 21l-38 38q-9 9-21 9t-21-9Zm68.5 126.5Q705-510 718-510h172q13 0 21.5 8.5T920-480q0 13-8.5 21.5T890-450H718q-13 0-21.5-8.5T688-480q0-13 8.5-21.5Zm-289 94Q378-437 378-480t29.5-72.5Q437-582 480-582t72.5 29.5Q582-523 582-480t-29.5 72.5Q523-378 480-378t-72.5-29.5ZM628-332q9-9 21-9t21 9l43 43q9 9 9 21t-9 21q-9 9-21 9t-21-9l-43-43q-9-9-9-21t9-21Zm-296 0q9 9 9 21t-9 21l-43 43q-9 9-21 9t-21-9q-9-9-9-21t9-21l43-43q9-9 21-9t21 9Zm169.5 68.5Q510-255 510-242v172q0 13-8.5 21.5T480-40q-13 0-21.5-8.5T450-70v-172q0-13 8.5-21.5T480-272q13 0 21.5 8.5Z',
+  update: 'M140-160q-24 0-42-18t-18-42v-520q0-24 18-42t42-18h220q12.75 0 21.38 8.68 8.62 8.67 8.62 21.5 0 12.82-8.62 21.32-8.63 8.5-21.38 8.5H140v520h680v-520H600q-12.75 0-21.37-8.68-8.63-8.67-8.63-21.5 0-12.82 8.63-21.32 8.62-8.5 21.37-8.5h220q24 0 42 18t18 42v520q0 24-18 42t-42 18H140Zm310-301v-309q0-12.75 8.68-21.38 8.67-8.62 21.5-8.62 12.82 0 21.32 8.62 8.5 8.63 8.5 21.38v309l106-106q9-9 21-8.5t21 9.5q9 9 9 21.5t-9 21.5L501-366q-9 9-21 9t-21-9L301-524q-9-9-8.5-21.5T302-567q9-9 21.5-9t21.5 9l105 106Z',
+  diamond: 'M358-625h244L497-840h-34L358-625Zm97 475v-425H101l354 425Zm50 0 354-425H505v425Zm153-475h209l-90-182q-8-15-22.5-24t-31.5-9H553l105 215Zm-565 0h209l105-215H237q-17 0-31.5 9T183-807L93-625Z',
+  bolt: 'M360-360H217q-18 0-26.5-16t2.5-31l338-488q8-11 20-15t24 1q12 5 19 16t5 24l-39 309h176q19 0 27 17t-4 32L388-66q-8 10-20.5 13T344-55q-11-5-17.5-16T322-95l38-265Z',
+  fire: 'M160-400q0-116 71.5-225T428-811q17-11 34.5-.5T480-780v72q0 34 23.5 57t57.5 23q18 0 33.5-7.5T622-658q8-9 18-12.5t19 2.5q66 45 103.5 116T800-400q0 95-49 171.5T622-113q23-26 35.5-58t12.5-67q0-38-14-71.5T615-370L480-502 346-370q-28 27-42 60.5T290-238q0 35 12.5 67t35.5 58q-80-39-129-115.5T160-400Zm320-18 92 90q18 18 28 41t10 49q0 53-38 90.5T480-110q-54 0-92-37.5T350-238q0-26 9.5-49t28.5-41l92-90Z',
+  trophy: 'M284-526v-166H180v44q0 45 29.5 78.5T284-526Zm392 0q45-10 74.5-43.5T780-648v-44H676v166ZM450-180v-148q-54-11-96-46.5T296-463q-74-8-125-60t-51-125v-44q0-24.75 17.63-42.38Q155.25-752 180-752h104v-28q0-24.75 17.63-42.38Q319.25-840 344-840h272q24.75 0 42.38 17.62Q676-804.75 676-780v28h104q24.75 0 42.38 17.62Q840-716.75 840-692v44q0 73-51 125t-125 60q-16 53-58 88.5T510-328v148h122q12.75 0 21.38 8.68 8.62 8.67 8.62 21.5 0 12.82-8.62 21.32-8.63 8.5-21.38 8.5H328q-12.75 0-21.37-8.68-8.63-8.67-8.63-21.5 0-12.82 8.63-21.32 8.62-8.5 21.37-8.5h122Z',
+  medal: 'm480-161-73 54q-9 7-17.5.5T384-124l28-90-73-54q-9-7-5.5-17t14.5-10h90l25-97-140-82q-20-12-31.5-31T280-547v-273q0-25 17.5-42.5T340-880h280q25 0 42.5 17.5T680-820v273q0 23-11.5 42T637-474l-141 82 26 97h89q11 0 14.5 10t-5.5 17l-73 54 28 90q3 11-5.5 17t-17.5-1l-72-53Zm-26-659v350l30 16 30-16v-350h-60Z',
+  rocket: 'M263-465q26-69 64.5-130.5T415-712l-77-15q-20-4-39.5 2T265-705L129-568q-11 11-8 26.5t17 21.5l125 55Zm580-398q-109-8-206.5 37.5T461-702q-50 50-88.5 106.5T309-473q-4 10-4 20t8 18l135 135q8 8 18 8t20-4q66-24 122.5-63T715-448q78-78 124-175.5T877-830q-1-6-3.5-11.5T866-852q-5-5-10.5-7.5T843-863ZM566-622.5q0-29.5 20-49.5t49.5-20q29.5 0 49.5 20t20 49.5q0 29.5-20 49.5t-49.5 20q-29.5 0-49.5-20t-20-49.5ZM479-250l54 125q6 15 22 17.5t27-8.5l136-136q14-14 20-33.5t2-39.5l-14-77q-55 49-116.5 87.5T479-250Zm-317-68q35-35 85-35.5t85 34.5q35 35 35 85t-35 85q-48 48-113.5 57T87-74q9-66 18.5-131.5T162-318Z',
+  swords: 'M769-88 645-212l-67 67q-19 19-35.5 4.5T514-167q-17-17-17-42t17-42l199-199q17-17 42-17t42 17q12 12 26.5 28.5T819-386l-67 67 123 124q9 9 9 21t-9 21l-64 65q-9 9-21 9t-21-9Zm102-627L427-271l19 20q30 30 15 57t-37 49q-9 9-21 9t-21-9l-67-67L191-88q-9 9-21 9t-21-9l-65-65q-9-9-9-21t9-21l124-124-67-67q-9-9-9-21t9-21q22-22 49-37t57 15l20 19 435-435q8-8 19.5-13t23.5-5h105q13 0 21.5 8.5T880-854v118q0 6-2 11t-7 10ZM257-547 98-706q-8-8-13-19.5T80-749v-105q0-13 8.5-21.5T110-884h105q12 0 23.5 5t19.5 13l159 159q9 9 9 21t-9 21L299-547q-9 9-21 9t-21-9Z',
+  gamepad: 'M147-200q-38 0-59.5-25.5T72-296l48-335q8-53 49.5-91t94.5-38h433q53 0 94.5 38t49.5 91l47 335q6 45-15.5 70.5T813-200q-23 0-39-7.5T747-226L643-330H317L213-226q-11 11-27 18.5t-39 7.5Zm581-252q12-12 12-28t-12-28q-12-12-28-12t-28 12q-12 12-12 28t12 28q12 12 28 12t28-12Zm-85-130q12-12 12-28t-12-28q-12-12-28-12t-28 12q-12 12-12 28t12 28q12 12 28 12t28-12Zm-343 62v50q0 11 7 18t18 7q11 0 18-7t7-18v-50h50q11 0 18-7t7-18q0-11-7-18t-18-7h-50v-50q0-11-7-18t-18-7q-11 0-18 7t-7 18v50h-50q-11 0-18 7t-7 18q0 11 7 18t18 7h50Z',
+  tool: 'M354-370q-97 0-165-67.5T121-602q0-20 3-37.5t11-36.5q3-8 9-12t13-6q7-2 14 0t13 8l113 113 92-86-118-118q-6-6-8-13t0-14q2-7 6-12.5t12-8.5q19-8 36-11.5t37-3.5q99 0 168.5 69.5T592-602q0 24-5 47t-13 46l221 221q27 26 26.5 63.5T793-161q-26 24-61.5 23.5T670-164L447-388q-23 8-46 13t-47 5Z',
+  skull: 'M420-340h120l-60-120-60 120Zm-79.91-120q28.91 0 49.41-20.59 20.5-20.59 20.5-49.5t-20.59-49.41q-20.59-20.5-49.5-20.5t-49.41 20.59q-20.5 20.59-20.5 49.5t20.59 49.41q20.59 20.5 49.5 20.5Zm280 0q28.91 0 49.41-20.59 20.5-20.59 20.5-49.5t-20.59-49.41q-20.59-20.5-49.5-20.5t-49.41 20.59q-20.5 20.59-20.5 49.5t20.59 49.41q20.59 20.5 49.5 20.5ZM240-80v-170q-36-16-65.5-43T124-355.5Q103-391 91.5-433T80-520q0-158 112-259t288-101q176 0 288 101t112 259q0 45-11.5 87T836-355.5Q815-320 785.5-293T720-250v170H600v-120h-60v120H420v-120h-60v120H240Z',
+  paw: 'M169.86-485Q132-485 106-511.14t-26-64Q80-613 106.14-639t64-26Q208-665 234-638.86t26 64Q260-537 233.86-511t-64 26ZM291-681.14q-26-26.14-26-64T291.14-809q26.14-26 64-26T419-808.86q26 26.14 26 64T418.86-681q-26.14 26-64 26T291-681.14Zm250 0q-26-26.14-26-64T541.14-809q26.14-26 64-26T669-808.86q26 26.14 26 64T668.86-681q-26.14 26-64 26T541-681.14ZM789.86-485Q752-485 726-511.14t-26-64Q700-613 726.14-639t64-26Q828-665 854-638.86t26 64Q880-537 853.86-511t-64 26ZM266-75q-42 0-69-31.53-27-31.52-27-74.47 0-42 25.5-74.5T250-318q22-22 41-46.5t36-50.5q29-44 65-82t88-38q52 0 88.5 38t65.5 83q17 26 35.5 50t40.5 46q29 30 54.5 62.5T790-181q0 42.95-27 74.47Q736-75 694-75q-54 0-107-9t-107-9q-54 0-107 9t-107 9Z',
+  leaf: 'M444-80q-42 0-78.5-8T298-112q32-119 87.5-230.5T535-529q-112 54-194.5 150T228-161q-4-4-7.5-7t-7.5-7q-45-45-69-103t-24-122q0-69 26-133t75-113q70-72 175-97t303-17q20 1 36.5 8.5T765-731q13 13 21 29.5t9 36.5q10 194-17 302t-99 180q-48 50-109 76.5T444-80Z',
+  verified: 'm437-433-73-76q-9-10-22-10t-23 9q-10 10-10 23t10 23l97 96q9 9 21 9t21-9l183-182q9-9 9-22t-10-22q-9-8-21.5-7.5T598-593L437-433ZM332-84l-62-106-124-25q-11-2-18.5-12t-5.5-21l14-120-79-92q-8-8-8-20t8-20l79-91-14-120q-2-11 5.5-21t18.5-12l124-25 62-107q6-10 17-14t22 1l109 51 109-51q11-5 22-1.5t17 13.5l63 108 123 25q11 2 18.5 12t5.5 21l-14 120 79 91q8 8 8 20t-8 20l-79 92 14 120q2 11-5.5 21T814-215l-123 25-63 107q-6 10-17 13.5T589-71l-109-51-109 51q-11 5-22 1t-17-14Z',
+  gavel: 'M190-180h420q13 0 21.5 8.5T640-150q0 13-8.5 21.5T610-120H190q-13 0-21.5-8.5T160-150q0-13 8.5-21.5T190-180Zm150-194L202-512q-17-17-17.5-41.5T201-596l29-30 224 222-30 30q-17 17-42 17t-42-17Zm296-212L414-810l30-29q18-17 42.5-16.5T528-838l138 138q17 17 17 42t-17 42l-30 30Zm181 405L302-696l42-42 515 515q9 9 9 21t-9 21q-9 9-21 9t-21-9Z',
+  megaphone: 'M850-450h-90q-12.75 0-21.37-8.68-8.63-8.67-8.63-21.5 0-12.82 8.63-21.32 8.62-8.5 21.37-8.5h90q12.75 0 21.38 8.68 8.62 8.67 8.62 21.5 0 12.82-8.62 21.32-8.63 8.5-21.38 8.5ZM677-274q8-10 19.83-12 11.82-2 22.17 6l73 54q10 8 12 19.83 2 11.82-6 22.17-8 10-19.83 12-11.82 2-22.17-6l-73-54q-10-8-12-19.83-2-11.82 6-22.17Zm115-460-70 53q-10.35 8-22.17 6Q688-677 680-687q-8-10-6-22t12-20l70-53q10.35-8 22.17-6Q790-786 798-776q8 10 6 22t-12 20ZM210-360h-70q-24.75 0-42.37-17.63Q80-395.25 80-420v-120q0-24.75 17.63-42.38Q115.25-600 140-600h180l155-93q15-9 30-.06 15 8.93 15 26.06v374q0 17.13-15 26.06-15 8.94-30-.06l-155-93h-50v130q0 12.75-8.68 21.37-8.67 8.63-21.5 8.63-12.82 0-21.32-8.63-8.5-8.62-8.5-21.37v-130Zm350 14v-268q27 24 43.5 58.5T620-480q0 41-16.5 75.5T560-346Z',
+  robot: 'M147-376q-45 0-76-31.21T40-483q0-44.58 31.21-75.79Q102.42-590 147-590v-123q0-24 18-42t42-18h166q0-45 31-76t76-31q45 0 76 31.21T587-773h166q24 0 42 18t18 42v123q45 0 76 31.21T920-483q0 44.58-31.21 75.79Q857.58-376 813-376v196q0 24-18 42t-42 18H207q-24 0-42-18t-18-42v-196Zm224.5-111.74q11.5-11.73 11.5-28.5 0-16.76-11.74-28.26-11.73-11.5-28.5-11.5-16.76 0-28.26 11.74-11.5 11.73-11.5 28.5 0 16.76 11.74 28.26 11.73 11.5 28.5 11.5 16.76 0 28.26-11.74Zm274 0q11.5-11.73 11.5-28.5 0-16.76-11.74-28.26-11.73-11.5-28.5-11.5-16.76 0-28.26 11.74-11.5 11.73-11.5 28.5 0 16.76 11.74 28.26 11.73 11.5 28.5 11.5 16.76 0 28.26-11.74ZM342-285h276q12.75 0 21.38-8.68 8.62-8.67 8.62-21.5 0-12.82-8.62-21.32-8.63-8.5-21.38-8.5H342q-12.75 0-21.37 8.68-8.63 8.67-8.63 21.5 0 12.82 8.63 21.32 8.62 8.5 21.37 8.5Z',
+  snow: 'M450-275 321-146q-8 8-20.5 8t-21.5-8q-9-9-9-21.5t9-21.5l171-171v-90h-90L192-282q-8 8-20.5 8.5T150-281q-9-9-9.5-21.5T150-325l125-125H109q-12 0-20.5-8.5T80-480q0-12 8.5-21t21.5-9h165L146-638q-9-9-9-21.5t9-21.5q9-9 21.5-9t21.5 9l171 171h90v-91L282-768q-8-8-8-20.5t8-21.5q9-9 21.5-9t22.5 9l124 124v-164q0-12 8.5-21t21.5-9q12 0 21 9t9 21v164l128-128q9-9 21.5-9t21.5 9q8 9 8 21.5t-9 21.5L510-601v91h91l168-168q8-8 20.5-8t21.5 8q9 9 9 21.5t-9 21.5L686-510h164q12 0 21 9t9 21q0 13-9 21.5t-21 8.5H686l127 129q9 8 9 20.5t-9 20.5q-8 10-20.5 10t-21.5-9L601-450h-91v90l171 173q9 8 9 20.5t-9 20.5q-8 10-20.5 10t-21.5-9L510-275v166q0 12-9 20.5T480-80q-13 0-21.5-8.5T450-110v-165Z',
+  moon: 'M480-120q-150 0-255-105T120-480q0-135 79.5-229T408-830q20-5 34-1t22 15q8 10 7.5 25t-8.5 35q-9 23-14 47t-5 49q0 90 63 153t153 63q25 0 48.5-4.5T754-461q22-8 38-7t26 9q10 8 13 23t-2 36q-27 121-121 200.5T480-120Z',
+  handshake: 'M484-120q-17 0-29-12t-12-29q0-7 3-14.5t9-13.5l175-175q5-5 5-10.5t-5-10.5q-5-5-10.5-5t-10.5 5L434-210q-6 6-13 9t-15 3q-17 0-28.5-11.5T366-238q0-10 3-16.5t8-11.5l175-175q5-5 5-10.5t-5-10.5q-5-5-10.5-5t-10.5 5L356-288q-6 6-13 9t-16 3q-16 0-28-12t-12-28q0-8 3-15t9-13l175-175q5-5 5-10.5t-5-10.5q-5-5-10.5-5t-10.5 5L279-365q-5 5-12 8t-17 3q-17 0-28.5-11T210-393q0-8 3-15t9-13l204-204q8-8 19.5-7.5T465-624l107 107q11 11 24.5 18.5T629-491q32 0 54-20.5t22-55.5q0-14-5.5-27.5T681-621L540-762q-14-14-16-33t12-32q11-10 24-14.5t27-4.5q23 0 46.5 11t42.5 30l169 170q18 18 26.5 40t8.5 51q0 20-9 40.5T845-466L512-132q-8 8-14 10t-14 2ZM122-442q-23-20-34.5-46T76-542q0-26 9.5-49.5T115-635l169-170q17-17 37.5-26t43.5-9q25 0 48.5 9t40.5 26l205 205q7 7 11.5 15t4.5 18q0 19-13.5 32.5T629-521q-11 0-20-5t-17-13L486-645q-17-17-42-17t-42 17L195-438q-14 14-35 12t-38-16Z',
+  school: 'M860-313v-252L508-375q-14 8-29 7.5t-29-8.5L88-574q-8-5-11.5-11.5T73-600q0-8 3.5-14.5T88-626l362-198q7-4 14-6t15-2q8 0 15 2t14 6l396 215q8 4 12 11.5t4 15.5v269q0 13-8.5 21.5T890-283q-13 0-21.5-8.5T860-313ZM450-136 220-262q-14-8-22.5-22t-8.5-31v-174l261 143q14 8 29 8t29-8l261-143v174q0 17-8.5 31T738-262L508-136q-7 4-14 6t-15 2q-8 0-15-2t-14-6Z',
 };
 function icon(name, size = 16, cls = '', tip = '') {
   const s = el('span', 'ic ' + cls);
@@ -221,7 +258,27 @@ function hashName(name) { let h = 0; for (const b of utf8.encode(name)) h = (Mat
 const AVATAR_COLORS = ['#407cdc', '#2ea064', '#d68a28', '#d05674', '#8664d6', '#229ea8', '#b29628', '#d86a42'];
 const NAME_COLORS = ['#6eaaff', '#78d296', '#f0b45a', '#e68296', '#b496f0', '#64d2d2', '#dcc86e', '#f0966e'];
 const avatarColor = (name) => AVATAR_COLORS[hashName(name) % 8];
-function nameColor(name) {
+const lookOf = (identity) => (S.looks && S.looks.get(identity)) || {};
+const badgeColor = (name, look) => (look.badge != null ? hex(look.badge) : avatarColor(name));
+const hex = (n) => '#' + n.toString(16).padStart(6, '0');
+const luminance = (n) => [[16, 0.2126], [8, 0.7152], [0, 0.0722]].reduce((sum, [at, k]) => sum + k * (((n >> at) & 255) / 255) ** 2.2, 0);
+// Une couleur choisie par quelqu'un, éclaircie ou assombrie juste assez pour se
+// lire sur le fond de mon thème : même règle que `theme.rs`.
+function readable(color) {
+  const light = S.settings.theme === 'clair', back = light ? 0.9 : 0.012, to = light ? 0 : 255;
+  for (let i = 0; i <= 10; i++) {
+    const c = [16, 8, 0].reduce((n, at) => { const v = (color >> at) & 255; return n | (Math.round(v + (to - v) * i * 0.08) << at); }, 0), l = luminance(c);
+    if ((Math.max(l, back) + 0.05) / (Math.min(l, back) + 0.05) >= 3.5) return hex(c);
+  }
+  return light ? '#000000' : '#ffffff';
+}
+// Texte d'une pastille : un émoji, ou deux caractères. Même règle que `clean_mark`.
+function cleanMark(text) {
+  text = [...text.trim()].slice(0, 16).join('');
+  return /^[^\x00-\x7f\p{L}\p{N}]+$/u.test(text) && utf8.encode(text).length <= 32 ? text : [...text].slice(0, 2).join('').trim();
+}
+function nameColor(name, look = {}) {
+  if (look.name != null) return readable(look.name);
   const c = NAME_COLORS[hashName(name) % 8];
   return S.settings.theme === 'clair' ? `color-mix(in srgb, ${c}, #000 45%)` : c;
 }
@@ -247,7 +304,7 @@ function initials(name) {
 }
 // Image de profil de cette personne, ou sa pastille colorée.
 function avatar(name, size, identity = '') {
-  const a = initialsBadge(name, size, false);
+  const a = initialsBadge(name, size, false, lookOf(identity));
   const face = (S.profiles.get(identity) || {}).avatar;
   const url = face ? fileUrl(face) : '';
   if (url) {
@@ -257,9 +314,12 @@ function avatar(name, size, identity = '') {
   }
   return a;
 }
-function initialsBadge(name, size, square) {
-  const a = el('span', 'avatar' + (square ? ' square' : ''), square ? initials(name) : [...initials(name)][0]);
-  a.style.cssText = `width:${size}px;height:${size}px;font-size:${Math.round(size * 0.42)}px;background:${avatarColor(name)}`;
+function initialsBadge(name, size, square, look = {}) {
+  const mark = look.mark || '', fill = badgeColor(name, look);
+  const a = el('span', 'avatar' + (square ? ' square' : ''), square ? initials(name) : mark || [...initials(name)][0]);
+  if (look.badge != null && luminance(look.badge) > 0.5) a.classList.add('pale');
+  if ([...mark].length === 2 && /[\p{L}\p{N}]/u.test(mark)) size = [size, 0.36]; else size = [size, mark ? 0.5 : 0.42];
+  a.style.cssText = `width:${size[0]}px;height:${size[0]}px;font-size:${Math.round(size[0] * size[1])}px;background:${fill}`;
   return a;
 }
 
@@ -402,7 +462,7 @@ function connect(nickname, password) {
 
 // Connexion coupée sans l'avoir demandé (réseau, veille, onglet endormi) : on
 // revient tout seul, dans le même canal, sans perdre le fil des discussions.
-const RETRY_DELAYS = [1000, 2000, 4000, 8000, 15000, 30000];
+const RETRY_DELAYS = [1000, 2000, 4000, 8000, 15000, 30000], RETRY_FOR = 15 * 60000;
 function lost() {
   S.ws = null; S.canShare = false;
   if (share) share.live = false;
@@ -410,12 +470,12 @@ function lost() {
   const me = S.clients.get(S.me);
   const channel = me && S.channels.get(me.channel);
   if (!S.resume) {
-    S.resume = { attempt: 0, channel: channel ? channel.name : null };
+    S.resume = { attempt: 0, since: Date.now(), channel: channel ? channel.name : null };
     beep('disconnect');
     toast('Connexion perdue, reconnexion en cours…', { error: true });
   }
   const r = S.resume;
-  if (r.attempt >= RETRY_DELAYS.length) {
+  if (Date.now() - r.since > RETRY_FOR) {
     S.resume = null;
     return leave('Connexion au serveur perdue.');
   }
@@ -423,7 +483,7 @@ function lost() {
   r.timer = setTimeout(() => {
     if (S.resume !== r || S.closing) return;
     connect(S.login.nickname, S.login.password);
-  }, RETRY_DELAYS[r.attempt++]);
+  }, RETRY_DELAYS[Math.min(r.attempt++, RETRY_DELAYS.length - 1)]);
 }
 
 function leave(reason) {
@@ -585,8 +645,13 @@ function onControl(m) {
     case 'Presence': S.presence.set(v.client, { ...v, at: Date.now() }); refreshCard(); break;
     case 'ChannelAbout': S.abouts.set(v.channel, v.about); renderInfo(); break;
     case 'Soundboard': // N'existe plus, mais arrive juste après les profils déjà connus.
-      if (!S.social) { S.social = true; sendProfile(); }
+      if (!S.social) { S.social = true; sendProfile(); sendLook(); }
       break;
+    case 'RoleIcons': S.roleIcons = new Map(v); if (!S.looks) S.looks = new Map(); renderAll(); refreshCard(); break;
+    case 'Looks':
+      if (!S.looks) S.looks = new Map();
+      for (const l of v) { if (l.name != null || l.badge != null || l.mark) S.looks.set(l.identity, l); else S.looks.delete(l.identity); }
+      facesChanged(); break;
     case 'CustomRoles': S.customRoles = v; renderAll(); break;
     case 'RoleKeys': for (const [id, key] of v) S.roleKeys.set(id, key); renderAll(); break;
     case 'RoleRights': S.rights = new Map(v); renderAll(); renderTabs(); refreshTools(); break;
@@ -604,7 +669,10 @@ function onControl(m) {
     case 'Listening':
       if (v.channel) S.listening.set(v.client, v.channel); else S.listening.delete(v.client);
       renderTree(); renderVoiceStatus(); break;
-    case 'Rejected': leave(v.reason ? `Déconnecté : ${v.reason}` : 'Déconnecté.'); break;
+    case 'Rejected':
+      // Après une mise à jour, tout le monde revient d'un coup : on patiente.
+      if (S.resume && /serveur plein|trop de connexions/i.test(v.reason || '')) { const ws = S.ws; S.ws = null; if (ws) ws.close(); lost(); break; }
+      leave(v.reason ? `Déconnecté : ${v.reason}` : 'Déconnecté.'); break;
     case 'ChannelCreated': case 'ChannelUpdated': S.channels.set(v.id, v); renderTree(); renderTabs(); renderPeople(); break;
     case 'ChannelDeleted': S.channels.delete(v.id); S.activity.delete(v.id); forgetChannel(v.id); renderTree(); renderTabs(); break;
     case 'ClientJoined': {
@@ -788,7 +856,7 @@ function onControl(m) {
     }
     case 'Poke': {
       const c = S.clients.get(v.from);
-      if (!c || !S.settings.pokes) break;
+      if (!c || !S.settings.pokes || blocks(c, 'pokes')) break;
       beep('poke');
       if (v.voice && v.message && S.settings.pokeSpeech !== false && S.settings.sounds && !hushed()) setTimeout(() => speakPoke(v.message, v.voice), 900);
       const text = `${c.nickname} vous a poké` + (v.message ? ` : ${v.message}` : ' !');
@@ -847,6 +915,9 @@ function answerFriend(id, accept) {
   renderAll();
 }
 
+// Mots de passe de canaux donnés pendant cette visite, pour y revenir seul.
+const keyFor = (id) => S.keys.get((S.channels.get(id) || {}).name) || null;
+const opens = (c) => !c.has_password || may(R.NO_PASSWORD) || !!keyFor(c.id);
 function onWelcome(v) {
   S.me = v.your_id;
   // Un serveur d'avant la version 15 coupe les messages plus tôt.
@@ -872,14 +943,14 @@ function onWelcome(v) {
   S.tag = ''; S.banner = null; S.editing = null; S.goto = 0;
   S.profiles = new Map(); S.presence = new Map(); S.abouts = new Map(); S.social = false; S.viewers = new Map(); S.rules = v.rules || ''; S.motd = v.motd || '';
   S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.staff = null;
-  S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.afk = { minutes: 0, channel: null };
+  S.looks = null; S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.afk = { minutes: 0, channel: null };
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
   closeCard();
   S.friendRequests = []; S.sentRequests = new Set(); S.talking = new Set(); S.bans = null;
   if (resumed) {
-    // Les onglets ouverts reprennent ; un canal protégé redemandera son mot de passe.
-    S.opened = S.opened.filter((id) => S.channels.has(id) && (!S.channels.get(id).has_password || may(R.NO_PASSWORD)) && !lockedOut(id));
-    for (const id of S.opened) send({ ReadChannel: { channel: id, open: true, password: null } });
+    // Les onglets ouverts reprennent, avec le mot de passe déjà donné.
+    S.opened = S.opened.filter((id) => S.channels.has(id) && opens(S.channels.get(id)) && !lockedOut(id));
+    for (const id of S.opened) send({ ReadChannel: { channel: id, open: true, password: keyFor(id) } });
     if (S.tab[0] === 'c' && !reads(+S.tab.slice(1))) S.tab = here();
     if (!S.chats.has(here())) S.chats.set(here(), []);
   } else if (v.motd) S.chats.set(here(), [{ sys: v.motd }]);
@@ -902,8 +973,8 @@ function onWelcome(v) {
   if (!S.settings.pokes) send({ SetPrefs: { accept_pokes: false } });
   if (resumed) {
     const back = resumed.channel && [...S.channels.values()].find((c) => c.name === resumed.channel);
-    if (back && back.id !== me.channel && (!back.has_password || may(R.NO_PASSWORD))) {
-      send({ JoinChannel: { channel: back.id, password: null } });
+    if (back && back.id !== me.channel && opens(back)) {
+      send({ JoinChannel: { channel: back.id, password: keyFor(back.id) } });
     }
     toast('Connexion rétablie.');
     return;
@@ -1042,9 +1113,8 @@ function userRow(u, c, current) {
   }
   // Toujours dans le même ordre : micro et son tout à droite.
   if (S.friends[u.identity]) state.append(icon('heart', 14, 'red', 'Dans vos amis'));
-  if (u.role === 'Admin') state.append(icon('crown', 16, 'gold', roleName(2)));
-  else if (isBoss(c.id, u.identity)) state.append(icon('key', 15, 'gold', 'Administrateur de ce canal'));
-  if (u.role === 'Moderator') state.append(icon('shield', 15, 'accent', roleName(keyOf(u))));
+  if (u.role !== 'Admin' && isBoss(c.id, u.identity)) state.append(icon('key', 15, 'gold', 'Administrateur de ce canal'));
+  const badge = roleIcon(keyOf(u), 16); if (badge) state.append(badge);
   if (isWhispering(u.id)) state.append(icon('whisper', 16, 'accent', 'Chuchote en ce moment'));
   if (S.muzzled.has(u.id)) state.append(icon('micOff', 16, 'gold', "Rendu muet par un modérateur : personne ne l'entend"));
   else if (u.muted) state.append(icon('micOff', 16, 'red', 'Micro coupé'));
@@ -1196,7 +1266,7 @@ function joinChannel(c) {
   if (c.id === myChannel()) return;
   if (textOnly(c.id)) return readChannel(c);
   if (lockedOut(c.id)) return toast(LOCKED, { error: true });
-  const join = (password) => send({ JoinChannel: { channel: c.id, password } });
+  const join = (password) => { if (password) S.keys.set(c.name, password); send({ JoinChannel: { channel: c.id, password } }); };
   if (needsPassword(c)) askPassword(c, 'Entrer', join);
   else join(null);
 }
@@ -1257,6 +1327,7 @@ function readChannel(c) {
   };
   if (needsPassword(c)) askPassword(c, 'Lire la discussion', (password) => {
     // Le serveur répond par l'historique si le mot de passe est bon.
+    S.keys.set(c.name, password);
     send({ ReadChannel: { channel: c.id, open: true, password } });
   });
   else open(null);
@@ -1376,6 +1447,12 @@ function channelItems(m, u) {
   m.item('Administrateur de ce canal', () => change(boss ? '' : 'admins'), { icon: 'crown', checked: boss }).title = 'Règle ce canal et choisit qui y entre, sans aucun droit sur le reste du serveur';
   if (!boss && !isHome(id)) m.item('Exclure de ce canal', () => change('banned'), { icon: 'block', cls: 'danger' }).title = 'La personne sort du canal et ne peut plus y entrer';
 }
+const blocks = (u, what) => !!(u && (S.blocked[u.identity] || {})[what]);
+function setBlock(identity, name, change) {
+  const b = { pokes: false, whispers: false, ...S.blocked[identity], name, ...change };
+  if (b.pokes || b.whispers) S.blocked[identity] = b; else delete S.blocked[identity];
+  store.set('blocked', S.blocked);
+}
 function userMenu(u, ev) {
   openMenu(ev, (m) => {
     m.title(u.nickname, '#' + tagOf(u.identity));
@@ -1383,6 +1460,9 @@ function userMenu(u, ev) {
     m.item('Message privé', () => openDm(u.id), { icon: 'mail' });
     if (u.sharing && mayWatch(u.channel)) m.item('Regarder son écran', () => watch(u.id), { icon: 'eye' });
     m.item('Touche pour chuchoter…', () => whisperKeyDialog(u), { icon: 'key' });
+    for (const [what, label, glyph, tip] of [['pokes', 'Bloquer ses pokes', 'poke', "Vous ne verrez ni n'entendrez plus ses pokes"], ['whispers', 'Bloquer ses chuchotements', 'whisper', "Vous n'entendrez plus ce que cette personne vous chuchote"]]) {
+      m.item(label, () => setBlock(u.identity, u.nickname, { [what]: !blocks(u, what) }), { checked: blocks(u, what), icon: glyph }).title = tip;
+    }
     if (S.friends[u.identity]) m.item('Retirer des amis', () => removeFriend(u.identity), { icon: 'heart' });
     else if (S.sentRequests.has(u.id)) m.item("Demande d'ami envoyée", () => {}, { disabled: true, icon: 'check' });
     else m.item('Ajouter en ami', () => askFriend(u), { icon: 'personAdd' });
@@ -1731,9 +1811,14 @@ function renderPeople() {
       const title = roleName(role).toUpperCase();
       const group = sorted([...S.clients.values()].filter((c) => keyOf(c) === role));
       if (!group.length) continue;
-      list.append(el('div', 'section', `${title} · ${group.length}`));
+      const head = el('div', 'section'), badge = roleIcon(role, 15);
+      if (badge) head.append(badge);
+      head.append(`${title} · ${group.length}`);
+      if (role) head.style.color = roleColor(role);
+      list.append(head);
       for (const c of group) {
         const row = personRow(c.nickname, channelName(c.channel), !!S.friends[c.identity], true, c.identity);
+        if (role) row.querySelector('.name').style.color = roleColor(role);
         row.title = `${c.nickname}#${tagOf(c.identity)}`;
         onPerson(row, c);
         if (c.id !== S.me) {
@@ -3250,7 +3335,7 @@ function messageRow(m, grouped) {
   if (!grouped) {
     const head = el('div');
     const who = el('span', 'who', m.from_name);
-    who.style.color = nameColor(m.from_name);
+    who.style.color = nameColor(m.from_name, lookOf(m.from_identity));
     if (m.from_identity) { who.classList.add('open'); who.onclick = (e) => { e.stopPropagation(); showCard(m.from_identity, m.from_name, who); }; }
     head.append(who, el('span', 'when', fmtTime(m.time)));
     content.append(head);
@@ -4073,6 +4158,7 @@ function onVoice(data) {
   const sender = dv.getUint32(1, true);
   const flags = data[7];
   const opus = data.subarray(8);
+  if ((flags & FLAG_WHISPER) && blocks(S.clients.get(sender), 'whispers')) return;
   const key = flags & FLAG_SHARE ? 's' + sender : sender;
   const p = peer(key);
   if (opus.length) {
@@ -4121,6 +4207,9 @@ async function startAudio() {
   if (audio.state !== 'running') await audio.resume();
 }
 
+// Volume donné à mon micro, en plus du sien. Pendant le calibrage, on mesure le micro nu.
+const micGain = () => (calib ? 1 : 10 ** ((S.settings.micGain || 0) / 20));
+function applyMicGain() { if (mic) mic.node.port.postMessage(micGain()); }
 async function startMic() {
   if (mic) return true;
   if (!('AudioEncoder' in window) || !navigator.mediaDevices) {
@@ -4128,7 +4217,7 @@ async function startMic() {
     return false;
   }
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1, ...(route.input ? { deviceId: { ideal: route.id } } : {}) } });
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: S.settings.micChecked !== true && !calib, channelCount: 1, ...(route.input ? { deviceId: { ideal: route.id } } : {}) } });
     await worklets;
     const src = audio.createMediaStreamSource(stream);
     const node = new AudioWorkletNode(audio, 'zog-capture', { numberOfInputs: 1, numberOfOutputs: 1 });
@@ -4152,6 +4241,7 @@ async function startMic() {
     } catch {
       enc.configure(base);
     }
+    node.port.postMessage(micGain());
     node.port.onmessage = (e) => onMicFrame(e.data.frame, e.data.rms);
     mic = { stream, node, enc, src, sink };
     // Micro débranché ou repris par le système : on en reprend un autre,
@@ -4269,12 +4359,13 @@ if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator
 function onMicFrame(frame, rms) {
   const db = 20 * Math.log10(Math.max(rms, 1e-6));
   $('meter-fill').style.width = Math.max(0, Math.min(100, ((db + 70) / 70) * 100)) + '%';
+  if (calib) calib.frame(frame, db);
   let want;
   // Chuchoter passe avant le reste : la voix ne va qu'à la personne choisie.
   // Personne au bout de la touche : rien ne part, surtout pas vers le canal.
   const aimed = whisper.held !== 0;
   let hushed = whisper.held > 0 && !whisper.pending && whisper.ready === whisper.held;
-  if (S.muted || !S.ws || (aimed && !hushed)) want = false;
+  if (calib || S.muted || !S.ws || (aimed && !hushed)) want = false;
   else if (hushed) want = true;
   else if (unheard()) want = false;
   else if (S.settings.mode === 'ptt') want = pttDown;
@@ -4315,6 +4406,98 @@ function onMicFrame(frame, rms) {
     mic.enc.encode(new AudioData({ format: 'f32-planar', sampleRate: 48000, numberOfFrames: frame.length, numberOfChannels: 1, timestamp: encTs, data: frame }));
     encTs += 20000;
   } catch { flagQueue.pop(); }
+}
+
+// --- Calibrage du micro : mêmes étapes et même calcul que `mic.rs` ---------------------------
+let calib = null; // { step, noise, speech, voiced, sound, frame(), draw() }
+const meanDb = (list) => (list.length ? 10 * Math.log10(list.reduce((a, l) => a + 10 ** (l / 10), 0) / list.length) : null);
+const noiseFloor = (noise) => [...noise].sort((a, b) => a - b)[Math.floor(noise.length * 0.8)] ?? -90;
+const voicedAbove = (floor) => Math.max(-62, Math.min(-25, floor + 8));
+function tuneMic(floor, speech) {
+  const above = voicedAbove(floor), rough = meanDb(speech.filter((l) => l > above));
+  if (rough === null) return null;
+  const voice = meanDb(speech.filter((l) => l > rough - 10));
+  const gain = Math.round(Math.max(-15, Math.min(30, -20 - voice)) * 2) / 2;
+  const low = floor + gain, high = voice + gain;
+  return { gain, threshold: Math.round(Math.max(-55, Math.min(high - 10, low + (high - low) * 0.45))), noisy: voice - floor < 12 };
+}
+// Proposé une fois à chacun, sans passer devant une autre fenêtre.
+function offerCalibration() {
+  if (S.settings.micChecked || calib || !S.ws) return;
+  if ($('app').hidden || !$('modal').hidden || !mic) { if (!S.closing) setTimeout(offerCalibration, 1500); return; }
+  openCalibration();
+}
+async function openCalibration() {
+  if (calib) return;
+  const c = { step: 'ready', level: -90 };
+  calib = c;
+  // Le micro se rouvre sans le réglage automatique du navigateur.
+  stopMic();
+  if (!(await startMic())) { calib = null; S.muted = true; pushState(); return renderButtons(); }
+  modal((card, close) => {
+    card.classList.add('calibrate');
+    const title = el('h2'), text = el('div', 'muted'), meter = el('div', 'calib-meter'), fill = el('i'), part = el('div', 'calib-part'), done = el('i'), row = el('div', 'row end');
+    meter.append(fill); part.append(done);
+    card.append(title, text, meter, part, row);
+    let playing = null;
+    const hush = () => { if (playing) { playing.stop(); playing = null; } };
+    const finish = async (tuned) => {
+      hush();
+      if (tuned) { setPref('micGain', tuned.gain); setPref('threshold', tuned.threshold); }
+      const first = !S.settings.micChecked;
+      if (tuned || first) setPref('micChecked', !!tuned || 'later');
+      calib = null;
+      close();
+      stopMic();
+      if (S.ws && !(await startMic())) { S.muted = true; pushState(); }
+      renderButtons();
+      toast(tuned ? 'Votre micro est réglé.' : 'Le calibrage reste dans Réglages, « Voix et micro ».');
+    };
+    const button = (label, fn, main) => { const b = el('button', main ? 'primary' : 'ghost', label); b.type = 'button'; b.onclick = fn; row.append(b); return b; };
+    const start = () => { hush(); Object.assign(c, { step: 'silence', noise: [], speech: [], voiced: 0, sound: [], tuned: null }); draw(); };
+    const listen = (b) => {
+      if (playing) { hush(); b.textContent = "M'écouter"; return; }
+      const buf = audio.createBuffer(1, c.sound.length * 960, 48000), out = buf.getChannelData(0), g = 10 ** (c.tuned.gain / 20);
+      c.sound.forEach((f, i) => { for (let k = 0; k < 960; k++) out[i * 960 + k] = Math.max(-0.95, Math.min(0.95, f[k] * g)); });
+      playing = audio.createBufferSource(); playing.buffer = buf; playing.connect(exit); playing.start();
+      const mine = playing;
+      playing.onended = () => { if (playing === mine) { playing = null; b.textContent = "M'écouter"; } };
+      b.textContent = "Arrêter l'écoute";
+    };
+    const draw = () => {
+      row.replaceChildren();
+      part.hidden = c.step !== 'silence' && c.step !== 'speech';
+      const pages = {
+        ready: ['Régler votre micro', "Dix secondes pour que tout le monde vous entende au même niveau. Parlez comme d'habitude : Zogmate règle le volume de votre micro. Personne ne vous entend pendant ce temps."],
+        silence: ['Ne dites rien', 'Zogmate écoute le bruit de la pièce.'],
+        speech: ['Lisez à voix haute, comme avec vos amis', '« Salut tout le monde, je règle mon micro. On se retrouve ce soir pour jouer, et cette fois je compte bien gagner la partie. »'],
+        quiet: ['On ne vous a pas assez entendu', "Vérifiez que le bon micro est choisi et qu'il n'est pas coupé."],
+        done: ["C'est réglé", c.tuned && Math.abs(c.tuned.gain) < 1 ? 'Votre micro était déjà au bon niveau.' : c.tuned ? `Votre micro est ${c.tuned.gain > 0 ? 'monté' : 'baissé'} de ${String(Math.abs(c.tuned.gain)).replace('.', ',')} dB.` : ''],
+      };
+      [title.textContent, text.textContent] = pages[c.step];
+      if (c.step === 'done' && c.tuned.noisy) text.textContent += ' La pièce est bruyante : un casque avec micro aiderait.';
+      if (c.step === 'ready') { button('Plus tard', () => finish(null)); button('Commencer', start, true); }
+      else if (c.step === 'silence' || c.step === 'speech') button('Annuler', () => { c.step = 'ready'; draw(); });
+      else if (c.step === 'quiet') { button('Plus tard', () => finish(null)); button('Recommencer', start, true); }
+      else { button('Recommencer', start); const b = button("M'écouter", () => listen(b)); button('Garder ce réglage', () => finish(c.tuned), true); }
+    };
+    c.frame = (frame, db) => {
+      fill.style.width = Math.max(0, Math.min(100, ((db + 70) / 70) * 100)) + '%';
+      if (c.step === 'silence') {
+        c.noise.push(db);
+        done.style.width = c.noise.length + '%';
+        if (c.noise.length >= 100) { c.step = 'speech'; draw(); }
+      } else if (c.step === 'speech') {
+        const floor = noiseFloor(c.noise);
+        c.speech.push(db); c.sound.push(frame.slice());
+        if (db > voicedAbove(floor)) c.voiced++;
+        done.style.width = c.voiced / 2.5 + '%';
+        if (c.voiced >= 250) { c.tuned = tuneMic(floor, c.speech); c.step = c.tuned ? 'done' : 'quiet'; draw(); }
+        else if (c.speech.length >= 1500) { c.step = 'quiet'; draw(); }
+      }
+    };
+    draw();
+  }, false);
 }
 
 function renderButtons() {
@@ -4489,18 +4672,21 @@ function profileView(identity, fallback) {
   const u = personHere(identity), name = u ? u.nickname : fallback, me = u && u.id === S.me;
   const view = el('div', 'profile');
   const band = el('div', 'band');
-  band.style.background = `color-mix(in srgb, ${avatarColor(name)}, var(--panel) 35%)`;
+  band.style.background = `color-mix(in srgb, ${badgeColor(name, lookOf(identity))}, var(--panel) 35%)`;
   const face = avatar(name, 80, identity);
   if (u) face.append(el('span', 'presence on'));
   const body = el('div', 'profile-body');
   const top = el('div', 'profile-top');
   top.append(face);
   if (u && keyOf(u)) {
-    const role = el('span', 'role', roleName(keyOf(u)));
+    const role = el('span', 'role'), badge = roleIcon(keyOf(u), 15);
+    if (badge) role.append(badge);
+    role.append(roleName(keyOf(u)));
     role.style.color = roleColor(keyOf(u)) || 'var(--accent)';
     top.append(role);
   }
-  body.append(top, el('div', 'profile-name strong clip', name), el('div', 'muted small', '#' + tagOf(identity)));
+  const who = el('div', 'profile-name strong clip', name); who.style.color = nameColor(name, lookOf(identity));
+  body.append(top, who, el('div', 'muted small', '#' + tagOf(identity)));
   const about = (S.profiles.get(identity) || {}).about;
   if (about) { const p = el('div', 'profile-about'); linkify(p, about); body.append(p); }
   const fact = (glyph, text) => { const l = el('div', 'fact'); l.append(icon(glyph, 15), el('span', 'clip', text)); body.append(l); };
@@ -4581,6 +4767,14 @@ async function sendProfile() {
     }
   } else if ((known.about || '') === mine.about) return;
   send({ SetProfile: { avatar, about: mine.about } });
+}
+// Donne mon apparence au serveur, s'il ne l'a pas déjà.
+function sendLook() {
+  const me = S.clients.get(S.me), mine = S.look;
+  if (!S.looks || !me || !mine.set) return;
+  const known = lookOf(me.identity);
+  if (['name', 'badge'].every((k) => (known[k] ?? null) === mine[k]) && (known.mark || '') === mine.mark) return;
+  send({ SetLook: { name: mine.name, badge: mine.badge, mark: mine.mark } });
 }
 $('me-avatar').onclick = () => { const me = S.clients.get(S.me); if (me) showCard(me.identity, me.nickname, $('me-avatar')); };
 
@@ -4884,11 +5078,16 @@ const isFull = () => !!document.fullscreenElement || $('viewer').classList.conta
 function showFull() {
   setIcon($('viewer-full'), isFull() ? 'fullscreenExit' : 'fullscreen', 20);
   $('viewer-full').title = isFull() ? 'Quitter le plein écran' : 'Plein écran';
+  const lit = S.settings.stageGlow !== false, glow = $('viewer-glow');
+  $('viewer').classList.toggle('glow', isFull() && lit);
+  glow.hidden = !isFull(); glow.classList.toggle('on', lit); glow.setAttribute('aria-pressed', lit);
+  glow.title = lit ? 'Éteindre le halo autour du partage' : 'Allumer le halo autour du partage';
   placeViewer();
 }
 document.addEventListener('fullscreenchange', showFull);
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('viewer').classList.contains('full')) setFull(false); });
 $('viewer-full').onclick = () => setFull(!isFull());
+$('viewer-glow').onclick = () => { setPref('stageGlow', S.settings.stageGlow === false); showFull(); };
 // Au doigt, les commandes s'effacent après un instant ; toucher l'image les remontre.
 let toolsTimer = 0;
 $('viewer').addEventListener('pointerdown', () => {
@@ -5048,6 +5247,7 @@ setIcon($('btn-rename'), 'edit', 17);
 setIcon($('viewer-close'), 'close');
 setIcon($('viewer-min'), 'minimize');
 setIcon($('viewer-full'), 'fullscreen', 20);
+setIcon($('viewer-glow'), 'glow', 20);
 $('btn-rename').onclick = renameDialog;
 $('me-name').onclick = renameDialog;
 // On se glisse soi-même sur un canal depuis la barre du bas.
@@ -5107,7 +5307,7 @@ $('login-form').onsubmit = async (e) => {
   S.muted = true; S.deafened = false; S.micOk = false;
   connect(nickname, $('password').value);
   // Demande le micro tout de suite : c'est un salon vocal.
-  if (await startMic()) { S.muted = false; pushState(); }
+  if (await startMic()) { S.muted = false; pushState(); offerCalibration(); }
   else renderButtons();
 };
 addEventListener('beforeunload', () => { S.closing = true; });

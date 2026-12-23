@@ -127,14 +127,15 @@ honnêtement :
 
 **What's new in this version**
 
-> PERMISSIONS: 29 separate rights per role, which each channel can change for
-> itself. Private channels only let in the roles and people you choose.
-> CHANNEL ADMINS: let someone manage one channel, with no role on the server.
-> SETTINGS: user, server and channel settings redesigned, clearer and sorted by
-> topic.
-> STREAMS: zoom with the mouse wheel and drag to move around.
-> SOUND: no notification sound while your sound is off, while you share your
-> screen or while another app is in full screen. Each can be turned off.
+> MICROPHONE: a short calibration sets your microphone so that everyone is heard
+> at about the same level.
+> RECONNECTION: when a server restarts, you come back to the same channel.
+> YOUR LOOK: pick the colour of your nickname and badge, with letters or an
+> emoji. Every role can have its own icon.
+> STREAMS: a glowing frame in full screen reminds you it is someone else's
+> screen. One button turns it off.
+> BLOCKING: right-click someone to block their pokes or their whispers.
+> UPDATES: installed while the app is open, after a short warning.
 
 **Product features**
 
@@ -207,15 +208,17 @@ open source, team chat
 
 **Nouveautés de cette version**
 
-> DROITS : 29 droits séparés par rôle, que chaque canal peut changer chez lui.
-> Un canal privé ne laisse entrer que les rôles et les personnes choisis.
-> ADMINS DE CANAL : confiez un canal à quelqu'un, sans rôle sur le serveur.
-> RÉGLAGES : fenêtres utilisateur, serveur et canal refaites, plus claires et
-> rangées par thème.
-> STREAMS : zoomez avec la molette et glissez pour vous déplacer.
-> SONS : pas de son de notification quand votre son est coupé, quand vous
-> partagez votre écran ou quand une application est en plein écran. Chaque
-> option peut être désactivée.
+> MICRO : un court calibrage règle votre micro pour que tout le monde
+> s'entende à peu près au même niveau.
+> RECONNEXION : quand un serveur redémarre, vous revenez dans le même canal.
+> APPARENCE : choisissez la couleur de votre pseudo et de votre pastille, avec
+> des lettres ou un émoji. Chaque rôle peut avoir son icône.
+> STREAMS : un halo en plein écran rappelle que c'est l'écran de quelqu'un
+> d'autre. Un bouton l'éteint.
+> BLOCAGE : clic droit sur quelqu'un pour bloquer ses pokes ou ses
+> chuchotements.
+> MISES À JOUR : installées même si l'app est ouverte, après un court
+> avertissement.
 
 **Fonctionnalités**
 

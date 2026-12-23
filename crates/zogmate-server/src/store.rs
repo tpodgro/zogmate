@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use zogmate_proto::card::{Card, CardBody};
 use zogmate_proto::rights::{Access, Person, Rights, Staff};
 use zogmate_proto::{
-    BanInfo, Banner, ChatMessage, CustomRole, CustomSound, FileInfo, Profile, Reaction, Role,
+    BanInfo, Banner, ChatMessage, CustomRole, CustomSound, FileInfo, Look, Profile, Reaction, Role,
     RoleKey,
 };
 
@@ -78,9 +78,11 @@ pub struct LayoutChannel {
 }
 
 /// Profil gardé, et quand il a servi pour la dernière fois.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct SavedProfile {
     profile: Profile,
+    #[serde(default)]
+    look: Look,
     seen: u64,
 }
 
@@ -116,6 +118,8 @@ struct Persist {
     custom_roles: Vec<CustomRole>,
     /// Droits réglés à part de `RolePerms`, par rôle.
     rights: BTreeMap<RoleKey, Rights>,
+    /// Icônes des rôles qui n'ont pas celle d'origine.
+    role_icons: BTreeMap<RoleKey, String>,
     /// Minutes d'inactivité avant le déplacement (0 = jamais).
     afk_minutes: u16,
     /// Messages éphémères ou sensibles.
@@ -316,6 +320,9 @@ impl Store {
         self.persist
             .rights
             .retain(|k, _| *k < zogmate_proto::FIRST_CUSTOM_ROLE || left.contains(k));
+        self.persist
+            .role_icons
+            .retain(|k, _| *k < zogmate_proto::FIRST_CUSTOM_ROLE || left.contains(k));
         self.persist.roles.retain(|_, e| {
             if !left.contains(&e.custom) {
                 e.custom = 0;
@@ -331,6 +338,16 @@ impl Store {
 
     pub fn set_rights(&mut self, list: &[(RoleKey, Rights)]) {
         self.persist.rights.extend(list.iter().copied());
+        self.save();
+    }
+
+    pub fn role_icons(&self) -> Vec<(RoleKey, String)> {
+        let list = self.persist.role_icons.iter();
+        list.map(|(k, icon)| (*k, icon.clone())).collect()
+    }
+
+    pub fn set_role_icons(&mut self, list: Vec<(RoleKey, String)>) {
+        self.persist.role_icons = list.into_iter().collect();
         self.save();
     }
 
@@ -720,28 +737,48 @@ impl Store {
         self.persist.profiles.iter().map(|p| &p.profile)
     }
 
+    pub fn looks(&self) -> impl Iterator<Item = &Look> {
+        let all = self.persist.profiles.iter().map(|p| &p.look);
+        all.filter(|l| !l.is_empty())
+    }
+
     /// Enregistre un profil (vide = oublié). Renvoie faux s'il n'a pas changé.
     pub fn set_profile(&mut self, profile: Profile) -> bool {
-        let list = &mut self.persist.profiles;
-        let old = list
-            .iter()
-            .position(|p| p.profile.identity == profile.identity);
-        let empty = profile.avatar.is_none() && profile.about.is_empty();
-        let same = match old {
-            Some(i) => list[i].profile == profile,
-            None => empty,
-        };
-        if same {
+        let old = self.saved_profile(&profile.identity);
+        if old.profile == profile {
             return false;
         }
-        if let Some(i) = old {
-            list.remove(i);
+        self.keep_profile(SavedProfile { profile, ..old });
+        true
+    }
+
+    /// Enregistre une apparence. Renvoie faux si elle n'a pas changé.
+    pub fn set_look(&mut self, look: Look) -> bool {
+        let old = self.saved_profile(&look.identity);
+        if old.look == look {
+            return false;
         }
-        if !empty {
-            list.push(SavedProfile {
-                profile,
-                seen: now(),
-            });
+        self.keep_profile(SavedProfile { look, ..old });
+        true
+    }
+
+    fn saved_profile(&self, identity: &str) -> SavedProfile {
+        let mut all = self.persist.profiles.iter();
+        let known = all.find(|p| p.profile.identity == identity).cloned();
+        let mut saved = known.unwrap_or_default();
+        // Un profil d'avant la 0.19 n'a pas d'apparence.
+        saved.profile.identity = identity.to_string();
+        saved.look.identity = identity.to_string();
+        saved
+    }
+
+    fn keep_profile(&mut self, mut saved: SavedProfile) {
+        let list = &mut self.persist.profiles;
+        list.retain(|p| p.profile.identity != saved.profile.identity);
+        let p = &saved.profile;
+        if p.avatar.is_some() || !p.about.is_empty() || !saved.look.is_empty() {
+            saved.seen = now();
+            list.push(saved);
         }
         if list.len() > MAX_PROFILES
             && let Some(i) = (0..list.len()).min_by_key(|&i| list[i].seen)
@@ -749,7 +786,6 @@ impl Store {
             list.remove(i);
         }
         self.save();
-        true
     }
 
     /// Cette personne vient de passer : son profil reste.

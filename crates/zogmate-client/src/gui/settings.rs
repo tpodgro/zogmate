@@ -85,6 +85,10 @@ pub struct Settings {
     pub mode: TransmitMode,
     pub vad_db: i32,
     pub volume: f32,
+    /// Volume de mon micro en décibels, réglé par le calibrage.
+    pub mic_gain: f32,
+    /// Le calibrage du micro a été fait, ou remis à plus tard.
+    pub mic_checked: bool,
     pub denoise: bool,
     pub bitrate: i32,
     pub input_device: Option<String>,
@@ -109,6 +113,9 @@ pub struct Settings {
     pub stage_rect: Option<[f32; 4]>,
     /// Les partages s'ouvrent dans une fenêtre à part, sur l'écran de son choix.
     pub stage_apart: bool,
+    /// Halo autour d'un partage en plein écran, pour ne pas le confondre avec
+    /// son propre écran.
+    pub stage_glow: bool,
     pub stage_window: Option<super::stage::StageWindow>,
     /// Volume du lecteur de vidéos et de sons.
     pub media_volume: f32,
@@ -176,6 +183,21 @@ pub struct Settings {
     /// Nom du fichier de mon image de profil (il contient son condensé).
     pub avatar: String,
     pub about: String,
+    /// Couleur de mon pseudo et ma pastille, et si je les ai déjà réglées.
+    pub look: zogmate_proto::Look,
+    pub look_set: bool,
+    /// Personnes dont je bloque les pokes ou les chuchotements, par identité.
+    pub blocked: BTreeMap<String, Blocked>,
+}
+
+/// Ce que je ne veux plus recevoir de quelqu'un.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Blocked {
+    /// Son pseudo quand je l'ai bloqué.
+    pub name: String,
+    pub pokes: bool,
+    pub whispers: bool,
 }
 
 impl Default for Settings {
@@ -191,6 +213,8 @@ impl Default for Settings {
             mode: TransmitMode::Vad,
             vad_db: -45,
             volume: 1.0,
+            mic_gain: 0.0,
+            mic_checked: false,
             denoise: true,
             bitrate: 48_000,
             input_device: None,
@@ -207,6 +231,7 @@ impl Default for Settings {
             stage_layout: Default::default(),
             stage_rect: None,
             stage_apart: false,
+            stage_glow: true,
             stage_window: None,
             media_volume: 1.0,
             auto_download_images: true,
@@ -243,6 +268,9 @@ impl Default for Settings {
             share_volumes: BTreeMap::new(),
             side_info: false,
             profile_set: false,
+            look: Default::default(),
+            look_set: false,
+            blocked: BTreeMap::new(),
             avatar: String::new(),
             about: String::new(),
         }
@@ -291,6 +319,8 @@ impl Settings {
         s.shortcuts = d.shortcuts;
         s.volume = d.volume;
         s.vad_db = d.vad_db;
+        s.mic_gain = d.mic_gain;
+        s.mic_checked = d.mic_checked;
         s.voice_volume = d.voice_volume;
         s.overlay = d.overlay;
         s.user_volumes = d.user_volumes;
@@ -329,6 +359,8 @@ impl Settings {
         r.shortcuts = self.shortcuts.clone();
         r.volume = self.volume;
         r.vad_db = self.vad_db;
+        r.mic_gain = self.mic_gain;
+        r.mic_checked = self.mic_checked;
         r.voice_volume = self.voice_volume;
         r.overlay = self.overlay.clone();
         r.user_volumes = self.user_volumes.clone();

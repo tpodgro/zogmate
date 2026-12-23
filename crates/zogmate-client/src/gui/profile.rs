@@ -2,10 +2,11 @@
 //! sur quelqu'un, et le panneau de droite (membres ou description).
 
 use super::i18n::tr;
+use super::look::Face;
 use super::pictures::{self, Picture};
 use super::theme::{self, pal};
 use super::{
-    Action, App, ChatTab, ImgState, Purpose, ServerView, avatar, avatar_color, emoji, icons, net,
+    Action, App, ChatTab, ImgState, Purpose, ServerView, avatar, emoji, icons, look, net,
     paint_avatar, tinted,
 };
 use eframe::egui::{self, Color32, RichText};
@@ -37,6 +38,8 @@ pub struct ProfileUi {
     asked: Option<Instant>,
     /// Texte en cours de modification dans les réglages.
     draft: Option<String>,
+    /// Mon apparence vient de changer : elle part une fois le choix posé.
+    pub(super) look_changed: Option<Instant>,
     /// Mon image, pour l'écran d'accueil et les réglages (nom du fichier).
     face: Option<(String, Option<Picture>)>,
 }
@@ -104,7 +107,14 @@ fn prepare_avatar(source: &Path) -> Result<String, String> {
 impl ServerView {
     /// Image de profil de cette personne, si elle en a une et qu'elle est là.
     /// Sinon, elle est demandée au serveur.
-    pub fn face(&self, identity: &str) -> Option<&Picture> {
+    pub fn face(&self, identity: &str) -> Face<'_> {
+        Face {
+            picture: self.picture(identity),
+            look: self.look(identity),
+        }
+    }
+
+    pub fn picture(&self, identity: &str) -> Option<&Picture> {
         let avatar = self.profiles.get(identity)?.avatar.as_ref()?;
         let known = self.faces.get(&avatar.id);
         if known.is_none() {
@@ -182,13 +192,16 @@ impl App {
         }
     }
 
-    pub(super) fn my_face(&self) -> Option<&Picture> {
-        self.profile.face.as_ref()?.1.as_ref()
+    pub(super) fn my_face(&self) -> Face<'_> {
+        Face {
+            picture: self.profile.face.as_ref().and_then(|f| f.1.as_ref()),
+            look: Some(&self.settings.look),
+        }
     }
 
     pub(super) fn sweep_faces(&self) {
         let faces = self.view.iter().flat_map(|v| v.faces.values()).flatten();
-        for face in faces.chain(self.my_face()) {
+        for face in faces.chain(self.my_face().picture) {
             face.sweep();
         }
     }
@@ -350,7 +363,7 @@ impl App {
             sw: 0,
             se: 0,
         };
-        let tint = theme::mix(avatar_color(name), p.panel, 0.35);
+        let tint = theme::mix(look::badge_color(name, v.look(identity)), p.panel, 0.35);
         ui.painter().rect_filled(band, round, tint);
         let center = egui::pos2(band.left() + 54.0, band.bottom() + 6.0);
         ui.painter().circle_filled(center, 44.0, p.raised);
@@ -368,14 +381,22 @@ impl App {
             let text = ui
                 .painter()
                 .layout_no_wrap(label.clone(), font.clone(), color);
-            let size = egui::vec2(text.size().x + 18.0, 21.0);
+            let icon = v.role_icon(key);
+            let lead = if icon == look::RoleIcon::None {
+                0.0
+            } else {
+                18.0
+            };
+            let size = egui::vec2(text.size().x + 18.0 + lead, 21.0);
             let pill = egui::Rect::from_min_size(
                 egui::pos2(band.right() - size.x - 12.0, band.bottom() + 9.0),
                 size,
             );
             ui.painter()
                 .rect_filled(pill, 10.0, theme::mix(p.raised, color, 0.16));
-            let at = egui::pos2(pill.left() + 9.0, pill.center().y);
+            let spot = egui::pos2(pill.left() + 16.0, pill.center().y);
+            icon.paint(ui, spot, 15.0, color);
+            let at = egui::pos2(pill.left() + 9.0 + lead, pill.center().y);
             emoji::paint_line(ui, at, &label, font, color, size.x);
         }
         ui.add_space(50.0);
@@ -389,7 +410,9 @@ impl App {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 5.0;
-                emoji::title(ui, name, 18.0);
+                let ink = look::name_color(name, v.look(identity));
+                let font = theme::bold_font(18.0);
+                emoji::line(ui, name, font, ink, egui::Sense::hover());
                 ui.label(
                     RichText::new(format!("#{}", zogmate_proto::tag_of(identity)))
                         .color(p.dim)
@@ -533,6 +556,8 @@ impl App {
                 });
             });
         });
+        ui.add_space(6.0);
+        self.ui_look_settings(ui);
         ui.add_space(10.0);
         ui.label(super::bold(tr("À propos de moi"), 13.5));
         let mut draft = self
@@ -792,6 +817,9 @@ impl App {
                 };
             }
         }
+        let b = self.settings.blocked.get(identity);
+        let (pokes, whispers) = b.map_or((false, false), |b| (b.pokes, b.whispers));
+        self.controls.set_blocked(id, pokes, whispers);
     }
 
     pub(super) fn remember_volume(&mut self, identity: &str, volume: f32, share: bool) {

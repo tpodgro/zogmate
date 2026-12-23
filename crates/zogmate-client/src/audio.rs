@@ -160,6 +160,8 @@ pub struct Controls {
     pub whispering: AtomicBool,
     /// Qui me chuchote, et quand pour la dernière fois.
     pub whispers_in: Mutex<HashMap<ClientId, Instant>>,
+    /// De qui je bloque les pokes et les chuchotements.
+    blocked: Mutex<HashMap<ClientId, (bool, bool)>>,
     /// Niveau du micro en dBFS (pour l'indicateur des réglages).
     pub input_level_db: AtomicI32,
     /// Volume par utilisateur (1.0 par défaut, 0.0 = muet localement).
@@ -191,6 +193,8 @@ pub struct Controls {
     quiet: AtomicU8,
     /// Je partage mon écran.
     pub live: AtomicBool,
+    /// Volume de mon micro, réglé par le calibrage.
+    mic_gain_bits: AtomicU32,
 }
 
 const QUIET_DEAF: u8 = 1;
@@ -199,7 +203,7 @@ const QUIET_FULL: u8 = 4;
 
 /// Une autre application occupe-t-elle tout l'écran, un jeu par exemple ?
 #[cfg(windows)]
-fn other_app_fullscreen() -> bool {
+pub fn other_app_fullscreen() -> bool {
     use windows_sys::Win32::Foundation::RECT;
     use windows_sys::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
@@ -252,7 +256,7 @@ fn other_app_fullscreen() -> bool {
 }
 
 #[cfg(not(windows))]
-fn other_app_fullscreen() -> bool {
+pub fn other_app_fullscreen() -> bool {
     false
 }
 
@@ -267,6 +271,7 @@ impl Controls {
             whispering: AtomicBool::new(false),
             silenced: AtomicBool::new(false),
             whispers_in: Mutex::new(HashMap::new()),
+            blocked: Mutex::default(),
             input_level_db: AtomicI32::new(-90),
             user_volume: Mutex::new(HashMap::new()),
             share_volume: Mutex::new(HashMap::new()),
@@ -287,6 +292,7 @@ impl Controls {
             sfx_volume_bits: AtomicU32::new(1f32.to_bits()),
             quiet: AtomicU8::new(0),
             live: AtomicBool::new(false),
+            mic_gain_bits: AtomicU32::new(1f32.to_bits()),
         })
     }
     pub fn on_change(&self, wake: Wake) {
@@ -391,6 +397,23 @@ impl Controls {
             })
     }
 
+    /// Bloque les pokes et les chuchotements de quelqu'un.
+    pub fn set_blocked(&self, id: ClientId, pokes: bool, whispers: bool) {
+        if let Ok(mut all) = self.blocked.lock() {
+            if pokes || whispers {
+                all.insert(id, (pokes, whispers));
+            } else {
+                all.remove(&id);
+            }
+        }
+    }
+
+    /// Ses pokes, ses chuchotements : bloqués ou non.
+    pub fn blocked(&self, id: ClientId) -> (bool, bool) {
+        let all = self.blocked.lock();
+        all.map_or((false, false), |b| b.get(&id).copied().unwrap_or_default())
+    }
+
     /// Ajoute les sons en cours à une trame de sortie.
     fn mix_sfx(&self, mix: &mut [f32]) {
         let vol = f32::from_bits(self.sfx_volume_bits.load(Ordering::Relaxed));
@@ -419,6 +442,14 @@ impl Controls {
     pub fn set_voice_volume(&self, v: f32) {
         self.voice_volume_bits
             .store(v.clamp(0.0, 2.0).to_bits(), Ordering::Relaxed);
+    }
+    /// Volume de mon micro, en décibels.
+    pub fn set_mic_gain(&self, db: f32) {
+        let gain = 10f32.powf(db.clamp(-20.0, 30.0) / 20.0);
+        self.mic_gain_bits.store(gain.to_bits(), Ordering::Relaxed);
+    }
+    fn mic_gain(&self) -> f32 {
+        f32::from_bits(self.mic_gain_bits.load(Ordering::Relaxed))
     }
     pub fn set_volume(&self, v: f32) {
         self.volume_bits
@@ -477,6 +508,9 @@ impl VoiceRx {
             return;
         };
         self.controls.rx_packets.fetch_add(1, Ordering::Relaxed);
+        if pkt.flags & VOICE_FLAG_WHISPER != 0 && self.controls.blocked(pkt.sender).1 {
+            return;
+        }
         if pkt.flags & VOICE_FLAG_WHISPER != 0
             && let Ok(mut w) = self.controls.whispers_in.lock()
         {
@@ -916,9 +950,62 @@ impl Source {
     }
 }
 
-fn rms_db(frame: &[f32]) -> f32 {
+pub(crate) fn rms_db(frame: &[f32]) -> f32 {
     let mean = frame.iter().map(|s| s * s).sum::<f32>() / frame.len() as f32;
     10.0 * mean.max(1e-10).log10()
+}
+
+/// Débruitage RNNoise (travaille sur des trames de 480 en échelle i16).
+pub(crate) struct Denoiser(Box<nnnoiseless::DenoiseState<'static>>);
+
+impl Default for Denoiser {
+    fn default() -> Self {
+        Self(nnnoiseless::DenoiseState::new())
+    }
+}
+
+impl Denoiser {
+    pub(crate) fn process(&mut self, frame: &mut [f32; FRAME_SAMPLES]) {
+        const HALF: usize = nnnoiseless::DenoiseState::FRAME_SIZE;
+        let mut scaled = [0f32; HALF];
+        let mut clean = [0f32; HALF];
+        for part in frame.as_chunks_mut::<HALF>().0 {
+            for (d, s) in scaled.iter_mut().zip(part.iter()) {
+                *d = s * 32767.0;
+            }
+            self.0.process_frame(&mut clean, &scaled);
+            for (s, c) in part.iter_mut().zip(clean.iter()) {
+                *s = c / 32767.0;
+            }
+        }
+    }
+}
+
+/// Le micro, hors de toute connexion (calibrage).
+pub(crate) struct Microphone {
+    _stream: cpal::Stream,
+    source: Source,
+}
+
+impl Microphone {
+    pub(crate) fn open(device: &Option<String>) -> Result<Self> {
+        let device = find_device(true, device)?;
+        let (stream, cons, rate) = open_input(&device)?;
+        stream.play().context("démarrage du micro")?;
+        let source = Source::Mic {
+            cons,
+            resampler: Resampler::new(rate, SAMPLE_RATE),
+            pending: Vec::with_capacity(FRAME_SAMPLES * 4),
+        };
+        Ok(Self {
+            _stream: stream,
+            source,
+        })
+    }
+
+    pub(crate) fn next_frame(&mut self, frame: &mut [f32; FRAME_SAMPLES]) -> bool {
+        self.source.next_frame(frame)
+    }
 }
 
 fn capture_thread(
@@ -930,10 +1017,9 @@ fn capture_thread(
 ) {
     raise_priority();
     let mut limiter = Limiter::default();
-    let mut denoiser = denoise.then(nnnoiseless::DenoiseState::new);
+    let mut denoiser = denoise.then(Denoiser::default);
+    let mut last_gain = controls.mic_gain();
     let mut frame = [0f32; FRAME_SAMPLES];
-    let mut scaled = [0f32; FRAME_SAMPLES];
-    let mut clean = [0f32; FRAME_SAMPLES];
     let mut pcm = [0i16; FRAME_SAMPLES];
     let mut packet = [0u8; MAX_OPUS_PACKET];
     let mut seq: u16 = 0;
@@ -953,20 +1039,12 @@ fn capture_thread(
             continue;
         }
 
-        // Débruitage RNNoise (travaille sur des trames de 480 en échelle i16).
-        if let Some(dn) = denoiser.as_mut() {
-            for (d, s) in scaled.iter_mut().zip(frame.iter()) {
-                *d = s * 32767.0;
-            }
-            let half = nnnoiseless::DenoiseState::FRAME_SIZE;
-            for k in 0..FRAME_SAMPLES / half {
-                let r = k * half..(k + 1) * half;
-                dn.process_frame(&mut clean[r.clone()], &scaled[r]);
-            }
-            for (f, c) in frame.iter_mut().zip(clean.iter()) {
-                *f = c / 32767.0;
-            }
+        if let Some(d) = denoiser.as_mut() {
+            d.process(&mut frame);
         }
+        let gain = controls.mic_gain();
+        dsp::ramp(&mut frame, last_gain, gain);
+        last_gain = gain;
 
         let level = rms_db(&frame);
         controls

@@ -1,6 +1,6 @@
 //! Rôles et droits de chacun, règles et accès des canaux.
 use crate::i18n::tr;
-use crate::theme::pal;
+use crate::theme::{self, pal};
 use crate::{Action, ChatTab, ServerView, i18n, icons, profile};
 use eframe::egui::{self, Color32};
 use zogmate_proto::rights::{self, Access, Rights};
@@ -60,7 +60,16 @@ impl ServerView {
     }
 
     pub fn role_color(&self, key: RoleKey) -> Color32 {
-        self.style(key).map_or(pal().dim, color_of)
+        self.style(key)
+            .map_or(pal().dim, |s| theme::readable(color_of(s)))
+    }
+
+    /// Ce rôle est-il rangé avec les modérateurs ou les administrateurs ?
+    pub fn role_is_staff(&self, key: RoleKey) -> bool {
+        match self.custom_role(key) {
+            Some(r) => r.base > Role::Member,
+            None => key >= Role::Moderator as RoleKey,
+        }
     }
 
     /// Tous les rôles, du plus au moins important.
@@ -511,6 +520,8 @@ pub struct Extra {
     pub afk_channel: Option<ChannelId>,
     /// Canaux où l'on peut envoyer les personnes inactives.
     pub channels: Vec<(ChannelId, String)>,
+    /// Icônes des rôles, si le serveur les connaît.
+    pub icons: Option<std::collections::BTreeMap<RoleKey, String>>,
 }
 
 impl Extra {
@@ -529,6 +540,8 @@ impl Extra {
             afk_minutes: if minutes > 0 { minutes } else { 30 },
             afk_channel,
             channels: channels.iter().map(|c| (c.id, c.name.clone())).collect(),
+            icons: (v.looks.is_some())
+                .then(|| v.role_icons.iter().map(|(k, i)| (*k, i.clone())).collect()),
         }
     }
 }

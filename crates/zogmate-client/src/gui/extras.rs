@@ -4,6 +4,7 @@
 use super::emoji;
 use super::i18n::tr;
 use super::icons;
+use super::look::Face;
 use super::theme::{self, bold, pal};
 use super::{Action, App, Page, avatar, fmt_time, person_row, settings, tinted};
 use eframe::egui::{self, Color32, RichText};
@@ -676,7 +677,12 @@ impl App {
                 continue;
             };
             let sub = v.channel_name(c.channel);
-            let r = person_row(ui, &c.nickname, v.face(&c.identity), &sub, true, Some(true));
+            let ink = match v.key_of(c) {
+                0 => p.text,
+                key => v.role_color(key),
+            };
+            let face = v.face(&c.identity);
+            let r = person_row(ui, &c.nickname, face, ink, &sub, true, Some(true));
             if r.double_clicked() {
                 actions.push(Action::OpenDm(c.id));
             }
@@ -728,7 +734,7 @@ impl App {
             } else {
                 tf!("vu sur {} · {}", f.last_server_name, fmt_time(f.last_seen))
             };
-            let r = person_row(ui, &f.name, None, &sub, true, Some(false));
+            let r = person_row(ui, &f.name, Face::default(), p.dim, &sub, true, Some(false));
             let elsewhere = !f.last_server.is_empty()
                 && self
                     .view

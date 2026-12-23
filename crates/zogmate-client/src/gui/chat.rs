@@ -5,7 +5,7 @@ use super::i18n::tr;
 use super::theme::{self, bold, pal};
 use super::{
     Action, App, ChatTab, Dialog, FileAct, ImgState, Line, Page, ServerView, avatar, capitalize,
-    draw_attachment, emoji, fmt_size, fmt_time, follow, icons, marks, name_color, tinted,
+    draw_attachment, emoji, fmt_size, fmt_time, follow, icons, look, marks, tinted,
 };
 use eframe::egui::{self, Color32, RichText};
 use std::collections::HashMap;
@@ -1418,7 +1418,8 @@ impl App {
                                         14.5,
                                         egui::FontFamily::Name("bold".into()),
                                     );
-                                    let color = name_color(&m.from_name);
+                                    let color =
+                                        look::name_color(&m.from_name, v.look(&m.from_identity));
                                     let r = emoji::line(
                                         ui,
                                         &m.from_name,

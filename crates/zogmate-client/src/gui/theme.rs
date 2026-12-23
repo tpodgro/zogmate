@@ -1,6 +1,6 @@
 //! Thèmes de l'interface : palettes, style egui et polices du système.
 
-use eframe::egui::{self, Color32, CornerRadius, FontFamily, RichText, Stroke};
+use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, RichText, Stroke};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub struct Theme {
@@ -174,6 +174,37 @@ pub fn index_of(id: &str) -> usize {
 pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let f = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
     Color32::from_rgb(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()))
+}
+
+/// Clarté perçue d'une couleur, de 0 à 1.
+pub fn luminance(c: Color32) -> f32 {
+    let part = |v: u8| (v as f32 / 255.0).powf(2.2);
+    0.2126 * part(c.r()) + 0.7152 * part(c.g()) + 0.0722 * part(c.b())
+}
+
+/// Une couleur choisie par quelqu'un, éclaircie ou assombrie juste assez pour
+/// se lire sur le fond de mon thème.
+pub fn readable(c: Color32) -> Color32 {
+    let p = pal();
+    let back = luminance(p.panel);
+    let toward = if p.dark {
+        Color32::WHITE
+    } else {
+        Color32::BLACK
+    };
+    let contrast = |c: Color32| {
+        let l = luminance(c);
+        (l.max(back) + 0.05) / (l.min(back) + 0.05)
+    };
+    let steps = (0..=10).map(|i| mix(c, toward, i as f32 * 0.08));
+    steps
+        .into_iter()
+        .find(|c| contrast(*c) >= 3.5)
+        .unwrap_or(toward)
+}
+
+pub fn bold_font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("bold".into()))
 }
 
 /// Texte en gras (police semi-grasse du système si elle existe).

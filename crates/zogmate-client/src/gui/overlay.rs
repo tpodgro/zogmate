@@ -9,7 +9,7 @@ use super::form;
 use super::i18n::tr;
 use super::raster::{Image, Raster};
 use super::theme::{self, pal};
-use super::{App, emoji, icons, keys, pictures};
+use super::{App, emoji, icons, keys, look, pictures};
 use eframe::egui::{self, Color32, RichText};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use zogmate_client::audio::Controls;
 use zogmate_client::session::Event;
-use zogmate_proto::{ChannelId, ClientId, ClientInfo, ServerMsg};
+use zogmate_proto::{ChannelId, ClientId, ClientInfo, Look, ServerMsg};
 
 /// Personnes affichées au plus ; les autres sont comptées.
 const MOST: usize = 14;
@@ -249,12 +249,14 @@ struct Shared {
     roster: Mutex<Roster>,
     options: Mutex<Options>,
     /// Images de profil déjà sur le disque, par identité.
-    faces: Mutex<HashMap<String, PathBuf>>,
+    faces: Mutex<Known>,
     /// Le raccourci a inversé ce que disent les réglages.
     flipped: AtomicBool,
     /// La fenêtre de Zogmate est au premier plan (là où le système ne le dit
     /// pas directement).
     focused: AtomicBool,
+    /// Un partage occupe tout l'écran devant : ses commandes passent avant.
+    covered: AtomicBool,
     /// Agrandissement de l'interface, là où le système ne le dit pas par écran.
     scale: AtomicU32,
     thread: Mutex<Option<std::thread::Thread>>,
@@ -287,6 +289,7 @@ impl Overlay {
             faces: Mutex::default(),
             flipped: AtomicBool::new(false),
             focused: AtomicBool::new(true),
+            covered: AtomicBool::new(false),
             scale: AtomicU32::new(1f32.to_bits()),
             thread: Mutex::new(None),
         }));
@@ -345,8 +348,15 @@ impl Overlay {
 // Dessin
 // ---------------------------------------------------------------------------
 
+/// Image et apparence de chacun, dites par l'interface.
+#[derive(Clone, Default, PartialEq)]
+struct Known {
+    pictures: HashMap<String, PathBuf>,
+    looks: HashMap<String, Look>,
+}
+
 /// Peint l'image de profil de cette identité, si on l'a.
-type PaintFace<'a> = &'a dyn Fn(&egui::Ui, &str, egui::Rect) -> bool;
+type PaintFace<'a> = &'a dyn Fn(&egui::Ui, &Person, egui::Rect);
 
 /// Texte lisible sur n'importe quel fond.
 fn shadowed(ui: &egui::Ui, pos: egui::Pos2, laid: &emoji::Laid, color: Color32, k: f32) {
@@ -368,6 +378,11 @@ fn states(p: &Person) -> impl Iterator<Item = &'static str> {
         .chain(p.deafened.then_some(icons::HEADSET_OFF))
 }
 
+/// Portraits des aperçus : les initiales seules.
+fn initials(ui: &egui::Ui, p: &Person, rect: egui::Rect) {
+    look::paint_badge(ui, rect.center(), rect.width() / 2.0, &p.name, None);
+}
+
 /// Peint `scene` à partir de `pos`, agrandie `k` fois. Renvoie la place prise.
 fn paint(
     ui: &egui::Ui,
@@ -382,9 +397,7 @@ fn paint(
     let back = Color32::from_rgba_unmultiplied(0x12, 0x14, 0x18, (options.back * 255.0) as u8);
     let portrait = |center: egui::Pos2, radius: f32, p: &Person| {
         let rect = egui::Rect::from_center_size(center, egui::Vec2::splat(radius * 2.0));
-        if !face(ui, &p.identity, rect) {
-            super::paint_avatar(ui, center, radius, &p.name, None);
-        }
+        face(ui, p, rect);
         if p.talking {
             let stroke = egui::Stroke::new(2.2 * k, GREEN);
             painter.circle_stroke(center, radius + 1.8 * k, stroke);
@@ -529,6 +542,7 @@ struct Studio {
     raster: Raster,
     /// Images de profil réduites, et d'où elles viennent.
     faces: HashMap<String, (PathBuf, Option<egui::TextureHandle>)>,
+    looks: HashMap<String, Look>,
 }
 
 impl Studio {
@@ -539,13 +553,15 @@ impl Studio {
             ctx,
             raster: Raster::default(),
             faces: HashMap::new(),
+            looks: HashMap::new(),
         }
     }
 
-    fn load_faces(&mut self, scene: &Scene, known: &HashMap<String, PathBuf>) {
+    fn load_faces(&mut self, scene: &Scene, known: &Known) {
+        self.looks.clone_from(&known.looks);
         let there = |id: &String| scene.people.iter().any(|p| p.identity == *id);
         self.faces.retain(|id, _| there(id));
-        for (id, path) in known.iter().filter(|(id, _)| there(id)) {
+        for (id, path) in known.pictures.iter().filter(|(id, _)| there(id)) {
             if self.faces.get(id).is_some_and(|(p, _)| p == path) {
                 continue;
             }
@@ -572,16 +588,18 @@ impl Studio {
                 screen_rect: Some(screen),
                 ..Default::default()
             };
-            let faces = &self.faces;
-            let face = |ui: &egui::Ui, id: &str, rect: egui::Rect| {
-                let texture = faces.get(id).and_then(|(_, t)| t.as_ref());
+            let (faces, looks) = (&self.faces, &self.looks);
+            let face = |ui: &egui::Ui, p: &Person, rect: egui::Rect| {
+                let texture = faces.get(&p.identity).and_then(|(_, t)| t.as_ref());
                 if let Some(t) = texture {
                     let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
                     let shape =
                         egui::epaint::RectShape::filled(rect, rect.width() / 2.0, Color32::WHITE);
                     ui.painter().add(shape.with_texture(t.id(), uv));
+                } else {
+                    let look = looks.get(&p.identity);
+                    look::paint_badge(ui, rect.center(), rect.width() / 2.0, &p.name, look);
                 }
-                texture.is_some()
             };
             let out = self.ctx.run(input, |ctx| {
                 egui::CentralPanel::default()
@@ -624,7 +642,7 @@ fn run(shared: &Shared) {
     let mut studio: Option<Studio> = None;
     let mut window: Option<imp::Window> = None;
     // Ce qui est à l'écran en ce moment.
-    let mut shown: Option<(Scene, Options, f32, HashMap<String, PathBuf>)> = None;
+    let mut shown: Option<(Scene, Options, f32, Known)> = None;
     let mut size = [0; 2];
     let mut screens: (Option<Instant>, Vec<Screen>) = (None, Vec::new());
     loop {
@@ -647,7 +665,10 @@ fn run(shared: &Shared) {
             |_| Scene::default(),
             |r| r.scene(&shared.controls, &options),
         );
-        if when == When::Away && imp::zogmate_in_front(shared.focused.load(Ordering::Relaxed)) {
+        let covered = shared.covered.load(Ordering::Relaxed);
+        if covered
+            || when == When::Away && imp::zogmate_in_front(shared.focused.load(Ordering::Relaxed))
+        {
             scene.people.clear();
         }
         if scene.people.is_empty() {
@@ -673,7 +694,7 @@ fn run(shared: &Shared) {
                 let faces = shared
                     .faces
                     .lock()
-                    .map_or_else(|_| HashMap::new(), |f| f.clone());
+                    .map_or_else(|_| Known::default(), |f| f.clone());
                 let now = (scene, options, screen.scale, faces);
                 if shown.as_ref() != Some(&now) {
                     let studio = studio.get_or_insert_with(Studio::new);
@@ -1170,6 +1191,10 @@ impl App {
         if shared.focused.swap(self.focused, Ordering::Relaxed) != self.focused {
             self.overlay.wake();
         }
+        let covered = self.focused && self.stage.fullscreen.is_some();
+        if shared.covered.swap(covered, Ordering::Relaxed) != covered {
+            self.overlay.wake();
+        }
         let scale = ctx.native_pixels_per_point().unwrap_or(1.0);
         shared.scale.store(scale.to_bits(), Ordering::Relaxed);
         let due = |t: Instant| t.elapsed() > Duration::from_secs(1);
@@ -1179,13 +1204,18 @@ impl App {
         self.overlay_ui.faces = Some(Instant::now());
         let Some(v) = &self.view else { return };
         let mine = v.my_channel();
-        let mut faces = HashMap::new();
+        let mut faces = Known::default();
         for c in v.clients.values().filter(|c| c.channel == mine) {
             // Demande l'image si on ne l'a pas encore.
-            if v.face(&c.identity).is_some()
+            if let Some(look) = v.look(&c.identity) {
+                faces.looks.insert(c.identity.clone(), look.clone());
+            }
+            if v.picture(&c.identity).is_some()
                 && let Some(file) = v.profiles.get(&c.identity).and_then(|p| p.avatar.as_ref())
             {
-                faces.insert(c.identity.clone(), Self::cache_path(file));
+                faces
+                    .pictures
+                    .insert(c.identity.clone(), Self::cache_path(file));
             }
         }
         if let Ok(mut known) = shared.faces.lock()
@@ -1342,7 +1372,7 @@ impl App {
             ui.painter()
                 .rect_stroke(handle.expand(3.0), 8.0, stroke, egui::StrokeKind::Outside);
         }
-        let used = paint(ui, at, &scene, o, k, &|_, _, _| false);
+        let used = paint(ui, at, &scene, o, k, &initials);
         ui.ctx().data_mut(|d| d.insert_temp(id, used.size()));
         if r.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
@@ -1375,9 +1405,7 @@ fn style_tile(ui: &mut egui::Ui, style: Style, o: &Options, side: f32) -> egui::
     let id = ui.id().with(("style-overlay", style as u8));
     let size: egui::Vec2 = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
     let center = egui::pos2(rect.center().x, rect.top() + 45.0);
-    let used = paint(ui, center - size / 2.0, &scene, &look, 0.88, &|_, _, _| {
-        false
-    });
+    let used = paint(ui, center - size / 2.0, &scene, &look, 0.88, &initials);
     ui.ctx().data_mut(|d| d.insert_temp(id, used.size()));
     let ink = if selected { p.accent } else { p.text };
     ui.painter().text(
@@ -1459,6 +1487,7 @@ mod tests {
         // Déconnecté : plus personne.
         r.apply(&Event::Disconnected {
             reason: String::new(),
+            lost: false,
         });
         assert_eq!(r.scene(&controls, &Options::default()), Scene::default());
     }
@@ -1528,6 +1557,7 @@ mod tests {
             faces: Mutex::default(),
             flipped: AtomicBool::new(true),
             focused: AtomicBool::new(true),
+            covered: AtomicBool::new(false),
             scale: AtomicU32::new(0),
             thread: Mutex::new(None),
         };

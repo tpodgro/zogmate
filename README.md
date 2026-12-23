@@ -15,6 +15,11 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
 - **Voix** : Opus 48 kHz, suppression de bruit, détection de la voix ou
   « appuyer pour parler » (touche globale sous Windows), volume par personne
   gardé d'une connexion à l'autre, et volume général de toutes les voix.
+- **Calibrage du micro** : à la première ouverture, parlez quelques secondes et
+  Zogmate règle votre micro pour que tout le monde s'entende à peu près au même
+  niveau. À refaire quand vous voulez dans Réglages, « Voix et micro ».
+- **Reconnexion** : si le serveur redémarre ou si la connexion tombe,
+  l'application revient toute seule dans le canal où vous étiez.
 - **Canaux** : sous-canaux, mots de passe, limites de places, canaux temporaires.
   Clic droit sur un canal pour le modifier, clic droit dans le vide pour en
   créer un, et un administrateur les réorganise en les faisant glisser.
@@ -64,7 +69,11 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
 - **Description et bannière par canal** : le panneau de droite bascule entre
   la liste des membres et les informations du canal (icône « i »).
 - **Profils** : une image et un petit texte par personne. Un clic sur quelqu'un
-  ouvre sa carte, avec son temps de connexion et d'inactivité.
+  ouvre sa carte, avec son temps de connexion et d'inactivité. Sans image,
+  choisissez la couleur de votre pastille et ses lettres ou un émoji. La
+  couleur de votre pseudo se choisit aussi, et chaque rôle a son icône.
+- **Bloquer** : un clic droit sur quelqu'un bloque ses pokes, ses
+  chuchotements, ou les deux. La liste est dans les réglages.
 - **Overlay en jeu** : par-dessus vos jeux, qui est dans votre canal, qui
   parle, qui a coupé son micro ou son son. Cinq styles, la place et la taille
   de votre choix, visible en jeu seulement ou tout le temps (Réglages,
@@ -84,6 +93,8 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   de l'application, ou cliquez sur son bouton « Ouvrir dans une fenêtre à
   part ». Elle devient une vraie fenêtre, avec son plein écran, et se rouvre
   au même endroit la fois suivante.
+- **Halo en plein écran** : un contour lumineux rappelle que vous regardez
+  l'écran de quelqu'un d'autre. Un bouton du stream l'éteint.
 - **Zoomer dans un stream** : la molette agrandit là où pointe la souris, on
   glisse pour se déplacer, et un bouton revient à l'image entière. Sur
   téléphone, écartez deux doigts.
@@ -133,7 +144,8 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   ensuite synchronisés (voir « Mes appareils » plus bas).
 - **Mises à jour automatiques** : au lancement, Zogmate installe la nouvelle
   version s'il y en a une, puis se relance (version installée sous Windows,
-  réglage désactivable). S'il est déjà ouvert, un bandeau la propose. La
+  réglage désactivable). S'il est déjà ouvert, il prévient, laisse
+  quelques secondes pour repousser, puis se met à jour et se relance. La
   version du Microsoft Store est mise à jour par le Store.
 - **Français et anglais** : l'application et l'installeur prennent la langue
   du système, modifiable dans les réglages.
@@ -571,6 +583,9 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - Les droits précis, les canaux privés avec invités et exclus, les
   administrateurs de canal et « Rendre muet » demandent un serveur 0.18 ou plus
   récent.
+- L'icône des rôles, la couleur du pseudo et la pastille demandent un serveur
+  0.19 ou plus récent. Le calibrage du micro, les blocages, le halo et la
+  reconnexion marchent avec tous les serveurs.
 - Le silence pendant un plein écran n'existe que dans l'application Windows :
   un navigateur ne voit pas les autres applications.
 - Messages éphémères et sensibles, canaux sans messages ou sans voix, et

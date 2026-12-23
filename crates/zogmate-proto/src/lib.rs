@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 16;
+pub const PROTOCOL_VERSION: u32 = 17;
 /// Plus ancienne version encore acceptée. Une version ne fait qu'ajouter des
 /// messages à la fin des énumérations : la 9 les réactions, le chuchotement
 /// et l'écoute ouverte ; la 10 la modification des messages et du pseudo, les
@@ -31,7 +31,8 @@ pub const PROTOCOL_VERSION: u32 = 16;
 /// qui regardent un partage ; la 14 les sondages, les évènements, et un partage
 /// d'écran qui continue quand on change de canal ; la 15 des messages plus
 /// longs ; la 16 les droits précis des rôles et l'accès réglé canal par
-/// canal. Le serveur n'envoie à un client que ce qu'il
+/// canal ; la 17 les icônes des rôles, la couleur des pseudos et les
+/// pastilles. Le serveur n'envoie à un client que ce qu'il
 /// comprend, et un client refusé par un serveur plus ancien se reconnecte
 /// avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 8;
@@ -591,6 +592,63 @@ pub struct Profile {
     pub about: String,
 }
 
+/// Apparence choisie par une personne (protocole 17). Ce qui manque suit son
+/// pseudo.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct Look {
+    pub identity: String,
+    /// Couleur du pseudo, 0xRRGGBB.
+    pub name: Option<u32>,
+    /// Couleur de la pastille, quand il n'y a pas d'image de profil.
+    pub badge: Option<u32>,
+    /// Ce que montre la pastille : deux caractères au plus, ou un émoji.
+    pub mark: String,
+}
+
+impl Look {
+    pub fn is_empty(&self) -> bool {
+        self.name.is_none() && self.badge.is_none() && self.mark.is_empty()
+    }
+
+    /// Remet l'apparence dans des bornes raisonnables.
+    pub fn sanitize(&mut self) {
+        self.name = self.name.map(|c| c & 0xff_ffff);
+        self.badge = self.badge.map(|c| c & 0xff_ffff);
+        self.mark = clean_mark(&self.mark);
+    }
+}
+
+/// Texte d'une pastille : un émoji entier, même fait de plusieurs caractères,
+/// ou deux caractères.
+pub fn clean_mark(text: &str) -> String {
+    let text = clean_text(&text.replace('\n', " "), 16);
+    let short = text.chars().take(2).collect::<String>();
+    let picture = |c: char| !c.is_ascii() && !c.is_alphanumeric();
+    if text.len() <= MAX_REACTION_BYTES && text.chars().all(picture) {
+        text
+    } else {
+        short.trim().to_string()
+    }
+}
+
+/// Rôle sans icône, dans [`ServerMsg::RoleIcons`].
+pub const NO_ROLE_ICON: &str = "none";
+
+/// Icônes de rôles : le nom d'une icône de l'interface, un émoji, ou
+/// [`NO_ROLE_ICON`].
+pub fn sanitize_role_icons(list: Vec<(RoleKey, String)>) -> Vec<(RoleKey, String)> {
+    let mut seen = std::collections::HashSet::new();
+    list.into_iter()
+        .filter(|(k, icon)| {
+            !icon.is_empty()
+                && icon.len() <= MAX_REACTION_BYTES
+                && !icon.chars().any(|c| c.is_control() || c.is_whitespace())
+                && seen.insert(*k)
+        })
+        .take(MAX_CUSTOM_ROLES + 3)
+        .collect()
+}
+
 /// Son du soundboard, retiré en 0.15 : le type reste pour que les versions
 /// d'avant et d'après se comprennent.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1106,6 +1164,14 @@ pub enum ClientMsg {
         identity: String,
         role: RoleKey,
     },
+    /// Icônes des rôles qui n'ont pas celle d'origine (liste complète).
+    SetRoleIcons(Vec<(RoleKey, String)>),
+    /// Couleur de mon pseudo, et ma pastille quand je n'ai pas d'image.
+    SetLook {
+        name: Option<u32>,
+        badge: Option<u32>,
+        mark: String,
+    },
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -1331,6 +1397,10 @@ pub enum ServerMsg {
     Muzzled(Vec<ClientId>),
     /// Réponse à `GetStaff`.
     Staff(Vec<rights::Staff>),
+    /// Icônes des rôles qui n'ont pas celle d'origine (liste complète).
+    RoleIcons(Vec<(RoleKey, String)>),
+    /// Apparences choisies. Une apparence vide remplace la précédente.
+    Looks(Vec<Look>),
 }
 
 // ---------------------------------------------------------------------------

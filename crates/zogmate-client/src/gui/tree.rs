@@ -323,7 +323,10 @@ impl<'a> Tree<'a> {
         let key = egui::Id::new("canal-appuye");
         let now = std::time::Instant::now();
         type Press = (ChannelId, std::time::Instant);
-        if r.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
+        // Un appui très bref commence et finit dans la même image.
+        if (r.is_pointer_button_down_on() || r.clicked())
+            && ui.input(|i| i.pointer.primary_pressed())
+        {
             let last = ui.data(|d| d.get_temp::<Press>(key));
             if last.is_some_and(|(c, at)| c == ch.id && now - at < chat::DOUBLE_CLICK) {
                 ui.data_mut(|d| d.remove::<Press>(key));
@@ -542,11 +545,23 @@ impl<'a> Tree<'a> {
             mark(icons::WHISPER, p.accent);
             states.push(tr("Chuchote en ce moment"));
         }
-        if c.role == Role::Admin {
-            mark(icons::CROWN, p.gold);
-        } else if c.role == Role::Moderator {
-            mark(icons::SHIELD, p.accent);
+        let key = v.key_of(c);
+        let ink = v.role_color(key).gamma_multiply(fade);
+        if v.role_icon(key)
+            .paint(ui, egui::pos2(right - 8.0, y), 16.0, ink)
+        {
+            right -= 20.0;
         }
+        let mut mark = |icon: &str, color: Color32| {
+            icons::paint(
+                painter,
+                icon,
+                egui::pos2(right - 8.0, y),
+                16.0,
+                color.gamma_multiply(fade),
+            );
+            right -= 20.0;
+        };
         if c.role != Role::Admin && v.is_boss(ch.id, &c.identity) {
             mark(icons::KEY, p.gold);
             states.push(tr("Administrateur de ce canal"));
@@ -716,7 +731,7 @@ fn ghost(
     ctx: &egui::Context,
     id: &str,
     icon: Option<&str>,
-    face: Option<&super::pictures::Picture>,
+    face: super::look::Face,
     name: &str,
     hint: &str,
 ) {
@@ -781,6 +796,13 @@ pub fn channel_ghost(ctx: &egui::Context, v: &ServerView) {
         } else {
             icons::VOLUME
         };
-        ghost(ctx, "drag_channel", Some(icon), None, &c.name, "");
+        ghost(
+            ctx,
+            "drag_channel",
+            Some(icon),
+            Default::default(),
+            &c.name,
+            "",
+        );
     }
 }

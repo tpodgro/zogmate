@@ -415,7 +415,7 @@ impl App {
                                     }
                                     for (c, channel) in &people {
                                         ui.horizontal(|ui| {
-                                            avatar(ui, &c.nickname, None, 26.0, false);
+                                            avatar(ui, &c.nickname, Default::default(), 26.0, false);
                                             ui.label(RichText::new(&c.nickname).color(p.strong));
                                             ui.label(RichText::new(tf!("# {}", channel)).color(p.dim).small());
                                             if c.role > zogmate_proto::Role::Member

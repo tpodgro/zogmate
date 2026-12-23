@@ -165,6 +165,7 @@ impl App {
                 .store(self.settings.vad_db, Ordering::Relaxed);
             self.controls.set_volume(self.settings.volume);
             self.controls.set_voice_volume(self.settings.voice_volume);
+            self.controls.set_mic_gain(self.settings.mic_gain);
             self.keys.set_ptt(self.settings.ptt_key);
             self.settings.save();
             if self.view.is_some() {
@@ -205,7 +206,10 @@ impl App {
                 });
             }
             CHAT => self.chat_page(ui, changed),
-            CONTACTS => self.contacts_page(ui, changed),
+            CONTACTS => {
+                self.contacts_page(ui, changed);
+                self.ui_blocked(ui);
+            }
             DEVICES => self.ui_account(ui),
             OVERLAY => self.ui_overlay_settings(ui),
             KEYS => self.ui_keys(ui),
@@ -330,6 +334,7 @@ impl App {
     }
 
     fn voice_page(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
+        let mut calibrate = false;
         let s = &mut self.settings;
         form::group(ui, tr("Me faire entendre"), |ui| {
             let modes = [
@@ -337,6 +342,15 @@ impl App {
                 (TransmitMode::PushToTalk, tr("Avec une touche")),
                 (TransmitMode::Continuous, tr("Toujours")),
             ];
+            let hint = tr("Pour que tout le monde s'entende au même niveau");
+            calibrate |= form::row(ui, tr("Calibrage du micro"), hint, 160.0, |ui| {
+                ui.button(tr("Calibrer mon micro")).clicked()
+            });
+            let slider = egui::Slider::new(&mut s.mic_gain, zogmate_client::mic::GAINS)
+                .step_by(0.5)
+                .suffix(tr(" dB"));
+            let hint = tr("Choisi par le calibrage. 0 : tel que Windows le donne");
+            changed.any |= form::slide(ui, tr("Volume de mon micro"), hint, slider);
             changed.any |= form::pick(ui, tr("Mon micro s'ouvre"), "", &mut s.mode, &modes);
             if s.mode == TransmitMode::Vad {
                 let slider = egui::Slider::new(&mut s.vad_db, -70..=-10).suffix(tr(" dB"));
@@ -357,6 +371,9 @@ impl App {
                 });
             }
         });
+        if calibrate {
+            self.open_calibration();
+        }
         if self.settings.mode == TransmitMode::PushToTalk {
             form::group(ui, "", |ui| self.ui_talk_key(ui));
         }

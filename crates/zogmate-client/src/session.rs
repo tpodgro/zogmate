@@ -112,8 +112,23 @@ pub enum Event {
     },
     Disconnected {
         reason: String,
+        /// Coupure subie (réseau, serveur qui redémarre) : revenir a un sens.
+        /// Faux après un départ voulu, une expulsion ou un refus.
+        lost: bool,
     },
 }
+
+/// Refus auquel insister ne changerait rien.
+#[derive(Debug)]
+struct Refused(String);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
 
 pub struct ConnectParams {
     pub server: String,
@@ -177,15 +192,19 @@ impl Session {
                     Err(e) => {
                         ctx.emit(Event::Disconnected {
                             reason: e.to_string(),
+                            lost: false,
                         });
                         return;
                     }
                 };
-                let reason = match rt.block_on(run(params, cmd_rx, ctx.clone())) {
-                    Ok(reason) => reason,
-                    Err(e) => format!("{e:#}"),
+                let (reason, lost) = match rt.block_on(run(params, cmd_rx, ctx.clone())) {
+                    Ok(end) => end,
+                    Err(e) => (
+                        format!("{e:#}"),
+                        !e.is::<Refused>() && !e.to_string().contains(net::IDENTITY_CHANGED),
+                    ),
                 };
-                ctx.emit(Event::Disconnected { reason });
+                ctx.emit(Event::Disconnected { reason, lost });
             })
             .expect("création du thread de session");
         Session {
@@ -303,7 +322,7 @@ async fn run(
     params: ConnectParams,
     mut cmd_rx: mpsc::UnboundedReceiver<Command>,
     ctx: Ctx,
-) -> Result<String> {
+) -> Result<(String, bool)> {
     // Version du protocole : la plus récente, puis la précédente si le
     // serveur est plus ancien (il refuse alors la connexion).
     let mut protocol = PROTOCOL_VERSION;
@@ -340,7 +359,14 @@ async fn run(
                 protocol -= 1;
                 continue;
             }
-            ServerMsg::Rejected { reason } => bail!("connexion refusée : {reason}"),
+            ServerMsg::Rejected { reason } => {
+                let text = format!("connexion refusée : {reason}");
+                // Une place peut se libérer ; le reste ne changera pas.
+                if reason.contains("serveur plein") || reason.contains("trop de connexions") {
+                    bail!(text);
+                }
+                return Err(Refused(text).into());
+            }
             other => bail!("réponse inattendue du serveur : {other:?}"),
         }
         break (conn, endpoint, fingerprint, first_time, send, recv, welcome);
@@ -412,10 +438,10 @@ async fn run(
                     controls.whisper.answered(target.unwrap_or(0));
                 }
                 Some(Ok(Some(m))) => ctx.emit(Event::Server(m)),
-                _ => break close_reason(&conn),
+                _ => break (close_reason(&conn), !dismissed(&conn)),
             },
             cmd = cmd_rx.recv() => match cmd {
-                None | Some(Command::Disconnect) => break String::new(),
+                None | Some(Command::Disconnect) => break (String::new(), false),
                 Some(Command::Send(m)) => { let _ = out_tx.send(m); }
                 Some(Command::Whisper(target)) => {
                     let _ = out_tx.send(ClientMsg::SetWhisper { target });
@@ -517,6 +543,12 @@ async fn run(
     conn.close(0u32.into(), b"bye");
     let _ = tokio::time::timeout(Duration::from_secs(1), endpoint.wait_idle()).await;
     Ok(reason)
+}
+
+/// Expulsé (2) ou banni (3) : ce n'est pas une panne.
+fn dismissed(conn: &quinn::Connection) -> bool {
+    matches!(conn.close_reason(), Some(quinn::ConnectionError::ApplicationClosed(c))
+        if matches!(c.error_code.into_inner(), 2 | 3))
 }
 
 /// Raison lisible de la fin de connexion (expulsion, arrêt du serveur…).

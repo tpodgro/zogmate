@@ -110,7 +110,7 @@ fn join(srv: &TestServer, nick: &str) -> Client {
         Event::Server(ServerMsg::Welcome {
             your_id, clients, ..
         }) => clients.into_iter().find(|c| c.id == your_id),
-        Event::Disconnected { reason } => panic!("connexion échouée : {reason}"),
+        Event::Disconnected { reason, .. } => panic!("connexion échouée : {reason}"),
         _ => None,
     });
     Client {
@@ -302,7 +302,7 @@ fn roles_kick_ban() {
         reason: "du calme".into(),
     });
     let reason = wait(&bob.s, "expulsion", |ev| match ev {
-        Event::Disconnected { reason } => Some(reason),
+        Event::Disconnected { reason, .. } => Some(reason),
         _ => None,
     });
     assert!(
@@ -333,7 +333,7 @@ fn roles_kick_ban() {
     });
     let back = connect_as(&srv, "Carol", None, TransmitMode::Vad);
     let reason = wait(&back, "refus de connexion", |ev| match ev {
-        Event::Disconnected { reason } => Some(reason),
+        Event::Disconnected { reason, .. } => Some(reason),
         _ => None,
     });
     assert!(reason.contains("banni"), "{reason}");
@@ -344,7 +344,7 @@ fn password_and_pinning() {
     let srv = server("password", |c| c.password = Some("s3cret".into()));
     let bad = connect_as(&srv, "Eve", Some("devine"), TransmitMode::Vad);
     let reason = wait(&bad, "refus", |ev| match ev {
-        Event::Disconnected { reason } => Some(reason),
+        Event::Disconnected { reason, .. } => Some(reason),
         _ => None,
     });
     assert!(reason.contains("mot de passe"), "{reason}");
@@ -352,7 +352,7 @@ fn password_and_pinning() {
     let good = connect_as(&srv, "Eve", Some("s3cret"), TransmitMode::Vad);
     let first = wait(&good, "connexion", |ev| match ev {
         Event::Connected { first_time, .. } => Some(first_time),
-        Event::Disconnected { reason } => panic!("{reason}"),
+        Event::Disconnected { reason, .. } => panic!("{reason}"),
         _ => None,
     });
     assert!(!first, "l'empreinte du serveur doit déjà être épinglée");
@@ -460,7 +460,7 @@ fn share_sound_and_several_streams() {
         let s = connect_as(&srv, nick, None, TransmitMode::PushToTalk);
         let me = wait(&s, "bienvenue", |ev| match ev {
             Event::Server(ServerMsg::Welcome { your_id, .. }) => Some(your_id),
-            Event::Disconnected { reason } => panic!("{reason}"),
+            Event::Disconnected { reason, .. } => panic!("{reason}"),
             _ => None,
         });
         (s, me)
@@ -570,7 +570,7 @@ fn detects_server_impersonation() {
     fake.dir = home; // même dossier client : même liste de serveurs connus
     let s = connect_as(&fake, "Alice", None, TransmitMode::Vad);
     let reason = wait(&s, "refus", |ev| match ev {
-        Event::Disconnected { reason } => Some(reason),
+        Event::Disconnected { reason, .. } => Some(reason),
         Event::Server(_) => panic!("le client a accepté un serveur usurpé"),
         _ => None,
     });
@@ -792,7 +792,7 @@ fn connects_with_a_server_name() {
     by_name.addr = "Inconnu#0000000000".into();
     let s = connect_as(&by_name, "Bob", None, TransmitMode::Vad);
     let reason = wait(&s, "refus", |ev| match ev {
-        Event::Disconnected { reason } => Some(reason),
+        Event::Disconnected { reason, .. } => Some(reason),
         _ => None,
     });
     assert!(reason.contains("aucun serveur en ligne"), "{reason}");
@@ -810,7 +810,7 @@ fn connects_with_a_server_name() {
     by_name.addr = format!("Faux#{fake_code}");
     let s = connect_as(&by_name, "Carol", None, TransmitMode::Vad);
     let reason = wait(&s, "usurpation", |ev| match ev {
-        Event::Disconnected { reason } => Some(reason),
+        Event::Disconnected { reason, .. } => Some(reason),
         _ => None,
     });
     assert!(reason.contains("n'est pas celui"), "{reason}");
@@ -883,7 +883,7 @@ fn direct_call_between_friends() {
     assert!(format!("{err:#}").contains("amis"), "{err:#}");
     let s = connect_as(&lounge(ticket.clone()), "Carol", None, TransmitMode::Vad);
     let reason = wait(&s, "refus", |ev| match ev {
-        Event::Disconnected { reason } => Some(reason),
+        Event::Disconnected { reason, .. } => Some(reason),
         _ => None,
     });
     assert!(reason.contains("amis"), "{reason}");
@@ -920,7 +920,7 @@ fn direct_call_between_friends() {
     let forged = format!("appel:{bob}@{addr}");
     let s = connect_as(&lounge(forged), "Dave", None, TransmitMode::Vad);
     let reason = wait(&s, "usurpation", |ev| match ev {
-        Event::Disconnected { reason } => Some(reason),
+        Event::Disconnected { reason, .. } => Some(reason),
         _ => None,
     });
     assert!(reason.contains("n'est pas celle de votre ami"), "{reason}");
@@ -1328,7 +1328,7 @@ fn channel_tree(channels: &[zogmate_proto::ChannelInfo]) -> Vec<(String, Option<
 fn welcome_channels(s: &Session) -> Vec<zogmate_proto::ChannelInfo> {
     wait(s, "bienvenue", |ev| match ev {
         Event::Server(ServerMsg::Welcome { channels, .. }) => Some(channels),
-        Event::Disconnected { reason } => panic!("connexion échouée : {reason}"),
+        Event::Disconnected { reason, .. } => panic!("connexion échouée : {reason}"),
         _ => None,
     })
 }
@@ -1602,7 +1602,7 @@ fn power_and_protection_between_roles() {
         reason: "entre collègues".into(),
     });
     let reason = wait(&mod2.s, "expulsion", |ev| match ev {
-        Event::Disconnected { reason } => Some(reason),
+        Event::Disconnected { reason, .. } => Some(reason),
         _ => None,
     });
     assert!(reason.contains("expulsé par Bob"), "{reason}");
@@ -2544,13 +2544,13 @@ fn locked_and_quiet_channels() {
     rule(&alice, other, true, Some(vec![1]));
     assert_eq!(rules(&carol).last().unwrap().lock, Some(vec![1]));
     enter(&carol);
-    assert!(refusal(&carol).contains("accès à ce partage"));
+    assert!(refusal(&carol).contains("canal est verrouillé"));
     carol.s.msg(ClientMsg::ReadChannel {
         channel: other,
         open: true,
         password: None,
     });
-    assert!(refusal(&carol).contains("accès à ce partage"));
+    assert!(refusal(&carol).contains("canal est verrouillé"));
     set_role(&alice, &carol, Role::Moderator);
     enter(&carol);
     let moved = |who: ClientId| {
@@ -3259,7 +3259,7 @@ fn private_channels_and_their_own_admins() {
         _ => None,
     });
     enter(&carol, other, None);
-    assert!(refusal(&carol).contains("accès à ce partage"));
+    assert!(refusal(&carol).contains("canal est verrouillé"));
     // Un modérateur ne se fait pas entrer lui-même.
     lock(&carol, other, None);
     refusal(&carol);
@@ -3426,4 +3426,70 @@ fn precise_rights_are_enforced() {
         });
         refusal(&carol);
     }
+}
+
+/// Icônes des rôles, couleur du pseudo et pastille : vues de tous, réglées par
+/// qui de droit, gardées après un redémarrage.
+#[test]
+fn role_icons_and_looks() {
+    use zogmate_proto::{Look, NO_ROLE_ICON};
+    let srv = server("apparences", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let me = person(&bob, "Bob").identity;
+    become_admin(&srv, &alice);
+    let icons = vec![(1, "🦊".to_string()), (2, NO_ROLE_ICON.to_string())];
+    let seen = |c: &Client, wanted: &[(u8, String)]| {
+        let wanted = wanted.to_vec();
+        hear(c, "icônes", move |m| match m {
+            ServerMsg::RoleIcons(l) => (l == wanted).then_some(()),
+            _ => None,
+        });
+    };
+    bob.s.msg(ClientMsg::SetRoleIcons(icons.clone()));
+    refusal(&bob);
+    // Un rôle qui n'existe pas n'a pas d'icône.
+    let mut asked = icons.clone();
+    asked.push((42, "star".into()));
+    alice.s.msg(ClientMsg::SetRoleIcons(asked));
+    seen(&bob, &icons);
+
+    let look = |c: &Client, identity: &str| {
+        let identity = identity.to_string();
+        hear(c, "apparence", move |m| match m {
+            ServerMsg::Looks(l) => l.into_iter().find(|l| l.identity == identity),
+            _ => None,
+        })
+    };
+    let dress = |mark: &str, name| ClientMsg::SetLook {
+        name,
+        badge: Some(0xff_112233),
+        mark: mark.into(),
+    };
+    bob.s.msg(dress("ZOGMATE", Some(0xff8800)));
+    let wanted = Look {
+        identity: me.clone(),
+        name: Some(0xff8800),
+        badge: Some(0x112233),
+        mark: "ZO".into(),
+    };
+    assert_eq!(look(&alice, &me), wanted);
+    bob.s.msg(dress("👨‍👩‍👧", None));
+    assert_eq!(look(&alice, &me).mark, "👨‍👩‍👧");
+    // Un profil enregistré ensuite n'efface pas l'apparence.
+    bob.s.msg(ClientMsg::SetProfile {
+        avatar: None,
+        about: "Bonjour".into(),
+    });
+    hear(&alice, "profil", |m| match m {
+        ServerMsg::Profiles(p) => p.iter().any(|p| p.about == "Bonjour").then_some(()),
+        _ => None,
+    });
+
+    drop((alice.s, bob.s));
+    std::thread::sleep(Duration::from_millis(300));
+    let srv = restart(srv);
+    let carol = join(&srv, "Carol");
+    seen(&carol, &icons);
+    assert_eq!(look(&carol, &me).badge, Some(0x112233));
 }

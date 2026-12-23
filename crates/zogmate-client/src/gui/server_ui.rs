@@ -4,8 +4,8 @@ use super::chat::BannerEdit;
 use super::form::{self, Foot, Page, Section};
 use super::i18n::{self, tr};
 use super::rules::{self, Extra};
-use super::theme::{bold, pal};
-use super::{App, ServerView, choice, emoji, extras, fmt_time, icons, tinted};
+use super::theme::{self, bold, pal};
+use super::{App, ServerView, choice, emoji, extras, fmt_time, icons, look, tinted};
 use eframe::egui::{self, Color32, RichText};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -378,6 +378,12 @@ impl App {
                     roles: new.roles.clone(),
                 });
             }
+            if new.icons != old.icons
+                && let Some(icons) = &new.icons
+            {
+                let list = icons.iter().map(|(k, i)| (*k, i.clone())).collect();
+                self.send(ClientMsg::SetRoleIcons(list));
+            }
             let afk = |e: &Extra| (e.afk, e.afk_minutes, e.afk_channel);
             if afk(new) != afk(old) {
                 self.send(ClientMsg::SetAfk {
@@ -587,8 +593,13 @@ impl App {
             2 => Role::Admin,
             _ => Role::Member,
         });
+        let mut icons = extra.as_mut().and_then(|x| x.icons.take());
         {
             let mut full = RolePerms::ALL;
+            let mut chosen = icons.as_ref().and_then(|i| i.get(&key)).cloned();
+            let shown = icons
+                .is_some()
+                .then(|| chosen.get_or_insert_with(String::new));
             let custom = extra
                 .as_mut()
                 .and_then(|x| x.roles.iter_mut().find(|r| r.id == key));
@@ -607,7 +618,14 @@ impl App {
                     (style, perms)
                 }
             };
-            role_head(ui, key, style, base, removable, &mut remove);
+            role_head(ui, key, style, base, removable, shown, &mut remove);
+            if let (Some(icons), Some(c)) = (&mut icons, chosen) {
+                if c.is_empty() {
+                    icons.remove(&key);
+                } else {
+                    icons.insert(key, c);
+                }
+            }
             if admin {
                 form::note(
                     ui,
@@ -645,6 +663,9 @@ impl App {
                 style.protection = perms.protection;
             }
         }
+        if let Some(x) = extra.as_mut() {
+            x.icons = icons;
+        }
         if let (Some(from), Some(x)) = (copy, extra.as_mut())
             && let Some(id) = rules::free_key(&x.roles)
         {
@@ -660,6 +681,11 @@ impl App {
                 Role::Moderator
             };
             let name: String = tf!("{} (copie)", i18n::td(&style.name));
+            if let Some(icons) = &mut x.icons
+                && let Some(icon) = icons.get(&from).cloned()
+            {
+                icons.insert(id, icon);
+            }
             x.roles.push(CustomRole {
                 id,
                 base,
@@ -684,6 +710,9 @@ impl App {
             desk.role = id;
         } else if remove && let Some(x) = extra {
             x.roles.retain(|r| r.id != key);
+            if let Some(icons) = &mut x.icons {
+                icons.remove(&key);
+            }
             all.remove(&key);
             desk.role = base as RoleKey;
         }
@@ -831,6 +860,7 @@ fn role_head(
     style: &mut RoleStyle,
     base: Role,
     removable: bool,
+    icon: Option<&mut String>,
     remove: &mut bool,
 ) {
     let hint = match (key, base) {
@@ -841,7 +871,12 @@ fn role_head(
         _ => tr("Rôle ajouté, rangé avec les modérateurs"),
     };
     form::group(ui, "", |ui| {
-        form::row(ui, tr("Nom et couleur"), hint, 330.0, |ui| {
+        let label = if icon.is_some() {
+            tr("Nom, couleur et icône")
+        } else {
+            tr("Nom et couleur")
+        };
+        form::row(ui, label, hint, 330.0, |ui| {
             if removable && icons::button(ui, icons::DELETE, tr("Supprimer ce rôle")).clicked() {
                 *remove = true;
             }
@@ -851,8 +886,12 @@ fn role_head(
                 style.color =
                     (u32::from(rgb[0]) << 16) | (u32::from(rgb[1]) << 8) | u32::from(rgb[2]);
             }
+            if let Some(icon) = icon {
+                let color = theme::readable(rules::color_of(style));
+                look::role_icon_button(ui, icon, key, base > Role::Member, color);
+            }
             let line = egui::Layout::left_to_right(egui::Align::Center);
-            ui.allocate_ui_with_layout(egui::vec2(210.0, 29.0), line, |ui| {
+            ui.allocate_ui_with_layout(egui::vec2(190.0, 29.0), line, |ui| {
                 emoji::field(ui, &format!("role{key}"), &mut style.name, 24, "");
             });
         });

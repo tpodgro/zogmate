@@ -329,6 +329,16 @@ pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), Str
         ClientMsg::Muzzle { client, on } => server.muzzle(id, client, on),
         ClientMsg::GetStaff => server.send_staff(id),
         ClientMsg::AssignIdentity { identity, role } => server.assign_identity(id, &identity, role),
+        ClientMsg::SetRoleIcons(list) => server.set_role_icons(id, list),
+        ClientMsg::SetLook { name, badge, mark } => server.set_look(
+            id,
+            zogmate_proto::Look {
+                identity: String::new(),
+                name,
+                badge,
+                mark,
+            },
+        ),
         ClientMsg::SetAfk { minutes, channel } => server.set_afk(id, minutes, channel),
         // `touch` a déjà noté l'activité.
         ClientMsg::Active => Ok(()),

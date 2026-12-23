@@ -6,6 +6,8 @@
 mod i18n;
 #[path = "gui/account_ui.rs"]
 mod account_ui;
+#[path = "gui/calibrate.rs"]
+mod calibrate;
 #[path = "gui/calls.rs"]
 mod calls;
 #[path = "gui/cards.rs"]
@@ -30,6 +32,8 @@ mod host_ui;
 mod icons;
 #[path = "gui/keys.rs"]
 mod keys;
+#[path = "gui/look.rs"]
+mod look;
 #[path = "gui/marks.rs"]
 mod marks;
 #[path = "gui/mentions.rs"]
@@ -48,6 +52,8 @@ mod profile;
 mod ptt;
 #[path = "gui/raster.rs"]
 mod raster;
+#[path = "gui/resume.rs"]
+mod resume;
 #[path = "gui/rules.rs"]
 mod rules;
 #[path = "gui/server_ui.rs"]
@@ -69,6 +75,7 @@ mod viewer;
 
 use eframe::egui::{self, Color32, RichText};
 use i18n::tr;
+use look::Face;
 use settings::Settings;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -84,7 +91,8 @@ use zogmate_client::sounds::Sound;
 use zogmate_proto::rights;
 use zogmate_proto::{
     BanInfo, Banner, ChannelExtra, ChannelId, ChannelInfo, ChatMessage, ChatTarget, ClientId,
-    ClientInfo, ClientMsg, FileInfo, Permissions, Role, RoleStyle, ServerMsg, ServerSettings,
+    ClientInfo, ClientMsg, FileInfo, Permissions, Role, RoleKey, RoleStyle, ServerMsg,
+    ServerSettings,
 };
 
 /// Onglet « Mon profil » des réglages.
@@ -225,6 +233,10 @@ struct ServerView {
     social: bool,
     /// Profils par identité.
     profiles: HashMap<String, zogmate_proto::Profile>,
+    /// Apparences choisies, si le serveur connaît le protocole 17.
+    looks: Option<HashMap<String, zogmate_proto::Look>>,
+    /// Icônes des rôles qui n'ont pas celle d'origine.
+    role_icons: HashMap<RoleKey, String>,
     /// Images de profil par fichier (`None` : en route, ou illisible).
     faces: HashMap<String, Option<pictures::Picture>>,
     /// Images de profil vues à l'écran et pas encore demandées.
@@ -547,6 +559,12 @@ struct App {
     /// Appairage et synchronisation des appareils du compte.
     account: account_ui::AccountUi,
     updates: update_ui::UpdateUi,
+    /// Calibrage du micro, quand il est ouvert.
+    calibrate: Option<calibrate::Calibrate>,
+    /// Connexion coupée : on revient dès que le serveur répond.
+    resume: Option<resume::Resume>,
+    /// Mot de passe donné pour entrer dans ce canal, pour y revenir.
+    channel_password: Option<(ChannelId, String)>,
     profile: profile::ProfileUi,
     overlay: overlay::Overlay,
     overlay_ui: overlay::OverlayUi,
@@ -624,6 +642,7 @@ impl App {
             settings.quiet_full,
         );
         controls.set_voice_volume(settings.voice_volume);
+        controls.set_mic_gain(settings.mic_gain);
         let my_identity = net::load_or_create_identity(&net::config_dir())
             .map(|(cert, _)| zogmate_proto::identity_of(&cert))
             .unwrap_or_default();
@@ -644,7 +663,7 @@ impl App {
             .find(|b| b.address == form_server)
             .and_then(|b| b.password.clone())
             .unwrap_or_default();
-        Self {
+        let mut app = Self {
             settings,
             controls,
             keys,
@@ -695,11 +714,16 @@ impl App {
             stage: Default::default(),
             account: Default::default(),
             updates: Default::default(),
+            calibrate: None,
+            resume: None,
+            channel_password: None,
             profile: Default::default(),
             overlay,
             overlay_ui: Default::default(),
             unsaved: None,
-        }
+        };
+        app.take_place();
+        app
     }
 
     fn toast(&mut self, text: impl Into<String>, error: bool) {
@@ -733,6 +757,11 @@ impl App {
     // -----------------------------------------------------------------------
 
     fn connect(&mut self, ctx: &egui::Context) {
+        self.resume = None;
+        self.open_session(ctx);
+    }
+
+    fn open_session(&mut self, ctx: &egui::Context) {
         // Un lien vers un message s'ouvre comme une adresse : une fois sur le
         // serveur, on va droit au message.
         if let Some(link) = zogmate_proto::find_message_links(self.form_server.trim())
@@ -780,7 +809,10 @@ impl App {
             net::forget_server(&net::config_dir(), &server);
         }
         self.connecting = true;
-        self.view = None;
+        // Pendant une coupure, ce qui était affiché reste à l'écran.
+        if self.resume.is_none() {
+            self.view = None;
+        }
         let ctx = ctx.clone();
         let overlay = self.overlay.clone();
         let notify: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
@@ -813,7 +845,8 @@ impl App {
     /// Quitte le serveur, avec le son qui le dit. Pour passer d'un serveur à
     /// un autre, `disconnect` suffit : l'arrivée a déjà le sien.
     fn leave_server(&mut self) {
-        if self.view.is_some() {
+        // Une coupure a déjà fait entendre le sien.
+        if self.view.is_some() && self.resume.is_none() {
             let device = self.settings.output_device.clone();
             self.controls.play_apart(device, Sound::Disconnected);
         }
@@ -822,6 +855,7 @@ impl App {
 
     fn disconnect(&mut self) {
         self.keys.attach(None);
+        self.resume = None;
         self.session = None;
         self.overlay.forget();
         self.view = None;
@@ -1004,7 +1038,10 @@ impl App {
                 }
                 self.textures.remove(&sharer);
             }
-            Event::Disconnected { reason } => {
+            Event::Disconnected { reason, lost } => {
+                if lost && self.connection_lost(&reason) {
+                    return;
+                }
                 let was_connected = self.view.is_some();
                 self.leave_server();
                 if !reason.is_empty() {
@@ -1115,6 +1152,8 @@ impl App {
                 channel_rules: HashMap::new(),
                 afk: (0, None),
                 profiles: HashMap::new(),
+                looks: None,
+                role_icons: HashMap::new(),
                 faces: HashMap::new(),
                 wanted_faces: Default::default(),
                 presence: HashMap::new(),
@@ -1128,7 +1167,7 @@ impl App {
                 view.info(view.motd.clone());
             }
             let present: Vec<ClientInfo> = view.clients.values().cloned().collect();
-            self.view = Some(view);
+            let before = self.view.replace(view);
             self.set_server_icon(icon);
             self.page = Page::Server;
             for c in &present {
@@ -1144,6 +1183,9 @@ impl App {
             }
             if std::mem::take(&mut self.open_settings_after_join) {
                 self.send(ClientMsg::GetSettings);
+            }
+            if let Some(r) = self.resume.take() {
+                self.resumed(r, before);
             }
             // Applique l'état micro/son déjà choisi.
             self.sync_state();
@@ -1179,6 +1221,7 @@ impl App {
                 let Some(v) = &mut self.view else { return };
                 if !std::mem::replace(&mut v.described, true) {
                     self.send_profile();
+                    self.send_look();
                 }
                 return;
             }
@@ -1238,6 +1281,20 @@ impl App {
             }
             ServerMsg::Muzzled(list) => v.muzzled = list.into_iter().collect(),
             ServerMsg::Staff(list) => v.staff = Some(list),
+            ServerMsg::RoleIcons(list) => {
+                v.role_icons = list.into_iter().collect();
+                v.looks.get_or_insert_default();
+            }
+            ServerMsg::Looks(list) => {
+                let all = v.looks.get_or_insert_default();
+                for l in list {
+                    if l.is_empty() {
+                        all.remove(&l.identity);
+                    } else {
+                        all.insert(l.identity.clone(), l);
+                    }
+                }
+            }
             ServerMsg::ScreenEnded { sharer } => {
                 v.watching.remove(&sharer);
                 self.textures.remove(&sharer);
@@ -1545,7 +1602,9 @@ impl App {
                 message,
                 voice,
             } => {
-                if let Some(c) = v.clients.get(&from) {
+                if let Some(c) = v.clients.get(&from)
+                    && !controls.blocked(from).0
+                {
                     poke = Some((c.nickname.clone(), message, voice));
                 }
             }
@@ -1996,10 +2055,13 @@ impl eframe::App for App {
         if self.update_at_start(ctx) {
             return;
         }
-        if std::mem::take(&mut self.auto_connect) {
+        self.offer_calibration();
+        // Le calibrage passe avant un lien d'invitation : on arrive bien réglé.
+        if self.calibrate.is_none() && std::mem::take(&mut self.auto_connect) {
             self.connect(ctx);
         }
         self.poll_events();
+        self.resume_tick(ctx);
         self.drop_expired();
         for e in emoji::sync(ctx, &self.settings.recent_emojis) {
             self.settings.use_emoji(e);
@@ -2007,10 +2069,12 @@ impl eframe::App for App {
         self.chat_tick();
         self.account_tick(ctx);
         self.update_tick(ctx);
+        self.ui_resume_banner(ctx);
         self.load_icons(ctx);
         self.load_my_face();
         self.profile_tick();
         self.volumes_tick(ctx);
+        self.look_tick(ctx);
 
         self.keys_tick(ctx);
         self.overlay_tick(ctx);
@@ -2031,7 +2095,8 @@ impl eframe::App for App {
         }
 
         self.focused = ctx.input(|i| i.focused);
-        let silent = self.view.as_ref().is_some_and(|v| v.unheard().is_some());
+        let silent =
+            self.view.as_ref().is_some_and(|v| v.unheard().is_some()) || self.calibrate.is_some();
         self.controls.silenced.store(silent, Ordering::Relaxed);
         if std::mem::take(&mut self.confirm_leave) && self.view.is_some() {
             self.dialog = Dialog::ConfirmLeave;
@@ -2075,6 +2140,8 @@ impl eframe::App for App {
         self.ui_share_picker(ctx);
         self.ui_poke_banner(ctx);
         self.ui_call_banner(ctx);
+        self.ui_calibration(ctx);
+        self.ui_update_countdown(ctx);
         self.ui_toasts(ctx);
         self.ui_drop_overlay(ctx);
     }
@@ -2663,7 +2730,7 @@ impl App {
                     .paint_at(ui, rect);
             }
             None => {
-                avatar(ui, name, None, size, true);
+                avatar(ui, name, Face::default(), size, true);
             }
         }
     }
@@ -3192,15 +3259,27 @@ impl App {
                             ui.add_space(6.0);
                             let head =
                                 format!("{} · {}", v.role_name(role).to_uppercase(), list.len());
-                            let ink = if role == 0 { p.dim } else { v.role_color(role) };
+                            let plain = role == 0;
+                            let ink = if plain { p.text } else { v.role_color(role) };
+                            let tone = if plain { p.dim } else { ink };
                             let font = egui::FontId::proportional(11.5);
-                            emoji::line(ui, &head, font, ink, egui::Sense::hover());
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 5.0;
+                                let icon = v.role_icon(role);
+                                if icon != look::RoleIcon::None {
+                                    let size = egui::Vec2::splat(15.0);
+                                    let (r, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                                    icon.paint(ui, r.center(), 15.0, tone);
+                                }
+                                emoji::line(ui, &head, font, tone, egui::Sense::hover());
+                            });
                             for c in list {
                                 let sub = v.channel_name(c.channel);
                                 let r = person_row(
                                     ui,
                                     &c.nickname,
                                     v.face(&c.identity),
+                                    ink,
                                     &sub,
                                     friends.contains(&c.identity),
                                     Some(true),
@@ -3287,6 +3366,12 @@ impl App {
                 }
             }
             Action::Card(card) => self.show_card(card),
+            Action::Block(id, pokes, whispers) => {
+                let known = self.view.as_ref().and_then(|v| v.clients.get(&id)).cloned();
+                if let Some(c) = known {
+                    self.block(&c.identity, &c.nickname, pokes, whispers);
+                }
+            }
             Action::Read(ch) => self.read_channel(ch),
             Action::Unread(ch) => {
                 if let Some(v) = &mut self.view {
@@ -3644,6 +3729,7 @@ impl App {
                             if *read {
                                 unlock = Some((*channel, password));
                             } else {
+                                self.channel_password = password.clone().map(|p| (*channel, p));
                                 self.send(ClientMsg::JoinChannel {
                                     channel: *channel,
                                     password,
@@ -4196,6 +4282,8 @@ impl App {
 enum Action {
     /// Envoie ce message au serveur, tel quel.
     Send(ClientMsg),
+    /// Bloque les pokes et les chuchotements de quelqu'un, ou non.
+    Block(ClientId, bool, bool),
     /// Montre ou recache un contenu sensible.
     Reveal(u64),
     /// Ouvre la carte de profil de quelqu'un.
@@ -4615,36 +4703,17 @@ fn host_only(address: &str) -> String {
 }
 
 /// Image de profil ronde, ou pastille colorée avec l'initiale.
-fn paint_avatar(
-    ui: &egui::Ui,
-    center: egui::Pos2,
-    radius: f32,
-    name: &str,
-    face: Option<&pictures::Picture>,
-) {
+fn paint_avatar(ui: &egui::Ui, center: egui::Pos2, radius: f32, name: &str, face: Face) {
     let rect = egui::Rect::from_center_size(center, egui::Vec2::splat(radius * 2.0));
-    if face.is_some_and(|f| f.cover(ui, rect, radius.round() as u8)) {
+    let picture = face.picture;
+    if picture.is_some_and(|f| f.cover(ui, rect, radius.round() as u8)) {
         return;
     }
-    ui.painter()
-        .circle_filled(center, radius, avatar_color(name));
-    ui.painter().text(
-        center,
-        egui::Align2::CENTER_CENTER,
-        initials(name).chars().take(1).collect::<String>(),
-        egui::FontId::new(radius * 0.86, egui::FontFamily::Name("bold".into())),
-        Color32::WHITE,
-    );
+    look::paint_badge(ui, center, radius, name, face.look);
 }
 
 /// Pastille colorée avec les initiales. `square` : coins arrondis (serveur).
-fn avatar(
-    ui: &mut egui::Ui,
-    name: &str,
-    face: Option<&pictures::Picture>,
-    size: f32,
-    square: bool,
-) -> egui::Response {
+fn avatar(ui: &mut egui::Ui, name: &str, face: Face, size: f32, square: bool) -> egui::Response {
     let (rect, r) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
     if !square {
         paint_avatar(ui, rect.center(), size / 2.0, name, face);
@@ -5127,7 +5196,8 @@ fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 fn person_row(
     ui: &mut egui::Ui,
     name: &str,
-    face: Option<&pictures::Picture>,
+    face: Face,
+    ink: Color32,
     sub: &str,
     friend: bool,
     online: Option<bool>,
@@ -5169,7 +5239,7 @@ fn person_row(
         egui::pos2(left, rect.center().y - 8.0),
         name,
         egui::FontId::proportional(14.0),
-        if dim { p.dim } else { p.text },
+        if dim { p.dim } else { ink },
         right - left,
     );
     emoji::paint_line(
@@ -5257,6 +5327,31 @@ fn user_menu(
             actions.push(Action::AskPoke(c.id));
             ui.close();
         }
+    }
+    let (pokes, whispers) = controls.blocked(c.id);
+    let mut wanted = (pokes, whispers);
+    if icons::check(ui, icons::POKE, tr("Bloquer ses pokes"), pokes)
+        .on_hover_text(tr("Vous ne verrez ni n'entendrez plus ses pokes"))
+        .clicked()
+    {
+        wanted.0 = !pokes;
+    }
+    if icons::check(
+        ui,
+        icons::WHISPER,
+        tr("Bloquer ses chuchotements"),
+        whispers,
+    )
+    .on_hover_text(tr(
+        "Vous n'entendrez plus ce que cette personne vous chuchote",
+    ))
+    .clicked()
+    {
+        wanted.1 = !whispers;
+    }
+    if wanted != (pokes, whispers) {
+        actions.push(Action::Block(c.id, wanted.0, wanted.1));
+        ui.close();
     }
     if friends.contains(&c.identity) {
         if icons::item(ui, icons::HEART, tr("Retirer des amis")).clicked() {
