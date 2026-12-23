@@ -68,7 +68,7 @@ const S = {
   // Discussions : « s » pour Global, « c12 » pour un canal, « d3 » pour une personne.
   chats: new Map(), unread: new Map(), tab: 's', dms: [], dmMeta: new Map(),
   // Canaux lus sans y être, ceux dont on a le mot de passe, ceux qui ont du nouveau.
-  opened: [], unlocked: new Set(), activity: new Set(),
+  fresh: new Set(), opened: [], unlocked: new Set(), activity: new Set(),
   // Personnalisation (canal textuel, bannières), épingles, messages modifiés ou cités.
   tag: '', banner: null, extras: new Map(), pins: new Map(), edited: new Set(), links: new Map(),
   // Messages éphémères ou sensibles, et modes du prochain message.
@@ -935,7 +935,7 @@ function onWelcome(v) {
     // Retour après une coupure : les discussions restent affichées.
     clearTimeout(resumed.timer);
   } else {
-    S.chats = new Map(); S.unread = new Map(); S.dms = []; S.dmMeta = new Map(); S.opened = []; S.unlocked = new Set();
+    S.chats = new Map(); S.unread = new Map(); S.fresh = new Set(); S.dms = []; S.dmMeta = new Map(); S.opened = []; S.unlocked = new Set();
     S.tab = here();
   }
   S.activity = new Set(); S.extras = new Map(); S.pins = new Map(); S.edited = new Set(); S.links = new Map(); S.marks = new Map();
@@ -1042,7 +1042,7 @@ function renderTree() {
     for (const c of byParent.get(parent) || []) {
       const members = users.filter((u) => u.channel === c.id);
       const current = c.id === mine, text = textOnly(c.id);
-      const news = S.activity.has(c.id) || (S.tab !== 'c' + c.id && S.unread.has('c' + c.id));
+      const news = S.activity.has(c.id) || S.unread.has('c' + c.id);
       // Le bloc réunit le canal et ses occupants : on peut déposer quelqu'un n'importe où dessus.
       const block = el('div', 'chan-block' + (current ? ' mine' : ''));
       block.dataset.ch = c.id;
@@ -1917,7 +1917,7 @@ const atHome = () => phone() && $('app').classList.contains('nav-open');
 function setNav(home) {
   const was = atHome();
   $('app').classList.toggle('nav-open', home);
-  if (was && !home) { S.unread.delete(S.tab); renderTabs(); if (following) followChat(); }
+  if (was && !home) { renderTabs(); if (following) followChat(); seeMessages(); }
   else if (home !== was) renderDock();
 }
 function syncScrim() { $('scrim').hidden = !(phone() && S.peopleOver); }
@@ -2182,8 +2182,14 @@ function onChat(msg, live) {
   const mine = msg.from === S.me;
   // Au téléphone, l'accueil cache la discussion : rien n'y est encore lu.
   const away = key !== S.tab || atHome();
+  const unseen = !mine && (away || !lookingAtEnd());
+  if (unseen && msg.id) {
+    S.fresh.add(msg.id);
+    if (S.fresh.size > 500) S.fresh.delete(S.fresh.values().next().value);
+  }
   if (key === S.tab) appendLine(msg, true);
-  if (!mine && away) { S.unread.set(key, (S.unread.get(key) || 0) + 1); if (key[0] === 'c') renderTree(); }
+  if (unseen) { S.unread.set(key, (S.unread.get(key) || 0) + 1); if (key[0] === 'c') renderTree(); }
+  if (key === S.tab) seeMessages();
   // Tagué : un son à part, même si le message est sous les yeux.
   if (!mine && mentionsMe(msg.text)) {
     if (away && key[0] !== 'd') noticeMention(msg.from_name, key === 's' ? 'Global' : `« ${channelName(+key.slice(1))} »`, msg.id);
@@ -2234,7 +2240,7 @@ function renderTabs() {
   const mine = myChannel();
   for (const key of ['s', here(), ...S.opened.filter((id) => id !== mine).map((id) => 'c' + id), ...S.dms]) {
     const active = key === S.tab;
-    const n = active && !atHome() ? 0 : S.unread.get(key) || 0;
+    const n = S.unread.get(key) || 0;
     const id = key[0] === 'c' ? +key.slice(1) : 0;
     const close = key[0] === 'd' ? () => closeDm(key) : id && id !== mine ? () => closeChannel(id) : null;
     const b = el('div', 'tab' + (active ? ' active' : '') + (n ? ' unread' : ''));
@@ -2432,7 +2438,32 @@ $('messages').addEventListener('scroll', () => {
   if (box.scrollHeight - box.scrollTop - box.clientHeight < 80) following = true;
   else if (box.scrollTop < lastTop) following = false;
   lastTop = box.scrollTop;
+  seeMessages();
 });
+
+// --- Messages pas encore vus --------------------------------------------------------------
+// Un message arrivé hors de ma vue (autre onglet, autre fenêtre, fil remonté)
+// reste surligné jusqu'à ce qu'il soit à l'écran, puis s'estompe.
+const chatVisible = () => !document.hidden && document.hasFocus() && !atHome() && !$('app').hidden && !isFull();
+function lookingAtEnd() {
+  const box = $('messages');
+  return chatVisible() && box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+}
+function seeMessages() {
+  if (!chatVisible()) return;
+  const box = $('messages'), view = box.getBoundingClientRect();
+  if (S.fresh.size) for (const row of box.querySelectorAll('.msg.fresh:not(.seen)')) {
+    const r = row.getBoundingClientRect();
+    if (r.top >= view.bottom || Math.min(r.bottom, r.top + 60) <= view.top) continue;
+    row.classList.add('seen');
+    row.onanimationend = (e) => { if (e.target === row) row.classList.remove('fresh', 'seen'); };
+    S.fresh.delete(+row.dataset.id);
+  }
+  if (S.unread.has(S.tab) && lookingAtEnd()) { S.unread.delete(S.tab); renderTabs(); renderTree(); renderDock(); }
+}
+addEventListener('focus', seeMessages);
+document.addEventListener('visibilitychange', seeMessages);
+document.addEventListener('fullscreenchange', seeMessages);
 new ResizeObserver(followChat).observe($('messages'));
 
 let lastAuthor = null; // regroupe les messages successifs d'un même auteur
@@ -2453,6 +2484,7 @@ function renderChat() {
   renderBanner(); renderPins();
   followChat();
   if (S.highlight) showHighlight();
+  seeMessages();
 }
 
 // Texte d'un message : les liens vers d'autres messages deviennent des citations.
@@ -3325,6 +3357,7 @@ $('btn-marks').onclick = (ev) => openPicker(ev, buildMarksMenu);
 function messageRow(m, grouped) {
   const row = el('div', 'msg' + (grouped ? '' : ' first'));
   if (m.from !== S.me && mentionsMe(m.text)) row.classList.add('tagged');
+  if (S.fresh.has(m.id)) row.classList.add('fresh');
   const gutter = el('div', 'gutter');
   if (!grouped) {
     const av = avatar(m.from_name, 38, m.from_identity);
@@ -5083,6 +5116,7 @@ function showFull() {
   glow.hidden = !isFull(); glow.classList.toggle('on', lit); glow.setAttribute('aria-pressed', lit);
   glow.title = lit ? 'Éteindre le halo autour du partage' : 'Allumer le halo autour du partage';
   placeViewer();
+  seeMessages();
 }
 document.addEventListener('fullscreenchange', showFull);
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('viewer').classList.contains('full')) setFull(false); });

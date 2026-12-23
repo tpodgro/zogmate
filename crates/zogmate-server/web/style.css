@@ -124,8 +124,8 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
 .chan.read { background: var(--raised); color: var(--text); }
 .chan.current, .chan.news { color: var(--strong); font-weight: 600; }
 .chan.current > .ic:first-child, .ic.accent { color: var(--accent); }
-/* Du nouveau que je n'ai pas lu. */
-.chan.news::before { content: ""; position: absolute; left: -4px; top: 50%; width: 7px; height: 7px; margin-top: -3.5px; border-radius: 50%; background: var(--strong); }
+/* Du nouveau que je n'ai pas vu : un point à côté du nom. */
+.chan.news > .grow::after { content: ""; display: inline-block; vertical-align: middle; width: 8px; height: 8px; margin: -2px 0 0 7px; border-radius: 50%; background: var(--accent); }
 .chan .ic + .ic { margin-left: -2px; }
 .chan.drop-before { box-shadow: 0 -2px 0 var(--accent); }
 .chan.drop-after { box-shadow: 0 2px 0 var(--accent); }
@@ -364,6 +364,10 @@ html { min-width: 320px; }
 .msg { position: relative; }
 .msg .tools { display: none; position: absolute; right: 6px; top: -10px; gap: 2px; padding: 2px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
 .msg:hover { background: color-mix(in srgb, var(--chat), var(--raised) 30%); border-radius: 8px; }
+/* Arrivé hors de ma vue : surligné, puis estompé une fois vu. */
+.msg.fresh, .msg.fresh:hover { background: color-mix(in srgb, var(--chat), var(--accent) 22%); border-radius: 6px; }
+.msg.fresh.seen { animation: fresh .8s 1.2s ease-out forwards; }
+@keyframes fresh { to { background: transparent; } }
 .msg.tagged { background: color-mix(in srgb, var(--chat), var(--accent) 12%); box-shadow: inset 3px 0 0 var(--accent); border-radius: 4px; }
 .body .tag { display: inline; padding: 0 3px; border: 0; border-radius: 4px; font: inherit; font-weight: 600; color: var(--accent); background: color-mix(in srgb, transparent, var(--accent) 20%); cursor: pointer; }
 .body .tag:hover { background: color-mix(in srgb, transparent, var(--accent) 36%); }

@@ -174,8 +174,7 @@ impl<'a> Tree<'a> {
         let opened = v.opened.contains(&ch.id);
         let open = v.open_channels.contains(&ch.id);
         let listened = v.listening.get(&v.me) == Some(&ch.id);
-        let news = v.activity.contains(&ch.id)
-            || v.logs.get(&ch.id).is_some_and(|l| l.unread > 0 && !read);
+        let news = v.activity.contains(&ch.id) || v.logs.get(&ch.id).is_some_and(|l| l.unread > 0);
 
         // Un administrateur peut saisir un canal pour le changer de place.
         let sense = if manage {
@@ -210,11 +209,6 @@ impl<'a> Tree<'a> {
         } else {
             p.dim
         };
-        // Du nouveau que je n'ai pas lu : un point sur le bord.
-        if news {
-            ui.painter()
-                .circle_filled(egui::pos2(row.left() + 1.0, y), 3.5, p.strong);
-        }
         let icon = if text_only { icons::TAG } else { icons::VOLUME };
         let tint = if mine { p.accent } else { ink };
         icons::paint(
@@ -267,7 +261,13 @@ impl<'a> Tree<'a> {
             FontId::proportional(14.5)
         };
         let left = row.left() + 34.0;
-        emoji::paint_line(ui, egui::pos2(left, y), &ch.name, font, ink, right - left);
+        let room = right - left - if news { 16.0 } else { 0.0 };
+        let name = emoji::paint_line(ui, egui::pos2(left, y), &ch.name, font, ink, room);
+        // Du nouveau que je n'ai pas vu : un point à côté du nom.
+        if news {
+            ui.painter()
+                .circle_filled(egui::pos2(name.right() + 10.0, y), 4.0, p.accent);
+        }
 
         let how = if text_only {
             tr("Canal textuel : cliquez pour le lire et y écrire")

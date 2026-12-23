@@ -42,6 +42,9 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
 - **Taguer quelqu'un** : tapez `@` et choisissez son pseudo. La personne est
   prévenue par un son et une notification, même si elle est dans un autre
   canal (sauf si ce canal lui est fermé).
+- **Messages non lus** : un message arrivé pendant que vous regardiez ailleurs
+  reste surligné jusqu'à ce que vous l'ayez vu, avec un point à côté du nom du
+  canal.
 - **Mise en forme** : `**gras**`, `*italique*`, `__souligné__`, `~~barré~~`,
   `` `code` ``, bloc entre deux « ``` », citation avec « > ». Le plus simple :
   sélectionnez du texte, ou ouvrez le menu « Aa » à côté des émojis, pour

@@ -8,7 +8,7 @@ use super::{
     draw_attachment, emoji, fmt_size, fmt_time, follow, icons, look, marks, tinted,
 };
 use eframe::egui::{self, Color32, RichText};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use zogmate_client::session::{Command, Deposit};
@@ -56,6 +56,37 @@ pub struct ChatUi {
     pub viewer: Option<super::viewer::Viewer>,
     /// Onglet affiché à l'image précédente.
     shown_tab: Option<ChatTab>,
+    /// Messages arrivés sans que je les voie, et depuis quand je les ai sous
+    /// les yeux : ils restent surlignés jusque-là, puis s'estompent.
+    fresh: BTreeMap<u64, Option<Instant>>,
+    /// À l'image précédente, la fin de la discussion était sous mes yeux.
+    pub looking: bool,
+}
+
+impl super::ServerView {
+    /// La discussion affichée n'a plus rien de nouveau.
+    fn mark_read(&mut self) {
+        match self.tab {
+            ChatTab::Channel(c) => self.logs.entry(c).or_default().unread = 0,
+            ChatTab::Server => self.server_unread = 0,
+            ChatTab::Dm(id) => {
+                if let Some(dm) = self.dms.get_mut(&id) {
+                    dm.unread = 0;
+                }
+            }
+        }
+    }
+}
+
+/// Un message vu reste surligné un instant, puis s'estompe.
+const FRESH_HOLD: f32 = 1.2;
+const FRESH_FADE: f32 = 0.8;
+
+/// Force du surlignage d'un message, selon le temps passé à l'avoir vu.
+fn fresh_strength(seen: Option<Duration>) -> f32 {
+    seen.map_or(1.0, |d| {
+        (1.0 - (d.as_secs_f32() - FRESH_HOLD) / FRESH_FADE).clamp(0.0, 1.0)
+    })
 }
 
 impl ChatUi {
@@ -68,6 +99,23 @@ impl ChatUi {
 
     pub fn cancel_click(&mut self) {
         self.ask = None;
+    }
+
+    /// Ce message est arrivé hors de ma vue.
+    pub fn note_fresh(&mut self, id: u64) {
+        if id == 0 {
+            return;
+        }
+        self.fresh.insert(id, None);
+        // Une très longue absence : les plus anciens ne sont plus dans le fil.
+        while self.fresh.len() > 500 {
+            self.fresh.pop_first();
+        }
+    }
+
+    /// Autre serveur, autres messages.
+    pub fn forget_fresh(&mut self) {
+        self.fresh.clear();
     }
 }
 
@@ -369,7 +417,7 @@ fn tab_button(
         .size()
         .x;
     let text_w = measured.min(150.0).ceil() + 2.0;
-    let count = (unread > 0 && !selected).then(|| unread.min(99).to_string());
+    let count = (unread > 0).then(|| unread.min(99).to_string());
     let extra = if count.is_some() { 24.0 } else { 0.0 } + if closable { 22.0 } else { 0.0 };
     let size = egui::vec2(10.0 + 18.0 + 5.0 + text_w + extra + 10.0, 32.0);
     let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
@@ -820,15 +868,7 @@ impl App {
             && let Some(v) = &mut self.view
         {
             v.tab = tab;
-            match tab {
-                ChatTab::Channel(c) => v.logs.entry(c).or_default().unread = 0,
-                ChatTab::Server => v.server_unread = 0,
-                ChatTab::Dm(id) => {
-                    if let Some(dm) = v.dms.get_mut(&id) {
-                        dm.unread = 0;
-                    }
-                }
-            }
+            v.mark_read();
             self.scroll_to_bottom = true;
         }
         match close {
@@ -1346,6 +1386,7 @@ impl App {
             };
             let pins = v.pins.get(&place);
             let chat = &mut self.chat;
+            let focused = self.focused;
             // Rien ne réagit sous une fenêtre ouverte par-dessus la discussion.
             let tools_layer = egui::LayerId::new(egui::Order::Middle, egui::Id::new("msg_tools"));
             let pointer = ui.ctx().pointer_hover_pos().filter(|pos| {
@@ -1557,6 +1598,24 @@ impl App {
                             ),
                         );
                         ui.ctx().request_repaint();
+                    } else if let Some(seen) = chat.fresh.get_mut(&m.id) {
+                        // Pas encore vu : surligné tant qu'il n'est pas à
+                        // l'écran, l'application devant.
+                        let clip = ui.clip_rect();
+                        let end = rect.bottom().min(rect.top() + 60.0);
+                        if focused && rect.top() < clip.bottom() && end > clip.top() {
+                            seen.get_or_insert_with(Instant::now);
+                            ui.ctx().request_repaint();
+                        }
+                        let strength = fresh_strength(seen.map(|at| at.elapsed()));
+                        ui.painter().set(
+                            backdrop,
+                            egui::Shape::rect_filled(
+                                rect.expand2(egui::vec2(6.0, 1.5)),
+                                6.0,
+                                p.accent.gamma_multiply(0.22 * strength),
+                            ),
+                        );
                     } else if pointer.is_some_and(|pos| {
                         rect.expand(1.5).contains(pos) && ui.clip_rect().contains(pos)
                     }) && ui.ctx().dragged_id().is_none()
@@ -1582,6 +1641,10 @@ impl App {
                 ui.add_space(6.0);
             });
             let view = shown.inner_rect;
+            let below = shown.content_size.y - shown.state.offset.y - view.height();
+            chat.looking = focused && below < 40.0;
+            chat.fresh
+                .retain(|_, seen| fresh_strength(seen.map(|at| at.elapsed())) > 0.0);
             self.follow.update(ui.ctx(), shown);
             match chat.highlight {
                 Some((_, at, true)) if at.elapsed() > Duration::from_secs(3) => {
@@ -1704,6 +1767,12 @@ impl App {
             }
         }
 
+        // La fin de la discussion est sous mes yeux : tout y est lu.
+        if self.chat.looking
+            && let Some(v) = &mut self.view
+        {
+            v.mark_read();
+        }
         if lost {
             self.toast(
                 tr("Ce message est trop ancien : il n'est plus dans la conversation."),
@@ -1794,6 +1863,22 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_seen_message_fades_and_an_unseen_one_stays() {
+        assert_eq!(fresh_strength(None), 1.0);
+        assert_eq!(fresh_strength(Some(Duration::from_millis(500))), 1.0);
+        let half = fresh_strength(Some(Duration::from_millis(1600)));
+        assert!((0.4..0.6).contains(&half));
+        assert_eq!(fresh_strength(Some(Duration::from_secs(3))), 0.0);
+
+        let mut chat = ChatUi::default();
+        chat.note_fresh(0);
+        assert!(chat.fresh.is_empty());
+        (1..=600).for_each(|id| chat.note_fresh(id));
+        assert_eq!(chat.fresh.len(), 500);
+        assert!(chat.fresh.contains_key(&600));
+    }
 
     #[test]
     fn links_split_the_text() {

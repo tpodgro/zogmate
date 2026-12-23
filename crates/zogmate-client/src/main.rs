@@ -1094,6 +1094,7 @@ impl App {
                     };
                 }
             }
+            self.chat.forget_fresh();
             let mut view = ServerView {
                 me: your_id,
                 name: server_name,
@@ -1510,8 +1511,9 @@ impl App {
                             controls.play(Sound::Message);
                         }
                         let log = v.logs.entry(channel).or_default();
-                        if !mine && !shown {
+                        if !mine && !(shown && self.chat.looking) {
                             log.unread += 1;
+                            self.chat.note_fresh(m.id);
                         }
                         log.lines.push(Line::Msg(m))
                     }
@@ -1520,15 +1522,17 @@ impl App {
                         if !mine && messages && (!focused || !shown) {
                             controls.play(Sound::Message);
                         }
-                        if !mine && !shown {
+                        if !mine && !(shown && self.chat.looking) {
                             v.server_unread += 1;
+                            self.chat.note_fresh(m.id);
                         }
                         v.server_log.push(Line::Msg(m))
                     }
                     ChatTarget::Client(to) => {
                         let other = if mine { to } else { m.from };
                         let name = v.nick(other);
-                        let unread = v.tab != ChatTab::Dm(other) && !mine;
+                        let shown = v.tab == ChatTab::Dm(other);
+                        let unread = !mine && !(shown && self.chat.looking);
                         if !mine && messages {
                             controls.play(Sound::Message);
                         }
@@ -1542,6 +1546,7 @@ impl App {
                         dm.identity = identity;
                         if unread {
                             dm.unread += 1;
+                            self.chat.note_fresh(m.id);
                         }
                         dm.lines.push(Line::Msg(m));
                     }
@@ -2061,6 +2066,8 @@ impl eframe::App for App {
             self.connect(ctx);
         }
         self.poll_events();
+        // Redevient vrai si la fin de la discussion s'affiche à cette image.
+        self.chat.looking = false;
         self.resume_tick(ctx);
         self.drop_expired();
         for e in emoji::sync(ctx, &self.settings.recent_emojis) {
