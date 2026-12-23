@@ -1999,7 +1999,9 @@ function moreSheet() {
       ['people', 'Membres', () => openPeople('members')], ['heart', 'Amis', () => openPeople('friends'), waiting],
       ['global', 'Global', () => selectTab('s'), S.unread.get('s')], ['info', 'Infos du canal', () => openPeople('info')],
       ['link', 'Inviter', shareLink], ['tag', 'Copier mon tag', () => $('me-tag').click()],
-      ['edit', 'Pseudo', renameDialog], ['settings', 'Réglages', openSettings]]) {
+      ['edit', 'Pseudo', renameDialog], ['settings', 'Réglages', openSettings],
+      // Sur téléphone, seul Safari le permet, depuis iOS 27.
+      ...(share || canShare() ? [share ? ['screenStop', 'Arrêter le partage', stopShare] : ['screen', 'Partager l\'écran', startShare]] : [])]) {
       const b = el('button'); b.type = 'button';
       b.append(icon(glyph, 24), el('span', '', label));
       if (n) b.append(el('b', 'badge', String(Math.min(n, 99))));

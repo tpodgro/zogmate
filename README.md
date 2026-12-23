@@ -285,8 +285,8 @@ en arrière-plan coupe le micro de la page : c'est une limite des navigateurs
 mobiles, la page se reconnecte au retour.
 
 Le bouton « écran » de la barre du bas **partage un écran, une fenêtre ou un
-onglet** depuis un ordinateur (les navigateurs des téléphones ne le permettent
-pas). Un clic droit règle la taille et la fluidité. Le son part aussi quand le
+onglet** depuis un ordinateur. Sur téléphone, seul Safari le permet, à partir
+d'iOS 27 (menu « Plus ») ; aucun navigateur Android ne le propose. Un clic droit règle la taille et la fluidité. Le son part aussi quand le
 navigateur le propose ; pour un écran entier, il faut une version récente de
 Chrome ou Edge, capable d'en retirer les voix de Zogmate.
 
