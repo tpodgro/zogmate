@@ -131,8 +131,8 @@ honnêtement :
 > another monitor, with its own full screen.
 > CHAT: select text to style it (bold, underline, strikethrough, code, quote,
 > text and background colors) or use the new formatting menu, code blocks
-> colored automatically with a Copy button, images
-> open larger inside the app, and messages up to 8,000 characters.
+> colored automatically with a Copy button, images open larger inside the app,
+> and messages up to 8,000 characters.
 > BROWSER: your friends can now share their screen from the web page too.
 > SOUND: a new sound tells you when you are disconnected from a server.
 
@@ -207,13 +207,14 @@ open source, team chat
 
 **Nouveautés de cette version**
 
-> TCHAT : sondages et évènements, un seul panneau pour les émojis et les GIF
-> avec rubriques et recherche, bouton « + » à côté de la zone de saisie.
-> STREAMS : réduisez un stream en une petite bulle flottante qui continue de
-> jouer, un clic la rouvre. Le partage ne s'arrête plus quand vous changez de
-> canal.
-> NAVIGATEUR : nouvelle présentation sur téléphone pensée pour la voix, avec
-> une barre en bas pour le micro, le son et le haut-parleur.
+> STREAMS : glissez un stream hors de l'application pour en faire une vraie
+> fenêtre, à poser sur un autre écran, avec son propre plein écran.
+> TCHAT : sélectionnez du texte pour le mettre en forme (gras, souligné, barré,
+> code, citation, couleurs) ou ouvrez le nouveau menu de style, code coloré
+> automatiquement avec un bouton Copier, images agrandies dans l'application,
+> messages jusqu'à 8 000 caractères.
+> NAVIGATEUR : vos amis peuvent aussi partager leur écran depuis la page web.
+> SON : un nouveau son prévient quand vous êtes déconnecté d'un serveur.
 
 **Fonctionnalités**
 
