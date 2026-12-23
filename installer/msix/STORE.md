@@ -134,6 +134,8 @@ honnêtement :
 > emoji. Every role can have its own icon.
 > STREAMS: a glowing frame in full screen reminds you it is someone else's
 > screen. One button turns it off.
+> UNREAD MESSAGES: highlighted until you have seen them, with a dot next to the
+> channel name.
 > BLOCKING: right-click someone to block their pokes or their whispers.
 > UPDATES: installed while the app is open, after a short warning.
 
@@ -215,6 +217,8 @@ open source, team chat
 > des lettres ou un émoji. Chaque rôle peut avoir son icône.
 > STREAMS : un halo en plein écran rappelle que c'est l'écran de quelqu'un
 > d'autre. Un bouton l'éteint.
+> MESSAGES NON LUS : surlignés jusqu'à ce que vous les ayez vus, avec un point à
+> côté du nom du canal.
 > BLOCAGE : clic droit sur quelqu'un pour bloquer ses pokes ou ses
 > chuchotements.
 > MISES À JOUR : installées même si l'app est ouverte, après un court
