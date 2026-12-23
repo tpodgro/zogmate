@@ -522,22 +522,35 @@ fn linked(
         let mut found = links.iter().filter(|_| on_text);
         found.find(|(range, _)| range.contains(&byte))
     });
-    let (_, target) = under?;
-    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    let url = match target {
-        Target::Web(url) => url,
-        Target::Person(i, _) => return r.clicked().then_some(*i),
-    };
-    if r.clicked() {
-        let _ = open::that_detached(url);
+    let target = under.map(|(_, target)| target);
+    // Le menu reste ouvert quand la souris quitte l'adresse pour l'atteindre :
+    // on retient celle sur laquelle on a cliqué.
+    let kept = r.id.with("adresse");
+    if r.secondary_clicked() {
+        ui.data_mut(|d| match target {
+            Some(Target::Web(url)) => d.insert_temp(kept, url.clone()),
+            _ => d.remove::<String>(kept),
+        });
     }
-    r.context_menu(|ui| {
-        if super::icons::item(ui, super::icons::COPY, tr("Copier le lien")).clicked() {
-            ui.ctx().copy_text(url.clone());
-            ui.close();
+    if let Some(url) = ui.data(|d| d.get_temp::<String>(kept)) {
+        r.context_menu(|ui| {
+            if super::icons::item(ui, super::icons::COPY, tr("Copier le lien")).clicked() {
+                ui.ctx().copy_text(url);
+                ui.close();
+            }
+        });
+    }
+    let target = target?;
+    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    match target {
+        Target::Person(i, _) => r.clicked().then_some(*i),
+        Target::Web(url) => {
+            if r.clicked() {
+                let _ = open::that_detached(url);
+            }
+            None
         }
-    });
-    None
+    }
 }
 
 /// Coupe un texte (avec « … ») pour qu'il tienne sur une ligne de `width`.
