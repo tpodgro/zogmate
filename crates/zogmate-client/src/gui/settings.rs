@@ -122,6 +122,11 @@ pub struct Settings {
     pub sound_presence: bool,
     /// Une voix annonce les évènements, comme sur TeamSpeak.
     pub sound_voice: bool,
+    /// Se taire quand j'ai coupé le son, quand je partage mon écran, quand une
+    /// autre application est en plein écran.
+    pub quiet_deaf: bool,
+    pub quiet_live: bool,
+    pub quiet_full: bool,
     pub sound_messages: bool,
     pub friends: Vec<Friend>,
     /// Panneau de droite (membres) visible.
@@ -211,6 +216,9 @@ impl Default for Settings {
             sound_volume: 0.8,
             sound_presence: true,
             sound_voice: false,
+            quiet_deaf: true,
+            quiet_live: true,
+            quiet_full: true,
             sound_messages: true,
             friends: Vec::new(),
             show_people: true,

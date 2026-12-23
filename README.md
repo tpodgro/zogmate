@@ -84,14 +84,23 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   de l'application, ou cliquez sur son bouton « Ouvrir dans une fenêtre à
   part ». Elle devient une vraie fenêtre, avec son plein écran, et se rouvre
   au même endroit la fois suivante.
+- **Zoomer dans un stream** : la molette agrandit là où pointe la souris, on
+  glisse pour se déplacer, et un bouton revient à l'image entière. Sur
+  téléphone, écartez deux doigts.
+- **Sons discrets** : pas de son de notification quand vous avez coupé le son,
+  quand vous partagez votre écran, ou quand une autre application est en plein
+  écran (Windows). Trois interrupteurs dans Réglages, « Sons ».
 - **Poke** : attire l'attention de quelqu'un (son, bannière, fenêtre qui
   tremble). Le petit mot peut être **lu à voix haute** chez lui, avec la voix
   que vous choisissez. Réglable par rôle, et chacun peut refuser les pokes ou
   la lecture. Pas de poke vers quelqu'un qui partage son écran.
 - **Règles par canal** : « Ne pas déranger » refuse les pokes venus d'ailleurs,
-  « Verrouiller » ne laisse plus entrer que les rôles choisis, « Messages
+  « Privé » ne laisse plus entrer que les rôles et les personnes choisis, « Messages
   interdits » réserve l'écriture à ceux qui gèrent les canaux, et « Voix
   interdite » coupe les micros (les chuchotements passent).
+- **Administrateurs de canal** : une personne sans aucun rôle sur le serveur
+  peut administrer un canal : son nom, qui y entre, qui en est exclu. Celui qui
+  crée un canal temporaire en est l'administrateur.
 - **Canal AFK** : en option, les personnes inactives y sont déplacées après le
   délai de votre choix (30 minutes par défaut).
 - **Dossiers de serveurs** : glissez un serveur sur un autre dans la barre de
@@ -132,7 +141,7 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   (membre, modérateur, administrateur), expulsion, bannissement temporaire ou
   définitif, déplacement d'utilisateurs. L'administrateur règle tout depuis
   l'application : nom, accueil, règlement, mot de passe, **nom et couleur des
-  rôles**, une grille de **permissions par rôle**, et des rôles
+  rôles**, **29 droits par rôle**, que chaque canal peut changer chez lui, et des rôles
   supplémentaires créés en **dupliquant** un rôle existant.
 - **Sécurité** : tout est chiffré (TLS 1.3), identité du serveur vérifiée,
   identité de chaque utilisateur par clé (pas de mot de passe à voler).
@@ -380,17 +389,22 @@ les rôles, les bannissements, l'historique et les fichiers.
 
 ## Rôles
 
-| | Membre | Modérateur | Administrateur |
-|---|---|---|---|
-| Parler, écrire, messages privés | ✔ | ✔ | ✔ |
-| Envoyer des fichiers, partager son écran, créer un canal temporaire, poker | réglable | réglable | ✔ |
-| Déplacer, expulser, bannir, supprimer les messages des autres | réglable | réglable | ✔ |
-| Gérer les canaux permanents, écrire dans le chat Global | réglable | réglable | ✔ |
-| Entrer dans les canaux protégés ou pleins | | ✔ | ✔ |
-| Donner un rôle, régler le serveur, choisir l'image du serveur | | | ✔ |
+Tout se règle dans **☰ → Paramètres du serveur**. La page « Droits des rôles »
+donne à chaque rôle 29 droits séparés : entrer dans les canaux, parler, écrire,
+envoyer des liens, des fichiers ou des messages privés, réagir, partager ou
+regarder un écran, poker, changer de pseudo, déplacer, expulser, rendre muet,
+épingler, donner des rôles, régler le serveur… L'administrateur les a tous.
 
-Tout se règle dans **☰ → Paramètres du serveur** : le nom et la couleur de
-chaque rôle, la grille des permissions, et la grille **Force et protection**.
+**Droits d'un canal** : clic droit sur le canal, « Régler le canal… ».
+
+- « Qui peut entrer » : ouvert à tous, ou privé. Un canal privé ne laisse entrer
+  que les rôles et les personnes choisis. Un modérateur qui n'est pas choisi
+  n'entre pas et ne peut pas changer ce réglage.
+- « Droits des rôles » : ce que chaque rôle peut faire dans ce canal, quand
+  c'est différent du reste du serveur.
+- « Administrateurs » : des personnes qui règlent ce canal et décident qui y
+  entre, sans rôle ni droit sur le reste du serveur. Elles ne peuvent pas y
+  accorder un droit qu'elles n'ont pas.
 
 « Dupliquer » crée un rôle supplémentaire (vingt au plus) à partir d'un rôle
 membre ou modérateur, avec sa couleur et ses permissions, à modifier ensuite.
@@ -536,7 +550,7 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   et que les appels directs sont activés chez celui qui la reçoit.
 - Recherche de GIF : elle demande une clé GIPHY, fournie dans les versions
   publiées quand le secret `GIPHY_API_KEY` du dépôt est renseigné, ou saisie
-  par chacun dans Réglages, « Tchat et pokes ». Une clé gratuite est limitée
+  par chacun dans Réglages, « Tchat et contacts ». Une clé gratuite est limitée
   à 100 recherches par heure.
 - Voix du poke : c'est la synthèse vocale du système de celui qui écoute
   (Windows, macOS, `spd-say` ou `espeak` sous Linux, le navigateur pour le
@@ -553,8 +567,12 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   connecte toujours à un serveur 0.12, sans ces fonctions.
 - Profils, descriptions de canal, rôles dupliqués, « Ne pas
   déranger », verrouillage et canal AFK demandent un serveur 0.13 ou plus
-  récent. Les rôles se créent et se règlent depuis l'application, pas depuis
-  le navigateur.
+  récent.
+- Les droits précis, les canaux privés avec invités et exclus, les
+  administrateurs de canal et « Rendre muet » demandent un serveur 0.18 ou plus
+  récent.
+- Le silence pendant un plein écran n'existe que dans l'application Windows :
+  un navigateur ne voit pas les autres applications.
 - Messages éphémères et sensibles, canaux sans messages ou sans voix, et
   streams regardés depuis un autre canal demandent un serveur 0.14 ou plus
   récent. Une application plus ancienne ne reçoit pas les contenus sensibles :

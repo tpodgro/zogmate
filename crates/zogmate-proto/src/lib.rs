@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 15;
+pub const PROTOCOL_VERSION: u32 = 16;
 /// Plus ancienne version encore acceptée. Une version ne fait qu'ajouter des
 /// messages à la fin des énumérations : la 9 les réactions, le chuchotement
 /// et l'écoute ouverte ; la 10 la modification des messages et du pseudo, les
@@ -30,7 +30,8 @@ pub const PROTOCOL_VERSION: u32 = 15;
 /// partages d'écran regardés depuis un autre canal ; la 13 la liste de ceux
 /// qui regardent un partage ; la 14 les sondages, les évènements, et un partage
 /// d'écran qui continue quand on change de canal ; la 15 des messages plus
-/// longs. Le serveur n'envoie à un client que ce qu'il
+/// longs ; la 16 les droits précis des rôles et l'accès réglé canal par
+/// canal. Le serveur n'envoie à un client que ce qu'il
 /// comprend, et un client refusé par un serveur plus ancien se reconnecte
 /// avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 8;
@@ -71,6 +72,7 @@ pub const MAX_CHAT_OLD: usize = 2000;
 
 pub mod card;
 pub mod format;
+pub mod rights;
 pub mod syntax;
 
 use card::{Card, CardBody};
@@ -1086,6 +1088,24 @@ pub enum ClientMsg {
     ClosePoll {
         id: u64,
     },
+    // ---- Protocole 16 ----
+    /// Règle les droits précis des rôles (administrateur). Ceux de
+    /// [`rights::LEGACY`] se règlent avec `UpdateSettings` et `SetCustomRoles`.
+    SetRoleRights(Vec<(RoleKey, rights::Rights)>),
+    /// Règle qui entre dans un canal et ce que chacun y fait.
+    SetChannelAccess(rights::ChannelAccess),
+    /// Rend quelqu'un muet sur tout le serveur, ou lui rend la parole.
+    Muzzle {
+        client: ClientId,
+        on: bool,
+    },
+    /// Demande qui a un rôle, connecté ou non.
+    GetStaff,
+    /// Donne un rôle à quelqu'un, même absent.
+    AssignIdentity {
+        identity: String,
+        role: RoleKey,
+    },
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -1302,6 +1322,15 @@ pub enum ServerMsg {
     /// Arrive toujours avant les messages, puis à chaque réponse. Une liste
     /// vide à la connexion : ce serveur les connaît.
     Cards(Vec<(u64, Card)>),
+    // ---- Protocole 16 ----
+    /// Droits de chaque rôle (liste complète).
+    RoleRights(Vec<(RoleKey, rights::Rights)>),
+    /// Canaux dont l'accès est réglé (liste complète).
+    ChannelAccesses(Vec<rights::ChannelAccess>),
+    /// Personnes rendues muettes (liste complète).
+    Muzzled(Vec<ClientId>),
+    /// Réponse à `GetStaff`.
+    Staff(Vec<rights::Staff>),
 }
 
 // ---------------------------------------------------------------------------

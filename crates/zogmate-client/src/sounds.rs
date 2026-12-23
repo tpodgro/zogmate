@@ -36,6 +36,14 @@ pub enum Sound {
 }
 
 impl Sound {
+    /// Confirme mon propre geste (micro, son) : ce n'est pas une notification.
+    pub fn is_my_own(self) -> bool {
+        matches!(
+            self,
+            Sound::Mute | Sound::Unmute | Sound::Deafen | Sound::Undeafen
+        )
+    }
+
     pub const ALL: [Sound; 16] = [
         Sound::Connected,
         Sound::Disconnected,

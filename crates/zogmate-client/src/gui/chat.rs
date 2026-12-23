@@ -12,8 +12,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use zogmate_client::session::{Command, Deposit};
+use zogmate_proto::rights;
 use zogmate_proto::{
-    Banner, BannerRef, ChannelId, ChatMessage, ChatTarget, ClientMsg, FileInfo, MessageLink, Role,
+    Banner, BannerRef, ChannelId, ChatMessage, ChatTarget, ClientMsg, FileInfo, MessageLink,
     ServerMsg,
 };
 
@@ -573,11 +574,7 @@ impl App {
 
     /// Faut-il demander le mot de passe de ce canal ?
     pub(super) fn needs_password(&self, ch: ChannelId) -> bool {
-        self.view.as_ref().is_some_and(|v| {
-            v.channels.get(&ch).is_some_and(|c| c.has_password)
-                && v.my_role() < Role::Moderator
-                && !(v.modern && v.unlocked.contains(&ch))
-        })
+        self.view.as_ref().is_some_and(|v| v.wants_password(ch))
     }
 
     /// Affiche le tchat d'un canal, sans y entrer.
@@ -964,7 +961,7 @@ impl App {
         if r.clicked() {
             self.chat.pins_open = !self.chat.pins_open;
         }
-        let can_pin = v.perms.delete_messages || v.perms.manage_channels;
+        let can_pin = v.may_at(v.tab, rights::PIN);
         let mut open = self.chat.pins_open;
         egui::Popup::from_response(&r)
             .open_bool(&mut open)
@@ -1133,11 +1130,8 @@ impl App {
                     ui.add_space(4.0);
                 }
                 // Messages interdits ici : la zone de saisie laisse la place.
-                let closed = self
-                    .view
-                    .as_ref()
-                    .is_some_and(|v| matches!(v.tab, ChatTab::Channel(c) if v.text_off(c)));
-                if closed {
+                let closed = self.view.as_ref().and_then(|v| v.text_closed(v.tab));
+                if let Some(why) = closed {
                     self.extras.chat_focused = false;
                     egui::Frame::new()
                         .fill(p.raised)
@@ -1145,12 +1139,7 @@ impl App {
                         .inner_margin(egui::Margin::symmetric(12, 11))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            ui.label(icons::text_sized(
-                                icons::LOCKED,
-                                tr("Les messages sont désactivés dans ce canal"),
-                                13.5,
-                                Some(p.dim),
-                            ));
+                            ui.label(icons::text_sized(icons::LOCKED, why, 13.5, Some(p.dim)));
                         });
                     ui.add_space(4.0);
                     return;
@@ -1163,7 +1152,10 @@ impl App {
                     self.chat.next = Default::default();
                 }
                 // Où envoyer un sondage ou un évènement, si le serveur les connaît.
-                let card_target = self.view.as_ref().filter(|v| v.can_card);
+                let card_target = self
+                    .view
+                    .as_ref()
+                    .filter(|v| v.can_card && v.may_at(v.tab, rights::CARDS));
                 let card_target = card_target.and_then(|v| match v.tab {
                     ChatTab::Dm(_) => None,
                     ChatTab::Server => Some(ChatTarget::Server),
@@ -1176,7 +1168,10 @@ impl App {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
-                            let can_upload = self.view.as_ref().is_some_and(|v| v.perms.upload);
+                            let can_upload = self
+                                .view
+                                .as_ref()
+                                .is_some_and(|v| v.may_at(v.tab, rights::UPLOAD));
                             let can_add = can_upload || card_target.is_some();
                             if can_add {
                                 let r = icons::button_with(
@@ -1343,9 +1338,8 @@ impl App {
             let images = &self.images;
             let video = &mut self.video;
             let my_identity = self.my_identity.as_str();
-            let can_pin = v.modern
-                && (v.perms.delete_messages || v.perms.manage_channels)
-                && !matches!(v.tab, ChatTab::Dm(_));
+            let can_pin =
+                v.modern && v.may_at(v.tab, rights::PIN) && !matches!(v.tab, ChatTab::Dm(_));
             let place = match v.tab {
                 ChatTab::Channel(c) => Some(c),
                 _ => None,
@@ -1481,8 +1475,8 @@ impl App {
                                     chat.editing = None;
                                 }
                             } else if let Some(card) = v.cards.get(&m.id).filter(|_| !veiled) {
-                                let may_end =
-                                    m.from_identity == my_identity || v.perms.delete_messages;
+                                let may_end = m.from_identity == my_identity
+                                    || v.may_at(v.tab, rights::DELETE);
                                 if let Some(msg) =
                                     super::cards::show(ui, m.id, card, my_identity, may_end)
                                 {
@@ -1607,9 +1601,9 @@ impl App {
                 .filter(|(_, m)| chat.editing.as_ref().is_none_or(|(id, _)| *id != m.id));
             if let Some((rect, m)) = tools {
                 let mine = !m.from_identity.is_empty() && m.from_identity == my_identity;
-                let can_delete = mine || v.perms.delete_messages;
+                let can_delete = mine || v.may_at(v.tab, rights::DELETE);
                 let can_link = v.modern && !v.tag.is_empty() && !matches!(v.tab, ChatTab::Dm(_));
-                let closed = place.is_some_and(|c| v.text_off(c));
+                let closed = v.text_closed(v.tab).is_some();
                 let can_edit = mine
                     && v.modern
                     && !m.text.is_empty()

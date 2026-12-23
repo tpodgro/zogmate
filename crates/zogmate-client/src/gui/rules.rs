@@ -1,16 +1,17 @@
-//! Rôles ajoutés, verrou et « Ne pas déranger » d'un canal, canal AFK.
+//! Rôles et droits de chacun, règles et accès des canaux.
 use crate::i18n::tr;
 use crate::theme::pal;
-use crate::{Action, ServerView, bold, emoji, i18n, icons, profile};
-use eframe::egui::{self, Color32, RichText};
+use crate::{Action, ChatTab, ServerView, i18n, icons, profile};
+use eframe::egui::{self, Color32};
+use zogmate_proto::rights::{self, Access, Rights};
 use zogmate_proto::{
     ChannelId, ChannelRule, ChannelSilence, ClientInfo, CustomRole, Permissions, Role, RoleKey,
-    RoleStyle,
+    RolePerms, RoleStyle,
 };
 
 pub const NO_POKE_QUIET: &str =
     "Cette personne est dans un canal « Ne pas déranger » : seuls ceux qui y sont peuvent la poker";
-pub const LOCKED: &str = "Ce canal est verrouillé : votre rôle ne permet pas d'y entrer.";
+pub const LOCKED: &str = "Ce canal est privé : vous n'avez pas le droit d'y entrer.";
 
 pub fn color_of(style: &RoleStyle) -> Color32 {
     let c = style.color;
@@ -99,6 +100,11 @@ impl ServerView {
         }
     }
 
+    /// Le canal où l'on arrive en se connectant.
+    pub fn is_home(&self, channel: ChannelId) -> bool {
+        self.channels.keys().find(|c| !self.text_only(**c)) == Some(&channel)
+    }
+
     pub fn quiet(&self, channel: ChannelId) -> bool {
         self.channel_rules.get(&channel).is_some_and(|r| r.quiet)
     }
@@ -107,12 +113,167 @@ impl ServerView {
         self.channel_rules.get(&channel)?.lock.as_ref()
     }
 
-    /// Ce canal est verrouillé et mon rôle ne l'ouvre pas.
+    /// Le serveur règle chaque droit à part (protocole 16).
+    pub fn fine(&self) -> bool {
+        !self.role_rights.is_empty()
+    }
+
+    /// Droits d'un rôle. Un serveur plus ancien n'en dit que quelques-uns, et
+    /// seulement pour le mien : les autres sont ceux d'office.
+    pub fn rights_of(&self, key: RoleKey) -> Rights {
+        if let Some(rights) = self.role_rights.get(&key) {
+            return *rights;
+        }
+        let p = &self.perms;
+        let perms = RolePerms {
+            upload: p.upload,
+            screen_share: p.screen_share,
+            create_channels: p.create_channels,
+            poke: p.poke,
+            move_users: p.move_users,
+            kick: p.kick,
+            ban: p.ban,
+            delete_messages: p.delete_messages,
+            manage_channels: p.manage_channels,
+            global_chat: p.global_chat,
+            ..RolePerms::default()
+        };
+        rights::of_role(self.my_role(), perms, None)
+    }
+
+    /// Mon rôle me donne-t-il ce droit sur ce serveur ?
+    pub fn may(&self, right: Rights) -> bool {
+        self.rights_of(self.my_key()) & right != 0
+    }
+
+    fn my_identity(&self) -> &str {
+        self.my().map_or("", |c| &c.identity)
+    }
+
+    pub fn access(&self, channel: ChannelId) -> Option<&Access> {
+        self.accesses.get(&channel)
+    }
+
+    /// Ai-je ce droit dans ce canal ?
+    pub fn may_in(&self, channel: ChannelId, right: Rights) -> bool {
+        let (key, mine) = (self.my_key(), self.rights_of(self.my_key()));
+        let here = match self.access(channel) {
+            Some(a) => a.rights(key, self.my_identity(), mine),
+            None => mine,
+        };
+        here & right != 0
+    }
+
+    /// Même question, là où s'affiche cette conversation.
+    pub fn may_at(&self, tab: ChatTab, right: Rights) -> bool {
+        match tab {
+            ChatTab::Channel(c) => self.may_in(c, right),
+            _ => self.may(right),
+        }
+    }
+
+    /// Puis-je régler ce canal ?
+    pub fn manages(&self, channel: ChannelId) -> bool {
+        let Some(c) = self.channels.get(&channel) else {
+            return false;
+        };
+        let right = if c.permanent {
+            rights::CHANNELS
+        } else {
+            rights::CHANNELS | rights::TEMPORARY
+        };
+        self.my_role() == Role::Admin
+            || self.is_boss(channel, self.my_identity())
+            || self.may(right) && !(self.fine() && self.locked_out(channel))
+    }
+
+    /// Cette personne administre-t-elle ce canal ?
+    pub fn is_boss(&self, channel: ChannelId, identity: &str) -> bool {
+        self.access(channel).is_some_and(|a| a.is_admin(identity))
+    }
+
+    /// Puis-je donner ou retirer ce rôle ? Il ne doit rien avoir de plus que le
+    /// mien, sauf si je suis administrateur.
+    pub fn may_assign(&self, key: RoleKey) -> bool {
+        let mine = self.my_key();
+        let protection = |k| self.style(k).map_or(0, |s| s.protection);
+        self.my_role() == Role::Admin
+            || self.fine()
+                && self.may(rights::ROLES)
+                && key != Role::Admin as RoleKey
+                && self.rights_of(key) & !self.rights_of(mine) == 0
+                && protection(key) <= protection(mine)
+    }
+
+    /// Puis-je supprimer ce canal ?
+    pub fn may_delete(&self, channel: ChannelId) -> bool {
+        self.manages(channel)
+            && (self.may(rights::CHANNELS)
+                || self.channels.get(&channel).is_some_and(|c| !c.permanent))
+    }
+
+    /// Mot de passe à demander avant d'entrer dans ce canal ?
+    pub fn wants_password(&self, channel: ChannelId) -> bool {
+        self.channels.get(&channel).is_some_and(|c| c.has_password)
+            && !self.may(rights::NO_PASSWORD)
+            && !(self.modern && self.unlocked.contains(&channel))
+            && !self
+                .access(channel)
+                .is_some_and(|a| a.is_welcome(self.my_identity()))
+    }
+
+    /// Je n'ai pas le droit d'entrer dans ce canal.
     pub fn locked_out(&self, channel: ChannelId) -> bool {
-        self.my_role() != Role::Admin
-            && self
-                .lock(channel)
-                .is_some_and(|l| !l.contains(&self.my_key()))
+        if self.my_role() == Role::Admin {
+            return false;
+        }
+        if let Some(a) = self.access(channel) {
+            if a.is_welcome(self.my_identity()) {
+                return false;
+            }
+            if a.is_banned(self.my_identity()) {
+                return true;
+            }
+        }
+        match self.lock(channel) {
+            Some(keys) => !keys.contains(&self.my_key()),
+            None => !self.may(rights::ENTER) && self.my_channel() != channel,
+        }
+    }
+
+    /// Personne ne m'entend ici : voix interdite, rendu muet, ou pas le droit.
+    pub fn unheard(&self) -> Option<&'static str> {
+        let here = self.my_channel();
+        if self.muzzled.contains(&self.me) {
+            Some(tr(
+                "Un modérateur vous a rendu muet : personne ne vous entend.",
+            ))
+        } else if self.silence(here).voice {
+            Some(tr("La voix est désactivée dans ce canal"))
+        } else if !self.may_in(here, rights::SPEAK) {
+            Some(tr("Votre rôle ne permet pas de parler dans ce canal"))
+        } else {
+            None
+        }
+    }
+
+    /// Pourquoi je ne peux pas écrire ici.
+    pub fn text_closed(&self, tab: ChatTab) -> Option<&'static str> {
+        match tab {
+            ChatTab::Channel(c) if self.silence(c).text && !self.may_in(c, rights::NO_SILENCE) => {
+                Some(tr("Les messages sont désactivés dans ce canal"))
+            }
+            ChatTab::Channel(c) if !self.may_in(c, rights::WRITE) => {
+                Some(tr("Votre rôle ne permet pas d'écrire dans ce canal"))
+            }
+            ChatTab::Server if !self.may(rights::GLOBAL) => {
+                Some(tr("Votre rôle ne permet pas d'écrire dans Global"))
+            }
+            ChatTab::Dm(id) if id != self.me && !self.may(rights::PRIVATE) => {
+                Some(tr("Votre rôle ne permet pas d'envoyer de message privé"))
+            }
+            _ => None,
+        }
     }
 
     /// Rôles qui passent un verrou posé en un clic : les modérateurs, et moi.
@@ -127,7 +288,7 @@ impl ServerView {
         keys
     }
 
-    fn rule(&self, channel: ChannelId) -> ChannelRule {
+    pub fn rule(&self, channel: ChannelId) -> ChannelRule {
         let known = self.channel_rules.get(&channel).cloned();
         known.unwrap_or(ChannelRule {
             channel,
@@ -145,23 +306,13 @@ impl ServerView {
         })
     }
 
-    /// Les messages sont désactivés ici, et mon rôle n'y échappe pas.
-    pub fn text_off(&self, channel: ChannelId) -> bool {
-        self.silence(channel).text
-            && self.my_role() < Role::Moderator
-            && !self.perms.manage_channels
-    }
-
     /// Puis-je regarder les partages d'écran de ce canal ? Depuis un autre
     /// canal, il faut avoir de quoi y entrer.
     pub fn may_watch(&self, channel: ChannelId) -> bool {
-        self.my_channel() == channel
-            || self.listening.get(&self.me) == Some(&channel)
-            || self.far_watch
-                && !self.locked_out(channel)
-                && (self.my_role() >= Role::Moderator
-                    || self.unlocked.contains(&channel)
-                    || self.channels.get(&channel).is_some_and(|c| !c.has_password))
+        self.may_in(channel, rights::WATCH)
+            && (self.my_channel() == channel
+                || self.listening.get(&self.me) == Some(&channel)
+                || self.far_watch && !self.locked_out(channel) && !self.wants_password(channel))
     }
 
     /// Entrées du menu d'un canal.
@@ -170,7 +321,7 @@ impl ServerView {
         let locked = rule.lock.is_some();
         if icons::check(ui, icons::LOCKED, tr("Verrouillé"), locked)
             .on_hover_text(tr(
-                "Plus personne ne peut entrer, sauf les rôles choisis dans « Modifier le canal ». \
+                "Plus personne ne peut entrer, sauf les rôles et les personnes choisis dans « Régler le canal ». \
                  Ceux qui y sont déjà restent.",
             ))
             .clicked()
@@ -211,67 +362,144 @@ impl ServerView {
     }
 }
 
-const NO_POKE_HERE: &str = "Impossible de poker les personnes de ce canal, sauf entre elles";
-const TEXT_OFF: &str = "Messages interdits";
-const TEXT_OFF_TIP: &str =
+pub const NO_POKE_HERE: &str = "Impossible de poker les personnes de ce canal, sauf entre elles";
+pub const TEXT_OFF: &str = "Messages interdits";
+pub const TEXT_OFF_TIP: &str =
     "Personne ne peut écrire dans ce canal, sauf ceux qui peuvent gérer les canaux";
-const VOICE_OFF: &str = "Voix interdite";
-const VOICE_OFF_TIP: &str = "Personne n'est entendu dans ce canal. \
+pub const VOICE_OFF: &str = "Voix interdite";
+pub const VOICE_OFF_TIP: &str = "Personne n'est entendu dans ce canal. \
      Le son des partages d'écran et les chuchotements passent.";
 
-/// Règles d'un canal en cours de modification.
-#[derive(Clone, PartialEq)]
-pub struct RuleEdit(pub ChannelRule, pub ChannelSilence);
+/// Une rubrique de droits, chacun avec son nom et ce qu'il permet.
+pub type Rubric = (&'static str, Vec<(Rights, &'static str, &'static str)>);
 
-impl RuleEdit {
-    pub fn new(v: &ServerView, channel: ChannelId) -> Self {
-        Self(v.rule(channel), v.silence(channel))
-    }
-
-    pub fn ui(&mut self, ui: &mut egui::Ui, v: &ServerView, text_only: bool) {
-        let Self(rule, silence) = self;
-        if v.far_watch {
-            ui.checkbox(&mut silence.text, tr(TEXT_OFF))
-                .on_hover_text(tr(TEXT_OFF_TIP));
-            if !text_only {
-                ui.checkbox(&mut silence.voice, tr(VOICE_OFF))
-                    .on_hover_text(tr(VOICE_OFF_TIP));
-            }
-        }
-        ui.checkbox(&mut rule.quiet, tr("Ne pas déranger"))
-            .on_hover_text(tr(NO_POKE_HERE));
-        let mut locked = rule.lock.is_some();
-        if ui
-            .checkbox(&mut locked, tr("Verrouillé"))
-            .on_hover_text(tr("Plus personne ne peut entrer, sauf les rôles cochés"))
-            .changed()
-        {
-            rule.lock = locked.then(|| v.default_lock());
-        }
-        let Some(keys) = &mut rule.lock else { return };
-        ui.indent("verrou", |ui| {
-            ui.label(
-                RichText::new(tr("Peuvent quand même entrer, avec les administrateurs :"))
-                    .color(pal().dim)
-                    .small(),
-            );
-            ui.horizontal_wrapped(|ui| {
-                for key in v.role_order() {
-                    if key == Role::Admin as RoleKey {
-                        continue;
-                    }
-                    let mut on = keys.contains(&key);
-                    let name = RichText::new(v.role_name(key)).color(v.role_color(key));
-                    if ui.checkbox(&mut on, name).changed() {
-                        keys.retain(|k| *k != key);
-                        if on {
-                            keys.push(key);
-                        }
-                    }
-                }
-            });
-        });
-    }
+/// Tous les droits, dans l'ordre où ils se règlent.
+pub fn catalog() -> Vec<Rubric> {
+    use rights::*;
+    vec![
+        (
+            tr("Voix et écran"),
+            vec![
+                (
+                    ENTER,
+                    tr("Entrer dans les canaux"),
+                    tr("Sans ce droit, seulement là où on est invité"),
+                ),
+                (SPEAK, tr("Parler"), tr("Être entendu dans son canal")),
+                (SHARE, tr("Partager son écran"), ""),
+                (WATCH, tr("Regarder les partages d'écran"), ""),
+                (
+                    WHISPER,
+                    tr("Chuchoter"),
+                    tr("Parler à une seule personne, où qu'elle soit"),
+                ),
+                (
+                    LISTEN,
+                    tr("Écouter un canal ouvert"),
+                    tr("Entendre un canal en écoute ouverte sans y entrer"),
+                ),
+            ],
+        ),
+        (
+            tr("Tchat"),
+            vec![
+                (WRITE, tr("Écrire dans les canaux"), ""),
+                (
+                    GLOBAL,
+                    tr("Écrire dans Global"),
+                    tr("L'onglet lu par tout le serveur"),
+                ),
+                (PRIVATE, tr("Envoyer des messages privés"), ""),
+                (
+                    UPLOAD,
+                    tr("Envoyer des fichiers"),
+                    tr("Images, GIF, vidéos, sons, documents"),
+                ),
+                (
+                    LINKS,
+                    tr("Envoyer des liens"),
+                    tr("Pratique à retirer contre la publicité"),
+                ),
+                (REACT, tr("Réagir aux messages"), ""),
+                (CARDS, tr("Créer des sondages et des évènements"), ""),
+                (POKE, tr("Poker"), tr("Attirer l'attention de quelqu'un")),
+                (NICKNAME, tr("Changer de pseudo"), tr("Sans se reconnecter")),
+            ],
+        ),
+        (
+            tr("Canaux"),
+            vec![
+                (
+                    CREATE,
+                    tr("Créer un canal temporaire"),
+                    tr("Il disparaît quand il est vide. Qui le crée en est l'administrateur"),
+                ),
+                (
+                    TEMPORARY,
+                    tr("Régler les canaux temporaires des autres"),
+                    tr("Les modifier et les supprimer"),
+                ),
+                (
+                    CHANNELS,
+                    tr("Gérer tous les canaux"),
+                    tr(
+                        "Créer, régler, déplacer et supprimer les canaux permanents où son rôle peut entrer",
+                    ),
+                ),
+                (
+                    NO_PASSWORD,
+                    tr("Entrer sans mot de passe"),
+                    tr("Dans les canaux protégés. Un canal privé reste fermé"),
+                ),
+                (NO_LIMIT, tr("Entrer dans un canal plein"), ""),
+                (
+                    NO_SILENCE,
+                    tr("Écrire là où les messages sont interdits"),
+                    "",
+                ),
+            ],
+        ),
+        (
+            tr("Modération"),
+            vec![
+                (
+                    DELETE,
+                    tr("Supprimer les messages des autres"),
+                    tr("Chacun peut toujours supprimer les siens"),
+                ),
+                (PIN, tr("Épingler des messages"), ""),
+                (
+                    MUZZLE,
+                    tr("Rendre muet"),
+                    tr(
+                        "Plus personne n'entend la personne, sur tout le serveur. Demande la force d'expulsion",
+                    ),
+                ),
+                (
+                    MOVE,
+                    tr("Déplacer des personnes"),
+                    tr("Vers un canal où son rôle peut entrer"),
+                ),
+                (KICK, tr("Expulser"), tr("La personne peut revenir")),
+                (BAN, tr("Bannir"), tr("Et lever les bannissements")),
+            ],
+        ),
+        (
+            tr("Administration"),
+            vec![
+                (
+                    SERVER,
+                    tr("Régler le serveur"),
+                    tr("Nom, image, accueil, mot de passe et limites, mais pas les rôles"),
+                ),
+                (
+                    ROLES,
+                    tr("Donner des rôles"),
+                    tr("Seulement des rôles qui n'ont pas plus de droits que le sien"),
+                ),
+            ],
+        ),
+    ]
 }
 
 /// Réglages du serveur ajoutés par le protocole 11, en cours de modification.
@@ -282,7 +510,7 @@ pub struct Extra {
     pub afk_minutes: u16,
     pub afk_channel: Option<ChannelId>,
     /// Canaux où l'on peut envoyer les personnes inactives.
-    channels: Vec<(ChannelId, String)>,
+    pub channels: Vec<(ChannelId, String)>,
 }
 
 impl Extra {
@@ -303,115 +531,4 @@ impl Extra {
             channels: channels.iter().map(|c| (c.id, c.name.clone())).collect(),
         }
     }
-
-    /// Onglet « Options ».
-    pub fn ui(&mut self, ui: &mut egui::Ui) {
-        let p = pal();
-        ui.label(bold(tr("Personnes inactives"), 14.5));
-        ui.checkbox(
-            &mut self.afk,
-            tr("Déplacer les personnes inactives dans un canal"),
-        );
-        ui.add_enabled_ui(self.afk, |ui| {
-            egui::Grid::new("srv_afk")
-                .num_columns(2)
-                .spacing([16.0, 8.0])
-                .show(ui, |ui| {
-                    ui.label(tr("Après"));
-                    ui.add(
-                        egui::DragValue::new(&mut self.afk_minutes)
-                            .range(1..=24 * 60)
-                            .suffix(tr(" min d'inactivité")),
-                    );
-                    ui.end_row();
-                    ui.label(tr("Vers le canal"));
-                    let known = self.afk_channel;
-                    let name = self.channels.iter().find(|(id, _)| Some(*id) == known);
-                    let new = tr("Nouveau canal « AFK »");
-                    egui::ComboBox::from_id_salt("afk")
-                        .width(240.0)
-                        .selected_text(name.map_or(new, |(_, n)| n.as_str()))
-                        .show_ui(ui, |ui| {
-                            for (id, name) in &self.channels {
-                                ui.selectable_value(&mut self.afk_channel, Some(*id), name);
-                            }
-                            if !self.channels.iter().any(|(_, n)| n == "AFK") {
-                                ui.selectable_value(&mut self.afk_channel, None, new);
-                            }
-                        });
-                    ui.end_row();
-                });
-        });
-        ui.label(
-            RichText::new(tr(
-                "Est inactif qui ne parle pas, n'écrit pas et ne touche ni à son clavier ni à sa \
-                 souris. Une personne qui partage son écran ou regarde un partage n'est jamais \
-                 déplacée.",
-            ))
-            .color(p.dim)
-            .small(),
-        );
-    }
-}
-
-/// Carte d'un rôle dans l'onglet « Rôles ».
-pub enum RoleAct {
-    Duplicate,
-    Remove,
-}
-
-pub fn role_card(
-    ui: &mut egui::Ui,
-    id: &str,
-    style: &mut RoleStyle,
-    hint: &str,
-    duplicate: Option<bool>,
-    removable: bool,
-) -> Option<RoleAct> {
-    let p = pal();
-    let mut act = None;
-    egui::Frame::new()
-        .fill(p.raised)
-        .corner_radius(10)
-        .inner_margin(10)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                let c = color_of(style);
-                let mut rgb = [c.r(), c.g(), c.b()];
-                if ui.color_edit_button_srgb(&mut rgb).changed() {
-                    style.color = ((rgb[0] as u32) << 16) | ((rgb[1] as u32) << 8) | rgb[2] as u32;
-                }
-                ui.scope(|ui| {
-                    ui.set_max_width(210.0);
-                    emoji::field(ui, id, &mut style.name, 24, "");
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if removable
-                        && icons::button(ui, icons::DELETE, tr("Supprimer ce rôle")).clicked()
-                    {
-                        act = Some(RoleAct::Remove);
-                    }
-                    if let Some(room) = duplicate {
-                        let b = egui::Button::new(icons::text(icons::COPY, tr("Dupliquer")));
-                        if ui
-                            .add_enabled(room, b)
-                            .on_hover_text(tr(
-                                "Crée un rôle avec la même couleur et les mêmes permissions",
-                            ))
-                            .clicked()
-                        {
-                            act = Some(RoleAct::Duplicate);
-                        }
-                    }
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(
-                            egui::Label::new(RichText::new(hint).color(p.dim).small()).truncate(),
-                        );
-                    });
-                });
-            });
-        });
-    ui.add_space(4.0);
-    act
 }

@@ -12,6 +12,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use zogmate_proto::card::{Card, CardBody, GOING, MAYBE};
+use zogmate_proto::rights::{self, Access, ChannelAccess, Rights};
 use zogmate_proto::{
     BanInfo, Banner, BannerRef, ChannelExtra, ChannelId, ChannelInfo, ChannelRule, ChannelSilence,
     ChatMessage, ChatTarget, ClientId, ClientInfo, CustomRole, FIRST_CUSTOM_ROLE, MAX_CHAT,
@@ -99,6 +100,8 @@ struct Client {
     whisper: Option<ClientId>,
     /// Canal ouvert que j'écoute en plus du mien.
     listening: Option<ChannelId>,
+    /// Droits de son rôle, sans les réglages des canaux.
+    rights: Rights,
     /// Arrivée sur le serveur, et dernière fois que la personne a parlé,
     /// écrit ou agi.
     since: Instant,
@@ -109,6 +112,11 @@ impl Client {
     /// Voit-il les messages de ce canal ?
     fn sees(&self, channel: ChannelId) -> bool {
         self.info.channel == channel || self.reading.contains(&channel)
+    }
+
+    /// Son rôle lui donne-t-il ce droit ?
+    fn may(&self, right: Rights) -> bool {
+        self.rights & right != 0
     }
 }
 
@@ -127,6 +135,8 @@ const V13: u32 = 13;
 /// Protocole des sondages, des évènements, et du partage d'écran qui suit celui
 /// qui change de canal.
 const V14: u32 = 14;
+/// Protocole des droits précis et de l'accès réglé canal par canal.
+const V16: u32 = 16;
 
 /// Qui voit un message.
 enum Seen {
@@ -176,13 +186,49 @@ struct Channel {
     no_voice: bool,
     /// Canal où vont les personnes inactives.
     afk: bool,
+    /// Administrateurs du canal, invités, exclus, et droits changés ici.
+    access: Access,
 }
 
 impl Channel {
+    /// Peut-il entrer, mot de passe mis à part ?
     fn lets_in(&self, c: &Client) -> bool {
-        self.lock
-            .as_ref()
-            .is_none_or(|l| c.info.role == Role::Admin || l.contains(&c.key))
+        if c.info.role == Role::Admin || self.access.is_welcome(&c.info.identity) {
+            return true;
+        }
+        if self.access.is_banned(&c.info.identity) {
+            return false;
+        }
+        match &self.lock {
+            Some(keys) => keys.contains(&c.key),
+            None => c.may(rights::ENTER),
+        }
+    }
+
+    /// Peut-il entrer sans donner le mot de passe ?
+    fn trusts(&self, c: &Client) -> bool {
+        self.password.is_none()
+            || c.may(rights::NO_PASSWORD)
+            || c.unlocked.contains(&self.info.id)
+            || self.access.is_welcome(&c.info.identity)
+    }
+
+    /// Ce qu'il a le droit de faire dans ce canal.
+    fn rights(&self, c: &Client) -> Rights {
+        self.access.rights(c.key, &c.info.identity, c.rights)
+    }
+
+    /// Peut-il régler ce canal ? Son administrateur, ou qui gère les canaux
+    /// sur ce serveur, à condition d'avoir le droit d'y entrer.
+    fn managed_by(&self, c: &Client) -> bool {
+        let right = if self.info.permanent {
+            rights::CHANNELS
+        } else {
+            rights::CHANNELS | rights::TEMPORARY
+        };
+        c.info.role == Role::Admin
+            || self.access.is_admin(&c.info.identity)
+            || c.may(right) && self.lets_in(c)
     }
 }
 
@@ -197,11 +243,38 @@ struct Inner {
     /// Derniers messages, pour les modifier, les supprimer ou les retrouver.
     /// Le texte des messages privés n'est pas gardé.
     recent: std::collections::VecDeque<ChatMessage>,
+    /// Identités rendues muettes, jusqu'au redémarrage du serveur.
+    muzzled: HashSet<String>,
 }
 
 impl Inner {
     fn sees(&self, id: ClientId, channel: ChannelId) -> bool {
         self.clients.get(&id).is_some_and(|c| c.sees(channel))
+    }
+
+    /// Droits de cette personne dans ce canal.
+    fn rights_in(&self, c: &Client, channel: ChannelId) -> Rights {
+        self.channels
+            .get(&channel)
+            .map_or(c.rights, |ch| ch.rights(c))
+    }
+
+    /// Droits de cette personne pour un message vu par `seen`.
+    fn rights_at(&self, c: &Client, seen: &Seen) -> Rights {
+        match seen {
+            Seen::Channel(ch) => self.rights_in(c, *ch),
+            _ => c.rights,
+        }
+    }
+
+    /// Vérifie que cette personne peut régler ce canal.
+    fn check_manager(&self, id: ClientId, channel: ChannelId) -> Res {
+        let ch = self.channels.get(&channel).ok_or("canal inconnu")?;
+        if self.clients.get(&id).is_some_and(|c| ch.managed_by(c)) {
+            Ok(())
+        } else {
+            Err("vous n'avez pas le droit de régler ce canal".into())
+        }
     }
 }
 
@@ -218,8 +291,10 @@ fn short_pin(mut m: ChatMessage) -> ChatMessage {
 const SENSITIVE: &str = "[Contenu sensible : mettez Zogmate à jour pour le voir]";
 /// Ajouté à un sondage ou à un évènement pour un client trop ancien.
 const OLD_CARD: &str = "\n[Mettez Zogmate à jour pour répondre]";
+const NO_SERVER: &str = "votre rôle ne peut pas modifier le serveur";
+const NO_LINKS: &str = "votre rôle ne permet pas d'envoyer de lien ici";
 const NO_TEXT: &str = "les messages sont désactivés dans ce canal";
-const LOCKED: &str = "ce canal est verrouillé : votre rôle ne permet pas d'y entrer";
+const LOCKED: &str = "ce canal est verrouillé : vous n'avez pas le droit d'y entrer";
 
 pub struct Server {
     /// Réglages modifiables à chaud par un administrateur.
@@ -260,6 +335,7 @@ impl Server {
             share_generation: 0,
             store,
             recent: Default::default(),
+            muzzled: HashSet::new(),
         };
         let mut by_name: HashMap<String, ChannelId> = HashMap::new();
         // Disposition modifiée depuis l'application : elle remplace les
@@ -295,6 +371,7 @@ impl Server {
                         no_text: ch.no_text,
                         no_voice: ch.no_voice,
                         afk: ch.afk,
+                        access: ch.access.clone(),
                     },
                 );
             }
@@ -343,6 +420,7 @@ impl Server {
                     no_text: false,
                     no_voice: false,
                     afk: false,
+                    access: Access::default(),
                 },
             );
         }
@@ -383,6 +461,7 @@ impl Server {
                     no_text: false,
                     no_voice: false,
                     afk: false,
+                    access: Access::default(),
                 },
             );
         }
@@ -465,6 +544,7 @@ impl Server {
                 &ServerMsg::Permissions(Self::perms_of(&new, &self.role_perms(c.key))),
             );
         }
+        self.refresh_rights_locked(&mut st);
     }
 
     pub fn get_settings(&self, actor: ClientId) -> Res {
@@ -472,21 +552,28 @@ impl Server {
         let Some(a) = st.clients.get(&actor) else {
             return Ok(());
         };
-        if a.info.role < Role::Admin {
-            return Err("seul un administrateur peut voir les réglages du serveur".into());
+        if !a.may(rights::SERVER) {
+            return Err("votre rôle ne peut pas voir les réglages du serveur".into());
         }
         Self::send_to(a, &ServerMsg::Settings(self.settings()));
         Ok(())
     }
 
-    pub fn update_settings(&self, actor: ClientId, new: ServerSettings) -> Res {
+    pub fn update_settings(&self, actor: ClientId, mut new: ServerSettings) -> Res {
         {
             let st = self.lock();
             let Some(a) = st.clients.get(&actor) else {
                 return Ok(());
             };
+            if !a.may(rights::SERVER) {
+                return Err(NO_SERVER.into());
+            }
+            // Les rôles restent l'affaire des administrateurs.
             if a.info.role < Role::Admin {
-                return Err("seul un administrateur peut modifier le serveur".into());
+                let old = self.settings();
+                new.roles = old.roles;
+                new.member = old.member;
+                new.moderator = old.moderator;
             }
         }
         self.apply_settings(new);
@@ -635,6 +722,249 @@ impl Server {
         }
     }
 
+    /// Tous les droits d'un rôle.
+    fn rights_of(&self, st: &Inner, key: RoleKey) -> Rights {
+        let base = match st.store.custom_role(key) {
+            Some(r) => r.base,
+            None if key == Role::Admin as RoleKey => Role::Admin,
+            None if key == Role::Moderator as RoleKey => Role::Moderator,
+            None => Role::Member,
+        };
+        rights::of_role(base, self.role_perms(key), st.store.rights(key))
+    }
+
+    fn role_rights_msg(&self, st: &Inner) -> ServerMsg {
+        let customs = st.store.custom_roles().iter().map(|r| r.id);
+        ServerMsg::RoleRights(
+            (0..=Role::Admin as RoleKey)
+                .chain(customs)
+                .map(|key| (key, self.rights_of(st, key)))
+                .collect(),
+        )
+    }
+
+    /// Recalcule les droits de chacun après un changement de réglages, et
+    /// arrête ce qui n'est plus permis.
+    fn refresh_rights_locked(&self, st: &mut Inner) {
+        let fresh: Vec<(ClientId, Rights)> = st
+            .clients
+            .values()
+            .map(|c| (c.info.id, self.rights_of(st, c.key)))
+            .collect();
+        for (id, rights) in fresh {
+            if let Some(c) = st.clients.get_mut(&id) {
+                c.rights = rights;
+            }
+        }
+        Self::broadcast_since(st, V16, &self.role_rights_msg(st));
+        self.enforce_locked(st);
+    }
+
+    /// Arrête les lectures, écoutes et partages qui ne sont plus permis, et
+    /// fait sortir ceux qui viennent d'être exclus d'un canal. Les autres
+    /// restent où ils sont.
+    fn enforce_locked(&self, st: &mut Inner) {
+        let default = st.default_channel;
+        let mut out = Vec::new();
+        let mut shares = Vec::new();
+        for c in st.clients.values() {
+            let admin = c.info.role == Role::Admin;
+            let here = st.channels.get(&c.info.channel);
+            if !admin
+                && c.info.channel != default
+                && here.is_some_and(|ch| ch.access.is_banned(&c.info.identity))
+            {
+                out.push(c.info.id);
+            }
+            if c.share.is_some() && st.rights_in(c, c.info.channel) & rights::SHARE == 0 {
+                shares.push(c.info.id);
+            }
+        }
+        for id in out {
+            let _ = self.join_locked(st, id, default, None, true);
+        }
+        for id in shares {
+            Self::stop_share_locked(st, id);
+        }
+        let Inner {
+            clients, channels, ..
+        } = &mut *st;
+        for c in clients.values_mut() {
+            let lost: Vec<ChannelId> = c
+                .reading
+                .iter()
+                .copied()
+                .filter(|id| {
+                    *id != c.info.channel
+                        && !channels
+                            .get(id)
+                            .is_some_and(|ch| ch.lets_in(c) && ch.trusts(c))
+                })
+                .collect();
+            for channel in lost {
+                c.reading.remove(&channel);
+                c.unlocked.remove(&channel);
+                if c.protocol >= V10 {
+                    Self::send_to(c, &ServerMsg::ReadEnded { channel });
+                }
+            }
+        }
+        Self::check_listeners_locked(st);
+    }
+
+    /// Règle les droits précis des rôles.
+    pub fn set_role_rights(&self, actor: ClientId, list: Vec<(RoleKey, Rights)>) -> Res {
+        let mut st = self.lock();
+        let Some(a) = st.clients.get(&actor) else {
+            return Ok(());
+        };
+        if a.info.role < Role::Admin {
+            return Err("seul un administrateur peut modifier les rôles".into());
+        }
+        let list: Vec<(RoleKey, Rights)> = list
+            .into_iter()
+            .filter(|(k, _)| *k <= Role::Moderator as RoleKey || st.store.custom_role(*k).is_some())
+            .map(|(k, r)| (k, r & rights::ALL & !rights::LEGACY))
+            .collect();
+        st.store.set_rights(&list);
+        self.refresh_rights_locked(&mut st);
+        Ok(())
+    }
+
+    fn accesses_msg(st: &Inner) -> ServerMsg {
+        ServerMsg::ChannelAccesses(
+            st.channels
+                .values()
+                .filter(|c| !c.access.is_empty())
+                .map(|c| ChannelAccess {
+                    channel: c.info.id,
+                    access: c.access.clone(),
+                })
+                .collect(),
+        )
+    }
+
+    /// Règle les administrateurs, les invités, les exclus et les droits d'un canal.
+    pub fn set_channel_access(&self, actor: ClientId, wanted: ChannelAccess) -> Res {
+        let channel = wanted.channel;
+        let mut access = wanted.access;
+        let mut st = self.lock();
+        st.check_manager(actor, channel)?;
+        access.sanitize(|k| k <= Role::Moderator as RoleKey || st.store.custom_role(k).is_some());
+        if channel == st.default_channel && !access.banned.is_empty() {
+            return Err("personne ne peut être exclu du canal d'accueil".into());
+        }
+        let mine = st
+            .clients
+            .get(&actor)
+            .map_or(0, |a| st.rights_in(a, channel));
+        let Some(ch) = st.channels.get_mut(&channel) else {
+            return Ok(());
+        };
+        // On n'accorde pas chez soi un droit qu'on n'a pas.
+        let before = |key| {
+            let rule = ch.access.rules.iter().find(|r| r.role == key);
+            rule.map_or(0, |r| r.allow)
+        };
+        if access
+            .rules
+            .iter()
+            .any(|r| r.allow & !before(r.role) & !mine != 0)
+        {
+            return Err("vous n'avez pas ce droit : vous ne pouvez pas l'accorder".into());
+        }
+        if ch.access == access {
+            return Ok(());
+        }
+        ch.access = access;
+        self.keep_manager_locked(&mut st, actor, channel);
+        Self::broadcast_since(&st, V16, &Self::accesses_msg(&st));
+        self.enforce_locked(&mut st);
+        if st.channels.get(&channel).is_some_and(|c| c.info.permanent) {
+            Self::save_layout_locked(&mut st);
+        }
+        Ok(())
+    }
+
+    /// Celui qui règle un canal ne s'enferme pas dehors : s'il vient de perdre
+    /// le droit de le régler, il en devient administrateur.
+    fn keep_manager_locked(&self, st: &mut Inner, actor: ClientId, channel: ChannelId) {
+        if st.check_manager(actor, channel).is_ok() {
+            return;
+        }
+        let Some(me) = st.clients.get(&actor).map(Self::person) else {
+            return;
+        };
+        if let Some(ch) = st.channels.get_mut(&channel) {
+            ch.access.guests.retain(|p| p.identity != me.identity);
+            ch.access.banned.retain(|p| p.identity != me.identity);
+            ch.access.admins.push(me);
+        }
+    }
+
+    fn person(c: &Client) -> rights::Person {
+        rights::Person {
+            identity: c.info.identity.clone(),
+            name: c.info.nickname.clone(),
+        }
+    }
+
+    fn muzzled_msg(st: &Inner) -> ServerMsg {
+        let muzzled = |c: &&Client| st.muzzled.contains(&c.info.identity);
+        ServerMsg::Muzzled(
+            st.clients
+                .values()
+                .filter(muzzled)
+                .map(|c| c.info.id)
+                .collect(),
+        )
+    }
+
+    /// Rend quelqu'un muet, ou lui rend la parole.
+    pub fn muzzle(&self, actor: ClientId, target: ClientId, on: bool) -> Res {
+        let mut st = self.lock();
+        if !st
+            .clients
+            .get(&actor)
+            .is_some_and(|a| a.may(rights::MUZZLE))
+        {
+            return Err("votre rôle ne permet pas de rendre quelqu'un muet".into());
+        }
+        let by = self.check_power(&st, actor, target, |p| (true, p.kick_power))?;
+        let Some(t) = st.clients.get(&target) else {
+            return Ok(());
+        };
+        let identity = t.info.identity.clone();
+        let changed = if on {
+            st.muzzled.insert(identity)
+        } else {
+            st.muzzled.remove(&identity)
+        };
+        if changed {
+            Self::broadcast_since(&st, V16, &Self::muzzled_msg(&st));
+            if let Some(t) = st.clients.get(&target) {
+                let message = if on {
+                    format!("{by} vous a rendu muet : personne ne vous entend.")
+                } else {
+                    format!("{by} vous a rendu la parole.")
+                };
+                Self::send_to(t, &ServerMsg::Notice { message });
+            }
+        }
+        Ok(())
+    }
+
+    pub fn send_staff(&self, actor: ClientId) -> Res {
+        let st = self.lock();
+        if let Some(a) = st.clients.get(&actor) {
+            if !a.may(rights::ROLES) {
+                return Err("votre rôle ne permet pas de donner des rôles".into());
+            }
+            Self::send_to(a, &ServerMsg::Staff(st.store.staff()));
+        }
+        Ok(())
+    }
+
     fn permissions_for(&self, key: RoleKey) -> Permissions {
         Self::perms_of(&self.settings(), &self.role_perms(key))
     }
@@ -717,6 +1047,7 @@ impl Server {
         let role = st.store.role_of(&identity);
         let key = st.store.key_of(&identity);
         st.store.touch_profile(&identity);
+        let rights = self.rights_of(&st, key);
         let info = ClientInfo {
             id,
             nickname: nick,
@@ -755,6 +1086,7 @@ impl Server {
                 unlocked: HashSet::new(),
                 whisper: None,
                 listening: None,
+                rights,
                 since: now_i,
                 active: now_i,
             },
@@ -773,6 +1105,13 @@ impl Server {
             web_port: self.web_port.load(std::sync::atomic::Ordering::Relaxed),
             icon: self.icon_of(&settings),
         };
+        if st
+            .clients
+            .get(&id)
+            .is_some_and(|c| st.muzzled.contains(&c.info.identity))
+        {
+            Self::broadcast_since(&st, V16, &Self::muzzled_msg(&st));
+        }
         let default = st.default_channel;
         let mut out = vec![welcome];
         if protocol >= V14 {
@@ -825,6 +1164,11 @@ impl Server {
             }
             if protocol >= V13 {
                 out.extend(st.clients.values().filter_map(Self::viewers_msg));
+            }
+            if protocol >= V16 {
+                out.push(self.role_rights_msg(&st));
+                out.push(Self::accesses_msg(&st));
+                out.push(Self::muzzled_msg(&st));
             }
             // En dernier : le client sait alors tout du serveur. Le soundboard
             // n'existe plus, les versions qui l'ont encore le voient coupé.
@@ -892,7 +1236,7 @@ impl Server {
                         || !st
                             .channels
                             .get(&l)
-                            .is_some_and(|ch| ch.open && ch.lets_in(c))
+                            .is_some_and(|ch| Self::may_listen(ch, c))
                 })
             })
             .map(|c| c.info.id)
@@ -911,6 +1255,10 @@ impl Server {
             );
         }
         Self::check_viewers_locked(st);
+    }
+
+    fn may_listen(ch: &Channel, c: &Client) -> bool {
+        ch.open && ch.lets_in(c) && ch.rights(c) & rights::LISTEN != 0
     }
 
     /// Choisit à qui vont mes chuchotements.
@@ -936,17 +1284,10 @@ impl Server {
     /// Ouvre ou ferme l'écoute d'un canal depuis les autres canaux.
     pub fn set_open_listen(&self, id: ClientId, channel: ChannelId, open: bool) -> Res {
         let mut st = self.lock();
-        let Some(actor) = st.clients.get(&id) else {
+        st.check_manager(id, channel)?;
+        let Some(ch) = st.channels.get_mut(&channel) else {
             return Ok(());
         };
-        let (role, key) = (actor.info.role, actor.key);
-        let manage = self.permissions_for(key).manage_channels;
-        let Some(ch) = st.channels.get_mut(&channel) else {
-            return Err("canal inconnu".into());
-        };
-        if (role < Role::Moderator && !manage) || (ch.info.permanent && !manage) {
-            return Err("permission refusée".into());
-        }
         if ch.open == open {
             return Ok(());
         }
@@ -973,6 +1314,13 @@ impl Server {
             }
             if !st.channels.get(&ch).is_some_and(|c| c.lets_in(me)) {
                 return Err(LOCKED.into());
+            }
+            if !st
+                .channels
+                .get(&ch)
+                .is_some_and(|c| Self::may_listen(c, me))
+            {
+                return Err("votre rôle ne permet pas d'écouter ce canal".into());
             }
             if me.info.channel == ch {
                 return Err("vous êtes déjà dans ce canal".into());
@@ -1170,16 +1518,13 @@ impl Server {
         parts.join("/")
     }
 
-    /// Le mot de passe d'un canal : inutile pour l'équipe, et demandé une seule
-    /// fois aux autres.
+    /// Le mot de passe d'un canal : inutile à qui le droit le permet, et demandé
+    /// une seule fois aux autres.
     fn check_password(st: &Inner, id: ClientId, ch: &Channel, given: Option<&str>) -> Res {
         let Some(pw) = &ch.password else {
             return Ok(());
         };
-        let known = st
-            .clients
-            .get(&id)
-            .is_some_and(|c| c.info.role >= Role::Moderator || c.unlocked.contains(&ch.info.id));
+        let known = st.clients.get(&id).is_some_and(|c| ch.trusts(c));
         if known || given.is_some_and(|p| ct_eq(p, pw)) {
             Ok(())
         } else {
@@ -1267,7 +1612,8 @@ impl Server {
         }
         if !force {
             let inside = st.clients.get(&id).map(|c| c.info.channel) == Some(channel);
-            if !inside && !st.clients.get(&id).is_some_and(|c| ch.lets_in(c)) {
+            let home = channel == st.default_channel;
+            if !inside && !home && !st.clients.get(&id).is_some_and(|c| ch.lets_in(c)) {
                 return Err(LOCKED.into());
             }
             Self::check_password(st, id, ch, password)?;
@@ -1275,7 +1621,7 @@ impl Server {
         let staff = st
             .clients
             .get(&id)
-            .is_some_and(|c| c.info.role >= Role::Moderator);
+            .is_some_and(|c| c.may(rights::NO_LIMIT) || ch.access.is_welcome(&c.info.identity));
         if !force
             && !staff
             && let Some(max) = ch.info.max_clients
@@ -1309,6 +1655,13 @@ impl Server {
             c.unlocked.insert(channel);
         }
         Self::broadcast_locked(st, &ServerMsg::ClientMoved { id, channel });
+        // Le partage d'écran peut ne pas être permis là où il arrive.
+        if let Some(c) = st.clients.get(&id)
+            && c.share.is_some()
+            && st.rights_in(c, channel) & rights::SHARE == 0
+        {
+            Self::stop_share_locked(st, id);
+        }
         Self::check_listeners_locked(st);
         // Celui qui lisait déjà ce canal en a déjà l'historique.
         if let Some(c) = st.clients.get(&id)
@@ -1361,13 +1714,13 @@ impl Server {
         let Some(actor) = st.clients.get(&id) else {
             return Ok(());
         };
-        let key = actor.key;
-        if !self.permissions_for(key).create_channels {
+        if !actor.may(rights::CREATE | rights::CHANNELS) {
             return Err("vous n'avez pas le droit de créer des canaux".into());
         }
-        if permanent && !self.permissions_for(key).manage_channels {
+        if permanent && !actor.may(rights::CHANNELS) {
             return Err("votre rôle ne peut pas créer de canal permanent".into());
         }
+        let owner = (!permanent).then(|| Self::person(actor));
         if st.channels.len() >= 2000 {
             return Err("trop de canaux".into());
         }
@@ -1416,8 +1769,14 @@ impl Server {
                 no_text: false,
                 no_voice: false,
                 afk: false,
+                // Un canal temporaire appartient à qui l'a créé.
+                access: Access {
+                    admins: owner.into_iter().collect(),
+                    ..Access::default()
+                },
             },
         );
+        Self::broadcast_since(&st, V16, &Self::accesses_msg(&st));
         if text_only {
             Self::broadcast_since(&st, V10, &self.extras_msg(&st));
         }
@@ -1440,19 +1799,17 @@ impl Server {
 
     pub fn delete_channel(&self, id: ClientId, channel: ChannelId) -> Res {
         let mut st = self.lock();
-        let Some(actor) = st.clients.get(&id) else {
-            return Ok(());
-        };
-        let (role, key) = (actor.info.role, actor.key);
+        st.check_manager(id, channel)?;
         let Some(ch) = st.channels.get(&channel) else {
             return Err("canal inconnu".into());
         };
         if channel == st.default_channel {
             return Err("le canal d'accueil ne peut pas être supprimé".into());
         }
-        let manage = self.permissions_for(key).manage_channels;
-        if (role < Role::Moderator && !manage) || (ch.info.permanent && !manage) {
-            return Err("permission refusée".into());
+        // L'administrateur d'un canal permanent le règle, mais ne le supprime pas.
+        let manage = st.clients.get(&id).is_some_and(|c| c.may(rights::CHANNELS));
+        if ch.info.permanent && !manage {
+            return Err("votre rôle ne peut pas supprimer un canal permanent".into());
         }
         if st.channels.values().any(|c| c.info.parent == Some(channel)) {
             return Err("supprimez d'abord les sous-canaux".into());
@@ -1529,6 +1886,7 @@ impl Server {
                     no_text: ch.no_text,
                     no_voice: ch.no_voice,
                     afk: ch.afk,
+                    access: ch.access.clone(),
                 });
                 todo.push((Some(id), Some(layout.len() - 1)));
             }
@@ -1558,17 +1916,10 @@ impl Server {
             .take(200)
             .collect();
         let mut st = self.lock();
-        let Some(actor) = st.clients.get(&id) else {
-            return Ok(());
-        };
-        let (role, key) = (actor.info.role, actor.key);
+        st.check_manager(id, channel)?;
         let Some(ch) = st.channels.get(&channel) else {
             return Err("canal inconnu".into());
         };
-        let manage = self.permissions_for(key).manage_channels;
-        if (role < Role::Moderator && !manage) || (ch.info.permanent && !manage) {
-            return Err("permission refusée".into());
-        }
         let parent = ch.info.parent;
         if st.channels.values().any(|c| {
             c.info.id != channel
@@ -1597,10 +1948,14 @@ impl Server {
         Self::broadcast_locked(&st, &ServerMsg::ChannelUpdated(info));
         if locked {
             // Nouveau mot de passe : ceux qui lisaient de l'extérieur doivent le donner.
-            Self::end_reading(&mut st, channel, |c| {
-                c.info.role >= Role::Moderator || c.info.channel == channel
-            });
-            Self::check_viewers_locked(&mut st);
+            for c in st
+                .clients
+                .values_mut()
+                .filter(|c| c.info.channel != channel)
+            {
+                c.unlocked.remove(&channel);
+            }
+            self.enforce_locked(&mut st);
         }
         if permanent {
             Self::save_layout_locked(&mut st);
@@ -1620,7 +1975,7 @@ impl Server {
         let Some(actor) = st.clients.get(&id) else {
             return Ok(());
         };
-        if !self.permissions_for(actor.key).manage_channels {
+        if !actor.may(rights::CHANNELS) {
             return Err("votre rôle ne peut pas déplacer un canal".into());
         }
         let Some(ch) = st.channels.get(&channel) else {
@@ -1777,9 +2132,9 @@ impl Server {
         let Some(a) = st.clients.get(&actor) else {
             return Ok(());
         };
-        let may_all = self.permissions_for(a.key).delete_messages;
         let identity = a.info.identity.clone();
         let seen = Self::card_place(&st, actor, id)?;
+        let may_all = st.rights_at(a, &seen) & rights::DELETE != 0;
         let mine = Self::find_locked(&st, id).is_some_and(|(m, _)| m.from_identity == identity);
         if !mine && !may_all {
             return Err("seul son auteur peut terminer ce sondage".into());
@@ -1848,24 +2203,35 @@ impl Server {
             return Err("vous envoyez des messages trop vite".into());
         }
         sender.chat_tokens -= 1.0;
-        let from_name = sender.info.nickname.clone();
-        let from_identity = sender.info.identity.clone();
-        if let ChatTarget::Channel(ch) = target
-            && !sender.sees(ch)
-        {
-            return Err("vous n'êtes pas dans ce canal".into());
-        }
-        let (role, key) = (sender.info.role, sender.key);
-        if let ChatTarget::Channel(ch) = target
-            && !self.may_write(&st, ch, role, key)
-        {
-            return Err(NO_TEXT.into());
-        }
         let Some(sender) = st.clients.get(&from) else {
             return Ok(());
         };
-        if target == ChatTarget::Server && !self.permissions_for(sender.key).global_chat {
-            return Err("votre rôle ne peut pas écrire dans le tchat global".into());
+        let from_name = sender.info.nickname.clone();
+        let from_identity = sender.info.identity.clone();
+        let may = match target {
+            ChatTarget::Channel(ch) if !sender.sees(ch) => {
+                return Err("vous n'êtes pas dans ce canal".into());
+            }
+            ChatTarget::Channel(ch) => {
+                Self::check_write(&st, ch, sender)?;
+                st.rights_in(sender, ch)
+            }
+            ChatTarget::Server if !sender.may(rights::GLOBAL) => {
+                return Err("votre rôle ne peut pas écrire dans le tchat global".into());
+            }
+            ChatTarget::Client(to) if to != from && !sender.may(rights::PRIVATE) => {
+                return Err("votre rôle ne permet pas d'envoyer de message privé".into());
+            }
+            _ => sender.rights,
+        };
+        if may & rights::LINKS == 0 && rights::has_link(&text) {
+            return Err(NO_LINKS.into());
+        }
+        if file.is_some() && may & rights::UPLOAD == 0 {
+            return Err("votre rôle ne permet pas d'envoyer de fichier ici".into());
+        }
+        if card.is_some() && may & rights::CARDS == 0 {
+            return Err("votre rôle ne permet pas de créer un sondage ou un évènement ici".into());
         }
 
         let mut msg = ChatMessage {
@@ -1935,7 +2301,7 @@ impl Server {
                         .clients
                         .values()
                         .filter(|c| c.protocol >= V12 && !c.sees(ch) && place.lets_in(c))
-                        .filter(|c| Self::check_password(&st, c.info.id, place, None).is_ok())
+                        .filter(|c| place.trusts(c))
                         .collect();
                     let names: Vec<&str> = away.iter().map(|c| c.info.nickname.as_str()).collect();
                     let mut told: Vec<usize> = zogmate_proto::find_mentions(&msg.text, &names)
@@ -1954,9 +2320,13 @@ impl Server {
                     }
                 }
                 // Les autres savent seulement qu'il s'y passe quelque chose.
-                let protected = st.channels.get(&ch).is_some_and(|c| c.info.has_password);
+                let place = st.channels.get(&ch);
                 for c in st.clients.values().filter(|c| {
-                    c.protocol >= V10 && !c.sees(ch) && (!protected || c.unlocked.contains(&ch))
+                    c.protocol >= V10
+                        && !c.sees(ch)
+                        && place.is_some_and(|p| {
+                            p.lets_in(c) && (p.password.is_none() || c.unlocked.contains(&ch))
+                        })
                 }) {
                     Self::send_to(c, &ServerMsg::Activity { channel: ch });
                 }
@@ -1983,10 +2353,10 @@ impl Server {
             return Ok(());
         };
         let identity = a.info.identity.clone();
-        let may_all = self.permissions_for(a.key).delete_messages;
         let Some((msg, seen)) = Self::find_locked(&st, id) else {
             return Err("message introuvable (trop ancien)".into());
         };
+        let may_all = st.rights_at(a, &seen) & rights::DELETE != 0;
         if msg.from_identity != identity && !may_all {
             return Err("vous ne pouvez supprimer que vos propres messages".into());
         }
@@ -2059,7 +2429,6 @@ impl Server {
         };
         Self::take_chat_token(a)?;
         let identity = a.info.identity.clone();
-        let (role, key) = (a.info.role, a.key);
         let Some((msg, seen)) = Self::find_locked(&st, id) else {
             return Err("message introuvable (trop ancien)".into());
         };
@@ -2069,10 +2438,13 @@ impl Server {
         if st.store.card(id).is_some() {
             return Err("un sondage ou un évènement ne se modifie pas".into());
         }
-        if let Seen::Channel(ch) = seen
-            && !self.may_write(&st, ch, role, key)
-        {
-            return Err(NO_TEXT.into());
+        if let Some(a) = st.clients.get(&actor) {
+            if let Seen::Channel(ch) = seen {
+                Self::check_write(&st, ch, a)?;
+            }
+            if st.rights_at(a, &seen) & rights::LINKS == 0 && rights::has_link(&text) {
+                return Err(NO_LINKS.into());
+            }
         }
         // Le contenu d'un message privé n'est pas gardé ici : l'application
         // sait s'il portait un fichier.
@@ -2123,6 +2495,9 @@ impl Server {
         if c.info.nickname == nick {
             return Ok(());
         }
+        if !c.may(rights::NICKNAME) {
+            return Err("votre rôle ne permet pas de changer de pseudo".into());
+        }
         Self::take_chat_token(c)?;
         c.info.nickname = nick;
         let info = c.info.clone();
@@ -2162,13 +2537,12 @@ impl Server {
         let Some(a) = st.clients.get(&actor) else {
             return Ok(());
         };
-        let perms = self.permissions_for(a.key);
-        if !perms.delete_messages && !perms.manage_channels {
-            return Err("votre rôle ne permet pas d'épingler un message".into());
-        }
         let Some((mut msg, seen)) = Self::find_locked(&st, id) else {
             return Err("message introuvable (trop ancien)".into());
         };
+        if st.rights_at(a, &seen) & rights::PIN == 0 {
+            return Err("votre rôle ne permet pas d'épingler un message".into());
+        }
         if !st.clients.get(&actor).is_some_and(|c| seen.by(c)) {
             return Err("vous ne voyez pas ce message".into());
         }
@@ -2206,9 +2580,10 @@ impl Server {
         let message = Self::find_locked(&st, id)
             .filter(|(_, seen)| match seen {
                 Seen::All => true,
-                Seen::Channel(ch) => st.channels.get(ch).is_some_and(|c| {
-                    a.sees(*ch) || Self::check_password(&st, actor, c, None).is_ok()
-                }),
+                Seen::Channel(ch) => st
+                    .channels
+                    .get(ch)
+                    .is_some_and(|c| a.sees(*ch) || c.lets_in(a) && c.trusts(a)),
                 Seen::Pair(..) => false,
             })
             .map(|(m, _)| m);
@@ -2267,16 +2642,18 @@ impl Server {
     ) -> Res {
         let banner = self.check_banner(banner)?;
         let mut st = self.lock();
-        let Some(a) = st.clients.get(&actor) else {
-            return Ok(());
-        };
-        if !self.permissions_for(a.key).manage_channels {
-            return Err("votre rôle ne peut pas personnaliser un canal".into());
-        }
+        st.check_manager(actor, channel)?;
+        let manage = st
+            .clients
+            .get(&actor)
+            .is_some_and(|a| a.may(rights::CHANNELS));
         let default = st.default_channel;
         let Some(ch) = st.channels.get_mut(&channel) else {
             return Err("canal inconnu".into());
         };
+        if ch.text_only != text_only && !manage {
+            return Err("votre rôle ne peut pas changer le type d'un canal".into());
+        }
         if text_only && !ch.info.permanent {
             return Err("un canal textuel doit être permanent".into());
         }
@@ -2372,17 +2749,10 @@ impl Server {
     pub fn set_channel_about(&self, actor: ClientId, channel: ChannelId, about: &str) -> Res {
         let about = zogmate_proto::clean_text(about, zogmate_proto::MAX_CHANNEL_ABOUT);
         let mut st = self.lock();
-        let Some(a) = st.clients.get(&actor) else {
+        st.check_manager(actor, channel)?;
+        let Some(ch) = st.channels.get_mut(&channel) else {
             return Ok(());
         };
-        let (role, key) = (a.info.role, a.key);
-        let manage = self.permissions_for(key).manage_channels;
-        let Some(ch) = st.channels.get_mut(&channel) else {
-            return Err("canal inconnu".into());
-        };
-        if !manage && (role < Role::Moderator || ch.info.permanent) {
-            return Err("votre rôle ne peut pas personnaliser un canal".into());
-        }
         if ch.about == about {
             return Ok(());
         }
@@ -2427,28 +2797,26 @@ impl Server {
         )
     }
 
-    /// Ce rôle peut-il écrire dans ce canal ? Quand les messages y sont
-    /// désactivés, seule l'équipe le peut.
-    fn may_write(&self, st: &Inner, channel: ChannelId, role: Role, key: RoleKey) -> bool {
-        !st.channels.get(&channel).is_some_and(|c| c.no_text)
-            || role >= Role::Moderator
-            || self.permissions_for(key).manage_channels
+    /// Cette personne peut-elle écrire dans ce canal ?
+    fn check_write(st: &Inner, channel: ChannelId, c: &Client) -> Res {
+        let may = st.rights_in(c, channel);
+        if may & rights::WRITE == 0 {
+            return Err("votre rôle ne permet pas d'écrire dans ce canal".into());
+        }
+        let silent = st.channels.get(&channel).is_some_and(|ch| ch.no_text);
+        if silent && may & rights::NO_SILENCE == 0 {
+            return Err(NO_TEXT.into());
+        }
+        Ok(())
     }
 
     /// Interdit les messages ou la voix dans un canal.
     pub fn set_channel_silence(&self, actor: ClientId, s: ChannelSilence) -> Res {
         let mut st = self.lock();
-        let Some(a) = st.clients.get(&actor) else {
+        st.check_manager(actor, s.channel)?;
+        let Some(ch) = st.channels.get_mut(&s.channel) else {
             return Ok(());
         };
-        let manage = self.permissions_for(a.key).manage_channels;
-        let role = a.info.role;
-        let Some(ch) = st.channels.get_mut(&s.channel) else {
-            return Err("canal inconnu".into());
-        };
-        if !manage && (role < Role::Moderator || ch.info.permanent) {
-            return Err("votre rôle ne peut pas personnaliser un canal".into());
-        }
         if (ch.no_text, ch.no_voice) == (s.text, s.voice) {
             return Ok(());
         }
@@ -2465,11 +2833,7 @@ impl Server {
     pub fn set_channel_rule(&self, actor: ClientId, rule: ChannelRule) -> Res {
         let channel = rule.channel;
         let mut st = self.lock();
-        let Some(a) = st.clients.get(&actor) else {
-            return Ok(());
-        };
-        let (role, key) = (a.info.role, a.key);
-        let manage = self.permissions_for(key).manage_channels;
+        st.check_manager(actor, channel)?;
         let default = st.default_channel;
         // Seuls des rôles qui existent, sans doublon.
         let lock = rule.lock.map(|mut keys| {
@@ -2479,11 +2843,8 @@ impl Server {
             keys
         });
         let Some(ch) = st.channels.get_mut(&channel) else {
-            return Err("canal inconnu".into());
+            return Ok(());
         };
-        if !manage && (role < Role::Moderator || ch.info.permanent) {
-            return Err("votre rôle ne peut pas personnaliser un canal".into());
-        }
         if lock.is_some() && channel == default {
             return Err(
                 "le canal d'accueil ne peut pas être verrouillé : on y arrive en se connectant"
@@ -2493,20 +2854,15 @@ impl Server {
         if ch.quiet == rule.quiet && ch.lock == lock {
             return Ok(());
         }
-        let relocked = lock.is_some() && ch.lock != lock;
         ch.quiet = rule.quiet;
-        ch.lock = lock.clone();
+        ch.lock = lock;
         let permanent = ch.info.permanent;
         Self::broadcast_since(&st, V11, &Self::rules_msg(&st));
-        if relocked {
-            // Ceux qui sont dedans restent ; ceux qui lisaient ou écoutaient
-            // de l'extérieur s'arrêtent là.
-            let keys = lock.unwrap_or_default();
-            Self::end_reading(&mut st, channel, |c| {
-                c.info.role == Role::Admin || keys.contains(&c.key) || c.info.channel == channel
-            });
-            Self::check_listeners_locked(&mut st);
-        }
+        self.keep_manager_locked(&mut st, actor, channel);
+        Self::broadcast_since(&st, V16, &Self::accesses_msg(&st));
+        // Ceux qui sont dedans restent ; ceux qui lisaient ou écoutaient de
+        // l'extérieur s'arrêtent là s'ils ne peuvent plus entrer.
+        self.enforce_locked(&mut st);
         if permanent {
             Self::save_layout_locked(&mut st);
         }
@@ -2528,8 +2884,8 @@ impl Server {
             let Some(a) = st.clients.get(&actor) else {
                 return Ok(());
             };
-            if a.info.role < Role::Admin {
-                return Err("seul un administrateur peut modifier le serveur".into());
+            if !a.may(rights::SERVER) {
+                return Err(NO_SERVER.into());
             }
             if let Some(ch) = channel {
                 match st.channels.get(&ch) {
@@ -2627,8 +2983,8 @@ impl Server {
         let Some(a) = st.clients.get(&actor) else {
             return Ok(());
         };
-        if a.info.role < Role::Admin {
-            return Err("seul un administrateur peut modifier le serveur".into());
+        if !a.may(rights::SERVER) {
+            return Err(NO_SERVER.into());
         }
         if st.store.banner() == banner {
             return Ok(());
@@ -2665,6 +3021,17 @@ impl Server {
             return Err("vous ne voyez pas ce message".into());
         }
         let mut list = st.store.reactions(id);
+        // Retirer une réaction reste toujours permis.
+        let mine = list
+            .iter()
+            .any(|r| r.emoji == emoji && r.by.contains(&identity));
+        let may = st
+            .clients
+            .get(&actor)
+            .is_some_and(|c| st.rights_at(c, &seen) & rights::REACT != 0);
+        if !mine && !may {
+            return Err("votre rôle ne permet pas de réagir ici".into());
+        }
         match list.iter().position(|r| r.emoji == emoji) {
             Some(i) => {
                 let r = &mut list[i];
@@ -2714,13 +3081,12 @@ impl Server {
         let Some(sender) = st.clients.get_mut(&from) else {
             return Ok(());
         };
-        let key = sender.key;
         let near = sender.info.channel;
         // Un poke coûte plus cher qu'un message : pas de harcèlement.
         let elapsed = sender.chat_last.elapsed().as_secs_f32();
         sender.chat_last = Instant::now();
         sender.chat_tokens = (sender.chat_tokens + elapsed).min(CHAT_BURST);
-        if !self.permissions_for(key).poke {
+        if !sender.may(rights::POKE) {
             return Err("votre rôle ne permet pas d'envoyer de poke sur ce serveur".into());
         }
         let Some(sender) = st.clients.get_mut(&from) else {
@@ -2830,9 +3196,19 @@ impl Server {
         }
         sender.active = Instant::now();
         let ch = sender.info.channel;
-        let whisper = sender.whisper;
+        let whisper = sender.whisper.filter(|_| sender.may(rights::WHISPER));
+        // Rendu muet, ou sans le droit de parler ici. Un chuchotement ne passe
+        // pas par le canal.
+        let whispering = up.flags & zogmate_proto::VOICE_FLAG_WHISPER != 0;
+        let silent = st.clients.get(&from).is_none_or(|c| {
+            !st.muzzled.is_empty() && st.muzzled.contains(&c.info.identity)
+                || !whispering && st.rights_in(c, ch) & rights::SPEAK == 0
+        });
+        if silent {
+            return;
+        }
         let packet = VoiceUp::relay(from, datagram);
-        if up.flags & zogmate_proto::VOICE_FLAG_WHISPER != 0 {
+        if whispering {
             // Chuchotement : à la seule personne choisie, où qu'elle soit.
             if let Some(c) = whisper.and_then(|w| st.clients.get(&w))
                 && c.info.id != from
@@ -2890,11 +3266,13 @@ impl Server {
             Some(r) => format!("« {} »", r.style.name),
             None => role.label().to_string(),
         };
+        let fresh = self.rights_of(st, key);
         let Some(c) = st.clients.get_mut(&id) else {
             return;
         };
         c.info.role = role;
         c.key = key;
+        c.rights = fresh;
         let info = c.info.clone();
         Self::send_to(c, &ServerMsg::Permissions(self.permissions_for(key)));
         Self::send_to(
@@ -2906,7 +3284,7 @@ impl Server {
         Self::broadcast_locked(st, &ServerMsg::ClientUpdated(info));
         Self::broadcast_since(st, V11, &ServerMsg::RoleKeys(vec![(id, key)]));
         // Un canal verrouillé peut ne plus lui être ouvert.
-        Self::check_listeners_locked(st);
+        self.enforce_locked(st);
     }
 
     /// Remplace les rôles ajoutés. Ceux qui avaient un rôle supprimé
@@ -2932,10 +3310,17 @@ impl Server {
             lock.retain(|k| *k < FIRST_CUSTOM_ROLE || roles.iter().any(|r| r.id == *k));
             relocked |= lock.len() != before;
         }
+        for ch in st.channels.values_mut() {
+            let rules = &mut ch.access.rules;
+            let before = rules.len();
+            rules.retain(|r| r.role < FIRST_CUSTOM_ROLE || roles.iter().any(|c| c.id == r.role));
+            relocked |= rules.len() != before;
+        }
         Self::broadcast_since(&st, V11, &ServerMsg::CustomRoles(roles.clone()));
         if relocked {
             Self::save_layout_locked(&mut st);
             Self::broadcast_since(&st, V11, &Self::rules_msg(&st));
+            Self::broadcast_since(&st, V16, &Self::accesses_msg(&st));
         }
         let holders: Vec<(ClientId, RoleKey, Role)> = st
             .clients
@@ -2950,6 +3335,7 @@ impl Server {
                 Self::send_to(c, &ServerMsg::Permissions(self.permissions_for(key)));
             }
         }
+        self.refresh_rights_locked(&mut st);
         Ok(())
     }
 
@@ -3061,7 +3447,7 @@ impl Server {
         let Some(a) = st.clients.get(&actor) else {
             return Ok(());
         };
-        if !self.permissions_for(a.key).ban {
+        if !a.may(rights::BAN) {
             return Err("permission refusée".into());
         }
         Self::send_to(a, &ServerMsg::Bans(st.store.bans()));
@@ -3073,7 +3459,7 @@ impl Server {
         let Some(a) = st.clients.get(&actor) else {
             return Ok(());
         };
-        if !self.permissions_for(a.key).ban {
+        if !a.may(rights::BAN) {
             return Err("permission refusée".into());
         }
         if !st.store.remove_ban(index as usize) {
@@ -3091,8 +3477,25 @@ impl Server {
             // Se déplacer soi-même, c'est rejoindre le canal.
             return self.join_locked(&mut st, actor, channel, None, false);
         }
-        self.check_power(&st, actor, target, |p| (p.move_users, p.move_power))?;
+        // Dans son canal, un administrateur de canal fait sortir qui il veut,
+        // sauf un autre administrateur.
+        let here = st
+            .clients
+            .get(&target)
+            .and_then(|t| Some((t, st.channels.get(&t.info.channel)?)));
+        let ousted = channel == st.default_channel
+            && here.is_some_and(|(t, ch)| {
+                st.clients
+                    .get(&actor)
+                    .is_some_and(|a| ch.access.is_admin(&a.info.identity))
+                    && t.info.role != Role::Admin
+                    && !ch.access.is_admin(&t.info.identity)
+            });
+        if !ousted {
+            self.check_power(&st, actor, target, |p| (p.move_users, p.move_power))?;
+        }
         if let (Some(a), Some(ch)) = (st.clients.get(&actor), st.channels.get(&channel))
+            && channel != st.default_channel
             && !ch.lets_in(a)
         {
             return Err(LOCKED.into());
@@ -3105,20 +3508,49 @@ impl Server {
     }
 
     pub fn assign_role(&self, actor: ClientId, target: ClientId, key: RoleKey) -> Res {
+        let identity = match self.lock().clients.get(&target) {
+            Some(t) => t.info.identity.clone(),
+            None => return Err("utilisateur déconnecté".into()),
+        };
+        self.assign_identity(actor, &identity, key)
+    }
+
+    /// Donne un rôle à une identité, connectée ou non.
+    pub fn assign_identity(&self, actor: ClientId, identity: &str, key: RoleKey) -> Res {
         let mut st = self.lock();
         let Some(a) = st.clients.get(&actor) else {
             return Ok(());
         };
-        if a.info.role < Role::Admin {
-            return Err("seul un administrateur peut changer les rôles".into());
+        if !a.may(rights::ROLES) {
+            return Err("votre rôle ne permet pas de donner des rôles".into());
         }
-        if actor == target {
+        if a.info.identity == identity {
             return Err("vous ne pouvez pas changer votre propre rôle".into());
         }
-        let Some(t) = st.clients.get(&target) else {
-            return Err("utilisateur déconnecté".into());
+        let current = st.store.key_of(identity);
+        // Sans être administrateur, on ne touche qu'à des rôles qui n'ont rien
+        // de plus que le sien.
+        if a.info.role < Role::Admin {
+            let mine = self.role_perms(a.key).protection;
+            let within = |k: RoleKey| {
+                self.rights_of(&st, k) & !a.rights == 0 && self.role_perms(k).protection <= mine
+            };
+            if !within(current) || !within(key) {
+                return Err("ce rôle a plus de droits que le vôtre".into());
+            }
+        }
+        let online = st.clients.values().find(|c| c.info.identity == identity);
+        let nick = match online {
+            Some(t) => t.info.nickname.clone(),
+            None => {
+                let known = st.store.staff();
+                match known.into_iter().find(|s| s.person.identity == identity) {
+                    Some(s) => s.person.name,
+                    None => return Err("utilisateur déconnecté".into()),
+                }
+            }
         };
-        let (identity, nick) = (t.info.identity.clone(), t.info.nickname.clone());
+        let identity = identity.to_string();
         match st.store.custom_role(key).map(|r| r.base) {
             Some(base) => st.store.set_role_key(&identity, &nick, base, key),
             None => {
@@ -3140,6 +3572,9 @@ impl Server {
             .collect();
         for id in ids {
             self.apply_role_locked(&mut st, id, key);
+        }
+        if let Some(a) = st.clients.get(&actor).filter(|a| a.protocol >= V16) {
+            Self::send_to(a, &ServerMsg::Staff(st.store.staff()));
         }
         Ok(())
     }
@@ -3210,8 +3645,10 @@ impl Server {
         let Some(c) = st.clients.get(&id) else {
             return Err("client inconnu".into());
         };
-        if !self.permissions_for(c.key).upload {
-            return Err("l'envoi de fichiers est désactivé sur ce serveur".into());
+        // Un canal peut l'accorder à lui seul : l'envoi du message décide.
+        let somewhere = |ch: &Channel| c.sees(ch.info.id) && ch.rights(c) & rights::UPLOAD != 0;
+        if !c.may(rights::UPLOAD) && !st.channels.values().any(somewhere) {
+            return Err("votre rôle ne permet pas d'envoyer de fichier".into());
         }
         let max_mb = self.settings().max_file_mb;
         if max_mb > 0 && size > max_mb.saturating_mul(1024 * 1024) {
@@ -3234,11 +3671,15 @@ impl Server {
         let mut st = self.lock();
         st.share_generation += 1;
         let generation = st.share_generation;
+        let allowed = st
+            .clients
+            .get(&id)
+            .is_some_and(|c| st.rights_in(c, c.info.channel) & rights::SHARE != 0);
         let Some(c) = st.clients.get_mut(&id) else {
             return Err("client inconnu".into());
         };
-        if !self.permissions_for(c.key).screen_share {
-            return Err("le partage d'écran est désactivé sur ce serveur".into());
+        if !allowed {
+            return Err("votre rôle ne permet pas de partager votre écran ici".into());
         }
         c.share = Some(Share {
             generation,
@@ -3359,12 +3800,15 @@ impl Server {
     /// Peut-on regarder les partages de ce canal ? Il faut y être, l'écouter,
     /// ou avoir de quoi y entrer.
     fn may_watch(st: &Inner, viewer: &Client, channel: ChannelId) -> bool {
+        if st.rights_in(viewer, channel) & rights::WATCH == 0 {
+            return false;
+        }
         if viewer.info.channel == channel || viewer.listening == Some(channel) {
             return true;
         }
-        st.channels.get(&channel).is_some_and(|ch| {
-            ch.lets_in(viewer) && Self::check_password(st, viewer.info.id, ch, None).is_ok()
-        })
+        st.channels
+            .get(&channel)
+            .is_some_and(|ch| ch.lets_in(viewer) && ch.trusts(viewer))
     }
 
     /// Retire les spectateurs qui n'ont plus accès au canal d'un partage.
@@ -3412,7 +3856,7 @@ impl Server {
             return Ok(());
         }
         if !allowed {
-            return Err("ce partage est dans un canal protégé : entrez-y d'abord".into());
+            return Err("vous n'avez pas accès à ce partage".into());
         }
         let Some(share) = s.share.as_mut() else {
             return Err("cet utilisateur ne partage pas son écran".into());

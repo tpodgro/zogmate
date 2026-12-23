@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use zogmate_client::audio::Controls;
+use zogmate_proto::rights;
 use zogmate_proto::{ChannelId, ChannelInfo, ClientId, ClientInfo, Role};
 
 /// Canal en cours de glisser-déposer (pour le changer de place).
@@ -165,8 +166,8 @@ impl<'a> Tree<'a> {
         actions: &mut Vec<Action>,
     ) {
         let (p, v) = (pal(), self.v);
-        let manage = v.perms.manage_channels;
-        let staff = v.my_role() >= Role::Moderator || manage;
+        let manage = v.may(rights::CHANNELS);
+        let edit = v.manages(ch.id);
         let mine = v.my_channel() == ch.id;
         let text_only = v.text_only(ch.id);
         let read = v.tab == super::ChatTab::Channel(ch.id);
@@ -243,7 +244,7 @@ impl<'a> Tree<'a> {
         if ch.has_password {
             mark(icons::LOCK, p.dim);
         }
-        let locked = v.lock(ch.id).is_some();
+        let locked = v.lock(ch.id).is_some() || v.locked_out(ch.id);
         if locked {
             mark(
                 icons::LOCKED,
@@ -290,9 +291,9 @@ impl<'a> Tree<'a> {
         if locked {
             hint.push('\n');
             hint.push_str(if v.locked_out(ch.id) {
-                tr("Verrouillé : votre rôle ne permet pas d'y entrer")
+                tr("Canal privé : vous n'avez pas le droit d'y entrer")
             } else {
-                tr("Verrouillé, mais votre rôle permet d'y entrer")
+                tr("Canal privé, où vous pouvez entrer")
             });
         }
         if v.quiet(ch.id) {
@@ -376,8 +377,8 @@ impl<'a> Tree<'a> {
                     ui.close();
                 }
             }
-            let edit = manage || (staff && !ch.permanent);
-            if edit || v.perms.create_channels {
+            let create = v.may(rights::CREATE | rights::CHANNELS);
+            if edit || create {
                 ui.separator();
             }
             if v.can_react && edit && !text_only
@@ -391,17 +392,17 @@ impl<'a> Tree<'a> {
             if v.social && edit {
                 v.rule_menu(ui, ch.id, actions);
             }
-            if edit && icons::item(ui, icons::EDIT, tr("Modifier le canal…")).clicked() {
+            if edit && icons::item(ui, icons::EDIT, tr("Régler le canal…")).clicked() {
                 actions.push(Action::EditChannel(ch.id));
                 ui.close();
             }
-            if v.perms.create_channels
+            if create
                 && icons::item(ui, icons::ADD, tr("Créer un sous-canal…")).clicked()
             {
                 actions.push(Action::CreateSub(ch.id));
                 ui.close();
             }
-            if edit && icons::danger(ui, icons::DELETE, tr("Supprimer le canal")).clicked() {
+            if v.may_delete(ch.id) && icons::danger(ui, icons::DELETE, tr("Supprimer le canal")).clicked() {
                 actions.push(Action::DeleteChannel(ch.id));
                 ui.close();
             }
@@ -528,7 +529,10 @@ impl<'a> Tree<'a> {
             mark(icons::HEADSET_OFF, p.red);
             states.push(tr("Son coupé : n'entend personne"));
         }
-        if c.muted {
+        if v.muzzled.contains(&c.id) {
+            mark(icons::MIC_OFF, p.gold);
+            states.push(tr("Rendu muet par un modérateur"));
+        } else if c.muted {
             mark(icons::MIC_OFF, p.red);
             states.push(tr("Micro coupé"));
         }
@@ -542,6 +546,10 @@ impl<'a> Tree<'a> {
             mark(icons::CROWN, p.gold);
         } else if c.role == Role::Moderator {
             mark(icons::SHIELD, p.accent);
+        }
+        if c.role != Role::Admin && v.is_boss(ch.id, &c.identity) {
+            mark(icons::KEY, p.gold);
+            states.push(tr("Administrateur de ce canal"));
         }
         if v.key_of(c) > 0 {
             states.push("");

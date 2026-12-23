@@ -4,16 +4,14 @@
 use super::emoji;
 use super::i18n::tr;
 use super::icons;
-use super::rules;
 use super::theme::{self, bold, pal};
-use super::{Action, App, Page, avatar, fmt_time, ghost, person_row, settings, tinted};
+use super::{Action, App, Page, avatar, fmt_time, person_row, settings, tinted};
 use eframe::egui::{self, Color32, RichText};
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use zogmate_client::net;
 use zogmate_client::sounds::Sound;
-use zogmate_proto::{ClientInfo, CustomRole, Role, RolePerms, RoleStyle, ServerSettings};
+use zogmate_proto::ClientInfo;
 
 struct PokeBanner {
     from: String,
@@ -235,14 +233,10 @@ impl App {
         }
         self.controls.play(Sound::Poke);
         // Le petit mot est lu juste après le son, si l'expéditeur l'a demandé.
-        let deafened = self
-            .controls
-            .deafened
-            .load(std::sync::atomic::Ordering::Relaxed);
         if let Some(voice) = zogmate_client::tts::Voice::from_wire(voice)
             && self.settings.poke_speech
             && self.settings.sounds
-            && !deafened
+            && !self.controls.hushed()
             && !message.is_empty()
         {
             zogmate_client::tts::speak(
@@ -791,14 +785,6 @@ impl App {
 // Réglages du serveur (administrateur)
 // ---------------------------------------------------------------------------
 
-/// Ce que l'administrateur demande pour l'image du serveur.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum IconAction {
-    None,
-    Pick,
-    Remove,
-}
-
 /// Prépare l'image d'un serveur : carré de 128 pixels, en PNG, dans un
 /// fichier temporaire prêt à être envoyé.
 pub fn prepare_icon(source: &std::path::Path) -> Result<std::path::PathBuf, String> {
@@ -812,295 +798,6 @@ pub fn prepare_icon(source: &std::path::Path) -> Result<std::path::PathBuf, Stri
     img.save_with_format(&path, image::ImageFormat::Png)
         .map_err(|e| e.to_string())?;
     Ok(path)
-}
-
-/// Renvoie vrai quand l'administrateur enregistre.
-#[allow(clippy::too_many_arguments)]
-pub fn server_settings_ui(
-    ui: &mut egui::Ui,
-    s: &mut ServerSettings,
-    tab: &mut usize,
-    keep: &mut bool,
-    icon: Option<&egui::TextureHandle>,
-    icon_action: &mut IconAction,
-    banner: Option<(
-        &mut super::chat::BannerEdit,
-        &HashMap<String, super::ImgState>,
-    )>,
-    pick_banner: &mut bool,
-    mut extra: Option<&mut rules::Extra>,
-) -> bool {
-    let banner_ok = banner.as_ref().is_none_or(|(b, _)| b.valid());
-    let p = pal();
-    ui.heading(tr("Paramètres du serveur"));
-    ui.horizontal(|ui| {
-        let tabs = [tr("Général"), tr("Rôles"), tr("Permissions"), tr("Options")];
-        // Un serveur plus ancien n'a pas d'options.
-        let count = if extra.is_some() { 4 } else { 3 };
-        for (i, label) in tabs.iter().take(count).enumerate() {
-            let text = if *tab == i {
-                bold(*label, 14.5)
-            } else {
-                RichText::new(*label).color(p.dim).size(14.5)
-            };
-            if tinted(ui, true, ghost(*tab == i), egui::Button::new(text)).clicked() {
-                *tab = i;
-            }
-        }
-    });
-    ui.separator();
-    let view = ui.available_width();
-    egui::ScrollArea::new([*tab == 2, true]).max_height(380.0).auto_shrink([false, true]).show(ui, |ui| {
-        ui.set_min_height(380.0);
-        // Place de la barre de défilement.
-        let width = view - 14.0;
-        ui.set_max_width(if *tab == 2 { f32::INFINITY } else { width });
-        match *tab {
-            0 => {
-                ui.horizontal(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(egui::vec2(64.0, 64.0), egui::Sense::hover());
-                    match icon {
-                        Some(texture) if s.icon.is_some() => {
-                            egui::Image::new(texture).corner_radius(16).paint_at(ui, rect);
-                        }
-                        _ => {
-                            ui.painter().rect_filled(rect, 16.0, p.raised);
-                            ui.painter().text(
-                                rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                super::initials(&s.name),
-                                egui::FontId::new(22.0, egui::FontFamily::Name("bold".into())),
-                                p.strong,
-                            );
-                        }
-                    }
-                    ui.vertical(|ui| {
-                        ui.label(bold(tr("Image du serveur"), 14.0));
-                        ui.label(
-                            RichText::new(tr("Affichée dans la barre des serveurs de chaque membre, à la place des initiales."))
-                                .color(p.dim)
-                                .small(),
-                        );
-                        ui.horizontal(|ui| {
-                            if ui.button(tr("Choisir une image…")).clicked() {
-                                *icon_action = IconAction::Pick;
-                            }
-                            if s.icon.is_some() && ui.button(tr("Retirer")).clicked() {
-                                *icon_action = IconAction::Remove;
-                            }
-                        });
-                    });
-                });
-                ui.add_space(6.0);
-                ui.label(tr("Nom du serveur"));
-                ui.add(egui::TextEdit::singleline(&mut s.name).char_limit(48).desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)));
-                ui.label(tr("Message d'accueil"));
-                emoji::entry(ui, "accueil", &mut s.motd, 500, tr("Affiché à chaque personne qui arrive"), 2);
-                if let Some((banner, images)) = banner {
-                    ui.add_space(4.0);
-                    ui.label(bold(tr("Bannière du serveur"), 14.0));
-                    ui.label(
-                        RichText::new(tr("Affichée au-dessus de la liste des canaux et dans la discussion Global."))
-                            .color(p.dim)
-                            .small(),
-                    );
-                    *pick_banner |= banner.ui(ui, images);
-                    ui.add_space(4.0);
-                }
-                ui.label(tr("Règlement (à accepter pour entrer, facultatif)"));
-                emoji::entry(ui, "reglement", &mut s.rules, 4000, "", 5);
-                egui::Grid::new("srv_general").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
-                    ui.label(tr("Mot de passe du serveur"));
-                    let mut pw = s.password.clone().unwrap_or_default();
-                    if ui
-                        .add(egui::TextEdit::singleline(&mut pw).char_limit(128).hint_text("aucun").desired_width(240.0).margin(egui::vec2(8.0, 6.0)))
-                        .changed()
-                    {
-                        s.password = Some(pw).filter(|p| !p.is_empty());
-                    }
-                    ui.end_row();
-                    ui.label(tr("Nombre de places"));
-                    ui.horizontal(|ui| {
-                        ui.add(egui::DragValue::new(&mut s.max_clients).range(0..=10_000));
-                        if s.max_clients == 0 {
-                            ui.label(RichText::new(tr("illimité")).color(p.dim));
-                        }
-                    });
-                    ui.end_row();
-                    ui.label(tr("Taille maximale d'un fichier"));
-                    ui.horizontal(|ui| {
-                        ui.add(egui::DragValue::new(&mut s.max_file_mb).range(0..=100_000).suffix(tr(" Mo")));
-                        if s.max_file_mb == 0 {
-                            ui.label(RichText::new(tr("illimitée")).color(p.dim));
-                        }
-                    });
-                    ui.end_row();
-                });
-            }
-            1 => {
-                ui.label(RichText::new(tr("Donnez à chaque rôle le nom et la couleur de votre choix.")).color(p.dim));
-                ui.add_space(4.0);
-                let hints = [tr("Rôle de base, donné à tout le monde"), tr("Aide à la modération"), tr("Tous les droits")];
-                let mut copy: Option<(Role, RoleStyle, RolePerms)> = None;
-                let room = extra.as_ref().map(|x| rules::free_key(&x.roles).is_some());
-                let perms = [s.member, s.moderator, RolePerms::ALL];
-                for (i, base) in [(2, Role::Moderator), (1, Role::Moderator), (0, Role::Member)] {
-                    let Some(style) = s.roles.get_mut(i) else { continue };
-                    let act = rules::role_card(ui, &format!("role{i}"), style, hints[i], room, false);
-                    if act.is_some() {
-                        copy = Some((base, style.clone(), perms[i]));
-                    }
-                    // Les rôles ajoutés, sous celui dont ils partent.
-                    if i == 2 {
-                        continue;
-                    }
-                    let Some(x) = extra.as_deref_mut() else { continue };
-                    let mut removed = None;
-                    for r in x.roles.iter_mut().filter(|r| r.base == base) {
-                        let hint = tr("Rôle ajouté : ses droits sont dans « Permissions »");
-                        match rules::role_card(ui, &format!("role{}", r.id), &mut r.style, hint, room, true) {
-                            Some(rules::RoleAct::Duplicate) => {
-                                copy = Some((base, r.style.clone(), r.perms));
-                            }
-                            Some(rules::RoleAct::Remove) => removed = Some(r.id),
-                            None => {}
-                        }
-                    }
-                    if let Some(id) = removed {
-                        x.roles.retain(|r| r.id != id);
-                    }
-                }
-                if let (Some((base, mut style, perms)), Some(x)) = (copy, extra.as_deref_mut())
-                    && let Some(id) = rules::free_key(&x.roles)
-                {
-                    let name = tf!("{} (copie)", style.name.trim_end_matches(tr(" (copie)")));
-                    style.name = name.chars().take(24).collect();
-                    x.roles.push(CustomRole { id, base, style, perms });
-                }
-                ui.label(
-                    RichText::new(tr("Pour donner un rôle : clic droit sur une personne, puis « Rôle »."))
-                        .color(p.dim)
-                        .small(),
-                );
-            }
-            3 => {
-                if let Some(x) = extra {
-                    x.ui(ui);
-                }
-            }
-            _ => {
-                // Une colonne par rôle : ceux d'origine, puis ceux ajoutés.
-                let mut added: Vec<&mut CustomRole> = extra.map(|x| x.roles.iter_mut().collect()).unwrap_or_default();
-                let columns = 4 + added.len();
-                let names: Vec<String> = s.roles.iter().map(|r| r.name.clone()).collect();
-                let name = |i: usize, d: &str| names.get(i).cloned().unwrap_or_else(|| d.to_string());
-                egui::Grid::new("srv_perms").num_columns(columns).spacing([22.0, 8.0]).show(ui, |ui| {
-                    ui.label("");
-                    ui.label(bold(name(0, tr("Membre")), 13.5));
-                    ui.label(bold(name(1, tr("Modérateur")), 13.5));
-                    ui.label(bold(name(2, tr("Administrateur")), 13.5));
-                    for r in &added {
-                        ui.label(bold(&r.style.name, 13.5).color(rules::color_of(&r.style)));
-                    }
-                    ui.end_row();
-                    type Field = fn(&mut RolePerms) -> &mut bool;
-                    let rows: [(&str, &str, Field); 10] = [
-                        (tr("Envoyer des fichiers"), tr("Images, vidéos, sons, documents"), |r| &mut r.upload),
-                        (tr("Partager son écran"), "", |r| &mut r.screen_share),
-                        (tr("Créer des canaux"), tr("Canaux temporaires"), |r| &mut r.create_channels),
-                        (tr("Gérer les canaux"), tr("Créer, modifier, déplacer et supprimer les canaux permanents"), |r| &mut r.manage_channels),
-                        (tr("Écrire dans le tchat global"), tr("L'onglet Global, lu par tout le serveur"), |r| &mut r.global_chat),
-                        (tr("Poker"), tr("Envoyer un poke aux autres"), |r| &mut r.poke),
-                        (tr("Déplacer des membres"), tr("Vers un autre canal"), |r| &mut r.move_users),
-                        (tr("Expulser"), "", |r| &mut r.kick),
-                        (tr("Bannir"), tr("Et gérer les bannissements"), |r| &mut r.ban),
-                        (tr("Supprimer et épingler des messages"), tr("Supprimer ceux des autres (chacun peut supprimer les siens), épingler les messages importants"), |r| &mut r.delete_messages),
-                    ];
-                    for (label, hint, field) in rows {
-                        let r = ui.label(label);
-                        if !hint.is_empty() {
-                            r.on_hover_text(hint);
-                        }
-                        ui.checkbox(field(&mut s.member), "");
-                        ui.checkbox(field(&mut s.moderator), "");
-                        let mut yes = true;
-                        ui.add_enabled(false, egui::Checkbox::new(&mut yes, ""));
-                        for r in &mut added {
-                            ui.checkbox(field(&mut r.perms), "");
-                        }
-                        ui.end_row();
-                    }
-                });
-                ui.add_space(10.0);
-                ui.label(bold(tr("Force et protection"), 14.5));
-                ui.scope(|ui| {
- ui.set_max_width(width);
-ui.label(
-                    RichText::new(tr(
-                        "Expulser, bannir ou déplacer quelqu'un demande une force supérieure à la \
-                         protection de son rôle. Par défaut un modérateur (force 50) agit sur les \
-                         membres (protection 0) mais pas sur un autre modérateur (protection 50) : \
-                         montez sa force au-dessus de 50 pour le lui permettre. Un administrateur \
-                         agit sur tous et reste intouchable.",
-                    ))
-                    .color(p.dim)
-                    .small(),
-                );
-});
-                ui.add_space(4.0);
-                egui::Grid::new("srv_powers").num_columns(columns).spacing([22.0, 8.0]).show(ui, |ui| {
-                    ui.label("");
-                    ui.label(bold(name(0, tr("Membre")), 13.5));
-                    ui.label(bold(name(1, tr("Modérateur")), 13.5));
-                    ui.label(bold(name(2, tr("Administrateur")), 13.5));
-                    for r in &added {
-                        ui.label(bold(&r.style.name, 13.5).color(rules::color_of(&r.style)));
-                    }
-                    ui.end_row();
-                    type Power = fn(&mut RolePerms) -> &mut u8;
-                    let rows: [(&str, &str, Power, &str); 4] = [
-                        (tr("Force d'expulsion"), tr("Sert si le rôle a le droit d'expulser"), |r| &mut r.kick_power, tr("maximale")),
-                        (tr("Force de bannissement"), tr("Sert si le rôle a le droit de bannir"), |r| &mut r.ban_power, tr("maximale")),
-                        (tr("Force de déplacement"), tr("Sert si le rôle a le droit de déplacer"), |r| &mut r.move_power, tr("maximale")),
-                        (tr("Protection"), tr("Force qu'il faut dépasser pour agir sur ce rôle"), |r| &mut r.protection, tr("intouchable")),
-                    ];
-                    for (label, hint, field, admin) in rows {
-                        ui.label(label).on_hover_text(hint);
-                        ui.add(egui::DragValue::new(field(&mut s.member)).range(0..=zogmate_proto::MAX_POWER));
-                        ui.add(egui::DragValue::new(field(&mut s.moderator)).range(0..=zogmate_proto::MAX_POWER));
-                        ui.label(RichText::new(admin).color(p.dim));
-                        for r in &mut added {
-                            ui.add(egui::DragValue::new(field(&mut r.perms)).range(0..=zogmate_proto::MAX_POWER));
-                        }
-                        ui.end_row();
-                    }
-                    ui.label(tr("Durée maximale d'un bannissement"))
-                        .on_hover_text(tr("En heures. 0 : sans limite, bannissement définitif compris"));
-                    let limit = |ui: &mut egui::Ui, perms: &mut RolePerms| {
-                        ui.horizontal(|ui| {
-                            ui.add(egui::DragValue::new(&mut perms.max_ban_hours).range(0..=87_600).suffix(" h"));
-                            if perms.max_ban_hours == 0 {
-                                ui.label(RichText::new(tr("sans limite")).color(p.dim).small());
-                            }
-                        });
-                    };
-                    limit(ui, &mut s.member);
-                    limit(ui, &mut s.moderator);
-                    ui.label(RichText::new(tr("sans limite")).color(p.dim));
-                    for r in &mut added {
-                        limit(ui, &mut r.perms);
-                    }
-                    ui.end_row();
-                });
-            }
-        }
-    });
-    super::buttons(
-        ui,
-        tr("Enregistrer"),
-        banner_ok && !s.name.trim().is_empty(),
-        keep,
-    )
 }
 
 // ---------------------------------------------------------------------------

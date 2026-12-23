@@ -1,5 +1,6 @@
 //! Touches pour parler, chuchoter et agir (couper le micro, le son…) : surveillance (même fenêtre en
 //! arrière-plan sous Windows), choix d'une touche, une touche par personne.
+use crate::form;
 use crate::i18n::tr;
 use crate::overlay::Overlay;
 use crate::settings::WhisperKey;
@@ -16,7 +17,7 @@ use zogmate_client::session::{self, Command, Session};
 use zogmate_proto::{ClientId, ClientMsg};
 
 /// Hauteur d'une ligne de réglage : celle de ses boutons, pour centrer le texte.
-const ROW: f32 = 29.0;
+const KEY: f32 = 330.0;
 
 /// Ce qu'un raccourci peut faire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -493,7 +494,7 @@ impl App {
         self.settings.save();
     }
 
-    /// Une touche, avec de quoi la changer ou la retirer.
+    /// Une touche, avec de quoi la changer ou la retirer, à droite d'une ligne.
     pub fn key_row(&mut self, ui: &mut egui::Ui, purpose: Purpose, key: u32) {
         let waiting = self
             .keys
@@ -505,22 +506,27 @@ impl App {
                 Some(name) => format!("{name}…"),
                 None => tr("appuyez sur une ou deux touches…").to_string(),
             };
-            ui.label(RichText::new(text).color(pal().accent));
             if ui.button(tr("Annuler")).clicked() {
                 self.keys.cancel();
             }
+            ui.label(RichText::new(text).color(pal().accent));
             return;
         }
+        let may_remove = purpose != Purpose::Talk && key != 0;
+        let remove = may_remove && icons::button(ui, icons::CLOSE, tr("Retirer")).clicked();
         let name = if key == 0 {
-            tr("aucune").to_string()
+            RichText::new(tr("Choisir une touche")).color(pal().dim)
         } else {
-            ptt::combo_name(key)
+            RichText::new(ptt::combo_name(key)).strong()
         };
-        ui.label(RichText::new(name).strong());
-        if ui.button(tr("Changer…")).clicked() {
+        if ui
+            .button(name)
+            .on_hover_text(tr("Changer de touche"))
+            .clicked()
+        {
             self.keys.choose(purpose.clone());
         }
-        if purpose != Purpose::Talk && key != 0 && ui.button(tr("Retirer")).clicked() {
+        if remove {
             match purpose {
                 Purpose::Person { identity, .. } => self
                     .settings
@@ -537,20 +543,27 @@ impl App {
 
     /// La touche pour parler, quand il en faut une.
     pub fn ui_talk_key(&mut self, ui: &mut egui::Ui) {
-        ui.spacing_mut().interact_size.y = ROW;
         if self.settings.mode == TransmitMode::PushToTalk {
-            ui.horizontal(|ui| {
-                ui.label(tr("Touche pour parler :"));
-                self.key_row(ui, Purpose::Talk, self.settings.ptt_key);
-            });
+            let icon = icons::MIC;
+            form::row_from(
+                ui,
+                icon,
+                pal().dim,
+                tr("Touche pour parler"),
+                "",
+                KEY,
+                |ui| {
+                    self.key_row(ui, Purpose::Talk, self.settings.ptt_key);
+                },
+            );
         }
     }
 
     /// Réglages des touches (onglet « Raccourcis »).
     pub fn ui_keys(&mut self, ui: &mut egui::Ui) {
-        ui.heading(tr("Raccourcis"));
-        ui.label(
-            RichText::new(if ptt::GLOBAL {
+        form::note(
+            ui,
+            if ptt::GLOBAL {
                 tr(
                     "Une touche, ou deux ensemble. Les raccourcis marchent partout, même en jeu ou \
                      quand Zogmate est réduit. Une lettre seule ne fait rien pendant que vous \
@@ -558,33 +571,25 @@ impl App {
                 )
             } else {
                 tr("Une touche, ou deux ensemble, quand la fenêtre de Zogmate est au premier plan.")
-            })
-            .small()
-            .color(pal().dim),
+            },
         );
-        self.ui_talk_key(ui);
-        egui::Grid::new("raccourcis")
-            .num_columns(2)
-            .spacing(egui::vec2(18.0, 7.0))
-            .show(ui, |ui| {
-                for act in Act::ALL {
-                    ui.label(icons::text(act.icon(), act.label()));
-                    ui.horizontal(|ui| {
-                        self.key_row(ui, Purpose::Act(act), self.settings.shortcut(act));
-                    });
-                    ui.end_row();
-                }
-            });
-        ui.add_space(12.0);
-        ui.heading(tr("Chuchoter"));
-        ui.label(
-            RichText::new(tr(
+        form::group(ui, "", |ui| {
+            self.ui_talk_key(ui);
+            for act in Act::ALL {
+                form::row_from(ui, act.icon(), pal().dim, act.label(), "", KEY, |ui| {
+                    self.key_row(ui, Purpose::Act(act), self.settings.shortcut(act));
+                });
+            }
+        });
+        ui.add_space(8.0);
+        ui.label(super::bold(tr("Chuchoter"), 13.5));
+        form::note(
+            ui,
+            tr(
                 "Donnez à chaque personne une touche, ou deux à tenir ensemble (Ctrl + F par \
                  exemple). Tant que vous les tenez, elle seule vous entend, même dans un autre \
                  canal.",
-            ))
-            .small()
-            .color(pal().dim),
+            ),
         );
         let mut people: Vec<(String, String, u32)> = self
             .settings
@@ -599,12 +604,23 @@ impl App {
         {
             people.push((identity.clone(), name.clone(), 0));
         }
-        for (identity, name, key) in people {
-            ui.horizontal(|ui| {
-                ui.label(format!("{name} :"));
-                self.key_row(ui, Purpose::Person { identity, name }, key);
-            });
-        }
+        form::group(ui, "", |ui| {
+            form::row(
+                ui,
+                tr("Répondre à qui vient de me chuchoter"),
+                "",
+                KEY,
+                |ui| {
+                    self.key_row(ui, Purpose::Reply, self.settings.reply_key);
+                },
+            );
+            for (identity, name, key) in people {
+                let label = name.clone();
+                form::row_from(ui, icons::WHISPER, pal().dim, &label, "", KEY, |ui| {
+                    self.key_row(ui, Purpose::Person { identity, name }, key);
+                });
+            }
+        });
         // Les personnes connectées et les amis qui n'ont pas encore la leur.
         let mut others: Vec<(String, String)> = Vec::new();
         if let Some(v) = &self.view {
@@ -636,10 +652,6 @@ impl App {
             .on_disabled_hover_text(tr(
                 "Rejoignez un serveur ou ajoutez des amis pour choisir quelqu'un",
             ));
-        });
-        ui.horizontal(|ui| {
-            ui.label(tr("Répondre à qui vient de me chuchoter :"));
-            self.key_row(ui, Purpose::Reply, self.settings.reply_key);
         });
     }
 

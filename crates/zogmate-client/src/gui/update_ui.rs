@@ -1,6 +1,7 @@
 //! Mises à jour : bandeau « nouvelle version disponible », téléchargement et
 //! lancement de l'installeur, réglage pour couper la vérification.
 
+use super::form;
 use super::i18n::{te, tr};
 use super::theme::{bold, pal};
 use super::{App, tinted};
@@ -400,9 +401,7 @@ pub(super) fn settings_section(
     u: &mut UpdateUi,
 ) -> bool {
     let p = pal();
-    ui.add_space(10.0);
-    ui.heading(tr("Mises à jour"));
-    ui.label(RichText::new(tf!("Version installée : {}", update::CURRENT)).color(p.dim));
+    ui.label(RichText::new(tf!("Version installée : {}", update::CURRENT)).color(p.strong));
     if u.kind == Kind::Store {
         ui.label(
             RichText::new(tr("Le Microsoft Store met Zogmate à jour automatiquement."))
@@ -411,20 +410,17 @@ pub(super) fn settings_section(
         );
         return false;
     }
-    let mut changed = ui
-        .checkbox(
-            check,
-            tr("Me prévenir quand une nouvelle version est disponible"),
-        )
-        .changed();
-    if u.kind == Kind::Installed {
-        changed |= ui
-            .add_enabled(
-                *check,
-                egui::Checkbox::new(auto, tr("L'installer automatiquement au lancement")),
-            )
-            .changed();
-    }
+    let changed = form::group(ui, "", |ui| {
+        let notify = tr("Me prévenir quand une nouvelle version est disponible");
+        let mut changed = form::toggle(ui, check, notify, "");
+        if u.kind == Kind::Installed {
+            ui.add_enabled_ui(*check, |ui| {
+                changed |=
+                    form::toggle(ui, auto, tr("L'installer automatiquement au lancement"), "");
+            });
+        }
+        changed
+    });
     ui.label(
         RichText::new(tr(
             "Zogmate demande à GitHub le numéro de la dernière version, au lancement puis \

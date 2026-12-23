@@ -324,6 +324,11 @@ pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), Str
         ClientMsg::AssignRole { client, role } => server.assign_role(id, client, role),
         ClientMsg::SetChannelRule(rule) => server.set_channel_rule(id, rule),
         ClientMsg::SetChannelSilence(s) => server.set_channel_silence(id, s),
+        ClientMsg::SetRoleRights(list) => server.set_role_rights(id, list),
+        ClientMsg::SetChannelAccess(a) => server.set_channel_access(id, a),
+        ClientMsg::Muzzle { client, on } => server.muzzle(id, client, on),
+        ClientMsg::GetStaff => server.send_staff(id),
+        ClientMsg::AssignIdentity { identity, role } => server.assign_identity(id, &identity, role),
         ClientMsg::SetAfk { minutes, channel } => server.set_afk(id, minutes, channel),
         // `touch` a déjà noté l'activité.
         ClientMsg::Active => Ok(()),

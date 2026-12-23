@@ -187,6 +187,73 @@ pub struct Controls {
     /// Notifications dites par une voix : 0 non, 1 en français, 2 en anglais.
     sfx_voice: AtomicU8,
     sfx_volume_bits: AtomicU32,
+    /// Quand se taire (voir `QUIET_*`).
+    quiet: AtomicU8,
+    /// Je partage mon écran.
+    pub live: AtomicBool,
+}
+
+const QUIET_DEAF: u8 = 1;
+const QUIET_LIVE: u8 = 2;
+const QUIET_FULL: u8 = 4;
+
+/// Une autre application occupe-t-elle tout l'écran, un jeu par exemple ?
+#[cfg(windows)]
+fn other_app_fullscreen() -> bool {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::Shell::{
+        QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowRect,
+        GetWindowThreadProcessId, WS_CAPTION,
+    };
+    unsafe {
+        let window = GetForegroundWindow();
+        let mut pid = 0;
+        GetWindowThreadProcessId(window, &mut pid);
+        if window.is_null() || pid == GetCurrentProcessId() {
+            return false;
+        }
+        // Un jeu en plein écran exclusif, ou une présentation.
+        let mut state = 0;
+        if SHQueryUserNotificationState(&mut state) == 0
+            && (state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE)
+        {
+            return true;
+        }
+        // Une fenêtre sans barre de titre qui couvre tout son écran, sauf le bureau.
+        let mut name = [0u16; 64];
+        let len = GetClassNameW(window, name.as_mut_ptr(), name.len() as i32).max(0) as usize;
+        let class = String::from_utf16_lossy(&name[..len]);
+        if class == "Progman" || class == "WorkerW" {
+            return false;
+        }
+        if GetWindowLongW(window, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION {
+            return false;
+        }
+        let mut at: RECT = std::mem::zeroed();
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        let monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+        if GetWindowRect(window, &mut at) == 0 || GetMonitorInfoW(monitor, &mut info) == 0 {
+            return false;
+        }
+        let whole = info.rcMonitor;
+        at.left <= whole.left
+            && at.top <= whole.top
+            && at.right >= whole.right
+            && at.bottom >= whole.bottom
+    }
+}
+
+#[cfg(not(windows))]
+fn other_app_fullscreen() -> bool {
+    false
 }
 
 impl Controls {
@@ -218,6 +285,8 @@ impl Controls {
             sfx_bank: crate::sounds::SoundBank::default(),
             sfx_voice: AtomicU8::new(0),
             sfx_volume_bits: AtomicU32::new(1f32.to_bits()),
+            quiet: AtomicU8::new(0),
+            live: AtomicBool::new(false),
         })
     }
     pub fn on_change(&self, wake: Wake) {
@@ -268,8 +337,29 @@ impl Controls {
         let how = if on { 1 + english as u8 } else { 0 };
         self.sfx_voice.store(how, Ordering::Relaxed);
     }
+    /// Choisit quand les sons se taisent : son coupé, pendant un partage
+    /// d'écran, pendant qu'une autre application est en plein écran.
+    pub fn set_quiet(&self, deaf: bool, live: bool, full: bool) {
+        let bits = (u8::from(deaf) * QUIET_DEAF)
+            | (u8::from(live) * QUIET_LIVE)
+            | (u8::from(full) * QUIET_FULL);
+        self.quiet.store(bits, Ordering::Relaxed);
+    }
+    /// Est-ce un moment où l'on ne veut entendre aucune notification ?
+    pub fn hushed(&self) -> bool {
+        let quiet = self.quiet.load(Ordering::Relaxed);
+        quiet & QUIET_DEAF != 0 && self.deafened.load(Ordering::Relaxed)
+            || quiet & QUIET_LIVE != 0 && self.live.load(Ordering::Relaxed)
+            || quiet & QUIET_FULL != 0 && other_app_fullscreen()
+    }
     /// Joue un son de notification (audible une fois connecté à un serveur).
     pub fn play(&self, sound: crate::sounds::Sound) {
+        if sound.is_my_own() || !self.hushed() {
+            self.play_now(sound);
+        }
+    }
+    /// Joue un son demandé, même à un moment où les notifications se taisent.
+    pub fn play_now(&self, sound: crate::sounds::Sound) {
         let volume = f32::from_bits(self.sfx_volume_bits.load(Ordering::Relaxed));
         if volume <= 0.0 {
             return;
@@ -286,7 +376,7 @@ impl Controls {
     /// Joue un son alors que la sortie du serveur est fermée ou va l'être.
     pub fn play_apart(&self, device: Option<String>, sound: crate::sounds::Sound) {
         let volume = f32::from_bits(self.sfx_volume_bits.load(Ordering::Relaxed));
-        if volume > 0.0 && !self.say(sound, volume) {
+        if volume > 0.0 && !self.hushed() && !self.say(sound, volume) {
             play_standalone(device, sound, volume);
         }
     }

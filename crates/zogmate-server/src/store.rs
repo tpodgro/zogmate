@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use zogmate_proto::card::{Card, CardBody};
+use zogmate_proto::rights::{Access, Person, Rights, Staff};
 use zogmate_proto::{
     BanInfo, Banner, ChatMessage, CustomRole, CustomSound, FileInfo, Profile, Reaction, Role,
     RoleKey,
@@ -72,6 +73,8 @@ pub struct LayoutChannel {
     /// Canal des personnes inactives.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub afk: bool,
+    #[serde(default, skip_serializing_if = "Access::is_empty")]
+    pub access: Access,
 }
 
 /// Profil gardé, et quand il a servi pour la dernière fois.
@@ -111,6 +114,8 @@ struct Persist {
     #[serde(skip_serializing)]
     sounds: Vec<CustomSound>,
     custom_roles: Vec<CustomRole>,
+    /// Droits réglés à part de `RolePerms`, par rôle.
+    rights: BTreeMap<RoleKey, Rights>,
     /// Minutes d'inactivité avant le déplacement (0 = jamais).
     afk_minutes: u16,
     /// Messages éphémères ou sensibles.
@@ -308,6 +313,9 @@ impl Store {
         // Un rôle supprimé rend son rôle de base à ceux qui l'avaient. Son
         // numéro peut resservir : il ne doit rester à personne.
         let left: HashSet<RoleKey> = self.persist.custom_roles.iter().map(|r| r.id).collect();
+        self.persist
+            .rights
+            .retain(|k, _| *k < zogmate_proto::FIRST_CUSTOM_ROLE || left.contains(k));
         self.persist.roles.retain(|_, e| {
             if !left.contains(&e.custom) {
                 e.custom = 0;
@@ -315,6 +323,31 @@ impl Store {
             e.custom != 0 || e.role != Role::Member
         });
         self.save();
+    }
+
+    pub fn rights(&self, key: RoleKey) -> Option<Rights> {
+        self.persist.rights.get(&key).copied()
+    }
+
+    pub fn set_rights(&mut self, list: &[(RoleKey, Rights)]) {
+        self.persist.rights.extend(list.iter().copied());
+        self.save();
+    }
+
+    /// Tous ceux qui ont un rôle, les plus importants d'abord.
+    pub fn staff(&self) -> Vec<Staff> {
+        let mut list: Vec<(&String, &RoleEntry)> = self.persist.roles.iter().collect();
+        list.sort_by_key(|(_, e)| (std::cmp::Reverse(e.role), e.nickname.to_lowercase()));
+        list.truncate(1000);
+        list.into_iter()
+            .map(|(identity, e)| Staff {
+                person: Person {
+                    identity: identity.clone(),
+                    name: e.nickname.clone(),
+                },
+                role: self.key_of(identity),
+            })
+            .collect()
     }
 
     pub fn afk_minutes(&self) -> u16 {

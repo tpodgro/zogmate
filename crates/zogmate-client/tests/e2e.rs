@@ -64,6 +64,7 @@ struct Client {
     s: Session,
     me: ClientId,
     channel: u32,
+    identity: String,
 }
 
 fn connect_as(srv: &TestServer, nick: &str, password: Option<&str>, mode: TransmitMode) -> Session {
@@ -105,17 +106,19 @@ fn wait<T>(s: &Session, what: &str, mut f: impl FnMut(Event) -> Option<T>) -> T 
 
 fn join(srv: &TestServer, nick: &str) -> Client {
     let s = connect_as(srv, nick, None, TransmitMode::Continuous);
-    let (me, channel) = wait(&s, "bienvenue", |ev| match ev {
+    let me = wait(&s, "bienvenue", |ev| match ev {
         Event::Server(ServerMsg::Welcome {
             your_id, clients, ..
-        }) => Some((
-            your_id,
-            clients.iter().find(|c| c.id == your_id).unwrap().channel,
-        )),
+        }) => clients.into_iter().find(|c| c.id == your_id),
         Event::Disconnected { reason } => panic!("connexion échouée : {reason}"),
         _ => None,
     });
-    Client { s, me, channel }
+    Client {
+        s,
+        me: me.id,
+        channel: me.channel,
+        identity: me.identity,
+    }
 }
 
 #[test]
@@ -533,7 +536,7 @@ fn share_disabled_for_members() {
         Event::ShareStopped { error } => error,
         _ => None,
     });
-    assert!(err.contains("désactivé"), "{err}");
+    assert!(err.contains("ne permet pas de partager"), "{err}");
 }
 
 #[test]
@@ -1041,10 +1044,7 @@ fn pokes_respect_preferences_and_roles() {
         Event::Server(ServerMsg::Error { message }) => Some(message),
         _ => None,
     });
-    assert!(
-        err.contains("administrateur") || err.contains("permission"),
-        "{err}"
-    );
+    assert!(err.contains("réglages du serveur"), "{err}");
 }
 
 #[test]
@@ -1350,6 +1350,7 @@ fn editing_and_moving_channels() {
         s,
         me: 0,
         channel: accueil,
+        identity: String::new(),
     };
     let refused = |what: &str| {
         wait(&me.s, what, |ev| match ev {
@@ -2336,7 +2337,7 @@ fn pins_links_and_text_channels() {
     bob.s.msg(ClientMsg::SetServerBanner {
         banner: banner("https://zogma.club"),
     });
-    assert!(refusal(&bob).contains("administrateur"));
+    assert!(refusal(&bob).contains("modifier le serveur"));
     alice.s.msg(ClientMsg::SetServerBanner {
         banner: banner("https://zogma.club"),
     });
@@ -2370,6 +2371,7 @@ fn pins_links_and_text_channels() {
         s: carol,
         me: 0,
         channel: 0,
+        identity: String::new(),
     };
     let (server_banner, list) = extras(&carol);
     assert!(server_banner.is_some());
@@ -2450,7 +2452,7 @@ fn profiles_and_channel_descriptions() {
         })
     };
     about(&bob);
-    assert!(refusal(&bob).contains("personnaliser"));
+    assert!(refusal(&bob).contains("régler ce canal"));
     about(&alice);
     let is_about = |m: ServerMsg| match m {
         ServerMsg::ChannelAbout { channel, about } if channel == alice.channel => Some(about),
@@ -2542,13 +2544,13 @@ fn locked_and_quiet_channels() {
     rule(&alice, other, true, Some(vec![1]));
     assert_eq!(rules(&carol).last().unwrap().lock, Some(vec![1]));
     enter(&carol);
-    assert!(refusal(&carol).contains("verrouillé"));
+    assert!(refusal(&carol).contains("accès à ce partage"));
     carol.s.msg(ClientMsg::ReadChannel {
         channel: other,
         open: true,
         password: None,
     });
-    assert!(refusal(&carol).contains("verrouillé"));
+    assert!(refusal(&carol).contains("accès à ce partage"));
     set_role(&alice, &carol, Role::Moderator);
     enter(&carol);
     let moved = |who: ClientId| {
@@ -2645,7 +2647,12 @@ fn duplicated_roles() {
         }
         _ => None,
     });
-    let bob = Client { s, me, channel: 0 };
+    let bob = Client {
+        s,
+        me,
+        channel: 0,
+        identity: String::new(),
+    };
     assert!(p.manage_channels && !p.ban);
     assert_eq!(key_of_bob(&alice), 10);
 
@@ -2664,7 +2671,12 @@ fn idle_people_move_to_the_afk_channel() {
             Event::Server(ServerMsg::Welcome { your_id, .. }) => Some(your_id),
             _ => None,
         });
-        Client { s, me, channel: 0 }
+        Client {
+            s,
+            me,
+            channel: 0,
+            identity: String::new(),
+        }
     };
     let alice = quiet("Alice");
     let bob = quiet("Bob");
@@ -2878,7 +2890,7 @@ fn watching_a_share_from_another_channel() {
     });
     audience(&[]);
     carol.s.send(Command::Watch(bob.me));
-    assert!(refusal(&carol).contains("protégé"));
+    assert!(refusal(&carol).contains("accès à ce partage"));
 }
 
 /// Un message éphémère s'efface partout, fichier compris, même si le serveur
@@ -3180,4 +3192,238 @@ fn long_messages_and_their_history() {
     assert!((10..60).contains(&history.len()), "{}", history.len());
     assert_eq!(history.last().unwrap().id, 1059);
     assert_eq!(history[0].text, long);
+}
+
+fn person(c: &Client, name: &str) -> zogmate_proto::rights::Person {
+    zogmate_proto::rights::Person {
+        identity: c.identity.clone(),
+        name: name.into(),
+    }
+}
+
+/// Un canal privé ferme la porte aux modérateurs aussi. Son administrateur, sans
+/// aucun rôle sur le serveur, choisit qui entre.
+#[test]
+fn private_channels_and_their_own_admins() {
+    use zogmate_proto::rights::{self, Access, ChannelAccess};
+    let srv = server("canal-prive", |_| {});
+    let alice = join(&srv, "Alice");
+    let mut bob = join(&srv, "Bob");
+    let carol = join(&srv, "Carol");
+    become_admin(&srv, &alice);
+    set_role(&alice, &carol, Role::Moderator);
+    let (home, other) = (alice.channel, alice.channel + 1);
+    let lock = |c: &Client, channel, lock| {
+        c.s.msg(ClientMsg::SetChannelRule(ChannelRule {
+            channel,
+            quiet: false,
+            lock,
+        }))
+    };
+    let set = |c: &Client, channel, access: Access| {
+        c.s.msg(ClientMsg::SetChannelAccess(ChannelAccess {
+            channel,
+            access,
+        }))
+    };
+    let applied = |c: &Client| {
+        hear(c, "accès", |m| match m {
+            ServerMsg::ChannelAccesses(a) => Some(a),
+            _ => None,
+        })
+    };
+    let enter = |c: &Client, channel, password: Option<&str>| {
+        c.s.msg(ClientMsg::JoinChannel {
+            channel,
+            password: password.map(Into::into),
+        })
+    };
+    let arrives = |who: &Client| {
+        let id = who.me;
+        hear(who, "arrivée", |m| match m {
+            ServerMsg::ClientMoved { id: i, channel } if i == id => Some(channel),
+            _ => None,
+        })
+    };
+
+    // Personne n'entre, sauf Bob, qui l'administre.
+    let boss = Access {
+        admins: vec![person(&bob, "Bob")],
+        ..Access::default()
+    };
+    set(&alice, other, boss.clone());
+    applied(&bob);
+    lock(&alice, other, Some(Vec::new()));
+    hear(&carol, "verrou", |m| match m {
+        ServerMsg::ChannelRules(r) if r.iter().any(|r| r.lock.is_some()) => Some(()),
+        _ => None,
+    });
+    enter(&carol, other, None);
+    assert!(refusal(&carol).contains("accès à ce partage"));
+    // Un modérateur ne se fait pas entrer lui-même.
+    lock(&carol, other, None);
+    refusal(&carol);
+    set(&carol, other, Access::default());
+    refusal(&carol);
+    move_to(&mut bob, other);
+
+    // Bob règle son canal, et seulement le sien.
+    bob.s.msg(ClientMsg::EditChannel {
+        channel: other,
+        name: "Chez Bob".into(),
+        topic: String::new(),
+        password: Some("secret".into()),
+        keep_password: false,
+        max_clients: Some(1),
+    });
+    hear(&carol, "nouveau nom", |m| match m {
+        ServerMsg::ChannelUpdated(c) if c.name == "Chez Bob" => Some(()),
+        _ => None,
+    });
+    lock(&bob, home + 2, Some(vec![1]));
+    refusal(&bob);
+    set(&bob, home, Access::default());
+    refusal(&bob);
+    bob.s.msg(ClientMsg::SetServerBanner { banner: None });
+    refusal(&bob);
+
+    // Son invitée passe malgré le verrou, le mot de passe et la place unique.
+    let mut access = boss.clone();
+    access.guests.push(person(&carol, "Carol"));
+    set(&bob, other, access);
+    applied(&carol);
+    enter(&carol, other, None);
+    assert_eq!(arrives(&carol), other);
+
+    // Exclue, elle sort aussitôt et ne rentre plus, même si le canal est ouvert.
+    let mut access = boss;
+    access.banned.push(person(&carol, "Carol"));
+    set(&bob, other, access);
+    assert_eq!(arrives(&carol), home);
+    lock(&bob, other, None);
+    enter(&carol, other, Some("secret"));
+    refusal(&carol);
+
+    // Tout est gardé après un redémarrage.
+    drop((alice.s, bob.s, carol.s));
+    std::thread::sleep(Duration::from_millis(300));
+    let srv = restart(srv);
+    let dave = join(&srv, "Dave");
+    let kept = applied(&dave);
+    assert_eq!((kept.len(), kept[0].channel), (1, other));
+    assert_eq!(kept[0].access.admins[0].name, "Bob");
+    assert!(kept[0].access.rights(0, "", rights::SPEAK) == rights::SPEAK);
+}
+
+/// Chaque droit retiré à un rôle est refusé par le serveur, pas seulement
+/// caché, et un canal peut le rendre.
+#[test]
+fn precise_rights_are_enforced() {
+    use zogmate_proto::rights::{self, Access, ChannelAccess, RoleRule};
+    let srv = server("droits", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let carol = join(&srv, "Carol");
+    let mut table = hear(&alice, "droits", |m| match m {
+        ServerMsg::RoleRights(r) => Some(r),
+        _ => None,
+    });
+    become_admin(&srv, &alice);
+    let gone = rights::LINKS | rights::NICKNAME | rights::PRIVATE | rights::SPEAK;
+    for (key, r) in &mut table {
+        match key {
+            0 => *r &= !gone,
+            1 => *r |= rights::ROLES,
+            _ => {}
+        }
+    }
+    // Seul un administrateur les règle.
+    bob.s.msg(ClientMsg::SetRoleRights(table.clone()));
+    refusal(&bob);
+    alice.s.msg(ClientMsg::SetRoleRights(table));
+    hear(&bob, "nouveaux droits", |m| match m {
+        ServerMsg::RoleRights(r) => r
+            .iter()
+            .any(|(k, r)| *k == 0 && r & gone == 0)
+            .then_some(()),
+        _ => None,
+    });
+    let write = |target, text: &str| {
+        bob.s.msg(ClientMsg::Chat {
+            target,
+            text: text.into(),
+            file: None,
+        })
+    };
+    write(ChatTarget::Channel(bob.channel), "voir https://exemple.fr");
+    assert!(refusal(&bob).contains("lien"));
+    write(ChatTarget::Client(alice.me), "psst");
+    refusal(&bob);
+    bob.s.msg(ClientMsg::SetNickname {
+        nickname: "Robert".into(),
+    });
+    assert!(refusal(&bob).contains("pseudo"));
+
+    // Sans le droit de parler, sa voix n'arrive à personne.
+    for c in [&alice, &carol] {
+        c.s.controls.muted.store(true, Ordering::Relaxed);
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(received_during(&carol, 500), 0, "Bob n'est pas entendu");
+    // Le canal lui rend la parole et les liens, pas les messages privés.
+    alice.s.msg(ClientMsg::SetChannelAccess(ChannelAccess {
+        channel: bob.channel,
+        access: Access {
+            rules: vec![RoleRule {
+                role: 0,
+                allow: rights::SPEAK | rights::LINKS,
+                deny: 0,
+            }],
+            ..Access::default()
+        },
+    }));
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(received_during(&carol, 500) > 5, "Bob parle ici");
+    say(&bob, "voir https://exemple.fr");
+
+    // Administrateur du canal, on n'y accorde pas plus que ses propres droits.
+    let chief = |allow| {
+        ClientMsg::SetChannelAccess(ChannelAccess {
+            channel: bob.channel + 1,
+            access: Access {
+                admins: vec![person(&bob, "Bob")],
+                rules: vec![RoleRule {
+                    role: 0,
+                    allow,
+                    deny: 0,
+                }],
+                ..Access::default()
+            },
+        })
+    };
+    alice.s.msg(chief(0));
+    std::thread::sleep(Duration::from_millis(300));
+    bob.s.msg(chief(rights::LINKS));
+    assert!(refusal(&bob).contains("vous n'avez pas"));
+
+    // Rendu muet, puis de nouveau entendu.
+    let muzzle = |by: &Client, on| by.s.msg(ClientMsg::Muzzle { client: bob.me, on });
+    muzzle(&carol, true);
+    refusal(&carol);
+    muzzle(&alice, true);
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(received_during(&carol, 500), 0, "Bob est muet");
+    muzzle(&alice, false);
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(received_during(&carol, 500) > 5);
+
+    // « Donner des rôles » ne permet pas de dépasser le sien.
+    set_role(&alice, &carol, Role::Moderator);
+    for (who, role) in [(&bob, 2), (&carol, 2), (&alice, 0)] {
+        carol.s.msg(ClientMsg::AssignIdentity {
+            identity: who.identity.clone(),
+            role,
+        });
+        refusal(&carol);
+    }
 }

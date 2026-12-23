@@ -13,7 +13,8 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use zogmate_client::session::{Command, Deposit};
-use zogmate_proto::{ClientId, ClientMsg, FileInfo, Profile, Role};
+use zogmate_proto::rights;
+use zogmate_proto::{ClientId, ClientMsg, FileInfo, Profile};
 
 /// Côté des images de profil envoyées, en pixels.
 const AVATAR: u32 = 256;
@@ -124,12 +125,6 @@ impl ServerView {
             }
         }
     }
-
-    fn may_edit(&self, channel: zogmate_proto::ChannelId) -> bool {
-        self.perms.manage_channels
-            || (self.my_role() >= Role::Moderator
-                && self.channels.get(&channel).is_some_and(|c| !c.permanent))
-    }
 }
 
 impl App {
@@ -219,7 +214,7 @@ impl App {
             return;
         }
         let path = avatars_dir().join(wanted);
-        if !wanted.is_empty() && path.exists() && v.perms.upload {
+        if !wanted.is_empty() && path.exists() && v.may(rights::UPLOAD) {
             // La suite à l'arrivée du fichier, dans `avatar_deposited`.
             self.cmd(Command::Upload {
                 kind: Deposit::Avatar,
@@ -322,7 +317,7 @@ impl App {
         });
         if edit {
             self.settings_open = true;
-            self.settings_tab = super::TAB_PROFILE;
+            self.settings_tab = super::prefs::PROFILE;
         }
         if close || edit || !actions.is_empty() {
             self.profile.card = None;
@@ -465,7 +460,7 @@ impl App {
                     if tinted(ui, true, p.accent, b).clicked() {
                         actions.push(Action::OpenDm(c.id));
                     }
-                    if v.perms.poke {
+                    if v.may(rights::POKE) {
                         let b = egui::Button::new(icons::text_sized(
                             icons::POKE,
                             tr("Poke"),
@@ -510,15 +505,6 @@ impl App {
 
     pub(super) fn ui_profile_settings(&mut self, ui: &mut egui::Ui) {
         let p = pal();
-        ui.heading(tr("Mon profil"));
-        ui.label(
-            RichText::new(tr(
-                "Visible par les autres sur chaque serveur que vous rejoignez, d'un clic sur votre nom.",
-            ))
-            .color(p.dim)
-            .small(),
-        );
-        ui.add_space(8.0);
         let mut pick = false;
         let mut remove = false;
         ui.horizontal(|ui| {
@@ -548,7 +534,7 @@ impl App {
             });
         });
         ui.add_space(10.0);
-        ui.label(tr("À propos de moi"));
+        ui.label(super::bold(tr("À propos de moi"), 13.5));
         let mut draft = self
             .profile
             .draft
@@ -694,7 +680,7 @@ impl App {
                     section(ui, tr("Description"));
                     emoji::rich(ui, about, 13.5, p.text);
                 }
-                if !about.is_empty() && v.may_edit(id) {
+                if !about.is_empty() && v.manages(id) {
                     ui.add_space(6.0);
                     let b = icons::text_sized(icons::EDIT, tr("Modifier"), 13.0, None);
                     if ui

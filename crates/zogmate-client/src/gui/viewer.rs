@@ -10,15 +10,39 @@ use zogmate_proto::FileInfo;
 pub struct Viewer {
     pub file: FileInfo,
     picture: Picture,
+    look: Zoom,
+}
+
+/// Une image agrandie et déplacée à la souris.
+#[derive(Clone, Copy)]
+pub(super) struct Zoom {
     /// 1 : l'image entière est visible.
-    zoom: f32,
+    pub zoom: f32,
     /// Décalage du centre de l'image, en points.
-    pan: egui::Vec2,
+    pub pan: egui::Vec2,
+}
+
+impl Default for Zoom {
+    fn default() -> Self {
+        Self {
+            zoom: 1.0,
+            pan: egui::Vec2::ZERO,
+        }
+    }
 }
 
 const MAX_ZOOM: f32 = 12.0;
 
-impl Viewer {
+impl Zoom {
+    /// Molette ou pincement. `mouse` : position depuis le centre de la zone.
+    pub fn wheel(&mut self, ui: &egui::Ui, mouse: egui::Vec2) {
+        let (wheel, pinch) = ui.input(|i| (i.smooth_scroll_delta.y, i.zoom_delta()));
+        let factor = pinch * (wheel * 0.004).exp();
+        if factor != 1.0 {
+            self.zoom_at(self.zoom * factor, mouse);
+        }
+    }
+
     /// Change le zoom sans que le point sous la souris ne bouge.
     fn zoom_at(&mut self, zoom: f32, at: egui::Vec2) {
         let zoom = zoom.clamp(1.0, MAX_ZOOM);
@@ -27,7 +51,7 @@ impl Viewer {
     }
 
     /// Garde toujours un bout de l'image à l'écran.
-    fn hold(&mut self, image: egui::Vec2, room: egui::Vec2) {
+    pub fn hold(&mut self, image: egui::Vec2, room: egui::Vec2) {
         let max = ((image - room) / 2.0).max(egui::Vec2::ZERO);
         self.pan = self.pan.clamp(-max, max);
     }
@@ -61,8 +85,7 @@ impl App {
                 self.chat.viewer = Some(Viewer {
                     file: file.clone(),
                     picture,
-                    zoom: 1.0,
-                    pan: egui::Vec2::ZERO,
+                    look: Zoom::default(),
                 });
             }
             None => self.open_file(file),
@@ -106,23 +129,20 @@ impl App {
                 let fit = (room.width() / size.x).min(room.height() / size.y);
                 let scale = fit.min(2.0);
                 let mouse = back.hover_pos().map(|m| m - room.center());
+                let look = &mut viewer.look;
                 if let Some(at) = mouse {
-                    let (wheel, pinch) = ui.input(|i| (i.smooth_scroll_delta.y, i.zoom_delta()));
-                    let factor = pinch * (wheel * 0.004).exp();
-                    if factor != 1.0 {
-                        viewer.zoom_at(viewer.zoom * factor, at);
-                    }
+                    look.wheel(ui, at);
                 }
                 if back.dragged_by(egui::PointerButton::Primary) {
-                    viewer.pan += back.drag_delta();
+                    look.pan += back.drag_delta();
                 }
-                let shown = size * scale * viewer.zoom;
-                viewer.hold(shown, room.size());
-                let rect = egui::Rect::from_center_size(room.center() + viewer.pan, shown);
+                let shown = size * scale * look.zoom;
+                look.hold(shown, room.size());
+                let rect = egui::Rect::from_center_size(room.center() + look.pan, shown);
                 let on_image = |at: Option<egui::Pos2>| at.is_some_and(|at| rect.contains(at));
                 if back.double_clicked() && on_image(back.interact_pointer_pos()) {
-                    let zoom = if viewer.zoom > 1.0 { 1.0 } else { 2.5 };
-                    viewer.zoom_at(zoom, mouse.unwrap_or_default());
+                    let zoom = if look.zoom > 1.0 { 1.0 } else { 2.5 };
+                    look.zoom_at(zoom, mouse.unwrap_or_default());
                 } else if back.clicked() && !on_image(back.interact_pointer_pos()) {
                     close = true;
                 }
@@ -133,7 +153,7 @@ impl App {
                 if on_image(back.hover_pos()) {
                     ui.ctx().set_cursor_icon(if back.dragged() {
                         egui::CursorIcon::Grabbing
-                    } else if viewer.zoom > 1.0 {
+                    } else if viewer.look.zoom > 1.0 {
                         egui::CursorIcon::Grab
                     } else {
                         egui::CursorIcon::ZoomIn

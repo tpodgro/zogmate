@@ -60,6 +60,7 @@ pub(crate) fn index_page(head: &str) -> String {
 }
 pub(crate) const STYLE_CSS: &str = include_str!("../web/style.css");
 pub(crate) const WORKLET_JS: &str = include_str!("../web/worklet.js");
+pub(crate) const DESK_JS: &str = include_str!("../web/desk.js");
 pub(crate) const SHARE_JS: &str = include_str!("../web/share.js");
 pub(crate) const ICON_PNG: &[u8] = include_bytes!("../web/icon.png");
 
@@ -324,6 +325,16 @@ impl Web {
                         "text/javascript; charset=utf-8",
                         cache,
                         WORKLET_JS.as_bytes(),
+                    )
+                    .await?
+                }
+                ("GET", "/desk.js") => {
+                    respond(
+                        &mut stream,
+                        "200 OK",
+                        "text/javascript; charset=utf-8",
+                        cache,
+                        DESK_JS.as_bytes(),
                     )
                     .await?
                 }

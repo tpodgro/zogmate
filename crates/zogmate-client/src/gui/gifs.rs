@@ -541,7 +541,7 @@ impl App {
         }
         if asked.settings {
             self.settings_open = true;
-            self.settings_tab = 4;
+            self.settings_tab = super::prefs::CHAT;
             egui::Popup::close_all(&ctx);
         }
         if asked.add

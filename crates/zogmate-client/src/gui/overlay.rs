@@ -5,6 +5,7 @@
 //! Il suit la session sans passer par l'interface : il marche donc aussi quand
 //! Zogmate est réduit, et ne coûte rien quand il est éteint.
 
+use super::form;
 use super::i18n::tr;
 use super::raster::{Image, Raster};
 use super::theme::{self, pal};
@@ -1198,7 +1199,6 @@ impl App {
 
     pub fn ui_overlay_settings(&mut self, ui: &mut egui::Ui) {
         let p = pal();
-        ui.heading(tr("Overlay"));
         ui.label(
             RichText::new(tr(
                 "Par-dessus vos jeux et vos fenêtres : qui est dans votre canal, qui parle, qui a \
@@ -1236,11 +1236,12 @@ impl App {
                 o.when = when;
             }
         }
-        ui.horizontal(|ui| {
-            ui.spacing_mut().interact_size.y = 29.0;
-            ui.label(tr("Afficher ou masquer l'overlay"));
-            let act = keys::Act::Overlay;
-            self.key_row(ui, keys::Purpose::Act(act), self.settings.shortcut(act));
+        form::group(ui, "", |ui| {
+            let label = tr("Afficher ou masquer l'overlay");
+            form::row(ui, label, "", 330.0, |ui| {
+                let act = keys::Act::Overlay;
+                self.key_row(ui, keys::Purpose::Act(act), self.settings.shortcut(act));
+            });
         });
         ui.label(
             RichText::new(tr(
@@ -1252,7 +1253,7 @@ impl App {
         );
 
         ui.add_space(8.0);
-        ui.heading(tr("Style"));
+        ui.label(super::bold(tr("Style"), 13.5));
         let gap = 8.0;
         ui.spacing_mut().item_spacing = egui::Vec2::splat(gap);
         let side = ((ui.available_width() - gap * 2.0) / 3.0).floor();
@@ -1267,30 +1268,25 @@ impl App {
         }
 
         ui.add_space(8.0);
-        ui.heading(tr("Place à l'écran"));
+        ui.label(super::bold(tr("Place à l'écran"), 13.5));
         ui.label(
             RichText::new(tr("Faites glisser l'aperçu où vous le voulez."))
                 .small()
                 .color(p.dim),
         );
         self.ui_overlay_place(ui, &mut o);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().slider_width = 180.0;
-            ui.add(
-                egui::Slider::new(&mut o.size, 0.7..=2.0)
-                    .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
-                    .text(tr("Taille")),
-            );
+        form::group(ui, "", |ui| {
+            let slider = egui::Slider::new(&mut o.size, 0.7..=2.0)
+                .custom_formatter(|v, _| format!("{:.0} %", v * 100.0));
+            form::slide(ui, tr("Taille"), "", slider);
+            if matches!(o.style, Style::Pills | Style::Panel) {
+                let slider = super::profile::percent(&mut o.back, 1.0);
+                form::slide(ui, tr("Opacité du fond"), "", slider);
+            }
+            let label = tr("Seulement les personnes qui parlent");
+            form::toggle(ui, &mut o.talking_only, label, "");
+            form::toggle(ui, &mut o.me, tr("M'afficher aussi"), "");
         });
-        if matches!(o.style, Style::Pills | Style::Panel) {
-            ui.spacing_mut().slider_width = 180.0;
-            ui.add(super::profile::percent(&mut o.back, 1.0).text(tr("Opacité du fond")));
-        }
-        ui.checkbox(
-            &mut o.talking_only,
-            tr("Seulement les personnes qui parlent"),
-        );
-        ui.checkbox(&mut o.me, tr("M'afficher aussi"));
 
         if self
             .overlay_ui

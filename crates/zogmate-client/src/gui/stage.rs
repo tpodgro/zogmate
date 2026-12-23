@@ -6,6 +6,7 @@ use super::i18n::tr;
 use super::icons;
 use super::player;
 use super::theme::{self, bold, pal};
+use super::viewer::Zoom;
 use super::{App, buttons, tinted};
 use eframe::egui::{self, Color32, RichText};
 use serde::{Deserialize, Serialize};
@@ -74,6 +75,8 @@ pub struct Stage {
     pub next_sharing: Option<Sharing>,
     /// Partage affiché en plein écran.
     fullscreen: Option<ClientId>,
+    /// Partages agrandis à la molette.
+    zooms: HashMap<ClientId, Zoom>,
     /// Où la souris emmène la fenêtre des partages.
     dragged_to: Option<egui::Pos2>,
     /// La fenêtre à part, tant qu'elle est ouverte.
@@ -125,6 +128,7 @@ impl Default for Stage {
             sharing: None,
             next_sharing: None,
             fullscreen: None,
+            zooms: HashMap::new(),
             dragged_to: None,
             window: None,
         }
@@ -434,6 +438,7 @@ impl App {
             v.watching.remove(&id);
         }
         self.textures.remove(&id);
+        self.stage.zooms.remove(&id);
         self.cmd(Command::Unwatch(id));
     }
 
@@ -1105,17 +1110,19 @@ impl App {
         let several = self.stage.order.len() > 1 && self.stage.fullscreen.is_none();
         let painter = ui.painter().clone();
         painter.rect_filled(rect, 8.0, Color32::from_rgb(9, 9, 12));
+        let mut look = self.stage.zooms.get(&id).copied().unwrap_or_default();
+        let zoomed = look.zoom > 1.0;
         let r = ui.interact(
             rect,
             ui.id().with(("stage-tile", id)),
-            // Seule, elle laisse glisser la fenêtre entière.
-            if several {
+            // Seule et entière, elle laisse glisser la fenêtre.
+            if several || zoomed {
                 egui::Sense::click_and_drag()
             } else {
                 egui::Sense::click()
             },
         );
-        if several {
+        if several && !zoomed {
             r.dnd_set_drag_payload(DragTile(id));
         }
 
@@ -1124,13 +1131,36 @@ impl App {
                 let size = tex.size_vec2();
                 let inner = rect.shrink(2.0);
                 let scale = (inner.width() / size.x).min(inner.height() / size.y);
-                let img = egui::Rect::from_center_size(inner.center(), size * scale);
-                painter.image(
-                    tex.id(),
-                    img,
-                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                    Color32::WHITE,
+                if !side {
+                    // La molette sur les commandes du bas règle le volume.
+                    let tools = egui::pos2(rect.right() - 334.0, rect.bottom() - 42.0);
+                    let on_image = |m: &egui::Pos2| m.x < tools.x || m.y < tools.y;
+                    if let Some(m) = r.hover_pos().filter(on_image) {
+                        look.wheel(ui, m - inner.center());
+                    }
+                    if zoomed && r.dragged_by(egui::PointerButton::Primary) {
+                        look.pan += r.drag_delta();
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                    }
+                    look.hold(size * scale * look.zoom, inner.size());
+                    if look.zoom > 1.0 {
+                        self.stage.zooms.insert(id, look);
+                    } else {
+                        self.stage.zooms.remove(&id);
+                    }
+                }
+                let img = egui::Rect::from_center_size(
+                    inner.center() + look.pan,
+                    size * scale * look.zoom,
                 );
+                painter
+                    .with_clip_rect(rect.intersect(ui.clip_rect()))
+                    .image(
+                        tex.id(),
+                        img,
+                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
             }
             None => {
                 painter.text(
@@ -1261,7 +1291,11 @@ impl App {
         if hovered && rect.width() >= 150.0 && rect.height() >= 90.0 {
             let muted = volume <= 0.0;
             let wide = rect.width() >= 320.0;
-            let width = 86.0 + if wide { 188.0 } else { 0.0 } + if several { 52.0 } else { 0.0 };
+            let zoom = Some(look.zoom).filter(|z| *z > 1.0);
+            let width = 86.0
+                + if wide { 188.0 } else { 0.0 }
+                + if several { 52.0 } else { 0.0 }
+                + if zoom.is_some() { 58.0 } else { 0.0 };
             let bar_rect = egui::Rect::from_min_size(
                 egui::pos2(rect.right() - width - 8.0, rect.bottom() - 38.0),
                 egui::vec2(width, 30.0),
@@ -1304,6 +1338,14 @@ impl App {
                 },
             ) {
                 act = TileAct::Fullscreen;
+            }
+            // Agrandie : un clic revient à l'image entière.
+            if let Some(zoom) = zoom {
+                let text = format!("{:.0} %", zoom * 100.0);
+                let text = RichText::new(text).color(Color32::WHITE);
+                if small(ui, text.into(), tr("Revenir à l'image entière")) {
+                    self.stage.zooms.remove(&id);
+                }
             }
             // Qualité du flux.
             let quality = self.textures.get(&id).map(|(tex, _)| tex.size());

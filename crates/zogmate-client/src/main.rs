@@ -18,6 +18,8 @@ mod emoji;
 mod extras;
 #[path = "gui/follow.rs"]
 mod follow;
+#[path = "gui/form.rs"]
+mod form;
 #[path = "gui/gifs.rs"]
 mod gifs;
 #[path = "gui/host.rs"]
@@ -38,6 +40,8 @@ mod overlay;
 mod pictures;
 #[path = "gui/player.rs"]
 mod player;
+#[path = "gui/prefs.rs"]
+mod prefs;
 #[path = "gui/profile.rs"]
 mod profile;
 #[path = "gui/ptt.rs"]
@@ -46,6 +50,8 @@ mod ptt;
 mod raster;
 #[path = "gui/rules.rs"]
 mod rules;
+#[path = "gui/server_ui.rs"]
+mod server_ui;
 #[path = "gui/settings.rs"]
 mod settings;
 #[path = "gui/stage.rs"]
@@ -75,15 +81,13 @@ use zogmate_client::audio::{self, AudioOptions, Controls, TransmitMode};
 use zogmate_client::net;
 use zogmate_client::session::{Command, ConnectParams, Deposit, Event, Session};
 use zogmate_client::sounds::Sound;
+use zogmate_proto::rights;
 use zogmate_proto::{
     BanInfo, Banner, ChannelExtra, ChannelId, ChannelInfo, ChatMessage, ChatTarget, ClientId,
     ClientInfo, ClientMsg, FileInfo, Permissions, Role, RoleStyle, ServerMsg, ServerSettings,
 };
 
 /// Onglet « Mon profil » des réglages.
-const TAB_PROFILE: usize = 6;
-const TAB_KEYS: usize = 7;
-const TAB_OVERLAY: usize = 8;
 /// Lignes gardées par conversation.
 const MAX_LINES: usize = 300;
 /// Taille maximale des images affichées automatiquement dans le chat.
@@ -244,6 +248,14 @@ struct ServerView {
     /// Dernier changement de canal de ma part.
     moved_at: Option<Instant>,
     silences: HashMap<ChannelId, zogmate_proto::ChannelSilence>,
+    /// Droits de chaque rôle (vide : serveur d'avant le protocole 16).
+    role_rights: HashMap<zogmate_proto::RoleKey, zogmate_proto::rights::Rights>,
+    /// Administrateurs, invités et droits propres à chaque canal.
+    accesses: HashMap<ChannelId, zogmate_proto::rights::Access>,
+    /// Personnes rendues muettes.
+    muzzled: HashSet<ClientId>,
+    /// Qui a un rôle, connecté ou non (réponse à une demande).
+    staff: Option<Vec<zogmate_proto::rights::Staff>>,
     /// Qui regarde chaque partage d'écran, si le serveur le dit.
     viewers: HashMap<ClientId, Vec<ClientId>>,
     /// Le serveur connaît le protocole 14 : sondages, évènements, et partage
@@ -403,22 +415,6 @@ enum Dialog {
         permanent: bool,
         text_only: bool,
     },
-    EditChannel {
-        channel: ChannelId,
-        name: String,
-        topic: String,
-        /// Le canal a déjà un mot de passe.
-        protected: bool,
-        /// Changer (ou retirer) le mot de passe.
-        change_password: bool,
-        password: String,
-        /// Nombre de places, vide pour illimité.
-        limit: String,
-        text_only: bool,
-        banner: chat::BannerEdit,
-        about: String,
-        rule: rules::RuleEdit,
-    },
     ChannelPassword {
         channel: ChannelId,
         password: String,
@@ -444,7 +440,6 @@ enum Dialog {
         text: String,
         hash: String,
     },
-    Bans,
     AddFriend(String),
     EditFavorite {
         /// Adresse d'origine quand on modifie un favori existant.
@@ -459,13 +454,6 @@ enum Dialog {
         identity: String,
         name: String,
     },
-    /// Réglages du serveur (administrateur) et onglet affiché.
-    ServerSettings(
-        Box<ServerSettings>,
-        usize,
-        chat::BannerEdit,
-        Option<Box<rules::Extra>>,
-    ),
     Poke {
         client: ClientId,
         message: String,
@@ -545,6 +533,10 @@ struct App {
     pending_host_connect: Option<String>,
     open_settings_after_join: bool,
     settings_tab: usize,
+    /// Réglages du serveur ou d'un canal, ouverts.
+    desk: Option<Box<server_ui::ServerEdit>>,
+    room: Option<Box<server_ui::ChannelEdit>>,
+    desk_tab: usize,
     wordmark: [egui::TextureHandle; 2],
     extras: extras::Extras,
     calls: calls::Calls,
@@ -626,6 +618,11 @@ impl App {
             0.0
         });
         controls.set_sfx_voice(settings.sound_voice, i18n::lang() == i18n::Lang::En);
+        controls.set_quiet(
+            settings.quiet_deaf,
+            settings.quiet_live,
+            settings.quiet_full,
+        );
         controls.set_voice_volume(settings.voice_volume);
         let my_identity = net::load_or_create_identity(&net::config_dir())
             .map(|(cert, _)| zogmate_proto::identity_of(&cert))
@@ -687,7 +684,10 @@ impl App {
             host_polled: Instant::now(),
             pending_host_connect: None,
             open_settings_after_join: false,
-            settings_tab: 0,
+            settings_tab: prefs::PROFILE,
+            desk: None,
+            room: None,
+            desk_tab: 0,
             wordmark,
             extras: extras::Extras::default(),
             calls: calls::Calls::default(),
@@ -898,9 +898,7 @@ impl App {
                 file,
             } => {
                 self.ensure_image(&file);
-                if let Dialog::ServerSettings(_, _, banner, _)
-                | Dialog::EditChannel { banner, .. } = &mut self.dialog
-                {
+                if let Some(banner) = self.desk_banner() {
                     banner.set_image(file);
                 }
             }
@@ -918,9 +916,7 @@ impl App {
                     .join("cache")
                     .join("icone-serveur.png");
                 let _ = std::fs::copy(source, cached);
-                if let Dialog::ServerSettings(settings, ..) = &mut self.dialog {
-                    settings.icon = Some(file.id.clone());
-                }
+                self.desk_icon(&file.id);
                 self.pending_icon = Some(file.id);
             }
             Event::DownloadDone { id, file, path } => {
@@ -968,11 +964,13 @@ impl App {
             Event::ShareStarted => {
                 if let Some(v) = &mut self.view {
                     v.sharing = true;
+                    self.controls.live.store(true, Ordering::Relaxed);
                 }
             }
             Event::ShareStopped { error } => {
                 if let Some(v) = &mut self.view {
                     v.sharing = false;
+                    self.controls.live.store(false, Ordering::Relaxed);
                 }
                 self.stage.sharing = None;
                 self.stage.next_sharing = None;
@@ -1108,6 +1106,10 @@ impl App {
                 marks: HashMap::new(),
                 moved_at: None,
                 silences: HashMap::new(),
+                role_rights: HashMap::new(),
+                accesses: HashMap::new(),
+                muzzled: HashSet::new(),
+                staff: None,
                 custom_roles: Vec::new(),
                 role_keys: HashMap::new(),
                 channel_rules: HashMap::new(),
@@ -1230,6 +1232,12 @@ impl App {
             ServerMsg::ChannelSilences(list) => {
                 v.silences = list.into_iter().map(|s| (s.channel, s)).collect();
             }
+            ServerMsg::RoleRights(list) => v.role_rights = list.into_iter().collect(),
+            ServerMsg::ChannelAccesses(list) => {
+                v.accesses = list.into_iter().map(|a| (a.channel, a.access)).collect();
+            }
+            ServerMsg::Muzzled(list) => v.muzzled = list.into_iter().collect(),
+            ServerMsg::Staff(list) => v.staff = Some(list),
             ServerMsg::ScreenEnded { sharer } => {
                 v.watching.remove(&sharer);
                 self.textures.remove(&sharer);
@@ -1605,14 +1613,7 @@ impl App {
             });
         }
         if let Some(s) = server_settings {
-            let banner = self
-                .view
-                .as_ref()
-                .map(|v| chat::BannerEdit::new(v.banner.as_ref()))
-                .unwrap_or_default();
-            let extra = self.view.as_ref().filter(|v| v.social);
-            let extra = extra.map(|v| Box::new(rules::Extra::new(v)));
-            self.dialog = Dialog::ServerSettings(Box::new(s), 0, banner, extra);
+            self.show_server_desk(s);
         }
         if close_reading && let Some(channel) = self.view.as_ref().map(|v| v.my_channel()) {
             self.send(ClientMsg::ReadChannel {
@@ -1918,13 +1919,13 @@ impl App {
             return;
         };
         let Some(v) = &self.view else { return };
-        if matches!(target, ChatTarget::Channel(c) if v.text_off(c)) {
-            self.toast(tr("Les messages sont désactivés dans ce canal"), true);
+        if let Some(why) = v.text_closed(v.tab) {
+            self.toast(why, true);
             return;
         }
-        if !v.perms.upload {
+        if !v.may_at(v.tab, rights::UPLOAD) {
             self.toast(
-                tr("L'envoi de fichiers est désactivé sur ce serveur."),
+                tr("Votre rôle ne permet pas d'envoyer de fichier ici"),
                 true,
             );
             return;
@@ -2030,10 +2031,7 @@ impl eframe::App for App {
         }
 
         self.focused = ctx.input(|i| i.focused);
-        let silent = self
-            .view
-            .as_ref()
-            .is_some_and(|v| v.silence(v.my_channel()).voice);
+        let silent = self.view.as_ref().is_some_and(|v| v.unheard().is_some());
         self.controls.silenced.store(silent, Ordering::Relaxed);
         if std::mem::take(&mut self.confirm_leave) && self.view.is_some() {
             self.dialog = Dialog::ConfirmLeave;
@@ -2071,6 +2069,8 @@ impl eframe::App for App {
         self.ui_card(ctx);
         self.ui_viewer(ctx);
         self.ui_settings(ctx);
+        self.ui_server_desk(ctx);
+        self.ui_channel_desk(ctx);
         self.ui_dialog(ctx);
         self.ui_share_picker(ctx);
         self.ui_poke_banner(ctx);
@@ -2670,10 +2670,10 @@ impl App {
 
     fn server_menu(&mut self, ui: &mut egui::Ui) {
         let Some(v) = &self.view else { return };
-        let staff = v.perms.ban;
-        let admin = v.my_role() == Role::Admin;
-        let can_create = v.perms.create_channels;
-        let v_admin = v.perms.manage_channels;
+        let staff = v.may(rights::BAN);
+        let admin = v.may(rights::SERVER | rights::ROLES);
+        let v_admin = v.may(rights::CHANNELS);
+        let can_create = v_admin || v.may(rights::CREATE);
         let address = v.address.clone();
         let name = v.name.clone();
         let web_port = v.web_port;
@@ -2756,8 +2756,7 @@ impl App {
             ui.close();
         }
         if staff && icons::item(ui, icons::BLOCK, tr("Bannissements…")).clicked() {
-            self.send(ClientMsg::ListBans);
-            self.dialog = Dialog::Bans;
+            self.open_server_desk(server_ui::BANS);
             ui.close();
         }
         if admin
@@ -2765,7 +2764,7 @@ impl App {
                 .on_hover_text(tr("Nom, accueil, règlement, rôles et permissions"))
                 .clicked()
         {
-            self.send(ClientMsg::GetSettings);
+            self.open_server_desk(server_ui::IDENTITY);
             ui.close();
         }
         ui.separator();
@@ -2997,7 +2996,7 @@ impl App {
                                         before: None,
                                     });
                                 }
-                                if v.perms.create_channels {
+                                if v.may(rights::CREATE | rights::CHANNELS) {
                                     r.context_menu(|ui| {
                                         if icons::item(ui, icons::ADD, tr("Créer un canal…"))
                                             .clicked()
@@ -3116,7 +3115,7 @@ impl App {
             if round_button(ui, icon, &tip, deaf.then_some(p.red), size).clicked() {
                 actions.push(Action::ToggleDeaf);
             }
-            if v.perms.screen_share {
+            if v.sharing || v.may_in(v.my_channel(), rights::SHARE) {
                 let (icon, tip) = if v.sharing {
                     (icons::SCREEN_STOP, tr("Arrêter le partage d'écran"))
                 } else {
@@ -3229,7 +3228,7 @@ impl App {
             });
         if edit {
             self.settings_open = true;
-            self.settings_tab = TAB_PROFILE;
+            self.settings_tab = prefs::PROFILE;
         }
         for a in actions {
             self.apply_ctx(ctx, a);
@@ -3311,7 +3310,7 @@ impl App {
             Action::OpenLink(link) => self.open_link(link),
             Action::CopyLink(id) => self.copy_link(id),
             Action::CreateSub(parent) => {
-                let admin = self.view.as_ref().is_some_and(|v| v.perms.manage_channels);
+                let admin = self.view.as_ref().is_some_and(|v| v.may(rights::CHANNELS));
                 self.dialog = Dialog::CreateChannel {
                     parent: Some(parent),
                     name: String::new(),
@@ -3322,7 +3321,7 @@ impl App {
             }
             Action::DeleteChannel(ch) => self.send(ClientMsg::DeleteChannel { channel: ch }),
             Action::CreateRoot => {
-                let admin = self.view.as_ref().is_some_and(|v| v.perms.manage_channels);
+                let admin = self.view.as_ref().is_some_and(|v| v.may(rights::CHANNELS));
                 self.dialog = Dialog::CreateChannel {
                     parent: None,
                     name: String::new(),
@@ -3332,24 +3331,7 @@ impl App {
                 }
             }
             Action::EditChannel(ch) => {
-                if let Some(v) = &self.view
-                    && let Some(c) = v.channels.get(&ch)
-                {
-                    let custom = v.custom.get(&ch);
-                    self.dialog = Dialog::EditChannel {
-                        channel: ch,
-                        name: c.name.clone(),
-                        topic: c.topic.clone(),
-                        protected: c.has_password,
-                        change_password: false,
-                        password: String::new(),
-                        limit: c.max_clients.map(|n| n.to_string()).unwrap_or_default(),
-                        text_only: custom.is_some_and(|c| c.text_only),
-                        banner: chat::BannerEdit::new(custom.and_then(|c| c.banner.as_ref())),
-                        about: v.abouts.get(&ch).cloned().unwrap_or_default(),
-                        rule: rules::RuleEdit::new(v, ch),
-                    };
-                }
+                self.open_channel_desk(ch);
             }
             Action::MoveChannel {
                 channel,
@@ -3526,327 +3508,6 @@ impl App {
         }
     }
 
-    fn ui_settings(&mut self, ctx: &egui::Context) {
-        if !self.settings_open {
-            return;
-        }
-        if self.devices.is_none() {
-            self.devices = Some(audio::device_names());
-        }
-        let mut open = true;
-        let mut changed = false;
-        let mut theme_changed = false;
-        let mut preview: Option<Sound> = None;
-        let connected = self.view.is_some();
-        let mut tab = self.settings_tab;
-        let size = egui::vec2(
-            (ctx.screen_rect().width() - 80.0).clamp(520.0, 860.0),
-            (ctx.screen_rect().height() - 110.0).clamp(300.0, 620.0),
-        );
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !self.keys.capturing() {
-            open = false;
-        }
-        egui::Window::new(tr("Réglages"))
-            .title_bar(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .collapsible(false)
-            .resizable(false)
-            .fixed_size(size)
-            .show(ctx, |ui| {
-              ui.horizontal(|ui| {
-                  ui.label(bold(tr("Réglages"), 18.0));
-                  ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                      if icons::button(ui, icons::CLOSE, tr("Fermer")).clicked() {
-                          open = false;
-                      }
-                  });
-              });
-              ui.separator();
-              ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(170.0);
-                    ui.spacing_mut().item_spacing.y = 4.0;
-                    for (i, label) in [(TAB_PROFILE, tr("Mon profil")), (0, tr("Apparence")), (1, tr("Sons")), (2, tr("Voix et micro")), (TAB_KEYS, tr("Raccourcis")), (TAB_OVERLAY, tr("Overlay")), (3, tr("Partage d'écran")), (4, tr("Tchat et pokes")), (5, tr("Mes appareils"))] {
-                        let text = if tab == i { bold(label, 14.5) } else { RichText::new(label).color(pal().dim).size(14.5) };
-                        let b = egui::Button::new(text).min_size(egui::vec2(170.0, 34.0));
-                        if tinted(ui, true, ghost(tab == i), b).clicked() {
-                            tab = i;
-                        }
-                    }
-                });
-                ui.add_space(6.0);
-              egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(size.y).show(ui, |ui| {
-              // La zone hérite de la disposition horizontale : on repart en colonne.
-              ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                ui.set_width(ui.available_width() - 8.0);
-                let s = &mut self.settings;
-                if tab == 0 {
-                ui.heading(tr("Langue"));
-                ui.horizontal(|ui| {
-                    for (id, label) in [("auto", tr("Langue du système")), ("fr", "Français"), ("en", "English")] {
-                        if ui.selectable_label(s.language == id, label).clicked() && s.language != id {
-                            s.language = id.to_string();
-                            i18n::set(&s.language);
-                            changed = true;
-                        }
-                    }
-                });
-                ui.add_space(10.0);
-                ui.heading(tr("Apparence"));
-                ui.horizontal_wrapped(|ui| {
-                    for t in &theme::THEMES {
-                        let selected = s.theme == t.id;
-                        let (rect, r) = ui.allocate_exact_size(egui::vec2(96.0, 54.0), egui::Sense::click());
-                        ui.painter().rect_filled(rect, 8.0, t.chat);
-                        ui.painter().rect_filled(
-                            egui::Rect::from_min_size(rect.min, egui::vec2(12.0, 54.0)),
-                            egui::CornerRadius { nw: 8, sw: 8, ne: 0, se: 0 },
-                            t.rail,
-                        );
-                        ui.painter().rect_filled(
-                            egui::Rect::from_min_size(rect.min + egui::vec2(12.0, 0.0), egui::vec2(26.0, 54.0)),
-                            0.0,
-                            t.panel,
-                        );
-                        ui.painter().circle_filled(rect.min + egui::vec2(50.0, 16.0), 6.0, t.accent);
-                        ui.painter().text(
-                            rect.min + egui::vec2(44.0, 38.0),
-                            egui::Align2::LEFT_CENTER,
-                            tr(t.name),
-                            egui::FontId::proportional(11.0),
-                            t.text,
-                        );
-                        ui.painter().rect_stroke(
-                            rect,
-                            8.0,
-                            egui::Stroke::new(2.0_f32, if selected { pal().accent } else { pal().line }),
-                            egui::StrokeKind::Inside,
-                        );
-                        if r.on_hover_text(tr(t.name)).clicked() && !selected {
-                            s.theme = t.id.to_string();
-                            theme_changed = true;
-                            changed = true;
-                        }
-                    }
-                });
-                changed |= update_ui::settings_section(ui, &mut s.check_updates, &mut s.auto_update, &mut self.updates);
-
-                }
-                if tab == 1 {
-                ui.heading(tr("Sons de notification"));
-                changed |= ui.checkbox(&mut s.sounds, tr("Activer les sons")).changed();
-                ui.add_enabled_ui(s.sounds, |ui| {
-                    changed |= ui
-                        .add(egui::Slider::new(&mut s.sound_volume, 0.1..=1.5).text(tr("Volume des sons")))
-                        .changed();
-                    changed |= ui
-                        .checkbox(&mut s.sound_presence, tr("Arrivées et départs dans mon canal"))
-                        .changed();
-                    changed |= ui
-                        .checkbox(&mut s.sound_messages, tr("Nouveaux messages"))
-                        .changed();
-                    changed |= ui
-                        .checkbox(&mut s.sound_voice, tr("Une voix annonce les évènements, comme sur TeamSpeak"))
-                        .on_hover_text(tr("Arrivées, départs, micro, son et partages d'écran. Les messages et les pokes gardent leur son."))
-                        .changed();
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(tr("Écouter :")).color(pal().dim).small());
-                        for (sound, label) in [
-                            (Sound::Join, tr("arrivée")),
-                            (Sound::Leave, tr("départ")),
-                            (Sound::Message, "message"),
-                            (Sound::Mention, tr("tag")),
-                            (Sound::Moved, tr("changement de canal")),
-                            (Sound::Mute, tr("micro coupé")),
-                            (Sound::Unmute, tr("micro activé")),
-                            (Sound::Deafen, tr("son coupé")),
-                            (Sound::Undeafen, tr("son activé")),
-                            (Sound::ShareStart, tr("partage d'écran")),
-                            (Sound::Friend, tr("ami")),
-                            (Sound::Poke, "poke"),
-                            (Sound::Ring, tr("appel")),
-                            (Sound::Connected, tr("connexion")),
-                            (Sound::Disconnected, tr("déconnexion")),
-                        ] {
-                            if ui.small_button(label).clicked() {
-                                preview = Some(sound);
-                            }
-                        }
-                    });
-                    if !connected {
-                        ui.label(
-                            RichText::new(tr("L'écoute fonctionne une fois connecté à un serveur."))
-                                .color(pal().dim)
-                                .small(),
-                        );
-                    }
-                });
-
-                }
-                if tab == 2 {
-                ui.heading(tr("Voix"));
-                ui.horizontal(|ui| {
-                    for (mode, label) in [
-                        (TransmitMode::Vad, tr("Détection de la voix")),
-                        (TransmitMode::PushToTalk, tr("Appuyer pour parler")),
-                        (TransmitMode::Continuous, tr("Continu")),
-                    ] {
-                        changed |= ui.selectable_value(&mut s.mode, mode, label).changed();
-                    }
-                });
-                if s.mode == TransmitMode::Vad {
-                    changed |= ui
-                        .add(
-                            egui::Slider::new(&mut s.vad_db, -70..=-10)
-                                .suffix(tr(" dB"))
-                                .text(tr("Seuil de déclenchement")),
-                        )
-                        .changed();
-                    let level = self.controls.input_level_db.load(Ordering::Relaxed);
-                    let frac = ((level + 70) as f32 / 60.0).clamp(0.0, 1.0);
-                    let color = if level > s.vad_db { pal().green } else { Color32::from_gray(110) };
-                    ui.add(egui::ProgressBar::new(frac).fill(color).desired_height(8.0))
-                        .on_hover_text(
-                            tr("Niveau du micro (visible une fois connecté). Vert : vous êtes entendu."),
-                        );
-                }
-                ui.scope(|ui| self.ui_talk_key(ui));
-                let s = &mut self.settings;
-                changed |= ui
-                    .add(profile::percent(&mut s.volume, 2.0).text(tr("Volume général")))
-                    .changed();
-                changed |= ui
-                    .add(profile::percent(&mut s.voice_volume, 2.0).text(tr("Volume de toutes les voix")))
-                    .on_hover_text(tr("Baisse ou monte toutes les personnes d'un coup, sans toucher au son des partages d'écran ni au volume choisi pour chacun."))
-                    .changed();
-
-                ui.add_space(10.0);
-                ui.heading(tr("Périphériques"));
-                ui.label(
-                    RichText::new(tr("Pris en compte à la prochaine connexion.")).color(pal().dim).small(),
-                );
-                if let Some((inputs, outputs)) = &self.devices {
-                    changed |= device_combo(ui, tr("Micro"), &mut s.input_device, inputs);
-                    changed |= device_combo(ui, tr("Sortie"), &mut s.output_device, outputs);
-                }
-                changed |=
-                    ui.checkbox(&mut s.denoise, tr("Suppression du bruit de fond (RNNoise)")).changed();
-                ui.horizontal(|ui| {
-                    ui.label(tr("Qualité de la voix"));
-                    egui::ComboBox::from_id_salt("bitrate")
-                        .selected_text(tf!("{} kbit/s", s.bitrate / 1000))
-                        .show_ui(ui, |ui| {
-                            for (b, label) in [
-                                (24_000, tr("24 kbit/s (économe)")),
-                                (48_000, tr("48 kbit/s (recommandé)")),
-                                (64_000, tr("64 kbit/s (haute qualité)")),
-                                (96_000, tr("96 kbit/s (musique)")),
-                            ] {
-                                changed |= ui.selectable_value(&mut s.bitrate, b, label).changed();
-                            }
-                        });
-                });
-
-                }
-                if tab == 3 {
-                let s = &mut self.settings;
-                ui.heading(tr("Partage d'écran"));
-                ui.horizontal(|ui| {
-                    ui.label(tr("Résolution"));
-                    for (h, label) in [(720, "720p"), (1080, "1080p"), (0, tr("Native"))] {
-                        changed |= ui.selectable_value(&mut s.share_height, h, label).changed();
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.label(tr("Images par seconde"));
-                    for fps in [5, 10, 15, 30, 45, 60] {
-                        changed |=
-                            ui.selectable_value(&mut s.share_fps, fps, fps.to_string()).changed();
-                    }
-                });
-
-                }
-                if tab == 4 {
-                let s = &mut self.settings;
-                ui.heading(tr("Chat"));
-                changed |= ui
-                    .checkbox(&mut s.auto_download_images, tr("Afficher automatiquement les images"))
-                    .changed();
-                changed |= ui.checkbox(&mut s.accept_pokes, tr("Accepter les pokes")).on_hover_text(tr("Décochez pour ne plus être dérangé : personne ne pourra vous poker")).changed();
-                changed |= ui.add_enabled(s.accept_pokes, egui::Checkbox::new(&mut s.poke_shake, tr("Un poke fait trembler la fenêtre"))).changed();
-                changed |= ui.add_enabled(s.accept_pokes, egui::Checkbox::new(&mut s.poke_speech, tr("Lire à voix haute le message d'un poke"))).on_hover_text(tr("Quand celui qui vous poke l'a demandé, son petit mot est lu par la synthèse vocale de ce PC")).changed();
-                ui.add_space(10.0);
-                ui.heading(tr("GIF"));
-                ui.label(RichText::new(tr("La recherche de GIF passe par GIPHY. Laissez vide pour utiliser la clé fournie avec Zogmate, ou collez la vôtre (gratuite sur developers.giphy.com).")).color(pal().dim).small());
-                ui.horizontal(|ui| {
-                    ui.label(tr("Clé GIPHY :"));
-                    changed |= ui.add(egui::TextEdit::singleline(&mut s.giphy_key).char_limit(64).password(true).desired_width(260.0)).changed();
-                    let state = match (zogmate_client::giphy::key(&s.giphy_key), s.giphy_key.trim().is_empty()) {
-                        (Some(_), true) => tr("clé de Zogmate"),
-                        (Some(_), false) => tr("votre clé"),
-                        (None, true) => tr("aucune clé"),
-                        (None, false) => tr("clé invalide"),
-                    };
-                    ui.label(RichText::new(state).color(pal().dim).small());
-                });
-                ui.add_space(10.0);
-                ui.heading(tr("Appels directs"));
-                changed |= ui.checkbox(&mut s.direct_calls, tr("Appels directs entre amis (sans serveur)")).on_hover_text(tr("Ouvre un port sur votre box pour que vos amis puissent vous joindre directement. Seuls vos amis peuvent appeler.")).changed();
-                let (ok, status) = self.calls.status();
-                ui.label(RichText::new(status).color(if ok { pal().green } else { pal().dim }).small());
-                ui.label(RichText::new(tr("Pour appeler : accueil, double-clic sur un ami. La conversation va directement d'un PC à l'autre, chiffrée de bout en bout.")).color(pal().dim).small());
-                }
-                if tab == 5 {
-                    self.ui_account(ui);
-                }
-                if tab == TAB_OVERLAY {
-                    self.ui_overlay_settings(ui);
-                }
-                if tab == TAB_KEYS {
-                    self.ui_keys(ui);
-                }
-                if tab == TAB_PROFILE {
-                    self.ui_profile_settings(ui);
-                }
-              });
-              });
-              });
-            });
-        if theme_changed {
-            theme::apply(ctx, &self.settings.theme);
-        }
-        self.controls
-            .set_sfx_voice(self.settings.sound_voice, i18n::lang() == i18n::Lang::En);
-        if let Some(sound) = preview {
-            self.controls.play(sound);
-        }
-        if changed {
-            self.controls.set_sfx_volume(if self.settings.sounds {
-                self.settings.sound_volume
-            } else {
-                0.0
-            });
-            self.controls.set_mode(self.settings.mode);
-            self.controls
-                .vad_db
-                .store(self.settings.vad_db, Ordering::Relaxed);
-            self.controls.set_volume(self.settings.volume);
-            self.controls.set_voice_volume(self.settings.voice_volume);
-            self.keys.set_ptt(self.settings.ptt_key);
-            self.settings.save();
-        }
-        self.settings_tab = tab;
-        if changed && self.view.is_some() {
-            self.send(ClientMsg::SetPrefs {
-                accept_pokes: self.settings.accept_pokes,
-            });
-        }
-        if !open {
-            self.settings_open = false;
-            self.devices = None;
-        }
-    }
-
     fn ui_dialog(&mut self, ctx: &egui::Context) {
         if matches!(self.dialog, Dialog::None) {
             self.dialog_shown = false;
@@ -3858,15 +3519,13 @@ impl App {
         let mut pending_action: Option<Action> = None;
         let mut friend_code: Option<zogmate_client::friendcode::FriendCode> = None;
         let mut copied_code = false;
-        let mut icon_error: Option<String> = None;
-        let mut pick_banner = false;
         let mut note: Option<&str> = None;
         let mut unlock: Option<(ChannelId, Option<String>)> = None;
         let mut follow: Option<zogmate_proto::MessageLink> = None;
         // Première image de cette boîte : son champ principal prend le focus.
         let first = !std::mem::replace(&mut self.dialog_shown, true);
         let modern = self.view.as_ref().is_some_and(|v| v.modern);
-        let admin = self.view.as_ref().is_some_and(|v| v.perms.manage_channels);
+        let admin = self.view.as_ref().is_some_and(|v| v.may(rights::CHANNELS));
         let modal_frame = egui::Frame::popup(&ctx.style())
             .inner_margin(20)
             .corner_radius(14);
@@ -3875,8 +3534,7 @@ impl App {
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 ui.set_width(match &dialog {
-                    Dialog::ServerSettings(..) => 720.0,
-                    Dialog::Rules { .. } | Dialog::Bans => 520.0,
+                    Dialog::Rules { .. } => 520.0,
                     _ => 460.0,
                 });
                 let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -3962,133 +3620,6 @@ impl App {
                                     permanent: *permanent,
                                 }
                             });
-                            keep = false;
-                        }
-                    }
-                    Dialog::EditChannel {
-                        channel,
-                        name,
-                        topic,
-                        protected,
-                        change_password,
-                        password,
-                        limit,
-                        text_only,
-                        banner,
-                        about,
-                        rule,
-                    } => {
-                        ui.heading(tr("Modifier le canal"));
-                        let social = self.view.as_ref().is_some_and(|v| v.social);
-                        let custom = admin && modern;
-                        let height = ctx.screen_rect().height() - 160.0;
-                        egui::ScrollArea::vertical().max_height(height).auto_shrink([false, true]).show(ui, |ui| {
-                        ui.set_max_width(ui.available_width() - 12.0);
-                        ui.label(tr("Nom"));
-                        emoji::field(ui, "canal", name, 40, "");
-                        ui.label(tr("Sujet (affiché au survol)"));
-                        emoji::field(ui, "sujet", topic, 200, tr("De quoi parle-t-on ici ?"));
-                        if social {
-                            ui.label(tr("Description (panneau « i » à droite)"));
-                            emoji::area(ui, "description", about, zogmate_proto::MAX_CHANNEL_ABOUT, 3);
-                        }
-                        ui.label(tr("Mot de passe"));
-                        if *protected && !*change_password {
-                            ui.horizontal(|ui| {
-                                ui.label(icons::text_sized(
-                                    icons::LOCK,
-                                    tr("Ce canal est protégé."),
-                                    14.0,
-                                    Some(pal().dim),
-                                ));
-                                if ui.button(tr("Changer ou retirer")).clicked() {
-                                    *change_password = true;
-                                }
-                            });
-                        } else {
-                            let hint = if *protected {
-                                tr("Nouveau mot de passe (vide : le retirer)")
-                            } else {
-                                tr("Aucun (laisser vide pour un canal ouvert)")
-                            };
-                            let r = ui.add(
-                                egui::TextEdit::singleline(password)
-                                    .password(true)
-                                    .hint_text(hint)
-                                    .desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)),
-                            );
-                            if r.changed() {
-                                *change_password = true;
-                            }
-                        }
-                        // Les réglages propres aux administrateurs.
-                        if custom {
-                            ui.checkbox(text_only, tr("Canal textuel"))
-                                .on_hover_text(tr("On y écrit sans y entrer. Les personnes présentes sont ramenées dans le canal d'accueil."));
-                        }
-                        if !*text_only {
-                            ui.horizontal(|ui| {
-                                ui.label(tr("Nombre de places (vide : illimité)"));
-                                ui.add(
-                                    egui::TextEdit::singleline(limit)
-                                        .char_limit(4)
-                                        .hint_text(tr("Illimité"))
-                                        .desired_width(70.0).margin(egui::vec2(8.0, 6.0)),
-                                );
-                            });
-                            limit.retain(|c| c.is_ascii_digit());
-                        }
-                        if let Some(v) = self.view.as_ref().filter(|v| v.social) {
-                            rule.ui(ui, v, *text_only);
-                        }
-                        if custom {
-                            ui.separator();
-                            ui.label(bold(tr("Bannière du canal"), 14.0));
-                            ui.label(
-                                RichText::new(tr("Une image de présentation, affichée en haut de la discussion et dans le panneau « i »."))
-                                    .color(pal().dim)
-                                    .small(),
-                            );
-                            pick_banner |= banner.ui(ui, &self.images);
-                        }
-                        });
-                        let valid = !name.trim().is_empty() && banner.valid();
-                        if buttons(ui, tr("Enregistrer"), valid, &mut keep) {
-                            self.send(ClientMsg::EditChannel {
-                                channel: *channel,
-                                name: name.trim().to_string(),
-                                topic: topic.trim().to_string(),
-                                password: Some(password.clone()).filter(|p| !p.is_empty()),
-                                keep_password: !*change_password,
-                                max_clients: limit.parse().ok().filter(|&n: &u32| n > 0),
-                            });
-                            let known = self.view.as_ref().and_then(|v| v.abouts.get(channel));
-                            let wanted = zogmate_proto::clean_text(about, zogmate_proto::MAX_CHANNEL_ABOUT);
-                            if social && known.map_or("", String::as_str) != wanted {
-                                self.send(ClientMsg::SetChannelAbout {
-                                    channel: *channel,
-                                    about: wanted,
-                                });
-                            }
-                            let known = self.view.as_ref().map(|v| rules::RuleEdit::new(v, *channel));
-                            if social && known.as_ref().map(|k| &k.0) != Some(&rule.0) {
-                                self.send(ClientMsg::SetChannelRule(rule.0.clone()));
-                            }
-                            let far = self.view.as_ref().is_some_and(|v| v.far_watch);
-                            if far && known.is_some_and(|k| k.1 != rule.1) {
-                                self.send(ClientMsg::SetChannelSilence(rule.1));
-                            }
-                            let before = self.view.as_ref().and_then(|v| v.custom.get(channel));
-                            let same = before.is_some_and(|c| c.text_only) == *text_only
-                                && chat::BannerEdit::new(before.and_then(|c| c.banner.as_ref()))
-                                    == *banner;
-                            if custom && !same {
-                                self.send(ClientMsg::SetChannelExtra {
-                                    channel: *channel,
-                                    text_only: *text_only,
-                                    banner: banner.wanted(),
-                                });
-                            }
                             keep = false;
                         }
                     }
@@ -4414,75 +3945,6 @@ impl App {
                             keep = false;
                         }
                     }
-                    Dialog::ServerSettings(settings, tab, banner, extra) => {
-                        let texture = settings
-                            .icon
-                            .as_ref()
-                            .and_then(|id| self.icons.get(id))
-                            .and_then(|texture| texture.as_ref());
-                        let mut action = extras::IconAction::None;
-                        let save = extras::server_settings_ui(
-                            ui,
-                            settings,
-                            tab,
-                            &mut keep,
-                            texture,
-                            &mut action,
-                            modern.then_some((&mut *banner, &self.images)),
-                            &mut pick_banner,
-                            extra.as_deref_mut(),
-                        );
-                        match action {
-                            extras::IconAction::None => {}
-                            extras::IconAction::Remove => settings.icon = None,
-                            extras::IconAction::Pick => {
-                                // Essais sans fenêtre de choix de fichier.
-                                #[cfg(debug_assertions)]
-                                let preset = std::env::var_os("ZOGMATE_TEST_ICON").map(PathBuf::from);
-                                #[cfg(not(debug_assertions))]
-                                let preset: Option<PathBuf> = None;
-                                let picked = preset.or_else(|| {
-                                    rfd::FileDialog::new()
-                                        .add_filter(
-                                            tr("Images"),
-                                            &["png", "jpg", "jpeg", "webp", "gif", "bmp"],
-                                        )
-                                        .pick_file()
-                                });
-                                if let Some(source) = picked {
-                                    match extras::prepare_icon(&source) {
-                                        Ok(path) => self.cmd(Command::Upload { kind: Deposit::Icon, path }),
-                                        Err(e) => icon_error = Some(e),
-                                    }
-                                }
-                            }
-                        }
-                        if save {
-                            let mut wanted = (**settings).clone();
-                            wanted.sanitize();
-                            self.send(ClientMsg::UpdateSettings(wanted));
-                            let before = self.view.as_ref().and_then(|v| v.banner.as_ref());
-                            if modern && chat::BannerEdit::new(before) != *banner {
-                                self.send(ClientMsg::SetServerBanner {
-                                    banner: banner.wanted(),
-                                });
-                            }
-                            let before = self.view.as_ref().map(rules::Extra::new);
-                            if let (Some(new), Some(old)) = (extra, before) {
-                                if new.roles != old.roles {
-                                    self.send(ClientMsg::SetCustomRoles { roles: new.roles.clone() });
-                                }
-                                let afk = |e: &rules::Extra| (e.afk, e.afk_minutes, e.afk_channel);
-                                if afk(new) != afk(&old) {
-                                    self.send(ClientMsg::SetAfk {
-                                        minutes: if new.afk { new.afk_minutes } else { 0 },
-                                        channel: new.afk_channel,
-                                    });
-                                }
-                            }
-                            keep = false;
-                        }
-                    }
                     Dialog::WhisperKey { identity, name } => {
                         keep = self.ui_person_key(ui, identity, name);
                     }
@@ -4569,45 +4031,6 @@ impl App {
                             leave = true;
                         }
                     }
-                    Dialog::Bans => {
-                        ui.heading(tr("Bannissements"));
-                        let bans = self.view.as_ref().and_then(|v| v.bans.clone());
-                        match bans {
-                            None => {
-                                ui.spinner();
-                            }
-                            Some(b) if b.is_empty() => {
-                                ui.label(tr("Personne n'est banni."));
-                            }
-                            Some(bans) => {
-                                egui::ScrollArea::vertical()
-                                    .max_height(300.0)
-                                    .show(ui, |ui| {
-                                        for (i, b) in bans.iter().enumerate() {
-                                            ui.horizontal(|ui| {
-                                                if ui.small_button(tr("Lever")).clicked() {
-                                                    self.send(ClientMsg::Unban { index: i as u32 });
-                                                }
-                                                let until = match b.until {
-                                                    Some(u) => tf!("jusqu'au {}", fmt_time(u)),
-                                                    None => tr("définitif").into(),
-                                                };
-                                                let reason = if b.reason.is_empty() {
-                                                    tr("sans motif")
-                                                } else {
-                                                    &b.reason
-                                                };
-                                                ui.label(tf!("{} : {}, par {} ({})", b.nickname, reason, b.by, until));
-                                            });
-                                        }
-                                    });
-                            }
-                        }
-                        ui.add_space(6.0);
-                        if ui.button(tr("Fermer")).clicked() {
-                            keep = false;
-                        }
-                    }
                 }
             });
         // Le règlement doit être accepté ou refusé explicitement.
@@ -4632,9 +4055,6 @@ impl App {
             self.apply_ctx(ctx, Action::ConnectTo(link.address));
             self.chat.after_join = Some((link.tag, link.id));
         }
-        if pick_banner {
-            self.pick_banner();
-        }
 
         if let Some(text) = note {
             self.toast(text, false);
@@ -4644,9 +4064,6 @@ impl App {
         }
         if copied_code {
             self.toast(tr("Code ami copié."), false);
-        }
-        if let Some(e) = icon_error {
-            self.toast(tf!("Image refusée : {}", e), true);
         }
     }
 
@@ -4658,9 +4075,9 @@ impl App {
         }
         let p = pal();
         let (title, sub) = match &self.view {
-            Some(v) if !v.perms.upload => (
+            Some(v) if !v.may_at(v.tab, rights::UPLOAD) => (
                 tr("Envoi de fichiers désactivé").to_string(),
-                tr("Ce serveur n'accepte pas les fichiers.").to_string(),
+                tr("Votre rôle ne permet pas d'envoyer de fichier ici").to_string(),
             ),
             Some(v) => {
                 let dest = match v.tab {
@@ -5062,10 +4479,10 @@ fn device_combo(
     names: &[String],
 ) -> bool {
     let mut changed = false;
-    ui.horizontal(|ui| {
-        ui.label(label);
+    ui.scope(|ui| {
         egui::ComboBox::from_id_salt(label)
-            .width(300.0)
+            .width(280.0)
+            .truncate()
             .selected_text(
                 value
                     .clone()
@@ -5316,15 +4733,6 @@ fn round_button(
     };
     icons::paint(ui.painter(), icon, rect.center(), size * 0.55, ink);
     r.on_hover_text(tip)
-}
-
-/// Fond d'un bouton « fantôme » : transparent, ou relevé s'il est sélectionné.
-fn ghost(selected: bool) -> Color32 {
-    if selected {
-        pal().raised
-    } else {
-        Color32::TRANSPARENT
-    }
 }
 
 /// Bouton à fond coloré qui réagit quand même au survol et au clic (egui
@@ -5781,15 +5189,20 @@ struct DragUser(ClientId);
 
 /// Ai-je le droit de déplacer cette personne (modérateur ou plus, et rang supérieur) ?
 fn can_move(v: &ServerView, c: &ClientInfo) -> bool {
-    v.perms.move_users && v.overcomes(v.perms.move_power, c)
+    v.may(rights::MOVE) && v.overcomes(v.perms.move_power, c)
 }
 
 fn can_kick(v: &ServerView, c: &ClientInfo) -> bool {
-    v.perms.kick && v.overcomes(v.perms.kick_power, c)
+    v.may(rights::KICK) && v.overcomes(v.perms.kick_power, c)
 }
 
 fn can_ban(v: &ServerView, c: &ClientInfo) -> bool {
-    v.perms.ban && v.overcomes(v.perms.ban_power, c)
+    v.may(rights::BAN) && v.overcomes(v.perms.ban_power, c)
+}
+
+/// Puis-je le rendre muet sur tout le serveur, ou lui rendre la parole ?
+fn can_muzzle(v: &ServerView, c: &ClientInfo) -> bool {
+    v.fine() && c.id != v.me && v.may(rights::MUZZLE) && v.overcomes(v.perms.kick_power, c)
 }
 
 /// Menu contextuel d'un utilisateur (arbre des canaux et liste des membres).
@@ -5802,7 +5215,6 @@ fn user_menu(
     actions: &mut Vec<Action>,
 ) {
     let p = pal();
-    let my_role = v.my_role();
     ui.set_max_width(260.0);
     emoji::title(ui, &c.nickname, 14.5);
     ui.label(
@@ -5811,7 +5223,7 @@ fn user_menu(
             .color(p.dim),
     );
     ui.separator();
-    if icons::item(ui, icons::MAIL, tr("Message privé")).clicked() {
+    if v.may(rights::PRIVATE) && icons::item(ui, icons::MAIL, tr("Message privé")).clicked() {
         actions.push(Action::OpenDm(c.id));
         ui.close();
     }
@@ -5823,6 +5235,7 @@ fn user_menu(
         ui.close();
     }
     if v.can_react
+        && v.may(rights::WHISPER)
         && icons::item(ui, icons::KEY, tr("Touche pour chuchoter…"))
             .on_hover_text(tr(
                 "Une touche rien que pour cette personne, gardée d'une fois sur l'autre",
@@ -5832,7 +5245,7 @@ fn user_menu(
         actions.push(Action::WhisperKey(c.id));
         ui.close();
     }
-    if v.perms.poke {
+    if v.may(rights::POKE) {
         let r = ui
             .add_enabled(
                 v.no_poke(c).is_none(),
@@ -5863,7 +5276,9 @@ fn user_menu(
         controls.set_user_volume(c.id, vol);
         ui.data_mut(|d| d.insert_temp(profile::volume_note(), (c.identity.clone(), vol)));
     }
-    if can_move(v, c) || can_kick(v, c) || can_ban(v, c) {
+    channel_menu(ui, v, c, actions);
+    let muzzle = can_muzzle(v, c);
+    if can_move(v, c) || can_kick(v, c) || can_ban(v, c) || muzzle {
         ui.separator();
     }
     if can_move(v, c) {
@@ -5871,7 +5286,7 @@ fn user_menu(
             for target in v
                 .channels
                 .values()
-                .filter(|t| t.id != c.channel && !v.text_only(t.id))
+                .filter(|t| t.id != c.channel && !v.text_only(t.id) && !v.locked_out(t.id))
             {
                 if emoji::item(ui, icons::VOLUME, &target.name).clicked() {
                     actions.push(Action::Move(c.id, target.id));
@@ -5880,9 +5295,23 @@ fn user_menu(
             }
         });
     }
-    if my_role == Role::Admin {
+    if muzzle {
+        let on = v.muzzled.contains(&c.id);
+        if icons::check(ui, icons::MIC_OFF, tr("Muet pour tous"), on)
+            .on_hover_text(tr("Plus personne ne l'entend, sur tout le serveur"))
+            .clicked()
+        {
+            actions.push(Action::Send(ClientMsg::Muzzle {
+                client: c.id,
+                on: !on,
+            }));
+            ui.close();
+        }
+    }
+    if v.may_assign(v.key_of(c)) && c.id != v.me {
         ui.menu_button(icons::text(icons::SHIELD, tr("Rôle")), |ui| {
-            for role in v.role_order().into_iter().rev() {
+            let roles = v.role_order().into_iter().rev();
+            for role in roles.filter(|r| v.may_assign(*r)) {
                 let icon = if v.key_of(c) == role {
                     icons::CHECK
                 } else {
@@ -5901,6 +5330,59 @@ fn user_menu(
     }
     if can_ban(v, c) && icons::danger(ui, icons::BLOCK, tr("Bannir…")).clicked() {
         actions.push(Action::Ban(c.id));
+        ui.close();
+    }
+}
+
+/// Ce que l'administrateur d'un canal peut faire de quelqu'un.
+fn channel_menu(ui: &mut egui::Ui, v: &ServerView, c: &ClientInfo, actions: &mut Vec<Action>) {
+    // Mon canal, ou le sien si je l'administre.
+    let channel = if v.fine() && v.manages(c.channel) {
+        c.channel
+    } else {
+        return;
+    };
+    let boss = v.is_boss(channel, &c.identity);
+    let home = v.is_home(channel);
+    if c.id == v.me || c.role == Role::Admin {
+        return;
+    }
+    ui.separator();
+    let set =
+        |change: &dyn Fn(&mut zogmate_proto::rights::Access, zogmate_proto::rights::Person)| {
+            let mut access = v.access(channel).cloned().unwrap_or_default();
+            for list in [&mut access.admins, &mut access.guests, &mut access.banned] {
+                list.retain(|p| p.identity != c.identity);
+            }
+            let person = zogmate_proto::rights::Person {
+                identity: c.identity.clone(),
+                name: c.nickname.clone(),
+            };
+            change(&mut access, person);
+            Action::Send(ClientMsg::SetChannelAccess(
+                zogmate_proto::rights::ChannelAccess { channel, access },
+            ))
+        };
+    if icons::check(ui, icons::CROWN, tr("Administrateur de ce canal"), boss)
+        .on_hover_text(tr(
+            "Règle ce canal et choisit qui y entre, sans aucun droit sur le reste du serveur",
+        ))
+        .clicked()
+    {
+        actions.push(set(&|a, p| {
+            if !boss {
+                a.admins.push(p);
+            }
+        }));
+        ui.close();
+    }
+    if !home
+        && !boss
+        && icons::danger(ui, icons::BLOCK, tr("Exclure de ce canal"))
+            .on_hover_text(tr("La personne sort du canal et ne peut plus y entrer"))
+            .clicked()
+    {
+        actions.push(set(&|a, p| a.banned.push(p)));
         ui.close();
     }
 }

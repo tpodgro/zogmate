@@ -1,6 +1,7 @@
 //! Réglages « Compte et appareils » : retrouver le même compte (identité,
 //! favoris, amis, préférences) sur plusieurs appareils.
 
+use super::form;
 use super::i18n::tr;
 use super::theme::{bold, pal};
 use super::{App, tinted};
@@ -274,7 +275,6 @@ impl App {
         let p = pal();
         let dim = |text: &str| RichText::new(text).color(p.dim).size(12.5);
         let tag = zogmate_proto::tag_of(&self.my_identity);
-        ui.heading(tr("Mes appareils"));
         ui.label(bold(format!("{}#{tag}", self.settings.nickname), 15.0));
         ui.label(dim(tr(
             "Votre compte vit sur vos appareils, pas sur un serveur : c'est votre identité \
@@ -425,6 +425,7 @@ impl App {
                         .hint_text("XXXXX-XXXXX-XXXXX-XXXXX")
                         .font(egui::TextStyle::Monospace)
                         .char_limit(32)
+                        .margin(egui::vec2(9.0, 6.0))
                         .desired_width(250.0),
                 );
                 let ready = account::normalize_code(&self.account.join_code).is_some();
@@ -471,6 +472,7 @@ impl App {
                 egui::TextEdit::singleline(&mut self.account.password)
                     .password(true)
                     .hint_text(tr("8 caractères au moins"))
+                    .margin(egui::vec2(9.0, 6.0))
                     .desired_width(200.0),
             );
         });
@@ -518,17 +520,17 @@ impl App {
 
         // ---- Synchronisation ----
         ui.add_space(12.0);
-        ui.label(bold(tr("Synchronisation"), 14.5));
         let mut sync = self.settings.sync_devices;
-        if ui
-            .checkbox(&mut sync, tr("Garder mes appareils synchronisés"))
-            .on_hover_text(tr(
+        let changed = form::group(ui, tr("Synchronisation"), |ui| {
+            let label = tr("Garder mes appareils synchronisés");
+            let hint = tr(
                 "Favoris, amis et préférences suivent d'un appareil à l'autre. Les réglages \
                  propres à chaque appareil (micro, haut-parleurs, touche pour parler) restent \
                  séparés.",
-            ))
-            .changed()
-        {
+            );
+            form::toggle(ui, &mut sync, label, hint)
+        });
+        if changed {
             self.settings.sync_devices = sync;
             self.settings.save();
             self.account.sync.lock().unwrap().enabled = sync;
