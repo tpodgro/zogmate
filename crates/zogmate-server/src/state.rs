@@ -14,9 +14,9 @@ use tokio::sync::mpsc;
 use zogmate_proto::card::{Card, CardBody, GOING, MAYBE};
 use zogmate_proto::{
     BanInfo, Banner, BannerRef, ChannelExtra, ChannelId, ChannelInfo, ChannelRule, ChannelSilence,
-    ChatMessage, ChatTarget, ClientId, ClientInfo, CustomRole, FIRST_CUSTOM_ROLE, Marks,
-    Permissions, Profile, Role, RoleKey, RolePerms, ScreenStreamHeader, ServerMsg, ServerSettings,
-    StreamResponse, VoiceUp, ct_eq, sanitize_name,
+    ChatMessage, ChatTarget, ClientId, ClientInfo, CustomRole, FIRST_CUSTOM_ROLE, MAX_CHAT,
+    MAX_CHAT_OLD, Marks, Permissions, Profile, Role, RoleKey, RolePerms, ScreenStreamHeader,
+    ServerMsg, ServerSettings, StreamResponse, VoiceUp, ct_eq, sanitize_name,
 };
 
 /// File d'envoi bornée par client : un client trop lent est déconnecté au
@@ -24,7 +24,9 @@ use zogmate_proto::{
 pub const CLIENT_QUEUE: usize = 1024;
 pub const MAX_NICK: usize = 32;
 pub const MAX_CHANNEL_NAME: usize = 40;
-pub const MAX_CHAT: usize = 2000;
+/// Texte envoyé d'un coup avec l'historique d'un canal : au-delà, les plus
+/// anciens messages restent sur le serveur (une trame tient dans 1 Mo).
+const MAX_HISTORY_TEXT: usize = 600 * 1024;
 /// Images en attente par spectateur avant de sauter jusqu'à la prochaine image clé.
 const VIEWER_QUEUE: usize = 8;
 /// Anti-flood du chat : rafale de 6 messages puis 1 message par seconde.
@@ -199,6 +201,15 @@ impl Inner {
     fn sees(&self, id: ClientId, channel: ChannelId) -> bool {
         self.clients.get(&id).is_some_and(|c| c.sees(channel))
     }
+}
+
+/// Un message épinglé n'est montré que par son début : cinquante messages au
+/// plus long ne tiendraient pas dans une trame.
+fn short_pin(mut m: ChatMessage) -> ChatMessage {
+    if let Some((end, _)) = m.text.char_indices().nth(MAX_CHAT_OLD) {
+        m.text.truncate(end);
+    }
+    m
 }
 
 /// Ce que lit un client trop ancien à la place d'un contenu sensible.
@@ -766,7 +777,8 @@ impl Server {
         }
         if protocol >= V10 {
             out.push(self.extras_msg(&st));
-            let pins = st.store.pins(store::GLOBAL);
+            let pins = st.store.pins(store::GLOBAL).into_iter().map(short_pin);
+            let pins: Vec<ChatMessage> = pins.collect();
             out.extend(Self::traits_msgs(&st, protocol, &pins));
             out.push(ServerMsg::Pins {
                 channel: None,
@@ -998,11 +1010,20 @@ impl Server {
             m.target = ChatTarget::Channel(channel);
             m
         };
-        let messages: Vec<ChatMessage> = st.store.history(&key).into_iter().map(here).collect();
+        let mut messages: Vec<ChatMessage> = st.store.history(&key).into_iter().map(here).collect();
+        let mut room = MAX_HISTORY_TEXT;
+        let kept = messages.iter().rev().take_while(|m| {
+            let fits = m.text.len() <= room;
+            room = room.saturating_sub(m.text.len());
+            fits
+        });
+        let kept = kept.count();
+        messages.drain(..messages.len() - kept);
         let mut out = Vec::new();
         let marks = Self::traits_msgs(st, protocol, &messages);
         if protocol >= V10 {
-            let pins: Vec<ChatMessage> = st.store.pins(&key).into_iter().map(here).collect();
+            let pins = st.store.pins(&key).into_iter().map(here).map(short_pin);
+            let pins: Vec<ChatMessage> = pins.collect();
             out.extend(Self::traits_msgs(st, protocol, &pins));
             out.push(ServerMsg::Pins {
                 channel: Some(channel),
@@ -2117,7 +2138,8 @@ impl Server {
             Seen::Channel(ch) => Some(*ch),
             _ => None,
         };
-        let mut messages = st.store.pins(&key);
+        let pins = st.store.pins(&key).into_iter().map(short_pin);
+        let mut messages: Vec<ChatMessage> = pins.collect();
         for m in &mut messages {
             m.target = channel.map_or(ChatTarget::Server, ChatTarget::Channel);
         }

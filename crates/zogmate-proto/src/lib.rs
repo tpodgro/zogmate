@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 14;
+pub const PROTOCOL_VERSION: u32 = 15;
 /// Plus ancienne version encore acceptée. Une version ne fait qu'ajouter des
 /// messages à la fin des énumérations : la 9 les réactions, le chuchotement
 /// et l'écoute ouverte ; la 10 la modification des messages et du pseudo, les
@@ -29,7 +29,8 @@ pub const PROTOCOL_VERSION: u32 = 14;
 /// et le soundboard ; la 12 les canaux sans messages ou sans voix et les
 /// partages d'écran regardés depuis un autre canal ; la 13 la liste de ceux
 /// qui regardent un partage ; la 14 les sondages, les évènements, et un partage
-/// d'écran qui continue quand on change de canal. Le serveur n'envoie à un client que ce qu'il
+/// d'écran qui continue quand on change de canal ; la 15 des messages plus
+/// longs. Le serveur n'envoie à un client que ce qu'il
 /// comprend, et un client refusé par un serveur plus ancien se reconnecte
 /// avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 8;
@@ -60,10 +61,17 @@ pub const MAX_OPUS_PACKET: usize = 1275;
 /// Taille max d'une trame de contrôle (protection mémoire).
 pub const MAX_CONTROL_FRAME: usize = 1024 * 1024;
 /// Taille max d'un message envoyé par un client (le serveur est plus strict).
-pub const MAX_CLIENT_FRAME: usize = 16 * 1024;
+pub const MAX_CLIENT_FRAME: usize = 64 * 1024;
+/// Le tout premier message, avant de savoir qui parle.
+pub const MAX_HELLO_FRAME: usize = 16 * 1024;
+/// Longueur d'un message du tchat, en caractères.
+pub const MAX_CHAT: usize = 8000;
+/// Celle qu'accepte un serveur d'avant la version 15.
+pub const MAX_CHAT_OLD: usize = 2000;
 
 pub mod card;
 pub mod format;
+pub mod syntax;
 
 use card::{Card, CardBody};
 

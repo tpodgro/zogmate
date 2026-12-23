@@ -3085,3 +3085,45 @@ fn tagging_someone_in_another_channel() {
         assert_eq!((channel, from.as_str()), (open, "Alice"));
     }
 }
+
+/// Un long message passe entier, et un canal qui n'a que ça s'ouvre quand même :
+/// seuls les derniers messages, dans la limite d'une trame, sont envoyés.
+#[test]
+fn long_messages_and_their_history() {
+    let srv = server("longs", |_| {});
+    let long = "🎮".repeat(zogmate_proto::MAX_CHAT);
+    let alice = join(&srv, "Alice");
+    let id = say(&alice, &long);
+    // Au-delà, le serveur coupe.
+    alice.s.msg(ClientMsg::Chat {
+        target: ChatTarget::Channel(alice.channel),
+        text: "é".repeat(zogmate_proto::MAX_CHAT + 50),
+        file: None,
+    });
+    let cut = wait(&alice.s, "message coupé", |ev| match ev {
+        Event::Server(ServerMsg::Chat(m)) => Some(m.text.chars().count()),
+        _ => None,
+    });
+    assert_eq!(cut, zogmate_proto::MAX_CHAT);
+    drop(alice);
+
+    // Soixante messages aussi longs : près de deux mégaoctets.
+    let path = srv.dir.join("data").join("history.jsonl");
+    let lines = std::fs::read_to_string(&path).unwrap();
+    let first = lines.lines().next().unwrap();
+    let mark = format!("\"id\":{id},");
+    assert!(first.contains(&mark));
+    let many: Vec<String> = (0..60)
+        .map(|i| first.replace(&mark, &format!("\"id\":{},", 1000 + i)))
+        .collect();
+    std::fs::write(&path, many.join("\n") + "\n").unwrap();
+    let srv = restart(srv);
+    let bob = connect_as(&srv, "Bob", None, TransmitMode::Vad);
+    let history = wait(&bob, "historique", |ev| match ev {
+        Event::Server(ServerMsg::History { messages, .. }) => Some(messages),
+        _ => None,
+    });
+    assert!((10..60).contains(&history.len()), "{}", history.len());
+    assert_eq!(history.last().unwrap().id, 1059);
+    assert_eq!(history[0].text, long);
+}

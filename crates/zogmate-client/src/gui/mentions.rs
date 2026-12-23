@@ -99,7 +99,7 @@ fn command(text: &str) -> Option<&str> {
 }
 
 /// Remplace des octets du champ `id`, puis y sélectionne `select` (en octets).
-fn rewrite(
+pub(super) fn rewrite(
     ctx: &egui::Context,
     id: egui::Id,
     text: &mut String,
@@ -113,29 +113,6 @@ fn rewrite(
     let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
     state.cursor.set_char_range(Some(range));
     state.store(ctx, id);
-}
-
-/// Entoure la sélection de `mark`, ou l'en débarrasse si elle l'est déjà.
-fn wrap(ctx: &egui::Context, id: egui::Id, text: &mut String, mark: &str) {
-    let Some(range) = egui::TextEdit::load_state(ctx, id).and_then(|s| s.cursor.char_range())
-    else {
-        return;
-    };
-    let range = range.as_sorted_char_range();
-    let byte = |n: usize| text.char_indices().nth(n).map_or(text.len(), |c| c.0);
-    let (a, b) = (byte(range.start), byte(range.end));
-    let n = mark.len();
-    // « *mot* » dans « **mot** » : c'est du gras, pas de l'italique.
-    let marked = text[..a].ends_with(mark)
-        && text[b..].starts_with(mark)
-        && (n > 1 || !text[..a].ends_with("**") || text[..a].ends_with("***"));
-    let inside = text[a..b].to_string();
-    if marked {
-        rewrite(ctx, id, text, a - n..b + n, &inside, a - n..b - n);
-    } else if text.chars().count() + 2 * n <= super::chat::MAX_TEXT {
-        let new = format!("{mark}{inside}{mark}");
-        rewrite(ctx, id, text, a..b, &new, a + n..b + n);
-    }
 }
 
 /// Ce que propose la liste.
@@ -184,11 +161,17 @@ impl Picker {
 
     /// Touches réservées à la liste ouverte, retirées avant que la zone de
     /// texte ne les voie. Vrai si un pseudo est choisi.
-    pub fn keys(&mut self, ui: &egui::Ui, text: &mut String) -> bool {
+    pub fn keys(&mut self, ui: &egui::Ui, text: &mut String, limit: usize) -> bool {
         if let Some(id) = self.field.filter(|id| ui.memory(|m| m.has_focus(*id))) {
             for (key, mark) in SHORTCUTS {
                 if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, key)) {
-                    wrap(ui.ctx(), id, text, mark);
+                    super::style_bar::run(
+                        ui.ctx(),
+                        id,
+                        text,
+                        super::style_bar::Act::Mark(mark),
+                        limit,
+                    );
                 }
             }
         }
@@ -381,7 +364,7 @@ impl Picker {
             Choice::Command(c) => (format!("{}{}", c.2, c.3), c.2.len()),
         };
         let count = text.chars().count() + new.chars().count();
-        if count - text[at..end].chars().count() > super::chat::MAX_TEXT {
+        if count - text[at..end].chars().count() > v.max_text {
             return;
         }
         let caret = at + caret;

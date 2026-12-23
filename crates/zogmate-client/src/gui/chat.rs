@@ -21,7 +21,6 @@ use zogmate_proto::{
 const QUICK_REACTIONS: [&str; 4] = ["👍", "❤️", "😂", "😮"];
 /// Un second clic dans ce délai entre dans le canal au lieu de le lire.
 pub const DOUBLE_CLICK: Duration = Duration::from_millis(500);
-pub const MAX_TEXT: usize = 2000;
 
 /// État du tchat propre à l'affichage.
 #[derive(Default)]
@@ -47,6 +46,13 @@ pub struct ChatUi {
     /// Pseudos proposés après un « @ ».
     mention: super::mentions::Picker,
     mention_edit: super::mentions::Picker,
+    /// Barre de mise en forme de la zone de saisie, et celle d'une modification.
+    style: super::style_bar::StyleBar,
+    style_edit: super::style_bar::StyleBar,
+    /// Hauteur du texte en cours d'écriture, à l'image précédente.
+    input_height: f32,
+    /// Image agrandie par-dessus l'application.
+    pub viewer: Option<super::viewer::Viewer>,
     /// Onglet affiché à l'image précédente.
     shown_tab: Option<ChatTab>,
 }
@@ -219,10 +225,10 @@ fn card_of(m: &ChatMessage, anchor: egui::Rect) -> Action {
 
 /// Message prêt à partir : sans espaces autour, commande (« /quote … »)
 /// remplacée par sa mise en forme.
-pub fn written(text: &str) -> String {
+pub fn written(text: &str, limit: usize) -> String {
     let text = text.trim();
     let full = zogmate_proto::format::expand_command(text);
-    if full.chars().count() > MAX_TEXT {
+    if full.chars().count() > limit {
         return text.to_string();
     }
     full
@@ -653,8 +659,8 @@ impl App {
         let Some((id, text)) = self.chat.editing.take() else {
             return;
         };
-        let text = written(&text);
         let Some(v) = &self.view else { return };
+        let text = written(&text, v.max_text);
         let Some((_, m)) = v.find(id) else { return };
         if text == m.text {
             return;
@@ -1149,6 +1155,7 @@ impl App {
                     ui.add_space(4.0);
                     return;
                 }
+                let limit = self.view.as_ref().map_or(0, |v| v.max_text);
                 let can_mark = self.view.as_ref().is_some_and(|v| v.far_watch);
                 if can_mark {
                     self.chat.next.reminder(ui);
@@ -1207,6 +1214,8 @@ impl App {
                                     }
                                 });
                             }
+                            let area_max = (ui.ctx().screen_rect().height() * 0.35).max(80.0);
+                            let area_max = self.chat.input_height.clamp(28.0, area_max);
                             let tools = 2 + can_mark as u8;
                             let tools_w = 34.0 * f32::from(tools) + 18.0;
                             // Les émojis saisis s'affichent en couleur, comme dans les messages.
@@ -1216,15 +1225,15 @@ impl App {
                             let mut layouter =
                                 |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
                                     let l =
-                                        emoji::layout(ui, text.as_str(), font.clone(), ink, wrap);
+                                        emoji::draft(ui, text.as_str(), font.clone(), ink, wrap);
                                     let galley = l.galley.clone();
                                     laid = Some(l);
                                     galley
                                 };
                             let empty = self.chat_input.is_empty();
-                            let picked = self.chat.mention.keys(ui, &mut self.chat_input);
+                            let picked = self.chat.mention.keys(ui, &mut self.chat_input, limit);
                             let edit = egui::TextEdit::multiline(&mut self.chat_input)
-                                .char_limit(MAX_TEXT)
+                                .char_limit(limit)
                                 .frame(false)
                                 .margin(egui::vec2(4.0, 5.0))
                                 .desired_rows(1)
@@ -1233,8 +1242,19 @@ impl App {
                                     egui::Key::Enter,
                                 )))
                                 .desired_width((ui.available_width() - tools_w).max(60.0))
-                                .layouter(&mut layouter)
-                                .show(ui);
+                                .layouter(&mut layouter);
+                            // Un long message défile au lieu de prendre toute la place.
+                            let edit = egui::ScrollArea::vertical()
+                                .id_salt("saisie")
+                                .max_height(area_max)
+                                .min_scrolled_height(area_max)
+                                .show(ui, |ui| edit.show(ui))
+                                .inner;
+                            let height = edit.response.rect.height();
+                            if height != self.chat.input_height {
+                                self.chat.input_height = height;
+                                ui.ctx().request_repaint();
+                            }
                             if let Some(l) = &laid {
                                 l.paint_clipped(ui, edit.galley_pos, edit.text_clip_rect);
                             }
@@ -1255,6 +1275,8 @@ impl App {
                             if let Some(v) = &self.view {
                                 let text = &mut self.chat_input;
                                 self.chat.mention.show(ui, &r, v, text, picked);
+                                let above = egui::pos2(r.rect.left(), ui.min_rect().top());
+                                self.chat.style.show(ui, &r, above, text, limit);
                             }
                             self.extras.chat_focused = r.has_focus();
                             if r.has_focus() {
@@ -1270,7 +1292,7 @@ impl App {
                             let chosen = self.insert_button(ui, can_upload);
                             send_gif = chosen.gif;
                             if let Some(e) = chosen.emoji {
-                                emoji::insert(ui.ctx(), r.id, &mut self.chat_input, e, MAX_TEXT);
+                                emoji::insert(ui.ctx(), r.id, &mut self.chat_input, e, limit);
                                 self.settings.use_emoji(e);
                                 r.request_focus();
                             }
@@ -1418,8 +1440,10 @@ impl App {
                             let veiled = v.veiled(m.id);
                             let editing = chat.editing.as_mut().filter(|(id, _)| *id == m.id);
                             if let Some((_, text)) = editing {
-                                let picked = chat.mention_edit.keys(ui, text);
-                                let r = emoji::composer(ui, ("modifier", m.id), text, MAX_TEXT);
+                                let picked = chat.mention_edit.keys(ui, text, v.max_text);
+                                let r = emoji::composer(ui, ("modifier", m.id), text, v.max_text);
+                                let above = r.rect.left_top();
+                                chat.style_edit.show(ui, &r, above, text, v.max_text);
                                 chat.mention_edit.show(ui, &r, v, text, picked);
                                 if std::mem::take(&mut chat.edit_focus) {
                                     r.request_focus();
@@ -1729,10 +1753,14 @@ impl App {
                     if file.is_image() && !ready {
                         self.images.remove(&file.id);
                         self.ensure_image(&file);
+                    } else if file.is_image() {
+                        self.view_image(&file);
                     } else {
                         self.open_file(&file);
                     }
                 }
+                FileAct::System => self.open_file(&file),
+                FileAct::Copy => self.copy_image(&file),
                 FileAct::Play => self.play_video(&file),
                 FileAct::Save => self.save_file(&file),
                 FileAct::Volume(v) => {

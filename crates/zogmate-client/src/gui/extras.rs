@@ -15,9 +15,6 @@ use zogmate_client::net;
 use zogmate_client::sounds::Sound;
 use zogmate_proto::{ClientInfo, CustomRole, Role, RolePerms, RoleStyle, ServerSettings};
 
-/// Au-delà, un texte collé part comme fichier `message.txt` (comme sur Discord).
-const LONG_PASTE: usize = 1800;
-
 struct PokeBanner {
     from: String,
     message: String,
@@ -82,7 +79,7 @@ impl App {
     // Suivi à chaque image : barre de titre, tremblement, collage
     // -----------------------------------------------------------------------
 
-    pub(super) fn extras_tick(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+    pub(super) fn extras_tick(&mut self, ctx: &egui::Context) {
         // Les images qu'on ne voit plus sont rendues à la mémoire.
         if self
             .extras
@@ -105,8 +102,7 @@ impl App {
                 let _ = std::fs::remove_dir_all(paste_dir());
             }
             self.extras.titlebar = self.settings.theme.clone();
-            let p = pal();
-            tint_titlebar(frame, p.rail, p.strong, p.dark);
+            tint_titlebars();
         }
 
         // Tremblement de la fenêtre après un poke.
@@ -132,10 +128,13 @@ impl App {
             && !self.settings_open;
         // Un texte très long collé dans le tchat part comme fichier texte.
         if in_chat {
+            // S'il ne tient plus dans un message (comme sur Discord).
+            let limit = self.view.as_ref().map_or(0, |v| v.max_text);
+            let room = limit.saturating_sub(self.chat_input.chars().count());
             let mut long: Option<String> = None;
             ctx.input_mut(|i| {
                 i.events.retain(|e| match e {
-                    egui::Event::Paste(text) if text.chars().count() > LONG_PASTE => {
+                    egui::Event::Paste(text) if text.chars().count() > room => {
                         long = Some(text.clone());
                         false
                     }
@@ -1090,32 +1089,36 @@ ui.label(
 }
 
 // ---------------------------------------------------------------------------
-// Barre de titre de la fenêtre aux couleurs du thème
+// Barres de titre aux couleurs du thème
 // ---------------------------------------------------------------------------
 
 #[cfg(windows)]
-fn tint_titlebar(frame: &eframe::Frame, bg: Color32, text: Color32, dark: bool) {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+pub(super) fn tint_titlebars() {
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
     use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
-    let Ok(handle) = frame.window_handle() else {
-        return;
-    };
-    let RawWindowHandle::Win32(h) = handle.as_raw() else {
-        return;
-    };
-    let hwnd = h.hwnd.get() as windows_sys::Win32::Foundation::HWND;
-    let colorref = |c: Color32| (c.r() as u32) | ((c.g() as u32) << 8) | ((c.b() as u32) << 16);
-    // 20 : mode sombre (Windows 10 et 11). 34, 35, 36 : couleurs de la
-    // bordure, de la barre et du titre (Windows 11 ; ignorés avant).
-    let dark = dark as i32;
-    unsafe {
-        DwmSetWindowAttribute(hwnd, 20, &dark as *const i32 as *const _, 4);
-        for (attr, color) in [(34u32, bg), (35, bg), (36, text)] {
-            let value = colorref(color);
-            DwmSetWindowAttribute(hwnd, attr, &value as *const u32 as *const _, 4);
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::EnumThreadWindows;
+
+    unsafe extern "system" fn tint(hwnd: HWND, _: LPARAM) -> BOOL {
+        let p = pal();
+        let colorref = |c: Color32| (c.r() as u32) | ((c.g() as u32) << 8) | ((c.b() as u32) << 16);
+        // 20 : mode sombre (Windows 10 et 11). 34, 35, 36 : couleurs de la
+        // bordure, de la barre et du titre (Windows 11 ; ignorés avant).
+        let dark = p.dark as i32;
+        unsafe {
+            DwmSetWindowAttribute(hwnd, 20, &dark as *const i32 as *const _, 4);
+            for (attr, color) in [(34u32, p.rail), (35, p.rail), (36, p.strong)] {
+                let value = colorref(color);
+                DwmSetWindowAttribute(hwnd, attr, &value as *const u32 as *const _, 4);
+            }
         }
+        1
+    }
+    // L'application et la fenêtre des partages sont sur ce même fil.
+    unsafe {
+        EnumThreadWindows(GetCurrentThreadId(), Some(tint), 0);
     }
 }
 
 #[cfg(not(windows))]
-fn tint_titlebar(_frame: &eframe::Frame, _bg: Color32, _text: Color32, _dark: bool) {}
+pub(super) fn tint_titlebars() {}

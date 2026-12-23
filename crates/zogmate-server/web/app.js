@@ -63,6 +63,7 @@ const S = {
   cards: new Map(), canCard: false,
   editing: null, goto: 0, highlight: 0, afterJoin: null,
   muted: false, deafened: false, micOk: false,
+  maxText: 2000,
   settings: Object.assign({ mode: 'vad', threshold: -45, pttKey: 'F9', volume: 100, voices: 100, sounds: true, pokes: true, theme: 'zogmate' }, store.get('settings', {})),
   friends: store.get('friends', {}), userVolume: store.get('userVolume', {}),
   showPeople: store.get('showPeople', innerWidth > 1000), sideInfo: store.get('sideInfo', false), peopleTab: 'members',
@@ -182,6 +183,15 @@ const ICONS = {
   sad: 'M480-417q-55 0-103.5 24T299-323q-8 13-2.5 25.5T315-285q8 0 14-4t10-10q24-35 62-52t80-17q42 0 79.5 18t61.5 52q5 6 10.5 9.5T646-285q13 0 19.5-12t-1.5-23q-29-47-78.5-72T480-417Zm146-116q23 0 38.5-15.5T680-587q0-23-15.5-38.5T626-641q-23 0-38.5 15.5T572-587q0 23 15.5 38.5T626-533Zm-292 0q23 0 38.5-15.5T388-587q0-23-15.5-38.5T334-641q-23 0-38.5 15.5T280-587q0 23 15.5 38.5T334-533Zm-10 421.5Q251-143 197-197t-85.5-127Q80-397 80-480t31.5-156Q143-709 197-763t127-85.5Q397-880 480-880t156 31.5Q709-817 763-763t85.5 127Q880-563 880-480t-31.5 156Q817-251 763-197t-127 85.5Q563-80 480-80t-156-31.5ZM480-480Zm241 241q99-99 99-241t-99-241q-99-99-241-99t-241 99q-99 99-99 241t99 241q99 99 241 99t241-99Z',
   love: 'M458.19-144Q447-148 439-156l-53-49Q262-320 171-424.5T80-643q0-90.15 60.5-150.58Q201-854 290-854q51 0 101 24.5t89 80.5q44-56 91-80.5t99-24.5q89 0 149.5 60.42Q880-733.15 880-643q0 114-91 218.5T574-205l-53 49q-8.25 8.38-19.12 12.19Q491-140 480.19-140q-10.8 0-22-4ZM454-683q-27-49-71-80t-93-31q-66 0-108 42.5t-42 108.93q0 57.57 38.88 121.22 38.88 63.66 93 123.5Q326-338 384-286.5q58 51.5 96 86.5 38-34 96-86t112-112.5q54-60.5 93-124.19T820-643q0-66-42.5-108.5T670-794q-50 0-93.5 30.5T504-683q-5 8-11 11.5t-14 3.5q-8 0-14.5-3.5T454-683Zm26 186Z',
   thumb: 'M855-632q24 0 42 18t18 42v81.84q0 7.16 1.5 14.66T915-461L789-171q-8.88 21.25-29.59 36.12Q738.69-120 716-120H272v-512l225-238q13.6-14 32.19-16.5Q547.77-889 565-879q17 10 25.5 27.5t4.2 36.5L556-632h299Zm-523 25v427h397l126-299v-93H482l53-249-203 214ZM139-120q-24.75 0-42.37-17.63Q79-155.25 79-180v-392q0-24.75 17.63-42.38Q114.25-632 139-632h133v60H139v392h133v60H139Zm193-60v-427 427Z',
+  bold: 'M335-200q-25 0-42.5-17.5T275-260v-440q0-25 17.5-42.5T335-760h168q66 0 114.5 42T666-612q0 38-21 70t-56 49v6q43 14 69.5 50t26.5 81q0 68-52.5 112T510-200H335Zm26-76h144q38 0 66-25t28-63q0-37-28-62t-66-25H361v175Zm0-247h136q35 0 60.5-23t25.5-58q0-35-25.5-58.5T497-686H361v163Z',
+  italic: 'M264-199q-16.8 0-28.4-11.64-11.6-11.64-11.6-28.5t11.6-28.36Q247.2-279 264-279h94l139-409H378q-16.8 0-28.4-11.64-11.6-11.64-11.6-28.5t11.6-28.36Q361.2-768 378-768h300q16.8 0 28.4 11.64 11.6 11.64 11.6 28.5t-11.6 28.36Q694.8-688 678-688h-94L445-279h119q16.8 0 28.4 11.64 11.6 11.64 11.6 28.5t-11.6 28.36Q580.8-199 564-199H264Z',
+  underline: 'M230-140q-13 0-21.5-8.5T200-170q0-13 8.5-21.5T230-200h500q13 0 21.5 8.5T760-170q0 13-8.5 21.5T730-140H230Zm93.5-198.5Q267-397 267-497v-302q0-17 12.5-29t29.5-12q17 0 29 12t12 29v302q0 63 34 101t96 38q62 0 96-38t34-101v-302q0-17 12.5-29t29.5-12q17 0 29 12t12 29v302q0 100-56.5 158.5T480-280q-100 0-156.5-58.5Z',
+  strike: 'M504-160q-67 0-125-31t-93-88q-7-12-2.5-25t17.5-20q14-8 29.5-3.5T356-309q26 35 65 54t83 19q46 0 80-28t34-72q0-12-3-24t-7-24q-5-15 2-28.5t22-18.5q14-5 27.5 2.5T679-407q7 17 11 35t4 36q0 75-56.5 125.5T504-160ZM110-490q-13 0-21.5-8.5T80-520q0-13 8.5-21.5T110-550h740q13 0 21.5 8.5T880-520q0 13-8.5 21.5T850-490H110Zm218-120q-15 0-26-11t-11-26q0-70 55-114.5T474-806q48 0 92 18.5t74 55.5q9 11 6.5 25.5T632-684q-13 10-29 8t-27-14q-20-20-46.5-30T474-730q-42 0-74.5 22.5T365-647q0 15-11 26t-26 11Z',
+  code: 'm166-482 176 176q9 9 8.5 21t-9.5 21q-9 9-21.5 9t-21.5-9L101-461q-5-5-7-10t-2-11q0-6 2-11t7-10l200-200q9-9 21.5-9t21.5 9q9 9 9 21.5t-9 21.5L166-482Zm628 0L618-658q-9-9-8.5-21t9.5-21q9-9 21.5-9t21.5 9l197 197q5 5 7 10t2 11q0 6-2 11t-7 10L659-261q-9 9-21 8.5t-21-9.5q-9-9-9-21.5t9-21.5l177-177Z',
+  codeBlock: 'm330-480 70-70q9-9 9-22t-9-22q-9-9-21.83-9-12.84 0-22.17 9l-93 93q-5 5-7 10.13-2 5.14-2 11 0 5.87 2 10.87 2 5 7 10l94 94q9.33 9 22.17 9 12.83 0 21.83-9 9-9 9-22t-9-22l-71-71Zm300 0-71 71q-9 9-9 22t9 22q9 9 21.83 9 12.84 0 22.17-9l94-94q5-5 7-10.13 2-5.14 2-11 0-5.87-2-10.87-2-5-7-10l-94-94q-4-5-10-7t-12-2q-6 0-11.5 2t-10.17 6.8q-9.33 9.6-9.33 22.4 0 12.8 9 21.8l71 71ZM180-120q-24 0-42-18t-18-42v-600q0-24 18-42t42-18h600q24 0 42 18t18 42v600q0 24-18 42t-42 18H180Zm0-60h600v-600H180v600Zm0-600v600-600Z',
+  quote: 'm275-287 67-115q-5 1-11 1.5t-11 .5q-66 0-113-47t-47-113q0-66 47-113t113-47q66 0 113 47t47 113q0 21-5.5 41T458-480L329-255q-4 8-11.5 11.5T302-240q-18 0-27-15.5t0-31.5Zm360 0 67-115q-5 1-11 1.5t-11 .5q-66 0-113-47t-47-113q0-66 47-113t113-47q66 0 113 47t47 113q0 21-5.5 41T818-480L689-255q-4 8-11.5 11.5T662-240q-18 0-27-15.5t0-31.5Z',
+  ink: 'M110 0Q97 0 88.5-8.5T80-30v-100q0-13 8.5-21.5T110-160h740q13 0 21.5 8.5T880-130v100q0 13-8.5 21.5T850 0H110Zm161-280q-19 0-29-15.5t-3-32.5l192-488q5-11 14-17.5t20-6.5h30q11 0 20 6.5t14 17.5l192 489q7 17-3.5 32T689-280q-11 0-20-6t-13-17l-48-127H352l-49 128q-4 10-12.5 16t-19.5 6Zm105-214h208L482-765h-4L376-494Z',
+  marker: 'M140 0q-25 0-42.5-18T80-61q0-25 18-42.5t43-17.5h679q25 0 42.5 17.5T880-61q0 25-18 43T819 0H140Zm441-474L466-589 284-407l115 115 182-182Zm-72-158 115 115 186-186-115-115-186 186Zm-64-21 200 200-194 194q-19 19-52.5 19T346-259l-11-11-25 25q-8 8-19.5 13t-23.5 5h-94q-10 0-13.5-9.5T163-253l94-94-4-4q-22-22-21.5-55.5T254-462l191-191Zm0 0 210-210q17-17 43-17t43 17l112 112q17 17 16.5 45.5T852-660L645-453 445-653Z',
   tv: 'M140-200q-24 0-42-18t-18-42v-520q0-24 18-42t42-18h680q24 0 42 18t18 42v520q0 24-18 42t-42 18H630v50q0 12.75-8.62 21.37Q612.75-120 600-120H360q-12.75 0-21.37-8.63Q330-137.25 330-150v-50H140Zm0-60h680v-520H140v520Zm0 0v-520 520Z',
 };
 function icon(name, size = 16, cls = '', tip = '') {
@@ -265,6 +275,7 @@ let audio = null; // AudioContext, créé au premier clic (exigence des navigate
 // plus de sa mélodie. [matière, fréquence de départ, d'arrivée, début, durée, force]
 const SOUNDS = {
   connect: [['soft', 261.63, 261.63, 0, 620, 0.55], ['bell', 523.25, 523.25, 0, 420, 0.7], ['bell', 783.99, 783.99, 120, 420, 0.7], ['bell', 1046.5, 1046.5, 240, 560, 0.8]],
+  disconnect: [['bell', 783.99, 783.99, 0, 300, 0.75], ['bell', 523.25, 523.25, 130, 320, 0.75], ['bell', 349.23, 349.23, 260, 520, 0.8], ['soft', 174.61, 130.81, 260, 560, 0.8]],
   join: [['wood', 392, 392, 0, 90, 1], ['wood', 659.25, 659.25, 110, 190, 1]],
   leave: [['air', 1500, 320, 0, 240, 0.8], ['soft', 170, 95, 190, 210, 1.3]],
   moved: [['air', 500, 3800, 0, 230, 1], ['wood', 880, 880, 200, 90, 0.6]],
@@ -289,7 +300,7 @@ const TIMBRES = {
 };
 // Ce que dit la voix à la place du son, quand on l'a choisie.
 const SPOKEN = {
-  connect: 'Connecté', join: "Quelqu'un arrive", leave: "Quelqu'un est parti", moved: 'Canal changé', mute: 'Micro coupé',
+  connect: 'Connecté', disconnect: 'Déconnecté', join: "Quelqu'un arrive", leave: "Quelqu'un est parti", moved: 'Canal changé', mute: 'Micro coupé',
   unmute: 'Micro activé', deafen: 'Son coupé', undeafen: 'Son activé', share: "Partage d'écran",
 };
 function renderSound(layers, rate) {
@@ -387,6 +398,7 @@ function lost() {
   const channel = me && S.channels.get(me.channel);
   if (!S.resume) {
     S.resume = { attempt: 0, channel: channel ? channel.name : null };
+    beep('disconnect');
     toast('Connexion perdue, reconnexion en cours…', { error: true });
   }
   const r = S.resume;
@@ -402,6 +414,8 @@ function lost() {
 }
 
 function leave(reason) {
+  // Une connexion perdue a déjà fait entendre le sien.
+  if (!$('app').hidden && !S.resume) beep('disconnect');
   S.closing = true;
   if (S.resume) { clearTimeout(S.resume.timer); S.resume = null; }
   if (S.ws) { try { S.ws.close(); } catch { /* déjà fermé */ } }
@@ -414,6 +428,7 @@ function leave(reason) {
   $('login').hidden = false;
   setNav(true); S.peopleOver = false; letSleep();
   $('modal').hidden = true;
+  if ($('enlarged')) $('enlarged').remove();
   const err = $('login-error');
   err.hidden = !reason;
   err.textContent = reason || '';
@@ -745,6 +760,9 @@ function answerFriend(id, accept) {
 
 function onWelcome(v) {
   S.me = v.your_id;
+  // Un serveur d'avant la version 15 coupe les messages plus tôt.
+  S.maxText = v.protocol >= 15 ? 8000 : 2000;
+  $('chat-input').maxLength = S.maxText;
   S.serverName = v.server_name;
   S.channels = new Map(v.channels.map((c) => [c.id, c]));
   S.clients = new Map(v.clients.map((c) => [c.id, c]));
@@ -2417,6 +2435,10 @@ const COMMANDS = [
   ['gras', 'bold', '**', '**', 'Gras (Ctrl+B)'], ['italique', 'italic', '*', '*', 'Italique (Ctrl+I)'],
   ['souligne', 'underline', '__', '__', 'Souligné (Ctrl+U)'], ['barre', 'strike', '~~', '~~', 'Barré'],
 ];
+// Couleurs : [sorte, fin, déjà prise ?, une lettre de style par couleur].
+const INKS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'gray'];
+const PAINTS = [['c', '[/c]', /[0-7]/, '01234567'], ['bg', '[/bg]', /[A-H]/, 'ABCDEFGH']];
+const PAINT = new RegExp(`^\\[(c|bg)=(${INKS.join('|')})\\]`);
 const WORD = /[\p{L}\p{N}]/u;
 // « /quote texte » devient « > texte ».
 function expandCommand(text) {
@@ -2424,7 +2446,7 @@ function expandCommand(text) {
   const c = m && COMMANDS.find((x) => x[0] === m[1].toLowerCase() || x[1] === m[1].toLowerCase());
   if (!c) return text;
   const full = c[3] ? c[2] + m[2] + c[3] : m[2].split('\n').map((l) => c[2] + l).join('\n');
-  return [...full].length > 2000 ? text : full;
+  return [...full].length > S.maxText ? text : full;
 }
 // Blocs d'un message : { kind: 'text' | 'quote' | 'code', runs: [[texte, styles]] }.
 function formatText(text) {
@@ -2451,8 +2473,9 @@ function formatText(text) {
     if (!code.trim()) break;
     lines(rest.slice(0, a));
     const nl = code.indexOf('\n');
-    if (nl >= 0 && code.slice(nl).trim() && /^[\p{L}\p{N}]*$/u.test(code.slice(0, nl).trim())) code = code.slice(nl + 1);
-    out.push({ kind: 'code', runs: [[code.trimEnd(), '']] });
+    let lang = '';
+    if (nl >= 0 && code.slice(nl).trim() && /^[\p{L}\p{N}+#-]*$/u.test(code.slice(0, nl).trim())) { lang = code.slice(0, nl).trim(); code = code.slice(nl + 1); }
+    out.push({ kind: 'code', lang, runs: [[code.trimEnd(), '']] });
     rest = rest.slice(b + 3);
   }
   lines(rest);
@@ -2463,7 +2486,9 @@ function inlineRuns(text) {
   const kept = [];
   for (const m of text.matchAll(/`(?=[^`]*[^`\s][^`]*`)[^`]+`/g)) kept.push([m.index, m.index + m[0].length, true]);
   for (const m of text.matchAll(webLinks())) {
-    const end = m.index + trimLink(m[0]).length;
+    let end = m.index + trimLink(m[0]).length;
+    // La fin d'une couleur collée à une adresse n'en fait pas partie.
+    for (const [, close] of PAINTS) { const i = text.slice(m.index, end).indexOf(close.slice(0, -1)); if (i >= 0) end = m.index + i; }
     if (!kept.some(([a, b]) => a < end && m.index < b)) kept.push([m.index, end, false]);
   }
   kept.sort((a, b) => a[0] - b[0]);
@@ -2493,6 +2518,15 @@ function inlineRuns(text) {
     }
     return -1;
   };
+  const find = (from, end, close) => {
+    for (let at = from; ;) {
+      const i = text.indexOf(close, at);
+      if (i < 0 || i + close.length > end) return -1;
+      const k = keptAt(i);
+      if (!k) return i;
+      at = k[1];
+    }
+  };
   const walk = (start, end, style) => {
     let at = start, from = start;
     const dead = new Set();
@@ -2501,6 +2535,17 @@ function inlineRuns(text) {
       if (k) {
         if (k[2]) { push(from, at, style); push(k[0] + 1, k[1] - 1, style + 'c'); from = k[1]; }
         at = k[1];
+        continue;
+      }
+      const paint = text[at] === '[' && PAINT.exec(text.slice(at, at + 12));
+      if (paint && at + paint[0].length <= end) {
+        const [, close, taken, codes] = PAINTS[paint[1] === 'c' ? 0 : 1], after = at + paint[0].length;
+        let stop = -1;
+        if (!taken.test(style) && !dead.has(close)) { stop = find(after, end, close); if (stop < 0) dead.add(close); }
+        if (stop < 0) { at = after; continue; }
+        push(from, at, style);
+        walk(after, stop, style + codes[INKS.indexOf(paint[2])]);
+        at = from = stop + close.length;
         continue;
       }
       const mark = MARKS.find(([m]) => text.startsWith(m, at) && at + m.length <= end);
@@ -2518,17 +2563,124 @@ function inlineRuns(text) {
   walk(0, text.length, '');
   return out;
 }
+// --- Blocs de code : mêmes règles que `syntax.rs` du protocole ------------------------------------
+const FAMILIES = [
+  { names: 'rust rs javascript js jsx typescript ts tsx java kotlin kt c h cpp c++ cc hpp cs c# csharp go golang swift dart scala php json css scss', line: ['//'], block: [['/*', '*/']],
+    words: 'abstract as async await base break case catch class const constexpr continue crate debugger default defer def delete do dyn echo else enum explicit export extends extern false final finally fn for foreach friend from fun func function global go goto if impl implements import in inline instanceof interface internal is let loop match mod module move mut mutable namespace new nil null nullptr operator out override package private protected pub public range readonly record ref return sealed select self sizeof static struct super switch template this throw throws trait true try type typedef typename typeof undefined union unsafe use using val var virtual volatile when where while with yield' },
+  { names: 'python py ruby rb elixir ex r julia jl', line: ['#'], block: [['"""', '"""'], ["'''", "'''"]],
+    words: 'and as assert async await begin break case class continue def del do elif else elsif end ensure except False finally for from function global if import in is lambda let match module new next nil None nonlocal not or pass raise redo rescue retry return self super then True true false try undef unless until using when while with yield' },
+  { names: 'bash sh shell zsh console powershell ps1 dockerfile docker makefile make yaml yml toml ini conf nginx', line: ['#'], block: [],
+    words: 'case do done elif else esac export fi for function if in local param return select set source then trap unset until while true false null yes no on off FROM RUN CMD COPY ADD ENV ARG WORKDIR EXPOSE ENTRYPOINT USER VOLUME sudo echo cd' },
+  { names: 'sql mysql postgres postgresql sqlite lua haskell hs', line: ['--'], block: [['/*', '*/']], any: true,
+    words: 'add all alter and as asc begin between by case column commit constraint create cross database default delete desc distinct do drop else elseif end exists false for foreign from full function group having if in index inner insert into is join key left like limit local module nil not null offset on or order outer primary references repeat return right rollback select set table then true union unique until update values view when where while with' },
+  { names: 'html xml svg vue svelte', line: [], block: [['<!--', '-->']], words: '' },
+];
+const TYPES = new Set('any bigint bool boolean byte char decimal double f32 f64 float i128 i16 i32 i64 i8 int integer isize long number object short signed sint str string timestamp u128 u16 u32 u64 u8 uint unsigned usize varchar void'.split(' '));
+const looksLikeCode = (t) => t.includes('=>') || t.includes('();') || t.split('\n').some((l) => { l = l.trimEnd(); return /[;{]$/.test(l) || (l.endsWith(':') && l.includes('(')); });
+// Longueur du texte entre guillemets qui commence en `at`, ou 0 s'il ne se referme pas.
+function quotedLength(code, at, lang) {
+  const q = code[at];
+  for (let i = at + 1; i < code.length; i++) {
+    if (code[i] === '\\') { i++; continue; }
+    if (code[i] === '\n' && q !== '`') return 0;
+    if (code[i] !== q) continue;
+    // En Rust, « 'a » est une durée de vie, pas un texte.
+    const rust = q === "'" && ['rust', 'rs', ''].includes(lang), n = i - at;
+    return !rust || [...code.slice(at + 1, i)].length === 1 || code[at + 1] === '\\' || (!lang && n > 3) ? n + 1 : 0;
+  }
+  return 0;
+}
+// [[début, fin, sorte]] : k mot réservé, t texte, c commentaire, n nombre, f fonction, y type, a balise ou clé.
+function highlight(lang, code) {
+  lang = lang.toLowerCase();
+  const out = [];
+  if (lang === 'diff' || lang === 'patch') {
+    let at = 0;
+    for (const l of code.split('\n')) {
+      const kind = { '+': 't', '-': 'a', '@': 'f' }[l[0]];
+      if (kind) out.push([at, at + l.length, kind]);
+      at += l.length + 1;
+    }
+    return out;
+  }
+  const family = FAMILIES.find((f) => f.names.split(' ').includes(lang)) || (!lang && looksLikeCode(code) ? FAMILIES[0] : null);
+  if (!family) return out;
+  const words = new Set(family.words.split(' ')), markup = !family.words;
+  let at = 0, tag = false, alone = false, naming = false;
+  const run = (re) => { re.lastIndex = at; const m = re.exec(code); if (m) at += m[0].length; };
+  while (at < code.length) {
+    const start = at, c = code[at], before = code[at - 1];
+    const block = family.block.find(([o]) => code.startsWith(o, at));
+    if (block) {
+      const end = code.indexOf(block[1], at + block[0].length);
+      at = end < 0 ? code.length : end + block[1].length;
+      out.push([start, at, 'c']);
+    } else if (family.line.some((l) => code.startsWith(l, at)) && before !== ':' && before !== '$' && (c !== '#' || !before || /[\s;]/.test(before))) {
+      const end = code.indexOf('\n', at);
+      at = end < 0 ? code.length : end;
+      out.push([start, at, 'c']);
+    } else if ('"\'`'.includes(c) && (tag || !markup) && !(alone && c === '`')) {
+      const n = quotedLength(code, at, lang);
+      if (!n) { alone = alone || c === '`'; at++; continue; }
+      at += n;
+      out.push([start, at, lang === 'json' && c === '"' && /^\s*:/.test(code.slice(at, at + 20)) ? 'a' : 't']);
+    } else if (markup && c === '<') {
+      tag = true; at++; run(/[\p{L}\p{N}/!?:-]*/uy);
+      out.push([start, at, 'a']);
+    } else if (markup) {
+      if (c === '>' && tag) { tag = false; out.push([start, start + 1, 'a']); }
+      at++;
+      if (tag && /\p{L}/u.test(c)) { run(/[\p{L}\p{N}:_@.-]*/uy); out.push([start, at, 'y']); }
+    } else if (/[0-9]/.test(c)) {
+      run(/[0-9A-Za-z_.]*/y);
+      const dots = code.slice(start, at).indexOf('..');
+      if (dots >= 0) at = start + dots;
+      out.push([start, at, 'n']);
+    } else if (/[\p{L}_]/u.test(c)) {
+      run(/[\p{L}\p{N}_]*/uy);
+      const word = code.slice(start, at), w = family.any ? word.toLowerCase() : word, member = before === '.';
+      const named = naming; naming = /^(fn|fun|func|function|def)$/.test(word);
+      const kind = !member && words.has(w) ? 'k' : !member && TYPES.has(w) ? 'y' : named || code[at] === '(' || (code[at] === '!' && lang !== 'c') ? 'f' : /^\p{Lu}.*\p{Ll}/u.test(word) ? 'y' : '';
+      if (kind) out.push([start, at, kind]);
+    } else at++;
+  }
+  return out;
+}
+const CODE_LINES = 22; // au-delà, un long bloc est replié
+function codeBlock(b) {
+  const code = b.runs[0][0], box = el('div', 'code'), head = el('div', 'code-head'), pre = el('pre');
+  const copy = el('button', 'ghost with-icon'); copy.type = 'button'; copy.title = 'Copier le code';
+  const label = (name, text) => { copy.textContent = ''; copy.append(icon(name, 14), text); };
+  label('copy', 'Copier');
+  copy.onclick = (e) => {
+    e.stopPropagation();
+    navigator.clipboard.writeText(code).then(() => { label('check', 'Copié'); setTimeout(() => label('copy', 'Copier'), 2000); }).catch(() => toast('Copie refusée par le navigateur.', { error: true }));
+  };
+  head.append(el('span', '', b.lang ? b.lang.toLowerCase() : 'Code'), copy);
+  let last = 0;
+  for (const [from, to, kind] of highlight(b.lang || '', code)) {
+    pre.append(code.slice(last, from), el('span', 'k-' + kind, code.slice(from, to)));
+    last = to;
+  }
+  pre.append(code.slice(last));
+  box.append(head, pre);
+  const total = code.split('\n').length;
+  if (total > CODE_LINES + 4) {
+    const more = el('button', 'small more'); more.type = 'button';
+    const set = (open) => { box.classList.toggle('folded', !open); more.textContent = open ? 'Réduire' : `Afficher les ${total} lignes`; };
+    more.onclick = (e) => { e.stopPropagation(); set(box.classList.contains('folded')); };
+    set(false);
+    box.append(more);
+  }
+  return box;
+}
 const plainText = (text) => formatText(text).map((b) => b.runs.map((r) => r[0]).join('')).join('\n');
 function formatted(parent, text) {
-  if (!/[*_~`>]/.test(text)) return linkify(parent, text);
+  if (!/[*_~`>[]/.test(text)) return linkify(parent, text);
   const blocks = formatText(text);
   for (const b of blocks) {
     if (b.kind === 'code') {
-      const box = el('div', 'code'), copy = el('button', 'ghost');
-      copy.type = 'button'; copy.title = 'Copier le code'; setIcon(copy, 'copy', 15);
-      copy.onclick = (e) => { e.stopPropagation(); navigator.clipboard.writeText(b.runs[0][0]).then(() => toast('Code copié.')).catch(() => {}); };
-      box.append(el('pre', '', b.runs[0][0]), copy);
-      parent.append(box);
+      parent.append(codeBlock(b));
       continue;
     }
     // Un message d'un seul paragraphe garde sa forme habituelle.
@@ -2612,21 +2764,97 @@ function tagged(parent, text) {
 }
 const noticeMention = (who, place, id) => toast(`${who} vous a tagué dans ${place}`, { go: id, icon: 'forum', long: true });
 
-// Entoure la sélection d'une marque, ou l'en débarrasse si elle l'est déjà.
-function wrapSelection(area, mark) {
-  const n = mark.length, text = area.value;
-  let a = area.selectionStart, b = area.selectionEnd;
-  const before = text.slice(0, a);
-  const marked = before.endsWith(mark) && text.startsWith(mark, b) && (n > 1 || !before.endsWith('**') || before.endsWith('***'));
-  if (marked) { area.setRangeText(text.slice(a, b), a - n, b + n); a -= n; b -= n; }
-  else if (text.length + 2 * n > area.maxLength) return;
-  else { area.setRangeText(mark + text.slice(a, b) + mark, a, b); a += n; b += n; }
+// Le texte modifié et sa sélection : mêmes règles que `style_bar.rs` de l'application.
+function restyle(text, a, b, act) {
+  if (act.quote) {
+    a = text.lastIndexOf('\n', a - 1) + 1;
+    if (a > b) a = b;
+    const stop = text.indexOf('\n', b); b = stop < 0 ? text.length : stop;
+    const lines = text.slice(a, b).split('\n'), quoted = lines.every((l) => l.startsWith('> '));
+    const made = lines.map((l) => (l.startsWith('> ') ? (quoted ? l.slice(2) : l) : '> ' + l)).join('\n');
+    return [text.slice(0, a) + made + text.slice(b), a, a + made.length];
+  }
+  // Une marque collée à une espace n'en est pas une.
+  while (a < b && /\s/.test(text[a])) a++;
+  while (b > a && /\s/.test(text[b - 1])) b--;
+  let before = text.slice(0, a), inside = text.slice(a, b), after = text.slice(b);
+  const put = (x, open, mid, close, y) => [x + open + mid + close + y, x.length + open.length, x.length + open.length + mid.length];
+  if (act.mark) {
+    const m = act.mark, n = m.length;
+    // « *mot* » dans « **mot** » : c'est du gras, pas de l'italique.
+    const marked = before.endsWith(m) && after.startsWith(m) && (n > 1 || !before.endsWith('**') || before.endsWith('***'));
+    return marked ? put(before.slice(0, -n), '', inside, '', after.slice(n)) : put(before, m, inside, m, after);
+  }
+  if (act.block) {
+    if (before.endsWith('```\n') && after.startsWith('\n```')) return put(before.slice(0, -4), '', inside, '', after.slice(4));
+    return put(before, (before && !before.endsWith('\n') ? '\n' : '') + '```\n', inside, '\n```' + (after && !after.startsWith('\n') ? '\n' : ''), after);
+  }
+  const opens = INKS.map((i) => `[${act.paint}=${i}]`), close = `[/${act.paint}]`;
+  for (const t of [...opens, close]) inside = inside.replaceAll(t, '');
+  const around = opens.find((o) => before.endsWith(o));
+  if (around && after.startsWith(close)) { before = before.slice(0, -around.length); after = after.slice(close.length); }
+  return act.ink ? put(before, `[${act.paint}=${act.ink}]`, inside, close, after) : put(before, '', inside, '', after);
+}
+function styleSelection(area, act) {
+  const [text, a, b] = restyle(area.value, area.selectionStart, area.selectionEnd, act);
+  if (area.maxLength > 0 && text.length > area.maxLength && text.length > area.value.length) return;
+  area.focus();
+  // Ce qui change seulement, pour que Ctrl+Z revienne en arrière quand le navigateur le permet.
+  area.setSelectionRange(0, area.value.length);
+  if (!document.execCommand('insertText', false, text) || area.value !== text) area.value = text;
   area.setSelectionRange(a, b);
   area.dispatchEvent(new Event('input', { bubbles: true }));
+}
+const wrapSelection = (area, mark) => styleSelection(area, { mark });
+// Barre au-dessus de la zone de texte, dès que du texte y est sélectionné.
+function styleBar(area) {
+  const bar = el('div', 'style-bar'), tools = el('div', 'row'), inks = el('div', 'row inks');
+  let palette = '';
+  const button = (name, title, fn) => {
+    const b = el('button', 'ghost'); b.type = 'button'; b.title = title; b.setAttribute('aria-label', title); setIcon(b, name, 18); b.onclick = fn;
+    tools.append(b);
+    return b;
+  };
+  for (const [name, title, act] of [
+    ['bold', 'Gras (Ctrl+B)', { mark: '**' }], ['italic', 'Italique (Ctrl+I)', { mark: '*' }], ['underline', 'Souligné (Ctrl+U)', { mark: '__' }], ['strike', 'Barré', { mark: '~~' }],
+    ['code', 'Code', { mark: '`' }], ['codeBlock', 'Bloc de code', { block: true }], ['quote', 'Citation', { quote: true }],
+  ]) button(name, title, () => styleSelection(area, act));
+  const kinds = [['ink', 'Couleur du texte', 'c'], ['marker', 'Couleur de fond', 'bg']].map(([name, title, kind]) => [button(name, title, () => { palette = palette === kind ? '' : kind; draw(); }), kind]);
+  const names = ['Rouge', 'Orange', 'Jaune', 'Vert', 'Bleu', 'Violet', 'Rose', 'Gris'];
+  INKS.forEach((ink, i) => {
+    const b = el('button', 'ink f-' + i); b.type = 'button'; b.title = names[i]; b.setAttribute('aria-label', names[i]);
+    b.onclick = () => styleSelection(area, { paint: palette, ink });
+    inks.append(b);
+  });
+  const none = el('button', 'small', 'Aucune'); none.type = 'button'; none.onclick = () => styleSelection(area, { paint: palette });
+  inks.append(none);
+  bar.append(tools, inks);
+  const place = () => {
+    const r = area.getBoundingClientRect(), b = bar.getBoundingClientRect();
+    bar.style.left = Math.max(8, Math.min(r.left, innerWidth - b.width - 8)) + 'px';
+    bar.style.top = Math.max(8, r.top - b.height - 10) + 'px';
+  };
+  const draw = () => {
+    inks.hidden = !palette;
+    for (const [b, kind] of kinds) b.classList.toggle('on', palette === kind);
+    if (bar.isConnected) place();
+  };
+  // Un clic sur la barre ne fait pas perdre la sélection.
+  bar.onpointerdown = (e) => e.preventDefault();
+  bar.onmousedown = (e) => e.preventDefault();
+  let pressed = false;
+  const update = () => {
+    const on = document.activeElement === area && area.isConnected && !pressed && !!area.value.slice(area.selectionStart, area.selectionEnd).trim();
+    if (on) { if (!bar.isConnected) { palette = ''; document.body.append(bar); draw(); } place(); } else bar.remove();
+  };
+  area.addEventListener('pointerdown', () => { pressed = true; update(); });
+  for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => { if (pressed) { pressed = false; setTimeout(update, 0); } });
+  for (const type of ['select', 'keyup', 'input', 'blur']) area.addEventListener(type, update);
 }
 // Liste proposée au-dessus de la zone de texte : des pseudos dès qu'on tape
 // « @ », les commandes de mise en forme pour un « / » en début de message.
 function mentionPicker(area) {
+  styleBar(area);
   const box = el('div', 'mentions'); box.hidden = true;
   let list = [], at = -1, sel = 0, closed = -1;
   const hide = () => { box.hidden = true; list = []; box.remove(); };
@@ -2764,12 +2992,70 @@ function mediaBar(media, file) {
 }
 
 const fileUrl = (file) => `${api(`file/${file.id}`)}?t=${S.token}`;
+// Une image en grand, par-dessus la page : molette ou double clic pour zoomer,
+// glisser pour se déplacer. Le clic droit garde le menu du navigateur.
+function enlarge(file) {
+  const old = $('enlarged'); if (old) old.remove();
+  const box = el('div'), bar = el('div', 'enlarged-bar'), img = el('img');
+  box.id = 'enlarged'; box.tabIndex = -1; box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', file.name);
+  img.src = fileUrl(file); img.alt = file.name; img.draggable = false;
+  const name = el('span', 'grow clip', `${file.name} · ${fmtSize(file.size)}`), x = el('button', 'ghost sq');
+  x.type = 'button'; x.title = 'Fermer (Échap)'; x.setAttribute('aria-label', x.title); setIcon(x, 'close', 20);
+  bar.append(name, downloadLink(file), x);
+  box.append(img, bar);
+  let zoom = 1, px = 0, py = 0, moved = false;
+  const fingers = new Map();
+  const draw = () => {
+    const mx = Math.max(0, (img.offsetWidth * zoom - innerWidth) / 2), my = Math.max(0, (img.offsetHeight * zoom - innerHeight) / 2);
+    px = Math.max(-mx, Math.min(mx, px)); py = Math.max(-my, Math.min(my, py));
+    img.style.transform = `translate(${px}px, ${py}px) scale(${zoom})`;
+    img.style.cursor = zoom > 1 ? 'grab' : 'zoom-in';
+  };
+  const zoomAt = (to, x, y) => {
+    to = Math.max(1, Math.min(12, to));
+    const cx = x - innerWidth / 2, cy = y - innerHeight / 2;
+    px = cx - ((cx - px) * to) / zoom; py = cy - ((cy - py) * to) / zoom; zoom = to;
+    draw();
+  };
+  const close = () => { removeEventListener('keydown', key, true); box.remove(); };
+  const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+  addEventListener('keydown', key, true);
+  x.onclick = close;
+  box.onclick = (e) => { if (e.target === box && !moved) close(); };
+  img.ondblclick = (e) => zoomAt(zoom > 1 ? 1 : 2.5, e.clientX, e.clientY);
+  box.addEventListener('wheel', (e) => { e.preventDefault(); zoomAt(zoom * Math.exp(-e.deltaY * 0.002), e.clientX, e.clientY); }, { passive: false });
+  box.onpointerdown = (e) => {
+    if (e.button || bar.contains(e.target)) return;
+    if (!fingers.size) moved = false;
+    fingers.set(e.pointerId, [e.clientX, e.clientY]);
+    box.setPointerCapture(e.pointerId);
+  };
+  box.onpointermove = (e) => {
+    const from = fingers.get(e.pointerId);
+    if (!from) return;
+    const other = [...fingers].find(([id]) => id !== e.pointerId);
+    if (other) {
+      // Deux doigts : ils s'écartent, l'image grandit.
+      const gap = (a) => Math.hypot(a[0] - other[1][0], a[1] - other[1][1]) || 1;
+      zoomAt((zoom * gap([e.clientX, e.clientY])) / gap(from), (e.clientX + other[1][0]) / 2, (e.clientY + other[1][1]) / 2);
+      moved = true;
+    } else {
+      px += e.clientX - from[0]; py += e.clientY - from[1];
+      if (Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 2) moved = true;
+      draw();
+    }
+    fingers.set(e.pointerId, [e.clientX, e.clientY]);
+  };
+  box.onpointerup = box.onpointercancel = (e) => fingers.delete(e.pointerId);
+  document.body.append(box);
+  box.focus();
+}
 function attachment(file) {
   const url = fileUrl(file);
   if (['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp'].includes(file.mime)) {
     const img = el('img'); img.src = url; img.alt = file.name; img.loading = 'lazy';
-    img.title = `${file.name} (cliquer pour ouvrir)`;
-    img.onclick = () => window.open(url, '_blank', 'noopener');
+    img.title = `${file.name} (cliquer pour agrandir)`;
+    img.onclick = () => enlarge(file);
     img.onload = followChat;
     const box = el('div', 'picture'), save = downloadLink(file, 'save');
     save.lastChild.remove();
@@ -3023,7 +3309,7 @@ function stopEdit() {
 const grow = (area) => { area.style.height = 'auto'; area.style.height = area.scrollHeight + 2 + 'px'; };
 function messageEditor(m) {
   const box = el('div', 'editor');
-  const area = el('textarea'); area.rows = 1; area.maxLength = 2000; area.value = m.text;
+  const area = el('textarea'); area.rows = 1; area.maxLength = S.maxText; area.value = m.text;
   const save = () => {
     const text = expandCommand(area.value.trim());
     if (!text && !m.file) return toast('Un message ne peut pas être vide : supprimez-le plutôt.', { error: true });
@@ -3513,7 +3799,8 @@ addEventListener('paste', (e) => {
   if (e.clipboardData.files.length) { e.preventDefault(); for (const f of e.clipboardData.files) uploadFile(f); return; }
   // Un texte très long part comme fichier « message.txt ».
   const text = e.clipboardData.getData('text/plain');
-  if (text.length > 1800 && e.target === $('chat-input')) {
+  const input = $('chat-input');
+  if (e.target === input && text.length + input.value.length - (input.selectionEnd - input.selectionStart) > S.maxText) {
     e.preventDefault();
     uploadFile(new File([text], 'message.txt', { type: 'text/plain' }));
     toast('Texte long : envoyé comme fichier « message.txt ».');
@@ -4164,7 +4451,7 @@ function openSettings() {
     const snv = el('input'); snv.type = 'checkbox'; snv.checked = !!S.settings.soundVoice;
     const svl = el('label', 'check'); svl.append(snv, 'Une voix annonce les évènements, comme sur TeamSpeak'); card.append(svl);
     const listen = el('div', 'sound-tests');
-    for (const [kind, name] of [['join', 'arrivée'], ['leave', 'départ'], ['moved', 'changement de canal'], ['message', 'message'], ['mention', 'tag'], ['mute', 'micro coupé'], ['unmute', 'micro activé'], ['deafen', 'son coupé'], ['undeafen', 'son activé'], ['share', "partage d'écran"], ['friend', 'ami'], ['poke', 'poke'], ['connect', 'connexion']]) {
+    for (const [kind, name] of [['join', 'arrivée'], ['leave', 'départ'], ['moved', 'changement de canal'], ['message', 'message'], ['mention', 'tag'], ['mute', 'micro coupé'], ['unmute', 'micro activé'], ['deafen', 'son coupé'], ['undeafen', 'son activé'], ['share', "partage d'écran"], ['friend', 'ami'], ['poke', 'poke'], ['connect', 'connexion'], ['disconnect', 'déconnexion']]) {
       const b = el('button', 'small', name); b.type = 'button'; b.onclick = () => beep(kind); listen.append(b);
     }
     card.append(el('div', 'muted small', 'Écouter :'), listen);

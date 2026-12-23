@@ -127,6 +127,15 @@ ICONS = {
     "SAD": ("sentiment_dissatisfied", 0, "GIF tristes"),
     "LOVE": ("favorite", 0, "GIF d'amour"),
     "THUMB": ("thumb_up", 0, "GIF d'approbation"),
+    "BOLD": ("format_bold", 0, "gras"),
+    "ITALIC": ("format_italic", 0, "italique"),
+    "UNDERLINE": ("format_underlined", 0, "souligné"),
+    "STRIKE": ("strikethrough_s", 0, "barré"),
+    "CODE": ("code", 0, "code"),
+    "CODE_BLOCK": ("code_blocks", 0, "bloc de code"),
+    "QUOTE": ("format_quote", 1, "citation"),
+    "INK": ("format_color_text", 0, "couleur du texte"),
+    "MARKER": ("format_ink_highlighter", 0, "couleur de fond"),
     "TV": ("tv", 0, "GIF de séries et de films"),
 }
 

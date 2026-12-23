@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 
 /// Côté le plus long d'une image gardée en mémoire.
 const MAX_SIDE: u32 = 1280;
+/// Le même, pour une image agrandie par-dessus l'application.
+const MAX_LARGE: u32 = 4096;
 /// Côté le plus long d'une image animée.
 const MAX_ANIMATED: u32 = 640;
 /// Une image qu'on ne voit plus depuis ce temps est oubliée.
@@ -60,6 +62,8 @@ struct Shown {
 pub struct Picture {
     source: Source,
     animated: bool,
+    /// Côté le plus long gardé en mémoire.
+    max: u32,
     /// Taille d'origine, en pixels.
     pub size: egui::Vec2,
     shown: RefCell<Shown>,
@@ -78,6 +82,17 @@ enum Blurred {
 impl Picture {
     pub fn from_file(path: &Path) -> Option<Self> {
         Self::new(Source::File(path.to_path_buf()))
+    }
+
+    /// Pour la voir en grand, dans tous ses détails.
+    pub fn large(path: &Path) -> Option<Self> {
+        let mut picture = Self::from_file(path)?;
+        picture.max = if picture.animated {
+            MAX_SIDE
+        } else {
+            MAX_LARGE
+        };
+        Some(picture)
     }
 
     pub fn from_bytes(bytes: Arc<[u8]>) -> Option<Self> {
@@ -107,6 +122,7 @@ impl Picture {
         (w > 0 && h > 0).then(|| Self {
             source,
             animated,
+            max: if animated { MAX_ANIMATED } else { MAX_SIDE },
             size: egui::vec2(w as f32, h as f32),
             shown: RefCell::default(),
             blurred: RefCell::default(),
@@ -129,10 +145,11 @@ impl Picture {
         if s.frames.is_none() && !s.done {
             let (tx, rx) = sync_channel(1);
             let (source, animated, ctx) = (self.source.clone(), self.animated, ctx.clone());
+            let max = self.max.min(ctx.input(|i| i.max_texture_side) as u32);
             std::thread::spawn(move || {
                 if animated {
-                    play(&source, &tx, &ctx);
-                } else if let Some(img) = decode(&source) {
+                    play(&source, max, &tx, &ctx);
+                } else if let Some(img) = decode(&source, max) {
                     let _ = tx.send((img, Duration::ZERO));
                 }
                 drop(tx);
@@ -277,11 +294,11 @@ fn to_egui(img: image::RgbaImage, max: u32) -> egui::ColorImage {
     egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw())
 }
 
-fn decode(source: &Source) -> Option<egui::ColorImage> {
+fn decode(source: &Source, max: u32) -> Option<egui::ColorImage> {
     // Une à la fois : une photo de téléphone occupe 40 Mo le temps du décodage.
     static TURN: Mutex<()> = Mutex::new(());
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-    Some(to_egui(upright(source, MAX_SIDE)?.into_rgba8(), MAX_SIDE))
+    Some(to_egui(upright(source, max)?.into_rgba8(), max))
 }
 
 /// Quelques taches de couleur : une image de 64 points de côté au plus, étalée.
@@ -310,9 +327,14 @@ pub fn load_upright(path: &Path) -> Option<image::DynamicImage> {
     upright(&Source::File(path.to_path_buf()), MAX_SIDE)
 }
 
+/// La même, à sa taille d'origine.
+pub fn load_whole(path: &Path) -> Option<image::DynamicImage> {
+    upright(&Source::File(path.to_path_buf()), u32::MAX)
+}
+
 /// Joue une animation en boucle, une image d'avance, jusqu'à ce que plus
 /// personne ne la regarde.
-fn play(source: &Source, tx: &SyncSender<Frame>, ctx: &egui::Context) {
+fn play(source: &Source, max: u32, tx: &SyncSender<Frame>, ctx: &egui::Context) {
     loop {
         let Some(reader) = source.open().ok() else {
             return;
@@ -331,10 +353,7 @@ fn play(source: &Source, tx: &SyncSender<Frame>, ctx: &egui::Context) {
             let ms = num as u64 / den.max(1) as u64;
             // Comme les navigateurs : un délai absent vaut un dixième de seconde.
             let delay = Duration::from_millis(if ms <= 10 { 100 } else { ms });
-            if tx
-                .send((to_egui(frame.into_buffer(), MAX_ANIMATED), delay))
-                .is_err()
-            {
+            if tx.send((to_egui(frame.into_buffer(), max), delay)).is_err() {
                 return;
             }
             count += 1;

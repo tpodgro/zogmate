@@ -274,17 +274,7 @@ impl Controls {
         if volume <= 0.0 {
             return;
         }
-        let voice = self.sfx_voice.load(Ordering::Relaxed);
-        if voice > 0
-            && let Some(text) = sound.spoken(voice == 2)
-            && crate::tts::speak(
-                text,
-                crate::tts::Voice::ALL[0],
-                voice == 2,
-                volume,
-                Duration::ZERO,
-            )
-        {
+        if self.say(sound, volume) {
             return;
         }
         if let Ok(mut q) = self.sfx.lock()
@@ -293,6 +283,24 @@ impl Controls {
             q.push((self.sfx_bank.get(sound), 0));
         }
     }
+    /// Joue un son alors que la sortie du serveur est fermée ou va l'être.
+    pub fn play_apart(&self, device: Option<String>, sound: crate::sounds::Sound) {
+        let volume = f32::from_bits(self.sfx_volume_bits.load(Ordering::Relaxed));
+        if volume > 0.0 && !self.say(sound, volume) {
+            play_standalone(device, sound, volume);
+        }
+    }
+
+    /// Dit l'évènement à voix haute, si on l'a choisi et qu'il a une phrase.
+    fn say(&self, sound: crate::sounds::Sound, volume: f32) -> bool {
+        let voice = self.sfx_voice.load(Ordering::Relaxed);
+        voice > 0
+            && sound.spoken(voice == 2).is_some_and(|text| {
+                let speaker = crate::tts::Voice::ALL[0];
+                crate::tts::speak(text, speaker, voice == 2, volume, Duration::ZERO)
+            })
+    }
+
     /// Ajoute les sons en cours à une trame de sortie.
     fn mix_sfx(&self, mix: &mut [f32]) {
         let vol = f32::from_bits(self.sfx_volume_bits.load(Ordering::Relaxed));

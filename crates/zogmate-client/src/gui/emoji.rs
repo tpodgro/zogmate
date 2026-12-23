@@ -11,6 +11,7 @@ use eframe::egui::{self, Color32, FontId, RichText, text::LayoutJob};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
 use zogmate_proto::format::{Block, BlockKind, Style};
+use zogmate_proto::syntax::Token;
 
 const SHEET: &[u8] = include_bytes!("../../assets/emoji.png");
 const DATA: &str = include_str!("../../assets/emoji.tsv");
@@ -213,6 +214,12 @@ pub fn layout(ui: &egui::Ui, text: &str, font: FontId, color: Color32, wrap_widt
 
 /// Donne à un morceau de texte l'aspect de son style.
 fn dress(format: &mut egui::TextFormat, style: &Style) {
+    if let Some(token) = style.token {
+        format.color = super::theme::token(token);
+    }
+    if let Some(ink) = style.ink {
+        format.color = super::theme::ink(ink);
+    }
     let line = egui::Stroke::new(1.0_f32, format.color);
     if style.bold {
         format.font_id.family = egui::FontFamily::Name("bold".into());
@@ -221,12 +228,41 @@ fn dress(format: &mut egui::TextFormat, style: &Style) {
         format.font_id = FontId::monospace(format.font_id.size * 0.92);
         format.background = pal().rail;
     }
+    if let Some(back) = style.back {
+        format.background = super::theme::ink(back).gamma_multiply(0.38);
+    }
     format.italics |= style.italic;
     if style.underline {
         format.underline = line;
     }
     if style.strike {
         format.strikethrough = line;
+    }
+}
+
+/// Comme [`layout`], pour un message en cours d'écriture : le texte a déjà
+/// l'allure qu'il aura, et ses marques s'effacent un peu.
+pub fn draft(ui: &egui::Ui, text: &str, font: FontId, color: Color32, wrap_width: f32) -> Laid {
+    if !text.contains(['*', '_', '~', '`', '[']) {
+        return layout(ui, text, font, color, wrap_width);
+    }
+    let styles = ui.memory_mut(|m| m.caches.cache::<Sketched>().get(text));
+    layout_with(ui, text, &[], &styles, font, color, wrap_width)
+}
+
+type Sketched = egui::util::cache::FrameCache<Arc<Vec<Styled>>, Sketcher>;
+
+#[derive(Default)]
+struct Sketcher;
+
+impl egui::util::cache::ComputerMut<&str, Arc<Vec<Styled>>> for Sketcher {
+    fn compute(&mut self, text: &str) -> Arc<Vec<Styled>> {
+        let mark = Style {
+            token: Some(Token::Comment),
+            ..Style::default()
+        };
+        let found = zogmate_proto::format::sketch(text).into_iter();
+        Arc::new(found.map(|(r, style)| (r, style.unwrap_or(mark))).collect())
     }
 }
 
@@ -388,7 +424,7 @@ pub fn message(ui: &mut egui::Ui, text: &str, people: &[super::mentions::Person]
     let font = egui::TextStyle::Body.resolve(ui.style());
     let ink = ui.visuals().text_color();
     // Sans marque, rien à mettre en forme : c'est le cas le plus courant.
-    if !text.contains(['*', '_', '~', '`', '>']) {
+    if !text.contains(['*', '_', '~', '`', '>', '[']) {
         return linked(ui, text, &[], font, ink, people);
     }
     let blocks = ui.memory_mut(|m| m.caches.cache::<Formatted>().get(text));
@@ -412,7 +448,7 @@ pub fn message(ui: &mut egui::Ui, text: &str, people: &[super::mentions::Person]
                 shown.inner
             }
             BlockKind::Code => {
-                code_block(ui, &block.text, font.size);
+                code_block(ui, block, font.size);
                 None
             }
         };
@@ -433,43 +469,80 @@ impl egui::util::cache::ComputerMut<&str, Arc<Vec<Block>>> for Formatter {
     }
 }
 
-/// Bloc de code, avec un bouton pour le copier au survol.
-fn code_block(ui: &mut egui::Ui, code: &str, size: f32) {
+/// Lignes montrées d'un long bloc de code, tant qu'on n'en demande pas plus.
+const CODE_LINES: usize = 22;
+
+/// Bloc de code : son langage, de quoi le copier, et ses couleurs.
+fn code_block(ui: &mut egui::Ui, block: &Block, size: f32) {
     let p = pal();
-    let shown = egui::Frame::new()
+    let code = block.text.as_str();
+    let copied_for = std::time::Duration::from_secs(2);
+    egui::Frame::new()
         .fill(p.rail)
+        .stroke(egui::Stroke::new(1.0_f32, p.line))
         .corner_radius(8)
-        .inner_margin(egui::Margin::symmetric(10, 7))
+        .inner_margin(egui::Margin::symmetric(10, 6))
         .show(ui, |ui| {
             ui.set_width((ui.available_width() - 6.0).max(40.0));
-            paragraph_in(ui, code, FontId::monospace(size * 0.92), p.text);
+            ui.spacing_mut().item_spacing.y = 4.0;
+            let copy = ui.horizontal(|ui| {
+                let lang = match block.lang.as_str() {
+                    "" => tr("Code").to_string(),
+                    lang => lang.to_lowercase(),
+                };
+                let font = FontId::monospace(11.5);
+                ui.label(egui::RichText::new(lang).font(font).color(p.dim));
+                let side = egui::Layout::right_to_left(egui::Align::Center);
+                ui.with_layout(side, |ui| {
+                    // Le temps de lire « Copié », puis le bouton revient.
+                    let id = ui.next_auto_id();
+                    let since: Option<std::time::Instant> = ui.data(|d| d.get_temp(id));
+                    let done = since.is_some_and(|t| t.elapsed() < copied_for);
+                    let (icon, text, ink) = if done {
+                        (super::icons::CHECK, tr("Copié"), p.green)
+                    } else {
+                        (super::icons::COPY, tr("Copier"), p.dim)
+                    };
+                    let text = super::icons::text_sized(icon, text, 12.0, Some(ink));
+                    let button = egui::Button::new(text).small();
+                    let r = super::tinted(ui, true, Color32::TRANSPARENT, button);
+                    if r.on_hover_text(tr("Copier le code")).clicked() {
+                        ui.ctx().copy_text(code.to_string());
+                        ui.data_mut(|d| d.insert_temp(id, std::time::Instant::now()));
+                        ui.ctx().request_repaint_after(copied_for);
+                    }
+                    id
+                })
+                .inner
+            });
+            let opened = copy.inner.with("tout");
+            let total = code.lines().count();
+            // Pas de repli pour cacher deux lignes.
+            let folds = total > CODE_LINES + 4;
+            let open = !folds || ui.data(|d| d.get_temp(opened).unwrap_or(false));
+            let end = match open {
+                true => code.len(),
+                false => code
+                    .match_indices('\n')
+                    .nth(CODE_LINES - 1)
+                    .map_or(code.len(), |(i, _)| i),
+            };
+            let font = FontId::monospace(size * 0.92);
+            let width = ui.available_width();
+            let laid = layout_with(ui, &code[..end], &[], &block.styles, font, p.text, width);
+            let r = ui.add(egui::Label::new(laid.galley.clone()).selectable(true));
+            laid.paint(ui, r.rect.min);
+            if folds {
+                let text = if open {
+                    tr("Réduire").to_string()
+                } else {
+                    tf!("Afficher les {} lignes", total)
+                };
+                if ui.add(egui::Button::new(text).small()).clicked() {
+                    ui.data_mut(|d| d.insert_temp(opened, !open));
+                }
+            }
         });
-    let area = shown.response.rect;
-    if ui.rect_contains_pointer(area) {
-        let corner = egui::pos2(area.right() - 28.0, area.top() + 3.0);
-        let spot = egui::Rect::from_min_size(corner, egui::Vec2::splat(25.0));
-        let r = ui
-            .interact(spot, shown.response.id.with("copier"), egui::Sense::click())
-            .on_hover_text(tr("Copier le code"));
-        let fill = if r.hovered() { p.hover } else { p.raised };
-        ui.painter().rect_filled(spot, 6.0, fill);
-        super::icons::paint(
-            ui.painter(),
-            super::icons::COPY,
-            spot.center(),
-            15.0,
-            p.text,
-        );
-        if r.clicked() {
-            ui.ctx().copy_text(code.to_string());
-        }
-    }
-}
-
-fn paragraph_in(ui: &mut egui::Ui, text: &str, font: FontId, color: Color32) {
-    let laid = layout(ui, text, font, color, ui.available_width());
-    let r = ui.add(egui::Label::new(laid.galley.clone()).selectable(true));
-    laid.paint(ui, r.rect.min);
 }
 
 fn linked(

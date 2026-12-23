@@ -202,5 +202,23 @@ pub const SAD: &str = "\u{e062}";
 pub const LOVE: &str = "\u{e063}";
 /// Icône : GIF d'approbation.
 pub const THUMB: &str = "\u{e064}";
+/// Icône : gras.
+pub const BOLD: &str = "\u{e065}";
+/// Icône : italique.
+pub const ITALIC: &str = "\u{e066}";
+/// Icône : souligné.
+pub const UNDERLINE: &str = "\u{e067}";
+/// Icône : barré.
+pub const STRIKE: &str = "\u{e068}";
+/// Icône : code.
+pub const CODE: &str = "\u{e069}";
+/// Icône : bloc de code.
+pub const CODE_BLOCK: &str = "\u{e06a}";
+/// Icône : citation.
+pub const QUOTE: &str = "\u{e06b}";
+/// Icône : couleur du texte.
+pub const INK: &str = "\u{e06c}";
+/// Icône : couleur de fond.
+pub const MARKER: &str = "\u{e06d}";
 /// Icône : GIF de séries et de films.
-pub const TV: &str = "\u{e065}";
+pub const TV: &str = "\u{e06e}";

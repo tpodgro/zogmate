@@ -127,12 +127,12 @@ honnêtement :
 
 **What's new in this version**
 
-> CHAT: polls and events, a single panel for emoji and GIFs with topics and
-> search, a "+" button next to the message box.
-> STREAMS: shrink a stream into a small floating bubble that keeps playing,
-> click it to open it again. Sharing no longer stops when you change channel.
-> BROWSER: a new phone layout made for voice, with a bottom bar for the
-> microphone, the sound and the loudspeaker.
+> STREAMS: drag a stream out of the app to get a real window you can put on
+> another monitor, with its own full screen.
+> CHAT: select text to style it (bold, underline, strikethrough, code, quote,
+> text and background colors), colored code blocks with a Copy button, images
+> open larger inside the app, and messages up to 8,000 characters.
+> SOUND: a new sound tells you when you are disconnected from a server.
 
 **Product features**
 

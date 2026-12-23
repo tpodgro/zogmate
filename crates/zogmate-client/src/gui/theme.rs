@@ -319,3 +319,30 @@ pub fn install_fonts(ctx: &egui::Context) {
         .insert(FontFamily::Name("icons".into()), icon_family);
     ctx.set_fonts(fonts);
 }
+
+/// Couleur de rang `i` dans `format::INKS`, lisible sur le thème choisi.
+pub fn ink(i: u8) -> Color32 {
+    const DARK: [u32; 8] = [
+        0xf26d6d, 0xf5a04a, 0xf0d054, 0x5fd38a, 0x6aa8ff, 0xb58cff, 0xff85c2, 0x9a9ca6,
+    ];
+    const LIGHT: [u32; 8] = [
+        0xc62828, 0xb85c00, 0x8a6d00, 0x1f8a4c, 0x1f5fd0, 0x6f42c1, 0xc2257a, 0x6b6e78,
+    ];
+    let table = if pal().dark { DARK } else { LIGHT };
+    rgb(table[i as usize % table.len()])
+}
+
+/// Couleur d'un morceau de code, comme dans un éditeur.
+pub fn token(t: zogmate_proto::syntax::Token) -> Color32 {
+    use zogmate_proto::syntax::Token::*;
+    let (dark, light) = match t {
+        Keyword => (0xc678dd, 0xa626a4),
+        Text => (0x98c379, 0x3d8b3d),
+        Comment => (0x7f848e, 0x80838c),
+        Number => (0xd19a66, 0x986801),
+        Function => (0x61afef, 0x2f63d8),
+        Type => (0xe5c07b, 0xa8730a),
+        Name => (0xe06c75, 0xc9382c),
+    };
+    rgb(if pal().dark { dark } else { light })
+}

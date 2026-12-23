@@ -699,6 +699,11 @@ fn run(shared: &Shared) {
 // Fenêtre
 // ---------------------------------------------------------------------------
 
+/// Les écrans branchés, en pixels : gauche, haut, droite, bas.
+pub(super) fn screen_rects(scale: f32) -> Vec<[i32; 4]> {
+    imp::screens(scale).into_iter().map(|s| s.rect).collect()
+}
+
 #[cfg(windows)]
 mod imp {
     use super::{Image, Screen};

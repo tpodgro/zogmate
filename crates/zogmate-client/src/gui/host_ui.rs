@@ -54,7 +54,7 @@ impl App {
     fn delete_hosting(&mut self, i: usize) {
         let address = self.hostings[i].local_address();
         if self.view.as_ref().is_some_and(|v| v.address == address) || self.connecting {
-            self.disconnect();
+            self.leave_server();
         }
         let name = self.hostings[i].cfg.name.clone();
         let h = self.hostings.remove(i);
@@ -525,7 +525,7 @@ impl App {
         }
         if stop {
             if connected_here {
-                self.disconnect();
+                self.leave_server();
             }
             self.hostings[sel].stop();
         }

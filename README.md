@@ -25,7 +25,7 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   aussi. Volume réglable au pour cent près, et tout se télécharge d'un clic.
   Les adresses web deviennent des liens.
 - **Tchat comme sur Discord** : collez une image, des fichiers ou un long
-  texte (envoyé comme document `message.txt`), **tous les émojis en couleur**
+  texte (au-delà de 8 000 caractères, envoyé comme document `message.txt`), **tous les émojis en couleur**
   avec recherche, **GIF animés** avec recherche sur GIPHY et collection
   personnelle, **réactions par émoji** sur les messages, **modification** et
   suppression de ses messages (et suppression de ceux des autres pour la
@@ -38,8 +38,14 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   prévenue par un son et une notification, même si elle est dans un autre
   canal (sauf si ce canal lui est fermé).
 - **Mise en forme** : `**gras**`, `*italique*`, `__souligné__`, `~~barré~~`,
-  `` `code` ``, bloc entre deux « ``` », citation avec « > ». Ou tapez `/`
-  (`/quote`, `/code`, `/gras`…), ou Ctrl+B, Ctrl+I et Ctrl+U.
+  `` `code` ``, bloc entre deux « ``` », citation avec « > ». Le plus simple :
+  sélectionnez du texte, et une barre propose tous les styles, avec la
+  **couleur du texte et du fond**. Ou tapez `/` (`/quote`, `/code`,
+  `/gras`…), ou Ctrl+B, Ctrl+I et Ctrl+U.
+- **Blocs de code** : colorés comme dans un éditeur (écrivez le langage après
+  les « ``` », par exemple « ```rust »), avec un bouton pour tout copier.
+- **Images en grand** : un clic agrandit l'image dans l'application. Molette
+  pour zoomer, clic droit pour l'enregistrer ou la copier.
 - **Raccourcis clavier** (Réglages, « Raccourcis ») : couper le micro ou le
   son, partager l'écran, régler le volume, afficher ou réduire la fenêtre.
   Une touche ou deux ensemble, même en jeu sous Windows.
@@ -73,6 +79,10 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   son canal, dans une fenêtre flottante qu'on déplace, agrandit et ferme. Le
   bouton « − » la réduit en une bulle qui garde l'image en direct : un clic la
   rouvre. Celui qui partage peut changer de canal sans couper son partage.
+- **Un stream sur un autre écran** : faites glisser la fenêtre du stream hors
+  de l'application, ou cliquez sur son bouton « Ouvrir dans une fenêtre à
+  part ». Elle devient une vraie fenêtre, avec son plein écran, et se rouvre
+  au même endroit la fois suivante.
 - **Poke** : attire l'attention de quelqu'un (son, bannière, fenêtre qui
   tremble). Le petit mot peut être **lu à voix haute** chez lui, avec la voix
   que vous choisissez. Réglable par rôle, et chacun peut refuser les pokes ou
@@ -548,6 +558,9 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - Sondages, évènements et partage gardé en changeant de canal demandent un
   serveur 0.16 ou plus récent. Une application plus ancienne lit un résumé du
   sondage ou de l'évènement, sans pouvoir répondre.
+- Les messages de plus de 2 000 caractères demandent un serveur 0.17 ou plus
+  récent. Les couleurs s'affichent à partir de l'application 0.17 : une plus
+  ancienne montre leurs marques (`[c=red]`…) telles quelles.
 - Voir qui regarde un partage d'écran demande un serveur 0.15 ou plus récent.
   Le soundboard des versions 0.13 et 0.14 n'existe plus : un serveur 0.15 le
   coupe aussi pour les applications plus anciennes.

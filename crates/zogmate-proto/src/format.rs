@@ -2,8 +2,11 @@
 //! application le met en forme à l'affichage.
 //!
 //! `**gras**`, `*italique*` ou `_italique_`, `__souligné__`, `~~barré~~`,
-//! `` `code` ``, un bloc de code entre deux lignes « ``` », et « > » en début
-//! de ligne pour une citation.
+//! `` `code` ``, un bloc de code entre deux lignes « ``` » (suivies, si on veut,
+//! du nom du langage), « > » en début de ligne pour une citation,
+//! `[c=red]texte[/c]` pour une couleur et `[bg=red]texte[/bg]` pour un fond.
+
+use crate::syntax::{self, Token};
 
 use std::ops::Range;
 
@@ -21,13 +24,25 @@ pub struct Style {
     pub underline: bool,
     pub strike: bool,
     pub code: bool,
+    /// Couleur du texte et du fond : rang dans [`INKS`].
+    pub ink: Option<u8>,
+    pub back: Option<u8>,
+    /// Dans un bloc de code : ce que c'est pour le langage.
+    pub token: Option<Token>,
 }
+
+/// Couleurs possibles. Chaque application choisit leur teinte selon son thème.
+pub const INKS: [&str; 8] = [
+    "red", "orange", "yellow", "green", "blue", "purple", "pink", "gray",
+];
 
 /// Morceau de message, débarrassé de ses marques.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Block {
     pub kind: BlockKind,
     pub text: String,
+    /// Langage d'un bloc de code, tel qu'écrit ; vide s'il n'est pas dit.
+    pub lang: String,
     /// Octets de `text` qui ne sont pas en style ordinaire, dans l'ordre.
     pub styles: Vec<(Range<usize>, Style)>,
 }
@@ -80,24 +95,82 @@ pub fn format_text(text: &str) -> Vec<Block> {
             break;
         }
         lines(before, &mut out);
-        // « ```rust » : le nom du langage n'est pas du code.
-        let code = match code.split_once('\n') {
-            Some((lang, body))
-                if !body.trim().is_empty() && lang.trim().chars().all(char::is_alphanumeric) =>
-            {
-                body
-            }
-            _ => code,
-        };
+        let (lang, code) = split_lang(code);
+        let text = code.trim_end().to_string();
+        let styles = syntax::highlight(lang, &text)
+            .into_iter()
+            .map(|(range, token)| {
+                let token = Some(token);
+                (
+                    range,
+                    Style {
+                        token,
+                        ..Style::default()
+                    },
+                )
+            })
+            .collect();
         out.push(Block {
             kind: BlockKind::Code,
-            text: code.trim_end().to_string(),
-            styles: Vec::new(),
+            text,
+            lang: lang.to_string(),
+            styles,
         });
         rest = next;
     }
     lines(rest, &mut out);
     out
+}
+
+/// « ```rust » : le nom du langage n'est pas du code.
+fn split_lang(code: &str) -> (&str, &str) {
+    let name = |c: char| c.is_alphanumeric() || "+#-".contains(c);
+    match code.split_once('\n') {
+        Some((lang, body)) if !body.trim().is_empty() && lang.trim().chars().all(name) => {
+            (lang.trim(), body)
+        }
+        _ => ("", code),
+    }
+}
+
+/// Un texte en cours d'écriture : ses morceaux stylés, et ses marques (`None`),
+/// à leur place dans le texte brut.
+pub fn sketch(text: &str) -> Vec<(Range<usize>, Option<Style>)> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(open) = text[at..].find("```").map(|i| at + i) {
+        let Some(end) = text[open + 3..].find("```").map(|i| open + 6 + i) else {
+            break;
+        };
+        sketch_part(text, at..open, &mut out);
+        let code = Style {
+            code: true,
+            ..Style::default()
+        };
+        out.extend([
+            (open..open + 3, None),
+            (open + 3..end - 3, Some(code)),
+            (end - 3..end, None),
+        ]);
+        at = end;
+    }
+    sketch_part(text, at..text.len(), &mut out);
+    out.retain(|(r, _)| !r.is_empty());
+    out
+}
+
+fn sketch_part(text: &str, bytes: Range<usize>, out: &mut Vec<(Range<usize>, Option<Style>)>) {
+    let (_, source) = inline_from(BlockKind::Text, &text[bytes.clone()]);
+    let mut from = bytes.start;
+    for (r, style) in source {
+        let r = bytes.start + r.start..bytes.start + r.end;
+        out.push((from..r.start, None));
+        from = r.end;
+        if style != Style::default() {
+            out.push((r, Some(style)));
+        }
+    }
+    out.push((from..bytes.end, None));
 }
 
 /// Sépare les citations du texte ordinaire.
@@ -126,14 +199,35 @@ fn lines(text: &str, out: &mut Vec<Block>) {
 
 const MARKS: [&str; 5] = ["**", "__", "~~", "*", "_"];
 
+/// Couleur du texte, ou du fond : début et fin.
+const PAINTS: [(&str, &str); 2] = [("[c=", "[/c]"), ("[bg=", "[/bg]")];
+
+/// « [c=red] » au début de `rest` : sa sorte, la couleur et sa longueur.
+fn paint(rest: &str) -> Option<(usize, u8, usize)> {
+    if !rest.starts_with('[') {
+        return None;
+    }
+    PAINTS.iter().enumerate().find_map(|(kind, (open, _))| {
+        let (name, _) = rest.strip_prefix(open)?.split_once(']')?;
+        let ink = INKS.iter().position(|i| *i == name)?;
+        Some((kind, ink as u8, open.len() + name.len() + 1))
+    })
+}
+
 struct Inline<'a> {
     text: &'a str,
     /// Code et adresses web : rien n'y est mis en forme.
     kept: Vec<(Range<usize>, bool)>,
     out: Block,
+    /// D'où vient chaque morceau, dans le texte brut.
+    source: Vec<(Range<usize>, Style)>,
 }
 
 fn inline(kind: BlockKind, text: &str) -> Block {
+    inline_from(kind, text).0
+}
+
+fn inline_from(kind: BlockKind, text: &str) -> (Block, Vec<(Range<usize>, Style)>) {
     let mut kept: Vec<(Range<usize>, bool)> = Vec::new();
     let mut at = 0;
     while let Some(open) = text[at..].find('`').map(|i| at + i) {
@@ -148,7 +242,13 @@ fn inline(kind: BlockKind, text: &str) -> Block {
             at = end;
         }
     }
-    for (link, _) in crate::find_web_links(text) {
+    for (mut link, _) in crate::find_web_links(text) {
+        // La fin d'une couleur collée à une adresse n'en fait pas partie.
+        for (_, close) in PAINTS {
+            if let Some(i) = text[link.clone()].find(close.trim_end_matches(']')) {
+                link.end = link.start + i;
+            }
+        }
         if !kept
             .iter()
             .any(|(k, _)| k.start < link.end && link.start < k.end)
@@ -163,15 +263,20 @@ fn inline(kind: BlockKind, text: &str) -> Block {
         out: Block {
             kind,
             text: String::with_capacity(text.len()),
+            lang: String::new(),
             styles: Vec::new(),
         },
+        source: Vec::new(),
     };
     run.walk(0..text.len(), Style::default());
-    run.out
+    (run.out, run.source)
 }
 
 impl Inline<'_> {
     fn push(&mut self, bytes: Range<usize>, style: Style) {
+        if !bytes.is_empty() {
+            self.source.push((bytes.clone(), style));
+        }
         let start = self.out.text.len();
         self.out.text.push_str(&self.text[bytes]);
         let end = self.out.text.len();
@@ -194,6 +299,7 @@ impl Inline<'_> {
         let (mut at, mut from) = (bytes.start, bytes.start);
         // Marques sans fin possible d'ici au bout : inutile de la rechercher.
         let mut dead = [false; MARKS.len()];
+        let mut unpainted = [false; PAINTS.len()];
         while at < bytes.end {
             if let Some((range, code)) = self.kept_at(at) {
                 if code {
@@ -209,6 +315,26 @@ impl Inline<'_> {
                 continue;
             }
             let rest = &self.text[at..bytes.end];
+            if let Some((kind, ink, len)) = paint(rest) {
+                let mut inner = style;
+                let slot = [&mut inner.ink, &mut inner.back][kind].replace(ink);
+                let end = PAINTS[kind].1;
+                let close = if slot.is_none() && !unpainted[kind] {
+                    self.find(at + len, bytes.end, end)
+                } else {
+                    None
+                };
+                if let Some(close) = close {
+                    self.push(from..at, style);
+                    self.walk(at + len..close, inner);
+                    from = close + end.len();
+                    at = from;
+                } else {
+                    unpainted[kind] |= slot.is_none();
+                    at += len;
+                }
+                continue;
+            }
             let Some(i) = MARKS.iter().position(|m| rest.starts_with(m)) else {
                 at += rest.chars().next().map_or(1, char::len_utf8);
                 continue;
@@ -245,6 +371,18 @@ impl Inline<'_> {
             _ => true,
         };
         free && after.is_some_and(|c| !c.is_whitespace())
+    }
+
+    /// Où est `end`, hors du code et des adresses.
+    fn find(&self, from: usize, to: usize, end: &str) -> Option<usize> {
+        let mut at = from;
+        while let Some(found) = self.text[at..to].find(end).map(|i| at + i) {
+            match self.kept_at(found) {
+                Some((range, _)) => at = range.end.min(to),
+                None => return Some(found),
+            }
+        }
+        None
     }
 
     /// Où se referme `mark`, à partir de `from`.
@@ -315,7 +453,12 @@ mod tests {
                     (style.strike, 's'),
                     (style.code, 'c'),
                 ];
-                let flags: String = flags.iter().filter(|f| f.0).map(|f| f.1).collect();
+                let mut flags: String = flags.iter().filter(|f| f.0).map(|f| f.1).collect();
+                for (ink, sign) in [(style.ink, '#'), (style.back, '@')] {
+                    if let Some(i) = ink {
+                        flags += &format!("{sign}{}", INKS[i as usize]);
+                    }
+                }
                 s += &format!("<{flags}:{}>", &b.text[r.clone()]);
                 at = r.end;
             }
@@ -338,6 +481,11 @@ mod tests {
             ("*a **b** c*", "<i:a ><gi:b><i: c>"),
             ("`x*y*` et **`z`**", "<c:x*y*> et <gc:z>"),
             ("é**è**à", "é<g:è>à"),
+            ("[c=red]`[/c]` non", "[c=red]<c:[/c]> non"),
+            ("[c=red]a **b**[/c] c", "<#red:a ><g#red:b> c"),
+            ("[bg=blue][c=gray]a[/c][/bg]", "<#gray@blue:a>"),
+            ("**[c=red]a[/c]**", "<g#red:a>"),
+            ("[c=red]https://a.fr/b[/c]", "<#red:https://a.fr/b>"),
         ] {
             assert_eq!(show(text), wanted, "{text}");
         }
@@ -356,9 +504,41 @@ mod tests {
             "https://a.fr/un_deux_*trois*",
             ">.< et a > b",
             "``` ```",
+            "[c=red]pas fini",
+            "[c=beige]inconnue[/c]",
+            "tab[c=3] et [/c]",
         ] {
             assert_eq!(show(text), text, "{text}");
         }
+    }
+
+    fn token(token: Token) -> Style {
+        Style {
+            token: Some(token),
+            ..Style::default()
+        }
+    }
+
+    /// Chaque octet garde sa place : seules les marques et les styles sont dits.
+    #[test]
+    fn a_sketch_keeps_every_mark_in_place() {
+        let text = "a **b** [c=red]é[/c]\n```\nx\n```";
+        let seen: Vec<(&str, bool)> = sketch(text)
+            .into_iter()
+            .map(|(r, style)| (&text[r], style.is_some()))
+            .collect();
+        let wanted = [
+            ("**", false),
+            ("b", true),
+            ("**", false),
+            ("[c=red]", false),
+            ("é", true),
+            ("[/c]", false),
+            ("```", false),
+            ("\nx\n", true),
+            ("```", false),
+        ];
+        assert_eq!(seen, wanted);
     }
 
     #[test]
@@ -369,9 +549,12 @@ mod tests {
         );
         assert_eq!(
             show("vois ```rust\nlet *x*;\n```\nok"),
-            "vois |C:let *x*;|ok"
+            "vois |C:<:let> *x*;|ok"
         );
         assert_eq!(show("```a```"), "C:a");
+        let code = format_text("```c++\nint a;\n```").remove(0);
+        assert_eq!((code.lang.as_str(), code.text.as_str()), ("c++", "int a;"));
+        assert_eq!(code.styles[0], (0..3, token(Token::Type)));
         assert_eq!(plain_text("> **a**\nb"), "a\nb");
     }
 
@@ -387,8 +570,18 @@ mod tests {
     #[test]
     fn a_text_full_of_marks_is_quick() {
         let start = std::time::Instant::now();
-        for seed in ["*a ", "**a _b ", "_*", "`*", "> *", "***a", "~~a**b__c "] {
-            format_text(&seed.repeat(700));
+        for seed in [
+            "*a ",
+            "**a _b ",
+            "_*",
+            "`*",
+            "> *",
+            "***a",
+            "~~a**b__c ",
+            "[c=red]a",
+            "[bg=red][c=red]",
+        ] {
+            format_text(&seed.repeat(1500));
         }
         assert!(start.elapsed().as_millis() < 500);
     }

@@ -8,6 +8,8 @@ use zogmate_proto::SAMPLE_RATE;
 pub enum Sound {
     /// Connexion au serveur réussie.
     Connected,
+    /// Je ne suis plus sur le serveur : parti, expulsé ou connexion perdue.
+    Disconnected,
     /// Quelqu'un entre dans mon canal.
     Join,
     /// Quelqu'un quitte mon canal.
@@ -34,8 +36,9 @@ pub enum Sound {
 }
 
 impl Sound {
-    pub const ALL: [Sound; 15] = [
+    pub const ALL: [Sound; 16] = [
         Sound::Connected,
+        Sound::Disconnected,
         Sound::Join,
         Sound::Leave,
         Sound::Moved,
@@ -63,6 +66,13 @@ impl Sound {
                 Layer(Bell, 523.25, 523.25, 0, 420, 0.7),
                 Layer(Bell, 783.99, 783.99, 120, 420, 0.7),
                 Layer(Bell, 1046.5, 1046.5, 240, 560, 0.8),
+            ],
+            // Les cloches de l'arrivée, à l'envers, qui finissent dans le grave.
+            Sound::Disconnected => &[
+                Layer(Bell, 783.99, 783.99, 0, 300, 0.75),
+                Layer(Bell, 523.25, 523.25, 130, 320, 0.75),
+                Layer(Bell, 349.23, 349.23, 260, 520, 0.8),
+                Layer(Soft, 174.61, 130.81, 260, 560, 0.8),
             ],
             // On toque puis ça s'éclaire.
             Sound::Join => &[
@@ -138,6 +148,7 @@ impl Sound {
     pub fn spoken(self, english: bool) -> Option<&'static str> {
         let (fr, en) = match self {
             Sound::Connected => ("Connecté", "Connected"),
+            Sound::Disconnected => ("Déconnecté", "Disconnected"),
             Sound::Join => ("Quelqu'un arrive", "Someone joined"),
             Sound::Leave => ("Quelqu'un est parti", "Someone left"),
             Sound::Moved => ("Canal changé", "Channel switched"),

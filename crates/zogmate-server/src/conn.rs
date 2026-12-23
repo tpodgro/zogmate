@@ -10,9 +10,9 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 use zogmate_proto::{
-    ClientId, ClientMsg, FileInfo, MAX_CLIENT_FRAME, MIN_PROTOCOL_VERSION, Marks, PROTOCOL_VERSION,
-    ServerMsg, StreamRequest, StreamResponse, read_msg_limit, read_screen_frame_raw,
-    sanitize_filename, write_msg,
+    ClientId, ClientMsg, FileInfo, MAX_CLIENT_FRAME, MAX_HELLO_FRAME, MIN_PROTOCOL_VERSION, Marks,
+    PROTOCOL_VERSION, ServerMsg, StreamRequest, StreamResponse, read_msg_limit,
+    read_screen_frame_raw, sanitize_filename, write_msg,
 };
 
 pub async fn handle_connection(server: Arc<Server>, incoming: quinn::Incoming) -> Result<()> {
@@ -26,7 +26,7 @@ pub async fn handle_connection(server: Arc<Server>, incoming: quinn::Incoming) -
         .context("délai de poignée de main dépassé")??;
     let hello: ClientMsg = tokio::time::timeout(
         Duration::from_secs(10),
-        read_msg_limit(&mut recv, MAX_CLIENT_FRAME),
+        read_msg_limit(&mut recv, MAX_HELLO_FRAME),
     )
     .await
     .context("délai de Hello dépassé")??
@@ -350,7 +350,7 @@ async fn handle_stream(
 ) -> Result<()> {
     let req: StreamRequest = tokio::time::timeout(
         Duration::from_secs(10),
-        read_msg_limit(&mut recv, MAX_CLIENT_FRAME),
+        read_msg_limit(&mut recv, MAX_HELLO_FRAME),
     )
     .await
     .context("délai dépassé")??

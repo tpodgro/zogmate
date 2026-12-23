@@ -50,12 +50,16 @@ mod rules;
 mod settings;
 #[path = "gui/stage.rs"]
 mod stage;
+#[path = "gui/style_bar.rs"]
+mod style_bar;
 #[path = "gui/theme.rs"]
 mod theme;
 #[path = "gui/tree.rs"]
 mod tree;
 #[path = "gui/update_ui.rs"]
 mod update_ui;
+#[path = "gui/viewer.rs"]
+mod viewer;
 
 use eframe::egui::{self, Color32, RichText};
 use i18n::tr;
@@ -85,6 +89,11 @@ const MAX_LINES: usize = 300;
 /// Taille maximale des images affichées automatiquement dans le chat.
 const AUTO_IMAGE_MAX: u64 = 20 * 1024 * 1024;
 
+/// Icône des fenêtres.
+fn app_icon() -> Option<egui::IconData> {
+    eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/icon.png")).ok()
+}
+
 fn main() -> eframe::Result {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -103,13 +112,12 @@ fn main() -> eframe::Result {
         })
         .filter(|a| !a.is_empty() && !a.starts_with('-'));
 
-    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/icon.png")).ok();
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(tr("Zogmate"))
         .with_inner_size([1180.0, 720.0])
         .with_min_inner_size([760.0, 460.0])
         .with_drag_and_drop(true);
-    if let Some(icon) = icon {
+    if let Some(icon) = app_icon() {
         viewport = viewport.with_icon(icon);
     }
     eframe::run_native(
@@ -229,6 +237,8 @@ struct ServerView {
     /// Le serveur connaît le protocole 12 : canaux sans messages ou sans voix,
     /// et partages regardés depuis un autre canal.
     far_watch: bool,
+    /// Longueur d'un message sur ce serveur, en caractères.
+    max_text: usize,
     /// Messages éphémères ou sensibles.
     marks: HashMap<u64, marks::Known>,
     /// Dernier changement de canal de ma part.
@@ -800,6 +810,16 @@ impl App {
         self.keys.attach(self.session.as_ref());
     }
 
+    /// Quitte le serveur, avec le son qui le dit. Pour passer d'un serveur à
+    /// un autre, `disconnect` suffit : l'arrivée a déjà le sien.
+    fn leave_server(&mut self) {
+        if self.view.is_some() {
+            let device = self.settings.output_device.clone();
+            self.controls.play_apart(device, Sound::Disconnected);
+        }
+        self.disconnect();
+    }
+
     fn disconnect(&mut self) {
         self.keys.attach(None);
         self.session = None;
@@ -812,6 +832,7 @@ impl App {
             self.page = Page::Home;
         }
         self.extras.preview = None;
+        self.chat.viewer = None;
         self.video = None;
         self.textures.clear();
         self.transfers.clear();
@@ -983,7 +1004,7 @@ impl App {
             }
             Event::Disconnected { reason } => {
                 let was_connected = self.view.is_some();
-                self.disconnect();
+                self.leave_server();
                 if !reason.is_empty() {
                     self.connect_error = Some(if was_connected {
                         tf!("Déconnecté : {}", i18n::te(reason))
@@ -1073,6 +1094,11 @@ impl App {
                 links: HashMap::new(),
                 social: protocol >= 11,
                 far_watch: protocol >= 12,
+                max_text: if protocol >= 15 {
+                    zogmate_proto::MAX_CHAT
+                } else {
+                    zogmate_proto::MAX_CHAT_OLD
+                },
                 can_card: protocol >= 14,
                 cards: HashMap::new(),
                 marks: HashMap::new(),
@@ -1851,6 +1877,11 @@ impl App {
         let Some(dest) = rfd::FileDialog::new().set_file_name(&file.name).save_file() else {
             return;
         };
+        // Déjà là : inutile de la redemander au serveur.
+        if std::fs::copy(Self::cache_path(file), &dest).is_ok() {
+            self.toast(tf!("« {} » enregistré.", file.name), false);
+            return;
+        }
         self.downloads.insert(dest.clone(), Purpose::Save);
         self.cmd(Command::Download {
             file: file.clone(),
@@ -1911,7 +1942,10 @@ impl App {
     }
 
     fn send_chat(&mut self) {
-        let text = chat::written(&self.chat_input);
+        let text = chat::written(
+            &self.chat_input,
+            self.view.as_ref().map_or(0, |v| v.max_text),
+        );
         if text.is_empty() {
             return;
         }
@@ -1942,7 +1976,7 @@ impl App {
 // ---------------------------------------------------------------------------
 
 impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.update_at_start(ctx) {
             return;
         }
@@ -1991,7 +2025,7 @@ impl eframe::App for App {
         }
         self.host_tick(ctx);
         self.calls_tick(ctx);
-        self.extras_tick(ctx, frame);
+        self.extras_tick(ctx);
         if self.page == Page::Server && self.view.is_none() {
             self.page = Page::Home;
         }
@@ -2020,6 +2054,7 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_millis(if quiet { 1000 } else { 200 }));
         }
         self.ui_card(ctx);
+        self.ui_viewer(ctx);
         self.ui_settings(ctx);
         self.ui_dialog(ctx);
         self.ui_share_picker(ctx);
@@ -2720,7 +2755,7 @@ impl App {
         }
         ui.separator();
         if icons::danger(ui, icons::LEAVE, tr("Quitter le serveur")).clicked() {
-            self.disconnect();
+            self.leave_server();
             ui.close();
         }
     }
@@ -3331,6 +3366,7 @@ impl App {
             Action::Send(msg) => self.send(msg),
             Action::Watch(id) => {
                 self.stage.restore();
+                self.raise_stage();
                 let newly = self.view.as_mut().is_some_and(|v| v.watching.insert(id));
                 if newly {
                     self.cmd(Command::Watch(id));
@@ -3615,6 +3651,7 @@ impl App {
                             (Sound::Poke, "poke"),
                             (Sound::Ring, tr("appel")),
                             (Sound::Connected, tr("connexion")),
+                            (Sound::Disconnected, tr("déconnexion")),
                         ] {
                             if ui.small_button(label).clicked() {
                                 preview = Some(sound);
@@ -4563,7 +4600,7 @@ impl App {
             keep = false;
         }
         if leave {
-            self.disconnect();
+            self.leave_server();
         } else if keep {
             self.dialog = dialog;
         }
@@ -4802,7 +4839,12 @@ fn safe_to_open(f: &FileInfo) -> bool {
 }
 
 enum FileAct {
+    /// Agrandir une image, ou ouvrir un fichier.
     Open,
+    /// Ouvrir avec le programme de l'ordinateur.
+    System,
+    /// Mettre l'image dans le presse-papiers.
+    Copy,
     /// Lire la vidéo sur place.
     Play,
     Save,
@@ -4829,7 +4871,7 @@ fn draw_attachment(
                 if !picture.paint(ui, rect, 6) {
                     ui.painter().rect_filled(rect, 6.0, pal().raised);
                 }
-                let r = r.on_hover_text(tf!("{} (cliquer pour ouvrir)", f.name));
+                let r = r.on_hover_text(tf!("{} (cliquer pour agrandir)", f.name));
                 if r.clicked() {
                     actions.push((FileAct::Open, f.clone()));
                 }
@@ -4850,15 +4892,8 @@ fn draw_attachment(
                     }
                 }
                 r.context_menu(|ui| {
-                    if icons::item(ui, icons::DOWNLOAD, download).clicked() {
-                        actions.push((FileAct::Save, f.clone()));
-                        ui.close();
-                    }
-                    if f.mime == "image/gif"
-                        && icons::item(ui, icons::STAR, tr("Ajouter à mes GIF")).clicked()
-                    {
-                        actions.push((FileAct::KeepGif, f.clone()));
-                        ui.close();
+                    if let Some(act) = viewer::menu(ui, f) {
+                        actions.push((act, f.clone()));
                     }
                 });
                 return;
@@ -4949,7 +4984,7 @@ fn draw_attachment(
         }
         r.context_menu(|ui| {
             if ui.button(tr("Ouvrir avec le lecteur du système")).clicked() {
-                actions.push((FileAct::Open, f.clone()));
+                actions.push((FileAct::System, f.clone()));
                 ui.close();
             }
             if icons::item(ui, icons::DOWNLOAD, download).clicked() {

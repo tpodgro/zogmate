@@ -378,6 +378,7 @@ impl App {
                 self.video = None;
             }
             self.images.remove(&f.id);
+            self.chat.viewer.take_if(|w| w.file.id == f.id);
             let _ = std::fs::remove_file(Self::cache_path(&f));
         }
     }

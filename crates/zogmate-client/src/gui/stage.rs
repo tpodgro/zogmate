@@ -74,6 +74,41 @@ pub struct Stage {
     pub next_sharing: Option<Sharing>,
     /// Partage affiché en plein écran.
     fullscreen: Option<ClientId>,
+    /// Où la souris emmène la fenêtre des partages.
+    dragged_to: Option<egui::Pos2>,
+    /// La fenêtre à part, tant qu'elle est ouverte.
+    window: Option<Opened>,
+}
+
+/// Fenêtre à part des partages : une vraie fenêtre du système, qui va sur
+/// n'importe quel écran.
+struct Opened {
+    /// Sa description ne change plus ensuite, sauf le titre : la répéter
+    /// remettrait la fenêtre à sa place de départ.
+    builder: egui::ViewportBuilder,
+    /// Sa place en pixels, à appliquer une fois qu'elle connaît son échelle.
+    place: Option<StageWindow>,
+}
+
+/// Dernière place de la fenêtre à part.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct StageWindow {
+    /// Coin haut gauche, en pixels : les écrans n'ont pas tous la même échelle.
+    pub at: [i32; 2],
+    /// Taille de l'intérieur, en points.
+    pub size: [f32; 2],
+    pub maximized: bool,
+}
+
+impl StageWindow {
+    /// Sa barre de titre est sur un des écrans branchés, donc attrapable.
+    fn reachable(&self, screens: &[[i32; 4]]) -> bool {
+        let (x, y) = (self.at[0].saturating_add(80), self.at[1].saturating_add(14));
+        screens.is_empty()
+            || screens
+                .iter()
+                .any(|[l, t, r, b]| (*l..*r).contains(&x) && (*t..*b).contains(&y))
+    }
 }
 
 impl Default for Stage {
@@ -90,6 +125,8 @@ impl Default for Stage {
             sharing: None,
             next_sharing: None,
             fullscreen: None,
+            dragged_to: None,
+            window: None,
         }
     }
 }
@@ -431,6 +468,19 @@ impl App {
     /// Les partages regardés, dans une fenêtre posée sur l'application : elle
     /// se déplace, s'agrandit et reste là quand on change de canal ou de page.
     pub(super) fn ui_stage(&mut self, ctx: &egui::Context) {
+        let was_apart = self.stage.window.is_some();
+        self.ui_stage_place(ctx);
+        // Les deux fenêtres partagent la même carte graphique : seule
+        // l'application attend l'écran, sinon les images iraient moitié moins vite.
+        if was_apart || self.stage.window.is_some() {
+            wait_for_screen(&ctx.layer_painter(egui::LayerId::background()), true);
+        }
+    }
+
+    fn ui_stage_place(&mut self, ctx: &egui::Context) {
+        if self.view.is_none() {
+            self.close_stage_window();
+        }
         let Some(v) = &self.view else { return };
         // L'ordre suit ce qu'on regarde : les nouveaux partages à la fin.
         let mut watched: Vec<ClientId> = v.watching.iter().copied().collect();
@@ -444,8 +494,14 @@ impl App {
         if self.stage.order.is_empty() {
             self.stage.restore();
             self.stage.solo = None;
+            self.close_stage_window();
             return;
         }
+        if self.settings.stage_apart {
+            self.ui_stage_window(ctx);
+            return;
+        }
+        self.close_stage_window();
         if self.stage.minimized {
             self.ui_bubble(ctx);
             return;
@@ -481,6 +537,21 @@ impl App {
         if !self.settings_open {
             ctx.move_to_top(shown.response.layer_id);
         }
+        // Lâchée hors de l'application : elle devient une fenêtre à part.
+        // La souris n'est plus suivie dehors une fois le bouton relâché.
+        if shown.response.dragged()
+            && let Some(at) = ctx.input(|i| i.pointer.latest_pos())
+        {
+            self.stage.dragged_to = Some(at);
+        }
+        if !shown.response.dragged()
+            && let Some(at) = self.stage.dragged_to.take()
+            && !screen.expand(4.0).contains(at)
+        {
+            let size = shown.response.rect.size() - border;
+            self.detach_stage(ctx, at - egui::vec2(size.x / 2.0, 14.0), size);
+            return;
+        }
         // Sa place est gardée une fois la souris relâchée.
         if !ctx.input(|i| i.pointer.any_down()) {
             let r = shown.response.rect;
@@ -491,6 +562,137 @@ impl App {
                 self.settings.stage_rect = Some(now);
                 self.unsaved = Some(std::time::Instant::now());
             }
+        }
+    }
+
+    /// Passe les partages dans une fenêtre à part, posée à cet endroit de
+    /// l'application (qui peut être en dehors).
+    fn detach_stage(&mut self, ctx: &egui::Context, at: egui::Pos2, size: egui::Vec2) {
+        let app = ctx.input(|i| i.viewport().inner_rect.map(|r| r.min));
+        let at = (app.unwrap_or_default() + at.to_vec2()) * ctx.pixels_per_point();
+        self.settings.stage_window = Some(StageWindow {
+            at: [at.x as i32, at.y as i32],
+            size: size.into(),
+            maximized: false,
+        });
+        self.settings.stage_apart = true;
+        self.settings.save();
+        ctx.request_repaint();
+    }
+
+    fn close_stage_window(&mut self) {
+        if self.stage.window.take().is_some() {
+            self.stage.fullscreen = None;
+        }
+    }
+
+    /// Un partage de plus à regarder : sa fenêtre revient devant si elle était
+    /// réduite dans la barre des tâches.
+    pub(super) fn raise_stage(&self) {
+        if self.stage.window.is_some() {
+            let show = egui::ViewportCommand::Minimized(false);
+            self.ctx.send_viewport_cmd_to(stage_viewport(), show);
+        }
+    }
+
+    /// Les partages regardés, dans leur propre fenêtre du système.
+    fn ui_stage_window(&mut self, ctx: &egui::Context) {
+        let title = match (self.stage.order.as_slice(), &self.view) {
+            ([id], Some(v)) => tf!("Partage de {}", v.nick(*id)),
+            (all, _) => tf!("{} partages d'écran", all.len()),
+        };
+        let opening = self.stage.window.is_none();
+        if opening {
+            let screens = super::overlay::screen_rects(ctx.pixels_per_point());
+            let place = self.settings.stage_window;
+            let mut builder = egui::ViewportBuilder::default()
+                .with_min_inner_size([300.0, 190.0])
+                .with_inner_size(place.map_or([800.0, 480.0], |p| p.size));
+            if let Some(icon) = super::app_icon() {
+                builder = builder.with_icon(icon);
+            }
+            let place = place.filter(|p| p.reachable(&screens));
+            if let Some(p) = place {
+                let scale = ctx.pixels_per_point();
+                builder = builder.with_position([p.at[0] as f32 / scale, p.at[1] as f32 / scale]);
+            }
+            self.stage.window = Some(Opened { builder, place });
+        }
+        let Some(opened) = &mut self.stage.window else {
+            return;
+        };
+        let builder = opened.builder.clone().with_title(&title);
+        let place = opened.place.take();
+        ctx.show_viewport_immediate(stage_viewport(), builder, |ctx, _| {
+            if let Some(p) = place {
+                // L'échelle de l'écran où elle s'est ouverte est connue.
+                let scale = ctx.pixels_per_point();
+                let at = egui::pos2(p.at[0] as f32 / scale, p.at[1] as f32 / scale);
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(at));
+                if p.maximized {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+                }
+            }
+            self.stage_window_content(ctx, place.is_some());
+        });
+        if opening {
+            super::extras::tint_titlebars();
+        }
+    }
+
+    fn stage_window_content(&mut self, ctx: &egui::Context, moving: bool) {
+        let info = ctx.input(|i| i.viewport().clone());
+        if info.close_requested() {
+            for id in std::mem::take(&mut self.stage.order) {
+                self.unwatch(id);
+            }
+            ctx.request_repaint();
+            return;
+        }
+        // Réduite dans la barre des tâches : rien à dessiner, le son continue.
+        if info.minimized == Some(true) {
+            return;
+        }
+        if !self.stage_fullscreen_page(ctx) {
+            let frame = egui::Frame::new()
+                .fill(pal().panel)
+                .inner_margin(egui::Margin::symmetric(8, 6));
+            egui::CentralPanel::default()
+                .frame(frame)
+                .show(ctx, |ui| self.stage_content(ui));
+        }
+        wait_for_screen(&ctx.layer_painter(egui::LayerId::background()), false);
+
+        // Sa place est gardée une fois la souris relâchée.
+        let busy = moving || info.fullscreen == Some(true) || self.stage.fullscreen.is_some();
+        if busy || !self.settings.stage_apart || ctx.input(|i| i.pointer.any_down()) {
+            return;
+        }
+        let (Some(outer), Some(inner)) = (info.outer_rect, info.inner_rect) else {
+            return;
+        };
+        let corner = outer.min * ctx.pixels_per_point();
+        let mut now = StageWindow {
+            at: [corner.x.round() as i32, corner.y.round() as i32],
+            size: [inner.width().round(), inner.height().round()],
+            maximized: info.maximized == Some(true),
+        };
+        let known = self.settings.stage_window;
+        if now.maximized {
+            // Agrandie, elle garde la taille qu'elle retrouvera ensuite. Les
+            // bords d'une fenêtre agrandie dépassent un peu de l'écran.
+            now.at = now.at.map(|v| v + 40);
+            if let Some(k) = known {
+                now.size = k.size;
+                let at = egui::pos2(k.at[0] as f32, k.at[1] as f32);
+                if (outer * ctx.pixels_per_point()).contains(at) {
+                    now.at = k.at;
+                }
+            }
+        }
+        if known != Some(now) {
+            self.settings.stage_window = Some(now);
+            self.unsaved = Some(std::time::Instant::now());
         }
     }
 
@@ -646,15 +848,21 @@ impl App {
         let mut watch_more = Vec::new();
         let mut layout = self.settings.stage_layout;
 
+        let apart = self.settings.stage_apart;
+        let mut detach = false;
+
         // ---- Barre de la scène ----
         ui.horizontal(|ui| {
-            ui.label(bold(
-                match total {
-                    1 => tr("Partage d'écran").to_string(),
-                    n => tf!("{} partages d'écran", n),
-                },
-                14.5,
-            ));
+            // À part, la fenêtre a déjà sa barre de titre.
+            if !apart {
+                ui.label(bold(
+                    match total {
+                        1 => tr("Partage d'écran").to_string(),
+                        n => tf!("{} partages d'écran", n),
+                    },
+                    14.5,
+                ));
+            }
             if self.stage.solo.is_some() && total > 1 {
                 if ui
                     .button(tr("Tout afficher"))
@@ -685,14 +893,38 @@ impl App {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if apart {
+                    let tip = tr("Les partages reviennent dans la fenêtre de Zogmate");
+                    let back = ui.button(tr("Remettre dans Zogmate"));
+                    if back.on_hover_text(tip).clicked() {
+                        self.settings.stage_apart = false;
+                        self.settings.save();
+                        ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+                    }
+                    return;
+                }
                 let tip = tr("Fermer : ne plus rien regarder");
                 close_all = icons::button(ui, icons::CLOSE, tip).clicked();
                 let tip = tr("Réduire dans une bulle : le son continue");
                 if icons::button(ui, icons::MINIMIZE, tip).clicked() {
                     self.stage.minimized = true;
                 }
+                let tip = tr("Ouvrir dans une fenêtre à part, à poser sur l'écran de votre choix");
+                detach = icons::button(ui, icons::OPEN, tip).clicked();
             });
         });
+        if detach {
+            let ctx = ui.ctx().clone();
+            let spot = ui.min_rect();
+            // Là où elle a déjà été, sinon sur place.
+            if self.settings.stage_window.is_some() {
+                self.settings.stage_apart = true;
+                self.settings.save();
+                ctx.request_repaint();
+            } else {
+                self.detach_stage(&ctx, spot.min, ui.max_rect().size());
+            }
+        }
         if layout != self.settings.stage_layout {
             self.settings.stage_layout = layout;
             self.settings.save();
@@ -814,9 +1046,15 @@ impl App {
         }
     }
 
+    /// Partage en plein écran à la place de l'application. Dans une fenêtre à
+    /// part, il ne prend que l'écran de celle-ci.
+    pub(super) fn ui_stage_fullscreen(&mut self, ctx: &egui::Context) -> bool {
+        self.stage.window.is_none() && self.stage_fullscreen_page(ctx)
+    }
+
     /// Partage en plein écran : il occupe toute la fenêtre, sans rien autour.
     /// Renvoie vrai tant qu'il est affiché.
-    pub(super) fn ui_stage_fullscreen(&mut self, ctx: &egui::Context) -> bool {
+    fn stage_fullscreen_page(&mut self, ctx: &egui::Context) -> bool {
         let Some(id) = self.stage.fullscreen else {
             return false;
         };
@@ -826,7 +1064,7 @@ impl App {
             app.stage.fullscreen = None;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
         };
-        let Some(name) = name.filter(|_| watching && self.page == super::Page::Server) else {
+        let Some(name) = name.filter(|_| watching) else {
             leave(self);
             return false;
         };
@@ -1155,6 +1393,40 @@ impl App {
     }
 }
 
+fn stage_viewport() -> egui::ViewportId {
+    egui::ViewportId::from_hash_of("partages")
+}
+
+/// Dit à la fenêtre en train d'être dessinée d'attendre ou non l'écran avant
+/// de montrer chaque image.
+#[cfg(windows)]
+fn wait_for_screen(painter: &egui::Painter, wait: bool) {
+    use eframe::egui_glow::CallbackFn;
+    use windows_sys::Win32::Graphics::OpenGL::wglGetProcAddress;
+    type SwapInterval = unsafe extern "system" fn(i32) -> i32;
+    static SET: std::sync::OnceLock<Option<SwapInterval>> = std::sync::OnceLock::new();
+    let callback = CallbackFn::new(move |_, _| {
+        // SAFETY: egui appelle ceci avec le contexte OpenGL de la fenêtre
+        // actif ; la fonction a cette signature quand le pilote la propose.
+        unsafe {
+            let set = SET.get_or_init(|| {
+                let found = wglGetProcAddress(c"wglSwapIntervalEXT".as_ptr().cast());
+                found.map(|f| std::mem::transmute::<_, SwapInterval>(f))
+            });
+            if let Some(set) = set {
+                set(wait as i32);
+            }
+        }
+    });
+    painter.add(egui::PaintCallback {
+        rect: painter.clip_rect(),
+        callback: std::sync::Arc::new(callback),
+    });
+}
+
+#[cfg(not(windows))]
+fn wait_for_screen(_painter: &egui::Painter, _wait: bool) {}
+
 /// Carré de `side` points pris au centre de l'image, chaque point étant la
 /// moyenne de quelques-uns de ceux qu'il remplace.
 fn thumbnail(rgba: &[u8], width: usize, height: usize, side: usize) -> egui::ColorImage {
@@ -1420,6 +1692,22 @@ mod tests {
                 assert!(!r.shrink(0.5).intersects(other.shrink(0.5)));
             }
         }
+    }
+
+    /// Un écran débranché ne doit pas garder la fenêtre hors de portée.
+    #[test]
+    fn a_window_on_a_missing_screen_is_not_reachable() {
+        let two = [[0, 0, 1920, 1040], [1920, 0, 4480, 1400]];
+        let window = |at| StageWindow {
+            at,
+            size: [800.0, 480.0],
+            maximized: false,
+        };
+        assert!(window([2000, 100]).reachable(&two));
+        assert!(!window([2000, 100]).reachable(&two[..1]));
+        assert!(window([-8, -8]).reachable(&two));
+        assert!(!window([100, -500]).reachable(&two));
+        assert!(window([2000, 100]).reachable(&[]));
     }
 
     #[test]
