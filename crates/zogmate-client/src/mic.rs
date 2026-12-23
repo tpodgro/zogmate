@@ -260,7 +260,7 @@ impl Calibration {
 }
 
 enum Input {
-    Mic(Microphone),
+    Mic(Box<Microphone>),
     /// Voix imitée, pour essayer l'écran sans matériel.
     Fake {
         next: Instant,
@@ -275,7 +275,7 @@ fn input(device: &Option<String>) -> anyhow::Result<Input> {
             phase: 0.0,
         });
     }
-    Microphone::open(device).map(Input::Mic)
+    Microphone::open(device).map(|m| Input::Mic(Box::new(m)))
 }
 
 impl Input {
