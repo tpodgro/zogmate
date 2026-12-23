@@ -4394,7 +4394,8 @@ if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator
 function onMicFrame(frame, rms) {
   const db = 20 * Math.log10(Math.max(rms, 1e-6));
   $('meter-fill').style.width = Math.max(0, Math.min(100, ((db + 70) / 70) * 100)) + '%';
-  if (calib) calib.frame(frame, db);
+  // Le son peut arriver avant que la fenêtre du calibrage soit construite.
+  if (calib && calib.frame) calib.frame(frame, db);
   let want;
   // Chuchoter passe avant le reste : la voix ne va qu'à la personne choisie.
   // Personne au bout de la touche : rien ne part, surtout pas vers le canal.
