@@ -119,11 +119,77 @@ fn selection(ctx: &egui::Context, id: egui::Id, text: &str) -> Option<Range<usiz
     Some(byte(range.start)..byte(range.end))
 }
 
+/// Les outils qui entourent la sélection d'une marque.
+fn tools(ui: &mut egui::Ui) -> Option<Act> {
+    let mut act = None;
+    for (icon, tip, a) in [
+        (icons::BOLD, tr("Gras (Ctrl+B)"), Act::Mark("**")),
+        (icons::ITALIC, tr("Italique (Ctrl+I)"), Act::Mark("*")),
+        (icons::UNDERLINE, tr("Souligné (Ctrl+U)"), Act::Mark("__")),
+        (icons::STRIKE, tr("Barré"), Act::Mark("~~")),
+        (icons::CODE, tr("Code"), Act::Mark("`")),
+        (icons::CODE_BLOCK, tr("Bloc de code"), Act::CodeBlock),
+        (icons::QUOTE, tr("Citation"), Act::Quote),
+    ] {
+        if icons::button_with(ui, icon, tip, 28.0, None, false).clicked() {
+            act = Some(a);
+        }
+    }
+    act
+}
+
+/// Les couleurs du texte (« c ») ou du fond (« bg »).
+fn colors(ui: &mut egui::Ui, kind: &'static str) -> Option<Act> {
+    let mut act = None;
+    ui.horizontal(|ui| {
+        for (i, _) in INKS.iter().enumerate() {
+            let (rect, r) = ui.allocate_exact_size(egui::Vec2::splat(26.0), egui::Sense::click());
+            let radius = if r.hovered() { 11.0 } else { 9.0 };
+            let color = theme::ink(i as u8);
+            ui.painter().circle_filled(rect.center(), radius, color);
+            if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                act = Some(Act::Paint(kind, Some(i)));
+            }
+        }
+        let none = egui::Button::new(tr("Aucune")).small();
+        if tinted(ui, true, Color32::TRANSPARENT, none).clicked() {
+            act = Some(Act::Paint(kind, None));
+        }
+    });
+    act
+}
+
+/// Le bouton de mise en forme, à côté des émojis : son menu s'applique à la
+/// sélection du champ `field`, ou à ce qu'on va y écrire.
+pub fn button(ui: &mut egui::Ui, field: &egui::Response, text: &mut String, limit: usize) {
+    let r = icons::button_with(ui, icons::STYLE, tr("Mise en forme"), 30.0, None, false);
+    let chosen = egui::Popup::menu(&r)
+        .id(egui::Id::new(MENU))
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(2.0, 5.0);
+            let mut act = ui.horizontal(tools).inner;
+            for (title, kind) in [(tr("Couleur du texte"), "c"), (tr("Couleur de fond"), "bg")] {
+                let title = egui::RichText::new(title).color(theme::pal().dim).small();
+                ui.label(title);
+                act = colors(ui, kind).or(act);
+            }
+            act
+        })
+        .and_then(|shown| shown.inner);
+    if let Some(act) = chosen {
+        let ctx = ui.ctx();
+        egui::Popup::close_all(ctx);
+        run(ctx, field.id, text, act, limit);
+        field.request_focus();
+        ctx.request_repaint();
+    }
+}
+
 /// Met en forme la sélection du champ `id`, si le résultat tient dans `limit`.
 pub fn run(ctx: &egui::Context, id: egui::Id, text: &mut String, act: Act, limit: usize) {
-    let Some(sel) = selection(ctx, id, text) else {
-        return;
-    };
+    // Un champ où l'on n'a pas encore écrit n'a pas de curseur.
+    let sel = selection(ctx, id, text).unwrap_or(text.len()..text.len());
     let (new, select) = apply(text, sel, act);
     let count = new.chars().count();
     if count <= limit || count <= text.chars().count() {
@@ -131,6 +197,8 @@ pub fn run(ctx: &egui::Context, id: egui::Id, text: &mut String, act: Act, limit
         rewrite(ctx, id, text, all, &new, select);
     }
 }
+
+const MENU: &str = "menu-style";
 
 #[derive(Default)]
 pub struct StyleBar {
@@ -155,7 +223,8 @@ impl StyleBar {
         let hovered = std::mem::take(&mut self.hovered);
         let selected = selection(ctx, field.id, text).is_some_and(|s| !text[s].trim().is_empty());
         // Pas pendant qu'on sélectionne : elle suivrait la souris.
-        let busy = ui.input(|i| i.pointer.primary_down()) && !hovered;
+        let busy = ui.input(|i| i.pointer.primary_down()) && !hovered
+            || egui::Popup::is_id_open(ctx, egui::Id::new(MENU));
         if !selected || busy || !(field.has_focus() || hovered) {
             if !busy {
                 self.palette = None;
@@ -173,19 +242,7 @@ impl StyleBar {
                 frame.show(ui, |ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(2.0, 5.0);
                     ui.horizontal(|ui| {
-                        for (icon, tip, a) in [
-                            (icons::BOLD, tr("Gras (Ctrl+B)"), Act::Mark("**")),
-                            (icons::ITALIC, tr("Italique (Ctrl+I)"), Act::Mark("*")),
-                            (icons::UNDERLINE, tr("Souligné (Ctrl+U)"), Act::Mark("__")),
-                            (icons::STRIKE, tr("Barré"), Act::Mark("~~")),
-                            (icons::CODE, tr("Code"), Act::Mark("`")),
-                            (icons::CODE_BLOCK, tr("Bloc de code"), Act::CodeBlock),
-                            (icons::QUOTE, tr("Citation"), Act::Quote),
-                        ] {
-                            if icons::button_with(ui, icon, tip, 28.0, None, false).clicked() {
-                                act = Some(a);
-                            }
-                        }
+                        act = tools(ui);
                         for (icon, tip, kind) in [
                             (icons::INK, tr("Couleur du texte"), "c"),
                             (icons::MARKER, tr("Couleur de fond"), "bg"),
@@ -198,22 +255,7 @@ impl StyleBar {
                         }
                     });
                     let Some(kind) = self.palette else { return };
-                    ui.horizontal(|ui| {
-                        for (i, _) in INKS.iter().enumerate() {
-                            let size = egui::Vec2::splat(26.0);
-                            let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
-                            let radius = if r.hovered() { 11.0 } else { 9.0 };
-                            let color = theme::ink(i as u8);
-                            ui.painter().circle_filled(rect.center(), radius, color);
-                            if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                                act = Some(Act::Paint(kind, Some(i)));
-                            }
-                        }
-                        let none = egui::Button::new(tr("Aucune")).small();
-                        if tinted(ui, true, Color32::TRANSPARENT, none).clicked() {
-                            act = Some(Act::Paint(kind, None));
-                        }
-                    });
+                    act = colors(ui, kind).or(act);
                 });
             });
         self.hovered = shown.response.contains_pointer();

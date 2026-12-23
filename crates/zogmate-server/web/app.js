@@ -31,7 +31,9 @@ const GATEWAY = !!document.querySelector('meta[name="zogmate-gateway"]');
 let TARGET = GATEWAY ? (new URLSearchParams(location.search).get('s') || '').trim() : '';
 const api = (path) => (GATEWAY ? `gw/${encodeURIComponent(TARGET)}/${path}` : path);
 
-const VOICE = 1, SCREEN = 2, FLAG_END = 1, FLAG_WHISPER = 4;
+const VOICE = 1, SCREEN = 2, FLAG_END = 1, FLAG_SHARE = 2, FLAG_WHISPER = 4;
+// Ordres du partage d'écran : les mêmes que dans `link.rs`.
+const SHARE = 3, SHARE_STOP = 0, SHARE_START = 1, SHARE_HELLO = 2, SHARE_KEY = 3;
 const ROLE_RANK = { Member: 0, Moderator: 1, Admin: 2 };
 const ROLE_DEFAULT = ['Membre', 'Modérateur', 'Administrateur'];
 // Un rôle est désigné par un numéro : 0 membre, 1 modérateur, 2 administrateur,
@@ -64,7 +66,7 @@ const S = {
   editing: null, goto: 0, highlight: 0, afterJoin: null,
   muted: false, deafened: false, micOk: false,
   maxText: 2000,
-  settings: Object.assign({ mode: 'vad', threshold: -45, pttKey: 'F9', volume: 100, voices: 100, sounds: true, pokes: true, theme: 'zogmate' }, store.get('settings', {})),
+  settings: Object.assign({ mode: 'vad', threshold: -45, pttKey: 'F9', volume: 100, voices: 100, shareVolume: 100, shareHeight: 1080, shareFps: 15, sounds: true, pokes: true, theme: 'zogmate' }, store.get('settings', {})),
   friends: store.get('friends', {}), userVolume: store.get('userVolume', {}),
   showPeople: store.get('showPeople', innerWidth > 1000), sideInfo: store.get('sideInfo', false), peopleTab: 'members',
   // Profils par identité, présence, descriptions des canaux (`social` : le serveur les connaît).
@@ -192,6 +194,7 @@ const ICONS = {
   quote: 'm275-287 67-115q-5 1-11 1.5t-11 .5q-66 0-113-47t-47-113q0-66 47-113t113-47q66 0 113 47t47 113q0 21-5.5 41T458-480L329-255q-4 8-11.5 11.5T302-240q-18 0-27-15.5t0-31.5Zm360 0 67-115q-5 1-11 1.5t-11 .5q-66 0-113-47t-47-113q0-66 47-113t113-47q66 0 113 47t47 113q0 21-5.5 41T818-480L689-255q-4 8-11.5 11.5T662-240q-18 0-27-15.5t0-31.5Z',
   ink: 'M110 0Q97 0 88.5-8.5T80-30v-100q0-13 8.5-21.5T110-160h740q13 0 21.5 8.5T880-130v100q0 13-8.5 21.5T850 0H110Zm161-280q-19 0-29-15.5t-3-32.5l192-488q5-11 14-17.5t20-6.5h30q11 0 20 6.5t14 17.5l192 489q7 17-3.5 32T689-280q-11 0-20-6t-13-17l-48-127H352l-49 128q-4 10-12.5 16t-19.5 6Zm105-214h208L482-765h-4L376-494Z',
   marker: 'M140 0q-25 0-42.5-18T80-61q0-25 18-42.5t43-17.5h679q25 0 42.5 17.5T880-61q0 25-18 43T819 0H140Zm441-474L466-589 284-407l115 115 182-182Zm-72-158 115 115 186-186-115-115-186 186Zm-64-21 200 200-194 194q-19 19-52.5 19T346-259l-11-11-25 25q-8 8-19.5 13t-23.5 5h-94q-10 0-13.5-9.5T163-253l94-94-4-4q-22-22-21.5-55.5T254-462l191-191Zm0 0 210-210q17-17 43-17t43 17l112 112q17 17 16.5 45.5T852-660L645-453 445-653Z',
+  style: 'm244-381-37 105q-2 7-8.5 11.5T184-260q-13 0-20-10t-2-22l143-392q3-8 9-12t14-4h19q8 0 14 4t9 12l144 392q5 12-2.5 22T491-260q-8 0-14.5-4t-8.5-12l-37-105H244Zm16-44h155l-77-217h-2l-76 217Zm406 175q-51 0-83.5-26T550-346q0-47 35.5-75.5T678-450q26 0 48.5 4.5T765-433v-18q0-38-20.5-58.5T685-530q-17 0-34 5t-31 16q-8 6-16 3.5t-13-9.5q-5-7-3.5-15.5T598-545q20-13 42-19t45-6q62 0 93.5 31t31.5 93v164q0 9-6.5 15.5T788-260q-9 0-15.5-6.5T766-282v-20h-4q-16 26-43.5 39T666-250Zm0-38q36 0 68-30t32-76q-16-8-38-13t-43-5q-42 0-65.5 17.5T596-346q0 26 20.5 42t49.5 16Z',
   tv: 'M140-200q-24 0-42-18t-18-42v-520q0-24 18-42t42-18h680q24 0 42 18t18 42v520q0 24-18 42t-42 18H630v50q0 12.75-8.62 21.37Q612.75-120 600-120H360q-12.75 0-21.37-8.63Q330-137.25 330-150v-50H140Zm0-60h680v-520H140v520Zm0 0v-520 520Z',
 };
 function icon(name, size = 16, cls = '', tip = '') {
@@ -380,7 +383,10 @@ function connect(nickname, password) {
   const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
   S.ws = ws;
-  ws.onopen = () => ws.send(JSON.stringify({ nickname, password: password || null, secret: secret() }));
+  ws.onopen = () => {
+    ws.send(JSON.stringify({ nickname, password: password || null, secret: secret() }));
+    ws.send(new Uint8Array([SHARE, SHARE_HELLO]));
+  };
   ws.onmessage = (ev) => {
     if (typeof ev.data === 'string') onControl(JSON.parse(ev.data));
     else onBinary(new Uint8Array(ev.data));
@@ -392,7 +398,8 @@ function connect(nickname, password) {
 // revient tout seul, dans le même canal, sans perdre le fil des discussions.
 const RETRY_DELAYS = [1000, 2000, 4000, 8000, 15000, 30000];
 function lost() {
-  S.ws = null;
+  S.ws = null; S.canShare = false;
+  if (share) share.live = false;
   if ($('app').hidden || !S.login) return leave('Connexion au serveur perdue.');
   const me = S.clients.get(S.me);
   const channel = me && S.channels.get(me.channel);
@@ -419,8 +426,8 @@ function leave(reason) {
   S.closing = true;
   if (S.resume) { clearTimeout(S.resume.timer); S.resume = null; }
   if (S.ws) { try { S.ws.close(); } catch { /* déjà fermé */ } }
-  S.ws = null;
-  stopMic();
+  S.ws = null; S.canShare = false;
+  stopShare(); stopMic();
   for (const id of [...peers.keys()]) dropPeer(id);
   closeViewer();
   closeMenu(); closeCard();
@@ -508,7 +515,7 @@ function onControl(m) {
     case 'RoleKeys': for (const [id, key] of v) S.roleKeys.set(id, key); renderAll(); break;
     case 'ChannelRules': S.channelRules = new Map(v.map((r) => [r.channel, r])); renderTree(); renderInfo(); break;
     case 'ChannelSilences': S.silences = new Map(v.map((x) => [x.channel, x])); renderNext(); renderTree(); renderInfo(); renderTabs(); refreshTools(); break;
-    case 'Viewers': S.viewers.set(v.sharer, v.viewers); renderAudience(); renderTree(); break;
+    case 'Viewers': S.viewers.set(v.sharer, v.viewers); if (v.sharer === S.me) shareWatched(); renderAudience(); renderTree(); break;
     case 'ScreenEnded': if (S.watching === v.sharer) { closeViewer(); toast("Vous n'avez plus accès au canal de ce partage."); } break;
     case 'Afk': S.afk = v; renderInfo(); break;
     case 'WhisperTo': whisperReady(v.target || 0); break;
@@ -545,7 +552,7 @@ function onControl(m) {
       S.friendRequests = S.friendRequests.filter((id) => id !== v.id);
       S.sentRequests.delete(v.id);
       S.talking.delete(v.id); S.presence.delete(v.id); S.roleKeys.delete(v.id); S.viewers.delete(v.id);
-      dropPeer(v.id);
+      dropPeer(v.id); dropPeer('s' + v.id);
       if (S.watching === v.id) closeViewer();
       renderAll(); break;
     }
@@ -593,6 +600,7 @@ function onControl(m) {
           renderMe();
         }
       }
+      if (v.id === S.me && share && share.live && old && old.sharing && !v.sharing) { stopShare(); toast('Votre partage d\'écran a été arrêté par le serveur.', { error: true }); }
       if (old && old.sharing && !v.sharing && S.watching === v.id) closeViewer();
       if (old && !old.sharing && v.sharing && v.channel === myChannel() && v.id !== S.me) {
         beep('share');
@@ -2577,6 +2585,51 @@ const FAMILIES = [
 ];
 const TYPES = new Set('any bigint bool boolean byte char decimal double f32 f64 float i128 i16 i32 i64 i8 int integer isize long number object short signed sint str string timestamp u128 u16 u32 u64 u8 uint unsigned usize varchar void'.split(' '));
 const looksLikeCode = (t) => t.includes('=>') || t.includes('();') || t.split('\n').some((l) => { l = l.trimEnd(); return /[;{]$/.test(l) || (l.endsWith(':') && l.includes('(')); });
+// Indices de chaque langage et leur poids : les mêmes que `CLUES` dans `syntax.rs`.
+const CLUES = [
+  ['php', [[6, '<?php'], [4, '$this->'], [4, '$_'], [2, 'echo $'], [2, '\n$'], [1, ';\n'], [1, 'function ']]],
+  ['rust', [[3, '\nfn '], [3, '\npub fn '], [3, 'fn main()'], [3, 'let mut '], [3, '\nimpl '], [4, 'println!('], [1, '-> '], [1, '::'], [2, '&str'], [2, '&mut '], [2, '&self'], [1, '\nuse '], [3, '#['], [1, '\nmatch '], [2, 'Some('], [3, '.unwrap()'], [3, '\npub struct '], [3, '\npub enum '], [2, ': usize'], [2, ': u8'], [2, ': u32'], [2, ': i32'], [2, ': f32'], [2, 'vec!['], [1, '\nlet ']]],
+  ['c++', [[2, '#include <'], [4, 'std::'], [3, 'cout <<'], [4, '\nusing namespace '], [3, '\ntemplate'], [3, '#include <iostream>'], [1, 'int main('], [2, 'nullptr'], [1, 'public:\n']]],
+  ['c', [[2, '#include <'], [2, '#include "'], [3, '<stdio.h>'], [3, '<stdlib.h>'], [2, 'int main('], [2, 'printf("'], [2, 'malloc('], [1, 'NULL'], [1, 'char *'], [2, '\ntypedef '], [1, '\nint '], [1, '\nvoid '], [1, '\nstruct '], [1, '#define '], [1, ';\n']]],
+  ['csharp', [[4, '\nusing System'], [4, 'Console.Write'], [2, '\nnamespace '], [4, 'get; set;'], [3, 'static void Main'], [2, 'string[] args'], [1, 'public class '], [1, '\nvar '], [1, ';\n']]],
+  ['java', [[4, 'System.out.'], [4, '\nimport java'], [4, 'static void main('], [1, '\npackage '], [3, '@Override'], [2, 'public class '], [2, 'private final '], [2, 'String '], [1, ';\n']]],
+  ['javascript', [[2, 'const '], [2, '\nlet '], [2, '=> '], [2, '=>\n'], [2, 'function '], [3, 'console.log('], [2, 'document.'], [2, 'window.'], [3, '==='], [3, '!=='], [2, '\nexport '], [2, 'require('], [1, 'async '], [1, 'await '], [1, '\nimport '], [2, '} from '], [1, 'undefined'], [2, '\nvar '], [1, ';\n']]],
+  ['python', [[3, '\ndef '], [3, '\nasync def '], [2, '\nclass '], [3, '):\n'], [3, '\nelif '], [1, '\nimport '], [1, '\nfrom '], [1, ' import '], [3, '\nprint('], [2, 'self.'], [3, 'self,'], [1, ' None'], [1, ' True'], [3, '__init__'], [4, '__name__'], [2, '\nexcept'], [3, ' in range('], [2, '\nelse:\n'], [2, 'lambda '], [3, '\nwith open(']]],
+  ['go', [[3, '\npackage '], [3, '\nfunc '], [3, ':= '], [3, 'fmt.'], [3, '\nimport ('], [4, 'err != nil'], [1, '\ndefer '], [1, 'chan ']]],
+  ['swift', [[2, '\nfunc '], [4, '\nguard let '], [4, '\nimport Foundation'], [4, '\nimport SwiftUI'], [4, '\nimport UIKit'], [4, ': some View'], [2, '\nlet '], [1, '\nif let '], [1, ') -> '], [1, '\nprint('], [2, ': String'], [1, '\nstruct '], [2, '\n@State']]],
+  ['kotlin', [[4, '\nfun '], [2, '\nval '], [1, '\nvar '], [1, 'println('], [4, '\ndata class '], [4, '\noverride fun '], [3, '\nfun main(']]],
+  ['scala', [[4, '\ncase class '], [3, '\nobject '], [2, '\nval '], [2, '\ndef '], [4, 'extends App'], [1, 'println(']]],
+  ['ruby', [[3, '\nend\n'], [3, '\nputs '], [3, '\nrequire \''], [2, '\ndef '], [4, '.each do |'], [4, '\nattr_'], [2, ' do |'], [1, '\nmodule '], [2, '\nelsif ']]],
+  ['lua', [[4, '\nlocal '], [2, '\nend\n'], [2, ' then\n'], [1, '\nfunction '], [2, ' ~= '], [1, '\nprint('], [3, 'ipairs(']]],
+  ['powershell', [[4, '\nGet-'], [3, '\nSet-'], [3, '\nNew-'], [4, 'Write-Host'], [3, '-Object '], [4, '$env:'], [2, '\nparam('], [2, ' -Path '], [1, '\n$']]],
+  ['bash', [[5, '#!/bin/'], [5, '#!/usr/bin/env bash'], [5, '\nsudo '], [3, '\napt '], [3, '\ncd '], [2, '\necho '], [4, '\nfi\n'], [4, '; then\n'], [3, '\ndone\n'], [1, '\nexport '], [2, '\nnpm '], [4, '\nnpm install'], [4, '\nnpm i '], [4, '\nnpm run '], [4, '\nnpm start'], [2, '\ngit '], [4, '\ngit clone '], [4, '\ngit add '], [4, '\ngit commit'], [4, '\ngit push'], [4, '\ngit pull'], [4, '\ngit checkout '], [4, '\ngit status'], [4, '\ndocker '], [4, '\ncargo '], [4, '\npip '], [4, '\ncurl '], [4, '\nmkdir '], [3, '\n$ '], [1, ' && '], [1, ' | '], [2, '$('], [4, '\nsystemctl '], [4, '\nchmod '], [4, '\nssh '], [3, '\nrm '], [4, '\npython3 ']]],
+  ['dockerfile', [[4, '\nFROM '], [3, '\nRUN '], [3, '\nCOPY '], [3, '\nWORKDIR '], [3, '\nCMD '], [3, '\nENTRYPOINT '], [2, '\nENV '], [3, '\nEXPOSE ']]],
+  ['nginx', [[5, '\nserver {'], [5, 'proxy_pass '], [3, '\nlocation '], [4, 'server_name '], [2, '\nlisten ']]],
+  ['css', [[3, 'px;'], [2, 'color:'], [1, 'margin'], [1, 'padding'], [3, 'display:'], [1, '{\n'], [4, '@media '], [1, 'font-'], [1, '\n.'], [3, 'var(--'], [3, '\n:root']]],
+  ['toml', [[5, '\n[package]'], [5, '\n[dependencies]'], [1, '\n['], [1, ']\n'], [1, ' = '], [1, ' = "']]],
+  ['yaml', [[1, '\n- '], [2, '\nversion:'], [4, '\nservices:'], [2, '\nimage:'], [2, '\nname:'], [2, '\non:'], [2, '\nports:'], [4, '\njobs:'], [4, '\nsteps:'], [2, '\n---\n'], [5, '\napiVersion:'], [3, '\n- name:'], [1, ':\n'], [2, '\nenvironment:'], [4, '\nruns-on:']]],
+  ['sql', [[3, '\nselect '], [1, 'from '], [5, '\ninsert into '], [1, '\nupdate '], [1, ' set '], [5, '\ncreate table '], [5, '\nalter table '], [5, '\ndelete from '], [1, 'where '], [1, ' join '], [1, ';\n'], [4, '\ncreate index ']]],
+];
+const TS_CLUES = ['\ninterface ', '\nexport interface ', '\ntype ', '\nexport type ', ': string', ': number', ': boolean', ': void', ' as const', 'Promise<'];
+function guessLang(code) {
+  const lean = '\n' + code.trim().split('\n').map((l) => l.trim()).join('\n') + '\n', body = lean.trim();
+  const has = (t) => lean.includes(t), within = (a, b) => body.startsWith(a) && body.endsWith(b);
+  if (has('\n@@ -') || has('\ndiff --git ') || (has('\n--- ') && has('\n+++ '))) return ['diff', 9];
+  if ((within('{', '}') || within('[', ']')) && (has('":') || has('" :')) && !has(';\n') && !has('=>')) return ['json', 9];
+  if (within('<', '>') && !has('<?php') && (has('</') || has('/>') || has('<!'))) return [has('<?xml') ? 'xml' : 'html', 9];
+  const small = lean.toLowerCase();
+  let best = ['', 0];
+  for (const [name, clues] of CLUES) {
+    const text = name === 'sql' ? small : lean;
+    const score = clues.reduce((n, [w, t]) => n + (text.includes(t) ? w : 0), 0);
+    if (score > best[1]) best = [name, score];
+  }
+  if (best[0] === 'javascript' && TS_CLUES.some(has)) best[0] = 'typescript';
+  return best;
+}
+const detectLang = (code) => { const [lang, score] = guessLang(code); return score >= 3 ? lang : ''; };
+// Un texte collé ne devient un bloc de code que si on ne peut pas s'y tromper.
+const isCode = (text) => text.trim().includes('\n') && !text.includes('```') && guessLang(text)[1] >= 6;
 // Longueur du texte entre guillemets qui commence en `at`, ou 0 s'il ne se referme pas.
 function quotedLength(code, at, lang) {
   const q = code[at];
@@ -2648,7 +2701,7 @@ function highlight(lang, code) {
 }
 const CODE_LINES = 22; // au-delà, un long bloc est replié
 function codeBlock(b) {
-  const code = b.runs[0][0], box = el('div', 'code'), head = el('div', 'code-head'), pre = el('pre');
+  const code = b.runs[0][0], lang = (b.lang || detectLang(code)).toLowerCase(), box = el('div', 'code'), head = el('div', 'code-head'), pre = el('pre');
   const copy = el('button', 'ghost with-icon'); copy.type = 'button'; copy.title = 'Copier le code';
   const label = (name, text) => { copy.textContent = ''; copy.append(icon(name, 14), text); };
   label('copy', 'Copier');
@@ -2656,9 +2709,9 @@ function codeBlock(b) {
     e.stopPropagation();
     navigator.clipboard.writeText(code).then(() => { label('check', 'Copié'); setTimeout(() => label('copy', 'Copier'), 2000); }).catch(() => toast('Copie refusée par le navigateur.', { error: true }));
   };
-  head.append(el('span', '', b.lang ? b.lang.toLowerCase() : 'Code'), copy);
+  head.append(el('span', '', lang || 'Code'), copy);
   let last = 0;
-  for (const [from, to, kind] of highlight(b.lang || '', code)) {
+  for (const [from, to, kind] of highlight(lang, code)) {
     pre.append(code.slice(last, from), el('span', 'k-' + kind, code.slice(from, to)));
     last = to;
   }
@@ -2806,28 +2859,49 @@ function styleSelection(area, act) {
   area.dispatchEvent(new Event('input', { bubbles: true }));
 }
 const wrapSelection = (area, mark) => styleSelection(area, { mark });
+const PAINT_TOOLS = [['ink', 'Couleur du texte', 'c'], ['marker', 'Couleur de fond', 'bg']];
+function styleButton(parent, name, title, fn) {
+  const b = el('button', 'ghost'); b.type = 'button'; b.title = title; b.setAttribute('aria-label', title); setIcon(b, name, 18); b.onclick = fn;
+  parent.append(b);
+  return b;
+}
+function styleTools(parent, area, done = () => {}) {
+  for (const [name, title, act] of [
+    ['bold', 'Gras (Ctrl+B)', { mark: '**' }], ['italic', 'Italique (Ctrl+I)', { mark: '*' }], ['underline', 'Souligné (Ctrl+U)', { mark: '__' }], ['strike', 'Barré', { mark: '~~' }],
+    ['code', 'Code', { mark: '`' }], ['codeBlock', 'Bloc de code', { block: true }], ['quote', 'Citation', { quote: true }],
+  ]) styleButton(parent, name, title, () => { styleSelection(area, act); done(); });
+}
+function inkButtons(parent, pick) {
+  const names = ['Rouge', 'Orange', 'Jaune', 'Vert', 'Bleu', 'Violet', 'Rose', 'Gris'];
+  INKS.forEach((ink, i) => {
+    const b = el('button', 'ink f-' + i); b.type = 'button'; b.title = names[i]; b.setAttribute('aria-label', names[i]);
+    b.onclick = () => pick(ink);
+    parent.append(b);
+  });
+  const none = el('button', 'small', 'Aucune'); none.type = 'button'; none.onclick = () => pick();
+  parent.append(none);
+}
+// Le menu à côté des émojis : il s'applique à la sélection, ou à ce qu'on va écrire.
+function buildStyleMenu(menu) {
+  menu.className = 'menu picker style-menu';
+  const area = $('chat-input'), tools = el('div', 'row');
+  styleTools(tools, area, closeMenu);
+  menu.append(tools);
+  for (const [, title, paint] of PAINT_TOOLS) {
+    const inks = el('div', 'row inks');
+    inkButtons(inks, (ink) => { styleSelection(area, { paint, ink }); closeMenu(); });
+    menu.append(el('div', 'sub muted small', title), inks);
+  }
+  // Un clic dans le menu ne fait pas perdre la sélection.
+  menu.querySelectorAll('button').forEach((b) => { b.onpointerdown = (e) => e.preventDefault(); b.onmousedown = (e) => e.preventDefault(); });
+}
 // Barre au-dessus de la zone de texte, dès que du texte y est sélectionné.
 function styleBar(area) {
   const bar = el('div', 'style-bar'), tools = el('div', 'row'), inks = el('div', 'row inks');
   let palette = '';
-  const button = (name, title, fn) => {
-    const b = el('button', 'ghost'); b.type = 'button'; b.title = title; b.setAttribute('aria-label', title); setIcon(b, name, 18); b.onclick = fn;
-    tools.append(b);
-    return b;
-  };
-  for (const [name, title, act] of [
-    ['bold', 'Gras (Ctrl+B)', { mark: '**' }], ['italic', 'Italique (Ctrl+I)', { mark: '*' }], ['underline', 'Souligné (Ctrl+U)', { mark: '__' }], ['strike', 'Barré', { mark: '~~' }],
-    ['code', 'Code', { mark: '`' }], ['codeBlock', 'Bloc de code', { block: true }], ['quote', 'Citation', { quote: true }],
-  ]) button(name, title, () => styleSelection(area, act));
-  const kinds = [['ink', 'Couleur du texte', 'c'], ['marker', 'Couleur de fond', 'bg']].map(([name, title, kind]) => [button(name, title, () => { palette = palette === kind ? '' : kind; draw(); }), kind]);
-  const names = ['Rouge', 'Orange', 'Jaune', 'Vert', 'Bleu', 'Violet', 'Rose', 'Gris'];
-  INKS.forEach((ink, i) => {
-    const b = el('button', 'ink f-' + i); b.type = 'button'; b.title = names[i]; b.setAttribute('aria-label', names[i]);
-    b.onclick = () => styleSelection(area, { paint: palette, ink });
-    inks.append(b);
-  });
-  const none = el('button', 'small', 'Aucune'); none.type = 'button'; none.onclick = () => styleSelection(area, { paint: palette });
-  inks.append(none);
+  styleTools(tools, area);
+  const kinds = PAINT_TOOLS.map(([name, title, kind]) => [styleButton(tools, name, title, () => { palette = palette === kind ? '' : kind; draw(); }), kind]);
+  inkButtons(inks, (ink) => styleSelection(area, { paint: palette, ink }));
   bar.append(tools, inks);
   const place = () => {
     const r = area.getBoundingClientRect(), b = bar.getBoundingClientRect();
@@ -3212,6 +3286,7 @@ function buildMarksMenu(menu) {
   own.append(n, unit, ok);
   menu.append(eye, el('hr'), el('div', 'sub muted small', 'Effacer le message après'), times, el('div', 'sub muted small', 'Autre durée'), own);
 }
+$('btn-style').onclick = (ev) => openPicker(ev, buildStyleMenu);
 $('btn-marks').onclick = (ev) => openPicker(ev, buildMarksMenu);
 
 function messageRow(m, grouped) {
@@ -3804,6 +3879,14 @@ addEventListener('paste', (e) => {
     e.preventDefault();
     uploadFile(new File([text], 'message.txt', { type: 'text/plain' }));
     toast('Texte long : envoyé comme fichier « message.txt ».');
+  } else if (e.target instanceof HTMLTextAreaElement && e.target.maxLength > 0 && isCode(text)) {
+    // Du code collé devient un bloc de code, sauf si on est déjà dans un bloc.
+    const area = e.target, before = area.value.slice(0, area.selectionStart), after = area.value.slice(area.selectionEnd);
+    const block = (before && !before.endsWith('\n') ? '\n' : '') + '```\n' + text.trim() + '\n```\n';
+    if (before.split('```').length % 2 === 0 || before.length + block.length + after.length > area.maxLength) return;
+    e.preventDefault();
+    if (!document.execCommand('insertText', false, block)) area.setRangeText(block, area.selectionStart, area.selectionEnd, 'end');
+    area.dispatchEvent(new Event('input', { bubbles: true }));
   }
 });
 
@@ -3853,13 +3936,15 @@ function pcmOf(ad) {
   return out;
 }
 
+// La voix de quelqu'un, ou le son de son partage (« s » devant son numéro).
 function peer(id) {
   let p = peers.get(id);
   if (p) return p;
   const gain = audio.createGain();
   const c = S.clients.get(id);
-  gain.gain.value = ((c && S.userVolume[c.identity]) ?? 100) / 100;
-  gain.connect(voices);
+  const shared = typeof id === 'string';
+  gain.gain.value = shared ? S.settings.shareVolume / 100 : ((c && S.userVolume[c.identity]) ?? 100) / 100;
+  gain.connect(shared ? master : voices);
   const play = new AudioWorkletNode(audio, 'zog-play', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1] });
   play.connect(gain);
   p = { gain, play, ts: 0, timer: 0, dec: null };
@@ -4032,15 +4117,17 @@ function onVoice(data) {
   const sender = dv.getUint32(1, true);
   const flags = data[7];
   const opus = data.subarray(8);
-  const p = peer(sender);
+  const key = flags & FLAG_SHARE ? 's' + sender : sender;
+  const p = peer(key);
   if (opus.length) {
     try {
       p.dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: p.ts, duration: 20000, data: opus }));
       p.ts += 20000;
-    } catch { dropPeer(sender); }
+    } catch { dropPeer(key); }
   }
   // Fin de la prise de parole : ce qui reste est joué jusqu'au bout, puis en fondu.
   if ((flags & FLAG_END) && p.dec.state === 'configured') p.dec.flush().then(() => p.play.port.postMessage('end'), () => {});
+  if (flags & FLAG_SHARE) return;
   setTalking(sender, !(flags & FLAG_END));
   if (flags & FLAG_WHISPER) {
     const was = isWhispering(sender);
@@ -4284,6 +4371,7 @@ function renderButtons() {
   deaf.classList.toggle('off', S.deafened);
   $('meter-mark').style.left = Math.max(0, Math.min(100, ((S.settings.threshold + 70) / 70) * 100)) + '%';
   $('meter-mark').hidden = S.settings.mode !== 'vad';
+  renderShare();
   const mic2 = $('btn-mic2');
   setIcon(mic2, S.muted ? 'micOff' : 'mic', 20);
   mic2.title = micBtn.title;
@@ -4733,11 +4821,180 @@ function renderInfo() {
   box.scrollTop = scroll;
 }
 
+// --- Partage d'écran (envoi) ---------------------------------------------------------------
+// { stream, worker, video, sound, live } tant qu'on partage. Les images sont
+// préparées dans `share.js`.
+let share = null;
+const canShare = () => !!S.canShare && !!S.perms.screen_share && !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) && 'OffscreenCanvas' in window;
+const order = (what) => { if (S.ws && S.ws.readyState === 1) S.ws.send(new Uint8Array([SHARE, what])); };
+const shareOpts = () => ({ height: S.settings.shareHeight, fps: S.settings.shareFps });
+
+async function pickScreen() {
+  try {
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: { ideal: 30, max: 30 } },
+      // Les voix de Zogmate ne doivent pas repartir avec le son de l'ordinateur.
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, restrictOwnAudio: true },
+      selfBrowserSurface: 'exclude', surfaceSwitching: 'include', systemAudio: 'include',
+    });
+    stream.getVideoTracks()[0].contentHint = 'detail';
+    return stream;
+  } catch (e) {
+    if (e.name !== 'NotAllowedError') toast(`Partage impossible : ${e.message}`, { error: true });
+    return null;
+  }
+}
+async function startShare() {
+  const stream = await pickScreen();
+  if (!stream) return;
+  if (!S.ws || !canShare()) { stream.getTracks().forEach((t) => t.stop()); return; }
+  if (!share) {
+    const worker = new Worker('share.js');
+    share = { stream: null, worker, video: null, sound: null, live: false };
+    worker.onmessage = ({ data }) => fromWorker(worker, data);
+    worker.onerror = () => { if (share && share.worker === worker) { stopShare(); toast('Le partage a été interrompu par le navigateur.', { error: true }); } };
+    worker.postMessage({ opts: shareOpts() });
+    order(SHARE_START);
+  }
+  useStream(stream);
+  renderButtons();
+}
+// Montre une nouvelle source, sans couper le partage.
+function useStream(stream) {
+  const old = share.stream, track = stream.getVideoTracks()[0];
+  dropSource();
+  share.stream = stream;
+  if (old) old.getTracks().forEach((t) => { t.onended = null; t.stop(); });
+  track.onended = () => { if (share && share.stream === stream) stopShare(); };
+  if ('MediaStreamTrackProcessor' in window) {
+    const { readable } = new MediaStreamTrackProcessor({ track });
+    share.worker.postMessage({ readable }, [readable]);
+  } else {
+    const video = share.video = el('video');
+    video.muted = true; video.playsInline = true; video.srcObject = stream;
+    video.play().catch(() => {});
+    share.worker.postMessage({ direct: 0 });
+  }
+  share.worker.postMessage({ key: true });
+  shareSound(stream, track);
+}
+function dropSource() {
+  if (share.video) { share.video.srcObject = null; share.video = null; }
+  const s = share.sound;
+  share.sound = null;
+  if (s) try { s.src.disconnect(); s.node.disconnect(); s.sink.disconnect(); s.enc.close(); } catch { /* déjà fermé */ }
+}
+async function shareSound(stream, picture) {
+  const track = stream.getAudioTracks()[0];
+  if (!track || !('AudioEncoder' in window)) return;
+  // Un onglet n'a que son propre son. Pour le reste, le navigateur doit savoir
+  // en retirer celui de Zogmate, sinon les autres s'entendraient parler.
+  if (picture.getSettings().displaySurface !== 'browser' && !track.getSettings().restrictOwnAudio) {
+    track.stop();
+    toast("Partage sans le son : ce navigateur y mêlerait les voix de Zogmate. Partagez un onglet, ou mettez à jour Chrome ou Edge.");
+    return;
+  }
+  await startAudio();
+  await worklets;
+  if (!share || share.stream !== stream) return;
+  const src = audio.createMediaStreamSource(new MediaStream([track]));
+  const node = new AudioWorkletNode(audio, 'zog-capture', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: 'explicit' });
+  const sink = audio.createGain();
+  sink.gain.value = 0;
+  src.connect(node).connect(sink).connect(audio.destination);
+  let n = 0, ts = 0, quiet = 99;
+  const enc = new AudioEncoder({
+    output: (chunk) => {
+      const pkt = new Uint8Array(4 + chunk.byteLength);
+      pkt[0] = VOICE; pkt[1] = n & 255; pkt[2] = n >> 8; pkt[3] = FLAG_SHARE | (quiet === 25 ? FLAG_END : 0);
+      chunk.copyTo(pkt.subarray(4));
+      n = (n + 1) & 0xffff;
+      if (S.ws && S.ws.readyState === 1 && S.ws.bufferedAmount < 200000) S.ws.send(pkt);
+    },
+    error: () => {},
+  });
+  enc.configure({ codec: 'opus', sampleRate: 48000, numberOfChannels: 1, bitrate: 96000 });
+  node.port.onmessage = ({ data: { frame, rms } }) => {
+    // Rien à entendre depuis une demi-seconde : rien à envoyer.
+    quiet = rms > 0.00003 ? 0 : quiet + 1;
+    if (quiet > 25 || !audience(S.me).length || enc.state !== 'configured') return;
+    enc.encode(new AudioData({ format: 'f32-planar', sampleRate: 48000, numberOfFrames: frame.length, numberOfChannels: 1, timestamp: ts, data: frame }));
+    ts += 20000;
+  };
+  share.sound = { src, node, sink, enc };
+}
+async function fromWorker(worker, data) {
+  if (!share || share.worker !== worker) return;
+  const open = S.ws && S.ws.readyState === 1 && share.live;
+  // Une image dont le début est parti avant une coupure n'est pas reprise.
+  if (data.chunk) { if (open && (share.whole = data.first || share.whole)) S.ws.send(data.chunk); return; }
+  // Connexion coupée : le partage attend qu'elle revienne.
+  if (data.room) worker.postMessage({ room: open ? S.ws.bufferedAmount : Infinity });
+  if (data.want) {
+    const v = share.video;
+    const frame = v && v.videoWidth ? await createImageBitmap(v).catch(() => null) : null;
+    worker.postMessage({ frame }, frame ? [frame] : []);
+  }
+  if (data.error) console.warn('partage :', data.error);
+}
+const shareWatched = () => { if (share) share.worker.postMessage({ watched: share.live && audience(S.me).length > 0 }); renderShare(); };
+function onShare(what) {
+  if (what === SHARE_HELLO) { S.canShare = true; if (share) order(SHARE_START); renderShare(); }
+  if (!share) return;
+  if (what === SHARE_START) { share.live = true; share.whole = false; shareWatched(); }
+  if (what === SHARE_KEY) share.worker.postMessage({ key: true, watched: true });
+  if (what === SHARE_STOP) stopShare();
+}
+function stopShare() {
+  if (!share) return;
+  dropSource();
+  if (share.stream) share.stream.getTracks().forEach((t) => { t.onended = null; t.stop(); });
+  share.worker.terminate();
+  share = null;
+  order(SHARE_STOP);
+  renderShare();
+}
+function renderShare() {
+  const b = $('btn-share'), names = share ? audience(S.me) : [];
+  b.hidden = !share && !canShare();
+  setIcon(b, share ? 'screenStop' : 'screen', 20);
+  b.classList.toggle('on', !!share);
+  b.title = !share ? 'Partager son écran' : names.length ? `Vous partagez votre écran. Regardé par : ${names.join(', ')}` : 'Vous partagez votre écran';
+}
+function shareMenu(ev) {
+  const r = $('btn-share').getBoundingClientRect();
+  ev.preventDefault();
+  openMenu({ clientX: r.left, clientY: r.top }, (m) => {
+    const names = share ? audience(S.me) : [];
+    m.title(share ? 'Vous partagez votre écran' : "Partage d'écran", share ? (names.length ? `Regardé par : ${names.join(', ')}` : 'Personne ne regarde pour le moment') : '');
+    if (share) {
+      m.item('Partager autre chose…', startShare, { icon: 'screen' });
+      m.item('Arrêter le partage', () => stopShare(), { icon: 'screenStop', cls: 'danger' });
+    } else m.item('Partager son écran…', startShare, { icon: 'screen' });
+    const set = (key, value) => { S.settings[key] = value; store.set('settings', S.settings); if (share) share.worker.postMessage({ opts: shareOpts() }); };
+    m.sep();
+    for (const [h, name] of [[720, '720p, légère'], [1080, '1080p'], [1440, '1440p'], [0, "Taille réelle de l'écran"]]) m.item(name, () => set('shareHeight', h), { checked: S.settings.shareHeight === h });
+    m.sep();
+    for (const f of [10, 15, 30]) m.item(`${f} images par seconde`, () => set('shareFps', f), { checked: S.settings.shareFps === f });
+  });
+  // Au-dessus du bouton, sans le cacher.
+  $('menu').style.top = Math.max(4, r.top - $('menu').offsetHeight - 8) + 'px';
+}
+$('btn-share').onclick = (ev) => { if (share) { ev.stopPropagation(); shareMenu(ev); } else startShare(); };
+$('btn-share').oncontextmenu = shareMenu;
+$('viewer-volume').value = S.settings.shareVolume;
+$('viewer-volume').oninput = (ev) => {
+  S.settings.shareVolume = +ev.target.value;
+  store.set('settings', S.settings);
+  const p = peers.get('s' + S.watching);
+  if (p) p.gain.gain.value = S.settings.shareVolume / 100;
+};
+
 // --- Partage d'écran (visionnage) ----------------------------------------------------------
 let frameChain = Promise.resolve();
 
 function watch(id) {
-  if (S.watching) send({ ScreenWatch: { client: S.watching, watch: false } });
+  if (S.watching) { send({ ScreenWatch: { client: S.watching, watch: false } }); dropPeer('s' + S.watching); }
   S.watching = id;
   minimize(false);
   const c = S.clients.get(id);
@@ -4759,7 +5016,7 @@ function renderAudience() {
 }
 
 function closeViewer() {
-  if (S.watching) send({ ScreenWatch: { client: S.watching, watch: false } });
+  if (S.watching) { send({ ScreenWatch: { client: S.watching, watch: false } }); dropPeer('s' + S.watching); }
   S.watching = 0;
   minimize(false);
   setFull(false);
@@ -4911,6 +5168,7 @@ function onScreen(data) {
 function onBinary(data) {
   if (data[0] === VOICE) onVoice(data);
   else if (data[0] === SCREEN) onScreen(data);
+  else if (data[0] === SHARE) onShare(data[1]);
 }
 
 
@@ -4924,6 +5182,7 @@ setIcon($('btn-info'), 'info', 20);
 setIcon($('btn-nav'), 'back', 22);
 setIcon($('btn-plus'), 'add', 22);
 setIcon($('btn-emoji'), 'mood', 21);
+setIcon($('btn-style'), 'style', 21);
 setIcon($('btn-marks'), 'recent', 20);
 setIcon($('btn-send'), 'send', 20);
 setIcon($('btn-rename'), 'edit', 17);

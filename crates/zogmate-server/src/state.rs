@@ -83,6 +83,8 @@ struct Client {
     voice_window: Instant,
     share_count: u32,
     share_window: Instant,
+    /// Page web qui joue aussi le son des partages (les anciennes l'ignorent).
+    hears_shares: bool,
     share: Option<Share>,
     leave_reason: Option<String>,
     accept_pokes: bool,
@@ -744,6 +746,7 @@ impl Server {
                 voice_window: now_i,
                 share_count: 0,
                 share_window: now_i,
+                hears_shares: false,
                 share: None,
                 leave_reason: None,
                 accept_pokes: true,
@@ -2773,6 +2776,13 @@ impl Server {
         }
     }
 
+    /// La page web de `id` sait jouer le son des partages.
+    pub fn hear_shares(&self, id: ClientId) {
+        if let Some(c) = self.lock().clients.get_mut(&id) {
+            c.hears_shares = true;
+        }
+    }
+
     /// Relaie un paquet voix vers les autres membres du canal.
     /// Appelé pour chaque datagramme : doit rester très rapide.
     pub fn relay_voice(&self, from: ClientId, datagram: &[u8]) {
@@ -2802,7 +2812,7 @@ impl Server {
             for v in viewers {
                 if let Some(c) = st.clients.get(&v)
                     && !c.info.deafened
-                    && matches!(c.link, Link::Quic(_))
+                    && (c.hears_shares || matches!(c.link, Link::Quic(_)))
                 {
                     c.link.send_voice(&packet);
                 }

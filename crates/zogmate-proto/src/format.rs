@@ -97,6 +97,12 @@ pub fn format_text(text: &str) -> Vec<Block> {
         lines(before, &mut out);
         let (lang, code) = split_lang(code);
         let text = code.trim_end().to_string();
+        // Le nom écrit après les accents graves passe avant ce qu'on devine.
+        let lang = if lang.is_empty() {
+            syntax::detect(&text)
+        } else {
+            lang
+        };
         let styles = syntax::highlight(lang, &text)
             .into_iter()
             .map(|(range, token)| {

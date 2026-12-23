@@ -21,7 +21,8 @@
 use crate::names;
 use crate::visitor::{self, parse_address};
 use crate::web::{
-    APP_JS, EMOJI_JS, ICON_PNG, PAGE_CSP, SECURITY_HEADERS, STYLE_CSS, WORKLET_JS, index_page,
+    APP_JS, EMOJI_JS, ICON_PNG, PAGE_CSP, SECURITY_HEADERS, SHARE_JS, STYLE_CSS, WORKLET_JS,
+    index_page,
 };
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::CryptoProvider;
@@ -492,6 +493,16 @@ impl Gateway {
                     "text/javascript; charset=utf-8",
                     cache,
                     WORKLET_JS.as_bytes(),
+                )
+                .await
+            }
+            "/app/share.js" if get => {
+                respond(
+                    &mut stream,
+                    "200 OK",
+                    "text/javascript; charset=utf-8",
+                    cache,
+                    SHARE_JS.as_bytes(),
                 )
                 .await
             }

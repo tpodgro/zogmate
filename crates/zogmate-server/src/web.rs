@@ -10,11 +10,14 @@
 //! secret aléatoire qu'il conserve (`localStorage`).
 
 use crate::conn::{dispatch, store_upload};
-use crate::link::{Link, WEB_QUEUE, WEB_VOICE, WebLink};
+use crate::link::{
+    Link, SHARE_HELLO, SHARE_KEY, SHARE_START, SHARE_STOP, WEB_QUEUE, WEB_SCREEN, WEB_SHARE,
+    WEB_VOICE, WebLink,
+};
 use crate::state::{CLIENT_QUEUE, Server};
 use crate::store;
 use crate::visitor::{self, Gateways, Origin};
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -31,7 +34,9 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
-use zogmate_proto::{ClientId, ClientMsg, MAX_CLIENT_FRAME, ServerMsg};
+use zogmate_proto::{
+    ClientId, ClientMsg, MAX_CLIENT_FRAME, ServerMsg, StreamResponse, screen_frame_key,
+};
 
 pub(crate) const INDEX_HTML: &str = include_str!("../web/index.html");
 pub(crate) const APP_JS: &str = include_str!("../web/app.js");
@@ -55,10 +60,13 @@ pub(crate) fn index_page(head: &str) -> String {
 }
 pub(crate) const STYLE_CSS: &str = include_str!("../web/style.css");
 pub(crate) const WORKLET_JS: &str = include_str!("../web/worklet.js");
+pub(crate) const SHARE_JS: &str = include_str!("../web/share.js");
 pub(crate) const ICON_PNG: &[u8] = include_bytes!("../web/icon.png");
 
 /// Connexions HTTP simultanées au maximum (protection mémoire).
 const MAX_CONNECTIONS: usize = 1024;
+/// Une image partagée par un navigateur, une fois ses morceaux réunis.
+const MAX_WEB_PICTURE: usize = 8 * 1024 * 1024;
 const MAX_HEAD: usize = 16 * 1024;
 const HEAD_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -319,6 +327,16 @@ impl Web {
                     )
                     .await?
                 }
+                ("GET", "/share.js") => {
+                    respond(
+                        &mut stream,
+                        "200 OK",
+                        "text/javascript; charset=utf-8",
+                        cache,
+                        SHARE_JS.as_bytes(),
+                    )
+                    .await?
+                }
                 ("GET", "/style.css") => {
                     respond(
                         &mut stream,
@@ -575,6 +593,10 @@ Sec-WebSocket-Accept: {}\r\n\r\n",
             }
             let mut idle = tokio::time::interval(Duration::from_secs(20));
             let mut last_seen = tokio::time::Instant::now();
+            // Partage d'écran de ce navigateur.
+            let (ctrl_tx, mut ctrl_rx) = mpsc::channel::<StreamResponse>(4);
+            let mut sharing: Option<u64> = None;
+            let mut picture = BytesMut::new();
             loop {
                 tokio::select! {
                     msg = rx.recv() => {
@@ -584,6 +606,11 @@ Sec-WebSocket-Accept: {}\r\n\r\n",
                     bin = bin_rx.recv() => {
                         let Some(bin) = bin else { return Ok("déconnexion") };
                         send_timed(&mut ws, Message::binary(bin)).await?;
+                    }
+                    Some(ask) = ctrl_rx.recv() => {
+                        if ask == StreamResponse::KeyframeRequest {
+                            send_share(&mut ws, SHARE_KEY).await?;
+                        }
                     }
                     _ = close_rx.changed() => {
                         let reason = close_rx.borrow().clone().unwrap_or_default();
@@ -612,11 +639,46 @@ Sec-WebSocket-Accept: {}\r\n\r\n",
                                     server.reply(id, ServerMsg::Error { message });
                                 }
                             }
-                            Some(Ok(Message::Binary(data))) => {
-                                if data.first() == Some(&WEB_VOICE) {
-                                    server.relay_voice(id, &data[1..]);
+                            Some(Ok(Message::Binary(data))) => match data[..] {
+                                [WEB_VOICE, ..] => server.relay_voice(id, &data[1..]),
+                                // Une image arrive en morceaux ; le dernier est marqué.
+                                [WEB_SCREEN, last, ..] => {
+                                    let Some(generation) = sharing else { continue };
+                                    if picture.len() + data.len() > MAX_WEB_PICTURE {
+                                        return Err("image trop grande".into());
+                                    }
+                                    picture.extend_from_slice(&data[2..]);
+                                    if last != 0 {
+                                        let frame = picture.split().freeze();
+                                        if let Some(key) = screen_frame_key(&frame) {
+                                            server.screen_frame(id, generation, frame, key);
+                                        }
+                                    }
                                 }
-                            }
+                                [WEB_SHARE, SHARE_HELLO] => {
+                                    server.hear_shares(id);
+                                    send_share(&mut ws, SHARE_HELLO).await?;
+                                }
+                                [WEB_SHARE, SHARE_START] => {
+                                    picture.clear();
+                                    match server.start_share(id, ctrl_tx.clone()) {
+                                        Ok(generation) => {
+                                            sharing = Some(generation);
+                                            send_share(&mut ws, SHARE_START).await?;
+                                        }
+                                        Err(message) => {
+                                            server.reply(id, ServerMsg::Error { message });
+                                            send_share(&mut ws, SHARE_STOP).await?;
+                                        }
+                                    }
+                                }
+                                [WEB_SHARE, SHARE_STOP] => {
+                                    if let Some(generation) = sharing.take() {
+                                        server.stop_share(id, generation);
+                                    }
+                                }
+                                _ => {}
+                            },
                             Some(Ok(Message::Close(_))) | None => return Ok("déconnexion"),
                             Some(Ok(_)) => {}
                             Some(Err(_)) => return Ok("connexion perdue"),
@@ -643,6 +705,10 @@ Sec-WebSocket-Accept: {}\r\n\r\n",
         let _ = tokio::time::timeout(Duration::from_secs(2), ws.close(None)).await;
         Ok(())
     }
+}
+
+async fn send_share(ws: &mut WebSocketStream<Stream>, order: u8) -> Result<(), String> {
+    send_timed(ws, Message::binary(vec![WEB_SHARE, order])).await
 }
 
 /// Envoi borné dans le temps : un navigateur qui ne lit plus est déconnecté

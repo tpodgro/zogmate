@@ -1240,6 +1240,60 @@ fn web_client_joins_talks_and_chats() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
 
+        // Le navigateur partage son écran, en morceaux ; Bob le regarde.
+        ws.send(Message::binary(vec![3u8, 1])).await.unwrap();
+        wait(&bob.s, "partage du navigateur", |ev| match ev {
+            Event::Server(ServerMsg::ClientUpdated(c)) if c.id as u64 == me && c.sharing => Some(()),
+            _ => None,
+        });
+        bob.s.send(Command::Send(ClientMsg::ScreenWatch {
+            client: me as u32,
+            watch: true,
+        }));
+        let mut jpeg = Vec::new();
+        jpeg_encoder::Encoder::new(&mut jpeg, 80)
+            .encode(&[200; 32 * 16 * 3], 32, 16, jpeg_encoder::ColorType::Rgb)
+            .unwrap();
+        let frame = zogmate_proto::ScreenFrame {
+            width: 32,
+            height: 16,
+            rects: vec![zogmate_proto::ScreenRect {
+                x: 0,
+                y: 0,
+                w: 32,
+                h: 16,
+                jpeg,
+            }],
+        };
+        let raw = zogmate_proto::encode_screen_frame(&frame, true).unwrap();
+        // Le serveur demande une image complète pour le nouveau spectateur.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let msg = tokio::time::timeout_at(deadline, ws.next()).await;
+            if let Message::Binary(b) = msg.expect("image non demandée").unwrap().unwrap()
+                && b[..] == [3, 3]
+            {
+                break;
+            }
+        }
+        let (a, b) = raw.split_at(100);
+        for (last, part) in [(0u8, a), (1, b)] {
+            let msg = [&[2, last], part].concat();
+            ws.send(Message::binary(msg)).await.unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while bob.s.screens.lock().unwrap().get(&(me as u32)).is_none_or(|s| s.width != 32) {
+            assert!(Instant::now() < deadline, "image du navigateur non reçue");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        ws.send(Message::binary(vec![3u8, 0])).await.unwrap();
+        wait(&bob.s, "fin du partage", |ev| match ev {
+            Event::Server(ServerMsg::ClientUpdated(c)) if c.id as u64 == me && !c.sharing => {
+                Some(())
+            }
+            _ => None,
+        });
+
         // Un message invalide ferme la session sans faire tomber le serveur.
         ws.send(Message::text("{\"Inconnu\":1}")).await.unwrap();
         let closed = tokio::time::timeout(Duration::from_secs(5), async {

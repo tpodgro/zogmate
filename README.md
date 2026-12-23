@@ -39,11 +39,12 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   canal (sauf si ce canal lui est fermé).
 - **Mise en forme** : `**gras**`, `*italique*`, `__souligné__`, `~~barré~~`,
   `` `code` ``, bloc entre deux « ``` », citation avec « > ». Le plus simple :
-  sélectionnez du texte, et une barre propose tous les styles, avec la
-  **couleur du texte et du fond**. Ou tapez `/` (`/quote`, `/code`,
+  sélectionnez du texte, ou ouvrez le menu « Aa » à côté des émojis, pour
+  choisir un style ou la **couleur du texte et du fond**. Ou tapez `/` (`/quote`, `/code`,
   `/gras`…), ou Ctrl+B, Ctrl+I et Ctrl+U.
-- **Blocs de code** : colorés comme dans un éditeur (écrivez le langage après
-  les « ``` », par exemple « ```rust »), avec un bouton pour tout copier.
+- **Blocs de code** : colorés comme dans un éditeur, avec un bouton pour tout
+  copier. Le langage est reconnu tout seul, et du code collé dans un message
+  devient un bloc de code (« ```rust » reste possible pour l'imposer).
 - **Images en grand** : un clic agrandit l'image dans l'application. Molette
   pour zoomer, clic droit pour l'enregistrer ou la copier.
 - **Raccourcis clavier** (Réglages, « Raccourcis ») : couper le micro ou le
@@ -138,8 +139,8 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
 - **Depuis un navigateur** : vos amis peuvent rejoindre le serveur sans rien
   installer, à l'adresse `https://adresse-du-serveur:9987`. La page reprend
   l'interface de l'application : mêmes panneaux, mêmes menus, mêmes thèmes,
-  mêmes gestes (voix, chat, fichiers, amis, modération, visionnage des
-  partages d'écran). Sur téléphone, la voix passe d'abord : qui est là, qui
+  mêmes gestes (voix, chat, fichiers, amis, modération, partage
+  d'écran). Sur téléphone, la voix passe d'abord : qui est là, qui
   parle, les partages à regarder, puis les canaux. Une barre en bas garde sous
   le pouce le micro, le son, le haut-parleur, la discussion et toutes les
   autres fonctions.
@@ -282,6 +283,12 @@ navigateur le permet (Chrome sur Android, Safari depuis iOS 26). Le bouton
 L'écran reste allumé pendant la connexion. Un téléphone qui met le navigateur
 en arrière-plan coupe le micro de la page : c'est une limite des navigateurs
 mobiles, la page se reconnecte au retour.
+
+Le bouton « écran » de la barre du bas **partage un écran, une fenêtre ou un
+onglet** depuis un ordinateur (les navigateurs des téléphones ne le permettent
+pas). Un clic droit règle la taille et la fluidité. Le son part aussi quand le
+navigateur le propose ; pour un écran entier, il faut une version récente de
+Chrome ou Edge, capable d'en retirer les voix de Zogmate.
 
 Sans nom de domaine, le serveur utilise un certificat auto-signé : le
 navigateur affiche un avertissement à la première visite (*Paramètres avancés*
@@ -516,8 +523,8 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   depuis ses sources.
 - Client web : essayé avec Chrome. La voix passe par TCP (WebSocket), donc un
   peu plus sensible aux pertes réseau que l'application. Le navigateur peut
-  regarder un partage d'écran (un seul à la fois, sans le son du partage) mais
-  pas encore partager le sien. La page web est en français uniquement.
+  regarder un partage d'écran à la fois. Partager le sien demande un serveur
+  0.17.1 ou plus récent. La page web est en français uniquement.
 - Amis : pas de serveur central, donc la présence d'un ami n'est visible que
   sur le serveur où vous êtes connecté. Hors de là, Zogmate indique le dernier
   serveur où il a été vu. Une demande d'ami se fait entre deux personnes
@@ -588,8 +595,8 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 ## Feuille de route
 
 - [ ] Codec vidéo (H.264 / AV1) pour le partage d'écran, son du partage en stéréo
-- [ ] Client web en anglais, plusieurs flux et son du partage dans le navigateur
-- [ ] Partage d'écran depuis le navigateur, voix du navigateur en WebTransport (UDP)
+- [ ] Client web en anglais, plusieurs partages à la fois dans le navigateur
+- [ ] Voix du navigateur en WebTransport (UDP)
 - [ ] Annuaire optionnel pour voir ses amis en ligne sur tous les serveurs
 - [ ] Certificat Let's Encrypt automatique pour le client web
 - [ ] Annulation d'écho et contrôle automatique du gain

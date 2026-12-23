@@ -136,6 +136,7 @@ ICONS = {
     "QUOTE": ("format_quote", 1, "citation"),
     "INK": ("format_color_text", 0, "couleur du texte"),
     "MARKER": ("format_ink_highlighter", 0, "couleur de fond"),
+    "STYLE": ("match_case", 0, "mise en forme"),
     "TV": ("tv", 0, "GIF de séries et de films"),
 }
 

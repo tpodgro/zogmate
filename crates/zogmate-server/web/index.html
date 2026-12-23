@@ -55,6 +55,7 @@
       <div class="controls">
         <button class="round" id="btn-mic"></button>
         <button class="round" id="btn-deaf"></button>
+        <button class="round" id="btn-share" hidden></button>
         <button class="round" id="btn-settings" title="Réglages"></button>
         <button class="round" id="btn-quit" title="Quitter le serveur"></button>
       </div>
@@ -83,6 +84,7 @@
       <input type="file" id="file-input" multiple hidden>
       <textarea id="chat-input" rows="1" maxlength="8000" autocomplete="off" placeholder="Envoyer un message"></textarea>
       <button type="button" id="btn-emoji" class="ghost" title="Émojis et GIF"></button>
+      <button type="button" id="btn-style" class="ghost" title="Mise en forme"></button>
       <button type="button" id="btn-marks" class="ghost" title="Message éphémère ou sensible" hidden></button>
       <button id="btn-send" type="submit" title="Envoyer (Entrée)"></button>
     </form>
@@ -97,6 +99,7 @@
     <canvas id="screen"></canvas>
     <div class="viewer-tools">
       <span id="viewer-quality" class="small"></span>
+      <input id="viewer-volume" type="range" min="0" max="150" title="Volume de ce partage" aria-label="Volume de ce partage">
       <button id="viewer-full" class="ghost" title="Plein écran"></button>
     </div>
     <div id="viewer-grip" title="Glissez pour agrandir ou réduire"></div>

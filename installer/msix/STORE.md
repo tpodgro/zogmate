@@ -130,8 +130,10 @@ honnêtement :
 > STREAMS: drag a stream out of the app to get a real window you can put on
 > another monitor, with its own full screen.
 > CHAT: select text to style it (bold, underline, strikethrough, code, quote,
-> text and background colors), colored code blocks with a Copy button, images
+> text and background colors) or use the new formatting menu, code blocks
+> colored automatically with a Copy button, images
 > open larger inside the app, and messages up to 8,000 characters.
+> BROWSER: your friends can now share their screen from the web page too.
 > SOUND: a new sound tells you when you are disconnected from a server.
 
 **Product features**

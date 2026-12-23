@@ -220,5 +220,7 @@ pub const QUOTE: &str = "\u{e06b}";
 pub const INK: &str = "\u{e06c}";
 /// Icône : couleur de fond.
 pub const MARKER: &str = "\u{e06d}";
+/// Icône : mise en forme.
+pub const STYLE: &str = "\u{e06e}";
 /// Icône : GIF de séries et de films.
-pub const TV: &str = "\u{e06e}";
+pub const TV: &str = "\u{e06f}";

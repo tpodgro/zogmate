@@ -1373,6 +1373,14 @@ pub async fn read_screen_frame_raw(recv: &mut quinn::RecvStream) -> Result<Optio
     Ok(Some((buf.freeze(), head[4] & SCREEN_FLAG_KEYFRAME != 0)))
 }
 
+/// Une trame complète en mémoire est-elle une image clé ? `None` si sa
+/// longueur ne correspond pas à son en-tête.
+pub fn screen_frame_key(raw: &[u8]) -> Option<bool> {
+    let (len, rest) = raw.split_first_chunk::<4>()?;
+    let (flags, body) = rest.split_first()?;
+    (u32::from_le_bytes(*len) as usize == body.len()).then_some(flags & SCREEN_FLAG_KEYFRAME != 0)
+}
+
 pub fn decode_screen_frame(raw: &[u8]) -> Result<ScreenFrame> {
     if raw.len() < 5 {
         bail!("trame tronquée");

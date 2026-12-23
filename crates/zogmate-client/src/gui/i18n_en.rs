@@ -1142,6 +1142,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Impossible de copier cette image.", "This image can't be copied."),
     ("Fermer (Échap)", "Close (Esc)"),
     ("{} (cliquer pour agrandir)", "{} (click to enlarge)"),
+    ("Mise en forme", "Formatting"),
 ];
 
 #[rustfmt::skip]

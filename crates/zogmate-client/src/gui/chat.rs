@@ -1216,7 +1216,7 @@ impl App {
                             }
                             let area_max = (ui.ctx().screen_rect().height() * 0.35).max(80.0);
                             let area_max = self.chat.input_height.clamp(28.0, area_max);
-                            let tools = 2 + can_mark as u8;
+                            let tools = 3 + can_mark as u8;
                             let tools_w = 34.0 * f32::from(tools) + 18.0;
                             // Les émojis saisis s'affichent en couleur, comme dans les messages.
                             let font = egui::TextStyle::Body.resolve(ui.style());
@@ -1296,6 +1296,7 @@ impl App {
                                 self.settings.use_emoji(e);
                                 r.request_focus();
                             }
+                            super::style_bar::button(ui, &r, &mut self.chat_input, limit);
                             if can_mark {
                                 self.chat.next.button(ui);
                             }

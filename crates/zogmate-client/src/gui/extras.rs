@@ -141,6 +141,21 @@ impl App {
                     _ => true,
                 })
             });
+            // Du code collé devient un bloc de code, sauf si on est déjà dans un bloc.
+            let draft = &self.chat_input;
+            if draft.matches("```").count().is_multiple_of(2) {
+                let line = ["", "\n"][usize::from(!draft.is_empty() && !draft.ends_with('\n'))];
+                ctx.input_mut(|i| {
+                    for e in &mut i.events {
+                        if let egui::Event::Paste(text) = e
+                            && text.chars().count() + 10 <= room
+                            && zogmate_proto::syntax::is_code(text)
+                        {
+                            *text = format!("{line}```\n{}\n```\n", text.trim());
+                        }
+                    }
+                });
+            }
             if let Some(text) = long {
                 self.send_text_file(&text);
             }

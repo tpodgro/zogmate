@@ -76,6 +76,457 @@ fn looks_like_code(text: &str) -> bool {
         })
 }
 
+/// Indices de chaque langage, et leur poids. Le code est lu sans ses retraits,
+/// un saut de ligne devant et derrière : « \\nfn » est un début de ligne.
+const CLUES: [(&str, &[(u32, &str)]); 22] = [
+    (
+        "php",
+        &[
+            (6, "<?php"),
+            (4, "$this->"),
+            (4, "$_"),
+            (2, "echo $"),
+            (2, "\n$"),
+            (1, ";\n"),
+            (1, "function "),
+        ],
+    ),
+    (
+        "rust",
+        &[
+            (3, "\nfn "),
+            (3, "\npub fn "),
+            (3, "fn main()"),
+            (3, "let mut "),
+            (3, "\nimpl "),
+            (4, "println!("),
+            (1, "-> "),
+            (1, "::"),
+            (2, "&str"),
+            (2, "&mut "),
+            (2, "&self"),
+            (1, "\nuse "),
+            (3, "#["),
+            (1, "\nmatch "),
+            (2, "Some("),
+            (3, ".unwrap()"),
+            (3, "\npub struct "),
+            (3, "\npub enum "),
+            (2, ": usize"),
+            (2, ": u8"),
+            (2, ": u32"),
+            (2, ": i32"),
+            (2, ": f32"),
+            (2, "vec!["),
+            (1, "\nlet "),
+        ],
+    ),
+    (
+        "c++",
+        &[
+            (2, "#include <"),
+            (4, "std::"),
+            (3, "cout <<"),
+            (4, "\nusing namespace "),
+            (3, "\ntemplate"),
+            (3, "#include <iostream>"),
+            (1, "int main("),
+            (2, "nullptr"),
+            (1, "public:\n"),
+        ],
+    ),
+    (
+        "c",
+        &[
+            (2, "#include <"),
+            (2, "#include \""),
+            (3, "<stdio.h>"),
+            (3, "<stdlib.h>"),
+            (2, "int main("),
+            (2, "printf(\""),
+            (2, "malloc("),
+            (1, "NULL"),
+            (1, "char *"),
+            (2, "\ntypedef "),
+            (1, "\nint "),
+            (1, "\nvoid "),
+            (1, "\nstruct "),
+            (1, "#define "),
+            (1, ";\n"),
+        ],
+    ),
+    (
+        "csharp",
+        &[
+            (4, "\nusing System"),
+            (4, "Console.Write"),
+            (2, "\nnamespace "),
+            (4, "get; set;"),
+            (3, "static void Main"),
+            (2, "string[] args"),
+            (1, "public class "),
+            (1, "\nvar "),
+            (1, ";\n"),
+        ],
+    ),
+    (
+        "java",
+        &[
+            (4, "System.out."),
+            (4, "\nimport java"),
+            (4, "static void main("),
+            (1, "\npackage "),
+            (3, "@Override"),
+            (2, "public class "),
+            (2, "private final "),
+            (2, "String "),
+            (1, ";\n"),
+        ],
+    ),
+    (
+        "javascript",
+        &[
+            (2, "const "),
+            (2, "\nlet "),
+            (2, "=> "),
+            (2, "=>\n"),
+            (2, "function "),
+            (3, "console.log("),
+            (2, "document."),
+            (2, "window."),
+            (3, "==="),
+            (3, "!=="),
+            (2, "\nexport "),
+            (2, "require("),
+            (1, "async "),
+            (1, "await "),
+            (1, "\nimport "),
+            (2, "} from "),
+            (1, "undefined"),
+            (2, "\nvar "),
+            (1, ";\n"),
+        ],
+    ),
+    (
+        "python",
+        &[
+            (3, "\ndef "),
+            (3, "\nasync def "),
+            (2, "\nclass "),
+            (3, "):\n"),
+            (3, "\nelif "),
+            (1, "\nimport "),
+            (1, "\nfrom "),
+            (1, " import "),
+            (3, "\nprint("),
+            (2, "self."),
+            (3, "self,"),
+            (1, " None"),
+            (1, " True"),
+            (3, "__init__"),
+            (4, "__name__"),
+            (2, "\nexcept"),
+            (3, " in range("),
+            (2, "\nelse:\n"),
+            (2, "lambda "),
+            (3, "\nwith open("),
+        ],
+    ),
+    (
+        "go",
+        &[
+            (3, "\npackage "),
+            (3, "\nfunc "),
+            (3, ":= "),
+            (3, "fmt."),
+            (3, "\nimport ("),
+            (4, "err != nil"),
+            (1, "\ndefer "),
+            (1, "chan "),
+        ],
+    ),
+    (
+        "swift",
+        &[
+            (2, "\nfunc "),
+            (4, "\nguard let "),
+            (4, "\nimport Foundation"),
+            (4, "\nimport SwiftUI"),
+            (4, "\nimport UIKit"),
+            (4, ": some View"),
+            (2, "\nlet "),
+            (1, "\nif let "),
+            (1, ") -> "),
+            (1, "\nprint("),
+            (2, ": String"),
+            (1, "\nstruct "),
+            (2, "\n@State"),
+        ],
+    ),
+    (
+        "kotlin",
+        &[
+            (4, "\nfun "),
+            (2, "\nval "),
+            (1, "\nvar "),
+            (1, "println("),
+            (4, "\ndata class "),
+            (4, "\noverride fun "),
+            (3, "\nfun main("),
+        ],
+    ),
+    (
+        "scala",
+        &[
+            (4, "\ncase class "),
+            (3, "\nobject "),
+            (2, "\nval "),
+            (2, "\ndef "),
+            (4, "extends App"),
+            (1, "println("),
+        ],
+    ),
+    (
+        "ruby",
+        &[
+            (3, "\nend\n"),
+            (3, "\nputs "),
+            (3, "\nrequire '"),
+            (2, "\ndef "),
+            (4, ".each do |"),
+            (4, "\nattr_"),
+            (2, " do |"),
+            (1, "\nmodule "),
+            (2, "\nelsif "),
+        ],
+    ),
+    (
+        "lua",
+        &[
+            (4, "\nlocal "),
+            (2, "\nend\n"),
+            (2, " then\n"),
+            (1, "\nfunction "),
+            (2, " ~= "),
+            (1, "\nprint("),
+            (3, "ipairs("),
+        ],
+    ),
+    (
+        "powershell",
+        &[
+            (4, "\nGet-"),
+            (3, "\nSet-"),
+            (3, "\nNew-"),
+            (4, "Write-Host"),
+            (3, "-Object "),
+            (4, "$env:"),
+            (2, "\nparam("),
+            (2, " -Path "),
+            (1, "\n$"),
+        ],
+    ),
+    (
+        "bash",
+        &[
+            (5, "#!/bin/"),
+            (5, "#!/usr/bin/env bash"),
+            (5, "\nsudo "),
+            (3, "\napt "),
+            (3, "\ncd "),
+            (2, "\necho "),
+            (4, "\nfi\n"),
+            (4, "; then\n"),
+            (3, "\ndone\n"),
+            (1, "\nexport "),
+            (2, "\nnpm "),
+            (4, "\nnpm install"),
+            (4, "\nnpm i "),
+            (4, "\nnpm run "),
+            (4, "\nnpm start"),
+            (2, "\ngit "),
+            (4, "\ngit clone "),
+            (4, "\ngit add "),
+            (4, "\ngit commit"),
+            (4, "\ngit push"),
+            (4, "\ngit pull"),
+            (4, "\ngit checkout "),
+            (4, "\ngit status"),
+            (4, "\ndocker "),
+            (4, "\ncargo "),
+            (4, "\npip "),
+            (4, "\ncurl "),
+            (4, "\nmkdir "),
+            (3, "\n$ "),
+            (1, " && "),
+            (1, " | "),
+            (2, "$("),
+            (4, "\nsystemctl "),
+            (4, "\nchmod "),
+            (4, "\nssh "),
+            (3, "\nrm "),
+            (4, "\npython3 "),
+        ],
+    ),
+    (
+        "dockerfile",
+        &[
+            (4, "\nFROM "),
+            (3, "\nRUN "),
+            (3, "\nCOPY "),
+            (3, "\nWORKDIR "),
+            (3, "\nCMD "),
+            (3, "\nENTRYPOINT "),
+            (2, "\nENV "),
+            (3, "\nEXPOSE "),
+        ],
+    ),
+    (
+        "nginx",
+        &[
+            (5, "\nserver {"),
+            (5, "proxy_pass "),
+            (3, "\nlocation "),
+            (4, "server_name "),
+            (2, "\nlisten "),
+        ],
+    ),
+    (
+        "css",
+        &[
+            (3, "px;"),
+            (2, "color:"),
+            (1, "margin"),
+            (1, "padding"),
+            (3, "display:"),
+            (1, "{\n"),
+            (4, "@media "),
+            (1, "font-"),
+            (1, "\n."),
+            (3, "var(--"),
+            (3, "\n:root"),
+        ],
+    ),
+    (
+        "toml",
+        &[
+            (5, "\n[package]"),
+            (5, "\n[dependencies]"),
+            (1, "\n["),
+            (1, "]\n"),
+            (1, " = "),
+            (1, " = \""),
+        ],
+    ),
+    (
+        "yaml",
+        &[
+            (1, "\n- "),
+            (2, "\nversion:"),
+            (4, "\nservices:"),
+            (2, "\nimage:"),
+            (2, "\nname:"),
+            (2, "\non:"),
+            (2, "\nports:"),
+            (4, "\njobs:"),
+            (4, "\nsteps:"),
+            (2, "\n---\n"),
+            (5, "\napiVersion:"),
+            (3, "\n- name:"),
+            (1, ":\n"),
+            (2, "\nenvironment:"),
+            (4, "\nruns-on:"),
+        ],
+    ),
+    (
+        "sql",
+        &[
+            (3, "\nselect "),
+            (1, "from "),
+            (5, "\ninsert into "),
+            (1, "\nupdate "),
+            (1, " set "),
+            (5, "\ncreate table "),
+            (5, "\nalter table "),
+            (5, "\ndelete from "),
+            (1, "where "),
+            (1, " join "),
+            (1, ";\n"),
+            (4, "\ncreate index "),
+        ],
+    ),
+];
+
+/// Ce qui fait d'un JavaScript du TypeScript.
+const TS_CLUES: [&str; 10] = [
+    "\ninterface ",
+    "\nexport interface ",
+    "\ntype ",
+    "\nexport type ",
+    ": string",
+    ": number",
+    ": boolean",
+    ": void",
+    " as const",
+    "Promise<",
+];
+
+/// Un seul indice léger ne suffit pas à nommer un langage.
+const SURE: u32 = 3;
+/// Un texte collé ne devient un bloc de code que si on ne peut pas s'y tromper.
+const PASTED: u32 = 6;
+
+/// Le langage de `code`, d'après ce qu'on y trouve, et la force de l'indice.
+fn guess(code: &str) -> (&'static str, u32) {
+    let mut lean = String::with_capacity(code.len() + 2);
+    lean.push('\n');
+    for line in code.trim().lines() {
+        lean.push_str(line.trim());
+        lean.push('\n');
+    }
+    let has = |t: &str| lean.contains(t);
+    let body = lean.trim();
+    if has("\n@@ -") || has("\ndiff --git ") || (has("\n--- ") && has("\n+++ ")) {
+        return ("diff", 9);
+    }
+    let within = |a, b| body.starts_with(a) && body.ends_with(b);
+    if (within('{', '}') || within('[', ']'))
+        && (has("\":") || has("\" :"))
+        && !has(";\n")
+        && !has("=>")
+    {
+        return ("json", 9);
+    }
+    if within('<', '>') && !has("<?php") && (has("</") || has("/>") || has("<!")) {
+        return (if has("<?xml") { "xml" } else { "html" }, 9);
+    }
+    let small = lean.to_lowercase();
+    let mut best = ("", 0);
+    for (name, clues) in CLUES {
+        let text = if name == "sql" { &small } else { &lean };
+        let found = clues.iter().filter(|(_, t)| text.contains(t));
+        let score = found.map(|(n, _)| n).sum();
+        if score > best.1 {
+            best = (name, score);
+        }
+    }
+    if best.0 == "javascript" && TS_CLUES.iter().any(|t| has(t)) {
+        best.0 = "typescript";
+    }
+    best
+}
+
+/// Le langage de `code`, ou rien si on ne le reconnaît pas.
+pub fn detect(code: &str) -> &'static str {
+    let (lang, score) = guess(code);
+    if score >= SURE { lang } else { "" }
+}
+
+/// Ce texte collé est-il, à coup sûr, du code de plusieurs lignes ?
+pub fn is_code(text: &str) -> bool {
+    text.trim().contains('\n') && !text.contains("```") && guess(text).1 >= PASTED
+}
+
 /// Morceaux colorés de `code`, dans l'ordre.
 pub fn highlight(lang: &str, code: &str) -> Vec<(Range<usize>, Token)> {
     let lang = lang.to_lowercase();
@@ -275,6 +726,85 @@ mod tests {
             ("bash", "echo $# # fin", "k:echo|c:# fin"),
         ] {
             assert_eq!(show(lang, code), wanted, "{lang}");
+        }
+    }
+
+    #[test]
+    fn languages_are_recognized() {
+        for (lang, code) in [
+            ("rust", "fn main() {\n    let x = 1;\n}"),
+            ("rust", "const MAX: usize = 3;\nimpl Foo for Bar {}"),
+            ("c++", "#include <iostream>\nint main() { std::cout << 1; }"),
+            (
+                "c",
+                "#include <stdio.h>\nint main(void) {\n  printf(\"a\");\n}",
+            ),
+            (
+                "csharp",
+                "using System;\nclass A { static void Main() { Console.WriteLine(1); } }",
+            ),
+            (
+                "java",
+                "public class A {\n  public static void main(String[] a) {\n    System.out.println(1);\n  }\n}",
+            ),
+            ("javascript", "const a = 1;\nconsole.log(a);"),
+            (
+                "javascript",
+                "import React from 'react';\nexport default () => <a href=\"b\">c</a>;",
+            ),
+            (
+                "typescript",
+                "interface A { b: string }\nconst a = (x: number) => x;",
+            ),
+            ("python", "def f(x):\n    return x\n\nprint(f(1))"),
+            ("python", "import os\nfor i in range(3):\n    print(i)"),
+            ("go", "package main\nfunc main() { x := 1 }"),
+            (
+                "swift",
+                "func hi(name: String) -> String {\n  return name\n}",
+            ),
+            ("kotlin", "fun main() {\n  val a = 1\n  println(a)\n}"),
+            ("ruby", "def hi\n  puts 'a'\nend"),
+            ("lua", "local x = 1\nif x then\n  print(x)\nend"),
+            ("php", "<?php\n$a = 1;\necho $a;"),
+            (
+                "powershell",
+                "Get-ChildItem -Path C:\\ | Where-Object { $_.Length }",
+            ),
+            ("bash", "sudo apt update && sudo apt install nginx"),
+            ("bash", "if [ -f a ]; then\n  echo a\nfi"),
+            ("dockerfile", "FROM rust:1\nWORKDIR /app\nCMD [\"a\"]"),
+            (
+                "nginx",
+                "server {\n  listen 80;\n  location / { proxy_pass http://a; }\n}",
+            ),
+            ("css", ".a {\n  color: red;\n  margin: 4px;\n}"),
+            ("toml", "[package]\nname = \"a\""),
+            ("yaml", "services:\n  web:\n    image: nginx"),
+            ("sql", "select a from b where c = 1;"),
+            ("json", "{\n  \"a\": [1, 2]\n}"),
+            ("html", "<div>\n  <p>a</p>\n</div>"),
+            ("diff", "@@ -1 +1 @@\n-a\n+b"),
+            ("", "Salut, on se voit à 15h ?"),
+            ("", "Courses :\n- lait\n- pain"),
+        ] {
+            assert_eq!(detect(code), lang, "{code}");
+        }
+    }
+
+    #[test]
+    fn only_sure_code_is_wrapped() {
+        assert!(is_code("fn main() {\n    println!(\"a\");\n}"));
+        assert!(is_code("def f(x):\n    return x\nprint(f(1))"));
+        for text in [
+            "Salut !\nRendez-vous : 15h\nLieu : chez moi",
+            "Liste:\n- a\n- b\nname: Bob",
+            "Select a game from the list\nwhere you want to play",
+            "git est installé\nnpm aussi",
+            "println!(\"a\");",
+            "```\nfn main() {\n    println!(\"a\");\n}\n```",
+        ] {
+            assert!(!is_code(text), "{text}");
         }
     }
 

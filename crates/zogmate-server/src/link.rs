@@ -7,6 +7,14 @@ use tokio::sync::{mpsc, watch};
 /// Préfixes des messages binaires envoyés aux navigateurs.
 pub const WEB_VOICE: u8 = 1;
 pub const WEB_SCREEN: u8 = 2;
+/// Partage depuis un navigateur, suivi d'un des ordres ci-dessous.
+pub const WEB_SHARE: u8 = 3;
+pub const SHARE_STOP: u8 = 0;
+pub const SHARE_START: u8 = 1;
+/// La page sait partager et jouer le son des partages ; le serveur répond de même.
+pub const SHARE_HELLO: u8 = 2;
+/// Le serveur demande une image complète.
+pub const SHARE_KEY: u8 = 3;
 /// Messages binaires en attente par navigateur.
 pub const WEB_QUEUE: usize = 64;
 
