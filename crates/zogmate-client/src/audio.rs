@@ -1042,11 +1042,13 @@ fn capture_thread(
         if let Some(d) = denoiser.as_mut() {
             d.process(&mut frame);
         }
+        // Le seuil se compare au micro nu : changer son volume ne change pas ce
+        // qui l'ouvre.
+        let level = rms_db(&frame);
         let gain = controls.mic_gain();
         dsp::ramp(&mut frame, last_gain, gain);
         last_gain = gain;
 
-        let level = rms_db(&frame);
         controls
             .input_level_db
             .store(level as i32, Ordering::Relaxed);

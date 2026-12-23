@@ -18,7 +18,9 @@ class ZogCapture extends AudioWorkletProcessor {
       this.fill += n;
       i += n;
       if (this.fill === 960) {
+        // Le niveau se mesure avant le volume : le changer ne change pas ce qui ouvre le micro.
         let sum = 0, peak = 0;
+        for (let k = 0; k < 960; k++) sum += this.buf[k] * this.buf[k];
         const step = (this.goal - this.gain) / 960;
         for (let k = 0; k < 960; k++) { this.buf[k] *= this.gain + step * (k + 1); peak = Math.max(peak, Math.abs(this.buf[k])); }
         this.gain = this.goal;
@@ -27,7 +29,6 @@ class ZogCapture extends AudioWorkletProcessor {
         const to = Math.min(need, from + 0.02);
         if (from < 1 || to < 1) for (let k = 0; k < 960; k++) this.buf[k] *= from + (to - from) * (k / 960);
         this.trim = to;
-        for (let k = 0; k < 960; k++) sum += this.buf[k] * this.buf[k];
         const frame = this.buf.slice();
         this.port.postMessage({ frame, rms: Math.sqrt(sum / 960) }, [frame.buffer]);
         this.fill = 0;

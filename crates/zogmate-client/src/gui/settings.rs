@@ -77,6 +77,9 @@ pub struct WhisperKey {
     pub key: u32,
 }
 
+/// Change quand le calibrage du micro ne mesure plus de la même façon.
+const MIC_METHOD: u8 = 2;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -89,6 +92,9 @@ pub struct Settings {
     pub mic_gain: f32,
     /// Le calibrage du micro a été fait, ou remis à plus tard.
     pub mic_checked: bool,
+    /// Méthode du calibrage qui a donné ces réglages (0 : la première).
+    #[serde(default)]
+    pub mic_method: u8,
     pub denoise: bool,
     pub bitrate: i32,
     pub input_device: Option<String>,
@@ -215,6 +221,7 @@ impl Default for Settings {
             volume: 1.0,
             mic_gain: 0.0,
             mic_checked: false,
+            mic_method: MIC_METHOD,
             denoise: true,
             bitrate: 48_000,
             input_device: None,
@@ -296,8 +303,27 @@ impl Settings {
             s.rendezvous = zogmate_client::net::random_hex(20);
             s.save();
         }
+        if s.recheck_mic() {
+            s.save();
+        }
         s.tidy_folders();
         s
+    }
+
+    /// Le premier calibrage pouvait se tromper de beaucoup : ce qu'il a choisi
+    /// est oublié, et le nouveau est proposé.
+    /// Vrai s'il faut enregistrer.
+    fn recheck_mic(&mut self) -> bool {
+        if self.mic_method == MIC_METHOD {
+            return false;
+        }
+        self.mic_method = MIC_METHOD;
+        if self.mic_gain != 0.0 {
+            self.mic_gain = 0.0;
+            self.vad_db = Self::default().vad_db;
+            self.mic_checked = false;
+        }
+        true
     }
 
     /// Touches de ce raccourci (0 = aucune).
@@ -321,6 +347,7 @@ impl Settings {
         s.vad_db = d.vad_db;
         s.mic_gain = d.mic_gain;
         s.mic_checked = d.mic_checked;
+        s.mic_method = d.mic_method;
         s.voice_volume = d.voice_volume;
         s.overlay = d.overlay;
         s.user_volumes = d.user_volumes;
@@ -361,6 +388,7 @@ impl Settings {
         r.vad_db = self.vad_db;
         r.mic_gain = self.mic_gain;
         r.mic_checked = self.mic_checked;
+        r.mic_method = self.mic_method;
         r.voice_volume = self.voice_volume;
         r.overlay = self.overlay.clone();
         r.user_volumes = self.user_volumes.clone();
@@ -640,6 +668,24 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_calibration_is_forgotten_once() {
+        let load = |text: &str| {
+            let mut s: Settings = toml::from_str(text).unwrap();
+            let save = s.recheck_mic();
+            assert!(!s.recheck_mic());
+            (save, s.mic_gain, s.vad_db, s.mic_checked)
+        };
+        let old = "mic_gain = 25.0\nvad_db = -32\nmic_checked = true";
+        assert_eq!(load(old), (true, 0.0, -45, false));
+        // Remis à zéro à la main : on n'y touche plus.
+        let by_hand = "mic_gain = 0.0\nvad_db = -50\nmic_checked = true";
+        assert_eq!(load(by_hand), (true, 0.0, -50, true));
+        let new = "mic_gain = 6.0\nvad_db = -52\nmic_checked = true\nmic_method = 2";
+        assert_eq!(load(new), (false, 6.0, -52, true));
+        assert!(!Settings::default().recheck_mic());
+    }
 
     #[test]
     fn shared_settings_keep_device_specifics() {

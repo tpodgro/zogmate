@@ -15,9 +15,9 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
 - **Voix** : Opus 48 kHz, suppression de bruit, détection de la voix ou
   « appuyer pour parler » (touche globale sous Windows), volume par personne
   gardé d'une connexion à l'autre, et volume général de toutes les voix.
-- **Calibrage du micro** : à la première ouverture, parlez quelques secondes et
-  Zogmate règle votre micro pour que tout le monde s'entende à peu près au même
-  niveau. À refaire quand vous voulez dans Réglages, « Voix et micro ».
+- **Calibrage du micro** : à la première ouverture, lisez une phrase et
+  Zogmate corrige votre micro s'il est trop faible ou trop fort (12 dB au plus).
+  Vous comparez avec et sans, et vous choisissez. À refaire quand vous voulez dans Réglages, « Voix et micro ».
 - **Reconnexion** : si le serveur redémarre ou si la connexion tombe,
   l'application revient toute seule dans le canal où vous étiez.
 - **Canaux** : sous-canaux, mots de passe, limites de places, canaux temporaires.

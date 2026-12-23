@@ -19,7 +19,7 @@ enum Out {
     Close,
     Start,
     Reopen,
-    Play(Tuning),
+    Play(f32),
     Hush,
     Keep(Tuning),
 }
@@ -93,19 +93,15 @@ impl App {
                 match step {
                     Step::Ready => {
                         ui.label(tr(
-                            "En dix secondes, Zogmate règle le volume de votre micro pour que \
-                             tout le monde s'entende au même niveau. Plus besoin de monter ou de \
-                             baisser chaque personne à la main.",
+                            "En dix secondes, Zogmate vérifie le volume de votre micro et ne le \
+                             corrige que s'il est trop faible ou trop fort. Parlez comme \
+                             d'habitude.",
                         ));
                         ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            // Le menu est plus haut que le texte : même hauteur de ligne.
-                            ui.set_min_height(32.0);
-                            ui.label(tr("Micro"));
-                            if device_combo(ui, "calibrage", &mut device, &c.inputs) {
-                                out = Some(Out::Reopen);
-                            }
-                        });
+                        ui.label(RichText::new(tr("Micro")).color(p.dim).small());
+                        if device_combo(ui, "calibrage", &mut device, &c.inputs) {
+                            out = Some(Out::Reopen);
+                        }
                         if let Some(e) = &error {
                             let text = tf!("Ce micro ne s'ouvre pas : {}", te(e));
                             ui.label(RichText::new(text).color(p.red));
@@ -172,16 +168,18 @@ impl App {
                     }
                     Step::Done(t) => {
                         ui.label(bold(tr("C'est réglé"), 16.0));
-                        ui.label(if t.gain_db.abs() < 1.0 {
-                            tr("Votre micro était déjà au bon niveau.").to_string()
+                        let changes = t.gain_db != 0.0;
+                        ui.label(if !changes {
+                            tr("Votre micro est déjà au bon niveau : son volume ne change pas.")
+                                .to_string()
                         } else if t.gain_db > 0.0 {
                             tf!(
-                                "Votre micro était trop faible : il monte de {} dB.",
+                                "Votre micro est un peu faible : il monte de {} dB.",
                                 db(t.gain_db)
                             )
                         } else {
                             tf!(
-                                "Votre micro était trop fort : il baisse de {} dB.",
+                                "Votre micro est un peu fort : il baisse de {} dB.",
                                 db(-t.gain_db)
                             )
                         });
@@ -191,16 +189,34 @@ impl App {
                                 tr("La pièce est bruyante : un casque avec micro aiderait."),
                             );
                         }
-                        ui.allocate_ui_with_layout(foot, row, |ui| {
-                            if main(ui, true, tr("Garder ce réglage")) {
-                                out = Some(Out::Keep(t));
-                            }
+                        let ltr = egui::Layout::left_to_right(egui::Align::Center);
+                        ui.allocate_ui_with_layout(foot, ltr, |ui| {
                             if playing {
                                 if ui.button(tr("Arrêter l'écoute")).clicked() {
                                     out = Some(Out::Hush);
                                 }
+                            } else if changes {
+                                if ui.button(tr("Écouter sans réglage")).clicked() {
+                                    out = Some(Out::Play(0.0));
+                                }
+                                if ui.button(tr("Écouter avec")).clicked() {
+                                    out = Some(Out::Play(t.gain_db));
+                                }
                             } else if ui.button(tr("M'écouter")).clicked() {
-                                out = Some(Out::Play(t));
+                                out = Some(Out::Play(0.0));
+                            }
+                        });
+                        ui.allocate_ui_with_layout(foot, row, |ui| {
+                            let keep = if changes {
+                                tr("Garder ce réglage")
+                            } else {
+                                tr("Terminer")
+                            };
+                            if main(ui, true, keep) {
+                                out = Some(Out::Keep(t));
+                            }
+                            if changes && ui.button(tr("Rester à 0 dB")).clicked() {
+                                out = Some(Out::Keep(Tuning { gain_db: 0.0, ..t }));
                             }
                             if ui.button(tr("Recommencer")).clicked() {
                                 out = Some(Out::Start);
@@ -221,11 +237,10 @@ impl App {
                 self.settings.save();
                 self.open_calibration();
             }
-            Some(Out::Play(t)) => {
+            Some(Out::Play(gain)) => {
                 let ctx = ctx.clone();
                 let output = self.settings.output_device.clone();
-                c.take
-                    .play(output, t.gain_db, move || ctx.request_repaint());
+                c.take.play(output, gain, move || ctx.request_repaint());
             }
             Some(Out::Hush) => c.take.hush(),
             Some(Out::Keep(t)) => {

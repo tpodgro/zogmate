@@ -230,7 +230,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Ce code a expiré.", "This code has expired."),
     ("Copier", "Copy"),
     ("Valable encore {} min {} s, pour un seul appairage. Ne le donnez à personne : il donne accès à votre compte.", "Valid for another {} min {} s, for a single pairing. Do not give it to anyone: it gives access to your account."),
-    ("Terminer", "Done"),
+    ("Terminer", "Finish"),
     ("Retrouver mon compte sur cet appareil", "Get my account on this device"),
     ("Cet appareil utilise déjà ce compte.", "This device already uses this account."),
     ("Compte trouvé : #{}. Cet appareil prendra son identité, ses favoris, ses amis et ses préférences.", "Account found: #{}. This device will take its identity, its favorites, its friends and its preferences."),
@@ -1478,6 +1478,13 @@ pub static EN: &[(&str, &str)] = &[
     ("Zogmate {} s'installe", "Zogmate {} is being installed"),
     ("Zogmate écoute le bruit de la pièce.", "Zogmate is listening to the room noise."),
     ("« Salut tout le monde, vous m'entendez bien ? Je règle mon micro une bonne fois pour toutes. On se retrouve ce soir pour une partie, et le dernier arrivé paie sa tournée. »", "“Hi everyone, can you hear me? I'm setting up my microphone once and for all. See you tonight for a game, and the last one to show up buys a round.”"),
+    ("En dix secondes, Zogmate vérifie le volume de votre micro et ne le corrige que s'il est trop faible ou trop fort. Parlez comme d'habitude.", "In ten seconds, Zogmate checks your microphone volume and only corrects it if it is too low or too high. Speak as you usually do."),
+    ("Votre micro est déjà au bon niveau : son volume ne change pas.", "Your microphone is already at the right level: its volume does not change."),
+    ("Votre micro est un peu faible : il monte de {} dB.", "Your microphone is a little low: it goes up by {} dB."),
+    ("Votre micro est un peu fort : il baisse de {} dB.", "Your microphone is a little loud: it goes down by {} dB."),
+    ("Écouter sans réglage", "Listen without it"),
+    ("Écouter avec", "Listen with it"),
+    ("Rester à 0 dB", "Stay at 0 dB"),
 ];
 
 #[rustfmt::skip]

@@ -195,18 +195,36 @@ fn load_sources(ctx: &egui::Context) -> mpsc::Receiver<Vec<SourceInfo>> {
     rx
 }
 
-/// Contour lumineux aux couleurs du thème : en plein écran, on ne confond plus
-/// le partage de quelqu'un avec son propre écran.
+/// Lueur diffuse aux couleurs du thème, qui s'éteint vers le centre : en plein
+/// écran, on ne confond plus le partage de quelqu'un avec son propre écran.
 fn glow(painter: &egui::Painter, rect: egui::Rect) {
-    const DEPTH: usize = 26;
+    const RINGS: u32 = 16;
+    const STRENGTH: f32 = 0.34;
+    let depth = rect.size().min_elem() * 0.09;
     let accent = pal().accent;
-    for i in 0..DEPTH {
-        let fade = 1.0 - i as f32 / DEPTH as f32;
-        let color = accent.gamma_multiply(if i < 3 { 1.0 } else { fade * fade * 0.6 });
-        let line = egui::Stroke::new(1.0_f32, color);
-        let edge = rect.shrink(i as f32);
-        painter.rect_stroke(edge, 0.0, line, egui::StrokeKind::Inside);
+    let mut mesh = egui::Mesh::default();
+    for ring in 0..=RINGS {
+        let t = ring as f32 / RINGS as f32;
+        let color = accent.gamma_multiply(STRENGTH * (1.0 - t).powf(2.2));
+        let edge = rect.shrink(depth * t);
+        for corner in [
+            edge.left_top(),
+            edge.right_top(),
+            edge.right_bottom(),
+            edge.left_bottom(),
+        ] {
+            mesh.colored_vertex(corner, color);
+        }
+        if ring > 0 {
+            let (outer, inner) = (4 * (ring - 1), 4 * ring);
+            for side in 0..4 {
+                let next = (side + 1) % 4;
+                mesh.add_triangle(outer + side, outer + next, inner + side);
+                mesh.add_triangle(outer + next, inner + next, inner + side);
+            }
+        }
     }
+    painter.add(mesh);
 }
 
 impl App {
@@ -1309,7 +1327,7 @@ impl App {
             let muted = volume <= 0.0;
             let wide = rect.width() >= 320.0;
             let zoom = Some(look.zoom).filter(|z| *z > 1.0);
-            let width = 86.0
+            let width = 56.0
                 + if wide { 188.0 } else { 0.0 }
                 + if several { 52.0 } else { 0.0 }
                 + if zoom.is_some() { 58.0 } else { 0.0 }
@@ -1384,33 +1402,6 @@ impl App {
                     self.stage.zooms.remove(&id);
                 }
             }
-            // Qualité du flux.
-            let quality = self.textures.get(&id).map(|(tex, _)| tex.size());
-            ui.menu_button(glyph(icons::SETTINGS), |ui| {
-                ui.set_max_width(260.0);
-                match quality {
-                    Some([w, h]) => {
-                        ui.label(bold(tf!("Image reçue : {} × {}", w, h), 13.5));
-                    }
-                    None => {
-                        ui.label(tr("En attente de l'image…"));
-                    }
-                }
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(tf!(
-                            "La résolution et le nombre d'images par seconde sont choisis par {} \
-                             (Réglages, Partage d'écran) : le même flux est envoyé à tous ceux qui regardent.",
-                            name
-                        ))
-                        .color(pal().dim)
-                        .small(),
-                    )
-                    .wrap(),
-                );
-            })
-            .response
-            .on_hover_text(tr("Qualité du partage"));
             if several {
                 let (text, tip) = if self.stage.solo.is_some() {
                     (tr("Tous"), tr("Réafficher tous les partages"))
