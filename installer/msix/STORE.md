@@ -127,17 +127,12 @@ honnêtement :
 
 **What's new in this version**
 
-> CHAT: tag someone with @, format text (bold, italic, quotes, code), edit
-> your messages, react with emoji, pin messages, send disappearing or
-> sensitive messages.
-> OVERLAY: see who is talking on top of your games, in five styles.
-> VOICE: whisper to one person with a key, custom shortcuts to mute the
-> microphone or the sound, crackling fixed.
-> STREAMS: up to 60 frames per second, change the shared window without
-> stopping, watch from another channel, see who is watching you.
-> SERVERS: profiles, banners, channel descriptions, locked channels, Do not
-> disturb, automatic AFK channel, custom roles.
-> New notification sounds and a lighter, clearer interface.
+> CHAT: polls and events, a single panel for emoji and GIFs with topics and
+> search, a "+" button next to the message box.
+> STREAMS: shrink a stream into a small floating bubble that keeps playing,
+> click it to open it again. Sharing no longer stops when you change channel.
+> BROWSER: a new phone layout made for voice, with a bottom bar for the
+> microphone, the sound and the loudspeaker.
 
 **Product features**
 
@@ -210,17 +205,13 @@ open source, team chat
 
 **Nouveautés de cette version**
 
-> TCHAT : taguez quelqu'un avec @, mettez en forme (gras, italique, citation,
-> code), modifiez vos messages, réagissez avec un émoji, épinglez, envoyez des
-> messages éphémères ou sensibles.
-> OVERLAY : voyez qui parle par-dessus vos jeux, en cinq styles.
-> VOIX : chuchotez à une personne avec une touche, choisissez vos raccourcis
-> pour couper le micro ou le son, grésillements corrigés.
-> STREAMS : jusqu'à 60 images par seconde, changement de fenêtre sans couper
-> le partage, visionnage depuis un autre canal, liste de ceux qui regardent.
-> SERVEURS : profils, bannières, descriptions de canal, canaux verrouillés,
-> « Ne pas déranger », canal AFK automatique, rôles sur mesure.
-> Nouveaux sons de notification, interface plus claire et plus légère.
+> TCHAT : sondages et évènements, un seul panneau pour les émojis et les GIF
+> avec rubriques et recherche, bouton « + » à côté de la zone de saisie.
+> STREAMS : réduisez un stream en une petite bulle flottante qui continue de
+> jouer, un clic la rouvre. Le partage ne s'arrête plus quand vous changez de
+> canal.
+> NAVIGATEUR : nouvelle présentation sur téléphone pensée pour la voix, avec
+> une barre en bas pour le micro, le son et le haut-parleur.
 
 **Fonctionnalités**
 

@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 13;
+pub const PROTOCOL_VERSION: u32 = 14;
 /// Plus ancienne version encore acceptée. Une version ne fait qu'ajouter des
 /// messages à la fin des énumérations : la 9 les réactions, le chuchotement
 /// et l'écoute ouverte ; la 10 la modification des messages et du pseudo, les
@@ -28,7 +28,8 @@ pub const PROTOCOL_VERSION: u32 = 13;
 /// textuels et les bannières ; la 11 les profils, la description des canaux
 /// et le soundboard ; la 12 les canaux sans messages ou sans voix et les
 /// partages d'écran regardés depuis un autre canal ; la 13 la liste de ceux
-/// qui regardent un partage. Le serveur n'envoie à un client que ce qu'il
+/// qui regardent un partage ; la 14 les sondages, les évènements, et un partage
+/// d'écran qui continue quand on change de canal. Le serveur n'envoie à un client que ce qu'il
 /// comprend, et un client refusé par un serveur plus ancien se reconnecte
 /// avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 8;
@@ -61,7 +62,10 @@ pub const MAX_CONTROL_FRAME: usize = 1024 * 1024;
 /// Taille max d'un message envoyé par un client (le serveur est plus strict).
 pub const MAX_CLIENT_FRAME: usize = 16 * 1024;
 
+pub mod card;
 pub mod format;
+
+use card::{Card, CardBody};
 
 pub type ClientId = u32;
 pub type ChannelId = u32;
@@ -1030,6 +1034,22 @@ pub enum ClientMsg {
         file: Option<String>,
         marks: Marks,
     },
+    // ---- Protocole 14 ----
+    /// Envoie un sondage ou un évènement dans un canal ou dans Global.
+    ChatCard {
+        target: ChatTarget,
+        body: CardBody,
+        marks: Marks,
+    },
+    /// Mes réponses à un sondage ou à un évènement (aucune = je me retire).
+    Vote {
+        id: u64,
+        choices: Vec<u8>,
+    },
+    /// Termine un sondage avant l'heure.
+    ClosePoll {
+        id: u64,
+    },
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -1241,6 +1261,11 @@ pub enum ServerMsg {
         sharer: ClientId,
         viewers: Vec<ClientId>,
     },
+    // ---- Protocole 14 ----
+    /// Sondages et évènements portés par des messages, avec leurs réponses.
+    /// Arrive toujours avant les messages, puis à chaque réponse. Une liste
+    /// vide à la connexion : ce serveur les connaît.
+    Cards(Vec<(u64, Card)>),
 }
 
 // ---------------------------------------------------------------------------

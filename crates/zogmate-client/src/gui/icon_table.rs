@@ -162,3 +162,45 @@ pub const MOVE: &str = "\u{e04e}";
 pub const QUIET: &str = "\u{e04f}";
 /// Icône : canal verrouillé.
 pub const LOCKED: &str = "\u{e050}";
+/// Icône : réduire.
+pub const MINIMIZE: &str = "\u{e051}";
+/// Icône : sondage.
+pub const POLL: &str = "\u{e052}";
+/// Icône : évènement.
+pub const EVENT: &str = "\u{e053}";
+/// Icône : lieu.
+pub const PLACE: &str = "\u{e054}";
+/// Icône : choisi.
+pub const DONE: &str = "\u{e055}";
+/// Icône : haut-parleur du téléphone.
+pub const SPEAKER: &str = "\u{e056}";
+/// Icône : écouteur du téléphone.
+pub const EARPIECE: &str = "\u{e057}";
+/// Icône : ouvrir vers le haut.
+pub const UP: &str = "\u{e058}";
+/// Icône : émojis d'animaux et de nature.
+pub const NATURE: &str = "\u{e059}";
+/// Icône : émojis de nourriture.
+pub const FOOD: &str = "\u{e05a}";
+/// Icône : émojis d'activités.
+pub const SPORT: &str = "\u{e05b}";
+/// Icône : émojis de voyages.
+pub const TRAVEL: &str = "\u{e05c}";
+/// Icône : émojis d'objets.
+pub const OBJECTS: &str = "\u{e05d}";
+/// Icône : émojis de symboles.
+pub const SYMBOLS: &str = "\u{e05e}";
+/// Icône : drapeaux.
+pub const FLAGS: &str = "\u{e05f}";
+/// Icône : GIF du moment.
+pub const TRENDING: &str = "\u{e060}";
+/// Icône : GIF drôles.
+pub const LAUGH: &str = "\u{e061}";
+/// Icône : GIF tristes.
+pub const SAD: &str = "\u{e062}";
+/// Icône : GIF d'amour.
+pub const LOVE: &str = "\u{e063}";
+/// Icône : GIF d'approbation.
+pub const THUMB: &str = "\u{e064}";
+/// Icône : GIF de séries et de films.
+pub const TV: &str = "\u{e065}";

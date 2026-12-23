@@ -673,7 +673,13 @@ impl App {
     fn edit_last(&mut self) {
         let Some(v) = &self.view else { return };
         let last = v.lines(v.tab).iter().rev().find_map(|l| match l {
-            Line::Msg(m) if m.from_identity == self.my_identity && !m.text.is_empty() => Some(m),
+            Line::Msg(m)
+                if m.from_identity == self.my_identity
+                    && !m.text.is_empty()
+                    && !v.cards.contains_key(&m.id) =>
+            {
+                Some(m)
+            }
             _ => None,
         });
         if let Some(m) = last.filter(|_| v.modern) {
@@ -1045,7 +1051,7 @@ impl App {
         let p = pal();
         let mut file_actions: Vec<(FileAct, FileInfo)> = Vec::new();
         let mut pick_files = false;
-        let mut paste = false;
+        let mut card: Option<(ChatTarget, super::cards::Draft)> = None;
         let mut send_gif: Option<PathBuf> = None;
         let mut msg_actions: Vec<Action> = Vec::new();
         let mut send_now = false;
@@ -1061,17 +1067,31 @@ impl App {
                 ui.add_space(4.0);
                 // Les petites images reçues (profils, bannières) passent sans bruit.
                 let small = zogmate_proto::MAX_AVATAR_BYTES;
-                for t in self.transfers.values().filter(|t| t.upload || t.total > small) {
+                for t in self
+                    .transfers
+                    .values()
+                    .filter(|t| t.upload || t.total > small)
+                {
                     let frac = if t.total == 0 {
                         1.0
                     } else {
                         t.done as f32 / t.total as f32
                     };
-                    let verb = if t.upload { tr("Envoi") } else { tr("Réception") };
+                    let verb = if t.upload {
+                        tr("Envoi")
+                    } else {
+                        tr("Réception")
+                    };
                     ui.add(
                         egui::ProgressBar::new(frac)
                             .fill(p.accent)
-                            .text(tf!("{} de {} : {} / {}", verb, t.name, fmt_size(t.done), fmt_size(t.total)))
+                            .text(tf!(
+                                "{} de {} : {} / {}",
+                                verb,
+                                t.name,
+                                fmt_size(t.done),
+                                fmt_size(t.total)
+                            ))
                             .desired_height(16.0),
                     );
                 }
@@ -1087,8 +1107,8 @@ impl App {
                         .inner_margin(egui::Margin::symmetric(10, 3))
                         .show(ui, |ui| {
                             let row = egui::vec2(ui.available_width(), 28.0);
-let ltr = egui::Layout::left_to_right(egui::Align::Center);
-ui.allocate_ui_with_layout(row, ltr, |ui| {
+                            let ltr = egui::Layout::left_to_right(egui::Align::Center);
+                            ui.allocate_ui_with_layout(row, ltr, |ui| {
                                 ui.label(
                                     RichText::new(tr("Vous lisez ce canal sans y être."))
                                         .size(13.0)
@@ -1135,14 +1155,13 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
                 } else {
                     self.chat.next = Default::default();
                 }
-                let hint = match &self.view {
-                    Some(v) => match v.tab {
-                        ChatTab::Dm(id) => tf!("Écrire à {}…", v.nick(id)),
-                        ChatTab::Server => tr("Écrire à tout le serveur…").to_string(),
-                        ChatTab::Channel(c) => tf!("Écrire dans {}…", v.channel_name(c)),
-                    },
-                    None => String::new(),
-                };
+                // Où envoyer un sondage ou un évènement, si le serveur les connaît.
+                let card_target = self.view.as_ref().filter(|v| v.can_card);
+                let card_target = card_target.and_then(|v| match v.tab {
+                    ChatTab::Dm(_) => None,
+                    ChatTab::Server => Some(ChatTarget::Server),
+                    ChatTab::Channel(c) => Some(ChatTarget::Channel(c)),
+                });
                 egui::Frame::new()
                     .fill(p.raised)
                     .corner_radius(12)
@@ -1151,32 +1170,44 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
                             let can_upload = self.view.as_ref().is_some_and(|v| v.perms.upload);
-                            if can_upload {
+                            let can_add = can_upload || card_target.is_some();
+                            if can_add {
                                 let r = icons::button_with(
                                     ui,
                                     icons::ADD,
-                                    tr("Joindre un fichier ou une image copiée"),
+                                    tr("Ajouter un fichier, un sondage ou un évènement"),
                                     30.0,
                                     None,
                                     false,
                                 );
                                 egui::Popup::menu(&r).show(|ui| {
-                                    if icons::item(ui, icons::ATTACH, tr("Envoyer des fichiers…")).clicked() {
-                                        pick_files = true;
-                                        ui.close();
-                                    }
-                                    if icons::item(ui, icons::PASTE, tr("Coller une image ou un fichier"))
-                                        .on_hover_text(
-                                            tr("Envoie l'image ou les fichiers copiés (comme Ctrl+V dans la zone de texte)"),
+                                    if can_upload
+                                        && icons::item(
+                                            ui,
+                                            icons::ATTACH,
+                                            tr("Envoyer des fichiers"),
                                         )
                                         .clicked()
                                     {
-                                        paste = true;
+                                        pick_files = true;
+                                        ui.close();
+                                    }
+                                    let Some(target) = &card_target else { return };
+                                    if icons::item(ui, icons::POLL, tr("Créer un sondage"))
+                                        .clicked()
+                                    {
+                                        card = Some((target.clone(), super::cards::Draft::poll()));
+                                        ui.close();
+                                    }
+                                    if icons::item(ui, icons::EVENT, tr("Créer un évènement"))
+                                        .clicked()
+                                    {
+                                        card = Some((target.clone(), super::cards::Draft::event()));
                                         ui.close();
                                     }
                                 });
                             }
-                            let tools = 2 + can_upload as u8 + can_mark as u8;
+                            let tools = 2 + can_mark as u8;
                             let tools_w = 34.0 * f32::from(tools) + 18.0;
                             // Les émojis saisis s'affichent en couleur, comme dans les messages.
                             let font = egui::TextStyle::Body.resolve(ui.style());
@@ -1184,7 +1215,8 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
                             let mut laid: Option<emoji::Laid> = None;
                             let mut layouter =
                                 |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
-                                    let l = emoji::layout(ui, text.as_str(), font.clone(), ink, wrap);
+                                    let l =
+                                        emoji::layout(ui, text.as_str(), font.clone(), ink, wrap);
                                     let galley = l.galley.clone();
                                     laid = Some(l);
                                     galley
@@ -1210,7 +1242,14 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
                                 let area = edit.text_clip_rect;
                                 let font = egui::TextStyle::Body.resolve(ui.style());
                                 let at = egui::pos2(area.left(), area.center().y);
-                                emoji::paint_line(ui, at, &hint, font, p.dim, area.width());
+                                emoji::paint_line(
+                                    ui,
+                                    at,
+                                    tr("Envoyer un message"),
+                                    font,
+                                    p.dim,
+                                    area.width(),
+                                );
                             }
                             let r = edit.response;
                             if let Some(v) = &self.view {
@@ -1228,17 +1267,12 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
                                 send_now |= enter;
                                 edit_last = up && empty;
                             }
-                            if let Some(e) = emoji::button(
-                                ui,
-                                &mut self.extras.emoji_picker,
-                                &self.settings.recent_emojis,
-                            ) {
+                            let chosen = self.insert_button(ui, can_upload);
+                            send_gif = chosen.gif;
+                            if let Some(e) = chosen.emoji {
                                 emoji::insert(ui.ctx(), r.id, &mut self.chat_input, e, MAX_TEXT);
                                 self.settings.use_emoji(e);
                                 r.request_focus();
-                            }
-                            if can_upload {
-                                send_gif = self.gif_button(ui);
                             }
                             if can_mark {
                                 self.chat.next.button(ui);
@@ -1421,6 +1455,14 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
                                 if cancel {
                                     chat.editing = None;
                                 }
+                            } else if let Some(card) = v.cards.get(&m.id).filter(|_| !veiled) {
+                                let may_end =
+                                    m.from_identity == my_identity || v.perms.delete_messages;
+                                if let Some(msg) =
+                                    super::cards::show(ui, m.id, card, my_identity, may_end)
+                                {
+                                    msg_actions.push(Action::Send(msg));
+                                }
                             } else if !veiled {
                                 for part in parts(&m.text) {
                                     match part {
@@ -1543,7 +1585,12 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
                 let can_delete = mine || v.perms.delete_messages;
                 let can_link = v.modern && !v.tag.is_empty() && !matches!(v.tab, ChatTab::Dm(_));
                 let closed = place.is_some_and(|c| v.text_off(c));
-                let can_edit = mine && v.modern && !m.text.is_empty() && !closed && !v.veiled(m.id);
+                let can_edit = mine
+                    && v.modern
+                    && !m.text.is_empty()
+                    && !closed
+                    && !v.veiled(m.id)
+                    && !v.cards.contains_key(&m.id);
                 if can_delete || can_link || v.can_react {
                     let top = (rect.top() - 14.0).max(view.top());
                     egui::Area::new(egui::Id::new("msg_tools"))
@@ -1665,8 +1712,8 @@ ui.allocate_ui_with_layout(row, ltr, |ui| {
         if send_now {
             self.send_chat();
         }
-        if paste {
-            self.paste_clipboard(true);
+        if let Some((target, draft)) = card {
+            self.dialog = super::Dialog::NewCard(target, draft);
         }
         if let Some(path) = send_gif {
             self.send_files(vec![path]);

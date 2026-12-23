@@ -8,6 +8,8 @@ mod i18n;
 mod account_ui;
 #[path = "gui/calls.rs"]
 mod calls;
+#[path = "gui/cards.rs"]
+mod cards;
 #[path = "gui/chat.rs"]
 mod chat;
 #[path = "gui/emoji.rs"]
@@ -16,6 +18,8 @@ mod emoji;
 mod extras;
 #[path = "gui/follow.rs"]
 mod follow;
+#[path = "gui/gifs.rs"]
+mod gifs;
 #[path = "gui/host.rs"]
 mod host;
 #[path = "gui/host_ui.rs"]
@@ -232,6 +236,11 @@ struct ServerView {
     silences: HashMap<ChannelId, zogmate_proto::ChannelSilence>,
     /// Qui regarde chaque partage d'écran, si le serveur le dit.
     viewers: HashMap<ClientId, Vec<ClientId>>,
+    /// Le serveur connaît le protocole 14 : sondages, évènements, et partage
+    /// d'écran gardé quand on change de canal.
+    can_card: bool,
+    /// Sondages et évènements, par message.
+    cards: HashMap<u64, zogmate_proto::card::Card>,
     /// Minutes d'inactivité (0 = jamais) et canal où l'on est déplacé.
     afk: (u16, Option<ChannelId>),
     /// Le serveur a fini de se décrire.
@@ -406,6 +415,8 @@ enum Dialog {
         /// Pour lire le canal sans y entrer.
         read: bool,
     },
+    /// Sondage ou évènement à envoyer dans cette conversation.
+    NewCard(ChatTarget, cards::Draft),
     /// Changer de pseudo.
     Nickname(String),
     /// Lien vers un message d'un autre serveur.
@@ -1062,6 +1073,8 @@ impl App {
                 links: HashMap::new(),
                 social: protocol >= 11,
                 far_watch: protocol >= 12,
+                can_card: protocol >= 14,
+                cards: HashMap::new(),
                 marks: HashMap::new(),
                 moved_at: None,
                 silences: HashMap::new(),
@@ -1278,7 +1291,7 @@ impl App {
                             v.watching.clear();
                             self.textures.clear();
                         }
-                        v.sharing = false;
+                        v.sharing &= v.can_card;
                         v.moved_at = Some(Instant::now());
                         self.scroll_to_bottom = true;
                         controls.play(Sound::Moved);
@@ -1475,6 +1488,7 @@ impl App {
                 return;
             }
             ServerMsg::Marked(list) => v.learn_marks(list),
+            ServerMsg::Cards(list) => v.cards.extend(list),
             ServerMsg::Mentioned {
                 id,
                 channel,
@@ -3311,7 +3325,9 @@ impl App {
                     self.scroll_to_bottom = true;
                 }
             }
+            Action::Send(msg) => self.send(msg),
             Action::Watch(id) => {
+                self.stage.restore();
                 let newly = self.view.as_mut().is_some_and(|v| v.watching.insert(id));
                 if newly {
                     self.cmd(Command::Watch(id));
@@ -4050,6 +4066,17 @@ impl App {
                             keep = false;
                         }
                     }
+                    Dialog::NewCard(target, draft) => {
+                        if let Some(body) = draft.form(ui, first, &mut keep) {
+                            self.send(ClientMsg::ChatCard {
+                                target: target.clone(),
+                                body,
+                                marks: self.chat.next.marks,
+                            });
+                            self.scroll_to_bottom = true;
+                            keep = false;
+                        }
+                    }
                     Dialog::Nickname(name) => {
                         ui.heading(tr("Changer de pseudo"));
                         let r = emoji::field(ui, "pseudo", name, 32, tr("Votre pseudo"));
@@ -4695,6 +4722,8 @@ impl App {
 // ---------------------------------------------------------------------------
 
 enum Action {
+    /// Envoie ce message au serveur, tel quel.
+    Send(ClientMsg),
     /// Montre ou recache un contenu sensible.
     Reveal(u64),
     /// Ouvre la carte de profil de quelqu'un.

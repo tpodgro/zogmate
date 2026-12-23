@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
+use zogmate_proto::card::{Card, CardBody, GOING, MAYBE};
 use zogmate_proto::{
     BanInfo, Banner, BannerRef, ChannelExtra, ChannelId, ChannelInfo, ChannelRule, ChannelSilence,
     ChatMessage, ChatTarget, ClientId, ClientInfo, CustomRole, FIRST_CUSTOM_ROLE, Marks,
@@ -119,6 +120,9 @@ const V11: u32 = 11;
 const V12: u32 = 12;
 /// Protocole de la liste de ceux qui regardent un partage.
 const V13: u32 = 13;
+/// Protocole des sondages, des évènements, et du partage d'écran qui suit celui
+/// qui change de canal.
+const V14: u32 = 14;
 
 /// Qui voit un message.
 enum Seen {
@@ -199,6 +203,8 @@ impl Inner {
 
 /// Ce que lit un client trop ancien à la place d'un contenu sensible.
 const SENSITIVE: &str = "[Contenu sensible : mettez Zogmate à jour pour le voir]";
+/// Ajouté à un sondage ou à un évènement pour un client trop ancien.
+const OLD_CARD: &str = "\n[Mettez Zogmate à jour pour répondre]";
 const NO_TEXT: &str = "les messages sont désactivés dans ce canal";
 const LOCKED: &str = "ce canal est verrouillé : votre rôle ne permet pas d'y entrer";
 
@@ -755,10 +761,13 @@ impl Server {
         };
         let default = st.default_channel;
         let mut out = vec![welcome];
+        if protocol >= V14 {
+            out.push(ServerMsg::Cards(Vec::new()));
+        }
         if protocol >= V10 {
             out.push(self.extras_msg(&st));
             let pins = st.store.pins(store::GLOBAL);
-            out.extend(Self::marks_msg(&st, protocol, &pins));
+            out.extend(Self::traits_msgs(&st, protocol, &pins));
             out.push(ServerMsg::Pins {
                 channel: None,
                 messages: Self::veiled(&st, protocol, pins),
@@ -991,10 +1000,10 @@ impl Server {
         };
         let messages: Vec<ChatMessage> = st.store.history(&key).into_iter().map(here).collect();
         let mut out = Vec::new();
-        let marks = Self::marks_msg(st, protocol, &messages);
+        let marks = Self::traits_msgs(st, protocol, &messages);
         if protocol >= V10 {
             let pins: Vec<ChatMessage> = st.store.pins(&key).into_iter().map(here).collect();
-            out.extend(Self::marks_msg(st, protocol, &pins));
+            out.extend(Self::traits_msgs(st, protocol, &pins));
             out.push(ServerMsg::Pins {
                 channel: Some(channel),
                 messages: Self::veiled(st, protocol, pins),
@@ -1044,6 +1053,23 @@ impl Server {
         (protocol >= V12 && !marks.is_empty()).then_some(ServerMsg::Marked(marks))
     }
 
+    /// Ce qu'il faut savoir de ces messages avant de les recevoir : marques,
+    /// sondages et évènements.
+    fn traits_msgs(st: &Inner, protocol: u32, messages: &[ChatMessage]) -> Vec<ServerMsg> {
+        let mut out: Vec<ServerMsg> = Self::marks_msg(st, protocol, messages)
+            .into_iter()
+            .collect();
+        if protocol >= V14 {
+            let cards: Vec<(u64, Card)> = messages
+                .iter()
+                .filter_map(|m| Some((m.id, st.store.card(m.id)?.clone())))
+                .collect();
+            // Dix par dix : un sondage très suivi porte beaucoup de pseudos.
+            out.extend(cards.chunks(10).map(|c| ServerMsg::Cards(c.to_vec())));
+        }
+        out
+    }
+
     /// Un client trop ancien pour cacher un contenu sensible ne le reçoit pas.
     fn veiled(st: &Inner, protocol: u32, mut messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
         if protocol < V12 {
@@ -1054,14 +1080,21 @@ impl Server {
                 }
             }
         }
+        if protocol < V14 {
+            for m in &mut messages {
+                if m.text != SENSITIVE && st.store.card(m.id).is_some() {
+                    m.text.push_str(OLD_CARD);
+                }
+            }
+        }
         messages
     }
 
     /// Envoie un message de tchat, précédé de ce qu'il a de particulier.
     fn send_chat(st: &Inner, c: &Client, msg: &ChatMessage) {
         let list = std::slice::from_ref(msg);
-        if let Some(marks) = Self::marks_msg(st, c.protocol, list) {
-            Self::send_to(c, &marks);
+        for traits in Self::traits_msgs(st, c.protocol, list) {
+            Self::send_to(c, &traits);
         }
         for m in Self::veiled(st, c.protocol, list.to_vec()) {
             Self::send_to(c, &ServerMsg::Chat(m));
@@ -1074,6 +1107,27 @@ impl Server {
         for id in st.store.expired(now()) {
             let seen = Self::find_locked(&st, id).map(|(_, seen)| seen);
             Self::erase_locked(&mut st, id, seen);
+        }
+    }
+
+    /// Prévient les participants connectés d'un évènement qui commence.
+    pub fn announce_events(&self) {
+        let mut st = self.lock();
+        for (_, card) in st.store.started_events(now()) {
+            let CardBody::Event(e) = &card.body else {
+                continue;
+            };
+            let out = ServerMsg::Notice {
+                message: format!("« {} » commence maintenant.", e.name),
+            };
+            let coming = |c: &&Client| {
+                [GOING, MAYBE]
+                    .iter()
+                    .any(|&i| card.votes[usize::from(i)].by.contains(&c.info.identity))
+            };
+            for c in st.clients.values().filter(coming) {
+                Self::send_to(c, &out);
+            }
         }
     }
 
@@ -1219,11 +1273,11 @@ impl Server {
             return Ok(());
         }
         let already_reading = client.reading.contains(&channel);
-        // On quitte l'ancien canal : fin de son propre partage. Ceux qu'on
-        // regarde continuent (une version plus ancienne les referme).
+        // Son partage et ceux qu'on regarde continuent. Une version plus
+        // ancienne les croit terminés : on les arrête pour elle.
         if client.protocol < V12 {
             Self::detach_screen_locked(st, id);
-        } else {
+        } else if client.protocol < V14 {
             Self::stop_share_locked(st, id);
         }
         if let Some(c) = st.clients.get_mut(&id) {
@@ -1655,6 +1709,98 @@ impl Server {
         file: Option<String>,
         marks: Marks,
     ) -> Res {
+        self.post(from, target, text, file, marks, None)
+    }
+
+    /// Envoie un sondage ou un évènement.
+    pub fn chat_card(
+        &self,
+        from: ClientId,
+        target: ChatTarget,
+        body: CardBody,
+        marks: Marks,
+    ) -> Res {
+        if matches!(target, ChatTarget::Client(_)) {
+            return Err("un sondage ou un évènement s'envoie dans un canal".into());
+        }
+        let body = body
+            .sanitized()
+            .ok_or("il manque quelque chose à ce sondage ou à cet évènement")?;
+        let text = body.summary();
+        self.post(from, target, &text, None, marks, Some(body))
+    }
+
+    /// Mes réponses à un sondage ou à un évènement.
+    pub fn vote(&self, actor: ClientId, id: u64, choices: &[u8]) -> Res {
+        let mut st = self.lock();
+        let Some(a) = st.clients.get_mut(&actor) else {
+            return Ok(());
+        };
+        Self::take_chat_token(a)?;
+        let (identity, nickname) = (a.info.identity.clone(), a.info.nickname.clone());
+        let seen = Self::card_place(&st, actor, id)?;
+        if st.store.card(id).is_some_and(|c| c.closed(now())) {
+            return Err("ce sondage est terminé".into());
+        }
+        let change = |c: &mut Card| c.vote(&identity, &nickname, choices);
+        Self::update_card(&mut st, id, &seen, change);
+        Ok(())
+    }
+
+    /// Termine un sondage : son auteur, ou qui peut supprimer les messages.
+    pub fn close_poll(&self, actor: ClientId, id: u64) -> Res {
+        let mut st = self.lock();
+        let Some(a) = st.clients.get(&actor) else {
+            return Ok(());
+        };
+        let may_all = self.permissions_for(a.key).delete_messages;
+        let identity = a.info.identity.clone();
+        let seen = Self::card_place(&st, actor, id)?;
+        let mine = Self::find_locked(&st, id).is_some_and(|(m, _)| m.from_identity == identity);
+        if !mine && !may_all {
+            return Err("seul son auteur peut terminer ce sondage".into());
+        }
+        let now = now();
+        Self::update_card(&mut st, id, &seen, |c| {
+            if matches!(c.body, CardBody::Poll(_)) && !c.closed(now) {
+                c.ends = now;
+            }
+        });
+        Ok(())
+    }
+
+    /// Où se trouve ce sondage ou cet évènement, si ce client le voit.
+    fn card_place(st: &Inner, actor: ClientId, id: u64) -> Result<Seen, String> {
+        let (_, seen) = Self::find_locked(st, id)
+            .filter(|_| st.store.card(id).is_some())
+            .ok_or("message introuvable (trop ancien)")?;
+        if !st.clients.get(&actor).is_some_and(|c| seen.by(c)) {
+            return Err("vous ne voyez pas ce message".into());
+        }
+        Ok(seen)
+    }
+
+    fn update_card(st: &mut Inner, id: u64, seen: &Seen, change: impl FnOnce(&mut Card)) {
+        let Some(card) = st.store.change_card(id, change) else {
+            return;
+        };
+        let out = ServerMsg::Cards(vec![(id, card)]);
+        for c in st.clients.values() {
+            if c.protocol >= V14 && seen.by(c) {
+                Self::send_to(c, &out);
+            }
+        }
+    }
+
+    fn post(
+        &self,
+        from: ClientId,
+        target: ChatTarget,
+        text: &str,
+        file: Option<String>,
+        marks: Marks,
+        card: Option<CardBody>,
+    ) -> Res {
         let text: String = text.chars().take(MAX_CHAT).collect();
         let text = text.trim().to_string();
         if text.is_empty() && file.is_none() {
@@ -1734,6 +1880,15 @@ impl Server {
             };
             let live: Vec<u64> = st.recent.iter().map(|m| m.id).collect();
             st.store.set_mark(msg.id, mark, &live);
+        }
+        if let Some(body) = card {
+            let mut card = Card::new(body, msg.time);
+            if matches!(card.body, CardBody::Event(_)) {
+                // Celui qui organise vient, sauf s'il dit le contraire.
+                card.vote(&msg.from_identity, &msg.from_name, &[GOING]);
+            }
+            let live: Vec<u64> = st.recent.iter().map(|m| m.id).collect();
+            st.store.add_card(msg.id, card, &live);
         }
         match target {
             ChatTarget::Server => {
@@ -1843,6 +1998,7 @@ impl Server {
         }
         // En dernier : son fichier n'est plus cité nulle part.
         st.store.drop_mark(id);
+        st.store.drop_card(id);
     }
 
     /// Retrouve un message encore connu, et qui le voit.
@@ -1887,6 +2043,9 @@ impl Server {
         };
         if msg.from_identity != identity {
             return Err("vous ne pouvez modifier que vos propres messages".into());
+        }
+        if st.store.card(id).is_some() {
+            return Err("un sondage ou un évènement ne se modifie pas".into());
         }
         if let Seen::Channel(ch) = seen
             && !self.may_write(&st, ch, role, key)
@@ -1964,8 +2123,8 @@ impl Server {
         }
         for c in st.clients.values() {
             if c.protocol >= V10 && seen.by(c) {
-                if let Some(marks) = Self::marks_msg(st, c.protocol, &messages) {
-                    Self::send_to(c, &marks);
+                for traits in Self::traits_msgs(st, c.protocol, &messages) {
+                    Self::send_to(c, &traits);
                 }
                 let messages = Self::veiled(st, c.protocol, messages.clone());
                 Self::send_to(c, &ServerMsg::Pins { channel, messages });
@@ -2031,8 +2190,8 @@ impl Server {
             })
             .map(|(m, _)| m);
         let list: Vec<ChatMessage> = message.into_iter().collect();
-        if let Some(marks) = Self::marks_msg(&st, a.protocol, &list) {
-            Self::send_to(a, &marks);
+        for traits in Self::traits_msgs(&st, a.protocol, &list) {
+            Self::send_to(a, &traits);
         }
         let message = Self::veiled(&st, a.protocol, list).pop();
         Self::send_to(a, &ServerMsg::Found { id, message });

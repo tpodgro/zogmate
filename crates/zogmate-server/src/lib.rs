@@ -82,7 +82,10 @@ pub fn start(cfg: &config::Config, data_dir: &Path) -> Result<Running> {
             loop {
                 tick.tick().await;
                 match server.upgrade() {
-                    Some(server) => server.erase_expired(),
+                    Some(server) => {
+                        server.erase_expired();
+                        server.announce_events();
+                    }
                     None => return,
                 }
             }

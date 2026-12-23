@@ -886,30 +886,33 @@ fn lines(
 // Sélecteur
 // ---------------------------------------------------------------------------
 
-/// Icône et nom de chaque catégorie, dans l'ordre de la planche.
-const CATEGORIES: [(&str, &str); 9] = [
-    ("😀", "Visages et émotions"),
-    ("👋", "Personnes et gestes"),
-    ("🐶", "Animaux et nature"),
-    ("🍔", "Nourriture et boissons"),
-    ("🚗", "Voyages et lieux"),
-    ("⚽", "Activités"),
-    ("💡", "Objets"),
-    ("❤", "Symboles"),
-    ("🏁", "Drapeaux"),
+/// Rubriques du sélecteur : icône, nom, et catégories de la planche.
+const SECTIONS: [(&str, &str, &[u8]); 8] = [
+    (super::icons::MOOD, "Émojis et personnes", &[0, 1]),
+    (super::icons::NATURE, "Animaux et nature", &[2]),
+    (super::icons::FOOD, "Nourriture et boissons", &[3]),
+    (super::icons::SPORT, "Activités", &[5]),
+    (super::icons::TRAVEL, "Voyages et lieux", &[4]),
+    (super::icons::OBJECTS, "Objets", &[6]),
+    (super::icons::SYMBOLS, "Symboles", &[7]),
+    (super::icons::FLAGS, "Drapeaux", &[8]),
 ];
 
 #[derive(Default)]
 pub struct Picker {
     search: String,
-    /// 0 = récents, puis les catégories.
-    tab: usize,
+    /// Hauteur déjà défilée, pour savoir quelle rubrique est affichée.
+    offset: f32,
     opened: bool,
 }
 
 impl Picker {
     pub fn is_open(&self) -> bool {
         self.opened
+    }
+    /// Le sélecteur vient de se fermer.
+    pub fn closed(&mut self) {
+        *self = Self::default();
     }
 }
 
@@ -918,32 +921,15 @@ fn index_of(chars: &str) -> Option<u16> {
     TABLE.by_chars.get(&key).copied()
 }
 
-/// Bouton « émoji » du tchat. Renvoie l'émoji choisi.
-pub fn button(ui: &mut egui::Ui, picker: &mut Picker, recent: &[String]) -> Option<&'static str> {
-    picker_button(
-        ui,
-        picker,
-        recent,
-        super::icons::MOOD,
-        tr("Émojis"),
-        egui::Vec2::splat(30.0),
-    )
-}
-
-/// Bouton qui ouvre le sélecteur d'émojis, avec l'icône `face`.
-pub fn picker_button(
+/// Bouton qui ouvre un panneau. Vrai tant qu'il est ouvert.
+pub fn panel_button(
     ui: &mut egui::Ui,
-    picker: &mut Picker,
-    recent: &[String],
     face: &str,
     tip: &str,
     size: egui::Vec2,
-) -> Option<&'static str> {
-    const COLUMNS: usize = 9;
-    const TILE: f32 = 30.0;
+    content: impl FnOnce(&mut egui::Ui),
+) -> bool {
     let p = pal();
-    let table = &*TABLE;
-    let mut chosen = None;
     let config = egui::containers::menu::MenuConfig::default()
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
     let button = egui::Button::new("")
@@ -955,135 +941,8 @@ pub fn picker_button(
         .config(config)
         .ui(ui, |ui| {
             open = true;
-            let width = COLUMNS as f32 * TILE;
-            ui.set_min_width(width);
-            ui.set_max_width(width);
-            ui.spacing_mut().item_spacing = egui::vec2(0.0, 4.0);
-            let search = ui.add(
-                egui::TextEdit::singleline(&mut picker.search)
-                    .hint_text(tr("Rechercher un émoji"))
-                    .desired_width(f32::INFINITY),
-            );
-            if !picker.opened {
-                search.request_focus();
-            }
-            if !picker.opened && picker.tab == 0 && recent.is_empty() {
-                // Rien d'utilisé pour l'instant : on ouvre sur les visages.
-                picker.tab = 1;
-            }
-            let query = picker.search.trim().to_lowercase();
-            // Onglets : récents puis catégories.
-            if query.is_empty() {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    let tab_w = width / (CATEGORIES.len() + 1) as f32;
-                    for tab in 0..=CATEGORIES.len() {
-                        let (rect, r) =
-                            ui.allocate_exact_size(egui::vec2(tab_w, 26.0), egui::Sense::click());
-                        let selected = picker.tab == tab;
-                        if selected || r.hovered() {
-                            let fill = if selected { p.hover } else { p.raised };
-                            ui.painter().rect_filled(rect, 6.0, fill);
-                        }
-                        let tint = if selected || r.hovered() {
-                            Color32::WHITE
-                        } else {
-                            Color32::from_gray(150)
-                        };
-                        let inner =
-                            egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(18.0));
-                        let tip = if tab == 0 {
-                            super::icons::paint(
-                                ui.painter(),
-                                super::icons::RECENT,
-                                rect.center(),
-                                18.0,
-                                if selected { p.text } else { p.dim },
-                            );
-                            tr("Récents")
-                        } else {
-                            let (icon, name) = CATEGORIES[tab - 1];
-                            if let Some(i) = index_of(icon) {
-                                paint(ui, i, inner, tint);
-                            }
-                            tr(name)
-                        };
-                        if r.on_hover_text(tip).clicked() {
-                            picker.tab = tab;
-                        }
-                    }
-                });
-            }
-            let list: Vec<u16> = if !query.is_empty() {
-                let words: Vec<&str> = query.split_whitespace().collect();
-                table
-                    .entries
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, e)| words.iter().all(|w| e.keys.contains(w)))
-                    .map(|(i, _)| i as u16)
-                    .collect()
-            } else if picker.tab == 0 {
-                recent.iter().filter_map(|c| index_of(c)).collect()
-            } else {
-                table
-                    .entries
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, e)| e.category as usize == picker.tab - 1)
-                    .map(|(i, _)| i as u16)
-                    .collect()
-            };
-            if list.is_empty() {
-                ui.add_space(8.0);
-                let text = if query.is_empty() {
-                    tr("Vos émojis récents apparaîtront ici.")
-                } else {
-                    tr("Aucun émoji ne correspond.")
-                };
-                ui.add(egui::Label::new(RichText::new(text).color(p.dim)).wrap());
-            }
-            let rows = list.len().div_ceil(COLUMNS);
-            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-            egui::ScrollArea::vertical()
-                .max_height(TILE * 6.0)
-                .min_scrolled_height(TILE * 6.0)
-                .auto_shrink([false, false])
-                .id_salt((picker.tab, query.is_empty()))
-                .show_rows(ui, TILE, rows, |ui, range| {
-                    for row in range {
-                        ui.horizontal(|ui| {
-                            for &i in list.iter().skip(row * COLUMNS).take(COLUMNS) {
-                                let (rect, r) = ui.allocate_exact_size(
-                                    egui::Vec2::splat(TILE),
-                                    egui::Sense::click(),
-                                );
-                                if r.hovered() {
-                                    ui.painter().rect_filled(rect.shrink(1.0), 6.0, p.hover);
-                                }
-                                let side = if r.hovered() { 24.0 } else { 22.0 };
-                                paint(
-                                    ui,
-                                    i,
-                                    egui::Rect::from_center_size(
-                                        rect.center(),
-                                        egui::Vec2::splat(side),
-                                    ),
-                                    Color32::WHITE,
-                                );
-                                let e = &table.entries[i as usize];
-                                if r.on_hover_text(e.title()).clicked() {
-                                    chosen = Some(e.chars);
-                                }
-                            }
-                        });
-                    }
-                });
+            content(ui);
         });
-    picker.opened = open;
-    if !open {
-        picker.search.clear();
-    }
     // `Button::fill` fige le fond : le survol est peint ici.
     let lit = response.hovered() || open;
     if lit {
@@ -1101,6 +960,230 @@ pub fn picker_button(
         },
     );
     response.on_hover_text(tip);
+    open
+}
+
+/// Bouton qui ouvre le sélecteur d'émojis, avec l'icône `face`.
+pub fn picker_button(
+    ui: &mut egui::Ui,
+    picker: &mut Picker,
+    recent: &[String],
+    face: &str,
+    tip: &str,
+    size: egui::Vec2,
+) -> Option<&'static str> {
+    let mut chosen = None;
+    let open = panel_button(ui, face, tip, size, |ui| {
+        chosen = panel(ui, picker, recent, egui::vec2(324.0, 300.0));
+    });
+    if !open && picker.opened {
+        picker.closed();
+    }
+    chosen
+}
+
+/// Rangée d'icônes en haut d'un panneau, celle qui est affichée soulignée.
+/// Rend l'onglet cliqué.
+pub fn icon_tabs(
+    ui: &mut egui::Ui,
+    tabs: &[(&str, &'static str)],
+    current: Option<usize>,
+) -> Option<usize> {
+    let p = pal();
+    let mut clicked = None;
+    let width = ui.available_width();
+    let (row, _) = ui.allocate_exact_size(egui::vec2(width, 34.0), egui::Sense::hover());
+    let step = width / tabs.len() as f32;
+    for (i, (icon, name)) in tabs.iter().enumerate() {
+        let min = egui::pos2(row.left() + step * i as f32, row.top());
+        let rect = egui::Rect::from_min_size(min, egui::vec2(step, row.height()));
+        let r = ui.interact(rect, ui.id().with(("onglet", i)), egui::Sense::click());
+        let on = current == Some(i);
+        let color = if on {
+            p.accent
+        } else if r.hovered() {
+            p.strong
+        } else {
+            p.dim
+        };
+        super::icons::paint(
+            ui.painter(),
+            icon,
+            rect.center() - egui::vec2(0.0, 2.0),
+            20.0,
+            color,
+        );
+        if on {
+            let size = egui::vec2(24.0, 3.0);
+            let at = egui::pos2(rect.center().x, rect.bottom() - 1.5);
+            ui.painter()
+                .rect_filled(egui::Rect::from_center_size(at, size), 1.5, p.accent);
+        }
+        if r.on_hover_text(tr(name)).clicked() {
+            clicked = Some(i);
+        }
+    }
+    clicked
+}
+
+/// Champ de recherche arrondi, avec sa loupe.
+pub fn search_field(ui: &mut egui::Ui, value: &mut String, hint: &str) -> egui::Response {
+    let p = pal();
+    let back = ui.painter().add(egui::Shape::Noop);
+    let edit = egui::TextEdit::singleline(value)
+        .hint_text(hint)
+        .frame(false)
+        .desired_width(f32::INFINITY)
+        .margin(egui::Margin {
+            left: 34,
+            right: 12,
+            top: 7,
+            bottom: 7,
+        });
+    let r = ui.add(edit);
+    let line = if r.has_focus() { p.accent } else { p.line };
+    ui.painter().set(
+        back,
+        egui::Shape::Rect(egui::epaint::RectShape::new(
+            r.rect,
+            r.rect.height() / 2.0,
+            p.rail,
+            egui::Stroke::new(1.0_f32, line),
+            egui::StrokeKind::Inside,
+        )),
+    );
+    super::icons::paint(
+        ui.painter(),
+        super::icons::SEARCH,
+        egui::pos2(r.rect.left() + 18.0, r.rect.center().y),
+        17.0,
+        p.dim,
+    );
+    r
+}
+
+/// Le sélecteur lui-même : rubriques, recherche, et tous les émojis à la
+/// suite. `size` : largeur, et hauteur de la liste.
+pub fn panel(
+    ui: &mut egui::Ui,
+    picker: &mut Picker,
+    recent: &[String],
+    size: egui::Vec2,
+) -> Option<&'static str> {
+    const TITLE: f32 = 26.0;
+    let p = pal();
+    let table = &*TABLE;
+    let mut chosen = None;
+    ui.set_min_width(size.x);
+    ui.set_max_width(size.x);
+    ui.spacing_mut().item_spacing = egui::vec2(0.0, 6.0);
+
+    // Ce qui est affiché, rubrique par rubrique.
+    let query = picker.search.trim().to_lowercase();
+    let mut groups: Vec<(&str, Vec<u16>)> = Vec::new();
+    let of = |keep: &dyn Fn(&Entry) -> bool| -> Vec<u16> {
+        let all = table.entries.iter().enumerate();
+        all.filter(|(_, e)| keep(e))
+            .map(|(i, _)| i as u16)
+            .collect()
+    };
+    if query.is_empty() {
+        groups.push((
+            tr("Récents"),
+            recent.iter().filter_map(|c| index_of(c)).collect(),
+        ));
+        for (_, name, categories) in SECTIONS {
+            groups.push((tr(name), of(&|e| categories.contains(&e.category))));
+        }
+    } else {
+        let words: Vec<&str> = query.split_whitespace().collect();
+        let found = of(&|e| words.iter().all(|w| e.keys.contains(w)));
+        groups.push((tr("Résultats"), found));
+    }
+    let columns = ((size.x - 10.0) / 35.0).floor().max(1.0) as usize;
+    let tile = (size.x - 10.0) / columns as f32;
+    let height = |list: &Vec<u16>| match list.len() {
+        0 => 0.0,
+        n => TITLE + n.div_ceil(columns) as f32 * tile,
+    };
+    let mut tops = Vec::with_capacity(groups.len());
+    let mut total = 0.0;
+    for (_, list) in &groups {
+        tops.push(total);
+        total += height(list);
+    }
+
+    let mut jump = None;
+    let mut tabs = vec![(super::icons::RECENT, "Récents")];
+    tabs.extend(SECTIONS.iter().map(|(icon, name, _)| (*icon, *name)));
+    let current = query.is_empty().then(|| {
+        let at = picker.offset + 4.0;
+        let shown = tops
+            .iter()
+            .zip(&groups)
+            .rposition(|(top, (_, list))| *top <= at && !list.is_empty());
+        shown.unwrap_or(0)
+    });
+    if let Some(i) = icon_tabs(ui, &tabs, current) {
+        picker.search.clear();
+        jump = tops.get(i).copied().filter(|_| query.is_empty());
+    }
+    let search = search_field(ui, &mut picker.search, tr("Rechercher un émoji"));
+    if !picker.opened {
+        picker.opened = true;
+        search.request_focus();
+    }
+    if search.changed() {
+        jump = Some(0.0);
+    }
+
+    let mut scroll = egui::ScrollArea::vertical()
+        .id_salt("emojis")
+        .max_height(size.y)
+        .min_scrolled_height(size.y)
+        .auto_shrink([false, false]);
+    if let Some(top) = jump {
+        scroll = scroll.vertical_scroll_offset(top);
+    }
+    let out = scroll.show_viewport(ui, |ui, view| {
+        ui.set_height(total.max(size.y));
+        let origin = ui.max_rect().min;
+        if total == 0.0 {
+            ui.label(RichText::new(tr("Aucun émoji ne correspond.")).color(p.dim));
+        }
+        for ((name, list), top) in groups.iter().zip(&tops) {
+            if list.is_empty() || *top > view.max.y || top + height(list) < view.min.y {
+                continue;
+            }
+            ui.painter().text(
+                origin + egui::vec2(4.0, top + TITLE / 2.0),
+                egui::Align2::LEFT_CENTER,
+                *name,
+                FontId::new(12.5, egui::FontFamily::Name("bold".into())),
+                p.dim,
+            );
+            for (n, &i) in list.iter().enumerate() {
+                let y = top + TITLE + (n / columns) as f32 * tile;
+                if y > view.max.y || y + tile < view.min.y {
+                    continue;
+                }
+                let min = origin + egui::vec2((n % columns) as f32 * tile, y);
+                let rect = egui::Rect::from_min_size(min, egui::Vec2::splat(tile));
+                let r = ui.interact(rect, ui.id().with((*name, n)), egui::Sense::click());
+                if r.hovered() {
+                    ui.painter().rect_filled(rect.shrink(1.0), 8.0, p.hover);
+                }
+                let side = if r.hovered() { 28.0 } else { 25.0 };
+                let inner = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(side));
+                paint(ui, i, inner, Color32::WHITE);
+                let e = &table.entries[i as usize];
+                if r.on_hover_text(e.title()).clicked() {
+                    chosen = Some(e.chars);
+                }
+            }
+        }
+    });
+    picker.offset = out.state.offset.y;
     chosen
 }
 
@@ -1212,9 +1295,10 @@ mod tests {
     fn the_table_is_complete() {
         assert!(TABLE.entries.len() > 1800, "{}", TABLE.entries.len());
         assert!(TABLE.entries.iter().all(|e| e.category < 9));
-        for (icon, _) in CATEGORIES {
-            assert!(index_of(icon).is_some(), "{icon}");
-        }
+        // Chaque catégorie de la planche a sa rubrique, une seule fois.
+        let mut all: Vec<u8> = SECTIONS.iter().flat_map(|s| s.2).copied().collect();
+        all.sort_unstable();
+        assert!(all.iter().copied().eq(0..9), "{all:?}");
     }
 
     #[test]

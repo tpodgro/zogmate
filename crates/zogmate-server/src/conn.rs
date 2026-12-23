@@ -234,6 +234,16 @@ pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), Str
             file,
             marks,
         } => server.chat(id, target, &text, file, marks),
+        ClientMsg::ChatCard {
+            target,
+            body,
+            marks,
+        } => server.chat_card(id, target, body, marks),
+        ClientMsg::Vote {
+            id: message,
+            choices,
+        } => server.vote(id, message, &choices),
+        ClientMsg::ClosePoll { id: message } => server.close_poll(id, message),
         ClientMsg::Ping { nonce } => {
             server.reply(id, ServerMsg::Pong { nonce });
             Ok(())

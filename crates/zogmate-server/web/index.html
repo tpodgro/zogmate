@@ -39,6 +39,7 @@
       <button id="btn-menu" class="square" title="Menu du serveur"></button>
     </header>
     <div id="server-banner" hidden></div>
+    <div id="live"></div>
     <div id="tree"></div>
     <div id="voice-status" hidden></div>
     <footer>
@@ -62,28 +63,27 @@
   </aside>
   <main>
     <div id="chat-head">
-      <button id="btn-nav" class="ghost" title="Canaux et réglages"></button>
+      <button id="btn-nav" class="ghost" title="Retour au vocal"></button>
       <div id="tabs" role="tablist"></div>
       <span id="topic" class="muted small clip"></span>
       <button id="btn-mic2" class="ghost"></button>
       <button id="btn-info" class="ghost" title="Description et bannière"></button>
       <button id="btn-people" class="ghost" title="Membres et amis"></button>
     </div>
+    <div id="share-bar" hidden></div>
     <div id="chat-banner" hidden></div>
     <button type="button" id="pins" hidden></button>
     <div id="messages"></div>
     <div id="visit" hidden></div>
     <div id="uploads"></div>
-    <button type="button" id="ptt-touch" hidden>Maintenir pour parler</button>
     <div id="composer-closed" class="muted" hidden>Les messages sont désactivés dans ce canal</div>
     <div id="next" hidden></div>
     <form id="composer">
-      <button type="button" id="btn-file" class="ghost" title="Envoyer un fichier (ou glissez-le dans la fenêtre)"></button>
+      <button type="button" id="btn-plus" class="ghost" title="Ajouter un fichier, un sondage ou un évènement"></button>
       <input type="file" id="file-input" multiple hidden>
-      <textarea id="chat-input" rows="1" maxlength="2000" autocomplete="off"></textarea>
-      <button type="button" id="btn-emoji" class="ghost" title="Émojis"></button>
+      <textarea id="chat-input" rows="1" maxlength="2000" autocomplete="off" placeholder="Envoyer un message"></textarea>
+      <button type="button" id="btn-emoji" class="ghost" title="Émojis et GIF"></button>
       <button type="button" id="btn-marks" class="ghost" title="Message éphémère ou sensible" hidden></button>
-      <button type="button" id="btn-gif" class="ghost" title="Chercher un GIF sur GIPHY" hidden>GIF</button>
       <button id="btn-send" type="submit" title="Envoyer (Entrée)"></button>
     </form>
   </main>
@@ -93,7 +93,7 @@
     <div id="info" hidden></div>
   </aside>
   <section id="viewer" hidden>
-    <div id="viewer-bar" class="viewer-bar" title="Glissez pour déplacer"><span id="viewer-title" class="strong clip"></span><span id="viewer-audience" class="small" hidden></span><button id="viewer-close" class="ghost" title="Ne plus regarder ce partage"></button></div>
+    <div id="viewer-bar" class="viewer-bar" title="Glissez pour déplacer"><span id="viewer-title" class="strong clip"></span><span id="viewer-audience" class="small" hidden></span><button id="viewer-min" class="ghost" title="Réduire dans une bulle"></button><button id="viewer-close" class="ghost" title="Ne plus regarder ce partage"></button></div>
     <canvas id="screen"></canvas>
     <div class="viewer-tools">
       <span id="viewer-quality" class="small"></span>
@@ -101,8 +101,19 @@
     </div>
     <div id="viewer-grip" title="Glissez pour agrandir ou réduire"></div>
   </section>
+  <div id="dock">
+    <button type="button" id="ptt-touch" hidden>Maintenir pour parler</button>
+    <nav>
+      <button type="button" id="dock-mic" title="Micro"></button>
+      <button type="button" id="dock-deaf" title="Couper le son"></button>
+      <button type="button" id="dock-out" title="Haut-parleur ou écouteur"></button>
+      <button type="button" id="dock-chat"></button>
+      <button type="button" id="dock-more" title="Toutes les fonctions"></button>
+    </nav>
+  </div>
 </div>
 
+<div id="bubble" role="button" tabindex="0" hidden><canvas id="bubble-screen" width="176" height="176"></canvas></div>
 <div id="scrim" hidden></div>
 <div id="card" hidden></div>
 <div id="menu" class="menu" hidden></div>

@@ -2799,6 +2799,18 @@ fn watching_a_share_from_another_channel() {
     more(&carol, "vu après être entrée");
     move_to(&mut carol, home);
     more(&carol, "vu après être sortie");
+    // Celui qui partage change de canal : son partage le suit.
+    for channel in [home, other] {
+        bob.s.msg(ClientMsg::JoinChannel {
+            channel,
+            password: None,
+        });
+        hear(&carol, "déplacement", |m| match m {
+            ServerMsg::ClientMoved { id, channel: c } if id == bob.me => Some(c == channel),
+            _ => None,
+        });
+        more(&carol, "vu après le départ de celui qui partage");
+    }
 
     // Le canal se verrouille : la diffusion s'arrête pour Carol, et elle ne
     // peut pas la reprendre.
@@ -2899,6 +2911,128 @@ fn ephemeral_and_sensitive_messages() {
     });
     assert!(kept.iter().all(|m| m.id != brief.id));
     assert!(kept.iter().any(|m| m.text == "caché"));
+}
+
+/// Un sondage et un évènement : annoncés avant leur message, les réponses
+/// arrivent à tous, survivent à un redémarrage, et le vote se ferme.
+#[test]
+fn polls_and_events() {
+    use zogmate_proto::card::{Card, CardBody, Meeting, Poll};
+    let srv = server("sondages", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let home = ChatTarget::Channel(alice.channel);
+    let ask = |c: &Client, target: &ChatTarget, body: CardBody| {
+        c.s.msg(ClientMsg::ChatCard {
+            target: target.clone(),
+            body,
+            marks: Marks::default(),
+        })
+    };
+    let poll = |answers: &[&str]| {
+        CardBody::Poll(Poll {
+            question: "On joue ?".into(),
+            answers: answers.iter().map(|a| a.to_string()).collect(),
+            multiple: false,
+            duration: 3600,
+        })
+    };
+    let news = |c: &Client, id: u64| -> Card {
+        hear(c, "réponses", |m| match m {
+            ServerMsg::Cards(list) => list.into_iter().find(|(i, _)| *i == id).map(|(_, c)| c),
+            _ => None,
+        })
+    };
+    let receive = |c: &Client| {
+        let list = hear(c, "carte", |m| match m {
+            ServerMsg::Cards(list) if !list.is_empty() => Some(list),
+            ServerMsg::Chat(m) => panic!("message arrivé avant sa carte : {}", m.text),
+            _ => None,
+        });
+        let msg = hear(c, "message", |m| match m {
+            ServerMsg::Chat(m) => Some(m),
+            _ => None,
+        });
+        assert_eq!((list.len(), list[0].0), (1, msg.id));
+        (list[0].1.clone(), msg)
+    };
+
+    // Rien en privé, et rien d'incomplet.
+    ask(&alice, &ChatTarget::Client(bob.me), poll(&["Oui", "Non"]));
+    assert!(refusal(&alice).contains("canal"));
+    ask(&alice, &home, poll(&["Oui", " "]));
+    assert!(refusal(&alice).contains("manque"));
+
+    ask(&alice, &home, poll(&["Oui", "Non"]));
+    let (card, msg) = receive(&bob);
+    assert!(card.ends > 0 && card.voters() == 0);
+    assert!(msg.text.contains("On joue ?") && msg.text.contains("Non"));
+    receive(&alice);
+    let vote = |c: &Client, id: u64, choices: &[u8]| {
+        c.s.msg(ClientMsg::Vote {
+            id,
+            choices: choices.to_vec(),
+        })
+    };
+    vote(&bob, msg.id, &[1]);
+    assert_eq!(news(&alice, msg.id).votes[1].names, ["Bob"]);
+    vote(&bob, msg.id, &[0, 1]);
+    let card = news(&alice, msg.id);
+    assert_eq!((card.votes[0].by.len(), card.votes[1].by.len()), (1, 0));
+
+    // Seul son auteur le termine, et il ne se modifie pas.
+    bob.s.msg(ClientMsg::ClosePoll { id: msg.id });
+    assert!(refusal(&bob).contains("auteur"));
+    alice.s.msg(ClientMsg::EditMessage {
+        id: msg.id,
+        text: "autre chose".into(),
+    });
+    assert!(refusal(&alice).contains("ne se modifie pas"));
+    alice.s.msg(ClientMsg::ClosePoll { id: msg.id });
+    news(&alice, msg.id);
+    vote(&alice, msg.id, &[1]);
+    assert!(refusal(&alice).contains("terminé"));
+
+    // Un évènement qui commence dans un instant : les participants le savent.
+    let start = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 3;
+    let event = CardBody::Event(Meeting {
+        name: "Tournoi".into(),
+        start,
+        ..Default::default()
+    });
+    ask(&alice, &home, event);
+    let (party, card) = hear(&bob, "évènement", |m| match m {
+        ServerMsg::Cards(l) => l
+            .into_iter()
+            .find(|(_, c)| matches!(c.body, CardBody::Event(_))),
+        _ => None,
+    });
+    assert_eq!(card.votes[0].names, ["Alice"], "celui qui organise vient");
+    vote(&bob, party, &[1]);
+    for c in [&alice, &bob] {
+        hear(c, "rappel", |m| match m {
+            ServerMsg::Notice { message } => message.contains("Tournoi").then_some(()),
+            _ => None,
+        });
+    }
+
+    // Tout est encore là après un redémarrage.
+    drop((alice.s, bob.s));
+    std::thread::sleep(Duration::from_millis(300));
+    let srv = restart(srv);
+    let carol = join(&srv, "Carol");
+    let list = hear(&carol, "cartes", |m| match m {
+        ServerMsg::Cards(list) if !list.is_empty() => Some(list),
+        ServerMsg::History { .. } => panic!("historique arrivé avant ses cartes"),
+        _ => None,
+    });
+    let old = &list.iter().find(|(i, _)| *i == msg.id).unwrap().1;
+    assert_eq!(old.votes[0].names, ["Bob"]);
+    assert!(list.iter().any(|(i, c)| *i == party && c.voters() == 2));
 }
 
 /// Une personne taguée dans un canal qu'elle ne lit pas est prévenue, sauf si

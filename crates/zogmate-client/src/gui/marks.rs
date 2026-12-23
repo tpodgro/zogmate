@@ -93,6 +93,7 @@ impl ServerView {
         self.reactions.remove(&id);
         self.edited.remove(&id);
         self.marks.remove(&id);
+        self.cards.remove(&id);
         if let Some(link) = self.links.get_mut(&id) {
             *link = Some(None);
         }

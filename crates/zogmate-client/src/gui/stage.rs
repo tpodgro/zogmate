@@ -60,8 +60,12 @@ pub struct Stage {
     focus_split: f32,
     /// Partage affiché seul (double clic).
     solo: Option<ClientId>,
-    /// La fenêtre des partages occupe toute l'application.
-    expanded: bool,
+    /// Les partages sont réduits dans une bulle flottante.
+    minimized: bool,
+    /// Centre de la bulle, une fois déplacée.
+    bubble_at: Option<egui::Pos2>,
+    /// Son image : le partage, et le moment où elle a été faite.
+    bubble: Option<(ClientId, std::time::Instant, egui::TextureHandle)>,
     /// Fenêtre de choix de ce qu'on partage.
     picker: Option<Picker>,
     /// Ce que je partage en ce moment.
@@ -79,12 +83,22 @@ impl Default for Stage {
             weights: HashMap::new(),
             focus_split: 0.76,
             solo: None,
-            expanded: false,
+            minimized: false,
+            bubble_at: None,
+            bubble: None,
             picker: None,
             sharing: None,
             next_sharing: None,
             fullscreen: None,
         }
+    }
+}
+
+impl Stage {
+    /// Les partages sont montrés en grand, plus dans la bulle.
+    pub fn restore(&mut self) {
+        self.minimized = false;
+        self.bubble = None;
     }
 }
 
@@ -428,8 +442,12 @@ impl App {
             }
         }
         if self.stage.order.is_empty() {
-            self.stage.expanded = false;
+            self.stage.restore();
             self.stage.solo = None;
+            return;
+        }
+        if self.stage.minimized {
+            self.ui_bubble(ctx);
             return;
         }
         let p = pal();
@@ -440,27 +458,23 @@ impl App {
             .corner_radius(12)
             .shadow(ctx.style().visuals.window_shadow)
             .inner_margin(egui::Margin::symmetric(8, 6));
-        let mut window = egui::Window::new("partages")
-            .id(egui::Id::new(("partages", self.stage.expanded)))
+        // La taille d'une fenêtre se donne sans son cadre.
+        let border = frame.total_margin().sum();
+        let place = match self.settings.stage_rect {
+            Some([x, y, w, h]) => egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h)),
+            None => {
+                let size = egui::vec2(screen.width() * 0.5, screen.height() * 0.52);
+                let corner = screen.right_top() + egui::vec2(-size.x - 24.0, 56.0);
+                egui::Rect::from_min_size(corner, size)
+            }
+        };
+        let window = egui::Window::new("partages")
             .title_bar(false)
             .collapsible(false)
             .frame(frame)
-            .min_size([300.0, 190.0]);
-        window = if self.stage.expanded {
-            window.fixed_rect(screen.shrink2(egui::vec2(18.0, 14.0)))
-        } else {
-            let place = match self.settings.stage_rect {
-                Some([x, y, w, h]) => egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h)),
-                None => {
-                    let size = egui::vec2(screen.width() * 0.5, screen.height() * 0.52);
-                    let corner = screen.right_top() + egui::vec2(-size.x - 24.0, 56.0);
-                    egui::Rect::from_min_size(corner, size)
-                }
-            };
-            window
-                .default_rect(place.intersect(screen.shrink(8.0)))
-                .resizable(true)
-        };
+            .min_size([300.0, 190.0])
+            .default_rect(place.intersect(screen.shrink(8.0)))
+            .resizable(true);
         let shown = window.show(ctx, |ui| self.stage_content(ui));
         let Some(shown) = shown else { return };
         // Les outils des messages passent dessous.
@@ -468,15 +482,136 @@ impl App {
             ctx.move_to_top(shown.response.layer_id);
         }
         // Sa place est gardée une fois la souris relâchée.
-        if !self.stage.expanded && !ctx.input(|i| i.pointer.any_down()) {
+        if !ctx.input(|i| i.pointer.any_down()) {
             let r = shown.response.rect;
-            let now = [r.left(), r.top(), r.width(), r.height()].map(f32::round);
+            let size = r.size() - border;
+            let now = [r.left(), r.top(), size.x, size.y].map(f32::round);
             let known = self.settings.stage_rect;
             if known.is_none_or(|k| k.iter().zip(now).any(|(a, b)| (a - b).abs() > 2.0)) {
                 self.settings.stage_rect = Some(now);
                 self.unsaved = Some(std::time::Instant::now());
             }
         }
+    }
+
+    /// Les partages réduits : une bulle ronde qui montre le premier. On la
+    /// déplace en la faisant glisser, un clic rouvre la fenêtre.
+    fn ui_bubble(&mut self, ctx: &egui::Context) {
+        const SIDE: f32 = 88.0;
+        let p = pal();
+        let Some(&id) = self.stage.order.first() else {
+            return;
+        };
+        self.refresh_bubble(ctx, id);
+        // Les grandes images ne servent plus tant que la bulle est là.
+        self.textures.clear();
+        let screen = ctx.screen_rect().shrink(SIDE / 2.0 + 6.0);
+        let home = screen.right_bottom() - egui::vec2(10.0, 78.0);
+        let at = self.stage.bubble_at.unwrap_or(home);
+        let at = at.clamp(screen.min, screen.max.max(screen.min));
+        let names: Vec<String> = match &self.view {
+            Some(v) => self.stage.order.iter().map(|id| v.nick(*id)).collect(),
+            None => return,
+        };
+        let mut close = false;
+        let mut open = false;
+        let shown = egui::Area::new(egui::Id::new("partages-reduits"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(at - egui::Vec2::splat(SIDE / 2.0))
+            .show(ctx, |ui| {
+                let size = egui::Vec2::splat(SIDE);
+                let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+                let (c, radius) = (rect.center(), SIDE / 2.0);
+                ui.painter().circle_filled(
+                    c + egui::vec2(0.0, 3.0),
+                    radius,
+                    Color32::from_black_alpha(90),
+                );
+                ui.painter()
+                    .circle_filled(c, radius, Color32::from_rgb(9, 9, 12));
+                match &self.stage.bubble {
+                    Some((_, _, texture)) => egui::Image::new((texture.id(), size))
+                        .corner_radius(radius as u8)
+                        .paint_at(ui, rect),
+                    None => {
+                        let gray = Color32::from_gray(170);
+                        icons::paint(ui.painter(), icons::MONITOR, c, 30.0, gray);
+                    }
+                }
+                let ring = if r.hovered() { p.strong } else { p.accent };
+                ui.painter()
+                    .circle_stroke(c, radius - 1.0, egui::Stroke::new(2.5_f32, ring));
+                if names.len() > 1 {
+                    let spot = c + egui::vec2(radius * 0.72, -radius * 0.72);
+                    ui.painter().circle_filled(spot, 11.0, p.accent);
+                    ui.painter().text(
+                        spot,
+                        egui::Align2::CENTER_CENTER,
+                        names.len(),
+                        egui::FontId::new(12.5, egui::FontFamily::Name("bold".into())),
+                        Color32::WHITE,
+                    );
+                }
+                r.widget_info(|| {
+                    let label = tr("Rouvrir le partage d'écran");
+                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label)
+                });
+                r.context_menu(|ui| {
+                    if icons::item(ui, icons::FULLSCREEN, tr("Rouvrir")).clicked() {
+                        open = true;
+                        ui.close();
+                    }
+                    if icons::danger(ui, icons::CLOSE, tr("Ne plus regarder")).clicked() {
+                        close = true;
+                        ui.close();
+                    }
+                });
+                r.on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(tf!("{} : cliquez pour rouvrir", names.join(", ")))
+            });
+        let r = shown.inner;
+        if r.dragged() {
+            self.stage.bubble_at = Some(at + r.drag_delta());
+        }
+        if r.clicked() || open {
+            self.stage.restore();
+        }
+        if close {
+            for id in std::mem::take(&mut self.stage.order) {
+                self.unwatch(id);
+            }
+        }
+    }
+
+    /// Une petite image ronde suffit à la bulle : elle est refaite deux fois
+    /// par seconde, sans charger le partage entier sur la carte graphique.
+    fn refresh_bubble(&mut self, ctx: &egui::Context, id: ClientId) {
+        const SIDE: usize = 176;
+        let every = std::time::Duration::from_millis(500);
+        if let Some((of, at, _)) = &self.stage.bubble
+            && *of == id
+            && at.elapsed() < every
+        {
+            return;
+        }
+        let Some(session) = &self.session else { return };
+        let image = {
+            let screens = session.screens.lock().unwrap();
+            let Some(view) = screens.get(&id).filter(|s| s.width > 0) else {
+                return;
+            };
+            thumbnail(&view.rgba, view.width, view.height, SIDE)
+        };
+        let options = egui::TextureOptions::LINEAR;
+        let texture = match self.stage.bubble.take() {
+            Some((_, _, mut texture)) => {
+                texture.set(image, options);
+                texture
+            }
+            None => ctx.load_texture("partage-reduit", image, options),
+        };
+        self.stage.bubble = Some((id, std::time::Instant::now(), texture));
+        ctx.request_repaint_after(every);
     }
 
     fn stage_content(&mut self, ui: &mut egui::Ui) {
@@ -552,13 +687,9 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let tip = tr("Fermer : ne plus rien regarder");
                 close_all = icons::button(ui, icons::CLOSE, tip).clicked();
-                let (icon, tip) = if self.stage.expanded {
-                    (icons::FULLSCREEN_EXIT, tr("Revenir à la petite fenêtre"))
-                } else {
-                    (icons::FULLSCREEN, tr("Occuper toute l'application"))
-                };
-                if icons::button(ui, icon, tip).clicked() {
-                    self.stage.expanded = !self.stage.expanded;
+                let tip = tr("Réduire dans une bulle : le son continue");
+                if icons::button(ui, icons::MINIMIZE, tip).clicked() {
+                    self.stage.minimized = true;
                 }
             });
         });
@@ -1022,6 +1153,36 @@ impl App {
         }
         act
     }
+}
+
+/// Carré de `side` points pris au centre de l'image, chaque point étant la
+/// moyenne de quelques-uns de ceux qu'il remplace.
+fn thumbnail(rgba: &[u8], width: usize, height: usize, side: usize) -> egui::ColorImage {
+    const TAPS: usize = 3;
+    let crop = width.min(height);
+    let (left, top) = ((width - crop) / 2, (height - crop) / 2);
+    let source = |n: usize| (n * crop / (side * TAPS)).min(crop - 1);
+    let mut pixels = Vec::with_capacity(side * side);
+    for y in 0..side {
+        for x in 0..side {
+            let mut sum = [0u32; 3];
+            for ty in 0..TAPS {
+                for tx in 0..TAPS {
+                    let sx = left + source(x * TAPS + tx);
+                    let sy = top + source(y * TAPS + ty);
+                    let at = (sy * width + sx) * 4;
+                    if let Some(px) = rgba.get(at..at + 3) {
+                        for (s, c) in sum.iter_mut().zip(px) {
+                            *s += u32::from(*c);
+                        }
+                    }
+                }
+            }
+            let [r, g, b] = sum.map(|s| (s / (TAPS * TAPS) as u32) as u8);
+            pixels.push(Color32::from_rgb(r, g, b));
+        }
+    }
+    egui::ColorImage::new([side, side], pixels)
 }
 
 enum TileAct {

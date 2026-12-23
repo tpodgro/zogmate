@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use zogmate_proto::card::{Card, CardBody};
 use zogmate_proto::{
     BanInfo, Banner, ChatMessage, CustomRole, CustomSound, FileInfo, Profile, Reaction, Role,
     RoleKey,
@@ -114,6 +115,16 @@ struct Persist {
     afk_minutes: u16,
     /// Messages éphémères ou sensibles.
     marks: BTreeMap<u64, Mark>,
+    /// Sondages et évènements, par message.
+    cards: BTreeMap<u64, SavedCard>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SavedCard {
+    card: Card,
+    /// Les participants ont été prévenus du début de l'évènement.
+    #[serde(default)]
+    told: bool,
 }
 
 /// Ce qu'un message a de particulier.
@@ -543,22 +554,83 @@ impl Store {
         self.persist.marks.get(&id)
     }
 
-    /// `live` : messages récents encore connus hors historique ; les marques
-    /// permanentes des messages oubliés partent avec eux.
-    pub fn set_mark(&mut self, id: u64, mark: Mark, live: &[u64]) {
-        let known: HashSet<u64> = self
-            .history
+    /// Tous les messages encore connus : historique, épingles, et `live`.
+    fn known(&self, live: &[u64]) -> HashSet<u64> {
+        self.history
             .values()
             .flatten()
             .chain(self.persist.pins.values().flatten())
             .map(|m| m.id)
             .chain(live.iter().copied())
-            .collect();
+            .collect()
+    }
+
+    /// `live` : messages récents encore connus hors historique ; les marques
+    /// permanentes des messages oubliés partent avec eux.
+    pub fn set_mark(&mut self, id: u64, mark: Mark, live: &[u64]) {
+        let known = self.known(live);
         self.persist
             .marks
             .retain(|k, m| m.expires > 0 || known.contains(k));
         self.persist.marks.insert(id, mark);
         self.save();
+    }
+
+    // ---- Sondages et évènements ----
+
+    pub fn card(&self, id: u64) -> Option<&Card> {
+        self.persist.cards.get(&id).map(|c| &c.card)
+    }
+
+    pub fn add_card(&mut self, id: u64, card: Card, live: &[u64]) {
+        let known = self.known(live);
+        self.persist.cards.retain(|k, _| known.contains(k));
+        self.persist
+            .cards
+            .insert(id, SavedCard { card, told: false });
+        self.save();
+    }
+
+    /// Change un sondage ou un évènement encore connu.
+    pub fn change_card(&mut self, id: u64, change: impl FnOnce(&mut Card)) -> Option<Card> {
+        let saved = self.persist.cards.get_mut(&id)?;
+        let before = saved.card.clone();
+        change(&mut saved.card);
+        let after = saved.card.clone();
+        if after != before {
+            self.save();
+        }
+        Some(after)
+    }
+
+    pub fn drop_card(&mut self, id: u64) {
+        if self.persist.cards.remove(&id).is_some() {
+            self.save();
+        }
+    }
+
+    /// Évènements qui viennent de commencer. Chacun n'est rendu qu'une fois, et
+    /// pas s'il a commencé pendant que le serveur était éteint depuis longtemps.
+    pub fn started_events(&mut self, now: u64) -> Vec<(u64, Card)> {
+        let mut out = Vec::new();
+        let mut changed = false;
+        for (id, c) in &mut self.persist.cards {
+            let CardBody::Event(e) = &c.card.body else {
+                continue;
+            };
+            if c.told || e.start > now {
+                continue;
+            }
+            c.told = true;
+            changed = true;
+            if now - e.start < 900 {
+                out.push((*id, c.card.clone()));
+            }
+        }
+        if changed {
+            self.save();
+        }
+        out
     }
 
     /// Messages dont l'heure est passée.

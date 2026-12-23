@@ -127,11 +127,11 @@ pub fn parse(body: &str) -> Result<Vec<Gif>> {
                 url(name).is_some() && size <= MAX_GIF
             })
             .and_then(url);
-        let preview = url("fixed_width_small")
-            .or_else(|| url("fixed_width_downsampled"))
-            .or_else(|| url("fixed_width"));
-        let still = url("fixed_width_small_still")
-            .or_else(|| url("fixed_width_still"))
+        let preview = url("fixed_width_downsampled")
+            .or_else(|| url("fixed_width"))
+            .or_else(|| url("fixed_width_small"));
+        let still = url("fixed_width_still")
+            .or_else(|| url("fixed_width_small_still"))
             .or_else(|| preview.clone());
         let (Some(id), Some(full), Some(preview), Some(still)) =
             (item["id"].as_str(), full, preview, still)

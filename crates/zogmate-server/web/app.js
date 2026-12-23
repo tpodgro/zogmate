@@ -5,6 +5,15 @@
 'use strict';
 
 const $ = (id) => document.getElementById(id);
+// Un téléphone, debout ou couché (et une fenêtre aussi étroite) : la page passe
+// à la disposition `html.phone` de style.css.
+function sizeUp() {
+  const small = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) <= 500;
+  document.documentElement.classList.toggle('phone', innerWidth <= 640 || small);
+}
+sizeUp();
+addEventListener('resize', sizeUp);
+const phone = () => document.documentElement.classList.contains('phone');
 const el = (tag, cls, text) => {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -50,6 +59,8 @@ const S = {
   tag: '', banner: null, extras: new Map(), pins: new Map(), edited: new Set(), links: new Map(),
   // Messages éphémères ou sensibles, et modes du prochain message.
   marks: new Map(), next: { lifetime: 0, sensitive: false },
+  // Sondages et évènements, par message (`canCard` : le serveur les connaît).
+  cards: new Map(), canCard: false,
   editing: null, goto: 0, highlight: 0, afterJoin: null,
   muted: false, deafened: false, micOk: false,
   settings: Object.assign({ mode: 'vad', threshold: -45, pttKey: 'F9', volume: 100, voices: 100, sounds: true, pokes: true, theme: 'zogmate' }, store.get('settings', {})),
@@ -151,6 +162,27 @@ const ICONS = {
   move: 'M349.91-160q-28.91 0-49.41-20.59-20.5-20.59-20.5-49.5t20.59-49.41q20.59-20.5 49.5-20.5t49.41 20.59q20.5 20.59 20.5 49.5t-20.59 49.41q-20.59 20.5-49.5 20.5Zm260 0q-28.91 0-49.41-20.59-20.5-20.59-20.5-49.5t20.59-49.41q20.59-20.5 49.5-20.5t49.41 20.59q20.5 20.59 20.5 49.5t-20.59 49.41q-20.59 20.5-49.5 20.5Zm-260-250q-28.91 0-49.41-20.59-20.5-20.59-20.5-49.5t20.59-49.41q20.59-20.5 49.5-20.5t49.41 20.59q20.5 20.59 20.5 49.5t-20.59 49.41q-20.59 20.5-49.5 20.5Zm260 0q-28.91 0-49.41-20.59-20.5-20.59-20.5-49.5t20.59-49.41q20.59-20.5 49.5-20.5t49.41 20.59q20.5 20.59 20.5 49.5t-20.59 49.41q-20.59 20.5-49.5 20.5Zm-260-250q-28.91 0-49.41-20.59-20.5-20.59-20.5-49.5t20.59-49.41q20.59-20.5 49.5-20.5t49.41 20.59q20.5 20.59 20.5 49.5t-20.59 49.41q-20.59 20.5-49.5 20.5Zm260 0q-28.91 0-49.41-20.59-20.5-20.59-20.5-49.5t20.59-49.41q20.59-20.5 49.5-20.5t49.41 20.59q20.5 20.59 20.5 49.5t-20.59 49.41q-20.59 20.5-49.5 20.5Z',
   quiet: 'M310-453h340q12.75 0 21.38-8.68 8.62-8.67 8.62-21.5 0-12.82-8.62-21.32-8.63-8.5-21.38-8.5H310q-12.75 0-21.37 8.68-8.63 8.67-8.63 21.5 0 12.82 8.63 21.32 8.62 8.5 21.37 8.5ZM480.27-80q-82.74 0-155.5-31.5Q252-143 197.5-197.5t-86-127.34Q80-397.68 80-480.5t31.5-155.66Q143-709 197.5-763t127.34-85.5Q397.68-880 480.5-880t155.66 31.5Q709-817 763-763t85.5 127Q880-563 880-480.27q0 82.74-31.5 155.5Q817-252 763-197.68q-54 54.31-127 86Q563-80 480.27-80Z',
   locked: 'M220-80q-23 0-41.5-18.5T160-140v-434q0-23 18.5-41.5T220-634h70v-93q0-81 55-137t135-56q80 0 135 56t55 137v93h70q23 0 41.5 18.5T800-574v54q0 13-9.5 22t-22.5 7q-6 0-13-.5t-15-.5q-98 5-169 78.5T500-239q0 32 8.5 63.5T533-115q7 12 .5 23.5T514-80H220Zm397-23q-57-57-57-136t57-136q57-57 136-57t136 57q57 57 57 136t-57 136q-57 57-136 57t-136-57ZM350-634h260v-93q0-57-37.5-95T480-860q-55 0-92.5 38T350-727v93Zm450.5 365.5Q820-288 820-316t-19.5-47Q781-382 753-382q-27 0-46.5 19.5T687-316q0 28 19 47.5t47 19.5q28 0 47.5-19.5Zm14.5 137q29-15.5 47-42.5-26-14-53-22.5t-56-8.5q-29 0-56 8.5T644-174q18 27 47 42.5t62 15.5q33 0 62-15.5Z',
+  minimize: 'M230-450q-12.75 0-21.37-8.68-8.63-8.67-8.63-21.5 0-12.82 8.63-21.32 8.62-8.5 21.37-8.5h500q12.75 0 21.38 8.68 8.62 8.67 8.62 21.5 0 12.82-8.62 21.32-8.63 8.5-21.38 8.5H230Z',
+  poll: 'M690-160q-12.75 0-21.37-8.63Q660-177.25 660-190v-220q0-12.75 8.63-21.38Q677.25-440 690-440h80q12.75 0 21.38 8.62Q800-422.75 800-410v220q0 12.75-8.62 21.37Q782.75-160 770-160h-80Zm-250 0q-12.75 0-21.37-8.63Q410-177.25 410-190v-580q0-12.75 8.63-21.38Q427.25-800 440-800h80q12.75 0 21.38 8.62Q550-782.75 550-770v580q0 12.75-8.62 21.37Q532.75-160 520-160h-80Zm-250 0q-12.75 0-21.37-8.63Q160-177.25 160-190v-380q0-12.75 8.63-21.38Q177.25-600 190-600h80q12.75 0 21.38 8.62Q300-582.75 300-570v380q0 12.75-8.62 21.37Q282.75-160 270-160h-80Z',
+  event: 'M528-248.18q-28-28.19-28-69Q500-358 528.18-386q28.19-28 69-28Q638-414 666-385.82q28 28.19 28 69Q694-276 665.82-248q-28.19 28-69 28Q556-220 528-248.18ZM180-80q-24 0-42-18t-18-42v-620q0-24 18-42t42-18h65v-28q0-13.6 9-22.8 9-9.2 23.02-9.2t23.5 9.2Q310-861.6 310-848v28h340v-28q0-13.6 9-22.8 9-9.2 23.02-9.2t23.5 9.2Q715-861.6 715-848v28h65q24 0 42 18t18 42v620q0 24-18 42t-42 18H180Zm0-60h600v-430H180v430Z',
+  place: 'M458.5-103.5Q448-107 440-115q-42-38-91-87.5T258-309q-42-57-70-119t-28-124q0-150 96.5-239T480-880q127 0 223.5 89T800-552q0 62-28 124t-70 119q-42 57-91 106.5T520-115q-8 8-18.5 11.5T480-100q-11 0-21.5-3.5Zm71-407Q550-531 550-560t-20.5-49.5Q509-630 480-630t-49.5 20.5Q410-589 410-560t20.5 49.5Q451-490 480-490t49.5-20.5Z',
+  done: 'm421-389-98-98q-9-9-22-9t-23 10q-9 9-9 22t9 22l122 123q9 9 21 9t21-9l239-239q10-10 10-23t-10-23q-10-9-23.5-8.5T635-603L421-389Zm59 309q-82 0-155-31.5t-127.5-86Q143-252 111.5-325T80-480q0-83 31.5-156t86-127Q252-817 325-848.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 82-31.5 155T763-197.5q-54 54.5-127 86T480-80Z',
+  speaker: 'M480-741q-42 0-83.5 12T319-692q-11 8-24 7t-22-10q-9-9-8-20.5t11-19.5q42-31 94-48.5T480-801q58 0 110 17.5t94 48.5q10 8 10.5 19.5T686-695q-9 9-21.5 10t-23.5-7q-36-25-77.5-37T480-741Zm-131-98q-61 22-112 62-11 8-23.5 8.5T192-777q-9-9-8.5-22t10.5-21q57-46 132.5-73.5T480-921q78 0 153.5 27.5T766-820q10 8 11 21t-8 22q-9 9-22 8.5t-24-8.5q-51-40-112-62t-131-22q-70 0-131 22Zm20 759q-24 0-42-18t-18-42v-379q0-24 18-42t42-18h221q24 0 42 18t18 42v379q0 24-18 42t-42 18H369Z',
+  earpiece: 'M804-487q-11 0-19.5-8T774-515q-14-103-87.5-176.5T510-779q-12-2-20-10.5t-8-20.5q0-13 9-22t22-7q127 14 217 104t104 217q2 13-7 22t-23 9Zm-172 0q-10 0-18.5-6.5T602-511q-10-35-35.5-60.5T506-607q-11-3-17.5-10.5T482-636q0-15 10-24t24-6q54 13 93 52t53 93q3 14-6 24t-24 10Zm163 367q-116 0-236.5-56T335-335Q232-438 176-558.5T120-795q0-19 13-32t32-13h140q14 0 24 10t14 25l27 126q2 14-.5 25.5T359-634L259-533q26 44 55 82t64 72q37 38 78 69.5t86 55.5l95-98q10-11 23-15t26-2l119 26q15 4 25 16t10 27v135q0 19-13 32t-32 13Z',
+  up: 'M480-554 304-378q-9 9-21 8.5t-21-9.5q-9-9-9-21.5t9-21.5l197-197q9-9 21-9t21 9l198 198q9 9 9 21t-9 21q-9 9-21.5 9t-21.5-9L480-554Z',
+  nature: 'm723-611-38 34q-11 10-28 11.5t-31-8.5q-14-10-16.5-27t1.5-30l17-58-43-24q-14-8-18-22.5t1-30.5q5-16 17-24t29-8h49l15-45q5-15 16.5-26.5T723-881q17 0 28.5 11.5T768-843l15 45h49q15 0 28 8.5t18 23.5q5 14 1 29.5T860-713l-43 24 17 58q5 14 2.5 30.5T820-574q-14 9-31 8t-28-11l-38-34Zm28.5-71.5Q763-694 763-711t-11.5-28.5Q740-751 723-751t-28.5 11.5Q683-728 683-711t11.5 28.5Q706-671 723-671t28.5-11.5ZM529-231q22 54-15.5 102.5T415-80q-32 0-58-15.5T316-143q-67 7-122-47.5T143-312q-30-16-46.5-48.5T80-422q0-67 47-99.5t113-3.5l60 24q17-37 49.5-57.5T421-581v-62q0-10 7-17t18-7q11 0 17.5 6.5T470-643v66q41 8 72 43t38 67h65q11 0 18 7t7 18q0 11-7 18t-18 7h-61q-3 39-23 71.5T504-296l25 65Zm-231 29q-3-27 2-55.5t15-55.5q-27 14-55.5 17t-57.5-1q2 33 33 64t63 31Zm-74-153q40 0 84.5-21.5T368-408l-142-58q-25-11-55.5 2.5T140-424q0 26 33.5 47.5T224-355Zm191 215q31 0 49.5-20.5T472-209l-60-155q-18 29-36 61.5T358-220q0 20 14.5 50t42.5 30Zm65-212q26-15 35-36t9-45q0-35-25.5-60.5T438-519q-24 0-46.5 11T358-472l87 34 35 86Zm-165 39Z',
+  food: 'M190-120q-12.75 0-21.37-8.68-8.63-8.67-8.63-21.5 0-12.82 8.63-21.32 8.62-8.5 21.37-8.5h580q12.75 0 21.38 8.68 8.62 8.67 8.62 21.5 0 12.82-8.62 21.32-8.63 8.5-21.38 8.5H190Zm121-140q-63 0-107-43.5T160-410v-363q0-27.85 19.57-47.43Q199.15-840 227-840h593q24.75 0 42.38 17.62Q880-804.75 880-780v160q0 24.75-17.62 42.37Q844.75-560 820-560h-96v150q0 63-44 106.5T573-260H311Zm0-520h353-444 91Zm413 160h96v-160h-96v160ZM572.98-320q36.02 0 63.52-27.5T664-410v-370H397v33l71 58q1 1 9 18v150q0 9.6-7 16.8-7 7.2-18 7.2H301q-11 0-18-7.2t-7-16.8v-150q0-4 9-18l72-58v-33H220v370q0 35 28 62.5t63 27.5h261.98ZM357-780h40-40Z',
+  sport: 'M141-510h137q-7-48-28-90.5T198-674q-23 35-39 76t-18 88Zm541 0h137q-2-47-18-88t-39-76q-34 34-53.5 75T682-510ZM198-287q34-34 53.5-74.5T278-450H141q2 47 18 87.5t39 75.5Zm564 0q23-35 39-75.5t18-87.5H682q7 48 26.5 88.5T762-287ZM339-510h111v-309q-62 7-115.5 32T238-720q41 41 67 95t34 115Zm171 0h111q8-61 34.5-115t67.5-95q-43-42-97-67t-116-32v309Zm-60 369v-309H339q-8 61-34 114.5T238-241q43 42 94 67.5T450-141Zm60 0q67-7 118.5-32.5T723-241q-41-41-67.5-94.5T621-450H510v309Zm-30-334Zm0 395q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Z',
+  travel: 'M200-204v44q0 16.67-11.74 28.33Q176.53-120 159.76-120q-16.76 0-28.26-11.67Q120-143.33 120-160v-304q0-4.67.5-9.33.5-4.67 2.5-9.67l78-236q6-19 21.75-30T258-760h444q19.5 0 35.25 11T759-719l78 236q2 5 2.5 9.67.5 4.66.5 9.33v304q0 16.67-11.74 28.33Q816.53-120 799.76-120q-16.76 0-28.26-11.67Q760-143.33 760-160v-44H200Zm3-330h554l-55-166H258l-55 166Zm-23 60v210-210Zm105.76 160q23.24 0 38.74-15.75Q340-345.5 340-368q0-23.33-15.75-39.67Q308.5-424 286-424q-23.33 0-39.67 16.26Q230-391.47 230-368.24q0 23.24 16.26 38.74 16.27 15.5 39.5 15.5ZM675-314q23.33 0 39.67-15.75Q731-345.5 731-368q0-23.33-16.26-39.67Q698.47-424 675.24-424q-23.24 0-38.74 16.26-15.5 16.27-15.5 39.5 0 23.24 15.75 38.74Q652.5-314 675-314Zm-495 50h600v-210H180v210Z',
+  objects: 'M422.5-103.5Q399-127 399-161h162q0 34-23.5 57.5T480-80q-34 0-57.5-23.5ZM348-223q-13 0-21.5-8.5T318-253q0-13 8.5-21.5T348-283h264q13 0 21.5 8.5T642-253q0 13-8.5 21.5T612-223H348Zm-25-121q-66-43-104.5-107.5T180-597q0-122 89-211t211-89q122 0 211 89t89 211q0 81-38 145.5T637-344H323Zm22-60h271q48-32 76-83t28-110q0-99-70.5-169.5T480-837q-99 0-169.5 70.5T240-597q0 59 28 110t77 83Zm135 0Z',
+  symbols: 'M403-820H150q-13 0-21.5-8.5T120-850q0-13 8.5-21.5T150-880h253q13 0 21.5 8.5T433-850q0 13-8.5 21.5T403-820ZM247-718h-97q-13 0-21.5-8.5T120-748q0-13 8.5-21.5T150-778h253q13 0 21.5 8.5T433-748q0 13-8.5 21.5T403-718h-97v154q0 12-8.5 20.5T277-535q-12 0-21-9t-9-21v-153Zm321 601q-9 9-21.5 8.5T525-118q-9-9-9-21.5t9-21.5l271-270q9-9 21-9t21 9q9 9 9 21.5t-9 21.5L568-117Zm-22.5-223.5Q530-356 530-379t15.5-38.5Q561-433 584-433t38.5 15.5Q638-402 638-379t-15.5 38.5Q607-325 584-325t-38.5-15.5Zm202 207Q732-149 732-172t15.5-38.5Q763-226 786-226t38.5 15.5Q840-195 840-172t-15.5 38.5Q809-118 786-118t-38.5-15.5ZM564-547.5Q538-575 538-610q0-38 26-64t64-26q13 0 23.5 3.5T670-688v-163q0-12 8.5-20.5T699-880h112q12 0 20.5 8.5T840-851q0 12-8.5 21t-20.5 9h-93v211q0 38-26 64t-64 26q-38 0-64-27.5ZM211-80q-38 0-64.5-26.5T120-171q0-20 7-36.5t21-30.5l52-52-20-20q-14-14-21.5-31.5T151-376q0-38 26.5-64.5T242-467q38 0 64.5 26.5T333-376q0 17-5.5 34.5T308-310l-20 20 50 50 39-39q9-9 21-9t21 9q9 9 9 21t-9 21l-42 42 33 33q8 8 8 20t-8 20q-8 8-20.5 8t-20.5-8l-39-38-51 51q-14 14-31 21.5T211-80Zm31-250 23-23q5-5 6.5-10t1.5-13q0-14-8.5-22.5T242-407q-14 0-22.5 8.5T211-376q0 8 1.5 13t6.5 10l23 23Zm-31 190q5 0 12-3t12-8l52-52-43-43-53 53q-5 5-7.5 11t-2.5 12q0 14 8 22t22 8Z',
+  flags: 'M260-429v279q0 12.75-8.68 21.37-8.67 8.63-21.5 8.63-12.82 0-21.32-8.63-8.5-8.62-8.5-21.37v-620q0-12.75 8.63-21.38Q217.25-800 230-800h289q10.5 0 18.75 6.5T548-776l14 62h208q12.75 0 21.38 8.62Q800-696.75 800-684v310q0 12.75-8.62 21.37Q782.75-344 770-344H568q-10.5 0-18.75-6T539-367l-14-62H260Zm335 25h145v-250H535q-10.5 0-18.75-6.5T506-678l-14-62H260v251h292q10.5 0 18.75 6T581-466l14 62Zm-95-168Z',
+  trending: 'M102-252q-9-9-9-21.5t9-21.5l228-227q16.93-17 41.97-17Q397-539 414-522l125 125 241-241h-97q-12.75 0-21.37-8.68-8.63-8.67-8.63-21.5 0-12.82 8.63-21.32 8.62-8.5 21.37-8.5h167q12.75 0 21.38 8.62Q880-680.75 880-668v167q0 12-8.27 21t-20.5 9Q839-471 830-480t-9-21v-93L580-354q-16.93 17-41.97 17Q513-337 496-354L371-478 145-252q-9 9-21.5 9t-21.5-9Z',
+  laugh: 'M480-261q57 0 105.5-26t78.5-72q6-12-.5-23T643-393H317q-14 0-20.5 11t-.5 23q30 46 78.5 72T480-261ZM347-578l27 27q8 8 18 8t18-8q8-8 8-18t-8-18l-42-42q-9-9-21-9t-21 9l-42 42q-8 8-8 18t8 18q8 8 18 8t18-8l27-27Zm267 0 27 27q8 8 18 8t18-8q8-8 8-18t-8-18l-42-42q-9-9-21-9t-21 9l-42 42q-8 8-8 18t8 18q8 8 18 8t18-8l27-27ZM324-111.5Q251-143 197-197t-85.5-127Q80-397 80-480t31.5-156Q143-709 197-763t127-85.5Q397-880 480-880t156 31.5Q709-817 763-763t85.5 127Q880-563 880-480t-31.5 156Q817-251 763-197t-127 85.5Q563-80 480-80t-156-31.5ZM480-480Zm241 241q99-99 99-241t-99-241q-99-99-241-99t-241 99q-99 99-99 241t99 241q99 99 241 99t241-99Z',
+  sad: 'M480-417q-55 0-103.5 24T299-323q-8 13-2.5 25.5T315-285q8 0 14-4t10-10q24-35 62-52t80-17q42 0 79.5 18t61.5 52q5 6 10.5 9.5T646-285q13 0 19.5-12t-1.5-23q-29-47-78.5-72T480-417Zm146-116q23 0 38.5-15.5T680-587q0-23-15.5-38.5T626-641q-23 0-38.5 15.5T572-587q0 23 15.5 38.5T626-533Zm-292 0q23 0 38.5-15.5T388-587q0-23-15.5-38.5T334-641q-23 0-38.5 15.5T280-587q0 23 15.5 38.5T334-533Zm-10 421.5Q251-143 197-197t-85.5-127Q80-397 80-480t31.5-156Q143-709 197-763t127-85.5Q397-880 480-880t156 31.5Q709-817 763-763t85.5 127Q880-563 880-480t-31.5 156Q817-251 763-197t-127 85.5Q563-80 480-80t-156-31.5ZM480-480Zm241 241q99-99 99-241t-99-241q-99-99-241-99t-241 99q-99 99-99 241t99 241q99 99 241 99t241-99Z',
+  love: 'M458.19-144Q447-148 439-156l-53-49Q262-320 171-424.5T80-643q0-90.15 60.5-150.58Q201-854 290-854q51 0 101 24.5t89 80.5q44-56 91-80.5t99-24.5q89 0 149.5 60.42Q880-733.15 880-643q0 114-91 218.5T574-205l-53 49q-8.25 8.38-19.12 12.19Q491-140 480.19-140q-10.8 0-22-4ZM454-683q-27-49-71-80t-93-31q-66 0-108 42.5t-42 108.93q0 57.57 38.88 121.22 38.88 63.66 93 123.5Q326-338 384-286.5q58 51.5 96 86.5 38-34 96-86t112-112.5q54-60.5 93-124.19T820-643q0-66-42.5-108.5T670-794q-50 0-93.5 30.5T504-683q-5 8-11 11.5t-14 3.5q-8 0-14.5-3.5T454-683Zm26 186Z',
+  thumb: 'M855-632q24 0 42 18t18 42v81.84q0 7.16 1.5 14.66T915-461L789-171q-8.88 21.25-29.59 36.12Q738.69-120 716-120H272v-512l225-238q13.6-14 32.19-16.5Q547.77-889 565-879q17 10 25.5 27.5t4.2 36.5L556-632h299Zm-523 25v427h397l126-299v-93H482l53-249-203 214ZM139-120q-24.75 0-42.37-17.63Q79-155.25 79-180v-392q0-24.75 17.63-42.38Q114.25-632 139-632h133v60H139v392h133v60H139Zm193-60v-427 427Z',
+  tv: 'M140-200q-24 0-42-18t-18-42v-520q0-24 18-42t42-18h680q24 0 42 18t18 42v520q0 24-18 42t-42 18H630v50q0 12.75-8.62 21.37Q612.75-120 600-120H360q-12.75 0-21.37-8.63Q330-137.25 330-150v-50H140Zm0-60h680v-520H140v520Zm0 0v-520 520Z',
 };
 function icon(name, size = 16, cls = '', tip = '') {
   const s = el('span', 'ic ' + cls);
@@ -227,6 +259,7 @@ function toast(text, opts = {}) {
   setTimeout(() => t.remove(), opts.long ? 12000 : opts.error ? 8000 : 5000);
 }
 
+let exit = null; // là où tout le son sort
 let audio = null; // AudioContext, créé au premier clic (exigence des navigateurs)
 // Mêmes sons que l'application (`sounds.rs`) : chaque évènement a sa matière en
 // plus de sa mélodie. [matière, fréquence de départ, d'arrivée, début, durée, force]
@@ -301,7 +334,7 @@ function beep(kind) {
   }
   const src = audio.createBufferSource();
   src.buffer = soundBuffers[kind];
-  src.connect(audio.destination);
+  src.connect(exit);
   src.start();
 }
 
@@ -379,7 +412,7 @@ function leave(reason) {
   closeMenu(); closeCard();
   $('app').hidden = true;
   $('login').hidden = false;
-  setNav(false); letSleep();
+  setNav(true); S.peopleOver = false; letSleep();
   $('modal').hidden = true;
   const err = $('login-error');
   err.hidden = !reason;
@@ -518,6 +551,7 @@ function onControl(m) {
           send({ ReadChannel: { channel: v.channel, open: false, password: null } });
         }
         movedAt = Date.now();
+        if (phone()) $('side').scrollTop = 0;
         beep('moved');
       } else if (v.channel === mine) { beep('join'); sys(here(), `${c.nickname} a rejoint le canal`); }
       else if (old === mine) { beep('leave'); sys(here(), `${c.nickname} a quitté le canal`); }
@@ -637,6 +671,10 @@ function onControl(m) {
       noticeMention(v.from_name, `« ${channelName(v.channel)} »`, v.id);
       if (!isQuiet(myChannel())) beep('mention');
       break;
+    case 'Cards':
+      S.canCard = true;
+      for (const [id, card] of v) { S.cards.set(id, card); refreshMessage(id); }
+      break;
     case 'Marked':
       for (const [id, k] of v) S.marks.set(id, { until: k.lifetime ? Date.now() + k.lifetime * 1000 : 0, sensitive: k.sensitive, shown: !!(S.marks.get(id) || {}).shown });
       break;
@@ -723,6 +761,7 @@ function onWelcome(v) {
     S.tab = here();
   }
   S.activity = new Set(); S.extras = new Map(); S.pins = new Map(); S.edited = new Set(); S.links = new Map(); S.marks = new Map();
+  S.cards = new Map(); S.canCard = false;
   S.tag = ''; S.banner = null; S.editing = null; S.goto = 0;
   S.profiles = new Map(); S.presence = new Map(); S.abouts = new Map(); S.social = false; S.viewers = new Map(); S.rules = v.rules || ''; S.motd = v.motd || '';
   S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.afk = { minutes: 0, channel: null };
@@ -738,6 +777,7 @@ function onWelcome(v) {
   } else if (v.motd) S.chats.set(here(), [{ sys: v.motd }]);
   $('login').hidden = true;
   $('app').hidden = false;
+  if (!resumed) { setNav(true); guardBack(); }
   keepAwake();
   $('server-name').textContent = v.server_name;
   $('server-name').title = v.server_name;
@@ -825,7 +865,7 @@ function renderTree() {
       const current = c.id === mine, text = textOnly(c.id);
       const news = S.activity.has(c.id) || (S.tab !== 'c' + c.id && S.unread.has('c' + c.id));
       // Le bloc réunit le canal et ses occupants : on peut déposer quelqu'un n'importe où dessus.
-      const block = el('div', 'chan-block');
+      const block = el('div', 'chan-block' + (current ? ' mine' : ''));
       block.dataset.ch = c.id;
       block.style.marginLeft = depth * 14 + 'px';
       const row = el('div', 'chan' + (current ? ' current' : '') + (S.tab === 'c' + c.id ? ' read' : '') + (news ? ' news' : ''));
@@ -838,13 +878,19 @@ function renderTree() {
       if (isQuiet(c.id)) row.append(icon('quiet', 14, '', "Ne pas déranger : pas de poke venu d'un autre canal"));
       if (lockOf(c.id)) row.append(icon('locked', 15, lockedOut(c.id) ? 'red' : 'gold', lockedOut(c.id) ? "Verrouillé : votre rôle ne permet pas d'y entrer" : "Verrouillé, mais votre rôle permet d'y entrer"));
       if (c.has_password) row.append(icon('lock', 14));
+      if (phone() && !text && !lockedOut(c.id)) {
+        const read = el('button', 'ghost sq chan-chat'); read.type = 'button'; read.title = 'Lire la discussion'; read.setAttribute('aria-label', `Lire la discussion de ${c.name}`);
+        setIcon(read, 'forum', 18);
+        read.onclick = (ev) => { ev.stopPropagation(); readChannel(c); };
+        row.append(read);
+      }
       if (c.max_clients && !text) row.append(el('span', 'count', `${members.length}/${c.max_clients}`));
       row.title = (c.topic ? c.topic + '\n' : '')
         + (text ? 'Canal textuel : cliquez pour le lire et y écrire'
           : current ? 'Vous êtes ici. Cliquez pour voir sa discussion'
             : 'Cliquez pour lire sa discussion, double-cliquez pour y entrer')
         + (listened ? '\nVous écoutez ce canal sans y être' : open && !current ? "\nÉcoute ouverte : clic droit pour l'écouter sans y entrer" : '');
-      row.onclick = () => { if (touchInput) clickChannel(c.id); };
+      row.onclick = () => { if (touchInput || phone()) clickChannel(c.id); };
       row.oncontextmenu = (ev) => { ev.preventDefault(); ev.stopPropagation(); channelMenu(c, ev); };
       if (manages()) dragChannel(row, c);
       block.append(row);
@@ -863,6 +909,7 @@ function renderTree() {
     }
   };
   add(0, 0);
+  renderLive();
   tree.scrollTop = scroll;
   const n = S.clients.size;
   const role = myKey();
@@ -1050,11 +1097,12 @@ let lastClick = { id: 0, at: 0 }, openedByClick = { id: 0, at: 0 }, askTimer = 0
 function clickChannel(id) {
   const c = S.channels.get(id);
   if (!c) return;
+  if (phone()) { if (id === myChannel() || textOnly(id)) readChannel(c); else joinChannel(c); return; }
   const now = Date.now();
   clearTimeout(askTimer);
   if (lastClick.id === id && now - lastClick.at < DOUBLE_CLICK) {
     lastClick = { id: 0, at: 0 };
-    if (id !== myChannel() && !textOnly(id)) { joinChannel(c); setNav(false); }
+    if (id !== myChannel() && !textOnly(id)) joinChannel(c);
     return;
   }
   lastClick = { id, at: now };
@@ -1069,7 +1117,7 @@ let pressed = 0;
 const chanAt = (e) => { const row = e.target instanceof Element && e.target.closest('.chan'); return row ? +row.dataset.ch : 0; };
 $('tree').addEventListener('pointerdown', (e) => {
   pressed = 0;
-  if (e.pointerType === 'touch' || e.button !== 0) return;
+  if (e.pointerType === 'touch' || e.button !== 0 || phone()) return;
   const id = chanAt(e);
   if (!id) return;
   if (lastClick.id === id && Date.now() - lastClick.at < DOUBLE_CLICK) clickChannel(id);
@@ -1170,7 +1218,7 @@ function channelMenu(c, ev) {
   const current = c.id === myChannel(), text = textOnly(c.id);
   openMenu(ev, (m) => {
     if (!current && !text) m.item('Entrer dans le canal', () => joinChannel(c), { icon: 'join' });
-    m.item('Lire la discussion', () => { readChannel(c); setNav(false); }, { icon: 'forum' });
+    m.item('Lire la discussion', () => readChannel(c), { icon: 'forum' });
     if (S.opened.includes(c.id) && !current) m.item("Fermer l'onglet", () => closeChannel(c.id), { icon: 'close' });
     const open = S.openChannels.has(c.id);
     if (open && !current) {
@@ -1290,25 +1338,24 @@ function pokeDialog(u) {
   });
 }
 
-function serverMenu(ev) {
-  openMenu(ev, (m) => {
-    m.item('Copier le lien navigateur', () => copy(GATEWAY ? location.href : location.origin, 'Lien navigateur copié.'), { icon: 'link' });
-    m.sep();
-    m.item('Changer de pseudo…', renameDialog, { icon: 'edit' });
-    m.item('Utiliser une clé de privilège…', () => dialog('Clé de privilège', (card, ok) => {
-      card.append(el('div', 'muted', 'Clé affichée par le serveur à son premier lancement : elle donne le rôle administrateur.'));
-      const input = el('input'); input.placeholder = 'Clé'; input.maxLength = 200;
-      card.append(input);
-      ok('Valider', () => send({ UsePrivilegeKey: { key: input.value.trim() } }));
-      return input;
-    }), { icon: 'key' });
-    if (S.perms.create_channels) m.item('Créer un canal…', () => createChannel(null), { icon: 'add' });
-    if (S.perms.ban) m.item('Bannissements…', () => { S.bans = null; send('ListBans'); showBans(); }, { icon: 'block' });
-    if (myRank() === 2 && S.social) m.item('Options du serveur…', serverOptionsDialog, { icon: 'tune' });
-    if (myRank() === 2) m.item('Bannière du serveur…', serverBannerDialog, { icon: 'banner' });
-    m.sep();
-    m.item('Quitter le serveur', confirmLeave, { cls: 'danger', icon: 'leave' });
-  });
+const serverMenu = (ev) => openMenu(ev, serverItems);
+function serverItems(m) {
+  m.item('Copier le lien navigateur', () => copy(GATEWAY ? location.href : location.origin, 'Lien navigateur copié.'), { icon: 'link' });
+  m.sep();
+  m.item('Changer de pseudo…', renameDialog, { icon: 'edit' });
+  m.item('Utiliser une clé de privilège…', () => dialog('Clé de privilège', (card, ok) => {
+    card.append(el('div', 'muted', 'Clé affichée par le serveur à son premier lancement : elle donne le rôle administrateur.'));
+    const input = el('input'); input.placeholder = 'Clé'; input.maxLength = 200;
+    card.append(input);
+    ok('Valider', () => send({ UsePrivilegeKey: { key: input.value.trim() } }));
+    return input;
+  }), { icon: 'key' });
+  if (S.perms.create_channels) m.item('Créer un canal…', () => createChannel(null), { icon: 'add' });
+  if (S.perms.ban) m.item('Bannissements…', () => { S.bans = null; send('ListBans'); showBans(); }, { icon: 'block' });
+  if (myRank() === 2 && S.social) m.item('Options du serveur…', serverOptionsDialog, { icon: 'tune' });
+  if (myRank() === 2) m.item('Bannière du serveur…', serverBannerDialog, { icon: 'banner' });
+  m.sep();
+  m.item('Quitter le serveur', confirmLeave, { cls: 'danger', icon: 'leave' });
 }
 $('btn-menu').onclick = (ev) => { const r = ev.currentTarget.getBoundingClientRect(); serverMenu({ clientX: r.left, clientY: r.bottom + 4 }); };
 
@@ -1780,7 +1827,7 @@ function renderPeople() {
   }
   list.scrollTop = scroll;
 }
-const narrow = () => innerWidth <= 1000;
+const narrow = () => phone() || innerWidth <= 1000;
 // Deux vues pour le panneau de droite : chaque bouton ouvre la sienne, et la
 // referme si elle est déjà là.
 for (const [id, info] of [['btn-info', true], ['btn-people', false]]) {
@@ -1789,7 +1836,7 @@ for (const [id, info] of [['btn-info', true], ['btn-people', false]]) {
     const over = narrow(), open = (over ? S.peopleOver : S.showPeople) && S.sideInfo === info;
     S.sideInfo = info;
     store.set('sideInfo', info);
-    if (over) { S.peopleOver = !open; setNav(false); }
+    if (over) S.peopleOver = !open;
     else { S.showPeople = !open; store.set('showPeople', !open); }
     renderPeople();
   };
@@ -1797,35 +1844,201 @@ for (const [id, info] of [['btn-info', true], ['btn-people', false]]) {
 document.addEventListener('click', (e) => {
   if (narrow() && S.peopleOver && !e.target.closest('#people, #card, .menu, .modal')) { S.peopleOver = false; renderPeople(); }
 });
-let wasNarrow = narrow();
+let wasNarrow = narrow(), wasPhone = phone();
 addEventListener('resize', () => {
-  if (!phone()) setNav(false);
+  if (phone() !== wasPhone) { wasPhone = phone(); closeCard(); if (!$('app').hidden) renderAll(); placeViewer(); }
   if (narrow() === wasNarrow) return;
   wasNarrow = narrow();
   S.peopleOver = false;
   if (!$('app').hidden) renderPeople();
 });
 
-// --- Téléphone : tiroir des canaux, gestes tactiles, clavier virtuel --------------------------
-// Sous 640 px la discussion occupe tout l'écran ; les canaux s'ouvrent dans un
-// tiroir à gauche et les membres dans un tiroir à droite.
-const phone = () => innerWidth <= 640;
-function setNav(open) {
-  $('app').classList.toggle('nav-open', open);
-  syncScrim();
+// --- Téléphone : la voix d'abord --------------------------------------------------------------
+// L'accueil montre qui est là, les partages d'écran et les canaux. La
+// discussion est une seconde vue. La barre du bas reste sous le pouce dans les
+// deux, et le bouton « Plus » ouvre une feuille avec toutes les fonctions.
+const atHome = () => phone() && $('app').classList.contains('nav-open');
+function setNav(home) {
+  const was = atHome();
+  $('app').classList.toggle('nav-open', home);
+  if (was && !home) { S.unread.delete(S.tab); renderTabs(); if (following) followChat(); }
+  else if (home !== was) renderDock();
 }
-function syncScrim() {
-  $('scrim').hidden = !(phone() && ($('app').classList.contains('nav-open') || S.peopleOver));
-}
-$('btn-nav').onclick = (e) => {
-  e.stopPropagation();
-  S.peopleOver = false; renderPeople();
-  setNav(!$('app').classList.contains('nav-open'));
-};
-$('scrim').onclick = () => { setNav(false); if (S.peopleOver) { S.peopleOver = false; renderPeople(); } };
+function syncScrim() { $('scrim').hidden = !(phone() && S.peopleOver); }
+$('btn-nav').onclick = (e) => { e.stopPropagation(); setNav(true); };
+$('scrim').onclick = () => { if (S.peopleOver) { S.peopleOver = false; renderPeople(); } };
 $('btn-mic2').onclick = () => $('btn-mic').click();
-// Au doigt il n'y a pas de clic droit : un appui sur un canal montre sa
-// discussion, deux appuis y entrent, un appui sur une personne ouvre sa carte, un appui sur un message
+
+// Les partages que je peux regarder : ceux de mon canal d'abord.
+const shares = () => [...S.clients.values()].filter((c) => c.sharing && c.id !== S.me && mayWatch(c.channel))
+  .sort((a, b) => (b.channel === myChannel()) - (a.channel === myChannel()) || a.nickname.localeCompare(b.nickname));
+function shareCard(c) {
+  const on = S.watching === c.id, line = el('div', 'share-card' + (on ? ' on' : ''));
+  const text = el('div', 'grow clip');
+  text.append(el('div', 'strong clip', c.nickname), el('div', 'muted small clip', `Partage son écran${c.channel === myChannel() ? '' : ` dans « ${channelName(c.channel)} »`}`));
+  const b = el('button', on ? '' : 'primary', on ? (mini ? 'Rouvrir' : 'Fermer') : 'Regarder'); b.type = 'button';
+  b.onclick = () => { if (!on) watch(c.id); else if (mini) minimize(false); else closeViewer(); };
+  line.append(icon('screen', 24, on ? 'green' : 'accent'), text, b);
+  return line;
+}
+function renderLive() {
+  const live = $('live'), bar = $('share-bar');
+  if (!phone() || !S.clients.has(S.me)) { live.textContent = bar.textContent = ''; bar.hidden = true; return; }
+  const id = myChannel(), c = S.channels.get(id), shared = shares();
+  live.textContent = '';
+  const head = el('div', 'live-head'), chat = el('button', 'ghost sq');
+  const title = el('div', 'grow clip');
+  const people = [...S.clients.values()].filter((u) => u.channel === id).sort((a, b) => (b.id === S.me) - (a.id === S.me) || a.nickname.localeCompare(b.nickname));
+  title.append(el('div', 'live-name clip', c ? c.name : ''), el('div', 'muted small clip', (c && c.topic) || `${people.length} personne${people.length > 1 ? 's' : ''} en vocal`));
+  chat.type = 'button'; chat.title = 'Discussion de ce canal'; setIcon(chat, 'forum', 21); chat.onclick = () => selectTab(here());
+  head.append(icon('volume', 22, 'accent'), title, chat);
+  live.append(head);
+  for (const s of shared) live.append(shareCard(s));
+  const grid = el('div', 'tiles');
+  for (const u of people) {
+    const tile = el('div', 'tile' + (u.muted || u.deafened ? ' quiet' : ''));
+    const face = avatar(u.nickname, people.length > 6 ? 52 : 68, u.identity);
+    face.id = 'lv-' + u.id;
+    if (S.talking.has(u.id)) face.classList.add('talk');
+    if (u.deafened || u.muted) { const off = el('span', 'tile-off'); off.append(icon(u.deafened ? 'headsetOff' : 'micOff', 15)); face.append(off); }
+    const name = el('span', 'clip', u.id === S.me ? `${u.nickname} (vous)` : u.nickname);
+    const color = roleColor(keyOf(u)); if (color && keyOf(u)) name.style.color = color;
+    tile.append(face, name);
+    onPerson(tile, u);
+    if (u.id !== S.me) tile.oncontextmenu = (ev) => { ev.preventDefault(); userMenu(u, ev); };
+    grid.append(tile);
+  }
+  live.append(grid);
+  if (people.length === 1) {
+    const invite = el('button', 'with-icon'); invite.type = 'button';
+    invite.append(icon('link', 17), 'Inviter quelqu\'un');
+    invite.onclick = shareLink;
+    live.append(el('div', 'muted small alone', "Vous êtes seul dans ce canal. Touchez-en un autre pour y entrer, ou envoyez le lien du serveur."), invite);
+  }
+  // Dans la discussion : une ligne tant qu'un partage n'est pas regardé.
+  const other = shared.find((s) => s.id !== S.watching);
+  bar.hidden = !other || !!S.watching;
+  bar.textContent = '';
+  if (!bar.hidden) bar.append(shareCard(other));
+}
+// La feuille de partage du téléphone, ou une copie du lien.
+function shareLink() {
+  const url = GATEWAY ? location.href : location.origin;
+  if (navigator.share) navigator.share({ title: S.serverName, text: `Rejoins-moi sur ${S.serverName}`, url }).catch(() => {});
+  else copy(url, 'Lien du serveur copié.');
+}
+
+function renderDock() {
+  const set = (id, glyph, label, cls, on) => { const b = $(id); setIcon(b, glyph, 24); b.append(el('span', '', label)); b.classList.toggle(cls, !!on); };
+  set('dock-mic', S.muted ? 'micOff' : 'mic', S.muted ? 'Muet' : 'Micro', 'off', S.muted);
+  set('dock-deaf', S.deafened ? 'headsetOff' : 'headset', S.deafened ? 'Son coupé' : 'Son', 'off', S.deafened);
+  const [glyph, name] = ROUTES[route.kind] || ROUTES.none;
+  set('dock-out', glyph, name, 'on', route.kind === 'speaker');
+  const home = atHome(), n = [...S.unread.values()].reduce((a, b) => a + b, 0);
+  set('dock-chat', home ? 'forum' : 'volume', home ? 'Discussion' : 'Vocal', 'on', false);
+  if (n) $('dock-chat').append(el('b', 'badge', String(Math.min(n, 99))));
+  set('dock-more', 'menu', 'Plus', 'on', false);
+  if (S.friendRequests.length) $('dock-more').append(el('b', 'badge', String(S.friendRequests.length)));
+  $('dock-mic').setAttribute('aria-pressed', S.muted);
+  $('dock-deaf').setAttribute('aria-pressed', S.deafened);
+}
+$('dock-mic').onclick = () => $('btn-mic').click();
+$('dock-deaf').onclick = () => $('btn-deaf').click();
+$('dock-chat').onclick = () => {
+  if (!atHome()) return setNav(true);
+  // Ce qui n'est pas lu passe devant, les messages privés en tête.
+  const waiting = [...S.unread.keys()].sort((a, b) => (b[0] === 'd') - (a[0] === 'd'))[0];
+  if (waiting && waiting !== S.tab && !S.unread.has(S.tab)) selectTab(waiting); else setNav(false);
+};
+$('dock-out').onclick = chooseRoute;
+$('dock-more').onclick = moreSheet;
+function openPeople(tab) {
+  S.sideInfo = tab === 'info';
+  if (tab !== 'info') S.peopleTab = tab;
+  S.peopleOver = true;
+  renderPeople();
+}
+function moreSheet() {
+  const me = S.clients.get(S.me);
+  if (!me) return;
+  openMenu({ clientX: 0, clientY: innerHeight }, (m) => {
+    const card = el('button', 'sheet-me'), text = el('div', 'grow clip'); card.type = 'button';
+    text.append(el('div', 'strong clip', me.nickname), el('div', 'muted small', `#${tagOf(me.identity)} · modifier mon profil`));
+    card.append(avatar(me.nickname, 46, me.identity), text, icon('edit', 19));
+    card.onclick = () => { closeMenu(); profileDialog(); };
+    m.node(card);
+    const grid = el('div', 'sheet-grid');
+    const waiting = S.friendRequests.length;
+    for (const [glyph, label, fn, n] of [
+      ['people', 'Membres', () => openPeople('members')], ['heart', 'Amis', () => openPeople('friends'), waiting],
+      ['global', 'Global', () => selectTab('s'), S.unread.get('s')], ['info', 'Infos du canal', () => openPeople('info')],
+      ['link', 'Inviter', shareLink], ['tag', 'Copier mon tag', () => $('me-tag').click()],
+      ['edit', 'Pseudo', renameDialog], ['settings', 'Réglages', openSettings]]) {
+      const b = el('button'); b.type = 'button';
+      b.append(icon(glyph, 24), el('span', '', label));
+      if (n) b.append(el('b', 'badge', String(Math.min(n, 99))));
+      b.onclick = (e) => { e.stopPropagation(); closeMenu(); fn(); };
+      grid.append(b);
+    }
+    m.node(grid);
+    for (const [key, label] of [['volume', 'Volume général'], ['voices', 'Volume des voix']]) {
+      const row = el('label', 'slider'), input = el('input'), shown = el('span', 'muted small', `${S.settings[key]} %`);
+      input.type = 'range'; input.min = 0; input.max = 200; input.value = S.settings[key];
+      input.oninput = () => { S.settings[key] = +input.value; shown.textContent = `${input.value} %`; store.set('settings', S.settings); applyVolumes(); };
+      row.append(el('span', 'slider-name', label), input, shown);
+      m.node(row);
+    }
+    const modes = [['vad', 'Détection de la voix'], ['ptt', 'Appuyer pour parler'], ['always', 'Toujours actif']];
+    m.sub(`Micro : ${modes.find(([v]) => v === S.settings.mode)[1].toLowerCase()}`, (s) => {
+      for (const [v, label] of modes) s.item(label, () => { S.settings.mode = v; store.set('settings', S.settings); renderButtons(); }, { checked: S.settings.mode === v });
+    }, { icon: 'mic' });
+    m.sub('Serveur', serverItems, { icon: 'tune' });
+    m.item('Quitter le serveur', confirmLeave, { cls: 'danger', icon: 'leave' });
+  });
+}
+
+// Le bouton « retour » du téléphone ferme ce qui est ouvert, puis revient à
+// l'accueil. Il ne coupe jamais la conversation sans demander.
+function goBack() {
+  if (isFull()) return setFull(false);
+  if (!$('menu').hidden) return closeMenu();
+  if (card) return closeCard();
+  if (!$('modal').hidden) { if ($('modal').dataset.locked !== '1') $('modal').hidden = true; return; }
+  if (S.peopleOver) return $('scrim').click();
+  if (!atHome()) return setNav(true);
+  confirmLeave();
+}
+let guarded = false;
+function guardBack() { if (phone() && !guarded) { guarded = true; history.pushState(null, ''); } }
+addEventListener('popstate', () => {
+  guarded = false;
+  if (!phone() || $('app').hidden) return;
+  guardBack();
+  goBack();
+});
+// Pendant qu'on écrit, la barre du bas laisse la place au clavier. Toucher un
+// bouton de la zone de saisie ne ferme pas le clavier.
+let typingTimer = 0;
+$('chat-input').addEventListener('focus', () => { clearTimeout(typingTimer); document.documentElement.classList.toggle('typing', phone()); });
+$('chat-input').addEventListener('blur', () => { typingTimer = setTimeout(() => document.documentElement.classList.remove('typing'), 250); });
+$('composer').addEventListener('mousedown', (e) => { if (phone() && e.target.closest('button')) e.preventDefault(); });
+// Toucher à côté d'une feuille la ferme, sans agir sur ce qui est dessous.
+let swallow = 0;
+// (Sur la fenêtre : avant l'écouteur qui ferme le menu.)
+addEventListener('pointerdown', (e) => {
+  if (!phone() || !(e.target instanceof Element)) return;
+  const open = ['menu', 'card'].map($).filter((x) => !x.hidden);
+  if (open.length && !e.target.closest('#menu, #card, #chat-input, #toasts')) swallow = Date.now();
+}, true);
+document.addEventListener('click', (e) => {
+  if (!swallow) return;
+  const late = Date.now() - swallow > 700;
+  swallow = 0;
+  if (!late) { e.stopPropagation(); e.preventDefault(); }
+}, true);
+
+// Au doigt il n'y a pas de clic droit : un appui sur un canal y fait entrer (sur
+// une tablette, deux appuis), un appui sur une personne ouvre sa carte, un appui sur un message
 // montre ses outils. L'appui long ouvre le menu d'un canal ou d'une personne.
 let touchInput = false;
 addEventListener('pointerdown', (e) => { touchInput = e.pointerType === 'touch'; }, true);
@@ -1835,10 +2048,7 @@ document.addEventListener('click', (e) => {
   if (!touchInput || !(e.target instanceof Element)) return;
   if (Date.now() - longPressed < 700) return;
   if (e.target.closest('button, a, input, select, textarea, video, audio, img, .quote')) return;
-  // Le tiroir reste ouvert le temps d'un éventuel second appui (entrer).
-  const chan = e.target.closest('.chan');
-  if (chan) { const id = +chan.dataset.ch; setTimeout(() => { if (S.tab === 'c' + id) setNav(false); }, DOUBLE_CLICK + 50); return; }
-  if (e.target.closest('.user, .person')) return;
+  if (e.target.closest('.chan, .user, .person, .tile')) return;
   const msg = e.target.closest('.msg');
   for (const m of document.querySelectorAll('.msg.sel')) if (m !== msg) m.classList.remove('sel');
   if (msg && !String(getSelection())) msg.classList.toggle('sel');
@@ -1850,7 +2060,7 @@ if (IOS) {
   addEventListener('touchstart', (e) => {
     clearTimeout(timer);
     if (e.touches.length !== 1) return;
-    const t = e.touches[0], node = e.target instanceof Element && e.target.closest('.chan, .user, .person, .tab, #tree');
+    const t = e.touches[0], node = e.target instanceof Element && e.target.closest('.chan, .user, .person, .tile, .tab, #tree');
     if (!node) return;
     at = { x: t.clientX, y: t.clientY };
     timer = setTimeout(() => { longPressed = Date.now(); fakeMouse('contextmenu', e.target, at.x, at.y); }, 550);
@@ -1912,18 +2122,20 @@ function onChat(msg, live) {
   if (key[0] === 'd') ensureDm(key);
   if (!live) return;
   const mine = msg.from === S.me;
+  // Au téléphone, l'accueil cache la discussion : rien n'y est encore lu.
+  const away = key !== S.tab || atHome();
   if (key === S.tab) appendLine(msg, true);
-  else if (!mine) { S.unread.set(key, (S.unread.get(key) || 0) + 1); if (key[0] === 'c') renderTree(); }
+  if (!mine && away) { S.unread.set(key, (S.unread.get(key) || 0) + 1); if (key[0] === 'c') renderTree(); }
   // Tagué : un son à part, même si le message est sous les yeux.
   if (!mine && mentionsMe(msg.text)) {
-    if (key !== S.tab && key[0] !== 'd') noticeMention(msg.from_name, key === 's' ? 'Global' : `« ${channelName(+key.slice(1))} »`, msg.id);
+    if (away && key[0] !== 'd') noticeMention(msg.from_name, key === 's' ? 'Global' : `« ${channelName(+key.slice(1))} »`, msg.id);
     if (key === here() || !isQuiet(myChannel())) beep('mention');
     renderTabs();
     return;
   }
   // Un son seulement si on regarde ailleurs (ou pour un message privé).
   // Un canal lu sans y être reste silencieux.
-  if (!mine && (key[0] !== 'c' || key === here()) && (key !== S.tab || document.hidden || key[0] === 'd')) beep('message');
+  if (!mine && (key[0] !== 'c' || key === here()) && (away || document.hidden || key[0] === 'd')) beep('message');
   renderTabs();
 }
 
@@ -1943,6 +2155,7 @@ function selectTab(key) {
   S.tab = key;
   S.unread.delete(key);
   S.editing = null;
+  setNav(false);
   renderTabs(); renderChat(); renderTree();
   if (!touchInput) $('chat-input').focus();
 }
@@ -1963,7 +2176,7 @@ function renderTabs() {
   const mine = myChannel();
   for (const key of ['s', here(), ...S.opened.filter((id) => id !== mine).map((id) => 'c' + id), ...S.dms]) {
     const active = key === S.tab;
-    const n = active ? 0 : S.unread.get(key) || 0;
+    const n = active && !atHome() ? 0 : S.unread.get(key) || 0;
     const id = key[0] === 'c' ? +key.slice(1) : 0;
     const close = key[0] === 'd' ? () => closeDm(key) : id && id !== mine ? () => closeChannel(id) : null;
     const b = el('div', 'tab' + (active ? ' active' : '') + (n ? ' unread' : ''));
@@ -1988,11 +2201,11 @@ function renderTabs() {
   }
   tabs.scrollLeft = scroll;
   shownTab = S.tab;
+  renderDock();
   const id = tabChannel();
   const topic = id ? (S.channels.get(id) || {}).topic || '' : '';
   $('topic').textContent = topic;
   $('topic').title = topic;
-  $('chat-input').placeholder = id ? `Écrire dans ${tabLabel(S.tab)}…` : S.tab === 's' ? 'Écrire à tout le serveur…' : `Écrire à ${tabLabel(S.tab)}…`;
   const closed = tabClosed();
   $('composer').hidden = closed;
   renderNext();
@@ -2083,7 +2296,7 @@ function findMessage(id) {
 }
 function goTo(id) {
   const found = findMessage(id);
-  if (found) { S.highlight = id; if (S.tab !== found.key) selectTab(found.key); showHighlight(); return; }
+  if (found) { S.highlight = id; if (S.tab !== found.key) selectTab(found.key); setNav(false); showHighlight(); return; }
   S.goto = id;
   send({ FindMessage: { id } });
 }
@@ -2612,7 +2825,7 @@ function sendChat(target, text, file, marks = S.next) {
   else send({ Chat: { target, text, file } });
 }
 function dropMessage(id) {
-  S.reactions.delete(id); S.marks.delete(id); S.edited.delete(id);
+  S.reactions.delete(id); S.marks.delete(id); S.edited.delete(id); S.cards.delete(id);
   if (S.links.has(id)) S.links.set(id, null);
   for (const [key, lines] of S.chats) S.chats.set(key, lines.filter((m) => m.id !== id));
   renderChat();
@@ -2736,6 +2949,7 @@ function messageRow(m, grouped) {
   const editing = m.id && S.editing === m.id;
   if (editing) content.append(messageEditor(m));
   else if (veiled(m.id)) content.append(veil(m));
+  else if (S.cards.has(m.id)) content.append(cardView(m, S.cards.get(m.id)));
   else if (m.text) {
     const body = el('div', 'body');
     fillBody(body, m.text);
@@ -2767,7 +2981,7 @@ function messageTools(m) {
     tools.append(b);
   }
   add('react', 'Réagir avec un autre émoji', (ev) => openPicker(ev, (menu) => buildEmojiPicker(menu, (e) => { closeMenu(); react(m.id, e); })));
-  if (mine && m.text && !tabClosed() && !veiled(m.id)) add('edit', 'Modifier mon message', () => startEdit(m.id));
+  if (mine && m.text && !S.cards.has(m.id) && !tabClosed() && !veiled(m.id)) add('edit', 'Modifier mon message', () => startEdit(m.id));
   if (S.tag && !dm) add('link', 'Copier le lien du message', () => copyLink(m.id));
   if (!dm && canPin()) {
     const on = (S.pins.get(chatKey(m)) || []).some((p) => p.id === m.id);
@@ -2873,15 +3087,203 @@ $('chat-input').onkeydown = (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('composer').requestSubmit(); }
   // Flèche haut dans une zone vide : corriger son dernier message.
   if (e.key === 'ArrowUp' && !e.target.value) {
-    const last = [...(S.chats.get(S.tab) || [])].reverse().find((m) => m.id && m.text && m.from_identity === S.identity);
+    const last = [...(S.chats.get(S.tab) || [])].reverse().find((m) => m.id && m.text && !S.cards.has(m.id) && m.from_identity === S.identity);
     if (last) { e.preventDefault(); startEdit(last.id); }
   }
 };
-// --- Émojis : toute la table, par catégorie, avec recherche ----------------------------------
+// --- Sondages et évènements -------------------------------------------------------------------
+const POLL_TIMES = [[1, '1 heure'], [4, '4 heures'], [8, '8 heures'], [24, '24 heures'], [72, '3 jours'], [168, '1 semaine'], [336, '2 semaines'], [0, 'Sans limite']];
+const cardTime = (secs, opts) => new Date(secs * 1000).toLocaleString('fr-FR', opts);
+function eventWhen(e) {
+  const day = (s) => cardTime(s, { weekday: 'short', day: 'numeric', month: 'long', ...(new Date(s * 1000).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) });
+  const hour = (s) => cardTime(s, { hour: '2-digit', minute: '2-digit' });
+  if (!e.end) return `${day(e.start)}, ${hour(e.start)}`;
+  return `${day(e.start)}, ${hour(e.start)} – ${day(e.start) === day(e.end) ? '' : day(e.end) + ', '}${hour(e.end)}`;
+}
+const pollLeft = (ends) => `encore ${human(Math.max(1, Math.ceil(ends - Date.now() / 1000)))}`;
+const pollClosed = (card) => card.ends > 0 && Date.now() / 1000 >= card.ends;
+// Un clic ajoute, remplace ou retire mon choix.
+function vote(id, card, i) {
+  let mine = card.votes.flatMap((v, k) => (v.by.includes(S.identity) ? [k] : []));
+  if (mine.includes(i)) mine = mine.filter((k) => k !== i);
+  else mine = card.body.Poll && card.body.Poll.multiple ? [...mine, i] : [i];
+  send({ Vote: { id, choices: mine } });
+}
+const whoVoted = (v) => v.names.join(', ') || "Personne pour l'instant";
+function cardView(m, card) {
+  const box = el('div', 'zcard'), poll = card.body.Poll, event = card.body.Event;
+  if (poll) {
+    const closed = pollClosed(card), total = new Set(card.votes.flatMap((v) => v.by)).size;
+    box.append(el('div', 'zcard-title', poll.question), el('div', 'muted small', closed ? 'Sondage terminé' : poll.multiple ? 'Choisissez une ou plusieurs réponses' : 'Choisissez une réponse'));
+    const best = Math.max(...card.votes.map((v) => v.by.length));
+    poll.answers.forEach((answer, i) => {
+      const v = card.votes[i], mine = v.by.includes(S.identity), part = total ? v.by.length / total : 0;
+      const b = el('button', 'zanswer' + (mine ? ' mine' : '') + (closed && total && v.by.length === best ? ' best' : ''));
+      b.type = 'button'; b.disabled = closed; b.title = `${v.by.length} · ${whoVoted(v)}`;
+      b.setAttribute('aria-pressed', mine);
+      const bar = el('i'); bar.style.width = part * 100 + '%';
+      b.append(bar, mine ? icon('done', 19, 'accent') : el('span', 'zdot'), el('span', 'grow', answer), el('span', 'zpart', `${Math.round(part * 100)} %`));
+      b.onclick = () => vote(m.id, card, i);
+      box.append(b);
+    });
+    const foot = el('div', 'zcard-foot muted small');
+    foot.append(el('span', '', total ? `${total} vote${total > 1 ? 's' : ''}` : 'Aucun vote'));
+    if (card.ends && !closed) { const left = el('span', '', pollLeft(card.ends)); left.dataset.ends = card.ends; left.dataset.id = m.id; foot.append(' · ', left); }
+    if (!closed && (m.from_identity === S.identity || S.perms.delete_messages)) {
+      const end = el('button', 'small', 'Terminer'); end.type = 'button'; end.title = 'Plus personne ne pourra voter';
+      end.onclick = () => send({ ClosePoll: { id: m.id } });
+      foot.append(el('span', 'grow'), end);
+    }
+    box.append(foot);
+  } else if (event) {
+    const now = Date.now() / 1000, over = now >= Math.max(event.end, event.start + 3600);
+    const top = el('div', 'zevent'), leaf = el('div', 'zleaf'), facts = el('div', 'grow');
+    leaf.append(el('span', '', cardTime(event.start, { month: 'short' })), el('b', '', cardTime(event.start, { day: 'numeric' })));
+    const fact = (glyph, node) => { const l = el('div', 'fact'); l.append(icon(glyph, 15), node); facts.append(l); };
+    facts.append(el('div', 'zcard-title', event.name));
+    fact('recent', el('span', '', eventWhen(event)));
+    if (now >= event.start) facts.append(el('div', 'zstate' + (over ? '' : ' on'), over ? 'Terminé' : 'En cours'));
+    if (event.place) { const place = el('span'); linkify(place, event.place); fact('place', place); }
+    top.append(leaf, facts);
+    box.append(top);
+    if (event.about) { const about = el('div', 'info-text'); linkify(about, event.about); box.append(about); }
+    const row = el('div', 'row');
+    ['Je participe', 'Peut-être', 'Je ne viens pas'].forEach((label, i) => {
+      const v = card.votes[i], mine = v.by.includes(S.identity);
+      const b = el('button', mine ? 'primary' : '', `${label}  ${v.by.length}`); b.type = 'button'; b.title = whoVoted(v);
+      b.setAttribute('aria-pressed', mine);
+      b.onclick = () => vote(m.id, card, i);
+      row.append(b);
+    });
+    box.append(row);
+    const list = [['Participent', card.votes[0]], ['Peut-être', card.votes[1]]].filter(([, v]) => v.names.length).map(([label, v]) => `${label} : ${v.names.join(', ')}`);
+    if (list.length) box.append(el('div', 'muted small', list.join(' · ')));
+  }
+  return box;
+}
+// Le temps qui reste avance, et un sondage arrivé au bout se ferme à l'écran.
+setInterval(() => {
+  for (const left of document.querySelectorAll('.zcard [data-ends]')) {
+    if (Date.now() / 1000 >= +left.dataset.ends) refreshMessage(+left.dataset.id);
+    else left.textContent = pollLeft(+left.dataset.ends);
+  }
+}, 10000);
+function sendCard(target, body) {
+  send({ ChatCard: { target, body, marks: { ...S.next } } });
+  following = true;
+}
+function pollDialog() {
+  const target = currentTarget();
+  dialog('Créer un sondage', (card, ok) => {
+    const question = el('input'), count = el('div', 'muted small tally'); question.maxLength = 300; question.placeholder = 'Quelle question voulez-vous poser ?';
+    const tally = () => { count.textContent = `${[...question.value].length} / 300`; };
+    question.oninput = tally; tally();
+    field(card, 'Question', emojiField(question));
+    card.append(count, el('div', 'strong', 'Réponses'));
+    const list = el('div', 'poll-answers'), more = el('button', 'with-icon'); more.type = 'button';
+    more.append(icon('add', 17), 'Ajouter une réponse');
+    const inputs = () => [...list.querySelectorAll('input')];
+    const refresh = () => {
+      inputs().forEach((x, i) => { x.placeholder = `Réponse ${i + 1}`; });
+      for (const x of list.querySelectorAll('.drop-answer')) x.disabled = inputs().length <= 2;
+      more.hidden = inputs().length >= 10;
+    };
+    const add = () => {
+      const line = el('div', 'row'), input = el('input'), x = el('button', 'ghost sq drop-answer'); input.maxLength = 80;
+      x.type = 'button'; x.title = 'Retirer cette réponse'; setIcon(x, 'delete', 18);
+      x.onclick = () => { line.remove(); refresh(); };
+      // Entrée passe à la réponse suivante, au lieu d'envoyer.
+      input.onkeydown = (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault(); e.stopPropagation();
+        const all = inputs(), next = all[all.indexOf(input) + 1];
+        if (next) next.focus(); else if (all.length < 10 && input.value.trim()) add().focus();
+      };
+      line.append(emojiField(input), x); list.append(line); refresh();
+      return input;
+    };
+    add(); add();
+    more.onclick = () => add().focus();
+    card.append(list, more);
+    const time = field(card, 'Durée', el('select'));
+    for (const [h, name] of POLL_TIMES) { const o = el('option', '', name); o.value = h; time.append(o); }
+    time.value = 24;
+    const many = el('input'), line = el('label', 'check'); many.type = 'checkbox'; line.append(many, 'Autoriser plusieurs réponses'); card.append(line);
+    ok('Envoyer', () => {
+      const answers = inputs().map((x) => x.value.trim()).filter(Boolean);
+      if (!question.value.trim()) { question.focus(); toast('Il manque la question.', { error: true }); return false; }
+      if (answers.length < 2) { toast('Il faut au moins deux réponses.', { error: true }); return false; }
+      sendCard(target, { Poll: { question: question.value.trim(), answers, multiple: many.checked, duration: +time.value * 3600 } });
+    });
+    return question;
+  });
+}
+function eventDialog() {
+  const target = currentTarget();
+  dialog('Créer un évènement', (card, ok) => {
+    const name = el('input'); name.maxLength = 100; name.placeholder = 'Par exemple : Soirée jeux';
+    field(card, "Nom de l'évènement", emojiField(name));
+    const about = el('textarea', 'about'); about.maxLength = 1000; about.rows = 3; about.placeholder = "Ce qu'il faut savoir avant de venir";
+    field(card, 'Description (facultative)', emojiField(about));
+    const pad = (n) => String(n).padStart(2, '0');
+    const dayOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    // Un jour et une heure, avec les sélecteurs du navigateur.
+    const moment = (label, at) => {
+      const box = el('div', 'moment'), day = el('input'), hour = el('input');
+      day.type = 'date'; hour.type = 'time'; day.min = dayOf(new Date()); day.value = dayOf(at); hour.value = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
+      day.setAttribute('aria-label', `${label}, jour`); hour.setAttribute('aria-label', `${label}, heure`);
+      box.append(day, hour);
+      return { box, secs: () => Math.floor(new Date(`${day.value}T${hour.value || '00:00'}`).getTime() / 1000) || 0 };
+    };
+    const soon = new Date(Date.now() + 3600000); soon.setMinutes(0, 0, 0);
+    const start = moment('Début', soon);
+    card.append(el('div', 'strong', 'Début'), start.box);
+    let end = null;
+    const later = el('button', 'with-icon'), tail = el('div', 'moment-end'); later.type = 'button';
+    later.append(icon('add', 17), 'Ajouter une heure de fin');
+    later.onclick = () => {
+      end = moment('Fin', new Date((start.secs() || Date.now() / 1000) * 1000 + 7200000));
+      const head = el('div', 'row'), drop = el('button', 'small', 'Retirer'); drop.type = 'button';
+      drop.onclick = () => { end = null; tail.textContent = ''; later.hidden = false; };
+      head.append(el('div', 'strong grow', 'Fin'), drop);
+      tail.append(head, end.box); later.hidden = true;
+    };
+    card.append(tail, later);
+    const place = el('input'); place.maxLength = 150; place.placeholder = 'Un canal, un jeu, une adresse…';
+    field(card, 'Lieu (facultatif)', emojiField(place));
+    ok('Envoyer', () => {
+      const from = start.secs(), to = end ? end.secs() : 0;
+      const wrong = !name.value.trim() ? 'Il manque le nom.' : !from ? 'Il manque la date de début.' : end && to <= from ? 'La fin doit venir après le début.' : '';
+      if (wrong) { toast(wrong, { error: true }); return false; }
+      sendCard(target, { Event: { name: name.value.trim(), about: about.value.trim(), start: from, end: to, place: place.value.trim() } });
+    });
+    return name;
+  });
+}
+// Le bouton « + » de la zone de saisie.
+$('btn-plus').onclick = (ev) => {
+  ev.stopPropagation();
+  const r = $('composer').getBoundingClientRect();
+  const cards = S.canCard && S.tab[0] !== 'd';
+  openMenu({ clientX: r.left, clientY: r.top }, (m) => {
+    if (S.perms.upload) m.item('Envoyer des fichiers', () => $('file-input').click(), { icon: 'attach' });
+    if (cards) {
+      m.item('Créer un sondage', pollDialog, { icon: 'poll' });
+      m.item('Créer un évènement', eventDialog, { icon: 'event' });
+    }
+    if (!S.perms.upload && !cards) m.item("L'envoi de fichiers est désactivé ici", () => {}, { disabled: true });
+  });
+  const menu = $('menu');
+  menu.style.top = Math.max(8, r.top - menu.offsetHeight - 6) + 'px';
+};
+
+// --- Émojis et GIF : un seul panneau, les rubriques en haut, tout à la suite ------------------
 // window.EMOJI : [catégorie, caractères, nom français, nom anglais, mots-clés].
 const EMOJI_TABLE = window.EMOJI || [];
-const EMOJI_TABS = ['recent', '😀', '👋', '🐶', '🍔', '🚗', '⚽', '💡', '❤️', '🏁'];
-const EMOJI_TAB_NAMES = ['Récents', 'Visages et émotions', 'Personnes et gestes', 'Animaux et nature', 'Nourriture et boissons', 'Voyages et lieux', 'Activités', 'Objets', 'Symboles', 'Drapeaux'];
+const EMOJI_SECTIONS = [
+  ['mood', 'Émojis et personnes', [0, 1]], ['nature', 'Animaux et nature', [2]], ['food', 'Nourriture et boissons', [3]],
+  ['sport', 'Activités', [5]], ['travel', 'Voyages et lieux', [4]], ['objects', 'Objets', [6]], ['symbols', 'Symboles', [7]], ['flags', 'Drapeaux', [8]],
+];
 function rememberEmoji(e) {
   const recent = store.get('emojis', []).filter((x) => x !== e);
   recent.unshift(e);
@@ -2907,117 +3309,175 @@ function openPicker(ev, build) {
   const top = r.top - h - 8;
   menu.style.top = (top >= 8 ? top : Math.max(8, Math.min(r.bottom + 8, innerHeight - h - 8))) + 'px';
 }
-$('btn-emoji').onclick = (ev) => openPicker(ev, (menu) => buildEmojiPicker(menu, insertEmoji));
-// Sélecteur d'émojis (récents, catégories, recherche) ; `pick` reçoit l'émoji choisi.
-function buildEmojiPicker(menu, pick) {
-  const search = el('input'); search.type = 'search'; search.placeholder = 'Rechercher un émoji';
-  const tabs = el('div', 'emoji-tabs');
-  const grid = el('div', 'emoji-grid');
-  let tab = store.get('emojis', []).length ? 0 : 1;
-  const fill = () => {
-    const q = search.value.trim().toLowerCase();
-    const words = q.split(/\s+/).filter(Boolean);
-    let list;
-    if (words.length) list = EMOJI_TABLE.filter((e) => words.every((w) => e[4].includes(w)));
-    else if (tab === 0) {
-      const known = new Map(EMOJI_TABLE.map((e) => [e[1], e]));
-      list = store.get('emojis', []).map((c) => known.get(c)).filter(Boolean);
-    } else list = EMOJI_TABLE.filter((e) => e[0] === tab - 1);
-    tabs.hidden = words.length > 0;
-    [...tabs.children].forEach((b, i) => b.classList.toggle('on', i === tab));
-    grid.textContent = '';
-    grid.scrollTop = 0;
-    if (!list.length) grid.append(el('div', 'empty', words.length ? 'Aucun émoji ne correspond.' : 'Vos émojis récents apparaîtront ici.'));
-    const frag = document.createDocumentFragment();
-    for (const e of list.slice(0, 500)) {
-      const b = el('button', '', e[1]); b.type = 'button'; b.title = e[2];
-      b.onclick = (ev2) => { ev2.stopPropagation(); pick(e[1]); };
-      frag.append(b);
-    }
-    grid.append(frag);
-  };
-  EMOJI_TABS.forEach((face, i) => {
-    const b = el('button', '', i ? face : ''); b.type = 'button'; b.title = EMOJI_TAB_NAMES[i];
-    if (!i) setIcon(b, face, 17);
-    b.onclick = (e) => { e.stopPropagation(); tab = i; fill(); };
-    tabs.append(b);
+// Rangée d'icônes, celle qui est affichée soulignée. Rend de quoi la changer.
+function iconTabs(parent, tabs, pick) {
+  const row = el('div', 'pk-tabs');
+  tabs.forEach(([glyph, name], i) => {
+    const b = el('button'); b.type = 'button'; b.title = name; b.setAttribute('aria-label', name);
+    b.append(icon(glyph, 21));
+    b.onclick = (e) => { e.stopPropagation(); pick(i); };
+    row.append(b);
   });
-  search.oninput = fill;
-  search.onclick = (e) => e.stopPropagation();
-  menu.append(search, tabs, grid);
+  parent.append(row);
+  return (on) => [...row.children].forEach((b, i) => b.classList.toggle('on', i === on));
+}
+function searchBox(parent, placeholder, run) {
+  const box = el('label', 'pk-search'), input = el('input');
+  input.type = 'search'; input.placeholder = placeholder; input.setAttribute('aria-label', placeholder);
+  input.oninput = run;
+  box.append(icon('search', 18), input);
+  parent.append(box);
+  return input;
+}
+// Le bouton de la zone de saisie : les émojis, et les GIF s'ils sont possibles.
+let pickerPage = 'emoji';
+$('btn-emoji').onclick = (ev) => openPicker(ev, (menu) => {
+  const page = el('div', 'pk-page'), gifs = !!GIPHY_KEY && !!S.perms.upload;
+  const show = (name) => {
+    pickerPage = name;
+    page.textContent = '';
+    if (name === 'gif') buildGifPicker(page); else buildEmojiPicker(page, insertEmoji);
+    for (const b of pill.children) b.classList.toggle('on', b.dataset.page === name);
+  };
+  const pill = el('div', 'pk-switch');
+  for (const [name, label] of [['emoji', 'Émojis'], ['gif', 'GIF']]) {
+    const b = el('button', '', name === 'gif' ? 'GIF' : ''); b.type = 'button'; b.title = label; b.dataset.page = name;
+    if (name === 'emoji') b.append(icon('mood', 19));
+    b.onclick = (e) => { e.stopPropagation(); show(name); };
+    pill.append(b);
+  }
+  menu.append(page);
+  if (gifs) menu.append(pill);
+  show(gifs ? pickerPage : 'emoji');
+});
+// Sélecteur d'émojis ; `pick` reçoit l'émoji choisi.
+function buildEmojiPicker(menu, pick) {
+  const known = new Map(EMOJI_TABLE.map((e) => [e[1], e]));
+  const recent = store.get('emojis', []).map((c) => known.get(c)).filter(Boolean);
+  const all = [['recent', 'Récents', recent], ...EMOJI_SECTIONS.map(([glyph, name, cats]) => [glyph, name, EMOJI_TABLE.filter((e) => cats.includes(e[0]))])];
+  const body = el('div', 'pk-body');
+  let heads = [];
+  const fill = () => {
+    const words = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const groups = words.length ? [['', 'Résultats', EMOJI_TABLE.filter((e) => words.every((w) => e[4].includes(w)))]] : all;
+    body.textContent = '';
+    heads = groups.map(([, name, list]) => {
+      if (!list.length) return null;
+      const section = el('section', 'pk-section'), grid = el('div', 'pk-emojis');
+      // Hauteur estimée d'une rubrique pas encore dessinée.
+      section.style.containIntrinsicSize = `auto ${28 + Math.ceil(list.length / 9) * 38}px`;
+      for (const e of list) { const b = el('button', '', e[1]); b.type = 'button'; b.title = e[2]; b.dataset.e = e[1]; grid.append(b); }
+      section.append(el('div', 'pk-head', name), grid);
+      body.append(section);
+      return section;
+    });
+    if (!body.childElementCount) body.append(el('div', 'empty', 'Aucun émoji ne correspond.'));
+    body.scrollTop = 0;
+    mark();
+  };
+  const mark = () => {
+    if (heads.length < 2) return setTab(-1);
+    let on = heads.findIndex(Boolean);
+    heads.forEach((h, i) => { if (h && h.offsetTop <= body.scrollTop + 6) on = i; });
+    setTab(on);
+  };
+  const setTab = iconTabs(menu, all, (i) => {
+    if (search.value) { search.value = ''; fill(); }
+    if (heads[i]) { heads[i].scrollIntoView({ block: 'start' }); setTab(i); }
+  });
+  const search = searchBox(menu, 'Rechercher un émoji', fill);
+  body.onscroll = mark;
+  body.onclick = (e) => { const b = e.target.closest('button'); if (b) { e.stopPropagation(); pick(b.dataset.e); } };
+  menu.append(body);
   fill();
-  if (!touchInput) search.focus();
+  requestAnimationFrame(mark); // les hauteurs ne sont connues qu'une fois affiché
+  if (!touchInput) setTimeout(() => search.focus(), 0);
 }
 
 // --- GIF : recherche sur GIPHY. Rien n'est demandé à GIPHY avant l'ouverture de ce panneau,
 // et le GIF choisi est envoyé comme un fichier : ceux qui le reçoivent ne contactent pas GIPHY.
 const GIPHY_KEY = (document.querySelector('meta[name="zogmate-giphy"]') || {}).content || '';
 const giphyUrl = (u) => { try { const x = new URL(u); return x.protocol === 'https:' && (x.hostname === 'giphy.com' || x.hostname.endsWith('.giphy.com')) ? x.href : null; } catch { return null; } };
-$('btn-gif').hidden = !GIPHY_KEY;
-$('btn-gif').onclick = (ev) => openPicker(ev, (menu) => {
-  const search = el('input'); search.type = 'search'; search.placeholder = 'Rechercher sur GIPHY';
-  const grid = el('div', 'gif-grid');
-  const credit = el('div', 'gif-credit', 'Powered by GIPHY');
-  let timer = 0, run = 0, sending = false;
+const GIF_TOPICS = [['trending', 'Tendances', ''], ['laugh', 'Rire', 'mort de rire'], ['sad', 'Triste', 'triste'], ['love', 'Amour', 'amour'], ['thumb', 'Bravo', 'bravo'], ['sport', 'Sport', 'sport'], ['tv', 'Séries et films', 'série tv']];
+const GIF_PAGE = 24, GIF_MOST = 144;
+function buildGifPicker(menu) {
+  let topic = 0, timer = 0, run = 0, sending = false, loading = false, done = false, offset = 0;
+  const seen = new Set();
+  const body = el('div', 'pk-body pk-gifs');
+  const setTab = iconTabs(menu, GIF_TOPICS, (i) => { topic = i; search.value = ''; restart(); });
+  const search = searchBox(menu, 'Rechercher des GIF via GIPHY', () => { clearTimeout(timer); timer = setTimeout(restart, 450); });
+  menu.append(body, el('div', 'gif-credit', 'Powered by GIPHY'));
+  const note = (text) => { body.textContent = ''; body.append(el('div', 'empty', text)); };
+  const restart = () => {
+    clearTimeout(timer);
+    setTab(search.value.trim() ? -1 : topic);
+    run++; offset = 0; done = loading = false; seen.clear();
+    note('Recherche…');
+    load();
+  };
   const load = async () => {
-    const mine = ++run;
-    const q = search.value.trim().slice(0, 50);
-    const common = `api_key=${encodeURIComponent(GIPHY_KEY)}&limit=24&rating=pg-13&bundle=messaging_non_clips`;
-    const lang = (navigator.language || 'fr').slice(0, 2);
-    const url = q ? `https://api.giphy.com/v1/gifs/search?${common}&q=${encodeURIComponent(q)}&lang=${lang}` : `https://api.giphy.com/v1/gifs/trending?${common}`;
-    grid.textContent = '';
-    grid.append(el('div', 'empty', 'Recherche…'));
+    if (loading || done) return;
+    loading = true;
+    const mine = run, first = offset === 0;
+    const q = (search.value.trim() || GIF_TOPICS[topic][2]).slice(0, 50);
+    const common = `api_key=${encodeURIComponent(GIPHY_KEY)}&limit=${GIF_PAGE}&offset=${offset}&rating=pg-13&bundle=messaging_non_clips`;
+    const url = q ? `https://api.giphy.com/v1/gifs/search?${common}&q=${encodeURIComponent(q)}&lang=fr` : `https://api.giphy.com/v1/gifs/trending?${common}`;
     let data;
     try {
       const res = await fetch(url);
-      if (res.status === 429) throw new Error('trop de recherches pour l\'instant, réessayez dans quelques minutes');
+      if (res.status === 429) throw new Error("trop de recherches pour l'instant, réessayez dans quelques minutes");
       if (!res.ok) throw new Error('GIPHY a refusé la recherche');
       data = (await res.json()).data || [];
     } catch (e) {
       if (mine !== run) return;
-      grid.textContent = '';
-      grid.append(el('div', 'empty', `Recherche impossible : ${e.message}.`));
+      done = true; loading = false;
+      if (first) note(`Recherche impossible : ${e.message}.`);
       return;
     }
     if (mine !== run) return;
-    grid.textContent = '';
-    if (!data.length) grid.append(el('div', 'empty', 'Aucun GIF trouvé.'));
-    for (const g of data) {
-      const im = g.images || {};
-      const pick = (...names) => { for (const n of names) { const u = im[n] && giphyUrl(im[n].url); if (u) return u; } return null; };
-      const full = pick('downsized', 'fixed_height', 'fixed_width');
-      const preview = pick('fixed_width_small', 'fixed_width_downsampled', 'fixed_width');
-      const still = pick('fixed_width_small_still', 'fixed_width_still') || preview;
-      if (!full || !preview) continue;
-      const b = el('button'); b.type = 'button'; b.title = String(g.title || 'Envoyer ce GIF').slice(0, 80);
-      const img = el('img'); img.loading = 'lazy'; img.alt = ''; img.src = still; img.referrerPolicy = 'no-referrer';
-      b.onmouseenter = () => { img.src = preview; };
-      b.onmouseleave = () => { img.src = still; };
-      b.onclick = async (e) => {
-        e.stopPropagation();
-        if (sending) return;
-        sending = true; b.classList.add('busy');
-        try {
-          const blob = await (await fetch(full, { referrerPolicy: 'no-referrer' })).blob();
-          if (blob.size > 12 * 1024 * 1024) throw new Error('GIF trop volumineux');
-          const id = String(g.id || 'gif').replace(/[^a-z0-9]/gi, '').slice(0, 40);
-          uploadFile(new File([blob], `giphy-${id}.gif`, { type: 'image/gif' }));
-          closeMenu();
-        } catch (err) {
-          toast(`GIF non envoyé : ${err.message}.`, { error: true });
-        }
-        sending = false; b.classList.remove('busy');
-      };
-      b.append(img);
-      grid.append(b);
-    }
+    if (first) body.textContent = '';
+    offset += GIF_PAGE;
+    done = data.length < GIF_PAGE / 2 || offset >= GIF_MOST;
+    loading = false;
+    for (const g of data) if (!seen.has(g.id)) { seen.add(g.id); const b = tile(g); if (b) body.append(b); }
+    if (!body.childElementCount) note('Aucun GIF trouvé.');
+    else if (body.scrollHeight <= body.clientHeight + 40) load();
   };
-  search.oninput = () => { clearTimeout(timer); timer = setTimeout(load, 450); };
-  search.onclick = (e) => e.stopPropagation();
-  menu.append(search, grid, credit);
-  load();
-  if (!touchInput) search.focus();
-});
+  const tile = (g) => {
+    const im = g.images || {};
+    const pick = (...names) => { for (const n of names) { const u = im[n] && giphyUrl(im[n].url); if (u) return u; } return null; };
+    const full = pick('downsized', 'fixed_height', 'fixed_width');
+    const preview = pick('fixed_width_downsampled', 'fixed_width', 'fixed_width_small');
+    const still = pick('fixed_width_still', 'fixed_width_small_still') || preview;
+    if (!full || !preview) return null;
+    const b = el('button'); b.type = 'button'; b.title = String(g.title || 'Envoyer ce GIF').slice(0, 80);
+    const size = im.fixed_width || {};
+    b.style.setProperty('--r', Math.max(0.6, Math.min(2.4, (+size.width || 1) / (+size.height || 1))));
+    // Au doigt il n'y a pas de survol : l'image est animée d'emblée.
+    const img = el('img'); img.loading = 'lazy'; img.alt = ''; img.src = touchInput ? preview : still; img.referrerPolicy = 'no-referrer';
+    if (!touchInput) { b.onmouseenter = () => { img.src = preview; }; b.onmouseleave = () => { img.src = still; }; }
+    b.onclick = async (e) => {
+      e.stopPropagation();
+      if (sending) return;
+      sending = true; b.classList.add('busy');
+      try {
+        const blob = await (await fetch(full, { referrerPolicy: 'no-referrer' })).blob();
+        if (blob.size > 12 * 1024 * 1024) throw new Error('GIF trop volumineux');
+        const id = String(g.id || 'gif').replace(/[^a-z0-9]/gi, '').slice(0, 40);
+        uploadFile(new File([blob], `giphy-${id}.gif`, { type: 'image/gif' }));
+        closeMenu();
+      } catch (err) {
+        toast(`GIF non envoyé : ${err.message}.`, { error: true });
+      }
+      sending = false; b.classList.remove('busy');
+    };
+    b.append(img);
+    return b;
+  };
+  body.onscroll = () => { if (body.scrollTop + body.clientHeight > body.scrollHeight - 220) load(); };
+  restart();
+  if (!touchInput) setTimeout(() => search.focus(), 0);
+}
 $('chat-input').oninput = () => { const area = $('chat-input'); $('btn-send').classList.toggle('ready', !!area.value.trim()); grow(area); };
 
 // --- Fichiers : bouton, collage, ou glisser-déposer n'importe où dans la fenêtre ------------
@@ -3047,7 +3507,6 @@ function uploadFile(file) {
   xhr.onerror = () => { line.remove(); toast(`Envoi de ${file.name} interrompu.`, { error: true }); };
   xhr.send(file);
 }
-$('btn-file').onclick = () => $('file-input').click();
 $('file-input').onchange = (e) => { for (const f of e.target.files) uploadFile(f); e.target.value = ''; };
 addEventListener('paste', (e) => {
   if ($('app').hidden || !e.clipboardData) return;
@@ -3275,7 +3734,9 @@ function setTalking(id, on) {
   if (on) S.talking.add(id); else S.talking.delete(id);
   const av = $('av-' + id);
   if (av) av.classList.toggle('talk', on);
-  if (id === S.me) { const mine = $('me-avatar').firstChild; if (mine) mine.classList.toggle('talk', on); }
+  const face = $('lv-' + id);
+  if (face) face.classList.toggle('talk', on);
+  if (id === S.me) { const mine = $('me-avatar').firstChild; if (mine) mine.classList.toggle('talk', on); $('dock-mic').classList.toggle('talk', on); }
 }
 
 function onVoice(data) {
@@ -3320,8 +3781,8 @@ function applyVolumes() {
 async function startAudio() {
   if (!audio) {
     audio = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
-    master = audio.createGain();
-    master.connect(audio.destination);
+    exit = audio.createGain(); exit.connect(audio.destination);
+    master = audio.createGain(); master.connect(exit);
     voices = audio.createGain(); voices.connect(master);
     worklets = audio.audioWorklet.addModule('worklet.js').then(() => { audioReady = true; });
     worklets.catch(() => {});
@@ -3337,7 +3798,7 @@ async function startMic() {
     return false;
   }
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1, ...(route.input ? { deviceId: { ideal: route.id } } : {}) } });
     await worklets;
     const src = audio.createMediaStreamSource(stream);
     const node = new AudioWorkletNode(audio, 'zog-capture', { numberOfInputs: 1, numberOfOutputs: 1 });
@@ -3377,6 +3838,7 @@ async function startMic() {
       };
     });
     S.micOk = true;
+    noteRoute(stream);
     return true;
   } catch (e) {
     toast(`Micro indisponible (${e.name === 'NotAllowedError' ? 'autorisation refusée' : e.message}). Vous pouvez écouter et écrire.`, { error: true });
@@ -3392,6 +3854,87 @@ function stopMic() {
   flagQueue.length = 0;
   talking = false;
 }
+
+// --- Sortie du son : haut-parleur, écouteur, casque ---------------------------------------------
+// Sur Android, la sortie suit le micro choisi : le navigateur les présente comme
+// des micros (« Speakerphone », « Headset earpiece »…). Ailleurs, la sortie se
+// choisit directement, quand le navigateur le permet.
+const ANDROID = /Android/.test(navigator.userAgent);
+const ROUTES = { none: ['speaker', 'Haut-parleur'], speaker: ['speaker', 'Haut-parleur'], earpiece: ['earpiece', 'Écouteur'], bluetooth: ['headset', 'Bluetooth'], wired: ['headset', 'Casque'], other: ['volume', 'Sortie'] };
+let route = { kind: 'none', id: '' }, sinkTag = null;
+function routeKind(label) {
+  if (/speaker|haut-parleur/i.test(label)) return 'speaker';
+  if (/earpiece|receiver|écouteur|iphone/i.test(label)) return 'earpiece';
+  if (/bluetooth|airpods|buds/i.test(label)) return 'bluetooth';
+  return /wired|usb|headset|headphone|casque/i.test(label) ? 'wired' : 'other';
+}
+async function listRoutes() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return [];
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  if (ANDROID) return devices.filter((d) => d.kind === 'audioinput' && d.label && routeKind(d.label) !== 'other').map((d) => ({ kind: routeKind(d.label), id: d.deviceId, input: true, label: d.label }));
+  if (!(audio && audio.setSinkId) && !HTMLMediaElement.prototype.setSinkId) return [];
+  const list = devices.filter((d) => d.kind === 'audiooutput' && d.label && d.deviceId !== 'communications').map((d) => ({ kind: routeKind(d.label), id: d.deviceId === 'default' ? '' : d.deviceId, label: d.label }));
+  // iPhone : le haut-parleur est la sortie par défaut, il n'est pas dans la liste.
+  if (IOS && list.length && !list.some((r) => r.kind === 'speaker')) list.unshift({ kind: 'speaker', id: '', label: 'Haut-parleur' });
+  return list;
+}
+// La sortie qu'Android a choisie tout seul, lue sur le micro ouvert.
+async function noteRoute(stream) {
+  if (IOS && route.kind === 'none') route = { kind: 'speaker', id: '' };
+  if (ANDROID) {
+    const id = stream.getAudioTracks()[0].getSettings().deviceId;
+    const now = (await listRoutes().catch(() => [])).find((r) => r.id === id);
+    if (now) route = now;
+  }
+  renderDock();
+}
+async function setRoute(r) {
+  if (r.input) {
+    route = r;
+    if (mic) { stopMic(); if (!(await startMic())) { S.muted = true; pushState(); } }
+  } else if (audio.setSinkId) await audio.setSinkId(r.id);
+  else {
+    if (!sinkTag) {
+      const out = audio.createMediaStreamDestination();
+      sinkTag = new Audio();
+      sinkTag.srcObject = out.stream;
+      if (navigator.audioSession) navigator.audioSession.type = 'play-and-record';
+      await sinkTag.play();
+      try { await sinkTag.setSinkId(r.id); } catch (e) { sinkTag.pause(); sinkTag = null; throw e; }
+      exit.disconnect(); exit.connect(out);
+    } else await sinkTag.setSinkId(r.id);
+  }
+  route = r;
+  renderDock();
+}
+async function chooseRoute() {
+  try {
+    await startAudio();
+    let list = await listRoutes();
+    // Les noms ne sont donnés qu'une fois le micro autorisé.
+    if (!list.length && !mic && await startMic()) list = await listRoutes();
+    if (list.length < 2) return toast("Ce navigateur ne laisse pas choisir la sortie du son. Utilisez les réglages de son du téléphone.", { long: true });
+    const go = (r) => setRoute(r).then(() => toast(`Son sur : ${r.kind === 'other' ? r.label : ROUTES[r.kind][1].toLowerCase()}.`), () => toast('Le téléphone a refusé ce changement de sortie.', { error: true }));
+    const pair = list.length === 2 && list.find((r) => r.kind === 'speaker') && list.find((r) => r.kind !== 'speaker');
+    // Deux sorties : un appui passe de l'une à l'autre.
+    if (pair) return go(route.kind === 'speaker' ? pair : list.find((r) => r.kind === 'speaker'));
+    openMenu({ clientX: 0, clientY: innerHeight }, (m) => {
+      m.title('Où entendre le son ?');
+      for (const r of list) m.item(ANDROID ? ROUTES[r.kind][1] : r.label, () => go(r), { icon: ROUTES[r.kind][0], checked: route.kind !== 'none' && r.id === route.id });
+    });
+  } catch {
+    toast('Impossible de lire les sorties audio de cet appareil.', { error: true });
+  }
+}
+// Casque retiré : on revient à la sortie que le téléphone choisit.
+if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange', async () => {
+  if (route.kind === 'none') return;
+  const list = await listRoutes().catch(() => []);
+  if (list.some((r) => r.id === route.id)) return;
+  route = { kind: 'none', id: '' };
+  if (!ANDROID) { try { if (audio.setSinkId) await audio.setSinkId(''); else if (sinkTag) await sinkTag.setSinkId(''); } catch { /* déjà revenu */ } }
+  renderDock();
+});
 
 function onMicFrame(frame, rms) {
   const db = 20 * Math.log10(Math.max(rms, 1e-6));
@@ -3459,6 +4002,7 @@ function renderButtons() {
   mic2.title = micBtn.title;
   mic2.classList.toggle('off', S.muted);
   $('ptt-touch').hidden = S.settings.mode !== 'ptt';
+  renderDock();
   const hint = $('ptt-hint');
   hint.hidden = S.settings.mode !== 'ptt';
   hint.textContent = `Maintenir « ${S.settings.pttKey} » ou ce bouton pour parler`;
@@ -3574,16 +4118,16 @@ function openSettings() {
     const thr = field(`Sensibilité de la détection (${S.settings.threshold} dB)`, el('input'));
     thr.type = 'range'; thr.min = -70; thr.max = -10; thr.value = S.settings.threshold;
     const ptt = field('Touche pour parler (cliquer puis appuyer sur une touche ; la page doit être au premier plan)', el('input'));
-    ptt.readOnly = true; ptt.value = S.settings.pttKey;
+    ptt.parentElement.classList.add('keys'); ptt.readOnly = true; ptt.value = S.settings.pttKey;
     ptt.onkeydown = (e) => { e.preventDefault(); e.stopPropagation(); ptt.value = keyName(e); apply(); };
     const wsp = field('Touche pour répondre à qui vient de me chuchoter : une, ou deux ensemble (Retour arrière pour aucune)', comboInput(S.settings.replyKey, () => {
       if (usesTalkKey(wsp.combo)) { toast('Cette touche sert déjà à parler : choisissez-en une autre.', { error: true }); wsp.combo = wsp.value = ''; }
       if (wsp.combo) saveWhisperKey('', wsp.combo);
       apply(); drawKeys(); drawActs();
     }));
-    wsp.placeholder = 'aucune';
+    wsp.placeholder = 'aucune'; wsp.parentElement.classList.add('keys');
     // Les personnes qui ont leur propre touche.
-    const people = el('div', 'whisper-keys');
+    const people = el('div', 'whisper-keys keys');
     const drawKeys = () => {
       people.textContent = '';
       for (const [identity, k] of Object.entries(S.whisperKeys)) {
@@ -3595,7 +4139,7 @@ function openSettings() {
       if (!people.childElementCount) people.append(el('div', 'muted small', "Pour chuchoter à quelqu'un, donnez-lui une touche : clic droit sur cette personne, « Touche pour chuchoter… »."));
     };
     drawKeys();
-    const acts = el('div', 'shortcuts');
+    const acts = el('div', 'shortcuts keys');
     const drawActs = () => {
       acts.textContent = '';
       for (const [name, label] of SHORTCUTS) {
@@ -3610,7 +4154,7 @@ function openSettings() {
       }
     };
     drawActs();
-    card.append(people, el('div', 'strong', 'Raccourcis'), el('div', 'muted small', 'Une touche, ou deux ensemble, quand la page est au premier plan. Retour arrière pour aucune.'), acts);
+    card.append(people, el('div', 'strong keys', 'Raccourcis'), el('div', 'muted small keys', 'Une touche, ou deux ensemble, quand la page est au premier plan. Retour arrière pour aucune.'), acts);
     const vol = field(`Volume général (${S.settings.volume} %)`, el('input'));
     vol.type = 'range'; vol.min = 0; vol.max = 200; vol.value = S.settings.volume; vol.id = 'set-volume';
     const all = field(`Volume de toutes les voix (${S.settings.voices} %)`, el('input'));
@@ -3673,7 +4217,7 @@ function onPerson(node, u) {
     if (Date.now() - movedAt < DOUBLE_CLICK) return;
     const twice = lastPerson.id === u.id && Date.now() - lastPerson.at < DOUBLE_CLICK;
     lastPerson = twice ? { id: 0, at: 0 } : { id: u.id, at: Date.now() };
-    if (twice && u.id !== S.me) { closeCard(); openDm(u.id); setNav(false); } else showCard(u.identity, u.nickname, node);
+    if (twice && u.id !== S.me) { closeCard(); openDm(u.id); } else showCard(u.identity, u.nickname, node);
   };
 }
 
@@ -3763,7 +4307,7 @@ function profileView(identity, fallback) {
     slide.append(icon('volume', 17), vol, shown);
     body.append(slide);
     const talk = el('button', 'primary with-icon'); talk.append(icon('mail', 16), 'Message');
-    talk.onclick = () => { closeCard(); openDm(u.id); setNav(false); };
+    talk.onclick = () => { closeCard(); openDm(u.id); };
     row.append(talk);
     if (S.perms.poke) {
       const b = el('button', 'with-icon'); b.append(icon('poke', 16), 'Poke');
@@ -3908,6 +4452,7 @@ let frameChain = Promise.resolve();
 function watch(id) {
   if (S.watching) send({ ScreenWatch: { client: S.watching, watch: false } });
   S.watching = id;
+  minimize(false);
   const c = S.clients.get(id);
   $('viewer-title').textContent = `Écran de ${c ? c.nickname : ''}`;
   $('viewer').hidden = false;
@@ -3929,6 +4474,8 @@ function renderAudience() {
 function closeViewer() {
   if (S.watching) send({ ScreenWatch: { client: S.watching, watch: false } });
   S.watching = 0;
+  minimize(false);
+  setFull(false);
   $('viewer').hidden = true;
   if (document.fullscreenElement) document.exitFullscreen();
   if (!$('app').hidden) renderTree();
@@ -3939,16 +4486,17 @@ let viewerRect = store.get('viewerRect', null);
 function placeViewer() {
   const box = $('viewer');
   if (box.hidden) return;
-  const small = innerWidth <= 640;
-  const wide = small ? innerWidth - 16 : Math.min(640, innerWidth * 0.5);
-  const r = viewerRect || { w: wide, h: wide * 0.5625 + 40, x: innerWidth - wide - (small ? 8 : 24), y: small ? 58 : 64 };
+  // Au téléphone, l'image a sa place en haut des deux vues (style.css).
+  if (phone()) { box.style.cssText = ''; return; }
+  const wide = Math.min(640, innerWidth * 0.5);
+  const r = viewerRect || { w: wide, h: wide * 0.5625 + 40, x: innerWidth - wide - 24, y: 64 };
   const w = Math.max(240, Math.min(r.w, innerWidth - 8)), h = Math.max(170, Math.min(r.h, innerHeight - 8));
   const x = Math.max(4, Math.min(r.x, innerWidth - w - 4)), y = Math.max(4, Math.min(r.y, innerHeight - h - 4));
   Object.assign(box.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
 }
 function dragViewer(handle, move) {
   handle.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || e.target.closest('button') || document.fullscreenElement) return;
+    if (e.button !== 0 || e.target.closest('button') || isFull() || phone()) return;
     e.preventDefault();
     const b = $('viewer').getBoundingClientRect(), from = { x: b.x, y: b.y, w: b.width, h: b.height };
     handle.setPointerCapture(e.pointerId);
@@ -3965,7 +4513,86 @@ dragViewer($('viewer-bar'), (f, dx, dy) => ({ x: f.x + dx, y: f.y + dy }));
 dragViewer($('viewer-grip'), (f, dx, dy) => ({ w: Math.min(f.w + dx, innerWidth - f.x - 4), h: Math.min(f.h + dy, innerHeight - f.y - 4) }));
 addEventListener('resize', placeViewer);
 $('viewer-close').onclick = closeViewer;
-$('viewer-full').onclick = () => (document.fullscreenElement ? document.exitFullscreen() : $('viewer').requestFullscreen());
+// Plein écran. L'iPhone ne sait pas le faire pour une page : l'image occupe
+// alors tout l'écran, tournée sur le côté si le téléphone est debout.
+function setFull(on) {
+  const box = $('viewer');
+  if (on && box.requestFullscreen) {
+    box.requestFullscreen().then(() => (screen.orientation && screen.orientation.lock ? screen.orientation.lock('landscape') : 0)).catch(() => {});
+    return;
+  }
+  if (!on && document.fullscreenElement) document.exitFullscreen();
+  box.classList.toggle('full', on);
+  showFull();
+}
+const isFull = () => !!document.fullscreenElement || $('viewer').classList.contains('full');
+function showFull() {
+  setIcon($('viewer-full'), isFull() ? 'fullscreenExit' : 'fullscreen', 20);
+  $('viewer-full').title = isFull() ? 'Quitter le plein écran' : 'Plein écran';
+  placeViewer();
+}
+document.addEventListener('fullscreenchange', showFull);
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('viewer').classList.contains('full')) setFull(false); });
+$('viewer-full').onclick = () => setFull(!isFull());
+// Au doigt, les commandes s'effacent après un instant ; toucher l'image les remontre.
+let toolsTimer = 0;
+$('viewer').addEventListener('pointerdown', () => {
+  $('viewer').classList.add('awake');
+  clearTimeout(toolsTimer);
+  toolsTimer = setTimeout(() => $('viewer').classList.remove('awake'), 3500);
+});
+
+// Réduit : une bulle qui flotte, avec l'image en direct. On la déplace, un clic rouvre.
+let mini = false, bubbleAt = store.get('bubbleAt', null), bubbleDrawn = 0;
+function minimize(on) {
+  mini = on && !!S.watching;
+  if (mini) setFull(false);
+  $('viewer').hidden = mini || !S.watching;
+  $('bubble').hidden = !mini;
+  if (mini) { const c = S.clients.get(S.watching); $('bubble').title = `Écran de ${c ? c.nickname : ''} : cliquez pour rouvrir`; bubbleDrawn = 0; drawBubble(); placeBubble(); }
+  else placeViewer();
+  if (S.clients.has(S.me)) renderLive();
+}
+function drawBubble() {
+  if (!mini || performance.now() - bubbleDrawn < 400) return;
+  bubbleDrawn = performance.now();
+  const from = $('screen'), to = $('bubble-screen'), side = Math.min(from.width, from.height);
+  if (!side) return;
+  to.getContext('2d').drawImage(from, (from.width - side) / 2, (from.height - side) / 2, side, side, 0, 0, to.width, to.height);
+}
+function placeBubble() {
+  const box = $('bubble');
+  if (box.hidden) return;
+  const w = box.offsetWidth, low = phone() ? 92 : 78;
+  const at = bubbleAt || { x: innerWidth - w - 18, y: innerHeight - w - low };
+  box.style.left = Math.max(6, Math.min(at.x, innerWidth - w - 6)) + 'px';
+  box.style.top = Math.max(6, Math.min(at.y, innerHeight - w - 6)) + 'px';
+}
+$('bubble').onpointerdown = (e) => {
+  if (e.button !== 0) return;
+  const box = $('bubble'), r = box.getBoundingClientRect();
+  let moved = false;
+  box.setPointerCapture(e.pointerId);
+  box.onpointermove = (m) => {
+    const dx = m.clientX - e.clientX, dy = m.clientY - e.clientY;
+    if (!moved && Math.hypot(dx, dy) < 6) return;
+    moved = true;
+    bubbleAt = { x: r.x + dx, y: r.y + dy };
+    placeBubble();
+  };
+  box.onpointerup = box.onpointercancel = (up) => {
+    box.onpointermove = box.onpointerup = box.onpointercancel = null;
+    if (moved) store.set('bubbleAt', bubbleAt);
+    else if (up.type === 'pointerup') minimize(false);
+  };
+};
+$('bubble').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); minimize(false); } };
+$('bubble').oncontextmenu = (e) => {
+  e.preventDefault();
+  openMenu(e, (m) => { m.item('Rouvrir', () => minimize(false), { icon: 'fullscreen' }); m.item('Ne plus regarder', closeViewer, { icon: 'close', cls: 'danger' }); });
+};
+addEventListener('resize', placeBubble);
+$('viewer-min').onclick = () => minimize(true);
 $('screen').ondblclick = $('viewer-full').onclick;
 
 function onScreen(data) {
@@ -3990,6 +4617,7 @@ function onScreen(data) {
     if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; $('viewer-quality').textContent = `${width} × ${height}`; $('viewer-quality').title = 'Image reçue. La qualité est choisie par la personne qui partage.'; }
     const ctx = canvas.getContext('2d');
     rects.forEach((r, k) => { ctx.drawImage(bitmaps[k], r.x, r.y); bitmaps[k].close(); });
+    drawBubble();
   }).catch(() => {});
 }
 
@@ -4006,13 +4634,14 @@ setIcon($('btn-settings'), 'settings', 20);
 setIcon($('btn-quit'), 'leave', 20);
 setIcon($('btn-people'), 'people', 20);
 setIcon($('btn-info'), 'info', 20);
-setIcon($('btn-nav'), 'menu', 20);
-setIcon($('btn-file'), 'attach', 20);
+setIcon($('btn-nav'), 'back', 22);
+setIcon($('btn-plus'), 'add', 22);
 setIcon($('btn-emoji'), 'mood', 21);
 setIcon($('btn-marks'), 'recent', 20);
 setIcon($('btn-send'), 'send', 20);
 setIcon($('btn-rename'), 'edit', 17);
 setIcon($('viewer-close'), 'close');
+setIcon($('viewer-min'), 'minimize');
 setIcon($('viewer-full'), 'fullscreen', 20);
 $('btn-rename').onclick = renameDialog;
 $('me-name').onclick = renameDialog;

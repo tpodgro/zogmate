@@ -1,11 +1,12 @@
 //! Client automatique pour les démonstrations et les tests manuels :
-//! `cargo run --example bot -- 127.0.0.1 Alice [--share] [--share-sound] [--file chemin] [--say "texte"] [--channel Nom] [--mute] [--deaf]`
+//! `cargo run --example bot -- 127.0.0.1 Alice [--share] [--share-sound] [--file chemin] [--say "texte"] [--channel Nom] [--mute] [--deaf] [--card poll|event] [--vote N]`
 
 use std::sync::Arc;
 use std::time::Duration;
 use zogmate_client::audio::{AudioOptions, Controls, TransmitMode};
 use zogmate_client::screen::ShareOptions;
 use zogmate_client::session::{Command, ConnectParams, Event, Session};
+use zogmate_proto::card::{CardBody, Meeting, Poll};
 use zogmate_proto::{ChatTarget, ClientMsg, ServerMsg};
 
 fn main() {
@@ -45,6 +46,7 @@ fn main() {
         follow: Arc::new(|_| {}),
     });
     let mut channel = 0;
+    let mut me = String::new();
     loop {
         match s.events.recv_timeout(Duration::from_secs(3600)) {
             Ok(Event::Server(ServerMsg::Welcome {
@@ -58,6 +60,8 @@ fn main() {
                     .find(|c| c.id == your_id)
                     .map(|c| c.channel)
                     .unwrap_or(1);
+                let mine = clients.iter().find(|c| c.id == your_id);
+                me = mine.map(|c| c.identity.clone()).unwrap_or_default();
                 // `--channel Nom` : rejoint ce canal avant de parler.
                 if let Some(wanted) = value("--channel")
                     && let Some(c) = channels.iter().find(|c| c.name == wanted)
@@ -97,6 +101,34 @@ fn main() {
                         }
                     });
                 }
+                if let Some(kind) = value("--card") {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_secs());
+                    let body = if kind == "poll" {
+                        CardBody::Poll(Poll {
+                            question: "On joue à quoi ce soir ? 🎮".into(),
+                            answers: ["Rocket League 🚗", "Valheim", "Among Us 🔪"]
+                                .map(String::from)
+                                .into(),
+                            multiple: false,
+                            duration: 24 * 3600,
+                        })
+                    } else {
+                        CardBody::Event(Meeting {
+                            name: "Soirée raclette 🧀".into(),
+                            about: "Chacun apporte un truc, je m'occupe du fromage.".into(),
+                            start: now + 26 * 3600,
+                            end: now + 30 * 3600,
+                            place: "Chez Lucie".into(),
+                        })
+                    };
+                    s.msg(ClientMsg::ChatCard {
+                        target: ChatTarget::Channel(channel),
+                        body,
+                        marks,
+                    });
+                }
                 if let Some(path) = value("--file") {
                     s.send(Command::SendFile {
                         target: ChatTarget::Channel(channel),
@@ -131,6 +163,20 @@ fn main() {
                 if c.sharing && c.nickname != nick && flag("--watch") =>
             {
                 s.send(Command::Watch(c.id));
+            }
+            // `--vote N` : répond N à chaque sondage ou évènement.
+            Ok(Event::Server(ServerMsg::Cards(list))) => {
+                let Some(n) = value("--vote").and_then(|v| v.parse().ok()) else {
+                    continue;
+                };
+                for (id, card) in list {
+                    if card.choices_of(&me).is_empty() {
+                        s.msg(ClientMsg::Vote {
+                            id,
+                            choices: vec![n],
+                        });
+                    }
+                }
             }
             Ok(Event::Disconnected { reason }) => {
                 println!("{nick} déconnecté : {reason}");

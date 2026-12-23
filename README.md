@@ -30,6 +30,10 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   personnelle, **réactions par émoji** sur les messages, **modification** et
   suppression de ses messages (et suppression de ceux des autres pour la
   modération), Maj+Entrée pour aller à la ligne.
+- **Sondages et évènements** : le bouton « + » de la zone de saisie envoie des
+  fichiers, crée un sondage (2 à 10 réponses, choix multiple, durée) ou un
+  évènement (date, heure, lieu, « Je participe »). Le canal est prévenu quand
+  l'évènement commence.
 - **Taguer quelqu'un** : tapez `@` et choisissez son pseudo. La personne est
   prévenue par un son et une notification, même si elle est dans un autre
   canal (sauf si ce canal lui est fermé).
@@ -66,7 +70,9 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   autre canal, sans le rejoindre ni y être entendu (pratique pendant un
   stream).
 - **Streams d'un autre canal** : un partage d'écran se regarde sans rejoindre
-  son canal, dans une fenêtre flottante qu'on déplace, agrandit et ferme.
+  son canal, dans une fenêtre flottante qu'on déplace, agrandit et ferme. Le
+  bouton « − » la réduit en une bulle qui garde l'image en direct : un clic la
+  rouvre. Celui qui partage peut changer de canal sans couper son partage.
 - **Poke** : attire l'attention de quelqu'un (son, bannière, fenêtre qui
   tremble). Le petit mot peut être **lu à voix haute** chez lui, avec la voix
   que vous choisissez. Réglable par rôle, et chacun peut refuser les pokes ou
@@ -122,9 +128,10 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   installer, à l'adresse `https://adresse-du-serveur:9987`. La page reprend
   l'interface de l'application : mêmes panneaux, mêmes menus, mêmes thèmes,
   mêmes gestes (voix, chat, fichiers, amis, modération, visionnage des
-  partages d'écran). Sur téléphone, la discussion prend tout l'écran, les
-  canaux et les membres s'ouvrent dans des tiroirs et les menus montent du
-  bas de l'écran.
+  partages d'écran). Sur téléphone, la voix passe d'abord : qui est là, qui
+  parle, les partages à regarder, puis les canaux. Une barre en bas garde sous
+  le pouce le micro, le son, le haut-parleur, la discussion et toutes les
+  autres fonctions.
 - **Amis sans compte** : chaque ordinateur a un tag unique, du type
   `TOMAZKI#EUW99`. Ajoutez vos amis, voyez quand ils se connectent et sur quel
   serveur vous les avez vus pour la dernière fois. Avec son **code ami**, vous
@@ -252,9 +259,13 @@ un autre a été allumé dans les deux heures qui précèdent.
 Le serveur intègre une page web : `https://adresse:9987`. Elle fonctionne avec
 Chrome, Edge et Firefox récents (le micro passe par WebCodecs).
 
-La page s'adapte aux téléphones : un appui sur un canal le rejoint, un appui
-sur une personne ouvre son menu, un appui long sur un canal ouvre ses options,
-et un grand bouton « Maintenir pour parler » remplace la touche du clavier.
+La page s'adapte aux téléphones, debout ou couchés : un appui sur un canal le
+rejoint, la bulle à côté de son nom ouvre sa discussion, un appui sur une
+personne ouvre sa carte, un appui long ouvre les options, et un grand bouton
+« Maintenir pour parler » remplace la touche du clavier. Le bouton
+« Haut-parleur » passe du haut-parleur à l'écouteur ou au casque quand le
+navigateur le permet (Chrome sur Android, Safari depuis iOS 26). Le bouton
+« retour » du téléphone revient à l'accueil sans couper la conversation.
 L'écran reste allumé pendant la connexion. Un téléphone qui met le navigateur
 en arrière-plan coupe le micro de la page : c'est une limite des navigateurs
 mobiles, la page se reconnecte au retour.
@@ -531,6 +542,9 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - Un message éphémère disparaît du serveur et des écrans, mais personne ne
   peut empêcher quelqu'un de l'avoir copié, photographié ou enregistré avant.
   « Sensible » cache un contenu à l'affichage : le serveur, lui, le connaît.
+- Sondages, évènements et partage gardé en changeant de canal demandent un
+  serveur 0.16 ou plus récent. Une application plus ancienne lit un résumé du
+  sondage ou de l'évènement, sans pouvoir répondre.
 - Voir qui regarde un partage d'écran demande un serveur 0.15 ou plus récent.
   Le soundboard des versions 0.13 et 0.14 n'existe plus : un serveur 0.15 le
   coupe aussi pour les applications plus anciennes.
