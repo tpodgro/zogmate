@@ -127,17 +127,10 @@ honnêtement :
 
 **What's new in this version**
 
-> MICROPHONE: a short calibration sets your microphone so that everyone is heard
-> at about the same level.
-> RECONNECTION: when a server restarts, you come back to the same channel.
-> YOUR LOOK: pick the colour of your nickname and badge, with letters or an
-> emoji. Every role can have its own icon.
-> STREAMS: a glowing frame in full screen reminds you it is someone else's
-> screen. One button turns it off.
-> UNREAD MESSAGES: highlighted until you have seen them, with a dot next to the
-> channel name.
-> BLOCKING: right-click someone to block their pokes or their whispers.
-> UPDATES: installed while the app is open, after a short warning.
+> MICROPHONE CALIBRATION: now listens to your voice only and stays careful. If
+> your level is already right, nothing changes. Compare with and without, and
+> decide.
+> STREAMS: the full-screen frame is now a soft glow, without an outline.
 
 **Product features**
 
@@ -210,19 +203,9 @@ open source, team chat
 
 **Nouveautés de cette version**
 
-> MICRO : un court calibrage règle votre micro pour que tout le monde
-> s'entende à peu près au même niveau.
-> RECONNEXION : quand un serveur redémarre, vous revenez dans le même canal.
-> APPARENCE : choisissez la couleur de votre pseudo et de votre pastille, avec
-> des lettres ou un émoji. Chaque rôle peut avoir son icône.
-> STREAMS : un halo en plein écran rappelle que c'est l'écran de quelqu'un
-> d'autre. Un bouton l'éteint.
-> MESSAGES NON LUS : surlignés jusqu'à ce que vous les ayez vus, avec un point à
-> côté du nom du canal.
-> BLOCAGE : clic droit sur quelqu'un pour bloquer ses pokes ou ses
-> chuchotements.
-> MISES À JOUR : installées même si l'app est ouverte, après un court
-> avertissement.
+> CALIBRAGE DU MICRO : il n'écoute plus que votre voix et reste prudent. Si votre
+> niveau est déjà bon, rien ne change. Comparez avec et sans, puis choisissez.
+> STREAMS : le contour en plein écran devient une lueur diffuse.
 
 **Fonctionnalités**
 
