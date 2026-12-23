@@ -1229,10 +1229,13 @@ pub struct Decoded {
     rects: Vec<(usize, usize, usize, usize, Vec<u8>)>,
 }
 
+/// Au-delà de la 8K, une image reçue est refusée : elle remplirait la mémoire.
+const MAX_PIXELS: usize = 50_000_000;
+
 /// Décode les JPEG d'une image (coûteux : à appeler hors du thread réseau).
 pub fn decode(frame: &ScreenFrame) -> Result<Decoded> {
     let (width, height) = (frame.width as usize, frame.height as usize);
-    if width == 0 || height == 0 || width > 16384 || height > 16384 {
+    if width == 0 || height == 0 || width > 16384 || height > 16384 || width * height > MAX_PIXELS {
         bail!("dimensions invalides");
     }
     let area = frame

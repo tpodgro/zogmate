@@ -606,12 +606,40 @@ pub enum SoundRef {
     Custom(u32),
 }
 
+/// Caractères invisibles qui trompent l'œil : ils inversent le sens de lecture
+/// (« photo\u{202e}gnp.exe » s'affiche « photoexe.png ») ou se glissent dans un
+/// pseudo pour imiter quelqu'un. Le liant des émojis composés reste permis.
+pub fn is_deceptive(c: char) -> bool {
+    matches!(
+        c,
+        '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}'
+    )
+}
+
+/// Nettoie un message : mêmes pièges, mais les retours à la ligne et les
+/// tabulations restent.
+pub fn clean_message(text: &str, max: usize) -> String {
+    let keep = |c: &char| matches!(c, '\n' | '\t') || !(c.is_control() || is_deceptive(*c));
+    let text: String = text.chars().filter(keep).take(max).collect();
+    text.trim().to_string()
+}
+
+/// Ce fichier s'ouvre-t-il sans danger ? Seulement des images, sons, vidéos,
+/// PDF et textes, d'après l'extension : c'est elle que Windows regarde, pas le
+/// type annoncé par l'expéditeur.
+pub fn opens_safely(name: &str) -> bool {
+    !matches!(
+        guess_mime(name),
+        "application/octet-stream" | "application/zip"
+    )
+}
+
 /// Nettoie un texte libre : longueur limitée, pas de caractère de contrôle
 /// (les retours à la ligne restent).
 pub fn clean_text(text: &str, max: usize) -> String {
     let text: String = text
         .chars()
-        .filter(|c| *c == '\n' || !c.is_control())
+        .filter(|c| *c == '\n' || !(c.is_control() || is_deceptive(*c)))
         .take(max)
         .collect();
     text.trim().to_string()
@@ -1423,7 +1451,8 @@ pub fn sanitize_filename(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or("");
     let cleaned: String = base
         .chars()
-        .filter(|c| !c.is_control() && !matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*'))
+        .filter(|c| !c.is_control() && !is_deceptive(*c))
+        .filter(|c| !matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*'))
         .take(120)
         .collect();
     let cleaned = cleaned.trim().trim_matches('.').to_string();
@@ -1629,7 +1658,7 @@ pub fn ct_eq(a: &str, b: &str) -> bool {
 pub fn sanitize_name(s: &str, max_chars: usize) -> Option<String> {
     let cleaned: String = s
         .chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| !c.is_control() && !is_deceptive(*c))
         .take(max_chars)
         .collect();
     let cleaned = cleaned.trim().to_string();
@@ -1648,6 +1677,34 @@ pub fn seq_diff(a: u16, b: u16) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deceptive_text_is_cleaned() {
+        assert_eq!(sanitize_filename("photo\u{202e}gnp.exe"), "photognp.exe");
+        assert_eq!(sanitize_name("Tho\u{200b}mas", 32).unwrap(), "Thomas");
+        assert_eq!(sanitize_name("👨\u{200d}👩", 32).unwrap(), "👨\u{200d}👩");
+        assert_eq!(clean_message(" a\u{202e}\0b\n\tc ", 99), "ab\n\tc");
+        for name in ["a.png", "b.MP4", "c.pdf", "d.txt"] {
+            assert!(opens_safely(name), "{name}");
+        }
+        for name in [
+            "a.exe",
+            "b.png.exe",
+            "c.bat",
+            "d.lnk",
+            "e.hta",
+            "f.js",
+            "g.html",
+            "h.svg",
+            "i.docm",
+            "j.zip",
+            "k",
+            "l.url",
+            "m.scr",
+        ] {
+            assert!(!opens_safely(name), "{name}");
+        }
+    }
 
     #[test]
     fn tags_are_stable_and_readable() {

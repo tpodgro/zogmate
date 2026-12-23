@@ -1554,7 +1554,7 @@ impl Server {
         let topic: String = topic
             .trim()
             .chars()
-            .filter(|c| !c.is_control())
+            .filter(|c| !c.is_control() && !zogmate_proto::is_deceptive(*c))
             .take(200)
             .collect();
         let mut st = self.lock();
@@ -1825,8 +1825,7 @@ impl Server {
         marks: Marks,
         card: Option<CardBody>,
     ) -> Res {
-        let text: String = text.chars().take(MAX_CHAT).collect();
-        let text = text.trim().to_string();
+        let text = zogmate_proto::clean_message(text, MAX_CHAT);
         if text.is_empty() && file.is_none() {
             return Ok(());
         }
@@ -2053,8 +2052,7 @@ impl Server {
 
     /// Change le texte d'un de ses messages.
     pub fn edit_message(&self, actor: ClientId, id: u64, text: &str) -> Res {
-        let text: String = text.chars().take(MAX_CHAT).collect();
-        let text = text.trim().to_string();
+        let text = zogmate_proto::clean_message(text, MAX_CHAT);
         let mut st = self.lock();
         let Some(a) = st.clients.get_mut(&actor) else {
             return Ok(());

@@ -437,11 +437,12 @@ pub async fn store_upload<R: tokio::io::AsyncRead + Unpin>(
         .filter(|c| c.is_ascii_graphic())
         .take(80)
         .collect();
-    // Le type vient de l'extension : on ne fait pas confiance à celui annoncé.
+    // Le type vient de l'extension. Celui annoncé ne sert que sans extension :
+    // un programme ne doit pas pouvoir se faire passer pour une image.
     let guessed = zogmate_proto::guess_mime(&name);
     let info = FileInfo {
         id: file_id,
-        mime: if guessed == "application/octet-stream" && !mime.is_empty() {
+        mime: if !name.contains('.') && !mime.is_empty() {
             mime
         } else {
             guessed.into()

@@ -925,7 +925,11 @@ impl App {
             }
             Event::DownloadDone { id, file, path } => {
                 self.transfers.remove(&id);
-                match self.downloads.remove(&path) {
+                let purpose = self.downloads.remove(&path);
+                if matches!(purpose, Some(Purpose::Open | Purpose::Save) | None) {
+                    mark_from_internet(&path);
+                }
+                match purpose {
                     Some(Purpose::Image(fid)) => {
                         let state = match pictures::Picture::from_file(&path) {
                             Some(picture) => ImgState::Ready(Box::new(picture)),
@@ -1816,6 +1820,11 @@ impl App {
         if !zogmate_proto::valid_file_id(&file.id) {
             return;
         }
+        // Un programme déguisé (type annoncé faux) ne se lance jamais d'ici.
+        if !safe_to_open(file) {
+            self.save_file(file);
+            return;
+        }
         let path = Self::cache_path(file);
         if path.exists() {
             if let Err(e) = open::that(&path) {
@@ -1866,7 +1875,9 @@ impl App {
             Err(e) => {
                 // Format que le lecteur intégré ne connaît pas : lecteur du système.
                 tracing::info!("lecteur intégré : {e:#}");
-                if let Err(e) = open::that(path) {
+                if !safe_to_open(file) {
+                    self.save_file(file);
+                } else if let Err(e) = open::that(path) {
                     self.toast(tf!("Impossible d'ouvrir {} : {}", file.name, e), true);
                 }
             }
@@ -1874,11 +1885,15 @@ impl App {
     }
 
     fn save_file(&mut self, file: &FileInfo) {
-        let Some(dest) = rfd::FileDialog::new().set_file_name(&file.name).save_file() else {
+        let Some(dest) = rfd::FileDialog::new()
+            .set_file_name(zogmate_proto::sanitize_filename(&file.name))
+            .save_file()
+        else {
             return;
         };
         // Déjà là : inutile de la redemander au serveur.
         if std::fs::copy(Self::cache_path(file), &dest).is_ok() {
+            mark_from_internet(&dest);
             self.toast(tf!("« {} » enregistré.", file.name), false);
             return;
         }
@@ -4831,11 +4846,17 @@ enum Action {
 /// défaut. Tout le reste (exécutables, scripts, archives…) doit être
 /// enregistré explicitement : on n'exécute jamais un fichier reçu.
 fn safe_to_open(f: &FileInfo) -> bool {
-    f.mime.starts_with("image/")
-        || f.mime.starts_with("video/")
-        || f.mime.starts_with("audio/")
-        || f.mime == "application/pdf"
-        || f.mime == "text/plain"
+    zogmate_proto::opens_safely(&f.name)
+}
+
+/// Marque un fichier reçu comme venant d'Internet : Windows prévient alors
+/// avant de lancer un programme, et Office l'ouvre en lecture protégée.
+fn mark_from_internet(path: &std::path::Path) {
+    if cfg!(windows) {
+        let mut stream = path.as_os_str().to_owned();
+        stream.push(":Zone.Identifier");
+        let _ = std::fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n");
+    }
 }
 
 enum FileAct {

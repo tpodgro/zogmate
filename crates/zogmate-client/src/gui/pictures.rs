@@ -119,7 +119,7 @@ impl Picture {
         ) {
             (w, h) = (h, w);
         }
-        (w > 0 && h > 0).then(|| Self {
+        fits(w, h).then(|| Self {
             source,
             animated,
             max: if animated { MAX_ANIMATED } else { MAX_SIDE },
@@ -309,8 +309,18 @@ fn blur(source: &Source) -> Option<egui::ColorImage> {
 }
 
 /// L'image dans le bon sens, réduite à `max` de côté.
+/// Un fichier de quelques octets peut annoncer une image immense, qui
+/// remplirait la mémoire une fois décodée.
+fn fits(w: u32, h: u32) -> bool {
+    w > 0 && h > 0 && u64::from(w) * u64::from(h) <= 100_000_000
+}
+
 fn upright(source: &Source, max: u32) -> Option<image::DynamicImage> {
     let mut decoder = source.open().ok()?.into_decoder().ok()?;
+    let (w, h) = decoder.dimensions();
+    if !fits(w, h) {
+        return None;
+    }
     let orientation = decoder.orientation().ok();
     let mut img = image::DynamicImage::from_decoder(decoder).ok()?;
     if img.width().max(img.height()) > max {

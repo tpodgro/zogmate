@@ -136,6 +136,9 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   supplémentaires créés en **dupliquant** un rôle existant.
 - **Sécurité** : tout est chiffré (TLS 1.3), identité du serveur vérifiée,
   identité de chaque utilisateur par clé (pas de mot de passe à voler).
+- **Tchat sans danger** : un message reste toujours du texte, le code envoyé
+  s'affiche mais ne s'exécute jamais. Un programme reçu ne se lance pas depuis
+  Zogmate : il s'enregistre, et Windows prévient avant de l'ouvrir.
 - **Depuis un navigateur** : vos amis peuvent rejoindre le serveur sans rien
   installer, à l'adresse `https://adresse-du-serveur:9987`. La page reprend
   l'interface de l'application : mêmes panneaux, mêmes menus, mêmes thèmes,
