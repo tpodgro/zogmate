@@ -127,14 +127,14 @@ honnêtement :
 
 **What's new in this version**
 
-> STREAMS: drag a stream out of the app to get a real window you can put on
-> another monitor, with its own full screen.
-> CHAT: select text to style it (bold, underline, strikethrough, code, quote,
-> text and background colors) or use the new formatting menu, code blocks
-> colored automatically with a Copy button, images open larger inside the app,
-> and messages up to 8,000 characters.
-> BROWSER: your friends can now share their screen from the web page too.
-> SOUND: a new sound tells you when you are disconnected from a server.
+> PERMISSIONS: 29 separate rights per role, which each channel can change for
+> itself. Private channels only let in the roles and people you choose.
+> CHANNEL ADMINS: let someone manage one channel, with no role on the server.
+> SETTINGS: user, server and channel settings redesigned, clearer and sorted by
+> topic.
+> STREAMS: zoom with the mouse wheel and drag to move around.
+> SOUND: no notification sound while your sound is off, while you share your
+> screen or while another app is in full screen. Each can be turned off.
 
 **Product features**
 
@@ -207,14 +207,15 @@ open source, team chat
 
 **Nouveautés de cette version**
 
-> STREAMS : glissez un stream hors de l'application pour en faire une vraie
-> fenêtre, à poser sur un autre écran, avec son propre plein écran.
-> TCHAT : sélectionnez du texte pour le mettre en forme (gras, souligné, barré,
-> code, citation, couleurs) ou ouvrez le nouveau menu de style, code coloré
-> automatiquement avec un bouton Copier, images agrandies dans l'application,
-> messages jusqu'à 8 000 caractères.
-> NAVIGATEUR : vos amis peuvent aussi partager leur écran depuis la page web.
-> SON : un nouveau son prévient quand vous êtes déconnecté d'un serveur.
+> DROITS : 29 droits séparés par rôle, que chaque canal peut changer chez lui.
+> Un canal privé ne laisse entrer que les rôles et les personnes choisis.
+> ADMINS DE CANAL : confiez un canal à quelqu'un, sans rôle sur le serveur.
+> RÉGLAGES : fenêtres utilisateur, serveur et canal refaites, plus claires et
+> rangées par thème.
+> STREAMS : zoomez avec la molette et glissez pour vous déplacer.
+> SONS : pas de son de notification quand votre son est coupé, quand vous
+> partagez votre écran ou quand une application est en plein écran. Chaque
+> option peut être désactivée.
 
 **Fonctionnalités**
 
