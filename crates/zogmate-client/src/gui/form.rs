@@ -17,7 +17,7 @@ pub struct Page {
 
 pub type Section<'a> = (&'a str, Vec<Page>);
 
-const SIDE: f32 = 208.0;
+const SIDE: f32 = 236.0;
 const FOOT: f32 = 58.0;
 
 /// Ce que demande la barre du bas.

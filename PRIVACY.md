@@ -56,6 +56,16 @@ ce que vous lui demandez de faire :
   distribuée. Seul le détenteur du code, ou de la clé de votre compte, peut
   les lire.
 
+- **Ce que garde un serveur** : ses messages de canal, avec leurs fichiers, et une
+  sauvegarde par jour de ses données pendant sept jours. Un message supprimé est
+  retiré de l'historique et des sauvegardes, et son fichier est effacé. Les messages
+  privés ne sont pas gardés. La personne qui héberge le serveur peut changer ces durées.
+- **Signaler un problème** : l'application tient un petit journal technique
+  (`zogmate.log`, à côté de vos réglages) et la page web en garde un en mémoire. Le
+  rapport est préparé sur votre appareil, sans message, adresse IP ni mot de passe, et
+  les noms connus y sont masqués. Il n'est envoyé nulle part : vous le relisez et vous
+  choisissez à qui le donner.
+
 Vos réglages, votre liste d'amis et votre clé d'identité restent sur votre
 ordinateur (`%APPDATA%\Zogmate` sous Windows). L'installeur n'envoie rien ;
 la désinstallation se fait depuis « Applications installées » de Windows ou

@@ -16,7 +16,7 @@ use zogmate_proto::rights::{self, Access, ChannelAccess, Rights};
 use zogmate_proto::{
     BanInfo, Banner, BannerRef, ChannelExtra, ChannelId, ChannelInfo, ChannelRule, ChannelSilence,
     ChatMessage, ChatTarget, ClientId, ClientInfo, CustomRole, FIRST_CUSTOM_ROLE, Look, MAX_CHAT,
-    MAX_CHAT_OLD, Marks, Permissions, Profile, Role, RoleKey, RolePerms, ScreenStreamHeader,
+    MAX_SEARCH, Marks, Permissions, Profile, Role, RoleKey, RolePerms, ScreenStreamHeader,
     ServerMsg, ServerSettings, StreamResponse, TwitchLink, VoiceUp, ct_eq, sanitize_name,
 };
 
@@ -28,6 +28,15 @@ pub const MAX_CHANNEL_NAME: usize = 40;
 /// Texte envoyé d'un coup avec l'historique d'un canal : au-delà, les plus
 /// anciens messages restent sur le serveur (une trame tient dans 1 Mo).
 const MAX_HISTORY_TEXT: usize = 600 * 1024;
+/// Messages envoyés à l'ouverture d'un canal, puis à chaque fois qu'on remonte.
+const HISTORY_PAGE: usize = 100;
+/// Résultats d'une recherche envoyés d'un coup.
+const SEARCH_PAGE: usize = 50;
+/// Messages parcourus d'affilée par une recherche avant de laisser passer la
+/// voix, qui attend le même verrou.
+const SEARCH_STEP: usize = 500;
+/// Longueur d'un message épinglé, en caractères.
+const MAX_PIN: usize = 2000;
 /// Images en attente par spectateur avant de sauter jusqu'à la prochaine image clé.
 const VIEWER_QUEUE: usize = 8;
 /// Anti-flood du chat : rafale de 6 messages puis 1 message par seconde.
@@ -40,6 +49,8 @@ const VOICE_PER_SEC: u32 = 120;
 struct Viewer {
     tx: mpsc::Sender<Bytes>,
     synced: bool,
+    /// Sait lire le H.264.
+    h264: bool,
 }
 
 struct Share {
@@ -48,9 +59,23 @@ struct Share {
     ctrl: mpsc::Sender<StreamResponse>,
     reader: Option<tokio::task::AbortHandle>,
     last_key_request: Option<Instant>,
+    /// Ce qu'on a dit à celui qui partage : le H.264 est-il permis ? `None` :
+    /// son application ne connaît pas la question.
+    h264: Option<bool>,
 }
 
 impl Share {
+    /// Le H.264 n'est permis que si tous ceux qui regardent le lisent. Prévient
+    /// celui qui partage quand cela change.
+    fn choose_codec(&mut self) {
+        let all = self.viewers.values().all(|v| v.h264);
+        if self.h264.is_some_and(|h| h != all)
+            && self.ctrl.try_send(StreamResponse::H264(all)).is_ok()
+        {
+            self.h264 = Some(all);
+        }
+    }
+
     fn request_keyframe(&mut self) {
         if self
             .last_key_request
@@ -86,6 +111,8 @@ struct Client {
     share_window: Instant,
     /// Page web qui joue aussi le son des partages (les anciennes l'ignorent).
     hears_shares: bool,
+    /// Sait lire les partages en H.264.
+    h264: bool,
     share: Option<Share>,
     /// Son partage emporte les voix de son canal.
     share_voices: bool,
@@ -122,21 +149,6 @@ impl Client {
     }
 }
 
-/// Protocole des réactions, du chuchotement et de l'écoute ouverte.
-const V9: u32 = 9;
-/// Protocole de la modification, des messages épinglés, de la lecture d'un
-/// canal sans y entrer et de la personnalisation.
-const V10: u32 = 10;
-/// Protocole des profils, et des descriptions de canaux.
-const V11: u32 = 11;
-/// Protocole des canaux sans messages ou sans voix, et des partages regardés
-/// depuis un autre canal.
-const V12: u32 = 12;
-/// Protocole de la liste de ceux qui regardent un partage.
-const V13: u32 = 13;
-/// Protocole des sondages, des évènements, et du partage d'écran qui suit celui
-/// qui change de canal.
-const V14: u32 = 14;
 /// Protocole des droits précis et de l'accès réglé canal par canal.
 const V16: u32 = 16;
 /// Protocole des icônes de rôles et des apparences.
@@ -145,6 +157,8 @@ const V17: u32 = 17;
 const V18: u32 = 18;
 /// Chaînes Twitch.
 const V19: u32 = 19;
+/// Protocole de la recherche, de l'historique à la demande et du H.264.
+const V20: u32 = 20;
 
 /// Qui voit un message.
 enum Seen {
@@ -291,16 +305,12 @@ impl Inner {
 /// Un message épinglé n'est montré que par son début : cinquante messages au
 /// plus long ne tiendraient pas dans une trame.
 fn short_pin(mut m: ChatMessage) -> ChatMessage {
-    if let Some((end, _)) = m.text.char_indices().nth(MAX_CHAT_OLD) {
+    if let Some((end, _)) = m.text.char_indices().nth(MAX_PIN) {
         m.text.truncate(end);
     }
     m
 }
 
-/// Ce que lit un client trop ancien à la place d'un contenu sensible.
-const SENSITIVE: &str = "[Contenu sensible : mettez Zogmate à jour pour le voir]";
-/// Ajouté à un sondage ou à un évènement pour un client trop ancien.
-const OLD_CARD: &str = "\n[Mettez Zogmate à jour pour répondre]";
 const NO_SERVER: &str = "votre rôle ne peut pas modifier le serveur";
 const NO_LINKS: &str = "votre rôle ne permet pas d'envoyer de lien ici";
 const NO_TEXT: &str = "les messages sont désactivés dans ce canal";
@@ -818,9 +828,7 @@ impl Server {
             for channel in lost {
                 c.reading.remove(&channel);
                 c.unlocked.remove(&channel);
-                if c.protocol >= V10 {
-                    Self::send_to(c, &ServerMsg::ReadEnded { channel });
-                }
+                Self::send_to(c, &ServerMsg::ReadEnded { channel });
             }
         }
         Self::check_listeners_locked(st);
@@ -1157,7 +1165,7 @@ impl Server {
         };
         Self::broadcast_locked(&st, &ServerMsg::ClientJoined(info.clone()));
         if key >= FIRST_CUSTOM_ROLE {
-            Self::broadcast_since(&st, V11, &ServerMsg::RoleKeys(vec![(id, key)]));
+            Self::broadcast_locked(&st, &ServerMsg::RoleKeys(vec![(id, key)]));
         }
         let now_i = Instant::now();
         st.clients.insert(
@@ -1175,6 +1183,7 @@ impl Server {
                 share_count: 0,
                 share_window: now_i,
                 hears_shares: false,
+                h264: false,
                 share: None,
                 share_voices: false,
                 leave_reason: None,
@@ -1211,88 +1220,73 @@ impl Server {
             Self::broadcast_since(&st, V16, &Self::muzzled_msg(&st));
         }
         let default = st.default_channel;
-        let mut out = vec![welcome];
-        if protocol >= V14 {
-            out.push(ServerMsg::Cards(Vec::new()));
+        let mut out = vec![welcome, ServerMsg::Cards(Vec::new()), self.extras_msg(&st)];
+        let pins = st.store.pins(store::GLOBAL).into_iter().map(short_pin);
+        let pins: Vec<ChatMessage> = pins.collect();
+        out.extend(Self::traits_msgs(&st, &pins));
+        out.push(ServerMsg::Pins {
+            channel: None,
+            messages: pins,
+        });
+        if protocol >= V20 {
+            out.extend(Self::older_msgs(&st, None, None));
         }
-        if protocol >= V10 {
-            out.push(self.extras_msg(&st));
-            let pins = st.store.pins(store::GLOBAL).into_iter().map(short_pin);
-            let pins: Vec<ChatMessage> = pins.collect();
-            out.extend(Self::traits_msgs(&st, protocol, &pins));
-            out.push(ServerMsg::Pins {
-                channel: None,
-                messages: Self::veiled(&st, protocol, pins),
-            });
-        }
-        out.extend(Self::history_msgs(&st, default, protocol));
-        if protocol >= V9 {
-            out.push(Self::open_channels_msg(&st));
-            for c in st.clients.values() {
-                if let Some(ch) = c.listening {
-                    out.push(ServerMsg::Listening {
-                        client: c.info.id,
-                        channel: Some(ch),
-                    });
-                }
-            }
-        }
-        if protocol >= V11 {
-            let profiles: Vec<Profile> = st.store.profiles().cloned().collect();
-            out.extend(
-                profiles
-                    .chunks(100)
-                    .map(|p| ServerMsg::Profiles(p.to_vec())),
-            );
-            for c in st.channels.values().filter(|c| !c.about.is_empty()) {
-                out.push(ServerMsg::ChannelAbout {
-                    channel: c.info.id,
-                    about: c.about.clone(),
+        out.extend(Self::history_msgs(&st, default));
+        out.push(Self::open_channels_msg(&st));
+        for c in st.clients.values() {
+            if let Some(ch) = c.listening {
+                out.push(ServerMsg::Listening {
+                    client: c.info.id,
+                    channel: Some(ch),
                 });
             }
-            out.push(ServerMsg::CustomRoles(st.store.custom_roles().to_vec()));
-            let keys = st.clients.values().filter(|c| c.key >= FIRST_CUSTOM_ROLE);
-            out.push(ServerMsg::RoleKeys(
-                keys.map(|c| (c.info.id, c.key)).collect(),
-            ));
-            out.push(Self::rules_msg(&st));
-            out.push(Self::afk_msg(&st));
-            if protocol >= V12 {
-                out.push(Self::silences_msg(&st));
-            }
-            if protocol >= V13 {
-                out.extend(st.clients.values().filter_map(Self::viewers_msg));
-            }
-            if protocol >= V16 {
-                out.push(self.role_rights_msg(&st));
-                out.push(Self::accesses_msg(&st));
-                out.push(Self::muzzled_msg(&st));
-            }
-            if protocol >= V17 {
-                out.push(ServerMsg::RoleIcons(st.store.role_icons()));
-                let looks: Vec<Look> = st.store.looks().cloned().collect();
-                out.extend(looks.chunks(200).map(|l| ServerMsg::Looks(l.to_vec())));
-            }
-            if protocol >= V18 {
-                out.push(Self::voiced_shares_msg(&st));
-            }
-            if protocol >= V19 {
-                let links = st.store.twitch().map(|(identity, channel)| TwitchLink {
-                    identity: identity.into(),
-                    channel: channel.into(),
-                });
-                let links: Vec<TwitchLink> = links.collect();
-                // Même vide, elle dit que ce serveur connaît Twitch.
-                out.push(ServerMsg::TwitchLive(st.twitch_live.clone()));
-                out.extend(links.chunks(200).map(|l| ServerMsg::Twitch(l.to_vec())));
-            }
-            // En dernier : le client sait alors tout du serveur. Le soundboard
-            // n'existe plus, les versions qui l'ont encore le voient coupé.
-            out.push(ServerMsg::Soundboard {
-                enabled: false,
-                sounds: Vec::new(),
+        }
+        let profiles: Vec<Profile> = st.store.profiles().cloned().collect();
+        out.extend(
+            profiles
+                .chunks(100)
+                .map(|p| ServerMsg::Profiles(p.to_vec())),
+        );
+        for c in st.channels.values().filter(|c| !c.about.is_empty()) {
+            out.push(ServerMsg::ChannelAbout {
+                channel: c.info.id,
+                about: c.about.clone(),
             });
         }
+        out.push(ServerMsg::CustomRoles(st.store.custom_roles().to_vec()));
+        let keys = st.clients.values().filter(|c| c.key >= FIRST_CUSTOM_ROLE);
+        out.push(ServerMsg::RoleKeys(
+            keys.map(|c| (c.info.id, c.key)).collect(),
+        ));
+        out.push(Self::rules_msg(&st));
+        out.push(Self::afk_msg(&st));
+        out.push(Self::silences_msg(&st));
+        out.extend(st.clients.values().filter_map(Self::viewers_msg));
+        if protocol >= V16 {
+            out.push(self.role_rights_msg(&st));
+            out.push(Self::accesses_msg(&st));
+            out.push(Self::muzzled_msg(&st));
+        }
+        if protocol >= V17 {
+            out.push(ServerMsg::RoleIcons(st.store.role_icons()));
+            let looks: Vec<Look> = st.store.looks().cloned().collect();
+            out.extend(looks.chunks(200).map(|l| ServerMsg::Looks(l.to_vec())));
+        }
+        if protocol >= V18 {
+            out.push(Self::voiced_shares_msg(&st));
+        }
+        if protocol >= V19 {
+            let links = st.store.twitch().map(|(identity, channel)| TwitchLink {
+                identity: identity.into(),
+                channel: channel.into(),
+            });
+            let links: Vec<TwitchLink> = links.collect();
+            // Même vide, elle dit que ce serveur connaît Twitch.
+            out.push(ServerMsg::TwitchLive(st.twitch_live.clone()));
+            out.extend(links.chunks(200).map(|l| ServerMsg::Twitch(l.to_vec())));
+        }
+        // En dernier : le client sait alors tout du serveur.
+        out.push(ServerMsg::Described { reserved: [0; 2] });
         Ok((id, out))
     }
 
@@ -1361,9 +1355,8 @@ impl Server {
             if let Some(c) = st.clients.get_mut(&id) {
                 c.listening = None;
             }
-            Self::broadcast_since(
+            Self::broadcast_locked(
                 st,
-                V9,
                 &ServerMsg::Listening {
                     client: id,
                     channel: None,
@@ -1381,18 +1374,12 @@ impl Server {
     pub fn set_whisper(&self, id: ClientId, target: Option<ClientId>) -> Res {
         let mut st = self.lock();
         let known = target.filter(|&t| t != id && st.clients.contains_key(&t));
-        let old = st.clients.get(&id).is_some_and(|c| c.protocol < V11);
-        if known != target && old {
-            return Err("destinataire du chuchotement inconnu".into());
-        }
         // Une réponse à chaque demande, même si la personne vient de partir :
         // le client attend de savoir à qui va sa voix.
         let target = known;
         if let Some(c) = st.clients.get_mut(&id) {
             c.whisper = target;
-            if c.protocol >= V11 {
-                Self::send_to(c, &ServerMsg::WhisperTo { target });
-            }
+            Self::send_to(c, &ServerMsg::WhisperTo { target });
         }
         Ok(())
     }
@@ -1410,7 +1397,7 @@ impl Server {
         ch.open = open;
         let permanent = ch.info.permanent;
         let msg = Self::open_channels_msg(&st);
-        Self::broadcast_since(&st, V9, &msg);
+        Self::broadcast_locked(&st, &msg);
         Self::check_listeners_locked(&mut st);
         if permanent {
             Self::save_layout_locked(&mut st);
@@ -1457,9 +1444,8 @@ impl Server {
                 }
             }
         }
-        Self::broadcast_since(
+        Self::broadcast_locked(
             &st,
-            V9,
             &ServerMsg::Listening {
                 client: id,
                 channel,
@@ -1468,63 +1454,33 @@ impl Server {
         Ok(())
     }
 
-    /// Historique d'un canal, suivi de ce que ce client sait en afficher :
-    /// réactions, messages modifiés et messages épinglés.
-    fn history_msgs(st: &Inner, channel: ChannelId, protocol: u32) -> Vec<ServerMsg> {
+    /// Ce qu'on reçoit en ouvrant un canal : ses derniers messages et ceux qui
+    /// y sont épinglés.
+    fn history_msgs(st: &Inner, channel: ChannelId) -> Vec<ServerMsg> {
         let key = Self::channel_key(st, channel);
         // Les numéros de canaux changent d'un démarrage à l'autre.
         let here = |mut m: ChatMessage| {
             m.target = ChatTarget::Channel(channel);
             m
         };
-        let mut messages: Vec<ChatMessage> = st.store.history(&key).into_iter().map(here).collect();
-        let mut room = MAX_HISTORY_TEXT;
-        let kept = messages.iter().rev().take_while(|m| {
-            let fits = m.text.len() <= room;
-            room = room.saturating_sub(m.text.len());
-            fits
+        let (messages, _) = st.store.history(&key, None, HISTORY_PAGE, MAX_HISTORY_TEXT);
+        let messages = messages.into_iter().map(here).collect();
+        let mut out = Self::archived_msgs(st, messages, |messages| ServerMsg::History {
+            channel,
+            messages,
         });
-        let kept = kept.count();
-        messages.drain(..messages.len() - kept);
-        let mut out = Vec::new();
-        let marks = Self::traits_msgs(st, protocol, &messages);
-        if protocol >= V10 {
-            let pins = st.store.pins(&key).into_iter().map(here).map(short_pin);
-            let pins: Vec<ChatMessage> = pins.collect();
-            out.extend(Self::traits_msgs(st, protocol, &pins));
-            out.push(ServerMsg::Pins {
-                channel: Some(channel),
-                messages: Self::veiled(st, protocol, pins),
-            });
-            let ids: Vec<u64> = messages
-                .iter()
-                .map(|m| m.id)
-                .filter(|&id| st.store.is_edited(id))
-                .collect();
-            if !ids.is_empty() {
-                out.push(ServerMsg::Edited { ids });
-            }
-        }
-        if protocol >= V9 {
-            for m in &messages {
-                let list = st.store.reactions(m.id);
-                if !list.is_empty() {
-                    out.push(ServerMsg::Reactions {
-                        id: m.id,
-                        reactions: list,
-                    });
-                }
-            }
-        }
-        let messages = Self::veiled(st, protocol, messages);
-        out.insert(0, ServerMsg::History { channel, messages });
-        out.splice(0..0, marks);
+        let pins = st.store.pins(&key).into_iter().map(here).map(short_pin);
+        let pins: Vec<ChatMessage> = pins.collect();
+        out.extend(Self::traits_msgs(st, &pins));
+        out.push(ServerMsg::Pins {
+            channel: Some(channel),
+            messages: pins,
+        });
         out
     }
 
-    /// Ce que ces messages ont de particulier, pour les clients qui savent
-    /// l'afficher.
-    fn marks_msg(st: &Inner, protocol: u32, messages: &[ChatMessage]) -> Option<ServerMsg> {
+    /// Messages éphémères ou sensibles de cette liste.
+    fn marks_msg(st: &Inner, messages: &[ChatMessage]) -> Option<ServerMsg> {
         let now = now();
         let marks: Vec<(u64, Marks)> = messages
             .iter()
@@ -1538,54 +1494,216 @@ impl Server {
                 (id, marks)
             })
             .collect();
-        (protocol >= V12 && !marks.is_empty()).then_some(ServerMsg::Marked(marks))
+        (!marks.is_empty()).then_some(ServerMsg::Marked(marks))
     }
 
     /// Ce qu'il faut savoir de ces messages avant de les recevoir : marques,
     /// sondages et évènements.
-    fn traits_msgs(st: &Inner, protocol: u32, messages: &[ChatMessage]) -> Vec<ServerMsg> {
-        let mut out: Vec<ServerMsg> = Self::marks_msg(st, protocol, messages)
-            .into_iter()
+    fn traits_msgs(st: &Inner, messages: &[ChatMessage]) -> Vec<ServerMsg> {
+        let mut out: Vec<ServerMsg> = Self::marks_msg(st, messages).into_iter().collect();
+        let cards: Vec<(u64, Card)> = messages
+            .iter()
+            .filter_map(|m| Some((m.id, st.store.card(m.id)?.clone())))
             .collect();
-        if protocol >= V14 {
-            let cards: Vec<(u64, Card)> = messages
-                .iter()
-                .filter_map(|m| Some((m.id, st.store.card(m.id)?.clone())))
-                .collect();
-            // Dix par dix : un sondage très suivi porte beaucoup de pseudos.
-            out.extend(cards.chunks(10).map(|c| ServerMsg::Cards(c.to_vec())));
+        // Dix par dix : un sondage très suivi porte beaucoup de pseudos.
+        out.extend(cards.chunks(10).map(|c| ServerMsg::Cards(c.to_vec())));
+        out
+    }
+
+    /// Messages archivés à envoyer : ce qu'ils ont de particulier, la liste
+    /// elle-même (`wrap`), puis lesquels ont été modifiés et leurs réactions.
+    fn archived_msgs(
+        st: &Inner,
+        messages: Vec<ChatMessage>,
+        wrap: impl FnOnce(Vec<ChatMessage>) -> ServerMsg,
+    ) -> Vec<ServerMsg> {
+        let mut out = Self::traits_msgs(st, &messages);
+        let ids: Vec<u64> = messages.iter().map(|m| m.id).collect();
+        out.push(wrap(messages));
+        let edited = ids.iter().copied().filter(|&id| st.store.is_edited(id));
+        let edited: Vec<u64> = edited.collect();
+        if !edited.is_empty() {
+            out.push(ServerMsg::Edited { ids: edited });
+        }
+        for id in ids {
+            let reactions = st.store.reactions(id);
+            if !reactions.is_empty() {
+                out.push(ServerMsg::Reactions { id, reactions });
+            }
         }
         out
     }
 
-    /// Un client trop ancien pour cacher un contenu sensible ne le reçoit pas.
-    fn veiled(st: &Inner, protocol: u32, mut messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
-        if protocol < V12 {
-            for m in &mut messages {
-                if st.store.mark(m.id).is_some_and(|k| k.sensitive) {
-                    m.text = SENSITIVE.into();
-                    m.file = None;
-                }
+    /// Une page de l'historique d'un canal, ou de l'onglet Global (`None`).
+    fn older_msgs(st: &Inner, channel: Option<ChannelId>, before: Option<u64>) -> Vec<ServerMsg> {
+        let key = match channel {
+            Some(ch) => Self::channel_key(st, ch),
+            None => store::GLOBAL.to_string(),
+        };
+        let (mut messages, more) = st
+            .store
+            .history(&key, before, HISTORY_PAGE, MAX_HISTORY_TEXT);
+        for m in &mut messages {
+            // Les numéros de canaux changent d'un démarrage à l'autre.
+            m.target = channel.map_or(ChatTarget::Server, ChatTarget::Channel);
+        }
+        Self::archived_msgs(st, messages, |messages| ServerMsg::Older {
+            channel,
+            messages,
+            more,
+        })
+    }
+
+    /// Peut-il lire ce canal, là, sans rien demander ?
+    fn may_read(st: &Inner, c: &Client, channel: ChannelId) -> bool {
+        c.sees(channel)
+            || st
+                .channels
+                .get(&channel)
+                .is_some_and(|ch| ch.lets_in(c) && ch.trusts(c))
+    }
+
+    /// Envoie les messages d'avant `before`.
+    pub fn load_older(&self, id: ClientId, channel: Option<ChannelId>, before: u64) -> Res {
+        let mut st = self.lock();
+        let Some(c) = st.clients.get_mut(&id) else {
+            return Ok(());
+        };
+        if !Self::take_tokens(c, 0.25) {
+            return Err("doucement : réessayez dans quelques secondes".into());
+        }
+        let Some(c) = st.clients.get(&id) else {
+            return Ok(());
+        };
+        if channel.is_some_and(|ch| !c.sees(ch)) {
+            return Err("vous n'êtes pas dans ce canal".into());
+        }
+        for m in Self::older_msgs(&st, channel, Some(before)) {
+            Self::send_to(c, &m);
+        }
+        Ok(())
+    }
+
+    /// Cherche des mots dans les messages archivés que cette personne peut lire.
+    pub fn search(
+        &self,
+        id: ClientId,
+        text: &str,
+        channel: Option<ChannelId>,
+        before: Option<u64>,
+    ) -> Res {
+        let text: String = text.trim().chars().take(MAX_SEARCH).collect();
+        let words: Vec<String> = store::fold(&text)
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+        if words.is_empty() {
+            return Err("écrivez au moins un mot à chercher".into());
+        }
+        let places: Vec<(String, ChatTarget)> = {
+            let mut st = self.lock();
+            let Some(c) = st.clients.get_mut(&id) else {
+                return Ok(());
+            };
+            if !Self::take_tokens(c, 1.0) {
+                return Err("doucement : réessayez dans quelques secondes".into());
+            }
+            let Some(c) = st.clients.get(&id) else {
+                return Ok(());
+            };
+            let asked = st.channels.keys().copied();
+            let asked = asked.filter(|ch| channel.is_none_or(|only| only == *ch));
+            let mut places: Vec<(String, ChatTarget)> = asked
+                .filter(|&ch| Self::may_read(&st, c, ch))
+                .map(|ch| (Self::channel_key(&st, ch), ChatTarget::Channel(ch)))
+                .collect();
+            if channel.is_none() {
+                places.push((store::GLOBAL.to_string(), ChatTarget::Server));
+            }
+            places
+        };
+        let mut found: Vec<ChatMessage> = Vec::new();
+        for (key, target) in places {
+            let mut from = before.or(Some(u64::MAX));
+            let mut here = 0;
+            while let Some(at) = from
+                && here <= SEARCH_PAGE
+            {
+                let (list, next) = self.lock().store.search(&key, &words, at, SEARCH_STEP);
+                here += list.len();
+                from = next;
+                found.extend(list.into_iter().map(|m| ChatMessage {
+                    target: target.clone(),
+                    ..m
+                }));
             }
         }
-        if protocol < V14 {
-            for m in &mut messages {
-                if m.text != SENSITIVE && st.store.card(m.id).is_some() {
-                    m.text.push_str(OLD_CARD);
-                }
+        found.sort_by_key(|m| std::cmp::Reverse(m.id));
+        let mut more = found.len() > SEARCH_PAGE;
+        found.truncate(SEARCH_PAGE);
+        let mut room = MAX_HISTORY_TEXT;
+        let fits = found.iter().take_while(|m| {
+            let fits = m.text.len() <= room;
+            room = room.saturating_sub(m.text.len());
+            fits
+        });
+        let fits = fits.count();
+        more |= fits < found.len();
+        found.truncate(fits);
+        let st = self.lock();
+        if let Some(c) = st.clients.get(&id) {
+            // Un message a pu être supprimé entre-temps.
+            found.retain(|m| st.store.find_message(m.id).is_some());
+            let out = Self::archived_msgs(&st, found, |messages| ServerMsg::SearchResults {
+                text,
+                messages,
+                more,
+            });
+            for m in &out {
+                Self::send_to(c, m);
             }
         }
-        messages
+        Ok(())
     }
 
     /// Envoie un message de tchat, précédé de ce qu'il a de particulier.
     fn send_chat(st: &Inner, c: &Client, msg: &ChatMessage) {
-        let list = std::slice::from_ref(msg);
-        for traits in Self::traits_msgs(st, c.protocol, list) {
+        for traits in Self::traits_msgs(st, std::slice::from_ref(msg)) {
             Self::send_to(c, &traits);
         }
-        for m in Self::veiled(st, c.protocol, list.to_vec()) {
-            Self::send_to(c, &ServerMsg::Chat(m));
+        Self::send_to(c, &ServerMsg::Chat(msg.clone()));
+    }
+
+    /// Fichiers cités par les messages récents. Ceux d'un message privé ou d'un
+    /// canal temporaire ne sont connus que là.
+    fn recent_files(st: &Inner) -> HashSet<&str> {
+        let all = st.recent.iter();
+        all.filter_map(|m| Some(m.file.as_ref()?.id.as_str()))
+            .collect()
+    }
+
+    /// Efface les fichiers que plus rien ne cite.
+    pub fn sweep_files(&self) {
+        let st = self.lock();
+        let n = st.store.sweep_files(&Self::recent_files(&st));
+        if n > 0 {
+            tracing::info!("{n} fichier(s) qui ne servaient plus effacé(s)");
+        }
+    }
+
+    /// Sauvegarde du jour, si elle n'existe pas encore.
+    pub fn back_up(&self, data_dir: &Path, keep: usize) {
+        if keep == 0 || crate::backup::done_today(data_dir) {
+            return;
+        }
+        let st = self.lock();
+        let done = st
+            .store
+            .snapshot()
+            .and_then(|(state, history)| crate::backup::write(data_dir, &state, &history, keep));
+        match done {
+            Ok(()) => tracing::info!("sauvegarde du jour enregistrée"),
+            Err(e) => tracing::error!("sauvegarde impossible : {e:#}"),
         }
     }
 
@@ -1683,8 +1801,7 @@ impl Server {
             return Ok(());
         }
         c.reading.insert(channel);
-        let protocol = c.protocol;
-        let history = Self::history_msgs(&st, channel, protocol);
+        let history = Self::history_msgs(&st, channel);
         if let Some(c) = st.clients.get(&id) {
             for m in &history {
                 Self::send_to(c, m);
@@ -1701,7 +1818,7 @@ impl Server {
                 continue;
             }
             c.unlocked.remove(&channel);
-            if c.reading.remove(&channel) && c.protocol >= V10 && c.info.channel != channel {
+            if c.reading.remove(&channel) && c.info.channel != channel {
                 Self::send_to(c, &ServerMsg::ReadEnded { channel });
             }
         }
@@ -1759,13 +1876,6 @@ impl Server {
             return Ok(());
         }
         let already_reading = client.reading.contains(&channel);
-        // Son partage et ceux qu'on regarde continuent. Une version plus
-        // ancienne les croit terminés : on les arrête pour elle.
-        if client.protocol < V12 {
-            Self::detach_screen_locked(st, id);
-        } else if client.protocol < V14 {
-            Self::stop_share_locked(st, id);
-        }
         if let Some(c) = st.clients.get_mut(&id) {
             c.info.channel = channel;
             c.unlocked.insert(channel);
@@ -1783,7 +1893,7 @@ impl Server {
         if let Some(c) = st.clients.get(&id)
             && !already_reading
         {
-            for m in Self::history_msgs(st, channel, c.protocol) {
+            for m in Self::history_msgs(st, channel) {
                 Self::send_to(c, &m);
             }
         }
@@ -1894,7 +2004,7 @@ impl Server {
         );
         Self::broadcast_since(&st, V16, &Self::accesses_msg(&st));
         if text_only {
-            Self::broadcast_since(&st, V10, &self.extras_msg(&st));
+            Self::broadcast_locked(&st, &self.extras_msg(&st));
         }
         if permanent {
             let parent_name = parent
@@ -1953,7 +2063,10 @@ impl Server {
             let _ = self.join_locked(&mut st, m, default, None, true);
         }
         let key = Self::channel_key(&st, channel);
-        st.store.drop_channel(&key);
+        // Une sauvegarde peut ramener ce canal : ses fichiers attendent un peu.
+        let files = st.store.drop_channel(&key);
+        st.store.keep_a_while(files);
+        Self::forget_channel_messages(&mut st, channel);
         Self::end_reading(&mut st, channel, |_| false);
         st.channels.remove(&channel);
         Self::broadcast_locked(&st, &ServerMsg::ChannelDeleted { id: channel });
@@ -2146,6 +2259,19 @@ impl Server {
         Ok(())
     }
 
+    /// Oublie les messages récents d'un canal supprimé. Renvoie leurs fichiers.
+    fn forget_channel_messages(st: &mut Inner, channel: ChannelId) -> Vec<String> {
+        let mut files = Vec::new();
+        st.recent.retain_mut(|m| {
+            let gone = m.target == ChatTarget::Channel(channel);
+            if gone {
+                files.extend(m.file.take().map(|f| f.id));
+            }
+            !gone
+        });
+        files
+    }
+
     /// Supprime un canal temporaire devenu vide (et sans sous-canaux).
     fn cleanup_channel_locked(st: &mut Inner, channel: ChannelId) {
         let mut current = Some(channel);
@@ -2161,7 +2287,9 @@ impl Server {
             }
             let parent = ch.info.parent;
             let key = Self::channel_key(st, id);
-            st.store.drop_channel(&key);
+            let mut files = st.store.drop_channel(&key);
+            files.extend(Self::forget_channel_messages(st, id));
+            st.store.release_files(files, &Self::recent_files(st));
             Self::end_reading(st, id, |_| false);
             st.channels.remove(&id);
             Self::broadcast_locked(st, &ServerMsg::ChannelDeleted { id });
@@ -2281,7 +2409,7 @@ impl Server {
         };
         let out = ServerMsg::Cards(vec![(id, card)]);
         for c in st.clients.values() {
-            if c.protocol >= V14 && seen.by(c) {
+            if seen.by(c) {
                 Self::send_to(c, &out);
             }
         }
@@ -2312,13 +2440,7 @@ impl Server {
             return Ok(());
         };
         // Anti-flood (seau à jetons).
-        let elapsed = sender.chat_last.elapsed().as_secs_f32();
-        sender.chat_last = Instant::now();
-        sender.chat_tokens = (sender.chat_tokens + elapsed).min(CHAT_BURST);
-        if sender.chat_tokens < 1.0 {
-            return Err("vous envoyez des messages trop vite".into());
-        }
-        sender.chat_tokens -= 1.0;
+        Self::take_chat_token(sender)?;
         let Some(sender) = st.clients.get(&from) else {
             return Ok(());
         };
@@ -2364,11 +2486,16 @@ impl Server {
         let mut kept = msg.clone();
         if matches!(target, ChatTarget::Client(_)) {
             kept.text.clear();
-            kept.file = None;
+            // Du fichier, seulement de quoi l'effacer avec le message.
+            if let Some(f) = &mut kept.file {
+                f.name.clear();
+            }
         }
         st.recent.push_back(kept);
-        if st.recent.len() > RECENT_MESSAGES {
-            st.recent.pop_front();
+        if st.recent.len() > RECENT_MESSAGES
+            && let Some(old) = st.recent.pop_front()
+        {
+            st.store.forget_recent(old.id);
         }
         if marks != Marks::default() {
             let lifetime = marks.lifetime.min(zogmate_proto::MAX_LIFETIME);
@@ -2397,6 +2524,7 @@ impl Server {
         }
         match target {
             ChatTarget::Server => {
+                Self::archive_locked(&mut st, store::GLOBAL, &msg);
                 for c in st.clients.values() {
                     Self::send_chat(&st, c, &msg);
                 }
@@ -2404,7 +2532,7 @@ impl Server {
             ChatTarget::Channel(ch) => {
                 if st.channels.get(&ch).is_some_and(|c| c.info.permanent) {
                     let key = Self::channel_key(&st, ch);
-                    st.store.push_history(&key, &msg);
+                    Self::archive_locked(&mut st, &key, &msg);
                 }
                 for c in st.clients.values().filter(|c| c.sees(ch)) {
                     Self::send_chat(&st, c, &msg);
@@ -2416,7 +2544,7 @@ impl Server {
                     let away: Vec<&Client> = st
                         .clients
                         .values()
-                        .filter(|c| c.protocol >= V12 && !c.sees(ch) && place.lets_in(c))
+                        .filter(|c| !c.sees(ch) && place.lets_in(c))
                         .filter(|c| place.trusts(c))
                         .collect();
                     let names: Vec<&str> = away.iter().map(|c| c.info.nickname.as_str()).collect();
@@ -2438,8 +2566,7 @@ impl Server {
                 // Les autres savent seulement qu'il s'y passe quelque chose.
                 let place = st.channels.get(&ch);
                 for c in st.clients.values().filter(|c| {
-                    c.protocol >= V10
-                        && !c.sees(ch)
+                    !c.sees(ch)
                         && place.is_some_and(|p| {
                             p.lets_in(c) && (p.password.is_none() || c.unlocked.contains(&ch))
                         })
@@ -2460,6 +2587,20 @@ impl Server {
             }
         }
         Ok(())
+    }
+
+    /// Archive un message, et efface le fichier de celui qui lui laisse sa place.
+    fn archive_locked(st: &mut Inner, key: &str, msg: &ChatMessage) {
+        if let Some(file) = st.store.push_history(key, msg) {
+            // Le message sorti de l'historique est encore parmi les récents : ce
+            // n'est pas lui qui retient son fichier.
+            for m in &mut st.recent {
+                if m.file.as_ref().is_some_and(|f| f.id == file) {
+                    m.file = None;
+                }
+            }
+            st.store.release_files(vec![file], &Self::recent_files(st));
+        }
     }
 
     /// Supprime un message : le sien, ou n'importe lequel avec le droit adéquat.
@@ -2483,6 +2624,8 @@ impl Server {
     /// Retire un message de partout. `seen` : où il se trouve, si on le sait
     /// encore.
     fn erase_locked(st: &mut Inner, id: u64, seen: Option<Seen>) {
+        let known = Self::find_locked(st, id).and_then(|(m, _)| m.file);
+        let mut files: Vec<String> = known.into_iter().map(|f| f.id).collect();
         st.recent.retain(|m| m.id != id);
         st.store.remove_history(id);
         let out = ServerMsg::MessageDeleted { id };
@@ -2505,9 +2648,10 @@ impl Server {
                 Self::send_pins(st, &seen);
             }
         }
-        // En dernier : son fichier n'est plus cité nulle part.
-        st.store.drop_mark(id);
+        files.extend(st.store.drop_mark(id));
         st.store.drop_card(id);
+        // En dernier : son fichier n'est plus cité nulle part.
+        st.store.release_files(files, &Self::recent_files(st));
     }
 
     /// Retrouve un message encore connu, et qui le voit.
@@ -2576,12 +2720,8 @@ impl Server {
         }
         let pinned = st.store.edit_message(id, &text);
         let out = ServerMsg::MessageEdited { id, text };
-        let since = match st.store.mark(id) {
-            Some(m) if m.sensitive => V12,
-            _ => V10,
-        };
         for c in st.clients.values() {
-            if c.protocol >= since && seen.by(c) {
+            if seen.by(c) {
                 Self::send_to(c, &out);
             }
         }
@@ -2636,11 +2776,11 @@ impl Server {
             m.target = channel.map_or(ChatTarget::Server, ChatTarget::Channel);
         }
         for c in st.clients.values() {
-            if c.protocol >= V10 && seen.by(c) {
-                for traits in Self::traits_msgs(st, c.protocol, &messages) {
+            if seen.by(c) {
+                for traits in Self::traits_msgs(st, &messages) {
                     Self::send_to(c, &traits);
                 }
-                let messages = Self::veiled(st, c.protocol, messages.clone());
+                let messages = messages.clone();
                 Self::send_to(c, &ServerMsg::Pins { channel, messages });
             }
         }
@@ -2690,24 +2830,21 @@ impl Server {
     /// droit de le lire.
     pub fn locate_message(&self, actor: ClientId, id: u64) {
         let st = self.lock();
-        let Some(a) = st.clients.get(&actor).filter(|a| a.protocol >= V10) else {
+        let Some(a) = st.clients.get(&actor) else {
             return;
         };
         let message = Self::find_locked(&st, id)
             .filter(|(_, seen)| match seen {
                 Seen::All => true,
-                Seen::Channel(ch) => st
-                    .channels
-                    .get(ch)
-                    .is_some_and(|c| a.sees(*ch) || c.lets_in(a) && c.trusts(a)),
+                Seen::Channel(ch) => Self::may_read(&st, a, *ch),
                 Seen::Pair(..) => false,
             })
             .map(|(m, _)| m);
         let list: Vec<ChatMessage> = message.into_iter().collect();
-        for traits in Self::traits_msgs(&st, a.protocol, &list) {
+        for traits in Self::traits_msgs(&st, &list) {
             Self::send_to(a, &traits);
         }
-        let message = Self::veiled(&st, a.protocol, list).pop();
+        let message = list.into_iter().next();
         Self::send_to(a, &ServerMsg::Found { id, message });
     }
 
@@ -2796,14 +2933,14 @@ impl Server {
                 let _ = self.join_locked(&mut st, m, default, None, true);
             }
             Self::check_listeners_locked(&mut st);
-            Self::broadcast_since(&st, V9, &Self::open_channels_msg(&st));
+            Self::broadcast_locked(&st, &Self::open_channels_msg(&st));
         }
         let Some(ch) = st.channels.get_mut(&channel) else {
             return Ok(());
         };
         ch.text_only = text_only;
         let permanent = ch.info.permanent;
-        Self::broadcast_since(&st, V10, &self.extras_msg(&st));
+        Self::broadcast_locked(&st, &self.extras_msg(&st));
         if permanent {
             Self::save_layout_locked(&mut st);
         }
@@ -2835,7 +2972,7 @@ impl Server {
             about: zogmate_proto::clean_text(about, zogmate_proto::MAX_ABOUT),
         };
         if st.store.set_profile(profile.clone()) {
-            Self::broadcast_since(&st, V11, &ServerMsg::Profiles(vec![profile]));
+            Self::broadcast_locked(&st, &ServerMsg::Profiles(vec![profile]));
         }
         Ok(())
     }
@@ -2874,7 +3011,7 @@ impl Server {
         }
         ch.about = about.clone();
         let permanent = ch.info.permanent;
-        Self::broadcast_since(&st, V11, &ServerMsg::ChannelAbout { channel, about });
+        Self::broadcast_locked(&st, &ServerMsg::ChannelAbout { channel, about });
         if permanent {
             Self::save_layout_locked(&mut st);
         }
@@ -2938,7 +3075,7 @@ impl Server {
         }
         (ch.no_text, ch.no_voice) = (s.text, s.voice);
         let permanent = ch.info.permanent;
-        Self::broadcast_since(&st, V12, &Self::silences_msg(&st));
+        Self::broadcast_locked(&st, &Self::silences_msg(&st));
         if permanent {
             Self::save_layout_locked(&mut st);
         }
@@ -2973,7 +3110,7 @@ impl Server {
         ch.quiet = rule.quiet;
         ch.lock = lock;
         let permanent = ch.info.permanent;
-        Self::broadcast_since(&st, V11, &Self::rules_msg(&st));
+        Self::broadcast_locked(&st, &Self::rules_msg(&st));
         self.keep_manager_locked(&mut st, actor, channel);
         Self::broadcast_since(&st, V16, &Self::accesses_msg(&st));
         // Ceux qui sont dedans restent ; ceux qui lisaient ou écoutaient de
@@ -3038,7 +3175,7 @@ impl Server {
         if moved {
             Self::save_layout_locked(&mut st);
         }
-        Self::broadcast_since(&st, V11, &Self::afk_msg(&st));
+        Self::broadcast_locked(&st, &Self::afk_msg(&st));
         Ok(())
     }
 
@@ -3106,7 +3243,7 @@ impl Server {
             return Ok(());
         }
         st.store.set_banner(banner);
-        Self::broadcast_since(&st, V10, &self.extras_msg(&st));
+        Self::broadcast_locked(&st, &self.extras_msg(&st));
         Ok(())
     }
 
@@ -3121,13 +3258,9 @@ impl Server {
             return Ok(());
         };
         // Même seau à jetons que les messages : pas d'avalanche de réactions.
-        let elapsed = a.chat_last.elapsed().as_secs_f32();
-        a.chat_last = Instant::now();
-        a.chat_tokens = (a.chat_tokens + elapsed).min(CHAT_BURST);
-        if a.chat_tokens < 0.5 {
+        if !Self::take_tokens(a, 0.5) {
             return Err("vous réagissez trop vite".into());
         }
-        a.chat_tokens -= 0.5;
         let identity = a.info.identity.clone();
         let nickname = a.info.nickname.clone();
         let Some((_, seen)) = Self::find_locked(&st, id) else {
@@ -3175,17 +3308,12 @@ impl Server {
                 });
             }
         }
-        let live: Vec<u64> = st.recent.iter().map(|m| m.id).collect();
-        st.store.set_reactions(id, list.clone(), &live);
+        st.store.set_reactions(id, list.clone());
         let out = ServerMsg::Reactions {
             id,
             reactions: list,
         };
-        for c in st
-            .clients
-            .values()
-            .filter(|c| c.protocol >= V9 && seen.by(c))
-        {
+        for c in st.clients.values().filter(|c| seen.by(c)) {
             Self::send_to(c, &out);
         }
         Ok(())
@@ -3260,6 +3388,13 @@ impl Server {
     pub fn hear_shares(&self, id: ClientId) {
         if let Some(c) = self.lock().clients.get_mut(&id) {
             c.hears_shares = true;
+        }
+    }
+
+    /// L'application de `id` sait lire les partages en H.264, ou non.
+    pub fn set_h264(&self, id: ClientId, can: bool) {
+        if let Some(c) = self.lock().clients.get_mut(&id) {
+            c.h264 = can;
         }
     }
 
@@ -3407,7 +3542,7 @@ impl Server {
             },
         );
         Self::broadcast_locked(st, &ServerMsg::ClientUpdated(info));
-        Self::broadcast_since(st, V11, &ServerMsg::RoleKeys(vec![(id, key)]));
+        Self::broadcast_locked(st, &ServerMsg::RoleKeys(vec![(id, key)]));
         // Un canal verrouillé peut ne plus lui être ouvert.
         self.enforce_locked(st);
     }
@@ -3441,10 +3576,10 @@ impl Server {
             rules.retain(|r| r.role < FIRST_CUSTOM_ROLE || roles.iter().any(|c| c.id == r.role));
             relocked |= rules.len() != before;
         }
-        Self::broadcast_since(&st, V11, &ServerMsg::CustomRoles(roles.clone()));
+        Self::broadcast_locked(&st, &ServerMsg::CustomRoles(roles.clone()));
         if relocked {
             Self::save_layout_locked(&mut st);
-            Self::broadcast_since(&st, V11, &Self::rules_msg(&st));
+            Self::broadcast_locked(&st, &Self::rules_msg(&st));
             Self::broadcast_since(&st, V16, &Self::accesses_msg(&st));
         }
         let holders: Vec<(ClientId, RoleKey, Role)> = st
@@ -3709,14 +3844,23 @@ impl Server {
     // -----------------------------------------------------------------------
 
     fn take_chat_token(c: &mut Client) -> Res {
+        if Self::take_tokens(c, 1.0) {
+            Ok(())
+        } else {
+            Err("vous envoyez des messages trop vite".into())
+        }
+    }
+
+    /// Anti-flood (seau à jetons) : faux si cette personne va trop vite.
+    fn take_tokens(c: &mut Client, cost: f32) -> bool {
         let elapsed = c.chat_last.elapsed().as_secs_f32();
         c.chat_last = Instant::now();
         c.chat_tokens = (c.chat_tokens + elapsed).min(CHAT_BURST);
-        if c.chat_tokens < 1.0 {
-            return Err("vous envoyez des messages trop vite".into());
+        let enough = c.chat_tokens >= cost;
+        if enough {
+            c.chat_tokens -= cost;
         }
-        c.chat_tokens -= 1.0;
-        Ok(())
+        enough
     }
 
     pub fn friend_request(&self, from: ClientId, to: ClientId, rendezvous: String) -> Res {
@@ -3806,13 +3950,16 @@ impl Server {
         if !allowed {
             return Err("votre rôle ne permet pas de partager votre écran ici".into());
         }
-        c.share = Some(Share {
+        let mut share = Share {
             generation,
             viewers: HashMap::new(),
             ctrl,
             reader: None,
             last_key_request: None,
-        });
+            h264: (c.protocol >= V20).then_some(false),
+        };
+        share.choose_codec();
+        c.share = Some(share);
         c.info.sharing = true;
         let info = c.info.clone();
         Self::broadcast_locked(&st, &ServerMsg::ClientUpdated(info));
@@ -3901,7 +4048,7 @@ impl Server {
     /// Dit à tous qui regarde maintenant ce partage.
     fn tell_viewers(st: &Inner, sharer: ClientId) {
         if let Some(msg) = st.clients.get(&sharer).and_then(Self::viewers_msg) {
-            Self::broadcast_since(st, V13, &msg);
+            Self::broadcast_locked(st, &msg);
         }
     }
 
@@ -3919,7 +4066,15 @@ impl Server {
         let before = share.viewers.len();
         share.viewers.retain(|_, v| !v.tx.is_closed());
         let changed = share.viewers.len() != before;
+        share.choose_codec();
+        let h264 = zogmate_proto::screen_frame_h264(&frame);
         for v in share.viewers.values_mut() {
+            if h264 && !v.h264 {
+                // Il attend la première image dans l'autre format.
+                v.synced = false;
+                need_key = true;
+                continue;
+            }
             if !v.synced && !keyframe {
                 need_key = true;
                 continue;
@@ -3974,7 +4129,7 @@ impl Server {
                 share.viewers.remove(&viewer);
             }
             Self::tell_viewers(st, sharer);
-            if let Some(v) = st.clients.get(&viewer).filter(|v| v.protocol >= V12) {
+            if let Some(v) = st.clients.get(&viewer) {
                 Self::send_to(v, &ServerMsg::ScreenEnded { sharer });
             }
         }
@@ -3986,6 +4141,7 @@ impl Server {
             return Ok(());
         };
         let v_link = v.link.clone();
+        let h264 = v.h264;
         let channel = st.clients.get(&sharer).map(|s| s.info.channel);
         let allowed = channel.is_some_and(|ch| Self::may_watch(&st, v, ch));
         let Some(s) = st.clients.get_mut(&sharer) else {
@@ -4005,7 +4161,13 @@ impl Server {
             return Err("cet utilisateur ne partage pas son écran".into());
         };
         let (tx, mut rx) = mpsc::channel::<Bytes>(VIEWER_QUEUE);
-        share.viewers.insert(viewer, Viewer { tx, synced: false });
+        let new = Viewer {
+            tx,
+            synced: false,
+            h264,
+        };
+        share.viewers.insert(viewer, new);
+        share.choose_codec();
         share.request_keyframe();
         Self::tell_viewers(&st, sharer);
         tokio::spawn(async move {

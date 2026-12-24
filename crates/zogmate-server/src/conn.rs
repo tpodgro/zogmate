@@ -185,6 +185,7 @@ pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), Str
             | ClientMsg::SetPrefs { .. }
             | ClientMsg::FindMessage { .. }
             | ClientMsg::SetProfile { .. }
+            | ClientMsg::CanH264(_)
     ) {
         server.touch(id);
     }
@@ -316,10 +317,9 @@ pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), Str
         ClientMsg::SetChannelAbout { channel, about } => {
             server.set_channel_about(id, channel, &about)
         }
-        ClientMsg::PlaySound { .. }
-        | ClientMsg::AddSound { .. }
-        | ClientMsg::RemoveSound { .. }
-        | ClientMsg::SetSoundboard { .. } => Err("le soundboard n'existe plus".into()),
+        ClientMsg::Retired1 | ClientMsg::Retired2 | ClientMsg::Retired3 | ClientMsg::Retired4 => {
+            Err("cette fonction n'existe plus".into())
+        }
         ClientMsg::SetCustomRoles { roles } => server.set_custom_roles(id, roles),
         ClientMsg::AssignRole { client, role } => server.assign_role(id, client, role),
         ClientMsg::SetChannelRule(rule) => server.set_channel_rule(id, rule),
@@ -348,6 +348,16 @@ pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), Str
         ClientMsg::UpdateSettings(s) => server.update_settings(id, s),
         ClientMsg::Ring { .. } => Err("appel inattendu".to_string()),
         ClientMsg::Allow { identity } => server.allow(id, &identity),
+        ClientMsg::Search {
+            text,
+            channel,
+            before,
+        } => server.search(id, &text, channel, before),
+        ClientMsg::LoadOlder { channel, before } => server.load_older(id, channel, before),
+        ClientMsg::CanH264(can) => {
+            server.set_h264(id, can);
+            Ok(())
+        }
     }
 }
 
@@ -507,7 +517,7 @@ async fn screen_share(
     mut send: quinn::SendStream,
     mut recv: quinn::RecvStream,
 ) -> Result<()> {
-    let (ctrl_tx, mut ctrl_rx) = mpsc::channel::<StreamResponse>(4);
+    let (ctrl_tx, mut ctrl_rx) = mpsc::channel::<StreamResponse>(16);
     let generation = match server.start_share(id, ctrl_tx) {
         Ok(g) => g,
         Err(message) => {

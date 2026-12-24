@@ -15,6 +15,7 @@ fn check(code: i32, what: &str) -> Result<i32> {
 
 pub struct Encoder {
     st: *mut ffi::OpusEncoder,
+    channels: usize,
 }
 
 // L'état Opus n'est utilisé que depuis un seul thread à la fois.
@@ -30,7 +31,7 @@ impl Encoder {
         if st.is_null() || err != ffi::OPUS_OK {
             bail!("création de l'encodeur Opus : erreur {err}");
         }
-        let enc = Self { st };
+        let enc = Self { st, channels: 1 };
         unsafe {
             check(
                 ffi::opus_encoder_ctl!(st, ffi::OPUS_SET_BITRATE_REQUEST, bitrate),
@@ -58,17 +59,17 @@ impl Encoder {
         Ok(enc)
     }
 
-    /// Encodeur mono 48 kHz réglé pour la musique et les sons d'un
-    /// ordinateur (son d'un partage d'écran).
+    /// Encodeur stéréo 48 kHz réglé pour la musique et les sons d'un
+    /// ordinateur (son d'un partage d'écran). Un décodeur mono le lit aussi.
     pub fn music(bitrate: i32) -> Result<Self> {
         let mut err = 0;
         let st = unsafe {
-            ffi::opus_encoder_create(SAMPLE_RATE as i32, 1, ffi::OPUS_APPLICATION_AUDIO, &mut err)
+            ffi::opus_encoder_create(SAMPLE_RATE as i32, 2, ffi::OPUS_APPLICATION_AUDIO, &mut err)
         };
         if st.is_null() || err != ffi::OPUS_OK {
             bail!("création de l'encodeur Opus : erreur {err}");
         }
-        let enc = Self { st };
+        let enc = Self { st, channels: 2 };
         unsafe {
             check(
                 ffi::opus_encoder_ctl!(st, ffi::OPUS_SET_BITRATE_REQUEST, bitrate),
@@ -90,12 +91,9 @@ impl Encoder {
         Ok(enc)
     }
 
-    /// Encode exactement une trame de 20 ms.
-    pub fn encode(
-        &mut self,
-        pcm: &[i16; FRAME_SAMPLES],
-        out: &mut [u8; MAX_OPUS_PACKET],
-    ) -> Result<usize> {
+    /// Encode exactement une trame de 20 ms (canaux entrelacés).
+    pub fn encode(&mut self, pcm: &[i16], out: &mut [u8; MAX_OPUS_PACKET]) -> Result<usize> {
+        assert_eq!(pcm.len(), FRAME_SAMPLES * self.channels);
         let n = unsafe {
             ffi::opus_encode(
                 self.st,
@@ -123,18 +121,29 @@ impl Drop for Encoder {
 
 pub struct Decoder {
     st: *mut ffi::OpusDecoder,
+    channels: usize,
 }
 
 unsafe impl Send for Decoder {}
 
 impl Decoder {
+    /// Décodeur mono, pour la voix.
     pub fn new() -> Result<Self> {
+        Self::with_channels(1)
+    }
+
+    /// Décodeur stéréo, pour le son d'un partage (mono ou stéréo à l'arrivée).
+    pub fn stereo() -> Result<Self> {
+        Self::with_channels(2)
+    }
+
+    fn with_channels(channels: usize) -> Result<Self> {
         let mut err = 0;
-        let st = unsafe { ffi::opus_decoder_create(SAMPLE_RATE as i32, 1, &mut err) };
+        let st = unsafe { ffi::opus_decoder_create(SAMPLE_RATE as i32, channels as i32, &mut err) };
         if st.is_null() || err != ffi::OPUS_OK {
             bail!("création du décodeur Opus : erreur {err}");
         }
-        Ok(Self { st })
+        Ok(Self { st, channels })
     }
 
     /// Repart de zéro (nouvelle prise de parole : l'encodeur a fait de même).
@@ -146,12 +155,9 @@ impl Decoder {
 
     /// Décode un paquet. `None` = paquet perdu (dissimulation de perte).
     /// `fec` = reconstruire la trame *précédente* à partir des données FEC du paquet.
-    pub fn decode(
-        &mut self,
-        packet: Option<&[u8]>,
-        fec: bool,
-        out: &mut [i16; FRAME_SAMPLES],
-    ) -> Result<usize> {
+    /// `out` : une trame, canaux entrelacés.
+    pub fn decode(&mut self, packet: Option<&[u8]>, fec: bool, out: &mut [i16]) -> Result<usize> {
+        assert_eq!(out.len(), FRAME_SAMPLES * self.channels);
         let (ptr, len) = match packet {
             Some(p) => (p.as_ptr(), p.len() as i32),
             None => (std::ptr::null(), 0),
@@ -206,6 +212,51 @@ mod tests {
         assert!(energy > 1e9, "le signal décodé est trop faible");
         // Perte de paquet : la dissimulation doit produire une trame complète.
         assert_eq!(dec.decode(None, false, &mut out).unwrap(), FRAME_SAMPLES);
+    }
+
+    /// Un son à gauche, un autre à droite : chacun reste de son côté, y compris
+    /// quand des paquets manquent, et un décodeur mono entend les deux.
+    #[test]
+    fn stereo_keeps_its_sides() {
+        let mut enc = Encoder::music(128_000).unwrap();
+        let mut stereo = Decoder::stereo().unwrap();
+        let mut mono = Decoder::new().unwrap();
+        let mut packets = Vec::new();
+        for f in 0..100 {
+            let mut pcm = [0i16; FRAME_SAMPLES * 2];
+            for (i, s) in pcm.chunks_mut(2).enumerate() {
+                let t = (f * FRAME_SAMPLES + i) as f32 / SAMPLE_RATE as f32;
+                s[0] = ((t * 440.0 * std::f32::consts::TAU).sin() * 8000.0) as i16;
+            }
+            let mut packet = [0u8; MAX_OPUS_PACKET];
+            let n = enc.encode(&pcm, &mut packet).unwrap();
+            packets.push(packet[..n].to_vec());
+        }
+        let (mut left, mut right, mut both) = (0f64, 0f64, 0f64);
+        for (f, packet) in packets.iter().enumerate() {
+            let mut out = [0i16; FRAME_SAMPLES * 2];
+            let given = (f % 10 != 5).then_some(packet.as_slice());
+            stereo.decode(given, false, &mut out).unwrap();
+            assert!(out.iter().all(|s| s.unsigned_abs() < 12_000), "trame {f}");
+            let mut one = [0i16; FRAME_SAMPLES];
+            mono.decode(Some(packet), false, &mut one).unwrap();
+            if f > 5 {
+                left += out
+                    .iter()
+                    .step_by(2)
+                    .map(|&s| (s as f64).powi(2))
+                    .sum::<f64>();
+                right += out
+                    .iter()
+                    .skip(1)
+                    .step_by(2)
+                    .map(|&s| (s as f64).powi(2))
+                    .sum::<f64>();
+                both += one.iter().map(|&s| (s as f64).powi(2)).sum::<f64>();
+            }
+        }
+        assert!(left > 1e9 && both > left / 8.0, "{left} {both}");
+        assert!(right < left / 100.0, "gauche {left}, droite {right}");
     }
 
     /// Une voix dont un paquet sur dix manque : rien ne doit sortir plus fort

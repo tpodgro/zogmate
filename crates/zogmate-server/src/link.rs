@@ -15,6 +15,9 @@ pub const SHARE_START: u8 = 1;
 pub const SHARE_HELLO: u8 = 2;
 /// Le serveur demande une image complète.
 pub const SHARE_KEY: u8 = 3;
+/// Le serveur dit dans quel format envoyer les images.
+pub const SHARE_JPEG: u8 = 4;
+pub const SHARE_H264: u8 = 5;
 /// Messages binaires en attente par navigateur.
 pub const WEB_QUEUE: usize = 64;
 

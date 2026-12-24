@@ -274,10 +274,8 @@ impl<'a> Tree<'a> {
             tr("Canal textuel : cliquez pour le lire et y écrire")
         } else if mine {
             tr("Vous êtes ici. Cliquez pour voir sa discussion")
-        } else if v.modern {
-            tr("Cliquez pour lire sa discussion, double-cliquez pour y entrer")
         } else {
-            tr("Double-cliquez pour y entrer")
+            tr("Cliquez pour lire sa discussion, double-cliquez pour y entrer")
         };
         let mut hint = how.to_string();
         if listened {
@@ -357,8 +355,7 @@ impl<'a> Tree<'a> {
                 actions.push(Action::Join(ch.id));
                 ui.close();
             }
-            if (v.modern || mine)
-                && icons::item(ui, icons::FORUM, tr("Lire la discussion")).clicked()
+            if icons::item(ui, icons::FORUM, tr("Lire la discussion")).clicked()
             {
                 actions.push(Action::Read(ch.id));
                 ui.close();
@@ -367,7 +364,7 @@ impl<'a> Tree<'a> {
                 actions.push(Action::Unread(ch.id));
                 ui.close();
             }
-            if v.can_react && open && !mine {
+            if open && !mine {
                 let (label, to) = if listened {
                     (tr("Arrêter d'écouter"), None)
                 } else {
@@ -385,7 +382,7 @@ impl<'a> Tree<'a> {
             if edit || create {
                 ui.separator();
             }
-            if v.can_react && edit && !text_only
+            if edit && !text_only
                 && icons::check(ui, icons::HEARING, tr("Écoute ouverte"), open)
                     .on_hover_text(tr("Tout le monde peut écouter ce canal depuis un autre canal, sans le rejoindre (pratique pendant un stream)."))
                     .clicked()
@@ -393,7 +390,7 @@ impl<'a> Tree<'a> {
                     actions.push(Action::SetOpenListen(ch.id, !open));
                     ui.close();
                 }
-            if v.social && edit {
+            if edit {
                 v.rule_menu(ui, ch.id, actions);
             }
             if edit && icons::item(ui, icons::EDIT, tr("Régler le canal…")).clicked() {

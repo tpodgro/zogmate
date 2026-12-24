@@ -24,6 +24,29 @@ impl Follow {
         self.on = true;
     }
 
+    /// Le dernier message est-il suivi ?
+    pub fn on(&self) -> bool {
+        self.on
+    }
+
+    /// Des messages plus anciens sont arrivés au-dessus : ce qu'on lisait reste
+    /// sous les yeux. `grown` : la hauteur ajoutée.
+    pub fn keep_place<R>(
+        &mut self,
+        ctx: &egui::Context,
+        out: &egui::scroll_area::ScrollAreaOutput<R>,
+        grown: f32,
+    ) {
+        if self.on || grown <= 0.0 {
+            return;
+        }
+        let mut state = out.state;
+        state.offset.y += grown;
+        state.store(ctx, out.id);
+        self.offset = state.offset.y;
+        ctx.request_discard("messages plus anciens");
+    }
+
     /// Laisse la conversation où elle est (on montre un message précis).
     pub fn release(&mut self) {
         self.on = false;

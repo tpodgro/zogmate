@@ -4,7 +4,7 @@ use anyhow::Result;
 use clap::Parser;
 use std::path::PathBuf;
 use tracing_subscriber::EnvFilter;
-use zogmate_server::{config, host};
+use zogmate_server::{backup, config, host};
 
 #[derive(Parser, Debug)]
 #[command(name = "zogmate-server", version, about = "Serveur vocal Zogmate")]
@@ -18,6 +18,10 @@ struct Args {
     /// N'essaie pas d'ouvrir le port sur la box (UPnP, NAT-PMP).
     #[arg(long)]
     no_upnp: bool,
+    /// Remet en place la sauvegarde de ce jour (ex. 2026-12-24), ou la dernière,
+    /// puis s'arrête. Le serveur ne doit pas tourner pendant ce temps.
+    #[arg(long, value_name = "JOUR", num_args = 0..=1, default_missing_value = "")]
+    restore: Option<String>,
 }
 
 fn main() {
@@ -65,6 +69,19 @@ async fn run(args: Args) -> Result<()> {
         cfg.bind = b;
     }
     let data_dir = cfg.data_path(&config_path);
+    if let Some(day) = args.restore {
+        let last = backup::list(&data_dir).pop();
+        let day = Some(day).filter(|d| !d.is_empty()).or(last);
+        let day = day.unwrap_or_default();
+        backup::restore(&data_dir, &day)?;
+        println!(
+            "Sauvegarde du {day} remise en place dans {}.",
+            data_dir.display()
+        );
+        println!("Ce qu'elle remplace est dans backups/avant-restauration.");
+        println!("Relancez le serveur sans --restore.");
+        return Ok(());
+    }
     let running = zogmate_server::start(&cfg, &data_dir)?;
     let port = running.addr.port();
 

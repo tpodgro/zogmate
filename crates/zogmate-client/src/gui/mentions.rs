@@ -364,7 +364,7 @@ impl Picker {
             Choice::Command(c) => (format!("{}{}", c.2, c.3), c.2.len()),
         };
         let count = text.chars().count() + new.chars().count();
-        if count - text[at..end].chars().count() > v.max_text {
+        if count - text[at..end].chars().count() > zogmate_proto::MAX_CHAT {
             return;
         }
         let caret = at + caret;

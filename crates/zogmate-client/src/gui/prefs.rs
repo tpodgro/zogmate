@@ -21,6 +21,7 @@ const KEYS: usize = 7;
 const OVERLAY: usize = 8;
 const UPDATES: usize = 9;
 const CONTACTS: usize = 10;
+const REPORT: usize = 11;
 
 fn sections() -> Vec<Section<'static>> {
     let page = |id, icon, label, hint| Page {
@@ -109,6 +110,12 @@ fn sections() -> Vec<Section<'static>> {
                     tr("Mises à jour"),
                     tr("Garder Zogmate à jour"),
                 ),
+                page(
+                    REPORT,
+                    icons::INFO,
+                    tr("Signaler un problème"),
+                    tr("Un rapport à relire, puis à transmettre vous-même"),
+                ),
             ],
         ),
     ]
@@ -124,6 +131,9 @@ struct Changed {
 
 impl App {
     pub(super) fn ui_settings(&mut self, ctx: &egui::Context) {
+        if !self.settings_open || self.settings_tab != REPORT {
+            self.report = None;
+        }
         if !self.settings_open {
             return;
         }
@@ -218,6 +228,7 @@ impl App {
             DEVICES => self.ui_account(ui),
             OVERLAY => self.ui_overlay_settings(ui),
             KEYS => self.ui_keys(ui),
+            REPORT => self.ui_report(ui),
             UPDATES => {
                 let s = &mut self.settings;
                 changed.any |= update_ui::settings_section(

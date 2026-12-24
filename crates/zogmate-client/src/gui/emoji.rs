@@ -1296,12 +1296,7 @@ pub fn emoji_button(ui: &mut egui::Ui, chars: &str, side: f32, tip: &str) -> boo
 
 /// Réactions sous un message : une pastille par émoji avec son nombre,
 /// mise en avant si j'en suis. Renvoie l'émoji cliqué (ajout ou retrait).
-pub fn reactions(
-    ui: &mut egui::Ui,
-    list: &[zogmate_proto::Reaction],
-    me: &str,
-    enabled: bool,
-) -> Option<String> {
+pub fn reactions(ui: &mut egui::Ui, list: &[zogmate_proto::Reaction], me: &str) -> Option<String> {
     let p = pal();
     let mut clicked = None;
     ui.horizontal_wrapped(|ui| {
@@ -1313,12 +1308,7 @@ pub fn reactions(
             let color = if mine { p.strong } else { p.text };
             let galley = ui.painter().layout_no_wrap(count, font, color);
             let size = egui::vec2(8.0 + 16.0 + 5.0 + galley.size().x + 9.0, 24.0);
-            let sense = if enabled {
-                egui::Sense::click()
-            } else {
-                egui::Sense::hover()
-            };
-            let (rect, resp) = ui.allocate_exact_size(size, sense);
+            let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
             let fill = if mine {
                 super::theme::mix(p.raised, p.accent, 0.28)
             } else if resp.hovered() {
@@ -1351,12 +1341,10 @@ pub fn reactions(
             let text_pos = egui::pos2(icon.right() + 5.0, rect.center().y - galley.size().y / 2.0);
             ui.painter().galley(text_pos, galley, color);
             let names = r.names.join(", ");
-            let tip = if mine && enabled {
+            let tip = if mine {
                 tf!("{} · cliquez pour retirer votre réaction", names)
-            } else if enabled {
-                tf!("{} · cliquez pour réagir aussi", names)
             } else {
-                names
+                tf!("{} · cliquez pour réagir aussi", names)
             };
             if resp.on_hover_text(tip).clicked() {
                 clicked = Some(r.emoji.clone());

@@ -39,6 +39,27 @@ class ZogCapture extends AudioWorkletProcessor {
 }
 registerProcessor('zog-capture', ZogCapture);
 
+// Le son d'un partage : les deux côtés, l'un après l'autre dans chaque trame.
+class ZogShare extends AudioWorkletProcessor {
+  constructor() { super(); this.buf = new Float32Array(1920); this.fill = 0; }
+  process(inputs) {
+    const [left, right = left] = inputs[0] || [];
+    if (!left) return true;
+    for (let i = 0; i < left.length; i++) {
+      this.buf[this.fill] = left[i];
+      this.buf[960 + this.fill] = right[i];
+      if (++this.fill < 960) continue;
+      let sum = 0;
+      for (const v of this.buf) sum += v * v;
+      const frame = this.buf.slice();
+      this.port.postMessage({ frame, rms: Math.sqrt(sum / 1920) }, [frame.buffer]);
+      this.fill = 0;
+    }
+    return true;
+  }
+}
+registerProcessor('zog-share', ZogShare);
+
 // Lecture de la voix d'une personne. Les trames décodées s'empilent ici ; on
 // garde un peu d'avance, et davantage quand la connexion est irrégulière. S'il
 // n'y a plus rien à jouer, le son s'éteint en douceur au lieu de claquer.
@@ -79,7 +100,8 @@ const LEAD_MIN = 1920, LEAD_MAX = 9600; // 40 à 200 ms
 class ZogPlay extends AudioWorkletProcessor {
   constructor(options) {
     super();
-    const { voice, even } = options.processorOptions || {};
+    const { voice, even, sides = 1 } = options.processorOptions || {};
+    this.sides = sides; // chaque trame les contient l'un après l'autre
     this.leveler = voice ? new Leveler() : null;
     this.even = even;
     this.queue = [];
@@ -88,7 +110,7 @@ class ZogPlay extends AudioWorkletProcessor {
     this.lead = 2880; // avance voulue avant de commencer (60 ms)
     this.playing = false;
     this.gain = 0;
-    this.last = 0;    // dernier échantillon joué, prolongé pendant le fondu
+    this.last = [0, 0]; // dernier échantillon joué de chaque côté, prolongé pendant le fondu
     this.ended = false;
     this.calm = 0;
     this.skip = false;
@@ -100,35 +122,36 @@ class ZogPlay extends AudioWorkletProcessor {
       this.ended = false;
       if (this.leveler) this.leveler.process(e.data, this.even);
       this.queue.push(e.data);
-      this.held += e.data.length;
+      this.held += e.data.length / this.sides;
       // Trop de retard accumulé : on saute ce qui dépasse, sous un fondu.
       if (this.held > this.lead + 14400) this.skip = true;
     };
   }
   next() {
-    const f = this.queue[0];
-    const v = f[this.off++];
+    const f = this.queue[0], n = f.length / this.sides;
+    for (let c = 0; c < this.sides; c++) this.last[c] = f[c * n + this.off];
+    this.off++;
     this.held--;
-    if (this.off === f.length) { this.queue.shift(); this.off = 0; }
-    return v;
+    if (this.off === n) { this.queue.shift(); this.off = 0; }
   }
   process(_, outputs) {
-    const out = outputs[0][0];
-    for (let i = 0; i < out.length; i++) {
+    const out = outputs[0];
+    const put = (i) => { for (let c = 0; c < out.length; c++) out[c][i] = this.last[c] * this.gain; };
+    for (let i = 0; i < out[0].length; i++) {
       if (!this.playing && this.held && (this.held >= this.lead || this.ended)) this.playing = true;
       if (this.playing && this.held && !this.skip) {
         // Fin de la prise de parole : on baisse avant le dernier échantillon.
         const step = this.ended && this.held <= FADE ? -1 : 1;
         this.gain = Math.max(0, Math.min(1, this.gain + step / FADE));
-        this.last = this.next();
-        out[i] = this.last * this.gain;
+        this.next();
+        put(i);
         // Une longue période sans accroc : on réduit peu à peu l'avance.
         if (++this.calm > 480000) { this.calm = 0; this.lead = Math.max(LEAD_MIN, this.lead - 480); }
       } else if (this.playing) {
         // Plus rien à jouer, ou un saut à faire : fondu, puis on refait de l'avance.
         this.gain = Math.max(0, this.gain - 1 / FADE);
-        if (this.skip && this.held) this.last = this.next();
-        out[i] = this.last * this.gain;
+        if (this.skip && this.held) this.next();
+        put(i);
         if (this.gain === 0) {
           if (this.skip) {
             while (this.held > this.lead) this.next();
@@ -138,9 +161,9 @@ class ZogPlay extends AudioWorkletProcessor {
             if (!this.ended) this.lead = Math.min(LEAD_MAX, this.lead + 960);
           }
           this.calm = 0;
-          this.last = 0;
+          this.last.fill(0);
         }
-      } else out[i] = 0;
+      }
     }
     return !this.closed;
   }

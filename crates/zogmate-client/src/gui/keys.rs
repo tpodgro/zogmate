@@ -343,12 +343,12 @@ impl App {
         let mut keys: Vec<(u32, ClientId)> = Vec::new();
         let mut report = false;
         if let Some(v) = &self.view {
-            report = v.social;
+            report = true;
             for k in &self.settings.whisper_keys {
                 let there = v
                     .clients
                     .values()
-                    .find(|c| c.identity == k.identity && c.id != v.me && v.can_react);
+                    .find(|c| c.identity == k.identity && c.id != v.me);
                 // Absente : la touche coupe le micro, au lieu de laisser partir
                 // au canal ce qui ne lui était pas destiné.
                 keys.push((k.key, there.map_or(audio::NOBODY, |c| c.id)));

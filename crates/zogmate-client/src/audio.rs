@@ -428,15 +428,15 @@ impl Controls {
         all.map_or((false, false), |b| b.get(&id).copied().unwrap_or_default())
     }
 
-    /// Ajoute les sons en cours à une trame de sortie.
+    /// Ajoute les sons en cours à une trame de sortie (stéréo).
     fn mix_sfx(&self, mix: &mut [f32]) {
         let vol = f32::from_bits(self.sfx_volume_bits.load(Ordering::Relaxed));
         let Ok(mut q) = self.sfx.lock() else { return };
         for (data, pos) in q.iter_mut() {
-            for (m, s) in mix.iter_mut().zip(&data[*pos..]) {
-                *m += s * vol;
+            for (sides, s) in mix.chunks_mut(2).zip(&data[*pos..]) {
+                sides.iter_mut().for_each(|m| *m += s * vol);
             }
-            *pos = (*pos + mix.len()).min(data.len());
+            *pos = (*pos + mix.len() / 2).min(data.len());
         }
         q.retain(|(data, pos)| *pos < data.len());
     }
@@ -537,7 +537,9 @@ impl VoiceRx {
         }
         let mut speakers = self.speakers.lock().unwrap();
         let key = (pkt.sender, pkt.flags & VOICE_FLAG_SHARE != 0);
-        let sp = speakers.entry(key).or_insert_with(Speaker::new);
+        let sp = speakers
+            .entry(key)
+            .or_insert_with(|| Speaker::new(if key.1 { 2 } else { 1 }));
         sp.last_seen = Instant::now();
         sp.jitter
             .push(pkt.seq, pkt.opus, pkt.flags & VOICE_FLAG_END != 0);
@@ -549,28 +551,37 @@ pub struct Speaker {
     decoder: Option<Decoder>,
     last_seen: Instant,
     level: dsp::Leveler,
-    /// Dernier échantillon joué, pour finir en douceur.
-    last: f32,
+    /// 1 pour une voix, 2 pour le son d'un partage.
+    channels: usize,
+    /// Dernier échantillon joué de chaque côté, pour finir en douceur.
+    last: [f32; 2],
     /// Une prise de parole est en cours de lecture.
     live: bool,
 }
 
 impl Speaker {
-    fn new() -> Self {
+    fn new(channels: usize) -> Self {
+        let decoder = if channels == 2 {
+            Decoder::stereo()
+        } else {
+            Decoder::new()
+        };
         Self {
             jitter: JitterBuffer::default(),
-            decoder: Decoder::new().ok(),
+            decoder: decoder.ok(),
+            channels,
             last_seen: Instant::now(),
             level: dsp::Leveler::default(),
-            last: 0.0,
+            last: [0.0; 2],
             live: false,
         }
     }
 
     /// Trame suivante de ce locuteur. Renvoie vrai s'il parle ; `out` est
     /// alors à mixer, comme au moment où il vient de se taire (`None` : rien
-    /// à jouer).
-    fn render(&mut self, out: &mut [f32; FRAME_SAMPLES], controls: &Controls) -> Option<bool> {
+    /// à jouer). Il y faut une trame par canal, entrelacés.
+    fn render(&mut self, out: &mut [f32], controls: &Controls) -> Option<bool> {
+        let channels = self.channels;
         let decoder = self.decoder.as_mut()?;
         let next = self.jitter.pop();
         if next == Next::Silent {
@@ -578,21 +589,22 @@ impl Speaker {
                 return None;
             }
             self.live = false;
-            dsp::tail(out, self.last);
-            self.last = 0.0;
+            dsp::tail(out, &self.last[..channels]);
+            self.last = [0.0; 2];
             return Some(false);
         }
         let starting = !std::mem::replace(&mut self.live, true);
         if starting {
             decoder.reset();
         }
-        let mut pcm = [0i16; FRAME_SAMPLES];
-        let mut decode = |packet: Option<&[u8]>, fec, out: &mut [f32; FRAME_SAMPLES]| {
+        let mut pcm = [0i16; FRAME_SAMPLES * 2];
+        let pcm = &mut pcm[..FRAME_SAMPLES * channels];
+        let mut decode = |packet: Option<&[u8]>, fec, out: &mut [f32]| {
             // Paquet illisible : silence plutôt que la trame précédente.
-            if decoder.decode(packet, fec, &mut pcm).is_err() {
+            if decoder.decode(packet, fec, pcm).is_err() {
                 pcm.fill(0);
             }
-            for (o, p) in out.iter_mut().zip(&pcm) {
+            for (o, p) in out.iter_mut().zip(pcm.iter()) {
                 *o = *p as f32 / 32768.0;
             }
         };
@@ -600,10 +612,11 @@ impl Speaker {
             Next::Silent => return None,
             Next::Frame(data) => decode(Some(&data), false, out),
             Next::Merge(first, second) => {
-                let mut end = [0f32; FRAME_SAMPLES];
+                let mut end = [0f32; FRAME_SAMPLES * 2];
+                let end = &mut end[..FRAME_SAMPLES * channels];
                 decode(Some(&first), false, out);
-                decode(Some(&second), false, &mut end);
-                dsp::crossfade(out, &end);
+                decode(Some(&second), false, end);
+                dsp::crossfade(out, end);
             }
             Next::Lost { next } => {
                 controls.lost_frames.fetch_add(1, Ordering::Relaxed);
@@ -611,9 +624,9 @@ impl Speaker {
             }
         }
         if starting {
-            dsp::fade_in(out);
+            dsp::fade_in(out, channels);
         }
-        self.last = out[FRAME_SAMPLES - 1];
+        self.last[..channels].copy_from_slice(&out[out.len() - channels..]);
         Some(true)
     }
 }
@@ -714,10 +727,13 @@ pub fn start(
         streams.push(stream);
         Sink::Device {
             prod,
-            resampler: Resampler::new(SAMPLE_RATE, rate),
+            sides: Box::new([
+                Resampler::new(SAMPLE_RATE, rate),
+                Resampler::new(SAMPLE_RATE, rate),
+            ]),
             rate: rate as usize,
             needs,
-            scratch: Vec::with_capacity(FRAME_SAMPLES * 4),
+            scratch: Default::default(),
         }
     };
     {
@@ -809,7 +825,7 @@ pub fn play_standalone(device: Option<String>, sound: crate::sounds::Sound, volu
             while i < total {
                 while i < total {
                     let s = data[((i as f64 * step) as usize).min(data.len() - 1)];
-                    if prod.try_push(s * volume.clamp(0.0, 1.5)).is_err() {
+                    if !prod.push(&[s * volume.clamp(0.0, 1.5)], 1) {
                         break;
                     }
                     i += 1;
@@ -835,14 +851,43 @@ struct OutputNeeds {
     underruns: AtomicU32,
 }
 
-fn open_output(device: &cpal::Device) -> Result<(cpal::Stream, Prod, u32, Arc<OutputNeeds>)> {
+/// File d'attente vers la carte son, en stéréo entrelacée. La gauche et la
+/// droite n'y entrent et n'en sortent qu'ensemble.
+struct OutputQueue(Prod);
+
+impl OutputQueue {
+    /// Instants (gauche et droite) en attente.
+    fn waiting(&self) -> usize {
+        self.0.occupied_len() / 2
+    }
+
+    fn vacant(&self) -> usize {
+        self.0.vacant_len() / 2
+    }
+
+    /// Ajoute un son de `channels` canaux entrelacés (1 ou 2). Faux si la place a
+    /// manqué : la fin est perdue.
+    fn push(&mut self, samples: &[f32], channels: usize) -> bool {
+        for s in samples.chunks_exact(channels) {
+            if self.vacant() == 0 {
+                return false;
+            }
+            self.0.push_slice(&[s[0], s[channels - 1]]);
+        }
+        true
+    }
+}
+
+type Output = (cpal::Stream, OutputQueue, u32, Arc<OutputNeeds>);
+
+fn open_output(device: &cpal::Device) -> Result<Output> {
     let supported = device
         .default_output_config()
         .context("configuration de la sortie")?;
     let format = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
     let rate = config.sample_rate;
-    let (prod, cons) = HeapRb::<f32>::new(rate as usize / 2).split();
+    let (prod, cons) = HeapRb::<f32>::new(rate as usize).split();
     let needs = Arc::new(OutputNeeds::default());
     let stream = match format {
         SampleFormat::F32 => build_output::<f32>(device, config, cons, needs.clone()),
@@ -852,7 +897,17 @@ fn open_output(device: &cpal::Device) -> Result<(cpal::Stream, Prod, u32, Arc<Ou
         SampleFormat::U8 => build_output::<u8>(device, config, cons, needs.clone()),
         other => Err(anyhow!("format d'échantillon non géré : {other}")),
     }?;
-    Ok((stream, prod, rate, needs))
+    Ok((stream, OutputQueue(prod), rate, needs))
+}
+
+/// Ce que joue le haut-parleur `i` d'une carte son qui en a `channels` : ceux de
+/// gauche la gauche, ceux de droite la droite, le centre et le caisson les deux.
+fn side(sides: [f32; 2], i: usize, channels: usize) -> f32 {
+    if channels == 1 || i == 2 && channels != 4 || i == 3 && channels > 4 {
+        (sides[0] + sides[1]) / 2.0
+    } else {
+        sides[i % 2]
+    }
 }
 
 fn build_output<T>(
@@ -868,7 +923,7 @@ where
     // 5 ms pour s'éteindre ou revenir quand les données manquent, au lieu d'un
     // saut brutal qui claque.
     let fade = 200.0 / config.sample_rate as f32;
-    let (mut last, mut gain) = (0f32, 0f32);
+    let (mut last, mut gain) = ([0f32; 2], 0f32);
     let mut dry = true;
     let stream = device.build_output_stream(
         config,
@@ -877,13 +932,14 @@ where
                 .block
                 .fetch_max(data.len() / channels, Ordering::Relaxed);
             for frame in data.chunks_mut(channels) {
-                match cons.try_pop() {
-                    Some(s) => {
-                        last = s;
+                let mut sides = [0f32; 2];
+                match cons.occupied_len() >= 2 && cons.pop_slice(&mut sides) == 2 {
+                    true => {
+                        last = sides;
                         gain = (gain + fade).min(1.0);
                         dry = false;
                     }
-                    None => {
+                    false => {
                         gain = (gain - fade).max(0.0);
                         if !dry {
                             dry = true;
@@ -891,7 +947,9 @@ where
                         }
                     }
                 }
-                frame.fill(T::from_sample_(last * gain));
+                for (i, out) in frame.iter_mut().enumerate() {
+                    *out = T::from_sample_(side(last, i, channels) * gain);
+                }
             }
         },
         |e| tracing::warn!("erreur haut-parleurs : {e}"),
@@ -1112,12 +1170,12 @@ fn capture_thread(
             let mut first = true;
             for mut early in lead.take() {
                 if std::mem::take(&mut first) {
-                    dsp::fade_in(&mut early);
+                    dsp::fade_in(&mut early, 1);
                 }
                 emit(&mut early, false);
             }
             if first {
-                dsp::fade_in(&mut frame);
+                dsp::fade_in(&mut frame, 1);
             }
         }
         if send || was_sending {
@@ -1154,11 +1212,11 @@ fn capture_thread(
 
 enum Sink {
     Device {
-        prod: Prod,
-        resampler: Resampler,
+        prod: OutputQueue,
+        sides: Box<[Resampler; 2]>,
         rate: usize,
         needs: Arc<OutputNeeds>,
-        scratch: Vec<f32>,
+        scratch: [Vec<f32>; 2],
     },
     Null {
         next: Instant,
@@ -1202,20 +1260,23 @@ struct Desk {
 }
 
 impl Desk {
-    /// Ajoute les partages aux voix.
+    /// Réunit les voix (mono, au centre) et les partages (stéréo) dans `shares`.
     fn blend(&mut self, voices: &mut [f32], shares: &mut [f32]) {
         self.voices.hold(voices, 0.6);
-        self.shares.hold(shares, 0.35);
-        for (v, s) in voices.iter_mut().zip(shares) {
-            *v += *s;
+        self.shares.hold_stereo(shares, 0.35);
+        for (v, sides) in voices.iter().zip(shares.chunks_mut(2)) {
+            sides.iter_mut().for_each(|s| *s += v);
         }
     }
 }
 
 fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
-    let mut mix = [0f32; FRAME_SAMPLES];
-    let mut voice = [0f32; FRAME_SAMPLES];
-    let mut shared = [0f32; FRAME_SAMPLES];
+    let mut voices_bus = [0f32; FRAME_SAMPLES];
+    // Une voix, ou un partage en stéréo.
+    let mut one = [0f32; FRAME_SAMPLES * 2];
+    // Les partages, puis tout le mélange.
+    let mut mix = [0f32; FRAME_SAMPLES * 2];
+    let mut mono = [0f32; FRAME_SAMPLES];
     let mut desk = Desk::default();
     let mut duck = 1f32;
     let mut last_gain = controls.volume();
@@ -1229,7 +1290,7 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
         let ready = match &mut sink {
             Sink::Device {
                 prod, rate, needs, ..
-            } => prod.occupied_len() < Sink::target(*rate, needs),
+            } => prod.waiting() < Sink::target(*rate, needs),
             Sink::Null { next } => {
                 let now = Instant::now();
                 if now >= *next {
@@ -1245,8 +1306,8 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
             continue;
         }
 
+        voices_bus.fill(0.0);
         mix.fill(0.0);
-        shared.fill(0.0);
         active.clear();
         sounding.clear();
         {
@@ -1272,22 +1333,23 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
             // après chaque silence.
             sp.retain(|_, s| s.last_seen.elapsed() < Duration::from_secs(1800));
             for ((id, share), s) in sp.iter_mut() {
-                let Some(talking) = s.render(&mut voice, &controls) else {
+                let one = &mut one[..FRAME_SAMPLES * s.channels];
+                let Some(talking) = s.render(one, &controls) else {
                     continue;
                 };
                 let of_share = |id| share_volumes.get(id).copied().unwrap_or(1.0);
                 let (bus, vol) = if *share {
-                    (&mut shared, of_share(id) * SHARE_LEVEL)
+                    (&mut mix[..], of_share(id) * SHARE_LEVEL)
                 } else {
-                    s.level.process(&mut voice, even);
+                    s.level.process(one, even);
                     let own = volumes.get(id).copied().unwrap_or(1.0);
                     let around = through.get(id).map_or(1.0, of_share);
-                    (&mut mix, own * around * voices)
+                    (&mut voices_bus[..], own * around * voices)
                 };
                 if talking {
                     if *share { &mut sounding } else { &mut active }.insert(*id);
                 }
-                for (m, v) in bus.iter_mut().zip(&voice) {
+                for (m, v) in bus.iter_mut().zip(one.iter()) {
                     *m += v * vol;
                 }
             }
@@ -1312,7 +1374,7 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
         } else {
             controls.volume() * duck
         };
-        desk.blend(&mut mix, &mut shared);
+        desk.blend(&mut voices_bus, &mut mix);
         // Pendant que je parle, ce que j'entends baisse si je l'ai demandé.
         let low = match controls.treatment.duck_db.load(Ordering::Relaxed) {
             db if controls.transmitting.load(Ordering::Relaxed) => 10f32.powf(-(db as f32) / 20.0),
@@ -1323,19 +1385,29 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
         last_gain = gain;
         // Les notifications restent audibles même son coupé, comme sur Discord.
         controls.mix_sfx(&mut mix);
-        desk.out.process(&mut mix);
-        controls.treatment.heard(&mix);
+        desk.out.hold_stereo(&mut mix, Limiter::CEILING);
+        for (m, sides) in mono.iter_mut().zip(mix.chunks(2)) {
+            *m = (sides[0] + sides[1]) / 2.0;
+        }
+        controls.treatment.heard(&mono);
 
         if let Sink::Device {
             prod,
-            resampler,
+            sides,
             scratch,
             ..
         } = &mut sink
         {
-            scratch.clear();
-            resampler.process(&mix, scratch);
-            prod.push_slice(scratch);
+            for (i, (resampler, out)) in sides.iter_mut().zip(scratch.iter_mut()).enumerate() {
+                for (m, sides) in mono.iter_mut().zip(mix.chunks(2)) {
+                    *m = sides[i];
+                }
+                out.clear();
+                resampler.process(&mono, out);
+            }
+            for (l, r) in scratch[0].iter().zip(&scratch[1]) {
+                prod.push(&[*l, *r], 2);
+            }
         }
     }
 }
@@ -1344,7 +1416,7 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
 /// mono et fréquence de la carte son.
 pub struct PlayerOutput {
     _stream: cpal::Stream,
-    prod: Prod,
+    prod: OutputQueue,
     pub rate: u32,
 }
 
@@ -1363,13 +1435,11 @@ impl PlayerOutput {
 
     /// Place libre dans la file, en échantillons.
     pub fn vacant(&self) -> usize {
-        use ringbuf::traits::Observer;
-        self.prod.vacant_len()
+        self.prod.vacant()
     }
 
     pub fn push(&mut self, samples: &[f32]) {
-        use ringbuf::traits::Producer;
-        self.prod.push_slice(samples);
+        self.prod.push(samples, 1);
     }
 }
 
@@ -1381,7 +1451,7 @@ mod tests {
     fn play_with_jitter(delay_ms: impl Fn(u32) -> u32) -> (u64, usize) {
         let controls = Controls::new(TransmitMode::Vad, -45, 1.0);
         let mut encoder = Encoder::new(48_000).unwrap();
-        let mut speaker = Speaker::new();
+        let mut speaker = Speaker::new(1);
         let mut arrivals: Vec<(u32, u16, Vec<u8>)> = Vec::new();
         for n in 0..500u32 {
             let mut pcm = [0i16; FRAME_SAMPLES];
@@ -1502,18 +1572,18 @@ mod tests {
             let mut voice = talk(n, 140.0, -20.0);
             level.process(&mut voice, true);
             let alone = voice;
-            let mut game = [0f32; FRAME_SAMPLES];
+            let mut game = [0f32; FRAME_SAMPLES * 2];
             for (i, s) in game.iter_mut().enumerate() {
-                *s = if (n / 25) % 2 == 0 && i / 40 % 2 == 0 {
+                *s = if (n / 25) % 2 == 0 && i / 80 % 2 == 0 {
                     SHARE_LEVEL
                 } else {
                     0.0
                 };
             }
             desk.blend(&mut voice, &mut game);
-            for ((v, a), g) in voice.iter().zip(&alone).zip(&game) {
-                assert!((v - g - a).abs() < 1e-4);
-                assert!(v.abs() < 0.95);
+            for ((sides, v), a) in game.chunks(2).zip(&voice).zip(&alone) {
+                assert!((v - a).abs() < 1e-4);
+                assert!(sides.iter().all(|s| s.abs() < 0.95));
             }
         }
     }

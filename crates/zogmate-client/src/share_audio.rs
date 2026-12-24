@@ -42,7 +42,9 @@ pub fn of_program(pid: u32) -> Option<Target> {
 }
 
 /// Débit du son partagé : musique et vidéos, pas seulement de la voix.
-const BITRATE: i32 = 96_000;
+const BITRATE: i32 = 128_000;
+/// Échantillons d'une trame, gauche et droite entrelacées.
+const FRAME: usize = FRAME_SAMPLES * 2;
 /// Trames de silence avant d'arrêter d'émettre (0,5 s).
 const SILENCE_FRAMES: u32 = 25;
 
@@ -99,7 +101,7 @@ impl Capture {
         Err(error)
     }
 
-    /// Ajoute à `out` les échantillons disponibles (mono, 48 kHz), en
+    /// Ajoute à `out` les échantillons disponibles (stéréo, 48 kHz), en
     /// attendant au plus quelques dizaines de millisecondes.
     fn read(&mut self, out: &mut Vec<f32>) -> Result<()> {
         match self {
@@ -116,7 +118,9 @@ impl Capture {
                 }
                 for _ in 0..FRAME_SAMPLES {
                     *phase = (*phase + 660.0 / SAMPLE_RATE as f32).fract();
-                    out.push((*phase * std::f32::consts::TAU).sin() * 0.2);
+                    let s = (*phase * std::f32::consts::TAU).sin() * 0.2;
+                    // Plus fort à gauche, pour reconnaître les côtés.
+                    out.extend([s, s * 0.5]);
                 }
                 Ok(())
             }
@@ -141,8 +145,8 @@ pub fn run(
         Err(e) => Capture::reopen(target, &stop, e)?,
     };
     let mut encoder = Encoder::music(BITRATE)?;
-    let mut pending: Vec<f32> = Vec::with_capacity(FRAME_SAMPLES * 8);
-    let mut pcm = [0i16; FRAME_SAMPLES];
+    let mut pending: Vec<f32> = Vec::with_capacity(FRAME * 8);
+    let mut pcm = [0i16; FRAME];
     let mut packet = [0u8; MAX_OPUS_PACKET];
     let mut silent = SILENCE_FRAMES;
     let mut sending = false;
@@ -178,17 +182,18 @@ pub fn run(
             }
         }
         // Retard accumulé (machine surchargée) : on repart du présent.
-        if pending.len() > FRAME_SAMPLES * 25 {
-            let excess = pending.len() - FRAME_SAMPLES * 2;
+        if pending.len() > FRAME * 25 {
+            // Un nombre pair : la gauche reste à gauche.
+            let excess = (pending.len() - FRAME * 2) & !1;
             pending.drain(..excess);
         }
-        while pending.len() >= FRAME_SAMPLES {
+        while pending.len() >= FRAME {
             let mut peak = 0f32;
-            for (p, s) in pcm.iter_mut().zip(&pending[..FRAME_SAMPLES]) {
+            for (p, s) in pcm.iter_mut().zip(&pending[..FRAME]) {
                 peak = peak.max(s.abs());
                 *p = (s.clamp(-1.0, 1.0) * 32767.0) as i16;
             }
-            pending.drain(..FRAME_SAMPLES);
+            pending.drain(..FRAME);
             silent = if peak < 1e-4 { silent + 1 } else { 0 };
             if peak > AUDIBLE {
                 quiet_since = Instant::now();
@@ -219,7 +224,7 @@ pub fn run(
     }
     // Fin nette pour ceux qui écoutent encore (partage qui continue sans son).
     if sending {
-        let n = encoder.encode(&[0i16; FRAME_SAMPLES], &mut packet)?;
+        let n = encoder.encode(&[0i16; FRAME], &mut packet)?;
         let _ = conn.send_datagram(
             VoiceUp {
                 seq: seq.fetch_add(1, Ordering::Relaxed),
@@ -366,21 +371,17 @@ mod platform {
                     .read_from_device_to_deque(&mut self.queue)
                     .map_err(gone)?;
             }
-            // Stéréo en flottants 32 bits -> mono.
+            // Stéréo en flottants 32 bits.
             let block = 4 * CHANNELS;
             let frames = self.queue.len() / block;
-            out.reserve(frames);
+            out.reserve(frames * CHANNELS);
             let mut bytes = self.queue.drain(..frames * block);
-            for _ in 0..frames {
-                let mut sum = 0f32;
-                for _ in 0..CHANNELS {
-                    let mut b = [0u8; 4];
-                    for v in &mut b {
-                        *v = bytes.next().unwrap_or(0);
-                    }
-                    sum += f32::from_le_bytes(b);
+            for _ in 0..frames * CHANNELS {
+                let mut b = [0u8; 4];
+                for v in &mut b {
+                    *v = bytes.next().unwrap_or(0);
                 }
-                out.push(sum / CHANNELS as f32);
+                out.push(f32::from_le_bytes(b));
             }
             Ok(())
         }

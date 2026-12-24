@@ -173,11 +173,37 @@ fn main() {
                     s.msg(ClientMsg::UsePrivilegeKey { key });
                 }
             }
-            // `--watch` : regarde tous les partages d'écran.
+            // `--watch` : regarde tous les partages d'écran, et dit toutes les
+            // deux secondes ce qui en arrive.
             Ok(Event::Server(ServerMsg::ClientUpdated(c)))
                 if c.sharing && c.nickname != nick && flag("--watch") =>
             {
                 s.send(Command::Watch(c.id));
+                let screens = s.screens.clone();
+                std::thread::spawn(move || {
+                    let mut before = 0;
+                    loop {
+                        std::thread::sleep(Duration::from_secs(2));
+                        let views = screens.lock().unwrap();
+                        let Some(v) = views.get(&c.id) else { break };
+                        let at = |x: usize, y: usize| {
+                            let i = (y * v.height / 100 * v.width + x * v.width / 100) * 4;
+                            v.rgba.get(i..i + 3).map(<[u8]>::to_vec).unwrap_or_default()
+                        };
+                        println!(
+                            "{} : {}x{}, {}, {} images, couleurs {:?} {:?} {:?}",
+                            c.nickname,
+                            v.width,
+                            v.height,
+                            if v.video { "H.264" } else { "JPEG" },
+                            v.version - before,
+                            at(25, 25),
+                            at(75, 25),
+                            at(50, 75),
+                        );
+                        before = v.version;
+                    }
+                });
             }
             // `--vote N` : répond N à chaque sondage ou évènement.
             Ok(Event::Server(ServerMsg::Cards(list))) => {

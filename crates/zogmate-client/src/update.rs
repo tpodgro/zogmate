@@ -115,7 +115,7 @@ pub enum Kind {
     Installed,
     /// Par le Microsoft Store, qui s'occupe des mises à jour.
     Store,
-    /// Archive portable, Linux, macOS : on indique où télécharger.
+    /// Sans installeur (Linux, macOS) : on indique où télécharger.
     Manual,
 }
 
@@ -347,7 +347,7 @@ mod tests {
     #[test]
     fn reads_a_github_release() {
         let json = r#"{"tag_name":"v0.9.0","draft":false,"prerelease":false,"assets":[
-            {"name":"Zogmate-windows-portable.zip","size":1,"browser_download_url":"https://github.com/tpodgro/zogmate/releases/download/v0.9.0/Zogmate-windows-portable.zip"},
+            {"name":"zogmate-server-linux-x86_64.tar.gz","size":1,"browser_download_url":"https://github.com/tpodgro/zogmate/releases/download/v0.9.0/zogmate-server-linux-x86_64.tar.gz"},
             {"name":"Zogmate-Setup.exe","size":7800000,"digest":"sha256:ABCD","browser_download_url":"https://github.com/tpodgro/zogmate/releases/download/v0.9.0/Zogmate-Setup.exe"}]}"#;
         let release = read_release(json, "0.8.0").unwrap().unwrap();
         assert_eq!(release.version, "0.9.0");

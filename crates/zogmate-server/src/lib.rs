@@ -1,5 +1,6 @@
 //! Serveur vocal Zogmate (bibliothèque : utilisée par l'exécutable et les tests).
 
+pub mod backup;
 pub mod config;
 mod conn;
 pub mod gateway;
@@ -89,6 +90,27 @@ pub fn start(cfg: &config::Config, data_dir: &Path) -> Result<Running> {
                     }
                     None => return,
                 }
+            }
+        });
+    }
+    {
+        // Sauvegarde du jour, puis fichiers qui ne servent plus.
+        let keep = cfg.backups;
+        let data_dir = data_dir.to_path_buf();
+        let server = Arc::downgrade(&server);
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(3600));
+            loop {
+                tick.tick().await;
+                let Some(server) = server.upgrade() else {
+                    return;
+                };
+                let data_dir = data_dir.clone();
+                let work = move || {
+                    server.back_up(&data_dir, keep);
+                    server.sweep_files();
+                };
+                let _ = tokio::task::spawn_blocking(work).await;
             }
         });
     }

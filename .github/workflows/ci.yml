@@ -10,11 +10,13 @@ on:
     branches: [main]
     paths-ignore: ["docs/**", "**.md"]
   pull_request:
+  # release.yml s'en sert avant de publier.
+  workflow_call:
 
 # Un nouvel envoi remplace la vérification du précédent.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.workflow == 'CI' }}
 
 permissions:
   contents: read

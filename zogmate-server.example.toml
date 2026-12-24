@@ -25,8 +25,13 @@ max_clients = 0               # nombre de personnes connectées
 max_connections_per_ip = 0    # connexions par adresse IP (utile contre les abus)
 max_file_mb = 0               # taille maximale d'un fichier envoyé, en Mo
 
-# Messages conservés par canal et montrés aux nouveaux arrivants.
-history_size = 100
+# Messages conservés par canal, et dans l'onglet Global.
+history_size = 2000
+
+# Une sauvegarde par jour dans « zogmate-data/backups » (sans les fichiers envoyés) :
+# nombre de sauvegardes gardées, 0 = aucune. Pour revenir en arrière, serveur arrêté :
+# zogmate-server --restore 2026-12-24
+backups = 7
 
 # Ouverture automatique du port sur la box (PC personnel) : UPnP puis NAT-PMP,
 # avec nouvel essai toutes les 90 secondes en cas d'échec. Sans effet sur un VPS.
