@@ -5,9 +5,12 @@ L'application ne transmet aucune information à des systèmes en réseau, sauf
 ce que vous lui demandez de faire :
 
 - **Se connecter à un serveur** : votre pseudo, votre clé publique d'identité
-  et ce que vous y envoyez (voix, messages, fichiers, écran) vont au serveur
+  et ce que vous y envoyez (voix, messages, fichiers, écran, webcam) vont au serveur
   que vous avez choisi, qui appartient à la personne qui l'héberge. Tout est
   chiffré en transit (TLS 1.3).
+- **Webcam** : elle ne s'allume que si vous choisissez de la partager, et
+  s'éteint dès que vous arrêtez. Son image ne va qu'aux personnes qui regardent
+  votre partage, par le serveur, et n'est enregistrée nulle part.
 - **Héberger un serveur** : l'application demande à votre box d'ouvrir un port
   (UPnP ou NAT-PMP, sur votre réseau local) et interroge un serveur STUN
   public (`stun.l.google.com` par défaut, modifiable) pour connaître votre
