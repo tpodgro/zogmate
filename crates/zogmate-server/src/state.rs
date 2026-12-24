@@ -87,6 +87,8 @@ struct Client {
     /// Page web qui joue aussi le son des partages (les anciennes l'ignorent).
     hears_shares: bool,
     share: Option<Share>,
+    /// Son partage emporte les voix de son canal.
+    share_voices: bool,
     leave_reason: Option<String>,
     accept_pokes: bool,
     /// Version du protocole comprise par ce client : on ne lui envoie que les
@@ -139,6 +141,8 @@ const V14: u32 = 14;
 const V16: u32 = 16;
 /// Protocole des icônes de rôles et des apparences.
 const V17: u32 = 17;
+/// Protocole des voix jointes à un partage.
+const V18: u32 = 18;
 
 /// Qui voit un message.
 enum Seen {
@@ -1112,6 +1116,7 @@ impl Server {
                 share_window: now_i,
                 hears_shares: false,
                 share: None,
+                share_voices: false,
                 leave_reason: None,
                 accept_pokes: true,
                 protocol,
@@ -1207,6 +1212,9 @@ impl Server {
                 out.push(ServerMsg::RoleIcons(st.store.role_icons()));
                 let looks: Vec<Look> = st.store.looks().cloned().collect();
                 out.extend(looks.chunks(200).map(|l| ServerMsg::Looks(l.to_vec())));
+            }
+            if protocol >= V18 {
+                out.push(Self::voiced_shares_msg(&st));
             }
             // En dernier : le client sait alors tout du serveur. Le soundboard
             // n'existe plus, les versions qui l'ont encore le voient coupé.
@@ -3259,9 +3267,18 @@ impl Server {
         if st.channels.get(&ch).is_some_and(|c| c.no_voice) {
             return;
         }
+        // Partages de ce canal qui emportent ses voix.
+        let voiced: Vec<&Share> = st
+            .clients
+            .values()
+            .filter(|c| c.share_voices && c.info.channel == ch)
+            .filter_map(|c| c.share.as_ref())
+            .collect();
         for c in st.clients.values() {
             if c.info.id != from
-                && (c.info.channel == ch || c.listening == Some(ch))
+                && (c.info.channel == ch
+                    || c.listening == Some(ch)
+                    || voiced.iter().any(|s| s.viewers.contains_key(&c.info.id)))
                 && !c.info.deafened
             {
                 // Échec = client saturé ou parti : on jette le paquet, c'est de la voix.
@@ -3791,6 +3808,24 @@ impl Server {
             sharer: sharer.info.id,
             viewers,
         })
+    }
+
+    fn voiced_shares_msg(st: &Inner) -> ServerMsg {
+        let with = st.clients.values().filter(|c| c.share_voices);
+        ServerMsg::VoicedShares(with.map(|c| c.info.id).collect())
+    }
+
+    /// Joint les voix de son canal au partage de `id`, pour ceux qui le
+    /// regardent d'ailleurs. Tout le monde le sait : ce sont leurs voix.
+    pub fn set_share_voices(&self, id: ClientId, on: bool) -> Res {
+        let mut st = self.lock();
+        if let Some(c) = st.clients.get_mut(&id)
+            && c.share_voices != on
+        {
+            c.share_voices = on;
+            Self::broadcast_since(&st, V18, &Self::voiced_shares_msg(&st));
+        }
+        Ok(())
     }
 
     /// Dit à tous qui regarde maintenant ce partage.

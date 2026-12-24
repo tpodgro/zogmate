@@ -1485,6 +1485,18 @@ pub static EN: &[(&str, &str)] = &[
     ("Écouter sans réglage", "Listen without it"),
     ("Écouter avec", "Listen with it"),
     ("Rester à 0 dB", "Stay at 0 dB"),
+    ("Même volume pour tout le monde", "Same volume for everyone"),
+    ("Baisse ceux qui sont trop forts et remonte ceux qu'on entend mal", "Turns down people who are too loud and turns up people who are hard to hear"),
+    ("Le partage de {} fait aussi entendre les voix de ce canal à ceux qui le regardent d'ailleurs", "{}'s share also carries this channel's voices to people watching from elsewhere"),
+    ("Celui de cette application", "This app's sound"),
+    ("Celui de tout l'ordinateur", "All computer sound"),
+    ("Faire entendre les voix de mon canal à ceux qui regardent d'un autre canal", "Let people watching from another channel hear my channel's voices"),
+    ("Les personnes de votre canal, elles, vous entendent déjà. Elles sont prévenues que leur voix part aussi.", "People in your channel already hear you. They are told that their voices are shared too."),
+    ("Votre partage n'a pas de son : {}", "Your share has no sound: {}"),
+    ("Aucun son ne vient de cette fenêtre, alors que l'ordinateur en joue.", "No sound is coming from this window, though the computer is playing some."),
+    ("Votre ordinateur ne joue aucun son pour l'instant.", "Your computer isn't playing any sound right now."),
+    ("Aucun son ne vient de cette fenêtre pour l'instant.", "No sound is coming from this window right now."),
+    ("Partager tout le son de l'ordinateur", "Share all computer sound"),
 ];
 
 #[rustfmt::skip]

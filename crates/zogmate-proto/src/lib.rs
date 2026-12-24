@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 17;
+pub const PROTOCOL_VERSION: u32 = 18;
 /// Plus ancienne version encore acceptée. Une version ne fait qu'ajouter des
 /// messages à la fin des énumérations : la 9 les réactions, le chuchotement
 /// et l'écoute ouverte ; la 10 la modification des messages et du pseudo, les
@@ -32,8 +32,8 @@ pub const PROTOCOL_VERSION: u32 = 17;
 /// d'écran qui continue quand on change de canal ; la 15 des messages plus
 /// longs ; la 16 les droits précis des rôles et l'accès réglé canal par
 /// canal ; la 17 les icônes des rôles, la couleur des pseudos et les
-/// pastilles. Le serveur n'envoie à un client que ce qu'il
-/// comprend, et un client refusé par un serveur plus ancien se reconnecte
+/// pastilles ; la 18 les voix du canal jointes à un partage d'écran. Le
+/// serveur n'envoie à un client que ce qu'il comprend, et un client refusé par un serveur plus ancien se reconnecte
 /// avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 8;
 /// Nombre maximal d'émojis différents en réaction à un même message.
@@ -1172,6 +1172,10 @@ pub enum ClientMsg {
         badge: Option<u32>,
         mark: String,
     },
+    // ---- Protocole 18 ----
+    /// Ceux qui regardent mon partage d'un autre canal entendent-ils aussi les
+    /// voix du mien ? Retenu d'un partage à l'autre.
+    ShareVoices(bool),
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -1401,6 +1405,10 @@ pub enum ServerMsg {
     RoleIcons(Vec<(RoleKey, String)>),
     /// Apparences choisies. Une apparence vide remplace la précédente.
     Looks(Vec<Look>),
+    // ---- Protocole 18 ----
+    /// Personnes dont le partage d'écran emporte les voix de leur canal (liste
+    /// complète).
+    VoicedShares(Vec<ClientId>),
 }
 
 // ---------------------------------------------------------------------------

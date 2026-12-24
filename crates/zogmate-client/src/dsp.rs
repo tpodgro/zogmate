@@ -112,14 +112,82 @@ impl Limiter {
     const CEILING: f32 = 0.95;
 
     pub fn process(&mut self, frame: &mut [f32]) {
+        self.hold(frame, Self::CEILING);
+    }
+
+    /// Même chose avec un autre maximum.
+    pub fn hold(&mut self, frame: &mut [f32], ceiling: f32) {
         for s in frame {
             // Retour au volume normal en un dixième de seconde environ.
             self.gain += (1.0 - self.gain) * 0.0002;
             let level = s.abs();
-            if level * self.gain > Self::CEILING {
-                self.gain = Self::CEILING / level;
+            if level * self.gain > ceiling {
+                self.gain = ceiling / level;
             }
             *s *= self.gain;
+        }
+    }
+}
+
+/// Amène peu à peu chaque voix au même volume : l'un parle près de son micro,
+/// l'autre en est loin. La correction suit la moyenne de plusieurs secondes de
+/// parole, pas chaque mot : une phrase dite plus fort reste plus forte, et les
+/// silences ne font pas remonter le bruit. `ZogPlay` (`worklet.js`) fait pareil.
+pub struct Leveler {
+    /// Niveau moyen de la parole de cette personne, en dBFS.
+    speech: f32,
+    /// Trames de parole déjà entendues.
+    heard: f32,
+    gain_db: f32,
+    peaks: Limiter,
+}
+
+impl Default for Leveler {
+    fn default() -> Self {
+        Self {
+            speech: Self::TARGET,
+            heard: 15.0,
+            gain_db: 0.0,
+            peaks: Limiter::default(),
+        }
+    }
+}
+
+impl Leveler {
+    /// Niveau visé, en dBFS : celui d'une voix posée sous le son d'un jeu.
+    const TARGET: f32 = -26.0;
+    const MOST: f32 = 12.0;
+    const LEAST: f32 = -20.0;
+    /// En dessous, ce n'est pas de la parole.
+    const FLOOR: f32 = -52.0;
+    /// Mémoire : 6 secondes de parole.
+    const MEMORY: f32 = 300.0;
+    /// Changement maximal par trame, en décibels.
+    const STEP: f32 = 0.3;
+    /// Un éclat de voix ne dépasse pas ce niveau.
+    const CEILING: f32 = 0.45;
+
+    pub fn process(&mut self, frame: &mut [f32], even: bool) {
+        let mean = frame.iter().map(|s| s * s).sum::<f32>() / frame.len() as f32;
+        let level = 10.0 * mean.max(1e-10).log10();
+        if level > Self::FLOOR {
+            // Les fins de mots et les souffles comptent à peine : seule la
+            // parole pleine dit à quel volume quelqu'un parle.
+            let weight = if level > self.speech - 12.0 { 1.0 } else { 0.1 };
+            self.heard = (self.heard + weight).min(Self::MEMORY);
+            self.speech += (level - self.speech) * weight / self.heard;
+        }
+        let goal = if even {
+            (Self::TARGET - self.speech).clamp(Self::LEAST, Self::MOST)
+        } else {
+            0.0
+        };
+        let from = self.gain_db;
+        self.gain_db += (goal - from).clamp(-Self::STEP, Self::STEP);
+        let linear = |db: f32| 10f32.powf(db / 20.0);
+        ramp(frame, linear(from), linear(self.gain_db));
+        if even {
+            self.peaks.hold(frame, Self::CEILING);
         }
     }
 }

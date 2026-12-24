@@ -339,6 +339,7 @@ pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), Str
                 mark,
             },
         ),
+        ClientMsg::ShareVoices(on) => server.set_share_voices(id, on),
         ClientMsg::SetAfk { minutes, channel } => server.set_afk(id, minutes, channel),
         // `touch` a déjà noté l'activité.
         ClientMsg::Active => Ok(()),

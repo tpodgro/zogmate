@@ -2808,6 +2808,62 @@ fn channels_without_messages_or_voice() {
     assert!(kept.len() == 1 && kept[0].text && kept[0].voice);
 }
 
+/// Les voix du canal ne partent avec un partage que si celui qui partage le
+/// veut, et seulement vers ceux qui le regardent d'ailleurs.
+#[test]
+fn a_share_carries_the_voices_of_its_channel_on_request() {
+    let srv = server("sharevoices", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let mut carol = join(&srv, "Carol");
+    let mut dave = join(&srv, "Dave");
+    let away = carol.channel + 1;
+    move_to(&mut carol, away);
+    move_to(&mut dave, away);
+    // Personne ne parle : seuls Alice et Bob rouvriront leur micro.
+    for c in [&carol, &dave] {
+        c.s.controls.muted.store(true, Ordering::Relaxed);
+    }
+    bob.s.send(Command::StartShare(ShareOptions {
+        source: Source::Pattern,
+        fps: 10,
+        ..Default::default()
+    }));
+    hear(&carol, "partage", |m| match m {
+        ServerMsg::ClientUpdated(c) if c.id == bob.me && c.sharing => Some(()),
+        _ => None,
+    });
+    carol.s.send(Command::Watch(bob.me));
+    let speaking = |c: &Client| c.s.controls.speaking.lock().unwrap().clone();
+    let until = |wanted: &[ClientId], what: &str| {
+        let wanted: std::collections::HashSet<_> = wanted.iter().copied().collect();
+        let start = Instant::now();
+        while speaking(&carol) != wanted {
+            assert!(start.elapsed() < Duration::from_secs(8), "{what}");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    };
+    until(&[], "avant : rien");
+    std::thread::sleep(Duration::from_millis(600));
+    until(&[], "les voix ne partent pas d'office");
+
+    bob.s.msg(ClientMsg::ShareVoices(true));
+    // Ceux dont la voix part le savent.
+    hear(&alice, "prévenue", |m| match m {
+        ServerMsg::VoicedShares(l) => (l == [bob.me]).then_some(()),
+        _ => None,
+    });
+    until(&[alice.me, bob.me], "les voix du canal");
+    assert!(speaking(&dave).is_empty(), "Dave ne regarde pas");
+
+    bob.s.msg(ClientMsg::ShareVoices(false));
+    until(&[], "coupées en cours de partage");
+    bob.s.msg(ClientMsg::ShareVoices(true));
+    until(&[alice.me, bob.me], "remises");
+    carol.s.send(Command::Unwatch(bob.me));
+    until(&[], "plus de partage, plus de voix");
+}
+
 /// Un partage se regarde depuis un autre canal, et survit aux déplacements de
 /// celui qui regarde, tant que le canal du partage lui reste ouvert.
 #[test]

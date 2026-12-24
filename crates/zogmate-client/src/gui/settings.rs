@@ -113,6 +113,10 @@ pub struct Settings {
     pub hide_share_preview: bool,
     /// Partager le son avec l'écran (dernier choix).
     pub share_audio: bool,
+    /// Avec une fenêtre, partager le son de tout l'ordinateur.
+    pub share_all_sound: bool,
+    /// Ceux qui regardent mon partage d'un autre canal entendent le mien.
+    pub share_voices: bool,
     /// Disposition des partages regardés en même temps.
     pub stage_layout: super::stage::Layout,
     /// Place de la fenêtre des partages : gauche, haut, largeur, hauteur.
@@ -176,6 +180,12 @@ pub struct Settings {
     pub poke_voice: u8,
     /// Volume de toutes les voix d'un coup.
     pub voice_volume: f32,
+    /// Amener toutes les voix au même volume.
+    pub even_voices: bool,
+    /// Les volumes par personne datent d'après cette option : avant, ils
+    /// servaient surtout à compenser les écarts qu'elle corrige.
+    #[serde(default)]
+    pub volumes_reset: bool,
     pub overlay: super::overlay::Options,
     /// Volume choisi pour chaque personne et pour son partage d'écran, par
     /// identité (seulement ce qui diffère de 100 %).
@@ -235,6 +245,8 @@ impl Default for Settings {
             share_fps: 15,
             hide_share_preview: false,
             share_audio: true,
+            share_all_sound: false,
+            share_voices: false,
             stage_layout: Default::default(),
             stage_rect: None,
             stage_apart: false,
@@ -270,6 +282,8 @@ impl Default for Settings {
             poke_speech: true,
             poke_voice: 1,
             voice_volume: 1.0,
+            even_voices: true,
+            volumes_reset: true,
             overlay: Default::default(),
             user_volumes: BTreeMap::new(),
             share_volumes: BTreeMap::new(),
@@ -303,7 +317,7 @@ impl Settings {
             s.rendezvous = zogmate_client::net::random_hex(20);
             s.save();
         }
-        if s.recheck_mic() {
+        if s.recheck_mic() | s.reset_volumes() {
             s.save();
         }
         s.tidy_folders();
@@ -323,6 +337,18 @@ impl Settings {
             self.vad_db = Self::default().vad_db;
             self.mic_checked = false;
         }
+        true
+    }
+
+    /// Les voix sont maintenant toutes au même volume : les réglages faits à la
+    /// main pour compenser les fausseraient. Les personnes rendues muettes le
+    /// restent. Vrai s'il faut enregistrer.
+    fn reset_volumes(&mut self) -> bool {
+        if self.volumes_reset {
+            return false;
+        }
+        self.volumes_reset = true;
+        self.user_volumes.retain(|_, v| *v == 0.0);
         true
     }
 
@@ -349,6 +375,8 @@ impl Settings {
         s.mic_checked = d.mic_checked;
         s.mic_method = d.mic_method;
         s.voice_volume = d.voice_volume;
+        s.even_voices = d.even_voices;
+        s.volumes_reset = d.volumes_reset;
         s.overlay = d.overlay;
         s.user_volumes = d.user_volumes;
         s.share_volumes = d.share_volumes;
@@ -390,6 +418,8 @@ impl Settings {
         r.mic_checked = self.mic_checked;
         r.mic_method = self.mic_method;
         r.voice_volume = self.voice_volume;
+        r.even_voices = self.even_voices;
+        r.volumes_reset = self.volumes_reset;
         r.overlay = self.overlay.clone();
         r.user_volumes = self.user_volumes.clone();
         r.share_volumes = self.share_volumes.clone();
@@ -685,6 +715,17 @@ mod tests {
         let new = "mic_gain = 6.0\nvad_db = -52\nmic_checked = true\nmic_method = 2";
         assert_eq!(load(new), (false, 6.0, -52, true));
         assert!(!Settings::default().recheck_mic());
+    }
+
+    #[test]
+    fn volumes_set_by_hand_are_forgotten_once() {
+        let old = "[user_volumes]\nfort = 0.4\nmuet = 0.0\nfaible = 1.8";
+        let mut s: Settings = toml::from_str(old).unwrap();
+        assert!(s.reset_volumes());
+        assert_eq!(s.user_volumes.keys().collect::<Vec<_>>(), ["muet"]);
+        s.user_volumes.insert("fort".into(), 0.7);
+        assert!(!s.reset_volumes());
+        assert_eq!(s.user_volumes.len(), 2);
     }
 
     #[test]

@@ -165,6 +165,9 @@ impl App {
                 .store(self.settings.vad_db, Ordering::Relaxed);
             self.controls.set_volume(self.settings.volume);
             self.controls.set_voice_volume(self.settings.voice_volume);
+            self.controls
+                .even_voices
+                .store(self.settings.even_voices, Ordering::Relaxed);
             self.controls.set_mic_gain(self.settings.mic_gain);
             self.keys.set_ptt(self.settings.ptt_key);
             self.settings.save();
@@ -385,6 +388,12 @@ impl App {
                 tr("Toutes les personnes d'un coup, sans toucher au son des partages d'écran");
             let slider = profile::percent(&mut s.voice_volume, 2.0);
             changed.any |= form::slide(ui, tr("Volume des voix"), hint, slider);
+            changed.any |= form::toggle(
+                ui,
+                &mut s.even_voices,
+                tr("Même volume pour tout le monde"),
+                tr("Baisse ceux qui sont trop forts et remonte ceux qu'on entend mal"),
+            );
         });
         form::group(ui, tr("Matériel et qualité"), |ui| {
             if let Some((inputs, outputs)) = &self.devices {

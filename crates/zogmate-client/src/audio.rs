@@ -172,6 +172,11 @@ pub struct Controls {
     pub share_sound: Mutex<HashSet<ClientId>>,
     pub vad_db: AtomicI32,
     volume_bits: AtomicU32,
+    /// Amener toutes les voix au même volume.
+    pub even_voices: AtomicBool,
+    /// Personnes que je n'entends qu'à travers un partage, et qui partage :
+    /// le volume du partage est aussi le leur.
+    pub through_share: Mutex<HashMap<ClientId, ClientId>>,
     /// Volume de toutes les voix d'un coup (sans les partages d'écran).
     voice_volume_bits: AtomicU32,
     pub transmitting: AtomicBool,
@@ -278,6 +283,8 @@ impl Controls {
             share_sound: Mutex::new(HashSet::new()),
             vad_db: AtomicI32::new(vad_db),
             volume_bits: AtomicU32::new(volume.to_bits()),
+            even_voices: AtomicBool::new(true),
+            through_share: Mutex::default(),
             voice_volume_bits: AtomicU32::new(1f32.to_bits()),
             transmitting: AtomicBool::new(false),
             wake: Mutex::new(None),
@@ -535,6 +542,7 @@ pub struct Speaker {
     jitter: JitterBuffer,
     decoder: Option<Decoder>,
     last_seen: Instant,
+    level: dsp::Leveler,
     /// Dernier échantillon joué, pour finir en douceur.
     last: f32,
     /// Une prise de parole est en cours de lecture.
@@ -547,6 +555,7 @@ impl Speaker {
             jitter: JitterBuffer::default(),
             decoder: Decoder::new().ok(),
             last_seen: Instant::now(),
+            level: dsp::Leveler::default(),
             last: 0.0,
             live: false,
         }
@@ -1177,10 +1186,35 @@ fn raise_priority() {
     }
 }
 
+/// Son d'un partage à 100 % : un jeu ou une vidéo occupe tout l'espace
+/// sonore, et couvrirait les voix s'il était joué tel quel.
+const SHARE_LEVEL: f32 = 0.5;
+
+/// Table de mixage. Les voix et les partages ont chacun leur limiteur : une
+/// explosion dans un jeu partagé ne fait pas baisser ceux qui parlent.
+#[derive(Default)]
+struct Desk {
+    voices: Limiter,
+    shares: Limiter,
+    out: Limiter,
+}
+
+impl Desk {
+    /// Ajoute les partages aux voix.
+    fn blend(&mut self, voices: &mut [f32], shares: &mut [f32]) {
+        self.voices.hold(voices, 0.6);
+        self.shares.hold(shares, 0.35);
+        for (v, s) in voices.iter_mut().zip(shares) {
+            *v += *s;
+        }
+    }
+}
+
 fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
     let mut mix = [0f32; FRAME_SAMPLES];
     let mut voice = [0f32; FRAME_SAMPLES];
-    let mut limiter = Limiter::default();
+    let mut shared = [0f32; FRAME_SAMPLES];
+    let mut desk = Desk::default();
     let mut last_gain = controls.volume();
     raise_priority();
     let mut active = HashSet::new();
@@ -1209,6 +1243,7 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
         }
 
         mix.fill(0.0);
+        shared.fill(0.0);
         active.clear();
         sounding.clear();
         {
@@ -1223,22 +1258,33 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
                 .lock()
                 .map(|v| v.clone())
                 .unwrap_or_default();
+            let through = controls
+                .through_share
+                .lock()
+                .map(|v| v.clone())
+                .unwrap_or_default();
+            let even = controls.even_voices.load(Ordering::Relaxed);
             let mut sp = speakers.lock().unwrap();
-            sp.retain(|_, s| s.last_seen.elapsed() < Duration::from_secs(30));
+            // Gardé longtemps : on n'a pas à réapprendre le volume de quelqu'un
+            // après chaque silence.
+            sp.retain(|_, s| s.last_seen.elapsed() < Duration::from_secs(1800));
             for ((id, share), s) in sp.iter_mut() {
                 let Some(talking) = s.render(&mut voice, &controls) else {
                     continue;
                 };
-                let (volumes, all) = if *share {
-                    (&share_volumes, 1.0)
+                let of_share = |id| share_volumes.get(id).copied().unwrap_or(1.0);
+                let (bus, vol) = if *share {
+                    (&mut shared, of_share(id) * SHARE_LEVEL)
                 } else {
-                    (&volumes, voices)
+                    s.level.process(&mut voice, even);
+                    let own = volumes.get(id).copied().unwrap_or(1.0);
+                    let around = through.get(id).map_or(1.0, of_share);
+                    (&mut mix, own * around * voices)
                 };
-                let vol = volumes.get(id).copied().unwrap_or(1.0) * all;
                 if talking {
                     if *share { &mut sounding } else { &mut active }.insert(*id);
                 }
-                for (m, v) in mix.iter_mut().zip(&voice) {
+                for (m, v) in bus.iter_mut().zip(&voice) {
                     *m += v * vol;
                 }
             }
@@ -1263,12 +1309,12 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
         } else {
             controls.volume()
         };
+        desk.blend(&mut mix, &mut shared);
         dsp::ramp(&mut mix, last_gain, gain);
         last_gain = gain;
         // Les notifications restent audibles même son coupé, comme sur Discord.
         controls.mix_sfx(&mut mix);
-        // Plusieurs voix superposées ne doivent pas saturer.
-        limiter.process(&mut mix);
+        desk.out.process(&mut mix);
 
         if let Sink::Device {
             prod,
@@ -1374,5 +1420,91 @@ mod tests {
         let (hidden, jumps) = play_with_jitter(|n| if n < 200 { 10 } else { 55 });
         assert!(hidden < 12, "{hidden} trames masquées");
         assert_eq!(jumps, 0);
+    }
+
+    /// Parole de synthèse : syllabes de volume inégal, puis un silence.
+    fn talk(n: usize, pitch: f32, db: f32) -> [f32; FRAME_SAMPLES] {
+        let mut frame = [0f32; FRAME_SAMPLES];
+        let word = [1.0, 0.7, 0.35, 0.9, 0.5, 0.0][n / 9 % 6];
+        for (i, s) in frame.iter_mut().enumerate() {
+            let t = (n * FRAME_SAMPLES + i) as f32 / SAMPLE_RATE as f32;
+            let turn = t * pitch * std::f32::consts::TAU;
+            let voice = turn.sin() + 0.6 * (turn * 2.0).sin() + 0.4 * (turn * 3.0).sin();
+            *s = voice * word * 1.6 * 10f32.powf(db / 20.0);
+        }
+        frame
+    }
+
+    #[test]
+    fn everyone_ends_up_at_the_same_volume() {
+        // Micro lointain, normal, trop fort et saturé.
+        let mut levels = Vec::new();
+        for db in [-37.0, -24.0, -12.0, -8.0] {
+            let mut level = dsp::Leveler::default();
+            let mut heard = Vec::new();
+            let mut gains: Vec<f32> = Vec::new();
+            for n in 0..1500 {
+                let mut frame = talk(n, 140.0, db);
+                let before = rms_db(&frame);
+                level.process(&mut frame, true);
+                if n > 500 && before > db - 3.0 {
+                    heard.push(rms_db(&frame));
+                    gains.push(rms_db(&frame) - before);
+                }
+            }
+            levels.push(heard.iter().sum::<f32>() / heard.len() as f32);
+            // Une fois trouvé, le volume ne bouge plus d'un mot à l'autre.
+            let most = gains.iter().copied().fold(f32::MIN, f32::max);
+            let least = gains.iter().copied().fold(f32::MAX, f32::min);
+            assert!(most - least < 1.5, "{db} dB : de {least} à {most}");
+        }
+        let most = levels.iter().copied().fold(f32::MIN, f32::max);
+        let least = levels.iter().copied().fold(f32::MAX, f32::min);
+        assert!(most - least < 2.0, "{levels:?}");
+    }
+
+    #[test]
+    fn silence_does_not_raise_the_noise() {
+        let mut level = dsp::Leveler::default();
+        for n in 0..1000 {
+            level.process(&mut talk(n, 140.0, -26.0), true);
+        }
+        let hiss = || {
+            let mut f = [0f32; FRAME_SAMPLES];
+            f.iter_mut()
+                .enumerate()
+                .for_each(|(i, s)| *s = if i % 2 == 0 { 0.001 } else { -0.001 });
+            f
+        };
+        for _ in 0..1500 {
+            level.process(&mut hiss(), true);
+        }
+        let mut frame = hiss();
+        level.process(&mut frame, true);
+        assert!((rms_db(&frame) + 60.0).abs() < 3.0, "{}", rms_db(&frame));
+    }
+
+    #[test]
+    fn a_loud_share_does_not_duck_the_voices() {
+        let mut desk = Desk::default();
+        let mut level = dsp::Leveler::default();
+        for n in 0..500 {
+            let mut voice = talk(n, 140.0, -20.0);
+            level.process(&mut voice, true);
+            let alone = voice;
+            let mut game = [0f32; FRAME_SAMPLES];
+            for (i, s) in game.iter_mut().enumerate() {
+                *s = if (n / 25) % 2 == 0 && i / 40 % 2 == 0 {
+                    SHARE_LEVEL
+                } else {
+                    0.0
+                };
+            }
+            desk.blend(&mut voice, &mut game);
+            for ((v, a), g) in voice.iter().zip(&alone).zip(&game) {
+                assert!((v - g - a).abs() < 1e-4);
+                assert!(v.abs() < 0.95);
+            }
+        }
     }
 }

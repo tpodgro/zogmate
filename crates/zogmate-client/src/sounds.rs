@@ -208,7 +208,7 @@ impl Sound {
                     };
                     partials.iter().map(tone).sum()
                 };
-                out[start + i] += s * env * gain * 0.17;
+                out[start + i] += s * env * gain * 0.1;
             }
         }
         out.into()
@@ -293,7 +293,7 @@ mod tests {
             let secs = data.len() as f32 / SAMPLE_RATE as f32;
             assert!((0.1..1.0).contains(&secs), "{s:?} dure {secs} s");
             let peak = data.iter().fold(0f32, |m, v| m.max(v.abs()));
-            assert!(peak > 0.05 && peak < 0.6, "{s:?} crête {peak}");
+            assert!(peak > 0.03 && peak < 0.35, "{s:?} crête {peak}");
             // Pas de clic à la fin : le son s'éteint.
             assert!(data[data.len() - 1].abs() < 0.01, "{s:?}");
         }

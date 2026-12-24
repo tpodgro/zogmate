@@ -734,6 +734,7 @@ const PREF_PAGES = {
     const vol = (key) => (v) => { setPref(key, v); applyVolumes(); };
     deskSlide(o, 'Volume général', '', s.volume, [0, 200], ' %', vol('volume'));
     deskSlide(o, 'Volume des voix', "Toutes les personnes d'un coup, sans toucher au son des partages d'écran", s.voices, [0, 200], ' %', vol('voices'));
+    deskToggle(o, 'Même volume pour tout le monde', "Baisse ceux qui sont trop forts et remonte ceux qu'on entend mal", s.evenVoices !== false, vol('evenVoices'));
   },
   share(box) {
     const g = deskGroup(box), set = (key) => (v) => { setPref(key, v); if (share) share.worker.postMessage({ opts: shareOpts() }); };

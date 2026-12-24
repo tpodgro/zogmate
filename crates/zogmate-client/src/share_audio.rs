@@ -46,12 +46,59 @@ const BITRATE: i32 = 96_000;
 /// Trames de silence avant d'arrêter d'émettre (0,5 s).
 const SILENCE_FRAMES: u32 = 25;
 
+/// Temps sans aucun son avant de le signaler.
+const QUIET_AFTER: Duration = Duration::from_secs(4);
+/// En dessous, personne n'entendrait rien.
+const AUDIBLE: f32 = 0.002;
+/// Essais pour reprendre une capture interrompue (carte son changée, casque
+/// débranché), une fois par seconde.
+const RETRIES: u32 = 5;
+
+/// Ce que la capture entend, pour le dire à celui qui partage : il est seul à
+/// ne pas entendre ce que reçoivent les autres.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hearing {
+    /// Le son part.
+    Sound,
+    /// Rien depuis plusieurs secondes.
+    Nothing,
+    /// Rien non plus, alors que d'autres programmes en jouent.
+    Elsewhere,
+}
+
 enum Capture {
     System(platform::Loopback),
     Tone { phase: f32, next: Instant },
 }
 
 impl Capture {
+    fn open(target: Target) -> Result<Self> {
+        Ok(match target {
+            Target::Tone => Capture::Tone {
+                phase: 0.0,
+                next: Instant::now(),
+            },
+            other => Capture::System(platform::Loopback::open(other)?),
+        })
+    }
+
+    /// Reprend une capture qui vient de s'arrêter.
+    fn reopen(target: Target, stop: &AtomicBool, mut error: anyhow::Error) -> Result<Self> {
+        for _ in 0..RETRIES {
+            for _ in 0..20 {
+                if stop.load(Ordering::Relaxed) {
+                    return Err(error);
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            match Self::open(target) {
+                Ok(capture) => return Ok(capture),
+                Err(e) => error = e,
+            }
+        }
+        Err(error)
+    }
+
     /// Ajoute à `out` les échantillons disponibles (mono, 48 kHz), en
     /// attendant au plus quelques dizaines de millisecondes.
     fn read(&mut self, out: &mut Vec<f32>) -> Result<()> {
@@ -81,19 +128,17 @@ impl Capture {
 /// Une erreur signifie que le son n'a pas pu démarrer ou s'est interrompu ;
 /// le partage de l'image continue sans lui. `seq` numérote les paquets et
 /// survit à un changement de source : ceux qui écoutent n'entendent pas de
-/// retour en arrière.
+/// retour en arrière. `tell` apprend si du son est capté.
 pub fn run(
     target: Target,
     conn: quinn::Connection,
     stop: Arc<AtomicBool>,
     seq: Arc<AtomicU16>,
+    tell: impl Fn(Hearing),
 ) -> Result<()> {
-    let mut capture = match target {
-        Target::Tone => Capture::Tone {
-            phase: 0.0,
-            next: Instant::now(),
-        },
-        other => Capture::System(platform::Loopback::open(other)?),
+    let mut capture = match Capture::open(target) {
+        Ok(capture) => capture,
+        Err(e) => Capture::reopen(target, &stop, e)?,
     };
     let mut encoder = Encoder::music(BITRATE)?;
     let mut pending: Vec<f32> = Vec::with_capacity(FRAME_SAMPLES * 8);
@@ -101,9 +146,37 @@ pub fn run(
     let mut packet = [0u8; MAX_OPUS_PACKET];
     let mut silent = SILENCE_FRAMES;
     let mut sending = false;
+    let mut hearing = None;
+    let mut quiet_since = Instant::now();
+    // Écoute du reste de l'ordinateur, quand le programme choisi se tait.
+    let mut others: Option<(Capture, Vec<f32>)> = None;
 
     while !stop.load(Ordering::Relaxed) {
-        capture.read(&mut pending)?;
+        if let Err(e) = capture.read(&mut pending) {
+            tracing::warn!("son du partage : {e:#}");
+            capture = Capture::reopen(target, &stop, e)?;
+        }
+        let quiet = quiet_since.elapsed() > QUIET_AFTER;
+        if quiet && hearing != Some(Hearing::Elsewhere) {
+            if hearing != Some(Hearing::Nothing) {
+                hearing = Some(Hearing::Nothing);
+                tell(Hearing::Nothing);
+                others = matches!(target, Target::Process(_))
+                    .then(|| Capture::open(Target::Desktop).ok())
+                    .flatten()
+                    .map(|c| (c, Vec::new()));
+            }
+            if let Some((all, heard)) = &mut others {
+                heard.clear();
+                if all.read(heard).is_err() {
+                    others = None;
+                } else if heard.iter().any(|s| s.abs() > AUDIBLE) {
+                    others = None;
+                    hearing = Some(Hearing::Elsewhere);
+                    tell(Hearing::Elsewhere);
+                }
+            }
+        }
         // Retard accumulé (machine surchargée) : on repart du présent.
         if pending.len() > FRAME_SAMPLES * 25 {
             let excess = pending.len() - FRAME_SAMPLES * 2;
@@ -117,6 +190,14 @@ pub fn run(
             }
             pending.drain(..FRAME_SAMPLES);
             silent = if peak < 1e-4 { silent + 1 } else { 0 };
+            if peak > AUDIBLE {
+                quiet_since = Instant::now();
+                others = None;
+                if hearing != Some(Hearing::Sound) {
+                    hearing = Some(Hearing::Sound);
+                    tell(Hearing::Sound);
+                }
+            }
             let send = silent < SILENCE_FRAMES;
             if send || sending {
                 let n = encoder.encode(&pcm, &mut packet)?;

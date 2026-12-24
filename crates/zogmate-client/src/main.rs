@@ -235,6 +235,9 @@ struct ServerView {
     profiles: HashMap<String, zogmate_proto::Profile>,
     /// Apparences choisies, si le serveur connaît le protocole 17.
     looks: Option<HashMap<String, zogmate_proto::Look>>,
+    /// Partages qui emportent les voix de leur canal, si le serveur connaît le
+    /// protocole 18.
+    voiced: Option<HashSet<ClientId>>,
     /// Icônes des rôles qui n'ont pas celle d'origine.
     role_icons: HashMap<RoleKey, String>,
     /// Images de profil par fichier (`None` : en route, ou illisible).
@@ -282,6 +285,26 @@ struct ServerView {
 }
 
 impl ServerView {
+    /// Qui je n'entends qu'à travers un partage que je regarde, et qui partage.
+    fn heard_through(&self) -> HashMap<ClientId, ClientId> {
+        let Some(voiced) = &self.voiced else {
+            return HashMap::new();
+        };
+        let near = [
+            Some(self.my_channel()),
+            self.listening.get(&self.me).copied(),
+        ];
+        let shares = self.watching.iter().filter(|id| voiced.contains(id));
+        shares
+            .filter_map(|id| self.clients.get(id))
+            .filter(|s| !near.contains(&Some(s.channel)))
+            .flat_map(|s| {
+                let around = self.clients.values().filter(|c| c.channel == s.channel);
+                around.map(|c| (c.id, s.id))
+            })
+            .collect()
+    }
+
     /// Pseudos de ceux qui regardent le partage de `sharer`, ou `None` si le
     /// serveur est trop ancien pour le dire.
     fn audience(&self, sharer: ClientId) -> Option<Vec<&str>> {
@@ -642,6 +665,9 @@ impl App {
             settings.quiet_full,
         );
         controls.set_voice_volume(settings.voice_volume);
+        controls
+            .even_voices
+            .store(settings.even_voices, Ordering::Relaxed);
         controls.set_mic_gain(settings.mic_gain);
         let my_identity = net::load_or_create_identity(&net::config_dir())
             .map(|(cert, _)| zogmate_proto::identity_of(&cert))
@@ -1029,8 +1055,14 @@ impl App {
             Event::ShareSoundFailed(e) => {
                 if let Some(s) = &mut self.stage.sharing {
                     s.sound = false;
+                    s.failed = Some(e.clone());
                 }
                 self.toast(tf!("Le partage continue sans le son : {}", e), true);
+            }
+            Event::ShareHearing(h) => {
+                if let Some(s) = &mut self.stage.sharing {
+                    s.hearing = Some(h);
+                }
             }
             Event::ScreenEnded { sharer } => {
                 if let Some(v) = &mut self.view {
@@ -1154,6 +1186,7 @@ impl App {
                 afk: (0, None),
                 profiles: HashMap::new(),
                 looks: None,
+                voiced: None,
                 role_icons: HashMap::new(),
                 faces: HashMap::new(),
                 wanted_faces: Default::default(),
@@ -1243,6 +1276,7 @@ impl App {
         // Canal lu d'un double clic : y être suffit, l'onglet se referme.
         let mut close_reading = false;
         let mut renamed: Option<String> = None;
+        let mut join_voices = false;
         let controls = &self.controls;
         let presence = self.settings.sound_presence;
         let messages = self.settings.sound_messages;
@@ -1285,6 +1319,25 @@ impl App {
             ServerMsg::RoleIcons(list) => {
                 v.role_icons = list.into_iter().collect();
                 v.looks.get_or_insert_default();
+            }
+            ServerMsg::VoicedShares(list) => {
+                let now: HashSet<ClientId> = list.into_iter().collect();
+                let mine = v.my_channel();
+                let before = v.voiced.replace(now.clone());
+                if before.is_none() && self.settings.share_voices {
+                    join_voices = true;
+                }
+                let new = now
+                    .iter()
+                    .filter(|id| !before.iter().any(|b| b.contains(id)));
+                let names: Vec<String> = new
+                    .filter_map(|id| v.clients.get(id))
+                    .filter(|c| c.sharing && c.channel == mine && c.id != v.me)
+                    .map(|c| c.nickname.clone())
+                    .collect();
+                for name in names {
+                    v.info(tf!("Le partage de {} fait aussi entendre les voix de ce canal à ceux qui le regardent d'ailleurs", name));
+                }
             }
             ServerMsg::Looks(list) => {
                 let all = v.looks.get_or_insert_default();
@@ -1438,6 +1491,9 @@ impl App {
                 } else if c.channel == v.my_channel() && c.id != v.me && !was_sharing {
                     controls.play(Sound::ShareStart);
                     v.info(tf!("{} partage son écran : cliquez sur « ÉCRAN » à côté de son nom pour regarder", c.nickname));
+                    if v.voiced.as_ref().is_some_and(|s| s.contains(&c.id)) {
+                        v.info(tf!("Le partage de {} fait aussi entendre les voix de ce canal à ceux qui le regardent d'ailleurs", c.nickname));
+                    }
                 }
                 v.clients.insert(c.id, c);
             }
@@ -1685,6 +1741,9 @@ impl App {
                 open: false,
                 password: None,
             });
+        }
+        if join_voices {
+            self.send(ClientMsg::ShareVoices(true));
         }
         if let Some(name) = renamed {
             self.settings.nickname = name;
@@ -2066,6 +2125,10 @@ impl eframe::App for App {
             self.connect(ctx);
         }
         self.poll_events();
+        let through = self.view.as_ref().map(ServerView::heard_through);
+        if let Ok(mut t) = self.controls.through_share.lock() {
+            *t = through.unwrap_or_default();
+        }
         // Redevient vrai si la fin de la discussion s'affiche à cette image.
         self.chat.looking = false;
         self.resume_tick(ctx);

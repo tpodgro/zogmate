@@ -39,6 +39,8 @@ pub struct ShareOptions {
     /// Partager aussi le son (tout l'ordinateur pour un écran, l'application
     /// seule pour une fenêtre).
     pub audio: bool,
+    /// Tout le son de l'ordinateur, même pour une fenêtre.
+    pub all_sound: bool,
     /// Hauteur maximale envoyée (0 = résolution native).
     pub max_height: u32,
     pub fps: u32,
@@ -51,6 +53,7 @@ impl Default for ShareOptions {
         Self {
             source: Source::Primary,
             audio: false,
+            all_sound: false,
             max_height: 1080,
             fps: 15,
             quality: 70,
@@ -228,10 +231,38 @@ mod platform {
         String::from_utf16_lossy(&buf[..n.max(0) as usize])
     }
 
-    fn pid_of(hwnd: HWND) -> u32 {
+    fn owner(hwnd: HWND) -> u32 {
         let mut pid = 0u32;
         unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
         pid
+    }
+
+    fn class_name(hwnd: HWND) -> String {
+        let mut name = [0u16; 64];
+        let len = unsafe { GetClassNameW(hwnd, name.as_mut_ptr(), name.len() as i32) };
+        String::from_utf16_lossy(&name[..len.max(0) as usize])
+    }
+
+    /// Programme à qui appartient une fenêtre. Celles des applications du
+    /// Microsoft Store sont tenues par Windows (« ApplicationFrameHost ») : le
+    /// vrai programme, celui qui joue le son, est dans la fenêtre du dedans.
+    fn pid_of(hwnd: HWND) -> u32 {
+        unsafe extern "system" fn each(child: HWND, out: LPARAM) -> BOOL {
+            let (frame, found) = unsafe { &mut *(out as *mut (u32, u32)) };
+            let pid = owner(child);
+            if pid != *frame && class_name(child) == "Windows.UI.Core.CoreWindow" {
+                *found = pid;
+                return 0;
+            }
+            1
+        }
+        let pid = owner(hwnd);
+        if class_name(hwnd) != "ApplicationFrameWindow" {
+            return pid;
+        }
+        let mut search = (pid, pid);
+        unsafe { EnumChildWindows(hwnd, Some(each), &mut search as *mut _ as LPARAM) };
+        search.1
     }
 
     /// Nom du programme (sans dossier ni « .exe »).

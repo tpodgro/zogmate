@@ -101,6 +101,13 @@ const S = {
 // Le premier calibrage pouvait se tromper de beaucoup : on l'oublie, et le nouveau est proposé.
 if (S.settings.micGain && S.settings.micMethod !== 2) Object.assign(S.settings, { micGain: 0, threshold: -45, micChecked: false });
 
+// Les voix sont maintenant toutes au même volume : ceux réglés à la main pour
+// compenser les fausseraient. Les personnes rendues muettes le restent.
+if (!store.get('volumesReset', false)) {
+  for (const [id, v] of Object.entries(S.userVolume)) if (v) delete S.userVolume[id];
+  store.set('userVolume', S.userVolume); store.set('volumesReset', true);
+}
+
 // --- Icônes (tracés vectoriels : même rendu sur tous les systèmes) -----------
 const ICONS = {
   mic: 'M408-453.92q-29-30.91-29-75.08v-251q0-41.67 29.44-70.83Q437.88-880 479.94-880t71.56 29.17Q581-821.67 581-780v251q0 44.17-29 75.08Q523-423 480-423t-72-30.92ZM450-150v-106q-96-11-166.5-77.5T202-498q-2-12.85 6.59-21.93 8.6-9.07 21.5-9.07 12.91 0 21.41 9t10.5 22q12 81 74.71 132.5Q399.42-314 479.65-314q81.35 0 143.85-51.5T698-498q2-13 10.68-22 8.67-9 21.5-9 12.82 0 21.32 9.07 8.5 9.08 6.5 21.93-11 97-81 164t-167 78v106q0 12.75-8.68 21.37-8.67 8.63-21.5 8.63-12.82 0-21.32-8.63-8.5-8.62-8.5-21.37Z',
@@ -390,7 +397,7 @@ function renderSound(layers, rate) {
         phase += freq / rate;
         for (const [ratio, amp] of partials) v += amp * Math.sin(2 * Math.PI * phase * ratio) * Math.exp(-t * fall * (ratio - 1) * 0.4);
       }
-      out[start + i] += v * env * gain * 0.17;
+      out[start + i] += v * env * gain * 0.1;
     }
   }
   return out;
@@ -668,6 +675,13 @@ function onControl(m) {
     case 'Afk': S.afk = v; renderInfo(); break;
     case 'WhisperTo': whisperReady(v.target || 0); break;
     case 'OpenChannels': S.openChannels = new Set(v.ids); renderTree(); break;
+    case 'VoicedShares': {
+      const first = !S.voiced, old = S.voiced || new Set();
+      S.voiced = new Set(v);
+      if (first && S.settings.shareVoices) send({ ShareVoices: true });
+      for (const id of v) if (!old.has(id)) tellVoiced(S.clients.get(id));
+      applyVolumes(); break;
+    }
     case 'Listening':
       if (v.channel) S.listening.set(v.client, v.channel); else S.listening.delete(v.client);
       renderTree(); renderVoiceStatus(); break;
@@ -712,6 +726,7 @@ function onControl(m) {
       if (!c) break;
       const mine = myChannel(), old = c.channel;
       c.channel = v.channel;
+      applyVolumes();
       if (v.id === S.me) {
         // Nouveau canal : l'historique arrive juste après, sauf si un onglet le lisait déjà.
         if (!S.silences) closeViewer(); // un serveur plus ancien arrête la diffusion
@@ -740,6 +755,7 @@ function onControl(m) {
       const old = S.clients.get(v.id);
       S.clients.set(v.id, v);
       if (!v.sharing) S.viewers.delete(v.id);
+      else if (old && !old.sharing && S.voiced && S.voiced.has(v.id)) tellVoiced(v);
       if (old && old.nickname !== v.nickname) {
         if (v.channel === myChannel()) sys(here(), `${old.nickname} s'appelle maintenant ${v.nickname}`);
         if (S.friends[v.identity]) noteFriend(v);
@@ -945,7 +961,7 @@ function onWelcome(v) {
   S.tag = ''; S.banner = null; S.editing = null; S.goto = 0;
   S.profiles = new Map(); S.presence = new Map(); S.abouts = new Map(); S.social = false; S.viewers = new Map(); S.rules = v.rules || ''; S.motd = v.motd || '';
   S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.staff = null;
-  S.looks = null; S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.afk = { minutes: 0, channel: null };
+  S.looks = null; S.voiced = null; S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.afk = { minutes: 0, channel: null };
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
   closeCard();
   S.friendRequests = []; S.sentRequests = new Set(); S.talking = new Set(); S.bans = null;
@@ -1433,7 +1449,7 @@ function setUserVolume(u, volume) {
   if (volume === 100) delete S.userVolume[u.identity]; else S.userVolume[u.identity] = volume;
   store.set('userVolume', S.userVolume);
   const p = peers.get(u.id);
-  if (p) p.gain.gain.value = volume / 100;
+  if (p) p.gain.gain.value = peerGain(u.id);
 }
 // Ce que l'administrateur d'un canal peut faire de ceux qui y sont.
 function channelItems(m, u) {
@@ -4006,16 +4022,28 @@ function pcmOf(ad) {
   return out;
 }
 
+// Qui partage, si je n'entends cette personne qu'à travers le partage que je regarde.
+function throughShare(id) {
+  const c = S.clients.get(id), s = S.clients.get(S.watching);
+  return !!c && !!s && !!S.voiced && S.voiced.has(s.id) && c.channel === s.channel && c.channel !== myChannel() && c.channel !== S.listening.get(S.me);
+}
+// Un jeu ou une vidéo couvrirait les voix s'il était joué tel quel : le son d'un
+// partage est deux fois moins fort que l'original.
+function peerGain(id) {
+  const share = S.settings.shareVolume / 100;
+  if (typeof id === 'string') return share * 0.5;
+  const c = S.clients.get(id);
+  return ((c && S.userVolume[c.identity]) ?? 100) / 100 * (throughShare(id) ? share : 1);
+}
 // La voix de quelqu'un, ou le son de son partage (« s » devant son numéro).
 function peer(id) {
   let p = peers.get(id);
   if (p) return p;
   const gain = audio.createGain();
-  const c = S.clients.get(id);
   const shared = typeof id === 'string';
-  gain.gain.value = shared ? S.settings.shareVolume / 100 : ((c && S.userVolume[c.identity]) ?? 100) / 100;
+  gain.gain.value = peerGain(id);
   gain.connect(shared ? master : voices);
-  const play = new AudioWorkletNode(audio, 'zog-play', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1] });
+  const play = new AudioWorkletNode(audio, 'zog-play', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1], processorOptions: { voice: !shared, even: S.settings.evenVoices !== false } });
   play.connect(gain);
   p = { gain, play, ts: 0, timer: 0, dec: null };
   p.dec = new AudioDecoder({
@@ -4228,11 +4256,19 @@ function applyVolumes() {
   if (!master) return;
   master.gain.value = S.settings.volume / 100;
   voices.gain.value = S.settings.voices / 100;
+  for (const [id, p] of peers) {
+    p.gain.gain.value = peerGain(id);
+    p.play.port.postMessage(S.settings.evenVoices !== false);
+  }
 }
 async function startAudio() {
   if (!audio) {
     audio = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
-    exit = audio.createGain(); exit.connect(audio.destination);
+    // Plusieurs voix superposées ne doivent pas saturer. Le filtre du navigateur
+    // remonte le tout d'environ 1,7 dB : on les retire.
+    const limit = new DynamicsCompressorNode(audio, { threshold: -3, knee: 0, ratio: 20, attack: 0.002, release: 0.15 });
+    exit = audio.createGain(); exit.gain.value = 0.82;
+    exit.connect(limit).connect(audio.destination);
     master = audio.createGain(); master.connect(exit);
     voices = audio.createGain(); voices.connect(master);
     worklets = audio.audioWorklet.addModule('worklet.js').then(() => { audioReady = true; });
@@ -4948,7 +4984,11 @@ function dropSource() {
 }
 async function shareSound(stream, picture) {
   const track = stream.getAudioTracks()[0];
-  if (!track || !('AudioEncoder' in window)) return;
+  if (!('AudioEncoder' in window)) return;
+  if (!track) {
+    toast("Votre partage n'a pas de son. Pour en avoir, partagez un onglet ou l'écran entier, et cochez l'option audio dans la fenêtre du navigateur.");
+    return;
+  }
   // Un onglet n'a que son propre son. Pour le reste, le navigateur doit savoir
   // en retirer celui de Zogmate, sinon les autres s'entendraient parler.
   if (picture.getSettings().displaySurface !== 'browser' && !track.getSettings().restrictOwnAudio) {
@@ -5033,6 +5073,13 @@ function shareMenu(ev) {
       m.item('Partager autre chose…', startShare, { icon: 'screen' });
       m.item('Arrêter le partage', () => stopShare(), { icon: 'screenStop', cls: 'danger' });
     } else m.item('Partager son écran…', startShare, { icon: 'screen' });
+    if (S.voiced) {
+      m.item("Faire entendre les voix de mon canal à ceux qui regardent d'un autre canal", () => {
+        S.settings.shareVoices = !S.settings.shareVoices;
+        store.set('settings', S.settings);
+        send({ ShareVoices: S.settings.shareVoices });
+      }, { checked: !!S.settings.shareVoices, icon: 'hearing' }).title = 'Les personnes de votre canal, elles, vous entendent déjà. Elles sont prévenues que leur voix part aussi.';
+    }
     const set = (key, value) => { S.settings[key] = value; store.set('settings', S.settings); if (share) share.worker.postMessage({ opts: shareOpts() }); };
     m.sep();
     for (const [h, name] of [[720, '720p, légère'], [1080, '1080p'], [1440, '1440p'], [0, "Taille réelle de l'écran"]]) m.item(name, () => set('shareHeight', h), { checked: S.settings.shareHeight === h });
@@ -5048,8 +5095,7 @@ $('viewer-volume').value = S.settings.shareVolume;
 $('viewer-volume').oninput = (ev) => {
   S.settings.shareVolume = +ev.target.value;
   store.set('settings', S.settings);
-  const p = peers.get('s' + S.watching);
-  if (p) p.gain.gain.value = S.settings.shareVolume / 100;
+  applyVolumes();
 };
 
 // --- Partage d'écran (visionnage) ----------------------------------------------------------
@@ -5066,9 +5112,14 @@ function watch(id) {
   renderAudience();
   placeViewer();
   send({ ScreenWatch: { client: id, watch: true } });
+  applyVolumes();
   renderTree();
 }
 
+// Dans mon canal, chacun sait que sa voix part avec le partage de quelqu'un.
+function tellVoiced(c) {
+  if (c && c.sharing && c.id !== S.me && c.channel === myChannel()) sys(here(), `Le partage de ${c.nickname} fait aussi entendre les voix de ce canal à ceux qui le regardent d'ailleurs`);
+}
 // Pseudos de ceux qui regardent le partage de `id`.
 const audience = (id) => !S.clients.get(id)?.sharing ? [] : (S.viewers.get(id) || []).map((v) => S.clients.get(v)?.nickname).filter(Boolean).sort((a, b) => a.localeCompare(b));
 function renderAudience() {

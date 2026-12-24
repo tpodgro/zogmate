@@ -11,6 +11,7 @@ use eframe::egui::{self, Color32, RichText};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use zogmate_client::net;
+use zogmate_client::share_audio::Hearing;
 use zogmate_client::sounds::Sound;
 use zogmate_proto::ClientInfo;
 
@@ -370,6 +371,9 @@ impl App {
         let p = pal();
         let mut stop = false;
         let mut change = false;
+        let mut all_sound = false;
+        let mut voices = self.settings.share_voices;
+        let can_voice = self.can_voice_share();
         let max_h = 320.0;
         egui::Frame::new()
             .fill(p.panel)
@@ -438,6 +442,37 @@ impl App {
                         emoji::paragraph(ui, &text, 13.0, p.dim);
                     });
                 }
+                let state = self.stage.sharing.as_ref();
+                let trouble = state.and_then(|s| match (&s.failed, s.hearing) {
+                    (Some(e), _) => Some((tf!("Votre partage n'a pas de son : {}", e), false)),
+                    _ if !s.sound => None,
+                    (_, Some(Hearing::Elsewhere)) => Some((
+                        tr("Aucun son ne vient de cette fenêtre, alors que l'ordinateur en joue.")
+                            .to_string(),
+                        true,
+                    )),
+                    (_, Some(Hearing::Nothing)) if s.all_sound => Some((
+                        tr("Votre ordinateur ne joue aucun son pour l'instant.").to_string(),
+                        false,
+                    )),
+                    (_, Some(Hearing::Nothing)) => Some((
+                        tr("Aucun son ne vient de cette fenêtre pour l'instant.").to_string(),
+                        false,
+                    )),
+                    _ => None,
+                });
+                if let Some((text, elsewhere)) = trouble {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(icons::text_sized(icons::VOLUME_OFF, "", 14.0, Some(p.gold)));
+                        ui.label(RichText::new(text).size(13.0));
+                        all_sound = elsewhere
+                            && ui.button(tr("Partager tout le son de l'ordinateur")).clicked();
+                    });
+                }
+                if can_voice {
+                    ui.checkbox(&mut voices, tr("Faire entendre les voix de mon canal à ceux qui regardent d'un autre canal"))
+                        .on_hover_text(tr(super::stage::VOICES_HINT));
+                }
                 if !hidden {
                     match &self.extras.preview {
                         Some((tex, _)) => {
@@ -469,6 +504,10 @@ impl App {
                 }
             });
         ui.add_space(6.0);
+        self.set_share_voices(voices);
+        if all_sound {
+            self.share_all_sound();
+        }
         if stop {
             self.apply(Action::ToggleShare);
         } else if change {

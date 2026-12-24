@@ -18,6 +18,9 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
 - **Calibrage du micro** : à la première ouverture, lisez une phrase et
   Zogmate corrige votre micro s'il est trop faible ou trop fort (12 dB au plus).
   Vous comparez avec et sans, et vous choisissez. À refaire quand vous voulez dans Réglages, « Voix et micro ».
+- **Même volume pour tout le monde** : ceux qui sont trop forts baissent, ceux
+  qu'on entend mal remontent, peu à peu et sans suivre chaque mot. À couper dans
+  Réglages, « Voix et micro ».
 - **Reconnexion** : si le serveur redémarre ou si la connexion tombe,
   l'application revient toute seule dans le canal où vous étiez.
 - **Canaux** : sous-canaux, mots de passe, limites de places, canaux temporaires.
@@ -135,7 +138,9 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   faisant glisser sur un canal ; se glisser soi-même revient à changer de canal.
 - **Partage d'écran** : choisissez un écran ou une seule application, avec
   un aperçu de chacun. Le son suit ce choix : tout le son du PC pour un écran,
-  uniquement celui de l'application pour une application (Windows). Le crayon
+  celui de l'application ou de tout le PC pour une application (Windows). Vous
+  êtes prévenu si aucun son n'est capté, et vous décidez si ceux qui regardent
+  d'un autre canal entendent aussi les voix du vôtre. Le crayon
   sur votre aperçu change d'écran ou de fenêtre sans couper le partage. Quand
   plusieurs personnes partagent dans le même canal, regardez un flux ou
   plusieurs à la fois : grille, colonnes, lignes ou un grand flux avec les

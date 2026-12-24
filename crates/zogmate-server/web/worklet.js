@@ -42,11 +42,46 @@ registerProcessor('zog-capture', ZogCapture);
 // Lecture de la voix d'une personne. Les trames décodées s'empilent ici ; on
 // garde un peu d'avance, et davantage quand la connexion est irrégulière. S'il
 // n'y a plus rien à jouer, le son s'éteint en douceur au lieu de claquer.
+// Avant cela, sa voix est amenée peu à peu au même volume que les autres :
+// la correction suit la moyenne de plusieurs secondes de parole, pas chaque
+// mot. Même chose que `Leveler` dans l'application (`dsp.rs`).
+class Leveler {
+  constructor() { this.speech = -26; this.heard = 15; this.db = 0; this.trim = 1; }
+  process(f, even) {
+    let sum = 0;
+    for (const v of f) sum += v * v;
+    const level = 10 * Math.log10(Math.max(sum / f.length, 1e-10));
+    if (level > -52) {
+      const weight = level > this.speech - 12 ? 1 : 0.1;
+      this.heard = Math.min(300, this.heard + weight);
+      this.speech += (level - this.speech) * weight / this.heard;
+    }
+    const goal = even ? Math.max(-20, Math.min(12, -26 - this.speech)) : 0;
+    const from = 10 ** (this.db / 20);
+    this.db += Math.max(-0.3, Math.min(0.3, goal - this.db));
+    const step = (10 ** (this.db / 20) - from) / f.length;
+    for (let k = 0; k < f.length; k++) {
+      let v = f[k] * (from + step * (k + 1));
+      if (even) {
+        // Un éclat de voix ne dépasse pas ce niveau.
+        this.trim += (1 - this.trim) * 0.0002;
+        const top = Math.abs(v);
+        if (top * this.trim > 0.45) this.trim = 0.45 / top;
+        v *= this.trim;
+      }
+      f[k] = v;
+    }
+  }
+}
+
 const FADE = 240; // 5 ms
 const LEAD_MIN = 1920, LEAD_MAX = 9600; // 40 à 200 ms
 class ZogPlay extends AudioWorkletProcessor {
-  constructor() {
+  constructor(options) {
     super();
+    const { voice, even } = options.processorOptions || {};
+    this.leveler = voice ? new Leveler() : null;
+    this.even = even;
     this.queue = [];
     this.off = 0;     // position dans la première trame
     this.held = 0;    // échantillons en attente
@@ -61,7 +96,9 @@ class ZogPlay extends AudioWorkletProcessor {
     this.port.onmessage = (e) => {
       if (e.data === 'end') { this.ended = true; return; }
       if (e.data === 'close') { this.closed = true; return; }
+      if (typeof e.data === 'boolean') { this.even = e.data; return; }
       this.ended = false;
+      if (this.leveler) this.leveler.process(e.data, this.even);
       this.queue.push(e.data);
       this.held += e.data.length;
       // Trop de retard accumulé : on saute ce qui dépasse, sous un fondu.

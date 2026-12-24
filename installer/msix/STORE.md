@@ -127,10 +127,11 @@ honnêtement :
 
 **What's new in this version**
 
-> MICROPHONE CALIBRATION: now listens to your voice only and stays careful. If
-> your level is already right, nothing changes. Compare with and without, and
-> decide.
-> STREAMS: the full-screen frame is now a soft glow, without an outline.
+> VOICES: everyone is now heard at the same volume, and a loud stream no longer
+> turns the voices down. Notification sounds are quieter.
+> SCREEN SHARING: choose one app's sound or the whole computer's, get told when
+> no sound is picked up, and decide whether people watching from another channel
+> hear your channel's voices.
 
 **Product features**
 
@@ -203,9 +204,11 @@ open source, team chat
 
 **Nouveautés de cette version**
 
-> CALIBRAGE DU MICRO : il n'écoute plus que votre voix et reste prudent. Si votre
-> niveau est déjà bon, rien ne change. Comparez avec et sans, puis choisissez.
-> STREAMS : le contour en plein écran devient une lueur diffuse.
+> VOIX : tout le monde s'entend au même volume, et un stream bruyant ne fait plus
+> baisser les voix. Les sons de notification sont plus discrets.
+> PARTAGE D'ÉCRAN : choisissez le son d'une application ou de tout l'ordinateur,
+> soyez prévenu si aucun son n'est capté, et décidez si ceux qui regardent d'un
+> autre canal entendent les voix du vôtre.
 
 **Fonctionnalités**
 

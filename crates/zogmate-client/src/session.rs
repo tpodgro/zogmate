@@ -106,6 +106,8 @@ pub enum Event {
     },
     /// Le son du partage n'a pas pu démarrer (l'image continue).
     ShareSoundFailed(String),
+    /// Ce que capte le son de mon partage.
+    ShareHearing(crate::share_audio::Hearing),
     /// Le flux d'écran d'un utilisateur s'est terminé.
     ScreenEnded {
         sharer: ClientId,
@@ -733,6 +735,7 @@ impl ShareSound {
         let target = match opts.source {
             _ if !opts.audio => None,
             screen::Source::Pattern => Some(Target::Tone),
+            screen::Source::Window(_) if opts.all_sound => Some(Target::Desktop),
             screen::Source::Window(_) => match screen::source_pid(opts.source) {
                 Some(pid) => crate::share_audio::of_program(pid),
                 None => {
@@ -763,8 +766,9 @@ impl ShareSound {
                 if let Some((_, old)) = old {
                     let _ = old.join();
                 }
-                if let Err(e) = crate::share_audio::run(target, conn, flag.clone(), seq)
-                    && !flag.load(Ordering::Relaxed)
+                if let Err(e) = crate::share_audio::run(target, conn, flag.clone(), seq, |h| {
+                    ctx.emit(Event::ShareHearing(h))
+                }) && !flag.load(Ordering::Relaxed)
                 {
                     ctx.emit(Event::ShareSoundFailed(format!("{e:#}")));
                 }

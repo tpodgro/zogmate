@@ -14,7 +14,8 @@ use std::collections::HashMap;
 use std::sync::mpsc;
 use zogmate_client::screen::{self, ShareOptions, Source, SourceInfo};
 use zogmate_client::session::Command;
-use zogmate_proto::ClientId;
+use zogmate_client::share_audio::Hearing;
+use zogmate_proto::{ClientId, ClientMsg};
 
 /// Disposition des partages regardés en même temps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -148,6 +149,11 @@ pub struct Sharing {
     pub source: Source,
     pub title: String,
     pub sound: bool,
+    /// Le son de tout l'ordinateur, pas celui de la seule fenêtre.
+    pub all_sound: bool,
+    /// Ce que capte le son, et pourquoi il manque.
+    pub hearing: Option<Hearing>,
+    pub failed: Option<String>,
 }
 
 struct Item {
@@ -162,9 +168,14 @@ struct Picker {
     tab: usize,
     selected: Option<Source>,
     audio: bool,
+    all_sound: bool,
+    voices: bool,
     /// Remplace le partage en cours au lieu d'en démarrer un.
     change: bool,
 }
+
+pub(super) const VOICES_HINT: &str = "Les personnes de votre canal, elles, vous entendent déjà. \
+     Elles sont prévenues que leur voix part aussi.";
 
 /// Le son de l'ordinateur ne se capture pour l'instant que sous Windows
 /// (la mire de test a son propre son, pour les essais).
@@ -232,6 +243,45 @@ impl App {
     // Choix de ce qu'on partage
     // -----------------------------------------------------------------------
 
+    /// Joint ou non les voix de mon canal à mon partage.
+    pub(super) fn set_share_voices(&mut self, on: bool) {
+        if self.settings.share_voices == on || !self.can_voice_share() {
+            return;
+        }
+        self.settings.share_voices = on;
+        self.settings.save();
+        self.send(ClientMsg::ShareVoices(on));
+    }
+
+    pub(super) fn can_voice_share(&self) -> bool {
+        self.view.as_ref().is_some_and(|v| v.voiced.is_some())
+    }
+
+    /// Le son de tout l'ordinateur à la place de celui de la fenêtre, sans
+    /// couper le partage.
+    pub(super) fn share_all_sound(&mut self) {
+        let Some(sharing) = &self.stage.sharing else {
+            return;
+        };
+        let source = sharing.source;
+        self.stage.next_sharing = Some(Sharing {
+            source,
+            title: sharing.title.clone(),
+            sound: true,
+            all_sound: true,
+            hearing: None,
+            failed: None,
+        });
+        self.cmd(Command::ChangeShare(ShareOptions {
+            source,
+            audio: true,
+            all_sound: true,
+            max_height: self.settings.share_height,
+            fps: self.settings.share_fps,
+            quality: 70,
+        }));
+    }
+
     pub(super) fn open_share_picker(&mut self) {
         // Pendant un partage : part de ce qui est montré.
         let current = self.stage.sharing.as_ref().map(|s| s.source);
@@ -241,6 +291,8 @@ impl App {
             tab: matches!(current, Some(Source::Window(_))) as usize,
             selected: current,
             audio: self.settings.share_audio,
+            all_sound: self.settings.share_all_sound,
+            voices: self.settings.share_voices,
             change: current.is_some(),
         });
     }
@@ -252,6 +304,7 @@ impl App {
         if self.view.is_none() {
             return;
         }
+        let can_voice = self.can_voice_share();
         if let Ok(list) = picker.rx.try_recv() {
             let items: Vec<Item> = list
                 .into_iter()
@@ -388,11 +441,21 @@ impl App {
                         picker.audio = on;
                     }
                 });
+                let one_app = chosen.is_some_and(|i| is_window(i.info.source));
+                if one_app && can_sound && picker.audio {
+                    let mut all = picker.all_sound;
+                    ui.horizontal(|ui| {
+                        ui.add_space(22.0);
+                        ui.radio_value(&mut all, false, tr("Celui de cette application"));
+                        ui.radio_value(&mut all, true, tr("Celui de tout l'ordinateur"));
+                    });
+                    picker.all_sound = all;
+                }
                 let hint = if !can_sound {
                     tr("Le son de l'ordinateur ne peut être partagé que depuis Windows pour le moment.")
                         .to_string()
                 } else {
-                    match chosen.map(|i| (&i.info, is_window(i.info.source))) {
+                    match chosen.map(|i| (&i.info, one_app && !picker.all_sound)) {
                         Some((info, true)) if !info.detail.is_empty() => tf!("Les spectateurs entendront uniquement le son de {}.", info.detail),
                         Some((_, true)) => {
                             tr("Les spectateurs entendront uniquement le son de cette application.")
@@ -404,6 +467,13 @@ impl App {
                     }
                 };
                 ui.label(RichText::new(hint).color(p.dim).size(12.5));
+                if can_voice {
+                    ui.checkbox(
+                        &mut picker.voices,
+                        tr("Faire entendre les voix de mon canal à ceux qui regardent d'un autre canal"),
+                    )
+                    .on_hover_text(tr(VOICES_HINT));
+                }
                 ui.label(
                     RichText::new(tf!("Qualité : {} · {} images par seconde (modifiable dans Réglages, Partage d'écran).", match self.settings.share_height {
                             0 => tr("résolution d'origine").to_string(),
@@ -433,15 +503,24 @@ impl App {
             let source = item.info.source;
             let audio = picker.audio && sound_available(Some(source));
             self.settings.share_audio = picker.audio;
+            let all_sound = picker.all_sound && matches!(source, Source::Window(_));
+            if matches!(source, Source::Window(_)) {
+                self.settings.share_all_sound = picker.all_sound;
+            }
             self.settings.save();
+            self.set_share_voices(picker.voices);
             let sharing = Sharing {
                 source,
                 title: source_texts(&item.info).0,
                 sound: audio,
+                all_sound,
+                hearing: None,
+                failed: None,
             };
             let opts = ShareOptions {
                 source,
                 audio,
+                all_sound,
                 max_height: self.settings.share_height,
                 fps: self.settings.share_fps,
                 quality: 70,

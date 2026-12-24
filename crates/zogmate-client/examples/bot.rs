@@ -137,6 +137,9 @@ fn main() {
                         marks,
                     });
                 }
+                if flag("--share-voices") {
+                    s.msg(ClientMsg::ShareVoices(true));
+                }
                 if flag("--share") {
                     s.send(Command::StartShare(ShareOptions {
                         source: zogmate_client::screen::Source::Pattern,
