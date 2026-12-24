@@ -25,12 +25,29 @@ permissions:
   contents: write
 
 jobs:
+  # Le numéro demandé doit être celui du code, sans quoi on publierait une
+  # ancienne version sous un nouveau nom.
+  version:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "v$V" != "$TAG" ]; then
+            echo "::error::Le code est en $V, pas en ${TAG#v} : fusionnez d'abord la bonne version dans main."
+            exit 1
+          fi
+
   tests:
+    needs: version
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
 
   windows:
+    needs: version
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -63,6 +80,7 @@ jobs:
           path: dist/
 
   linux:
+    needs: version
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

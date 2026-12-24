@@ -148,7 +148,7 @@ unsafe fn shape(t: &AM_MEDIA_TYPE) -> Option<Shape> {
         }
     };
     let sane = |n: i32| (1..=8192).contains(&n.unsigned_abs());
-    (bmi.biWidth > 0 && sane(bmi.biWidth) && sane(bmi.biHeight)).then(|| Shape {
+    (bmi.biWidth > 0 && sane(bmi.biWidth) && sane(bmi.biHeight)).then_some(Shape {
         w: bmi.biWidth,
         h: bmi.biHeight,
         pixels,
