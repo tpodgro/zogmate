@@ -5054,12 +5054,15 @@ function film(back) {
   backCamera = back;
   startShare('camera');
 }
-// Ce que filme mon téléphone, avec le bouton qui change de caméra.
+// Ce que partage mon téléphone, avec le bouton qui change de caméra.
 function renderSelf() {
-  const box = $('self'), video = $('self-video'), stream = filming() ? share.cam || share.stream : null;
+  const box = $('self'), video = $('self-video'), stream = share && (filming() || phone()) ? share.cam || share.stream : null;
   box.hidden = !stream;
   if (video.srcObject !== stream) { video.srcObject = stream; if (stream) video.play().catch(() => {}); }
-  video.classList.toggle('mirror', !backCamera);
+  video.classList.toggle('mirror', filming() && !backCamera);
+  box.classList.toggle('screen', !filming());
+  $('self-flip').hidden = !filming();
+  $('self-stop').title = filming() ? 'Arrêter la caméra' : 'Arrêter le partage';
   const name = backCamera ? 'Passer à la caméra selfie' : 'Passer à la caméra du dos';
   $('self-flip').title = name;
   $('self-flip').setAttribute('aria-label', name);

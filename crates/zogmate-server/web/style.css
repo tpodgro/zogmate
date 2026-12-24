@@ -504,6 +504,8 @@ body[data-theme="clair"] { --i0: #c62828; --i1: #b85c00; --i2: #8a6d00; --i3: #1
 #self[hidden] { display: none; }
 html.typing #self { top: 64px; bottom: auto; }
 #self video { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+#self.screen video { object-fit: contain; }
+#self button[hidden] { display: none; }
 #self video.mirror { transform: scaleX(-1); }
 #self button { position: absolute; padding: 0; display: grid; place-items: center; border: 0; border-radius: 50%; background: #000a; color: #fff; }
 #self-flip { left: calc(50% - 23px); bottom: 8px; width: 46px; height: 46px; }
