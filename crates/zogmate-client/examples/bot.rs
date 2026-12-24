@@ -30,7 +30,6 @@ fn main() {
             output_device: None,
             test_tone: true,
             null_output: true,
-            denoise: false,
             bitrate: 32_000,
         },
         controls: Controls::new(

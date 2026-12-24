@@ -31,6 +31,8 @@ cpal = "0.18"
 ringbuf = "0.4"
 unsafe-libopus = "0.2"
 nnnoiseless = { version = "0.5", default-features = false }
+# Annulation d'écho de WebRTC (celle de Chrome), en Rust pur.
+aec3 = { version = "0.5", default-features = false }
 jpeg-encoder = { version = "0.6", features = ["simd"] }
 fast_image_resize = "5"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }

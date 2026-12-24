@@ -78,7 +78,7 @@ pub struct WhisperKey {
 }
 
 /// Change quand le calibrage du micro ne mesure plus de la même façon.
-const MIC_METHOD: u8 = 2;
+const MIC_METHOD: u8 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -95,7 +95,18 @@ pub struct Settings {
     /// Méthode du calibrage qui a donné ces réglages (0 : la première).
     #[serde(default)]
     pub mic_method: u8,
+    /// Ce qui ouvre le micro quand on parle sans touche.
+    pub gate: zogmate_client::voice::Gate,
     pub denoise: bool,
+    /// Force de la suppression du bruit, de 0 à 100.
+    pub denoise_level: u8,
+    /// Atténuer la frappe au clavier.
+    pub typing: bool,
+    /// Retirer du micro ce que jouent les haut-parleurs.
+    pub echo: bool,
+    /// Baisser ce que j'entends pendant que je parle, et de combien.
+    pub duck: bool,
+    pub duck_db: u8,
     pub bitrate: i32,
     pub input_device: Option<String>,
     pub output_device: Option<String>,
@@ -232,7 +243,13 @@ impl Default for Settings {
             mic_gain: 0.0,
             mic_checked: false,
             mic_method: MIC_METHOD,
+            gate: Default::default(),
             denoise: true,
+            denoise_level: 100,
+            typing: true,
+            echo: true,
+            duck: false,
+            duck_db: 10,
             bitrate: 48_000,
             input_device: None,
             output_device: None,
@@ -325,18 +342,18 @@ impl Settings {
     }
 
     /// Le premier calibrage pouvait se tromper de beaucoup : ce qu'il a choisi
-    /// est oublié, et le nouveau est proposé.
+    /// est oublié. Le réglage en direct est proposé à tous, une fois.
     /// Vrai s'il faut enregistrer.
     fn recheck_mic(&mut self) -> bool {
         if self.mic_method == MIC_METHOD {
             return false;
         }
-        self.mic_method = MIC_METHOD;
-        if self.mic_gain != 0.0 {
+        if self.mic_method < 2 && self.mic_gain != 0.0 {
             self.mic_gain = 0.0;
             self.vad_db = Self::default().vad_db;
-            self.mic_checked = false;
         }
+        self.mic_method = MIC_METHOD;
+        self.mic_checked = false;
         true
     }
 
@@ -371,6 +388,13 @@ impl Settings {
         s.shortcuts = d.shortcuts;
         s.volume = d.volume;
         s.vad_db = d.vad_db;
+        s.gate = d.gate;
+        s.denoise = d.denoise;
+        s.denoise_level = d.denoise_level;
+        s.typing = d.typing;
+        s.echo = d.echo;
+        s.duck = d.duck;
+        s.duck_db = d.duck_db;
         s.mic_gain = d.mic_gain;
         s.mic_checked = d.mic_checked;
         s.mic_method = d.mic_method;
@@ -414,6 +438,13 @@ impl Settings {
         r.shortcuts = self.shortcuts.clone();
         r.volume = self.volume;
         r.vad_db = self.vad_db;
+        r.gate = self.gate;
+        r.denoise = self.denoise;
+        r.denoise_level = self.denoise_level;
+        r.typing = self.typing;
+        r.echo = self.echo;
+        r.duck = self.duck;
+        r.duck_db = self.duck_db;
         r.mic_gain = self.mic_gain;
         r.mic_checked = self.mic_checked;
         r.mic_method = self.mic_method;
@@ -709,11 +740,13 @@ mod tests {
         };
         let old = "mic_gain = 25.0\nvad_db = -32\nmic_checked = true";
         assert_eq!(load(old), (true, 0.0, -45, false));
-        // Remis à zéro à la main : on n'y touche plus.
+        // Remis à zéro à la main : on garde le seuil.
         let by_hand = "mic_gain = 0.0\nvad_db = -50\nmic_checked = true";
-        assert_eq!(load(by_hand), (true, 0.0, -50, true));
+        assert_eq!(load(by_hand), (true, 0.0, -50, false));
         let new = "mic_gain = 6.0\nvad_db = -52\nmic_checked = true\nmic_method = 2";
-        assert_eq!(load(new), (false, 6.0, -52, true));
+        assert_eq!(load(new), (true, 6.0, -52, false));
+        let live = "mic_gain = 6.0\nvad_db = -52\nmic_checked = true\nmic_method = 3";
+        assert_eq!(load(live), (false, 6.0, -52, true));
         assert!(!Settings::default().recheck_mic());
     }
 

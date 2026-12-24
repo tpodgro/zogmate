@@ -722,14 +722,21 @@ const PREF_PAGES = {
     const s = S.settings, g = deskGroup(box, 'Me faire entendre');
     const redraw = (key) => (v) => { setPref(key, v); renderButtons(); setTimeout(() => drawDesk(true), 0); };
     deskPick(g, "Mon micro s'ouvre", '', [['vad', 'Quand je parle'], ['ptt', 'Avec une touche'], ['always', 'Toujours']], s.mode, redraw('mode'));
-    if (s.mode === 'vad') deskSlide(g, 'Seuil de déclenchement', 'Plus bas : une voix douce suffit. Plus haut : les bruits ne passent pas', s.threshold, [-70, -10], ' dB', (v) => { setPref('threshold', v); renderButtons(); });
+    if (s.mode === 'vad') deskPick(g, 'Activation vocale', GATES.find(([v]) => v === (s.gate || 'hybrid'))[2], GATES, s.gate || 'hybrid', redraw('gate'));
+    if (s.mode === 'vad' && s.gate !== 'voice') deskSlide(g, 'Seuil de déclenchement', 'Plus bas : une voix douce suffit. Plus haut : les bruits ne passent pas', s.threshold, [-70, -10], ' dB', (v) => { setPref('threshold', v); renderButtons(); });
     if (s.mode === 'ptt' && !phone()) {
       const ptt = el('input'); ptt.readOnly = true; ptt.value = s.pttKey; ptt.setAttribute('aria-label', 'Touche pour parler');
       ptt.onkeydown = (e) => { if (e.key === 'Tab' || e.key === 'Escape') return; e.preventDefault(); e.stopPropagation(); ptt.value = keyName(e); setPref('pttKey', ptt.value); renderButtons(); };
       deskRow(g, 'Touche pour parler', 'Cliquez, puis appuyez sur la touche. La page doit être au premier plan', ptt);
     }
-    deskSlide(g, 'Volume de mon micro', 'Le calibrage le règle pour vous', s.micGain || 0, [-15, 30], ' dB', (v) => { setPref('micGain', v); applyMicGain(); }, 0.5);
-    deskRow(g, 'Calibrer mon micro', 'Dix secondes, pour être entendu au même niveau que tout le monde', deskButton('Calibrer', 'mic', () => { desk.close(); openCalibration(); }));
+    deskSlide(g, 'Volume de mon micro', '0 : tel que votre appareil le donne', s.micGain || 0, [-15, 30], ' dB', (v) => { setPref('micGain', v); applyMicGain(); }, 0.5);
+    deskRow(g, 'Test et réglage du micro', "Entendez-vous en direct et ajustez l'activation de votre voix", deskButton('Régler mon micro', 'mic', () => { desk.close(); openCalibration(); }));
+    const t = deskGroup(box, 'Traitement de ma voix');
+    const remake = (key) => async (v) => { setPref(key, v); if (mic) { stopMic(); await startMic(); renderButtons(); } };
+    deskToggle(t, 'Éliminer le bruit de fond', 'Clavier, ventilateur, souffle. Fait par votre navigateur', s.denoise !== false, remake('denoise'));
+    deskToggle(t, "Annuler l'écho", 'Retire de votre micro les voix que jouent vos haut-parleurs', s.echo !== false, remake('echo'));
+    deskToggle(t, 'Baisser les autres quand je parle', "Utile sur haut-parleurs, si on s'entend encore chez vous", !!s.duck, (v) => { setPref('duck', v); duck(); }, { redraw: true });
+    if (s.duck) deskSlide(t, 'De combien', '', s.duckDb || 10, [3, 30], ' dB', (v) => { setPref('duckDb', v); duck(); });
     const o = deskGroup(box, 'Entendre les autres');
     const vol = (key) => (v) => { setPref(key, v); applyVolumes(); };
     deskSlide(o, 'Volume général', '', s.volume, [0, 200], ' %', vol('volume'));

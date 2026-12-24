@@ -1,8 +1,10 @@
-//! Calibrage du micro : on écoute la pièce, puis la voix, et on en déduit le
-//! volume à donner au micro pour que tout le monde s'entende au même niveau.
+//! Réglage du micro, en direct : on s'entend, on voit quand le micro s'ouvre,
+//! et Zogmate propose un volume et un seuil d'après la voix.
 
-use crate::audio::{Denoiser, Microphone, PlayerOutput, rms_db};
-use crate::dsp::{Limiter, Resampler};
+use crate::audio::{Controls, Microphone, PlayerOutput, rms_db};
+use crate::dsp::{self, Limiter, Resampler};
+use crate::voice::{Chain, Heard, Lead, Opener};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -18,9 +20,15 @@ const EASE_DB: f32 = 5.0;
 const MOST_DB: f32 = 12.0;
 /// Volumes de micro possibles à la main, en décibels.
 pub const GAINS: std::ops::RangeInclusive<f32> = -15.0..=30.0;
-const NOISE_FRAMES: usize = 100; // 2 s
-const VOICE_FRAMES: usize = 150; // 3 s de voyelles, soit une lecture de 6 à 8 s
-const MAX_FRAMES: usize = 1500; // 30 s
+/// Bruit de la pièce qu'on retient : les 10 dernières secondes sans voix.
+const NOISE_FRAMES: usize = 500;
+/// Voix qu'il faut avant de proposer un réglage (4 s de voyelles, soit une
+/// dizaine de secondes de lecture), et ce qu'on en retient ensuite : plus on
+/// parle, plus la proposition est juste.
+const VOICE_FRAMES: usize = 200;
+const VOICE_KEPT: usize = 1000;
+/// Ce qu'on peut réécouter : les 8 dernières secondes.
+const SOUND_FRAMES: usize = 400;
 
 /// Ce que donne un calibrage réussi.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -32,16 +40,20 @@ pub struct Tuning {
     pub noisy: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub enum Step {
-    /// Le niveau s'affiche, rien n'est mesuré.
-    #[default]
-    Ready,
-    Silence,
-    Speech,
-    Done(Tuning),
-    /// Trente secondes sans assez de voix.
-    TooQuiet,
+/// Ce que le micro donne en ce moment.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reading {
+    /// Volume, avant celui donné au micro : c'est lui qu'on compare au seuil.
+    pub level: f32,
+    /// Une voix est reconnue.
+    pub voice: bool,
+    /// Les autres m'entendraient.
+    pub open: bool,
+    /// Part de voix déjà entendue pour proposer un réglage, de 0 à 1.
+    pub part: f32,
+    /// Volume moyen de ma voix, avant celui donné au micro.
+    pub speech: Option<f32>,
+    pub tuning: Option<Tuning>,
 }
 
 /// Moyenne en puissance de niveaux en décibels.
@@ -109,11 +121,15 @@ impl Ear {
     }
 }
 
-/// `voice` : le niveau des trames où l'on reconnaît une voix.
-fn tune(floor: f32, voice: &[f32]) -> Option<Tuning> {
+/// Volume d'une voix, d'après le niveau des trames où on la reconnaît.
+fn speech_db(voice: &[f32]) -> Option<f32> {
     let rough = mean_db(voice.iter().copied())?;
     // Deuxième passage : les fins de mots n'abaissent pas la moyenne.
-    let voice = mean_db(voice.iter().copied().filter(|l| *l > rough - 10.0))?;
+    mean_db(voice.iter().copied().filter(|l| *l > rough - 10.0))
+}
+
+fn tune(floor: f32, voice: &[f32]) -> Option<Tuning> {
+    let voice = speech_db(voice)?;
     let off = TARGET_DB - voice;
     let gain = off - off.clamp(-EASE_DB, EASE_DB);
     let gain_db = (gain.clamp(-MOST_DB, MOST_DB) * 2.0).round() / 2.0;
@@ -126,93 +142,209 @@ fn tune(floor: f32, voice: &[f32]) -> Option<Tuning> {
     })
 }
 
-#[derive(Default)]
+fn push(list: &mut VecDeque<f32>, value: f32, most: usize) {
+    if list.len() == most {
+        list.pop_front();
+    }
+    list.push_back(value);
+}
+
 struct Take {
-    step: Step,
-    noise: Vec<f32>,
-    /// Trames entendues depuis « lisez à voix haute ».
-    heard: usize,
-    /// Niveau de celles où l'on reconnaît une voix.
-    voice: Vec<f32>,
+    noise: VecDeque<f32>,
+    /// Niveau des trames où l'on reconnaît une voix.
+    voice: VecDeque<f32>,
     ear: Ear,
-    level: f32,
-    /// Ce qui a été dit, pour se réécouter.
-    sound: Vec<f32>,
+    now: Heard,
+    open: bool,
+    /// Ce que les autres auraient entendu.
+    sound: VecDeque<[f32; FRAME_SAMPLES]>,
     error: Option<String>,
 }
 
-impl Take {
-    fn frame(&mut self, frame: &[f32]) {
-        self.level = rms_db(frame);
-        let voice = self.ear.hears_voice(frame);
-        match self.step {
-            Step::Silence => {
-                self.noise.push(self.level);
-                if self.noise.len() >= NOISE_FRAMES {
-                    self.step = Step::Speech;
-                }
-            }
-            Step::Speech => {
-                let floor = floor_db(&self.noise);
-                self.heard += 1;
-                self.sound.extend_from_slice(frame);
-                if voice && self.level > voiced_above(floor) {
-                    self.voice.push(self.level);
-                }
-                if self.voice.len() >= VOICE_FRAMES {
-                    self.step = tune(floor, &self.voice).map_or(Step::TooQuiet, Step::Done);
-                } else if self.heard >= MAX_FRAMES {
-                    self.step = Step::TooQuiet;
-                }
-            }
-            _ => {}
+impl Default for Take {
+    fn default() -> Self {
+        Self {
+            noise: VecDeque::new(),
+            voice: VecDeque::new(),
+            ear: Ear::default(),
+            now: Heard {
+                level: -90.0,
+                voice: 0.0,
+            },
+            open: false,
+            sound: VecDeque::new(),
+            error: None,
         }
     }
 }
 
-/// Le micro ouvert le temps du calibrage. Il se ferme avec cet objet.
+impl Take {
+    fn floor(&self) -> f32 {
+        floor_db(&self.noise.iter().copied().collect::<Vec<_>>())
+    }
+
+    /// `frame` : le micro traité, avant son volume.
+    fn learn(&mut self, frame: &[f32], heard: Heard) {
+        self.now = heard;
+        let voice = self.ear.hears_voice(frame);
+        if !voice && heard.voice < 0.3 {
+            push(&mut self.noise, heard.level, NOISE_FRAMES);
+        } else if voice && heard.voice > 0.5 && heard.level > voiced_above(self.floor()) {
+            push(&mut self.voice, heard.level, VOICE_KEPT);
+        }
+    }
+
+    fn keep(&mut self, frame: [f32; FRAME_SAMPLES]) {
+        if self.sound.len() == SOUND_FRAMES {
+            self.sound.pop_front();
+        }
+        self.sound.push_back(frame);
+    }
+
+    fn tuning(&self) -> Option<Tuning> {
+        let voice: Vec<f32> = self.voice.iter().copied().collect();
+        (voice.len() >= VOICE_FRAMES)
+            .then(|| tune(self.floor(), &voice))
+            .flatten()
+    }
+}
+
+/// Le micro ouvert le temps du réglage. Il se ferme avec cet objet, et
+/// personne ne m'entend en attendant.
 pub struct Calibration {
     take: Arc<Mutex<Take>>,
     stop: Arc<AtomicBool>,
+    live: Arc<AtomicBool>,
+    controls: Arc<Controls>,
     replay: Option<Arc<AtomicBool>>,
 }
 
 impl Drop for Calibration {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        self.controls.testing.store(false, Ordering::Relaxed);
         self.hush();
     }
 }
 
+/// Retour de sa voix : le plus court possible, sans trou.
+struct Monitor {
+    out: PlayerOutput,
+    resampler: Resampler,
+    ready: Vec<f32>,
+    room: usize,
+}
+
+impl Monitor {
+    fn open(output: &Option<String>) -> anyhow::Result<Self> {
+        let out = PlayerOutput::open(output)?;
+        Ok(Self {
+            resampler: Resampler::new(SAMPLE_RATE, out.rate),
+            room: out.vacant(),
+            out,
+            ready: Vec::new(),
+        })
+    }
+
+    fn play(&mut self, frame: &[f32]) {
+        self.ready.clear();
+        self.resampler.process(frame, &mut self.ready);
+        let late = self.room - self.out.vacant();
+        if late == 0 {
+            // Un peu d'avance, sinon chaque irrégularité s'entend.
+            self.out.push(&vec![0.0; self.out.rate as usize / 50]);
+        }
+        if late < self.out.rate as usize / 8 {
+            self.out.push(&self.ready);
+        }
+    }
+}
+
 impl Calibration {
-    pub fn open(device: Option<String>, denoise: bool, wake: impl Fn() + Send + 'static) -> Self {
+    pub fn open(
+        device: Option<String>,
+        output: Option<String>,
+        controls: Arc<Controls>,
+        wake: impl Fn() + Send + 'static,
+    ) -> Self {
         let take: Arc<Mutex<Take>> = Arc::default();
         let stop = Arc::new(AtomicBool::new(false));
+        let live = Arc::new(AtomicBool::new(false));
+        controls.testing.store(true, Ordering::Relaxed);
         let (shared, stopped) = (take.clone(), stop.clone());
+        let (aloud, set) = (live.clone(), controls.clone());
         let thread = std::thread::Builder::new().name("zog-calibrage".into());
         let started = thread.spawn(move || {
+            let fail = |e: anyhow::Error| {
+                if let Ok(mut t) = shared.lock() {
+                    t.error = Some(format!("{e:#}"));
+                }
+                wake();
+            };
             let mut mic = match input(&device) {
                 Ok(m) => m,
-                Err(e) => {
-                    if let Ok(mut t) = shared.lock() {
-                        t.error = Some(format!("{e:#}"));
-                    }
-                    wake();
-                    return;
-                }
+                Err(e) => return fail(e),
             };
-            let mut denoiser = denoise.then(Denoiser::default);
+            let (mut chain, mut opener, mut limiter) =
+                (Chain::default(), Opener::default(), Limiter::default());
+            let mut lead = Lead::default();
+            let mut monitor = None;
+            let mut was_open = false;
+            let mut gain = set.mic_gain();
             let mut frame = [0f32; FRAME_SAMPLES];
             while !stopped.load(Ordering::Relaxed) {
-                if !mic.next_frame(&mut frame, &shared) {
+                if !mic.next_frame(&mut frame) {
                     std::thread::sleep(Duration::from_millis(4));
                     continue;
                 }
-                if let Some(d) = denoiser.as_mut() {
-                    d.process(&mut frame);
+                let heard = match &mic {
+                    Input::Mic(_) => chain.process(&mut frame, &set.treatment),
+                    Input::Fake { .. } => Heard {
+                        level: rms_db(&frame),
+                        voice: if rms_db(&frame) > -50.0 { 1.0 } else { 0.0 },
+                    },
+                };
+                let threshold = set.vad_db.load(Ordering::Relaxed) as f32;
+                let open = opener.hears(set.treatment.gate(), threshold, heard);
+                let clean = frame;
+                let from = std::mem::replace(&mut gain, set.mic_gain());
+                dsp::ramp(&mut frame, from, gain);
+                // Même début et même fin que ce qu'entendent les autres.
+                if open && !was_open {
+                    dsp::fade_in(&mut frame);
+                } else if !open && was_open {
+                    dsp::fade_out(&mut frame);
+                } else if !open {
+                    lead.keep(&frame);
+                    frame.fill(0.0);
                 }
+                limiter.process(&mut frame);
                 if let Ok(mut t) = shared.lock() {
-                    t.frame(&frame);
+                    t.learn(&clean, heard);
+                    if open && !was_open {
+                        for (early, slot) in lead.take().zip(last_three(&mut t.sound)) {
+                            *slot = early;
+                        }
+                    }
+                    t.open = open;
+                    t.keep(frame);
+                }
+                was_open = open;
+                if !aloud.load(Ordering::Relaxed) {
+                    monitor = None;
+                } else {
+                    if monitor.is_none() {
+                        match Monitor::open(&output) {
+                            Ok(m) => monitor = Some(m),
+                            Err(e) => {
+                                aloud.store(false, Ordering::Relaxed);
+                                tracing::warn!("retour de la voix : {e:#}");
+                            }
+                        }
+                    }
+                    if let Some(m) = &mut monitor {
+                        m.play(&frame);
+                    }
                 }
                 wake();
             }
@@ -225,47 +357,39 @@ impl Calibration {
         Self {
             take,
             stop,
+            live,
+            controls,
             replay: None,
         }
     }
 
-    pub fn start(&mut self) {
-        self.hush();
-        if let Ok(mut t) = self.take.lock() {
-            *t = Take {
-                step: Step::Silence,
-                error: t.error.take(),
-                ..Default::default()
-            };
+    pub fn reading(&self) -> Reading {
+        let t = self.take.lock().unwrap_or_else(|e| e.into_inner());
+        let speech = (t.voice.len() >= VOICE_FRAMES / 4)
+            .then(|| speech_db(&t.voice.iter().copied().collect::<Vec<_>>()))
+            .flatten();
+        Reading {
+            level: t.now.level,
+            voice: t.now.voice > 0.5,
+            open: t.open,
+            part: (t.voice.len() as f32 / VOICE_FRAMES as f32).min(1.0),
+            speech,
+            tuning: t.tuning(),
         }
-    }
-
-    /// L'étape en cours, et son avancement de 0 à 1.
-    pub fn step(&self) -> (Step, f32) {
-        let Ok(t) = self.take.lock() else {
-            return (Step::Ready, 0.0);
-        };
-        let part = match t.step {
-            Step::Silence => t.noise.len() as f32 / NOISE_FRAMES as f32,
-            Step::Speech => t.voice.len() as f32 / VOICE_FRAMES as f32,
-            _ => 1.0,
-        };
-        (t.step, part)
-    }
-
-    /// Vrai si on attend la voix depuis plusieurs secondes sans rien entendre.
-    pub fn waiting(&self) -> bool {
-        self.take
-            .lock()
-            .is_ok_and(|t| t.heard > 300 && t.voice.len() * 8 < t.heard)
-    }
-
-    pub fn level(&self) -> f32 {
-        self.take.lock().map_or(-90.0, |t| t.level)
     }
 
     pub fn error(&self) -> Option<String> {
         self.take.lock().ok()?.error.clone()
+    }
+
+    /// Retour de ma voix en direct.
+    pub fn live(&self) -> bool {
+        self.live.load(Ordering::Relaxed)
+    }
+
+    pub fn set_live(&mut self, on: bool) {
+        self.hush();
+        self.live.store(on, Ordering::Relaxed);
     }
 
     pub fn playing(&self) -> bool {
@@ -280,19 +404,21 @@ impl Calibration {
         }
     }
 
-    /// Fait entendre ma voix comme les autres l'entendront.
-    pub fn play(&mut self, output: Option<String>, gain_db: f32, wake: impl Fn() + Send + 'static) {
-        self.hush();
-        let Ok(mut sound) = self.take.lock().map(|t| t.sound.clone()) else {
+    /// Fait entendre les dernières secondes comme les autres les auraient
+    /// entendues.
+    pub fn play(&mut self, output: Option<String>, wake: impl Fn() + Send + 'static) {
+        self.set_live(false);
+        let Ok(sound) = self.take.lock().map(|t| {
+            let quiet = |f: &&[f32; FRAME_SAMPLES]| f.iter().all(|s| *s == 0.0);
+            let said = t.sound.iter().skip_while(quiet);
+            said.flatten().copied().collect::<Vec<f32>>()
+        }) else {
             return;
         };
         let over = Arc::new(AtomicBool::new(false));
         self.replay = Some(over.clone());
         let thread = std::thread::Builder::new().name("zog-reecoute".into());
         let _ = thread.spawn(move || {
-            let gain = 10f32.powf(gain_db / 20.0);
-            sound.iter_mut().for_each(|s| *s *= gain);
-            Limiter::default().process(&mut sound);
             if let Ok(mut out) = PlayerOutput::open(&output) {
                 let mut ready = Vec::new();
                 Resampler::new(SAMPLE_RATE, out.rate).process(&sound, &mut ready);
@@ -312,12 +438,22 @@ impl Calibration {
     }
 }
 
+/// Les trois dernières trames, s'il y en a autant : le début du mot y reprend
+/// sa place, comme à l'envoi.
+fn last_three(
+    sound: &mut VecDeque<[f32; FRAME_SAMPLES]>,
+) -> impl Iterator<Item = &mut [f32; FRAME_SAMPLES]> {
+    let from = sound.len().saturating_sub(3);
+    sound.iter_mut().skip(from)
+}
+
 enum Input {
     Mic(Box<Microphone>),
     /// Voix imitée, pour essayer l'écran sans matériel.
     Fake {
         next: Instant,
         phase: f32,
+        at: u32,
     },
 }
 
@@ -326,21 +462,24 @@ fn input(device: &Option<String>) -> anyhow::Result<Input> {
         return Ok(Input::Fake {
             next: Instant::now(),
             phase: 0.0,
+            at: 0,
         });
     }
     Microphone::open(device).map(|m| Input::Mic(Box::new(m)))
 }
 
 impl Input {
-    fn next_frame(&mut self, frame: &mut [f32; FRAME_SAMPLES], take: &Mutex<Take>) -> bool {
+    fn next_frame(&mut self, frame: &mut [f32; FRAME_SAMPLES]) -> bool {
         match self {
             Input::Mic(m) => m.next_frame(frame),
-            Input::Fake { next, phase } => {
+            Input::Fake { next, phase, at } => {
                 if Instant::now() < *next {
                     return false;
                 }
                 *next += Duration::from_millis(zogmate_proto::FRAME_MS as u64);
-                let speaks = take.lock().is_ok_and(|t| t.step != Step::Silence);
+                // Deux secondes de voix, une de silence.
+                *at += 1;
+                let speaks = *at % 150 > 50;
                 for s in frame.iter_mut() {
                     *phase = (*phase + 220.0 / SAMPLE_RATE as f32).fract();
                     let voice = (*phase * std::f32::consts::TAU).sin();
@@ -378,37 +517,30 @@ mod tests {
     /// Une personne qui parle à `voice` dB dans une pièce à `noise` dB, avec
     /// des pauses et des fins de mots plus faibles, après `wait` trames
     /// d'hésitation où elle souffle dans le micro.
-    fn speak(voice: f32, noise: f32, wait: usize) -> Step {
-        let mut take = Take {
-            step: Step::Silence,
-            ..Default::default()
-        };
+    fn speak(voice: f32, noise: f32, wait: usize) -> Option<Tuning> {
+        let mut take = Take::default();
         let mut seed = 7;
-        for n in 0..MAX_FRAMES + NOISE_FRAMES {
-            let said = n.checked_sub(NOISE_FRAMES + wait).map(|n| n % 20);
+        for n in 0..1500usize {
+            let said = n.checked_sub(wait).map(|n| n % 20);
             let tone = |db| {
                 let at = n * FRAME_SAMPLES;
                 at_level((at..at + FRAME_SAMPLES).map(vowel).collect(), db)
             };
             let mut blow = |db| at_level((0..FRAME_SAMPLES).map(|_| hiss(&mut seed)).collect(), db);
-            take.frame(&match said {
-                None if n >= NOISE_FRAMES => blow(noise + 15.0),
-                None | Some(0..=6) => blow(noise),
-                Some(7..=9) => tone(voice - 15.0),
-                _ => tone(voice),
-            });
-            if matches!(take.step, Step::Done(_)) {
-                break;
-            }
+            let (frame, sure) = match said {
+                None => (blow(noise + 15.0), 0.2),
+                Some(0..=6) => (blow(noise), 0.0),
+                Some(7..=9) => (tone(voice - 15.0), 0.9),
+                _ => (tone(voice), 0.9),
+            };
+            let level = rms_db(&frame);
+            take.learn(&frame, Heard { level, voice: sure });
         }
-        take.step
+        take.tuning()
     }
 
     fn done(voice: f32, noise: f32, wait: usize) -> Tuning {
-        match speak(voice, noise, wait) {
-            Step::Done(t) => t,
-            other => panic!("pas de résultat : {other:?}"),
-        }
+        speak(voice, noise, wait).expect("pas de résultat")
     }
 
     #[test]
@@ -428,10 +560,11 @@ mod tests {
 
     #[test]
     fn breath_and_hesitation_do_not_count() {
-        // Dix secondes à souffler avant de lire : même résultat.
-        assert_eq!(done(-24.0, -60.0, 500), done(-24.0, -60.0, 0));
+        // Dix secondes à souffler avant de lire : même volume.
+        let (after, before) = (done(-24.0, -60.0, 500), done(-24.0, -60.0, 0));
+        assert_eq!(after.gain_db, before.gain_db);
         // Souffler sans parler ne règle rien.
-        assert_eq!(speak(-24.0, -60.0, MAX_FRAMES), Step::TooQuiet);
+        assert_eq!(speak(-24.0, -60.0, 1500), None);
     }
 
     #[test]
@@ -446,17 +579,5 @@ mod tests {
     fn a_noisy_room_is_reported() {
         assert!(done(-30.0, -40.0, 0).noisy);
         assert!(!done(-30.0, -60.0, 0).noisy);
-    }
-
-    #[test]
-    fn silence_gives_no_result() {
-        let mut take = Take {
-            step: Step::Silence,
-            ..Default::default()
-        };
-        for _ in 0..NOISE_FRAMES + MAX_FRAMES {
-            take.frame(&[0.0001; FRAME_SAMPLES]);
-        }
-        assert_eq!(take.step, Step::TooQuiet);
     }
 }

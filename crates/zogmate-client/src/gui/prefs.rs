@@ -2,11 +2,12 @@
 use super::form::{self, Page, Section};
 use super::i18n::{self, tr};
 use super::theme::{self, pal};
-use super::{App, icons, profile, update_ui};
+use super::{App, calibrate, icons, profile, update_ui};
 use eframe::egui::{self, Color32, RichText};
 use std::sync::atomic::Ordering;
 use zogmate_client::audio::{self, TransmitMode};
 use zogmate_client::sounds::Sound;
+use zogmate_client::voice::Gate;
 use zogmate_proto::ClientMsg;
 
 pub const LOOK: usize = 0;
@@ -169,6 +170,7 @@ impl App {
                 .even_voices
                 .store(self.settings.even_voices, Ordering::Relaxed);
             self.controls.set_mic_gain(self.settings.mic_gain);
+            super::calibrate::apply_treatment(&self.controls, &self.settings);
             self.keys.set_ptt(self.settings.ptt_key);
             self.settings.save();
             if self.view.is_some() {
@@ -345,33 +347,57 @@ impl App {
                 (TransmitMode::PushToTalk, tr("Avec une touche")),
                 (TransmitMode::Continuous, tr("Toujours")),
             ];
-            let hint = tr("Pour que tout le monde s'entende au même niveau");
-            calibrate |= form::row(ui, tr("Calibrage du micro"), hint, 160.0, |ui| {
-                ui.button(tr("Calibrer mon micro")).clicked()
+            let hint = tr("Entendez-vous en direct et ajustez l'activation de votre voix");
+            calibrate |= form::row(ui, tr("Test et réglage du micro"), hint, 160.0, |ui| {
+                ui.button(tr("Régler mon micro")).clicked()
             });
             let slider = egui::Slider::new(&mut s.mic_gain, zogmate_client::mic::GAINS)
                 .step_by(0.5)
                 .suffix(tr(" dB"));
-            let hint = tr("Choisi par le calibrage. 0 : tel que Windows le donne");
+            let hint = tr("0 : tel que Windows le donne");
             changed.any |= form::slide(ui, tr("Volume de mon micro"), hint, slider);
             changed.any |= form::pick(ui, tr("Mon micro s'ouvre"), "", &mut s.mode, &modes);
             if s.mode == TransmitMode::Vad {
-                let slider = egui::Slider::new(&mut s.vad_db, -70..=-10).suffix(tr(" dB"));
-                let hint =
-                    tr("Plus bas : une voix douce suffit. Plus haut : les bruits ne passent pas");
-                changed.any |= form::slide(ui, tr("Seuil de déclenchement"), hint, slider);
-                let level = self.controls.input_level_db.load(Ordering::Relaxed);
-                let hint = tr("Visible une fois connecté. Vert : on vous entend");
-                form::row(ui, tr("Niveau du micro"), hint, 250.0, |ui| {
-                    let part = ((level + 70) as f32 / 60.0).clamp(0.0, 1.0);
-                    let color = if level > s.vad_db {
-                        pal().green
-                    } else {
-                        Color32::from_gray(110)
-                    };
-                    let bar = egui::ProgressBar::new(part).fill(color).desired_height(8.0);
-                    ui.add(bar.desired_width(236.0));
+                let hint = calibrate::gate_hint(s.gate);
+                let label = tr("Activation vocale");
+                changed.any |= form::pick(ui, label, hint, &mut s.gate, &calibrate::gates());
+                let level = self.controls.input_level_db.load(Ordering::Relaxed) as f32;
+                let open = self.controls.transmitting.load(Ordering::Relaxed);
+                let used = s.gate != Gate::Voice;
+                let hint = tr("Glissez le repère. Le niveau s'affiche une fois connecté");
+                changed.any |= form::row(ui, tr("Seuil de déclenchement"), hint, 270.0, |ui| {
+                    calibrate::threshold(ui, &mut s.vad_db, level, open, used, 262.0)
                 });
+            }
+        });
+        form::group(ui, tr("Traitement de ma voix"), |ui| {
+            changed.any |= form::toggle(
+                ui,
+                &mut s.denoise,
+                tr("Éliminer le bruit de fond"),
+                tr("Ventilateur, souffle, rue. Calculé sur votre PC"),
+            );
+            if s.denoise {
+                let slider = egui::Slider::new(&mut s.denoise_level, 10..=100).suffix(" %");
+                let hint = tr("À baisser si votre voix paraît étouffée");
+                changed.any |= form::slide(ui, tr("Force"), hint, slider);
+            }
+            changed.any |= form::toggle(ui, &mut s.typing, tr("Atténuer la frappe au clavier"), "");
+            changed.any |= form::toggle(
+                ui,
+                &mut s.echo,
+                tr("Annuler l'écho"),
+                tr("Retire de votre micro les voix que jouent vos haut-parleurs"),
+            );
+            changed.any |= form::toggle(
+                ui,
+                &mut s.duck,
+                tr("Baisser les autres quand je parle"),
+                tr("Utile sur haut-parleurs, si on s'entend encore chez vous"),
+            );
+            if s.duck {
+                let slider = egui::Slider::new(&mut s.duck_db, 3..=30).suffix(tr(" dB"));
+                changed.any |= form::slide(ui, tr("De combien"), "", slider);
             }
         });
         if calibrate {
@@ -407,12 +433,6 @@ impl App {
                     });
                 }
             }
-            changed.any |= form::toggle(
-                ui,
-                &mut s.denoise,
-                tr("Suppression du bruit de fond"),
-                tr("Clavier, ventilateur, souffle. Calculé sur votre PC (RNNoise)"),
-            );
             let rates = [
                 (24_000, "24"),
                 (48_000, "48"),

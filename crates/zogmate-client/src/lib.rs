@@ -16,3 +16,4 @@ pub mod sounds;
 pub mod tts;
 pub mod update;
 pub mod video;
+pub mod voice;

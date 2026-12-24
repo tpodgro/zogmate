@@ -1,0 +1,476 @@
+//! Du micro à l'envoi : écho, bruit de fond, frappe au clavier, puis la
+//! décision d'ouvrir le micro. La même chaîne sert en ligne et au calibrage :
+//! ce qu'on y entend de soi est ce que les autres entendent.
+
+use crate::audio::rms_db;
+use crate::dsp;
+use aec3::nodes::audio::AudioFormat;
+use aec3::pipelines::linear::{self, LinearPipeline};
+use nnnoiseless::DenoiseState;
+use ringbuf::HeapRb;
+use ringbuf::traits::{Consumer, Observer, Producer, Split};
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use zogmate_proto::{FRAME_SAMPLES, SAMPLE_RATE};
+
+/// 10 ms : la longueur que traitent RNNoise et l'annulation d'écho.
+const TEN_MS: usize = DenoiseState::FRAME_SIZE;
+
+/// Ce qui ouvre le micro quand on parle sans touche.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Gate {
+    /// Il faut du volume et que ce soit une voix.
+    #[default]
+    Hybrid,
+    /// Tout ce qui dépasse le seuil.
+    Volume,
+    /// Toute voix, à n'importe quel volume.
+    Voice,
+}
+
+/// Réglages des traitements, partagés avec les threads audio : un changement
+/// s'entend tout de suite.
+pub struct Treatment {
+    /// Force de la suppression du bruit, de 0 à 100.
+    pub denoise: AtomicU8,
+    pub typing: AtomicBool,
+    pub echo: AtomicBool,
+    gate: AtomicU8,
+    /// Baisse de ce que j'entends pendant que je parle, en décibels.
+    pub duck_db: AtomicU8,
+    /// Ce qui sort des haut-parleurs, pour le retirer du micro.
+    far: Mutex<Option<Far>>,
+}
+
+type Far = <HeapRb<f32> as Split>::Prod;
+
+impl Default for Treatment {
+    fn default() -> Self {
+        Self {
+            denoise: AtomicU8::new(100),
+            typing: AtomicBool::new(true),
+            echo: AtomicBool::new(true),
+            gate: AtomicU8::new(Gate::Hybrid as u8),
+            duck_db: AtomicU8::new(0),
+            far: Mutex::new(None),
+        }
+    }
+}
+
+impl Treatment {
+    pub fn gate(&self) -> Gate {
+        match self.gate.load(Ordering::Relaxed) {
+            x if x == Gate::Volume as u8 => Gate::Volume,
+            x if x == Gate::Voice as u8 => Gate::Voice,
+            _ => Gate::Hybrid,
+        }
+    }
+
+    pub fn set_gate(&self, gate: Gate) {
+        self.gate.store(gate as u8, Ordering::Relaxed);
+    }
+
+    /// Reçoit ce qui part vers les haut-parleurs.
+    pub(crate) fn heard(&self, frame: &[f32]) {
+        if let Ok(mut far) = self.far.lock()
+            && let Some(into) = far.as_mut()
+        {
+            into.push_slice(frame);
+        }
+    }
+
+    /// Ouvre la file de ce que jouent les haut-parleurs.
+    fn tap(&self) -> Option<<HeapRb<f32> as Split>::Cons> {
+        let (into, from) = HeapRb::new(SAMPLE_RATE as usize).split();
+        *self.far.lock().ok()? = Some(into);
+        Some(from)
+    }
+
+    fn untap(&self) {
+        if let Ok(mut far) = self.far.lock() {
+            *far = None;
+        }
+    }
+}
+
+/// Une trame de micro traitée.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Heard {
+    /// Volume, en dBFS.
+    pub level: f32,
+    /// Probabilité que ce soit une voix, de 0 à 1.
+    pub voice: f32,
+}
+
+/// Annulation d'écho.
+struct Echo {
+    line: LinearPipeline,
+    far: <HeapRb<f32> as Split>::Cons,
+}
+
+impl Echo {
+    fn new(treatment: &Treatment) -> Option<Self> {
+        let format = AudioFormat::ten_ms(SAMPLE_RATE, 1);
+        let line = linear::builder(format, format)
+            .initial_delay_ms(80)
+            .enable_noise_suppression(false)
+            .enable_gain_controller2(false)
+            .build()
+            .map_err(|e| tracing::warn!("annulation d'écho : {e}"))
+            .ok()?;
+        Some(Self {
+            line,
+            far: treatment.tap()?,
+        })
+    }
+
+    fn process(&mut self, frame: &mut [f32; FRAME_SAMPLES]) {
+        let mut far = [0f32; TEN_MS];
+        // Retard accumulé pendant que le micro ne donnait rien.
+        let late = self.far.occupied_len().saturating_sub(TEN_MS * 20);
+        self.far.skip(late);
+        while self.far.occupied_len() >= TEN_MS {
+            self.far.pop_slice(&mut far);
+            let _ = self.line.handle_render_frame(&far);
+        }
+        for part in frame.as_chunks_mut::<TEN_MS>().0 {
+            let mut clean = [0f32; TEN_MS];
+            if matches!(self.line.process_capture_frame(part, &mut clean), Ok(true)) {
+                *part = clean;
+            }
+        }
+    }
+}
+
+/// Frappe au clavier : un choc bref et aigu, sans voix.
+struct Typing {
+    /// Niveau habituel des aigus.
+    calm: f32,
+    last: f32,
+    /// Dizaines de millisecondes à atténuer encore.
+    hold: u8,
+    gain: f32,
+}
+
+impl Default for Typing {
+    fn default() -> Self {
+        Self {
+            calm: 0.001,
+            last: 0.0,
+            hold: 0,
+            gain: 1.0,
+        }
+    }
+}
+
+impl Typing {
+    /// Baisse d'une frappe : -20 dB.
+    const LOW: f32 = 0.1;
+
+    /// `raw` est en avance de 10 ms sur `out` : la baisse commence avant le choc.
+    fn process(&mut self, raw: &[f32], out: &mut [f32], voice: f32) {
+        let mut sum = 0f32;
+        for s in raw {
+            sum += (s - self.last).powi(2);
+            self.last = *s;
+        }
+        let sharp = (sum / raw.len() as f32).sqrt();
+        if sharp > 4.0 * self.calm && sharp > 0.001 && voice < 0.6 {
+            self.hold = 6;
+        } else {
+            self.hold = self.hold.saturating_sub(1);
+        }
+        let speed = if sharp < self.calm { 0.2 } else { 0.02 };
+        self.calm += (sharp - self.calm) * speed;
+        let goal = if self.hold > 0 && voice < 0.75 {
+            Self::LOW
+        } else {
+            1.0
+        };
+        dsp::ramp(out, self.gain, goal);
+        self.gain = goal;
+    }
+}
+
+/// Tous les traitements, dans l'ordre.
+pub struct Chain {
+    noise: Box<DenoiseState<'static>>,
+    /// Les 10 dernières millisecondes brutes : RNNoise rend le son avec ce
+    /// retard, il faut le même pour mélanger les deux.
+    dry: [f32; TEN_MS],
+    typing: Typing,
+    echo: Option<Echo>,
+}
+
+impl Default for Chain {
+    fn default() -> Self {
+        Self {
+            noise: DenoiseState::new(),
+            dry: [0.0; TEN_MS],
+            typing: Typing::default(),
+            echo: None,
+        }
+    }
+}
+
+impl Chain {
+    pub fn process(&mut self, frame: &mut [f32; FRAME_SAMPLES], set: &Treatment) -> Heard {
+        if set.echo.load(Ordering::Relaxed) {
+            // Un autre micro a pris la file (calibrage) : on la reprend.
+            let lost = |e: &Echo| !e.far.write_is_held();
+            if self.echo.as_ref().is_none_or(lost) {
+                self.echo = Echo::new(set);
+            }
+            if let Some(echo) = &mut self.echo {
+                echo.process(frame);
+            }
+        } else if self.echo.take().is_some() {
+            set.untap();
+        }
+        let wet = set.denoise.load(Ordering::Relaxed).min(100) as f32 / 100.0;
+        let typing = set.typing.load(Ordering::Relaxed);
+        let mut voice = 0f32;
+        for part in frame.as_chunks_mut::<TEN_MS>().0 {
+            let raw = *part;
+            let scaled = raw.map(|s| s * 32767.0);
+            let mut clean = [0f32; TEN_MS];
+            // Calculé même sans suppression : c'est lui qui reconnaît la voix.
+            let sure = self.noise.process_frame(&mut clean, &scaled);
+            for ((out, dry), clean) in part.iter_mut().zip(&self.dry).zip(&clean) {
+                *out = dry + (clean / 32767.0 - dry) * wet;
+            }
+            self.dry = raw;
+            if typing {
+                self.typing.process(&raw, part, sure);
+            }
+            voice = voice.max(sure);
+        }
+        Heard {
+            level: rms_db(frame),
+            voice,
+        }
+    }
+}
+
+/// Ouvre et ferme le micro.
+#[derive(Default)]
+pub struct Opener {
+    open: bool,
+    /// Trames de suite qui méritent d'ouvrir.
+    sure: u8,
+    /// Trames avant de fermer.
+    left: u32,
+}
+
+impl Opener {
+    /// 300 ms après la dernière syllabe.
+    const HANG: u32 = 15;
+
+    pub fn hears(&mut self, gate: Gate, threshold: f32, heard: Heard) -> bool {
+        // Une fois ouvert, on est plus tolérant : une fin de phrase baisse.
+        let (volume, voice) = if self.open {
+            (heard.level > threshold - 6.0, heard.voice > 0.35)
+        } else {
+            (heard.level > threshold, heard.voice > 0.6)
+        };
+        let (yes, needed) = match gate {
+            Gate::Volume => (heard.level > threshold, 1),
+            // Deux trames de suite : un choc isolé ressemble parfois à une voix.
+            Gate::Hybrid => (volume && voice, 2),
+            Gate::Voice => (heard.level > -62.0 && voice, 2),
+        };
+        self.sure = if yes { self.sure.saturating_add(1) } else { 0 };
+        if yes && (self.open || self.sure >= needed) {
+            self.open = true;
+            self.left = Self::HANG;
+        } else if self.left > 0 {
+            self.left -= 1;
+        } else {
+            self.open = false;
+        }
+        self.open
+    }
+
+    pub fn close(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// Les dernières trames avant l'ouverture : le début du mot part avec le reste.
+#[derive(Default)]
+pub struct Lead {
+    kept: VecDeque<[f32; FRAME_SAMPLES]>,
+}
+
+impl Lead {
+    const FRAMES: usize = 3;
+
+    pub fn keep(&mut self, frame: &[f32; FRAME_SAMPLES]) {
+        if self.kept.len() == Self::FRAMES {
+            self.kept.pop_front();
+        }
+        self.kept.push_back(*frame);
+    }
+
+    pub fn take(&mut self) -> impl Iterator<Item = [f32; FRAME_SAMPLES]> + '_ {
+        self.kept.drain(..)
+    }
+
+    pub fn clear(&mut self) {
+        self.kept.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn heard(level: f32, voice: f32) -> Heard {
+        Heard { level, voice }
+    }
+
+    #[test]
+    fn hybrid_needs_both_volume_and_a_voice() {
+        let run = |gate, frames: &[Heard]| {
+            let mut o = Opener::default();
+            frames.iter().any(|h| o.hears(gate, -40.0, *h))
+        };
+        let (keys, far, talk) = (
+            [heard(-20.0, 0.2); 30],
+            [heard(-50.0, 0.9); 30],
+            [heard(-25.0, 0.9); 30],
+        );
+        for (gate, wanted) in [
+            (Gate::Hybrid, [false, false, true]),
+            (Gate::Volume, [true, false, true]),
+            (Gate::Voice, [false, true, true]),
+        ] {
+            let got = [run(gate, &keys), run(gate, &far), run(gate, &talk)];
+            assert_eq!(got, wanted, "{gate:?}");
+        }
+        // Un choc isolé qui ressemble à une voix n'ouvre pas.
+        assert!(!run(
+            Gate::Hybrid,
+            &[heard(-60.0, 0.0), heard(-15.0, 0.95), heard(-60.0, 0.1)]
+        ));
+    }
+
+    #[test]
+    fn a_word_that_fades_is_not_cut() {
+        let mut o = Opener::default();
+        for _ in 0..5 {
+            o.hears(Gate::Hybrid, -40.0, heard(-25.0, 0.9));
+        }
+        // Sous le seuil, mais encore de la voix.
+        assert!((0..50).all(|_| o.hears(Gate::Hybrid, -40.0, heard(-44.0, 0.6))));
+        let silent = heard(-70.0, 0.0);
+        let still = (0..50).filter(|_| o.hears(Gate::Hybrid, -40.0, silent));
+        assert_eq!(still.count(), Opener::HANG as usize);
+    }
+
+    /// Son grave et régulier d'une voix : 150 Hz et ses harmoniques, par
+    /// syllabes.
+    fn speech(at: usize) -> f32 {
+        let t = at as f32 / SAMPLE_RATE as f32;
+        let word = (t * 3.0 * std::f32::consts::PI).sin().max(0.0);
+        let turn = t * 150.0 * std::f32::consts::TAU;
+        (1..=12)
+            .map(|h| (turn * h as f32).sin() / h as f32)
+            .sum::<f32>()
+            * word
+            * 0.1
+    }
+
+    fn quiet_set() -> Treatment {
+        let set = Treatment::default();
+        set.denoise.store(0, Ordering::Relaxed);
+        set.typing.store(false, Ordering::Relaxed);
+        set.echo.store(false, Ordering::Relaxed);
+        set
+    }
+
+    #[test]
+    fn everything_off_changes_nothing_but_ten_milliseconds() {
+        let (set, mut chain) = (quiet_set(), Chain::default());
+        let mut out = Vec::new();
+        for n in 0..20 {
+            let mut f: [f32; FRAME_SAMPLES] =
+                std::array::from_fn(|i| speech(n * FRAME_SAMPLES + i));
+            chain.process(&mut f, &set);
+            out.extend_from_slice(&f);
+        }
+        for (i, s) in out[TEN_MS..].iter().enumerate() {
+            assert!((s - speech(i)).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn the_echo_of_the_speakers_is_removed_and_my_voice_kept() {
+        let set = quiet_set();
+        set.echo.store(true, Ordering::Relaxed);
+        let mut chain = Chain::default();
+        let mut seed = 1u32;
+        // Ce que jouent les haut-parleurs : un bruit coloré, par bouffées.
+        let mut low = 0f32;
+        let far: Vec<f32> = (0..SAMPLE_RATE as usize * 8)
+            .map(|i| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                low += ((seed as f32 / u32::MAX as f32 - 0.5) - low) * 0.2;
+                low * if i / 12_000 % 3 == 0 { 0.05 } else { 0.5 }
+            })
+            .collect();
+        let echo = |i: usize| i.checked_sub(4_000).map_or(0.0, |i| far[i] * 0.3);
+        let (mut before, mut after, mut mine) = (0f32, 0f32, 0f32);
+        // Le premier passage ouvre la file des haut-parleurs.
+        chain.process(&mut [0.0; FRAME_SAMPLES], &set);
+        for n in 0..400 {
+            let at = n * FRAME_SAMPLES;
+            // Seul l'écho pendant 6 s, puis seulement ma voix.
+            let talk = n >= 300;
+            let played: [f32; FRAME_SAMPLES] =
+                std::array::from_fn(|i| if talk { 0.0 } else { far[at + i] });
+            set.heard(&played);
+            let mut f: [f32; FRAME_SAMPLES] = std::array::from_fn(|i| match talk {
+                true => speech(at + i),
+                false => echo(at + i),
+            });
+            let level = rms_db(&f);
+            chain.process(&mut f, &set);
+            if (200..300).contains(&n) {
+                before = before.max(level);
+                after = after.max(rms_db(&f).max(-90.0) + 100.0);
+            } else if n > 320 {
+                mine = mine.max(rms_db(&f) + 100.0);
+            }
+        }
+        let after = after - 100.0;
+        assert!(after < -50.0, "écho restant : {after} dB");
+        assert!(mine - 100.0 > -25.0, "ma voix : {} dB", mine - 100.0);
+    }
+
+    #[test]
+    fn typing_is_softened() {
+        let run = |on| {
+            let set = quiet_set();
+            set.typing.store(on, Ordering::Relaxed);
+            let (mut chain, mut seed, mut loud) = (Chain::default(), 3u32, 0f32);
+            for n in 0..200 {
+                let mut f: [f32; FRAME_SAMPLES] = std::array::from_fn(|i| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    let hiss = seed as f32 / u32::MAX as f32 - 0.5;
+                    // Une touche toutes les 200 ms, 5 ms de choc.
+                    let hit = n % 10 == 5 && (300..540).contains(&i);
+                    hiss * if hit { 0.3 } else { 0.0005 }
+                });
+                chain.process(&mut f, &set);
+                loud = loud.max(f.iter().fold(0f32, |m, s| m.max(s.abs())));
+            }
+            loud
+        };
+        let (without, with) = (run(false), run(true));
+        assert!(with < without * 0.25, "{with} au lieu de {without}");
+    }
+}

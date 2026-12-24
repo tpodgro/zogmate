@@ -665,6 +665,7 @@ impl App {
             settings.quiet_full,
         );
         controls.set_voice_volume(settings.voice_volume);
+        calibrate::apply_treatment(&controls, &settings);
         controls
             .even_voices
             .store(settings.even_voices, Ordering::Relaxed);
@@ -858,7 +859,6 @@ impl App {
                 output_device: self.settings.output_device.clone(),
                 test_tone: std::env::var_os("ZOGMATE_TEST_TONE").is_some(),
                 null_output: std::env::var_os("ZOGMATE_NO_PLAYBACK").is_some(),
-                denoise: self.settings.denoise,
                 bitrate: self.settings.bitrate.clamp(8_000, 256_000),
             },
             controls: self.controls.clone(),

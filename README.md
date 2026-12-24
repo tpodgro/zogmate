@@ -15,9 +15,15 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
 - **Voix** : Opus 48 kHz, suppression de bruit, détection de la voix ou
   « appuyer pour parler » (touche globale sous Windows), volume par personne
   gardé d'une connexion à l'autre, et volume général de toutes les voix.
-- **Calibrage du micro** : à la première ouverture, lisez une phrase et
-  Zogmate corrige votre micro s'il est trop faible ou trop fort (12 dB au plus).
-  Vous comparez avec et sans, et vous choisissez. À refaire quand vous voulez dans Réglages, « Voix et micro ».
+- **Activation vocale hybride** : le micro s'ouvre quand on reconnaît une voix et
+  qu'elle dépasse votre seuil, donc pas pour le clavier. « Volume seul » et
+  « Automatique » restent au choix, et le début des mots n'est pas coupé.
+- **Réglage du micro en direct** : vous vous entendez comme les autres vous
+  entendent, vous voyez quand le micro s'ouvre et vous glissez le seuil
+  vous-même, sans limite de temps. Zogmate propose un réglage si vous voulez.
+- **Traitement de la voix** : bruit de fond (force au choix), frappe au clavier,
+  annulation de l'écho, et baisse des autres pendant que vous parlez. La force
+  et l'atténuation du clavier n'existent que dans l'application.
 - **Même volume pour tout le monde** : ceux qui sont trop forts baissent, ceux
   qu'on entend mal remontent, peu à peu et sans suivre chaque mot. À couper dans
   Réglages, « Voix et micro ».
@@ -592,7 +598,7 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   administrateurs de canal et « Rendre muet » demandent un serveur 0.18 ou plus
   récent.
 - L'icône des rôles, la couleur du pseudo et la pastille demandent un serveur
-  0.19 ou plus récent. Le calibrage du micro, les blocages, le halo et la
+  0.19 ou plus récent. Le réglage du micro, les blocages, le halo et la
   reconnexion marchent avec tous les serveurs.
 - Le silence pendant un plein écran n'existe que dans l'application Windows :
   un navigateur ne voit pas les autres applications.

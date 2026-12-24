@@ -15,6 +15,7 @@ use crate::dsp::{self, Limiter, Resampler};
 use crate::jitter::{JitterBuffer, Next};
 use crate::opus::{Decoder, Encoder};
 use crate::sounds::Sound;
+use crate::voice::{Chain, Heard, Lead, Opener, Treatment};
 use anyhow::{Context, Result, anyhow};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
@@ -198,6 +199,10 @@ pub struct Controls {
     quiet: AtomicU8,
     /// Je partage mon écran.
     pub live: AtomicBool,
+    /// Traitements de ma voix, et ce qui ouvre mon micro.
+    pub treatment: Treatment,
+    /// Je règle mon micro : personne ne m'entend.
+    pub testing: AtomicBool,
     /// Volume de mon micro, réglé par le calibrage.
     mic_gain_bits: AtomicU32,
 }
@@ -299,6 +304,8 @@ impl Controls {
             sfx_volume_bits: AtomicU32::new(1f32.to_bits()),
             quiet: AtomicU8::new(0),
             live: AtomicBool::new(false),
+            treatment: Treatment::default(),
+            testing: AtomicBool::new(false),
             mic_gain_bits: AtomicU32::new(1f32.to_bits()),
         })
     }
@@ -455,7 +462,7 @@ impl Controls {
         let gain = 10f32.powf(db.clamp(-20.0, 30.0) / 20.0);
         self.mic_gain_bits.store(gain.to_bits(), Ordering::Relaxed);
     }
-    fn mic_gain(&self) -> f32 {
+    pub(crate) fn mic_gain(&self) -> f32 {
         f32::from_bits(self.mic_gain_bits.load(Ordering::Relaxed))
     }
     pub fn set_volume(&self, v: f32) {
@@ -471,7 +478,6 @@ pub struct AudioOptions {
     pub test_tone: bool,
     /// Pas de sortie audio : les trames sont décodées puis jetées.
     pub null_output: bool,
-    pub denoise: bool,
     pub bitrate: i32,
 }
 
@@ -690,11 +696,10 @@ pub fn start(
     let encoder = Encoder::new(opts.bitrate)?;
     {
         let controls = controls.clone();
-        let denoise = opts.denoise;
         threads.push(
             std::thread::Builder::new()
                 .name("zog-capture".into())
-                .spawn(move || capture_thread(source, encoder, denoise, controls, conn))?,
+                .spawn(move || capture_thread(source, encoder, controls, conn))?,
         );
     }
 
@@ -964,32 +969,6 @@ pub(crate) fn rms_db(frame: &[f32]) -> f32 {
     10.0 * mean.max(1e-10).log10()
 }
 
-/// Débruitage RNNoise (travaille sur des trames de 480 en échelle i16).
-pub(crate) struct Denoiser(Box<nnnoiseless::DenoiseState<'static>>);
-
-impl Default for Denoiser {
-    fn default() -> Self {
-        Self(nnnoiseless::DenoiseState::new())
-    }
-}
-
-impl Denoiser {
-    pub(crate) fn process(&mut self, frame: &mut [f32; FRAME_SAMPLES]) {
-        const HALF: usize = nnnoiseless::DenoiseState::FRAME_SIZE;
-        let mut scaled = [0f32; HALF];
-        let mut clean = [0f32; HALF];
-        for part in frame.as_chunks_mut::<HALF>().0 {
-            for (d, s) in scaled.iter_mut().zip(part.iter()) {
-                *d = s * 32767.0;
-            }
-            self.0.process_frame(&mut clean, &scaled);
-            for (s, c) in part.iter_mut().zip(clean.iter()) {
-                *s = c / 32767.0;
-            }
-        }
-    }
-}
-
 /// Le micro, hors de toute connexion (calibrage).
 pub(crate) struct Microphone {
     _stream: cpal::Stream,
@@ -1020,22 +999,22 @@ impl Microphone {
 fn capture_thread(
     mut source: Source,
     mut encoder: Encoder,
-    denoise: bool,
     controls: Arc<Controls>,
     conn: quinn::Connection,
 ) {
     raise_priority();
     let mut limiter = Limiter::default();
-    let mut denoiser = denoise.then(Denoiser::default);
+    // Le son de test n'est pas une voix : il passe tel quel, au volume.
+    let mut chain = matches!(source, Source::Mic { .. }).then(Chain::default);
+    let mut opener = Opener::default();
+    let mut lead = Lead::default();
     let mut last_gain = controls.mic_gain();
     let mut frame = [0f32; FRAME_SAMPLES];
     let mut pcm = [0i16; FRAME_SAMPLES];
     let mut packet = [0u8; MAX_OPUS_PACKET];
     let mut seq: u16 = 0;
-    let mut hangover = 0u32;
     let mut was_sending = false;
     let mut was_whisper = false;
-    const HANGOVER_FRAMES: u32 = 15; // 300 ms après la dernière syllabe
     // Touche de chuchotement relâchée au milieu d'un mot : la fin ne doit pas
     // partir au canal. On attend un court silence, deux secondes au plus.
     const SETTLE_FRAMES: u32 = 100;
@@ -1048,12 +1027,21 @@ fn capture_thread(
             continue;
         }
 
-        if let Some(d) = denoiser.as_mut() {
-            d.process(&mut frame);
-        }
+        let testing = controls.testing.load(Ordering::Relaxed);
+        let heard = match &mut chain {
+            _ if testing => Heard {
+                level: -100.0,
+                voice: 0.0,
+            },
+            Some(chain) => chain.process(&mut frame, &controls.treatment),
+            None => Heard {
+                level: rms_db(&frame),
+                voice: 1.0,
+            },
+        };
+        let (level, threshold) = (heard.level, controls.vad_db.load(Ordering::Relaxed) as f32);
         // Le seuil se compare au micro nu : changer son volume ne change pas ce
         // qui l'ouvre.
-        let level = rms_db(&frame);
         let gain = controls.mic_gain();
         dsp::ramp(&mut frame, last_gain, gain);
         last_gain = gain;
@@ -1064,17 +1052,7 @@ fn capture_thread(
         let wants = match controls.mode() {
             TransmitMode::Continuous => true,
             TransmitMode::PushToTalk => controls.ptt_down.load(Ordering::Relaxed),
-            TransmitMode::Vad => {
-                if level > controls.vad_db.load(Ordering::Relaxed) as f32 {
-                    hangover = HANGOVER_FRAMES;
-                    true
-                } else if hangover > 0 {
-                    hangover -= 1;
-                    true
-                } else {
-                    false
-                }
-            }
+            TransmitMode::Vad => opener.hears(controls.treatment.gate(), threshold, heard),
         };
         // Chuchoter passe avant le reste : tant que la touche est tenue, la
         // voix ne va qu'à la personne choisie.
@@ -1086,12 +1064,13 @@ fn capture_thread(
         }
         was_held = state.is_some();
         if settle > 0 {
-            let loud = level > controls.vad_db.load(Ordering::Relaxed) as f32;
+            let loud = level > threshold;
             pause = if loud { 0 } else { pause + 1 };
             settle = if pause >= PAUSE_FRAMES { 0 } else { settle - 1 };
-            hangover = 0;
+            opener.close();
         }
-        let blocked = state == Some(false)
+        let blocked = testing
+            || state == Some(false)
             || (settle > 0 || controls.silenced.load(Ordering::Relaxed)) && !whisper;
         let mut send = (wants || whisper) && !blocked && !controls.muted.load(Ordering::Relaxed);
         if was_sending && send && whisper != was_whisper {
@@ -1105,22 +1084,14 @@ fn capture_thread(
             .whispering
             .store(send && whisper, Ordering::Relaxed);
 
-        if send || was_sending {
-            // Début et fin en douceur : relâcher la touche ou couper le micro au
-            // milieu d'un mot ferait sinon claquer le son chez les autres.
-            if !was_sending {
-                dsp::fade_in(&mut frame);
-            }
-            if !send {
-                dsp::fade_out(&mut frame);
-            }
-            limiter.process(&mut frame);
+        let mut emit = |frame: &mut [f32; FRAME_SAMPLES], last: bool| {
+            limiter.process(frame);
             for (p, f) in pcm.iter_mut().zip(frame.iter()) {
                 *p = (f.clamp(-1.0, 1.0) * 32767.0) as i16;
             }
             match encoder.encode(&pcm, &mut packet) {
                 Ok(n) => {
-                    let flags = if send { 0 } else { VOICE_FLAG_END }
+                    let flags = if last { VOICE_FLAG_END } else { 0 }
                         | if whisper { VOICE_FLAG_WHISPER } else { 0 };
                     let dgram = VoiceUp {
                         seq,
@@ -1135,9 +1106,40 @@ fn capture_thread(
                 }
                 Err(e) => tracing::warn!("{e}"),
             }
+        };
+        if send && !was_sending {
+            // La voix a commencé un peu avant d'être reconnue.
+            let mut first = true;
+            for mut early in lead.take() {
+                if std::mem::take(&mut first) {
+                    dsp::fade_in(&mut early);
+                }
+                emit(&mut early, false);
+            }
+            if first {
+                dsp::fade_in(&mut frame);
+            }
+        }
+        if send || was_sending {
+            // Début et fin en douceur : relâcher la touche ou couper le micro au
+            // milieu d'un mot ferait sinon claquer le son chez les autres.
+            if !send {
+                dsp::fade_out(&mut frame);
+            }
+            emit(&mut frame, !send);
             if !send {
                 encoder.reset();
             }
+        } else if controls.mode() == TransmitMode::Vad
+            && !whisper
+            && !blocked
+            && !controls.muted.load(Ordering::Relaxed)
+        {
+            lead.keep(&frame);
+        }
+        // Rien de ce qui précède une coupure ou un chuchotement ne doit partir.
+        if send || blocked || whisper || controls.muted.load(Ordering::Relaxed) {
+            lead.clear();
         }
         was_sending = send;
         if controls.transmitting.swap(send, Ordering::Relaxed) != send {
@@ -1215,6 +1217,7 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
     let mut voice = [0f32; FRAME_SAMPLES];
     let mut shared = [0f32; FRAME_SAMPLES];
     let mut desk = Desk::default();
+    let mut duck = 1f32;
     let mut last_gain = controls.volume();
     raise_priority();
     let mut active = HashSet::new();
@@ -1307,14 +1310,21 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
         let gain = if controls.deafened.load(Ordering::Relaxed) {
             0.0
         } else {
-            controls.volume()
+            controls.volume() * duck
         };
         desk.blend(&mut mix, &mut shared);
+        // Pendant que je parle, ce que j'entends baisse si je l'ai demandé.
+        let low = match controls.treatment.duck_db.load(Ordering::Relaxed) {
+            db if controls.transmitting.load(Ordering::Relaxed) => 10f32.powf(-(db as f32) / 20.0),
+            _ => 1.0,
+        };
+        duck += (low - duck) * 0.3;
         dsp::ramp(&mut mix, last_gain, gain);
         last_gain = gain;
         // Les notifications restent audibles même son coupé, comme sur Discord.
         controls.mix_sfx(&mut mix);
         desk.out.process(&mut mix);
+        controls.treatment.heard(&mix);
 
         if let Sink::Device {
             prod,

@@ -78,7 +78,6 @@ fn connect_as(srv: &TestServer, nick: &str, password: Option<&str>, mode: Transm
             output_device: None,
             test_tone: true,
             null_output: true,
-            denoise: false,
             bitrate: 32_000,
         },
         controls: Controls::new(mode, -45, 1.0),

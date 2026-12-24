@@ -99,7 +99,8 @@ const S = {
   looks: null, roleIcons: new Map(), look: Object.assign({ set: false, name: null, badge: null, mark: '' }, store.get('look', {})), blocked: store.get('blocked', {}),
 };
 // Le premier calibrage pouvait se tromper de beaucoup : on l'oublie, et le nouveau est proposé.
-if (S.settings.micGain && S.settings.micMethod !== 2) Object.assign(S.settings, { micGain: 0, threshold: -45, micChecked: false });
+if (S.settings.micGain && !(S.settings.micMethod >= 2)) Object.assign(S.settings, { micGain: 0, threshold: -45 });
+if (S.settings.micMethod !== 3) S.settings.micChecked = false; // le réglage en direct est proposé à tous, une fois
 
 // Les voix sont maintenant toutes au même volume : ceux réglés à la main pour
 // compenser les fausseraient. Les personnes rendues muettes le restent.
@@ -4247,14 +4248,20 @@ function onVoice(data) {
 
 // --- Voix : émission --------------------------------------------------------------------
 let mic = null; // { stream, node, enc }
-let seq = 0, encTs = 0, hang = 0, talking = false, pttDown = false, whispering = false, afterWhisper = 0, pause = 0;
+let seq = 0, encTs = 0, talking = false, pttDown = false, whispering = false, afterWhisper = 0, pause = 0;
 const flagQueue = [];
 
 let worklets = null, audioReady = false; // modules de worklet.js chargés
 
+// Pendant que je parle, ce que j'entends baisse si je l'ai demandé.
+function duck() {
+  if (!master) return;
+  const low = S.settings.duck && talking ? 10 ** (-(S.settings.duckDb || 10) / 20) : 1;
+  master.gain.setTargetAtTime(S.settings.volume / 100 * low, audio.currentTime, 0.04);
+}
 function applyVolumes() {
   if (!master) return;
-  master.gain.value = S.settings.volume / 100;
+  duck();
   voices.gain.value = S.settings.voices / 100;
   for (const [id, p] of peers) {
     p.gain.gain.value = peerGain(id);
@@ -4278,8 +4285,8 @@ async function startAudio() {
   if (audio.state !== 'running') await audio.resume();
 }
 
-// Volume donné à mon micro, en plus du sien. Pendant le calibrage, on mesure le micro nu.
-const micGain = () => (calib ? 1 : 10 ** ((S.settings.micGain || 0) / 20));
+// Volume donné à mon micro, en plus du sien.
+const micGain = () => 10 ** ((S.settings.micGain || 0) / 20);
 function applyMicGain() { if (mic) mic.node.port.postMessage(micGain()); }
 async function startMic() {
   if (mic) return true;
@@ -4288,7 +4295,7 @@ async function startMic() {
     return false;
   }
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: !S.settings.micGain && !calib, channelCount: 1, ...(route.input ? { deviceId: { ideal: route.id } } : {}) } });
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: S.settings.echo !== false, noiseSuppression: S.settings.denoise !== false, autoGainControl: !S.settings.micChecked && !calib, channelCount: 1, ...(route.input ? { deviceId: { ideal: route.id } } : {}) } });
     await worklets;
     const src = audio.createMediaStreamSource(stream);
     const node = new AudioWorkletNode(audio, 'zog-capture', { numberOfInputs: 1, numberOfOutputs: 1 });
@@ -4314,7 +4321,7 @@ async function startMic() {
     }
     node.port.postMessage(micGain());
     node.port.onmessage = (e) => onMicFrame(e.data.frame, e.data.rms);
-    mic = { stream, node, enc, src, sink };
+    mic = { stream, node, enc, src, sink, gate: newGate(), early: [] };
     // Micro débranché ou repris par le système : on en reprend un autre,
     // sans quitter le serveur.
     stream.getAudioTracks().forEach((t) => {
@@ -4442,56 +4449,64 @@ function onMicFrame(frame, rms) {
   else if (unheard()) want = false;
   else if (S.settings.mode === 'ptt') want = pttDown;
   else if (S.settings.mode === 'always') want = true;
-  else {
-    if (db > S.settings.threshold) hang = 20; // 400 ms de maintien
-    else if (hang > 0) hang--;
-    want = hang > 0;
-  }
+  else want = gateHears(mic.gate, frame, db);
   // La touche vient d'être relâchée : la fin de la phrase chuchotée ne doit pas
   // partir dans le canal. On attend une courte pause, ou deux secondes.
-  if (aimed) { afterWhisper = 100; pause = 0; hang = 0; }
+  if (aimed) { afterWhisper = 100; pause = 0; mic.gate = newGate(); }
   else if (afterWhisper && S.settings.mode !== 'ptt') {
     afterWhisper--;
     pause = db > S.settings.threshold ? 0 : pause + 1;
     if (pause >= 10) afterWhisper = 0;
     want = false;
   }
-  if (!want && !talking) return;
+  if (!want && !talking) {
+    // Le début d'un mot précède le moment où on le reconnaît : on le garde.
+    if (!calib && !S.muted && !aimed && !afterWhisper && S.settings.mode === 'vad' && !unheard()) { mic.early.push(frame); if (mic.early.length > 3) mic.early.shift(); }
+    else mic.early.length = 0;
+    return;
+  }
+  const lead = talking || hushed ? [] : mic.early;
+  mic.early = [];
   // Changement de destinataire : cette trame termine d'abord la prise de parole en cours.
   // Elle est coupée tout de suite : ce qu'elle contient ne la concerne plus.
   const cut = talking && (aimed || whispering) && !(want && hushed === whispering);
   if (talking && (!want || hushed !== whispering)) { want = false; hushed = whispering; }
   whispering = hushed;
+  // Le début du mot part juste avant le reste.
+  const encode = (data) => {
+    try {
+      mic.enc.encode(new AudioData({ format: 'f32-planar', sampleRate: 48000, numberOfFrames: data.length, numberOfChannels: 1, timestamp: encTs, data }));
+      encTs += 20000;
+    } catch { flagQueue.pop(); }
+  };
   // La dernière trame d'une prise de parole porte le drapeau de fin.
-  flagQueue.push((want ? 0 : FLAG_END) | (hushed ? FLAG_WHISPER : 0));
   // Première et dernière trames en fondu : une coupure nette s'entend comme un clic.
   // Opus rend le son avec 6,5 ms de retard : la fin doit être muette avant le
   // bout de la trame, sinon le fondu n'arrive jamais chez les autres.
   const fade = 240;
-  if (!talking) for (let i = 0; i < fade; i++) frame[i] *= i / fade;
+  if (!talking) { const first = lead[0] || frame; for (let i = 0; i < fade; i++) first[i] *= i / fade; }
   if (!want) {
     const end = cut ? fade : frame.length - 360;
     for (let i = 0; i < frame.length - end + fade; i++) frame[end - fade + i] *= Math.max(0, 1 - i / fade);
   }
-  if (want !== talking) { talking = want; setTalking(S.me, want); }
-  try {
-    mic.enc.encode(new AudioData({ format: 'f32-planar', sampleRate: 48000, numberOfFrames: frame.length, numberOfChannels: 1, timestamp: encTs, data: frame }));
-    encTs += 20000;
-  } catch { flagQueue.pop(); }
+  if (want !== talking) { talking = want; setTalking(S.me, want); duck(); }
+  for (const data of lead) { flagQueue.push(0); encode(data); }
+  flagQueue.push((want ? 0 : FLAG_END) | (hushed ? FLAG_WHISPER : 0));
+  encode(frame);
 }
 
-// --- Calibrage du micro : mêmes étapes et même calcul que `mic.rs` ---------------------------
-let calib = null; // { step, noise, heard, spoken, past, sound, frame(), draw() }
+// --- Réglage du micro en direct : même calcul que `mic.rs` -----------------------------------
+let calib = null; // { noise, spoken, sound, gate, frame() }
 const meanDb = (list) => (list.length ? 10 * Math.log10(list.reduce((a, l) => a + 10 ** (l / 10), 0) / list.length) : null);
 const noiseFloor = (noise) => [...noise].sort((a, b) => a - b)[Math.floor(noise.length * 0.8)] ?? -90;
 const voicedAbove = (floor) => Math.max(-65, Math.min(-25, floor + 8));
-// Une voyelle se répète de 80 à 400 fois par seconde, un souffle ou un clavier non.
+// Une voyelle se répète de 55 à 400 fois par seconde, un souffle ou un clavier non.
 // `past` : les 40 dernières millisecondes, à 8 kHz.
 function hearsVoice(past, frame) {
   past.copyWithin(0, 160);
   for (let i = 0; i < 160; i++) { let v = 0; for (let k = 0; k < 6; k++) v += frame[i * 6 + k]; past[160 + i] = v / 6; }
   const mean = past.reduce((a, v) => a + v, 0) / 320, x = past.map((v) => v - mean);
-  for (let lag = 20; lag <= 100; lag++) {
+  for (let lag = 20; lag <= 145; lag++) {
     let both = 0, a = 1e-9, b = 1e-9;
     for (let i = lag; i < 320; i++) { const l = x[i - lag], r = x[i]; both += l * r; a += l * l; b += r * r; }
     if (both > 0.7 * Math.sqrt(a * b)) return true;
@@ -4500,13 +4515,32 @@ function hearsVoice(past, frame) {
 }
 // `spoken` : le niveau des trames où l'on reconnaît une voix. Un écart de 5 dB
 // ne s'entend presque pas, et la correction s'arrête à 12 dB.
+const speechDb = (spoken) => { const rough = meanDb(spoken); return rough === null ? null : meanDb(spoken.filter((l) => l > rough - 10)); };
 function tuneMic(floor, spoken) {
-  const rough = meanDb(spoken);
-  if (rough === null) return null;
-  const voice = meanDb(spoken.filter((l) => l > rough - 10)), off = -22 - voice;
+  const voice = speechDb(spoken);
+  if (voice === null) return null;
+  const off = -22 - voice;
   const gain = Math.round(Math.max(-12, Math.min(12, off - Math.max(-5, Math.min(5, off)))) * 2) / 2 || 0;
   return { gain, threshold: Math.round(Math.max(-65, Math.min(-20, voice - 10, Math.max(voice - 22, floor + 8)))), noisy: voice - floor < 12 };
 }
+// Ce qui ouvre le micro : comme `Opener` dans `voice.rs`. Ici, une voix se
+// reconnaît à sa hauteur, sur les 40 dernières millisecondes.
+const newGate = () => ({ open: false, sure: 0, left: 0, past: new Float32Array(320), voice: false });
+function gateHears(g, frame, db) {
+  const kind = S.settings.gate || 'hybrid', least = S.settings.threshold;
+  g.voice = hearsVoice(g.past, frame) && db > -62;
+  const loud = db > (g.open && kind === 'hybrid' ? least - 6 : least);
+  // Une consonne n'a pas de hauteur : une fois ouvert, le volume suffit un instant.
+  g.since = g.voice ? 0 : Math.min(99, (g.since ?? 99) + 1);
+  const voice = g.open ? g.since < 12 : g.voice;
+  const yes = kind === 'volume' ? loud : kind === 'voice' ? voice && db > -62 : loud && voice;
+  g.sure = yes ? g.sure + 1 : 0;
+  if (yes && (g.open || g.sure >= (kind === 'volume' ? 1 : 2))) { g.open = true; g.left = 15; }
+  else if (g.left > 0) g.left--;
+  else g.open = false;
+  return g.open;
+}
+const GATES = [['hybrid', 'Hybride', "S'ouvre si on reconnaît une voix et qu'elle dépasse le seuil"], ['volume', 'Volume seul', "S'ouvre à tout ce qui dépasse le seuil, même un bruit"], ['voice', 'Automatique', "S'ouvre dès qu'on reconnaît une voix, sans seuil"]];
 // Proposé une fois à chacun, sans passer devant une autre fenêtre.
 function offerCalibration() {
   if (S.settings.micChecked || calib || !S.ws) return;
@@ -4515,80 +4549,96 @@ function offerCalibration() {
 }
 async function openCalibration() {
   if (calib) return;
-  const c = { step: 'ready', level: -90 };
+  const keys = ['gate', 'threshold', 'micGain'], before = keys.map((k) => S.settings[k]);
+  const c = { noise: [], spoken: [], sound: [], gate: newGate() };
   calib = c;
   // Le micro se rouvre sans le réglage automatique du navigateur.
   stopMic();
   if (!(await startMic())) { calib = null; S.muted = true; pushState(); return renderButtons(); }
   modal((card, close) => {
     card.classList.add('calibrate');
-    const title = el('h2'), text = el('div', 'muted'), meter = el('div', 'calib-meter'), fill = el('i'), part = el('div', 'calib-part'), done = el('i'), row = el('div', 'row end');
-    meter.append(fill); part.append(done);
-    card.append(title, text, meter, part, row);
-    let playing = null;
-    const hush = () => { if (playing) { playing.stop(); playing = null; } };
-    const finish = async (tuned) => {
-      hush();
-      if (tuned) { setPref('micMethod', 2); setPref('micGain', tuned.gain); setPref('threshold', tuned.threshold); }
-      const first = !S.settings.micChecked;
-      if (tuned || first) setPref('micChecked', !!tuned || 'later');
+    const state = el('b', 'calib-state', 'Micro fermé'), hear = el('div', 'row wrap'), scale = el('div', 'calib-scale'), fill = el('i');
+    const mark = el('input'), hint = el('div', 'muted small'), gain = el('input'), gainText = el('span', 'muted'), good = el('div', 'small');
+    const tip = el('div', 'calib-tip'), tipText = el('div'), part = el('div', 'calib-part'), done = el('i'), use = el('button', 'ghost', 'Appliquer'), foot = el('div', 'row end');
+    const db = (v) => String(v).replace('.', ',');
+    let playing = null, live = null, tuned = null, count = 0;
+    const button = (box, label, fn, cls = 'ghost') => { const b = el('button', cls, label); b.type = 'button'; b.onclick = fn; box.append(b); return b; };
+    const hush = () => { if (playing) { const p = playing; playing = null; p.stop(); } again.textContent = 'Réécouter mes dernières phrases'; };
+    const setLive = (on) => {
+      if (live) { live.port.postMessage('close'); live.disconnect(); live = null; }
+      if (on) { hush(); live = new AudioWorkletNode(audio, 'zog-play', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1] }); live.connect(exit); }
+      now.textContent = on ? 'Arrêter le retour' : "M'entendre en direct";
+    };
+    const now = button(hear, "M'entendre en direct", () => setLive(!live), 'primary');
+    now.title = 'Avec un casque : sur haut-parleurs, le son tourne en boucle';
+    const again = button(hear, 'Réécouter mes dernières phrases', () => {
+      if (playing) return hush();
+      setLive(false);
+      const from = c.sound.findIndex((f) => f.some(Boolean));
+      if (from < 0) return;
+      const said = c.sound.slice(from), buf = audio.createBuffer(1, said.length * 960, 48000), out = buf.getChannelData(0);
+      said.forEach((f, i) => out.set(f, i * 960));
+      const mine = playing = audio.createBufferSource();
+      mine.buffer = buf; mine.connect(exit); mine.start();
+      mine.onended = () => { if (playing === mine) hush(); };
+      again.textContent = "Arrêter l'écoute";
+    });
+    again.title = 'Exactement ce que les autres auraient entendu';
+    hear.append(state);
+    const pick = el('div', 'segments'); pick.setAttribute('role', 'radiogroup'); pick.setAttribute('aria-label', "Mon micro s'ouvre");
+    const draw = () => {
+      const kind = S.settings.gate || 'hybrid';
+      pick.replaceChildren(...GATES.map(([v, name]) => { const b = el('button', v === kind ? 'on' : '', name); b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', v === kind); b.onclick = () => { setPref('gate', v); draw(); }; return b; }));
+      hint.textContent = GATES.find(([v]) => v === kind)[2] + (kind === 'voice' ? '.' : '. Glissez le repère : la barre doit le dépasser quand vous parlez, et rester en dessous quand vous vous taisez.');
+      mark.hidden = kind === 'voice';
+      mark.value = S.settings.threshold; gain.value = S.settings.micGain || 0; gainText.textContent = `${db(+gain.value)} dB`;
+      applyMicGain();
+    };
+    for (const [input, min, max, step, label] of [[mark, -70, 0, 1, 'Seuil de déclenchement'], [gain, -15, 30, 0.5, 'Volume de mon micro']]) Object.assign(input, { type: 'range', min, max, step, ariaLabel: label });
+    mark.oninput = () => { setPref('threshold', Math.min(-10, +mark.value)); draw(); };
+    gain.oninput = () => { setPref('micGain', +gain.value); draw(); };
+    use.type = 'button';
+    use.onclick = () => { if (tuned) { setPref('micGain', tuned.gain); setPref('threshold', tuned.threshold); draw(); } };
+    scale.append(fill, mark); part.append(done);
+    const volume = el('label', 'slide'); volume.append(el('span', 'grow', 'Volume de mon micro'), gain, gainText);
+    tip.append(tipText, part, use);
+    const finish = async (keep) => {
+      hush(); setLive(false);
+      if (!keep) keys.forEach((k, i) => setPref(k, before[i]));
+      setPref('micMethod', 3); setPref('micChecked', keep || 'later');
       calib = null;
       close();
       stopMic();
       if (S.ws && !(await startMic())) { S.muted = true; pushState(); }
       renderButtons();
-      toast(tuned ? 'Votre micro est réglé.' : 'Le calibrage reste dans Réglages, « Voix et micro ».');
+      toast(keep ? 'Votre micro est réglé.' : 'Le réglage du micro reste dans Réglages, « Voix et micro ».');
     };
-    const button = (label, fn, main) => { const b = el('button', main ? 'primary' : 'ghost', label); b.type = 'button'; b.onclick = fn; row.append(b); return b; };
-    const start = () => { hush(); Object.assign(c, { step: 'silence', noise: [], heard: 0, spoken: [], past: new Float32Array(320), sound: [], tuned: null }); draw(); };
-    const listen = (b, gain) => {
-      const label = b.dataset.label;
-      if (playing) { hush(); for (const o of row.children) if (o.dataset.label) o.textContent = o.dataset.label; return; }
-      const buf = audio.createBuffer(1, c.sound.length * 960, 48000), out = buf.getChannelData(0), g = 10 ** (gain / 20);
-      c.sound.forEach((f, i) => { for (let k = 0; k < 960; k++) out[i * 960 + k] = Math.max(-0.95, Math.min(0.95, f[k] * g)); });
-      playing = audio.createBufferSource(); playing.buffer = buf; playing.connect(exit); playing.start();
-      const mine = playing;
-      playing.onended = () => { if (playing === mine) { playing = null; b.textContent = label; } };
-      b.textContent = "Arrêter l'écoute";
-    };
-    const draw = () => {
-      row.replaceChildren();
-      part.hidden = c.step !== 'silence' && c.step !== 'speech';
-      const pages = {
-        ready: ['Régler votre micro', "En dix secondes, Zogmate vérifie le volume de votre micro et ne le corrige que s'il est trop faible ou trop fort. Parlez comme d'habitude. Personne ne vous entend pendant ce temps."],
-        silence: ['Ne dites rien', 'Zogmate écoute le bruit de la pièce.'],
-        speech: ['Lisez à voix haute, comme avec vos amis', '« Salut tout le monde, je règle mon micro. On se retrouve ce soir pour jouer, et cette fois je compte bien gagner la partie. »'],
-        quiet: ['On ne vous a pas assez entendu', "Vérifiez que le bon micro est choisi et qu'il n'est pas coupé."],
-        done: ["C'est réglé", c.tuned && !c.tuned.gain ? 'Votre micro est déjà au bon niveau : son volume ne change pas.' : c.tuned ? `Votre micro est un peu ${c.tuned.gain > 0 ? 'faible : il monte' : 'fort : il baisse'} de ${String(Math.abs(c.tuned.gain)).replace('.', ',')} dB.` : ''],
-      };
-      [title.textContent, text.textContent] = pages[c.step];
-      if (c.step === 'done' && c.tuned.noisy) text.textContent += ' La pièce est bruyante : un casque avec micro aiderait.';
-      if (c.step === 'ready') { button('Plus tard', () => finish(null)); button('Commencer', start, true); }
-      else if (c.step === 'silence' || c.step === 'speech') button('Annuler', () => { c.step = 'ready'; draw(); });
-      else if (c.step === 'quiet') { button('Plus tard', () => finish(null)); button('Recommencer', start, true); }
-      else {
-        const hear = (label, gain) => { const b = button(label, () => listen(b, gain)); b.dataset.label = label; };
-        const { gain } = c.tuned;
-        if (gain) { hear('Écouter sans réglage', 0); hear('Écouter avec', gain); } else hear("M'écouter", 0);
-        button('Recommencer', start);
-        if (gain) button('Rester à 0 dB', () => finish({ ...c.tuned, gain: 0 }));
-        button(gain ? 'Garder ce réglage' : 'Terminer', () => finish(c.tuned), true);
-      }
-    };
-    c.frame = (frame, db) => {
-      fill.style.width = Math.max(0, Math.min(100, ((db + 70) / 70) * 100)) + '%';
-      if (c.step === 'silence') {
-        c.noise.push(db);
-        done.style.width = c.noise.length + '%';
-        if (c.noise.length >= 100) { c.step = 'speech'; draw(); }
-      } else if (c.step === 'speech') {
-        const floor = noiseFloor(c.noise);
-        c.heard++; c.sound.push(frame.slice());
-        if (hearsVoice(c.past, frame) && db > voicedAbove(floor)) c.spoken.push(db);
-        done.style.width = c.spoken.length / 1.5 + '%';
-        if (c.spoken.length >= 150) { c.tuned = tuneMic(floor, c.spoken); c.step = c.tuned ? 'done' : 'quiet'; draw(); }
-        else if (c.heard >= 1500) { c.step = 'quiet'; draw(); }
-      }
+    button(foot, 'Annuler', () => finish(false)); button(foot, 'Terminer', () => finish(true), 'primary');
+    card.append(el('h2', '', 'Régler votre micro'), el('div', 'muted', 'Parlez comme avec vos amis, aussi longtemps que vous voulez. Personne ne vous entend pendant ce temps.'), hear, el('b', '', "Mon micro s'ouvre"), pick, scale, hint, volume, good, tip, foot);
+    let was = false, early = [];
+    c.frame = (frame, level) => {
+      const open = gateHears(c.gate, frame, level), last = !open && was;
+      // Ce que les autres auraient entendu : rien quand le micro est fermé.
+      const out = frame.slice();
+      if (open && !was) { early.forEach((f, i) => { if (c.sound.length >= early.length) c.sound[c.sound.length - early.length + i] = f; }); early = []; }
+      if (last) for (let k = 0; k < 960; k++) out[k] *= 1 - k / 960;
+      else if (!open) { early.push(out.slice()); if (early.length > 3) early.shift(); out.fill(0); }
+      was = open;
+      c.sound.push(out); if (c.sound.length > 400) c.sound.shift();
+      if (live && (open || last)) { const copy = out.slice(); live.port.postMessage(copy, [copy.buffer]); if (last) live.port.postMessage('end'); }
+      if (!c.gate.voice) { c.noise.push(level); if (c.noise.length > 500) c.noise.shift(); }
+      else if (level > voicedAbove(noiseFloor(c.noise))) { c.spoken.push(level); if (c.spoken.length > 1000) c.spoken.shift(); }
+      fill.style.width = Math.max(0, Math.min(100, ((level + 70) / 70) * 100)) + '%';
+      fill.classList.toggle('on', open);
+      state.textContent = open ? 'On vous entend' : 'Micro fermé'; state.classList.toggle('on', open);
+      if (count++ % 10) return;
+      const voice = c.spoken.length < 50 ? null : speechDb(c.spoken) + (S.settings.micGain || 0) + 22;
+      [good.textContent, good.className] = voice === null ? ['Parlez un peu pour savoir si on vous entend bien.', 'small muted'] : voice < -7 ? ['On vous entendra faiblement.', 'small gold'] : voice > 7 ? ['Votre voix est trop forte.', 'small gold'] : ['Votre voix est au bon volume.', 'small good'];
+      tuned = c.spoken.length >= 200 ? tuneMic(noiseFloor(c.noise), c.spoken) : null;
+      part.hidden = !!tuned; use.hidden = !tuned;
+      done.style.width = c.spoken.length / 2 + '%';
+      if (tuned) use.disabled = tuned.gain === (S.settings.micGain || 0) && tuned.threshold === S.settings.threshold;
+      tipText.textContent = tuned ? `Zogmate propose : volume ${db(tuned.gain)} dB, seuil ${tuned.threshold} dB.${tuned.noisy ? ' La pièce est bruyante : un casque avec micro aiderait.' : ''}` : 'Pour un réglage automatique, continuez à parler ou lisez ceci : « Salut tout le monde, vous m\'entendez bien ? Je règle mon micro une bonne fois pour toutes. On se retrouve ce soir pour une partie, et le dernier arrivé paie sa tournée. »';
     };
     draw();
   }, false);
