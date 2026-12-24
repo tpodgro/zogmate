@@ -83,6 +83,9 @@ struct SavedProfile {
     profile: Profile,
     #[serde(default)]
     look: Look,
+    /// Chaîne Twitch (vide = aucune).
+    #[serde(default)]
+    twitch: String,
     seen: u64,
 }
 
@@ -742,6 +745,23 @@ impl Store {
         all.filter(|l| !l.is_empty())
     }
 
+    /// Chaînes Twitch : identité, chaîne.
+    pub fn twitch(&self) -> impl Iterator<Item = (&str, &str)> {
+        let all = self.persist.profiles.iter();
+        all.map(|p| (p.profile.identity.as_str(), p.twitch.as_str()))
+            .filter(|(_, channel)| !channel.is_empty())
+    }
+
+    /// Enregistre une chaîne Twitch. Renvoie faux si elle n'a pas changé.
+    pub fn set_twitch(&mut self, identity: &str, twitch: String) -> bool {
+        let old = self.saved_profile(identity);
+        if old.twitch == twitch {
+            return false;
+        }
+        self.keep_profile(SavedProfile { twitch, ..old });
+        true
+    }
+
     /// Enregistre un profil (vide = oublié). Renvoie faux s'il n'a pas changé.
     pub fn set_profile(&mut self, profile: Profile) -> bool {
         let old = self.saved_profile(&profile.identity);
@@ -776,7 +796,11 @@ impl Store {
         let list = &mut self.persist.profiles;
         list.retain(|p| p.profile.identity != saved.profile.identity);
         let p = &saved.profile;
-        if p.avatar.is_some() || !p.about.is_empty() || !saved.look.is_empty() {
+        if p.avatar.is_some()
+            || !p.about.is_empty()
+            || !saved.look.is_empty()
+            || !saved.twitch.is_empty()
+        {
             saved.seen = now();
             list.push(saved);
         }

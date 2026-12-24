@@ -38,6 +38,13 @@ ce que vous lui demandez de faire :
   qui voit votre adresse IP. Le GIF choisi est ensuite envoyé comme un fichier
   ordinaire : ceux qui le reçoivent ne contactent pas GIPHY. Votre collection
   « Mes GIF » reste sur votre ordinateur.
+- **Streams Twitch** : si vous donnez votre chaîne dans votre profil, elle est
+  envoyée aux serveurs où vous êtes connecté, et leurs membres la voient. Le
+  serveur demande à Twitch si les chaînes de ses membres connectés sont en
+  direct ; Twitch voit l'adresse IP du serveur, pas la vôtre. Quand vous
+  regardez un stream dans Zogmate, c'est le lecteur de Twitch qui s'ouvre :
+  Twitch voit alors votre adresse IP et peut déposer ses cookies, comme sur son
+  site. Rien n'est chargé tant que vous n'ouvrez pas de stream.
 - **Code ami** : il contient votre pseudo, votre identité et la clé qui permet
   de joindre votre application. Qui le possède peut vous envoyer une demande
   d'ami et, si vos appels directs sont activés, trouver l'adresse IP de votre

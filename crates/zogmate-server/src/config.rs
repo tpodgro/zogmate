@@ -29,6 +29,8 @@ pub struct Config {
     pub upnp: bool,
     /// Cherche l'adresse publique à communiquer (une requête STUN au démarrage).
     pub public_ip_lookup: bool,
+    /// Regarde si les chaînes Twitch des personnes connectées sont en direct.
+    pub twitch_lookup: bool,
     /// Serveur STUN utilisé pour connaître l'adresse publique.
     pub stun_server: String,
     /// Publie l'adresse du serveur, chiffrée, dans l'annuaire décentralisé :
@@ -123,6 +125,7 @@ impl Default for Config {
             history_size: 100,
             upnp: true,
             public_ip_lookup: true,
+            twitch_lookup: true,
             stun_server: "stun.l.google.com:19302".into(),
             announce: true,
             web: true,
@@ -156,6 +159,7 @@ const HEADER: &str = "\
 #   web = true                      accès depuis un navigateur (https://adresse:9987)
 #   web_cert / web_key              certificat PEM (Let's Encrypt) pour le client web
 #   public_ip_lookup = true         affiche l'adresse publique (requête STUN)
+#   twitch_lookup = true            signale les chaînes Twitch en direct
 #
 # Un canal peut avoir : topic, parent (nom d'un canal déclaré avant),
 # password, max_clients, open_listen (écoute ouverte), text_only (canal textuel).

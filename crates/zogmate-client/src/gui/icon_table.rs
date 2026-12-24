@@ -270,3 +270,7 @@ pub const HANDSHAKE: &str = "\u{e084}";
 pub const SCHOOL: &str = "\u{e085}";
 /// Icône : webcam.
 pub const CAMERA: &str = "\u{e086}";
+/// Icône : changer de caméra.
+pub const CAMERA_FLIP: &str = "\u{e087}";
+/// Icône : stream Twitch en direct.
+pub const LIVE: &str = "\u{e088}";

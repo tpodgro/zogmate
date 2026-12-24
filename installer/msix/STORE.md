@@ -129,8 +129,10 @@ honnêtement :
 
 > MICROPHONE: hear yourself live and drag the threshold that opens your mic. The
 > new hybrid activation ignores the keyboard. Echo cancellation added.
+> TWITCH: add your channel to your profile. When you are live, friends watch your
+> stream inside Zogmate, next to screen shares.
 > WEBCAM: share it alone or with your screen, placed over it or separate so each
-> viewer can move it.
+> viewer can move it. Virtual cameras (OBS, Logi Capture) work too.
 > VOICES: everyone is now heard at the same volume, and a loud stream no longer
 > turns the voices down. Notification sounds are quieter.
 > SCREEN SHARING: choose one app's sound or the whole computer's, get told when
@@ -210,8 +212,10 @@ open source, team chat
 
 > MICRO : entendez-vous en direct et glissez le seuil qui ouvre votre micro. La
 > nouvelle activation hybride ignore le clavier. Annulation de l'écho ajoutée.
+> TWITCH : ajoutez votre chaîne à votre profil. Quand vous êtes en direct, vos
+> amis regardent votre stream dans Zogmate, à côté des partages d'écran.
 > WEBCAM : partagez-la seule ou avec votre écran, posée dessus ou séparée pour que
-> chacun la place où il veut.
+> chacun la place où il veut. Les caméras virtuelles (OBS, Logi Capture) aussi.
 > VOIX : tout le monde s'entend au même volume, et un stream bruyant ne fait plus
 > baisser les voix. Les sons de notification sont plus discrets.
 > PARTAGE D'ÉCRAN : choisissez le son d'une application ou de tout l'ordinateur,

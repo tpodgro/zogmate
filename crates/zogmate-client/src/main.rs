@@ -68,6 +68,8 @@ mod style_bar;
 mod theme;
 #[path = "gui/tree.rs"]
 mod tree;
+#[path = "gui/twitch.rs"]
+mod twitch;
 #[path = "gui/update_ui.rs"]
 mod update_ui;
 #[path = "gui/viewer.rs"]
@@ -106,6 +108,9 @@ fn app_icon() -> Option<egui::IconData> {
     eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/icon.png")).ok()
 }
 
+/// Titre de la fenêtre, qui sert aussi à la retrouver.
+const WINDOW_TITLE: &str = "Zogmate";
+
 fn main() -> eframe::Result {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -125,7 +130,7 @@ fn main() -> eframe::Result {
         .filter(|a| !a.is_empty() && !a.starts_with('-'));
 
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title(tr("Zogmate"))
+        .with_title(WINDOW_TITLE)
         .with_inner_size([1180.0, 720.0])
         .with_min_inner_size([760.0, 460.0])
         .with_drag_and_drop(true);
@@ -133,7 +138,7 @@ fn main() -> eframe::Result {
         viewport = viewport.with_icon(icon);
     }
     eframe::run_native(
-        tr("Zogmate"),
+        WINDOW_TITLE,
         eframe::NativeOptions {
             viewport,
             ..Default::default()
@@ -238,6 +243,10 @@ struct ServerView {
     /// Partages qui emportent les voix de leur canal, si le serveur connaît le
     /// protocole 18.
     voiced: Option<HashSet<ClientId>>,
+    /// Chaînes Twitch par identité, si le serveur connaît le protocole 19.
+    twitch: Option<HashMap<String, String>>,
+    /// Celles qui sont en direct.
+    twitch_live: Vec<String>,
     /// Icônes des rôles qui n'ont pas celle d'origine.
     role_icons: HashMap<RoleKey, String>,
     /// Images de profil par fichier (`None` : en route, ou illisible).
@@ -579,6 +588,7 @@ struct App {
     video: Option<player::VideoUi>,
     /// Partages d'écran regardés et choix de ce qu'on partage.
     stage: stage::Stage,
+    twitch: twitch::Twitch,
     /// Appairage et synchronisation des appareils du compte.
     account: account_ui::AccountUi,
     updates: update_ui::UpdateUi,
@@ -739,6 +749,7 @@ impl App {
             calls: calls::Calls::default(),
             video: None,
             stage: Default::default(),
+            twitch: Default::default(),
             account: Default::default(),
             updates: Default::default(),
             calibrate: None,
@@ -1193,6 +1204,8 @@ impl App {
                 profiles: HashMap::new(),
                 looks: None,
                 voiced: None,
+                twitch: None,
+                twitch_live: Vec::new(),
                 role_icons: HashMap::new(),
                 faces: HashMap::new(),
                 wanted_faces: Default::default(),
@@ -1262,6 +1275,7 @@ impl App {
                 if !std::mem::replace(&mut v.described, true) {
                     self.send_profile();
                     self.send_look();
+                    self.send_twitch();
                 }
                 return;
             }
@@ -1343,6 +1357,36 @@ impl App {
                     .collect();
                 for name in names {
                     v.info(tf!("Le partage de {} fait aussi entendre les voix de ce canal à ceux qui le regardent d'ailleurs", name));
+                }
+            }
+            ServerMsg::Twitch(list) => {
+                let all = v.twitch.get_or_insert_default();
+                for l in list {
+                    if l.channel.is_empty() {
+                        all.remove(&l.identity);
+                    } else {
+                        all.insert(l.identity, l.channel);
+                    }
+                }
+            }
+            ServerMsg::TwitchLive(list) => {
+                let first = v.twitch.is_none();
+                v.twitch.get_or_insert_default();
+                let before = std::mem::replace(&mut v.twitch_live, list);
+                let started: Vec<String> = v
+                    .clients
+                    .values()
+                    .filter(|c| {
+                        c.channel == v.my_channel() && c.id != v.me && v.on_twitch(&c.identity)
+                    })
+                    .filter(|c| !before.iter().any(|b| v.twitch_of(&c.identity) == Some(b)))
+                    .map(|c| c.nickname.clone())
+                    .collect();
+                if !first && !started.is_empty() {
+                    controls.play(Sound::ShareStart);
+                    for name in started {
+                        v.info(tf!("{} est en direct sur Twitch : cliquez sur « TWITCH » à côté de son nom pour regarder", name));
+                    }
                 }
             }
             ServerMsg::Looks(list) => {
@@ -2220,6 +2264,7 @@ impl eframe::App for App {
         self.ui_update_countdown(ctx);
         self.ui_toasts(ctx);
         self.ui_drop_overlay(ctx);
+        self.twitch_tick();
     }
 }
 
@@ -3530,6 +3575,7 @@ impl App {
                     self.cmd(Command::Watch(id));
                 }
             }
+            Action::WatchTwitch(id) => self.watch_twitch(id),
             Action::Kick(id) => {
                 self.dialog = Dialog::Kick {
                     client: id,
@@ -4387,6 +4433,7 @@ enum Action {
     DeleteChannel(ChannelId),
     OpenDm(ClientId),
     Watch(ClientId),
+    WatchTwitch(ClientId),
     Kick(ClientId),
     Ban(ClientId),
     Move(ClientId, ChannelId),
@@ -5378,6 +5425,12 @@ fn user_menu(
         && icons::item(ui, icons::EYE, tr("Regarder son écran")).clicked()
     {
         actions.push(Action::Watch(c.id));
+        ui.close();
+    }
+    if v.on_twitch(&c.identity)
+        && icons::item(ui, icons::LIVE, tr("Regarder son stream Twitch")).clicked()
+    {
+        actions.push(Action::WatchTwitch(c.id));
         ui.close();
     }
     if v.can_react

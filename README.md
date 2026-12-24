@@ -144,7 +144,14 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   faisant glisser sur un canal ; se glisser soi-même revient à changer de canal.
 - **Webcam** : jointe à votre écran ou partagée seule. Superposée, elle se pose
   dans le coin de votre choix. Séparée, chacun la place, l'agrandit ou la masque
-  de son côté. Dans l'application Windows et dans le navigateur, téléphone compris.
+  de son côté. Dans l'application Windows (caméras virtuelles comprises : OBS,
+  Logi Capture…) et dans le navigateur. Sur un téléphone, passez de la caméra
+  selfie à celle du dos sans couper le partage.
+- **Streams Twitch** : donnez votre chaîne dans votre profil. Quand vous êtes en
+  direct, « TWITCH » apparaît à côté de votre pseudo et les autres regardent
+  votre stream dans Zogmate, un ou plusieurs à la fois, avec les partages
+  d'écran. C'est le lecteur officiel de Twitch, muet au départ : le serveur ne
+  transporte pas la vidéo.
 - **Partage d'écran** : choisissez un écran ou une seule application, avec
   un aperçu de chacun. Le son suit ce choix : tout le son du PC pour un écran,
   celui de l'application ou de tout le PC pour une application (Windows). Vous
@@ -645,8 +652,14 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - Émojis : les teintes de peau s'affichent avec l'émoji de base.
 - Webcam : sous Linux, elle se partage depuis le navigateur, pas encore depuis
   l'application. Une version plus ancienne que la 0.20 montre une webcam
-  séparée sous l'écran, dans la même image. La capture sous Windows n'a pas
-  encore été essayée sur une vraie webcam.
+  séparée sous l'écran, dans la même image. Une caméra virtuelle (OBS, Logi
+  Capture) doit avoir été démarrée au moins une fois dans son logiciel.
+- Twitch : le lecteur s'affiche dans l'application Windows (il demande WebView2,
+  présent d'origine sous Windows 11) et sur le site ; ailleurs, le stream s'ouvre
+  dans le navigateur. Il s'efface quand un menu passe devant, car Twitch ne veut
+  pas que son lecteur soit recouvert. Un début ou une fin de direct se voit
+  avec quelques minutes de retard. `twitch_lookup = false` dans la configuration
+  du serveur coupe cette vérification.
 - Linux : capture d'écran sous X11 uniquement. macOS : pas de partage d'écran.
 
 ## Feuille de route

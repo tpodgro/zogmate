@@ -119,6 +119,8 @@ Section "$(SEC_Client)" SecClient
   Call RemoveOldCopy
   SetOutPath "$INSTDIR"
   File "${BIN}\zogmate.exe"
+  ; Seulement avec MinGW : ailleurs, elle est dans l'exécutable.
+  File /nonfatal "${BIN}\WebView2Loader.dll"
   File /oname=LISEZMOI.txt "..\README.md"
   File /oname=LICENCE-MIT.txt "..\LICENSE-MIT"
   File /oname=LICENCE-APACHE.txt "..\LICENSE-APACHE"
@@ -191,6 +193,7 @@ FunctionEnd
 
 Section "Uninstall"
   Delete "$INSTDIR\zogmate.exe"
+  Delete "$INSTDIR\WebView2Loader.dll"
   Delete "$INSTDIR\zogmate-server.exe"
   Delete "$INSTDIR\zogmate-server.example.toml"
   Delete "$INSTDIR\LISEZMOI.txt"

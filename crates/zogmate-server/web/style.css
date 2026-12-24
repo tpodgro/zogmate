@@ -299,6 +299,19 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; heigh
 .viewer-tools #viewer-glow.on { color: var(--accent); }
 #viewer:fullscreen { border: 0; border-radius: 0; } #viewer:fullscreen .viewer-bar { cursor: default; } #viewer:fullscreen #viewer-grip { display: none; }
 
+/* Streams Twitch : la barre au-dessus du lecteur, jamais dessus. */
+#twitch { position: fixed; z-index: 13; display: flex; flex-direction: column; background: #18181b; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; box-shadow: 0 14px 44px #000b; }
+#twitch[hidden] { display: none; }
+#twitch-tiles { flex: 1; min-height: 0; display: grid; grid-auto-rows: minmax(0, 1fr); gap: 4px; }
+.twitch-tile { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.twitch-tile iframe { flex: 1; width: 100%; min-height: 0; border: 0; background: #000; }
+#twitch.moving iframe { pointer-events: none; }
+.twitch-name { flex: none; display: flex; align-items: center; gap: 7px; padding: 2px 6px 2px 10px; color: #fff; font-size: 13px; } .twitch-name .ico { color: #bf94ff; } .twitch-name button { color: #fff; padding: 2px 6px; }
+#twitch-grip { flex: none; height: 14px; cursor: nwse-resize; touch-action: none; background: linear-gradient(135deg, transparent calc(100% - 9px), #fff8 0) no-repeat; }
+.badge-live.twitch { background: #9146ff; } .badge-live.twitch:hover { background: #a970ff; }
+.twitch-watch { width: 100%; justify-content: center; margin: 4px 0; background: #9146ff; border-color: #9146ff; color: #fff; } .twitch-watch:hover { background: #a970ff; color: #fff; }
+.twitch-link { display: flex; align-items: center; gap: 6px; margin: 3px 0; font-size: 13px; }
+
 #people { background: var(--panel); padding: 10px; display: flex; flex-direction: column; min-height: 0; }
 #people-tabs { display: flex; gap: 4px; margin-bottom: 6px; }
 #people-list { flex: 1; overflow-y: auto; }
@@ -548,6 +561,10 @@ html.phone #ptt-touch.down { background: var(--green); color: #fff; }
 /* Le partage regardé : en haut des deux vues. */
 html.phone #viewer:not(.full) { position: relative; grid-area: 1 / 1; border: 0; border-radius: 0; box-shadow: none; }
 html.phone #viewer:not(.full):not(:fullscreen) #screen { flex: none; height: min(56.25vw, 38dvh); }
+html.phone #twitch { position: relative; grid-area: 1 / 1; border: 0; border-radius: 0; box-shadow: none; }
+html.phone #twitch-bar, html.phone #twitch-grip { display: none; }
+html.phone .twitch-tile iframe { flex: none; height: min(56.25vw, 38dvh); } html.phone.typing .twitch-tile iframe { height: min(56.25vw, 22dvh); }
+html.phone .twitch-name button { padding: 8px 12px; }
 html.phone .viewer-bar { cursor: default; touch-action: auto; padding: 2px 4px 2px 12px; }
 html.phone #viewer .viewer-tools { right: 8px; opacity: 1; }
 html.phone #viewer.full .viewer-tools, html.phone #viewer:fullscreen .viewer-tools { bottom: calc(8px + env(safe-area-inset-bottom)); right: calc(8px + env(safe-area-inset-right)); }
@@ -605,13 +622,14 @@ html.phone #login { overflow-y: auto; align-items: safe center; } html.phone #lo
 @media (orientation: landscape) and (max-height: 500px) and (min-width: 560px) {
   /* Couché : l'image à gauche, le reste à droite, la barre sur le côté. */
   html.phone #app, html.phone #app.no-people { grid-template-columns: minmax(0, 1fr) 84px; grid-template-rows: minmax(0, 1fr); }
-  html.phone #app:has(> #viewer:not([hidden])), html.phone #app.no-people:has(> #viewer:not([hidden])) { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 84px; }
+  html.phone #app:has(> :is(#viewer, #twitch):not([hidden])), html.phone #app.no-people:has(> :is(#viewer, #twitch):not([hidden])) { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 84px; }
   html.phone #side, html.phone main { grid-area: 1 / 1; }
-  html.phone #app:has(> #viewer:not([hidden])) #side, html.phone #app:has(> #viewer:not([hidden])) main { grid-column: 2; }
+  html.phone #app:has(> :is(#viewer, #twitch):not([hidden])) #side, html.phone #app:has(> :is(#viewer, #twitch):not([hidden])) main { grid-column: 2; }
   html.phone #dock { grid-area: 1 / -2; flex-direction: column-reverse; padding: 6px; border-top: 0; border-left: 1px solid var(--line); }
   html.phone #dock nav { flex: 1; flex-direction: column; min-height: 0; } html.phone #dock nav button { min-height: 0; height: auto; gap: 1px; }
   html.phone #ptt-touch { height: 72px; padding: 4px; font-size: 12px; }
-  html.phone #viewer:not(.full) { grid-area: 1 / 1; min-height: 0; }
+  html.phone #viewer:not(.full), html.phone #twitch { grid-area: 1 / 1; min-height: 0; }
+  html.phone .twitch-tile iframe, html.phone.typing .twitch-tile iframe { flex: 1; height: 0; }
   html.phone #viewer:not(.full):not(:fullscreen) #screen, html.phone.typing #viewer:not(.full):not(:fullscreen) #screen { flex: 1; height: 0; }
   html.phone .pk-body { height: 44dvh; } html.phone .pk-gifs { height: calc(44dvh - 19px); } html.phone .sheet-grid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
   html.phone .menu, html.phone #card, html.phone #people, html.phone .modal .card { max-width: 620px; }

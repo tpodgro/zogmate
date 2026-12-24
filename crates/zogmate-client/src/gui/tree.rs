@@ -2,6 +2,7 @@
 
 use super::i18n::tr;
 use super::theme::{self, pal};
+use super::twitch;
 use super::{
     Action, DragUser, ServerView, can_move, chat, emoji, icons, paint_avatar, profile, user_menu,
 };
@@ -590,6 +591,20 @@ impl<'a> Tree<'a> {
             right -= w + 6.0;
             live = Some(pill);
         }
+        let mut on_air = None;
+        if v.on_twitch(&c.identity) {
+            let galley = painter.layout_no_wrap("TWITCH".into(), bold(9.5), Color32::WHITE);
+            let w = galley.size().x + 14.0;
+            let pill =
+                egui::Rect::from_min_size(egui::pos2(right - w, y - 9.0), egui::vec2(w, 18.0));
+            painter.rect_filled(pill, 9.0, twitch::PURPLE);
+            painter.galley(pill.center() - galley.size() / 2.0, galley, Color32::WHITE);
+            right -= w + 6.0;
+            on_air = Some(pill);
+            states.push(tr(
+                "En direct sur Twitch : cliquez sur TWITCH pour regarder",
+            ));
+        }
         let ink = if talking { p.strong } else { p.text };
         let font = if is_me {
             bold(14.0)
@@ -648,6 +663,13 @@ impl<'a> Tree<'a> {
                 anchor: row,
             })
         };
+        let on = |pill: Option<egui::Rect>| {
+            pill.is_some_and(|w| r.interact_pointer_pos().is_some_and(|pos| w.contains(pos)))
+        };
+        if r.clicked() && on(on_air) {
+            actions.push(Action::WatchTwitch(c.id));
+            return;
+        }
         if is_me {
             if r.clicked() {
                 actions.push(card());
@@ -660,9 +682,7 @@ impl<'a> Tree<'a> {
             });
             return;
         }
-        let on_live =
-            live.is_some_and(|w| r.interact_pointer_pos().is_some_and(|pos| w.contains(pos)));
-        if r.clicked() && on_live && can_watch {
+        if r.clicked() && on(live) && can_watch {
             actions.push(Action::Watch(c.id));
         } else if r.double_clicked() {
             actions.push(Action::OpenDm(c.id));

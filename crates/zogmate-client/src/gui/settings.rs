@@ -215,6 +215,8 @@ pub struct Settings {
     /// Nom du fichier de mon image de profil (il contient son condensé).
     pub avatar: String,
     pub about: String,
+    /// Ma chaîne Twitch, une fois réglée (vide = aucune).
+    pub twitch: Option<String>,
     /// Couleur de mon pseudo et ma pastille, et si je les ai déjà réglées.
     pub look: zogmate_proto::Look,
     pub look_set: bool,
@@ -320,6 +322,7 @@ impl Default for Settings {
             blocked: BTreeMap::new(),
             avatar: String::new(),
             about: String::new(),
+            twitch: None,
         }
     }
 }

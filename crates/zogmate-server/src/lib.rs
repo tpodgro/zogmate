@@ -9,6 +9,7 @@ pub mod names;
 pub mod state;
 pub mod store;
 pub mod tls;
+mod twitch;
 pub mod upnp;
 pub mod visitor;
 mod web;
@@ -90,6 +91,9 @@ pub fn start(cfg: &config::Config, data_dir: &Path) -> Result<Running> {
                 }
             }
         });
+    }
+    if cfg.twitch_lookup {
+        tokio::spawn(twitch::watch(Arc::downgrade(&server)));
     }
     let mut web_port = None;
     let web_trusted_cert = cfg.web_cert.is_some();

@@ -77,6 +77,7 @@ X-Frame-Options: DENY\r\n";
 pub(crate) const PAGE_CSP: &str = "Content-Security-Policy: default-src 'self'; \
 img-src 'self' blob: data: https://*.giphy.com; media-src 'self' blob:; \
 connect-src 'self' wss: https://api.giphy.com https://*.giphy.com; style-src 'self' 'unsafe-inline'; \
+frame-src https://player.twitch.tv; \
 frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n";
 
 pub struct Web {

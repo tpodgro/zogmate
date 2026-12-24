@@ -17,7 +17,7 @@ use zogmate_proto::{
     BanInfo, Banner, BannerRef, ChannelExtra, ChannelId, ChannelInfo, ChannelRule, ChannelSilence,
     ChatMessage, ChatTarget, ClientId, ClientInfo, CustomRole, FIRST_CUSTOM_ROLE, Look, MAX_CHAT,
     MAX_CHAT_OLD, Marks, Permissions, Profile, Role, RoleKey, RolePerms, ScreenStreamHeader,
-    ServerMsg, ServerSettings, StreamResponse, VoiceUp, ct_eq, sanitize_name,
+    ServerMsg, ServerSettings, StreamResponse, TwitchLink, VoiceUp, ct_eq, sanitize_name,
 };
 
 /// File d'envoi bornée par client : un client trop lent est déconnecté au
@@ -143,6 +143,8 @@ const V16: u32 = 16;
 const V17: u32 = 17;
 /// Protocole des voix jointes à un partage.
 const V18: u32 = 18;
+/// Chaînes Twitch.
+const V19: u32 = 19;
 
 /// Qui voit un message.
 enum Seen {
@@ -251,6 +253,8 @@ struct Inner {
     recent: std::collections::VecDeque<ChatMessage>,
     /// Identités rendues muettes, jusqu'au redémarrage du serveur.
     muzzled: HashSet<String>,
+    /// Chaînes Twitch en direct.
+    twitch_live: Vec<String>,
 }
 
 impl Inner {
@@ -316,6 +320,8 @@ pub struct Server {
     lounge: std::sync::RwLock<Option<std::collections::HashSet<String>>>,
     /// Appels entrants en attente (salon privé), lus par l'application.
     rings: Mutex<Vec<Ring>>,
+    /// Quelqu'un vient de donner sa chaîne Twitch.
+    twitch_changed: std::sync::Arc<tokio::sync::Notify>,
     inner: Mutex<Inner>,
 }
 
@@ -342,6 +348,7 @@ impl Server {
             store,
             recent: Default::default(),
             muzzled: HashSet::new(),
+            twitch_live: Vec::new(),
         };
         let mut by_name: HashMap<String, ChannelId> = HashMap::new();
         // Disposition modifiée depuis l'application : elle remplace les
@@ -507,6 +514,7 @@ impl Server {
             web_port: std::sync::atomic::AtomicU16::new(0),
             lounge: std::sync::RwLock::new(None),
             rings: Mutex::new(Vec::new()),
+            twitch_changed: Default::default(),
             inner: Mutex::new(inner),
         })
     }
@@ -868,6 +876,58 @@ impl Server {
         Ok(())
     }
 
+    /// Change ma chaîne Twitch.
+    pub fn set_twitch(&self, id: ClientId, text: &str) -> Res {
+        let channel = match text.trim() {
+            "" => String::new(),
+            t => {
+                zogmate_proto::twitch_channel(t).ok_or("ce n'est pas le nom d'une chaîne Twitch")?
+            }
+        };
+        let mut st = self.lock();
+        let Some(c) = st.clients.get_mut(&id) else {
+            return Ok(());
+        };
+        Self::take_chat_token(c)?;
+        let identity = c.info.identity.clone();
+        if st.store.set_twitch(&identity, channel.clone()) {
+            let link = TwitchLink { identity, channel };
+            Self::broadcast_since(&st, V19, &ServerMsg::Twitch(vec![link]));
+            self.twitch_changed.notify_one();
+        }
+        Ok(())
+    }
+
+    /// Chaînes des personnes connectées, sans doublon.
+    pub fn twitch_channels(&self) -> Vec<String> {
+        let st = self.lock();
+        let here = |identity: &str| st.clients.values().any(|c| c.info.identity == identity);
+        let mut all: Vec<String> = st
+            .store
+            .twitch()
+            .filter(|(identity, _)| here(identity))
+            .map(|(_, channel)| channel.to_string())
+            .collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
+    /// Attend que quelqu'un donne sa chaîne.
+    pub fn twitch_soon(&self) -> impl Future<Output = ()> + use<> {
+        let changed = self.twitch_changed.clone();
+        async move { changed.notified().await }
+    }
+
+    /// Annonce les chaînes en direct, si la liste a changé.
+    pub fn set_twitch_live(&self, live: Vec<String>) {
+        let mut st = self.lock();
+        if st.twitch_live != live {
+            st.twitch_live = live.clone();
+            Self::broadcast_since(&st, V19, &ServerMsg::TwitchLive(live));
+        }
+    }
+
     fn accesses_msg(st: &Inner) -> ServerMsg {
         ServerMsg::ChannelAccesses(
             st.channels
@@ -1215,6 +1275,16 @@ impl Server {
             }
             if protocol >= V18 {
                 out.push(Self::voiced_shares_msg(&st));
+            }
+            if protocol >= V19 {
+                let links = st.store.twitch().map(|(identity, channel)| TwitchLink {
+                    identity: identity.into(),
+                    channel: channel.into(),
+                });
+                let links: Vec<TwitchLink> = links.collect();
+                // Même vide, elle dit que ce serveur connaît Twitch.
+                out.push(ServerMsg::TwitchLive(st.twitch_live.clone()));
+                out.extend(links.chunks(200).map(|l| ServerMsg::Twitch(l.to_vec())));
             }
             // En dernier : le client sait alors tout du serveur. Le soundboard
             // n'existe plus, les versions qui l'ont encore le voient coupé.

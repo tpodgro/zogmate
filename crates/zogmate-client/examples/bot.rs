@@ -137,6 +137,9 @@ fn main() {
                         marks,
                     });
                 }
+                if let Some(channel) = value("--twitch") {
+                    s.msg(ClientMsg::SetTwitch(channel));
+                }
                 if flag("--share-voices") {
                     s.msg(ClientMsg::ShareVoices(true));
                 }

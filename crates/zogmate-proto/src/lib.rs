@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 18;
+pub const PROTOCOL_VERSION: u32 = 19;
 /// Plus ancienne version encore acceptée. Une version ne fait qu'ajouter des
 /// messages à la fin des énumérations : la 9 les réactions, le chuchotement
 /// et l'écoute ouverte ; la 10 la modification des messages et du pseudo, les
@@ -32,9 +32,10 @@ pub const PROTOCOL_VERSION: u32 = 18;
 /// d'écran qui continue quand on change de canal ; la 15 des messages plus
 /// longs ; la 16 les droits précis des rôles et l'accès réglé canal par
 /// canal ; la 17 les icônes des rôles, la couleur des pseudos et les
-/// pastilles ; la 18 les voix du canal jointes à un partage d'écran. Le
-/// serveur n'envoie à un client que ce qu'il comprend, et un client refusé par un serveur plus ancien se reconnecte
-/// avec la version d'avant.
+/// pastilles ; la 18 les voix du canal jointes à un partage d'écran ;
+/// la 19 les chaînes Twitch. Le serveur n'envoie à un client que ce qu'il
+/// comprend, et un client refusé par un serveur plus ancien se reconnecte avec
+/// la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 8;
 /// Nombre maximal d'émojis différents en réaction à un même message.
 pub const MAX_REACTIONS: usize = 20;
@@ -618,6 +619,30 @@ impl Look {
     }
 }
 
+/// Chaîne Twitch d'une personne (protocole 19).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct TwitchLink {
+    pub identity: String,
+    pub channel: String,
+}
+
+/// Nom d'une chaîne Twitch, écrit seul ou dans une adresse. `None` si ce n'en
+/// est pas un.
+pub fn twitch_channel(text: &str) -> Option<String> {
+    let text = text.trim().to_ascii_lowercase();
+    let text = text.strip_prefix("https://").unwrap_or(&text);
+    let text = text.strip_prefix("http://").unwrap_or(text);
+    let text = ["www.", "m."]
+        .iter()
+        .find_map(|p| text.strip_prefix(p))
+        .unwrap_or(text);
+    let name = text.strip_prefix("twitch.tv/").unwrap_or(text);
+    let name = name.split(['/', '?', '#']).next()?;
+    let name = name.strip_prefix('@').unwrap_or(name);
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    ((2..=25).contains(&name.len()) && name.chars().all(plain)).then(|| name.to_string())
+}
+
 /// Texte d'une pastille : un émoji entier, même fait de plusieurs caractères,
 /// ou deux caractères.
 pub fn clean_mark(text: &str) -> String {
@@ -1176,6 +1201,9 @@ pub enum ClientMsg {
     /// Ceux qui regardent mon partage d'un autre canal entendent-ils aussi les
     /// voix du mien ? Retenu d'un partage à l'autre.
     ShareVoices(bool),
+    // ---- Protocole 19 ----
+    /// Ma chaîne Twitch, ou son adresse (vide = aucune).
+    SetTwitch(String),
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -1409,6 +1437,11 @@ pub enum ServerMsg {
     /// Personnes dont le partage d'écran emporte les voix de leur canal (liste
     /// complète).
     VoicedShares(Vec<ClientId>),
+    // ---- Protocole 19 ----
+    /// Chaînes Twitch connues. Une chaîne vide retire la précédente.
+    Twitch(Vec<TwitchLink>),
+    /// Chaînes en direct parmi celles des personnes connectées (liste complète).
+    TwitchLive(Vec<String>),
 }
 
 // ---------------------------------------------------------------------------
@@ -1824,6 +1857,29 @@ pub fn seq_diff(a: u16, b: u16) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn twitch_channels() {
+        for ok in [
+            "Zogma",
+            " @zogma ",
+            "https://www.twitch.tv/Zogma?tt=1",
+            "twitch.tv/zogma/",
+            "http://m.twitch.tv/zogma/videos",
+        ] {
+            assert_eq!(twitch_channel(ok).as_deref(), Some("zogma"), "{ok}");
+        }
+        for bad in [
+            "",
+            "a",
+            "deux mots",
+            "zog-ma",
+            "https://exemple.fr/zogma",
+            "zogma&parent=x",
+        ] {
+            assert_eq!(twitch_channel(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn deceptive_text_is_cleaned() {

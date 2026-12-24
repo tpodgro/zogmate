@@ -8,7 +8,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-/// Une webcam branchée.
+#[cfg(windows)]
+#[allow(non_snake_case)] // noms des méthodes COM
+mod directshow;
+
+/// Une webcam branchée, ou une webcam virtuelle.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CameraInfo {
     /// Tiré de son chemin système : le même d'un lancement à l'autre.
@@ -183,19 +187,109 @@ fn nv12_to_bgra(data: &[u8], w: usize, h: usize, stride: usize) -> Option<Vec<u8
         let line = &luma[y * stride..y * stride + w];
         let color = &chroma[y / 2 * stride..];
         for (x, l) in line.iter().enumerate() {
-            let c = 298 * (*l as i32 - 16) + 128;
-            let u = color[x & !1] as i32 - 128;
-            let v = color[x | 1] as i32 - 128;
-            let byte = |n: i32| (n >> 8).clamp(0, 255) as u8;
-            out.extend([
-                byte(c + 516 * u),
-                byte(c - 100 * u - 208 * v),
-                byte(c + 409 * v),
-                255,
-            ]);
+            out.extend(yuv(*l, color[x & !1], color[x | 1]));
         }
     }
     Some(out)
+}
+
+/// Façons d'écrire une image que savent donner les webcams virtuelles.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pixels {
+    Nv12,
+    Yuy2,
+    I420,
+    Rgb24,
+    Rgb32,
+    Jpeg,
+}
+
+/// N'importe laquelle vers BGRA. `up` : une image RVB commence par le bas.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn to_bgra(data: &[u8], w: usize, h: usize, up: bool, pixels: Pixels) -> Option<Frame> {
+    let bgra = match pixels {
+        Pixels::Nv12 => nv12_to_bgra(data, w, h, w)?,
+        Pixels::I420 => {
+            // Les deux plans de couleur, entrelacés comme en NV12.
+            let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+            let (luma, color) = data.split_at_checked(w * h)?;
+            let (u, v) = color.get(..2 * cw * ch)?.split_at(cw * ch);
+            let mut all = luma.to_vec();
+            for (u, v) in u.chunks(cw).zip(v.chunks(cw)) {
+                let pairs = u.iter().zip(v).flat_map(|(u, v)| [*u, *v]);
+                all.extend(pairs.take(w.next_multiple_of(2)));
+            }
+            if w % 2 == 1 {
+                return None;
+            }
+            nv12_to_bgra(&all, w, h, w)?
+        }
+        Pixels::Yuy2 => {
+            let line = w.next_multiple_of(2) * 2;
+            let data = data.get(..line * h)?;
+            let mut out = Vec::with_capacity(w * h * 4);
+            for row in data.chunks_exact(line) {
+                for x in 0..w {
+                    let pair = &row[x / 2 * 4..][..4];
+                    out.extend(yuv(pair[x % 2 * 2], pair[1], pair[3]));
+                }
+            }
+            out
+        }
+        Pixels::Rgb24 | Pixels::Rgb32 => {
+            let step = if pixels == Pixels::Rgb24 { 3 } else { 4 };
+            let line = (w * step).next_multiple_of(4);
+            let data = data.get(..line * h)?;
+            let mut out = Vec::with_capacity(w * h * 4);
+            for y in 0..h {
+                let from = if up { h - 1 - y } else { y } * line;
+                for px in data[from..from + w * step].chunks_exact(step) {
+                    out.extend([px[0], px[1], px[2], 255]);
+                }
+            }
+            out
+        }
+        Pixels::Jpeg => {
+            let img = image::load_from_memory_with_format(data, image::ImageFormat::Jpeg).ok()?;
+            if (img.width() as usize, img.height() as usize) != (w, h) {
+                return None;
+            }
+            let mut out = img.to_rgba8().into_raw();
+            for px in out.as_chunks_mut::<4>().0 {
+                px.swap(0, 2);
+            }
+            out
+        }
+    };
+    Some(Frame {
+        width: w as u32,
+        height: h as u32,
+        bgra,
+    })
+}
+
+/// Un point vidéo (BT.601) vers BGRA.
+fn yuv(y: u8, u: u8, v: u8) -> [u8; 4] {
+    let c = 298 * (y as i32 - 16) + 128;
+    let (u, v) = (u as i32 - 128, v as i32 - 128);
+    let byte = |n: i32| (n >> 8).clamp(0, 255) as u8;
+    [
+        byte(c + 516 * u),
+        byte(c - 100 * u - 208 * v),
+        byte(c + 409 * v),
+        255,
+    ]
+}
+
+/// Toujours le même numéro pour la même webcam (FNV-1a).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn id_from(link: &str) -> u64 {
+    let id = link.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+        (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3)
+    });
+    // Le fichier des réglages ne garde que des entiers signés.
+    id & i64::MAX as u64
 }
 
 /// Note d'un format proposé par la webcam : le plus proche de 1280 × 720 à 30
@@ -212,7 +306,7 @@ mod platform {
     //! Media Foundation, chargée au besoin : les éditions « N » de Windows ne
     //! l'ont pas, et Zogmate doit s'y lancer quand même.
 
-    use super::{CameraInfo, Frame, format_rank, nv12_to_bgra};
+    use super::{CameraInfo, Frame, directshow, format_rank, id_from, nv12_to_bgra};
     use anyhow::{Context, Result, anyhow, bail};
     use std::ffi::c_void;
     use windows::Win32::Media::MediaFoundation::*;
@@ -349,21 +443,37 @@ mod platform {
         }
     }
 
-    /// Toujours le même numéro pour la même webcam (FNV-1a).
     fn id_of(device: &IMFActivate) -> u64 {
         let link = text(
             device,
             &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
         );
-        let start = 0xcbf2_9ce4_8422_2325u64;
-        let id = link.unwrap_or_default().bytes().fold(start, |h, b| {
-            (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3)
-        });
-        // Le fichier des réglages ne garde que des entiers signés.
-        id & i64::MAX as u64
+        id_from(&link.unwrap_or_default())
     }
 
+    /// Les webcams branchées, puis les virtuelles.
     pub fn list() -> Result<Vec<CameraInfo>> {
+        let real = plugged();
+        let mut all = match &real {
+            Ok(all) => all.clone(),
+            Err(e) => {
+                tracing::warn!("webcams : {e:#}");
+                Vec::new()
+            }
+        };
+        match directshow::list() {
+            // DirectShow répète les vraies, sous le même nom.
+            Ok(more) => {
+                let known = all.clone();
+                let new = |c: &CameraInfo| known.iter().all(|k| k.name != c.name);
+                all.extend(more.into_iter().filter(new));
+            }
+            Err(e) => tracing::warn!("webcams virtuelles : {e:#}"),
+        }
+        if all.is_empty() { real } else { Ok(all) }
+    }
+
+    fn plugged() -> Result<Vec<CameraInfo>> {
         // Sur un thread à part : celui de l'appelant garde ses réglages COM.
         std::thread::spawn(|| {
             let media = Media::start()?;
@@ -413,6 +523,13 @@ mod platform {
 
     /// Filme jusqu'à ce que `wanted` ou `push` réponde faux.
     pub fn run(id: u64, wanted: impl Fn() -> bool, push: impl Fn(Frame) -> bool) -> Result<()> {
+        if directshow::list().is_ok_and(|all| all.iter().any(|c| c.id == id)) {
+            return directshow::run(id, wanted, push);
+        }
+        film(id, wanted, push)
+    }
+
+    fn film(id: u64, wanted: impl Fn() -> bool, push: impl Fn(Frame) -> bool) -> Result<()> {
         // Déclarée d'abord : fermée en dernier.
         let media = Media::start()?;
         let device = media
@@ -522,6 +639,29 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_pixel_format_gives_the_same_picture() {
+        // 2 × 2, rouge en haut et noir en bas.
+        let red = |f: &Frame| {
+            let ok = f.bgra[2] > 250 && f.bgra[0] < 8 && f.bgra[1] < 8;
+            ok && f.bgra[8..11] == [0, 0, 0]
+        };
+        let yuy2 = [81, 90, 81, 240, 16, 128, 16, 128];
+        assert!(red(&to_bgra(&yuy2, 2, 2, true, Pixels::Yuy2).unwrap()));
+        let rgb24 = [0, 0, 0, 0, 0, 0, 9, 9, 0, 0, 255, 0, 0, 255, 9, 9];
+        assert!(red(&to_bgra(&rgb24, 2, 2, true, Pixels::Rgb24).unwrap()));
+        let rgb32 = [0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert!(red(&to_bgra(&rgb32, 2, 2, false, Pixels::Rgb32).unwrap()));
+        let same = |a: &[u8], b| to_bgra(a, 2, 2, true, b).unwrap().bgra;
+        let i420 = same(&[81, 81, 81, 81, 90, 240], Pixels::I420);
+        assert_eq!(i420, same(&[81, 81, 81, 81, 90, 240], Pixels::Nv12));
+        // Une image plus courte qu'annoncé est refusée.
+        for p in [Pixels::Nv12, Pixels::I420, Pixels::Yuy2, Pixels::Rgb32] {
+            assert!(to_bgra(&[0; 5], 2, 2, true, p).is_none());
+        }
+        assert!(to_bgra(&[0; 5], 2, 2, true, Pixels::Jpeg).is_none());
+    }
 
     #[test]
     fn nv12_colors_and_padding() {

@@ -36,6 +36,7 @@ sha2.workspace = true
 mainline = "8"
 ring = "0.17"
 futures-util = "0.3.34"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [build-dependencies]
 winresource = "0.1.34"

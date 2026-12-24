@@ -246,6 +246,8 @@ const ICONS = {
   handshake: 'M484-120q-17 0-29-12t-12-29q0-7 3-14.5t9-13.5l175-175q5-5 5-10.5t-5-10.5q-5-5-10.5-5t-10.5 5L434-210q-6 6-13 9t-15 3q-17 0-28.5-11.5T366-238q0-10 3-16.5t8-11.5l175-175q5-5 5-10.5t-5-10.5q-5-5-10.5-5t-10.5 5L356-288q-6 6-13 9t-16 3q-16 0-28-12t-12-28q0-8 3-15t9-13l175-175q5-5 5-10.5t-5-10.5q-5-5-10.5-5t-10.5 5L279-365q-5 5-12 8t-17 3q-17 0-28.5-11T210-393q0-8 3-15t9-13l204-204q8-8 19.5-7.5T465-624l107 107q11 11 24.5 18.5T629-491q32 0 54-20.5t22-55.5q0-14-5.5-27.5T681-621L540-762q-14-14-16-33t12-32q11-10 24-14.5t27-4.5q23 0 46.5 11t42.5 30l169 170q18 18 26.5 40t8.5 51q0 20-9 40.5T845-466L512-132q-8 8-14 10t-14 2ZM122-442q-23-20-34.5-46T76-542q0-26 9.5-49.5T115-635l169-170q17-17 37.5-26t43.5-9q25 0 48.5 9t40.5 26l205 205q7 7 11.5 15t4.5 18q0 19-13.5 32.5T629-521q-11 0-20-5t-17-13L486-645q-17-17-42-17t-42 17L195-438q-14 14-35 12t-38-16Z',
   school: 'M860-313v-252L508-375q-14 8-29 7.5t-29-8.5L88-574q-8-5-11.5-11.5T73-600q0-8 3.5-14.5T88-626l362-198q7-4 14-6t15-2q8 0 15 2t14 6l396 215q8 4 12 11.5t4 15.5v269q0 13-8.5 21.5T890-283q-13 0-21.5-8.5T860-313ZM450-136 220-262q-14-8-22.5-22t-8.5-31v-174l261 143q14 8 29 8t29-8l261-143v174q0 17-8.5 31T738-262L508-136q-7 4-14 6t-15 2q-8 0-15-2t-14-6Z',
   camera: 'M140-160q-24 0-42-18t-18-42v-520q0-24 18-42t42-18h520q24 0 42 18t18 42v215l134-134q7-7 16.5-3.5T880-649v338q0 10-9.5 13.5T854-301L720-435v215q0 24-18 42t-42 18H140Z',
+  cameraFlip: 'M313-294q-26 0-43-17t-17-43v-252q0-26 17-43t43-17h45l21-21q5-5 10-7t11-2h163q6 0 11 2t10 7l21 21h45q26 0 43 17t17 43v252q0 26-17 43t-43 17H313Zm168-125q26 0 43-17t17-43q0-26-17-43t-43-17q-26 0-43 17t-17 43q0 26 17 43t43 17Zm0 419Q304 0 170.5-112T5-395q-2-14 4.5-26T30-435q13-2 22.5 6T64-408q23 142 137 241.5T459-59l-55-55q-9-9-8.5-21.5T405-157q9-9 21.5-9t21.5 9L575-29q5 5 3.5 12T570-8q-22 5-45 6.5T481 0Zm0-960q177 0 310 112.5T955-564q2 14-4 25.5T931-525q-12 2-22-6.5T897-552q-23-142-137-241.5T502-901l55 55q9 9 9 21.5t-9 21.5q-9 9-21.5 9t-21.5-9L386-931q-5-5-3-12t9-9q22-5 44.5-6.5T481-960Z',
+  live: 'M140-480q0 63 21 118t58 100q8 10 8.5 22.5T219-218q-9 9-22.5 8T174-222q-45-52-69.5-117.5T80-480q0-75 24.5-140.5T174-738q8-11 21.5-11.5T218-741q9 9 8.5 21.5T218-697q-37 45-57.5 99.5T140-480Zm160 0q0 29 8.5 56t25.5 50q8 10 7 22.5T331-331q-9 9-21 8.5T290-333q-23-30-36.5-67.5T240-480q0-42 13.5-79.5T290-627q8-10 20-10.5t21 8.5q9 9 9.5 21.5T333-584q-16 22-24.5 48.5T300-480Zm123.5 56.5Q400-447 400-480t23.5-56.5Q447-560 480-560t56.5 23.5Q560-513 560-480t-23.5 56.5Q513-400 480-400t-56.5-23.5ZM660-480q0-29-8.5-56T626-586q-8-10-7-22.5t10-20.5q9-9 21-8.5t20 10.5q23 30 36.5 67.5T720-480q0 42-13.5 79.5T669-332q-8 10-19.5 9.5T629-332q-9-9-9.5-21t7.5-23q16-22 24.5-48.5T660-480Zm160 0q0-63-21-118t-58-100q-8-10-8.5-22.5T741-742q9-9 23-8t22 12q45 53 69.5 118.5T880-480q0 75-25.5 141T784-220q-8 10-20.5 10t-21.5-9q-9-9-8.5-21.5T742-263q37-45 57.5-99.5T820-480Z',
 };
 function icon(name, size = 16, cls = '', tip = '') {
   const s = el('span', 'ic ' + cls);
@@ -656,13 +658,24 @@ function onControl(m) {
     case 'Presence': S.presence.set(v.client, { ...v, at: Date.now() }); refreshCard(); break;
     case 'ChannelAbout': S.abouts.set(v.channel, v.about); renderInfo(); break;
     case 'Soundboard': // N'existe plus, mais arrive juste après les profils déjà connus.
-      if (!S.social) { S.social = true; sendProfile(); sendLook(); }
+      if (!S.social) { S.social = true; sendProfile(); sendLook(); sendTwitch(); }
       break;
     case 'RoleIcons': S.roleIcons = new Map(v); if (!S.looks) S.looks = new Map(); renderAll(); refreshCard(); break;
     case 'Looks':
       if (!S.looks) S.looks = new Map();
       for (const l of v) { if (l.name != null || l.badge != null || l.mark) S.looks.set(l.identity, l); else S.looks.delete(l.identity); }
       facesChanged(); break;
+    case 'Twitch':
+      if (!S.twitch) S.twitch = new Map();
+      for (const l of v) { if (l.channel) S.twitch.set(l.identity, l.channel); else S.twitch.delete(l.identity); }
+      twitchChanged(); break;
+    case 'TwitchLive': {
+      const first = !S.twitch, before = S.live;
+      if (first) S.twitch = new Map();
+      S.live = new Set(v);
+      if (!first) for (const c of S.clients.values()) if (c.id !== S.me && c.channel === myChannel() && onTwitch(c) && !before.has(twitchOf(c.identity))) { sys(here(), `${c.nickname} est en direct sur Twitch : cliquez sur « TWITCH » à côté de son nom pour regarder`); beep('share'); }
+      twitchChanged(); break;
+    }
     case 'CustomRoles': S.customRoles = v; renderAll(); break;
     case 'RoleKeys': for (const [id, key] of v) S.roleKeys.set(id, key); renderAll(); break;
     case 'RoleRights': S.rights = new Map(v); renderAll(); renderTabs(); refreshTools(); break;
@@ -963,7 +976,7 @@ function onWelcome(v) {
   S.tag = ''; S.banner = null; S.editing = null; S.goto = 0;
   S.profiles = new Map(); S.presence = new Map(); S.abouts = new Map(); S.social = false; S.viewers = new Map(); S.rules = v.rules || ''; S.motd = v.motd || '';
   S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.staff = null;
-  S.looks = null; S.voiced = null; S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.afk = { minutes: 0, channel: null };
+  S.looks = null; S.voiced = null; S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.afk = { minutes: 0, channel: null };
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
   closeCard();
   S.friendRequests = []; S.sentRequests = new Set(); S.talking = new Set(); S.bans = null;
@@ -1129,6 +1142,12 @@ function userRow(u, c, current) {
     const live = el('button', 'badge-live' + (S.watching === u.id ? ' watching' : ''), watched.length ? `ÉCRAN · ${watched.length}` : 'ÉCRAN');
     if (watched.length) live.title = `Regardé par : ${watched.join(', ')}`;
     if (!isMe && mayWatch(u.channel)) live.onclick = (ev) => { ev.stopPropagation(); watch(u.id); };
+    state.append(live);
+  }
+  if (onTwitch(u)) {
+    const live = el('button', 'badge-live twitch', 'TWITCH');
+    live.title = 'En direct sur Twitch : cliquez pour regarder';
+    live.onclick = (ev) => { ev.stopPropagation(); watchTwitch(u); };
     state.append(live);
   }
   // Toujours dans le même ordre : micro et son tout à droite.
@@ -1479,6 +1498,7 @@ function userMenu(u, ev) {
     m.sep();
     m.item('Message privé', () => openDm(u.id), { icon: 'mail' });
     if (u.sharing && mayWatch(u.channel)) m.item('Regarder son écran', () => watch(u.id), { icon: 'eye' });
+    if (onTwitch(u)) m.item('Regarder son stream Twitch', () => watchTwitch(u), { icon: 'live' });
     m.item('Touche pour chuchoter…', () => whisperKeyDialog(u), { icon: 'key' });
     for (const [what, label, glyph, tip] of [['pokes', 'Bloquer ses pokes', 'poke', "Vous ne verrez ni n'entendrez plus ses pokes"], ['whispers', 'Bloquer ses chuchotements', 'whisper', "Vous n'entendrez plus ce que cette personne vous chuchote"]]) {
       m.item(label, () => setBlock(u.identity, u.nickname, { [what]: !blocks(u, what) }), { checked: blocks(u, what), icon: glyph }).title = tip;
@@ -4834,6 +4854,15 @@ function profileView(identity, fallback) {
   body.append(top, who, el('div', 'muted small', '#' + tagOf(identity)));
   const about = (S.profiles.get(identity) || {}).about;
   if (about) { const p = el('div', 'profile-about'); linkify(p, about); body.append(p); }
+  const channel = twitchOf(identity);
+  if (channel && u && onTwitch(u)) {
+    const b = el('button', 'twitch-watch with-icon'); b.append(icon('live', 16), 'Regarder son stream Twitch');
+    b.onclick = () => { closeCard(); watchTwitch(u); };
+    body.append(b);
+  } else if (channel) {
+    const a = el('a', 'twitch-link with-icon'); a.href = `https://www.twitch.tv/${channel}`; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.append(icon('live', 15), `twitch.tv/${channel}`);
+    body.append(a);
+  }
   const fact = (glyph, text) => { const l = el('div', 'fact'); l.append(icon(glyph, 15), el('span', 'clip', text)); body.append(l); };
   view.append(band, body);
   if (!u) { fact('power', 'Pas connecté en ce moment'); return view; }
@@ -4995,16 +5024,42 @@ async function pickScreen() {
     return null;
   }
 }
-// La webcam. Sur un téléphone, celle de devant.
+// Un téléphone ou une tablette : une caméra devant, une au dos.
+const twoCameras = () => canCamera() && navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches;
+let backCamera = false;
+// La webcam. Sur un téléphone, celle de devant ou celle du dos.
 async function pickCamera() {
+  const side = !twoCameras() ? { facingMode: 'user', ...(S.settings.cameraId ? { deviceId: { ideal: S.settings.cameraId } } : {}) } : { facingMode: backCamera ? { exact: 'environment' } : 'user' };
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 }, facingMode: 'user', ...(S.settings.cameraId ? { deviceId: { ideal: S.settings.cameraId } } : {}) } });
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 }, ...side } });
     stream.getVideoTracks()[0].contentHint = 'motion';
     return stream;
   } catch (e) {
+    // Pas de caméra au dos, ou elle est prise : celle de devant.
+    if (backCamera && e.name !== 'NotAllowedError') {
+      backCamera = false;
+      toast('La caméra du dos ne répond pas.', { error: true });
+      return pickCamera();
+    }
     toast(e.name === 'NotAllowedError' ? "Webcam refusée. Autorisez-la dans votre navigateur, à côté de l'adresse du site." : e.name === 'NotFoundError' ? 'Aucune webcam trouvée.' : `Webcam impossible à ouvrir : ${e.message}`, { error: true });
     return null;
   }
+}
+// Passe de la caméra selfie à celle du dos, ou l'inverse, sans couper le partage.
+async function flipCamera() {
+  const mine = share;
+  if (!mine || mine.flipping || !(mine.alone || mine.cam)) return;
+  mine.flipping = true;
+  backCamera = !backCamera;
+  try {
+    if (mine.cam) { shareCamera(false); await shareCamera(true); return; }
+    // Beaucoup de téléphones n'ouvrent qu'une caméra à la fois.
+    const old = mine.stream;
+    old.getTracks().forEach((t) => { t.onended = null; t.stop(); });
+    const stream = await pickCamera();
+    if (share !== mine || mine.stream !== old) { if (stream) stream.getTracks().forEach((t) => t.stop()); return; }
+    if (stream) useStream(stream); else stopShare();
+  } finally { mine.flipping = false; }
 }
 // `what` : 'screen', 'both' ou 'camera'.
 async function startShare(what = 'screen') {
@@ -5166,11 +5221,15 @@ function shareMenu(ev) {
   if (ev) ev.preventDefault();
   openMenu({ clientX: r.left, clientY: r.top }, (m) => {
     const names = share ? audience(S.me) : [];
-    m.title(share ? 'Vous partagez votre écran' : "Partage d'écran", share ? (names.length ? `Regardé par : ${names.join(', ')}` : 'Personne ne regarde pour le moment') : '');
+    m.title(share ? (share.alone ? 'Vous partagez votre caméra' : 'Vous partagez votre écran') : "Partage d'écran", share ? (names.length ? `Regardé par : ${names.join(', ')}` : 'Personne ne regarde pour le moment') : '');
+    if (share && (share.alone || share.cam) && twoCameras()) m.item(backCamera ? 'Passer à la caméra selfie' : 'Passer à la caméra du dos', () => flipCamera(), { icon: 'cameraFlip' });
     if (canScreen()) m.item(share ? 'Montrer un autre écran…' : 'Mon écran…', () => startShare(share && share.cam ? 'both' : 'screen'), { icon: 'screen' });
     if (canScreen() && canCamera() && !(share && share.cam)) m.item('Mon écran et ma webcam…', () => (share && !share.alone ? shareCamera(true) : startShare('both')), { icon: 'camera' });
     if (share && share.cam) m.item('Enlever ma webcam', () => shareCamera(false), { icon: 'camera' });
-    if (canCamera() && !(share && share.alone)) m.item('Ma webcam seule', () => startShare('camera'), { icon: 'camera' });
+    if (canCamera() && !(share && share.alone)) {
+      if (!twoCameras()) m.item('Ma webcam seule', () => startShare('camera'), { icon: 'camera' });
+      else for (const [back, name] of [[false, 'Caméra selfie'], [true, 'Caméra du dos']]) m.item(name, () => { if (share) shareCamera(false); backCamera = back; startShare('camera'); }, { icon: back ? 'cameraFlip' : 'camera' });
+    }
     if (share) m.item('Arrêter le partage', () => stopShare(), { icon: 'screenStop', cls: 'danger' });
     if (canCamera() && canScreen() && !(share && share.alone)) {
       const pose = (key, value) => { setPref(key, value); if (share && share.cam) share.worker.postMessage({ cam: camOpts() }); };
@@ -5206,10 +5265,89 @@ $('viewer-volume').oninput = (ev) => {
   applyVolumes();
 };
 
+// --- Streams Twitch -----------------------------------------------------------------------
+// Le lecteur officiel, dans sa propre fenêtre flottante. Rien ne doit le
+// recouvrir : la barre est au-dessus de l'image, jamais dessus.
+const twitchOf = (identity) => (S.twitch && S.twitch.get(identity)) || '';
+const onTwitch = (u) => S.live.has(twitchOf(u.identity));
+const twitchPlayers = new Map(); // chaîne -> tuile
+// Le nom d'une chaîne, seul ou dans une adresse. Même règle que `twitch_channel`.
+function twitchChannel(text) {
+  const name = text.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^(www|m)\./, '').replace(/^twitch\.tv\//, '').split(/[/?#]/)[0].replace(/^@/, '');
+  return /^[a-z0-9_]{2,25}$/.test(name) ? name : '';
+}
+function sendTwitch() {
+  const me = S.clients.get(S.me), mine = store.get('twitch', null);
+  if (S.twitch && me && mine != null && twitchOf(me.identity) !== mine) send({ SetTwitch: mine });
+}
+function twitchChanged() {
+  // Une chaîne retirée, ou une personne partie, ferme son lecteur.
+  for (const [channel, tile] of twitchPlayers) if (twitchOf(tile.identity) !== channel) closeTwitch(channel);
+  facesChanged();
+}
+function watchTwitch(u) {
+  const channel = twitchOf(u.identity), box = $('twitch');
+  if (!twitchChannel(channel)) return;
+  // Au téléphone, une seule image tient en haut de l'écran.
+  if (phone()) { if (S.watching) closeViewer(); for (const c of [...twitchPlayers.keys()]) if (c !== channel) closeTwitch(c); }
+  if (!twitchPlayers.has(channel)) {
+    const node = el('div', 'twitch-tile'), bar = el('div', 'twitch-name'), frame = el('iframe'), close = el('button', 'ghost');
+    setIcon(close, 'close', 15); close.title = 'Ne plus regarder ce stream'; close.onclick = () => closeTwitch(channel);
+    bar.append(icon('live', 15), el('span', 'clip grow', u.nickname), close);
+    frame.allow = 'autoplay; fullscreen; encrypted-media; picture-in-picture'; frame.allowFullscreen = true; frame.title = `Stream Twitch de ${u.nickname}`;
+    // Sans le son au départ : le vocal du streamer s'y entend souvent en retard.
+    frame.src = `https://player.twitch.tv/?channel=${channel}&parent=${location.hostname}&autoplay=true&muted=true`;
+    node.append(bar, frame);
+    $('twitch-tiles').append(node);
+    twitchPlayers.set(channel, { node, identity: u.identity });
+  }
+  box.hidden = false;
+  placeTwitch();
+}
+function closeTwitch(channel) {
+  const tile = twitchPlayers.get(channel);
+  if (!tile) return;
+  tile.node.remove();
+  twitchPlayers.delete(channel);
+  $('twitch').hidden = !twitchPlayers.size;
+  placeTwitch();
+}
+let twitchRect = store.get('twitchRect', null);
+function placeTwitch() {
+  const box = $('twitch'), n = twitchPlayers.size;
+  $('twitch-tiles').style.gridTemplateColumns = `repeat(${Math.ceil(Math.sqrt(n || 1))}, minmax(0, 1fr))`;
+  if (box.hidden) return;
+  if (phone()) { box.style.cssText = ''; return; }
+  const wide = Math.min(640, innerWidth * 0.5), r = twitchRect || { w: wide, h: wide * 0.5625 + 66, x: innerWidth - wide - 24, y: 90 };
+  const w = Math.max(300, Math.min(r.w, innerWidth - 8)), h = Math.max(230, Math.min(r.h, innerHeight - 8));
+  Object.assign(box.style, { width: w + 'px', height: h + 'px', left: Math.max(4, Math.min(r.x, innerWidth - w - 4)) + 'px', top: Math.max(4, Math.min(r.y, innerHeight - h - 4)) + 'px' });
+}
+for (const [handle, move] of [['twitch-bar', (f, dx, dy) => ({ x: f.x + dx, y: f.y + dy })], ['twitch-grip', (f, dx, dy) => ({ w: f.w + dx, h: f.h + dy })]]) {
+  $(handle).addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.target.closest('button') || phone()) return;
+    e.preventDefault();
+    const box = $('twitch'), from = { x: box.offsetLeft, y: box.offsetTop, w: box.offsetWidth, h: box.offsetHeight };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    // Le lecteur garderait la souris pour lui en passant dessus.
+    box.classList.add('moving');
+    $(handle).onpointermove = (m) => { twitchRect = { ...from, ...move(from, m.clientX - e.clientX, m.clientY - e.clientY) }; placeTwitch(); };
+    $(handle).onpointerup = $(handle).onpointercancel = () => {
+      $(handle).onpointermove = $(handle).onpointerup = $(handle).onpointercancel = null;
+      box.classList.remove('moving');
+      twitchRect = { x: box.offsetLeft, y: box.offsetTop, w: box.offsetWidth, h: box.offsetHeight };
+      store.set('twitchRect', twitchRect);
+    };
+  });
+}
+addEventListener('resize', placeTwitch);
+setIcon($('twitch-close'), 'close');
+$('twitch-close').onclick = () => { for (const c of [...twitchPlayers.keys()]) closeTwitch(c); };
+
 // --- Partage d'écran (visionnage) ----------------------------------------------------------
 let frameChain = Promise.resolve();
 
 function watch(id) {
+  if (phone()) $('twitch-close').click();
   if (S.watching) { send({ ScreenWatch: { client: S.watching, watch: false } }); dropPeer('s' + S.watching); }
   S.watching = id;
   minimize(false);

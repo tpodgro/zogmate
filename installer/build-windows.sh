@@ -15,5 +15,7 @@ if x86_64-w64-mingw32-objdump -p target/$T/release/zogmate.exe | grep -qi 'libst
     echo "zogmate.exe dépend encore d'une DLL MinGW" >&2
     exit 1
 fi
+# Ouvre le lecteur Twitch. MinGW ne sait pas la lier dans l'exécutable.
+cp "$(ls -t target/$T/release/build/webview2-com-sys-*/out/x64/WebView2Loader.dll target/$T/release/build/webview2-com-sys/*/out/x64/WebView2Loader.dll 2>/dev/null | head -1)" target/$T/release/
 mkdir -p dist
 makensis -V2 -DVERSION="$V" -DBIN=../target/$T/release -DOUT=../dist/Zogmate-Setup-"$V".exe installer/zogmate.nsi

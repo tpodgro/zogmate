@@ -161,6 +161,8 @@ ICONS = {
     "HANDSHAKE": ("handshake", 1, "rôle, poignée de main"),
     "SCHOOL": ("school", 1, "rôle, études"),
     "CAMERA": ("videocam", 1, "webcam"),
+    "CAMERA_FLIP": ("cameraswitch", 1, "changer de caméra"),
+    "LIVE": ("sensors", 1, "stream Twitch en direct"),
 }
 
 

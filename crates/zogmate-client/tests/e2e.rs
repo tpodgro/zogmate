@@ -3483,6 +3483,41 @@ fn precise_rights_are_enforced() {
     }
 }
 
+/// La chaîne Twitch d'une personne : vue de tous, gardée après un redémarrage.
+#[test]
+fn twitch_channels_are_shared() {
+    let srv = server("twitch", |c| c.twitch_lookup = false);
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let me = person(&bob, "Bob").identity;
+    let channel = |c: &Client, wanted: &str| {
+        let wanted = (me.clone(), wanted.to_string());
+        hear(c, "chaîne Twitch", move |m| match m {
+            ServerMsg::Twitch(l) => l
+                .into_iter()
+                .any(|l| (l.identity, l.channel) == wanted)
+                .then_some(()),
+            _ => None,
+        });
+    };
+    bob.s.msg(ClientMsg::SetTwitch("pas une chaîne".into()));
+    refusal(&bob);
+    let url = "https://www.twitch.tv/Zogma";
+    bob.s.msg(ClientMsg::SetTwitch(url.into()));
+    channel(&alice, "zogma");
+    srv.server.set_twitch_live(vec!["zogma".into()]);
+    hear(&alice, "en direct", |m| match m {
+        ServerMsg::TwitchLive(l) => (l == ["zogma"]).then_some(()),
+        _ => None,
+    });
+
+    drop((alice.s, bob.s));
+    std::thread::sleep(Duration::from_millis(300));
+    let srv = restart(srv);
+    let carol = join(&srv, "Carol");
+    channel(&carol, "zogma");
+}
+
 /// Icônes des rôles, couleur du pseudo et pastille : vues de tous, réglées par
 /// qui de droit, gardées après un redémarrage.
 #[test]

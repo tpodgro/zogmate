@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="fr">
+<meta charset="utf-8">
+<title>Zogmate</title>
+<style>html, body, #lecteur, iframe { margin: 0; border: 0; width: 100%; height: 100%; background: #000; overflow: hidden; display: block; }</style>
+<body>
+<div id="lecteur"></div>
+<script src="https://player.twitch.tv/js/embed/v1.js"></script>
+<script>
+  const channel = new URLSearchParams(location.search).get('channel') || '';
+  if (/^[a-z0-9_]{2,25}$/.test(channel) && window.Twitch) {
+    const player = new Twitch.Player('lecteur', {
+      channel, width: '100%', height: '100%', parent: [location.hostname], autoplay: true, muted: true,
+      // Son plein écran resterait dans la tuile : Zogmate a son propre bouton.
+      allowfullscreen: false,
+    });
+    // Twitch se met en pause quand la page disparaît : la
+    // lecture reprend, sauf si c'est la personne qui l'avait arrêtée.
+    let paused = 0, changed = 0;
+    const resume = () => {
+      if (paused && Math.abs(paused - changed) < 3000) player.play();
+    };
+    const change = () => {
+      changed = Date.now();
+      setTimeout(resume, 700);
+      setTimeout(resume, 2500);
+    };
+    player.addEventListener(Twitch.Player.PAUSE, () => { paused = Date.now(); });
+    player.addEventListener(Twitch.Player.PLAYING, () => { paused = 0; });
+    document.addEventListener('visibilitychange', change);
+  }
+</script>
+</body>
+</html>

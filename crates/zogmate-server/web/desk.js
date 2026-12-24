@@ -636,12 +636,17 @@ const PREF_SECTIONS = () => [
 ];
 function openSettings(tab) {
   const known = typeof tab === 'string' ? tab : '';
-  const mine = () => ({ avatar: S.profile.avatar, data: S.profile.data, about: S.profile.about });
+  const mine = () => ({ avatar: S.profile.avatar, data: S.profile.data, about: S.profile.about, twitch: store.get('twitch', null) || '' });
   const d = {
     kind: 'prefs', title: 'Réglages', tab: known || 'profile', direct: !!known, sections: PREF_SECTIONS, was: mine(), now: mine(),
     opened() {},
     dirty: () => !same(d.now, d.was), ready: () => true, cancel() { d.now = { ...d.was }; },
-    save() { S.profile = { set: true, ...d.now, about: d.now.about.trim() }; store.set('profile', S.profile); sendProfile(); d.was = mine(); d.now = mine(); toast('Profil enregistré.'); },
+    save() {
+      const { twitch, ...profile } = d.now, channel = twitchChannel(twitch);
+      if (twitch.trim() && !channel) { toast("Ce n'est pas le nom d'une chaîne Twitch.", { error: true }); return; }
+      if (twitch !== d.was.twitch) { store.set('twitch', channel); sendTwitch(); }
+      S.profile = { set: true, ...profile, about: profile.about.trim() }; store.set('profile', S.profile); sendProfile(); d.was = mine(); d.now = mine(); toast('Profil enregistré.');
+    },
     page: (box, t) => PREF_PAGES[t](box, d),
   };
   openDesk(d);
@@ -716,6 +721,12 @@ const PREF_PAGES = {
     deskRow(g, 'Pseudo', `#${tagOf(me.identity || '')}`, deskButton('Changer…', 'edit', () => { d.close(); renameDialog(); }));
     lookPage(box, me.nickname);
     deskText(box, 'À propos de moi', '', next.about, 190, 3, '', (v) => { next.about = v; });
+    if (S.twitch) {
+      box.append(el('h3', '', 'Ma chaîne Twitch'), el('div', 'muted small', 'Quand vous êtes en direct, les autres peuvent regarder votre stream dans Zogmate.'));
+      const input = el('input'); input.maxLength = 80; input.value = next.twitch; input.placeholder = 'Nom ou adresse de la chaîne'; input.setAttribute('aria-label', 'Ma chaîne Twitch'); input.spellcheck = false;
+      input.oninput = () => { next.twitch = input.value; deskFoot(); };
+      box.append(input);
+    }
     if (!S.social) deskNote(box, "Ce serveur utilise une version de Zogmate sans profils : il faut qu'il passe à la 0.13.");
   },
   voice(box) {

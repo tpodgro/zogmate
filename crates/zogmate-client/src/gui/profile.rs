@@ -439,6 +439,7 @@ impl App {
                     let font = egui::FontId::proportional(12.5);
                     emoji::paint_line(ui, at, text, font, p.text, r.width() - 24.0);
                 };
+                self.ui_twitch_card(ui, identity, here.map(|c| c.id), actions);
                 let Some(c) = here else {
                     fact(ui, icons::POWER, tr("Pas connecté en ce moment"));
                     return;
@@ -585,6 +586,8 @@ impl App {
                 .small(),
             );
         });
+        ui.add_space(10.0);
+        self.ui_twitch_settings(ui);
         if self.view.as_ref().is_some_and(|v| !v.social) {
             ui.add_space(6.0);
             ui.label(

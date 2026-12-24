@@ -36,6 +36,10 @@ upnp = true
 public_ip_lookup = true
 stun_server = "stun.l.google.com:19302"
 
+# Demande à Twitch, chaque minute, si les chaînes des membres connectés sont en
+# direct, pour proposer leur stream. Rien n'est demandé si personne n'en a donné.
+twitch_lookup = true
+
 # Client web : rejoindre depuis un navigateur à https://adresse:9987
 # Publie l'adresse (chiffrée) dans l'annuaire décentralisé : vos amis se
 # connectent avec le nom du serveur (Nom#CODE) au lieu d'une adresse IP.

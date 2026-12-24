@@ -7,6 +7,7 @@ use super::i18n::tr;
 use super::icons;
 use super::player;
 use super::theme::{self, bold, pal};
+use super::twitch::{self, TWITCH, is_twitch};
 use super::viewer::Zoom;
 use super::{App, buttons, tinted};
 use eframe::egui::{self, Color32, RichText};
@@ -62,8 +63,8 @@ fn is_camera(tile: ClientId) -> bool {
 }
 
 /// À qui est cette tuile.
-fn owner(tile: ClientId) -> ClientId {
-    tile & !CAMERA
+pub fn owner(tile: ClientId) -> ClientId {
+    tile & !(CAMERA | TWITCH)
 }
 
 /// Place d'une webcam à côté de l'écran, tant qu'on ne l'a pas changée.
@@ -108,6 +109,7 @@ pub struct Stage {
 /// Fenêtre à part des partages : une vraie fenêtre du système, qui va sur
 /// n'importe quel écran.
 struct Opened {
+    title: String,
     /// Sa description ne change plus ensuite, sauf le titre : la répéter
     /// remettrait la fenêtre à sa place de départ.
     builder: egui::ViewportBuilder,
@@ -159,6 +161,11 @@ impl Default for Stage {
 }
 
 impl Stage {
+    /// Titre de la fenêtre à part, si les partages y sont.
+    pub fn window_title(&self) -> Option<&str> {
+        self.window.as_ref().map(|w| w.title.as_str())
+    }
+
     /// Les partages sont montrés en grand, plus dans la bulle.
     pub fn restore(&mut self) {
         self.minimized = false;
@@ -646,6 +653,10 @@ impl App {
             self.stage.hidden_cameras.insert(owner(id));
             return;
         }
+        if is_twitch(id) {
+            self.unwatch_twitch(owner(id));
+            return;
+        }
         self.stage.hidden_cameras.remove(&id);
         self.textures.remove(&(id | CAMERA));
         if let Some(v) = &mut self.view {
@@ -668,6 +679,8 @@ impl App {
         let name = name.unwrap_or_default();
         if is_camera(id) {
             tf!("{}, webcam", name)
+        } else if is_twitch(id) {
+            tf!("{} sur Twitch", name)
         } else {
             name
         }
@@ -675,6 +688,9 @@ impl App {
 
     /// Met à jour la texture d'un partage si une nouvelle image est arrivée.
     fn refresh_texture(&mut self, ctx: &egui::Context, id: ClientId) {
+        if is_twitch(id) {
+            return;
+        }
         let Some(session) = &self.session else { return };
         let screens = session.screens.lock().unwrap();
         let Some(view) = screens.get(&owner(id)) else {
@@ -725,6 +741,7 @@ impl App {
         if self.view.is_none() {
             self.close_stage_window();
         }
+        let twitch = self.twitch_tiles();
         let Some(v) = &self.view else { return };
         // L'ordre suit ce qu'on regarde : les nouveaux partages à la fin.
         let mut watched: Vec<ClientId> = v.watching.iter().copied().collect();
@@ -733,10 +750,13 @@ impl App {
         let cameras = self.cameras_apart(&watched);
         let hidden = &self.stage.hidden_cameras;
         self.stage.order.retain(|id| {
+            if is_twitch(*id) {
+                return twitch.contains(id);
+            }
             let shown = !is_camera(*id) || cameras.contains(id) && !hidden.contains(&owner(*id));
             watched.contains(&owner(*id)) && shown
         });
-        for id in watched {
+        for id in watched.into_iter().chain(twitch) {
             if !self.stage.order.contains(&id) {
                 self.stage.order.push(id);
             }
@@ -872,6 +892,7 @@ impl App {
     /// Les partages regardés, dans leur propre fenêtre du système.
     fn ui_stage_window(&mut self, ctx: &egui::Context) {
         let title = match (self.shares().as_slice(), &self.view) {
+            ([id], Some(_)) if is_twitch(*id) => self.tile_name(*id),
             ([id], Some(v)) => tf!("Partage de {}", v.nick(*id)),
             (all, _) => tf!("{} partages d'écran", all.len()),
         };
@@ -890,11 +911,16 @@ impl App {
                 let scale = ctx.pixels_per_point();
                 builder = builder.with_position([p.at[0] as f32 / scale, p.at[1] as f32 / scale]);
             }
-            self.stage.window = Some(Opened { builder, place });
+            self.stage.window = Some(Opened {
+                title: String::new(),
+                builder,
+                place,
+            });
         }
         let Some(opened) = &mut self.stage.window else {
             return;
         };
+        opened.title.clone_from(&title);
         let builder = opened.builder.clone().with_title(&title);
         let place = opened.place.take();
         ctx.show_viewport_immediate(stage_viewport(), builder, |ctx, _| {
@@ -984,7 +1010,7 @@ impl App {
         let at = self.stage.bubble_at.unwrap_or(home);
         let at = at.clamp(screen.min, screen.max.max(screen.min));
         let names: Vec<String> = match &self.view {
-            Some(v) => self.shares().iter().map(|id| v.nick(*id)).collect(),
+            Some(_) => self.shares().iter().map(|id| self.tile_name(*id)).collect(),
             None => return,
         };
         let mut close = false;
@@ -1096,6 +1122,12 @@ impl App {
             })
             .map(|c| (c.id, c.nickname.clone()))
             .collect();
+        let on_air: Vec<(ClientId, String)> = v
+            .clients
+            .values()
+            .filter(|c| v.on_twitch(&c.identity) && !self.twitch.watched.contains(&c.id))
+            .map(|c| (c.id, tf!("{} sur Twitch", c.nickname)))
+            .collect();
         let names: HashMap<ClientId, String> = self
             .stage
             .order
@@ -1167,6 +1199,12 @@ impl App {
                     .clicked()
                 {
                     watch_more.push(*id);
+                }
+            }
+            for (id, name) in &on_air {
+                let b = ui.button(icons::text(icons::LIVE, name));
+                if b.on_hover_text(tr("Regarder aussi ce stream")).clicked() {
+                    self.twitch.watched.insert(*id);
                 }
             }
             for (id, name) in &hidden {
@@ -1350,7 +1388,8 @@ impl App {
         let watching = self
             .view
             .as_ref()
-            .is_some_and(|v| v.watching.contains(&owner(id)));
+            .is_some_and(|v| v.watching.contains(&owner(id)))
+            || is_twitch(id) && self.twitch_tiles().contains(&id);
         let leave = |app: &mut Self| {
             app.stage.fullscreen = None;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
@@ -1372,7 +1411,7 @@ impl App {
             .show(ctx, |ui| {
                 let rect = ui.max_rect();
                 act = self.stage_tile(ui, rect, id, &name, false);
-                if self.settings.stage_glow {
+                if self.settings.stage_glow && !is_twitch(id) {
                     glow(ui.painter(), rect);
                 }
             });
@@ -1393,7 +1432,7 @@ impl App {
     fn ui_floating_camera(&mut self, ctx: &egui::Context, id: ClientId) {
         let tile = id | CAMERA;
         let hidden = self.stage.hidden_cameras.contains(&owner(id));
-        if is_camera(id) || hidden || self.cameras_apart(&[id]).is_empty() {
+        if is_camera(id) || is_twitch(id) || hidden || self.cameras_apart(&[id]).is_empty() {
             return;
         }
         self.refresh_texture(ctx, tile);
@@ -1429,6 +1468,85 @@ impl App {
         }
     }
 
+    /// La tuile d'un stream Twitch : une barre, et le lecteur dessous, que rien
+    /// ne recouvre.
+    fn twitch_tile(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        id: ClientId,
+        name: &str,
+        side: bool,
+    ) -> TileAct {
+        let several = self.stage.order.len() > 1;
+        let full = self.stage.fullscreen == Some(id);
+        let mut act = TileAct::None;
+        let painter = ui.painter().clone();
+        let dark = Color32::from_rgb(24, 24, 27);
+        painter.rect_filled(rect, if full { 0.0 } else { 8.0 }, dark);
+        let bar = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 30.0));
+        let sense = if several && !full {
+            egui::Sense::click_and_drag()
+        } else {
+            egui::Sense::click()
+        };
+        let r = ui.interact(bar, ui.id().with(("stage-tile", id)), sense);
+        if several && !full {
+            r.dnd_set_drag_payload(DragTile(id));
+        }
+        if let Some(d) = r.dnd_release_payload::<DragTile>()
+            && d.0 != id
+        {
+            act = TileAct::Dropped(d.0);
+        }
+        let mut row = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(bar.shrink2(egui::vec2(8.0, 3.0)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        row.set_clip_rect(bar.intersect(ui.clip_rect()));
+        row.visuals_mut().override_text_color = Some(Color32::WHITE);
+        let tint = theme::mix(twitch::PURPLE, Color32::WHITE, 0.3);
+        row.label(icons::text_sized(icons::LIVE, "", 14.0, Some(tint)));
+        let layout = egui::Layout::right_to_left(egui::Align::Center);
+        row.with_layout(layout, |ui| {
+            let mut tool = |icon: &str, tip: &str, does: TileAct| {
+                let text = icons::text_sized(icon, "", 14.0, Some(Color32::WHITE));
+                let b = egui::Button::new(text).small();
+                let b = tinted(ui, true, Color32::TRANSPARENT, b);
+                if b.on_hover_text(tip).clicked() {
+                    act = does;
+                }
+            };
+            tool(
+                icons::CLOSE,
+                tr("Ne plus regarder ce stream"),
+                TileAct::Close,
+            );
+            let (icon, tip) = if full {
+                (icons::FULLSCREEN_EXIT, tr("Quitter le plein écran (Échap)"))
+            } else {
+                (icons::FULLSCREEN, tr("Plein écran"))
+            };
+            tool(icon, tip, TileAct::Fullscreen);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
+            });
+        });
+        let place = rect
+            .with_min_y(bar.bottom())
+            .shrink(if full { 0.0 } else { 3.0 });
+        self.ui_twitch_player(ui, place, owner(id));
+        if matches!(act, TileAct::None) {
+            if r.double_clicked() && several && !full {
+                act = TileAct::Solo;
+            } else if r.clicked() && side {
+                act = TileAct::Front;
+            }
+        }
+        act
+    }
+
     /// Une tuile : l'image du partage, son nom et ses commandes au survol.
     fn stage_tile(
         &mut self,
@@ -1438,6 +1556,9 @@ impl App {
         name: &str,
         side: bool,
     ) -> TileAct {
+        if is_twitch(id) {
+            return self.twitch_tile(ui, rect, id, name, side);
+        }
         let p = pal();
         let mut act = TileAct::None;
         let several = self.stage.order.len() > 1 && self.stage.fullscreen.is_none();
