@@ -500,6 +500,14 @@ body[data-theme="clair"] { --i0: #c62828; --i1: #b85c00; --i2: #8a6d00; --i3: #1
 #bubble { position: fixed; z-index: 15; width: 88px; height: 88px; border-radius: 50%; overflow: hidden; cursor: pointer; background: #000; border: 2.5px solid var(--accent); box-shadow: 0 6px 22px #000a; touch-action: none; user-select: none; -webkit-user-select: none; }
 #bubble:hover, #bubble:focus-visible { border-color: var(--strong); outline: none; }
 #bubble-screen { width: 100%; height: 100%; display: block; pointer-events: none; }
+#self { position: fixed; z-index: 16; right: 10px; bottom: calc(144px + env(safe-area-inset-bottom)); width: 124px; height: 165px; border-radius: 14px; overflow: hidden; background: #000; border: 2px solid var(--accent); box-shadow: 0 6px 22px #000a; touch-action: none; user-select: none; -webkit-user-select: none; }
+#self[hidden] { display: none; }
+html.typing #self { top: 64px; bottom: auto; }
+#self video { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+#self video.mirror { transform: scaleX(-1); }
+#self button { position: absolute; padding: 0; display: grid; place-items: center; border: 0; border-radius: 50%; background: #000a; color: #fff; }
+#self-flip { left: calc(50% - 23px); bottom: 8px; width: 46px; height: 46px; }
+#self-stop { right: 5px; top: 5px; width: 34px; height: 34px; }
 @keyframes wizz { 0%, 100% { transform: translate(0, 0); } 10% { transform: translate(-10px, 4px); } 25% { transform: translate(9px, -5px); } 40% { transform: translate(-8px, -3px); } 55% { transform: translate(7px, 4px); } 70% { transform: translate(-5px, 2px); } 85% { transform: translate(3px, -2px); } }
 body.wizz #app { animation: wizz .6s ease-out; }
 .rail-icon { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; display: block; }

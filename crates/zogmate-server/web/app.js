@@ -2071,7 +2071,9 @@ function moreSheet() {
       ['link', 'Inviter', shareLink], ['tag', 'Copier mon tag', () => $('me-tag').click()],
       ['edit', 'Pseudo', renameDialog], ['settings', 'Réglages', openSettings],
       // Sur téléphone, seul Safari le permet, depuis iOS 27.
-      ...(share || canShare() ? [share ? ['screenStop', 'Arrêter le partage', stopShare] : ['screen', canScreen() ? 'Partager mon écran ou ma webcam' : 'Partager ma webcam', canScreen() ? () => setTimeout(shareMenu) : () => startShare('camera')]] : [])]) {
+      ...(share ? [...(filming() ? [['cameraFlip', backCamera ? 'Caméra selfie' : 'Caméra du dos', flipCamera]] : []), ['screenStop', 'Arrêter le partage', stopShare]]
+        : !canShare() ? [] : canScreen() ? [['screen', 'Partager mon écran ou ma webcam', () => setTimeout(shareMenu)]]
+          : twoCameras() ? [['camera', 'Caméra selfie', () => film(false)], ['cameraFlip', 'Caméra du dos', () => film(true)]] : [['camera', 'Partager ma webcam', () => startShare('camera')]])]) {
       const b = el('button'); b.type = 'button';
       b.append(icon(glyph, 24), el('span', '', label));
       if (n) b.append(el('b', 'badge', String(Math.min(n, 99))));
@@ -5045,6 +5047,41 @@ async function pickCamera() {
     return null;
   }
 }
+// Un téléphone en train de filmer.
+const filming = () => !!share && !!(share.alone || share.cam) && twoCameras();
+function film(back) {
+  if (share) shareCamera(false);
+  backCamera = back;
+  startShare('camera');
+}
+// Ce que filme mon téléphone, avec le bouton qui change de caméra.
+function renderSelf() {
+  const box = $('self'), video = $('self-video'), stream = filming() ? share.cam || share.stream : null;
+  box.hidden = !stream;
+  if (video.srcObject !== stream) { video.srcObject = stream; if (stream) video.play().catch(() => {}); }
+  video.classList.toggle('mirror', !backCamera);
+  const name = backCamera ? 'Passer à la caméra selfie' : 'Passer à la caméra du dos';
+  $('self-flip').title = name;
+  $('self-flip').setAttribute('aria-label', name);
+}
+setIcon($('self-flip'), 'cameraFlip', 24);
+setIcon($('self-stop'), 'close', 20);
+$('self-flip').onclick = () => flipCamera();
+$('self-stop').onclick = () => { if (share && share.cam) shareCamera(false); else stopShare(); };
+// Elle se déplace au doigt, sans sortir de l'écran.
+$('self').addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || e.target.closest('button')) return;
+  const box = $('self'), at = box.getBoundingClientRect();
+  box.setPointerCapture(e.pointerId);
+  box.onpointermove = (m) => {
+    const x = Math.max(4, Math.min(at.left + m.clientX - e.clientX, innerWidth - at.width - 4));
+    const y = Math.max(4, Math.min(at.top + m.clientY - e.clientY, innerHeight - at.height - 4));
+    Object.assign(box.style, { left: `${x}px`, top: `${y}px`, right: 'auto', bottom: 'auto' });
+  };
+  box.onpointerup = box.onpointercancel = () => { box.onpointermove = null; };
+});
+// L'écran a tourné : elle revient dans son coin.
+addEventListener('resize', () => { $('self').style.cssText = ''; });
 // Passe de la caméra selfie à celle du dos, ou l'inverse, sans couper le partage.
 async function flipCamera() {
   const mine = share;
@@ -5087,6 +5124,7 @@ function useStream(stream) {
   share.stream = stream;
   if (old) old.getTracks().forEach((t) => { t.onended = null; t.stop(); });
   track.onended = () => { if (share && share.stream === stream) stopShare(); };
+  renderSelf();
   if ('MediaStreamTrackProcessor' in window) {
     const { readable } = new MediaStreamTrackProcessor({ track });
     share.worker.postMessage({ readable }, [readable]);
@@ -5107,6 +5145,7 @@ async function shareCamera(on) {
     if (share.camVideo) share.camVideo.srcObject = null;
     share.cam = share.camVideo = null;
     share.worker.postMessage({ cam: { place: 'off', size: 'medium' } });
+    renderSelf();
     return;
   }
   if (share.cam) return;
@@ -5116,6 +5155,7 @@ async function shareCamera(on) {
   const track = stream.getVideoTracks()[0];
   share.cam = stream;
   track.onended = () => shareCamera(false);
+  renderSelf();
   share.worker.postMessage({ cam: camOpts() });
   if ('MediaStreamTrackProcessor' in window) {
     const { readable } = new MediaStreamTrackProcessor({ track });
@@ -5210,11 +5250,12 @@ function stopShare() {
   renderShare();
 }
 function renderShare() {
+  renderSelf();
   const b = $('btn-share'), names = share ? audience(S.me) : [];
   b.hidden = !share && !canShare();
   setIcon(b, share ? 'screenStop' : 'screen', 20);
   b.classList.toggle('on', !!share);
-  b.title = !share ? 'Partager son écran ou sa webcam' : names.length ? `Vous partagez votre écran. Regardé par : ${names.join(', ')}` : 'Vous partagez votre écran';
+  b.title = !share ? 'Partager son écran ou sa webcam' : `Vous partagez votre ${share.alone ? 'caméra' : 'écran'}${names.length ? `. Regardé par : ${names.join(', ')}` : ''}`;
 }
 function shareMenu(ev) {
   const r = $('btn-share').getBoundingClientRect();
@@ -5222,13 +5263,13 @@ function shareMenu(ev) {
   openMenu({ clientX: r.left, clientY: r.top }, (m) => {
     const names = share ? audience(S.me) : [];
     m.title(share ? (share.alone ? 'Vous partagez votre caméra' : 'Vous partagez votre écran') : "Partage d'écran", share ? (names.length ? `Regardé par : ${names.join(', ')}` : 'Personne ne regarde pour le moment') : '');
-    if (share && (share.alone || share.cam) && twoCameras()) m.item(backCamera ? 'Passer à la caméra selfie' : 'Passer à la caméra du dos', () => flipCamera(), { icon: 'cameraFlip' });
+    if (filming()) m.item(backCamera ? 'Passer à la caméra selfie' : 'Passer à la caméra du dos', () => flipCamera(), { icon: 'cameraFlip' });
     if (canScreen()) m.item(share ? 'Montrer un autre écran…' : 'Mon écran…', () => startShare(share && share.cam ? 'both' : 'screen'), { icon: 'screen' });
     if (canScreen() && canCamera() && !(share && share.cam)) m.item('Mon écran et ma webcam…', () => (share && !share.alone ? shareCamera(true) : startShare('both')), { icon: 'camera' });
     if (share && share.cam) m.item('Enlever ma webcam', () => shareCamera(false), { icon: 'camera' });
     if (canCamera() && !(share && share.alone)) {
       if (!twoCameras()) m.item('Ma webcam seule', () => startShare('camera'), { icon: 'camera' });
-      else for (const [back, name] of [[false, 'Caméra selfie'], [true, 'Caméra du dos']]) m.item(name, () => { if (share) shareCamera(false); backCamera = back; startShare('camera'); }, { icon: back ? 'cameraFlip' : 'camera' });
+      else for (const [back, name] of [[false, 'Caméra selfie'], [true, 'Caméra du dos']]) m.item(name, () => film(back), { icon: back ? 'cameraFlip' : 'camera' });
     }
     if (share) m.item('Arrêter le partage', () => stopShare(), { icon: 'screenStop', cls: 'danger' });
     if (canCamera() && canScreen() && !(share && share.alone)) {
