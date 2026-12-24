@@ -11,8 +11,8 @@
 
 use crate::conn::{dispatch, store_upload};
 use crate::link::{
-    Link, SHARE_HELLO, SHARE_KEY, SHARE_START, SHARE_STOP, WEB_QUEUE, WEB_SCREEN, WEB_SHARE,
-    WEB_VOICE, WebLink,
+    Link, SHARE_H264, SHARE_HELLO, SHARE_JPEG, SHARE_KEY, SHARE_START, SHARE_STOP, WEB_QUEUE,
+    WEB_SCREEN, WEB_SHARE, WEB_VOICE, WebLink,
 };
 use crate::state::{CLIENT_QUEUE, Server};
 use crate::store;
@@ -56,11 +56,18 @@ pub(crate) fn index_page(head: &str) -> String {
         Some(k) => format!("<meta name=\"zogmate-giphy\" content=\"{k}\">"),
         None => String::new(),
     };
-    INDEX_HTML.replacen("<head>", &format!("<head>\n{head}{giphy}"), 1)
+    let version = concat!(
+        "<meta name=\"zogmate-version\" content=\"",
+        env!("CARGO_PKG_VERSION"),
+        "\">"
+    );
+    INDEX_HTML.replacen("<head>", &format!("<head>\n{head}{version}{giphy}"), 1)
 }
 pub(crate) const STYLE_CSS: &str = include_str!("../web/style.css");
 pub(crate) const WORKLET_JS: &str = include_str!("../web/worklet.js");
 pub(crate) const DESK_JS: &str = include_str!("../web/desk.js");
+/// Textes de la page en anglais.
+pub(crate) const LANG_JS: &str = include_str!("../web/lang.js");
 pub(crate) const SHARE_JS: &str = include_str!("../web/share.js");
 pub(crate) const ICON_PNG: &[u8] = include_bytes!("../web/icon.png");
 
@@ -339,6 +346,16 @@ impl Web {
                     )
                     .await?
                 }
+                ("GET", "/lang.js") => {
+                    respond(
+                        &mut stream,
+                        "200 OK",
+                        "text/javascript; charset=utf-8",
+                        cache,
+                        LANG_JS.as_bytes(),
+                    )
+                    .await?
+                }
                 ("GET", "/share.js") => {
                     respond(
                         &mut stream,
@@ -606,7 +623,7 @@ Sec-WebSocket-Accept: {}\r\n\r\n",
             let mut idle = tokio::time::interval(Duration::from_secs(20));
             let mut last_seen = tokio::time::Instant::now();
             // Partage d'écran de ce navigateur.
-            let (ctrl_tx, mut ctrl_rx) = mpsc::channel::<StreamResponse>(4);
+            let (ctrl_tx, mut ctrl_rx) = mpsc::channel::<StreamResponse>(16);
             let mut sharing: Option<u64> = None;
             let mut picture = BytesMut::new();
             loop {
@@ -620,9 +637,13 @@ Sec-WebSocket-Accept: {}\r\n\r\n",
                         send_timed(&mut ws, Message::binary(bin)).await?;
                     }
                     Some(ask) = ctrl_rx.recv() => {
-                        if ask == StreamResponse::KeyframeRequest {
-                            send_share(&mut ws, SHARE_KEY).await?;
-                        }
+                        let order = match ask {
+                            StreamResponse::KeyframeRequest => SHARE_KEY,
+                            StreamResponse::H264(true) => SHARE_H264,
+                            StreamResponse::H264(false) => SHARE_JPEG,
+                            _ => continue,
+                        };
+                        send_share(&mut ws, order).await?;
                     }
                     _ = close_rx.changed() => {
                         let reason = close_rx.borrow().clone().unwrap_or_default();
@@ -740,6 +761,74 @@ async fn send_json(ws: &mut WebSocketStream<Stream>, msg: &ServerMsg) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Chaque texte de la page passé à `tr` a sa traduction dans `lang.js`.
+    #[test]
+    fn the_page_is_fully_translated() {
+        let keys: std::collections::HashSet<String> = LANG_JS
+            .lines()
+            .filter_map(|l| l.trim().strip_suffix(','))
+            .filter_map(|l| serde_json::from_str::<[String; 2]>(l).ok())
+            .map(|[fr, _]| fr)
+            .collect();
+        assert!(keys.len() > 800);
+        let mut missing = Vec::new();
+        for source in [APP_JS, DESK_JS] {
+            let mut rest = source;
+            while let Some(at) = rest.find("tr") {
+                let before = rest[..at].chars().next_back();
+                rest = &rest[at + 2..];
+                if before.is_some_and(|c| c.is_alphanumeric() || "_$.".contains(c)) {
+                    continue;
+                }
+                let text = rest.strip_prefix('(').unwrap_or(rest);
+                let Some(quote) = text.chars().next().filter(|c| "'\"`".contains(*c)) else {
+                    continue;
+                };
+                if (quote == '`') != (text.len() == rest.len()) {
+                    continue;
+                }
+                if let Some(key) = key_of(&text[1..], quote)
+                    && !keys.contains(&key)
+                {
+                    missing.push(key);
+                }
+            }
+        }
+        assert!(missing.is_empty(), "sans traduction : {missing:#?}");
+    }
+
+    /// La clé d'un texte : chaque `${…}` y devient `{}`.
+    fn key_of(text: &str, quote: char) -> Option<String> {
+        let mut key = String::new();
+        let mut chars = text.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == quote {
+                return Some(key);
+            } else if c == '\\' {
+                key.push(match chars.next()? {
+                    'n' => '\n',
+                    c => c,
+                });
+            } else if quote == '`' && c == '$' && chars.peek() == Some(&'{') {
+                key.push_str("{}");
+                let mut depth = 0;
+                for c in chars.by_ref() {
+                    match c {
+                        '{' => depth += 1,
+                        '}' => depth -= 1,
+                        _ => {}
+                    }
+                    if depth == 0 {
+                        break;
+                    }
+                }
+            } else {
+                key.push(c);
+            }
+        }
+        None
+    }
 
     #[test]
     fn decodes_percent_encoding() {

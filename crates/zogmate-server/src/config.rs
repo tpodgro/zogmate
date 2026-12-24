@@ -23,8 +23,10 @@ pub struct Config {
     pub max_connections_per_ip: u32,
     /// Taille maximale d'un fichier envoyé, en Mo (0 = illimité).
     pub max_file_mb: u64,
-    /// Nombre de messages d'historique conservés par canal.
+    /// Nombre de messages conservés par canal, et dans l'onglet Global.
     pub history_size: usize,
+    /// Nombre de sauvegardes quotidiennes gardées (0 = aucune sauvegarde).
+    pub backups: usize,
     /// Ouvre automatiquement le port sur la box (UPnP, NAT-PMP). Inutile sur un VPS.
     pub upnp: bool,
     /// Cherche l'adresse publique à communiquer (une requête STUN au démarrage).
@@ -122,7 +124,8 @@ impl Default for Config {
             max_clients: 0,
             max_connections_per_ip: 0,
             max_file_mb: 0,
-            history_size: 100,
+            history_size: 2000,
+            backups: 7,
             upnp: true,
             public_ip_lookup: true,
             twitch_lookup: true,
@@ -160,6 +163,8 @@ const HEADER: &str = "\
 #   web_cert / web_key              certificat PEM (Let's Encrypt) pour le client web
 #   public_ip_lookup = true         affiche l'adresse publique (requête STUN)
 #   twitch_lookup = true            signale les chaînes Twitch en direct
+#   history_size = 2000             messages gardés par canal
+#   backups = 7                     sauvegardes quotidiennes gardées, 0 = aucune
 #
 # Un canal peut avoir : topic, parent (nom d'un canal déclaré avant),
 # password, max_clients, open_listen (écoute ouverte), text_only (canal textuel).
@@ -172,10 +177,15 @@ impl Config {
         if path.exists() {
             let text = std::fs::read_to_string(path)
                 .with_context(|| format!("lecture de {}", path.display()))?;
-            let cfg: Config =
+            let mut cfg: Config =
                 toml::from_str(&text).with_context(|| format!("erreur dans {}", path.display()))?;
             if cfg.channels.is_empty() {
                 anyhow::bail!("la configuration doit déclarer au moins un canal");
+            }
+            // L'ancienne valeur par défaut, écrite d'office dans le fichier : ce
+            // n'était pas un choix.
+            if cfg.history_size == 100 {
+                cfg.history_size = Config::default().history_size;
             }
             Ok(cfg)
         } else {

@@ -198,6 +198,7 @@ impl Calls {
                     web: false,
                     announce: false,
                     history_size: 0,
+                    backups: 0,
                     channels: vec![ChannelConfig {
                         name: "Appel".into(),
                         topic: String::new(),

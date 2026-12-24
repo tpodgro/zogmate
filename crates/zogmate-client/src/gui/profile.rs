@@ -208,7 +208,7 @@ impl App {
 
     /// Donne mon profil au serveur courant, s'il ne l'a pas déjà.
     pub(super) fn send_profile(&mut self) {
-        let Some(v) = self.view.as_ref().filter(|v| v.social) else {
+        let Some(v) = &self.view else {
             return;
         };
         if !self.settings.profile_set {
@@ -272,8 +272,7 @@ impl App {
         let p = pal();
         let here = v.clients.values().find(|c| c.identity == card.identity);
         // Le temps d'inactivité se met à jour tant que la carte est ouverte.
-        if v.social
-            && let Some(c) = here
+        if let Some(c) = here
             && self.profile.asked.is_none_or(|t| t.elapsed() > REFRESH)
         {
             self.send(ClientMsg::GetPresence { client: c.id });
@@ -588,16 +587,6 @@ impl App {
         });
         ui.add_space(10.0);
         self.ui_twitch_settings(ui);
-        if self.view.as_ref().is_some_and(|v| !v.social) {
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new(tr(
-                    "Ce serveur utilise une version de Zogmate sans profils : il faut qu'il passe à la 0.13.",
-                ))
-                .color(p.dim)
-                .small(),
-            );
-        }
         if save {
             self.settings.about = zogmate_proto::clean_text(&draft, zogmate_proto::MAX_ABOUT);
         } else {

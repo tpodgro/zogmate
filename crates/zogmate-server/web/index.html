@@ -68,6 +68,7 @@
       <div id="tabs" role="tablist"></div>
       <span id="topic" class="muted small clip"></span>
       <button id="btn-mic2" class="ghost"></button>
+      <button id="btn-find" class="ghost" title="Rechercher dans les messages" hidden></button>
       <button id="btn-info" class="ghost" title="Description et bannière"></button>
       <button id="btn-people" class="ghost" title="Membres et amis"></button>
     </div>
@@ -85,7 +86,7 @@
       <textarea id="chat-input" rows="1" maxlength="8000" autocomplete="off" placeholder="Envoyer un message"></textarea>
       <button type="button" id="btn-emoji" class="ghost" title="Émojis et GIF"></button>
       <button type="button" id="btn-style" class="ghost" title="Mise en forme"></button>
-      <button type="button" id="btn-marks" class="ghost" title="Message éphémère ou sensible" hidden></button>
+      <button type="button" id="btn-marks" class="ghost" title="Message éphémère ou sensible"></button>
       <button id="btn-send" type="submit" title="Envoyer (Entrée)"></button>
     </form>
   </main>
@@ -134,6 +135,7 @@
 <div id="toasts"></div>
 <div id="drop" hidden><div class="drop-frame"><div class="drop-icon"></div><div id="drop-title"></div><div id="drop-sub"></div></div></div>
 <div id="drag-ghost" hidden></div>
+<script src="lang.js"></script>
 <script src="emoji.js"></script>
 <script src="app.js"></script>
 <script src="desk.js"></script>

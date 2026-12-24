@@ -1,7 +1,8 @@
 // Partage d'écran depuis le navigateur, dans un fil à part : l'onglet de
 // Zogmate est souvent caché pendant qu'on partage autre chose, et le
 // navigateur y ralentit alors tout le reste. Même principe que `screen.rs` de
-// l'application : seules les zones qui ont changé partent, en JPEG.
+// l'application : en H.264 si tous ceux qui regardent savent le lire, sinon
+// seules les zones qui ont changé partent, en JPEG.
 'use strict';
 const TILE = 64;
 const CHUNK = 32 * 1024;      // la voix passe entre deux morceaux d'image
@@ -13,6 +14,9 @@ let reader = null, latest = null; // la dernière image capturée, pas encore en
 let watched = false, key = false, rough = 0, running = false, generation = 0;
 let prev = null, width = 0, height = 0, canvas = null, ctx = null;
 let onRoom = null, onFrame = null;
+// H.264 : permis par le serveur, l'encodeur, ce qu'il a sorti et pas encore envoyé.
+let video = false, noVideo = false, coder = null, coderFor = '', ready = [], posting = false, stamp = 0, share = 1, lightAt = 0;
+let settle = 0; // images encore à envoyer après le dernier mouvement : elles s'affinent
 // L'écran seul, puis la feuille envoyée quand une webcam l'accompagne.
 let base = null, bctx = null, screenW = 0, screenH = 0;
 let cam = { place: 'off', size: 'medium' }, camLatest = null, camGen = 0, camReading = false;
@@ -31,6 +35,7 @@ onmessage = ({ data }) => {
   if ('direct' in data) { generation++; reader = null; }
   if ('watched' in data) watched = data.watched;
   if (data.key) key = true;
+  if ('video' in data && data.video !== video) { video = data.video; prev = null; key = true; stopCoder(); }
   if ('frame' in data && onFrame) onFrame(data);
   if ('room' in data && onRoom) onRoom(data.room);
   if (!running) { running = true; loop(); }
@@ -88,11 +93,14 @@ async function step() {
   if (!latest && rough && now - rough > 1200) { quality = max; key = true; rough = 0; }
   // La webcam bouge tout le temps : 25 images par seconde au plus.
   const moved = !!camLatest && now - camAt > 40;
-  if (!latest && !(key && base) && !(moved && base)) return;
+  const refine = coder && settle > 0 && base;
+  if (!latest && !(key && base) && !(moved && base) && !refine) return;
+  settle = latest || moved ? 12 : settle - 1;
   if (latest) {
     const w0 = latest.displayWidth || latest.width, h0 = latest.displayHeight || latest.height;
     const scale = opts.height ? Math.min(1, opts.height / h0) : 1;
-    const w = Math.max(2, Math.round(w0 * scale)), h = Math.max(2, Math.round(h0 * scale));
+    // Toujours pair : la vidéo ne connaît que ça.
+    const w = Math.max(2, Math.round(w0 * scale / 2) * 2), h = Math.max(2, Math.round(h0 * scale / 2) * 2);
     if (!base || w !== screenW || h !== screenH) {
       screenW = w; screenH = h;
       base = new OffscreenCanvas(w, h);
@@ -104,6 +112,7 @@ async function step() {
   }
   if (moved) { drawCam(); camAt = now; }
   compose();
+  if (video && !noVideo && width >= 16 && height >= 16 && await encodeVideo()) { prev = null; return; }
   const image = ctx.getImageData(0, 0, width, height);
   const cur = new Uint32Array(image.data.buffer);
   const full = key || !prev;
@@ -132,7 +141,7 @@ function drawCam() {
   const w0 = camLatest.displayWidth || camLatest.width, h0 = camLatest.displayHeight || camLatest.height;
   let h = Math.min(h0, CAM_HEIGHT[cam.size]), w = h * w0 / h0;
   if (cam.place !== 'apart') { w = screenW * CAM_PART[cam.size]; h = Math.min(w * h0 / w0, screenH * 0.6); w = h * w0 / h0; }
-  w = Math.max(2, Math.round(w)); h = Math.max(2, Math.round(h));
+  w = Math.max(2, Math.round(w / 2) * 2); h = Math.max(2, Math.round(h / 2) * 2);
   if (!camCanvas || camCanvas.width !== w || camCanvas.height !== h) camCanvas = new OffscreenCanvas(w, h);
   camCanvas.getContext('2d', { alpha: false }).drawImage(camLatest, 0, 0, w, h);
   keepCam(null);
@@ -160,6 +169,60 @@ function compose() {
   ctx.clip();
   ctx.drawImage(camCanvas, x, y);
   ctx.restore();
+}
+
+// Même débit que l'application (`h264.rs`) : environ 6 Mbit/s en 1080p à 30 images.
+function bitrate() {
+  const full = width * height * 30 * (opts.fps / 30) ** 0.6 * 0.1;
+  return Math.round(Math.min(2e7, Math.max(8e5, full)) * share);
+}
+function stopCoder() {
+  if (coder && coder.state !== 'closed') coder.close();
+  coder = null; coderFor = ''; ready = [];
+}
+// Vrai si l'image est partie, ou passée exprès, en H.264.
+async function encodeVideo() {
+  const wanted = `${width}x${height}x${opts.fps}x${share}`;
+  if (wanted !== coderFor) {
+    const blocks = Math.ceil(width / 16) * Math.ceil(height / 16);
+    const level = blocks <= 3600 ? '1f' : blocks <= 8192 ? '2a' : '33'; // 720p, 1080p, 4K
+    const config = { codec: `avc1.42e0${level}`, width, height, bitrate: bitrate(), framerate: opts.fps, latencyMode: 'realtime', avc: { format: 'annexb' } };
+    const able = 'VideoEncoder' in self && (await VideoEncoder.isConfigSupported(config).catch(() => ({}))).supported;
+    if (!able) { noVideo = true; key = true; stopCoder(); return false; }
+    if (!coder) {
+      const mine = coder = new VideoEncoder({
+        output: (chunk) => {
+          if (coder !== mine) return;
+          const data = new Uint8Array(chunk.byteLength);
+          chunk.copyTo(data);
+          ready.push(pack([[0, 0, width, height]], [data], chunk.type === 'key', 4));
+          postAll();
+        },
+        error: (e) => { postMessage({ error: String(e && e.message || e) }); if (coder === mine) { noVideo = true; key = true; stopCoder(); } },
+      });
+    }
+    coder.configure(config);
+    coderFor = wanted; key = true;
+  }
+  // L'envoi ou l'encodeur ne suit pas : cette image est sautée.
+  if (coder.encodeQueueSize > 1 || ready.length > 1) { settle = 12; lighten(); return true; }
+  const frame = new VideoFrame(canvas, { timestamp: stamp += Math.round(1e6 / opts.fps) });
+  coder.encode(frame, { keyFrame: key });
+  frame.close();
+  key = false;
+  if (share < 1 && performance.now() - lightAt > 15000) { share = Math.min(1, share * 1.6); lightAt = performance.now(); }
+  return true;
+}
+// La connexion ne suit pas : des images plus légères, au plus une fois par seconde.
+function lighten() {
+  if (performance.now() - lightAt < 1000 || share <= 0.15) return;
+  share = Math.max(0.15, share * 0.6); lightAt = performance.now();
+}
+async function postAll() {
+  if (posting) return;
+  posting = true;
+  while (ready.length) await post(ready.shift());
+  posting = false;
 }
 
 function strips() {
@@ -199,7 +262,7 @@ function differs(a, b, x, y, w, h) {
 
 // La trame du protocole : [longueur u32][drapeaux][ScreenFrame en postcard], puis
 // la place de la webcam si elle est à part.
-function pack(rects, parts, full) {
+function pack(rects, parts, full, flags = 0) {
   const size = parts.reduce((n, p) => n + p.length + 24, 64);
   const out = new Uint8Array(size);
   let at = 5;
@@ -208,11 +271,14 @@ function pack(rects, parts, full) {
   rects.forEach((r, i) => { r.forEach(put); put(parts[i].length); out.set(parts[i], at); at += parts[i].length; });
   if (pane) pane.forEach(put);
   new DataView(out.buffer).setUint32(0, at - 5, true);
-  out[4] = (full ? 1 : 0) | (pane ? 2 : 0);
+  out[4] = (full ? 1 : 0) | (pane ? 2 : 0) | flags;
   return out.subarray(0, at);
 }
 
-async function post(frame) {
+// Une image à la fois, quel que soit son format.
+let posted = Promise.resolve();
+const post = (frame) => (posted = posted.then(() => postNow(frame)));
+async function postNow(frame) {
   for (let at = 0; at < frame.length; at += CHUNK) {
     while ((await room()) > WAITING) await sleep(6);
     const part = frame.subarray(at, at + CHUNK), msg = new Uint8Array(2 + part.length);

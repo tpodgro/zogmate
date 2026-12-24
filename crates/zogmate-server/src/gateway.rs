@@ -21,7 +21,7 @@
 use crate::names;
 use crate::visitor::{self, parse_address};
 use crate::web::{
-    APP_JS, DESK_JS, EMOJI_JS, ICON_PNG, PAGE_CSP, SECURITY_HEADERS, SHARE_JS, STYLE_CSS,
+    APP_JS, DESK_JS, EMOJI_JS, ICON_PNG, LANG_JS, PAGE_CSP, SECURITY_HEADERS, SHARE_JS, STYLE_CSS,
     WORKLET_JS, index_page,
 };
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -503,6 +503,16 @@ impl Gateway {
                     "text/javascript; charset=utf-8",
                     cache,
                     DESK_JS.as_bytes(),
+                )
+                .await
+            }
+            "/app/lang.js" if get => {
+                respond(
+                    &mut stream,
+                    "200 OK",
+                    "text/javascript; charset=utf-8",
+                    cache,
+                    LANG_JS.as_bytes(),
                 )
                 .await
             }

@@ -152,8 +152,8 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   votre stream dans Zogmate, un ou plusieurs à la fois, avec les partages
   d'écran. C'est le lecteur officiel de Twitch, muet au départ : le serveur ne
   transporte pas la vidéo.
-- **Partage d'écran** : choisissez un écran ou une seule application, avec
-  un aperçu de chacun. Le son suit ce choix : tout le son du PC pour un écran,
+- **Partage d'écran** : en vidéo H.264, avec le son en stéréo. Choisissez un écran
+  ou une seule application, avec un aperçu de chacun. Le son suit ce choix : tout le son du PC pour un écran,
   celui de l'application ou de tout le PC pour une application (Windows). Vous
   êtes prévenu si aucun son n'est capté, et vous décidez si ceux qui regardent
   d'un autre canal entendent aussi les voix du vôtre. Le crayon
@@ -172,7 +172,13 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   quelques secondes pour repousser, puis se met à jour et se relance. La
   version du Microsoft Store est mise à jour par le Store.
 - **Français et anglais** : l'application et l'installeur prennent la langue
-  du système, modifiable dans les réglages.
+  du système, la page web celle du navigateur, modifiable dans les réglages.
+- **Rechercher dans les messages** : la loupe du tchat (ou Ctrl+F dans
+  l'application) cherche dans Global et dans les canaux que vous pouvez lire, sans
+  tenir compte des accents. Un clic mène au message. En remontant une discussion,
+  les messages plus anciens arrivent tout seuls.
+- **Signaler un problème** (Réglages) : Zogmate prépare un rapport sur votre
+  appareil. Rien n'est envoyé : vous le relisez, puis vous le transmettez vous-même.
 - **Règles et modération** : règlement à accepter en entrant, rôles
   (membre, modérateur, administrateur), expulsion, bannissement temporaire ou
   définitif, déplacement d'utilisateurs. L'administrateur règle tout depuis
@@ -221,8 +227,8 @@ utilisateur, sans droits d'administrateur, et crée les raccourcis. Si une
 ancienne version se trouve dans « Program Files », Windows demande une dernière
 fois votre accord pour la retirer.
 
-L'installeur et la version portable ne sont pas signés (un certificat coûte
-plusieurs centaines d'euros, pour un logiciel gratuit) : Windows SmartScreen peut afficher
+L'installeur n'est pas signé (un certificat coûte plusieurs centaines d'euros,
+pour un logiciel gratuit) : Windows SmartScreen peut afficher
 « Windows a protégé votre ordinateur ». Cliquez sur *Informations
 complémentaires* puis *Exécuter quand même*.
 
@@ -420,8 +426,16 @@ pour toutes les options : nom, règlement, mot de passe, canaux, permissions des
 membres, limites. **Par défaut il n'y a aucune limite** de places ni de taille
 de fichier ; vous pouvez en fixer si votre serveur est public.
 
-Sauvegardez le dossier `zogmate-data` : il contient l'identité du serveur,
-les rôles, les bannissements, l'historique et les fichiers.
+Le serveur garde 2 000 messages par canal (`history_size`). Un message supprimé
+l'est pour de bon, avec son fichier.
+
+Il fait aussi **une sauvegarde par jour** de son identité, des rôles, des
+bannissements, des canaux et de l'historique, dans `zogmate-data/backups`, et garde
+les sept dernières (`backups`). Pour en remettre une en place, arrêtez le serveur et
+lancez `zogmate-server --restore` (la dernière) ou `--restore 2026-12-24`.
+
+Ces sauvegardes sont sur le même disque et ne contiennent pas les fichiers
+envoyés : copiez de temps en temps le dossier `zogmate-data` ailleurs.
 
 ## Rôles
 
@@ -444,7 +458,6 @@ regarder un écran, poker, changer de pseudo, déplacer, expulser, rendre muet,
 
 « Dupliquer » crée un rôle supplémentaire (vingt au plus) à partir d'un rôle
 membre ou modérateur, avec sa couleur et ses permissions, à modifier ensuite.
-Une application plus ancienne que la 0.13 affiche le rôle d'origine.
 
 Chaque rôle a une force pour déplacer, une pour expulser et une pour bannir,
 ainsi qu'une protection, de 0 à 100. Une action n'est possible que si la force
@@ -502,7 +515,7 @@ Clic droit sur un utilisateur ou un canal pour agir.
 |---|---|
 | Serveur, 6 personnes dont 2 navigateurs, voix + partage d'écran | **8 Mo de RAM**, CPU négligeable |
 | Cœur du client (voix + réseau, sans fenêtre) | 7 à 10 Mo |
-| Installeur Windows | 10 Mo |
+| Installeur Windows | 13 Mo |
 | Serveur (binaire) | 5 Mo |
 
 Le serveur ne décode jamais l'audio ni l'image : il relaie des paquets.
@@ -556,7 +569,8 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   par la carte graphique (jeux en plein écran) peuvent donner une image noire
   en partage d'application : partagez alors l'écran.
 - Le son d'un partage est capté sous Windows 10 (version 2004) ou plus récent,
-  et diffusé en mono. Sous Linux le partage se fait sans le son.
+  et diffusé en stéréo (en mono pour une version plus ancienne que la 0.22). Sous
+  Linux le partage se fait sans le son.
 - Mes appareils : essayé sur un annuaire de test local. Avec le même compte
   sur deux appareils allumés en même temps, l'appel direct d'un ami arrive
   sur celui qui s'est annoncé en dernier.
@@ -577,7 +591,7 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - Client web : essayé avec Chrome. La voix passe par TCP (WebSocket), donc un
   peu plus sensible aux pertes réseau que l'application. Le navigateur peut
   regarder un partage d'écran à la fois. Partager le sien demande un serveur
-  0.17.1 ou plus récent. La page web est en français uniquement.
+  0.17.1 ou plus récent.
 - Amis : pas de serveur central, donc la présence d'un ami n'est visible que
   sur le serveur où vous êtes connecté. Hors de là, Zogmate indique le dernier
   serveur où il a été vu. Une demande d'ami se fait entre deux personnes
@@ -594,16 +608,9 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   chaque réglage prend une voix différente du système quand il en a
   plusieurs (sous Windows, les voix récentes comme Hortense, Julie et Paul
   comptent), et sinon change nettement la hauteur et le débit.
-- Réactions, chuchotement et écoute ouverte demandent un serveur 0.11 ou
-  plus récent. L'application se connecte toujours aux serveurs 0.10, sans
-  ces trois fonctions.
-- Modifier un message, changer de pseudo en restant connecté, lire un canal
-  sans y entrer, épingler, citer, les canaux textuels et les bannières
-  demandent un serveur 0.12 ou plus récent. Une application plus ancienne se
-  connecte toujours à un serveur 0.12, sans ces fonctions.
-- Profils, descriptions de canal, rôles dupliqués, « Ne pas
-  déranger », verrouillage et canal AFK demandent un serveur 0.13 ou plus
-  récent.
+- Une application ou un serveur plus anciens que la 0.17 ne se connectent plus : il
+  faut les mettre à jour. Entre deux versions acceptées, chacune ne montre que ce que
+  l'autre comprend.
 - Les droits précis, les canaux privés avec invités et exclus, les
   administrateurs de canal et « Rendre muet » demandent un serveur 0.18 ou plus
   récent.
@@ -612,25 +619,9 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   reconnexion marchent avec tous les serveurs.
 - Le silence pendant un plein écran n'existe que dans l'application Windows :
   un navigateur ne voit pas les autres applications.
-- Messages éphémères et sensibles, canaux sans messages ou sans voix, et
-  streams regardés depuis un autre canal demandent un serveur 0.14 ou plus
-  récent. Une application plus ancienne ne reçoit pas les contenus sensibles :
-  elle lit qu'il faut se mettre à jour.
-- Être prévenu d'un tag dans un canal qu'on ne lit pas demande un serveur
-  0.14 ou plus récent. Une application plus ancienne affiche les marques de
-  mise en forme (`**`, `>`…) telles quelles.
 - Un message éphémère disparaît du serveur et des écrans, mais personne ne
   peut empêcher quelqu'un de l'avoir copié, photographié ou enregistré avant.
   « Sensible » cache un contenu à l'affichage : le serveur, lui, le connaît.
-- Sondages, évènements et partage gardé en changeant de canal demandent un
-  serveur 0.16 ou plus récent. Une application plus ancienne lit un résumé du
-  sondage ou de l'évènement, sans pouvoir répondre.
-- Les messages de plus de 2 000 caractères demandent un serveur 0.17 ou plus
-  récent. Les couleurs s'affichent à partir de l'application 0.17 : une plus
-  ancienne montre leurs marques (`[c=red]`…) telles quelles.
-- Voir qui regarde un partage d'écran demande un serveur 0.15 ou plus récent.
-  Le soundboard des versions 0.13 et 0.14 n'existe plus : un serveur 0.15 le
-  coupe aussi pour les applications plus anciennes.
 - Overlay : il n'existe que dans l'application (Windows, et Linux avec X11 ou
   XWayland). Un jeu en plein écran exclusif le cache ; en plein écran fenêtré
   ou sans bordure, il reste visible.
@@ -643,9 +634,11 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - Partage d'écran : la résolution et le nombre d'images par seconde sont
   choisis par celui qui partage. Ceux qui regardent ont le plein écran, le
   volume et la fermeture, mais reçoivent tous le même flux.
-- Le partage d'écran envoie les zones modifiées en JPEG : excellent pour un
-  bureau, du code ou un document, plus gourmand qu'un codec vidéo pour un jeu
-  ou un film en plein écran.
+- Le partage d'écran passe en vidéo H.264 quand toutes les personnes qui regardent la
+  lisent (version 0.22 ou plus récente, ou un navigateur qui sait la décoder). Sinon,
+  il envoie les zones modifiées en JPEG, plus gourmand pour un jeu ou un film.
+- Recherche, messages plus anciens et H.264 demandent un serveur 0.22 ou plus récent.
+  La recherche ne couvre pas les messages privés, que le serveur ne garde pas.
 - La barre de titre colorée demande Windows 11 ; sous Windows 10 elle passe
   seulement en sombre ou clair. Le collage d'image par Ctrl+V est géré sous
   Windows ; ailleurs, passez par le bouton « + » du tchat.
@@ -664,8 +657,9 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 
 ## Feuille de route
 
-- [ ] Codec vidéo (H.264 / AV1) pour le partage d'écran, son du partage en stéréo
-- [ ] Client web en anglais, plusieurs partages à la fois dans le navigateur
+- [x] Codec vidéo H.264 pour le partage d'écran, son du partage en stéréo
+- [x] Client web en anglais
+- [ ] Plusieurs partages à la fois dans le navigateur
 - [ ] Voix du navigateur en WebTransport (UDP)
 - [ ] Annuaire optionnel pour voir ses amis en ligne sur tous les serveurs
 - [ ] Certificat Let's Encrypt automatique pour le client web
@@ -679,9 +673,9 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 
 - Tous les fichiers publiés, paquet du Microsoft Store compris, sont fabriqués
   par GitHub Actions à partir de ce dépôt (`.github/workflows/release.yml`),
-  jamais sur un poste personnel.
-- La version du Microsoft Store est signée par Microsoft. L'installeur et la
-  version portable ne sont pas signés ; GitHub affiche l'empreinte SHA-256 de
+  jamais sur un poste personnel, et seulement si tous les tests passent.
+- La version du Microsoft Store est signée par Microsoft. L'installeur n'est
+  pas signé ; GitHub affiche l'empreinte SHA-256 de
   chaque fichier sur la page des versions.
 - Toute contribution extérieure est relue avant d'être fusionnée.
 - Aucune télémétrie. Détail dans [PRIVACY.md](PRIVACY.md).

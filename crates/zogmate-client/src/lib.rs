@@ -6,6 +6,7 @@ pub mod camera;
 mod dsp;
 pub mod friendcode;
 pub mod giphy;
+mod h264;
 mod jitter;
 pub mod mic;
 pub mod net;

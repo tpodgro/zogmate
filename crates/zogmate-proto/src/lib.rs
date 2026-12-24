@@ -20,23 +20,16 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 19;
-/// Plus ancienne version encore acceptée. Une version ne fait qu'ajouter des
-/// messages à la fin des énumérations : la 9 les réactions, le chuchotement
-/// et l'écoute ouverte ; la 10 la modification des messages et du pseudo, les
-/// messages épinglés, la lecture d'un canal sans y entrer, les canaux
-/// textuels et les bannières ; la 11 les profils, la description des canaux
-/// et le soundboard ; la 12 les canaux sans messages ou sans voix et les
-/// partages d'écran regardés depuis un autre canal ; la 13 la liste de ceux
-/// qui regardent un partage ; la 14 les sondages, les évènements, et un partage
-/// d'écran qui continue quand on change de canal ; la 15 des messages plus
-/// longs ; la 16 les droits précis des rôles et l'accès réglé canal par
-/// canal ; la 17 les icônes des rôles, la couleur des pseudos et les
-/// pastilles ; la 18 les voix du canal jointes à un partage d'écran ;
-/// la 19 les chaînes Twitch. Le serveur n'envoie à un client que ce qu'il
-/// comprend, et un client refusé par un serveur plus ancien se reconnecte avec
-/// la version d'avant.
-pub const MIN_PROTOCOL_VERSION: u32 = 8;
+pub const PROTOCOL_VERSION: u32 = 20;
+/// Plus ancienne version encore acceptée, celle de Zogmate 0.17. Une version ne
+/// fait qu'ajouter des messages à la fin des énumérations : la 16 les droits
+/// précis des rôles et l'accès réglé canal par canal ; la 17 les icônes des
+/// rôles, la couleur des pseudos et les pastilles ; la 18 les voix du canal
+/// jointes à un partage d'écran ; la 19 les chaînes Twitch ; la 20 la recherche,
+/// l'historique remonté à la demande et les partages d'écran en H.264. Le serveur
+/// n'envoie à un client que ce qu'il comprend, et un client refusé par un serveur
+/// plus ancien se reconnecte avec la version d'avant.
+pub const MIN_PROTOCOL_VERSION: u32 = 15;
 /// Nombre maximal d'émojis différents en réaction à un même message.
 pub const MAX_REACTIONS: usize = 20;
 /// Taille maximale d'une réaction (un émoji, octets UTF-8).
@@ -69,8 +62,8 @@ pub const MAX_CLIENT_FRAME: usize = 64 * 1024;
 pub const MAX_HELLO_FRAME: usize = 16 * 1024;
 /// Longueur d'un message du tchat, en caractères.
 pub const MAX_CHAT: usize = 8000;
-/// Celle qu'accepte un serveur d'avant la version 15.
-pub const MAX_CHAT_OLD: usize = 2000;
+/// Longueur d'une recherche dans les messages, en caractères.
+pub const MAX_SEARCH: usize = 100;
 
 pub mod card;
 pub mod format;
@@ -503,7 +496,7 @@ pub struct ClientInfo {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum ChatTarget {
-    /// Tout le serveur (non archivé).
+    /// Tout le serveur (archivé dans l'historique).
     Server,
     /// Un canal (archivé dans l'historique).
     Channel(ChannelId),
@@ -672,23 +665,6 @@ pub fn sanitize_role_icons(list: Vec<(RoleKey, String)>) -> Vec<(RoleKey, String
         })
         .take(MAX_CUSTOM_ROLES + 3)
         .collect()
-}
-
-/// Son du soundboard, retiré en 0.15 : le type reste pour que les versions
-/// d'avant et d'après se comprennent.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct CustomSound {
-    pub id: u32,
-    pub name: String,
-    pub emoji: String,
-    pub file: FileInfo,
-}
-
-/// Un son du soundboard (retiré en 0.15, voir [`CustomSound`]).
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
-pub enum SoundRef {
-    Builtin(u8),
-    Custom(u32),
 }
 
 /// Caractères invisibles qui trompent l'œil : ils inversent le sens de lecture
@@ -1113,21 +1089,11 @@ pub enum ClientMsg {
         channel: ChannelId,
         about: String,
     },
-    /// Les quatre messages du soundboard, retiré en 0.15 : refusés.
-    PlaySound {
-        sound: SoundRef,
-    },
-    AddSound {
-        name: String,
-        emoji: String,
-        file: String,
-    },
-    RemoveSound {
-        id: u32,
-    },
-    SetSoundboard {
-        enabled: bool,
-    },
+    /// Places de messages retirés : l'ordre des suivants ne doit pas changer.
+    Retired1,
+    Retired2,
+    Retired3,
+    Retired4,
     /// Remplace la liste des rôles ajoutés (administrateur).
     SetCustomRoles {
         roles: Vec<CustomRole>,
@@ -1204,6 +1170,21 @@ pub enum ClientMsg {
     // ---- Protocole 19 ----
     /// Ma chaîne Twitch, ou son adresse (vide = aucune).
     SetTwitch(String),
+    // ---- Protocole 20 ----
+    /// Cherche des mots dans les messages d'un canal, ou de tout ce que je peux
+    /// lire (`None`). `before` : la suite d'une recherche, plus ancienne.
+    Search {
+        text: String,
+        channel: Option<ChannelId>,
+        before: Option<u64>,
+    },
+    /// Demande les messages d'avant `before`, d'un canal ou de l'onglet Global.
+    LoadOlder {
+        channel: Option<ChannelId>,
+        before: u64,
+    },
+    /// Je sais afficher les partages d'écran en H.264.
+    CanH264(bool),
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -1368,17 +1349,13 @@ pub enum ServerMsg {
         channel: ChannelId,
         about: String,
     },
-    /// Soundboard, retiré en 0.15 : toujours coupé et vide. Marque la fin de ce
-    /// qui décrit le serveur à la connexion.
-    Soundboard {
-        enabled: bool,
-        sounds: Vec<CustomSound>,
+    /// Fin de ce qui décrit le serveur à la connexion. Les deux zéros sont ce
+    /// qu'attendent les versions 15 à 19.
+    Described {
+        reserved: [u8; 2],
     },
-    /// N'est plus envoyé depuis la 0.15.
-    SoundPlayed {
-        from: ClientId,
-        sound: SoundRef,
-    },
+    /// Place d'un message retiré.
+    Retired1,
     /// Réponse à `SetWhisper` : mes chuchotements vont maintenant à cette
     /// personne.
     WhisperTo {
@@ -1442,6 +1419,20 @@ pub enum ServerMsg {
     Twitch(Vec<TwitchLink>),
     /// Chaînes en direct parmi celles des personnes connectées (liste complète).
     TwitchLive(Vec<String>),
+    // ---- Protocole 20 ----
+    /// Messages plus anciens d'un canal ou de l'onglet Global (`None`), du plus
+    /// ancien au plus récent. `more` : il y en a encore avant.
+    Older {
+        channel: Option<ChannelId>,
+        messages: Vec<ChatMessage>,
+        more: bool,
+    },
+    /// Réponse à `Search`, du plus récent au plus ancien.
+    SearchResults {
+        text: String,
+        messages: Vec<ChatMessage>,
+        more: bool,
+    },
 }
 
 // ---------------------------------------------------------------------------
@@ -1476,6 +1467,8 @@ pub enum StreamResponse {
     Error {
         message: String,
     },
+    /// Tous ceux qui regardent savent-ils lire le H.264 ? Protocole 20.
+    H264(bool),
 }
 
 /// En-tête d'un flux unidirectionnel serveur → spectateur.
@@ -1484,7 +1477,8 @@ pub struct ScreenStreamHeader {
     pub sharer: ClientId,
 }
 
-/// Rectangle d'image encodé en JPEG.
+/// Rectangle d'image encodé en JPEG. Avec [`SCREEN_FLAG_H264`], un seul
+/// rectangle couvre l'image et porte à la place une image H.264 (Annexe B).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ScreenRect {
     pub x: u16,
@@ -1528,6 +1522,8 @@ impl CameraPane {
 pub const SCREEN_FLAG_KEYFRAME: u8 = 1;
 /// Un `CameraPane` suit l'image.
 pub const SCREEN_FLAG_CAMERA: u8 = 2;
+/// L'image est en H.264.
+pub const SCREEN_FLAG_H264: u8 = 4;
 /// Taille max d'une trame d'écran encodée.
 pub const MAX_SCREEN_FRAME: usize = 16 * 1024 * 1024;
 
@@ -1536,10 +1532,14 @@ pub const MAX_SCREEN_FRAME: usize = 16 * 1024 * 1024;
 pub fn encode_screen_frame(
     frame: &ScreenFrame,
     keyframe: bool,
+    h264: bool,
     camera: Option<CameraPane>,
 ) -> Result<Bytes> {
     let mut body = postcard::to_stdvec(frame).context("sérialisation")?;
     let mut flags = if keyframe { SCREEN_FLAG_KEYFRAME } else { 0 };
+    if h264 {
+        flags |= SCREEN_FLAG_H264;
+    }
     if let Some(pane) = camera {
         flags |= SCREEN_FLAG_CAMERA;
         body.extend(postcard::to_stdvec(&pane).context("sérialisation")?);
@@ -1573,6 +1573,11 @@ pub async fn read_screen_frame_raw(recv: &mut quinn::RecvStream) -> Result<Optio
         .await
         .context("lecture de l'image")?;
     Ok(Some((buf.freeze(), head[4] & SCREEN_FLAG_KEYFRAME != 0)))
+}
+
+/// Cette trame complète est-elle en H.264 ?
+pub fn screen_frame_h264(raw: &[u8]) -> bool {
+    raw.get(4).is_some_and(|f| f & SCREEN_FLAG_H264 != 0)
 }
 
 /// Une trame complète en mémoire est-elle une image clé ? `None` si sa
@@ -1965,7 +1970,7 @@ mod tests {
                 jpeg: vec![9; 300],
             }],
         };
-        let raw = encode_screen_frame(&f, true, None).unwrap();
+        let raw = encode_screen_frame(&f, true, false, None).unwrap();
         assert_eq!(raw[4], SCREEN_FLAG_KEYFRAME);
         assert_eq!(decode_screen_frame(&raw).unwrap(), (f.clone(), None));
         // Avec la webcam à part : l'image reste lisible par qui l'ignore.
@@ -1973,7 +1978,7 @@ mod tests {
             screen: (f.width, 1),
             camera: (0, 1, f.width, f.height - 1),
         };
-        let raw = encode_screen_frame(&f, true, Some(pane)).unwrap();
+        let raw = encode_screen_frame(&f, true, false, Some(pane)).unwrap();
         assert_eq!(screen_frame_key(&raw), Some(true));
         assert_eq!(postcard::from_bytes::<ScreenFrame>(&raw[5..]).unwrap(), f);
         assert_eq!(decode_screen_frame(&raw).unwrap(), (f.clone(), Some(pane)));
@@ -1982,8 +1987,32 @@ mod tests {
             screen: (f.width, f.height),
             camera: (1, 0, f.width, 1),
         };
-        let raw = encode_screen_frame(&f, false, Some(out)).unwrap();
+        let raw = encode_screen_frame(&f, false, false, Some(out)).unwrap();
         assert_eq!(decode_screen_frame(&raw).unwrap().1, None);
+    }
+
+    /// Une image vidéo est annoncée comme telle, et une image fixe ne l'est pas.
+    #[test]
+    fn video_frames_are_flagged() {
+        let f = ScreenFrame {
+            width: 64,
+            height: 48,
+            rects: vec![],
+        };
+        for h264 in [false, true] {
+            let raw = encode_screen_frame(&f, true, h264, None).unwrap();
+            assert_eq!(screen_frame_h264(&raw), h264);
+            assert_eq!(screen_frame_key(&raw), Some(true));
+        }
+    }
+
+    /// Les places des messages retirés ne bougent pas : les versions encore
+    /// acceptées liraient sinon un message pour un autre.
+    #[test]
+    fn retired_messages_keep_their_place() {
+        let mark = ServerMsg::Described { reserved: [0, 0] };
+        let raw = postcard::to_allocvec(&mark).unwrap();
+        assert_eq!(raw[1..], [0, 0]);
     }
 
     #[test]

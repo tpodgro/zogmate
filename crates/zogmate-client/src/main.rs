@@ -24,6 +24,8 @@ mod follow;
 mod form;
 #[path = "gui/gifs.rs"]
 mod gifs;
+#[path = "gui/history.rs"]
+mod history;
 #[path = "gui/host.rs"]
 mod host;
 #[path = "gui/host_ui.rs"]
@@ -52,6 +54,8 @@ mod profile;
 mod ptt;
 #[path = "gui/raster.rs"]
 mod raster;
+#[path = "gui/report.rs"]
+mod report;
 #[path = "gui/resume.rs"]
 mod resume;
 #[path = "gui/rules.rs"]
@@ -112,12 +116,7 @@ fn app_icon() -> Option<egui::IconData> {
 const WINDOW_TITLE: &str = "Zogmate";
 
 fn main() -> eframe::Result {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn,mainline=off")),
-        )
-        .init();
+    report::start_log();
 
     // Lien d'invitation (zogmate://hôte:port) ou lien vers un message.
     let invite = std::env::args()
@@ -210,18 +209,12 @@ struct ServerView {
     /// Demandes envoyées sans rien afficher, pour échanger les clés de
     /// rendez-vous avec un ami ajouté avant qu'elles existent.
     silent_requests: HashSet<ClientId>,
-    /// Le serveur gère les réactions, le chuchotement et l'écoute ouverte
-    /// (protocole 9).
-    can_react: bool,
     /// Canaux en écoute ouverte.
     open_channels: HashSet<ChannelId>,
     /// Qui écoute quel canal ouvert (moi compris).
     listening: HashMap<ClientId, ChannelId>,
     /// Réactions par message.
     reactions: HashMap<u64, Vec<zogmate_proto::Reaction>>,
-    /// Le serveur connaît le protocole 10 : modification, épingles, lecture
-    /// d'un canal sans y entrer, canaux textuels et bannières.
-    modern: bool,
     /// Messages modifiés par leur auteur.
     edited: HashSet<u64>,
     /// Messages épinglés par canal (`None` : l'onglet Global).
@@ -233,9 +226,6 @@ struct ServerView {
     custom: HashMap<ChannelId, ChannelExtra>,
     /// Messages cités par un lien : `None` tant que le serveur n'a pas répondu.
     links: HashMap<u64, Option<Option<ChatMessage>>>,
-    /// Le serveur connaît le protocole 11 : profils et descriptions de
-    /// canaux.
-    social: bool,
     /// Profils par identité.
     profiles: HashMap<String, zogmate_proto::Profile>,
     /// Apparences choisies, si le serveur connaît le protocole 17.
@@ -262,11 +252,6 @@ struct ServerView {
     role_keys: HashMap<ClientId, zogmate_proto::RoleKey>,
     /// Canaux verrouillés ou « Ne pas déranger ».
     channel_rules: HashMap<ChannelId, zogmate_proto::ChannelRule>,
-    /// Le serveur connaît le protocole 12 : canaux sans messages ou sans voix,
-    /// et partages regardés depuis un autre canal.
-    far_watch: bool,
-    /// Longueur d'un message sur ce serveur, en caractères.
-    max_text: usize,
     /// Messages éphémères ou sensibles.
     marks: HashMap<u64, marks::Known>,
     /// Dernier changement de canal de ma part.
@@ -282,15 +267,17 @@ struct ServerView {
     staff: Option<Vec<zogmate_proto::rights::Staff>>,
     /// Qui regarde chaque partage d'écran, si le serveur le dit.
     viewers: HashMap<ClientId, Vec<ClientId>>,
-    /// Le serveur connaît le protocole 14 : sondages, évènements, et partage
-    /// d'écran gardé quand on change de canal.
-    can_card: bool,
     /// Sondages et évènements, par message.
     cards: HashMap<u64, zogmate_proto::card::Card>,
     /// Minutes d'inactivité (0 = jamais) et canal où l'on est déplacé.
     afk: (u16, Option<ChannelId>),
     /// Le serveur a fini de se décrire.
     described: bool,
+    /// Le serveur connaît le protocole 20 : recherche, et messages plus anciens
+    /// à la demande.
+    can_search: bool,
+    /// Où en est l'historique de chaque canal (`None` : l'onglet Global).
+    older: HashMap<Option<ChannelId>, history::Older>,
 }
 
 impl ServerView {
@@ -338,17 +325,6 @@ impl ServerView {
         let mine = self.my_channel();
         let log = self.logs.entry(mine).or_default();
         log.lines.push(Line::Info(text));
-    }
-    /// Les fils très longs perdent leurs plus vieux messages : tout est
-    /// redessiné à chaque image, et gardé en mémoire.
-    fn trim(&mut self) {
-        let logs = self.logs.values_mut().map(|l| &mut l.lines);
-        let dms = self.dms.values_mut().map(|d| &mut d.lines);
-        for lines in logs.chain(dms).chain([&mut self.server_log]) {
-            if lines.len() > MAX_LINES + 50 {
-                lines.drain(..lines.len() - MAX_LINES);
-            }
-        }
     }
     /// Ce canal est-il lu : le mien, ou un onglet ouvert ?
     fn reads(&self, id: ChannelId) -> bool {
@@ -526,6 +502,8 @@ struct Toast {
 
 struct App {
     settings: Settings,
+    /// Rapport de problème en cours de relecture.
+    report: Option<String>,
     controls: Arc<Controls>,
     keys: keys::Keys,
     session: Option<Session>,
@@ -701,6 +679,7 @@ impl App {
             .and_then(|b| b.password.clone())
             .unwrap_or_default();
         let mut app = Self {
+            report: None,
             settings,
             controls,
             keys,
@@ -761,6 +740,12 @@ impl App {
             unsaved: None,
         };
         app.take_place();
+        if report::crashed() {
+            app.toast(
+                tr("Zogmate s'est arrêté tout seul la dernière fois. Pour aider à comprendre pourquoi : Réglages, « Signaler un problème »."),
+                true,
+            );
+        }
         app
     }
 
@@ -930,6 +915,7 @@ impl App {
                 fingerprint,
                 first_time,
             } => {
+                tracing::info!("connecté à un serveur");
                 self.pending_fingerprint = fingerprint;
                 if first_time {
                     self.toast(
@@ -939,7 +925,10 @@ impl App {
                 }
             }
             Event::Server(msg) => self.handle_server(msg),
-            Event::AudioError(e) => self.toast(tf!("Audio indisponible : {}", e), true),
+            Event::AudioError(e) => {
+                tracing::warn!("audio indisponible : {e}");
+                self.toast(tf!("Audio indisponible : {}", e), true)
+            }
             Event::Transfer {
                 id,
                 name,
@@ -1046,6 +1035,7 @@ impl App {
                 self.stage.sharing = None;
                 self.stage.next_sharing = None;
                 if let Some(e) = error {
+                    tracing::warn!("partage arrêté : {e}");
                     self.toast(tf!("Partage d'écran arrêté : {}", e), true);
                 }
             }
@@ -1060,10 +1050,12 @@ impl App {
                 }
             }
             Event::ShareChangeFailed(e) => {
+                tracing::warn!("changement de partage : {e}");
                 self.stage.next_sharing = None;
                 self.toast(tf!("Le partage n'a pas changé : {}", e), true);
             }
             Event::ShareSoundFailed(e) => {
+                tracing::warn!("son du partage : {e}");
                 if let Some(s) = &mut self.stage.sharing {
                     s.sound = false;
                     s.failed = Some(e.clone());
@@ -1071,6 +1063,7 @@ impl App {
                 self.toast(tf!("Le partage continue sans le son : {}", e), true);
             }
             Event::ShareCameraFailed(e) => {
+                tracing::warn!("webcam du partage : {e}");
                 if let Some(s) = &mut self.stage.sharing {
                     s.camera = None;
                 }
@@ -1088,6 +1081,12 @@ impl App {
                 self.textures.remove(&sharer);
             }
             Event::Disconnected { reason, lost } => {
+                // Un départ voulu ou une expulsion citent des pseudos.
+                if lost {
+                    tracing::warn!("connexion perdue : {reason}");
+                } else {
+                    tracing::info!("déconnecté");
+                }
                 if lost && self.connection_lost(&reason) {
                     return;
                 }
@@ -1170,25 +1169,17 @@ impl App {
                 roles,
                 friend_keys: HashMap::new(),
                 silent_requests: HashSet::new(),
-                can_react: protocol >= 9,
                 reactions: HashMap::new(),
                 open_channels: HashSet::new(),
                 listening: HashMap::new(),
-                modern: protocol >= 10,
                 edited: HashSet::new(),
                 pins: HashMap::new(),
                 tag: String::new(),
                 banner: None,
                 custom: HashMap::new(),
                 links: HashMap::new(),
-                social: protocol >= 11,
-                far_watch: protocol >= 12,
-                max_text: if protocol >= 15 {
-                    zogmate_proto::MAX_CHAT
-                } else {
-                    zogmate_proto::MAX_CHAT_OLD
-                },
-                can_card: protocol >= 14,
+                can_search: protocol >= 20,
+                older: HashMap::new(),
                 cards: HashMap::new(),
                 marks: HashMap::new(),
                 moved_at: None,
@@ -1268,9 +1259,9 @@ impl App {
                 }
                 return;
             }
-            // Le soundboard n'existe plus. Ce message arrive juste après les
-            // profils déjà connus : c'est le moment d'envoyer le mien.
-            ServerMsg::Soundboard { .. } => {
+            // Le serveur a fini de se décrire, profils compris : c'est le moment
+            // d'envoyer le mien.
+            ServerMsg::Described { .. } => {
                 let Some(v) = &mut self.view else { return };
                 if !std::mem::replace(&mut v.described, true) {
                     self.send_profile();
@@ -1316,8 +1307,8 @@ impl App {
             ServerMsg::Profiles(_)
             | ServerMsg::Presence { .. }
             | ServerMsg::ChannelAbout { .. }
-            | ServerMsg::Soundboard { .. }
-            | ServerMsg::SoundPlayed { .. }
+            | ServerMsg::Described { .. }
+            | ServerMsg::Retired1
             | ServerMsg::WhisperTo { .. } => {}
             ServerMsg::CustomRoles(roles) => v.custom_roles = roles,
             ServerMsg::RoleKeys(keys) => v.role_keys.extend(keys),
@@ -1485,12 +1476,6 @@ impl App {
                         if close_reading {
                             v.opened.retain(|c| *c != channel);
                         }
-                        // Un serveur plus ancien arrête les partages regardés.
-                        if !v.far_watch {
-                            v.watching.clear();
-                            self.textures.clear();
-                        }
-                        v.sharing &= v.can_card;
                         v.moved_at = Some(Instant::now());
                         self.scroll_to_bottom = true;
                         controls.play(Sound::Moved);
@@ -1564,6 +1549,8 @@ impl App {
                 if !keep_motd {
                     log.lines.clear();
                 }
+                let more = v.can_search && !messages.is_empty();
+                v.older.insert(Some(channel), history::Older::new(more));
                 for m in messages {
                     if let Some(f) = &m.file {
                         new_files.push(f.clone());
@@ -1576,6 +1563,25 @@ impl App {
                 if v.tab == ChatTab::Channel(channel) {
                     self.scroll_to_bottom = true;
                 }
+            }
+            ServerMsg::Older {
+                channel,
+                messages,
+                more,
+            } => {
+                new_files.extend(messages.iter().filter_map(|m| m.file.clone()));
+                history::note_ephemeral(v, &messages);
+                v.add_older(channel, messages, more);
+                let place = channel.map_or(ChatTab::Server, ChatTab::Channel);
+                self.chat.grown = v.tab == place;
+            }
+            ServerMsg::SearchResults {
+                text,
+                messages,
+                more,
+            } => {
+                self.found(&text, messages, more);
+                return;
             }
             ServerMsg::Chat(m) => {
                 if let Some(f) = &m.file {
@@ -1765,8 +1771,12 @@ impl App {
                 }
             }
         }
+        // Remonter la conversation charge d'anciens messages : ils restent
+        // tant qu'on n'est pas redescendu.
+        let up = !self.follow.on();
         if let Some(v) = &mut self.view {
-            v.trim();
+            let reading = up.then_some(v.tab);
+            v.trim(reading);
         }
         if let Some(c) = seen {
             self.note_friend(&c, false);
@@ -2131,10 +2141,7 @@ impl App {
     }
 
     fn send_chat(&mut self) {
-        let text = chat::written(
-            &self.chat_input,
-            self.view.as_ref().map_or(0, |v| v.max_text),
-        );
+        let text = chat::written(&self.chat_input, zogmate_proto::MAX_CHAT);
         if text.is_empty() {
             return;
         }
@@ -2253,6 +2260,7 @@ impl eframe::App for App {
         }
         self.ui_card(ctx);
         self.ui_viewer(ctx);
+        self.ui_finder(ctx);
         self.ui_settings(ctx);
         self.ui_server_desk(ctx);
         self.ui_channel_desk(ctx);
@@ -3594,22 +3602,9 @@ impl App {
                 channel: ch,
             }),
             Action::SetRole(id, key) => {
-                // Un serveur plus ancien ne connaît que les rôles d'origine.
-                let social = self.view.as_ref().is_some_and(|v| v.social);
-                self.send(if social {
-                    ClientMsg::AssignRole {
-                        client: id,
-                        role: key,
-                    }
-                } else {
-                    ClientMsg::SetRole {
-                        client: id,
-                        role: match key {
-                            0 => Role::Member,
-                            1 => Role::Moderator,
-                            _ => Role::Admin,
-                        },
-                    }
+                self.send(ClientMsg::AssignRole {
+                    client: id,
+                    role: key,
                 });
             }
             Action::SetSilence(s) => self.send(ClientMsg::SetChannelSilence(s)),
@@ -3726,12 +3721,10 @@ impl App {
         let mut pending_action: Option<Action> = None;
         let mut friend_code: Option<zogmate_client::friendcode::FriendCode> = None;
         let mut copied_code = false;
-        let mut note: Option<&str> = None;
         let mut unlock: Option<(ChannelId, Option<String>)> = None;
         let mut follow: Option<zogmate_proto::MessageLink> = None;
         // Première image de cette boîte : son champ principal prend le focus.
         let first = !std::mem::replace(&mut self.dialog_shown, true);
-        let modern = self.view.as_ref().is_some_and(|v| v.modern);
         let admin = self.view.as_ref().is_some_and(|v| v.may(rights::CHANNELS));
         let modal_frame = egui::Frame::popup(&ctx.style())
             .inner_margin(20)
@@ -3774,7 +3767,7 @@ impl App {
                         } else {
                             tr("Créer un canal")
                         });
-                        if admin && modern {
+                        if admin {
                             ui.columns(2, |cols| {
                                 for (col, text, icon, title, sub) in [
                                     (0, false, icons::VOLUME, tr("Vocal"), tr("Parler et partager")),
@@ -3890,16 +3883,12 @@ impl App {
                         if buttons(ui, tr("Enregistrer"), valid, &mut keep) || (enter && valid) {
                             match &self.view {
                                 Some(v) if v.nick(v.me) == wanted => {}
-                                Some(v) if v.modern => {
+                                Some(_) => {
                                     self.send(ClientMsg::SetNickname { nickname: wanted });
                                 }
-                                online => {
-                                    let later = online.is_some();
+                                None => {
                                     self.settings.nickname = wanted;
                                     self.settings.save();
-                                    if later {
-                                        note = Some(tr("Ce serveur est trop ancien pour changer de pseudo en direct : le nouveau servira à la prochaine connexion."));
-                                    }
                                 }
                             }
                             keep = false;
@@ -4264,9 +4253,6 @@ impl App {
             self.chat.after_join = Some((link.tag, link.id));
         }
 
-        if let Some(text) = note {
-            self.toast(text, false);
-        }
         if let Some(code) = friend_code {
             self.add_friend_by_code(code);
         }
@@ -5433,8 +5419,7 @@ fn user_menu(
         actions.push(Action::WatchTwitch(c.id));
         ui.close();
     }
-    if v.can_react
-        && v.may(rights::WHISPER)
+    if v.may(rights::WHISPER)
         && icons::item(ui, icons::KEY, tr("Touche pour chuchoter…"))
             .on_hover_text(tr(
                 "Une touche rien que pour cette personne, gardée d'une fois sur l'autre",

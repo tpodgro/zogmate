@@ -17,7 +17,8 @@ use tokio::sync::mpsc;
 use zogmate_proto::{
     ChatTarget, ClientId, ClientMsg, FileInfo, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION,
     ScreenStreamHeader, ServerMsg, StreamRequest, StreamResponse, decode_screen_frame,
-    encode_screen_frame, guess_mime, read_msg, read_screen_frame_raw, sanitize_filename, write_msg,
+    encode_screen_frame, guess_mime, read_msg, read_screen_frame_raw, sanitize_filename,
+    screen_frame_h264, write_msg,
 };
 
 /// À quoi servira un fichier déposé sans être publié.
@@ -423,6 +424,10 @@ async fn run(
         let _ = send.finish();
     });
 
+    if protocol >= 20 {
+        let _ = out_tx.send(ClientMsg::CanH264(true));
+    }
+
     // Partages d'écran entrants.
     {
         let conn = conn.clone();
@@ -449,14 +454,6 @@ async fn run(
                 Some(Command::Send(m)) => { let _ = out_tx.send(m); }
                 Some(Command::Whisper(target)) => {
                     let _ = out_tx.send(ClientMsg::SetWhisper { target });
-                    if protocol < 11 {
-                        // Ce serveur ne répond pas : on lui laisse le temps.
-                        let controls = controls.clone();
-                        tokio::spawn(async move {
-                            tokio::time::sleep(Duration::from_millis(250)).await;
-                            controls.whisper.answered(target.unwrap_or(0));
-                        });
-                    }
                 }
                 Some(Command::SendFile { target, path, text, marks }) => {
                     let id = ctx.next_transfer.fetch_add(1, Ordering::Relaxed);
@@ -806,16 +803,19 @@ async fn share_screen(
         other => bail!("réponse inattendue : {other:?}"),
     }
 
-    // Le serveur demande une image complète quand un spectateur arrive.
+    // Le serveur demande une image complète quand un spectateur arrive, et dit si
+    // tous ceux qui regardent lisent le H.264.
     let force_key = Arc::new(AtomicBool::new(true));
+    let video = Arc::new(AtomicBool::new(false));
     {
-        let (force_key, stop) = (force_key.clone(), stop.clone());
+        let (force_key, video, stop) = (force_key.clone(), video.clone(), stop.clone());
         tokio::spawn(async move {
             loop {
                 match read_msg::<StreamResponse>(&mut recv).await {
                     Ok(Some(StreamResponse::KeyframeRequest)) => {
                         force_key.store(true, Ordering::Relaxed)
                     }
+                    Ok(Some(StreamResponse::H264(on))) => video.store(on, Ordering::Relaxed),
                     Ok(Some(_)) => {}
                     // Flux fermé par le serveur (changement de canal, etc.).
                     _ => {
@@ -909,13 +909,17 @@ async fn share_screen(
                         Err(RecvTimeoutError::Timeout) => continue,
                         Err(RecvTimeoutError::Disconnected) => break,
                     };
-                    // Image clé sur demande, et de toute façon toutes les 10 s.
+                    // Image clé sur demande et, en JPEG, toutes les 10 s.
                     let requested = force_key.swap(false, Ordering::Relaxed);
                     if requested {
                         pace.key_requested();
                     }
-                    // L'image s'est arrêtée : on la renvoie nette.
-                    let sharpen = degraded && last_change.elapsed() > Duration::from_millis(600);
+                    encoder.set_video(video.load(Ordering::Relaxed));
+                    // L'image s'est arrêtée : on la renvoie nette. En H.264, elle
+                    // s'affine toute seule.
+                    let old_way = !encoder.is_video();
+                    let sharpen =
+                        old_way && degraded && last_change.elapsed() > Duration::from_millis(600);
                     let quality = if sharpen {
                         opts.quality
                     } else {
@@ -927,7 +931,8 @@ async fn share_screen(
                         encoder.set_camera(None);
                         events.emit(Event::ShareCameraFailed(e));
                     }
-                    let key = requested || sharpen || last_key.elapsed() > Duration::from_secs(10);
+                    let stale = old_way && last_key.elapsed() > Duration::from_secs(10);
+                    let key = requested || sharpen || stale;
                     let encoded = encoder.encode(frame, key)?;
                     stale_preview |= encoded.is_some();
                     // Aperçu local : fluide sans peser, et rien du tout s'il est masqué.
@@ -952,7 +957,8 @@ async fn share_screen(
                         last_change = Instant::now();
                     }
                     degraded = quality < opts.quality || (degraded && !is_key);
-                    let bytes = encode_screen_frame(&frame, is_key, encoder.pane())?;
+                    let bytes =
+                        encode_screen_frame(&frame, is_key, encoder.is_video(), encoder.pane())?;
                     let queued = Instant::now();
                     if frame_tx.blocking_send(Ok(bytes)).is_err() {
                         break;
@@ -1049,15 +1055,32 @@ async fn watch_stream(mut stream: quinn::RecvStream, ctx: Ctx) {
         .lock()
         .unwrap()
         .insert(sharer, ScreenView::default());
+    let mut reader = None;
     while let Ok(Some((raw, _key))) = read_screen_frame_raw(&mut stream).await {
-        // Décodage JPEG hors du thread réseau.
+        let video = screen_frame_h264(&raw);
+        // Décodage hors du thread réseau.
         let decoded = tokio::task::spawn_blocking(move || {
-            decode_screen_frame(&raw).and_then(|(f, pane)| screen::decode(&f, pane))
+            let decoded = decode_screen_frame(&raw).and_then(|(f, pane)| {
+                if video {
+                    screen::decode_video(&mut reader, &f, pane)
+                } else {
+                    reader = None;
+                    screen::decode(&f, pane).map(Some)
+                }
+            });
+            (decoded, reader)
         })
         .await;
-        let Ok(Ok(decoded)) = decoded else { break };
+        let Ok((Ok(decoded), kept)) = decoded else {
+            break;
+        };
+        reader = kept;
+        let Some(decoded) = decoded else { continue };
         match ctx.screens.lock().unwrap().get_mut(&sharer) {
-            Some(view) => view.apply(decoded),
+            Some(view) => {
+                view.apply(decoded);
+                view.video = video;
+            }
             None => break, // l'utilisateur a fermé la fenêtre
         }
         (ctx.notify)();

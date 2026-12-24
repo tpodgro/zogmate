@@ -109,7 +109,7 @@ impl Default for Limiter {
 }
 
 impl Limiter {
-    const CEILING: f32 = 0.95;
+    pub const CEILING: f32 = 0.95;
 
     pub fn process(&mut self, frame: &mut [f32]) {
         self.hold(frame, Self::CEILING);
@@ -117,14 +117,24 @@ impl Limiter {
 
     /// Même chose avec un autre maximum.
     pub fn hold(&mut self, frame: &mut [f32], ceiling: f32) {
-        for s in frame {
+        self.hold_all(frame.as_chunks_mut::<1>().0, ceiling);
+    }
+
+    /// Même chose en stéréo entrelacée : les deux côtés baissent ensemble, sinon
+    /// le son se déplacerait.
+    pub fn hold_stereo(&mut self, frame: &mut [f32], ceiling: f32) {
+        self.hold_all(frame.as_chunks_mut::<2>().0, ceiling);
+    }
+
+    fn hold_all<const N: usize>(&mut self, frame: &mut [[f32; N]], ceiling: f32) {
+        for sides in frame {
             // Retour au volume normal en un dixième de seconde environ.
             self.gain += (1.0 - self.gain) * 0.0002;
-            let level = s.abs();
+            let level = sides.iter().fold(0f32, |l, s| l.max(s.abs()));
             if level * self.gain > ceiling {
                 self.gain = ceiling / level;
             }
-            *s *= self.gain;
+            sides.iter_mut().for_each(|s| *s *= self.gain);
         }
     }
 }
@@ -205,9 +215,10 @@ pub fn ramp(frame: &mut [f32], from: f32, to: f32) {
 /// Durée d'un fondu : 5 ms à 48 kHz.
 const FADE: usize = 240;
 
-/// Fait entrer le son en douceur au début d'une trame.
-pub fn fade_in(frame: &mut [f32]) {
-    let n = FADE.min(frame.len());
+/// Fait entrer le son en douceur au début d'une trame de `channels` canaux
+/// entrelacés.
+pub fn fade_in(frame: &mut [f32], channels: usize) {
+    let n = (FADE * channels).min(frame.len());
     ramp(&mut frame[..n], 0.0, 1.0);
 }
 
@@ -217,11 +228,13 @@ pub fn fade_out(frame: &mut [f32]) {
     ramp(&mut frame[start..], 1.0, 0.0);
 }
 
-/// Prolonge le dernier échantillon joué jusqu'au silence.
-pub fn tail(frame: &mut [f32], last: f32) {
+/// Prolonge le dernier échantillon joué de chaque canal jusqu'au silence.
+pub fn tail(frame: &mut [f32], last: &[f32]) {
     frame.fill(0.0);
-    let n = FADE.min(frame.len());
-    frame[..n].fill(last);
+    let n = (FADE * last.len()).min(frame.len());
+    for sides in frame[..n].chunks_mut(last.len()) {
+        sides.copy_from_slice(&last[..sides.len()]);
+    }
     ramp(&mut frame[..n], 1.0, 0.0);
 }
 
@@ -307,7 +320,7 @@ mod tests {
     #[test]
     fn fades_leave_no_step() {
         let mut frame = vec![0.0; 960];
-        tail(&mut frame, 0.8);
+        tail(&mut frame, &[0.8]);
         assert!((frame[0] - 0.8).abs() < 0.01);
         assert!(frame.windows(2).all(|w| (w[0] - w[1]).abs() < 0.01));
         assert_eq!(frame[959], 0.0);

@@ -225,7 +225,7 @@ impl ServerView {
     pub fn wants_password(&self, channel: ChannelId) -> bool {
         self.channels.get(&channel).is_some_and(|c| c.has_password)
             && !self.may(rights::NO_PASSWORD)
-            && !(self.modern && self.unlocked.contains(&channel))
+            && !self.unlocked.contains(&channel)
             && !self
                 .access(channel)
                 .is_some_and(|a| a.is_welcome(self.my_identity()))
@@ -321,7 +321,7 @@ impl ServerView {
         self.may_in(channel, rights::WATCH)
             && (self.my_channel() == channel
                 || self.listening.get(&self.me) == Some(&channel)
-                || self.far_watch && !self.locked_out(channel) && !self.wants_password(channel))
+                || !self.locked_out(channel) && !self.wants_password(channel))
     }
 
     /// Entrées du menu d'un canal.
@@ -346,9 +346,6 @@ impl ServerView {
             rule.quiet = !rule.quiet;
             actions.push(Action::SetRule(rule));
             return ui.close();
-        }
-        if !self.far_watch {
-            return;
         }
         let mut silence = self.silence(channel);
         if icons::check(ui, icons::FORUM, tr(TEXT_OFF), silence.text)

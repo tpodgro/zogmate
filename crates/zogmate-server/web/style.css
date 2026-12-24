@@ -199,8 +199,12 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; heigh
 .menu.pins-menu { min-width: min(420px, 92vw); max-width: min(520px, 94vw); }
 .pin-card { background: var(--raised); border-radius: 10px; padding: 9px 10px; margin: 6px 4px; }
 .pin-head { display: flex; align-items: center; gap: 8px; }
-.menu .pin-head button { width: 30px; justify-content: center; color: var(--dim); }
-.menu .pin-head button:hover { color: var(--strong); }
+.menu .pin-head button, .find-list .pin-head button { width: 30px; justify-content: center; color: var(--dim); }
+.menu .pin-head button:hover, .find-list .pin-head button:hover { color: var(--strong); }
+.card.find { width: min(620px, 94vw); }
+.find-row { display: flex; gap: 8px; }
+.find-row input { flex: 1; min-width: 0; }
+.find-list { overflow-y: auto; max-height: min(56vh, 560px); margin: 6px -4px; padding: 0 4px; }
 .pin-text { font-size: 13.5px; margin-top: 4px; overflow-wrap: anywhere; }
 #visit { display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 12px; margin-top: 4px; border-radius: 9px; font-size: 13px; color: var(--dim); background: color-mix(in srgb, var(--chat), var(--raised) 55%); }
 #visit button { padding: 4px 10px; }
@@ -728,6 +732,7 @@ input.switch:checked { background: var(--accent); } input.switch:checked::after 
 .role-head input[type=color] { width: 40px; height: 31px; padding: 3px; cursor: pointer; }
 .desk-media { display: flex; align-items: center; gap: 14px; padding: 12px 0; } .desk-media > div { display: flex; flex-direction: column; gap: 8px; min-width: 0; } .desk-media .row { flex-direction: row; align-items: center; } .desk-media.column { flex-direction: column; align-items: stretch; gap: 8px; }
 .desk-media button { background: var(--hover); } .desk-icon { width: 64px; height: 64px; flex: none; border-radius: 16px; overflow: hidden; display: grid; place-items: center; background: var(--raised); color: var(--strong); font-size: 22px; font-weight: 700; } .desk-icon img { width: 100%; height: 100%; object-fit: cover; }
+.desk-body textarea.report { min-height: 300px; font: 12px/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; }
 .desk-body .swatches { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); } .menu input { margin-bottom: 4px; }
 @media (max-width: 720px) {
   .desk-row.wide { flex-wrap: wrap; } .desk-row.wide > .grow { flex: 1 1 100%; } .desk-row.wide > :last-child:not(.grow) { width: 100%; } .desk-row.wide .segments button { flex: 1; } .desk-row.wide .slide input[type=range] { flex: 1; width: 0; }

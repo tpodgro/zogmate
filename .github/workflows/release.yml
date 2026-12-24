@@ -3,6 +3,7 @@ name: Release
 # Une étiquette vX.Y.Z fabrique les fichiers à télécharger sur les machines de
 # GitHub et publie la version. Seul le paquet du Microsoft Store est signé, par
 # Microsoft, après validation.
+# Rien n'est publié si les vérifications de ci.yml échouent.
 # Peut aussi se lancer à la main : onglet Actions, Release, « Run workflow »,
 # en indiquant le numéro de version (par exemple 0.8.0).
 on:
@@ -24,24 +25,31 @@ permissions:
   contents: write
 
 jobs:
+  tests:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      # NASM : sans lui, l'encodeur vidéo se passe de ses parties rapides.
+      - name: NASM
+        shell: bash
+        run: |
+          choco install nasm -y --no-progress
+          echo "C:/Program Files/NASM" >> "$GITHUB_PATH"
       - run: cargo build --release -p zogmate-client -p zogmate-server --bins
-      - name: Installeur et archive portable
+      - name: Installeur
         shell: bash
         run: |
           V="${TAG#v}"
           choco install nsis -y --no-progress
-          mkdir -p dist "Zogmate-$V"
+          mkdir -p dist
           "/c/Program Files (x86)/NSIS/makensis.exe" -V2 -DVERSION="$V" \
             -DBIN=../target/release -DOUT=../dist/Zogmate-Setup.exe installer/zogmate.nsi
-          cp target/release/zogmate.exe target/release/zogmate-server.exe \
-            LICENSE-MIT LICENSE-APACHE zogmate-server.example.toml "Zogmate-$V/"
-          cp README.md "Zogmate-$V/LISEZMOI.txt"
-          7z a -tzip dist/Zogmate-windows-portable.zip "Zogmate-$V"
       - name: Paquet pour le Microsoft Store
         shell: pwsh
         env:
@@ -84,7 +92,7 @@ jobs:
           path: dist/
 
   publish:
-    needs: [windows, linux]
+    needs: [tests, windows, linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

@@ -129,7 +129,7 @@ impl App {
         // Un texte très long collé dans le tchat part comme fichier texte.
         if in_chat {
             // S'il ne tient plus dans un message (comme sur Discord).
-            let limit = self.view.as_ref().map_or(0, |v| v.max_text);
+            let limit = zogmate_proto::MAX_CHAT;
             let room = limit.saturating_sub(self.chat_input.chars().count());
             let mut long: Option<String> = None;
             ctx.input_mut(|i| {

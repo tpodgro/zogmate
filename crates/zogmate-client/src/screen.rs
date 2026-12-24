@@ -1,12 +1,12 @@
-//! Partage d'écran : capture, détection des zones modifiées, encodage JPEG
-//! par rectangles, et décodage côté spectateur.
+//! Partage d'écran : capture, encodage, et décodage côté spectateur.
 //!
-//! Le principe est volontairement simple et léger : on ne renvoie que les
-//! tuiles qui ont changé depuis l'image précédente. Un bureau immobile ne
-//! coûte presque rien ; une vidéo plein écran coûte plus cher qu'avec un
-//! codec vidéo (H.264/AV1), ce qui est la prochaine évolution prévue.
+//! Les images partent en H.264 (voir `h264`) dès que tous ceux qui regardent
+//! savent le lire. Sinon, en JPEG : seules les tuiles qui ont changé depuis
+//! l'image précédente sont renvoyées. Un bureau immobile ne coûte presque rien ;
+//! une vidéo en plein écran coûte dix fois plus cher qu'en H.264.
 
 use crate::camera::{self, Feed};
+use crate::h264;
 use anyhow::{Result, anyhow, bail};
 use fast_image_resize as fir;
 use std::borrow::Cow;
@@ -1076,7 +1076,18 @@ pub struct Encoder {
     /// L'écran et la webcam à part, réunis dans une seule image.
     sheet: Vec<u8>,
     pane: Option<CameraPane>,
+    /// Le H.264 est permis, et l'encodeur s'il sert.
+    video: bool,
+    coder: Option<h264::Coder>,
+    /// L'encodeur H.264 a échoué : on ne le retente pas à chaque image.
+    no_video: bool,
+    /// Images encore à envoyer après le dernier mouvement.
+    settle: u32,
 }
+
+/// Une image de vidéo s'affine avec les suivantes : après un mouvement, on en
+/// envoie encore quelques-unes, qui ne pèsent presque rien.
+const SETTLE: u32 = 12;
 
 /// La webcam jointe, et sa dernière image à la bonne taille.
 struct Inset {
@@ -1178,7 +1189,26 @@ impl Encoder {
             camera: None,
             sheet: Vec::new(),
             pane: None,
+            video: false,
+            no_video: false,
+            coder: None,
+            settle: 0,
         }
+    }
+
+    /// Permet le H.264 pour les prochaines images, ou revient au JPEG. La première
+    /// image d'un format est toujours complète.
+    pub fn set_video(&mut self, on: bool) {
+        if self.video != on {
+            self.video = on;
+            self.coder = None;
+            self.prev.clear();
+        }
+    }
+
+    /// La dernière image est-elle en H.264 ?
+    pub fn is_video(&self) -> bool {
+        self.coder.is_some()
     }
 
     /// Joint une webcam aux prochaines images, ou l'enlève.
@@ -1290,8 +1320,55 @@ impl Encoder {
             pixels = &self.sheet;
         }
 
-        let key =
+        let mut key =
             force_key || self.width != w || self.height != h || self.prev.len() != pixels.len();
+        if self.video && !self.no_video && h264::fits(w, h) {
+            if key {
+                self.settle = SETTLE;
+            } else if self.prev != pixels {
+                self.settle = SETTLE + 1;
+            }
+            if self.settle == 0 {
+                return Ok(None);
+            }
+            self.settle -= 1;
+            // Le JPEG à 70 vaut le plein débit.
+            let share = (self.opts.quality as f64 - 10.0) / 60.0;
+            if self.coder.as_ref().is_none_or(|c| c.size() != (w, h)) {
+                self.coder = h264::Coder::new(w, h, self.opts.fps, share).ok();
+            }
+            let out = self.coder.as_mut().map(|coder| {
+                coder.set_share(share);
+                coder.encode(pixels, key)
+            });
+            if let Some(Ok(out)) = out {
+                self.prev.clear();
+                self.prev.extend_from_slice(pixels);
+                (self.width, self.height) = (w, h);
+                return Ok(out.map(|(data, key)| {
+                    let (w, h) = (w as u16, h as u16);
+                    let rects = vec![ScreenRect {
+                        x: 0,
+                        y: 0,
+                        w,
+                        h,
+                        jpeg: data,
+                    }];
+                    let (width, height) = (w, h);
+                    let frame = ScreenFrame {
+                        width,
+                        height,
+                        rects,
+                    };
+                    (frame, key)
+                }));
+            }
+            // Ce PC n'y arrive pas : le partage continue en JPEG.
+            tracing::warn!("H.264 indisponible, retour au JPEG");
+            self.no_video = true;
+            key = true;
+        }
+        self.coder = None;
         let rects: Vec<(usize, usize, usize, usize)> = if key {
             // Image clé : bandes horizontales (limite la taille de chaque JPEG).
             (0..h)
@@ -1470,6 +1547,8 @@ pub struct ScreenView {
     /// Pareil pour la webcam seule, quand elle est à part.
     pub camera_version: u64,
     pub pane: Option<CameraPane>,
+    /// La dernière image reçue était en H.264.
+    pub video: bool,
 }
 
 impl ScreenView {
@@ -1509,6 +1588,34 @@ pub struct Decoded {
 
 /// Au-delà de la 8K, une image reçue est refusée : elle remplirait la mémoire.
 const MAX_PIXELS: usize = 50_000_000;
+
+/// Décode une image en H.264. `reader` suit le partage du début à la fin. `None` :
+/// l'image n'est pas encore complète.
+pub fn decode_video(
+    reader: &mut Option<h264::Reader>,
+    frame: &ScreenFrame,
+    pane: Option<CameraPane>,
+) -> Result<Option<Decoded>> {
+    let [rect] = &frame.rects[..] else {
+        bail!("image H.264 incomplète");
+    };
+    if reader.is_none() {
+        *reader = Some(h264::Reader::new()?);
+    }
+    let reader = reader.as_mut().expect("créé juste avant");
+    let Some((width, height, rgba)) = reader.decode(&rect.jpeg)? else {
+        return Ok(None);
+    };
+    if (width, height) != (frame.width as usize, frame.height as usize) {
+        bail!("taille d'image incohérente");
+    }
+    Ok(Some(Decoded {
+        width,
+        height,
+        rects: vec![(0, 0, width, height, rgba)],
+        pane,
+    }))
+}
 
 /// Décode les JPEG d'une image (coûteux : à appeler hors du thread réseau).
 pub fn decode(frame: &ScreenFrame, pane: Option<CameraPane>) -> Result<Decoded> {
@@ -1653,6 +1760,49 @@ mod tests {
         // Rien n'a bougé : rien ne repart.
         assert!(enc.encode(blue, false).unwrap().is_none());
         (view, enc)
+    }
+
+    /// Du JPEG au H.264 et retour, comme quand un vieux client vient regarder.
+    #[test]
+    fn video_takes_over_and_gives_back() {
+        let mut enc = Encoder::new(ShareOptions::default());
+        let mut view = ScreenView::default();
+        let mut reader = None;
+        let mut sent = [0usize; 2];
+        for i in 0..60u32 {
+            enc.set_video((20..40).contains(&i));
+            let frame = test_pattern(640, 360, i);
+            let (f, key) = enc.encode(frame.clone(), false).unwrap().unwrap();
+            assert_eq!(key, i % 20 == 0, "image {i}");
+            assert_eq!(enc.is_video(), (20..40).contains(&i));
+            view.apply(if enc.is_video() {
+                decode_video(&mut reader, &f, None).unwrap().unwrap()
+            } else {
+                decode(&f, None).unwrap()
+            });
+            sent[enc.is_video() as usize] += f.rects.iter().map(|r| r.jpeg.len()).sum::<usize>();
+            let at = (180 * 640 + 320) * 4;
+            for (a, b) in [(0, 2), (1, 1), (2, 0)] {
+                let gap = frame.bgra[at + a].abs_diff(view.rgba[at + b]);
+                assert!(gap < 30, "image {i} : écart de {gap}");
+            }
+        }
+        // Immobile : l'image finit de s'affiner, puis plus rien ne part.
+        enc.set_video(true);
+        let still = test_pattern(640, 360, 60);
+        let mut n = 0;
+        while enc.encode(still.clone(), false).unwrap().is_some() {
+            n += 1;
+        }
+        assert_eq!(n, SETTLE);
+        // Trop grand pour l'encodeur : retour au JPEG de lui-même.
+        let mut enc = Encoder::new(ShareOptions {
+            max_height: 0,
+            ..Default::default()
+        });
+        enc.set_video(true);
+        enc.encode(test_pattern(5120, 1440, 0), false).unwrap();
+        assert!(!enc.is_video());
     }
 
     #[test]

@@ -372,6 +372,7 @@ pub fn purge() {
 impl App {
     /// Oublie un message, et la copie de son fichier sur ce PC.
     pub(super) fn drop_message(&mut self, id: u64) {
+        self.forget_result(id);
         let Some(v) = &mut self.view else { return };
         for f in v.forget_message(id) {
             if self.video.as_ref().is_some_and(|p| p.file_id == f.id) {

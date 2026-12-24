@@ -127,17 +127,13 @@ honnêtement :
 
 **What's new in this version**
 
-> MICROPHONE: hear yourself live and drag the threshold that opens your mic. The
-> new hybrid activation ignores the keyboard. Echo cancellation added.
-> TWITCH: add your channel to your profile. When you are live, friends watch your
-> stream inside Zogmate, next to screen shares.
-> WEBCAM: share it alone or with your screen, placed over it or separate so each
-> viewer can move it. Virtual cameras (OBS, Logi Capture) work too.
-> VOICES: everyone is now heard at the same volume, and a loud stream no longer
-> turns the voices down. Notification sounds are quieter.
-> SCREEN SHARING: choose one app's sound or the whole computer's, get told when
-> no sound is picked up, and decide whether people watching from another channel
-> hear your channel's voices.
+> SCREEN SHARING: now in H.264 video, smoother for games and films, with stereo sound.
+> SEARCH: find an old message in any channel you can read, and scroll back much further.
+> NEWCOMERS now see the recent messages of the Global tab.
+> DELETED MESSAGES: the files that came with them are erased from the server too.
+> REPORT A PROBLEM: Settings prepares a report on your computer. Nothing is sent, you
+> review it and choose who gets it.
+> BROWSER: the web version now speaks English.
 
 **Product features**
 
@@ -210,17 +206,15 @@ open source, team chat
 
 **Nouveautés de cette version**
 
-> MICRO : entendez-vous en direct et glissez le seuil qui ouvre votre micro. La
-> nouvelle activation hybride ignore le clavier. Annulation de l'écho ajoutée.
-> TWITCH : ajoutez votre chaîne à votre profil. Quand vous êtes en direct, vos
-> amis regardent votre stream dans Zogmate, à côté des partages d'écran.
-> WEBCAM : partagez-la seule ou avec votre écran, posée dessus ou séparée pour que
-> chacun la place où il veut. Les caméras virtuelles (OBS, Logi Capture) aussi.
-> VOIX : tout le monde s'entend au même volume, et un stream bruyant ne fait plus
-> baisser les voix. Les sons de notification sont plus discrets.
-> PARTAGE D'ÉCRAN : choisissez le son d'une application ou de tout l'ordinateur,
-> soyez prévenu si aucun son n'est capté, et décidez si ceux qui regardent d'un
-> autre canal entendent les voix du vôtre.
+> PARTAGE D'ÉCRAN : en vidéo H.264, plus fluide pour les jeux et les films, avec le
+> son en stéréo.
+> RECHERCHE : retrouvez un ancien message dans tous les canaux que vous pouvez lire, et
+> remontez bien plus loin dans les discussions.
+> NOUVEAUX VENUS : ils voient les derniers messages de l'onglet Global.
+> MESSAGES SUPPRIMÉS : leurs fichiers sont effacés du serveur aussi.
+> SIGNALER UN PROBLÈME : Réglages prépare un rapport sur votre ordinateur. Rien n'est
+> envoyé, vous le relisez et choisissez à qui le donner.
+> NAVIGATEUR : la version web existe aussi en anglais.
 
 **Fonctionnalités**
 

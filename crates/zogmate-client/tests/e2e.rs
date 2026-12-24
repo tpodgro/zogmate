@@ -10,7 +10,7 @@ use zogmate_client::screen::{ShareOptions, Source};
 use zogmate_client::session::{self, Command, ConnectParams, Deposit, Event, Session};
 use zogmate_proto::{
     ChannelRule, ChannelSilence, ChatTarget, ClientId, ClientMsg, CustomRole, Marks, Role,
-    ServerMsg, SoundRef,
+    ServerMsg,
 };
 use zogmate_server::config::Config;
 
@@ -1264,7 +1264,7 @@ fn web_client_joins_talks_and_chats() {
                 jpeg,
             }],
         };
-        let raw = zogmate_proto::encode_screen_frame(&frame, true, None).unwrap();
+        let raw = zogmate_proto::encode_screen_frame(&frame, true, false, None).unwrap();
         // Le serveur demande une image complète pour le nouveau spectateur.
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         loop {
@@ -2459,12 +2459,6 @@ fn profiles_and_channel_descriptions() {
     };
     assert_eq!(hear(&bob, "description", is_about), "Le salon");
 
-    // Le soundboard n'existe plus : une ancienne version est refusée.
-    bob.s.msg(ClientMsg::PlaySound {
-        sound: SoundRef::Builtin(0),
-    });
-    refusal(&bob);
-
     // Tout est là pour qui arrive après un redémarrage.
     drop((alice.s, bob.s));
     std::thread::sleep(Duration::from_millis(300));
@@ -3582,4 +3576,361 @@ fn role_icons_and_looks() {
     let carol = join(&srv, "Carol");
     seen(&carol, &icons);
     assert_eq!(look(&carol, &me).badge, Some(0x112233));
+}
+
+fn older(c: &Client, place: Option<u32>) -> (Vec<String>, bool) {
+    hear(c, "messages plus anciens", |m| match m {
+        ServerMsg::Older {
+            channel,
+            messages,
+            more,
+        } if channel == place => Some((messages.into_iter().map(|m| m.text).collect(), more)),
+        _ => None,
+    })
+}
+
+fn search(c: &Client, text: &str, channel: Option<u32>) -> Vec<String> {
+    // Le serveur limite la cadence des demandes.
+    std::thread::sleep(Duration::from_millis(1100));
+    c.s.msg(ClientMsg::Search {
+        text: text.into(),
+        channel,
+        before: None,
+    });
+    hear(c, "résultats", |m| match m {
+        ServerMsg::SearchResults {
+            text: t, messages, ..
+        } if t == text => Some(messages.into_iter().map(|m| m.text).collect()),
+        _ => None,
+    })
+}
+
+/// Fichiers rangés par le serveur, sans leurs fiches.
+fn stored(srv: &TestServer) -> usize {
+    let dir = std::fs::read_dir(srv.dir.join("data").join("files"));
+    let names = dir.into_iter().flatten().flatten().map(|e| e.file_name());
+    names.filter(|n| !n.to_string_lossy().contains('.')).count()
+}
+
+/// Un message supprimé emporte son fichier, où qu'il ait été écrit.
+#[test]
+fn deleted_messages_take_their_file_away() {
+    let srv = server("fichiers-effaces", |c| c.history_size = 3);
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let src = srv.dir.join("secret.txt");
+    std::fs::write(&src, "rien à voir").unwrap();
+    let mut sent = 0;
+    let mut give = |target: ChatTarget| {
+        sent += 1;
+        let text = format!("fichier {sent}");
+        alice.s.send(Command::SendFile {
+            target,
+            path: src.clone(),
+            text: text.clone(),
+            marks: Default::default(),
+        });
+        hear(&alice, "écho du fichier", |m| match m {
+            ServerMsg::Chat(m) if m.text == text => Some(m),
+            _ => None,
+        })
+    };
+    let places = [
+        ChatTarget::Channel(alice.channel),
+        ChatTarget::Server,
+        ChatTarget::Client(bob.me),
+    ];
+    for target in places {
+        let m = give(target);
+        assert_eq!(stored(&srv), 1);
+        alice.s.msg(ClientMsg::DeleteMessage { id: m.id });
+        hear(&bob, "suppression", |d| match d {
+            ServerMsg::MessageDeleted { id } if id == m.id => Some(()),
+            _ => None,
+        });
+        assert_eq!(stored(&srv), 0, "{:?}", m.target);
+        // Le lien gardé de côté ne sert plus à rien.
+        bob.s.send(Command::Download {
+            file: m.file.unwrap(),
+            dest: srv.dir.join("reste"),
+        });
+        wait(&bob.s, "fichier disparu", |ev| match ev {
+            Event::TransferFailed { .. } => Some(()),
+            Event::DownloadDone { .. } => panic!("fichier encore servi"),
+            _ => None,
+        });
+    }
+
+    // Un message poussé hors de l'historique emporte aussi le sien.
+    give(ChatTarget::Channel(alice.channel));
+    assert_eq!(stored(&srv), 1);
+    for i in 0..3 {
+        // Le serveur limite la cadence des messages.
+        std::thread::sleep(Duration::from_millis(1100));
+        say(&alice, &format!("suite {i}"));
+    }
+    assert_eq!(stored(&srv), 0);
+
+    // Le ménage ne touche pas aux fichiers cités, ni à ceux d'hier.
+    give(ChatTarget::Server);
+    let lost = srv.dir.join("data/files").join("a".repeat(32));
+    std::fs::write(&lost, "orphelin").unwrap();
+    srv.server.sweep_files();
+    assert_eq!(stored(&srv), 2);
+    let long_ago = std::time::SystemTime::now() - Duration::from_secs(40 * 86_400);
+    for e in std::fs::read_dir(srv.dir.join("data/files")).unwrap() {
+        let f = std::fs::File::options()
+            .write(true)
+            .open(e.unwrap().path())
+            .unwrap();
+        f.set_modified(long_ago).unwrap();
+    }
+    srv.server.sweep_files();
+    assert_eq!(stored(&srv), 1);
+    assert!(!lost.exists());
+}
+
+/// Un nouveau venu lit ce qui a été écrit dans Global avant lui, et remonte la
+/// conversation page par page.
+#[test]
+fn global_history_and_older_pages() {
+    let srv = server("anciens", |_| {});
+    let alice = join(&srv, "Alice");
+    assert_eq!(older(&alice, None), (vec![], false));
+    for i in 0..3 {
+        say_in(&alice, ChatTarget::Server, &format!("global {i}"));
+    }
+    let first = say(&alice, "le tout premier");
+    let bob = join(&srv, "Bob");
+    let (texts, more) = older(&bob, None);
+    assert_eq!(texts, ["global 0", "global 1", "global 2"]);
+    assert!(!more);
+    drop((alice, bob));
+
+    // Deux cent cinquante messages dans le canal.
+    let path = srv.dir.join("data").join("history.jsonl");
+    let all = std::fs::read_to_string(&path).unwrap();
+    let mark = format!("\"id\":{first},");
+    let line = all.lines().find(|l| l.contains(&mark)).unwrap();
+    let many: Vec<String> = (0..250)
+        .map(|i| {
+            line.replace(&mark, &format!("\"id\":{},", 1000 + i))
+                .replace("le tout premier", &format!("numéro {i}"))
+        })
+        .collect();
+    std::fs::write(&path, all.clone() + &many.join("\n") + "\n").unwrap();
+    let srv = restart(srv);
+    let carol = join(&srv, "Carol");
+    let (_, mut before) = hear(&carol, "historique", |m| match m {
+        ServerMsg::History { messages, .. } => Some((messages.len(), messages[0].id)),
+        _ => None,
+    });
+    let place = Some(carol.channel);
+    let mut pages = Vec::new();
+    loop {
+        carol.s.msg(ClientMsg::LoadOlder {
+            channel: place,
+            before,
+        });
+        let (list, more) = hear(&carol, "page", |m| match m {
+            ServerMsg::Older {
+                channel,
+                messages,
+                more,
+            } if channel == place => Some((messages, more)),
+            _ => None,
+        });
+        assert!(list.iter().all(|m| m.id < before));
+        assert!(list.is_sorted_by_key(|m| m.id));
+        before = list[0].id;
+        pages.push(list.len());
+        if !more {
+            assert_eq!(list[0].text, "le tout premier");
+            break;
+        }
+        assert!(pages.len() < 10);
+    }
+    assert!(pages.len() >= 2, "{pages:?}");
+
+    // Un canal qu'on ne lit pas ne se remonte pas.
+    carol.s.msg(ClientMsg::LoadOlder {
+        channel: Some(carol.channel + 1),
+        before: u64::MAX,
+    });
+    assert!(refusal(&carol).contains("canal"));
+}
+
+/// La recherche ne montre que ce que la personne peut lire.
+#[test]
+fn searching_messages() {
+    let srv = server("recherche", |_| {});
+    let alice = join(&srv, "Alice");
+    let mut bob = join(&srv, "Bob");
+    become_admin(&srv, &alice);
+    say(&alice, "Rendez-vous à l'École samedi");
+    say(&alice, "on se retrouve dimanche");
+    let gone = say(&alice, "école annulée");
+    say_in(&alice, ChatTarget::Server, "l'ECOLE est fermée");
+    let home = bob.channel;
+    let other = home + 1;
+    move_to(&mut bob, other);
+    say(&bob, "école du canal voisin");
+
+    assert_eq!(
+        search(&alice, "ecole", None),
+        [
+            "école du canal voisin",
+            "l'ECOLE est fermée",
+            "école annulée",
+            "Rendez-vous à l'École samedi"
+        ]
+    );
+    // Tous les mots, dans n'importe quel ordre.
+    assert_eq!(
+        search(&alice, "SAMEDI école", Some(home)),
+        ["Rendez-vous à l'École samedi"]
+    );
+    assert!(search(&alice, "lundi", None).is_empty());
+    // Supprimé : introuvable.
+    alice.s.msg(ClientMsg::DeleteMessage { id: gone });
+    hear(&alice, "suppression", |m| match m {
+        ServerMsg::MessageDeleted { id } if id == gone => Some(()),
+        _ => None,
+    });
+    assert_eq!(search(&alice, "ecole", Some(home)).len(), 1);
+
+    // Canal fermé par un mot de passe : son contenu ne fuit pas par la recherche.
+    alice.s.msg(ClientMsg::EditChannel {
+        channel: other,
+        name: "Voisin".into(),
+        topic: String::new(),
+        password: Some("chut".into()),
+        keep_password: false,
+        max_clients: None,
+    });
+    let carol = join(&srv, "Carol");
+    assert!(
+        !search(&carol, "ecole", None)
+            .iter()
+            .any(|t| t.contains("voisin"))
+    );
+    assert!(search(&carol, "ecole", Some(other)).is_empty());
+}
+
+/// Une sauvegarde par jour, sans les messages supprimés depuis, et qui se remet
+/// en place.
+#[test]
+fn backups_come_back() {
+    let srv = server("sauvegardes", |c| c.backups = 0);
+    let data = srv.dir.join("data");
+    let alice = join(&srv, "Alice");
+    become_admin(&srv, &alice);
+    say(&alice, "gardé");
+    let secret = say(&alice, "à oublier");
+    srv.server.back_up(&data, 7);
+    let days = zogmate_server::backup::list(&data);
+    assert_eq!(days.len(), 1);
+    let history = data.join("backups").join(&days[0]).join("history.jsonl");
+    assert!(
+        std::fs::read_to_string(&history)
+            .unwrap()
+            .contains("à oublier")
+    );
+    alice.s.msg(ClientMsg::DeleteMessage { id: secret });
+    hear(&alice, "suppression", |m| match m {
+        ServerMsg::MessageDeleted { .. } => Some(()),
+        _ => None,
+    });
+    let kept = std::fs::read_to_string(&history).unwrap();
+    assert!(kept.contains("gardé") && !kept.contains("à oublier"));
+    let last = say(&alice, "écrit après la sauvegarde");
+
+    // Serveur arrêté, sauvegarde remise.
+    let TestServer { dir, _rt, .. } = srv;
+    drop(alice);
+    drop(_rt);
+    std::thread::sleep(Duration::from_millis(300));
+    zogmate_server::backup::restore(&data, &days[0]).unwrap();
+    assert!(zogmate_server::backup::restore(&data, "1999-01-01").is_err());
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let cfg = Config {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        upnp: false,
+        ..Default::default()
+    };
+    let running = rt.block_on(async { zogmate_server::start(&cfg, &data).unwrap() });
+    let srv = TestServer {
+        addr: running.addr.to_string(),
+        fingerprint: running.fingerprint.clone(),
+        key: None,
+        web_port: None,
+        server: running.server.clone(),
+        dir,
+        _rt: rt,
+    };
+    // Même identité de serveur, mêmes rôles, mêmes messages.
+    let s = connect_as(&srv, "Alice", None, TransmitMode::Vad);
+    let role = wait(&s, "bienvenue", |ev| match ev {
+        Event::Server(ServerMsg::Welcome {
+            your_id, clients, ..
+        }) => clients.iter().find(|c| c.id == your_id).map(|c| c.role),
+        Event::Disconnected { reason, .. } => panic!("{reason}"),
+        _ => None,
+    });
+    assert_eq!(role, Role::Admin);
+    let texts = wait(&s, "historique", |ev| match ev {
+        Event::Server(ServerMsg::History { messages, .. }) => {
+            Some(messages.into_iter().map(|m| m.text).collect::<Vec<_>>())
+        }
+        _ => None,
+    });
+    assert_eq!(texts, ["gardé"]);
+    let bob = join(&srv, "Bob");
+    assert!(say(&bob, "la suite") > last);
+}
+
+/// Le partage est en H.264 tant que tout le monde sait le lire, et revient au
+/// JPEG sinon.
+#[test]
+fn shares_use_video_when_everyone_can_read_it() {
+    let srv = server("video", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let carol = join(&srv, "Carol");
+    carol.s.msg(ClientMsg::CanH264(false));
+    alice.s.send(Command::StartShare(ShareOptions {
+        source: Source::Pattern,
+        fps: 20,
+        ..Default::default()
+    }));
+    hear(&bob, "partage", |m| match m {
+        ServerMsg::ClientUpdated(c) if c.id == alice.me && c.sharing => Some(()),
+        _ => None,
+    });
+    let until = |c: &Client, video: bool| {
+        let start = Instant::now();
+        let mut seen = 0;
+        while seen < 5 {
+            let view = c.s.screens.lock().unwrap();
+            let now = view.get(&alice.me).map(|s| (s.video, s.version, s.width));
+            drop(view);
+            if now.is_some_and(|(v, n, w)| v == video && n > 0 && w > 0) {
+                seen += 1;
+            } else {
+                seen = 0;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "H.264 {video} attendu : {now:?}"
+            );
+            std::thread::sleep(Duration::from_millis(80));
+        }
+    };
+    bob.s.send(Command::Watch(alice.me));
+    until(&bob, true);
+    carol.s.send(Command::Watch(alice.me));
+    until(&carol, false);
+    until(&bob, false);
+    carol.s.send(Command::Unwatch(alice.me));
+    until(&bob, true);
 }

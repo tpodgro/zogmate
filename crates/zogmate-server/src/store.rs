@@ -7,11 +7,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use zogmate_proto::card::{Card, CardBody};
 use zogmate_proto::rights::{Access, Person, Rights, Staff};
 use zogmate_proto::{
-    BanInfo, Banner, ChatMessage, CustomRole, CustomSound, FileInfo, Look, Profile, Reaction, Role,
-    RoleKey,
+    BanInfo, Banner, ChatMessage, CustomRole, FileInfo, Look, Profile, Reaction, Role, RoleKey,
 };
 
 pub fn now() -> u64 {
@@ -115,9 +115,6 @@ struct Persist {
     /// Messages épinglés par canal (clé d'historique, ou `GLOBAL`).
     pins: BTreeMap<String, Vec<ChatMessage>>,
     profiles: Vec<SavedProfile>,
-    /// Sons du soundboard d'avant la 0.15 : lus pour effacer leurs fichiers.
-    #[serde(skip_serializing)]
-    sounds: Vec<CustomSound>,
     custom_roles: Vec<CustomRole>,
     /// Droits réglés à part de `RolePerms`, par rôle.
     rights: BTreeMap<RoleKey, Rights>,
@@ -146,14 +143,20 @@ pub struct Mark {
     /// Heure (Unix) à laquelle il s'efface (0 = jamais).
     pub expires: u64,
     pub sensitive: bool,
-    /// Fichier à effacer avec lui.
+    /// Fichier à effacer avec lui, même s'il n'est plus dans l'historique.
     pub file: Option<String>,
 }
 
-/// Clé des messages épinglés de l'onglet Global. Un nom de canal ne peut pas
+/// Clé des messages (archivés ou épinglés) de l'onglet Global. Un nom de canal ne peut pas
 /// être vide, il n'y a donc pas de confusion possible.
 pub const GLOBAL: &str = "";
 
+/// Un fichier que plus rien ne cite est effacé après ce délai : un message privé
+/// ou d'un canal temporaire n'est pas archivé, son fichier reste lisible un mois.
+const ORPHAN_AFTER: Duration = Duration::from_secs(30 * 24 * 3600);
+
+/// Une ligne de l'historique. Le même message peut revenir plus loin avec de
+/// nouvelles réactions : la dernière ligne l'emporte.
 #[derive(Serialize, Deserialize)]
 struct HistoryLine {
     channel: String,
@@ -194,28 +197,34 @@ impl Store {
         // Historique : on recharge, on ne garde que les N derniers messages par
         // canal, et on réécrit le fichier pour qu'il ne grossisse pas sans fin.
         let hist_path = dir.join("history.jsonl");
-        let mut history: HashMap<String, VecDeque<ChatMessage>> = HashMap::new();
-        let mut reactions: HashMap<u64, Vec<Reaction>> = HashMap::new();
-        let mut edited: HashSet<u64> = HashSet::new();
+        let mut lines: BTreeMap<u64, HistoryLine> = BTreeMap::new();
         if let Ok(text) = std::fs::read_to_string(&hist_path) {
             for line in text.lines() {
                 if let Ok(h) = serde_json::from_str::<HistoryLine>(line) {
-                    persist.next_message_id = persist.next_message_id.max(h.msg.id + 1);
-                    if !h.reactions.is_empty() {
-                        reactions.insert(h.msg.id, h.reactions);
-                    }
-                    if h.edited {
-                        edited.insert(h.msg.id);
-                    }
-                    let q = history.entry(h.channel).or_default();
-                    q.push_back(h.msg);
-                    if q.len() > history_size
-                        && let Some(old) = q.pop_front()
-                    {
-                        reactions.remove(&old.id);
-                        edited.remove(&old.id);
-                    }
+                    lines.insert(h.msg.id, h);
                 }
+            }
+        }
+        if let Some((last, _)) = lines.last_key_value() {
+            persist.next_message_id = persist.next_message_id.max(last + 1);
+        }
+        let mut history: HashMap<String, VecDeque<ChatMessage>> = HashMap::new();
+        let mut reactions: HashMap<u64, Vec<Reaction>> = HashMap::new();
+        let mut edited: HashSet<u64> = HashSet::new();
+        for (id, h) in lines {
+            if !h.reactions.is_empty() {
+                reactions.insert(id, h.reactions);
+            }
+            if h.edited {
+                edited.insert(id);
+            }
+            let q = history.entry(h.channel).or_default();
+            q.push_back(h.msg);
+            if q.len() > history_size
+                && let Some(old) = q.pop_front()
+            {
+                reactions.remove(&old.id);
+                edited.remove(&old.id);
             }
         }
         let mut store = Self {
@@ -227,18 +236,12 @@ impl Store {
             reactions,
             edited,
         };
-        write_atomic(&hist_path, store.history_text().as_bytes())?;
+        write_atomic(&hist_path, store.history_text(|_| true).as_bytes())?;
         store.history_file = std::fs::OpenOptions::new()
             .append(true)
             .create(true)
             .open(&hist_path)
             .ok();
-        for sound in std::mem::take(&mut store.persist.sounds) {
-            if let Some((data, meta)) = file_paths(&store.files_dir(), &sound.file.id) {
-                let _ = std::fs::remove_file(data);
-                let _ = std::fs::remove_file(meta);
-            }
-        }
         store.save();
         Ok(store)
     }
@@ -473,25 +476,34 @@ impl Store {
         id
     }
 
-    pub fn push_history(&mut self, channel: &str, msg: &ChatMessage) {
+    /// Archive un message. Renvoie le fichier de celui qui sort de l'historique
+    /// pour lui faire place : à passer à [`Store::release_files`].
+    pub fn push_history(&mut self, channel: &str, msg: &ChatMessage) -> Option<String> {
         if self.history_size == 0 {
-            return;
+            return None;
         }
         let q = self.history.entry(channel.to_string()).or_default();
         q.push_back(msg.clone());
-        if q.len() > self.history_size
-            && let Some(old) = q.pop_front()
-        {
-            self.reactions.remove(&old.id);
-            self.edited.remove(&old.id);
-        }
+        let old = (q.len() > self.history_size)
+            .then(|| q.pop_front())
+            .flatten();
+        self.append_history(channel, msg);
+        let old = old?;
+        self.reactions.remove(&old.id);
+        self.edited.remove(&old.id);
+        old.file.map(|f| f.id)
+    }
+
+    /// Ajoute une ligne au fichier de l'historique.
+    fn append_history(&mut self, channel: &str, msg: &ChatMessage) {
+        let line = serde_json::to_string(&HistoryLine {
+            channel: channel.to_string(),
+            msg: msg.clone(),
+            reactions: self.reactions(msg.id),
+            edited: self.edited.contains(&msg.id),
+        });
         if let Some(f) = self.history_file.as_mut()
-            && let Ok(mut line) = serde_json::to_string(&HistoryLine {
-                channel: channel.to_string(),
-                msg: msg.clone(),
-                reactions: Vec::new(),
-                edited: false,
-            })
+            && let Ok(mut line) = line
         {
             line.push('\n');
             let _ = f.write_all(line.as_bytes());
@@ -509,16 +521,12 @@ impl Store {
 
     /// Un message archivé ou épinglé, et la clé de son canal.
     pub fn find_message(&self, id: u64) -> Option<(&str, &ChatMessage)> {
-        let archived = self.history.iter().map(|(c, q)| (c, q.iter()));
-        archived
-            .flat_map(|(c, q)| q.map(move |m| (c.as_str(), m)))
-            .chain(
-                self.persist
-                    .pins
-                    .iter()
-                    .flat_map(|(c, list)| list.iter().map(move |m| (c.as_str(), m))),
-            )
-            .find(|(_, m)| m.id == id)
+        let mut archived = self.history.iter();
+        let found = archived.find_map(|(c, q)| Some((c.as_str(), find_in(q, id)?)));
+        found.or_else(|| {
+            let mut pins = self.persist.pins.iter();
+            pins.find_map(|(c, l)| Some((c.as_str(), l.iter().find(|m| m.id == id)?)))
+        })
     }
 
     /// Change le texte d'un message, dans l'historique comme dans les messages
@@ -588,17 +596,23 @@ impl Store {
     }
 
     /// Un canal est supprimé : son historique et ses messages épinglés aussi.
-    pub fn drop_channel(&mut self, key: &str) {
+    /// Renvoie leurs fichiers, à passer à [`Store::release_files`] ou à
+    /// [`Store::keep_a_while`].
+    pub fn drop_channel(&mut self, key: &str) -> Vec<String> {
+        let mut files = Vec::new();
         if let Some(q) = self.history.remove(key) {
             for m in q {
                 self.reactions.remove(&m.id);
                 self.edited.remove(&m.id);
+                files.extend(m.file.map(|f| f.id));
             }
             self.rewrite_history();
         }
-        if self.persist.pins.remove(key).is_some() {
+        if let Some(pins) = self.persist.pins.remove(key) {
+            files.extend(pins.into_iter().filter_map(|m| Some(m.file?.id)));
             self.save();
         }
+        files
     }
 
     // ---- Messages éphémères et sensibles ----
@@ -695,24 +709,11 @@ impl Store {
             .collect()
     }
 
-    /// Oublie la marque d'un message effacé, et efface son fichier si rien
-    /// d'autre ne s'en sert.
-    pub fn drop_mark(&mut self, id: u64) {
-        let Some(mark) = self.persist.marks.remove(&id) else {
-            return;
-        };
+    /// Oublie la marque d'un message effacé. Renvoie son fichier.
+    pub fn drop_mark(&mut self, id: u64) -> Option<String> {
+        let mark = self.persist.marks.remove(&id)?;
         self.save();
-        let Some(file) = mark.file else { return };
-        let used = self
-            .history
-            .values()
-            .flatten()
-            .any(|m| m.file.as_ref().is_some_and(|f| f.id == file))
-            || serde_json::to_string(&self.persist).is_ok_and(|s| s.contains(&file));
-        if !used && let Some((data, meta)) = file_paths(&self.files_dir(), &file) {
-            let _ = std::fs::remove_file(data);
-            let _ = std::fs::remove_file(meta);
-        }
+        mark.file
     }
 
     // ---- Messages épinglés ----
@@ -830,7 +831,7 @@ impl Store {
         self.save();
     }
 
-    /// Retire un message de l'historique (mémoire et fichier).
+    /// Retire un message de l'historique (mémoire et fichier) et des sauvegardes.
     pub fn remove_history(&mut self, id: u64) {
         self.reactions.remove(&id);
         self.edited.remove(&id);
@@ -843,34 +844,41 @@ impl Store {
         if found {
             self.rewrite_history();
         }
+        if found || self.persist.pins.values().flatten().any(|m| m.id == id) {
+            crate::backup::forget_message(&self.dir, id);
+        }
     }
 
     pub fn reactions(&self, id: u64) -> Vec<Reaction> {
         self.reactions.get(&id).cloned().unwrap_or_default()
     }
 
-    /// Change les réactions d'un message. `live` : messages récents encore
-    /// connus hors historique ; les réactions des autres sont oubliées.
-    pub fn set_reactions(&mut self, id: u64, list: Vec<Reaction>, live: &[u64]) {
+    /// Change les réactions d'un message.
+    pub fn set_reactions(&mut self, id: u64, list: Vec<Reaction>) {
         if list.is_empty() {
             self.reactions.remove(&id);
         } else {
             self.reactions.insert(id, list);
         }
-        let in_history: std::collections::HashSet<u64> = self
+        let archived = self
             .history
-            .values()
-            .flat_map(|q| q.iter().map(|m| m.id))
-            .collect();
-        self.reactions
-            .retain(|k, _| in_history.contains(k) || live.contains(k));
-        if in_history.contains(&id) {
-            self.rewrite_history();
+            .iter()
+            .find_map(|(key, q)| Some((key.clone(), find_in(q, id)?.clone())));
+        if let Some((key, msg)) = archived {
+            self.append_history(&key, &msg);
+        }
+    }
+
+    /// Un message n'est plus parmi les récents : ses réactions ne servent plus,
+    /// sauf s'il est archivé.
+    pub fn forget_recent(&mut self, id: u64) {
+        if self.reactions.contains_key(&id) && self.find_message(id).is_none() {
+            self.reactions.remove(&id);
         }
     }
 
     /// Tout l'historique, une ligne JSON par message, du plus ancien au plus récent.
-    fn history_text(&self) -> String {
+    fn history_text(&self, keep: impl Fn(&ChatMessage) -> bool) -> String {
         let mut all: Vec<(&String, &ChatMessage)> = self
             .history
             .iter()
@@ -878,7 +886,7 @@ impl Store {
             .collect();
         all.sort_by_key(|(_, m)| m.id);
         let mut out = String::new();
-        for (channel, msg) in all {
+        for (channel, msg) in all.into_iter().filter(|(_, m)| keep(m)) {
             if let Ok(line) = serde_json::to_string(&HistoryLine {
                 channel: channel.clone(),
                 msg: msg.clone(),
@@ -895,23 +903,68 @@ impl Store {
     fn rewrite_history(&mut self) {
         let path = self.dir.join("history.jsonl");
         self.history_file = None;
-        if write_atomic(&path, self.history_text().as_bytes()).is_ok() {
+        if write_atomic(&path, self.history_text(|_| true).as_bytes()).is_ok() {
             self.history_file = std::fs::OpenOptions::new().append(true).open(&path).ok();
         }
     }
 
-    pub fn history(&self, channel: &str) -> Vec<ChatMessage> {
-        self.history
-            .get(channel)
-            .map(|q| {
-                q.iter()
-                    .map(|m| ChatMessage {
-                        from: 0,
-                        ..m.clone()
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
+    /// Messages archivés d'avant `before` (tous si `None`), du plus ancien au plus
+    /// récent : au plus `count`, et pas plus de `max_text` octets de texte. Dit
+    /// aussi s'il en reste de plus anciens.
+    pub fn history(
+        &self,
+        channel: &str,
+        before: Option<u64>,
+        count: usize,
+        max_text: usize,
+    ) -> (Vec<ChatMessage>, bool) {
+        let Some(q) = self.history.get(channel) else {
+            return (Vec::new(), false);
+        };
+        let end = before.map_or(q.len(), |b| q.partition_point(|m| m.id < b));
+        let mut room = max_text;
+        let fits = |m: &&ChatMessage| {
+            let fits = m.text.len() <= room;
+            room = room.saturating_sub(m.text.len());
+            fits
+        };
+        let kept = q.range(..end).rev().take(count).take_while(fits).count();
+        let list = q.range(end - kept..end).map(|m| ChatMessage {
+            from: 0,
+            ..m.clone()
+        });
+        (list.collect(), end > kept)
+    }
+
+    /// Cherche `words` (déjà passés par [`fold`]) dans au plus `scan` messages d'un
+    /// canal, en remontant depuis `before`. Renvoie les messages trouvés, du plus
+    /// récent au plus ancien, et d'où reprendre (`None` : tout est lu).
+    pub fn search(
+        &self,
+        channel: &str,
+        words: &[String],
+        before: u64,
+        scan: usize,
+    ) -> (Vec<ChatMessage>, Option<u64>) {
+        let Some(q) = self.history.get(channel) else {
+            return (Vec::new(), None);
+        };
+        let end = q.partition_point(|m| m.id < before);
+        let start = end.saturating_sub(scan);
+        let found = q.range(start..end).rev().filter(|m| {
+            let mut text = fold(&m.text);
+            if let Some(f) = &m.file {
+                text.push(' ');
+                text.push_str(&fold(&f.name));
+            }
+            words.iter().all(|w| text.contains(w))
+        });
+        let found = found.map(|m| ChatMessage {
+            from: 0,
+            ..m.clone()
+        });
+        let next = (start > 0).then(|| q[start].id);
+        (found.collect(), next)
     }
 
     // ---- Fichiers ----
@@ -919,6 +972,118 @@ impl Store {
     pub fn files_dir(&self) -> PathBuf {
         self.dir.join("files")
     }
+
+    /// Fichiers cités par un message archivé.
+    fn archived_files(&self) -> impl Iterator<Item = &str> {
+        let all = self.history.values().flatten();
+        all.filter_map(|m| Some(m.file.as_ref()?.id.as_str()))
+    }
+
+    /// Efface ces fichiers, sauf ceux qui servent encore : autre message, message
+    /// épinglé, image de profil, bannière... `recent` : fichiers des messages
+    /// récents qui ne sont pas archivés.
+    pub fn release_files(&self, files: Vec<String>, recent: &HashSet<&str>) {
+        if files.is_empty() {
+            return;
+        }
+        let Ok(state) = serde_json::to_string(&self.persist) else {
+            return;
+        };
+        for id in files {
+            let used = recent.contains(id.as_str())
+                || state.contains(&id)
+                || self.archived_files().any(|f| f == id);
+            if !used && let Some((data, meta)) = file_paths(&self.files_dir(), &id) {
+                let _ = std::fs::remove_file(data);
+                let _ = std::fs::remove_file(meta);
+            }
+        }
+    }
+
+    /// Ces fichiers ne sont plus cités, mais une sauvegarde peut les ramener : le
+    /// délai avant leur effacement repart de maintenant.
+    pub fn keep_a_while(&self, files: Vec<String>) {
+        for id in files {
+            if let Some((data, meta)) = file_paths(&self.files_dir(), &id) {
+                for path in [data, meta] {
+                    if let Ok(f) = std::fs::File::options().append(true).open(path) {
+                        let _ = f.set_modified(std::time::SystemTime::now());
+                    }
+                }
+            }
+        }
+    }
+
+    /// Efface les fichiers que plus rien ne cite depuis longtemps, et les envois
+    /// restés en plan. Renvoie leur nombre.
+    pub fn sweep_files(&self, recent: &HashSet<&str>) -> usize {
+        let Ok(state) = serde_json::to_string(&self.persist) else {
+            return 0;
+        };
+        // Tout ce qui, dans l'état, ressemble à un numéro de fichier.
+        let cited = state.split('"').filter(|t| zogmate_proto::valid_file_id(t));
+        let cited: HashSet<&str> = cited.chain(self.archived_files()).collect();
+        let Ok(dir) = std::fs::read_dir(self.files_dir()) else {
+            return 0;
+        };
+        let mut swept = 0;
+        for entry in dir.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let id = name.split('.').next().unwrap_or_default();
+            let used = recent.contains(id) || cited.contains(id);
+            let old = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > ORPHAN_AFTER));
+            if !zogmate_proto::valid_file_id(id) || used || !old {
+                continue;
+            }
+            if std::fs::remove_file(entry.path()).is_ok() && name == id {
+                swept += 1;
+            }
+        }
+        swept
+    }
+
+    // ---- Sauvegarde ----
+
+    /// Ce qui va dans une sauvegarde : l'état et l'historique, sans les messages
+    /// éphémères, qui ne doivent survivre nulle part.
+    pub fn snapshot(&self) -> Result<(Vec<u8>, String)> {
+        let state = serde_json::to_vec_pretty(&self.persist)?;
+        let brief = |m: &ChatMessage| self.mark(m.id).is_some_and(|k| k.expires > 0);
+        Ok((state, self.history_text(|m| !brief(m))))
+    }
+}
+
+/// Message `id` d'une file rangée par numéro.
+fn find_in(q: &VecDeque<ChatMessage>, id: u64) -> Option<&ChatMessage> {
+    q.get(q.partition_point(|m| m.id < id))
+        .filter(|m| m.id == id)
+}
+
+/// Texte tel qu'on le compare dans une recherche : sans majuscules ni accents.
+pub fn fold(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars().flat_map(char::to_lowercase) {
+        match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => out.push('a'),
+            'ç' => out.push('c'),
+            'è' | 'é' | 'ê' | 'ë' => out.push('e'),
+            'ì' | 'í' | 'î' | 'ï' => out.push('i'),
+            'ñ' => out.push('n'),
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => out.push('o'),
+            'ù' | 'ú' | 'û' | 'ü' => out.push('u'),
+            'ý' | 'ÿ' => out.push('y'),
+            'œ' => out.push_str("oe"),
+            'æ' => out.push_str("ae"),
+            '’' => out.push('\''),
+            // Accent posé à part, comme les écrit macOS.
+            '\u{300}'..='\u{36f}' => {}
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 /// Chemins d'un fichier stocké. L'identifiant est validé : jamais de chemin

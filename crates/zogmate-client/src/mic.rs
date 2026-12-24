@@ -311,7 +311,7 @@ impl Calibration {
                 dsp::ramp(&mut frame, from, gain);
                 // Même début et même fin que ce qu'entendent les autres.
                 if open && !was_open {
-                    dsp::fade_in(&mut frame);
+                    dsp::fade_in(&mut frame, 1);
                 } else if !open && was_open {
                     dsp::fade_out(&mut frame);
                 } else if !open {

@@ -30,7 +30,7 @@ pub const BANS: usize = 7;
 struct Draft {
     settings: ServerSettings,
     banner: BannerEdit,
-    extra: Option<Extra>,
+    extra: Extra,
     rights: BTreeMap<RoleKey, Rights>,
 }
 
@@ -180,7 +180,7 @@ impl App {
         let draft = Draft {
             settings,
             banner: BannerEdit::new(v.banner.as_ref()),
-            extra: v.social.then(|| Extra::new(v)),
+            extra: Extra::new(v),
             rights: keys.into_iter().map(|k| (k, v.rights_of(k))).collect(),
         };
         self.desk = Some(Box::new(ServerEdit {
@@ -239,14 +239,12 @@ impl App {
                     tr("Mot de passe, places et taille des fichiers"),
                 ),
             ];
-            if desk.now.extra.is_some() {
-                pages.push(page(
-                    IDLE,
-                    icons::RECENT,
-                    tr("Inactivité"),
-                    tr("Où vont les personnes qui ne sont plus là"),
-                ));
-            }
+            pages.push(page(
+                IDLE,
+                icons::RECENT,
+                tr("Inactivité"),
+                tr("Où vont les personnes qui ne sont plus là"),
+            ));
             sections.push((tr("Serveur"), pages));
         }
         let mut pages = Vec::new();
@@ -372,7 +370,8 @@ impl App {
                 banner: new.banner.wanted(),
             });
         }
-        if let (Some(new), Some(old)) = (&new.extra, &old.extra) {
+        {
+            let (new, old) = (&new.extra, &old.extra);
             if new.roles != old.roles {
                 self.send(ClientMsg::SetCustomRoles {
                     roles: new.roles.clone(),
@@ -445,20 +444,18 @@ impl App {
                     });
                     ui.add_space(10.0);
                 });
-                if v.modern {
-                    form::group(ui, tr("Bannière du serveur"), |ui| {
-                        ui.add_space(10.0);
-                        ui.spacing_mut().item_spacing.y = 8.0;
-                        form::note(
-                            ui,
-                            tr(
-                                "Affichée au-dessus de la liste des canaux et dans la discussion Global.",
-                            ),
-                        );
-                        out.pick_banner |= now.banner.ui(ui, &self.images);
-                        ui.add_space(10.0);
-                    });
-                }
+                form::group(ui, tr("Bannière du serveur"), |ui| {
+                    ui.add_space(10.0);
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    form::note(
+                        ui,
+                        tr(
+                            "Affichée au-dessus de la liste des canaux et dans la discussion Global.",
+                        ),
+                    );
+                    out.pick_banner |= now.banner.ui(ui, &self.images);
+                    ui.add_space(10.0);
+                });
             }
             WELCOME => {
                 ui.label(bold(tr("Message d'accueil"), 13.5));
@@ -512,7 +509,7 @@ impl App {
                 });
             }
             IDLE => {
-                let Some(x) = &mut now.extra else { return };
+                let x = &mut now.extra;
                 form::group(ui, "", |ui| {
                     form::toggle(
                         ui,
@@ -547,7 +544,7 @@ impl App {
             ..
         } = &mut desk.now;
         let fine = !all.is_empty();
-        let customs = extra.as_ref().map_or(&[][..], |x| &x.roles);
+        let customs = &extra.roles;
         // Les rôles, du plus au moins important.
         let mut order: Vec<(RoleKey, String, Color32)> = Vec::new();
         for (key, base) in [
@@ -572,7 +569,8 @@ impl App {
                     desk.role = *key;
                 }
             }
-            if let Some(x) = extra.as_ref() {
+            {
+                let x = &*extra;
                 let b = egui::Button::new(icons::text(icons::ADD, tr("Nouveau rôle")));
                 if ui
                     .add_enabled(rules::free_key(&x.roles).is_some(), b)
@@ -593,16 +591,14 @@ impl App {
             2 => Role::Admin,
             _ => Role::Member,
         });
-        let mut icons = extra.as_mut().and_then(|x| x.icons.take());
+        let mut icons = extra.icons.take();
         {
             let mut full = RolePerms::ALL;
             let mut chosen = icons.as_ref().and_then(|i| i.get(&key)).cloned();
             let shown = icons
                 .is_some()
                 .then(|| chosen.get_or_insert_with(String::new));
-            let custom = extra
-                .as_mut()
-                .and_then(|x| x.roles.iter_mut().find(|r| r.id == key));
+            let custom = extra.roles.iter_mut().find(|r| r.id == key);
             let removable = custom.is_some();
             let (style, perms) = match custom {
                 Some(r) => (&mut r.style, &mut r.perms),
@@ -663,10 +659,9 @@ impl App {
                 style.protection = perms.protection;
             }
         }
-        if let Some(x) = extra.as_mut() {
-            x.icons = icons;
-        }
-        if let (Some(from), Some(x)) = (copy, extra.as_mut())
+        extra.icons = icons;
+        let x = extra;
+        if let Some(from) = copy
             && let Some(id) = rules::free_key(&x.roles)
         {
             let source = x.roles.iter().find(|r| r.id == from);
@@ -708,7 +703,7 @@ impl App {
                 );
             }
             desk.role = id;
-        } else if remove && let Some(x) = extra {
+        } else if remove {
             x.roles.retain(|r| r.id != key);
             if let Some(icons) = &mut x.icons {
                 icons.remove(&key);
@@ -1166,7 +1161,7 @@ impl App {
                 tr("Nom, sujet et description"),
             )],
         )];
-        if v.modern && (v.fine() || v.may(rights::CHANNELS)) {
+        if v.fine() || v.may(rights::CHANNELS) {
             sections[0].1.push(page(
                 LOOK,
                 icons::BANNER,
@@ -1174,14 +1169,12 @@ impl App {
                 tr("Une image en haut de la discussion"),
             ));
         }
-        if v.social {
-            sections[0].1.push(page(
-                HABITS,
-                icons::TUNE,
-                tr("Ambiance"),
-                tr("Ce qui est permis à tous ici"),
-            ));
-        }
+        sections[0].1.push(page(
+            HABITS,
+            icons::TUNE,
+            tr("Ambiance"),
+            tr("Ce qui est permis à tous ici"),
+        ));
         let mut access = vec![page(
             ACCESS,
             icons::LOCK,
@@ -1306,21 +1299,19 @@ impl App {
                     200,
                     tr("Une phrase, affichée au survol du canal"),
                 );
-                if v.social {
-                    ui.add_space(4.0);
-                    ui.label(bold(tr("Description"), 13.5));
-                    form::note(
-                        ui,
-                        tr("Affichée dans le panneau « i », à droite de la discussion."),
-                    );
-                    emoji::area(
-                        ui,
-                        "description",
-                        &mut now.about,
-                        zogmate_proto::MAX_CHANNEL_ABOUT,
-                        5,
-                    );
-                }
+                ui.add_space(4.0);
+                ui.label(bold(tr("Description"), 13.5));
+                form::note(
+                    ui,
+                    tr("Affichée dans le panneau « i », à droite de la discussion."),
+                );
+                emoji::area(
+                    ui,
+                    "description",
+                    &mut now.about,
+                    zogmate_proto::MAX_CHANNEL_ABOUT,
+                    5,
+                );
                 form::group(ui, "", |ui| {
                     if !now.text_only {
                         form::row(ui, tr("Nombre de places"), "", 170.0, |ui| {
@@ -1331,7 +1322,7 @@ impl App {
                         });
                     }
                     let permanent = v.channels.get(&channel).is_some_and(|c| c.permanent);
-                    if v.modern && permanent && v.may(rights::CHANNELS) {
+                    if permanent && v.may(rights::CHANNELS) {
                         let hint = tr(
                             "On y écrit sans y entrer. Les personnes présentes sont ramenées dans le canal d'accueil.",
                         );
@@ -1382,23 +1373,19 @@ impl App {
                         tr("Ne pas déranger"),
                         tr(rules::NO_POKE_HERE),
                     );
-                    if v.far_watch {
+                    form::toggle(
+                        ui,
+                        &mut now.silence.text,
+                        tr(rules::TEXT_OFF),
+                        tr(rules::TEXT_OFF_TIP),
+                    );
+                    if !now.text_only {
                         form::toggle(
                             ui,
-                            &mut now.silence.text,
-                            tr(rules::TEXT_OFF),
-                            tr(rules::TEXT_OFF_TIP),
+                            &mut now.silence.voice,
+                            tr(rules::VOICE_OFF),
+                            tr(rules::VOICE_OFF_TIP),
                         );
-                    }
-                    if !now.text_only {
-                        if v.far_watch {
-                            form::toggle(
-                                ui,
-                                &mut now.silence.voice,
-                                tr(rules::VOICE_OFF),
-                                tr(rules::VOICE_OFF_TIP),
-                            );
-                        }
                         let hint = tr(
                             "Tout le monde peut écouter ce canal depuis un autre canal, sans le rejoindre (pratique pendant un stream).",
                         );
@@ -1433,7 +1420,7 @@ impl App {
     fn access_page(&self, ui: &mut egui::Ui, v: &ServerView, channel: ChannelId, now: &mut Room) {
         let home = v.is_home(channel);
         let private = now.rule.lock.is_some();
-        if v.social && !home {
+        if !home {
             ui.columns(2, |cols| {
                 let open = tr("Ouvert");
                 if choice(
