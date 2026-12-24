@@ -97,9 +97,11 @@
   <section id="viewer" hidden>
     <div id="viewer-bar" class="viewer-bar" title="Glissez pour déplacer"><span id="viewer-title" class="strong clip"></span><span id="viewer-audience" class="small" hidden></span><button id="viewer-min" class="ghost" title="Réduire dans une bulle"></button><button id="viewer-close" class="ghost" title="Ne plus regarder ce partage"></button></div>
     <canvas id="screen"></canvas>
+    <div id="cam-box" title="Glissez pour déplacer, double clic pour agrandir" hidden><canvas id="cam"></canvas><button type="button" id="cam-hide" class="ghost" title="Masquer la webcam"></button></div>
     <div class="viewer-tools">
       <span id="viewer-quality" class="small"></span>
       <input id="viewer-volume" type="range" min="0" max="150" title="Volume de ce partage" aria-label="Volume de ce partage">
+      <button type="button" id="viewer-cam" class="ghost" title="Revoir la webcam" hidden></button>
       <button type="button" id="viewer-zoom" class="ghost" title="Revenir à la taille normale" hidden></button>
       <button type="button" id="viewer-glow" class="ghost" hidden></button>
       <button id="viewer-full" class="ghost" title="Plein écran"></button>

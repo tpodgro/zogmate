@@ -160,6 +160,7 @@ ICONS = {
     "MOON": ("dark_mode", 1, "rôle, lune"),
     "HANDSHAKE": ("handshake", 1, "rôle, poignée de main"),
     "SCHOOL": ("school", 1, "rôle, études"),
+    "CAMERA": ("videocam", 1, "webcam"),
 }
 
 

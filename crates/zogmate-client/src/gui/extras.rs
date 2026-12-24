@@ -418,6 +418,10 @@ impl App {
                         {
                             change = true;
                         }
+                        if self.stage.sharing.as_ref().is_some_and(|s| s.camera.is_some()) {
+                            ui.label(icons::text_sized(icons::CAMERA, "", 14.0, Some(p.dim)))
+                                .on_hover_text(tr("avec votre webcam"));
+                        }
                         if sound {
                             ui.label(icons::text_sized(icons::VOLUME, "", 14.0, Some(p.dim)))
                                 .on_hover_text(tr("avec le son"));

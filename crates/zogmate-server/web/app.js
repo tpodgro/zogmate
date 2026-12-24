@@ -245,6 +245,7 @@ const ICONS = {
   moon: 'M480-120q-150 0-255-105T120-480q0-135 79.5-229T408-830q20-5 34-1t22 15q8 10 7.5 25t-8.5 35q-9 23-14 47t-5 49q0 90 63 153t153 63q25 0 48.5-4.5T754-461q22-8 38-7t26 9q10 8 13 23t-2 36q-27 121-121 200.5T480-120Z',
   handshake: 'M484-120q-17 0-29-12t-12-29q0-7 3-14.5t9-13.5l175-175q5-5 5-10.5t-5-10.5q-5-5-10.5-5t-10.5 5L434-210q-6 6-13 9t-15 3q-17 0-28.5-11.5T366-238q0-10 3-16.5t8-11.5l175-175q5-5 5-10.5t-5-10.5q-5-5-10.5-5t-10.5 5L356-288q-6 6-13 9t-16 3q-16 0-28-12t-12-28q0-8 3-15t9-13l175-175q5-5 5-10.5t-5-10.5q-5-5-10.5-5t-10.5 5L279-365q-5 5-12 8t-17 3q-17 0-28.5-11T210-393q0-8 3-15t9-13l204-204q8-8 19.5-7.5T465-624l107 107q11 11 24.5 18.5T629-491q32 0 54-20.5t22-55.5q0-14-5.5-27.5T681-621L540-762q-14-14-16-33t12-32q11-10 24-14.5t27-4.5q23 0 46.5 11t42.5 30l169 170q18 18 26.5 40t8.5 51q0 20-9 40.5T845-466L512-132q-8 8-14 10t-14 2ZM122-442q-23-20-34.5-46T76-542q0-26 9.5-49.5T115-635l169-170q17-17 37.5-26t43.5-9q25 0 48.5 9t40.5 26l205 205q7 7 11.5 15t4.5 18q0 19-13.5 32.5T629-521q-11 0-20-5t-17-13L486-645q-17-17-42-17t-42 17L195-438q-14 14-35 12t-38-16Z',
   school: 'M860-313v-252L508-375q-14 8-29 7.5t-29-8.5L88-574q-8-5-11.5-11.5T73-600q0-8 3.5-14.5T88-626l362-198q7-4 14-6t15-2q8 0 15 2t14 6l396 215q8 4 12 11.5t4 15.5v269q0 13-8.5 21.5T890-283q-13 0-21.5-8.5T860-313ZM450-136 220-262q-14-8-22.5-22t-8.5-31v-174l261 143q14 8 29 8t29-8l261-143v174q0 17-8.5 31T738-262L508-136q-7 4-14 6t-15 2q-8 0-15-2t-14-6Z',
+  camera: 'M140-160q-24 0-42-18t-18-42v-520q0-24 18-42t42-18h520q24 0 42 18t18 42v215l134-134q7-7 16.5-3.5T880-649v338q0 10-9.5 13.5T854-301L720-435v215q0 24-18 42t-42 18H140Z',
 };
 function icon(name, size = 16, cls = '', tip = '') {
   const s = el('span', 'ic ' + cls);
@@ -2050,7 +2051,7 @@ function moreSheet() {
       ['link', 'Inviter', shareLink], ['tag', 'Copier mon tag', () => $('me-tag').click()],
       ['edit', 'Pseudo', renameDialog], ['settings', 'Réglages', openSettings],
       // Sur téléphone, seul Safari le permet, depuis iOS 27.
-      ...(share || canShare() ? [share ? ['screenStop', 'Arrêter le partage', stopShare] : ['screen', 'Partager l\'écran', startShare]] : [])]) {
+      ...(share || canShare() ? [share ? ['screenStop', 'Arrêter le partage', stopShare] : ['screen', canScreen() ? 'Partager mon écran ou ma webcam' : 'Partager ma webcam', canScreen() ? () => setTimeout(shareMenu) : () => startShare('camera')]] : [])]) {
       const b = el('button'); b.type = 'button';
       b.append(icon(glyph, 24), el('span', '', label));
       if (n) b.append(el('b', 'badge', String(Math.min(n, 99))));
@@ -4973,7 +4974,9 @@ function renderInfo() {
 // { stream, worker, video, sound, live } tant qu'on partage. Les images sont
 // préparées dans `share.js`.
 let share = null;
-const canShare = () => !!S.canShare && mayIn(myChannel(), R.SHARE) && !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) && 'OffscreenCanvas' in window;
+const canScreen = () => !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+const canCamera = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+const canShare = () => !!S.canShare && mayIn(myChannel(), R.SHARE) && (canScreen() || canCamera()) && 'OffscreenCanvas' in window;
 const order = (what) => { if (S.ws && S.ws.readyState === 1) S.ws.send(new Uint8Array([SHARE, what])); };
 const shareOpts = () => ({ height: S.settings.shareHeight, fps: S.settings.shareFps });
 
@@ -4992,8 +4995,20 @@ async function pickScreen() {
     return null;
   }
 }
-async function startShare() {
-  const stream = await pickScreen();
+// La webcam. Sur un téléphone, celle de devant.
+async function pickCamera() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 }, facingMode: 'user', ...(S.settings.cameraId ? { deviceId: { ideal: S.settings.cameraId } } : {}) } });
+    stream.getVideoTracks()[0].contentHint = 'motion';
+    return stream;
+  } catch (e) {
+    toast(e.name === 'NotAllowedError' ? "Webcam refusée. Autorisez-la dans votre navigateur, à côté de l'adresse du site." : e.name === 'NotFoundError' ? 'Aucune webcam trouvée.' : `Webcam impossible à ouvrir : ${e.message}`, { error: true });
+    return null;
+  }
+}
+// `what` : 'screen', 'both' ou 'camera'.
+async function startShare(what = 'screen') {
+  const stream = what === 'camera' ? await pickCamera() : await pickScreen();
   if (!stream) return;
   if (!S.ws || !canShare()) { stream.getTracks().forEach((t) => t.stop()); return; }
   if (!share) {
@@ -5004,8 +5019,11 @@ async function startShare() {
     worker.postMessage({ opts: shareOpts() });
     order(SHARE_START);
   }
+  share.alone = what === 'camera';
+  if (what !== 'both') shareCamera(false);
   useStream(stream);
   renderButtons();
+  if (what === 'both') await shareCamera(true);
 }
 // Montre une nouvelle source, sans couper le partage.
 function useStream(stream) {
@@ -5018,13 +5036,42 @@ function useStream(stream) {
     const { readable } = new MediaStreamTrackProcessor({ track });
     share.worker.postMessage({ readable }, [readable]);
   } else {
-    const video = share.video = el('video');
-    video.muted = true; video.playsInline = true; video.srcObject = stream;
-    video.play().catch(() => {});
+    share.video = playing(stream);
     share.worker.postMessage({ direct: 0 });
   }
   share.worker.postMessage({ key: true });
+  if (share.alone) return;
   shareSound(stream, track);
+}
+const camOpts = () => ({ place: S.settings.camPlace || 'bottom-right', size: S.settings.camSize || 'medium' });
+// Joint la webcam à l'écran partagé, ou l'enlève.
+async function shareCamera(on) {
+  if (!on) {
+    if (!share || !share.cam) return;
+    share.cam.getTracks().forEach((t) => { t.onended = null; t.stop(); });
+    if (share.camVideo) share.camVideo.srcObject = null;
+    share.cam = share.camVideo = null;
+    share.worker.postMessage({ cam: { place: 'off', size: 'medium' } });
+    return;
+  }
+  if (share.cam) return;
+  const mine = share, stream = await pickCamera();
+  if (!stream) return;
+  if (share !== mine || share.cam) { stream.getTracks().forEach((t) => t.stop()); return; }
+  const track = stream.getVideoTracks()[0];
+  share.cam = stream;
+  track.onended = () => shareCamera(false);
+  share.worker.postMessage({ cam: camOpts() });
+  if ('MediaStreamTrackProcessor' in window) {
+    const { readable } = new MediaStreamTrackProcessor({ track });
+    share.worker.postMessage({ camReadable: readable }, [readable]);
+  } else share.camVideo = playing(stream);
+}
+function playing(stream) {
+  const video = el('video');
+  video.muted = true; video.playsInline = true; video.srcObject = stream;
+  video.play().catch(() => {});
+  return video;
 }
 function dropSource() {
   if (share.video) { share.video.srcObject = null; share.video = null; }
@@ -5083,9 +5130,9 @@ async function fromWorker(worker, data) {
   // Connexion coupée : le partage attend qu'elle revienne.
   if (data.room) worker.postMessage({ room: open ? S.ws.bufferedAmount : Infinity });
   if (data.want) {
-    const v = share.video;
-    const frame = v && v.videoWidth ? await createImageBitmap(v).catch(() => null) : null;
-    worker.postMessage({ frame }, frame ? [frame] : []);
+    const grab = (v) => (v && v.videoWidth ? createImageBitmap(v).catch(() => null) : null);
+    const frame = await grab(share.video), camFrame = share ? await grab(share.camVideo) : null;
+    worker.postMessage({ frame, camFrame }, [frame, camFrame].filter(Boolean));
   }
   if (data.error) console.warn('partage :', data.error);
 }
@@ -5100,6 +5147,7 @@ function onShare(what) {
 function stopShare() {
   if (!share) return;
   dropSource();
+  shareCamera(false);
   if (share.stream) share.stream.getTracks().forEach((t) => { t.onended = null; t.stop(); });
   share.worker.terminate();
   share = null;
@@ -5111,18 +5159,28 @@ function renderShare() {
   b.hidden = !share && !canShare();
   setIcon(b, share ? 'screenStop' : 'screen', 20);
   b.classList.toggle('on', !!share);
-  b.title = !share ? 'Partager son écran' : names.length ? `Vous partagez votre écran. Regardé par : ${names.join(', ')}` : 'Vous partagez votre écran';
+  b.title = !share ? 'Partager son écran ou sa webcam' : names.length ? `Vous partagez votre écran. Regardé par : ${names.join(', ')}` : 'Vous partagez votre écran';
 }
 function shareMenu(ev) {
   const r = $('btn-share').getBoundingClientRect();
-  ev.preventDefault();
+  if (ev) ev.preventDefault();
   openMenu({ clientX: r.left, clientY: r.top }, (m) => {
     const names = share ? audience(S.me) : [];
     m.title(share ? 'Vous partagez votre écran' : "Partage d'écran", share ? (names.length ? `Regardé par : ${names.join(', ')}` : 'Personne ne regarde pour le moment') : '');
-    if (share) {
-      m.item('Partager autre chose…', startShare, { icon: 'screen' });
-      m.item('Arrêter le partage', () => stopShare(), { icon: 'screenStop', cls: 'danger' });
-    } else m.item('Partager son écran…', startShare, { icon: 'screen' });
+    if (canScreen()) m.item(share ? 'Montrer un autre écran…' : 'Mon écran…', () => startShare(share && share.cam ? 'both' : 'screen'), { icon: 'screen' });
+    if (canScreen() && canCamera() && !(share && share.cam)) m.item('Mon écran et ma webcam…', () => (share && !share.alone ? shareCamera(true) : startShare('both')), { icon: 'camera' });
+    if (share && share.cam) m.item('Enlever ma webcam', () => shareCamera(false), { icon: 'camera' });
+    if (canCamera() && !(share && share.alone)) m.item('Ma webcam seule', () => startShare('camera'), { icon: 'camera' });
+    if (share) m.item('Arrêter le partage', () => stopShare(), { icon: 'screenStop', cls: 'danger' });
+    if (canCamera() && canScreen() && !(share && share.alone)) {
+      const pose = (key, value) => { setPref(key, value); if (share && share.cam) share.worker.postMessage({ cam: camOpts() }); };
+      const now = camOpts();
+      m.sub('Place de la webcam', (n) => {
+        for (const [v, name] of [['bottom-right', 'Superposée, en bas à droite'], ['bottom-left', 'Superposée, en bas à gauche'], ['top-right', 'Superposée, en haut à droite'], ['top-left', 'Superposée, en haut à gauche'], ['apart', "Séparée : chacun la place où il veut"]]) n.item(name, () => pose('camPlace', v), { checked: now.place === v });
+        n.sep();
+        for (const [v, name] of [['small', 'Petite'], ['medium', 'Moyenne'], ['large', 'Grande']]) n.item(name, () => pose('camSize', v), { checked: now.size === v });
+      }, { icon: 'camera' });
+    }
     if (S.voiced) {
       m.item("Faire entendre les voix de mon canal à ceux qui regardent d'un autre canal", () => {
         S.settings.shareVoices = !S.settings.shareVoices;
@@ -5137,9 +5195,9 @@ function shareMenu(ev) {
     for (const f of [10, 15, 30]) m.item(`${f} images par seconde`, () => set('shareFps', f), { checked: S.settings.shareFps === f });
   });
   // Au-dessus du bouton, sans le cacher.
-  $('menu').style.top = Math.max(4, r.top - $('menu').offsetHeight - 8) + 'px';
+  if (!phone()) $('menu').style.top = Math.max(4, r.top - $('menu').offsetHeight - 8) + 'px';
 }
-$('btn-share').onclick = (ev) => { if (share) { ev.stopPropagation(); shareMenu(ev); } else startShare(); };
+$('btn-share').onclick = (ev) => { ev.stopPropagation(); shareMenu(ev); };
 $('btn-share').oncontextmenu = shareMenu;
 $('viewer-volume').value = S.settings.shareVolume;
 $('viewer-volume').oninput = (ev) => {
@@ -5157,6 +5215,7 @@ function watch(id) {
   minimize(false);
   const c = S.clients.get(id);
   look.reset();
+  floating.reset();
   $('viewer-title').textContent = `Écran de ${c ? c.nickname : ''}`;
   $('viewer').hidden = false;
   renderAudience();
@@ -5357,6 +5416,37 @@ const look = (() => {
   return { reset };
 })();
 
+// La webcam envoyée à part : elle flotte sur l'image, chacun la place.
+const floating = (() => {
+  const box = $('cam-box'), canvas = $('cam'), again = $('viewer-cam');
+  let hidden = false, there = false;
+  const show = () => { box.hidden = !there || hidden; again.hidden = !there || !hidden; };
+  setIcon(again, 'camera', 20); setIcon($('cam-hide'), 'close', 16);
+  $('cam-hide').onclick = () => { hidden = true; show(); };
+  again.onclick = () => { hidden = false; show(); };
+  box.ondblclick = (e) => { e.stopPropagation(); box.classList.toggle('big'); };
+  box.onpointerdown = (e) => {
+    if (e.button || e.target.closest('button')) return;
+    e.preventDefault();
+    const b = box.getBoundingClientRect(), all = $('viewer').getBoundingClientRect();
+    box.setPointerCapture(e.pointerId);
+    box.onpointermove = (m) => {
+      const x = Math.max(0, Math.min(all.width - b.width, b.x - all.x + m.clientX - e.clientX)), y = Math.max(0, Math.min(all.height - b.height, b.y - all.y + m.clientY - e.clientY));
+      Object.assign(box.style, { left: `${x / all.width * 100}%`, top: `${y / all.height * 100}%`, bottom: 'auto' });
+    };
+    box.onpointerup = box.onpointercancel = () => { box.onpointermove = box.onpointerup = box.onpointercancel = null; };
+  };
+  return {
+    reset: () => { hidden = there = false; show(); },
+    // `pane` : [largeur et hauteur de l'écran, puis x, y, largeur et hauteur de la webcam].
+    set: (pane) => {
+      if (pane && (canvas.width !== pane[4] || canvas.height !== pane[5])) { canvas.width = pane[4]; canvas.height = pane[5]; }
+      if (there !== !!pane) { there = !!pane; show(); }
+      return canvas.getContext('2d');
+    },
+  };
+})();
+
 function onScreen(data) {
   const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
   if (dv.getUint32(1, true) !== S.watching) return;
@@ -5370,15 +5460,22 @@ function onScreen(data) {
     rects.push({ x, y, w, h, blob: new Blob([data.subarray(i, i + len)], { type: 'image/jpeg' }) });
     i += len;
   }
+  const pane = data[9] & 2 ? [varint(), varint(), varint(), varint(), varint(), varint()] : null;
+  const [sw, sh] = pane || [width, height];
   // Décodées dès leur arrivée, plusieurs à la fois, mais dessinées dans l'ordre.
   const decoded = Promise.all(rects.map((r) => createImageBitmap(r.blob)));
   decoded.catch(() => {});
   frameChain = frameChain.then(async () => {
     const bitmaps = await decoded;
     const canvas = $('screen');
-    if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; $('viewer-quality').textContent = `${width} × ${height}`; $('viewer-quality').title = 'Image reçue. La qualité est choisie par la personne qui partage.'; }
+    if (canvas.width !== sw || canvas.height !== sh) { canvas.width = sw; canvas.height = sh; $('viewer-quality').textContent = `${sw} × ${sh}`; $('viewer-quality').title = 'Image reçue. La qualité est choisie par la personne qui partage.'; }
     const ctx = canvas.getContext('2d');
-    rects.forEach((r, k) => { ctx.drawImage(bitmaps[k], r.x, r.y); bitmaps[k].close(); });
+    const camera = floating.set(pane);
+    rects.forEach((r, k) => {
+      if (r.y < sh) ctx.drawImage(bitmaps[k], r.x, r.y);
+      if (pane && r.y + r.h > pane[3]) camera.drawImage(bitmaps[k], r.x - pane[2], r.y - pane[3]);
+      bitmaps[k].close();
+    });
     drawBubble();
   }).catch(() => {});
 }

@@ -142,6 +142,9 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
   pouvez inviter d'autres amis dans l'appel (voix, tchat, fichiers, écran).
 - **Glisser-déposer des utilisateurs** : un modérateur déplace quelqu'un en le
   faisant glisser sur un canal ; se glisser soi-même revient à changer de canal.
+- **Webcam** : jointe à votre écran ou partagée seule. Superposée, elle se pose
+  dans le coin de votre choix. Séparée, chacun la place, l'agrandit ou la masque
+  de son côté. Dans l'application Windows et dans le navigateur, téléphone compris.
 - **Partage d'écran** : choisissez un écran ou une seule application, avec
   un aperçu de chacun. Le son suit ce choix : tout le son du PC pour un écran,
   celui de l'application ou de tout le PC pour une application (Windows). Vous
@@ -640,6 +643,10 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   seulement en sombre ou clair. Le collage d'image par Ctrl+V est géré sous
   Windows ; ailleurs, passez par le bouton « + » du tchat.
 - Émojis : les teintes de peau s'affichent avec l'émoji de base.
+- Webcam : sous Linux, elle se partage depuis le navigateur, pas encore depuis
+  l'application. Une version plus ancienne que la 0.20 montre une webcam
+  séparée sous l'écran, dans la même image. La capture sous Windows n'a pas
+  encore été essayée sur une vraie webcam.
 - Linux : capture d'écran sous X11 uniquement. macOS : pas de partage d'écran.
 
 ## Feuille de route

@@ -126,6 +126,11 @@ pub struct Settings {
     pub share_audio: bool,
     /// Avec une fenêtre, partager le son de tout l'ordinateur.
     pub share_all_sound: bool,
+    /// Joindre ma webcam à l'écran partagé : laquelle, où, et sa taille.
+    pub share_camera: bool,
+    pub camera_id: Option<u64>,
+    pub camera_place: zogmate_client::screen::CameraPlace,
+    pub camera_size: zogmate_client::screen::CameraSize,
     /// Ceux qui regardent mon partage d'un autre canal entendent le mien.
     pub share_voices: bool,
     /// Disposition des partages regardés en même temps.
@@ -263,6 +268,10 @@ impl Default for Settings {
             hide_share_preview: false,
             share_audio: true,
             share_all_sound: false,
+            share_camera: false,
+            camera_id: None,
+            camera_place: Default::default(),
+            camera_size: Default::default(),
             share_voices: false,
             stage_layout: Default::default(),
             stage_rect: None,

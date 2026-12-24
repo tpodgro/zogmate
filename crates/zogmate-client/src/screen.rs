@@ -6,11 +6,14 @@
 //! coûte presque rien ; une vidéo plein écran coûte plus cher qu'avec un
 //! codec vidéo (H.264/AV1), ce qui est la prochaine évolution prévue.
 
+use crate::camera::{self, Feed};
 use anyhow::{Result, anyhow, bail};
 use fast_image_resize as fir;
+use std::borrow::Cow;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-use zogmate_proto::{ScreenFrame, ScreenRect};
+use zogmate_proto::{CameraPane, ScreenFrame, ScreenRect};
 
 /// Image capturée, en BGRA 8 bits (ordre natif de Windows et de X11).
 #[derive(Clone)]
@@ -29,8 +32,59 @@ pub enum Source {
     Screen(u32),
     /// Une seule fenêtre, désignée par son identifiant système.
     Window(u64),
+    /// Une webcam, désignée par `camera::list`.
+    Camera(u64),
     /// Mire animée (tests).
     Pattern,
+}
+
+/// Webcam jointe à un écran ou à une fenêtre.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CameraOptions {
+    pub id: u64,
+    pub place: CameraPlace,
+    pub size: CameraSize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CameraPlace {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    #[default]
+    BottomRight,
+    /// À part : chacun la place où il veut, ou la masque.
+    Apart,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CameraSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl CameraSize {
+    /// Part de la largeur de l'écran, une fois superposée.
+    fn part(self) -> f32 {
+        match self {
+            Self::Small => 0.15,
+            Self::Medium => 0.22,
+            Self::Large => 0.32,
+        }
+    }
+
+    /// Hauteur envoyée quand elle est à part.
+    fn height(self) -> u32 {
+        match self {
+            Self::Small => 240,
+            Self::Medium => 360,
+            Self::Large => 540,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +100,7 @@ pub struct ShareOptions {
     pub fps: u32,
     /// Qualité JPEG (1-100).
     pub quality: u8,
+    pub camera: Option<CameraOptions>,
 }
 
 impl Default for ShareOptions {
@@ -57,6 +112,7 @@ impl Default for ShareOptions {
             max_height: 1080,
             fps: 15,
             quality: 70,
+            camera: None,
         }
     }
 }
@@ -126,6 +182,7 @@ pub fn thumbnail(f: &Frame, max_w: u32) -> Frame {
 
 pub enum Capturer {
     Native(Box<platform::Native>),
+    Camera(Arc<Feed>, u64),
     Pattern { t: u32 },
 }
 
@@ -133,6 +190,7 @@ impl Capturer {
     pub fn new(source: Source) -> Result<Self> {
         match source {
             Source::Pattern => Ok(Self::Pattern { t: 0 }),
+            Source::Camera(id) => Ok(Self::Camera(camera::open(id)?, 0)),
             other => Ok(Self::Native(Box::new(platform::Native::new(other)?))),
         }
     }
@@ -140,6 +198,11 @@ impl Capturer {
     pub fn frame(&mut self) -> Result<Frame> {
         match self {
             Self::Native(n) => n.frame(),
+            Self::Camera(feed, seen) => {
+                let (at, frame) = feed.wait(*seen)?;
+                *seen = at;
+                Ok((*frame).clone())
+            }
             Self::Pattern { t } => {
                 *t += 1;
                 Ok(test_pattern(640, 360, *t))
@@ -1009,6 +1072,97 @@ pub struct Encoder {
     scaled: Vec<u8>,
     /// Aperçu en cours de réduction.
     small: Vec<u8>,
+    camera: Option<Inset>,
+    /// L'écran et la webcam à part, réunis dans une seule image.
+    sheet: Vec<u8>,
+    pane: Option<CameraPane>,
+}
+
+/// La webcam jointe, et sa dernière image à la bonne taille.
+struct Inset {
+    feed: Arc<Feed>,
+    opts: CameraOptions,
+    seen: u64,
+    at: Option<Instant>,
+    size: (u32, u32),
+    pixels: Vec<u8>,
+}
+
+/// La webcam ne dépasse pas cette cadence : elle bouge tout le temps, et
+/// chaque image coûte.
+const CAMERA_EVERY: Duration = Duration::from_millis(40);
+
+impl Inset {
+    /// Reprend l'image de la webcam si elle a changé, pour un écran de `w` × `h`.
+    fn refresh(&mut self, w: u32, h: u32, resizer: &mut fir::Resizer) -> Result<()> {
+        let Some((seq, frame)) = self.feed.latest() else {
+            return Ok(());
+        };
+        let (fw, fh) = (frame.width.max(1) as f32, frame.height.max(1) as f32);
+        let (cw, ch) = if self.opts.place == CameraPlace::Apart {
+            let ch = (self.opts.size.height() as f32).min(fh);
+            (ch * fw / fh, ch)
+        } else {
+            let cw = w as f32 * self.opts.size.part();
+            let ch = (cw * fh / fw).min(h as f32 * 0.6);
+            (ch * fw / fh, ch)
+        };
+        let size = ((cw as u32).max(2) & !1, (ch as u32).max(2) & !1);
+        let early = self.at.is_some_and(|t| t.elapsed() < CAMERA_EVERY);
+        if size == self.size && (seq == self.seen || early) {
+            return Ok(());
+        }
+        self.pixels.resize((size.0 * size.1 * 4) as usize, 0);
+        let src = fir::images::ImageRef::new(
+            frame.width,
+            frame.height,
+            &frame.bgra,
+            fir::PixelType::U8x4,
+        )?;
+        let mut dst = fir::images::Image::from_slice_u8(
+            size.0,
+            size.1,
+            &mut self.pixels,
+            fir::PixelType::U8x4,
+        )?;
+        let opts = fir::ResizeOptions::new()
+            .resize_alg(fir::ResizeAlg::Convolution(fir::FilterType::Bilinear))
+            .use_alpha(false);
+        resizer.resize(&src, &mut dst, &opts)?;
+        self.size = size;
+        self.seen = seq;
+        self.at = Some(Instant::now());
+        Ok(())
+    }
+
+    /// Pose la webcam sur l'image, coins arrondis.
+    fn draw(&self, pixels: &mut [u8], w: usize, h: usize) {
+        let (cw, ch) = (self.size.0 as usize, self.size.1 as usize);
+        let gap = w / 60;
+        if cw == 0 || cw + gap > w || ch + gap > h {
+            return;
+        }
+        use CameraPlace::*;
+        let x0 = match self.opts.place {
+            TopLeft | BottomLeft => gap,
+            _ => w - gap - cw,
+        };
+        let y0 = match self.opts.place {
+            TopLeft | TopRight => gap,
+            _ => h - gap - ch,
+        };
+        let radius = cw as f32 / 18.0;
+        for y in 0..ch {
+            // Ce que l'arrondi enlève à gauche et à droite de cette ligne.
+            let edge = (y as f32 + 0.5).min(ch as f32 - y as f32 - 0.5);
+            let up = (radius - edge).max(0.0);
+            let cut = (radius - (radius * radius - up * up).max(0.0).sqrt()) as usize;
+            let from = (y * cw + cut) * 4;
+            let to = ((y0 + y) * w + x0 + cut) * 4;
+            let len = (cw - 2 * cut) * 4;
+            pixels[to..to + len].copy_from_slice(&self.pixels[from..from + len]);
+        }
+    }
 }
 
 impl Encoder {
@@ -1021,7 +1175,32 @@ impl Encoder {
             resizer: fir::Resizer::new(),
             scaled: Vec::new(),
             small: Vec::new(),
+            camera: None,
+            sheet: Vec::new(),
+            pane: None,
         }
+    }
+
+    /// Joint une webcam aux prochaines images, ou l'enlève.
+    pub fn set_camera(&mut self, camera: Option<(Arc<Feed>, CameraOptions)>) {
+        self.camera = camera.map(|(feed, opts)| Inset {
+            feed,
+            opts,
+            seen: 0,
+            at: None,
+            size: (0, 0),
+            pixels: Vec::new(),
+        });
+    }
+
+    /// Pourquoi la webcam s'est arrêtée, le cas échéant.
+    pub fn camera_error(&self) -> Option<String> {
+        self.camera.as_ref()?.feed.error()
+    }
+
+    /// Où est la webcam dans la dernière image, si elle est à part.
+    pub fn pane(&self) -> Option<CameraPane> {
+        self.pane
     }
 
     /// Encode une image. Renvoie `None` si rien n'a changé.
@@ -1050,7 +1229,7 @@ impl Encoder {
         }
         w = (w & !1).clamp(2, 16384);
         h = (h & !1).clamp(2, 16384);
-        let pixels: &[u8] = if (w, h) != (frame.width, frame.height) {
+        let pixels: &mut [u8] = if (w, h) != (frame.width, frame.height) {
             self.scaled.resize((w * h * 4) as usize, 0);
             let src = fir::images::Image::from_slice_u8(
                 frame.width,
@@ -1068,11 +1247,48 @@ impl Encoder {
             self.resizer
                 .resize(&src, &mut dst, &opts)
                 .map_err(|e| anyhow!("redimensionnement : {e}"))?;
-            &self.scaled
+            &mut self.scaled
         } else {
-            &frame.bgra
+            &mut frame.bgra
         };
-        let (w, h) = (w as usize, h as usize);
+        let (mut w, mut h) = (w as usize, h as usize);
+        self.pane = None;
+        let mut pixels: &[u8] = match &mut self.camera {
+            None => pixels,
+            Some(inset) => {
+                inset.refresh(w as u32, h as u32, &mut self.resizer)?;
+                if inset.opts.place != CameraPlace::Apart {
+                    inset.draw(pixels, w, h);
+                }
+                pixels
+            }
+        };
+        if let Some(inset) = &self.camera
+            && inset.opts.place == CameraPlace::Apart
+            && inset.size.0 > 0
+        {
+            // Sur sa propre rangée de tuiles : quand elle bouge, l'écran ne
+            // repart pas avec elle.
+            let (cw, ch) = (inset.size.0 as usize, inset.size.1 as usize);
+            let top = h.next_multiple_of(TILE);
+            let (sw, sh) = (w.max(cw), top + ch);
+            self.sheet.clear();
+            self.sheet.resize(sw * sh * 4, 0);
+            let mut put = |from: &[u8], fw: usize, y0: usize| {
+                for (y, line) in from.chunks_exact(fw * 4).enumerate() {
+                    let to = (y0 + y) * sw * 4;
+                    self.sheet[to..to + fw * 4].copy_from_slice(line);
+                }
+            };
+            put(pixels, w, 0);
+            put(&inset.pixels, cw, top);
+            self.pane = Some(CameraPane {
+                screen: (w as u16, h as u16),
+                camera: (0, top as u16, cw as u16, ch as u16),
+            });
+            (w, h) = (sw, sh);
+            pixels = &self.sheet;
+        }
 
         let key =
             force_key || self.width != w || self.height != h || self.prev.len() != pixels.len();
@@ -1251,6 +1467,36 @@ pub struct ScreenView {
     pub rgba: Vec<u8>,
     /// Incrémenté à chaque mise à jour (pour savoir quand redessiner).
     pub version: u64,
+    /// Pareil pour la webcam seule, quand elle est à part.
+    pub camera_version: u64,
+    pub pane: Option<CameraPane>,
+}
+
+impl ScreenView {
+    /// Taille et pixels de l'écran seul, ou de la webcam seule.
+    pub fn part(&self, camera: bool) -> Option<([usize; 2], Cow<'_, [u8]>)> {
+        let (x, y, w, h) = match self.pane {
+            _ if self.width == 0 => return None,
+            None if camera => return None,
+            None => return Some(([self.width, self.height], Cow::Borrowed(&self.rgba))),
+            Some(p) if camera => p.camera,
+            Some(p) => (0, 0, p.screen.0, p.screen.1),
+        };
+        let (x, y, w, h) = (x as usize, y as usize, w as usize, h as usize);
+        if x + w > self.width || y + h > self.height {
+            return None;
+        }
+        if w == self.width {
+            let line = w * 4;
+            return Some(([w, h], Cow::Borrowed(&self.rgba[y * line..(y + h) * line])));
+        }
+        let mut out = Vec::with_capacity(w * h * 4);
+        for row in y..y + h {
+            let at = (row * self.width + x) * 4;
+            out.extend_from_slice(&self.rgba[at..at + w * 4]);
+        }
+        Some(([w, h], Cow::Owned(out)))
+    }
 }
 
 /// Rectangles décodés, prêts à être appliqués.
@@ -1258,13 +1504,14 @@ pub struct Decoded {
     width: usize,
     height: usize,
     rects: Vec<(usize, usize, usize, usize, Vec<u8>)>,
+    pane: Option<CameraPane>,
 }
 
 /// Au-delà de la 8K, une image reçue est refusée : elle remplirait la mémoire.
 const MAX_PIXELS: usize = 50_000_000;
 
 /// Décode les JPEG d'une image (coûteux : à appeler hors du thread réseau).
-pub fn decode(frame: &ScreenFrame) -> Result<Decoded> {
+pub fn decode(frame: &ScreenFrame, pane: Option<CameraPane>) -> Result<Decoded> {
     let (width, height) = (frame.width as usize, frame.height as usize);
     if width == 0 || height == 0 || width > 16384 || height > 16384 || width * height > MAX_PIXELS {
         bail!("dimensions invalides");
@@ -1290,6 +1537,7 @@ pub fn decode(frame: &ScreenFrame) -> Result<Decoded> {
         width,
         height,
         rects,
+        pane,
     })
 }
 
@@ -1300,13 +1548,22 @@ impl ScreenView {
             self.height = d.height;
             self.rgba = vec![0; d.width * d.height * 4];
         }
+        let edge = d.pane.map_or(usize::MAX, |p| p.camera.1 as usize);
+        let whole = self.pane != d.pane;
+        self.pane = d.pane;
+        // Chaque morceau ne se redessine que s'il a changé.
+        if whole || d.rects.iter().any(|r| r.1 < edge) {
+            self.version += 1;
+        }
+        if whole || d.rects.iter().any(|r| r.1 + r.3 > edge) {
+            self.camera_version += 1;
+        }
         for (x, y, w, h, data) in d.rects {
             for row in 0..h {
                 let dst = ((y + row) * self.width + x) * 4;
                 self.rgba[dst..dst + w * 4].copy_from_slice(&data[row * w * 4..(row + 1) * w * 4]);
             }
         }
-        self.version += 1;
     }
 }
 
@@ -1329,7 +1586,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(key);
-        view.apply(decode(&f1).unwrap());
+        view.apply(decode(&f1, None).unwrap());
         assert_eq!((view.width, view.height), (640, 360));
 
         // Même image : rien à envoyer.
@@ -1351,7 +1608,7 @@ mod tests {
             delta_bytes * 4 < key_bytes,
             "delta {delta_bytes} vs clé {key_bytes}"
         );
-        view.apply(decode(&f2).unwrap());
+        view.apply(decode(&f2, None).unwrap());
 
         // L'image reconstruite ressemble à l'originale (JPEG = pertes légères).
         let orig = test_pattern(640, 360, 2);
@@ -1369,6 +1626,76 @@ mod tests {
         }
         let mean = err as f64 / (640.0 * 360.0 * 3.0);
         assert!(mean < 4.0, "erreur moyenne {mean}");
+    }
+
+    fn with_camera(place: CameraPlace) -> (ScreenView, Encoder) {
+        let feed = Arc::new(Feed::default());
+        feed.push(Frame {
+            width: 160,
+            height: 90,
+            bgra: [0, 0, 255, 255].repeat(160 * 90),
+        });
+        let mut enc = Encoder::new(ShareOptions::default());
+        let camera = CameraOptions {
+            id: 0,
+            place,
+            size: CameraSize::Medium,
+        };
+        enc.set_camera(Some((feed, camera)));
+        let blue = Frame {
+            width: 640,
+            height: 350,
+            bgra: [255, 0, 0, 255].repeat(640 * 350),
+        };
+        let (f, _) = enc.encode(blue.clone(), true).unwrap().unwrap();
+        let mut view = ScreenView::default();
+        view.apply(decode(&f, enc.pane()).unwrap());
+        // Rien n'a bougé : rien ne repart.
+        assert!(enc.encode(blue, false).unwrap().is_none());
+        (view, enc)
+    }
+
+    #[test]
+    fn camera_over_the_screen() {
+        let (view, enc) = with_camera(CameraPlace::BottomRight);
+        assert!(enc.pane().is_none() && view.part(true).is_none());
+        assert_eq!((view.width, view.height), (640, 350));
+        let red = |x: usize, y: usize| view.rgba[(y * 640 + x) * 4] > 200;
+        assert!(red(560, 300) && !red(320, 100) && !red(639, 349));
+        // Coin arrondi : l'écran se voit derrière.
+        let (w, h) = (640 * 22 / 100, 78);
+        assert!(!red(640 - 10 - w, 350 - 10 - h));
+    }
+
+    #[test]
+    fn camera_apart_leaves_the_screen_alone() {
+        let (mut view, mut enc) = with_camera(CameraPlace::Apart);
+        let ([w, h], screen) = view.part(false).unwrap();
+        assert_eq!((w, h), (640, 350));
+        assert!(screen.chunks(4).all(|p| p[2] > 200 && p[0] < 60));
+        let ([w, h], camera) = view.part(true).unwrap();
+        assert_eq!((w, h), (160, 90));
+        assert!(camera.chunks(4).all(|p| p[0] > 200 && p[2] < 60));
+        // La webcam bouge seule : l'écran n'est pas redessiné.
+        let before = (view.version, view.camera_version);
+        std::thread::sleep(CAMERA_EVERY);
+        enc.camera.as_ref().unwrap().feed.push(Frame {
+            width: 160,
+            height: 90,
+            bgra: [0, 255, 0, 255].repeat(160 * 90),
+        });
+        let blue = Frame {
+            width: 640,
+            height: 350,
+            bgra: [255, 0, 0, 255].repeat(640 * 350),
+        };
+        let (f, key) = enc.encode(blue, false).unwrap().unwrap();
+        assert!(!key && f.rects.iter().all(|r| r.y >= 384));
+        view.apply(decode(&f, enc.pane()).unwrap());
+        assert_eq!(
+            (view.version, view.camera_version),
+            (before.0, before.1 + 1)
+        );
     }
 
     #[test]
@@ -1410,7 +1737,7 @@ mod tests {
         // Les bandes, encodées en parallèle, restent dans l'ordre.
         assert!(f.rects.windows(2).all(|r| r[0].y < r[1].y));
         let mut view = ScreenView::default();
-        view.apply(decode(&f).unwrap());
+        view.apply(decode(&f, None).unwrap());
         assert_eq!((view.width, view.height), (1920, 1080));
         let mut preview = ScreenView::default();
         enc.preview_into(&mut preview, 1280).unwrap();
@@ -1453,6 +1780,6 @@ mod tests {
                 jpeg: vec![],
             }],
         };
-        assert!(decode(&f).is_err());
+        assert!(decode(&f, None).is_err());
     }
 }

@@ -13,17 +13,25 @@ let reader = null, latest = null; // la dernière image capturée, pas encore en
 let watched = false, key = false, rough = 0, running = false, generation = 0;
 let prev = null, width = 0, height = 0, canvas = null, ctx = null;
 let onRoom = null, onFrame = null;
+// L'écran seul, puis la feuille envoyée quand une webcam l'accompagne.
+let base = null, bctx = null, screenW = 0, screenH = 0;
+let cam = { place: 'off', size: 'medium' }, camLatest = null, camGen = 0, camReading = false;
+let camCanvas = null, camAt = 0, pane = null;
+const CAM_PART = { small: 0.15, medium: 0.22, large: 0.32 }, CAM_HEIGHT = { small: 240, medium: 360, large: 540 };
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const keep = (frame) => { if (latest) latest.close(); latest = frame; };
+const keepCam = (frame) => { if (camLatest) camLatest.close(); camLatest = frame; };
 
 onmessage = ({ data }) => {
   if (data.opts) { opts = data.opts; max = quality = opts.quality || 72; key = true; }
   if (data.readable) read(data.readable);
+  if (data.cam) { cam = data.cam; key = true; if (cam.place === 'off') { camGen++; camReading = false; keepCam(null); camCanvas = null; } }
+  if (data.camReadable) readCam(data.camReadable);
   if ('direct' in data) { generation++; reader = null; }
   if ('watched' in data) watched = data.watched;
   if (data.key) key = true;
-  if ('frame' in data && onFrame) onFrame(data.frame);
+  if ('frame' in data && onFrame) onFrame(data);
   if ('room' in data && onRoom) onRoom(data.room);
   if (!running) { running = true; loop(); }
 };
@@ -39,15 +47,26 @@ async function read(readable) {
     keep(value);
   }
 }
+async function readCam(readable) {
+  const mine = ++camGen, from = readable.getReader();
+  camReading = true;
+  for (;;) {
+    const { value, done } = await from.read().catch(() => ({ done: true }));
+    if (done) return;
+    if (mine !== camGen) { value.close(); from.cancel().catch(() => {}); return; }
+    keepCam(value);
+  }
+}
 // Ailleurs, la page les prend dans une vidéo quand on les lui demande.
 async function ask() {
-  const frame = await new Promise((done) => {
+  const got = await new Promise((done) => {
     onFrame = done;
     postMessage({ want: 1 });
-    setTimeout(done, 1500, null);
+    setTimeout(done, 1500, {});
   });
   onFrame = null;
-  if (frame) keep(frame);
+  if (got.frame && !reader) keep(got.frame); else if (got.frame) got.frame.close();
+  if (got.camFrame && cam.place !== 'off' && !camReading) keepCam(got.camFrame); else if (got.camFrame) got.camFrame.close();
 }
 
 async function loop() {
@@ -55,7 +74,7 @@ async function loop() {
     const began = performance.now();
     if (watched) {
       try {
-        if (!reader) await ask();
+        if (!reader || (cam.place !== 'off' && !camReading)) await ask();
         await step();
       } catch (e) { postMessage({ error: String(e && e.message || e) }); await sleep(500); }
     }
@@ -67,20 +86,24 @@ async function step() {
   const now = performance.now();
   // Image envoyée à qualité réduite, puis plus rien ne bouge : on la refait nette.
   if (!latest && rough && now - rough > 1200) { quality = max; key = true; rough = 0; }
-  if (!latest && !(key && canvas)) return;
+  // La webcam bouge tout le temps : 25 images par seconde au plus.
+  const moved = !!camLatest && now - camAt > 40;
+  if (!latest && !(key && base) && !(moved && base)) return;
   if (latest) {
     const w0 = latest.displayWidth || latest.width, h0 = latest.displayHeight || latest.height;
     const scale = opts.height ? Math.min(1, opts.height / h0) : 1;
     const w = Math.max(2, Math.round(w0 * scale)), h = Math.max(2, Math.round(h0 * scale));
-    if (w !== width || h !== height) {
-      width = w; height = h; prev = null;
-      canvas = new OffscreenCanvas(w, h);
-      ctx = canvas.getContext('2d', { willReadFrequently: true, alpha: false });
-      ctx.imageSmoothingQuality = 'medium';
+    if (!base || w !== screenW || h !== screenH) {
+      screenW = w; screenH = h;
+      base = new OffscreenCanvas(w, h);
+      bctx = base.getContext('2d', { willReadFrequently: true, alpha: false });
+      bctx.imageSmoothingQuality = 'medium';
     }
-    ctx.drawImage(latest, 0, 0, w, h);
+    bctx.drawImage(latest, 0, 0, w, h);
     keep(null);
   }
+  if (moved) { drawCam(); camAt = now; }
+  compose();
   const image = ctx.getImageData(0, 0, width, height);
   const cur = new Uint32Array(image.data.buffer);
   const full = key || !prev;
@@ -102,6 +125,41 @@ async function step() {
   const took = performance.now() - sent;
   if (took > 300) quality = Math.max(MIN_QUALITY, quality - 10);
   else if (took < 100) quality = Math.min(max, quality + 5);
+}
+
+// La webcam, à la taille où elle sera montrée.
+function drawCam() {
+  const w0 = camLatest.displayWidth || camLatest.width, h0 = camLatest.displayHeight || camLatest.height;
+  let h = Math.min(h0, CAM_HEIGHT[cam.size]), w = h * w0 / h0;
+  if (cam.place !== 'apart') { w = screenW * CAM_PART[cam.size]; h = Math.min(w * h0 / w0, screenH * 0.6); w = h * w0 / h0; }
+  w = Math.max(2, Math.round(w)); h = Math.max(2, Math.round(h));
+  if (!camCanvas || camCanvas.width !== w || camCanvas.height !== h) camCanvas = new OffscreenCanvas(w, h);
+  camCanvas.getContext('2d', { alpha: false }).drawImage(camLatest, 0, 0, w, h);
+  keepCam(null);
+}
+// Réunit l'écran et la webcam : posée dessus, ou dessous sur ses propres
+// tuiles, pour que l'écran ne reparte pas chaque fois qu'elle bouge.
+function compose() {
+  const with_ = cam.place !== 'off' && camCanvas, apart = with_ && cam.place === 'apart';
+  const top = Math.ceil(screenH / TILE) * TILE;
+  const w = apart ? Math.max(screenW, camCanvas.width) : screenW, h = apart ? top + camCanvas.height : screenH;
+  pane = apart ? [screenW, screenH, 0, top, camCanvas.width, camCanvas.height] : null;
+  if (w !== width || h !== height) { width = w; height = h; prev = null; canvas = null; }
+  if (!with_) { ctx = bctx; canvas = base; return; }
+  if (!canvas || canvas === base) {
+    canvas = new OffscreenCanvas(w, h);
+    ctx = canvas.getContext('2d', { willReadFrequently: true, alpha: false });
+  }
+  ctx.drawImage(base, 0, 0);
+  if (apart) { ctx.drawImage(camCanvas, 0, top); return; }
+  const cw = camCanvas.width, ch = camCanvas.height, gap = Math.round(w / 60);
+  const x = cam.place.endsWith('left') ? gap : w - gap - cw, y = cam.place.startsWith('top') ? gap : h - gap - ch;
+  ctx.save();
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(x, y, cw, ch, cw / 18); else ctx.rect(x, y, cw, ch);
+  ctx.clip();
+  ctx.drawImage(camCanvas, x, y);
+  ctx.restore();
 }
 
 function strips() {
@@ -139,16 +197,18 @@ function differs(a, b, x, y, w, h) {
   return false;
 }
 
-// La trame du protocole : [longueur u32][image clé ?][ScreenFrame en postcard].
+// La trame du protocole : [longueur u32][drapeaux][ScreenFrame en postcard], puis
+// la place de la webcam si elle est à part.
 function pack(rects, parts, full) {
-  const size = parts.reduce((n, p) => n + p.length + 24, 32);
+  const size = parts.reduce((n, p) => n + p.length + 24, 64);
   const out = new Uint8Array(size);
   let at = 5;
   const put = (v) => { while (v > 127) { out[at++] = (v & 127) | 128; v >>>= 7; } out[at++] = v; };
   put(width); put(height); put(rects.length);
   rects.forEach((r, i) => { r.forEach(put); put(parts[i].length); out.set(parts[i], at); at += parts[i].length; });
+  if (pane) pane.forEach(put);
   new DataView(out.buffer).setUint32(0, at - 5, true);
-  out[4] = full ? 1 : 0;
+  out[4] = (full ? 1 : 0) | (pane ? 2 : 0);
   return out.subarray(0, at);
 }
 

@@ -1,0 +1,565 @@
+//! Webcams : liste, et images de celle qu'on partage. Une même webcam ne
+//! s'ouvre qu'une fois, même si le partage change pendant qu'elle filme. Elle
+//! s'éteint dès que plus personne ne s'en sert.
+
+use crate::screen::Frame;
+use anyhow::{Result, bail};
+use std::collections::HashMap;
+use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::time::{Duration, Instant};
+
+/// Une webcam branchée.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CameraInfo {
+    /// Tiré de son chemin système : le même d'un lancement à l'autre.
+    pub id: u64,
+    pub name: String,
+}
+
+/// Webcam d'essai, quand la mire de test est demandée.
+const TEST: u64 = 1;
+
+fn testing() -> bool {
+    std::env::var_os("ZOGMATE_TEST_PATTERN").is_some()
+}
+
+/// Webcams branchées. Peut prendre quelques dixièmes de seconde, et n'en
+/// allume aucune.
+pub fn list() -> Vec<CameraInfo> {
+    let mut all = platform::list().unwrap_or_else(|e| {
+        tracing::warn!("webcams : {e:#}");
+        Vec::new()
+    });
+    if testing() {
+        all.push(CameraInfo {
+            id: TEST,
+            name: "Webcam de test".into(),
+        });
+    }
+    all
+}
+
+#[derive(Default)]
+struct State {
+    seq: u64,
+    frame: Option<Arc<Frame>>,
+    error: Option<String>,
+}
+
+/// Les images d'une webcam ouverte.
+#[derive(Default)]
+pub struct Feed {
+    state: Mutex<State>,
+    news: Condvar,
+}
+
+impl Feed {
+    /// Dernière image, et son numéro.
+    pub fn latest(&self) -> Option<(u64, Arc<Frame>)> {
+        let s = self.state.lock().unwrap();
+        s.frame.clone().map(|f| (s.seq, f))
+    }
+
+    pub fn error(&self) -> Option<String> {
+        self.state.lock().unwrap().error.clone()
+    }
+
+    /// Attend une image plus récente que `seen`. Une webcam met parfois
+    /// plusieurs secondes à démarrer.
+    pub fn wait(&self, seen: u64) -> Result<(u64, Arc<Frame>)> {
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut s = self.state.lock().unwrap();
+        loop {
+            if let Some(e) = &s.error {
+                bail!("{e}");
+            }
+            if s.seq != seen
+                && let Some(f) = &s.frame
+            {
+                return Ok((s.seq, f.clone()));
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                bail!("la webcam n'envoie pas d'image");
+            }
+            s = self.news.wait_timeout(s, left).unwrap().0;
+        }
+    }
+
+    pub(crate) fn push(&self, frame: Frame) {
+        let mut s = self.state.lock().unwrap();
+        s.seq += 1;
+        s.frame = Some(Arc::new(frame));
+        self.news.notify_all();
+    }
+
+    fn fail(&self, error: String) {
+        self.state.lock().unwrap().error = Some(error);
+        self.news.notify_all();
+    }
+}
+
+/// Webcams ouvertes en ce moment.
+static OPEN: Mutex<Option<HashMap<u64, Weak<Feed>>>> = Mutex::new(None);
+
+/// Ouvre une webcam, ou rejoint celle qui filme déjà.
+pub fn open(id: u64) -> Result<Arc<Feed>> {
+    let mut slot = OPEN.lock().unwrap();
+    let all = slot.get_or_insert_default();
+    all.retain(|_, f| f.strong_count() > 0);
+    if let Some(feed) = all.get(&id).and_then(Weak::upgrade)
+        && feed.error().is_none()
+    {
+        return Ok(feed);
+    }
+    let feed = Arc::new(Feed::default());
+    let weak = Arc::downgrade(&feed);
+    all.insert(id, weak.clone());
+    std::thread::Builder::new()
+        .name("zog-webcam".into())
+        .spawn(move || {
+            // Faux dès que plus personne ne regarde : la webcam s'éteint.
+            let push = |frame| weak.upgrade().map(|f| f.push(frame)).is_some();
+            let result = if id == TEST && testing() {
+                test_camera(push)
+            } else {
+                platform::run(id, || weak.strong_count() > 0, push)
+            };
+            if let Err(e) = result
+                && let Some(feed) = weak.upgrade()
+            {
+                feed.fail(format!("{e:#}"));
+            }
+        })?;
+    Ok(feed)
+}
+
+/// Un visage rond qui se balance.
+fn test_camera(push: impl Fn(Frame) -> bool) -> Result<()> {
+    let (w, h) = (640i32, 360i32);
+    for t in 0.. {
+        let mut bgra = Vec::with_capacity((w * h * 4) as usize);
+        let cx = w / 2 + ((t as f32 / 12.0).sin() * 70.0) as i32;
+        for y in 0..h {
+            for x in 0..w {
+                let (dx, dy) = (x - cx, y - h / 2);
+                let eye = (dx.abs() - 38).pow(2) + (dy + 25).pow(2) < 150;
+                let mouth = (48..56).contains(&dy) && dx.abs() < 42;
+                bgra.extend(match dx * dx + dy * dy {
+                    _ if eye || mouth => [40, 30, 30, 255],
+                    d if d < 115 * 115 => [120, 190, 240, 255],
+                    _ => [150, 90, (x * 90 / w) as u8, 255],
+                });
+            }
+        }
+        let frame = Frame {
+            width: w as u32,
+            height: h as u32,
+            bgra,
+        };
+        if !push(frame) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(33));
+    }
+    Ok(())
+}
+
+/// Image NV12 (un plan de luminosité, un plan de couleur deux fois plus petit)
+/// vers BGRA. `None` si le tampon est trop court.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn nv12_to_bgra(data: &[u8], w: usize, h: usize, stride: usize) -> Option<Vec<u8>> {
+    if stride < w || w == 0 || h == 0 {
+        return None;
+    }
+    // Certains pilotes ajoutent des lignes entre les deux plans.
+    let rows = (data.len() * 2 / 3 / stride).max(h);
+    let (luma, chroma) = data.split_at_checked(rows * stride)?;
+    if chroma.len() < (h.div_ceil(2) - 1) * stride + w.next_multiple_of(2) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        let line = &luma[y * stride..y * stride + w];
+        let color = &chroma[y / 2 * stride..];
+        for (x, l) in line.iter().enumerate() {
+            let c = 298 * (*l as i32 - 16) + 128;
+            let u = color[x & !1] as i32 - 128;
+            let v = color[x | 1] as i32 - 128;
+            let byte = |n: i32| (n >> 8).clamp(0, 255) as u8;
+            out.extend([
+                byte(c + 516 * u),
+                byte(c - 100 * u - 208 * v),
+                byte(c + 409 * v),
+                255,
+            ]);
+        }
+    }
+    Some(out)
+}
+
+/// Note d'un format proposé par la webcam : le plus proche de 1280 × 720 à 30
+/// images par seconde. Plus petit est mieux.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn format_rank(w: u32, h: u32, fps: f32) -> u64 {
+    let slow = ((24.0 - fps).max(0.0) * 100_000.0) as u64;
+    let off = (w as i64 * h as i64 - 1280 * 720).unsigned_abs();
+    slow + off + (fps - 30.0).max(0.0) as u64
+}
+
+#[cfg(windows)]
+mod platform {
+    //! Media Foundation, chargée au besoin : les éditions « N » de Windows ne
+    //! l'ont pas, et Zogmate doit s'y lancer quand même.
+
+    use super::{CameraInfo, Frame, format_rank, nv12_to_bgra};
+    use anyhow::{Context, Result, anyhow, bail};
+    use std::ffi::c_void;
+    use windows::Win32::Media::MediaFoundation::*;
+    use windows::Win32::System::Com::{
+        COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+    };
+    use windows::core::{GUID, HRESULT, Interface, PWSTR};
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExA,
+    };
+
+    type Raw = *mut c_void;
+
+    type Startup = unsafe extern "system" fn(u32, u32) -> HRESULT;
+    type Shutdown = unsafe extern "system" fn() -> HRESULT;
+    type NewAttributes = unsafe extern "system" fn(*mut Raw, u32) -> HRESULT;
+    type NewMediaType = unsafe extern "system" fn(*mut Raw) -> HRESULT;
+    type Devices =
+        unsafe extern "system" fn(Raw, *mut *mut Option<IMFActivate>, *mut u32) -> HRESULT;
+    type NewReader = unsafe extern "system" fn(Raw, Raw, *mut Raw) -> HRESULT;
+
+    /// Les quelques fonctions dont on a besoin.
+    struct Api {
+        startup: Startup,
+        shutdown: Shutdown,
+        attributes: NewAttributes,
+        media_type: NewMediaType,
+        devices: Devices,
+        reader: NewReader,
+    }
+
+    /// Ouvre une fonction d'une bibliothèque du système.
+    macro_rules! import {
+        ($dll:literal, $name:literal, $f:ty) => {{
+            // SAFETY : noms constants terminés par zéro ; la signature déclarée
+            // ci-dessus est celle de la documentation de Media Foundation.
+            unsafe {
+                let dll = LoadLibraryExA(
+                    concat!($dll, "\0").as_ptr(),
+                    std::ptr::null_mut(),
+                    LOAD_LIBRARY_SEARCH_SYSTEM32,
+                );
+                let f = if dll.is_null() {
+                    None
+                } else {
+                    GetProcAddress(dll, concat!($name, "\0").as_ptr())
+                };
+                let f = f.context(
+                    "cette édition de Windows n'a pas les fonctions multimédias. Installez le \
+                     « Media Feature Pack » de Microsoft",
+                )?;
+                std::mem::transmute::<unsafe extern "system" fn() -> isize, $f>(f)
+            }
+        }};
+    }
+
+    /// COM et Media Foundation, prêts tant que cette valeur existe.
+    struct Media {
+        api: Api,
+    }
+
+    impl Media {
+        fn start() -> Result<Self> {
+            let api = Api {
+                startup: import!("mfplat.dll", "MFStartup", Startup),
+                shutdown: import!("mfplat.dll", "MFShutdown", Shutdown),
+                attributes: import!("mfplat.dll", "MFCreateAttributes", NewAttributes),
+                media_type: import!("mfplat.dll", "MFCreateMediaType", NewMediaType),
+                devices: import!("mf.dll", "MFEnumDeviceSources", Devices),
+                reader: import!(
+                    "mfreadwrite.dll",
+                    "MFCreateSourceReaderFromMediaSource",
+                    NewReader
+                ),
+            };
+            // SAFETY : appelée sur un thread à nous, fermée dans `drop`.
+            unsafe {
+                CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+                if let Err(e) = (api.startup)(MF_VERSION, MFSTARTUP_LITE).ok() {
+                    CoUninitialize();
+                    return Err(e.into());
+                }
+            }
+            Ok(Self { api })
+        }
+
+        fn attributes(&self) -> Result<IMFAttributes> {
+            let mut raw = std::ptr::null_mut();
+            // SAFETY : `raw` reçoit une interface dont on devient propriétaire.
+            unsafe {
+                (self.api.attributes)(&mut raw, 2).ok()?;
+                Ok(IMFAttributes::from_raw(raw))
+            }
+        }
+
+        fn devices(&self) -> Result<Vec<IMFActivate>> {
+            let wanted = self.attributes()?;
+            let (mut list, mut count) = (std::ptr::null_mut(), 0);
+            // SAFETY : le tableau rendu contient `count` interfaces, qu'on
+            // reprend une par une avant de libérer le tableau lui-même.
+            unsafe {
+                wanted.SetGUID(
+                    &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
+                    &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
+                )?;
+                (self.api.devices)(wanted.as_raw(), &mut list, &mut count).ok()?;
+                let all = (0..count as usize)
+                    .filter_map(|i| std::ptr::read(list.add(i)))
+                    .collect();
+                CoTaskMemFree(Some(list as *const c_void));
+                Ok(all)
+            }
+        }
+    }
+
+    impl Drop for Media {
+        fn drop(&mut self) {
+            // SAFETY : fait pendant à `start`, sur le même thread.
+            unsafe {
+                let _ = (self.api.shutdown)();
+                CoUninitialize();
+            }
+        }
+    }
+
+    fn text(device: &IMFActivate, key: &GUID) -> Option<String> {
+        let (mut p, mut len) = (PWSTR::null(), 0);
+        // SAFETY : la chaîne rendue est à nous, et libérée une fois copiée.
+        unsafe {
+            device.GetAllocatedString(key, &mut p, &mut len).ok()?;
+            let s = p.to_string().ok();
+            CoTaskMemFree(Some(p.0 as *const c_void));
+            s
+        }
+    }
+
+    /// Toujours le même numéro pour la même webcam (FNV-1a).
+    fn id_of(device: &IMFActivate) -> u64 {
+        let link = text(
+            device,
+            &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
+        );
+        let start = 0xcbf2_9ce4_8422_2325u64;
+        let id = link.unwrap_or_default().bytes().fold(start, |h, b| {
+            (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+        // Le fichier des réglages ne garde que des entiers signés.
+        id & i64::MAX as u64
+    }
+
+    pub fn list() -> Result<Vec<CameraInfo>> {
+        // Sur un thread à part : celui de l'appelant garde ses réglages COM.
+        std::thread::spawn(|| {
+            let media = Media::start()?;
+            let all = media.devices()?;
+            let info = |d: &IMFActivate| CameraInfo {
+                id: id_of(d),
+                name: text(d, &MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME)
+                    .unwrap_or_else(|| "Webcam".into()),
+            };
+            Ok(all.iter().map(info).collect())
+        })
+        .join()
+        .map_err(|_| anyhow!("la recherche a échoué"))?
+    }
+
+    /// Une raison compréhensible quand la webcam refuse.
+    fn explain(e: windows::core::Error) -> anyhow::Error {
+        match e.code().0 as u32 {
+            0x8007_0005 => anyhow!(
+                "Windows bloque la webcam. Autorisez-la dans Paramètres, Confidentialité et \
+                 sécurité, Appareil photo"
+            ),
+            0xC00D_3704 | 0xC00D_3E85 | 0x8007_0020 | 0x8007_001F => {
+                anyhow!("la webcam est déjà utilisée par une autre application")
+            }
+            0xC00D_3EA2 => anyhow!("la webcam a été débranchée"),
+            _ => anyhow!("la webcam ne répond pas ({e})"),
+        }
+    }
+
+    const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+
+    fn pair(t: &IMFMediaType, key: &GUID) -> Option<(u32, u32)> {
+        // SAFETY : simple lecture d'un attribut.
+        let v = unsafe { t.GetUINT64(key) }.ok()?;
+        Some(((v >> 32) as u32, v as u32))
+    }
+
+    /// Ferme la webcam quand on n'en veut plus.
+    struct Device(IMFMediaSource);
+    impl Drop for Device {
+        fn drop(&mut self) {
+            // SAFETY : éteint la webcam, qui ne sert plus ensuite.
+            let _ = unsafe { self.0.Shutdown() };
+        }
+    }
+
+    /// Filme jusqu'à ce que `wanted` ou `push` réponde faux.
+    pub fn run(id: u64, wanted: impl Fn() -> bool, push: impl Fn(Frame) -> bool) -> Result<()> {
+        // Déclarée d'abord : fermée en dernier.
+        let media = Media::start()?;
+        let device = media
+            .devices()?
+            .into_iter()
+            .find(|d| id_of(d) == id)
+            .context("cette webcam n'est plus branchée")?;
+        // SAFETY : appels COM sur le thread qui a créé ces objets ; les
+        // pointeurs passés vivent le temps de chaque appel.
+        unsafe {
+            let source = Device(device.ActivateObject::<IMFMediaSource>().map_err(explain)?);
+            let options = media.attributes()?;
+            // Windows décode et convertit : la plupart des webcams donnent du
+            // MJPEG ou du YUY2.
+            options.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1)?;
+            let mut raw = std::ptr::null_mut();
+            (media.api.reader)(source.0.as_raw(), options.as_raw(), &mut raw)
+                .ok()
+                .map_err(explain)?;
+            let reader = IMFSourceReader::from_raw(raw);
+
+            let mut best: Option<(u64, IMFMediaType)> = None;
+            for i in 0.. {
+                let Ok(t) = reader.GetNativeMediaType(VIDEO, i) else {
+                    break;
+                };
+                let Some((w, h)) = pair(&t, &MF_MT_FRAME_SIZE) else {
+                    continue;
+                };
+                let (n, d) = pair(&t, &MF_MT_FRAME_RATE).unwrap_or((30, 1));
+                let rank = format_rank(w, h, n as f32 / d.max(1) as f32);
+                if best.as_ref().is_none_or(|(b, _)| rank < *b) {
+                    best = Some((rank, t));
+                }
+            }
+            let (_, native) = best.context("cette webcam ne propose aucun format vidéo")?;
+            reader
+                .SetCurrentMediaType(VIDEO, None, &native)
+                .map_err(explain)?;
+            let mut raw = std::ptr::null_mut();
+            (media.api.media_type)(&mut raw).ok()?;
+            let output = IMFMediaType::from_raw(raw);
+            output.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+            output.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)?;
+            reader
+                .SetCurrentMediaType(VIDEO, None, &output)
+                .map_err(explain)?;
+
+            let mut shape = None;
+            while wanted() {
+                let (mut flags, mut sample) = (0u32, None);
+                reader
+                    .ReadSample(VIDEO, 0, None, Some(&mut flags), None, Some(&mut sample))
+                    .map_err(explain)?;
+                if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                    bail!("la webcam a été débranchée");
+                }
+                if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0 {
+                    shape = None;
+                }
+                let Some(sample) = sample else { continue };
+                let (w, h, stride) = match shape {
+                    Some(s) => s,
+                    None => {
+                        let t = reader.GetCurrentMediaType(VIDEO)?;
+                        let (w, h) =
+                            pair(&t, &MF_MT_FRAME_SIZE).context("taille d'image inconnue")?;
+                        let stride = t.GetUINT32(&MF_MT_DEFAULT_STRIDE).unwrap_or(w);
+                        *shape.insert((w, h, stride))
+                    }
+                };
+                let buffer = sample.ConvertToContiguousBuffer()?;
+                let (mut p, mut len) = (std::ptr::null_mut(), 0);
+                buffer.Lock(&mut p, None, Some(&mut len))?;
+                let data = std::slice::from_raw_parts(p, len as usize);
+                let bgra = nv12_to_bgra(data, w as usize, h as usize, stride as usize);
+                buffer.Unlock()?;
+                let bgra = bgra.context("image de webcam illisible")?;
+                let frame = Frame {
+                    width: w,
+                    height: h,
+                    bgra,
+                };
+                if !push(frame) {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+mod platform {
+    use super::{CameraInfo, Frame};
+    use anyhow::{Result, bail};
+
+    pub fn list() -> Result<Vec<CameraInfo>> {
+        Ok(Vec::new())
+    }
+
+    pub fn run(_id: u64, _wanted: impl Fn() -> bool, _push: impl Fn(Frame) -> bool) -> Result<()> {
+        bail!("la webcam n'est pas encore gérée sur ce système")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nv12_colors_and_padding() {
+        // 2 × 2 dans des lignes de 4 octets : blanc en haut, noir en bas.
+        let data = [235, 235, 0, 0, 16, 16, 0, 0, 128, 128, 0, 0];
+        let out = nv12_to_bgra(&data, 2, 2, 4).unwrap();
+        assert_eq!(&out[..4], [255, 255, 255, 255]);
+        assert_eq!(&out[8..12], [0, 0, 0, 255]);
+        // Rouge pur.
+        let out = nv12_to_bgra(&[81, 81, 81, 81, 90, 240], 2, 2, 2).unwrap();
+        assert!(out[2] > 250 && out[0] < 5 && out[1] < 5, "{out:?}");
+        assert!(nv12_to_bgra(&data[..6], 2, 2, 4).is_none());
+        assert!(nv12_to_bgra(&data, 8, 2, 4).is_none());
+    }
+
+    #[test]
+    fn the_best_format_is_smooth_and_close_to_720p() {
+        let best = |list: &[(u32, u32, f32)]| {
+            *list
+                .iter()
+                .min_by_key(|(w, h, f)| format_rank(*w, *h, *f))
+                .unwrap()
+        };
+        let all = [
+            (640, 480, 30.0),
+            (1280, 720, 10.0),
+            (1280, 720, 30.0),
+            (1920, 1080, 30.0),
+        ];
+        assert_eq!(best(&all), (1280, 720, 30.0));
+        assert_eq!(best(&all[..2]), (640, 480, 30.0));
+        assert_eq!(best(&all[1..2]), (1280, 720, 10.0));
+    }
+
+    #[test]
+    fn a_missing_camera_says_so() {
+        let feed = open(42).unwrap();
+        assert!(feed.wait(0).is_err());
+        assert!(feed.error().is_some());
+    }
+}

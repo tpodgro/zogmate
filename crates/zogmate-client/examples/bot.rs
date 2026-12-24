@@ -1,10 +1,11 @@
 //! Client automatique pour les démonstrations et les tests manuels :
-//! `cargo run --example bot -- 127.0.0.1 Alice [--share] [--share-sound] [--file chemin] [--say "texte"] [--channel Nom] [--mute] [--deaf] [--card poll|event] [--vote N]`
+//! `cargo run --example bot -- 127.0.0.1 Alice [--share] [--share-sound] [--camera [--camera-apart]] [--file chemin] [--say "texte"] [--channel Nom] [--mute] [--deaf] [--card poll|event] [--vote N]`
 
 use std::sync::Arc;
 use std::time::Duration;
 use zogmate_client::audio::{AudioOptions, Controls, TransmitMode};
-use zogmate_client::screen::ShareOptions;
+use zogmate_client::camera;
+use zogmate_client::screen::{CameraOptions, CameraPlace, CameraSize, ShareOptions};
 use zogmate_client::session::{Command, ConnectParams, Event, Session};
 use zogmate_proto::card::{CardBody, Meeting, Poll};
 use zogmate_proto::{ChatTarget, ClientMsg, ServerMsg};
@@ -142,6 +143,15 @@ fn main() {
                 if flag("--share") {
                     s.send(Command::StartShare(ShareOptions {
                         source: zogmate_client::screen::Source::Pattern,
+                        camera: flag("--camera").then(|| CameraOptions {
+                            id: camera::list().first().map_or(0, |c| c.id),
+                            place: if flag("--camera-apart") {
+                                CameraPlace::Apart
+                            } else {
+                                CameraPlace::BottomRight
+                            },
+                            size: CameraSize::Medium,
+                        }),
                         audio: flag("--share-sound"),
                         ..Default::default()
                     }));

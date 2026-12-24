@@ -74,7 +74,7 @@ mod update_ui;
 mod viewer;
 
 use eframe::egui::{self, Color32, RichText};
-use i18n::tr;
+use i18n::{te, tr};
 use look::Face;
 use settings::Settings;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -1058,6 +1058,12 @@ impl App {
                     s.failed = Some(e.clone());
                 }
                 self.toast(tf!("Le partage continue sans le son : {}", e), true);
+            }
+            Event::ShareCameraFailed(e) => {
+                if let Some(s) = &mut self.stage.sharing {
+                    s.camera = None;
+                }
+                self.toast(tf!("Le partage continue sans la webcam : {}", te(&e)), true);
             }
             Event::ShareHearing(h) => {
                 if let Some(s) = &mut self.stage.sharing {

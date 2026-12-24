@@ -2,6 +2,7 @@
 //! « scène » où l'on regarde un ou plusieurs partages avec une disposition
 //! réglable (grille, colonnes, lignes, focus).
 
+use super::form;
 use super::i18n::tr;
 use super::icons;
 use super::player;
@@ -10,9 +11,12 @@ use super::viewer::Zoom;
 use super::{App, buttons, tinted};
 use eframe::egui::{self, Color32, RichText};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc;
-use zogmate_client::screen::{self, ShareOptions, Source, SourceInfo};
+use zogmate_client::camera;
+use zogmate_client::screen::{
+    self, CameraOptions, CameraPlace, CameraSize, ShareOptions, Source, SourceInfo,
+};
 use zogmate_client::session::Command;
 use zogmate_client::share_audio::Hearing;
 use zogmate_proto::{ClientId, ClientMsg};
@@ -50,6 +54,21 @@ const LAYOUTS: [(Layout, &str, &str); 4] = [
     ),
 ];
 
+/// Une webcam envoyée à part a sa propre tuile : celle de son partage, plus ce bit.
+const CAMERA: ClientId = 1 << 31;
+
+fn is_camera(tile: ClientId) -> bool {
+    tile & CAMERA != 0
+}
+
+/// À qui est cette tuile.
+fn owner(tile: ClientId) -> ClientId {
+    tile & !CAMERA
+}
+
+/// Place d'une webcam à côté de l'écran, tant qu'on ne l'a pas changée.
+const CAMERA_WEIGHT: f32 = 0.35;
+
 /// Tuile en cours de déplacement (pour changer l'ordre).
 struct DragTile(ClientId);
 
@@ -78,6 +97,8 @@ pub struct Stage {
     pub(super) fullscreen: Option<ClientId>,
     /// Partages agrandis à la molette.
     zooms: HashMap<ClientId, Zoom>,
+    /// Webcams que je ne veux pas voir.
+    hidden_cameras: HashSet<ClientId>,
     /// Où la souris emmène la fenêtre des partages.
     dragged_to: Option<egui::Pos2>,
     /// La fenêtre à part, tant qu'elle est ouverte.
@@ -130,6 +151,7 @@ impl Default for Stage {
             next_sharing: None,
             fullscreen: None,
             zooms: HashMap::new(),
+            hidden_cameras: HashSet::new(),
             dragged_to: None,
             window: None,
         }
@@ -154,6 +176,7 @@ pub struct Sharing {
     /// Ce que capte le son, et pourquoi il manque.
     pub hearing: Option<Hearing>,
     pub failed: Option<String>,
+    pub camera: Option<CameraOptions>,
 }
 
 struct Item {
@@ -161,15 +184,33 @@ struct Item {
     texture: Option<egui::TextureHandle>,
 }
 
+/// Écrans, fenêtres et webcams, et la liste de ces dernières.
+type Sources = (Vec<SourceInfo>, Vec<camera::CameraInfo>);
+
+/// L'onglet où se range une source.
+fn tab_of(source: Source) -> usize {
+    match source {
+        Source::Window(_) => 1,
+        Source::Camera(_) => 2,
+        _ => 0,
+    }
+}
+
 struct Picker {
-    rx: mpsc::Receiver<Vec<SourceInfo>>,
+    rx: mpsc::Receiver<Sources>,
     items: Option<Vec<Item>>,
-    /// 0 = écrans, 1 = applications.
+    cameras: Vec<camera::CameraInfo>,
+    /// 0 = écrans, 1 = applications, 2 = webcam seule.
     tab: usize,
     selected: Option<Source>,
     audio: bool,
     all_sound: bool,
     voices: bool,
+    /// Webcam jointe à l'écran.
+    with_camera: bool,
+    camera: Option<u64>,
+    place: CameraPlace,
+    size: CameraSize,
     /// Remplace le partage en cours au lieu d'en démarrer un.
     change: bool,
 }
@@ -180,14 +221,24 @@ pub(super) const VOICES_HINT: &str = "Les personnes de votre canal, elles, vous 
 /// Le son de l'ordinateur ne se capture pour l'instant que sous Windows
 /// (la mire de test a son propre son, pour les essais).
 fn sound_available(source: Option<Source>) -> bool {
-    cfg!(windows) || source == Some(Source::Pattern)
+    let camera = matches!(source, Some(Source::Camera(_)));
+    !camera && (cfg!(windows) || source == Some(Source::Pattern))
 }
 
-fn load_sources(ctx: &egui::Context) -> mpsc::Receiver<Vec<SourceInfo>> {
+fn load_sources(ctx: &egui::Context) -> mpsc::Receiver<Sources> {
     let (tx, rx) = mpsc::channel();
     let ctx = ctx.clone();
     std::thread::spawn(move || {
+        let cameras = std::thread::spawn(camera::list);
         let mut list = screen::list_sources();
+        let cameras = cameras.join().unwrap_or_default();
+        list.extend(cameras.iter().map(|c| SourceInfo {
+            source: Source::Camera(c.id),
+            title: c.name.clone(),
+            detail: String::new(),
+            pid: 0,
+            thumb: None,
+        }));
         if std::env::var_os("ZOGMATE_TEST_PATTERN").is_some() {
             list.insert(
                 0,
@@ -200,7 +251,7 @@ fn load_sources(ctx: &egui::Context) -> mpsc::Receiver<Vec<SourceInfo>> {
                 },
             );
         }
-        let _ = tx.send(list);
+        let _ = tx.send((list, cameras));
         ctx.request_repaint();
     });
     rx
@@ -263,7 +314,7 @@ impl App {
         let Some(sharing) = &self.stage.sharing else {
             return;
         };
-        let source = sharing.source;
+        let (source, camera) = (sharing.source, sharing.camera);
         self.stage.next_sharing = Some(Sharing {
             source,
             title: sharing.title.clone(),
@@ -271,6 +322,7 @@ impl App {
             all_sound: true,
             hearing: None,
             failed: None,
+            camera,
         });
         self.cmd(Command::ChangeShare(ShareOptions {
             source,
@@ -279,6 +331,7 @@ impl App {
             max_height: self.settings.share_height,
             fps: self.settings.share_fps,
             quality: 70,
+            camera,
         }));
     }
 
@@ -288,11 +341,19 @@ impl App {
         self.stage.picker = Some(Picker {
             rx: load_sources(&self.ctx),
             items: None,
-            tab: matches!(current, Some(Source::Window(_))) as usize,
+            cameras: Vec::new(),
+            tab: current.map_or(0, tab_of),
             selected: current,
             audio: self.settings.share_audio,
             all_sound: self.settings.share_all_sound,
             voices: self.settings.share_voices,
+            with_camera: match &self.stage.sharing {
+                Some(s) => s.camera.is_some(),
+                None => self.settings.share_camera,
+            },
+            camera: self.settings.camera_id,
+            place: self.settings.camera_place,
+            size: self.settings.camera_size,
             change: current.is_some(),
         });
     }
@@ -305,7 +366,11 @@ impl App {
             return;
         }
         let can_voice = self.can_voice_share();
-        if let Ok(list) = picker.rx.try_recv() {
+        if let Ok((list, cameras)) = picker.rx.try_recv() {
+            if !cameras.iter().any(|c| Some(c.id) == picker.camera) {
+                picker.camera = cameras.first().map(|c| c.id);
+            }
+            picker.cameras = cameras;
             let items: Vec<Item> = list
                 .into_iter()
                 .enumerate()
@@ -376,19 +441,17 @@ impl App {
                     return;
                 };
                 let is_window = |s: Source| matches!(s, Source::Window(_));
-                let counts = [
-                    items.iter().filter(|i| !is_window(i.info.source)).count(),
-                    items.iter().filter(|i| is_window(i.info.source)).count(),
-                ];
+                let count = |tab| items.iter().filter(|i| tab_of(i.info.source) == tab).count();
                 ui.horizontal(|ui| {
-                    for (i, label) in [tr("Écrans"), tr("Applications")].into_iter().enumerate() {
-                        let text = tf!("{}  {}", label, counts[i]);
+                    let tabs = [tr("Écrans"), tr("Applications"), tr("Webcam seule")];
+                    for (i, label) in tabs.into_iter().enumerate() {
+                        let text = tf!("{}  {}", label, count(i));
                         if ui.selectable_label(picker.tab == i, text).clicked() && picker.tab != i {
                             picker.tab = i;
                             // Le choix suit l'onglet affiché.
                             picker.selected = items
                                 .iter()
-                                .find(|it| is_window(it.info.source) == (i == 1))
+                                .find(|it| tab_of(it.info.source) == i)
                                 .map(|it| it.info.source);
                         }
                     }
@@ -396,11 +459,13 @@ impl App {
                 ui.separator();
                 let shown: Vec<&Item> = items
                     .iter()
-                    .filter(|i| is_window(i.info.source) == (picker.tab == 1))
+                    .filter(|i| tab_of(i.info.source) == picker.tab)
                     .collect();
+                // Les options de la webcam prennent un peu de la place des vignettes.
+                let room = (ctx.screen_rect().height() - 400.0).clamp(180.0, 372.0);
                 egui::ScrollArea::vertical()
-                    .max_height(372.0)
-                    .min_scrolled_height(372.0)
+                    .max_height(room)
+                    .min_scrolled_height(room)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         if shown.is_empty() {
@@ -410,6 +475,9 @@ impl App {
                                     tr("Aucune fenêtre ouverte à partager. Une fenêtre réduite dans \
                                      la barre des tâches n'apparaît pas : affichez-la puis \
                                      cliquez sur Actualiser.")
+                                } else if picker.tab == 2 {
+                                    tr("Aucune webcam trouvée. Branchez-la puis cliquez sur \
+                                     Actualiser.")
                                 } else {
                                     tr("Aucun écran trouvé.")
                                 })
@@ -435,12 +503,18 @@ impl App {
                 ui.separator();
                 let chosen = items.iter().find(|i| Some(i.info.source) == picker.selected);
                 let can_sound = sound_available(picker.selected);
+                let alone = picker.tab == 2;
+                if !alone {
+                    ui_camera_choice(ui, &mut picker.with_camera, &mut picker.camera, &mut picker.place, &mut picker.size, &picker.cameras);
+                }
+                if !alone {
                 ui.add_enabled_ui(can_sound, |ui| {
                     let mut on = picker.audio && can_sound;
                     if ui.checkbox(&mut on, tr("Partager aussi le son")).changed() {
                         picker.audio = on;
                     }
                 });
+                }
                 let one_app = chosen.is_some_and(|i| is_window(i.info.source));
                 if one_app && can_sound && picker.audio {
                     let mut all = picker.all_sound;
@@ -451,7 +525,9 @@ impl App {
                     });
                     picker.all_sound = all;
                 }
-                let hint = if !can_sound {
+                let hint = if alone {
+                    tr("Votre webcam s'allumera quand vous cliquerez sur Partager.").to_string()
+                } else if !can_sound {
                     tr("Le son de l'ordinateur ne peut être partagé que depuis Windows pour le moment.")
                         .to_string()
                 } else {
@@ -502,13 +578,29 @@ impl App {
         {
             let source = item.info.source;
             let audio = picker.audio && sound_available(Some(source));
-            self.settings.share_audio = picker.audio;
+            if picker.tab != 2 {
+                self.settings.share_audio = picker.audio;
+            }
             let all_sound = picker.all_sound && matches!(source, Source::Window(_));
             if matches!(source, Source::Window(_)) {
                 self.settings.share_all_sound = picker.all_sound;
             }
+            if picker.tab != 2 {
+                self.settings.share_camera = picker.with_camera;
+            }
+            self.settings.camera_id = picker.camera;
+            self.settings.camera_place = picker.place;
+            self.settings.camera_size = picker.size;
             self.settings.save();
             self.set_share_voices(picker.voices);
+            let camera = picker
+                .camera
+                .filter(|_| picker.with_camera && picker.tab != 2)
+                .map(|id| CameraOptions {
+                    id,
+                    place: picker.place,
+                    size: picker.size,
+                });
             let sharing = Sharing {
                 source,
                 title: source_texts(&item.info).0,
@@ -516,6 +608,7 @@ impl App {
                 all_sound,
                 hearing: None,
                 failed: None,
+                camera,
             };
             let opts = ShareOptions {
                 source,
@@ -524,6 +617,7 @@ impl App {
                 max_height: self.settings.share_height,
                 fps: self.settings.share_fps,
                 quality: 70,
+                camera,
             };
             // Le partage a pu s'arrêter pendant le choix : on en démarre un.
             if self.view.as_ref().is_some_and(|v| v.sharing) {
@@ -544,39 +638,73 @@ impl App {
     // Scène : les partages que je regarde
     // -----------------------------------------------------------------------
 
+    /// Ne plus regarder ce partage. Une webcam seule est juste masquée.
     fn unwatch(&mut self, id: ClientId) {
+        self.stage.zooms.remove(&id);
+        self.textures.remove(&id);
+        if is_camera(id) {
+            self.stage.hidden_cameras.insert(owner(id));
+            return;
+        }
+        self.stage.hidden_cameras.remove(&id);
+        self.textures.remove(&(id | CAMERA));
         if let Some(v) = &mut self.view {
             v.watching.remove(&id);
         }
-        self.textures.remove(&id);
-        self.stage.zooms.remove(&id);
         self.cmd(Command::Unwatch(id));
+    }
+
+    fn unwatch_all(&mut self) {
+        for id in std::mem::take(&mut self.stage.order) {
+            if !is_camera(id) {
+                self.unwatch(id);
+            }
+        }
+    }
+
+    /// Nom affiché d'une tuile.
+    fn tile_name(&self, id: ClientId) -> String {
+        let name = self.view.as_ref().map(|v| v.nick(owner(id)));
+        let name = name.unwrap_or_default();
+        if is_camera(id) {
+            tf!("{}, webcam", name)
+        } else {
+            name
+        }
     }
 
     /// Met à jour la texture d'un partage si une nouvelle image est arrivée.
     fn refresh_texture(&mut self, ctx: &egui::Context, id: ClientId) {
         let Some(session) = &self.session else { return };
         let screens = session.screens.lock().unwrap();
-        let Some(view) = screens.get(&id).filter(|s| s.width > 0) else {
+        let Some(view) = screens.get(&owner(id)) else {
             return;
+        };
+        let version = if is_camera(id) {
+            view.camera_version
+        } else {
+            view.version
         };
         if self
             .textures
             .get(&id)
-            .is_some_and(|(_, ver)| *ver == view.version)
+            .is_some_and(|(_, ver)| *ver == version)
         {
             return;
         }
-        let img = egui::ColorImage::from_rgba_premultiplied([view.width, view.height], &view.rgba);
+        let Some((size, pixels)) = view.part(is_camera(id)) else {
+            return;
+        };
+        let img = egui::ColorImage::from_rgba_premultiplied(size, &pixels);
         match self.textures.get_mut(&id) {
             Some((tex, ver)) => {
                 tex.set(img, egui::TextureOptions::LINEAR);
-                *ver = view.version;
+                *ver = version;
             }
             None => {
                 let tex =
                     ctx.load_texture(format!("screen-{id}"), img, egui::TextureOptions::LINEAR);
-                self.textures.insert(id, (tex, view.version));
+                self.textures.insert(id, (tex, version));
             }
         }
     }
@@ -601,10 +729,24 @@ impl App {
         // L'ordre suit ce qu'on regarde : les nouveaux partages à la fin.
         let mut watched: Vec<ClientId> = v.watching.iter().copied().collect();
         watched.sort_unstable();
-        self.stage.order.retain(|id| watched.contains(id));
+        self.stage.hidden_cameras.retain(|id| watched.contains(id));
+        let cameras = self.cameras_apart(&watched);
+        let hidden = &self.stage.hidden_cameras;
+        self.stage.order.retain(|id| {
+            let shown = !is_camera(*id) || cameras.contains(id) && !hidden.contains(&owner(*id));
+            watched.contains(&owner(*id)) && shown
+        });
         for id in watched {
             if !self.stage.order.contains(&id) {
                 self.stage.order.push(id);
+            }
+        }
+        // Chaque webcam se range à côté de son écran.
+        for id in cameras {
+            if !self.stage.order.contains(&id) && !self.stage.hidden_cameras.contains(&owner(id)) {
+                let next = self.stage.order.iter().position(|o| *o == owner(id));
+                let at = next.map_or(self.stage.order.len(), |i| i + 1);
+                self.stage.order.insert(at, id);
             }
         }
         if self.stage.order.is_empty() {
@@ -681,6 +823,22 @@ impl App {
         }
     }
 
+    /// Tuiles des webcams que ces partages envoient à part.
+    fn cameras_apart(&self, watched: &[ClientId]) -> Vec<ClientId> {
+        let Some(session) = &self.session else {
+            return Vec::new();
+        };
+        let screens = session.screens.lock().unwrap();
+        let apart = |id: &&ClientId| screens.get(id).is_some_and(|s| s.pane.is_some());
+        watched.iter().filter(apart).map(|id| id | CAMERA).collect()
+    }
+
+    /// Partages regardés, sans compter les webcams.
+    fn shares(&self) -> Vec<ClientId> {
+        let all = self.stage.order.iter();
+        all.copied().filter(|id| !is_camera(*id)).collect()
+    }
+
     /// Passe les partages dans une fenêtre à part, posée à cet endroit de
     /// l'application (qui peut être en dehors).
     fn detach_stage(&mut self, ctx: &egui::Context, at: egui::Pos2, size: egui::Vec2) {
@@ -713,7 +871,7 @@ impl App {
 
     /// Les partages regardés, dans leur propre fenêtre du système.
     fn ui_stage_window(&mut self, ctx: &egui::Context) {
-        let title = match (self.stage.order.as_slice(), &self.view) {
+        let title = match (self.shares().as_slice(), &self.view) {
             ([id], Some(v)) => tf!("Partage de {}", v.nick(*id)),
             (all, _) => tf!("{} partages d'écran", all.len()),
         };
@@ -759,9 +917,7 @@ impl App {
     fn stage_window_content(&mut self, ctx: &egui::Context, moving: bool) {
         let info = ctx.input(|i| i.viewport().clone());
         if info.close_requested() {
-            for id in std::mem::take(&mut self.stage.order) {
-                self.unwatch(id);
-            }
+            self.unwatch_all();
             ctx.request_repaint();
             return;
         }
@@ -817,7 +973,7 @@ impl App {
     fn ui_bubble(&mut self, ctx: &egui::Context) {
         const SIDE: f32 = 88.0;
         let p = pal();
-        let Some(&id) = self.stage.order.first() else {
+        let Some(&id) = self.shares().first() else {
             return;
         };
         self.refresh_bubble(ctx, id);
@@ -828,7 +984,7 @@ impl App {
         let at = self.stage.bubble_at.unwrap_or(home);
         let at = at.clamp(screen.min, screen.max.max(screen.min));
         let names: Vec<String> = match &self.view {
-            Some(v) => self.stage.order.iter().map(|id| v.nick(*id)).collect(),
+            Some(v) => self.shares().iter().map(|id| v.nick(*id)).collect(),
             None => return,
         };
         let mut close = false;
@@ -895,9 +1051,7 @@ impl App {
             self.stage.restore();
         }
         if close {
-            for id in std::mem::take(&mut self.stage.order) {
-                self.unwatch(id);
-            }
+            self.unwatch_all();
         }
     }
 
@@ -915,10 +1069,10 @@ impl App {
         let Some(session) = &self.session else { return };
         let image = {
             let screens = session.screens.lock().unwrap();
-            let Some(view) = screens.get(&id).filter(|s| s.width > 0) else {
+            let Some(([w, h], pixels)) = screens.get(&id).and_then(|s| s.part(false)) else {
                 return;
             };
-            thumbnail(&view.rgba, view.width, view.height, SIDE)
+            thumbnail(&pixels, w, h, SIDE)
         };
         let options = egui::TextureOptions::LINEAR;
         let texture = match self.stage.bubble.take() {
@@ -946,8 +1100,15 @@ impl App {
             .stage
             .order
             .iter()
-            .map(|id| (*id, v.nick(*id)))
+            .map(|id| (*id, self.tile_name(*id)))
             .collect();
+        let hidden: Vec<(ClientId, String)> = self
+            .stage
+            .hidden_cameras
+            .iter()
+            .map(|id| (*id, self.tile_name(*id | CAMERA)))
+            .collect();
+        let shares = self.shares().len();
         for id in self.stage.order.clone() {
             self.refresh_texture(ui.ctx(), id);
         }
@@ -972,7 +1133,7 @@ impl App {
             // À part, la fenêtre a déjà sa barre de titre.
             if !apart {
                 ui.label(bold(
-                    match total {
+                    match shares {
                         1 => tr("Partage d'écran").to_string(),
                         n => tf!("{} partages d'écran", n),
                     },
@@ -1006,6 +1167,13 @@ impl App {
                     .clicked()
                 {
                     watch_more.push(*id);
+                }
+            }
+            for (id, name) in &hidden {
+                let text = icons::text(icons::CAMERA, name);
+                let again = ui.button(text).on_hover_text(tr("Revoir cette webcam"));
+                if again.clicked() {
+                    self.stage.hidden_cameras.remove(id);
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1053,11 +1221,18 @@ impl App {
             Some(id) => vec![id],
             None => self.stage.order.clone(),
         };
+        // Un écran et sa webcam : côte à côte, l'écran en grand.
+        if let ([a, b], Layout::Grid) = (shown.as_slice(), layout)
+            && owner(*a) == owner(*b)
+        {
+            layout = Layout::Columns;
+        }
         let gap = 6.0;
-        let weights: Vec<f32> = shown
-            .iter()
-            .map(|id| self.stage.weights.get(id).copied().unwrap_or(1.0))
-            .collect();
+        let weight = |id: &ClientId| {
+            let first = if is_camera(*id) { CAMERA_WEIGHT } else { 1.0 };
+            self.stage.weights.get(id).copied().unwrap_or(first)
+        };
+        let weights: Vec<f32> = shown.iter().map(weight).collect();
         let rects = tile_rects(layout, area, &weights, self.stage.focus_split, gap);
 
         let mut close = None;
@@ -1156,9 +1331,7 @@ impl App {
             self.apply(super::Action::Watch(id));
         }
         if close_all {
-            for id in std::mem::take(&mut self.stage.order) {
-                self.unwatch(id);
-            }
+            self.unwatch_all();
         }
     }
 
@@ -1174,16 +1347,20 @@ impl App {
         let Some(id) = self.stage.fullscreen else {
             return false;
         };
-        let name = self.view.as_ref().map(|v| v.nick(id));
-        let watching = self.view.as_ref().is_some_and(|v| v.watching.contains(&id));
+        let watching = self
+            .view
+            .as_ref()
+            .is_some_and(|v| v.watching.contains(&owner(id)));
         let leave = |app: &mut Self| {
             app.stage.fullscreen = None;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
         };
-        let Some(name) = name.filter(|_| watching) else {
+        // Une webcam coupée ou jointe à l'écran n'a plus de tuile.
+        if !watching || (is_camera(id) && self.cameras_apart(&[owner(id)]).is_empty()) {
             leave(self);
             return false;
-        };
+        }
+        let name = self.tile_name(id);
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             leave(self);
             return false;
@@ -1199,6 +1376,7 @@ impl App {
                     glow(ui.painter(), rect);
                 }
             });
+        self.ui_floating_camera(ctx, id);
         match act {
             TileAct::Close => {
                 leave(self);
@@ -1208,6 +1386,47 @@ impl App {
             _ => {}
         }
         true
+    }
+
+    /// En plein écran, la webcam du partage flotte par-dessus : on la déplace,
+    /// ou on la masque.
+    fn ui_floating_camera(&mut self, ctx: &egui::Context, id: ClientId) {
+        let tile = id | CAMERA;
+        let hidden = self.stage.hidden_cameras.contains(&owner(id));
+        if is_camera(id) || hidden || self.cameras_apart(&[id]).is_empty() {
+            return;
+        }
+        self.refresh_texture(ctx, tile);
+        let Some((tex, _)) = self.textures.get(&tile) else {
+            return;
+        };
+        let screen = ctx.screen_rect();
+        let size = tex.size_vec2();
+        let size = size * (screen.width() * 0.2 / size.x);
+        let image = egui::Image::new((tex.id(), size)).corner_radius(10);
+        let corner = screen.left_bottom() + egui::vec2(20.0, -20.0 - size.y);
+        let hide = egui::Area::new(egui::Id::new(("webcam-flottante", id)))
+            .order(egui::Order::Foreground)
+            .default_pos(corner)
+            .constrain_to(screen)
+            .movable(true)
+            .show(ctx, |ui| {
+                let r = ui.add(image);
+                let at = egui::Rect::from_min_size(
+                    r.rect.right_top() + egui::vec2(-32.0, 4.0),
+                    egui::Vec2::splat(28.0),
+                );
+                ui.rect_contains_pointer(r.rect) && {
+                    ui.painter()
+                        .rect_filled(at, 7.0, Color32::from_black_alpha(190));
+                    let mut corner = ui.new_child(egui::UiBuilder::new().max_rect(at));
+                    icons::button(&mut corner, icons::CLOSE, tr("Masquer la webcam")).clicked()
+                }
+            })
+            .inner;
+        if hide {
+            self.unwatch(tile);
+        }
     }
 
     /// Une tuile : l'image du partage, son nom et ses commandes au survol.
@@ -1321,6 +1540,7 @@ impl App {
         let audience: Vec<String> = self
             .view
             .as_ref()
+            .filter(|_| !is_camera(id))
             .and_then(|v| v.audience(id))
             .map_or(Vec::new(), |a| a.into_iter().map(String::from).collect());
 
@@ -1347,7 +1567,9 @@ impl App {
             ui.set_clip_rect(strip);
             ui.visuals_mut().override_text_color = Some(Color32::WHITE);
             let muted = volume <= 0.0;
-            let icon = if muted {
+            let icon = if is_camera(id) {
+                icons::CAMERA
+            } else if muted {
                 icons::VOLUME_OFF
             } else if sounding {
                 icons::VOLUME
@@ -1393,7 +1615,11 @@ impl App {
                     ))
                     .small(),
                 )
-                .on_hover_text(tr("Ne plus regarder ce partage"))
+                .on_hover_text(if is_camera(id) {
+                    tr("Masquer la webcam")
+                } else {
+                    tr("Ne plus regarder ce partage")
+                })
                 .clicked()
                 {
                     act = TileAct::Close;
@@ -1404,9 +1630,11 @@ impl App {
         // En bas à droite, au survol : les commandes d'un lecteur.
         if hovered && rect.width() >= 150.0 && rect.height() >= 90.0 {
             let muted = volume <= 0.0;
-            let wide = rect.width() >= 320.0;
+            // La webcam n'a pas de son à elle.
+            let sound = !is_camera(id);
+            let wide = sound && rect.width() >= 320.0;
             let zoom = Some(look.zoom).filter(|z| *z > 1.0);
-            let width = 56.0
+            let width = if sound { 56.0 } else { 34.0 }
                 + if wide { 188.0 } else { 0.0 }
                 + if several { 52.0 } else { 0.0 }
                 + if zoom.is_some() { 58.0 } else { 0.0 }
@@ -1495,19 +1723,21 @@ impl App {
             if wide && let Some(v) = player::volume(ui, 84.0, volume, 1.5) {
                 new_volume = Some(v);
             }
-            if small(
-                ui,
-                glyph(if muted {
-                    icons::VOLUME_OFF
-                } else {
-                    icons::VOLUME
-                }),
-                if muted {
-                    tr("Réactiver le son de ce partage")
-                } else {
-                    tr("Couper le son de ce partage")
-                },
-            ) {
+            if sound
+                && small(
+                    ui,
+                    glyph(if muted {
+                        icons::VOLUME_OFF
+                    } else {
+                        icons::VOLUME
+                    }),
+                    if muted {
+                        tr("Réactiver le son de ce partage")
+                    } else {
+                        tr("Couper le son de ce partage")
+                    },
+                )
+            {
                 new_volume = Some(if muted { 1.0 } else { 0.0 });
             }
         }
@@ -1744,6 +1974,78 @@ pub(super) fn tile_rects(
     }
 }
 
+/// Joindre sa webcam à l'écran : laquelle, posée dessus ou à part, et sa taille.
+fn ui_camera_choice(
+    ui: &mut egui::Ui,
+    on: &mut bool,
+    camera: &mut Option<u64>,
+    place: &mut CameraPlace,
+    size: &mut CameraSize,
+    all: &[camera::CameraInfo],
+) {
+    ui.horizontal(|ui| {
+        ui.add_enabled_ui(!all.is_empty(), |ui| {
+            let mut ticked = *on && !all.is_empty();
+            if ui
+                .checkbox(&mut ticked, tr("Ajouter ma webcam"))
+                .on_disabled_hover_text(tr("Aucune webcam trouvée"))
+                .changed()
+            {
+                *on = ticked;
+            }
+        });
+        if *on && let Some(now) = all.iter().find(|c| Some(c.id) == *camera) {
+            egui::ComboBox::from_id_salt("webcam")
+                .width(240.0)
+                .selected_text(&now.name)
+                .show_ui(ui, |ui| {
+                    for c in all {
+                        ui.selectable_value(camera, Some(c.id), &c.name);
+                    }
+                });
+        }
+    });
+    if !*on || all.is_empty() {
+        return;
+    }
+    ui.horizontal(|ui| {
+        ui.add_space(22.0);
+        let mut apart = *place == CameraPlace::Apart;
+        let modes = [(false, tr("Superposée")), (true, tr("Séparée"))];
+        if ui
+            .push_id("pose", |ui| form::segments(ui, &mut apart, &modes))
+            .inner
+        {
+            *place = if apart {
+                CameraPlace::Apart
+            } else {
+                CameraPlace::default()
+            };
+        }
+        if !apart {
+            let corners = [
+                (CameraPlace::TopLeft, "⬉"),
+                (CameraPlace::TopRight, "⬈"),
+                (CameraPlace::BottomLeft, "⬋"),
+                (CameraPlace::BottomRight, "⬊"),
+            ];
+            ui.push_id("coin", |ui| form::segments(ui, place, &corners));
+        }
+        let sizes = [
+            (CameraSize::Small, tr("Petite")),
+            (CameraSize::Medium, tr("Moyenne")),
+            (CameraSize::Large, tr("Grande")),
+        ];
+        ui.push_id("taille", |ui| form::segments(ui, size, &sizes));
+    });
+    let hint = if *place == CameraPlace::Apart {
+        tr("À part : chacun la place, l'agrandit ou la masque de son côté.")
+    } else {
+        tr("Posée sur votre écran, dans le coin choisi : tout le monde voit la même image.")
+    };
+    ui.label(RichText::new(hint).color(pal().dim).size(12.5));
+}
+
 /// Carte d'un écran ou d'une fenêtre dans le choix du partage.
 fn source_card(ui: &mut egui::Ui, item: &Item, selected: bool) -> egui::Response {
     let p = pal();
@@ -1779,6 +2081,8 @@ fn source_card(ui: &mut egui::Ui, item: &Item, selected: bool) -> egui::Response
             egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
             Color32::WHITE,
         );
+    } else if tab_of(item.info.source) == 2 {
+        icons::paint(painter, icons::CAMERA, thumb.center(), 44.0, p.dim);
     }
     let text = |pos: egui::Pos2, s: &str, font: egui::FontId, color: Color32| {
         let galley = painter.layout_job({
@@ -1814,7 +2118,7 @@ fn source_card(ui: &mut egui::Ui, item: &Item, selected: bool) -> egui::Response
 /// Titre et détail d'une source dans la langue de l'interface. Les titres
 /// de fenêtres appartiennent aux applications : on n'y touche pas.
 fn source_texts(info: &screen::SourceInfo) -> (String, String) {
-    if matches!(info.source, Source::Window(_)) {
+    if matches!(info.source, Source::Window(_) | Source::Camera(_)) {
         return (info.title.clone(), info.detail.clone());
     }
     (

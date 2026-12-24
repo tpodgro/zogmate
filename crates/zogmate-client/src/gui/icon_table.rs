@@ -268,3 +268,5 @@ pub const MOON: &str = "\u{e083}";
 pub const HANDSHAKE: &str = "\u{e084}";
 /// Icône : rôle, études.
 pub const SCHOOL: &str = "\u{e085}";
+/// Icône : webcam.
+pub const CAMERA: &str = "\u{e086}";

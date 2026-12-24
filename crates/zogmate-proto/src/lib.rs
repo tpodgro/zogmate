@@ -1469,20 +1469,54 @@ pub struct ScreenFrame {
     pub rects: Vec<ScreenRect>,
 }
 
+/// Où est la webcam quand elle voyage à part de l'écran, dans la même image :
+/// l'écran en haut à gauche, la webcam dessous. Ajouté après le `ScreenFrame` :
+/// une version qui ne le connaît pas l'ignore et montre les deux ensemble.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CameraPane {
+    pub screen: (u16, u16),
+    /// x, y, largeur, hauteur.
+    pub camera: (u16, u16, u16, u16),
+}
+
+impl CameraPane {
+    /// Les deux morceaux tiennent bien dans l'image.
+    fn fits(&self, f: &ScreenFrame) -> bool {
+        let (x, y, w, h) = self.camera;
+        let inside =
+            |from: u16, len: u16, all: u16| len > 0 && from as u32 + len as u32 <= all as u32;
+        inside(0, self.screen.0, f.width)
+            && inside(0, self.screen.1, f.height)
+            && inside(x, w, f.width)
+            && inside(y, h, f.height)
+    }
+}
+
 pub const SCREEN_FLAG_KEYFRAME: u8 = 1;
+/// Un `CameraPane` suit l'image.
+pub const SCREEN_FLAG_CAMERA: u8 = 2;
 /// Taille max d'une trame d'écran encodée.
 pub const MAX_SCREEN_FRAME: usize = 16 * 1024 * 1024;
 
 /// Trame d'écran sur le fil : `[longueur u32 LE][drapeaux u8][postcard]`.
 /// Le serveur relaie le corps tel quel, sans le décoder.
-pub fn encode_screen_frame(frame: &ScreenFrame, keyframe: bool) -> Result<Bytes> {
-    let body = postcard::to_stdvec(frame).context("sérialisation")?;
+pub fn encode_screen_frame(
+    frame: &ScreenFrame,
+    keyframe: bool,
+    camera: Option<CameraPane>,
+) -> Result<Bytes> {
+    let mut body = postcard::to_stdvec(frame).context("sérialisation")?;
+    let mut flags = if keyframe { SCREEN_FLAG_KEYFRAME } else { 0 };
+    if let Some(pane) = camera {
+        flags |= SCREEN_FLAG_CAMERA;
+        body.extend(postcard::to_stdvec(&pane).context("sérialisation")?);
+    }
     if body.len() > MAX_SCREEN_FRAME {
         bail!("image trop grande");
     }
     let mut b = BytesMut::with_capacity(5 + body.len());
     b.put_u32_le(body.len() as u32);
-    b.put_u8(if keyframe { SCREEN_FLAG_KEYFRAME } else { 0 });
+    b.put_u8(flags);
     b.put_slice(&body);
     Ok(b.freeze())
 }
@@ -1516,11 +1550,17 @@ pub fn screen_frame_key(raw: &[u8]) -> Option<bool> {
     (u32::from_le_bytes(*len) as usize == body.len()).then_some(flags & SCREEN_FLAG_KEYFRAME != 0)
 }
 
-pub fn decode_screen_frame(raw: &[u8]) -> Result<ScreenFrame> {
+pub fn decode_screen_frame(raw: &[u8]) -> Result<(ScreenFrame, Option<CameraPane>)> {
     if raw.len() < 5 {
         bail!("trame tronquée");
     }
-    postcard::from_bytes(&raw[5..]).context("désérialisation de l'image")
+    let (frame, rest): (ScreenFrame, _) =
+        postcard::take_from_bytes(&raw[5..]).context("désérialisation de l'image")?;
+    let pane = (raw[4] & SCREEN_FLAG_CAMERA != 0)
+        .then(|| postcard::from_bytes::<CameraPane>(rest).ok())
+        .flatten()
+        .filter(|p| p.fits(&frame));
+    Ok((frame, pane))
 }
 
 /// Devine le type MIME d'après l'extension (suffisant pour l'affichage).
@@ -1869,9 +1909,25 @@ mod tests {
                 jpeg: vec![9; 300],
             }],
         };
-        let raw = encode_screen_frame(&f, true).unwrap();
+        let raw = encode_screen_frame(&f, true, None).unwrap();
         assert_eq!(raw[4], SCREEN_FLAG_KEYFRAME);
-        assert_eq!(decode_screen_frame(&raw).unwrap(), f);
+        assert_eq!(decode_screen_frame(&raw).unwrap(), (f.clone(), None));
+        // Avec la webcam à part : l'image reste lisible par qui l'ignore.
+        let pane = CameraPane {
+            screen: (f.width, 1),
+            camera: (0, 1, f.width, f.height - 1),
+        };
+        let raw = encode_screen_frame(&f, true, Some(pane)).unwrap();
+        assert_eq!(screen_frame_key(&raw), Some(true));
+        assert_eq!(postcard::from_bytes::<ScreenFrame>(&raw[5..]).unwrap(), f);
+        assert_eq!(decode_screen_frame(&raw).unwrap(), (f.clone(), Some(pane)));
+        // Un morceau qui déborde est ignoré.
+        let out = CameraPane {
+            screen: (f.width, f.height),
+            camera: (1, 0, f.width, 1),
+        };
+        let raw = encode_screen_frame(&f, false, Some(out)).unwrap();
+        assert_eq!(decode_screen_frame(&raw).unwrap().1, None);
     }
 
     #[test]

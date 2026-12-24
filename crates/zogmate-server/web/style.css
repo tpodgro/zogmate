@@ -283,6 +283,10 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; heigh
 #viewer-audience { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; color: var(--dim); } #viewer-audience[hidden] { display: none; }
 #viewer-grip { position: absolute; right: 0; bottom: 0; width: 20px; height: 20px; cursor: nwse-resize; touch-action: none; }
 #viewer-grip::after { content: ""; position: absolute; right: 4px; bottom: 4px; width: 9px; height: 9px; border: solid #fffa; border-width: 0 2px 2px 0; border-radius: 0 0 3px; }
+/* Webcam envoyée à part du partage. */
+#cam-box { position: absolute; left: 12px; bottom: 12px; width: 26%; min-width: 110px; border-radius: 10px; overflow: hidden; box-shadow: 0 6px 22px #000a; cursor: move; touch-action: none; user-select: none; }
+#cam-box.big { width: 45%; } #cam-box[hidden] { display: none; } #cam { display: block; width: 100%; }
+#cam-hide { position: absolute; top: 4px; right: 4px; padding: 4px 6px; background: #000a; color: #fff; opacity: 0; } #cam-box:hover #cam-hide, #cam-hide:focus-visible, html.phone #viewer.awake #cam-hide { opacity: 1; }
 /* Commandes de lecteur, en bas à droite au survol. */
 .viewer-tools { position: absolute; right: 24px; bottom: 8px; display: flex; align-items: center; gap: 8px; padding: 3px 8px; border-radius: 8px; background: #000c; color: #fff; opacity: 0; transition: opacity .15s; }
 #viewer:hover .viewer-tools, #viewer:focus-within .viewer-tools { opacity: 1; }

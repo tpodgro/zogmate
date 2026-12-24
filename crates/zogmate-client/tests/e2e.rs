@@ -1264,7 +1264,7 @@ fn web_client_joins_talks_and_chats() {
                 jpeg,
             }],
         };
-        let raw = zogmate_proto::encode_screen_frame(&frame, true).unwrap();
+        let raw = zogmate_proto::encode_screen_frame(&frame, true, None).unwrap();
         // Le serveur demande une image complète pour le nouveau spectateur.
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         loop {

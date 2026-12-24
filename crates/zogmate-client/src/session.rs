@@ -106,6 +106,8 @@ pub enum Event {
     },
     /// Le son du partage n'a pas pu démarrer (l'image continue).
     ShareSoundFailed(String),
+    /// Le partage continue, sans la webcam.
+    ShareCameraFailed(String),
     /// Ce que capte le son de mon partage.
     ShareHearing(crate::share_audio::Hearing),
     /// Le flux d'écran d'un utilisateur s'est terminé.
@@ -734,6 +736,7 @@ impl ShareSound {
     fn follow(&mut self, opts: &ShareOptions, conn: &quinn::Connection, ctx: &Ctx) {
         let target = match opts.source {
             _ if !opts.audio => None,
+            screen::Source::Camera(_) => None,
             screen::Source::Pattern => Some(Target::Tone),
             screen::Source::Window(_) if opts.all_sound => Some(Target::Desktop),
             screen::Source::Window(_) => match screen::source_pid(opts.source) {
@@ -853,6 +856,8 @@ async fn share_screen(
                     running: None,
                 };
                 sound.follow(&opts, &sound_conn, &events);
+                encoder.set_camera(open_camera(&opts, &events));
+                let mut camera_ok = opts.camera.is_some();
                 // Nouvelle source, ouverte pendant que l'ancienne continue.
                 let mut next = None;
                 while !capture_stop.load(Ordering::Relaxed) {
@@ -872,6 +877,8 @@ async fn share_screen(
                                 interval = period(&opts);
                                 captured = rx;
                                 encoder = screen::Encoder::new(opts);
+                                encoder.set_camera(open_camera(&opts, &events));
+                                camera_ok = opts.camera.is_some();
                                 pace = screen::Pace::new(opts.quality);
                                 degraded = false;
                                 last_change = Instant::now();
@@ -915,6 +922,11 @@ async fn share_screen(
                         pace.quality()
                     };
                     encoder.set_quality(quality);
+                    if camera_ok && let Some(e) = encoder.camera_error() {
+                        camera_ok = false;
+                        encoder.set_camera(None);
+                        events.emit(Event::ShareCameraFailed(e));
+                    }
                     let key = requested || sharpen || last_key.elapsed() > Duration::from_secs(10);
                     let encoded = encoder.encode(frame, key)?;
                     stale_preview |= encoded.is_some();
@@ -940,7 +952,7 @@ async fn share_screen(
                         last_change = Instant::now();
                     }
                     degraded = quality < opts.quality || (degraded && !is_key);
-                    let bytes = encode_screen_frame(&frame, is_key)?;
+                    let bytes = encode_screen_frame(&frame, is_key, encoder.pane())?;
                     let queued = Instant::now();
                     if frame_tx.blocking_send(Ok(bytes)).is_err() {
                         break;
@@ -978,6 +990,21 @@ async fn share_screen(
     let _ = send.finish();
     let _ = tokio::task::spawn_blocking(move || thread.join()).await;
     result
+}
+
+/// La webcam jointe au partage. Si elle ne s'ouvre pas, l'écran part sans elle.
+fn open_camera(
+    opts: &ShareOptions,
+    ctx: &Ctx,
+) -> Option<(Arc<crate::camera::Feed>, screen::CameraOptions)> {
+    let camera = opts.camera?;
+    match crate::camera::open(camera.id) {
+        Ok(feed) => Some((feed, camera)),
+        Err(e) => {
+            ctx.emit(Event::ShareCameraFailed(format!("{e:#}")));
+            None
+        }
+    }
 }
 
 /// Capture dans son propre thread : une image se prépare pendant que la
@@ -1025,7 +1052,7 @@ async fn watch_stream(mut stream: quinn::RecvStream, ctx: Ctx) {
     while let Ok(Some((raw, _key))) = read_screen_frame_raw(&mut stream).await {
         // Décodage JPEG hors du thread réseau.
         let decoded = tokio::task::spawn_blocking(move || {
-            decode_screen_frame(&raw).and_then(|f| screen::decode(&f))
+            decode_screen_frame(&raw).and_then(|(f, pane)| screen::decode(&f, pane))
         })
         .await;
         let Ok(Ok(decoded)) = decoded else { break };
