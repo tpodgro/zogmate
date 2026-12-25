@@ -65,6 +65,9 @@ complémentaires* puis *Exécuter quand même*.
 - **Une personne, une flamme** : chacun a sa silhouette et sa couleur, à choisir
   dans son profil. La flamme bouge avec la voix, et ses yeux disent si la
   personne écoute, parle, a coupé son micro ou son son, ou est inactive.
+- **Une garde-robe** : dans le profil, chacun habille sa flamme. Lunettes,
+  chapeaux, parures, objets à tenir, yeux, bouche, mèches et matière. Tout le
+  monde voit la tenue, dans l'application comme dans le navigateur.
 - **Profils** : une image et un petit texte par personne. Un clic sur quelqu'un
   ouvre sa carte, avec son temps de connexion et d'inactivité. Ton pseudo prend
   la couleur de ta flamme, et chaque rôle a son icône.
@@ -671,6 +674,8 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   reconnexion marchent avec tous les serveurs.
 - La silhouette de chacun et le lieu d'un canal demandent un serveur 0.23 ou plus
   récent pour être vus par les autres.
+- La tenue des flammes demande un serveur de la version qui suit la 0.24, ou plus
+  récent, pour être vue par les autres.
 - Couper le son en gardant son micro, et rester entendu de ses spectateurs micro
   coupé, demandent un serveur 0.24 ou plus récent.
 - Le silence pendant un plein écran n'existe que dans l'application Windows :

@@ -72,6 +72,13 @@ const LANG_JS: &str = include_str!("../web/lang.js");
 const SHARE_JS: &str = include_str!("../web/share.js");
 /// Le lobby autour du feu.
 const LOBBY_JS: &str = include_str!("../web/lobby.js");
+/// La tenue des flammes, et son catalogue, le même que dans l'application.
+const SKIN_JS: &str = include_str!("../web/skin.js");
+const WARDROBE_JS: &str = concat!(
+    "const WARDROBE = ",
+    include_str!("../../../assets/accessoires.json"),
+    ";"
+);
 /// Le décor en relief et les flammes en volume.
 const SCENE_JS: &str = include_str!("../web/scene.js");
 const KEEP_JS: &str = include_str!("../web/keep.js");
@@ -103,6 +110,8 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
         "lobby.js" => (JS, FRESH, LOBBY_JS.as_bytes()),
         "scene.js" => (JS, FRESH, SCENE_JS.as_bytes()),
         "keep.js" => (JS, FRESH, KEEP_JS.as_bytes()),
+        "skin.js" => (JS, FRESH, SKIN_JS.as_bytes()),
+        "accessoires.js" => (JS, FRESH, WARDROBE_JS.as_bytes()),
         "flamme.glsl" => ("text/plain; charset=utf-8", FRESH, FLAME_GLSL.as_bytes()),
         "feu.glsl" => ("text/plain; charset=utf-8", FRESH, FIRE_GLSL.as_bytes()),
         "tour.js" => (JS, FRESH, TOUR_JS.as_bytes()),

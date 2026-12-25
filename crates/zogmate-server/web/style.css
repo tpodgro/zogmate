@@ -775,7 +775,9 @@ html.phone .choice { padding: 9px 10px; gap: 9px; } html.phone .choice .clip { w
 .role-icons .grid button { padding: 5px 0; background: none; display: grid; place-items: center; } .role-icons .grid button:hover, .role-icons .grid button.on { background: var(--hover); }
 .role-head .role-pick { width: 40px; height: 31px; padding: 0; display: grid; place-items: center; flex: none; }
 .flames { display: flex; gap: 10px; } .flames button, .flames .more { width: 36px; height: 36px; min-height: 0; padding: 0; border-radius: 50%; } .flames .more { position: relative; cursor: pointer; background: conic-gradient(#f25a5a, #f2d95a, #5af27a, #5ad9f2, #6a5af2, #f25ad0, #f25a5a); } .flames .more input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; } .flames .more:focus-within { outline: 2px solid var(--strong); outline-offset: 3px; } .flames button.on, .flames .more.on { box-shadow: 0 0 0 3px var(--panel), 0 0 0 6px var(--strong); }
-.shapes { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 6px; padding: 2px 0 12px; } .shapes button { height: 62px; padding: 8px 4px 4px; border-radius: 12px; display: grid; place-items: center; background: var(--raised); } .shapes button.on { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--strong); } .shapes svg { width: 44px; height: 44px; }
+.shapes { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; padding: 2px 0 12px; } .shapes button { height: 106px; padding: 14px 4px 6px; border-radius: 12px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; background: var(--raised); font-size: 12.5px; font-weight: 400; } .shapes button.on { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--strong); } .shapes svg { width: 58px; height: 58px; overflow: visible; } .shapes span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.atelier { display: flex; align-items: center; gap: 20px; padding: 22px 12px 14px 30px; } .atelier .big svg { display: block; width: 148px; height: 148px; overflow: visible; } .atelier .side { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.atelier-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 0 12px; } .atelier-tabs button { min-height: 34px; padding: 0 14px; border-radius: 99px; background: var(--raised); font-size: 14px; } .atelier-tabs button.on { background: var(--strongest); color: var(--strong); }
 .modal .card.calibrate { width: min(560px, 94vw); gap: 10px; } .calibrate > * { flex-shrink: 0; } .calib-state { margin-left: auto; color: var(--dim); } .calib-state.on { color: var(--green); }
 .calib-scale { position: relative; height: 16px; border-radius: 5px; background: var(--rail); } .calib-scale i { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 5px; background: var(--dim); } .calib-scale i.on { background: var(--green); }
 .calib-scale input { position: absolute; inset: -8px 0; width: 100%; height: 32px; margin: 0; padding: 0; background: none; appearance: none; cursor: ew-resize; } .calib-scale input[hidden] { display: none; } .calib-scale input::-webkit-slider-runnable-track { background: none; } .calib-scale input::-moz-range-track { background: none; }
@@ -799,7 +801,7 @@ html.phone .choice { padding: 9px 10px; gap: 9px; } html.phone .choice .clip { w
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
-html.phone .shapes { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+html.phone .shapes { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 
 /* La visite guidée : la page s'assombrit, sauf ce qu'on montre. */
 .tour { position: fixed; inset: 0; z-index: 60; overflow: hidden; }

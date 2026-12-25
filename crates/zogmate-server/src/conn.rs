@@ -342,6 +342,7 @@ pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), Str
         ),
         ClientMsg::SetTwitch(channel) => server.set_twitch(id, &channel),
         ClientMsg::SetShape(shape) => server.set_shape(id, shape),
+        ClientMsg::SetSkin(skin) => server.set_skin(id, skin),
         ClientMsg::SetPlace { channel, place } => server.set_place(id, channel, place),
         ClientMsg::KeepPrivate {
             client,

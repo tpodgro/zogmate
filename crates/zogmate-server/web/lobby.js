@@ -26,10 +26,11 @@ const HAIRS = [
 ];
 
 // La flamme de quelqu'un : une même clé donne toujours la même. `choice` porte
-// la silhouette et le visage, zéro pour ce que la personne n'a pas choisi.
+// la silhouette et le visage, zéro pour ce que la personne n'a pas choisi ; `skin`,
+// sa tenue (voir skin.js).
 const FORMS = new Map();
-function flameForm(key, choice = 0) {
-  const id = choice + '|' + key, [shape, wanted] = splitShape(choice);
+function flameForm(key, choice = 0, skin = '') {
+  const id = choice + '|' + skin + '|' + key, [shape, wanted] = splitShape(choice);
   const known = FORMS.get(id);
   if (known) return known;
   let h = 2166136261;
@@ -42,6 +43,8 @@ function flameForm(key, choice = 0) {
   const locks = hair.locks.map(([x, y, a, o, r]) => [around(x, 14), around(y, 20), around(a, 12), o, r]);
   const form = { shape: HAIRS.indexOf(hair), wide, mirror, phase, locks, dips: hair.dips.map(([x, y]) => [around(x, 6), around(y, 10)]) };
   form.face = wanted >= 1 && wanted <= FACES.length ? wanted : GIVEN[Math.floor(next() * GIVEN.length) % GIVEN.length];
+  form.skin = skinOf(skin);
+  [form.locks, form.dips] = withLocks(form.locks, form.dips, form.skin.meches);
   if (FORMS.size > 600) FORMS.clear();
   FORMS.set(id, form);
   return form;
@@ -144,18 +147,22 @@ const FACES = [
 const GIVEN = [1, 2, 3, 4, 5, 7, 9, 10, 1, 7];
 // Silhouette et visage voyagent ensemble : quatre bits chacun, zéro sans choix.
 const splitShape = (choice) => [choice & 15, choice >> 4], joinShape = (shape, face) => (shape & 15) | (face << 4);
-const TINTS = { ink: ['#141518', 1], white: ['#fff', 1], tongue: ['#ff6f61', 1], blush: ['#ff4a5e', 0.38] };
+const TINTS = { ink: ['#141518', 1], white: ['#fff', 1], tongue: ['#ff6f61', 1], blush: ['#ff4a5e', 0.38], red: ['#e2264d', 1], gold: ['#ffd34f', 1], green: ['#a8e05f', 1] };
 
 // Le visage d'un instant : des formes pleines, ou des traits si `width` compte.
 function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { t = 0, level: voice = 0, shout: cry = 0, pose = POSES.calm } = {}) {
-  const look = FACES[form.face - 1], extra = look.extra, talking = mood === 'talking', shout = talking ? cry : 0, level = talking ? clamp(voice) : 0, one = extra === 'one';
+  const look = FACES[form.face - 1], eyes = form.skin.yeux ? EYES()[form.skin.yeux - 1].slice(1) : look.eyes, worn = form.skin.bouche ? MOUTHS[form.skin.bouche - 1] : null;
+  // Des yeux choisis remplacent celui du Cyclope ; une bouche choisie, ses détails.
+  const extra = worn ? worn[2] : look.extra, talking = mood === 'talking', shout = talking ? cry : 0, level = talking ? clamp(voice) : 0, one = look.extra === 'one' && !form.skin.yeux;
   const mx = x * aim * 16, my0 = -aim * 18 + pose.sag * 150, parts = [], span = (n, f) => Array.from({ length: n }, (_, i) => f(i));
   const add = (tint, width, points) => parts.push({ tint, width, points: points.map(([a, b]) => [a + mx, b + my0]) });
   const high = 246 - 14 * shout, arc = (c, w, from, by) => span(11, (i) => { const k = i / 10; return [c - w + 2 * w * k, from + 4 * by * k * (1 - k)]; });
-  look.eyes.forEach((e, i) => {
-    const s = i ? 1 : -1, c = one ? 200 : 200 + s * 62, [R, LID, CHEEK, tilt, PUPIL] = e;
+  (one ? (eyeHidden(form.skin) && mood !== 'away' ? [] : eyes) : [eyes[0], eyes[1] ?? eyes[0]]).forEach((e, i) => {
+    const s = i ? 1 : -1, c = one ? 200 : 200 + s * 62;
     if (mood === 'away') return add('ink', 15, arc(c, 40, high + 6, 20));
     if (mood === 'deaf') return add('ink', 16, [[c + s * 34, high - 24], [c - s * 24, high], [c + s * 34, high + 24]]);
+    const [R, LID, CHEEK, tilt, PUPIL] = e === 'lash' ? E_ROUND : e;
+    if (typeof e === 'string') { drawnEye(e, add, c, high, s, { x, y, t, level, shout, blink }); if (e !== 'lash') return; }
     if (!R) return add('ink', 16, arc(c, 36, high + 12, -26 - 10 * shout));
     const wide = (talking ? 0.45 - 0.2 * level : 1) * (1 - shout), r = R * (1 + 0.05 * level + 0.1 * shout), shut = blink ? 0.12 : 1, lid = LID * wide, cheek = CHEEK * wide;
     const ball = (q, ox, oy, edge) => span(28, (n) => {
@@ -169,9 +176,9 @@ function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { 
     const pupil = PUPIL * (1 - 0.45 * shout), far = Math.max(0, r - pupil - 5);
     add('white', 0, ball(pupil, x * far + Math.sin(t * 41) * 3 * shout, y * far * (1 - lid - cheek) + r * lid * 0.9 - r * cheek * 0.9 + Math.cos(t * 37) * 3 * shout, blink ? 60 : 0));
   });
-  if (extra === 'blush' && mood !== 'away') for (const s of [-1, 1]) add('blush', 0, span(20, (i) => [200 + s * 98 + Math.cos(i / 20 * TAU) * 20, 298 + Math.sin(i / 20 * TAU) * 12]));
+  if (look.extra === 'blush' && mood !== 'away') for (const s of [-1, 1]) add('blush', 0, span(20, (i) => [200 + s * 98 + Math.cos(i / 20 * TAU) * 20, 298 + Math.sin(i / 20 * TAU) * 12]));
   // La bouche.
-  let [w, smile, skew, open] = look.mouth, my = one ? 320 : 313;
+  let [w, smile, skew, open] = worn ? worn[1] : look.mouth, my = one ? 320 : 313;
   const rest = open;
   // Un petit sourire reste un sourire, pas un V.
   smile *= Math.min(1, w / 32);
@@ -190,21 +197,63 @@ function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { 
   // Un contour : le bord du haut, puis celui du bas à rebours.
   const shape = (up, down, wide) => [...line(up, wide), ...line(down, wide, true).slice(1, 16)];
   if (tall < 5) {
+    if (extra === 'cat') {
+      add('tongue', 0, [[190, my - 17], [210, my - 17], [200, my - 7]]);
+      add('ink', 9, span(25, (i) => { const k = i / 12 - 1; return [200 + k * w, my + 13 * Math.abs(Math.sin(k * Math.PI)) - 3 * Math.abs(k)]; }));
+      return parts;
+    }
+    if (extra === 'lips') {
+      const round = (k) => Math.sqrt(Math.max(0, 1 - k * k));
+      add('red', 0, shape((k) => middle(k) - 13 * round(k) * (1 - 0.45 * Math.exp(-((k / 0.17) ** 2))), (k) => middle(k) + 15 * round(k), w + 6));
+      add('ink', 4.5, line(middle, w * 0.9));
+      return parts;
+    }
     if (extra === 'tongue') { const c = 200 + w * 0.35, top = middle(0.35); add('tongue', 0, [[c - 13, top], [c + 13, top], ...span(11, (i) => [c + Math.cos(i / 10 * Math.PI) * 13, top + 9 + Math.sin(i / 10 * Math.PI) * 13])]); }
     add('ink', 10, line(middle, w));
     if (extra === 'fangs') for (const k of [-0.55, 0.55]) { const a = 200 + k * w, b = middle(k) + 2; add('white', 0, [[a - 7.5, b], [a + 7.5, b], [a, b + 17]]); }
+    if (extra === 'rabbit') { const b = middle(0) + 1; add('ink', 0, [[183, b], [217, b], [215, b + 25], [185, b + 25]]); for (const a of [187, 201.5]) add('white', 0, [[a, b + 2], [a + 11.5, b + 2], [a + 11.5, b + 21], [a, b + 21]]); }
     return parts;
   }
   const bulge = (k) => Math.sqrt(Math.max(0, 1 - k * k)), part = 0.42 - 0.27 * Math.max(0, smile), top = (k) => middle(k) - tall * part * bulge(k), low = (k) => middle(k) + tall * (1 - part) * bulge(k);
+  if (extra === 'lips') add('red', 0, shape((k) => top(k) - 9 * bulge(k), (k) => low(k) + 11 * bulge(k), w + 14));
   add('ink', 0, shape(top, low, w + 5));
   if (mood === 'away' || tall < 16) return parts;
+  if (extra === 'grin' && tall < 40) {
+    const upper = (k) => top(k * 0.86) + 4.5, under = (k) => Math.max(upper(k), low(k * 0.86) - 4.5);
+    add('white', 0, shape(upper, under, w * 0.9));
+    add('ink', 3, line((k) => (upper(k) + under(k)) / 2, w * 0.86));
+    for (const k of [-0.5, 0, 0.5]) add('ink', 3, [[200 + k * w * 0.9, upper(k)], [200 + k * w * 0.9, under(k)]]);
+    return parts;
+  }
   // La langue, posée au fond.
   const deep = (k) => low(k * 0.74) - 4.5, back = (k) => Math.min(deep(k), Math.max(deep(0) - tall * 0.36 * bulge(k), top(k * 0.74) + 4));
   add('tongue', 0, shape(back, deep, w * 0.74));
   // Les dents : deux crocs, ou une rangée quand la bouche est grande.
   if (extra === 'fangs') for (const k of [-0.5, 0.5]) { const a = 200 + k * w, b = top(k) + 3; add('white', 0, [[a - 8, b], [a + 8, b], [a, b + Math.min(20, tall * 0.36)]]); }
+  else if (extra === 'rabbit') { const b = top(0) + 4, h = Math.min(24, tall * 0.42); for (const a of [186, 201]) add('white', 0, [[a, b], [a + 13, b], [a + 13, b + h], [a, b + h]]); }
   else if (tall > 30) { const h = Math.min(13, (tall - 30) * 0.5), row = (k) => top(k * 0.8) + 4.5; add('white', 0, shape(row, (k) => row(k) + h * Math.sqrt(bulge(k)), w * 0.8)); }
   return parts;
+}
+// Les yeux qui ont leur propre dessin.
+function drawnEye(kind, add, c, high, s, { x, y, t, level, shout, blink }) {
+  const big = 1 + 0.05 * level + 0.1 * shout, shut = blink ? 0.12 : 1, put = (points) => points.map(([a, b]) => [c + a * big, high + b * big * shut]);
+  const oval = (rx, ry = rx, ox = 0, oy = 0, n = 28) => put(Array.from({ length: n }, (_, i) => [ox + Math.cos(i / n * TAU) * rx, oy + Math.sin(i / n * TAU) * ry]));
+  if (kind === 'heart') {
+    const beat = 1 + 0.07 * Math.sin(t * 5), heart = (r) => put(Array.from({ length: 32 }, (_, i) => { const a = i / 32 * TAU; return [16 * Math.sin(a) ** 3 / 16 * r * beat, -(13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a)) / 16 * r * beat + r * 0.05]; }));
+    add('ink', 0, heart(52)); add('red', 0, heart(40)); add('white', 0, oval(8, 6, -17 + x * 4, -15 + y * 4, 14));
+  } else if (kind === 'star') {
+    const star = (r) => put(Array.from({ length: 10 }, (_, i) => { const a = i / 10 * TAU - TAU / 4 + 0.1 * Math.sin(t * 2), q = i % 2 ? r * 0.56 : r; return [Math.cos(a) * q + x * 3, Math.sin(a) * q + 3 + y * 3]; }));
+    add('ink', 0, star(60)); add('gold', 0, star(43));
+  } else if (kind === 'cat') {
+    add('ink', 0, oval(45)); add('green', 0, oval(37, 37, 0, 0, 27)); add('ink', 0, oval(7 + 9 * level + 8 * shout, 30, x * 16, y * 5, 20)); add('white', 0, oval(7, 6, -14, -17, 14));
+  } else if (kind === 'spiral') {
+    add('ink', 0, oval(45, 45, 0, 0, 27)); add('white', 0, oval(38, 38, 0, 0, 27));
+    add('ink', 6, put(Array.from({ length: 34 }, (_, i) => { const k = i / 33, a = k * TAU * 2.3 - t * 2.4 * s; return [Math.cos(a) * (2 + 29 * k), Math.sin(a) * (2 + 29 * k)]; })));
+  } else if (kind === 'sparkle') {
+    add('ink', 0, oval(46, 46, 0, 0, 27)); add('white', 0, oval(16, 17, -13 + x * 7, -14 + y * 7, 18)); add('white', 0, oval(8, 8, 15 + x * 7, 14 + y * 7, 14)); add('white', 0, oval(4, 4, 19 + x * 7, -13 + y * 7, 10));
+  } else if (kind === 'pearl') {
+    add('ink', 0, oval(22, 23, x * 12, y * 10, 26)); add('white', 0, oval(6.5, 6.5, x * 12 - 7, y * 10 - 8, 14));
+  } else if (!blink) for (const a of [-0.35, -0.75, -1.15]) add('ink', 9, put([[Math.cos(a) * 40 * s, Math.sin(a) * 40], [Math.cos(a + 0.12) * 60 * s, Math.sin(a + 0.12) * 60]]));
 }
 const facePath = ({ points, width }) => 'M' + points.map(([a, b]) => `${a.toFixed(1)} ${b.toFixed(1)}`).join('L') + (width ? '' : 'z');
 const faceSvg = (parts) => parts.map((p) => [p.tint, p.width, facePath(p)]).map(([tint, width, d]) => (width ? `<path fill="none" stroke="${TINTS[tint][0]}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" d="${d}"/>` : `<path fill="${TINTS[tint][0]}"${TINTS[tint][1] < 1 ? ` opacity="${TINTS[tint][1]}"` : ''} d="${d}"/>`)).join('');
@@ -220,12 +269,14 @@ const dimmed = (color, mood) => (DIM[mood] ? blend(color, '#2a2220', DIM[mood]) 
 
 // Une flamme au repos, en image vectorielle : pastilles, listes, tchat.
 const STILLS = new Map();
-function flameSvg(key, shape, color, mood = 'calm') {
-  const id = [key, shape, color, mood].join('|');
+function flameSvg(key, shape, color, mood = 'calm', skin = '') {
+  const id = [key, shape, color, mood, skin].join('|');
   let svg = STILLS.get(id);
   if (!svg) {
-    svg = `<svg viewBox="20 4 360 360" aria-hidden="true"><path class="body" fill="${dimmed(color, mood)}" d="${flamePath(flameForm(key, shape), { pose: POSES[mood] })}"/>`
-      + faceSvg(flameFace(flameForm(key, shape), mood, {}, { pose: POSES[mood] })) + '</svg>';
+    const form = flameForm(key, shape, skin), now = { pose: POSES[mood] }, tone = dimmed(color, mood), { matiere } = form.skin, parts = (when) => partsSvg(skinParts(form, when, mood, {}, now), tone);
+    const fade = `matiere-${matiere}-${mood}-${color.slice(1)}`, stops = MATTER_STOPS.map((y) => `<stop offset="${((y - MATTER_STOPS[0]) / (FLAME_BASE - MATTER_STOPS[0])).toFixed(3)}" stop-color="${matterAt(tone, matiere, mood, y)}"/>`);
+    svg = '<svg viewBox="20 4 360 360" aria-hidden="true">' + (matiere ? `<linearGradient id="${fade}" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${MATTER_STOPS[0]}" y2="${FLAME_BASE}">${stops.join('')}</linearGradient>` : '')
+      + parts('behind') + `<path class="body" fill="${matiere ? `url(#${fade})` : tone}" d="${flamePath(form, now)}"/>` + parts('under') + faceSvg(flameFace(form, mood, {}, now)) + parts('over') + '</svg>';
     if (STILLS.size > 600) STILLS.clear();
     STILLS.set(id, svg);
   }
@@ -235,6 +286,7 @@ function flameSvg(key, shape, color, mood = 'calm') {
 // --- Ce que je sais de quelqu'un ---------------------------------------------------
 const levelOf = (db) => clamp((db + 46) / 36);
 const shapeOf = (identity) => (S.shapes && S.shapes.get(identity)) || 0;
+const skinFor = (identity) => S.skins.get(identity) || '';
 const isAway = (u) => !!S.afk.minutes && S.afk.channel === u.channel;
 const moodOf = (u) => (isAway(u) ? 'away' : u.deafened ? 'deaf' : u.muted ? 'mute' : S.talking.has(u.id) ? 'talking' : 'calm');
 const voiceOf = (id) => (S.talking.has(id) ? S.levels.get(id) || 0 : null);
@@ -403,21 +455,29 @@ function paintFlame(g, x, y, size, { form, now, mood, color, gaze, back, light }
   const { t = 0, shout = 0 } = now, u = size / 400 * (1 + 0.38 * shout), shake = (Math.sin(t * 53) + Math.sin(t * 31) * 0.6) * shout * 7 * u;
   g.save();
   g.translate(x + shake, y); g.scale(u, u); g.translate(-200, -FLAME_BASE);
+  const open = clamp((now.life - 0.5) * 2.6), parts = (when) => {
+    if (open <= 0.02) return;
+    g.save(); g.translate(200, 270); g.scale(open, open); g.translate(-200, -270);
+    paintParts(g, skinParts(form, when, mood, gaze, now, back), { color, light, now }, open); g.restore();
+  };
+  parts('behind');
   g.globalAlpha = shown;
-  g.fillStyle = color;
+  g.fillStyle = bodyFill(g, color, form.skin.matiere, mood);
   const shape = new Path2D(flamePath(form, now));
   g.fill(shape);
   if (light) { g.save(); g.clip(shape); paintRelief(g, light, 368 * now.pose.sag * 0.35); g.restore(); }
-  const open = clamp((now.life - 0.5) * 2.6);
+  parts('under');
   if (!back && open > 0.02) {
-    g.translate(200, 270); g.scale(open, open); g.translate(-200, -270);
+    g.save(); g.translate(200, 270); g.scale(open, open); g.translate(-200, -270);
     g.lineCap = g.lineJoin = 'round';
     for (const part of flameFace(form, mood, gaze, now)) {
       const { tint, width } = part, [ink, alpha] = TINTS[tint], path = new Path2D(facePath(part));
       g.globalAlpha = open * alpha;
       if (width) { g.strokeStyle = ink; g.lineWidth = width; g.stroke(path); } else { g.fillStyle = ink; g.fill(path); }
     }
+    g.restore();
   }
+  parts('over');
   g.restore();
 }
 
@@ -671,7 +731,7 @@ function lobbyPeople(dt) {
       lobby.people.set(c.id, p);
     }
     p.gone = false;
-    p.form = flameForm(c.identity, shapeOf(c.identity));
+    p.form = flameForm(c.identity, shapeOf(c.identity), skinFor(c.identity));
     p.name = c.nickname;
     p.color = badgeColor(c.nickname, lookOf(c.identity));
     p.mood = moodOf(c);
@@ -846,6 +906,7 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
     if (f.fire) { paintFire(g, fx, fy, unit, lobby.fire, t, camp); continue; }
     paintShadow(g, ...f.shade);
     if (!f.cell) { paintFlame(g, f.x, f.y, f.size, f); continue; }
+    paintBehind(g, f.x, f.y, f.size, f);
     const { volume: v, cell: c } = f;
     g.drawImage(stage3d.canvas, c.x, c.y, c.w, c.h, v.x + v.around[0] * v.unit, v.y - v.around[3] * v.unit, c.w / ratio, c.h / ratio);
     paintOver(g, f.x, f.y, f.size, f);
@@ -896,7 +957,7 @@ function stirBadges(stamp) {
     const body = a.querySelector('.body'), id = +a.dataset.who, level = Math.max(0.12, S.levels.get(id) || 0);
     if (!body) continue;
     a.level = ease(a.level || 0, level, 14, 0.033);
-    body.setAttribute('d', flamePath(flameForm(a.dataset.key, +a.dataset.shape), { t: stamp / 1000 + 1, level: a.level }));
+    body.setAttribute('d', flamePath(flameForm(a.dataset.key, +a.dataset.shape, a.dataset.skin), { t: stamp / 1000 + 1, level: a.level }));
   }
   paintDots(stamp / 1000);
 }

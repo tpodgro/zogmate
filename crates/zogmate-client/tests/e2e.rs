@@ -3745,6 +3745,38 @@ fn shapes_and_places() {
     shape(&carol, mine);
 }
 
+/// Une tenue : vue de tous, gardée après un redémarrage, retirée quand elle est
+/// vide. Un objet inconnu du serveur passe, une tenue trop longue non.
+#[test]
+fn skins_are_shared() {
+    use zogmate_proto::skin::MAX_SLOTS;
+    let srv = server("tenues", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let me = person(&bob, "Bob").identity;
+    let worn = |c: &Client, wanted: &[u8]| {
+        let wanted = (me.clone(), wanted.to_vec());
+        hear(c, "tenue", move |m| match m {
+            ServerMsg::Skins(l) => l.contains(&wanted).then_some(()),
+            _ => None,
+        });
+    };
+    bob.s.msg(ClientMsg::SetSkin(vec![1; MAX_SLOTS + 1]));
+    refusal(&bob);
+    bob.s.msg(ClientMsg::SetSkin(vec![2, 0, 1, 0, 0]));
+    worn(&alice, &[2, 0, 1]);
+    bob.s.msg(ClientMsg::SetSkin(vec![0; 5]));
+    worn(&alice, &[]);
+    bob.s.msg(ClientMsg::SetSkin(vec![0, 0, 0, 250]));
+    worn(&alice, &[0, 0, 0, 250]);
+
+    drop((alice.s, bob.s));
+    std::thread::sleep(Duration::from_millis(300));
+    let srv = restart(srv);
+    let carol = join(&srv, "Carol");
+    worn(&carol, &[0, 0, 0, 250]);
+}
+
 fn older(c: &Client, place: Option<u32>) -> (Vec<String>, bool) {
     hear(c, "messages plus anciens", |m| match m {
         ServerMsg::Older {

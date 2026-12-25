@@ -113,7 +113,13 @@ impl ServerView {
             look: self.look(identity),
             key: identity,
             shape: self.shapes.get(identity).copied().unwrap_or(0),
+            skin: self.skin(identity),
         }
+    }
+
+    /// Tenue de la flamme de cette personne.
+    pub fn skin(&self, identity: &str) -> &[u8] {
+        self.skins.get(identity).map_or(&[], Vec::as_slice)
     }
 
     pub fn picture(&self, identity: &str) -> Option<&Picture> {
@@ -200,6 +206,7 @@ impl App {
             look: Some(&self.settings.look),
             key: &self.my_identity,
             shape: self.settings.shape,
+            skin: &self.settings.skin,
         }
     }
 

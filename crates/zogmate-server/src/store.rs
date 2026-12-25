@@ -96,6 +96,9 @@ struct SavedProfile {
     /// Silhouette choisie (0 = automatique).
     #[serde(default, skip_serializing_if = "is_zero")]
     shape: u8,
+    /// Tenue de sa flamme (voir `zogmate_proto::skin`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    skin: Vec<u8>,
     seen: u64,
 }
 
@@ -790,6 +793,23 @@ impl Store {
         true
     }
 
+    /// Tenues choisies, par identité.
+    pub fn skins(&self) -> impl Iterator<Item = (&str, &[u8])> {
+        let all = self.persist.profiles.iter();
+        all.map(|p| (p.profile.identity.as_str(), p.skin.as_slice()))
+            .filter(|(_, skin)| !skin.is_empty())
+    }
+
+    /// Enregistre une tenue. Renvoie faux si elle n'a pas changé.
+    pub fn set_skin(&mut self, identity: &str, skin: Vec<u8>) -> bool {
+        let old = self.saved_profile(identity);
+        if old.skin == skin {
+            return false;
+        }
+        self.keep_profile(SavedProfile { skin, ..old });
+        true
+    }
+
     /// Enregistre un profil (vide = oublié). Renvoie faux s'il n'a pas changé.
     pub fn set_profile(&mut self, profile: Profile) -> bool {
         let old = self.saved_profile(&profile.identity);
@@ -829,6 +849,7 @@ impl Store {
             || !saved.look.is_empty()
             || !saved.twitch.is_empty()
             || saved.shape != 0
+            || !saved.skin.is_empty()
         {
             saved.seen = now();
             list.push(saved);

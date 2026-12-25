@@ -356,6 +356,7 @@ struct Known {
     pictures: HashMap<String, PathBuf>,
     looks: HashMap<String, Look>,
     shapes: HashMap<String, u8>,
+    skins: HashMap<String, Vec<u8>>,
 }
 
 /// Peint l'image de profil de cette identité, si on l'a.
@@ -564,6 +565,7 @@ struct Studio {
     faces: HashMap<String, (PathBuf, Option<egui::TextureHandle>)>,
     looks: HashMap<String, Look>,
     shapes: HashMap<String, u8>,
+    skins: HashMap<String, Vec<u8>>,
 }
 
 impl Studio {
@@ -576,12 +578,14 @@ impl Studio {
             faces: HashMap::new(),
             looks: HashMap::new(),
             shapes: HashMap::new(),
+            skins: HashMap::new(),
         }
     }
 
     fn load_faces(&mut self, scene: &Scene, known: &Known) {
         self.looks.clone_from(&known.looks);
         self.shapes.clone_from(&known.shapes);
+        self.skins.clone_from(&known.skins);
         let there = |id: &String| scene.people.iter().any(|p| p.identity == *id);
         self.faces.retain(|id, _| there(id));
         for (id, path) in known.pictures.iter().filter(|(id, _)| there(id)) {
@@ -611,7 +615,8 @@ impl Studio {
                 screen_rect: Some(screen),
                 ..Default::default()
             };
-            let (faces, looks, forms) = (&self.faces, &self.looks, &self.shapes);
+            let (faces, looks) = (&self.faces, &self.looks);
+            let (forms, skins) = (&self.shapes, &self.skins);
             let face = |ui: &egui::Ui, p: &Person, rect: egui::Rect| {
                 let texture = faces.get(&p.identity).and_then(|(_, t)| t.as_ref());
                 if let Some(t) = texture {
@@ -625,6 +630,7 @@ impl Studio {
                         look: looks.get(&p.identity),
                         key: &p.identity,
                         shape: forms.get(&p.identity).copied().unwrap_or(0),
+                        skin: skins.get(&p.identity).map_or(&[], Vec::as_slice),
                     };
                     let radius = rect.width() / 2.0;
                     look::paint_flame(ui, rect.center(), radius, &p.name, face, mood(p), 0.4);
@@ -1258,6 +1264,7 @@ impl App {
         let mine = v.my_channel();
         let mut faces = Known {
             shapes: v.shapes.clone(),
+            skins: v.skins.clone(),
             ..Default::default()
         };
         for c in v.clients.values().filter(|c| c.channel == mine) {

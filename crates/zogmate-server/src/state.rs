@@ -163,6 +163,8 @@ const V20: u32 = 20;
 const V21: u32 = 21;
 /// Protocole de la durée des messages privés.
 const V24: u32 = 24;
+/// Protocole des tenues.
+const V25: u32 = 25;
 
 /// Qui voit un message.
 enum Seen {
@@ -911,6 +913,23 @@ impl Server {
         Ok(())
     }
 
+    /// Change la tenue de ma flamme.
+    pub fn set_skin(&self, id: ClientId, skin: Vec<u8>) -> Res {
+        let Some(skin) = zogmate_proto::skin::tidy(skin) else {
+            return Err("cette tenue n'existe pas".into());
+        };
+        let mut st = self.lock();
+        let Some(c) = st.clients.get_mut(&id) else {
+            return Ok(());
+        };
+        Self::take_chat_token(c)?;
+        let identity = c.info.identity.clone();
+        if st.store.set_skin(&identity, skin.clone()) {
+            Self::broadcast_since(&st, V25, &ServerMsg::Skins(vec![(identity, skin)]));
+        }
+        Ok(())
+    }
+
     /// Change le lieu d'un canal.
     pub fn set_place(&self, actor: ClientId, channel: ChannelId, place: u8) -> Res {
         if place > zogmate_proto::PLACES {
@@ -1342,6 +1361,14 @@ impl Server {
             let shapes: Vec<(String, u8)> =
                 st.store.shapes().map(|(i, s)| (i.to_string(), s)).collect();
             out.extend(shapes.chunks(500).map(|l| ServerMsg::Shapes(l.to_vec())));
+        }
+        if protocol >= V25 {
+            let skins: Vec<(String, Vec<u8>)> = st
+                .store
+                .skins()
+                .map(|(i, s)| (i.into(), s.into()))
+                .collect();
+            out.extend(skins.chunks(500).map(|l| ServerMsg::Skins(l.to_vec())));
         }
         // En dernier : le client sait alors tout du serveur.
         out.push(ServerMsg::Described { reserved: [0; 2] });

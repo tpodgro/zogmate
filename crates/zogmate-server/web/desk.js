@@ -679,25 +679,64 @@ function lookPage(box, nick) {
   input.onchange = () => drawDesk(true);
   more.append(input); chips.append(more);
   deskRow(g, tr('Couleur de ta flamme'), tr('Celle de ton pseudo aussi'), chips, { wide: true });
-  if (S.shapes) {
-    const now = store.get('shape', null) ?? shapeOf(me.identity), [shape, face] = splitShape(now), form = flameForm(me.identity || '', now);
-    const choose = (choice) => { store.set('shape', choice); sendShape(); drawDesk(true); };
-    const row = (title, note, names, own, make, reset) => {
-      const list = el('div', 'shapes');
-      names.forEach((name, i) => {
-        const n = i + 1, b = el('button', own === n ? 'on' : ''); b.type = 'button'; b.title = tr(name); b.setAttribute('aria-label', b.title); b.setAttribute('aria-pressed', own === n);
-        b.innerHTML = flameSvg(me.identity || nick, make(n, own), mine);
-        b.onclick = () => choose(make(n, 0));
-        list.append(b);
-      });
-      deskRow(g, title, note, reset === null ? el('span') : deskButton(tr('Automatique'), '', () => choose(reset)));
-      g.append(list);
-    };
-    // `seen` : l'aperçu garde l'autre choix tel qu'on le voit.
-    row(tr('Silhouette'), tr('Les autres la voient aussi'), HAIRS.slice(1).map((h) => h.name), form.shape, (n, seen) => joinShape(n, seen ? form.face : face), shape ? joinShape(0, face) : null);
-    if (S.faces) row(tr('Visage'), tr('Il parle, crie et dort avec toi'), FACES.map((f) => f.name), form.face, (n, seen) => joinShape(seen ? form.shape : shape, n), face ? joinShape(shape, 0) : null);
-  }
+  if (S.shapes) wardrobePage(g, me, nick, mine);
   if (!S.looks) deskNote(box, tr("Ce serveur ne montre pas encore les apparences : il faut qu'il passe à la 0.19."));
+}
+// L'atelier : ma flamme en grand, puis une page par partie, comme dans `look.rs`.
+const WARDROBE_PAGES = [['shape', 'Silhouette'], ['meches', 'Mèches'], ['matiere', 'Matière'], ['face', 'Visage'], ['yeux', 'Yeux'], ['bouche', 'Bouche'], ['lunettes', 'Lunettes'], ['tete', 'Chapeau'], ['parure', 'Parure'], ['outil', 'Outil']];
+const NOTHING = { yeux: 'Du visage', bouche: 'Du visage', meches: 'Naturel', matiere: 'Unie' };
+const offered = (slot, item) => WARDROBE.niveaux[slot][item - 1] <= WARDROBE.niveau_max;
+function wearing(skin, slot, item) {
+  const next = SLOTS.map((_, i) => skin[i] || 0).concat(skin.slice(SLOTS.length));
+  next[SLOTS.indexOf(slot)] = item;
+  while (next.length && !next[next.length - 1]) next.pop();
+  return next;
+}
+let wardrobeAt = 'shape';
+function wardrobePage(g, me, nick, color) {
+  const key = me.identity || nick, choice = store.get('shape', null) ?? shapeOf(me.identity), [shape, face] = splitShape(choice), form = flameForm(me.identity || '', choice);
+  const known = skinFor(me.identity), skin = S.wardrobe ? store.get('skin', null) ?? (known ? known.split(',').map(Number) : []) : [];
+  const choose = (next, dress = skin) => {
+    if (next !== choice) { store.set('shape', next); sendShape(); }
+    if (S.wardrobe && String(dress) !== String(skin)) { store.set('skin', dress); sendSkin(); }
+    drawDesk(true);
+  };
+  const top = el('div', 'atelier'), big = el('div', 'big'), side = el('div', 'side');
+  big.innerHTML = flameSvg(key, choice, color, 'calm', skin);
+  if (S.wardrobe) {
+    side.append(deskButton(tr('Au hasard'), '', () => {
+      const one = (n) => 1 + Math.floor(Math.random() * n);
+      let dress = [];
+      // Trois objets portés en moyenne : au-delà, la flamme disparaît dessous.
+      for (const slot of SLOTS) { const item = one(WARDROBE.niveaux[slot].length); if (offered(slot, item) && Math.random() < 0.375) dress = wearing(dress, slot, item); }
+      choose(joinShape(one(HAIRS.length - 1), one(FACES.length)), dress);
+    }));
+    if (skin.length) side.append(deskButton(tr('Tout enlever'), '', () => choose(choice, [])));
+  }
+  top.append(big, side); g.append(top);
+  const pages = WARDROBE_PAGES.filter(([id]) => (SLOTS.includes(id) ? S.wardrobe : id === 'shape' || S.faces)), tabs = el('div', 'atelier-tabs');
+  if (!pages.some(([id]) => id === wardrobeAt)) wardrobeAt = 'shape';
+  for (const [id, name] of pages) {
+    const b = el('button', id === wardrobeAt ? 'on' : '', tr(name)); b.type = 'button'; b.setAttribute('aria-pressed', id === wardrobeAt);
+    b.onclick = () => { wardrobeAt = id; drawDesk(true); };
+    tabs.append(b);
+  }
+  const list = el('div', 'shapes'), tile = (name, on, look, dress, pick) => {
+    const b = el('button', on ? 'on' : ''), label = el('span', '', tr(name)); b.type = 'button'; b.title = tr(name); b.setAttribute('aria-pressed', on);
+    b.innerHTML = flameSvg(key, look, color, 'calm', dress);
+    b.append(label); b.onclick = pick; list.append(b);
+  };
+  if (wardrobeAt === 'shape') HAIRS.slice(1).forEach((h, i) => tile(h.name, form.shape === i + 1, joinShape(i + 1, form.face), skin, () => choose(joinShape(i + 1, face))));
+  else if (wardrobeAt === 'face') {
+    // Un visage entier remplace les yeux et la bouche choisis à part.
+    const bare = wearing(wearing(skin, 'yeux', 0), 'bouche', 0);
+    FACES.forEach((f, i) => tile(f.name, form.face === i + 1, joinShape(form.shape, i + 1), bare, () => choose(joinShape(shape, i + 1), bare)));
+  } else {
+    const worn = skin[SLOTS.indexOf(wardrobeAt)] || 0, put = (name, item) => { const dress = wearing(skin, wardrobeAt, item); tile(name, worn === item, choice, dress, () => choose(choice, dress)); };
+    put(NOTHING[wardrobeAt] || 'Rien', 0);
+    slotNames(wardrobeAt).forEach((name, i) => { if (offered(wardrobeAt, i + 1)) put(name, i + 1); });
+  }
+  g.append(tabs, list);
 }
 // Icônes possibles d'un rôle, puis tous les émojis.
 function rolePicker(menu, key, staff, color, chosen) {
@@ -745,7 +784,7 @@ const PREF_PAGES = {
   profile(box, d) {
     const me = S.clients.get(S.me) || { nickname: '?' }, next = d.now, g = deskGroup(box), line = el('div', 'desk-media'), side = el('div'), row = el('div', 'row'), file = el('input');
     const face = el('span', 'avatar'); face.style.setProperty('--size', '88px');
-    face.innerHTML = flameSvg(me.identity || me.nickname, store.get('shape', null) ?? shapeOf(me.identity), badgeColor(me.nickname, S.look));
+    face.innerHTML = flameSvg(me.identity || me.nickname, store.get('shape', null) ?? shapeOf(me.identity), badgeColor(me.nickname, S.look), 'calm', store.get('skin', null) ?? skinFor(me.identity));
     if (next.data) { const img = el('img'); img.alt = ''; img.src = next.data; face.append(img); }
     file.type = 'file'; file.accept = 'image/*'; file.hidden = true;
     const pick = deskButton(next.data ? tr("Changer l'image") : tr('Choisir une image'), 'imageAdd', () => file.click());

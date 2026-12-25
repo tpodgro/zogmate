@@ -74,6 +74,8 @@ mod rules;
 mod server_ui;
 #[path = "gui/settings.rs"]
 mod settings;
+#[path = "gui/skin.rs"]
+mod skin;
 #[path = "gui/solid.rs"]
 mod solid;
 #[path = "gui/stage.rs"]
@@ -254,6 +256,9 @@ struct ServerView {
     looks: Option<HashMap<String, zogmate_proto::Look>>,
     /// Silhouettes et lieux choisis, si le serveur connaît le protocole 21.
     shapes: HashMap<String, u8>,
+    /// Tenues choisies, par identité, et si le serveur les connaît.
+    skins: HashMap<String, Vec<u8>>,
+    has_skins: bool,
     places: Option<HashMap<ChannelId, u8>>,
     /// Partages qui emportent les voix de leur canal, si le serveur connaît le
     /// protocole 18.
@@ -1288,6 +1293,8 @@ impl App {
                 profiles: HashMap::new(),
                 looks: None,
                 shapes: HashMap::new(),
+                skins: HashMap::new(),
+                has_skins: protocol >= 25,
                 places: None,
                 voiced: None,
                 twitch: None,
@@ -1495,6 +1502,15 @@ impl App {
                         all.remove(&l.identity);
                     } else {
                         all.insert(l.identity.clone(), l);
+                    }
+                }
+            }
+            ServerMsg::Skins(list) => {
+                for (identity, skin) in list {
+                    if skin.is_empty() {
+                        v.skins.remove(&identity);
+                    } else {
+                        v.skins.insert(identity, skin);
                     }
                 }
             }

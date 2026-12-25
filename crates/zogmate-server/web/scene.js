@@ -31,7 +31,7 @@ const stage3d = {
     // Les programmes des flammes et du feu arrivent à part : en attendant, tout est à plat.
     const later = (file, main, names) => fetch(file).then((r) => (r.ok ? r.text() : Promise.reject(r.status))).then((source) => (this.gl === gl ? this.program(FLAME_VERTEX, `precision highp float;\n${source}\nvoid main(){gl_FragColor=${main}();}`, names) : null)).catch((e) => log(file, e));
     later('feu.glsl', 'fire', ['u_place', 'u_box', 'u_time', 'u_force']).then((p) => { this.camp = p; });
-    later('flamme.glsl', 'flame', ['u_place', 'u_box', 'u_tip', 'u_bend', 'u_root', 'u_count', 'u_body', 'u_color', 'u_sky', 'u_fire', 'u_power', 'u_pixel', 'u_floor']).then((p) => { this.flames = p; });
+    later('flamme.glsl', 'flame', ['u_place', 'u_box', 'u_tip', 'u_bend', 'u_root', 'u_count', 'u_body', 'u_color', 'u_sky', 'u_fire', 'u_power', 'u_pixel', 'u_floor', 'u_ends', 'u_foot']).then((p) => { this.flames = p; });
     return true;
   },
   program(vertex, fragment, names) {
@@ -107,13 +107,15 @@ const stage3d = {
     this.size(W, H);
     gl.useProgram(f.p);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.corners); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    list.forEach(({ volume: v, color, light, shown }, i) => {
+    list.forEach(({ volume: v, form, mood, color, light, shown }, i) => {
       const c = cells[i], [l, b, r, t] = v.around, sx = 2 / (r - l), sy = 2 / (t - b);
       gl.viewport(c.x, H - c.y - c.h, c.w, c.h);
       gl.uniform4f(f.u_place, -1 - l * sx, -1 - b * sy, sx, sy); gl.uniform4f(f.u_box, l, b, r, t);
       gl.uniform4fv(f.u_tip, v.tips); gl.uniform4fv(f.u_bend, v.bends); gl.uniform4fv(f.u_root, v.roots); gl.uniform1i(f.u_count, v.count);
       gl.uniform4f(f.u_body, v.body[0], v.body[1], v.body[2], 0); gl.uniform3fv(f.u_color, channels(color).map((n) => n / 255)); gl.uniform3fv(f.u_sky, light.sky);
       gl.uniform3f(f.u_fire, light.fx, -light.fy * 0.6, light.behind ? -0.9 : 0.55); gl.uniform4f(f.u_power, light.day, light.warm, light.own, shown);
+      const [, tip, strong, foot, deep] = MATTERS[form.skin.matiere - 1] || [], shade = (c, k) => [...channels(dimmed(c || color, mood)).map((n) => n / 255), k || 0];
+      gl.uniform4fv(f.u_ends, shade(tip, strong)); gl.uniform4fv(f.u_foot, shade(foot, deep));
       gl.uniform1f(f.u_floor, v.floor); gl.uniform1f(f.u_pixel, 1 / (v.unit * ratio));
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     });
@@ -144,22 +146,39 @@ function flameVolume(x, y, size, { form, now, gaze, back }) {
   });
   return v;
 }
+// Un point de la flamme quand la tête tourne : le visage et ses lunettes sont sur
+// une boule, un chapeau tourne d'un bloc, ce qui est au sol ne bouge pas.
+function turnHead(gaze, middle, back) {
+  const [yaw, pitch] = back ? [0, 0] : turned(gaze), R = 150;
+  return ([a, b], how = 'ball') => {
+    if (!how) return [a, b];
+    const X = (a - 200) / R, Y = (b - middle) / R, Z = how === 'rigid' ? 0.35 : Math.sqrt(Math.max(0.05, 1 - X * X - Y * Y)), z = Z * Math.cos(yaw) - X * Math.sin(yaw);
+    return [200 + (X * Math.cos(yaw) + Z * Math.sin(yaw)) * R, middle + (Y * Math.cos(pitch) + z * Math.sin(pitch)) * R];
+  };
+}
+// Ce qui passe derrière une flamme en volume : cornes, oreilles, dos d'une couronne.
+function paintBehind(g, x, y, size, { form, now, mood, color, gaze = {}, back, light }) {
+  const parts = skinParts(form, 'behind', mood, gaze, now, back), open = clamp((now.life - 0.5) * 2.6);
+  if (!parts.length || open <= 0.02) return;
+  const [px, u] = shaken(x, size, now), { roof } = flameCurves(form, now).bones;
+  g.save();
+  g.translate(px, y); g.scale(u, u); g.translate(0, 270 - FLAME_BASE); g.scale(open, open); g.translate(-200, -270);
+  paintParts(g, parts, { color, light, now }, open, turnHead(gaze, roof + (FLAME_BASE - roof) * 0.4917, back));
+  g.restore();
+}
 // Ce qui va par-dessus : les flammèches, et le visage tourné avec la tête.
-function paintOver(g, x, y, size, { form, now, mood, color, gaze = {}, back }) {
+function paintOver(g, x, y, size, { form, now, mood, color, gaze = {}, back, light }) {
   const [px, u] = shaken(x, size, now), curves = flameCurves(form, now), { roof } = curves.bones, middle = roof + (FLAME_BASE - roof) * 0.4917, open = clamp((now.life - 0.5) * 2.6);
   g.save();
   g.translate(px, y); g.scale(u, u); g.translate(-200, -FLAME_BASE);
   if (curves.length > 1) { g.globalAlpha = clamp(now.life * 9); g.fillStyle = blend(color, '#ffe0a0', 0.35); g.fill(new Path2D(curvesPath(curves.slice(1)))); }
-  if (!back && open > 0.02) {
-    const [yaw, pitch] = turned(gaze), R = 150, on = ([a, b]) => {
-      // Le point du visage est sur une boule, et la boule tourne.
-      const X = (a - 200) / R, Y = (b - middle) / R, Z = Math.sqrt(Math.max(0.05, 1 - X * X - Y * Y)), z = Z * Math.cos(yaw) - X * Math.sin(yaw);
-      return [200 + (X * Math.cos(yaw) + Z * Math.sin(yaw)) * R, middle + (Y * Math.cos(pitch) + z * Math.sin(pitch)) * R];
-    };
+  if (open > 0.02) {
+    const on = turnHead(gaze, middle, back), parts = (when) => paintParts(g, skinParts(form, when, mood, gaze, now, back), { color, light, now }, open, on);
     g.translate(200, 270); g.scale(open, open); g.translate(-200, -270);
+    parts('under');
     g.lineCap = g.lineJoin = 'round';
-    for (const { tint, width, points } of flameFace(form, mood, gaze, now)) {
-      const [ink, alpha] = TINTS[tint], at = points.map(on);
+    for (const { tint, width, points } of back ? [] : flameFace(form, mood, gaze, now)) {
+      const [ink, alpha] = TINTS[tint], at = points.map((p) => on(p));
       g.globalAlpha = open * alpha; g.beginPath(); at.forEach(([a, b], i) => (i ? g.lineTo(a, b) : g.moveTo(a, b)));
       if (width) { g.strokeStyle = ink; g.lineWidth = width; g.stroke(); continue; }
       g.closePath(); g.fillStyle = ink; g.fill();
@@ -169,6 +188,7 @@ function paintOver(g, x, y, size, { form, now, mood, color, gaze = {}, back }) {
       if (h < 14) continue;
       g.fillStyle = '#8c93a6'; g.beginPath(); g.ellipse((Math.min(...xs) + Math.max(...xs)) / 2 - h * 0.2, top + h * 0.17, h * 0.14, h * 0.075, -0.4, 0, TAU); g.fill();
     }
+    parts('over');
   }
   g.restore();
 }
