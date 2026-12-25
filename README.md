@@ -1,221 +1,43 @@
-<p align="center"><img src="assets/zogmate-logo.png" width="420" alt="Zogmate"></p>
+<p align="center">
+  <a href="https://tpodgro.github.io/zogmate/"><img src="assets/readme/banniere.jpg" width="100%" alt="Zogmate : ton serveur, ta bande, vos voix"></a>
+</p>
 
-# Zogmate
+<p align="center">
+  <b>Chat vocal léger, 100 % libre et sans compte, écrit en Rust.</b><br>
+  Ton PC devient le serveur, ta bande te rejoint, et chacun prend place autour du feu.
+</p>
 
-**Site : <https://tpodgro.github.io/zogmate/>** · **[Microsoft Store](https://apps.microsoft.com/detail/9PPCV5705M6T)**
+<p align="center">
+  <a href="https://apps.microsoft.com/detail/9PPCV5705M6T"><b>Microsoft Store</b></a> ·
+  <a href="https://github.com/tpodgro/zogmate/releases/latest/download/Zogmate-Setup.exe"><b>Installeur Windows</b></a> ·
+  <a href="https://zogmate.zogma.club/app/"><b>Version web</b></a> ·
+  <a href="https://tpodgro.github.io/zogmate/"><b>Site</b></a>
+</p>
 
-**Chat vocal léger, 100 % libre, écrit en Rust.** L'esprit de TeamSpeak : un
-serveur que vous hébergez vous-même, une voix de haute qualité et très peu de
-ressources consommées. Sans licence, sans limite de places, sans compte à créer.
+![Le lobby : la bande autour du feu, les canaux à gauche, le tchat à droite](assets/screenshots/lobby.webp)
 
-![Fenêtre principale](assets/screenshots/principal.png)
+## En bref
 
-## Ce que ça fait
+- **Ton serveur en un clic.** Il tourne dans l'application, sur ton PC ou sur un
+  VPS Linux. Sans licence et sans limite de places.
+- **Une invitation à coller.** Tes amis entrent avec un nom de serveur du type
+  `TonServeur#K7QF2M9XTB`, jamais avec ton adresse IP.
+- **Une voix claire.** Opus 48 kHz, suppression du bruit, de l'écho et du
+  clavier, même volume pour tout le monde.
+- **Le partage d'écran.** Un jeu ou l'écran entier, avec le son, à plusieurs en
+  même temps.
+- **Les appels directs.** D'une machine à l'autre, sans serveur, chiffrés de bout
+  en bout.
+- **Rien à installer pour tes invités.** Ils peuvent venir depuis un navigateur,
+  même au téléphone.
+- **Très léger.** 8 Mo de mémoire pour un serveur de six personnes, voix et
+  partage d'écran compris.
 
-- **Voix** : Opus 48 kHz, suppression de bruit, détection de la voix ou
-  « appuyer pour parler » (touche globale sous Windows), volume par personne
-  gardé d'une connexion à l'autre, et volume général de toutes les voix.
-- **Activation vocale hybride** : le micro s'ouvre quand on reconnaît une voix et
-  qu'elle dépasse votre seuil, donc pas pour le clavier. « Volume seul » et
-  « Automatique » restent au choix, et le début des mots n'est pas coupé.
-- **Réglage du micro en direct** : vous vous entendez comme les autres vous
-  entendent, vous voyez quand le micro s'ouvre et vous glissez le seuil
-  vous-même, sans limite de temps. Zogmate propose un réglage si vous voulez.
-- **Traitement de la voix** : bruit de fond (force au choix), frappe au clavier,
-  annulation de l'écho, et baisse des autres pendant que vous parlez. La force
-  et l'atténuation du clavier n'existent que dans l'application.
-- **Même volume pour tout le monde** : ceux qui sont trop forts baissent, ceux
-  qu'on entend mal remontent, peu à peu et sans suivre chaque mot. À couper dans
-  Réglages, « Voix et micro ».
-- **Reconnexion** : si le serveur redémarre ou si la connexion tombe,
-  l'application revient toute seule dans le canal où vous étiez.
-- **Canaux** : sous-canaux, mots de passe, limites de places, canaux temporaires.
-  Survolez un canal pour y entrer (flèche) ou le régler (« ⋯ », ou clic droit),
-  clic droit dans le vide pour en créer un, et un
-  administrateur les réorganise en les faisant glisser.
-- **Chat** : par canal avec historique, à tout le serveur (onglet Global), ou en messages
-  privés. **Envoi de fichiers** en les glissant n'importe où dans la fenêtre :
-  les images s'affichent dans la conversation et **les vidéos s'y lisent
-  directement** (MP4 en H.264, avec le son, pause et déplacement), les sons
-  aussi. Volume réglable au pour cent près, et tout se télécharge d'un clic.
-  Les adresses web deviennent des liens.
-- **Tchat comme sur Discord** : collez une image, des fichiers ou un long
-  texte (au-delà de 8 000 caractères, envoyé comme document `message.txt`), **tous les émojis en couleur**
-  avec recherche, **GIF animés** avec recherche sur GIPHY et collection
-  personnelle, **réactions par émoji** sur les messages, **modification** et
-  suppression de ses messages (et suppression de ceux des autres pour la
-  modération), Maj+Entrée pour aller à la ligne.
-- **Sondages et évènements** : le bouton « + » de la zone de saisie envoie des
-  fichiers, crée un sondage (2 à 10 réponses, choix multiple, durée) ou un
-  évènement (date, heure, lieu, « Je participe »). Le canal est prévenu quand
-  l'évènement commence.
-- **Taguer quelqu'un** : tapez `@` et choisissez son pseudo. La personne est
-  prévenue par un son et une notification, même si elle est dans un autre
-  canal (sauf si ce canal lui est fermé).
-- **Messages non lus** : un message arrivé pendant que vous regardiez ailleurs
-  reste surligné jusqu'à ce que vous l'ayez vu, avec un point à côté du nom du
-  canal.
-- **Mise en forme** : `**gras**`, `*italique*`, `__souligné__`, `~~barré~~`,
-  `` `code` ``, bloc entre deux « ``` », citation avec « > ». Le plus simple :
-  sélectionnez du texte, ou ouvrez le menu « Aa » à côté des émojis, pour
-  choisir un style ou la **couleur du texte et du fond**. Ou tapez `/` (`/quote`, `/code`,
-  `/gras`…), ou Ctrl+B, Ctrl+I et Ctrl+U.
-- **Blocs de code** : colorés comme dans un éditeur, avec un bouton pour tout
-  copier. Le langage est reconnu tout seul, et du code collé dans un message
-  devient un bloc de code (« ```rust » reste possible pour l'imposer).
-- **Images en grand** : un clic agrandit l'image dans l'application. Molette
-  pour zoomer, clic droit pour l'enregistrer ou la copier.
-- **Raccourcis clavier** (Réglages, « Raccourcis ») : couper le micro ou le
-  son, partager l'écran, régler le volume, afficher ou réduire la fenêtre.
-  Une touche ou deux ensemble, même en jeu sous Windows.
-- **Messages éphémères** : choisissez une durée (de quelques secondes à
-  30 jours), et le serveur efface le message et son fichier à l'heure dite.
-- **Contenu sensible** : texte chiffré, image et vidéo floutées, jusqu'à ce
-  qu'on clique sur l'œil.
-- **Discussions en onglets** : un clic sur un canal ouvre sa discussion sans
-  y entrer, un double clic y entre. Les onglets se ferment, sauf Global et
-  votre canal.
-- **Un serveur à votre image** : canaux **textuels**, **messages épinglés**,
-  **liens vers un message** affichés comme une citation cliquable,
-  **bannières** avec lien pour le serveur ou un canal, émojis dans les noms de
-  canaux, les sujets et les pseudos. Le pseudo se change sans se reconnecter.
-- **Description et bannière par canal** : le panneau de droite bascule entre
-  la liste des membres et les informations du canal (icône « i »).
-- **Profils** : une image et un petit texte par personne. Un clic sur quelqu'un
-  ouvre sa carte, avec son temps de connexion et d'inactivité. Sans image,
-  choisissez la couleur de votre pastille et ses lettres ou un émoji. La
-  couleur de votre pseudo se choisit aussi, et chaque rôle a son icône.
-- **Bloquer** : un clic droit sur quelqu'un bloque ses pokes, ses
-  chuchotements, ou les deux. La liste est dans les réglages.
-- **Overlay en jeu** : par-dessus vos jeux, qui est dans votre canal, qui
-  parle, qui a coupé son micro ou son son. Cinq styles, la place et la taille
-  de votre choix, visible en jeu seulement ou tout le temps (Réglages,
-  « Overlay »).
-- **Chuchoter** : une touche, ou deux ensemble, par personne (clic droit, « Touche pour
-  chuchoter… », ou Réglages, « Voix et micro »). Tant que vous la tenez, seule
-  cette personne vous entend, même dans un autre canal. Une autre touche
-  répond à la dernière personne qui vous a chuchoté.
-- **Écoute ouverte** : un canal marqué « Écoute ouverte » s'écoute depuis un
-  autre canal, sans le rejoindre ni y être entendu (pratique pendant un
-  stream).
-- **Streams d'un autre canal** : un partage d'écran se regarde sans rejoindre
-  son canal, dans une fenêtre flottante qu'on déplace, agrandit et ferme. Le
-  bouton « − » la réduit en une bulle qui garde l'image en direct : un clic la
-  rouvre. Celui qui partage peut changer de canal sans couper son partage.
-- **Un stream sur un autre écran** : faites glisser la fenêtre du stream hors
-  de l'application, ou cliquez sur son bouton « Ouvrir dans une fenêtre à
-  part ». Elle devient une vraie fenêtre, avec son plein écran, et se rouvre
-  au même endroit la fois suivante.
-- **Halo en plein écran** : un contour lumineux rappelle que vous regardez
-  l'écran de quelqu'un d'autre. Un bouton du stream l'éteint.
-- **Zoomer dans un stream** : la molette agrandit là où pointe la souris, on
-  glisse pour se déplacer, et un bouton revient à l'image entière. Sur
-  téléphone, écartez deux doigts.
-- **Sons discrets** : pas de son de notification quand vous avez coupé le son,
-  quand vous partagez votre écran, ou quand une autre application est en plein
-  écran (Windows). Trois interrupteurs dans Réglages, « Sons ».
-- **Poke** : attire l'attention de quelqu'un (son, bannière, fenêtre qui
-  tremble). Le petit mot peut être **lu à voix haute** chez lui, avec la voix
-  que vous choisissez. Réglable par rôle, et chacun peut refuser les pokes ou
-  la lecture. Pas de poke vers quelqu'un qui partage son écran.
-- **Règles par canal** : « Ne pas déranger » refuse les pokes venus d'ailleurs,
-  « Privé » ne laisse plus entrer que les rôles et les personnes choisis, « Messages
-  interdits » réserve l'écriture à ceux qui gèrent les canaux, et « Voix
-  interdite » coupe les micros (les chuchotements passent).
-- **Administrateurs de canal** : une personne sans aucun rôle sur le serveur
-  peut administrer un canal : son nom, qui y entre, qui en est exclu. Celui qui
-  crée un canal temporaire en est l'administrateur.
-- **Canal AFK** : en option, les personnes inactives y sont déplacées après le
-  délai de votre choix (30 minutes par défaut).
-- **Dossiers de serveurs** : glissez un serveur sur un autre dans la barre de
-  gauche pour les ranger ensemble, glissez-en d'autres dans le dossier, clic
-  droit pour le renommer ou le défaire.
-- **Héberger depuis l'application** : un onglet dédié démarre le serveur sur
-  votre PC, ouvre le port, affiche les adresses à partager et qui est
-  connecté. Il ne démarre que si vous le demandez. Hébergez-en plusieurs
-  (chacun son port, ses salons et ses membres), et supprimez ceux qui ne
-  servent plus.
-- **Nom de serveur à la place de l'adresse IP** : un serveur se partage sous
-  la forme `MonServeur#K7QF2M9XTB`. Vos amis tapent ce nom, jamais votre
-  adresse (voir « Noms de serveur » plus bas).
-- **Appels directs** : double-cliquez sur un ami pour l'appeler sans passer
-  par un serveur, d'une machine à l'autre, chiffré de bout en bout. Vous
-  pouvez inviter d'autres amis dans l'appel (voix, tchat, fichiers, écran).
-- **Glisser-déposer des utilisateurs** : un modérateur déplace quelqu'un en le
-  faisant glisser sur un canal ; se glisser soi-même revient à changer de canal.
-- **Webcam** : jointe à votre écran ou partagée seule. Superposée, elle se pose
-  dans le coin de votre choix. Séparée, chacun la place, l'agrandit ou la masque
-  de son côté. Dans l'application Windows (caméras virtuelles comprises : OBS,
-  Logi Capture…) et dans le navigateur. Sur un téléphone, passez de la caméra
-  selfie à celle du dos sans couper le partage.
-- **Streams Twitch** : donnez votre chaîne dans votre profil. Quand vous êtes en
-  direct, « TWITCH » apparaît à côté de votre pseudo et les autres regardent
-  votre stream dans Zogmate, un ou plusieurs à la fois, avec les partages
-  d'écran. C'est le lecteur officiel de Twitch, muet au départ : le serveur ne
-  transporte pas la vidéo.
-- **Partage d'écran** : en vidéo H.264, avec le son en stéréo. Choisissez un écran
-  ou une seule application, avec un aperçu de chacun. Le son suit ce choix : tout le son du PC pour un écran,
-  celui de l'application ou de tout le PC pour une application (Windows). Vous
-  êtes prévenu si aucun son n'est capté, et vous décidez si ceux qui regardent
-  d'un autre canal entendent aussi les voix du vôtre. Le crayon
-  sur votre aperçu change d'écran ou de fenêtre sans couper le partage. Quand
-  plusieurs personnes partagent dans le même canal, regardez un flux ou
-  plusieurs à la fois : grille, colonnes, lignes ou un grand flux avec les
-  autres en vignettes, séparations à faire glisser, volume par flux.
-- **Le même compte sur tous vos appareils** : sans base de comptes, un code
-  d'appairage à usage unique (ou un fichier protégé par mot de passe)
-  transporte votre identité sur un autre appareil. Vous y retrouvez votre
-  tag, vos rôles, vos amis, vos favoris et vos préférences, qui restent
-  ensuite synchronisés (voir « Mes appareils » plus bas).
-- **Mises à jour automatiques** : au lancement, Zogmate installe la nouvelle
-  version s'il y en a une, puis se relance (version installée sous Windows,
-  réglage désactivable). S'il est déjà ouvert, il prévient, laisse
-  quelques secondes pour repousser, puis se met à jour et se relance. La
-  version du Microsoft Store est mise à jour par le Store.
-- **Français et anglais** : l'application et l'installeur prennent la langue
-  du système, la page web celle du navigateur, modifiable dans les réglages.
-- **Rechercher dans les messages** : la loupe du tchat (ou Ctrl+F dans
-  l'application) cherche dans Global et dans les canaux que vous pouvez lire, sans
-  tenir compte des accents. Un clic mène au message. En remontant une discussion,
-  les messages plus anciens arrivent tout seuls.
-- **Signaler un problème** (Réglages) : Zogmate prépare un rapport sur votre
-  appareil. Rien n'est envoyé : vous le relisez, puis vous le transmettez vous-même.
-- **Règles et modération** : règlement à accepter en entrant, rôles
-  (membre, modérateur, administrateur), expulsion, bannissement temporaire ou
-  définitif, déplacement d'utilisateurs. L'administrateur règle tout depuis
-  l'application : nom, accueil, règlement, mot de passe, **nom et couleur des
-  rôles**, **29 droits par rôle**, que chaque canal peut changer chez lui, et des rôles
-  supplémentaires créés en **dupliquant** un rôle existant.
-- **Sécurité** : tout est chiffré (TLS 1.3), identité du serveur vérifiée,
-  identité de chaque utilisateur par clé (pas de mot de passe à voler).
-- **Tchat sans danger** : un message reste toujours du texte, le code envoyé
-  s'affiche mais ne s'exécute jamais. Un programme reçu ne se lance pas depuis
-  Zogmate : il s'enregistre, et Windows prévient avant de l'ouvrir.
-- **Depuis un navigateur** : vos amis peuvent rejoindre le serveur sans rien
-  installer, à l'adresse `https://adresse-du-serveur:9987`. La page reprend
-  l'interface de l'application : mêmes panneaux, mêmes menus, mêmes thèmes,
-  mêmes gestes (voix, chat, fichiers, amis, modération, partage
-  d'écran). Sur téléphone, la voix passe d'abord : qui est là, qui
-  parle, les partages à regarder, puis les canaux. Une barre en bas garde sous
-  le pouce le micro, le son, le haut-parleur, la discussion et toutes les
-  autres fonctions.
-- **Amis sans compte** : chaque ordinateur a un tag unique, du type
-  `TOMAZKI#EUW99`. Ajoutez vos amis, voyez quand ils se connectent et sur quel
-  serveur vous les avez vus pour la dernière fois. Avec son **code ami**, vous
-  ajoutez quelqu'un même s'il est hors ligne et sans serveur commun.
-- **Serveurs favoris** dans une barre latérale, **sons de notification**
-  (arrivées, départs, messages, micro), **sept thèmes** dont un clair ; la barre
-  de titre de la fenêtre prend la couleur du thème (Windows 11).
-- **Un seul numéro de port** (9987) : UDP pour l'application, TCP pour le
-  navigateur.
-
-| Canaux et discussion | Héberger son serveur | Depuis un navigateur |
+| Ton serveur | Partage d'écran | Depuis un navigateur |
 |---|---|---|
-| ![Canaux et discussion](assets/screenshots/accueil.png) | ![Hébergement](assets/screenshots/hebergement.png) | ![Client web](assets/screenshots/navigateur.png) |
+| ![Ton serveur](assets/screenshots/serveur.webp) | ![Partage d'écran](assets/screenshots/partage-ecran.webp) | ![Version web](assets/screenshots/navigateur.webp) |
 
-| Appel direct entre amis | Vidéo lue dans le tchat |
-|---|---|
-| ![Appel](assets/screenshots/appel.png) | ![Vidéo](assets/screenshots/video.png) |
+**Aller à :** [Installer](#installer-windows) · [Toutes les fonctions](#toutes-les-fonctions) · [Héberger un serveur](#héberger-un-serveur) · [Rôles](#rôles) · [Sécurité](#sécurité) · [Compiler](#compiler) · [Limites connues](#état-et-limites-connues)
 
 ## Installer (Windows)
 
@@ -223,34 +45,253 @@ Le plus simple : **[Zogmate sur le Microsoft Store](https://apps.microsoft.com/d
 Cette version est signée par Microsoft, s'installe sans avertissement et se met
 à jour toute seule.
 
-Sinon, téléchargez [`Zogmate-Setup.exe`](https://github.com/tpodgro/zogmate/releases/latest/download/Zogmate-Setup.exe) et lancez-le. Il installe l'application dans votre dossier
+Sinon, télécharge [`Zogmate-Setup.exe`](https://github.com/tpodgro/zogmate/releases/latest/download/Zogmate-Setup.exe) et lance-le. Il installe l'application dans ton dossier
 utilisateur, sans droits d'administrateur, et crée les raccourcis. Si une
 ancienne version se trouve dans « Program Files », Windows demande une dernière
-fois votre accord pour la retirer.
+fois ton accord pour la retirer.
 
 L'installeur n'est pas signé (un certificat coûte plusieurs centaines d'euros,
 pour un logiciel gratuit) : Windows SmartScreen peut afficher
-« Windows a protégé votre ordinateur ». Cliquez sur *Informations
+« Windows a protégé votre ordinateur ». Clique sur *Informations
 complémentaires* puis *Exécuter quand même*.
+
+## Toutes les fonctions
+
+<details>
+<summary><b>Le lobby et les flammes</b></summary>
+
+- **Autour du feu** : chaque canal vocal est un lieu, parmi dix, éclairé selon
+  l'heure de ton ordinateur. Les personnes du canal y sont assises en cercle.
+- **Une personne, une flamme** : chacun a sa silhouette et sa couleur, à choisir
+  dans son profil. La flamme bouge avec la voix, et ses yeux disent si la
+  personne écoute, parle, a coupé son micro ou son son, ou est inactive.
+- **Profils** : une image et un petit texte par personne. Un clic sur quelqu'un
+  ouvre sa carte, avec son temps de connexion et d'inactivité. La couleur de ton
+  pseudo se choisit aussi, et chaque rôle a son icône.
+- **Apparence** : sombre, claire, ou comme Windows.
+- **Visite guidée** : elle démarre quand tu crées ton premier serveur, et se
+  propose à tes invités.
+- **Français et anglais** : l'application et l'installeur prennent la langue du
+  système, la page web celle du navigateur, modifiable dans les réglages.
+
+</details>
+
+<details>
+<summary><b>La voix</b></summary>
+
+- **Voix** : Opus 48 kHz, suppression de bruit, détection de la voix ou
+  « appuyer pour parler » (touche globale sous Windows), volume par personne
+  gardé d'une connexion à l'autre, et volume général de toutes les voix.
+- **Activation vocale hybride** : le micro s'ouvre quand on reconnaît une voix et
+  qu'elle dépasse ton seuil, donc pas pour le clavier. « Volume seul » et
+  « Automatique » restent au choix, et le début des mots n'est pas coupé.
+- **Réglage du micro en direct** : tu t'entends comme les autres t'entendent, tu
+  vois quand le micro s'ouvre et tu glisses le seuil toi-même, sans limite de
+  temps. Zogmate propose un réglage si tu veux.
+- **Traitement de la voix** : bruit de fond (force au choix), frappe au clavier,
+  annulation de l'écho, et baisse des autres pendant que tu parles. La force et
+  l'atténuation du clavier n'existent que dans l'application.
+- **Même volume pour tout le monde** : ceux qui sont trop forts baissent, ceux
+  qu'on entend mal remontent, peu à peu et sans suivre chaque mot. À couper dans
+  Réglages, « Voix et micro ».
+- **Chuchoter** : une touche, ou deux ensemble, par personne (clic droit, « Touche
+  pour chuchoter… », ou Réglages, « Voix et micro »). Tant que tu la tiens, seule
+  cette personne t'entend, même dans un autre canal. Une autre touche répond à la
+  dernière personne qui t'a chuchoté.
+- **Écoute ouverte** : un canal marqué « Écoute ouverte » s'écoute depuis un
+  autre canal, sans le rejoindre ni y être entendu (pratique pendant un stream).
+- **Reconnexion** : si le serveur redémarre ou si la connexion tombe,
+  l'application revient toute seule dans le canal où tu étais.
+
+</details>
+
+<details>
+<summary><b>L'écran, la webcam et Twitch</b></summary>
+
+- **Partage d'écran** : en vidéo H.264, avec le son en stéréo. Choisis un écran ou
+  une seule application, avec un aperçu de chacun. Le son suit ce choix : tout le
+  son du PC pour un écran, celui de l'application ou de tout le PC pour une
+  application (Windows). Tu es prévenu si aucun son n'est capté, et tu décides si
+  ceux qui regardent d'un autre canal entendent aussi les voix du tien. Le crayon
+  sur ton aperçu change d'écran ou de fenêtre sans couper le partage.
+- **Plusieurs streams à la fois** : grille, colonnes, lignes ou un grand flux avec
+  les autres en vignettes, séparations à faire glisser, volume par flux.
+- **Streams d'un autre canal** : un partage d'écran se regarde sans rejoindre son
+  canal, dans une fenêtre flottante qu'on déplace, agrandit et ferme. Le bouton
+  « − » la réduit en une bulle qui garde l'image en direct : un clic la rouvre.
+  Celui qui partage peut changer de canal sans couper son partage.
+- **Un stream sur un autre écran** : fais glisser la fenêtre du stream hors de
+  l'application, ou clique sur « Ouvrir dans une fenêtre à part ». Elle devient
+  une vraie fenêtre, avec son plein écran, et se rouvre au même endroit la fois
+  suivante.
+- **Halo en plein écran** : un contour lumineux rappelle que tu regardes l'écran
+  de quelqu'un d'autre. Un bouton du stream l'éteint.
+- **Zoomer dans un stream** : la molette agrandit là où pointe la souris, on glisse
+  pour se déplacer, et un bouton revient à l'image entière. Sur téléphone, écarte
+  deux doigts.
+- **Webcam** : jointe à ton écran ou partagée seule. Superposée, elle se pose dans
+  le coin de ton choix. Séparée, chacun la place, l'agrandit ou la masque de son
+  côté. Dans l'application Windows (caméras virtuelles comprises : OBS, Logi
+  Capture…) et dans le navigateur. Sur un téléphone, passe de la caméra selfie à
+  celle du dos sans couper le partage.
+- **Streams Twitch** : donne ta chaîne dans ton profil. Quand tu es en direct,
+  « TWITCH » apparaît à côté de ton pseudo et les autres regardent ton stream dans
+  Zogmate, un ou plusieurs à la fois, avec les partages d'écran. C'est le lecteur
+  officiel de Twitch, muet au départ : le serveur ne transporte pas la vidéo.
+
+</details>
+
+<details>
+<summary><b>Le tchat</b></summary>
+
+- **Où tu veux** : par canal avec historique, à tout le serveur (onglet Global), ou
+  en messages privés. Un clic sur un canal ouvre sa discussion sans y entrer, un
+  double clic y entre.
+- **Fichiers** : glisse-les n'importe où dans la fenêtre. Les images s'affichent
+  dans la conversation et **les vidéos s'y lisent directement** (MP4 en H.264, avec
+  le son, pause et déplacement), les sons aussi. Tout se télécharge d'un clic.
+- **Coller** : une image, des fichiers ou un long texte (au-delà de 8 000
+  caractères, envoyé comme document `message.txt`).
+- **Émojis, GIF et réactions** : tous les émojis en couleur avec recherche, GIF
+  animés avec recherche sur GIPHY et collection personnelle, réactions par émoji.
+- **Modifier et supprimer** ses messages, et ceux des autres pour la modération.
+- **Sondages et évènements** : le bouton « + » crée un sondage (2 à 10 réponses,
+  choix multiple, durée) ou un évènement (date, heure, lieu, « Je participe »). Le
+  canal est prévenu quand l'évènement commence.
+- **Taguer quelqu'un** : tape `@` et choisis son pseudo. La personne est prévenue
+  par un son et une notification, même si elle est dans un autre canal (sauf si ce
+  canal lui est fermé).
+- **Messages non lus** : un message arrivé pendant que tu regardais ailleurs reste
+  surligné jusqu'à ce que tu l'aies vu, avec un point à côté du nom du canal.
+- **Mise en forme** : `**gras**`, `*italique*`, `__souligné__`, `~~barré~~`,
+  `` `code` ``, bloc entre deux « ``` », citation avec « > ». Le plus simple :
+  sélectionne du texte, ou ouvre le menu « Aa » à côté des émojis, pour choisir un
+  style ou la **couleur du texte et du fond**. Ou tape `/` (`/quote`, `/code`,
+  `/gras`…), ou Ctrl+B, Ctrl+I et Ctrl+U.
+- **Blocs de code** : colorés comme dans un éditeur, avec un bouton pour tout
+  copier. Le langage est reconnu tout seul, et du code collé dans un message
+  devient un bloc de code (« ```rust » reste possible pour l'imposer).
+- **Images en grand** : un clic agrandit l'image dans l'application. Molette pour
+  zoomer, clic droit pour l'enregistrer ou la copier.
+- **Rechercher** : la loupe du tchat (ou Ctrl+F dans l'application) cherche dans
+  Global et dans les canaux que tu peux lire, sans tenir compte des accents. Un
+  clic mène au message. En remontant une discussion, les messages plus anciens
+  arrivent tout seuls.
+- **Messages éphémères** : choisis une durée (de quelques secondes à 30 jours), et
+  le serveur efface le message et son fichier à l'heure dite.
+- **Contenu sensible** : texte chiffré, image et vidéo floutées, jusqu'à ce qu'on
+  clique sur l'œil.
+- **Épingler et citer** : messages épinglés, liens vers un message affichés comme
+  une citation cliquable.
+
+</details>
+
+<details>
+<summary><b>Les canaux, les rôles et la modération</b></summary>
+
+- **Canaux** : vocaux ou textuels, sous-canaux, mots de passe, limites de places,
+  canaux temporaires. Survole un canal pour y entrer (flèche) ou le régler (« ⋯ »,
+  ou clic droit), clic droit dans le vide pour en créer un, et un administrateur
+  les réorganise en les faisant glisser.
+- **Un serveur à ton image** : bannières avec lien pour le serveur ou un canal,
+  description par canal, émojis dans les noms de canaux, les sujets et les
+  pseudos. Le pseudo se change sans se reconnecter.
+- **Règles par canal** : « Ne pas déranger » refuse les pokes venus d'ailleurs,
+  « Privé » ne laisse plus entrer que les rôles et les personnes choisis,
+  « Messages interdits » réserve l'écriture à ceux qui gèrent les canaux, et
+  « Voix interdite » coupe les micros (les chuchotements passent).
+- **Administrateurs de canal** : une personne sans aucun rôle sur le serveur peut
+  administrer un canal : son nom, qui y entre, qui en est exclu. Celui qui crée un
+  canal temporaire en est l'administrateur.
+- **Canal AFK** : en option, les personnes inactives y sont déplacées après le
+  délai de ton choix (30 minutes par défaut).
+- **Règles et modération** : règlement à accepter en entrant, rôles (membre,
+  modérateur, administrateur), expulsion, bannissement temporaire ou définitif.
+  L'administrateur règle tout depuis l'application : nom, accueil, règlement, mot
+  de passe, **nom et couleur des rôles**, **29 droits par rôle**, que chaque canal
+  peut changer chez lui, et des rôles supplémentaires créés en **dupliquant** un
+  rôle existant.
+- **Déplacer quelqu'un** : un modérateur le fait glisser sur un canal ; se glisser
+  soi-même revient à changer de canal.
+
+</details>
+
+<details>
+<summary><b>Les amis, les serveurs et les appareils</b></summary>
+
+- **Héberger depuis l'application** : la page « Mon serveur » démarre le serveur sur ton
+  PC, ouvre le port, affiche l'invitation à partager et qui est là. Il ne
+  démarre que si tu le demandes. Tu peux en héberger plusieurs, chacun avec son
+  port, ses salons et ses membres, et supprimer ceux qui ne servent plus.
+- **Appels directs** : double-clique sur un ami pour l'appeler sans passer par un
+  serveur, d'une machine à l'autre, chiffré de bout en bout. Tu peux inviter
+  d'autres amis dans l'appel (voix, tchat, fichiers, écran).
+- **Amis sans compte** : chaque ordinateur a un tag unique, du type
+  `TOMAZKI#EUW99`. Ajoute tes amis, vois quand ils se connectent et sur quel
+  serveur tu les as vus pour la dernière fois. Avec son **code ami**, tu ajoutes
+  quelqu'un même s'il est hors ligne et sans serveur commun.
+- **Poke** : attire l'attention de quelqu'un (son, bannière, fenêtre qui tremble).
+  Le petit mot peut être **lu à voix haute** chez lui, avec la voix que tu choisis.
+  Réglable par rôle, et chacun peut refuser les pokes ou la lecture. Pas de poke
+  vers quelqu'un qui partage son écran.
+- **Bloquer** : un clic droit sur quelqu'un bloque ses pokes, ses chuchotements, ou
+  les deux. La liste est dans les réglages.
+- **Serveurs favoris** dans une barre latérale, à ranger en **dossiers** : glisse un
+  serveur sur un autre, puis clic droit pour renommer le dossier ou le défaire.
+- **La même identité sur tous tes appareils** : sans base de comptes, un code
+  d'appairage à usage unique (ou un fichier protégé par mot de passe) transporte
+  ton identité sur un autre appareil. Tu y retrouves ton tag, tes rôles, tes amis,
+  tes favoris et tes préférences, qui restent ensuite synchronisés (voir « Mes
+  appareils » plus bas).
+
+</details>
+
+<details>
+<summary><b>En jeu et au quotidien</b></summary>
+
+- **Overlay en jeu** : par-dessus tes jeux, qui est dans ton canal, qui parle, qui
+  a coupé son micro ou son son. Cinq styles, la place et la taille de ton choix,
+  visible en jeu seulement ou tout le temps (Réglages, « Overlay »).
+- **Raccourcis clavier** (Réglages, « Raccourcis ») : couper le micro ou le son,
+  partager l'écran, régler le volume, afficher ou réduire la fenêtre. Une touche ou
+  deux ensemble, même en jeu sous Windows.
+- **Sons discrets** : pas de son de notification quand tu as coupé le son, quand tu
+  partages ton écran, ou quand une autre application est en plein écran (Windows).
+  Trois interrupteurs dans Réglages, « Sons ».
+- **Mises à jour automatiques** : au lancement, Zogmate installe la nouvelle
+  version s'il y en a une, puis se relance (version installée sous Windows, réglage
+  désactivable). S'il est déjà ouvert, il prévient, laisse quelques secondes pour
+  repousser, puis se met à jour et se relance. La version du Microsoft Store est
+  mise à jour par le Store.
+- **Depuis un navigateur** : tes amis rejoignent le serveur sans rien installer, à
+  l'adresse `https://adresse-du-serveur:9987`, avec la même interface. Sur
+  téléphone, la voix passe d'abord, et une barre en bas garde sous le pouce le
+  micro, le son, le haut-parleur, la discussion et toutes les autres fonctions.
+- **Un seul numéro de port** (9987) : UDP pour l'application, TCP pour le
+  navigateur.
+- **Signaler un problème** (Réglages) : Zogmate prépare un rapport sur ton
+  appareil. Rien n'est envoyé : tu le relis, puis tu le transmets toi-même.
+
+</details>
 
 ## Héberger un serveur
 
-### Sur votre PC Windows
+### Sur ton PC Windows
 
-1. Au premier lancement, choisissez **Je crée mon serveur**. Plus tard, c'est
-   l'icône **Héberger** (en bas de la barre de gauche), puis **Démarrer le
-   serveur**. Vous y êtes administrateur d'office.
-2. Cliquez sur **Copier l'invitation** et envoyez-la à vos amis : ils la collent
+1. Au premier lancement, choisis **Je crée mon serveur**. Plus tard, c'est
+   l'icône **Mon serveur** (en bas de la barre de gauche), puis **Allumer mon
+   serveur**. Tu y es administrateur d'office.
+2. Clique sur **Copier l'invitation** et envoie-la à tes amis : ils la collent
    telle quelle dans Zogmate. Elle contient le nom du serveur (du type
-   `MonServeur#K7QF2M9XTB`) ; l'adresse et le lien pour les navigateurs sont
-   sous « Autres façons de se connecter ». Le port est ouvert automatiquement
-   sur votre box.
-3. **Ouvrir mon serveur** vous y ramène depuis cet onglet.
-   **Personnaliser** ouvre les paramètres (rôles, permissions, règlement).
+   `TonServeur#K7QF2M9XTB`) ; l'adresse et le lien pour les navigateurs sont
+   sous « Autres façons d'entrer ». Le port est ouvert automatiquement sur ta
+   box.
+3. **Aller dans le lobby** t'y ramène depuis cette page. **Personnaliser** ouvre
+   les paramètres (rôles, permissions, règlement).
 
 Le serveur tourne dans l'application, sans fenêtre de terminal, tant que
-Zogmate reste ouvert. Il est ajouté à vos favoris : au prochain lancement,
-cliquer dessus le redémarre et vous y connecte.
+Zogmate reste ouvert. Il est ajouté à tes favoris : au prochain lancement,
+cliquer dessus le redémarre et t'y connecte.
 
 #### Ouverture automatique du port
 
@@ -266,39 +307,39 @@ clairement quand il les détecte :
 - la box n'a ni UPnP ni NAT-PMP (ou ils sont désactivés) : il faut l'activer,
   ou rediriger le port UDP 9987 (et TCP 9987 pour le navigateur) à la main ;
 - l'opérateur partage une adresse IP entre plusieurs abonnés (4G/5G, certaines
-  offres fibre) : demandez une « IP fixe » ou hébergez sur un VPS.
+  offres fibre) : demande une « IP fixe » ou héberge sur un VPS.
 
 ### Noms de serveur
 
-Plutôt que votre adresse IP, donnez le **nom du serveur** : le nom que vous
-avez choisi, suivi d'un code de dix caractères (`MonServeur#K7QF2M9XTB`).
+Plutôt que ton adresse IP, donne le **nom du serveur** : le nom que tu
+as choisi, suivi d'un code de dix caractères (`TonServeur#K7QF2M9XTB`).
 Seul le code compte ; il est tiré de l'identité du serveur, donc unique et
-impossible à imiter. Il ne change pas quand votre adresse IP change.
+impossible à imiter. Il ne change pas quand ton adresse IP change.
 
 Il n'y a pas de serveur central. Le serveur dépose son adresse courante,
 **chiffrée avec une clé tirée du code**, dans un annuaire décentralisé (la
 table de hachage distribuée « Mainline », un réseau public de millions de
-machines). L'application de vos amis la retrouve avec le code, puis vérifie
+machines). L'application de tes amis la retrouve avec le code, puis vérifie
 que le serveur joint est bien celui que le code désigne.
 
 Ce que cela protège, et ce que cela ne protège pas :
 
-- votre adresse n'apparaît plus dans vos messages ni dans les captures
+- ton adresse n'apparaît plus dans tes messages ni dans les captures
   d'écran, et quelqu'un qui n'a pas le code ne peut pas la retrouver ;
 - une personne qui a le code et se connecte peut techniquement voir l'adresse
   de la machine qui l'héberge, comme pour tout serveur hébergé chez soi. Pour
-  la cacher même à vos invités, hébergez le serveur sur un VPS.
+  la cacher même à tes invités, héberge le serveur sur un VPS.
 
 Sur un serveur en ligne de commande, le nom s'affiche au démarrage ; `announce
 = false` dans la configuration désactive l'annonce.
 
 ### Appels directs
 
-Chaque application tient un petit salon privé qui n'accepte que vos amis.
-Double-cliquez sur un ami (ou clic droit, **Appeler**) : son application
-sonne, il répond, et vous voilà dans un appel avec voix, tchat, fichiers et
-partage d'écran. Pendant l'appel, appeler un autre ami l'invite à vous
-rejoindre. La conversation va directement de votre machine à la sienne.
+Chaque application tient un petit salon privé qui n'accepte que tes amis.
+Double-clique sur un ami (ou clic droit, **Appeler**) : son application
+sonne, il répond, et te voilà dans un appel avec voix, tchat, fichiers et
+partage d'écran. Pendant l'appel, appeler un autre ami l'invite à te
+rejoindre. La conversation va directement de ta machine à la sienne.
 
 Pour pouvoir s'appeler, deux amis doivent s'être retrouvés une fois sur un
 même serveur avec la version 0.6 ou plus : leurs applications y échangent la
@@ -307,18 +348,18 @@ se désactivent dans les réglages.
 
 ### Mes appareils
 
-Votre compte, c'est la clé d'identité rangée sur votre appareil : c'est elle
-que les serveurs reconnaissent pour vous rendre votre tag et vos rôles. Pour
-l'avoir sur un deuxième appareil, ouvrez Réglages, « Mes appareils » :
+Ton identité, c'est une clé rangée sur ton appareil : c'est elle
+que les serveurs reconnaissent pour te rendre ton tag et tes rôles. Pour
+l'avoir sur un deuxième appareil, ouvre Réglages, « Mes appareils » :
 
-- sur l'appareil déjà configuré, créez un **code d'appairage** (valable dix
+- sur l'appareil déjà configuré, crée un **code d'appairage** (valable dix
   minutes, utilisable une fois) ;
-- sur le nouvel appareil, tapez ce code. Zogmate redémarre avec votre compte.
+- sur le nouvel appareil, tape ce code. Zogmate redémarre avec ton identité.
 
 Le compte voyage chiffré par l'annuaire décentralisé : seul celui qui a le
 code peut le lire, et il est retiré dès qu'il a servi. Sans accès à
-l'annuaire, exportez un **fichier de compte** protégé par un mot de passe et
-importez-le sur l'autre appareil.
+l'annuaire, exporte un **fichier de compte** protégé par un mot de passe et
+importe-le sur l'autre appareil.
 
 Les appareils appairés gardent ensuite en commun le pseudo, les favoris, les
 amis, le thème et les préférences (chiffrés avec la clé du compte). Restent
@@ -350,7 +391,7 @@ Chrome ou Edge, capable d'en retirer les voix de Zogmate.
 
 Sans nom de domaine, le serveur utilise un certificat auto-signé : le
 navigateur affiche un avertissement à la première visite (*Paramètres avancés*
-puis *Continuer*). Pour le supprimer, donnez un vrai certificat au serveur :
+puis *Continuer*). Pour le supprimer, donne un vrai certificat au serveur :
 
 ```toml
 web_cert = "/etc/letsencrypt/live/mon-serveur.fr/fullchain.pem"
@@ -363,14 +404,14 @@ web_key  = "/etc/letsencrypt/live/mon-serveur.fr/privkey.pem"
 
 ```sh
 tar xzf zogmate-server-linux-x86_64.tar.gz
-cd zogmate-server-*
+cd zogmate-server-*/
 sudo ./deploy/install.sh
 ```
 
 Le script installe un binaire statique (aucune dépendance), crée un service
 systemd durci qui démarre avec la machine, ouvre le port dans `ufw` ou
 `firewalld`, puis affiche l'adresse et la clé administrateur.
-Pensez à autoriser le **port 9987 en UDP et en TCP** dans le pare-feu de votre
+Pense à autoriser le **port 9987 en UDP et en TCP** dans le pare-feu de ton
 hébergeur (TCP sert au client web).
 
 ```sh
@@ -380,27 +421,27 @@ sudoedit /var/lib/zogmate/zogmate-server.toml && sudo systemctl restart zogmate
 
 ### Site et client web sur un VPS
 
-`zogmate-web` sert le site de présentation et un client web public : vos
-visiteurs ouvrent `https://votre.domaine/app/`, tapent un nom de serveur
-(`MonServeur#K7QF2M9XTB`) ou une adresse, et discutent sans rien installer et
-sans avertissement de certificat. Un lien `https://votre.domaine/app/?s=NOM`
+`zogmate-web` sert le site de présentation et un client web public : tes
+visiteurs ouvrent `https://ton.domaine/app/`, tapent un nom de serveur
+(`TonServeur#K7QF2M9XTB`) ou une adresse, et discutent sans rien installer et
+sans avertissement de certificat. Un lien `https://ton.domaine/app/?s=NOM`
 ouvre directement un serveur.
 
 ```sh
 tar xzf zogmate-web-linux-x86_64.tar.gz && cd zogmate-web-*
-sudo ./install-web.sh votre.domaine
+sudo ./install-web.sh ton.domaine
 ```
 
 Le script installe un service systemd qui écoute en local, et s'occupe du
 certificat HTTPS avec Caddy si les ports 80 et 443 sont libres ; sinon il
-affiche le bloc à ajouter à votre nginx ou à votre Caddy.
+affiche le bloc à ajouter à ton nginx ou à ton Caddy.
 
 À savoir :
 
 - la passerelle retrouve le serveur dans l'annuaire et, pour un nom de
   serveur, vérifie que c'est bien lui (le code du nom est l'empreinte de son
   certificat). Une adresse IP seule ne permet pas cette vérification ;
-- ce qu'elle relaie (voix, messages, fichiers, écrans) passe par votre VPS,
+- ce qu'elle relaie (voix, messages, fichiers, écrans) passe par ton VPS,
   qui le voit en clair et en paie le débit. L'application installée, elle, se
   connecte toujours directement au serveur ;
 - elle refuse les adresses privées ou locales, pour ne pas servir de porte
@@ -408,8 +449,8 @@ affiche le bloc à ajouter à votre nginx ou à votre Caddy.
 - elle annonce au serveur l'adresse réelle de chaque visiteur. Un serveur
   installé sur la même machine s'y fie d'office, et tous les serveurs
   connaissent déjà celle du projet (`zogmate.zogma.club`). Pour une autre,
-  déclarez-la dans la configuration du serveur :
-  `trusted_gateways = ["votre.domaine"]`. Sinon, la limite
+  déclare-la dans la configuration du serveur :
+  `trusted_gateways = ["ton.domaine"]`. Sinon, la limite
   de connexions par adresse compte ensemble tous les visiteurs de cette
   passerelle, et un bannissement repose sur une adresse non vérifiée ;
 - derrière un nginx déjà en place, il faut la ligne
@@ -428,18 +469,18 @@ Le serveur crée `zogmate-server.toml` au premier lancement ; rien n'est
 obligatoire. Voir [`zogmate-server.example.toml`](zogmate-server.example.toml)
 pour toutes les options : nom, règlement, mot de passe, canaux, permissions des
 membres, limites. **Par défaut il n'y a aucune limite** de places ni de taille
-de fichier ; vous pouvez en fixer si votre serveur est public.
+de fichier ; tu peux en fixer si ton serveur est public.
 
 Le serveur garde 2 000 messages par canal (`history_size`). Un message supprimé
 l'est pour de bon, avec son fichier.
 
 Il fait aussi **une sauvegarde par jour** de son identité, des rôles, des
 bannissements, des canaux et de l'historique, dans `zogmate-data/backups`, et garde
-les sept dernières (`backups`). Pour en remettre une en place, arrêtez le serveur et
-lancez `zogmate-server --restore` (la dernière) ou `--restore 2026-12-24`.
+les sept dernières (`backups`). Pour en remettre une en place, arrête le serveur et
+lance `zogmate-server --restore` (la dernière) ou `--restore 2026-12-24`.
 
 Ces sauvegardes sont sur le même disque et ne contiennent pas les fichiers
-envoyés : copiez de temps en temps le dossier `zogmate-data` ailleurs.
+envoyés : copie de temps en temps le dossier `zogmate-data` ailleurs.
 
 ## Rôles
 
@@ -467,7 +508,7 @@ Chaque rôle a une force pour déplacer, une pour expulser et une pour bannir,
 ainsi qu'une protection, de 0 à 100. Une action n'est possible que si la force
 de celui qui agit dépasse la protection du rôle visé. Par défaut un modérateur
 a 50 partout : il peut agir sur les membres mais pas sur un autre modérateur.
-Montez sa force au-dessus de 50 pour le lui permettre. On peut aussi limiter la
+Monte sa force au-dessus de 50 pour le lui permettre. On peut aussi limiter la
 durée des bannissements qu'un rôle peut prononcer.
 
 L'administrateur est intouchable : personne ne peut le déplacer, l'expulser ou
@@ -499,16 +540,16 @@ Clic droit sur un utilisateur ou un canal pour agir.
   origine des WebSocket vérifiée, fichiers servis en téléchargement (seuls les
   images, sons et vidéos s'affichent, dans un bac à sable), jeton de session
   requis pour lire ou envoyer un fichier.
-- **Amis** : la liste d'amis reste sur votre ordinateur. Le serveur relaie les
+- **Amis** : la liste d'amis reste sur ton ordinateur. Le serveur relaie les
   demandes mais ne stocke rien. Un ami est reconnu par sa clé, pas par son
   pseudo : personne ne peut se faire passer pour lui.
 - **Noms de serveur** : l'adresse déposée dans l'annuaire est chiffrée et
   signée avec des clés tirées du code ; le client refuse tout serveur dont le
   certificat ne correspond pas au code.
 - **Appels directs** : TLS 1.3 de bout en bout entre les deux machines,
-  identités vérifiées des deux côtés. Le salon n'admet que vos amis (et les
+  identités vérifiées des deux côtés. Le salon n'admet que tes amis (et les
   personnes qu'un participant invite) ; les autres ne peuvent ni entrer ni
-  faire sonner. L'adresse du salon est chiffrée avec une clé connue de vos
+  faire sonner. L'adresse du salon est chiffrée avec une clé connue de tes
   seuls amis.
 - **Service Linux durci** : utilisateur dédié sans privilèges, système de
   fichiers en lecture seule hors du dossier de données.
@@ -519,8 +560,8 @@ Clic droit sur un utilisateur ou un canal pour agir.
 |---|---|
 | Serveur, 6 personnes dont 2 navigateurs, voix + partage d'écran | **8 Mo de RAM**, CPU négligeable |
 | Cœur du client (voix + réseau, sans fenêtre) | 7 à 10 Mo |
-| Installeur Windows | 13 Mo |
-| Serveur (binaire) | 5 Mo |
+| Installeur Windows | 16 Mo |
+| Serveur Linux (à télécharger) | 5 Mo |
 
 Le serveur ne décode jamais l'audio ni l'image : il relaie des paquets.
 
@@ -571,7 +612,7 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   d'une application, la capture du son (WASAPI) et la touche globale n'ont pas
   encore été essayées sur une vraie machine. Certaines applications dessinées
   par la carte graphique (jeux en plein écran) peuvent donner une image noire
-  en partage d'application : partagez alors l'écran.
+  en partage d'application : partage alors l'écran.
 - Le son d'un partage est capté sous Windows 10 (version 2004) ou plus récent,
   et diffusé en stéréo (en mono pour une version plus ancienne que la 0.22). Sous
   Linux le partage se fait sans le son.
@@ -597,7 +638,7 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   regarder un partage d'écran à la fois. Partager le sien demande un serveur
   0.17.1 ou plus récent.
 - Amis : pas de serveur central, donc la présence d'un ami n'est visible que
-  sur le serveur où vous êtes connecté. Hors de là, Zogmate indique le dernier
+  sur le serveur où tu es connecté. Hors de là, Zogmate indique le dernier
   serveur où il a été vu. Une demande d'ami se fait entre deux personnes
   connectées au même serveur, ou avec un code ami (bouton ➕, « Ajouter un
   ami ») : la demande arrive alors quand les deux applications sont ouvertes
@@ -621,6 +662,8 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - L'icône des rôles, la couleur du pseudo et la pastille demandent un serveur
   0.19 ou plus récent. Le réglage du micro, les blocages, le halo et la
   reconnexion marchent avec tous les serveurs.
+- La silhouette de chacun et le lieu d'un canal demandent un serveur 0.23 ou plus
+  récent pour être vus par les autres.
 - Le silence pendant un plein écran n'existe que dans l'application Windows :
   un navigateur ne voit pas les autres applications.
 - Un message éphémère disparaît du serveur et des écrans, mais personne ne
@@ -645,7 +688,7 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   La recherche ne couvre pas les messages privés, que le serveur ne garde pas.
 - La barre de titre colorée demande Windows 11 ; sous Windows 10 elle passe
   seulement en sombre ou clair. Le collage d'image par Ctrl+V est géré sous
-  Windows ; ailleurs, passez par le bouton « + » du tchat.
+  Windows ; ailleurs, passe par le bouton « + » du tchat.
 - Émojis : les teintes de peau s'affichent avec l'émoji de base.
 - Webcam : sous Linux, elle se partage depuis le navigateur, pas encore depuis
   l'application. Une version plus ancienne que la 0.20 montre une webcam
@@ -699,3 +742,6 @@ recherche de GIF utilise l'API de GIPHY (« Powered by GIPHY »).
 Les icônes de l'interface viennent de
 [Material Symbols](https://github.com/google/material-design-icons) (Google,
 Apache 2.0) ; `tools/gen-icons.py` les assemble.
+
+Le site utilise la police [Rubik](https://github.com/googlefonts/rubik) (SIL Open
+Font License 1.1, texte dans `docs/fonts/LICENSE`).

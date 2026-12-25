@@ -7,7 +7,7 @@
   alts.forEach(function (n) { n.dataset.frAlt = n.alt; });
   var titles = {
     fr: document.title,
-    en: 'Zogmate: lightweight, open-source voice chat with no account'
+    en: 'Zogmate: free voice chat for friends, no account, no limits'
   };
   var current = 'fr';
 
@@ -46,7 +46,7 @@
     b.addEventListener('click', function () {
       document.querySelectorAll('.tabs button').forEach(function (o) { o.classList.remove('on'); });
       b.classList.add('on');
-      document.getElementById('shot').src = 'img/' + b.dataset.shot + '.png';
+      document.getElementById('shot').src = 'img/' + b.dataset.shot + '.webp';
       caption();
     });
   });
@@ -61,15 +61,50 @@
   document.querySelectorAll('a.webapp').forEach(function (a) { a.href = 'app/'; });
 })();
 
-// Au téléphone, rien n'est à installer : on propose d'entrer par le navigateur,
-// ou d'envoyer la page à son ordinateur.
+// Le partage du système s'il existe, sinon le presse-papiers. Rend « copie » ou « partage ».
+function envoyer(texte, url) {
+  if (navigator.share && document.documentElement.classList.contains('ailleurs'))
+    return navigator.share(url ? { title: 'Zogmate', url: url } : { text: texte }).then(function () { return 'partage'; });
+  return navigator.clipboard.writeText(url || texte).then(function () { return 'copie'; });
+}
+function dire(fr, en) { return document.documentElement.lang === 'en' ? en : fr; }
+
+// Zogmate s'installe sur Windows. Ailleurs, on entre par le navigateur, ou on
+// envoie la page à son PC.
 (function () {
-  if (!/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) return;
-  document.documentElement.classList.add('phone');
+  var agent = navigator.userAgent, racine = document.documentElement;
+  var tactile = /Android|iPhone|iPad|iPod/i.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1);
+  if (tactile) racine.classList.add('phone');
+  if (tactile || !/Windows/.test(agent)) racine.classList.add('ailleurs');
   var send = document.getElementById('send');
-  if (!navigator.share) return;
-  send.hidden = false;
   send.addEventListener('click', function () {
-    navigator.share({ title: 'Zogmate', url: location.origin + location.pathname }).catch(function () {});
+    envoyer('', location.origin + location.pathname).then(function (r) {
+      if (r === 'copie') send.textContent = dire('Lien copié', 'Link copied');
+    }).catch(function () {});
   });
+})();
+
+// Les boutons « Copier » : le message pour sa bande, les commandes du serveur.
+document.querySelectorAll('[data-copie]').forEach(function (bouton) {
+  var source = document.getElementById(bouton.dataset.copie), fait = bouton.parentNode.querySelector('.fait');
+  bouton.addEventListener('click', function () {
+    var envoi = bouton.dataset.copie === 'mot' ? envoyer(source.textContent)
+      : navigator.clipboard.writeText(source.textContent).then(function () { return 'copie'; });
+    envoi.then(function (r) {
+      fait.textContent = r === 'copie' ? dire('Copié. Il n\'y a plus qu\'à coller.', 'Copied. Now paste it.') : '';
+    }).catch(function (e) {
+      if (e && e.name === 'AbortError') return;
+      // Presse-papiers refusé : on sélectionne le texte, prêt pour Ctrl+C.
+      getSelection().selectAllChildren(source);
+      fait.textContent = dire('Texte sélectionné : Ctrl+C pour le copier.', 'Text selected: press Ctrl+C to copy.');
+    });
+  });
+});
+
+// Le bouton du haut prend la couleur d'action dès que celui de l'accueil n'est plus visible.
+(function () {
+  var haut = document.querySelector('.nav .btn');
+  new IntersectionObserver(function (l) {
+    haut.classList.toggle('neutre', l[0].isIntersecting);
+  }).observe(document.querySelector('.hero-agir'));
 })();
