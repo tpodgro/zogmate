@@ -31,6 +31,7 @@
       <a href="#start" data-en="How it works">Comment ça marche</a>
       <a href="#compare" data-en="Compare">Comparer</a>
       <a href="#tour" data-en="The app">L'application</a>
+      <a href="#linux" data-en="Linux server">Serveur Linux</a>
       <a href="#faq">Questions</a>
     </nav>
     <div class="nav-actions">
@@ -155,7 +156,7 @@
     </div>
     <div class="message">
       <p id="mot" data-en="Voice on Zogmate tonight? It's free, there's no account, and you can join from your browser. Have a look: https://tpodgro.github.io/zogmate/">Ce soir on fait le vocal sur Zogmate ? C'est gratuit, y a pas de compte, et tu peux venir depuis ton navigateur. Regarde : https://tpodgro.github.io/zogmate/</p>
-      <button class="btn neutre" id="copier" type="button"><span class="avec-windows" data-en="Copy the message">Copier le message</span><span class="sans-windows" data-en="Send it to my crew">Envoyer à ma bande</span></button>
+      <button class="btn neutre" data-copie="mot" type="button"><span class="avec-windows" data-en="Copy the message">Copier le message</span><span class="sans-windows" data-en="Send it to my crew">Envoyer à ma bande</span></button>
       <span class="fait" role="status"></span>
     </div>
   </div>
@@ -189,6 +190,29 @@
         <article><h3 data-en="One identity, all your devices">Une identité, tous tes appareils</h3><p data-en="A one-time pairing code carries your identity to another device: same tag, roles, friends, favourites and preferences, kept in sync. Still no account database.">Un code d'appairage à usage unique transporte ton identité sur un autre appareil : même tag, rôles, amis, favoris et préférences, gardés synchronisés. Toujours sans base de comptes.</p></article>
       </div>
     </details>
+  </div>
+</section>
+
+<section id="linux" class="section brume">
+  <div class="wrap">
+    <h2 data-en="A server that never goes to bed">Un serveur qui ne se couche jamais</h2>
+    <p class="sub" data-en="Hosting on your PC is enough for the evening. If you want your crew to drop in at any hour, even with your PC off, put Zogmate on a Linux server.">Héberger sur ton PC suffit pour la soirée. Si tu veux que ta bande passe à toute heure, même ton PC éteint, mets Zogmate sur un serveur Linux.</p>
+    <div class="linux">
+      <div class="terminal">
+<pre><code id="commandes">curl -LO https://github.com/tpodgro/zogmate/releases/latest/download/zogmate-server-linux-x86_64.tar.gz
+tar xzf zogmate-server-linux-x86_64.tar.gz
+cd zogmate-server-*/
+sudo ./deploy/install.sh</code></pre>
+        <button class="btn neutre" data-copie="commandes" type="button" data-en="Copy the commands">Copier les commandes</button>
+        <span class="fait" role="status"></span>
+      </div>
+      <ul>
+        <li><b data-en="It starts with the machine">Il démarre avec la machine</b><span data-en="The script installs a systemd service with no privileges, opens the port in ufw or firewalld, then shows the address and your administrator key.">Le script installe un service systemd sans privilèges, ouvre le port dans ufw ou firewalld, puis affiche l'adresse et ta clé d'administrateur.</span></li>
+        <li><b data-en="A small VPS will do">Un petit VPS suffit</b><span data-en="5 MB to download, no dependency, and 8 MB of RAM with six people. You pay your host, never Zogmate.">5 Mo à télécharger, aucune dépendance, et 8 Mo de mémoire avec six personnes. Tu paies ton hébergeur, pas Zogmate.</span></li>
+        <li><b data-en="Your home address stays out of it">L'adresse de ta box reste chez toi</b><span data-en="Your guests connect to the VPS, not to your home.">Tes invités se connectent au VPS, pas à ta connexion.</span></li>
+      </ul>
+    </div>
+    <p class="source" data-en="x86_64 with systemd. In your host's firewall, allow port 9987 in UDP and TCP. <a href='https://github.com/tpodgro/zogmate#sur-un-vps-linux' rel='noopener'>Full guide</a>, <a href='https://github.com/tpodgro/zogmate#avec-docker' rel='noopener'>Docker</a>.">x86_64 avec systemd. Dans le pare-feu de ton hébergeur, autorise le port 9987 en UDP et en TCP. <a href="https://github.com/tpodgro/zogmate#sur-un-vps-linux" rel="noopener">Guide complet</a>, <a href="https://github.com/tpodgro/zogmate#avec-docker" rel="noopener">Docker</a>.</p>
   </div>
 </section>
 
@@ -253,15 +277,6 @@
         <div><b>48 kHz</b><span data-en="Opus voice with noise suppression">voix Opus avec suppression de bruit</span></div>
         <div><b>0</b><span data-en="account, ad, tracker or seat limit">compte, publicité, traceur ou limite de places</span></div>
         <div><b>TLS 1.3</b><span data-en="encryption for voice, chat, files and screen">pour chiffrer la voix, le tchat, les fichiers et l'écran</span></div>
-      </div>
-    </details>
-    <details><summary data-en="A server that is always on, on a Linux VPS">Un serveur toujours en ligne, sur un VPS Linux</summary>
-      <div class="inside">
-        <p data-en="The server is a single 5 MB file with no dependencies. On a Linux VPS:">Le serveur est un seul fichier de 5 Mo, sans dépendance. Sur un VPS Linux :</p>
-<pre><code>tar xzf zogmate-server-linux-x86_64.tar.gz
-cd zogmate-server-*
-sudo ./deploy/install.sh</code></pre>
-        <p class="small" data-en="It installs a hardened systemd service and prints the administrator key. Docker is supported too.">Cela installe un service systemd durci et affiche la clé d'administrateur. Docker est aussi pris en charge.</p>
       </div>
     </details>
     <details><summary data-en="Where the files come from">D'où viennent les fichiers</summary>

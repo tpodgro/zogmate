@@ -84,19 +84,22 @@ function dire(fr, en) { return document.documentElement.lang === 'en' ? en : fr;
   });
 })();
 
-// Le message à envoyer à sa bande.
-(function () {
-  var mot = document.getElementById('mot'), fait = document.querySelector('.fait');
-  document.getElementById('copier').addEventListener('click', function () {
-    envoyer(mot.textContent).then(function (r) {
+// Les boutons « Copier » : le message pour sa bande, les commandes du serveur.
+document.querySelectorAll('[data-copie]').forEach(function (bouton) {
+  var source = document.getElementById(bouton.dataset.copie), fait = bouton.parentNode.querySelector('.fait');
+  bouton.addEventListener('click', function () {
+    var envoi = bouton.dataset.copie === 'mot' ? envoyer(source.textContent)
+      : navigator.clipboard.writeText(source.textContent).then(function () { return 'copie'; });
+    envoi.then(function (r) {
       fait.textContent = r === 'copie' ? dire('Copié. Il n\'y a plus qu\'à coller.', 'Copied. Now paste it.') : '';
-    }).catch(function () {
+    }).catch(function (e) {
+      if (e && e.name === 'AbortError') return;
       // Presse-papiers refusé : on sélectionne le texte, prêt pour Ctrl+C.
-      getSelection().selectAllChildren(mot);
+      getSelection().selectAllChildren(source);
       fait.textContent = dire('Texte sélectionné : Ctrl+C pour le copier.', 'Text selected: press Ctrl+C to copy.');
     });
   });
-})();
+});
 
 // Le bouton du haut prend la couleur d'action dès que celui de l'accueil n'est plus visible.
 (function () {
