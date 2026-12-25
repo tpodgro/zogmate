@@ -458,21 +458,38 @@ function paintGround(place, light, view, plan, life, ratio) {
   return true;
 }
 
+// Une place pour chacun, jamais deux personnes sur la même. Qui est assis le
+// reste ; un arrivant évite aussi, tant qu'il peut, une flamme qui s'éteint.
+function seatAll(here) {
+  const seats = plans.salon.sieges, view = coverView(lobby.w, lobby.h), ids = new Set(here.map((c) => c.id)), taken = new Set([MINE]), left = [];
+  // Ceux qui sont restés passent avant ceux qui reviennent.
+  for (const c of [...here].sort((a, b) => !!lobby.people.get(a.id)?.gone - !!lobby.people.get(b.id)?.gone)) {
+    const p = lobby.people.get(c.id);
+    if (c.id === S.me) { if (p) p.seat = MINE; } else if (p && p.seat < seats.length && !taken.has(p.seat)) taken.add(p.seat); else left.push(c.id);
+  }
+  const leaving = new Set([...lobby.people].filter(([id]) => !ids.has(id)).map(([, p]) => p.seat));
+  // Sur un écran étroit, les places visibles d'abord.
+  const shown = (i) => { const [x] = view.at(seats[i][0], 0); return x > 0 && x < lobby.w; };
+  const found = new Map([[S.me, MINE]]);
+  for (const id of left.sort((a, b) => a - b)) {
+    const free = seats.map((_, i) => i).filter((i) => !taken.has(i)), quiet = free.filter((i) => !leaving.has(i));
+    const seat = quiet.find(shown) ?? free.find(shown) ?? free[0] ?? seats.length, p = lobby.people.get(id);
+    taken.add(seat); found.set(id, seat);
+    if (p) p.seat = seat;
+  }
+  return found;
+}
+
 function lobbyPeople(dt) {
   const mine = myChannel(), here = [...S.clients.values()].filter((c) => c.channel === mine).sort((a, b) => a.id - b.id), calm = still();
   if (lobby.channel !== mine) { lobby.people.clear(); lobby.heard = 0; lobby.fire = 0.35; lobby.channel = mine; }
+  const found = seatAll(here);
   for (const p of lobby.people.values()) p.gone = true;
   let sum = 0;
   for (const c of here) {
     let p = lobby.people.get(c.id);
     if (!p) {
-      const taken = new Set([...lobby.people.values()].filter((x) => !x.gone).map((x) => x.seat));
-      let seat = MINE;
-      // Sur un écran étroit, les places visibles d'abord.
-      const view = coverView(lobby.w, lobby.h), seats = plans.salon.sieges, shown = (i) => { const [x] = view.at(seats[i][0], 0); return x > 0 && x < lobby.w; };
-      const free = seats.map((_, i) => i).filter((i) => i !== MINE && !taken.has(i));
-      if (c.id !== S.me) seat = free.find(shown) ?? free[0] ?? seats.length;
-      p = { seat, life: calm ? 1 : 0, level: 0, smooth: 0, spoke: -9e9, near: 0, pose: { ...POSES.calm }, gx: 0, gy: 0, aim: 0, lean: 0, blink: 2 + chance() * 4, shock: 0, at: null, bubble: null };
+      p = { seat: found.get(c.id), life: calm ? 1 : 0, level: 0, smooth: 0, spoke: -9e9, near: 0, pose: { ...POSES.calm }, gx: 0, gy: 0, aim: 0, lean: 0, blink: 2 + chance() * 4, shock: 0, at: null, bubble: null };
       lobby.people.set(c.id, p);
     }
     p.gone = false;

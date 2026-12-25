@@ -248,6 +248,53 @@ struct Person {
     bubble: Option<(String, Instant)>,
 }
 
+/// Le lobby est plein : la personne n'a pas de place.
+const NOWHERE: usize = usize::MAX;
+
+/// Une place pour chacun, jamais deux personnes sur la même.
+///
+/// `before` donne la place de chacun à l'image d'avant, et s'il était déjà
+/// parti. Qui est assis le reste ; un arrivant évite aussi, tant qu'il peut, la
+/// place d'une flamme qui s'éteint.
+fn seating(
+    before: &HashMap<ClientId, (usize, bool)>,
+    here: &[ClientId],
+    me: ClientId,
+    count: usize,
+) -> HashMap<ClientId, usize> {
+    let mut seats = HashMap::new();
+    let mut taken = HashSet::from([MINE]);
+    if here.contains(&me) {
+        seats.insert(me, MINE);
+    }
+    // Ceux qui sont restés passent avant ceux qui reviennent.
+    for back in [false, true] {
+        for id in here {
+            if let Some(&(seat, gone)) = before.get(id)
+                && gone == back
+                && seat < count
+                && !seats.contains_key(id)
+                && taken.insert(seat)
+            {
+                seats.insert(*id, seat);
+            }
+        }
+    }
+    let leaving = before.iter().filter(|(id, _)| !here.contains(id));
+    let leaving: HashSet<usize> = leaving.map(|(_, (seat, _))| *seat).collect();
+    for id in here {
+        if seats.contains_key(id) {
+            continue;
+        }
+        let free = |s: &usize| !taken.contains(s);
+        let quiet = (0..count).find(|s| free(s) && !leaving.contains(s));
+        let seat = quiet.or_else(|| (0..count).find(free)).unwrap_or(NOWHERE);
+        taken.insert(seat);
+        seats.insert(*id, seat);
+    }
+    seats
+}
+
 #[derive(Default)]
 pub struct Lobby {
     channel: Option<ChannelId>,
@@ -703,56 +750,44 @@ impl App {
         let whispering = self.controls.whispering.load(Ordering::Relaxed);
         let mut here: Vec<_> = v.clients.values().filter(|c| c.channel == mine).collect();
         here.sort_by_key(|c| c.id);
-        for p in lobby.people.values_mut() {
+        let ids: Vec<ClientId> = here.iter().map(|c| c.id).collect();
+        let before = (lobby.people.iter()).map(|(id, p)| (*id, (p.seat, p.gone)));
+        let seats = seating(&before.collect(), &ids, v.me, plan.seats.len());
+        for (id, p) in &mut lobby.people {
             p.gone = true;
+            if let Some(&seat) = seats.get(id) {
+                p.seat = seat;
+            }
         }
         let away = v.afk.0 > 0 && v.afk.1 == Some(mine);
         let mut sum = 0.0;
         for c in &here {
             let is_me = c.id == v.me;
             let shape = v.shapes.get(&c.identity).copied().unwrap_or(0);
-            if !lobby.people.contains_key(&c.id) {
-                let taken: HashSet<usize> = lobby
-                    .people
-                    .values()
-                    .filter(|p| !p.gone)
-                    .map(|p| p.seat)
-                    .collect();
-                let free = |s: &usize| *s != MINE && !taken.contains(s);
-                let seat = if is_me {
-                    MINE
-                } else {
-                    (0..plan.seats.len()).find(free).unwrap_or(usize::MAX)
-                };
-                let person = Person {
-                    seat,
-                    form: Form::new(&c.identity, shape),
-                    shape,
-                    gone: false,
-                    life: if calm { 1.0 } else { 0.0 },
-                    level: 0.0,
-                    smooth: 0.0,
-                    spoke: None,
-                    near: 0.0,
-                    pose: Pose::of(Mood::Calm),
-                    gaze: egui::Vec2::ZERO,
-                    aim: 0.0,
-                    lean: 0.0,
-                    blink: 2.0 + chance(c.id) * 4.0,
-                    shock: 0.0,
-                    at: None,
-                    name: String::new(),
-                    color: ORANGE,
-                    mood: Mood::Calm,
-                    talking: false,
-                    tone: None,
-                    bubble: None,
-                };
-                lobby.people.insert(c.id, person);
-            }
-            let Some(p) = lobby.people.get_mut(&c.id) else {
-                continue;
-            };
+            let p = (lobby.people.entry(c.id)).or_insert_with(|| Person {
+                seat: seats.get(&c.id).copied().unwrap_or(NOWHERE),
+                form: Form::new(&c.identity, shape),
+                shape,
+                gone: false,
+                life: if calm { 1.0 } else { 0.0 },
+                level: 0.0,
+                smooth: 0.0,
+                spoke: None,
+                near: 0.0,
+                pose: Pose::of(Mood::Calm),
+                gaze: egui::Vec2::ZERO,
+                aim: 0.0,
+                lean: 0.0,
+                blink: 2.0 + chance(c.id) * 4.0,
+                shock: 0.0,
+                at: None,
+                name: String::new(),
+                color: ORANGE,
+                mood: Mood::Calm,
+                talking: false,
+                tone: None,
+                bubble: None,
+            });
             p.gone = false;
             if p.shape != shape {
                 p.shape = shape;
@@ -1338,6 +1373,41 @@ mod tests {
     use super::*;
 
     /// Chaque lieu a ses places et s'ouvre à toute heure.
+    #[test]
+    fn nobody_shares_a_seat() {
+        let me = 50;
+        let (mut before, mut state) = (HashMap::new(), 7u32);
+        for round in 0..4000 {
+            // Des gens de tous numéros vont et viennent, parfois à la chaîne.
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let crowd = (state >> 9).wrapping_mul(0x9E37_79B9);
+            let ids = (40..64).filter(|id| *id == me || (crowd >> (id - 40)) & 1 == 1);
+            let ids: Vec<ClientId> = ids.collect();
+            let seats = seating(&before, &ids, me, 19);
+            assert_eq!(seats.len(), ids.len());
+            assert_eq!(seats[&me], MINE);
+            let real: Vec<usize> = seats.values().copied().filter(|s| *s < 19).collect();
+            let unique: HashSet<usize> = real.iter().copied().collect();
+            assert_eq!(unique.len(), real.len(), "tour {round}");
+            assert_eq!(real.len(), ids.len().min(19), "tour {round}");
+            for (id, (seat, gone)) in &before {
+                if !gone && *seat < 19 && ids.contains(id) {
+                    assert_eq!(seats[id], *seat, "déjà assis, tour {round}");
+                }
+            }
+            // Un parti reste une image ou deux, le temps de s'éteindre.
+            before.retain(|id, (_, gone)| ids.contains(id) || !std::mem::replace(gone, true));
+            before.extend(seats.iter().map(|(id, seat)| (*id, (*seat, false))));
+        }
+    }
+
+    #[test]
+    fn a_newcomer_with_a_smaller_number_finds_a_free_seat() {
+        let before = HashMap::from([(9, (0, false)), (12, (1, false)), (5, (MINE, false))]);
+        let seats = seating(&before, &[3, 5, 9, 12], 5, 19);
+        assert_eq!((seats[&9], seats[&12], seats[&3]), (0, 1, 2));
+    }
+
     #[test]
     fn every_place_is_complete() {
         let ctx = egui::Context::default();
