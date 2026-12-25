@@ -408,7 +408,7 @@ web_key  = "/etc/letsencrypt/live/mon-serveur.fr/privkey.pem"
 
 ```sh
 tar xzf zogmate-server-linux-x86_64.tar.gz
-cd zogmate-server-*
+cd zogmate-server-*/
 sudo ./deploy/install.sh
 ```
 
@@ -565,7 +565,7 @@ Clic droit sur un utilisateur ou un canal pour agir.
 | Serveur, 6 personnes dont 2 navigateurs, voix + partage d'écran | **8 Mo de RAM**, CPU négligeable |
 | Cœur du client (voix + réseau, sans fenêtre) | 7 à 10 Mo |
 | Installeur Windows | 12 Mo |
-| Serveur (binaire) | 5 Mo |
+| Serveur Linux (à télécharger) | 5 Mo |
 
 Le serveur ne décode jamais l'audio ni l'image : il relaie des paquets.
 

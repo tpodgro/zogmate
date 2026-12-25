@@ -106,6 +106,14 @@ button { font: inherit; }
 .rangs .vue { margin: 0; min-height: 200px; }
 .rangs .braises { width: 100%; }
 
+/* Le serveur Linux. */
+.linux { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 36px 64px; align-items: start; margin-top: 44px; }
+.terminal { padding: 28px; border-radius: 28px; background: #141518; color: #dcdde2; --surface: #2d2e34; --survol: #393a42; --fort: #fff; --texte: #dcdde2; --focus: #ff8a5c; }
+.terminal pre { margin-bottom: 20px; padding: 0; background: none; }
+.terminal pre code { font-size: 15px; line-height: 1.9; white-space: pre-wrap; }
+.linux ul { list-style: none; padding: 0; display: grid; gap: 24px; }
+.linux b { display: block; margin-bottom: 4px; color: var(--fort); font-size: 20px; font-weight: 700; }
+
 /* Le message à envoyer. */
 .mot { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 36px 72px; align-items: center; }
 .message { padding: 32px; border-radius: 32px 32px 32px 8px; background: #141518; color: #fff; --surface: #2d2e34; --survol: #393a42; --fort: #fff; --focus: #ff8a5c; }
@@ -198,7 +206,7 @@ footer { padding: 72px 0 40px; }
   .nav-actions { margin-left: auto; }
 }
 @media (max-width: 900px) {
-  .hero-tete, .rangs article, .mot, .dl-wrap { grid-template-columns: minmax(0, 1fr); }
+  .rangs article, .mot, .linux, .dl-wrap { grid-template-columns: minmax(0, 1fr); }
   .gestes { grid-template-columns: minmax(0, 1fr); }
   .rangs article { padding: 36px 0; }
   .feu { height: min(88vw, 620px); }
@@ -221,7 +229,7 @@ footer { padding: 72px 0 40px; }
   tbody tr > td { border-top: 0; }
   tbody tr > td:nth-child(2) { border-radius: 12px !important; }
   .cles span { width: 100%; }
-  .gestes li, .message { padding: 24px; }
+  .gestes li, .message, .terminal { padding: 24px; }
   .rangs .vue { min-height: 150px; }
   .ecran { width: 100%; }
   .more .cards, .figures { grid-template-columns: minmax(0, 1fr); }
