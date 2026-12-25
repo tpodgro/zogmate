@@ -113,6 +113,10 @@ jobs:
     needs: [tests, windows, linux]
     runs-on: ubuntu-latest
     steps:
+      # Les notes écrites pour cette version, s'il y en a, avant la liste des
+      # changements que GitHub ajoute.
+      - uses: actions/checkout@v4
+      - run: cp "installer/notes/${TAG#v}.md" notes.md || touch notes.md
       - uses: actions/download-artifact@v4
         with:
           path: files
@@ -122,5 +126,6 @@ jobs:
           tag_name: ${{ env.TAG }}
           target_commitish: ${{ github.sha }}
           name: Zogmate ${{ env.TAG }}
+          body_path: notes.md
           generate_release_notes: true
           files: files/*

@@ -33,7 +33,7 @@ sans avertissement SmartScreen. L'inscription est gratuite pour un particulier.
 ## Ce qui diffère de la version installée par le site
 
 - Le paquet contient l'application seule. L'hébergement d'un serveur se fait
-  depuis l'onglet Héberger, comme d'habitude. Le serveur en ligne de commande
+  depuis la page « Ton serveur », comme d'habitude. Le serveur en ligne de commande
   (`zogmate-server.exe`) reste dans l'installeur du site.
 - Pas de règle de pare-feu ajoutée à l'installation : Windows pose la question
   la première fois que vous hébergez.
@@ -101,7 +101,7 @@ honnêtement :
 > global key, volume per person.
 >
 > YOUR OWN SERVER
-> The Host tab starts a server on your PC, opens the port on your router and
+> One button starts a server on your PC, opens the port on your router and
 > shows a server name to give your friends, such as MyServer#K7QF2M9XTB. They
 > never need your IP address. Friends can also join from a web browser.
 >
@@ -127,13 +127,13 @@ honnêtement :
 
 **What's new in this version**
 
-> SCREEN SHARING: now in H.264 video, smoother for games and films, with stereo sound.
-> SEARCH: find an old message in any channel you can read, and scroll back much further.
-> NEWCOMERS now see the recent messages of the Global tab.
-> DELETED MESSAGES: the files that came with them are erased from the server too.
-> REPORT A PROBLEM: Settings prepares a report on your computer. Nothing is sent, you
-> review it and choose who gets it.
-> BROWSER: the web version now speaks English.
+> THE LOBBY: everyone sits around the fire as a flame that grows when they talk. Ten
+> places, with light that follows your computer's clock.
+> STREAMS IN THE CENTER: a shared screen shows on the lobby wall, then fills the middle.
+> YOUR FLAME: five colors and nine shapes, seen by everyone.
+> SIMPLER FROM THE START: invites checked as you paste them, a guided tour and a trial
+> lobby.
+> NEW LOOK: dark, light or matching Windows, with calmer settings pages.
 
 **Product features**
 
@@ -159,15 +159,15 @@ open source, team chat
 
 **Description courte**
 
-> Le chat vocal qui reste léger et qui vous appartient : hébergez votre
+> Le chat vocal qui reste léger et qui t'appartient : héberge ton
 > serveur en un clic, sans compte ni publicité.
 
 **Description**
 
 > Zogmate retrouve l'esprit des serveurs vocaux d'autrefois avec le confort
 > d'aujourd'hui. Une seule petite application fait à la fois client et
-> serveur : hébergez votre serveur en un clic, parlez avec une voix limpide,
-> partagez votre écran et appelez vos amis directement.
+> serveur : héberge ton serveur en un clic, parle avec une voix limpide,
+> partage ton écran et appelle tes amis directement.
 >
 > Sans compte, sans limite de places, sans publicité, sans télémétrie. Zogmate
 > est un logiciel libre (MIT / Apache 2.0), écrit en Rust.
@@ -176,29 +176,29 @@ open source, team chat
 > Opus 48 kHz, suppression de bruit, détection de la voix ou « appuyer pour
 > parler » avec une touche globale, volume par personne.
 >
-> VOTRE SERVEUR
-> L'onglet Héberger démarre un serveur sur votre PC, ouvre le port sur votre
-> box et affiche un nom de serveur à donner à vos amis, du type
-> MonServeur#K7QF2M9XTB. Ils n'ont jamais besoin de votre adresse IP. Ils
+> TON SERVEUR
+> Un bouton démarre un serveur sur ton PC, ouvre le port sur ta
+> box et affiche un nom de serveur à donner à tes amis, du type
+> MonServeur#K7QF2M9XTB. Ils n'ont jamais besoin de ton adresse IP. Ils
 > peuvent aussi venir depuis un navigateur.
 >
 > PARTAGE D'ÉCRAN
-> Partagez un écran entier ou une seule application, avec son audio. Quand
-> plusieurs personnes partagent, regardez-les côte à côte dans un écran
-> partagé que vous arrangez.
+> Partage un écran entier ou une seule application, avec son audio. Quand
+> plusieurs personnes partagent, regarde-les côte à côte dans un écran
+> partagé que tu arranges.
 >
 > TCHAT
-> Par canal, global ou privé. Collez des images, déposez des fichiers, lisez
+> Par canal, global ou privé. Colle des images, dépose des fichiers, lis
 > les vidéos sur place, GIF animés, émojis.
 >
 > APPELS DIRECTS
-> Double-cliquez sur un ami pour l'appeler sans serveur, d'une machine à
+> Double-clique sur un ami pour l'appeler sans serveur, d'une machine à
 > l'autre, chiffré de bout en bout.
 >
-> VOTRE COMPTE VOUS APPARTIENT
-> Votre identité est une clé rangée sur votre ordinateur. Appairez vos autres
-> appareils avec un code à usage unique pour y retrouver votre tag, vos rôles,
-> vos amis et vos favoris.
+> TON COMPTE T'APPARTIENT
+> Ton identité est une clé rangée sur ton ordinateur. Appaire tes autres
+> appareils avec un code à usage unique pour y retrouver ton tag, tes rôles,
+> tes amis et tes favoris.
 >
 > RÔLES ET MODÉRATION
 > Règlement à accepter, rôles et permissions sur mesure, expulsion et
@@ -206,27 +206,25 @@ open source, team chat
 
 **Nouveautés de cette version**
 
-> PARTAGE D'ÉCRAN : en vidéo H.264, plus fluide pour les jeux et les films, avec le
-> son en stéréo.
-> RECHERCHE : retrouvez un ancien message dans tous les canaux que vous pouvez lire, et
-> remontez bien plus loin dans les discussions.
-> NOUVEAUX VENUS : ils voient les derniers messages de l'onglet Global.
-> MESSAGES SUPPRIMÉS : leurs fichiers sont effacés du serveur aussi.
-> SIGNALER UN PROBLÈME : Réglages prépare un rapport sur votre ordinateur. Rien n'est
-> envoyé, vous le relisez et choisissez à qui le donner.
-> NAVIGATEUR : la version web existe aussi en anglais.
+> LE LOBBY : chacun est une flamme assise autour du feu, qui grandit quand il parle. Dix
+> lieux, avec la lumière de l'heure de ton ordinateur.
+> LES STREAMS AU CENTRE : un écran partagé s'affiche au mur du lobby, puis prend le milieu.
+> TA FLAMME : cinq couleurs et neuf silhouettes, visibles par tous.
+> PLUS SIMPLE AU DÉPART : une invitation vérifiée dès qu'on la colle, une visite guidée et
+> un lobby d'essai.
+> NOUVELLE APPARENCE : sombre, claire ou comme Windows, et des réglages plus calmes.
 
 **Fonctionnalités**
 
-- Hébergez votre serveur vocal en un clic
+- Héberge ton serveur vocal en un clic
 - Voix Opus 48 kHz avec suppression de bruit
 - Partage d'un écran ou d'une seule application, avec le son
 - Plusieurs partages d'écran côte à côte
 - Appels directs chiffrés de bout en bout entre amis
 - Tchat avec fichiers, images, vidéos et GIF
-- Sans compte : appairez vos appareils avec un code à usage unique
+- Sans compte : appaire tes appareils avec un code à usage unique
 - Rôles, permissions et outils de modération
-- Vos amis peuvent venir depuis un navigateur
+- Tes amis peuvent venir depuis un navigateur
 - Libre et gratuit, sans publicité ni télémétrie
 
 **Mots-clés** : chat vocal, voip, jeux, partage d'écran, auto-hébergé, logiciel
@@ -238,5 +236,5 @@ Le Store demande au moins une capture par langue, en PNG, de 1366 × 768 ou
 plus. Les captures du dossier `assets/screenshots/` et `docs/img/` (1180 × 720)
 sont un peu trop petites : refaites-les en plein écran depuis l'application
 installée, en français puis en anglais (Réglages, Apparence, Langue).
-Suggestions : la fenêtre principale avec un salon vocal, l'onglet Héberger,
-plusieurs partages d'écran côte à côte, un appel direct.
+Suggestions : le lobby avec quelques personnes, un stream au centre, la page
+« Ton serveur », un appel direct.

@@ -634,7 +634,7 @@ pub fn fill(mesh: &mut Mesh, points: &[Pos2], color: Color32, feather: f32) {
         let (ia, ib, ic) = (left[(i + m - 1) % m], left[i % m], left[(i + 1) % m]);
         let (a, b, c) = (pts[ia as usize], pts[ib as usize], pts[ic as usize]);
         let turn = cross(a, b, c);
-        let ear = turn <= 1e-6 && turn >= -1e-6
+        let ear = (-1e-6..=1e-6).contains(&turn)
             || turn > 0.0
                 && !left.iter().any(|&k| {
                     let p = pts[k as usize];
@@ -665,7 +665,7 @@ pub fn fill(mesh: &mut Mesh, points: &[Pos2], color: Color32, feather: f32) {
             mesh.add_triangle(first + ia * 2, first + ib * 2, first + ic * 2);
             left.remove(i % m);
             missed = 0;
-            i = i.checked_sub(1).unwrap_or(0);
+            i = i.saturating_sub(1);
         } else {
             missed += 1;
             i = (i + 1) % m;
