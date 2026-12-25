@@ -4,6 +4,7 @@
 use eframe::egui;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
@@ -24,6 +25,10 @@ const PAGE: &str = "https://zogmate.zogma.club/twitch.html";
 /// Assez loin pour qu'aucun écran n'en montre rien.
 const AWAY: i32 = -20_000;
 
+/// Le temps que la vidéo démarre, avant de demander à la page de se faire
+/// petite en mémoire.
+const SETTLE: Duration = Duration::from_secs(20);
+
 #[derive(Default)]
 struct Shared {
     /// La page, une fois ouverte.
@@ -41,6 +46,9 @@ pub struct Player {
     host: Option<HWND>,
     at: Option<RECT>,
     visible: bool,
+    /// Quand la page a été montrée, et si elle est déjà en mémoire basse.
+    since: Option<Instant>,
+    lean: bool,
 }
 
 impl Player {
@@ -52,6 +60,8 @@ impl Player {
             host: None,
             at: None,
             visible: false,
+            since: None,
+            lean: false,
         }
     }
 
@@ -94,6 +104,17 @@ impl Player {
                 self.visible = page.SetBounds(at).is_ok();
             }
         }
+        if !self.lean {
+            let waited = self.since.get_or_insert_with(Instant::now).elapsed();
+            if waited < SETTLE {
+                self.ctx.request_repaint_after(SETTLE - waited);
+            } else {
+                self.lean = true;
+                if let Err(e) = low_memory(page) {
+                    tracing::info!("WebView2 sans mémoire basse : {e}");
+                }
+            }
+        }
         Ok(true)
     }
 
@@ -123,6 +144,17 @@ impl Drop for Player {
             // SAFETY : la page vit sur ce fil.
             let _ = unsafe { page.Close() };
         }
+    }
+}
+
+/// Rend à Windows la mémoire dont la page ne se sert pas : la vidéo continue.
+/// Un WebView2 trop ancien ne sait pas le faire, et reste comme avant.
+fn low_memory(page: &ICoreWebView2Controller) -> Result<()> {
+    // SAFETY : la page vit sur ce fil.
+    unsafe {
+        page.CoreWebView2()?
+            .cast::<ICoreWebView2_19>()?
+            .SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW)
     }
 }
 
