@@ -430,11 +430,11 @@ impl<'a> Tree<'a> {
             if edit {
                 v.rule_menu(ui, ch.id, actions);
             }
-            if edit && icons::item(ui, icons::EDIT, tr("Régler le canal…")).clicked() {
+            if edit && icons::item(ui, icons::EDIT, tr("Régler le canal")).clicked() {
                 actions.push(Action::EditChannel(ch.id));
                 ui.close();
             }
-            if create && icons::item(ui, icons::ADD, tr("Créer un sous-canal…")).clicked() {
+            if create && icons::item(ui, icons::ADD, tr("Créer un sous-canal")).clicked() {
                 actions.push(Action::CreateSub(ch.id));
                 ui.close();
             }
@@ -732,7 +732,7 @@ impl<'a> Tree<'a> {
                 actions.push(card());
             }
             r.context_menu(|ui| {
-                if icons::item(ui, icons::EDIT, tr("Changer de pseudo…")).clicked() {
+                if icons::item(ui, icons::EDIT, tr("Changer de pseudo")).clicked() {
                     actions.push(Action::Rename);
                     ui.close();
                 }

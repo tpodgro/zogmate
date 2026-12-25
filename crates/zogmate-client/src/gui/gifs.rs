@@ -455,7 +455,7 @@ impl Gifs {
         ui.horizontal(|ui| {
             ui.label(bold(tr("Mes GIF"), 13.5));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                asked.add = icons::item(ui, icons::ADD, tr("Ajouter…"))
+                asked.add = icons::item(ui, icons::ADD, tr("Ajouter"))
                     .on_hover_text(tr("Ajouter des fichiers .gif à ta collection"))
                     .clicked();
             });

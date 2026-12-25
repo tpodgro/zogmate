@@ -369,7 +369,7 @@ impl Draft {
                             ui.selectable_value(duration, i, tr(name));
                         }
                     });
-                ui.checkbox(multiple, tr("Autoriser plusieurs réponses"));
+                form::toggle(ui, multiple, tr("Autoriser plusieurs réponses"), "");
                 CardBody::Poll(Poll {
                     question: question.clone(),
                     answers: answers.clone(),

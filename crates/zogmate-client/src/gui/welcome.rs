@@ -7,7 +7,7 @@ use super::i18n::tr;
 use super::icons;
 use super::plain;
 use super::theme::{self, bold, pal};
-use super::{App, Page, form, tinted};
+use super::{App, Page, form};
 use eframe::egui::{self, RichText};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -942,15 +942,6 @@ impl App {
         self.host_delete = false;
         self.page = Page::Host;
     }
-}
-
-/// Bouton principal d'une étape.
-pub(super) fn big(ui: &mut egui::Ui, label: &str, enabled: bool) -> bool {
-    let text = RichText::new(label).color(theme::INK).size(15.0);
-    let b = egui::Button::new(text).min_size(egui::vec2(150.0, 38.0));
-    // Sur une ligne, le texte du bouton est centré.
-    ui.horizontal(|ui| tinted(ui, enabled, pal().accent, b).clicked())
-        .inner
 }
 
 /// Entrée dans ce champ.

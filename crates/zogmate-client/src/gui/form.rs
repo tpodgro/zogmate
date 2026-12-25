@@ -3,8 +3,8 @@
 //! à droite » et interrupteurs.
 use super::emoji;
 use super::i18n::tr;
+use super::icons;
 use super::theme::{self, bold, pal};
-use super::{icons, tinted};
 use eframe::egui::{self, Color32, FontFamily, FontId, RichText};
 
 /// Une rubrique de la colonne de gauche.
@@ -677,21 +677,10 @@ pub fn dialog(
 }
 
 /// Un bandeau au-dessus du contenu.
-#[derive(Clone, Copy, PartialEq)]
-pub enum Note {
-    Plain,
-    Alert,
-    Info,
-}
-
 /// Renvoie vrai si on a cliqué sur son bouton.
-pub fn banner(ui: &mut egui::Ui, tone: Note, icon: &str, text: &str, action: &str) -> bool {
+pub fn banner(ui: &mut egui::Ui, icon: &str, text: &str, action: &str) -> bool {
     let p = pal();
-    let (fill, ink) = match tone {
-        Note::Plain => (p.raised, p.strong),
-        Note::Alert => (theme::danger_soft(), p.red),
-        Note::Info => (theme::ORANGE, theme::INK),
-    };
+    let (fill, ink) = (p.raised, p.strong);
     let mut clicked = false;
     let frame = egui::Frame::new()
         .fill(fill)
@@ -708,17 +697,7 @@ pub fn banner(ui: &mut egui::Ui, tone: Note, icon: &str, text: &str, action: &st
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if !action.is_empty() {
-                    clicked = match tone {
-                        Note::Info => {
-                            let text = RichText::new(action).color(Color32::WHITE);
-                            let b = egui::Button::new(text)
-                                .fill(theme::INK)
-                                .corner_radius(18)
-                                .min_size(egui::vec2(0.0, 36.0));
-                            ui.add(b).clicked()
-                        }
-                        _ => Btn::plain(action).small().show(ui),
-                    };
+                    clicked = Btn::plain(action).small().show(ui);
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     let text = RichText::new(text).color(ink).size(14.5);
@@ -760,11 +739,6 @@ pub fn fold(ui: &mut egui::Ui, id: &str, label: &str, content: impl FnOnce(&mut 
     if open {
         content(ui);
     }
-}
-
-pub fn accent(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
-    let b = egui::Button::new(RichText::new(label).color(theme::INK));
-    tinted(ui, enabled, pal().accent, b)
 }
 
 /// Texte d'explication, discret.

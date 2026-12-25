@@ -475,6 +475,9 @@ impl App {
                     return;
                 }
                 self.person_volume(ui, c.id, identity);
+                if self.trial.is_some() {
+                    return;
+                }
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let b = egui::Button::new(icons::text_sized(

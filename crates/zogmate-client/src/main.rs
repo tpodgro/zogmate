@@ -3005,11 +3005,11 @@ impl App {
             ui.close();
         }
         ui.separator();
-        if icons::item(ui, icons::KEY, tr("Utiliser une clé de privilège…")).clicked() {
+        if icons::item(ui, icons::KEY, tr("J'ai une clé d'administrateur")).clicked() {
             self.dialog = Dialog::PrivilegeKey(String::new());
             ui.close();
         }
-        if can_create && icons::item(ui, icons::ADD, tr("Créer un canal…")).clicked() {
+        if can_create && icons::item(ui, icons::ADD, tr("Créer un canal")).clicked() {
             self.dialog = Dialog::CreateChannel {
                 parent: None,
                 name: String::new(),
@@ -3019,12 +3019,12 @@ impl App {
             };
             ui.close();
         }
-        if staff && icons::item(ui, icons::BLOCK, tr("Bannissements…")).clicked() {
+        if staff && icons::item(ui, icons::BLOCK, tr("Bannissements")).clicked() {
             self.open_server_desk(server_ui::BANS);
             ui.close();
         }
         if admin
-            && icons::item(ui, icons::SETTINGS, tr("Paramètres du serveur…"))
+            && icons::item(ui, icons::SETTINGS, tr("Réglages du serveur"))
                 .on_hover_text(tr("Nom, accueil, règlement, rôles et permissions"))
                 .clicked()
         {
@@ -3089,6 +3089,9 @@ impl App {
                                     .on_hover_text(tf!("Empreinte du serveur :\n{}", fingerprint));
                                 let mut sub =
                                     tf!("{} connecté{}", count, if count > 1 { "s" } else { "" });
+                                if self.trial.is_some() {
+                                    sub = tr("Démonstration").to_string();
+                                }
                                 if role > 0
                                     && let Some(v) = &self.view
                                 {
@@ -3102,6 +3105,9 @@ impl App {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
+                                    if self.trial.is_some() {
+                                        return;
+                                    }
                                     let r = icons::button_with(
                                         ui,
                                         icons::MENU,
@@ -3115,7 +3121,10 @@ impl App {
                                 },
                             );
                         });
-                        if !self.in_call() {
+                        if self.trial.is_some() {
+                            ui.add_space(4.0);
+                            self.ui_trial_exit(ui);
+                        } else if !self.in_call() {
                             ui.add_space(4.0);
                             let ready = self.invite_address().is_some();
                             let b = Btn::plain(tr("Inviter des amis")).icon(icons::PERSON_ADD);
@@ -3279,7 +3288,7 @@ impl App {
                                 }
                                 if v.may(rights::CREATE | rights::CHANNELS) {
                                     r.context_menu(|ui| {
-                                        if icons::item(ui, icons::ADD, tr("Créer un canal…"))
+                                        if icons::item(ui, icons::ADD, tr("Créer un canal"))
                                             .clicked()
                                         {
                                             actions.push(Action::CreateRoot);
@@ -3981,7 +3990,7 @@ impl App {
                         .hint_text(tr("Facultatif"));
                     form::field(ui, tr("Mot de passe"), "", edit);
                     if !*text_only && admin {
-                        ui.checkbox(permanent, tr("Le garder quand il est vide"));
+                        form::toggle(ui, permanent, tr("Le garder quand il est vide"), "");
                     } else if !*text_only {
                         form::note(ui, tr("Il disparaît quand il est vide."));
                     }
@@ -5052,45 +5061,6 @@ fn avatar(ui: &mut egui::Ui, name: &str, face: Face, size: f32, square: bool) ->
     r
 }
 
-/// Bouton rond à icône. `active` : couleur de fond quand l'état est enclenché.
-/// Choix entre plusieurs possibilités, sous forme de carte. Vrai si cliqué.
-fn choice(ui: &mut egui::Ui, icon: &str, title: &str, sub: &str, selected: bool) -> bool {
-    let p = pal();
-    let size = egui::vec2(ui.available_width(), 58.0);
-    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
-    let (fill, line) = if selected {
-        (theme::mix(p.raised, p.accent, 0.16), p.accent)
-    } else if r.hovered() {
-        (p.hover, p.line)
-    } else {
-        (p.raised, p.line)
-    };
-    let stroke = egui::Stroke::new(if selected { 1.5_f32 } else { 1.0 }, line);
-    ui.painter()
-        .rect(rect, 10.0, fill, stroke, egui::StrokeKind::Inside);
-    let ink = if selected { p.accent } else { p.dim };
-    icons::paint(
-        ui.painter(),
-        icon,
-        egui::pos2(rect.left() + 24.0, rect.center().y),
-        24.0,
-        ink,
-    );
-    let (x, room) = (rect.left() + 46.0, rect.width() - 54.0);
-    let at = |dy: f32| egui::pos2(x, rect.center().y + dy);
-    let strong = egui::FontId::new(14.0, egui::FontFamily::Name("bold".into()));
-    emoji::paint_line(ui, at(-9.0), title, strong, p.strong, room);
-    emoji::paint_line(
-        ui,
-        at(10.0),
-        sub,
-        egui::FontId::proportional(13.0),
-        p.dim,
-        room,
-    );
-    r.on_hover_text(sub).clicked()
-}
-
 fn round_button(
     ui: &mut egui::Ui,
     icon: &str,
@@ -5338,7 +5308,7 @@ impl RailView<'_> {
             out.go = Some(i);
         }
         r.context_menu(|ui| {
-            if icons::line(ui, tr("Modifier…")).clicked() {
+            if icons::line(ui, tr("Modifier")).clicked() {
                 out.edit = Some(i);
                 ui.close();
             }
@@ -5434,7 +5404,7 @@ impl RailView<'_> {
             out.toggle = Some(id);
         }
         r.context_menu(|ui| {
-            if icons::line(ui, tr("Renommer…")).clicked() {
+            if icons::line(ui, tr("Renommer")).clicked() {
                 out.rename = Some(id);
                 ui.close();
             }
@@ -5510,19 +5480,6 @@ fn rail_badge(ui: &egui::Ui, center: egui::Pos2, text: &str, color: Color32) {
             theme::INK,
         );
     }
-}
-
-fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-    let p = pal();
-    egui::Frame::new()
-        .fill(p.panel)
-        .corner_radius(14)
-        .stroke(egui::Stroke::new(1.0_f32, p.line))
-        .inner_margin(16)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            add(ui);
-        });
 }
 
 /// Ligne « personne » : avatar, nom, sous-titre, pastille de présence.
@@ -5626,6 +5583,13 @@ fn user_menu(
             .color(p.dim),
     );
     ui.separator();
+    if v.address == trial::ADDRESS {
+        // Personne à qui écrire : seul le volume a un effet.
+        if let Some(vol) = profile::volume_slider(ui, controls.user_volume(c.id), 110.0) {
+            controls.set_user_volume(c.id, vol);
+        }
+        return;
+    }
     if v.may(rights::PRIVATE) && icons::item(ui, icons::MAIL, tr("Message privé")).clicked() {
         actions.push(Action::OpenDm(c.id));
         ui.close();
@@ -5644,7 +5608,7 @@ fn user_menu(
         ui.close();
     }
     if v.may(rights::WHISPER)
-        && icons::item(ui, icons::KEY, tr("Touche pour chuchoter…"))
+        && icons::item(ui, icons::KEY, tr("Touche pour chuchoter"))
             .on_hover_text(tr(
                 "Une touche rien que pour cette personne, gardée d'une fois sur l'autre",
             ))
@@ -5655,10 +5619,10 @@ fn user_menu(
     }
     if v.may(rights::POKE) {
         let r = ui
-            .add_enabled(
-                v.no_poke(c).is_none(),
-                egui::Button::new(icons::text(icons::POKE, tr("Poke"))),
-            )
+            .add_enabled_ui(v.no_poke(c).is_none(), |ui| {
+                icons::item(ui, icons::POKE, tr("Poke"))
+            })
+            .inner
             .on_hover_text(tr("Attire son attention : un son, et sa fenêtre tremble"))
             .on_disabled_hover_text(v.no_poke(c).unwrap_or_default());
         if r.clicked() {
@@ -5755,11 +5719,11 @@ fn user_menu(
             }
         });
     }
-    if can_kick(v, c) && icons::danger(ui, icons::LEAVE, tr("Expulser…")).clicked() {
+    if can_kick(v, c) && icons::danger(ui, icons::LEAVE, tr("Expulser")).clicked() {
         actions.push(Action::Kick(c.id));
         ui.close();
     }
-    if can_ban(v, c) && icons::danger(ui, icons::BLOCK, tr("Bannir…")).clicked() {
+    if can_ban(v, c) && icons::danger(ui, icons::BLOCK, tr("Bannir")).clicked() {
         actions.push(Action::Ban(c.id));
         ui.close();
     }

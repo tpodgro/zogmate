@@ -129,8 +129,7 @@ impl App {
     pub(super) fn start_tour(&mut self) {
         let owner = (self.view.as_ref()).is_some_and(|v| self.hosted_running(&v.address).is_some());
         self.page = Page::Server;
-        self.settings.toured = true;
-        self.settings.save();
+        self.tour_seen();
         self.tour = Some(Tour {
             step: 0,
             owner,
@@ -162,7 +161,11 @@ impl App {
         }
         if self.tour.is_some() {
             self.tour_step(ctx);
-        } else if !self.settings.toured {
+        } else if !self
+            .trial
+            .as_ref()
+            .map_or(self.settings.toured, |t| t.toured)
+        {
             let ours =
                 (self.view.as_ref()).is_some_and(|v| self.hosted_running(&v.address).is_some());
             if ours {
@@ -218,8 +221,7 @@ impl App {
         if go {
             self.start_tour();
         } else if later {
-            self.settings.toured = true;
-            self.settings.save();
+            self.tour_seen();
         }
     }
 

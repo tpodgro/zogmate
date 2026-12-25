@@ -61,6 +61,7 @@ pub fn item(ui: &mut egui::Ui, icon: &str, label: &str) -> egui::Response {
 /// Une ligne de menu, assez haute pour ne pas se tromper.
 pub fn line(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
     ui.spacing_mut().button_padding.x = 12.0;
+    ui.spacing_mut().item_spacing.y = 2.0;
     let b = egui::Button::new(text)
         .corner_radius(12)
         .min_size(egui::vec2(0.0, 36.0));

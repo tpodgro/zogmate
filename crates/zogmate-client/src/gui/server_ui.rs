@@ -5,7 +5,7 @@ use super::form::{self, Btn, Foot, Page, Section};
 use super::i18n::{self, tr};
 use super::rules::{self, Extra};
 use super::theme::{self, bold, pal};
-use super::{App, ServerView, emoji, extras, fmt_time, icons, look, tinted};
+use super::{App, ServerView, emoji, extras, fmt_time, icons, look};
 use eframe::egui::{self, Color32, RichText};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -830,7 +830,8 @@ fn role_chip(ui: &mut egui::Ui, name: &str, color: Color32, on: bool) -> bool {
     let b = egui::Button::new(job)
         .corner_radius(20)
         .min_size(egui::vec2(0.0, 40.0));
-    tinted(ui, true, if on { p.hover } else { p.panel }, b).clicked()
+    let b = if on { b.fill(p.hover) } else { b };
+    ui.add(b).clicked()
 }
 
 /// Nom, couleur, et suppression du rôle affiché.
@@ -1333,7 +1334,7 @@ impl App {
                                 let label = if edit.deleting {
                                     tr("Confirmer la suppression")
                                 } else {
-                                    tr("Supprimer…")
+                                    tr("Supprimer")
                                 };
                                 if Btn::remove(label).icon(icons::DELETE).small().show(ui) {
                                     if edit.deleting {

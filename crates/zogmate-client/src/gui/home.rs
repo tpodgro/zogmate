@@ -94,7 +94,7 @@ impl App {
                 form::sheet(ui, "accueil", 760.0, |ui| {
                     if self.connecting {
                         let text = tr("Connexion…");
-                        stop = form::banner(ui, form::Note::Plain, "", text, tr("Annuler"));
+                        stop = form::banner(ui, "", text, tr("Annuler"));
                         ui.add_space(12.0);
                     } else if let Some(err) = &self.connect_error {
                         egui::Frame::new()
@@ -412,7 +412,7 @@ impl App {
             }
         };
         entry(ui, icons::JOIN, tr("Rejoindre"), Ask::Join(i));
-        entry(ui, icons::EDIT, tr("Modifier…"), Ask::Edit(i));
+        entry(ui, icons::EDIT, tr("Modifier"), Ask::Edit(i));
         let (icon, label) = if favorite {
             (icons::STAR, tr("Retirer des favoris"))
         } else {

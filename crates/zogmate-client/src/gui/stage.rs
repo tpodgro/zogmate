@@ -225,9 +225,6 @@ struct Picker {
     change: bool,
 }
 
-pub(super) const VOICES_HINT: &str = "Les personnes de ton canal, elles, t'entendent déjà. Elles sont prévenues que leur voix \
-     part aussi.";
-
 /// Le son de l'ordinateur ne se capture pour l'instant que sous Windows
 /// (la mire de test a son propre son, pour les essais).
 fn sound_available(source: Option<Source>) -> bool {

@@ -1,7 +1,7 @@
 //! Le lobby d'essai : on découvre l'interface seul, sans serveur ni micro. Une
 //! petite bande imaginaire parle, bouge et répond ; rien ne sort de ce PC.
 
-use super::form::{self, Btn, Note};
+use super::form::{self, Btn};
 use super::i18n::tr;
 use super::welcome::Welcome;
 use super::{App, Page, icons};
@@ -24,6 +24,7 @@ pub(super) struct Trial {
     line: usize,
     said: Instant,
     messages: u64,
+    pub(super) toured: bool,
 }
 
 /// (numéro, nom, identité) : l'identité donne sa silhouette et sa couleur.
@@ -84,6 +85,7 @@ impl App {
             line: 0,
             said: Instant::now(),
             messages: 0,
+            toured: false,
         });
         self.form_server = ADDRESS.into();
         let nick = self.settings.nickname.trim().to_string();
@@ -142,10 +144,23 @@ impl App {
         self.page = Page::Server;
     }
 
+    /// La visite faite ici ne compte pas : chez soi, elle a deux étapes de plus.
+    pub(super) fn tour_seen(&mut self) {
+        match &mut self.trial {
+            Some(trial) => trial.toured = true,
+            None => {
+                self.settings.toured = true;
+                self.settings.save();
+            }
+        }
+    }
+
     pub(super) fn end_trial(&mut self) {
         self.trial = None;
         self.form_server.clear();
         self.disconnect();
+        let held = &self.controls.held;
+        held.store(false, std::sync::atomic::Ordering::Relaxed);
         self.page = Page::Home;
     }
 
@@ -222,7 +237,7 @@ impl App {
             return;
         }
         let text = tr("Démonstration : personne ne t'entend.");
-        let make = form::banner(ui, Note::Plain, icons::INFO, text, tr("Créer mon serveur"));
+        let make = form::banner(ui, icons::INFO, text, tr("Créer mon serveur"));
         if make {
             self.end_trial();
             self.welcome = Some(Welcome::host());
@@ -232,12 +247,8 @@ impl App {
 
     /// Pour en sortir : un bouton sous les canaux.
     pub(super) fn ui_trial_exit(&mut self, ui: &mut egui::Ui) {
-        if self.trial.is_some()
-            && Btn::plain(tr("Quitter la démonstration"))
-                .small()
-                .wide()
-                .show(ui)
-        {
+        let leave = Btn::plain(tr("Quitter la démonstration"));
+        if leave.icon(icons::LEAVE).small().wide().show(ui) {
             self.end_trial();
         }
     }

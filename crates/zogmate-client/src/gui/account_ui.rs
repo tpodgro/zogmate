@@ -477,7 +477,7 @@ impl App {
         let strong = self.account.password.chars().count() >= 8;
         ui.horizontal(|ui| {
             if ui
-                .add_enabled(strong, egui::Button::new(tr("Exporter mon compte…")))
+                .add_enabled(strong, egui::Button::new(tr("Exporter mon compte")))
                 .clicked()
                 && let Some(path) = rfd::FileDialog::new()
                     .set_file_name("mon-compte.zogmate")
@@ -499,7 +499,7 @@ impl App {
             if ui
                 .add_enabled(
                     !self.account.password.is_empty(),
-                    egui::Button::new(tr("Importer un fichier de compte…")),
+                    egui::Button::new(tr("Importer un fichier de compte")),
                 )
                 .clicked()
                 && let Some(path) = rfd::FileDialog::new()

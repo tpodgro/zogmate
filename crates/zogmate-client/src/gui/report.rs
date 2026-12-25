@@ -308,7 +308,7 @@ impl App {
                     false,
                 ));
             }
-            let label = icons::text(icons::DOWNLOAD, tr("Enregistrer dans un fichier…"));
+            let label = icons::text(icons::DOWNLOAD, tr("Enregistrer dans un fichier"));
             if ui.button(label).clicked()
                 && let Some(path) = rfd::FileDialog::new()
                     .set_file_name("rapport-zogmate.txt")

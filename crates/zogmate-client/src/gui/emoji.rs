@@ -843,7 +843,7 @@ pub fn entry(
                 laid = Some(l);
                 galley
             };
-            let width = (ui.available_width() - BUTTON - 6.0).max(40.0);
+            let width = (ui.available_width() - BUTTON - 36.0).max(40.0);
             let edit = if rows > 1 {
                 egui::TextEdit::multiline(value).desired_rows(rows)
             } else {
@@ -854,7 +854,7 @@ pub fn entry(
                 .char_limit(limit)
                 .hint_text(hint)
                 .frame(false)
-                .margin(egui::vec2(8.0, 6.0))
+                .margin(egui::vec2(14.0, 13.0))
                 .desired_width(width)
                 .layouter(&mut layouter)
                 .show(ui);
@@ -863,10 +863,14 @@ pub fn entry(
             }
             let mut response = out.response;
             // Le bouton reste collé au bord droit, quelle que soit la saisie.
-            let rest = egui::vec2(ui.available_width(), BUTTON);
+            let line = egui::TextStyle::Body.resolve(ui.style()).size;
+            let height =
+                (ui.fonts(|f| f.row_height(&egui::FontId::proportional(line))) + 26.0).max(BUTTON);
+            let rest = egui::vec2(ui.available_width().max(BUTTON + 6.0), height);
             let right = egui::Layout::right_to_left(egui::Align::Center);
             let chosen = ui
                 .allocate_ui_with_layout(rest, right, |ui| {
+                    ui.add_space(6.0);
                     picker_button(
                         ui,
                         &mut *picker.lock().ok()?,
@@ -902,7 +906,7 @@ pub fn entry(
         back,
         egui::Shape::Rect(egui::epaint::RectShape::new(
             inner.rect,
-            8.0,
+            14.0,
             p.rail,
             stroke,
             egui::StrokeKind::Inside,
