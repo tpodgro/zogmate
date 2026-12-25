@@ -733,6 +733,7 @@ function writeReport() {
     ['Langue', `${LANG} (${navigator.language})`],
     ['Son', audio ? `${audio.state}, ${audio.sampleRate} Hz` : 'pas démarré'],
     ['Micro', `${mic ? 'ouvert' : 'fermé'}, ${s.mode}, seuil ${s.threshold} dB, bruit ${yes(s.denoise !== false)}, écho ${yes(s.echo !== false)}`],
+    ['État du vocal', checkReport()],
     ['Serveur', S.ws ? `connecté, ${S.clients.size} personnes, ${S.channels.size} canaux` : 'non connecté'],
     ['Paquets de voix', `${LOG.sent} envoyés, ${LOG.heard} reçus, ${LOG.lost} perdus`],
     ['Partage', `${share ? (share.alone ? 'caméra' : 'écran') : 'aucun'}, ${s.shareHeight} lignes, ${s.shareFps} images/s`],
@@ -781,15 +782,17 @@ const PREF_PAGES = {
       ptt.onkeydown = (e) => { if (e.key === 'Tab' || e.key === 'Escape') return; e.preventDefault(); e.stopPropagation(); setPref('pttKey', keyName(e)); ptt.value = showCombo(s.pttKey); renderButtons(); };
       deskRow(g, tr('Touche pour parler'), tr('Clique, puis appuie sur la touche. La page doit être au premier plan'), ptt);
     }
+    if (!ANDROID) micPick(g);
     deskSlide(g, tr('Volume de mon micro'), tr('0 : tel que ton appareil le donne'), s.micGain || 0, [-15, 30], tr(' dB'), (v) => { setPref('micGain', v); applyMicGain(); }, 0.5);
     deskRow(g, tr('Test et réglage du micro'), tr("Écoute-toi en direct et ajuste l'activation de ta voix"), deskButton(tr('Régler mon micro'), 'mic', () => { desk.close(); openCalibration(); }));
     const t = deskGroup(box, tr('Traitement de ma voix'));
-    const remake = (key) => async (v) => { setPref(key, v); if (mic) { stopMic(); await startMic(); renderButtons(); } };
+    const remake = (key) => async (v) => { setPref(key, v); if (mic) { stopMic(); if (!(await startMic())) { S.muted = true; pushState(); } renderButtons(); } };
     deskToggle(t, tr('Éliminer le bruit de fond'), tr('Clavier, ventilateur, souffle. Fait par ton navigateur'), s.denoise !== false, remake('denoise'));
     deskToggle(t, tr("Annuler l'écho"), tr('Retire de ton micro les voix que jouent tes haut-parleurs'), s.echo !== false, remake('echo'));
     deskToggle(t, tr('Baisser les autres quand je parle'), tr("Utile sur haut-parleurs, si on s'entend encore chez toi"), !!s.duck, (v) => { setPref('duck', v); duck(); }, { redraw: true });
     if (s.duck) deskSlide(t, tr('De combien'), '', s.duckDb || 10, [3, 30], tr(' dB'), (v) => { setPref('duckDb', v); duck(); });
     const o = deskGroup(box, tr('Entendre les autres'));
+    deskRow(o, tr('Vérifier le son'), tr("Joue un petit son : si tu ne l'entends pas, regarde le volume et la sortie de ton appareil"), deskButton(tr('Jouer un son'), 'volume', testSound));
     const vol = (key) => (v) => { setPref(key, v); applyVolumes(); };
     deskSlide(o, tr('Volume général'), '', s.volume, [0, 200], ' %', vol('volume'));
     deskSlide(o, tr('Volume des voix'), tr("Toutes les personnes d'un coup, sans toucher au son des partages d'écran"), s.voices, [0, 200], ' %', vol('voices'));

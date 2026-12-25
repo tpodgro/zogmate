@@ -25,7 +25,7 @@
     <label>Ton pseudo<input id="nick" maxlength="32" autocomplete="nickname" required></label>
     <label id="password-row" hidden>Mot de passe du serveur<input id="password" type="password" autocomplete="off"></label>
     <button type="button" id="password-show" class="link small">J'ai un mot de passe</button>
-    <p id="mic-note" class="small" hidden>Ton navigateur va te demander le micro : choisis « Autoriser » pour qu'on t'entende.</p>
+    <p id="mic-note" class="small" hidden></p>
     <button class="primary big" type="submit">Entrer</button>
     <p id="login-error" class="error" role="alert" hidden></p>
     <p class="muted small">Ton identité est liée à ce navigateur : aucun compte à créer.</p>
@@ -166,6 +166,7 @@
   </div>
 </div>
 
+<div id="voice-check" role="status" hidden></div>
 <div id="bubble" role="button" tabindex="0" hidden><canvas id="bubble-screen" width="176" height="176"></canvas></div>
 <div id="self" hidden><video id="self-video" muted playsinline></video><button type="button" id="self-stop" title="Arrêter la caméra"></button><button type="button" id="self-flip"></button></div>
 <div id="scrim" hidden></div>
@@ -182,6 +183,7 @@
 <script src="scene.js"></script>
 <script src="app.js"></script>
 <script src="clip.js"></script>
+<script src="check.js"></script>
 <script src="desk.js"></script>
 <script src="tour.js"></script>
 </body>

@@ -821,3 +821,12 @@ html.phone #viewer-dock, html.phone #viewer-big { display: none; }
 .modal .ending { justify-content: flex-end; }
 input:not([type=checkbox]):not([type=range]):not([type=color]):focus-visible, textarea:focus-visible, select:focus-visible { outline: none; }
 .pk-search:focus-within { box-shadow: inset 0 0 0 2px var(--focus); } .pk-search input:focus { box-shadow: none; }
+
+/* Vérification du vocal : la ligne d'alerte et la fenêtre du micro. */
+#voice-check { position: fixed; z-index: 26; top: calc(66px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); width: max-content; max-width: min(540px, calc(100vw - 20px)); display: flex; align-items: center; gap: 12px; padding: 9px 10px 9px 16px; border-radius: 18px; background: var(--float); color: var(--strong); box-shadow: var(--shadow-big), inset 0 0 0 1.5px var(--accent); }
+#voice-check .ic { color: var(--accent-text); } #voice-check button { flex: none; }
+.mic-card { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; } .mic-card p { margin: 0; } .mic-card .mic-round { margin: 4px; }
+.mic-card ol { margin: 0; padding: 14px 16px 14px 36px; display: grid; gap: 7px; align-self: stretch; text-align: left; background: var(--field); border-radius: 14px; }
+.mic-card details { align-self: stretch; } .mic-card summary { cursor: pointer; } .mic-card details ol { margin-top: 10px; }
+/* Dessiné par Chrome, qui refuse un texte peu lisible ou un bouton trop petit. */
+.mic-element { background: #ff502b; color: #141518; font: 700 16px Rubik, system-ui, sans-serif; padding: 12px 22px; border-radius: 99px; border: 0; cursor: pointer; }
