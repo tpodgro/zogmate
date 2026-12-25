@@ -287,18 +287,29 @@ function tagOf(identity) {
 }
 const utf8 = new TextEncoder();
 function hashName(name) { let h = 0; for (const b of utf8.encode(name)) h = (Math.imul(h, 31) + b) >>> 0; return h; }
-const NAME_COLORS = ['#6eaaff', '#78d296', '#f0b45a', '#e68296', '#b496f0', '#64d2d2', '#dcc86e', '#f0966e'];
 const avatarColor = (name) => FLAMES[hashName(name) % FLAMES.length];
 const lookOf = (identity) => (S.looks && S.looks.get(identity)) || {};
-const badgeColor = (name, look) => (look.badge != null ? hex(look.badge) : avatarColor(name));
+// Couleur choisie pour la flamme. Avant la 0.23, le pseudo avait la sienne : elle
+// sert à qui n'en avait pas donné à sa pastille.
+const flameColor = (look) => look.badge ?? look.name ?? null;
+const badgeColor = (name, look) => (flameColor(look) != null ? visible(flameColor(look)) : avatarColor(name));
 const hex = (n) => '#' + n.toString(16).padStart(6, '0');
 const luminance = (n) => [[16, 0.2126], [8, 0.7152], [0, 0.0722]].reduce((sum, [at, k]) => sum + k * (((n >> at) & 255) / 255) ** 2.2, 0);
+const toward = (color, to, k) => [16, 8, 0].reduce((n, at) => { const v = (color >> at) & 255; return n | (Math.round(v + (to - v) * k) << at); }, 0);
+// Une flamme reste visible partout, même choisie presque noire ou presque
+// blanche : même règle que `look.rs`.
+function visible(color) {
+  const l = luminance(color), good = (c) => luminance(c) >= 0.12 && luminance(c) <= 0.8;
+  if (good(color)) return hex(color);
+  for (let i = 1; i <= 12; i++) { const c = toward(color, l < 0.12 ? 255 : 0, i * 0.04); if (good(c)) return hex(c); }
+  return hex(color);
+}
 // Une couleur choisie par quelqu'un, éclaircie ou assombrie juste assez pour se
 // lire sur le fond de mon thème : même règle que `theme.rs`.
 function readable(color) {
   const light = isLight(), back = light ? 0.9 : 0.012, to = light ? 0 : 255;
   for (let i = 0; i <= 10; i++) {
-    const c = [16, 8, 0].reduce((n, at) => { const v = (color >> at) & 255; return n | (Math.round(v + (to - v) * i * 0.08) << at); }, 0), l = luminance(c);
+    const c = toward(color, to, i * 0.08), l = luminance(c);
     if ((Math.max(l, back) + 0.05) / (Math.min(l, back) + 0.05) >= 3.5) return hex(c);
   }
   return light ? '#000000' : '#ffffff';
@@ -308,11 +319,8 @@ function cleanMark(text) {
   text = [...text.trim()].slice(0, 16).join('');
   return /^[^\x00-\x7f\p{L}\p{N}]+$/u.test(text) && utf8.encode(text).length <= 32 ? text : [...text].slice(0, 2).join('').trim();
 }
-function nameColor(name, look = {}) {
-  if (look.name != null) return readable(look.name);
-  const c = NAME_COLORS[hashName(name) % 8];
-  return isLight() ? `color-mix(in srgb, ${c}, #000 45%)` : c;
-}
+// Le pseudo a la couleur de la flamme, lisible sur mon thème.
+const nameColor = (name, look = {}) => readable(parseInt(badgeColor(name, look).slice(1), 16));
 // Image du serveur dans la barre de gauche (ou ses initiales).
 function renderServerIcon() {
   const rail = $('rail-server');
@@ -5211,8 +5219,10 @@ function sendLook() {
   const me = S.clients.get(S.me), mine = S.look;
   if (!S.looks || !me || !mine.set) return;
   const known = lookOf(me.identity);
-  if (['name', 'badge'].every((k) => (known[k] ?? null) === mine[k]) && (known.mark || '') === mine.mark) return;
-  send({ SetLook: { name: mine.name, badge: mine.badge, mark: mine.mark } });
+  // Les versions d'avant la 0.23 lisent encore la couleur du pseudo.
+  const color = flameColor(mine);
+  if (['name', 'badge'].every((k) => (known[k] ?? null) === color) && (known.mark || '') === mine.mark) return;
+  send({ SetLook: { name: color, badge: color, mark: mine.mark } });
 }
 // Ma silhouette, si le serveur les connaît et n'a pas déjà la mienne.
 function sendShape() {

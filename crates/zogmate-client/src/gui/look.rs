@@ -1,5 +1,5 @@
-//! Apparence de chacun : l'icône de son rôle, la couleur de son pseudo, et la
-//! pastille qui remplace l'image de profil quand il n'y en a pas.
+//! Apparence de chacun : l'icône de son rôle, et sa flamme, dont la couleur est
+//! aussi celle de son pseudo.
 
 use super::flame::{self, Flame, Form, Gaze, Mood, Now, Pose};
 use super::i18n::tr;
@@ -31,18 +31,37 @@ fn packed(c: [u8; 3]) -> u32 {
     (u32::from(c[0]) << 16) | (u32::from(c[1]) << 8) | u32::from(c[2])
 }
 
-/// Couleur de la pastille de quelqu'un.
-pub fn badge_color(name: &str, look: Option<&Look>) -> Color32 {
-    let own = look.and_then(|l| l.badge);
-    own.map_or_else(|| super::avatar_color(name), rgb)
+/// Couleur choisie pour la flamme. Avant la 0.23, le pseudo avait la sienne :
+/// elle sert à qui n'en avait pas donné à sa pastille.
+fn chosen(look: Option<&Look>) -> Option<u32> {
+    look.and_then(|l| l.badge.or(l.name))
 }
 
-/// Couleur du pseudo de quelqu'un.
+/// Une flamme reste visible partout : une couleur presque noire est éclaircie,
+/// une couleur presque blanche est un peu assombrie. Même règle dans `app.js`.
+fn visible(c: Color32) -> Color32 {
+    let light = theme::luminance(c);
+    let toward = if light < 0.12 {
+        Color32::WHITE
+    } else if light > 0.8 {
+        Color32::BLACK
+    } else {
+        return c;
+    };
+    let steps = (1..=12).map(|i| theme::mix(c, toward, i as f32 * 0.04));
+    let good = |c: &Color32| (0.12..=0.8).contains(&theme::luminance(*c));
+    steps.into_iter().find(good).unwrap_or(c)
+}
+
+/// Couleur de la flamme de quelqu'un.
+pub fn badge_color(name: &str, look: Option<&Look>) -> Color32 {
+    let own = chosen(look);
+    own.map_or_else(|| super::avatar_color(name), |c| visible(rgb(c)))
+}
+
+/// Couleur du pseudo de quelqu'un : celle de sa flamme, lisible sur mon thème.
 pub fn name_color(name: &str, look: Option<&Look>) -> Color32 {
-    match look.and_then(|l| l.name) {
-        Some(c) => theme::readable(rgb(c)),
-        None => super::name_color(name),
-    }
+    theme::readable(badge_color(name, look))
 }
 
 /// Clé et silhouette de la flamme de quelqu'un.
@@ -280,20 +299,36 @@ fn emoji_grid(ui: &mut egui::Ui, key: &str) -> Option<&'static str> {
     emoji::panel(ui, &mut picker, &[], egui::vec2(324.0, 230.0))
 }
 
-/// Couleur au choix, avec de quoi revenir à l'automatique. Vrai si elle change.
-fn color_choice(ui: &mut egui::Ui, value: &mut Option<u32>, auto: Color32) -> bool {
-    let c = value.map_or(auto, rgb);
-    let mut parts = [c.r(), c.g(), c.b()];
-    let mut changed = false;
-    if ui.color_edit_button_srgb(&mut parts).changed() {
-        *value = Some(packed(parts));
-        changed = true;
+/// Une couleur de flamme à choisir, cerclée si c'est la mienne.
+fn swatch(ui: &mut egui::Ui, color: Option<Color32>, on: bool) -> egui::Response {
+    let (rect, r) = ui.allocate_exact_size(egui::Vec2::splat(44.0), egui::Sense::click());
+    let (p, center) = (pal(), rect.center());
+    match color {
+        Some(c) => {
+            ui.painter().circle_filled(center, 15.0, c);
+        }
+        None => {
+            // Toutes les teintes à la fois : la couleur est au choix.
+            let mut wheel = egui::Mesh::default();
+            wheel.colored_vertex(center, Color32::WHITE);
+            for i in 0..=48_u32 {
+                let turn = i as f32 / 48.0;
+                let at = center + egui::Vec2::angled(turn * std::f32::consts::TAU) * 15.0;
+                let hue = egui::ecolor::Hsva::new(turn % 1.0, 0.75, 0.95, 1.0);
+                wheel.colored_vertex(at, hue.into());
+                if i > 0 {
+                    wheel.add_triangle(0, i, i + 1);
+                }
+            }
+            ui.painter().add(wheel);
+        }
     }
-    if value.is_some() && ui.button(tr("Automatique")).clicked() {
-        *value = None;
-        changed = true;
+    if on || r.hovered() {
+        let ink = if on { p.strong } else { p.dim };
+        let ring = egui::Stroke::new(2.0_f32, ink);
+        ui.painter().circle_stroke(center, 19.0, ring);
     }
-    changed
+    r
 }
 
 impl App {
@@ -303,36 +338,35 @@ impl App {
         let nick = self.settings.nickname.clone();
         let look = &mut self.settings.look;
         let mut changed = false;
-        form::group(ui, tr("Mon apparence"), |ui| {
-            let hint = tr("Dans le tchat et sur ton profil, pour tout le monde");
-            form::row(ui, tr("Couleur de mon pseudo"), hint, 330.0, |ui| {
-                changed |= color_choice(ui, &mut look.name, super::name_color(&nick));
-                let shown = name_color(&nick, Some(look));
-                let width = (ui.available_width() - 6.0).max(20.0);
-                let laid = emoji::fit(ui, &nick, &theme::bold_font(14.5), shown, width);
-                let (rect, _) = ui.allocate_exact_size(laid.galley.size(), egui::Sense::hover());
-                ui.painter().galley(rect.min, laid.galley.clone(), shown);
-                laid.paint(ui, rect.min);
-            });
-        });
         ui.label(theme::title(tr("Ma flamme")));
+        form::note(ui, tr("Sa couleur est aussi celle de ton pseudo."));
         ui.horizontal(|ui| {
+            let now = badge_color(&nick, Some(look));
             for c in FLAMES {
-                let (rect, r) =
-                    ui.allocate_exact_size(egui::Vec2::splat(44.0), egui::Sense::click());
-                let now = badge_color(&nick, Some(look)) == c;
-                ui.painter().circle_filled(rect.center(), 15.0, c);
-                if now || r.hovered() {
-                    let ink = if now { p.strong } else { p.dim };
-                    let ring = egui::Stroke::new(2.0_f32, ink);
-                    ui.painter().circle_stroke(rect.center(), 19.0, ring);
-                }
-                if r.clicked() {
+                if swatch(ui, Some(c), now == c).clicked() {
                     look.badge = Some(packed([c.r(), c.g(), c.b()]));
                     changed = true;
                 }
             }
+            // La sienne, au bout des cinq autres.
+            let own = !FLAMES.contains(&now);
+            let more = swatch(ui, own.then_some(now), own).on_hover_text(tr("Une autre couleur"));
+            egui::Popup::menu(&more)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
+                    ui.spacing_mut().slider_width = 220.0;
+                    let mut c = chosen(Some(look)).map_or(now, rgb);
+                    let alpha = egui::color_picker::Alpha::Opaque;
+                    if egui::color_picker::color_picker_color32(ui, &mut c, alpha) {
+                        look.badge = Some(packed([c.r(), c.g(), c.b()]));
+                        changed = true;
+                    }
+                });
         });
+        if changed {
+            // Les versions d'avant la 0.23 lisent encore la couleur du pseudo.
+            look.name = look.badge;
+        }
         ui.add_space(6.0);
         let mut shape = self.settings.shape;
         let own = Form::natural(&self.my_identity);
@@ -412,14 +446,15 @@ impl App {
             self.send(ClientMsg::SetShape(self.settings.shape));
         }
         let mine = &self.settings.look;
+        let color = chosen(Some(mine));
         let known = looks.get(&self.my_identity);
         let same = known.map_or(mine.is_empty(), |k| {
-            (k.name, k.badge, &k.mark) == (mine.name, mine.badge, &mine.mark)
+            (k.name, k.badge, &k.mark) == (color, color, &mine.mark)
         });
         if self.settings.look_set && !same {
             self.send(ClientMsg::SetLook {
-                name: mine.name,
-                badge: mine.badge,
+                name: color,
+                badge: color,
                 mark: mine.mark.clone(),
             });
         }

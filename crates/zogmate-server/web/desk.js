@@ -664,24 +664,21 @@ function lookPage(box, nick) {
     clearTimeout(lookTimer);
     lookTimer = setTimeout(sendLook, 500);
   };
-  const pick = (key, auto, label, hint, more) => {
-    const side = el('div', 'look-color'), input = el('input');
-    input.type = 'color'; input.value = look[key] != null ? hex(look[key]) : auto; input.setAttribute('aria-label', label);
-    input.oninput = () => { look[key] = parseInt(input.value.slice(1), 16); changed(); if (more) more.update(); };
-    input.onchange = () => drawDesk(true);
-    if (more) side.append(more.node);
-    if (look[key] != null) side.append(deskButton(tr('Automatique'), '', () => { look[key] = null; changed(); drawDesk(true); }));
-    side.append(input);
-    deskRow(g, label, hint, side, { wide: true });
-  };
   // Une des cinq couleurs de flamme, ou une autre.
   const me = S.clients.get(S.me) || {}, mine = badgeColor(nick, look), chips = el('div', 'flames');
   for (const color of FLAMES) {
     const b = el('button', mine === color ? 'on' : ''); b.type = 'button'; b.style.background = color; b.setAttribute('aria-label', color); b.setAttribute('aria-pressed', mine === color);
-    b.onclick = () => { look.badge = parseInt(color.slice(1), 16); changed(); drawDesk(true); };
+    b.onclick = () => { look.badge = look.name = parseInt(color.slice(1), 16); changed(); drawDesk(true); };
     chips.append(b);
   }
-  pick('badge', avatarColor(nick), tr('Couleur de ta flamme'), '', { node: chips, update() {} });
+  // La sienne, au bout des cinq autres.
+  const own = !FLAMES.includes(mine), more = el('label', own ? 'more on' : 'more'), input = el('input');
+  input.type = 'color'; input.value = flameColor(look) != null ? hex(flameColor(look)) : mine; input.setAttribute('aria-label', tr('Une autre couleur')); more.title = tr('Une autre couleur');
+  if (own) more.style.background = mine;
+  input.oninput = () => { look.badge = look.name = parseInt(input.value.slice(1), 16); more.style.background = badgeColor(nick, look); more.classList.add('on'); changed(); };
+  input.onchange = () => drawDesk(true);
+  more.append(input); chips.append(more);
+  deskRow(g, tr('Couleur de ta flamme'), tr('Celle de ton pseudo aussi'), chips, { wide: true });
   if (S.shapes) {
     const now = store.get('shape', null) ?? shapeOf(me.identity), list = el('div', 'shapes');
     for (let shape = 1; shape < HAIRS.length; shape++) {
@@ -693,9 +690,6 @@ function lookPage(box, nick) {
     deskRow(g, tr('Silhouette'), tr('Les autres la voient aussi'), now ? deskButton(tr('Automatique'), '', () => { store.set('shape', 0); sendShape(); drawDesk(true); }) : el('span'));
     g.append(list);
   }
-  const shown = el('span', 'strong clip', nick), paint = () => { shown.style.color = nameColor(nick, look); };
-  paint();
-  pick('name', NAME_COLORS[hashName(nick) % 8], tr('Couleur de mon pseudo'), tr('Dans le tchat et sur ton profil, pour tout le monde'), { node: shown, update: paint });
   if (!S.looks) deskNote(box, tr("Ce serveur ne montre pas encore les apparences : il faut qu'il passe à la 0.19."));
 }
 // Icônes possibles d'un rôle, puis tous les émojis.

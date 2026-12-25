@@ -66,8 +66,8 @@ complémentaires* puis *Exécuter quand même*.
   dans son profil. La flamme bouge avec la voix, et ses yeux disent si la
   personne écoute, parle, a coupé son micro ou son son, ou est inactive.
 - **Profils** : une image et un petit texte par personne. Un clic sur quelqu'un
-  ouvre sa carte, avec son temps de connexion et d'inactivité. La couleur de ton
-  pseudo se choisit aussi, et chaque rôle a son icône.
+  ouvre sa carte, avec son temps de connexion et d'inactivité. Ton pseudo prend
+  la couleur de ta flamme, et chaque rôle a son icône.
 - **Apparence** : sombre, claire, ou comme Windows.
 - **Visite guidée** : elle démarre quand tu crées ton premier serveur, et se
   propose à tes invités.
@@ -659,7 +659,7 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - Les droits précis, les canaux privés avec invités et exclus, les
   administrateurs de canal et « Rendre muet » demandent un serveur 0.18 ou plus
   récent.
-- L'icône des rôles, la couleur du pseudo et la pastille demandent un serveur
+- L'icône des rôles et la couleur de la flamme demandent un serveur
   0.19 ou plus récent. Le réglage du micro, les blocages, le halo et la
   reconnexion marchent avec tous les serveurs.
 - La silhouette de chacun et le lieu d'un canal demandent un serveur 0.23 ou plus
