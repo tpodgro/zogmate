@@ -662,6 +662,8 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - L'icône des rôles, la couleur du pseudo et la pastille demandent un serveur
   0.19 ou plus récent. Le réglage du micro, les blocages, le halo et la
   reconnexion marchent avec tous les serveurs.
+- La silhouette de chacun et le lieu d'un canal demandent un serveur 0.23 ou plus
+  récent pour être vus par les autres.
 - Le silence pendant un plein écran n'existe que dans l'application Windows :
   un navigateur ne voit pas les autres applications.
 - Un message éphémère disparaît du serveur et des écrans, mais personne ne
