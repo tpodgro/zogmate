@@ -78,6 +78,8 @@ mod stage;
 mod style_bar;
 #[path = "gui/theme.rs"]
 mod theme;
+#[path = "gui/tour.rs"]
+mod tour;
 #[path = "gui/tree.rs"]
 mod tree;
 #[path = "gui/trial.rs"]
@@ -92,6 +94,7 @@ mod viewer;
 mod welcome;
 
 use eframe::egui::{self, Color32, RichText};
+use form::Btn;
 use i18n::{te, tr};
 use look::Face;
 use settings::Settings;
@@ -101,6 +104,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use theme::{bold, pal};
+use tour::Spot;
 use tree::DragChannel;
 use zogmate_client::audio::{self, AudioOptions, Controls, TransmitMode};
 use zogmate_client::net;
@@ -602,6 +606,8 @@ struct App {
     port_help: Option<u16>,
     presence: home::Presence,
     trial: Option<trial::Trial>,
+    /// La visite guidée en cours.
+    tour: Option<tour::Tour>,
     extras: extras::Extras,
     calls: calls::Calls,
     /// Vidéo en cours de lecture dans le tchat.
@@ -780,6 +786,7 @@ impl App {
             port_help: None,
             presence: Default::default(),
             trial: None,
+            tour: None,
             extras: extras::Extras::default(),
             calls: calls::Calls::default(),
             video: None,
@@ -2371,6 +2378,7 @@ impl eframe::App for App {
         self.ui_call_banner(ctx);
         self.ui_calibration(ctx);
         self.ui_port_help(ctx);
+        self.ui_tour(ctx);
         self.close_tick(ctx);
         self.ui_update_countdown(ctx);
         self.ui_toasts(ctx);
@@ -2692,7 +2700,10 @@ impl App {
                 .width_range(280.0..=spare.clamp(280.0, 560.0))
                 .show_separator_line(false)
                 .frame(egui::Frame::new().fill(p.panel))
-                .show(ctx, |ui| self.ui_side(ui));
+                .show(ctx, |ui| {
+                    tour::mark(ctx, Spot::Side, ui.max_rect());
+                    self.ui_side(ui);
+                });
         }
         let mut actions: Vec<Action> = Vec::new();
         egui::CentralPanel::default()
@@ -2792,6 +2803,9 @@ impl App {
             if unread > 0 && !open {
                 let at = r.rect.right_top() + egui::vec2(-7.0, 8.0);
                 rail_badge(ui, at, &unread.min(99).to_string(), p.accent);
+            }
+            if !open {
+                tour::mark(ui.ctx(), Spot::Side, r.rect);
             }
             toggle = r.clicked();
             if whole {
@@ -3096,6 +3110,7 @@ impl App {
                                         None,
                                         false,
                                     );
+                                    tour::mark(ui.ctx(), Spot::Server, r.rect);
                                     egui::Popup::menu(&r).show(|ui| self.server_menu(ui));
                                 },
                             );
@@ -3103,14 +3118,10 @@ impl App {
                         if !self.in_call() {
                             ui.add_space(4.0);
                             let ready = self.invite_address().is_some();
-                            let b = egui::Button::new(icons::text_sized(
-                                icons::PERSON_ADD,
-                                tr("Inviter des amis"),
-                                13.5,
-                                Some(p.text),
-                            ))
-                            .min_size(egui::vec2(ui.available_width(), 30.0));
-                            let r = tinted(ui, ready, p.raised, b)
+                            let b = Btn::plain(tr("Inviter des amis")).icon(icons::PERSON_ADD);
+                            let r = b.small().wide().enabled(ready).ui(ui);
+                            tour::mark(ui.ctx(), Spot::Invite, r.rect);
+                            let r = r
                                 .on_hover_text(tr("Copie un message prêt à envoyer à tes amis"))
                                 .on_disabled_hover_text(tr(
                                     "Encore un instant : Zogmate cherche l'adresse à donner à tes amis.",
@@ -3235,6 +3246,7 @@ impl App {
                     ui.ctx().request_repaint_after(Duration::from_millis(250));
                 }
                 let Some(v) = &self.view else { return };
+                tour::mark(ctx, Spot::Channels, ui.available_rect_before_wrap());
                 egui::Frame::new()
                     .inner_margin(egui::Margin::symmetric(8, 4))
                     .show(ui, |ui| {
@@ -3378,7 +3390,8 @@ impl App {
                 (icons::MIC, tr("Couper le micro"))
             };
             let tip = self.with_shortcut(tip, keys::Act::Mute);
-            if round_button(ui, icon, &tip, muted.then_some(p.red), size).clicked() {
+            let mic = round_button(ui, icon, &tip, muted.then_some(p.red), size);
+            if mic.clicked() {
                 actions.push(Action::ToggleMute);
             }
             let (icon, tip) = if deaf {
@@ -3387,7 +3400,9 @@ impl App {
                 (icons::HEADSET, tr("Couper le son (et le micro)"))
             };
             let tip = self.with_shortcut(tip, keys::Act::Deafen);
-            if round_button(ui, icon, &tip, deaf.then_some(p.red), size).clicked() {
+            let sound = round_button(ui, icon, &tip, deaf.then_some(p.red), size);
+            tour::mark(ui.ctx(), Spot::Voice, mic.rect.union(sound.rect));
+            if sound.clicked() {
                 actions.push(Action::ToggleDeaf);
             }
             if v.sharing || v.may_in(v.my_channel(), rights::SHARE) {
@@ -3397,7 +3412,9 @@ impl App {
                     (icons::SCREEN, tr("Partager ton écran avec le canal"))
                 };
                 let tip = self.with_shortcut(tip, keys::Act::Share);
-                if round_button(ui, icon, &tip, v.sharing.then_some(p.accent), size).clicked() {
+                let r = round_button(ui, icon, &tip, v.sharing.then_some(p.accent), size);
+                tour::mark(ui.ctx(), Spot::Share, r.rect);
+                if r.clicked() {
                     actions.push(Action::ToggleShare);
                 }
             }
@@ -3488,7 +3505,7 @@ impl App {
                     let plain = role == 0;
                     let ink = if plain { p.text } else { v.role_color(role) };
                     let tone = if plain { p.dim } else { ink };
-                    let font = egui::FontId::proportional(11.5);
+                    let font = egui::FontId::proportional(13.0);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 5.0;
                         let icon = v.role_icon(role);
@@ -4224,7 +4241,7 @@ impl App {
                                 Some(mine) => {
                                     ui.add(
                                         egui::Label::new(
-                                            RichText::new(&mine).monospace().size(12.0),
+                                            RichText::new(&mine).monospace().size(13.0),
                                         )
                                         .wrap_mode(egui::TextWrapMode::Wrap)
                                         .selectable(true),
@@ -4324,8 +4341,8 @@ impl App {
                         keep = false;
                     }
                 }
-                Dialog::WhisperKey { identity, name } => {
-                    keep = self.ui_person_key(ui, identity, name);
+                Dialog::WhisperKey { identity, .. } => {
+                    keep = self.ui_person_key(ui, identity);
                 }
                 Dialog::Poke {
                     client,
@@ -4765,7 +4782,7 @@ fn draw_attachment(
             rect.left_bottom() + egui::vec2(12.0, -10.0),
             egui::Align2::LEFT_BOTTOM,
             format!("{}  ·  {}", f.name, fmt_size(f.size)),
-            egui::FontId::proportional(12.0),
+            egui::FontId::proportional(13.0),
             Color32::from_gray(210),
         );
         let r = r.on_hover_text(tr("Lire la vidéo"));
@@ -5066,7 +5083,7 @@ fn choice(ui: &mut egui::Ui, icon: &str, title: &str, sub: &str, selected: bool)
         ui,
         at(10.0),
         sub,
-        egui::FontId::proportional(11.5),
+        egui::FontId::proportional(13.0),
         p.dim,
         room,
     );
@@ -5520,23 +5537,23 @@ fn person_row(
 ) -> egui::Response {
     let p = pal();
     let width = ui.available_width();
-    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 40.0), egui::Sense::click_and_drag());
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 48.0), egui::Sense::click_and_drag());
     if r.hovered() {
-        ui.painter().rect_filled(rect, 8.0, p.raised);
+        ui.painter().rect_filled(rect, 14.0, p.raised);
     }
     let center = egui::pos2(rect.left() + 22.0, rect.center().y);
     let dim = online == Some(false);
-    paint_avatar(ui, center, 15.0, name, face);
+    paint_avatar(ui, center, 17.0, name, face);
     if dim {
         let veil = p.panel.gamma_multiply(0.55);
-        ui.painter().circle_filled(center, 15.0, veil);
+        ui.painter().circle_filled(center, 17.0, veil);
     }
     if let Some(on) = online {
         let dot = center + egui::vec2(11.0, 11.0);
         ui.painter()
             .circle_filled(dot, 6.0, if r.hovered() { p.raised } else { p.panel });
         ui.painter()
-            .circle_filled(dot, 4.0, if on { p.green } else { p.dim });
+            .circle_filled(dot, 4.0, if on { theme::ONLINE } else { p.dim });
     }
     let mut right = rect.right() - 8.0;
     if friend {
@@ -5554,7 +5571,7 @@ fn person_row(
         ui,
         egui::pos2(left, rect.center().y - 8.0),
         name,
-        egui::FontId::proportional(14.0),
+        egui::FontId::proportional(15.0),
         if dim { p.dim } else { ink },
         right - left,
     );
@@ -5562,7 +5579,7 @@ fn person_row(
         ui,
         egui::pos2(left, rect.center().y + 9.0),
         sub,
-        egui::FontId::proportional(11.5),
+        egui::FontId::proportional(13.0),
         p.dim,
         right - left,
     );

@@ -273,7 +273,7 @@ impl App {
 
     pub(super) fn ui_account(&mut self, ui: &mut egui::Ui) {
         let p = pal();
-        let dim = |text: &str| RichText::new(text).color(p.dim).size(12.5);
+        let dim = |text: &str| RichText::new(text).color(p.dim).size(13.0);
         let tag = zogmate_proto::tag_of(&self.my_identity);
         ui.label(bold(format!("{}#{tag}", self.settings.nickname), 15.0));
         ui.label(dim(tr(

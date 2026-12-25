@@ -192,7 +192,7 @@ impl Moment {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             for day in DAYS {
-                let text = RichText::new(tr(day)).color(p.dim).size(11.0);
+                let text = RichText::new(tr(day)).color(p.dim).size(13.0);
                 ui.add_sized([CELL, 18.0], egui::Label::new(text));
             }
         });
@@ -331,7 +331,7 @@ impl Draft {
                 }
                 let count = format!("{} / {MAX_QUESTION}", question.chars().count());
                 ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
-                    ui.label(RichText::new(count).color(p.dim).size(11.0));
+                    ui.label(RichText::new(count).color(p.dim).size(13.0));
                 });
                 ui.label(bold(tr("Réponses"), 13.5));
                 let mut remove = None;
@@ -404,7 +404,7 @@ impl Draft {
                     end.pick(ui, "fin");
                     if end.secs() <= start.secs() {
                         let text = tr("La fin doit venir après le début.");
-                        ui.label(RichText::new(text).color(p.red).size(12.5));
+                        ui.label(RichText::new(text).color(p.red).size(13.0));
                     }
                 } else if icons::item(ui, icons::ADD, tr("Ajouter une heure de fin")).clicked() {
                     let mut later = *start;
@@ -507,7 +507,7 @@ fn show_poll(
         (false, true) => tr("Choisis une ou plusieurs réponses"),
         (false, false) => tr("Choisis une réponse"),
     };
-    ui.label(RichText::new(help).color(p.dim).size(12.0));
+    ui.label(RichText::new(help).color(p.dim).size(13.0));
     let total = card.voters();
     let best = card.votes.iter().map(|v| v.by.len()).max().unwrap_or(0);
     for (i, answer) in poll.answers.iter().enumerate() {
@@ -555,7 +555,7 @@ fn show_poll(
             egui::pos2(rect.right() - 12.0, y),
             egui::Align2::RIGHT_CENTER,
             format!("{percent} %"),
-            egui::FontId::proportional(12.5),
+            egui::FontId::proportional(13.0),
             if mine { p.strong } else { p.dim },
         );
         let left = if closed && !mine { 12.0 } else { 36.0 };
@@ -590,7 +590,7 @@ fn show_poll(
             let step = if left <= 60 { 1 } else { 20 };
             ui.ctx().request_repaint_after(Duration::from_secs(step));
         }
-        ui.label(RichText::new(text).color(p.dim).size(12.0));
+        ui.label(RichText::new(text).color(p.dim).size(13.0));
         if may_end && !closed {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let tip = tr("Plus personne ne pourra voter");
@@ -658,7 +658,7 @@ fn show_event(
             let text = when(event.start, event.end);
             ui.label(icons::text_sized(icons::RECENT, &text, 12.5, Some(p.text)));
             if let Some((text, color)) = state {
-                ui.label(bold(text, 12.5).color(color));
+                ui.label(bold(text, 13.0).color(color));
             }
             if !event.place.is_empty() {
                 ui.horizontal_top(|ui| {

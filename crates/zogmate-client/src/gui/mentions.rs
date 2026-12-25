@@ -294,7 +294,7 @@ impl Picker {
                         }
                         let bold = egui::FontFamily::Name("bold".into());
                         let bold = egui::FontId::new(14.0, bold);
-                        let small = egui::FontId::proportional(11.5);
+                        let small = egui::FontId::proportional(13.0);
                         let left = egui::pos2(rect.left() + 38.0, rect.center().y);
                         let right = egui::pos2(rect.right() - 90.0, rect.center().y);
                         let width = rect.width() - 136.0;

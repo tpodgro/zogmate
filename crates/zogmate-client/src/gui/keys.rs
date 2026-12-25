@@ -657,7 +657,7 @@ impl App {
     }
 
     /// Fenêtre « Touche pour chuchoter à… ». Renvoie faux quand c'est fini.
-    pub fn ui_person_key(&mut self, ui: &mut egui::Ui, identity: &str, name: &str) -> bool {
+    pub fn ui_person_key(&mut self, ui: &mut egui::Ui, identity: &str) -> bool {
         let mut keep = true;
         let key = self.settings.whisper_keys.iter();
         let key = key.clone().find(|k| k.identity == identity).map(|k| k.key);

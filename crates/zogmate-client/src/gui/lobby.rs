@@ -5,6 +5,7 @@
 use super::flame::{self, Flame, Form, Gaze, Mood, Now, Pose};
 use super::i18n::tr;
 use super::theme::{INK, ORANGE, bold_font, mix};
+use super::tour::{self, Spot};
 use super::{Action, App, ChatTab, ServerView, Settings, icons, look, profile, user_menu};
 use eframe::egui::{self, Color32, Mesh, Pos2, Rect, epaint::Vertex, pos2, vec2};
 use std::collections::{HashMap, HashSet};
@@ -638,10 +639,17 @@ fn clock() -> f32 {
     now.hour() as f32 + now.minute() as f32 / 60.0
 }
 
+/// Les lieux qu'on peut choisir chez soi, dans l'ordre du réglage.
+pub(super) fn place_names() -> Vec<&'static str> {
+    let all = NAMES.iter().map(|(_, name)| tr(name));
+    std::iter::once(tr("Celui du serveur")).chain(all).collect()
+}
+
 impl App {
     /// La scène, sur toute la place disponible.
     pub(super) fn ui_lobby(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let (area, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
+        tour::mark(ui.ctx(), Spot::Scene, area);
         let Some(v) = &self.view else { return };
         let ctx = ui.ctx().clone();
         let painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
@@ -948,6 +956,9 @@ impl App {
                 foot - vec2(0.0, size * 0.42),
                 vec2(size * 0.78, size * 0.95),
             );
+            if !is_me && !p.gone {
+                tour::mark(&ctx, Spot::Someone, body);
+            }
             let r = ui.interact(
                 body,
                 ui.id().with(("flamme", id)),

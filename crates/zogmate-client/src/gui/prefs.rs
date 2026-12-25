@@ -1,5 +1,5 @@
 //! Réglages personnels : une fenêtre à rubriques, tout s'applique aussitôt.
-use super::form::{self, Page, Section};
+use super::form::{self, Btn, Page, Section};
 use super::i18n::{self, tr};
 use super::theme::{self, pal};
 use super::{App, calibrate, icons, profile, update_ui};
@@ -7,12 +7,11 @@ use eframe::egui::{self, Color32, RichText};
 use std::sync::atomic::Ordering;
 use zogmate_client::audio::{self, TransmitMode};
 use zogmate_client::sounds::Sound;
-use zogmate_client::voice::Gate;
 use zogmate_proto::ClientMsg;
 
 pub const LOOK: usize = 0;
 const NOTICES: usize = 1;
-const VOICE: usize = 2;
+pub const VOICE: usize = 2;
 const SCREEN: usize = 3;
 pub const CHAT: usize = 4;
 const DEVICES: usize = 5;
@@ -32,7 +31,7 @@ fn sections() -> Vec<Section<'static>> {
     };
     vec![
         (
-            tr("Compte"),
+            tr("Moi"),
             vec![
                 page(
                     PROFILE,
@@ -90,7 +89,7 @@ fn sections() -> Vec<Section<'static>> {
                     LOOK,
                     icons::PALETTE,
                     tr("Apparence"),
-                    tr("La langue et les couleurs"),
+                    tr("Les couleurs, la langue et le lobby"),
                 ),
                 page(
                     NOTICES,
@@ -203,26 +202,7 @@ impl App {
             LOOK => self.look_page(ui, changed),
             NOTICES => self.sounds_page(ui, changed),
             VOICE => self.voice_page(ui, changed),
-            SCREEN => {
-                let s = &mut self.settings;
-                form::group(ui, "", |ui| {
-                    let heights = [(720, "720p"), (1080, "1080p"), (0, tr("Native"))];
-                    let hint = tr("Native : celle de ton écran, plus nette mais plus lourde");
-                    changed.any |=
-                        form::pick(ui, tr("Résolution"), hint, &mut s.share_height, &heights);
-                    let rates = [
-                        (5, "5"),
-                        (10, "10"),
-                        (15, "15"),
-                        (30, "30"),
-                        (45, "45"),
-                        (60, "60"),
-                    ];
-                    let hint = tr("Plus il y en a, plus c'est fluide et plus il faut de débit");
-                    changed.any |=
-                        form::pick(ui, tr("Images par seconde"), hint, &mut s.share_fps, &rates);
-                });
-            }
+            SCREEN => self.screen_page(ui, changed),
             CHAT => self.chat_page(ui, changed),
             CONTACTS => {
                 self.contacts_page(ui, changed);
@@ -245,22 +225,72 @@ impl App {
         }
     }
 
-    fn look_page(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
+    /// Trois qualités en clair, les chiffres dessous.
+    fn screen_page(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
         let s = &mut self.settings;
-        form::group(ui, "", |ui| {
-            let langs = [
-                ("auto".to_string(), tr("Comme Windows")),
-                ("fr".to_string(), "Français"),
-                ("en".to_string(), "English"),
-            ];
-            if form::pick(ui, tr("Langue"), "", &mut s.language, &langs) {
-                i18n::set(&s.language);
+        for (icon, name, hint, height, fps) in [
+            (
+                icons::GAMEPAD,
+                tr("Fluide"),
+                tr("720p, 60 images par seconde. Pour les jeux rapides."),
+                720,
+                60,
+            ),
+            (
+                icons::SCREEN,
+                tr("Nette"),
+                tr("1080p, 30 images par seconde. Convient presque toujours."),
+                1080,
+                30,
+            ),
+            (
+                icons::FULLSCREEN,
+                tr("Native"),
+                tr("La taille de ton écran. Demande une bonne connexion."),
+                0,
+                30,
+            ),
+        ] {
+            let on = (s.share_height, s.share_fps) == (height, fps);
+            if form::choice(ui, icon, name, hint, Some(on)) && !on {
+                (s.share_height, s.share_fps) = (height, fps);
                 changed.any = true;
             }
+            ui.add_space(4.0);
+        }
+        form::group(ui, "", |ui| {
+            changed.any |= form::toggle(
+                ui,
+                &mut s.share_audio,
+                tr("Partager aussi le son"),
+                tr("Tout le son du PC, sauf les voix de Zogmate"),
+            );
         });
-        ui.add_space(8.0);
-        ui.label(theme::bold(tr("Thème"), 13.5));
-        let gap = 10.0;
+        let more = tr("Choisir la résolution et les images par seconde");
+        form::fold(ui, "qualite", more, |ui| {
+            form::group(ui, "", |ui| {
+                let heights = [(720, "720p"), (1080, "1080p"), (0, tr("Native"))];
+                changed.any |= form::pick(ui, tr("Résolution"), "", &mut s.share_height, &heights);
+                let rates = [
+                    (5, "5"),
+                    (10, "10"),
+                    (15, "15"),
+                    (30, "30"),
+                    (45, "45"),
+                    (60, "60"),
+                ];
+                let hint = tr("Plus il y en a, plus c'est fluide et plus il faut de débit");
+                changed.any |=
+                    form::pick(ui, tr("Images par seconde"), hint, &mut s.share_fps, &rates);
+            });
+        });
+    }
+
+    fn look_page(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
+        let s = &mut self.settings;
+        ui.label(theme::title(tr("Thème")));
+        ui.add_space(4.0);
+        let gap = 14.0;
         let width = ((ui.available_width() - gap * 2.0) / 3.0).floor();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::Vec2::splat(gap);
@@ -279,6 +309,51 @@ impl App {
                 }
             }
         });
+        let mut tour = false;
+        let playing = self.view.is_some();
+        form::group(ui, tr("Application"), |ui| {
+            let langs = [
+                ("auto".to_string(), tr("Comme Windows")),
+                ("fr".to_string(), "Français"),
+                ("en".to_string(), "English"),
+            ];
+            if form::pick(ui, tr("Langue"), "", &mut s.language, &langs) {
+                i18n::set(&s.language);
+                changed.any = true;
+            }
+            let hint = tr("Seulement chez toi");
+            changed.any |= form::row(ui, tr("Lieu du lobby"), hint, 220.0, |ui| {
+                let names = super::lobby::place_names();
+                let now = names.get(s.lobby_place as usize).copied();
+                let mut moved = false;
+                egui::ComboBox::from_id_salt("lieu")
+                    .width(200.0)
+                    .selected_text(now.unwrap_or(names[0]))
+                    .show_ui(ui, |ui| {
+                        for (n, name) in names.iter().enumerate() {
+                            let r = ui.selectable_value(&mut s.lobby_place, n as u8, *name);
+                            moved |= r.changed();
+                        }
+                    });
+                moved
+            });
+            let lights = [(0, tr("Ton heure")), (1, tr("Jour")), (2, tr("Nuit"))];
+            let hint = tr("La lumière du lobby");
+            changed.any |= form::pick(ui, tr("Jour et nuit"), hint, &mut s.lobby_light, &lights);
+            changed.any |= form::toggle(ui, &mut s.calm, tr("Réduire les animations"), "");
+            let hint = if playing {
+                tr("Une minute")
+            } else {
+                tr("Une minute. Entre d'abord dans un lobby")
+            };
+            tour = form::row(ui, tr("Revoir la visite"), hint, 120.0, |ui| {
+                Btn::plain(tr("Lancer")).small().enabled(playing).show(ui)
+            });
+        });
+        if tour {
+            self.settings_open = false;
+            self.start_tour();
+        }
     }
 
     fn sounds_page(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
@@ -289,14 +364,7 @@ impl App {
             ui.add_enabled_ui(s.sounds, |ui| {
                 let slider = egui::Slider::new(&mut s.sound_volume, 0.1..=1.5)
                     .custom_formatter(|v, _| format!("{:.0} %", v * 100.0));
-                changed.any |= form::slide(ui, tr("Volume des sons"), "", slider);
-                changed.any |= form::toggle(
-                    ui,
-                    &mut s.sound_presence,
-                    tr("Arrivées et départs dans mon canal"),
-                    "",
-                );
-                changed.any |= form::toggle(ui, &mut s.sound_messages, tr("Nouveaux messages"), "");
+                changed.any |= form::slide(ui, tr("Volume"), "", slider);
                 changed.any |= form::toggle(
                     ui,
                     &mut s.sound_voice,
@@ -306,7 +374,29 @@ impl App {
             });
         });
         ui.add_enabled_ui(s.sounds, |ui| {
-            form::group(ui, tr("Aucun son de notification"), |ui| {
+            form::group(ui, tr("Quels sons"), |ui| {
+                let on = &mut s.sound_presence;
+                let label = tr("Arrivées et départs dans mon canal");
+                changed.any |= heard(
+                    ui,
+                    Some(on),
+                    label,
+                    Sound::Join,
+                    connected,
+                    &mut changed.preview,
+                );
+                let on = &mut s.sound_messages;
+                let label = tr("Nouveaux messages");
+                changed.any |= heard(
+                    ui,
+                    Some(on),
+                    label,
+                    Sound::Message,
+                    connected,
+                    &mut changed.preview,
+                );
+            });
+            form::group(ui, tr("Rester silencieux"), |ui| {
                 let label = tr("Quand j'ai coupé le son");
                 changed.any |= form::toggle(ui, &mut s.quiet_deaf, label, "");
                 let label = tr("Quand je partage mon écran");
@@ -322,32 +412,26 @@ impl App {
                 ui,
                 tr("Couper ou rouvrir ton micro et ton son garde sa confirmation sonore."),
             );
-        });
-        ui.add_space(8.0);
-        ui.label(theme::bold(tr("Écouter chaque son"), 13.5));
-        ui.add_enabled_ui(s.sounds && connected, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for (sound, label) in [
-                    (Sound::Join, tr("arrivée")),
-                    (Sound::Leave, tr("départ")),
-                    (Sound::Message, "message"),
-                    (Sound::Mention, tr("tag")),
-                    (Sound::Moved, tr("changement de canal")),
-                    (Sound::Mute, tr("micro coupé")),
-                    (Sound::Unmute, tr("micro activé")),
-                    (Sound::Deafen, tr("son coupé")),
-                    (Sound::Undeafen, tr("son activé")),
-                    (Sound::ShareStart, tr("partage d'écran")),
-                    (Sound::Friend, tr("ami")),
-                    (Sound::Poke, "poke"),
-                    (Sound::Ring, tr("appel")),
-                    (Sound::Connected, tr("connexion")),
-                    (Sound::Disconnected, tr("déconnexion")),
-                ] {
-                    if ui.button(label).clicked() {
-                        changed.preview = Some(sound);
+            form::fold(ui, "ecouter", tr("Écouter tous les sons"), |ui| {
+                form::group(ui, "", |ui| {
+                    for (sound, label) in [
+                        (Sound::Leave, tr("Départ")),
+                        (Sound::Mention, tr("On me mentionne")),
+                        (Sound::Moved, tr("Changement de canal")),
+                        (Sound::Mute, tr("Micro coupé")),
+                        (Sound::Unmute, tr("Micro ouvert")),
+                        (Sound::Deafen, tr("Son coupé")),
+                        (Sound::Undeafen, tr("Son remis")),
+                        (Sound::ShareStart, tr("Partage d'écran")),
+                        (Sound::Friend, tr("Un ami arrive")),
+                        (Sound::Poke, tr("Poke")),
+                        (Sound::Ring, tr("Appel")),
+                        (Sound::Connected, tr("Connexion")),
+                        (Sound::Disconnected, tr("Déconnexion")),
+                    ] {
+                        heard(ui, None, label, sound, connected, &mut changed.preview);
                     }
-                }
+                });
             });
         });
         if !connected {
@@ -358,80 +442,71 @@ impl App {
         }
     }
 
+    pub(super) fn on_voice_page(&self) -> bool {
+        self.settings_open && self.settings_tab == VOICE
+    }
+
     fn voice_page(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
+        ui.label(theme::title(tr("Mon micro")));
+        ui.add_space(4.0);
+        let tuning = self.calibrate.is_some();
+        if tuning {
+            self.ui_mic_desk(ui);
+        }
         let mut calibrate = false;
         let s = &mut self.settings;
-        form::group(ui, tr("Me faire entendre"), |ui| {
+        let next = tr("Pris en compte à la prochaine connexion");
+        form::group(ui, "", |ui| {
+            if let Some((inputs, _)) = &self.devices {
+                let hint = if tuning { "" } else { next };
+                changed.any |= form::row(ui, tr("Micro"), hint, 300.0, |ui| {
+                    let moved = super::device_combo(ui, "Micro", &mut s.input_device, inputs);
+                    calibrate |= moved && tuning;
+                    moved
+                });
+            }
+            if !tuning {
+                let hint = tr("Écoute-toi et vois quand ton micro s'ouvre");
+                calibrate |= form::row(ui, tr("On t'entend bien ?"), hint, 200.0, |ui| {
+                    Btn::main(tr("Régler mon micro")).small().show(ui)
+                });
+            }
             let modes = [
                 (TransmitMode::Vad, tr("Quand je parle")),
                 (TransmitMode::PushToTalk, tr("Avec une touche")),
                 (TransmitMode::Continuous, tr("Toujours")),
             ];
-            let hint = tr("Écoute-toi en direct et ajuste l'activation de ta voix");
-            calibrate |= form::row(ui, tr("Test et réglage du micro"), hint, 160.0, |ui| {
-                ui.button(tr("Régler mon micro")).clicked()
-            });
+            changed.any |= form::pick(ui, tr("Mon micro s'ouvre"), "", &mut s.mode, &modes);
             let slider = egui::Slider::new(&mut s.mic_gain, zogmate_client::mic::GAINS)
                 .step_by(0.5)
                 .suffix(tr(" dB"));
             let hint = tr("0 : tel que Windows le donne");
             changed.any |= form::slide(ui, tr("Volume de mon micro"), hint, slider);
-            changed.any |= form::pick(ui, tr("Mon micro s'ouvre"), "", &mut s.mode, &modes);
-            if s.mode == TransmitMode::Vad {
-                let hint = calibrate::gate_hint(s.gate);
-                let label = tr("Activation vocale");
-                changed.any |= form::pick(ui, label, hint, &mut s.gate, &calibrate::gates());
-                let level = self.controls.input_level_db.load(Ordering::Relaxed) as f32;
-                let open = self.controls.transmitting.load(Ordering::Relaxed);
-                let used = s.gate != Gate::Voice;
-                let hint = tr("Glisse le repère. Le niveau s'affiche une fois connecté");
-                changed.any |= form::row(ui, tr("Seuil de déclenchement"), hint, 270.0, |ui| {
-                    calibrate::threshold(ui, &mut s.vad_db, level, open, used, 262.0)
-                });
-            }
-        });
-        form::group(ui, tr("Traitement de ma voix"), |ui| {
             changed.any |= form::toggle(
                 ui,
                 &mut s.denoise,
                 tr("Éliminer le bruit de fond"),
                 tr("Ventilateur, souffle, rue. Calculé sur ton PC"),
             );
-            if s.denoise {
-                let slider = egui::Slider::new(&mut s.denoise_level, 10..=100).suffix(" %");
-                let hint = tr("À baisser si ta voix paraît étouffée");
-                changed.any |= form::slide(ui, tr("Force"), hint, slider);
-            }
             changed.any |= form::toggle(ui, &mut s.typing, tr("Atténuer la frappe au clavier"), "");
             changed.any |= form::toggle(
                 ui,
                 &mut s.echo,
                 tr("Annuler l'écho"),
-                tr("Retire de ton micro les voix que jouent tes haut-parleurs"),
+                tr("Retire les voix que jouent tes haut-parleurs"),
             );
-            changed.any |= form::toggle(
-                ui,
-                &mut s.duck,
-                tr("Baisser les autres quand je parle"),
-                tr("Utile sur haut-parleurs, si on s'entend encore chez toi"),
-            );
-            if s.duck {
-                let slider = egui::Slider::new(&mut s.duck_db, 3..=30).suffix(tr(" dB"));
-                changed.any |= form::slide(ui, tr("De combien"), "", slider);
-            }
         });
-        if calibrate {
-            self.open_calibration(false);
-        }
         if self.settings.mode == TransmitMode::PushToTalk {
             form::group(ui, "", |ui| self.ui_talk_key(ui));
         }
         let s = &mut self.settings;
-        form::group(ui, tr("Entendre les autres"), |ui| {
-            let slider = profile::percent(&mut s.volume, 2.0);
-            changed.any |= form::slide(ui, tr("Volume général"), "", slider);
-            let hint =
-                tr("Toutes les personnes d'un coup, sans toucher au son des partages d'écran");
+        form::group(ui, tr("Ce que j'entends"), |ui| {
+            if let Some((_, outputs)) = &self.devices {
+                changed.any |= form::row(ui, tr("Sortie"), next, 300.0, |ui| {
+                    super::device_combo(ui, "Sortie", &mut s.output_device, outputs)
+                });
+            }
+            let hint = tr("Sans toucher au son des partages d'écran");
             let slider = profile::percent(&mut s.voice_volume, 2.0);
             changed.any |= form::slide(ui, tr("Volume des voix"), hint, slider);
             changed.any |= form::toggle(
@@ -441,27 +516,44 @@ impl App {
                 tr("Baisse ceux qui sont trop forts et remonte ceux qu'on entend mal"),
             );
         });
-        form::group(ui, tr("Matériel et qualité"), |ui| {
-            if let Some((inputs, outputs)) = &self.devices {
-                let hint = tr("Pris en compte à la prochaine connexion");
-                for (label, value, names) in [
-                    (tr("Micro"), &mut s.input_device, inputs),
-                    (tr("Casque ou haut-parleurs"), &mut s.output_device, outputs),
-                ] {
-                    changed.any |= form::row(ui, label, hint, 300.0, |ui| {
-                        super::device_combo(ui, label, value, names)
-                    });
+        form::fold(ui, "voix-plus", tr("Réglages avancés"), |ui| {
+            form::group(ui, "", |ui| {
+                let slider = profile::percent(&mut s.volume, 2.0);
+                changed.any |= form::slide(ui, tr("Volume général"), "", slider);
+                if s.mode == TransmitMode::Vad {
+                    let hint = calibrate::gate_hint(s.gate);
+                    let label = tr("Ce qui ouvre le micro");
+                    changed.any |= form::pick(ui, label, hint, &mut s.gate, &calibrate::gates());
                 }
-            }
-            let rates = [
-                (24_000, "24"),
-                (48_000, "48"),
-                (64_000, "64"),
-                (96_000, "96"),
-            ];
-            let hint = tr("En kbit/s. 48 convient à la voix, 96 à la musique");
-            changed.any |= form::pick(ui, tr("Qualité de la voix"), hint, &mut s.bitrate, &rates);
+                if s.denoise {
+                    let slider = egui::Slider::new(&mut s.denoise_level, 10..=100).suffix(" %");
+                    let hint = tr("À baisser si ta voix paraît étouffée");
+                    changed.any |= form::slide(ui, tr("Force contre le bruit"), hint, slider);
+                }
+                changed.any |= form::toggle(
+                    ui,
+                    &mut s.duck,
+                    tr("Baisser les autres quand je parle"),
+                    tr("Utile sur haut-parleurs, si on s'entend encore chez toi"),
+                );
+                if s.duck {
+                    let slider = egui::Slider::new(&mut s.duck_db, 3..=30).suffix(tr(" dB"));
+                    changed.any |= form::slide(ui, tr("De combien"), "", slider);
+                }
+                let rates = [
+                    (24_000, "24"),
+                    (48_000, "48"),
+                    (64_000, "64"),
+                    (96_000, "96"),
+                ];
+                let hint = tr("En kbit/s. 48 convient à la voix, 96 à la musique");
+                let label = tr("Qualité de la voix");
+                changed.any |= form::pick(ui, label, hint, &mut s.bitrate, &rates);
+            });
         });
+        if calibrate {
+            self.open_calibration(false);
+        }
     }
 
     fn chat_page(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
@@ -531,14 +623,42 @@ impl App {
         });
         ui.label(
             RichText::new(status)
-                .color(if ok { pal().green } else { pal().dim })
-                .size(12.5),
+                .color(if ok { theme::ONLINE } else { pal().dim })
+                .size(13.0),
         );
         form::note(ui, tr("Pour appeler : accueil, double-clic sur un ami."));
     }
 }
 
-/// Un thème, montré en réduction.
+/// Un son : son bouton d'écoute, et son interrupteur s'il en a un.
+fn heard(
+    ui: &mut egui::Ui,
+    on: Option<&mut bool>,
+    label: &str,
+    sound: Sound,
+    ready: bool,
+    preview: &mut Option<Sound>,
+) -> bool {
+    form::row(ui, label, "", 120.0, |ui| {
+        let mut moved = false;
+        if let Some(on) = on {
+            let r = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
+                form::switch(ui, *on);
+            });
+            if r.response.clicked() {
+                *on = !*on;
+                moved = true;
+            }
+        }
+        ui.add_enabled_ui(ready, |ui| {
+            if icons::button(ui, icons::PLAY, tr("Écouter")).clicked() {
+                *preview = Some(sound);
+            }
+        });
+        moved
+    })
+}
+
 /// Une fenêtre en réduction. Avec deux thèmes, chacun en montre une moitié.
 fn theme_card(
     ui: &mut egui::Ui,

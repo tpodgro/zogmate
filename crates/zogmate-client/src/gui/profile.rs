@@ -439,7 +439,7 @@ impl App {
                         p.dim,
                     );
                     let at = egui::pos2(r.left() + 24.0, y);
-                    let font = egui::FontId::proportional(12.5);
+                    let font = egui::FontId::proportional(13.0);
                     emoji::paint_line(ui, at, text, font, p.text, r.width() - 24.0);
                 };
                 self.ui_twitch_card(ui, identity, here.map(|c| c.id), actions);
@@ -677,7 +677,7 @@ impl App {
         }
         let section = |ui: &mut egui::Ui, text: &str| {
             ui.add_space(10.0);
-            ui.label(RichText::new(text.to_uppercase()).color(p.dim).size(11.5));
+            ui.label(RichText::new(text.to_uppercase()).color(p.dim).size(13.0));
             ui.add_space(2.0);
         };
         match v.tab {
@@ -861,7 +861,7 @@ pub fn volume_slider(ui: &mut egui::Ui, volume: f32, width: f32) -> Option<f32> 
             .add(percent(&mut vol, 2.0).show_value(false))
             .on_hover_text(tr("Son volume, pour toi seulement"));
         let shown = format!("{:.0} %", vol * 100.0);
-        ui.label(RichText::new(shown).color(p.dim).size(12.5));
+        ui.label(RichText::new(shown).color(p.dim).size(13.0));
         r.changed()
     })
     .inner

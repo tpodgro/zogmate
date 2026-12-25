@@ -2,6 +2,7 @@
 //! aperçu du partage d'écran, réglages du serveur, barre de titre.
 
 use super::emoji;
+use super::form::Btn;
 use super::i18n::tr;
 use super::icons;
 use super::look::Face;
@@ -535,12 +536,13 @@ impl App {
             .show(ctx, |ui| {
                 egui::TopBottomPanel::top("friends_head")
                     .show_separator_line(false)
-                    .frame(egui::Frame::new().fill(p.panel).inner_margin(egui::Margin::symmetric(12, 10)))
+                    .exact_height(56.0)
+                    .frame(egui::Frame::new().fill(p.panel).inner_margin(egui::Margin { left: 18, right: 10, top: 0, bottom: 0 }))
                     .show_inside(ui, |ui| {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_centered(|ui| {
                             ui.label(bold(tr("Amis"), 16.0));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if tinted(ui, true, p.raised, egui::Button::new(icons::text(icons::ADD, tr("Ajouter"))))
+                                if Btn::plain(tr("Ajouter")).icon(icons::ADD).small().ui(ui)
                                     .on_hover_text(tr("Ajouter un ami avec son tag (PSEUDO#TAG)"))
                                     .clicked()
                                 {
@@ -603,75 +605,21 @@ impl App {
         if let Some(v) = &self.view {
             for id in &v.friend_requests {
                 let Some(c) = v.clients.get(id) else { continue };
-                ui.add_space(6.0);
-                egui::Frame::new()
-                    .fill(theme::mix(p.panel, p.accent, 0.18))
-                    .corner_radius(10)
-                    .inner_margin(10)
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.add(
-                            egui::Label::new(tf!(
-                                "{}#{} veut t'ajouter en ami.",
-                                c.nickname,
-                                zogmate_proto::tag_of(&c.identity)
-                            ))
-                            .wrap(),
-                        );
-                        ui.horizontal(|ui| {
-                            let ok =
-                                egui::Button::new(RichText::new(tr("Accepter")).color(theme::INK));
-                            if tinted(ui, true, p.accent, ok).clicked() {
-                                actions.push(Action::AnswerFriend(*id, true));
-                            }
-                            if ui.button(tr("Refuser")).clicked() {
-                                actions.push(Action::AnswerFriend(*id, false));
-                            }
-                        });
-                    });
+                if let Some(yes) = friend_ask(ui, &c.nickname, &c.identity) {
+                    actions.push(Action::AnswerFriend(*id, yes));
+                }
             }
         }
         // Demandes reçues grâce à mon code ami, sans serveur commun.
         for ask in &self.calls.asks {
-            ui.add_space(6.0);
-            egui::Frame::new()
-                .fill(theme::mix(p.panel, p.accent, 0.18))
-                .corner_radius(10)
-                .inner_margin(10)
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.add(
-                        egui::Label::new(tf!(
-                            "{}#{} veut t'ajouter en ami.",
-                            ask.name,
-                            zogmate_proto::tag_of(&ask.identity)
-                        ))
-                        .wrap(),
-                    );
-                    ui.horizontal(|ui| {
-                        let ok = egui::Button::new(RichText::new(tr("Accepter")).color(theme::INK));
-                        if tinted(ui, true, p.accent, ok).clicked() {
-                            actions.push(Action::AnswerAsk(ask.identity.clone(), true));
-                        }
-                        if ui.button(tr("Refuser")).clicked() {
-                            actions.push(Action::AnswerAsk(ask.identity.clone(), false));
-                        }
-                    });
-                });
+            if let Some(yes) = friend_ask(ui, &ask.name, &ask.identity) {
+                actions.push(Action::AnswerAsk(ask.identity.clone(), yes));
+            }
         }
         if self.settings.friends.is_empty() {
-            ui.add_space(10.0);
-            ui.add(
-                egui::Label::new(
-                    RichText::new(tr(
-                        "Pas encore d'amis. Clique sur ➕ et colle le code ami de quelqu'un, \
-                             ou sur un serveur fais un clic droit sur lui puis « Ajouter en ami \
-                             ».",
-                    ))
-                    .color(p.dim),
-                )
-                .wrap(),
-            );
+            ui.add_space((ui.available_height() / 2.0 - 90.0).max(12.0));
+            let hint = tr("Clique sur quelqu'un dans un lobby pour l'ajouter.");
+            super::home::nothing(ui, icons::PEOPLE, tr("Pas encore d'amis"), hint);
         }
         // En ligne sur ce serveur, puis les autres.
         let online: Vec<(&settings::Friend, Option<&ClientInfo>)> = self
@@ -689,11 +637,7 @@ impl App {
         let here = online.iter().filter(|(_, c)| c.is_some()).count();
         if here > 0 {
             ui.add_space(8.0);
-            ui.label(
-                RichText::new(tf!("EN LIGNE ICI · {}", here))
-                    .color(p.dim)
-                    .small(),
-            );
+            ui.label(theme::title(tf!("En ligne ici · {}", here)));
         }
         for (f, c) in online.iter().filter(|(_, c)| c.is_some()) {
             let (Some(c), Some(v)) = (c, &self.view) else {
@@ -705,7 +649,10 @@ impl App {
                 key => v.role_color(key),
             };
             let face = v.face(&c.identity);
-            let r = person_row(ui, &c.nickname, face, ink, &sub, true, Some(true));
+            let r = person_row(ui, &c.nickname, face, ink, &sub, false, Some(true));
+            if !self.in_call() && call_button(ui, &r, tr("Appeler")) {
+                actions.push(Action::Call(f.identity.clone()));
+            }
             if r.double_clicked() {
                 actions.push(Action::OpenDm(c.id));
             }
@@ -740,16 +687,9 @@ impl App {
         let away = online.len() - here;
         if away > 0 {
             ui.add_space(8.0);
-            let title = if connected {
-                tr("AILLEURS OU HORS LIGNE")
-            } else {
-                tr("AMIS")
-            };
-            ui.label(
-                RichText::new(tf!("{} · {}", title, away))
-                    .color(p.dim)
-                    .small(),
-            );
+            if connected {
+                ui.label(theme::title(tf!("Ailleurs ou hors ligne · {}", away)));
+            }
         }
         for (f, _) in online.iter().filter(|(_, c)| c.is_none()) {
             let sub = if f.last_server_name.is_empty() {
@@ -757,7 +697,18 @@ impl App {
             } else {
                 tf!("vu sur {} · {}", f.last_server_name, fmt_time(f.last_seen))
             };
-            let r = person_row(ui, &f.name, Face::default(), p.dim, &sub, true, Some(false));
+            let r = person_row(
+                ui,
+                &f.name,
+                Face::default(),
+                p.dim,
+                &sub,
+                false,
+                Some(false),
+            );
+            if call_button(ui, &r, call_label) {
+                actions.push(Action::Call(f.identity.clone()));
+            }
             let elsewhere = !f.last_server.is_empty()
                 && self
                     .view
@@ -863,3 +814,43 @@ pub(super) fn tint_titlebars() {
 
 #[cfg(not(windows))]
 pub(super) fn tint_titlebars() {}
+
+/// Le bouton d'appel au bout de la ligne d'un ami.
+fn call_button(ui: &mut egui::Ui, row: &egui::Response, tip: &str) -> bool {
+    let at = egui::pos2(row.rect.right() - 24.0, row.rect.center().y);
+    let rect = egui::Rect::from_center_size(at, egui::Vec2::splat(36.0));
+    let r = ui.interact(rect, row.id.with("appel"), egui::Sense::click());
+    if r.hovered() || r.has_focus() {
+        ui.painter().circle_filled(at, 18.0, pal().hover);
+    }
+    let ink = if r.hovered() { pal().strong } else { pal().dim };
+    icons::paint(ui.painter(), icons::CALL, at, 18.0, ink);
+    r.on_hover_text(tip)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
+/// « Untel veut t'ajouter en ami » : la réponse, quand on la donne.
+fn friend_ask(ui: &mut egui::Ui, name: &str, identity: &str) -> Option<bool> {
+    let mut answer = None;
+    ui.add_space(6.0);
+    egui::Frame::new()
+        .fill(pal().raised)
+        .corner_radius(18)
+        .inner_margin(14)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let tag = zogmate_proto::tag_of(identity);
+            ui.add(egui::Label::new(tf!("{}#{} veut t'ajouter en ami.", name, tag)).wrap());
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if Btn::main(tr("Accepter")).small().show(ui) {
+                    answer = Some(true);
+                }
+                if Btn::quiet(tr("Refuser")).small().show(ui) {
+                    answer = Some(false);
+                }
+            });
+        });
+    answer
+}

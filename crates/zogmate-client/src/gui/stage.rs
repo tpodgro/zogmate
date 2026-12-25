@@ -552,7 +552,7 @@ impl App {
                             .to_string(),
                     }
                 };
-                ui.label(RichText::new(hint).color(p.dim).size(12.5));
+                ui.label(RichText::new(hint).color(p.dim).size(13.0));
                 if can_voice {
                     ui.checkbox(
                         &mut picker.voices,
@@ -566,7 +566,7 @@ impl App {
                             h => format!("{h}p"),
                         }, self.settings.share_fps))
                     .color(p.dim)
-                    .size(12.5),
+                    .size(13.0),
                 );
                 let label = if picker.change { tr("Changer") } else { tr("Partager") };
                 if buttons(ui, label, chosen.is_some(), &mut keep) {
@@ -2202,7 +2202,7 @@ fn ui_camera_choice(
     } else {
         tr("Posée sur ton écran, dans le coin choisi : tout le monde voit la même image.")
     };
-    ui.label(RichText::new(hint).color(pal().dim).size(12.5));
+    ui.label(RichText::new(hint).color(pal().dim).size(13.0));
 }
 
 /// Carte d'un écran ou d'une fenêtre dans le choix du partage.
@@ -2268,7 +2268,7 @@ fn source_card(ui: &mut egui::Ui, item: &Item, selected: bool) -> egui::Response
     text(
         rect.min + egui::vec2(8.0, 147.0),
         &detail,
-        egui::FontId::proportional(12.0),
+        egui::FontId::proportional(13.0),
         p.dim,
     );
     r.on_hover_text(title)

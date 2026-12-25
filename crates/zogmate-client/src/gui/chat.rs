@@ -442,7 +442,7 @@ fn quote(ui: &mut egui::Ui, v: &ServerView, link: &MessageLink) -> egui::Respons
     };
     let left = rect.left() + 42.0;
     let room = rect.right() - left - 10.0;
-    let small = egui::FontId::proportional(11.5);
+    let small = egui::FontId::proportional(13.0);
     let body_font = egui::FontId::proportional(13.5);
     emoji::paint_line(
         ui,
@@ -1041,7 +1041,7 @@ impl App {
             egui::pos2(rect.right() - 12.0, y),
             egui::Align2::RIGHT_CENTER,
             count,
-            egui::FontId::proportional(11.5),
+            egui::FontId::proportional(13.0),
             p.dim,
         );
         emoji::paint_line(
@@ -1605,7 +1605,7 @@ impl App {
                                 }
                                 if v.edited.contains(&m.id) {
                                     ui.label(
-                                        RichText::new(tr("(modifié)")).color(p.dim).size(10.5),
+                                        RichText::new(tr("(modifié)")).color(p.dim).size(13.0),
                                     );
                                 }
                             }

@@ -416,7 +416,7 @@ impl Gifs {
         {
             self.search(&ctx, key, &wanted, found.next_multiple_of(giphy::PAGE));
         }
-        ui.label(RichText::new("Powered by GIPHY").color(p.dim).size(10.5));
+        ui.label(RichText::new("Powered by GIPHY").color(p.dim).size(13.0));
 
         // Téléchargements à lancer : aperçus, puis le GIF choisi.
         for url in wanted_images {
