@@ -46,7 +46,7 @@
     b.addEventListener('click', function () {
       document.querySelectorAll('.tabs button').forEach(function (o) { o.classList.remove('on'); });
       b.classList.add('on');
-      document.getElementById('shot').src = 'img/' + b.dataset.shot + '.png';
+      document.getElementById('shot').src = 'img/' + b.dataset.shot + '.webp';
       caption();
     });
   });

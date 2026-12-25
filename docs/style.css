@@ -108,7 +108,7 @@ button { font: inherit; }
 
 /* Le serveur Linux. */
 .linux { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 36px 64px; align-items: start; margin-top: 44px; }
-.terminal { padding: 28px; border-radius: 28px; background: #141518; color: #dcdde2; --surface: #2d2e34; --survol: #393a42; --fort: #fff; --texte: #dcdde2; --focus: #ff8a5c; }
+.terminal { padding: 28px; border-radius: 28px; background: #222327; color: #dcdde2; --surface: #2d2e34; --survol: #393a42; --fort: #fff; --texte: #dcdde2; --focus: #ff8a5c; }
 .terminal pre { margin-bottom: 20px; padding: 0; background: none; }
 .terminal pre code { font-size: 15px; line-height: 1.9; white-space: pre-wrap; }
 .linux ul { list-style: none; padding: 0; display: grid; gap: 24px; }
@@ -128,12 +128,6 @@ button { font: inherit; }
 .cles em { font-style: normal; color: var(--orange-texte); }
 .poids { align-content: center; color: var(--fort); font-size: clamp(96px, 14vw, 200px); line-height: 1; letter-spacing: -.03em; }
 .poids b { font-weight: 900; white-space: nowrap; }
-.cine { align-content: end; justify-items: stretch; }
-.ecran { position: relative; width: 84%; margin: 0 auto; }
-.ecran img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 16px; }
-.ecran em { position: absolute; left: 12px; top: 12px; padding: 3px 10px; border-radius: 99px; background: #ff8a5c; color: #141518; font: 700 13px/1.4 Rubik, sans-serif; }
-.public { display: flex; justify-content: center; gap: 5%; margin-top: -34px; position: relative; }
-.public .fl { width: 13%; }
 
 details { background: var(--carte); border-radius: 16px; margin-top: 10px; }
 summary { position: relative; cursor: pointer; padding: 18px 56px 18px 22px; color: var(--fort); font-weight: 500; font-size: 18px; list-style: none; border-radius: 16px; }
@@ -157,7 +151,8 @@ details p { padding: 0 22px 20px; max-width: 72ch; }
 
 .tabs { margin: 32px 0 18px; }
 .shot { border-radius: 22px; overflow: hidden; background: var(--panneau); }
-.shot img { width: 100%; }
+.shot img { width: 100%; aspect-ratio: 1366 / 768; object-fit: contain; }
+.extrait { border-radius: 22px; }
 .shot figcaption { padding: 16px 22px; color: var(--texte); }
 
 table { width: 100%; margin-top: 44px; border-collapse: separate; border-spacing: 0; font-size: 19px; }
@@ -231,7 +226,6 @@ footer { padding: 72px 0 40px; }
   .cles span { width: 100%; }
   .gestes li, .message, .terminal { padding: 24px; }
   .rangs .vue { min-height: 150px; }
-  .ecran { width: 100%; }
   .more .cards, .figures { grid-template-columns: minmax(0, 1fr); }
   .more .cards { padding-inline: 24px; }
   .more summary { padding-left: 24px; }

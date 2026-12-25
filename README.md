@@ -14,7 +14,7 @@
   <a href="https://tpodgro.github.io/zogmate/"><b>Site</b></a>
 </p>
 
-![Fenêtre principale](assets/screenshots/principal.png)
+![Le lobby : la bande autour du feu, les canaux à gauche, le tchat à droite](assets/screenshots/lobby.webp)
 
 ## En bref
 
@@ -33,13 +33,9 @@
 - **Très léger.** 8 Mo de mémoire pour un serveur de six personnes, voix et
   partage d'écran compris.
 
-| Canaux et discussion | Héberger son serveur | Depuis un navigateur |
+| Ton serveur | Partage d'écran | Depuis un navigateur |
 |---|---|---|
-| ![Canaux et discussion](assets/screenshots/accueil.png) | ![Hébergement](assets/screenshots/hebergement.png) | ![Client web](assets/screenshots/navigateur.png) |
-
-| Appel direct entre amis | Vidéo lue dans le tchat |
-|---|---|
-| ![Appel](assets/screenshots/appel.png) | ![Vidéo](assets/screenshots/video.png) |
+| ![Ton serveur](assets/screenshots/serveur.webp) | ![Partage d'écran](assets/screenshots/partage-ecran.webp) | ![Version web](assets/screenshots/navigateur.webp) |
 
 **Aller à :** [Installer](#installer-windows) · [Toutes les fonctions](#toutes-les-fonctions) · [Héberger un serveur](#héberger-un-serveur) · [Rôles](#rôles) · [Sécurité](#sécurité) · [Compiler](#compiler) · [Limites connues](#état-et-limites-connues)
 
@@ -223,8 +219,8 @@ complémentaires* puis *Exécuter quand même*.
 <details>
 <summary><b>Les amis, les serveurs et les appareils</b></summary>
 
-- **Héberger depuis l'application** : un onglet dédié démarre le serveur sur ton
-  PC, ouvre le port, affiche l'invitation à partager et qui est connecté. Il ne
+- **Héberger depuis l'application** : la page « Mon serveur » démarre le serveur sur ton
+  PC, ouvre le port, affiche l'invitation à partager et qui est là. Il ne
   démarre que si tu le demandes. Tu peux en héberger plusieurs, chacun avec son
   port, ses salons et ses membres, et supprimer ceux qui ne servent plus.
 - **Appels directs** : double-clique sur un ami pour l'appeler sans passer par un
@@ -283,15 +279,15 @@ complémentaires* puis *Exécuter quand même*.
 ### Sur ton PC Windows
 
 1. Au premier lancement, choisis **Je crée mon serveur**. Plus tard, c'est
-   l'icône **Héberger** (en bas de la barre de gauche), puis **Démarrer le
+   l'icône **Mon serveur** (en bas de la barre de gauche), puis **Allumer mon
    serveur**. Tu y es administrateur d'office.
 2. Clique sur **Copier l'invitation** et envoie-la à tes amis : ils la collent
    telle quelle dans Zogmate. Elle contient le nom du serveur (du type
    `TonServeur#K7QF2M9XTB`) ; l'adresse et le lien pour les navigateurs sont
-   sous « Autres façons de se connecter ». Le port est ouvert automatiquement
-   sur ta box.
-3. **Ouvrir mon serveur** t'y ramène depuis cet onglet.
-   **Personnaliser** ouvre les paramètres (rôles, permissions, règlement).
+   sous « Autres façons d'entrer ». Le port est ouvert automatiquement sur ta
+   box.
+3. **Aller dans le lobby** t'y ramène depuis cette page. **Personnaliser** ouvre
+   les paramètres (rôles, permissions, règlement).
 
 Le serveur tourne dans l'application, sans fenêtre de terminal, tant que
 Zogmate reste ouvert. Il est ajouté à tes favoris : au prochain lancement,
