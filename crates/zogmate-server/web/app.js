@@ -73,7 +73,7 @@ const roleOrder = () => {
   const added = (base) => S.customRoles.filter((r) => r.base === base).map((r) => r.id);
   return [2, ...added('Moderator'), 1, ...added('Member'), 0];
 };
-const THEMES = [['zogmate', 'Zogmate'], ['zog', tr('Nuit bleue')], ['ardoise', tr('Ardoise')], ['marine', tr('Marine')], ['carbone', tr('Carbone')], ['aurore', tr('Aurore')], ['clair', tr('Clair')]];
+const THEMES = [['zogmate', tr('Sombre')], ['clair', tr('Clair')], ['systeme', tr('Comme ton appareil')]];
 
 const S = {
   ws: null, token: '', me: 0, identity: '', closing: false, serverName: '',
@@ -94,7 +94,10 @@ const S = {
   older: new Map(), canSearch: false, find: { text: '', here: false, sent: null, results: [], more: false },
   settings: Object.assign({ mode: 'vad', threshold: -45, pttKey: 'F9', volume: 100, voices: 100, shareVolume: 100, shareHeight: 1080, shareFps: 15, sounds: true, pokes: true, theme: 'zogmate' }, store.get('settings', {})),
   friends: store.get('friends', {}), userVolume: store.get('userVolume', {}),
-  showPeople: store.get('showPeople', innerWidth > 1000), sideInfo: store.get('sideInfo', false), peopleTab: 'members',
+  // Panneau de droite : 'chat', 'members', 'info', ou fermé. Au téléphone, `peopleOver`.
+  panel: store.get('panel', innerWidth > 900 ? 'chat' : ''), sideInfo: false, peopleTab: 'members',
+  // Lieux choisis pour les canaux et silhouettes choisies (`null` : serveur d'avant la 0.23), force de chaque voix.
+  places: null, shapes: null, levels: new Map(),
   // Profils par identité, présence, descriptions des canaux (`social` : le serveur les connaît).
   profiles: new Map(), presence: new Map(), abouts: new Map(), rules: '', social: false,
   // Qui regarde chaque partage d'écran.
@@ -284,9 +287,8 @@ function tagOf(identity) {
 }
 const utf8 = new TextEncoder();
 function hashName(name) { let h = 0; for (const b of utf8.encode(name)) h = (Math.imul(h, 31) + b) >>> 0; return h; }
-const AVATAR_COLORS = ['#407cdc', '#2ea064', '#d68a28', '#d05674', '#8664d6', '#229ea8', '#b29628', '#d86a42'];
 const NAME_COLORS = ['#6eaaff', '#78d296', '#f0b45a', '#e68296', '#b496f0', '#64d2d2', '#dcc86e', '#f0966e'];
-const avatarColor = (name) => AVATAR_COLORS[hashName(name) % 8];
+const avatarColor = (name) => FLAMES[hashName(name) % FLAMES.length];
 const lookOf = (identity) => (S.looks && S.looks.get(identity)) || {};
 const badgeColor = (name, look) => (look.badge != null ? hex(look.badge) : avatarColor(name));
 const hex = (n) => '#' + n.toString(16).padStart(6, '0');
@@ -294,7 +296,7 @@ const luminance = (n) => [[16, 0.2126], [8, 0.7152], [0, 0.0722]].reduce((sum, [
 // Une couleur choisie par quelqu'un, éclaircie ou assombrie juste assez pour se
 // lire sur le fond de mon thème : même règle que `theme.rs`.
 function readable(color) {
-  const light = S.settings.theme === 'clair', back = light ? 0.9 : 0.012, to = light ? 0 : 255;
+  const light = isLight(), back = light ? 0.9 : 0.012, to = light ? 0 : 255;
   for (let i = 0; i <= 10; i++) {
     const c = [16, 8, 0].reduce((n, at) => { const v = (color >> at) & 255; return n | (Math.round(v + (to - v) * i * 0.08) << at); }, 0), l = luminance(c);
     if ((Math.max(l, back) + 0.05) / (Math.min(l, back) + 0.05) >= 3.5) return hex(c);
@@ -309,7 +311,7 @@ function cleanMark(text) {
 function nameColor(name, look = {}) {
   if (look.name != null) return readable(look.name);
   const c = NAME_COLORS[hashName(name) % 8];
-  return S.settings.theme === 'clair' ? `color-mix(in srgb, ${c}, #000 45%)` : c;
+  return isLight() ? `color-mix(in srgb, ${c}, #000 45%)` : c;
 }
 // Image du serveur dans la barre de gauche (ou ses initiales).
 function renderServerIcon() {
@@ -331,25 +333,26 @@ function initials(name) {
   if (!w.length) return '?';
   return ([...w[0]][0] + (w[1] ? [...w[1]][0] : '')).toUpperCase();
 }
-// Image de profil de cette personne, ou sa pastille colorée.
-function avatar(name, size, identity = '') {
-  const a = initialsBadge(name, size, false, lookOf(identity));
-  const face = (S.profiles.get(identity) || {}).avatar;
-  const url = face ? fileUrl(face) : '';
-  if (url) {
-    const img = el('img'); img.alt = ''; img.draggable = false; img.src = url;
+// Image de profil de cette personne, ou sa flamme. Avec `u`, la flamme a son
+// humeur et suit sa voix.
+function avatar(name, size, identity = '', u = null) {
+  const a = el('span', 'avatar'), face = (S.profiles.get(identity) || {}).avatar;
+  a.style.setProperty('--size', size + 'px');
+  Object.assign(a.dataset, { key: identity || name, shape: shapeOf(identity), color: badgeColor(name, lookOf(identity)) });
+  if (u) a.dataset.who = u.id;
+  drawFace(a, u);
+  if (face) {
+    const img = el('img'); img.alt = ''; img.draggable = false; img.src = fileUrl(face);
     img.onerror = () => img.remove();
     a.append(img);
   }
   return a;
 }
-function initialsBadge(name, size, square, look = {}) {
-  const mark = look.mark || '', fill = badgeColor(name, look);
-  const a = el('span', 'avatar' + (square ? ' square' : ''), square ? initials(name) : mark || [...initials(name)][0]);
-  if (look.badge != null && luminance(look.badge) > 0.5) a.classList.add('pale');
-  if ([...mark].length === 2 && /[\p{L}\p{N}]/u.test(mark)) size = [size, 0.36]; else size = [size, mark ? 0.5 : 0.42];
-  a.style.cssText = `width:${size[0]}px;height:${size[0]}px;font-size:${Math.round(size[0] * size[1])}px;background:${fill}`;
-  return a;
+function drawFace(a, u) {
+  const { key, shape, color } = a.dataset, mood = u ? moodOf(u) : 'calm', old = a.querySelector('svg');
+  const made = el('span'); made.innerHTML = flameSvg(key, +shape, color, mood);
+  if (old) old.replaceWith(made.firstChild); else a.prepend(made.firstChild);
+  a.classList.toggle('talk', mood === 'talking');
 }
 
 // --- Notifications ------------------------------------------------------------
@@ -450,8 +453,12 @@ function beep(kind, asked) {
 
 function applyTheme() {
   if (!THEMES.some(([id]) => id === S.settings.theme)) S.settings.theme = 'zogmate';
-  document.body.dataset.theme = S.settings.theme;
+  document.body.dataset.theme = isLight() ? 'clair' : 'zogmate';
+  document.querySelector('meta[name="theme-color"]').content = isLight() ? '#dadae1' : '#141518';
 }
+const LIGHT = matchMedia('(prefers-color-scheme: light)');
+const isLight = () => S.settings.theme === 'clair' || (S.settings.theme === 'systeme' && LIGHT.matches);
+LIGHT.addEventListener('change', () => { applyTheme(); if (!$('app').hidden) { renderAll(); renderChat(); } });
 
 // --- Connexion ----------------------------------------------------------------
 function secret() {
@@ -631,7 +638,7 @@ const tabClosed = () => !!closedWhy();
 // Pourquoi personne ne m'entend ici.
 function unheard() {
   const id = myChannel();
-  if (S.muzzled.has(S.me)) return tr('Un modérateur t'a rendu muet : personne ne t'entend.');
+  if (S.muzzled.has(S.me)) return tr("Un modérateur t'a rendu muet : personne ne t'entend.");
   if (silenceOf(id).voice) return tr('La voix est désactivée dans ce canal');
   return id && !mayIn(id, R.SPEAK) ? tr('Ton rôle ne permet pas de parler dans ce canal') : '';
 }
@@ -682,13 +689,18 @@ function onControl(m) {
     case 'ChannelAbout': S.abouts.set(v.channel, v.about); renderInfo(); break;
     // Le serveur a fini de se décrire, profils compris (`Soundboard` : avant la 0.22).
     case 'Described': case 'Soundboard':
-      if (!S.social) { S.social = true; sendProfile(); sendLook(); sendTwitch(); tellVideo(); }
+      if (!S.social) { S.social = true; sendProfile(); sendLook(); sendShape(); sendTwitch(); tellVideo(); }
       break;
     case 'RoleIcons': S.roleIcons = new Map(v); if (!S.looks) S.looks = new Map(); renderAll(); refreshCard(); break;
     case 'Looks':
       if (!S.looks) S.looks = new Map();
       for (const l of v) { if (l.name != null || l.badge != null || l.mark) S.looks.set(l.identity, l); else S.looks.delete(l.identity); }
       facesChanged(); break;
+    case 'Shapes':
+      if (!S.shapes) S.shapes = new Map();
+      for (const [identity, shape] of v) { if (shape) S.shapes.set(identity, shape); else S.shapes.delete(identity); }
+      facesChanged(); break;
+    case 'Places': S.places = new Map(v); break;
     case 'Twitch':
       if (!S.twitch) S.twitch = new Map();
       for (const l of v) { if (l.channel) S.twitch.set(l.identity, l.channel); else S.twitch.delete(l.identity); }
@@ -782,7 +794,7 @@ function onControl(m) {
           send({ ReadChannel: { channel: v.channel, open: false, password: null } });
         }
         movedAt = Date.now();
-        if (phone()) $('side').scrollTop = 0;
+        if (phone()) showTree(false);
         beep('moved');
       } else if (v.channel === mine) { beep('join'); sys(here(), tr`${c.nickname} a rejoint le canal`); }
       else if (old === mine) { beep('leave'); sys(here(), tr`${c.nickname} a quitté le canal`); }
@@ -791,7 +803,7 @@ function onControl(m) {
     }
     case 'ClientState': {
       const c = S.clients.get(v.id);
-      if (c) { c.muted = v.muted; c.deafened = v.deafened; renderTree(); }
+      if (c) { c.muted = v.muted; c.deafened = v.deafened; renderTree(); if (v.id === S.me) renderMe(); }
       break;
     }
     case 'ClientUpdated': {
@@ -920,12 +932,12 @@ function onControl(m) {
     case 'Poke': {
       const c = S.clients.get(v.from);
       if (!c || !S.settings.pokes || blocks(c, 'pokes')) break;
-      beep('poke');
+      beep('poke'); lobby.poke(S.me);
       if (v.voice && v.message && S.settings.pokeSpeech !== false && S.settings.sounds && !hushed()) setTimeout(() => speakPoke(v.message, v.voice), 900);
       const text = tr`${c.nickname} t'a poké` + (v.message ? ` : ${v.message}` : ' !');
       toast(text, { long: true, icon: 'poke' });
       sys(here(), text);
-      document.body.classList.remove('wizz'); void document.body.offsetWidth; document.body.classList.add('wizz');
+      if (!still()) { document.body.classList.remove('wizz'); void document.body.offsetWidth; document.body.classList.add('wizz'); }
       if (document.hidden) document.title = tr`${c.nickname} t'a poké`;
       break;
     }
@@ -1009,7 +1021,7 @@ function onWelcome(v) {
   S.tag = ''; S.banner = null; S.editing = null; S.goto = 0;
   S.profiles = new Map(); S.presence = new Map(); S.abouts = new Map(); S.social = false; S.viewers = new Map(); S.rules = v.rules || ''; S.motd = v.motd || '';
   S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.staff = null;
-  S.looks = null; S.voiced = null; S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.afk = { minutes: 0, channel: null };
+  S.looks = null; S.shapes = null; S.places = null; S.levels = new Map(); S.voiced = null; S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.afk = { minutes: 0, channel: null };
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
   closeCard();
   S.friendRequests = []; S.sentRequests = new Set(); S.talking = new Set(); S.bans = null;
@@ -1066,7 +1078,7 @@ function renderMe() {
   $('me-name').textContent = me.nickname;
   $('me-tag').textContent = '#' + tagOf(me.identity);
   $('me-avatar').textContent = '';
-  $('me-avatar').append(avatar(me.nickname, 36, me.identity));
+  $('me-avatar').append(avatar(me.nickname, 40, me.identity, me));
 }
 function renameDialog() {
   const me = S.clients.get(S.me);
@@ -1186,7 +1198,7 @@ function renderTree() {
     }
   };
   add(0, 0);
-  renderLive();
+  renderLive(); renderCentre();
   tree.scrollTop = scroll;
   refocus();
   const n = S.clients.size;
@@ -1198,9 +1210,8 @@ function userRow(u, c, current) {
   const isMe = u.id === S.me;
   const movable = isMe || canMove(u);
   const line = el('div', 'user' + (isMe ? ' me' : ''));
-  const av = avatar(u.nickname, 24, u.identity);
+  const av = avatar(u.nickname, 26, u.identity, u);
   av.id = 'av-' + u.id;
-  if (S.talking.has(u.id)) av.classList.add('talk');
   line.append(av, el('span', 'name grow clip', u.nickname));
   const state = el('span', 'state');
   if (u.sharing) {
@@ -1915,12 +1926,13 @@ function personRow(name, sub, friend, online, identity = '') {
 }
 
 function renderPeople() {
-  // Fenêtre étroite : le panneau passe par-dessus le tchat, il ne s'ouvre
-  // donc que sur demande et se referme dès qu'on clique ailleurs.
-  const shown = narrow() ? S.peopleOver : S.showPeople;
+  // Au téléphone, membres et infos montent du bas ; ailleurs, ils prennent la
+  // place du tchat dans le panneau de droite.
+  if (!phone()) S.sideInfo = S.panel === 'info';
+  const shown = phone() ? S.peopleOver : S.panel === 'members' || S.panel === 'info';
+  $('app').classList.toggle('no-panel', !S.panel);
   $('app').classList.toggle('no-people', !shown);
-  $('btn-people').classList.toggle('on', shown && !S.sideInfo);
-  $('btn-info').classList.toggle('on', shown && S.sideInfo);
+  for (const [id, name] of PANELS) { const on = S.panel === name; $(id).classList.toggle('on', on); $(id).setAttribute('aria-pressed', on); }
   $('people-tabs').hidden = $('people-list').hidden = S.sideInfo;
   $('info').hidden = !S.sideInfo;
   syncScrim();
@@ -2016,39 +2028,40 @@ function renderPeople() {
   list.scrollTop = scroll;
   refocus();
 }
-const narrow = () => phone() || innerWidth <= 1000;
-// Deux vues pour le panneau de droite : chaque bouton ouvre la sienne, et la
-// referme si elle est déjà là.
-for (const [id, info] of [['btn-info', true], ['btn-people', false]]) {
-  $(id).onclick = (e) => {
-    e.stopPropagation();
-    const over = narrow(), open = (over ? S.peopleOver : S.showPeople) && S.sideInfo === info;
-    S.sideInfo = info;
-    store.set('sideInfo', info);
-    if (over) S.peopleOver = !open;
-    else { S.showPeople = !open; store.set('showPeople', !open); }
-    renderPeople();
-  };
+// Le panneau de droite : le tchat, les membres ou les infos du canal.
+const PANELS = [['btn-chat', 'chat'], ['btn-people', 'members'], ['btn-info', 'info']];
+function openPanel(name) {
+  S.panel = name;
+  store.set('panel', name);
+  renderPeople(); renderTabs();
+  if (name === 'chat') { if (following) followChat(); seeMessages(); }
 }
-document.addEventListener('click', (e) => {
-  if (narrow() && S.peopleOver && !e.target.closest('#people, #card, .menu, .modal')) { S.peopleOver = false; renderPeople(); }
-});
-let wasNarrow = narrow(), wasPhone = phone();
+for (const [id, name] of PANELS) $(id).onclick = () => openPanel(name);
+$('btn-close').onclick = () => openPanel('');
+$('btn-panel').onclick = () => openPanel('chat');
+let wasPhone = phone();
 addEventListener('resize', () => {
-  if (phone() !== wasPhone) { wasPhone = phone(); closeCard(); if (!$('app').hidden) renderAll(); placeViewer(); }
-  if (narrow() === wasNarrow) return;
-  wasNarrow = narrow();
-  S.peopleOver = false;
-  if (!$('app').hidden) renderPeople();
+  if (phone() === wasPhone) return;
+  wasPhone = phone(); S.peopleOver = false; closeCard(); showTree(false);
+  if (!$('app').hidden) renderAll();
+  placeViewer();
 });
 
 // --- Téléphone : la voix d'abord --------------------------------------------------------------
-// L'accueil montre qui est là, les partages d'écran et les canaux. La
-// discussion est une seconde vue. La barre du bas reste sous le pouce dans les
+// L'accueil montre le lobby ; les canaux et la discussion sont deux autres vues.
+// La barre du bas reste sous le pouce dans les
 // deux, et le bouton « Plus » ouvre une feuille avec toutes les fonctions.
 const atHome = () => phone() && $('app').classList.contains('nav-open');
+// Personne n'a le tchat sous les yeux.
+const chatHidden = () => (phone() ? atHome() : S.panel !== 'chat' && !$('app').classList.contains('reading'));
+function showTree(on) { $('app').classList.toggle('channels', on && phone()); }
+$('btn-tree').onclick = () => showTree(true);
+$('btn-untree').onclick = () => showTree(false);
+$('btn-members').onclick = (e) => { e.stopPropagation(); openPeople('members'); };
+$('btn-invite').onclick = shareLink;
 function setNav(home) {
   const was = atHome();
+  showTree(false);
   $('app').classList.toggle('nav-open', home);
   if (was && !home) { renderTabs(); if (following) followChat(); seeMessages(); }
   else if (home !== was) renderDock();
@@ -2073,37 +2086,9 @@ function shareCard(c) {
 function renderLive() {
   const live = $('live'), bar = $('share-bar');
   if (!phone() || !S.clients.has(S.me)) { live.textContent = bar.textContent = ''; bar.hidden = true; return; }
-  const id = myChannel(), c = S.channels.get(id), shared = shares();
+  const shared = shares();
   live.textContent = '';
-  const head = el('div', 'live-head'), chat = el('button', 'ghost sq');
-  const title = el('div', 'grow clip');
-  const people = [...S.clients.values()].filter((u) => u.channel === id).sort((a, b) => (b.id === S.me) - (a.id === S.me) || a.nickname.localeCompare(b.nickname));
-  title.append(el('div', 'live-name clip', c ? c.name : ''), el('div', 'muted small clip', (c && c.topic) || tr`${people.length} personne${people.length > 1 ? 's' : ''} en vocal`));
-  chat.type = 'button'; chat.title = tr('Discussion de ce canal'); setIcon(chat, 'forum', 21); chat.onclick = () => selectTab(here());
-  head.append(icon('volume', 22, 'accent'), title, chat);
-  live.append(head);
   for (const s of shared) live.append(shareCard(s));
-  const grid = el('div', 'tiles');
-  for (const u of people) {
-    const tile = el('div', 'tile' + (u.muted || u.deafened ? ' quiet' : ''));
-    const face = avatar(u.nickname, people.length > 6 ? 52 : 68, u.identity);
-    face.id = 'lv-' + u.id;
-    if (S.talking.has(u.id)) face.classList.add('talk');
-    if (u.deafened || u.muted) { const off = el('span', 'tile-off'); off.append(icon(u.deafened ? 'headsetOff' : 'micOff', 15)); face.append(off); }
-    const name = el('span', 'clip', u.id === S.me ? tr`${u.nickname} (toi)` : u.nickname);
-    const color = roleColor(keyOf(u)); if (color && keyOf(u)) name.style.color = color;
-    tile.append(face, name);
-    onPerson(tile, u);
-    if (u.id !== S.me) tile.oncontextmenu = (ev) => { ev.preventDefault(); userMenu(u, ev); };
-    grid.append(tile);
-  }
-  live.append(grid);
-  if (people.length === 1) {
-    const invite = el('button', 'with-icon'); invite.type = 'button';
-    invite.append(icon('link', 17), tr('Inviter quelqu\'un'));
-    invite.onclick = shareLink;
-    live.append(el('div', 'muted small alone', tr("Tu es seul dans ce canal. Touches-en un autre pour y entrer, ou envoie le lien du serveur.")), invite);
-  }
   // Dans la discussion : une ligne tant qu'un partage n'est pas regardé.
   const other = shared.find((s) => s.id !== S.watching);
   bar.hidden = !other || !!S.watching;
@@ -2124,7 +2109,7 @@ function renderDock() {
   const [glyph, name] = ROUTES[route.kind] || ROUTES.none;
   set('dock-out', glyph, name, 'on', route.kind === 'speaker');
   const home = atHome(), n = [...S.unread.values()].reduce((a, b) => a + b, 0);
-  set('dock-chat', home ? 'forum' : 'volume', home ? tr('Discussion') : tr('Vocal'), 'on', false);
+  set('dock-chat', home ? 'forum' : 'home', home ? tr('Tchat') : tr('Lobby'), 'on', false);
   if (n) $('dock-chat').append(el('b', 'badge', String(Math.min(n, 99))));
   set('dock-more', 'menu', tr('Plus'), 'on', false);
   if (S.friendRequests.length) $('dock-more').append(el('b', 'badge', String(S.friendRequests.length)));
@@ -2135,6 +2120,7 @@ $('dock-mic').onclick = () => $('btn-mic').click();
 $('dock-deaf').onclick = () => $('btn-deaf').click();
 $('dock-chat').onclick = () => {
   if (!atHome()) return setNav(true);
+  showTree(false);
   // Ce qui n'est pas lu passe devant, les messages privés en tête.
   const waiting = [...S.unread.keys()].sort((a, b) => (b[0] === 'd') - (a[0] === 'd'))[0];
   if (waiting && waiting !== S.tab && !S.unread.has(S.tab)) selectTab(waiting); else setNav(false);
@@ -2199,6 +2185,7 @@ function goBack() {
   if (!$('modal').hidden) { if ($('modal').dataset.locked !== '1') $('modal').hidden = true; return; }
   if (S.peopleOver) return $('scrim').click();
   if (!atHome()) return setNav(true);
+  if ($('app').classList.contains('channels')) return showTree(false);
   confirmLeave();
 }
 let guarded = false;
@@ -2316,9 +2303,10 @@ function onChat(msg, live) {
   }
   if (key[0] === 'd') ensureDm(key);
   if (!live) return;
+  if (key === here() && !veiled(msg.id)) lobby.say(msg.from, plainText(msg.text));
   const mine = msg.from === S.me;
   // Au téléphone, l'accueil cache la discussion : rien n'y est encore lu.
-  const away = key !== S.tab || atHome();
+  const away = key !== S.tab || chatHidden();
   const unseen = !mine && (away || !lookingAtEnd());
   if (unseen && msg.id) {
     S.fresh.add(msg.id);
@@ -2471,6 +2459,7 @@ function selectTab(key) {
   S.unread.delete(key);
   S.editing = null;
   setNav(false);
+  if (!phone() && !(tabChannel() && textOnly(tabChannel()))) openPanel('chat');
   renderTabs(); renderChat(); renderTree();
   if (!touchInput) $('chat-input').focus();
 }
@@ -2516,7 +2505,7 @@ function renderTabs() {
   }
   tabs.scrollLeft = scroll;
   shownTab = S.tab;
-  renderDock();
+  renderDock(); renderCentre();
   const id = tabChannel();
   const topic = id ? (S.channels.get(id) || {}).topic || '' : '';
   $('topic').textContent = topic;
@@ -2560,7 +2549,7 @@ const tabBanner = () => (S.tab === 's' ? S.banner : (S.extras.get(tabChannel()) 
 function renderBanner() {
   fillBanner($('server-banner'), S.banner);
   // Déjà montrée dans le panneau de droite, elle laisse sa place aux messages.
-  const beside = S.sideInfo && S.showPeople && !narrow();
+  const beside = S.sideInfo;
   fillBanner($('chat-banner'), beside ? null : tabBanner());
   renderInfo();
 }
@@ -2692,7 +2681,7 @@ $('messages').addEventListener('scroll', () => {
 // --- Messages pas encore vus --------------------------------------------------------------
 // Un message arrivé hors de ma vue (autre onglet, autre fenêtre, fil remonté)
 // reste surligné jusqu'à ce qu'il soit à l'écran, puis s'estompe.
-const chatVisible = () => !document.hidden && document.hasFocus() && !atHome() && !$('app').hidden && !isFull();
+const chatVisible = () => !document.hidden && document.hasFocus() && !chatHidden() && !$('app').hidden && !isFull();
 function lookingAtEnd() {
   const box = $('messages');
   return chatVisible() && box.scrollHeight - box.scrollTop - box.clientHeight < 40;
@@ -3950,6 +3939,9 @@ $('btn-plus').onclick = (ev) => {
       m.item(tr('Créer un évènement'), eventDialog, { icon: 'event' });
     }
     if (!upload && !cards) m.item(tr("L'envoi de fichiers est désactivé ici"), () => {}, { disabled: true });
+    if ($('btn-style').offsetParent) return;
+    m.item(tr('Mise en forme'), () => openPicker({ stopPropagation() {}, currentTarget: $('btn-plus') }, buildStyleMenu), { icon: 'style' });
+    m.item(tr('Message éphémère ou sensible'), () => openPicker({ stopPropagation() {}, currentTarget: $('btn-plus') }, buildMarksMenu), { icon: 'recent' });
   });
   const menu = $('menu');
   menu.style.top = Math.max(8, r.top - menu.offsetHeight - 6) + 'px';
@@ -4276,6 +4268,7 @@ function peer(id) {
     output: (ad) => {
       const pcm = pcmOf(ad, sides);
       ad.close();
+      if (!shared) S.levels.set(id, loudness(pcm));
       play.port.postMessage(pcm, [pcm.buffer]);
     },
     error: () => dropPeer(id),
@@ -4388,7 +4381,7 @@ function whisperKeyDialog(u) {
   dialog(tr`Chuchoter à ${u.nickname}`, (card, ok) => {
     const input = comboInput((S.whisperKeys[u.identity] || {}).key);
     input.placeholder = tr('Appuie sur une ou deux touches…');
-    card.append(el('div', 'muted small', tr('Une touche, ou deux tenues ensemble. Tant que tu les tiendras, seule cette personne t'entendra, même dans un autre canal. La page doit être au premier plan. Retour arrière pour aucune.')), input);
+    card.append(el('div', 'muted small', tr("Une touche, ou deux tenues ensemble. Tant que tu les tiendras, seule cette personne t'entendra, même dans un autre canal. La page doit être au premier plan. Retour arrière pour aucune.")), input);
     ok(tr('Enregistrer'), () => {
       if (usesTalkKey(input.combo)) { toast(tr('Cette touche sert déjà à parler : choisis-en une autre.'), { error: true }); return false; }
       saveWhisperKey(u.identity, input.combo, u.nickname);
@@ -4432,12 +4425,17 @@ function renderVoiceStatus() {
 }
 
 function setTalking(id, on) {
-  if (on) S.talking.add(id); else S.talking.delete(id);
-  const av = $('av-' + id);
-  if (av) av.classList.toggle('talk', on);
-  const face = $('lv-' + id);
-  if (face) face.classList.toggle('talk', on);
-  if (id === S.me) { const mine = $('me-avatar').firstChild; if (mine) mine.classList.toggle('talk', on); $('dock-mic').classList.toggle('talk', on); }
+  if (S.talking.has(id) === on) return;
+  if (on) S.talking.add(id); else { S.talking.delete(id); S.levels.delete(id); }
+  const u = S.clients.get(id);
+  if (u) for (const a of document.querySelectorAll(`.avatar[data-who="${id}"]`)) drawFace(a, u);
+  if (id === S.me) $('dock-mic').classList.toggle('talk', on);
+}
+// Force d'une trame, de 0 à 1, comme `audio::level_of`.
+function loudness(pcm) {
+  let sum = 0;
+  for (let i = 0; i < pcm.length; i += 4) sum += pcm[i] * pcm[i];
+  return levelOf(10 * Math.log10(Math.max(1e-9, sum * 4 / pcm.length)));
 }
 
 function onVoice(data) {
@@ -4674,7 +4672,7 @@ if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator
 
 function onMicFrame(frame, rms) {
   const db = 20 * Math.log10(Math.max(rms, 1e-6));
-  $('meter-fill').style.width = Math.max(0, Math.min(100, ((db + 70) / 70) * 100)) + '%';
+  S.levels.set(S.me, levelOf(db));
   // Le son peut arriver avant que la fenêtre du calibrage soit construite.
   if (calib && calib.frame) calib.frame(frame, db);
   if (!mic) return; // arrêté entre-temps
@@ -4790,7 +4788,7 @@ function offerCalibration() {
   const button = (label, cls, fn) => { const b = el('button', cls, label); b.type = 'button'; b.onclick = () => { box.remove(); fn(); }; row.append(b); };
   button(tr('Tester mon micro'), 'primary', testMic);
   button(tr('Plus tard'), '', () => { setPref('micMethod', 3); setPref('micChecked', 'later'); });
-  side.append(el('span', '', tr('Est-ce que les autres t'entendent bien ? Dix secondes suffisent pour le savoir.')), row);
+  side.append(el('span', '', tr("Est-ce que les autres t'entendent bien ? Dix secondes suffisent pour le savoir.")), row);
   box.append(icon('mic', 17), side);
   $('toasts').append(box);
 }
@@ -4805,7 +4803,7 @@ async function testMic() {
   if (!(await startMic())) { calib = null; S.muted = true; pushState(); return; }
   modal((card, close) => {
     card.classList.add('mic-test');
-    const round = el('div', 'mic-round'), state = el('b', '', tr('On t'écoute…')), part = el('div', 'calib-part'), done = el('i'), note = el('div', 'muted small');
+    const round = el('div', 'mic-round'), state = el('b', '', tr("On t'écoute…")), part = el('div', 'calib-part'), done = el('i'), note = el('div', 'muted small');
     const line = el('div', 'row'), side = el('div', 'grow'), foot = el('div', 'row wrap');
     part.append(done); side.append(state, part, note); line.append(round, side);
     round.append(icon('mic', 26));
@@ -4826,7 +4824,7 @@ async function testMic() {
     ok.disabled = true;
     button(tr('Plus tard'), '', () => end(false));
     button(tr('Régler à la main'), 'ghost', () => end(false, openCalibration));
-    card.append(el('h2', '', tr('Parle, pour voir si on t'entend')), el('div', 'muted', tr("Dis quelques mots comme avec tes amis. Personne ne t'entend pour l'instant.")), line, foot);
+    card.append(el('h2', '', tr("Parle, pour voir si on t'entend")), el('div', 'muted', tr("Dis quelques mots comme avec tes amis. Personne ne t'entend pour l'instant.")), line, foot);
     c.frame = (frame, level) => {
       gateHears(c.gate, frame, level);
       if (!c.gate.voice) { c.noise.push(level); if (c.noise.length > 500) c.noise.shift(); }
@@ -4838,7 +4836,7 @@ async function testMic() {
       if (now) { setPref('micGain', now.gain); setPref('threshold', now.threshold); }
       if (!now === !tuned) { if (!now && c.spoken.length) state.textContent = tr('Continue, encore quelques mots…'); return; }
       tuned = now;
-      state.textContent = tr('On t'entend bien.');
+      state.textContent = tr("On t'entend bien.");
       note.textContent = tuned.noisy ? tr('La pièce est bruyante : un casque avec micro aiderait.') : tr('Ton micro est réglé tout seul.');
       part.hidden = true; ok.disabled = false; round.classList.add('ok');
       setIcon(round, 'check', 26);
@@ -4912,7 +4910,7 @@ async function openCalibration() {
       toast(keep ? tr('Ton micro est réglé.') : tr('Le réglage du micro reste dans Réglages, « Voix et micro ».'));
     };
     button(foot, tr('Annuler'), () => finish(false)); button(foot, tr('Terminer'), () => finish(true), 'primary');
-    card.append(el('h2', '', tr('Régler ton micro')), el('div', 'muted', tr('Parle comme avec tes amis, aussi longtemps que tu veux. Personne ne t'entend pendant ce temps.')), hear, el('b', '', tr("Mon micro s'ouvre")), pick, scale, hint, volume, good, tip, foot);
+    card.append(el('h2', '', tr('Régler ton micro')), el('div', 'muted', tr("Parle comme avec tes amis, aussi longtemps que tu veux. Personne ne t'entend pendant ce temps.")), hear, el('b', '', tr("Mon micro s'ouvre")), pick, scale, hint, volume, good, tip, foot);
     let was = false, early = [];
     c.frame = (frame, level) => {
       const open = gateHears(c.gate, frame, level), last = !open && was;
@@ -4928,10 +4926,10 @@ async function openCalibration() {
       else if (level > voicedAbove(noiseFloor(c.noise))) { c.spoken.push(level); if (c.spoken.length > 1000) c.spoken.shift(); }
       fill.style.width = Math.max(0, Math.min(100, ((level + 70) / 70) * 100)) + '%';
       fill.classList.toggle('on', open);
-      state.textContent = open ? tr('On t'entend') : tr('Micro fermé'); state.classList.toggle('on', open);
+      state.textContent = open ? tr("On t'entend") : tr('Micro fermé'); state.classList.toggle('on', open);
       if (count++ % 10) return;
       const voice = c.spoken.length < 50 ? null : speechDb(c.spoken) + (S.settings.micGain || 0) + 22;
-      [good.textContent, good.className] = voice === null ? [tr('Parle un peu pour savoir si on t'entend bien.'), 'small muted'] : voice < -7 ? [tr('On t'entendra faiblement.'), 'small gold'] : voice > 7 ? [tr('Ta voix est trop forte.'), 'small gold'] : [tr('Ta voix est au bon volume.'), 'small good'];
+      [good.textContent, good.className] = voice === null ? [tr("Parle un peu pour savoir si on t'entend bien."), 'small muted'] : voice < -7 ? [tr("On t'entendra faiblement."), 'small gold'] : voice > 7 ? [tr('Ta voix est trop forte.'), 'small gold'] : [tr('Ta voix est au bon volume.'), 'small good'];
       tuned = c.spoken.length >= 200 ? tuneMic(noiseFloor(c.noise), c.spoken) : null;
       part.hidden = !!tuned; use.hidden = !tuned;
       done.style.width = c.spoken.length / 2 + '%';
@@ -4950,8 +4948,6 @@ function renderButtons() {
   setIcon(deaf, S.deafened ? 'headsetOff' : 'headset', 20);
   deaf.title = withShortcut(S.deafened ? tr('Réactiver le son') : tr('Couper le son (et le micro)'), 'deafen');
   deaf.classList.toggle('off', S.deafened);
-  $('meter-mark').style.left = Math.max(0, Math.min(100, ((S.settings.threshold + 70) / 70) * 100)) + '%';
-  $('meter-mark').hidden = S.settings.mode !== 'vad';
   renderShare();
   const mic2 = $('btn-mic2');
   setIcon(mic2, S.muted ? 'micOff' : 'mic', 20);
@@ -5228,6 +5224,11 @@ function sendLook() {
   const known = lookOf(me.identity);
   if (['name', 'badge'].every((k) => (known[k] ?? null) === mine[k]) && (known.mark || '') === mine.mark) return;
   send({ SetLook: { name: mine.name, badge: mine.badge, mark: mine.mark } });
+}
+// Ma silhouette, si le serveur les connaît et n'a pas déjà la mienne.
+function sendShape() {
+  const me = S.clients.get(S.me), mine = store.get('shape', null);
+  if (S.shapes && me && mine != null && shapeOf(me.identity) !== mine) send({ SetShape: mine });
 }
 $('me-avatar').onclick = () => { const me = S.clients.get(S.me); if (me) showCard(me.identity, me.nickname, $('me-avatar')); };
 
@@ -5569,7 +5570,7 @@ function shareMenu(ev) {
         S.settings.shareVoices = !S.settings.shareVoices;
         store.set('settings', S.settings);
         send({ ShareVoices: S.settings.shareVoices });
-      }, { checked: !!S.settings.shareVoices, icon: 'hearing' }).title = tr('Les personnes de ton canal, elles, t'entendent déjà. Elles sont prévenues que leur voix part aussi.');
+      }, { checked: !!S.settings.shareVoices, icon: 'hearing' }).title = tr("Les personnes de ton canal, elles, t'entendent déjà. Elles sont prévenues que leur voix part aussi.");
     }
     const set = (key, value) => { S.settings[key] = value; store.set('settings', S.settings); if (share) share.worker.postMessage({ opts: shareOpts() }); };
     m.sep();
@@ -5708,26 +5709,41 @@ function closeViewer() {
   minimize(false);
   setFull(false);
   $('viewer').hidden = true;
+  placeViewer();
   if (document.fullscreenElement) document.exitFullscreen();
   if (!$('app').hidden) renderTree();
 }
-// Fenêtre indépendante : on la déplace par sa barre, on l'agrandit par son coin,
-// et elle reste ouverte quand on change de canal ou de discussion.
-let viewerRect = store.get('viewerRect', null);
+// À sa place au centre, au-dessus de la bande ; ou dans une fenêtre qu'on
+// déplace par sa barre et qu'on agrandit par son coin.
+let viewerRect = store.get('viewerRect', null), viewerLoose = store.get('viewerLoose', false);
 function placeViewer() {
-  const box = $('viewer');
+  const box = $('viewer'), loose = viewerLoose && !phone(), docked = !box.hidden && !loose;
+  box.classList.toggle('loose', loose);
+  $('stage').classList.toggle('band', docked);
+  $('viewer-dock').title = loose ? tr('Remettre au centre') : tr('Fenêtre flottante');
+  setIcon($('viewer-dock'), loose ? 'fullscreenExit' : 'floating', 19);
+  renderCentre();
   if (box.hidden) return;
-  // Au téléphone, l'image a sa place en haut des deux vues (style.css).
-  if (phone()) { box.style.cssText = ''; return; }
+  if (!loose) { box.style.cssText = ''; return; }
   const wide = Math.min(640, innerWidth * 0.5);
   const r = viewerRect || { w: wide, h: wide * 0.5625 + 40, x: innerWidth - wide - 24, y: 64 };
   const w = Math.max(240, Math.min(r.w, innerWidth - 8)), h = Math.max(170, Math.min(r.h, innerHeight - 8));
   const x = Math.max(4, Math.min(r.x, innerWidth - w - 4)), y = Math.max(4, Math.min(r.y, innerHeight - h - 4));
   Object.assign(box.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
 }
+$('viewer-dock').onclick = () => { viewerLoose = !viewerLoose; store.set('viewerLoose', viewerLoose); setFull(false); placeViewer(); };
+// Le centre : le lobby, ou le tchat d'un canal textuel.
+function renderCentre() {
+  const c = S.channels.get(myChannel()), id = tabChannel(), n = [...S.clients.values()].filter((u) => u.channel === myChannel()).length;
+  $('app').classList.toggle('reading', !phone() && !!id && textOnly(id) && $('viewer').hidden);
+  $('stage-name').textContent = c ? c.name : '';
+  $('stage-topic').textContent = phone() ? S.serverName : (c && c.topic) || tr`${n} personne${n > 1 ? 's' : ''} en vocal`;
+  const unread = [...S.unread.values()].reduce((a, b) => a + b, 0);
+  for (const b of [$('btn-chat'), $('btn-panel')]) { b.querySelector('.badge')?.remove(); if (unread && chatHidden()) b.append(el('b', 'badge', String(Math.min(unread, 99)))); }
+}
 function dragViewer(handle, move) {
   handle.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || e.target.closest('button') || isFull() || phone()) return;
+    if (e.button !== 0 || e.target.closest('button') || isFull() || phone() || !viewerLoose) return;
     e.preventDefault();
     const b = $('viewer').getBoundingClientRect(), from = { x: b.x, y: b.y, w: b.width, h: b.height };
     handle.setPointerCapture(e.pointerId);
@@ -5785,6 +5801,7 @@ function minimize(on) {
   mini = on && !!S.watching;
   if (mini) setFull(false);
   $('viewer').hidden = mini || !S.watching;
+  if (mini) placeViewer();
   $('bubble').hidden = !mini;
   if (mini) { const c = S.clients.get(S.watching); $('bubble').title = tr`Écran de ${c ? c.nickname : ''} : clique pour rouvrir`; bubbleDrawn = 0; drawBubble(); placeBubble(); }
   else placeViewer();
@@ -6023,6 +6040,13 @@ setIcon($('btn-menu'), 'menu');
 setIcon($('btn-settings'), 'settings', 20);
 setIcon($('btn-quit'), 'leave', 20);
 setIcon($('btn-people'), 'people', 20);
+setIcon($('btn-chat'), 'forum', 20);
+setIcon($('btn-panel'), 'forum', 20);
+setIcon($('btn-close'), 'close', 18);
+setIcon($('btn-tree'), 'volume', 22);
+setIcon($('btn-untree'), 'back', 22);
+setIcon($('btn-members'), 'people', 22);
+setIcon($('btn-invite'), 'personAdd', 22);
 setIcon($('btn-info'), 'info', 20);
 setIcon($('btn-find'), 'search', 20);
 $('btn-find').onclick = openFinder;
@@ -6032,12 +6056,10 @@ setIcon($('btn-emoji'), 'mood', 21);
 setIcon($('btn-style'), 'style', 21);
 setIcon($('btn-marks'), 'recent', 20);
 setIcon($('btn-send'), 'send', 20);
-setIcon($('btn-rename'), 'edit', 17);
 setIcon($('viewer-close'), 'close');
 setIcon($('viewer-min'), 'minimize');
 setIcon($('viewer-full'), 'fullscreen', 20);
 setIcon($('viewer-glow'), 'glow', 20);
-$('btn-rename').onclick = renameDialog;
 $('me-name').onclick = renameDialog;
 // On se glisse soi-même sur un canal depuis la barre du bas.
 $('me-avatar').draggable = true;
@@ -6050,15 +6072,30 @@ if (GATEWAY) {
   $('server-row').hidden = false;
   $('server').required = true;
   $('server').value = TARGET || store.get('server', '');
+  if (TARGET.includes('#')) loginFace(TARGET.split('#')[0].replaceAll('-', ' '));
   $('login-server').textContent = TARGET.includes('#') ? tr`Rejoindre ${TARGET.split('#')[0].replaceAll('-', ' ')}` : tr('Rejoindre un serveur depuis ton navigateur');
 } else {
   // Où l'on arrive, et s'il y a du monde.
   fetch('info', { cache: 'no-store' }).then((r) => r.json()).then((v) => {
-    if (v.name) $('login-title').textContent = tr`Rejoindre ${v.name}`;
+    if (v.name) { $('login-title').textContent = v.name; loginFace(v.name); }
     if (v.password) askServerPassword();
-    else $('login-server').textContent = v.online > 1 ? tr`${v.online} personnes sont connectées` : v.online ? tr('1 personne est connectée') : tr("Personne n'est connecté pour l'instant");
+    else $('login-server').textContent = v.online > 1 ? tr`${v.online} personnes y sont.` : v.online ? tr('Une personne y est.') : tr("Personne n'y est pour l'instant.");
   }).catch(() => { /* la page suffit sans ces détails */ });
 }
+// Une première visite : l'application d'abord, le navigateur sinon. Au téléphone,
+// il n'y a que lui. Qui est déjà venu retrouve son pseudo tout de suite.
+function loginWays(on) {
+  $('login-form').classList.toggle('ways', on);
+  if (!on && !phone()) $('nick').focus();
+}
+$('way-web').onclick = () => loginWays(false);
+$('way-app').href = `zogmate://${GATEWAY ? TARGET : location.host}`;
+$('way-app').hidden = $('way-install').hidden = phone();
+$('way-note').hidden = !phone();
+if (phone()) $('way-web').className = 'primary big';
+loginWays(!store.get('nick', '') && (!GATEWAY || !!TARGET));
+// Le serveur montre ses initiales, sur sa couleur.
+function loginFace(name) { $('login-face').textContent = initials(name); $('login-face').style.background = avatarColor(name); }
 // La demande du navigateur ne doit pas surprendre : on l'annonce, sauf si le
 // micro est déjà autorisé.
 (async () => {
@@ -6147,3 +6184,4 @@ addEventListener('online', () => {
     connect(S.login.nickname, S.login.password);
   }
 });
+startLobby();

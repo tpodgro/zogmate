@@ -16,31 +16,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 use zogmate_client::audio;
 use zogmate_proto::{ChannelId, ClientId, PLACES};
-
-/// Images d'un lieu aux quatre heures : le décor, puis les coussins et les
-/// ombres de ceux qui y sont assis.
-type Files = [[&'static [u8]; 2]; 4];
-
-macro_rules! files {
-    ($($place:literal),*) => {
-        [$([
-            files!(@hour $place, "matin"),
-            files!(@hour $place, "jour"),
-            files!(@hour $place, "coucher"),
-            files!(@hour $place, "nuit"),
-        ]),*]
-    };
-    (@hour $place:literal, $hour:literal) => {
-        [
-            include_bytes!(concat!("../../../../assets/lieux/", $place, "-", $hour, ".webp")),
-            include_bytes!(concat!("../../../../assets/lieux/", $place, "-", $hour, "-sieges.webp")),
-        ]
-    };
-}
-
-static FILES: [Files; PLACES as usize] = files!(
-    "salon", "toit", "plage", "chalet", "crete", "arcade", "desert", "jardin", "cabane", "orbite"
-);
+use zogmate_server::scenes;
 
 /// Noms des lieux, dans l'ordre du protocole (le premier porte le numéro 1).
 pub const NAMES: [(&str, &str); PLACES as usize] = [
@@ -71,8 +47,8 @@ struct Plan {
 fn plan(place: u8) -> &'static Plan {
     static PLANS: OnceLock<Vec<Plan>> = OnceLock::new();
     let all = PLANS.get_or_init(|| {
-        let text = include_str!("../../../../assets/lieux/places.json");
-        let mut read: HashMap<String, Plan> = serde_json::from_str(text).unwrap_or_default();
+        let mut read: HashMap<String, Plan> =
+            serde_json::from_str(scenes::PLAN).unwrap_or_default();
         NAMES.iter().filter_map(|(n, _)| read.remove(*n)).collect()
     });
     &all[usize::from(place.clamp(1, PLACES)) - 1]
@@ -134,7 +110,7 @@ struct Scene {
 }
 
 fn bake(ctx: &egui::Context, want: Want) -> Option<Scene> {
-    let files = &FILES[usize::from(want.place.clamp(1, PLACES)) - 1];
+    let files = &scenes::FILES[usize::from(want.place.clamp(1, PLACES)) - 1];
     let (a, b, k) = want.light;
     let image = |layer: usize| {
         let open = |hour: usize| {

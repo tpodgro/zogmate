@@ -624,7 +624,7 @@ const CHANNEL_PAGES = {
 const PREF_SECTIONS = () => [
   [tr('Compte'), [['profile', 'person', tr('Mon profil'), tr("Ton image et ton texte, vus d'un clic sur ton nom")]]],
   [tr('Voix et écran'), [
-    ['voice', 'mic', tr('Voix et micro'), tr('Comment on t'entend et comment tu entends')],
+    ['voice', 'mic', tr('Voix et micro'), tr("Comment on t'entend et comment tu entends")],
     ...(canShare() ? [['share', 'screen', tr("Partage d'écran"), tr('La qualité de ce que tu partages')]] : []),
   ]],
   [tr('Application'), [
@@ -674,17 +674,28 @@ function lookPage(box, nick) {
     side.append(input);
     deskRow(g, label, hint, side, { wide: true });
   };
+  // Une des cinq couleurs de flamme, ou une autre.
+  const me = S.clients.get(S.me) || {}, mine = badgeColor(nick, look), chips = el('div', 'flames');
+  for (const color of FLAMES) {
+    const b = el('button', mine === color ? 'on' : ''); b.type = 'button'; b.style.background = color; b.setAttribute('aria-label', color); b.setAttribute('aria-pressed', mine === color);
+    b.onclick = () => { look.badge = parseInt(color.slice(1), 16); changed(); drawDesk(true); };
+    chips.append(b);
+  }
+  pick('badge', avatarColor(nick), tr('Couleur de ta flamme'), '', { node: chips, update() {} });
+  if (S.shapes) {
+    const now = store.get('shape', null) ?? shapeOf(me.identity), list = el('div', 'shapes');
+    for (let shape = 1; shape < HAIRS.length; shape++) {
+      const own = now || flameForm(me.identity || '').shape, b = el('button', own === shape ? 'on' : ''); b.type = 'button'; b.title = tr(HAIRS[shape].name); b.setAttribute('aria-label', b.title); b.setAttribute('aria-pressed', own === shape);
+      b.innerHTML = flameSvg(me.identity || nick, shape, mine);
+      b.onclick = () => { store.set('shape', shape); sendShape(); drawDesk(true); };
+      list.append(b);
+    }
+    deskRow(g, tr('Silhouette'), tr('Les autres la voient aussi'), now ? deskButton(tr('Automatique'), '', () => { store.set('shape', 0); sendShape(); drawDesk(true); }) : el('span'));
+    g.append(list);
+  }
   const shown = el('span', 'strong clip', nick), paint = () => { shown.style.color = nameColor(nick, look); };
   paint();
   pick('name', NAME_COLORS[hashName(nick) % 8], tr('Couleur de mon pseudo'), tr('Dans le tchat et sur ton profil, pour tout le monde'), { node: shown, update: paint });
-  pick('badge', avatarColor(nick), tr('Couleur de ma pastille'), tr("Ce qu'on voit tant que tu n'as pas d'image"));
-  const mark = el('input'), side = el('div', 'look-color'), smile = el('button', 'ghost sq');
-  mark.value = look.mark; mark.maxLength = 16; mark.placeholder = [...initials(nick)][0]; mark.setAttribute('aria-label', tr('Texte de ma pastille'));
-  mark.onchange = () => { look.mark = cleanMark(mark.value); changed(); drawDesk(true); };
-  smile.type = 'button'; smile.title = tr('Choisir un émoji'); smile.setAttribute('aria-label', smile.title); setIcon(smile, 'mood', 20);
-  smile.onclick = (ev) => openPicker(ev, (menu) => buildEmojiPicker(menu, (e) => { look.mark = cleanMark(e); changed(); closeMenu(); drawDesk(true); }));
-  side.append(mark, smile);
-  deskRow(g, tr('Texte de ma pastille'), tr('Une ou deux lettres, ou un émoji. Vide : la première lettre du pseudo'), side, { wide: true });
   if (!S.looks) deskNote(box, tr("Ce serveur ne montre pas encore les apparences : il faut qu'il passe à la 0.19."));
 }
 // Icônes possibles d'un rôle, puis tous les émojis.
@@ -732,7 +743,8 @@ function writeReport() {
 const PREF_PAGES = {
   profile(box, d) {
     const me = S.clients.get(S.me) || { nickname: '?' }, next = d.now, g = deskGroup(box), line = el('div', 'desk-media'), side = el('div'), row = el('div', 'row'), file = el('input');
-    const face = initialsBadge(me.nickname, 88, false, S.look);
+    const face = el('span', 'avatar'); face.style.setProperty('--size', '88px');
+    face.innerHTML = flameSvg(me.identity || me.nickname, store.get('shape', null) ?? shapeOf(me.identity), badgeColor(me.nickname, S.look));
     if (next.data) { const img = el('img'); img.alt = ''; img.src = next.data; face.append(img); }
     file.type = 'file'; file.accept = 'image/*'; file.hidden = true;
     const pick = deskButton(next.data ? tr("Changer l'image") : tr('Choisir une image'), 'imageAdd', () => file.click());
@@ -797,6 +809,14 @@ const PREF_PAGES = {
       grid.append(b);
     }
     box.append(grid);
+    const l = deskGroup(box, tr('Le lobby')), place = el('select'), calm = (key) => (v) => { setPref(key, v); placeLabel.shown = ''; };
+    deskPick(l, tr('Jour et nuit'), tr('La lumière du lobby'), [[0, tr('Ton heure')], [1, tr('Jour')], [2, tr('Nuit')]], S.settings.lobbyLight || 0, calm('lobbyLight'));
+    place.setAttribute('aria-label', tr('Lieu, seulement chez toi'));
+    for (const [n, label] of [[0, tr('Celui du serveur')], ...PLACES.map(([, name], i) => [i + 1, name])]) { const o = el('option', '', label); o.value = n; place.append(o); }
+    place.value = S.settings.lobbyPlace || 0;
+    place.onchange = () => calm('lobbyPlace')(+place.value);
+    deskRow(l, tr('Lieu, seulement chez toi'), '', place);
+    deskToggle(l, tr('Réduire les animations'), '', !!S.settings.calm, calm('calm'));
     deskPick(deskGroup(box, tr('Langue')), tr("Langue de l'interface"), tr('La page se recharge pour changer de langue'), [['', tr('Celle du navigateur')], ['fr', 'Français'], ['en', 'English']], store.get('lang', ''), (v) => { store.set('lang', v); location.reload(); });
   },
   report(box) {
