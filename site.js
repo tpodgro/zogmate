@@ -52,12 +52,24 @@
   });
 })();
 
-// Le client web (« Utiliser dans le navigateur ») n'existe que là où la
-// passerelle zogmate-web sert ce site : ailleurs (GitHub Pages, fichier
-// ouvert depuis le disque), ses liens restent cachés.
+// Le client web est servi à côté du site par la passerelle zogmate-web. Sur
+// GitHub Pages ou depuis le disque, il n'y est pas : les liens gardent alors
+// l'adresse publique de la passerelle.
 (function () {
   var served = location.protocol.indexOf('http') === 0 && !/\.github\.io$/.test(location.hostname);
   if (!served) return;
-  var links = document.querySelectorAll('.webapp');
-  for (var i = 0; i < links.length; i++) links[i].hidden = false;
+  document.querySelectorAll('a.webapp').forEach(function (a) { a.href = 'app/'; });
+})();
+
+// Au téléphone, rien n'est à installer : on propose d'entrer par le navigateur,
+// ou d'envoyer la page à son ordinateur.
+(function () {
+  if (!/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) return;
+  document.documentElement.classList.add('phone');
+  var send = document.getElementById('send');
+  if (!navigator.share) return;
+  send.hidden = false;
+  send.addEventListener('click', function () {
+    navigator.share({ title: 'Zogmate', url: location.origin + location.pathname }).catch(function () {});
+  });
 })();
