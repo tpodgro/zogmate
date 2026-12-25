@@ -818,6 +818,7 @@ const PREF_PAGES = {
     place.onchange = () => calm('lobbyPlace')(+place.value);
     deskRow(l, tr('Lieu, seulement chez toi'), '', place);
     deskToggle(l, tr('Réduire les animations'), '', !!S.settings.calm, calm('calm'));
+    deskToggle(l, tr('Flammes en 3D dans le lobby'), tr('Demande un peu plus à la carte graphique'), S.settings.solid !== false, calm('solid'));
     deskPick(deskGroup(box, tr('Langue')), tr("Langue de l'interface"), tr('La page se recharge pour changer de langue'), [['', tr('Celle du navigateur')], ['fr', 'Français'], ['en', 'English']], store.get('lang', ''), (v) => { store.set('lang', v); location.reload(); });
   },
   report(box) {

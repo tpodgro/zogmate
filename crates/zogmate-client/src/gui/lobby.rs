@@ -40,6 +40,46 @@ struct Plan {
     /// Pied du feu, et une unité de la scène à cet endroit.
     #[serde(rename = "feu")]
     fire: [f32; 3],
+    /// Taille de l'image par rapport au cadre : ce qui dépasse se découvre
+    /// quand la vue bouge.
+    #[serde(rename = "marge", default = "one")]
+    margin: f32,
+    /// Ampoules des guirlandes, et tasses qui fument.
+    #[serde(rename = "ampoules", default)]
+    bulbs: Vec<[f32; 2]>,
+    #[serde(rename = "vapeurs", default)]
+    steams: Vec<[f32; 2]>,
+    /// Cadre du lointain : gauche, haut, droite et bas.
+    #[serde(rename = "loin", default)]
+    far: [f32; 4],
+    /// Une grille de proximités sur l'image, de 0 (au fond) à 1 (tout près).
+    #[serde(rename = "grille", default)]
+    grid: [usize; 2],
+    #[serde(rename = "proche", default)]
+    near: Vec<f32>,
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+impl Plan {
+    /// Proximité d'un point du cadre. Sans relevé, le bas est plus près.
+    fn near(&self, x: f32, y: f32) -> f32 {
+        let [w, h] = self.grid;
+        if w == 0 || self.near.len() != (w + 1) * (h + 1) {
+            return ((y - 0.2) / 0.8).clamp(0.0, 1.0);
+        }
+        let at = |v: f32, n: usize| {
+            let v = ((v - 0.5) / self.margin + 0.5).clamp(0.0, 0.9999) * n as f32;
+            (v as usize, v.fract())
+        };
+        let ((i, a), (j, b)) = (at(x, w), at(y, h));
+        let v = |i: usize, j: usize| self.near[j * (w + 1) + i];
+        let top = v(i, j) * (1.0 - a) + v(i + 1, j) * a;
+        let low = v(i, j + 1) * (1.0 - a) + v(i + 1, j + 1) * a;
+        top * (1.0 - b) + low * b
+    }
 }
 
 fn plan(place: u8) -> &'static Plan {
@@ -118,6 +158,9 @@ struct Scene {
     tones: Vec<[f32; 3]>,
     ground: egui::TextureHandle,
     seats: egui::TextureHandle,
+    /// Ce qu'on voit au loin, et la lumière du feu.
+    far: Option<egui::TextureHandle>,
+    glow: Option<egui::TextureHandle>,
 }
 
 /// Couleur moyenne de l'image autour d'une place : le dossier du siège, le sol
@@ -145,13 +188,14 @@ fn tone(image: &egui::ColorImage, [x, y, size]: [f32; 3]) -> [f32; 3] {
 }
 
 fn bake(ctx: &egui::Context, want: Want) -> Option<Scene> {
-    let files = &scenes::FILES[usize::from(want.place.clamp(1, PLACES)) - 1];
+    let place = usize::from(want.place.clamp(1, PLACES)) - 1;
+    let plan = plan(want.place);
     let (a, b, k) = want.light;
     let image = |layer: usize| {
         let open = |hour: usize| {
-            let all = image::load_from_memory(files[hour][layer]).ok()?;
+            let all = image::load_from_memory(scenes::layer(place, hour, layer)?).ok()?;
             let size = (want.width, (want.width as f32 / RATIO) as u32);
-            let all = if want.width < all.width() {
+            let all = if layer < 2 && want.width < all.width() {
                 all.resize_exact(size.0, size.1, image::imageops::FilterType::Triangle)
             } else {
                 all
@@ -167,53 +211,124 @@ fn bake(ctx: &egui::Context, want: Want) -> Option<Scene> {
             }
         }
         let size = [one.width() as usize, one.height() as usize];
+        if layer == 3 {
+            // Une lumière s'ajoute à ce qu'elle éclaire : elle ne cache rien.
+            let light =
+                |p: &image::Rgba<u8>| Color32::from_rgba_premultiplied(p.0[0], p.0[1], p.0[2], 0);
+            return Some(egui::ColorImage::new(
+                size,
+                one.pixels().map(light).collect(),
+            ));
+        }
         Some(egui::ColorImage::from_rgba_unmultiplied(size, &one))
     };
     let load = |image| ctx.load_texture("lieu", image, egui::TextureOptions::LINEAR);
     let ground = image(0)?;
-    let seats = plan(want.place).seats.iter();
+    let inside = |v: f32| (v - 0.5) / plan.margin + 0.5;
+    let seats = plan.seats.iter();
+    let seats = seats.map(|[x, y, size]| [inside(*x), inside(*y), size / plan.margin]);
     Some(Scene {
         want,
-        tones: seats.map(|s| tone(&ground, *s)).collect(),
+        tones: seats.map(|s| tone(&ground, s)).collect(),
         ground: load(ground),
         seats: load(image(1)?),
+        far: image(2).map(load),
+        glow: image(3).map(load),
     })
 }
 
 /// Où se pose l'image dans la zone à remplir.
 #[derive(Clone, Copy)]
 struct View {
-    /// Coin haut gauche et largeur de l'image entière, en points.
+    /// Coin haut gauche et largeur du cadre, en points.
     origin: Pos2,
     width: f32,
+    /// Où l'on regarde : ce que le fond, puis le tout premier plan, se
+    /// déplacent en plus, en points.
+    pan: egui::Vec2,
+    plan: &'static Plan,
 }
+
+/// Part du déplacement que suivent le lointain, le fond de la pièce et ce qui
+/// est tout près : la scène a ainsi de la profondeur.
+const FAR: f32 = 0.35;
+const BACK: f32 = 0.72;
+const FRONT: f32 = 1.3;
 
 impl View {
     /// L'image couvre toute la zone, en gardant l'écran et le premier rang.
     /// `up` va de 0 à 1 quand on regarde un partage : la vue monte, pour lui
     /// laisser le plus de place possible au-dessus de la bande.
-    fn cover(area: Rect, up: f32) -> Self {
+    /// `look` dit où l'on regarde, de -1 à 1 : la vue glisse de ce côté.
+    fn cover(area: Rect, up: f32, look: egui::Vec2, plan: &'static Plan) -> Self {
         let width = area.width().max(area.height() * RATIO);
         let size = vec2(width, width / RATIO);
         let hidden = size.y - area.height();
         let middle = (TOP + BOTTOM) / 2.0 * size.y - area.height() / 2.0;
         // Dans une fenêtre très large, mon nom passe avant le ciel.
-        let low = plan(1).seats[MINE][1] / RATIO * width + 40.0 - area.height();
+        let low = plan.seats[MINE][1] / RATIO * width + 40.0 - area.height();
         let top = (middle * (1.0 - up)).max(low).clamp(0.0, hidden.max(0.0));
         let left = (size.x - area.width()) / 2.0;
+        // Ce qu'on peut découvrir de chaque côté : ce que la fenêtre coupe, et
+        // la marge de l'image. Tout près, on se déplace un peu plus vite.
+        let more = size * (plan.margin - 1.0) / 2.0;
+        let room = |hidden: f32, more: f32, most: f32| {
+            ((hidden + more) / FRONT - 0.5).clamp(0.0, most * width)
+        };
+        let x = -look.x * room(left, more.x, 0.13);
+        let y = if look.y < 0.0 {
+            -look.y * room(top, more.y, 0.06)
+        } else {
+            -look.y * room(hidden - top, more.y, 0.04)
+        };
         Self {
             origin: area.min - vec2(left, top),
             width,
+            pan: vec2(x, y),
+            plan,
         }
     }
 
+    /// Un point du cadre, là où la vue le met.
     fn at(&self, x: f32, y: f32) -> Pos2 {
+        let near = self.plan.near(x, y);
+        self.flat(x, y) + self.pan * (BACK + (FRONT - BACK) * near)
+    }
+
+    fn flat(&self, x: f32, y: f32) -> Pos2 {
         self.origin + vec2(x, y / RATIO) * self.width
     }
 
-    fn uv(&self, p: Pos2) -> Pos2 {
-        let v = (p - self.origin) / self.width;
-        pos2(v.x, v.y * RATIO)
+    /// Le point de l'image que montre ce point du cadre.
+    fn uv(&self, x: f32, y: f32) -> Pos2 {
+        let inside = |v: f32| (v - 0.5) / self.plan.margin + 0.5;
+        pos2(inside(x), inside(y))
+    }
+
+    /// L'image du décor, dont chaque plan glisse à sa vitesse.
+    fn ground(&self, texture: egui::TextureId, tint: Color32) -> Mesh {
+        const N: (u32, u32) = (36, 24);
+        let mut mesh = Mesh::with_texture(texture);
+        let side = |i: u32, n: u32| (i as f32 / n as f32 - 0.5) * self.plan.margin + 0.5;
+        for j in 0..=N.1 {
+            for i in 0..=N.0 {
+                let (x, y) = (side(i, N.0), side(j, N.1));
+                mesh.vertices.push(Vertex {
+                    pos: self.at(x, y),
+                    uv: self.uv(x, y),
+                    color: tint,
+                });
+            }
+        }
+        for j in 0..N.1 {
+            for i in 0..N.0 {
+                let a = j * (N.0 + 1) + i;
+                let b = a + N.0 + 1;
+                mesh.add_triangle(a, a + 1, b);
+                mesh.add_triangle(b, a + 1, b + 1);
+            }
+        }
+        mesh
     }
 }
 
@@ -335,6 +450,10 @@ fn seating(
 
 #[derive(Default)]
 pub struct Lobby {
+    solids: super::solid::Solids,
+    /// Où l'on regarde, de -1 à 1, et ce qu'on a tourné en faisant glisser.
+    look: egui::Vec2,
+    dragged: egui::Vec2,
     channel: Option<ChannelId>,
     people: HashMap<ClientId, Person>,
     scene: Option<Scene>,
@@ -422,6 +541,30 @@ impl Lobby {
             ctx.request_repaint();
         });
     }
+
+    /// Tourne la vue : elle suit un peu la souris, et on la fait glisser pour
+    /// voir plus loin. Vrai tant qu'elle bouge.
+    fn turn(&mut self, ctx: &egui::Context, area: Rect, r: &egui::Response, calm: bool) -> bool {
+        let half = (area.size() / 2.0).max(vec2(1.0, 1.0));
+        if r.dragged() {
+            self.dragged -= r.drag_delta() / half * 1.4;
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+        } else if r.double_clicked() {
+            self.dragged = egui::Vec2::ZERO;
+        }
+        let edge = vec2(1.0, 1.0);
+        self.dragged = self.dragged.clamp(-edge, edge);
+        let hover = ctx
+            .pointer_hover_pos()
+            .filter(|p| area.contains(*p) && !calm);
+        let hover = hover.map_or(egui::Vec2::ZERO, |p| (p - area.center()) / half * 0.45);
+        let goal = (self.dragged + hover).clamp(-edge, edge);
+        let dt = ctx.input(|i| i.stable_dt).min(0.1);
+        let rate = if calm || r.dragged() { 30.0 } else { 3.5 };
+        ease(&mut self.look.x, goal.x, rate, dt);
+        ease(&mut self.look.y, goal.y, rate, dt);
+        (goal - self.look).length() > 0.002
+    }
 }
 
 /// Lieu d'un canal : celui qu'on lui a donné, sinon selon ce qu'il est.
@@ -447,6 +590,103 @@ pub fn natural_place(v: &ServerView, id: ChannelId) -> u8 {
         Some(0) | None => 1,
         Some(i) => [8, 5, 6, 3, 2, 9, 7, 10, 4][(i - 1) % 9],
     }
+}
+
+/// Ce qui passe dans le ciel, derrière les vitres : des nuages qui dérivent,
+/// des oiseaux le jour, une étoile filante de temps en temps la nuit.
+fn sky(painter: &egui::Painter, rect: Rect, hour: f32, t: f32) {
+    let night = darkness(hour);
+    let mut mesh = Mesh::default();
+    let unit = rect.width();
+    let at = |x: f32, y: f32| rect.min + vec2(x * unit, y * rect.height());
+    let puff = mix(
+        Color32::from_rgb(0xff, 0xf4, 0xe6),
+        Color32::from_rgb(0x46, 0x50, 0x86),
+        night,
+    );
+    for i in 0..9 {
+        let f = i as f32;
+        // Un tour complet dure de quatre à sept minutes.
+        let x = (f * 0.381 + t * (0.0024 + 0.0003 * (i % 4) as f32)).fract() * 1.3 - 0.15;
+        let y = 0.10 + 0.035 * (i * 7 % 6) as f32;
+        for (dx, dy, r) in [(0.0, 0.0, 1.0), (0.028, 0.012, 0.8), (-0.03, 0.014, 0.7)] {
+            let size = vec2(0.062, 0.017) * unit * r;
+            glow(
+                &mut mesh,
+                at(x + dx, y + dy),
+                size,
+                puff,
+                0.30 - 0.16 * night,
+            );
+        }
+    }
+    if night > 0.7 {
+        // Une étoile filante toutes les vingt secondes environ.
+        let (turn, k) = ((t / 19.0).floor(), (t / 19.0).fract() * 24.0);
+        if k < 1.0 {
+            let x = 0.15 + 0.7 * (turn * 0.618).fract();
+            for i in 0..12 {
+                let back = k - i as f32 * 0.03;
+                let spot = at(x + back * 0.10, 0.05 + back * 0.16);
+                let light = (1.0 - i as f32 / 12.0) * (k * PI).sin();
+                let size = egui::Vec2::splat(unit * 0.0028);
+                glow(&mut mesh, spot, size, Color32::WHITE, light);
+            }
+        }
+    }
+    painter.add(mesh);
+    if night < 0.3 {
+        let ink = Color32::from_rgb(0x3a, 0x40, 0x52);
+        for i in 0..5 {
+            let f = i as f32;
+            let x = (t * 0.011 + 0.3).fract() * 1.4 - 0.2 - 0.014 * f;
+            let y = 0.17 + 0.012 * (f - 2.0).abs() + 0.006 * (t * 0.9 + f).sin();
+            let flap = 0.4 + 0.6 * (t * 7.0 + f * 1.3).sin();
+            let w = unit * 0.0052;
+            let middle = at(x, y);
+            for s in [-1.0, 1.0] {
+                let tip = middle + vec2(s * w, -w * 0.8 * flap);
+                painter.line_segment([middle, tip], egui::Stroke::new(unit * 0.0012, ink));
+            }
+        }
+    }
+}
+
+/// Les petites lumières de la pièce : guirlandes qui scintillent, tasses qui
+/// fument, poussières dans le jour.
+fn small_lights(view: &View, night: f32, t: f32) -> Mesh {
+    let mut mesh = Mesh::default();
+    let (plan, unit) = (view.plan, view.width);
+    let bulb = Color32::from_rgb(0xff, 0xc0, 0x70);
+    for (i, [x, y]) in plan.bulbs.iter().enumerate() {
+        let f = i as f32;
+        let slow = 0.5 + 0.5 * (t * (0.7 + 0.13 * (i % 5) as f32) + f * 2.4).sin();
+        let strength = (0.10 + 0.30 * slow * slow) * (0.15 + 0.85 * night);
+        let size = egui::Vec2::splat(unit * (0.016 + 0.008 * slow));
+        glow(&mut mesh, view.at(*x, *y), size, bulb, strength);
+    }
+    let steam = Color32::from_rgb(0xff, 0xf0, 0xe0);
+    for [x, y] in &plan.steams {
+        for i in 0..5 {
+            let k = (t * 0.16 + i as f32 / 5.0).fract();
+            let sway = (k * 7.0 + t * 0.8).sin() * 0.004 * k;
+            let spot = view.at(*x + sway, *y - k * 0.055);
+            let size = vec2(0.005 + 0.008 * k, 0.008 + 0.010 * k) * unit;
+            glow(&mut mesh, spot, size, steam, 0.16 * (k * PI).sin());
+        }
+    }
+    if plan.margin > 1.0 {
+        for i in 0..22 {
+            let f = i as f32;
+            let x = 0.5 + 0.42 * (f * 2.399 + t * 0.03).sin();
+            let y = 0.62 - 0.45 * ((f * 0.377 + t * 0.008) % 1.0);
+            let blink = 0.5 + 0.5 * (t * 0.6 + f * 1.9).sin();
+            let size = egui::Vec2::splat(unit * 0.0022);
+            let dust = Color32::from_rgb(0xff, 0xe2, 0xb8);
+            glow(&mut mesh, view.at(x, y), size, dust, 0.35 * blink);
+        }
+    }
+    mesh
 }
 
 /// Une lueur ronde qui s'ajoute à ce qu'il y a dessous.
@@ -541,7 +781,16 @@ fn tongue(w: f32, h: f32, t: f32, q: f32) -> Vec<Pos2> {
     out
 }
 
-fn paint_fire(mesh: &mut Mesh, at: Pos2, unit: f32, fire: f32, t: f32, pixel: f32) {
+/// `solid` : où dessiner et avec quoi quand la carte graphique calcule le feu.
+fn paint_fire(
+    mesh: &mut Mesh,
+    at: Pos2,
+    unit: f32,
+    fire: f32,
+    t: f32,
+    pixel: f32,
+    solid: Option<(&egui::Painter, &super::solid::Solids)>,
+) {
     let k = unit / 75.0;
     let (h, w) = (fire * 170.0, 20.0 + fire * 44.0);
     let warm = Color32::from_rgb(0xff, 0x7a, 0x34);
@@ -549,7 +798,14 @@ fn paint_fire(mesh: &mut Mesh, at: Pos2, unit: f32, fire: f32, t: f32, pixel: f3
     let middle = at - vec2(0.0, h * k * 0.3);
     let size = vec2(3.4, 2.5) * unit * (0.55 + fire * 0.6) * flicker;
     glow(mesh, middle, size, warm, 0.1 + fire * 0.34);
-    if fire > 0.09 {
+    if let Some((painter, solids)) = solid.filter(|_| fire > 0.09) {
+        let around = Rect::from_min_max(
+            at - vec2(w * 2.1, h * 1.32) * k,
+            at + vec2(w * 2.1, h * 0.08) * k,
+        );
+        painter.add(std::mem::take(mesh));
+        painter.add(solids.fire(around, t, ((fire - 0.09) * 12.0).clamp(0.0, 1.0)));
+    } else if fire > 0.09 {
         let tongues = [
             (1.0, 1.0, ORANGE),
             (0.68, 0.68, Color32::from_rgb(0xff, 0x8f, 0x3f)),
@@ -603,7 +859,7 @@ pub fn hearth(ui: &egui::Ui, rect: Rect, fire: f32) {
         let mut mesh = Mesh::default();
         // Un feu entier fait les deux tiers du cadre.
         let scale = 75.0 * 66.0 * unit / (0.8 * 170.0);
-        paint_fire(&mut mesh, at(50.0, 82.0), scale, fire, t, pixel);
+        paint_fire(&mut mesh, at(50.0, 82.0), scale, fire, t, pixel, None);
         ui.painter().add(mesh);
         animate(ui.ctx(), REST);
     }
@@ -628,11 +884,11 @@ fn paint_seats(
     fade: f32,
 ) {
     let [fx, fy, _] = plan.fire;
-    let center = view.at(fx, fy);
+    let center = vec2(fx, fy / RATIO);
     let mut order: Vec<(f32, usize)> = (0..=MINE)
         .map(|i| {
             let [x, y, _] = plan.seats[i];
-            let d = view.at(x, y - 0.02) - center;
+            let d = vec2(x, (y - 0.02) / RATIO) - center;
             (d.y.atan2(d.x), i)
         })
         .collect();
@@ -643,17 +899,22 @@ fn paint_seats(
         let b = if b < a { b + TAU } else { b };
         (a + b) / 2.0
     };
-    let far = view.width * 0.62;
+    const RINGS: u32 = 9;
+    let far = 0.66;
     let mut mesh = Mesh::with_texture(scene.seats.id());
     let soft = 0.03;
     let mut ray = |angle: f32, strength: f32| {
         let color = Color32::WHITE.gamma_multiply(strength * fade);
         let first = mesh.vertices.len() as u32;
         let (sin, cos) = angle.sin_cos();
-        let spots = [center, center + vec2(cos, sin) * far];
-        for pos in spots {
-            let uv = view.uv(pos);
-            mesh.vertices.push(Vertex { pos, uv, color });
+        for i in 0..=RINGS {
+            let at = center + vec2(cos, sin) * far * (i as f32 / RINGS as f32);
+            let (x, y) = (at.x, at.y * RATIO);
+            mesh.vertices.push(Vertex {
+                pos: view.at(x, y),
+                uv: view.uv(x, y),
+                color,
+            });
         }
         first
     };
@@ -685,12 +946,12 @@ fn paint_seats(
     }
     for (a, b) in fans {
         // Le même rayon calculé deux fois à un tour près ne fait pas de triangle.
-        let (pa, pb) = (
-            mesh.vertices[a as usize + 1].pos,
-            mesh.vertices[b as usize + 1].pos,
-        );
-        if pa.distance(pb) < far * 1.2 {
-            mesh.add_triangle(a, a + 1, b + 1);
+        let end = |i: u32| mesh.vertices[(i + RINGS) as usize].pos;
+        if end(a).distance(end(b)) < far * view.width * 1.2 {
+            for r in 0..RINGS {
+                mesh.add_triangle(a + r, a + r + 1, b + r + 1);
+                mesh.add_triangle(a + r, b + r + 1, b + r);
+            }
         }
     }
     painter.add(mesh);
@@ -738,7 +999,8 @@ pub(super) fn place_names() -> Vec<&'static str> {
 impl App {
     /// La scène, sur toute la place disponible.
     pub(super) fn ui_lobby(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let (area, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
+        let (area, scenery) =
+            ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
         tour::mark(ui.ctx(), Spot::Scene, area);
         let Some(v) = &self.view else { return };
         let ctx = ui.ctx().clone();
@@ -755,24 +1017,26 @@ impl App {
         // Le partage se regarde ici même : la vue lui fait de la place.
         let up = ui.id().with("vue-ecran");
         let up = ctx.animate_bool_with_time(up, self.stage_in_scene(), 0.25);
-        let view = View::cover(area, up);
+        let calm = self.settings.calm;
         let pixel = 1.0 / ctx.pixels_per_point();
         let lobby = &mut self.lobby;
+        let turning = lobby.turn(&ctx, area, &scenery, calm);
+        let view = View::cover(area, up, lobby.look, plan);
         let useful = (view.width / pixel / 160.0).ceil() as u32 * 160;
         lobby.prepare(
             &ctx,
             Want {
                 place,
                 light: light(hour),
-                width: useful.clamp(960, 1920),
+                width: (useful as f32 * plan.margin) as u32,
             },
         );
 
         let t = ui.input(|i| i.time) as f32;
+        let time = if calm { 0.0 } else { t + 1.0 };
         let dt = lobby
             .last
             .map_or(0.0, |l| l.elapsed().as_secs_f32().min(0.1));
-        let calm = self.settings.calm;
         lobby.last = Some(Instant::now());
         if lobby.channel != Some(mine) {
             // Dans un autre canal, chacun est déjà assis.
@@ -884,7 +1148,6 @@ impl App {
         }
 
         // Décor.
-        let whole = Rect::from_min_max(view.uv(area.min), view.uv(area.max));
         let fade = lobby
             .before
             .as_ref()
@@ -901,9 +1164,27 @@ impl App {
         let layers = lobby.before.iter().map(|(s, _)| (s, 1.0));
         for (scene, fade) in layers.chain(lobby.scene.iter().map(|s| (s, fade))) {
             let tint = Color32::WHITE.gamma_multiply(fade);
-            painter.image(scene.ground.id(), area, whole, tint);
+            if let Some(far) = &scene.far {
+                let [x0, y0, x1, y1] = plan.far;
+                let slide = view.pan * FAR;
+                let rect = Rect::from_min_max(view.flat(x0, y0), view.flat(x1, y1));
+                let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                painter.image(far.id(), rect.translate(slide), all, tint);
+                sky(&painter, rect.translate(slide), hour, time);
+            }
+            painter.add(view.ground(scene.ground.id(), tint));
             paint_seats(&painter, scene, &view, plan, &life, fade);
+            if let Some(glow) = &scene.glow {
+                // Le feu éclaire toute la pièce, et vacille.
+                let flicker = 0.90
+                    + 0.06 * (time * 9.1).sin() * (time * 3.3).sin()
+                    + 0.05 * (time * 5.7 + 1.0).sin();
+                let k = (0.25 + 1.1 * lobby.fire) * flicker * fade;
+                let tint = Color32::WHITE.gamma_multiply(k.min(1.0));
+                painter.add(view.ground(glow.id(), tint));
+            }
         }
+        painter.add(small_lights(&view, darkness(hour), time));
 
         // L'écran du lieu, entre le lobby et le ciel : du haut de la scène aux
         // flammes du fond.
@@ -957,16 +1238,18 @@ impl App {
             let [x, y, size] = lobby.people.get(&id)?.at?;
             Some((id, view.at(x, y - size * 0.4 * RATIO)))
         });
-        let time = if calm { 0.0 } else { t + 1.0 };
         let mut order: Vec<ClientId> = lobby.people.keys().copied().collect();
         let depth = |p: &Person| p.at.map_or(0.0, |a| a[1]);
         order.sort_by(|a, b| {
             let (a, b) = (&lobby.people[a], &lobby.people[b]);
             depth(a).total_cmp(&depth(b))
         });
+        let solids = lobby.solids.clone();
+        let solid = self.settings.solid_flames && !solids.broken();
+        let own_fire = solid.then_some((&painter, &solids));
         let mut fire_done = false;
         let mut names: Vec<(ClientId, Pos2, f32)> = Vec::new();
-        let mut moving = lobby.before.is_some() || lobby.coming.is_some();
+        let mut moving = turning || lobby.before.is_some() || lobby.coming.is_some();
         for id in order {
             let Some(p) = lobby.people.get_mut(&id) else {
                 continue;
@@ -987,7 +1270,7 @@ impl App {
             let [x, y, size] = *at;
             if !fire_done && y > fy {
                 fire_done = true;
-                paint_fire(&mut mesh, hearth, unit, lobby.fire, time, pixel);
+                paint_fire(&mut mesh, hearth, unit, lobby.fire, time, pixel, own_fire);
             }
             let (foot, size) = (view.at(x, y), size * view.width);
             let rate = if p.level > p.smooth { 14.0 } else { 6.0 };
@@ -1067,7 +1350,7 @@ impl App {
                 fire: far.normalized(),
                 behind: y > fy,
                 warm: near * (0.35 + 0.65 * lobby.fire) * (0.35 + 0.65 * night),
-                own: p.near * (0.5 + 0.5 * p.smooth),
+                own: (p.near * (0.5 + 0.5 * p.smooth)).max(if solid { 0.30 * night } else { 0.0 }),
             };
             // Son ombre, sur le siège, du côté opposé au feu.
             let away = -far.normalized() * size * vec2(0.10, 0.05);
@@ -1095,7 +1378,15 @@ impl App {
                 back: is_me,
                 light: Some(light),
             };
-            flame.mesh(&mut mesh, foot, size, pixel);
+            if solid {
+                painter.add(std::mem::take(&mut mesh));
+                let shown = (p.life * 9.0).clamp(0.0, 1.0);
+                let volume = flame.volume(foot, size);
+                painter.add(solids.flame(volume, color, light, shown));
+                flame.over(&mut mesh, foot, size, pixel);
+            } else {
+                flame.mesh(&mut mesh, foot, size, pixel);
+            }
             names.push((id, foot, size));
             let Some(c) = v.clients.get(&id).filter(|_| !is_me && !p.gone) else {
                 continue;
@@ -1118,7 +1409,7 @@ impl App {
             r.context_menu(|ui| user_menu(ui, v, c, &self.controls, &friends, actions));
         }
         if !fire_done {
-            paint_fire(&mut mesh, hearth, unit, lobby.fire, time, pixel);
+            paint_fire(&mut mesh, hearth, unit, lobby.fire, time, pixel, own_fire);
         }
         painter.add(mesh);
         lobby.people.retain(|_, p| !p.gone || p.life > 0.02);
@@ -1507,9 +1798,23 @@ mod tests {
     fn the_scene_fills_the_window() {
         for size in [vec2(400.0, 700.0), vec2(844.0, 660.0), vec2(1500.0, 620.0)] {
             let area = Rect::from_min_size(pos2(66.0, 60.0), size);
-            let view = View::cover(area, 0.0);
-            let (a, b) = (view.uv(area.min), view.uv(area.max));
-            assert!(a.x >= -1e-4 && a.y >= -1e-4 && b.x <= 1.0001 && b.y <= 1.0001);
+            // Où qu'on regarde, et quel que soit le lieu.
+            for (place, look) in (1..=PLACES).flat_map(|p| (0..25).map(move |i| (p, i))) {
+                let look = vec2((look % 5) as f32 / 2.0 - 1.0, (look / 5) as f32 / 2.0 - 1.0);
+                let plan = plan(place);
+                let view = View::cover(area, 0.0, look, plan);
+                let most = plan.margin / 2.0;
+                let covers = |k: f32| {
+                    let k = 0.5 + k * plan.margin;
+                    let (left, right) = (view.at(0.5 - most, k), view.at(0.5 + most, k));
+                    let (top, low) = (view.at(k, 0.5 - most), view.at(k, 0.5 + most));
+                    let (a, b) = (area.min + vec2(0.1, 0.1), area.max - vec2(0.1, 0.1));
+                    left.x <= a.x && right.x >= b.x && top.y <= a.y && low.y >= b.y
+                };
+                let all = (-10..=10).all(|i| covers(i as f32 / 20.0));
+                assert!(all, "{place} {size:?} {look:?} {:?}", view.pan);
+            }
+            let view = View::cover(area, 0.0, egui::Vec2::ZERO, plan(1));
             let me = plan(1).seats[MINE];
             assert!(view.at(me[0], me[1]).y + 30.0 < area.bottom(), "{size:?}");
         }

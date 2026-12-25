@@ -424,8 +424,19 @@ struct Tip {
     q: f32,
 }
 
+/// Ce qui fait le volume d'une flamme : ses mèches, le haut et la largeur du corps.
+struct Bones {
+    tips: Vec<Tip>,
+    roof: f32,
+    wide: f32,
+}
+
 /// Le contour, puis les flammèches qui s'en détachent.
 fn trace(a: &Form, now: Now) -> Vec<Curve> {
+    grow(a, now).0
+}
+
+fn grow(a: &Form, now: Now) -> (Vec<Curve>, Bones) {
     let Now {
         t,
         level: l,
@@ -676,7 +687,12 @@ fn trace(a: &Form, now: Now) -> Vec<Curve> {
             }
         }
     }
-    out
+    let bones = Bones {
+        tips,
+        roof,
+        wide: g,
+    };
+    (out, bones)
 }
 
 /// Découpe une courbe en segments ; `steps` par courbe de Bézier.
@@ -926,13 +942,126 @@ pub struct Flame<'a> {
     pub light: Option<Light>,
 }
 
+/// Une flamme en volume, prête pour la carte graphique (voir `solid.rs`). Le
+/// rayon du corps vaut 1, `y` monte et `z` vient vers nous.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Volume {
+    /// Pour chaque mèche : son bout, le point qui la courbe et son pied, avec
+    /// le rayon du bout, celui du pied et sa présence.
+    pub tips: [[f32; 4]; 5],
+    pub bends: [[f32; 4]; 5],
+    pub roots: [[f32; 4]; 5],
+    pub count: usize,
+    /// Demi-axes du corps, et le coussin sous lui.
+    pub body: [f32; 3],
+    pub floor: f32,
+    /// Centre du corps à l'écran, et longueur d'une unité, en points.
+    pub center: Pos2,
+    pub unit: f32,
+    /// Ce qu'il faut dessiner autour du centre : gauche, bas, droite et haut.
+    pub around: [f32; 4],
+}
+
+/// Rayon du corps, dans le repère du contour.
+const BODY: f32 = 143.0;
+
+/// De combien la tête tourne vers ce qu'elle regarde.
+fn turned(gaze: Gaze) -> (f32, f32) {
+    (gaze.x * 0.24, gaze.y * 0.16)
+}
+
 impl Flame<'_> {
-    pub fn mesh(&self, mesh: &mut Mesh, at: Pos2, size: f32, pixel: f32) {
-        let shout = self.now.shout;
+    /// Agrandissement et tremblement d'un cri.
+    fn shaken(&self, at: Pos2, size: f32) -> (Pos2, f32) {
+        let (shout, t) = (self.now.shout, self.now.t);
         let u = size / 400.0 * (1.0 + 0.38 * shout);
-        let t = self.now.t;
-        let shake = vec2((t * 53.0).sin() + (t * 31.0).sin() * 0.6, 0.0);
-        let at = at + shake * shout * 7.0 * u;
+        let shake = (t * 53.0).sin() + (t * 31.0).sin() * 0.6;
+        (at + vec2(shake * shout * 7.0 * u, 0.0), u)
+    }
+
+    /// Le même corps et les mêmes mèches, en volume.
+    pub fn volume(&self, at: Pos2, size: f32) -> Volume {
+        let (at, u) = self.shaken(at, size);
+        let (_, bones) = grow(self.form, self.now);
+        let tall = BASE - bones.roof;
+        let middle = bones.roof + tall * 0.4917;
+        let side = if self.form.mirror { -1.0 } else { 1.0 };
+        let yaw = if self.back { 0.0 } else { turned(self.gaze).0 };
+        let (sin, cos) = yaw.sin_cos();
+        let turn = |[x, y, z]: [f32; 3], w| [x * cos + z * sin, y, z * cos - x * sin, w];
+        let count = bones.tips.len().min(5);
+        let thick = [0.84, 0.84, 0.60, 0.45, 0.39, 0.35][count];
+        // Entre plusieurs mèches, le crâne s'abaisse et les creux se voient.
+        let high = if count > 1 { 0.44 } else { 0.50 };
+        let floor = (middle - BASE) / BODY;
+        let mut v = Volume {
+            count,
+            body: [bones.wide, tall * high / BODY, 0.94 * bones.wide],
+            floor: floor + 0.02,
+            center: at + vec2((CX - 200.0) * u, (middle - BASE) * u),
+            unit: BODY * u,
+            around: [-1.2, floor - 0.05, 1.2, 1.0],
+            ..Default::default()
+        };
+        for (i, m) in bones.tips.iter().take(5).enumerate() {
+            // Une mèche sur deux part un peu en arrière.
+            let z = match (count, i % 2) {
+                (1, _) => 0.0,
+                (_, 1) => -0.22,
+                _ => 0.20,
+            };
+            let (x, y) = ((m.x - CX) / BODY * side, (middle - m.y) / BODY);
+            let (sin, cos) = (m.angle.to_radians() * side).sin_cos();
+            let root = [x * 0.66, (y * 0.3).min(0.30), z * 0.7];
+            let long = (x - root[0]).hypot(y - root[1]);
+            let tip = [x - sin * 0.07, y - cos * 0.085, z * 1.3];
+            let bend = [tip[0] - sin * long * 0.42, tip[1] - cos * long * 0.42, z];
+            v.tips[i] = turn(tip, 0.085 * m.out);
+            v.bends[i] = turn(bend, thick * bones.wide * (0.35 + 0.65 * m.out));
+            v.roots[i] = turn(root, m.out);
+            let far = v.tips[i][0].abs() + 0.3;
+            v.around[0] = v.around[0].min(-far);
+            v.around[2] = v.around[2].max(far);
+            v.around[3] = v.around[3].max(y + 0.2);
+        }
+        v
+    }
+
+    /// Ce qui se dessine par-dessus le volume : le visage, tourné avec la tête,
+    /// et les flammèches.
+    pub fn over(&self, mesh: &mut Mesh, at: Pos2, size: f32, pixel: f32) {
+        let (at, u) = self.shaken(at, size);
+        let feather = pixel * 0.6;
+        let place = |p: Pos2| at + vec2((p.x - 200.0) * u, (p.y - BASE) * u);
+        let (curves, bones) = grow(self.form, self.now);
+        let shown = cl(self.now.life * 9.0);
+        let bright = mix(self.color, Color32::from_rgb(0xff, 0xe0, 0xa0), 0.35);
+        let mut points = Vec::new();
+        for curve in curves.iter().skip(1) {
+            flatten(curve, 4, &mut points);
+            points.iter_mut().for_each(|p| *p = place(*p));
+            fill(mesh, &points, bright.gamma_multiply(shown), feather);
+        }
+        let open = cl((self.now.life - 0.5) * 2.6);
+        if self.back || open <= 0.02 {
+            return;
+        }
+        let middle = bones.roof + (BASE - bones.roof) * 0.4917;
+        let (yaw, pitch) = turned(self.gaze);
+        let on = |p: Pos2| {
+            // Le point du visage est sur une boule, et la boule tourne.
+            const R: f32 = 150.0;
+            let (x, y) = ((p.x - 200.0) / R, (p.y - middle) / R);
+            let z = (1.0 - x * x - y * y).max(0.05).sqrt();
+            let (x, z) = (x * yaw.cos() + z * yaw.sin(), z * yaw.cos() - x * yaw.sin());
+            let y = y * pitch.cos() + z * pitch.sin();
+            place(pos2(200.0 + x * R, middle + y * R))
+        };
+        self.face(mesh, &on, u, feather, open, true);
+    }
+
+    pub fn mesh(&self, mesh: &mut Mesh, at: Pos2, size: f32, pixel: f32) {
+        let (at, u) = self.shaken(at, size);
         let place = |p: Pos2| at + vec2((p.x - 200.0) * u, (p.y - BASE) * u);
         let feather = pixel * 0.6;
         // Assez de points pour la taille, pas plus.
@@ -960,7 +1089,7 @@ impl Flame<'_> {
         }
         let open = cl((self.now.life - 0.5) * 2.6);
         if open > 0.02 {
-            self.face(mesh, &place, u, feather, open);
+            self.face(mesh, &place, u, feather, open, false);
         }
     }
 
@@ -971,6 +1100,7 @@ impl Flame<'_> {
         u: f32,
         feather: f32,
         open: f32,
+        shine: bool,
     ) {
         let tongue = Color32::from_rgb(0xff, 0x6f, 0x61);
         let blush = Color32::from_rgb(0xff, 0x4a, 0x5e);
@@ -989,9 +1119,30 @@ impl Flame<'_> {
             } else {
                 fill(mesh, &points, color, feather);
             }
+            // Un œil est une bille : la lumière s'y reflète.
+            if shine && part.tint == Tint::Ink && part.width == 0.0 && points.len() == EYE {
+                let all = egui::Rect::from_points(&points);
+                let h = all.height();
+                if h > 14.0 * u {
+                    let at = pos2(all.center().x - h * 0.2, all.top() + h * 0.17);
+                    let spot = |i: usize| {
+                        let (sin, cos) = (i as f32 / 16.0 * TAU).sin_cos();
+                        at + vec2(
+                            cos * h * 0.13 + sin * h * 0.03,
+                            sin * h * 0.075 - cos * h * 0.05,
+                        )
+                    };
+                    let spot: Vec<Pos2> = (0..16).map(spot).collect();
+                    let color = Color32::from_rgb(0x8c, 0x93, 0xa6).gamma_multiply(open);
+                    fill(mesh, &spot, color, feather);
+                }
+            }
         }
     }
 }
+
+/// Nombre de points du contour d'un œil.
+const EYE: usize = 28;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Tint {
@@ -1072,9 +1223,9 @@ fn features(form: &Form, mood: Mood, now: Now, gaze: Gaze) -> Vec<Part> {
                 let (lid, cheek) = (e.lid * wide, e.cheek * wide);
                 let ball = |r: f32, o: egui::Vec2, edge: f32| -> Vec<Pos2> {
                     let whole = e.r * (1.0 + 0.05 * level + 0.10 * shout);
-                    (0..28)
+                    (0..EYE)
                         .map(|i| {
-                            let (sin, cos) = (i as f32 / 28.0 * TAU).sin_cos();
+                            let (sin, cos) = (i as f32 / EYE as f32 * TAU).sin_cos();
                             let (px, py) = (o.x + cos * r, o.y + sin * r);
                             let top = -whole + 2.0 * whole * lid + e.tilt * wide * px / whole * s;
                             let low = whole - 2.0 * whole * cheek;

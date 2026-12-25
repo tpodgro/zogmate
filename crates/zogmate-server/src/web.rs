@@ -72,6 +72,12 @@ const LANG_JS: &str = include_str!("../web/lang.js");
 const SHARE_JS: &str = include_str!("../web/share.js");
 /// Le lobby autour du feu.
 const LOBBY_JS: &str = include_str!("../web/lobby.js");
+/// Le décor en relief et les flammes en volume.
+const SCENE_JS: &str = include_str!("../web/scene.js");
+/// Le programme des flammes, le même que dans l'application.
+const FLAME_GLSL: &str = include_str!("../../../assets/flamme.glsl");
+/// Le feu de camp, partagé lui aussi.
+const FIRE_GLSL: &str = include_str!("../../../assets/feu.glsl");
 const TOUR_JS: &str = include_str!("../web/tour.js");
 const ICON_PNG: &[u8] = include_bytes!("../web/icon.png");
 /// Rubik, d'un seul fichier pour toutes les graisses ; les lettres rares à part.
@@ -94,6 +100,9 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
     let (mime, cache, body) = match name {
         "app.js" => (JS, FRESH, APP_JS.as_bytes()),
         "lobby.js" => (JS, FRESH, LOBBY_JS.as_bytes()),
+        "scene.js" => (JS, FRESH, SCENE_JS.as_bytes()),
+        "flamme.glsl" => ("text/plain; charset=utf-8", FRESH, FLAME_GLSL.as_bytes()),
+        "feu.glsl" => ("text/plain; charset=utf-8", FRESH, FIRE_GLSL.as_bytes()),
         "tour.js" => (JS, FRESH, TOUR_JS.as_bytes()),
         "desk.js" => (JS, FRESH, DESK_JS.as_bytes()),
         "lang.js" => (JS, FRESH, LANG_JS.as_bytes()),

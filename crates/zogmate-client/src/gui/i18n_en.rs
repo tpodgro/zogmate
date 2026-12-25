@@ -1734,6 +1734,8 @@ pub static EN: &[(&str, &str)] = &[
     ("Brasier", "Blaze"),
     ("Bougie", "Candle"),
     ("Braise", "Ember"),
+    ("Flammes en 3D dans le lobby", "3D flames in the lobby"),
+    ("Demande un peu plus à la carte graphique", "Asks a little more of the graphics card"),
     ("Joyeux", "Happy"),
     ("Rieur", "Laughing"),
     ("Malicieux", "Mischievous"),

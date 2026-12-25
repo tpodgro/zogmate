@@ -1,0 +1,242 @@
+//! Les flammes en volume : la carte graphique les calcule point par point, avec
+//! le même programme que le client web (`assets/flamme.glsl`). Le feu de camp
+//! aussi (`assets/feu.glsl`).
+
+use super::flame::{Light, Volume};
+use eframe::egui::{self, Color32, Rect, pos2};
+use eframe::egui_glow::{self, glow};
+use glow::HasContext as _;
+use std::sync::{Arc, Mutex};
+
+const FLAME: &str = include_str!("../../../../assets/flamme.glsl");
+const FIRE: &str = include_str!("../../../../assets/feu.glsl");
+
+const VERTEX: &str = "
+attribute vec2 a_at;
+uniform vec4 u_place, u_box;
+varying vec2 v_at;
+void main() {
+  v_at = mix(u_box.xy, u_box.zw, a_at);
+  gl_Position = vec4(u_place.xy + v_at * u_place.zw, 0.0, 1.0);
+}";
+
+struct Program {
+    program: glow::Program,
+    vertices: glow::VertexArray,
+    _corners: glow::Buffer,
+}
+
+struct Programs {
+    flame: Program,
+    fire: Program,
+}
+
+/// Les programmes, préparés à la première image. `Broken` : cette carte n'en veut
+/// pas, et le lobby revient aux flammes à plat.
+#[derive(Default)]
+enum State {
+    #[default]
+    New,
+    Ready(Programs),
+    Broken,
+}
+
+/// Partagé entre l'interface et le dessin.
+#[derive(Clone, Default)]
+pub struct Solids(Arc<Mutex<State>>);
+
+impl Solids {
+    pub fn broken(&self) -> bool {
+        self.0.lock().is_ok_and(|s| matches!(*s, State::Broken))
+    }
+
+    /// Une flamme à dessiner, dans l'ordre où on l'ajoute.
+    pub fn flame(
+        &self,
+        v: Volume,
+        color: Color32,
+        light: Light,
+        shown: f32,
+    ) -> egui::PaintCallback {
+        let [left, low, right, high] = v.around;
+        let at = |x: f32, y: f32| pos2(v.center.x + x * v.unit, v.center.y - y * v.unit);
+        let rect = Rect::from_min_max(at(left, high), at(right, low));
+        self.callback(rect, move |gl, programs, info| unsafe {
+            draw(gl, &programs.flame, info, &v, color, &light, shown);
+        })
+    }
+
+    /// Le feu de camp, qui remplit ce rectangle.
+    pub fn fire(&self, rect: Rect, time: f32, force: f32) -> egui::PaintCallback {
+        self.callback(rect, move |gl, programs, _| {
+            let p = &programs.fire;
+            unsafe {
+                gl.use_program(Some(p.program));
+                let at = |name: &str| gl.get_uniform_location(p.program, name);
+                gl.uniform_4_f32(at("u_place").as_ref(), 0.0, -1.0, 1.0, 2.0);
+                gl.uniform_4_f32(at("u_box").as_ref(), -1.0, 0.0, 1.0, 1.0);
+                gl.uniform_1_f32(at("u_time").as_ref(), time);
+                gl.uniform_1_f32(at("u_force").as_ref(), force);
+                square(gl, p);
+            }
+        })
+    }
+
+    fn callback(
+        &self,
+        rect: Rect,
+        paint: impl Fn(&glow::Context, &Programs, &egui::PaintCallbackInfo) + Send + Sync + 'static,
+    ) -> egui::PaintCallback {
+        let state = self.0.clone();
+        egui::PaintCallback {
+            rect,
+            callback: Arc::new(egui_glow::CallbackFn::new(move |info, painter| {
+                let Ok(mut state) = state.lock() else { return };
+                if matches!(*state, State::New) {
+                    // Sûr : on est dans le fil du dessin, avec son contexte.
+                    let gl = painter.gl();
+                    let made = unsafe {
+                        prepare(gl, FLAME, "flame").and_then(|flame| {
+                            let fire = prepare(gl, FIRE, "fire")?;
+                            Ok(Programs { flame, fire })
+                        })
+                    };
+                    *state = match made {
+                        Ok(p) => State::Ready(p),
+                        Err(e) => {
+                            tracing::warn!("flammes en volume indisponibles : {e}");
+                            State::Broken
+                        }
+                    };
+                }
+                if let State::Ready(programs) = &*state {
+                    paint(painter.gl(), programs, &info);
+                }
+            })),
+        }
+    }
+}
+
+/// `main` : la fonction du programme qui rend la couleur d'un point.
+unsafe fn prepare(gl: &glow::Context, source: &str, main: &str) -> Result<Program, String> {
+    let version = egui_glow::ShaderVersion::get(gl);
+    let modern = version.is_new_shader_interface();
+    let head = |fragment: bool| {
+        let mut out = version.version_declaration().to_owned();
+        out += "\n#ifdef GL_ES\nprecision highp float;\n#endif\n";
+        if modern {
+            out += if fragment {
+                "#define varying in\nout vec4 f_color;\n"
+            } else {
+                "#define attribute in\n#define varying out\n"
+            };
+        }
+        out
+    };
+    let paint = if modern { "f_color" } else { "gl_FragColor" };
+    let fragment = format!(
+        "{}{source}\nvoid main() {{ {paint} = {main}(); }}",
+        head(true)
+    );
+    let vertex = format!("{}{VERTEX}", head(false));
+    unsafe {
+        let program = gl.create_program()?;
+        for (kind, source) in [
+            (glow::VERTEX_SHADER, vertex),
+            (glow::FRAGMENT_SHADER, fragment),
+        ] {
+            let shader = gl.create_shader(kind)?;
+            gl.shader_source(shader, &source);
+            gl.compile_shader(shader);
+            if !gl.get_shader_compile_status(shader) {
+                return Err(gl.get_shader_info_log(shader));
+            }
+            gl.attach_shader(program, shader);
+            gl.delete_shader(shader);
+        }
+        gl.bind_attrib_location(program, 0, "a_at");
+        gl.link_program(program);
+        if !gl.get_program_link_status(program) {
+            return Err(gl.get_program_info_log(program));
+        }
+        let vertices = gl.create_vertex_array()?;
+        gl.bind_vertex_array(Some(vertices));
+        let corners = gl.create_buffer()?;
+        gl.bind_buffer(glow::ARRAY_BUFFER, Some(corners));
+        let square: Vec<u8> = [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0]
+            .iter()
+            .flat_map(|v| v.to_ne_bytes())
+            .collect();
+        gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, &square, glow::STATIC_DRAW);
+        gl.enable_vertex_attrib_array(0);
+        gl.vertex_attrib_pointer_f32(0, 2, glow::FLOAT, false, 0, 0);
+        gl.bind_vertex_array(None);
+        Ok(Program {
+            program,
+            vertices,
+            _corners: corners,
+        })
+    }
+}
+
+/// `viewport` d'egui couvre le rectangle de la flamme : on dessine dedans.
+unsafe fn draw(
+    gl: &glow::Context,
+    p: &Program,
+    info: &egui::PaintCallbackInfo,
+    v: &Volume,
+    color: Color32,
+    light: &Light,
+    shown: f32,
+) {
+    let [left, low, right, high] = v.around;
+    let (sx, sy) = (2.0 / (right - left), 2.0 / (high - low));
+    let place = [-1.0 - left * sx, -1.0 - low * sy, sx, sy];
+    let (depth, rise) = if light.behind {
+        (-0.9, 0.6)
+    } else {
+        (0.55, 0.6)
+    };
+    let fire = [light.fire.x, -light.fire.y * rise, depth];
+    let color = [color.r(), color.g(), color.b()].map(|c| f32::from(c) / 255.0);
+    unsafe {
+        gl.use_program(Some(p.program));
+        let at = |name: &str| gl.get_uniform_location(p.program, name);
+        let four = |name: &str, [a, b, c, d]: [f32; 4]| {
+            gl.uniform_4_f32(at(name).as_ref(), a, b, c, d);
+        };
+        let three = |name: &str, [a, b, c]: [f32; 3]| {
+            gl.uniform_3_f32(at(name).as_ref(), a, b, c);
+        };
+        four("u_place", place);
+        four("u_box", v.around);
+        gl.uniform_4_f32_slice(at("u_tip").as_ref(), v.tips.as_flattened());
+        gl.uniform_4_f32_slice(at("u_bend").as_ref(), v.bends.as_flattened());
+        gl.uniform_4_f32_slice(at("u_root").as_ref(), v.roots.as_flattened());
+        gl.uniform_1_i32(at("u_count").as_ref(), v.count as i32);
+        four("u_body", [v.body[0], v.body[1], v.body[2], 0.0]);
+        three("u_color", color);
+        three("u_sky", light.sky);
+        three("u_fire", fire);
+        four("u_power", [light.day, light.warm, light.own, shown]);
+        gl.uniform_1_f32(at("u_floor").as_ref(), v.floor);
+        let pixel = 1.0 / (v.unit * info.pixels_per_point);
+        gl.uniform_1_f32(at("u_pixel").as_ref(), pixel);
+        square(gl, p);
+    }
+}
+
+/// Remplit le rectangle avec le programme en place.
+unsafe fn square(gl: &glow::Context, p: &Program) {
+    unsafe {
+        gl.bind_vertex_array(Some(p.vertices));
+        gl.enable(glow::BLEND);
+        gl.blend_equation(glow::FUNC_ADD);
+        gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
+        gl.disable(glow::CULL_FACE);
+        gl.disable(glow::DEPTH_TEST);
+        gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+        gl.bind_vertex_array(None);
+        gl.use_program(None);
+    }
+}

@@ -144,6 +144,8 @@ pub struct Settings {
     /// Halo autour d'un partage en plein écran, pour ne pas le confondre avec
     /// son propre écran.
     pub stage_glow: bool,
+    /// Flammes du lobby en volume, calculées par la carte graphique.
+    pub solid_flames: bool,
     pub stage_window: Option<super::stage::StageWindow>,
     /// Volume du lecteur de vidéos et de sons.
     pub media_volume: f32,
@@ -294,6 +296,7 @@ impl Default for Settings {
             stage_rect: None,
             stage_apart: false,
             stage_glow: true,
+            solid_flames: true,
             stage_window: None,
             media_volume: 1.0,
             auto_download_images: true,

@@ -72,6 +72,8 @@ mod rules;
 mod server_ui;
 #[path = "gui/settings.rs"]
 mod settings;
+#[path = "gui/solid.rs"]
+mod solid;
 #[path = "gui/stage.rs"]
 mod stage;
 #[path = "gui/style_bar.rs"]
