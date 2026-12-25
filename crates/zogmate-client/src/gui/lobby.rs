@@ -180,7 +180,9 @@ impl View {
         let size = vec2(width, width / RATIO);
         let hidden = size.y - area.height();
         let middle = (TOP + BOTTOM) / 2.0 * size.y - area.height() / 2.0;
-        let top = middle.clamp(0.0, hidden.max(0.0));
+        // Dans une fenêtre très large, mon nom passe avant le ciel.
+        let low = plan(1).seats[MINE][1] / RATIO * width + 40.0 - area.height();
+        let top = middle.max(low).clamp(0.0, hidden.max(0.0));
         let left = (size.x - area.width()) / 2.0;
         Self {
             origin: area.min - vec2(left, top),
@@ -276,7 +278,10 @@ impl Lobby {
 
     /// Libère le décor quand le lobby n'est plus affiché depuis un moment.
     pub fn sweep(&mut self) {
-        if self.last.is_some_and(|t| t.elapsed() > Duration::from_secs(20)) {
+        if self
+            .last
+            .is_some_and(|t| t.elapsed() > Duration::from_secs(20))
+        {
             *self = Self {
                 hour: self.hour,
                 ..Self::default()
@@ -298,8 +303,7 @@ impl Lobby {
         // Un peu plus grand ou plus petit : on garde la même image.
         let good = |have: &Want| {
             let size = want.width as f32 / have.width as f32;
-            (have.place, have.light) == (want.place, want.light)
-                && (0.6..=1.15).contains(&size)
+            (have.place, have.light) == (want.place, want.light) && (0.6..=1.15).contains(&size)
         };
         if self.scene.as_ref().is_some_and(|s| good(&s.want)) || self.coming.is_some() {
             return;
@@ -392,12 +396,7 @@ fn tongue(w: f32, h: f32, t: f32, q: f32) -> Vec<Pos2> {
     };
     // Une courbe à un seul point de contrôle, écrite avec deux.
     let mut last = [-w * 0.86, -h * 0.34];
-    cubic(
-        &mut out,
-        [-w * 0.8, 4.0],
-        [-w * 1.05, -h * 0.18],
-        last,
-    );
+    cubic(&mut out, [-w * 0.8, 4.0], [-w * 1.05, -h * 0.18], last);
     for (c, to) in [
         ([-w * 0.7, -h * 0.46], left),
         ([-w * 0.36, -h * 0.5], [-w * 0.32, -h * 0.42]),
@@ -410,12 +409,7 @@ fn tongue(w: f32, h: f32, t: f32, q: f32) -> Vec<Pos2> {
         cubic(&mut out, near(last), near(to), to);
         last = to;
     }
-    cubic(
-        &mut out,
-        [w * 1.04, -h * 0.14],
-        [w * 0.8, 4.0],
-        [0.0, 4.0],
-    );
+    cubic(&mut out, [w * 1.04, -h * 0.14], [w * 0.8, 4.0], [0.0, 4.0]);
     out.pop();
     out
 }
@@ -450,13 +444,49 @@ fn paint_fire(mesh: &mut Mesh, at: Pos2, unit: f32, fire: f32, t: f32, pixel: f3
         let r = (1.0 - life) * 3.6 * k.max(0.4) * strength;
         if r > 0.2 {
             let at = at + vec2(x, y) * k;
-            glow(mesh, at, egui::Vec2::splat(r * 2.6), Color32::from_rgb(0xff, 0xb0, 0x66), 0.9);
+            glow(
+                mesh,
+                at,
+                egui::Vec2::splat(r * 2.6),
+                Color32::from_rgb(0xff, 0xb0, 0x66),
+                0.9,
+            );
         }
         if i < 9 {
             let beat = 0.5 + 0.5 * (t * 1.3 + f * 2.1).sin();
             let spot = at + vec2((i as f32 - 4.0) * 11.0, ((i * 5 % 4) as f32 - 1.0) * 4.0) * k;
-            glow(mesh, spot, egui::Vec2::splat(9.0 * k), ORANGE, 0.25 + 0.45 * beat);
+            glow(
+                mesh,
+                spot,
+                egui::Vec2::splat(9.0 * k),
+                ORANGE,
+                0.25 + 0.45 * beat,
+            );
         }
+    }
+}
+
+/// Le petit feu d'un serveur : éteint, il ne reste que les bûches.
+pub fn hearth(ui: &egui::Ui, rect: Rect, fire: f32) {
+    let unit = rect.width() / 100.0;
+    let pixel = 1.0 / ui.ctx().pixels_per_point();
+    let at = |x: f32, y: f32| rect.min + vec2(x, y) * unit;
+    if fire > 0.0 {
+        let t = ui.input(|i| i.time) as f32;
+        let mut mesh = Mesh::default();
+        // Un feu entier fait les deux tiers du cadre.
+        let scale = 75.0 * 66.0 * unit / (0.8 * 170.0);
+        paint_fire(&mut mesh, at(50.0, 82.0), scale, fire, t, pixel);
+        ui.painter().add(mesh);
+        ui.ctx().request_repaint_after(Duration::from_millis(33));
+    }
+    for (slope, color) in [(-5.4, 0x5a4238), (5.4, 0x785747)] {
+        let (a, b) = (at(19.0, 84.0 - slope), at(81.0, 84.0 + slope));
+        let color = super::look::rgb(color);
+        let line = egui::Stroke::new(12.0 * unit, color);
+        ui.painter().line_segment([a, b], line);
+        ui.painter().circle_filled(a, 6.0 * unit, color);
+        ui.painter().circle_filled(b, 6.0 * unit, color);
     }
 }
 
@@ -528,7 +558,10 @@ fn paint_seats(
     }
     for (a, b) in fans {
         // Le même rayon calculé deux fois à un tour près ne fait pas de triangle.
-        let (pa, pb) = (mesh.vertices[a as usize + 1].pos, mesh.vertices[b as usize + 1].pos);
+        let (pa, pb) = (
+            mesh.vertices[a as usize + 1].pos,
+            mesh.vertices[b as usize + 1].pos,
+        );
         if pa.distance(pb) < far * 1.2 {
             mesh.add_triangle(a, a + 1, b + 1);
         }
@@ -573,6 +606,17 @@ fn paint_screen(painter: &egui::Painter, corners: [Pos2; 4], texture: Option<egu
 }
 
 /// Humeur du visage d'après l'état de la personne.
+/// Force de la voix de quelqu'un en ce moment, de 0 à 1.
+pub fn level(controls: &audio::Controls, id: ClientId, me: bool) -> f32 {
+    if me {
+        let db = controls.input_level_db.load(Ordering::Relaxed);
+        return audio::level_of(db as f32).max(0.12);
+    }
+    let levels = controls.levels.lock();
+    let level = levels.ok().and_then(|l| l.get(&id).copied());
+    level.unwrap_or_default().max(0.12)
+}
+
 pub fn mood_of(c: &zogmate_proto::ClientInfo, away: bool, talking: bool) -> Mood {
     if away {
         Mood::Away
@@ -624,7 +668,9 @@ impl App {
         );
 
         let t = ui.input(|i| i.time) as f32;
-        let dt = lobby.last.map_or(0.0, |l| l.elapsed().as_secs_f32().min(0.1));
+        let dt = lobby
+            .last
+            .map_or(0.0, |l| l.elapsed().as_secs_f32().min(0.1));
         let calm = self.settings.calm;
         lobby.last = Some(Instant::now());
         if lobby.channel != Some(mine) {
@@ -650,8 +696,12 @@ impl App {
             let is_me = c.id == v.me;
             let shape = v.shapes.get(&c.identity).copied().unwrap_or(0);
             if !lobby.people.contains_key(&c.id) {
-                let taken: HashSet<usize> =
-                    lobby.people.values().filter(|p| !p.gone).map(|p| p.seat).collect();
+                let taken: HashSet<usize> = lobby
+                    .people
+                    .values()
+                    .filter(|p| !p.gone)
+                    .map(|p| p.seat)
+                    .collect();
                 let free = |s: &usize| *s != MINE && !taken.contains(s);
                 let seat = if is_me {
                     MINE
@@ -702,7 +752,12 @@ impl App {
             };
             // Une voix ouverte se voit toujours un peu.
             let goal = voice.map_or(0.0, |l| 0.16 + 0.84 * l);
-            ease(&mut p.level, goal, if voice.is_some() { 16.0 } else { 8.0 }, dt);
+            ease(
+                &mut p.level,
+                goal,
+                if voice.is_some() { 16.0 } else { 8.0 },
+                dt,
+            );
             if voice.is_some() {
                 p.spoke = Some(Instant::now());
             }
@@ -797,7 +852,13 @@ impl App {
                 if strength > 0.01 {
                     glow(&mut mesh, at, vec2(1.5, 0.6) * size, p.color, strength);
                     let up = at - vec2(0.0, size * 0.35);
-                    glow(&mut mesh, up, vec2(1.15, 1.1) * size, p.color, strength * 0.7);
+                    glow(
+                        &mut mesh,
+                        up,
+                        vec2(1.15, 1.1) * size,
+                        p.color,
+                        strength * 0.7,
+                    );
                 }
             }
         }
@@ -846,7 +907,11 @@ impl App {
             let near = p.spoke.is_some_and(|s| s.elapsed().as_secs_f32() < 1.2);
             ease(&mut p.near, if near { 1.0 } else { 0.0 }, 5.0, dt);
             // Le volume que je laisse à cette personne raccourcit ses mèches.
-            let volume = if is_me { 1.0 } else { self.controls.user_volume(id) };
+            let volume = if is_me {
+                1.0
+            } else {
+                self.controls.user_volume(id)
+            };
             let goal = Pose::of(p.mood).lowered((1.0 - volume).max(0.0) * 0.6);
             p.pose = p.pose.toward(goal, 1.0 - (-dt * 5.0).exp());
             let (mut lean, mut shock) = (0.0, 0.0);
@@ -863,7 +928,12 @@ impl App {
             let to = (target - (foot - vec2(0.0, size * 0.4))).normalized();
             ease(&mut p.gaze.x, to.x, 7.0, dt);
             ease(&mut p.gaze.y, to.y, 7.0, dt);
-            ease(&mut p.aim, if screen.is_some() { 1.0 } else { 0.0 }, 6.0, dt);
+            ease(
+                &mut p.aim,
+                if screen.is_some() { 1.0 } else { 0.0 },
+                6.0,
+                dt,
+            );
             p.blink -= dt;
             if p.blink < -0.15 {
                 p.blink = 2.2 + chance(id ^ t.to_bits()) * 4.5;
@@ -931,9 +1001,8 @@ impl App {
                     anchor: body,
                 }));
             }
-            let friends: HashSet<String> = HashSet::from_iter(
-                (self.settings.friends.iter()).map(|f| f.identity.clone()),
-            );
+            let friends: HashSet<String> =
+                HashSet::from_iter((self.settings.friends.iter()).map(|f| f.identity.clone()));
             r.context_menu(|ui| user_menu(ui, v, c, &self.controls, &friends, actions));
         }
         if !fire_done {
@@ -950,19 +1019,23 @@ impl App {
             let show = p.life.min(1.0);
             let name = if id == v.me { tr("Toi") } else { &p.name };
             let muzzled = v.muzzled.contains(&id);
-            name_plate(&painter, area, foot, name, p.mood, muzzled, p.smooth, t, show);
-            if p.bubble.as_ref().is_some_and(|(_, at)| at.elapsed().as_secs_f32() > 4.5) {
+            name_plate(
+                &painter, area, foot, name, p.mood, muzzled, p.smooth, t, show,
+            );
+            if p.bubble
+                .as_ref()
+                .is_some_and(|(_, at)| at.elapsed().as_secs_f32() > 4.5)
+            {
                 p.bubble = None;
             }
             if let Some((text, _)) = &p.bubble {
                 moving = true;
-                let galley = painter.layout_no_wrap(
-                    text.clone(),
-                    egui::FontId::proportional(14.0),
-                    INK,
-                );
+                let galley =
+                    painter.layout_no_wrap(text.clone(), egui::FontId::proportional(14.0), INK);
                 let half = galley.size().x / 2.0 + 12.0;
-                let x = foot.x.clamp(area.left() + half + 8.0, area.right() - half - 8.0);
+                let x = foot
+                    .x
+                    .clamp(area.left() + half + 8.0, area.right() - half - 8.0);
                 let y = (foot.y - size * 1.05 - 20.0).max(area.top() + 24.0);
                 let spot = Rect::from_center_size(pos2(x, y), vec2(half * 2.0, 30.0));
                 painter.rect_filled(spot, 15.0, Color32::from_rgb(0xf4, 0xf4, 0xf6));
@@ -1002,7 +1075,11 @@ impl App {
         };
         painter.rect_filled(spot, 18.0, fill);
         let y = spot.center().y;
-        let glyph = if darkness(hour) > 0.5 { icons::MOON } else { icons::SUN };
+        let glyph = if darkness(hour) > 0.5 {
+            icons::MOON
+        } else {
+            icons::SUN
+        };
         icons::paint(&painter, glyph, pos2(spot.left() + 18.0, y), 17.0, dim);
         let left = spot.left() + 32.0;
         painter.galley(pos2(left, y - a.size().y / 2.0), a.clone(), Color32::WHITE);
@@ -1017,11 +1094,7 @@ impl App {
                 let channel = v.my_channel();
                 let may = v.places.is_some() && v.manages(channel);
                 ui.label(super::theme::title(tr("Lumière")));
-                let choices = [
-                    (0, tr("Ton heure")),
-                    (1, tr("Jour")),
-                    (2, tr("Nuit")),
-                ];
+                let choices = [(0, tr("Ton heure")), (1, tr("Jour")), (2, tr("Nuit"))];
                 ui.horizontal(|ui| {
                     for (n, label) in choices {
                         let on = self.settings.lobby_light == n;
@@ -1094,15 +1167,19 @@ impl App {
             };
             let mood = mood_of(c, away, voice.is_some());
             let id = ui.id().with(("bande", c.id));
-            let level = ui.ctx().animate_value_with_time(id, voice.unwrap_or(0.0), 0.12);
+            let level = ui
+                .ctx()
+                .animate_value_with_time(id, voice.unwrap_or(0.0), 0.12);
             let x = left + step * (i as f32 + 0.5);
-            let spot = Rect::from_min_size(
-                pos2(x - step / 2.0, area.top()),
-                vec2(step, area.height()),
-            );
+            let spot =
+                Rect::from_min_size(pos2(x - step / 2.0, area.top()), vec2(step, area.height()));
             let r = ui.interact(spot, id.with("clic"), egui::Sense::click());
             let center = pos2(x, area.top() + 36.0);
-            let shown = if voice.is_some() { level.max(0.08) } else { 0.0 };
+            let shown = if voice.is_some() {
+                level.max(0.08)
+            } else {
+                0.0
+            };
             let face = v.face(&c.identity);
             look::paint_flame(ui, center, 27.0, &c.nickname, face, mood, shown);
             let name = if is_me { tr("Toi") } else { &c.nickname };
@@ -1157,7 +1234,10 @@ fn name_plate(
     let talking = mood == Mood::Talking;
     let extra = marks.len() as f32 * 20.0 + if talking { 24.0 } else { 0.0 };
     let half = (galley.size().x + 24.0 + extra) / 2.0;
-    let x = foot.x.clamp(area.left() + half + 6.0, (area.right() - half - 6.0).max(area.left() + half + 6.0));
+    let x = foot.x.clamp(
+        area.left() + half + 6.0,
+        (area.right() - half - 6.0).max(area.left() + half + 6.0),
+    );
     let y = (foot.y + 22.0).min(area.bottom() - 18.0);
     let plate = Rect::from_center_size(pos2(x, y), vec2(half * 2.0, 26.0));
     painter.rect_filled(plate, 13.0, INK.gamma_multiply(0.92 * show));
@@ -1171,7 +1251,14 @@ fn name_plate(
     left += width + 6.0;
     if talking {
         let spot = Rect::from_min_size(pos2(left, y - 8.0), vec2(16.0, 16.0));
-        flame::embers(painter, spot, (4, 4), t, level, Color32::from_rgb(0x3b, 0x3c, 0x44));
+        flame::embers(
+            painter,
+            spot,
+            (4, 4),
+            t,
+            level,
+            Color32::from_rgb(0x3b, 0x3c, 0x44),
+        );
         left += 24.0;
     }
     for m in marks {
@@ -1180,7 +1267,13 @@ fn name_plate(
         } else {
             Color32::from_rgb(0xff, 0xa8, 0xb8)
         };
-        icons::paint(painter, m, pos2(left + 7.0, y), 15.0, tint.gamma_multiply(show));
+        icons::paint(
+            painter,
+            m,
+            pos2(left + 7.0, y),
+            15.0,
+            tint.gamma_multiply(show),
+        );
         left += 20.0;
     }
 }

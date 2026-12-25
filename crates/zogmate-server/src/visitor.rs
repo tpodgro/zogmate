@@ -173,9 +173,9 @@ impl Gateways {
         let mut reported = self.reported.lock().unwrap_or_else(|e| e.into_inner());
         if reported.len() < MAX_REPORTED && reported.insert(gateway) {
             tracing::warn!(
-                "des visiteurs arrivent par une passerelle web non déclarée ({gateway}) : \
-                 la limite par adresse les compte ensemble. Si vous lui faites confiance, \
-                 ajoutez trusted_gateways = [\"{gateway}\"] à la configuration."
+                "des visiteurs arrivent par une passerelle web non déclarée ({gateway}) : la \
+                 limite par adresse les compte ensemble. Si tu lui fais confiance, ajoute \
+                 trusted_gateways = [\"{gateway}\"] à la configuration."
             );
         }
     }

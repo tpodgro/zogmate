@@ -140,8 +140,7 @@ impl App {
                 Err(e) => {
                     note(ui, &te(&e));
                     ui.add_space(8.0);
-                    let text =
-                        RichText::new(tr("Regarder dans le navigateur")).color(theme::INK);
+                    let text = RichText::new(tr("Regarder dans le navigateur")).color(theme::INK);
                     if tinted(ui, true, PURPLE, egui::Button::new(text)).clicked() {
                         let _ = open::that(address(&channel));
                     }
@@ -203,9 +202,7 @@ impl App {
             )
         } else {
             (
-                tr(
-                    "Quand vous êtes en direct, les autres peuvent regarder votre stream dans Zogmate.",
-                ),
+                tr("Quand tu es en direct, les autres peuvent regarder ton stream dans Zogmate."),
                 p.dim,
             )
         };

@@ -176,7 +176,7 @@ impl App {
             self.account.last_shared = self.settings.shared_toml();
             super::theme::apply(ctx, &self.settings.theme);
             self.toast(
-                tr("Réglages mis à jour depuis un autre de vos appareils"),
+                tr("Réglages mis à jour depuis un autre de tes appareils"),
                 false,
             );
         }
@@ -277,9 +277,9 @@ impl App {
         let tag = zogmate_proto::tag_of(&self.my_identity);
         ui.label(bold(format!("{}#{tag}", self.settings.nickname), 15.0));
         ui.label(dim(tr(
-            "Votre compte vit sur vos appareils, pas sur un serveur : c'est votre identité \
-             (d'où viennent votre tag, vos rôles et vos amis), vos favoris et vos préférences. \
-             Appairez un autre appareil pour l'y retrouver à l'identique.",
+            "Ton compte vit sur tes appareils, pas sur un serveur : c'est ton identité (d'où \
+             viennent ton tag, tes rôles et tes amis), tes favoris et tes préférences. Appaire \
+             un autre appareil pour l'y retrouver à l'identique.",
         )));
         if let Some((text, error)) = &self.account.message {
             ui.label(RichText::new(text).color(if *error { p.red } else { p.green }));
@@ -306,8 +306,8 @@ impl App {
         match &self.account.offer {
             None => {
                 ui.label(dim(tr(
-                    "Sur cet appareil, créez un code. Sur le nouvel appareil, ouvrez \
-                     Réglages, Mes appareils, puis saisissez-le.",
+                    "Sur cet appareil, crée un code. Sur le nouvel appareil, ouvre Réglages, \
+                     Mes appareils, puis saisis-le.",
                 )));
                 if tinted(
                     ui,
@@ -338,7 +338,7 @@ impl App {
                                 .color(p.red),
                         );
                         ui.label(dim(tr(
-                            "Sans accès à l'annuaire, utilisez un fichier de compte (plus bas).",
+                            "Sans accès à l'annuaire, utilise un fichier de compte (plus bas).",
                         )));
                     }
                     OfferState::Ready if left.is_zero() => {
@@ -357,8 +357,8 @@ impl App {
                             }
                         });
                         ui.label(dim(&tf!(
-                            "Valable encore {} min {} s, pour un seul appairage. Ne le donnez \
-                             à personne : il donne accès à votre compte.",
+                            "Valable encore {} min {} s, pour un seul appairage. Ne le donne à \
+                             personne : il donne accès à ton compte.",
                             left.as_secs() / 60,
                             format!("{:02}", left.as_secs() % 60)
                         )));
@@ -416,9 +416,7 @@ impl App {
                 });
             }
         } else {
-            ui.label(dim(tr(
-                "Saisissez le code affiché sur votre autre appareil.",
-            )));
+            ui.label(dim(tr("Saisis le code affiché sur ton autre appareil.")));
             ui.horizontal(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.account.join_code)
@@ -463,8 +461,8 @@ impl App {
         ui.add_space(12.0);
         ui.label(bold(tr("Fichier de compte"), 14.5));
         ui.label(dim(tr(
-            "Une sauvegarde de votre compte dans un fichier protégé par un mot de passe : \
-             pour un appareil sans accès à l'annuaire, ou pour ne jamais perdre votre identité.",
+            "Une sauvegarde de ton compte dans un fichier protégé par un mot de passe : pour un \
+             appareil sans accès à l'annuaire, ou pour ne jamais perdre ton identité.",
         )));
         ui.horizontal(|ui| {
             ui.label(tr("Mot de passe"));
@@ -491,7 +489,7 @@ impl App {
                 });
                 self.account.message = Some(match result {
                     Ok(()) => (
-                        tr("Compte exporté. Gardez ce fichier et son mot de passe en lieu sûr.")
+                        tr("Compte exporté. Garde ce fichier et son mot de passe en lieu sûr.")
                             .into(),
                         false,
                     ),
@@ -548,7 +546,7 @@ impl App {
             drop(s);
             ui.label(dim(&status));
             ui.label(dim(tr(
-                "Les réglages voyagent chiffrés avec la clé de votre compte, par l'annuaire \
+                "Les réglages voyagent chiffrés avec la clé de ton compte, par l'annuaire \
                  décentralisé : aucun serveur ne peut les lire. Un appareil éteint se met à \
                  jour à son prochain lancement, si un autre a été allumé dans les deux heures.",
             )));

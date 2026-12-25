@@ -179,11 +179,11 @@ impl App {
                     ui.spinner();
                     ui.label(bold(tr("Reconnexion en cours…"), 14.0));
                     let hint = if r.reason.is_empty() {
-                        tf!("Vous reviendrez dans « {} ».", r.place.channel_name)
+                        tf!("Tu reviendras dans « {} ».", r.place.channel_name)
                     } else {
                         let reason = te(&r.reason);
                         tf!(
-                            "Vous reviendrez dans « {} » ({}).",
+                            "Tu reviendras dans « {} » ({}).",
                             r.place.channel_name,
                             reason
                         )
@@ -255,9 +255,9 @@ impl App {
                     channel,
                     password: place.channel_password,
                 });
-                self.toast(tr("Vous êtes de retour."), false);
+                self.toast(tr("Tu es de retour."), false);
             }
-            Some(_) => self.toast(tr("Vous êtes de retour."), false),
+            Some(_) => self.toast(tr("Tu es de retour."), false),
             None => {
                 let text = tf!("De retour, mais « {} » n'existe plus.", place.channel_name);
                 self.toast(text, false);

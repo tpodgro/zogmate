@@ -305,21 +305,17 @@ impl Draft {
         }
     }
 
+    /// Titre du formulaire.
+    pub fn title(&self) -> &'static str {
+        match self {
+            Draft::Poll { .. } => tr("Créer un sondage"),
+            Draft::Event { .. } => tr("Créer un évènement"),
+        }
+    }
+
     /// Le formulaire. Rend ce qu'il faut envoyer une fois validé.
     pub fn form(&mut self, ui: &mut egui::Ui, first: bool, keep: &mut bool) -> Option<CardBody> {
         let p = pal();
-        let title = match self {
-            Draft::Poll { .. } => tr("Créer un sondage"),
-            Draft::Event { .. } => tr("Créer un évènement"),
-        };
-        ui.horizontal(|ui| {
-            ui.heading(title);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if icons::button(ui, icons::CLOSE, tr("Fermer")).clicked() {
-                    *keep = false;
-                }
-            });
-        });
         let body = match self {
             Draft::Poll {
                 question,
@@ -328,7 +324,7 @@ impl Draft {
                 multiple,
             } => {
                 ui.label(bold(tr("Question"), 13.5));
-                let hint = tr("Quelle question voulez-vous poser ?");
+                let hint = tr("Quelle question veux-tu poser ?");
                 let r = emoji::field(ui, "sondage", question, MAX_QUESTION, hint);
                 if first {
                     r.request_focus();
@@ -508,8 +504,8 @@ fn show_poll(
     emoji::paragraph(ui, &poll.question, 15.5, p.strong);
     let help = match (closed, poll.multiple) {
         (true, _) => tr("Sondage terminé"),
-        (false, true) => tr("Choisissez une ou plusieurs réponses"),
-        (false, false) => tr("Choisissez une réponse"),
+        (false, true) => tr("Choisis une ou plusieurs réponses"),
+        (false, false) => tr("Choisis une réponse"),
     };
     ui.label(RichText::new(help).color(p.dim).size(12.0));
     let total = card.voters();

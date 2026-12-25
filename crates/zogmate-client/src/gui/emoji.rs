@@ -1342,9 +1342,9 @@ pub fn reactions(ui: &mut egui::Ui, list: &[zogmate_proto::Reaction], me: &str) 
             ui.painter().galley(text_pos, galley, color);
             let names = r.names.join(", ");
             let tip = if mine {
-                tf!("{} · cliquez pour retirer votre réaction", names)
+                tf!("{} · clique pour retirer ta réaction", names)
             } else {
-                tf!("{} · cliquez pour réagir aussi", names)
+                tf!("{} · clique pour réagir aussi", names)
             };
             if resp.on_hover_text(tip).clicked() {
                 clicked = Some(r.emoji.clone());

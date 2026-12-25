@@ -1,7 +1,8 @@
 //! Premier lancement, invitation et fermeture : les moments où l'on ne sait
 //! pas encore quoi faire, ou ce qu'on s'apprête à couper.
 
-use super::host::HostRun;
+use super::form::{Btn, Done};
+use super::host::{HostRun, HostState, Kind};
 use super::i18n::tr;
 use super::icons;
 use super::plain;
@@ -20,7 +21,13 @@ const SITE: &str = "https://tpodgro.github.io/zogmate/";
 enum Step {
     Name,
     Way,
+    /// Coller une invitation.
+    Paste,
+    /// Nommer son serveur, choisir ses canaux.
+    Create,
     Mic,
+    /// Le serveur s'allume.
+    Light,
 }
 
 /// Ce que la personne est venue faire.
@@ -32,7 +39,7 @@ enum Way {
     Host,
 }
 
-/// Les trois étapes du premier lancement.
+/// Le premier lancement, ou la création d'un serveur plus tard.
 pub(super) struct Welcome {
     step: Step,
     way: Way,
@@ -44,18 +51,21 @@ pub(super) struct Welcome {
     check: Option<Check>,
     /// « Continuer » attend la réponse du serveur.
     waiting: bool,
+    /// Ouvert depuis l'application, pour créer un serveur.
+    later: bool,
+    kind: Kind,
 }
 
 /// Le serveur de l'invitation répond-il ? Demandé avant de régler le micro,
 /// pour ne pas découvrir à la fin qu'elle ne mène nulle part.
-struct Check {
+pub(super) struct Check {
     address: String,
     answer: Arc<Mutex<Option<Result<(), String>>>>,
 }
 
 /// Où en est cette vérification.
 #[derive(Clone, PartialEq)]
-enum Checked {
+pub(super) enum Checked {
     No,
     Running,
     Online,
@@ -63,7 +73,7 @@ enum Checked {
 }
 
 impl Check {
-    fn start(address: &str, ctx: &egui::Context) -> Self {
+    pub fn start(address: &str, ctx: &egui::Context) -> Self {
         let answer = Arc::new(Mutex::new(None));
         let (server, out, ctx) = (address.to_string(), answer.clone(), ctx.clone());
         std::thread::spawn(move || {
@@ -84,7 +94,7 @@ impl Check {
         }
     }
 
-    fn state(&self) -> Checked {
+    pub fn state(&self) -> Checked {
         match self.answer.lock().ok().and_then(|a| a.clone()) {
             None => Checked::Running,
             Some(Ok(())) => Checked::Online,
@@ -105,50 +115,6 @@ fn target(pasted: &str) -> String {
     }
 }
 
-/// Ce que dit la vérification, et le bouton pour avancer. Renvoie
-/// (avancer, avancer sans réponse du serveur).
-fn ui_check(
-    ui: &mut egui::Ui,
-    address: &str,
-    checked: &Checked,
-    waiting: bool,
-    ok: bool,
-) -> (bool, bool) {
-    let p = pal();
-    match checked {
-        Checked::No => {}
-        Checked::Running => {
-            ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new().size(14.0));
-                form::note(ui, tr("Vérification de l'invitation…"));
-            });
-        }
-        Checked::Online => {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("●").color(p.green));
-                let text = match address.split_once('#') {
-                    Some((name, _)) => tf!("« {} » est en ligne.", name.replace('-', " ")),
-                    None => tr("Ce serveur est en ligne.").to_string(),
-                };
-                ui.label(RichText::new(text).color(p.text));
-            });
-        }
-        Checked::Failed(why) => {
-            ui.add(egui::Label::new(RichText::new(&why.text).color(p.red)).wrap());
-        }
-    }
-    ui.add_space(4.0);
-    let failed = matches!(checked, Checked::Failed(_));
-    let label = if failed {
-        tr("Réessayer")
-    } else {
-        tr("Continuer")
-    };
-    let next = big(ui, label, ok && !waiting);
-    let anyway = failed && ok && ui.button(tr("Continuer quand même")).clicked();
-    (next, anyway)
-}
-
 impl Welcome {
     pub fn new(invited: bool) -> Self {
         Self {
@@ -159,6 +125,28 @@ impl Welcome {
             typed: (String::new(), Instant::now()),
             check: None,
             waiting: false,
+            later: false,
+            kind: Kind::default(),
+        }
+    }
+
+    /// Créer un serveur, une fois l'application installée.
+    pub fn host() -> Self {
+        Self {
+            step: Step::Create,
+            way: Way::Host,
+            later: true,
+            ..Self::new(false)
+        }
+    }
+
+    /// Coller une invitation, depuis l'accueil.
+    pub fn paste() -> Self {
+        Self {
+            step: Step::Paste,
+            way: Way::Join,
+            later: true,
+            ..Self::new(false)
         }
     }
 }
@@ -167,8 +155,8 @@ impl Welcome {
     /// Où en est la vérification de `address`. Une adresse entière se vérifie
     /// seule, dès qu'on a fini de la coller ou de l'écrire.
     fn check(&mut self, address: &str, ctx: &egui::Context) -> Checked {
-        let joining = self.invited || (self.step == Step::Way && self.way == Way::Join);
-        if !joining || self.step == Step::Mic {
+        let joining = self.invited || (self.step == Step::Paste);
+        if !joining || matches!(self.step, Step::Mic | Step::Light) {
             return Checked::No;
         }
         if self.typed.0 != address {
@@ -224,10 +212,10 @@ impl Access {
         match self {
             Self::Open | Self::Unknown => None,
             Self::Shared => Some(tr(
-                "Vos amis ne peuvent pas entrer depuis Internet : votre opérateur partage votre adresse entre plusieurs abonnés. Seules les personnes sur votre réseau peuvent venir.",
+                "Tes amis ne peuvent pas entrer depuis Internet : ton opérateur partage ton adresse entre plusieurs abonnés. Seules les personnes sur ton réseau peuvent venir.",
             )),
             Self::Closed => Some(tr(
-                "Votre box n'a pas ouvert l'accès à votre serveur : vos amis risquent de ne pas pouvoir entrer.",
+                "Ta box n'a pas ouvert l'accès à ton serveur : tes amis risquent de ne pas pouvoir entrer.",
             )),
         }
     }
@@ -270,10 +258,9 @@ impl App {
     // -----------------------------------------------------------------------
 
     pub(super) fn ui_welcome(&mut self, ctx: &egui::Context) {
-        let p = pal();
         let Some(w) = &mut self.welcome else { return };
         let first = !std::mem::replace(&mut w.shown, true);
-        let (step, way, invited) = (w.step, w.way, w.invited);
+        let (step, way, invited, later) = (w.step, w.way, w.invited, w.later);
         let address = target(&self.form_server);
         let checked = w.check(&address, ctx);
         let waiting = w.waiting;
@@ -282,125 +269,145 @@ impl App {
         let mut go: Option<Step> = None;
         let mut pick: Option<Way> = None;
         let mut end = false;
+        let mut leave = false;
         let mut mic = None;
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(p.chat).inner_margin(24))
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        let width = ui.available_width().min(520.0);
-                        let pad = ((ui.available_width() - width) / 2.0).max(0.0);
-                        ui.add_space((ui.available_height() * 0.08).min(60.0));
-                        ui.horizontal_top(|ui| {
-                            ui.add_space(pad);
-                            ui.vertical(|ui| {
-                                ui.set_width(width);
-                                let mark = &self.wordmark[if p.dark { 1 } else { 0 }];
-                                let size = mark.size_vec2();
-                                ui.image((mark.id(), size * (44.0 / size.y.max(1.0))));
-                                ui.add_space(14.0);
-                                let (rank, total) = match (step, invited) {
-                                    (Step::Name, false) => (1, 3),
-                                    (Step::Way, _) => (2, 3),
-                                    (Step::Mic, false) => (3, 3),
-                                    (Step::Name, true) => (1, 2),
-                                    (Step::Mic, true) => (2, 2),
-                                };
-                                form::note(ui, &tf!("Étape {} sur {}", rank, total));
-                                ui.add_space(4.0);
-                                match step {
-                                    Step::Name => {
-                                        ui.label(bold(tr("Comment vous appelle-t-on ?"), 22.0));
-                                        form::note(ui, tr("C'est le nom que vos amis verront. Pas de compte à créer, et vous pourrez en changer."));
-                                        ui.add_space(8.0);
-                                        let r = ui.add(
-                                            egui::TextEdit::singleline(&mut self.settings.nickname)
-                                                .hint_text(tr("Votre pseudo"))
-                                                .char_limit(32)
-                                                .margin(egui::vec2(12.0, 10.0))
-                                                .desired_width(f32::INFINITY),
-                                        );
-                                        if first {
-                                            r.request_focus();
-                                        }
-                                        let ok = !self.settings.nickname.trim().is_empty();
-                                        let enter = r.lost_focus()
-                                            && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                                        ui.add_space(10.0);
-                                        if invited {
-                                            (next, anyway) =
-                                                ui_check(ui, &address, &checked, waiting, ok);
-                                            next |= enter && ok;
-                                        } else if (big(ui, tr("Continuer"), ok) || enter) && ok {
-                                            go = Some(Step::Way);
-                                        }
-                                    }
-                                    Step::Way => {
-                                        ui.label(bold(tr("Que voulez-vous faire ?"), 22.0));
-                                        ui.add_space(8.0);
-                                        if choice(
-                                            ui,
-                                            icons::LINK,
-                                            tr("J'ai une invitation"),
-                                            tr("Un ami m'a envoyé le nom ou l'adresse de son serveur."),
-                                            way == Way::Join,
-                                        ) {
-                                            pick = Some(Way::Join);
-                                        }
-                                        if way == Way::Join {
-                                            ui.add_space(2.0);
-                                            let r = ui.add(
-                                                egui::TextEdit::singleline(&mut self.form_server)
-                                                    .hint_text(tr("Collez l'invitation ici"))
-                                                    .char_limit(400)
-                                                    .margin(egui::vec2(12.0, 10.0))
-                                                    .desired_width(f32::INFINITY),
-                                            );
-                                            if plain::broken_code(&address) {
-                                                form::note(ui, &plain::incomplete_code().text);
-                                            }
-                                            let ok = !address.is_empty()
-                                                && !plain::broken_code(&address);
-                                            let enter = r.lost_focus()
-                                                && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                                            (next, anyway) =
-                                                ui_check(ui, &address, &checked, waiting, ok);
-                                            next |= enter && ok;
-                                            ui.add_space(6.0);
-                                        }
-                                        if choice(
-                                            ui,
-                                            icons::SERVER,
-                                            tr("Je crée mon serveur"),
-                                            tr("Ce PC accueille mes amis. Il reste en ligne tant que Zogmate est ouvert."),
-                                            false,
-                                        ) {
-                                            pick = Some(Way::Host);
-                                            go = Some(Step::Mic);
-                                        }
-                                        ui.add_space(8.0);
-                                        ui.horizontal(|ui| {
-                                            if ui.button(tr("Retour")).clicked() {
-                                                go = Some(Step::Name);
-                                            }
-                                            if ui.button(tr("Je regarde d'abord")).clicked() {
-                                                pick = Some(Way::Look);
-                                                end = true;
-                                            }
-                                        });
-                                    }
-                                    Step::Mic => mic = self.ui_mic_test(ui),
-                                }
-                            });
-                        });
-                    });
-            });
+        let mark = self.wordmark[if pal().dark { 1 } else { 0 }].clone();
+        let failed = matches!(checked, Checked::Failed(_));
+        // Après l'invitation : le micro, sauf quand il est déjà réglé.
+        form::alone(ctx, &mark, |ui| match step {
+            Step::Name => {
+                if invited {
+                    self.ui_seen(ui, &address, &checked);
+                }
+                form::subject(
+                    ui,
+                    tr("Comment on t'appelle ?"),
+                    tr("Tes amis verront ce nom. Pas de compte à créer."),
+                    false,
+                );
+                let edit = egui::TextEdit::singleline(&mut self.settings.nickname).char_limit(32);
+                let r = form::field(ui, tr("Ton pseudo"), "", edit);
+                if first {
+                    r.request_focus();
+                }
+                let ok = !self.settings.nickname.trim().is_empty();
+                let enter = pressed(ui, &r);
+                let label = if failed {
+                    tr("Réessayer")
+                } else {
+                    tr("Continuer")
+                };
+                let on = ok && !waiting;
+                if (Btn::main(label).big().wide().enabled(on).show(ui) || enter) && ok {
+                    if invited {
+                        next = true;
+                    } else {
+                        go = Some(Step::Way);
+                    }
+                }
+                if invited && failed {
+                    anyway = Btn::quiet(tr("Continuer quand même")).enabled(ok).show(ui);
+                }
+            }
+            Step::Way => {
+                let nick = self.settings.nickname.trim().to_string();
+                form::subject(
+                    ui,
+                    tr("Que veux-tu faire ?"),
+                    &tf!("Bonjour {}.", nick),
+                    false,
+                );
+                if form::choice(
+                    ui,
+                    icons::PERSON_ADD,
+                    tr("J'ai une invitation"),
+                    tr("Colle le message que ton ami t'a envoyé."),
+                    None,
+                ) {
+                    pick = Some(Way::Join);
+                    go = Some(Step::Paste);
+                }
+                if form::choice(
+                    ui,
+                    icons::FIRE,
+                    tr("Je crée mon serveur"),
+                    tr("Il tourne sur ton PC, tant que Zogmate est ouvert."),
+                    None,
+                ) {
+                    pick = Some(Way::Host);
+                    go = Some(Step::Create);
+                }
+                form::ending(ui, |ui| {
+                    if Btn::quiet(tr("Essayer le lobby")).show(ui) {
+                        pick = Some(Way::Look);
+                        end = true;
+                    }
+                    if Btn::quiet(tr("Retour")).show(ui) {
+                        go = Some(Step::Name);
+                    }
+                });
+            }
+            Step::Paste => {
+                form::subject(
+                    ui,
+                    tr("Colle l'invitation"),
+                    tr("Le message entier convient, Zogmate trouve le code."),
+                    false,
+                );
+                let broken = plain::broken_code(&address);
+                let error = if broken {
+                    tr("Il manque la fin de l'invitation. Copie le message en entier.")
+                } else {
+                    ""
+                };
+                let edit = egui::TextEdit::singleline(&mut self.form_server).char_limit(400);
+                let r = form::field(ui, tr("Invitation"), error, edit);
+                if first {
+                    r.request_focus();
+                }
+                if checked != Checked::No {
+                    self.ui_seen(ui, &address, &checked);
+                }
+                let ok = !address.is_empty() && !broken;
+                next = pressed(ui, &r) && ok;
+                let label = if failed {
+                    tr("Réessayer")
+                } else {
+                    tr("Continuer")
+                };
+                form::ending(ui, |ui| {
+                    next |= Btn::main(label).enabled(ok && !waiting).show(ui);
+                    if failed && ok {
+                        anyway = Btn::plain(tr("Continuer quand même")).show(ui);
+                    }
+                    if Btn::quiet(tr("Retour")).show(ui) {
+                        go = Some(Step::Way);
+                    }
+                });
+            }
+            Step::Create => self.ui_create(ui, first, &mut go),
+            Step::Mic => mic = self.ui_mic_test(ui),
+            Step::Light => leave = self.ui_light(ui),
+        });
+        if later && ctx.input(|i| i.key_pressed(egui::Key::Escape)) && step != Step::Light {
+            go = Some(Step::Way);
+        }
+        // Depuis l'application, « Retour » y ramène.
+        if later && go == Some(Step::Way) {
+            self.welcome = None;
+            return;
+        }
         if let Some(out) = mic {
             self.calibration_done(ctx, out);
         }
         // Le test s'est fini ici, ou dans les réglages à la main.
-        end |= step == Step::Mic && self.calibrate.is_none();
+        if step == Step::Mic && self.calibrate.is_none() {
+            if way == Way::Host {
+                go = Some(Step::Light);
+            } else {
+                end = true;
+            }
+        }
         if let Some(w) = &mut self.welcome {
             if let Some(way) = pick {
                 w.way = way;
@@ -427,10 +434,306 @@ impl App {
         if go == Some(Step::Mic) && self.calibrate.is_none() {
             self.settings.nickname = self.settings.nickname.trim().to_string();
             self.settings.save();
-            self.open_calibration(true);
+            if later {
+                // Le micro est réglé depuis longtemps.
+                if way == Way::Host {
+                    go = Some(Step::Light);
+                    if let Some(w) = &mut self.welcome {
+                        w.step = Step::Light;
+                    }
+                } else {
+                    end = true;
+                }
+            } else {
+                self.open_calibration(true);
+            }
+        }
+        if go == Some(Step::Light) {
+            self.light_up(ctx);
+        }
+        if leave {
+            let address = self.hostings[self.host_index()].local_address();
+            self.form_server = address.clone();
+            self.pending_host_connect = Some(address);
+            self.connecting = true;
+            end = true;
         }
         if end {
             self.end_welcome(ctx);
+        }
+    }
+
+    /// Le serveur où l'on va : on le voit avant d'écrire quoi que ce soit.
+    fn ui_seen(&self, ui: &mut egui::Ui, address: &str, checked: &Checked) {
+        let p = pal();
+        let name = match address.split_once('#') {
+            Some((name, _)) => name.replace('-', " "),
+            None => address.to_string(),
+        };
+        let (text, ink) = match checked {
+            Checked::No => (tr("Ton ami t'invite.").to_string(), p.text),
+            Checked::Running => (tr("On regarde s'il est allumé…").to_string(), p.dim),
+            Checked::Online => (tr("Allumé, on t'attend.").to_string(), p.green),
+            Checked::Failed(why) => (why.text.clone(), p.red),
+        };
+        egui::Frame::new()
+            .fill(p.panel)
+            .corner_radius(18)
+            .inner_margin(egui::Margin::symmetric(16, 14))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 14.0;
+                    self.server_avatar(ui, address, &name, 56.0);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                        ui.add_space(6.0);
+                        super::emoji::title(ui, &name, 16.0);
+                        let text = RichText::new(text).color(ink).size(14.0);
+                        ui.add(egui::Label::new(text).wrap());
+                    });
+                });
+            });
+    }
+
+    /// Un nom suffit, le reste est déjà choisi.
+    fn ui_create(&mut self, ui: &mut egui::Ui, first: bool, go: &mut Option<Step>) {
+        form::subject(
+            ui,
+            tr("Ton serveur"),
+            tr("Tu pourras tout changer après."),
+            false,
+        );
+        let i = self.host_index();
+        let address = self.hostings[i].local_address();
+        let name = self.hostings[i].cfg.name.clone();
+        let mut enter = false;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 18.0;
+            self.server_avatar(ui, &address, &name, 72.0);
+            let edit = egui::TextEdit::singleline(&mut self.hostings[i].cfg.name).char_limit(48);
+            let r = form::field(ui, tr("Nom"), "", edit);
+            if first {
+                r.request_focus();
+            }
+            enter = pressed(ui, &r);
+        });
+        ui.label(theme::title(tr("Des canaux pour")));
+        let mut kind = self.welcome.as_ref().map_or(Kind::default(), |w| w.kind);
+        for this in Kind::ALL {
+            let (icon, title, hint) = match this {
+                Kind::Friends => (icons::VOLUME, tr("Entre amis"), tr("Accueil, Jeux, clips")),
+                Kind::Teams => (
+                    icons::SHIELD,
+                    tr("Équipes"),
+                    tr("Accueil, trois escouades, stratégie"),
+                ),
+                Kind::Community => (
+                    icons::PEOPLE,
+                    tr("Communauté"),
+                    tr("Accueil, annonces, salons de jeu"),
+                ),
+            };
+            if form::choice(ui, icon, title, hint, Some(this == kind)) {
+                kind = this;
+            }
+        }
+        if let Some(w) = &mut self.welcome {
+            w.kind = kind;
+        }
+        form::fold(
+            ui,
+            "options-serveur",
+            tr("Mot de passe, places et port"),
+            |ui| {
+                let cfg = &mut self.hostings[i].cfg;
+                form::group(ui, "", |ui| host_options(ui, cfg));
+            },
+        );
+        let ok = !self.hostings[i].cfg.name.trim().is_empty();
+        let mut light = enter && ok;
+        form::ending(ui, |ui| {
+            light |= Btn::main(tr("Allumer mon serveur"))
+                .icon(icons::FIRE)
+                .enabled(ok)
+                .show(ui);
+            if Btn::quiet(tr("Retour")).show(ui) {
+                *go = Some(Step::Way);
+            }
+        });
+        if light {
+            let h = &mut self.hostings[i];
+            h.cfg.name = h.cfg.name.trim().to_string();
+            h.cfg.channels = kind.channels();
+            *go = Some(Step::Mic);
+        }
+    }
+
+    /// Enregistre et démarre le serveur qu'on vient de nommer.
+    fn light_up(&mut self, ctx: &egui::Context) {
+        let i = self.host_index();
+        self.hostings[i].save_config();
+        self.start_hosting(i, ctx);
+    }
+
+    /// Le serveur s'allume : trois lignes, cochées quand c'est vraiment fait.
+    /// Renvoie vrai quand on entre dans le lobby.
+    fn ui_light(&mut self, ui: &mut egui::Ui) -> bool {
+        let i = self.host_index();
+        let state = self.hostings[i].state();
+        let port = self.hostings[i].cfg.bind.port();
+        let (mut enter, mut help, mut other) = (false, false, None);
+        let run = match &state {
+            HostState::Running(run) => Some(run.clone()),
+            _ => None,
+        };
+        let access = run.as_ref().map_or(Access::Unknown, |run| {
+            let reach = run.reach.lock().ok();
+            let reach = reach.and_then(|r| r.as_ref().map(Access::of));
+            reach.unwrap_or(Access::Unknown)
+        });
+        let refused = matches!(access, Access::Shared | Access::Closed);
+        let size = if refused { 110.0 } else { 150.0 };
+        let fire = match (&state, access) {
+            (HostState::Failed(_), _) => 0.0,
+            (HostState::Running(_), Access::Unknown) => 0.55,
+            (HostState::Running(_), _) => 0.8,
+            _ => 0.3,
+        };
+        ui.vertical_centered(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::hover());
+            super::lobby::hearth(ui, rect, fire);
+        });
+        if let HostState::Failed(e) = &state {
+            form::subject(ui, tr("Ton serveur ne s'allume pas"), "", true);
+            plain::show(ui, &plain::hosting(e, port));
+            let free = plain::port_taken(e).then(|| self.free_port(i)).flatten();
+            form::ending(ui, |ui| {
+                match free {
+                    Some(free) => {
+                        let label = tf!("Utiliser le port {}", free);
+                        if Btn::main(&label).show(ui) {
+                            other = Some(free);
+                        }
+                    }
+                    None => other = Btn::main(tr("Réessayer")).show(ui).then_some(port),
+                }
+                if Btn::quiet(tr("Retour")).show(ui)
+                    && let Some(w) = &mut self.welcome
+                {
+                    w.step = Step::Create;
+                }
+            });
+            if let Some(port) = other {
+                self.move_to_port(i, port);
+                self.light_up(&ui.ctx().clone());
+            }
+            return false;
+        }
+        let (title, hint) = if refused {
+            (
+                tr("Presque prêt"),
+                tr("Ton serveur marche, mais seulement chez toi."),
+            )
+        } else {
+            (tr("On allume ton serveur"), tr("Quelques secondes."))
+        };
+        form::subject(ui, title, hint, true);
+        let up = run.is_some();
+        let shut = tf!(
+            "Ta box n'a pas ouvert le port {}. Tes amis ne peuvent pas entrer.",
+            port
+        );
+        let reach = match access {
+            _ if !up => (Done::Later, ""),
+            Access::Open => (Done::Yes, ""),
+            Access::Unknown => (Done::Now, tr("On demande à ta box d'ouvrir le port.")),
+            Access::Shared => (Done::Failed, Access::Shared.warning().unwrap_or_default()),
+            Access::Closed => (Done::Failed, shut.as_str()),
+        };
+        let ready = run.as_ref().is_some_and(|run| run_address(run).is_some());
+        let done = |on: bool| if on { Done::Yes } else { Done::Now };
+        form::progress(
+            ui,
+            &[
+                (tr("Serveur démarré"), done(up), ""),
+                (tr("Joignable depuis Internet"), reach.0, reach.1),
+                (
+                    tr("Invitation prête"),
+                    if ready { Done::Yes } else { Done::Later },
+                    "",
+                ),
+            ],
+        );
+        form::ending(ui, |ui| {
+            if refused {
+                help = Btn::main(tr("Me montrer comment faire")).show(ui);
+                enter = Btn::quiet(tr("Continuer quand même")).show(ui);
+            } else {
+                enter = Btn::main(tr("Entrer dans le lobby")).enabled(up).show(ui);
+            }
+        });
+        if help {
+            self.port_help = Some(port);
+        }
+        ui.ctx().request_repaint_after(Duration::from_millis(300));
+        enter
+    }
+
+    /// Ouvrir le port à la main, pas à pas.
+    pub(super) fn ui_port_help(&mut self, ctx: &egui::Context) {
+        let Some(port) = self.port_help else { return };
+        let local = self
+            .hostings
+            .iter()
+            .filter_map(|h| h.running())
+            .find(|run| run.port == port)
+            .and_then(|run| run.reach.lock().ok()?.clone()?.local);
+        let ip = local.map_or_else(|| tr("l'adresse de ce PC").to_string(), |ip| ip.to_string());
+        let (mut close, mut copy) = (false, false);
+        let open = form::dialog(
+            ctx,
+            "aide-port",
+            560.0,
+            tr("Ouvrir le port sur ta box"),
+            tr("À faire une seule fois, dans la page de réglages de ta box."),
+            |ui| {
+                let steps = [
+                    tr("Ouvre http://192.168.1.1 ou http://192.168.0.1 dans ton navigateur, et connecte-toi avec le mot de passe écrit sous la box.").to_string(),
+                    tr("Cherche « UPnP » et active-le. Zogmate réessaie tout seul dans la minute : souvent, c'est fini.").to_string(),
+                    tf!("Sinon, cherche « redirection de port » ou « NAT ». Ajoute une ligne : protocole UDP et TCP, port {}, vers {}.", port, ip),
+                    tr("Si ta box dit que ton adresse est partagée, demande une « IP fixe » à ton opérateur.").to_string(),
+                ];
+                for (n, text) in steps.iter().enumerate() {
+                    ui.horizontal_top(|ui| {
+                        let size = egui::Vec2::splat(28.0);
+                        let (at, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                        ui.painter().circle_filled(at.center(), 13.0, pal().raised);
+                        ui.painter().text(
+                            at.center(),
+                            egui::Align2::CENTER_CENTER,
+                            n + 1,
+                            theme::bold_font(14.0),
+                            pal().strong,
+                        );
+                        ui.vertical(|ui| {
+                            ui.add_space(4.0);
+                            ui.add(egui::Label::new(text.as_str()).wrap());
+                        });
+                    });
+                }
+                form::ending(ui, |ui| {
+                    close = Btn::main(tr("C'est noté")).show(ui);
+                    copy = Btn::quiet(tr("Copier le numéro du port")).show(ui);
+                });
+            },
+        );
+        if copy {
+            ctx.copy_text(port.to_string());
+            self.toast(tr("Copié."), false);
+        }
+        if close || !open {
+            self.port_help = None;
         }
     }
 
@@ -443,20 +746,16 @@ impl App {
         // Quel que soit le choix, le serveur proposé plus tard porte ce pseudo.
         let nick = self.settings.nickname.clone();
         for h in &mut self.hostings {
-            h.rename_draft(&nick);
+            if h.is_draft() {
+                h.rename_draft(&nick);
+            }
         }
         match w.way {
-            Way::Look => {}
+            Way::Look => self.start_trial(),
             Way::Join if w.invited => self.auto_connect = true,
             Way::Join => self.connect(ctx),
-            Way::Host => {
-                let i = self.host_index();
-                let address = self.hostings[i].local_address();
-                self.start_hosting(i, ctx);
-                self.form_server = address.clone();
-                self.pending_host_connect = Some(address);
-                self.connecting = true;
-            }
+            // Son serveur est allumé, il s'y connecte.
+            Way::Host => {}
         }
     }
 
@@ -504,13 +803,13 @@ impl App {
         // Quelqu'un est déjà venu : la porte est ouverte, quoi qu'en dise la box.
         if self.guests() == 0 && matches!(self.access(), Access::Shared | Access::Closed) {
             self.toast(
-                tr("Invitation copiée, mais vos amis risquent de ne pas pouvoir entrer depuis Internet."),
+                tr("Invitation copiée, mais tes amis risquent de ne pas pouvoir entrer depuis Internet."),
                 true,
             );
             return;
         }
         self.toast(
-            tr("Invitation copiée. Collez-la dans un message à vos amis."),
+            tr("Invitation copiée. Colle-la dans un message à tes amis."),
             false,
         );
     }
@@ -553,34 +852,24 @@ impl App {
             self.close_ask = false;
             return;
         }
-        let frame = egui::Frame::popup(&ctx.style())
-            .inner_margin(20)
-            .corner_radius(14);
-        let (mut keep, mut close) = (false, false);
-        let modal = egui::Modal::new(egui::Id::new("fermer"))
-            .frame(frame)
-            .show(ctx, |ui| {
-                ui.set_width(480.0);
-                ui.spacing_mut().item_spacing.y = 8.0;
-                ui.heading(tr("Fermer Zogmate arrête votre serveur"));
-                ui.label(if guests == 1 {
-                    tr("Une personne est connectée chez vous : elle sera déconnectée.").to_string()
-                } else {
-                    tf!(
-                        "{} personnes sont connectées chez vous : elles seront déconnectées.",
-                        guests
-                    )
-                });
-                ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
-                    keep = form::accent(ui, tr("Réduire et garder en ligne"), true).clicked();
-                    close = ui.button(tr("Fermer quand même")).clicked();
-                    if ui.button(tr("Annuler")).clicked() {
-                        self.close_ask = false;
-                    }
-                });
+        let text = if guests == 1 {
+            tr("Une personne est connectée chez toi : elle sera déconnectée.").to_string()
+        } else {
+            tf!(
+                "{} personnes sont connectées chez toi : elles seront déconnectées.",
+                guests
+            )
+        };
+        let (mut keep, mut close, mut stay) = (false, false, false);
+        let title = tr("Fermer Zogmate éteint ton serveur");
+        let open = form::dialog(ctx, "fermer", 520.0, title, &text, |ui| {
+            form::ending(ui, |ui| {
+                keep = Btn::main(tr("Réduire et garder allumé")).show(ui);
+                close = Btn::remove(tr("Fermer quand même")).show(ui);
+                stay = Btn::quiet(tr("Annuler")).show(ui);
             });
-        if modal.should_close() {
+        });
+        if !open || stay {
             self.close_ask = false;
         }
         if keep {
@@ -623,18 +912,23 @@ impl App {
         let Some(v) = &self.view else { return };
         let line = format!("{} · {}", v.name, v.channel_name(v.my_channel()));
         ui.horizontal(|ui| {
-            ui.label(RichText::new("●").color(p.green));
+            let (at, _) = ui.allocate_exact_size(egui::Vec2::splat(20.0), egui::Sense::hover());
+            icons::paint(
+                ui.painter(),
+                icons::VOLUME,
+                at.center(),
+                19.0,
+                theme::ORANGE,
+            );
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                let title = bold(tr("Connecté en vocal"), 12.5).color(p.green);
+                let title = bold(tr("Ta voix est ici"), 14.0);
                 ui.add(egui::Label::new(title).truncate());
-                let font = egui::FontId::proportional(11.5);
+                let font = egui::FontId::proportional(13.0);
                 super::emoji::line(ui, &line, font, p.dim, egui::Sense::hover());
             });
         });
-        let back = egui::Button::new(tr("Revenir au serveur"))
-            .min_size(egui::vec2(ui.available_width(), 26.0));
-        if tinted(ui, true, p.raised, back).clicked() {
+        if Btn::plain(tr("Revenir au lobby")).small().wide().show(ui) {
             actions.push(super::Action::OpenServer);
         }
         ui.add_space(4.0);
@@ -659,47 +953,34 @@ pub(super) fn big(ui: &mut egui::Ui, label: &str, enabled: bool) -> bool {
         .inner
 }
 
-/// Une grande carte à cliquer : un choix et ce qu'il veut dire.
-fn choice(ui: &mut egui::Ui, icon: &str, title: &str, hint: &str, on: bool) -> bool {
-    let p = pal();
-    let width = ui.available_width();
-    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 68.0), egui::Sense::click());
-    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
-    let lit = r.hovered() || r.has_focus();
-    let fill = if lit { p.hover } else { p.raised };
-    let edge = if on || r.has_focus() {
-        p.accent
-    } else {
-        p.line
-    };
-    ui.painter().rect(
-        rect,
-        12.0,
-        fill,
-        egui::Stroke::new(if on { 2.0_f32 } else { 1.0 }, edge),
-        egui::StrokeKind::Inside,
-    );
-    let at = egui::pos2(rect.left() + 34.0, rect.center().y);
-    icons::paint(ui.painter(), icon, at, 26.0, p.accent);
-    let left = rect.left() + 66.0;
-    let up = egui::Align2::LEFT_BOTTOM;
-    ui.painter().text(
-        egui::pos2(left, rect.center().y),
-        up,
-        title,
-        theme::bold_font(16.0),
-        p.strong,
-    );
-    let galley = ui.painter().layout(
-        hint.to_string(),
-        egui::FontId::proportional(12.5),
-        if lit { p.text } else { p.dim },
-        rect.right() - left - 12.0,
-    );
-    ui.painter()
-        .galley(egui::pos2(left, rect.center().y + 3.0), galley, p.dim);
-    ui.add_space(4.0);
-    r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+/// Entrée dans ce champ.
+fn pressed(ui: &egui::Ui, r: &egui::Response) -> bool {
+    r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+}
+
+/// Les réglages d'un serveur dont on se passe presque toujours.
+pub(super) fn host_options(ui: &mut egui::Ui, cfg: &mut zogmate_server::config::Config) {
+    let mut word = cfg.password.clone().unwrap_or_default();
+    let hint = tr("Vide : qui a l'invitation peut entrer");
+    form::row(ui, tr("Mot de passe"), hint, 220.0, |ui| {
+        let edit = form::text(&mut word, tr("Aucun"), 200.0).password(true);
+        if ui.add(edit).changed() {
+            cfg.password = Some(word.clone()).filter(|w| !w.is_empty());
+        }
+    });
+    let hint = tr("Zéro : sans limite");
+    form::row(ui, tr("Places"), hint, 120.0, |ui| {
+        ui.add(egui::DragValue::new(&mut cfg.max_clients).range(0..=10_000));
+    });
+    let mut port = cfg.bind.port();
+    form::row(ui, tr("Port"), "", 120.0, |ui| {
+        if ui
+            .add(egui::DragValue::new(&mut port).range(1024..=65535))
+            .changed()
+        {
+            cfg.bind.set_port(port);
+        }
+    });
 }
 
 #[cfg(test)]

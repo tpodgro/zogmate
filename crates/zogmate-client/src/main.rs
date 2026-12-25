@@ -28,6 +28,8 @@ mod form;
 mod gifs;
 #[path = "gui/history.rs"]
 mod history;
+#[path = "gui/home.rs"]
+mod home;
 #[path = "gui/host.rs"]
 mod host;
 #[path = "gui/host_ui.rs"]
@@ -78,6 +80,8 @@ mod style_bar;
 mod theme;
 #[path = "gui/tree.rs"]
 mod tree;
+#[path = "gui/trial.rs"]
+mod trial;
 #[path = "gui/twitch.rs"]
 mod twitch;
 #[path = "gui/update_ui.rs"]
@@ -475,6 +479,9 @@ enum Dialog {
         reason: String,
         minutes: Option<u32>,
     },
+    DeleteChannel(ChannelId),
+    /// Le serveur demande un mot de passe.
+    ServerPassword(String),
     Rules {
         text: String,
         hash: String,
@@ -591,6 +598,10 @@ struct App {
     room: Option<Box<server_ui::ChannelEdit>>,
     desk_tab: usize,
     wordmark: [egui::TextureHandle; 2],
+    /// L'aide pour ouvrir ce port sur la box est à l'écran.
+    port_help: Option<u16>,
+    presence: home::Presence,
+    trial: Option<trial::Trial>,
     extras: extras::Extras,
     calls: calls::Calls,
     /// Vidéo en cours de lecture dans le tchat.
@@ -766,6 +777,9 @@ impl App {
             room: None,
             desk_tab: 0,
             wordmark,
+            port_help: None,
+            presence: Default::default(),
+            trial: None,
             extras: extras::Extras::default(),
             calls: calls::Calls::default(),
             video: None,
@@ -807,6 +821,10 @@ impl App {
     }
 
     fn send(&self, msg: ClientMsg) {
+        if let Some(t) = &self.trial {
+            t.ask(msg);
+            return;
+        }
         if let Some(s) = &self.session {
             s.msg(msg);
         }
@@ -841,11 +859,11 @@ impl App {
         self.form_server = server.clone();
         let nick = self.settings.nickname.trim().to_string();
         if server.is_empty() {
-            self.connect_error = Some(tr("Indiquez l'adresse du serveur.").into());
+            self.connect_error = Some(tr("Indique l'adresse du serveur.").into());
             return;
         }
         if nick.is_empty() {
-            self.connect_error = Some(tr("Choisissez un pseudo.").into());
+            self.connect_error = Some(tr("Choisis un pseudo.").into());
             return;
         }
         if plain::broken_code(&server) && !server.contains(':') {
@@ -1143,7 +1161,10 @@ impl App {
                 }
                 let was_connected = self.view.is_some();
                 self.leave_server();
-                if !reason.is_empty() {
+                if !was_connected && reason.contains("mot de passe incorrect") {
+                    // Le texte tapé reste, il suffit de le corriger.
+                    self.dialog = Dialog::ServerPassword(self.form_password.clone());
+                } else if !reason.is_empty() {
                     self.connect_error = Some(if was_connected {
                         tf!("Déconnecté : {}", i18n::te(reason)).into()
                     } else {
@@ -1178,7 +1199,8 @@ impl App {
             let pw = Some(self.form_password.clone()).filter(|p| !p.is_empty());
             let address = self.form_server.trim().to_string();
             // Un appel direct n'est pas un serveur à retenir.
-            let call = address.starts_with("appel:")
+            let call = self.trial.is_some()
+                || address.starts_with("appel:")
                 || Some(&address) == self.calls.local_address().as_ref();
             if !call {
                 self.settings.remember_server(&address, &server_name, pw);
@@ -1426,7 +1448,7 @@ impl App {
                 if !first && !started.is_empty() {
                     controls.play(Sound::ShareStart);
                     for name in started {
-                        v.info(tf!("{} est en direct sur Twitch : cliquez sur « TWITCH » à côté de son nom pour regarder", name));
+                        v.info(tf!("{} est en direct sur Twitch : clique sur « TWITCH » à côté de son nom pour regarder", name));
                     }
                 }
             }
@@ -1585,7 +1607,7 @@ impl App {
                     v.viewers.remove(&c.id);
                 } else if c.channel == v.my_channel() && c.id != v.me && !was_sharing {
                     controls.play(Sound::ShareStart);
-                    v.info(tf!("{} partage son écran : cliquez sur « ÉCRAN » à côté de son nom pour regarder", c.nickname));
+                    v.info(tf!("{} partage son écran : clique sur « ÉCRAN » à côté de son nom pour regarder", c.nickname));
                     if v.voiced.as_ref().is_some_and(|s| s.contains(&c.id)) {
                         v.info(tf!("Le partage de {} fait aussi entendre les voix de ce canal à ceux qui le regardent d'ailleurs", c.nickname));
                     }
@@ -1667,7 +1689,7 @@ impl App {
                     };
                     // En privé, l'onglet et son compteur suffisent.
                     let text = place.filter(|_| v.tab != tab).map(|place| {
-                        let text = tf!("{} vous a tagué dans {}", m.from_name, place);
+                        let text = tf!("{} t'a tagué dans {}", m.from_name, place);
                         (text, m.id)
                     });
                     mention = Some(text);
@@ -1771,7 +1793,7 @@ impl App {
             } => {
                 v.activity.insert(channel);
                 let place = tf!("« {} »", v.channel_name(channel));
-                let text = tf!("{} vous a tagué dans {}", from_name, place);
+                let text = tf!("{} t'a tagué dans {}", from_name, place);
                 if messages && !v.quiet(v.my_channel()) {
                     controls.play(Sound::Mention);
                 }
@@ -1801,7 +1823,7 @@ impl App {
                         controls.play(Sound::Friend);
                         toast = Some((
                             tf!(
-                                "{}#{} veut vous ajouter en ami : répondez dans la liste d'amis (accueil).",
+                                "{}#{} veut t'ajouter en ami : réponds dans la liste d'amis (accueil).",
                                 c.nickname,
                                 zogmate_proto::tag_of(&c.identity)
                             ),
@@ -1827,10 +1849,10 @@ impl App {
                 {
                     if accept {
                         controls.play(Sound::Friend);
-                        toast = Some((tf!("{} a accepté votre demande d'ami.", c.nickname), false));
+                        toast = Some((tf!("{} a accepté ta demande d'ami.", c.nickname), false));
                         new_friend = Some(c.clone());
                     } else {
-                        toast = Some((tf!("{} a refusé votre demande d'ami.", c.nickname), false));
+                        toast = Some((tf!("{} a refusé ta demande d'ami.", c.nickname), false));
                     }
                 }
             }
@@ -2171,10 +2193,7 @@ impl App {
             return;
         }
         if !v.may_at(v.tab, rights::UPLOAD) {
-            self.toast(
-                tr("Votre rôle ne permet pas d'envoyer de fichier ici"),
-                true,
-            );
+            self.toast(tr("Ton rôle ne permet pas d'envoyer de fichier ici"), true);
             return;
         }
         let max = v.perms.max_file_bytes;
@@ -2298,6 +2317,7 @@ impl eframe::App for App {
         if std::mem::take(&mut self.confirm_leave) && self.view.is_some() {
             self.dialog = Dialog::ConfirmLeave;
         }
+        self.trial_tick(ctx);
         self.host_tick(ctx);
         self.calls_tick(ctx);
         self.extras_tick(ctx);
@@ -2305,12 +2325,19 @@ impl eframe::App for App {
             self.page = Page::Home;
         }
         self.narrow = ctx.screen_rect().width() < THREE_COLUMNS;
-        if self.welcome.is_some() {
+        let desk = self.settings_open || self.desk.is_some() || self.room.is_some();
+        if self.welcome.is_some() && !desk {
             self.ui_welcome(ctx);
         // Un partage en plein écran occupe toute la fenêtre.
         } else if !self.ui_stage_fullscreen(ctx) {
             self.ui_rail(ctx);
             match self.page {
+                // Les réglages prennent la place des canaux et du centre.
+                _ if desk => {
+                    self.ui_settings(ctx);
+                    self.ui_server_desk(ctx);
+                    self.ui_channel_desk(ctx);
+                }
                 Page::Server => self.ui_main(ctx),
                 Page::Home => {
                     self.ui_friends(ctx);
@@ -2338,14 +2365,12 @@ impl eframe::App for App {
         self.ui_card(ctx);
         self.ui_viewer(ctx);
         self.ui_finder(ctx);
-        self.ui_settings(ctx);
-        self.ui_server_desk(ctx);
-        self.ui_channel_desk(ctx);
         self.ui_dialog(ctx);
         self.ui_share_picker(ctx);
         self.ui_poke_banner(ctx);
         self.ui_call_banner(ctx);
         self.ui_calibration(ctx);
+        self.ui_port_help(ctx);
         self.close_tick(ctx);
         self.ui_update_countdown(ctx);
         self.ui_toasts(ctx);
@@ -2557,6 +2582,11 @@ impl App {
         if let Some(page) = go_page {
             self.page = page;
         }
+        if go_page.is_some() || out.go.is_some() {
+            self.settings_open = false;
+            self.desk = None;
+            self.room = None;
+        }
         // Un favori lâché dans la barre, hors de tout serveur : il sort de son dossier.
         if out.dropped.is_none()
             && !out.kept
@@ -2646,260 +2676,6 @@ impl App {
         }
     }
 
-    /// Écran d'accueil : connexion, favoris, serveurs récents.
-    fn ui_home(&mut self, ctx: &egui::Context) {
-        let p = pal();
-        let mut do_connect = false;
-        let mut join: Option<usize> = None;
-        let mut forget: Option<usize> = None;
-        let mut toggle_fav: Option<usize> = None;
-        let mut edit: Option<usize> = None;
-        let current = self.view.as_ref().map(|v| v.address.clone());
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(p.chat).inner_margin(egui::Margin::symmetric(24, 18)))
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    let width = ui.available_width().min(680.0);
-                    let pad = ((ui.available_width() - width) / 2.0).max(0.0);
-                    ui.horizontal_top(|ui| {
-                        ui.add_space(pad);
-                        ui.vertical(|ui| {
-                            ui.set_width(width);
-                            ui.add_space(6.0);
-                            let mark = &self.wordmark[if p.dark { 1 } else { 0 }];
-                            let size = mark.size_vec2();
-                            ui.image((mark.id(), size * (52.0 / size.y.max(1.0))));
-                            ui.label(
-                                RichText::new(tr("Chat vocal léger, libre et sans compte"))
-                                    .color(p.dim),
-                            );
-                            ui.add_space(12.0);
-
-                            card(ui, |ui| {
-                                ui.label(bold(tr("Rejoindre un serveur"), 16.0));
-                                ui.add_space(2.0);
-                                let enabled = !self.connecting;
-                                ui.add_enabled_ui(enabled, |ui| {
-                                    let col = (ui.available_width() - 16.0) / 3.0;
-                                    let mut lost = false;
-                                    ui.horizontal(|ui| {
-                                        // On peut coller l'invitation entière : on y retrouve l'adresse.
-                                        for (label, value, hint, pw, limit) in [
-                                            (tr("Invitation ou adresse"), &mut self.form_server, tr("MonServeur#CODE"), false, 400),
-                                            (tr("Pseudo"), &mut self.settings.nickname, "", false, 80),
-                                            (tr("Mot de passe (si demandé)"), &mut self.form_password, "", true, 128),
-                                        ] {
-                                            ui.vertical(|ui| {
-                                                ui.set_width(col);
-                                                ui.label(RichText::new(label).color(p.dim).small());
-                                                let r = ui.add(
-                                                    egui::TextEdit::singleline(value)
-                                                        .hint_text(hint)
-                                                        .password(pw)
-                                                        .char_limit(limit)
-                                                        .margin(egui::vec2(10.0, 8.0))
-                                                        .desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)),
-                                                );
-                                                lost |= r.lost_focus();
-                                            });
-                                        }
-                                    });
-                                    if lost && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                                        do_connect = true;
-                                    }
-                                    ui.add_space(6.0);
-                                    ui.horizontal(|ui| {
-                                        let label = if self.connecting { tr("Connexion…") } else { tr("Se connecter") };
-                                        let button = egui::Button::new(
-                                            RichText::new(label).color(theme::INK).size(15.0),
-                                        )
-                                        .min_size(egui::vec2(170.0, 36.0));
-                                        if tinted(ui, true, p.accent, button).clicked() {
-                                            do_connect = true;
-                                        }
-                                        if ui
-                                            .add(
-                                                egui::Button::new(icons::text(icons::SERVER, tr("Héberger mon serveur")))
-                                                    .min_size(egui::vec2(0.0, 36.0)),
-                                            )
-                                            .on_hover_text(
-                                                tr("Transforme ce PC en serveur, directement depuis \
-                                                 l'application : vos amis vous rejoignent chez vous."),
-                                            )
-                                            .clicked()
-                                        {
-                                            self.page = Page::Host;
-                                        }
-                                    });
-                                });
-                                if self.connecting {
-                                    ui.horizontal(|ui| {
-                                        ui.spinner();
-                                        if ui.button(tr("Annuler")).clicked() {
-                                            self.disconnect();
-                                        }
-                                    });
-                                }
-                                if let Some(err) = &self.connect_error {
-                                    plain::show(ui, err);
-                                    if err.text.contains(i18n::td(net::IDENTITY_CHANGED).as_str())
-                                        && ui
-                                            .button(tr("Faire confiance à la nouvelle identité"))
-                                            .on_hover_text(
-                                                tr("Uniquement si vous savez que le serveur a été réinstallé"),
-                                            )
-                                            .clicked()
-                                    {
-                                        net::forget_server(&net::config_dir(), &self.form_server);
-                                        do_connect = true;
-                                    }
-                                }
-                            });
-
-                            ui.add_space(16.0);
-                            ui.label(bold(tr("Favoris"), 16.0));
-                            let favs: Vec<usize> = (0..self.settings.servers.len())
-                                .filter(|i| self.settings.servers[*i].favorite)
-                                .collect();
-                            if favs.is_empty() {
-                                ui.label(
-                                    RichText::new(
-                                        tr("Aucun favori pour l'instant. Cliquez sur l'étoile d'un serveur \
-                                         récent, ou sur le « + » de la barre de gauche."),
-                                    )
-                                    .color(p.dim),
-                                );
-                            }
-                            let card_w = (width - 12.0) / 2.0;
-                            for row in favs.chunks(2) {
-                                ui.horizontal(|ui| {
-                                    for &i in row {
-                                        let b = &self.settings.servers[i];
-                                        let label = if b.name.is_empty() { &b.address } else { &b.name };
-                                        egui::Frame::new()
-                                            .fill(p.panel)
-                                            .corner_radius(12)
-                                            .stroke(egui::Stroke::new(1.0_f32, p.line))
-                                            .inner_margin(12)
-                                            .show(ui, |ui| {
-                                              ui.vertical(|ui| {
-                                                ui.set_width(card_w - 26.0);
-                                                ui.horizontal(|ui| {
-                                                    self.server_avatar(ui, &b.address, label, 40.0);
-                                                    ui.vertical(|ui| {
-                                                        ui.add(egui::Label::new(bold(label.as_str(), 15.0)).truncate());
-                                                        ui.add(
-                                                            egui::Label::new(
-                                                                RichText::new(&b.address).color(p.dim).small(),
-                                                            )
-                                                            .truncate(),
-                                                        );
-                                                    });
-                                                });
-                                                ui.horizontal(|ui| {
-                                                    let here = current.as_ref() == Some(&b.address);
-                                                    let label = if here { tr("Revenir") } else { tr("Rejoindre") };
-                                                    let b1 = egui::Button::new(
-                                                        RichText::new(label).color(theme::INK),
-                                                    );
-                                                    if tinted(ui, here || !self.connecting, p.accent, b1).clicked() {
-                                                        join = Some(i);
-                                                    }
-                                                    if ui.button(tr("Modifier")).clicked() {
-                                                        edit = Some(i);
-                                                    }
-                                                    if icons::button_with(ui, icons::STAR, tr("Retirer des favoris"), 30.0, Some(p.gold), false)
-                                                        .clicked()
-                                                    {
-                                                        toggle_fav = Some(i);
-                                                    }
-                                                });
-                                              });
-                                            });
-                                    }
-                                });
-                            }
-
-                            let recents: Vec<usize> = (0..self.settings.servers.len())
-                                .filter(|i| !self.settings.servers[*i].favorite)
-                                .collect();
-                            if !recents.is_empty() {
-                                ui.add_space(16.0);
-                                ui.label(bold(tr("Récents"), 16.0));
-                                for i in recents {
-                                    let b = &self.settings.servers[i];
-                                    let label = if b.name.is_empty() { &b.address } else { &b.name };
-                                    egui::Frame::new()
-                                        .fill(p.panel)
-                                        .corner_radius(10)
-                                        .inner_margin(egui::Margin::symmetric(12, 8))
-                                        .show(ui, |ui| {
-                                            ui.set_width(width - 24.0);
-                                            ui.horizontal(|ui| {
-                                                self.server_avatar(ui, &b.address, label, 28.0);
-                                                ui.label(RichText::new(label).color(p.strong));
-                                                ui.label(RichText::new(&b.address).color(p.dim).small());
-                                                ui.with_layout(
-                                                    egui::Layout::right_to_left(egui::Align::Center),
-                                                    |ui| {
-                                                        if icons::button(ui, icons::CLOSE, tr("Oublier ce serveur")).clicked() {
-                                                            forget = Some(i);
-                                                        }
-                                                        if icons::button(ui, icons::STAR_EMPTY, tr("Ajouter aux favoris")).clicked() {
-                                                            toggle_fav = Some(i);
-                                                        }
-                                                        let here = current.as_ref() == Some(&b.address);
-                                                        let label = if here { tr("Revenir") } else { tr("Rejoindre") };
-                                                        if ui
-                                                            .add_enabled(here || !self.connecting, egui::Button::new(label))
-                                                            .clicked()
-                                                        {
-                                                            join = Some(i);
-                                                        }
-                                                    },
-                                                );
-                                            });
-                                        });
-                                }
-                            }
-                            ui.add_space(20.0);
-                        });
-                    });
-                });
-            });
-        if let Some(i) = join
-            && current.as_ref() == Some(&self.settings.servers[i].address)
-        {
-            self.page = Page::Server;
-        } else if let Some(i) = join {
-            let b = self.settings.servers[i].clone();
-            self.form_server = b.address;
-            self.form_password = b.password.unwrap_or_default();
-            do_connect = true;
-        }
-        if let Some(i) = toggle_fav {
-            let b = self.settings.servers[i].clone();
-            self.settings.set_favorite(&b.address, &b.name, !b.favorite);
-            self.settings.save();
-        }
-        if let Some(i) = forget {
-            self.settings.servers.remove(i);
-            self.settings.save();
-        }
-        if let Some(i) = edit {
-            let b = &self.settings.servers[i];
-            self.dialog = Dialog::EditFavorite {
-                original: Some(b.address.clone()),
-                name: b.name.clone(),
-                address: b.address.clone(),
-                password: b.password.clone().unwrap_or_default(),
-            };
-        }
-        if do_connect && !self.connecting {
-            self.connect(ctx);
-        }
-    }
-
     fn ui_main(&mut self, ctx: &egui::Context) {
         self.ui_tree(ctx);
         let p = pal();
@@ -2931,6 +2707,7 @@ impl App {
                 let pad = egui::Margin::symmetric(14, 0);
                 egui::Frame::new().inner_margin(pad).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 6.0;
+                    self.ui_trial_banner(ui);
                     self.ui_share_preview(ui);
                 });
                 if !lobby {
@@ -2993,7 +2770,9 @@ impl App {
         emoji::paint_line(ui, egui::pos2(left, y - 9.0), &name, font, p.strong, room);
         let font = egui::FontId::proportional(13.0);
         emoji::paint_line(ui, egui::pos2(left, y + 11.0), &sub, font, p.dim, room);
-        let tools = rect.with_min_x(rect.right() - 110.0).shrink2(egui::vec2(12.0, 8.0));
+        let tools = rect
+            .with_min_x(rect.right() - 110.0)
+            .shrink2(egui::vec2(12.0, 8.0));
         let place = egui::Layout::right_to_left(egui::Align::Center);
         ui.scope_builder(egui::UiBuilder::new().max_rect(tools).layout(place), |ui| {
             let full = ui.input(|i| i.viewport().fullscreen == Some(true));
@@ -3056,8 +2835,8 @@ impl App {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(8.0);
-                close = icons::button_with(ui, icons::CLOSE, tr("Fermer"), 38.0, None, false)
-                    .clicked();
+                close =
+                    icons::button_with(ui, icons::CLOSE, tr("Fermer"), 38.0, None, false).clicked();
                 if can_search {
                     let tip = tr("Chercher un message (Ctrl+F)");
                     find = icons::button_with(ui, icons::SEARCH, tip, 38.0, None, false).clicked();
@@ -3332,9 +3111,9 @@ impl App {
                             ))
                             .min_size(egui::vec2(ui.available_width(), 30.0));
                             let r = tinted(ui, ready, p.raised, b)
-                                .on_hover_text(tr("Copie un message prêt à envoyer à vos amis"))
+                                .on_hover_text(tr("Copie un message prêt à envoyer à tes amis"))
                                 .on_disabled_hover_text(tr(
-                                    "Encore un instant : Zogmate cherche l'adresse à donner à vos amis.",
+                                    "Encore un instant : Zogmate cherche l'adresse à donner à tes amis.",
                                 ));
                             if r.clicked() {
                                 self.copy_invitation(ui.ctx());
@@ -3358,8 +3137,8 @@ impl App {
                     .show_separator_line(false)
                     .frame(
                         egui::Frame::new()
-                            .fill(p.rail)
-                            .inner_margin(egui::Margin::symmetric(10, 8)),
+                            .fill(p.panel)
+                            .inner_margin(egui::Margin::symmetric(12, 10)),
                     )
                     .show_inside(ui, |ui| {
                         self.ui_self_bar(ui, me_talking, &mut actions);
@@ -3401,7 +3180,7 @@ impl App {
                                             tr("Personne au bout de cette touche : rien ne part")
                                                 .to_string()
                                         }
-                                        Some(n) if active => tf!("Vous chuchotez à {}", n),
+                                        Some(n) if active => tf!("Tu chuchotes à {}", n),
                                         Some(n) => tf!("Chuchoter à {}", n),
                                     };
                                     ui.add(
@@ -3426,7 +3205,7 @@ impl App {
                                     ));
                                     ui.add(
                                         egui::Label::new(
-                                            RichText::new(tf!("Vous écoutez « {} »", ch))
+                                            RichText::new(tf!("Tu écoutes « {} »", ch))
                                                 .small()
                                                 .color(p.text),
                                         )
@@ -3515,32 +3294,37 @@ impl App {
         let muted = self.controls.muted.load(Ordering::Relaxed);
         let deaf = self.controls.deafened.load(Ordering::Relaxed);
         let nick = v.nick(v.me);
+        let level = if me_talking {
+            lobby::level(&self.controls, v.me, true)
+        } else {
+            0.0
+        };
+        let mood = match (deaf, muted) {
+            (true, _) => flame::Mood::Deaf,
+            (_, true) => flame::Mood::Mute,
+            _ if me_talking => flame::Mood::Talking,
+            _ => flame::Mood::Calm,
+        };
         ui.horizontal(|ui| {
-            // Mon avatar se glisse sur un canal, comme les autres personnes.
-            let r = avatar(ui, &nick, self.my_face(), 36.0, false);
+            // Ma flamme se glisse sur un canal, comme les autres personnes.
+            let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(40.0), egui::Sense::hover());
+            paint_person(ui, rect.center(), 20.0, &nick, self.my_face(), mood, level);
             let grab = ui
-                .interact(r.rect, ui.id().with("moi"), egui::Sense::click_and_drag())
-                .on_hover_text(tr("Votre profil. Glissez-vous sur un canal pour y entrer"));
+                .interact(rect, ui.id().with("moi"), egui::Sense::click_and_drag())
+                .on_hover_text(tr("Ton profil. Glisse-toi sur un canal pour y entrer"));
             if grab.clicked() {
                 actions.push(Action::Card(profile::Card {
                     identity: self.my_identity.clone(),
                     name: nick.clone(),
-                    anchor: r.rect,
+                    anchor: rect,
                 }));
             }
             grab.dnd_set_drag_payload(DragUser(v.me));
-            if me_talking {
-                ui.painter().circle_stroke(
-                    r.rect.center(),
-                    19.5,
-                    egui::Stroke::new(2.0_f32, p.green),
-                );
-            }
-            let width = (ui.available_width() - 34.0).max(40.0);
-            ui.allocate_ui(egui::vec2(width, 36.0), |ui| {
+            let width = (ui.available_width() - 48.0).max(40.0);
+            ui.allocate_ui(egui::vec2(width, 40.0), |ui| {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 1.0;
-                    let font = egui::FontId::new(14.0, egui::FontFamily::Name("bold".into()));
+                    let font = theme::bold_font(15.0);
                     let r = emoji::line(ui, &nick, font, p.strong, egui::Sense::click())
                         .on_hover_text(tr("Changer de pseudo"));
                     if r.clicked() {
@@ -3558,35 +3342,36 @@ impl App {
                         Some(s) => RichText::new(s).color(p.red).small(),
                         None => RichText::new(&tag).color(p.dim).small(),
                     };
-                    let r = ui
-                        .add(
-                            egui::Label::new(line)
-                                .truncate()
-                                .sense(egui::Sense::click()),
-                        )
-                        .on_hover_text(tf!(
-                            "{}{}\nCliquez pour copier votre tag et le donner à vos amis",
-                            nick,
-                            tag
-                        ));
+                    let label = egui::Label::new(line)
+                        .truncate()
+                        .sense(egui::Sense::click());
+                    let r = ui.add(label).on_hover_text(tf!(
+                        "{}{}\nClique pour copier ton tag et le donner à tes amis",
+                        nick,
+                        tag
+                    ));
                     if r.clicked() {
                         ui.ctx().copy_text(format!("{nick}{tag}"));
                         actions.push(Action::Toast(tr("Tag copié.").into()));
                     }
                 });
             });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if icons::button(ui, icons::EDIT, tr("Changer de pseudo")).clicked() {
-                    actions.push(Action::Rename);
-                }
+            // Mes braises : la preuve que ma voix part.
+            let (place, r) = ui.allocate_exact_size(egui::vec2(40.0, 18.0), egui::Sense::hover());
+            let t = ui.input(|i| i.time) as f32;
+            flame::embers(ui.painter(), place, (10, 4), t, level, p.raised);
+            r.on_hover_text(if me_talking {
+                tr("On t'entend")
+            } else {
+                tr("Ta voix ne part pas en ce moment")
             });
         });
-        ui.add_space(4.0);
+        ui.add_space(6.0);
         ui.horizontal(|ui| {
-            // Six boutons au plus : ils rétrécissent avec le panneau.
-            let gap = 5.0;
+            // Cinq boutons au plus : ils rétrécissent avec le panneau.
+            let gap = 6.0;
             ui.spacing_mut().item_spacing.x = gap;
-            let size = ((ui.available_width() - 5.0 * gap) / 6.0).min(36.0);
+            let size = ((ui.available_width() - 4.0 * gap) / 5.0).min(44.0);
             let (icon, tip) = if muted {
                 (icons::MIC_OFF, tr("Réactiver le micro"))
             } else {
@@ -3609,19 +3394,33 @@ impl App {
                 let (icon, tip) = if v.sharing {
                     (icons::SCREEN_STOP, tr("Arrêter le partage d'écran"))
                 } else {
-                    (icons::SCREEN, tr("Partager votre écran avec le canal"))
+                    (icons::SCREEN, tr("Partager ton écran avec le canal"))
                 };
                 let tip = self.with_shortcut(tip, keys::Act::Share);
-                if round_button(ui, icon, &tip, v.sharing.then_some(p.green), size).clicked() {
+                if round_button(ui, icon, &tip, v.sharing.then_some(p.accent), size).clicked() {
                     actions.push(Action::ToggleShare);
                 }
             }
-            if round_button(ui, icons::SETTINGS, tr("Réglages"), None, size).clicked() {
-                actions.push(Action::OpenSettings);
-            }
-            if round_button(ui, icons::LEAVE, tr("Quitter le serveur"), None, size).clicked() {
-                actions.push(Action::Leave);
-            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                if icons::button_with(
+                    ui,
+                    icons::LEAVE,
+                    tr("Quitter le serveur"),
+                    size,
+                    None,
+                    false,
+                )
+                .clicked()
+                {
+                    actions.push(Action::Leave);
+                }
+                if icons::button_with(ui, icons::SETTINGS, tr("Réglages"), size, None, false)
+                    .clicked()
+                {
+                    actions.push(Action::OpenSettings);
+                }
+            });
         });
         if self.controls.mode() == TransmitMode::PushToTalk {
             let hint = if ptt::GLOBAL {
@@ -3637,6 +3436,22 @@ impl App {
             self.ptt_button = r.is_pointer_button_down_on();
         } else {
             self.ptt_button = false;
+        }
+    }
+
+    /// Bas de la colonne des réglages : ma voix reste sous la main.
+    fn ui_desk_bar(&mut self, ui: &mut egui::Ui) {
+        if self.view.is_none() {
+            return;
+        }
+        let mut actions = Vec::new();
+        let talking = self.controls.transmitting.load(Ordering::Relaxed);
+        let pad = egui::Margin::symmetric(12, 10);
+        egui::Frame::new()
+            .inner_margin(pad)
+            .show(ui, |ui| self.ui_self_bar(ui, talking, &mut actions));
+        for a in actions {
+            self.apply(a);
         }
     }
 
@@ -3669,8 +3484,7 @@ impl App {
                     }
                     list.sort_by_key(|c| c.nickname.to_lowercase());
                     ui.add_space(6.0);
-                    let head =
-                        format!("{} · {}", v.role_name(role).to_uppercase(), list.len());
+                    let head = format!("{} · {}", v.role_name(role).to_uppercase(), list.len());
                     let plain = role == 0;
                     let ink = if plain { p.text } else { v.role_color(role) };
                     let tone = if plain { p.dim } else { ink };
@@ -3815,7 +3629,7 @@ impl App {
                     text_only: false,
                 }
             }
-            Action::DeleteChannel(ch) => self.send(ClientMsg::DeleteChannel { channel: ch }),
+            Action::DeleteChannel(ch) => self.dialog = Dialog::DeleteChannel(ch),
             Action::CreateRoot => {
                 let admin = self.view.as_ref().is_some_and(|v| v.may(rights::CHANNELS));
                 self.dialog = Dialog::CreateChannel {
@@ -3921,7 +3735,7 @@ impl App {
                 if let (true, Some(c)) = (accept, client) {
                     self.note_friend(&c, true);
                     self.toast(
-                        tf!("{} fait maintenant partie de vos amis.", c.nickname),
+                        tf!("{} fait maintenant partie de tes amis.", c.nickname),
                         false,
                     );
                 }
@@ -3935,6 +3749,7 @@ impl App {
             Action::ConnectTo(_) => {}
             Action::Toast(text) => self.toast(text, false),
             Action::OpenSettings => self.settings_open = true,
+            Action::Leave if self.trial.is_some() => self.end_trial(),
             Action::Leave => self.dialog = Dialog::ConfirmLeave,
             Action::Call(_) => {}
             Action::AskPoke(client) => {
@@ -3992,6 +3807,95 @@ impl App {
         }
     }
 
+    fn nick_of(&self, id: ClientId) -> String {
+        let nick = self.view.as_ref().map(|v| v.nick(id));
+        nick.unwrap_or_default()
+    }
+
+    /// Titre d'une boîte de dialogue, et la phrase qui dit ce qui va se passer.
+    fn dialog_title(&self, dialog: &Dialog) -> (String, String) {
+        let (title, hint): (&str, &str) = match dialog {
+            Dialog::PrivilegeKey(_) => (
+                tr("Devenir administrateur"),
+                tr("Colle la clé que le serveur a affichée à son premier démarrage."),
+            ),
+            Dialog::CreateChannel { parent: None, .. } => (tr("Créer un canal"), ""),
+            Dialog::CreateChannel {
+                parent: Some(c), ..
+            } => {
+                let inside = self.view.as_ref().map(|v| v.channel_name(*c));
+                let hint = tf!("Dans « {} ».", inside.unwrap_or_default());
+                return (tr("Créer un canal").into(), hint);
+            }
+            Dialog::ChannelPassword { .. } => (tr("Ce canal a un mot de passe"), ""),
+            Dialog::Nickname(_) => (tr("Changer de pseudo"), ""),
+            Dialog::OtherServer(_) => (tr("Message d'un autre serveur"), ""),
+            Dialog::Kick { client, .. } => {
+                let nick = self.nick_of(*client);
+                let hint = tf!("{} quitte le serveur, mais peut revenir.", nick);
+                return (tf!("Expulser {} ?", nick), hint);
+            }
+            Dialog::Ban {
+                client, minutes, ..
+            } => {
+                let nick = self.nick_of(*client);
+                let hint = match minutes {
+                    Some(60) => tf!(
+                        "{} quitte le serveur et ne peut plus revenir avant une heure.",
+                        nick
+                    ),
+                    Some(1440) => tf!(
+                        "{} quitte le serveur et ne peut plus revenir avant demain.",
+                        nick
+                    ),
+                    Some(_) => tf!(
+                        "{} quitte le serveur et ne peut plus revenir avant une semaine.",
+                        nick
+                    ),
+                    None => tf!("{} quitte le serveur et ne peut plus revenir.", nick),
+                };
+                return (tf!("Bannir {} ?", nick), hint);
+            }
+            Dialog::DeleteChannel(c) => {
+                let name = self.view.as_ref().map(|v| v.channel_name(*c));
+                return (
+                    tf!("Supprimer « {} » ?", name.unwrap_or_default()),
+                    tr("Son tchat disparaît aussi. On ne peut pas revenir en arrière.").into(),
+                );
+            }
+            Dialog::ServerPassword(_) => (tr("Ce serveur a un mot de passe"), ""),
+            Dialog::Rules { .. } => (
+                tr("Le règlement du serveur"),
+                tr("Ton micro et le son restent coupés jusqu'à ta réponse."),
+            ),
+            Dialog::RenameFolder { .. } => (tr("Nom du dossier"), ""),
+            Dialog::AddFriend(_) => (
+                tr("Ajouter un ami"),
+                tr(
+                    "Son code marche même s'il est hors ligne. Sur le même serveur, son tag suffit.",
+                ),
+            ),
+            Dialog::EditFavorite {
+                original: Some(_), ..
+            } => (tr("Modifier le serveur"), ""),
+            Dialog::EditFavorite { .. } => (tr("Ajouter un serveur"), ""),
+            Dialog::Poke { client, .. } => {
+                let hint = tr("Un son, et sa fenêtre tremble. Sauf si les pokes sont coupés.");
+                return (tf!("Poker {}", self.nick_of(*client)), hint.into());
+            }
+            Dialog::ConfirmLeave => (
+                tr("Quitter le serveur ?"),
+                tr("Tu seras déconnecté du salon vocal."),
+            ),
+            Dialog::NewCard(_, draft) => (draft.title(), ""),
+            Dialog::WhisperKey { name, .. } => {
+                return (tf!("Chuchoter à {}", name), String::new());
+            }
+            Dialog::None => ("", ""),
+        };
+        (title.into(), hint.into())
+    }
+
     fn ui_dialog(&mut self, ctx: &egui::Context) {
         if matches!(self.dialog, Dialog::None) {
             self.dialog_shown = false;
@@ -4004,521 +3908,499 @@ impl App {
         let mut friend_code: Option<zogmate_client::friendcode::FriendCode> = None;
         let mut copied_code = false;
         let mut unlock: Option<(ChannelId, Option<String>)> = None;
+        let mut retry = false;
+        let first_try = self.form_password.is_empty();
         let mut follow: Option<zogmate_proto::MessageLink> = None;
         // Première image de cette boîte : son champ principal prend le focus.
         let first = !std::mem::replace(&mut self.dialog_shown, true);
         let admin = self.view.as_ref().is_some_and(|v| v.may(rights::CHANNELS));
-        let modal_frame = egui::Frame::popup(&ctx.style())
-            .inner_margin(20)
-            .corner_radius(14);
-        let modal = egui::Modal::new(egui::Id::new("dialog"))
-            .frame(modal_frame)
-            .show(ctx, |ui| {
-                ui.spacing_mut().item_spacing.y = 8.0;
-                ui.set_width(match &dialog {
-                    Dialog::Rules { .. } => 520.0,
-                    _ => 460.0,
-                });
-                let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                match &mut dialog {
-                    Dialog::None => keep = false,
-                    Dialog::PrivilegeKey(key) => {
-                        ui.heading(tr("Clé de privilège"));
-                        ui.label(
-                            tr("Collez la clé affichée par le serveur à son premier démarrage pour \
-                         devenir administrateur."),
-                        );
-                        ui.add(egui::TextEdit::singleline(key).desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)));
-                        let valid = !key.trim().is_empty();
-                        if buttons(ui, tr("Valider"), valid, &mut keep) || (enter && valid) {
-                            self.send(ClientMsg::UsePrivilegeKey {
-                                key: key.trim().to_string(),
-                            });
-                            keep = false;
-                        }
+        let (title, hint) = self.dialog_title(&dialog);
+        let width = match &dialog {
+            Dialog::Rules { .. } => 520.0,
+            _ => 440.0,
+        };
+        let open = form::dialog(ctx, "dialog", width, &title, &hint, |ui| {
+            let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+            match &mut dialog {
+                Dialog::None => keep = false,
+                Dialog::PrivilegeKey(key) => {
+                    let edit = egui::TextEdit::singleline(key).hint_text(tr("Colle la clé ici"));
+                    let r = form::field(ui, tr("Clé"), "", edit);
+                    if first {
+                        r.request_focus();
                     }
-                    Dialog::CreateChannel {
-                        parent,
-                        name,
-                        password,
-                        permanent,
-                        text_only,
-                    } => {
-                        ui.heading(if parent.is_some() {
-                            tr("Créer un sous-canal")
-                        } else {
-                            tr("Créer un canal")
+                    let valid = !key.trim().is_empty();
+                    if buttons(ui, tr("Devenir administrateur"), valid, &mut keep)
+                        || (enter && valid)
+                    {
+                        self.send(ClientMsg::UsePrivilegeKey {
+                            key: key.trim().to_string(),
                         });
-                        if admin {
-                            ui.columns(2, |cols| {
-                                for (col, text, icon, title, sub) in [
-                                    (0, false, icons::VOLUME, tr("Vocal"), tr("Parler et partager")),
-                                    (1, true, icons::TAG, tr("Textuel"), tr("Écrire seulement")),
-                                ] {
-                                    if choice(&mut cols[col], icon, title, sub, *text_only == text) {
-                                        *text_only = text;
-                                    }
-                                }
-                            });
-                        }
-                        ui.label(tr("Nom"));
-                        let r = emoji::field(ui, "canal", name, 40, tr("Par exemple : Jeux"));
+                        keep = false;
+                    }
+                }
+                Dialog::CreateChannel {
+                    parent,
+                    name,
+                    password,
+                    permanent,
+                    text_only,
+                } => {
+                    if admin {
+                        let kinds = [(false, tr("Vocal")), (true, tr("Textuel"))];
+                        form::segments(ui, text_only, &kinds);
+                    }
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 7.0;
+                        ui.label(bold(tr("Nom"), 14.0));
+                        let hint = tr("Par exemple Jeux");
+                        let r = emoji::field(ui, "canal", name, 40, hint);
                         if first {
                             r.request_focus();
                         }
-                        ui.label(tr("Mot de passe (facultatif)"));
-                        ui.add(
-                            egui::TextEdit::singleline(password)
-                                .password(true)
-                                .desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)),
-                        );
-                        if !*text_only {
-                            if admin {
-                                ui.checkbox(permanent, tr("Canal permanent"));
+                    });
+                    let edit = egui::TextEdit::singleline(password)
+                        .password(true)
+                        .hint_text(tr("Facultatif"));
+                    form::field(ui, tr("Mot de passe"), "", edit);
+                    if !*text_only && admin {
+                        ui.checkbox(permanent, tr("Le garder quand il est vide"));
+                    } else if !*text_only {
+                        form::note(ui, tr("Il disparaît quand il est vide."));
+                    }
+                    let valid = !name.trim().is_empty();
+                    if buttons(ui, tr("Créer le canal"), valid, &mut keep) || (enter && valid) {
+                        let name = name.trim().to_string();
+                        let password = Some(password.clone()).filter(|p| !p.is_empty());
+                        self.send(if *text_only {
+                            ClientMsg::CreateTextChannel {
+                                name,
+                                parent: *parent,
+                                password,
                             }
-                            if !*permanent {
-                                ui.label(
-                                    RichText::new(tr("Un canal temporaire disparaît quand il est vide."))
-                                        .color(pal().dim)
-                                        .small(),
-                                );
+                        } else {
+                            ClientMsg::CreateChannel {
+                                name,
+                                parent: *parent,
+                                password,
+                                permanent: *permanent,
                             }
-                        }
-                        let valid = !name.trim().is_empty();
-                        if buttons(ui, tr("Créer"), valid, &mut keep) || (enter && valid) {
-                            let name = name.trim().to_string();
-                            let password = Some(password.clone()).filter(|p| !p.is_empty());
-                            self.send(if *text_only {
-                                ClientMsg::CreateTextChannel {
-                                    name,
-                                    parent: *parent,
-                                    password,
-                                }
-                            } else {
-                                ClientMsg::CreateChannel {
-                                    name,
-                                    parent: *parent,
-                                    password,
-                                    permanent: *permanent,
-                                }
+                        });
+                        keep = false;
+                    }
+                }
+                Dialog::ChannelPassword {
+                    channel,
+                    password,
+                    read,
+                } => {
+                    let edit = egui::TextEdit::singleline(password).password(true);
+                    let r = form::field(ui, tr("Mot de passe"), "", edit);
+                    if first {
+                        r.request_focus();
+                    }
+                    let label = if *read {
+                        tr("Lire la discussion")
+                    } else {
+                        tr("Entrer")
+                    };
+                    if buttons(ui, label, true, &mut keep) || enter {
+                        let password = Some(password.clone());
+                        if *read {
+                            unlock = Some((*channel, password));
+                        } else {
+                            self.channel_password = password.clone().map(|p| (*channel, p));
+                            self.send(ClientMsg::JoinChannel {
+                                channel: *channel,
+                                password,
                             });
-                            keep = false;
                         }
+                        keep = false;
                     }
-                    Dialog::ChannelPassword {
-                        channel,
-                        password,
-                        read,
-                    } => {
-                        ui.heading(tr("Canal protégé"));
-                        ui.label(tr("Mot de passe du canal"));
-                        let r = ui.add(
-                            egui::TextEdit::singleline(password)
-                                .password(true)
-                                .desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)),
-                        );
-                        if first {
-                            r.request_focus();
-                        }
-                        let label = if *read { tr("Lire la discussion") } else { tr("Entrer") };
-                        if buttons(ui, label, true, &mut keep) || enter {
-                            let password = Some(password.clone());
-                            if *read {
-                                unlock = Some((*channel, password));
-                            } else {
-                                self.channel_password = password.clone().map(|p| (*channel, p));
-                                self.send(ClientMsg::JoinChannel {
-                                    channel: *channel,
-                                    password,
-                                });
-                            }
-                            keep = false;
-                        }
+                }
+                Dialog::NewCard(target, draft) => {
+                    if let Some(body) = draft.form(ui, first, &mut keep) {
+                        self.send(ClientMsg::ChatCard {
+                            target: target.clone(),
+                            body,
+                            marks: self.chat.next.marks,
+                        });
+                        self.scroll_to_bottom = true;
+                        keep = false;
                     }
-                    Dialog::NewCard(target, draft) => {
-                        if let Some(body) = draft.form(ui, first, &mut keep) {
-                            self.send(ClientMsg::ChatCard {
-                                target: target.clone(),
-                                body,
-                                marks: self.chat.next.marks,
-                            });
-                            self.scroll_to_bottom = true;
-                            keep = false;
-                        }
+                }
+                Dialog::Nickname(name) => {
+                    let r = emoji::field(ui, "pseudo", name, 32, tr("Ton pseudo"));
+                    if first {
+                        r.request_focus();
                     }
-                    Dialog::Nickname(name) => {
-                        ui.heading(tr("Changer de pseudo"));
-                        let r = emoji::field(ui, "pseudo", name, 32, tr("Votre pseudo"));
-                        if first {
-                            r.request_focus();
-                        }
-                        ui.label(
+                    ui.label(
                             RichText::new(tf!(
-                                "Visible tout de suite par tout le monde. Votre tag #{} ne change pas : vos amis vous retrouvent toujours.",
+                                "Visible tout de suite par tout le monde. Ton tag #{} ne change pas : tes amis te retrouvent toujours.",
                                 zogmate_proto::tag_of(&self.my_identity)
                             ))
                             .color(pal().dim)
                             .small(),
                         );
-                        let wanted = name.trim().to_string();
-                        let valid = !wanted.is_empty();
-                        if buttons(ui, tr("Enregistrer"), valid, &mut keep) || (enter && valid) {
-                            match &self.view {
-                                Some(v) if v.nick(v.me) == wanted => {}
-                                Some(_) => {
-                                    self.send(ClientMsg::SetNickname { nickname: wanted });
-                                }
-                                None => {
-                                    self.settings.nickname = wanted;
-                                    self.settings.save();
-                                }
+                    let wanted = name.trim().to_string();
+                    let valid = !wanted.is_empty();
+                    if buttons(ui, tr("Enregistrer"), valid, &mut keep) || (enter && valid) {
+                        match &self.view {
+                            Some(v) if v.nick(v.me) == wanted => {}
+                            Some(_) => {
+                                self.send(ClientMsg::SetNickname { nickname: wanted });
                             }
-                            keep = false;
-                        }
-                    }
-                    Dialog::OtherServer(link) => {
-                        ui.heading(tr("Message d'un autre serveur"));
-                        ui.label(tf!("Ce message se trouve sur {}. S'y connecter maintenant ?", link.address));
-                        if self.view.is_some() {
-                            ui.label(
-                                RichText::new(tr("Vous quitterez le serveur actuel.")).color(pal().dim).small(),
-                            );
-                        }
-                        if buttons(ui, tr("Rejoindre le serveur"), true, &mut keep) || enter {
-                            follow = Some(link.clone());
-                            keep = false;
-                        }
-                    }
-                    Dialog::Kick { client, reason } => {
-                        let nick = self
-                            .view
-                            .as_ref()
-                            .map(|v| v.nick(*client))
-                            .unwrap_or_default();
-                        ui.heading(tf!("Expulser {}", nick));
-                        ui.label(tr("Motif (facultatif)"));
-                        emoji::field(ui, "motif", reason, 200, "");
-                        if buttons(ui, tr("Expulser"), true, &mut keep) {
-                            self.send(ClientMsg::Kick {
-                                client: *client,
-                                reason: reason.clone(),
-                            });
-                            keep = false;
-                        }
-                    }
-                    Dialog::Ban {
-                        client,
-                        reason,
-                        minutes,
-                    } => {
-                        let nick = self
-                            .view
-                            .as_ref()
-                            .map(|v| v.nick(*client))
-                            .unwrap_or_default();
-                        ui.heading(tf!("Bannir {}", nick));
-                        ui.label(tr("Motif"));
-                        emoji::field(ui, "motif", reason, 200, "");
-                        ui.horizontal(|ui| {
-                            ui.label(tr("Durée"));
-                            for (m, label) in [
-                                (Some(60), tr("1 heure")),
-                                (Some(1440), tr("1 jour")),
-                                (Some(10080), tr("1 semaine")),
-                                (None, tr("Définitif")),
-                            ] {
-                                ui.selectable_value(minutes, m, label);
-                            }
-                        });
-                        if buttons(ui, tr("Bannir"), true, &mut keep) {
-                            self.send(ClientMsg::Ban {
-                                client: *client,
-                                reason: reason.clone(),
-                                minutes: *minutes,
-                            });
-                            keep = false;
-                        }
-                    }
-                    Dialog::Rules { text, hash } => {
-                        ui.heading(tr("Règlement du serveur"));
-                        form::note(
-                            ui,
-                            tr("Votre micro et le son restent coupés jusqu'à votre réponse."),
-                        );
-                        egui::ScrollArea::vertical()
-                            .max_height(300.0)
-                            .show(ui, |ui| {
-                                emoji::paragraph(ui, text, 14.0, pal().text);
-                            });
-                        ui.separator();
-                        ui.horizontal(|ui| {
-                            let accept =
-                                egui::Button::new(RichText::new(tr("J'accepte")).color(theme::INK));
-                            if tinted(ui, true, pal().accent, accept).clicked() {
-                                if let Some(v) = &self.view {
-                                    self.settings
-                                        .accepted_rules
-                                        .insert(v.fingerprint.clone(), hash.clone());
-                                    self.settings.save();
-                                }
-                                self.rules_due = None;
-                                keep = false;
-                            }
-                            if ui.button(tr("Refuser et quitter le serveur")).clicked() {
-                                keep = false;
-                                leave = true;
-                            }
-                        });
-                    }
-                    Dialog::RenameFolder { id, name } => {
-                        ui.heading(tr("Nom du dossier"));
-                        let r = emoji::field(ui, "dossier", name, 32, tr("Par exemple : Jeux"));
-                        if first {
-                            r.request_focus();
-                        }
-                        if buttons(ui, tr("Enregistrer"), true, &mut keep) || enter {
-                            if let Some(f) = self.settings.folders.iter_mut().find(|f| f.id == *id) {
-                                f.name = name.trim().to_string();
+                            None => {
+                                self.settings.nickname = wanted;
                                 self.settings.save();
                             }
+                        }
+                        keep = false;
+                    }
+                }
+                Dialog::OtherServer(link) => {
+                    ui.label(tf!(
+                        "Ce message se trouve sur {}. S'y connecter maintenant ?",
+                        link.address
+                    ));
+                    if self.view.is_some() {
+                        ui.label(
+                            RichText::new(tr("Tu quitteras le serveur actuel."))
+                                .color(pal().dim)
+                                .small(),
+                        );
+                    }
+                    if buttons(ui, tr("Rejoindre le serveur"), true, &mut keep) || enter {
+                        follow = Some(link.clone());
+                        keep = false;
+                    }
+                }
+                Dialog::Kick { client, reason } => {
+                    let nick = self.nick_of(*client);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 7.0;
+                        ui.label(bold(tf!("Motif, visible par {}", nick), 14.0));
+                        emoji::field(ui, "motif", reason, 200, tr("Facultatif"));
+                    });
+                    let label = tf!("Expulser {}", nick);
+                    let ok = form::Btn::danger(&label).icon(icons::LEAVE);
+                    if finish(ui, ok, &mut keep) {
+                        self.send(ClientMsg::Kick {
+                            client: *client,
+                            reason: reason.clone(),
+                        });
+                        keep = false;
+                    }
+                }
+                Dialog::Ban {
+                    client,
+                    reason,
+                    minutes,
+                } => {
+                    let nick = self.nick_of(*client);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 7.0;
+                        ui.label(bold(tr("Pour combien de temps"), 14.0));
+                        let times = [
+                            (Some(60), tr("1 heure")),
+                            (Some(1440), tr("1 jour")),
+                            (Some(10080), tr("1 semaine")),
+                            (None, tr("Toujours")),
+                        ];
+                        form::segments(ui, minutes, &times);
+                    });
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 7.0;
+                        ui.label(bold(tf!("Motif, visible par {}", nick), 14.0));
+                        emoji::field(ui, "motif", reason, 200, tr("Facultatif"));
+                    });
+                    let label = tf!("Bannir {}", nick);
+                    let ok = form::Btn::danger(&label).icon(icons::BLOCK);
+                    if finish(ui, ok, &mut keep) {
+                        self.send(ClientMsg::Ban {
+                            client: *client,
+                            reason: reason.clone(),
+                            minutes: *minutes,
+                        });
+                        keep = false;
+                    }
+                }
+                Dialog::DeleteChannel(channel) => {
+                    let ok = form::Btn::danger(tr("Supprimer le canal")).icon(icons::DELETE);
+                    if finish(ui, ok, &mut keep) {
+                        self.send(ClientMsg::DeleteChannel { channel: *channel });
+                        keep = false;
+                    }
+                }
+                Dialog::ServerPassword(word) => {
+                    let error = if first_try {
+                        ""
+                    } else {
+                        tr("Ce n'est pas le bon. Demande-le à la personne qui t'a invité.")
+                    };
+                    let edit = egui::TextEdit::singleline(word).password(true);
+                    let r = form::field(ui, tr("Mot de passe"), error, edit);
+                    if first {
+                        r.request_focus();
+                    }
+                    let valid = !word.is_empty();
+                    if buttons(ui, tr("Entrer"), valid, &mut keep) || (enter && valid) {
+                        self.form_password = word.clone();
+                        retry = true;
+                        keep = false;
+                    }
+                }
+                Dialog::Rules { text, hash } => {
+                    egui::Frame::new()
+                        .fill(pal().panel)
+                        .corner_radius(18)
+                        .inner_margin(egui::Margin::symmetric(20, 18))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            egui::ScrollArea::vertical()
+                                .max_height(300.0)
+                                .show(ui, |ui| {
+                                    emoji::paragraph(ui, text, 15.0, pal().text);
+                                });
+                        });
+                    form::ending(ui, |ui| {
+                        if form::Btn::main(tr("J'accepte")).show(ui) {
+                            if let Some(v) = &self.view {
+                                self.settings
+                                    .accepted_rules
+                                    .insert(v.fingerprint.clone(), hash.clone());
+                                self.settings.save();
+                            }
+                            self.rules_due = None;
                             keep = false;
                         }
+                        if form::Btn::quiet(tr("Quitter")).show(ui) {
+                            keep = false;
+                            leave = true;
+                        }
+                    });
+                }
+                Dialog::RenameFolder { id, name } => {
+                    let r = emoji::field(ui, "dossier", name, 32, tr("Par exemple : Jeux"));
+                    if first {
+                        r.request_focus();
                     }
-                    Dialog::AddFriend(input) => {
-                        ui.heading(tr("Ajouter un ami"));
-                        ui.label(tr(
-                            "Collez son code ami : cela fonctionne même s'il est hors ligne, la demande \
-                             lui arrive dès qu'il ouvre Zogmate. S'il est connecté au même serveur que \
-                             vous, son tag suffit, par exemple TOMAZKI#EUW99.",
-                        ));
-                        ui.add(
-                            egui::TextEdit::singleline(input)
-                                .hint_text(tr("Code ami ou PSEUDO#TAG"))
-                                .desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)),
-                        );
-                        let code = zogmate_client::friendcode::parse(input);
-                        let tag = input.contains('#') || input.trim().len() == 5;
-                        let valid = code.is_some() || tag;
-                        ui.add_space(8.0);
-                        egui::Frame::new()
-                            .fill(pal().raised)
-                            .corner_radius(10)
-                            .inner_margin(10)
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.label(bold(tr("Mon code ami"), 14.0));
-                                ui.label(
-                                    RichText::new(tr(
-                                        "Donnez-le à la personne qui veut vous ajouter. Ne le publiez pas : \
-                                         qui le possède peut vous envoyer une demande d'ami.",
-                                    ))
-                                    .color(pal().dim)
-                                    .small(),
-                                );
-                                match self.my_friend_code() {
-                                    Some(mine) => {
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(&mine).monospace().size(12.0),
-                                            )
-                                            .wrap_mode(egui::TextWrapMode::Wrap)
-                                            .selectable(true),
-                                        );
-                                        if icons::item(ui, icons::COPY, tr("Copier mon code ami")).clicked() {
-                                            ui.ctx().copy_text(mine);
-                                            copied_code = true;
-                                        }
-                                    }
-                                    None => {
-                                        ui.label(tr("Choisissez d'abord un pseudo dans les réglages."));
+                    if buttons(ui, tr("Enregistrer"), true, &mut keep) || enter {
+                        if let Some(f) = self.settings.folders.iter_mut().find(|f| f.id == *id) {
+                            f.name = name.trim().to_string();
+                            self.settings.save();
+                        }
+                        keep = false;
+                    }
+                }
+                Dialog::AddFriend(input) => {
+                    let edit =
+                        egui::TextEdit::singleline(input).hint_text(tr("Code ami, ou PSEUDO#TAG"));
+                    let r = form::field(ui, tr("Son code ami"), "", edit);
+                    if first {
+                        r.request_focus();
+                    }
+                    let code = zogmate_client::friendcode::parse(input);
+                    let tag = input.contains('#') || input.trim().len() == 5;
+                    let valid = code.is_some() || tag;
+                    ui.add_space(8.0);
+                    egui::Frame::new()
+                        .fill(pal().raised)
+                        .corner_radius(16)
+                        .inner_margin(16)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.label(bold(tr("Mon code ami"), 14.0));
+                            ui.label(
+                                RichText::new(tr(
+                                    "Donne-le à la personne qui veut t'ajouter. Ne le \
+                                         publie pas : qui le possède peut t'envoyer une \
+                                         demande d'ami.",
+                                ))
+                                .color(pal().dim)
+                                .small(),
+                            );
+                            match self.my_friend_code() {
+                                Some(mine) => {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&mine).monospace().size(12.0),
+                                        )
+                                        .wrap_mode(egui::TextWrapMode::Wrap)
+                                        .selectable(true),
+                                    );
+                                    if icons::item(ui, icons::COPY, tr("Copier mon code ami"))
+                                        .clicked()
+                                    {
+                                        ui.ctx().copy_text(mine);
+                                        copied_code = true;
                                     }
                                 }
-                            });
-                        if buttons(ui, tr("Envoyer la demande"), valid, &mut keep) || (enter && valid) {
-                            if let Some(code) = code {
-                                friend_code = Some(code);
-                                keep = false;
-                            } else {
-                                let wanted = input.trim().to_string();
-                                let (name, tag) = match wanted.rsplit_once('#') {
-                                    Some((n, t)) => {
-                                        (n.trim().to_lowercase(), zogmate_proto::normalize_tag(t))
-                                    }
-                                    None => (String::new(), zogmate_proto::normalize_tag(&wanted)),
-                                };
-                                let found = self.view.as_ref().and_then(|v| {
-                                    v.clients
-                                        .values()
-                                        .find(|c| {
+                                None => {
+                                    ui.label(tr("Choisis d'abord un pseudo dans les réglages."));
+                                }
+                            }
+                        });
+                    if buttons(ui, tr("Envoyer la demande"), valid, &mut keep) || (enter && valid) {
+                        if let Some(code) = code {
+                            friend_code = Some(code);
+                            keep = false;
+                        } else {
+                            let wanted = input.trim().to_string();
+                            let (name, tag) = match wanted.rsplit_once('#') {
+                                Some((n, t)) => {
+                                    (n.trim().to_lowercase(), zogmate_proto::normalize_tag(t))
+                                }
+                                None => (String::new(), zogmate_proto::normalize_tag(&wanted)),
+                            };
+                            let found = self.view.as_ref().and_then(|v| {
+                                v.clients
+                                    .values()
+                                    .find(|c| {
+                                        c.id != v.me
+                                            && zogmate_proto::tag_of(&c.identity) == tag
+                                            && (name.is_empty()
+                                                || c.nickname.to_lowercase() == name)
+                                    })
+                                    .or_else(|| {
+                                        v.clients.values().find(|c| {
                                             c.id != v.me
                                                 && zogmate_proto::tag_of(&c.identity) == tag
-                                                && (name.is_empty()
-                                                    || c.nickname.to_lowercase() == name)
                                         })
-                                        .or_else(|| {
-                                            v.clients.values().find(|c| {
-                                                c.id != v.me
-                                                    && zogmate_proto::tag_of(&c.identity) == tag
-                                            })
-                                        })
-                                        .map(|c| c.id)
-                                });
-                                match found {
-                                    Some(id) => {
-                                        pending_action = Some(Action::AddFriend(id));
-                                        keep = false;
-                                    }
-                                    None => self.toast(
-                                        tr("Personne avec ce tag n'est connecté au même serveur que vous. \
-                                         Demandez-lui son code ami : il fonctionne partout."),
-                                        true,
-                                    ),
-                                }
-                            }
-                        }
-                    }
-                    Dialog::EditFavorite {
-                        original,
-                        name,
-                        address,
-                        password,
-                    } => {
-                        ui.heading(if original.is_some() {
-                            tr("Modifier le serveur")
-                        } else {
-                            tr("Ajouter un serveur aux favoris")
-                        });
-                        ui.label(tr("Nom affiché"));
-                        ui.add(
-                            egui::TextEdit::singleline(name)
-                                .char_limit(40)
-                                .hint_text(tr("Le serveur des copains"))
-                                .desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)),
-                        );
-                        ui.label(tr("Adresse"));
-                        ui.add(
-                            egui::TextEdit::singleline(address)
-                                .char_limit(80)
-                                .hint_text(tr("82.64.10.20 ou mon-serveur.fr"))
-                                .desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)),
-                        );
-                        ui.label(tr("Mot de passe (facultatif)"));
-                        ui.add(
-                            egui::TextEdit::singleline(password)
-                                .password(true)
-                                .desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)),
-                        );
-                        let valid = !address.trim().is_empty();
-                        if buttons(ui, tr("Enregistrer"), valid, &mut keep) || (enter && valid) {
-                            let addr = address
-                                .trim()
-                                .trim_start_matches("zogmate://")
-                                .trim_end_matches('/')
-                                .to_string();
-                            if let Some(old) = original.as_ref().filter(|o| **o != addr) {
-                                self.settings.servers.retain(|b| b.address != *old);
-                            }
-                            self.settings.set_favorite(&addr, name.trim(), true);
-                            if let Some(b) =
-                                self.settings.servers.iter_mut().find(|b| b.address == addr)
-                            {
-                                b.name = name.trim().to_string();
-                                b.password = Some(password.clone()).filter(|p| !p.is_empty());
-                            }
-                            self.settings.save();
-                            keep = false;
-                        }
-                    }
-                    Dialog::WhisperKey { identity, name } => {
-                        keep = self.ui_person_key(ui, identity, name);
-                    }
-                    Dialog::Poke {
-                        client,
-                        message,
-                        voice,
-                    } => {
-                        let nick = self
-                            .view
-                            .as_ref()
-                            .map(|v| v.nick(*client))
-                            .unwrap_or_default();
-                        ui.heading(tf!("Poker {}", nick));
-                        ui.label(
-                            RichText::new(
-                                tr("Un son retentit chez lui et sa fenêtre tremble, sauf s'il a \
-                                 désactivé les pokes."),
-                            )
-                            .color(pal().dim),
-                        );
-                        let hint = tr("Petit mot (facultatif) : « Tu viens ? »");
-                        let r = emoji::field(ui, "poke", message, 100, hint);
-                        if first {
-                            r.request_focus();
-                        }
-                        // Voix qui lit le petit mot chez le destinataire.
-                        let has_text = !message.trim().is_empty();
-                        ui.add_space(4.0);
-                        ui.add_enabled_ui(has_text, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(tr("Lu à voix haute :"));
-                                let current = zogmate_client::tts::Voice::from_wire(*voice);
-                                egui::ComboBox::from_id_salt("poke_voice")
-                                    .selected_text(match current {
-                                        Some(v) => tr(v.label()),
-                                        None => tr("Non, sans voix"),
                                     })
-                                    .show_ui(ui, |ui| {
-                                        ui.selectable_value(voice, 0, tr("Non, sans voix"));
-                                        for v in zogmate_client::tts::Voice::ALL {
-                                            ui.selectable_value(voice, v.wire(), tr(v.label()));
-                                        }
-                                    });
-                                if let Some(v) = current
-                                    && icons::item(ui, icons::PLAY, tr("Écouter"))
-                                        .on_hover_text(tr("Écouter ce que cela donne avec les voix de ce PC"))
-                                        .clicked()
-                                {
-                                    zogmate_client::tts::speak(
-                                        message.trim(),
-                                        v,
-                                        i18n::lang() == i18n::Lang::En,
-                                        self.settings.sound_volume,
-                                        Duration::ZERO,
-                                    );
-                                }
+                                    .map(|c| c.id)
                             });
+                            match found {
+                                Some(id) => {
+                                    pending_action = Some(Action::AddFriend(id));
+                                    keep = false;
+                                }
+                                None => self.toast(
+                                    tr("Personne avec ce tag n'est connecté au même serveur \
+                                         que toi. Demande-lui son code ami : il fonctionne \
+                                         partout."),
+                                    true,
+                                ),
+                            }
+                        }
+                    }
+                }
+                Dialog::EditFavorite {
+                    original,
+                    name,
+                    address,
+                    password,
+                } => {
+                    let edit = egui::TextEdit::singleline(name)
+                        .char_limit(40)
+                        .hint_text(tr("Le serveur des copains"));
+                    form::field(ui, tr("Nom affiché"), "", edit);
+                    let edit = egui::TextEdit::singleline(address)
+                        .char_limit(80)
+                        .hint_text(tr("Les-Copains#K7QF2M9XTB, ou une adresse"));
+                    form::field(ui, tr("Invitation ou adresse"), "", edit);
+                    let edit = egui::TextEdit::singleline(password)
+                        .password(true)
+                        .hint_text(tr("Facultatif"));
+                    form::field(ui, tr("Mot de passe"), "", edit);
+                    let valid = !address.trim().is_empty();
+                    if buttons(ui, tr("Enregistrer"), valid, &mut keep) || (enter && valid) {
+                        let addr = address
+                            .trim()
+                            .trim_start_matches("zogmate://")
+                            .trim_end_matches('/')
+                            .to_string();
+                        if let Some(old) = original.as_ref().filter(|o| **o != addr) {
+                            self.settings.servers.retain(|b| b.address != *old);
+                        }
+                        self.settings.set_favorite(&addr, name.trim(), true);
+                        if let Some(b) =
+                            self.settings.servers.iter_mut().find(|b| b.address == addr)
+                        {
+                            b.name = name.trim().to_string();
+                            b.password = Some(password.clone()).filter(|p| !p.is_empty());
+                        }
+                        self.settings.save();
+                        keep = false;
+                    }
+                }
+                Dialog::WhisperKey { identity, name } => {
+                    keep = self.ui_person_key(ui, identity, name);
+                }
+                Dialog::Poke {
+                    client,
+                    message,
+                    voice,
+                } => {
+                    let hint = tr("Petit mot (facultatif) : « Tu viens ? »");
+                    let r = emoji::field(ui, "poke", message, 100, hint);
+                    if first {
+                        r.request_focus();
+                    }
+                    // Voix qui lit le petit mot chez le destinataire.
+                    let has_text = !message.trim().is_empty();
+                    ui.add_space(4.0);
+                    ui.add_enabled_ui(has_text, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(tr("Lu à voix haute :"));
+                            let current = zogmate_client::tts::Voice::from_wire(*voice);
+                            egui::ComboBox::from_id_salt("poke_voice")
+                                .selected_text(match current {
+                                    Some(v) => tr(v.label()),
+                                    None => tr("Non, sans voix"),
+                                })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(voice, 0, tr("Non, sans voix"));
+                                    for v in zogmate_client::tts::Voice::ALL {
+                                        ui.selectable_value(voice, v.wire(), tr(v.label()));
+                                    }
+                                });
+                            if let Some(v) = current
+                                && icons::item(ui, icons::PLAY, tr("Écouter"))
+                                    .on_hover_text(tr(
+                                        "Écouter ce que cela donne avec les voix de ce PC",
+                                    ))
+                                    .clicked()
+                            {
+                                zogmate_client::tts::speak(
+                                    message.trim(),
+                                    v,
+                                    i18n::lang() == i18n::Lang::En,
+                                    self.settings.sound_volume,
+                                    Duration::ZERO,
+                                );
+                            }
                         });
-                        ui.label(
+                    });
+                    ui.label(
                             RichText::new(tr(
                                 "La voix est celle installée sur son PC : elle peut différer de l'écoute ici.",
                             ))
                             .color(pal().dim)
                             .small(),
                         );
-                        if buttons(ui, tr("Poker"), true, &mut keep) || enter {
-                            self.send(ClientMsg::Poke {
-                                client: *client,
-                                message: message.trim().to_string(),
-                                voice: if has_text { *voice } else { 0 },
-                            });
-                            if self.settings.poke_voice != *voice {
-                                self.settings.poke_voice = *voice;
-                                self.settings.save();
-                            }
-                            keep = false;
+                    if buttons(ui, tr("Poker"), true, &mut keep) || enter {
+                        self.send(ClientMsg::Poke {
+                            client: *client,
+                            message: message.trim().to_string(),
+                            voice: if has_text { *voice } else { 0 },
+                        });
+                        if self.settings.poke_voice != *voice {
+                            self.settings.poke_voice = *voice;
+                            self.settings.save();
                         }
-                    }
-                    Dialog::ConfirmLeave => {
-                        ui.heading(tr("Quitter le serveur ?"));
-                        ui.label(tr("Vous serez déconnecté du salon vocal."));
-                        if buttons(ui, tr("Quitter le serveur"), true, &mut keep) || enter {
-                            leave = true;
-                        }
+                        keep = false;
                     }
                 }
-            });
+                Dialog::ConfirmLeave => {
+                    if buttons(ui, tr("Quitter le serveur"), true, &mut keep) || enter {
+                        leave = true;
+                    }
+                }
+            }
+        });
         // Le règlement doit être accepté ou refusé explicitement.
-        if modal.should_close() && !matches!(dialog, Dialog::Rules { .. }) {
+        if !open && !matches!(dialog, Dialog::Rules { .. }) {
             keep = false;
         }
         if leave {
@@ -4543,6 +4425,9 @@ impl App {
         if let Some(code) = friend_code {
             self.add_friend_by_code(code);
         }
+        if retry {
+            self.connect(ctx);
+        }
         if copied_code {
             self.toast(tr("Code ami copié."), false);
         }
@@ -4558,7 +4443,7 @@ impl App {
         let (title, sub) = match &self.view {
             Some(v) if !v.may_at(v.tab, rights::UPLOAD) => (
                 tr("Envoi de fichiers désactivé").to_string(),
-                tr("Votre rôle ne permet pas d'envoyer de fichier ici").to_string(),
+                tr("Ton rôle ne permet pas d'envoyer de fichier ici").to_string(),
             ),
             Some(v) => {
                 let dest = match v.tab {
@@ -4567,12 +4452,12 @@ impl App {
                     ChatTab::Dm(id) => format!("@ {}", v.nick(id)),
                 };
                 (
-                    tf!("Déposez pour envoyer dans {}", dest),
+                    tf!("Dépose pour envoyer dans {}", dest),
                     tr("Images, vidéos, sons ou tout autre fichier").to_string(),
                 )
             }
             None => (
-                tr("Rejoignez d'abord un serveur").to_string(),
+                tr("Rejoins d'abord un serveur").to_string(),
                 tr("Les fichiers s'envoient dans une discussion.").to_string(),
             ),
         };
@@ -4984,20 +4869,20 @@ fn device_combo(
     changed
 }
 
-/// Boutons « valider / annuler » d'une boîte de dialogue. Renvoie vrai si validé.
+/// Boutons « annuler / valider » d'une boîte de dialogue. Renvoie vrai si validé.
 fn buttons(ui: &mut egui::Ui, ok: &str, enabled: bool, keep: &mut bool) -> bool {
-    let mut confirmed = false;
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        let button = egui::Button::new(RichText::new(ok).color(theme::INK));
-        if tinted(ui, enabled, pal().accent, button).clicked() {
-            confirmed = true;
-        }
-        if ui.button(tr("Annuler")).clicked() {
+    finish(ui, form::Btn::main(ok).enabled(enabled), keep)
+}
+
+/// Les mêmes, avec un autre bouton que l'orange.
+fn finish(ui: &mut egui::Ui, ok: form::Btn, keep: &mut bool) -> bool {
+    form::ending(ui, |ui| {
+        let confirmed = ok.show(ui);
+        if form::Btn::quiet(tr("Annuler")).show(ui) {
             *keep = false;
         }
-    });
-    confirmed
+        confirmed
+    })
 }
 
 fn file_name(p: &std::path::Path) -> String {
@@ -5108,6 +4993,28 @@ fn paint_avatar(ui: &egui::Ui, center: egui::Pos2, radius: f32, name: &str, face
     look::paint_badge(ui, center, radius, name, face);
 }
 
+/// Quelqu'un avec son humeur : sa flamme change, ou sa photo se cercle de
+/// braises quand il parle.
+fn paint_person(
+    ui: &egui::Ui,
+    center: egui::Pos2,
+    radius: f32,
+    name: &str,
+    face: Face,
+    mood: flame::Mood,
+    level: f32,
+) {
+    if face.picture.is_none() {
+        look::paint_flame(ui, center, radius, name, face, mood, level);
+        return;
+    }
+    paint_avatar(ui, center, radius, name, face);
+    if level > 0.0 {
+        let line = egui::Stroke::new(1.5 + 1.5 * level, theme::ORANGE);
+        ui.painter().circle_stroke(center, radius + 1.5, line);
+    }
+}
+
 /// Pastille colorée avec les initiales. `square` : coins arrondis (serveur).
 fn avatar(ui: &mut egui::Ui, name: &str, face: Face, size: f32, square: bool) -> egui::Response {
     let (rect, r) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
@@ -5176,7 +5083,10 @@ fn round_button(
     let p = pal();
     let (rect, r) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::click());
     let down = r.is_pointer_button_down_on();
+    let off = active == Some(p.red);
     let fill = match active {
+        Some(_) if off && r.hovered() => theme::mix(theme::danger_soft(), p.strong, 0.10),
+        Some(_) if off => theme::danger_soft(),
         Some(c) if r.hovered() => theme::mix(theme::solid(c), Color32::WHITE, 0.16),
         Some(c) => theme::solid(c),
         None if down => theme::mix(p.hover, p.strong, 0.12),
@@ -5184,19 +5094,14 @@ fn round_button(
         None => p.raised,
     };
     ui.painter().circle_filled(rect.center(), size / 2.0, fill);
-    if r.hovered() {
-        ui.painter().circle_stroke(
-            rect.center(),
-            size / 2.0 - 0.5,
-            egui::Stroke::new(1.0_f32, theme::mix(fill, p.strong, 0.30)),
-        );
-    }
-    let ink = if active.is_some() {
+    let ink = if off {
+        p.red
+    } else if active.is_some() {
         theme::INK
     } else {
         p.text
     };
-    icons::paint(ui.painter(), icon, rect.center(), size * 0.55, ink);
+    icons::paint(ui.painter(), icon, rect.center(), size * 0.5, ink);
     r.on_hover_text(tip)
 }
 
@@ -5402,7 +5307,7 @@ impl RailView<'_> {
                 if self.online.contains(&b.address) {
                     tr("en ligne")
                 } else {
-                    tr("arrêté, cliquez pour l'ouvrir")
+                    tr("arrêté, clique pour l'ouvrir")
                 }
             )
         } else if connected {
@@ -5517,7 +5422,7 @@ impl RailView<'_> {
             }
             if ui
                 .button(tr("Défaire le dossier"))
-                .on_hover_text(tr("Les serveurs restent dans vos favoris"))
+                .on_hover_text(tr("Les serveurs restent dans tes favoris"))
                 .clicked()
             {
                 out.dissolve = Some(id);
@@ -5747,7 +5652,7 @@ fn user_menu(
     let (pokes, whispers) = controls.blocked(c.id);
     let mut wanted = (pokes, whispers);
     if icons::check(ui, icons::POKE, tr("Bloquer ses pokes"), pokes)
-        .on_hover_text(tr("Vous ne verrez ni n'entendrez plus ses pokes"))
+        .on_hover_text(tr("Tu ne verras ni n'entendras plus ses pokes"))
         .clicked()
     {
         wanted.0 = !pokes;
@@ -5758,9 +5663,7 @@ fn user_menu(
         tr("Bloquer ses chuchotements"),
         whispers,
     )
-    .on_hover_text(tr(
-        "Vous n'entendrez plus ce que cette personne vous chuchote",
-    ))
+    .on_hover_text(tr("Tu n'entendras plus ce que cette personne te chuchote"))
     .clicked()
     {
         wanted.1 = !whispers;

@@ -37,6 +37,57 @@ pub const DANGER: Color32 = rgb(0xff5c7a);
 /// Texte posé sur une couleur vive.
 pub const INK: Color32 = rgb(0x141518);
 
+/// Quelqu'un est là, une étape est faite. Jamais pour autre chose.
+pub const ONLINE: Color32 = rgb(0x3ecf7a);
+
+/// Fond discret de ce qui retire ou alerte.
+pub fn danger_soft() -> Color32 {
+    rgb(if pal().dark { 0x4a2630 } else { 0xffdde4 })
+}
+
+/// Fond du choix retenu, sans couleur.
+pub fn firm() -> Color32 {
+    rgb(if pal().dark { 0x4a4b54 } else { 0xc6c6cf })
+}
+
+/// Trait d'une commande vide.
+pub fn outline() -> Color32 {
+    rgb(if pal().dark { 0x8a8c97 } else { 0x6d6f7a })
+}
+
+/// Fond derrière les écrans plein cadre, le plus profond.
+pub fn page() -> Color32 {
+    rgb(if pal().dark { 0x0e0f11 } else { 0xe3e3e8 })
+}
+
+/// Menus et cartes posés par-dessus le reste.
+pub fn floating() -> Color32 {
+    rgb(if pal().dark { 0x26272c } else { 0xffffff })
+}
+
+/// Le fond brun de la nuit autour du feu, dans les deux thèmes.
+pub const SCENE: Color32 = rgb(0x2b2321);
+/// Texte discret posé sur ce fond.
+pub const ON_SCENE: Color32 = rgb(0xc9b8b0);
+
+/// Ce qui assombrit l'écran derrière une fenêtre.
+pub fn veil() -> Color32 {
+    if pal().dark {
+        Color32::from_black_alpha(168)
+    } else {
+        Color32::from_rgba_unmultiplied(20, 21, 24, 128)
+    }
+}
+
+pub fn shadow() -> egui::Shadow {
+    egui::Shadow {
+        offset: [0, 18],
+        blur: 60,
+        spread: 0,
+        color: Color32::from_black_alpha(if pal().dark { 130 } else { 60 }),
+    }
+}
+
 /// Sombre, puis clair. « Comme Windows » choisit entre les deux.
 pub const THEMES: [Theme; 2] = [
     Theme {
@@ -204,7 +255,7 @@ pub fn apply(ctx: &egui::Context, id: &str) {
         egui::Visuals::light()
     };
     v.panel_fill = p.chat;
-    v.window_fill = p.panel;
+    v.window_fill = floating();
     v.window_stroke = Stroke::NONE;
     v.window_corner_radius = CornerRadius::same(22);
     v.menu_corner_radius = CornerRadius::same(16);

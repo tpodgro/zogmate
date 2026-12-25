@@ -1,5 +1,6 @@
-//! Pièces communes à tous les réglages : la fenêtre à rubriques, les groupes,
-//! les lignes « libellé à gauche, commande à droite » et les interrupteurs.
+//! Pièces communes à toute l'interface : boutons, champs, cartes à choisir,
+//! fenêtres et bandeaux, page de réglages, lignes « libellé à gauche, commande
+//! à droite » et interrupteurs.
 use super::emoji;
 use super::i18n::tr;
 use super::theme::{self, bold, pal};
@@ -17,8 +18,7 @@ pub struct Page {
 
 pub type Section<'a> = (&'a str, Vec<Page>);
 
-const SIDE: f32 = 236.0;
-const FOOT: f32 = 58.0;
+const FOOT: f32 = 68.0;
 
 /// Ce que demande la barre du bas.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -28,7 +28,9 @@ pub enum Foot {
     Cancel,
 }
 
-/// Fenêtre de réglages au centre de l'application. `footer` : `None` quand tout
+/// Page de réglages : les rubriques prennent la place des canaux, la page
+/// occupe le centre. `content` reçoit la rubrique à montrer, ou `None` pour le
+/// bas de la colonne (ma barre de voix). `footer` : `None` quand tout
 /// s'applique aussitôt, sinon faut-il montrer « Enregistrer », et le peut-on ?
 /// Renvoie si elle reste ouverte, et le bouton choisi.
 #[allow(clippy::too_many_arguments)]
@@ -40,123 +42,221 @@ pub fn window(
     tab: &mut usize,
     escape: bool,
     footer: Option<(bool, bool)>,
-    content: impl FnOnce(&mut egui::Ui, usize),
+    mut content: impl FnMut(&mut egui::Ui, Option<usize>),
 ) -> (bool, Foot) {
     let p = pal();
-    let screen = ctx.screen_rect().size();
-    let size = egui::vec2(
-        (screen.x - 64.0).clamp(560.0, 960.0),
-        (screen.y - 72.0).clamp(320.0, 700.0),
-    );
     let (mut open, mut foot) = (true, Foot::None);
-    let frame = egui::Frame::new()
-        .fill(p.chat)
-        .stroke(egui::Stroke::new(1.0_f32, p.line))
-        .corner_radius(14);
-    let modal = egui::Modal::new(egui::Id::new(id)).frame(frame);
-    let modal = modal.show(ctx, |ui| {
-        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-        let (side, main) = rect.split_left_right_at_x(rect.left() + SIDE);
-        let left = egui::CornerRadius {
-            nw: 14,
-            sw: 14,
-            ne: 0,
-            se: 0,
-        };
-        ui.painter().rect_filled(side, left, p.panel);
-        let inside = |r: egui::Rect| egui::UiBuilder::new().max_rect(r);
-        let mut nav = ui.new_child(inside(side.shrink2(egui::vec2(12.0, 14.0))));
-        nav.push_id("rubriques", |ui| {
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| navigation(ui, title, sections, tab));
+    let spare = (ctx.screen_rect().width() - 66.0 - 360.0).max(420.0);
+    egui::SidePanel::left("tree")
+        .resizable(true)
+        .default_width(270.0)
+        .width_range(220.0..=(spare - 200.0).clamp(220.0, 420.0))
+        .show_separator_line(false)
+        .frame(egui::Frame::new().fill(p.panel))
+        .show(ctx, |ui| {
+            egui::TopBottomPanel::bottom("ma-barre")
+                .show_separator_line(false)
+                .frame(egui::Frame::new().fill(p.panel))
+                .show_inside(ui, |ui| content(ui, None));
+            let row = egui::vec2(ui.available_width(), 56.0);
+            let line = egui::Layout::left_to_right(egui::Align::Center);
+            ui.allocate_ui_with_layout(row, line, |ui| {
+                ui.set_height(56.0);
+                ui.add_space(8.0);
+                let tip = tr("Revenir au lobby (Échap)");
+                if icons::button_with(ui, icons::BACK, tip, 40.0, None, false).clicked() {
+                    open = false;
+                }
+                emoji::title(ui, title, 17.0);
+            });
+            let pad = egui::Margin::symmetric(8, 0);
+            egui::Frame::new().inner_margin(pad).show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt((id, "rubriques"))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| navigation(ui, sections, tab));
+            });
         });
-
-        let page = sections
-            .iter()
-            .flat_map(|s| &s.1)
-            .find(|page| page.id == *tab);
-        let mut body = main.shrink2(egui::vec2(26.0, 0.0));
-        let show_foot = footer.is_some_and(|f| f.0);
-        if show_foot {
-            body.max.y -= FOOT;
-        }
-        let head = body.with_max_y(body.top() + 66.0);
-        let mut top = ui.new_child(inside(head.with_min_y(head.top() + 16.0)));
-        if let Some(page) = page {
-            top.label(bold(page.label, 19.0));
-            top.add(egui::Label::new(RichText::new(page.hint).color(p.dim).size(12.5)).truncate());
-        }
-        let corner = egui::Rect::from_min_size(
-            egui::pos2(main.right() - 44.0, main.top() + 12.0),
-            egui::Vec2::splat(32.0),
-        );
-        let mut x = ui.new_child(inside(corner));
-        if icons::button(&mut x, icons::CLOSE, tr("Fermer (Échap)")).clicked() {
-            open = false;
-        }
-
-        let area = body.with_min_y(head.bottom() + 6.0);
-        // La barre de défilement reste hors du contenu.
-        let mut view = ui.new_child(inside(area.with_max_x(main.right() - 6.0)));
-        view.push_id(("page", *tab), |ui| {
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.set_max_width(area.width());
-                    ui.spacing_mut().item_spacing.y = 8.0;
-                    content(ui, *tab);
-                    ui.add_space(20.0);
-                });
+    let page = sections
+        .iter()
+        .flat_map(|s| &s.1)
+        .find(|page| page.id == *tab);
+    egui::CentralPanel::default()
+        .frame(egui::Frame::new().fill(p.chat))
+        .show(ctx, |ui| {
+            if footer.is_some_and(|f| f.0) {
+                egui::TopBottomPanel::bottom("enregistrer")
+                    .exact_height(FOOT)
+                    .show_separator_line(false)
+                    .frame(egui::Frame::new().fill(p.panel))
+                    .show_inside(ui, |ui| foot = save_bar(ui, footer));
+            }
+            sheet(ui, (id, *tab), 700.0, |ui| {
+                if let Some(page) = page {
+                    heading(ui, page.label, page.hint);
+                }
+                content(ui, Some(*tab));
+            });
         });
-
-        if show_foot {
-            foot = save_bar(ui, main.with_min_y(main.bottom() - FOOT), footer);
-        }
-    });
-    if escape && modal.should_close() {
+    // Échap ferme la page, sauf s'il sert déjà à autre chose.
+    let busy = egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.focused().is_some());
+    if escape
+        && !busy
+        && ctx.memory(|m| m.top_modal_layer().is_none())
+        && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+    {
         open = false;
     }
     (open, foot)
 }
 
-fn navigation(ui: &mut egui::Ui, title: &str, sections: &[Section], tab: &mut usize) {
+/// Une page qui défile, son contenu au milieu, large de `width` au plus.
+pub fn sheet<R>(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash,
+    width: f32,
+    content: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    egui::ScrollArea::vertical()
+        .id_salt(id)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let whole = ui.available_width();
+            let side = if whole < 520.0 { 16.0 } else { 40.0 };
+            let width = (whole - 2.0 * side).min(width);
+            ui.horizontal_top(|ui| {
+                ui.add_space((whole - width) / 2.0);
+                ui.vertical(|ui| {
+                    ui.set_width(width);
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    ui.add_space(26.0);
+                    let out = content(ui);
+                    ui.add_space(32.0);
+                    out
+                })
+                .inner
+            })
+            .inner
+        })
+        .inner
+}
+
+/// Un seul sujet au milieu de l'écran, sans rien autour : le premier lancement,
+/// la création d'un serveur.
+pub fn alone(ctx: &egui::Context, mark: &egui::TextureHandle, content: impl FnOnce(&mut egui::Ui)) {
+    let p = pal();
+    egui::CentralPanel::default()
+        .frame(egui::Frame::new().fill(theme::page()))
+        .show(ctx, |ui| {
+            let whole = ui.max_rect();
+            let size = mark.size_vec2();
+            let logo = egui::Rect::from_min_size(
+                whole.min + egui::vec2(30.0, 24.0),
+                size * (34.0 / size.y.max(1.0)),
+            );
+            egui::Image::new((mark.id(), logo.size())).paint_at(ui, logo);
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    // La hauteur de l'image précédente sert à centrer celle-ci.
+                    let key = egui::Id::new("carte-seule");
+                    let last = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(420.0);
+                    let room = whole.height() - last;
+                    ui.add_space((room / 2.0).max(76.0_f32.min(room.max(20.0))));
+                    let width = (whole.width() - 40.0).min(500.0);
+                    let side = (ui.available_width() - width) / 2.0;
+                    ui.horizontal_top(|ui| {
+                        ui.add_space(side);
+                        let shown = egui::Frame::new()
+                            .fill(p.chat)
+                            .corner_radius(26)
+                            .inner_margin(32)
+                            .show(ui, |ui| {
+                                ui.vertical(|ui| {
+                                    ui.set_width(width - 64.0);
+                                    ui.spacing_mut().item_spacing.y = 14.0;
+                                    content(ui);
+                                });
+                            });
+                        let height = shown.response.rect.height();
+                        if (height - last).abs() > 0.5 {
+                            ui.data_mut(|d| d.insert_temp(key, height));
+                            ui.ctx().request_repaint();
+                        }
+                    });
+                    ui.add_space(20.0);
+                });
+        });
+}
+
+/// Titre d'une carte seule à l'écran, au milieu quand un dessin est au-dessus.
+pub fn subject(ui: &mut egui::Ui, title: &str, hint: &str, centered: bool) {
+    let p = pal();
+    let text = |ui: &mut egui::Ui| {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        let title = RichText::new(title)
+            .font(theme::title_font(28.0))
+            .color(p.strong);
+        ui.add(egui::Label::new(title).wrap());
+        if !hint.is_empty() {
+            let hint = RichText::new(hint).color(p.dim).size(15.0);
+            ui.add(egui::Label::new(hint).wrap());
+        }
+    };
+    if centered {
+        ui.vertical_centered(text);
+    } else {
+        ui.vertical(text);
+    }
+}
+
+/// Titre d'une page, et la phrase qui dit à quoi elle sert.
+pub fn heading(ui: &mut egui::Ui, title: &str, hint: &str) {
+    let p = pal();
+    let text = RichText::new(title)
+        .font(theme::title_font(28.0))
+        .color(p.strong);
+    ui.add(egui::Label::new(text).wrap());
+    if !hint.is_empty() {
+        ui.add_space(-2.0);
+        ui.add(egui::Label::new(RichText::new(hint).color(p.dim).size(15.0)).wrap());
+    }
+    ui.add_space(10.0);
+}
+
+fn navigation(ui: &mut egui::Ui, sections: &[Section], tab: &mut usize) {
     let p = pal();
     ui.spacing_mut().item_spacing.y = 2.0;
-    emoji::title(ui, title, 16.0);
     for (name, pages) in sections {
         ui.add_space(12.0);
-        let name = name.to_uppercase();
-        ui.label(RichText::new(name).color(p.dim).size(10.5).strong());
-        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.add_space(12.0);
+            ui.label(RichText::new(*name).color(p.dim).size(13.0));
+        });
+        ui.add_space(3.0);
         for page in pages {
             let on = page.id == *tab;
-            let size = egui::vec2(ui.available_width(), 33.0);
+            let size = egui::vec2(ui.available_width(), 40.0);
             let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
             r.widget_info(|| {
                 egui::WidgetInfo::selected(egui::WidgetType::Button, true, on, page.label)
             });
             if on || r.hovered() {
-                let fill = if on {
-                    p.raised
-                } else {
-                    theme::mix(p.panel, p.raised, 0.6)
-                };
-                ui.painter().rect_filled(rect, 8.0, fill);
+                ui.painter().rect_filled(rect, 12.0, p.raised);
             }
-            let ink = if on { p.accent } else { p.dim };
-            let at = egui::pos2(rect.left() + 18.0, rect.center().y);
-            icons::paint(ui.painter(), page.icon, at, 17.0, ink);
+            let ink = if on { theme::ORANGE } else { p.dim };
+            let at = egui::pos2(rect.left() + 21.0, rect.center().y);
+            icons::paint(ui.painter(), page.icon, at, 19.0, ink);
             let (family, ink) = if on {
                 (FontFamily::Name("bold".into()), p.strong)
             } else {
                 (FontFamily::Proportional, p.text)
             };
             ui.painter().text(
-                egui::pos2(rect.left() + 36.0, rect.center().y),
+                egui::pos2(rect.left() + 41.0, rect.center().y),
                 egui::Align2::LEFT_CENTER,
                 page.label,
-                FontId::new(13.5, family),
+                FontId::new(14.5, family),
                 ink,
             );
             if r.clicked() {
@@ -166,37 +266,499 @@ fn navigation(ui: &mut egui::Ui, title: &str, sections: &[Section], tab: &mut us
     }
 }
 
-fn save_bar(ui: &mut egui::Ui, rect: egui::Rect, footer: Option<(bool, bool)>) -> Foot {
+fn save_bar(ui: &mut egui::Ui, footer: Option<(bool, bool)>) -> Foot {
     let p = pal();
-    let corner = egui::CornerRadius {
-        se: 14,
-        ..egui::CornerRadius::ZERO
-    };
-    ui.painter().rect_filled(rect, corner, p.panel);
-    let mut ui = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(rect.shrink2(egui::vec2(26.0, 0.0)))
-            .layout(egui::Layout::right_to_left(egui::Align::Center)),
-    );
     let mut foot = Foot::None;
     let ready = footer.is_some_and(|f| f.1);
-    if accent(&mut ui, tr("Enregistrer"), ready).clicked() {
-        foot = Foot::Save;
-    }
-    if tinted(
-        &mut ui,
-        true,
-        Color32::TRANSPARENT,
-        egui::Button::new(tr("Annuler")),
-    )
-    .clicked()
-    {
-        foot = Foot::Cancel;
-    }
-    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-        ui.label(RichText::new(tr("Modifications non enregistrées")).color(p.dim));
+    let pad = egui::Margin::symmetric(26, 0);
+    egui::Frame::new().inner_margin(pad).show(ui, |ui| {
+        let end = egui::Layout::right_to_left(egui::Align::Center);
+        ui.with_layout(end, |ui| {
+            if Btn::main(tr("Enregistrer")).enabled(ready).show(ui) {
+                foot = Foot::Save;
+            }
+            if Btn::quiet(tr("Annuler")).show(ui) {
+                foot = Foot::Cancel;
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.label(RichText::new(tr("Modifications non enregistrées")).color(p.dim));
+            });
+        });
     });
     foot
+}
+
+/// Le rôle d'un bouton. Un seul bouton orange par écran.
+#[derive(Clone, Copy, PartialEq)]
+enum Tone {
+    Main,
+    Plain,
+    Quiet,
+    /// Fait quelque chose d'irréversible.
+    Danger,
+    /// Retire, mais on peut encore changer d'avis ensuite.
+    Remove,
+}
+
+/// Un bouton en pilule.
+#[derive(Clone, Copy)]
+pub struct Btn<'a> {
+    label: &'a str,
+    icon: &'a str,
+    tone: Tone,
+    height: f32,
+    wide: bool,
+    enabled: bool,
+}
+
+impl<'a> Btn<'a> {
+    fn new(label: &'a str, tone: Tone) -> Self {
+        Self {
+            label,
+            icon: "",
+            tone,
+            height: 44.0,
+            wide: false,
+            enabled: true,
+        }
+    }
+    pub fn main(label: &'a str) -> Self {
+        Self::new(label, Tone::Main)
+    }
+    pub fn plain(label: &'a str) -> Self {
+        Self::new(label, Tone::Plain)
+    }
+    pub fn quiet(label: &'a str) -> Self {
+        Self::new(label, Tone::Quiet)
+    }
+    pub fn danger(label: &'a str) -> Self {
+        Self::new(label, Tone::Danger)
+    }
+    pub fn remove(label: &'a str) -> Self {
+        Self::new(label, Tone::Remove)
+    }
+    pub fn icon(mut self, icon: &'a str) -> Self {
+        self.icon = icon;
+        self
+    }
+    pub fn small(mut self) -> Self {
+        self.height = 36.0;
+        self
+    }
+    pub fn big(mut self) -> Self {
+        self.height = 52.0;
+        self
+    }
+    /// Prend toute la largeur.
+    pub fn wide(mut self) -> Self {
+        self.wide = true;
+        self
+    }
+    pub fn enabled(mut self, on: bool) -> Self {
+        self.enabled = on;
+        self
+    }
+
+    pub fn show(self, ui: &mut egui::Ui) -> bool {
+        self.ui(ui).clicked()
+    }
+
+    pub fn ui(self, ui: &mut egui::Ui) -> egui::Response {
+        let p = pal();
+        let small = self.height < 40.0;
+        let size = if self.height > 48.0 {
+            16.5
+        } else if small {
+            14.0
+        } else {
+            15.0
+        };
+        let font = theme::bold_font(size);
+        let (fill, over, ink) = match self.tone {
+            Tone::Main => {
+                let over = theme::mix(theme::ORANGE, Color32::WHITE, 0.14);
+                (theme::ORANGE, over, theme::INK)
+            }
+            Tone::Danger => {
+                let over = theme::mix(theme::DANGER, Color32::WHITE, 0.16);
+                (theme::DANGER, over, theme::INK)
+            }
+            Tone::Plain => (p.raised, p.hover, p.strong),
+            Tone::Quiet => (Color32::TRANSPARENT, p.raised, p.text),
+            Tone::Remove => {
+                let soft = theme::danger_soft();
+                (Color32::TRANSPARENT, soft, p.red)
+            }
+        };
+        let text = ui
+            .painter()
+            .layout_no_wrap(self.label.to_string(), font, ink);
+        let lead = if self.icon.is_empty() {
+            0.0
+        } else {
+            size + 11.0
+        };
+        let pad = if small { 16.0 } else { 22.0 };
+        let mut width = text.size().x + lead + 2.0 * pad;
+        if self.wide {
+            width = width.max(ui.available_width());
+        }
+        let sense = if self.enabled && ui.is_enabled() {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        };
+        let (rect, r) = ui.allocate_exact_size(egui::vec2(width, self.height), sense);
+        let on = self.enabled && ui.is_enabled();
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, on, self.label));
+        let mut back = if on && r.hovered() { over } else { fill };
+        if r.is_pointer_button_down_on() {
+            back = theme::mix(over, p.strong, 0.12);
+        }
+        let fade = if on { 1.0 } else { 0.42 };
+        let shape = rect.shrink(if r.is_pointer_button_down_on() {
+            1.0
+        } else {
+            0.0
+        });
+        ui.painter()
+            .rect_filled(shape, self.height / 2.0, back.gamma_multiply(fade));
+        if r.has_focus() {
+            let line = egui::Stroke::new(2.0_f32, p.accent);
+            let around = rect.expand(3.0);
+            ui.painter()
+                .rect_stroke(around, 30.0, line, egui::StrokeKind::Inside);
+        }
+        let left = rect.center().x - (text.size().x + lead) / 2.0;
+        let ink = ink.gamma_multiply(fade);
+        if !self.icon.is_empty() {
+            let at = egui::pos2(left + size / 2.0 + 1.0, rect.center().y);
+            icons::paint(ui.painter(), self.icon, at, size + 4.0, ink);
+        }
+        let at = egui::pos2(left + lead, rect.center().y - text.size().y / 2.0);
+        ui.painter().galley_with_override_text_color(at, text, ink);
+        if on {
+            r.on_hover_cursor(egui::CursorIcon::PointingHand)
+        } else {
+            r
+        }
+    }
+}
+
+/// Des boutons rangés à droite, le principal au bord : `content` les pose dans
+/// l'ordre inverse de la lecture.
+pub fn ending<R>(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.add_space(8.0);
+    let row = egui::vec2(ui.available_width(), 44.0);
+    let line = egui::Layout::right_to_left(egui::Align::Center);
+    ui.allocate_ui_with_layout(row, line, |ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        content(ui)
+    })
+    .inner
+}
+
+/// Une grande carte à choisir. `radio` : l'état quand c'est un choix parmi
+/// d'autres, `None` quand elle mène ailleurs.
+pub fn choice(ui: &mut egui::Ui, icon: &str, title: &str, hint: &str, radio: Option<bool>) -> bool {
+    let p = pal();
+    let width = ui.available_width();
+    let room = width - 18.0 - 56.0 - 16.0 - 44.0;
+    let name = ui.painter().layout(
+        title.to_string(),
+        theme::title_font(17.0),
+        p.strong,
+        room.max(60.0),
+    );
+    let sub = ui.painter().layout(
+        hint.to_string(),
+        FontId::proportional(14.5),
+        p.text,
+        room.max(60.0),
+    );
+    let text = name.size().y + 3.0 + sub.size().y;
+    let size = egui::vec2(width, text.max(56.0) + 34.0);
+    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+    r.widget_info(|| match radio {
+        Some(on) => egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, title),
+        None => egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title),
+    });
+    let fill = if r.hovered() { p.raised } else { p.panel };
+    ui.painter().rect_filled(rect, 22.0, fill);
+    if radio == Some(true) || r.has_focus() {
+        let line = egui::Stroke::new(3.0_f32, theme::ORANGE);
+        ui.painter()
+            .rect_stroke(rect, 22.0, line, egui::StrokeKind::Inside);
+    }
+    let y = rect.center().y;
+    let square = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 18.0 + 28.0, y),
+        egui::Vec2::splat(56.0),
+    );
+    let back = if r.hovered() { p.hover } else { p.raised };
+    ui.painter().rect_filled(square, 18.0, back);
+    icons::paint(ui.painter(), icon, square.center(), 29.0, p.accent);
+    let at = egui::pos2(square.right() + 16.0, y - text / 2.0);
+    let below = at + egui::vec2(0.0, name.size().y + 3.0);
+    ui.painter().galley(at, name, p.strong);
+    ui.painter().galley(below, sub, p.text);
+    let end = egui::pos2(rect.right() - 28.0, y);
+    match radio {
+        None => {
+            icons::paint(ui.painter(), icons::NEXT, end, 20.0, p.dim);
+        }
+        Some(on) => paint_radio(ui, end, on),
+    }
+    r.clicked()
+}
+
+fn paint_radio(ui: &egui::Ui, at: egui::Pos2, on: bool) {
+    if on {
+        ui.painter().circle_filled(at, 11.0, theme::ORANGE);
+        ui.painter().circle_filled(at, 4.5, theme::INK);
+    } else {
+        let line = egui::Stroke::new(2.0_f32, theme::outline());
+        ui.painter().circle_stroke(at, 10.0, line);
+    }
+}
+
+/// Un champ avec son nom au-dessus. `error` : ce qui ne va pas, à la place de
+/// l'aide.
+pub fn field(
+    ui: &mut egui::Ui,
+    label: &str,
+    error: &str,
+    edit: egui::TextEdit<'_>,
+) -> egui::Response {
+    ui.vertical(|ui| labelled(ui, label, error, edit)).inner
+}
+
+fn labelled(
+    ui: &mut egui::Ui,
+    label: &str,
+    error: &str,
+    edit: egui::TextEdit<'_>,
+) -> egui::Response {
+    let p = pal();
+    ui.spacing_mut().item_spacing.y = 7.0;
+    if !label.is_empty() {
+        ui.label(bold(label, 14.0));
+    }
+    let r = ui.add(
+        edit.desired_width(f32::INFINITY)
+            .font(FontId::proportional(15.5))
+            .margin(egui::vec2(14.0, 13.0)),
+    );
+    if !error.is_empty() {
+        let line = egui::Stroke::new(2.0_f32, theme::DANGER);
+        ui.painter()
+            .rect_stroke(r.rect, 14.0, line, egui::StrokeKind::Inside);
+        ui.add(egui::Label::new(RichText::new(error).color(p.red).size(14.0)).wrap());
+    }
+    r
+}
+
+/// Où en est une étape d'un suivi.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Done {
+    Yes,
+    Now,
+    Later,
+    Failed,
+}
+
+/// Un suivi : ce qui est fait, ce qui se fait, ce qui n'a pas marché.
+pub fn progress(ui: &mut egui::Ui, steps: &[(&str, Done, &str)]) {
+    let p = pal();
+    let frame = egui::Frame::new()
+        .fill(p.panel)
+        .corner_radius(18)
+        .inner_margin(egui::Margin::symmetric(20, 12));
+    frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        for (label, done, hint) in steps {
+            ui.horizontal_top(|ui| {
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(32.0, 40.0), egui::Sense::hover());
+                let at = egui::pos2(rect.left() + 13.0, rect.center().y);
+                let (fill, icon) = match done {
+                    Done::Yes => (theme::ONLINE, icons::CHECK),
+                    Done::Now => (theme::ORANGE, ""),
+                    Done::Later => (p.raised, ""),
+                    Done::Failed => (theme::DANGER, icons::CLOSE),
+                };
+                ui.painter().circle_filled(at, 13.0, fill);
+                if *done == Done::Now {
+                    let place = egui::Rect::from_center_size(at, egui::Vec2::splat(15.0));
+                    egui::Spinner::new().color(theme::INK).paint_at(ui, place);
+                } else if !icon.is_empty() {
+                    icons::paint(ui.painter(), icon, at, 15.0, theme::INK);
+                }
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.add_space(10.0);
+                    let ink = if *done == Done::Later {
+                        p.dim
+                    } else {
+                        p.strong
+                    };
+                    ui.label(bold(*label, 15.0).color(ink));
+                    if !hint.is_empty() {
+                        let text = RichText::new(*hint).color(p.text).size(14.0);
+                        ui.add(egui::Label::new(text).wrap());
+                    }
+                    ui.add_space(4.0);
+                });
+            });
+        }
+    });
+}
+
+/// Une fenêtre au milieu de l'écran, le reste assombri. Renvoie faux quand on
+/// la ferme avec la croix, Échap ou un clic à côté.
+pub fn dialog(
+    ctx: &egui::Context,
+    id: &str,
+    width: f32,
+    title: &str,
+    hint: &str,
+    content: impl FnOnce(&mut egui::Ui),
+) -> bool {
+    let p = pal();
+    let mut open = true;
+    let frame = egui::Frame::new()
+        .fill(p.chat)
+        .corner_radius(22)
+        .inner_margin(24)
+        .shadow(theme::shadow());
+    let screen = ctx.screen_rect().size();
+    let width = width.min(screen.x - 80.0);
+    let modal = egui::Modal::new(egui::Id::new(id))
+        .frame(frame)
+        .backdrop_color(theme::veil())
+        .show(ctx, |ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing.y = 10.0;
+            let top = ui.max_rect().right_top();
+            let corner =
+                egui::Rect::from_min_size(top + egui::vec2(-32.0, -7.0), egui::Vec2::splat(40.0));
+            let mut x = ui.new_child(egui::UiBuilder::new().max_rect(corner));
+            if icons::button_with(
+                &mut x,
+                icons::CLOSE,
+                tr("Fermer (Échap)"),
+                40.0,
+                None,
+                false,
+            )
+            .clicked()
+            {
+                open = false;
+            }
+            ui.scope(|ui| {
+                ui.set_max_width(width - 40.0);
+                emoji::title(ui, title, 21.0);
+            });
+            if !hint.is_empty() {
+                ui.add_space(-4.0);
+                ui.add(egui::Label::new(RichText::new(hint).color(p.text)).wrap());
+            }
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical()
+                .max_height((screen.y - 190.0).max(160.0))
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 10.0;
+                    content(ui)
+                });
+        });
+    open && !modal.should_close()
+}
+
+/// Un bandeau au-dessus du contenu.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Note {
+    Plain,
+    Alert,
+    Info,
+}
+
+/// Renvoie vrai si on a cliqué sur son bouton.
+pub fn banner(ui: &mut egui::Ui, tone: Note, icon: &str, text: &str, action: &str) -> bool {
+    let p = pal();
+    let (fill, ink) = match tone {
+        Note::Plain => (p.raised, p.strong),
+        Note::Alert => (theme::danger_soft(), p.red),
+        Note::Info => (theme::ORANGE, theme::INK),
+    };
+    let mut clicked = false;
+    let frame = egui::Frame::new()
+        .fill(fill)
+        .corner_radius(16)
+        .inner_margin(egui::Margin::symmetric(14, 6));
+    frame.show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.set_height(36.0);
+            if icon.is_empty() {
+                ui.add(egui::Spinner::new().size(18.0).color(ink));
+            } else {
+                let (at, _) = ui.allocate_exact_size(egui::Vec2::splat(22.0), egui::Sense::hover());
+                icons::paint(ui.painter(), icon, at.center(), 21.0, ink);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if !action.is_empty() {
+                    clicked = match tone {
+                        Note::Info => {
+                            let text = RichText::new(action).color(Color32::WHITE);
+                            let b = egui::Button::new(text)
+                                .fill(theme::INK)
+                                .corner_radius(18)
+                                .min_size(egui::vec2(0.0, 36.0));
+                            ui.add(b).clicked()
+                        }
+                        _ => Btn::plain(action).small().show(ui),
+                    };
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let text = RichText::new(text).color(ink).size(14.5);
+                    ui.add(egui::Label::new(text).truncate());
+                });
+            });
+        });
+    });
+    clicked
+}
+
+/// Une étiquette discrète.
+pub fn tag(ui: &mut egui::Ui, text: &str, ink: Color32) {
+    let p = pal();
+    egui::Frame::new()
+        .fill(p.raised)
+        .corner_radius(12)
+        .inner_margin(egui::Margin::symmetric(10, 4))
+        .show(ui, |ui| ui.label(bold(text, 13.0).color(ink)));
+}
+
+/// Un volet replié : les réglages dont on se passe presque toujours.
+pub fn fold(ui: &mut egui::Ui, id: &str, label: &str, content: impl FnOnce(&mut egui::Ui)) {
+    let p = pal();
+    let key = ui.id().with(("volet", id));
+    let mut open = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
+    let text = theme::bold(label, 14.0).color(p.dim);
+    ui.horizontal(|ui| {
+        ui.set_height(44.0);
+        let icon = if open { icons::UP } else { icons::NEXT };
+        let (at, _) = ui.allocate_exact_size(egui::Vec2::splat(16.0), egui::Sense::hover());
+        icons::paint(ui.painter(), icon, at.center(), 17.0, p.dim);
+        let r = ui.add(egui::Label::new(text).sense(egui::Sense::click()));
+        if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            open = !open;
+            ui.data_mut(|d| d.insert_temp(key, open));
+        }
+    });
+    if open {
+        content(ui);
+    }
 }
 
 pub fn accent(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
@@ -206,20 +768,20 @@ pub fn accent(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
 
 /// Texte d'explication, discret.
 pub fn note(ui: &mut egui::Ui, text: &str) {
-    ui.add(egui::Label::new(RichText::new(text).color(pal().dim).size(12.5)).wrap());
+    ui.add(egui::Label::new(RichText::new(text).color(pal().dim).size(13.5)).wrap());
 }
 
 /// Des lignes qui vont ensemble, dans un même cadre.
 pub fn group<R>(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let p = pal();
     if !title.is_empty() {
-        ui.add_space(8.0);
-        ui.label(bold(title, 13.5));
+        ui.add_space(12.0);
+        ui.label(theme::title(title));
     }
     egui::Frame::new()
-        .fill(theme::mix(p.chat, p.raised, 0.55))
-        .corner_radius(10)
-        .inner_margin(egui::Margin::symmetric(14, 3))
+        .fill(p.panel)
+        .corner_radius(16)
+        .inner_margin(egui::Margin::symmetric(16, 4))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -252,27 +814,22 @@ pub fn row_from<R>(
 ) -> R {
     let p = pal();
     let width = ui.available_width();
-    let lead = if icon.is_empty() { 0.0 } else { 30.0 };
+    let lead = if icon.is_empty() { 0.0 } else { 34.0 };
     let wrap = (width - room - lead - 14.0).max(80.0);
-    let ink = if ui.is_enabled() { p.text } else { p.dim };
+    let ink = if ui.is_enabled() { p.strong } else { p.dim };
     let lay = |text: &str, size: f32, color: Color32| {
         let font = FontId::proportional(size);
         ui.painter().layout(text.to_string(), font, color, wrap)
     };
-    let title = emoji::layout(ui, label, FontId::proportional(14.0), ink, wrap);
-    let sub = (!hint.is_empty()).then(|| lay(hint, 12.0, p.dim));
+    let title = emoji::layout(ui, label, theme::bold_font(14.5), ink, wrap);
+    let sub = (!hint.is_empty()).then(|| lay(hint, 13.5, p.dim));
     let high = title.galley.size().y;
     let text = high + sub.as_ref().map_or(0.0, |s| s.size().y + 2.0);
-    let height = (text + 18.0).max(46.0);
-    let first = ui.min_rect().height() < 1.0;
+    let height = (text + 20.0).max(56.0);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
-    if !first {
-        let line = egui::Stroke::new(1.0_f32, theme::mix(p.chat, p.line, 0.9));
-        ui.painter().hline(rect.x_range(), rect.top(), line);
-    }
     if !icon.is_empty() {
         let at = egui::pos2(rect.left() + 9.0, rect.center().y);
-        icons::paint(ui.painter(), icon, at, 18.0, tint);
+        icons::paint(ui.painter(), icon, at, 20.0, tint);
     }
     let at = egui::pos2(rect.left() + lead, rect.center().y - text / 2.0);
     let below = at + egui::vec2(0.0, high + 2.0);
@@ -290,14 +847,14 @@ pub fn row_from<R>(
     );
     ui.spacing_mut().item_spacing.x = 6.0;
     // Tout ce qui tient dans une ligne a la hauteur d'un bouton : rien ne se décale.
-    ui.spacing_mut().interact_size.y = 29.0;
+    ui.spacing_mut().interact_size.y = 36.0;
     control(&mut ui)
 }
 
 /// Un interrupteur. Toute la ligne qui le porte répond au clic : voir [`toggle`].
 pub fn switch(ui: &mut egui::Ui, on: bool) {
     let p = pal();
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(44.0, 26.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(48.0, 28.0), egui::Sense::hover());
     let id = ui.id().with("interrupteur");
     let t = ui.ctx().animate_bool_responsive(id, on);
     let mut fill = theme::mix(theme::mix(p.hover, p.strong, 0.1), p.strong, t);
@@ -328,7 +885,7 @@ pub fn toggle_from(
 ) -> bool {
     let top = ui.cursor().top();
     let left = ui.max_rect().x_range();
-    row_from(ui, icon, tint, label, hint, 42.0, |ui| switch(ui, *on));
+    row_from(ui, icon, tint, label, hint, 48.0, |ui| switch(ui, *on));
     let rect = egui::Rect::from_x_y_ranges(left, top..=ui.min_rect().bottom());
     let sense = if ui.is_enabled() {
         egui::Sense::click()
@@ -351,25 +908,25 @@ pub fn segments<T: PartialEq + Clone>(
     choices: &[(T, &str)],
 ) -> bool {
     let p = pal();
-    let font = FontId::proportional(13.0);
+    let font = theme::bold_font(14.0);
     let widths: Vec<f32> = choices
         .iter()
         .map(|(_, label)| {
             let text = ui
                 .painter()
                 .layout_no_wrap(label.to_string(), font.clone(), p.text);
-            text.size().x + 22.0
+            text.size().x + 28.0
         })
         .collect();
-    let size = egui::vec2(widths.iter().sum::<f32>() + 6.0, 30.0);
+    let size = egui::vec2(widths.iter().sum::<f32>() + 8.0, 44.0);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    ui.painter().rect_filled(rect, 8.0, p.rail);
+    ui.painter().rect_filled(rect, 22.0, p.rail);
     let mut changed = false;
-    let mut x = rect.left() + 3.0;
+    let mut x = rect.left() + 4.0;
     for (i, ((this, label), w)) in choices.iter().zip(widths).enumerate() {
         let cell = egui::Rect::from_min_size(
-            egui::pos2(x, rect.top() + 3.0),
-            egui::vec2(w, rect.height() - 6.0),
+            egui::pos2(x, rect.top() + 4.0),
+            egui::vec2(w, rect.height() - 8.0),
         );
         x += w;
         let on = *this == *value;
@@ -378,11 +935,11 @@ pub fn segments<T: PartialEq + Clone>(
             egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, *label)
         });
         if on {
-            ui.painter().rect_filled(cell, 6.0, theme::solid(p.accent));
+            ui.painter().rect_filled(cell, 18.0, theme::firm());
         } else if r.hovered() {
-            ui.painter().rect_filled(cell, 6.0, p.raised);
+            ui.painter().rect_filled(cell, 18.0, p.raised);
         }
-        let ink = if on { theme::INK } else { p.text };
+        let ink = if on { p.strong } else { p.text };
         ui.painter().text(
             cell.center(),
             egui::Align2::CENTER_CENTER,
@@ -400,12 +957,12 @@ pub fn segments<T: PartialEq + Clone>(
 
 /// Largeur qu'occupent des [`segments`].
 pub fn segments_room(ui: &egui::Ui, labels: &[&str]) -> f32 {
-    let font = FontId::proportional(13.0);
+    let font = theme::bold_font(14.0);
     let width = |label: &&str| {
         let text = ui
             .painter()
             .layout_no_wrap(label.to_string(), font.clone(), Color32::WHITE);
-        text.size().x + 22.0
+        text.size().x + 28.0
     };
     labels.iter().map(width).sum::<f32>() + 8.0
 }
@@ -436,5 +993,5 @@ pub fn text<'a>(value: &'a mut String, hint: &str, width: f32) -> egui::TextEdit
     egui::TextEdit::singleline(value)
         .hint_text(hint.to_string())
         .desired_width(width)
-        .margin(egui::vec2(9.0, 6.0))
+        .margin(egui::vec2(12.0, 9.0))
 }

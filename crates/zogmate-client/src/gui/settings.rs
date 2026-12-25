@@ -212,6 +212,10 @@ pub struct Settings {
     pub side_tab: u8,
     /// Les partages regardés flottent au lieu de prendre le centre.
     pub stage_float: bool,
+    /// Le dernier serveur où je suis entré : l'accueil y ramène en un clic.
+    pub last_server: String,
+    /// La visite guidée a été faite, ou refusée.
+    pub toured: bool,
     /// Mon profil a été réglé au moins une fois (sinon celui que le serveur
     /// connaît déjà n'est pas remplacé).
     pub profile_set: bool,
@@ -329,6 +333,8 @@ impl Default for Settings {
             calm: false,
             shape: 0,
             stage_float: false,
+            last_server: String::new(),
+            toured: false,
             profile_set: false,
             look: Default::default(),
             look_set: false,
@@ -531,6 +537,7 @@ impl Settings {
     }
 
     pub fn remember_server(&mut self, address: &str, name: &str, password: Option<String>) {
+        self.last_server = address.into();
         let icon = self
             .servers
             .iter()

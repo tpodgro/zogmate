@@ -358,7 +358,7 @@ async fn run(
             ServerMsg::Welcome { .. } => {}
             ServerMsg::Rejected { reason }
                 if protocol > MIN_PROTOCOL_VERSION
-                    && reason.contains("trop ancien pour votre client") =>
+                    && reason.contains("ce serveur est trop ancien") =>
             {
                 conn.close(0u32.into(), b"version");
                 protocol -= 1;

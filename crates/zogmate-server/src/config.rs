@@ -100,7 +100,7 @@ pub struct ChannelConfig {
 }
 
 impl ChannelConfig {
-    fn new(name: &str, parent: Option<&str>) -> Self {
+    pub fn new(name: &str, parent: Option<&str>) -> Self {
         Self {
             name: name.into(),
             topic: String::new(),
@@ -152,7 +152,7 @@ impl Default for Config {
 
 const HEADER: &str = "\
 # Configuration du serveur Zogmate.
-# Toutes les clés sont optionnelles. Redémarrez le serveur après modification.
+# Toutes les clés sont optionnelles. Redémarre le serveur après modification.
 #
 #   password = \"secret\"            mot de passe pour entrer sur le serveur
 #   rules = \"\"\"...\"\"\"              règlement à accepter avant d'entrer

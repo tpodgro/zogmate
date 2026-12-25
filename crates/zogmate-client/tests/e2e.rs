@@ -941,7 +941,7 @@ fn direct_call_between_friends() {
         Event::Disconnected { reason, .. } => Some(reason),
         _ => None,
     });
-    assert!(reason.contains("n'est pas celle de votre ami"), "{reason}");
+    assert!(reason.contains("n'est pas celle de ton ami"), "{reason}");
     drop(rt);
 }
 
@@ -1383,7 +1383,7 @@ fn editing_and_moving_channels() {
         parent: None,
         before: Some(accueil),
     });
-    assert!(refused("déplacement refusé").contains("votre rôle"));
+    assert!(refused("déplacement refusé").contains("ton rôle"));
 
     // Administrateur : je retrouve mon identifiant pour `become_admin`.
     let my_id = {
@@ -2076,7 +2076,7 @@ fn editing_messages_and_nickname() {
         id,
         text: "piraté".into(),
     });
-    assert!(refusal(&bob).contains("vos propres messages"));
+    assert!(refusal(&bob).contains("tes propres messages"));
     alice.s.msg(ClientMsg::EditMessage {
         id,
         text: "rdv à 21h".into(),
@@ -3472,7 +3472,7 @@ fn precise_rights_are_enforced() {
     alice.s.msg(chief(0));
     std::thread::sleep(Duration::from_millis(300));
     bob.s.msg(chief(rights::LINKS));
-    assert!(refusal(&bob).contains("vous n'avez pas"));
+    assert!(refusal(&bob).contains("tu n'as pas"));
 
     // Rendu muet, puis de nouveau entendu.
     let muzzle = |by: &Client, on| by.s.msg(ClientMsg::Muzzle { client: bob.me, on });

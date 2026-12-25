@@ -51,7 +51,7 @@ const LAYOUTS: [(Layout, &str, &str); 4] = [
     (
         Layout::Focus,
         "Focus",
-        "Un partage en grand, les autres en vignettes : cliquez sur une vignette pour l'agrandir",
+        "Un partage en grand, les autres en vignettes : clique sur une vignette pour l'agrandir",
     ),
 ];
 
@@ -225,8 +225,8 @@ struct Picker {
     change: bool,
 }
 
-pub(super) const VOICES_HINT: &str = "Les personnes de votre canal, elles, vous entendent déjà. \
-     Elles sont prévenues que leur voix part aussi.";
+pub(super) const VOICES_HINT: &str = "Les personnes de ton canal, elles, t'entendent déjà. Elles sont prévenues que leur voix \
+     part aussi.";
 
 /// Le son de l'ordinateur ne se capture pour l'instant que sous Windows
 /// (la mire de test a son propre son, pour les essais).
@@ -424,9 +424,9 @@ impl App {
                 ui.set_width(700.0);
                 ui.horizontal(|ui| {
                     ui.heading(if picker.change {
-                        tr("Que voulez-vous montrer à la place ?")
+                        tr("Que veux-tu montrer à la place ?")
                     } else {
-                        tr("Que voulez-vous partager ?")
+                        tr("Que veux-tu partager ?")
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
@@ -482,11 +482,11 @@ impl App {
                             ui.add_space(30.0);
                             ui.vertical_centered(|ui| {
                                 ui.label(RichText::new(if picker.tab == 1 {
-                                    tr("Aucune fenêtre ouverte à partager. Une fenêtre réduite dans \
-                                     la barre des tâches n'apparaît pas : affichez-la puis \
-                                     cliquez sur Actualiser.")
+                                    tr("Aucune fenêtre ouverte à partager. Une fenêtre réduite \
+                                     dans la barre des tâches n'apparaît pas : affiche-la puis \
+                                     clique sur Actualiser.")
                                 } else if picker.tab == 2 {
-                                    tr("Aucune webcam trouvée. Branchez-la puis cliquez sur \
+                                    tr("Aucune webcam trouvée. Branche-la puis clique sur \
                                      Actualiser.")
                                 } else {
                                     tr("Aucun écran trouvé.")
@@ -536,7 +536,7 @@ impl App {
                     picker.all_sound = all;
                 }
                 let hint = if alone {
-                    tr("Votre webcam s'allumera quand vous cliquerez sur Partager.").to_string()
+                    tr("Ta webcam s'allumera quand tu cliqueras sur Partager.").to_string()
                 } else if !can_sound {
                     tr("Le son de l'ordinateur ne peut être partagé que depuis Windows pour le moment.")
                         .to_string()
@@ -861,7 +861,9 @@ impl App {
         let all = ui.available_rect_before_wrap();
         let strip = if all.height() > 360.0 { 104.0 } else { 0.0 };
         let place = |rect: egui::Rect| egui::UiBuilder::new().max_rect(rect);
-        let top = all.with_max_y(all.bottom() - strip).shrink2(egui::vec2(14.0, 4.0));
+        let top = all
+            .with_max_y(all.bottom() - strip)
+            .shrink2(egui::vec2(14.0, 4.0));
         ui.scope_builder(place(top), |ui| self.stage_content(ui));
         if strip > 0.0 {
             let low = all.with_min_y(all.bottom() - strip);
@@ -1093,7 +1095,7 @@ impl App {
                     }
                 });
                 r.on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text(tf!("{} : cliquez pour rouvrir", names.join(", ")))
+                    .on_hover_text(tf!("{} : clique pour rouvrir", names.join(", ")))
             });
         let r = shown.inner;
         if r.dragged() {
@@ -1851,7 +1853,7 @@ impl App {
                 let tip = if on {
                     tr("Enlever le halo")
                 } else {
-                    tr("Halo : montre que ce n'est pas votre écran")
+                    tr("Halo : montre que ce n'est pas ton écran")
                 };
                 if small(ui, icon.into(), tip) {
                     self.settings.stage_glow = !on;
@@ -2198,7 +2200,7 @@ fn ui_camera_choice(
     let hint = if *place == CameraPlace::Apart {
         tr("À part : chacun la place, l'agrandit ou la masque de son côté.")
     } else {
-        tr("Posée sur votre écran, dans le coin choisi : tout le monde voit la même image.")
+        tr("Posée sur ton écran, dans le coin choisi : tout le monde voit la même image.")
     };
     ui.label(RichText::new(hint).color(pal().dim).size(12.5));
 }

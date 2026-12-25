@@ -859,7 +859,7 @@ pub fn volume_slider(ui: &mut egui::Ui, volume: f32, width: f32) -> Option<f32> 
         ui.visuals_mut().widgets.inactive.bg_fill = theme::mix(p.hover, p.strong, 0.12);
         let r = ui
             .add(percent(&mut vol, 2.0).show_value(false))
-            .on_hover_text(tr("Son volume, pour vous seulement"));
+            .on_hover_text(tr("Son volume, pour toi seulement"));
         let shown = format!("{:.0} %", vol * 100.0);
         ui.label(RichText::new(shown).color(p.dim).size(12.5));
         r.changed()

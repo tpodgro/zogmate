@@ -3,9 +3,7 @@
 use super::i18n::tr;
 use super::theme::{self, pal};
 use super::twitch;
-use super::{
-    Action, DragUser, ServerView, can_move, chat, emoji, icons, paint_avatar, profile, user_menu,
-};
+use super::{Action, DragUser, ServerView, can_move, chat, emoji, icons, profile, user_menu};
 use eframe::egui::{self, Color32, FontFamily, FontId};
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
@@ -18,7 +16,7 @@ use zogmate_proto::{ChannelId, ChannelInfo, ClientId, ClientInfo, Role};
 #[derive(Clone, Copy)]
 pub struct DragChannel(pub ChannelId);
 
-const ROW: f32 = 32.0;
+const ROW: f32 = 36.0;
 const INDENT: f32 = 14.0;
 
 fn bold(size: f32) -> FontId {
@@ -199,10 +197,10 @@ impl<'a> Tree<'a> {
         }
         let dragging = egui::DragAndDrop::has_any_payload(ui.ctx());
         if read && !dragging {
-            ui.painter().rect_filled(row, 9.0, p.raised);
+            ui.painter().rect_filled(row, 12.0, p.raised);
         } else if r.hovered() && !dragging {
             ui.painter()
-                .rect_filled(row, 9.0, theme::mix(p.panel, p.raised, 0.6));
+                .rect_filled(row, 12.0, theme::mix(p.panel, p.raised, 0.6));
         }
         self.reorder(ui, ch, next, &r, row, actions);
 
@@ -216,7 +214,7 @@ impl<'a> Tree<'a> {
             p.dim
         };
         let icon = if text_only { icons::TAG } else { icons::VOLUME };
-        let tint = if mine { p.accent } else { ink };
+        let tint = if mine { theme::ORANGE } else { ink };
         icons::paint(
             ui.painter(),
             icon,
@@ -232,7 +230,7 @@ impl<'a> Tree<'a> {
                 egui::pos2(right, y),
                 egui::Align2::RIGHT_CENTER,
                 format!("{n}/{max}"),
-                FontId::proportional(11.5),
+                FontId::proportional(13.0),
                 p.dim,
             );
             right = r.left() - 6.0;
@@ -310,16 +308,16 @@ impl<'a> Tree<'a> {
         }
 
         let how = if text_only {
-            tr("Canal textuel : cliquez pour le lire et y écrire")
+            tr("Canal textuel : clique pour le lire et y écrire")
         } else if mine {
-            tr("Vous êtes ici. Cliquez pour voir sa discussion")
+            tr("Tu es ici. Clique pour voir sa discussion")
         } else {
-            tr("Cliquez pour lire sa discussion, double-cliquez pour y entrer")
+            tr("Clique pour lire sa discussion, double-clique pour y entrer")
         };
         let mut hint = how.to_string();
         if listened {
             hint.push('\n');
-            hint.push_str(tr("Vous écoutez ce canal sans y être"));
+            hint.push_str(tr("Tu écoutes ce canal sans y être"));
         } else if open && !mine {
             hint.push('\n');
             hint.push_str(tr(
@@ -329,9 +327,9 @@ impl<'a> Tree<'a> {
         if locked {
             hint.push('\n');
             hint.push_str(if v.locked_out(ch.id) {
-                tr("Canal privé : vous n'avez pas le droit d'y entrer")
+                tr("Canal privé : tu n'as pas le droit d'y entrer")
             } else {
-                tr("Canal privé, où vous pouvez entrer")
+                tr("Canal privé, où tu peux entrer")
             });
         }
         if v.quiet(ch.id) {
@@ -410,7 +408,7 @@ impl<'a> Tree<'a> {
                     (tr("Écouter ce canal"), Some(ch.id))
                 };
                 if icons::item(ui, icons::HEARING, label)
-                    .on_hover_text(tr("Entendez ce canal (et regardez ses partages d'écran) en restant dans le vôtre. On ne vous y entend pas."))
+                    .on_hover_text(tr("Écoute ce canal (et regarde ses partages d'écran) en restant dans le tien. On ne t'y entend pas."))
                     .clicked()
                 {
                     actions.push(Action::Listen(to));
@@ -544,17 +542,29 @@ impl<'a> Tree<'a> {
         let row = rect.with_min_x(rect.left() + indent + 16.0);
         if r.hovered() && !dragging {
             ui.painter()
-                .rect_filled(row, 9.0, theme::mix(p.panel, p.raised, 0.6));
+                .rect_filled(row, 12.0, theme::mix(p.panel, p.raised, 0.6));
         }
         let y = row.center().y;
         let center = egui::pos2(row.left() + 18.0, y);
         let painter = ui.painter();
-        paint_avatar(ui, center, 12.0, &c.nickname, v.face(&c.identity));
+        let level = if talking {
+            super::lobby::level(self.controls, c.id, is_me)
+        } else {
+            0.0
+        };
+        let away = v.afk.0 > 0 && v.afk.1 == Some(ch.id);
+        let mood = super::lobby::mood_of(c, away, talking);
+        super::paint_person(
+            ui,
+            center,
+            13.0,
+            &c.nickname,
+            v.face(&c.identity),
+            mood,
+            level,
+        );
         if carried {
-            painter.circle_filled(center, 12.0, p.panel.gamma_multiply(0.65));
-        }
-        if talking {
-            painter.circle_stroke(center, 13.5, egui::Stroke::new(2.0_f32, p.green));
+            painter.circle_filled(center, 13.0, p.panel.gamma_multiply(0.65));
         }
         // États à droite : micro et son d'abord, toujours à la même place.
         let mut right = row.right() - 9.0;
@@ -612,7 +622,7 @@ impl<'a> Tree<'a> {
         }
         if self.friends.contains(&c.identity) {
             mark(icons::HEART, p.red);
-            states.push(tr("Dans vos amis"));
+            states.push(tr("Dans tes amis"));
         }
         let mut live = None;
         if c.sharing {
@@ -622,19 +632,20 @@ impl<'a> Tree<'a> {
             if !audience.is_empty() {
                 label.push_str(&format!(" · {}", audience.len()));
             }
-            let galley = painter.layout_no_wrap(label, bold(9.5), theme::INK);
+            let galley = painter.layout_no_wrap(label, bold(11.0), Color32::PLACEHOLDER);
             let w = galley.size().x + 14.0;
             let pill =
                 egui::Rect::from_min_size(egui::pos2(right - w, y - 9.0), egui::vec2(w, 18.0));
-            let fill = theme::solid(if watching { p.green } else { p.red });
+            let fill = if watching { theme::ORANGE } else { p.hover };
+            let ink = if watching { theme::INK } else { p.strong };
             painter.rect_filled(pill, 9.0, fill);
-            painter.galley(pill.center() - galley.size() / 2.0, galley, theme::INK);
+            painter.galley(pill.center() - galley.size() / 2.0, galley, ink);
             right -= w + 6.0;
             live = Some(pill);
         }
         let mut on_air = None;
         if v.on_twitch(&c.identity) {
-            let galley = painter.layout_no_wrap("TWITCH".into(), bold(9.5), Color32::WHITE);
+            let galley = painter.layout_no_wrap("TWITCH".into(), bold(11.0), Color32::WHITE);
             let w = galley.size().x + 14.0;
             let pill =
                 egui::Rect::from_min_size(egui::pos2(right - w, y - 9.0), egui::vec2(w, 18.0));
@@ -642,9 +653,14 @@ impl<'a> Tree<'a> {
             painter.galley(pill.center() - galley.size() / 2.0, galley, Color32::WHITE);
             right -= w + 6.0;
             on_air = Some(pill);
-            states.push(tr(
-                "En direct sur Twitch : cliquez sur TWITCH pour regarder",
-            ));
+            states.push(tr("En direct sur Twitch : clique sur TWITCH pour regarder"));
+        }
+        if talking {
+            let place =
+                egui::Rect::from_center_size(egui::pos2(right - 12.0, y), egui::vec2(20.0, 16.0));
+            let t = ui.input(|i| i.time) as f32;
+            super::flame::embers(painter, place, (5, 4), t, level, p.hover);
+            right -= 28.0;
         }
         let ink = if talking { p.strong } else { p.text };
         let font = if is_me {
@@ -678,13 +694,13 @@ impl<'a> Tree<'a> {
         }
         tip.push('\n');
         tip.push_str(if c.sharing && !is_me && can_watch {
-            tr("Cliquez sur ÉCRAN pour regarder son partage")
+            tr("Clique sur ÉCRAN pour regarder son partage")
         } else if c.sharing && !is_me {
-            tr("Entrez dans son canal pour regarder son écran")
+            tr("Entre dans son canal pour regarder son écran")
         } else if is_me {
-            tr("Cliquez pour voir votre profil. Glissez-vous sur un canal pour y entrer")
+            tr("Clique pour voir ton profil. Glisse-toi sur un canal pour y entrer")
         } else if movable {
-            tr("Clic : profil. Double-clic : message privé. Glissez cette personne sur un canal pour la déplacer")
+            tr("Clic : profil. Double-clic : message privé. Glisse cette personne sur un canal pour la déplacer")
         } else {
             tr("Clic : profil. Double-clic : message privé")
         });
@@ -768,7 +784,7 @@ impl<'a> Tree<'a> {
                 ui,
                 egui::pos2(left, y),
                 &c.nickname,
-                FontId::proportional(12.5),
+                FontId::proportional(13.0),
                 p.dim,
                 row.right() - left - 8.0,
             );
@@ -839,9 +855,9 @@ pub fn user_ghost(ctx: &egui::Context, v: &ServerView) {
         && let Some(c) = v.clients.get(&d.0)
     {
         let hint = if c.id == v.me {
-            tr("Déposez-vous sur un canal")
+            tr("Dépose-toi sur un canal")
         } else {
-            tr("Déposez sur un canal")
+            tr("Dépose sur un canal")
         };
         let face = v.face(&c.identity);
         ghost(ctx, "drag_user", None, face, &c.nickname, hint);

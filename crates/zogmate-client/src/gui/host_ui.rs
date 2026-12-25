@@ -42,7 +42,7 @@ impl App {
     }
 
     /// Un port libre pour ce serveur, après le sien.
-    fn free_port(&self, i: usize) -> Option<u16> {
+    pub(super) fn free_port(&self, i: usize) -> Option<u16> {
         let from = self.hostings[i].cfg.bind.port();
         (from.saturating_add(1)..from.saturating_add(50)).find(|port| {
             !self.hostings.iter().any(|h| h.cfg.bind.port() == *port)
@@ -51,7 +51,7 @@ impl App {
     }
 
     /// Change le port d'un serveur arrêté. Son favori suit la nouvelle adresse.
-    fn move_to_port(&mut self, i: usize, port: u16) {
+    pub(super) fn move_to_port(&mut self, i: usize, port: u16) {
         let old = self.hostings[i].local_address();
         self.hostings[i].cfg.bind.set_port(port);
         self.hostings[i].save_config();
@@ -204,8 +204,9 @@ impl App {
                             });
                             ui.label(
                                 RichText::new(
-                                    tr("Votre PC devient le serveur : vos amis s'y connectent directement, \
-                                     sans limite et sans rien payer. Il reste en ligne tant que Zogmate est ouvert."),
+                                    tr("Ton PC devient le serveur : tes amis s'y connectent \
+                                     directement, sans limite et sans rien payer. Il reste en \
+                                     ligne tant que Zogmate est ouvert."),
                                 )
                                 .color(p.dim),
                             );
@@ -276,7 +277,7 @@ impl App {
                                         }
                                         if running {
                                             r.on_disabled_hover_text(
-                                                tr("Serveur en ligne : changez le nom avec « Personnaliser »"),
+                                                tr("Serveur en ligne : change le nom avec « Personnaliser »"),
                                             );
                                         }
                                     });
@@ -383,23 +384,28 @@ impl App {
                                             ui.horizontal(|ui| {
                                                 ui.spinner();
                                                 ui.label(
-                                                    RichText::new(tr("Recherche de votre adresse et ouverture du port sur la box…"))
+                                                    RichText::new(tr("Recherche de ton adresse et ouverture du port sur la box…"))
                                                         .color(p.dim),
                                                 );
                                             });
                                         }
                                         Some(r) => {
                                             let (color, text) = if r.shared_address {
-                                                (p.red, tr("Injoignable depuis Internet avec cette connexion : votre opérateur partage \
-                                                 votre adresse entre plusieurs abonnés (4G/5G, ou fibre sans IP fixe). Demandez une \
-                                                 « IP fixe » à l'opérateur. Les personnes sur votre réseau peuvent quand même venir.").to_string())
+                                                (p.red, tr("Injoignable depuis Internet avec cette \
+                                                 connexion : ton opérateur partage ton adresse \
+                                                 entre plusieurs abonnés (4G/5G, ou fibre sans \
+                                                 IP fixe). Demande une « IP fixe » à \
+                                                 l'opérateur. Les personnes sur ton réseau \
+                                                 peuvent quand même venir.").to_string())
                                             } else if !r.behind_box {
                                                 (p.green, tr("Ce PC a une adresse publique : rien à configurer.").to_string())
                                             } else if let Some(m) = &r.mapping {
-                                                (p.green, tf!("Port ouvert automatiquement sur la box ({}). Vos amis peuvent vous rejoindre.", m.method.label()))
+                                                (p.green, tf!("Port ouvert automatiquement sur la box ({}). Tes amis peuvent te rejoindre.", m.method.label()))
                                             } else if r.tried_map {
-                                                (p.gold, tf!("La box a refusé l'ouverture automatique du port. Activez « UPnP » dans son interface \
-                                                 (nouvel essai toutes les 90 secondes), ou redirigez le port UDP {} vers ce PC.", run.port))
+                                                (p.gold, tf!("La box a refusé l'ouverture automatique du \
+                                                 port. Active « UPnP » dans son interface \
+                                                 (nouvel essai toutes les 90 secondes), ou \
+                                                 redirige le port UDP {} vers ce PC.", run.port))
                                             } else {
                                                 (p.gold, tr("Ouverture automatique du port désactivée dans les options.").to_string())
                                             };
@@ -422,7 +428,7 @@ impl App {
                                                 ui.add_space(2.0);
                                                 if super::welcome::big(ui, tr("Copier l'invitation"), true) {
                                                     ui.ctx().copy_text(text);
-                                                    copied = Some(tr("Invitation copiée. Collez-la dans un message à vos amis."));
+                                                    copied = Some(tr("Invitation copiée. Colle-la dans un message à tes amis."));
                                                 }
                                                 ui.add_space(4.0);
                                             }
@@ -431,7 +437,7 @@ impl App {
                                             if let Some((name, status)) = &run.name {
                                                 use zogmate_server::names::Published;
                                                 let hint = match status.lock().map(|s| s.clone()).unwrap_or_default() {
-                                                    Published::Ok => tr("À donner à vos amis à la place de l'adresse IP : il suit le serveur si votre adresse change").to_string(),
+                                                    Published::Ok => tr("À donner à tes amis à la place de l'adresse IP : il suit le serveur si ton adresse change").to_string(),
                                                     Published::Pending => tr("Publication dans l'annuaire en cours…").to_string(),
                                                     Published::Failed(e) => tf!("Pas encore publié ({}) : nouvel essai automatique", super::i18n::te(e)),
                                                 };
@@ -451,7 +457,7 @@ impl App {
                                                 }
                                             }
                                             if let Some(ip) = r.local.filter(|_| r.behind_box)
-                                                && share_row(ui, tr("Sur votre réseau"), &format!("{ip}{suffix}"), tr("Pour les appareils connectés à la même box"))
+                                                && share_row(ui, tr("Sur ton réseau"), &format!("{ip}{suffix}"), tr("Pour les appareils connectés à la même box"))
                                             {
                                                 copied = Some(tr("Adresse locale copiée."));
                                             }
@@ -493,7 +499,7 @@ impl App {
                             card(ui, |ui| {
                                 ui.label(bold(tr("Options"), 16.0));
                                 if running || busy {
-                                    ui.label(RichText::new(tr("Arrêtez le serveur pour modifier ces options.")).color(p.dim).small());
+                                    ui.label(RichText::new(tr("Arrête le serveur pour modifier ces options.")).color(p.dim).small());
                                 }
                                 ui.add_enabled_ui(!running && !busy, |ui| {
                                     let cfg = &mut self.hostings[sel].cfg;

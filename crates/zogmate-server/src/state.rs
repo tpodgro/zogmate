@@ -301,7 +301,7 @@ impl Inner {
         if self.clients.get(&id).is_some_and(|c| ch.managed_by(c)) {
             Ok(())
         } else {
-            Err("vous n'avez pas le droit de régler ce canal".into())
+            Err("tu n'as pas le droit de régler ce canal".into())
         }
     }
 }
@@ -315,10 +315,10 @@ fn short_pin(mut m: ChatMessage) -> ChatMessage {
     m
 }
 
-const NO_SERVER: &str = "votre rôle ne peut pas modifier le serveur";
-const NO_LINKS: &str = "votre rôle ne permet pas d'envoyer de lien ici";
+const NO_SERVER: &str = "ton rôle ne peut pas modifier le serveur";
+const NO_LINKS: &str = "ton rôle ne permet pas d'envoyer de lien ici";
 const NO_TEXT: &str = "les messages sont désactivés dans ce canal";
-const LOCKED: &str = "ce canal est verrouillé : vous n'avez pas le droit d'y entrer";
+const LOCKED: &str = "ce canal est verrouillé : tu n'as pas le droit d'y entrer";
 
 pub struct Server {
     /// Réglages modifiables à chaud par un administrateur.
@@ -412,7 +412,7 @@ impl Server {
                     Some(id) => Some(*id),
                     None => {
                         bail!(
-                            "canal « {} » : parent « {p} » inconnu (déclarez-le avant)",
+                            "canal « {} » : parent « {p} » inconnu (déclare-le avant)",
                             ch.name
                         )
                     }
@@ -584,7 +584,7 @@ impl Server {
             return Ok(());
         };
         if !a.may(rights::SERVER) {
-            return Err("votre rôle ne peut pas voir les réglages du serveur".into());
+            return Err("ton rôle ne peut pas voir les réglages du serveur".into());
         }
         Self::send_to(a, &ServerMsg::Settings(self.settings()));
         Ok(())
@@ -1027,7 +1027,7 @@ impl Server {
             .iter()
             .any(|r| r.allow & !before(r.role) & !mine != 0)
         {
-            return Err("vous n'avez pas ce droit : vous ne pouvez pas l'accorder".into());
+            return Err("tu n'as pas ce droit : tu ne peux pas l'accorder".into());
         }
         if ch.access == access {
             return Ok(());
@@ -1084,7 +1084,7 @@ impl Server {
             .get(&actor)
             .is_some_and(|a| a.may(rights::MUZZLE))
         {
-            return Err("votre rôle ne permet pas de rendre quelqu'un muet".into());
+            return Err("ton rôle ne permet pas de rendre quelqu'un muet".into());
         }
         let by = self.check_power(&st, actor, target, |p| (true, p.kick_power))?;
         let Some(t) = st.clients.get(&target) else {
@@ -1100,9 +1100,9 @@ impl Server {
             Self::broadcast_since(&st, V16, &Self::muzzled_msg(&st));
             if let Some(t) = st.clients.get(&target) {
                 let message = if on {
-                    format!("{by} vous a rendu muet : personne ne vous entend.")
+                    format!("{by} t'a rendu muet : personne ne t'entend.")
                 } else {
-                    format!("{by} vous a rendu la parole.")
+                    format!("{by} t'a rendu la parole.")
                 };
                 Self::send_to(t, &ServerMsg::Notice { message });
             }
@@ -1114,7 +1114,7 @@ impl Server {
         let st = self.lock();
         if let Some(a) = st.clients.get(&actor) {
             if !a.may(rights::ROLES) {
-                return Err("votre rôle ne permet pas de donner des rôles".into());
+                return Err("ton rôle ne permet pas de donner des rôles".into());
             }
             Self::send_to(a, &ServerMsg::Staff(st.store.staff()));
         }
@@ -1165,10 +1165,7 @@ impl Server {
                 Some(u) => format!(" (encore {} min)", u.saturating_sub(now()) / 60 + 1),
                 None => String::new(),
             };
-            return Err(format!(
-                "vous êtes banni de ce serveur{until} : {}",
-                ban.reason
-            ));
+            return Err(format!("tu es banni de ce serveur{until} : {}", ban.reason));
         }
         let settings = self.settings();
         if settings.max_clients > 0 && st.clients.len() as u32 >= settings.max_clients {
@@ -1481,10 +1478,10 @@ impl Server {
                 .get(&ch)
                 .is_some_and(|c| Self::may_listen(c, me))
             {
-                return Err("votre rôle ne permet pas d'écouter ce canal".into());
+                return Err("ton rôle ne permet pas d'écouter ce canal".into());
             }
             if me.info.channel == ch {
-                return Err("vous êtes déjà dans ce canal".into());
+                return Err("tu es déjà dans ce canal".into());
             }
         }
         if me.listening == channel {
@@ -1628,13 +1625,13 @@ impl Server {
             return Ok(());
         };
         if !Self::take_tokens(c, 0.25) {
-            return Err("doucement : réessayez dans quelques secondes".into());
+            return Err("doucement : réessaie dans quelques secondes".into());
         }
         let Some(c) = st.clients.get(&id) else {
             return Ok(());
         };
         if channel.is_some_and(|ch| !c.sees(ch)) {
-            return Err("vous n'êtes pas dans ce canal".into());
+            return Err("tu n'es pas dans ce canal".into());
         }
         for m in Self::older_msgs(&st, channel, Some(before)) {
             Self::send_to(c, &m);
@@ -1656,7 +1653,7 @@ impl Server {
             .map(str::to_string)
             .collect();
         if words.is_empty() {
-            return Err("écrivez au moins un mot à chercher".into());
+            return Err("écris au moins un mot à chercher".into());
         }
         let places: Vec<(String, ChatTarget)> = {
             let mut st = self.lock();
@@ -1664,7 +1661,7 @@ impl Server {
                 return Ok(());
             };
             if !Self::take_tokens(c, 1.0) {
-                return Err("doucement : réessayez dans quelques secondes".into());
+                return Err("doucement : réessaie dans quelques secondes".into());
             }
             let Some(c) = st.clients.get(&id) else {
                 return Ok(());
@@ -1999,10 +1996,10 @@ impl Server {
             return Ok(());
         };
         if !actor.may(rights::CREATE | rights::CHANNELS) {
-            return Err("vous n'avez pas le droit de créer des canaux".into());
+            return Err("tu n'as pas le droit de créer des canaux".into());
         }
         if permanent && !actor.may(rights::CHANNELS) {
-            return Err("votre rôle ne peut pas créer de canal permanent".into());
+            return Err("ton rôle ne peut pas créer de canal permanent".into());
         }
         let owner = (!permanent).then(|| Self::person(actor));
         if st.channels.len() >= 2000 {
@@ -2048,7 +2045,7 @@ impl Server {
                 text_only,
                 banner: None,
                 about: String::new(),
-                    place: 0,
+                place: 0,
                 quiet: false,
                 lock: None,
                 no_text: false,
@@ -2094,10 +2091,10 @@ impl Server {
         // L'administrateur d'un canal permanent le règle, mais ne le supprime pas.
         let manage = st.clients.get(&id).is_some_and(|c| c.may(rights::CHANNELS));
         if ch.info.permanent && !manage {
-            return Err("votre rôle ne peut pas supprimer un canal permanent".into());
+            return Err("ton rôle ne peut pas supprimer un canal permanent".into());
         }
         if st.channels.values().any(|c| c.info.parent == Some(channel)) {
-            return Err("supprimez d'abord les sous-canaux".into());
+            return Err("supprime d'abord les sous-canaux".into());
         }
         let name = ch.info.name.clone();
         let parent_name = ch
@@ -2169,7 +2166,7 @@ impl Server {
                     text_only: ch.text_only,
                     banner: ch.banner.clone(),
                     about: ch.about.clone(),
-                        place: ch.place,
+                    place: ch.place,
                     quiet: ch.quiet,
                     lock: ch.lock.clone(),
                     no_text: ch.no_text,
@@ -2265,7 +2262,7 @@ impl Server {
             return Ok(());
         };
         if !actor.may(rights::CHANNELS) {
-            return Err("votre rôle ne peut pas déplacer un canal".into());
+            return Err("ton rôle ne peut pas déplacer un canal".into());
         }
         let Some(ch) = st.channels.get(&channel) else {
             return Err("canal inconnu".into());
@@ -2458,7 +2455,7 @@ impl Server {
             .filter(|_| st.store.card(id).is_some())
             .ok_or("message introuvable (trop ancien)")?;
         if !st.clients.get(&actor).is_some_and(|c| seen.by(c)) {
-            return Err("vous ne voyez pas ce message".into());
+            return Err("tu ne vois pas ce message".into());
         }
         Ok(seen)
     }
@@ -2508,17 +2505,17 @@ impl Server {
         let from_identity = sender.info.identity.clone();
         let may = match target {
             ChatTarget::Channel(ch) if !sender.sees(ch) => {
-                return Err("vous n'êtes pas dans ce canal".into());
+                return Err("tu n'es pas dans ce canal".into());
             }
             ChatTarget::Channel(ch) => {
                 Self::check_write(&st, ch, sender)?;
                 st.rights_in(sender, ch)
             }
             ChatTarget::Server if !sender.may(rights::GLOBAL) => {
-                return Err("votre rôle ne peut pas écrire dans le tchat global".into());
+                return Err("ton rôle ne peut pas écrire dans le tchat global".into());
             }
             ChatTarget::Client(to) if to != from && !sender.may(rights::PRIVATE) => {
-                return Err("votre rôle ne permet pas d'envoyer de message privé".into());
+                return Err("ton rôle ne permet pas d'envoyer de message privé".into());
             }
             _ => sender.rights,
         };
@@ -2526,10 +2523,10 @@ impl Server {
             return Err(NO_LINKS.into());
         }
         if file.is_some() && may & rights::UPLOAD == 0 {
-            return Err("votre rôle ne permet pas d'envoyer de fichier ici".into());
+            return Err("ton rôle ne permet pas d'envoyer de fichier ici".into());
         }
         if card.is_some() && may & rights::CARDS == 0 {
-            return Err("votre rôle ne permet pas de créer un sondage ou un évènement ici".into());
+            return Err("ton rôle ne permet pas de créer un sondage ou un évènement ici".into());
         }
 
         let mut msg = ChatMessage {
@@ -2675,7 +2672,7 @@ impl Server {
         };
         let may_all = st.rights_at(a, &seen) & rights::DELETE != 0;
         if msg.from_identity != identity && !may_all {
-            return Err("vous ne pouvez supprimer que vos propres messages".into());
+            return Err("tu ne peux supprimer que tes propres messages".into());
         }
         Self::erase_locked(&mut st, id, Some(seen));
         Ok(())
@@ -2753,7 +2750,7 @@ impl Server {
             return Err("message introuvable (trop ancien)".into());
         };
         if msg.from_identity != identity {
-            return Err("vous ne pouvez modifier que vos propres messages".into());
+            return Err("tu ne peux modifier que tes propres messages".into());
         }
         if st.store.card(id).is_some() {
             return Err("un sondage ou un évènement ne se modifie pas".into());
@@ -2770,7 +2767,7 @@ impl Server {
         // sait s'il portait un fichier.
         let private = matches!(seen, Seen::Pair(..));
         if text.is_empty() && msg.file.is_none() && !private {
-            return Err("un message ne peut pas être vide : supprimez-le plutôt".into());
+            return Err("un message ne peut pas être vide : supprime-le plutôt".into());
         }
         if !private && msg.text == text {
             return Ok(());
@@ -2812,7 +2809,7 @@ impl Server {
             return Ok(());
         }
         if !c.may(rights::NICKNAME) {
-            return Err("votre rôle ne permet pas de changer de pseudo".into());
+            return Err("ton rôle ne permet pas de changer de pseudo".into());
         }
         Self::take_chat_token(c)?;
         c.info.nickname = nick;
@@ -2857,10 +2854,10 @@ impl Server {
             return Err("message introuvable (trop ancien)".into());
         };
         if st.rights_at(a, &seen) & rights::PIN == 0 {
-            return Err("votre rôle ne permet pas d'épingler un message".into());
+            return Err("ton rôle ne permet pas d'épingler un message".into());
         }
         if !st.clients.get(&actor).is_some_and(|c| seen.by(c)) {
-            return Err("vous ne voyez pas ce message".into());
+            return Err("tu ne vois pas ce message".into());
         }
         let Some(key) = seen.pins_key(&st) else {
             return Err("un message privé ne s'épingle pas".into());
@@ -2870,7 +2867,7 @@ impl Server {
         match (pinned, there) {
             (true, None) => {
                 if pins.len() >= zogmate_proto::MAX_PINS {
-                    return Err("trop de messages épinglés ici : détachez-en un d'abord".into());
+                    return Err("trop de messages épinglés ici : détaches-en un d'abord".into());
                 }
                 msg.from = 0;
                 pins.push(msg);
@@ -2965,7 +2962,7 @@ impl Server {
             return Err("canal inconnu".into());
         };
         if ch.text_only != text_only && !manage {
-            return Err("votre rôle ne peut pas changer le type d'un canal".into());
+            return Err("ton rôle ne peut pas changer le type d'un canal".into());
         }
         if text_only && !ch.info.permanent {
             return Err("un canal textuel doit être permanent".into());
@@ -3114,7 +3111,7 @@ impl Server {
     fn check_write(st: &Inner, channel: ChannelId, c: &Client) -> Res {
         let may = st.rights_in(c, channel);
         if may & rights::WRITE == 0 {
-            return Err("votre rôle ne permet pas d'écrire dans ce canal".into());
+            return Err("ton rôle ne permet pas d'écrire dans ce canal".into());
         }
         let silent = st.channels.get(&channel).is_some_and(|ch| ch.no_text);
         if silent && may & rights::NO_SILENCE == 0 {
@@ -3282,7 +3279,7 @@ impl Server {
                     c,
                     &ServerMsg::Notice {
                         message: format!(
-                            "Vous avez été déplacé dans « {name} » après {minutes} min d'inactivité."
+                            "Tu as été déplacé dans « {name} » après {minutes} min d'inactivité."
                         ),
                     },
                 );
@@ -3319,7 +3316,7 @@ impl Server {
         };
         // Même seau à jetons que les messages : pas d'avalanche de réactions.
         if !Self::take_tokens(a, 0.5) {
-            return Err("vous réagissez trop vite".into());
+            return Err("tu réagis trop vite".into());
         }
         let identity = a.info.identity.clone();
         let nickname = a.info.nickname.clone();
@@ -3327,7 +3324,7 @@ impl Server {
             return Err("message introuvable (trop ancien)".into());
         };
         if !st.clients.get(&actor).is_some_and(|c| seen.by(c)) {
-            return Err("vous ne voyez pas ce message".into());
+            return Err("tu ne vois pas ce message".into());
         }
         let mut list = st.store.reactions(id);
         // Retirer une réaction reste toujours permis.
@@ -3339,7 +3336,7 @@ impl Server {
             .get(&actor)
             .is_some_and(|c| st.rights_at(c, &seen) & rights::REACT != 0);
         if !mine && !may {
-            return Err("votre rôle ne permet pas de réagir ici".into());
+            return Err("ton rôle ne permet pas de réagir ici".into());
         }
         match list.iter().position(|r| r.emoji == emoji) {
             Some(i) => {
@@ -3391,13 +3388,13 @@ impl Server {
         sender.chat_last = Instant::now();
         sender.chat_tokens = (sender.chat_tokens + elapsed).min(CHAT_BURST);
         if !sender.may(rights::POKE) {
-            return Err("votre rôle ne permet pas d'envoyer de poke sur ce serveur".into());
+            return Err("ton rôle ne permet pas d'envoyer de poke sur ce serveur".into());
         }
         let Some(sender) = st.clients.get_mut(&from) else {
             return Ok(());
         };
         if sender.chat_tokens < 3.0 {
-            return Err("doucement sur les pokes : réessayez dans quelques secondes".into());
+            return Err("doucement sur les pokes : réessaie dans quelques secondes".into());
         }
         sender.chat_tokens -= 3.0;
         let Some(t) = st.clients.get(&to) else {
@@ -3598,7 +3595,7 @@ impl Server {
         Self::send_to(
             c,
             &ServerMsg::Notice {
-                message: format!("Vous êtes maintenant {label}."),
+                message: format!("Tu es maintenant {label}."),
             },
         );
         Self::broadcast_locked(st, &ServerMsg::ClientUpdated(info));
@@ -3686,7 +3683,7 @@ impl Server {
             let protection = self.role_perms(t.key).protection;
             if !Permissions::overcomes(power, protection) {
                 return Err(format!(
-                    "votre force ({power}) ne dépasse pas la protection de ce rôle ({protection})"
+                    "ta force ({power}) ne dépasse pas la protection de ce rôle ({protection})"
                 ));
             }
         }
@@ -3719,7 +3716,7 @@ impl Server {
         let mut st = self.lock();
         let by = self.check_power(&st, actor, target, |p| (p.ban, p.ban_power))?;
         if actor == target {
-            return Err("vous ne pouvez pas vous bannir vous-même".into());
+            return Err("tu ne peux pas te bannir toi-même".into());
         }
         let limit = st
             .clients
@@ -3732,7 +3729,7 @@ impl Server {
                 Some(m) => m as u64 > limit as u64 * 60,
             };
             if too_long {
-                return Err(format!("votre rôle ne peut pas bannir plus de {limit} h"));
+                return Err(format!("ton rôle ne peut pas bannir plus de {limit} h"));
             }
         }
         let reason: String = reason.chars().take(200).collect();
@@ -3842,10 +3839,10 @@ impl Server {
             return Ok(());
         };
         if !a.may(rights::ROLES) {
-            return Err("votre rôle ne permet pas de donner des rôles".into());
+            return Err("ton rôle ne permet pas de donner des rôles".into());
         }
         if a.info.identity == identity {
-            return Err("vous ne pouvez pas changer votre propre rôle".into());
+            return Err("tu ne peux pas changer ton propre rôle".into());
         }
         let current = st.store.key_of(identity);
         // Sans être administrateur, on ne touche qu'à des rôles qui n'ont rien
@@ -3856,7 +3853,7 @@ impl Server {
                 self.rights_of(&st, k) & !a.rights == 0 && self.role_perms(k).protection <= mine
             };
             if !within(current) || !within(key) {
-                return Err("ce rôle a plus de droits que le vôtre".into());
+                return Err("ce rôle a plus de droits que le tien".into());
             }
         }
         let online = st.clients.values().find(|c| c.info.identity == identity);
@@ -3907,7 +3904,7 @@ impl Server {
         if Self::take_tokens(c, 1.0) {
             Ok(())
         } else {
-            Err("vous envoyez des messages trop vite".into())
+            Err("tu envoies des messages trop vite".into())
         }
     }
 
@@ -3977,7 +3974,7 @@ impl Server {
         // Un canal peut l'accorder à lui seul : l'envoi du message décide.
         let somewhere = |ch: &Channel| c.sees(ch.info.id) && ch.rights(c) & rights::UPLOAD != 0;
         if !c.may(rights::UPLOAD) && !st.channels.values().any(somewhere) {
-            return Err("votre rôle ne permet pas d'envoyer de fichier".into());
+            return Err("ton rôle ne permet pas d'envoyer de fichier".into());
         }
         let max_mb = self.settings().max_file_mb;
         if max_mb > 0 && size > max_mb.saturating_mul(1024 * 1024) {
@@ -4008,7 +4005,7 @@ impl Server {
             return Err("client inconnu".into());
         };
         if !allowed {
-            return Err("votre rôle ne permet pas de partager votre écran ici".into());
+            return Err("ton rôle ne permet pas de partager ton écran ici".into());
         }
         let mut share = Share {
             generation,
@@ -4215,7 +4212,7 @@ impl Server {
             return Ok(());
         }
         if !allowed {
-            return Err("vous n'avez pas accès à ce partage".into());
+            return Err("tu n'as pas accès à ce partage".into());
         }
         let Some(share) = s.share.as_mut() else {
             return Err("cet utilisateur ne partage pas son écran".into());

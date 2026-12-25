@@ -264,9 +264,9 @@ impl App {
         }
         if let Some(v) = &mut self.view {
             let text = if message.is_empty() {
-                tf!("{} vous a poké", from)
+                tf!("{} t'a poké", from)
             } else {
-                tf!("{} vous a poké : {}", from, message)
+                tf!("{} t'a poké : {}", from, message)
             };
             v.info(text);
         }
@@ -300,7 +300,7 @@ impl App {
                         ui.horizontal(|ui| {
                             ui.label(icons::text_sized(icons::POKE, "", 28.0, Some(p.gold)));
                             ui.vertical(|ui| {
-                                ui.label(bold(tf!("{} vous a poké !", b.from), 17.0));
+                                ui.label(bold(tf!("{} t'a poké !", b.from), 17.0));
                                 if !b.message.is_empty() {
                                     ui.add(
                                         egui::Label::new(RichText::new(&b.message).color(p.text))
@@ -384,8 +384,8 @@ impl App {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     let (title, sound) = match &self.stage.sharing {
-                        Some(s) => (tf!("Vous partagez : {}", s.title), s.sound),
-                        None => (tr("Vous partagez votre écran").to_string(), false),
+                        Some(s) => (tf!("Tu partages : {}", s.title), s.sound),
+                        None => (tr("Tu partages ton écran").to_string(), false),
                     };
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if tinted(
@@ -405,7 +405,7 @@ impl App {
                         };
                         if ui
                             .button(label)
-                            .on_hover_text(tr("Masqué, l'aperçu ne consomme plus rien. Vos spectateurs voient toujours votre partage."))
+                            .on_hover_text(tr("Masqué, l'aperçu ne consomme plus rien. Tes spectateurs voient toujours ton partage."))
                             .clicked()
                         {
                             self.settings.hide_share_preview = !hidden;
@@ -420,7 +420,7 @@ impl App {
                         }
                         if self.stage.sharing.as_ref().is_some_and(|s| s.camera.is_some()) {
                             ui.label(icons::text_sized(icons::CAMERA, "", 14.0, Some(p.dim)))
-                                .on_hover_text(tr("avec votre webcam"));
+                                .on_hover_text(tr("avec ta webcam"));
                         }
                         if sound {
                             ui.label(icons::text_sized(icons::VOLUME, "", 14.0, Some(p.dim)))
@@ -448,7 +448,7 @@ impl App {
                 }
                 let state = self.stage.sharing.as_ref();
                 let trouble = state.and_then(|s| match (&s.failed, s.hearing) {
-                    (Some(e), _) => Some((tf!("Votre partage n'a pas de son : {}", e), false)),
+                    (Some(e), _) => Some((tf!("Ton partage n'a pas de son : {}", e), false)),
                     _ if !s.sound => None,
                     (_, Some(Hearing::Elsewhere)) => Some((
                         tr("Aucun son ne vient de cette fenêtre, alors que l'ordinateur en joue.")
@@ -456,7 +456,7 @@ impl App {
                         true,
                     )),
                     (_, Some(Hearing::Nothing)) if s.all_sound => Some((
-                        tr("Votre ordinateur ne joue aucun son pour l'instant.").to_string(),
+                        tr("Ton ordinateur ne joue aucun son pour l'instant.").to_string(),
                         false,
                     )),
                     (_, Some(Hearing::Nothing)) => Some((
@@ -489,7 +489,7 @@ impl App {
                                         egui::Image::new((tex.id(), size * scale)).corner_radius(6),
                                     )
                                     .on_hover_text(tr(
-                                        "Ce que voient les personnes qui regardent votre partage",
+                                        "Ce que voient les personnes qui regardent ton partage",
                                     ));
                                 if ui.rect_contains_pointer(r.rect) {
                                     change |= edit_badge(ui, r.rect);
@@ -569,8 +569,8 @@ impl App {
                                     if icons::button(ui, icons::EDIT, tr("Changer de pseudo")).clicked() {
                                         actions.push(Action::Rename);
                                     }
-                                    if icons::button(ui, icons::COPY, tr("Copier votre tag"))
-                                        .on_hover_text(tr("Copier votre tag « pseudo#TAG » pour le donner à vos amis"))
+                                    if icons::button(ui, icons::COPY, tr("Copier ton tag"))
+                                        .on_hover_text(tr("Copier ton tag « pseudo#TAG » pour le donner à tes amis"))
                                         .clicked()
                                     {
                                         ui.ctx().copy_text(format!("{nick}{tag}"));
@@ -612,16 +612,15 @@ impl App {
                         ui.set_width(ui.available_width());
                         ui.add(
                             egui::Label::new(tf!(
-                                "{}#{} veut vous ajouter en ami.",
+                                "{}#{} veut t'ajouter en ami.",
                                 c.nickname,
                                 zogmate_proto::tag_of(&c.identity)
                             ))
                             .wrap(),
                         );
                         ui.horizontal(|ui| {
-                            let ok = egui::Button::new(
-                                RichText::new(tr("Accepter")).color(theme::INK),
-                            );
+                            let ok =
+                                egui::Button::new(RichText::new(tr("Accepter")).color(theme::INK));
                             if tinted(ui, true, p.accent, ok).clicked() {
                                 actions.push(Action::AnswerFriend(*id, true));
                             }
@@ -643,15 +642,14 @@ impl App {
                     ui.set_width(ui.available_width());
                     ui.add(
                         egui::Label::new(tf!(
-                            "{}#{} veut vous ajouter en ami.",
+                            "{}#{} veut t'ajouter en ami.",
                             ask.name,
                             zogmate_proto::tag_of(&ask.identity)
                         ))
                         .wrap(),
                     );
                     ui.horizontal(|ui| {
-                        let ok =
-                            egui::Button::new(RichText::new(tr("Accepter")).color(theme::INK));
+                        let ok = egui::Button::new(RichText::new(tr("Accepter")).color(theme::INK));
                         if tinted(ui, true, p.accent, ok).clicked() {
                             actions.push(Action::AnswerAsk(ask.identity.clone(), true));
                         }
@@ -666,8 +664,9 @@ impl App {
             ui.add(
                 egui::Label::new(
                     RichText::new(tr(
-                        "Pas encore d'amis. Cliquez sur ➕ et collez le code ami de quelqu'un, \
-                             ou sur un serveur faites un clic droit sur lui puis « Ajouter en ami ».",
+                        "Pas encore d'amis. Clique sur ➕ et colle le code ami de quelqu'un, \
+                             ou sur un serveur fais un clic droit sur lui puis « Ajouter en ami \
+                             ».",
                     ))
                     .color(p.dim),
                 )

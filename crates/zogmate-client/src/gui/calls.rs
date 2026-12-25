@@ -130,8 +130,8 @@ impl Calls {
             ),
             LoungeState::On(run) => {
                 match run.published.lock().map(|p| p.clone()).unwrap_or_default() {
-                    Published::Ok => (true, tr("Prêt : vos amis peuvent vous appeler.").into()),
-                    Published::Pending => (false, tr("Annonce à vos amis en cours…").into()),
+                    Published::Ok => (true, tr("Prêt : tes amis peuvent t'appeler.").into()),
+                    Published::Pending => (false, tr("Annonce à tes amis en cours…").into()),
                     Published::Failed(e) => (
                         false,
                         tf!(
@@ -462,7 +462,7 @@ impl App {
             return;
         }
         self.controls.play(Sound::Friend);
-        self.toast(tf!("{} veut vous ajouter en ami.", name), false);
+        self.toast(tf!("{} veut t'ajouter en ami.", name), false);
         self.calls.asks.push(FriendAsk {
             identity,
             name,
@@ -480,7 +480,7 @@ impl App {
             return;
         }
         self.toast(
-            tf!("{} fait maintenant partie de vos amis.", ask.name),
+            tf!("{} fait maintenant partie de tes amis.", ask.name),
             false,
         );
         self.settings.friends.push(super::settings::Friend {
@@ -502,7 +502,7 @@ impl App {
     /// demande lui est remise dès qu'il est joignable.
     pub(super) fn add_friend_by_code(&mut self, code: zogmate_client::friendcode::FriendCode) {
         if code.identity.eq_ignore_ascii_case(&self.my_identity) {
-            self.toast(tr("C'est votre propre code ami."), true);
+            self.toast(tr("C'est ton propre code ami."), true);
             return;
         }
         match self
@@ -515,7 +515,7 @@ impl App {
                 f.rendezvous = code.rendezvous;
                 f.pending = true;
                 let name = f.name.clone();
-                self.toast(tf!("{} est déjà dans vos amis.", name), false);
+                self.toast(tf!("{} est déjà dans tes amis.", name), false);
             }
             None => {
                 self.toast(
@@ -570,7 +570,7 @@ impl App {
                 f.pending = false;
                 let name = f.name.clone();
                 self.settings.save();
-                self.toast(tf!("Votre demande d'ami est arrivée chez {}.", name), false);
+                self.toast(tf!("Ta demande d'ami est arrivée chez {}.", name), false);
             }
         }
         let nick = self.settings.nickname.trim().to_string();
@@ -685,8 +685,12 @@ impl App {
         };
         if friend.rendezvous.is_empty() {
             self.toast(
-                tf!("Pour appeler {}, retrouvez-vous une fois sur un même serveur avec cette version : \
-                     vos applications échangeront la clé qui permet de se joindre directement.", friend.name),
+                tf!(
+                    "Pour appeler {}, il faut se retrouver une fois sur un même serveur avec \
+                     cette version : les deux applications y échangeront la clé qui permet de \
+                     se joindre directement.",
+                    friend.name
+                ),
                 false,
             );
             return;
@@ -757,10 +761,10 @@ impl App {
                         ui.horizontal(|ui| {
                             ui.label(icons::text_sized(icons::CALL, "", 28.0, Some(p.green)));
                             ui.vertical(|ui| {
-                                ui.label(bold(tf!("{} vous appelle", inc.name), 17.0));
+                                ui.label(bold(tf!("{} t'appelle", inc.name), 17.0));
                                 ui.label(
                                     RichText::new(if busy {
-                                        tr("Répondre vous fait quitter le serveur actuel.")
+                                        tr("Répondre te fait quitter le serveur actuel.")
                                     } else {
                                         tr("Appel direct, chiffré de bout en bout.")
                                     })
@@ -769,17 +773,15 @@ impl App {
                                 );
                             });
                             ui.add_space(10.0);
-                            let yes = egui::Button::new(
-                                RichText::new(tr("Répondre")).color(theme::INK),
-                            )
-                            .min_size(egui::vec2(96.0, 34.0));
+                            let yes =
+                                egui::Button::new(RichText::new(tr("Répondre")).color(theme::INK))
+                                    .min_size(egui::vec2(96.0, 34.0));
                             if tinted(ui, true, p.green, yes).clicked() {
                                 answer = true;
                             }
-                            let no = egui::Button::new(
-                                RichText::new(tr("Refuser")).color(theme::INK),
-                            )
-                            .min_size(egui::vec2(86.0, 34.0));
+                            let no =
+                                egui::Button::new(RichText::new(tr("Refuser")).color(theme::INK))
+                                    .min_size(egui::vec2(86.0, 34.0));
                             if tinted(ui, true, p.red, no).clicked() {
                                 refuse = true;
                             }

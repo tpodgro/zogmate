@@ -99,7 +99,7 @@ fn person_menu(ui: &mut egui::Ui, label: &str, from: &[Person]) -> Option<Person
                     if none {
                         form::note(
                             ui,
-                            tr("Personne à ajouter parmi les connectés et vos amis."),
+                            tr("Personne à ajouter parmi les connectés et tes amis."),
                         );
                     }
                 });
@@ -310,7 +310,10 @@ impl App {
             &mut tab,
             !dirty,
             Some((dirty, ready)),
-            |ui, tab| self.server_page(ui, tab, &mut desk, &mut out),
+            |ui, tab| match tab {
+                Some(tab) => self.server_page(ui, tab, &mut desk, &mut out),
+                None => self.ui_desk_bar(ui),
+            },
         );
         desk.tab = tab;
         if out.pick_icon {
@@ -471,7 +474,7 @@ impl App {
                 ui.label(bold(tr("Règlement"), 13.5));
                 form::note(
                     ui,
-                    tr("À accepter avant d'entrer. Laissez vide pour ne rien demander."),
+                    tr("À accepter avant d'entrer. Laisse vide pour ne rien demander."),
                 );
                 emoji::entry(ui, "reglement", &mut now.settings.rules, 4000, "", 11);
             }
@@ -515,7 +518,7 @@ impl App {
                         ui,
                         &mut x.afk,
                         tr("Déplacer les personnes inactives"),
-                        tr("Vers le canal de votre choix"),
+                        tr("Vers le canal de ton choix"),
                     );
                     ui.add_enabled_ui(x.afk, |ui| idle_rows(ui, x));
                 });
@@ -1210,7 +1213,10 @@ impl App {
             &mut tab,
             !dirty,
             Some((dirty, ready)),
-            |ui, tab| self.channel_page(ui, tab, &mut edit, &mut out),
+            |ui, tab| match tab {
+                Some(tab) => self.channel_page(ui, tab, &mut edit, &mut out),
+                None => self.ui_desk_bar(ui),
+            },
         );
         edit.tab = tab;
         for m in out.send {
@@ -1437,7 +1443,7 @@ impl App {
                     &mut cols[1],
                     icons::LOCKED,
                     closed,
-                    tr("Seulement qui vous choisissez"),
+                    tr("Seulement qui tu choisis"),
                     private,
                 ) && !private
                 {
@@ -1496,7 +1502,7 @@ impl App {
             let protected = v.channels.get(&channel).is_some_and(|c| c.has_password);
             match &mut now.password {
                 Some(password) => {
-                    let hint = tr("Laissez vide pour ne plus en demander");
+                    let hint = tr("Laisse vide pour ne plus en demander");
                     form::row(ui, tr("Nouveau mot de passe"), hint, 250.0, |ui| {
                         ui.add(form::text(password, "", 230.0).password(true));
                     });

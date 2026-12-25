@@ -13,15 +13,15 @@
   <form id="login-form" class="card">
     <img src="icon.png" alt="" width="84" height="84">
     <h1 id="login-title">Zogmate</h1>
-    <p id="login-server" class="muted">Rejoindre le serveur depuis votre navigateur</p>
+    <p id="login-server" class="muted">Rejoindre le serveur depuis ton navigateur</p>
     <label id="server-row" hidden>Invitation ou adresse<input id="server" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="MonServeur#K7QF2M9XTB ou adresse"></label>
     <label>Pseudo<input id="nick" maxlength="32" autocomplete="nickname" required></label>
     <label id="password-row" hidden>Mot de passe du serveur<input id="password" type="password" autocomplete="off"></label>
     <button type="button" id="password-show" class="link small">J'ai un mot de passe</button>
-    <p id="mic-note" class="small" hidden>Votre navigateur va vous demander le micro : choisissez « Autoriser » pour qu'on vous entende.</p>
+    <p id="mic-note" class="small" hidden>Ton navigateur va te demander le micro : choisis « Autoriser » pour qu'on t'entende.</p>
     <button class="primary big" type="submit">Rejoindre</button>
     <p id="login-error" class="error" role="alert" hidden></p>
-    <p class="muted small">Votre identité est liée à ce navigateur : aucun compte à créer.</p>
+    <p class="muted small">Ton identité est liée à ce navigateur : aucun compte à créer.</p>
   </form>
 </div>
 
@@ -46,14 +46,14 @@
     <div id="voice-status" hidden></div>
     <footer>
       <div id="me">
-        <span id="me-avatar" title="Votre profil. Glissez-vous sur un canal pour y entrer"></span>
+        <span id="me-avatar" title="Ton profil. Glisse-toi sur un canal pour y entrer"></span>
         <div class="grow clip">
           <div id="me-name" class="strong clip" title="Changer de pseudo"></div>
-          <button id="me-tag" class="link small" title="Votre tag : cliquez pour copier « pseudo#TAG » et le donner à vos amis"></button>
+          <button id="me-tag" class="link small" title="Ton tag : clique pour copier « pseudo#TAG » et le donner à tes amis"></button>
         </div>
         <button id="btn-rename" class="ghost sq" title="Changer de pseudo"></button>
       </div>
-      <div class="meter" title="Niveau de votre micro"><div id="meter-fill"></div><div id="meter-mark"></div></div>
+      <div class="meter" title="Niveau de ton micro"><div id="meter-fill"></div><div id="meter-mark"></div></div>
       <div class="controls">
         <button class="round" id="btn-mic"></button>
         <button class="round" id="btn-deaf"></button>
@@ -98,9 +98,9 @@
     <div id="info" hidden></div>
   </aside>
   <section id="viewer" hidden>
-    <div id="viewer-bar" class="viewer-bar" title="Glissez pour déplacer"><span id="viewer-title" class="strong clip"></span><span id="viewer-audience" class="small" hidden></span><button id="viewer-min" class="ghost" title="Réduire dans une bulle"></button><button id="viewer-close" class="ghost" title="Ne plus regarder ce partage"></button></div>
+    <div id="viewer-bar" class="viewer-bar" title="Glisse pour déplacer"><span id="viewer-title" class="strong clip"></span><span id="viewer-audience" class="small" hidden></span><button id="viewer-min" class="ghost" title="Réduire dans une bulle"></button><button id="viewer-close" class="ghost" title="Ne plus regarder ce partage"></button></div>
     <canvas id="screen"></canvas>
-    <div id="cam-box" title="Glissez pour déplacer, double clic pour agrandir" hidden><canvas id="cam"></canvas><button type="button" id="cam-hide" class="ghost" title="Masquer la webcam"></button></div>
+    <div id="cam-box" title="Glisse pour déplacer, double clic pour agrandir" hidden><canvas id="cam"></canvas><button type="button" id="cam-hide" class="ghost" title="Masquer la webcam"></button></div>
     <div class="viewer-tools">
       <span id="viewer-quality" class="small"></span>
       <input id="viewer-volume" type="range" min="0" max="150" title="Volume de ce partage" aria-label="Volume de ce partage">
@@ -109,12 +109,12 @@
       <button type="button" id="viewer-glow" class="ghost" hidden></button>
       <button id="viewer-full" class="ghost" title="Plein écran"></button>
     </div>
-    <div id="viewer-grip" title="Glissez pour agrandir ou réduire"></div>
+    <div id="viewer-grip" title="Glisse pour agrandir ou réduire"></div>
   </section>
   <section id="twitch" hidden>
-    <div id="twitch-bar" class="viewer-bar" title="Glissez pour déplacer"><span class="strong clip">Twitch</span><button type="button" id="twitch-close" class="ghost" title="Ne plus rien regarder"></button></div>
+    <div id="twitch-bar" class="viewer-bar" title="Glisse pour déplacer"><span class="strong clip">Twitch</span><button type="button" id="twitch-close" class="ghost" title="Ne plus rien regarder"></button></div>
     <div id="twitch-tiles"></div>
-    <div id="twitch-grip" title="Glissez pour agrandir ou réduire"></div>
+    <div id="twitch-grip" title="Glisse pour agrandir ou réduire"></div>
   </section>
   <div id="dock">
     <button type="button" id="ptt-touch" hidden>Maintenir pour parler</button>

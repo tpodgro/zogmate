@@ -218,7 +218,7 @@ pub(super) fn volume(ui: &mut egui::Ui, width: f32, value: f32, max: f32) -> Opt
     ui.scope(|ui| {
         ui.style_mut().override_font_id = Some(egui::FontId::proportional(11.5));
         ui.spacing_mut().interact_size = egui::vec2(46.0, 20.0);
-        let tip = tr("Volume : cliquez pour écrire un nombre, ou faites glisser");
+        let tip = tr("Volume : clique pour écrire un nombre, ou fais glisser");
         let number = egui::DragValue::new(&mut percent)
             .range(0.0..=max * 100.0)
             .speed(0.4)
@@ -228,7 +228,7 @@ pub(super) fn volume(ui: &mut egui::Ui, width: f32, value: f32, max: f32) -> Opt
             new = Some(percent / 100.0);
         }
     });
-    let tip = tr("Volume : glissez, ou tournez la molette pour avancer de 1 %");
+    let tip = tr("Volume : glisse, ou tourne la molette pour avancer de 1 %");
     if let Some(v) = bar(ui, width, value / max, 0.01 / max, tip) {
         new = Some((v * max * 100.0).round() / 100.0);
     }

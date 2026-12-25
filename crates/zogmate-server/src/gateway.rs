@@ -92,7 +92,7 @@ enum Target {
 fn parse_target(text: &str) -> Result<Target, String> {
     let text = text.trim();
     if text.is_empty() || text.len() > 200 {
-        return Err("indiquez le nom ou l'adresse du serveur".into());
+        return Err("indique le nom ou l'adresse du serveur".into());
     }
     if let Some(code) = names::parse_code(text) {
         return Ok(Target::Named(code));
@@ -710,8 +710,8 @@ impl Gateway {
         if visitor.is_none() && !self.proxy_reported.swap(true, Ordering::Relaxed) {
             tracing::warn!(
                 "le serveur web placé devant la passerelle ne transmet pas l'adresse des \
-                 visiteurs : les serveurs les verront tous avec la même. Avec nginx, ajoutez \
-                 « proxy_set_header X-Forwarded-For $remote_addr; » puis rechargez-le."
+                 visiteurs : les serveurs les verront tous avec la même. Avec nginx, ajoute « \
+                 proxy_set_header X-Forwarded-For $remote_addr; » puis recharge-le."
             );
         }
         visitor

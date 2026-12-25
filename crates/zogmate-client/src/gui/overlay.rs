@@ -1260,7 +1260,7 @@ impl App {
         let p = pal();
         ui.label(
             RichText::new(tr(
-                "Par-dessus vos jeux et vos fenêtres : qui est dans votre canal, qui parle, qui a \
+                "Par-dessus tes jeux et tes fenêtres : qui est dans ton canal, qui parle, qui a \
                  coupé son micro ou son son. Les clics passent au travers.",
             ))
             .small()
@@ -1288,7 +1288,7 @@ impl App {
                 When::Always,
                 icons::EYE,
                 tr("Toujours visible"),
-                tr("Même quand vous êtes dans Zogmate."),
+                tr("Même quand tu es dans Zogmate."),
             ),
         ] {
             if super::choice(ui, icon, title, sub, o.when == when) {
@@ -1304,8 +1304,8 @@ impl App {
         });
         ui.label(
             RichText::new(tr(
-                "Un jeu en « plein écran exclusif » cache tout ce qui n'est pas lui : choisissez \
-                 « plein écran fenêtré » ou « sans bordure » dans ses options.",
+                "Un jeu en « plein écran exclusif » cache tout ce qui n'est pas lui : choisis « \
+                 plein écran fenêtré » ou « sans bordure » dans ses options.",
             ))
             .small()
             .color(p.dim),
@@ -1329,7 +1329,7 @@ impl App {
         ui.add_space(8.0);
         ui.label(super::bold(tr("Place à l'écran"), 13.5));
         ui.label(
-            RichText::new(tr("Faites glisser l'aperçu où vous le voulez."))
+            RichText::new(tr("Fais glisser l'aperçu où tu le veux."))
                 .small()
                 .color(p.dim),
         );

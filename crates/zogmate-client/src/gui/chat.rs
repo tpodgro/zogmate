@@ -436,7 +436,7 @@ fn quote(ui: &mut egui::Ui, v: &ServerView, link: &MessageLink) -> egui::Respons
         }
         (true, None) if matches!(v.links.get(&link.id), Some(Some(None))) => (
             tr("Message introuvable").to_string(),
-            tr("Il a été supprimé, ou vous n'y avez pas accès.").to_string(),
+            tr("Il a été supprimé, ou tu n'y as pas accès.").to_string(),
         ),
         (true, None) => (tr("Lien vers un message").to_string(), "…".to_string()),
     };
@@ -630,7 +630,7 @@ impl App {
                             self.chat.highlight = Some((id, Instant::now(), false));
                         }
                         None => self.toast(
-                            tr("Ce message n'existe plus, ou vous n'y avez pas accès."),
+                            tr("Ce message n'existe plus, ou tu n'y as pas accès."),
                             true,
                         ),
                     }
@@ -758,7 +758,7 @@ impl App {
         let link = zogmate_proto::message_link(&address.replace(' ', "-"), &v.tag, id);
         self.ctx.copy_text(link);
         self.toast(
-            tr("Lien copié : collez-le dans un message pour citer celui-ci."),
+            tr("Lien copié : colle-le dans un message pour citer celui-ci."),
             false,
         );
     }
@@ -775,7 +775,7 @@ impl App {
         }
         if text.is_empty() && m.file.is_none() {
             self.toast(
-                tr("Un message ne peut pas être vide : supprimez-le plutôt."),
+                tr("Un message ne peut pas être vide : supprime-le plutôt."),
                 true,
             );
             return;
@@ -857,7 +857,7 @@ impl App {
                                                 .map(|c| c.topic.clone())
                                                 .unwrap_or_default();
                                             let what = if c == mine {
-                                                tr("Le canal où vous êtes")
+                                                tr("Le canal où tu es")
                                             } else {
                                                 tr("Canal lu sans y être")
                                             };
@@ -1138,7 +1138,7 @@ impl App {
                             let ltr = egui::Layout::left_to_right(egui::Align::Center);
                             ui.allocate_ui_with_layout(row, ltr, |ui| {
                                 ui.label(
-                                    RichText::new(tr("Vous lisez ce canal sans y être."))
+                                    RichText::new(tr("Tu lis ce canal sans y être."))
                                         .size(13.0)
                                         .color(p.dim),
                                 );
@@ -1182,18 +1182,21 @@ impl App {
                     ChatTab::Channel(c) => Some(ChatTarget::Channel(c)),
                 });
                 egui::Frame::new()
-                    .fill(p.raised)
-                    .corner_radius(12)
-                    .inner_margin(egui::Margin::symmetric(6, 5))
+                    .fill(p.rail)
+                    .corner_radius(20)
+                    .inner_margin(egui::Margin::symmetric(8, 6))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
+                            // Dans le panneau étroit, la mise en forme et l'heure d'envoi
+                            // passent dans le menu « + ».
+                            let tight = ui.available_width() < 420.0;
                             let can_upload = self
                                 .view
                                 .as_ref()
                                 .is_some_and(|v| v.may_at(v.tab, rights::UPLOAD));
                             let can_add = can_upload || card_target.is_some();
-                            if can_add {
+                            if can_add || tight {
                                 let r = icons::button_with(
                                     ui,
                                     icons::ADD,
@@ -1214,6 +1217,9 @@ impl App {
                                         pick_files = true;
                                         ui.close();
                                     }
+                                    if tight {
+                                        self.chat.next.items(ui);
+                                    }
                                     let Some(target) = &card_target else { return };
                                     if icons::item(ui, icons::POLL, tr("Créer un sondage"))
                                         .clicked()
@@ -1231,7 +1237,11 @@ impl App {
                             }
                             let area_max = (ui.ctx().screen_rect().height() * 0.35).max(80.0);
                             let area_max = self.chat.input_height.clamp(28.0, area_max);
-                            let tools_w = 34.0 * 4.0 + 18.0;
+                            let tools_w = if tight {
+                                34.0 * 2.0 + 10.0
+                            } else {
+                                34.0 * 4.0 + 18.0
+                            };
                             // Les émojis saisis s'affichent en couleur, comme dans les messages.
                             let font = egui::TextStyle::Body.resolve(ui.style());
                             let ink = ui.visuals().widgets.inactive.text_color();
@@ -1279,7 +1289,11 @@ impl App {
                                 emoji::paint_line(
                                     ui,
                                     at,
-                                    tr("Envoyer un message"),
+                                    if tight {
+                                        tr("Écrire un message")
+                                    } else {
+                                        tr("Envoyer un message")
+                                    },
                                     font,
                                     p.dim,
                                     area.width(),
@@ -1310,10 +1324,12 @@ impl App {
                                 self.settings.use_emoji(e);
                                 r.request_focus();
                             }
-                            super::style_bar::button(ui, &r, &mut self.chat_input, limit);
-                            self.chat.next.button(ui);
+                            if !tight {
+                                super::style_bar::button(ui, &r, &mut self.chat_input, limit);
+                                self.chat.next.button(ui);
+                            }
                             let ready = !self.chat_input.trim().is_empty();
-                            let color = if ready { p.accent } else { p.dim };
+                            let color = if ready { theme::ORANGE } else { p.dim };
                             if icons::button_with(
                                 ui,
                                 icons::SEND,
@@ -1357,7 +1373,7 @@ impl App {
             let lines = v.lines(v.tab);
             let empty_hint = match v.tab {
                 ChatTab::Server => tr(
-                    "Aucun message dans Global. Ce que vous écrivez ici est vu par tous les connectés au serveur.",
+                    "Aucun message dans Global. Ce que tu écris ici est vu par tous les connectés au serveur.",
                 ),
                 ChatTab::Dm(_) => tr("Aucun message privé pour l'instant."),
                 ChatTab::Channel(_) => tr("Aucun message pour l'instant. Dites bonjour !"),
@@ -1407,10 +1423,10 @@ impl App {
                         ui.label(icons::text_sized(icons::FORUM, "", 34.0, Some(p.hover)));
                         if alone {
                             ui.add_space(4.0);
-                            ui.label(bold(tr("Invitez vos amis"), 18.0));
+                            ui.label(bold(tr("Invite tes amis"), 18.0));
                             ui.label(
                                 RichText::new(tr(
-                                    "Vous êtes seul ici pour l'instant. Envoyez-leur l'invitation : ils n'ont qu'à la coller dans Zogmate.",
+                                    "Tu es seul ici pour l'instant. Envoie-leur l'invitation : ils n'ont qu'à la coller dans Zogmate.",
                                 ))
                                 .color(p.dim),
                             );
@@ -1430,14 +1446,14 @@ impl App {
                             invite = tinted(ui, can_invite, p.accent, b).clicked();
                             if can_invite && access == super::welcome::Access::Unknown {
                                 ui.label(
-                                    RichText::new(tr("Zogmate vérifie si vos amis peuvent entrer depuis Internet…"))
+                                    RichText::new(tr("Zogmate vérifie si tes amis peuvent entrer depuis Internet…"))
                                         .color(p.dim)
                                         .small(),
                                 );
                             }
                             if !can_invite {
                                 ui.label(
-                                    RichText::new(tr("Encore un instant : Zogmate cherche l'adresse à donner à vos amis."))
+                                    RichText::new(tr("Encore un instant : Zogmate cherche l'adresse à donner à tes amis."))
                                         .color(p.dim)
                                         .small(),
                                 );

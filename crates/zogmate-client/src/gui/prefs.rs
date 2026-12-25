@@ -38,7 +38,7 @@ fn sections() -> Vec<Section<'static>> {
                     PROFILE,
                     icons::PERSON,
                     tr("Mon profil"),
-                    tr("Votre image et votre texte, vus d'un clic sur votre nom"),
+                    tr("Ton image et ton texte, vus d'un clic sur ton nom"),
                 ),
                 page(
                     DEVICES,
@@ -55,19 +55,19 @@ fn sections() -> Vec<Section<'static>> {
                     VOICE,
                     icons::MIC,
                     tr("Voix et micro"),
-                    tr("Comment on vous entend, et comment vous entendez"),
+                    tr("Comment on t'entend et comment tu entends"),
                 ),
                 page(
                     SCREEN,
                     icons::SCREEN,
                     tr("Partage d'écran"),
-                    tr("La qualité de ce que vous partagez"),
+                    tr("La qualité de ce que tu partages"),
                 ),
                 page(
                     OVERLAY,
                     icons::MONITOR,
                     tr("Overlay"),
-                    tr("Qui parle, affiché par-dessus vos jeux"),
+                    tr("Qui parle, affiché par-dessus tes jeux"),
                 ),
             ],
         ),
@@ -79,7 +79,7 @@ fn sections() -> Vec<Section<'static>> {
                     CONTACTS,
                     icons::POKE,
                     tr("Pokes et appels"),
-                    tr("Qui peut vous déranger, et comment"),
+                    tr("Qui peut te déranger, et comment"),
                 ),
             ],
         ),
@@ -114,7 +114,7 @@ fn sections() -> Vec<Section<'static>> {
                     REPORT,
                     icons::INFO,
                     tr("Signaler un problème"),
-                    tr("Un rapport à relire, puis à transmettre vous-même"),
+                    tr("Un rapport à relire, puis à transmettre toi-même"),
                 ),
             ],
         ),
@@ -150,7 +150,10 @@ impl App {
             &mut tab,
             !self.keys.capturing(),
             None,
-            |ui, tab| self.prefs_page(ui, tab, &mut changed),
+            |ui, tab| match tab {
+                Some(tab) => self.prefs_page(ui, tab, &mut changed),
+                None => self.ui_desk_bar(ui),
+            },
         );
         self.settings_tab = tab;
         if changed.theme {
@@ -204,7 +207,7 @@ impl App {
                 let s = &mut self.settings;
                 form::group(ui, "", |ui| {
                     let heights = [(720, "720p"), (1080, "1080p"), (0, tr("Native"))];
-                    let hint = tr("Native : celle de votre écran, plus nette mais plus lourde");
+                    let hint = tr("Native : celle de ton écran, plus nette mais plus lourde");
                     changed.any |=
                         form::pick(ui, tr("Résolution"), hint, &mut s.share_height, &heights);
                     let rates = [
@@ -307,7 +310,7 @@ impl App {
                 let label = tr("Quand j'ai coupé le son");
                 changed.any |= form::toggle(ui, &mut s.quiet_deaf, label, "");
                 let label = tr("Quand je partage mon écran");
-                let hint = tr("Vos spectateurs ne les entendent pas non plus");
+                let hint = tr("Tes spectateurs ne les entendent pas non plus");
                 changed.any |= form::toggle(ui, &mut s.quiet_live, label, hint);
                 if cfg!(windows) {
                     let label = tr("Quand une application est en plein écran");
@@ -317,7 +320,7 @@ impl App {
             });
             form::note(
                 ui,
-                tr("Couper ou rouvrir votre micro et votre son garde sa confirmation sonore."),
+                tr("Couper ou rouvrir ton micro et ton son garde sa confirmation sonore."),
             );
         });
         ui.add_space(8.0);
@@ -364,7 +367,7 @@ impl App {
                 (TransmitMode::PushToTalk, tr("Avec une touche")),
                 (TransmitMode::Continuous, tr("Toujours")),
             ];
-            let hint = tr("Entendez-vous en direct et ajustez l'activation de votre voix");
+            let hint = tr("Écoute-toi en direct et ajuste l'activation de ta voix");
             calibrate |= form::row(ui, tr("Test et réglage du micro"), hint, 160.0, |ui| {
                 ui.button(tr("Régler mon micro")).clicked()
             });
@@ -381,7 +384,7 @@ impl App {
                 let level = self.controls.input_level_db.load(Ordering::Relaxed) as f32;
                 let open = self.controls.transmitting.load(Ordering::Relaxed);
                 let used = s.gate != Gate::Voice;
-                let hint = tr("Glissez le repère. Le niveau s'affiche une fois connecté");
+                let hint = tr("Glisse le repère. Le niveau s'affiche une fois connecté");
                 changed.any |= form::row(ui, tr("Seuil de déclenchement"), hint, 270.0, |ui| {
                     calibrate::threshold(ui, &mut s.vad_db, level, open, used, 262.0)
                 });
@@ -392,11 +395,11 @@ impl App {
                 ui,
                 &mut s.denoise,
                 tr("Éliminer le bruit de fond"),
-                tr("Ventilateur, souffle, rue. Calculé sur votre PC"),
+                tr("Ventilateur, souffle, rue. Calculé sur ton PC"),
             );
             if s.denoise {
                 let slider = egui::Slider::new(&mut s.denoise_level, 10..=100).suffix(" %");
-                let hint = tr("À baisser si votre voix paraît étouffée");
+                let hint = tr("À baisser si ta voix paraît étouffée");
                 changed.any |= form::slide(ui, tr("Force"), hint, slider);
             }
             changed.any |= form::toggle(ui, &mut s.typing, tr("Atténuer la frappe au clavier"), "");
@@ -404,13 +407,13 @@ impl App {
                 ui,
                 &mut s.echo,
                 tr("Annuler l'écho"),
-                tr("Retire de votre micro les voix que jouent vos haut-parleurs"),
+                tr("Retire de ton micro les voix que jouent tes haut-parleurs"),
             );
             changed.any |= form::toggle(
                 ui,
                 &mut s.duck,
                 tr("Baisser les autres quand je parle"),
-                tr("Utile sur haut-parleurs, si on s'entend encore chez vous"),
+                tr("Utile sur haut-parleurs, si on s'entend encore chez toi"),
             );
             if s.duck {
                 let slider = egui::Slider::new(&mut s.duck_db, 3..=30).suffix(tr(" dB"));
@@ -476,10 +479,10 @@ impl App {
                 zogmate_client::giphy::key(&s.giphy_key),
                 s.giphy_key.trim().is_empty(),
             ) {
-                (Some(_), true) => tr("Zogmate en fournit une : laissez vide"),
-                (Some(_), false) => tr("Votre clé est utilisée"),
+                (Some(_), true) => tr("Zogmate en fournit une : laisse vide"),
+                (Some(_), false) => tr("Ta clé est utilisée"),
                 (None, true) => {
-                    tr("Aucune clé : collez la vôtre, gratuite sur developers.giphy.com")
+                    tr("Aucune clé : colle la tienne, gratuite sur developers.giphy.com")
                 }
                 (None, false) => tr("Cette clé n'est pas valide"),
             };
@@ -498,7 +501,7 @@ impl App {
                 ui,
                 &mut s.accept_pokes,
                 tr("Accepter les pokes"),
-                tr("Sinon, personne ne peut vous poker"),
+                tr("Sinon, personne ne peut te poker"),
             );
             ui.add_enabled_ui(s.accept_pokes, |ui| {
                 changed.any |= form::toggle(
@@ -511,7 +514,7 @@ impl App {
                     ui,
                     &mut s.poke_speech,
                     tr("Lire à voix haute le message d'un poke"),
-                    tr("Quand celui qui vous poke l'a demandé"),
+                    tr("Quand celui qui te poke l'a demandé"),
                 );
             });
         });
@@ -522,7 +525,7 @@ impl App {
                 &mut s.direct_calls,
                 tr("Appels directs entre amis"),
                 tr(
-                    "Sans serveur, d'un PC à l'autre, chiffrés de bout en bout. Seuls vos amis peuvent appeler.",
+                    "Sans serveur, d'un PC à l'autre, chiffrés de bout en bout. Seuls tes amis peuvent appeler.",
                 ),
             );
         });
@@ -591,8 +594,6 @@ fn theme_card(
         theme::bold_font(14.0),
         if on { p.strong } else { p.text },
     );
-    r.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, name)
-    });
+    r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, name));
     r
 }

@@ -368,7 +368,7 @@ impl App {
                                 14.0,
                             ));
                             ui.label(
-                                RichText::new(tf!("Vous avez la version {}.", update::CURRENT))
+                                RichText::new(tf!("Tu as la version {}.", update::CURRENT))
                                     .color(p.text),
                             );
                         }
@@ -409,7 +409,7 @@ impl App {
                     }
                     State::Ready(release, _) => {
                         ui.label(bold(tf!("Zogmate {} est prêt.", release.version), 14.0));
-                        let text = tr("Il s'installera dès que vous aurez terminé.");
+                        let text = tr("Il s'installera dès que tu auras terminé.");
                         ui.label(RichText::new(text).color(p.text));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let text = RichText::new(tr("Redémarrer maintenant"));
@@ -568,7 +568,7 @@ impl App {
                         let seconds = left.as_secs() + 1;
                         ui.label(if self.view.is_some() {
                             tf!(
-                                "Redémarrage dans {} s. Vous reviendrez dans le même canal.",
+                                "Redémarrage dans {} s. Tu reviendras dans le même canal.",
                                 seconds
                             )
                         } else {

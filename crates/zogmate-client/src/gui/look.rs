@@ -304,7 +304,7 @@ impl App {
         let look = &mut self.settings.look;
         let mut changed = false;
         form::group(ui, tr("Mon apparence"), |ui| {
-            let hint = tr("Dans le tchat et sur votre profil, pour tout le monde");
+            let hint = tr("Dans le tchat et sur ton profil, pour tout le monde");
             form::row(ui, tr("Couleur de mon pseudo"), hint, 330.0, |ui| {
                 changed |= color_choice(ui, &mut look.name, super::name_color(&nick));
                 let shown = name_color(&nick, Some(look));
@@ -318,7 +318,8 @@ impl App {
         ui.label(theme::title(tr("Ma flamme")));
         ui.horizontal(|ui| {
             for c in FLAMES {
-                let (rect, r) = ui.allocate_exact_size(egui::Vec2::splat(44.0), egui::Sense::click());
+                let (rect, r) =
+                    ui.allocate_exact_size(egui::Vec2::splat(44.0), egui::Sense::click());
                 let now = badge_color(&nick, Some(look)) == c;
                 ui.painter().circle_filled(rect.center(), 15.0, c);
                 if now || r.hovered() {
@@ -337,7 +338,8 @@ impl App {
         let own = Form::natural(&self.my_identity);
         ui.horizontal_wrapped(|ui| {
             for n in 1..=zogmate_proto::SHAPES {
-                let (rect, r) = ui.allocate_exact_size(egui::vec2(82.0, 96.0), egui::Sense::click());
+                let (rect, r) =
+                    ui.allocate_exact_size(egui::vec2(82.0, 96.0), egui::Sense::click());
                 let on = n == if shape == 0 { own } else { shape };
                 let fill = if on || r.hovered() { p.hover } else { p.raised };
                 ui.painter().rect_filled(rect, 12.0, fill);

@@ -246,50 +246,68 @@ impl Composer {
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
                 ui.set_width(268.0);
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                let m = &mut self.marks;
-                let tip = tr(
-                    "Le texte est chiffré, l'image ou la vidéo floutée, jusqu'à ce qu'on clique sur l'œil",
-                );
-                if icons::check(ui, icons::EYE, tr("Contenu sensible"), m.sensitive)
-                    .on_hover_text(tip)
+                self.items(ui);
+            });
+    }
+
+    /// Les mêmes choix, dans un menu déjà ouvert.
+    pub fn items(&mut self, ui: &mut egui::Ui) {
+        let p = pal();
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        let m = &mut self.marks;
+        let tip = tr(
+            "Le texte est chiffré, l'image ou la vidéo floutée, jusqu'à ce qu'on clique sur l'œil",
+        );
+        if icons::check(ui, icons::EYE, tr("Contenu sensible"), m.sensitive)
+            .on_hover_text(tip)
+            .clicked()
+        {
+            m.sensitive = !m.sensitive;
+        }
+        ui.separator();
+        ui.label(
+            RichText::new(tr("Effacer le message après"))
+                .color(p.dim)
+                .small(),
+        );
+        if icons::check(ui, icons::FORUM, tr("Jamais"), m.lifetime == 0).clicked() {
+            m.lifetime = 0;
+        }
+        ui.style_mut().wrap_mode = None;
+        ui.horizontal_wrapped(|ui| {
+            for secs in LIFETIMES {
+                if ui
+                    .selectable_label(m.lifetime == secs, human(secs))
                     .clicked()
                 {
-                    m.sensitive = !m.sensitive;
+                    m.lifetime = secs;
                 }
-                ui.separator();
-                ui.label(RichText::new(tr("Effacer le message après")).color(p.dim).small());
-                if icons::check(ui, icons::FORUM, tr("Jamais"), m.lifetime == 0).clicked() {
-                    m.lifetime = 0;
-                }
-                ui.style_mut().wrap_mode = None;
-                ui.horizontal_wrapped(|ui| {
-                    for secs in LIFETIMES {
-                        if ui.selectable_label(m.lifetime == secs, human(secs)).clicked() {
-                            m.lifetime = secs;
-                        }
-                    }
-                });
-                ui.horizontal(|ui| {
-                    let (n, unit) = &mut self.custom;
-                    if *unit == 0 {
-                        (*n, *unit) = (30, 60);
-                    }
-                    ui.label(tr("Autre durée :"));
-                    let max = MAX_LIFETIME / *unit;
-                    let mut changed = ui
-                        .add(egui::DragValue::new(n).range(1..=max).speed(0.2))
-                        .changed();
-                    let units = [(1, tr("s")), (60, tr("min")), (3600, tr("h")), (86_400, tr("j"))];
-                    for (secs, name) in units {
-                        changed |= ui.selectable_value(unit, secs, name).changed();
-                    }
-                    changed |= ui.button("OK").clicked();
-                    if changed {
-                        m.lifetime = (*n * *unit).clamp(1, MAX_LIFETIME);
-                    }
-                });
-            });
+            }
+        });
+        ui.horizontal(|ui| {
+            let (n, unit) = &mut self.custom;
+            if *unit == 0 {
+                (*n, *unit) = (30, 60);
+            }
+            ui.label(tr("Autre durée :"));
+            let max = MAX_LIFETIME / *unit;
+            let mut changed = ui
+                .add(egui::DragValue::new(n).range(1..=max).speed(0.2))
+                .changed();
+            let units = [
+                (1, tr("s")),
+                (60, tr("min")),
+                (3600, tr("h")),
+                (86_400, tr("j")),
+            ];
+            for (secs, name) in units {
+                changed |= ui.selectable_value(unit, secs, name).changed();
+            }
+            changed |= ui.button("OK").clicked();
+            if changed {
+                m.lifetime = (*n * *unit).clamp(1, MAX_LIFETIME);
+            }
+        });
     }
 
     /// Rappel au-dessus de la zone de saisie, tant qu'un mode est actif.
