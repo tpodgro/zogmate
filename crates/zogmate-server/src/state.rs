@@ -159,6 +159,8 @@ const V18: u32 = 18;
 const V19: u32 = 19;
 /// Protocole de la recherche, de l'historique à la demande et du H.264.
 const V20: u32 = 20;
+/// Protocole des silhouettes et des lieux.
+const V21: u32 = 21;
 
 /// Qui voit un message.
 enum Seen {
@@ -197,6 +199,8 @@ struct Channel {
     banner: Option<Banner>,
     /// Description, affichée à côté du tchat.
     about: String,
+    /// Lieu où l'on se retrouve (0 = automatique).
+    place: u8,
     /// « Ne pas déranger » : pas de poke venu d'un autre canal.
     quiet: bool,
     /// Verrouillé : les seuls rôles qui peuvent entrer, avec les
@@ -389,6 +393,7 @@ impl Server {
                         text_only: ch.text_only,
                         banner: ch.banner.clone(),
                         about: ch.about.clone(),
+                        place: ch.place,
                         quiet: ch.quiet,
                         lock: ch.lock.clone(),
                         no_text: ch.no_text,
@@ -438,6 +443,7 @@ impl Server {
                     text_only: ch.text_only,
                     banner: None,
                     about: String::new(),
+                    place: 0,
                     quiet: false,
                     lock: None,
                     no_text: false,
@@ -479,6 +485,7 @@ impl Server {
                     text_only: false,
                     banner: None,
                     about: String::new(),
+                    place: 0,
                     quiet: false,
                     lock: None,
                     no_text: false,
@@ -884,6 +891,50 @@ impl Server {
         Ok(())
     }
 
+    /// Change ma silhouette.
+    pub fn set_shape(&self, id: ClientId, shape: u8) -> Res {
+        if shape > zogmate_proto::SHAPES {
+            return Err("cette silhouette n'existe pas".into());
+        }
+        let mut st = self.lock();
+        let Some(c) = st.clients.get_mut(&id) else {
+            return Ok(());
+        };
+        Self::take_chat_token(c)?;
+        let identity = c.info.identity.clone();
+        if st.store.set_shape(&identity, shape) {
+            Self::broadcast_since(&st, V21, &ServerMsg::Shapes(vec![(identity, shape)]));
+        }
+        Ok(())
+    }
+
+    /// Change le lieu d'un canal.
+    pub fn set_place(&self, actor: ClientId, channel: ChannelId, place: u8) -> Res {
+        if place > zogmate_proto::PLACES {
+            return Err("ce lieu n'existe pas".into());
+        }
+        let mut st = self.lock();
+        st.check_manager(actor, channel)?;
+        let Some(ch) = st.channels.get_mut(&channel) else {
+            return Ok(());
+        };
+        if ch.place == place {
+            return Ok(());
+        }
+        ch.place = place;
+        let permanent = ch.info.permanent;
+        Self::broadcast_since(&st, V21, &Self::places_msg(&st));
+        if permanent {
+            Self::save_layout_locked(&mut st);
+        }
+        Ok(())
+    }
+
+    fn places_msg(st: &Inner) -> ServerMsg {
+        let chosen = st.channels.values().filter(|c| c.place != 0);
+        ServerMsg::Places(chosen.map(|c| (c.info.id, c.place)).collect())
+    }
+
     /// Change ma chaîne Twitch.
     pub fn set_twitch(&self, id: ClientId, text: &str) -> Res {
         let channel = match text.trim() {
@@ -1284,6 +1335,13 @@ impl Server {
             // Même vide, elle dit que ce serveur connaît Twitch.
             out.push(ServerMsg::TwitchLive(st.twitch_live.clone()));
             out.extend(links.chunks(200).map(|l| ServerMsg::Twitch(l.to_vec())));
+        }
+        if protocol >= V21 {
+            // Même vide, elle dit que ce serveur connaît les lieux.
+            out.push(Self::places_msg(&st));
+            let shapes: Vec<(String, u8)> =
+                st.store.shapes().map(|(i, s)| (i.to_string(), s)).collect();
+            out.extend(shapes.chunks(500).map(|l| ServerMsg::Shapes(l.to_vec())));
         }
         // En dernier : le client sait alors tout du serveur.
         out.push(ServerMsg::Described { reserved: [0; 2] });
@@ -1990,6 +2048,7 @@ impl Server {
                 text_only,
                 banner: None,
                 about: String::new(),
+                    place: 0,
                 quiet: false,
                 lock: None,
                 no_text: false,
@@ -2110,6 +2169,7 @@ impl Server {
                     text_only: ch.text_only,
                     banner: ch.banner.clone(),
                     about: ch.about.clone(),
+                        place: ch.place,
                     quiet: ch.quiet,
                     lock: ch.lock.clone(),
                     no_text: ch.no_text,

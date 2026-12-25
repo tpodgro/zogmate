@@ -5,7 +5,7 @@ use super::form;
 use super::i18n::{te, tr};
 use super::theme::{bold, pal};
 use super::{App, tinted};
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -386,7 +386,7 @@ impl App {
                                 ui,
                                 true,
                                 p.accent,
-                                egui::Button::new(RichText::new(label).color(Color32::WHITE)),
+                                egui::Button::new(RichText::new(label).color(super::theme::INK)),
                             )
                             .clicked();
                             if clicked {
@@ -413,7 +413,7 @@ impl App {
                         ui.label(RichText::new(text).color(p.text));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let text = RichText::new(tr("Redémarrer maintenant"));
-                            let button = egui::Button::new(text.color(Color32::WHITE));
+                            let button = egui::Button::new(text.color(super::theme::INK));
                             now = tinted(ui, true, p.accent, button).clicked();
                         });
                     }
@@ -578,7 +578,7 @@ impl App {
                         ui.add(egui::ProgressBar::new(part).desired_height(5.0));
                         let row = egui::Layout::right_to_left(egui::Align::Center);
                         ui.allocate_ui_with_layout(egui::vec2(400.0, 32.0), row, |ui| {
-                            let text = RichText::new(tr("Maintenant")).color(Color32::WHITE);
+                            let text = RichText::new(tr("Maintenant")).color(super::theme::INK);
                             now = tinted(ui, true, p.accent, egui::Button::new(text)).clicked();
                             later = ui.button(tr("Plus tard")).clicked();
                         });

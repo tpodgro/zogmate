@@ -18,6 +18,8 @@ mod chat;
 mod emoji;
 #[path = "gui/extras.rs"]
 mod extras;
+#[path = "gui/flame.rs"]
+mod flame;
 #[path = "gui/follow.rs"]
 mod follow;
 #[path = "gui/form.rs"]
@@ -34,6 +36,8 @@ mod host_ui;
 mod icons;
 #[path = "gui/keys.rs"]
 mod keys;
+#[path = "gui/lobby.rs"]
+mod lobby;
 #[path = "gui/look.rs"]
 mod look;
 #[path = "gui/marks.rs"]
@@ -236,6 +240,9 @@ struct ServerView {
     profiles: HashMap<String, zogmate_proto::Profile>,
     /// Apparences choisies, si le serveur connaît le protocole 17.
     looks: Option<HashMap<String, zogmate_proto::Look>>,
+    /// Silhouettes et lieux choisis, si le serveur connaît le protocole 21.
+    shapes: HashMap<String, u8>,
+    places: Option<HashMap<ChannelId, u8>>,
     /// Partages qui emportent les voix de leur canal, si le serveur connaît le
     /// protocole 18.
     voiced: Option<HashSet<ClientId>>,
@@ -318,6 +325,12 @@ impl ServerView {
             .collect();
         names.sort_by_key(|n| n.to_lowercase());
         Some(names)
+    }
+
+    /// Messages pas encore lus, tous fils confondus.
+    fn unread(&self) -> u32 {
+        let logs = self.logs.values().map(|l| l.unread);
+        self.server_unread + logs.sum::<u32>() + self.dms.values().map(|d| d.unread).sum::<u32>()
     }
 
     fn my(&self) -> Option<&ClientInfo> {
@@ -584,6 +597,7 @@ struct App {
     video: Option<player::VideoUi>,
     /// Partages d'écran regardés et choix de ce qu'on partage.
     stage: stage::Stage,
+    lobby: lobby::Lobby,
     twitch: twitch::Twitch,
     /// Appairage et synchronisation des appareils du compte.
     account: account_ui::AccountUi,
@@ -755,6 +769,7 @@ impl App {
             extras: extras::Extras::default(),
             calls: calls::Calls::default(),
             video: None,
+            lobby: lobby::Lobby::default(),
             stage: Default::default(),
             twitch: Default::default(),
             account: Default::default(),
@@ -1227,6 +1242,8 @@ impl App {
                 afk: (0, None),
                 profiles: HashMap::new(),
                 looks: None,
+                shapes: HashMap::new(),
+                places: None,
                 voiced: None,
                 twitch: None,
                 twitch_live: Vec::new(),
@@ -1423,6 +1440,16 @@ impl App {
                     }
                 }
             }
+            ServerMsg::Shapes(list) => {
+                for (identity, shape) in list {
+                    if shape == 0 {
+                        v.shapes.remove(&identity);
+                    } else {
+                        v.shapes.insert(identity, shape);
+                    }
+                }
+            }
+            ServerMsg::Places(list) => v.places = Some(list.into_iter().collect()),
             ServerMsg::ScreenEnded { sharer } => {
                 v.watching.remove(&sharer);
                 self.textures.remove(&sharer);
@@ -1624,6 +1651,9 @@ impl App {
                     }
                 }
                 let mine = m.from == v.me;
+                if matches!(m.target, ChatTarget::Channel(c) if c == v.my_channel()) {
+                    self.lobby.say(m.from, &m.text);
+                }
                 // Tagué : un son à part, même si le message est sous mes yeux.
                 let tagged = !mine && v.mentions_me(&m.text);
                 if tagged {
@@ -1756,6 +1786,7 @@ impl App {
                     && !controls.blocked(from).0
                 {
                     poke = Some((c.nickname.clone(), message, voice));
+                    self.lobby.poke(v.me);
                 }
             }
             ServerMsg::FriendRequest { from, rendezvous } => {
@@ -2240,6 +2271,7 @@ impl eframe::App for App {
         self.profile_tick();
         self.volumes_tick(ctx);
         self.look_tick(ctx);
+        theme::follow_system(ctx, &self.settings.theme);
 
         self.keys_tick(ctx);
         self.overlay_tick(ctx);
@@ -2319,6 +2351,7 @@ impl eframe::App for App {
         self.ui_toasts(ctx);
         self.ui_drop_overlay(ctx);
         self.twitch_tick();
+        self.lobby.sweep();
     }
 }
 
@@ -2446,10 +2479,10 @@ impl App {
                             }
                             let (rect, r) = ui
                                 .allocate_exact_size(egui::vec2(66.0, 46.0), egui::Sense::click());
-                            let fill = if r.hovered() { p.green } else { p.raised };
+                            let fill = if r.hovered() { theme::ORANGE } else { p.raised };
                             ui.painter().circle_filled(rect.center(), 22.0, fill);
                             // Croix dessinée (et non le caractère « + ») : centrée au pixel.
-                            let ink = if r.hovered() { Color32::WHITE } else { p.green };
+                            let ink = if r.hovered() { theme::INK } else { p.text };
                             let c = rect.center();
                             for size in [egui::vec2(16.0, 2.0), egui::vec2(2.0, 16.0)] {
                                 ui.painter().rect_filled(
@@ -2506,7 +2539,7 @@ impl App {
                         icons::SERVER,
                         rect.center(),
                         23.0,
-                        if lit { Color32::WHITE } else { p.accent },
+                        if lit { theme::INK } else { p.text },
                     );
                     if hosting {
                         rail_badge(ui, rect.center() + egui::vec2(16.0, 16.0), "", p.green);
@@ -2678,7 +2711,7 @@ impl App {
                                     ui.horizontal(|ui| {
                                         let label = if self.connecting { tr("Connexion…") } else { tr("Se connecter") };
                                         let button = egui::Button::new(
-                                            RichText::new(label).color(Color32::WHITE).size(15.0),
+                                            RichText::new(label).color(theme::INK).size(15.0),
                                         )
                                         .min_size(egui::vec2(170.0, 36.0));
                                         if tinted(ui, true, p.accent, button).clicked() {
@@ -2767,7 +2800,7 @@ impl App {
                                                     let here = current.as_ref() == Some(&b.address);
                                                     let label = if here { tr("Revenir") } else { tr("Rejoindre") };
                                                     let b1 = egui::Button::new(
-                                                        RichText::new(label).color(Color32::WHITE),
+                                                        RichText::new(label).color(theme::INK),
                                                     );
                                                     if tinted(ui, here || !self.connecting, p.accent, b1).clicked() {
                                                         join = Some(i);
@@ -2869,19 +2902,189 @@ impl App {
 
     fn ui_main(&mut self, ctx: &egui::Context) {
         self.ui_tree(ctx);
-        if self.side_open() {
-            self.ui_members(ctx);
+        let p = pal();
+        // Un canal textuel prend le centre : inutile de montrer deux fois son tchat.
+        let lobby = self.lobby_open();
+        let side = self.side_open() && (lobby || self.settings.side_tab != 0);
+        // Fenêtre étroite : le panneau de droite prend toute la place du centre.
+        let alone = side && self.narrow;
+        if side && !alone {
+            let spare = ctx.screen_rect().width() - 66.0 - 270.0 - 380.0;
+            egui::SidePanel::right("panneau")
+                .resizable(true)
+                .default_width(300.0)
+                .width_range(280.0..=spare.clamp(280.0, 560.0))
+                .show_separator_line(false)
+                .frame(egui::Frame::new().fill(p.panel))
+                .show(ctx, |ui| self.ui_side(ui));
         }
+        let mut actions: Vec<Action> = Vec::new();
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::new()
-                    .fill(pal().chat)
-                    .inner_margin(egui::Margin::symmetric(14, 8)),
-            )
+            .frame(egui::Frame::new().fill(p.chat))
             .show(ctx, |ui| {
-                self.ui_share_preview(ui);
-                self.ui_chat(ui);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                self.ui_head(ui);
+                if alone {
+                    self.ui_side(ui);
+                    return;
+                }
+                let pad = egui::Margin::symmetric(14, 0);
+                egui::Frame::new().inner_margin(pad).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    self.ui_share_preview(ui);
+                });
+                if !lobby {
+                    let pad = egui::Margin::symmetric(14, 4);
+                    egui::Frame::new().inner_margin(pad).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 6.0;
+                        self.ui_chat(ui);
+                    });
+                } else if self.stage_open() {
+                    self.ui_stage_center(ui, &mut actions);
+                } else {
+                    self.ui_lobby(ui, &mut actions);
+                }
             });
+        for a in actions {
+            self.apply_ctx(ctx, a);
+        }
+    }
+
+    /// Bandeau du centre : le canal, qui y est, et les panneaux.
+    fn ui_head(&mut self, ui: &mut egui::Ui) {
+        let p = pal();
+        let Some(v) = &self.view else { return };
+        let id = match v.tab {
+            ChatTab::Channel(c) if v.text_only(c) => c,
+            _ => v.my_channel(),
+        };
+        let text_only = v.text_only(id);
+        let name = v.channel_name(id);
+        let topic = v.channels.get(&id).map_or("", |c| c.topic.as_str());
+        let count = v.clients.values().filter(|c| c.channel == id).count();
+        let mut sub = if text_only {
+            tr("Canal textuel").to_string()
+        } else if count > 1 {
+            tf!("{} personnes", count)
+        } else {
+            tr("Toi seulement").to_string()
+        };
+        if !topic.is_empty() {
+            sub = if text_only {
+                topic.to_string()
+            } else {
+                format!("{sub}, {topic}")
+            };
+        }
+        let unread = v.unread();
+        let open = self.side_open();
+        let tab = self.settings.side_tab;
+        let mut toggle = false;
+        let mut whole = false;
+        let size = egui::vec2(ui.available_width(), 60.0);
+        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let y = rect.center().y;
+        let icon = if text_only { icons::TAG } else { icons::VOLUME };
+        let at = egui::pos2(rect.left() + 28.0, y);
+        icons::paint(ui.painter(), icon, at, 24.0, theme::ORANGE);
+        let room = rect.width() - 170.0;
+        let left = rect.left() + 50.0;
+        let font = theme::title_font(17.0);
+        emoji::paint_line(ui, egui::pos2(left, y - 9.0), &name, font, p.strong, room);
+        let font = egui::FontId::proportional(13.0);
+        emoji::paint_line(ui, egui::pos2(left, y + 11.0), &sub, font, p.dim, room);
+        let tools = rect.with_min_x(rect.right() - 110.0).shrink2(egui::vec2(12.0, 8.0));
+        let place = egui::Layout::right_to_left(egui::Align::Center);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(tools).layout(place), |ui| {
+            let full = ui.input(|i| i.viewport().fullscreen == Some(true));
+            let (icon, tip) = if full {
+                (icons::FULLSCREEN_EXIT, tr("Quitter le plein écran"))
+            } else {
+                (icons::FULLSCREEN, tr("Plein écran"))
+            };
+            whole = icons::button_with(ui, icon, tip, 40.0, None, full).clicked();
+            let tip = if open {
+                tr("Fermer le panneau")
+            } else {
+                tr("Ouvrir le tchat")
+            };
+            let on = open && (tab == 0 || !text_only);
+            let r = icons::button_with(ui, icons::FORUM, tip, 40.0, None, on);
+            if unread > 0 && !open {
+                let at = r.rect.right_top() + egui::vec2(-7.0, 8.0);
+                rail_badge(ui, at, &unread.min(99).to_string(), p.accent);
+            }
+            toggle = r.clicked();
+            if whole {
+                let now = egui::ViewportCommand::Fullscreen(!full);
+                ui.ctx().send_viewport_cmd(now);
+            }
+        });
+        if toggle {
+            self.set_side_open(!open);
+            self.settings.save();
+        }
+    }
+
+    /// Panneau de droite : le tchat, les membres ou les infos.
+    fn ui_side(&mut self, ui: &mut egui::Ui) {
+        let p = pal();
+        let mut tab = self.settings.side_tab;
+        let mut close = false;
+        let mut find = false;
+        let can_search = self.view.as_ref().is_some_and(|v| v.can_search);
+        let unread = self.view.as_ref().map_or(0, ServerView::unread);
+        let row = egui::vec2(ui.available_width(), 48.0);
+        let line = egui::Layout::left_to_right(egui::Align::Center);
+        ui.allocate_ui_with_layout(row, line, |ui| {
+            ui.set_height(48.0);
+            ui.add_space(8.0);
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (n, icon, tip) in [
+                (0, icons::FORUM, tr("Tchat")),
+                (1, icons::PEOPLE, tr("Membres")),
+                (2, icons::INFO, tr("Infos du canal")),
+            ] {
+                let r = icons::button_with(ui, icon, tip, 38.0, None, tab == n);
+                if n == 0 && unread > 0 && tab != 0 {
+                    let at = r.rect.right_top() + egui::vec2(-6.0, 7.0);
+                    rail_badge(ui, at, &unread.min(99).to_string(), p.accent);
+                }
+                if r.clicked() {
+                    tab = n;
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(8.0);
+                close = icons::button_with(ui, icons::CLOSE, tr("Fermer"), 38.0, None, false)
+                    .clicked();
+                if can_search {
+                    let tip = tr("Chercher un message (Ctrl+F)");
+                    find = icons::button_with(ui, icons::SEARCH, tip, 38.0, None, false).clicked();
+                }
+            });
+        });
+        if tab != self.settings.side_tab {
+            self.settings.side_tab = tab;
+            self.settings.save();
+        }
+        if close {
+            self.set_side_open(false);
+            self.settings.save();
+        }
+        let shortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::F);
+        if find || ui.input_mut(|i| i.consume_shortcut(&shortcut)) {
+            self.open_finder();
+        }
+        let pad = egui::Margin::symmetric(10, 0);
+        egui::Frame::new().inner_margin(pad).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            if self.settings.side_tab == 0 {
+                self.ui_chat(ui);
+            } else {
+                self.ui_members(ui);
+            }
+        });
     }
 
     /// Adresse à donner pour rejoindre le serveur courant. Sur celui que
@@ -3438,8 +3641,9 @@ impl App {
     }
 
     /// Panneau de droite : description de ce qu'on lit, ou membres par rôle.
-    fn ui_members(&mut self, ctx: &egui::Context) {
+    fn ui_members(&mut self, ui: &mut egui::Ui) {
         let p = pal();
+        let ctx = ui.ctx().clone();
         let mut actions: Vec<Action> = Vec::new();
         let mut edit = false;
         let friends: HashSet<String> = self
@@ -3448,89 +3652,76 @@ impl App {
             .iter()
             .map(|f| f.identity.clone())
             .collect();
-        let spare = (ctx.screen_rect().width() - 66.0 - 360.0).max(420.0);
-        egui::SidePanel::right("people")
-            .resizable(true)
-            .default_width(236.0)
-            .width_range(200.0..=(spare - 220.0).clamp(200.0, 380.0))
-            .show_separator_line(false)
-            .frame(
-                egui::Frame::new()
-                    .fill(p.panel)
-                    .inner_margin(egui::Margin::symmetric(10, 10)),
-            )
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        if self.settings.side_info {
-                            self.ui_info(ui, &mut actions, &mut edit);
-                            return;
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if self.settings.side_tab == 2 {
+                    self.ui_info(ui, &mut actions, &mut edit);
+                    return;
+                }
+                ui.spacing_mut().item_spacing.y = 2.0;
+                let Some(v) = &self.view else { return };
+                for role in v.role_order() {
+                    let mut list: Vec<&ClientInfo> =
+                        v.clients.values().filter(|c| v.key_of(c) == role).collect();
+                    if list.is_empty() {
+                        continue;
+                    }
+                    list.sort_by_key(|c| c.nickname.to_lowercase());
+                    ui.add_space(6.0);
+                    let head =
+                        format!("{} · {}", v.role_name(role).to_uppercase(), list.len());
+                    let plain = role == 0;
+                    let ink = if plain { p.text } else { v.role_color(role) };
+                    let tone = if plain { p.dim } else { ink };
+                    let font = egui::FontId::proportional(11.5);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        let icon = v.role_icon(role);
+                        if icon != look::RoleIcon::None {
+                            let size = egui::Vec2::splat(15.0);
+                            let (r, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                            icon.paint(ui, r.center(), 15.0, tone);
                         }
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        let Some(v) = &self.view else { return };
-                        for role in v.role_order() {
-                            let mut list: Vec<&ClientInfo> =
-                                v.clients.values().filter(|c| v.key_of(c) == role).collect();
-                            if list.is_empty() {
-                                continue;
-                            }
-                            list.sort_by_key(|c| c.nickname.to_lowercase());
-                            ui.add_space(6.0);
-                            let head =
-                                format!("{} · {}", v.role_name(role).to_uppercase(), list.len());
-                            let plain = role == 0;
-                            let ink = if plain { p.text } else { v.role_color(role) };
-                            let tone = if plain { p.dim } else { ink };
-                            let font = egui::FontId::proportional(11.5);
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 5.0;
-                                let icon = v.role_icon(role);
-                                if icon != look::RoleIcon::None {
-                                    let size = egui::Vec2::splat(15.0);
-                                    let (r, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                                    icon.paint(ui, r.center(), 15.0, tone);
-                                }
-                                emoji::line(ui, &head, font, tone, egui::Sense::hover());
-                            });
-                            for c in list {
-                                let sub = v.channel_name(c.channel);
-                                let r = person_row(
-                                    ui,
-                                    &c.nickname,
-                                    v.face(&c.identity),
-                                    ink,
-                                    &sub,
-                                    friends.contains(&c.identity),
-                                    Some(true),
-                                );
-                                if c.id == v.me || can_move(v, c) {
-                                    r.dnd_set_drag_payload(DragUser(c.id));
-                                }
-                                if r.double_clicked() && c.id != v.me {
-                                    actions.push(Action::OpenDm(c.id));
-                                } else if r.clicked() {
-                                    actions.push(Action::Card(profile::Card {
-                                        identity: c.identity.clone(),
-                                        name: c.nickname.clone(),
-                                        anchor: r.rect,
-                                    }));
-                                }
-                                if c.id != v.me {
-                                    r.context_menu(|ui| {
-                                        user_menu(ui, v, c, &self.controls, &friends, &mut actions)
-                                    });
-                                }
-                            }
-                        }
+                        emoji::line(ui, &head, font, tone, egui::Sense::hover());
                     });
+                    for c in list {
+                        let sub = v.channel_name(c.channel);
+                        let r = person_row(
+                            ui,
+                            &c.nickname,
+                            v.face(&c.identity),
+                            ink,
+                            &sub,
+                            friends.contains(&c.identity),
+                            Some(true),
+                        );
+                        if c.id == v.me || can_move(v, c) {
+                            r.dnd_set_drag_payload(DragUser(c.id));
+                        }
+                        if r.double_clicked() && c.id != v.me {
+                            actions.push(Action::OpenDm(c.id));
+                        } else if r.clicked() {
+                            actions.push(Action::Card(profile::Card {
+                                identity: c.identity.clone(),
+                                name: c.nickname.clone(),
+                                anchor: r.rect,
+                            }));
+                        }
+                        if c.id != v.me {
+                            r.context_menu(|ui| {
+                                user_menu(ui, v, c, &self.controls, &friends, &mut actions)
+                            });
+                        }
+                    }
+                }
             });
         if edit {
             self.settings_open = true;
             self.settings_tab = prefs::PROFILE;
         }
         for a in actions {
-            self.apply_ctx(ctx, a);
+            self.apply_ctx(&ctx, a);
         }
     }
 
@@ -4062,7 +4253,7 @@ impl App {
                         ui.separator();
                         ui.horizontal(|ui| {
                             let accept =
-                                egui::Button::new(RichText::new(tr("J'accepte")).color(Color32::WHITE));
+                                egui::Button::new(RichText::new(tr("J'accepte")).color(theme::INK));
                             if tinted(ui, true, pal().accent, accept).clicked() {
                                 if let Some(v) = &self.view {
                                     self.settings
@@ -4798,7 +4989,7 @@ fn buttons(ui: &mut egui::Ui, ok: &str, enabled: bool, keep: &mut bool) -> bool 
     let mut confirmed = false;
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        let button = egui::Button::new(RichText::new(ok).color(Color32::WHITE));
+        let button = egui::Button::new(RichText::new(ok).color(theme::INK));
         if tinted(ui, enabled, pal().accent, button).clicked() {
             confirmed = true;
         }
@@ -4914,7 +5105,7 @@ fn paint_avatar(ui: &egui::Ui, center: egui::Pos2, radius: f32, name: &str, face
     if picture.is_some_and(|f| f.cover(ui, rect, radius.round() as u8)) {
         return;
     }
-    look::paint_badge(ui, center, radius, name, face.look);
+    look::paint_badge(ui, center, radius, name, face);
 }
 
 /// Pastille colorée avec les initiales. `square` : coins arrondis (serveur).
@@ -4931,7 +5122,7 @@ fn avatar(ui: &mut egui::Ui, name: &str, face: Face, size: f32, square: bool) ->
         egui::Align2::CENTER_CENTER,
         initials(name),
         egui::FontId::new(size * 0.42, egui::FontFamily::Name("bold".into())),
-        Color32::WHITE,
+        theme::INK,
     );
     r
 }
@@ -4986,9 +5177,9 @@ fn round_button(
     let (rect, r) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::click());
     let down = r.is_pointer_button_down_on();
     let fill = match active {
-        Some(c) if r.hovered() => theme::mix(theme::solid(c), Color32::BLACK, 0.12),
+        Some(c) if r.hovered() => theme::mix(theme::solid(c), Color32::WHITE, 0.16),
         Some(c) => theme::solid(c),
-        None if down => theme::mix(p.hover, p.accent, 0.35),
+        None if down => theme::mix(p.hover, p.strong, 0.12),
         None if r.hovered() => theme::mix(p.hover, p.strong, 0.10),
         None => p.raised,
     };
@@ -5001,7 +5192,7 @@ fn round_button(
         );
     }
     let ink = if active.is_some() {
-        Color32::WHITE
+        theme::INK
     } else {
         p.text
     };
@@ -5022,17 +5213,16 @@ fn tinted(
     let neutral = [Color32::TRANSPARENT, p.raised, p.hover].contains(&base);
     let base = if neutral { base } else { theme::solid(base) };
     let (hover, down) = if base == Color32::TRANSPARENT || base == p.raised {
-        (p.hover, theme::mix(p.hover, p.accent, 0.35))
+        (p.hover, theme::mix(p.hover, p.strong, 0.12))
     } else if neutral {
         (
             theme::mix(base, p.strong, 0.10),
-            theme::mix(base, p.accent, 0.35),
+            theme::mix(base, p.strong, 0.2),
         )
     } else {
-        // Plus sombre au survol : le texte blanc reste lisible.
         (
-            theme::mix(base, Color32::BLACK, 0.12),
-            theme::mix(base, Color32::BLACK, 0.25),
+            theme::mix(base, Color32::WHITE, 0.16),
+            theme::mix(base, Color32::WHITE, 0.08),
         )
     };
     ui.scope(|ui| {
@@ -5043,6 +5233,9 @@ fn tinted(
         w.hovered.bg_fill = hover;
         w.active.weak_bg_fill = down;
         w.active.bg_fill = down;
+        for w in [&mut w.inactive, &mut w.hovered, &mut w.active] {
+            w.corner_radius = egui::CornerRadius::same(22);
+        }
         ui.add_enabled(enabled, button)
     })
     .inner
@@ -5139,7 +5332,7 @@ impl RailView<'_> {
                 egui::Align2::CENTER_CENTER,
                 text,
                 egui::FontId::new(size.max(9.0), egui::FontFamily::Name("bold".into())),
-                Color32::WHITE,
+                theme::INK,
             );
         }
     }
@@ -5358,7 +5551,7 @@ fn server_ghost(ctx: &egui::Context, servers: &[settings::Bookmark]) {
         egui::Align2::CENTER_CENTER,
         initials(label),
         egui::FontId::new(12.0, egui::FontFamily::Name("bold".into())),
-        Color32::WHITE,
+        theme::INK,
     );
     ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
 }
@@ -5384,7 +5577,7 @@ fn rail_badge(ui: &egui::Ui, center: egui::Pos2, text: &str, color: Color32) {
     ui.painter().circle_filled(center, 6.5, fill);
     if !text.is_empty() {
         if text == icons::HOME {
-            icons::paint(ui.painter(), text, center, 10.0, Color32::WHITE);
+            icons::paint(ui.painter(), text, center, 10.0, theme::INK);
             return;
         }
         ui.painter().text(
@@ -5392,7 +5585,7 @@ fn rail_badge(ui: &egui::Ui, center: egui::Pos2, text: &str, color: Color32) {
             egui::Align2::CENTER_CENTER,
             text,
             egui::FontId::new(9.5, egui::FontFamily::Name("bold".into())),
-            Color32::WHITE,
+            theme::INK,
         );
     }
 }
@@ -5705,22 +5898,12 @@ fn channel_menu(ui: &mut egui::Ui, v: &ServerView, c: &ClientInfo, actions: &mut
     }
 }
 
-/// Couleur stable par nom, pour les pastilles (lisible avec du texte blanc).
+/// Couleur stable par nom : l'une des cinq couleurs de flamme.
 fn avatar_color(name: &str) -> Color32 {
-    const PALETTE: [Color32; 8] = [
-        Color32::from_rgb(64, 124, 220),
-        Color32::from_rgb(46, 160, 100),
-        Color32::from_rgb(214, 138, 40),
-        Color32::from_rgb(208, 86, 116),
-        Color32::from_rgb(134, 100, 214),
-        Color32::from_rgb(34, 158, 168),
-        Color32::from_rgb(178, 150, 40),
-        Color32::from_rgb(216, 106, 66),
-    ];
     let h = name
         .bytes()
         .fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
-    PALETTE[h as usize % PALETTE.len()]
+    look::FLAMES[h as usize % look::FLAMES.len()]
 }
 
 #[cfg(test)]

@@ -5,7 +5,7 @@ use super::form;
 use super::i18n::tr;
 use super::theme::{bold, pal};
 use super::{App, tinted};
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
@@ -314,7 +314,7 @@ impl App {
                     true,
                     p.accent,
                     egui::Button::new(
-                        RichText::new(tr("Créer un code d'appairage")).color(Color32::WHITE),
+                        RichText::new(tr("Créer un code d'appairage")).color(super::theme::INK),
                     ),
                 )
                 .clicked()
@@ -403,7 +403,7 @@ impl App {
                         true,
                         p.accent,
                         egui::Button::new(
-                            RichText::new(tr("Utiliser ce compte")).color(Color32::WHITE),
+                            RichText::new(tr("Utiliser ce compte")).color(super::theme::INK),
                         ),
                     )
                     .clicked()

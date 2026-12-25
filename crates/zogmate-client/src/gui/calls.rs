@@ -13,7 +13,7 @@ use super::i18n::tr;
 use super::icons;
 use super::theme::{self, bold, pal};
 use super::{App, tinted};
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -770,14 +770,14 @@ impl App {
                             });
                             ui.add_space(10.0);
                             let yes = egui::Button::new(
-                                RichText::new(tr("Répondre")).color(Color32::WHITE),
+                                RichText::new(tr("Répondre")).color(theme::INK),
                             )
                             .min_size(egui::vec2(96.0, 34.0));
                             if tinted(ui, true, p.green, yes).clicked() {
                                 answer = true;
                             }
                             let no = egui::Button::new(
-                                RichText::new(tr("Refuser")).color(Color32::WHITE),
+                                RichText::new(tr("Refuser")).color(theme::INK),
                             )
                             .min_size(egui::vec2(86.0, 34.0));
                             if tinted(ui, true, p.red, no).clicked() {

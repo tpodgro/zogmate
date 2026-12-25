@@ -622,13 +622,13 @@ impl<'a> Tree<'a> {
             if !audience.is_empty() {
                 label.push_str(&format!(" · {}", audience.len()));
             }
-            let galley = painter.layout_no_wrap(label, bold(9.5), Color32::WHITE);
+            let galley = painter.layout_no_wrap(label, bold(9.5), theme::INK);
             let w = galley.size().x + 14.0;
             let pill =
                 egui::Rect::from_min_size(egui::pos2(right - w, y - 9.0), egui::vec2(w, 18.0));
             let fill = theme::solid(if watching { p.green } else { p.red });
             painter.rect_filled(pill, 9.0, fill);
-            painter.galley(pill.center() - galley.size() / 2.0, galley, Color32::WHITE);
+            painter.galley(pill.center() - galley.size() / 2.0, galley, theme::INK);
             right -= w + 6.0;
             live = Some(pill);
         }

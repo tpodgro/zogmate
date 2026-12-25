@@ -5,6 +5,7 @@
 //! Il suit la session sans passer par l'interface : il marche donc aussi quand
 //! Zogmate est réduit, et ne coûte rien quand il est éteint.
 
+use super::flame::Mood;
 use super::form;
 use super::i18n::tr;
 use super::raster::{Image, Raster};
@@ -353,6 +354,7 @@ impl Overlay {
 struct Known {
     pictures: HashMap<String, PathBuf>,
     looks: HashMap<String, Look>,
+    shapes: HashMap<String, u8>,
 }
 
 /// Peint l'image de profil de cette identité, si on l'a.
@@ -380,7 +382,13 @@ fn states(p: &Person) -> impl Iterator<Item = &'static str> {
 
 /// Portraits des aperçus : les initiales seules.
 fn initials(ui: &egui::Ui, p: &Person, rect: egui::Rect) {
-    look::paint_badge(ui, rect.center(), rect.width() / 2.0, &p.name, None);
+    look::paint_badge(
+        ui,
+        rect.center(),
+        rect.width() / 2.0,
+        &p.name,
+        look::Face::default(),
+    );
 }
 
 /// Peint `scene` à partir de `pos`, agrandie `k` fois. Renvoie la place prise.
@@ -543,6 +551,7 @@ struct Studio {
     /// Images de profil réduites, et d'où elles viennent.
     faces: HashMap<String, (PathBuf, Option<egui::TextureHandle>)>,
     looks: HashMap<String, Look>,
+    shapes: HashMap<String, u8>,
 }
 
 impl Studio {
@@ -554,11 +563,13 @@ impl Studio {
             raster: Raster::default(),
             faces: HashMap::new(),
             looks: HashMap::new(),
+            shapes: HashMap::new(),
         }
     }
 
     fn load_faces(&mut self, scene: &Scene, known: &Known) {
         self.looks.clone_from(&known.looks);
+        self.shapes.clone_from(&known.shapes);
         let there = |id: &String| scene.people.iter().any(|p| p.identity == *id);
         self.faces.retain(|id, _| there(id));
         for (id, path) in known.pictures.iter().filter(|(id, _)| there(id)) {
@@ -588,7 +599,7 @@ impl Studio {
                 screen_rect: Some(screen),
                 ..Default::default()
             };
-            let (faces, looks) = (&self.faces, &self.looks);
+            let (faces, looks, forms) = (&self.faces, &self.looks, &self.shapes);
             let face = |ui: &egui::Ui, p: &Person, rect: egui::Rect| {
                 let texture = faces.get(&p.identity).and_then(|(_, t)| t.as_ref());
                 if let Some(t) = texture {
@@ -597,8 +608,23 @@ impl Studio {
                         egui::epaint::RectShape::filled(rect, rect.width() / 2.0, Color32::WHITE);
                     ui.painter().add(shape.with_texture(t.id(), uv));
                 } else {
-                    let look = looks.get(&p.identity);
-                    look::paint_badge(ui, rect.center(), rect.width() / 2.0, &p.name, look);
+                    let face = look::Face {
+                        picture: None,
+                        look: looks.get(&p.identity),
+                        key: &p.identity,
+                        shape: forms.get(&p.identity).copied().unwrap_or(0),
+                    };
+                    let mood = if p.deafened {
+                        Mood::Deaf
+                    } else if p.muted {
+                        Mood::Mute
+                    } else if p.talking {
+                        Mood::Talking
+                    } else {
+                        Mood::Calm
+                    };
+                    let radius = rect.width() / 2.0;
+                    look::paint_flame(ui, rect.center(), radius, &p.name, face, mood, 0.0);
                 }
             };
             let out = self.ctx.run(input, |ctx| {
@@ -1204,7 +1230,10 @@ impl App {
         self.overlay_ui.faces = Some(Instant::now());
         let Some(v) = &self.view else { return };
         let mine = v.my_channel();
-        let mut faces = Known::default();
+        let mut faces = Known {
+            shapes: v.shapes.clone(),
+            ..Default::default()
+        };
         for c in v.clients.values().filter(|c| c.channel == mine) {
             // Demande l'image si on ne l'a pas encore.
             if let Some(look) = v.look(&c.identity) {

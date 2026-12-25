@@ -20,16 +20,21 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 20;
+pub const PROTOCOL_VERSION: u32 = 21;
 /// Plus ancienne version encore acceptée, celle de Zogmate 0.17. Une version ne
 /// fait qu'ajouter des messages à la fin des énumérations : la 16 les droits
 /// précis des rôles et l'accès réglé canal par canal ; la 17 les icônes des
 /// rôles, la couleur des pseudos et les pastilles ; la 18 les voix du canal
 /// jointes à un partage d'écran ; la 19 les chaînes Twitch ; la 20 la recherche,
-/// l'historique remonté à la demande et les partages d'écran en H.264. Le serveur
+/// l'historique remonté à la demande et les partages d'écran en H.264 ; la 21 la
+/// silhouette de chacun et le lieu de chaque canal. Le serveur
 /// n'envoie à un client que ce qu'il comprend, et un client refusé par un serveur
 /// plus ancien se reconnecte avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 15;
+/// Silhouettes de flamme au choix de chacun.
+pub const SHAPES: u8 = 9;
+/// Lieux où un canal peut se retrouver.
+pub const PLACES: u8 = 10;
 /// Nombre maximal d'émojis différents en réaction à un même message.
 pub const MAX_REACTIONS: usize = 20;
 /// Taille maximale d'une réaction (un émoji, octets UTF-8).
@@ -1185,6 +1190,15 @@ pub enum ClientMsg {
     },
     /// Je sais afficher les partages d'écran en H.264.
     CanH264(bool),
+    // ---- Protocole 21 ----
+    /// Ma silhouette, de 1 à `SHAPES` (0 = celle que donne mon identité).
+    SetShape(u8),
+    /// Le lieu où l'on se retrouve dans ce canal, de 1 à `PLACES` (0 = choisi
+    /// selon le canal).
+    SetPlace {
+        channel: ChannelId,
+        place: u8,
+    },
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -1433,6 +1447,11 @@ pub enum ServerMsg {
         messages: Vec<ChatMessage>,
         more: bool,
     },
+    // ---- Protocole 21 ----
+    /// Silhouettes choisies, par identité. Zéro retire la précédente.
+    Shapes(Vec<(String, u8)>),
+    /// Lieux choisis pour les canaux (liste complète).
+    Places(Vec<(ChannelId, u8)>),
 }
 
 // ---------------------------------------------------------------------------

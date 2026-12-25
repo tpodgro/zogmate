@@ -3597,6 +3597,55 @@ fn role_icons_and_looks() {
     assert_eq!(look(&carol, &me).badge, Some(0x112233));
 }
 
+/// Silhouettes et lieux : vus de tous, gardés après un redémarrage, et refusés
+/// quand ils n'existent pas ou à qui n'en a pas le droit.
+#[test]
+fn shapes_and_places() {
+    use zogmate_proto::{PLACES, SHAPES};
+    let srv = server("silhouettes", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let me = person(&bob, "Bob").identity;
+    become_admin(&srv, &alice);
+    let shape = |c: &Client, wanted: u8| {
+        let wanted = (me.clone(), wanted);
+        hear(c, "silhouette", move |m| match m {
+            ServerMsg::Shapes(l) => l.contains(&wanted).then_some(()),
+            _ => None,
+        });
+    };
+    bob.s.msg(ClientMsg::SetShape(SHAPES + 1));
+    refusal(&bob);
+    bob.s.msg(ClientMsg::SetShape(4));
+    shape(&alice, 4);
+
+    let hall = bob.channel;
+    let place = |place| ClientMsg::SetPlace {
+        channel: hall,
+        place,
+    };
+    let seen = |c: &Client, wanted: &[(u32, u8)]| {
+        let wanted = wanted.to_vec();
+        hear(c, "lieux", move |m| match m {
+            ServerMsg::Places(l) => (l == wanted).then_some(()),
+            _ => None,
+        });
+    };
+    bob.s.msg(place(3));
+    refusal(&bob);
+    alice.s.msg(place(PLACES + 1));
+    refusal(&alice);
+    alice.s.msg(place(3));
+    seen(&bob, &[(hall, 3)]);
+
+    drop((alice.s, bob.s));
+    std::thread::sleep(Duration::from_millis(300));
+    let srv = restart(srv);
+    let carol = join(&srv, "Carol");
+    seen(&carol, &[(hall, 3)]);
+    shape(&carol, 4);
+}
+
 fn older(c: &Client, place: Option<u32>) -> (Vec<String>, bool) {
     hear(c, "messages plus anciens", |m| match m {
         ServerMsg::Older {

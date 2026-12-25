@@ -200,7 +200,7 @@ fn save_bar(ui: &mut egui::Ui, rect: egui::Rect, footer: Option<(bool, bool)>) -
 }
 
 pub fn accent(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
-    let b = egui::Button::new(RichText::new(label).color(Color32::WHITE));
+    let b = egui::Button::new(RichText::new(label).color(theme::INK));
     tinted(ui, enabled, pal().accent, b)
 }
 
@@ -297,23 +297,20 @@ pub fn row_from<R>(
 /// Un interrupteur. Toute la ligne qui le porte répond au clic : voir [`toggle`].
 pub fn switch(ui: &mut egui::Ui, on: bool) {
     let p = pal();
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(38.0, 21.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(44.0, 26.0), egui::Sense::hover());
     let id = ui.id().with("interrupteur");
     let t = ui.ctx().animate_bool_responsive(id, on);
-    let off = theme::mix(p.raised, p.strong, 0.18);
-    let mut fill = theme::mix(off, p.accent, t);
+    let mut fill = theme::mix(theme::mix(p.hover, p.strong, 0.1), p.strong, t);
+    let mut knob = theme::mix(Color32::WHITE, p.chat, t);
     if !ui.is_enabled() {
         fill = theme::mix(fill, p.chat, 0.55);
+        knob = theme::mix(knob, p.chat, 0.5);
     }
-    ui.painter().rect_filled(rect, 11.0, fill);
-    let x = egui::lerp(rect.left() + 10.5..=rect.right() - 10.5, t);
-    let knob = if ui.is_enabled() {
-        Color32::WHITE
-    } else {
-        theme::mix(Color32::WHITE, p.chat, 0.5)
-    };
+    ui.painter().rect_filled(rect, rect.height() / 2.0, fill);
+    let r = rect.height() / 2.0;
+    let x = egui::lerp(rect.left() + r..=rect.right() - r, t);
     ui.painter()
-        .circle_filled(egui::pos2(x, rect.center().y), 7.5, knob);
+        .circle_filled(egui::pos2(x, rect.center().y), r - 3.0, knob);
 }
 
 /// Une ligne à interrupteur. Renvoie vrai si elle vient de changer.
@@ -385,7 +382,7 @@ pub fn segments<T: PartialEq + Clone>(
         } else if r.hovered() {
             ui.painter().rect_filled(cell, 6.0, p.raised);
         }
-        let ink = if on { Color32::WHITE } else { p.text };
+        let ink = if on { theme::INK } else { p.text };
         ui.painter().text(
             cell.center(),
             egui::Align2::CENTER_CENTER,

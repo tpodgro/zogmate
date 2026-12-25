@@ -211,7 +211,7 @@ impl Moment {
                     let past = day < today;
                     let on = day == self.day;
                     let color = if on {
-                        Color32::WHITE
+                        theme::INK
                     } else if past || day.month() != first.month() {
                         p.dim.gamma_multiply(if past { 0.5 } else { 0.8 })
                     } else {
@@ -643,7 +643,7 @@ fn show_event(
                 middle,
                 month.to_uppercase(),
                 small,
-                Color32::WHITE,
+                theme::INK,
             );
             let at = egui::pos2(leaf.center().x, leaf.bottom() - 16.0);
             painter.text(at, middle, t.day(), large, p.strong);
@@ -686,7 +686,7 @@ fn show_event(
             };
             let mine = votes.by.iter().any(|b| b == me);
             let text = format!("{label}  {}", votes.by.len());
-            let ink = if mine { Color32::WHITE } else { p.text };
+            let ink = if mine { theme::INK } else { p.text };
             let fill = if mine { p.accent } else { p.raised };
             let button = egui::Button::new(RichText::new(text).color(ink).size(13.0));
             let r = tinted(ui, true, fill, button);

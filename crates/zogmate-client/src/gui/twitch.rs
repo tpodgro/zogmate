@@ -141,7 +141,7 @@ impl App {
                     note(ui, &te(&e));
                     ui.add_space(8.0);
                     let text =
-                        RichText::new(tr("Regarder dans le navigateur")).color(Color32::WHITE);
+                        RichText::new(tr("Regarder dans le navigateur")).color(theme::INK);
                     if tinted(ui, true, PURPLE, egui::Button::new(text)).clicked() {
                         let _ = open::that(address(&channel));
                     }
@@ -175,7 +175,7 @@ impl App {
                 .char_limit(80);
             let r = ui.add(field);
             let changed = draft.trim() != saved;
-            let ink = if changed { Color32::WHITE } else { p.dim };
+            let ink = if changed { theme::INK } else { p.dim };
             let b = egui::Button::new(RichText::new(tr("Enregistrer")).color(ink));
             let tint = if changed { p.accent } else { p.raised };
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -232,7 +232,7 @@ impl App {
                 icons::LIVE,
                 tr("Regarder son stream Twitch"),
                 13.5,
-                Some(Color32::WHITE),
+                Some(theme::INK),
             );
             let b = egui::Button::new(text).min_size(width);
             if tinted(ui, true, PURPLE, b).clicked() {

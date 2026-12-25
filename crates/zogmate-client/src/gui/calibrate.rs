@@ -8,7 +8,7 @@ use super::icons;
 use super::settings::Settings;
 use super::theme::{bold, pal};
 use super::{App, device_combo, tinted};
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 use std::sync::atomic::Ordering;
 use zogmate_client::audio::{self, Controls, TransmitMode};
 use zogmate_client::mic::{Calibration, GAINS, TARGET_DB};
@@ -255,7 +255,7 @@ impl App {
             ui.painter()
                 .circle_filled(rect.center(), 24.0, super::theme::solid(color));
             let mark = if heard { icons::CHECK } else { icons::MIC };
-            icons::paint(ui.painter(), mark, rect.center(), 26.0, Color32::WHITE);
+            icons::paint(ui.painter(), mark, rect.center(), 26.0, super::theme::INK);
             ui.add_space(8.0);
             ui.vertical(|ui| {
                 ui.add_space(8.0);
@@ -380,7 +380,7 @@ impl App {
                     } else {
                         tr("M'entendre en direct")
                     };
-                    let text = RichText::new(label).color(Color32::WHITE);
+                    let text = RichText::new(label).color(super::theme::INK);
                     let fill = if live { p.green } else { p.accent };
                     if tinted(ui, error.is_none(), fill, egui::Button::new(text))
                         .on_hover_text(tr(
@@ -513,7 +513,7 @@ impl App {
                         }
                     });
                 ui.allocate_ui_with_layout(line, row, |ui| {
-                    let text = RichText::new(tr("Terminer")).color(Color32::WHITE);
+                    let text = RichText::new(tr("Terminer")).color(super::theme::INK);
                     if tinted(ui, true, p.accent, egui::Button::new(text)).clicked() {
                         out = Some(Out::Keep);
                     }

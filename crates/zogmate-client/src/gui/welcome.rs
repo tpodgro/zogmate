@@ -7,7 +7,7 @@ use super::icons;
 use super::plain;
 use super::theme::{self, bold, pal};
 use super::{App, Page, form, tinted};
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -652,7 +652,7 @@ impl App {
 
 /// Bouton principal d'une étape.
 pub(super) fn big(ui: &mut egui::Ui, label: &str, enabled: bool) -> bool {
-    let text = RichText::new(label).color(Color32::WHITE).size(15.0);
+    let text = RichText::new(label).color(theme::INK).size(15.0);
     let b = egui::Button::new(text).min_size(egui::vec2(150.0, 38.0));
     // Sur une ligne, le texte du bouton est centré.
     ui.horizontal(|ui| tinted(ui, enabled, pal().accent, b).clicked())

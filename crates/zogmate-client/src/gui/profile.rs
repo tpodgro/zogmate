@@ -9,7 +9,7 @@ use super::{
     Action, App, ChatTab, ImgState, Purpose, ServerView, avatar, emoji, icons, look, net,
     paint_avatar, tinted,
 };
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -107,10 +107,12 @@ fn prepare_avatar(source: &Path) -> Result<String, String> {
 impl ServerView {
     /// Image de profil de cette personne, si elle en a une et qu'elle est là.
     /// Sinon, elle est demandée au serveur.
-    pub fn face(&self, identity: &str) -> Face<'_> {
+    pub fn face<'a>(&'a self, identity: &'a str) -> Face<'a> {
         Face {
             picture: self.picture(identity),
             look: self.look(identity),
+            key: identity,
+            shape: self.shapes.get(identity).copied().unwrap_or(0),
         }
     }
 
@@ -196,6 +198,8 @@ impl App {
         Face {
             picture: self.profile.face.as_ref().and_then(|f| f.1.as_ref()),
             look: Some(&self.settings.look),
+            key: &self.my_identity,
+            shape: self.settings.shape,
         }
     }
 
@@ -477,7 +481,7 @@ impl App {
                         icons::MAIL,
                         tr("Message"),
                         13.5,
-                        Some(Color32::WHITE),
+                        Some(theme::INK),
                     ))
                     .min_size(egui::vec2(0.0, 32.0));
                     if tinted(ui, true, p.accent, b).clicked() {
@@ -570,7 +574,7 @@ impl App {
         ui.horizontal(|ui| {
             let changed = draft.trim() != self.settings.about;
             let b = egui::Button::new(RichText::new(tr("Enregistrer")).color(if changed {
-                Color32::WHITE
+                theme::INK
             } else {
                 p.dim
             }));
@@ -634,7 +638,7 @@ impl App {
 
     /// La bannière est-elle déjà montrée dans le panneau de droite ?
     pub(super) fn banner_beside(&self) -> bool {
-        self.side_open() && self.settings.side_info
+        self.side_open() && self.settings.side_tab == 2
     }
 
     /// Présentation de ce qu'on lit : canal, serveur, ou personne.
@@ -772,24 +776,6 @@ impl App {
             }
         }
         ui.add_space(10.0);
-    }
-
-    /// Les deux boutons du panneau de droite, au bout des onglets. Chacun
-    /// ouvre sa vue, et la referme si elle est déjà là. Renvoie ce qu'il faut
-    /// montrer désormais : le panneau ou non, et la description ou non.
-    pub(super) fn side_buttons(&self, ui: &mut egui::Ui) -> Option<(bool, bool)> {
-        let mut wanted = None;
-        let (open, info) = (self.side_open(), self.settings.side_info);
-        for (icon, tip, is_info) in [
-            (icons::INFO, tr("Description et bannière"), true),
-            (icons::PEOPLE, tr("Liste des membres"), false),
-        ] {
-            let on = open && info == is_info;
-            if icons::button_with(ui, icon, tip, 30.0, None, on).clicked() {
-                wanted = Some((!on, is_info));
-            }
-        }
-        wanted
     }
 
     // -----------------------------------------------------------------------

@@ -84,6 +84,8 @@ pub struct Stage {
     solo: Option<ClientId>,
     /// Les partages sont réduits dans une bulle flottante.
     minimized: bool,
+    /// Les partages occupent le centre de la fenêtre, à la place du lobby.
+    docked: bool,
     /// Centre de la bulle, une fois déplacée.
     bubble_at: Option<egui::Pos2>,
     /// Son image : le partage, et le moment où elle a été faite.
@@ -146,6 +148,7 @@ impl Default for Stage {
             focus_split: 0.76,
             solo: None,
             minimized: false,
+            docked: false,
             bubble_at: None,
             bubble: None,
             picker: None,
@@ -780,6 +783,10 @@ impl App {
             return;
         }
         self.close_stage_window();
+        self.stage.docked = !self.settings.stage_float && self.page == super::Page::Server;
+        if self.stage.docked && !self.stage.minimized {
+            return;
+        }
         if self.stage.minimized {
             self.ui_bubble(ctx);
             return;
@@ -840,6 +847,25 @@ impl App {
                 self.settings.stage_rect = Some(now);
                 self.unsaved = Some(std::time::Instant::now());
             }
+        }
+    }
+
+    /// Les partages regardés sont-ils au centre ?
+    pub(super) fn stage_open(&self) -> bool {
+        let s = &self.stage;
+        s.docked && !s.order.is_empty() && !s.minimized && !self.settings.stage_apart
+    }
+
+    /// Les partages au centre, et la bande dessous, qui continue de parler.
+    pub(super) fn ui_stage_center(&mut self, ui: &mut egui::Ui, actions: &mut Vec<super::Action>) {
+        let all = ui.available_rect_before_wrap();
+        let strip = if all.height() > 360.0 { 104.0 } else { 0.0 };
+        let place = |rect: egui::Rect| egui::UiBuilder::new().max_rect(rect);
+        let top = all.with_max_y(all.bottom() - strip).shrink2(egui::vec2(14.0, 4.0));
+        ui.scope_builder(place(top), |ui| self.stage_content(ui));
+        if strip > 0.0 {
+            let low = all.with_min_y(all.bottom() - strip);
+            ui.scope_builder(place(low), |ui| self.ui_band(ui, actions));
         }
     }
 
@@ -1231,8 +1257,18 @@ impl App {
                 if icons::button(ui, icons::MINIMIZE, tip).clicked() {
                     self.stage.minimized = true;
                 }
-                let tip = tr("Ouvrir dans une fenêtre à part, à poser sur l'écran de votre choix");
+                let tip = tr("Ouvrir dans une fenêtre à part, à poser sur l'écran de ton choix");
                 detach = icons::button(ui, icons::OPEN, tip).clicked();
+                let float = self.settings.stage_float;
+                let tip = if float {
+                    tr("Remettre au centre")
+                } else {
+                    tr("Fenêtre flottante, par-dessus le lobby")
+                };
+                if icons::button_with(ui, icons::FLOATING, tip, 30.0, None, float).clicked() {
+                    self.settings.stage_float = !float;
+                    self.settings.save();
+                }
             });
         });
         if detach {

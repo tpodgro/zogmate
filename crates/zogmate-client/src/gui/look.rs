@@ -1,11 +1,15 @@
 //! Apparence de chacun : l'icône de son rôle, la couleur de son pseudo, et la
 //! pastille qui remplace l'image de profil quand il n'y en a pas.
 
+use super::flame::{self, Flame, Form, Gaze, Mood, Now, Pose};
 use super::i18n::tr;
 use super::pictures::Picture;
 use super::theme::{self, pal};
 use super::{App, ServerView, emoji, form, icons, tinted};
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, Color32, Pos2, RichText};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
 use zogmate_proto::{ClientMsg, Look, NO_ROLE_ICON, RoleKey};
 
@@ -14,6 +18,9 @@ use zogmate_proto::{ClientMsg, Look, NO_ROLE_ICON, RoleKey};
 pub struct Face<'a> {
     pub picture: Option<&'a Picture>,
     pub look: Option<&'a Look>,
+    /// Son identité, et la silhouette choisie (0 : celle de son identité).
+    pub key: &'a str,
+    pub shape: u8,
 }
 
 pub fn rgb(c: u32) -> Color32 {
@@ -38,41 +45,71 @@ pub fn name_color(name: &str, look: Option<&Look>) -> Color32 {
     }
 }
 
-/// Peint une pastille ronde, sans image.
-pub fn paint_badge(
+/// Clé et silhouette de la flamme de quelqu'un.
+fn form_of(name: &str, face: Face) -> Form {
+    let key = if face.key.is_empty() { name } else { face.key };
+    Form::new(key, face.shape)
+}
+
+/// Peint la flamme de quelqu'un, au repos, dans un cercle de ce rayon.
+pub fn paint_badge(ui: &egui::Ui, center: Pos2, radius: f32, name: &str, face: Face) {
+    paint_flame(ui, center, radius, name, face, Mood::Calm, 0.0);
+}
+
+/// La même avec son humeur. Au-dessus de zéro, `level` l'anime.
+pub fn paint_flame(
     ui: &egui::Ui,
-    center: egui::Pos2,
+    center: Pos2,
     radius: f32,
     name: &str,
-    look: Option<&Look>,
+    face: Face,
+    mood: Mood,
+    level: f32,
 ) {
-    let fill = badge_color(name, look);
-    ui.painter().circle_filled(center, radius, fill);
-    let mark = look.map_or("", |l| l.mark.as_str());
-    let side = egui::Vec2::splat(radius * 1.24);
-    let inner = egui::Rect::from_center_size(center, side);
-    if !mark.is_empty() && emoji::paint_named(ui, mark, inner, Color32::WHITE) {
+    let u = radius / 180.0;
+    let (at, size) = (center + egui::vec2(0.0, 184.0 * u), 400.0 * u);
+    let pixel = 1.0 / ui.ctx().pixels_per_point();
+    let color = flame::dimmed(badge_color(name, face.look), mood);
+    let draw = |form: &Form, now: Now, at: Pos2| {
+        let mut mesh = egui::Mesh::default();
+        let flame = Flame {
+            form,
+            now,
+            mood,
+            color,
+            gaze: Gaze::default(),
+            back: false,
+        };
+        flame.mesh(&mut mesh, at, size, pixel);
+        mesh
+    };
+    let mut now = Now {
+        pose: Pose::of(mood),
+        ..Default::default()
+    };
+    if level > 0.0 {
+        now.level = level;
+        now.t = ui.input(|i| i.time) as f32;
+        ui.painter().add(draw(&form_of(name, face), now, at));
+        ui.ctx().request_repaint_after(Duration::from_millis(33));
         return;
     }
-    let text = if mark.is_empty() {
-        super::initials(name).chars().take(1).collect()
-    } else {
-        mark.to_string()
-    };
-    let size = radius * if text.chars().count() > 1 { 0.72 } else { 0.86 };
-    // Une pastille claire porte un texte sombre.
-    let ink = if theme::luminance(fill) > 0.5 {
-        Color32::from_rgb(0x1a, 0x1c, 0x22)
-    } else {
-        Color32::WHITE
-    };
-    ui.painter().text(
-        center,
-        egui::Align2::CENTER_CENTER,
-        text,
-        egui::FontId::new(size, egui::FontFamily::Name("bold".into())),
-        ink,
-    );
+    // Une flamme au repos ne change pas : on garde son dessin.
+    thread_local! {
+        static DRAWN: RefCell<HashMap<u64, egui::Mesh>> = RefCell::default();
+    }
+    let mut key = std::hash::DefaultHasher::new();
+    (name, face.key, face.shape, mood, color.to_array()).hash(&mut key);
+    (radius.to_bits(), pixel.to_bits()).hash(&mut key);
+    let mut mesh = DRAWN.with_borrow_mut(|drawn| {
+        if drawn.len() > 600 {
+            drawn.clear();
+        }
+        let new = || draw(&form_of(name, face), now, Pos2::ZERO);
+        drawn.entry(key.finish()).or_insert_with(new).clone()
+    });
+    mesh.translate(at.to_vec2());
+    ui.painter().add(mesh);
 }
 
 /// Icônes proposées pour les rôles. Les noms sont ceux du client web.
@@ -147,6 +184,15 @@ impl RoleIcon {
         }
     }
 }
+
+/// Couleurs des flammes.
+pub const FLAMES: [Color32; 5] = [
+    Color32::from_rgb(0xff, 0x50, 0x2b),
+    Color32::from_rgb(0xe8, 0xb0, 0x4a),
+    Color32::from_rgb(0x6d, 0xb3, 0xa4),
+    Color32::from_rgb(0x8f, 0xa3, 0xd9),
+    Color32::from_rgb(0xd9, 0x8f, 0xa6),
+];
 
 impl ServerView {
     pub fn look(&self, identity: &str) -> Option<&Look> {
@@ -268,35 +314,61 @@ impl App {
                 ui.painter().galley(rect.min, laid.galley.clone(), shown);
                 laid.paint(ui, rect.min);
             });
-            let hint = tr("Ce qu'on voit tant que vous n'avez pas d'image");
-            form::row(ui, tr("Couleur de ma pastille"), hint, 330.0, |ui| {
-                changed |= color_choice(ui, &mut look.badge, super::avatar_color(&nick));
-            });
-            let hint = tr("Une ou deux lettres, ou un émoji. Vide : la première lettre du pseudo");
-            form::row(ui, tr("Texte de ma pastille"), hint, 330.0, |ui| {
-                let line = egui::Layout::left_to_right(egui::Align::Center);
-                ui.allocate_ui_with_layout(egui::vec2(130.0, 29.0), line, |ui| {
-                    let mut text = look.mark.clone();
-                    let first = super::initials(&nick).chars().take(1).collect::<String>();
-                    if emoji::field(ui, "pastille", &mut text, 16, &first).changed()
-                        || text != look.mark
-                    {
-                        // Un émoji choisi remplace ce qui était écrit.
-                        let added = text.strip_prefix(look.mark.as_str()).unwrap_or(&text);
-                        let next = if emoji::find(added).is_empty() {
-                            zogmate_proto::clean_mark(&text)
-                        } else {
-                            zogmate_proto::clean_mark(added)
-                        };
-                        changed |= next != look.mark;
-                        look.mark = next;
-                    }
-                });
-                let (rect, _) =
-                    ui.allocate_exact_size(egui::Vec2::splat(30.0), egui::Sense::hover());
-                paint_badge(ui, rect.center(), 15.0, &nick, Some(look));
-            });
         });
+        ui.label(theme::title(tr("Ma flamme")));
+        ui.horizontal(|ui| {
+            for c in FLAMES {
+                let (rect, r) = ui.allocate_exact_size(egui::Vec2::splat(44.0), egui::Sense::click());
+                let now = badge_color(&nick, Some(look)) == c;
+                ui.painter().circle_filled(rect.center(), 15.0, c);
+                if now || r.hovered() {
+                    let ink = if now { p.strong } else { p.dim };
+                    let ring = egui::Stroke::new(2.0_f32, ink);
+                    ui.painter().circle_stroke(rect.center(), 19.0, ring);
+                }
+                if r.clicked() {
+                    look.badge = Some(packed([c.r(), c.g(), c.b()]));
+                    changed = true;
+                }
+            }
+        });
+        ui.add_space(6.0);
+        let mut shape = self.settings.shape;
+        let own = Form::natural(&self.my_identity);
+        ui.horizontal_wrapped(|ui| {
+            for n in 1..=zogmate_proto::SHAPES {
+                let (rect, r) = ui.allocate_exact_size(egui::vec2(82.0, 96.0), egui::Sense::click());
+                let on = n == if shape == 0 { own } else { shape };
+                let fill = if on || r.hovered() { p.hover } else { p.raised };
+                ui.painter().rect_filled(rect, 12.0, fill);
+                if on {
+                    let line = egui::Stroke::new(2.0_f32, p.strong);
+                    ui.painter()
+                        .rect_stroke(rect, 12.0, line, egui::StrokeKind::Inside);
+                }
+                let face = Face {
+                    look: Some(look),
+                    key: &self.my_identity,
+                    shape: n,
+                    ..Default::default()
+                };
+                paint_badge(ui, rect.center() - egui::vec2(0.0, 8.0), 26.0, &nick, face);
+                ui.painter().text(
+                    rect.center_bottom() - egui::vec2(0.0, 13.0),
+                    egui::Align2::CENTER_CENTER,
+                    tr(flame::shape_name(n)),
+                    egui::FontId::proportional(13.0),
+                    if on { p.strong } else { p.text },
+                );
+                if r.clicked() {
+                    shape = n;
+                }
+            }
+        });
+        if shape != self.settings.shape {
+            self.settings.shape = shape;
+            changed = true;
+        }
         if self.view.as_ref().is_some_and(|v| v.looks.is_none()) {
             ui.label(
                 RichText::new(tr(
@@ -331,6 +403,12 @@ impl App {
         let Some(looks) = self.view.as_ref().and_then(|v| v.looks.as_ref()) else {
             return;
         };
+        if self.view.as_ref().is_some_and(|v| {
+            let known = v.shapes.get(&self.my_identity).copied().unwrap_or(0);
+            v.places.is_some() && self.settings.shape != 0 && known != self.settings.shape
+        }) {
+            self.send(ClientMsg::SetShape(self.settings.shape));
+        }
         let mine = &self.settings.look;
         let known = looks.get(&self.my_identity);
         let same = known.map_or(mine.is_empty(), |k| {

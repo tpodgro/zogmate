@@ -546,7 +546,7 @@ fn tab_button(
             egui::Align2::CENTER_CENTER,
             n,
             egui::FontId::new(11.0, egui::FontFamily::Name("bold".into())),
-            Color32::WHITE,
+            theme::INK,
         );
     }
     (r, closed)
@@ -811,14 +811,12 @@ impl App {
         let Some(v) = &self.view else { return };
         let mut go: Option<ChatTab> = None;
         let mut close: Option<ChatTab> = None;
-        let mut side = None;
-        let mut find = false;
         let shown = self.chat.shown_tab.replace(v.tab);
         let row = egui::vec2(ui.available_width(), 34.0);
         let center = egui::Layout::left_to_right(egui::Align::Center);
         ui.allocate_ui_with_layout(row, center, |ui| {
             ui.set_height(34.0);
-            let bar_w = (ui.available_width() - 106.0).max(80.0);
+            let bar_w = ui.available_width();
             ui.allocate_ui_with_layout(
                 egui::vec2(bar_w, 34.0),
                 egui::Layout::top_down(egui::Align::Min),
@@ -917,25 +915,10 @@ impl App {
                         });
                 },
             );
-            ui.spacing_mut().item_spacing.x = 4.0;
-            if v.can_search {
-                let tip = tr("Rechercher dans les messages (Ctrl+F)");
-                find = icons::button(ui, icons::SEARCH, tip).clicked();
-            }
-            side = self.side_buttons(ui);
         });
-        let shortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::F);
-        if find || ui.input_mut(|i| i.consume_shortcut(&shortcut)) {
-            self.open_finder();
-        }
         let (line, _) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
         ui.painter().rect_filled(line, 0.0, p.line);
-        if let Some((open, info)) = side {
-            self.set_side_open(open);
-            self.settings.side_info = info;
-            self.settings.save();
-        }
         if let Some(tab) = go
             && let Some(v) = &mut self.view
         {
@@ -1009,7 +992,7 @@ impl App {
         let spot = rect.right_top() + egui::vec2(-20.0, 20.0);
         ui.painter()
             .circle_filled(spot, 13.0, Color32::from_black_alpha(150));
-        icons::paint(ui.painter(), icons::OPEN, spot, 15.0, Color32::WHITE);
+        icons::paint(ui.painter(), icons::OPEN, spot, 15.0, theme::INK);
         let r = r.on_hover_text(tf!("Ouvrir {}", b.link));
         if r.clicked() {
             // Le serveur n'accepte que des liens web ; on ne lui fait pas confiance.
@@ -1433,7 +1416,7 @@ impl App {
                             );
                             ui.add_space(8.0);
                             let label = RichText::new(tr("Copier l'invitation"))
-                                .color(Color32::WHITE)
+                                .color(theme::INK)
                                 .size(15.0);
                             let b = egui::Button::new(label).min_size(egui::vec2(180.0, 38.0));
                             if let Some(warning) = access.warning() {
@@ -1564,7 +1547,7 @@ impl App {
                                         icons::CHECK,
                                         tr("Enregistrer"),
                                         12.5,
-                                        Some(Color32::WHITE),
+                                        Some(theme::INK),
                                     ))
                                     .small();
                                     done_edit |= tinted(ui, true, p.accent, save).clicked();

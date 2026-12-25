@@ -285,7 +285,7 @@ impl App {
                                 ui.horizontal(|ui| {
                                     if running {
                                         let label = if connected_here { tr("Ouvrir mon serveur") } else { tr("Rejoindre mon serveur") };
-                                        let b = egui::Button::new(RichText::new(label).color(Color32::WHITE).size(15.0))
+                                        let b = egui::Button::new(RichText::new(label).color(theme::INK).size(15.0))
                                             .min_size(egui::vec2(190.0, 36.0));
                                         if tinted(ui, true, p.accent, b).clicked() {
                                             join = true;
@@ -306,7 +306,7 @@ impl App {
                                         }
                                     } else {
                                         let label = if busy { tr("Démarrage…") } else { tr("Démarrer le serveur") };
-                                        let b = egui::Button::new(icons::text_sized(icons::PLAY, label, 15.0, Some(Color32::WHITE)))
+                                        let b = egui::Button::new(icons::text_sized(icons::PLAY, label, 15.0, Some(theme::INK)))
                                             .min_size(egui::vec2(220.0, 36.0));
                                         let ok = !busy && !self.hostings[sel].cfg.name.trim().is_empty();
                                         if tinted(ui, ok, p.accent, b).clicked() {
@@ -349,7 +349,7 @@ impl App {
                                                 .wrap(),
                                             );
                                             ui.horizontal(|ui| {
-                                                let b = egui::Button::new(RichText::new(tr("Supprimer définitivement")).color(Color32::WHITE));
+                                                let b = egui::Button::new(RichText::new(tr("Supprimer définitivement")).color(theme::INK));
                                                 if tinted(ui, true, p.red, b).clicked() {
                                                     delete = true;
                                                 }

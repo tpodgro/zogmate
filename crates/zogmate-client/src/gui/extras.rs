@@ -313,7 +313,7 @@ impl App {
                                 ui,
                                 true,
                                 p.accent,
-                                egui::Button::new(RichText::new(tr("OK")).color(Color32::WHITE)),
+                                egui::Button::new(RichText::new(tr("OK")).color(theme::INK)),
                             )
                             .clicked()
                             {
@@ -392,7 +392,7 @@ impl App {
                             ui,
                             true,
                             p.red,
-                            egui::Button::new(RichText::new(tr("Arrêter")).color(Color32::WHITE)),
+                            egui::Button::new(RichText::new(tr("Arrêter")).color(theme::INK)),
                         )
                         .clicked()
                         {
@@ -620,7 +620,7 @@ impl App {
                         );
                         ui.horizontal(|ui| {
                             let ok = egui::Button::new(
-                                RichText::new(tr("Accepter")).color(Color32::WHITE),
+                                RichText::new(tr("Accepter")).color(theme::INK),
                             );
                             if tinted(ui, true, p.accent, ok).clicked() {
                                 actions.push(Action::AnswerFriend(*id, true));
@@ -651,7 +651,7 @@ impl App {
                     );
                     ui.horizontal(|ui| {
                         let ok =
-                            egui::Button::new(RichText::new(tr("Accepter")).color(Color32::WHITE));
+                            egui::Button::new(RichText::new(tr("Accepter")).color(theme::INK));
                         if tinted(ui, true, p.accent, ok).clicked() {
                             actions.push(Action::AnswerAsk(ask.identity.clone(), true));
                         }

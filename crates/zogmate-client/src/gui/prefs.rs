@@ -246,7 +246,7 @@ impl App {
         let s = &mut self.settings;
         form::group(ui, "", |ui| {
             let langs = [
-                ("auto".to_string(), tr("Celle du système")),
+                ("auto".to_string(), tr("Comme Windows")),
                 ("fr".to_string(), "Français"),
                 ("en".to_string(), "English"),
             ];
@@ -258,13 +258,19 @@ impl App {
         ui.add_space(8.0);
         ui.label(theme::bold(tr("Thème"), 13.5));
         let gap = 10.0;
-        let width = ((ui.available_width() - gap * 3.0) / 4.0).floor();
+        let width = ((ui.available_width() - gap * 2.0) / 3.0).floor();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::Vec2::splat(gap);
-            for t in &theme::THEMES {
-                let on = s.theme == t.id;
-                if theme_card(ui, t, on, width).clicked() && !on {
-                    s.theme = t.id.to_string();
+            let [dark, light] = &theme::THEMES;
+            for (id, name, a, b) in [
+                (dark.id, tr(dark.name), dark, dark),
+                (light.id, tr(light.name), light, light),
+                (theme::SYSTEM, tr("Comme Windows"), dark, light),
+            ] {
+                let known = [light.id, theme::SYSTEM].contains(&s.theme.as_str());
+                let on = s.theme == id || !known && id == dark.id;
+                if theme_card(ui, name, [a, b], on, width).clicked() && !on {
+                    s.theme = id.to_string();
                     changed.theme = true;
                     changed.any = true;
                 }
@@ -530,57 +536,63 @@ impl App {
 }
 
 /// Un thème, montré en réduction.
-fn theme_card(ui: &mut egui::Ui, t: &theme::Theme, on: bool, width: f32) -> egui::Response {
-    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 92.0), egui::Sense::click());
+/// Une fenêtre en réduction. Avec deux thèmes, chacun en montre une moitié.
+fn theme_card(
+    ui: &mut egui::Ui,
+    name: &str,
+    halves: [&theme::Theme; 2],
+    on: bool,
+    width: f32,
+) -> egui::Response {
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 126.0), egui::Sense::click());
     let paint = ui.painter();
-    let shape = rect.with_max_y(rect.bottom() - 24.0);
-    paint.rect_filled(shape, 9.0, t.chat);
-    let left = egui::CornerRadius {
-        nw: 9,
-        sw: 9,
-        ne: 0,
-        se: 0,
-    };
-    let column = |x: f32, w: f32| {
-        egui::Rect::from_min_size(
-            shape.min + egui::vec2(x, 0.0),
-            egui::vec2(w, shape.height()),
-        )
-    };
-    paint.rect_filled(column(0.0, 14.0), left, t.rail);
-    paint.rect_filled(column(14.0, 34.0), 0.0, t.panel);
-    let line = |x: f32, y: f32, w: f32, color: Color32| {
-        let at = shape.min + egui::vec2(x, y);
-        paint.rect_filled(
-            egui::Rect::from_min_size(at, egui::vec2(w, 5.0)),
-            2.5,
-            color,
-        );
-    };
-    line(19.0, 12.0, 22.0, t.dim);
-    line(19.0, 24.0, 16.0, t.accent);
-    line(19.0, 36.0, 20.0, t.dim);
-    line(58.0, 14.0, width * 0.34, t.strong);
-    line(58.0, 26.0, width * 0.24, t.text);
-    line(58.0, 48.0, width * 0.3, t.accent);
+    let shape = rect.with_max_y(rect.bottom() - 28.0);
+    for (i, t) in halves.into_iter().enumerate() {
+        let half = if i == 0 {
+            shape
+        } else {
+            shape.with_min_x(shape.center().x)
+        };
+        let paint = paint.with_clip_rect(half.intersect(ui.clip_rect()));
+        paint.rect_filled(shape, 12.0, t.chat);
+        let left = egui::CornerRadius {
+            nw: 12,
+            sw: 12,
+            ne: 0,
+            se: 0,
+        };
+        let column = |x: f32, w: f32| {
+            let size = egui::vec2(w, shape.height());
+            egui::Rect::from_min_size(shape.min + egui::vec2(x, 0.0), size)
+        };
+        paint.rect_filled(column(0.0, 16.0), left, t.rail);
+        paint.rect_filled(column(16.0, 40.0), 0.0, t.panel);
+        let line = |x: f32, y: f32, w: f32, color: Color32| {
+            let at = shape.min + egui::vec2(x, y);
+            let bar = egui::Rect::from_min_size(at, egui::vec2(w, 6.0));
+            paint.rect_filled(bar, 3.0, color);
+        };
+        line(22.0, 14.0, 26.0, t.dim);
+        line(22.0, 28.0, 18.0, t.dim);
+        line(22.0, 42.0, 24.0, t.dim);
+        line(66.0, 16.0, width * 0.34, t.strong);
+        line(66.0, 30.0, width * 0.5, t.text);
+        line(66.0, 58.0, width * 0.3, theme::ORANGE);
+    }
     let p = pal();
-    let stroke = if on {
-        egui::Stroke::new(2.0_f32, p.accent)
-    } else if r.hovered() {
-        egui::Stroke::new(1.0_f32, p.dim)
-    } else {
-        egui::Stroke::new(1.0_f32, p.line)
-    };
-    paint.rect_stroke(shape, 9.0, stroke, egui::StrokeKind::Inside);
+    if on || r.hovered() {
+        let line = egui::Stroke::new(2.0_f32, if on { p.strong } else { p.hover });
+        paint.rect_stroke(shape, 12.0, line, egui::StrokeKind::Outside);
+    }
     paint.text(
-        egui::pos2(rect.center().x, rect.bottom() - 9.0),
+        egui::pos2(rect.center().x, rect.bottom() - 11.0),
         egui::Align2::CENTER_CENTER,
-        tr(t.name),
-        egui::FontId::proportional(12.5),
-        if on { p.accent } else { p.text },
+        name,
+        theme::bold_font(14.0),
+        if on { p.strong } else { p.text },
     );
     r.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, tr(t.name))
+        egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, name)
     });
     r
 }
