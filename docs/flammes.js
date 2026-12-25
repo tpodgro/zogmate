@@ -128,7 +128,7 @@ nommer();
 new MutationObserver(nommer).observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
 
 document.querySelectorAll('.fl:not(.siege)').forEach(naitre);
-const spectre = document.querySelector('.tuiles .braises');
+const spectre = document.getElementById('spectre');
 semer(spectre);
 
 // Le logo : sa flamme ondule doucement, et s'anime comme une voix au survol.
