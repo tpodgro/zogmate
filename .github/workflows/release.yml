@@ -58,7 +58,7 @@ jobs:
         run: |
           choco install nasm -y --no-progress
           echo "C:/Program Files/NASM" >> "$GITHUB_PATH"
-      - run: cargo build --release -p zogmate-client -p zogmate-server --bins
+      - run: cargo build --release -p zogmate-client -p zogmate-server -p zogmate-registre --bins
       - name: Installeur
         shell: bash
         run: |
@@ -104,6 +104,13 @@ jobs:
           cp target/x86_64-unknown-linux-musl/release/zogmate-web deploy/install-web.sh "zogmate-web-$V/"
           cp -r docs "zogmate-web-$V/site"
           tar czf dist/zogmate-web-linux-x86_64.tar.gz "zogmate-web-$V"
+      - name: Archive du registre des Sparks
+        run: |
+          V="${TAG#v}"
+          mkdir -p "zogmate-registre-$V"
+          cp target/x86_64-unknown-linux-musl/release/zogmate-registre deploy/install-registre.sh \
+            "zogmate-registre-$V/"
+          tar czf dist/zogmate-registre-linux-x86_64.tar.gz "zogmate-registre-$V"
       - uses: actions/upload-artifact@v4
         with:
           name: linux

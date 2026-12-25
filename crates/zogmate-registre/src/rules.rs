@@ -1,0 +1,171 @@
+//! Tout ce qui se règle : combien rapporte une action, combien coûte un objet.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+pub const DAY: u64 = 86_400;
+
+/// Premier vocal du jour, une fois `FIRST_VOICE_SECS` passées à plusieurs.
+pub const FIRST_VOICE: u32 = 10;
+pub const FIRST_VOICE_SECS: u64 = 600;
+/// Puis toutes les demi-heures, quatre fois par jour.
+pub const BLOCK: u32 = 5;
+pub const BLOCK_SECS: u64 = 1_800;
+pub const BLOCKS: u8 = 4;
+/// Partage d'écran regardé, une fois par jour.
+pub const SHARE: u32 = 10;
+pub const SHARE_SECS: u64 = 600;
+/// Vocal sur quatre jours différents de la semaine (du lundi au dimanche, UTC).
+pub const WEEK: u32 = 30;
+pub const WEEK_DAYS: usize = 4;
+
+/// Au-delà de ce silence, le temps écoulé entre deux nouvelles ne compte pas.
+/// L'application en envoie une par minute.
+pub const BEAT_GAP: u64 = 150;
+
+/// Parrainage, versé après `SPONSOR_DAYS` jours de vocal ensemble.
+pub const SPONSOR: u32 = 150;
+pub const SPONSORED: u32 = 100;
+pub const SPONSOR_DAYS: usize = 3;
+pub const SPONSOR_SECS: u64 = 600;
+/// Délai pour donner le code de son parrain après son arrivée.
+pub const SPONSOR_DELAY: u64 = 7 * DAY;
+/// Parrainages récompensés par mois, pour le parrain.
+pub const SPONSOR_PER_MONTH: usize = 5;
+
+/// Gains versés une seule fois.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum First {
+    Flame,
+    Server,
+    Friend,
+    Call,
+    Backup,
+    Host,
+}
+
+impl First {
+    pub fn amount(self) -> u32 {
+        match self {
+            First::Flame | First::Server | First::Friend | First::Call => 20,
+            First::Backup => 30,
+            First::Host => 50,
+        }
+    }
+}
+
+/// Paliers des codes cadeaux, du plus petit au plus grand. Ils ne donnent
+/// aucun droit sur un serveur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tier {
+    Alpha,
+    Vip,
+    Ambassadeur,
+    Moderateur,
+    Admin,
+}
+
+impl Tier {
+    /// Points du palier. `Admin` n'en donne pas : il débloque tout.
+    pub fn amount(self) -> u32 {
+        match self {
+            Tier::Alpha => 500,
+            Tier::Vip => 1_000,
+            Tier::Ambassadeur => 2_000,
+            Tier::Moderateur => 3_500,
+            Tier::Admin => 0,
+        }
+    }
+}
+
+/// Un objet : sa famille et son numéro, qui ne changent jamais.
+pub type Item = (u8, u8);
+
+/// Prix d'un niveau. `None` : niveau inconnu.
+pub fn price(level: u8) -> Option<u32> {
+    [0, 100, 250, 600, 1_200].get(level as usize).copied()
+}
+
+/// Niveau de chaque objet en vente.
+#[derive(Debug, Clone, Default)]
+pub struct Catalogue(BTreeMap<Item, u8>);
+
+#[derive(Deserialize)]
+struct Line {
+    family: u8,
+    number: u8,
+    level: u8,
+}
+
+impl Catalogue {
+    pub fn new(items: impl IntoIterator<Item = (Item, u8)>) -> Self {
+        Self(items.into_iter().collect())
+    }
+
+    /// `[{"family": 1, "number": 2, "level": 3}, …]`
+    pub fn parse(json: &str) -> anyhow::Result<Self> {
+        let mut out = BTreeMap::new();
+        for l in serde_json::from_str::<Vec<Line>>(json)? {
+            let item = (l.family, l.number);
+            anyhow::ensure!(price(l.level).is_some(), "niveau inconnu pour {item:?}");
+            anyhow::ensure!(out.insert(item, l.level).is_none(), "{item:?} en double");
+        }
+        Ok(Self(out))
+    }
+
+    pub fn price(&self, item: Item) -> Option<u32> {
+        self.0.get(&item).and_then(|l| price(*l))
+    }
+}
+
+/// Semaine (du lundi au dimanche) d'un jour compté depuis 1970.
+pub fn week_of(day: u64) -> u64 {
+    (day + 3) / 7
+}
+
+/// Mois civil d'un jour compté depuis 1970, sous la forme `année * 12 + mois`.
+pub fn month_of(day: u64) -> u64 {
+    // Algorithme « civil_from_days » : l'année y commence en mars.
+    let z = day + 719_468;
+    let era = z / 146_097;
+    let doe = z % 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let from_march = (5 * doy + 2) / 153;
+    (yoe + era * 400) * 12 + from_march + 2
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn weeks_start_on_monday() {
+        // 1970-01-01 était un jeudi, le lundi suivant est le jour 4.
+        assert_eq!(week_of(0), week_of(3));
+        assert_ne!(week_of(3), week_of(4));
+        assert_eq!(week_of(4), week_of(10));
+    }
+
+    #[test]
+    fn months_follow_the_calendar() {
+        assert_eq!(month_of(0), 1970 * 12);
+        assert_eq!(month_of(30), 1970 * 12);
+        assert_eq!(month_of(31), 1970 * 12 + 1);
+        // 29 février et 1er mars 2024.
+        assert_eq!(month_of(19_782), 2024 * 12 + 1);
+        assert_eq!(month_of(19_783), 2024 * 12 + 2);
+        // 31 décembre 2026 et 1er janvier 2027.
+        assert_eq!(month_of(20_818), 2026 * 12 + 11);
+        assert_eq!(month_of(20_819), 2027 * 12);
+    }
+
+    #[test]
+    fn catalogue_refuses_mistakes() {
+        assert!(Catalogue::parse(r#"[{"family":1,"number":1,"level":9}]"#).is_err());
+        let twice = r#"[{"family":1,"number":1,"level":1},{"family":1,"number":1,"level":2}]"#;
+        assert!(Catalogue::parse(twice).is_err());
+    }
+}

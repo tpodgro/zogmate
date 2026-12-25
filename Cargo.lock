@@ -5760,6 +5760,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "zogmate-registre"
+version = "0.23.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "getrandom 0.4.4",
+ "rcgen",
+ "ring",
+ "rustls-pki-types",
+ "rustls-webpki",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "zogmate-proto",
+]
+
+[[package]]
 name = "zogmate-server"
 version = "0.23.0"
 dependencies = [
