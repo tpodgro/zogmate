@@ -1,8 +1,9 @@
 //! Revenir tout seul là où on était : après une coupure, un serveur qui
 //! redémarre, ou l'application qui vient de se mettre à jour.
 
+use super::form::Btn;
 use super::i18n::{te, tr};
-use super::theme::{bold, mix, pal};
+use super::theme::{self, bold};
 use super::{App, ChatTab, Dm, Page, ServerView};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
@@ -163,44 +164,41 @@ impl App {
 
     pub(super) fn ui_resume_banner(&mut self, ctx: &egui::Context) {
         let Some(r) = &self.resume else { return };
-        let p = pal();
         let (mut again, mut leave) = (false, false);
         let trying = self.session.is_some();
+        let place = &r.place.channel_name;
+        let hint = if r.reason.is_empty() {
+            tf!("Tu reviendras dans « {} ».", place)
+        } else {
+            tf!("Tu reviendras dans « {} » ({}).", place, te(&r.reason))
+        };
         egui::TopBottomPanel::top("resume_banner")
-            .exact_height(38.0)
             .show_separator_line(false)
             .frame(
                 egui::Frame::new()
-                    .fill(mix(p.panel, p.red, 0.22))
-                    .inner_margin(egui::Margin::symmetric(14, 0)),
+                    .fill(theme::page())
+                    .inner_margin(egui::Margin::symmetric(12, 8)),
             )
             .show(ctx, |ui| {
-                ui.horizontal_centered(|ui| {
-                    ui.spinner();
-                    ui.label(bold(tr("Reconnexion en cours…"), 14.0));
-                    let hint = if r.reason.is_empty() {
-                        tf!("Tu reviendras dans « {} ».", r.place.channel_name)
-                    } else {
-                        let reason = te(&r.reason);
-                        tf!(
-                            "Tu reviendras dans « {} » ({}).",
-                            r.place.channel_name,
-                            reason
-                        )
-                    };
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        leave = ui.button(tr("Quitter le serveur")).clicked();
-                        again = ui
-                            .add_enabled(!trying, egui::Button::new(tr("Réessayer")))
-                            .clicked();
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            let width = ui.available_width();
-                            let font = egui::FontId::proportional(14.0);
-                            let at = ui.max_rect().left_center();
-                            super::emoji::paint_line(ui, at, &hint, font, p.text, width);
+                egui::Frame::new()
+                    .fill(theme::danger_soft())
+                    .corner_radius(16)
+                    .inner_margin(egui::Margin::symmetric(16, 6))
+                    .show(ui, |ui| {
+                        let size = egui::vec2(ui.available_width(), 40.0);
+                        let line = egui::Layout::left_to_right(egui::Align::Center);
+                        ui.allocate_ui_with_layout(size, line, |ui| {
+                            ui.spinner();
+                            ui.label(bold(tr("Connexion perdue. On te reconnecte…"), 15.0))
+                                .on_hover_text(&hint);
+                            let side = egui::Layout::right_to_left(egui::Align::Center);
+                            ui.with_layout(side, |ui| {
+                                let b = Btn::plain(tr("Réessayer")).small().enabled(!trying);
+                                again = b.show(ui);
+                                leave = Btn::quiet(tr("Quitter le serveur")).small().show(ui);
+                            });
                         });
                     });
-                });
             });
         if leave {
             self.disconnect();

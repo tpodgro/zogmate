@@ -7,7 +7,7 @@ use super::i18n::tr;
 use super::icons;
 use super::look::Face;
 use super::theme::{self, bold, pal};
-use super::{Action, App, Page, avatar, fmt_time, person_row, settings, tinted};
+use super::{Action, App, Page, avatar, fmt_time, person_row, settings};
 use eframe::egui::{self, Color32, RichText};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -285,44 +285,8 @@ impl App {
             self.extras.poke = None;
             return;
         }
-        let p = pal();
-        let mut close = false;
-        egui::Area::new(egui::Id::new("poke_banner"))
-            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 18.0))
-            .order(egui::Order::Foreground)
-            .show(ctx, |ui| {
-                egui::Frame::popup(ui.style())
-                    .fill(theme::mix(p.panel, p.accent, 0.30))
-                    .stroke(egui::Stroke::new(2.0_f32, p.accent))
-                    .corner_radius(14)
-                    .inner_margin(egui::Margin::symmetric(18, 12))
-                    .show(ui, |ui| {
-                        ui.set_max_width(420.0);
-                        ui.horizontal(|ui| {
-                            ui.label(icons::text_sized(icons::POKE, "", 28.0, Some(p.gold)));
-                            ui.vertical(|ui| {
-                                ui.label(bold(tf!("{} t'a poké !", b.from), 17.0));
-                                if !b.message.is_empty() {
-                                    ui.add(
-                                        egui::Label::new(RichText::new(&b.message).color(p.text))
-                                            .wrap(),
-                                    );
-                                }
-                            });
-                            ui.add_space(8.0);
-                            if tinted(
-                                ui,
-                                true,
-                                p.accent,
-                                egui::Button::new(RichText::new(tr("OK")).color(theme::INK)),
-                            )
-                            .clicked()
-                            {
-                                close = true;
-                            }
-                        });
-                    });
-            });
+        let title = tf!("{} t'a poké", b.from);
+        let close = notice(ctx, icons::POKE, &title, &b.message, tr("OK"));
         if close {
             self.extras.poke = None;
         }
@@ -378,34 +342,25 @@ impl App {
         let max_h = 320.0;
         egui::Frame::new()
             .fill(p.panel)
-            .corner_radius(12)
-            .stroke(egui::Stroke::new(1.0_f32, p.line))
-            .inner_margin(10)
+            .corner_radius(18)
+            .inner_margin(12)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     let (title, sound) = match &self.stage.sharing {
-                        Some(s) => (tf!("Tu partages : {}", s.title), s.sound),
-                        None => (tr("Tu partages ton écran").to_string(), false),
+                        Some(s) => (tf!("Tu montres {}", s.title), s.sound),
+                        None => (tr("Tu montres ton écran").to_string(), false),
                     };
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if tinted(
-                            ui,
-                            true,
-                            p.red,
-                            egui::Button::new(RichText::new(tr("Arrêter")).color(theme::INK)),
-                        )
-                        .clicked()
-                        {
-                            stop = true;
-                        }
+                        stop = Btn::plain(tr("Arrêter")).small().show(ui);
                         let label = if hidden {
                             tr("Afficher l'aperçu")
                         } else {
                             tr("Masquer l'aperçu")
                         };
-                        if ui
-                            .button(label)
+                        if Btn::quiet(label)
+                            .small()
+                            .ui(ui)
                             .on_hover_text(tr("Masqué, l'aperçu ne consomme plus rien. Tes spectateurs voient toujours ton partage."))
                             .clicked()
                         {
@@ -429,7 +384,7 @@ impl App {
                         }
                         // Le titre prend ce qui reste, et se coupe au besoin.
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.label(RichText::new("●").color(p.red));
+                            ui.label(icons::text_sized(icons::SCREEN, "", 18.0, Some(p.accent)));
                             ui.add(egui::Label::new(bold(title, 14.5)).truncate());
                         });
                     });
@@ -475,8 +430,9 @@ impl App {
                     });
                 }
                 if can_voice {
-                    ui.checkbox(&mut voices, tr("Faire entendre les voix de mon canal à ceux qui regardent d'un autre canal"))
-                        .on_hover_text(tr(super::stage::VOICES_HINT));
+                    let label = tr("Partager les voix de mon canal");
+                    let hint = tr("Ceux qui regardent d'un autre canal vous entendent");
+                    super::form::toggle(ui, &mut voices, label, hint);
                 }
                 if !hidden {
                     match &self.extras.preview {
@@ -487,7 +443,7 @@ impl App {
                             ui.vertical_centered(|ui| {
                                 let r = ui
                                     .add(
-                                        egui::Image::new((tex.id(), size * scale)).corner_radius(6),
+                                        egui::Image::new((tex.id(), size * scale)).corner_radius(14),
                                     )
                                     .on_hover_text(tr(
                                         "Ce que voient les personnes qui regardent ton partage",
@@ -666,7 +622,9 @@ impl App {
                     actions.push(Action::OpenDm(c.id));
                     ui.close();
                 }
-                if c.channel != v.my_channel() && ui.button(tr("Rejoindre son canal")).clicked() {
+                if c.channel != v.my_channel()
+                    && icons::line(ui, tr("Rejoindre son canal")).clicked()
+                {
                     actions.push(Action::Join(c.channel));
                     ui.close();
                 }
@@ -678,7 +636,7 @@ impl App {
                     actions.push(Action::Call(f.identity.clone()));
                     ui.close();
                 }
-                if ui.button(tr("Retirer des amis")).clicked() {
+                if icons::line(ui, tr("Retirer des amis")).clicked() {
                     actions.push(Action::RemoveFriend(f.identity.clone()));
                     ui.close();
                 }
@@ -733,8 +691,7 @@ impl App {
                         .color(p.dim)
                         .small(),
                 );
-                if ui
-                    .button(call_label)
+                if icons::line(ui, call_label)
                     .on_hover_text(tr(
                         "Appel direct, chiffré de bout en bout, sans passer par un serveur",
                     ))
@@ -744,15 +701,14 @@ impl App {
                     ui.close();
                 }
                 if elsewhere
-                    && ui
-                        .button(tf!("Aller sur {}", f.last_server_name))
+                    && icons::line(ui, tf!("Aller sur {}", f.last_server_name))
                         .on_hover_text(tr("Dernier serveur où cet ami a été vu"))
                         .clicked()
                 {
                     actions.push(Action::ConnectTo(f.last_server.clone()));
                     ui.close();
                 }
-                if ui.button(tr("Retirer des amis")).clicked() {
+                if icons::line(ui, tr("Retirer des amis")).clicked() {
                     actions.push(Action::RemoveFriend(f.identity.clone()));
                     ui.close();
                 }
@@ -814,6 +770,44 @@ pub(super) fn tint_titlebars() {
 
 #[cfg(not(windows))]
 pub(super) fn tint_titlebars() {}
+
+/// Une carte en haut de la fenêtre : quelqu'un demande mon attention. Renvoie
+/// vrai quand on clique sur son bouton.
+fn notice(ctx: &egui::Context, icon: &str, title: &str, text: &str, action: &str) -> bool {
+    let p = pal();
+    let mut done = false;
+    egui::Area::new(egui::Id::new(("carte", icon)))
+        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-18.0, 70.0))
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(theme::floating())
+                .corner_radius(20)
+                .inner_margin(16)
+                .shadow(theme::shadow())
+                .show(ui, |ui| {
+                    ui.set_width(330.0);
+                    ui.horizontal(|ui| {
+                        let size = egui::Vec2::splat(44.0);
+                        let (at, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                        ui.painter().circle_filled(at.center(), 22.0, p.accent);
+                        icons::paint(ui.painter(), icon, at.center(), 24.0, theme::INK);
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.set_max_width(190.0);
+                            emoji::title(ui, title, 15.5);
+                            if !text.is_empty() {
+                                emoji::paragraph(ui, text, 14.0, p.text);
+                            }
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            done = Btn::plain(action).small().show(ui);
+                        });
+                    });
+                });
+        });
+    done
+}
 
 /// Le bouton d'appel au bout de la ligne d'un ami.
 fn call_button(ui: &mut egui::Ui, row: &egui::Response, tip: &str) -> bool {

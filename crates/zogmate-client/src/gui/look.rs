@@ -229,11 +229,11 @@ pub fn role_icon_button(
         .show(|ui| {
             ui.set_width(324.0);
             ui.horizontal(|ui| {
-                if ui.button(tr("Sans icône")).clicked() {
+                if icons::line(ui, tr("Sans icône")).clicked() {
                     *chosen = NO_ROLE_ICON.into();
                     ui.close();
                 }
-                if (key == 2 || staff) && ui.button(tr("Celle d'origine")).clicked() {
+                if (key == 2 || staff) && icons::line(ui, tr("Celle d'origine")).clicked() {
                     chosen.clear();
                     ui.close();
                 }

@@ -11,7 +11,7 @@ use super::i18n::tr;
 use super::raster::{Image, Raster};
 use super::theme::{self, pal};
 use super::{App, emoji, icons, keys, look, pictures};
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, Color32};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -31,8 +31,9 @@ const MARGIN: f32 = 14.0;
 
 const WHITE: Color32 = Color32::WHITE;
 const SILENT: Color32 = Color32::from_rgb(0xc9, 0xce, 0xd6);
-const GREEN: Color32 = Color32::from_rgb(0x3d, 0xdc, 0x84);
-const RED: Color32 = Color32::from_rgb(0xff, 0x6b, 0x66);
+/// Qui parle : la couleur de la marque, partout pareille.
+const TALK: Color32 = theme::ORANGE;
+const RED: Color32 = Color32::from_rgb(0xff, 0x82, 0x99);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -48,11 +49,11 @@ pub enum When {
 #[serde(rename_all = "lowercase")]
 pub enum Style {
     /// Un rond, puis le pseudo.
-    #[default]
     Dots,
     /// L'image de profil, puis le pseudo.
     Faces,
     /// Une bulle par personne.
+    #[default]
     Pills,
     /// Tout le monde dans un même cadre, sous le nom du canal.
     Panel,
@@ -101,10 +102,10 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             when: When::Never,
-            style: Style::Dots,
+            style: Style::Pills,
             place: [0.0, 0.0],
             size: 1.0,
-            back: 0.65,
+            back: 0.85,
             talking_only: false,
             me: true,
             screen: 0,
@@ -124,7 +125,7 @@ impl Options {
         };
         self.place = self.place.map(|v| within(v, 0.0, 1.0, 0.0));
         self.size = within(self.size, 0.7, 2.0, 1.0);
-        self.back = within(self.back, 0.0, 1.0, 0.65);
+        self.back = within(self.back, 0.0, 1.0, 0.85);
         self
     }
 }
@@ -380,15 +381,26 @@ fn states(p: &Person) -> impl Iterator<Item = &'static str> {
         .chain(p.deafened.then_some(icons::HEADSET_OFF))
 }
 
-/// Portraits des aperçus : les initiales seules.
-fn initials(ui: &egui::Ui, p: &Person, rect: egui::Rect) {
-    look::paint_badge(
-        ui,
-        rect.center(),
-        rect.width() / 2.0,
-        &p.name,
-        look::Face::default(),
-    );
+/// Portraits des aperçus : de vraies flammes.
+fn preview(ui: &egui::Ui, p: &Person, rect: egui::Rect) {
+    let face = look::Face {
+        key: &p.name,
+        ..Default::default()
+    };
+    let radius = rect.width() / 2.0;
+    look::paint_flame(ui, rect.center(), radius, &p.name, face, mood(p), 0.4);
+}
+
+fn mood(p: &Person) -> Mood {
+    if p.deafened {
+        Mood::Deaf
+    } else if p.muted {
+        Mood::Mute
+    } else if p.talking {
+        Mood::Talking
+    } else {
+        Mood::Calm
+    }
 }
 
 /// Peint `scene` à partir de `pos`, agrandie `k` fois. Renvoie la place prise.
@@ -402,12 +414,12 @@ fn paint(
 ) -> egui::Rect {
     let painter = ui.painter();
     let style = options.style;
-    let back = Color32::from_rgba_unmultiplied(0x12, 0x14, 0x18, (options.back * 255.0) as u8);
+    let back = Color32::from_rgba_unmultiplied(0x14, 0x15, 0x18, (options.back * 255.0) as u8);
     let portrait = |center: egui::Pos2, radius: f32, p: &Person| {
         let rect = egui::Rect::from_center_size(center, egui::Vec2::splat(radius * 2.0));
         face(ui, p, rect);
         if p.talking {
-            let stroke = egui::Stroke::new(2.2 * k, GREEN);
+            let stroke = egui::Stroke::new(2.2 * k, TALK);
             painter.circle_stroke(center, radius + 1.8 * k, stroke);
         }
     };
@@ -500,7 +512,7 @@ fn paint(
             let pill = egui::Rect::from_min_size(egui::pos2(pos.x + shift, y), size);
             painter.rect_filled(pill, row / 2.0, back);
             if p.talking {
-                let stroke = egui::Stroke::new(1.6 * k, GREEN);
+                let stroke = egui::Stroke::new(1.6 * k, TALK);
                 painter.rect_stroke(pill, row / 2.0, stroke, egui::StrokeKind::Inside);
             }
             x += shift;
@@ -509,8 +521,8 @@ fn paint(
             let center = egui::pos2(x + 6.5 * k, middle);
             painter.circle_filled(center, 6.8 * k, Color32::from_black_alpha(130));
             if p.talking {
-                painter.circle_filled(center, 9.0 * k, GREEN.gamma_multiply(0.35));
-                painter.circle_filled(center, 5.6 * k, GREEN);
+                painter.circle_filled(center, 9.0 * k, TALK.gamma_multiply(0.35));
+                painter.circle_filled(center, 5.6 * k, TALK);
             } else {
                 let tint = if p.muted || p.deafened { RED } else { SILENT };
                 painter.circle_stroke(center, 4.6 * k, egui::Stroke::new(1.8 * k, tint));
@@ -614,17 +626,8 @@ impl Studio {
                         key: &p.identity,
                         shape: forms.get(&p.identity).copied().unwrap_or(0),
                     };
-                    let mood = if p.deafened {
-                        Mood::Deaf
-                    } else if p.muted {
-                        Mood::Mute
-                    } else if p.talking {
-                        Mood::Talking
-                    } else {
-                        Mood::Calm
-                    };
                     let radius = rect.width() / 2.0;
-                    look::paint_flame(ui, rect.center(), radius, &p.name, face, mood, 0.0);
+                    look::paint_flame(ui, rect.center(), radius, &p.name, face, mood(p), 0.4);
                 }
             };
             let out = self.ctx.run(input, |ctx| {
@@ -1176,12 +1179,12 @@ fn sample(ui: &egui::Ui, all: bool) -> Scene {
         deafened,
     };
     let mut people = vec![
-        person(0, "Marie", false, false),
-        person(9, "Paul", true, false),
+        person(0, "Chloé", false, false),
+        person(9, "Samir", true, false),
     ];
     if all {
-        people.insert(1, person(1, "Nico", false, false));
-        people.push(person(9, "Sam", true, true));
+        people.insert(1, person(1, "Lucas", false, false));
+        people.push(person(9, "Clara", true, true));
     }
     Scene {
         channel: tr("Jeux").into(),
@@ -1196,18 +1199,41 @@ fn scenery(ui: &egui::Ui, rect: egui::Rect) {
         Color32::from_rgb(0x5b, 0x7f, 0xa6),
         Color32::from_rgb(0x2c, 0x3a, 0x35),
     );
-    let mut mesh = egui::Mesh::default();
-    for (corner, color) in [
-        (rect.left_top(), sky),
-        (rect.right_top(), sky),
-        (rect.right_bottom(), ground),
-        (rect.left_bottom(), ground),
-    ] {
-        mesh.colored_vertex(corner, color);
+    let paint = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    paint.rect_filled(rect, 14.0, sky);
+    // Des collines, plus sombres vers le bas.
+    for (i, (x, size)) in [(0.2, 0.9), (0.75, 1.1), (0.45, 0.8)]
+        .into_iter()
+        .enumerate()
+    {
+        let radius = rect.width() * size * 0.6;
+        let top = rect.top() + rect.height() * (0.42 + 0.17 * i as f32);
+        let center = egui::pos2(rect.left() + rect.width() * x, top + radius);
+        let color = theme::mix(sky, ground, 0.4 + 0.3 * i as f32);
+        // Le bas de la colline s'arrête aux coins arrondis du décor.
+        let points = (0..=48).map(|n| {
+            let part = n as f32 / 48.0;
+            let px = rect.left() + rect.width() * part;
+            let off = ((px - center.x) / radius).clamp(-1.0, 1.0);
+            egui::pos2(
+                px,
+                (center.y - radius * (1.0 - off * off).sqrt()).max(rect.top()),
+            )
+        });
+        let mut mesh = egui::Mesh::default();
+        for at in points {
+            let edge = (at.x - rect.left()).min(rect.right() - at.x).min(14.0);
+            let low = rect.bottom() - (14.0 - (196.0 - (14.0 - edge).powi(2)).max(0.0).sqrt());
+            let n = mesh.vertices.len() as u32;
+            mesh.colored_vertex(at.min(egui::pos2(at.x, low)), color);
+            mesh.colored_vertex(egui::pos2(at.x, low), color);
+            if n > 0 {
+                mesh.add_triangle(n - 2, n - 1, n);
+                mesh.add_triangle(n - 1, n, n + 1);
+            }
+        }
+        paint.add(mesh);
     }
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
-    ui.painter().add(mesh);
 }
 
 impl App {
@@ -1257,63 +1283,33 @@ impl App {
     }
 
     pub fn ui_overlay_settings(&mut self, ui: &mut egui::Ui) {
-        let p = pal();
-        ui.label(
-            RichText::new(tr(
-                "Par-dessus tes jeux et tes fenêtres : qui est dans ton canal, qui parle, qui a \
-                 coupé son micro ou son son. Les clics passent au travers.",
-            ))
-            .small()
-            .color(p.dim),
-        );
         if !Overlay::AVAILABLE {
             ui.label(tr("L'overlay n'existe pas encore sur ce système."));
             return;
         }
         let mut o = self.settings.overlay.clone();
-        for (when, icon, title, sub) in [
-            (
-                When::Never,
-                icons::CLOSE,
-                tr("Désactivé"),
-                tr("Rien ne s'affiche hors de Zogmate."),
-            ),
-            (
-                When::Away,
-                icons::SCREEN,
-                tr("En jeu"),
-                tr("Visible dès que Zogmate n'est plus au premier plan."),
-            ),
-            (
-                When::Always,
-                icons::EYE,
-                tr("Toujours visible"),
-                tr("Même quand tu es dans Zogmate."),
-            ),
-        ] {
-            if super::choice(ui, icon, title, sub, o.when == when) {
-                o.when = when;
-            }
-        }
         form::group(ui, "", |ui| {
-            let label = tr("Afficher ou masquer l'overlay");
+            let kinds = [
+                (When::Never, tr("Jamais")),
+                (When::Away, tr("En jeu")),
+                (When::Always, tr("Toujours")),
+            ];
+            let hint = tr("Les clics passent au travers");
+            form::pick(ui, tr("Afficher l'overlay"), hint, &mut o.when, &kinds);
+            let label = tr("Afficher ou masquer");
             form::row(ui, label, "", 330.0, |ui| {
                 let act = keys::Act::Overlay;
                 self.key_row(ui, keys::Purpose::Act(act), self.settings.shortcut(act));
             });
         });
-        ui.label(
-            RichText::new(tr(
-                "Un jeu en « plein écran exclusif » cache tout ce qui n'est pas lui : choisis « \
-                 plein écran fenêtré » ou « sans bordure » dans ses options.",
-            ))
-            .small()
-            .color(p.dim),
+        form::note(
+            ui,
+            tr("Si rien ne s'affiche, mets ton jeu en « plein écran fenêtré »."),
         );
 
-        ui.add_space(8.0);
-        ui.label(super::bold(tr("Style"), 13.5));
-        let gap = 8.0;
+        ui.add_space(12.0);
+        ui.label(theme::title(tr("Style")));
+        let gap = 14.0;
         ui.spacing_mut().item_spacing = egui::Vec2::splat(gap);
         let side = ((ui.available_width() - gap * 2.0) / 3.0).floor();
         for row in Style::ALL.chunks(3) {
@@ -1327,12 +1323,8 @@ impl App {
         }
 
         ui.add_space(8.0);
-        ui.label(super::bold(tr("Place à l'écran"), 13.5));
-        ui.label(
-            RichText::new(tr("Fais glisser l'aperçu où tu le veux."))
-                .small()
-                .color(p.dim),
-        );
+        ui.label(theme::title(tr("Place à l'écran")));
+        form::note(ui, tr("Fais glisser l'aperçu où tu le veux."));
         self.ui_overlay_place(ui, &mut o);
         form::group(ui, "", |ui| {
             let slider = egui::Slider::new(&mut o.size, 0.7..=2.0)
@@ -1360,13 +1352,18 @@ impl App {
                 0 => tr("Écran principal").to_string(),
                 _ => tf!("Écran {}", i + 1),
             };
-            egui::ComboBox::from_label(tr("Écran"))
-                .selected_text(name(o.screen.min(count - 1)))
-                .show_ui(ui, |ui| {
-                    for i in 0..count {
-                        ui.selectable_value(&mut o.screen, i, name(i));
-                    }
+            form::group(ui, "", |ui| {
+                form::row(ui, tr("Écran"), "", 220.0, |ui| {
+                    egui::ComboBox::from_id_salt("ecran-overlay")
+                        .width(200.0)
+                        .selected_text(name(o.screen.min(count - 1)))
+                        .show_ui(ui, |ui| {
+                            for i in 0..count {
+                                ui.selectable_value(&mut o.screen, i, name(i));
+                            }
+                        });
                 });
+            });
         }
         // L'aperçu est vivant : chacun y parle à son tour.
         ui.ctx().request_repaint_after(Duration::from_millis(400));
@@ -1380,9 +1377,9 @@ impl App {
 
     /// Écran en réduction où l'on fait glisser l'overlay.
     fn ui_overlay_place(&self, ui: &mut egui::Ui, o: &mut Options) {
-        let width = ui.available_width().min(520.0);
+        let width = ui.available_width();
         let (rect, _) =
-            ui.allocate_exact_size(egui::vec2(width, width * 0.5), egui::Sense::hover());
+            ui.allocate_exact_size(egui::vec2(width, width * 0.42), egui::Sense::hover());
         scenery(ui, rect);
         let inner = rect.shrink(8.0);
         let mut scene = sample(ui, true);
@@ -1401,7 +1398,7 @@ impl App {
             ui.painter()
                 .rect_stroke(handle.expand(3.0), 8.0, stroke, egui::StrokeKind::Outside);
         }
-        let used = paint(ui, at, &scene, o, k, &initials);
+        let used = paint(ui, at, &scene, o, k, &preview);
         ui.ctx().data_mut(|d| d.insert_temp(id, used.size()));
         if r.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
@@ -1423,9 +1420,10 @@ impl App {
 /// Un style, montré tel qu'il sera.
 fn style_tile(ui: &mut egui::Ui, style: Style, o: &Options, side: f32) -> egui::Response {
     let p = pal();
-    let (rect, r) = ui.allocate_exact_size(egui::vec2(side, 116.0), egui::Sense::click());
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(side, 142.0), egui::Sense::click());
     let selected = o.style == style;
-    scenery(ui, rect.shrink(1.5).with_max_y(rect.bottom() - 26.0));
+    let shape = rect.with_max_y(rect.bottom() - 30.0);
+    scenery(ui, shape);
     let mut look = o.clone();
     look.style = style;
     look.place = [0.0; 2];
@@ -1433,26 +1431,24 @@ fn style_tile(ui: &mut egui::Ui, style: Style, o: &Options, side: f32) -> egui::
     // Un premier passage hors de vue donne la taille, pour centrer.
     let id = ui.id().with(("style-overlay", style as u8));
     let size: egui::Vec2 = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
-    let center = egui::pos2(rect.center().x, rect.top() + 45.0);
-    let used = paint(ui, center - size / 2.0, &scene, &look, 0.88, &initials);
+    let center = egui::pos2(rect.center().x, shape.center().y);
+    let used = paint(ui, center - size / 2.0, &scene, &look, 0.88, &preview);
     ui.ctx().data_mut(|d| d.insert_temp(id, used.size()));
-    let ink = if selected { p.accent } else { p.text };
     ui.painter().text(
-        egui::pos2(rect.center().x, rect.bottom() - 12.0),
+        egui::pos2(rect.center().x, rect.bottom() - 11.0),
         egui::Align2::CENTER_CENTER,
         style.label(),
-        egui::FontId::new(13.0, egui::FontFamily::Name("bold".into())),
-        ink,
+        theme::bold_font(14.0),
+        if selected { p.strong } else { p.text },
     );
-    let line = if selected {
-        egui::Stroke::new(2.0_f32, p.accent)
-    } else if r.hovered() {
-        egui::Stroke::new(1.0_f32, p.dim)
-    } else {
-        egui::Stroke::new(1.0_f32, p.line)
-    };
-    ui.painter()
-        .rect_stroke(rect, 8.0, line, egui::StrokeKind::Inside);
+    if selected || r.hovered() {
+        let line = egui::Stroke::new(2.0_f32, if selected { p.strong } else { p.hover });
+        ui.painter()
+            .rect_stroke(shape, 14.0, line, egui::StrokeKind::Outside);
+    }
+    r.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, selected, style.label())
+    });
     r
 }
 

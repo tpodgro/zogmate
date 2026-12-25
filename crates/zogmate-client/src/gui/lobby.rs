@@ -1196,7 +1196,7 @@ impl App {
             let name = if is_me { tr("Toi") } else { &c.nickname };
             let foot = pos2(x, area.top() + 58.0);
             let muzzled = v.muzzled.contains(&c.id);
-            name_plate(ui.painter(), area, foot, name, mood, muzzled, level, t, 1.0);
+            name_plate(ui.painter(), spot, foot, name, mood, muzzled, level, t, 1.0);
             if r.clicked() {
                 actions.push(Action::Card(profile::Card {
                     identity: c.identity.clone(),
@@ -1233,21 +1233,33 @@ fn name_plate(
     if short.len() < name.len() {
         short.push('…');
     }
-    let galley = painter.layout_no_wrap(short, bold_font(14.0), ink);
+    // Dans une bande serrée, le contour suffit à dire qui parle.
+    let tight = area.width() < 100.0;
     let mut marks: Vec<&str> = Vec::new();
     match mood {
         Mood::Mute => marks.push(icons::MIC_OFF),
-        Mood::Deaf => marks.extend([icons::MIC_OFF, icons::HEADSET_OFF]),
+        // Sans le son, le micro est coupé aussi : une seule icône le dit.
+        Mood::Deaf => marks.push(icons::HEADSET_OFF),
         Mood::Away => marks.push(icons::MOON),
         _ if muzzled => marks.push(icons::MIC_OFF),
         _ => {}
     }
+    if tight {
+        marks.truncate(1);
+    }
     let talking = mood == Mood::Talking;
-    let extra = marks.len() as f32 * 20.0 + if talking { 24.0 } else { 0.0 };
-    let half = (galley.size().x + 24.0 + extra) / 2.0;
+    let glow = talking && !tight;
+    let extra = marks.len() as f32 * 20.0 + if glow { 24.0 } else { 0.0 };
+    let pad = if tight { 8.0 } else { 12.0 };
+    let gap = if tight { 2.0 } else { 6.0 };
+    let mut job = egui::text::LayoutJob::simple_singleline(short, bold_font(14.0), ink);
+    let room = area.width() - 2.0 * (pad + gap) - extra;
+    job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(16.0));
+    let galley = painter.layout_job(job);
+    let half = (galley.size().x + 2.0 * pad + extra) / 2.0;
     let x = foot.x.clamp(
-        area.left() + half + 6.0,
-        (area.right() - half - 6.0).max(area.left() + half + 6.0),
+        area.left() + half + gap,
+        (area.right() - half - gap).max(area.left() + half + gap),
     );
     let y = (foot.y + 22.0).min(area.bottom() - 18.0);
     let plate = Rect::from_center_size(pos2(x, y), vec2(half * 2.0, 26.0));
@@ -1256,11 +1268,11 @@ fn name_plate(
         let line = egui::Stroke::new(2.0_f32, ORANGE.gamma_multiply(show));
         painter.rect_stroke(plate, 13.0, line, egui::StrokeKind::Outside);
     }
-    let mut left = plate.left() + 12.0;
+    let mut left = plate.left() + pad;
     let width = galley.size().x;
     painter.galley(pos2(left, y - galley.size().y / 2.0), galley, ink);
     left += width + 6.0;
-    if talking {
+    if glow {
         let spot = Rect::from_min_size(pos2(left, y - 8.0), vec2(16.0, 16.0));
         flame::embers(
             painter,

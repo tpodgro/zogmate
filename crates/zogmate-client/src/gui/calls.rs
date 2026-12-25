@@ -9,10 +9,10 @@
 //! la conversation passe directement d'une machine à l'autre, chiffrée de
 //! bout en bout (TLS 1.3, identités vérifiées des deux côtés).
 
+use super::App;
 use super::i18n::tr;
 use super::icons;
 use super::theme::{self, bold, pal};
-use super::{App, tinted};
 use eframe::egui::{self, RichText};
 use std::collections::HashSet;
 use std::net::SocketAddr;
@@ -747,47 +747,57 @@ impl App {
         let p = pal();
         let busy = self.view.is_some();
         let (mut answer, mut refuse) = (false, false);
-        egui::Area::new(egui::Id::new("call_banner"))
-            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 90.0))
-            .order(egui::Order::Foreground)
+        let friend = self.settings.friends.iter().find(|f| f.name == inc.name);
+        let identity = friend.map_or("", |f| f.identity.as_str());
+        let face = super::look::Face {
+            key: identity,
+            ..Default::default()
+        };
+        let frame = egui::Frame::new()
+            .fill(p.chat)
+            .corner_radius(26)
+            .inner_margin(28)
+            .shadow(theme::shadow());
+        egui::Modal::new(egui::Id::new("appel"))
+            .frame(frame)
+            .backdrop_color(theme::veil())
             .show(ctx, |ui| {
-                egui::Frame::popup(ui.style())
-                    .fill(theme::mix(p.panel, p.green, 0.22))
-                    .stroke(egui::Stroke::new(2.0_f32, p.green))
-                    .corner_radius(14)
-                    .inner_margin(egui::Margin::symmetric(18, 14))
-                    .show(ui, |ui| {
-                        ui.set_max_width(440.0);
-                        ui.horizontal(|ui| {
-                            ui.label(icons::text_sized(icons::CALL, "", 28.0, Some(p.green)));
-                            ui.vertical(|ui| {
-                                ui.label(bold(tf!("{} t'appelle", inc.name), 17.0));
-                                ui.label(
-                                    RichText::new(if busy {
-                                        tr("Répondre te fait quitter le serveur actuel.")
-                                    } else {
-                                        tr("Appel direct, chiffré de bout en bout.")
-                                    })
-                                    .color(p.text)
-                                    .small(),
-                                );
-                            });
-                            ui.add_space(10.0);
-                            let yes =
-                                egui::Button::new(RichText::new(tr("Répondre")).color(theme::INK))
-                                    .min_size(egui::vec2(96.0, 34.0));
-                            if tinted(ui, true, p.green, yes).clicked() {
-                                answer = true;
-                            }
-                            let no =
-                                egui::Button::new(RichText::new(tr("Refuser")).color(theme::INK))
-                                    .min_size(egui::vec2(86.0, 34.0));
-                            if tinted(ui, true, p.red, no).clicked() {
-                                refuse = true;
-                            }
-                        });
-                    });
+                ui.set_width(300.0);
+                ui.vertical_centered(|ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    let size = egui::Vec2::splat(140.0);
+                    let (at, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                    // Deux ondes qui s'éloignent : ça sonne.
+                    let t = ui.input(|i| i.time) as f32;
+                    for k in [0.0, 0.5] {
+                        let a = if self.settings.calm {
+                            k
+                        } else {
+                            (t * 0.6 + k).fract()
+                        };
+                        let ring = p.accent.gamma_multiply((1.0 - a) * 0.5);
+                        let line = egui::Stroke::new(3.0_f32, ring);
+                        ui.painter()
+                            .circle_stroke(at.center(), 44.0 + a * 26.0, line);
+                    }
+                    super::paint_avatar(ui, at.center(), 40.0, &inc.name, face);
+                    ui.label(bold(&inc.name, 21.0));
+                    ui.label(RichText::new(tr("t'appelle")).size(16.0).color(p.text));
+                    let hint = if busy {
+                        tr("Répondre te fait quitter le serveur actuel.")
+                    } else {
+                        tr("Appel direct, chiffré de bout en bout.")
+                    };
+                    ui.label(RichText::new(hint).color(p.dim).size(14.0));
+                    ui.add_space(12.0);
+                });
+                ui.columns(2, |sides| {
+                    refuse = big_round(&mut sides[0], icons::CALL_END, tr("Refuser"), p.red);
+                    let label = tr("Répondre");
+                    answer = big_round(&mut sides[1], icons::CALL, label, theme::ORANGE);
+                });
             });
+        ctx.request_repaint_after(std::time::Duration::from_millis(33));
         if answer {
             self.answer_call(ctx);
         }
@@ -795,4 +805,24 @@ impl App {
             self.calls.incoming = None;
         }
     }
+}
+
+/// Un grand bouton rond et son nom dessous.
+fn big_round(ui: &mut egui::Ui, icon: &str, label: &str, fill: egui::Color32) -> bool {
+    ui.vertical_centered(|ui| {
+        let size = egui::Vec2::splat(60.0);
+        let (at, r) = ui.allocate_exact_size(size, egui::Sense::click());
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+        let grow = ui.ctx().animate_bool(r.id, r.hovered());
+        ui.painter()
+            .circle_filled(at.center(), 28.0 + 2.0 * grow, fill);
+        if r.has_focus() {
+            let ring = egui::Stroke::new(2.0_f32, pal().strong);
+            ui.painter().circle_stroke(at.center(), 33.0, ring);
+        }
+        icons::paint(ui.painter(), icon, at.center(), 28.0, theme::INK);
+        ui.label(bold(label, 14.0));
+        r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    })
+    .inner
 }

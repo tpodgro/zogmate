@@ -4535,22 +4535,23 @@ impl App {
                 ui.set_max_width(380.0);
                 for t in &self.toasts {
                     let p = pal();
-                    let (icon, tint, fill) = if t.go.is_some() {
-                        (icons::FORUM, p.accent, p.raised)
+                    let (icon, tint) = if t.go.is_some() {
+                        (icons::FORUM, p.accent)
                     } else if t.error {
-                        (icons::INFO, p.red, theme::mix(p.panel, p.red, 0.22))
+                        (icons::INFO, p.red)
                     } else {
-                        (icons::CHECK, p.green, p.raised)
+                        (icons::CHECK, theme::ONLINE)
                     };
-                    let shown = egui::Frame::popup(ui.style())
-                        .fill(fill)
-                        .stroke(egui::Stroke::new(1.0_f32, theme::mix(p.panel, tint, 0.45)))
-                        .corner_radius(10)
-                        .inner_margin(egui::Margin::symmetric(12, 9))
+                    let shown = egui::Frame::new()
+                        .fill(theme::floating())
+                        .corner_radius(18)
+                        .shadow(theme::shadow())
+                        .inner_margin(egui::Margin::symmetric(16, 12))
                         .show(ui, |ui| {
-                            ui.horizontal_top(|ui| {
-                                ui.label(icons::text_sized(icon, "", 14.0, Some(tint)));
-                                emoji::paragraph(ui, &t.text, 14.0, p.strong);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 10.0;
+                                ui.label(icons::text_sized(icon, "", 18.0, Some(tint)));
+                                emoji::paragraph(ui, &t.text, 15.0, p.strong);
                             });
                         });
                     if t.go.is_some() {
@@ -4807,7 +4808,7 @@ fn draw_attachment(
             actions.push((FileAct::Play, f.clone()));
         }
         r.context_menu(|ui| {
-            if ui.button(tr("Ouvrir avec le lecteur du système")).clicked() {
+            if icons::line(ui, tr("Ouvrir avec le lecteur du système")).clicked() {
                 actions.push((FileAct::System, f.clone()));
                 ui.close();
             }
@@ -5337,15 +5338,15 @@ impl RailView<'_> {
             out.go = Some(i);
         }
         r.context_menu(|ui| {
-            if ui.button(tr("Modifier…")).clicked() {
+            if icons::line(ui, tr("Modifier…")).clicked() {
                 out.edit = Some(i);
                 ui.close();
             }
-            if b.folder != 0 && ui.button(tr("Sortir du dossier")).clicked() {
+            if b.folder != 0 && icons::line(ui, tr("Sortir du dossier")).clicked() {
                 out.dropped = Some(RailDrop::Out(b.address.clone()));
                 ui.close();
             }
-            if !b.hosted && ui.button(tr("Retirer des favoris")).clicked() {
+            if !b.hosted && icons::line(ui, tr("Retirer des favoris")).clicked() {
                 out.unfav = Some(i);
                 ui.close();
             }
@@ -5433,12 +5434,11 @@ impl RailView<'_> {
             out.toggle = Some(id);
         }
         r.context_menu(|ui| {
-            if ui.button(tr("Renommer…")).clicked() {
+            if icons::line(ui, tr("Renommer…")).clicked() {
                 out.rename = Some(id);
                 ui.close();
             }
-            if ui
-                .button(tr("Défaire le dossier"))
+            if icons::line(ui, tr("Défaire le dossier"))
                 .on_hover_text(tr("Les serveurs restent dans tes favoris"))
                 .clicked()
             {

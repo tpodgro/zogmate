@@ -480,7 +480,7 @@ impl Gifs {
                         asked.file = Some(path.clone());
                     }
                     r.context_menu(|ui| {
-                        if ui.button(tr("Retirer de ma collection")).clicked() {
+                        if icons::line(ui, tr("Retirer de ma collection")).clicked() {
                             asked.remove = Some(path.clone());
                             ui.close();
                         }

@@ -666,6 +666,7 @@ pub fn dialog(
             ui.add_space(4.0);
             egui::ScrollArea::vertical()
                 .max_height((screen.y - 190.0).max(160.0))
+                .min_scrolled_height((screen.y - 190.0).max(160.0))
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 10.0;
