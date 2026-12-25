@@ -219,7 +219,8 @@ impl Moment {
                     };
                     let spot = rect.center();
                     if on {
-                        ui.painter().circle_filled(spot, 15.0, p.accent);
+                        ui.painter()
+                            .circle_filled(spot, 15.0, theme::solid(p.accent));
                     } else if r.hovered() && !past {
                         ui.painter().circle_filled(spot, 15.0, p.hover);
                     }
@@ -629,7 +630,8 @@ fn show_event(
             sw: 0,
             se: 0,
         };
-        ui.painter().rect_filled(band, round, p.accent);
+        ui.painter()
+            .rect_filled(band, round, theme::solid(p.accent));
         if let Some(t) = local(event.start) {
             let month = short(tr(MONTHS[t.month0() as usize]));
             let small = egui::FontId::new(10.5, egui::FontFamily::Name("bold".into()));

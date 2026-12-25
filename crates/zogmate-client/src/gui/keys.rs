@@ -254,9 +254,11 @@ fn act(controls: &Controls, shared: &Shared, link: &UnboundedSender<Command>, ac
 }
 
 pub fn state_of(controls: &Controls) -> ClientMsg {
+    // Devant le règlement, les autres me voient micro et son coupés.
+    let held = controls.held.load(Ordering::Relaxed);
     ClientMsg::SetState {
-        muted: controls.muted.load(Ordering::Relaxed),
-        deafened: controls.deafened.load(Ordering::Relaxed),
+        muted: held || controls.muted.load(Ordering::Relaxed),
+        deafened: held || controls.deafened.load(Ordering::Relaxed),
     }
 }
 

@@ -386,6 +386,26 @@ impl Web {
                     )
                     .await?
                 }
+                // Pour la page de connexion : où l'on arrive. Le nombre de
+                // personnes ne se dit pas derrière un mot de passe.
+                ("GET", "/info") => {
+                    let settings = self.server.settings();
+                    let locked = settings.password.as_ref().is_some_and(|p| !p.is_empty());
+                    let online = (!locked).then(|| self.server.snapshot().len());
+                    let body = serde_json::json!({
+                        "name": settings.name,
+                        "password": locked,
+                        "online": online,
+                    });
+                    respond(
+                        &mut stream,
+                        "200 OK",
+                        "application/json; charset=utf-8",
+                        "Cache-Control: no-store\r\n",
+                        body.to_string().as_bytes(),
+                    )
+                    .await?
+                }
                 ("GET", "/ws") => return self.websocket(stream, req, remote).await,
                 ("POST", "/upload") => {
                     if !self.upload(&mut stream, &req).await? {

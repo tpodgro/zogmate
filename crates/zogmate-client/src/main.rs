@@ -44,6 +44,8 @@ mod mentions;
 mod overlay;
 #[path = "gui/pictures.rs"]
 mod pictures;
+#[path = "gui/plain.rs"]
+mod plain;
 #[path = "gui/player.rs"]
 mod player;
 #[path = "gui/prefs.rs"]
@@ -78,6 +80,8 @@ mod twitch;
 mod update_ui;
 #[path = "gui/viewer.rs"]
 mod viewer;
+#[path = "gui/welcome.rs"]
+mod welcome;
 
 use eframe::egui::{self, Color32, RichText};
 use i18n::{te, tr};
@@ -104,6 +108,8 @@ use zogmate_proto::{
 /// Onglet « Mon profil » des réglages.
 /// Lignes gardées par conversation.
 const MAX_LINES: usize = 300;
+/// En dessous de cette largeur, la discussion passe avant le panneau de droite.
+const THREE_COLUMNS: f32 = 960.0;
 /// Taille maximale des images affichées automatiquement dans le chat.
 const AUTO_IMAGE_MAX: u64 = 20 * 1024 * 1024;
 
@@ -512,7 +518,19 @@ struct App {
     form_server: String,
     form_password: String,
     connecting: bool,
-    connect_error: Option<String>,
+    connect_error: Option<plain::Problem>,
+    /// Les étapes du premier lancement, tant qu'elles ne sont pas finies.
+    welcome: Option<welcome::Welcome>,
+    /// Règlement à accepter (texte, empreinte) avant de parler et d'entendre.
+    rules_due: Option<(String, String)>,
+    /// La fermeture est voulue : on ne la retient plus.
+    closing: bool,
+    /// On demande s'il faut vraiment fermer, avec du monde connecté.
+    close_ask: bool,
+    /// Fenêtre trop étroite pour trois colonnes, et panneau de droite rouvert
+    /// malgré tout.
+    narrow: bool,
+    narrow_side: bool,
     pending_fingerprint: String,
     // Interface principale
     chat_input: String,
@@ -678,6 +696,10 @@ impl App {
             .find(|b| b.address == form_server)
             .and_then(|b| b.password.clone())
             .unwrap_or_default();
+        // Rien n'a encore servi ici : c'est une première fois.
+        let new_here =
+            !settings.mic_checked && settings.servers.is_empty() && settings.friends.is_empty();
+        let welcome = new_here.then(|| welcome::Welcome::new(auto_connect));
         let mut app = Self {
             report: None,
             settings,
@@ -689,6 +711,12 @@ impl App {
             form_password,
             connecting: false,
             connect_error: None,
+            welcome,
+            rules_due: None,
+            closing: false,
+            close_ask: false,
+            narrow: false,
+            narrow_side: false,
             pending_fingerprint: String::new(),
             chat_input: String::new(),
             dialog: Dialog::None,
@@ -794,7 +822,8 @@ impl App {
             self.form_server = link.address;
             self.chat.after_join = Some((link.tag, link.id));
         }
-        let server = self.form_server.trim().to_string();
+        let server = plain::find_address(&self.form_server);
+        self.form_server = server.clone();
         let nick = self.settings.nickname.trim().to_string();
         if server.is_empty() {
             self.connect_error = Some(tr("Indiquez l'adresse du serveur.").into());
@@ -802,6 +831,10 @@ impl App {
         }
         if nick.is_empty() {
             self.connect_error = Some(tr("Choisissez un pseudo.").into());
+            return;
+        }
+        if plain::broken_code(&server) && !server.contains(':') {
+            self.connect_error = Some(plain::incomplete_code());
             return;
         }
         self.settings.save();
@@ -821,9 +854,7 @@ impl App {
                 self.pending_host_connect = Some(server);
                 self.connecting = true;
             } else {
-                self.host_sel = i;
-                self.host_delete = false;
-                self.page = Page::Host;
+                self.show_hosting(i);
             }
             return;
         }
@@ -832,6 +863,10 @@ impl App {
             net::forget_server(&net::config_dir(), &server);
         }
         self.connecting = true;
+        // Rien ne part ni ne s'entend avant de savoir s'il y a un règlement.
+        self.controls
+            .held
+            .store(self.resume.is_none(), Ordering::Relaxed);
         // Pendant une coupure, ce qui était affiché reste à l'écran.
         if self.resume.is_none() {
             self.view = None;
@@ -879,6 +914,7 @@ impl App {
         self.keys.attach(None);
         self.resume = None;
         self.session = None;
+        self.rules_due = None;
         self.overlay.forget();
         self.view = None;
         self.connecting = false;
@@ -1094,9 +1130,9 @@ impl App {
                 self.leave_server();
                 if !reason.is_empty() {
                     self.connect_error = Some(if was_connected {
-                        tf!("Déconnecté : {}", i18n::te(reason))
+                        tf!("Déconnecté : {}", i18n::te(reason)).into()
                     } else {
-                        capitalize(&reason)
+                        plain::connection(&reason, self.form_server.trim())
                     });
                 }
             }
@@ -1136,10 +1172,7 @@ impl App {
             if !rules.is_empty() {
                 let hash = zogmate_proto::identity_of(rules.as_bytes());
                 if self.settings.accepted_rules.get(&fingerprint) != Some(&hash) {
-                    self.dialog = Dialog::Rules {
-                        text: rules.clone(),
-                        hash,
-                    };
+                    self.rules_due = Some((rules.clone(), hash));
                 }
             }
             self.chat.forget_fresh();
@@ -2182,6 +2215,11 @@ impl eframe::App for App {
             self.connect(ctx);
         }
         self.poll_events();
+        let held = self.controls.held.load(Ordering::Relaxed);
+        self.hold_voice();
+        if held != self.controls.held.load(Ordering::Relaxed) {
+            self.sync_state();
+        }
         let through = self.view.as_ref().map(ServerView::heard_through);
         if let Ok(mut t) = self.controls.through_share.lock() {
             *t = through.unwrap_or_default();
@@ -2234,8 +2272,11 @@ impl eframe::App for App {
         if self.page == Page::Server && self.view.is_none() {
             self.page = Page::Home;
         }
+        self.narrow = ctx.screen_rect().width() < THREE_COLUMNS;
+        if self.welcome.is_some() {
+            self.ui_welcome(ctx);
         // Un partage en plein écran occupe toute la fenêtre.
-        if !self.ui_stage_fullscreen(ctx) {
+        } else if !self.ui_stage_fullscreen(ctx) {
             self.ui_rail(ctx);
             match self.page {
                 Page::Server => self.ui_main(ctx),
@@ -2243,7 +2284,11 @@ impl eframe::App for App {
                     self.ui_friends(ctx);
                     self.ui_home(ctx);
                 }
-                Page::Host => self.ui_host(ctx),
+                Page::Host => {
+                    // Même colonne que l'accueil : on y garde son micro en vocal.
+                    self.ui_friends(ctx);
+                    self.ui_host(ctx);
+                }
             }
             // Les partages regardés restent là, quelle que soit la page.
             self.ui_stage(ctx);
@@ -2269,6 +2314,7 @@ impl eframe::App for App {
         self.ui_poke_banner(ctx);
         self.ui_call_banner(ctx);
         self.ui_calibration(ctx);
+        self.close_tick(ctx);
         self.ui_update_countdown(ctx);
         self.ui_toasts(ctx);
         self.ui_drop_overlay(ctx);
@@ -2362,6 +2408,11 @@ impl App {
                                 page,
                                 online: &online,
                             };
+                            // Le serveur où je suis, même s'il n'est pas en favori.
+                            let here = self.settings.servers.iter().position(|b| {
+                                !b.favorite && current.as_deref() == Some(b.address.as_str())
+                            });
+                            items.extend(here.map(|i| (0, vec![i])));
                             for (folder, members) in &items {
                                 if *folder == 0 {
                                     rail.server(ui, members[0], &mut out);
@@ -2427,7 +2478,7 @@ impl App {
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;
                     // Sur un serveur, les réglages sont dans la barre personnelle.
-                    if (self.view.is_none() || page == Page::Host)
+                    if self.view.is_none()
                         && round_button(ui, icons::SETTINGS, tr("Réglages"), None, 36.0).clicked()
                     {
                         self.settings_open = true;
@@ -2440,7 +2491,11 @@ impl App {
                         rail_marker(ui, rect, 14.0);
                     }
                     let lit = page == Page::Host || r.hovered();
-                    let fill = if lit { p.accent } else { p.raised };
+                    let fill = if lit {
+                        theme::solid(p.accent)
+                    } else {
+                        p.raised
+                    };
                     ui.painter().rect_filled(
                         egui::Rect::from_center_size(rect.center(), egui::vec2(44.0, 44.0)),
                         if lit { 14 } else { 22 },
@@ -2488,10 +2543,8 @@ impl App {
             if stopped_here {
                 // Mon serveur arrêté : sa page, pour le démarrer si je veux.
                 if let Some(h) = self.hosted_at(&b.address) {
-                    self.host_sel = h;
-                    self.host_delete = false;
+                    self.show_hosting(h);
                 }
-                self.page = Page::Host;
             } else if current.as_deref() == Some(b.address.as_str()) {
                 self.page = Page::Server;
             } else {
@@ -2568,6 +2621,7 @@ impl App {
         let mut forget: Option<usize> = None;
         let mut toggle_fav: Option<usize> = None;
         let mut edit: Option<usize> = None;
+        let current = self.view.as_ref().map(|v| v.address.clone());
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(p.chat).inner_margin(egui::Margin::symmetric(24, 18)))
             .show(ctx, |ui| {
@@ -2596,10 +2650,11 @@ impl App {
                                     let col = (ui.available_width() - 16.0) / 3.0;
                                     let mut lost = false;
                                     ui.horizontal(|ui| {
-                                        for (label, value, hint, pw) in [
-                                            (tr("Adresse du serveur"), &mut self.form_server, tr("Nom#CODE ou adresse IP"), false),
-                                            (tr("Pseudo"), &mut self.settings.nickname, "", false),
-                                            (tr("Mot de passe (si demandé)"), &mut self.form_password, "", true),
+                                        // On peut coller l'invitation entière : on y retrouve l'adresse.
+                                        for (label, value, hint, pw, limit) in [
+                                            (tr("Invitation ou adresse"), &mut self.form_server, tr("MonServeur#CODE"), false, 400),
+                                            (tr("Pseudo"), &mut self.settings.nickname, "", false, 80),
+                                            (tr("Mot de passe (si demandé)"), &mut self.form_password, "", true, 128),
                                         ] {
                                             ui.vertical(|ui| {
                                                 ui.set_width(col);
@@ -2608,7 +2663,7 @@ impl App {
                                                     egui::TextEdit::singleline(value)
                                                         .hint_text(hint)
                                                         .password(pw)
-                                                        .char_limit(if pw { 128 } else { 80 })
+                                                        .char_limit(limit)
                                                         .margin(egui::vec2(10.0, 8.0))
                                                         .desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)),
                                                 );
@@ -2652,9 +2707,9 @@ impl App {
                                         }
                                     });
                                 }
-                                if let Some(err) = self.connect_error.as_deref().map(i18n::td) {
-                                    ui.add(egui::Label::new(RichText::new(&err).color(p.red)).wrap());
-                                    if err.contains(net::IDENTITY_CHANGED)
+                                if let Some(err) = &self.connect_error {
+                                    plain::show(ui, err);
+                                    if err.text.contains(i18n::td(net::IDENTITY_CHANGED).as_str())
                                         && ui
                                             .button(tr("Faire confiance à la nouvelle identité"))
                                             .on_hover_text(
@@ -2709,10 +2764,12 @@ impl App {
                                                     });
                                                 });
                                                 ui.horizontal(|ui| {
+                                                    let here = current.as_ref() == Some(&b.address);
+                                                    let label = if here { tr("Revenir") } else { tr("Rejoindre") };
                                                     let b1 = egui::Button::new(
-                                                        RichText::new(tr("Rejoindre")).color(Color32::WHITE),
+                                                        RichText::new(label).color(Color32::WHITE),
                                                     );
-                                                    if tinted(ui, !self.connecting, p.accent, b1).clicked() {
+                                                    if tinted(ui, here || !self.connecting, p.accent, b1).clicked() {
                                                         join = Some(i);
                                                     }
                                                     if ui.button(tr("Modifier")).clicked() {
@@ -2758,8 +2815,10 @@ impl App {
                                                         if icons::button(ui, icons::STAR_EMPTY, tr("Ajouter aux favoris")).clicked() {
                                                             toggle_fav = Some(i);
                                                         }
+                                                        let here = current.as_ref() == Some(&b.address);
+                                                        let label = if here { tr("Revenir") } else { tr("Rejoindre") };
                                                         if ui
-                                                            .add_enabled(!self.connecting, egui::Button::new(tr("Rejoindre")))
+                                                            .add_enabled(here || !self.connecting, egui::Button::new(label))
                                                             .clicked()
                                                         {
                                                             join = Some(i);
@@ -2775,7 +2834,11 @@ impl App {
                     });
                 });
             });
-        if let Some(i) = join {
+        if let Some(i) = join
+            && current.as_ref() == Some(&self.settings.servers[i].address)
+        {
+            self.page = Page::Server;
+        } else if let Some(i) = join {
             let b = self.settings.servers[i].clone();
             self.form_server = b.address;
             self.form_password = b.password.unwrap_or_default();
@@ -2806,7 +2869,7 @@ impl App {
 
     fn ui_main(&mut self, ctx: &egui::Context) {
         self.ui_tree(ctx);
-        if self.settings.show_people {
+        if self.side_open() {
             self.ui_members(ctx);
         }
         egui::CentralPanel::default()
@@ -2828,16 +2891,25 @@ impl App {
         let Some(run) = self.hosted_running(&address) else {
             return Some(address);
         };
-        run.name.as_ref().map(|(n, _)| n.clone()).or_else(|| {
-            let reach = run.reach.lock().ok()?.clone()?;
-            reach.share_ip.map(|ip| {
-                if run.port == zogmate_proto::DEFAULT_PORT {
-                    ip.to_string()
-                } else {
-                    format!("{ip}:{}", run.port)
-                }
-            })
-        })
+        welcome::run_address(&run)
+    }
+
+    /// Le panneau de droite est-il ouvert ? Dans une fenêtre étroite, il
+    /// laisse d'abord la place à la discussion.
+    fn side_open(&self) -> bool {
+        if self.narrow {
+            self.narrow_side
+        } else {
+            self.settings.show_people
+        }
+    }
+
+    fn set_side_open(&mut self, open: bool) {
+        if self.narrow {
+            self.narrow_side = open;
+        } else {
+            self.settings.show_people = open;
+        }
     }
 
     /// Image d'un serveur connu, ou ses initiales.
@@ -3046,6 +3118,25 @@ impl App {
                                 },
                             );
                         });
+                        if !self.in_call() {
+                            ui.add_space(4.0);
+                            let ready = self.invite_address().is_some();
+                            let b = egui::Button::new(icons::text_sized(
+                                icons::PERSON_ADD,
+                                tr("Inviter des amis"),
+                                13.5,
+                                Some(p.text),
+                            ))
+                            .min_size(egui::vec2(ui.available_width(), 30.0));
+                            let r = tinted(ui, ready, p.raised, b)
+                                .on_hover_text(tr("Copie un message prêt à envoyer à vos amis"))
+                                .on_disabled_hover_text(tr(
+                                    "Encore un instant : Zogmate cherche l'adresse à donner à vos amis.",
+                                ));
+                            if r.clicked() {
+                                self.copy_invitation(ui.ctx());
+                            }
+                        }
                     });
                 // Bannière du serveur, si la fenêtre est assez haute.
                 if let Some(b) = self.view.as_ref().and_then(|v| v.banner.as_ref())
@@ -3959,6 +4050,10 @@ impl App {
                     }
                     Dialog::Rules { text, hash } => {
                         ui.heading(tr("Règlement du serveur"));
+                        form::note(
+                            ui,
+                            tr("Votre micro et le son restent coupés jusqu'à votre réponse."),
+                        );
                         egui::ScrollArea::vertical()
                             .max_height(300.0)
                             .show(ui, |ui| {
@@ -3975,6 +4070,7 @@ impl App {
                                         .insert(v.fingerprint.clone(), hash.clone());
                                     self.settings.save();
                                 }
+                                self.rules_due = None;
                                 keep = false;
                             }
                             if ui.button(tr("Refuser et quitter le serveur")).clicked() {
@@ -4890,8 +4986,8 @@ fn round_button(
     let (rect, r) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::click());
     let down = r.is_pointer_button_down_on();
     let fill = match active {
-        Some(c) if r.hovered() => c,
-        Some(c) => theme::mix(p.raised, c, 0.75),
+        Some(c) if r.hovered() => theme::mix(theme::solid(c), Color32::BLACK, 0.12),
+        Some(c) => theme::solid(c),
         None if down => theme::mix(p.hover, p.accent, 0.35),
         None if r.hovered() => theme::mix(p.hover, p.strong, 0.10),
         None => p.raised,
@@ -4923,12 +5019,20 @@ fn tinted(
     button: egui::Button<'_>,
 ) -> egui::Response {
     let p = pal();
+    let neutral = [Color32::TRANSPARENT, p.raised, p.hover].contains(&base);
+    let base = if neutral { base } else { theme::solid(base) };
     let (hover, down) = if base == Color32::TRANSPARENT || base == p.raised {
         (p.hover, theme::mix(p.hover, p.accent, 0.35))
-    } else {
+    } else if neutral {
         (
-            theme::mix(base, Color32::WHITE, 0.16),
-            theme::mix(base, Color32::BLACK, 0.18),
+            theme::mix(base, p.strong, 0.10),
+            theme::mix(base, p.accent, 0.35),
+        )
+    } else {
+        // Plus sombre au survol : le texte blanc reste lisible.
+        (
+            theme::mix(base, Color32::BLACK, 0.12),
+            theme::mix(base, Color32::BLACK, 0.25),
         )
     };
     ui.scope(|ui| {
@@ -5272,7 +5376,12 @@ fn rail_marker(ui: &egui::Ui, rect: egui::Rect, height: f32) {
 fn rail_badge(ui: &egui::Ui, center: egui::Pos2, text: &str, color: Color32) {
     let p = pal();
     ui.painter().circle_filled(center, 9.0, p.rail);
-    ui.painter().circle_filled(center, 6.5, color);
+    let fill = if text.is_empty() {
+        color
+    } else {
+        theme::solid(color)
+    };
+    ui.painter().circle_filled(center, 6.5, fill);
     if !text.is_empty() {
         if text == icons::HOME {
             icons::paint(ui.painter(), text, center, 10.0, Color32::WHITE);

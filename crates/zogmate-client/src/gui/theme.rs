@@ -46,7 +46,7 @@ pub const THEMES: [Theme; 7] = [
         dim: rgb(0x8d8f99),
         accent: rgb(0xff502b),
         green: rgb(0x3ecf7a),
-        red: rgb(0xf04a4a),
+        red: rgb(0xf23d6b),
         gold: rgb(0xf2b84b),
     },
     Theme {
@@ -151,7 +151,7 @@ pub const THEMES: [Theme; 7] = [
         line: rgb(0xd5d9e0),
         text: rgb(0x2f343b),
         strong: rgb(0x0b0d10),
-        dim: rgb(0x66707e),
+        dim: rgb(0x616b79),
         accent: rgb(0x2f6fe4),
         green: rgb(0x1f9d57),
         red: rgb(0xd83c3e),
@@ -180,6 +180,33 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 pub fn luminance(c: Color32) -> f32 {
     let part = |v: u8| (v as f32 / 255.0).powf(2.2);
     0.2126 * part(c.r()) + 0.7152 * part(c.g()) + 0.0722 * part(c.b())
+}
+
+/// Clarté d'une couleur, calculée comme le demandent les règles d'accessibilité.
+fn relative_luminance(c: Color32) -> f32 {
+    let part = |v: u8| {
+        let v = v as f32 / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * part(c.r()) + 0.7152 * part(c.g()) + 0.0722 * part(c.b())
+}
+
+/// Contraste entre deux couleurs : il en faut 4,5 pour lire un texte.
+fn contrast(a: Color32, b: Color32) -> f32 {
+    let (a, b) = (relative_luminance(a), relative_luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// La même couleur, assombrie juste assez pour porter un texte blanc.
+pub fn solid(c: Color32) -> Color32 {
+    (0..=30)
+        .map(|i| mix(c, Color32::BLACK, i as f32 * 0.02))
+        .find(|c| contrast(*c, Color32::WHITE) >= 4.5)
+        .unwrap_or(Color32::BLACK)
 }
 
 /// Une couleur choisie par quelqu'un, éclaircie ou assombrie juste assez pour
@@ -376,4 +403,24 @@ pub fn token(t: zogmate_proto::syntax::Token) -> Color32 {
         Name => (0xe06c75, 0xc9382c),
     };
     rgb(if pal().dark { dark } else { light })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Texte blanc sur les fonds colorés, texte courant et texte discret :
+    /// tout se lit, dans chaque thème.
+    #[test]
+    fn everything_is_readable() {
+        for t in &THEMES {
+            for c in [t.accent, t.green, t.red, t.gold] {
+                assert!(contrast(solid(c), Color32::WHITE) >= 4.5, "{} {c:?}", t.id);
+            }
+            for back in [t.panel, t.chat] {
+                assert!(contrast(t.text, back) >= 4.5, "{} texte", t.id);
+                assert!(contrast(t.dim, back) >= 4.5, "{} discret", t.id);
+            }
+        }
+    }
 }

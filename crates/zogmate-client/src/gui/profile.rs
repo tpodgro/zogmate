@@ -634,7 +634,7 @@ impl App {
 
     /// La bannière est-elle déjà montrée dans le panneau de droite ?
     pub(super) fn banner_beside(&self) -> bool {
-        self.settings.show_people && self.settings.side_info
+        self.side_open() && self.settings.side_info
     }
 
     /// Présentation de ce qu'on lit : canal, serveur, ou personne.
@@ -779,7 +779,7 @@ impl App {
     /// montrer désormais : le panneau ou non, et la description ou non.
     pub(super) fn side_buttons(&self, ui: &mut egui::Ui) -> Option<(bool, bool)> {
         let mut wanted = None;
-        let (open, info) = (self.settings.show_people, self.settings.side_info);
+        let (open, info) = (self.side_open(), self.settings.side_info);
         for (icon, tip, is_info) in [
             (icons::INFO, tr("Description et bannière"), true),
             (icons::PEOPLE, tr("Liste des membres"), false),

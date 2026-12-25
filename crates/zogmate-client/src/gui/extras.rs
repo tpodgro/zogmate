@@ -526,10 +526,6 @@ impl App {
     pub(super) fn ui_friends(&mut self, ctx: &egui::Context) {
         let p = pal();
         let mut actions: Vec<Action> = Vec::new();
-        let me_talking = self
-            .controls
-            .transmitting
-            .load(std::sync::atomic::Ordering::Relaxed);
         egui::SidePanel::left("friends")
             .resizable(true)
             .default_width(270.0)
@@ -557,23 +553,8 @@ impl App {
                     .show_separator_line(false)
                     .frame(egui::Frame::new().fill(p.rail).inner_margin(egui::Margin::symmetric(10, 8)))
                     .show_inside(ui, |ui| {
-                        if let Some(v) = &self.view {
-                            // Toujours en vocal : rappel du serveur et retour en un clic.
-                            let name = v.name.clone();
-                            let channel = v.channel_name(v.my_channel());
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new("●").color(p.green));
-                                ui.vertical(|ui| {
-                                    ui.spacing_mut().item_spacing.y = 0.0;
-                                    ui.add(egui::Label::new(bold(tr("Connecté en vocal"), 12.5).color(p.green)).truncate());
-                                    emoji::line(ui, &format!("{name} · {channel}"), egui::FontId::proportional(11.5), p.dim, egui::Sense::hover());
-                                });
-                            });
-                            if tinted(ui, true, p.raised, egui::Button::new(tr("Revenir au serveur")).min_size(egui::vec2(ui.available_width(), 26.0))).clicked() {
-                                actions.push(Action::OpenServer);
-                            }
-                            ui.add_space(4.0);
-                            self.ui_self_bar(ui, me_talking, &mut actions);
+                        if self.view.is_some() {
+                            self.ui_voice_block(ui, &mut actions);
                         } else {
                             let nick = self.settings.nickname.trim().to_string();
                             let tag = format!("#{}", zogmate_proto::tag_of(&self.my_identity));

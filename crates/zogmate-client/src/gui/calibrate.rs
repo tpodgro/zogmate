@@ -4,6 +4,7 @@
 
 use super::form;
 use super::i18n::{self, te, tr};
+use super::icons;
 use super::settings::Settings;
 use super::theme::{bold, pal};
 use super::{App, device_combo, tinted};
@@ -18,6 +19,8 @@ pub(super) struct Calibrate {
     inputs: Vec<String>,
     /// Réglages d'avant, pour « Annuler ».
     before: Mine,
+    /// Le test simple : on parle, Zogmate règle. Sinon, tout à la main.
+    simple: bool,
 }
 
 /// Ce que cette fenêtre règle.
@@ -50,13 +53,15 @@ impl Mine {
     }
 }
 
-enum Out {
+pub(super) enum Out {
     Cancel,
     Keep,
     Reopen,
     Live(bool),
     Play,
     Hush,
+    /// Passer du test simple aux réglages à la main.
+    Advanced,
 }
 
 /// Échelle du seuil, en décibels.
@@ -178,7 +183,7 @@ impl App {
         apply_treatment(&self.controls, s);
     }
 
-    pub(super) fn open_calibration(&mut self) {
+    pub(super) fn open_calibration(&mut self, simple: bool) {
         let ctx = self.ctx.clone();
         let (inputs, before) = match self.calibrate.take() {
             Some(c) => (c.inputs, c.before),
@@ -194,18 +199,140 @@ impl App {
             take,
             inputs,
             before,
+            simple,
         });
     }
 
     /// Propose le réglage à qui ne l'a jamais fait.
     pub(super) fn offer_calibration(&mut self) {
-        if self.settings.mic_checked || self.calibrate.is_some() {
+        if self.settings.mic_checked || self.calibrate.is_some() || self.welcome.is_some() {
             return;
         }
-        self.open_calibration();
+        self.open_calibration(true);
+    }
+
+    /// Le test simple : parler, et voir qu'on est entendu. Zogmate applique
+    /// ce qu'il mesure, sans parler de décibels.
+    pub(super) fn ui_mic_test(&mut self, ui: &mut egui::Ui) -> Option<Out> {
+        let c = self.calibrate.as_mut()?;
+        let now = c.take.reading();
+        let error = c.take.error();
+        let s = &mut self.settings;
+        let p = pal();
+        let mut out = None;
+        if let Some(t) = now.tuning.filter(|_| c.simple) {
+            s.mic_gain = t.gain_db;
+            s.vad_db = t.vad_db;
+        }
+        let heard = now.tuning.is_some() && error.is_none();
+        ui.label(bold(tr("Parlez, pour voir si on vous entend"), 22.0));
+        form::note(
+            ui,
+            tr("Dites quelques mots comme avec vos amis. Personne ne vous entend pour l'instant."),
+        );
+        ui.add_space(6.0);
+        let row = egui::vec2(ui.available_width(), 32.0);
+        let ltr = egui::Layout::left_to_right(egui::Align::Center);
+        ui.allocate_ui_with_layout(row, ltr, |ui| {
+            ui.label(tr("Micro"));
+            if device_combo(ui, "test-micro", &mut s.input_device, &c.inputs) {
+                out = Some(Out::Reopen);
+            }
+        });
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            // Le rond grandit avec la voix.
+            let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(76.0), egui::Sense::hover());
+            let loud = ((now.level + 60.0) / 45.0).clamp(0.0, 1.0);
+            let color = if now.voice || heard {
+                p.green
+            } else {
+                p.accent
+            };
+            let halo = super::theme::mix(p.chat, color, 0.30);
+            ui.painter()
+                .circle_filled(rect.center(), 24.0 + 14.0 * loud, halo);
+            ui.painter()
+                .circle_filled(rect.center(), 24.0, super::theme::solid(color));
+            let mark = if heard { icons::CHECK } else { icons::MIC };
+            icons::paint(ui.painter(), mark, rect.center(), 26.0, Color32::WHITE);
+            ui.add_space(8.0);
+            ui.vertical(|ui| {
+                ui.add_space(8.0);
+                if let Some(e) = &error {
+                    let text =
+                        tr("Ce micro ne s'ouvre pas. Branchez-en un, ou choisissez-en un autre.");
+                    super::plain::show(
+                        ui,
+                        &super::plain::Problem {
+                            text: text.into(),
+                            detail: Some(te(e)),
+                        },
+                    );
+                } else if heard {
+                    ui.label(bold(tr("On vous entend bien."), 16.0).color(p.green));
+                    form::note(ui, tr("Zogmate a réglé votre micro tout seul."));
+                    if now.tuning.is_some_and(|t| t.noisy) {
+                        form::note(
+                            ui,
+                            tr("La pièce est bruyante : un casque avec micro aiderait."),
+                        );
+                    }
+                } else {
+                    let text = if now.part > 0.0 {
+                        tr("Continuez, encore quelques mots…")
+                    } else {
+                        tr("On vous écoute…")
+                    };
+                    ui.label(bold(text, 16.0));
+                    ui.add(
+                        egui::ProgressBar::new(now.part)
+                            .desired_height(6.0)
+                            .desired_width(ui.available_width().min(300.0)),
+                    );
+                }
+            });
+        });
+        ui.add_space(12.0);
+        ui.horizontal_wrapped(|ui| {
+            if super::welcome::big(ui, tr("Terminer"), heard) {
+                out = Some(Out::Keep);
+            }
+            let later = egui::Button::new(tr("Plus tard")).min_size(egui::vec2(0.0, 38.0));
+            if ui.add(later).clicked() {
+                out = Some(Out::Cancel);
+            }
+            let more = RichText::new(tr("Régler à la main")).color(p.dim);
+            if ui.add(egui::Button::new(more).frame(false)).clicked() {
+                out = Some(Out::Advanced);
+            }
+        });
+        out
     }
 
     pub(super) fn ui_calibration(&mut self, ctx: &egui::Context) {
+        let simple = self.calibrate.as_ref().is_some_and(|c| c.simple);
+        if simple && self.welcome.is_some() {
+            // Le premier lancement le montre dans sa propre page.
+            return;
+        }
+        if simple {
+            let frame = egui::Frame::popup(&ctx.style())
+                .inner_margin(24)
+                .corner_radius(14);
+            let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+            let modal = egui::Modal::new(egui::Id::new("test-micro"))
+                .frame(frame)
+                .show(ctx, |ui| {
+                    ui.set_width(460.0);
+                    self.ui_mic_test(ui)
+                });
+            let close = modal.should_close() && escape;
+            if let Some(out) = modal.inner.or(close.then_some(Out::Cancel)) {
+                self.calibration_done(ctx, out);
+            }
+            return;
+        }
         let Some(c) = &mut self.calibrate else { return };
         let now = c.take.reading();
         let error = c.take.error();
@@ -400,23 +527,35 @@ impl App {
             out = Some(Out::Cancel);
         }
         self.apply_mic();
+        if let Some(out) = out {
+            self.calibration_done(ctx, out);
+        }
+    }
+
+    /// Fait ce qui vient d'être demandé.
+    pub(super) fn calibration_done(&mut self, ctx: &egui::Context, out: Out) {
         let Some(c) = &mut self.calibrate else { return };
         match out {
-            Some(Out::Reopen) => self.open_calibration(),
-            Some(Out::Live(on)) => c.take.set_live(on),
-            Some(Out::Play) => {
+            Out::Reopen => {
+                let simple = c.simple;
+                self.open_calibration(simple);
+            }
+            Out::Advanced => c.simple = false,
+            Out::Live(on) => c.take.set_live(on),
+            Out::Play => {
                 let ctx = ctx.clone();
                 let output = self.settings.output_device.clone();
                 c.take.play(output, move || ctx.request_repaint());
             }
-            Some(Out::Hush) => c.take.hush(),
-            Some(Out::Keep) => {
+            Out::Hush => c.take.hush(),
+            Out::Keep => {
                 self.settings.mic_checked = true;
                 self.settings.save();
                 self.calibrate = None;
+                self.apply_mic();
                 self.toast(tr("Votre micro est réglé."), false);
             }
-            Some(Out::Cancel) => {
+            Out::Cancel => {
                 c.before.clone().back(&mut self.settings);
                 self.calibrate = None;
                 self.apply_mic();
@@ -429,7 +568,6 @@ impl App {
                 }
                 self.settings.save();
             }
-            None => {}
         }
     }
 }

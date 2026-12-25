@@ -35,6 +35,11 @@ pub struct Tree<'a> {
     whisperers: HashSet<ClientId>,
 }
 
+/// Menu ouvert par le bouton « ⋯ » d'un canal.
+fn more_id(channel: ChannelId) -> egui::Id {
+    egui::Id::new(("menu-canal", channel))
+}
+
 impl<'a> Tree<'a> {
     pub fn new(
         v: &'a ServerView,
@@ -232,6 +237,40 @@ impl<'a> Tree<'a> {
             );
             right = r.left() - 6.0;
         }
+        // Au survol : entrer et autres actions, sans double clic ni clic droit.
+        let over = !dragging && ui.rect_contains_pointer(row);
+        let mut enter = None;
+        let mut more = None;
+        if over || egui::Popup::is_id_open(ui.ctx(), more_id(ch.id)) {
+            let mut spot = |id: &'static str, icon: &str, tip: &str| {
+                let at = egui::pos2(right - 9.0, y);
+                let area = egui::Rect::from_center_size(at, egui::Vec2::splat(24.0));
+                let b = ui.interact(area, egui::Id::new((id, ch.id)), egui::Sense::click());
+                if b.hovered() {
+                    ui.painter()
+                        .rect_filled(area, 6.0, theme::mix(p.hover, p.accent, 0.35));
+                }
+                let tint = if b.hovered() { p.strong } else { p.text };
+                icons::paint(ui.painter(), icon, at, 17.0, tint);
+                right -= 26.0;
+                b.on_hover_text(tip)
+            };
+            more = Some(spot("canal-plus", icons::MORE, tr("Autres actions")));
+            if !text_only && !mine {
+                enter = Some(spot(
+                    "canal-entrer",
+                    icons::JOIN,
+                    tr("Entrer dans le canal"),
+                ));
+            }
+        }
+        if enter.as_ref().is_some_and(|b| b.clicked()) {
+            actions.push(Action::Join(ch.id));
+        }
+        let on_button = [&enter, &more]
+            .into_iter()
+            .flatten()
+            .any(|b| b.contains_pointer());
         let mut mark = |icon: &str, tint: Color32| {
             icons::paint(ui.painter(), icon, egui::pos2(right - 7.0, y), 15.0, tint);
             right -= 19.0;
@@ -323,7 +362,8 @@ impl<'a> Tree<'a> {
         let now = std::time::Instant::now();
         type Press = (ChannelId, std::time::Instant);
         // Un appui très bref commence et finit dans la même image.
-        if (r.is_pointer_button_down_on() || r.clicked())
+        if !on_button
+            && (r.is_pointer_button_down_on() || r.clicked())
             && ui.input(|i| i.pointer.primary_pressed())
         {
             let last = ui.data(|d| d.get_temp::<Press>(key));
@@ -344,7 +384,7 @@ impl<'a> Tree<'a> {
         {
             actions.push(Action::Read(ch.id));
         }
-        r.context_menu(|ui| {
+        let mut menu = |ui: &mut egui::Ui| {
             // Chaque entrée tient sur une ligne.
             ui.set_width(264.0);
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
@@ -355,8 +395,7 @@ impl<'a> Tree<'a> {
                 actions.push(Action::Join(ch.id));
                 ui.close();
             }
-            if icons::item(ui, icons::FORUM, tr("Lire la discussion")).clicked()
-            {
+            if icons::item(ui, icons::FORUM, tr("Lire la discussion")).clicked() {
                 actions.push(Action::Read(ch.id));
                 ui.close();
             }
@@ -397,17 +436,21 @@ impl<'a> Tree<'a> {
                 actions.push(Action::EditChannel(ch.id));
                 ui.close();
             }
-            if create
-                && icons::item(ui, icons::ADD, tr("Créer un sous-canal…")).clicked()
-            {
+            if create && icons::item(ui, icons::ADD, tr("Créer un sous-canal…")).clicked() {
                 actions.push(Action::CreateSub(ch.id));
                 ui.close();
             }
-            if v.may_delete(ch.id) && icons::danger(ui, icons::DELETE, tr("Supprimer le canal")).clicked() {
+            if v.may_delete(ch.id)
+                && icons::danger(ui, icons::DELETE, tr("Supprimer le canal")).clicked()
+            {
                 actions.push(Action::DeleteChannel(ch.id));
                 ui.close();
             }
-        });
+        };
+        if let Some(more) = &more {
+            egui::Popup::menu(more).id(more_id(ch.id)).show(&mut menu);
+        }
+        r.context_menu(menu);
     }
 
     /// Canal glissé au-dessus de celui-ci : le tiers haut le place avant, le
@@ -583,7 +626,8 @@ impl<'a> Tree<'a> {
             let w = galley.size().x + 14.0;
             let pill =
                 egui::Rect::from_min_size(egui::pos2(right - w, y - 9.0), egui::vec2(w, 18.0));
-            painter.rect_filled(pill, 9.0, if watching { p.green } else { p.red });
+            let fill = theme::solid(if watching { p.green } else { p.red });
+            painter.rect_filled(pill, 9.0, fill);
             painter.galley(pill.center() - galley.size() / 2.0, galley, Color32::WHITE);
             right -= w + 6.0;
             live = Some(pill);

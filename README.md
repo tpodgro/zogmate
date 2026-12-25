@@ -30,8 +30,9 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
 - **Reconnexion** : si le serveur redémarre ou si la connexion tombe,
   l'application revient toute seule dans le canal où vous étiez.
 - **Canaux** : sous-canaux, mots de passe, limites de places, canaux temporaires.
-  Clic droit sur un canal pour le modifier, clic droit dans le vide pour en
-  créer un, et un administrateur les réorganise en les faisant glisser.
+  Survolez un canal pour y entrer (flèche) ou le régler (« ⋯ », ou clic droit),
+  clic droit dans le vide pour en créer un, et un
+  administrateur les réorganise en les faisant glisser.
 - **Chat** : par canal avec historique, à tout le serveur (onglet Global), ou en messages
   privés. **Envoi de fichiers** en les glissant n'importe où dans la fenêtre :
   les images s'affichent dans la conversation et **les vidéos s'y lisent
@@ -208,9 +209,9 @@ ressources consommées. Sans licence, sans limite de places, sans compte à cré
 - **Un seul numéro de port** (9987) : UDP pour l'application, TCP pour le
   navigateur.
 
-| Accueil : amis et favoris | Héberger son serveur | Depuis un navigateur |
+| Canaux et discussion | Héberger son serveur | Depuis un navigateur |
 |---|---|---|
-| ![Accueil](assets/screenshots/accueil.png) | ![Hébergement](assets/screenshots/hebergement.png) | ![Client web](assets/screenshots/navigateur.png) |
+| ![Canaux et discussion](assets/screenshots/accueil.png) | ![Hébergement](assets/screenshots/hebergement.png) | ![Client web](assets/screenshots/navigateur.png) |
 
 | Appel direct entre amis | Vidéo lue dans le tchat |
 |---|---|
@@ -236,12 +237,15 @@ complémentaires* puis *Exécuter quand même*.
 
 ### Sur votre PC Windows
 
-1. Dans Zogmate, cliquez sur l'icône **Héberger** (en bas de la barre de
-   gauche), choisissez un nom puis **Démarrer le serveur**.
-2. L'onglet affiche le **nom du serveur à donner à vos amis** (du type
-   `MonServeur#K7QF2M9XTB`), ainsi que l'adresse et le lien pour les
-   navigateurs. Le port est ouvert automatiquement sur votre box.
-3. Cliquez sur **Rejoindre mon serveur** : vous y êtes administrateur d'office.
+1. Au premier lancement, choisissez **Je crée mon serveur**. Plus tard, c'est
+   l'icône **Héberger** (en bas de la barre de gauche), puis **Démarrer le
+   serveur**. Vous y êtes administrateur d'office.
+2. Cliquez sur **Copier l'invitation** et envoyez-la à vos amis : ils la collent
+   telle quelle dans Zogmate. Elle contient le nom du serveur (du type
+   `MonServeur#K7QF2M9XTB`) ; l'adresse et le lien pour les navigateurs sont
+   sous « Autres façons de se connecter ». Le port est ouvert automatiquement
+   sur votre box.
+3. **Ouvrir mon serveur** vous y ramène depuis cet onglet.
    **Personnaliser** ouvre les paramètres (rôles, permissions, règlement).
 
 Le serveur tourne dans l'application, sans fenêtre de terminal, tant que

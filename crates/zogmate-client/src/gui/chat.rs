@@ -540,7 +540,7 @@ fn tab_button(
     if let Some(n) = count {
         let c = egui::pos2(right - 9.0, y);
         let pill = egui::Rect::from_center_size(c, egui::vec2(20.0, 17.0));
-        ui.painter().rect_filled(pill, 8.5, p.accent);
+        ui.painter().rect_filled(pill, 8.5, theme::solid(p.accent));
         ui.painter().text(
             c,
             egui::Align2::CENTER_CENTER,
@@ -932,7 +932,7 @@ impl App {
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
         ui.painter().rect_filled(line, 0.0, p.line);
         if let Some((open, info)) = side {
-            self.settings.show_people = open;
+            self.set_side_open(open);
             self.settings.side_info = info;
             self.settings.save();
         }
@@ -1129,7 +1129,7 @@ impl App {
                     };
                     ui.add(
                         egui::ProgressBar::new(frac)
-                            .fill(p.accent)
+                            .fill(theme::solid(p.accent))
                             .text(tf!(
                                 "{} de {} : {} / {}",
                                 verb,
@@ -1361,6 +1361,14 @@ impl App {
         let mut lost = false;
         let mut want_older = false;
         let loading = self.view.as_ref().is_some_and(|v| v.loading_older());
+        // Seul sur le serveur : la première chose utile est d'inviter.
+        let alone = !self.in_call()
+            && self
+                .view
+                .as_ref()
+                .is_some_and(|v| v.clients.len() == 1 && !matches!(v.tab, ChatTab::Dm(_)));
+        let can_invite = self.invite_address().is_some();
+        let mut invite = false;
         if let Some(v) = &self.view {
             let lines = v.lines(v.tab);
             let empty_hint = match v.tab {
@@ -1407,11 +1415,38 @@ impl App {
             let image_h = follow::image_height(ui.available_height());
             let shown = area.show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 3.0;
-                if lines.is_empty() {
+                // Le message d'accueil du serveur ne compte pas : personne n'a parlé.
+                let unused = !lines.iter().any(|l| matches!(l, Line::Msg(_)));
+                if lines.is_empty() || alone && unused {
                     ui.add_space(40.0);
                     ui.vertical_centered(|ui| {
                         ui.label(icons::text_sized(icons::FORUM, "", 34.0, Some(p.hover)));
-                        ui.label(RichText::new(empty_hint).color(p.dim));
+                        if alone {
+                            ui.add_space(4.0);
+                            ui.label(bold(tr("Invitez vos amis"), 18.0));
+                            ui.label(
+                                RichText::new(tr(
+                                    "Vous êtes seul ici pour l'instant. Envoyez-leur l'invitation : ils n'ont qu'à la coller dans Zogmate.",
+                                ))
+                                .color(p.dim),
+                            );
+                            ui.add_space(8.0);
+                            let label = RichText::new(tr("Copier l'invitation"))
+                                .color(Color32::WHITE)
+                                .size(15.0);
+                            let b = egui::Button::new(label).min_size(egui::vec2(180.0, 38.0));
+                            invite = tinted(ui, can_invite, p.accent, b).clicked();
+                            if !can_invite {
+                                ui.label(
+                                    RichText::new(tr("Encore un instant : Zogmate cherche l'adresse à donner à vos amis."))
+                                        .color(p.dim)
+                                        .small(),
+                                );
+                            }
+                        } else {
+                            ui.label(RichText::new(empty_hint).color(p.dim));
+                        }
+                        ui.add_space(24.0);
                     });
                 }
                 if loading {
@@ -1830,6 +1865,9 @@ impl App {
         }
         if let Some(path) = send_gif {
             self.send_files(vec![path]);
+        }
+        if invite {
+            self.copy_invitation(&self.ctx.clone());
         }
         for a in msg_actions {
             self.apply(a);

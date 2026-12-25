@@ -153,6 +153,9 @@ pub struct Controls {
     mode: AtomicU8,
     /// La voix est désactivée dans mon canal : seuls les chuchotements partent.
     pub silenced: AtomicBool,
+    /// Le règlement du serveur n'est pas encore accepté : rien ne part, pas
+    /// même un chuchotement, et on n'entend personne.
+    pub held: AtomicBool,
     /// Touche « appuyer pour parler » enfoncée.
     pub ptt_down: AtomicBool,
     /// À qui je chuchote, et si le serveur est prêt.
@@ -280,6 +283,7 @@ impl Controls {
             whisper: Whisper::default(),
             whispering: AtomicBool::new(false),
             silenced: AtomicBool::new(false),
+            held: AtomicBool::new(false),
             whispers_in: Mutex::new(HashMap::new()),
             blocked: Mutex::default(),
             input_level_db: AtomicI32::new(-90),
@@ -1128,6 +1132,7 @@ fn capture_thread(
             opener.close();
         }
         let blocked = testing
+            || controls.held.load(Ordering::Relaxed)
             || state == Some(false)
             || (settle > 0 || controls.silenced.load(Ordering::Relaxed)) && !whisper;
         let mut send = (wants || whisper) && !blocked && !controls.muted.load(Ordering::Relaxed);
@@ -1369,11 +1374,9 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
             controls.changed();
         }
 
-        let gain = if controls.deafened.load(Ordering::Relaxed) {
-            0.0
-        } else {
-            controls.volume() * duck
-        };
+        let deaf =
+            controls.deafened.load(Ordering::Relaxed) || controls.held.load(Ordering::Relaxed);
+        let gain = if deaf { 0.0 } else { controls.volume() * duck };
         desk.blend(&mut voices_bus, &mut mix);
         // Pendant que je parle, ce que j'entends baisse si je l'ai demandé.
         let low = match controls.treatment.duck_db.load(Ordering::Relaxed) {

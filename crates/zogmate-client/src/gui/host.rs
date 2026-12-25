@@ -155,6 +155,14 @@ impl Hosting {
         }
     }
 
+    /// Au premier lancement, le brouillon porte encore le nom d'utilisateur de
+    /// l'ordinateur : il prend le pseudo choisi.
+    pub fn rename_draft(&mut self, nickname: &str) {
+        if !self.cfg_path.exists() {
+            self.cfg.name = tf!("Serveur de {}", nickname.trim());
+        }
+    }
+
     fn number(&self) -> u32 {
         self.dir
             .file_name()
@@ -257,13 +265,12 @@ impl Hosting {
                     return;
                 }
             };
-            rt.block_on(async {
+            let failed = rt.block_on(async {
                 let running = match zogmate_server::start(&cfg, &data_dir) {
                     Ok(r) => r,
                     Err(e) => {
                         set(&state, HostState::Failed(format!("{e:#}")));
-                        repaint.request_repaint();
-                        return;
+                        return true;
                     }
                 };
                 // Le formulaire d'hébergement fait foi pour ces trois réglages.
@@ -291,10 +298,14 @@ impl Hosting {
                 repaint.request_repaint();
                 let _ = stop_rx.await;
                 zogmate_server::host::close(&running, &reach).await;
+                false
             });
             // Les tâches de fond (renouvellement du port) s'arrêtent avec le runtime.
             rt.shutdown_timeout(std::time::Duration::from_millis(500));
-            set(&state, HostState::Stopped);
+            // Un échec reste affiché : sans lui, on ne verrait que « Arrêté ».
+            if !failed {
+                set(&state, HostState::Stopped);
+            }
             repaint.request_repaint();
         }));
     }

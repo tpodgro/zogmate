@@ -268,7 +268,7 @@ impl App {
         if let Ok(exe) = std::env::current_exe() {
             let _ = std::process::Command::new(exe).spawn();
         }
-        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        self.close_now(ctx);
     }
 
     pub(super) fn ui_account(&mut self, ui: &mut egui::Ui) {

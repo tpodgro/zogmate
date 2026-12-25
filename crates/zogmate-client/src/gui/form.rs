@@ -381,7 +381,7 @@ pub fn segments<T: PartialEq + Clone>(
             egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, *label)
         });
         if on {
-            ui.painter().rect_filled(cell, 6.0, p.accent);
+            ui.painter().rect_filled(cell, 6.0, theme::solid(p.accent));
         } else if r.hovered() {
             ui.painter().rect_filled(cell, 6.0, p.raised);
         }

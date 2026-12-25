@@ -242,6 +242,7 @@ impl App {
                             u.state = State::Installing;
                             // L'installeur attend la fermeture pour remplacer
                             // l'application, puis la relance.
+                            self.closing = true;
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
                         Err(e) => u.state = State::Failed(release, e),
@@ -520,7 +521,7 @@ impl App {
         self.settings.save();
         match package {
             Package::Installer(path) => match update::launch_installer(&path) {
-                Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                Ok(()) => self.close_now(ctx),
                 Err(e) => self.updates.state = State::Failed(release, format!("{e:#}")),
             },
             Package::Store => {

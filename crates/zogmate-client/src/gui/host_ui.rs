@@ -1,9 +1,11 @@
 //! Onglet « Héberger » : démarrer, partager et surveiller son serveur.
 
-use super::host::{HostRun, HostState, Hosting, local_address};
+use super::host::{HostRun, HostState, Hosting};
 use super::i18n::tr;
 use super::icons;
+use super::plain;
 use super::theme::{self, bold, pal};
+use super::welcome::invitation_text;
 use super::{App, Page, avatar, card, tinted};
 use eframe::egui::{self, Color32, RichText};
 use std::sync::Arc;
@@ -36,6 +38,32 @@ impl App {
         );
         if let Some(h) = self.hostings.get_mut(i) {
             h.start(owner, ctx.clone());
+        }
+    }
+
+    /// Un port libre pour ce serveur, après le sien.
+    fn free_port(&self, i: usize) -> Option<u16> {
+        let from = self.hostings[i].cfg.bind.port();
+        (from.saturating_add(1)..from.saturating_add(50)).find(|port| {
+            !self.hostings.iter().any(|h| h.cfg.bind.port() == *port)
+                && std::net::UdpSocket::bind(("0.0.0.0", *port)).is_ok()
+        })
+    }
+
+    /// Change le port d'un serveur arrêté. Son favori suit la nouvelle adresse.
+    fn move_to_port(&mut self, i: usize, port: u16) {
+        let old = self.hostings[i].local_address();
+        self.hostings[i].cfg.bind.set_port(port);
+        self.hostings[i].save_config();
+        let new = self.hostings[i].local_address();
+        if let Some(b) = self
+            .settings
+            .servers
+            .iter_mut()
+            .find(|b| b.hosted && b.address == old)
+        {
+            b.address = new;
+            self.settings.save();
         }
     }
 
@@ -113,14 +141,12 @@ impl App {
                         self.connect(ctx);
                     }
                 }
-                HostState::Failed(e) => {
+                HostState::Failed(_) => {
                     if pending {
                         self.pending_host_connect = None;
                         self.connecting = false;
-                        self.connect_error = Some(tf!(
-                            "Impossible de démarrer le serveur : {}",
-                            super::i18n::te(&e)
-                        ));
+                        // Sa page dit pourquoi, et propose un autre port.
+                        self.show_hosting(i);
                     }
                 }
                 HostState::Starting => ctx.request_repaint_after(Duration::from_millis(200)),
@@ -142,6 +168,7 @@ impl App {
         let mut add = false;
         let mut delete = false;
         let mut start = false;
+        let mut other_port: Option<u16> = None;
         let mut stop = false;
         let mut join = false;
         let mut customize = false;
@@ -291,7 +318,16 @@ impl App {
                                     }
                                 });
                                 if let HostState::Failed(e) = &state {
-                                    ui.add(egui::Label::new(RichText::new(e).color(p.red)).wrap());
+                                    let port = self.hostings[sel].cfg.bind.port();
+                                    plain::show(ui, &plain::hosting(e, port));
+                                    if plain::port_taken(e)
+                                        && let Some(free) = self.free_port(sel)
+                                        && ui
+                                            .button(tf!("Utiliser le port {} et démarrer", free))
+                                            .clicked()
+                                    {
+                                        other_port = Some(free);
+                                    }
                                 }
                                 ui.add_space(4.0);
                                 if self.host_delete {
@@ -372,6 +408,26 @@ impl App {
                                                 ui.add(egui::Label::new(RichText::new(text).color(p.text)).wrap());
                                             });
                                             ui.add_space(4.0);
+                                            if let Some(address) = super::welcome::run_address(run) {
+                                                let cfg = &self.hostings[sel].cfg;
+                                                let text = invitation_text(&cfg.name, &address, cfg.password.is_some());
+                                                egui::Frame::new()
+                                                    .fill(p.raised)
+                                                    .corner_radius(10)
+                                                    .inner_margin(egui::Margin::symmetric(12, 10))
+                                                    .show(ui, |ui| {
+                                                        ui.set_width(ui.available_width());
+                                                        ui.add(egui::Label::new(RichText::new(&text).color(p.text)).wrap().selectable(true));
+                                                    });
+                                                ui.add_space(2.0);
+                                                if super::welcome::big(ui, tr("Copier l'invitation"), true) {
+                                                    ui.ctx().copy_text(text);
+                                                    copied = Some(tr("Invitation copiée. Collez-la dans un message à vos amis."));
+                                                }
+                                                ui.add_space(4.0);
+                                            }
+                                            let title = RichText::new(tr("Autres façons de se connecter")).color(p.dim);
+                                            egui::CollapsingHeader::new(title).id_salt("autres-adresses").show(ui, |ui| {
                                             if let Some((name, status)) = &run.name {
                                                 use zogmate_server::names::Published;
                                                 let hint = match status.lock().map(|s| s.clone()).unwrap_or_default() {
@@ -399,6 +455,7 @@ impl App {
                                             {
                                                 copied = Some(tr("Adresse locale copiée."));
                                             }
+                                            });
                                         }
                                     }
                                 });
@@ -432,7 +489,7 @@ impl App {
                             // --- Options ---
                             ui.add_space(12.0);
                             let mut changed = false;
-                            let mut old_address: Option<String> = None;
+                            let mut new_port: Option<u16> = None;
                             card(ui, |ui| {
                                 ui.label(bold(tr("Options"), 16.0));
                                 if running || busy {
@@ -459,9 +516,7 @@ impl App {
                                         ui.label(tr("Port"));
                                         let mut port = cfg.bind.port();
                                         if ui.add(egui::DragValue::new(&mut port).range(1024..=65535)).changed() {
-                                            old_address = Some(local_address(cfg.bind.port()));
-                                            cfg.bind.set_port(port);
-                                            changed = true;
+                                            new_port = Some(port);
                                         }
                                         ui.end_row();
                                     });
@@ -479,13 +534,8 @@ impl App {
                             if changed {
                                 self.hostings[sel].save_config();
                             }
-                            // Le favori de ce serveur suit son nouveau port.
-                            if let Some(old) = old_address {
-                                let new = self.hostings[sel].local_address();
-                                if let Some(b) = self.settings.servers.iter_mut().find(|b| b.hosted && b.address == old) {
-                                    b.address = new;
-                                    self.settings.save();
-                                }
+                            if let Some(port) = new_port {
+                                self.move_to_port(sel, port);
                             }
 
                             // --- Journal ---
@@ -509,7 +559,15 @@ impl App {
         if let Some(text) = copied {
             self.toast(text, false);
         }
-        if start {
+        if let Some(port) = other_port {
+            self.move_to_port(sel, port);
+            // On voulait y aller : on y entre dès qu'il est en ligne.
+            if self.view.is_none() {
+                self.pending_host_connect = Some(self.hostings[sel].local_address());
+                self.connecting = true;
+            }
+        }
+        if start || other_port.is_some() {
             self.start_hosting(sel, ctx);
         }
         if let Some(i) = pick {

@@ -12,13 +12,14 @@
 <div id="login" class="screen">
   <form id="login-form" class="card">
     <img src="icon.png" alt="" width="84" height="84">
-    <h1>Zogmate</h1>
+    <h1 id="login-title">Zogmate</h1>
     <p id="login-server" class="muted">Rejoindre le serveur depuis votre navigateur</p>
-    <label id="server-row" hidden>Serveur<input id="server" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="MonServeur#K7QF2M9XTB ou adresse"></label>
+    <label id="server-row" hidden>Invitation ou adresse<input id="server" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="MonServeur#K7QF2M9XTB ou adresse"></label>
     <label>Pseudo<input id="nick" maxlength="32" autocomplete="nickname" required></label>
-    <label>Mot de passe du serveur <span class="muted">(si demandé)</span><input id="password" type="password" autocomplete="off"></label>
+    <label id="password-row" hidden>Mot de passe du serveur<input id="password" type="password" autocomplete="off"></label>
+    <button type="button" id="password-show" class="link small">J'ai un mot de passe</button>
     <button class="primary big" type="submit">Rejoindre</button>
-    <p id="login-error" class="error" hidden></p>
+    <p id="login-error" class="error" role="alert" hidden></p>
     <p class="muted small">Votre identité est liée à ce navigateur : aucun compte à créer.</p>
   </form>
 </div>
@@ -40,7 +41,7 @@
     </header>
     <div id="server-banner" hidden></div>
     <div id="live"></div>
-    <div id="tree"></div>
+    <div id="tree" role="region" aria-label="Canaux"></div>
     <div id="voice-status" hidden></div>
     <footer>
       <div id="me">
@@ -75,7 +76,7 @@
     <div id="share-bar" hidden></div>
     <div id="chat-banner" hidden></div>
     <button type="button" id="pins" hidden></button>
-    <div id="messages"></div>
+    <div id="messages" role="region" aria-label="Messages" tabindex="0"></div>
     <div id="visit" hidden></div>
     <div id="uploads"></div>
     <div id="composer-closed" class="muted" hidden>Les messages sont désactivés dans ce canal</div>
@@ -131,8 +132,9 @@
 <div id="scrim" hidden></div>
 <div id="card" hidden></div>
 <div id="menu" class="menu" hidden></div>
-<div id="modal" class="modal" hidden><div class="card" id="modal-card"></div></div>
-<div id="toasts"></div>
+<div id="modal" class="modal" hidden><div class="card" id="modal-card" role="dialog" aria-modal="true" tabindex="-1"></div></div>
+<div id="toasts" role="status" aria-live="polite"></div>
+<div id="announce" class="for-reader" aria-live="polite"></div>
 <div id="drop" hidden><div class="drop-frame"><div class="drop-icon"></div><div id="drop-title"></div><div id="drop-sub"></div></div></div>
 <div id="drag-ghost" hidden></div>
 <script src="lang.js"></script>

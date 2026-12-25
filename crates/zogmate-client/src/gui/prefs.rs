@@ -412,7 +412,7 @@ impl App {
             }
         });
         if calibrate {
-            self.open_calibration();
+            self.open_calibration(false);
         }
         if self.settings.mode == TransmitMode::PushToTalk {
             form::group(ui, "", |ui| self.ui_talk_key(ui));
