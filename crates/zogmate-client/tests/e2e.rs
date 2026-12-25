@@ -4012,3 +4012,80 @@ fn shares_use_video_when_everyone_can_read_it() {
     carol.s.send(Command::Unwatch(alice.me));
     until(&bob, true);
 }
+
+/// Un clip garde les derniers instants d'un partage : l'image, son son et la voix
+/// de celui qui partage, mais pas ce qu'il me chuchote.
+#[test]
+fn clips_keep_the_last_moments_of_a_share() {
+    let srv = server("clips", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    bob.s.controls.muted.store(true, Ordering::Relaxed);
+    assert!(bob.s.controls.clips.cut(alice.me).is_err());
+    alice.s.send(Command::StartShare(ShareOptions {
+        source: Source::Pattern,
+        fps: 20,
+        ..Default::default()
+    }));
+    wait(&alice.s, "partage démarré", |ev| {
+        matches!(ev, Event::ShareStarted).then_some(())
+    });
+    bob.s.send(Command::Watch(alice.me));
+
+    // (durée, images complètes, trames de son)
+    let clip = |name: &str| {
+        let path = srv.dir.join("clips").join(name);
+        bob.s
+            .controls
+            .clips
+            .cut(alice.me)
+            .unwrap()
+            .save(&path)
+            .unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        let size = file.metadata().unwrap().len();
+        let mut file = mp4::Mp4Reader::read_header(std::io::BufReader::new(file), size).unwrap();
+        let count = file.sample_count(1).unwrap();
+        let keys = (1..=count).filter(|i| file.read_sample(1, *i).unwrap().unwrap().is_sync);
+        let keys = keys.count();
+        let sound = file.tracks().get(&2).map_or(0, |t| t.sample_count());
+        (file.duration().as_secs_f64(), keys, sound)
+    };
+
+    // Le serveur redemande une image complète de temps en temps, sans quoi les
+    // clips d'un long partage n'auraient pas de début.
+    let start = Instant::now();
+    std::thread::sleep(Duration::from_secs(10));
+    let (long, sound) = loop {
+        let (long, keys, sound) = clip("voix.mp4");
+        if keys >= 2 {
+            break (long, sound);
+        }
+        let waited = start.elapsed();
+        assert!(waited < Duration::from_secs(25), "{keys} image complète");
+        std::thread::sleep(Duration::from_millis(500));
+    };
+    let waited = start.elapsed().as_secs_f64();
+    assert!((8.0..waited + 1.0).contains(&long), "{long} s");
+    assert!(sound as f64 > long * 40.0, "{sound} trames de son");
+    bob.s.controls.clips.set_length(5);
+
+    // Alice ne parle plus qu'à Bob : le clip suivant est muet.
+    alice.s.controls.whisper.want(bob.me);
+    session::whisper(&alice.s.controls, &alice.s.sender(), Some(bob.me));
+    std::thread::sleep(Duration::from_secs(12));
+    let heard = bob.s.controls.whispers_in.lock().unwrap().clone();
+    assert!(heard.contains_key(&alice.me), "Bob entend le chuchotement");
+    let (_, _, sound) = clip("chuchote.mp4");
+    assert_eq!(sound, 0, "le chuchotement est dans le clip");
+
+    bob.s.send(Command::Unwatch(alice.me));
+    let start = Instant::now();
+    while bob.s.controls.clips.cut(alice.me).is_ok() {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "clip gardé en mémoire"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}

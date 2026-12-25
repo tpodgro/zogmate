@@ -14,6 +14,8 @@ mod calls;
 mod cards;
 #[path = "gui/chat.rs"]
 mod chat;
+#[path = "gui/clips.rs"]
+mod clips;
 #[path = "gui/emoji.rs"]
 mod emoji;
 #[path = "gui/extras.rs"]
@@ -614,6 +616,7 @@ struct App {
     video: Option<player::VideoUi>,
     /// Partages d'écran regardés et choix de ce qu'on partage.
     stage: stage::Stage,
+    clips: clips::Clips,
     lobby: lobby::Lobby,
     twitch: twitch::Twitch,
     /// Appairage et synchronisation des appareils du compte.
@@ -690,6 +693,7 @@ impl App {
             settings.save();
         }
         let controls = Controls::new(settings.mode, settings.vad_db, settings.volume);
+        controls.clips.set_length(settings.clip_seconds);
         controls.set_sfx_volume(if settings.sounds {
             settings.sound_volume
         } else {
@@ -792,6 +796,7 @@ impl App {
             video: None,
             lobby: lobby::Lobby::default(),
             stage: Default::default(),
+            clips: Default::default(),
             twitch: Default::default(),
             account: Default::default(),
             updates: Default::default(),
@@ -2374,6 +2379,7 @@ impl eframe::App for App {
         self.ui_finder(ctx);
         self.ui_dialog(ctx);
         self.ui_share_picker(ctx);
+        self.ui_clips(ctx);
         self.ui_poke_banner(ctx);
         self.ui_call_banner(ctx);
         self.ui_calibration(ctx);

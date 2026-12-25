@@ -1730,6 +1730,22 @@ pub static EN: &[(&str, &str)] = &[
     ("Ta box n'a pas ouvert l'accès à ton serveur : tes amis risquent de ne pas pouvoir entrer.", "Your router did not open access to your server: your friends may not be able to get in."),
     ("Voir comment faire", "See what to do"),
     ("Zogmate vérifie si tes amis peuvent entrer depuis Internet…", "Zogmate is checking whether your friends can get in from the Internet…"),
+    ("Clip : garder les {} dernières secondes (clic droit : durée)", "Clip: keep the last {} seconds (right click: length)"),
+    ("Clip en préparation…", "Preparing the clip…"),
+    ("Clip enregistré", "Clip saved"),
+    ("Les {} dernières secondes", "The last {} seconds"),
+    ("Ouvrir le dossier des clips", "Open the clips folder"),
+    ("Impossible d'ouvrir le dossier : {}", "Could not open the folder: {}"),
+    ("Pas de clip : {}", "No clip: {}"),
+    ("Clip de {}", "Clip of {}"),
+    ("Enregistré dans tes vidéos ({})", "Saved in your videos ({})"),
+    ("Revoir", "Watch"),
+    ("Envoyer dans le tchat", "Send to the chat"),
+    ("Dans la discussion affichée", "In the open conversation"),
+    ("Impossible de lire ce clip : {}", "Could not play this clip: {}"),
+    ("Clip supprimé.", "Clip deleted."),
+    ("Impossible de supprimer ce clip : {}", "Could not delete this clip: {}"),
+    ("Ouvrir le dossier", "Open the folder"),
 ];
 
 #[rustfmt::skip]
@@ -1790,4 +1806,7 @@ pub static EN_DYN: &[(&str, &str)] = &[
     ("Vérification de l'invitation…", "Checking the invitation…"),
     ("« {} » est en ligne.", "“{}” is online."),
     ("Ce serveur est en ligne.", "This server is online."),
+    ("ce serveur est trop ancien pour faire des clips", "this server is too old to make clips"),
+    ("ce partage vient de commencer, réessaie dans un instant", "this share has just started, try again in a moment"),
+    ("ce partage est terminé", "this share is over"),
 ];

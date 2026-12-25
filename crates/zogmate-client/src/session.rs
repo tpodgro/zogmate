@@ -432,9 +432,10 @@ async fn run(
     {
         let conn = conn.clone();
         let ctx = ctx.clone();
+        let controls = controls.clone();
         tokio::spawn(async move {
             while let Ok(stream) = conn.accept_uni().await {
-                tokio::spawn(watch_stream(stream, ctx.clone()));
+                tokio::spawn(watch_stream(stream, ctx.clone(), controls.clone()));
             }
         });
     }
@@ -1046,7 +1047,7 @@ fn capture_frames(
     Ok(rx)
 }
 
-async fn watch_stream(mut stream: quinn::RecvStream, ctx: Ctx) {
+async fn watch_stream(mut stream: quinn::RecvStream, ctx: Ctx, controls: Arc<Controls>) {
     let Ok(Some(ScreenStreamHeader { sharer })) = read_msg::<ScreenStreamHeader>(&mut stream).await
     else {
         return;
@@ -1055,8 +1056,10 @@ async fn watch_stream(mut stream: quinn::RecvStream, ctx: Ctx) {
         .lock()
         .unwrap()
         .insert(sharer, ScreenView::default());
+    let tape = controls.clips.start(sharer);
     let mut reader = None;
-    while let Ok(Some((raw, _key))) = read_screen_frame_raw(&mut stream).await {
+    while let Ok(Some((raw, key))) = read_screen_frame_raw(&mut stream).await {
+        controls.clips.see(&tape, &raw, key);
         let video = screen_frame_h264(&raw);
         // Décodage hors du thread réseau.
         let decoded = tokio::task::spawn_blocking(move || {
@@ -1085,6 +1088,7 @@ async fn watch_stream(mut stream: quinn::RecvStream, ctx: Ctx) {
         }
         (ctx.notify)();
     }
+    controls.clips.end(sharer, &tape);
     ctx.screens.lock().unwrap().remove(&sharer);
     ctx.emit(Event::ScreenEnded { sharer });
 }
