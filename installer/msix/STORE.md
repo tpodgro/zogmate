@@ -233,8 +233,8 @@ libre, discussion d'équipe
 ## Captures d'écran
 
 Le Store demande au moins une capture par langue, en PNG, de 1366 × 768 ou
-plus. Les captures du dossier `assets/screenshots/` et `docs/img/` (1180 × 720)
-sont un peu trop petites : refaites-les en plein écran depuis l'application
-installée, en français puis en anglais (Réglages, Apparence, Langue).
+plus. Celles du site (`docs/img/`, 1366 × 768) ont la bonne taille mais sont
+en WebP : convertis-les en PNG, ou refais-les depuis l'application installée,
+en français puis en anglais (Réglages, Apparence, Langue).
 Suggestions : le lobby avec quelques personnes, un stream au centre, la page
 « Ton serveur », un appel direct.

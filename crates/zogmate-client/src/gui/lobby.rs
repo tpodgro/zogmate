@@ -65,6 +65,17 @@ const BOTTOM: f32 = 0.86;
 const RHYTHM: Duration = Duration::from_millis(16);
 /// Personne ne parle : la bande respire, plus lentement.
 const REST: Duration = Duration::from_millis(33);
+/// Derrière une autre fenêtre, un jeu par exemple, dix images par seconde.
+const BEHIND: Duration = Duration::from_millis(100);
+
+/// Demande l'image suivante d'une animation. Rien ne s'anime dans une fenêtre
+/// réduite, et presque rien quand on est ailleurs.
+pub fn animate(ctx: &egui::Context, every: Duration) {
+    let (hidden, here) = ctx.input(|i| (i.viewport().minimized == Some(true), i.focused));
+    if !hidden {
+        ctx.request_repaint_after(if here { every } else { every.max(BEHIND) });
+    }
+}
 
 /// Les deux images à mélanger pour cette heure, et la part de la seconde.
 fn light(hour: f32) -> (usize, usize, f32) {
@@ -455,7 +466,7 @@ pub fn hearth(ui: &egui::Ui, rect: Rect, fire: f32) {
         let scale = 75.0 * 66.0 * unit / (0.8 * 170.0);
         paint_fire(&mut mesh, at(50.0, 82.0), scale, fire, t, pixel);
         ui.painter().add(mesh);
-        ui.ctx().request_repaint_after(Duration::from_millis(33));
+        animate(ui.ctx(), REST);
     }
     for (slope, color) in [(-5.4, 0x5a4238), (5.4, 0x785747)] {
         let (a, b) = (at(19.0, 84.0 - slope), at(81.0, 84.0 + slope));
@@ -1030,16 +1041,9 @@ impl App {
             }
         }
         self.ui_place_button(ui, area, place, hour);
-        // Rien ne s'anime dans une fenêtre qu'on ne voit pas.
-        let shown = ctx.input(|i| i.viewport().minimized != Some(true));
-        if shown && !calm {
+        if !calm {
             let busy = sum > 0.02 || moving || self.lobby.fire > 0.3;
-            let step = match (self.focused, busy) {
-                (true, true) => RHYTHM,
-                (true, false) => REST,
-                (false, _) => Duration::from_millis(100),
-            };
-            ctx.request_repaint_after(step);
+            animate(&ctx, if busy { RHYTHM } else { REST });
         }
     }
 

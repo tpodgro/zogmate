@@ -91,7 +91,7 @@ pub fn paint_flame(
         now.level = level;
         now.t = ui.input(|i| i.time) as f32;
         ui.painter().add(draw(&form_of(name, face), now, at));
-        ui.ctx().request_repaint_after(Duration::from_millis(33));
+        super::lobby::animate(ui.ctx(), Duration::from_millis(33));
         return;
     }
     // Une flamme au repos ne change pas : on garde son dessin.
