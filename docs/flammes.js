@@ -131,11 +131,27 @@ document.querySelectorAll('.fl:not(.siege)').forEach(naitre);
 const spectre = document.querySelector('.tuiles .braises');
 semer(spectre);
 
+// Le logo : sa flamme ondule doucement, et s'anime comme une voix au survol.
+// À l'arrêt, elle reprend le tracé validé, celui du fichier.
+const logos = [...document.querySelectorAll('.logo')].map(el => {
+  const l = { el, trait: el.querySelector('.logo-flamme'), forme: adn('Zogmate', 0), niveau: 0, vue: false, survol: false };
+  l.fixe = l.trait.getAttribute('d');
+  el.addEventListener('pointerenter', () => { l.survol = true; });
+  el.addEventListener('pointerleave', () => { l.survol = false; });
+  return l;
+});
+function onduler(l, t, dt) {
+  const cible = l.survol ? voix(t, .3) : 0;
+  l.niveau += (cible - l.niveau) * (1 - Math.exp(-dt / (cible > l.niveau ? .07 : .17)));
+  l.trait.setAttribute('d', enSVG(trace(l.forme, t, { niveau: l.niveau })));
+}
+
 const oeil = new IntersectionObserver(l => l.forEach(e => {
   if (e.target === spectre) spectre._vu = e.isIntersecting;
-  else flammes.find(f => f.el === e.target).vue = e.isIntersecting;
+  else [...flammes, ...logos].find(f => f.el === e.target).vue = e.isIntersecting;
 }));
 flammes.forEach(f => oeil.observe(f.el));
+logos.forEach(l => oeil.observe(l.el));
 oeil.observe(spectre);
 
 let avant = 0, boucle = 0;
@@ -148,6 +164,7 @@ function image(ms) {
     fin = t + 2.6 + Math.random() * 2;
   }
   flammes.forEach(f => { if (f.vue) dessiner(f, t, dt); });
+  logos.forEach(l => { if (l.vue) onduler(l, t, dt); });
   if (spectre._vu) souffler(spectre, t, voix(t, .5), false);
   boucle = requestAnimationFrame(image);
 }
@@ -157,6 +174,7 @@ function regler() {
   pause.hidden = calme.matches;
   if (calme.matches || arret) {
     flammes.forEach(f => { f.niveau = 0; dessiner(f, 0, 0); });
+    logos.forEach(l => l.trait.setAttribute('d', l.fixe));
     spectre._q = null;
     souffler(spectre, 1.3, .8, false);
   } else boucle = requestAnimationFrame(image);

@@ -74,18 +74,10 @@
   });
 })();
 
-// Les dix lieux, éclairés selon l'heure du visiteur, ou celle qu'il choisit.
+// Le bouton du haut prend la couleur d'action dès que celui de l'accueil n'est plus visible.
 (function () {
-  var boutons = document.querySelectorAll('#heures button');
-  function eclairer(moment) {
-    boutons.forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.h === moment); });
-    document.querySelectorAll('#lieux img').forEach(function (i) {
-      i.src = 'img/lieux/' + i.dataset.lieu + '-' + moment + '.webp';
-    });
-  }
-  boutons.forEach(function (b) {
-    b.addEventListener('click', function () { eclairer(b.dataset.h); });
-  });
-  var h = new Date().getHours();
-  eclairer(h >= 6 && h < 10 ? 'matin' : h >= 10 && h < 18 ? 'journee' : h >= 18 && h < 22 ? 'soir' : 'nuit');
+  var haut = document.querySelector('.nav .btn');
+  new IntersectionObserver(function (l) {
+    haut.classList.toggle('neutre', l[0].isIntersecting);
+  }).observe(document.querySelector('.hero .cta'));
 })();
