@@ -759,11 +759,11 @@ fn fill_lit(
     let (rim, inner) = flat
         .indices
         .split_at((edge as usize).min(flat.indices.len()));
-    for t in rim.chunks_exact(3) {
+    for t in rim.as_chunks::<3>().0 {
         mesh.add_triangle(first + t[0], first + t[1], first + t[2]);
     }
     let mut halves: HashMap<(u32, u32), u32> = HashMap::new();
-    let mut left: Vec<[u32; 3]> = (inner.chunks_exact(3))
+    let mut left: Vec<[u32; 3]> = (inner.as_chunks::<3>().0.iter())
         .map(|t| [first + t[0], first + t[1], first + t[2]])
         .collect();
     let limit = largest * largest;
