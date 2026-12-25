@@ -1,0 +1,640 @@
+// Les flammes et le lobby : le même contour, la même scène et les mêmes règles
+// que `flame.rs` et `lobby.rs`. Chargé avant app.js, qui l'appelle.
+'use strict';
+
+// --- Contour d'une flamme --------------------------------------------------------
+// Calculé à chaque image, jamais étiré ni tourné. Repère : posée sur y = 368,
+// centrée sur x = 199, dans un cadre de 400.
+const FLAMES = ['#ff502b', '#e8b04a', '#6db3a4', '#8fa3d9', '#d98fa6'];
+const FLAME_BASE = 368, FLAME_X = 199, RAD = Math.PI / 180, TAU = Math.PI * 2;
+const mixed = (a, b, k) => a + (b - a) * k;
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+
+// Mèches [x, y du bout, angle, demi-ouverture, rayon] ; creux entre deux mèches
+// [x, y] ; largeur du corps. La première est réservée à la marque.
+const HAIRS = [
+  { name: 'Mascotte', wide: 1, locks: [[170, 27, -35, 30, 11], [278, 61, -10, 28, 13]], dips: [[244, 88]] },
+  { name: 'Trident', wide: 1, locks: [[112, 66, -34, 22, 11], [212, 2, 12, 20, 12], [300, 88, 34, 24, 11]], dips: [[148, 112], [262, 116]] },
+  { name: 'Vague', wide: 1.02, locks: [[112, 98, -30, 26, 10], [262, 26, 62, 24, 12]], dips: [[138, 122]] },
+  { name: 'Goutte', wide: 0.95, locks: [[186, -14, -22, 17, 11]], dips: [] },
+  { name: 'Couronne', wide: 1.03, locks: [[84, 108, -34, 24, 10], [150, 24, -26, 20, 12], [236, 62, -8, 24, 12], [312, 102, 26, 24, 10]], dips: [[110, 134], [204, 110], [282, 124]] },
+  { name: 'Fourche', wide: 1, locks: [[122, 10, -36, 21, 12], [284, 46, 30, 24, 12]], dips: [[214, 122]] },
+  { name: 'Balayée', wide: 1, locks: [[104, 42, -66, 22, 12], [218, 58, -52, 22, 12], [300, 98, -34, 24, 11]], dips: [[190, 96], [276, 122]] },
+  { name: 'Brasier', wide: 1.05, locks: [[74, 130, -42, 24, 9], [122, 72, -30, 22, 11], [192, -4, -16, 19, 12], [266, 48, 8, 22, 12], [326, 114, 36, 24, 10]], dips: [[98, 146], [154, 110], [238, 98], [300, 136]] },
+  { name: 'Bougie', wide: 0.88, locks: [[212, -22, 24, 16, 10], [270, 96, 28, 26, 10]], dips: [[250, 116]] },
+  { name: 'Braise', wide: 1.08, locks: [[140, 60, -38, 28, 13], [244, 84, 20, 30, 12]], dips: [[204, 110]] },
+];
+
+// La flamme de quelqu'un : une même clé donne toujours la même. `shape` vaut
+// zéro quand la personne n'a pas choisi sa silhouette.
+const FORMS = new Map();
+function flameForm(key, shape = 0) {
+  const id = shape + '|' + key;
+  const known = FORMS.get(id);
+  if (known) return known;
+  let h = 2166136261;
+  for (const c of key) h = Math.imul(h ^ c.codePointAt(0), 16777619) >>> 0;
+  const next = () => { h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0; h = (h ^ (h >>> 13)) >>> 0; return h / 4294967296; };
+  next();
+  const hair = HAIRS[shape >= 1 && shape < HAIRS.length ? shape : 1 + Math.floor(next() * 9) % 9];
+  const around = (v, by) => v + (next() - 0.5) * by;
+  const wide = hair.wide * (1 + (next() - 0.5) * 0.05), mirror = next() < 0.5, phase = next() * TAU;
+  const locks = hair.locks.map(([x, y, a, o, r]) => [around(x, 14), around(y, 20), around(a, 12), o, r]);
+  const form = { shape: HAIRS.indexOf(hair), wide, mirror, phase, locks, dips: hair.dips.map(([x, y]) => [around(x, 6), around(y, 10)]) };
+  if (FORMS.size > 600) FORMS.clear();
+  FORMS.set(id, form);
+  return form;
+}
+
+// Une pose par humeur. `tall` : la mèche la plus haute ; `others` : les autres ;
+// `fold` : les bouts retombent ; `sag` : le corps s'étale ; `lively` : le repos.
+const POSES = {
+  calm: { tall: 1, others: 1, fold: 0, sag: 0, lively: 1 },
+  mute: { tall: 0.5, others: 0.26, fold: 0.1, sag: 0.04, lively: 0.45 },
+  deaf: { tall: 0.62, others: 0.62, fold: 1, sag: 0.03, lively: 0.3 },
+  away: { tall: 0.42, others: 0, fold: 0.9, sag: 0.13, lively: 0.5 },
+};
+POSES.talking = POSES.calm;
+
+function flameCurves(A, { t = 0, level: l = 0, pose: P = POSES.calm, life = 1, lean = 0, shock = 0 } = {}) {
+  const n = A.locks.length, v = clamp(life), body = 1 - (1 - clamp(v / 0.62)) ** 2, on = clamp(t), wake = on * P.lively, out = [];
+  // L'onde qui monte de la base vers les pointes : lente au repos, rapide avec la voix.
+  const wave = (y, q) => wake * (0.62 * Math.sin(t * 2.3 + y * 0.017 + q + A.phase) + 0.38 * Math.sin(t * 3.7 + y * 0.029 + q * 1.7)) + on * l * 1.25 * Math.sin(t * 9.4 + y * 0.024 + q * 1.3 + A.phase);
+  const y0 = mixed(352, 232 + P.sag * 120, body), roof = mixed(346, 128 + P.sag * 330, body), g = A.wide * mixed(0.42, 1, body) * (1 + P.sag * 0.4);
+  const G = [FLAME_X - 143 * g + wave(y0, 0) * 3, y0 + 4 + wave(y0, 2) * 4], D = [FLAME_X + 143 * g + wave(y0, 3) * 3, y0 - 6 + wave(y0, 5) * 4];
+  const high = (y, h) => roof - (128 - y) * h * body;
+  // Sans mèche, le dessus du corps est un dôme : hauteur et pente à cet endroit.
+  const dome = (X) => { const e = clamp((X - FLAME_X) / (143 * g), -0.96, 0.96); return [(1 - Math.sqrt(1 - e * e)) * (y0 - roof) * 0.9, Math.asin(e) * (y0 - roof) / Math.max(60, 143 * g) / RAD * 0.8]; };
+  let top = 0;
+  for (let i = 1; i < n; i++) if (A.locks[i][1] < A.locks[top][1]) top = i;
+  const tips = A.locks.map(([x, y, a, o, r], i) => {
+    const side = (x - FLAME_X) / 143, q = A.phase + i * 2.4, T = 1.05 + 0.17 * ((i * 5 + 3) % 4), f = (t / T + i * 0.37 + A.phase) % 1;
+    // Chaque mèche a son rythme : elle grimpe, lâche une flammèche, retombe.
+    const rise = f < 0.6 ? Math.sin(f / 0.6 * Math.PI / 2) : Math.cos((f - 0.6) / 0.4 * Math.PI / 2);
+    const reach = Math.min(1, 100 / Math.max(1, 128 - y));
+    const breath = wake * (0.09 * Math.sin(t * 1.9 + q) + 0.06 * Math.sin(t * 3.1 + q * 2.1)) + on * l * reach * (0.12 + 0.62 * rise * (0.55 + 0.45 * Math.sin(t * 4.3 + q) ** 2));
+    const grown = clamp((v - 0.42 - i * 0.06) / 0.42);
+    const h = Math.max(0, ((i === top ? P.tall : P.others) + breath * mixed(0.5, 1, P.lively) + shock * 0.4) * grown), H = Math.max(0, (128 - y) * h), s = clamp(h * 1.55), b = wave(y, i * 2.1);
+    const X = FLAME_X + (x - FLAME_X) * g * mixed(0.84, 1, s) + b * (4 + H * 0.105) * mixed(0.4, 1, s) + lean * H * 0.6 + P.fold * s * side * 26 + shock * side * 34, Z = dome(X);
+    return { x: X, y: high(y, h) + P.fold * s * Math.abs(side) * 14 + Z[0] * (1 - s), a: mixed(Z[1], a + wave(y - 60, i * 2.1) * (13 + l * 9) + lean * 30 + P.fold * (side || 0.4) * 70, s), o: mixed(86, o, s), r: r * mixed(0.6, 1, s), s, h, H, f, q };
+  });
+  const dips = A.dips.map(([x, y], i) => {
+    const a = tips[i], b = tips[i + 1], s = Math.min(a.s, b.s), X = FLAME_X + (x - FLAME_X) * g * mixed(0.84, 1, s) + wave(y, i * 2.1 + 1) * (5 + l * 5) + lean * 8, Z = dome(X);
+    return [clamp(X, Math.min(a.x, b.x) + 6, Math.max(a.x, b.x) - 6), Z[0] * (1 - s) + Math.max(high(y, Math.min(1.05, (a.h + b.h) / 2)) + l * 20 * on + wave(y, i + 4) * 4, Math.max(a.y - dome(a.x)[0] * (1 - a.s), b.y - dome(b.x)[0] * (1 - b.s)) + 16 * s), s, Z[1] * RAD];
+  });
+  const u = (a) => [Math.sin(a * RAD), -Math.cos(a * RAD)], dir = (x, y) => { const d = Math.hypot(x, y) || 1; return [x / d, y / d]; };
+  // Un bord : une courbe coupée en deux, dont le milieu suit l'onde.
+  const T = [], half = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const edge = (P0, a, b, Q, q) => {
+    const d = Math.hypot(Q[0] - P0[0], Q[1] - P0[1]), p1 = [P0[0] + a[0] * d * 0.45, P0[1] + a[1] * d * 0.45], p2 = [Q[0] - b[0] * d * 0.42, Q[1] - b[1] * d * 0.42];
+    const m1 = half(P0, p1), m = half(p1, p2), m3 = half(p2, Q), q1 = half(m1, m), q2 = half(m, m3), M = half(q1, q2), z = dir(q2[0] - q1[0], q2[1] - q1[1]);
+    const by = Math.min(8, d * 0.05) * wave(M[1], q), turn = wave(M[1] + 50, q) * 0.09 * clamp(d / 60), N = [-z[1] * by, z[0] * by];
+    const bend = (R, s) => { const w = s * turn * Math.hypot(R[0] - M[0], R[1] - M[1]); return [R[0] + N[0] - z[1] * w, R[1] + N[1] + z[0] * w]; };
+    T.push([m1, bend(q1, -1), [M[0] + N[0], M[1] + N[1]]], [bend(q2, 1), m3, Q]);
+  };
+  T.push([FLAME_X - 3, FLAME_BASE], [[FLAME_X - 3 - 86 * g, FLAME_BASE], [G[0], mixed(FLAME_BASE, G[1], 0.42)], G]);
+  let from = G, along = [0, -1];
+  tips.forEach((m, i) => {
+    const u1 = u(m.a + m.o), u2 = u(m.a - m.o), c = (j) => Math.cos(j * RAD) * m.r, z = (j) => Math.sin(j * RAD) * m.r;
+    const A1 = [m.x - c(m.a + m.o), m.y + m.r - z(m.a + m.o)], A2 = [m.x + c(m.a - m.o), m.y + m.r + z(m.a - m.o)], q = m.r * 4 / 3 * Math.tan((180 - 2 * m.o) / 4 * RAD), N = dips[i];
+    edge(from, along, u1, A1, i * 2.1);
+    T.push([[A1[0] + u1[0] * q, A1[1] + u1[1] * q], [A2[0] + u2[0] * q, A2[1] + u2[1] * q], A2]);
+    edge(A2, [-u2[0], -u2[1]], N ? dir(mixed(Math.cos(N[3]), 0.28, N[2]), mixed(Math.sin(N[3]), 0.96, N[2])) : [0, 1], N ? [N[0], N[1]] : D, i * 2.1 + 0.8);
+    if (N) { from = [N[0], N[1]]; along = dir(mixed(Math.cos(N[3]), 0.62, N[2]), mixed(Math.sin(N[3]), -0.78, N[2])); }
+  });
+  T.push([[D[0], mixed(D[1], FLAME_BASE, 0.6)], [FLAME_X - 3 + 88 * g, FLAME_BASE], [FLAME_X - 3, FLAME_BASE]]);
+  out.push(T);
+  // Flammèches : le bout se détache, monte et s'éteint.
+  const strong = clamp((l - 0.42) * 2.4) * on * v;
+  if (strong > 0.02 || (v < 1 && v > 0.55)) tips.forEach((m, i) => {
+    if ((m.H < 34 && v === 1) || m.f < 0.5) return;
+    const a = (m.f - 0.5) / 0.5, c = (A.locks[i][0] - FLAME_X) / 143, s = Math.sin(Math.min(1, a * 4) * Math.PI / 2) * (1 - a) ** 0.8 * (15 + Math.min(14, m.H * 0.1)) * Math.max(strong, v < 1 ? 0.7 : 0);
+    if (s < 1) return;
+    const x = m.x + Math.sin(m.a * RAD) * 10 + Math.sin(a * 6 + m.q) * 10 * a + c * a * 16 + lean * 40 * a, y = m.y + 8 - a * 92, w = wave(y, i) * s * 0.35;
+    out.push([[x + w, y - s * 2], [[x + s * 0.2 + w * 0.6, y - s * 1.05], [x + s * 0.95, y - s * 0.6], [x + s * 0.95, y + s * 0.1]], [[x + s * 0.95, y + s * 0.7], [x + s * 0.5, y + s], [x, y + s]], [[x - s * 0.5, y + s], [x - s * 0.95, y + s * 0.7], [x - s * 0.95, y + s * 0.1]], [[x - s * 0.95, y - s * 0.6], [x - s * 0.2 + w * 0.6, y - s * 1.05], [x + w, y - s * 2]]]);
+  });
+  if (A.mirror) for (const c of out) { c[0] = [398 - c[0][0], c[0][1]]; for (let i = 1; i < c.length; i++) c[i] = c[i].map(([x, y]) => [398 - x, y]); }
+  return out;
+}
+const flamePath = (form, now) => flameCurves(form, now).map((c) => `M${c[0].map((n) => n.toFixed(1)).join(' ')}` + c.slice(1).map((s) => 'C' + s.flat().map((n) => n.toFixed(1)).join(' ')).join('') + 'z').join('');
+
+// Le visage : ce qui est plein, ce qui est un trait, et le blanc de l'œil.
+function flameFace(mood, { x = 0, y = 0, aim = 0, blink = false } = {}, level = 0, open = 1, sag = 0) {
+  const calm = mood === 'calm', talking = mood === 'talking';
+  const grown = (talking ? 0.86 + level * 0.3 : 1) * open, shut = blink && (calm || talking) ? 0.12 : 1, pivot = calm ? 234 : 258;
+  const mx = x * aim * 16, my = -aim * 24 + sag * 150;
+  const at = (px, py) => `${(200 + (px - 200) * grown + mx).toFixed(1)} ${(pivot + (py - pivot) * grown * shut + my).toFixed(1)}`;
+  const lx = x * (17 + aim * 4), ly = y * (calm ? 5 : 14 + aim * 9);
+  const round = (c, r, ox, oy) => `M${at(c - r + ox, 258 + oy)}A${(r * grown).toFixed(1)} ${(r * grown * shut).toFixed(1)} 0 0 1 ${at(c + r + ox, 258 + oy)}A${(r * grown).toFixed(1)} ${(r * grown * shut).toFixed(1)} 0 0 1 ${at(c - r + ox, 258 + oy)}z`;
+  const bowl = (c, w, high, deep, tilt, ox, oy) => `M${at(c - w + ox, high - tilt + oy)}L${at(c + w + ox, high + tilt + oy)}C${at(c + w + ox, deep + oy)} ${at(c - w + ox, deep + oy)} ${at(c - w + ox, high - tilt + oy)}z`;
+  let ink = '', line = '', white = '';
+  for (const s of [-1, 1]) {
+    const c = 200 + s * 62;
+    if (mood === 'mute') line += `M${at(c - 46, 263)}L${at(c + 46, 263)}`;
+    else if (mood === 'away') line += `M${at(c - 46, 262)}Q${at(c, 306)} ${at(c + 46, 262)}`;
+    else if (mood === 'deaf') { const [from, tip] = s < 0 ? [104, 162] : [296, 238]; line += `M${at(from, 236)}L${at(tip, 262)}L${at(from, 288)}`; }
+    else if (talking) { ink += round(c, 46, 0, 0); white += round(c, 23, lx, ly); }
+    else { ink += bowl(c, 46, 234, 307.6, -s * 5, 0, 0); white += bowl(c, 23, 232, 282, -s * 2.5, lx, ly); }
+  }
+  return { ink, line, white };
+}
+
+// Le corps s'éteint un peu quand la personne ne peut pas répondre.
+const DIM = { mute: 0.42, deaf: 0.5, away: 0.6 };
+const channels = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+function blend(a, b, k) {
+  const [x, y] = [channels(a), channels(b)];
+  return '#' + x.map((v, i) => Math.round(v + (y[i] - v) * clamp(k)).toString(16).padStart(2, '0')).join('');
+}
+const dimmed = (color, mood) => (DIM[mood] ? blend(color, '#2a2220', DIM[mood]) : color);
+
+// Une flamme au repos, en image vectorielle : pastilles, listes, tchat.
+const STILLS = new Map();
+function flameSvg(key, shape, color, mood = 'calm') {
+  const id = [key, shape, color, mood].join('|');
+  let svg = STILLS.get(id);
+  if (!svg) {
+    const f = flameFace(mood, {}, 0, 1, POSES[mood].sag);
+    svg = `<svg viewBox="20 4 360 360" aria-hidden="true"><path class="body" fill="${dimmed(color, mood)}" d="${flamePath(flameForm(key, shape), { pose: POSES[mood] })}"/>`
+      + (f.ink ? `<path fill="#141518" d="${f.ink}"/><path fill="#fff" d="${f.white}"/>` : `<path fill="none" stroke="#141518" stroke-width="17" stroke-linecap="round" stroke-linejoin="round" d="${f.line}"/>`) + '</svg>';
+    if (STILLS.size > 600) STILLS.clear();
+    STILLS.set(id, svg);
+  }
+  return svg;
+}
+
+// --- Ce que je sais de quelqu'un ---------------------------------------------------
+const levelOf = (db) => clamp((db + 46) / 36);
+const shapeOf = (identity) => (S.shapes && S.shapes.get(identity)) || 0;
+const isAway = (u) => !!S.afk.minutes && S.afk.channel === u.channel;
+const moodOf = (u) => (isAway(u) ? 'away' : u.deafened ? 'deaf' : u.muted ? 'mute' : S.talking.has(u.id) ? 'talking' : 'calm');
+const voiceOf = (id) => (S.talking.has(id) ? S.levels.get(id) || 0 : null);
+const still = () => !!S.settings.calm || matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// --- Le lieu -------------------------------------------------------------------------
+const PLACES = [['salon', tr('Salon')], ['toit', tr('Toit')], ['plage', tr('Plage')], ['chalet', tr('Chalet')], ['crete', tr('Crête')], ['arcade', tr('Arcade')], ['desert', tr('Désert')], ['jardin', tr('Jardin')], ['cabane', tr('Cabane')], ['orbite', tr('Orbite')]];
+const HOURS = ['matin', 'jour', 'coucher', 'nuit'];
+const RATIO = 1.5, KEEP_TOP = 0.13, KEEP_BOTTOM = 0.86, MINE = 8;
+let plans = null;
+
+// Le premier canal est au salon, celui des absents au chalet ; les autres se
+// partagent le reste, sans deux voisins pareils.
+function naturalPlace(id) {
+  if (S.afk.channel === id) return 4;
+  const rooms = [...S.channels.values()].filter((c) => !textOnly(c.id)).sort((a, b) => !!a.parent - !!b.parent || (a.position || 0) - (b.position || 0) || a.id - b.id);
+  const i = rooms.findIndex((c) => c.id === id);
+  return i <= 0 ? 1 : [8, 5, 6, 3, 2, 9, 7, 10, 4][(i - 1) % 9];
+}
+function placeOf(id) {
+  const own = S.settings.lobbyPlace || 0;
+  if (own >= 1 && own <= PLACES.length) return own;
+  return (S.places && S.places.get(id)) || naturalPlace(id);
+}
+function lobbyHour() {
+  if (S.settings.lobbyLight === 1) return 14;
+  if (S.settings.lobbyLight === 2) return 23;
+  const now = new Date();
+  return now.getHours() + now.getMinutes() / 60;
+}
+// Les deux images à mélanger pour cette heure, et la part de la seconde.
+function lightAt(hour) {
+  const steps = [[5.2, 3], [7.2, 0], [10.5, 1], [16.5, 1], [19.8, 2], [21.5, 3]];
+  for (let i = 1; i < steps.length; i++) {
+    const [from, a] = steps[i - 1], [to, b] = steps[i];
+    if (hour >= from && hour < to) return [a, b, a === b ? 0 : Math.round((hour - from) / (to - from) * 16) / 16];
+  }
+  return [3, 3, 0];
+}
+function darkness(hour) {
+  const dark = [0.45, 0, 0.55, 1], [a, b, k] = lightAt(hour);
+  return dark[a] + (dark[b] - dark[a]) * k;
+}
+const PICTURES = new Map();
+function picture(place, hour, seats) {
+  const name = `${PLACES[place - 1][0]}-${HOURS[hour]}${seats ? '-sieges' : ''}`;
+  let img = PICTURES.get(name);
+  if (!img) {
+    img = new Image();
+    img.src = `lieux/${name}.webp`;
+    img.onload = () => { lobby.stale = true; };
+    PICTURES.set(name, img);
+    // Trois lieux gardés, pas plus.
+    if (PICTURES.size > 24) PICTURES.delete(PICTURES.keys().next().value);
+  }
+  return img;
+}
+const loaded = (img) => img.complete && img.naturalWidth > 0;
+
+// L'image couvre toute la zone, en gardant l'écran et le premier rang.
+function coverView(w, h) {
+  const width = Math.max(w, h * RATIO), tall = width / RATIO;
+  const middle = (KEEP_TOP + KEEP_BOTTOM) / 2 * tall - h / 2, low = plans.salon.sieges[MINE][1] / RATIO * width + 40 - h;
+  const top = clamp(Math.max(middle, low), 0, Math.max(0, tall - h)), left = (width - w) / 2;
+  return { width, at: (x, y) => [x * width - left, y / RATIO * width - top], left, top, tall };
+}
+
+// --- Peinture ------------------------------------------------------------------------
+const GLOWS = new Map();
+function glow(g, x, y, rx, ry, color, strength) {
+  if (strength <= 0.01) return;
+  let dot = GLOWS.get(color);
+  if (!dot) {
+    dot = document.createElement('canvas'); dot.width = dot.height = 128;
+    const c = dot.getContext('2d'), r = c.createRadialGradient(64, 64, 0, 64, 64, 64), [a, b, d] = channels(color);
+    r.addColorStop(0, `rgb(${a} ${b} ${d})`); r.addColorStop(0.4, `rgb(${a} ${b} ${d} / .46)`); r.addColorStop(1, `rgb(${a} ${b} ${d} / 0)`);
+    c.fillStyle = r; c.fillRect(0, 0, 128, 128);
+    if (GLOWS.size > 60) GLOWS.clear();
+    GLOWS.set(color, dot);
+  }
+  g.globalCompositeOperation = 'lighter';
+  g.globalAlpha = Math.min(1, strength);
+  g.drawImage(dot, x - rx, y - ry, rx * 2, ry * 2);
+  g.globalAlpha = 1;
+  g.globalCompositeOperation = 'source-over';
+}
+
+// Peint une flamme dont le pied est en (x, y).
+function paintFlame(g, x, y, size, { form, now, mood, color, gaze, back }) {
+  const shown = clamp(now.life * 9);
+  if (!shown) return;
+  const u = size / 400;
+  g.save();
+  g.translate(x, y); g.scale(u, u); g.translate(-200, -FLAME_BASE);
+  g.globalAlpha = shown;
+  g.fillStyle = color;
+  g.fill(new Path2D(flamePath(form, now)));
+  const open = clamp((now.life - 0.5) * 2.6);
+  if (!back && open > 0.02) {
+    const f = flameFace(mood, gaze, now.level, open, now.pose.sag);
+    g.globalAlpha = open;
+    if (f.ink) { g.fillStyle = '#141518'; g.fill(new Path2D(f.ink)); g.fillStyle = '#fff'; g.fill(new Path2D(f.white)); }
+    if (f.line) { g.strokeStyle = '#141518'; g.lineWidth = 17 * open; g.lineCap = g.lineJoin = 'round'; g.stroke(new Path2D(f.line)); }
+  }
+  g.restore();
+}
+
+// Une langue du feu, dont le pied est à l'origine.
+function tongue(g, w, h, t, q) {
+  const s = (k) => Math.sin(t * k + q) * w * 0.13, a = 1 + Math.sin(t * 5.3 + q) * 0.06;
+  g.beginPath();
+  g.moveTo(0, 4);
+  g.bezierCurveTo(-w * 0.8, 4, -w * 1.05, -h * 0.18, -w * 0.86, -h * 0.34);
+  g.quadraticCurveTo(-w * 0.7, -h * 0.46, -w * 0.62 + s(3.1), -h * 0.6 * (1 + Math.sin(t * 4.1 + q) * 0.12));
+  g.quadraticCurveTo(-w * 0.36, -h * 0.5, -w * 0.32, -h * 0.42);
+  g.quadraticCurveTo(-w * 0.2, -h * 0.7, s(2.3), -h * a);
+  g.quadraticCurveTo(w * 0.3, -h * 0.72, w * 0.3, -h * 0.46);
+  g.quadraticCurveTo(w * 0.46, -h * 0.5, w * 0.6 + s(3.7), -h * 0.66 * (1 + Math.sin(t * 4.7 + q + 2) * 0.12));
+  g.quadraticCurveTo(w * 0.8, -h * 0.44, w * 0.9, -h * 0.3);
+  g.bezierCurveTo(w * 1.04, -h * 0.14, w * 0.8, 4, 0, 4);
+  g.fill();
+}
+function paintFire(g, x, y, unit, fire, t) {
+  const k = unit / 75, h = fire * 170, w = 20 + fire * 44, flicker = 1 + 0.05 * Math.sin(t * 9) + 0.04 * Math.sin(t * 5.7), big = unit * (0.55 + fire * 0.6) * flicker;
+  glow(g, x, y - h * k * 0.3, 3.4 * big, 2.5 * big, '#ff7a34', 0.1 + fire * 0.34);
+  if (fire > 0.09) for (const [a, c, color] of [[1, 1, '#ff502b'], [0.68, 0.68, '#ff8f3f'], [0.36, 0.38, '#ffd98a']]) {
+    g.save(); g.translate(x, y); g.scale(k, k); g.fillStyle = color;
+    tongue(g, w * a, h * c, t * (1 + a / 9), a * 5);
+    g.restore();
+  }
+  // Étincelles, puis braises quand le feu dort.
+  for (let i = 0; i < 14; i++) {
+    const life = (t * (0.24 + 0.05 * (i % 4)) + i / 14) % 1, sx = i * 37 % 60 - 30 + Math.sin(t * 1.7 + i) * 12 * life, sy = -h * 0.3 - life * (60 + fire * 190);
+    const r = (1 - life) * 3.6 * Math.max(0.4, k) * Math.min(0.8, fire) * Math.sin(life * Math.PI);
+    if (r > 0.2) glow(g, x + sx * k, y + sy * k, r * 2.6, r * 2.6, '#ffb066', 0.9);
+    if (i < 9) glow(g, x + (i - 4) * 11 * k, y + (i * 5 % 4 - 1) * 4 * k, 9 * k, 9 * k, '#ff502b', 0.25 + 0.45 * (0.5 + 0.5 * Math.sin(t * 1.3 + i * 2.1)));
+  }
+}
+
+// Une voix se voit partout de la même façon : des points qui s'allument de bas en haut.
+function paintEmbers(g, x, y, w, h, cols, rows, t, level, off) {
+  const dx = w / cols, dy = h / rows, beat = Math.floor(t * 14);
+  for (let i = 0; i < cols * rows; i++) {
+    const col = i % cols, row = Math.floor(i / cols), at = cols > 1 ? col / (cols - 1) : 0.5;
+    const tall = level * (0.42 + 0.58 * Math.exp(-((at - 0.42) ** 2) / 0.07)) * (0.62 + 0.38 * Math.sin(beat * 0.9 + col * 2.3)) * (rows + 0.6);
+    const k = clamp(tall - row), lit = k > 0.1 || (!row && level > 0.03);
+    g.fillStyle = lit ? blend('#ff502b', '#ffd08a', row / (rows - 0.4)) : off;
+    g.beginPath(); g.arc(x + (col + 0.5) * dx, y + h - (row + 0.5) * dy, Math.min(dx, dy) * (lit ? 0.3 + 0.12 * Math.max(0.3, k) : 0.2), 0, TAU); g.fill();
+  }
+}
+
+function pill(g, x, y, w, h, fill) { g.fillStyle = fill; g.beginPath(); g.roundRect(x, y, w, h, h / 2); g.fill(); }
+const ICON_PATHS = new Map();
+function paintIcon(g, name, x, y, size, color) {
+  if (!ICON_PATHS.has(name)) ICON_PATHS.set(name, new Path2D(ICONS[name]));
+  g.save(); g.translate(x - size / 2, y + size / 2); g.scale(size / 960, size / 960);
+  g.fillStyle = color; g.fill(ICON_PATHS.get(name)); g.restore();
+}
+function clipText(g, text, room) {
+  if (g.measureText(text).width <= room) return text;
+  let cut = [...text];
+  while (cut.length > 1 && g.measureText(cut.join('') + '…').width > room) cut.pop();
+  return cut.join('') + '…';
+}
+// Le nom sous la flamme, avec ses braises quand la personne parle.
+function namePlate(g, box, x, y, name, mood, muzzled, level, t, show) {
+  const tight = box.w < 100, talking = mood === 'talking', dots = talking && !tight;
+  let marks = mood === 'mute' ? ['micOff'] : mood === 'deaf' ? ['headsetOff'] : mood === 'away' ? ['moon'] : muzzled ? ['micOff'] : [];
+  if (tight) marks = marks.slice(0, 1);
+  const extra = marks.length * 20 + (dots ? 24 : 0), pad = tight ? 8 : 12, gap = tight ? 2 : 6;
+  g.font = '500 14px Rubik, sans-serif'; g.textBaseline = 'middle';
+  const short = [...name].length > 18 ? [...name].slice(0, 18).join('') + '…' : name;
+  const text = clipText(g, short, Math.max(16, box.w - 2 * (pad + gap) - extra)), wide = g.measureText(text).width, half = (wide + 2 * pad + extra) / 2;
+  const cx = clamp(x, box.x + half + gap, Math.max(box.x + half + gap, box.x + box.w - half - gap)), cy = Math.min(y + 22, box.y + box.h - 18);
+  g.globalAlpha = show;
+  pill(g, cx - half, cy - 13, half * 2, 26, 'rgb(20 21 24 / .92)');
+  if (talking) { g.strokeStyle = '#ff502b'; g.lineWidth = 2; g.beginPath(); g.roundRect(cx - half - 1, cy - 14, half * 2 + 2, 28, 14); g.stroke(); }
+  let left = cx - half + pad;
+  g.fillStyle = '#fff'; g.fillText(text, left, cy + 1);
+  left += wide + 6;
+  if (dots) { paintEmbers(g, left, cy - 8, 16, 16, 4, 4, t, level, '#3b3c44'); left += 24; }
+  for (const m of marks) { paintIcon(g, m, left + 7, cy, 15, m === 'moon' ? '#8fa3d9' : '#ffa8b8'); left += 20; }
+  g.globalAlpha = 1;
+}
+
+// --- La scène ---------------------------------------------------------------------------
+const lobby = {
+  people: new Map(), channel: 0, fire: 0.35, quiet: 0, heard: 0, heardAt: 0, last: 0, stale: true, ground: null, before: null, beforeAt: 0, key: '', spots: new Map(), w: 0, h: 0, drawn: 0,
+  // Un message écrit dans ce canal passe un instant au-dessus de la flamme.
+  say(id, text) {
+    const p = this.people.get(id), line = text.split('\n')[0], short = [...line].slice(0, 48).join('');
+    if (p && short.trim()) p.bubble = { text: short.length < text.trimEnd().length ? short + '…' : short, at: performance.now() };
+  },
+  // Un poke : les mèches se hérissent d'un coup.
+  poke(id) { const p = this.people.get(id); if (p) p.shock = 1; },
+};
+const chance = () => Math.random();
+const ease = (v, to, rate, dt) => v + (to - v) * (1 - Math.exp(-dt * rate));
+
+// Coussins et ombres : autour du feu, chaque secteur suit la présence de celui
+// qui s'y assoit. Le décor ne change presque jamais : il est peint à part.
+function paintGround(place, light, view, plan, life, ratio) {
+  const [a, b, k] = light, layers = [a, ...(k ? [b] : [])];
+  if (!layers.every((h) => loaded(picture(place, h, false)))) return false;
+  const made = document.createElement('canvas');
+  made.width = Math.round(lobby.w * ratio); made.height = Math.round(lobby.h * ratio);
+  const lay = (g, seats) => { g.setTransform(ratio, 0, 0, ratio, 0, 0); layers.forEach((h, i) => { const img = picture(place, h, seats); if (!loaded(img)) return; g.globalAlpha = i ? k : 1; g.drawImage(img, -view.left, -view.top, view.width, view.tall); }); g.globalAlpha = 1; };
+  const g = made.getContext('2d');
+  lay(g, false);
+  const cover = document.createElement('canvas');
+  cover.width = made.width; cover.height = made.height;
+  const c = cover.getContext('2d');
+  lay(c, true);
+  const [fx, fy] = view.at(plan.feu[0], plan.feu[1]);
+  if (c.createConicGradient) {
+    const around = plan.sieges.slice(0, MINE + 1).map(([x, y], i) => { const [px, py] = view.at(x, y - 0.02); return [(Math.atan2(py - fy, px - fx) + TAU) % TAU, life[i] || 0]; }).sort((x, y) => x[0] - y[0]);
+    const n = around.length, start = (around[0][0] + around[n - 1][0] - TAU) / 2, fan = c.createConicGradient(start, fx, fy);
+    around.forEach(([angle, on], i) => {
+      const from = i ? (around[i - 1][0] + angle) / 2 : start, to = i + 1 < n ? (angle + around[i + 1][0]) / 2 : start + TAU;
+      for (const edge of [from + 0.03, to - 0.03]) fan.addColorStop(clamp((edge - start) / TAU), `rgb(0 0 0 / ${on})`);
+    });
+    c.globalCompositeOperation = 'destination-in';
+    c.fillStyle = fan; c.fillRect(0, 0, lobby.w, lobby.h);
+  }
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.drawImage(cover, 0, 0);
+  lobby.ground = made;
+  return true;
+}
+
+function lobbyPeople(dt) {
+  const mine = myChannel(), here = [...S.clients.values()].filter((c) => c.channel === mine).sort((a, b) => a.id - b.id), calm = still();
+  if (lobby.channel !== mine) { lobby.people.clear(); lobby.heard = 0; lobby.fire = 0.35; lobby.channel = mine; }
+  for (const p of lobby.people.values()) p.gone = true;
+  let sum = 0;
+  for (const c of here) {
+    let p = lobby.people.get(c.id);
+    if (!p) {
+      const taken = new Set([...lobby.people.values()].filter((x) => !x.gone).map((x) => x.seat));
+      let seat = MINE;
+      // Sur un écran étroit, les places visibles d'abord.
+      const view = coverView(lobby.w, lobby.h), seats = plans.salon.sieges, shown = (i) => { const [x] = view.at(seats[i][0], 0); return x > 0 && x < lobby.w; };
+      const free = seats.map((_, i) => i).filter((i) => i !== MINE && !taken.has(i));
+      if (c.id !== S.me) seat = free.find(shown) ?? free[0] ?? seats.length;
+      p = { seat, life: calm ? 1 : 0, level: 0, smooth: 0, spoke: -9e9, near: 0, pose: { ...POSES.calm }, gx: 0, gy: 0, aim: 0, lean: 0, blink: 2 + chance() * 4, shock: 0, at: null, bubble: null };
+      lobby.people.set(c.id, p);
+    }
+    p.gone = false;
+    p.form = flameForm(c.identity, shapeOf(c.identity));
+    p.name = c.nickname;
+    p.color = badgeColor(c.nickname, lookOf(c.identity));
+    p.mood = moodOf(c);
+    const voice = voiceOf(c.id);
+    p.level = ease(p.level, voice === null ? 0 : 0.16 + 0.84 * voice, voice === null ? 8 : 16, dt);
+    if (voice !== null) p.spoke = performance.now();
+    sum += p.level;
+  }
+  lobby.quiet = sum > 0.1 ? 0 : lobby.quiet + dt;
+  lobby.fire = ease(lobby.fire, !here.length ? 0 : lobby.quiet > 5 ? 0.16 : Math.min(1, 0.34 + sum * 0.24), 2.2, dt);
+  // On regarde qui parle le plus fort, sans changer sans cesse.
+  const loud = [...lobby.people].filter(([, p]) => p.mood === 'talking' && !p.gone).sort((a, b) => b[1].level - a[1].level)[0], now = performance.now();
+  if (loud ? loud[0] !== lobby.heard && now - lobby.heardAt > 500 : lobby.heard && now - lobby.heardAt > 1500) { lobby.heard = loud ? loud[0] : 0; lobby.heardAt = now; }
+  return { here, sum };
+}
+
+// Une zone à cliquer par personne : clavier, lecteur d'écran et menus.
+function lobbySpot(u, x, y, w, h) {
+  let b = lobby.spots.get(u.id);
+  if (!b) {
+    b = el('button', 'spot'); b.type = 'button';
+    onPerson(b, u);
+    b.oncontextmenu = (ev) => { ev.preventDefault(); const c = S.clients.get(u.id); if (c && c.id !== S.me) userMenu(c, ev); };
+    $('spots').append(b);
+    lobby.spots.set(u.id, b);
+  }
+  const name = u.id === S.me ? tr('Toi') : u.nickname;
+  if (b.dataset.name !== name) { b.dataset.name = name; b.setAttribute('aria-label', name); }
+  const css = `left:${Math.round(x)}px;top:${Math.round(y)}px;width:${Math.round(w)}px;height:${Math.round(h)}px`;
+  if (b.dataset.css !== css) { b.dataset.css = css; b.style.cssText = css; }
+  b.seen = lobby.drawn;
+  return b;
+}
+
+function drawLobby(stamp) {
+  requestAnimationFrame(drawLobby);
+  if ($('app').hidden || !S.clients.has(S.me)) return;
+  stirBadges(stamp);
+  const stage = $('stage'), canvas = $('scene');
+  if (!plans || !stage.offsetParent || !stage.clientWidth || !stage.clientHeight) return;
+  const band = stage.classList.contains('band');
+  // Personne ne parle : la bande respire, plus lentement.
+  if (stamp - lobby.drawn < (lobby.busy ? 12 : 31)) return;
+  const dt = lobby.drawn ? Math.min(0.1, (stamp - lobby.drawn) / 1000) : 0, t = still() ? 0 : stamp / 1000 + 1;
+  lobby.drawn = stamp;
+  const ratio = Math.min(2, devicePixelRatio || 1), w = stage.clientWidth, h = stage.clientHeight;
+  if (lobby.w !== w || lobby.h !== h || lobby.ratio !== ratio) { Object.assign(lobby, { w, h, ratio, stale: true, before: null }); canvas.width = Math.round(w * ratio); canvas.height = Math.round(h * ratio); }
+  const { here, sum } = lobbyPeople(dt), g = canvas.getContext('2d');
+  g.setTransform(ratio, 0, 0, ratio, 0, 0);
+  if (band) drawBand(g, here, w, h, t, dt); else drawScene(g, here, sum, w, h, ratio, t, dt);
+  for (const [id, b] of lobby.spots) if (b.seen !== lobby.drawn) { b.remove(); lobby.spots.delete(id); }
+}
+
+function drawScene(g, here, sum, w, h, ratio, t, dt) {
+  const place = placeOf(myChannel()), plan = plans[PLACES[place - 1][0]], hour = lobbyHour(), night = darkness(hour), light = lightAt(hour), view = coverView(w, h), calm = still(), now = performance.now();
+  // Décor.
+  const life = Array(MINE + 1).fill(0);
+  for (const p of lobby.people.values()) if (p.seat <= MINE) life[p.seat] = Math.max(life[p.seat], Math.round(clamp(p.life) * 16) / 16);
+  const where = [place, ...light].join(), key = where + '|' + life.join();
+  if (lobby.stale || lobby.key !== key) {
+    const old = lobby.ground;
+    if (paintGround(place, light, view, plan, life, ratio)) {
+      if (old && lobby.where && lobby.where !== where && !calm) { lobby.before = old; lobby.beforeAt = now; }
+      Object.assign(lobby, { key, where, stale: false });
+    }
+  }
+  g.fillStyle = '#2b2321'; g.fillRect(0, 0, w, h);
+  if (lobby.ground) g.drawImage(lobby.ground, 0, 0, w, h);
+  if (lobby.before) {
+    const k = (now - lobby.beforeAt) / 600;
+    if (k >= 1) lobby.before = null; else { g.globalAlpha = 1 - k; g.drawImage(lobby.before, 0, 0, w, h); g.globalAlpha = 1; }
+  }
+  // L'écran de quelqu'un, au mur du lieu.
+  const sharing = here.find((c) => c.sharing && c.id !== S.me), go = $('scene-watch');
+  go.hidden = !sharing;
+  if (sharing) {
+    const c = plan.ecran.map(([x, y]) => view.at(x, y));
+    g.fillStyle = '#141518'; g.beginPath(); c.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.fill();
+    const x = Math.round((c[0][0] + c[2][0]) / 2), y = Math.round((c[0][1] + c[2][1]) / 2), css = `left:${x}px;top:${y}px`;
+    if (go.dataset.css !== css) { go.dataset.css = css; go.style.cssText = css; }
+    go.dataset.id = sharing.id;
+    go.title = tr`Partage de ${sharing.nickname}`;
+  }
+  // Le feu, et la lumière que les voix jettent autour d'elles.
+  const [fx, fy] = view.at(plan.feu[0], plan.feu[1]), unit = plan.feu[2] * view.width;
+  for (const p of lobby.people.values()) {
+    if (!p.at) continue;
+    const [x, y] = view.at(p.at[0], p.at[1]), size = p.at[2] * view.width, k = p.near * (0.12 + 0.3 * p.smooth) * (0.45 + 0.55 * night);
+    glow(g, x, y, 1.5 * size, 0.6 * size, p.color, k);
+    glow(g, x, y - size * 0.35, 1.15 * size, 1.1 * size, p.color, k * 0.7);
+  }
+  const heard = lobby.people.get(lobby.heard);
+  let voice = null;
+  if (heard && heard.at) { const [x, y] = view.at(heard.at[0], heard.at[1]); voice = [x, y - heard.at[2] * view.width * 0.4]; }
+  let moving = !!lobby.before, fireDone = false;
+  const names = [];
+  for (const [id, p] of [...lobby.people].sort((a, b) => (a[1].at ? a[1].at[1] : 0) - (b[1].at ? b[1].at[1] : 0))) {
+    const seat = plan.sieges[p.seat];
+    if (!seat) continue;
+    const me = id === S.me, u = S.clients.get(id);
+    p.life = calm ? +!p.gone : ease(p.life, +!p.gone, 3.8, dt);
+    if (p.life < 0.98 || p.shock > 0 || p.bubble) moving = true;
+    p.at = p.at ? p.at.map((v, i) => ease(v, seat[i], 4.5, dt)) : [...seat];
+    if (!fireDone && p.at[1] > plan.feu[1]) { fireDone = true; paintFire(g, fx, fy, unit, lobby.fire, t); }
+    const [x, y] = view.at(p.at[0], p.at[1]), size = p.at[2] * view.width;
+    p.smooth = ease(p.smooth, p.level, p.level > p.smooth ? 14 : 6, dt);
+    p.near = ease(p.near, +(now - p.spoke < 1200), 5, dt);
+    // Le volume que je laisse à cette personne raccourcit ses mèches.
+    const loud = me || !u ? 1 : Math.min(1, (S.userVolume[u.identity] ?? 100) / 100), low = 1 - (1 - loud) * 0.6, goal = POSES[p.mood];
+    for (const k in goal) p.pose[k] = ease(p.pose[k], goal[k] * (k === 'tall' || k === 'others' ? low : 1), 5, dt);
+    let lean = 0, shock = 0;
+    if (p.shock > 0) {
+      const a = 1 - p.shock;
+      shock = Math.sin(Math.min(1, a * 3.4) * Math.PI / 2) * p.shock ** 1.6; lean = Math.sin(a * 30) * 0.7 * p.shock ** 2;
+      p.shock = Math.max(0, p.shock - dt * 1.5);
+    }
+    p.lean = ease(p.lean, lean, 16, dt);
+    const [tx, ty] = voice && id !== lobby.heard ? voice : [fx, fy], dx = tx - x, dy = ty - (y - size * 0.4), far = Math.hypot(dx, dy) || 1;
+    p.gx = ease(p.gx, dx / far, 7, dt); p.gy = ease(p.gy, dy / far, 7, dt);
+    p.blink -= dt;
+    if (p.blink < -0.15) p.blink = 2.2 + chance() * 4.5;
+    const spot = u && !p.gone ? lobbySpot(u, x - size * 0.39, y - size * 0.895, size * 0.78, size * 0.95) : null;
+    const over = spot && !me && spot.matches(':hover');
+    const shade = ((DIM[p.mood] || 0.3) - (over ? 0.18 : 0)) * (1 - p.near) * (0.45 + 0.55 * night);
+    paintFlame(g, x, y, size, { form: p.form, now: { t, level: calm ? 0 : p.smooth, pose: p.pose, life: p.life, lean: p.lean, shock }, mood: p.mood, color: blend(p.color, '#2a2220', shade), gaze: { x: p.gx, y: p.gy, blink: p.blink < 0 && !calm }, back: me });
+    names.push([id, p, x, y, size]);
+  }
+  if (!fireDone) paintFire(g, fx, fy, unit, lobby.fire, t);
+  for (const [id, p] of lobby.people) if (p.gone && p.life <= 0.02) lobby.people.delete(id);
+  // Noms et bulles, jamais cachés par un voisin.
+  for (const [id, p, x, y, size] of names) {
+    namePlate(g, { x: 0, y: 0, w, h }, x, y, id === S.me ? tr('Toi') : p.name, p.mood, S.muzzled.has(id), p.smooth, t, clamp(p.life));
+    if (p.bubble && now - p.bubble.at > 4500) p.bubble = null;
+    if (!p.bubble) continue;
+    g.font = '400 14px Rubik, sans-serif'; g.textBaseline = 'middle';
+    const text = clipText(g, p.bubble.text, w - 48), half = g.measureText(text).width / 2 + 12, bx = clamp(x, half + 8, w - half - 8), by = Math.max(24, y - size * 1.05 - 20);
+    pill(g, bx - half, by - 15, half * 2, 30, '#f4f4f6');
+    g.fillStyle = '#141518'; g.fillText(text, bx - half + 12, by + 1);
+  }
+  lobby.busy = !calm && (sum > 0.02 || moving || lobby.fire > 0.3);
+  placeLabel(place, hour, night);
+}
+
+// La bande en une ligne, sous un partage regardé (en grille au téléphone).
+function drawBand(g, here, w, h, t, dt) {
+  g.clearRect(0, 0, w, h);
+  $('scene-watch').hidden = true;
+  const list = [...here].sort((a, b) => (a.id === S.me) - (b.id === S.me) || a.nickname.localeCompare(b.nickname)), n = list.length || 1;
+  const rows = clamp(Math.ceil(n / Math.max(1, Math.floor(w / 104))), 1, Math.max(1, Math.floor(h / 96))), per = Math.ceil(n / rows), step = Math.min(w / per, 130), tall = Math.min(h / rows, 130), size = Math.min(tall - 34, step * 0.8, 84);
+  list.forEach((u, i) => {
+    const p = lobby.people.get(u.id), row = Math.floor(i / per), inRow = Math.min(per, n - row * per), x = w / 2 + (i % per - (inRow - 1) / 2) * step, top = h / 2 + (row - rows / 2) * tall, foot = top + size + 2;
+    p.life = 1; p.at = null;
+    p.smooth = ease(p.smooth, p.level, p.level > p.smooth ? 14 : 6, dt);
+    const goal = POSES[p.mood];
+    for (const k in goal) p.pose[k] = ease(p.pose[k], goal[k], 5, dt);
+    p.shock = Math.max(0, p.shock - dt * 1.5);
+    paintFlame(g, x, foot, size * 1.08, { form: p.form, now: { t, level: still() ? 0 : p.smooth, pose: p.pose, life: 1, shock: p.shock ** 1.6 }, mood: p.mood, color: dimmed(p.color, p.mood) });
+    namePlate(g, { x: x - step / 2, y: top, w: step, h: tall }, x, foot, u.id === S.me ? tr('Toi') : u.nickname, p.mood, S.muzzled.has(u.id), p.smooth, t, 1);
+    lobbySpot(u, x - step / 2, top, step, tall);
+  });
+  for (const [id, p] of lobby.people) if (p.gone) lobby.people.delete(id);
+  lobby.busy = !still();
+}
+
+// Dans les listes, la flamme de qui parle suit sa voix.
+let stirred = 0;
+function stirBadges(stamp) {
+  if (stamp - stirred < 33 || still()) return;
+  stirred = stamp;
+  for (const a of document.querySelectorAll('.avatar.talk[data-who]')) {
+    const body = a.querySelector('.body'), id = +a.dataset.who, level = Math.max(0.12, S.levels.get(id) || 0);
+    if (!body) continue;
+    a.level = ease(a.level || 0, level, 14, 0.033);
+    body.setAttribute('d', flamePath(flameForm(a.dataset.key, +a.dataset.shape), { t: stamp / 1000 + 1, level: a.level }));
+  }
+  paintDots(stamp / 1000);
+}
+// Les braises de mon micro, dans la barre du bas.
+function paintDots(t) {
+  const c = $('me-dots');
+  if (!c.offsetParent) return;
+  const ratio = Math.min(2, devicePixelRatio || 1), w = 60, h = 24, g = c.getContext('2d');
+  if (c.width !== w * ratio) { c.width = w * ratio; c.height = h * ratio; }
+  g.setTransform(ratio, 0, 0, ratio, 0, 0); g.clearRect(0, 0, w, h);
+  paintDots.level = ease(paintDots.level || 0, S.muted || S.deafened ? 0 : S.talking.has(S.me) ? Math.max(0.12, S.levels.get(S.me) || 0) : 0, 14, 0.033);
+  paintEmbers(g, 0, 0, w, h, 10, 4, t, paintDots.level, getComputedStyle(document.body).getPropertyValue('--off') || '#3b3c44');
+}
+
+// --- Lieu et lumière -----------------------------------------------------------------------
+function placeLabel(place, hour, night) {
+  const text = [place, Math.floor(hour * 60)].join();
+  if (placeLabel.shown === text) return;
+  placeLabel.shown = text;
+  const clock = `${String(Math.floor(hour)).padStart(2, '0')}:${String(Math.floor(hour % 1 * 60)).padStart(2, '0')}`;
+  $('scene-place').replaceChildren(icon(night > 0.5 ? 'moon' : 'sun', 17), el('b', '', PLACES[place - 1][1]), el('span', '', clock));
+}
+function placeMenu(ev) {
+  const channel = myChannel(), redo = () => { placeLabel.shown = ''; store.set('settings', S.settings); };
+  openMenu(ev, (m) => {
+    const choices = (title, now, list, pick) => {
+      m.node(el('div', 'menu-head', title));
+      const box = el('div', 'pills'); box.setAttribute('role', 'radiogroup'); box.setAttribute('aria-label', title);
+      for (const [n, label] of list) {
+        const b = el('button', now === n ? 'on' : '', label); b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', now === n);
+        b.onclick = (e) => { e.stopPropagation(); for (const x of box.children) { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); } pick(n); };
+        box.append(b);
+      }
+      m.node(box);
+    };
+    const all = PLACES.map(([, label], i) => [i + 1, label]);
+    choices(tr('Lumière'), S.settings.lobbyLight || 0, [[0, tr('Ton heure')], [1, tr('Jour')], [2, tr('Nuit')]], (n) => { S.settings.lobbyLight = n; redo(); });
+    choices(tr('Lieu, seulement chez toi'), S.settings.lobbyPlace || 0, [[0, tr('Celui du serveur')], ...all], (n) => { S.settings.lobbyPlace = n; redo(); });
+    if (S.places && managesChannel(channel)) choices(tr('Lieu du canal, pour tous'), S.places.get(channel) || 0, [[0, tr('Automatique')], ...all], (n) => send({ SetPlace: { channel, place: n } }));
+  });
+}
+
+function startLobby() {
+  $('scene-place').onclick = placeMenu;
+  $('scene-place').title = tr('Lieu et lumière du lobby');
+  $('scene-watch').onclick = () => watch(+$('scene-watch').dataset.id);
+  fetch('lieux/places.json').then((r) => r.json()).then((p) => { plans = p; }).catch((e) => log('lieux :', e));
+  requestAnimationFrame(drawLobby);
+}

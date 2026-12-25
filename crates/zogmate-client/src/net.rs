@@ -39,9 +39,9 @@ impl ServerCertVerifier for PinnedVerifier {
         *self.seen.lock().unwrap() = Some(fp.clone());
         match &self.expected {
             Some(exp) if *exp != fp => Err(rustls::Error::General(format!(
-                "L'EMPREINTE DU SERVEUR A CHANGÉ ! attendue {exp}, reçue {fp}. \
-                 Possible usurpation. Si le serveur a vraiment été réinstallé, \
-                 supprimez son entrée dans {}",
+                "L'EMPREINTE DU SERVEUR A CHANGÉ ! attendue {exp}, reçue {fp}. Possible \
+                 usurpation. Si le serveur a vraiment été réinstallé, supprime son entrée dans \
+                 {}",
                 self.known_path.display()
             ))),
             _ => Ok(ServerCertVerified::assertion()),
@@ -256,7 +256,7 @@ pub async fn connect(server: &str, dir: &Path) -> Result<Connected> {
         let addrs = names::directory()?
             .resolve(&names::friend_secret(rendezvous))
             .await
-            .context("recherche de votre ami")?;
+            .context("recherche de ton ami")?;
         if addrs.is_empty() {
             bail!("injoignable pour l'instant (hors ligne, ou appels directs désactivés)");
         }
@@ -286,8 +286,8 @@ pub async fn connect(server: &str, dir: &Path) -> Result<Connected> {
         .context("recherche du serveur par son nom")?;
     if addrs.is_empty() {
         bail!(
-            "aucun serveur en ligne sous ce nom pour l'instant (vérifiez le code après le #, \
-             ou que le serveur est bien démarré)"
+            "aucun serveur en ligne sous ce nom pour l'instant (vérifie le code après le #, ou \
+             que le serveur est bien démarré)"
         );
     }
     // Le code est le début de l'empreinte du certificat : une fausse adresse
@@ -300,6 +300,19 @@ pub async fn connect(server: &str, dir: &Path) -> Result<Connected> {
         })
 }
 
+/// Le serveur répond-il ? On s'y connecte sans se présenter, puis on repart :
+/// personne ne voit passer cette visite et rien n'en est retenu.
+pub async fn probe(server: &str, dir: &Path) -> Result<()> {
+    let c = connect(server, dir).await?;
+    c.conn.close(0u32.into(), b"simple verification");
+    if c.first_time {
+        forget_server(dir, server);
+    }
+    // Laisse partir l'adieu : sinon le serveur attend pour rien.
+    let _ = tokio::time::timeout(Duration::from_secs(1), c.endpoint.wait_idle()).await;
+    Ok(())
+}
+
 async fn connect_identity(addrs: Vec<SocketAddr>, identity: &str, dir: &Path) -> Result<Connected> {
     let wanted = identity.to_ascii_lowercase();
     connect_any(format!("ami:{wanted}"), addrs, dir, {
@@ -309,7 +322,7 @@ async fn connect_identity(addrs: Vec<SocketAddr>, identity: &str, dir: &Path) ->
     .await
     .map_err(|e| match e {
         Mismatch::Wrong => {
-            anyhow!("la machine jointe n'est pas celle de votre ami : appel abandonné")
+            anyhow!("la machine jointe n'est pas celle de ton ami : appel abandonné")
         }
         Mismatch::Failed(e) => e,
     })
@@ -402,9 +415,9 @@ async fn connect_to(key: &str, addr: SocketAddr, dir: &Path) -> Result<Connected
         .map_err(|_| anyhow!("pas de réponse de {key} (serveur éteint ou port UDP bloqué ?)"))?
         .map_err(|e| match e {
         _ if expected.is_some() && *verifier.seen.lock().unwrap() != expected => anyhow!(
-            "{IDENTITY_CHANGED} depuis votre dernière visite. Soit il a été réinstallé, \
-             soit quelqu'un essaie de se faire passer pour lui. En cas de doute, \
-             demandez confirmation à son administrateur."
+            "{IDENTITY_CHANGED} depuis ta dernière visite. Soit il a été réinstallé, soit \
+             quelqu'un essaie de se faire passer pour lui. En cas de doute, demande \
+             confirmation à son administrateur."
         ),
         quinn::ConnectionError::TimedOut => {
             anyhow!("pas de réponse de {key} (serveur éteint ou port UDP bloqué ?)")
@@ -413,7 +426,7 @@ async fn connect_to(key: &str, addr: SocketAddr, dir: &Path) -> Result<Connected
             if c.reason.as_ref().windows(4).any(|w| w == b"ALPN" || w == b"alpn")
                 || format!("{c}").contains("120") =>
         {
-            anyhow!("version incompatible entre ce client et le serveur {key} : mettez les deux à jour")
+            anyhow!("version incompatible entre ce client et le serveur {key} : mets les deux à jour")
         }
         e => anyhow!("connexion à {key} : {e}"),
     })?;

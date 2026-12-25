@@ -14,6 +14,7 @@ use crate::link::{
     Link, SHARE_H264, SHARE_HELLO, SHARE_JPEG, SHARE_KEY, SHARE_START, SHARE_STOP, WEB_QUEUE,
     WEB_SCREEN, WEB_SHARE, WEB_VOICE, WebLink,
 };
+use crate::scenes;
 use crate::state::{CLIENT_QUEUE, Server};
 use crate::store;
 use crate::visitor::{self, Gateways, Origin};
@@ -38,10 +39,10 @@ use zogmate_proto::{
     ClientId, ClientMsg, MAX_CLIENT_FRAME, ServerMsg, StreamResponse, screen_frame_key,
 };
 
-pub(crate) const INDEX_HTML: &str = include_str!("../web/index.html");
-pub(crate) const APP_JS: &str = include_str!("../web/app.js");
+const INDEX_HTML: &str = include_str!("../web/index.html");
+const APP_JS: &str = include_str!("../web/app.js");
 /// Table des émojis du sélecteur (fabriquée par `tools/gen-emoji.py`).
-pub(crate) const EMOJI_JS: &str = include_str!("../web/emoji.js");
+const EMOJI_JS: &str = include_str!("../web/emoji.js");
 /// Clé GIPHY fournie avec le serveur, fixée à la compilation. Sans elle, le
 /// client web n'affiche pas la recherche de GIF.
 const GIPHY_KEY: Option<&str> = option_env!("ZOGMATE_GIPHY_KEY");
@@ -63,13 +64,58 @@ pub(crate) fn index_page(head: &str) -> String {
     );
     INDEX_HTML.replacen("<head>", &format!("<head>\n{head}{version}{giphy}"), 1)
 }
-pub(crate) const STYLE_CSS: &str = include_str!("../web/style.css");
-pub(crate) const WORKLET_JS: &str = include_str!("../web/worklet.js");
-pub(crate) const DESK_JS: &str = include_str!("../web/desk.js");
+const STYLE_CSS: &str = include_str!("../web/style.css");
+const WORKLET_JS: &str = include_str!("../web/worklet.js");
+const DESK_JS: &str = include_str!("../web/desk.js");
 /// Textes de la page en anglais.
-pub(crate) const LANG_JS: &str = include_str!("../web/lang.js");
-pub(crate) const SHARE_JS: &str = include_str!("../web/share.js");
-pub(crate) const ICON_PNG: &[u8] = include_bytes!("../web/icon.png");
+const LANG_JS: &str = include_str!("../web/lang.js");
+const SHARE_JS: &str = include_str!("../web/share.js");
+/// Le lobby autour du feu.
+const LOBBY_JS: &str = include_str!("../web/lobby.js");
+const TOUR_JS: &str = include_str!("../web/tour.js");
+const ICON_PNG: &[u8] = include_bytes!("../web/icon.png");
+/// Rubik, d'un seul fichier pour toutes les graisses ; les lettres rares à part.
+const FONT: &[u8] = include_bytes!("../../../assets/polices/Rubik-Variable.woff2");
+const FONT_EXT: &[u8] = include_bytes!("../../../assets/polices/Rubik-Variable-ext.woff2");
+
+/// Un fichier de la page.
+pub(crate) struct Asset {
+    pub mime: &'static str,
+    pub cache: &'static str,
+    pub body: &'static [u8],
+}
+
+/// Le fichier de la page qui porte ce nom.
+pub(crate) fn asset(name: &str) -> Option<Asset> {
+    const FRESH: &str = "Cache-Control: no-cache\r\n";
+    const DAY: &str = "Cache-Control: max-age=86400\r\n";
+    const MONTH: &str = "Cache-Control: max-age=2592000\r\n";
+    const JS: &str = "text/javascript; charset=utf-8";
+    let (mime, cache, body) = match name {
+        "app.js" => (JS, FRESH, APP_JS.as_bytes()),
+        "lobby.js" => (JS, FRESH, LOBBY_JS.as_bytes()),
+        "tour.js" => (JS, FRESH, TOUR_JS.as_bytes()),
+        "desk.js" => (JS, FRESH, DESK_JS.as_bytes()),
+        "lang.js" => (JS, FRESH, LANG_JS.as_bytes()),
+        "share.js" => (JS, FRESH, SHARE_JS.as_bytes()),
+        "worklet.js" => (JS, FRESH, WORKLET_JS.as_bytes()),
+        "emoji.js" => (JS, DAY, EMOJI_JS.as_bytes()),
+        "style.css" => ("text/css; charset=utf-8", FRESH, STYLE_CSS.as_bytes()),
+        "icon.png" | "favicon.ico" => ("image/png", DAY, ICON_PNG),
+        "rubik.woff2" => ("font/woff2", MONTH, FONT),
+        "rubik-ext.woff2" => ("font/woff2", MONTH, FONT_EXT),
+        "lieux/places.json" => (
+            "application/json; charset=utf-8",
+            FRESH,
+            scenes::PLAN.as_bytes(),
+        ),
+        _ => {
+            let image = scenes::image(name.strip_prefix("lieux/")?)?;
+            ("image/webp", MONTH, image)
+        }
+    };
+    Some(Asset { mime, cache, body })
+}
 
 /// Connexions HTTP simultanées au maximum (protection mémoire).
 const MAX_CONNECTIONS: usize = 1024;
@@ -306,86 +352,6 @@ impl Web {
                     )
                     .await?
                 }
-                ("GET", "/emoji.js") => {
-                    respond(
-                        &mut stream,
-                        "200 OK",
-                        "text/javascript; charset=utf-8",
-                        "Cache-Control: max-age=86400\r\n",
-                        EMOJI_JS.as_bytes(),
-                    )
-                    .await?
-                }
-                ("GET", "/app.js") => {
-                    respond(
-                        &mut stream,
-                        "200 OK",
-                        "text/javascript; charset=utf-8",
-                        cache,
-                        APP_JS.as_bytes(),
-                    )
-                    .await?
-                }
-                ("GET", "/worklet.js") => {
-                    respond(
-                        &mut stream,
-                        "200 OK",
-                        "text/javascript; charset=utf-8",
-                        cache,
-                        WORKLET_JS.as_bytes(),
-                    )
-                    .await?
-                }
-                ("GET", "/desk.js") => {
-                    respond(
-                        &mut stream,
-                        "200 OK",
-                        "text/javascript; charset=utf-8",
-                        cache,
-                        DESK_JS.as_bytes(),
-                    )
-                    .await?
-                }
-                ("GET", "/lang.js") => {
-                    respond(
-                        &mut stream,
-                        "200 OK",
-                        "text/javascript; charset=utf-8",
-                        cache,
-                        LANG_JS.as_bytes(),
-                    )
-                    .await?
-                }
-                ("GET", "/share.js") => {
-                    respond(
-                        &mut stream,
-                        "200 OK",
-                        "text/javascript; charset=utf-8",
-                        cache,
-                        SHARE_JS.as_bytes(),
-                    )
-                    .await?
-                }
-                ("GET", "/style.css") => {
-                    respond(
-                        &mut stream,
-                        "200 OK",
-                        "text/css; charset=utf-8",
-                        cache,
-                        STYLE_CSS.as_bytes(),
-                    )
-                    .await?
-                }
-                ("GET", "/icon.png") | ("GET", "/favicon.ico") => {
-                    respond(
-                        &mut stream,
-                        "200 OK",
-                        "image/png",
-                        "Cache-Control: max-age=86400\r\n",
-                        ICON_PNG,
-                    )
-                    .await?
-                }
                 // Pour la page de connexion : où l'on arrive. Le nombre de
                 // personnes ne se dit pas derrière un mot de passe.
                 ("GET", "/info") => {
@@ -414,6 +380,9 @@ impl Web {
                     }
                 }
                 ("GET", p) if p.starts_with("/file/") => self.download(&mut stream, &req).await?,
+                ("GET", p) if let Some(f) = asset(p.trim_start_matches('/')) => {
+                    respond(&mut stream, "200 OK", f.mime, f.cache, f.body).await?
+                }
                 _ => respond_error(&mut stream, "404 Not Found", "introuvable").await?,
             }
         }
@@ -786,6 +755,9 @@ mod tests {
     #[test]
     fn the_page_is_fully_translated() {
         let keys: std::collections::HashSet<String> = LANG_JS
+            .split("const EN_DYN")
+            .next()
+            .unwrap()
             .lines()
             .filter_map(|l| l.trim().strip_suffix(','))
             .filter_map(|l| serde_json::from_str::<[String; 2]>(l).ok())
@@ -793,7 +765,7 @@ mod tests {
             .collect();
         assert!(keys.len() > 800);
         let mut missing = Vec::new();
-        for source in [APP_JS, DESK_JS] {
+        for source in [APP_JS, DESK_JS, LOBBY_JS, TOUR_JS] {
             let mut rest = source;
             while let Some(at) = rest.find("tr") {
                 let before = rest[..at].chars().next_back();

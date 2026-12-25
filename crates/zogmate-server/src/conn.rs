@@ -68,9 +68,9 @@ pub async fn handle_connection(server: Arc<Server>, incoming: quinn::Incoming) -
         Some("cette personne n'accepte que les appels de ses amis".to_string())
     } else if !(MIN_PROTOCOL_VERSION..=PROTOCOL_VERSION).contains(&protocol) {
         Some(if protocol < MIN_PROTOCOL_VERSION {
-            "votre client Zogmate est trop ancien : mettez-le à jour".to_string()
+            "ton client Zogmate est trop ancien : mets-le à jour".to_string()
         } else {
-            "ce serveur est trop ancien pour votre client".to_string()
+            "ce serveur est trop ancien pour ton client".to_string()
         })
     } else if !server.password_ok(server_password.as_deref()) {
         // Ralentit les essais de mots de passe.
@@ -340,6 +340,8 @@ pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), Str
             },
         ),
         ClientMsg::SetTwitch(channel) => server.set_twitch(id, &channel),
+        ClientMsg::SetShape(shape) => server.set_shape(id, shape),
+        ClientMsg::SetPlace { channel, place } => server.set_place(id, channel, place),
         ClientMsg::ShareVoices(on) => server.set_share_voices(id, on),
         ClientMsg::SetAfk { minutes, channel } => server.set_afk(id, minutes, channel),
         // `touch` a déjà noté l'activité.

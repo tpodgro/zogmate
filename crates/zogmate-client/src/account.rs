@@ -181,8 +181,8 @@ pub async fn claim(code: &str) -> Result<Bundle> {
     match names::directory()?.get_blob(&pairing_secret(&code)).await? {
         Some((data, _)) if !data.is_empty() => Bundle::decode(&data),
         _ => bail!(
-            "aucun compte trouvé avec ce code : vérifiez-le, et que la fenêtre \
-             d'appairage est toujours ouverte sur l'autre appareil"
+            "aucun compte trouvé avec ce code : vérifie-le, et que la fenêtre d'appairage est \
+             toujours ouverte sur l'autre appareil"
         ),
     }
 }

@@ -77,7 +77,74 @@ fn dir_for(number: u32) -> PathBuf {
     }
 }
 
+fn default_name(nickname: &str) -> String {
+    match nickname.trim() {
+        "" => tr("Mon serveur").into(),
+        nick => tf!("Serveur de {}", nick),
+    }
+}
+
+/// À quoi va servir un nouveau serveur : ses canaux de départ en dépendent.
+#[derive(Clone, Copy, PartialEq, Default)]
+pub enum Kind {
+    #[default]
+    Friends,
+    Teams,
+    Community,
+}
+
+impl Kind {
+    pub const ALL: [Self; 3] = [Self::Friends, Self::Teams, Self::Community];
+
+    /// (nom, sous quel canal, textuel).
+    fn plan(self) -> &'static [(&'static str, Option<&'static str>, bool)] {
+        match self {
+            Self::Friends => &[
+                ("Accueil", None, false),
+                ("Jeux", None, false),
+                ("clips", None, true),
+                ("AFK", None, false),
+            ],
+            Self::Teams => &[
+                ("Accueil", None, false),
+                ("Escouade 1", None, false),
+                ("Escouade 2", None, false),
+                ("Escouade 3", None, false),
+                ("stratégie", None, true),
+                ("AFK", None, false),
+            ],
+            Self::Community => &[
+                ("Accueil", None, false),
+                ("annonces", None, true),
+                ("Jeux", None, false),
+                ("Salon 1", Some("Jeux"), false),
+                ("Salon 2", Some("Jeux"), false),
+                ("Discussion", None, false),
+                ("AFK", None, false),
+            ],
+        }
+    }
+
+    pub fn channels(self) -> Vec<zogmate_server::config::ChannelConfig> {
+        let name = crate::i18n::td;
+        self.plan()
+            .iter()
+            .map(|(n, parent, text)| {
+                let parent = parent.map(name);
+                let mut c = zogmate_server::config::ChannelConfig::new(&name(n), parent.as_deref());
+                c.text_only = *text;
+                c
+            })
+            .collect()
+    }
+}
+
 impl Hosting {
+    /// Un serveur qui n'a encore jamais été enregistré.
+    pub fn is_draft(&self) -> bool {
+        !self.cfg_path.exists()
+    }
+
     /// Les serveurs hébergés sur ce PC, chacun dans son dossier. Sans aucun
     /// serveur, un brouillon (enregistré au premier démarrage).
     pub fn load_all(nickname: &str) -> Vec<Hosting> {
@@ -129,7 +196,7 @@ impl Hosting {
     /// Serveur pas encore enregistré : canaux de départ dans la langue de
     /// l'interface.
     fn draft(dir: PathBuf, nickname: &str, port: u16, rank: usize) -> Self {
-        let mut name = tf!("Serveur de {}", nickname.trim());
+        let mut name = default_name(nickname);
         if rank > 1 {
             name = format!("{name} {rank}");
         }
@@ -155,11 +222,11 @@ impl Hosting {
         }
     }
 
-    /// Au premier lancement, le brouillon porte encore le nom d'utilisateur de
-    /// l'ordinateur : il prend le pseudo choisi.
+    /// Au premier lancement, le brouillon est créé avant que le pseudo ne soit
+    /// choisi : il le prend ensuite.
     pub fn rename_draft(&mut self, nickname: &str) {
         if !self.cfg_path.exists() {
-            self.cfg.name = tf!("Serveur de {}", nickname.trim());
+            self.cfg.name = default_name(nickname);
         }
     }
 

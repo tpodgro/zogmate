@@ -188,6 +188,8 @@ pub struct Controls {
     /// n'a pas à se redessiner sans cesse pour le vérifier.
     wake: Mutex<Option<Wake>>,
     pub speaking: Mutex<HashSet<ClientId>>,
+    /// Force de chaque voix, de 0 à 1, pour animer les flammes.
+    pub levels: Mutex<HashMap<ClientId, f32>>,
     pub tx_packets: AtomicU64,
     pub rx_packets: AtomicU64,
     pub lost_frames: AtomicU64,
@@ -208,6 +210,17 @@ pub struct Controls {
     pub testing: AtomicBool,
     /// Volume de mon micro, réglé par le calibrage.
     mic_gain_bits: AtomicU32,
+}
+
+/// Force d'une voix, de 0 (murmure) à 1 (cri), pour une trame.
+fn loudness(samples: &[f32]) -> f32 {
+    let sum: f32 = samples.iter().map(|v| v * v).sum();
+    level_of(10.0 * (sum / samples.len().max(1) as f32).max(1e-9).log10())
+}
+
+/// La même échelle, à partir d'un niveau en décibels.
+pub fn level_of(db: f32) -> f32 {
+    ((db + 46.0) / 36.0).clamp(0.0, 1.0)
 }
 
 const QUIET_DEAF: u8 = 1;
@@ -298,6 +311,7 @@ impl Controls {
             transmitting: AtomicBool::new(false),
             wake: Mutex::new(None),
             speaking: Mutex::new(HashSet::new()),
+            levels: Mutex::default(),
             tx_packets: AtomicU64::new(0),
             rx_packets: AtomicU64::new(0),
             lost_frames: AtomicU64::new(0),
@@ -1288,6 +1302,7 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
     raise_priority();
     let mut active = HashSet::new();
     let mut sounding = HashSet::new();
+    let mut levels: HashMap<ClientId, f32> = HashMap::new();
 
     while !controls.stop.load(Ordering::Relaxed) {
         // On produit une trame quand la sortie en a besoin : c'est l'horloge
@@ -1315,6 +1330,7 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
         mix.fill(0.0);
         active.clear();
         sounding.clear();
+        levels.clear();
         {
             let volumes = controls
                 .user_volume
@@ -1353,6 +1369,9 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
                 };
                 if talking {
                     if *share { &mut sounding } else { &mut active }.insert(*id);
+                    if !*share {
+                        levels.insert(*id, loudness(one));
+                    }
                 }
                 for (m, v) in bus.iter_mut().zip(one.iter()) {
                     *m += v * vol;
@@ -1365,6 +1384,9 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
             s.clone_from(&active);
             drop(s);
             controls.changed();
+        }
+        if let Ok(mut l) = controls.levels.lock() {
+            l.clone_from(&levels);
         }
         if let Ok(mut s) = controls.share_sound.lock()
             && *s != sounding

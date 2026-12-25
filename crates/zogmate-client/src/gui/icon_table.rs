@@ -274,3 +274,7 @@ pub const CAMERA: &str = "\u{e086}";
 pub const CAMERA_FLIP: &str = "\u{e087}";
 /// Icône : stream Twitch en direct.
 pub const LIVE: &str = "\u{e088}";
+/// Icône : jour.
+pub const SUN: &str = "\u{e089}";
+/// Icône : fenêtre flottante.
+pub const FLOATING: &str = "\u{e08a}";

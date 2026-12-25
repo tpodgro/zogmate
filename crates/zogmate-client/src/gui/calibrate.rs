@@ -2,16 +2,15 @@
 //! déplace le seuil soi-même. Proposé une fois à chacun, puis disponible dans
 //! les réglages.
 
-use super::form;
-use super::i18n::{self, te, tr};
-use super::icons;
+use super::form::{self, Btn};
+use super::i18n::{te, tr};
 use super::settings::Settings;
-use super::theme::{bold, pal};
-use super::{App, device_combo, tinted};
-use eframe::egui::{self, Color32, RichText};
+use super::theme::{self, bold, pal};
+use super::{App, device_combo, icons};
+use eframe::egui::{self, RichText};
 use std::sync::atomic::Ordering;
 use zogmate_client::audio::{self, Controls, TransmitMode};
-use zogmate_client::mic::{Calibration, GAINS, TARGET_DB};
+use zogmate_client::mic::{Calibration, TARGET_DB};
 use zogmate_client::voice::Gate;
 
 pub(super) struct Calibrate {
@@ -78,7 +77,7 @@ pub(super) fn threshold(
     width: f32,
 ) -> bool {
     let p = pal();
-    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 44.0), egui::Sense::click_and_drag());
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 48.0), egui::Sense::click_and_drag());
     let (low, high) = (*SCALE.start() as f32, 0.0);
     let bar = egui::Rect::from_min_max(
         rect.min + egui::vec2(0.0, 8.0),
@@ -108,9 +107,9 @@ pub(super) fn threshold(
     let full = egui::Rect::from_min_max(bar.min, egui::pos2(x_of(level), bar.bottom()));
     if full.width() > 2.0 {
         let quiet = super::theme::mix(p.rail, p.text, 0.35);
-        paint.rect_filled(full, 5.0, if open { p.green } else { quiet });
+        paint.rect_filled(full, 5.0, if open { p.accent } else { quiet });
     }
-    let font = egui::FontId::proportional(10.5);
+    let font = egui::FontId::proportional(13.0);
     for db in (-70..=0).step_by(10) {
         let x = x_of(db as f32);
         paint.vline(
@@ -137,6 +136,7 @@ pub(super) fn threshold(
         } else {
             p.strong
         };
+        paint.rect_filled(grip.expand(2.0), 5.0, p.panel);
         paint.rect_filled(grip, 3.0, ink);
         r.clone()
             .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
@@ -225,87 +225,84 @@ impl App {
             s.vad_db = t.vad_db;
         }
         let heard = now.tuning.is_some() && error.is_none();
-        ui.label(bold(tr("Parlez, pour voir si on vous entend"), 22.0));
-        form::note(
+        form::subject(
             ui,
-            tr("Dites quelques mots comme avec vos amis. Personne ne vous entend pour l'instant."),
+            tr("Dis quelques mots"),
+            tr("Les braises montent quand on t'entend."),
+            false,
         );
-        ui.add_space(6.0);
-        let row = egui::vec2(ui.available_width(), 32.0);
-        let ltr = egui::Layout::left_to_right(egui::Align::Center);
-        ui.allocate_ui_with_layout(row, ltr, |ui| {
-            ui.label(tr("Micro"));
-            if device_combo(ui, "test-micro", &mut s.input_device, &c.inputs) {
-                out = Some(Out::Reopen);
+        // Ma flamme parle avec moi.
+        let loud = audio::level_of(now.level);
+        let nick = s.nickname.trim();
+        let face = super::look::Face {
+            key: &self.my_identity,
+            shape: s.shape,
+            ..Default::default()
+        };
+        let mood = if now.voice {
+            super::flame::Mood::Talking
+        } else {
+            super::flame::Mood::Calm
+        };
+        ui.vertical_centered(|ui| {
+            ui.spacing_mut().item_spacing.y = 10.0;
+            let size = egui::Vec2::splat(110.0);
+            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let level = loud.max(0.05);
+            super::look::paint_flame(ui, rect.center(), 55.0, nick, face, mood, level);
+            let size = egui::vec2(150.0, 36.0);
+            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let t = ui.input(|i| i.time) as f32;
+            super::flame::embers(ui.painter(), rect, (18, 5), t, loud, p.raised);
+            if error.is_none() {
+                let (text, ink) = if heard {
+                    (tr("On t'entend bien."), p.green)
+                } else if now.part > 0.0 {
+                    (tr("Continue, encore quelques mots…"), p.strong)
+                } else {
+                    (tr("On t'écoute…"), p.strong)
+                };
+                ui.label(bold(text, 16.0).color(ink));
             }
         });
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            // Le rond grandit avec la voix.
-            let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(76.0), egui::Sense::hover());
-            let loud = ((now.level + 60.0) / 45.0).clamp(0.0, 1.0);
-            let color = if now.voice || heard {
-                p.green
+        if let Some(e) = &error {
+            let text = tr("Ce micro ne s'ouvre pas. Branches-en un, ou choisis-en un autre.");
+            super::plain::show(
+                ui,
+                &super::plain::Problem {
+                    text: text.into(),
+                    detail: Some(te(e)),
+                },
+            );
+        } else if now.tuning.is_some_and(|t| t.noisy) {
+            form::note(
+                ui,
+                tr("La pièce est bruyante : un casque avec micro aiderait."),
+            );
+        }
+        ui.label(bold(tr("Micro"), 14.0));
+        if device_combo(ui, "test-micro", &mut s.input_device, &c.inputs) {
+            out = Some(Out::Reopen);
+        }
+        let first = self.welcome.is_some();
+        form::ending(ui, |ui| {
+            let label = if first {
+                tr("Entrer dans le lobby")
             } else {
-                p.accent
+                tr("Terminer")
             };
-            let halo = super::theme::mix(p.chat, color, 0.30);
-            ui.painter()
-                .circle_filled(rect.center(), 24.0 + 14.0 * loud, halo);
-            ui.painter()
-                .circle_filled(rect.center(), 24.0, super::theme::solid(color));
-            let mark = if heard { icons::CHECK } else { icons::MIC };
-            icons::paint(ui.painter(), mark, rect.center(), 26.0, Color32::WHITE);
-            ui.add_space(8.0);
-            ui.vertical(|ui| {
-                ui.add_space(8.0);
-                if let Some(e) = &error {
-                    let text =
-                        tr("Ce micro ne s'ouvre pas. Branchez-en un, ou choisissez-en un autre.");
-                    super::plain::show(
-                        ui,
-                        &super::plain::Problem {
-                            text: text.into(),
-                            detail: Some(te(e)),
-                        },
-                    );
-                } else if heard {
-                    ui.label(bold(tr("On vous entend bien."), 16.0).color(p.green));
-                    form::note(ui, tr("Zogmate a réglé votre micro tout seul."));
-                    if now.tuning.is_some_and(|t| t.noisy) {
-                        form::note(
-                            ui,
-                            tr("La pièce est bruyante : un casque avec micro aiderait."),
-                        );
-                    }
-                } else {
-                    let text = if now.part > 0.0 {
-                        tr("Continuez, encore quelques mots…")
-                    } else {
-                        tr("On vous écoute…")
-                    };
-                    ui.label(bold(text, 16.0));
-                    ui.add(
-                        egui::ProgressBar::new(now.part)
-                            .desired_height(6.0)
-                            .desired_width(ui.available_width().min(300.0)),
-                    );
-                }
-            });
-        });
-        ui.add_space(12.0);
-        ui.horizontal_wrapped(|ui| {
-            if super::welcome::big(ui, tr("Terminer"), heard) {
+            if form::Btn::main(label).enabled(heard).show(ui) {
                 out = Some(Out::Keep);
             }
-            let later = egui::Button::new(tr("Plus tard")).min_size(egui::vec2(0.0, 38.0));
-            if ui.add(later).clicked() {
+            if form::Btn::quiet(tr("Plus tard")).show(ui) {
                 out = Some(Out::Cancel);
             }
-            let more = RichText::new(tr("Régler à la main")).color(p.dim);
-            if ui.add(egui::Button::new(more).frame(false)).clicked() {
-                out = Some(Out::Advanced);
-            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                let more = RichText::new(tr("Régler à la main")).color(p.dim);
+                if ui.add(egui::Button::new(more).frame(false)).clicked() {
+                    out = Some(Out::Advanced);
+                }
+            });
         });
         out
     }
@@ -318,8 +315,8 @@ impl App {
         }
         if simple {
             let frame = egui::Frame::popup(&ctx.style())
-                .inner_margin(24)
-                .corner_radius(14);
+                .inner_margin(28)
+                .corner_radius(26);
             let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
             let modal = egui::Modal::new(egui::Id::new("test-micro"))
                 .frame(frame)
@@ -333,6 +330,14 @@ impl App {
             }
             return;
         }
+        // À la main, c'est dans les réglages : les quitter garde ce qu'on a fait.
+        if self.calibrate.is_some() && !self.on_voice_page() {
+            self.calibration_done(ctx, Out::Keep);
+        }
+    }
+
+    /// Le réglage à la main, dans la page « Voix et micro ».
+    pub(super) fn ui_mic_desk(&mut self, ui: &mut egui::Ui) {
         let Some(c) = &mut self.calibrate else { return };
         let now = c.take.reading();
         let error = c.take.error();
@@ -340,195 +345,109 @@ impl App {
         let mut out = None;
         let s = &mut self.settings;
         let p = pal();
-        let frame = egui::Frame::popup(&ctx.style())
-            .inner_margin(24)
-            .corner_radius(14);
-        // La fenêtre avale la touche : on la regarde avant.
-        let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-        const W: f32 = 560.0;
-        let modal = egui::Modal::new(egui::Id::new("calibrage"))
-            .frame(frame)
-            .show(ctx, |ui| {
-                ui.set_width(W);
+        egui::Frame::new()
+            .fill(p.panel)
+            .corner_radius(22)
+            .inner_margin(20)
+            .show(ui, |ui| {
+                let width = ui.available_width();
+                ui.set_width(width);
                 ui.spacing_mut().item_spacing.y = 10.0;
-                ui.heading(tr("Régler votre micro"));
-                form::note(
-                    ui,
-                    tr(
-                        "Parlez comme avec vos amis, aussi longtemps que vous voulez. \
-                        Personne ne vous entend pendant ce temps.",
-                    ),
-                );
                 let row = egui::Layout::right_to_left(egui::Align::Center);
-                let ltr = egui::Layout::left_to_right(egui::Align::Center);
-                let line = egui::vec2(W, 32.0);
-                ui.allocate_ui_with_layout(line, ltr, |ui| {
-                    ui.label(tr("Micro"));
-                    if device_combo(ui, "calibrage", &mut s.input_device, &c.inputs) {
-                        out = Some(Out::Reopen);
-                    }
+                let line = egui::vec2(width, 32.0);
+                ui.allocate_ui_with_layout(line, row, |ui| {
+                    let (text, ink) = if now.open {
+                        (tr("On t'entend"), theme::ONLINE)
+                    } else {
+                        (tr("Micro fermé"), p.dim)
+                    };
+                    ui.label(bold(text, 15.0).color(ink));
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.label(theme::title(tr("Personne ne t'entend pendant ce réglage")));
+                    });
                 });
                 if let Some(e) = &error {
-                    let text = tf!("Ce micro ne s'ouvre pas : {}", te(e));
-                    ui.label(RichText::new(text).color(p.red));
+                    let text = tr("Ce micro ne s'ouvre pas. Branches-en un, ou choisis-en un autre.");
+                    super::plain::show(
+                        ui,
+                        &super::plain::Problem {
+                            text: text.into(),
+                            detail: Some(te(e)),
+                        },
+                    );
                 }
-
-                // S'entendre.
-                ui.allocate_ui_with_layout(line, ltr, |ui| {
-                    let label = if live {
-                        tr("Arrêter le retour")
-                    } else {
-                        tr("M'entendre en direct")
-                    };
-                    let text = RichText::new(label).color(Color32::WHITE);
-                    let fill = if live { p.green } else { p.accent };
-                    if tinted(ui, error.is_none(), fill, egui::Button::new(text))
-                        .on_hover_text(tr(
-                            "Avec un casque : sur haut-parleurs, le son tourne en boucle",
-                        ))
-                        .clicked()
-                    {
-                        out = Some(Out::Live(!live));
-                    }
-                    if playing {
-                        if ui.button(tr("Arrêter l'écoute")).clicked() {
-                            out = Some(Out::Hush);
-                        }
-                    } else if ui
-                        .button(tr("Réécouter mes dernières phrases"))
-                        .on_hover_text(tr("Exactement ce que les autres auraient entendu"))
-                        .clicked()
-                    {
-                        out = Some(Out::Play);
-                    }
-                    ui.with_layout(row, |ui| {
-                        let (text, ink) = if now.open {
-                            (tr("On vous entend"), p.green)
-                        } else {
-                            (tr("Micro fermé"), p.dim)
-                        };
-                        ui.label(bold(text, 14.0).color(ink));
-                    });
-                });
-
-                // Ce qui ouvre le micro.
-                ui.add_space(2.0);
-                if s.mode == TransmitMode::PushToTalk {
+                let used = s.gate != Gate::Voice;
+                threshold(ui, &mut s.vad_db, now.level, now.open, used, width);
+                if used {
                     form::note(
                         ui,
-                        tr("Vous parlez avec une touche : ici, votre voix suffit."),
+                        tr("Parle : ta voix doit dépasser le repère. Tais-toi : rien ne doit le dépasser."),
                     );
                 }
-                ui.allocate_ui_with_layout(line, ltr, |ui| {
-                    ui.label(bold(tr("Mon micro s'ouvre"), 14.0));
-                    ui.with_layout(row, |ui| {
-                        form::segments(ui, &mut s.gate, &gates());
-                    });
-                });
-                form::note(ui, gate_hint(s.gate));
-                threshold(
-                    ui,
-                    &mut s.vad_db,
-                    now.level,
-                    now.open,
-                    s.gate != Gate::Voice,
-                    W,
-                );
-                if s.gate != Gate::Voice {
-                    let text = tr(
-                        "Glissez le repère : la barre doit le dépasser quand vous parlez, et \
-                         rester en dessous quand vous vous taisez.",
-                    );
-                    form::note(ui, text);
-                }
-
-                // Le volume.
-                ui.add_space(2.0);
-                ui.allocate_ui_with_layout(line, ltr, |ui| {
-                    ui.label(bold(tr("Volume de mon micro"), 14.0));
-                    ui.with_layout(row, |ui| {
-                        ui.spacing_mut().slider_width = 230.0;
-                        let slider = egui::Slider::new(&mut s.mic_gain, GAINS)
-                            .step_by(0.5)
-                            .suffix(tr(" dB"));
-                        ui.add(slider);
-                    });
-                });
-                ui.label(match now.speech.map(|v| v + s.mic_gain - TARGET_DB) {
-                    None => RichText::new(tr("Parlez un peu pour savoir si on vous entend bien."))
-                        .color(p.dim),
+                match now.speech.map(|v| v + s.mic_gain - TARGET_DB) {
+                    None => form::note(ui, tr("Parle un peu pour savoir si on t'entend bien.")),
                     Some(off) if off < -7.0 => {
-                        RichText::new(tr("On vous entendra faiblement.")).color(p.gold)
+                        ui.label(bold(tr("On t'entendra faiblement."), 15.0));
                     }
                     Some(off) if off > 7.0 => {
-                        RichText::new(tr("Votre voix est trop forte.")).color(p.gold)
+                        ui.label(bold(tr("Ta voix est trop forte."), 15.0));
                     }
-                    Some(_) => RichText::new(tr("Votre voix est au bon volume.")).color(p.green),
-                });
-
-                // Proposition.
-                egui::Frame::new()
-                    .fill(p.raised)
-                    .corner_radius(10)
-                    .inner_margin(12)
-                    .show(ui, |ui| {
-                        ui.set_width(W - 24.0);
-                        let Some(t) = now.tuning else {
-                            ui.label(tr(
-                                "Pour un réglage automatique, continuez à parler ou lisez ceci :",
-                            ));
-                            let text = tr(
-                                "« Salut tout le monde, vous m'entendez bien ? Je règle mon \
-                                 micro une bonne fois pour toutes. On se retrouve ce soir pour \
-                                 une partie, et le dernier arrivé paie sa tournée. »",
-                            );
-                            ui.label(RichText::new(text).color(p.strong));
-                            ui.add(egui::ProgressBar::new(now.part).desired_height(6.0));
-                            return;
-                        };
-                        let same = s.mic_gain == t.gain_db && s.vad_db == t.vad_db;
-                        let db = |v: f32| match i18n::lang() {
-                            i18n::Lang::En => v.to_string(),
-                            _ => v.to_string().replace('.', ","),
-                        };
-                        ui.horizontal(|ui| {
-                            ui.label(tf!(
-                                "Zogmate propose : volume {} dB, seuil {} dB.",
-                                db(t.gain_db),
-                                t.vad_db
-                            ));
-                            ui.with_layout(row, |ui| {
-                                let use_it = egui::Button::new(tr("Appliquer"));
-                                if ui.add_enabled(!same, use_it).clicked() {
-                                    s.mic_gain = t.gain_db;
-                                    s.vad_db = t.vad_db;
-                                }
-                            });
-                        });
-                        if t.noisy {
-                            form::note(
-                                ui,
-                                tr("La pièce est bruyante : un casque avec micro aiderait."),
-                            );
+                    Some(_) => {
+                        ui.label(bold(tr("Ta voix est au bon volume."), 15.0));
+                    }
+                }
+                if let Some(t) = now.tuning {
+                    if s.mic_gain != t.gain_db || s.vad_db != t.vad_db {
+                        let use_it = Btn::plain(tr("Régler tout seul")).small();
+                        let tip = tr("Zogmate choisit le volume et le repère d'après ta voix");
+                        if use_it.ui(ui).on_hover_text(tip).clicked() {
+                            s.mic_gain = t.gain_db;
+                            s.vad_db = t.vad_db;
                         }
-                    });
-                ui.allocate_ui_with_layout(line, row, |ui| {
-                    let text = RichText::new(tr("Terminer")).color(Color32::WHITE);
-                    if tinted(ui, true, p.accent, egui::Button::new(text)).clicked() {
+                    }
+                    if t.noisy {
+                        form::note(
+                            ui,
+                            tr("La pièce est bruyante : un casque avec micro aiderait."),
+                        );
+                    }
+                }
+                form::ending(ui, |ui| {
+                    if Btn::main(tr("Terminer")).show(ui) {
                         out = Some(Out::Keep);
                     }
-                    if ui.button(tr("Annuler")).clicked() {
+                    if Btn::quiet(tr("Annuler")).show(ui) {
                         out = Some(Out::Cancel);
                     }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let label = if live {
+                            tr("Arrêter le retour")
+                        } else {
+                            tr("M'écouter")
+                        };
+                        let tip = tr("Avec un casque : sur haut-parleurs, le son tourne en boucle");
+                        let b = Btn::plain(label).icon(icons::HEADSET);
+                        if b.enabled(error.is_none()).ui(ui).on_hover_text(tip).clicked() {
+                            out = Some(Out::Live(!live));
+                        }
+                        if playing {
+                            if Btn::quiet(tr("Arrêter l'écoute")).show(ui) {
+                                out = Some(Out::Hush);
+                            }
+                        } else {
+                            let tip = tr("Exactement ce que les autres auraient entendu");
+                            let b = Btn::quiet(tr("Me réécouter")).enabled(error.is_none());
+                            if b.ui(ui).on_hover_text(tip).clicked() {
+                                out = Some(Out::Play);
+                            }
+                        }
+                    });
                 });
             });
-        // Un clic à côté ne ferme pas : seule la touche Échap vaut « Annuler ».
-        if modal.should_close() && escape {
-            out = Some(Out::Cancel);
-        }
         self.apply_mic();
         if let Some(out) = out {
-            self.calibration_done(ctx, out);
+            self.calibration_done(&ui.ctx().clone(), out);
         }
     }
 
@@ -540,7 +459,12 @@ impl App {
                 let simple = c.simple;
                 self.open_calibration(simple);
             }
-            Out::Advanced => c.simple = false,
+            Out::Advanced => {
+                c.simple = false;
+                self.welcome = None;
+                self.settings_tab = super::prefs::VOICE;
+                self.settings_open = true;
+            }
             Out::Live(on) => c.take.set_live(on),
             Out::Play => {
                 let ctx = ctx.clone();
@@ -553,7 +477,7 @@ impl App {
                 self.settings.save();
                 self.calibrate = None;
                 self.apply_mic();
-                self.toast(tr("Votre micro est réglé."), false);
+                self.toast(tr("Ton micro est réglé."), false);
             }
             Out::Cancel => {
                 c.before.clone().back(&mut self.settings);

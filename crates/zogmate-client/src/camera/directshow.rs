@@ -286,7 +286,7 @@ pub fn run(id: u64, wanted: impl Fn() -> bool, push: impl Fn(Frame) -> bool) -> 
         if let Err(e) = linked {
             tracing::warn!("webcam « {} » : {e:#}", info.name);
             // Celle d'OBS n'a aucun format tant qu'elle n'a jamais servi.
-            bail!("cette caméra n'envoie pas d'image : démarrez-la d'abord dans son logiciel");
+            bail!("cette caméra n'envoie pas d'image : démarre-la d'abord dans son logiciel");
         }
         let (from, into) = (pin(&catcher, PINDIR_OUTPUT)?, pin(&end, PINDIR_INPUT)?);
         graph

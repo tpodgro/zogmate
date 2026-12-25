@@ -2,6 +2,8 @@ name: Paquet Store
 
 # Construit le paquet MSIX quand sa recette change, pour vérifier qu'il se
 # fabrique. Le paquet d'une version publiée vient du workflow Release.
+# Lancé à la main sur une branche, il donne aussi un installeur à essayer avant
+# de publier.
 on:
   push:
     branches: [main]
@@ -19,7 +21,17 @@ jobs:
         run: |
           choco install nasm -y --no-progress
           echo "C:/Program Files/NASM" >> "$GITHUB_PATH"
-      - run: cargo build --release -p zogmate-client --bin zogmate
+      - run: cargo build --release -p zogmate-client -p zogmate-server --bins
+        env:
+          ZOGMATE_GIPHY_KEY: ${{ secrets.GIPHY_API_KEY }}
+      - name: Installeur
+        shell: bash
+        run: |
+          V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          choco install nsis -y --no-progress
+          mkdir -p dist
+          "/c/Program Files (x86)/NSIS/makensis.exe" -V2 -DVERSION="$V" \
+            -DBIN=../target/release -DOUT=../dist/Zogmate-Setup.exe installer/zogmate.nsi
       - name: Paquet MSIX
         shell: pwsh
         env:
@@ -33,3 +45,7 @@ jobs:
         with:
           name: msix
           path: dist/Zogmate-Store.msix
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installeur
+          path: dist/Zogmate-Setup.exe

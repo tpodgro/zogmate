@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installation du serveur Zogmate sur un VPS Linux (systemd).
 #
-#   tar xzf zogmate-server-linux-x86_64.tar.gz && cd zogmate-server-* && sudo ./deploy/install.sh
+#   tar xzf zogmate-server-linux-x86_64.tar.gz && cd zogmate-server-*/ && sudo ./deploy/install.sh
 #
 # Le script est relançable : il met à jour le binaire sans toucher aux données.
 set -eu

@@ -455,7 +455,7 @@ impl App {
         let talk = s.mode == TransmitMode::PushToTalk && ptt::includes(key, s.ptt_key);
         if purpose != Purpose::Talk && talk {
             self.toast(
-                tr("Cette touche sert déjà à parler : choisissez-en une autre."),
+                tr("Cette touche sert déjà à parler : choisis-en une autre."),
                 true,
             );
             return;
@@ -481,7 +481,7 @@ impl App {
             Purpose::Person { identity, name } => {
                 s.whisper_keys.retain(|k| k.identity != identity);
                 let text = tf!(
-                    "Maintenez {} pour chuchoter à {}.",
+                    "Maintiens {} pour chuchoter à {}.",
                     ptt::combo_name(key),
                     name
                 );
@@ -506,7 +506,7 @@ impl App {
         if waiting {
             let text = match self.keys.so_far() {
                 Some(name) => format!("{name}…"),
-                None => tr("appuyez sur une ou deux touches…").to_string(),
+                None => tr("appuie sur une ou deux touches…").to_string(),
             };
             if ui.button(tr("Annuler")).clicked() {
                 self.keys.cancel();
@@ -567,9 +567,9 @@ impl App {
             ui,
             if ptt::GLOBAL {
                 tr(
-                    "Une touche, ou deux ensemble. Les raccourcis marchent partout, même en jeu ou \
-                     quand Zogmate est réduit. Une lettre seule ne fait rien pendant que vous \
-                     écrivez dans Zogmate.",
+                    "Une touche, ou deux ensemble. Les raccourcis marchent partout, même en jeu \
+                     ou quand Zogmate est réduit. Une lettre seule ne fait rien pendant que tu \
+                     écris dans Zogmate.",
                 )
             } else {
                 tr("Une touche, ou deux ensemble, quand la fenêtre de Zogmate est au premier plan.")
@@ -588,9 +588,8 @@ impl App {
         form::note(
             ui,
             tr(
-                "Donnez à chaque personne une touche, ou deux à tenir ensemble (Ctrl + F par \
-                 exemple). Tant que vous les tenez, elle seule vous entend, même dans un autre \
-                 canal.",
+                "Donne à chaque personne une touche, ou deux à tenir ensemble (Ctrl + F par \
+                 exemple). Tant que tu les tiens, elle seule t'entend, même dans un autre canal.",
             ),
         );
         let mut people: Vec<(String, String, u32)> = self
@@ -652,22 +651,21 @@ impl App {
             })
             .response
             .on_disabled_hover_text(tr(
-                "Rejoignez un serveur ou ajoutez des amis pour choisir quelqu'un",
+                "Rejoins un serveur ou ajoute des amis pour choisir quelqu'un",
             ));
         });
     }
 
     /// Fenêtre « Touche pour chuchoter à… ». Renvoie faux quand c'est fini.
-    pub fn ui_person_key(&mut self, ui: &mut egui::Ui, identity: &str, name: &str) -> bool {
+    pub fn ui_person_key(&mut self, ui: &mut egui::Ui, identity: &str) -> bool {
         let mut keep = true;
-        ui.heading(tf!("Chuchoter à {}", name));
         let key = self.settings.whisper_keys.iter();
         let key = key.clone().find(|k| k.identity == identity).map(|k| k.key);
         if self.keys.capturing() {
             ui.label(
                 RichText::new(match self.keys.so_far() {
                     Some(name) => format!("{name}…"),
-                    None => tr("Appuyez sur une touche, ou sur deux ensemble…").to_string(),
+                    None => tr("Appuie sur une touche, ou sur deux ensemble…").to_string(),
                 })
                 .size(15.0)
                 .color(pal().accent),
@@ -675,8 +673,8 @@ impl App {
         }
         ui.label(
             RichText::new(tr(
-                "Tant que vous la tiendrez, seule cette personne vous entendra, même dans un \
-                 autre canal. Une touche de fonction ou du pavé numérique évite les accidents.",
+                "Tant que tu la tiendras, seule cette personne t'entendra, même dans un autre \
+                 canal. Une touche de fonction ou du pavé numérique évite les accidents.",
             ))
             .color(pal().dim),
         );
