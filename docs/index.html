@@ -4,22 +4,30 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Zogmate : chat vocal léger, libre et sans compte</title>
-<meta name="description" content="Zogmate est un chat vocal libre écrit en Rust : hébergez votre serveur en un clic, voix de haute qualité, partage d'écran, appels directs chiffrés. Sans compte, sans limite, sans publicité.">
-<meta property="og:title" content="Zogmate">
-<meta property="og:description" content="Lightweight, open-source voice chat. Host your own server in one click. No account, no limits.">
-<meta property="og:image" content="https://tpodgro.github.io/zogmate/img/principal.png">
+<meta name="description" content="Zogmate est un chat vocal libre pour jouer et parler entre amis. Crée ton serveur en un clic sur ton PC, partage ton écran, appelle tes amis directement. Sans compte, sans limite de places, sans publicité.">
+<meta name="theme-color" content="#141518">
+<meta property="og:title" content="Zogmate : ton serveur, ta bande, vos voix">
+<meta property="og:description" content="Chat vocal léger, libre et sans compte. Lightweight, open-source voice chat with no account.">
+<meta property="og:image" content="https://tpodgro.github.io/zogmate/img/partage.jpg">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:url" content="https://tpodgro.github.io/zogmate/">
 <meta property="og:type" content="website">
-<link rel="icon" href="img/zogmate-icone.svg" type="image/svg+xml">
-<link rel="alternate icon" href="img/icon.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="img/icone.svg" type="image/svg+xml">
+<link rel="alternate icon" href="favicon.ico">
+<link rel="apple-touch-icon" href="img/icone-180.png">
+<link rel="preload" href="fonts/Rubik-Variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
 <header class="nav">
   <div class="wrap nav-row">
-    <a class="brand" href="#top" aria-label="Zogmate"><img src="img/zogmate-sombre.svg" alt="Zogmate" height="34"></a>
+    <a class="brand" href="#top" aria-label="Zogmate"><img src="img/zogmate-sombre.svg" alt="Zogmate" width="150" height="34"></a>
     <nav class="links">
       <a href="#features" data-en="Features">Fonctions</a>
+      <a href="#places" data-en="Places">Lieux</a>
       <a href="#tour" data-en="Screenshots">Captures</a>
       <a href="#start" data-en="Get started">Démarrer</a>
       <a href="#faq">FAQ</a>
@@ -28,7 +36,7 @@
     </nav>
     <div class="nav-actions">
       <button id="lang" class="lang" type="button" aria-label="Changer de langue / Switch language">EN</button>
-      <a class="btn small on-computer" href="#download" data-en="Download">Télécharger</a>
+      <a class="btn neutre small on-computer" href="#download" data-en="Download">Télécharger</a>
     </div>
   </div>
 </header>
@@ -36,150 +44,210 @@
 <main id="top">
 
 <section class="hero">
-  <div class="glow" aria-hidden="true"></div>
-  <div class="wrap">
-    <p class="pill" data-en="Free · No account · No ads">Gratuit · Sans compte · Sans publicité</p>
-    <h1 data-en="Voice chat that stays <em>light</em>, and belongs to <em>you</em>.">Le chat vocal qui reste <em>léger</em>, et qui vous <em>appartient</em>.</h1>
-    <p class="lead" data-en="Zogmate brings back the spirit of TeamSpeak with today's comfort: host your own server in one click, talk with crystal-clear voice, share your screen and call your friends directly. No account, no seat limit, no ads.">Zogmate reprend l'esprit de TeamSpeak avec le confort d'aujourd'hui : hébergez votre serveur en un clic, parlez avec une voix limpide, partagez votre écran et appelez vos amis directement. Sans compte, sans limite de places, sans publicité.</p>
+  <div class="hero-texte">
+    <h1 data-en="<span>Your server,</span> <span>your crew,</span> <span>your voices.</span>"><span>Ton serveur,</span> <span>ta bande,</span> <span>vos voix.</span></h1>
+    <p class="lead" data-en="Zogmate is a light, free voice chat for playing and talking with friends. Your PC becomes the server, your crew joins you, and everyone takes a seat around the fire.">Zogmate est un chat vocal léger et libre, pour jouer et parler entre amis. Ton PC devient le serveur, ta bande te rejoint, et chacun prend place autour du feu.</p>
     <div class="cta on-computer">
       <a class="btn" href="https://apps.microsoft.com/detail/9PPCV5705M6T" rel="noopener">
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 6V4.5A2.5 2.5 0 0 1 10.5 2h3A2.5 2.5 0 0 1 16 4.5V6h5v12.5A2.5 2.5 0 0 1 18.5 21h-13A2.5 2.5 0 0 1 3 18.5V6zm1.8 0h4.4V4.5a.7.7 0 0 0-.7-.7h-3a.7.7 0 0 0-.7.7zM7.5 9.5v3.7h4V9.5zm5 0v3.7h4V9.5zm-5 4.7v3.7h4v-3.7zm5 0v3.7h4v-3.7z"/></svg>
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M8 6V4.5A2.5 2.5 0 0 1 10.5 2h3A2.5 2.5 0 0 1 16 4.5V6h5v12.5A2.5 2.5 0 0 1 18.5 21h-13A2.5 2.5 0 0 1 3 18.5V6zm1.8 0h4.4V4.5a.7.7 0 0 0-.7-.7h-3a.7.7 0 0 0-.7.7zM7.5 9.5v3.7h4V9.5zm5 0v3.7h4V9.5zm-5 4.7v3.7h4v-3.7zm5 0v3.7h4v-3.7z"/></svg>
         <span data-en="Get it from Microsoft Store">Obtenir sur le Microsoft Store</span>
       </a>
-      <a class="btn ghost" href="https://github.com/tpodgro/zogmate/releases/latest/download/Zogmate-Setup.exe">
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M3 5.5 10.5 4.4v7.1H3zm8.5-1.2L21 3v8.5h-9.5zM3 12.5h7.5v7.1L3 18.5zm8.5 0H21V21l-9.5-1.3z"/></svg>
-        <span data-en="Windows installer">Installeur Windows</span>
-      </a>
-      <a class="btn ghost webapp" href="https://zogmate.zogma.club/app/" data-en="Use it in your browser">Utiliser dans le navigateur</a>
+      <a class="btn neutre" href="https://github.com/tpodgro/zogmate/releases/latest/download/Zogmate-Setup.exe" data-en="Windows installer">Installeur Windows</a>
+      <a class="btn neutre webapp" href="https://zogmate.zogma.club/app/" data-en="Use it in your browser">Utiliser dans le navigateur</a>
     </div>
-    <p class="note on-computer" data-en="Windows 10 and 11 · 10 MB · The Store version installs without any warning and updates by itself">Windows 10 et 11 · 10 Mo · La version du Store s'installe sans avertissement et se met à jour toute seule</p>
+    <p class="note on-computer" data-en="Free, no account, no ads. Windows 10 and 11, 12 MB.">Gratuit, sans compte, sans publicité. Windows 10 et 11, 12 Mo.</p>
     <!-- Au téléphone, rien ne s'installe : on entre par le navigateur. -->
     <div class="cta on-phone">
       <a class="btn webapp" href="https://zogmate.zogma.club/app/" data-en="I have an invite">J'ai une invitation</a>
-      <button class="btn ghost" id="send" type="button" hidden data-en="Send this page to my computer">Envoyer cette page à mon ordinateur</button>
+      <button class="btn neutre" id="send" type="button" hidden data-en="Send this page to my computer">Envoyer cette page à mon ordinateur</button>
     </div>
-    <p class="note on-phone" data-en="On a phone, Zogmate opens in your browser: paste the invite your friend sent you. To create your own server, you need a Windows PC.">Sur téléphone, Zogmate s'ouvre dans votre navigateur : collez l'invitation que votre ami vous a envoyée. Pour créer votre serveur, il faut un PC Windows.</p>
-    <figure class="window">
-      <div class="bar" aria-hidden="true"><i></i><i></i><i></i><span>Zogmate</span></div>
-      <img src="img/principal.png" width="1180" height="720" alt="Fenêtre principale de Zogmate : canaux, discussion et membres" data-en-alt="Zogmate main window: channels, chat and members">
-    </figure>
+    <p class="note on-phone" data-en="On a phone, Zogmate opens in your browser: paste the invite your friend sent you. To create your own server, you need a Windows PC.">Sur téléphone, Zogmate s'ouvre dans ton navigateur : colle l'invitation que ton ami t'a envoyée. Pour créer ton serveur, il te faut un PC Windows.</p>
+  </div>
+  <div class="feu" id="feu">
+    <div class="sol"><img src="img/scene.webp" srcset="img/scene-960.webp 960w, img/scene.webp 1920w" sizes="(max-width: 900px) 100vw, 1270px" width="1920" height="1237" alt="Illustration : un salon en bois la nuit, des coussins en cercle autour d'un feu." data-en-alt="Illustration: a wooden lounge at night, cushions in a circle around a fire."></div>
+    <button class="pause" id="pause" type="button" hidden data-en="Pause the flames">Mettre les flammes en pause</button>
   </div>
 </section>
 
-<section id="features" class="section">
+<section class="bande" aria-labelledby="t-bande">
+  <div class="wrap">
+    <div class="bande-tete">
+      <h2 id="t-bande" data-en="One person, one flame.">Une personne, une flamme.</h2>
+      <p data-en="Everyone has their own shape and colour. The flame moves with the voice, and its eyes tell you the rest.">Chacun a sa silhouette et sa couleur. La flamme bouge avec la voix, et ses yeux te disent le reste.</p>
+    </div>
+    <ul class="etats">
+      <li><span class="fl" data-qui="chloe" data-etat="ok"></span><b data-en="Listening">Écoute</b></li>
+      <li><span class="fl" data-qui="lena" data-etat="parle"></span><b data-en="Talking">Parle</b></li>
+      <li><span class="fl" data-qui="noe" data-etat="mic"></span><b data-en="Microphone off">Micro coupé</b></li>
+      <li><span class="fl" data-qui="emma" data-etat="son"></span><b data-en="Sound off">Son coupé</b></li>
+      <li><span class="fl" data-qui="tim" data-etat="afk"></span><b data-en="Away">Inactif</b></li>
+    </ul>
+  </div>
+</section>
+
+<section id="features" class="section brume">
   <div class="wrap">
     <h2 data-en="Everything you need to talk, nothing in the way">Tout pour discuter, rien de superflu</h2>
     <p class="sub" data-en="One small application: it is both the client and the server.">Une seule petite application : elle fait à la fois client et serveur.</p>
-    <div class="cards four">
-      <article><div class="ic">🏠</div><h3 data-en="Your server in one click">Votre serveur en un clic</h3><p data-en="Your PC becomes the server. No terminal, no file to edit, no seat limit.">Votre PC devient le serveur. Ni terminal, ni fichier à modifier, ni limite de places.</p></article>
-      <article><div class="ic">🔗</div><h3 data-en="One message to invite">Un message pour inviter</h3><p data-en="Copy the invite and send it. Your friends paste it into Zogmate and they are in.">Copiez l'invitation et envoyez-la. Vos amis la collent dans Zogmate, et ils sont là.</p></article>
-      <article><div class="ic">🎙️</div><h3 data-en="A voice you can hear well">Une voix qui passe bien</h3><p data-en="Zogmate sets up your microphone while you speak, and removes echo and keyboard noise.">Zogmate règle votre micro pendant que vous parlez, et retire l'écho et le bruit du clavier.</p></article>
-      <article><div class="ic">🖥️</div><h3 data-en="Share your screen">Partagez votre écran</h3><p data-en="A game or the whole screen, smooth and with sound. Several people can share at once.">Un jeu ou l'écran entier, fluide et avec le son. Plusieurs personnes peuvent partager à la fois.</p></article>
+    <div class="tuiles">
+      <article class="large encre">
+        <div class="vue serveurs" aria-hidden="true">
+            <svg viewBox="0 0 100 100"><rect width="100" height="100" rx="30" fill="#6DB3A4"/><g fill="#141518" stroke="#6DB3A4"><g stroke-width="4" paint-order="stroke"><rect x="16" y="77" width="68" height="11" rx="5.5" transform="rotate(-9 50 82)"/><rect x="16" y="77" width="68" height="11" rx="5.5" transform="rotate(9 50 82)"/></g><path transform="translate(5.5 5) scale(0.222 .222)" stroke-width="18" paint-order="stroke" d="M196 368C110 368 56 312 56 236C56 156 112 124.0 142 84.0C156 65.0 160 48.0 158 32.0C157 20.0 168 14.0 179 19.0C214 35.0 236 60.0 244 88C254 82 262 72.0 266 60.0C270 50.0 282 49.0 289 58.0C322 100.0 342 160 342 226C342 312 284 368 196 368z"/></g><text x="50" y="75" text-anchor="middle" font-weight="900" font-size="42" fill="#6DB3A4">Z</text></svg>
+            <svg viewBox="0 0 100 100"><rect width="100" height="100" rx="30" fill="#8FA3D9"/><g fill="#141518" stroke="#8FA3D9"><g stroke-width="4" paint-order="stroke"><rect x="16" y="77" width="68" height="11" rx="5.5" transform="rotate(-9 50 82)"/><rect x="16" y="77" width="68" height="11" rx="5.5" transform="rotate(9 50 82)"/></g><path transform="translate(93.9 5) scale(-0.222 .222)" stroke-width="18" paint-order="stroke" d="M196 368C110 368 56 312 56 236C56 154.2 112 131.8 142 103.8C156 90.5 160 78.6 158 67.4C157 59.0 168 54.8 179 58.3C214 69.5 236 87.0 244 106.6C254 100.6 262 64.2 266 51.0C270 40.0 282 38.9 289 48.8C322 95.0 342 160 342 226C342 312 284 368 196 368z"/></g><text x="50" y="75" text-anchor="middle" font-weight="900" font-size="42" fill="#8FA3D9">C</text></svg>
+            <svg viewBox="0 0 100 100"><rect width="100" height="100" rx="30" fill="#E8B04A"/><g fill="#141518" stroke="#E8B04A"><g stroke-width="4" paint-order="stroke"><rect x="16" y="77" width="68" height="11" rx="5.5" transform="rotate(-9 50 82)"/><rect x="16" y="77" width="68" height="11" rx="5.5" transform="rotate(9 50 82)"/></g><path transform="translate(5.5 5) scale(0.222 .222)" stroke-width="18" paint-order="stroke" d="M196 368C110 368 56 312 56 236C56 156 112 121.4 142 77.4C156 56.5 160 37.8 158 20.2C157 7.0 168 0.4 179 5.9C214 23.5 236 51.0 244 106.6C254 100.6 262 95.4 266 87.0C270 80.0 282 79.3 289 85.6C322 115.0 342 160 342 226C342 312 284 368 196 368z"/></g><text x="50" y="75" text-anchor="middle" font-weight="900" font-size="42" fill="#E8B04A">R</text></svg>
+            <svg viewBox="0 0 100 100"><rect width="100" height="100" rx="30" fill="#FF502B"/><g fill="#141518" stroke="#FF502B"><g stroke-width="4" paint-order="stroke"><rect x="16" y="77" width="68" height="11" rx="5.5" transform="rotate(-9 50 82)"/><rect x="16" y="77" width="68" height="11" rx="5.5" transform="rotate(9 50 82)"/></g><path transform="translate(93.9 5) scale(-0.222 .222)" stroke-width="18" paint-order="stroke" d="M196 368C110 368 56 312 56 236C56 154.8 112 129.2 142 97.2C156 82.0 160 68.4 158 55.6C157 46.0 168 41.2 179 45.2C214 58.0 236 78.0 244 100.4C254 94.4 262 60.3 266 46.5C270 35.0 282 33.9 289 44.2C322 92.5 342 160 342 226C342 312 284 368 196 368z"/></g><text x="50" y="75" text-anchor="middle" font-weight="900" font-size="42" fill="#FF502B">M</text></svg>
+        </div>
+        <h3 data-en="Your server in one click">Ton serveur en un clic</h3>
+        <p data-en="Your PC becomes the server. No terminal, no file to edit, no seat limit.">Ton PC devient le serveur. Ni terminal, ni fichier à modifier, ni limite de places.</p>
+      </article>
+      <article>
+        <div class="vue" aria-hidden="true"><div class="code"><svg><use href="img/icones.svg#cle"/></svg><span>TonServeur<i>#K7QF2M9XTB</i></span></div></div>
+        <h3 data-en="One message to invite">Un message pour inviter</h3>
+        <p data-en="Copy the invite and send it. Your friends paste it into Zogmate and they are in.">Copie l'invitation et envoie-la. Tes amis la collent dans Zogmate, et ils sont là.</p>
+      </article>
+      <article>
+        <div class="vue" aria-hidden="true"><svg class="braises" data-c="26" data-l="9"></svg></div>
+        <h3 data-en="A voice you can hear well">Une voix qui passe bien</h3>
+        <p data-en="Zogmate sets up your microphone while you speak, and removes echo and keyboard noise.">Zogmate règle ton micro pendant que tu parles, et retire l'écho et le bruit du clavier.</p>
+      </article>
+      <article class="large encre">
+        <div class="vue cine" aria-hidden="true">
+          <div class="ecran"><img src="img/lieux/crete-nuit.webp" width="640" height="412" alt="" loading="lazy"><em data-en="SCREEN">ÉCRAN</em></div>
+          <div class="public"><span class="fl" data-qui="emma" data-etat="ok"></span><span class="fl" data-qui="noe" data-etat="ok"></span><span class="fl" data-qui="thomas" data-etat="ok" data-dos></span><span class="fl" data-qui="tim" data-etat="parle"></span></div>
+        </div>
+        <h3 data-en="Share your screen">Partage ton écran</h3>
+        <p data-en="A game or the whole screen, smooth and with sound. Several people can share at once.">Un jeu ou l'écran entier, fluide et avec le son. Plusieurs personnes peuvent partager à la fois.</p>
+      </article>
     </div>
     <details class="more">
       <summary data-en="Everything else Zogmate can do">Tout ce que Zogmate sait faire d'autre</summary>
       <div class="cards plainer">
-        <article><h3 data-en="Direct calls">Appels directs</h3><p data-en="Double-click a friend to call them without any server: machine to machine, end-to-end encrypted. Invite more friends into the call.">Double-cliquez sur un ami pour l'appeler sans serveur : de machine à machine, chiffré de bout en bout. Invitez d'autres amis dans l'appel.</p></article>
-        <article><h3 data-en="A real chat">Un vrai tchat</h3><p data-en="Per channel, server-wide or private. Paste images, drop files, play videos in place, every emoji in colour, GIF search on GIPHY, polls and events. Tag someone with @, use bold, quotes and code. Search old messages, edit, pin and quote yours, make them disappear after a while, or hide sensitive content behind a click.">Par canal, global ou privé. Collez une image, déposez des fichiers, lisez les vidéos sur place, tous les émojis en couleur, recherche de GIF sur GIPHY, sondages et évènements. Taguez quelqu'un avec @, mettez en gras, citez, partagez du code. Retrouvez un ancien message, modifiez, épinglez et citez les vôtres, rendez-les éphémères, ou cachez un contenu sensible derrière un clic.</p></article>
+        <article><h3 data-en="Direct calls">Appels directs</h3><p data-en="Double-click a friend to call them without any server: machine to machine, end-to-end encrypted. Invite more friends into the call.">Double-clique sur un ami pour l'appeler sans serveur : de machine à machine, chiffré de bout en bout. Invite d'autres amis dans l'appel.</p></article>
+        <article><h3 data-en="A real chat">Un vrai tchat</h3><p data-en="Per channel, server-wide or private. Paste images, drop files, play videos in place, every emoji in colour, GIF search on GIPHY, polls and events. Tag someone with @, use bold, quotes and code. Search old messages, edit, pin and quote yours, make them disappear after a while, or hide sensitive content behind a click.">Par canal, global ou privé. Colle une image, dépose des fichiers, lis les vidéos sur place, tous les émojis en couleur, recherche de GIF sur GIPHY, sondages et évènements. Tague quelqu'un avec @, mets en gras, cite, partage du code. Retrouve un ancien message, modifie, épingle et cite les tiens, rends-les éphémères, ou cache un contenu sensible derrière un clic.</p></article>
         <article><h3 data-en="Roles and moderation">Rôles et modération</h3><p data-en="Rules to accept, as many roles as you need, 29 separate rights per role, private channels and channel administrators, kick, temporary or permanent ban. The administrator cannot be touched and picks the server image.">Règlement à accepter, autant de rôles que nécessaire, 29 droits séparés par rôle, canaux privés et administrateurs de canal, expulsion, bannissement temporaire ou définitif. L'administrateur est intouchable et choisit l'image du serveur.</p></article>
-        <article><h3 data-en="In-game overlay">Overlay en jeu</h3><p data-en="On top of your games: who is in your channel, who is talking, who is muted. Five styles, wherever you want it on screen, and clicks go right through.">Par-dessus vos jeux : qui est dans votre canal, qui parle, qui a coupé son micro. Cinq styles, à la place que vous voulez, et les clics passent au travers.</p></article>
-        <article><h3 data-en="Quiet when you need it">Au calme quand il faut</h3><p data-en="Do-not-disturb channels, locked channels, channels without messages or without voice, and an AFK channel for people who have been away for a while.">Canaux « Ne pas déranger », verrouillés, sans messages ou sans voix, et un canal AFK pour les personnes absentes depuis un moment.</p></article>
-        <article><h3 data-en="Join from a browser">Rejoindre depuis un navigateur</h3><p data-en="Friends can join without installing anything: the server also serves a web version with the same interface, and a phone layout made for voice.">Vos amis peuvent venir sans rien installer : le serveur propose aussi une version web avec la même interface, et une présentation sur téléphone pensée pour la voix.</p></article>
-        <article><h3 data-en="Friends without accounts">Des amis sans compte</h3><p data-en="Each computer gets a unique tag such as <code>TOMAZKI#EUW99</code>. Add a friend with their friend code even when they are offline, see them come online, poke them with a note read aloud.">Chaque ordinateur a un tag unique, du type <code>TOMAZKI#EUW99</code>. Ajoutez un ami avec son code ami même s'il est hors ligne, voyez-le se connecter, pokez-le avec un petit mot lu à voix haute.</p></article>
-        <article><h3 data-en="One account, all your devices">Un compte, tous vos appareils</h3><p data-en="A one-time pairing code carries your identity to another device: same tag, roles, friends, favourites and preferences, kept in sync. Still no account database.">Un code d'appairage à usage unique transporte votre identité sur un autre appareil : même tag, rôles, amis, favoris et préférences, gardés synchronisés. Toujours sans base de comptes.</p></article>
+        <article><h3 data-en="In-game overlay">Overlay en jeu</h3><p data-en="On top of your games: who is in your channel, who is talking, who is muted. Five styles, wherever you want it on screen, and clicks go right through.">Par-dessus tes jeux : qui est dans ton canal, qui parle, qui a coupé son micro. Cinq styles, à la place que tu veux, et les clics passent au travers.</p></article>
+        <article><h3 data-en="Quiet when you need it">Au calme quand il faut</h3><p data-en="Do-not-disturb channels, locked channels, channels without messages or without voice, and an AFK channel for people who have been away for a while.">Canaux « Ne pas déranger », verrouillés, sans messages ou sans voix, et un canal AFK pour les personnes absentes depuis un moment.</p></article>
+        <article><h3 data-en="Join from a browser">Rejoindre depuis un navigateur</h3><p data-en="Friends can join without installing anything: the server also serves a web version with the same interface, and a phone layout made for voice.">Tes amis peuvent venir sans rien installer : le serveur propose aussi une version web avec la même interface, et une présentation sur téléphone pensée pour la voix.</p></article>
+        <article><h3 data-en="Friends without accounts">Des amis sans compte</h3><p data-en="Each computer gets a unique tag such as <code>TOMAZKI#EUW99</code>. Add a friend with their friend code even when they are offline, see them come online, poke them with a note read aloud.">Chaque ordinateur a un tag unique, du type <code>TOMAZKI#EUW99</code>. Ajoute un ami avec son code ami même s'il est hors ligne, vois-le se connecter, poke-le avec un petit mot lu à voix haute.</p></article>
+        <article><h3 data-en="One identity, all your devices">Une identité, tous tes appareils</h3><p data-en="A one-time pairing code carries your identity to another device: same tag, roles, friends, favourites and preferences, kept in sync. Still no account database.">Un code d'appairage à usage unique transporte ton identité sur un autre appareil : même tag, rôles, amis, favoris et préférences, gardés synchronisés. Toujours sans base de comptes.</p></article>
       </div>
     </details>
+  </div>
+</section>
+
+<section id="places" class="section">
+  <div class="wrap">
+    <div class="lieux-tete">
+      <div>
+        <h2 data-en="Ten places to meet">Dix lieux où se retrouver</h2>
+        <p class="sub" data-en="Each channel has its own place, lit by the time on your computer.">Chaque canal a son lieu, éclairé selon l'heure de ton ordinateur.</p>
+      </div>
+      <div class="heures" id="heures" role="group" aria-label="Moment de la journée / Time of day">
+        <button type="button" data-h="matin" data-en="Morning">Matin</button>
+        <button type="button" data-h="journee" data-en="Day">Journée</button>
+        <button type="button" data-h="soir" data-en="Evening">Soir</button>
+        <button type="button" data-h="nuit" data-en="Night">Nuit</button>
+      </div>
+    </div>
+    <div class="lieux" id="lieux">
+      <figure><img src="img/lieux/salon-soir.webp" data-lieu="salon" width="640" height="412" alt="" loading="lazy"><figcaption data-en="Lounge">Salon</figcaption></figure>
+      <figure><img src="img/lieux/toit-soir.webp" data-lieu="toit" width="640" height="412" alt="" loading="lazy"><figcaption data-en="City rooftop">Toit en ville</figcaption></figure>
+      <figure><img src="img/lieux/plage-soir.webp" data-lieu="plage" width="640" height="412" alt="" loading="lazy"><figcaption data-en="Beach">Plage</figcaption></figure>
+      <figure><img src="img/lieux/chalet-soir.webp" data-lieu="chalet" width="640" height="412" alt="" loading="lazy"><figcaption data-en="Chalet">Chalet</figcaption></figure>
+      <figure><img src="img/lieux/crete-soir.webp" data-lieu="crete" width="640" height="412" alt="" loading="lazy"><figcaption data-en="Ridge">Crête</figcaption></figure>
+      <figure><img src="img/lieux/arcade-soir.webp" data-lieu="arcade" width="640" height="412" alt="" loading="lazy"><figcaption data-en="Arcade">Arcade</figcaption></figure>
+      <figure><img src="img/lieux/desert-soir.webp" data-lieu="desert" width="640" height="412" alt="" loading="lazy"><figcaption data-en="Desert">Désert</figcaption></figure>
+      <figure><img src="img/lieux/jardin-soir.webp" data-lieu="jardin" width="640" height="412" alt="" loading="lazy"><figcaption data-en="Garden">Jardin</figcaption></figure>
+      <figure><img src="img/lieux/cabane-soir.webp" data-lieu="cabane" width="640" height="412" alt="" loading="lazy"><figcaption data-en="Treehouse">Cabane</figcaption></figure>
+      <figure><img src="img/lieux/orbite-soir.webp" data-lieu="orbite" width="640" height="412" alt="" loading="lazy"><figcaption data-en="Orbit">Orbite</figcaption></figure>
+    </div>
   </div>
 </section>
 
 <section id="tour" class="section alt">
   <div class="wrap">
-    <h2 data-en="A quick tour">Le tour du propriétaire</h2>
-    <p class="sub" data-en="Seven themes, including a light one. Everything is available in English and French.">Sept thèmes, dont un clair. Tout existe en français et en anglais.</p>
+    <h2 data-en="See the app">L'application en images</h2>
+    <p class="sub" data-en="Dark, light, or the same as Windows. Everything is available in English and French.">Sombre, claire, ou comme Windows. Tout existe en français et en anglais.</p>
     <div class="tabs" role="tablist">
-      <button class="on" data-shot="accueil" data-cap-fr="Au premier lancement : votre pseudo, votre invitation ou votre serveur, puis un essai de micro." data-cap-en="On first launch: your nickname, your invite or your own server, then a quick microphone test." data-en="First launch">Premier lancement</button>
-      <button data-shot="hebergement" data-cap-fr="Votre serveur tourne dans l'application, et l'invitation est prête à copier." data-cap-en="Your server runs inside the app, and the invite is ready to copy." data-en="Hosting">Hébergement</button>
-      <button data-shot="canal" data-cap-fr="Survolez un canal pour y entrer ou le régler ; glissez-le pour le déplacer." data-cap-en="Hover a channel to enter or edit it; drag it to move it." data-en="Channels">Canaux</button>
+      <button class="on" data-shot="accueil" data-cap-fr="Au premier lancement : ton pseudo, ton invitation ou ton serveur, puis un essai de micro." data-cap-en="On first launch: your nickname, your invite or your own server, then a quick microphone test." data-en="First launch">Premier lancement</button>
+      <button data-shot="hebergement" data-cap-fr="Ton serveur tourne dans l'application, et l'invitation est prête à copier." data-cap-en="Your server runs inside the app, and the invite is ready to copy." data-en="Hosting">Hébergement</button>
+      <button data-shot="canal" data-cap-fr="Survole un canal pour y entrer ou le régler ; glisse-le pour le déplacer." data-cap-en="Hover a channel to enter or edit it; drag it to move it." data-en="Channels">Canaux</button>
       <button data-shot="navigateur" data-cap-fr="La version web, pour les amis qui ne veulent rien installer." data-cap-en="The web version, for friends who do not want to install anything." data-en="Browser">Navigateur</button>
     </div>
     <figure class="window shot">
-      <div class="bar" aria-hidden="true"><i></i><i></i><i></i><span>Zogmate</span></div>
       <img id="shot" src="img/accueil.png" width="1180" height="720" alt="">
-      <figcaption id="cap">Au premier lancement : votre pseudo, votre invitation ou votre serveur, puis un essai de micro.</figcaption>
+      <figcaption id="cap">Au premier lancement : ton pseudo, ton invitation ou ton serveur, puis un essai de micro.</figcaption>
     </figure>
   </div>
 </section>
 
-<section id="start" class="section">
+<section id="start" class="section brume">
   <div class="wrap">
     <h2 data-en="Up and running in three steps">Prêt en trois étapes</h2>
     <ol class="steps">
-      <li><span>1</span><h3 data-en="Install">Installez</h3><p data-en="Get Zogmate from the Microsoft Store or run the installer, then pick a nickname. No sign-up: your identity is a key created on your computer.">Prenez Zogmate sur le Microsoft Store ou lancez l'installeur, puis choisissez un pseudo. Aucune inscription : votre identité est une clé créée sur votre ordinateur.</p></li>
-      <li><span>2</span><h3 data-en="Host or join">Hébergez ou rejoignez</h3><p data-en="On first launch, choose “Create my server”, or “I have an invite” and paste what your friend sent you.">Au premier lancement, choisissez « Je crée mon serveur », ou « J'ai une invitation » et collez ce que votre ami vous a envoyé.</p></li>
-      <li><span>3</span><h3 data-en="Invite">Invitez</h3><p data-en="Click “Copy the invite” and send it to your friends. They join with the app, or from a browser if they prefer not to install anything.">Cliquez sur « Copier l'invitation » et envoyez-la à vos amis. Ils viennent avec l'application, ou depuis un navigateur s'ils préfèrent ne rien installer.</p></li>
+      <li><span class="fl" data-qui="axel" data-etat="ok"></span><h3 data-en="Install">Installe</h3><p data-en="Get Zogmate from the Microsoft Store or run the installer, then pick a nickname. No sign-up: your identity is a key created on your computer.">Prends Zogmate sur le Microsoft Store ou lance l'installeur, puis choisis un pseudo. Aucune inscription : ton identité est une clé créée sur ton ordinateur.</p></li>
+      <li><span class="fl" data-qui="lucas" data-etat="ok"></span><h3 data-en="Host or join">Crée ou rejoins</h3><p data-en="On first launch, choose “Create my server”, or “I have an invite” and paste what your friend sent you.">Au premier lancement, choisis « Je crée mon serveur », ou « J'ai une invitation » et colle ce que ton ami t'a envoyé.</p></li>
+      <li><span class="fl" data-qui="clara" data-etat="ok"></span><h3 data-en="Invite">Invite</h3><p data-en="Click “Copy the invite” and send it to your friends. They join with the app, or from a browser if they prefer not to install anything.">Clique sur « Copier l'invitation » et envoie-la à tes amis. Ils viennent avec l'application, ou depuis un navigateur s'ils préfèrent ne rien installer.</p></li>
     </ol>
-    <div class="one">
-      <div class="panel">
-        <h3 data-en="Private by design">Conçu pour rester privé</h3>
-        <ul class="checks">
-          <li data-en="No central server: nothing about you is stored anywhere but on your computer and the servers you choose.">Pas de serveur central : rien n'est stocké ailleurs que sur votre ordinateur et les serveurs que vous choisissez.</li>
-          <li data-en="Everything is encrypted in transit with TLS 1.3, and each server is recognised by its certificate.">Tout est chiffré en transit avec TLS 1.3, et chaque serveur est reconnu à son certificat.</li>
-          <li data-en="No telemetry, no analytics, no ads.">Aucune télémétrie, aucune statistique, aucune publicité.</li>
-          <li data-en="A received file is never executed.">Un fichier reçu n'est jamais exécuté.</li>
-        </ul>
-        <p class="small"><a href="https://github.com/tpodgro/zogmate/blob/main/PRIVACY.md" rel="noopener" data-en="Read the privacy statement">Lire la déclaration de confidentialité</a></p>
-      </div>
+    <div class="prive">
+      <h3 data-en="Private by design">Conçu pour rester privé</h3>
+      <ul>
+        <li data-en="No central server: nothing about you is stored anywhere but on your computer and the servers you choose.">Pas de serveur central : rien n'est stocké ailleurs que sur ton ordinateur et les serveurs que tu choisis.</li>
+        <li data-en="Everything is encrypted in transit with TLS 1.3, and each server is recognised by its certificate.">Tout est chiffré en transit avec TLS 1.3, et chaque serveur est reconnu à son certificat.</li>
+        <li data-en="No telemetry, no analytics, no ads.">Aucune télémétrie, aucune statistique, aucune publicité.</li>
+        <li data-en="A received file is never executed.">Un fichier reçu n'est jamais exécuté.</li>
+      </ul>
+      <p><a href="https://github.com/tpodgro/zogmate/blob/main/PRIVACY.md" rel="noopener" data-en="Read the privacy statement">Lire la déclaration de confidentialité</a></p>
     </div>
   </div>
 </section>
 
-<section id="download" class="section alt on-computer">
-  <div class="wrap">
-    <h2 data-en="Download">Télécharger</h2>
-    <p class="sub" data-en="Free, forever. Files are built from the public source code by GitHub Actions.">Gratuit, pour toujours. Les fichiers sont fabriqués à partir du code public par GitHub Actions.</p>
+<section id="download" class="section orange on-computer">
+  <div class="wrap dl-wrap">
+    <div class="dl-tete">
+      <h2 data-en="There is a seat for you.">Il y a une place pour toi.</h2>
+      <p data-en="Free, forever. Files are built from the public source code by GitHub Actions.">Gratuit, pour toujours. Les fichiers sont fabriqués à partir du code public par GitHub Actions.</p>
+      <span class="fl" data-qui="marque" data-etat="ok"></span>
+    </div>
     <div class="dl">
-      <a class="dl-card main" href="https://apps.microsoft.com/detail/9PPCV5705M6T" rel="noopener">
+      <a class="main" href="https://apps.microsoft.com/detail/9PPCV5705M6T" rel="noopener">
         <b>Microsoft Store</b>
-        <span data-en="Recommended · signed by Microsoft · updates by itself">Recommandé · signé par Microsoft · se met à jour tout seul</span>
-        <em>apps.microsoft.com</em>
+        <span data-en="Recommended. Signed by Microsoft, installs without any warning and updates by itself.">Recommandé. Signé par Microsoft, s'installe sans avertissement et se met à jour tout seul.</span>
       </a>
-      <a class="dl-card" href="https://github.com/tpodgro/zogmate/releases/latest/download/Zogmate-Setup.exe">
+      <a href="https://github.com/tpodgro/zogmate/releases/latest/download/Zogmate-Setup.exe">
         <b data-en="Windows installer">Installeur Windows</b>
-        <span data-en="Windows 10 and 11 · application and server">Windows 10 et 11 · application et serveur</span>
-        <em>Zogmate-Setup.exe</em>
+        <span data-en="Windows 10 and 11, application and server">Windows 10 et 11, application et serveur</span>
       </a>
-      <a class="dl-card" href="https://github.com/tpodgro/zogmate/releases/latest/download/zogmate-server-linux-x86_64.tar.gz">
+      <a href="https://github.com/tpodgro/zogmate/releases/latest/download/zogmate-server-linux-x86_64.tar.gz">
         <b data-en="Linux server">Serveur Linux</b>
-        <span data-en="For a VPS · x86_64 · static binary">Pour un VPS · x86_64 · binaire statique</span>
-        <em>zogmate-server-linux-x86_64.tar.gz</em>
+        <span data-en="For a VPS, x86_64, static binary">Pour un VPS, x86_64, binaire statique</span>
       </a>
-      <a class="dl-card" href="https://github.com/tpodgro/zogmate/releases" rel="noopener">
+      <a href="https://github.com/tpodgro/zogmate/releases" rel="noopener">
         <b data-en="All versions and source">Toutes les versions et le code</b>
         <span data-en="Release notes, older versions, source archives">Notes de version, anciennes versions, archives du code</span>
-        <em>github.com/tpodgro/zogmate</em>
       </a>
+      <details><summary data-en="Store or installer?">Store ou installeur ?</summary>
+        <p data-en="It is the same application. The Microsoft Store version is signed by Microsoft: it installs without any warning and updates by itself. The installer is not signed, because a certificate costs several hundred euros and Zogmate is free: Windows SmartScreen may show “Windows protected your PC” the first time. Click “More info”, then “Run anyway”. New versions reach the installer first, the Store after Microsoft's review.">C'est la même application. La version du Microsoft Store est signée par Microsoft : elle s'installe sans avertissement et se met à jour toute seule. L'installeur n'est pas signé, car un certificat coûte plusieurs centaines d'euros et Zogmate est gratuit : Windows SmartScreen peut afficher « Windows a protégé votre ordinateur » au premier lancement. Clique sur « Informations complémentaires », puis « Exécuter quand même ». Les nouveautés arrivent d'abord dans l'installeur, puis dans le Store après la vérification de Microsoft.</p>
+        <p data-en="To uninstall: Windows Settings, Installed apps, Zogmate, Uninstall. macOS and desktop Linux: build from source with <code>cargo build --release</code>.">Pour désinstaller : Paramètres de Windows, Applications installées, Zogmate, Désinstaller. macOS et Linux de bureau : compile depuis les sources avec <code>cargo build --release</code>.</p>
+      </details>
     </div>
-    <details class="which"><summary data-en="Store or installer?">Store ou installeur ?</summary>
-      <p data-en="It is the same application. The Microsoft Store version is signed by Microsoft: it installs without any warning and updates by itself. The installer is not signed, because a certificate costs several hundred euros and Zogmate is free: Windows SmartScreen may show “Windows protected your PC” the first time. Click “More info”, then “Run anyway”. New versions reach the installer first, the Store after Microsoft's review.">C'est la même application. La version du Microsoft Store est signée par Microsoft : elle s'installe sans avertissement et se met à jour toute seule. L'installeur n'est pas signé, car un certificat coûte plusieurs centaines d'euros et Zogmate est gratuit : Windows SmartScreen peut afficher « Windows a protégé votre ordinateur » au premier lancement. Cliquez sur « Informations complémentaires », puis « Exécuter quand même ». Les nouveautés arrivent d'abord dans l'installeur, puis dans le Store après la vérification de Microsoft.</p>
-    </details>
-    <p class="small center" data-en="To uninstall: Windows Settings, Installed apps, Zogmate, Uninstall. macOS and desktop Linux: build from source with <code>cargo build --release</code>.">Pour désinstaller : Paramètres de Windows, Applications installées, Zogmate, Désinstaller. macOS et Linux de bureau : compilez depuis les sources avec <code>cargo build --release</code>.</p>
   </div>
 </section>
 
 <section id="faq" class="section">
   <div class="wrap narrow">
     <h2 data-en="Frequently asked questions">Questions fréquentes</h2>
-    <details open><summary data-en="Is it really free? What is the catch?">Est-ce vraiment gratuit ? Où est le piège ?</summary><p data-en="Yes. Zogmate is free software under the MIT and Apache 2.0 licences. There is no company behind it, no paid tier, no seat limit and nothing to unlock. You host your own server, so there is no bill to pay for you.">Oui. Zogmate est un logiciel libre sous licences MIT et Apache 2.0. Il n'y a pas d'entreprise derrière, pas d'offre payante, pas de limite de places et rien à débloquer. Vous hébergez votre propre serveur : il n'y a donc aucune facture à payer pour vous.</p></details>
-    <details><summary data-en="Do I need to create an account?">Faut-il créer un compte ?</summary><p data-en="No. On first launch the app creates a cryptographic key on your computer: that is your identity. Your roles, bans and friends are tied to it. There is no password to steal and no e-mail address to give. To use the same identity on another device, pair it from Settings, My devices.">Non. Au premier lancement, l'application crée une clé cryptographique sur votre ordinateur : c'est votre identité. Vos rôles, vos bannissements et vos amis y sont attachés. Aucun mot de passe à voler, aucune adresse e-mail à donner. Pour retrouver la même identité sur un autre appareil, appairez-le depuis Réglages, Mes appareils.</p></details>
-    <details><summary data-en="How do my friends join my server?">Comment mes amis rejoignent-ils mon serveur ?</summary><p data-en="Give them the server name shown in the Host tab, for example <code>MyServer#K7QF2M9XTB</code>. They paste it in “Invite or address”. They can also use the browser link, without installing anything. Everyone needs version 0.17 or newer.">Donnez-leur le nom du serveur affiché dans l'onglet Héberger, par exemple <code>MonServeur#K7QF2M9XTB</code>. Ils le collent dans « Invitation ou adresse ». Ils peuvent aussi utiliser le lien navigateur, sans rien installer. Tout le monde doit avoir la version 0.17 ou plus récente.</p></details>
-    <details><summary data-en="Do I have to configure my router?">Dois-je configurer ma box ?</summary><p data-en="Usually not: the app opens the port by itself with UPnP or NAT-PMP and retries automatically. If your router has both disabled, enable UPnP or forward port 9987 (UDP, and TCP for browsers). If your provider shares one IP address between several customers (4G/5G, some fibre plans), hosting at home is not possible: use a VPS.">En général non : l'application ouvre le port toute seule avec UPnP ou NAT-PMP et réessaie automatiquement. Si votre box les a désactivés, activez UPnP ou redirigez le port 9987 (UDP, et TCP pour les navigateurs). Si votre opérateur partage une adresse IP entre plusieurs abonnés (4G/5G, certaines offres fibre), héberger chez soi n'est pas possible : utilisez un VPS.</p></details>
-    <details><summary data-en="Does the server name hide my IP address?">Le nom de serveur cache-t-il mon adresse IP ?</summary><p data-en="It keeps your address out of your messages and screenshots, and nobody can find it without the code. The address is stored encrypted in a public decentralised directory (the Mainline DHT), not on a central server. However, someone who has the code and connects can technically see the address of the machine hosting the server, as with any self-hosted service. To hide it even from your guests, host on a VPS.">Il évite que votre adresse apparaisse dans vos messages et vos captures, et personne ne peut la retrouver sans le code. L'adresse est déposée chiffrée dans un annuaire décentralisé public (la DHT Mainline), pas sur un serveur central. En revanche, une personne qui a le code et se connecte peut techniquement voir l'adresse de la machine qui héberge, comme pour tout service hébergé chez soi. Pour la cacher même à vos invités, hébergez sur un VPS.</p></details>
-    <details><summary data-en="How do direct calls work?">Comment fonctionnent les appels directs ?</summary><p data-en="Each app runs a small private lounge that only accepts your friends. Calling someone rings their app; the conversation then goes straight from one machine to the other, encrypted with TLS 1.3. Two friends must first meet once on a server so their apps can exchange the key used to find each other. The caller hosts the call, so the caller's router must accept incoming connections.">Chaque application tient un petit salon privé qui n'accepte que vos amis. Appeler quelqu'un fait sonner son application ; la conversation va ensuite directement d'une machine à l'autre, chiffrée en TLS 1.3. Deux amis doivent d'abord se retrouver une fois sur un serveur pour que leurs applications échangent la clé qui sert à se retrouver. L'appel est hébergé par celui qui appelle : sa box doit donc accepter les connexions entrantes.</p></details>
-    <details><summary data-en="Why does my browser show a security warning on the web version?">Pourquoi mon navigateur affiche-t-il un avertissement sur la version web ?</summary><p data-en="A self-hosted server uses a certificate it created itself, which browsers cannot verify. The connection is still encrypted. Accept the warning once, or install your own certificate on a VPS with a domain name.">Un serveur hébergé chez vous utilise un certificat qu'il a créé lui-même, que les navigateurs ne peuvent pas vérifier. La connexion reste chiffrée. Acceptez l'avertissement une fois, ou installez votre propre certificat sur un VPS avec un nom de domaine.</p></details>
+    <details open><summary data-en="Is it really free? What is the catch?">Est-ce vraiment gratuit ? Où est le piège ?</summary><p data-en="Yes. Zogmate is free software under the MIT and Apache 2.0 licences. There is no company behind it, no paid tier, no seat limit and nothing to unlock. You host your own server, so there is no bill to pay for you.">Oui. Zogmate est un logiciel libre sous licences MIT et Apache 2.0. Il n'y a pas d'entreprise derrière, pas d'offre payante, pas de limite de places et rien à débloquer. Tu héberges ton propre serveur : personne n'a de facture à payer pour toi.</p></details>
+    <details><summary data-en="Do I need to create an account?">Faut-il créer un compte ?</summary><p data-en="No. On first launch the app creates a cryptographic key on your computer: that is your identity. Your roles, bans and friends are tied to it. There is no password to steal and no e-mail address to give. To use the same identity on another device, pair it from Settings, My devices.">Non. Au premier lancement, l'application crée une clé cryptographique sur ton ordinateur : c'est ton identité. Tes rôles, tes bannissements et tes amis y sont attachés. Aucun mot de passe à voler, aucune adresse e-mail à donner. Pour retrouver la même identité sur un autre appareil, appaire-le depuis Réglages, Mes appareils.</p></details>
+    <details><summary data-en="How do my friends join my server?">Comment mes amis rejoignent-ils mon serveur ?</summary><p data-en="Give them the server name shown in the Host tab, for example <code>MyServer#K7QF2M9XTB</code>. They paste it in “Invite or address”. They can also use the browser link, without installing anything. Everyone needs version 0.17 or newer.">Donne-leur le nom du serveur affiché dans l'onglet Héberger, par exemple <code>TonServeur#K7QF2M9XTB</code>. Ils le collent dans « Invitation ou adresse ». Ils peuvent aussi utiliser le lien navigateur, sans rien installer. Tout le monde doit avoir la version 0.17 ou plus récente.</p></details>
+    <details><summary data-en="Do I have to configure my router?">Est-ce que je dois configurer ma box ?</summary><p data-en="Usually not: the app opens the port by itself with UPnP or NAT-PMP and retries automatically. If your router has both disabled, enable UPnP or forward port 9987 (UDP, and TCP for browsers). If your provider shares one IP address between several customers (4G/5G, some fibre plans), hosting at home is not possible: use a VPS.">En général non : l'application ouvre le port toute seule avec UPnP ou NAT-PMP et réessaie automatiquement. Si ta box les a désactivés, active UPnP ou redirige le port 9987 (UDP, et TCP pour les navigateurs). Si ton opérateur partage une adresse IP entre plusieurs abonnés (4G/5G, certaines offres fibre), héberger chez soi n'est pas possible : utilise un VPS.</p></details>
+    <details><summary data-en="Does the server name hide my IP address?">Le nom de serveur cache-t-il mon adresse IP ?</summary><p data-en="It keeps your address out of your messages and screenshots, and nobody can find it without the code. The address is stored encrypted in a public decentralised directory (the Mainline DHT), not on a central server. However, someone who has the code and connects can technically see the address of the machine hosting the server, as with any self-hosted service. To hide it even from your guests, host on a VPS.">Il évite que ton adresse apparaisse dans tes messages et tes captures, et personne ne peut la retrouver sans le code. L'adresse est déposée chiffrée dans un annuaire décentralisé public (la DHT Mainline), pas sur un serveur central. En revanche, une personne qui a le code et se connecte peut techniquement voir l'adresse de la machine qui héberge, comme pour tout service hébergé chez soi. Pour la cacher même à tes invités, héberge sur un VPS.</p></details>
+    <details><summary data-en="How do direct calls work?">Comment fonctionnent les appels directs ?</summary><p data-en="Each app runs a small private lounge that only accepts your friends. Calling someone rings their app; the conversation then goes straight from one machine to the other, encrypted with TLS 1.3. Two friends must first meet once on a server so their apps can exchange the key used to find each other. The caller hosts the call, so the caller's router must accept incoming connections.">Chaque application tient un petit salon privé qui n'accepte que tes amis. Appeler quelqu'un fait sonner son application ; la conversation va ensuite directement d'une machine à l'autre, chiffrée en TLS 1.3. Deux amis doivent d'abord se retrouver une fois sur un serveur pour que leurs applications échangent la clé qui sert à se retrouver. L'appel est hébergé par celui qui appelle : sa box doit donc accepter les connexions entrantes.</p></details>
+    <details><summary data-en="Why does my browser show a security warning on the web version?">Pourquoi mon navigateur affiche-t-il un avertissement sur la version web ?</summary><p data-en="A self-hosted server uses a certificate it created itself, which browsers cannot verify. The connection is still encrypted. Accept the warning once, or install your own certificate on a VPS with a domain name.">Un serveur hébergé chez toi utilise un certificat qu'il a créé lui-même, que les navigateurs ne peuvent pas vérifier. La connexion reste chiffrée. Accepte l'avertissement une fois, ou installe ton propre certificat sur un VPS avec un nom de domaine.</p></details>
     <details><summary data-en="Which platforms and languages are supported?">Quelles plateformes et quelles langues ?</summary><p data-en="Ready-to-use downloads exist for Windows (Microsoft Store or installer) and Linux (server). The app also builds from source on Linux and macOS, with fewer features tested there. The web version has been tried with Chrome. The app, its installer and the web version are in English and French, following the language of your system or browser.">Des téléchargements prêts à l'emploi existent pour Windows (Microsoft Store ou installeur) et Linux (serveur). L'application se compile aussi depuis les sources sous Linux et macOS, où moins de fonctions ont été essayées. La version web a été essayée avec Chrome. L'application, son installeur et la version web sont en français et en anglais, selon la langue du système ou du navigateur.</p></details>
-    <details><summary data-en="How does it compare to TeamSpeak or Discord?">Quelle différence avec TeamSpeak ou Discord ?</summary><p data-en="Like TeamSpeak, you run the server yourself and it is very light, but with no licence and no seat limit, and the source code is open. Like Discord, you get a modern chat with images, GIFs, video and screen sharing, but without an account and without your conversations living on someone else's servers. Zogmate is younger and has fewer features than both: no mobile apps and no bots yet.">Comme TeamSpeak, vous faites tourner le serveur vous-même et il est très léger, mais sans licence ni limite de places, et le code est ouvert. Comme Discord, vous avez un tchat moderne avec images, GIF, vidéos et partage d'écran, mais sans compte et sans que vos conversations vivent sur les serveurs de quelqu'un d'autre. Zogmate est plus jeune et moins complet que les deux : pas encore d'applications mobiles ni de bots.</p></details>
-    <details><summary data-en="How do I update?">Comment mettre à jour ?</summary><p data-en="From the Microsoft Store, there is nothing to do: the Store updates Zogmate. With the installer, the application tells you when a new version is out: click Update, it downloads the installer, installs it and restarts by itself. Your settings, friends and servers are kept.">Avec le Microsoft Store, rien à faire : il met Zogmate à jour. Avec l'installeur, l'application vous prévient quand une nouvelle version est sortie : cliquez sur Mettre à jour, elle télécharge l'installeur, l'installe et redémarre toute seule. Vos réglages, vos amis et vos serveurs sont conservés.</p></details>
-    <details><summary data-en="I found a bug or have an idea. Where do I go?">J'ai trouvé un bug ou j'ai une idée. Où aller ?</summary><p data-en="Open an issue on <a href='https://github.com/tpodgro/zogmate/issues' rel='noopener'>GitHub</a>. Contributions are welcome: every external change is reviewed before it is merged.">Ouvrez un ticket sur <a href="https://github.com/tpodgro/zogmate/issues" rel="noopener">GitHub</a>. Les contributions sont les bienvenues : toute modification extérieure est relue avant d'être fusionnée.</p></details>
+    <details><summary data-en="How does it compare to TeamSpeak or Discord?">Quelle différence avec TeamSpeak ou Discord ?</summary><p data-en="Like TeamSpeak, you run the server yourself and it is very light, but with no licence and no seat limit, and the source code is open. Like Discord, you get a modern chat with images, GIFs, video and screen sharing, but without an account and without your conversations living on someone else's servers. Zogmate is younger and has fewer features than both: no mobile apps and no bots yet.">Comme TeamSpeak, tu fais tourner le serveur toi-même et il est très léger, mais sans licence ni limite de places, et le code est ouvert. Comme Discord, tu as un tchat moderne avec images, GIF, vidéos et partage d'écran, mais sans compte et sans que tes conversations vivent sur les serveurs de quelqu'un d'autre. Zogmate est plus jeune et moins complet que les deux : pas encore d'applications mobiles ni de bots.</p></details>
+    <details><summary data-en="How do I update?">Comment mettre à jour ?</summary><p data-en="From the Microsoft Store, there is nothing to do: the Store updates Zogmate. With the installer, the application tells you when a new version is out: click Update, it downloads the installer, installs it and restarts by itself. Your settings, friends and servers are kept.">Avec le Microsoft Store, rien à faire : il met Zogmate à jour. Avec l'installeur, l'application te prévient quand une nouvelle version est sortie : clique sur Mettre à jour, elle télécharge l'installeur, l'installe et redémarre toute seule. Tes réglages, tes amis et tes serveurs sont conservés.</p></details>
+    <details><summary data-en="I found a bug or have an idea. Where do I go?">J'ai trouvé un bug ou j'ai une idée. Où aller ?</summary><p data-en="Open an issue on <a href='https://github.com/tpodgro/zogmate/issues' rel='noopener'>GitHub</a>. Contributions are welcome: every external change is reviewed before it is merged.">Ouvre un ticket sur <a href="https://github.com/tpodgro/zogmate/issues" rel="noopener">GitHub</a>. Les contributions sont les bienvenues : toute modification extérieure est relue avant d'être fusionnée.</p></details>
   </div>
 </section>
 
@@ -208,7 +276,7 @@ sudo ./deploy/install.sh</code></pre>
     <ul class="plain">
       <li data-en="<b>Built in the open.</b> Every released file, the Microsoft Store package included, is built by GitHub Actions from the public repository (<a href='https://github.com/tpodgro/zogmate/blob/main/.github/workflows/release.yml' rel='noopener'>release workflow</a>), never on a personal computer."><b>Fabriqués au grand jour.</b> Tous les fichiers publiés, paquet du Microsoft Store compris, sont fabriqués par GitHub Actions à partir du dépôt public (<a href="https://github.com/tpodgro/zogmate/blob/main/.github/workflows/release.yml" rel="noopener">workflow de publication</a>), jamais sur un poste personnel.</li>
       <li data-en="<b>Checked by Microsoft.</b> The Store version is reviewed, then signed by Microsoft before it goes online."><b>Vérifiés par Microsoft.</b> La version du Store est contrôlée, puis signée par Microsoft avant sa mise en ligne.</li>
-      <li data-en="<b>Verifiable.</b> GitHub shows the SHA-256 checksum of each file on the <a href='https://github.com/tpodgro/zogmate/releases' rel='noopener'>releases page</a>, so you can compare it with the one you downloaded."><b>Vérifiables.</b> GitHub affiche l'empreinte SHA-256 de chaque fichier sur la <a href="https://github.com/tpodgro/zogmate/releases" rel="noopener">page des versions</a> : vous pouvez la comparer à celle du fichier téléchargé.</li>
+      <li data-en="<b>Verifiable.</b> GitHub shows the SHA-256 checksum of each file on the <a href='https://github.com/tpodgro/zogmate/releases' rel='noopener'>releases page</a>, so you can compare it with the one you downloaded."><b>Vérifiables.</b> GitHub affiche l'empreinte SHA-256 de chaque fichier sur la <a href="https://github.com/tpodgro/zogmate/releases" rel="noopener">page des versions</a> : tu peux la comparer à celle du fichier que tu as téléchargé.</li>
       <li data-en="<b>Private.</b> No telemetry. The few services the app may contact, and why, are listed in <a href='https://github.com/tpodgro/zogmate/blob/main/PRIVACY.md' rel='noopener'>PRIVACY.md</a>."><b>Discrets.</b> Aucune télémétrie. Les rares services que l'application peut contacter, et pourquoi, sont listés dans <a href="https://github.com/tpodgro/zogmate/blob/main/PRIVACY.md" rel="noopener">PRIVACY.md</a>.</li>
     </ul>
     </details>
@@ -218,18 +286,21 @@ sudo ./deploy/install.sh</code></pre>
 </main>
 
 <footer>
-  <div class="wrap foot">
-    <img src="img/zogmate-sombre.svg" alt="Zogmate" height="26">
-    <p data-en="Free software under the MIT and Apache 2.0 licences.">Logiciel libre sous licences MIT et Apache 2.0.</p>
-    <nav>
-      <a href="https://github.com/tpodgro/zogmate" rel="noopener">GitHub</a>
-      <a href="https://github.com/tpodgro/zogmate/releases" rel="noopener" data-en="Releases">Versions</a>
-      <a href="https://github.com/tpodgro/zogmate/blob/main/PRIVACY.md" rel="noopener" data-en="Privacy">Confidentialité</a>
-      <a href="https://apps.microsoft.com/detail/9PPCV5705M6T" rel="noopener">Microsoft Store</a>
-    </nav>
+  <div class="wrap">
+    <img src="img/zogmate-sombre.svg" alt="Zogmate" width="1000" height="226">
+    <div class="foot">
+      <p data-en="Free software under the MIT and Apache 2.0 licences.">Logiciel libre sous licences MIT et Apache 2.0.</p>
+      <nav>
+        <a href="https://github.com/tpodgro/zogmate" rel="noopener">GitHub</a>
+        <a href="https://github.com/tpodgro/zogmate/releases" rel="noopener" data-en="Releases">Versions</a>
+        <a href="https://github.com/tpodgro/zogmate/blob/main/PRIVACY.md" rel="noopener" data-en="Privacy">Confidentialité</a>
+        <a href="https://apps.microsoft.com/detail/9PPCV5705M6T" rel="noopener">Microsoft Store</a>
+      </nav>
+    </div>
   </div>
 </footer>
 
 <script src="site.js"></script>
+<script type="module" src="flammes.js"></script>
 </body>
 </html>
