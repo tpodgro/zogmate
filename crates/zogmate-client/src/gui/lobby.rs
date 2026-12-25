@@ -236,6 +236,7 @@ struct Person {
     /// Prochain clignement, en secondes.
     blink: f32,
     shock: f32,
+    cry: Cry,
     at: Option<[f32; 3]>,
     /// Dernier état connu, pour finir de la dessiner quand elle part.
     name: String,
@@ -246,6 +247,43 @@ struct Person {
     /// Lumière du lieu à sa place, d'une image à l'autre.
     tone: Option<[f32; 3]>,
     bubble: Option<(String, Instant)>,
+}
+
+/// Reconnaît un cri : une voix très forte, ou bien plus forte que d'habitude
+/// chez cette personne, car chacun a son micro et son volume.
+struct Cry {
+    /// Force habituelle de sa voix.
+    usual: f32,
+    /// Force lissée : un claquement de doigts n'est pas un cri.
+    held: f32,
+    /// Le cri, de 0 à 1.
+    now: f32,
+}
+
+impl Default for Cry {
+    fn default() -> Self {
+        Self {
+            usual: 0.58,
+            held: 0.0,
+            now: 0.0,
+        }
+    }
+}
+
+impl Cry {
+    fn hear(&mut self, voice: Option<f32>, dt: f32) {
+        ease(&mut self.held, voice.unwrap_or(0.0), 11.0, dt);
+        let sure = (self.held - 0.82) / 0.07;
+        let rare = ((self.held - self.usual - 0.20) / 0.10).min((self.held - 0.70) / 0.06);
+        let goal = sure.max(rare).clamp(0.0, 1.0);
+        let quick = if goal > self.now { 14.0 } else { 3.2 };
+        ease(&mut self.now, goal, quick, dt);
+        // L'habitude s'apprend lentement, et presque pas pendant un cri.
+        if let Some(level) = voice.filter(|l| *l > 0.15) {
+            let slow = 0.22 * (1.0 - 0.9 * goal);
+            ease(&mut self.usual, level.clamp(0.35, 0.8), slow, dt);
+        }
+    }
 }
 
 /// Le lobby est plein : la personne n'a pas de place.
@@ -780,6 +818,7 @@ impl App {
                 lean: 0.0,
                 blink: 2.0 + chance(c.id) * 4.0,
                 shock: 0.0,
+                cry: Cry::default(),
                 at: None,
                 name: String::new(),
                 color: ORANGE,
@@ -811,6 +850,7 @@ impl App {
                 if voice.is_some() { 16.0 } else { 8.0 },
                 dt,
             );
+            p.cry.hear(voice, dt);
             if voice.is_some() {
                 p.spoke = Some(Instant::now());
             }
@@ -1042,6 +1082,7 @@ impl App {
                     life: p.life,
                     lean: p.lean,
                     shock,
+                    shout: if calm { 0.0 } else { p.cry.now },
                 },
                 mood: p.mood,
                 color,
@@ -1373,6 +1414,28 @@ mod tests {
     use super::*;
 
     /// Chaque lieu a ses places et s'ouvre à toute heure.
+    #[test]
+    fn a_shout_stands_out_from_a_voice() {
+        // (habitude, cri attendu, force)
+        let hear = |cry: &mut Cry, level: f32, seconds: f32| {
+            for i in 0..(seconds * 50.0) as i32 {
+                // Une voix monte et descend à chaque syllabe.
+                let beat = 0.88 + 0.12 * (i as f32 * 0.5).sin();
+                cry.hear(Some(level * beat), 0.02);
+            }
+            cry.now
+        };
+        for usual in [0.45, 0.6, 0.75] {
+            let mut cry = Cry::default();
+            assert!(hear(&mut cry, usual, 20.0) < 0.05, "parle : {usual}");
+            assert!(hear(&mut cry, 1.0, 0.8) > 0.6, "crie : {usual}");
+            for _ in 0..100 {
+                cry.hear(None, 0.02);
+            }
+            assert!(cry.now < 0.05, "se tait : {usual}");
+        }
+    }
+
     #[test]
     fn nobody_shares_a_seat() {
         let me = 50;

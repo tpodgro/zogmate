@@ -136,6 +136,96 @@ pub fn shape_name(shape: u8) -> &'static str {
     HAIRS.get(shape as usize).map_or("", |h| h.name)
 }
 
+/// Un œil : une boule d'encre que des paupières droites coupent.
+#[derive(Clone, Copy)]
+struct Eye {
+    /// Rayon ; à zéro, l'œil est fermé et rit.
+    r: f32,
+    /// Part cachée par la paupière du haut, puis par la joue.
+    lid: f32,
+    cheek: f32,
+    /// Au-dessus de zéro, le coin extérieur tombe : le regard est doux.
+    tilt: f32,
+    pupil: f32,
+}
+
+/// Un visage : deux yeux, une bouche au repos et ce qui le rend unique.
+struct Look {
+    name: &'static str,
+    eyes: [Eye; 2],
+    /// Demi-largeur, sourire (de -1 à 1), travers et ouverture au repos.
+    mouth: [f32; 4],
+    extra: Extra,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Extra {
+    None,
+    Blush,
+    Fangs,
+    Tongue,
+    /// Un seul œil, au milieu.
+    One,
+}
+
+const fn eye(r: f32, lid: f32, cheek: f32, tilt: f32, pupil: f32) -> Eye {
+    Eye {
+        r,
+        lid,
+        cheek,
+        tilt,
+        pupil,
+    }
+}
+
+const fn look(name: &'static str, eyes: [Eye; 2], mouth: [f32; 4], extra: Extra) -> Look {
+    Look {
+        name,
+        eyes,
+        mouth,
+        extra,
+    }
+}
+
+const LAUGH: Eye = eye(0.0, 0.0, 0.0, 0.0, 0.0);
+const ROUND: Eye = eye(42.0, 0.0, 0.0, 0.0, 20.0);
+const SLY: Eye = eye(44.0, 0.28, 0.18, 2.0, 19.0);
+const SHY: Eye = eye(39.0, 0.0, 0.0, 0.0, 23.0);
+const WOW: Eye = eye(45.0, 0.0, 0.0, 0.0, 14.0);
+const COOL: Eye = eye(46.0, 0.37, 0.0, -5.0, 22.0);
+const BITE: Eye = eye(43.0, 0.12, 0.0, 0.0, 18.0);
+const DREAM: Eye = eye(43.0, 0.36, 0.0, 6.0, 20.0);
+const GRUMPY: Eye = eye(43.0, 0.30, 0.0, -11.0, 18.0);
+
+/// Les visages au choix, dans l'ordre de `zogmate_proto::FACES`.
+const LOOKS: [Look; 11] = [
+    look("Joyeux", [ROUND; 2], [36.0, 1.0, 0.0, 0.0], Extra::None),
+    look("Rieur", [LAUGH; 2], [40.0, 0.9, 0.0, 0.55], Extra::None),
+    look("Malicieux", [SLY; 2], [34.0, 0.7, 1.0, 0.0], Extra::None),
+    look("Timide", [SHY; 2], [15.0, 0.9, 0.0, 0.0], Extra::Blush),
+    look("Étonné", [WOW; 2], [13.0, 0.0, 0.0, 0.5], Extra::None),
+    look("Blasé", [COOL; 2], [26.0, 0.1, 0.7, 0.0], Extra::None),
+    look(
+        "Taquin",
+        [ROUND, LAUGH],
+        [34.0, 0.9, 0.0, 0.0],
+        Extra::Tongue,
+    ),
+    look("Cyclope", [ROUND; 2], [32.0, 0.9, 0.0, 0.0], Extra::One),
+    look("Croqueur", [BITE; 2], [42.0, 0.8, 0.0, 0.0], Extra::Fangs),
+    look("Rêveur", [DREAM; 2], [20.0, 0.8, 0.0, 0.0], Extra::None),
+    look("Grognon", [GRUMPY; 2], [28.0, -0.8, 0.0, 0.0], Extra::None),
+];
+
+/// Ceux qu'une identité peut donner d'office : les plus gais.
+const GIVEN: [u8; 10] = [1, 2, 3, 4, 5, 7, 9, 10, 1, 7];
+
+/// Nom d'un visage, de 1 à `FACES`.
+pub fn face_name(face: u8) -> &'static str {
+    let at = usize::from(face).checked_sub(1);
+    at.and_then(|i| LOOKS.get(i)).map_or("", |l| l.name)
+}
+
 /// La flamme d'une personne : sa coiffure, retouchée par son identité.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Form {
@@ -144,9 +234,16 @@ pub struct Form {
     phase: f32,
     locks: Vec<Lock>,
     dips: Vec<[f32; 2]>,
+    /// Son visage, de 1 à `FACES`.
+    face: u8,
 }
 
 impl Form {
+    /// Visage de cette flamme, de 1 à `FACES`.
+    pub fn face(&self) -> u8 {
+        self.face
+    }
+
     /// Silhouette que donne une identité quand on n'en a pas choisi.
     pub fn natural(key: &str) -> u8 {
         let locks = Self::new(key, 0).locks;
@@ -157,9 +254,11 @@ impl Form {
         found.map_or(1, |i| i as u8 + 1)
     }
 
-    /// Une même clé donne toujours la même flamme. `shape` vaut zéro quand la
-    /// personne n'a pas choisi sa silhouette.
+    /// Une même clé donne toujours la même flamme. `shape` porte la silhouette
+    /// et le visage (voir `zogmate_proto::SHAPES`) ; zéro, pour l'un ou l'autre,
+    /// quand la personne n'a pas choisi.
     pub fn new(key: &str, shape: u8) -> Self {
+        let (shape, face) = zogmate_proto::split_shape(shape);
         let mut h = 2166136261u32;
         for c in key.chars() {
             h = (h ^ c as u32).wrapping_mul(16777619);
@@ -186,12 +285,19 @@ impl Form {
         let locks = locks.collect();
         let dips = hair.dips.iter();
         let dips = dips.map(|&[x, y]| [around(x, 6.0), around(y, 10.0)]);
+        let dips = dips.collect();
+        let face = if (1..=LOOKS.len()).contains(&usize::from(face)) {
+            face
+        } else {
+            GIVEN[(next() * GIVEN.len() as f32) as usize % GIVEN.len()]
+        };
         Self {
             wide,
             mirror,
             phase,
             locks,
-            dips: dips.collect(),
+            dips,
+            face,
         }
     }
 }
@@ -202,7 +308,7 @@ pub enum Mood {
     #[default]
     Calm,
     Talking,
-    /// Micro coupé : paupières closes, mèches basses.
+    /// Micro coupé : une croix sur la bouche, mèches un peu plus basses.
     Mute,
     /// Son coupé : yeux serrés, mèches rabattues.
     Deaf,
@@ -228,7 +334,7 @@ impl Pose {
     pub fn of(mood: Mood) -> Self {
         let (tall, others, fold, sag, lively) = match mood {
             Mood::Calm | Mood::Talking => (1.0, 1.0, 0.0, 0.0, 1.0),
-            Mood::Mute => (0.5, 0.26, 0.1, 0.04, 0.45),
+            Mood::Mute => (0.8, 0.66, 0.05, 0.02, 0.7),
             Mood::Deaf => (0.62, 0.62, 1.0, 0.03, 0.3),
             Mood::Away => (0.42, 0.0, 0.9, 0.13, 0.5),
         };
@@ -273,6 +379,8 @@ pub struct Now {
     pub lean: f32,
     /// Mèches hérissées par un poke.
     pub shock: f32,
+    /// Il crie, de 0 à 1 : la flamme grandit et tremble, la bouche s'ouvre.
+    pub shout: f32,
 }
 
 impl Default for Now {
@@ -284,6 +392,7 @@ impl Default for Now {
             life: 1.0,
             lean: 0.0,
             shock: 0.0,
+            shout: 0.0,
         }
     }
 }
@@ -323,8 +432,12 @@ fn trace(a: &Form, now: Now) -> Vec<Curve> {
         pose: p,
         lean,
         shock,
+        shout,
         ..
     } = now;
+    // Un cri pousse la voix au-delà de son maximum, et hérisse les mèches.
+    let l = l + shout * 0.45;
+    let shock = shock + shout * (0.55 + 0.35 * (t * 21.0).sin());
     let v = cl(now.life);
     let body = 1.0 - (1.0 - cl(v / 0.62)).powi(2);
     let on = cl(t);
@@ -815,7 +928,11 @@ pub struct Flame<'a> {
 
 impl Flame<'_> {
     pub fn mesh(&self, mesh: &mut Mesh, at: Pos2, size: f32, pixel: f32) {
-        let u = size / 400.0;
+        let shout = self.now.shout;
+        let u = size / 400.0 * (1.0 + 0.38 * shout);
+        let t = self.now.t;
+        let shake = vec2((t * 53.0).sin() + (t * 31.0).sin() * 0.6, 0.0);
+        let at = at + shake * shout * 7.0 * u;
         let place = |p: Pos2| at + vec2((p.x - 200.0) * u, (p.y - BASE) * u);
         let feather = pixel * 0.6;
         // Assez de points pour la taille, pas plus.
@@ -855,102 +972,266 @@ impl Flame<'_> {
         feather: f32,
         open: f32,
     ) {
-        let Gaze { x, y, aim, blink } = self.gaze;
-        let ink = INK.gamma_multiply(open);
-        let white = Color32::WHITE.gamma_multiply(open);
-        let calm = self.mood == Mood::Calm;
-        let talking = self.mood == Mood::Talking;
-        let grown = if talking {
-            0.86 + self.now.level * 0.3
-        } else {
-            1.0
-        } * open;
-        let shut = if blink && (calm || talking) {
-            0.12
-        } else {
-            1.0
-        };
-        let pivot = if calm { 234.0 } else { 258.0 };
-        // Le corps affaissé emporte le visage avec lui.
-        let moved = vec2(x * aim * 16.0, -aim * 24.0 + self.now.pose.sag * 150.0);
-        let set = |p: Pos2| {
-            place(pos2(
-                200.0 + (p.x - 200.0) * grown + moved.x,
-                pivot + (p.y - pivot) * grown * shut + moved.y,
-            ))
-        };
-        let look = vec2(
-            x * (17.0 + aim * 4.0),
-            y * if calm { 5.0 } else { 14.0 + aim * 9.0 },
-        );
-        for s in [-1.0, 1.0] {
-            let c = 200.0 + s * 62.0;
-            let disc = |r: f32, o: egui::Vec2| -> Vec<Pos2> {
-                let n = ((r * u * 3.0) as usize).clamp(10, 40);
-                let at = |i| i as f32 / n as f32 * TAU;
-                (0..n)
-                    .map(|i| {
-                        let (sin, cos) = at(i).sin_cos();
-                        set(pos2(c + cos * r, 258.0 + sin * r) + o)
-                    })
-                    .collect()
+        let tongue = Color32::from_rgb(0xff, 0x6f, 0x61);
+        let blush = Color32::from_rgb(0xff, 0x4a, 0x5e);
+        let grown = |p: &Pos2| place(pos2(200.0, 270.0).lerp(*p, open));
+        for part in features(self.form, self.mood, self.now, self.gaze) {
+            let color = match part.tint {
+                Tint::Ink => INK,
+                Tint::White => Color32::WHITE,
+                Tint::Tongue => tongue,
+                Tint::Blush => blush.gamma_multiply(0.38),
             };
-            let mut line = |points: &[Pos2]| {
-                let points: Vec<Pos2> = points.iter().map(|p| set(*p)).collect();
-                stroke(mesh, &points, 17.0 * u * open, ink, feather);
-            };
-            match self.mood {
-                Mood::Mute => line(&[pos2(c - 46.0, 263.0), pos2(c + 46.0, 263.0)]),
-                Mood::Away => {
-                    let arc = |i: usize| {
-                        let t = i as f32 / 10.0;
-                        pos2(c - 46.0 + 92.0 * t, 262.0 + 88.0 * t * (1.0 - t))
-                    };
-                    line(&(0..=10).map(arc).collect::<Vec<_>>());
-                }
-                Mood::Deaf => {
-                    let (from, tip) = if s < 0.0 {
-                        (104.0, 162.0)
-                    } else {
-                        (296.0, 238.0)
-                    };
-                    line(&[pos2(from, 236.0), pos2(tip, 262.0), pos2(from, 288.0)]);
-                }
-                Mood::Talking => {
-                    fill(mesh, &disc(46.0, vec2(0.0, 0.0)), ink, feather);
-                    fill(mesh, &disc(23.0, look), white, feather);
-                }
-                Mood::Calm => {
-                    // Une demi-lune, un peu penchée vers l'extérieur.
-                    let tilt = -s * 5.0;
-                    let bowl = |w: f32, top: f32, deep: f32, tilt: f32, o: egui::Vec2| {
-                        let (l, r) = (pos2(c - w, top - tilt), pos2(c + w, top + tilt));
-                        let mut pts = vec![l, r];
-                        for i in 1..14 {
-                            let t = i as f32 / 14.0;
-                            let v = 1.0 - t;
-                            let a = pos2(c + w, deep);
-                            let b = pos2(c - w, deep);
-                            let k = [v * v * v, 3.0 * v * v * t, 3.0 * v * t * t, t * t * t];
-                            pts.push(pos2(
-                                r.x * k[0] + a.x * k[1] + b.x * k[2] + l.x * k[3],
-                                r.y * k[0] + a.y * k[1] + b.y * k[2] + l.y * k[3],
-                            ));
-                        }
-                        pts.iter().map(|p| set(*p + o)).collect::<Vec<_>>()
-                    };
-                    let whole = bowl(46.0, 234.0, 307.6, tilt, vec2(0.0, 0.0));
-                    fill(mesh, &whole, ink, feather);
-                    fill(
-                        mesh,
-                        &bowl(23.0, 232.0, 282.0, tilt * 0.5, look),
-                        white,
-                        feather,
-                    );
-                }
+            let color = color.gamma_multiply(open);
+            let points: Vec<Pos2> = part.points.iter().map(grown).collect();
+            if part.width > 0.0 {
+                stroke(mesh, &points, part.width * u * open, color, feather);
+            } else {
+                fill(mesh, &points, color, feather);
             }
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Tint {
+    Ink,
+    White,
+    Tongue,
+    Blush,
+}
+
+/// Un morceau de visage : une forme pleine, ou un trait si `width` compte.
+struct Part {
+    tint: Tint,
+    points: Vec<Pos2>,
+    width: f32,
+}
+
+/// Le visage d'un instant, dans le repère de la flamme. Le client web dessine
+/// exactement le même (`flameFace` dans `lobby.js`).
+fn features(form: &Form, mood: Mood, now: Now, gaze: Gaze) -> Vec<Part> {
+    let look = &LOOKS[usize::from(form.face).clamp(1, LOOKS.len()) - 1];
+    let Gaze { x, y, aim, blink } = gaze;
+    let (t, talking) = (now.t, mood == Mood::Talking);
+    let shout = if talking { now.shout } else { 0.0 };
+    let level = if talking { cl(now.level) } else { 0.0 };
+    // Le corps affaissé emporte le visage avec lui.
+    let moved = vec2(x * aim * 16.0, -aim * 18.0 + now.pose.sag * 150.0);
+    let mut parts = Vec::new();
+    let mut add = |tint, width, points: Vec<Pos2>| {
+        let points = points.into_iter().map(|p| p + moved).collect();
+        parts.push(Part {
+            tint,
+            points,
+            width,
+        });
+    };
+    let one = look.extra == Extra::One;
+    let high = 246.0 - 14.0 * shout;
+    let arc = |c: f32, w: f32, from: f32, by: f32| -> Vec<Pos2> {
+        let at = |i: i32| {
+            let k = i as f32 / 10.0;
+            pos2(c - w + 2.0 * w * k, from + 4.0 * by * k * (1.0 - k))
+        };
+        (0..=10).map(at).collect()
+    };
+    for (i, s) in [-1.0f32, 1.0].into_iter().enumerate() {
+        if one && i == 1 {
+            break;
+        }
+        let c = if one { 200.0 } else { 200.0 + s * 62.0 };
+        let mut e = look.eyes[i];
+        if one {
+            e.r = 56.0;
+            e.pupil = 26.0;
+        }
+        match mood {
+            Mood::Away => add(Tint::Ink, 15.0, arc(c, 40.0, high + 6.0, 20.0)),
+            Mood::Deaf => {
+                let (from, tip) = (c + s * 34.0, c - s * 24.0);
+                let line = [
+                    pos2(from, high - 24.0),
+                    pos2(tip, high),
+                    pos2(from, high + 24.0),
+                ];
+                add(Tint::Ink, 16.0, line.to_vec());
+            }
+            _ if e.r == 0.0 => {
+                // Un œil qui rit : fermé, en arc ; il se plisse quand il crie.
+                add(
+                    Tint::Ink,
+                    16.0,
+                    arc(c, 36.0, high + 12.0, -26.0 - 10.0 * shout),
+                );
+            }
+            _ => {
+                let wide = if talking { 0.45 - 0.2 * level } else { 1.0 } * (1.0 - shout);
+                let r = e.r * (1.0 + 0.05 * level + 0.10 * shout);
+                let shut = if blink { 0.12 } else { 1.0 };
+                let (lid, cheek) = (e.lid * wide, e.cheek * wide);
+                let ball = |r: f32, o: egui::Vec2, edge: f32| -> Vec<Pos2> {
+                    let whole = e.r * (1.0 + 0.05 * level + 0.10 * shout);
+                    (0..28)
+                        .map(|i| {
+                            let (sin, cos) = (i as f32 / 28.0 * TAU).sin_cos();
+                            let (px, py) = (o.x + cos * r, o.y + sin * r);
+                            let top = -whole + 2.0 * whole * lid + e.tilt * wide * px / whole * s;
+                            let low = whole - 2.0 * whole * cheek;
+                            let py = if lid > 0.0 { py.max(top + edge) } else { py };
+                            let py = if cheek > 0.0 { py.min(low - edge) } else { py };
+                            pos2(c + px, high + py * shut)
+                        })
+                        .collect()
+                };
+                add(Tint::Ink, 0.0, ball(r, vec2(0.0, 0.0), 0.0));
+                let pupil = e.pupil * (1.0 - 0.45 * shout);
+                let far = (r - pupil - 5.0).max(0.0);
+                let tremble = vec2((t * 41.0).sin(), (t * 37.0).cos()) * 3.0 * shout;
+                let lid_down = r * lid * 0.9 - r * cheek * 0.9;
+                let to = vec2(x * far, y * far * (1.0 - lid - cheek) + lid_down) + tremble;
+                let edge = if blink { 60.0 } else { 0.0 };
+                add(Tint::White, 0.0, ball(pupil, to, edge));
+            }
+        }
+    }
+    if look.extra == Extra::Blush && mood != Mood::Away {
+        for s in [-1.0, 1.0] {
+            let c = pos2(200.0 + s * 98.0, 298.0);
+            let at = |i: i32| {
+                let (sin, cos) = (i as f32 / 20.0 * TAU).sin_cos();
+                c + vec2(cos * 20.0, sin * 12.0)
+            };
+            add(Tint::Blush, 0.0, (0..20).map(at).collect());
+        }
+    }
+
+    // La bouche.
+    let [w, smile, skew, rest] = look.mouth;
+    let my = if one { 320.0 } else { 313.0 };
+    // Un petit sourire reste un sourire, pas un V.
+    let smile = smile * (w / 32.0).min(1.0);
+    match mood {
+        Mood::Mute => {
+            // Une petite croix : bouche fermée, sans avoir l'air triste.
+            for s in [-1.0, 1.0] {
+                let cross = vec![
+                    pos2(200.0 - s * 13.0, my - 8.0),
+                    pos2(200.0 + s * 13.0, my + 18.0),
+                ];
+                add(Tint::Ink, 10.0, cross);
+            }
+            return parts;
+        }
+        Mood::Deaf => {
+            let at = |i: i32| {
+                let k = i as f32 / 16.0;
+                pos2(
+                    168.0 + 64.0 * k,
+                    my + 5.0 + 6.0 * (k * TAU * 1.5 + t * 3.0).sin(),
+                )
+            };
+            add(Tint::Ink, 10.0, (0..=16).map(at).collect());
+            return parts;
+        }
+        _ => {}
+    }
+    // Une voix ne fait pas que s'ouvrir : elle s'arrondit et s'étire aussi.
+    let beat = 0.5 + 0.5 * (t * 13.0 + form.phase).sin();
+    let vowel = 0.5 + 0.5 * (t * 5.3 + form.phase * 2.0).sin();
+    let spoken = if talking {
+        0.16 + level.powf(0.8) * (0.42 + 0.5 * beat)
+    } else {
+        0.0
+    };
+    let (w, smile, skew, open) = if mood == Mood::Away {
+        let breath = 0.5 + 0.5 * (t * 1.6).sin();
+        (8.0 + 3.0 * breath, 0.0, 0.0, 0.28 + 0.16 * breath)
+    } else if talking {
+        let w = lerp(w.max(26.0), 42.0, 0.5) * (1.0 - 0.38 * vowel * level);
+        (
+            lerp(w, 60.0, shout),
+            lerp(smile * 0.8, 0.35, shout),
+            skew * (1.0 - shout),
+            spoken.max(rest * 0.6),
+        )
+    } else {
+        (w, smile, skew, rest)
+    };
+    let tall = lerp(open * 54.0, 66.0 + 6.0 * (t * 27.0).sin(), shout);
+    let tall = if one { tall * 0.8 } else { tall };
+    let my = my - 6.0 * shout;
+    let middle =
+        |k: f32| my + smile * (9.0 - 20.0 * k * k) + skew * k * -7.0 + (1.0 - k.abs()) * 0.5;
+    let line = |f: &dyn Fn(f32) -> f32, w: f32, back: bool| -> Vec<Pos2> {
+        (0..=16)
+            .map(|i| {
+                let k = i as f32 / 8.0 - 1.0;
+                let k = if back { -k } else { k };
+                pos2(200.0 + k * w, f(k))
+            })
+            .collect()
+    };
+    if tall < 5.0 {
+        if look.extra == Extra::Tongue {
+            let c = 200.0 + w * 0.35;
+            let top = middle(0.35);
+            let mut lick = vec![pos2(c - 13.0, top), pos2(c + 13.0, top)];
+            lick.extend((0..=10).map(|i| {
+                let (sin, cos) = (i as f32 / 10.0 * PI).sin_cos();
+                pos2(c + cos * 13.0, top + 9.0 + sin * 13.0)
+            }));
+            add(Tint::Tongue, 0.0, lick);
+        }
+        add(Tint::Ink, 10.0, line(&middle, w, false));
+        if look.extra == Extra::Fangs {
+            for k in [-0.55, 0.55] {
+                let (x, y) = (200.0 + k * w, middle(k) + 2.0);
+                add(
+                    Tint::White,
+                    0.0,
+                    vec![pos2(x - 7.5, y), pos2(x + 7.5, y), pos2(x, y + 17.0)],
+                );
+            }
+        }
+        return parts;
+    }
+    let bulge = |k: f32| (1.0 - k * k).max(0.0).sqrt();
+    let part = 0.42 - 0.27 * smile.max(0.0);
+    let top = |k: f32| middle(k) - tall * part * bulge(k);
+    let low = |k: f32| middle(k) + tall * (1.0 - part) * bulge(k);
+    let mut lips = line(&top, w + 5.0, false);
+    lips.extend(line(&low, w + 5.0, true).into_iter().skip(1).take(15));
+    add(Tint::Ink, 0.0, lips);
+    if mood == Mood::Away || tall < 16.0 {
+        return parts;
+    }
+    // La langue, posée au fond.
+    let deep = |k: f32| low(k * 0.74) - 4.5;
+    let back = |k: f32| (deep(0.0) - tall * 0.36 * bulge(k)).max(top(k * 0.74) + 4.0);
+    let mut inside = line(&|k| back(k).min(deep(k)), w * 0.74, false);
+    inside.extend(line(&deep, w * 0.74, true).into_iter().skip(1).take(15));
+    add(Tint::Tongue, 0.0, inside);
+    // Les dents : deux crocs, ou une rangée quand la bouche est grande.
+    if look.extra == Extra::Fangs {
+        for k in [-0.5, 0.5] {
+            let (x, y) = (200.0 + k * w, top(k) + 3.0);
+            let h = (tall * 0.36).min(20.0);
+            add(
+                Tint::White,
+                0.0,
+                vec![pos2(x - 8.0, y), pos2(x + 8.0, y), pos2(x, y + h)],
+            );
+        }
+    } else if tall > 30.0 {
+        let h = ((tall - 30.0) * 0.5).min(13.0);
+        let row = |k: f32| top(k * 0.8) + 4.5;
+        let mut teeth = line(&row, w * 0.8, false);
+        let under = |k: f32| row(k) + h * bulge(k).powf(0.5);
+        teeth.extend(line(&under, w * 0.8, true).into_iter().skip(1).take(15));
+        add(Tint::White, 0.0, teeth);
+    }
+    parts
 }
 
 /// Un trait à bouts ronds.
@@ -1110,6 +1391,78 @@ mod tests {
         assert_eq!(Form::new("abc", 3), Form::new("abc", 3));
         assert_ne!(Form::new("abc", 3), Form::new("abd", 3));
         assert_ne!(Form::new("abc", 3), Form::new("abc", 4));
+    }
+
+    /// Chaque visage se dessine sans point perdu, à toute humeur et à tout
+    /// volume, et reste sur le corps.
+    #[test]
+    fn every_face_holds_on_its_flame() {
+        assert_eq!(LOOKS.len(), usize::from(zogmate_proto::FACES));
+        let moods = [
+            Mood::Calm,
+            Mood::Talking,
+            Mood::Mute,
+            Mood::Deaf,
+            Mood::Away,
+        ];
+        for face in 1..=zogmate_proto::FACES {
+            let form = Form::new("abc", zogmate_proto::join_shape(3, face));
+            assert_eq!(form.face(), face);
+            assert!(!face_name(face).is_empty());
+            for (mood, step) in moods.into_iter().flat_map(|m| (0..30).map(move |i| (m, i))) {
+                let part = step as f32 / 29.0;
+                let now = Now {
+                    t: step as f32 * 0.21,
+                    level: part,
+                    shout: (part * 2.0 - 1.0).max(0.0),
+                    pose: Pose::of(mood),
+                    ..Default::default()
+                };
+                let gaze = Gaze {
+                    x: part * 2.0 - 1.0,
+                    y: 1.0 - part * 2.0,
+                    aim: 0.0,
+                    blink: step % 7 == 0,
+                };
+                let parts = features(&form, mood, now, gaze);
+                assert!(parts.len() >= 2, "{face} {mood:?}");
+                let low = now.pose.sag * 150.0;
+                for p in parts.iter().flat_map(|p| &p.points) {
+                    let inside =
+                        (75.0..=325.0).contains(&p.x) && (165.0..=366.0 + low).contains(&p.y);
+                    assert!(inside, "{face} {mood:?} {step} : {p:?}");
+                }
+            }
+        }
+    }
+
+    /// Qui crie voit sa flamme grandir pour de bon.
+    #[test]
+    fn a_shout_makes_the_flame_bigger() {
+        let form = Form::new("abc", 1);
+        let tall = |shout: f32| {
+            let size = |i: i32| {
+                let flame = Flame {
+                    form: &form,
+                    now: Now {
+                        t: i as f32 * 0.13,
+                        level: 1.0,
+                        shout,
+                        ..Default::default()
+                    },
+                    mood: Mood::Talking,
+                    color: Color32::WHITE,
+                    gaze: Gaze::default(),
+                    back: false,
+                    light: None,
+                };
+                let mut mesh = Mesh::default();
+                flame.mesh(&mut mesh, Pos2::ZERO, 200.0, 1.0);
+                -(mesh.vertices.iter()).map(|v| v.pos.y).fold(0.0, f32::min)
+            };
+            (1..30).map(size).sum::<f32>() / 29.0
+        };
+        assert!(tall(1.0) > tall(0.0) * 1.4);
     }
 
     /// Une voix fait vraiment changer le contour, et la pose fixe ne bouge pas.

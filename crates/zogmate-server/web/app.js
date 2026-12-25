@@ -1006,6 +1006,8 @@ function onWelcome(v) {
   S.canSearch = v.protocol >= 20;
   // Avant le protocole 22, couper le son y coupe aussi le micro.
   S.deafMutes = v.protocol < 22;
+  // Le visage au choix est venu avec le protocole 23.
+  S.faces = v.protocol >= 23;
   $('btn-find').hidden = !S.canSearch;
   S.older = new Map(); S.find = { text: '', here: false, sent: null, results: [], more: false };
   S.serverName = v.server_name;
@@ -5236,9 +5238,10 @@ function sendLook() {
   if (['name', 'badge'].every((k) => (known[k] ?? null) === color) && (known.mark || '') === mine.mark) return;
   send({ SetLook: { name: color, badge: color, mark: mine.mark } });
 }
-// Ma silhouette, si le serveur les connaît et n'a pas déjà la mienne.
+// Ma silhouette et mon visage, si le serveur les connaît et n'a pas déjà les
+// miens. Un serveur d'avant refuserait le visage : il reçoit la silhouette.
 function sendShape() {
-  const me = S.clients.get(S.me), mine = store.get('shape', null);
+  const me = S.clients.get(S.me), choice = store.get('shape', null), mine = choice === null || S.faces ? choice : splitShape(choice)[0];
   if (S.shapes && me && mine != null && shapeOf(me.identity) !== mine) send({ SetShape: mine });
 }
 $('me-avatar').onclick = () => { const me = S.clients.get(S.me); if (me) showCard(me.identity, me.nickname, $('me-avatar')); };

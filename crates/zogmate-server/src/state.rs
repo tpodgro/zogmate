@@ -891,9 +891,10 @@ impl Server {
         Ok(())
     }
 
-    /// Change ma silhouette.
+    /// Change ma silhouette et mon visage.
     pub fn set_shape(&self, id: ClientId, shape: u8) -> Res {
-        if shape > zogmate_proto::SHAPES {
+        let (body, face) = zogmate_proto::split_shape(shape);
+        if body > zogmate_proto::SHAPES || face > zogmate_proto::FACES {
             return Err("cette silhouette n'existe pas".into());
         }
         let mut st = self.lock();

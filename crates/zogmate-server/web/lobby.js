@@ -25,11 +25,11 @@ const HAIRS = [
   { name: 'Braise', wide: 1.08, locks: [[140, 60, -38, 28, 13], [244, 84, 20, 30, 12]], dips: [[204, 110]] },
 ];
 
-// La flamme de quelqu'un : une même clé donne toujours la même. `shape` vaut
-// zéro quand la personne n'a pas choisi sa silhouette.
+// La flamme de quelqu'un : une même clé donne toujours la même. `choice` porte
+// la silhouette et le visage, zéro pour ce que la personne n'a pas choisi.
 const FORMS = new Map();
-function flameForm(key, shape = 0) {
-  const id = shape + '|' + key;
+function flameForm(key, choice = 0) {
+  const id = choice + '|' + key, [shape, wanted] = splitShape(choice);
   const known = FORMS.get(id);
   if (known) return known;
   let h = 2166136261;
@@ -41,6 +41,7 @@ function flameForm(key, shape = 0) {
   const wide = hair.wide * (1 + (next() - 0.5) * 0.05), mirror = next() < 0.5, phase = next() * TAU;
   const locks = hair.locks.map(([x, y, a, o, r]) => [around(x, 14), around(y, 20), around(a, 12), o, r]);
   const form = { shape: HAIRS.indexOf(hair), wide, mirror, phase, locks, dips: hair.dips.map(([x, y]) => [around(x, 6), around(y, 10)]) };
+  form.face = wanted >= 1 && wanted <= FACES.length ? wanted : GIVEN[Math.floor(next() * GIVEN.length) % GIVEN.length];
   if (FORMS.size > 600) FORMS.clear();
   FORMS.set(id, form);
   return form;
@@ -50,13 +51,15 @@ function flameForm(key, shape = 0) {
 // `fold` : les bouts retombent ; `sag` : le corps s'étale ; `lively` : le repos.
 const POSES = {
   calm: { tall: 1, others: 1, fold: 0, sag: 0, lively: 1 },
-  mute: { tall: 0.5, others: 0.26, fold: 0.1, sag: 0.04, lively: 0.45 },
+  mute: { tall: 0.8, others: 0.66, fold: 0.05, sag: 0.02, lively: 0.7 },
   deaf: { tall: 0.62, others: 0.62, fold: 1, sag: 0.03, lively: 0.3 },
   away: { tall: 0.42, others: 0, fold: 0.9, sag: 0.13, lively: 0.5 },
 };
 POSES.talking = POSES.calm;
 
-function flameCurves(A, { t = 0, level: l = 0, pose: P = POSES.calm, life = 1, lean = 0, shock = 0 } = {}) {
+function flameCurves(A, { t = 0, level = 0, pose: P = POSES.calm, life = 1, lean = 0, shock: jolt = 0, shout = 0 } = {}) {
+  // Un cri pousse la voix au-delà de son maximum, et hérisse les mèches.
+  const l = level + shout * 0.45, shock = jolt + shout * (0.55 + 0.35 * Math.sin(t * 21));
   const n = A.locks.length, v = clamp(life), body = 1 - (1 - clamp(v / 0.62)) ** 2, on = clamp(t), wake = on * P.lively, out = [];
   // L'onde qui monte de la base vers les pointes : lente au repos, rapide avec la voix.
   const wave = (y, q) => wake * (0.62 * Math.sin(t * 2.3 + y * 0.017 + q + A.phase) + 0.38 * Math.sin(t * 3.7 + y * 0.029 + q * 1.7)) + on * l * 1.25 * Math.sin(t * 9.4 + y * 0.024 + q * 1.3 + A.phase);
@@ -118,26 +121,90 @@ function flameCurves(A, { t = 0, level: l = 0, pose: P = POSES.calm, life = 1, l
 }
 const flamePath = (form, now) => flameCurves(form, now).map((c) => `M${c[0].map((n) => n.toFixed(1)).join(' ')}` + c.slice(1).map((s) => 'C' + s.flat().map((n) => n.toFixed(1)).join(' ')).join('') + 'z').join('');
 
-// Le visage : ce qui est plein, ce qui est un trait, et le blanc de l'œil.
-function flameFace(mood, { x = 0, y = 0, aim = 0, blink = false } = {}, level = 0, open = 1, sag = 0) {
-  const calm = mood === 'calm', talking = mood === 'talking';
-  const grown = (talking ? 0.86 + level * 0.3 : 1) * open, shut = blink && (calm || talking) ? 0.12 : 1, pivot = calm ? 234 : 258;
-  const mx = x * aim * 16, my = -aim * 24 + sag * 150;
-  const at = (px, py) => `${(200 + (px - 200) * grown + mx).toFixed(1)} ${(pivot + (py - pivot) * grown * shut + my).toFixed(1)}`;
-  const lx = x * (17 + aim * 4), ly = y * (calm ? 5 : 14 + aim * 9);
-  const round = (c, r, ox, oy) => `M${at(c - r + ox, 258 + oy)}A${(r * grown).toFixed(1)} ${(r * grown * shut).toFixed(1)} 0 0 1 ${at(c + r + ox, 258 + oy)}A${(r * grown).toFixed(1)} ${(r * grown * shut).toFixed(1)} 0 0 1 ${at(c - r + ox, 258 + oy)}z`;
-  const bowl = (c, w, high, deep, tilt, ox, oy) => `M${at(c - w + ox, high - tilt + oy)}L${at(c + w + ox, high + tilt + oy)}C${at(c + w + ox, deep + oy)} ${at(c - w + ox, deep + oy)} ${at(c - w + ox, high - tilt + oy)}z`;
-  let ink = '', line = '', white = '';
-  for (const s of [-1, 1]) {
-    const c = 200 + s * 62;
-    if (mood === 'mute') line += `M${at(c - 46, 263)}L${at(c + 46, 263)}`;
-    else if (mood === 'away') line += `M${at(c - 46, 262)}Q${at(c, 306)} ${at(c + 46, 262)}`;
-    else if (mood === 'deaf') { const [from, tip] = s < 0 ? [104, 162] : [296, 238]; line += `M${at(from, 236)}L${at(tip, 262)}L${at(from, 288)}`; }
-    else if (talking) { ink += round(c, 46, 0, 0); white += round(c, 23, lx, ly); }
-    else { ink += bowl(c, 46, 234, 307.6, -s * 5, 0, 0); white += bowl(c, 23, 232, 282, -s * 2.5, lx, ly); }
+// Les visages, comme dans `flame.rs`. Un œil : rayon (0 : il rit, fermé), part
+// cachée par la paupière puis par la joue, pente, pupille. La bouche :
+// demi-largeur, sourire, travers, ouverture au repos.
+const E_LAUGH = [0, 0, 0, 0, 0], E_ROUND = [42, 0, 0, 0, 20], E_SLY = [44, 0.28, 0.18, 2, 19], E_SHY = [39, 0, 0, 0, 23], E_WOW = [45, 0, 0, 0, 14], E_COOL = [46, 0.37, 0, -5, 22], E_BITE = [43, 0.12, 0, 0, 18], E_DREAM = [43, 0.36, 0, 6, 20], E_GRUMPY = [43, 0.3, 0, -11, 18];
+const FACES = [
+  { name: 'Joyeux', eyes: [E_ROUND, E_ROUND], mouth: [36, 1, 0, 0] },
+  { name: 'Rieur', eyes: [E_LAUGH, E_LAUGH], mouth: [40, 0.9, 0, 0.55] },
+  { name: 'Malicieux', eyes: [E_SLY, E_SLY], mouth: [34, 0.7, 1, 0] },
+  { name: 'Timide', eyes: [E_SHY, E_SHY], mouth: [15, 0.9, 0, 0], extra: 'blush' },
+  { name: 'Étonné', eyes: [E_WOW, E_WOW], mouth: [13, 0, 0, 0.5] },
+  { name: 'Blasé', eyes: [E_COOL, E_COOL], mouth: [26, 0.1, 0.7, 0] },
+  { name: 'Taquin', eyes: [E_ROUND, E_LAUGH], mouth: [34, 0.9, 0, 0], extra: 'tongue' },
+  { name: 'Cyclope', eyes: [[56, 0, 0, 0, 26]], mouth: [32, 0.9, 0, 0], extra: 'one' },
+  { name: 'Croqueur', eyes: [E_BITE, E_BITE], mouth: [42, 0.8, 0, 0], extra: 'fangs' },
+  { name: 'Rêveur', eyes: [E_DREAM, E_DREAM], mouth: [20, 0.8, 0, 0] },
+  { name: 'Grognon', eyes: [E_GRUMPY, E_GRUMPY], mouth: [28, -0.8, 0, 0] },
+];
+// Ceux qu'une identité peut donner d'office : les plus gais.
+const GIVEN = [1, 2, 3, 4, 5, 7, 9, 10, 1, 7];
+// Silhouette et visage voyagent ensemble : quatre bits chacun, zéro sans choix.
+const splitShape = (choice) => [choice & 15, choice >> 4], joinShape = (shape, face) => (shape & 15) | (face << 4);
+const TINTS = { ink: ['#141518', 1], white: ['#fff', 1], tongue: ['#ff6f61', 1], blush: ['#ff4a5e', 0.38] };
+
+// Le visage d'un instant : des formes pleines, ou des traits si `width` compte.
+function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { t = 0, level: voice = 0, shout: cry = 0, pose = POSES.calm } = {}) {
+  const look = FACES[form.face - 1], extra = look.extra, talking = mood === 'talking', shout = talking ? cry : 0, level = talking ? clamp(voice) : 0, one = extra === 'one';
+  const mx = x * aim * 16, my0 = -aim * 18 + pose.sag * 150, parts = [], span = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+  const add = (tint, width, points) => parts.push({ tint, width, d: 'M' + points.map(([a, b]) => `${(a + mx).toFixed(1)} ${(b + my0).toFixed(1)}`).join('L') + (width ? '' : 'z') });
+  const high = 246 - 14 * shout, arc = (c, w, from, by) => span(11, (i) => { const k = i / 10; return [c - w + 2 * w * k, from + 4 * by * k * (1 - k)]; });
+  look.eyes.forEach((e, i) => {
+    const s = i ? 1 : -1, c = one ? 200 : 200 + s * 62, [R, LID, CHEEK, tilt, PUPIL] = e;
+    if (mood === 'away') return add('ink', 15, arc(c, 40, high + 6, 20));
+    if (mood === 'deaf') return add('ink', 16, [[c + s * 34, high - 24], [c - s * 24, high], [c + s * 34, high + 24]]);
+    if (!R) return add('ink', 16, arc(c, 36, high + 12, -26 - 10 * shout));
+    const wide = (talking ? 0.45 - 0.2 * level : 1) * (1 - shout), r = R * (1 + 0.05 * level + 0.1 * shout), shut = blink ? 0.12 : 1, lid = LID * wide, cheek = CHEEK * wide;
+    const ball = (q, ox, oy, edge) => span(28, (n) => {
+      const a = n / 28 * TAU, px = ox + Math.cos(a) * q;
+      let py = oy + Math.sin(a) * q;
+      if (lid > 0) py = Math.max(py, -r + 2 * r * lid + tilt * wide * px / r * s + edge);
+      if (cheek > 0) py = Math.min(py, r - 2 * r * cheek - edge);
+      return [c + px, high + py * shut];
+    });
+    add('ink', 0, ball(r, 0, 0, 0));
+    const pupil = PUPIL * (1 - 0.45 * shout), far = Math.max(0, r - pupil - 5);
+    add('white', 0, ball(pupil, x * far + Math.sin(t * 41) * 3 * shout, y * far * (1 - lid - cheek) + r * lid * 0.9 - r * cheek * 0.9 + Math.cos(t * 37) * 3 * shout, blink ? 60 : 0));
+  });
+  if (extra === 'blush' && mood !== 'away') for (const s of [-1, 1]) add('blush', 0, span(20, (i) => [200 + s * 98 + Math.cos(i / 20 * TAU) * 20, 298 + Math.sin(i / 20 * TAU) * 12]));
+  // La bouche.
+  let [w, smile, skew, open] = look.mouth, my = one ? 320 : 313;
+  const rest = open;
+  // Un petit sourire reste un sourire, pas un V.
+  smile *= Math.min(1, w / 32);
+  if (mood === 'mute') { for (const s of [-1, 1]) add('ink', 10, [[200 - s * 13, my - 8], [200 + s * 13, my + 18]]); return parts; }
+  if (mood === 'deaf') { add('ink', 10, span(17, (i) => [168 + 4 * i, my + 5 + 6 * Math.sin(i / 16 * TAU * 1.5 + t * 3)])); return parts; }
+  // Une voix ne fait pas que s'ouvrir : elle s'arrondit et s'étire aussi.
+  const beat = 0.5 + 0.5 * Math.sin(t * 13 + form.phase), vowel = 0.5 + 0.5 * Math.sin(t * 5.3 + form.phase * 2);
+  if (mood === 'away') { const breath = 0.5 + 0.5 * Math.sin(t * 1.6); [w, smile, skew, open] = [8 + 3 * breath, 0, 0, 0.28 + 0.16 * breath]; }
+  else if (talking) {
+    const said = 0.16 + level ** 0.8 * (0.42 + 0.5 * beat);
+    [w, smile, skew, open] = [mixed(mixed(Math.max(26, w), 42, 0.5) * (1 - 0.38 * vowel * level), 60, shout), mixed(smile * 0.8, 0.35, shout), skew * (1 - shout), Math.max(said, rest * 0.6)];
   }
-  return { ink, line, white };
+  const tall = mixed(open * 54, 66 + 6 * Math.sin(t * 27), shout) * (one ? 0.8 : 1);
+  my -= 6 * shout;
+  const middle = (k) => my + smile * (9 - 20 * k * k) - skew * k * 7 + (1 - Math.abs(k)) * 0.5, line = (f, wide, back) => span(17, (i) => { const k = (i / 8 - 1) * (back ? -1 : 1); return [200 + k * wide, f(k)]; });
+  // Un contour : le bord du haut, puis celui du bas à rebours.
+  const shape = (up, down, wide) => [...line(up, wide), ...line(down, wide, true).slice(1, 16)];
+  if (tall < 5) {
+    if (extra === 'tongue') { const c = 200 + w * 0.35, top = middle(0.35); add('tongue', 0, [[c - 13, top], [c + 13, top], ...span(11, (i) => [c + Math.cos(i / 10 * Math.PI) * 13, top + 9 + Math.sin(i / 10 * Math.PI) * 13])]); }
+    add('ink', 10, line(middle, w));
+    if (extra === 'fangs') for (const k of [-0.55, 0.55]) { const a = 200 + k * w, b = middle(k) + 2; add('white', 0, [[a - 7.5, b], [a + 7.5, b], [a, b + 17]]); }
+    return parts;
+  }
+  const bulge = (k) => Math.sqrt(Math.max(0, 1 - k * k)), part = 0.42 - 0.27 * Math.max(0, smile), top = (k) => middle(k) - tall * part * bulge(k), low = (k) => middle(k) + tall * (1 - part) * bulge(k);
+  add('ink', 0, shape(top, low, w + 5));
+  if (mood === 'away' || tall < 16) return parts;
+  // La langue, posée au fond.
+  const deep = (k) => low(k * 0.74) - 4.5, back = (k) => Math.min(deep(k), Math.max(deep(0) - tall * 0.36 * bulge(k), top(k * 0.74) + 4));
+  add('tongue', 0, shape(back, deep, w * 0.74));
+  // Les dents : deux crocs, ou une rangée quand la bouche est grande.
+  if (extra === 'fangs') for (const k of [-0.5, 0.5]) { const a = 200 + k * w, b = top(k) + 3; add('white', 0, [[a - 8, b], [a + 8, b], [a, b + Math.min(20, tall * 0.36)]]); }
+  else if (tall > 30) { const h = Math.min(13, (tall - 30) * 0.5), row = (k) => top(k * 0.8) + 4.5; add('white', 0, shape(row, (k) => row(k) + h * Math.sqrt(bulge(k)), w * 0.8)); }
+  return parts;
 }
+const faceSvg = (parts) => parts.map(({ tint, width, d }) => (width ? `<path fill="none" stroke="${TINTS[tint][0]}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" d="${d}"/>` : `<path fill="${TINTS[tint][0]}"${TINTS[tint][1] < 1 ? ` opacity="${TINTS[tint][1]}"` : ''} d="${d}"/>`)).join('');
 
 // Seule l'absence éteint le corps : les yeux et l'icône disent déjà le reste.
 const DIM = { away: 0.6 };
@@ -154,9 +221,8 @@ function flameSvg(key, shape, color, mood = 'calm') {
   const id = [key, shape, color, mood].join('|');
   let svg = STILLS.get(id);
   if (!svg) {
-    const f = flameFace(mood, {}, 0, 1, POSES[mood].sag);
     svg = `<svg viewBox="20 4 360 360" aria-hidden="true"><path class="body" fill="${dimmed(color, mood)}" d="${flamePath(flameForm(key, shape), { pose: POSES[mood] })}"/>`
-      + (f.ink ? `<path fill="#141518" d="${f.ink}"/><path fill="#fff" d="${f.white}"/>` : `<path fill="none" stroke="#141518" stroke-width="17" stroke-linecap="round" stroke-linejoin="round" d="${f.line}"/>`) + '</svg>';
+      + faceSvg(flameFace(flameForm(key, shape), mood, {}, { pose: POSES[mood] })) + '</svg>';
     if (STILLS.size > 600) STILLS.clear();
     STILLS.set(id, svg);
   }
@@ -316,9 +382,9 @@ function paintShadow(g, x, y, rx, ry, strength) {
 function paintFlame(g, x, y, size, { form, now, mood, color, gaze, back, light }) {
   const shown = clamp(now.life * 9);
   if (!shown) return;
-  const u = size / 400;
+  const { t = 0, shout = 0 } = now, u = size / 400 * (1 + 0.38 * shout), shake = (Math.sin(t * 53) + Math.sin(t * 31) * 0.6) * shout * 7 * u;
   g.save();
-  g.translate(x, y); g.scale(u, u); g.translate(-200, -FLAME_BASE);
+  g.translate(x + shake, y); g.scale(u, u); g.translate(-200, -FLAME_BASE);
   g.globalAlpha = shown;
   g.fillStyle = color;
   const shape = new Path2D(flamePath(form, now));
@@ -326,10 +392,13 @@ function paintFlame(g, x, y, size, { form, now, mood, color, gaze, back, light }
   if (light) { g.save(); g.clip(shape); paintRelief(g, light, 368 * now.pose.sag * 0.35); g.restore(); }
   const open = clamp((now.life - 0.5) * 2.6);
   if (!back && open > 0.02) {
-    const f = flameFace(mood, gaze, now.level, open, now.pose.sag);
-    g.globalAlpha = open;
-    if (f.ink) { g.fillStyle = '#141518'; g.fill(new Path2D(f.ink)); g.fillStyle = '#fff'; g.fill(new Path2D(f.white)); }
-    if (f.line) { g.strokeStyle = '#141518'; g.lineWidth = 17 * open; g.lineCap = g.lineJoin = 'round'; g.stroke(new Path2D(f.line)); }
+    g.translate(200, 270); g.scale(open, open); g.translate(-200, -270);
+    g.lineCap = g.lineJoin = 'round';
+    for (const { tint, width, d } of flameFace(form, mood, gaze, now)) {
+      const [ink, alpha] = TINTS[tint], path = new Path2D(d);
+      g.globalAlpha = open * alpha;
+      if (width) { g.strokeStyle = ink; g.lineWidth = width; g.stroke(path); } else { g.fillStyle = ink; g.fill(path); }
+    }
   }
   g.restore();
 }
@@ -480,6 +549,15 @@ function seatAll(here) {
   return found;
 }
 
+// Un cri : une voix très forte, ou bien plus forte que d'habitude chez cette
+// personne, car chacun a son micro. Mêmes règles que `Cry` dans `lobby.rs`.
+function hearCry(c, voice, dt) {
+  c.held = ease(c.held, voice || 0, 11, dt);
+  const goal = clamp(Math.max((c.held - 0.82) / 0.07, Math.min((c.held - c.usual - 0.2) / 0.1, (c.held - 0.7) / 0.06)));
+  c.now = ease(c.now, goal, goal > c.now ? 14 : 3.2, dt);
+  if (voice > 0.15) c.usual = ease(c.usual, clamp(voice, 0.35, 0.8), 0.22 * (1 - 0.9 * goal), dt);
+}
+
 function lobbyPeople(dt) {
   const mine = myChannel(), here = [...S.clients.values()].filter((c) => c.channel === mine).sort((a, b) => a.id - b.id), calm = still();
   if (lobby.channel !== mine) { lobby.people.clear(); lobby.heard = 0; lobby.fire = 0.35; lobby.channel = mine; }
@@ -489,7 +567,7 @@ function lobbyPeople(dt) {
   for (const c of here) {
     let p = lobby.people.get(c.id);
     if (!p) {
-      p = { seat: found.get(c.id), life: calm ? 1 : 0, level: 0, smooth: 0, spoke: -9e9, near: 0, pose: { ...POSES.calm }, gx: 0, gy: 0, aim: 0, lean: 0, blink: 2 + chance() * 4, shock: 0, at: null, bubble: null };
+      p = { seat: found.get(c.id), life: calm ? 1 : 0, level: 0, smooth: 0, spoke: -9e9, near: 0, pose: { ...POSES.calm }, gx: 0, gy: 0, aim: 0, lean: 0, blink: 2 + chance() * 4, shock: 0, cry: { usual: 0.58, held: 0, now: 0 }, at: null, bubble: null };
       lobby.people.set(c.id, p);
     }
     p.gone = false;
@@ -499,6 +577,7 @@ function lobbyPeople(dt) {
     p.mood = moodOf(c);
     const voice = voiceOf(c.id);
     p.level = ease(p.level, voice === null ? 0 : 0.16 + 0.84 * voice, voice === null ? 8 : 16, dt);
+    hearCry(p.cry, voice, dt);
     if (voice !== null) p.spoke = performance.now();
     sum += p.level;
   }
@@ -647,7 +726,7 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
     // Son ombre, sur le siège, du côté opposé au feu.
     paintShadow(g, x - hx / gap * size * 0.1, y - hy / gap * size * 0.05, size * 0.5, size * 0.15, 0.42 * clamp(p.life));
     const paint = dimmed(p.color, p.mood);
-    paintFlame(g, x, y, size, { form: p.form, now: { t, level: calm ? 0 : p.smooth, pose: p.pose, life: p.life, lean: p.lean, shock }, mood: p.mood, color: over ? blend(paint, '#ffffff', 0.12) : paint, light: lamp, gaze: { x: p.gx, y: p.gy, aim: p.aim, blink: p.blink < 0 && !calm }, back: me });
+    paintFlame(g, x, y, size, { form: p.form, now: { t, level: calm ? 0 : p.smooth, pose: p.pose, life: p.life, lean: p.lean, shock, shout: calm ? 0 : p.cry.now }, mood: p.mood, color: over ? blend(paint, '#ffffff', 0.12) : paint, light: lamp, gaze: { x: p.gx, y: p.gy, aim: p.aim, blink: p.blink < 0 && !calm }, back: me });
     names.push([id, p, x, y, size]);
   }
   if (!fireDone) paintFire(g, fx, fy, unit, lobby.fire, t);
@@ -680,7 +759,7 @@ function drawBand(g, here, w, h, t, dt) {
     const goal = POSES[p.mood];
     for (const k in goal) p.pose[k] = ease(p.pose[k], goal[k], 5, dt);
     p.shock = Math.max(0, p.shock - dt * 1.5);
-    paintFlame(g, x, foot, size * 1.08, { form: p.form, now: { t, level: still() ? 0 : p.smooth, pose: p.pose, life: 1, shock: p.shock ** 1.6 }, mood: p.mood, color: dimmed(p.color, p.mood) });
+    paintFlame(g, x, foot, size * 1.08, { form: p.form, now: { t, level: still() ? 0 : p.smooth, pose: p.pose, life: 1, shock: p.shock ** 1.6, shout: still() ? 0 : p.cry.now }, mood: p.mood, color: dimmed(p.color, p.mood) });
     namePlate(g, { x: x - step / 2, y: top, w: step, h: tall }, x, foot, u.id === S.me ? tr('Toi') : u.nickname, p.mood, S.talking.has(u.id), S.muzzled.has(u.id), p.smooth, t, 1);
     lobbySpot(u, x - step / 2, top, step, tall);
   });

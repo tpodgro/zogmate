@@ -680,15 +680,22 @@ function lookPage(box, nick) {
   more.append(input); chips.append(more);
   deskRow(g, tr('Couleur de ta flamme'), tr('Celle de ton pseudo aussi'), chips, { wide: true });
   if (S.shapes) {
-    const now = store.get('shape', null) ?? shapeOf(me.identity), list = el('div', 'shapes');
-    for (let shape = 1; shape < HAIRS.length; shape++) {
-      const own = now || flameForm(me.identity || '').shape, b = el('button', own === shape ? 'on' : ''); b.type = 'button'; b.title = tr(HAIRS[shape].name); b.setAttribute('aria-label', b.title); b.setAttribute('aria-pressed', own === shape);
-      b.innerHTML = flameSvg(me.identity || nick, shape, mine);
-      b.onclick = () => { store.set('shape', shape); sendShape(); drawDesk(true); };
-      list.append(b);
-    }
-    deskRow(g, tr('Silhouette'), tr('Les autres la voient aussi'), now ? deskButton(tr('Automatique'), '', () => { store.set('shape', 0); sendShape(); drawDesk(true); }) : el('span'));
-    g.append(list);
+    const now = store.get('shape', null) ?? shapeOf(me.identity), [shape, face] = splitShape(now), form = flameForm(me.identity || '', now);
+    const choose = (choice) => { store.set('shape', choice); sendShape(); drawDesk(true); };
+    const row = (title, note, names, own, make, reset) => {
+      const list = el('div', 'shapes');
+      names.forEach((name, i) => {
+        const n = i + 1, b = el('button', own === n ? 'on' : ''); b.type = 'button'; b.title = tr(name); b.setAttribute('aria-label', b.title); b.setAttribute('aria-pressed', own === n);
+        b.innerHTML = flameSvg(me.identity || nick, make(n, own), mine);
+        b.onclick = () => choose(make(n, 0));
+        list.append(b);
+      });
+      deskRow(g, title, note, reset === null ? el('span') : deskButton(tr('Automatique'), '', () => choose(reset)));
+      g.append(list);
+    };
+    // `seen` : l'aperçu garde l'autre choix tel qu'on le voit.
+    row(tr('Silhouette'), tr('Les autres la voient aussi'), HAIRS.slice(1).map((h) => h.name), form.shape, (n, seen) => joinShape(n, seen ? form.face : face), shape ? joinShape(0, face) : null);
+    if (S.faces) row(tr('Visage'), tr('Il parle, crie et dort avec toi'), FACES.map((f) => f.name), form.face, (n, seen) => joinShape(seen ? form.shape : shape, n), face ? joinShape(shape, 0) : null);
   }
   if (!S.looks) deskNote(box, tr("Ce serveur ne montre pas encore les apparences : il faut qu'il passe à la 0.19."));
 }

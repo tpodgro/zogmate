@@ -132,6 +132,59 @@ pub fn paint_flame(
     ui.painter().add(mesh);
 }
 
+/// Une rangée de ma flamme à essayer, une par choix. Celle qu'on survole parle.
+fn pick_flame(
+    ui: &mut egui::Ui,
+    nick: &str,
+    look: &Look,
+    key: &str,
+    choices: impl Iterator<Item = (u8, &'static str)>,
+    current: u8,
+    make: impl Fn(u8) -> u8,
+) -> Option<u8> {
+    let p = theme::pal();
+    let mut picked = None;
+    ui.horizontal_wrapped(|ui| {
+        for (n, name) in choices {
+            let (rect, r) = ui.allocate_exact_size(egui::vec2(82.0, 96.0), egui::Sense::click());
+            let on = n == current;
+            let fill = if on || r.hovered() { p.hover } else { p.raised };
+            ui.painter().rect_filled(rect, 12.0, fill);
+            if on {
+                let line = egui::Stroke::new(2.0_f32, p.strong);
+                (ui.painter()).rect_stroke(rect, 12.0, line, egui::StrokeKind::Inside);
+            }
+            let face = Face {
+                look: Some(look),
+                key,
+                shape: make(n),
+                ..Default::default()
+            };
+            let (mood, level) = if r.hovered() {
+                (Mood::Talking, 0.6)
+            } else {
+                (Mood::Calm, 0.0)
+            };
+            let at = rect.center() - egui::vec2(0.0, 8.0);
+            paint_flame(ui, at, 26.0, nick, face, mood, level);
+            ui.painter().text(
+                rect.center_bottom() - egui::vec2(0.0, 13.0),
+                egui::Align2::CENTER_CENTER,
+                tr(name),
+                egui::FontId::proportional(13.0),
+                if on { p.strong } else { p.text },
+            );
+            r.widget_info(|| {
+                egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, tr(name))
+            });
+            if r.clicked() {
+                picked = Some(n);
+            }
+        }
+    });
+    picked
+}
+
 /// Icônes proposées pour les rôles. Les noms sont ceux du client web.
 const ROLE_ICONS: [(&str, &str); 30] = [
     ("crown", icons::CROWN),
@@ -369,41 +422,26 @@ impl App {
             look.name = look.badge;
         }
         ui.add_space(6.0);
-        let mut shape = self.settings.shape;
+        let (mut shape, mut face) = zogmate_proto::split_shape(self.settings.shape);
         let own = Form::natural(&self.my_identity);
-        ui.horizontal_wrapped(|ui| {
-            for n in 1..=zogmate_proto::SHAPES {
-                let (rect, r) =
-                    ui.allocate_exact_size(egui::vec2(82.0, 96.0), egui::Sense::click());
-                let on = n == if shape == 0 { own } else { shape };
-                let fill = if on || r.hovered() { p.hover } else { p.raised };
-                ui.painter().rect_filled(rect, 12.0, fill);
-                if on {
-                    let line = egui::Stroke::new(2.0_f32, p.strong);
-                    ui.painter()
-                        .rect_stroke(rect, 12.0, line, egui::StrokeKind::Inside);
-                }
-                let face = Face {
-                    look: Some(look),
-                    key: &self.my_identity,
-                    shape: n,
-                    ..Default::default()
-                };
-                paint_badge(ui, rect.center() - egui::vec2(0.0, 8.0), 26.0, &nick, face);
-                ui.painter().text(
-                    rect.center_bottom() - egui::vec2(0.0, 13.0),
-                    egui::Align2::CENTER_CENTER,
-                    tr(flame::shape_name(n)),
-                    egui::FontId::proportional(13.0),
-                    if on { p.strong } else { p.text },
-                );
-                if r.clicked() {
-                    shape = n;
-                }
-            }
-        });
-        if shape != self.settings.shape {
-            self.settings.shape = shape;
+        let mine = Form::new(&self.my_identity, self.settings.shape).face();
+        // La silhouette se choisit avec mon visage, le visage avec ma silhouette.
+        let shapes = (1..=zogmate_proto::SHAPES).map(|n| (n, flame::shape_name(n)));
+        let now = if shape == 0 { own } else { shape };
+        let make = |n| zogmate_proto::join_shape(n, mine);
+        if let Some(n) = pick_flame(ui, &nick, look, &self.my_identity, shapes, now, make) {
+            shape = n;
+        }
+        ui.add_space(6.0);
+        ui.label(RichText::new(tr("Visage")).color(p.dim));
+        let faces = (1..=zogmate_proto::FACES).map(|n| (n, flame::face_name(n)));
+        let make = |n| zogmate_proto::join_shape(now, n);
+        if let Some(n) = pick_flame(ui, &nick, look, &self.my_identity, faces, mine, make) {
+            face = n;
+        }
+        let choice = zogmate_proto::join_shape(shape, face);
+        if choice != self.settings.shape {
+            self.settings.shape = choice;
             changed = true;
         }
         if self.view.as_ref().is_some_and(|v| v.looks.is_none()) {
@@ -440,11 +478,18 @@ impl App {
         let Some(looks) = self.view.as_ref().and_then(|v| v.looks.as_ref()) else {
             return;
         };
-        if self.view.as_ref().is_some_and(|v| {
+        let shape = self.view.as_ref().and_then(|v| {
             let known = v.shapes.get(&self.my_identity).copied().unwrap_or(0);
-            v.places.is_some() && self.settings.shape != 0 && known != self.settings.shape
-        }) {
-            self.send(ClientMsg::SetShape(self.settings.shape));
+            // Un serveur d'avant refuserait le visage : il reçoit la silhouette.
+            let shape = if v.has_faces {
+                self.settings.shape
+            } else {
+                zogmate_proto::split_shape(self.settings.shape).0
+            };
+            (v.places.is_some() && shape != 0 && known != shape).then_some(shape)
+        });
+        if let Some(shape) = shape {
+            self.send(ClientMsg::SetShape(shape));
         }
         let mine = &self.settings.look;
         let color = chosen(Some(mine));

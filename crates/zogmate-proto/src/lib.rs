@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 22;
+pub const PROTOCOL_VERSION: u32 = 23;
 /// Plus ancienne version encore acceptée, celle de Zogmate 0.17. Une version ne
 /// fait qu'ajouter des messages à la fin des énumérations : la 16 les droits
 /// précis des rôles et l'accès réglé canal par canal ; la 17 les icônes des
@@ -28,11 +28,26 @@ pub const PROTOCOL_VERSION: u32 = 22;
 /// jointes à un partage d'écran ; la 19 les chaînes Twitch ; la 20 la recherche,
 /// l'historique remonté à la demande et les partages d'écran en H.264 ; la 21 la
 /// silhouette de chacun et le lieu de chaque canal ; la 22 le son coupé sans le
-/// micro. Le serveur n'envoie à un client que ce qu'il comprend, et un client refusé par un serveur
+/// micro ; la 23 le visage de chacun. Le serveur n'envoie à un client que ce qu'il comprend, et un client refusé par un serveur
 /// plus ancien se reconnecte avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 15;
 /// Silhouettes de flamme au choix de chacun.
 pub const SHAPES: u8 = 9;
+
+/// Nombre de visages. Le visage choisi voyage avec la silhouette, dans les
+/// quatre bits du haut : un client d'avant n'y reconnaît pas de silhouette et
+/// dessine celle que donne l'identité.
+pub const FACES: u8 = 11;
+
+/// La silhouette et le visage d'un choix, zéro pour ce qui n'est pas choisi.
+pub fn split_shape(choice: u8) -> (u8, u8) {
+    (choice & 15, choice >> 4)
+}
+
+/// L'inverse de `split_shape`.
+pub fn join_shape(shape: u8, face: u8) -> u8 {
+    shape & 15 | face << 4
+}
 /// Lieux où un canal peut se retrouver.
 pub const PLACES: u8 = 10;
 /// Nombre maximal d'émojis différents en réaction à un même message.
@@ -1194,7 +1209,8 @@ pub enum ClientMsg {
     /// Je sais afficher les partages d'écran en H.264.
     CanH264(bool),
     // ---- Protocole 21 ----
-    /// Ma silhouette, de 1 à `SHAPES` (0 = celle que donne mon identité).
+    /// Ma silhouette, de 1 à `SHAPES`, et mon visage (voir `split_shape`). Zéro
+    /// laisse mon identité choisir.
     SetShape(u8),
     /// Le lieu où l'on se retrouve dans ce canal, de 1 à `PLACES` (0 = choisi
     /// selon le canal).

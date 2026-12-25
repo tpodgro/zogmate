@@ -3647,7 +3647,7 @@ fn role_icons_and_looks() {
 /// quand ils n'existent pas ou à qui n'en a pas le droit.
 #[test]
 fn shapes_and_places() {
-    use zogmate_proto::{PLACES, SHAPES};
+    use zogmate_proto::{FACES, PLACES, SHAPES, join_shape};
     let srv = server("silhouettes", |_| {});
     let alice = join(&srv, "Alice");
     let bob = join(&srv, "Bob");
@@ -3662,8 +3662,14 @@ fn shapes_and_places() {
     };
     bob.s.msg(ClientMsg::SetShape(SHAPES + 1));
     refusal(&bob);
+    bob.s.msg(ClientMsg::SetShape(join_shape(4, FACES + 1)));
+    refusal(&bob);
     bob.s.msg(ClientMsg::SetShape(4));
     shape(&alice, 4);
+    // Le visage voyage avec la silhouette.
+    let mine = join_shape(4, FACES);
+    bob.s.msg(ClientMsg::SetShape(mine));
+    shape(&alice, mine);
 
     let hall = bob.channel;
     let place = |place| ClientMsg::SetPlace {
@@ -3689,7 +3695,7 @@ fn shapes_and_places() {
     let srv = restart(srv);
     let carol = join(&srv, "Carol");
     seen(&carol, &[(hall, 3)]);
-    shape(&carol, 4);
+    shape(&carol, mine);
 }
 
 fn older(c: &Client, place: Option<u32>) -> (Vec<String>, bool) {

@@ -297,6 +297,8 @@ struct ServerView {
     /// Le serveur connaît le protocole 20 : recherche, et messages plus anciens
     /// à la demande.
     can_search: bool,
+    /// Le serveur connaît le protocole 23 : un visage au choix.
+    has_faces: bool,
     /// Où en est l'historique de chaque canal (`None` : l'onglet Global).
     older: HashMap<Option<ChannelId>, history::Older>,
 }
@@ -1256,6 +1258,7 @@ impl App {
                 custom: HashMap::new(),
                 links: HashMap::new(),
                 can_search: protocol >= 20,
+                has_faces: protocol >= 23,
                 older: HashMap::new(),
                 cards: HashMap::new(),
                 marks: HashMap::new(),
