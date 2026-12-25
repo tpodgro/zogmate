@@ -258,15 +258,7 @@ impl App {
             .show(ctx, |ui| {
                 ui.allocate_rect(screen, egui::Sense::click_and_drag());
                 let paint = ui.painter();
-                let veil = Color32::from_black_alpha(150);
-                // Un très gros trait autour du trou : ses coins restent ronds.
-                let far = screen.width().max(screen.height()) * 1.5;
-                paint.rect_stroke(
-                    hole,
-                    18.0,
-                    egui::Stroke::new(far, veil),
-                    egui::StrokeKind::Outside,
-                );
+                paint.add(veil(screen, hole, 18.0));
                 let ring = egui::Stroke::new(3.0_f32, theme::ORANGE);
                 paint.rect_stroke(hole, 18.0, ring, egui::StrokeKind::Outside);
             });
@@ -353,6 +345,41 @@ impl App {
             }
         }
     }
+}
+
+/// L'ombre autour du trou : quatre bandes, et ce que ses coins ronds laissent.
+/// Aucune partie n'en recouvre une autre, sinon elle serait plus sombre.
+fn veil(screen: Rect, hole: Rect, round: f32) -> egui::Mesh {
+    let shade = Color32::from_black_alpha(150);
+    let mut mesh = egui::Mesh::default();
+    let (min, max) = (hole.min, hole.max);
+    for part in [
+        Rect::from_min_max(screen.min, Pos2::new(screen.right(), min.y)),
+        Rect::from_min_max(Pos2::new(screen.left(), max.y), screen.max),
+        Rect::from_min_max(Pos2::new(screen.left(), min.y), Pos2::new(min.x, max.y)),
+        Rect::from_min_max(Pos2::new(max.x, min.y), Pos2::new(screen.right(), max.y)),
+    ] {
+        mesh.add_colored_rect(part, shade);
+    }
+    let round = round.min(hole.width() / 2.0).min(hole.height() / 2.0);
+    for (corner, side) in [
+        (hole.left_top(), vec2(1.0, 1.0)),
+        (hole.right_top(), vec2(-1.0, 1.0)),
+        (hole.left_bottom(), vec2(1.0, -1.0)),
+        (hole.right_bottom(), vec2(-1.0, -1.0)),
+    ] {
+        let first = mesh.vertices.len() as u32;
+        mesh.colored_vertex(corner, shade);
+        for i in 0..=8 {
+            let (sin, cos) = (i as f32 / 8.0 * std::f32::consts::FRAC_PI_2).sin_cos();
+            let at = vec2(1.0 - sin, 1.0 - cos) * round;
+            mesh.colored_vertex(corner + at * side, shade);
+            if i > 0 {
+                mesh.add_triangle(first, first + i, first + i + 1);
+            }
+        }
+    }
+    mesh
 }
 
 fn pill(ui: &mut egui::Ui, label: &str, fill: Color32) -> egui::Response {

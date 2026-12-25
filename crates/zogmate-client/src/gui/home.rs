@@ -81,7 +81,11 @@ impl App {
             .chain(last.iter())
             .map(|&i| {
                 let address = self.settings.servers[i].address.clone();
-                let on = match self.hosted_at(&address) {
+                // Un serveur jamais créé n'est pas celui qui répond à cette adresse.
+                let mine = self
+                    .hosted_at(&address)
+                    .filter(|&h| !self.hostings[h].is_draft());
+                let on = match mine {
                     Some(h) => Some(self.hostings[h].running().is_some()),
                     None => self.presence.of(&address, ctx),
                 };

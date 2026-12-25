@@ -83,6 +83,9 @@ impl Check {
                 .map_err(anyhow::Error::from)
                 .and_then(|rt| rt.block_on(net::probe(&server, &net::config_dir())))
                 .map_err(|e| format!("{e:#}"));
+            if let Err(e) = &result {
+                tracing::info!("vérification d'un serveur : {e}");
+            }
             if let Ok(mut o) = out.lock() {
                 *o = Some(result);
             }

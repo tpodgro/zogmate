@@ -755,6 +755,9 @@ mod tests {
     #[test]
     fn the_page_is_fully_translated() {
         let keys: std::collections::HashSet<String> = LANG_JS
+            .split("const EN_DYN")
+            .next()
+            .unwrap()
             .lines()
             .filter_map(|l| l.trim().strip_suffix(','))
             .filter_map(|l| serde_json::from_str::<[String; 2]>(l).ok())
