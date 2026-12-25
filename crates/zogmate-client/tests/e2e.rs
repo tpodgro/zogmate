@@ -3680,6 +3680,16 @@ fn stored(srv: &TestServer) -> usize {
     names.filter(|n| !n.to_string_lossy().contains('.')).count()
 }
 
+/// Plus aucun fichier rangé. Le serveur annonce la suppression juste avant
+/// d'effacer le fichier : on lui laisse le temps de le faire.
+fn none_left(srv: &TestServer, what: &str) {
+    let end = Instant::now() + Duration::from_secs(5);
+    while stored(srv) != 0 {
+        assert!(Instant::now() < end, "fichier encore là : {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Un message supprimé emporte son fichier, où qu'il ait été écrit.
 #[test]
 fn deleted_messages_take_their_file_away() {
@@ -3716,7 +3726,7 @@ fn deleted_messages_take_their_file_away() {
             ServerMsg::MessageDeleted { id } if id == m.id => Some(()),
             _ => None,
         });
-        assert_eq!(stored(&srv), 0, "{:?}", m.target);
+        none_left(&srv, &format!("{:?}", m.target));
         // Le lien gardé de côté ne sert plus à rien.
         bob.s.send(Command::Download {
             file: m.file.unwrap(),
@@ -3737,7 +3747,7 @@ fn deleted_messages_take_their_file_away() {
         std::thread::sleep(Duration::from_millis(1100));
         say(&alice, &format!("suite {i}"));
     }
-    assert_eq!(stored(&srv), 0);
+    none_left(&srv, "historique");
 
     // Le ménage ne touche pas aux fichiers cités, ni à ceux d'hier.
     give(ChatTarget::Server);

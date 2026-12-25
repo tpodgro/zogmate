@@ -5,7 +5,8 @@ L'application ne transmet aucune information à des systèmes en réseau, sauf
 ce que tu lui demandes de faire :
 
 - **Se connecter à un serveur** : ton pseudo, ta clé publique d'identité
-  et ce que tu y envoies (voix, messages, fichiers, écran, webcam) vont au serveur
+  ton profil (image, texte, couleur et silhouette de ta flamme) et ce que tu y
+  envoies (voix, messages, fichiers, écran, webcam) vont au serveur
   que tu as choisi, qui appartient à la personne qui l'héberge. Tout est
   chiffré en transit (TLS 1.3).
 - **Webcam** : elle ne s'allume que si tu choisis de la partager, et

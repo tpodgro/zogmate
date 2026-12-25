@@ -224,7 +224,7 @@ pub struct Settings {
     pub about: String,
     /// Ma chaîne Twitch, une fois réglée (vide = aucune).
     pub twitch: Option<String>,
-    /// Couleur de mon pseudo et ma pastille, et si je les ai déjà réglées.
+    /// Couleur de ma flamme et de mon pseudo, et si je l'ai déjà réglée.
     pub look: zogmate_proto::Look,
     pub look_set: bool,
     /// Lieu du lobby chez moi (0 = celui du serveur).
