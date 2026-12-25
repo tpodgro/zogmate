@@ -20,10 +20,7 @@
 
 use crate::names;
 use crate::visitor::{self, parse_address};
-use crate::web::{
-    APP_JS, DESK_JS, EMOJI_JS, ICON_PNG, LANG_JS, PAGE_CSP, SECURITY_HEADERS, SHARE_JS, STYLE_CSS,
-    WORKLET_JS, index_page,
-};
+use crate::web::{PAGE_CSP, SECURITY_HEADERS, asset, index_page};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -92,7 +89,7 @@ enum Target {
 fn parse_target(text: &str) -> Result<Target, String> {
     let text = text.trim();
     if text.is_empty() || text.len() > 200 {
-        return Err("indiquez le nom ou l'adresse du serveur".into());
+        return Err("indique le nom ou l'adresse du serveur".into());
     }
     if let Some(code) = names::parse_code(text) {
         return Ok(Target::Named(code));
@@ -466,89 +463,12 @@ impl Gateway {
                 )
                 .await
             }
-            "/app/app.js" if get => {
-                respond(
-                    &mut stream,
-                    "200 OK",
-                    "text/javascript; charset=utf-8",
-                    cache,
-                    APP_JS.as_bytes(),
-                )
-                .await
-            }
-            "/app/emoji.js" if get => {
-                respond(
-                    &mut stream,
-                    "200 OK",
-                    "text/javascript; charset=utf-8",
-                    "Cache-Control: max-age=86400\r\n",
-                    EMOJI_JS.as_bytes(),
-                )
-                .await
-            }
-            "/app/worklet.js" if get => {
-                respond(
-                    &mut stream,
-                    "200 OK",
-                    "text/javascript; charset=utf-8",
-                    cache,
-                    WORKLET_JS.as_bytes(),
-                )
-                .await
-            }
-            "/app/desk.js" if get => {
-                respond(
-                    &mut stream,
-                    "200 OK",
-                    "text/javascript; charset=utf-8",
-                    cache,
-                    DESK_JS.as_bytes(),
-                )
-                .await
-            }
-            "/app/lang.js" if get => {
-                respond(
-                    &mut stream,
-                    "200 OK",
-                    "text/javascript; charset=utf-8",
-                    cache,
-                    LANG_JS.as_bytes(),
-                )
-                .await
-            }
-            "/app/share.js" if get => {
-                respond(
-                    &mut stream,
-                    "200 OK",
-                    "text/javascript; charset=utf-8",
-                    cache,
-                    SHARE_JS.as_bytes(),
-                )
-                .await
-            }
-            "/app/style.css" if get => {
-                respond(
-                    &mut stream,
-                    "200 OK",
-                    "text/css; charset=utf-8",
-                    cache,
-                    STYLE_CSS.as_bytes(),
-                )
-                .await
-            }
-            "/app/icon.png" if get => {
-                respond(
-                    &mut stream,
-                    "200 OK",
-                    "image/png",
-                    "Cache-Control: max-age=86400\r\n",
-                    ICON_PNG,
-                )
-                .await
-            }
             path if path.starts_with("/app/gw/") => {
                 let rest = path["/app/gw/".len()..].to_string();
                 self.relay(stream, head, &rest, remote).await
+            }
+            path if get && let Some(f) = path.strip_prefix("/app/").and_then(asset) => {
+                respond(&mut stream, "200 OK", f.mime, f.cache, f.body).await
             }
             path if path.starts_with("/app/") => {
                 respond(
@@ -710,8 +630,8 @@ impl Gateway {
         if visitor.is_none() && !self.proxy_reported.swap(true, Ordering::Relaxed) {
             tracing::warn!(
                 "le serveur web placé devant la passerelle ne transmet pas l'adresse des \
-                 visiteurs : les serveurs les verront tous avec la même. Avec nginx, ajoutez \
-                 « proxy_set_header X-Forwarded-For $remote_addr; » puis rechargez-le."
+                 visiteurs : les serveurs les verront tous avec la même. Avec nginx, ajoute « \
+                 proxy_set_header X-Forwarded-For $remote_addr; » puis recharge-le."
             );
         }
         visitor

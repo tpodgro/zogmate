@@ -322,14 +322,14 @@ impl Gifs {
             ui.add_space(6.0);
             ui.add(
                 egui::Label::new(tr(
-                    "La recherche de GIF passe par GIPHY et demande une clé. Créez-en une \
-                     gratuitement sur developers.giphy.com, puis collez-la dans Réglages, \
-                     « Tchat et pokes ».",
+                    "La recherche de GIF passe par GIPHY et demande une clé. Crée-en une \
+                     gratuitement sur developers.giphy.com, puis colle-la dans Réglages, « \
+                     Tchat et pokes ».",
                 ))
                 .wrap(),
             );
             asked.settings = icons::item(ui, icons::SETTINGS, tr("Ouvrir les réglages")).clicked();
-            let free = tr("Votre collection « Mes GIF » fonctionne sans clé.");
+            let free = tr("Ta collection « Mes GIF » fonctionne sans clé.");
             ui.label(RichText::new(free).color(p.dim).small());
             return asked;
         };
@@ -416,7 +416,7 @@ impl Gifs {
         {
             self.search(&ctx, key, &wanted, found.next_multiple_of(giphy::PAGE));
         }
-        ui.label(RichText::new("Powered by GIPHY").color(p.dim).size(10.5));
+        ui.label(RichText::new("Powered by GIPHY").color(p.dim).size(13.0));
 
         // Téléchargements à lancer : aperçus, puis le GIF choisi.
         for url in wanted_images {
@@ -455,15 +455,15 @@ impl Gifs {
         ui.horizontal(|ui| {
             ui.label(bold(tr("Mes GIF"), 13.5));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                asked.add = icons::item(ui, icons::ADD, tr("Ajouter…"))
-                    .on_hover_text(tr("Ajouter des fichiers .gif à votre collection"))
+                asked.add = icons::item(ui, icons::ADD, tr("Ajouter"))
+                    .on_hover_text(tr("Ajouter des fichiers .gif à ta collection"))
                     .clicked();
             });
         });
         if mine.is_empty() {
             let text = tr(
-                "Votre collection est vide. Ajoutez des fichiers .gif, ou faites un clic droit \
-                 sur un GIF reçu puis « Ajouter à mes GIF ».",
+                "Ta collection est vide. Ajoute des fichiers .gif, ou fais un clic droit sur un \
+                 GIF reçu puis « Ajouter à mes GIF ».",
             );
             ui.add(egui::Label::new(RichText::new(text).color(pal().dim)).wrap());
         }
@@ -480,7 +480,7 @@ impl Gifs {
                         asked.file = Some(path.clone());
                     }
                     r.context_menu(|ui| {
-                        if ui.button(tr("Retirer de ma collection")).clicked() {
+                        if icons::line(ui, tr("Retirer de ma collection")).clicked() {
                             asked.remove = Some(path.clone());
                             ui.close();
                         }
@@ -593,7 +593,7 @@ impl App {
         self.extras.gifs.mine = None;
         if ok {
             self.toast(
-                tr("GIF ajouté à votre collection (bouton émoji du tchat, page GIF)."),
+                tr("GIF ajouté à ta collection (bouton émoji du tchat, page GIF)."),
                 false,
             );
         } else {

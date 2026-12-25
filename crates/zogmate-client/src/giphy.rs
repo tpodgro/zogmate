@@ -181,7 +181,7 @@ pub fn search(key: &str, query: &str, english: bool, offset: usize) -> Result<Ve
         Ok(r) => r,
         Err(ureq::Error::StatusCode(401 | 403)) => bail!("clé GIPHY refusée"),
         Err(ureq::Error::StatusCode(429)) => {
-            bail!("trop de recherches pour l'instant, réessayez dans quelques minutes")
+            bail!("trop de recherches pour l'instant, réessaie dans quelques minutes")
         }
         Err(e) => return Err(e).context("GIPHY est injoignable"),
     };

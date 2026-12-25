@@ -941,7 +941,7 @@ fn direct_call_between_friends() {
         Event::Disconnected { reason, .. } => Some(reason),
         _ => None,
     });
-    assert!(reason.contains("n'est pas celle de votre ami"), "{reason}");
+    assert!(reason.contains("n'est pas celle de ton ami"), "{reason}");
     drop(rt);
 }
 
@@ -1383,7 +1383,7 @@ fn editing_and_moving_channels() {
         parent: None,
         before: Some(accueil),
     });
-    assert!(refused("déplacement refusé").contains("votre rôle"));
+    assert!(refused("déplacement refusé").contains("ton rôle"));
 
     // Administrateur : je retrouve mon identifiant pour `become_admin`.
     let my_id = {
@@ -2076,7 +2076,7 @@ fn editing_messages_and_nickname() {
         id,
         text: "piraté".into(),
     });
-    assert!(refusal(&bob).contains("vos propres messages"));
+    assert!(refusal(&bob).contains("tes propres messages"));
     alice.s.msg(ClientMsg::EditMessage {
         id,
         text: "rdv à 21h".into(),
@@ -3472,7 +3472,7 @@ fn precise_rights_are_enforced() {
     alice.s.msg(chief(0));
     std::thread::sleep(Duration::from_millis(300));
     bob.s.msg(chief(rights::LINKS));
-    assert!(refusal(&bob).contains("vous n'avez pas"));
+    assert!(refusal(&bob).contains("tu n'as pas"));
 
     // Rendu muet, puis de nouveau entendu.
     let muzzle = |by: &Client, on| by.s.msg(ClientMsg::Muzzle { client: bob.me, on });
@@ -3595,6 +3595,55 @@ fn role_icons_and_looks() {
     let carol = join(&srv, "Carol");
     seen(&carol, &icons);
     assert_eq!(look(&carol, &me).badge, Some(0x112233));
+}
+
+/// Silhouettes et lieux : vus de tous, gardés après un redémarrage, et refusés
+/// quand ils n'existent pas ou à qui n'en a pas le droit.
+#[test]
+fn shapes_and_places() {
+    use zogmate_proto::{PLACES, SHAPES};
+    let srv = server("silhouettes", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let me = person(&bob, "Bob").identity;
+    become_admin(&srv, &alice);
+    let shape = |c: &Client, wanted: u8| {
+        let wanted = (me.clone(), wanted);
+        hear(c, "silhouette", move |m| match m {
+            ServerMsg::Shapes(l) => l.contains(&wanted).then_some(()),
+            _ => None,
+        });
+    };
+    bob.s.msg(ClientMsg::SetShape(SHAPES + 1));
+    refusal(&bob);
+    bob.s.msg(ClientMsg::SetShape(4));
+    shape(&alice, 4);
+
+    let hall = bob.channel;
+    let place = |place| ClientMsg::SetPlace {
+        channel: hall,
+        place,
+    };
+    let seen = |c: &Client, wanted: &[(u32, u8)]| {
+        let wanted = wanted.to_vec();
+        hear(c, "lieux", move |m| match m {
+            ServerMsg::Places(l) => (l == wanted).then_some(()),
+            _ => None,
+        });
+    };
+    bob.s.msg(place(3));
+    refusal(&bob);
+    alice.s.msg(place(PLACES + 1));
+    refusal(&alice);
+    alice.s.msg(place(3));
+    seen(&bob, &[(hall, 3)]);
+
+    drop((alice.s, bob.s));
+    std::thread::sleep(Duration::from_millis(300));
+    let srv = restart(srv);
+    let carol = join(&srv, "Carol");
+    seen(&carol, &[(hall, 3)]);
+    shape(&carol, 4);
 }
 
 fn older(c: &Client, place: Option<u32>) -> (Vec<String>, bool) {

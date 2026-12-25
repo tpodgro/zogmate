@@ -2,14 +2,14 @@
 //! « scène » où l'on regarde un ou plusieurs partages avec une disposition
 //! réglable (grille, colonnes, lignes, focus).
 
-use super::form;
+use super::form::{self, Btn};
 use super::i18n::tr;
 use super::icons;
 use super::player;
 use super::theme::{self, bold, pal};
 use super::twitch::{self, TWITCH, is_twitch};
 use super::viewer::Zoom;
-use super::{App, buttons, tinted};
+use super::{App, tinted};
 use eframe::egui::{self, Color32, RichText};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -51,7 +51,7 @@ const LAYOUTS: [(Layout, &str, &str); 4] = [
     (
         Layout::Focus,
         "Focus",
-        "Un partage en grand, les autres en vignettes : cliquez sur une vignette pour l'agrandir",
+        "Un partage en grand, les autres en vignettes : clique sur une vignette pour l'agrandir",
     ),
 ];
 
@@ -84,6 +84,8 @@ pub struct Stage {
     solo: Option<ClientId>,
     /// Les partages sont réduits dans une bulle flottante.
     minimized: bool,
+    /// Les partages occupent le centre de la fenêtre, à la place du lobby.
+    docked: bool,
     /// Centre de la bulle, une fois déplacée.
     bubble_at: Option<egui::Pos2>,
     /// Son image : le partage, et le moment où elle a été faite.
@@ -146,6 +148,7 @@ impl Default for Stage {
             focus_split: 0.76,
             solo: None,
             minimized: false,
+            docked: false,
             bubble_at: None,
             bubble: None,
             picker: None,
@@ -221,9 +224,6 @@ struct Picker {
     /// Remplace le partage en cours au lieu d'en démarrer un.
     change: bool,
 }
-
-pub(super) const VOICES_HINT: &str = "Les personnes de votre canal, elles, vous entendent déjà. \
-     Elles sont prévenues que leur voix part aussi.";
 
 /// Le son de l'ordinateur ne se capture pour l'instant que sous Windows
 /// (la mire de test a son propre son, pour les essais).
@@ -411,168 +411,186 @@ impl App {
         let mut keep = true;
         let mut start = false;
         let mut reload = false;
-        let frame = egui::Frame::popup(&ctx.style())
-            .inner_margin(20)
-            .corner_radius(14);
-        let modal = egui::Modal::new(egui::Id::new("share-picker"))
-            .frame(frame)
-            .show(ctx, |ui| {
-                ui.spacing_mut().item_spacing.y = 8.0;
-                ui.set_width(700.0);
-                ui.horizontal(|ui| {
-                    ui.heading(if picker.change {
-                        tr("Que voulez-vous montrer à la place ?")
-                    } else {
-                        tr("Que voulez-vous partager ?")
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .button(tr("Actualiser"))
-                            .on_hover_text(tr("Relire la liste des écrans et des fenêtres ouvertes"))
-                            .clicked()
-                        {
-                            reload = true;
-                        }
-                    });
+        let title = if picker.change {
+            tr("Que veux-tu montrer à la place ?")
+        } else {
+            tr("Que veux-tu montrer ?")
+        };
+        let mut wanted = picker.voices;
+        let open = form::dialog(ctx, "share-picker", 720.0, title, "", |ui| {
+            let Some(items) = &picker.items else {
+                ui.add_space(40.0);
+                ui.vertical_centered(|ui| {
+                    ui.spinner();
+                    ui.label(
+                        RichText::new(tr("Recherche des écrans et des fenêtres…")).color(p.dim),
+                    );
                 });
-                let Some(items) = &picker.items else {
-                    ui.add_space(40.0);
-                    ui.vertical_centered(|ui| {
-                        ui.spinner();
-                        ui.label(RichText::new(tr("Recherche des écrans et des fenêtres…")).color(p.dim));
-                    });
-                    ui.add_space(40.0);
-                    if ui.button(tr("Annuler")).clicked() {
+                ui.add_space(40.0);
+                form::ending(ui, |ui| {
+                    if Btn::quiet(tr("Annuler")).show(ui) {
                         keep = false;
                     }
-                    return;
-                };
-                let is_window = |s: Source| matches!(s, Source::Window(_));
-                let count = |tab| items.iter().filter(|i| tab_of(i.info.source) == tab).count();
-                ui.horizontal(|ui| {
-                    let tabs = [tr("Écrans"), tr("Applications"), tr("Webcam seule")];
-                    for (i, label) in tabs.into_iter().enumerate() {
-                        let text = tf!("{}  {}", label, count(i));
-                        if ui.selectable_label(picker.tab == i, text).clicked() && picker.tab != i {
-                            picker.tab = i;
-                            // Le choix suit l'onglet affiché.
-                            picker.selected = items
-                                .iter()
-                                .find(|it| tab_of(it.info.source) == i)
-                                .map(|it| it.info.source);
-                        }
-                    }
                 });
-                ui.separator();
-                let shown: Vec<&Item> = items
+                return;
+            };
+            let is_window = |s: Source| matches!(s, Source::Window(_));
+            let count = |tab| {
+                items
                     .iter()
-                    .filter(|i| tab_of(i.info.source) == picker.tab)
-                    .collect();
-                // Les options de la webcam prennent un peu de la place des vignettes.
-                let room = (ctx.screen_rect().height() - 400.0).clamp(180.0, 372.0);
-                egui::ScrollArea::vertical()
-                    .max_height(room)
-                    .min_scrolled_height(room)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        if shown.is_empty() {
-                            ui.add_space(30.0);
-                            ui.vertical_centered(|ui| {
-                                ui.label(RichText::new(if picker.tab == 1 {
-                                    tr("Aucune fenêtre ouverte à partager. Une fenêtre réduite dans \
-                                     la barre des tâches n'apparaît pas : affichez-la puis \
-                                     cliquez sur Actualiser.")
+                    .filter(|i| tab_of(i.info.source) == tab)
+                    .count()
+            };
+            let labels = [tr("Écrans"), tr("Applications"), tr("Webcam")];
+            let texts: Vec<String> = (0..3)
+                .map(|i| format!("{}  {}", labels[i], count(i)))
+                .collect();
+            let tabs: Vec<(usize, &str)> = texts.iter().map(String::as_str).enumerate().collect();
+            ui.horizontal(|ui| {
+                if form::segments(ui, &mut picker.tab, &tabs) {
+                    // Le choix suit l'onglet affiché.
+                    picker.selected = items
+                        .iter()
+                        .find(|it| tab_of(it.info.source) == picker.tab)
+                        .map(|it| it.info.source);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let tip = tr("Relire la liste des écrans et des fenêtres ouvertes");
+                    let b = Btn::quiet(tr("Actualiser")).icon(icons::REFRESH).small();
+                    reload = b.ui(ui).on_hover_text(tip).clicked();
+                });
+            });
+            let shown: Vec<&Item> = items
+                .iter()
+                .filter(|i| tab_of(i.info.source) == picker.tab)
+                .collect();
+            // Les options de la webcam prennent un peu de la place des vignettes.
+            let lines = shown.len().div_ceil(3).max(1) as f32;
+            let room = (ctx.screen_rect().height() - 540.0).clamp(182.0, 372.0);
+            let room = room.min(lines * 182.0);
+            egui::ScrollArea::vertical()
+                .max_height(room)
+                .min_scrolled_height(room)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if shown.is_empty() {
+                        ui.add_space(30.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                RichText::new(if picker.tab == 1 {
+                                    tr("Aucune fenêtre ouverte à partager. Une fenêtre réduite \
+                                     dans la barre des tâches n'apparaît pas : affiche-la puis \
+                                     clique sur Actualiser.")
                                 } else if picker.tab == 2 {
-                                    tr("Aucune webcam trouvée. Branchez-la puis cliquez sur \
+                                    tr("Aucune webcam trouvée. Branche-la puis clique sur \
                                      Actualiser.")
                                 } else {
                                     tr("Aucun écran trouvé.")
                                 })
-                                .color(p.dim));
-                            });
-                            return;
-                        }
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
-                            for item in shown {
-                                let selected = picker.selected == Some(item.info.source);
-                                let r = source_card(ui, item, selected);
-                                if r.clicked() {
-                                    picker.selected = Some(item.info.source);
-                                }
-                                if r.double_clicked() {
-                                    picker.selected = Some(item.info.source);
-                                    start = true;
-                                }
-                            }
+                                .color(p.dim),
+                            );
                         });
-                    });
-                ui.separator();
-                let chosen = items.iter().find(|i| Some(i.info.source) == picker.selected);
-                let can_sound = sound_available(picker.selected);
-                let alone = picker.tab == 2;
-                if !alone {
-                    ui_camera_choice(ui, &mut picker.with_camera, &mut picker.camera, &mut picker.place, &mut picker.size, &picker.cameras);
-                }
-                if !alone {
-                ui.add_enabled_ui(can_sound, |ui| {
-                    let mut on = picker.audio && can_sound;
-                    if ui.checkbox(&mut on, tr("Partager aussi le son")).changed() {
-                        picker.audio = on;
+                        return;
                     }
-                });
-                }
-                let one_app = chosen.is_some_and(|i| is_window(i.info.source));
-                if one_app && can_sound && picker.audio {
-                    let mut all = picker.all_sound;
-                    ui.horizontal(|ui| {
-                        ui.add_space(22.0);
-                        ui.radio_value(&mut all, false, tr("Celui de cette application"));
-                        ui.radio_value(&mut all, true, tr("Celui de tout l'ordinateur"));
-                    });
-                    picker.all_sound = all;
-                }
-                let hint = if alone {
-                    tr("Votre webcam s'allumera quand vous cliquerez sur Partager.").to_string()
-                } else if !can_sound {
-                    tr("Le son de l'ordinateur ne peut être partagé que depuis Windows pour le moment.")
-                        .to_string()
-                } else {
-                    match chosen.map(|i| (&i.info, one_app && !picker.all_sound)) {
-                        Some((info, true)) if !info.detail.is_empty() => tf!("Les spectateurs entendront uniquement le son de {}.", info.detail),
-                        Some((_, true)) => {
-                            tr("Les spectateurs entendront uniquement le son de cette application.")
-                                .to_string()
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
+                        for item in shown {
+                            let selected = picker.selected == Some(item.info.source);
+                            let r = source_card(ui, item, selected);
+                            if r.clicked() {
+                                picker.selected = Some(item.info.source);
+                            }
+                            if r.double_clicked() {
+                                picker.selected = Some(item.info.source);
+                                start = true;
+                            }
                         }
-                        _ => tr("Les spectateurs entendront tout le son de l'ordinateur, sauf les \
-                              voix de Zogmate.")
-                            .to_string(),
-                    }
-                };
-                ui.label(RichText::new(hint).color(p.dim).size(12.5));
-                if can_voice {
-                    ui.checkbox(
-                        &mut picker.voices,
-                        tr("Faire entendre les voix de mon canal à ceux qui regardent d'un autre canal"),
-                    )
-                    .on_hover_text(tr(VOICES_HINT));
+                    });
+                });
+            let chosen = items
+                .iter()
+                .find(|i| Some(i.info.source) == picker.selected);
+            let can_sound = sound_available(picker.selected);
+            let alone = picker.tab == 2;
+            let one_app = chosen.is_some_and(|i| is_window(i.info.source));
+            let hint = if !can_sound {
+                tr("Possible depuis Windows seulement, pour le moment").to_string()
+            } else if one_app && !picker.all_sound {
+                match chosen.map(|i| i.info.detail.as_str()) {
+                    Some(app) if !app.is_empty() => tf!("Seulement celui de {}", app),
+                    _ => tr("Seulement celui de cette application").to_string(),
                 }
-                ui.label(
-                    RichText::new(tf!("Qualité : {} · {} images par seconde (modifiable dans Réglages, Partage d'écran).", match self.settings.share_height {
-                            0 => tr("résolution d'origine").to_string(),
-                            h => format!("{h}p"),
-                        }, self.settings.share_fps))
-                    .color(p.dim)
-                    .size(12.5),
-                );
-                let label = if picker.change { tr("Changer") } else { tr("Partager") };
-                if buttons(ui, label, chosen.is_some(), &mut keep) {
-                    start = true;
+            } else {
+                tr("Tout le son du PC, sauf les voix de Zogmate").to_string()
+            };
+            form::group(ui, "", |ui| {
+                if alone {
+                    let hint = tr("Elle s'allume quand tu cliques sur Partager");
+                    form::row(ui, tr("Ta webcam seule"), hint, 10.0, |_| ());
+                } else {
+                    ui.add_enabled_ui(can_sound, |ui| {
+                        let mut on = picker.audio && can_sound;
+                        if form::toggle(ui, &mut on, tr("Partager aussi le son"), &hint) {
+                            picker.audio = on;
+                        }
+                    });
+                    if one_app && can_sound && picker.audio {
+                        let kinds = [(false, tr("Cette application")), (true, tr("Tout le PC"))];
+                        form::pick(ui, tr("Quel son"), "", &mut picker.all_sound, &kinds);
+                    }
+                    ui_camera_choice(
+                        ui,
+                        &mut picker.with_camera,
+                        &mut picker.camera,
+                        &mut picker.place,
+                        &mut picker.size,
+                        &picker.cameras,
+                    );
+                }
+                if can_voice {
+                    form::toggle(
+                        ui,
+                        &mut wanted,
+                        tr("Partager les voix de mon canal"),
+                        tr("Ceux qui regardent d'un autre canal vous entendent"),
+                    );
+                }
+                let s = &mut self.settings;
+                let mut quality = (s.share_height, s.share_fps);
+                let mut kinds = vec![
+                    ((720, 60), tr("Fluide")),
+                    ((1080, 30), tr("Nette")),
+                    ((0, 30), tr("Native")),
+                ];
+                if !kinds.iter().any(|(q, _)| *q == quality) {
+                    kinds.push((quality, tr("La mienne")));
+                }
+                let hint = match quality.0 {
+                    0 => tf!("Taille d'origine, {} images par seconde", quality.1),
+                    h => tf!("{}p, {} images par seconde", h, quality.1),
+                };
+                if form::pick(ui, tr("Qualité"), &hint, &mut quality, &kinds) {
+                    (s.share_height, s.share_fps) = quality;
+                    s.save();
                 }
             });
-        if modal.should_close() {
-            keep = false;
-        }
+            form::ending(ui, |ui| {
+                let label = if picker.change {
+                    tr("Changer")
+                } else {
+                    tr("Partager")
+                };
+                let b = Btn::main(label)
+                    .icon(icons::SCREEN)
+                    .enabled(chosen.is_some());
+                start |= b.show(ui);
+                if Btn::quiet(tr("Annuler")).show(ui) {
+                    keep = false;
+                }
+            });
+        });
+        picker.voices = wanted;
+        keep &= open;
         if reload {
             picker.rx = load_sources(ctx);
             picker.items = None;
@@ -780,6 +798,10 @@ impl App {
             return;
         }
         self.close_stage_window();
+        self.stage.docked = !self.settings.stage_float && self.page == super::Page::Server;
+        if self.stage.docked && !self.stage.minimized {
+            return;
+        }
         if self.stage.minimized {
             self.ui_bubble(ctx);
             return;
@@ -840,6 +862,27 @@ impl App {
                 self.settings.stage_rect = Some(now);
                 self.unsaved = Some(std::time::Instant::now());
             }
+        }
+    }
+
+    /// Les partages regardés sont-ils au centre ?
+    pub(super) fn stage_open(&self) -> bool {
+        let s = &self.stage;
+        s.docked && !s.order.is_empty() && !s.minimized && !self.settings.stage_apart
+    }
+
+    /// Les partages au centre, et la bande dessous, qui continue de parler.
+    pub(super) fn ui_stage_center(&mut self, ui: &mut egui::Ui, actions: &mut Vec<super::Action>) {
+        let all = ui.available_rect_before_wrap();
+        let strip = if all.height() > 360.0 { 104.0 } else { 0.0 };
+        let place = |rect: egui::Rect| egui::UiBuilder::new().max_rect(rect);
+        let top = all
+            .with_max_y(all.bottom() - strip)
+            .shrink2(egui::vec2(14.0, 4.0));
+        ui.scope_builder(place(top), |ui| self.stage_content(ui));
+        if strip > 0.0 {
+            let low = all.with_min_y(all.bottom() - strip);
+            ui.scope_builder(place(low), |ui| self.ui_band(ui, actions));
         }
     }
 
@@ -1067,7 +1110,7 @@ impl App {
                     }
                 });
                 r.on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text(tf!("{} : cliquez pour rouvrir", names.join(", ")))
+                    .on_hover_text(tf!("{} : clique pour rouvrir", names.join(", ")))
             });
         let r = shown.inner;
         if r.dragged() {
@@ -1162,6 +1205,7 @@ impl App {
 
         // ---- Barre de la scène ----
         ui.horizontal(|ui| {
+            ui.set_min_height(40.0);
             // À part, la fenêtre a déjà sa barre de titre.
             if !apart {
                 ui.label(bold(
@@ -1231,8 +1275,18 @@ impl App {
                 if icons::button(ui, icons::MINIMIZE, tip).clicked() {
                     self.stage.minimized = true;
                 }
-                let tip = tr("Ouvrir dans une fenêtre à part, à poser sur l'écran de votre choix");
+                let tip = tr("Ouvrir dans une fenêtre à part, à poser sur l'écran de ton choix");
                 detach = icons::button(ui, icons::OPEN, tip).clicked();
+                let float = self.settings.stage_float;
+                let tip = if float {
+                    tr("Remettre au centre")
+                } else {
+                    tr("Fenêtre flottante, par-dessus le lobby")
+                };
+                if icons::button_with(ui, icons::FLOATING, tip, 30.0, None, float).clicked() {
+                    self.settings.stage_float = !float;
+                    self.settings.save();
+                }
             });
         });
         if detach {
@@ -1265,7 +1319,7 @@ impl App {
         {
             layout = Layout::Columns;
         }
-        let gap = 6.0;
+        let gap = 10.0;
         let weight = |id: &ClientId| {
             let first = if is_camera(*id) { CAMERA_WEIGHT } else { 1.0 };
             self.stage.weights.get(id).copied().unwrap_or(first)
@@ -1563,7 +1617,7 @@ impl App {
         let mut act = TileAct::None;
         let several = self.stage.order.len() > 1 && self.stage.fullscreen.is_none();
         let painter = ui.painter().clone();
-        painter.rect_filled(rect, 8.0, Color32::from_rgb(9, 9, 12));
+        painter.rect_filled(rect, 18.0, Color32::from_rgb(9, 9, 12));
         let mut look = self.stage.zooms.get(&id).copied().unwrap_or_default();
         let zoomed = look.zoom > 1.0;
         let r = ui.interact(
@@ -1587,7 +1641,7 @@ impl App {
                 let scale = (inner.width() / size.x).min(inner.height() / size.y);
                 if !side {
                     // La molette sur les commandes du bas règle le volume.
-                    let tools = egui::pos2(rect.right() - 362.0, rect.bottom() - 42.0);
+                    let tools = egui::pos2(rect.right() - 440.0, rect.bottom() - 60.0);
                     let on_image = |m: &egui::Pos2| m.x < tools.x || m.y < tools.y;
                     if let Some(m) = r.hover_pos().filter(on_image) {
                         look.wheel(ui, m - inner.center());
@@ -1633,8 +1687,8 @@ impl App {
         {
             painter.rect_stroke(
                 rect,
-                8.0,
-                egui::Stroke::new(2.0_f32, p.accent),
+                18.0,
+                egui::Stroke::new(3.0_f32, p.accent),
                 egui::StrokeKind::Inside,
             );
         }
@@ -1665,131 +1719,112 @@ impl App {
             .and_then(|v| v.audience(id))
             .map_or(Vec::new(), |a| a.into_iter().map(String::from).collect());
 
-        // Bandeau : nom, son, commandes.
-        let strip = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 30.0));
-        painter.rect_filled(
-            strip,
-            egui::CornerRadius {
-                nw: 8,
-                ne: 8,
-                sw: 0,
-                se: 0,
-            },
-            Color32::from_black_alpha(if hovered { 190 } else { 110 }),
-        );
         let mut new_volume = None;
-        // Interface enfant posée sur la tuile : elle ne déplace rien autour.
-        let mut strip_ui = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(strip.shrink2(egui::vec2(8.0, 3.0)))
-                .layout(egui::Layout::left_to_right(egui::Align::Center)),
-        );
-        let mut controls = |ui: &mut egui::Ui| {
-            ui.set_clip_rect(strip);
-            ui.visuals_mut().override_text_color = Some(Color32::WHITE);
-            let muted = volume <= 0.0;
-            let icon = if is_camera(id) {
-                icons::CAMERA
-            } else if muted {
-                icons::VOLUME_OFF
-            } else if sounding {
-                icons::VOLUME
-            } else {
-                icons::MONITOR
-            };
-            let tint = if sounding && !muted {
-                p.green
-            } else {
-                Color32::from_gray(200)
-            };
-            ui.label(icons::text_sized(icon, "", 14.0, Some(tint)));
-            ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
-            if !audience.is_empty() && rect.width() >= 150.0 {
-                let gray = Color32::from_gray(200);
-                // Les pseudos s'il y a la place, sinon leur nombre.
-                let mut text = audience.len().to_string();
-                if rect.width() >= 380.0 {
-                    text = audience[..audience.len().min(3)].join(", ");
-                    if audience.len() > 3 {
-                        text.push_str(&format!(" +{}", audience.len() - 3));
-                    }
-                }
-                let eye = icons::text_sized(icons::EYE, &text, 13.0, Some(gray));
-                ui.add_space(4.0);
-                ui.label(eye)
-                    .on_hover_text(tf!("Regardé par : {}", audience.join(", ")));
+        // Le nom en haut à gauche, qui regarde en haut à droite.
+        let plate = |right: bool, icon: &str, tint: Color32, text: &str, room: f32| {
+            let mut job = icons::text_sized(icon, text, 15.0, Some(tint));
+            if let Some(last) = job.sections.last_mut().filter(|_| !text.is_empty()) {
+                last.format.color = Color32::WHITE;
             }
-            if !hovered || rect.width() < 150.0 {
-                return;
-            }
-            // En haut à droite : seulement la croix.
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if tinted(
-                    ui,
-                    true,
-                    Color32::TRANSPARENT,
-                    egui::Button::new(icons::text_sized(
-                        icons::CLOSE,
-                        "",
-                        14.0,
-                        Some(Color32::WHITE),
-                    ))
-                    .small(),
-                )
-                .on_hover_text(if is_camera(id) {
-                    tr("Masquer la webcam")
-                } else {
-                    tr("Ne plus regarder ce partage")
-                })
-                .clicked()
-                {
-                    act = TileAct::Close;
-                }
-            });
+            job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+            let galley = painter.layout_job(job);
+            let size = galley.size() + egui::vec2(24.0, 0.0);
+            let size = egui::vec2(size.x, 32.0);
+            let left = if right {
+                rect.right() - 12.0 - size.x
+            } else {
+                rect.left() + 12.0
+            };
+            let at = egui::Rect::from_min_size(egui::pos2(left, rect.top() + 12.0), size);
+            painter.rect_filled(at, 16.0, theme::INK.gamma_multiply(0.86));
+            let pos = at.min + egui::vec2(12.0, (32.0 - galley.size().y) / 2.0);
+            painter.galley(pos, galley, Color32::WHITE);
+            at
         };
-        controls(&mut strip_ui);
+        let muted = volume <= 0.0;
+        let icon = if is_camera(id) {
+            icons::CAMERA
+        } else if muted {
+            icons::VOLUME_OFF
+        } else if sounding {
+            icons::VOLUME
+        } else {
+            icons::SCREEN
+        };
+        let tint = if sounding && !muted {
+            theme::ORANGE
+        } else {
+            Color32::from_gray(200)
+        };
+        let small_tile = rect.width() < 220.0;
+        plate(
+            false,
+            icon,
+            tint,
+            name,
+            rect.width() - if small_tile { 48.0 } else { 150.0 },
+        );
+        if !audience.is_empty() && !small_tile {
+            let gray = Color32::from_gray(220);
+            let count = audience.len().to_string();
+            let at = plate(true, icons::EYE, gray, &count, 80.0);
+            ui.interact(at, r.id.with("public"), egui::Sense::hover())
+                .on_hover_text(tf!("Regardé par : {}", audience.join(", ")));
+        }
         // En bas à droite, au survol : les commandes d'un lecteur.
         if hovered && rect.width() >= 150.0 && rect.height() >= 90.0 {
             let muted = volume <= 0.0;
             // La webcam n'a pas de son à elle.
             let sound = !is_camera(id);
-            let wide = sound && rect.width() >= 320.0;
+            let wide = sound && rect.width() >= 380.0;
             let zoom = Some(look.zoom).filter(|z| *z > 1.0);
-            let width = if sound { 56.0 } else { 34.0 }
-                + if wide { 188.0 } else { 0.0 }
-                + if several { 52.0 } else { 0.0 }
-                + if zoom.is_some() { 58.0 } else { 0.0 }
+            let width: f32 = if sound { 130.0 } else { 92.0 }
+                + if wide { 194.0 } else { 0.0 }
+                + if several { 62.0 } else { 0.0 }
+                + if zoom.is_some() { 68.0 } else { 0.0 }
                 + if self.stage.fullscreen == Some(id) {
-                    28.0
+                    40.0
                 } else {
                     0.0
                 };
+            let width = width.min(rect.width() - 16.0);
             let bar_rect = egui::Rect::from_min_size(
-                egui::pos2(rect.right() - width - 8.0, rect.bottom() - 38.0),
-                egui::vec2(width, 30.0),
+                egui::pos2(rect.right() - width - 12.0, rect.bottom() - 56.0),
+                egui::vec2(width, 44.0),
             );
-            painter.rect_filled(bar_rect, 8.0, Color32::from_black_alpha(190));
+            painter.rect_filled(bar_rect, 22.0, theme::INK.gamma_multiply(0.92));
             let mut bar_ui = ui.new_child(
                 egui::UiBuilder::new()
-                    .max_rect(bar_rect.shrink2(egui::vec2(6.0, 3.0)))
+                    .max_rect(bar_rect.shrink2(egui::vec2(6.0, 4.0)))
                     .layout(egui::Layout::right_to_left(egui::Align::Center)),
             );
             let ui = &mut bar_ui;
             ui.visuals_mut().override_text_color = Some(Color32::WHITE);
             ui.spacing_mut().item_spacing.x = 4.0;
             let glyph = |icon: &str| -> egui::WidgetText {
-                icons::text_sized(icon, "", 14.0, Some(Color32::WHITE)).into()
+                icons::text_sized(icon, "", 16.0, Some(Color32::WHITE)).into()
             };
             let small = |ui: &mut egui::Ui, text: egui::WidgetText, tip: &str| {
                 tinted(
                     ui,
                     true,
                     Color32::TRANSPARENT,
-                    egui::Button::new(text).small(),
+                    egui::Button::new(text)
+                        .corner_radius(18)
+                        .min_size(egui::Vec2::splat(36.0)),
                 )
                 .on_hover_text(tip)
                 .clicked()
             };
+            // Arrêter de regarder.
+            let tip = if is_camera(id) {
+                tr("Masquer la webcam")
+            } else {
+                tr("Arrêter de regarder")
+            };
+            if small(ui, glyph(icons::CLOSE), tip) {
+                act = TileAct::Close;
+            }
             // Plein écran.
             let full = self.stage.fullscreen == Some(id);
             if small(
@@ -1815,7 +1850,7 @@ impl App {
                 let tip = if on {
                     tr("Enlever le halo")
                 } else {
-                    tr("Halo : montre que ce n'est pas votre écran")
+                    tr("Halo : montre que ce n'est pas ton écran")
                 };
                 if small(ui, icon.into(), tip) {
                     self.settings.stage_glow = !on;
@@ -2104,67 +2139,50 @@ fn ui_camera_choice(
     size: &mut CameraSize,
     all: &[camera::CameraInfo],
 ) {
-    ui.horizontal(|ui| {
-        ui.add_enabled_ui(!all.is_empty(), |ui| {
-            let mut ticked = *on && !all.is_empty();
-            if ui
-                .checkbox(&mut ticked, tr("Ajouter ma webcam"))
-                .on_disabled_hover_text(tr("Aucune webcam trouvée"))
-                .changed()
-            {
-                *on = ticked;
-            }
-        });
-        if *on && let Some(now) = all.iter().find(|c| Some(c.id) == *camera) {
+    let hint = if all.is_empty() {
+        tr("Aucune webcam trouvée")
+    } else if *place == CameraPlace::Apart {
+        tr("À part : chacun la place où il veut")
+    } else {
+        tr("Dans un coin de l'image")
+    };
+    ui.add_enabled_ui(!all.is_empty(), |ui| {
+        let mut ticked = *on && !all.is_empty();
+        if form::toggle(ui, &mut ticked, tr("Ajouter ma webcam"), hint) {
+            *on = ticked;
+        }
+    });
+    if !*on || all.is_empty() {
+        return;
+    }
+    if all.len() > 1
+        && let Some(now) = all.iter().find(|c| Some(c.id) == *camera)
+    {
+        form::row(ui, tr("Quelle webcam"), "", 280.0, |ui| {
             egui::ComboBox::from_id_salt("webcam")
-                .width(240.0)
+                .width(260.0)
                 .selected_text(&now.name)
                 .show_ui(ui, |ui| {
                     for c in all {
                         ui.selectable_value(camera, Some(c.id), &c.name);
                     }
                 });
-        }
-    });
-    if !*on || all.is_empty() {
-        return;
+        });
     }
-    ui.horizontal(|ui| {
-        ui.add_space(22.0);
-        let mut apart = *place == CameraPlace::Apart;
-        let modes = [(false, tr("Superposée")), (true, tr("Séparée"))];
-        if ui
-            .push_id("pose", |ui| form::segments(ui, &mut apart, &modes))
-            .inner
-        {
-            *place = if apart {
-                CameraPlace::Apart
-            } else {
-                CameraPlace::default()
-            };
-        }
-        if !apart {
-            let corners = [
-                (CameraPlace::TopLeft, "⬉"),
-                (CameraPlace::TopRight, "⬈"),
-                (CameraPlace::BottomLeft, "⬋"),
-                (CameraPlace::BottomRight, "⬊"),
-            ];
-            ui.push_id("coin", |ui| form::segments(ui, place, &corners));
-        }
-        let sizes = [
-            (CameraSize::Small, tr("Petite")),
-            (CameraSize::Medium, tr("Moyenne")),
-            (CameraSize::Large, tr("Grande")),
-        ];
-        ui.push_id("taille", |ui| form::segments(ui, size, &sizes));
-    });
-    let hint = if *place == CameraPlace::Apart {
-        tr("À part : chacun la place, l'agrandit ou la masque de son côté.")
-    } else {
-        tr("Posée sur votre écran, dans le coin choisi : tout le monde voit la même image.")
-    };
-    ui.label(RichText::new(hint).color(pal().dim).size(12.5));
+    let places = [
+        (CameraPlace::TopLeft, "⬉"),
+        (CameraPlace::TopRight, "⬈"),
+        (CameraPlace::BottomLeft, "⬋"),
+        (CameraPlace::BottomRight, "⬊"),
+        (CameraPlace::Apart, tr("À part")),
+    ];
+    form::pick(ui, tr("Sa place"), "", place, &places);
+    let sizes = [
+        (CameraSize::Small, tr("Petite")),
+        (CameraSize::Medium, tr("Moyenne")),
+        (CameraSize::Large, tr("Grande")),
+    ];
+    form::pick(ui, tr("Sa taille"), "", size, &sizes);
 }
 
 /// Carte d'un écran ou d'une fenêtre dans le choix du partage.
@@ -2172,27 +2190,16 @@ fn source_card(ui: &mut egui::Ui, item: &Item, selected: bool) -> egui::Response
     let p = pal();
     let size = egui::vec2(216.0, 172.0);
     let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
-    let fill = if selected {
-        theme::mix(p.raised, p.accent, 0.18)
-    } else if r.hovered() {
-        p.hover
-    } else {
-        p.raised
-    };
+    let fill = if r.hovered() { p.hover } else { p.panel };
     let painter = ui.painter();
-    painter.rect_filled(rect, 10.0, fill);
-    painter.rect_stroke(
-        rect,
-        10.0,
-        egui::Stroke::new(
-            if selected { 2.0_f32 } else { 1.0 },
-            if selected { p.accent } else { p.line },
-        ),
-        egui::StrokeKind::Inside,
-    );
+    painter.rect_filled(rect, 16.0, fill);
+    if selected {
+        let ring = egui::Stroke::new(3.0_f32, p.accent);
+        painter.rect_stroke(rect, 16.0, ring, egui::StrokeKind::Inside);
+    }
     let thumb =
         egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 8.0), egui::vec2(200.0, 113.0));
-    painter.rect_filled(thumb, 6.0, Color32::from_rgb(9, 9, 12));
+    painter.rect_filled(thumb, 10.0, Color32::from_rgb(9, 9, 12));
     if let Some(tex) = &item.texture {
         let s = tex.size_vec2();
         let scale = (thumb.width() / s.x).min(thumb.height() / s.y);
@@ -2230,7 +2237,7 @@ fn source_card(ui: &mut egui::Ui, item: &Item, selected: bool) -> egui::Response
     text(
         rect.min + egui::vec2(8.0, 147.0),
         &detail,
-        egui::FontId::proportional(12.0),
+        egui::FontId::proportional(13.0),
         p.dim,
     );
     r.on_hover_text(title)

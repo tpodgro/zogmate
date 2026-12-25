@@ -55,7 +55,17 @@ pub fn text(icon: &str, label: &str) -> LayoutJob {
 
 /// Ligne de menu : icône, texte, sur toute la largeur.
 pub fn item(ui: &mut egui::Ui, icon: &str, label: &str) -> egui::Response {
-    ui.button(text(icon, label))
+    line(ui, text_sized(icon, label, 15.0, None))
+}
+
+/// Une ligne de menu, assez haute pour ne pas se tromper.
+pub fn line(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
+    ui.spacing_mut().button_padding.x = 12.0;
+    ui.spacing_mut().item_spacing.y = 2.0;
+    let b = egui::Button::new(text)
+        .corner_radius(12)
+        .min_size(egui::vec2(0.0, 36.0));
+    ui.add(b)
 }
 
 /// Ligne de menu qui s'active et se désactive : une coche à droite quand
@@ -63,7 +73,7 @@ pub fn item(ui: &mut egui::Ui, icon: &str, label: &str) -> egui::Response {
 pub fn check(ui: &mut egui::Ui, icon: &str, label: &str, on: bool) -> egui::Response {
     let p = pal();
     let color = on.then_some(p.strong);
-    let r = ui.button(text_sized(icon, label, 14.5, color));
+    let r = line(ui, text_sized(icon, label, 15.0, color));
     let center = egui::pos2(ui.max_rect().right() - 14.0, r.rect.center().y);
     if on {
         paint(ui.painter(), CHECK, center, 17.0, p.accent);
@@ -73,7 +83,7 @@ pub fn check(ui: &mut egui::Ui, icon: &str, label: &str, on: bool) -> egui::Resp
 
 /// Ligne de menu pour une action qui détruit ou exclut.
 pub fn danger(ui: &mut egui::Ui, icon: &str, label: &str) -> egui::Response {
-    ui.button(text_sized(icon, label, 14.5, Some(pal().red)))
+    line(ui, text_sized(icon, label, 15.0, Some(pal().red)))
 }
 
 /// Bouton carré discret : l'icône seule, un fond au survol.

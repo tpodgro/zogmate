@@ -56,7 +56,7 @@ fn pause_if_double_clicked() {
     #[cfg(windows)]
     {
         if std::env::var_os("PROMPT").is_none() {
-            eprintln!("Appuyez sur Entrée pour fermer.");
+            eprintln!("Appuie sur Entrée pour fermer.");
             let _ = std::io::stdin().read_line(&mut String::new());
         }
     }
@@ -79,7 +79,7 @@ async fn run(args: Args) -> Result<()> {
             data_dir.display()
         );
         println!("Ce qu'elle remplace est dans backups/avant-restauration.");
-        println!("Relancez le serveur sans --restore.");
+        println!("Relance le serveur sans --restore.");
         return Ok(());
     }
     let running = zogmate_server::start(&cfg, &data_dir)?;
@@ -110,7 +110,7 @@ async fn run(args: Args) -> Result<()> {
     } = reach.clone();
     if let Some(ip) = local {
         if behind_box {
-            println!("  Sur votre réseau   : {ip}{}", port_suffix(port));
+            println!("  Sur ton réseau   : {ip}{}", port_suffix(port));
         } else {
             println!("  Adresse à partager : {ip}{}", port_suffix(port));
         }
@@ -128,22 +128,20 @@ async fn run(args: Args) -> Result<()> {
             ),
             (Some(_), Some(ip)) => {
                 println!("  Depuis Internet    : INACCESSIBLE avec cette connexion.");
-                println!(
-                    "    Le port est ouvert sur la box, mais votre opérateur partage l'adresse"
-                );
+                println!("    Le port est ouvert sur la box, mais ton opérateur partage l'adresse");
                 println!("    {ip} entre plusieurs abonnés (4G/5G ou fibre sans IP fixe).");
                 println!(
-                    "    Demandez une « IP fixe / full stack » à l'opérateur, ou hébergez sur un VPS."
+                    "    Demande une « IP fixe / full stack » à l'opérateur, ou héberge sur un VPS."
                 );
             }
             (None, _) if try_map => {
                 let ip = share_ip
                     .map(|i| i.to_string())
-                    .unwrap_or("votre adresse publique".into());
+                    .unwrap_or("ton adresse publique".into());
                 println!("  Depuis Internet    : la box n'a pas accepté l'ouverture automatique.");
-                println!("    Activez « UPnP » dans l'interface de la box : le serveur réessaie");
+                println!("    Active « UPnP » dans l'interface de la box : le serveur réessaie");
                 println!("    tout seul toutes les 90 secondes, sans redémarrage.");
-                println!("    Sinon, redirigez à la main le port UDP {port} vers ce PC.");
+                println!("    Sinon, redirige à la main le port UDP {port} vers ce PC.");
                 println!("    Adresse à donner ensuite : {ip}{}", port_suffix(port));
             }
             (None, _) => {

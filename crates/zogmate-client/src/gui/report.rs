@@ -287,13 +287,13 @@ impl App {
         form::note(
             ui,
             tr(
-                "Voici un rapport préparé sur cet ordinateur. Rien n'est envoyé : relisez-le, retirez ce que vous voulez, puis transmettez-le vous-même à la personne qui vous aide.",
+                "Voici un rapport préparé sur cet ordinateur. Rien n'est envoyé : relis-le, retire ce que tu veux, puis transmets-le toi-même à la personne qui t'aide.",
             ),
         );
         form::note(
             ui,
             tr(
-                "Il ne contient ni message, ni adresse IP, ni mot de passe. Votre pseudo et les noms de vos amis et de vos serveurs y sont masqués.",
+                "Il ne contient ni message, ni adresse IP, ni mot de passe. Ton pseudo et les noms de tes amis et de tes serveurs y sont masqués.",
             ),
         );
         let mut again = false;
@@ -304,11 +304,11 @@ impl App {
             if ui.button(label).clicked() {
                 ui.ctx().copy_text(text.clone());
                 said = Some((
-                    tr("Rapport copié : collez-le dans un message.").to_string(),
+                    tr("Rapport copié : colle-le dans un message.").to_string(),
                     false,
                 ));
             }
-            let label = icons::text(icons::DOWNLOAD, tr("Enregistrer dans un fichier…"));
+            let label = icons::text(icons::DOWNLOAD, tr("Enregistrer dans un fichier"));
             if ui.button(label).clicked()
                 && let Some(path) = rfd::FileDialog::new()
                     .set_file_name("rapport-zogmate.txt")

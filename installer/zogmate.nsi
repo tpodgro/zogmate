@@ -24,6 +24,9 @@ InstallDir "$LOCALAPPDATA\Programs\Zogmate"
 InstallDirRegKey HKCU "Software\Zogmate" "InstallDir"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
+; Les images du lobby sont dans l'application et dans le serveur : un grand
+; dictionnaire ne les compte qu'une fois.
+SetCompressorDictSize 64
 
 !define MUI_ICON "..\assets\zogmate.ico"
 !define MUI_UNICON "..\assets\zogmate.ico"

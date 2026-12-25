@@ -208,7 +208,14 @@ pub struct Settings {
     pub user_volumes: BTreeMap<String, f32>,
     pub share_volumes: BTreeMap<String, f32>,
     /// Le panneau de droite montre la description du canal, pas les membres.
-    pub side_info: bool,
+    /// Onglet du panneau de droite : 0 tchat, 1 membres, 2 infos.
+    pub side_tab: u8,
+    /// Les partages regardés flottent au lieu de prendre le centre.
+    pub stage_float: bool,
+    /// Le dernier serveur où je suis entré : l'accueil y ramène en un clic.
+    pub last_server: String,
+    /// La visite guidée a été faite, ou refusée.
+    pub toured: bool,
     /// Mon profil a été réglé au moins une fois (sinon celui que le serveur
     /// connaît déjà n'est pas remplacé).
     pub profile_set: bool,
@@ -220,6 +227,14 @@ pub struct Settings {
     /// Couleur de mon pseudo et ma pastille, et si je les ai déjà réglées.
     pub look: zogmate_proto::Look,
     pub look_set: bool,
+    /// Lieu du lobby chez moi (0 = celui du serveur).
+    pub lobby_place: u8,
+    /// Lumière du lobby : 0 mon heure, 1 le jour, 2 la nuit.
+    pub lobby_light: u8,
+    /// Réduire les animations.
+    pub calm: bool,
+    /// Ma silhouette (0 = celle de mon identité).
+    pub shape: u8,
     /// Personnes dont je bloque les pokes ou les chuchotements, par identité.
     pub blocked: BTreeMap<String, Blocked>,
 }
@@ -312,7 +327,14 @@ impl Default for Settings {
             overlay: Default::default(),
             user_volumes: BTreeMap::new(),
             share_volumes: BTreeMap::new(),
-            side_info: false,
+            side_tab: 0,
+            lobby_place: 0,
+            lobby_light: 0,
+            calm: false,
+            shape: 0,
+            stage_float: false,
+            last_server: String::new(),
+            toured: false,
             profile_set: false,
             look: Default::default(),
             look_set: false,
@@ -515,6 +537,7 @@ impl Settings {
     }
 
     pub fn remember_server(&mut self, address: &str, name: &str, password: Option<String>) {
+        self.last_server = address.into();
         let icon = self
             .servers
             .iter()

@@ -76,7 +76,7 @@ pub fn broken_code(server: &str) -> bool {
 }
 
 pub fn incomplete_code() -> Problem {
-    tr("Le code après le # n'est pas complet : il compte 10 lettres et chiffres. Recopiez l'invitation en entier.").into()
+    tr("Le code après le # n'est pas complet : il compte 10 lettres et chiffres. Recopie l'invitation en entier.").into()
 }
 
 /// Explique pourquoi la connexion à `server` a échoué. `raw` : message du
@@ -90,29 +90,25 @@ pub fn connection(raw: &str, server: &str) -> Problem {
             tr("Ce nom est incomplet. Il se termine par un code, comme MonServeur#K7QF2M9XTB.")
         } else {
             tr(
-                "Cette adresse est introuvable. Vérifiez qu'elle est bien écrite et que vous êtes connecté à Internet.",
+                "Cette adresse est introuvable. Vérifie qu'elle est bien écrite et que tu es connecté à Internet.",
             )
         }
     } else if raw.starts_with("aucun serveur en ligne sous ce nom") {
         tr(
-            "Ce serveur n'est pas en ligne. Demandez à la personne qui l'héberge de le démarrer, ou vérifiez le code après le #.",
+            "Ce serveur n'est pas en ligne. Demande à la personne qui l'héberge de le démarrer, ou vérifie le code après le #.",
         )
     } else if raw.starts_with("recherche du serveur par son nom") {
-        tr(
-            "La recherche du serveur n'a pas abouti. Vérifiez votre connexion Internet, puis réessayez.",
-        )
+        tr("La recherche du serveur n'a pas abouti. Vérifie ta connexion Internet, puis réessaie.")
     } else if raw.starts_with("pas de réponse")
         || raw.starts_with("injoignable")
         || raw.starts_with("connexion à ")
         || raw.starts_with("le serveur ne répond pas")
     {
         tr(
-            "Le serveur ne répond pas. Il est peut-être éteint : demandez à la personne qui l'héberge.",
+            "Le serveur ne répond pas. Il est peut-être éteint : demande à la personne qui l'héberge.",
         )
     } else if raw.starts_with("version incompatible") {
-        tr(
-            "Votre version de Zogmate et celle du serveur ne vont pas ensemble. Mettez les deux à jour.",
-        )
+        tr("Ta version de Zogmate et celle du serveur ne vont pas ensemble. Mets les deux à jour.")
     } else if raw.contains("mot de passe incorrect") {
         tr("Ce serveur demande un mot de passe, et celui-ci n'est pas le bon.")
     } else {

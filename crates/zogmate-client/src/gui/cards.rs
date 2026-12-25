@@ -192,7 +192,7 @@ impl Moment {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             for day in DAYS {
-                let text = RichText::new(tr(day)).color(p.dim).size(11.0);
+                let text = RichText::new(tr(day)).color(p.dim).size(13.0);
                 ui.add_sized([CELL, 18.0], egui::Label::new(text));
             }
         });
@@ -211,7 +211,7 @@ impl Moment {
                     let past = day < today;
                     let on = day == self.day;
                     let color = if on {
-                        Color32::WHITE
+                        theme::INK
                     } else if past || day.month() != first.month() {
                         p.dim.gamma_multiply(if past { 0.5 } else { 0.8 })
                     } else {
@@ -305,21 +305,17 @@ impl Draft {
         }
     }
 
+    /// Titre du formulaire.
+    pub fn title(&self) -> &'static str {
+        match self {
+            Draft::Poll { .. } => tr("Créer un sondage"),
+            Draft::Event { .. } => tr("Créer un évènement"),
+        }
+    }
+
     /// Le formulaire. Rend ce qu'il faut envoyer une fois validé.
     pub fn form(&mut self, ui: &mut egui::Ui, first: bool, keep: &mut bool) -> Option<CardBody> {
         let p = pal();
-        let title = match self {
-            Draft::Poll { .. } => tr("Créer un sondage"),
-            Draft::Event { .. } => tr("Créer un évènement"),
-        };
-        ui.horizontal(|ui| {
-            ui.heading(title);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if icons::button(ui, icons::CLOSE, tr("Fermer")).clicked() {
-                    *keep = false;
-                }
-            });
-        });
         let body = match self {
             Draft::Poll {
                 question,
@@ -328,14 +324,14 @@ impl Draft {
                 multiple,
             } => {
                 ui.label(bold(tr("Question"), 13.5));
-                let hint = tr("Quelle question voulez-vous poser ?");
+                let hint = tr("Quelle question veux-tu poser ?");
                 let r = emoji::field(ui, "sondage", question, MAX_QUESTION, hint);
                 if first {
                     r.request_focus();
                 }
                 let count = format!("{} / {MAX_QUESTION}", question.chars().count());
                 ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
-                    ui.label(RichText::new(count).color(p.dim).size(11.0));
+                    ui.label(RichText::new(count).color(p.dim).size(13.0));
                 });
                 ui.label(bold(tr("Réponses"), 13.5));
                 let mut remove = None;
@@ -373,7 +369,7 @@ impl Draft {
                             ui.selectable_value(duration, i, tr(name));
                         }
                     });
-                ui.checkbox(multiple, tr("Autoriser plusieurs réponses"));
+                form::toggle(ui, multiple, tr("Autoriser plusieurs réponses"), "");
                 CardBody::Poll(Poll {
                     question: question.clone(),
                     answers: answers.clone(),
@@ -408,7 +404,7 @@ impl Draft {
                     end.pick(ui, "fin");
                     if end.secs() <= start.secs() {
                         let text = tr("La fin doit venir après le début.");
-                        ui.label(RichText::new(text).color(p.red).size(12.5));
+                        ui.label(RichText::new(text).color(p.red).size(13.0));
                     }
                 } else if icons::item(ui, icons::ADD, tr("Ajouter une heure de fin")).clicked() {
                     let mut later = *start;
@@ -508,10 +504,10 @@ fn show_poll(
     emoji::paragraph(ui, &poll.question, 15.5, p.strong);
     let help = match (closed, poll.multiple) {
         (true, _) => tr("Sondage terminé"),
-        (false, true) => tr("Choisissez une ou plusieurs réponses"),
-        (false, false) => tr("Choisissez une réponse"),
+        (false, true) => tr("Choisis une ou plusieurs réponses"),
+        (false, false) => tr("Choisis une réponse"),
     };
-    ui.label(RichText::new(help).color(p.dim).size(12.0));
+    ui.label(RichText::new(help).color(p.dim).size(13.0));
     let total = card.voters();
     let best = card.votes.iter().map(|v| v.by.len()).max().unwrap_or(0);
     for (i, answer) in poll.answers.iter().enumerate() {
@@ -559,7 +555,7 @@ fn show_poll(
             egui::pos2(rect.right() - 12.0, y),
             egui::Align2::RIGHT_CENTER,
             format!("{percent} %"),
-            egui::FontId::proportional(12.5),
+            egui::FontId::proportional(13.0),
             if mine { p.strong } else { p.dim },
         );
         let left = if closed && !mine { 12.0 } else { 36.0 };
@@ -594,7 +590,7 @@ fn show_poll(
             let step = if left <= 60 { 1 } else { 20 };
             ui.ctx().request_repaint_after(Duration::from_secs(step));
         }
-        ui.label(RichText::new(text).color(p.dim).size(12.0));
+        ui.label(RichText::new(text).color(p.dim).size(13.0));
         if may_end && !closed {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let tip = tr("Plus personne ne pourra voter");
@@ -643,7 +639,7 @@ fn show_event(
                 middle,
                 month.to_uppercase(),
                 small,
-                Color32::WHITE,
+                theme::INK,
             );
             let at = egui::pos2(leaf.center().x, leaf.bottom() - 16.0);
             painter.text(at, middle, t.day(), large, p.strong);
@@ -662,7 +658,7 @@ fn show_event(
             let text = when(event.start, event.end);
             ui.label(icons::text_sized(icons::RECENT, &text, 12.5, Some(p.text)));
             if let Some((text, color)) = state {
-                ui.label(bold(text, 12.5).color(color));
+                ui.label(bold(text, 13.0).color(color));
             }
             if !event.place.is_empty() {
                 ui.horizontal_top(|ui| {
@@ -686,7 +682,7 @@ fn show_event(
             };
             let mine = votes.by.iter().any(|b| b == me);
             let text = format!("{label}  {}", votes.by.len());
-            let ink = if mine { Color32::WHITE } else { p.text };
+            let ink = if mine { theme::INK } else { p.text };
             let fill = if mine { p.accent } else { p.raised };
             let button = egui::Button::new(RichText::new(text).color(ink).size(13.0));
             let r = tinted(ui, true, fill, button);

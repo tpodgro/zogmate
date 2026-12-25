@@ -273,7 +273,7 @@ pub async fn keep_alive(port: u16, tcp_port: Option<u16>, mut mapped: bool) {
                 if !mapped {
                     let ip = m
                         .external_ip
-                        .map(|ip| format!(" Adresse à donner à vos amis : {ip}"))
+                        .map(|ip| format!(" Adresse à donner à tes amis : {ip}"))
                         .unwrap_or_default();
                     println!(
                         "\n  Port ouvert automatiquement sur la box ({}).{ip}\n",
