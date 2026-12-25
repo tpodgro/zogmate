@@ -133,6 +133,11 @@ complémentaires* puis *Exécuter quand même*.
 - **Zoomer dans un stream** : la molette agrandit là où pointe la souris, on glisse
   pour se déplacer, et un bouton revient à l'image entière. Sur téléphone, écarte
   deux doigts.
+- **Clips** : pendant que tu regardes un stream, le bouton au clap garde ses 30
+  dernières secondes (15 ou 60 par un clic droit) dans une vidéo MP4, avec le son
+  du partage et la voix de celui qui partage, sans celles des autres. Tu la revois
+  et tu l'envoies dans le tchat. L'application range les clips dans
+  `Vidéos/Zogmate` ; le navigateur te propose de les télécharger.
 - **Webcam** : jointe à ton écran ou partagée seule. Superposée, elle se pose dans
   le coin de ton choix. Séparée, chacun la place, l'agrandit ou la masque de son
   côté. Dans l'application Windows (caméras virtuelles comprises : OBS, Logi
@@ -598,7 +603,7 @@ sans transcodage.
 
 ## Compiler
 
-Rust stable ≥ 1.88.
+Rust stable ≥ 1.95.
 
 ```sh
 cargo build --release      # target/release/zogmate et zogmate-server

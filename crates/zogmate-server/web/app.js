@@ -4278,6 +4278,7 @@ function peer(id) {
       const pcm = pcmOf(ad, sides);
       ad.close();
       if (!shared) S.levels.set(id, loudness(pcm));
+      clipHear(id, pcm, shared);
       play.port.postMessage(pcm, [pcm.buffer]);
     },
     error: () => dropPeer(id),
@@ -4470,6 +4471,7 @@ function onVoice(data) {
   if (flags & FLAG_SHARE) return;
   setTalking(sender, !(flags & FLAG_END));
   if (flags & FLAG_WHISPER) {
+    clipWhisper(sender);
     const was = isWhispering(sender);
     if (flags & FLAG_END) S.whispersIn.delete(sender); else { S.whispersIn.set(sender, Date.now()); S.lastWhisper = sender; }
     if (was !== isWhispering(sender)) renderTree();
@@ -5690,6 +5692,7 @@ function watch(id) {
   if (phone()) $('twitch-close').click();
   if (S.watching) { send({ ScreenWatch: { client: S.watching, watch: false } }); dropPeer('s' + S.watching); }
   stopVideo();
+  clipReset();
   S.watching = id;
   minimize(false);
   const c = S.clients.get(id);
@@ -5720,6 +5723,7 @@ function renderAudience() {
 function closeViewer() {
   if (S.watching) { send({ ScreenWatch: { client: S.watching, watch: false } }); dropPeer('s' + S.watching); }
   S.watching = 0;
+  clipReset();
   stopVideo();
   minimize(false);
   setFull(false);
@@ -6058,6 +6062,7 @@ function onScreen(data) {
     i += len;
   }
   const pane = data[9] & 2 ? [varint(), varint(), varint(), varint(), varint(), varint()] : null;
+  if (!h264 || stream) clipSee({ key: !!(data[9] & 1), data: stream, rects, width, height, pane });
   if (h264) { if (stream) onVideo(stream, !!(data[9] & 1), pane); return; }
   if (video.dec) stopVideo();
   const [sw, sh] = pane || [width, height];

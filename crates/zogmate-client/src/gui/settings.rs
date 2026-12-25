@@ -147,6 +147,8 @@ pub struct Settings {
     /// Flammes du lobby en volume, calculées par la carte graphique.
     pub solid_flames: bool,
     pub stage_window: Option<super::stage::StageWindow>,
+    /// Durée des clips, en secondes.
+    pub clip_seconds: u32,
     /// Volume du lecteur de vidéos et de sons.
     pub media_volume: f32,
     pub auto_download_images: bool,
@@ -298,6 +300,7 @@ impl Default for Settings {
             stage_glow: true,
             solid_flames: true,
             stage_window: None,
+            clip_seconds: 30,
             media_volume: 1.0,
             auto_download_images: true,
             accepted_rules: BTreeMap::new(),

@@ -39,6 +39,9 @@ const SEARCH_STEP: usize = 500;
 const MAX_PIN: usize = 2000;
 /// Images en attente par spectateur avant de sauter jusqu'à la prochaine image clé.
 const VIEWER_QUEUE: usize = 8;
+/// Une image complète revient au moins à ce rythme tant que l'image bouge : un clip
+/// commence par l'une d'elles.
+const KEY_EVERY: Duration = Duration::from_secs(10);
 /// Anti-flood du chat : rafale de 6 messages puis 1 message par seconde.
 const CHAT_BURST: f32 = 6.0;
 /// Nombre de messages récents gardés en mémoire (modification, suppression, liens).
@@ -59,6 +62,8 @@ struct Share {
     ctrl: mpsc::Sender<StreamResponse>,
     reader: Option<tokio::task::AbortHandle>,
     last_key_request: Option<Instant>,
+    /// Dernière image complète reçue.
+    last_key: Option<Instant>,
     /// Ce qu'on a dit à celui qui partage : le H.264 est-il permis ? `None` :
     /// son application ne connaît pas la question.
     h264: Option<bool>,
@@ -4032,6 +4037,7 @@ impl Server {
             ctrl,
             reader: None,
             last_key_request: None,
+            last_key: None,
             h264: (c.protocol >= V20).then_some(false),
         };
         share.choose_codec();
@@ -4162,6 +4168,11 @@ impl Server {
                     need_key = true;
                 }
             }
+        }
+        if keyframe {
+            share.last_key = Some(Instant::now());
+        } else if share.last_key.is_some_and(|t| t.elapsed() > KEY_EVERY) {
+            need_key = true;
         }
         if need_key {
             share.request_keyframe();
