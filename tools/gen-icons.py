@@ -181,7 +181,7 @@ OURS = {
     "MIC": "micro", "MIC_OFF": "micro_coupe", "SHIELD": "modo",
     "FULLSCREEN": "plein", "POKE": "poke", "LOCK": "prive",
     "SETTINGS": "reglages", "SERVER": "serveur", "SUN": "soleil",
-    "FORUM": "tchat", "TAG": "texte", "VOLUME": "voix", "CAMERA": "webcam",
+    "FORUM": "tchat", "LEAVE": "quitte", "JOIN": "entre", "TAG": "texte", "VOLUME": "voix", "CAMERA": "webcam",
 }
 
 

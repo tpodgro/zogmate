@@ -139,8 +139,8 @@ function flameFace(mood, { x = 0, y = 0, aim = 0, blink = false } = {}, level = 
   return { ink, line, white };
 }
 
-// Le corps s'éteint un peu quand la personne ne peut pas répondre.
-const DIM = { mute: 0.42, deaf: 0.5, away: 0.6 };
+// Seule l'absence éteint le corps : les yeux et l'icône disent déjà le reste.
+const DIM = { away: 0.6 };
 const channels = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
 function blend(a, b, k) {
   const [x, y] = [channels(a), channels(b)];
@@ -226,10 +226,11 @@ function picture(place, hour, seats) {
 const loaded = (img) => img.complete && img.naturalWidth > 0;
 
 // L'image couvre toute la zone, en gardant l'écran et le premier rang.
-function coverView(w, h) {
+// `up` : la vue remonte pour laisser la place à l'écran.
+function coverView(w, h, up = lobby.up) {
   const width = Math.max(w, h * RATIO), tall = width / RATIO;
   const middle = (KEEP_TOP + KEEP_BOTTOM) / 2 * tall - h / 2, low = plans.salon.sieges[MINE][1] / RATIO * width + 40 - h;
-  const top = clamp(Math.max(middle, low), 0, Math.max(0, tall - h)), left = (width - w) / 2;
+  const top = clamp(Math.max(middle * (1 - up), low), 0, Math.max(0, tall - h)), left = (width - w) / 2;
   return { width, at: (x, y) => [x * width - left, y / RATIO * width - top], left, top, tall };
 }
 
@@ -253,8 +254,66 @@ function glow(g, x, y, rx, ry, color, strength) {
   g.globalCompositeOperation = 'source-over';
 }
 
+// Le relief d'une flamme, dans son repère : le corps est un volume rond, que le
+// ciel éclaire par le haut et le feu de camp par le côté. Mêmes règles que
+// `Light` dans `flame.rs`.
+function paintRelief(g, { sky, day, fx, fy, behind, warm, own }, low) {
+  const bright = 0.9 + 0.14 * day, lit = 0.45 * own, part = 0.22 * (1 - own);
+  const shade = (v) => 'rgb(' + sky.map((c) => Math.round(255 * clamp(mixed(v * bright, 1.04, lit) * mixed(1, c, part)))).join(' ') + ')';
+  const cy = 246 + low, box = (fill, mode, alpha = 1) => { g.globalCompositeOperation = mode; g.globalAlpha = alpha; g.fillStyle = fill; g.fillRect(-60, -140, 520, 540); };
+  const spot = (x, y, r, color, steps) => { const s = g.createRadialGradient(x, y, 0, x, y, r); for (const [at, a] of steps) s.addColorStop(at, `rgb(${color} / ${a})`); return s; };
+  // L'ombre propre, douce, à l'opposé du ciel.
+  const body = g.createRadialGradient(140, cy - 100, 10, 160, cy - 40, 265);
+  [[0, 1.14], [0.35, 1.06], [0.62, 0.88], [0.85, 0.66], [1, 0.54]].forEach(([at, v]) => body.addColorStop(at, shade(v)));
+  box(body, 'multiply');
+  const foot = g.createLinearGradient(0, 300, 0, FLAME_BASE), dark = 0.2 * (1 - own);
+  foot.addColorStop(0, 'rgb(0 0 0 / 0)'); foot.addColorStop(1, `rgb(0 0 0 / ${dark})`);
+  box(foot, 'source-over');
+  // Le feu : de face pour ceux d'en face, un liseré quand il est derrière.
+  const glowing = '255 143 61';
+  if (behind) {
+    const rim = g.createRadialGradient(200 - fx * 46, cy + 10 - fy * 46, 96, 200 - fx * 46, cy + 10 - fy * 46, 214);
+    rim.addColorStop(0, `rgb(${glowing} / 0)`); rim.addColorStop(1, `rgb(${glowing} / .8)`);
+    box(rim, 'lighter', clamp(0.75 * warm));
+  } else box(spot(200 + fx * 128, cy + 8 + fy * 118, 230, glowing, [[0, 0.62], [0.45, 0.26], [1, 0]]), 'lighter', clamp(warm));
+  // Un reflet mat, là où la lumière du ciel frappe de face.
+  box(spot(142, cy - 72, 74, '255 255 255', [[0, 0.17], [0.5, 0.07], [1, 0]]), 'source-over', 0.6 + 0.4 * day);
+  g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
+}
+// La couleur du décor autour de chaque siège : c'est sa lumière.
+function readTones(ground, view, plan) {
+  const small = document.createElement('canvas'), W = 96, H = Math.max(1, Math.round(W * lobby.h / lobby.w));
+  small.width = W; small.height = H;
+  const g = small.getContext('2d', { willReadFrequently: true });
+  g.drawImage(ground, 0, 0, W, H);
+  const px = g.getImageData(0, 0, W, H).data, k = W / lobby.w;
+  return plan.sieges.map(([x, y, size]) => {
+    const [sx, sy] = view.at(x, y), far = size * view.width * 1.1, cx = sx, cy = sy - size * view.width * 0.6, sum = [0, 0, 0];
+    let n = 0;
+    for (let j = 0; j < 12; j++) for (let i = 0; i < 12; i++) {
+      const ax = Math.floor((cx + (i / 5.5 - 1) * far) * k), ay = Math.floor((cy + (j / 5.5 - 1) * far) * k);
+      if (ax < 0 || ay < 0 || ax >= W || ay >= H) continue;
+      for (let c = 0; c < 3; c++) sum[c] += px[(ay * W + ax) * 4 + c] / 255;
+      n++;
+    }
+    return n ? sum.map((v) => v / n) : [0.6, 0.6, 0.6];
+  });
+}
+// L'ombre d'une flamme sur son siège.
+let shadowDot = null;
+function paintShadow(g, x, y, rx, ry, strength) {
+  if (!shadowDot) {
+    shadowDot = document.createElement('canvas'); shadowDot.width = shadowDot.height = 128;
+    const c = shadowDot.getContext('2d'), r = c.createRadialGradient(64, 64, 0, 64, 64, 64);
+    r.addColorStop(0, '#000'); r.addColorStop(0.55, 'rgb(0 0 0 / .72)'); r.addColorStop(1, 'rgb(0 0 0 / 0)');
+    c.fillStyle = r; c.fillRect(0, 0, 128, 128);
+  }
+  g.globalAlpha = strength; g.drawImage(shadowDot, x - rx, y - ry, rx * 2, ry * 2); g.globalAlpha = 1;
+}
+
 // Peint une flamme dont le pied est en (x, y).
-function paintFlame(g, x, y, size, { form, now, mood, color, gaze, back }) {
+// `light` : ce qui l'éclaire là où elle est ; sans elle, la flamme reste plate.
+function paintFlame(g, x, y, size, { form, now, mood, color, gaze, back, light }) {
   const shown = clamp(now.life * 9);
   if (!shown) return;
   const u = size / 400;
@@ -262,7 +321,9 @@ function paintFlame(g, x, y, size, { form, now, mood, color, gaze, back }) {
   g.translate(x, y); g.scale(u, u); g.translate(-200, -FLAME_BASE);
   g.globalAlpha = shown;
   g.fillStyle = color;
-  g.fill(new Path2D(flamePath(form, now)));
+  const shape = new Path2D(flamePath(form, now));
+  g.fill(shape);
+  if (light) { g.save(); g.clip(shape); paintRelief(g, light, 368 * now.pose.sag * 0.35); g.restore(); }
   const open = clamp((now.life - 0.5) * 2.6);
   if (!back && open > 0.02) {
     const f = flameFace(mood, gaze, now.level, open, now.pose.sag);
@@ -331,8 +392,8 @@ function clipText(g, text, room) {
   return cut.join('') + '…';
 }
 // Le nom sous la flamme, avec ses braises quand la personne parle.
-function namePlate(g, box, x, y, name, mood, muzzled, level, t, show) {
-  const tight = box.w < 100, talking = mood === 'talking', dots = talking && !tight;
+function namePlate(g, box, x, y, name, mood, talking, muzzled, level, t, show) {
+  const tight = box.w < 100, dots = talking && !tight;
   let marks = mood === 'mute' ? ['micOff'] : mood === 'deaf' ? ['headsetOff'] : mood === 'away' ? ['moon'] : muzzled ? ['micOff'] : [];
   if (tight) marks = marks.slice(0, 1);
   const extra = marks.length * 20 + (dots ? 24 : 0), pad = tight ? 8 : 12, gap = tight ? 2 : 6;
@@ -353,7 +414,7 @@ function namePlate(g, box, x, y, name, mood, muzzled, level, t, show) {
 
 // --- La scène ---------------------------------------------------------------------------
 const lobby = {
-  people: new Map(), channel: 0, fire: 0.35, quiet: 0, heard: 0, heardAt: 0, last: 0, stale: true, ground: null, before: null, beforeAt: 0, key: '', spots: new Map(), w: 0, h: 0, drawn: 0,
+  people: new Map(), channel: 0, fire: 0.35, quiet: 0, heard: 0, heardAt: 0, last: 0, stale: true, ground: null, before: null, beforeAt: 0, key: '', spots: new Map(), up: 0, screen: null, tones: null, w: 0, h: 0, drawn: 0,
   // Un message écrit dans ce canal passe un instant au-dessus de la flamme.
   say(id, text) {
     const p = this.people.get(id), line = text.split('\n')[0], short = [...line].slice(0, 48).join('');
@@ -393,6 +454,7 @@ function paintGround(place, light, view, plan, life, ratio) {
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.drawImage(cover, 0, 0);
   lobby.ground = made;
+  lobby.tones = readTones(made, view, plan);
   return true;
 }
 
@@ -452,6 +514,8 @@ function lobbySpot(u, x, y, w, h) {
 function drawLobby(stamp) {
   requestAnimationFrame(drawLobby);
   if ($('app').hidden || !S.clients.has(S.me)) return;
+  tuckViewer();
+  $('on-air').hidden = !(S.muted && onAir());
   stirBadges(stamp);
   const stage = $('stage'), canvas = $('scene');
   if (!plans || !stage.offsetParent || !stage.clientWidth || !stage.clientHeight) return;
@@ -469,11 +533,15 @@ function drawLobby(stamp) {
 }
 
 function drawScene(g, here, sum, w, h, ratio, t, dt) {
-  const place = placeOf(myChannel()), plan = plans[PLACES[place - 1][0]], hour = lobbyHour(), night = darkness(hour), light = lightAt(hour), view = coverView(w, h), calm = still(), now = performance.now();
+  const place = placeOf(myChannel()), plan = plans[PLACES[place - 1][0]], hour = lobbyHour(), night = darkness(hour), light = lightAt(hour), calm = still(), now = performance.now();
+  // On regarde un partage ici : la vue remonte un peu pour lui faire de la place.
+  const watched = !!S.watching && !$('viewer').hidden && $('viewer').classList.contains('inscene'), up = watched ? 1 : 0, lift = Math.abs(lobby.up - up) > 0.004;
+  lobby.up = calm || !lift ? up : ease(lobby.up, up, 7, dt);
+  const view = coverView(w, h);
   // Décor.
   const life = Array(MINE + 1).fill(0);
   for (const p of lobby.people.values()) if (p.seat <= MINE) life[p.seat] = Math.max(life[p.seat], Math.round(clamp(p.life) * 16) / 16);
-  const where = [place, ...light].join(), key = where + '|' + life.join();
+  const where = [place, ...light].join(), key = where + '|' + life.join() + '|' + lobby.up.toFixed(3);
   if (lobby.stale || lobby.key !== key) {
     const old = lobby.ground;
     if (paintGround(place, light, view, plan, life, ratio)) {
@@ -487,17 +555,33 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
     const k = (now - lobby.beforeAt) / 600;
     if (k >= 1) lobby.before = null; else { g.globalAlpha = 1 - k; g.drawImage(lobby.before, 0, 0, w, h); g.globalAlpha = 1; }
   }
-  // L'écran de quelqu'un, au mur du lieu.
-  const sharing = here.find((c) => c.sharing && c.id !== S.me), go = $('scene-watch');
-  go.hidden = !sharing;
-  if (sharing) {
-    const c = plan.ecran.map(([x, y]) => view.at(x, y));
-    g.fillStyle = '#141518'; g.beginPath(); c.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.fill();
-    const x = Math.round((c[0][0] + c[2][0]) / 2), y = Math.round((c[0][1] + c[2][1]) / 2), css = `left:${x}px;top:${y}px`;
-    if (go.dataset.css !== css) { go.dataset.css = css; go.style.cssText = css; }
-    go.dataset.id = sharing.id;
-    go.title = tr`Partage de ${sharing.nickname}`;
+  const sharing = here.find((c) => c.sharing && c.id !== S.me && c.id !== S.watching), go = $('scene-watch');
+  go.hidden = !sharing || watched;
+  lobby.screen = null;
+  let looked = null;
+  if (sharing || watched) {
+    // Du haut de la scène aux flammes du fond : la place de l'écran.
+    const crown = Math.min(...plan.sieges.slice(0, MINE).map(([x, y, s]) => view.at(x, y)[1] - s * view.width * 0.86)), head = w < 700 ? 60 : 20;
+    const room = { w: w - 48, h: Math.max(110, crown - head) }, screen = $('screen');
+    const shape = watched && screen.width > 1 && screen.height > 1 ? clamp(screen.width / screen.height, 0.6, 3.6) : 16 / 9;
+    const wide = Math.min(room.w, room.h * shape) * (watched ? 1 : 0.62), tall = wide / shape;
+    const r = { x: Math.round((w - wide) / 2), y: Math.round(head + room.h - tall), w: Math.round(wide), h: Math.round(tall) };
+    if (watched) { lobby.screen = r; looked = [r.x + r.w / 2, r.y + r.h / 2]; glow(g, w / 2, r.y + r.h / 2, r.w * 0.85, r.h * 0.95, '#b8ccff', 0.2); }
+    g.save(); g.shadowColor = 'rgb(0 0 0 / .5)'; g.shadowBlur = 22; g.shadowOffsetY = 8;
+    g.fillStyle = '#1b1c21'; g.beginPath(); g.roundRect(r.x - 6, r.y - 6, r.w + 12, r.h + 12, 20); g.fill(); g.restore();
+    g.strokeStyle = 'rgb(255 255 255 / .13)'; g.lineWidth = 1; g.beginPath(); g.roundRect(r.x - 5.5, r.y - 5.5, r.w + 11, r.h + 11, 19.5); g.stroke();
+    g.fillStyle = '#09090c'; g.beginPath(); g.roundRect(r.x, r.y, r.w, r.h, 14); g.fill();
+    if (sharing && !watched) {
+      g.font = '400 14px Rubik, sans-serif'; g.textBaseline = 'middle'; g.fillStyle = '#c8c8c8';
+      const roomy = r.h >= 90, text = clipText(g, tr`${sharing.nickname} partage son écran`, r.w - 24);
+      if (roomy) g.fillText(text, w / 2 - g.measureText(text).width / 2, r.y + r.h / 2 - 24);
+      const css = `left:${Math.round(w / 2)}px;top:${Math.round(r.y + r.h / 2 + (roomy ? 14 : 0))}px`;
+      if (go.dataset.css !== css) { go.dataset.css = css; go.style.cssText = css; }
+      go.dataset.id = sharing.id;
+      go.title = tr`Partage de ${sharing.nickname}`;
+    }
   }
+  layScreen();
   // Le feu, et la lumière que les voix jettent autour d'elles.
   const [fx, fy] = view.at(plan.feu[0], plan.feu[1]), unit = plan.feu[2] * view.width;
   for (const p of lobby.people.values()) {
@@ -509,7 +593,7 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
   const heard = lobby.people.get(lobby.heard);
   let voice = null;
   if (heard && heard.at) { const [x, y] = view.at(heard.at[0], heard.at[1]); voice = [x, y - heard.at[2] * view.width * 0.4]; }
-  let moving = !!lobby.before, fireDone = false;
+  let moving = !!lobby.before || lift, fireDone = false;
   const names = [];
   for (const [id, p] of [...lobby.people].sort((a, b) => (a[1].at ? a[1].at[1] : 0) - (b[1].at ? b[1].at[1] : 0))) {
     const seat = plan.sieges[p.seat];
@@ -532,21 +616,28 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
       p.shock = Math.max(0, p.shock - dt * 1.5);
     }
     p.lean = ease(p.lean, lean, 16, dt);
-    const [tx, ty] = voice && id !== lobby.heard ? voice : [fx, fy], dx = tx - x, dy = ty - (y - size * 0.4), far = Math.hypot(dx, dy) || 1;
+    const [tx, ty] = looked && !me ? looked : voice && id !== lobby.heard ? voice : [fx, fy], dx = tx - x, dy = ty - (y - size * 0.4), far = Math.hypot(dx, dy) || 1;
     p.gx = ease(p.gx, dx / far, 7, dt); p.gy = ease(p.gy, dy / far, 7, dt);
+    p.aim = ease(p.aim, looked && !me ? 1 : 0, 6, dt);
     p.blink -= dt;
     if (p.blink < -0.15) p.blink = 2.2 + chance() * 4.5;
     const spot = u && !p.gone ? lobbySpot(u, x - size * 0.39, y - size * 0.895, size * 0.78, size * 0.95) : null;
     const over = spot && !me && spot.matches(':hover');
-    const shade = ((DIM[p.mood] || 0.3) - (over ? 0.18 : 0)) * (1 - p.near) * (0.45 + 0.55 * night);
-    paintFlame(g, x, y, size, { form: p.form, now: { t, level: calm ? 0 : p.smooth, pose: p.pose, life: p.life, lean: p.lean, shock }, mood: p.mood, color: blend(p.color, '#2a2220', shade), gaze: { x: p.gx, y: p.gy, blink: p.blink < 0 && !calm }, back: me });
+    // La lumière du lieu à sa place, et le feu, plus fort la nuit.
+    const tone = (lobby.tones && lobby.tones[p.seat]) || [0.6, 0.6, 0.6], mean = Math.max(0.02, 0.3 * tone[0] + 0.55 * tone[1] + 0.15 * tone[2]);
+    const hx = fx - x, hy = fy - (y - size * 0.35), gap = Math.hypot(hx, hy) || 1, near = clamp(1 - gap / (view.width * 0.42), 0.35);
+    const lamp = { sky: tone.map((c) => clamp(c / mean, 0.55, 1.6)), day: clamp((mean - 0.12) / 0.45), fx: hx / gap, fy: hy / gap, behind: y > fy, warm: near * (0.35 + 0.65 * lobby.fire) * (0.35 + 0.65 * night), own: p.near * (0.5 + 0.5 * p.smooth) };
+    // Son ombre, sur le siège, du côté opposé au feu.
+    paintShadow(g, x - hx / gap * size * 0.1, y - hy / gap * size * 0.05, size * 0.5, size * 0.15, 0.42 * clamp(p.life));
+    const paint = dimmed(p.color, p.mood);
+    paintFlame(g, x, y, size, { form: p.form, now: { t, level: calm ? 0 : p.smooth, pose: p.pose, life: p.life, lean: p.lean, shock }, mood: p.mood, color: over ? blend(paint, '#ffffff', 0.12) : paint, light: lamp, gaze: { x: p.gx, y: p.gy, aim: p.aim, blink: p.blink < 0 && !calm }, back: me });
     names.push([id, p, x, y, size]);
   }
   if (!fireDone) paintFire(g, fx, fy, unit, lobby.fire, t);
   for (const [id, p] of lobby.people) if (p.gone && p.life <= 0.02) lobby.people.delete(id);
   // Noms et bulles, jamais cachés par un voisin.
   for (const [id, p, x, y, size] of names) {
-    namePlate(g, { x: 0, y: 0, w, h }, x, y, id === S.me ? tr('Toi') : p.name, p.mood, S.muzzled.has(id), p.smooth, t, clamp(p.life));
+    namePlate(g, { x: 0, y: 0, w, h }, x, y, id === S.me ? tr('Toi') : p.name, p.mood, S.talking.has(id), S.muzzled.has(id), p.smooth, t, clamp(p.life));
     if (p.bubble && now - p.bubble.at > 4500) p.bubble = null;
     if (!p.bubble) continue;
     g.font = '400 14px Rubik, sans-serif'; g.textBaseline = 'middle';
@@ -562,6 +653,7 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
 function drawBand(g, here, w, h, t, dt) {
   g.clearRect(0, 0, w, h);
   $('scene-watch').hidden = true;
+  lobby.screen = null;
   const list = [...here].sort((a, b) => (a.id === S.me) - (b.id === S.me) || a.nickname.localeCompare(b.nickname)), n = list.length || 1;
   const rows = clamp(Math.ceil(n / Math.max(1, Math.floor(w / 104))), 1, Math.max(1, Math.floor(h / 96))), per = Math.ceil(n / rows), step = Math.min(w / per, 130), tall = Math.min(h / rows, 130), size = Math.min(tall - 34, step * 0.8, 84);
   list.forEach((u, i) => {
@@ -572,7 +664,7 @@ function drawBand(g, here, w, h, t, dt) {
     for (const k in goal) p.pose[k] = ease(p.pose[k], goal[k], 5, dt);
     p.shock = Math.max(0, p.shock - dt * 1.5);
     paintFlame(g, x, foot, size * 1.08, { form: p.form, now: { t, level: still() ? 0 : p.smooth, pose: p.pose, life: 1, shock: p.shock ** 1.6 }, mood: p.mood, color: dimmed(p.color, p.mood) });
-    namePlate(g, { x: x - step / 2, y: top, w: step, h: tall }, x, foot, u.id === S.me ? tr('Toi') : u.nickname, p.mood, S.muzzled.has(u.id), p.smooth, t, 1);
+    namePlate(g, { x: x - step / 2, y: top, w: step, h: tall }, x, foot, u.id === S.me ? tr('Toi') : u.nickname, p.mood, S.talking.has(u.id), S.muzzled.has(u.id), p.smooth, t, 1);
     lobbySpot(u, x - step / 2, top, step, tall);
   });
   for (const [id, p] of lobby.people) if (p.gone) lobby.people.delete(id);
@@ -599,7 +691,7 @@ function paintDots(t) {
   const ratio = Math.min(2, devicePixelRatio || 1), w = 60, h = 24, g = c.getContext('2d');
   if (c.width !== w * ratio) { c.width = w * ratio; c.height = h * ratio; }
   g.setTransform(ratio, 0, 0, ratio, 0, 0); g.clearRect(0, 0, w, h);
-  paintDots.level = ease(paintDots.level || 0, S.muted || S.deafened ? 0 : S.talking.has(S.me) ? Math.max(0.12, S.levels.get(S.me) || 0) : 0, 14, 0.033);
+  paintDots.level = ease(paintDots.level || 0, S.talking.has(S.me) ? Math.max(0.12, S.levels.get(S.me) || 0) : 0, 14, 0.033);
   paintEmbers(g, 0, 0, w, h, 10, 4, t, paintDots.level, getComputedStyle(document.body).getPropertyValue('--off') || '#3b3c44');
 }
 

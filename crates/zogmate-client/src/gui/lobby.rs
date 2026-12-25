@@ -32,7 +32,7 @@ pub const NAMES: [(&str, &str); PLACES as usize] = [
     ("orbite", "Orbite"),
 ];
 
-/// Où sont les places, le feu et l'écran, en parts de l'image.
+/// Où sont les places et le feu, en parts de l'image.
 #[derive(serde::Deserialize)]
 struct Plan {
     #[serde(rename = "sieges")]
@@ -40,8 +40,6 @@ struct Plan {
     /// Pied du feu, et une unité de la scène à cet endroit.
     #[serde(rename = "feu")]
     fire: [f32; 3],
-    #[serde(rename = "ecran")]
-    screen: [[f32; 2]; 4],
 }
 
 fn plan(place: u8) -> &'static Plan {
@@ -116,8 +114,34 @@ struct Want {
 
 struct Scene {
     want: Want,
+    /// Couleur moyenne du décor autour de chaque place, de 0 à 1.
+    tones: Vec<[f32; 3]>,
     ground: egui::TextureHandle,
     seats: egui::TextureHandle,
+}
+
+/// Couleur moyenne de l'image autour d'une place : le dossier du siège, le sol
+/// et ce qu'on voit derrière.
+fn tone(image: &egui::ColorImage, [x, y, size]: [f32; 3]) -> [f32; 3] {
+    let [w, h] = image.size;
+    let (cx, cy) = (x * w as f32, (y - size * 0.6) * h as f32);
+    let far = size * w as f32 * 1.1;
+    let (mut sum, mut n) = ([0.0f32; 3], 0.0f32);
+    for j in 0..12 {
+        for i in 0..12 {
+            let at = |k: i32| (k as f32 / 11.0 * 2.0 - 1.0) * far;
+            let (px, py) = (cx + at(i), cy + at(j));
+            if px < 0.0 || py < 0.0 || px >= w as f32 || py >= h as f32 {
+                continue;
+            }
+            let c = image.pixels[py as usize * w + px as usize];
+            for (s, v) in sum.iter_mut().zip([c.r(), c.g(), c.b()]) {
+                *s += f32::from(v) / 255.0;
+            }
+            n += 1.0;
+        }
+    }
+    sum.map(|s| if n > 0.0 { s / n } else { 0.6 })
 }
 
 fn bake(ctx: &egui::Context, want: Want) -> Option<Scene> {
@@ -143,13 +167,16 @@ fn bake(ctx: &egui::Context, want: Want) -> Option<Scene> {
             }
         }
         let size = [one.width() as usize, one.height() as usize];
-        let image = egui::ColorImage::from_rgba_unmultiplied(size, &one);
-        Some(ctx.load_texture("lieu", image, egui::TextureOptions::LINEAR))
+        Some(egui::ColorImage::from_rgba_unmultiplied(size, &one))
     };
+    let load = |image| ctx.load_texture("lieu", image, egui::TextureOptions::LINEAR);
+    let ground = image(0)?;
+    let seats = plan(want.place).seats.iter();
     Some(Scene {
         want,
-        ground: image(0)?,
-        seats: image(1)?,
+        tones: seats.map(|s| tone(&ground, *s)).collect(),
+        ground: load(ground),
+        seats: load(image(1)?),
     })
 }
 
@@ -163,14 +190,16 @@ struct View {
 
 impl View {
     /// L'image couvre toute la zone, en gardant l'écran et le premier rang.
-    fn cover(area: Rect) -> Self {
+    /// `up` va de 0 à 1 quand on regarde un partage : la vue monte, pour lui
+    /// laisser le plus de place possible au-dessus de la bande.
+    fn cover(area: Rect, up: f32) -> Self {
         let width = area.width().max(area.height() * RATIO);
         let size = vec2(width, width / RATIO);
         let hidden = size.y - area.height();
         let middle = (TOP + BOTTOM) / 2.0 * size.y - area.height() / 2.0;
         // Dans une fenêtre très large, mon nom passe avant le ciel.
         let low = plan(1).seats[MINE][1] / RATIO * width + 40.0 - area.height();
-        let top = middle.max(low).clamp(0.0, hidden.max(0.0));
+        let top = (middle * (1.0 - up)).max(low).clamp(0.0, hidden.max(0.0));
         let left = (size.x - area.width()) / 2.0;
         Self {
             origin: area.min - vec2(left, top),
@@ -212,6 +241,10 @@ struct Person {
     name: String,
     color: Color32,
     mood: Mood,
+    /// On entend sa voix, quelle que soit son humeur.
+    talking: bool,
+    /// Lumière du lieu à sa place, d'une image à l'autre.
+    tone: Option<[f32; 3]>,
     bubble: Option<(String, Instant)>,
 }
 
@@ -346,6 +379,27 @@ fn glow(mesh: &mut Mesh, at: Pos2, size: egui::Vec2, color: Color32, strength: f
         for i in 0..N {
             let (sin, cos) = (i as f32 / N as f32 * TAU).sin_cos();
             mesh.colored_vertex(at + vec2(cos * size.x, sin * size.y) * r, add(part));
+        }
+    }
+    for i in 0..N {
+        let j = (i + 1) % N;
+        let (a, b) = (first + 1 + i, first + 1 + j);
+        mesh.add_triangle(first, a, b);
+        mesh.add_triangle(a, a + N, b);
+        mesh.add_triangle(b, a + N, b + N);
+    }
+}
+
+/// Une ombre douce, posée à plat.
+fn shadow(mesh: &mut Mesh, at: Pos2, size: egui::Vec2, strength: f32) {
+    let dark = |part: f32| Color32::from_black_alpha((255.0 * strength * part) as u8);
+    let first = mesh.vertices.len() as u32;
+    mesh.colored_vertex(at, dark(1.0));
+    const N: u32 = 24;
+    for (r, part) in [(0.55, 0.72), (1.0, 0.0)] {
+        for i in 0..N {
+            let (sin, cos) = (i as f32 / N as f32 * TAU).sin_cos();
+            mesh.colored_vertex(at + vec2(cos * size.x, sin * size.y) * r, dark(part));
         }
     }
     for i in 0..N {
@@ -557,42 +611,6 @@ fn paint_seats(
     painter.add(mesh);
 }
 
-/// Pose une image sur les quatre coins d'un écran vu de biais.
-fn paint_screen(painter: &egui::Painter, corners: [Pos2; 4], texture: Option<egui::TextureId>) {
-    let mut mesh = Mesh::with_texture(texture.unwrap_or_default());
-    let color = if texture.is_some() {
-        Color32::WHITE
-    } else {
-        Color32::from_rgb(0x14, 0x15, 0x18)
-    };
-    const N: u32 = 6;
-    for j in 0..=N {
-        for i in 0..=N {
-            let (u, v) = (i as f32 / N as f32, j as f32 / N as f32);
-            let top = corners[0].lerp(corners[1], u);
-            let low = corners[3].lerp(corners[2], u);
-            let uv = if texture.is_some() {
-                pos2(u, v)
-            } else {
-                egui::epaint::WHITE_UV
-            };
-            mesh.vertices.push(Vertex {
-                pos: top.lerp(low, v),
-                uv,
-                color,
-            });
-        }
-    }
-    for j in 0..N {
-        for i in 0..N {
-            let a = j * (N + 1) + i;
-            mesh.add_triangle(a, a + 1, a + N + 1);
-            mesh.add_triangle(a + 1, a + N + 1, a + N + 2);
-        }
-    }
-    painter.add(mesh);
-}
-
 /// Humeur du visage d'après l'état de la personne.
 /// Force de la voix de quelqu'un en ce moment, de 0 à 1.
 pub fn level(controls: &audio::Controls, id: ClientId, me: bool) -> f32 {
@@ -649,7 +667,10 @@ impl App {
             2 => 23.0,
             _ => self.lobby.hour.unwrap_or_else(clock),
         };
-        let view = View::cover(area);
+        // Le partage se regarde ici même : la vue lui fait de la place.
+        let up = ui.id().with("vue-ecran");
+        let up = ctx.animate_bool_with_time(up, self.stage_in_scene(), 0.25);
+        let view = View::cover(area, up);
         let pixel = 1.0 / ctx.pixels_per_point();
         let lobby = &mut self.lobby;
         let useful = (view.width / pixel / 160.0).ceil() as u32 * 160;
@@ -723,6 +744,8 @@ impl App {
                     name: String::new(),
                     color: ORANGE,
                     mood: Mood::Calm,
+                    talking: false,
+                    tone: None,
                     bubble: None,
                 };
                 lobby.people.insert(c.id, person);
@@ -757,6 +780,7 @@ impl App {
                 p.spoke = Some(Instant::now());
             }
             p.mood = mood_of(c, away, voice.is_some());
+            p.talking = voice.is_some();
             sum += p.level;
         }
 
@@ -772,7 +796,7 @@ impl App {
         let loudest = lobby
             .people
             .iter()
-            .filter(|(_, p)| p.mood == Mood::Talking)
+            .filter(|(_, p)| p.talking && !p.gone)
             .max_by(|a, b| a.1.level.total_cmp(&b.1.level))
             .map(|(id, _)| *id);
         match (loudest, lobby.heard) {
@@ -806,32 +830,26 @@ impl App {
             paint_seats(&painter, scene, &view, plan, &life, fade);
         }
 
-        // L'écran de quelqu'un, au mur du lieu.
-        let sharing = here.iter().find(|c| c.sharing && c.id != v.me);
-        let mut gaze_at = None;
-        if let Some(c) = sharing {
-            let corners = plan.screen.map(|[x, y]| view.at(x, y));
-            let texture = self.textures.get(&c.id).map(|(t, _)| t.id());
-            paint_screen(&painter, corners, texture);
-            let middle = corners[0].lerp(corners[2], 0.5);
-            let shape = Rect::from_points(&corners);
-            let r = ui.interact(shape, ui.id().with("ecran-lobby"), egui::Sense::click());
-            let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
-            let label = tr("Regarder");
-            let text = painter.layout_no_wrap(label.into(), bold_font(14.0), Color32::WHITE);
-            let pill = Rect::from_center_size(middle, vec2(text.size().x + 32.0, 34.0));
-            let fill = if r.hovered() { ORANGE } else { INK };
-            let ink = if r.hovered() { INK } else { Color32::WHITE };
-            painter.rect_filled(pill, 17.0, fill);
-            painter.galley_with_override_text_color(pill.center() - text.size() / 2.0, text, ink);
-            r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
-            if r.clicked() {
-                actions.push(Action::Watch(c.id));
-            }
-            if v.watching.contains(&c.id) {
-                gaze_at = Some(middle);
-            }
-        }
+        // L'écran du lieu, entre le lobby et le ciel : du haut de la scène aux
+        // flammes du fond.
+        let crown = |[x, y, size]: &[f32; 3]| view.at(*x, *y).y - size * view.width * 0.86;
+        let crown = plan.seats[..MINE]
+            .iter()
+            .map(crown)
+            .fold(f32::MAX, f32::min);
+        let head = area.top() + if area.width() < 700.0 { 60.0 } else { 20.0 };
+        let room = Rect::from_min_max(
+            pos2(area.left() + 24.0, head),
+            pos2(area.right() - 24.0, crown.max(head + 110.0)),
+        );
+        let gaze_at = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+                ui.set_clip_rect(area.intersect(ui.clip_rect()));
+                self.ui_scene_screen(ui, room)
+            })
+            .inner;
+        let Some(v) = &self.view else { return };
+        let lobby = &mut self.lobby;
 
         // Le feu, et la lumière que les voix jettent autour d'elles.
         let night = darkness(hour);
@@ -933,12 +951,6 @@ impl App {
             if p.blink < -0.15 {
                 p.blink = 2.2 + chance(id ^ t.to_bits()) * 4.5;
             }
-            let dark = match p.mood {
-                Mood::Calm | Mood::Talking => 0.3,
-                Mood::Mute => 0.42,
-                Mood::Deaf => 0.5,
-                Mood::Away => 0.6,
-            };
             let body = Rect::from_center_size(
                 foot - vec2(0.0, size * 0.42),
                 vec2(size * 0.78, size * 0.95),
@@ -955,12 +967,37 @@ impl App {
                     egui::Sense::click()
                 },
             );
-            let dark = dark - if r.hovered() && !is_me { 0.18 } else { 0.0 };
-            let shade = dark * (1.0 - p.near) * (0.45 + 0.55 * night);
-            let mut color = mix(p.color, Color32::from_rgb(0x2a, 0x22, 0x20), shade);
+            // Seule l'absence éteint une flamme : le visage et l'icône disent
+            // déjà qu'un micro est coupé.
+            let mut color = flame::dimmed(p.color, p.mood);
+            if r.hovered() && !is_me {
+                color = mix(color, Color32::WHITE, 0.12);
+            }
             if whispering && !is_me {
                 color = color.gamma_multiply(0.75);
             }
+            // La lumière du lieu à sa place, et le feu, plus fort la nuit.
+            let around = (lobby.scene.as_ref()).and_then(|s| s.tones.get(p.seat).copied());
+            let tone = p.tone.get_or_insert(around.unwrap_or([0.6; 3]));
+            for (v, to) in tone.iter_mut().zip(around.unwrap_or([0.6; 3])) {
+                ease(v, to, 3.0, dt);
+            }
+            let [red, green, blue] = *tone;
+            let mean = (0.3 * red + 0.55 * green + 0.15 * blue).max(0.02);
+            let far = hearth - (foot - vec2(0.0, size * 0.35));
+            let near = (1.0 - far.length() / (view.width * 0.42)).clamp(0.35, 1.0);
+            let light = flame::Light {
+                sky: tone.map(|c| (c / mean).clamp(0.55, 1.6)),
+                day: ((mean - 0.12) / 0.45).clamp(0.0, 1.0),
+                fire: far.normalized(),
+                behind: y > fy,
+                warm: near * (0.35 + 0.65 * lobby.fire) * (0.35 + 0.65 * night),
+                own: p.near * (0.5 + 0.5 * p.smooth),
+            };
+            // Son ombre, sur le siège, du côté opposé au feu.
+            let away = -far.normalized() * size * vec2(0.10, 0.05);
+            let spread = vec2(0.50, 0.15) * size;
+            shadow(&mut mesh, foot + away, spread, 0.42 * p.life.min(1.0));
             let flame = Flame {
                 form: &p.form,
                 now: Now {
@@ -980,6 +1017,7 @@ impl App {
                     blink: p.blink < 0.0 && !calm,
                 },
                 back: is_me,
+                light: Some(light),
             };
             flame.mesh(&mut mesh, foot, size, pixel);
             names.push((id, foot, size));
@@ -1018,7 +1056,7 @@ impl App {
             let name = if id == v.me { tr("Toi") } else { &p.name };
             let muzzled = v.muzzled.contains(&id);
             name_plate(
-                &painter, area, foot, name, p.mood, muzzled, p.smooth, t, show,
+                &painter, area, foot, name, p.mood, p.talking, muzzled, p.smooth, t, show,
             );
             if p.bubble
                 .as_ref()
@@ -1176,7 +1214,18 @@ impl App {
             let name = if is_me { tr("Toi") } else { &c.nickname };
             let foot = pos2(x, area.top() + 58.0);
             let muzzled = v.muzzled.contains(&c.id);
-            name_plate(ui.painter(), spot, foot, name, mood, muzzled, level, t, 1.0);
+            name_plate(
+                ui.painter(),
+                spot,
+                foot,
+                name,
+                mood,
+                voice.is_some(),
+                muzzled,
+                level,
+                t,
+                1.0,
+            );
             if r.clicked() {
                 actions.push(Action::Card(profile::Card {
                     identity: c.identity.clone(),
@@ -1187,10 +1236,13 @@ impl App {
         }
     }
 
-    /// Le lobby a-t-il sa place au centre ? Un canal textuel montre son tchat.
+    /// Le lobby a-t-il sa place au centre ? Un canal textuel ne l'y remplace que
+    /// si on l'a demandé.
     pub(super) fn lobby_open(&self) -> bool {
         self.view.as_ref().is_some_and(|v| {
-            !matches!(v.tab, ChatTab::Channel(c) if v.text_only(c)) || self.stage_open()
+            !self.chat.centered
+                || !matches!(v.tab, ChatTab::Channel(c) if v.text_only(c))
+                || self.stage_open()
         })
     }
 }
@@ -1203,6 +1255,7 @@ fn name_plate(
     foot: Pos2,
     name: &str,
     mood: Mood,
+    talking: bool,
     muzzled: bool,
     level: f32,
     t: f32,
@@ -1218,7 +1271,7 @@ fn name_plate(
     let mut marks: Vec<&str> = Vec::new();
     match mood {
         Mood::Mute => marks.push(icons::MIC_OFF),
-        // Sans le son, le micro est coupé aussi : une seule icône le dit.
+        // Il n'entend personne ; ses braises disent si on l'entend, lui.
         Mood::Deaf => marks.push(icons::HEADSET_OFF),
         Mood::Away => marks.push(icons::MOON),
         _ if muzzled => marks.push(icons::MIC_OFF),
@@ -1227,7 +1280,6 @@ fn name_plate(
     if tight {
         marks.truncate(1);
     }
-    let talking = mood == Mood::Talking;
     let glow = talking && !tight;
     let extra = marks.len() as f32 * 20.0 + if glow { 24.0 } else { 0.0 };
     let pad = if tight { 8.0 } else { 12.0 };
@@ -1322,7 +1374,7 @@ mod tests {
     fn the_scene_fills_the_window() {
         for size in [vec2(400.0, 700.0), vec2(844.0, 660.0), vec2(1500.0, 620.0)] {
             let area = Rect::from_min_size(pos2(66.0, 60.0), size);
-            let view = View::cover(area);
+            let view = View::cover(area, 0.0);
             let (a, b) = (view.uv(area.min), view.uv(area.max));
             assert!(a.x >= -1e-4 && a.y >= -1e-4 && b.x <= 1.0001 && b.y <= 1.0001);
             let me = plan(1).seats[MINE];

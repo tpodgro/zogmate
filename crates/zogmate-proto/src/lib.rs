@@ -20,15 +20,15 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 21;
+pub const PROTOCOL_VERSION: u32 = 22;
 /// Plus ancienne version encore acceptée, celle de Zogmate 0.17. Une version ne
 /// fait qu'ajouter des messages à la fin des énumérations : la 16 les droits
 /// précis des rôles et l'accès réglé canal par canal ; la 17 les icônes des
 /// rôles, la couleur des pseudos et les pastilles ; la 18 les voix du canal
 /// jointes à un partage d'écran ; la 19 les chaînes Twitch ; la 20 la recherche,
 /// l'historique remonté à la demande et les partages d'écran en H.264 ; la 21 la
-/// silhouette de chacun et le lieu de chaque canal. Le serveur
-/// n'envoie à un client que ce qu'il comprend, et un client refusé par un serveur
+/// silhouette de chacun et le lieu de chaque canal ; la 22 le son coupé sans le
+/// micro. Le serveur n'envoie à un client que ce qu'il comprend, et un client refusé par un serveur
 /// plus ancien se reconnecte avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 15;
 /// Silhouettes de flamme au choix de chacun.
@@ -88,6 +88,9 @@ pub const VOICE_FLAG_SHARE: u8 = 0b0000_0010;
 /// Indicateur : chuchotement, relayé à la seule personne choisie avec
 /// `ClientMsg::SetWhisper` (protocole 9).
 pub const VOICE_FLAG_WHISPER: u8 = 0b0000_0100;
+/// Indicateur : voix d'une personne qui partage son écran, micro coupé dans son
+/// canal. Relayée aux seules personnes qui regardent son partage (protocole 22).
+pub const VOICE_FLAG_STREAM: u8 = 0b0000_1000;
 
 /// Rôles, du moins au plus privilégié.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Default)]

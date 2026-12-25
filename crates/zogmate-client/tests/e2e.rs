@@ -2876,6 +2876,52 @@ fn a_share_carries_the_voices_of_its_channel_on_request() {
     until(&[], "plus de partage, plus de voix");
 }
 
+/// Micro coupé, une personne qui partage reste entendue de ses spectateurs, et
+/// d'eux seuls.
+#[test]
+fn a_muted_streamer_is_heard_by_viewers_only() {
+    let srv = server("streamvoice", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let carol = join(&srv, "Carol");
+    for c in [&alice, &carol] {
+        c.s.controls.muted.store(true, Ordering::Relaxed);
+    }
+    bob.s.send(Command::StartShare(ShareOptions {
+        source: Source::Pattern,
+        fps: 10,
+        ..Default::default()
+    }));
+    hear(&carol, "partage", |m| match m {
+        ServerMsg::ClientUpdated(c) if c.id == bob.me && c.sharing => Some(()),
+        _ => None,
+    });
+    let until = |who: &Client, heard: bool, what: &str| {
+        let start = Instant::now();
+        while who.s.controls.speaking.lock().unwrap().contains(&bob.me) != heard {
+            assert!(start.elapsed() < Duration::from_secs(8), "{what}");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    };
+    until(&alice, true, "micro ouvert : tout le canal");
+    carol.s.send(Command::Watch(bob.me));
+    bob.s.controls.muted.store(true, Ordering::Relaxed);
+    bob.s.msg(ClientMsg::SetState {
+        muted: true,
+        deafened: false,
+    });
+    until(&alice, false, "micro coupé");
+    until(&carol, false, "micro coupé, sans l'accord du streameur");
+    bob.s.controls.on_air.store(true, Ordering::Relaxed);
+    until(&carol, true, "la spectatrice");
+    std::thread::sleep(Duration::from_millis(400));
+    until(&alice, false, "Alice ne regarde pas");
+    assert!(bob.s.controls.to_viewers.load(Ordering::Relaxed));
+    // Le partage fini, plus rien ne part.
+    bob.s.send(Command::StopShare);
+    until(&carol, false, "partage terminé");
+}
+
 /// Un partage se regarde depuis un autre canal, et survit aux déplacements de
 /// celui qui regarde, tant que le canal du partage lui reste ouvert.
 #[test]

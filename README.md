@@ -117,13 +117,17 @@ complémentaires* puis *Exécuter quand même*.
 - **Plusieurs streams à la fois** : grille, colonnes, lignes ou un grand flux avec
   les autres en vignettes, séparations à faire glisser, volume par flux.
 - **Streams d'un autre canal** : un partage d'écran se regarde sans rejoindre son
-  canal, dans une fenêtre flottante qu'on déplace, agrandit et ferme. Le bouton
-  « − » la réduit en une bulle qui garde l'image en direct : un clic la rouvre.
+  canal. Il s'affiche sur le grand écran du lobby, au centre, ou dans une fenêtre
+  flottante. Le bouton « − » le réduit en une bulle qui garde l'image en direct,
+  comme quand tu vas sur une autre page : un clic la rouvre.
   Celui qui partage peut changer de canal sans couper son partage.
 - **Un stream sur un autre écran** : fais glisser la fenêtre du stream hors de
   l'application, ou clique sur « Ouvrir dans une fenêtre à part ». Elle devient
   une vraie fenêtre, avec son plein écran, et se rouvre au même endroit la fois
   suivante.
+- **Ta voix reste dans ton stream** : micro coupé pendant un partage, le canal ne
+  t'entend plus, mais ceux qui regardent ton stream dans ce canal, si. Un bandeau
+  le rappelle, avec un bouton pour couper aussi ta voix pour eux.
 - **Halo en plein écran** : un contour lumineux rappelle que tu regardes l'écran
   de quelqu'un d'autre. Un bouton du stream l'éteint.
 - **Zoomer dans un stream** : la molette agrandit là où pointe la souris, on glisse
@@ -664,6 +668,8 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   reconnexion marchent avec tous les serveurs.
 - La silhouette de chacun et le lieu d'un canal demandent un serveur 0.23 ou plus
   récent pour être vus par les autres.
+- Couper le son en gardant son micro, et rester entendu de ses spectateurs micro
+  coupé, demandent un serveur 0.24 ou plus récent.
 - Le silence pendant un plein écran n'existe que dans l'application Windows :
   un navigateur ne voit pas les autres applications.
 - Un message éphémère disparaît du serveur et des écrans, mais personne ne

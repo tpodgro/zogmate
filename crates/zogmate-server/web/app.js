@@ -44,7 +44,7 @@ let TARGET = GATEWAY ? (new URLSearchParams(location.search).get('s') || '').tri
 const api = (path) => (GATEWAY ? `gw/${encodeURIComponent(TARGET)}/${path}` : path);
 
 const MAX_TEXT = 8000; // caractères par message
-const VOICE = 1, SCREEN = 2, FLAG_END = 1, FLAG_SHARE = 2, FLAG_WHISPER = 4;
+const VOICE = 1, SCREEN = 2, FLAG_END = 1, FLAG_SHARE = 2, FLAG_WHISPER = 4, FLAG_STREAM = 8;
 // Ordres du partage d'écran : les mêmes que dans `link.rs`.
 const SHARE = 3, SHARE_STOP = 0, SHARE_START = 1, SHARE_HELLO = 2, SHARE_KEY = 3, SHARE_JPEG = 4, SHARE_H264 = 5;
 const ROLE_RANK = { Member: 0, Moderator: 1, Admin: 2 };
@@ -135,9 +135,9 @@ const ICONS = {
   screen: 'M189 -825 758 -826 784 -823 798 -820 823 -809 843 -796 862 -777 870 -766 877 -754 883 -742 890 -718 893 -691 892 -372 890 -357 883 -333 876 -320 863 -300 853 -289 843 -279 821 -265 809 -259 785 -252 758 -250H202L176 -252L162 -255L139 -265L117 -279L98 -299L84 -320L73 -345L68 -371L67 -384V-691L68 -705L73 -731L83 -754L97 -776L107 -786L127 -803L150 -815L163 -820ZM448 -357 476 -355 492 -356 520 -360 534 -364 557 -373 578 -388 595 -404 603 -414 615 -437 624 -461 627 -474 629 -503 628 -526 626 -548 622 -569 614 -599 607 -619 594 -646 585 -662 573 -678 569 -682 564 -684H560L556 -683L551 -678L545 -665L538 -656L533 -652L528 -653L524 -656L516 -670L511 -679L495 -695L482 -706L471 -712L458 -719L451 -720L444 -718L439 -712L438 -708V-693L436 -682L432 -669L425 -657L410 -637L371 -595L358 -579L348 -562L339 -541L336 -530L332 -506L331 -492L333 -468L339 -444L349 -422L363 -402L380 -386L399 -373L422 -363ZM637 -67H326L318 -68L308 -71L300 -75L293 -81L287 -88L282 -96L279 -106L278 -114L279 -124L284 -137L293 -150L300 -156L307 -159L321 -163H634L642 -162L652 -159L660 -156L671 -145L676 -137L680 -130L682 -114L681 -106L678 -96L673 -88L668 -82L660 -76L653 -71Z',
   screenStop: 'M740-125H70q-13 0-21.5-8.5T40-155q0-13 8.5-21.5T70-185h610l-46-46H147q-24 0-42-18t-18-42v-487l-34-34q-9-9-9-21.5t9-21.5q9-9 21.5-9t21.5 9L859-92q9 9 9 21t-9 21q-9 9-21.5 9T816-50l-76-75ZM393-472l-51-51q-5 11-7 23.5t-2 22.5v60q0 13 8.5 21.5T363-387q13 0 21.5-8.5T393-417v-55Zm412 241L552-485l67-67q5-5 5-11t-5-11l-76-76q-4-4-8.5-2t-4.5 7v52h-86L202-834h612q24 0 42 18t18 42v483q0 26-20 44t-49 16Z',
   monitor: 'M420-180v-100H140q-24 0-42-18t-18-42v-440q0-24 18-42t42-18h680q24 0 42 18t18 42v440q0 24-18 42t-42 18H540v100h56q13 0 21.5 8.5T626-150q0 13-8.5 21.5T596-120H364q-13 0-21.5-8.5T334-150q0-13 8.5-21.5T364-180h56Z',
-  settings: 'M197 -389 187 -385 175 -381 152 -379 139 -380 129 -382 116 -387 105 -392 86 -405 77 -415 70 -423 63 -435 59 -446 54 -468 53 -481 54 -494 57 -507 60 -519 66 -530 73 -540 82 -550 91 -559 103 -566 114 -573 129 -578 142 -580 155 -581 168 -580 184 -576 199 -570 204 -571 208 -575 221 -605V-610L218 -614L195 -626L177 -640L165 -656L156 -673L150 -692L149 -706V-716L152 -736L159 -756L166 -768L175 -779L186 -790L198 -798L209 -804L222 -808L237 -811H251L268 -810L280 -806L295 -801L309 -792L320 -782L330 -771L337 -760L345 -743L348 -740L355 -739L385 -752L389 -756L390 -760L381 -785L379 -799V-812L383 -833L391 -852L396 -863L405 -874L413 -881L422 -889L443 -900L453 -903L466 -906L479 -907L492 -906L505 -904L517 -900L530 -894L540 -887L557 -872L566 -858L572 -847L577 -833L580 -819L581 -805L580 -792L576 -776L570 -761L571 -756L575 -752L605 -739H610L614 -742L621 -756L628 -768L636 -778L645 -787L654 -794L665 -801L685 -808L697 -810L709 -811H723L735 -808L756 -801L768 -794L779 -785L787 -777L795 -766L801 -756L805 -745L811 -723V-709V-699L808 -684L804 -671L798 -660L790 -648L781 -638L771 -630L756 -621L743 -615L740 -612L739 -605L752 -575L756 -571L760 -570L785 -579L799 -581H812L833 -577L852 -569L861 -564L872 -557L887 -540L894 -530L900 -519L903 -507L906 -494L907 -481L906 -468L904 -455L900 -443L889 -422L881 -413L872 -403L858 -394L847 -388L833 -383L819 -380L805 -379L792 -380L776 -384L761 -390L756 -389L752 -385L739 -355V-350L742 -346L756 -339L768 -332L778 -324L787 -315L794 -306L801 -295L808 -275L810 -263L811 -251V-237L808 -225L804 -211L799 -200L785 -181L777 -173L768 -166L756 -159L745 -155L723 -149H709H699L685 -152L671 -156L660 -162L648 -170L638 -179L630 -189L621 -204L615 -217L612 -220L605 -221L575 -208L571 -204L570 -200L579 -175L581 -161V-148L577 -127L569 -108L564 -97L555 -86L547 -79L538 -71L517 -60L505 -56L494 -54L481 -53L468 -54L455 -56L443 -60L422 -71L413 -79L403 -88L394 -102L388 -113L383 -127L380 -141L379 -155L380 -168L384 -184L390 -199L389 -204L385 -208L356 -220L351 -221L346 -218L339 -204L332 -192L322 -179L312 -170L293 -158L280 -154L270 -151L257 -149H244L230 -150L218 -154L205 -158L194 -165L183 -173L174 -182L161 -200L154 -218L151 -228L149 -241V-261L152 -275L156 -289L162 -300L170 -312L179 -322L189 -330L200 -337L217 -345L221 -349V-355L207 -386L204 -389ZM465 -326 491 -327 504 -328 527 -334 549 -343 559 -348 576 -362 590 -379 601 -398 605 -409 612 -433 612 -445V-468L612 -489L609 -508L605 -527L600 -545L593 -563L583 -587L573 -601L563 -616L556 -620H551L547 -619L543 -615L539 -604L533 -596L528 -593H523L518 -596L507 -616L493 -631L482 -640L471 -646L460 -652L453 -653L446 -651L443 -645V-629L441 -619L437 -608L431 -596L417 -579L382 -540L371 -526L362 -511L354 -493L350 -483L348 -462L347 -449L348 -426L354 -405L363 -386L374 -370L382 -362L399 -348L419 -338L440 -330Z',
-  leave: 'M180-120q-24 0-42-18t-18-42v-600q0-24 18-42t42-18h269q12.75 0 21.38 8.68 8.62 8.67 8.62 21.5 0 12.82-8.62 21.32-8.63 8.5-21.38 8.5H180v600h269q12.75 0 21.38 8.68 8.62 8.67 8.62 21.5 0 12.82-8.62 21.32-8.63 8.5-21.38 8.5H180Zm545-330H390q-12.75 0-21.37-8.68-8.63-8.67-8.63-21.5 0-12.82 8.63-21.32 8.62-8.5 21.37-8.5h333l-81-81q-9-9-8.5-21t9.5-21q9-9 21.5-9t21.5 9l133 133q9 9 9 21t-9 21L687-326q-8.8 9-20.9 8.5-12.1-.5-21.49-9.5-8.61-9-8.61-21.5t9-21.5l80-80Z',
-  join: 'M511-120q-12.75 0-21.37-8.68-8.63-8.67-8.63-21.5 0-12.82 8.63-21.32 8.62-8.5 21.37-8.5h269v-600H511q-12.75 0-21.37-8.68-8.63-8.67-8.63-21.5 0-12.82 8.63-21.32 8.62-8.5 21.37-8.5h269q24 0 42 18t18 42v600q0 24-18 42t-42 18H511Zm-26-330H150q-12.75 0-21.37-8.68-8.63-8.67-8.63-21.5 0-12.82 8.63-21.32 8.62-8.5 21.37-8.5h333l-81-81q-9-9-8.5-21t9.5-21q9-9 21.5-9t21.5 9l133 133q9 9 9 21t-9 21L447-326q-8.8 9-20.9 8.5-12.1-.5-21.49-9.5-8.61-9-8.61-21.5t9-21.5l80-80Z',
+  settings: 'M146 -444 144 -481 146 -513 144 -521 140 -528 60 -612 58 -618 56 -627V-635L60 -644L128 -762L134 -770L140 -775L146 -777L151 -778L161 -777L273 -750H277L281 -752L308 -769L344 -788L348 -791L350 -795L351 -799L384 -908L387 -914L392 -919L396 -923L405 -925L413 -926H547L559 -924L565 -922L569 -918L573 -914L578 -904L610 -795L612 -791L616 -788L652 -769L679 -752L683 -750H687L692 -751L799 -777L805 -778L811 -777L816 -776L822 -774L828 -767L832 -762L900 -644L903 -638L904 -629V-623L902 -616L900 -612L820 -528L818 -525L814 -516L816 -481L815 -444L818 -435L897 -352L902 -344L903 -339L904 -333V-325L900 -316L832 -198L826 -190L820 -185L811 -183L804 -182L692 -209L687 -210H683L679 -208L675 -206L654 -192L639 -184L616 -172L612 -169L610 -165L609 -161L576 -52L573 -46L568 -41L560 -36L555 -35L547 -34H413L401 -36L395 -38L391 -42L387 -46L382 -56L350 -165L348 -169L344 -172L308 -191L281 -208L277 -210H273L268 -209L156 -182L149 -183L144 -184L138 -186L132 -193L128 -198L60 -316L56 -325V-333L57 -339L58 -344L63 -352L140 -432L144 -440ZM440 -330 465 -326 504 -328 527 -334 549 -343 559 -348 576 -362 590 -379 601 -398 605 -409 612 -433 612 -445V-468L612 -489L605 -527L600 -545L583 -587L563 -616L556 -620H551L547 -619L543 -615L539 -604L533 -596L528 -593H523L518 -596L507 -616L493 -631L482 -640L460 -652L453 -653L446 -651L443 -645V-629L441 -619L437 -608L431 -596L417 -579L382 -540L371 -526L362 -511L354 -493L350 -483L347 -449L348 -426L354 -405L363 -386L374 -370L382 -362L399 -348L419 -338Z',
+  leave: 'M542 -340 540 -320V-308L542 -297L546 -278L556 -257L557 -252V-229L555 -209L550 -187L540 -164L528 -145L516 -130L498 -115L477 -102L459 -94L437 -88L414 -86H231L209 -88L184 -94L164 -103L145 -115L128 -130L115 -145L103 -164L94 -184L88 -206L86 -229V-731L88 -754L93 -773L102 -794L115 -815L128 -830L145 -845L164 -857L184 -866L209 -872L231 -874H414L437 -872L459 -866L477 -858L498 -845L514 -832L528 -815L540 -796L549 -776L555 -754L557 -731V-706L547 -682L542 -663L540 -652V-640L542 -620L540 -613L539 -610L534 -605L527 -602H523H384L370 -601L351 -597L341 -594L329 -589L314 -580L300 -568L288 -555L278 -540L271 -524L267 -513L263 -494L262 -477L264 -459L268 -442L275 -425L281 -415L292 -400L304 -388L314 -380L329 -371L341 -366L351 -363L364 -360L375 -358H527L534 -355L537 -352L540 -347ZM876 -447 868 -438 700 -271 690 -264 680 -260 668 -257H657L645 -260L635 -264L625 -271L616 -279L610 -289L606 -300L604 -305L603 -317L604 -328L608 -340L610 -345L616 -354L682 -420H384L372 -421L361 -425L351 -430L347 -434L338 -443L331 -452L327 -463L324 -474V-486L327 -497L329 -503L334 -513L338 -517L347 -526L356 -533L367 -537L372 -539L384 -540H682L616 -606L610 -615L608 -620L606 -626L603 -637V-649L606 -660L610 -671L612 -676L620 -685L630 -693L639 -698L645 -700L657 -703H668L680 -700L690 -696L695 -693L705 -685L872 -517L878 -508L880 -503L882 -497L885 -486V-474L882 -463L878 -452Z',
+  join: 'M626 -447 618 -438 450 -271 441 -264 430 -260 419 -257H407L396 -260L390 -262L380 -267L371 -275L363 -284L358 -294L354 -305L353 -317L354 -328L358 -340L363 -349L367 -354L432 -420H134L123 -421L111 -425L102 -430L97 -434L88 -443L82 -452L78 -463L75 -474V-486L76 -492L80 -503L84 -513L88 -517L97 -526L102 -530L111 -535L123 -539L134 -540H432L367 -606L363 -611L358 -620L356 -626L353 -637V-649L356 -660L360 -671L363 -676L371 -685L380 -693L385 -696L396 -700L407 -703H419L430 -700L441 -696L445 -693L455 -685L622 -517L629 -508L631 -503L633 -497L636 -486V-474L633 -463L629 -452ZM416 -786 420 -796 432 -815 446 -832 464 -847 483 -858 504 -867 526 -872 548 -874H729L751 -872L773 -867L794 -858L815 -845L832 -830L845 -815L857 -796L867 -773L872 -751L874 -729V-231L872 -209L866 -184L858 -166L847 -147L830 -128L815 -115L796 -103L773 -93L751 -88L731 -86H548L523 -88L501 -94L483 -102L464 -113L444 -130L430 -147L420 -164L417 -170L416 -178L417 -185L421 -191L428 -196L445 -200L463 -205L478 -214L492 -225L668 -400L679 -415L685 -425L690 -437L693 -447L696 -460L698 -471V-483L696 -501L693 -513L689 -524L684 -535L679 -545L672 -555L664 -564L492 -735L478 -746L463 -755L451 -759L428 -764L424 -766L421 -769L417 -775L416 -782Z',
   edit: 'M150-120q-13 0-21.5-8.5T120-150v-73q0-12 5-23.5t13-19.5l557-556q8-8 19-12.5t23-4.5q11 0 22 4.5t20 12.5l44 44q9 9 13 20t4 22q0 11-4.5 22.5T823-694L266-138q-8 8-19.5 13t-23.5 5h-73Zm589-577 40-40-41-41-40 40 41 41Z',
   pin: 'M634-780v332l77 68q5 5 7 10.6 2 5.59 2 11.56v17.16q0 12.68-8.62 21.18-8.63 8.5-21.38 8.5H510v236q0 12.75-8.68 21.37-8.67 8.63-21.5 8.63-12.82 0-21.32-8.63Q450-62.25 450-75v-236H270q-12.75 0-21.37-8.58-8.63-8.59-8.63-21.28v-17.17q0-5.97 2-11.47 2-5.5 7-10.5l71-68v-332h-20q-12.75 0-21.37-8.68-8.63-8.67-8.63-21.5 0-12.82 8.63-21.32 8.62-8.5 21.37-8.5h354q12.75 0 21.38 8.68 8.62 8.67 8.62 21.5 0 12.82-8.62 21.32-8.63 8.5-21.38 8.5h-20Z',
   pinOff: 'M583-437 218-802q-4-4-5-7t-1-8q0-9 5.5-16t16.5-7h400q13 0 21.5 8.5T664-810q0 12-11 17t-19 13v322q0 20-18.5 27.5T583-437ZM450-70v-241H271q-17 0-27.5-12T233-349q0-7 3-14t9-13l75-72v-84L76-776q-9-9-9-21t9-21q9-9 21-9t21 9l707 708q9 9 9 21t-9 21q-9 9-21 9t-21-9L540-311h-30v241q0 13-8.5 21.5T480-40q-13 0-21.5-8.5T450-70Z',
@@ -1004,6 +1004,8 @@ const opens = (c) => !c.has_password || may(R.NO_PASSWORD) || !!keyFor(c.id);
 function onWelcome(v) {
   S.me = v.your_id;
   S.canSearch = v.protocol >= 20;
+  // Avant le protocole 22, couper le son y coupe aussi le micro.
+  S.deafMutes = v.protocol < 22;
   $('btn-find').hidden = !S.canSearch;
   S.older = new Map(); S.find = { text: '', here: false, sent: null, results: [], more: false };
   S.serverName = v.server_name;
@@ -2463,7 +2465,8 @@ function selectTab(key) {
   S.unread.delete(key);
   S.editing = null;
   setNav(false);
-  if (!phone() && !(tabChannel() && textOnly(tabChannel()))) openPanel('chat');
+  if (!(tabChannel() && textOnly(tabChannel()))) S.centred = false;
+  if (!phone() && !S.centred) openPanel('chat');
   renderTabs(); renderChat(); renderTree();
   if (!touchInput) $('chat-input').focus();
 }
@@ -4477,7 +4480,7 @@ function onVoice(data) {
 
 // --- Voix : émission --------------------------------------------------------------------
 let mic = null; // { stream, node, enc }
-let seq = 0, encTs = 0, talking = false, pttDown = false, whispering = false, afterWhisper = 0, pause = 0;
+let seq = 0, encTs = 0, talking = false, pttDown = false, whispering = false, streaming = false, afterWhisper = 0, pause = 0;
 const flagQueue = [];
 
 let worklets = null, audioReady = false; // modules de worklet.js chargés
@@ -4685,7 +4688,10 @@ function onMicFrame(frame, rms) {
   // Personne au bout de la touche : rien ne part, surtout pas vers le canal.
   const aimed = whisper.held !== 0;
   let hushed = whisper.held > 0 && !whisper.pending && whisper.ready === whisper.held;
-  if (calib || S.held || S.muted || !S.ws || (aimed && !hushed)) want = false;
+  // Micro coupé pendant un partage : la voix ne va plus qu'aux spectateurs.
+  let streamed = S.muted && !aimed && onAir();
+  const shut = S.muted && !streamed;
+  if (calib || S.held || shut || !S.ws || (aimed && !hushed)) want = false;
   else if (hushed) want = true;
   else if (unheard()) want = false;
   else if (S.settings.mode === 'ptt') want = pttDown;
@@ -4702,7 +4708,7 @@ function onMicFrame(frame, rms) {
   }
   if (!want && !talking) {
     // Le début d'un mot précède le moment où on le reconnaît : on le garde.
-    if (!calib && !S.held && !S.muted && !aimed && !afterWhisper && S.settings.mode === 'vad' && !unheard()) { mic.early.push(frame); if (mic.early.length > 3) mic.early.shift(); }
+    if (!calib && !S.held && !shut && !aimed && !afterWhisper && S.settings.mode === 'vad' && !unheard()) { mic.early.push(frame); if (mic.early.length > 3) mic.early.shift(); }
     else mic.early.length = 0;
     return;
   }
@@ -4711,8 +4717,10 @@ function onMicFrame(frame, rms) {
   // Changement de destinataire : cette trame termine d'abord la prise de parole en cours.
   // Elle est coupée tout de suite : ce qu'elle contient ne la concerne plus.
   const cut = talking && (aimed || whispering) && !(want && hushed === whispering);
-  if (talking && (!want || hushed !== whispering)) { want = false; hushed = whispering; }
-  whispering = hushed;
+  if (talking && (!want || hushed !== whispering || streamed !== streaming)) { want = false; hushed = whispering; streamed = streaming; }
+  whispering = hushed; streaming = streamed;
+  const aim = (hushed ? FLAG_WHISPER : 0) | (streamed ? FLAG_STREAM : 0);
+  $('on-air').classList.toggle('live', want && streamed);
   // Le début du mot part juste avant le reste.
   const encode = (data) => {
     try {
@@ -4731,8 +4739,8 @@ function onMicFrame(frame, rms) {
     for (let i = 0; i < frame.length - end + fade; i++) frame[end - fade + i] *= Math.max(0, 1 - i / fade);
   }
   if (want !== talking) { talking = want; setTalking(S.me, want); duck(); }
-  for (const data of lead) { flagQueue.push(0); encode(data); }
-  flagQueue.push((want ? 0 : FLAG_END) | (hushed ? FLAG_WHISPER : 0));
+  for (const data of lead) { flagQueue.push(aim); encode(data); }
+  flagQueue.push((want ? 0 : FLAG_END) | aim);
   encode(frame);
 }
 
@@ -4943,7 +4951,7 @@ function renderButtons() {
   micBtn.title = withShortcut(S.muted ? tr('Réactiver le micro') : tr('Couper le micro'), 'mute');
   micBtn.classList.toggle('off', S.muted);
   setIcon(deaf, S.deafened ? 'headsetOff' : 'headset', 20);
-  deaf.title = withShortcut(S.deafened ? tr('Réactiver le son') : tr('Couper le son (et le micro)'), 'deafen');
+  deaf.title = withShortcut(S.deafened ? tr('Réactiver le son') : S.deafMutes ? tr('Couper le son (et le micro)') : tr('Couper le son'), 'deafen');
   deaf.classList.toggle('off', S.deafened);
   renderShare();
   const mic2 = $('btn-mic2');
@@ -4951,11 +4959,16 @@ function renderButtons() {
   mic2.title = micBtn.title;
   mic2.classList.toggle('off', S.muted);
   $('ptt-touch').hidden = S.settings.mode !== 'ptt';
+  $('on-air').hidden = !(S.muted && onAir());
   renderDock();
   const hint = $('ptt-hint');
   hint.hidden = S.settings.mode !== 'ptt';
   hint.textContent = tr`Maintenir « ${showCombo(S.settings.pttKey)} » ou ce bouton pour parler`;
 }
+
+// Micro coupé, ma voix part encore à ceux qui regardent mon partage.
+const onAir = () => !!share && !!share.live && S.settings.streamVoice !== false && !S.deafMutes;
+$('on-air-off').onclick = () => { S.settings.streamVoice = false; store.set('settings', S.settings); renderButtons(); };
 
 function pushState() {
   send({ SetState: { muted: S.held || S.muted, deafened: S.held || S.deafened } });
@@ -4967,14 +4980,13 @@ $('btn-mic').onclick = async () => {
     if (!(await startMic())) return;
     S.muted = false;
   } else S.muted = !S.muted;
-  if (!S.muted && S.deafened) S.deafened = false;
+  if (S.deafMutes && !S.muted && S.deafened) S.deafened = false;
   beep(S.muted ? 'mute' : 'unmute');
   pushState();
 };
 $('btn-deaf').onclick = () => {
   S.deafened = !S.deafened;
-  if (S.deafened) S.muted = true;
-  else if (mic) S.muted = false;
+  if (S.deafMutes) { if (S.deafened) S.muted = true; else if (mic) S.muted = false; }
   pushState();
   beep(S.deafened ? 'deafen' : 'undeafen');
 };
@@ -5517,7 +5529,7 @@ const shareWatched = () => { if (share) share.worker.postMessage({ watched: shar
 function onShare(what) {
   if (what === SHARE_HELLO) { S.canShare = true; if (share) order(SHARE_START); renderShare(); }
   if (!share) return;
-  if (what === SHARE_START) { share.live = true; share.whole = false; shareWatched(); }
+  if (what === SHARE_START) { share.live = true; renderButtons(); share.whole = false; shareWatched(); }
   if (what === SHARE_H264 || what === SHARE_JPEG) share.worker.postMessage({ video: what === SHARE_H264 });
   if (what === SHARE_KEY) share.worker.postMessage({ key: true, watched: true });
   if (what === SHARE_STOP) stopShare();
@@ -5571,6 +5583,7 @@ function shareMenu(ev) {
         send({ ShareVoices: S.settings.shareVoices });
       }, { checked: !!S.settings.shareVoices, icon: 'hearing' }).title = tr("Les personnes de ton canal, elles, t'entendent déjà. Elles sont prévenues que leur voix part aussi.");
     }
+    if (!S.deafMutes) m.item(tr("Mes spectateurs m'entendent toujours"), () => { S.settings.streamVoice = S.settings.streamVoice === false; store.set('settings', S.settings); renderButtons(); }, { checked: S.settings.streamVoice !== false, icon: 'mic' }).title = tr('Même quand mon micro est coupé dans le canal');
     const set = (key, value) => { S.settings[key] = value; store.set('settings', S.settings); if (share) share.worker.postMessage({ opts: shareOpts() }); };
     m.sep();
     for (const [h, name] of [[720, tr('720p, légère')], [1080, '1080p'], [1440, '1440p'], [0, tr("Taille réelle de l'écran")]]) m.item(name, () => set('shareHeight', h), { checked: S.settings.shareHeight === h });
@@ -5714,15 +5727,20 @@ function closeViewer() {
 }
 // À sa place au centre, au-dessus de la bande ; ou dans une fenêtre qu'on
 // déplace par sa barre et qu'on agrandit par son coin.
-let viewerRect = store.get('viewerRect', null), viewerLoose = store.get('viewerLoose', false);
+let viewerRect = store.get('viewerRect', null), viewerPlace = store.get('viewerPlace', 'scene');
+// `scene` : sur l'écran du lobby ; `centre` : à sa place, en grand ; `loose` : fenêtre.
 function placeViewer() {
-  const box = $('viewer'), loose = viewerLoose && !phone(), docked = !box.hidden && !loose;
+  const box = $('viewer'), loose = viewerPlace === 'loose' && !phone(), scene = viewerPlace === 'scene' && !phone(), docked = !box.hidden && !loose && !scene;
   box.classList.toggle('loose', loose);
+  box.classList.toggle('inscene', scene);
   $('stage').classList.toggle('band', docked);
-  $('viewer-dock').title = loose ? tr('Remettre au centre') : tr('Fenêtre flottante');
-  setIcon($('viewer-dock'), loose ? 'fullscreenExit' : 'floating', 19);
+  $('viewer-dock').title = loose ? tr("Sur l'écran du lobby") : tr('Fenêtre flottante');
+  setIcon($('viewer-dock'), loose ? 'fire' : 'floating', 19);
+  $('viewer-big').title = docked ? tr("Sur l'écran du lobby") : tr('Afficher en grand, au centre');
+  setIcon($('viewer-big'), docked ? 'fire' : 'tv', 19);
   renderCentre();
   if (box.hidden) return;
+  if (scene && !isFull()) { box.dataset.css = ''; layScreen(); return; }
   if (!loose) { box.style.cssText = ''; return; }
   const wide = Math.min(640, innerWidth * 0.5);
   const r = viewerRect || { w: wide, h: wide * 0.5625 + 40, x: innerWidth - wide - 24, y: 64 };
@@ -5730,11 +5748,41 @@ function placeViewer() {
   const x = Math.max(4, Math.min(r.x, innerWidth - w - 4)), y = Math.max(4, Math.min(r.y, innerHeight - h - 4));
   Object.assign(box.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
 }
-$('viewer-dock').onclick = () => { viewerLoose = !viewerLoose; store.set('viewerLoose', viewerLoose); setFull(false); placeViewer(); };
+const moveViewer = (to) => { viewerPlace = viewerPlace === to ? 'scene' : to; store.set('viewerPlace', viewerPlace); setFull(false); placeViewer(); };
+$('viewer-dock').onclick = () => moveViewer('loose');
+$('viewer-big').onclick = () => moveViewer('centre');
+// L'écran du lobby suit la place que la scène lui laisse.
+function layScreen() {
+  const box = $('viewer'), r = lobby.screen;
+  if (box.hidden || !box.classList.contains('inscene') || isFull()) return;
+  const css = r ? `left:${r.x}px;top:${r.y + $('stage').offsetTop}px;width:${r.w}px;height:${r.h}px` : 'visibility:hidden';
+  if (box.dataset.css !== css) { box.dataset.css = css; box.style.cssText = css; }
+}
+// Sur une autre page, le partage attend dans sa bulle, et reprend sa place au
+// retour. Réduit par la personne elle-même, il y reste.
+let tucked = false;
+const awayFromStage = () => (!$('modal').hidden && !!$('modal').querySelector('.desk')) || ($('app').classList.contains('reading') && viewerPlace !== 'loose');
+function tuckViewer() {
+  if (!S.watching) { tucked = false; return; }
+  const away = awayFromStage();
+  if (away && !mini) { minimize(true); tucked = true; }
+  else if (!away && tucked) { tucked = false; if (mini) minimize(false); }
+}
+// La bulle rouvre le partage là où il se regarde.
+function reopenViewer() {
+  if (!$('modal').hidden && $('modal').querySelector('.desk')) { $('modal').hidden = true; desk = null; }
+  S.centred = false;
+  tucked = false;
+  minimize(false);
+  renderTabs();
+}
+$('btn-centre').onclick = () => { S.centred = true; renderCentre(); };
+$('btn-aside').onclick = () => { S.centred = false; openPanel('chat'); renderCentre(); };
 // Le centre : le lobby, ou le tchat d'un canal textuel.
 function renderCentre() {
   const c = S.channels.get(myChannel()), id = tabChannel(), n = [...S.clients.values()].filter((u) => u.channel === myChannel()).length;
-  $('app').classList.toggle('reading', !phone() && !!id && textOnly(id) && $('viewer').hidden);
+  $('app').classList.toggle('reading', !phone() && !!id && textOnly(id) && !!S.centred);
+  $('btn-centre').hidden = !(id && textOnly(id)) || S.panel !== 'chat';
   $('stage-name').textContent = c ? c.name : '';
   $('stage-topic').textContent = phone() ? S.serverName : (c && c.topic) || tr`${n} personne${n > 1 ? 's' : ''} en vocal`;
   const unread = [...S.unread.values()].reduce((a, b) => a + b, 0);
@@ -5742,7 +5790,7 @@ function renderCentre() {
 }
 function dragViewer(handle, move) {
   handle.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || e.target.closest('button') || isFull() || phone() || !viewerLoose) return;
+    if (e.button !== 0 || e.target.closest('button') || isFull() || phone() || viewerPlace !== 'loose') return;
     e.preventDefault();
     const b = $('viewer').getBoundingClientRect(), from = { x: b.x, y: b.y, w: b.width, h: b.height };
     handle.setPointerCapture(e.pointerId);
@@ -5836,13 +5884,13 @@ $('bubble').onpointerdown = (e) => {
   box.onpointerup = box.onpointercancel = (up) => {
     box.onpointermove = box.onpointerup = box.onpointercancel = null;
     if (moved) store.set('bubbleAt', bubbleAt);
-    else if (up.type === 'pointerup') minimize(false);
+    else if (up.type === 'pointerup') reopenViewer();
   };
 };
-$('bubble').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); minimize(false); } };
+$('bubble').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); reopenViewer(); } };
 $('bubble').oncontextmenu = (e) => {
   e.preventDefault();
-  openMenu(e, (m) => { m.item(tr('Rouvrir'), () => minimize(false), { icon: 'fullscreen' }); m.item(tr('Ne plus regarder'), closeViewer, { icon: 'close', cls: 'danger' }); });
+  openMenu(e, (m) => { m.item(tr('Rouvrir'), reopenViewer, { icon: 'fullscreen' }); m.item(tr('Ne plus regarder'), closeViewer, { icon: 'close', cls: 'danger' }); });
 };
 addEventListener('resize', placeBubble);
 $('viewer-min').onclick = () => minimize(true);
@@ -6042,6 +6090,8 @@ setIcon($('btn-people'), 'people', 20);
 setIcon($('btn-chat'), 'forum', 20);
 setIcon($('btn-panel'), 'forum', 20);
 setIcon($('btn-close'), 'close', 18);
+setIcon($('btn-centre'), 'back', 20);
+setIcon($('btn-aside'), 'next', 20);
 setIcon($('btn-tree'), 'volume', 22);
 setIcon($('btn-untree'), 'back', 22);
 setIcon($('btn-members'), 'people', 22);

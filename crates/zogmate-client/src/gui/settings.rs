@@ -133,6 +133,8 @@ pub struct Settings {
     pub camera_size: zogmate_client::screen::CameraSize,
     /// Ceux qui regardent mon partage d'un autre canal entendent le mien.
     pub share_voices: bool,
+    /// Mes spectateurs m'entendent même quand mon micro est coupé.
+    pub stream_voice: bool,
     /// Disposition des partages regardés en même temps.
     pub stage_layout: super::stage::Layout,
     /// Place de la fenêtre des partages : gauche, haut, largeur, hauteur.
@@ -210,8 +212,8 @@ pub struct Settings {
     /// Le panneau de droite montre la description du canal, pas les membres.
     /// Onglet du panneau de droite : 0 tchat, 1 membres, 2 infos.
     pub side_tab: u8,
-    /// Les partages regardés flottent au lieu de prendre le centre.
-    pub stage_float: bool,
+    /// Où se regardent les partages.
+    pub stage_place: super::stage::Place,
     /// Le dernier serveur où je suis entré : l'accueil y ramène en un clic.
     pub last_server: String,
     /// La visite guidée a été faite, ou refusée.
@@ -287,6 +289,7 @@ impl Default for Settings {
             camera_place: Default::default(),
             camera_size: Default::default(),
             share_voices: false,
+            stream_voice: true,
             stage_layout: Default::default(),
             stage_rect: None,
             stage_apart: false,
@@ -332,7 +335,7 @@ impl Default for Settings {
             lobby_light: 0,
             calm: false,
             shape: 0,
-            stage_float: false,
+            stage_place: Default::default(),
             last_server: String::new(),
             toured: false,
             profile_set: false,

@@ -7,6 +7,7 @@
 
 use super::theme::{INK, mix};
 use eframe::egui::{self, Color32, Pos2, epaint::Mesh, pos2, vec2};
+use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
 const BASE: f32 = 368.0;
@@ -676,6 +677,116 @@ pub fn fill(mesh: &mut Mesh, points: &[Pos2], color: Color32, feather: f32) {
     }
 }
 
+/// Ce qui éclaire une flamme dans un lieu. Le relief vient de là : le corps est
+/// traité comme un volume rond, que le ciel éclaire par le haut et le feu de
+/// camp par le côté.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Light {
+    /// Teinte de la lumière du lieu : 1 partout quand elle est blanche.
+    pub sky: [f32; 3],
+    /// Force de cette lumière, de 0 (nuit noire) à 1 (plein jour).
+    pub day: f32,
+    /// Vers le feu, à l'écran, et s'il est derrière la flamme.
+    pub fire: egui::Vec2,
+    pub behind: bool,
+    /// Force du feu, de 0 à 1.
+    pub warm: f32,
+    /// La flamme éclaire elle-même quand elle parle, de 0 à 1.
+    pub own: f32,
+}
+
+impl Light {
+    /// Couleur du corps à cet endroit du repère de la flamme.
+    fn on(&self, color: Color32, at: Pos2, low: f32) -> Color32 {
+        // La boule du corps ; au-dessus, les mèches prolongent son arrondi.
+        let middle = 246.0 + low * 0.5;
+        let x = ((at.x - CX) / 158.0).clamp(-0.94, 0.94);
+        let y = (at.y - middle) / if at.y < middle { 215.0 } else { 134.0 };
+        let y = y.clamp(-0.9, 0.94);
+        let z = (1.0 - x * x - y * y).max(0.05).sqrt();
+        let lit = |l: [f32; 3]| x * l[0] + y * l[1] + z * l[2];
+        // Le ciel, en haut à gauche ; l'ombre propre, douce, à l'opposé.
+        let top = lit([-0.42, -0.70, 0.58]).max(0.0);
+        let bright = 0.90 + 0.14 * self.day;
+        let own = 0.45 * self.own;
+        let shade = (0.52 + 0.64 * top) * bright;
+        let shade = lerp(shade, 1.04, own);
+        // Le pied se perd dans l'ombre du siège.
+        let foot = cl((at.y - 300.0) / 68.0);
+        let shade = shade * (1.0 - 0.20 * foot * foot * (1.0 - own));
+        // Le feu : de face pour ceux d'en face, un liseré quand il est derrière.
+        let [fx, fy] = [self.fire.x, self.fire.y];
+        let warm = if self.behind {
+            let rim = (1.0 - z).powf(1.6) * (x * fx + y * fy + 0.25).max(0.0);
+            1.5 * rim
+        } else {
+            0.95 * lit([fx * 0.8, fy * 0.8, 0.45]).max(0.0).powf(1.4)
+        } * self.warm;
+        // Un reflet mat, là où la lumière du ciel frappe de face.
+        let gloss = lit([-0.36, -0.52, 0.775]).max(0.0).powi(16) * 0.17 * (0.6 + 0.4 * self.day);
+        // L'ombre garde un peu de la couleur du lieu, la lumière aussi.
+        let part = 0.22 * (1.0 - own);
+        let glow = [1.0, 0.56, 0.24];
+        let body = [color.r(), color.g(), color.b()];
+        let out: [u8; 3] = std::array::from_fn(|i| {
+            let c = f32::from(body[i]) / 255.0;
+            let sky = lerp(1.0, self.sky[i], part);
+            let v = c * shade * sky + (c * 0.55 + 0.20) * glow[i] * warm;
+            ((v + (1.0 - v).max(0.0) * gloss).clamp(0.0, 1.0) * 255.0) as u8
+        });
+        Color32::from_rgb(out[0], out[1], out[2])
+    }
+}
+
+/// Remplit un contour dont la couleur change d'un point à l'autre. Les grands
+/// triangles sont coupés par le milieu de leur plus long côté, toujours le même
+/// des deux côtés d'une arête : aucun joint ne se voit.
+fn fill_lit(
+    mesh: &mut Mesh,
+    points: &[Pos2],
+    color: impl Fn(Pos2) -> Color32,
+    feather: f32,
+    largest: f32,
+) {
+    let mut flat = Mesh::default();
+    fill(&mut flat, points, Color32::WHITE, feather);
+    let first = mesh.vertices.len() as u32;
+    for v in &flat.vertices {
+        let inside = v.color != Color32::TRANSPARENT;
+        mesh.colored_vertex(v.pos, if inside { color(v.pos) } else { v.color });
+    }
+    let edge = flat.vertices.len() as u32 / 2 * 6;
+    let (rim, inner) = flat
+        .indices
+        .split_at((edge as usize).min(flat.indices.len()));
+    for t in rim.chunks_exact(3) {
+        mesh.add_triangle(first + t[0], first + t[1], first + t[2]);
+    }
+    let mut halves: HashMap<(u32, u32), u32> = HashMap::new();
+    let mut left: Vec<[u32; 3]> = (inner.chunks_exact(3))
+        .map(|t| [first + t[0], first + t[1], first + t[2]])
+        .collect();
+    let limit = largest * largest;
+    while let Some([a, b, c]) = left.pop() {
+        let at = |i: u32| mesh.vertices[i as usize].pos;
+        let sides = [(a, b, c), (b, c, a), (c, a, b)];
+        let long = |s: &(u32, u32, u32)| at(s.0).distance_sq(at(s.1));
+        let longest = sides.into_iter().max_by(|p, q| long(p).total_cmp(&long(q)));
+        let Some((p, q, r)) = longest.filter(|s| long(s) > limit) else {
+            mesh.add_triangle(a, b, c);
+            continue;
+        };
+        let middle = at(p).lerp(at(q), 0.5);
+        let m = *halves.entry((p.min(q), p.max(q))).or_insert_with(|| {
+            let next = mesh.vertices.len() as u32;
+            mesh.colored_vertex(middle, color(middle));
+            next
+        });
+        left.push([p, m, r]);
+        left.push([m, q, r]);
+    }
+}
+
 /// Où se posent les yeux.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Gaze {
@@ -698,6 +809,8 @@ pub struct Flame<'a> {
     pub gaze: Gaze,
     /// De dos : on ne voit pas le visage.
     pub back: bool,
+    /// La lumière du lieu. Sans elle, la flamme est d'une seule couleur.
+    pub light: Option<Light>,
 }
 
 impl Flame<'_> {
@@ -716,7 +829,14 @@ impl Flame<'_> {
         for curve in trace(self.form, self.now) {
             flatten(&curve, steps, &mut points);
             points.iter_mut().for_each(|p| *p = place(*p));
-            fill(mesh, &points, color, feather);
+            if let Some(light) = &self.light {
+                let low = self.now.pose.sag * 150.0;
+                let from = |p: Pos2| pos2(200.0 + (p.x - at.x) / u, BASE + (p.y - at.y) / u);
+                let lit = |p: Pos2| light.on(self.color, from(p), low).gamma_multiply(shown);
+                fill_lit(mesh, &points, lit, feather, 46.0 * u);
+            } else {
+                fill(mesh, &points, color, feather);
+            }
         }
         if self.back {
             return;
@@ -858,14 +978,10 @@ fn stroke(mesh: &mut Mesh, points: &[Pos2], width: f32, color: Color32, feather:
     }
 }
 
-/// Le corps s'éteint un peu quand la personne ne peut pas répondre.
+/// Le corps s'éteint quand la personne s'est absentée. Micro ou son coupé, le
+/// visage et l'icône le disent déjà : la flamme garde sa couleur.
 pub fn dimmed(color: Color32, mood: Mood) -> Color32 {
-    let k = match mood {
-        Mood::Calm | Mood::Talking => 0.0,
-        Mood::Mute => 0.42,
-        Mood::Deaf => 0.5,
-        Mood::Away => 0.6,
-    };
+    let k = if mood == Mood::Away { 0.6 } else { 0.0 };
     mix(color, Color32::from_rgb(0x2a, 0x22, 0x20), k)
 }
 
@@ -961,6 +1077,30 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// Éclairée, une flamme garde le même contour, sans trou ni recouvrement.
+    #[test]
+    fn a_lit_flame_has_the_same_shape() {
+        let light = Light {
+            sky: [0.8, 0.9, 1.2],
+            day: 0.4,
+            fire: vec2(0.6, 0.8),
+            behind: false,
+            warm: 0.7,
+            own: 0.0,
+        };
+        for shape in 1..=zogmate_proto::SHAPES {
+            let form = Form::new("abc", shape);
+            let mut points = Vec::new();
+            flatten(&trace(&form, Now::default())[0], 8, &mut points);
+            let (mut flat, mut lit) = (Mesh::default(), Mesh::default());
+            fill(&mut flat, &points, Color32::WHITE, 0.4);
+            let color = |p: Pos2| light.on(Color32::from_rgb(0xe8, 0xb0, 0x4a), p, 0.0);
+            fill_lit(&mut lit, &points, color, 0.4, 46.0);
+            assert!((area(&flat) - area(&lit)).abs() < area(&flat) * 0.001);
+            assert!(lit.vertices.len() < 3500, "{}", lit.vertices.len());
         }
     }
 

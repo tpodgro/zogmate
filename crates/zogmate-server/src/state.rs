@@ -2364,8 +2364,8 @@ impl Server {
         let Some(c) = st.clients.get_mut(&id) else {
             return;
         };
-        // Sourdine implique micro coupé, comme sur TeamSpeak.
-        let muted = muted || deafened;
+        // Couper le son ne coupe pas le micro. Un client d'avant le protocole 22
+        // coupe les deux lui-même.
         if c.info.muted == muted && c.info.deafened == deafened {
             return;
         }
@@ -3491,7 +3491,9 @@ impl Server {
             }
             return;
         }
-        if sender.info.muted {
+        // Micro coupé, seule passe la voix destinée aux spectateurs du partage.
+        let streamed = up.flags & zogmate_proto::VOICE_FLAG_STREAM != 0;
+        if sender.info.muted && !streamed {
             return;
         }
         if sender.voice_window.elapsed() >= Duration::from_secs(1) {
@@ -3507,7 +3509,7 @@ impl Server {
         let whisper = sender.whisper.filter(|_| sender.may(rights::WHISPER));
         // Rendu muet, ou sans le droit de parler ici. Un chuchotement ne passe
         // pas par le canal.
-        let whispering = up.flags & zogmate_proto::VOICE_FLAG_WHISPER != 0;
+        let whispering = !streamed && up.flags & zogmate_proto::VOICE_FLAG_WHISPER != 0;
         let silent = st.clients.get(&from).is_none_or(|c| {
             !st.muzzled.is_empty() && st.muzzled.contains(&c.info.identity)
                 || !whispering && st.rights_in(c, ch) & rights::SPEAK == 0
@@ -3516,6 +3518,22 @@ impl Server {
             return;
         }
         let packet = VoiceUp::relay(from, datagram);
+        if streamed {
+            let Some(me) = st.clients.get(&from) else {
+                return;
+            };
+            // Comme micro ouvert : d'un autre canal, on n'entend que si le
+            // partage en emporte les voix.
+            for v in me.share.iter().flat_map(|s| s.viewers.keys()) {
+                if let Some(c) = st.clients.get(v)
+                    && (c.info.channel == ch || c.listening == Some(ch) || me.share_voices)
+                    && !c.info.deafened
+                {
+                    c.link.send_voice(&packet);
+                }
+            }
+            return;
+        }
         if whispering {
             // Chuchotement : à la seule personne choisie, où qu'elle soit.
             if let Some(c) = whisper.and_then(|w| st.clients.get(&w))

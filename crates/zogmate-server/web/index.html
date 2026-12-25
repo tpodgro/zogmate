@@ -61,6 +61,10 @@
         </div>
         <canvas id="me-dots" title="Ta voix"></canvas>
       </div>
+      <div id="on-air" role="status" hidden>
+        <span>Micro coupé ici, mais tes spectateurs t'entendent.</span>
+        <button type="button" id="on-air-off">Couper aussi pour eux</button>
+      </div>
       <div class="controls">
         <button class="round" id="btn-mic"></button>
         <button class="round" id="btn-deaf"></button>
@@ -81,7 +85,7 @@
       <button id="btn-panel" class="ghost sq" title="Ouvrir le tchat"></button>
     </header>
     <section id="viewer" hidden>
-      <div id="viewer-bar" class="viewer-bar" title="Glisse pour déplacer"><span id="viewer-title" class="strong clip"></span><span id="viewer-audience" class="small" hidden></span><button id="viewer-dock" class="ghost"></button><button id="viewer-min" class="ghost" title="Réduire dans une bulle"></button><button id="viewer-close" class="ghost" title="Ne plus regarder ce partage"></button></div>
+      <div id="viewer-bar" class="viewer-bar" title="Glisse pour déplacer"><span id="viewer-title" class="strong clip"></span><span id="viewer-audience" class="small" hidden></span><button id="viewer-big" class="ghost"></button><button id="viewer-dock" class="ghost"></button><button id="viewer-min" class="ghost" title="Réduire dans une bulle"></button><button id="viewer-close" class="ghost" title="Ne plus regarder ce partage"></button></div>
       <canvas id="screen"></canvas>
       <div id="cam-box" title="Glisse pour déplacer, double clic pour agrandir" hidden><canvas id="cam"></canvas><button type="button" id="cam-hide" class="ghost" title="Masquer la webcam"></button></div>
       <div class="viewer-tools">
@@ -108,6 +112,7 @@
       <button id="btn-people" class="ghost sq" title="Membres et amis"></button>
       <button id="btn-info" class="ghost sq" title="Infos du canal"></button>
       <span class="grow"></span>
+      <button id="btn-centre" class="ghost sq" title="Lire ce canal au centre, à la place du lobby" hidden></button>
       <button id="btn-close" class="ghost sq" title="Fermer le panneau"></button>
     </nav>
     <main>
@@ -117,6 +122,7 @@
         <span id="topic" class="muted small clip"></span>
         <button id="btn-mic2" class="ghost"></button>
         <button id="btn-find" class="ghost" title="Rechercher dans les messages" hidden></button>
+        <button id="btn-aside" class="ghost" title="Remettre ce tchat dans le panneau et revoir le lobby"></button>
       </div>
       <div id="share-bar" hidden></div>
       <div id="chat-banner" hidden></div>
