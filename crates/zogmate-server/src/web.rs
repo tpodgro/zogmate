@@ -72,6 +72,8 @@ const LANG_JS: &str = include_str!("../web/lang.js");
 const SHARE_JS: &str = include_str!("../web/share.js");
 /// Le lobby autour du feu.
 const LOBBY_JS: &str = include_str!("../web/lobby.js");
+/// Vérifie que le vocal marche, et redemande le micro.
+const CHECK_JS: &str = include_str!("../web/check.js");
 const TOUR_JS: &str = include_str!("../web/tour.js");
 const ICON_PNG: &[u8] = include_bytes!("../web/icon.png");
 /// Rubik, d'un seul fichier pour toutes les graisses ; les lettres rares à part.
@@ -94,6 +96,7 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
     let (mime, cache, body) = match name {
         "app.js" => (JS, FRESH, APP_JS.as_bytes()),
         "lobby.js" => (JS, FRESH, LOBBY_JS.as_bytes()),
+        "check.js" => (JS, FRESH, CHECK_JS.as_bytes()),
         "tour.js" => (JS, FRESH, TOUR_JS.as_bytes()),
         "desk.js" => (JS, FRESH, DESK_JS.as_bytes()),
         "lang.js" => (JS, FRESH, LANG_JS.as_bytes()),
@@ -765,7 +768,7 @@ mod tests {
             .collect();
         assert!(keys.len() > 800);
         let mut missing = Vec::new();
-        for source in [APP_JS, DESK_JS, LOBBY_JS, TOUR_JS] {
+        for source in [APP_JS, CHECK_JS, DESK_JS, LOBBY_JS, TOUR_JS] {
             let mut rest = source;
             while let Some(at) = rest.find("tr") {
                 let before = rest[..at].chars().next_back();

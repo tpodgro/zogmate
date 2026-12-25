@@ -548,6 +548,7 @@ function leave(reason) {
   setNav(true); S.peopleOver = false; letSleep();
   $('modal').hidden = true;
   if ($('enlarged')) $('enlarged').remove();
+  Object.assign(check, { trouble: null, seen: true, hush: false, quiet: false }); renderCheck();
   const err = $('login-error');
   err.hidden = !reason;
   err.textContent = reason || '';
@@ -4275,7 +4276,7 @@ function peer(id) {
       if (!shared) S.levels.set(id, loudness(pcm));
       play.port.postMessage(pcm, [pcm.buffer]);
     },
-    error: () => dropPeer(id),
+    error: (e) => { log('décodage audio :', e); dropPeer(id); },
   });
   p.dec.configure({ codec: 'opus', sampleRate: 48000, numberOfChannels: sides });
   peers.set(id, p);
@@ -4443,7 +4444,7 @@ function loudness(pcm) {
 }
 
 function onVoice(data) {
-  if (S.held || S.deafened || !audioReady || data.length < 8) return;
+  if (S.held || S.deafened || !audioReady || !CAN_HEAR || data.length < 8) return;
   const dv = new DataView(data.buffer, data.byteOffset);
   const sender = dv.getUint32(1, true);
   const flags = data[7];
@@ -4507,34 +4508,60 @@ async function startAudio() {
     exit.connect(limit).connect(audio.destination);
     master = audio.createGain(); master.connect(exit);
     voices = audio.createGain(); voices.connect(master);
-    worklets = audio.audioWorklet.addModule('worklet.js').then(() => { audioReady = true; });
-    worklets.catch(() => {});
+    audio.onstatechange = () => { log('son :', audio.state); renderCheck(); };
   }
+  // Sans attendre : le navigateur ne lance le son que pendant le clic.
+  const started = audio.state === 'running' ? null : audio.resume();
+  loadWorklets().catch(() => {});
   applyVolumes();
-  if (audio.state !== 'running') await audio.resume();
+  // Un son bloqué peut ne jamais répondre : l'entrée sur le serveur n'attend pas.
+  if (started) await Promise.race([started, new Promise((done) => setTimeout(done, 1000))]);
+}
+// Un chargement raté (réseau) se retente : sans ces modules, rien ne s'entend.
+let workletTries = 0;
+function loadWorklets() {
+  if (worklets) return worklets;
+  const mine = audio.audioWorklet.addModule('worklet.js' + (workletTries ? `?${workletTries}` : '')).then(() => { audioReady = true; });
+  workletTries++;
+  mine.catch((e) => { log('modules audio :', e); if (worklets === mine) worklets = null; });
+  return (worklets = mine);
 }
 
 // Volume donné à mon micro, en plus du sien.
 const micGain = () => 10 ** ((S.settings.micGain || 0) / 20);
 function applyMicGain() { if (mic) mic.node.port.postMessage(micGain()); }
-// Pourquoi le micro ne s'ouvre pas, et quoi faire.
-function micTrouble(e) {
-  switch (e.name) {
-    case 'NotAllowedError': return tr("Le navigateur n'a pas le droit d'utiliser ton micro. Autorise-le près de l'adresse de la page, puis clique sur le bouton du micro.");
-    case 'NotFoundError': return tr('Aucun micro trouvé. Branches-en un, puis clique sur le bouton du micro. Tu peux déjà écouter et écrire.');
-    case 'NotReadableError': return tr('Ton micro est déjà pris par une autre application. Ferme-la, puis clique sur le bouton du micro.');
-    default: return tr("Le micro ne s'ouvre pas. Tu peux quand même écouter et écrire.");
-  }
+// Un seul micro à la fois : deux clics pendant la demande du navigateur ouvriraient
+// deux micros, et la voix partirait en double.
+let micTurn = 0, opening = null;
+function startMic() {
+  if (mic) return Promise.resolve(true);
+  if (opening && opening.turn === micTurn) return opening.done;
+  const mine = opening = { turn: micTurn };
+  const waiting = setTimeout(() => micAsking(true), 600);
+  mine.done = openMicrophone(mine.turn).finally(() => {
+    clearTimeout(waiting);
+    if (opening === mine) { opening = null; micAsking(false); }
+  });
+  return mine.done;
 }
-async function startMic() {
-  if (mic) return true;
-  if (!('AudioEncoder' in window) || !navigator.mediaDevices) {
-    toast(tr("Ce navigateur ne permet pas d'envoyer la voix (WebCodecs absent). Tu peux écouter et écrire. Essaie Chrome, Edge ou Firefox récents."), { error: true });
-    return false;
-  }
+async function openMicrophone(turn) {
+  if (!('AudioEncoder' in window) || !navigator.mediaDevices) { micFailed({ kind: 'browser' }); return false; }
+  const asked = performance.now();
+  let stream = null;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: S.settings.echo !== false, noiseSuppression: S.settings.denoise !== false, autoGainControl: !S.settings.micChecked && !calib, channelCount: 1, ...(route.input ? { deviceId: { ideal: route.id } } : {}) } });
-    await worklets;
+    const device = route.input ? route.id : S.settings.micId;
+    const wanted = { echoCancellation: S.settings.echo !== false, noiseSuppression: S.settings.denoise !== false, autoGainControl: !S.settings.micChecked && !calib, channelCount: 1, ...(device ? { deviceId: { ideal: device } } : {}) };
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: wanted });
+    } catch (e) {
+      // Certains micros refusent ces traitements : on le prend alors tel quel.
+      if (['NotAllowedError', 'SecurityError', 'NotFoundError'].includes(e.name) || turn !== micTurn) throw e;
+      log('micro, second essai :', e);
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    }
+    if (turn === micTurn) await loadWorklets();
+    // Parti ou recommencé pendant la demande : ce micro ne sert plus à personne.
+    if (turn !== micTurn) { stream.getTracks().forEach((t) => t.stop()); return false; }
     const src = audio.createMediaStreamSource(stream);
     const node = new AudioWorkletNode(audio, 'zog-capture', { numberOfInputs: 1, numberOfOutputs: 1 });
     const sink = audio.createGain();
@@ -4549,7 +4576,7 @@ async function startMic() {
         seq = (seq + 1) & 0xffff;
         if (S.ws && S.ws.readyState === 1 && S.ws.bufferedAmount < 64000) { S.ws.send(pkt); LOG.sent++; }
       },
-      error: (e) => { log('encodage audio :', e); toast(tr`Erreur d'encodage audio : ${e.message}`, { error: true }); },
+      error: (e) => { log('encodage audio :', e); if (mic && mic.enc === enc) micBroke(e); },
     });
     const base = { codec: 'opus', sampleRate: 48000, numberOfChannels: 1, bitrate: 40000 };
     try {
@@ -4559,32 +4586,27 @@ async function startMic() {
     }
     node.port.postMessage(micGain());
     node.port.onmessage = (e) => onMicFrame(e.data.frame, e.data.rms);
-    mic = { stream, node, enc, src, sink, gate: newGate(), early: [] };
-    // Micro débranché ou repris par le système : on en reprend un autre,
-    // sans quitter le serveur.
-    stream.getAudioTracks().forEach((t) => {
-      t.onended = () => {
-        if (!mic || mic.stream !== stream) return;
-        stopMic();
-        log('micro débranché');
-        toast(tr('Le micro a été débranché. Recherche d\'un autre micro…'), { error: true });
-        setTimeout(async () => {
-          if (!S.ws || mic) return;
-          if (!(await startMic())) { S.muted = true; pushState(); renderButtons(); }
-        }, 800);
-      };
-    });
+    mic = { stream, node, enc, src, sink, gate: newGate(), early: [], quiet: 0, heard: false };
+    for (const t of stream.getAudioTracks()) {
+      t.onended = () => { if (mic && mic.stream === stream) micLost(); };
+      t.onmute = t.onunmute = () => { log('micro', t.muted ? 'suspendu par le système' : 'rendu par le système'); renderCheck(); };
+    }
     S.micOk = true;
+    micWorks();
     noteRoute(stream);
     return true;
   } catch (e) {
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+    if (turn !== micTurn) return false;
     log('micro :', e);
-    toast(micTrouble(e), { error: true, detail: e.message });
+    const why = await micRefusal(e, performance.now() - asked);
+    if (turn === micTurn) micFailed(why);
     return false;
   }
 }
 
 function stopMic() {
+  micTurn++;
   if (!mic) return;
   mic.stream.getTracks().forEach((t) => t.stop());
   try { mic.src.disconnect(); mic.node.disconnect(); mic.enc.close(); } catch { /* déjà fermé */ }
@@ -4680,6 +4702,7 @@ function onMicFrame(frame, rms) {
   // Le son peut arriver avant que la fenêtre du calibrage soit construite.
   if (calib && calib.frame) calib.frame(frame, db);
   if (!mic) return; // arrêté entre-temps
+  micSound(rms);
   let want;
   // Chuchoter passe avant le reste : la voix ne va qu'à la personne choisie.
   // Personne au bout de la touche : rien ne part, surtout pas vers le canal.
@@ -4952,6 +4975,7 @@ function renderButtons() {
   mic2.classList.toggle('off', S.muted);
   $('ptt-touch').hidden = S.settings.mode !== 'ptt';
   renderDock();
+  renderCheck();
   const hint = $('ptt-hint');
   hint.hidden = S.settings.mode !== 'ptt';
   hint.textContent = tr`Maintenir « ${showCombo(S.settings.pttKey)} » ou ce bouton pour parler`;
@@ -4983,7 +5007,7 @@ $('me-tag').onclick = () => { const me = S.clients.get(S.me); if (me) copy(`${me
 
 const keyName = (e) => (e.code === 'Space' ? 'Espace' : e.key.length === 1 ? e.key.toUpperCase() : e.key);
 const typing = () => ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName);
-const setPtt = (on) => { pttDown = on; $('ptt-hint').classList.toggle('down', on); $('ptt-touch').classList.toggle('down', on); };
+const setPtt = (on) => { if (on && !pttDown) needMic(); pttDown = on; $('ptt-hint').classList.toggle('down', on); $('ptt-touch').classList.toggle('down', on); };
 addEventListener('keydown', (e) => {
   if (S.settings.mode === 'ptt' && keyName(e) === S.settings.pttKey && !e.repeat) {
     if (!typing() || e.key.length > 1) { setPtt(true); e.preventDefault(); }
@@ -6095,13 +6119,6 @@ if (phone()) $('way-web').className = 'primary big';
 loginWays(!store.get('nick', '') && (!GATEWAY || !!TARGET));
 // Le serveur montre ses initiales, sur sa couleur.
 function loginFace(name) { $('login-face').textContent = initials(name); $('login-face').style.background = avatarColor(name); }
-// La demande du navigateur ne doit pas surprendre : on l'annonce, sauf si le
-// micro est déjà autorisé.
-(async () => {
-  let state = 'prompt';
-  try { state = (await navigator.permissions.query({ name: 'microphone' })).state; } catch { /* certains navigateurs ne le disent pas */ }
-  $('mic-note').hidden = state === 'granted' || !navigator.mediaDevices || !('AudioEncoder' in window);
-})();
 $('password-show').onclick = () => { askServerPassword(); $('password').focus(); };
 
 // L'adresse du serveur dans ce qui a été collé : le message d'invitation
@@ -6152,6 +6169,8 @@ $('login-form').onsubmit = async (e) => {
   if (!nickname) return;
   store.set('nick', nickname);
   $('login-error').hidden = true;
+  // Dès le clic, avant toute attente : après, le navigateur peut refuser le son.
+  const sound = startAudio().catch((err) => log('son :', err));
   if (GATEWAY) {
     const button = $('login-form').querySelector('button[type="submit"]');
     button.disabled = true;
@@ -6159,19 +6178,17 @@ $('login-form').onsubmit = async (e) => {
     button.disabled = false;
     if (!found) return;
   }
-  try { await startAudio(); } catch { /* le son démarrera au prochain clic */ }
+  await sound; // bloqué, il repart au prochain clic
   S.muted = true; S.deafened = false; S.micOk = false; S.held = true;
   connect(nickname, $('password').value);
   // Demande le micro tout de suite : c'est un salon vocal.
-  if (await startMic()) { S.muted = false; pushState(); offerCalibration(); }
-  else renderButtons();
+  if (!(await openMic())) renderButtons();
 };
 addEventListener('beforeunload', () => { S.closing = true; });
 // De retour sur l'onglet : le son reprend s'il avait été mis en pause, et la
 // reconnexion n'attend pas la fin de son délai.
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
-  if (audio && audio.state !== 'running') audio.resume().catch(() => {});
   if (S.resume && !S.ws) {
     clearTimeout(S.resume.timer);
     connect(S.login.nickname, S.login.password);

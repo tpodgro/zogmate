@@ -389,6 +389,12 @@ d'iOS 27 (menu « Plus ») ; aucun navigateur Android ne le propose. Un clic dro
 navigateur le propose ; pour un écran entier, il faut une version récente de
 Chrome ou Edge, capable d'en retirer les voix de Zogmate.
 
+La page **vérifie que le vocal marche**. Si le micro est refusé, coupé, absent ou
+déjà pris, elle dit pourquoi et le redemande. Après un refus, Chrome et Edge
+(version 152 ou plus récente) reposent la question d'un clic ; ailleurs, la page
+montre où redonner l'autorisation, puis le micro repart tout seul. Le micro à
+utiliser se choisit dans Réglages, « Voix et micro ».
+
 Sans nom de domaine, le serveur utilise un certificat auto-signé : le
 navigateur affiche un avertissement à la première visite (*Paramètres avancés*
 puis *Continuer*). Pour le supprimer, donne un vrai certificat au serveur :
