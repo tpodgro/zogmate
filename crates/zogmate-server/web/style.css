@@ -219,7 +219,8 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height:
 .tab-x { width: 20px; height: 20px; margin-right: -4px; padding: 0; display: grid; place-items: center; background: none; border-radius: 6px; color: var(--dim); }
 .tab-x:hover { border-color: transparent; }
 #pins { display: flex; align-items: center; gap: 9px; width: 100%; margin-top: 7px; padding: 6px 11px; text-align: left; font-size: 13px; background: color-mix(in srgb, var(--chat), var(--raised) 70%); }
-#pins:hover { background: color-mix(in srgb, var(--raised), var(--accent) 14%); border-color: transparent; transform: none; }
+#keep { display: flex; align-items: center; gap: 9px; width: 100%; margin-top: 7px; padding: 6px 11px; text-align: left; font-size: 13px; background: color-mix(in srgb, var(--chat), var(--raised) 70%); } #keep[hidden] { display: none; } #keep > span:last-child { color: var(--accent-text); } #keep.on { background: color-mix(in srgb, var(--raised), var(--accent) 14%); } .keep-menu { width: 290px; }
+#keep:hover, #pins:hover { background: color-mix(in srgb, var(--raised), var(--accent) 14%); border-color: transparent; transform: none; }
 .menu.pins-menu { min-width: min(420px, 92vw); max-width: min(520px, 94vw); }
 .pin-card { background: var(--raised); border-radius: 10px; padding: 9px 10px; margin: 6px 4px; }
 .pin-head { display: flex; align-items: center; gap: 8px; }

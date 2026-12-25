@@ -181,6 +181,9 @@ complémentaires* puis *Exécuter quand même*.
   Global et dans les canaux que tu peux lire, sans tenir compte des accents. Un
   clic mène au message. En remontant une discussion, les messages plus anciens
   arrivent tout seuls.
+- **Messages privés sauvegardés, ou non** : rien n'est gardé, sauf si vous le
+  choisissez tous les deux, pour 1 jour, 7 jours, 30 jours ou 1 an. Les messages
+  restent sur vos appareils, jamais sur le serveur.
 - **Messages éphémères** : choisis une durée (de quelques secondes à 30 jours), et
   le serveur efface le message et son fichier à l'heure dite.
 - **Contenu sensible** : texte chiffré, image et vidéo floutées, jusqu'à ce qu'on

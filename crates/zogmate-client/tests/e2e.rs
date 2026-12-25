@@ -2922,6 +2922,53 @@ fn a_muted_streamer_is_heard_by_viewers_only() {
     until(&carol, false, "partage terminé");
 }
 
+/// La durée des messages privés : le serveur transmet le choix de chacun, et
+/// n'efface que les messages de celui qui le demande.
+#[test]
+fn private_messages_are_kept_by_agreement() {
+    let srv = server("garde", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let tell = |from: &Client, to: ClientId, days: u16, forget: Vec<u64>| {
+        from.s.msg(ClientMsg::KeepPrivate {
+            client: to,
+            days,
+            forget,
+        })
+    };
+    let told = |c: &Client| {
+        hear(c, "durée annoncée", |m| match m {
+            ServerMsg::KeepPrivate { from, days, forget } => Some((from, days, forget)),
+            _ => None,
+        })
+    };
+    tell(&alice, bob.me, 7, Vec::new());
+    assert_eq!(told(&bob), (alice.me, 7, Vec::new()));
+    tell(&bob, alice.me, 400, Vec::new());
+    assert!(refusal(&bob).contains("invalide"));
+
+    // Bob ne peut pas effacer le message d'Alice ; Alice, si.
+    let id = say_in(&alice, ChatTarget::Client(bob.me), "secret");
+    tell(&bob, alice.me, 7, vec![id]);
+    assert_eq!(told(&alice), (bob.me, 7, vec![id]));
+    // Même sans destinataire présent, le serveur efface ce qu'il en a.
+    tell(&alice, 0, 0, vec![id]);
+    let gone = hear(&bob, "effacement", |m| match m {
+        ServerMsg::MessageDeleted { id } => Some(id),
+        _ => None,
+    });
+    assert_eq!(gone, id);
+    alice.s.msg(ClientMsg::DeleteMessage { id });
+    assert!(refusal(&alice).contains("introuvable"));
+
+    // Rien n'en reste dans les fichiers du serveur.
+    let state = std::fs::read_dir(srv.dir.join("data")).unwrap().flatten();
+    for f in state.filter(|f| f.path().is_file()) {
+        let text = std::fs::read(f.path()).unwrap();
+        assert!(!String::from_utf8_lossy(&text).contains("secret"));
+    }
+}
+
 /// Un partage se regarde depuis un autre canal, et survit aux déplacements de
 /// celui qui regarde, tant que le canal du partage lui reste ouvert.
 #[test]

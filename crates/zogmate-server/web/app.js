@@ -697,7 +697,7 @@ function onControl(m) {
     case 'ChannelAbout': S.abouts.set(v.channel, v.about); renderInfo(); break;
     // Le serveur a fini de se décrire, profils compris (`Soundboard` : avant la 0.22).
     case 'Described': case 'Soundboard':
-      if (!S.social) { S.social = true; sendProfile(); sendLook(); sendShape(); sendTwitch(); tellVideo(); }
+      if (!S.social) { S.social = true; sendProfile(); sendLook(); sendShape(); sendTwitch(); tellVideo(); keep.open(); }
       break;
     case 'RoleIcons': S.roleIcons = new Map(v); if (!S.looks) S.looks = new Map(); renderAll(); refreshCard(); break;
     case 'Looks':
@@ -769,9 +769,12 @@ function onControl(m) {
         if (S.tab === old) S.tab = key;
       }
       S.clients.set(v.id, v);
+      keep.announce(v); renderKeep();
       renderAll(); break;
     }
+    case 'KeepPrivate': keep.heard(v); break;
     case 'ClientLeft': {
+      keep.live.delete(v.id);
       const c = S.clients.get(v.id);
       S.clients.delete(v.id);
       if (c) {
@@ -859,6 +862,7 @@ function onControl(m) {
     }
     case 'MessageEdited': {
       S.edited.add(v.id);
+      keep.edit(v.id, v.text);
       for (const lines of S.chats.values()) for (const m of lines) if (m.id === v.id) m.text = v.text;
       const quoted = S.links.get(v.id);
       if (quoted) quoted.text = v.text;
@@ -1003,6 +1007,8 @@ const keyFor = (id) => S.keys.get((S.channels.get(id) || {}).name) || null;
 const opens = (c) => !c.has_password || may(R.NO_PASSWORD) || !!keyFor(c.id);
 function onWelcome(v) {
   S.me = v.your_id;
+  S.protocol = v.protocol;
+  keep.on = false;
   S.canSearch = v.protocol >= 20;
   // Avant le protocole 22, couper le son y coupe aussi le micro.
   S.deafMutes = v.protocol < 22;
@@ -2299,14 +2305,16 @@ function ensureDm(key) {
 const MAX_LINES = 300;
 function onChat(msg, live) {
   const key = chatKey(msg);
+  if (key[0] === 'd' && live) { reopenDm(key); keep.save(key, msg); }
   if (!S.chats.has(key)) S.chats.set(key, []);
   const lines = S.chats.get(key);
   lines.push(msg);
   // Les fils très longs perdent leurs plus vieux messages.
   // Celui qu'on est en train de remonter attend.
-  if (lines.length > MAX_LINES + 50 && (following || key !== S.tab)) {
+  // Un tchat privé est entier : le serveur ne pourrait pas en redonner la suite.
+  if (key[0] !== 'd' && lines.length > MAX_LINES + 50 && (following || key !== S.tab)) {
     lines.splice(0, lines.length - MAX_LINES);
-    if (key[0] !== 'd') S.older.set(key, { more: S.canSearch, asked: 0 });
+    S.older.set(key, { more: S.canSearch, asked: 0 });
     if (key === S.tab && live) { const box = $('messages'); while (box.childElementCount > MAX_LINES) box.firstElementChild.remove(); }
   }
   if (key[0] === 'd') ensureDm(key);
@@ -2450,12 +2458,20 @@ function quotedCard(m, place, close, extra) {
   return card;
 }
 
+// Une conversation fermée reprend avec ce qui en est gardé.
+function reopenDm(key) {
+  const identity = (S.clients.get(+key.slice(1)) || {}).identity;
+  if (!S.dms.includes(key)) keep.restore(key, identity);
+  keep.setClosed(identity, false);
+}
 function openDm(id) {
+  reopenDm('d' + id);
   ensureDm('d' + id);
   selectTab('d' + id);
 }
 
 function closeDm(key) {
+  keep.setClosed((S.dmMeta.get(key) || {}).identity, true);
   S.dms = S.dms.filter((k) => k !== key);
   S.chats.delete(key); S.unread.delete(key); S.dmMeta.delete(key);
   if (S.tab === key) { S.tab = here(); renderChat(); }
@@ -2514,7 +2530,7 @@ function renderTabs() {
   }
   tabs.scrollLeft = scroll;
   shownTab = S.tab;
-  renderDock(); renderCentre();
+  renderDock(); renderCentre(); renderKeep();
   const id = tabChannel();
   const topic = id ? (S.channels.get(id) || {}).topic || '' : '';
   $('topic').textContent = topic;
@@ -3497,6 +3513,7 @@ function sendChat(target, text, file, marks = S.next) {
 }
 function dropMessage(id) {
   S.reactions.delete(id); S.marks.delete(id); S.edited.delete(id); S.cards.delete(id);
+  keep.remove(id);
   if (S.links.has(id)) S.links.set(id, null);
   S.find.results = S.find.results.filter((m) => m.id !== id);
   if (!$('modal').hidden) renderFound();
@@ -3663,7 +3680,7 @@ function messageTools(m) {
     const on = (S.pins.get(chatKey(m)) || []).some((p) => p.id === m.id);
     add(on ? 'pinOff' : 'pin', on ? tr('Détacher ce message') : tr('Épingler ce message'), () => send({ PinMessage: { id: m.id, pinned: !on } }));
   }
-  if (mine || (!dm && mayHere(R.DELETE))) add('delete', mine ? tr('Supprimer mon message') : tr('Supprimer ce message (modération)'), () => send({ DeleteMessage: { id: m.id } }), 'danger');
+  if (mine || (!dm && mayHere(R.DELETE))) add('delete', mine ? tr('Supprimer mon message') : tr('Supprimer ce message (modération)'), () => keep.drop(m.id), 'danger');
   return tools;
 }
 function refreshTools() {

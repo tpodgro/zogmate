@@ -161,6 +161,8 @@ const V19: u32 = 19;
 const V20: u32 = 20;
 /// Protocole des silhouettes et des lieux.
 const V21: u32 = 21;
+/// Protocole de la durée des messages privés.
+const V24: u32 = 24;
 
 /// Qui voit un message.
 enum Seen {
@@ -3950,6 +3952,39 @@ impl Server {
         };
         if from != to {
             Self::send_to(t, &ServerMsg::FriendRequest { from, rendezvous });
+        }
+        Ok(())
+    }
+
+    /// Transmet à `to` combien de temps `from` accepte de garder leurs messages
+    /// privés. Rien n'en est retenu ici.
+    pub fn keep_private(&self, from: ClientId, to: ClientId, days: u16, forget: Vec<u64>) -> Res {
+        if days > zogmate_proto::MAX_KEEP_DAYS || forget.len() > zogmate_proto::MAX_FORGET {
+            return Err("durée de sauvegarde invalide".into());
+        }
+        let mut st = self.lock();
+        let Some(sender) = st.clients.get_mut(&from) else {
+            return Ok(());
+        };
+        // À la connexion, il en part un par interlocuteur présent.
+        if !Self::take_tokens(sender, 0.1) {
+            return Err("tu envoies des messages trop vite".into());
+        }
+        let identity = sender.info.identity.clone();
+        // Ceux que le serveur connaît encore : leur fichier part avec eux.
+        let known: Vec<(u64, Seen)> = forget
+            .iter()
+            .filter_map(|&id| Self::find_locked(&st, id))
+            .filter(|(m, seen)| m.from_identity == identity && matches!(seen, Seen::Pair(..)))
+            .map(|(m, seen)| (m.id, seen))
+            .collect();
+        for (id, seen) in known {
+            Self::erase_locked(&mut st, id, Some(seen));
+        }
+        if let Some(t) = st.clients.get(&to).filter(|t| t.protocol >= V24)
+            && from != to
+        {
+            Self::send_to(t, &ServerMsg::KeepPrivate { from, days, forget });
         }
         Ok(())
     }

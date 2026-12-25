@@ -19,6 +19,13 @@ impl Known {
     pub fn is_ephemeral(&self) -> bool {
         self.until.is_some()
     }
+
+    pub fn marks(&self) -> Marks {
+        Marks {
+            lifetime: u32::from(self.is_ephemeral()),
+            sensitive: self.sensitive,
+        }
+    }
 }
 
 /// Réglages du prochain message, gardés jusqu'à ce qu'on les retire.
@@ -86,6 +93,18 @@ impl ServerView {
         if let Some(k) = self.marks.get_mut(&id) {
             k.shown = !k.shown;
         }
+    }
+
+    /// Images des conversations privées, à afficher sans qu'on les demande.
+    pub fn dm_images(&self) -> Vec<FileInfo> {
+        let lines = self.dms.values().flat_map(|d| &d.lines);
+        let files = lines.filter_map(|l| match l {
+            Line::Msg(m) => m.file.clone(),
+            Line::Info(_) => None,
+        });
+        files
+            .filter(|f| f.is_image() && f.size <= AUTO_IMAGE_MAX)
+            .collect()
     }
 
     /// Retire un message de partout ; rend les fichiers qu'il portait.
@@ -391,6 +410,7 @@ impl App {
     /// Oublie un message, et la copie de son fichier sur ce PC.
     pub(super) fn drop_message(&mut self, id: u64) {
         self.forget_result(id);
+        self.keep.remove(id);
         let Some(v) = &mut self.view else { return };
         for f in v.forget_message(id) {
             if self.video.as_ref().is_some_and(|p| p.file_id == f.id) {

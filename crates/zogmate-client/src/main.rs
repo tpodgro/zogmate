@@ -36,6 +36,8 @@ mod host;
 mod host_ui;
 #[path = "gui/icons.rs"]
 mod icons;
+#[path = "gui/keep.rs"]
+mod keep;
 #[path = "gui/keys.rs"]
 mod keys;
 #[path = "gui/lobby.rs"]
@@ -296,6 +298,8 @@ struct ServerView {
     afk: (u16, Option<ChannelId>),
     /// Le serveur a fini de se décrire.
     described: bool,
+    /// Protocole parlé avec ce serveur.
+    protocol: u32,
     /// Le serveur connaît le protocole 20 : recherche, et messages plus anciens
     /// à la demande.
     can_search: bool,
@@ -581,6 +585,8 @@ struct App {
     scroll_to_bottom: bool,
     follow: follow::Follow,
     chat: chat::ChatUi,
+    /// Messages privés gardés sur ce PC.
+    keep: keep::Book,
     /// Lancé depuis un lien d'invitation : connexion directe.
     auto_connect: bool,
     /// Identité de cet ordinateur (d'où vient le tag `pseudo#TAG`).
@@ -684,6 +690,7 @@ impl App {
         theme::apply(ctx, &settings.theme);
         let mut settings = settings;
         marks::purge();
+        keep::purge();
         let hostings = host::Hosting::load_all(&settings.nickname);
         // Favori d'un serveur hébergé qui n'existe plus sur ce PC.
         let before = settings.servers.len();
@@ -769,6 +776,7 @@ impl App {
             ptt_button: false,
             scroll_to_bottom: false,
             chat: Default::default(),
+            keep: Default::default(),
             follow: Default::default(),
             auto_connect,
             my_identity,
@@ -1224,6 +1232,8 @@ impl App {
                 }
             }
             self.chat.forget_fresh();
+            // Les numéros des personnes ont changé.
+            self.keep = Default::default();
             let mut view = ServerView {
                 me: your_id,
                 name: server_name,
@@ -1260,6 +1270,7 @@ impl App {
                 custom: HashMap::new(),
                 links: HashMap::new(),
                 can_search: protocol >= 20,
+                protocol,
                 has_faces: protocol >= 23,
                 older: HashMap::new(),
                 cards: HashMap::new(),
@@ -1350,14 +1361,23 @@ impl App {
             // d'envoyer le mien.
             ServerMsg::Described { .. } => {
                 let Some(v) = &mut self.view else { return };
+                let protocol = v.protocol;
                 if !std::mem::replace(&mut v.described, true) {
+                    self.open_kept(protocol);
                     self.send_profile();
                     self.send_look();
                     self.send_twitch();
                 }
                 return;
             }
-            ServerMsg::ClientJoined(ref c) => self.restore_volume(c.id, &c.identity),
+            ServerMsg::ClientJoined(ref c) => {
+                self.restore_volume(c.id, &c.identity);
+                self.announce_kept(c);
+            }
+            ServerMsg::KeepPrivate { from, days, forget } => {
+                self.heard_kept(from, days, &forget);
+                return;
+            }
             _ => {}
         }
         let Some(v) = &mut self.view else { return };
@@ -1391,7 +1411,8 @@ impl App {
             | ServerMsg::ReadEnded { .. }
             | ServerMsg::Found { .. } => {}
             // Traités plus haut.
-            ServerMsg::Profiles(_)
+            ServerMsg::KeepPrivate { .. }
+            | ServerMsg::Profiles(_)
             | ServerMsg::Presence { .. }
             | ServerMsg::ChannelAbout { .. }
             | ServerMsg::Described { .. }
@@ -1530,6 +1551,7 @@ impl App {
                 v.clients.insert(c.id, c);
             }
             ServerMsg::ClientLeft { id, reason } => {
+                self.keep.left(id);
                 v.role_keys.remove(&id);
                 v.listening.remove(&id);
                 if let Some(c) = v.clients.remove(&id) {
@@ -1753,6 +1775,14 @@ impl App {
                             .get(&other)
                             .map(|c| c.identity.clone())
                             .unwrap_or_default();
+                        let kept = v.marks.get(&m.id).map(|k| k.marks()).unwrap_or_default();
+                        if !v.dms.contains_key(&other) {
+                            self.keep.restore(v, other, &identity);
+                        }
+                        self.keep.set_closed(&identity, false);
+                        if other != v.me {
+                            self.keep.save(other, &identity, mine, &m, kept);
+                        }
                         let dm = v.dms.entry(other).or_default();
                         dm.name = name;
                         dm.identity = identity;
@@ -2293,6 +2323,7 @@ impl eframe::App for App {
         self.chat.looking = false;
         self.resume_tick(ctx);
         self.drop_expired();
+        self.keep_tick();
         for e in emoji::sync(ctx, &self.settings.recent_emojis) {
             self.settings.use_emoji(e);
         }
@@ -3770,6 +3801,10 @@ impl App {
                         .get(&id)
                         .map(|c| c.identity.clone())
                         .unwrap_or_default();
+                    if !v.dms.contains_key(&id) {
+                        self.keep.restore(v, id, &identity);
+                    }
+                    self.keep.set_closed(&identity, false);
                     let dm = v.dms.entry(id).or_default();
                     dm.name = name;
                     dm.identity = identity;
@@ -3877,7 +3912,7 @@ impl App {
                     v.toggle_veil(id);
                 }
             }
-            Action::DeleteMessage(id) => self.send(ClientMsg::DeleteMessage { id }),
+            Action::DeleteMessage(id) => self.delete_message(id),
             Action::WhisperKey(id) => {
                 if let Some(c) = self.view.as_ref().and_then(|v| v.clients.get(&id)) {
                     let (identity, name) = (c.identity.clone(), c.nickname.clone());

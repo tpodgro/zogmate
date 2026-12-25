@@ -74,6 +74,7 @@ const SHARE_JS: &str = include_str!("../web/share.js");
 const LOBBY_JS: &str = include_str!("../web/lobby.js");
 /// Le décor en relief et les flammes en volume.
 const SCENE_JS: &str = include_str!("../web/scene.js");
+const KEEP_JS: &str = include_str!("../web/keep.js");
 /// Le programme des flammes, le même que dans l'application.
 const FLAME_GLSL: &str = include_str!("../../../assets/flamme.glsl");
 /// Le feu de camp, partagé lui aussi.
@@ -101,6 +102,7 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
         "app.js" => (JS, FRESH, APP_JS.as_bytes()),
         "lobby.js" => (JS, FRESH, LOBBY_JS.as_bytes()),
         "scene.js" => (JS, FRESH, SCENE_JS.as_bytes()),
+        "keep.js" => (JS, FRESH, KEEP_JS.as_bytes()),
         "flamme.glsl" => ("text/plain; charset=utf-8", FRESH, FLAME_GLSL.as_bytes()),
         "feu.glsl" => ("text/plain; charset=utf-8", FRESH, FIRE_GLSL.as_bytes()),
         "tour.js" => (JS, FRESH, TOUR_JS.as_bytes()),
@@ -774,7 +776,7 @@ mod tests {
             .collect();
         assert!(keys.len() > 800);
         let mut missing = Vec::new();
-        for source in [APP_JS, DESK_JS, LOBBY_JS, TOUR_JS] {
+        for source in [APP_JS, DESK_JS, LOBBY_JS, TOUR_JS, KEEP_JS] {
             let mut rest = source;
             while let Some(at) = rest.find("tr") {
                 let before = rest[..at].chars().next_back();

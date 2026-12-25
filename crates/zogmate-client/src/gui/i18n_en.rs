@@ -1755,6 +1755,20 @@ pub static EN: &[(&str, &str)] = &[
     ("Ta box n'a pas ouvert l'accès à ton serveur : tes amis risquent de ne pas pouvoir entrer.", "Your router did not open access to your server: your friends may not be able to get in."),
     ("Voir comment faire", "See what to do"),
     ("Zogmate vérifie si tes amis peuvent entrer depuis Internet…", "Zogmate is checking whether your friends can get in from the Internet…"),
+    ("Messages non sauvegardés", "Messages not saved"),
+    ("{} propose {}", "{} suggests {}"),
+    ("En attente de l'accord de {}", "Waiting for {} to agree"),
+    ("Sauvegardés {}", "Saved for {}"),
+    ("1 an", "1 year"),
+    ("{} jours", "{} days"),
+    ("{} ne veut plus garder vos messages : ils sont effacés des deux côtés", "{} no longer wants to keep your messages: they are erased on both sides"),
+    ("{} propose de sauvegarder vos messages privés {}. Rien n'est gardé sans ton accord.", "{} suggests saving your private messages for {}. Nothing is kept unless you agree."),
+    ("Vos messages privés avec {} sont sauvegardés {}", "Your private messages with {} are saved for {}"),
+    ("Sauvegarder nos messages", "Save our messages"),
+    ("Messages effacés tout de suite, chez toi et chez {} : {}", "Messages erased right away, on your side and {}'s: {}"),
+    ("Effacer ces messages", "Erase these messages"),
+    ("Il faut votre accord à tous les deux, et la durée la plus courte s'applique. Les messages restent sur vos appareils, jamais sur le serveur.", "You both have to agree, and the shorter duration applies. Messages stay on your devices, never on the server."),
+    ("Non", "No"),
 ];
 
 #[rustfmt::skip]
