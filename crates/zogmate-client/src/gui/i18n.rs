@@ -259,6 +259,58 @@ mod tests {
         }
     }
 
+    /// Texte écrit à cet endroit du code, guillemets compris au départ.
+    fn literal(code: &str) -> Option<String> {
+        let mut chars = code.trim_start().strip_prefix('"')?.chars();
+        let mut out = String::new();
+        loop {
+            match chars.next()? {
+                '"' => return Some(out),
+                '\\' => match chars.next()? {
+                    'n' => out.push('\n'),
+                    '\n' => chars = chars.as_str().trim_start().chars(),
+                    // `\u{…}` : trop rare pour être suivi ici.
+                    'u' => return None,
+                    c => out.push(c),
+                },
+                c => out.push(c),
+            }
+        }
+    }
+
+    /// Tout ce que l'interface écrit par `tr` et `tf!` est dans la première
+    /// table : la seconde ne sert qu'aux messages venus d'ailleurs.
+    #[test]
+    fn the_interface_is_fully_translated() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut missing = Vec::new();
+        for dir in [src.clone(), src.join("gui")] {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.extension().is_none_or(|e| e != "rs") || path.ends_with("gui/i18n.rs") {
+                    continue;
+                }
+                let code = std::fs::read_to_string(&path)
+                    .unwrap()
+                    .replace("\r\n", "\n");
+                for call in ["tr(", "tf!("] {
+                    for (at, _) in code.match_indices(call) {
+                        let before = code[..at].chars().next_back();
+                        if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                            continue;
+                        }
+                        if let Some(text) = literal(&code[at + call.len()..])
+                            && !table().contains_key(text.as_str())
+                        {
+                            missing.push(text);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(missing.is_empty(), "sans anglais : {missing:#?}");
+    }
+
     #[test]
     fn dynamic_messages() {
         CURRENT.store(Lang::En as u8, Ordering::Relaxed);

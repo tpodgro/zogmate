@@ -33,7 +33,7 @@ sans avertissement SmartScreen. L'inscription est gratuite pour un particulier.
 ## Ce qui diffère de la version installée par le site
 
 - Le paquet contient l'application seule. L'hébergement d'un serveur se fait
-  depuis l'onglet Héberger, comme d'habitude. Le serveur en ligne de commande
+  depuis la page « Ton serveur », comme d'habitude. Le serveur en ligne de commande
   (`zogmate-server.exe`) reste dans l'installeur du site.
 - Pas de règle de pare-feu ajoutée à l'installation : Windows pose la question
   la première fois que vous hébergez.
@@ -83,69 +83,61 @@ honnêtement :
 
 **Short description**
 
-> Voice chat that stays light and belongs to you: host your own server in one
-> click, no account, no ads.
+> Voice chat around the fire. Host your own server in one click, see who is talking, watch streams together. Free, no account, no ads.
 
 **Description**
 
-> Zogmate brings back the spirit of classic voice chat servers with today's
-> comfort. One small application is both the client and the server: host your
-> own server in one click, talk with crystal-clear voice, share your screen
-> and call your friends directly.
+> Zogmate brings back the spirit of classic voice chat servers with today's comfort. One small application is both the client and the server: host your own server in one click, talk with crystal-clear voice, share your screen and call your friends directly.
 >
-> No account, no seat limit, no ads, no telemetry. Zogmate is free and open
-> source software (MIT / Apache 2.0), written in Rust.
+> No account, no seat limit, no ads, no telemetry. Zogmate is free and open source software (MIT / Apache 2.0), written in Rust.
+>
+> THE LOBBY
+> Everyone sits around the fire as a flame that grows when they talk, so you see at a glance who is there. Ten places, from the living room to orbit, with light that follows the time of day.
+>
+> YOUR FLAME
+> Any color and nine shapes. The others see your choice.
+>
+> SCREEN SHARING AND STREAMS
+> Share a whole screen or a single application, with its sound. A shared screen takes the center and your friends sit in front of it. When several people share, watch them side by side. Twitch streams of your friends open there too.
 >
 > VOICE
-> Opus at 48 kHz, noise suppression, voice detection or push-to-talk with a
-> global key, volume per person.
+> Opus at 48 kHz, noise suppression, voice detection or push-to-talk with a global key, volume per person.
 >
 > YOUR OWN SERVER
-> The Host tab starts a server on your PC, opens the port on your router and
-> shows a server name to give your friends, such as MyServer#K7QF2M9XTB. They
-> never need your IP address. Friends can also join from a web browser.
->
-> SCREEN SHARING
-> Share a whole screen or a single application, with its sound. When several
-> people share at once, watch them side by side in a split view you arrange.
+> One button starts a server on your PC, opens the port on your router and gives you an invite for your friends. They never need your IP address, and can also join from a web browser, on a computer or a phone.
 >
 > CHAT
-> Per channel, server-wide or private. Paste images, drop files, play videos
-> in place, animated GIFs, emoji.
+> Per channel, server-wide or private. Paste images, drop files, play videos in place, color emoji and GIF search.
 >
-> DIRECT CALLS
-> Double-click a friend to call them without any server, machine to machine,
-> end-to-end encrypted.
+> FRIENDS AND DIRECT CALLS
+> Add a friend with a friend code, then call them without any server, machine to machine, end-to-end encrypted.
 >
 > YOUR ACCOUNT IS YOURS
-> Your identity is a key stored on your computer. Pair your other devices with
-> a one-time code to find the same tag, roles, friends and favourites there.
+> Your identity is a key stored on your computer. Pair your other devices with a one-time code to find the same tag, roles, friends and favorites there.
 >
 > ROLES AND MODERATION
-> Rules to accept, custom roles and permissions, kick and ban, channels with
-> passwords and seat limits.
+> Rules to accept, custom roles and permissions, kick and ban, channels with passwords and seat limits.
 
 **What's new in this version**
 
-> SCREEN SHARING: now in H.264 video, smoother for games and films, with stereo sound.
-> SEARCH: find an old message in any channel you can read, and scroll back much further.
-> NEWCOMERS now see the recent messages of the Global tab.
-> DELETED MESSAGES: the files that came with them are erased from the server too.
-> REPORT A PROBLEM: Settings prepares a report on your computer. Nothing is sent, you
-> review it and choose who gets it.
-> BROWSER: the web version now speaks English.
+> THE LOBBY: everyone sits around the fire as a flame that grows when they talk. Ten places, with light that follows your computer's clock.
+> STREAMS IN THE CENTER: a shared screen shows on the lobby wall, then fills the middle.
+> YOUR FLAME: any color and nine shapes, seen by everyone. Your nickname takes the same color.
+> SIMPLER FROM THE START: invites checked as you paste them, a guided tour and a trial lobby.
+> NEW LOOK: dark, light or matching Windows, with calmer settings pages.
 
 **Product features**
 
 - Host your own voice server in one click
+- A lobby where you see who is talking
 - Opus 48 kHz voice with noise suppression
 - Share a screen or a single application, with sound
 - Watch several screen shares side by side
 - Direct end-to-end encrypted calls between friends
-- Chat with files, images, videos and GIFs
+- Chat with files, images, videos, color emoji and GIFs
 - No account: pair your devices with a one-time code
 - Roles, permissions and moderation tools
-- Friends can join from a web browser
+- Friends can join from a web browser, even on a phone
 - Free and open source, no ads, no telemetry
 
 **Keywords** (7 au plus) : voice chat, voip, gaming, screen sharing, self-hosted,
@@ -159,74 +151,61 @@ open source, team chat
 
 **Description courte**
 
-> Le chat vocal qui reste léger et qui vous appartient : hébergez votre
-> serveur en un clic, sans compte ni publicité.
+> Le chat vocal autour du feu. Héberge ton serveur en un clic, vois qui parle, regardez des streams ensemble. Gratuit, sans compte, sans publicité.
 
 **Description**
 
-> Zogmate retrouve l'esprit des serveurs vocaux d'autrefois avec le confort
-> d'aujourd'hui. Une seule petite application fait à la fois client et
-> serveur : hébergez votre serveur en un clic, parlez avec une voix limpide,
-> partagez votre écran et appelez vos amis directement.
+> Zogmate retrouve l'esprit des serveurs vocaux d'autrefois avec le confort d'aujourd'hui. Une seule petite application fait à la fois client et serveur : héberge ton serveur en un clic, parle avec une voix limpide, partage ton écran et appelle tes amis directement.
 >
-> Sans compte, sans limite de places, sans publicité, sans télémétrie. Zogmate
-> est un logiciel libre (MIT / Apache 2.0), écrit en Rust.
+> Sans compte, sans limite de places, sans publicité, sans télémétrie. Zogmate est un logiciel libre (MIT / Apache 2.0), écrit en Rust.
+>
+> LE LOBBY
+> Chacun est une flamme assise autour du feu, qui grandit quand il parle : tu vois d'un coup d'œil qui est là. Dix lieux, du salon à l'orbite, avec la lumière de l'heure qu'il est.
+>
+> TA FLAMME
+> La couleur que tu veux et neuf silhouettes. Les autres voient ton choix.
+>
+> PARTAGE D'ÉCRAN ET STREAMS
+> Partage un écran entier ou une seule application, avec son audio. L'écran partagé prend le centre et ta bande s'installe devant. Quand plusieurs personnes partagent, regarde-les côte à côte. Les streams Twitch de tes amis s'ouvrent là aussi.
 >
 > VOIX
-> Opus 48 kHz, suppression de bruit, détection de la voix ou « appuyer pour
-> parler » avec une touche globale, volume par personne.
+> Opus 48 kHz, suppression de bruit, détection de la voix ou « appuyer pour parler » avec une touche globale, volume par personne.
 >
-> VOTRE SERVEUR
-> L'onglet Héberger démarre un serveur sur votre PC, ouvre le port sur votre
-> box et affiche un nom de serveur à donner à vos amis, du type
-> MonServeur#K7QF2M9XTB. Ils n'ont jamais besoin de votre adresse IP. Ils
-> peuvent aussi venir depuis un navigateur.
->
-> PARTAGE D'ÉCRAN
-> Partagez un écran entier ou une seule application, avec son audio. Quand
-> plusieurs personnes partagent, regardez-les côte à côte dans un écran
-> partagé que vous arrangez.
+> TON SERVEUR
+> Un bouton démarre un serveur sur ton PC, ouvre le port sur ta box et te donne une invitation pour tes amis. Ils n'ont jamais besoin de ton adresse IP, et peuvent aussi venir depuis un navigateur, sur ordinateur ou sur téléphone.
 >
 > TCHAT
-> Par canal, global ou privé. Collez des images, déposez des fichiers, lisez
-> les vidéos sur place, GIF animés, émojis.
+> Par canal, global ou privé. Colle des images, dépose des fichiers, lis les vidéos sur place, émojis en couleur et recherche de GIF.
 >
-> APPELS DIRECTS
-> Double-cliquez sur un ami pour l'appeler sans serveur, d'une machine à
-> l'autre, chiffré de bout en bout.
+> AMIS ET APPELS DIRECTS
+> Ajoute un ami avec son code ami, puis appelle-le sans serveur, d'une machine à l'autre, chiffré de bout en bout.
 >
-> VOTRE COMPTE VOUS APPARTIENT
-> Votre identité est une clé rangée sur votre ordinateur. Appairez vos autres
-> appareils avec un code à usage unique pour y retrouver votre tag, vos rôles,
-> vos amis et vos favoris.
+> TON COMPTE T'APPARTIENT
+> Ton identité est une clé rangée sur ton ordinateur. Appaire tes autres appareils avec un code à usage unique pour y retrouver ton tag, tes rôles, tes amis et tes favoris.
 >
 > RÔLES ET MODÉRATION
-> Règlement à accepter, rôles et permissions sur mesure, expulsion et
-> bannissement, canaux avec mot de passe et limite de places.
+> Règlement à accepter, rôles et permissions sur mesure, expulsion et bannissement, canaux avec mot de passe et limite de places.
 
 **Nouveautés de cette version**
 
-> PARTAGE D'ÉCRAN : en vidéo H.264, plus fluide pour les jeux et les films, avec le
-> son en stéréo.
-> RECHERCHE : retrouvez un ancien message dans tous les canaux que vous pouvez lire, et
-> remontez bien plus loin dans les discussions.
-> NOUVEAUX VENUS : ils voient les derniers messages de l'onglet Global.
-> MESSAGES SUPPRIMÉS : leurs fichiers sont effacés du serveur aussi.
-> SIGNALER UN PROBLÈME : Réglages prépare un rapport sur votre ordinateur. Rien n'est
-> envoyé, vous le relisez et choisissez à qui le donner.
-> NAVIGATEUR : la version web existe aussi en anglais.
+> LE LOBBY : chacun est une flamme assise autour du feu, qui grandit quand il parle. Dix lieux, avec la lumière de l'heure de ton ordinateur.
+> LES STREAMS AU CENTRE : un écran partagé s'affiche au mur du lobby, puis prend le milieu.
+> TA FLAMME : la couleur que tu veux et neuf silhouettes, visibles par tous. Ton pseudo prend la même couleur.
+> PLUS SIMPLE AU DÉPART : une invitation vérifiée dès qu'on la colle, une visite guidée et un lobby d'essai.
+> NOUVELLE APPARENCE : sombre, claire ou comme Windows, et des réglages plus calmes.
 
 **Fonctionnalités**
 
-- Hébergez votre serveur vocal en un clic
+- Héberge ton serveur vocal en un clic
+- Un lobby où tu vois qui parle
 - Voix Opus 48 kHz avec suppression de bruit
 - Partage d'un écran ou d'une seule application, avec le son
 - Plusieurs partages d'écran côte à côte
 - Appels directs chiffrés de bout en bout entre amis
-- Tchat avec fichiers, images, vidéos et GIF
-- Sans compte : appairez vos appareils avec un code à usage unique
+- Tchat avec fichiers, images, vidéos, émojis en couleur et GIF
+- Sans compte : appaire tes appareils avec un code à usage unique
 - Rôles, permissions et outils de modération
-- Vos amis peuvent venir depuis un navigateur
+- Tes amis peuvent venir depuis un navigateur, même sur téléphone
 - Libre et gratuit, sans publicité ni télémétrie
 
 **Mots-clés** : chat vocal, voip, jeux, partage d'écran, auto-hébergé, logiciel
@@ -235,8 +214,8 @@ libre, discussion d'équipe
 ## Captures d'écran
 
 Le Store demande au moins une capture par langue, en PNG, de 1366 × 768 ou
-plus. Les captures du dossier `assets/screenshots/` et `docs/img/` (1180 × 720)
-sont un peu trop petites : refaites-les en plein écran depuis l'application
-installée, en français puis en anglais (Réglages, Apparence, Langue).
-Suggestions : la fenêtre principale avec un salon vocal, l'onglet Héberger,
-plusieurs partages d'écran côte à côte, un appel direct.
+plus. Celles du site (`docs/img/`, 1366 × 768) ont la bonne taille mais sont
+en WebP : convertis-les en PNG, ou refais-les depuis l'application installée,
+en français puis en anglais (Réglages, Apparence, Langue).
+Suggestions : le lobby avec quelques personnes, un stream au centre, la page
+« Ton serveur », un appel direct.

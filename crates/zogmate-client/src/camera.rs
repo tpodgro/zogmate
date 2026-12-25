@@ -355,8 +355,8 @@ mod platform {
                     GetProcAddress(dll, concat!($name, "\0").as_ptr())
                 };
                 let f = f.context(
-                    "cette édition de Windows n'a pas les fonctions multimédias. Installez le \
-                     « Media Feature Pack » de Microsoft",
+                    "cette édition de Windows n'a pas les fonctions multimédias. Installe le « \
+                     Media Feature Pack » de Microsoft",
                 )?;
                 std::mem::transmute::<unsafe extern "system" fn() -> isize, $f>(f)
             }
@@ -493,7 +493,7 @@ mod platform {
     fn explain(e: windows::core::Error) -> anyhow::Error {
         match e.code().0 as u32 {
             0x8007_0005 => anyhow!(
-                "Windows bloque la webcam. Autorisez-la dans Paramètres, Confidentialité et \
+                "Windows bloque la webcam. Autorise-la dans Paramètres, Confidentialité et \
                  sécurité, Appareil photo"
             ),
             0xC00D_3704 | 0xC00D_3E85 | 0x8007_0020 | 0x8007_001F => {

@@ -3,9 +3,7 @@
 use super::i18n::tr;
 use super::theme::{self, pal};
 use super::twitch;
-use super::{
-    Action, DragUser, ServerView, can_move, chat, emoji, icons, paint_avatar, profile, user_menu,
-};
+use super::{Action, DragUser, ServerView, can_move, chat, emoji, icons, profile, user_menu};
 use eframe::egui::{self, Color32, FontFamily, FontId};
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
@@ -18,7 +16,7 @@ use zogmate_proto::{ChannelId, ChannelInfo, ClientId, ClientInfo, Role};
 #[derive(Clone, Copy)]
 pub struct DragChannel(pub ChannelId);
 
-const ROW: f32 = 32.0;
+const ROW: f32 = 36.0;
 const INDENT: f32 = 14.0;
 
 fn bold(size: f32) -> FontId {
@@ -33,6 +31,11 @@ pub struct Tree<'a> {
     pub friends: &'a HashSet<String>,
     /// Qui me chuchote en ce moment.
     whisperers: HashSet<ClientId>,
+}
+
+/// Menu ouvert par le bouton « ⋯ » d'un canal.
+fn more_id(channel: ChannelId) -> egui::Id {
+    egui::Id::new(("menu-canal", channel))
 }
 
 impl<'a> Tree<'a> {
@@ -194,10 +197,10 @@ impl<'a> Tree<'a> {
         }
         let dragging = egui::DragAndDrop::has_any_payload(ui.ctx());
         if read && !dragging {
-            ui.painter().rect_filled(row, 9.0, p.raised);
+            ui.painter().rect_filled(row, 12.0, p.raised);
         } else if r.hovered() && !dragging {
             ui.painter()
-                .rect_filled(row, 9.0, theme::mix(p.panel, p.raised, 0.6));
+                .rect_filled(row, 12.0, theme::mix(p.panel, p.raised, 0.6));
         }
         self.reorder(ui, ch, next, &r, row, actions);
 
@@ -211,7 +214,7 @@ impl<'a> Tree<'a> {
             p.dim
         };
         let icon = if text_only { icons::TAG } else { icons::VOLUME };
-        let tint = if mine { p.accent } else { ink };
+        let tint = if mine { theme::ORANGE } else { ink };
         icons::paint(
             ui.painter(),
             icon,
@@ -227,11 +230,45 @@ impl<'a> Tree<'a> {
                 egui::pos2(right, y),
                 egui::Align2::RIGHT_CENTER,
                 format!("{n}/{max}"),
-                FontId::proportional(11.5),
+                FontId::proportional(13.0),
                 p.dim,
             );
             right = r.left() - 6.0;
         }
+        // Au survol : entrer et autres actions, sans double clic ni clic droit.
+        let over = !dragging && ui.rect_contains_pointer(row);
+        let mut enter = None;
+        let mut more = None;
+        if over || egui::Popup::is_id_open(ui.ctx(), more_id(ch.id)) {
+            let mut spot = |id: &'static str, icon: &str, tip: &str| {
+                let at = egui::pos2(right - 9.0, y);
+                let area = egui::Rect::from_center_size(at, egui::Vec2::splat(24.0));
+                let b = ui.interact(area, egui::Id::new((id, ch.id)), egui::Sense::click());
+                if b.hovered() {
+                    ui.painter()
+                        .rect_filled(area, 6.0, theme::mix(p.hover, p.accent, 0.35));
+                }
+                let tint = if b.hovered() { p.strong } else { p.text };
+                icons::paint(ui.painter(), icon, at, 17.0, tint);
+                right -= 26.0;
+                b.on_hover_text(tip)
+            };
+            more = Some(spot("canal-plus", icons::MORE, tr("Autres actions")));
+            if !text_only && !mine {
+                enter = Some(spot(
+                    "canal-entrer",
+                    icons::JOIN,
+                    tr("Entrer dans le canal"),
+                ));
+            }
+        }
+        if enter.as_ref().is_some_and(|b| b.clicked()) {
+            actions.push(Action::Join(ch.id));
+        }
+        let on_button = [&enter, &more]
+            .into_iter()
+            .flatten()
+            .any(|b| b.contains_pointer());
         let mut mark = |icon: &str, tint: Color32| {
             icons::paint(ui.painter(), icon, egui::pos2(right - 7.0, y), 15.0, tint);
             right -= 19.0;
@@ -271,16 +308,16 @@ impl<'a> Tree<'a> {
         }
 
         let how = if text_only {
-            tr("Canal textuel : cliquez pour le lire et y écrire")
+            tr("Canal textuel : clique pour le lire et y écrire")
         } else if mine {
-            tr("Vous êtes ici. Cliquez pour voir sa discussion")
+            tr("Tu es ici. Clique pour voir sa discussion")
         } else {
-            tr("Cliquez pour lire sa discussion, double-cliquez pour y entrer")
+            tr("Clique pour lire sa discussion, double-clique pour y entrer")
         };
         let mut hint = how.to_string();
         if listened {
             hint.push('\n');
-            hint.push_str(tr("Vous écoutez ce canal sans y être"));
+            hint.push_str(tr("Tu écoutes ce canal sans y être"));
         } else if open && !mine {
             hint.push('\n');
             hint.push_str(tr(
@@ -290,9 +327,9 @@ impl<'a> Tree<'a> {
         if locked {
             hint.push('\n');
             hint.push_str(if v.locked_out(ch.id) {
-                tr("Canal privé : vous n'avez pas le droit d'y entrer")
+                tr("Canal privé : tu n'as pas le droit d'y entrer")
             } else {
-                tr("Canal privé, où vous pouvez entrer")
+                tr("Canal privé, où tu peux entrer")
             });
         }
         if v.quiet(ch.id) {
@@ -323,7 +360,8 @@ impl<'a> Tree<'a> {
         let now = std::time::Instant::now();
         type Press = (ChannelId, std::time::Instant);
         // Un appui très bref commence et finit dans la même image.
-        if (r.is_pointer_button_down_on() || r.clicked())
+        if !on_button
+            && (r.is_pointer_button_down_on() || r.clicked())
             && ui.input(|i| i.pointer.primary_pressed())
         {
             let last = ui.data(|d| d.get_temp::<Press>(key));
@@ -344,7 +382,7 @@ impl<'a> Tree<'a> {
         {
             actions.push(Action::Read(ch.id));
         }
-        r.context_menu(|ui| {
+        let mut menu = |ui: &mut egui::Ui| {
             // Chaque entrée tient sur une ligne.
             ui.set_width(264.0);
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
@@ -355,8 +393,7 @@ impl<'a> Tree<'a> {
                 actions.push(Action::Join(ch.id));
                 ui.close();
             }
-            if icons::item(ui, icons::FORUM, tr("Lire la discussion")).clicked()
-            {
+            if icons::item(ui, icons::FORUM, tr("Lire la discussion")).clicked() {
                 actions.push(Action::Read(ch.id));
                 ui.close();
             }
@@ -371,7 +408,7 @@ impl<'a> Tree<'a> {
                     (tr("Écouter ce canal"), Some(ch.id))
                 };
                 if icons::item(ui, icons::HEARING, label)
-                    .on_hover_text(tr("Entendez ce canal (et regardez ses partages d'écran) en restant dans le vôtre. On ne vous y entend pas."))
+                    .on_hover_text(tr("Écoute ce canal (et regarde ses partages d'écran) en restant dans le tien. On ne t'y entend pas."))
                     .clicked()
                 {
                     actions.push(Action::Listen(to));
@@ -393,21 +430,25 @@ impl<'a> Tree<'a> {
             if edit {
                 v.rule_menu(ui, ch.id, actions);
             }
-            if edit && icons::item(ui, icons::EDIT, tr("Régler le canal…")).clicked() {
+            if edit && icons::item(ui, icons::EDIT, tr("Régler le canal")).clicked() {
                 actions.push(Action::EditChannel(ch.id));
                 ui.close();
             }
-            if create
-                && icons::item(ui, icons::ADD, tr("Créer un sous-canal…")).clicked()
-            {
+            if create && icons::item(ui, icons::ADD, tr("Créer un sous-canal")).clicked() {
                 actions.push(Action::CreateSub(ch.id));
                 ui.close();
             }
-            if v.may_delete(ch.id) && icons::danger(ui, icons::DELETE, tr("Supprimer le canal")).clicked() {
+            if v.may_delete(ch.id)
+                && icons::danger(ui, icons::DELETE, tr("Supprimer le canal")).clicked()
+            {
                 actions.push(Action::DeleteChannel(ch.id));
                 ui.close();
             }
-        });
+        };
+        if let Some(more) = &more {
+            egui::Popup::menu(more).id(more_id(ch.id)).show(&mut menu);
+        }
+        r.context_menu(menu);
     }
 
     /// Canal glissé au-dessus de celui-ci : le tiers haut le place avant, le
@@ -501,17 +542,29 @@ impl<'a> Tree<'a> {
         let row = rect.with_min_x(rect.left() + indent + 16.0);
         if r.hovered() && !dragging {
             ui.painter()
-                .rect_filled(row, 9.0, theme::mix(p.panel, p.raised, 0.6));
+                .rect_filled(row, 12.0, theme::mix(p.panel, p.raised, 0.6));
         }
         let y = row.center().y;
         let center = egui::pos2(row.left() + 18.0, y);
         let painter = ui.painter();
-        paint_avatar(ui, center, 12.0, &c.nickname, v.face(&c.identity));
+        let level = if talking {
+            super::lobby::level(self.controls, c.id, is_me)
+        } else {
+            0.0
+        };
+        let away = v.afk.0 > 0 && v.afk.1 == Some(ch.id);
+        let mood = super::lobby::mood_of(c, away, talking);
+        super::paint_person(
+            ui,
+            center,
+            13.0,
+            &c.nickname,
+            v.face(&c.identity),
+            mood,
+            level,
+        );
         if carried {
-            painter.circle_filled(center, 12.0, p.panel.gamma_multiply(0.65));
-        }
-        if talking {
-            painter.circle_stroke(center, 13.5, egui::Stroke::new(2.0_f32, p.green));
+            painter.circle_filled(center, 13.0, p.panel.gamma_multiply(0.65));
         }
         // États à droite : micro et son d'abord, toujours à la même place.
         let mut right = row.right() - 9.0;
@@ -569,7 +622,7 @@ impl<'a> Tree<'a> {
         }
         if self.friends.contains(&c.identity) {
             mark(icons::HEART, p.red);
-            states.push(tr("Dans vos amis"));
+            states.push(tr("Dans tes amis"));
         }
         let mut live = None;
         if c.sharing {
@@ -579,18 +632,20 @@ impl<'a> Tree<'a> {
             if !audience.is_empty() {
                 label.push_str(&format!(" · {}", audience.len()));
             }
-            let galley = painter.layout_no_wrap(label, bold(9.5), Color32::WHITE);
+            let galley = painter.layout_no_wrap(label, bold(11.0), Color32::PLACEHOLDER);
             let w = galley.size().x + 14.0;
             let pill =
                 egui::Rect::from_min_size(egui::pos2(right - w, y - 9.0), egui::vec2(w, 18.0));
-            painter.rect_filled(pill, 9.0, if watching { p.green } else { p.red });
-            painter.galley(pill.center() - galley.size() / 2.0, galley, Color32::WHITE);
+            let fill = if watching { theme::ORANGE } else { p.hover };
+            let ink = if watching { theme::INK } else { p.strong };
+            painter.rect_filled(pill, 9.0, fill);
+            painter.galley(pill.center() - galley.size() / 2.0, galley, ink);
             right -= w + 6.0;
             live = Some(pill);
         }
         let mut on_air = None;
         if v.on_twitch(&c.identity) {
-            let galley = painter.layout_no_wrap("TWITCH".into(), bold(9.5), Color32::WHITE);
+            let galley = painter.layout_no_wrap("TWITCH".into(), bold(11.0), Color32::WHITE);
             let w = galley.size().x + 14.0;
             let pill =
                 egui::Rect::from_min_size(egui::pos2(right - w, y - 9.0), egui::vec2(w, 18.0));
@@ -598,9 +653,14 @@ impl<'a> Tree<'a> {
             painter.galley(pill.center() - galley.size() / 2.0, galley, Color32::WHITE);
             right -= w + 6.0;
             on_air = Some(pill);
-            states.push(tr(
-                "En direct sur Twitch : cliquez sur TWITCH pour regarder",
-            ));
+            states.push(tr("En direct sur Twitch : clique sur TWITCH pour regarder"));
+        }
+        if talking {
+            let place =
+                egui::Rect::from_center_size(egui::pos2(right - 12.0, y), egui::vec2(20.0, 16.0));
+            let t = ui.input(|i| i.time) as f32;
+            super::flame::embers(painter, place, (5, 4), t, level, p.hover);
+            right -= 28.0;
         }
         let ink = if talking { p.strong } else { p.text };
         let font = if is_me {
@@ -634,13 +694,13 @@ impl<'a> Tree<'a> {
         }
         tip.push('\n');
         tip.push_str(if c.sharing && !is_me && can_watch {
-            tr("Cliquez sur ÉCRAN pour regarder son partage")
+            tr("Clique sur ÉCRAN pour regarder son partage")
         } else if c.sharing && !is_me {
-            tr("Entrez dans son canal pour regarder son écran")
+            tr("Entre dans son canal pour regarder son écran")
         } else if is_me {
-            tr("Cliquez pour voir votre profil. Glissez-vous sur un canal pour y entrer")
+            tr("Clique pour voir ton profil. Glisse-toi sur un canal pour y entrer")
         } else if movable {
-            tr("Clic : profil. Double-clic : message privé. Glissez cette personne sur un canal pour la déplacer")
+            tr("Clic : profil. Double-clic : message privé. Glisse cette personne sur un canal pour la déplacer")
         } else {
             tr("Clic : profil. Double-clic : message privé")
         });
@@ -672,7 +732,7 @@ impl<'a> Tree<'a> {
                 actions.push(card());
             }
             r.context_menu(|ui| {
-                if icons::item(ui, icons::EDIT, tr("Changer de pseudo…")).clicked() {
+                if icons::item(ui, icons::EDIT, tr("Changer de pseudo")).clicked() {
                     actions.push(Action::Rename);
                     ui.close();
                 }
@@ -724,7 +784,7 @@ impl<'a> Tree<'a> {
                 ui,
                 egui::pos2(left, y),
                 &c.nickname,
-                FontId::proportional(12.5),
+                FontId::proportional(13.0),
                 p.dim,
                 row.right() - left - 8.0,
             );
@@ -795,9 +855,9 @@ pub fn user_ghost(ctx: &egui::Context, v: &ServerView) {
         && let Some(c) = v.clients.get(&d.0)
     {
         let hint = if c.id == v.me {
-            tr("Déposez-vous sur un canal")
+            tr("Dépose-toi sur un canal")
         } else {
-            tr("Déposez sur un canal")
+            tr("Dépose sur un canal")
         };
         let face = v.face(&c.identity);
         ghost(ctx, "drag_user", None, face, &c.nickname, hint);

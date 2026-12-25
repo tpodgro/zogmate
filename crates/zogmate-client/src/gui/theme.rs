@@ -30,134 +30,106 @@ const fn rgb(v: u32) -> Color32 {
     Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
 }
 
-pub const THEMES: [Theme; 7] = [
+/// Orange de la marque : le seul fond d'une action principale.
+pub const ORANGE: Color32 = rgb(0xff502b);
+/// Fond de ce qui coupe, retire ou supprime.
+pub const DANGER: Color32 = rgb(0xff5c7a);
+/// Texte posé sur une couleur vive.
+pub const INK: Color32 = rgb(0x141518);
+
+/// Quelqu'un est là, une étape est faite. Jamais pour autre chose.
+pub const ONLINE: Color32 = rgb(0x3ecf7a);
+
+/// Fond discret de ce qui retire ou alerte.
+pub fn danger_soft() -> Color32 {
+    rgb(if pal().dark { 0x4a2630 } else { 0xffdde4 })
+}
+
+/// Fond du choix retenu, sans couleur.
+pub fn firm() -> Color32 {
+    rgb(if pal().dark { 0x4a4b54 } else { 0xc6c6cf })
+}
+
+/// Trait d'une commande vide.
+pub fn outline() -> Color32 {
+    rgb(if pal().dark { 0x8a8c97 } else { 0x6d6f7a })
+}
+
+/// Fond derrière les écrans plein cadre, le plus profond.
+pub fn page() -> Color32 {
+    rgb(if pal().dark { 0x0e0f11 } else { 0xe3e3e8 })
+}
+
+/// Menus et cartes posés par-dessus le reste.
+pub fn floating() -> Color32 {
+    rgb(if pal().dark { 0x26272c } else { 0xffffff })
+}
+
+/// Le fond brun de la nuit autour du feu, dans les deux thèmes.
+pub const SCENE: Color32 = rgb(0x2b2321);
+/// Texte discret posé sur ce fond.
+pub const ON_SCENE: Color32 = rgb(0xc9b8b0);
+
+/// Ce qui assombrit l'écran derrière une fenêtre.
+pub fn veil() -> Color32 {
+    if pal().dark {
+        Color32::from_black_alpha(168)
+    } else {
+        Color32::from_rgba_unmultiplied(20, 21, 24, 128)
+    }
+}
+
+pub fn shadow() -> egui::Shadow {
+    egui::Shadow {
+        offset: [0, 18],
+        blur: 60,
+        spread: 0,
+        color: Color32::from_black_alpha(if pal().dark { 130 } else { 60 }),
+    }
+}
+
+/// Sombre, puis clair. « Comme Windows » choisit entre les deux.
+pub const THEMES: [Theme; 2] = [
     Theme {
         id: "zogmate",
-        name: "Zogmate",
+        name: "Sombre",
         dark: true,
         rail: rgb(0x141518),
         panel: rgb(0x1b1c20),
         chat: rgb(0x222327),
         raised: rgb(0x2d2e34),
         hover: rgb(0x393a42),
-        line: rgb(0x303137),
+        line: rgb(0x2d2e34),
         text: rgb(0xdcdde2),
         strong: rgb(0xffffff),
-        dim: rgb(0x8d8f99),
-        accent: rgb(0xff502b),
-        green: rgb(0x3ecf7a),
-        red: rgb(0xf04a4a),
+        dim: rgb(0xa5a7b0),
+        accent: rgb(0xff8a5c),
+        green: rgb(0x6fe0a0),
+        red: rgb(0xffa8b8),
         gold: rgb(0xf2b84b),
-    },
-    Theme {
-        id: "zog",
-        name: "Nuit bleue",
-        dark: true,
-        rail: rgb(0x0c0e13),
-        panel: rgb(0x13161d),
-        chat: rgb(0x181c24),
-        raised: rgb(0x222733),
-        hover: rgb(0x2c3342),
-        line: rgb(0x272c38),
-        text: rgb(0xd7dce5),
-        strong: rgb(0xffffff),
-        dim: rgb(0x8590a4),
-        accent: rgb(0x3d8bfd),
-        green: rgb(0x3ecf7a),
-        red: rgb(0xef5b5b),
-        gold: rgb(0xf2b84b),
-    },
-    Theme {
-        id: "ardoise",
-        name: "Ardoise",
-        dark: true,
-        rail: rgb(0x1e1f22),
-        panel: rgb(0x2b2d31),
-        chat: rgb(0x313338),
-        raised: rgb(0x3b3d44),
-        hover: rgb(0x474a52),
-        line: rgb(0x3f4147),
-        text: rgb(0xdbdee1),
-        strong: rgb(0xffffff),
-        dim: rgb(0x949ba4),
-        accent: rgb(0x5865f2),
-        green: rgb(0x23a55a),
-        red: rgb(0xf23f43),
-        gold: rgb(0xf0b232),
-    },
-    Theme {
-        id: "marine",
-        name: "Marine",
-        dark: true,
-        rail: rgb(0x0a101b),
-        panel: rgb(0x101827),
-        chat: rgb(0x152032),
-        raised: rgb(0x1d2b42),
-        hover: rgb(0x273855),
-        line: rgb(0x22304a),
-        text: rgb(0xd3deee),
-        strong: rgb(0xffffff),
-        dim: rgb(0x7f92b0),
-        accent: rgb(0x2f9bff),
-        green: rgb(0x35d07f),
-        red: rgb(0xf0606a),
-        gold: rgb(0xf5c04e),
-    },
-    Theme {
-        id: "carbone",
-        name: "Carbone",
-        dark: true,
-        rail: rgb(0x000000),
-        panel: rgb(0x0a0a0b),
-        chat: rgb(0x101012),
-        raised: rgb(0x1b1b1f),
-        hover: rgb(0x27272d),
-        line: rgb(0x1f1f24),
-        text: rgb(0xd4d4d8),
-        strong: rgb(0xffffff),
-        dim: rgb(0x80808a),
-        accent: rgb(0x22c7e0),
-        green: rgb(0x34d17d),
-        red: rgb(0xf05252),
-        gold: rgb(0xeab63e),
-    },
-    Theme {
-        id: "aurore",
-        name: "Aurore",
-        dark: true,
-        rail: rgb(0x120d1b),
-        panel: rgb(0x191226),
-        chat: rgb(0x1f172e),
-        raised: rgb(0x2b2140),
-        hover: rgb(0x382b53),
-        line: rgb(0x2e2444),
-        text: rgb(0xe0d8ee),
-        strong: rgb(0xffffff),
-        dim: rgb(0x9485ad),
-        accent: rgb(0xa06bff),
-        green: rgb(0x43d58a),
-        red: rgb(0xf26178),
-        gold: rgb(0xf3bf55),
     },
     Theme {
         id: "clair",
         name: "Clair",
         dark: false,
-        rail: rgb(0xdfe2e7),
-        panel: rgb(0xeef0f3),
+        rail: rgb(0xdadae1),
+        panel: rgb(0xf4f4f6),
         chat: rgb(0xffffff),
-        raised: rgb(0xe2e5ea),
-        hover: rgb(0xd3d8e0),
-        line: rgb(0xd5d9e0),
-        text: rgb(0x2f343b),
-        strong: rgb(0x0b0d10),
-        dim: rgb(0x66707e),
-        accent: rgb(0x2f6fe4),
-        green: rgb(0x1f9d57),
-        red: rgb(0xd83c3e),
-        gold: rgb(0xb97f0c),
+        raised: rgb(0xe6e6eb),
+        hover: rgb(0xd8d8df),
+        line: rgb(0xe6e6eb),
+        text: rgb(0x2d2e34),
+        strong: rgb(0x141518),
+        dim: rgb(0x595b65),
+        accent: rgb(0xa52c0b),
+        green: rgb(0x0f5932),
+        red: rgb(0x980f32),
+        gold: rgb(0x7a5200),
     },
 ];
+
+/// Identifiant du thème qui suit celui du système.
+pub const SYSTEM: &str = "systeme";
 
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
 
@@ -166,8 +138,20 @@ pub fn pal() -> &'static Theme {
     &THEMES[CURRENT.load(Ordering::Relaxed) % THEMES.len()]
 }
 
-pub fn index_of(id: &str) -> usize {
-    THEMES.iter().position(|t| t.id == id).unwrap_or(0)
+/// Rang du thème à montrer. Un thème d'une ancienne version devient « Sombre ».
+fn index_of(ctx: &egui::Context, id: &str) -> usize {
+    match id {
+        "clair" => 1,
+        SYSTEM if ctx.system_theme() == Some(egui::Theme::Light) => 1,
+        _ => 0,
+    }
+}
+
+/// Suit le système quand il passe du clair au sombre.
+pub fn follow_system(ctx: &egui::Context, id: &str) {
+    if index_of(ctx, id) != CURRENT.load(Ordering::Relaxed) {
+        apply(ctx, id);
+    }
 }
 
 /// Mélange deux couleurs (`t` = part de `b`).
@@ -180,6 +164,41 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 pub fn luminance(c: Color32) -> f32 {
     let part = |v: u8| (v as f32 / 255.0).powf(2.2);
     0.2126 * part(c.r()) + 0.7152 * part(c.g()) + 0.0722 * part(c.b())
+}
+
+/// Clarté d'une couleur, calculée comme le demandent les règles d'accessibilité.
+fn relative_luminance(c: Color32) -> f32 {
+    let part = |v: u8| {
+        let v = v as f32 / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * part(c.r()) + 0.7152 * part(c.g()) + 0.0722 * part(c.b())
+}
+
+/// Contraste entre deux couleurs : il en faut 4,5 pour lire un texte.
+fn contrast(a: Color32, b: Color32) -> f32 {
+    let (a, b) = (relative_luminance(a), relative_luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// Fond vif qui porte un texte à l'encre ([`INK`]). Les couleurs de texte du
+/// thème retrouvent ici leur teinte franche.
+pub fn solid(c: Color32) -> Color32 {
+    let p = pal();
+    if c == p.accent {
+        return ORANGE;
+    }
+    if c == p.red {
+        return DANGER;
+    }
+    (0..=30)
+        .map(|i| mix(c, Color32::WHITE, i as f32 * 0.03))
+        .find(|c| contrast(*c, INK) >= 4.5)
+        .unwrap_or(Color32::WHITE)
 }
 
 /// Une couleur choisie par quelqu'un, éclaircie ou assombrie juste assez pour
@@ -207,7 +226,19 @@ pub fn bold_font(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("bold".into()))
 }
 
-/// Texte en gras (police semi-grasse du système si elle existe).
+pub fn title_font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("title".into()))
+}
+
+/// Titre d'une section de page.
+pub fn title(text: impl Into<String>) -> RichText {
+    RichText::new(text)
+        .family(FontFamily::Name("bold".into()))
+        .size(13.0)
+        .color(pal().dim)
+}
+
+/// Texte appuyé.
 pub fn bold(text: impl Into<String>, size: f32) -> RichText {
     RichText::new(text)
         .family(FontFamily::Name("bold".into()))
@@ -216,7 +247,7 @@ pub fn bold(text: impl Into<String>, size: f32) -> RichText {
 }
 
 pub fn apply(ctx: &egui::Context, id: &str) {
-    CURRENT.store(index_of(id), Ordering::Relaxed);
+    CURRENT.store(index_of(ctx, id), Ordering::Relaxed);
     let p = pal();
     let mut v = if p.dark {
         egui::Visuals::dark()
@@ -224,21 +255,21 @@ pub fn apply(ctx: &egui::Context, id: &str) {
         egui::Visuals::light()
     };
     v.panel_fill = p.chat;
-    v.window_fill = p.panel;
-    v.window_stroke = Stroke::new(1.0_f32, p.line);
-    v.window_corner_radius = CornerRadius::same(12);
-    v.menu_corner_radius = CornerRadius::same(10);
+    v.window_fill = floating();
+    v.window_stroke = Stroke::NONE;
+    v.window_corner_radius = CornerRadius::same(22);
+    v.menu_corner_radius = CornerRadius::same(16);
     v.extreme_bg_color = p.rail;
     v.faint_bg_color = p.raised;
     v.code_bg_color = p.rail;
     v.hyperlink_color = p.accent;
-    v.selection.bg_fill = mix(p.chat, p.accent, 0.45);
+    v.selection.bg_fill = mix(p.chat, ORANGE, 0.45);
     v.selection.stroke = Stroke::new(1.0_f32, p.strong);
     // Curseur « main » sur tout ce qui se clique, comme dans un navigateur.
     v.interact_cursor = Some(egui::CursorIcon::PointingHand);
     v.warn_fg_color = p.gold;
     v.error_fg_color = p.red;
-    let radius = CornerRadius::same(8);
+    let radius = CornerRadius::same(12);
     let w = &mut v.widgets;
     w.noninteractive.bg_fill = p.panel;
     w.noninteractive.weak_bg_fill = p.panel;
@@ -254,12 +285,12 @@ pub fn apply(ctx: &egui::Context, id: &str) {
     w.hovered.bg_fill = p.hover;
     w.hovered.weak_bg_fill = p.hover;
     // Survol bien visible : fond plus clair et fin liseré.
-    w.hovered.bg_stroke = Stroke::new(1.0_f32, mix(p.hover, p.strong, 0.22));
+    w.hovered.bg_stroke = Stroke::NONE;
     w.hovered.fg_stroke = Stroke::new(1.0_f32, p.strong);
     w.hovered.corner_radius = radius;
     w.hovered.expansion = 0.0;
-    w.active.bg_fill = mix(p.hover, p.accent, 0.5);
-    w.active.weak_bg_fill = mix(p.hover, p.accent, 0.5);
+    w.active.bg_fill = mix(p.hover, p.strong, 0.12);
+    w.active.weak_bg_fill = mix(p.hover, p.strong, 0.12);
     w.active.bg_stroke = Stroke::NONE;
     w.active.fg_stroke = Stroke::new(1.0_f32, p.strong);
     w.active.corner_radius = radius;
@@ -271,7 +302,7 @@ pub fn apply(ctx: &egui::Context, id: &str) {
     ctx.set_visuals(v);
     ctx.style_mut(|s| {
         s.spacing.item_spacing = egui::vec2(8.0, 6.0);
-        s.spacing.button_padding = egui::vec2(11.0, 6.0);
+        s.spacing.button_padding = egui::vec2(14.0, 8.0);
         s.spacing.menu_margin = egui::Margin::same(6);
         s.spacing.window_margin = egui::Margin::same(14);
         s.spacing.scroll.bar_width = 6.0;
@@ -279,8 +310,8 @@ pub fn apply(ctx: &egui::Context, id: &str) {
         s.interaction.selectable_labels = false;
         for (style, font) in s.text_styles.iter_mut() {
             font.size = match style {
-                egui::TextStyle::Heading => 19.0,
-                egui::TextStyle::Small => 11.5,
+                egui::TextStyle::Heading => 20.0,
+                egui::TextStyle::Small => 13.0,
                 egui::TextStyle::Monospace => 13.0,
                 _ => 14.5,
             };
@@ -288,56 +319,46 @@ pub fn apply(ctx: &egui::Context, id: &str) {
     });
 }
 
-/// Utilise la police d'interface du système (Segoe UI sous Windows) pour un
-/// rendu net et familier, sans alourdir l'exécutable. Les polices d'egui
-/// restent en secours (icônes, émojis).
+/// Rubik, la police de la marque. Celle du système prend le relais pour les
+/// alphabets qu'elle n'a pas, puis celles d'egui (icônes, émojis).
 pub fn install_fonts(ctx: &egui::Context) {
     let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
-    let regular = [
+    let system = [
         format!("{windir}\\Fonts\\segoeui.ttf"),
-        "/usr/share/fonts/truetype/inter/Inter-Regular.ttf".into(),
         "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf".into(),
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into(),
         "/System/Library/Fonts/Supplemental/Arial.ttf".into(),
     ];
-    let semibold = [
-        format!("{windir}\\Fonts\\seguisb.ttf"),
-        format!("{windir}\\Fonts\\segoeuib.ttf"),
-        "/usr/share/fonts/truetype/inter/Inter-SemiBold.ttf".into(),
-        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf".into(),
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf".into(),
-        "/System/Library/Fonts/Supplemental/Arial Bold.ttf".into(),
-    ];
-    let load = |paths: &[String]| paths.iter().find_map(|p| std::fs::read(p).ok());
     let mut fonts = egui::FontDefinitions::default();
-    let fallback = fonts
+    let mut after = fonts
         .families
         .get(&FontFamily::Proportional)
         .cloned()
         .unwrap_or_default();
-    let mut bold_family = fallback.clone();
-    if let Some(data) = load(&regular) {
-        fonts.font_data.insert(
-            "ui".into(),
-            std::sync::Arc::new(egui::FontData::from_owned(data)),
-        );
+    let mut add = |name: &str, data: egui::FontData| {
         fonts
-            .families
-            .entry(FontFamily::Proportional)
-            .or_default()
-            .insert(0, "ui".into());
-        bold_family.insert(0, "ui".into());
+            .font_data
+            .insert(name.into(), std::sync::Arc::new(data));
+    };
+    if let Some(data) = system.iter().find_map(|p| std::fs::read(p).ok()) {
+        add("systeme", egui::FontData::from_owned(data));
+        after.insert(0, "systeme".into());
     }
-    if let Some(data) = load(&semibold) {
-        fonts.font_data.insert(
-            "ui-bold".into(),
-            std::sync::Arc::new(egui::FontData::from_owned(data)),
-        );
-        bold_family.insert(0, "ui-bold".into());
+    let regular = include_bytes!("../../../../assets/polices/Rubik-Regular.ttf");
+    let medium = include_bytes!("../../../../assets/polices/Rubik-Medium.ttf");
+    let heavy = include_bytes!("../../../../assets/polices/Rubik-Bold.ttf");
+    add("rubik", egui::FontData::from_static(regular));
+    add("rubik-medium", egui::FontData::from_static(medium));
+    add("rubik-bold", egui::FontData::from_static(heavy));
+    for (family, first) in [
+        (FontFamily::Proportional, "rubik"),
+        (FontFamily::Name("bold".into()), "rubik-medium"),
+        (FontFamily::Name("title".into()), "rubik-bold"),
+    ] {
+        let mut list = vec![first.to_string()];
+        list.extend(after.iter().cloned());
+        fonts.families.insert(family, list);
     }
-    fonts
-        .families
-        .insert(FontFamily::Name("bold".into()), bold_family);
     fonts.font_data.insert(
         "icons".into(),
         std::sync::Arc::new(egui::FontData::from_static(super::icons::FONT)),
@@ -376,4 +397,25 @@ pub fn token(t: zogmate_proto::syntax::Token) -> Color32 {
         Name => (0xe06c75, 0xc9382c),
     };
     rgb(if pal().dark { dark } else { light })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Encre sur les fonds colorés, texte courant et texte discret :
+    /// tout se lit, dans chaque thème.
+    #[test]
+    fn everything_is_readable() {
+        for t in &THEMES {
+            for c in [t.accent, t.green, t.red, t.gold] {
+                assert!(contrast(solid(c), INK) >= 4.5, "{} {c:?}", t.id);
+                assert!(contrast(c, t.panel) >= 4.5, "{} {c:?} en texte", t.id);
+            }
+            for back in [t.panel, t.chat] {
+                assert!(contrast(t.text, back) >= 4.5, "{} texte", t.id);
+                assert!(contrast(t.dim, back) >= 4.5, "{} discret", t.id);
+            }
+        }
+    }
 }

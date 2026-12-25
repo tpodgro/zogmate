@@ -75,6 +75,13 @@ pub struct LayoutChannel {
     pub afk: bool,
     #[serde(default, skip_serializing_if = "Access::is_empty")]
     pub access: Access,
+    /// Lieu du canal (0 = automatique).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub place: u8,
+}
+
+fn is_zero(n: &u8) -> bool {
+    *n == 0
 }
 
 /// Profil gardé, et quand il a servi pour la dernière fois.
@@ -86,6 +93,9 @@ struct SavedProfile {
     /// Chaîne Twitch (vide = aucune).
     #[serde(default)]
     twitch: String,
+    /// Silhouette choisie (0 = automatique).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    shape: u8,
     seen: u64,
 }
 
@@ -763,6 +773,23 @@ impl Store {
         true
     }
 
+    /// Silhouettes choisies : identité, numéro.
+    pub fn shapes(&self) -> impl Iterator<Item = (&str, u8)> {
+        let all = self.persist.profiles.iter();
+        all.map(|p| (p.profile.identity.as_str(), p.shape))
+            .filter(|(_, shape)| *shape != 0)
+    }
+
+    /// Enregistre une silhouette. Renvoie faux si elle n'a pas changé.
+    pub fn set_shape(&mut self, identity: &str, shape: u8) -> bool {
+        let old = self.saved_profile(identity);
+        if old.shape == shape {
+            return false;
+        }
+        self.keep_profile(SavedProfile { shape, ..old });
+        true
+    }
+
     /// Enregistre un profil (vide = oublié). Renvoie faux s'il n'a pas changé.
     pub fn set_profile(&mut self, profile: Profile) -> bool {
         let old = self.saved_profile(&profile.identity);
@@ -801,6 +828,7 @@ impl Store {
             || !p.about.is_empty()
             || !saved.look.is_empty()
             || !saved.twitch.is_empty()
+            || saved.shape != 0
         {
             saved.seen = now();
             list.push(saved);

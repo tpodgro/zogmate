@@ -1,11 +1,11 @@
 //! Réglages d'un serveur et d'un canal : deux fenêtres à rubriques, avec un
 //! brouillon enregistré d'un coup.
 use super::chat::BannerEdit;
-use super::form::{self, Foot, Page, Section};
+use super::form::{self, Btn, Foot, Page, Section};
 use super::i18n::{self, tr};
 use super::rules::{self, Extra};
 use super::theme::{self, bold, pal};
-use super::{App, ServerView, choice, emoji, extras, fmt_time, icons, look, tinted};
+use super::{App, ServerView, emoji, extras, fmt_time, icons, look};
 use eframe::egui::{self, Color32, RichText};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -99,7 +99,7 @@ fn person_menu(ui: &mut egui::Ui, label: &str, from: &[Person]) -> Option<Person
                     if none {
                         form::note(
                             ui,
-                            tr("Personne à ajouter parmi les connectés et vos amis."),
+                            tr("Personne à ajouter parmi les connectés et tes amis."),
                         );
                     }
                 });
@@ -123,7 +123,7 @@ fn person_list(
             let online = v.clients.values().find(|c| c.identity == p.identity);
             let name = online.map_or(p.name.as_str(), |c| c.nickname.as_str());
             let sub = if online.is_some() {
-                tr("Connecté")
+                tr("En ligne")
             } else {
                 tr("Absent")
             };
@@ -310,7 +310,10 @@ impl App {
             &mut tab,
             !dirty,
             Some((dirty, ready)),
-            |ui, tab| self.server_page(ui, tab, &mut desk, &mut out),
+            |ui, tab| match tab {
+                Some(tab) => self.server_page(ui, tab, &mut desk, &mut out),
+                None => self.ui_desk_bar(ui),
+            },
         );
         desk.tab = tab;
         if out.pick_icon {
@@ -404,7 +407,7 @@ impl App {
         match tab {
             IDENTITY => {
                 form::group(ui, "", |ui| {
-                    form::row(ui, tr("Nom du serveur"), "", 330.0, |ui| {
+                    form::row(ui, tr("Nom"), "", 330.0, |ui| {
                         ui.add(form::text(&mut now.settings.name, "", 310.0).char_limit(48));
                     });
                 });
@@ -432,10 +435,10 @@ impl App {
                             ui.spacing_mut().item_spacing.y = 8.0;
                             form::note(ui, tr("Affichée dans la barre des serveurs, à la place des initiales."));
                             ui.horizontal(|ui| {
-                                let b = icons::text(icons::IMAGE_ADD, tr("Choisir une image"));
-                                out.pick_icon = ui.button(b).clicked();
+                                let b = Btn::plain(tr("Choisir une image")).icon(icons::IMAGE_ADD);
+                                out.pick_icon = b.small().show(ui);
                                 if now.settings.icon.is_some()
-                                    && icons::danger(ui, icons::DELETE, tr("Retirer")).clicked()
+                                    && Btn::remove(tr("Retirer")).small().show(ui)
                                 {
                                     now.settings.icon = None;
                                 }
@@ -444,21 +447,16 @@ impl App {
                     });
                     ui.add_space(10.0);
                 });
-                form::group(ui, tr("Bannière du serveur"), |ui| {
+                form::group(ui, tr("Bannière"), |ui| {
                     ui.add_space(10.0);
                     ui.spacing_mut().item_spacing.y = 8.0;
-                    form::note(
-                        ui,
-                        tr(
-                            "Affichée au-dessus de la liste des canaux et dans la discussion Global.",
-                        ),
-                    );
+                    form::note(ui, tr("Elle s'affiche au-dessus des canaux."));
                     out.pick_banner |= now.banner.ui(ui, &self.images);
                     ui.add_space(10.0);
                 });
             }
             WELCOME => {
-                ui.label(bold(tr("Message d'accueil"), 13.5));
+                ui.label(bold(tr("Mot de bienvenue"), 14.5));
                 emoji::entry(
                     ui,
                     "accueil",
@@ -468,44 +466,50 @@ impl App {
                     3,
                 );
                 ui.add_space(8.0);
-                ui.label(bold(tr("Règlement"), 13.5));
+                ui.label(bold(tr("Règlement"), 14.5));
                 form::note(
                     ui,
-                    tr("À accepter avant d'entrer. Laissez vide pour ne rien demander."),
+                    tr("On l'accepte avant d'entrer. Laisse vide pour ne rien demander."),
                 );
                 emoji::entry(ui, "reglement", &mut now.settings.rules, 4000, "", 11);
             }
             LIMITS => {
                 let s = &mut now.settings;
                 form::group(ui, "", |ui| {
-                    let hint = tr(
-                        "Demandé à chaque nouvelle personne. Vide : le serveur est ouvert à tous.",
-                    );
-                    form::row(ui, tr("Mot de passe du serveur"), hint, 230.0, |ui| {
+                    let hint = tr("Demandé à chaque nouvelle personne");
+                    form::row(ui, tr("Mot de passe"), hint, 230.0, |ui| {
                         let mut pw = s.password.clone().unwrap_or_default();
                         if ui
-                            .add(form::text(&mut pw, tr("aucun"), 210.0).char_limit(128))
+                            .add(form::text(&mut pw, tr("Aucun"), 210.0).char_limit(128))
                             .changed()
                         {
                             s.password = Some(pw).filter(|p| !p.is_empty());
                         }
                     });
-                    form::row(ui, tr("Nombre de places"), "", 170.0, |ui| {
-                        ui.add(egui::DragValue::new(&mut s.max_clients).range(0..=10_000));
-                        if s.max_clients == 0 {
-                            ui.label(RichText::new(tr("illimité")).color(p.dim));
-                        }
-                    });
-                    form::row(ui, tr("Taille maximale d'un fichier"), "", 170.0, |ui| {
-                        ui.add(
-                            egui::DragValue::new(&mut s.max_file_mb)
-                                .range(0..=100_000)
-                                .suffix(tr(" Mo")),
-                        );
-                        if s.max_file_mb == 0 {
-                            ui.label(RichText::new(tr("illimitée")).color(p.dim));
-                        }
-                    });
+                    let own = s.max_clients.to_string();
+                    let mut rooms =
+                        vec![(0, tr("Sans limite")), (10, "10"), (25, "25"), (50, "50")];
+                    if !rooms.iter().any(|(n, _)| *n == s.max_clients) {
+                        rooms.push((s.max_clients, own.as_str()));
+                    }
+                    form::pick(ui, tr("Places"), "", &mut s.max_clients, &rooms);
+                    let own = tf!("{} Mo", s.max_file_mb);
+                    let mut sizes = vec![
+                        (50, tr("50 Mo")),
+                        (100, tr("100 Mo")),
+                        (500, tr("500 Mo")),
+                        (0, tr("Sans limite")),
+                    ];
+                    if !sizes.iter().any(|(n, _)| *n == s.max_file_mb) {
+                        sizes.insert(0, (s.max_file_mb, own.as_str()));
+                    }
+                    form::pick(
+                        ui,
+                        tr("Taille d'un fichier"),
+                        "",
+                        &mut s.max_file_mb,
+                        &sizes,
+                    );
                 });
             }
             IDLE => {
@@ -515,18 +519,10 @@ impl App {
                         ui,
                         &mut x.afk,
                         tr("Déplacer les personnes inactives"),
-                        tr("Vers le canal de votre choix"),
+                        tr("Jamais celles qui partagent ou regardent un écran"),
                     );
                     ui.add_enabled_ui(x.afk, |ui| idle_rows(ui, x));
                 });
-                form::note(
-                    ui,
-                    tr(
-                        "Est inactif qui ne parle pas, n'écrit pas et ne touche ni à son clavier ni à sa \
-                         souris. Une personne qui partage son écran ou regarde un partage n'est jamais \
-                         déplacée.",
-                    ),
-                );
             }
             ROLES => self.roles_page(ui, desk),
             STAFF => self.staff_page(ui, v, out),
@@ -571,9 +567,9 @@ impl App {
             }
             {
                 let x = &*extra;
-                let b = egui::Button::new(icons::text(icons::ADD, tr("Nouveau rôle")));
-                if ui
-                    .add_enabled(rules::free_key(&x.roles).is_some(), b)
+                let b = Btn::quiet(tr("Nouveau rôle")).icon(icons::ADD).small();
+                if b.enabled(rules::free_key(&x.roles).is_some())
+                    .ui(ui)
                     .on_hover_text(tr("Copie du rôle affiché, à renommer et à régler"))
                     .clicked()
                 {
@@ -716,7 +712,7 @@ impl App {
             ui.label(
                 RichText::new(tr("Un canal peut changer ces droits chez lui : clic droit sur le canal, « Régler le canal »."))
                     .color(p.dim)
-                    .size(12.5),
+                    .size(13.0),
             );
         }
     }
@@ -796,13 +792,16 @@ struct Asked {
 }
 
 fn idle_rows(ui: &mut egui::Ui, x: &mut Extra) {
-    form::row(ui, tr("Après"), "", 190.0, |ui| {
-        ui.add(
-            egui::DragValue::new(&mut x.afk_minutes)
-                .range(1..=24 * 60)
-                .suffix(tr(" min d'inactivité")),
-        );
-    });
+    let own = tf!("{} minutes", x.afk_minutes);
+    let mut times = vec![
+        (15, tr("15 minutes")),
+        (30, tr("30 minutes")),
+        (60, tr("1 heure")),
+    ];
+    if !times.iter().any(|(n, _)| *n == x.afk_minutes) {
+        times.insert(0, (x.afk_minutes, own.as_str()));
+    }
+    form::pick(ui, tr("Après"), "", &mut x.afk_minutes, &times);
     form::row(ui, tr("Vers le canal"), "", 250.0, |ui| {
         let known = x.afk_channel;
         let name = x.channels.iter().find(|(id, _)| Some(*id) == known);
@@ -823,29 +822,16 @@ fn idle_rows(ui: &mut egui::Ui, x: &mut Extra) {
 
 fn role_chip(ui: &mut egui::Ui, name: &str, color: Color32, on: bool) -> bool {
     let p = pal();
-    let text = if on {
-        bold(name, 13.5)
-    } else {
-        RichText::new(name).size(13.5).color(p.text)
-    };
+    let ink = if on { p.strong } else { p.text };
     let mut job = egui::text::LayoutJob::default();
-    RichText::new("●  ").size(10.0).color(color).append_to(
-        &mut job,
-        ui.style(),
-        egui::FontSelection::Default,
-        egui::Align::Center,
-    );
-    text.append_to(
-        &mut job,
-        ui.style(),
-        egui::FontSelection::Default,
-        egui::Align::Center,
-    );
-    let mut b = egui::Button::new(job);
-    if on {
-        b = b.stroke(egui::Stroke::new(1.5_f32, color));
-    }
-    tinted(ui, true, p.raised, b).clicked()
+    let font = theme::bold_font(15.0);
+    job.append("●", 0.0, egui::TextFormat::simple(font.clone(), color));
+    job.append(name, 9.0, egui::TextFormat::simple(font, ink));
+    let b = egui::Button::new(job)
+        .corner_radius(20)
+        .min_size(egui::vec2(0.0, 40.0));
+    let b = if on { b.fill(p.hover) } else { b };
+    ui.add(b).clicked()
 }
 
 /// Nom, couleur, et suppression du rôle affiché.
@@ -1023,8 +1009,8 @@ fn channels_page(ui: &mut egui::Ui, v: &ServerView, out: &mut Asked) {
             let tint = if locked { p.gold } else { p.dim };
             let hint = access_summary(v, c.id);
             form::row_from(ui, icon, tint, &c.name, &hint, 110.0, |ui| {
-                let b = egui::Button::new(tr("Régler…"));
-                if ui.add_enabled(v.manages(c.id), b).clicked() {
+                let b = Btn::plain(tr("Régler")).small();
+                if b.enabled(v.manages(c.id)).show(ui) {
                     out.channel = Some(c.id);
                 }
             });
@@ -1038,7 +1024,8 @@ fn bans_page(ui: &mut egui::Ui, v: &ServerView, out: &mut Asked) {
         return;
     };
     if bans.is_empty() {
-        form::note(ui, tr("Personne n'est banni."));
+        let hint = tr("Un clic droit sur quelqu'un permet de le bannir.");
+        super::home::nothing(ui, icons::BLOCK, tr("Personne n'est banni"), hint);
         return;
     }
     form::group(ui, "", |ui| {
@@ -1059,9 +1046,9 @@ fn bans_page(ui: &mut egui::Ui, v: &ServerView, out: &mut Asked) {
                 pal().red,
                 &b.nickname,
                 &hint,
-                90.0,
+                160.0,
                 |ui| {
-                    if ui.button(tr("Lever")).clicked() {
+                    if Btn::plain(tr("Laisser revenir")).small().show(ui) {
                         out.send.push(ClientMsg::Unban { index: i as u32 });
                     }
                 },
@@ -1166,7 +1153,7 @@ impl App {
                 LOOK,
                 icons::BANNER,
                 tr("Bannière"),
-                tr("Une image en haut de la discussion"),
+                tr("Une image en haut des infos du canal"),
             ));
         }
         sections[0].1.push(page(
@@ -1210,7 +1197,10 @@ impl App {
             &mut tab,
             !dirty,
             Some((dirty, ready)),
-            |ui, tab| self.channel_page(ui, tab, &mut edit, &mut out),
+            |ui, tab| match tab {
+                Some(tab) => self.channel_page(ui, tab, &mut edit, &mut out),
+                None => self.ui_desk_bar(ui),
+            },
         );
         edit.tab = tab;
         for m in out.send {
@@ -1288,10 +1278,10 @@ impl App {
         let now = &mut edit.now;
         match tab {
             GENERAL => {
-                ui.label(bold(tr("Nom"), 13.5));
+                ui.label(bold(tr("Nom"), 14.5));
                 emoji::field(ui, "canal", &mut now.name, 40, "");
                 ui.add_space(4.0);
-                ui.label(bold(tr("Sujet"), 13.5));
+                ui.label(bold(tr("Sujet"), 14.5));
                 emoji::field(
                     ui,
                     "sujet",
@@ -1300,7 +1290,7 @@ impl App {
                     tr("Une phrase, affichée au survol du canal"),
                 );
                 ui.add_space(4.0);
-                ui.label(bold(tr("Description"), 13.5));
+                ui.label(bold(tr("Description"), 14.5));
                 form::note(
                     ui,
                     tr("Affichée dans le panneau « i », à droite de la discussion."),
@@ -1314,12 +1304,18 @@ impl App {
                 );
                 form::group(ui, "", |ui| {
                     if !now.text_only {
-                        form::row(ui, tr("Nombre de places"), "", 170.0, |ui| {
-                            ui.add(egui::DragValue::new(&mut now.limit).range(0..=9999));
-                            if now.limit == 0 {
-                                ui.label(RichText::new(tr("illimité")).color(pal().dim));
-                            }
-                        });
+                        let own = now.limit.to_string();
+                        let mut rooms = vec![
+                            (0, tr("Sans limite")),
+                            (2, "2"),
+                            (5, "5"),
+                            (10, "10"),
+                            (25, "25"),
+                        ];
+                        if !rooms.iter().any(|(n, _)| *n == now.limit) {
+                            rooms.push((now.limit, own.as_str()));
+                        }
+                        form::pick(ui, tr("Places"), "", &mut now.limit, &rooms);
                     }
                     let permanent = v.channels.get(&channel).is_some_and(|c| c.permanent);
                     if permanent && v.may(rights::CHANNELS) {
@@ -1338,9 +1334,9 @@ impl App {
                                 let label = if edit.deleting {
                                     tr("Confirmer la suppression")
                                 } else {
-                                    tr("Supprimer…")
+                                    tr("Supprimer")
                                 };
-                                if icons::danger(ui, icons::DELETE, label).clicked() {
+                                if Btn::remove(label).icon(icons::DELETE).small().show(ui) {
                                     if edit.deleting {
                                         out.send.push(ClientMsg::DeleteChannel { channel });
                                     }
@@ -1398,11 +1394,7 @@ impl App {
             _ => {
                 form::note(
                     ui,
-                    tr(
-                        "Un administrateur de canal change son nom, choisit qui entre, exclut des personnes, \
-                         épingle et supprime les messages. Il n'a pas besoin d'un rôle sur le serveur, et n'a \
-                         aucun droit ailleurs.",
-                    ),
+                    tr("Un administrateur du canal choisit qui entre et range le tchat."),
                 );
                 let from = people(self);
                 person_list(
@@ -1421,29 +1413,16 @@ impl App {
         let home = v.is_home(channel);
         let private = now.rule.lock.is_some();
         if !home {
-            ui.columns(2, |cols| {
-                let open = tr("Ouvert");
-                if choice(
-                    &mut cols[0],
-                    icons::GLOBAL,
-                    open,
-                    tr("Tout le monde peut entrer"),
-                    !private,
-                ) {
-                    now.rule.lock = None;
-                }
-                let closed = tr("Privé");
-                if choice(
-                    &mut cols[1],
-                    icons::LOCKED,
-                    closed,
-                    tr("Seulement qui vous choisissez"),
-                    private,
-                ) && !private
-                {
-                    now.rule.lock = Some(Vec::new());
-                }
-            });
+            let hint = tr("Chaque personne du serveur");
+            if form::choice(ui, icons::GLOBAL, tr("Tout le monde"), hint, Some(!private)) {
+                now.rule.lock = None;
+            }
+            ui.add_space(4.0);
+            let hint = tr("Les autres voient le canal, fermé");
+            let label = tr("Certains rôles ou personnes");
+            if form::choice(ui, icons::LOCKED, label, hint, Some(private)) && !private {
+                now.rule.lock = Some(Vec::new());
+            }
         } else if home {
             form::note(
                 ui,
@@ -1480,7 +1459,7 @@ impl App {
         let from = people(self);
         if v.fine() && !home {
             ui.add_space(8.0);
-            ui.label(bold(tr("Personnes invitées"), 13.5));
+            ui.label(bold(tr("Personnes invitées"), 14.5));
             person_list(
                 ui,
                 v,
@@ -1496,7 +1475,7 @@ impl App {
             let protected = v.channels.get(&channel).is_some_and(|c| c.has_password);
             match &mut now.password {
                 Some(password) => {
-                    let hint = tr("Laissez vide pour ne plus en demander");
+                    let hint = tr("Laisse vide pour ne plus en demander");
                     form::row(ui, tr("Nouveau mot de passe"), hint, 250.0, |ui| {
                         ui.add(form::text(password, "", 230.0).password(true));
                     });
@@ -1508,13 +1487,13 @@ impl App {
                         tr("Aucun mot de passe")
                     };
                     let hint = tr("Demandé une fois à chaque personne qui entre");
-                    form::row(ui, state, hint, 170.0, |ui| {
+                    form::row(ui, state, hint, 200.0, |ui| {
                         let label = if protected {
                             tr("Changer ou retirer")
                         } else {
                             tr("En mettre un")
                         };
-                        if ui.button(label).clicked() {
+                        if Btn::plain(label).small().show(ui) {
                             now.password = Some(String::new());
                         }
                     });
@@ -1523,7 +1502,7 @@ impl App {
         });
         if v.fine() && !home {
             ui.add_space(8.0);
-            ui.label(bold(tr("Personnes exclues"), 13.5));
+            ui.label(bold(tr("Personnes exclues"), 14.5));
             person_list(
                 ui,
                 v,

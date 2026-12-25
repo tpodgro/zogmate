@@ -120,6 +120,25 @@ fn join(srv: &TestServer, nick: &str) -> Client {
     }
 }
 
+/// L'invitation se vérifie sans entrer : personne ne voit de visite, et le
+/// serveur n'est pas encore retenu comme connu.
+#[test]
+fn probing_leaves_no_trace() {
+    use zogmate_client::net;
+    let srv = server("probe", |c| c.password = Some("secret".into()));
+    let home = srv.dir.join("home-probe");
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(net::probe(&srv.addr, &home)).unwrap();
+    assert!(srv.server.snapshot().is_empty());
+    let known = std::fs::read_to_string(home.join("known_servers.toml")).unwrap_or_default();
+    assert_eq!(known.trim(), "");
+    // Ensuite, on entre normalement, comme pour une première visite.
+    let c = rt.block_on(net::connect(&srv.addr, &home)).unwrap();
+    assert!(c.first_time);
+    // Un nom qui n'existe pas échoue.
+    assert!(rt.block_on(net::probe("serveur.invalid", &home)).is_err());
+}
+
 #[test]
 fn voice_chat_and_history() {
     let srv = server("voice", |_| {});
@@ -922,7 +941,7 @@ fn direct_call_between_friends() {
         Event::Disconnected { reason, .. } => Some(reason),
         _ => None,
     });
-    assert!(reason.contains("n'est pas celle de votre ami"), "{reason}");
+    assert!(reason.contains("n'est pas celle de ton ami"), "{reason}");
     drop(rt);
 }
 
@@ -1364,7 +1383,7 @@ fn editing_and_moving_channels() {
         parent: None,
         before: Some(accueil),
     });
-    assert!(refused("déplacement refusé").contains("votre rôle"));
+    assert!(refused("déplacement refusé").contains("ton rôle"));
 
     // Administrateur : je retrouve mon identifiant pour `become_admin`.
     let my_id = {
@@ -2057,7 +2076,7 @@ fn editing_messages_and_nickname() {
         id,
         text: "piraté".into(),
     });
-    assert!(refusal(&bob).contains("vos propres messages"));
+    assert!(refusal(&bob).contains("tes propres messages"));
     alice.s.msg(ClientMsg::EditMessage {
         id,
         text: "rdv à 21h".into(),
@@ -3453,7 +3472,7 @@ fn precise_rights_are_enforced() {
     alice.s.msg(chief(0));
     std::thread::sleep(Duration::from_millis(300));
     bob.s.msg(chief(rights::LINKS));
-    assert!(refusal(&bob).contains("vous n'avez pas"));
+    assert!(refusal(&bob).contains("tu n'as pas"));
 
     // Rendu muet, puis de nouveau entendu.
     let muzzle = |by: &Client, on| by.s.msg(ClientMsg::Muzzle { client: bob.me, on });
@@ -3578,6 +3597,55 @@ fn role_icons_and_looks() {
     assert_eq!(look(&carol, &me).badge, Some(0x112233));
 }
 
+/// Silhouettes et lieux : vus de tous, gardés après un redémarrage, et refusés
+/// quand ils n'existent pas ou à qui n'en a pas le droit.
+#[test]
+fn shapes_and_places() {
+    use zogmate_proto::{PLACES, SHAPES};
+    let srv = server("silhouettes", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let me = person(&bob, "Bob").identity;
+    become_admin(&srv, &alice);
+    let shape = |c: &Client, wanted: u8| {
+        let wanted = (me.clone(), wanted);
+        hear(c, "silhouette", move |m| match m {
+            ServerMsg::Shapes(l) => l.contains(&wanted).then_some(()),
+            _ => None,
+        });
+    };
+    bob.s.msg(ClientMsg::SetShape(SHAPES + 1));
+    refusal(&bob);
+    bob.s.msg(ClientMsg::SetShape(4));
+    shape(&alice, 4);
+
+    let hall = bob.channel;
+    let place = |place| ClientMsg::SetPlace {
+        channel: hall,
+        place,
+    };
+    let seen = |c: &Client, wanted: &[(u32, u8)]| {
+        let wanted = wanted.to_vec();
+        hear(c, "lieux", move |m| match m {
+            ServerMsg::Places(l) => (l == wanted).then_some(()),
+            _ => None,
+        });
+    };
+    bob.s.msg(place(3));
+    refusal(&bob);
+    alice.s.msg(place(PLACES + 1));
+    refusal(&alice);
+    alice.s.msg(place(3));
+    seen(&bob, &[(hall, 3)]);
+
+    drop((alice.s, bob.s));
+    std::thread::sleep(Duration::from_millis(300));
+    let srv = restart(srv);
+    let carol = join(&srv, "Carol");
+    seen(&carol, &[(hall, 3)]);
+    shape(&carol, 4);
+}
+
 fn older(c: &Client, place: Option<u32>) -> (Vec<String>, bool) {
     hear(c, "messages plus anciens", |m| match m {
         ServerMsg::Older {
@@ -3610,6 +3678,16 @@ fn stored(srv: &TestServer) -> usize {
     let dir = std::fs::read_dir(srv.dir.join("data").join("files"));
     let names = dir.into_iter().flatten().flatten().map(|e| e.file_name());
     names.filter(|n| !n.to_string_lossy().contains('.')).count()
+}
+
+/// Plus aucun fichier rangé. Le serveur annonce la suppression juste avant
+/// d'effacer le fichier : on lui laisse le temps de le faire.
+fn none_left(srv: &TestServer, what: &str) {
+    let end = Instant::now() + Duration::from_secs(5);
+    while stored(srv) != 0 {
+        assert!(Instant::now() < end, "fichier encore là : {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// Un message supprimé emporte son fichier, où qu'il ait été écrit.
@@ -3648,7 +3726,7 @@ fn deleted_messages_take_their_file_away() {
             ServerMsg::MessageDeleted { id } if id == m.id => Some(()),
             _ => None,
         });
-        assert_eq!(stored(&srv), 0, "{:?}", m.target);
+        none_left(&srv, &format!("{:?}", m.target));
         // Le lien gardé de côté ne sert plus à rien.
         bob.s.send(Command::Download {
             file: m.file.unwrap(),
@@ -3669,7 +3747,7 @@ fn deleted_messages_take_their_file_away() {
         std::thread::sleep(Duration::from_millis(1100));
         say(&alice, &format!("suite {i}"));
     }
-    assert_eq!(stored(&srv), 0);
+    none_left(&srv, "historique");
 
     // Le ménage ne touche pas aux fichiers cités, ni à ceux d'hier.
     give(ChatTarget::Server);

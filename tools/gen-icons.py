@@ -5,18 +5,23 @@ Une seule liste, un seul dessin : l'application lit une petite police
 (`assets/icons.ttf`) et ses constantes (`gui/icons.rs`), le client web lit la
 table `ICONS` de `app.js`.
 
-Dessins : Material Symbols Rounded (Google, licence Apache 2.0).
+Dessins : ceux de Zogmate (`tools/icones-zogmate.json`) pour ce qui fait
+l'application, Material Symbols Rounded (Google, licence Apache 2.0) pour le reste.
 
     npm pack @material-symbols/svg-400 && tar xzf material-symbols-*.tgz
     pip install fonttools
     python3 tools/gen-icons.py package/rounded
 """
+import json
 import re
 import sys
 from pathlib import Path
 
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.cu2quPen import Cu2QuPen
+from fontTools.pens.recordingPen import RecordingPen
+from fontTools.pens.reverseContourPen import ReverseContourPen
+from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.svgLib.path import parse_path
@@ -163,7 +168,59 @@ ICONS = {
     "CAMERA": ("videocam", 1, "webcam"),
     "CAMERA_FLIP": ("cameraswitch", 1, "changer de caméra"),
     "LIVE": ("sensors", 1, "stream Twitch en direct"),
+    "SUN": ("light_mode", 1, "jour"),
+    "FLOATING": ("picture_in_picture", 1, "fenêtre flottante"),
 }
+
+# Nom dans le code -> dessin de Zogmate, sur une grille de 100.
+OURS = {
+    "CROWN": "admin", "CALL": "appel", "QUIET": "calme", "HEADSET": "casque",
+    "HEADSET_OFF": "casque_coupe", "WHISPER": "chuchote", "KEY": "cle",
+    "HEARING": "ecoute", "SCREEN": "ecran", "SEND": "envoie", "CLOSE": "ferme",
+    "FIRE": "feu", "INFO": "info", "MOON": "lune", "PEOPLE": "membres",
+    "MIC": "micro", "MIC_OFF": "micro_coupe", "SHIELD": "modo",
+    "FULLSCREEN": "plein", "POKE": "poke", "LOCK": "prive",
+    "SETTINGS": "reglages", "SERVER": "serveur", "SUN": "soleil",
+    "FORUM": "tchat", "TAG": "texte", "VOLUME": "voix", "CAMERA": "webcam",
+}
+
+
+def contours_of(d: str) -> list[list]:
+    """Tracés fermés d'un dessin, un par un."""
+    pen = RecordingPen()
+    parse_path(d, pen)
+    out = []
+    for step in pen.value:
+        if step[0] == "moveTo":
+            out.append([])
+        out[-1].append(step)
+    return out
+
+
+def ours(d: str) -> str:
+    """Un dessin de Zogmate sur la grille de Material, les trous tournés à
+    l'envers du plein : une police ne connaît pas la règle pair-impair."""
+    contours = contours_of(d)
+    points = [[p for _, args in c for p in args] for c in contours]
+
+    def area(p):
+        return sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(p, p[1:] + p[:1]))
+
+    def inside(q, p):
+        hit = False
+        for a, b in zip(p, p[1:] + p[:1]):
+            if (a[1] > q[1]) != (b[1] > q[1]):
+                hit ^= q[0] < (b[0] - a[0]) * (q[1] - a[1]) / (b[1] - a[1]) + a[0]
+        return hit
+
+    svg = SVGPathPen(None, ntos=lambda v: f"{v:.0f}")
+    grid = TransformPen(svg, (9.6, 0, 0, 9.6, 0, -960))
+    for i, contour in enumerate(contours):
+        depth = sum(inside(points[i][0], p) for j, p in enumerate(points) if j != i)
+        pen = grid if (area(points[i]) > 0) == (depth % 2 == 0) else ReverseContourPen(grid)
+        for name, args in contour:
+            getattr(pen, name)(*args)
+    return svg.getCommands()
 
 
 def path_of(source: Path, symbol: str, filled: int) -> str:
@@ -174,6 +231,8 @@ def path_of(source: Path, symbol: str, filled: int) -> str:
 def main() -> None:
     source = Path(sys.argv[1])
     paths = {name: path_of(source, s, f) for name, (s, f, _) in ICONS.items()}
+    drawn = json.loads((ROOT / "tools/icones-zogmate.json").read_text())
+    paths |= {name: ours(drawn[mine]) for name, mine in OURS.items()}
 
     glyphs = {".notdef": TTGlyphPen(None).glyph()}
     cmap = {}

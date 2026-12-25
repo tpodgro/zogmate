@@ -11,7 +11,7 @@ use zogmate_proto::{
 
 pub const NO_POKE_QUIET: &str =
     "Cette personne est dans un canal « Ne pas déranger » : seuls ceux qui y sont peuvent la poker";
-pub const LOCKED: &str = "Ce canal est privé : vous n'avez pas le droit d'y entrer.";
+pub const LOCKED: &str = "Ce canal est privé : tu n'as pas le droit d'y entrer.";
 
 pub fn color_of(style: &RoleStyle) -> Color32 {
     let c = style.color;
@@ -254,13 +254,11 @@ impl ServerView {
     pub fn unheard(&self) -> Option<&'static str> {
         let here = self.my_channel();
         if self.muzzled.contains(&self.me) {
-            Some(tr(
-                "Un modérateur vous a rendu muet : personne ne vous entend.",
-            ))
+            Some(tr("Un modérateur t'a rendu muet : personne ne t'entend."))
         } else if self.silence(here).voice {
             Some(tr("La voix est désactivée dans ce canal"))
         } else if !self.may_in(here, rights::SPEAK) {
-            Some(tr("Votre rôle ne permet pas de parler dans ce canal"))
+            Some(tr("Ton rôle ne permet pas de parler dans ce canal"))
         } else {
             None
         }
@@ -273,13 +271,13 @@ impl ServerView {
                 Some(tr("Les messages sont désactivés dans ce canal"))
             }
             ChatTab::Channel(c) if !self.may_in(c, rights::WRITE) => {
-                Some(tr("Votre rôle ne permet pas d'écrire dans ce canal"))
+                Some(tr("Ton rôle ne permet pas d'écrire dans ce canal"))
             }
             ChatTab::Server if !self.may(rights::GLOBAL) => {
-                Some(tr("Votre rôle ne permet pas d'écrire dans Global"))
+                Some(tr("Ton rôle ne permet pas d'écrire dans Global"))
             }
             ChatTab::Dm(id) if id != self.me && !self.may(rights::PRIVATE) => {
-                Some(tr("Votre rôle ne permet pas d'envoyer de message privé"))
+                Some(tr("Ton rôle ne permet pas d'envoyer de message privé"))
             }
             _ => None,
         }

@@ -254,7 +254,7 @@ impl App {
                 } else {
                     form::note(
                         ui,
-                        tr("La recherche couvre l'onglet Global et les canaux que vous pouvez lire, sans tenir compte des majuscules ni des accents. Les messages privés ne sont pas gardés par le serveur."),
+                        tr("La recherche couvre l'onglet Global et les canaux que tu peux lire, sans tenir compte des majuscules ni des accents. Les messages privés ne sont pas gardés par le serveur."),
                     );
                 }
                 let height = (ctx.screen_rect().height() - 260.0).max(120.0);
