@@ -1723,6 +1723,13 @@ pub static EN: &[(&str, &str)] = &[
     ("Brasier", "Blaze"),
     ("Bougie", "Candle"),
     ("Braise", "Ember"),
+    ("Mon serveur", "My server"),
+    ("Continuer quand même", "Continue anyway"),
+    ("Invitation copiée, mais tes amis risquent de ne pas pouvoir entrer depuis Internet.", "Invitation copied, but your friends may not be able to get in from the Internet."),
+    ("Tes amis ne peuvent pas entrer depuis Internet : ton opérateur partage ton adresse entre plusieurs abonnés. Seules les personnes sur ton réseau peuvent venir.", "Your friends cannot get in from the Internet: your provider shares your address between several customers. Only people on your network can come."),
+    ("Ta box n'a pas ouvert l'accès à ton serveur : tes amis risquent de ne pas pouvoir entrer.", "Your router did not open access to your server: your friends may not be able to get in."),
+    ("Voir comment faire", "See what to do"),
+    ("Zogmate vérifie si tes amis peuvent entrer depuis Internet…", "Zogmate is checking whether your friends can get in from the Internet…"),
 ];
 
 #[rustfmt::skip]
@@ -1780,14 +1787,7 @@ pub static EN_DYN: &[(&str, &str)] = &[
     ("fichier de mise à jour abîmé", "damaged update file"),
     ("{} t'a rendu muet : personne ne t'entend.", "{} muted you: nobody can hear you."),
     ("{} t'a rendu la parole.", "{} let you speak again."),
-    ("Mon serveur", "My server"),
     ("Vérification de l'invitation…", "Checking the invitation…"),
     ("« {} » est en ligne.", "“{}” is online."),
     ("Ce serveur est en ligne.", "This server is online."),
-    ("Continuer quand même", "Continue anyway"),
-    ("Invitation copiée, mais tes amis risquent de ne pas pouvoir entrer depuis Internet.", "Invitation copied, but your friends may not be able to get in from the Internet."),
-    ("Tes amis ne peuvent pas entrer depuis Internet : ton opérateur partage ton adresse entre plusieurs abonnés. Seules les personnes sur ton réseau peuvent venir.", "Your friends cannot get in from the Internet: your provider shares your address between several customers. Only people on your network can come."),
-    ("Ta box n'a pas ouvert l'accès à ton serveur : tes amis risquent de ne pas pouvoir entrer.", "Your router did not open access to your server: your friends may not be able to get in."),
-    ("Voir comment faire", "See what to do"),
-    ("Zogmate vérifie si tes amis peuvent entrer depuis Internet…", "Zogmate is checking whether your friends can get in from the Internet…"),
 ];

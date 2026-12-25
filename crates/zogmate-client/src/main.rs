@@ -1529,7 +1529,7 @@ impl App {
                         if presence {
                             controls.play(Sound::Leave);
                         }
-                        v.info(tf!("{} est parti ({})", c.nickname, reason));
+                        v.info(tf!("{} est parti ({})", c.nickname, i18n::td(&reason)));
                     }
                     if let Some(dm) = v.dms.get_mut(&id) {
                         dm.lines

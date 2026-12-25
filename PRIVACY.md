@@ -4,7 +4,7 @@ Zogmate n'a ni compte, ni serveur central, ni télémétrie, ni publicité.
 L'application ne transmet aucune information à des systèmes en réseau, sauf
 ce que tu lui demandes de faire :
 
-- **Se connecter à un serveur** : ton pseudo, ta clé publique d'identité
+- **Se connecter à un serveur** : ton pseudo, ta clé publique d'identité,
   ton profil (image, texte, couleur et silhouette de ta flamme) et ce que tu y
   envoies (voix, messages, fichiers, écran, webcam) vont au serveur
   que tu as choisi, qui appartient à la personne qui l'héberge. Tout est
