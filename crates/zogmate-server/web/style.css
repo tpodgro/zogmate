@@ -397,11 +397,11 @@ html { min-width: 320px; }
 #composer { min-width: 0; }
 .msg .content { overflow-wrap: anywhere; }
 @media (max-width: 1000px) {
-  #app, #app.no-people { grid-template-columns: 66px minmax(200px, 250px) minmax(0, 1fr); }
-  #people { position: fixed; right: 0; top: 0; bottom: 0; width: min(236px, 86vw); z-index: 10; box-shadow: -10px 0 40px #0008; }
+  html:not(.phone) #app:not(.reading) { grid-template-columns: 66px minmax(200px, 250px) minmax(0, 1fr); }
+  html:not(.phone) #app:not(.reading) #panel { position: fixed; inset: 0 0 0 auto; width: min(340px, calc(100vw - 80px)); z-index: 12; box-shadow: var(--shadow-big); }
 }
 @media (max-width: 820px) {
-  #app, #app.no-people { grid-template-columns: 66px 200px minmax(0, 1fr); }
+  html:not(.phone) #app:not(.reading) { grid-template-columns: 66px 200px minmax(0, 1fr); }
   main { padding: 8px 10px; }
 }
 /* Outils d'un message (survol), émojis, poke */
@@ -621,15 +621,13 @@ html.phone .msg .tools button.react { font-size: 21px; }
 html.phone .zanswer { min-height: 44px; } html.phone .zcard .row button { flex: 1 1 auto; min-height: 42px; } html.phone .zcard-foot button { min-height: 34px; }
 /* Tout ce qui s'ouvre monte du bas de l'écran, sur un fond assombri. */
 html.phone #app.no-people #people { display: none; } html.phone #app:not(.no-people) #people { display: flex; visibility: visible; }
-html.phone .menu, html.phone #card, html.phone #people { position: fixed; z-index: 28; height: auto; min-height: 40dvh; max-height: min(78dvh, 640px); padding: 8px 14px calc(8px + env(safe-area-inset-bottom)); }
-html.phone .menu { max-height: min(80dvh, calc(var(--app-h, 100dvh) - 20px)); padding: 8px 8px calc(10px + env(safe-area-inset-bottom)); }
+html.phone .menu, html.phone #card, html.phone #people { position: fixed; z-index: 28; inset: auto 0 0 0 !important; width: 100%; max-width: none; height: auto; min-height: 0; max-height: min(80dvh, calc(var(--app-h, 100dvh) - 20px)); margin: 0 auto; padding: 8px 10px calc(10px + env(safe-area-inset-bottom)); overflow: hidden auto; overscroll-behavior: contain; background: var(--float); border-radius: 26px 26px 0 0; box-shadow: var(--shadow-big); animation: sheet .2s cubic-bezier(.2, .8, .2, 1); }
+html.phone #card { z-index: 30; padding: 0 0 env(safe-area-inset-bottom); } html.phone #people { min-height: 50dvh; }
 html.phone .menu:not(.picker)::before, html.phone #people::before { content: ""; display: block; flex: none; width: 38px; height: 4px; margin: 2px auto 9px; border-radius: 2px; background: var(--hover); }
 html.phone .menu.picker { box-shadow: 0 -10px 40px #000a; }
 html.phone .menu button { padding: 13px 12px; font-size: 15.5px; }
 html.phone .menu .slider { flex-direction: row; padding: 10px 12px; color: var(--text); } html.phone .slider-name { width: 128px; } html.phone .menu .slider .small { width: 42px; text-align: right; }
 html.phone .menu .slider input { height: 28px; }
-html.phone #card { position: fixed; z-index: 30; width: 324px; background: var(--float); border-radius: 22px; box-shadow: var(--shadow-big); overflow: hidden auto; max-height: calc(100vh - 12px); animation: opens .14s cubic-bezier(.3, .7, .2, 1); }
-html.phone #people { position: fixed; z-index: 28; height: auto; min-height: 40dvh; max-height: min(78dvh, 640px); padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); }
 html.phone #people-tabs button { flex: 1; min-height: 42px; } html.phone .person { height: 52px; }
 html.phone #scrim { display: block; position: fixed; inset: 0; z-index: 27; }
 html.phone .sheet-me { padding: 6px 10px 10px; } html.phone .menu .sheet-me { gap: 12px; }
@@ -753,7 +751,7 @@ input.switch:checked { background: var(--on); } input.switch:checked::after { tr
   .desk-row.wide { flex-wrap: wrap; } .desk-row.wide > .grow { flex: 1 1 100%; } .desk-row.wide > :last-child:not(.grow) { width: 100%; } .desk-row.wide .segments button { flex: 1; } .desk-row.wide .slide input[type=range] { flex: 1; width: 0; }
   .role-head input:not([type=color]) { flex: 1; width: 0; }
 }
-html.phone .modal .card.desk { height: 100%; max-width: none; border-radius: 0; padding: 0; animation: none; } html.phone .desk.at-nav .desk-main, html.phone .desk:not(.at-nav) .desk-nav { display: none; }
+html.phone .modal .card.desk { height: 100%; max-height: none; max-width: none; border-radius: 0; padding: 0; animation: none; } html.phone .desk.at-nav .desk-main, html.phone .desk:not(.at-nav) .desk-nav { display: none; }
 html.phone .desk-nav { width: 100%; padding: 14px 12px calc(16px + env(safe-area-inset-bottom)); } html.phone .desk .desk-title .desk-close, html.phone .desk .desk-back, html.phone .desk-nav .desk-next { display: grid; }
 html.phone .desk-nav button:not(.sq) { min-height: 50px; font-size: 15.5px; padding: 8px 10px; } html.phone .desk-nav button.on:not(.sq) { background: none; font-weight: 400; } html.phone .desk-group { margin-top: 16px; }
 html.phone .desk button.sq { width: 40px; height: 40px; } html.phone .desk-main > header { padding: 12px 8px 8px; align-items: center; } html.phone .desk-body { padding: 4px 14px calc(20px + env(safe-area-inset-bottom)); }
@@ -789,9 +787,24 @@ html.phone .choice { padding: 9px 10px; gap: 9px; } html.phone .choice .clip { w
 #password-show { align-self: center; }
 .mic-round { --loud: 0; flex: none; width: 56px; height: 56px; margin: 12px; border-radius: 50%; display: grid; place-items: center; color: var(--on-accent); background: var(--accent-solid); box-shadow: 0 0 0 calc(var(--loud) * 14px) color-mix(in srgb, var(--panel), var(--accent) 35%); }
 .mic-round.ok { background: var(--green); color: #141518; }
-#mic-offer .row { margin-top: 8px; }
 /* Au téléphone, au-dessus des commandes : le canal reste visible. */
-html.phone #toasts:has(#mic-offer) { top: auto; bottom: calc(92px + env(safe-area-inset-bottom)); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
+html.phone .shapes { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+
+/* La visite guidée : la page s'assombrit, sauf ce qu'on montre. */
+.tour { position: fixed; inset: 0; z-index: 60; overflow: hidden; }
+.tour-hole { position: absolute; border-radius: 18px; box-shadow: 0 0 0 3px var(--accent), 0 0 0 9999px rgb(0 0 0 / .6); transition: left .38s, top .38s, width .38s, height .38s; transition-timing-function: cubic-bezier(.3, .8, .2, 1); }
+.tour-step { position: absolute; width: 376px; max-width: calc(100% - 24px); padding: 18px 18px 16px; border-radius: 20px; background: #f4f4f6; color: #2d2e34; box-shadow: var(--shadow-big); transition: left .38s cubic-bezier(.3, .8, .2, 1), top .38s cubic-bezier(.3, .8, .2, 1); }
+.tour-step h3 { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 0; font-size: 18px; font-weight: 700; color: #141518; } .tour-step small { font-size: 13px; font-weight: 500; color: #5d5f69; white-space: nowrap; }
+.tour-step p { margin: 7px 0 0; font-size: 15px; line-height: 1.45; }
+.tour-dots { display: flex; gap: 4px; margin: 14px 0 16px; } .tour-dots i { width: 8px; height: 8px; border-radius: 4px; background: #c9c9d2; transition: width .2s, background .2s; } .tour-dots .done, .tour-dots .here { background: #ff502b; } .tour-dots .here { width: 22px; }
+.tour-step .row { gap: 6px; } .tour-step button { min-height: 40px; padding: 0 16px; } .tour-step .skip { margin-right: auto; padding: 0; background: none; color: #5d5f69; font-weight: 500; } .tour-step .skip:hover { color: #141518; } .tour-step .back { background: #e3e3e8; color: #141518; } .tour-step .back:hover { background: #d6d6dd; }
+.tour-step :focus-visible { outline-color: #141518; }
+html.phone .tour-step { width: calc(100% - 24px); } html.phone .tour-step button { min-height: 46px; }
+@media (prefers-reduced-motion: reduce) { .tour-hole, .tour-step, .tour-dots i { transition: none; } }
+html.phone #viewer-dock { display: none; }
+.modal .ending { justify-content: flex-end; }
+input:not([type=checkbox]):not([type=range]):not([type=color]):focus-visible, textarea:focus-visible, select:focus-visible { outline: none; }
+.pk-search:focus-within { box-shadow: inset 0 0 0 2px var(--focus); } .pk-search input:focus { box-shadow: none; }

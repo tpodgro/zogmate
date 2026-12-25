@@ -407,7 +407,7 @@ function lobbyPeople(dt) {
       const taken = new Set([...lobby.people.values()].filter((x) => !x.gone).map((x) => x.seat));
       let seat = MINE;
       // Sur un écran étroit, les places visibles d'abord.
-      const view = coverView(lobby.w, lobby.h), seats = plans.salon.sieges, shown = (i) => { const [x] = view.at(seats[i][0], 0), room = seats[i][2] * view.width * 0.4; return x > room && x < lobby.w - room; };
+      const view = coverView(lobby.w, lobby.h), seats = plans.salon.sieges, shown = (i) => { const [x] = view.at(seats[i][0], 0); return x > 0 && x < lobby.w; };
       const free = seats.map((_, i) => i).filter((i) => i !== MINE && !taken.has(i));
       if (c.id !== S.me) seat = free.find(shown) ?? free[0] ?? seats.length;
       p = { seat, life: calm ? 1 : 0, level: 0, smooth: 0, spoke: -9e9, near: 0, pose: { ...POSES.calm }, gx: 0, gy: 0, aim: 0, lean: 0, blink: 2 + chance() * 4, shock: 0, at: null, bubble: null };

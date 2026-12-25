@@ -700,7 +700,7 @@ function onControl(m) {
       if (!S.shapes) S.shapes = new Map();
       for (const [identity, shape] of v) { if (shape) S.shapes.set(identity, shape); else S.shapes.delete(identity); }
       facesChanged(); break;
-    case 'Places': S.places = new Map(v); break;
+    case 'Places': S.places = new Map(v); S.shapes ??= new Map(); break;
     case 'Twitch':
       if (!S.twitch) S.twitch = new Map();
       for (const l of v) { if (l.channel) S.twitch.set(l.identity, l.channel); else S.twitch.delete(l.identity); }
@@ -1685,6 +1685,7 @@ function pokeDialog(u) {
 const serverMenu = (ev) => openMenu(ev, serverItems);
 function serverItems(m) {
   m.item(tr('Copier le lien navigateur'), () => copy(GATEWAY ? location.href : location.origin, tr('Lien navigateur copié.')), { icon: 'link' });
+  m.item(tr('Revoir la visite'), startTour, { icon: 'info' });
   m.sep();
   m.item(tr('Changer de pseudo…'), renameDialog, { icon: 'edit' });
   m.item(tr('Utiliser une clé de privilège…'), () => dialog(tr('Clé de privilège'), (card, ok) => {
@@ -1741,7 +1742,8 @@ function dialog(title, build) {
     });
     const cancel = el('button', '', tr('Annuler'));
     cancel.onclick = close;
-    row.append(cancel);
+    row.classList.add('ending');
+    row.prepend(cancel);
     card.append(row);
     card.onkeydown = (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); submit(); } };
     if (focus) setTimeout(() => focus.focus(), 0);
@@ -2030,17 +2032,21 @@ function renderPeople() {
 }
 // Le panneau de droite : le tchat, les membres ou les infos du canal.
 const PANELS = [['btn-chat', 'chat'], ['btn-people', 'members'], ['btn-info', 'info']];
-function openPanel(name) {
+function openPanel(name, passing = false) {
   S.panel = name;
-  store.set('panel', name);
+  if (!passing) store.set('panel', name);
   renderPeople(); renderTabs();
   if (name === 'chat') { if (following) followChat(); seeMessages(); }
 }
 for (const [id, name] of PANELS) $(id).onclick = () => openPanel(name);
 $('btn-close').onclick = () => openPanel('');
 $('btn-panel').onclick = () => openPanel('chat');
-let wasPhone = phone();
+// Dans une fenêtre étroite, le panneau passe par-dessus le lobby.
+const slim = () => innerWidth <= 1000 && !phone();
+$('stage').addEventListener('pointerdown', () => { if (slim() && S.panel) openPanel('', true); });
+let wasPhone = phone(), wasSlim = slim();
 addEventListener('resize', () => {
+  if (slim() !== wasSlim) { wasSlim = slim(); openPanel(wasSlim ? '' : store.get('panel', 'chat'), true); }
   if (phone() === wasPhone) return;
   wasPhone = phone(); S.peopleOver = false; closeCard(); showTree(false);
   if (!$('app').hidden) renderAll();
@@ -2142,35 +2148,25 @@ function moreSheet() {
     card.append(avatar(me.nickname, 46, me.identity), text, icon('edit', 19));
     card.onclick = () => { closeMenu(); openSettings('profile'); };
     m.node(card);
-    const grid = el('div', 'sheet-grid');
     const waiting = S.friendRequests.length;
-    for (const [glyph, label, fn, n] of [
-      ['people', tr('Membres'), () => openPeople('members')], ['heart', tr('Amis'), () => openPeople('friends'), waiting],
-      ['global', tr('Global'), () => selectTab('s'), S.unread.get('s')], ['info', tr('Infos du canal'), () => openPeople('info')],
-      ['link', tr('Inviter'), shareLink], ['tag', tr('Copier mon tag'), () => $('me-tag').click()],
-      ['edit', tr('Pseudo'), renameDialog], ['settings', tr('Réglages'), openSettings],
-      // Sur téléphone, seul Safari le permet, depuis iOS 27.
-      ...(share ? [...(filming() ? [['cameraFlip', backCamera ? tr('Caméra selfie') : tr('Caméra du dos'), flipCamera]] : []), ['screenStop', tr('Arrêter le partage'), stopShare]]
-        : !canShare() ? [] : canScreen() ? [['screen', tr('Partager mon écran ou ma webcam'), () => setTimeout(shareMenu)]]
-          : twoCameras() ? [['camera', tr('Caméra selfie'), () => film(false)], ['cameraFlip', tr('Caméra du dos'), () => film(true)]] : [['camera', tr('Partager ma webcam'), () => startShare('camera')]])]) {
-      const b = el('button'); b.type = 'button';
-      b.append(icon(glyph, 24), el('span', '', label));
+    const row = (glyph, label, fn, n) => {
+      m.item(label, () => { closeMenu(); fn(); }, { icon: glyph });
+      const b = $('menu').lastElementChild;
       if (n) b.append(el('b', 'badge', String(Math.min(n, 99))));
-      b.onclick = (e) => { e.stopPropagation(); closeMenu(); fn(); };
-      grid.append(b);
+    };
+    row('personAdd', tr('Inviter des amis'), shareLink);
+    // Sur téléphone, seul Safari permet de partager son écran, depuis iOS 27.
+    if (share) {
+      if (filming()) row('cameraFlip', backCamera ? tr('Caméra selfie') : tr('Caméra du dos'), flipCamera);
+      row('screenStop', tr('Arrêter le partage'), stopShare);
+    } else if (canShare()) {
+      if (canScreen()) row('screen', tr('Partager mon écran ou ma webcam'), () => setTimeout(shareMenu));
+      else if (twoCameras()) { row('camera', tr('Caméra selfie'), () => film(false)); row('cameraFlip', tr('Caméra du dos'), () => film(true)); }
+      else row('camera', tr('Partager ma webcam'), () => startShare('camera'));
     }
-    m.node(grid);
-    for (const [key, label] of [['volume', tr('Volume général')], ['voices', tr('Volume des voix')]]) {
-      const row = el('label', 'slider'), input = el('input'), shown = el('span', 'muted small', `${S.settings[key]} %`);
-      input.type = 'range'; input.min = 0; input.max = 200; input.value = S.settings[key];
-      input.oninput = () => { S.settings[key] = +input.value; shown.textContent = `${input.value} %`; store.set('settings', S.settings); applyVolumes(); };
-      row.append(el('span', 'slider-name', label), input, shown);
-      m.node(row);
-    }
-    const modes = [['vad', tr('Détection de la voix')], ['ptt', tr('Appuyer pour parler')], ['always', tr('Toujours actif')]];
-    m.sub(tr`Micro : ${modes.find(([v]) => v === S.settings.mode)[1].toLowerCase()}`, (s) => {
-      for (const [v, label] of modes) s.item(label, () => { S.settings.mode = v; store.set('settings', S.settings); renderButtons(); }, { checked: S.settings.mode === v });
-    }, { icon: 'mic' });
+    row('people', tr('Membres et amis'), () => openPeople(waiting ? 'friends' : 'members'), waiting);
+    row('info', tr('Infos du canal'), () => openPeople('info'));
+    row('settings', tr('Réglages'), openSettings);
     m.sub(tr('Serveur'), serverItems, { icon: 'tune' });
     m.item(tr('Quitter le serveur'), confirmLeave, { cls: 'danger', icon: 'leave' });
   });
@@ -4783,14 +4779,7 @@ const GATES = [['hybrid', tr('Hybride'), tr("S'ouvre si on reconnaît une voix e
 function offerCalibration() {
   if (S.settings.micChecked || calib || !S.ws || $('mic-offer')) return;
   if ($('app').hidden || !$('modal').hidden || !mic) { if (!S.closing) setTimeout(offerCalibration, 1500); return; }
-  const box = el('div', 'toast'); box.id = 'mic-offer';
-  const side = el('div'), row = el('div', 'row wrap');
-  const button = (label, cls, fn) => { const b = el('button', cls, label); b.type = 'button'; b.onclick = () => { box.remove(); fn(); }; row.append(b); };
-  button(tr('Tester mon micro'), 'primary', testMic);
-  button(tr('Plus tard'), '', () => { setPref('micMethod', 3); setPref('micChecked', 'later'); });
-  side.append(el('span', '', tr("Est-ce que les autres t'entendent bien ? Dix secondes suffisent pour le savoir.")), row);
-  box.append(icon('mic', 17), side);
-  $('toasts').append(box);
+  stageCard('mic-offer', tr("On t'entend bien ?"), tr('Dix secondes suffisent pour le savoir.'), tr('Tester mon micro'), testMic, () => { setPref('micMethod', 3); setPref('micChecked', 'later'); });
 }
 // Le test simple : on parle, et on voit qu'on est entendu. Le réglage mesuré
 // s'applique tout seul, sans parler de décibels.
@@ -4934,7 +4923,7 @@ async function openCalibration() {
       part.hidden = !!tuned; use.hidden = !tuned;
       done.style.width = c.spoken.length / 2 + '%';
       if (tuned) use.disabled = tuned.gain === (S.settings.micGain || 0) && tuned.threshold === S.settings.threshold;
-      tipText.textContent = tuned ? tr`Zogmate propose : volume ${db(tuned.gain)} dB, seuil ${tuned.threshold} dB.${tuned.noisy ? tr(' La pièce est bruyante : un casque avec micro aiderait.') : ''}` : tr('Pour un réglage automatique, continue à parler ou lis ceci : « Salut tout le monde, vous m\'écoute bien ? Je règle mon micro une bonne fois pour toutes. On se retrouve ce soir pour une partie, et le dernier arrivé paie sa tournée. »');
+      tipText.textContent = tuned ? tr`Zogmate propose : volume ${db(tuned.gain)} dB, seuil ${tuned.threshold} dB.${tuned.noisy ? tr(' La pièce est bruyante : un casque avec micro aiderait.') : ''}` : tr('Pour un réglage automatique, continue à parler ou lis ceci : « Salut tout le monde, vous m\'entendez bien ? Je règle mon micro une bonne fois pour toutes. On se retrouve ce soir pour une partie, et le dernier arrivé paie sa tournée. »');
     };
     draw();
   }, false);
