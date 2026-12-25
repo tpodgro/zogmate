@@ -1368,7 +1368,8 @@ impl App {
                 .as_ref()
                 .is_some_and(|v| v.clients.len() == 1 && !matches!(v.tab, ChatTab::Dm(_)));
         let can_invite = self.invite_address().is_some();
-        let mut invite = false;
+        let access = self.access();
+        let (mut invite, mut fix_access) = (false, false);
         if let Some(v) = &self.view {
             let lines = v.lines(v.tab);
             let empty_hint = match v.tab {
@@ -1435,7 +1436,22 @@ impl App {
                                 .color(Color32::WHITE)
                                 .size(15.0);
                             let b = egui::Button::new(label).min_size(egui::vec2(180.0, 38.0));
+                            if let Some(warning) = access.warning() {
+                                ui.scope(|ui| {
+                                    ui.set_max_width(460.0);
+                                    ui.add(egui::Label::new(RichText::new(warning).color(p.gold)).wrap());
+                                });
+                                fix_access = ui.button(tr("Voir comment faire")).clicked();
+                                ui.add_space(6.0);
+                            }
                             invite = tinted(ui, can_invite, p.accent, b).clicked();
+                            if can_invite && access == super::welcome::Access::Unknown {
+                                ui.label(
+                                    RichText::new(tr("Zogmate vérifie si vos amis peuvent entrer depuis Internet…"))
+                                        .color(p.dim)
+                                        .small(),
+                                );
+                            }
                             if !can_invite {
                                 ui.label(
                                     RichText::new(tr("Encore un instant : Zogmate cherche l'adresse à donner à vos amis."))
@@ -1865,6 +1881,9 @@ impl App {
         }
         if let Some(path) = send_gif {
             self.send_files(vec![path]);
+        }
+        if fix_access && let Some(i) = self.view.as_ref().and_then(|v| self.hosted_at(&v.address)) {
+            self.show_hosting(i);
         }
         if invite {
             self.copy_invitation(&self.ctx.clone());

@@ -300,6 +300,19 @@ pub async fn connect(server: &str, dir: &Path) -> Result<Connected> {
         })
 }
 
+/// Le serveur répond-il ? On s'y connecte sans se présenter, puis on repart :
+/// personne ne voit passer cette visite et rien n'en est retenu.
+pub async fn probe(server: &str, dir: &Path) -> Result<()> {
+    let c = connect(server, dir).await?;
+    c.conn.close(0u32.into(), b"simple verification");
+    if c.first_time {
+        forget_server(dir, server);
+    }
+    // Laisse partir l'adieu : sinon le serveur attend pour rien.
+    let _ = tokio::time::timeout(Duration::from_secs(1), c.endpoint.wait_idle()).await;
+    Ok(())
+}
+
 async fn connect_identity(addrs: Vec<SocketAddr>, identity: &str, dir: &Path) -> Result<Connected> {
     let wanted = identity.to_ascii_lowercase();
     connect_any(format!("ami:{wanted}"), addrs, dir, {

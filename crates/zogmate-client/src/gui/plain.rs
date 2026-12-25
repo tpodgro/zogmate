@@ -56,6 +56,14 @@ pub fn find_address(pasted: &str) -> String {
         .to_string()
 }
 
+/// L'adresse est-elle entière, à coup sûr ? Un nom avec son code, ou une
+/// adresse IP : on peut la vérifier sans attendre la fin de la frappe.
+pub fn complete(server: &str) -> bool {
+    names::parse_code(server).is_some()
+        || server.parse::<std::net::IpAddr>().is_ok()
+        || server.parse::<std::net::SocketAddr>().is_ok()
+}
+
 /// L'adresse a-t-elle l'air d'un nom de serveur auquel il manque son code ?
 fn bare_name(server: &str) -> bool {
     let host = server.split(':').next().unwrap_or(server);

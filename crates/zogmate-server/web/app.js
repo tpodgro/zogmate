@@ -6057,6 +6057,13 @@ if (GATEWAY) {
     else $('login-server').textContent = v.online > 1 ? tr`${v.online} personnes sont connectées` : v.online ? tr('1 personne est connectée') : tr("Personne n'est connecté pour l'instant");
   }).catch(() => { /* la page suffit sans ces détails */ });
 }
+// La demande du navigateur ne doit pas surprendre : on l'annonce, sauf si le
+// micro est déjà autorisé.
+(async () => {
+  let state = 'prompt';
+  try { state = (await navigator.permissions.query({ name: 'microphone' })).state; } catch { /* certains navigateurs ne le disent pas */ }
+  $('mic-note').hidden = state === 'granted' || !navigator.mediaDevices || !('AudioEncoder' in window);
+})();
 $('password-show').onclick = () => { askServerPassword(); $('password').focus(); };
 
 // L'adresse du serveur dans ce qui a été collé : le message d'invitation

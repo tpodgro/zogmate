@@ -998,6 +998,7 @@ const EN = new Map([
   ["Toutes les fonctions", "All features"],
   ["Rejoindre le serveur depuis votre navigateur", "Join the server from your browser"],
   ["Rejoindre", "Join"],
+  ["Votre navigateur va vous demander le micro : choisissez « Autoriser » pour qu'on vous entende.", "Your browser will ask for your microphone: choose “Allow” so that others can hear you."],
   ["Votre identité est liée à ce navigateur : aucun compte à créer.", "Your identity is tied to this browser: no account to create."],
   ["Maintenir pour parler", "Hold to talk"],
   ["Bienvenue sur Zogmate !", "Welcome to Zogmate!"],

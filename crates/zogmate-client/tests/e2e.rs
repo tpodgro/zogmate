@@ -120,6 +120,25 @@ fn join(srv: &TestServer, nick: &str) -> Client {
     }
 }
 
+/// L'invitation se vérifie sans entrer : personne ne voit de visite, et le
+/// serveur n'est pas encore retenu comme connu.
+#[test]
+fn probing_leaves_no_trace() {
+    use zogmate_client::net;
+    let srv = server("probe", |c| c.password = Some("secret".into()));
+    let home = srv.dir.join("home-probe");
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(net::probe(&srv.addr, &home)).unwrap();
+    assert!(srv.server.snapshot().is_empty());
+    let known = std::fs::read_to_string(home.join("known_servers.toml")).unwrap_or_default();
+    assert_eq!(known.trim(), "");
+    // Ensuite, on entre normalement, comme pour une première visite.
+    let c = rt.block_on(net::connect(&srv.addr, &home)).unwrap();
+    assert!(c.first_time);
+    // Un nom qui n'existe pas échoue.
+    assert!(rt.block_on(net::probe("serveur.invalid", &home)).is_err());
+}
+
 #[test]
 fn voice_chat_and_history() {
     let srv = server("voice", |_| {});

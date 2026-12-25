@@ -9,6 +9,9 @@ use super::theme::{self, bold, pal};
 use super::{App, Page, form, tinted};
 use eframe::egui::{self, Color32, RichText};
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use zogmate_client::net;
 
 /// Où l'on télécharge Zogmate.
 const SITE: &str = "https://tpodgro.github.io/zogmate/";
@@ -36,6 +39,114 @@ pub(super) struct Welcome {
     /// Ouvert par un lien d'invitation : on sait déjà où aller.
     invited: bool,
     shown: bool,
+    /// L'adresse en cours de frappe, et depuis quand elle n'a pas bougé.
+    typed: (String, Instant),
+    check: Option<Check>,
+    /// « Continuer » attend la réponse du serveur.
+    waiting: bool,
+}
+
+/// Le serveur de l'invitation répond-il ? Demandé avant de régler le micro,
+/// pour ne pas découvrir à la fin qu'elle ne mène nulle part.
+struct Check {
+    address: String,
+    answer: Arc<Mutex<Option<Result<(), String>>>>,
+}
+
+/// Où en est cette vérification.
+#[derive(Clone, PartialEq)]
+enum Checked {
+    No,
+    Running,
+    Online,
+    Failed(plain::Problem),
+}
+
+impl Check {
+    fn start(address: &str, ctx: &egui::Context) -> Self {
+        let answer = Arc::new(Mutex::new(None));
+        let (server, out, ctx) = (address.to_string(), answer.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let result = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(anyhow::Error::from)
+                .and_then(|rt| rt.block_on(net::probe(&server, &net::config_dir())))
+                .map_err(|e| format!("{e:#}"));
+            if let Ok(mut o) = out.lock() {
+                *o = Some(result);
+            }
+            ctx.request_repaint();
+        });
+        Self {
+            address: address.into(),
+            answer,
+        }
+    }
+
+    fn state(&self) -> Checked {
+        match self.answer.lock().ok().and_then(|a| a.clone()) {
+            None => Checked::Running,
+            Some(Ok(())) => Checked::Online,
+            Some(Err(raw)) => Checked::Failed(plain::connection(&raw, &self.address)),
+        }
+    }
+}
+
+/// L'adresse à rejoindre dans ce qui a été collé : une invitation, ou un lien
+/// vers un message.
+fn target(pasted: &str) -> String {
+    match zogmate_proto::find_message_links(pasted.trim())
+        .into_iter()
+        .next()
+    {
+        Some(link) => plain::find_address(&link.address),
+        None => plain::find_address(pasted),
+    }
+}
+
+/// Ce que dit la vérification, et le bouton pour avancer. Renvoie
+/// (avancer, avancer sans réponse du serveur).
+fn ui_check(
+    ui: &mut egui::Ui,
+    address: &str,
+    checked: &Checked,
+    waiting: bool,
+    ok: bool,
+) -> (bool, bool) {
+    let p = pal();
+    match checked {
+        Checked::No => {}
+        Checked::Running => {
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().size(14.0));
+                form::note(ui, tr("Vérification de l'invitation…"));
+            });
+        }
+        Checked::Online => {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("●").color(p.green));
+                let text = match address.split_once('#') {
+                    Some((name, _)) => tf!("« {} » est en ligne.", name.replace('-', " ")),
+                    None => tr("Ce serveur est en ligne.").to_string(),
+                };
+                ui.label(RichText::new(text).color(p.text));
+            });
+        }
+        Checked::Failed(why) => {
+            ui.add(egui::Label::new(RichText::new(&why.text).color(p.red)).wrap());
+        }
+    }
+    ui.add_space(4.0);
+    let failed = matches!(checked, Checked::Failed(_));
+    let label = if failed {
+        tr("Réessayer")
+    } else {
+        tr("Continuer")
+    };
+    let next = big(ui, label, ok && !waiting);
+    let anyway = failed && ok && ui.button(tr("Continuer quand même")).clicked();
+    (next, anyway)
 }
 
 impl Welcome {
@@ -45,6 +156,79 @@ impl Welcome {
             way: if invited { Way::Join } else { Way::Look },
             invited,
             shown: false,
+            typed: (String::new(), Instant::now()),
+            check: None,
+            waiting: false,
+        }
+    }
+}
+
+impl Welcome {
+    /// Où en est la vérification de `address`. Une adresse entière se vérifie
+    /// seule, dès qu'on a fini de la coller ou de l'écrire.
+    fn check(&mut self, address: &str, ctx: &egui::Context) -> Checked {
+        let joining = self.invited || (self.step == Step::Way && self.way == Way::Join);
+        if !joining || self.step == Step::Mic {
+            return Checked::No;
+        }
+        if self.typed.0 != address {
+            self.typed = (address.into(), Instant::now());
+        }
+        if self.check.as_ref().is_some_and(|c| c.address != address) {
+            self.check = None;
+            self.waiting = false;
+        }
+        if self.check.is_none() && plain::complete(address) {
+            let pause = Duration::from_millis(600);
+            let quiet = self.typed.1.elapsed();
+            if quiet >= pause {
+                self.check = Some(Check::start(address, ctx));
+            } else {
+                ctx.request_repaint_after(pause - quiet);
+            }
+        }
+        let state = self.check.as_ref().map_or(Checked::No, Check::state);
+        if matches!(state, Checked::Failed(_)) {
+            self.waiting = false;
+        }
+        state
+    }
+}
+
+/// Mon serveur est-il ouvert aux gens qui viennent d'Internet ?
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Access {
+    /// Oui, ou ce n'est pas mon serveur.
+    Open,
+    /// On cherche encore.
+    Unknown,
+    /// L'opérateur partage l'adresse entre plusieurs abonnés.
+    Shared,
+    /// Le port n'a pas été ouvert sur la box.
+    Closed,
+}
+
+impl Access {
+    fn of(reach: &zogmate_server::host::Reach) -> Self {
+        if reach.shared_address {
+            Self::Shared
+        } else if reach.reachable() {
+            Self::Open
+        } else {
+            Self::Closed
+        }
+    }
+
+    /// Ce qu'il faut savoir avant d'envoyer l'invitation.
+    pub fn warning(self) -> Option<&'static str> {
+        match self {
+            Self::Open | Self::Unknown => None,
+            Self::Shared => Some(tr(
+                "Vos amis ne peuvent pas entrer depuis Internet : votre opérateur partage votre adresse entre plusieurs abonnés. Seules les personnes sur votre réseau peuvent venir.",
+            )),
+            Self::Closed => Some(tr(
+                "Votre box n'a pas ouvert l'accès à votre serveur : vos amis risquent de ne pas pouvoir entrer.",
+            )),
         }
     }
 }
@@ -90,6 +274,11 @@ impl App {
         let Some(w) = &mut self.welcome else { return };
         let first = !std::mem::replace(&mut w.shown, true);
         let (step, way, invited) = (w.step, w.way, w.invited);
+        let address = target(&self.form_server);
+        let checked = w.check(&address, ctx);
+        let waiting = w.waiting;
+        // Avancer vers le micro : tout de suite, ou une fois le serveur vu.
+        let (mut next, mut anyway) = (false, false);
         let mut go: Option<Step> = None;
         let mut pick: Option<Way> = None;
         let mut end = false;
@@ -139,8 +328,12 @@ impl App {
                                         let enter = r.lost_focus()
                                             && ui.input(|i| i.key_pressed(egui::Key::Enter));
                                         ui.add_space(10.0);
-                                        if (big(ui, tr("Continuer"), ok) || enter) && ok {
-                                            go = Some(if invited { Step::Mic } else { Step::Way });
+                                        if invited {
+                                            (next, anyway) =
+                                                ui_check(ui, &address, &checked, waiting, ok);
+                                            next |= enter && ok;
+                                        } else if (big(ui, tr("Continuer"), ok) || enter) && ok {
+                                            go = Some(Step::Way);
                                         }
                                     }
                                     Step::Way => {
@@ -164,7 +357,6 @@ impl App {
                                                     .margin(egui::vec2(12.0, 10.0))
                                                     .desired_width(f32::INFINITY),
                                             );
-                                            let address = plain::find_address(&self.form_server);
                                             if plain::broken_code(&address) {
                                                 form::note(ui, &plain::incomplete_code().text);
                                             }
@@ -172,9 +364,9 @@ impl App {
                                                 && !plain::broken_code(&address);
                                             let enter = r.lost_focus()
                                                 && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                                            if (big(ui, tr("Continuer"), ok) || enter) && ok {
-                                                go = Some(Step::Mic);
-                                            }
+                                            (next, anyway) =
+                                                ui_check(ui, &address, &checked, waiting, ok);
+                                            next |= enter && ok;
                                             ui.add_space(6.0);
                                         }
                                         if choice(
@@ -217,7 +409,17 @@ impl App {
                     self.form_server.clear();
                 }
             }
+            if next && !waiting {
+                w.waiting = true;
+                if matches!(checked, Checked::No | Checked::Failed(_)) {
+                    w.check = Some(Check::start(&address, ctx));
+                }
+            }
+            if anyway || (w.waiting && checked == Checked::Online) {
+                go = Some(Step::Mic);
+            }
             if let Some(step) = go {
+                w.waiting = false;
                 w.step = step;
                 w.shown = false;
             }
@@ -238,14 +440,17 @@ impl App {
         // Le micro se teste aussi plus tard, dans les réglages.
         self.settings.mic_checked = true;
         self.settings.save();
+        // Quel que soit le choix, le serveur proposé plus tard porte ce pseudo.
+        let nick = self.settings.nickname.clone();
+        for h in &mut self.hostings {
+            h.rename_draft(&nick);
+        }
         match w.way {
             Way::Look => {}
             Way::Join if w.invited => self.auto_connect = true,
             Way::Join => self.connect(ctx),
             Way::Host => {
                 let i = self.host_index();
-                let nick = self.settings.nickname.clone();
-                self.hostings[i].rename_draft(&nick);
                 let address = self.hostings[i].local_address();
                 self.start_hosting(i, ctx);
                 self.form_server = address.clone();
@@ -274,12 +479,36 @@ impl App {
         Some(invitation_text(&v.name, &address, password))
     }
 
+    /// Peut-on entrer depuis Internet sur mon serveur, celui où je suis ?
+    pub(super) fn access(&self) -> Access {
+        let run = self
+            .view
+            .as_ref()
+            .and_then(|v| self.hosted_running(&v.address));
+        let Some(run) = run else {
+            return Access::Open;
+        };
+        run.reach
+            .lock()
+            .ok()
+            .and_then(|r| r.as_ref().map(Access::of))
+            .unwrap_or(Access::Unknown)
+    }
+
     /// Copie l'invitation, et dit quoi en faire.
     pub(super) fn copy_invitation(&mut self, ctx: &egui::Context) {
         let Some(text) = self.invitation() else {
             return;
         };
         ctx.copy_text(text);
+        // Quelqu'un est déjà venu : la porte est ouverte, quoi qu'en dise la box.
+        if self.guests() == 0 && matches!(self.access(), Access::Shared | Access::Closed) {
+            self.toast(
+                tr("Invitation copiée, mais vos amis risquent de ne pas pouvoir entrer depuis Internet."),
+                true,
+            );
+            return;
+        }
         self.toast(
             tr("Invitation copiée. Collez-la dans un message à vos amis."),
             false,
@@ -476,6 +705,24 @@ fn choice(ui: &mut egui::Ui, icon: &str, title: &str, hint: &str, on: bool) -> b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn who_can_come_in() {
+        use zogmate_server::host::Reach;
+        let mut r = Reach::default();
+        assert_eq!(Access::of(&r), Access::Open);
+        r.behind_box = true;
+        assert_eq!(Access::of(&r), Access::Closed);
+        r.shared_address = true;
+        assert_eq!(Access::of(&r), Access::Shared);
+        assert!(Access::Shared.warning().is_some() && Access::Unknown.warning().is_none());
+    }
+
+    #[test]
+    fn target_of_a_message_link() {
+        assert_eq!(target("zogmate://a.fr/m/ab12-7"), "a.fr");
+        assert_eq!(target(" 82.64.1.2 "), "82.64.1.2");
+    }
 
     /// L'invitation copiée se recolle telle quelle dans le champ d'adresse.
     #[test]

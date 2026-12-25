@@ -77,6 +77,13 @@ fn dir_for(number: u32) -> PathBuf {
     }
 }
 
+fn default_name(nickname: &str) -> String {
+    match nickname.trim() {
+        "" => tr("Mon serveur").into(),
+        nick => tf!("Serveur de {}", nick),
+    }
+}
+
 impl Hosting {
     /// Les serveurs hébergés sur ce PC, chacun dans son dossier. Sans aucun
     /// serveur, un brouillon (enregistré au premier démarrage).
@@ -129,7 +136,7 @@ impl Hosting {
     /// Serveur pas encore enregistré : canaux de départ dans la langue de
     /// l'interface.
     fn draft(dir: PathBuf, nickname: &str, port: u16, rank: usize) -> Self {
-        let mut name = tf!("Serveur de {}", nickname.trim());
+        let mut name = default_name(nickname);
         if rank > 1 {
             name = format!("{name} {rank}");
         }
@@ -155,11 +162,11 @@ impl Hosting {
         }
     }
 
-    /// Au premier lancement, le brouillon porte encore le nom d'utilisateur de
-    /// l'ordinateur : il prend le pseudo choisi.
+    /// Au premier lancement, le brouillon est créé avant que le pseudo ne soit
+    /// choisi : il le prend ensuite.
     pub fn rename_draft(&mut self, nickname: &str) {
         if !self.cfg_path.exists() {
-            self.cfg.name = tf!("Serveur de {}", nickname.trim());
+            self.cfg.name = default_name(nickname);
         }
     }
 

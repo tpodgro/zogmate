@@ -236,13 +236,10 @@ pub struct Blocked {
 
 impl Default for Settings {
     fn default() -> Self {
-        let nickname = std::env::var("USERNAME")
-            .or_else(|_| std::env::var("USER"))
-            .ok()
-            .filter(|n| !n.is_empty() && n != "root")
-            .unwrap_or_else(|| "Zoggeur".into());
         Self {
-            nickname,
+            // Jamais le nom du compte de l'ordinateur : c'est souvent le vrai
+            // nom de la personne, et tout le monde le verrait.
+            nickname: String::new(),
             servers: Vec::new(),
             mode: TransmitMode::Vad,
             vad_db: -45,
