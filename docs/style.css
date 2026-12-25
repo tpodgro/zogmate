@@ -153,14 +153,15 @@ details p { padding: 0 22px 20px; max-width: 72ch; }
 .shot figcaption { padding: 16px 22px; color: var(--texte); }
 
 table { width: 100%; margin-top: 44px; border-collapse: separate; border-spacing: 0; font-size: 19px; }
-th, td { padding: 20px 26px; text-align: left; vertical-align: top; }
+th, td { padding: 20px 22px; text-align: left; vertical-align: top; }
 tbody th { padding-left: 0; font-weight: 500; }
 thead th { color: var(--fort); font-size: 22px; font-weight: 900; }
 tbody tr > * { border-top: 2px solid var(--surface); }
-tr > :nth-child(2) { width: 36%; background: var(--orange); border-color: #e84421; color: #141518; font-weight: 700; }
+tr > :nth-child(2) { width: 27%; background: var(--orange); border-color: #e84421; color: #141518; font-weight: 700; }
 thead th:nth-child(2) { border-radius: 22px 22px 0 0; }
 tbody tr:last-child td:nth-child(2) { border-radius: 0 0 22px 22px; }
-.source { margin-top: 24px; max-width: 76ch; color: var(--discret); font-size: 15px; }
+.licence { margin-top: 40px; max-width: 46ch; color: var(--fort); font-size: clamp(20px, 1.8vw, 24px); font-weight: 500; line-height: 1.4; }
+.source { margin-top: 20px; max-width: 76ch; color: var(--discret); font-size: 15px; }
 
 
 .dl-wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 32px 72px; align-items: end; }
@@ -206,9 +207,19 @@ footer { padding: 72px 0 40px; }
 @media (max-width: 600px) {
   .wrap, .narrow { width: calc(100% - 40px); }
   .cta .btn { width: 100%; }
-  table { font-size: 15px; }
-  th, td { padding: 14px 10px; }
-  thead th { font-size: 16px; }
+  /* Trois colonnes, et l'intitulé de chaque ligne au-dessus d'elles. */
+  table, thead, tbody { display: block; }
+  tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  table { font-size: 15px; line-height: 1.35; }
+  th, td { padding: 12px 10px; overflow-wrap: break-word; }
+  thead td { display: none; }
+  thead th { font-size: 16px; align-self: end; }
+  thead tr > :first-of-type, thead th:first-of-type { background: var(--orange); color: #141518; align-self: stretch; }
+  thead th:nth-child(2) { border-radius: 16px 16px 0 0; }
+  tr > :nth-child(2) { width: auto; }
+  tbody th { grid-column: 1 / -1; padding: 14px 0 6px; color: var(--discret); font-size: 14px; }
+  tbody tr > td { border-top: 0; }
+  tbody tr > td:nth-child(2) { border-radius: 12px !important; }
   .cles span { width: 100%; }
   .gestes li, .message { padding: 24px; }
   .rangs .vue { min-height: 150px; }
