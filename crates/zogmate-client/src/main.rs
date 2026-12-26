@@ -733,7 +733,7 @@ impl App {
         let my_identity = net::load_or_create_identity(&net::config_dir())
             .map(|(cert, _)| zogmate_proto::identity_of(&cert))
             .unwrap_or_default();
-        let overlay = overlay::Overlay::new(controls.clone(), &settings.overlay);
+        let overlay = overlay::Overlay::new(controls.clone(), &settings.overlay, &settings.obs);
         let keys = keys::Keys::start(
             controls.clone(),
             overlay.clone(),
