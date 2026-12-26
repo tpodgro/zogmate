@@ -44,6 +44,12 @@ pub struct Extras {
     pub react_for: Option<u64>,
 }
 
+impl Extras {
+    pub fn poked(&self) -> bool {
+        self.poke.is_some()
+    }
+}
+
 /// Dossier des fichiers créés pour un collage (vidé à chaque démarrage).
 fn paste_dir() -> PathBuf {
     net::config_dir().join("cache").join("collage")

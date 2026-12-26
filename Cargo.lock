@@ -5760,6 +5760,7 @@ dependencies = [
  "openh264",
  "openh264-sys2",
  "quinn",
+ "raw-window-handle",
  "rcgen",
  "rfd",
  "ringbuf",

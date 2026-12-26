@@ -302,6 +302,9 @@ complémentaires* puis *Exécuter quand même*.
 - **Raccourcis clavier** (Réglages, « Raccourcis ») : couper le micro ou le son,
   partager l'écran, régler le volume, afficher ou réduire la fenêtre. Une touche ou
   deux ensemble, même en jeu sous Windows.
+- **Près de l'horloge** (Windows) : la croix ne ferme pas Zogmate, elle le range à
+  côté de l'horloge, et ta voix ou ton serveur restent en marche. Un clic sur
+  l'icône le rouvre, un clic droit permet de chercher une mise à jour ou de quitter.
 - **Sons discrets** : pas de son de notification quand tu as coupé le son, quand tu
   partages ton écran, ou quand une autre application est en plein écran (Windows).
   Trois interrupteurs dans Réglages, « Sons ».

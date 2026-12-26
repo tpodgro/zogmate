@@ -195,6 +195,8 @@ pub struct Settings {
     pub auto_update: bool,
     /// Version que cet appareil a déjà tenté d'installer tout seul.
     pub update_tried: String,
+    /// On a déjà dit que la croix range Zogmate près de l'horloge.
+    pub tray_told: bool,
     /// Dernière modification des réglages partagés (secondes Unix).
     pub account_updated: u64,
     /// Dossiers de serveurs de la barre de gauche.
@@ -352,6 +354,7 @@ impl Default for Settings {
             check_updates: true,
             auto_update: true,
             update_tried: String::new(),
+            tray_told: false,
             account_updated: 0,
             folders: Vec::new(),
             recent_emojis: Vec::new(),
@@ -491,6 +494,7 @@ impl Settings {
         s.sync_devices = false;
         s.account_updated = 0;
         s.update_tried.clear();
+        s.tray_told = d.tray_told;
         s.language = d.language;
         s.servers.retain(|b| !b.hosted);
         // « Vu pour la dernière fois » change sans cesse : chaque appareil
@@ -544,6 +548,7 @@ impl Settings {
         r.sync_devices = self.sync_devices;
         r.account_updated = self.account_updated;
         r.update_tried = self.update_tried.clone();
+        r.tray_told = self.tray_told;
         let mut servers: Vec<Bookmark> =
             self.servers.iter().filter(|b| b.hosted).cloned().collect();
         servers.extend(r.servers.into_iter().filter(|b| !b.hosted));

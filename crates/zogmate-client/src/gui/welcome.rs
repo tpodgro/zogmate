@@ -837,14 +837,28 @@ impl App {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
-    /// La croix de la fenêtre arrêterait le serveur que j'héberge : on
-    /// prévient d'abord, s'il y a du monde.
+    /// Ferme pour de bon. Ça arrêterait le serveur que j'héberge : on prévient
+    /// d'abord, s'il y a du monde.
+    pub(super) fn quit(&mut self, ctx: &egui::Context) {
+        if self.guests() == 0 {
+            self.close_now(ctx);
+            return;
+        }
+        self.come_forward(ctx);
+        self.close_ask = true;
+    }
+
+    /// La croix range la fenêtre près de l'horloge. Sans icône où la ranger,
+    /// elle ferme.
     pub(super) fn close_tick(&mut self, ctx: &egui::Context) {
-        if ctx.input(|i| i.viewport().close_requested()) && !self.closing && self.guests() > 0 {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            self.close_ask = true;
+        if ctx.input(|i| i.viewport().close_requested()) && !self.closing {
+            if self.tray.shown() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.put_away(ctx);
+            } else if self.guests() > 0 {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.quit(ctx);
+            }
         }
         if !self.close_ask {
             return;
@@ -877,7 +891,7 @@ impl App {
         }
         if keep {
             self.close_ask = false;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            self.put_away(ctx);
         }
         if close {
             self.close_ask = false;
