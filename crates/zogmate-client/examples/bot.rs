@@ -148,9 +148,13 @@ fn main() {
                 if flag("--share-voices") {
                     s.msg(ClientMsg::ShareVoices(true));
                 }
-                if flag("--share") {
+                if flag("--share") || flag("--share-screen") {
                     s.send(Command::StartShare(ShareOptions {
-                        source: zogmate_client::screen::Source::Pattern,
+                        source: if flag("--share-screen") {
+                            zogmate_client::screen::Source::Primary
+                        } else {
+                            zogmate_client::screen::Source::Pattern
+                        },
                         camera: flag("--camera").then(|| CameraOptions {
                             id: camera::list().first().map_or(0, |c| c.id),
                             place: if flag("--camera-apart") {
