@@ -213,15 +213,20 @@ fn first_name(first: First) -> &'static str {
     }
 }
 
-/// L'annonce d'un gain, en bas de la fenêtre.
-pub fn ui_gains(ui: &mut egui::Ui, coin: &egui::TextureHandle, gains: &[(u32, &str)]) {
+/// L'annonce d'un gain, en bas de la fenêtre, avec une croix : un clic l'enlève.
+/// Rend la place qu'elle prend.
+pub fn ui_gains(
+    ui: &mut egui::Ui,
+    coin: &egui::TextureHandle,
+    gains: &[(u32, &str)],
+) -> egui::Rect {
     let p = pal();
     let frame = egui::Frame::new()
         .fill(theme::floating())
         .corner_radius(18)
         .shadow(theme::shadow())
         .inner_margin(egui::Margin::symmetric(16, 12));
-    frame.show(ui, |ui| {
+    let shown = frame.show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
             let (at, _) = ui.allocate_exact_size(egui::Vec2::splat(38.0), egui::Sense::hover());
@@ -239,8 +244,16 @@ pub fn ui_gains(ui: &mut egui::Ui, coin: &egui::TextureHandle, gains: &[(u32, &s
                     ui.label(RichText::new(line).color(p.text).size(14.0));
                 }
             });
+            ui.add_space(6.0);
+            let size = egui::Vec2::splat(12.0);
+            let (at, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let (at, ink) = (at.shrink(1.5), egui::Stroke::new(1.5_f32, p.dim));
+            let line = |from, to| ui.painter().line_segment([from, to], ink);
+            line(at.left_top(), at.right_bottom());
+            line(at.right_top(), at.left_bottom());
         });
     });
+    shown.response.rect
 }
 
 /// Une pièce et un nombre, posés à cet endroit.
