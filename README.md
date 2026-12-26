@@ -96,7 +96,7 @@ complémentaires* puis *Exécuter quand même*.
 <details>
 <summary><b>La voix</b></summary>
 
-- **Voix** : Opus 48 kHz, suppression de bruit, détection de la voix ou
+- **Voix** : Opus 48 kHz à 64 kbit/s, suppression de bruit, détection de la voix ou
   « appuyer pour parler » (touche globale sous Windows), volume par personne
   gardé d'une connexion à l'autre, et volume général de toutes les voix.
 - **Activation vocale hybride** : le micro s'ouvre quand on reconnaît une voix et

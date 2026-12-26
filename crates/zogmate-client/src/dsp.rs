@@ -174,8 +174,9 @@ impl Leveler {
     const MEMORY: f32 = 300.0;
     /// Changement maximal par trame, en décibels.
     const STEP: f32 = 0.3;
-    /// Un éclat de voix ne dépasse pas ce niveau.
-    const CEILING: f32 = 0.45;
+    /// Un éclat de voix ne dépasse pas ce niveau. Assez haut pour ne pas raboter
+    /// chaque syllabe un peu forte, ce qui s'entend comme une saturation.
+    const CEILING: f32 = 0.8;
 
     pub fn process(&mut self, frame: &mut [f32], even: bool) {
         let mean = frame.iter().map(|s| s * s).sum::<f32>() / frame.len() as f32;

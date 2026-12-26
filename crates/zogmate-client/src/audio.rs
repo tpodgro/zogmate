@@ -826,7 +826,7 @@ pub fn play_standalone(device: Option<String>, data: Arc<[f32]>, volume: f32) {
             while i < total {
                 while i < total {
                     let s = data[((i as f64 * step) as usize).min(data.len() - 1)];
-                    if !prod.push(&[s * volume.clamp(0.0, 1.5)], 1) {
+                    if !prod.push(&[s * volume.clamp(0.0, 1.5) * LEVEL], 1) {
                         break;
                     }
                     i += 1;
@@ -1275,6 +1275,11 @@ fn raise_priority() {
 /// sonore, et couvrirait les voix s'il était joué tel quel.
 const SHARE_LEVEL: f32 = 0.5;
 
+/// Tout ce qu'on entend à 100 %, voix, partages et notifications : 6 dB sous le
+/// mélange. Plus haut, Zogmate couvre le jeu ou la musique d'à côté ; 200 % rend
+/// le volume d'avant.
+pub(crate) const LEVEL: f32 = 0.5;
+
 /// Table de mixage. Les voix et les partages ont chacun leur limiteur : une
 /// explosion dans un jeu partagé ne fait pas baisser ceux qui parlent.
 #[derive(Default)]
@@ -1287,7 +1292,7 @@ struct Desk {
 impl Desk {
     /// Réunit les voix (mono, au centre) et les partages (stéréo) dans `shares`.
     fn blend(&mut self, voices: &mut [f32], shares: &mut [f32]) {
-        self.voices.hold(voices, 0.6);
+        self.voices.hold(voices, 0.9);
         self.shares.hold_stereo(shares, 0.35);
         for (v, sides) in voices.iter().zip(shares.chunks_mut(2)) {
             sides.iter_mut().for_each(|s| *s += v);
@@ -1442,6 +1447,7 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
         last_gain = gain;
         // Les notifications restent audibles même son coupé, comme sur Discord.
         controls.mix_sfx(&mut mix);
+        mix.iter_mut().for_each(|s| *s *= LEVEL);
         desk.out.hold_stereo(&mut mix, Limiter::CEILING);
         for (m, sides) in mono.iter_mut().zip(mix.chunks(2)) {
             *m = (sides[0] + sides[1]) / 2.0;

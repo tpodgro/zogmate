@@ -648,13 +648,8 @@ impl App {
                     let slider = egui::Slider::new(&mut s.duck_db, 3..=30).suffix(tr(" dB"));
                     changed.any |= form::slide(ui, tr("De combien"), "", slider);
                 }
-                let rates = [
-                    (24_000, "24"),
-                    (48_000, "48"),
-                    (64_000, "64"),
-                    (96_000, "96"),
-                ];
-                let hint = tr("En kbit/s. 48 convient à la voix, 96 à la musique");
+                let rates = [(24_000, "24"), (64_000, "64"), (96_000, "96")];
+                let hint = tr("En kbit/s. 64 convient à la voix, 96 à la musique");
                 let label = tr("Qualité de la voix");
                 changed.any |= form::pick(ui, label, hint, &mut s.bitrate, &rates);
             });
