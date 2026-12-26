@@ -1,6 +1,6 @@
 //! Les Sparks : ce que je gagne, ce que je débloque, et ce que les autres ont
-//! vraiment débloqué. Tout le monde en gagne : le registre est contacté dès que
-//! l'accueil est passé.
+//! vraiment débloqué. Le registre est contacté dès que l'accueil est passé, sauf
+//! si je refuse les Sparks dans les réglages.
 
 use super::form::{self, Btn};
 use super::i18n::tr;
@@ -117,6 +117,8 @@ pub struct Sparks {
     beat: Option<Instant>,
     opened: Option<Instant>,
     asked: HashSet<First>,
+    /// J'ai cliqué pour effacer mon compte, il reste à confirmer.
+    erasing: bool,
     /// Une demande faite d'un clic attend sa réponse.
     busy: bool,
     pub message: Option<(String, bool)>,
@@ -395,7 +397,7 @@ impl App {
         }
         // Une tenue choisie avant les Sparks perd ce qui n'est pas à moi, une
         // fois qu'on en est sûr.
-        if self.sparks.fresh {
+        if self.sparks.fresh || self.settings.sparks_off {
             let mine = earned(&self.settings.skin, |s, i| self.owns(s.into(), i));
             if mine != self.settings.skin {
                 self.settings.skin = mine;
@@ -404,7 +406,7 @@ impl App {
             }
         }
         // Pendant l'accueil, on peut encore récupérer un compte existant.
-        if self.welcome.is_some() {
+        if self.welcome.is_some() || self.settings.sparks_off {
             return;
         }
         let due = |t: Option<Instant>, every| t.is_none_or(|t: Instant| t.elapsed() >= every);
@@ -435,13 +437,21 @@ impl App {
     fn sparks_answer(&mut self, key: &[u8], action: Action, reply: Result<Answer, String>) {
         let clicked = matches!(
             action,
-            Action::Buy(_) | Action::Pack(_) | Action::Redeem(_) | Action::Sponsor(_)
+            Action::Buy(_)
+                | Action::Pack(_)
+                | Action::Redeem(_)
+                | Action::Sponsor(_)
+                | Action::Erase
         );
         if clicked || action == Action::Open {
             self.sparks.busy = false;
         }
         let answer = match reply {
             Ok(answer) => answer,
+            Err(code) if action == Action::Erase && code == "not_opened" => {
+                self.sparks_erased();
+                return;
+            }
             Err(code) => {
                 if code == "not_opened" && !clicked {
                     self.sparks.state = None;
@@ -473,6 +483,15 @@ impl App {
         if clicked || action == Action::Open {
             self.sparks.message = None;
         }
+        if action == Action::Erase {
+            // Ce reçu vide remplace l'ancien sur les serveurs.
+            self.sparks.owned = Some(owned);
+            self.settings.sparks_receipt = Some(answer.receipt);
+            self.sparks_erased();
+            self.send_proof();
+            return;
+        }
+        self.settings.sparks_erased = false;
         match &action {
             Action::Redeem(_) => {
                 self.sparks.gift.clear();
@@ -501,6 +520,24 @@ impl App {
             self.settings.skin_set = true;
             self.profile.look_changed = Some(Instant::now());
         }
+    }
+
+    /// Mon compte n'existe plus : ne pas en rouvrir un sans moi.
+    fn sparks_erased(&mut self) {
+        self.refuse_sparks(true);
+        self.settings.sparks_erased = true;
+        self.settings.save();
+        self.toast(tr("Ton compte Sparks est effacé."), false);
+    }
+
+    fn refuse_sparks(&mut self, off: bool) {
+        self.settings.sparks_off = off;
+        self.settings.save();
+        self.sparks.message = None;
+        self.sparks.opened = None;
+        self.sparks.state = None;
+        self.sparks.asked.clear();
+        self.sparks.erasing = false;
     }
 
     /// Annonce des gains. Ceux qui arrivent ensemble tiennent dans une seule bulle.
@@ -608,7 +645,9 @@ impl App {
         let trying = trying.and_then(|t| Some((t, self.trying_price(t)?)));
         let coin = self.coin();
         let p = pal();
-        let balance = self.sparks.state.as_ref().map(|s| s.balance);
+        let on = !self.settings.sparks_off;
+        let state = self.sparks.state.as_ref().filter(|_| on);
+        let balance = state.map(|s| s.balance);
         let (mut buy, mut leave) = (false, false);
         let frame = egui::Frame::new()
             .fill(p.panel)
@@ -632,6 +671,9 @@ impl App {
                         _ if !live => {
                             tr("Les Sparks arrivent bientôt. En attendant, essaie les objets.")
                                 .to_string()
+                        }
+                        _ if !on => {
+                            tr("Pour en gagner, réactive-les dans Réglages, Sparks.").to_string()
                         }
                         (_, None) => tr("Je demande ton solde…").to_string(),
                         (None, _) => tr("Clique sur un objet pour l'essayer.").to_string(),
@@ -690,7 +732,8 @@ impl App {
         let coin = big
             .get_or_insert_with(|| picture(ctx, "sparks-grand", bytes))
             .clone();
-        let state = self.sparks.state.clone();
+        let on = !self.settings.sparks_off;
+        let state = self.sparks.state.clone().filter(|_| on);
         let all = self.sparks.owned.as_ref().is_some_and(|o| o.all);
         ui.horizontal(|ui| {
             let size = egui::Vec2::splat(72.0);
@@ -704,10 +747,14 @@ impl App {
                         tf!("{} Sparks", s.balance),
                         tf!("{} sur {} aujourd'hui", s.today, rules::DAILY),
                     ),
-                    None => (
-                        "Sparks".to_string(),
-                        tr("Je demande ton solde…").to_string(),
-                    ),
+                    None => {
+                        let hint = if on {
+                            tr("Je demande ton solde…")
+                        } else {
+                            tr("Ils débloquent les objets de ta flamme.")
+                        };
+                        ("Sparks".to_string(), hint.to_string())
+                    }
                 };
                 ui.label(theme::bold(&title, 22.0));
                 form::note(ui, &hint);
@@ -716,12 +763,16 @@ impl App {
         if state.is_none() {
             self.ui_sparks_message(ui);
         }
-        form::note(
-            ui,
-            tr(
-                "Pour compter tes Sparks, Zogmate envoie à son registre l'identité de ton compte, tes minutes de vocal à plusieurs et tes parrainages. Jamais tes messages, ta voix, ni le nom des serveurs.",
-            ),
-        );
+        let mut now = on;
+        form::group(ui, "", |ui| {
+            let hint = tr(
+                "Pour les compter, Zogmate envoie à son registre l'identité de ton compte, tes minutes de vocal à plusieurs et tes parrainages. Jamais tes messages, ta voix, ni le nom des serveurs.",
+            );
+            form::toggle(ui, &mut now, tr("Gagner des Sparks"), hint);
+        });
+        if now != on {
+            self.refuse_sparks(!now);
+        }
         if all {
             form::note(ui, tr("Tous les objets sont à toi, ceux à venir aussi."));
         }
@@ -772,10 +823,44 @@ impl App {
                 });
             }
         });
-        let Some(state) = state else { return };
-        self.ui_sponsor(ui, &state);
-        self.ui_gift(ui, &state);
-        self.ui_sparks_message(ui);
+        if let Some(state) = state {
+            self.ui_sponsor(ui, &state);
+            self.ui_gift(ui, &state);
+            self.ui_sparks_message(ui);
+        }
+        self.ui_erase(ui);
+    }
+
+    /// Effacer mon compte, en deux clics. Possible aussi quand je les refuse.
+    fn ui_erase(&mut self, ui: &mut egui::Ui) {
+        if self.settings.sparks_erased || self.settings.sparks_receipt.is_none() {
+            return;
+        }
+        let ready = !self.sparks.busy;
+        let mut send = false;
+        let erasing = &mut self.sparks.erasing;
+        form::group(ui, tr("Tes données"), |ui| {
+            let hint = if *erasing {
+                tr("Ton solde et tes objets seront perdus pour de bon.")
+            } else {
+                tr("Le registre oublie ton solde, tes objets et tes parrainages.")
+            };
+            form::row(ui, tr("Effacer ton compte Sparks"), hint, 260.0, |ui| {
+                if !*erasing {
+                    *erasing = Btn::plain(tr("Effacer")).small().show(ui);
+                    return;
+                }
+                // Annuler prend la place du premier bouton : un double clic n'efface rien.
+                if Btn::quiet(tr("Annuler")).small().show(ui) {
+                    *erasing = false;
+                }
+                let button = Btn::danger(tr("Tout effacer")).enabled(ready);
+                send = button.small().show(ui);
+            });
+        });
+        if send {
+            self.click_sparks(Action::Erase);
+        }
     }
 
     fn ui_sponsor(&mut self, ui: &mut egui::Ui, state: &State) {

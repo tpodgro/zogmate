@@ -69,7 +69,8 @@ pour compter tes Sparks (voir plus bas) et faire ce que tu lui demandes :
   sur son ordinateur ou dans son navigateur. Le serveur transmet ce choix sans le
   retenir. Si l'un de vous arrête, les copies sont effacées des deux côtés, dès que
   l'autre est connecté. Un message éphémère n'est jamais sauvegardé.
-- **Sparks** : pour les compter, l'application envoie au registre de Zogmate, dès
+- **Sparks** (tu peux les refuser dans Réglages, Sparks) : pour les compter,
+  l'application envoie au registre de Zogmate, dès
   que l'accueil est terminé, ta clé publique d'identité, une
   nouvelle par minute passée en vocal à plusieurs (avec une empreinte du salon, qui
   change chaque jour et ne donne pas son nom), le fait que ton écran partagé soit
@@ -81,6 +82,11 @@ pour compter tes Sparks (voir plus bas) et faire ce que tu lui demandes :
   L'administrateur du registre peut retrouver un compte par son tag ou son code de
   parrainage, voir son solde, ses objets et les codes cadeaux utilisés, et les
   corriger. Il ne voit ni ton pseudo, ni quand ou avec qui tu parles.
+  Refuser les Sparks arrête les envois et garde tes objets. Au même endroit, tu peux
+  effacer ton compte Sparks : le registre retire aussitôt ton identité, ton solde,
+  tes objets, tes parrainages et tes codes. Il reste dans ses sauvegardes, gardées
+  trente jours. Si l'administrateur a corrigé ton compte, ton tag reste dans son
+  journal. Les serveurs oublient tes objets à ta prochaine connexion.
 - **Signaler un problème** : l'application tient un petit journal technique
   (`zogmate.log`, à côté de tes réglages) et la page web en garde un en mémoire. Le
   rapport est préparé sur ton appareil, sans message, adresse IP ni mot de passe, et
