@@ -21,6 +21,7 @@ pub mod screen;
 pub mod session;
 pub mod share_audio;
 pub mod sounds;
+mod tone;
 pub mod tts;
 pub mod update;
 pub mod video;
