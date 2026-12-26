@@ -88,6 +88,8 @@ struct DragTile(ClientId);
 pub struct Stage {
     /// Ordre d'affichage des partages regardés.
     order: Vec<ClientId>,
+    /// Couleur moyenne des dernières images reçues.
+    light: Option<[f32; 3]>,
     /// Poids de chaque tuile (largeur en colonnes, hauteur en lignes).
     weights: HashMap<ClientId, f32>,
     /// Part de la largeur donnée au partage principal en mode Focus.
@@ -161,6 +163,7 @@ impl Default for Stage {
     fn default() -> Self {
         Self {
             order: Vec::new(),
+            light: None,
             weights: HashMap::new(),
             focus_split: 0.76,
             solo: None,
@@ -748,6 +751,9 @@ impl App {
         let Some((size, pixels)) = view.part(is_camera(id)) else {
             return;
         };
+        let light = super::stand::mean(&pixels);
+        let old = self.stage.light.unwrap_or(light);
+        self.stage.light = Some(std::array::from_fn(|i| old[i] + (light[i] - old[i]) * 0.12));
         let img = egui::ColorImage::from_rgba_premultiplied(size, &pixels);
         match self.textures.get_mut(&id) {
             Some((tex, ver)) => {
@@ -910,20 +916,15 @@ impl App {
     /// Le lobby est à l'écran : ni un tchat au centre, ni le panneau qui prend
     /// toute la place d'une fenêtre étroite.
     fn scene_visible(&self) -> bool {
-        self.lobby_open() && !(self.narrow && self.side_open())
+        self.lobby_open() && (self.whole || !(self.narrow && self.side_open()))
     }
 
-    /// L'écran du lobby : les partages que je regarde, et ceux que je peux
-    /// regarder. `room` est la place libre au-dessus de la bande. Renvoie le
-    /// milieu de l'écran quand on y regarde quelque chose.
-    pub(super) fn ui_scene_screen(
-        &mut self,
-        ui: &mut egui::Ui,
-        room: egui::Rect,
-    ) -> Option<egui::Pos2> {
-        let v = self.view.as_ref()?;
+    /// Les partages montrés sur l'écran du lobby, puis ceux qu'on m'y propose.
+    fn scene_shares(&self) -> (Vec<ClientId>, Vec<(ClientId, String)>) {
+        let Some(v) = &self.view else {
+            return Default::default();
+        };
         let mine = v.my_channel();
-        let here = self.stage_in_scene();
         let mut waiting: Vec<(ClientId, String)> = v
             .clients
             .values()
@@ -932,60 +933,49 @@ impl App {
             .map(|c| (c.id, c.nickname.clone()))
             .collect();
         waiting.sort_unstable();
-        let shown: Vec<ClientId> = match (here, self.stage.solo) {
+        let shown = match (self.stage_in_scene(), self.stage.solo) {
             (false, _) => Vec::new(),
             (true, Some(id)) => vec![id],
             (true, None) => self.stage.order.clone(),
         };
+        (shown, waiting)
+    }
+
+    /// Forme de l'écran du lobby, et s'il montre quelque chose ; rien quand
+    /// personne ne partage.
+    pub(super) fn scene_screen_shape(&self) -> Option<(f32, bool)> {
+        let (shown, waiting) = self.scene_shares();
         if shown.is_empty() && waiting.is_empty() {
             return None;
         }
-        // Pas la place d'un écran au-dessus des flammes : un bouton suffit.
-        if shown.is_empty() && room.height() < 120.0 {
-            let size = egui::vec2(150.0, 34.0);
-            for (i, (id, name)) in waiting.iter().take(2).enumerate() {
-                let at = room.right_top() - egui::vec2(size.x, -(i as f32) * (size.y + 6.0));
-                if self.waiting_tile(ui, egui::Rect::from_min_size(at, size), *id, name) {
-                    self.apply(super::Action::Watch(*id));
-                }
-            }
-            return None;
-        }
-        for id in &shown {
-            self.refresh_texture(ui.ctx(), *id);
-        }
-        // Tant qu'on ne regarde rien, l'écran reste petit et laisse le décor.
-        let grown = !shown.is_empty();
-        let grow = ui.id().with("ecran-lobby");
-        let grow = ui.ctx().animate_bool_with_time(grow, grown, 0.25);
         // Un partage seul donne sa forme à l'écran.
         let ratio = match shown.as_slice() {
             [one] => self.textures.get(one).map(|(t, _)| t.size_vec2()),
             _ => None,
         };
         let ratio = ratio.map_or(16.0 / 9.0, |s| (s.x / s.y.max(1.0)).clamp(0.6, 3.6));
-        let width = room.width().min(room.height() * ratio);
-        let size = egui::vec2(width, width / ratio) * egui::lerp(0.62..=1.0, grow);
-        let middle = egui::pos2(room.center().x, room.bottom() - size.y / 2.0);
-        let screen = egui::Rect::from_center_size(middle, size);
+        Some((ratio, !shown.is_empty()))
+    }
 
-        // Le cadre, son ombre, et la lumière que l'écran jette autour de lui.
-        let painter = ui.painter().clone();
-        let bezel = screen.expand(6.0);
-        let shade = |blur: u8, spread: u8, y: i8, color: Color32| egui::epaint::Shadow {
-            offset: [0, y],
-            blur,
-            spread,
-            color,
-        };
-        let light = Color32::from_rgba_unmultiplied(0xb8, 0xcc, 0xff, (46.0 * grow) as u8);
-        painter.add(shade(70, 10, 0, light).as_shape(bezel, 20));
-        let dark = Color32::from_black_alpha(130);
-        painter.add(shade(22, 0, 8, dark).as_shape(bezel, 20));
-        painter.rect_filled(bezel, 20.0, Color32::from_rgb(0x1b, 0x1c, 0x21));
-        let edge = egui::Stroke::new(1.0_f32, Color32::from_white_alpha(34));
-        painter.rect_stroke(bezel, 20.0, edge, egui::StrokeKind::Inside);
+    /// Couleur de la lumière que l'image jette autour d'elle.
+    pub(super) fn scene_light(&self) -> Color32 {
+        super::stand::glare(self.stage.light.unwrap_or([150.0, 165.0, 210.0]))
+    }
 
+    /// L'écran du lobby : les partages que je regarde, et ceux que je peux
+    /// regarder. Son cadre est déjà peint ; `full` est sa plus grande largeur.
+    /// Renvoie son milieu quand on y regarde quelque chose.
+    pub(super) fn ui_scene_screen(
+        &mut self,
+        ui: &mut egui::Ui,
+        screen: egui::Rect,
+        full: f32,
+    ) -> Option<egui::Pos2> {
+        let (shown, waiting) = self.scene_shares();
+        for id in &shown {
+            self.refresh_texture(ui.ctx(), *id);
+        }
+        let frame = screen.expand(super::stand::FRAME);
         if shown.is_empty() {
             let weights = vec![1.0; waiting.len()];
             let rects = tile_rects(Layout::Grid, screen, &weights, 0.5, 8.0);
@@ -1016,10 +1006,30 @@ impl App {
             let act = self.stage_tile(ui, rect, *id, &name, side);
             self.tile_act(ui.ctx(), *id, act);
         }
-        if ui.rect_contains_pointer(bezel) {
+        let over = ui.rect_contains_pointer(frame);
+        if over {
             self.scene_tools(ui, screen, &waiting);
         }
-        Some(middle)
+        let tip = tr("Tire un coin pour changer la taille, double-clique pour la remettre");
+        if let Some((size, done)) = super::stand::corners(ui, screen, full, over, tip) {
+            self.settings.screen_size = size;
+            if done {
+                self.settings.save();
+            }
+        }
+        Some(screen.center())
+    }
+
+    /// Pas la place d'un écran au-dessus des flammes : un bouton suffit.
+    pub(super) fn ui_scene_buttons(&mut self, ui: &mut egui::Ui, room: egui::Rect) {
+        let (_, waiting) = self.scene_shares();
+        let size = egui::vec2(150.0, 34.0);
+        for (i, (id, name)) in waiting.iter().take(2).enumerate() {
+            let at = room.right_top() - egui::vec2(size.x, -(i as f32) * (size.y + 6.0));
+            if self.waiting_tile(ui, egui::Rect::from_min_size(at, size), *id, name) {
+                self.apply(super::Action::Watch(*id));
+            }
+        }
     }
 
     /// Un partage qu'on ne regarde pas encore : qui partage, et de quoi le
@@ -1735,7 +1745,8 @@ impl App {
             || is_twitch(id) && self.twitch_tiles().contains(&id);
         let leave = |app: &mut Self| {
             app.stage.fullscreen = None;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+            // Ouvert depuis le lobby en plein écran, on y revient.
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(app.whole));
         };
         // Une webcam coupée ou jointe à l'écran n'a plus de tuile.
         if !watching || (is_camera(id) && self.cameras_apart(&[owner(id)]).is_empty()) {
@@ -1743,7 +1754,8 @@ impl App {
             return false;
         }
         let name = self.tile_name(id);
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        // La touche ne sert qu'une fois : le lobby peut rester en plein écran.
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             leave(self);
             return false;
         }
@@ -2154,10 +2166,7 @@ impl App {
             }
             // Garder les derniers instants dans une vidéo.
             if clip {
-                let tip = tf!(
-                    "Clip : garder les {} dernières secondes (clic droit : durée)",
-                    self.settings.clip_seconds
-                );
+                let tip = tr("Créer un clip des 90 dernières secondes");
                 let b = egui::Button::new(glyph(icons::MOVIE))
                     .corner_radius(18)
                     .min_size(egui::Vec2::splat(36.0));

@@ -195,6 +195,66 @@ impl Typing {
     }
 }
 
+/// Un cri aigu : RNNoise le prend pour du bruit, l'efface et ferme le micro.
+/// Il est pourtant fort, et sa vibration se répète, ce que ne fait pas un choc.
+struct Shout {
+    /// Les 40 dernières millisecondes, à 8 kHz.
+    past: [f32; Self::SPAN],
+    /// Trames de suite qui y ressemblent, et ce qu'on laisse passer.
+    sure: u8,
+    left: u8,
+    kept: f32,
+}
+
+impl Default for Shout {
+    fn default() -> Self {
+        Self {
+            past: [0.0; Self::SPAN],
+            sure: 0,
+            left: 0,
+            kept: 0.0,
+        }
+    }
+}
+
+impl Shout {
+    const SPAN: usize = 320;
+    /// En dessous, on ne crie pas.
+    const LEAST: f32 = -30.0;
+
+    /// Vrai pendant un cri, puis encore un instant : une voix se casse.
+    fn hears(&mut self, frame: &[f32; FRAME_SAMPLES]) -> bool {
+        let new = FRAME_SAMPLES / 6;
+        self.past.copy_within(new.., 0);
+        let slot = &mut self.past[Self::SPAN - new..];
+        for (out, six) in slot.iter_mut().zip(frame.as_chunks::<6>().0) {
+            *out = six.iter().sum::<f32>() / 6.0;
+        }
+        let yes = rms_db(frame) > Self::LEAST && self.repeats();
+        self.sure = if yes { self.sure.saturating_add(1) } else { 0 };
+        self.left = match self.sure {
+            2.. => 6,
+            _ => self.left.saturating_sub(1),
+        };
+        self.left > 0
+    }
+
+    /// Une voix se répète de 55 à 400 fois par seconde, ou un multiple.
+    fn repeats(&self) -> bool {
+        let mean = self.past.iter().sum::<f32>() / Self::SPAN as f32;
+        let x = self.past.map(|v| v - mean);
+        (20..=145).any(|lag| {
+            let (mut both, mut a, mut b) = (0f32, 1e-9f32, 1e-9f32);
+            for (l, r) in x.iter().zip(&x[lag..]) {
+                both += l * r;
+                a += l * l;
+                b += r * r;
+            }
+            both > 0.7 * (a * b).sqrt()
+        })
+    }
+}
+
 /// Tous les traitements, dans l'ordre.
 pub struct Chain {
     noise: Box<DenoiseState<'static>>,
@@ -202,6 +262,7 @@ pub struct Chain {
     /// retard, il faut le même pour mélanger les deux.
     dry: [f32; TEN_MS],
     typing: Typing,
+    shout: Shout,
     echo: Option<Echo>,
 }
 
@@ -211,6 +272,7 @@ impl Default for Chain {
             noise: DenoiseState::new(),
             dry: [0.0; TEN_MS],
             typing: Typing::default(),
+            shout: Shout::default(),
             echo: None,
         }
     }
@@ -232,19 +294,24 @@ impl Chain {
         }
         let wet = set.denoise.load(Ordering::Relaxed).min(100) as f32 / 100.0;
         let typing = set.typing.load(Ordering::Relaxed);
-        let mut voice = 0f32;
+        let shout = self.shout.hears(frame);
+        let mut voice = if shout { 1f32 } else { 0.0 };
         for part in frame.as_chunks_mut::<TEN_MS>().0 {
             let raw = *part;
             let scaled = raw.map(|s| s * 32767.0);
             let mut clean = [0f32; TEN_MS];
             // Calculé même sans suppression : c'est lui qui reconnaît la voix.
             let sure = self.noise.process_frame(&mut clean, &scaled);
-            for ((out, dry), clean) in part.iter_mut().zip(&self.dry).zip(&clean) {
-                *out = dry + (clean / 32767.0 - dry) * wet;
+            // D'un cri, on garde l'essentiel du son d'origine.
+            let (from, to) = (self.shout.kept, if shout { 0.7 } else { 0.0 });
+            self.shout.kept = to;
+            for (i, ((out, dry), clean)) in part.iter_mut().zip(&self.dry).zip(&clean).enumerate() {
+                let kept = from + (to - from) * i as f32 / TEN_MS as f32;
+                *out = dry + (clean / 32767.0 - dry) * wet * (1.0 - kept);
             }
             self.dry = raw;
             if typing {
-                self.typing.process(&raw, part, sure);
+                self.typing.process(&raw, part, sure.max(voice));
             }
             voice = voice.max(sure);
         }
@@ -472,5 +539,67 @@ mod tests {
         };
         let (without, with) = (run(false), run(true));
         assert!(with < without * 0.25, "{with} au lieu de {without}");
+    }
+
+    /// Un cri : aigu, tenu, un peu rauque, qui sature parfois le micro.
+    fn scream(at: usize, pitch: f32, force: f32) -> f32 {
+        let t = at as f32 / SAMPLE_RATE as f32;
+        let turn =
+            t * pitch * std::f32::consts::TAU + 6.0 * (t * 5.5 * std::f32::consts::TAU).sin();
+        let rough = 1.0 + 0.25 * (t * 70.0 * std::f32::consts::TAU).sin();
+        let v: f32 = (1..=14)
+            .map(|h| {
+                (turn * h as f32).sin() * (-((h as f32 * pitch - 1400.0) / 1300.0).powi(2)).exp()
+            })
+            .sum();
+        (v * rough * force).clamp(-1.0, 1.0)
+    }
+
+    #[test]
+    fn a_scream_is_not_taken_for_noise() {
+        for (pitch, force) in [
+            (300.0, 0.3),
+            (600.0, 0.3),
+            (850.0, 0.3),
+            (600.0, 1.5),
+            (850.0, 1.5),
+        ] {
+            let set = Treatment::default();
+            set.echo.store(false, Ordering::Relaxed);
+            let (mut chain, mut opener) = (Chain::default(), Opener::default());
+            for n in 0..150 {
+                let mut f: [f32; FRAME_SAMPLES] = std::array::from_fn(|i| {
+                    let at = n * FRAME_SAMPLES + i;
+                    if n < 50 {
+                        speech(at)
+                    } else {
+                        scream(at, pitch, force)
+                    }
+                });
+                let raw = rms_db(&f);
+                let heard = chain.process(&mut f, &set);
+                let open = opener.hears(Gate::Hybrid, -45.0, heard);
+                if n >= 56 {
+                    assert!(open, "{pitch} Hz, {force} : fermé à la trame {n}");
+                    assert!(heard.level > raw - 7.0, "{pitch} Hz, {force} : effacé");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_loud_noise_is_not_a_scream() {
+        let (set, mut chain) = (Treatment::default(), Chain::default());
+        set.echo.store(false, Ordering::Relaxed);
+        let mut seed = 1u32;
+        for n in 0..200 {
+            let mut f = [0f32; FRAME_SAMPLES];
+            for s in &mut f {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                *s = (seed >> 16) as f32 / 65_536.0 - 0.5;
+            }
+            chain.process(&mut f, &set);
+            assert!(chain.shout.left == 0, "bruit pris pour un cri, trame {n}");
+        }
     }
 }

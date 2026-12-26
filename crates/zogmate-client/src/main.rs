@@ -38,6 +38,8 @@ mod host;
 mod host_ui;
 #[path = "gui/icons.rs"]
 mod icons;
+#[path = "gui/journey.rs"]
+mod journey;
 #[path = "gui/keep.rs"]
 mod keep;
 #[path = "gui/keys.rs"]
@@ -84,6 +86,8 @@ mod solid;
 mod sparks;
 #[path = "gui/stage.rs"]
 mod stage;
+#[path = "gui/stand.rs"]
+mod stand;
 #[path = "gui/style_bar.rs"]
 mod style_bar;
 #[path = "gui/theme.rs"]
@@ -102,6 +106,8 @@ mod update_ui;
 mod viewer;
 #[path = "gui/welcome.rs"]
 mod welcome;
+#[path = "gui/whole.rs"]
+mod whole;
 
 use eframe::egui::{self, Color32, RichText};
 use form::Btn;
@@ -278,9 +284,7 @@ struct ServerView {
     /// Icônes des rôles qui n'ont pas celle d'origine.
     role_icons: HashMap<RoleKey, String>,
     /// Images de profil par fichier (`None` : en route, ou illisible).
-    faces: HashMap<String, Option<pictures::Picture>>,
     /// Images de profil vues à l'écran et pas encore demandées.
-    wanted_faces: std::cell::RefCell<Vec<FileInfo>>,
     presence: HashMap<ClientId, profile::Presence>,
     /// Descriptions des canaux.
     abouts: HashMap<ChannelId, String>,
@@ -460,8 +464,6 @@ enum Purpose {
     /// Lire cette vidéo dans le fil de discussion.
     Play,
     Save,
-    /// Image de profil.
-    Face(String),
 }
 
 struct Transfer {
@@ -551,6 +553,8 @@ struct Toast {
     /// Annonce du volume : la suivante la remplace.
     volume: bool,
     error: bool,
+    /// Sparks gagnés, et pourquoi : une pièce, le total, puis chaque raison.
+    gains: Vec<(u32, &'static str)>,
     at: Instant,
 }
 
@@ -579,6 +583,8 @@ struct App {
     /// malgré tout.
     narrow: bool,
     narrow_side: bool,
+    /// Le lobby occupe tout l'écran, sans rien autour.
+    whole: bool,
     pending_fingerprint: String,
     // Interface principale
     chat_input: String,
@@ -719,7 +725,6 @@ impl App {
             settings.save();
         }
         let controls = Controls::new(settings.mode, settings.vad_db, settings.volume);
-        controls.clips.set_length(settings.clip_seconds);
         controls.set_sfx_volume(if settings.sounds {
             settings.sound_volume
         } else {
@@ -778,6 +783,7 @@ impl App {
             close_ask: false,
             narrow: false,
             narrow_side: false,
+            whole: false,
             pending_fingerprint: String::new(),
             chat_input: String::new(),
             dialog: Dialog::None,
@@ -856,6 +862,7 @@ impl App {
             go: None,
             volume: false,
             error,
+            gains: Vec::new(),
             at: Instant::now(),
         });
     }
@@ -1060,10 +1067,11 @@ impl App {
             Event::UploadDone { id } => {
                 self.transfers.remove(&id);
             }
+            // Plus personne n'envoie d'image de profil depuis l'application.
             Event::Deposited {
                 kind: Deposit::Avatar,
-                file,
-            } => self.avatar_deposited(file),
+                ..
+            } => {}
             Event::Deposited {
                 kind: Deposit::Banner,
                 file,
@@ -1104,7 +1112,6 @@ impl App {
                         };
                         self.images.insert(fid, state);
                     }
-                    Some(Purpose::Face(fid)) => self.face_arrived(fid, &file.name, &path),
                     Some(Purpose::Icon) => {
                         // Rechargée à la prochaine image affichée.
                         self.icons.retain(|_, texture| texture.is_some());
@@ -1325,8 +1332,6 @@ impl App {
                 twitch: None,
                 twitch_live: Vec::new(),
                 role_icons: HashMap::new(),
-                faces: HashMap::new(),
-                wanted_faces: Default::default(),
                 presence: HashMap::new(),
                 abouts: HashMap::new(),
                 rules: rules.clone(),
@@ -2381,8 +2386,6 @@ impl eframe::App for App {
         self.update_tick(ctx);
         self.ui_resume_banner(ctx);
         self.load_icons(ctx);
-        self.load_my_face();
-        self.profile_tick();
         self.volumes_tick(ctx);
         self.look_tick(ctx);
         self.sparks_tick(ctx);
@@ -2429,7 +2432,7 @@ impl eframe::App for App {
         if self.welcome.is_some() && !desk {
             self.ui_welcome(ctx);
         // Un partage en plein écran occupe toute la fenêtre.
-        } else if !self.ui_stage_fullscreen(ctx) {
+        } else if !self.ui_stage_fullscreen(ctx) && !self.ui_whole(ctx, desk) {
             self.ui_rail(ctx);
             match self.page {
                 // Les réglages prennent la place des canaux et du centre.
@@ -2875,9 +2878,8 @@ impl App {
         }
         let unread = v.unread();
         let open = self.side_open();
-        let tab = self.settings.side_tab;
+        let scene = lobby && !self.stage_open();
         let mut toggle = false;
-        let mut whole = false;
         let mut aside = false;
         let size = egui::vec2(ui.available_width(), 60.0);
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
@@ -2885,53 +2887,37 @@ impl App {
         let icon = if text_only { icons::TAG } else { icons::VOLUME };
         let at = egui::pos2(rect.left() + 28.0, y);
         icons::paint(ui.painter(), icon, at, 24.0, theme::ORANGE);
-        let room = rect.width() - 214.0;
+        let room = rect.width() - if scene { 64.0 } else { 164.0 };
         let left = rect.left() + 50.0;
         let font = theme::title_font(17.0);
         emoji::paint_line(ui, egui::pos2(left, y - 9.0), &name, font, p.strong, room);
         let font = egui::FontId::proportional(13.0);
         emoji::paint_line(ui, egui::pos2(left, y + 11.0), &sub, font, p.dim, room);
         let tools = rect
-            .with_min_x(rect.right() - 154.0)
+            .with_min_x(rect.right() - 104.0)
             .shrink2(egui::vec2(12.0, 8.0));
         let place = egui::Layout::right_to_left(egui::Align::Center);
-        ui.scope_builder(egui::UiBuilder::new().max_rect(tools).layout(place), |ui| {
-            let full = ui.input(|i| i.viewport().fullscreen == Some(true));
-            let (icon, tip) = if full {
-                (icons::FULLSCREEN_EXIT, tr("Quitter le plein écran"))
-            } else {
-                (icons::FULLSCREEN, tr("Plein écran"))
-            };
-            whole = icons::button_with(ui, icon, tip, 40.0, None, full).clicked();
-            let tip = if open {
-                tr("Fermer le panneau")
-            } else {
-                tr("Ouvrir le tchat")
-            };
-            let on = open && (tab == 0 || !text_only);
-            let r = icons::button_with(ui, icons::FORUM, tip, 40.0, None, on);
-            if unread > 0 && !open {
+        let mut row = ui.new_child(egui::UiBuilder::new().max_rect(tools).layout(place));
+        let ui = &mut row;
+        // Sur la scène, le tchat s'ouvre dans son coin ; ouvert, il a sa croix.
+        if !open && !scene {
+            let r = icons::button_with(ui, icons::FORUM, tr("Ouvrir le tchat"), 40.0, None, false);
+            if unread > 0 {
                 let at = r.rect.right_top() + egui::vec2(-7.0, 8.0);
                 rail_badge(ui, at, &unread.min(99).to_string(), p.accent);
             }
-            if !open {
-                tour::mark(ui.ctx(), Spot::Side, r.rect);
-            }
+            tour::mark(ui.ctx(), Spot::Side, r.rect);
             toggle = r.clicked();
-            if !lobby {
-                let tip = tr("Remettre ce tchat dans le panneau et revoir le lobby");
-                aside = icons::button_with(ui, icons::NEXT, tip, 40.0, None, false).clicked();
-            }
-            if whole {
-                let now = egui::ViewportCommand::Fullscreen(!full);
-                ui.ctx().send_viewport_cmd(now);
-            }
-        });
+        }
+        if !lobby {
+            let tip = tr("Remettre ce tchat dans le panneau et revoir le lobby");
+            aside = icons::button_with(ui, icons::NEXT, tip, 40.0, None, false).clicked();
+        }
         if aside {
             self.chat.centered = false;
             self.show_chat();
         } else if toggle {
-            self.set_side_open(!open);
+            self.set_side_open(true);
             self.settings.save();
         }
     }
@@ -3462,6 +3448,50 @@ impl App {
         }
     }
 
+    /// Micro, son et partage d'écran.
+    fn ui_voice_buttons(&self, ui: &mut egui::Ui, size: f32, actions: &mut Vec<Action>) {
+        let p = pal();
+        let Some(v) = &self.view else { return };
+        let muted = self.controls.muted.load(Ordering::Relaxed);
+        let deaf = self.controls.deafened.load(Ordering::Relaxed);
+        let (icon, tip) = if muted {
+            (icons::MIC_OFF, tr("Réactiver le micro"))
+        } else {
+            (icons::MIC, tr("Couper le micro"))
+        };
+        let tip = self.with_shortcut(tip, keys::Act::Mute);
+        let mic = round_button(ui, icon, &tip, muted.then_some(p.red), size);
+        if mic.clicked() {
+            actions.push(Action::ToggleMute);
+        }
+        let (icon, tip) = if deaf {
+            (icons::HEADSET_OFF, tr("Réactiver le son"))
+        } else if self.controls.deaf_mutes.load(Ordering::Relaxed) {
+            (icons::HEADSET, tr("Couper le son (et le micro)"))
+        } else {
+            (icons::HEADSET, tr("Couper le son"))
+        };
+        let tip = self.with_shortcut(tip, keys::Act::Deafen);
+        let sound = round_button(ui, icon, &tip, deaf.then_some(p.red), size);
+        tour::mark(ui.ctx(), Spot::Voice, mic.rect.union(sound.rect));
+        if sound.clicked() {
+            actions.push(Action::ToggleDeaf);
+        }
+        if v.sharing || v.may_in(v.my_channel(), rights::SHARE) {
+            let (icon, tip) = if v.sharing {
+                (icons::SCREEN_STOP, tr("Arrêter le partage d'écran"))
+            } else {
+                (icons::SCREEN, tr("Partager ton écran avec le canal"))
+            };
+            let tip = self.with_shortcut(tip, keys::Act::Share);
+            let r = round_button(ui, icon, &tip, v.sharing.then_some(p.accent), size);
+            tour::mark(ui.ctx(), Spot::Share, r.rect);
+            if r.clicked() {
+                actions.push(Action::ToggleShare);
+            }
+        }
+    }
+
     fn ui_self_bar(&mut self, ui: &mut egui::Ui, me_talking: bool, actions: &mut Vec<Action>) {
         let p = pal();
         let Some(v) = &self.view else { return };
@@ -3482,7 +3512,7 @@ impl App {
         ui.horizontal(|ui| {
             // Ma flamme se glisse sur un canal, comme les autres personnes.
             let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(40.0), egui::Sense::hover());
-            paint_person(ui, rect.center(), 20.0, &nick, self.my_face(), mood, level);
+            look::paint_flame(ui, rect.center(), 20.0, &nick, self.my_face(), mood, level);
             let grab = ui
                 .interact(rect, ui.id().with("moi"), egui::Sense::click_and_drag())
                 .on_hover_text(tr("Ton profil. Glisse-toi sur un canal pour y entrer"));
@@ -3583,59 +3613,13 @@ impl App {
             let gap = 6.0;
             ui.spacing_mut().item_spacing.x = gap;
             let size = ((ui.available_width() - 4.0 * gap) / 5.0).min(44.0);
-            let (icon, tip) = if muted {
-                (icons::MIC_OFF, tr("Réactiver le micro"))
-            } else {
-                (icons::MIC, tr("Couper le micro"))
-            };
-            let tip = self.with_shortcut(tip, keys::Act::Mute);
-            let mic = round_button(ui, icon, &tip, muted.then_some(p.red), size);
-            if mic.clicked() {
-                actions.push(Action::ToggleMute);
-            }
-            let (icon, tip) = if deaf {
-                (icons::HEADSET_OFF, tr("Réactiver le son"))
-            } else if self.controls.deaf_mutes.load(Ordering::Relaxed) {
-                (icons::HEADSET, tr("Couper le son (et le micro)"))
-            } else {
-                (icons::HEADSET, tr("Couper le son"))
-            };
-            let tip = self.with_shortcut(tip, keys::Act::Deafen);
-            let sound = round_button(ui, icon, &tip, deaf.then_some(p.red), size);
-            tour::mark(ui.ctx(), Spot::Voice, mic.rect.union(sound.rect));
-            if sound.clicked() {
-                actions.push(Action::ToggleDeaf);
-            }
-            if v.sharing || v.may_in(v.my_channel(), rights::SHARE) {
-                let (icon, tip) = if v.sharing {
-                    (icons::SCREEN_STOP, tr("Arrêter le partage d'écran"))
-                } else {
-                    (icons::SCREEN, tr("Partager ton écran avec le canal"))
-                };
-                let tip = self.with_shortcut(tip, keys::Act::Share);
-                let r = round_button(ui, icon, &tip, v.sharing.then_some(p.accent), size);
-                tour::mark(ui.ctx(), Spot::Share, r.rect);
-                if r.clicked() {
-                    actions.push(Action::ToggleShare);
-                }
-            }
+            self.ui_voice_buttons(ui, size, actions);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                if icons::button_with(
-                    ui,
-                    icons::LEAVE,
-                    tr("Quitter le serveur"),
-                    size,
-                    None,
-                    false,
-                )
-                .clicked()
-                {
+                let tip = tr("Quitter le serveur");
+                if round_button(ui, icons::LEAVE, tip, None, size).clicked() {
                     actions.push(Action::Leave);
                 }
-                if icons::button_with(ui, icons::SETTINGS, tr("Réglages"), size, None, false)
-                    .clicked()
-                {
+                if round_button(ui, icons::SETTINGS, tr("Réglages"), None, size).clicked() {
                     actions.push(Action::OpenSettings);
                 }
             });
@@ -4730,20 +4714,30 @@ impl App {
     }
 
     fn ui_toasts(&mut self, ctx: &egui::Context) {
+        // Des Sparks gagnés en jeu attendent qu'on revienne sur Zogmate.
+        if !self.focused {
+            let gains = self.toasts.iter_mut().filter(|t| !t.gains.is_empty());
+            gains.for_each(|t| t.at = Instant::now());
+        }
         self.toasts.retain(|t| {
-            let long = t.error || t.go.is_some();
+            let long = t.error || t.go.is_some() || !t.gains.is_empty();
             t.at.elapsed() < Duration::from_secs(if long { 8 } else { 5 })
         });
         if self.toasts.is_empty() {
             return;
         }
         let mut go = None;
+        let coin = self.coin();
         egui::Area::new(egui::Id::new("toasts"))
             .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-14.0, -60.0))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 ui.set_max_width(380.0);
                 for t in &self.toasts {
+                    if !t.gains.is_empty() {
+                        sparks::ui_gains(ui, &coin, &t.gains);
+                        continue;
+                    }
                     let p = pal();
                     let (icon, tint) = if t.go.is_some() {
                         (icons::FORUM, p.accent)
@@ -5213,36 +5207,9 @@ fn host_only(address: &str) -> String {
     }
 }
 
-/// Image de profil ronde, ou pastille colorée avec l'initiale.
+/// La flamme de quelqu'un, dans un cercle de ce rayon.
 fn paint_avatar(ui: &egui::Ui, center: egui::Pos2, radius: f32, name: &str, face: Face) {
-    let rect = egui::Rect::from_center_size(center, egui::Vec2::splat(radius * 2.0));
-    let picture = face.picture;
-    if picture.is_some_and(|f| f.cover(ui, rect, radius.round() as u8)) {
-        return;
-    }
     look::paint_badge(ui, center, radius, name, face);
-}
-
-/// Quelqu'un avec son humeur : sa flamme change, ou sa photo se cercle de
-/// braises quand il parle.
-fn paint_person(
-    ui: &egui::Ui,
-    center: egui::Pos2,
-    radius: f32,
-    name: &str,
-    face: Face,
-    mood: flame::Mood,
-    level: f32,
-) {
-    if face.picture.is_none() {
-        look::paint_flame(ui, center, radius, name, face, mood, level);
-        return;
-    }
-    paint_avatar(ui, center, radius, name, face);
-    if level > 0.0 {
-        let line = egui::Stroke::new(1.5 + 1.5 * level, theme::ORANGE);
-        ui.painter().circle_stroke(center, radius + 1.5, line);
-    }
 }
 
 /// Pastille colorée avec les initiales. `square` : coins arrondis (serveur).

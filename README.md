@@ -28,15 +28,15 @@
 - **Une voix claire.** Opus 48 kHz, suppression du bruit, de l'écho et du
   clavier, même volume pour tout le monde.
 - **Le partage d'écran.** Un jeu ou l'écran entier, avec le son, à plusieurs en
-  même temps. Un clic garde les 30 dernières secondes en clip, à envoyer dans le
-  tchat.
+  même temps. Un clic ouvre les 90 dernières secondes : choisis le début et la fin
+  de ton clip, puis envoie-le dans le tchat.
 - **Les appels directs.** D'une machine à l'autre, sans serveur, chiffrés de bout
   en bout.
 - **Rien à installer pour tes invités.** Ils peuvent venir depuis un navigateur,
   même au téléphone.
 - **Toutes les fonctions sont incluses.** Seules certaines tenues de ta flamme se
   débloquent, avec des Sparks gagnés en utilisant l'app et en parrainant tes amis.
-  C'est facultatif, et rien n'est envoyé tant que tu ne les actives pas.
+  C'est facultatif : tu peux les refuser dans les réglages.
 - **Très léger.** 13 Mo de mémoire pour un serveur de six personnes, voix et
   partage d'écran compris.
 
@@ -79,10 +79,10 @@ complémentaires* puis *Exécuter quand même*.
   crie, et ses yeux disent si la personne écoute, a coupé son micro ou son son, ou
   est inactive.
 - **Une garde-robe** : dans le profil, chacun habille sa flamme. Lunettes,
-  chapeaux, parures, objets à tenir, yeux, bouche, mèches et matière, en six
-  raretés, du commun au mythique. Tout le monde voit la tenue, dans l'application
-  comme dans le navigateur.
-- **Profils** : une image et un petit texte par personne. Un clic sur quelqu'un
+  chapeaux, barbes, parures, outils animés, yeux, bouche, mèches et matière, en six
+  raretés, du commun au mythique. Des packs donnent une tenue entière pour moins
+  cher. Tout le monde voit la tenue, dans l'application comme dans le navigateur.
+- **Profils** : une flamme et un petit texte par personne. Un clic sur quelqu'un
   ouvre sa carte, avec son temps de connexion et d'inactivité. Ton pseudo prend
   la couleur de ta flamme, et chaque rôle a son icône.
 - **Apparence** : sombre, claire, ou comme Windows.
@@ -150,11 +150,12 @@ complémentaires* puis *Exécuter quand même*.
 - **Zoomer dans un stream** : la molette agrandit là où pointe la souris, on glisse
   pour se déplacer, et un bouton revient à l'image entière. Sur téléphone, écarte
   deux doigts.
-- **Clips** : pendant que tu regardes un stream, le bouton au clap garde ses 30
-  dernières secondes (15 ou 60 par un clic droit) dans une vidéo MP4, avec le son
-  du partage et la voix de celui qui partage, sans celles des autres. Tu la revois
-  et tu l'envoies dans le tchat. L'application range les clips dans
-  `Vidéos/Zogmate` ; le navigateur te propose de les télécharger.
+- **Clips** : pendant que tu regardes un stream, le bouton au clap ouvre ses 90
+  dernières secondes. Tire les deux poignées de la frise pour choisir le début et
+  la fin, donne un titre si tu veux, et la vidéo MP4 est prête : le son du partage
+  et la voix de celui qui partage y sont, pas celles des autres. Tu la revois et tu
+  l'envoies dans le tchat. L'application range les clips dans `Vidéos/Zogmate` ; le
+  navigateur te propose de les télécharger.
 - **Webcam** : jointe à ton écran ou partagée seule. Superposée, elle se pose dans
   le coin de ton choix. Séparée, chacun la place, l'agrandit ou la masque de son
   côté. Dans l'application Windows (caméras virtuelles comprises : OBS, Logi
@@ -271,8 +272,8 @@ complémentaires* puis *Exécuter quand même*.
 - **Serveurs favoris** dans une barre latérale, à ranger en **dossiers** : glisse un
   serveur sur un autre, puis clic droit pour renommer le dossier ou le défaire.
 - **Sparks** : des points gagnés en parlant avec tes amis et en les parrainant, qui
-  débloquent des objets pour ta flamme. Rien n'est envoyé tant que tu ne les actives
-  pas. Les comptes sont tenus par un petit service à part, `zogmate-registre`
+  débloquent des objets pour ta flamme. Ce que l'application envoie pour les compter
+  est décrit dans [PRIVACY.md](PRIVACY.md). Les comptes sont tenus par un petit service à part, `zogmate-registre`
   (installation : `deploy/install-registre.sh`). Un panel web, `zogmate-admin`, crée les
   codes cadeaux et corrige un compte (`deploy/install-admin.sh`).
 - **La même identité sur tous tes appareils** : sans mot de passe à retenir, un code

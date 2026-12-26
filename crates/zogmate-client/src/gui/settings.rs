@@ -150,7 +150,7 @@ pub struct Settings {
     /// Flammes du lobby en volume, calculées par la carte graphique.
     pub solid_flames: bool,
     pub stage_window: Option<super::stage::StageWindow>,
-    /// Durée des clips, en secondes.
+    /// Durée du dernier clip, proposée pour le suivant, en secondes.
     pub clip_seconds: u32,
     /// Volume du lecteur de vidéos et de sons.
     pub media_volume: f32,
@@ -222,6 +222,8 @@ pub struct Settings {
     pub side_tab: u8,
     /// Où se regardent les partages.
     pub stage_place: super::stage::Place,
+    /// Taille de l'écran du lobby, en part de la plus grande possible.
+    pub screen_size: f32,
     /// Le dernier serveur où je suis entré : l'accueil y ramène en un clic.
     pub last_server: String,
     /// La visite guidée a été faite, ou refusée.
@@ -229,7 +231,8 @@ pub struct Settings {
     /// Mon profil a été réglé au moins une fois (sinon celui que le serveur
     /// connaît déjà n'est pas remplacé).
     pub profile_set: bool,
-    /// Nom du fichier de mon image de profil (il contient son condensé).
+    /// Nom du fichier de mon image de profil. Elle ne se montre plus : gardée pour
+    /// ne rien perdre des réglages d'avant.
     pub avatar: String,
     pub about: String,
     /// Ma chaîne Twitch, une fois réglée (vide = aucune).
@@ -249,8 +252,10 @@ pub struct Settings {
     /// déjà réglée.
     pub skin: Vec<u8>,
     pub skin_set: bool,
-    /// J'ai activé les Sparks : le registre sait quand je suis en vocal.
-    pub sparks_on: bool,
+    /// Je refuse les Sparks : plus rien ne part vers le registre.
+    pub sparks_off: bool,
+    /// Le registre n'a plus de compte à mon nom, je l'ai effacé.
+    pub sparks_erased: bool,
     /// Dernier reçu du registre : ce que j'ai débloqué, signé.
     pub sparks_receipt: Option<zogmate_registre::signed::Receipt>,
     /// Mon compte a été sauvegardé dans un fichier.
@@ -358,10 +363,12 @@ impl Default for Settings {
             shape: 0,
             skin: Vec::new(),
             skin_set: false,
-            sparks_on: false,
+            sparks_off: false,
+            sparks_erased: false,
             sparks_receipt: None,
             backed_up: false,
             stage_place: Default::default(),
+            screen_size: super::stand::SIZE,
             last_server: String::new(),
             toured: false,
             profile_set: false,

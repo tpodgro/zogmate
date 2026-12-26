@@ -140,6 +140,8 @@ fn orders_reach_the_registry_and_the_journal() {
         r#"{"make":{"tier":"vip","uses":1,"until":null,"note":"Tim"}}"#,
     );
     let code = answer.split(r#""code":""#).nth(1).unwrap()[..19].to_string();
+    let gift = r#"{"make_gift":{"amount":750,"uses":3,"until":null,"note":"Concours"}}"#;
+    assert_eq!(s.order(&signed, gift).0, 200);
     let adjusted = s.order(&signed, r#"{"adjust":{"id":"ab12","change":50,"note":""}}"#);
     assert!(adjusted.1.contains(r#""balance":50"#), "{}", adjusted.1);
     // Refusé par le registre : rien au journal.
@@ -149,12 +151,16 @@ fn orders_reach_the_registry_and_the_journal() {
         r#"{"make":{"tier":"admin","uses":2,"until":null,"note":""}}"#,
         r#"{"make":{"tier":"vip","uses":0,"until":null,"note":""}}"#,
         r#"{"make":{"tier":"vip","uses":1,"until":5,"note":""}}"#,
+        r#"{"make_gift":{"amount":0,"uses":1,"until":null,"note":""}}"#,
+        r#"{"make_gift":{"amount":100001,"uses":1,"until":null,"note":""}}"#,
+        r#"{"make_gift":{"amount":5,"uses":0,"until":null,"note":""}}"#,
         r#""inconnu""#,
     ] {
         assert_eq!(s.order(&signed, bad).0, 400, "{bad}");
     }
     let (_, seen) = s.send("POST /api/securite", &signed, "");
     assert!(seen.contains("Code VIP créé") && seen.contains("+50 Sparks"));
+    assert!(seen.contains("Code de 750 Sparks créé, 3 utilisation(s) (Concours)"));
     assert!(!seen.contains(&code) && !seen.contains("51 Sparks"));
     let (_, services) = s.send("POST /api/services", &signed, "");
     assert!(services.contains(r#""up":true"#));

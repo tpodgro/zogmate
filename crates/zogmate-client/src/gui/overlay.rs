@@ -10,11 +10,10 @@ use super::form::{self, Btn};
 use super::i18n::tr;
 use super::raster::{Image, Raster};
 use super::theme::{self, pal};
-use super::{App, emoji, icons, keys, look, pictures};
+use super::{App, emoji, icons, keys, look};
 use eframe::egui::{self, Color32};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -364,16 +363,15 @@ impl Overlay {
 // Dessin
 // ---------------------------------------------------------------------------
 
-/// Image et apparence de chacun, dites par l'interface.
+/// Apparence de chacun, dites par l'interface.
 #[derive(Clone, Default, PartialEq)]
 struct Known {
-    pictures: HashMap<String, PathBuf>,
     looks: HashMap<String, Look>,
     shapes: HashMap<String, u8>,
     skins: HashMap<String, Vec<u8>>,
 }
 
-/// Peint l'image de profil de cette identité, si on l'a.
+/// Peint la flamme de cette identité.
 type PaintFace<'a> = &'a dyn Fn(&egui::Ui, &Person, egui::Rect);
 
 /// Texte lisible sur n'importe quel fond.
@@ -576,7 +574,6 @@ struct Studio {
     ctx: egui::Context,
     raster: Raster,
     /// Images de profil réduites, et d'où elles viennent.
-    faces: HashMap<String, (PathBuf, Option<egui::TextureHandle>)>,
     looks: HashMap<String, Look>,
     shapes: HashMap<String, u8>,
     skins: HashMap<String, Vec<u8>>,
@@ -589,32 +586,16 @@ impl Studio {
         Self {
             ctx,
             raster: Raster::default(),
-            faces: HashMap::new(),
             looks: HashMap::new(),
             shapes: HashMap::new(),
             skins: HashMap::new(),
         }
     }
 
-    fn load_faces(&mut self, scene: &Scene, known: &Known) {
+    fn load_faces(&mut self, known: &Known) {
         self.looks.clone_from(&known.looks);
         self.shapes.clone_from(&known.shapes);
         self.skins.clone_from(&known.skins);
-        let there = |id: &String| scene.people.iter().any(|p| p.identity == *id);
-        self.faces.retain(|id, _| there(id));
-        for (id, path) in known.pictures.iter().filter(|(id, _)| there(id)) {
-            if self.faces.get(id).is_some_and(|(p, _)| p == path) {
-                continue;
-            }
-            let texture = pictures::load_upright(path).map(|img| {
-                let img = img
-                    .resize_to_fill(80, 80, image::imageops::FilterType::Triangle)
-                    .to_rgba8();
-                let image = egui::ColorImage::from_rgba_unmultiplied([80, 80], img.as_raw());
-                self.ctx.load_texture("visage", image, Default::default())
-            });
-            self.faces.insert(id.clone(), (path.clone(), texture));
-        }
     }
 
     fn draw(&mut self, scene: &Scene, options: &Options, scale: f32) -> Image {
@@ -629,26 +610,16 @@ impl Studio {
                 screen_rect: Some(screen),
                 ..Default::default()
             };
-            let (faces, looks) = (&self.faces, &self.looks);
-            let (forms, skins) = (&self.shapes, &self.skins);
+            let (looks, forms, skins) = (&self.looks, &self.shapes, &self.skins);
             let face = |ui: &egui::Ui, p: &Person, rect: egui::Rect| {
-                let texture = faces.get(&p.identity).and_then(|(_, t)| t.as_ref());
-                if let Some(t) = texture {
-                    let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
-                    let shape =
-                        egui::epaint::RectShape::filled(rect, rect.width() / 2.0, Color32::WHITE);
-                    ui.painter().add(shape.with_texture(t.id(), uv));
-                } else {
-                    let face = look::Face {
-                        picture: None,
-                        look: looks.get(&p.identity),
-                        key: &p.identity,
-                        shape: forms.get(&p.identity).copied().unwrap_or(0),
-                        skin: skins.get(&p.identity).map_or(&[], Vec::as_slice),
-                    };
-                    let radius = rect.width() / 2.0;
-                    look::paint_flame(ui, rect.center(), radius, &p.name, face, mood(p), 0.4);
-                }
+                let face = look::Face {
+                    look: looks.get(&p.identity),
+                    key: &p.identity,
+                    shape: forms.get(&p.identity).copied().unwrap_or(0),
+                    skin: skins.get(&p.identity).map_or(&[], Vec::as_slice),
+                };
+                let radius = rect.width() / 2.0;
+                look::paint_flame(ui, rect.center(), radius, &p.name, face, mood(p), 0.4);
             };
             let out = self.ctx.run(input, |ctx| {
                 egui::CentralPanel::default()
@@ -747,7 +718,7 @@ fn run(shared: &Shared) {
                 let now = (scene, options, screen.scale, faces);
                 if shown.as_ref() != Some(&now) {
                     let studio = studio.get_or_insert_with(Studio::new);
-                    studio.load_faces(&now.0, &now.3);
+                    studio.load_faces(&now.3);
                     let image = studio.draw(&now.0, &now.1, screen.scale);
                     size = [image.width as i32, image.height as i32];
                     w.show(&image, screen.spot(size, now.1.place));
@@ -1301,16 +1272,8 @@ impl App {
             ..Default::default()
         };
         for c in v.clients.values().filter(|c| c.channel == mine) {
-            // Demande l'image si on ne l'a pas encore.
             if let Some(look) = v.look(&c.identity) {
                 faces.looks.insert(c.identity.clone(), look.clone());
-            }
-            if v.picture(&c.identity).is_some()
-                && let Some(file) = v.profiles.get(&c.identity).and_then(|p| p.avatar.as_ref())
-            {
-                faces
-                    .pictures
-                    .insert(c.identity.clone(), Self::cache_path(file));
             }
         }
         if let Ok(mut known) = shared.faces.lock()

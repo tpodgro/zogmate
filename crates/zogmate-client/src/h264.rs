@@ -403,6 +403,16 @@ impl Reader {
         })
     }
 
+    /// Décode une image que personne ne verra, pour pouvoir décoder les suivantes.
+    pub fn skip(&mut self, data: &[u8]) -> Result<()> {
+        if let Some(tint) = tint_of(data) {
+            self.tint = Some(tint);
+        }
+        let image = self.decoder.decode(data);
+        image.map_err(|e| anyhow!("décodage H.264 : {e}"))?;
+        Ok(())
+    }
+
     /// Décode une image en RGBA, avec sa taille.
     pub fn decode(&mut self, data: &[u8]) -> Result<Option<(usize, usize, Vec<u8>)>> {
         let tint = tint_of(data);

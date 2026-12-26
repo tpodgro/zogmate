@@ -1,15 +1,16 @@
 // Clips : les derniers instants du partage regardé, gardés dans une vidéo, comme
 // `clip.rs` dans l'application. Les images restent en mémoire telles qu'elles sont
 // arrivées et sont recopiées dans un fichier MP4 ; elles ne sont encodées à nouveau
-// que si le partage est en JPEG, change de taille ou envoie sa webcam à part.
+// que si le clip commence entre deux images complètes, ou si le partage est en JPEG,
+// change de taille ou envoie sa webcam à part.
 // Partage les variables de `app.js`, chargé avant.
 
-const CLIP_LENGTHS = [15, 30, 60];
-const CLIP_NEAR = 6000; // un clip commence sur une image complète si elle est à moins de cela
+const CLIP_WHOLE = 90000; // ce qu'on peut reprendre d'un partage : le clip se choisit là-dedans
+const CLIP_EDGE = 20000; // un peu plus, pour partir d'une image complète
+const CLIP_SNAP = 150; // un clip part d'une image complète si elle est à moins de cela
 const CLIP_MAX = 200 << 20, CLIP_RUN = 96 << 20; // mémoire, en tout et sans image complète
 const CLIP_RATE = 48000, CLIP_CLOCK = 90000;
 const canClip = 'VideoEncoder' in window && 'AudioEncoder' in window;
-const clipLength = () => (CLIP_LENGTHS.includes(S.settings.clipSeconds) ? S.settings.clipSeconds : 30) * 1000;
 
 const tape = { shots: [], bytes: 0, sound: [], lost: false, whispered: -1e9, busy: false };
 function clipReset() { Object.assign(tape, { shots: [], bytes: 0, sound: [], lost: false, whispered: -1e9 }); }
@@ -23,7 +24,7 @@ function clipSee(shot) {
   tape.shots.push(shot);
   tape.bytes += shot.size;
   // Avant la dernière image complète qui précède le début, rien ne sert.
-  const start = shot.at - clipLength() - CLIP_NEAR;
+  const start = shot.at - CLIP_WHOLE;
   for (;;) {
     const next = tape.shots.findIndex((s, i) => i && s.key);
     if (next < 0) {
@@ -41,23 +42,28 @@ function clipHear(id, pcm, shared) {
   if (!canClip || !tape.shots.length || id !== (shared ? 's' + S.watching : S.watching)) return;
   const at = performance.now();
   if (!shared && at - tape.whispered < 500) return;
-  tape.sound.push({ at, shared, pcm: pcm.slice() });
-  const start = at - clipLength() - CLIP_NEAR;
+  tape.sound.push({ at, shared, pcm: Int16Array.from(pcm, (v) => Math.max(-1, Math.min(1, v)) * 32767) });
+  const start = at - CLIP_WHOLE - CLIP_EDGE;
   while (tape.sound.length && tape.sound[0].at < start) tape.sound.shift();
 }
 function clipWhisper(sender) { if (sender === S.watching) tape.whispered = performance.now(); }
 
+// Tout ce qui est gardé, depuis une image complète si elle n'est pas trop loin.
 function clipCut() {
   if (tape.lost) throw new Error(tr('ce serveur est trop ancien pour faire des clips'));
-  const { shots } = tape, end = performance.now(), wanted = end - clipLength();
+  const { shots } = tape, end = performance.now();
   if (!shots.length) throw new Error(tr('ce partage vient de commencer, réessaie dans un instant'));
-  const off = (s) => Math.abs(s.at - wanted);
-  const near = shots.reduce((best, s, i) => (s.key && (best < 0 || off(s) < off(shots[best])) ? i : best), -1);
-  let first = 0, start = shots[0].at;
-  if (near >= 0 && off(shots[near]) <= CLIP_NEAR) { first = near; start = shots[near].at; }
-  // Rien n'a bougé pendant longtemps : on relit depuis l'image complète d'avant.
-  else if (start <= wanted) { start = wanted; shots.forEach((s, i) => { if (s.key && s.at <= wanted) first = i; }); }
-  return { start, end, shots: shots.slice(first), sound: tape.sound.slice() };
+  const start = end - shots[0].at <= CLIP_WHOLE + CLIP_EDGE ? shots[0].at : end - CLIP_WHOLE;
+  return clipTrim({ start, end, shots, sound: tape.sound.slice() }, 0, Infinity);
+}
+// Une partie de l'extrait, entre deux moments en millisecondes.
+function clipTrim(cut, from, to) {
+  const end = Math.min(cut.end, cut.start + to);
+  let start = cut.start + from;
+  const near = cut.shots.find((s) => s.key && s.at >= cut.start && s.at < end && Math.abs(s.at - start) <= CLIP_SNAP);
+  if (near) start = near.at;
+  const first = cut.shots.findLastIndex((s) => s.key && s.at <= start);
+  return { start, end, shots: cut.shots.slice(Math.max(0, first)).filter((s) => s.at < end), sound: cut.sound };
 }
 
 // --- Fichier MP4 ----------------------------------------------------------------
@@ -165,12 +171,55 @@ function clipCopy(cut) {
   return film;
 }
 
+// Pose l'écran partagé sur un canevas, et la webcam envoyée à part dans un coin.
+function clipPaint(ctx, W, H, image, pane, w, h) {
+  if (pane) [w, h] = pane;
+  const fit = Math.min(W / w, H / h), dw = w * fit, dh = h * fit;
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  ctx.drawImage(image, 0, 0, w, h, (W - dw) / 2, (H - dh) / 2, dw, dh);
+  if (pane) { const cw = W * 0.22, ch = cw * pane[5] / pane[4], gap = W / 60; ctx.drawImage(image, pane[2], pane[3], pane[4], pane[5], W - cw - gap, H - ch - gap, cw, ch); }
+}
+
+// Décode un extrait image par image sur un canevas.
+function clipEye() {
+  const sheet = new OffscreenCanvas(1, 1), paint = sheet.getContext('2d', { alpha: false });
+  let decoder = null, codec = '', asked = 0, done = 0, wake = () => {};
+  const close = () => { if (decoder && decoder.state !== 'closed') decoder.close(); decoder = null; codec = ''; asked = done = 0; wake(); };
+  // Attend que toutes les images demandées soient là. Une image perdue ne bloque pas.
+  const ready = async () => {
+    while (decoder && done < asked) {
+      const before = done;
+      await new Promise((r) => { wake = r; setTimeout(r, 1500); });
+      if (done === before) { close(); return; }
+    }
+  };
+  const see = async (s) => {
+    if (sheet.width !== s.width || sheet.height !== s.height) { await ready(); sheet.width = s.width; sheet.height = s.height; }
+    if (!s.data) {
+      close();
+      const maps = await Promise.all(s.rects.map((r) => createImageBitmap(r.blob)));
+      s.rects.forEach((r, k) => { paint.drawImage(maps[k], r.x, r.y); maps[k].close(); });
+      return;
+    }
+    const wanted = s.key ? codecOf(s.data) : codec;
+    if (s.key && (!decoder || decoder.state === 'closed' || wanted !== codec)) {
+      await ready(); close();
+      const one = new VideoDecoder({ output: (f) => { if (one === decoder) { paint.drawImage(f, 0, 0); done++; wake(); } f.close(); }, error: (e) => { log('image de clip :', e.message); if (one === decoder) close(); } });
+      one.configure({ codec: wanted, optimizeForLatency: true });
+      decoder = one; codec = wanted;
+    }
+    if (!decoder) return;
+    decoder.decode(new EncodedVideoChunk({ type: s.key ? 'key' : 'delta', timestamp: ++asked, data: s.data }));
+  };
+  return { sheet, see, ready, close };
+}
+
 // Redessine l'extrait, webcam dans le coin, et l'encode à nouveau.
 async function clipRedraw(cut) {
   const [sw, sh] = cut.shots[0].pane || [cut.shots[0].width, cut.shots[0].height];
   const scale = Math.min(1, 1920 / sw, 1920 / sh), W = Math.max(16, (sw * scale) & ~1), H = Math.max(16, (sh * scale) & ~1);
   const canvas = new OffscreenCanvas(W, H), ctx = canvas.getContext('2d', { alpha: false });
-  const sheet = new OffscreenCanvas(1, 1), paint = sheet.getContext('2d', { alpha: false });
+  const eye = clipEye();
   const film = { width: W, height: H, sps: null, pps: null, samples: [] };
   let failed = null;
   const encoder = new VideoEncoder({
@@ -191,45 +240,14 @@ async function clipRedraw(cut) {
   }
   if (!codec) throw new Error(tr('ce navigateur ne sait pas encoder la vidéo'));
   encoder.configure({ ...config, codec });
-  const frames = []; // images décodées, dans l'ordre
-  let decoder = null;
-  const stop = () => { if (decoder && decoder.state !== 'closed') decoder.close(); decoder = null; frames.splice(0).forEach((f) => f.close()); };
-  const show = (s) => {
-    const pane = s.pane, [w, h] = pane || [s.width, s.height];
-    const fit = Math.min(W / w, H / h), dw = w * fit, dh = h * fit;
-    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
-    ctx.drawImage(sheet, 0, 0, w, h, (W - dw) / 2, (H - dh) / 2, dw, dh);
-    if (pane) { const cw = W * 0.22, ch = cw * pane[5] / pane[4], gap = W / 60; ctx.drawImage(sheet, pane[2], pane[3], pane[4], pane[5], W - cw - gap, H - ch - gap, cw, ch); }
-  };
   try {
     for (const [i, s] of cut.shots.entries()) {
-      if (sheet.width !== s.width || sheet.height !== s.height) { sheet.width = s.width; sheet.height = s.height; }
-      if (s.data) {
-        const codec = s.key ? codecOf(s.data) : '';
-        if (codec && (!decoder || decoder.codec !== codec)) {
-          stop();
-          decoder = new VideoDecoder({ output: (f) => frames.push(f), error: (e) => { failed = e; } });
-          decoder.codec = codec;
-          decoder.configure({ codec, optimizeForLatency: true });
-        }
-        if (!decoder) continue;
-        decoder.decode(new EncodedVideoChunk({ type: s.key ? 'key' : 'delta', timestamp: i, data: s.data }));
-        // Une image à la fois : la mémoire de la carte graphique est comptée.
-        for (let n = 0; !frames.length && !failed && n < 400; n++) await new Promise((r) => setTimeout(r, n < 20 ? 0 : 5));
-        if (failed) throw failed;
-        const frame = frames.shift();
-        if (!frame) continue;
-        paint.drawImage(frame, 0, 0);
-        frame.close();
-      } else {
-        stop();
-        const bitmaps = await Promise.all(s.rects.map((r) => createImageBitmap(r.blob)));
-        s.rects.forEach((r, k) => { paint.drawImage(bitmaps[k], r.x, r.y); bitmaps[k].close(); });
-      }
+      await eye.see(s);
       // Avant le début, seule la dernière image compte.
       const next = cut.shots[i + 1];
       if (s.at < cut.start && next && next.at <= cut.start) continue;
-      show(s);
+      await eye.ready();
+      clipPaint(ctx, W, H, eye.sheet, s.pane, s.width, s.height);
       const frame = new VideoFrame(canvas, { timestamp: Math.max(0, Math.round((s.at - cut.start) * 1000)) });
       encoder.encode(frame, { keyFrame: !i });
       frame.close();
@@ -239,15 +257,15 @@ async function clipRedraw(cut) {
     await encoder.flush();
     if (failed) throw failed;
   } finally {
-    stop();
+    eye.close();
     if (encoder.state !== 'closed') encoder.close();
   }
   if (!film.samples.length || !film.sps || !film.pps) throw new Error(tr('aucune image à enregistrer'));
   return film;
 }
 
-// Le son mélangé et encodé, calé sur les images. `null` s'il n'y en a pas eu.
-async function clipSound(cut) {
+// Le son mélangé, calé sur les images : [gauche, droite], ou `null` s'il n'y en a pas eu.
+function clipMix(cut) {
   const frames = Math.floor((cut.end - cut.start) * CLIP_RATE / 1000);
   const sides = [new Float32Array(frames), new Float32Array(frames)];
   // Les trames se suivent : leur heure d'arrivée ne sert qu'à les placer.
@@ -259,7 +277,7 @@ async function clipSound(cut) {
     next[shared] = pos + long;
     for (let side = 0; side < 2; side++) {
       for (let i = Math.max(0, -pos); i < long && pos + i < frames; i++) {
-        const v = sides[side][pos + i] += shared ? pcm[side * long + i] * 0.5 : pcm[i];
+        const v = sides[side][pos + i] += (shared ? pcm[side * long + i] * 0.5 : pcm[i]) / 32768;
         if (v > peak) peak = v; else if (-v > peak) peak = -v;
       }
     }
@@ -267,6 +285,13 @@ async function clipSound(cut) {
   if (peak < 1e-3) return null;
   const gain = Math.min(2, 0.85 / peak);
   for (const side of sides) for (let i = 0; i < frames; i++) side[i] *= gain;
+  return sides;
+}
+// Le même, encodé.
+async function clipSound(cut) {
+  const sides = clipMix(cut);
+  if (!sides) return null;
+  const frames = sides[0].length;
   const config = { sampleRate: CLIP_RATE, numberOfChannels: 2, bitrate: 160000 };
   // L'AAC se lit partout ; Firefox et Chrome sous Linux n'écrivent que de l'Opus.
   const aac = (await AudioEncoder.isConfigSupported({ ...config, codec: 'mp4a.40.2' }).catch(() => ({}))).supported === true;
@@ -298,35 +323,221 @@ async function clipSound(cut) {
   return track;
 }
 
-// --- Bouton ------------------------------------------------------------------------
+// --- Choix du moment ---------------------------------------------------------------
+let clipHushed = 0; // partage dont on choisit un clip : son direct se tait
+const clipTime = (ms) => { const t = Math.round(Math.max(0, ms) / 100); return `${Math.floor(t / 600)}:${String(Math.floor(t / 10) % 60).padStart(2, '0')},${t % 10}`; };
+
+// Relit un extrait encore en mémoire, son compris, entre deux moments en boucle.
+function clipPlayer(cut, screen, range) {
+  const eye = clipEye(), paint = screen.getContext('2d', { alpha: false }), { shots } = cut, long = cut.end - cut.start;
+  const gain = audio.createGain(), sides = clipMix(cut);
+  let sound = null, source = null, playing = false, over = false, base = 0, since = null, next = 0, behind = true, fed = 0;
+  gain.connect(exit);
+  if (sides) { sound = audio.createBuffer(2, sides[0].length, CLIP_RATE); sides.forEach((s, i) => sound.copyToChannel(s, i)); }
+  // Le son donne l'heure, s'il joue.
+  const tick = () => (audio.state === 'running' ? audio.currentTime * 1000 : performance.now());
+  const now = () => Math.min(long, base + (since === null ? 0 : tick() - since));
+  const hold = () => { base = now(); since = null; if (source) { source.onended = null; source.stop(); source = null; } };
+  const go = () => {
+    since = tick();
+    if (!sound || base / 1000 >= sound.duration) return;
+    source = audio.createBufferSource(); source.buffer = sound; source.connect(gain);
+    source.start(0, base / 1000, Math.max(0, range.to - base) / 1000);
+  };
+  const seek = (ms) => { hold(); base = Math.max(0, Math.min(ms, long)); behind = true; };
+  (async () => {
+    while (!over) {
+      if (since !== null && now() >= range.to) seek(range.from);
+      if (!playing && since !== null) hold();
+      if (playing && !behind && since === null) go();
+      const goal = cut.start + now(), past = Math.max(0, shots.findLastIndex((s) => s.at <= goal));
+      const key = Math.max(0, shots.findLastIndex((s, i) => i <= past && s.key));
+      // Trop loin : on repart de l'image complète d'avant.
+      if (next > past + 1 || next < key) next = key;
+      if (next > past) { behind = false; await new Promise((r) => { requestAnimationFrame(r); setTimeout(r, 200); }); continue; }
+      // Quelques images à la fois : la recherche se voit, et un nouveau saut répond vite.
+      let s;
+      for (fed = 0; next <= past && fed < 12; fed++) await eye.see(s = shots[next++]);
+      await eye.ready();
+      if (over) break;
+      const [w, h] = s.pane || [s.width, s.height];
+      if (screen.width !== w || screen.height !== h) { screen.width = w; screen.height = h; }
+      clipPaint(paint, w, h, eye.sheet, s.pane, s.width, s.height);
+    }
+    eye.close();
+  })().catch((e) => log('aperçu du clip :', e.message || e));
+  return {
+    now, seek,
+    get paused() { return !playing; },
+    play: () => { playing = true; },
+    pause: () => { playing = false; },
+    volume: (v) => { gain.gain.value = v * v; },
+    close: () => { over = true; hold(); gain.disconnect(); },
+  };
+}
+
 async function makeClip() {
   if (tape.busy || !S.watching) return;
-  const who = S.clients.get(S.watching), name = who ? who.nickname : '', button = $('viewer-clip');
+  const sharer = S.watching, who = S.clients.get(sharer), name = who ? who.nickname : '', button = $('viewer-clip');
   tape.busy = true;
   button.classList.add('on');
   try {
     const cut = clipCut();
-    const film = clipCopy(cut) || await clipRedraw(cut);
-    const blob = MP4.file(film, await clipSound(cut), cut.end - cut.start);
+    // La fenêtre ne se verrait pas par-dessus une image en plein écran.
+    if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
+    clipHushed = sharer;
+    applyVolumes();
+    const pick = await chooseClip(name, cut);
+    clipHushed = 0;
+    applyVolumes();
+    if (!pick) return;
+    S.settings.clipSeconds = Math.round((pick.to - pick.from) / 1000);
+    store.set('settings', S.settings);
+    const part = clipTrim(cut, pick.from, pick.to);
+    let film = clipCopy(part);
+    if (!film) { toast(tr('Clip en préparation…')); film = await clipRedraw(part); }
+    const blob = MP4.file(film, await clipSound(part), part.end - part.start);
     const d = new Date(), two = (n) => String(n).padStart(2, '0');
     const when = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}h${two(d.getMinutes())}m${two(d.getSeconds())}`;
-    showClip(name, new File([blob], `${name.replace(/[<>:"|?*\\/]/g, '')} ${when}.mp4`, { type: 'video/mp4' }));
+    const file = `${(pick.title || name).replace(/[<>:"|?*\\/]/g, '')} ${when}.mp4`;
+    showClip(pick.title || tr`Clip de ${name}`, new File([blob], file, { type: 'video/mp4' }));
   } catch (e) {
     log('clip :', e.message || e);
     toast(tr`Pas de clip : ${e.message || e}`, { error: true });
   } finally {
+    clipHushed = 0;
+    applyVolumes();
     tape.busy = false;
     button.classList.remove('on');
   }
 }
+
+// La fenêtre « Créer un clip » : l'aperçu, la frise et ses deux poignées, le titre.
+// Répond { from, to, title } en millisecondes, ou rien si on renonce.
+function chooseClip(name, cut) {
+  return new Promise((answer) => {
+    const long = cut.end - cut.start, least = Math.min(1000, long);
+    const pick = { from: Math.max(0, long - Math.max(1, S.settings.clipSeconds || 30) * 1000), to: long };
+    const screen = el('canvas'), stage = el('div', 'clip-stage'), film = clipPlayer(cut, screen, pick);
+    const strip = el('div', 'clip-strip'), chosen = el('div', 'clip-chosen'), head = el('div', 'clip-head');
+    const grips = [el('div', 'clip-grip left'), el('div', 'clip-grip right')];
+    const play = el('button', 'ghost'), length = el('strong'), title = el('input'), volume = el('input');
+    let over = false, held = null, resume = true;
+    const toggle = () => { if (film.paused) film.play(); else film.pause(); };
+    const finish = (value) => {
+      if (over) return;
+      over = true;
+      film.close();
+      answer(value);
+    };
+    const place = () => {
+      const x = (ms) => `${ms / long * 100}%`;
+      chosen.style.left = x(pick.from); chosen.style.right = x(long - pick.to);
+      length.textContent = tr`Durée : ${clipTime(pick.to - pick.from)}`;
+      [pick.from, pick.to].forEach((ms, i) => { grips[i].setAttribute('aria-valuenow', Math.round(ms / 100) / 10); grips[i].setAttribute('aria-valuetext', clipTime(ms)); });
+    };
+    const move = (grip, ms) => {
+      if (grip === 'from') pick.from = Math.max(0, Math.min(ms, pick.to - least));
+      else if (grip === 'to') pick.to = Math.min(long, Math.max(ms, pick.from + least));
+      else { const size = pick.to - pick.from; pick.from = Math.max(0, Math.min(ms - grip, long - size)); pick.to = pick.from + size; }
+      // Juste avant la fin : l'image d'après n'est plus dans le clip.
+      film.seek(grip === 'to' ? pick.to - 20 : pick.from);
+      place();
+    };
+    const release = (grip) => { if (!resume) return; film.seek(grip === 'to' ? Math.max(pick.from, pick.to - 2000) : pick.from); film.play(); };
+
+    // La frise se prend à la souris comme au doigt.
+    const at = (ev) => { const r = strip.getBoundingClientRect(); return (ev.clientX - r.left) / r.width * long; };
+    strip.onpointerdown = (ev) => {
+      if (ev.button) return;
+      ev.preventDefault();
+      const ms = at(ev), slack = 16 / strip.clientWidth * long, a = Math.abs(ms - pick.from), b = Math.abs(ms - pick.to);
+      const edge = Math.min(a, b) <= slack || ms < pick.from || ms > pick.to;
+      held = { grip: edge ? (a < b ? 'from' : 'to') : ms - pick.from, x: ev.clientX, moved: false };
+      resume = !film.paused;
+      strip.setPointerCapture(ev.pointerId);
+      if (edge) grips[a < b ? 0 : 1].focus({ preventScroll: true });
+    };
+    strip.onpointermove = (ev) => {
+      if (!held || (!held.moved && Math.abs(ev.clientX - held.x) < 3)) return;
+      held.moved = true;
+      film.pause();
+      move(held.grip, at(ev));
+    };
+    strip.onpointerup = strip.onpointercancel = (ev) => {
+      if (!held) return;
+      // Un simple clic déplace la lecture.
+      if (held.moved) release(held.grip); else film.seek(Math.max(pick.from, Math.min(at(ev), pick.to - 50)));
+      held = null;
+    };
+    grips.forEach((g, i) => {
+      g.tabIndex = 0;
+      g.setAttribute('role', 'slider');
+      g.setAttribute('aria-label', i ? tr('Fin du clip') : tr('Début du clip'));
+      g.setAttribute('aria-valuemin', 0); g.setAttribute('aria-valuemax', Math.round(long / 100) / 10);
+      g.onkeydown = (ev) => {
+        const way = { ArrowLeft: -1, ArrowRight: 1 }[ev.key];
+        if (!way) return;
+        ev.preventDefault();
+        film.pause();
+        move(i ? 'to' : 'from', (i ? pick.to : pick.from) + way * (ev.shiftKey ? 1000 : 100));
+      };
+    });
+    for (let s = 1; s < long / 1000; s++) { const t = el('i', s % 10 ? '' : 'tall'); t.style.left = `${s * 1e5 / long}%`; strip.append(t); }
+    chosen.append(...grips);
+    strip.append(chosen, head);
+
+    play.type = 'button'; play.onclick = toggle;
+    const jump = (label, tip, to) => { const b = el('button', 'small', label); b.type = 'button'; b.title = tip; b.onclick = () => film.seek(to()); return b; };
+    Object.assign(volume, { type: 'range', min: 0, max: 100, title: tr('Volume') });
+    volume.value = S.settings.clipVolume ?? 100;
+    volume.oninput = () => { film.volume(volume.value / 100); };
+    volume.onchange = () => setPref('clipVolume', +volume.value);
+    volume.oninput();
+    Object.assign(title, { maxLength: 80, placeholder: tr('Facultatif') });
+    screen.onclick = toggle;
+
+    modal((card, close) => {
+      card.classList.add('clip-maker');
+      const row = el('div', 'clip-row'), label = el('label', '', tr('Titre du clip')), ending = el('div', 'row ending');
+      const cancel = el('button', '', tr('Annuler')), save = el('button', 'primary', tr('Enregistrer le clip'));
+      row.append(play, jump(tr('Au début'), tr('Aller au début du clip'), () => pick.from), jump(tr('À la fin'), tr('Écouter la fin du clip'), () => Math.max(pick.from, pick.to - 2000)), length, el('span', 'grow'), icon('volume', 17), volume);
+      label.append(title);
+      cancel.onclick = () => { close(); finish(null); };
+      save.onclick = () => { close(); finish({ ...pick, title: title.value.trim() }); };
+      stage.append(screen);
+      ending.append(cancel, save);
+      card.append(el('h2', '', tr('Créer un clip')), el('div', 'muted', tr`Stream de ${name}`), stage, row, strip, el('div', 'muted small', tr('Tire les poignées pour choisir le début et la fin, ou glisse tout le choix.')), label, ending);
+      card.onkeydown = (ev) => {
+        if (ev.key === 'Enter' && ev.target === title) { ev.preventDefault(); save.click(); }
+        if (ev.key === ' ' && ev.target.tagName !== 'INPUT' && ev.target.tagName !== 'BUTTON') { ev.preventDefault(); toggle(); }
+      };
+      place();
+      film.seek(pick.from);
+      film.play();
+      let shown = '';
+      // La fenêtre n'est visible qu'une fois remplie.
+      requestAnimationFrame(function step() {
+        if ($('modal').hidden || !strip.isConnected) finish(null);
+        if (over) return;
+        head.style.left = `${Math.max(pick.from, Math.min(film.now(), pick.to)) / long * 100}%`;
+        const state = film.paused && !held ? 'play' : 'pause';
+        if (state !== shown) { shown = state; setIcon(play, state, 18); play.title = film.paused ? tr('Lire') : tr('Mettre en pause'); }
+        requestAnimationFrame(step);
+      });
+    });
+  });
+}
+
+// --- Bouton ------------------------------------------------------------------------
 // Un clip prêt, dans un coin : rien ne s'ouvre par-dessus ce qu'on regarde.
-function showClip(name, file) {
+function showClip(title, file) {
   document.querySelector('.clip-card')?.remove();
   const url = URL.createObjectURL(file), card = el('div', 'clip-card'), film = el('video'), row = el('div', 'row'), head = el('div', 'row'), x = el('button', 'ghost');
   const close = () => { film.pause(); card.remove(); URL.revokeObjectURL(url); };
   Object.assign(film, { src: url, controls: true, playsInline: true, preload: 'auto' });
   setIcon(x, 'close', 16); x.title = tr('Fermer'); x.onclick = close;
-  head.append(icon('movie', 18, 'accent'), el('strong', 'grow clip', tr`Clip de ${name}`), x);
+  head.append(icon('movie', 18, 'accent'), el('strong', 'grow clip', title), x);
   const share = el('button', 'primary', tr('Envoyer dans le tchat')), keep = el('a', 'button', tr('Télécharger'));
   share.onclick = () => { uploadFile(file); close(); };
   keep.href = url; keep.download = file.name;
@@ -337,12 +548,7 @@ function showClip(name, file) {
 }
 document.addEventListener('fullscreenchange', () => { const card = document.querySelector('.clip-card'); if (card) (document.fullscreenElement || document.body).append(card); });
 
-function clipTitle() { $('viewer-clip').title = tr`Clip : garder les ${clipLength() / 1000} dernières secondes (clic droit : durée)`; }
 setIcon($('viewer-clip'), 'movie', 20);
+$('viewer-clip').title = tr('Créer un clip des 90 dernières secondes');
 $('viewer-clip').hidden = !canClip;
 $('viewer-clip').onclick = makeClip;
-$('viewer-clip').oncontextmenu = (ev) => {
-  ev.preventDefault();
-  openMenu(ev, (m) => { for (const n of CLIP_LENGTHS) m.item(tr`Les ${n} dernières secondes`, () => { setPref('clipSeconds', n); clipTitle(); }, { checked: clipLength() === n * 1000, icon: 'recent' }); });
-};
-clipTitle();

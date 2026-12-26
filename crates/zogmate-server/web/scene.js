@@ -112,9 +112,9 @@ const stage3d = {
       gl.viewport(c.x, H - c.y - c.h, c.w, c.h);
       gl.uniform4f(f.u_place, -1 - l * sx, -1 - b * sy, sx, sy); gl.uniform4f(f.u_box, l, b, r, t);
       gl.uniform4fv(f.u_tip, v.tips); gl.uniform4fv(f.u_bend, v.bends); gl.uniform4fv(f.u_root, v.roots); gl.uniform1i(f.u_count, v.count);
-      gl.uniform4f(f.u_body, v.body[0], v.body[1], v.body[2], 0); gl.uniform3fv(f.u_color, channels(color).map((n) => n / 255)); gl.uniform3fv(f.u_sky, light.sky);
+      gl.uniform4f(f.u_body, v.body[0], v.body[1], v.body[2], 0); gl.uniform3fv(f.u_color, channels(matterBase(color, form.skin.matiere, mood)).map((n) => n / 255)); gl.uniform3fv(f.u_sky, light.sky);
       gl.uniform3f(f.u_fire, light.fx, -light.fy * 0.6, light.behind ? -0.9 : 0.55); gl.uniform4f(f.u_power, light.day, light.warm, light.own, shown);
-      const [, tip, strong, foot, deep] = MATTERS[form.skin.matiere - 1] || [], shade = (c, k) => [...channels(dimmed(c || color, mood)).map((n) => n / 255), k || 0];
+      const [, , tip, strong, foot, deep] = WARDROBE.teintes[form.skin.matiere - 1] || [], shade = (c, k) => [...channels(dimmed(c || color, mood)).map((n) => n / 255), k || 0];
       gl.uniform4fv(f.u_ends, shade(tip, strong)); gl.uniform4fv(f.u_foot, shade(foot, deep));
       gl.uniform1f(f.u_floor, v.floor); gl.uniform1f(f.u_pixel, 1 / (v.unit * ratio));
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -131,9 +131,9 @@ function shaken(x, size, { t = 0, shout = 0 }) {
   const u = size / 400 * (1 + 0.38 * shout);
   return [x + (Math.sin(t * 53) + Math.sin(t * 31) * 0.6) * shout * 7 * u, u];
 }
-function flameVolume(x, y, size, { form, now, gaze, back }) {
+function flameVolume(x, y, size, { form, now, gaze, back, spin = 0 }) {
   const [px, u] = shaken(x, size, now), { tips, roof, wide } = flameCurves(form, now).bones, tall = FLAME_BASE - roof, middle = roof + tall * 0.4917, side = form.mirror ? -1 : 1;
-  const yaw = back ? 0 : turned(gaze)[0], sin = Math.sin(yaw), cos = Math.cos(yaw), put = (list, i, [a, b, c], w) => list.set([a * cos + c * sin, b, c * cos - a * sin, w], i * 4);
+  const yaw = spin + (back ? 0 : turned(gaze)[0]), sin = Math.sin(yaw), cos = Math.cos(yaw), put = (list, i, [a, b, c], w) => list.set([a * cos + c * sin, b, c * cos - a * sin, w], i * 4);
   const count = Math.min(5, tips.length), thick = [0.84, 0.84, 0.6, 0.45, 0.39, 0.35][count], floor = (middle - FLAME_BASE) / FLAME_BODY;
   const v = { tips: new Float32Array(20), bends: new Float32Array(20), roots: new Float32Array(20), count, body: [wide, tall * (count > 1 ? 0.44 : 0.5) / FLAME_BODY, 0.94 * wide], floor: floor + 0.02, x: px + (FLAME_X - 200) * u, y: y + (middle - FLAME_BASE) * u, unit: FLAME_BODY * u, around: [-1.2, floor - 0.05, 1.2, 1] };
   tips.slice(0, 5).forEach((m, i) => {
@@ -148,32 +148,38 @@ function flameVolume(x, y, size, { form, now, gaze, back }) {
 }
 // Un point de la flamme quand la tête tourne : le visage et ses lunettes sont sur
 // une boule, un chapeau tourne d'un bloc, ce qui est au sol ne bouge pas.
-function turnHead(gaze, middle, back) {
-  const [yaw, pitch] = back ? [0, 0] : turned(gaze), R = 150;
+function turnHead(gaze, middle, back, spin = 0) {
+  const [yaw, pitch] = back ? [0, 0] : turned(gaze), R = 150, side = Math.cos(spin);
   return ([a, b], how = 'ball') => {
     if (!how) return [a, b];
-    const X = (a - 200) / R, Y = (b - middle) / R, Z = how === 'rigid' ? 0.35 : Math.sqrt(Math.max(0.05, 1 - X * X - Y * Y)), z = Z * Math.cos(yaw) - X * Math.sin(yaw);
-    return [200 + (X * Math.cos(yaw) + Z * Math.sin(yaw)) * R, middle + (Y * Math.cos(pitch) + z * Math.sin(pitch)) * R];
+    // Ce qui est dans le dos s'efface de profil ; un chapeau est rond, il rétrécit à peine.
+    if (how === 'back') return [200 + (a - 200) * side, b];
+    const rigid = how === 'rigid', X = (a - 200) / R * (rigid ? 0.75 + 0.25 * side : 1), Y = (b - middle) / R, Z = rigid ? 0.35 : Math.sqrt(Math.max(0.05, 1 - X * X - Y * Y)), q = rigid ? yaw : yaw + spin;
+    let x = X * Math.cos(q) + Z * Math.sin(q), z = Z * Math.cos(q) - X * Math.sin(q);
+    if (back && !spin) { x = X; z = 0; }
+    // Passé de l'autre côté : il s'arrête au bord de la boule.
+    else if (z < 0 && spin) { x = Math.hypot(x, z) * Math.sign(x); z = 0; }
+    return [200 + x * R, middle + (Y * Math.cos(pitch) + z * Math.sin(pitch)) * R];
   };
 }
 // Ce qui passe derrière une flamme en volume : cornes, oreilles, dos d'une couronne.
-function paintBehind(g, x, y, size, { form, now, mood, color, gaze = {}, back, light }) {
+function paintBehind(g, x, y, size, { form, now, mood, color, gaze = {}, back, spin, light }) {
   const parts = skinParts(form, 'behind', mood, gaze, now, back), open = clamp((now.life - 0.5) * 2.6);
   if (!parts.length || open <= 0.02) return;
   const [px, u] = shaken(x, size, now), { roof } = flameCurves(form, now).bones;
   g.save();
   g.translate(px, y); g.scale(u, u); g.translate(0, 270 - FLAME_BASE); g.scale(open, open); g.translate(-200, -270);
-  paintParts(g, parts, { color, light, now }, open, turnHead(gaze, roof + (FLAME_BASE - roof) * 0.4917, back));
+  paintParts(g, parts, { color, light, now, form, mood }, open, turnHead(gaze, roof + (FLAME_BASE - roof) * 0.4917, back, spin));
   g.restore();
 }
 // Ce qui va par-dessus : les flammèches, et le visage tourné avec la tête.
-function paintOver(g, x, y, size, { form, now, mood, color, gaze = {}, back, light }) {
+function paintOver(g, x, y, size, { form, now, mood, color, gaze = {}, back, spin, light }) {
   const [px, u] = shaken(x, size, now), curves = flameCurves(form, now), { roof } = curves.bones, middle = roof + (FLAME_BASE - roof) * 0.4917, open = clamp((now.life - 0.5) * 2.6);
   g.save();
   g.translate(px, y); g.scale(u, u); g.translate(-200, -FLAME_BASE);
   if (curves.length > 1) { g.globalAlpha = clamp(now.life * 9); g.fillStyle = blend(color, '#ffe0a0', 0.35); g.fill(new Path2D(curvesPath(curves.slice(1)))); }
   if (open > 0.02) {
-    const on = turnHead(gaze, middle, back), parts = (when) => paintParts(g, skinParts(form, when, mood, gaze, now, back), { color, light, now }, open, on);
+    const on = turnHead(gaze, middle, back, spin), parts = (when) => paintParts(g, skinParts(form, when, mood, gaze, now, back), { color, light, now, form, mood }, open, on);
     g.translate(200, 270); g.scale(open, open); g.translate(-200, -270);
     parts('under');
     g.lineCap = g.lineJoin = 'round';

@@ -204,6 +204,12 @@ fn change(order: &Admin) -> Option<String> {
                 because(note.trim())
             )
         }
+        Admin::MakeGift {
+            amount, uses, note, ..
+        } => format!(
+            "Code de {amount} Sparks créé, {uses} utilisation(s){}",
+            because(note.trim())
+        ),
         Admin::Revoke(id) => format!("Code {id} annulé"),
         Admin::Adjust { id, change, note } => {
             format!("#{} : {change:+} Sparks{}", who(id), because(note.trim()))
@@ -231,6 +237,9 @@ fn sensible(order: &Admin, now: u64) -> bool {
             let most = if *tier == Tier::Admin { 1 } else { MAX_USES };
             (1..=most).contains(uses) && until.is_none_or(|t| t > now) && short(note)
         }
+        Admin::MakeGift {
+            uses, until, note, ..
+        } => (1..=MAX_USES).contains(uses) && until.is_none_or(|t| t > now) && short(note),
         Admin::Adjust { note, .. } => short(note),
         _ => true,
     }

@@ -3,7 +3,7 @@
 //! aussi (`assets/feu.glsl`).
 
 use super::flame::{Light, Volume};
-use eframe::egui::{self, Color32, Rect, pos2};
+use eframe::egui::{self, Rect, pos2};
 use eframe::egui_glow::{self, glow};
 use glow::HasContext as _;
 use std::sync::{Arc, Mutex};
@@ -51,18 +51,12 @@ impl Solids {
     }
 
     /// Une flamme à dessiner, dans l'ordre où on l'ajoute.
-    pub fn flame(
-        &self,
-        v: Volume,
-        color: Color32,
-        light: Light,
-        shown: f32,
-    ) -> egui::PaintCallback {
+    pub fn flame(&self, v: Volume, light: Light, shown: f32) -> egui::PaintCallback {
         let [left, low, right, high] = v.around;
         let at = |x: f32, y: f32| pos2(v.center.x + x * v.unit, v.center.y - y * v.unit);
         let rect = Rect::from_min_max(at(left, high), at(right, low));
         self.callback(rect, move |gl, programs, info| unsafe {
-            draw(gl, &programs.flame, info, &v, color, &light, shown);
+            draw(gl, &programs.flame, info, &v, &light, shown);
         })
     }
 
@@ -185,7 +179,6 @@ unsafe fn draw(
     p: &Program,
     info: &egui::PaintCallbackInfo,
     v: &Volume,
-    color: Color32,
     light: &Light,
     shown: f32,
 ) {
@@ -198,7 +191,7 @@ unsafe fn draw(
         (0.55, 0.6)
     };
     let fire = [light.fire.x, -light.fire.y * rise, depth];
-    let color = [color.r(), color.g(), color.b()].map(|c| f32::from(c) / 255.0);
+    let color = [v.color.r(), v.color.g(), v.color.b()].map(|c| f32::from(c) / 255.0);
     unsafe {
         gl.use_program(Some(p.program));
         let at = |name: &str| gl.get_uniform_location(p.program, name);

@@ -65,6 +65,13 @@ pub enum Admin {
         item: Item,
     },
     ClearTier(String),
+    /// Code qui donne un nombre de Sparks choisi, sans palier.
+    MakeGift {
+        amount: u32,
+        uses: u32,
+        until: Option<u64>,
+        note: String,
+    },
 }
 
 /// Envoie un ordre au registre qui tourne sur cette machine. Rend le statut et
@@ -227,6 +234,14 @@ impl Service {
             }
             Admin::Give { id, item } => ledger.give(&id, item, now).map(|s| json!(s)),
             Admin::Take { id, item } => ledger.take(&id, item, now).map(|s| json!(s)),
+            Admin::MakeGift {
+                amount,
+                uses,
+                until,
+                note,
+            } => ledger
+                .make_gift(amount, uses, until, &note, now)
+                .map(|code| json!({ "code": code })),
             Admin::ClearTier(id) => ledger.clear_tier(&id, now).map(|s| json!(s)),
         };
         done.map_or_else(refused, |v| (200, v))

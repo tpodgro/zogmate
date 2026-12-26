@@ -23,6 +23,9 @@ function svg(tag, props, ...kids) {
 const DAY = 86400;
 const TIERS = { alpha: 'Alpha', vip: 'VIP', ambassadeur: 'Ambassadeur', moderateur: 'Modérateur', admin: 'Admin' };
 const GIFTS = { alpha: '500 Sparks', vip: '1 000 Sparks', ambassadeur: '2 000 Sparks', moderateur: '3 500 Sparks', admin: 'tous les objets' };
+const prize = (c) => (c.tier ? TIERS[c.tier] : count(c.amount, 'Spark', 'Sparks'));
+const codeOf = (c) => (c.tier ? `code ${TIERS[c.tier]}` : `code de ${prize(c)}`);
+const capital = (text) => text[0].toUpperCase() + text.slice(1);
 const SLOTS = ['yeux', 'bouche', 'lunettes', 'tete', 'parure', 'outil', 'meches', 'matiere'];
 const FAMILIES = ['Yeux', 'Bouche', 'Lunettes', 'Chapeau', 'Parure', 'Outil', 'Mèches', 'Matière'];
 // Les noms que le catalogue ne contient pas : mêmes listes que `skin.js`.
@@ -195,15 +198,15 @@ function codeState(c) {
   if (c.used >= c.uses) return ['Épuisé', ''];
   return ['Valable', 'bon'];
 }
-function showCode(code, tier) {
-  return dialog((close) => el('div', { className: 'pile' }, el('h2', {}, `Code ${TIERS[tier]} créé`), el('p', { className: 'code' }, code),
+function showCode(code, made) {
+  return dialog((close) => el('div', { className: 'pile' }, el('h2', {}, `${capital(codeOf(made))} créé`), el('p', { className: 'code' }, code),
     el('p', {}, "Copie-le maintenant : il ne sera plus jamais affiché. La personne l'entre dans Réglages, Sparks, Code cadeau."),
     el('div', { className: 'fin' }, el('button', { className: 'discret', onclick: () => close() }, 'Fermer'),
       button('Copier le code', 'principal', async () => { await navigator.clipboard.writeText(code); say('Code copié.'); }))));
 }
 async function showRedeemers(c) {
   const who = await ask({ redeemers: c.id });
-  const go = await dialog((close) => el('div', { className: 'pile' }, el('h2', {}, `Code ${TIERS[c.tier]}${c.note ? `, ${c.note}` : ''}`),
+  const go = await dialog((close) => el('div', { className: 'pile' }, el('h2', {}, `${capital(codeOf(c))}${c.note ? `, ${c.note}` : ''}`),
     who.length ? el('ul', { className: 'lignes serre' }, who.map((w) => el('li', {}, el('span', {}, el('strong', {}, `#${w.tag}`), ' ', el('time', {}, moment(w.at))),
       el('button', { className: 'petit', onclick: () => close(w.id) }, 'Voir le compte')))) : el('p', {}, "Personne ne s'en est encore servi."),
     el('div', { className: 'fin' }, el('button', { className: 'discret', onclick: () => close() }, 'Fermer'))));
@@ -211,19 +214,23 @@ async function showRedeemers(c) {
 }
 async function pageCodes() {
   const codes = await ask('list');
-  const tier = el('select', {}, Object.entries(TIERS).map(([k, name]) => el('option', { value: k }, `${name} : ${GIFTS[k]}`)));
+  const tier = el('select', {}, Object.entries(TIERS).map(([k, name]) => el('option', { value: k }, `${name} : ${GIFTS[k]}`)), el('option', { value: 'custom' }, 'Personnalisé'));
+  const amount = el('input', { type: 'number', min: 1, max: 100000, placeholder: '750' });
+  const amountField = el('label', { hidden: true }, 'Sparks par personne', amount);
   const uses = el('input', { type: 'number', min: 1, max: 10000, value: 1, required: true });
   const days = el('input', { type: 'number', min: 1, max: 3650, placeholder: 'Sans limite' });
   const note = el('input', { maxLength: 120, placeholder: 'Pour qui, pour quoi' });
-  tier.onchange = () => { const one = tier.value === 'admin'; uses.disabled = one; if (one) uses.value = 1; };
+  tier.onchange = () => { const one = tier.value === 'admin'; uses.disabled = one; if (one) uses.value = 1; const custom = tier.value === 'custom'; amountField.hidden = !custom; amount.required = custom; if (custom) amount.focus(); };
   const make = form({ className: 'carte' }, async () => {
     const until = days.value ? Math.floor(Date.now() / 1000) + days.value * DAY : null;
-    const made = await ask({ make: { tier: tier.value, uses: Number(uses.value), until, note: note.value.trim() } });
-    await showCode(made.code, tier.value);
+    const rest = { uses: Number(uses.value), until, note: note.value.trim() };
+    const gift = tier.value === 'custom' ? { amount: Number(amount.value) } : { tier: tier.value };
+    const made = await ask(gift.tier ? { make: { ...gift, ...rest } } : { make_gift: { ...gift, ...rest } });
+    await showCode(made.code, gift);
     await open();
   }, el('h2', {}, 'Créer un code'),
-  el('div', { className: 'grille' }, el('label', {}, 'Avantage', tier), el('label', {}, 'Personnes', uses), el('label', {}, 'Jours de validité', days), el('label', {}, 'Note', note)),
-  el('p', { className: 'aide' }, "Un code Admin débloque tout et sert à une seule personne. Aucun code ne donne de droits sur un serveur."),
+  el('div', { className: 'grille' }, el('label', {}, 'Avantage', tier), amountField, el('label', {}, 'Personnes', uses), el('label', {}, 'Jours de validité', days), el('label', {}, 'Note', note)),
+  el('p', { className: 'aide' }, "Un code Admin débloque tout et sert à une seule personne. Un code personnalisé s'ajoute aux autres avantages, une fois par personne. Aucun code ne donne de droits sur un serveur."),
   el('div', {}, el('button', { className: 'principal' }, 'Créer le code')));
 
   // Les valables d'abord.
@@ -231,12 +238,12 @@ async function pageCodes() {
   const rows = codes.map((c) => {
     const [state, look] = codeState(c);
     const revoke = async () => {
-      if (!await sure(`Annuler le code ${TIERS[c.tier]} ?`, "Plus personne ne pourra s'en servir. Ce qui a déjà été reçu reste.", 'Annuler le code')) return;
+      if (!await sure(`Annuler le ${codeOf(c)} ?`, "Plus personne ne pourra s'en servir. Ce qui a déjà été reçu reste.", 'Annuler le code')) return;
       await ask({ revoke: c.id });
       say('Code annulé.');
       await open();
     };
-    return el('li', {}, el('div', {}, el('strong', {}, TIERS[c.tier]), c.note && `, ${c.note}`, el('div', { className: 'aide' }, `Servi ${number(c.used)} fois sur ${number(c.uses)}`, c.until && `, jusqu'au ${date(c.until)}`, `, n° ${c.id}`)),
+    return el('li', {}, el('div', {}, el('strong', {}, prize(c)), c.note && `, ${c.note}`, el('div', { className: 'aide' }, `Servi ${number(c.used)} fois sur ${number(c.uses)}`, c.until && `, jusqu'au ${date(c.until)}`, `, n° ${c.id}`)),
       el('span', { className: `etat ${look}` }, state),
       c.used > 0 && button('Qui ?', 'petit', () => showRedeemers(c)),
       state === 'Valable' && button('Annuler', 'petit', revoke));

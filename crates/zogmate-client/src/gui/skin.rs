@@ -4,8 +4,9 @@
 
 use super::flame::{Extra, Eye, LAUGH, Lock, Mood, Now, ROUND, dimmed, eye};
 use super::theme::mix;
-use eframe::egui::{Color32, Pos2, pos2, vec2};
+use eframe::egui::{Color32, Pos2, Vec2, pos2, vec2};
 use serde::Deserialize;
+use std::f32::consts::PI;
 use std::sync::LazyLock;
 use zogmate_proto::skin::{self as slots, SLOTS};
 
@@ -95,51 +96,6 @@ const LOCKS: [&str; 5] = [
     "Cinq mèches",
 ];
 
-/// Une matière : couleur des pointes et sa force, puis celles du pied.
-struct Matter {
-    name: &'static str,
-    ends: (Color32, f32),
-    foot: (Color32, f32),
-}
-
-const fn matter(name: &'static str, ends: (Color32, f32)) -> Matter {
-    let foot = (Color32::BLACK, 0.0);
-    Matter { name, ends, foot }
-}
-
-const MATTERS: [Matter; 10] = [
-    matter("Dorée", (Color32::from_rgb(0xff, 0xe2, 0x7a), 0.9)),
-    matter("Givrée", (Color32::from_rgb(0xe4, 0xf7, 0xff), 0.92)),
-    matter("Crépuscule", (Color32::from_rgb(0x8b, 0x5c, 0xff), 0.9)),
-    matter("Toxique", (Color32::from_rgb(0xa6, 0xff, 0x4d), 0.9)),
-    matter("Nocturne", (Color32::from_rgb(0x1d, 0x20, 0x36), 0.92)),
-    Matter {
-        name: "Magma",
-        ends: (Color32::from_rgb(0xff, 0xd3, 0x6b), 0.75),
-        foot: (Color32::from_rgb(0x2b, 0x0d, 0x14), 0.92),
-    },
-    Matter {
-        name: "Néon",
-        ends: (Color32::from_rgb(0x25, 0xf0, 0xff), 0.92),
-        foot: (Color32::from_rgb(0xff, 0x2f, 0xa8), 0.85),
-    },
-    Matter {
-        name: "Abysses",
-        ends: (Color32::from_rgb(0x4d, 0xff, 0xd2), 0.9),
-        foot: (Color32::from_rgb(0x0a, 0x1f, 0x5c), 0.95),
-    },
-    Matter {
-        name: "Phénix",
-        ends: (Color32::from_rgb(0xff, 0xf0, 0xa0), 0.95),
-        foot: (Color32::from_rgb(0xc4, 0x10, 0x3a), 0.9),
-    },
-    Matter {
-        name: "Cosmos",
-        ends: (Color32::from_rgb(0xff, 0x8b, 0xe0), 0.92),
-        foot: (Color32::from_rgb(0x2a, 0x1a, 0x9c), 0.95),
-    },
-];
-
 /// Un objet de `table`, à partir de 1.
 fn pick<T>(table: &[T], item: u8) -> Option<&T> {
     table.get(usize::from(item).checked_sub(1)?)
@@ -159,43 +115,68 @@ pub fn item_name(slot: usize, item: u8) -> &'static str {
         slots::EYES => pick(&EYES, item).map(|e| e.0),
         slots::MOUTH => pick(&MOUTHS, item).map(|m| m.0),
         slots::LOCKS => pick(&LOCKS, item).copied(),
-        slots::MATTER => pick(&MATTERS, item).map(|m| m.name),
         _ => wardrobe(slot, item).map(|i| i.name.as_str()),
     };
     name.unwrap_or_default()
 }
 
+/// Une matière : couleur du corps, des pointes puis du pied, avec leur force.
+type Tints = (String, f32, String, f32, String, f32);
+
+fn matter(skin: Skin) -> Option<&'static [(Color32, f32); 3]> {
+    pick(&WARDROBE.tints, skin.get(slots::MATTER))
+}
+
+/// La couleur que la matière donne au corps, avant ses pointes et son pied.
+pub fn base_color(color: Color32, skin: Skin, mood: Mood) -> Color32 {
+    matter(skin).map_or(color, |[(own, k), ..]| mix(color, dimmed(*own, mood), *k))
+}
+
 /// Les couleurs des pointes et du pied, avec leur force, pour la carte graphique.
 pub fn ends(skin: Skin, mood: Mood) -> [[f32; 4]; 2] {
-    let Some(m) = pick(&MATTERS, skin.get(slots::MATTER)) else {
+    let Some([_, ends, foot]) = matter(skin) else {
         return [[0.0; 4]; 2];
     };
-    [m.ends, m.foot].map(|(color, k)| {
-        let c = dimmed(color, mood);
+    [ends, foot].map(|(color, k)| {
+        let c = dimmed(*color, mood);
         let part = |v: u8| f32::from(v) / 255.0;
-        [part(c.r()), part(c.g()), part(c.b()), k]
+        [part(c.r()), part(c.g()), part(c.b()), *k]
     })
 }
 
 /// Couleur du corps à la hauteur `y` de son repère.
 pub fn body_color(color: Color32, skin: Skin, mood: Mood, y: f32) -> Color32 {
-    let Some(m) = pick(&MATTERS, skin.get(slots::MATTER)) else {
+    let Some([_, ends, foot]) = matter(skin) else {
         return color;
     };
     let soft = |k: f32| {
         let k = k.clamp(0.0, 1.0);
         k * k * (3.0 - 2.0 * k)
     };
+    let (high, low) = (soft((250.0 - y) / 210.0), soft((y - 225.0) / 125.0));
     let up = mix(
-        color,
-        dimmed(m.ends.0, mood),
-        m.ends.1 * soft((250.0 - y) / 210.0),
+        base_color(color, skin, mood),
+        dimmed(ends.0, mood),
+        ends.1 * high,
     );
-    if m.foot.1 == 0.0 {
-        return up;
+    mix(up, dimmed(foot.0, mood), foot.1 * low)
+}
+
+/// Un chapeau qui couvre la tête range les mèches dessous, au ras du crâne.
+pub fn tuck(locks: &mut [Lock], dips: &mut [[f32; 2]], skin: Skin) {
+    if !slots::covering(skin.get(slots::HEAD)) {
+        return;
     }
-    let low = m.foot.1 * soft((y - 225.0) / 125.0);
-    mix(up, dimmed(m.foot.0, mood), low)
+    let skull = |x: f32| {
+        let e = ((x - 199.0).abs() / 143.0).min(0.96);
+        122.0 + 94.0 * (1.0 - (1.0 - e * e).sqrt())
+    };
+    for lock in locks {
+        lock[1] = lock[1].max(skull(lock[0]));
+    }
+    for dip in dips {
+        dip[1] = dip[1].max(skull(dip[0]) + 8.0);
+    }
 }
 
 /// La même silhouette, avec le nombre de mèches voulu.
@@ -290,14 +271,28 @@ struct Drawings {
     tete: Vec<RawItem>,
     parure: Vec<RawItem>,
     outil: Vec<RawItem>,
+    matiere: Vec<RawItem>,
+    barbe: Vec<RawItem>,
+    gestes: Vec<Gesture>,
+    teintes: Vec<Tints>,
 }
 
-/// Lunettes, tête, parure et outil, prêts à dessiner : lus à la première tenue.
-static WARDROBE: LazyLock<[Vec<Item>; 4]> = LazyLock::new(|| {
+/// Comment un outil bouge dans sa main : voir `GESTES` dans `gen-accessoires.py`.
+type Gesture = [f32; 8];
+
+/// Ce qui se dessine, prêt à peindre : lu à la première tenue.
+#[derive(Default)]
+struct Wardrobe {
+    items: [Vec<Item>; SLOTS.len()],
+    gestures: Vec<Gesture>,
+    tints: Vec<[(Color32, f32); 3]>,
+}
+
+static WARDROBE: LazyLock<Wardrobe> = LazyLock::new(|| {
     let Ok(d) = serde_json::from_str::<Drawings>(slots::CATALOG) else {
-        return Default::default();
+        return Wardrobe::default();
     };
-    [d.lunettes, d.tete, d.parure, d.outil].map(|items| {
+    let ready = |items: Vec<RawItem>| {
         let item = |(name, layers): RawItem| Item {
             name,
             layers: (layers.into_iter())
@@ -311,11 +306,26 @@ static WARDROBE: LazyLock<[Vec<Item>; 4]> = LazyLock::new(|| {
                 .collect(),
         };
         items.into_iter().map(item).collect()
-    })
+    };
+    let mut items: [Vec<Item>; SLOTS.len()] = Default::default();
+    items[slots::GLASSES] = ready(d.lunettes);
+    items[slots::HEAD] = ready(d.tete);
+    items[slots::TRIM] = ready(d.parure);
+    items[slots::TOOL] = ready(d.outil);
+    items[slots::MATTER] = ready(d.matiere);
+    items[slots::BEARD] = ready(d.barbe);
+    let ink = |c: &str| Color32::from_hex(c).unwrap_or_default();
+    let tints =
+        |(own, a, ends, b, foot, c): Tints| [(ink(&own), a), (ink(&ends), b), (ink(&foot), c)];
+    Wardrobe {
+        items,
+        gestures: d.gestes,
+        tints: d.teintes.into_iter().map(tints).collect(),
+    }
 });
 
 fn wardrobe(slot: usize, item: u8) -> Option<&'static Item> {
-    pick(WARDROBE.get(slot.checked_sub(slots::GLASSES)?)?, item)
+    pick(WARDROBE.items.get(slot)?, item)
 }
 
 /// Un départ, puis des courbes de Bézier de six nombres, coupés en segments.
@@ -356,6 +366,8 @@ pub enum Hold {
     Ball,
     /// Posé sur la tête : il tourne d'un bloc.
     Rigid,
+    /// Accroché dans le dos : il ne suit pas le regard, mais s'efface de profil.
+    Back,
     /// Au sol : il ne bouge pas.
     Still,
 }
@@ -415,14 +427,23 @@ pub fn pieces(w: Wearer, when: When, now: Now, gaze: f32, aim: f32) -> Vec<Piece
     let on = t.clamp(0.0, 1.0);
     // Une écharpe et un chapeau vont à la taille de chacun.
     let wide = w.wide * (1.0 + pose.sag * 0.4);
+    let wave = |speed: f32| (t * speed + w.phase).sin();
     let mut out = Vec::new();
-    for slot in [slots::TRIM, slots::GLASSES, slots::HEAD, slots::TOOL] {
+    for slot in [
+        slots::MATTER,
+        slots::BEARD,
+        slots::TRIM,
+        slots::GLASSES,
+        slots::HEAD,
+        slots::TOOL,
+    ] {
         let Some(item) = wardrobe(slot, w.skin.get(slot)) else {
             continue;
         };
         let (mut by, mut angle) = (vec2(0.0, 0.0), 0.0);
         let (mut about, mut size, mut hold) = (pos2(200.0, 170.0), 1.0, Hold::Ball);
-        let mut single = false;
+        // Ce qu'un outil fait à sa main, et s'il passe derrière la flamme.
+        let (mut single, mut held, mut early) = (false, vec2(0.0, 0.0), false);
         match slot {
             slots::HEAD => {
                 // Un chapeau suit la tête, frémit avec la voix et saute quand on crie.
@@ -437,10 +458,32 @@ pub fn pieces(w: Wearer, when: When, now: Now, gaze: f32, aim: f32) -> Vec<Piece
             }
             slots::TOOL => {
                 hold = Hold::Still;
-                about = pos2(312.0, 380.0);
-                angle = on * (0.03 * (t * 2.1 + w.phase).sin() + 0.05 * level * (t * 8.0).sin())
+                // Tenu par une main au bord du corps ; chaque outil a son geste.
+                about = pos2(334.0, 318.0);
+                let gesture = pick(&WARDROBE.gestures, w.skin.get(slot));
+                let [sway, sway_at, hit, hit_at, dx, dy, move_at, orbit] =
+                    gesture.copied().unwrap_or_default();
+                angle = on
+                    * (sway * wave(sway_at) * (1.0 + level)
+                        + hit * wave(hit_at).max(0.0).powi(6)
+                        + 0.04 * level * (t * 8.0).sin())
                     + 0.08 * shout * (t * 25.0).sin();
+                by = vec2(
+                    134.0 * (wide - 1.0) + on * dx * wave(move_at / 2.0),
+                    pose.sag * 60.0 - on * dy * wave(move_at) - 10.0 * shout,
+                );
+                if orbit > 0.0 {
+                    // Il tourne autour de la flamme, et passe derrière elle.
+                    let (near, side) = (0.5 + t * 1.1).sin_cos();
+                    by.x = 200.0 + orbit * wide * side - about.x;
+                    by.y += 262.0 + 62.0 * near - about.y;
+                    size = 0.72 + 0.12 * near;
+                    early = near < 0.0;
+                    angle = -0.35;
+                }
+                held = by;
             }
+            slots::MATTER => {}
             _ => {
                 let up = if slot == slots::GLASSES {
                     2.0 * level + 14.0 * shout
@@ -458,21 +501,21 @@ pub fn pieces(w: Wearer, when: When, now: Now, gaze: f32, aim: f32) -> Vec<Piece
         }
         let (sin, cos) = (angle.sin() * size, angle.cos() * size);
         for l in &item.layers {
-            let time = if l.has('b') && !(w.back && l.has('k')) {
+            let time = if early || (l.has('b') && !(w.back && l.has('k'))) {
                 When::Behind
-            } else if l.has('u') {
+            } else if l.has('u') || slot == slots::MATTER {
                 When::Under
             } else {
                 When::Over
             };
-            if time != when || (w.back && l.has('f')) || (single && !l.has('v')) {
+            if time != when || l.has(if w.back { 'f' } else { 'q' }) || (single && !l.has('v')) {
                 continue;
             }
             let fixed = l.has('s') && slot != slots::TOOL;
             let broad = if l.has('k') {
                 // Des ailes ne grandissent qu'un peu.
                 1.0 + (wide - 1.0) * 0.4
-            } else if fixed || slot == slots::HEAD {
+            } else if fixed || matches!(slot, slots::HEAD | slots::MATTER | slots::BEARD) {
                 wide
             } else {
                 1.0
@@ -489,18 +532,43 @@ pub fn pieces(w: Wearer, when: When, now: Now, gaze: f32, aim: f32) -> Vec<Piece
             } else {
                 0.0
             };
-            let alpha = if l.has('c') {
-                l.alpha * (1.0 - on * 0.35 * (1.0 + (t * 3.1 + l.points[0].x).sin()))
+            let first = l.points[0];
+            // Une bulle monte et s'efface.
+            let climb = if l.has('r') {
+                (t * 0.32 + first.x * 0.137 + first.y * 0.071).rem_euclid(1.0)
             } else {
-                l.alpha
+                0.0
+            };
+            let mut alpha = l.alpha;
+            if l.has('c') {
+                alpha *= 1.0 - on * 0.35 * (1.0 + (t * 3.1 + first.x).sin());
+            }
+            if l.has('r') {
+                alpha *= 1.0 + on * ((climb * PI).sin() - 1.0);
+            }
+            let middle = if slot == slots::TOOL { about.x } else { 200.0 };
+            let turned = |d: Vec2, (sin, cos): (f32, f32)| {
+                vec2(d.x * cos - d.y * sin, d.x * sin + d.y * cos)
             };
             let put = |p: Pos2| {
-                let p = pos2(200.0 + (p.x - 200.0) * broad * flap, p.y + hover);
+                let x = middle + (p.x - middle) * broad * flap;
+                let p = pos2(x, p.y + hover - on * climb * 64.0);
                 if fixed {
                     return p;
                 }
-                let d = p - about;
-                about + vec2(d.x * cos - d.y * sin, d.x * sin + d.y * cos) + by
+                if slot == slots::MATTER {
+                    // Elle suit le corps, qui s'affaisse quand on s'endort.
+                    return pos2(p.x, 368.0 - (368.0 - p.y) * (1.0 - 1.375 * pose.sag));
+                }
+                if l.has('h') {
+                    return p + held;
+                }
+                let mut d = p - about;
+                if l.has('t') {
+                    // Un disque tourne à plat, vu de biais.
+                    d = turned(d, (t * 1.3).sin_cos()) * vec2(1.0, 0.5);
+                }
+                about + turned(d, (sin, cos)) + by
             };
             let mut add = |points: Vec<Pos2>| {
                 out.push(Piece {
@@ -509,7 +577,11 @@ pub fn pieces(w: Wearer, when: When, now: Now, gaze: f32, aim: f32) -> Vec<Piece
                     width: l.width,
                     glow: l.has('l'),
                     closed: l.width == 0.0 || l.has('o'),
-                    hold: if fixed { Hold::Still } else { hold },
+                    hold: match fixed {
+                        true if l.has('k') => Hold::Back,
+                        true => Hold::Still,
+                        false => hold,
+                    },
                     points,
                 });
             };
@@ -533,7 +605,7 @@ mod tests {
         for (slot, family) in SLOTS.iter().enumerate() {
             for item in 1..=slots::count(slot) {
                 assert!(!item_name(slot, item).is_empty(), "{family} {item}");
-                if (slots::GLASSES..=slots::TOOL).contains(&slot) {
+                if !matches!(slot, slots::EYES | slots::MOUTH | slots::LOCKS) {
                     let layers = &wardrobe(slot, item).unwrap().layers;
                     assert!(layers.iter().all(|l| l.points.len() > 1));
                 }
@@ -543,10 +615,40 @@ mod tests {
         }
     }
 
+    /// De dos, un nœud papillon et une barbe se cachent ; une cape et des ailes se
+    /// montrent, devant le corps.
+    #[test]
+    fn the_back_shows_only_what_is_there() {
+        let drawn = |slot: usize, name: &str, back: bool| {
+            let mut all = 1..=slots::count(slot);
+            let item = all.find(|n| item_name(slot, *n) == name).unwrap();
+            let mut skin = [0; SLOTS.len()];
+            skin[slot] = item;
+            let w = Wearer {
+                skin: Skin::new(&skin),
+                one: false,
+                wide: 1.0,
+                phase: 0.0,
+                mood: Mood::Calm,
+                back,
+            };
+            [When::Behind, When::Under, When::Over]
+                .map(|when| pieces(w, when, Now::default(), 0.0, 0.0).len())
+        };
+        for (slot, name) in [(slots::TRIM, "Papillon"), (slots::BEARD, "Bouc")] {
+            assert_ne!(drawn(slot, name, false), [0; 3], "{name}");
+            assert_eq!(drawn(slot, name, true), [0; 3], "{name}");
+        }
+        for name in ["Cape", "Monarque", "Ailes d'ange", "Ailes de feu"] {
+            assert!(drawn(slots::TRIM, name, false)[0] > 0, "{name}");
+            assert!(drawn(slots::TRIM, name, true)[2] > 0, "{name}");
+        }
+    }
+
     /// Un numéro venu d'une version plus récente ne se voit pas.
     #[test]
     fn unknown_items_are_ignored() {
         assert_eq!(Skin::new(&[200, 0, 1]), Skin::new(&[0, 0, 1]));
-        assert_eq!(Skin::new(&[1; 16]), Skin::new(&[1; 8]));
+        assert_eq!(Skin::new(&[1; 16]), Skin::new(&[1; SLOTS.len()]));
     }
 }

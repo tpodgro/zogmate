@@ -24,8 +24,15 @@ impl Dir {
         self.0.join("journal.jsonl")
     }
     fn ledger(&self) -> Ledger {
-        let items = [((1, 1), 0), ((1, 2), 1), ((3, 1), 4)];
-        Ledger::open(&self.journal(), Catalogue::new(items)).unwrap()
+        let items = [((1, 1), 0), ((1, 2), 1), ((2, 1), 2), ((3, 1), 4)];
+        // Un pack à portée d'un code Alpha, un trop cher, un gratuit.
+        let packs = vec![
+            vec![(1, 1), (1, 2), (2, 1)],
+            vec![(1, 2), (3, 1)],
+            vec![(1, 1)],
+        ];
+        let catalogue = Catalogue::new(items).with_packs(packs);
+        Ledger::open(&self.journal(), catalogue).unwrap()
     }
 }
 
@@ -218,6 +225,82 @@ fn buying_takes_the_price_once() {
 }
 
 #[test]
+fn a_pack_costs_less_and_comes_whole() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    for id in ["a", "b"] {
+        open(&mut l, id, MONDAY);
+        let code = l.make_code(Tier::Alpha, 1, None, "", MONDAY).unwrap();
+        l.act(id, Action::Redeem(code), MONDAY).unwrap();
+    }
+    let buy = |l: &mut Ledger, id: &str, n| l.act(id, Action::Pack(n), MONDAY).map(|s| s.balance);
+    // 100 + 250, moins 30 % : 245, soit 250 à la dizaine.
+    assert_eq!(buy(&mut l, "a", 1), Ok(250));
+    assert_eq!(l.unlocked("a").items, vec![(1, 2), (2, 1)]);
+    assert_eq!(buy(&mut l, "a", 1), Err(Refusal::AlreadyOwned));
+    // Trop cher : rien n'est débloqué, même ce qui serait à portée.
+    assert_eq!(buy(&mut l, "b", 2), Err(Refusal::NotEnough));
+    assert_eq!(l.unlocked("b").items, vec![]);
+    assert_eq!(buy(&mut l, "b", 3), Err(Refusal::AlreadyOwned));
+    for n in [0, 4] {
+        assert_eq!(buy(&mut l, "b", n), Err(Refusal::UnknownItem));
+    }
+    // Ce que j'ai déjà n'est pas compté : 250, moins 30 %, 180 à la dizaine.
+    l.act("b", Action::Buy((1, 2)), MONDAY).unwrap();
+    assert_eq!(buy(&mut l, "b", 1), Ok(400 - 180));
+    drop(l);
+    let mut l = dir.ledger();
+    assert_eq!((balance(&mut l, "a"), balance(&mut l, "b")), (250, 220));
+}
+
+#[test]
+fn an_erased_account_leaves_no_trace() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    let sponsor = open(&mut l, "parrain", MONDAY).sponsor_code;
+    open(&mut l, "filleul", MONDAY + 1);
+    let given = Action::Sponsor(sponsor.clone());
+    l.act("filleul", given, MONDAY + 2).unwrap();
+    let code = l.make_code(Tier::Alpha, 1, None, "", MONDAY).unwrap();
+    let gift = l.make_gift(70, 1, None, "", MONDAY).unwrap();
+    for code in [&code, &gift] {
+        let redeem = Action::Redeem(code.clone());
+        l.act("parrain", redeem, MONDAY).unwrap();
+    }
+    l.act("parrain", Action::Buy((1, 2)), MONDAY).unwrap();
+    talk(&mut l, &[("parrain", 1), ("filleul", 1)], MONDAY, 10, false);
+    let before = balance(&mut l, "filleul");
+
+    let after = l.act("parrain", Action::Erase, MONDAY + DAY).unwrap();
+    assert_eq!((after.balance, after.sponsor_code.as_str()), (0, ""));
+    for fresh in [false, true] {
+        if fresh {
+            // Windows ne laisse pas lire un journal ouvert.
+            drop(l);
+            let text = std::fs::read_to_string(dir.journal()).unwrap();
+            assert!(!text.contains("parrain") && !text.contains(&sponsor));
+            l = dir.ledger();
+        }
+        assert!(!l.is_open("parrain"));
+        assert_eq!(l.unlocked("parrain").items, vec![]);
+        assert_eq!(balance(&mut l, "filleul"), before);
+        let again = l.act("parrain", Action::Erase, MONDAY + DAY);
+        assert_eq!(again, Err(Refusal::NotOpened));
+        // Les codes à usage unique restent utilisés.
+        for code in [&code, &gift] {
+            let redeem = Action::Redeem(code.clone());
+            let spent = l.act("filleul", redeem, MONDAY + DAY);
+            assert_eq!(spent, Err(Refusal::CodeSpent));
+        }
+    }
+    // Le filleul garde sa récompense, et personne n'est payé à la place du parrain.
+    let new = open(&mut l, "parrain", MONDAY + DAY);
+    assert_eq!((new.balance, new.tier), (0, None));
+    l.act("parrain", Action::Erase, MONDAY + DAY).unwrap();
+    assert_eq!(l.overview(MONDAY + DAY).accounts, 1);
+}
+
+#[test]
 fn gift_codes_pay_the_difference_and_run_out() {
     let dir = Dir::new();
     let mut l = dir.ledger();
@@ -352,6 +435,44 @@ fn a_cleared_tier_is_not_paid_twice() {
     assert!(l.clear_tier("a", MONDAY).is_err());
     assert_eq!(redeem(&mut l, Tier::Alpha), 1_000);
     assert_eq!(redeem(&mut l, Tier::Ambassadeur), 2_000);
+}
+
+#[test]
+fn a_custom_code_adds_its_sparks_once_per_person() {
+    let dir = Dir::new();
+    let code;
+    {
+        let mut l = dir.ledger();
+        for id in ["a", "b", "c"] {
+            open(&mut l, id, MONDAY);
+        }
+        let make = |l: &mut Ledger, amount| l.make_gift(amount, 2, None, "Concours", MONDAY);
+        assert_eq!(make(&mut l, 0), Err(Refusal::BadRequest));
+        assert_eq!(make(&mut l, 100_001), Err(Refusal::BadRequest));
+        code = make(&mut l, 750).unwrap();
+        let state = l.act("a", Action::Redeem(code.clone()), MONDAY).unwrap();
+        // L'application publiée sait lire ce gain.
+        assert_eq!(state.gains, vec![(Gain::Code(Tier::Alpha), 750)]);
+        assert_eq!((state.balance, state.tier), (750, None));
+        // Il s'ajoute à un palier, dans les deux sens.
+        let vip = l.make_code(Tier::Vip, 1, None, "", MONDAY).unwrap();
+        let state = l.act("a", Action::Redeem(vip), MONDAY).unwrap();
+        assert_eq!(state.balance, 1_750);
+        let more = make(&mut l, 20).unwrap();
+        let state = l.act("a", Action::Redeem(more), MONDAY).unwrap();
+        assert_eq!((state.balance, state.tier), (1_770, Some(Tier::Vip)));
+    }
+    let mut l = dir.ledger();
+    assert_eq!(balance(&mut l, "a"), 1_770);
+    let mut redeem = |id: &str| l.act(id, Action::Redeem(code.clone()), MONDAY).err();
+    assert_eq!(redeem("a"), Some(Refusal::CodeSpent));
+    assert_eq!(redeem("b"), None);
+    assert_eq!(redeem("c"), Some(Refusal::CodeSpent));
+    let codes = l.codes();
+    let gift = codes.iter().find(|c| c.amount == 750).unwrap();
+    assert_eq!((gift.tier, gift.used), (None, 2));
+    assert_eq!(l.redeemers(&gift.id).unwrap().len(), 2);
+    l.revoke_code(&gift.id, MONDAY).unwrap();
 }
 
 #[test]

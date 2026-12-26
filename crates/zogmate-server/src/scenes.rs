@@ -62,11 +62,30 @@ static MINIS: [&[u8]; PLACES as usize] = minis!(
     "salon", "toit", "plage", "chalet", "crete", "arcade", "desert", "jardin", "cabane", "orbite"
 );
 
+macro_rules! fronts {
+    ($($place:literal),*) => {
+        [$(include_bytes!(concat!("../../../assets/lieux/", $place, "-devant.webp"))),*]
+    };
+}
+
+/// Ce qui passe devant l'écran du lieu, en blanc sur noir.
+static FRONTS: [&[u8]; PLACES as usize] = fronts!(
+    "salon", "toit", "plage", "chalet", "crete", "arcade", "desert", "jardin", "cabane", "orbite"
+);
+
+/// Le masque d'un lieu, par son numéro (le premier porte le 1).
+pub fn front(place: u8) -> Option<&'static [u8]> {
+    FRONTS.get(usize::from(place).checked_sub(1)?).copied()
+}
+
 /// L'image qui porte ce nom : `salon-nuit.webp`, `salon-nuit-sieges.webp`.
 pub fn image(name: &str) -> Option<&'static [u8]> {
     let name = name.strip_suffix(".webp")?;
     if let Some(place) = name.strip_suffix("-mini") {
         return MINIS.get(NAMES.iter().position(|n| *n == place)?).copied();
+    }
+    if let Some(place) = name.strip_suffix("-devant") {
+        return FRONTS.get(NAMES.iter().position(|n| *n == place)?).copied();
     }
     let mut parts = name.split('-');
     let (place, hour) = (parts.next()?, parts.next()?);
@@ -93,6 +112,7 @@ mod tests {
     fn images_have_a_name() {
         for place in NAMES {
             assert!(image(&format!("{place}-mini.webp")).is_some());
+            assert!(image(&format!("{place}-devant.webp")).is_some());
             for hour in HOURS {
                 let all = ["", "-sieges", "-loin", "-feu"]
                     .map(|layer| image(&format!("{place}-{hour}{layer}.webp")).unwrap());
