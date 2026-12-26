@@ -285,7 +285,8 @@ impl Directory {
         loop {
             let (signer, key) = Self::blob_key(secret, index);
             let public = signer.verifying_key().to_bytes();
-            let Some(item) = self.dht.get_mutable_most_recent(&public, None).await else {
+            let find = || self.dht.get_mutable_most_recent(&public, None);
+            let Some(item) = twice(find).await else {
                 return Ok(None);
             };
             let Some(plain) = open(&key, item.value()).filter(|p| p.len() >= 10) else {
