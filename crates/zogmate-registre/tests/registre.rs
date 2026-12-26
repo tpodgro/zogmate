@@ -275,14 +275,15 @@ fn an_erased_account_leaves_no_trace() {
     assert_eq!((after.balance, after.sponsor_code.as_str()), (0, ""));
     for fresh in [false, true] {
         if fresh {
+            // Windows ne laisse pas lire un journal ouvert.
             drop(l);
+            let text = std::fs::read_to_string(dir.journal()).unwrap();
+            assert!(!text.contains("parrain") && !text.contains(&sponsor));
             l = dir.ledger();
         }
         assert!(!l.is_open("parrain"));
         assert_eq!(l.unlocked("parrain").items, vec![]);
         assert_eq!(balance(&mut l, "filleul"), before);
-        let text = std::fs::read_to_string(dir.journal()).unwrap();
-        assert!(!text.contains("parrain") && !text.contains(&sponsor));
         let again = l.act("parrain", Action::Erase, MONDAY + DAY);
         assert_eq!(again, Err(Refusal::NotOpened));
         // Les codes à usage unique restent utilisés.
