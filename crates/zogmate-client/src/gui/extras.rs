@@ -606,6 +606,8 @@ impl App {
     fn friends_list(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let p = pal();
         let connected = self.view.is_some();
+        // Un message privé demande un serveur : ailleurs, le double-clic appelle.
+        let can_write = connected && !self.in_call();
         let call_label = if self.in_call() {
             tr("Inviter dans l'appel")
         } else {
@@ -662,7 +664,11 @@ impl App {
             if !self.in_call() && call_button(ui, &r, tr("Appeler")) {
                 actions.push(Action::Call(f.identity.clone()));
             }
-            if r.double_clicked() {
+            let r = r
+                .on_hover_text(tf!("{}#{}\nClic : message privé", c.nickname, f.tag()))
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if r.clicked() {
+                shield_from_double_click(&r);
                 actions.push(Action::OpenDm(c.id));
             }
             r.context_menu(|ui| {
@@ -725,18 +731,26 @@ impl App {
                     .view
                     .as_ref()
                     .is_none_or(|v| v.address != f.last_server);
-            let r = r.on_hover_text(tf!(
-                "{}#{}\nDouble-clic : {}",
-                f.name,
-                f.tag(),
-                if self.in_call() {
+            let tip = if can_write {
+                tf!("{}#{}\nClic : message privé", f.name, f.tag())
+            } else {
+                let what = if self.in_call() {
                     tr("l'inviter dans l'appel")
                 } else {
                     tr("l'appeler directement")
-                }
-            ));
-            if r.double_clicked() {
+                };
+                tf!("{}#{}\nDouble-clic : {}", f.name, f.tag(), what)
+            };
+            let r = r
+                .on_hover_text(tip)
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if r.double_clicked() && !can_write {
                 actions.push(Action::Call(f.identity.clone()));
+            } else if r.clicked() {
+                if can_write {
+                    shield_from_double_click(&r);
+                }
+                actions.push(Action::WriteTo(f.identity.clone()));
             }
             r.context_menu(|ui| {
                 ui.label(
@@ -744,6 +758,10 @@ impl App {
                         .color(p.dim)
                         .small(),
                 );
+                if can_write && icons::item(ui, icons::MAIL, tr("Message privé")).clicked() {
+                    actions.push(Action::WriteTo(f.identity.clone()));
+                    ui.close();
+                }
                 if icons::line(ui, call_label)
                     .on_hover_text(tr(
                         "Appel direct, chiffré de bout en bout, sans passer par un serveur",
@@ -860,6 +878,38 @@ fn notice(ctx: &egui::Context, icon: &str, title: &str, text: &str, action: &str
                 });
         });
     done
+}
+
+/// Ligne d'ami qu'on vient de cliquer, et quand.
+type Clicked = (egui::Rect, std::time::Instant);
+
+fn shield_id() -> egui::Id {
+    egui::Id::new("ami-clique")
+}
+
+/// La conversation remplace la liste dès le premier clic : le second d'un
+/// double-clic, par habitude, tomberait sur le canal arrivé à sa place.
+fn shield_from_double_click(r: &egui::Response) {
+    let clicked: Clicked = (r.rect, std::time::Instant::now());
+    r.ctx.data_mut(|d| d.insert_temp(shield_id(), clicked));
+}
+
+/// Retient ce second clic, là où était la ligne et le temps d'un double-clic.
+pub(super) fn friend_shield(ctx: &egui::Context) {
+    let Some((rect, at)) = ctx.data(|d| d.get_temp::<Clicked>(shield_id())) else {
+        return;
+    };
+    if at.elapsed() >= super::chat::DOUBLE_CLICK {
+        ctx.data_mut(|d| d.remove::<Clicked>(shield_id()));
+        return;
+    }
+    ctx.request_repaint_after(super::chat::DOUBLE_CLICK.saturating_sub(at.elapsed()));
+    egui::Area::new(shield_id())
+        .order(egui::Order::Foreground)
+        .fixed_pos(rect.min)
+        .show(ctx, |ui| {
+            ui.allocate_exact_size(rect.size(), egui::Sense::click_and_drag());
+        });
 }
 
 /// Le bouton d'appel au bout de la ligne d'un ami.

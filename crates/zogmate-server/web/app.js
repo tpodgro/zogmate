@@ -667,6 +667,8 @@ function closedWhy() {
   if (id && !mayIn(id, R.WRITE)) return tr("Ton rôle ne permet pas d'écrire dans ce canal");
   if (S.tab === 's' && !may(R.GLOBAL)) return tr("Ton rôle ne permet pas d'écrire dans Global");
   if (S.tab[0] === 'd' && !may(R.PRIVATE)) return tr("Ton rôle ne permet pas d'envoyer de message privé");
+  // Le serveur ne garde rien pour les absents : le message serait perdu.
+  if (S.tab[0] === 'd' && !S.clients.has(+S.tab.slice(1))) return tr('Pas connecté à ce serveur : tu pourras lui écrire à son retour');
   return '';
 }
 const tabClosed = () => !!closedWhy();
@@ -2081,7 +2083,8 @@ function renderPeople() {
     if (here.length) list.append(el('div', 'section', tr`EN LIGNE ICI · ${here.length}`));
     for (const { identity, c } of here) {
       const r3 = personRow(c.nickname, channelName(c.channel), true, true, identity);
-      onPerson(r3, c);
+      r3.title = tr`${c.nickname}#${tagOf(identity)}\nClic : message privé`;
+      onFriend(r3, identity, c.nickname);
       r3.oncontextmenu = (ev) => {
         ev.preventDefault();
         openMenu(ev, (m) => {
@@ -2097,10 +2100,11 @@ function renderPeople() {
     if (away.length) list.append(el('div', 'section', tr`AILLEURS OU HORS LIGNE · ${away.length}`));
     for (const { identity, f } of away) {
       const r4 = personRow(f.name, f.seen ? tr`vu ici · ${fmtTime(f.seen)}` : '#' + tagOf(identity), true, false, identity);
-      r4.title = `${f.name}#${tagOf(identity)}`;
+      r4.title = tr`${f.name}#${tagOf(identity)}\nClic : message privé`;
+      onFriend(r4, identity, f.name);
       r4.oncontextmenu = (ev) => {
         ev.preventDefault();
-        openMenu(ev, (m) => { m.title(f.name, '#' + tagOf(identity)); m.item(tr('Retirer des amis'), () => removeFriend(identity), { icon: 'heart' }); });
+        openMenu(ev, (m) => { m.title(f.name, '#' + tagOf(identity)); m.item(tr('Message privé'), () => writeTo(identity, f.name), { icon: 'mail' }); m.item(tr('Retirer des amis'), () => removeFriend(identity), { icon: 'heart' }); });
       };
       list.append(r4);
     }
@@ -2530,6 +2534,21 @@ function openDm(id) {
   reopenDm('d' + id);
   ensureDm('d' + id);
   selectTab('d' + id);
+}
+
+// Écrire à un ami, présent ou non : absent, sa conversation reprend à son retour.
+function writeTo(identity, name) {
+  closeCard();
+  S.peopleOver = false;
+  const c = [...S.clients.values()].find((x) => x.identity === identity);
+  let key = c ? 'd' + c.id : S.dms.find((k) => (S.dmMeta.get(k) || {}).identity === identity);
+  if (!key) { let id = 0xE0000000; while (S.dms.includes('d' + id)) id++; key = 'd' + id; }
+  if (!S.dms.includes(key)) keep.restore(key, identity);
+  keep.setClosed(identity, false);
+  S.dmMeta.set(key, { name, identity });
+  ensureDm(key);
+  selectTab(key);
+  renderPeople();
 }
 
 function closeDm(key) {
@@ -5212,6 +5231,16 @@ function facesChanged() {
     renderChat();
     if (!stay) { following = false; box.scrollTop = at; }
   }, 60);
+}
+
+// Dans la liste d'amis, un seul clic ouvre la conversation.
+function onFriend(node, identity, name) {
+  focusable(node.querySelector('.name'), 'f' + identity);
+  node.onclick = (e) => {
+    if (Date.now() - longPressed < 700) return;
+    e.stopPropagation();
+    writeTo(identity, name);
+  };
 }
 
 // Un clic sur une personne ouvre sa carte, deux clics sa conversation.

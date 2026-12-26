@@ -32,6 +32,8 @@ pub struct ChatUi {
     editing: Option<(u64, String)>,
     /// Donner le focus au champ de modification à la prochaine image.
     edit_focus: bool,
+    /// Conversation privée qu'on vient d'ouvrir : prêt à y écrire.
+    pub write_focus: bool,
     /// Message à montrer : arrivé quand, déjà affiché à l'écran ?
     highlight: Option<(u64, Instant, bool)>,
     /// Message demandé au serveur pour y aller.
@@ -1202,6 +1204,7 @@ impl App {
                 }
                 // Messages interdits ici : la zone de saisie laisse la place.
                 let closed = self.view.as_ref().and_then(|v| v.text_closed(v.tab));
+                let write = std::mem::take(&mut self.chat.write_focus);
                 if let Some(why) = closed {
                     self.extras.chat_focused = false;
                     egui::Frame::new()
@@ -1356,6 +1359,9 @@ impl App {
                             }
                             let r = edit.response;
                             typing = Some(r.id);
+                            if write {
+                                r.request_focus();
+                            }
                             if let Some(v) = &self.view {
                                 let text = &mut self.chat_input;
                                 self.chat.mention.show(ui, &r, v, text, picked);
