@@ -43,7 +43,8 @@ const RED: Color32 = Color32::from_rgb(0xff, 0x82, 0x99);
 pub enum When {
     #[default]
     Never,
-    /// Tant que Zogmate n'est pas au premier plan.
+    /// Par-dessus une autre application en plein écran (sous Linux, dès que
+    /// Zogmate n'est plus au premier plan).
     Away,
     Always,
 }
@@ -260,6 +261,8 @@ struct Shared {
     /// La fenêtre de Zogmate est au premier plan (là où le système ne le dit
     /// pas directement).
     focused: AtomicBool,
+    /// Dernier jeu vu en plein écran exclusif, qui peut cacher l'overlay.
+    hidden_by: Mutex<Option<String>>,
     /// Un partage occupe tout l'écran devant : ses commandes passent avant.
     covered: AtomicBool,
     /// Agrandissement de l'interface, là où le système ne le dit pas par écran.
@@ -297,6 +300,7 @@ impl Overlay {
             flipped: AtomicBool::new(false),
             focused: AtomicBool::new(true),
             covered: AtomicBool::new(false),
+            hidden_by: Mutex::default(),
             scale: AtomicU32::new(1f32.to_bits()),
             thread: Mutex::new(None),
             obs: obs::Feed::new(obs),
@@ -686,9 +690,7 @@ fn run(shared: &Shared) {
             |r| r.scene(&shared.controls, &options),
         );
         let covered = shared.covered.load(Ordering::Relaxed);
-        if covered
-            || when == When::Away && imp::zogmate_in_front(shared.focused.load(Ordering::Relaxed))
-        {
+        if covered || when == When::Away && !imp::in_game(shared.focused.load(Ordering::Relaxed)) {
             scene.people.clear();
         }
         if scene.people.is_empty() {
@@ -698,6 +700,11 @@ fn run(shared: &Shared) {
                 w.hide();
             }
         } else {
+            if zogmate_client::front::exclusive()
+                && let Ok(mut game) = shared.hidden_by.lock()
+            {
+                *game = Some(zogmate_client::front::title()).filter(|t| !t.is_empty());
+            }
             if window.is_none() {
                 window = imp::Window::open();
             }
@@ -752,7 +759,6 @@ mod imp {
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT, SIZE};
     use windows_sys::Win32::Graphics::Gdi::*;
-    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -895,13 +901,9 @@ mod imp {
         }
     }
 
-    /// La fenêtre au premier plan est-elle une des nôtres ?
-    pub fn zogmate_in_front(_focused: bool) -> bool {
-        unsafe {
-            let mut pid = 0;
-            GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
-            pid == GetCurrentProcessId()
-        }
+    /// Une autre application est-elle en plein écran devant ?
+    pub fn in_game(_focused: bool) -> bool {
+        zogmate_client::front::other_app_fullscreen()
     }
 
     pub fn screens(_scale: f32) -> Vec<Screen> {
@@ -1080,8 +1082,8 @@ mod imp {
         }
     }
 
-    pub fn zogmate_in_front(focused: bool) -> bool {
-        focused
+    pub fn in_game(focused: bool) -> bool {
+        !focused
     }
 
     pub fn screens(scale: f32) -> Vec<Screen> {
@@ -1137,8 +1139,8 @@ mod imp {
         pub fn pump(&mut self) {}
     }
 
-    pub fn zogmate_in_front(focused: bool) -> bool {
-        focused
+    pub fn in_game(focused: bool) -> bool {
+        !focused
     }
 
     pub fn screens(_: f32) -> Vec<Screen> {
@@ -1309,7 +1311,11 @@ impl App {
                 (When::Away, tr("En jeu")),
                 (When::Always, tr("Toujours")),
             ];
-            let hint = tr("Les clics passent au travers");
+            let hint = if cfg!(windows) && o.when == When::Away {
+                tr("Par-dessus les applications en plein écran")
+            } else {
+                tr("Les clics passent au travers")
+            };
             form::pick(ui, tr("Afficher l'overlay"), hint, &mut o.when, &kinds);
             let label = tr("Afficher ou masquer");
             form::row(ui, label, "", 330.0, |ui| {
@@ -1317,10 +1323,15 @@ impl App {
                 self.key_row(ui, keys::Purpose::Act(act), self.settings.shortcut(act));
             });
         });
-        form::note(
-            ui,
-            tr("Si rien ne s'affiche, mets ton jeu en « plein écran fenêtré »."),
-        );
+        let game = self.overlay.0.hidden_by.lock().map_or(None, |g| g.clone());
+        let advice = match game {
+            Some(game) => tf!(
+                "{} tourne en plein écran exclusif, et Windows peut y cacher l'overlay. S'il ne s'affiche pas, choisis « plein écran fenêtré » dans les réglages vidéo du jeu.",
+                game
+            ),
+            None => tr("Si rien ne s'affiche, mets ton jeu en « plein écran fenêtré ».").into(),
+        };
+        form::note(ui, &advice);
         style_tiles(ui, &mut o);
 
         ui.add_space(8.0);
@@ -1703,6 +1714,7 @@ mod tests {
             flipped: AtomicBool::new(true),
             focused: AtomicBool::new(true),
             covered: AtomicBool::new(false),
+            hidden_by: Mutex::default(),
             scale: AtomicU32::new(0),
             thread: Mutex::new(None),
             obs: obs::Feed::new(&Obs::default()),

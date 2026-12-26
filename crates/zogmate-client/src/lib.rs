@@ -6,7 +6,10 @@ pub mod audio;
 pub mod camera;
 pub mod clip;
 mod dsp;
+#[cfg(windows)]
+mod duplicate;
 pub mod friendcode;
+pub mod front;
 pub mod giphy;
 mod h264;
 mod jitter;
