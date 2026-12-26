@@ -286,7 +286,7 @@ function flameSvg(key, shape, color, mood = 'calm', skin = '') {
 // --- Ce que je sais de quelqu'un ---------------------------------------------------
 const levelOf = (db) => clamp((db + 46) / 36);
 const shapeOf = (identity) => (S.shapes && S.shapes.get(identity)) || 0;
-const skinFor = (identity) => S.skins.get(identity) || '';
+const skinFor = (identity) => earnedSkin(identity);
 const isAway = (u) => !!S.afk.minutes && S.afk.channel === u.channel;
 const moodOf = (u) => (isAway(u) ? 'away' : u.deafened ? 'deaf' : u.muted ? 'mute' : S.talking.has(u.id) ? 'talking' : 'calm');
 const voiceOf = (id) => (S.talking.has(id) ? S.levels.get(id) || 0 : null);

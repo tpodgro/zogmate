@@ -5743,6 +5743,7 @@ dependencies = [
  "winresource",
  "x11rb",
  "zogmate-proto",
+ "zogmate-registre",
  "zogmate-server",
 ]
 

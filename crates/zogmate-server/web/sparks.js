@@ -1,0 +1,39 @@
+// Les Sparks : ne montrer que les objets vraiment débloqués. Mêmes règles que
+// `sparks.rs` de l'application. On n'en gagne pas encore depuis le navigateur.
+// La clé du registre (SPARKS_KEY) vient du serveur, avec le catalogue.
+'use strict';
+
+const sparksLive = () => SPARKS_KEY.length === 64 && S.protocol >= 27 && !S.unproven;
+const unhex = (text) => Uint8Array.from(text.match(/../g) || [], (h) => parseInt(h, 16));
+// Rien si ce navigateur ne sait pas vérifier : on montre alors tout.
+const sparksKey = SPARKS_KEY && globalThis.crypto?.subtle
+  ? crypto.subtle.importKey('raw', unhex(SPARKS_KEY), 'Ed25519', false, ['verify']).catch(() => null) : Promise.resolve(null);
+
+const priceLevel = (slot, item) => WARDROBE.niveaux[slot]?.[item - 1] || 0;
+// Un objet gratuit, prouvé, ou inconnu ici.
+function mayWear(identity, slot, item) {
+  if (!item || !sparksLive() || !priceLevel(slot, item)) return true;
+  const has = S.proofs.get(identity), at = SLOTS.indexOf(slot);
+  return !!has && (has.all || has.items.some(([s, i]) => s === at && i === item));
+}
+// La tenue telle qu'on la montre, en texte comme dans `S.skins`.
+function earnedSkin(identity) {
+  const sent = S.skins.get(identity) || '';
+  if (!sent || !sparksLive()) return sent;
+  const kept = sent.split(',').map((n, i) => (mayWear(identity, SLOTS[i], +n) ? +n : 0));
+  while (kept.length && !kept[kept.length - 1]) kept.pop();
+  return String(kept);
+}
+
+async function readReceipts(list) {
+  const { proofs } = S, key = await sparksKey;
+  if (!key) S.unproven = true;
+  else for (const { identity, body, signature } of list) {
+    try {
+      const text = new TextEncoder().encode('zogmate-recu-1\n' + body);
+      const good = body && await crypto.subtle.verify('Ed25519', key, unhex(signature), text), said = good && JSON.parse(body);
+      if (said && said.identity === identity) proofs.set(identity, said); else proofs.delete(identity);
+    } catch { proofs.delete(identity); }
+  }
+  facesChanged();
+}

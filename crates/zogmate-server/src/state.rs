@@ -166,7 +166,7 @@ const V21: u32 = 21;
 const V24: u32 = 24;
 /// Protocole des tenues.
 const V25: u32 = 25;
-const V26: u32 = 26;
+const V27: u32 = 27;
 
 /// Qui voit un message.
 enum Seen {
@@ -948,7 +948,7 @@ impl Server {
             signature,
         };
         if st.store.set_proof(proof.clone()) {
-            Self::broadcast_since(&st, V26, &ServerMsg::Receipts(vec![proof]));
+            Self::broadcast_since(&st, V27, &ServerMsg::Receipts(vec![proof]));
         }
         Ok(())
     }
@@ -1393,7 +1393,7 @@ impl Server {
                 .collect();
             out.extend(skins.chunks(500).map(|l| ServerMsg::Skins(l.to_vec())));
         }
-        if protocol >= V26 {
+        if protocol >= V27 {
             let proofs: Vec<Proof> = st.store.proofs().cloned().collect();
             out.extend(proofs.chunks(40).map(|l| ServerMsg::Receipts(l.to_vec())));
         }

@@ -103,6 +103,7 @@ Copies quotidiennes : $SAVE (à recopier aussi hors du VPS).
 
 --- nginx, dans le bloc server ---
     location /sparks/ {
+        access_log off;
         proxy_pass http://127.0.0.1:$PORT;
         proxy_set_header X-Forwarded-For \$remote_addr;
     }

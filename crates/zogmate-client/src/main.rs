@@ -78,6 +78,8 @@ mod settings;
 mod skin;
 #[path = "gui/solid.rs"]
 mod solid;
+#[path = "gui/sparks.rs"]
+mod sparks;
 #[path = "gui/stage.rs"]
 mod stage;
 #[path = "gui/style_bar.rs"]
@@ -256,8 +258,12 @@ struct ServerView {
     looks: Option<HashMap<String, zogmate_proto::Look>>,
     /// Silhouettes et lieux choisis, si le serveur connaît le protocole 21.
     shapes: HashMap<String, u8>,
-    /// Tenues choisies, par identité, et si le serveur les connaît.
+    /// Tenues à montrer, par identité, et si le serveur les connaît.
     skins: HashMap<String, Vec<u8>>,
+    /// Les mêmes telles qu'elles ont été envoyées, et ce que chacun a débloqué
+    /// d'après son reçu (voir `sparks.rs`).
+    sent_skins: HashMap<String, Vec<u8>>,
+    proofs: HashMap<String, (String, zogmate_registre::signed::Unlocked)>,
     has_skins: bool,
     places: Option<HashMap<ChannelId, u8>>,
     /// Partages qui emportent les voix de leur canal, si le serveur connaît le
@@ -643,6 +649,7 @@ struct App {
     profile: profile::ProfileUi,
     overlay: overlay::Overlay,
     overlay_ui: overlay::OverlayUi,
+    sparks: sparks::Sparks,
     /// Volumes modifiés, pas encore écrits sur le disque.
     unsaved: Option<Instant>,
 }
@@ -818,6 +825,7 @@ impl App {
             profile: Default::default(),
             overlay,
             overlay_ui: Default::default(),
+            sparks: Default::default(),
             unsaved: None,
         };
         app.take_place();
@@ -1294,6 +1302,8 @@ impl App {
                 looks: None,
                 shapes: HashMap::new(),
                 skins: HashMap::new(),
+                sent_skins: HashMap::new(),
+                proofs: HashMap::new(),
                 has_skins: protocol >= 25,
                 places: None,
                 voiced: None,
@@ -1373,6 +1383,7 @@ impl App {
                     self.open_kept(protocol);
                     self.send_profile();
                     self.send_look();
+                    self.send_proof();
                     self.send_twitch();
                 }
                 return;
@@ -1507,11 +1518,12 @@ impl App {
             }
             ServerMsg::Skins(list) => {
                 for (identity, skin) in list {
-                    if skin.is_empty() {
-                        v.skins.remove(&identity);
-                    } else {
-                        v.skins.insert(identity, skin);
-                    }
+                    v.wear(identity, skin);
+                }
+            }
+            ServerMsg::Receipts(list) => {
+                for proof in list {
+                    v.prove(proof);
                 }
             }
             ServerMsg::Shapes(list) => {
@@ -2352,6 +2364,7 @@ impl eframe::App for App {
         self.profile_tick();
         self.volumes_tick(ctx);
         self.look_tick(ctx);
+        self.sparks_tick(ctx);
         theme::follow_system(ctx, &self.settings.theme);
 
         self.keys_tick(ctx);

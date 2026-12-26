@@ -685,7 +685,8 @@ function lookPage(box, nick) {
 // L'atelier : ma flamme en grand, puis une page par partie, comme dans `look.rs`.
 const WARDROBE_PAGES = [['shape', 'Silhouette'], ['meches', 'Mèches'], ['matiere', 'Matière'], ['face', 'Visage'], ['yeux', 'Yeux'], ['bouche', 'Bouche'], ['lunettes', 'Lunettes'], ['tete', 'Chapeau'], ['parure', 'Parure'], ['outil', 'Outil']];
 const NOTHING = { yeux: 'Du visage', bouche: 'Du visage', meches: 'Naturel', matiere: 'Unie' };
-const offered = (slot, item) => WARDROBE.niveaux[slot][item - 1] <= WARDROBE.niveau_max;
+// Une fois les Sparks allumés, seulement ce que j'ai le droit de porter.
+const offered = (slot, item) => WARDROBE.niveaux[slot][item - 1] <= WARDROBE.niveau_max && mayWear(S.clients.get(S.me)?.identity, slot, item);
 function wearing(skin, slot, item) {
   const next = SLOTS.map((_, i) => skin[i] || 0).concat(skin.slice(SLOTS.length));
   next[SLOTS.indexOf(slot)] = item;

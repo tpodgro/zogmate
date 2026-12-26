@@ -37,7 +37,7 @@ pub const SPONSOR_DELAY: u64 = 7 * DAY;
 pub const SPONSOR_PER_MONTH: usize = 5;
 
 /// Gains versés une seule fois.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum First {
     Flame,
