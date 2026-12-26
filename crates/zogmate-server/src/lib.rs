@@ -14,6 +14,7 @@ pub mod tls;
 mod twitch;
 pub mod upnp;
 pub mod visitor;
+pub mod voices;
 mod web;
 
 use anyhow::{Context, Result};

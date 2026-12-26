@@ -569,8 +569,11 @@ struct Toast {
 impl Toast {
     /// Le temps de le lire.
     fn life(&self) -> Duration {
-        let long = self.error || self.go.is_some() || !self.gains.is_empty();
-        Duration::from_secs(if long { 8 } else { 5 })
+        Duration::from_secs(match self {
+            _ if self.error || self.go.is_some() => 8,
+            _ if !self.gains.is_empty() => 4,
+            _ => 5,
+        })
     }
 }
 
@@ -746,7 +749,6 @@ impl App {
         } else {
             0.0
         });
-        controls.set_sfx_voice(settings.sound_voice, i18n::lang() == i18n::Lang::En);
         controls.set_quiet(
             settings.quiet_deaf,
             settings.quiet_live,
@@ -2434,6 +2436,7 @@ impl eframe::App for App {
         self.volumes_tick(ctx);
         self.look_tick(ctx);
         self.sparks_tick(ctx);
+        self.voice_tick();
         theme::follow_system(ctx, &self.settings.theme);
 
         self.keys_tick(ctx);
@@ -4777,8 +4780,9 @@ impl App {
     }
 
     fn ui_toasts(&mut self, ctx: &egui::Context) {
-        // Des Sparks gagnés en jeu attendent qu'on revienne sur Zogmate.
-        if !self.focused {
+        // Fenêtre réduite, des Sparks gagnés attendent qu'on revienne. Sur un
+        // deuxième écran, on les voit : la bulle part toute seule.
+        if ctx.input(|i| i.viewport().minimized == Some(true)) {
             let gains = self.toasts.iter_mut().filter(|t| !t.gains.is_empty());
             gains.for_each(|t| t.at = Instant::now());
         }
@@ -4786,14 +4790,22 @@ impl App {
         if self.toasts.is_empty() {
             return;
         }
-        let mut go = None;
+        let (mut go, mut close) = (None, None);
         let coin = self.coin();
         egui::Area::new(egui::Id::new("toasts"))
             .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-14.0, -60.0))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 ui.set_max_width(380.0);
-                for t in &self.toasts {
+                for (n, t) in self.toasts.iter().enumerate() {
+                    // Un clic l'enlève, sauf celle qui mène à un message.
+                    let mut closable = |ui: &egui::Ui, rect| {
+                        let id = ui.id().with(("fermer", t.at));
+                        let r = ui.interact(rect, id, egui::Sense::click());
+                        if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            close = Some(n);
+                        }
+                    };
                     // Il entre par le bord, et s'efface en y retournant.
                     let age = t.at.elapsed().as_secs_f32();
                     let (come, go_away) = (age / 0.34, (t.life().as_secs_f32() - age) / 0.22);
@@ -4811,7 +4823,8 @@ impl App {
                     let whole = ui.opacity();
                     ui.multiply_opacity(come.min(1.0) * stay);
                     if !t.gains.is_empty() {
-                        sparks::ui_gains(ui, &coin, &t.gains, age);
+                        let rect = sparks::ui_gains(ui, &coin, &t.gains, age);
+                        closable(ui, rect);
                         ui.set_opacity(whole);
                         painted.shift(ui, egui::vec2(70.0 * (1.0 - come.min(stay)), 0.0));
                         continue;
@@ -4844,11 +4857,16 @@ impl App {
                         if r.clicked() {
                             go = t.go;
                         }
+                    } else {
+                        closable(ui, shown.response.rect);
                     }
                     ui.set_opacity(whole);
                     painted.shift(ui, egui::vec2(70.0 * (1.0 - come.min(stay)), 0.0));
                 }
             });
+        if let Some(n) = close {
+            self.toasts.remove(n);
+        }
         if let Some(id) = go {
             self.toasts.retain(|t| t.go != Some(id));
             self.go_to(id);

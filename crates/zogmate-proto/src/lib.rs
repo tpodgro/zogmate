@@ -96,6 +96,7 @@ pub mod rights;
 pub mod skin;
 pub mod sparks;
 pub mod syntax;
+pub mod voices;
 
 use card::{Card, CardBody};
 

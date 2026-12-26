@@ -407,11 +407,36 @@ const TIMBRES = {
   buzz: [[[1, 0.6], [3, 0.35], [5, 0.22], [7, 0.15], [9, 0.1]], 10, 1.2],
   air: [[], 5, 0.5],
 };
-// Ce que dit la voix à la place du son, quand on l'a choisie.
-const SPOKEN = {
-  connect: tr('Connecté'), disconnect: tr('Déconnecté'), join: tr("Quelqu'un arrive"), leave: tr("Quelqu'un est parti"), moved: tr('Canal changé'), mute: tr('Micro coupé'),
-  unmute: tr('Micro activé'), deafen: tr('Son coupé'), undeafen: tr('Son activé'), share: tr("Partage d'écran"),
-};
+// Ce que dit la voix à la place du son, quand on l'a choisie : un enregistrement
+// par voix et par langue, une phrase toutes les VOICE_SLOT secondes, dans cet
+// ordre (`voices.rs`, `tools/gen-voix.py`).
+const PHRASES = ['connect', 'disconnect', 'join', 'leave', 'moved', 'mute', 'unmute', 'deafen', 'undeafen', 'share'], VOICE_SLOT = 2;
+// Chaque voix ne parle que sa langue maternelle. Sans choix, ou si la voix choisie
+// n'est pas débloquée : la première, qui est gratuite.
+const VOICES = {
+  fr: [['robin', 'Robin'], ['sacha', 'Sacha'], ['estelle', 'Estelle'], ['camille', 'Camille'], ['louise', 'Louise'], ['manon', 'Manon'], ['juliette', 'Juliette'], ['charlie', 'Charlie']],
+  en: [['anna', 'Anna'], ['paul', 'Paul'], ['vera', 'Vera'], ['stuart_bell', 'Stuart'], ['peter_yearsley', 'Peter'], ['alex', 'Alex'], ['alba', 'Alba'], ['eponine', 'Éponine'], ['fantine', 'Fantine'], ['jane', 'Jane'], ['george', 'George'], ['michael', 'Michael']],
+}[LANG];
+const announcer = () => (VOICES.find(([id]) => id === S.settings.soundSpeaker && mayVoice(id)) || VOICES[0])[0];
+const recordings = {}; // voix -> enregistrement, ou sa promesse tant qu'il charge
+let speaking = 0; // fin de la phrase en cours, à l'heure du son
+function loadVoice(id = announcer()) {
+  if (!audio || !S.settings.sounds || !S.settings.soundVoice) return null;
+  recordings[id] ||= fetch(`voix/${id}-${LANG}.mp3`)
+    .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.status)))).then((b) => audio.decodeAudioData(b))
+    .then((b) => (recordings[id] = b)).catch((e) => { log('voix :', e); delete recordings[id]; });
+  return recordings[id];
+}
+// Dit l'évènement. Faux s'il n'a pas de phrase, ou si la voix n'est pas prête ou parle déjà.
+function announce(kind, id = announcer()) {
+  const n = PHRASES.indexOf(kind), voice = n < 0 ? null : loadVoice(id);
+  if (!(voice instanceof AudioBuffer) || audio.currentTime < speaking) return false;
+  const src = audio.createBufferSource();
+  src.buffer = voice; src.connect(exit);
+  src.start(0, n * VOICE_SLOT, VOICE_SLOT);
+  speaking = audio.currentTime + 1;
+  return true;
+}
 function renderSound(layers, rate) {
   const total = Math.max(...layers.map((l) => l[3] + l[4])) + 60;
   const out = new Float32Array(Math.round((total / 1000) * rate));
@@ -444,12 +469,7 @@ const MY_OWN = ['mute', 'unmute', 'deafen', 'undeafen'];
 const hushed = () => (S.deafened && S.settings.quietDeaf !== false) || (!!share && share.live && S.settings.quietLive !== false);
 function beep(kind, asked) {
   if (!S.settings.sounds || (!asked && !MY_OWN.includes(kind) && hushed())) return;
-  if (S.settings.soundVoice && SPOKEN[kind] && 'speechSynthesis' in window && !speechSynthesis.speaking) {
-    const u = new SpeechSynthesisUtterance(SPOKEN[kind]);
-    u.lang = LOCALE; u.volume = Math.min(1, S.settings.volume / 100);
-    speechSynthesis.speak(u);
-    return;
-  }
+  if (announce(kind)) return;
   if (!audio || !SOUNDS[kind]) return;
   if (!soundBuffers[kind]) {
     const data = renderSound(SOUNDS[kind], audio.sampleRate);
@@ -4606,6 +4626,7 @@ async function startAudio() {
   // Sans attendre : le navigateur ne lance le son que pendant le clic.
   const started = audio.state === 'running' ? null : audio.resume();
   loadWorklets().catch(() => {});
+  loadVoice();
   applyVolumes();
   // Un son bloqué peut ne jamais répondre : l'entrée sur le serveur n'attend pas.
   if (started) await Promise.race([started, new Promise((done) => setTimeout(done, 1000))]);
