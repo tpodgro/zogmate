@@ -1,0 +1,170 @@
+//! Le panel devant un vrai registre : qui peut faire quoi.
+
+use std::io::{Read, Write};
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use tokio::net::TcpListener;
+use zogmate_admin::access::Access;
+use zogmate_admin::panel::{Panel, Settings};
+use zogmate_registre::http::{self, Service};
+use zogmate_registre::ledger::Ledger;
+use zogmate_registre::rules::Catalogue;
+use zogmate_registre::signed::{Action, Seal};
+
+const ORIGIN: &str = "https://admin.exemple.org";
+const SAME: &str = "Origin: https://admin.exemple.org\r\n";
+
+struct Site {
+    dir: PathBuf,
+    at: SocketAddr,
+    access: Access,
+    key: String,
+    runtime: tokio::runtime::Runtime,
+}
+
+impl Drop for Site {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn site(registre_key: &str) -> Site {
+    let dir = std::env::temp_dir().join(zogmate_registre::random_code(20));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut ledger = Ledger::open(&dir.join("comptes.jsonl"), Catalogue::builtin()).unwrap();
+    ledger
+        .act("ab12", Action::Open, zogmate_registre::now())
+        .unwrap();
+    let seal = Seal::load_or_generate(&dir).unwrap();
+    let service = Arc::new(Service::new(ledger, seal, "bonne".into()));
+    let (access, key) = Access::generate();
+    access.save(&dir).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listen = || {
+        let listener = runtime.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
+        (listener.local_addr().unwrap(), listener)
+    };
+    let (registre, listener) = listen();
+    runtime.spawn(http::serve(listener, service));
+    let panel = Panel::new(Settings {
+        dir: dir.clone(),
+        origin: ORIGIN.into(),
+        registre,
+        registre_key: registre_key.into(),
+        services: vec![("Registre".into(), registre.port())],
+    });
+    let panel = Arc::new(panel.unwrap());
+    let (at, listener) = listen();
+    runtime.spawn(http::listen(listener, move |r, peer| {
+        panel.clone().handle(r, peer)
+    }));
+    Site {
+        dir,
+        at,
+        access,
+        key,
+        runtime,
+    }
+}
+
+impl Site {
+    fn send(&self, first: &str, headers: &str, body: &str) -> (u16, String) {
+        let mut stream = std::net::TcpStream::connect(self.at).unwrap();
+        let host = if headers.contains("Host:") {
+            ""
+        } else {
+            "Host: admin.exemple.org\r\n"
+        };
+        write!(
+            stream,
+            "{first} HTTP/1.1\r\n{host}{headers}Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        (answer[9..12].parse().unwrap(), answer)
+    }
+
+    fn enter(&self) -> String {
+        let code = self.access.code_at(zogmate_registre::now());
+        let body = format!(r#"{{"key":"{}","code":"{code}"}}"#, self.key);
+        let (status, answer) = self.send("POST /api/entrer", SAME, &body);
+        assert_eq!(status, 200, "{answer}");
+        let cookie = answer
+            .lines()
+            .find_map(|l| l.strip_prefix("Set-Cookie: "))
+            .unwrap();
+        for word in ["__Host-", "Secure", "HttpOnly", "SameSite=Strict", "Path=/"] {
+            assert!(cookie.contains(word), "{word}");
+        }
+        format!("{SAME}Cookie: {}\r\n", cookie.split(';').next().unwrap())
+    }
+
+    fn order(&self, headers: &str, body: &str) -> (u16, String) {
+        self.send("POST /api/registre", headers, body)
+    }
+}
+
+#[test]
+fn nothing_works_from_outside() {
+    let s = site("bonne");
+    let (status, page) = s.send("GET /", "", "");
+    assert_eq!(status, 200);
+    assert!(page.contains("default-src 'none'") && page.contains("nosniff"));
+    assert_eq!(s.send("GET /acces.json", "", "").0, 404);
+    assert_eq!(s.send("GET /../acces.json", "", "").0, 404);
+    assert_eq!(s.send("GET /", "Host: autre.exemple.org\r\n", "").0, 421);
+    for path in ["registre", "securite", "services", "confirmer", "sortir"] {
+        let path = format!("POST /api/{path}");
+        assert_eq!(s.send(&path, SAME, "{}").0, 401, "{path}");
+    }
+    let signed = s.enter();
+    let list = r#""list""#;
+    assert_eq!(s.order(&signed, list).0, 200);
+    // Même avec le cookie, une autre page ne peut rien demander.
+    let elsewhere = signed.replace("admin.exemple", "piege.exemple");
+    assert_eq!(s.order(&elsewhere, list).0, 403);
+    assert_eq!(s.order(&signed.replace(SAME, ""), list).0, 403);
+    assert_eq!(s.send("POST /api/sortir", &signed, "").0, 200);
+    assert_eq!(s.order(&signed, list).0, 401);
+}
+
+#[test]
+fn orders_reach_the_registry_and_the_journal() {
+    let s = site("bonne");
+    let signed = s.enter();
+    let (_, answer) = s.order(
+        &signed,
+        r#"{"make":{"tier":"vip","uses":1,"until":null,"note":"Tim"}}"#,
+    );
+    let code = answer.split(r#""code":""#).nth(1).unwrap()[..19].to_string();
+    let adjusted = s.order(&signed, r#"{"adjust":{"id":"ab12","change":50,"note":""}}"#);
+    assert!(adjusted.1.contains(r#""balance":50"#), "{}", adjusted.1);
+    // Refusé par le registre : rien au journal.
+    let missing = r#"{"adjust":{"id":"inconnu","change":51,"note":""}}"#;
+    assert_eq!(s.order(&signed, missing).0, 422);
+    for bad in [
+        r#"{"make":{"tier":"admin","uses":2,"until":null,"note":""}}"#,
+        r#"{"make":{"tier":"vip","uses":0,"until":null,"note":""}}"#,
+        r#"{"make":{"tier":"vip","uses":1,"until":5,"note":""}}"#,
+        r#""inconnu""#,
+    ] {
+        assert_eq!(s.order(&signed, bad).0, 400, "{bad}");
+    }
+    let (_, seen) = s.send("POST /api/securite", &signed, "");
+    assert!(seen.contains("Code VIP créé") && seen.contains("+50 Sparks"));
+    assert!(!seen.contains(&code) && !seen.contains("51 Sparks"));
+    let (_, services) = s.send("POST /api/services", &signed, "");
+    assert!(services.contains(r#""up":true"#));
+}
+
+#[test]
+fn a_wrong_registry_key_is_explained() {
+    let s = site("fausse");
+    let (status, answer) = s.order(&s.enter(), r#""overview""#);
+    assert_eq!(status, 502);
+    assert!(answer.contains("registre_key"));
+    let _ = &s.runtime;
+}

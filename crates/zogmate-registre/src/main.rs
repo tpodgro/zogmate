@@ -8,12 +8,11 @@
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
-use std::io::{Read, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tracing_subscriber::EnvFilter;
-use zogmate_registre::http::{Admin, Service, serve};
+use zogmate_registre::http::{self, Admin, Service, serve};
 use zogmate_registre::ledger::Ledger;
 use zogmate_registre::rules::{Catalogue, DAY, Tier};
 use zogmate_registre::signed::{Seal, write_private};
@@ -138,26 +137,14 @@ fn code(dossier: &Path, adresse: SocketAddr, ordre: Code) -> Result<()> {
         Code::Liste => Admin::List,
         Code::Annuler { id } => Admin::Revoke(id),
     };
-    let body = serde_json::to_string(&order)?;
-    let mut stream = std::net::TcpStream::connect(adresse)
-        .with_context(|| format!("aucun registre ne répond sur {adresse}"))?;
-    write!(
-        stream,
-        "POST /admin HTTP/1.1\r\nHost: registre\r\nX-Registre-Key: {}\r\nContent-Length: {}\r\n\r\n{body}",
-        key.trim(),
-        body.len()
-    )?;
-    let mut answer = String::new();
-    stream.read_to_string(&mut answer)?;
-    let (head, body) = answer.split_once("\r\n\r\n").context("réponse illisible")?;
-    let value: serde_json::Value = serde_json::from_str(body)?;
-    if !head.starts_with("HTTP/1.1 200") {
+    let (status, value) = http::order(adresse, &key, &order)?;
+    if status != 200 {
         bail!("refusé : {}", value["error"].as_str().unwrap_or("?"));
     }
     match order {
         Admin::Make { .. } => println!("{}", value["code"].as_str().unwrap_or("?")),
         Admin::Revoke(_) => println!("Code annulé."),
-        Admin::List => {
+        _ => {
             for c in value.as_array().into_iter().flatten() {
                 let ended = c["until"]
                     .as_u64()

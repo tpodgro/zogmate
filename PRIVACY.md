@@ -79,6 +79,9 @@ ce que tu lui demandes de faire :
   ne l'enregistre pas. La liste des objets que tu as débloqués, signée, est
   transmise aux serveurs où tu te connectes, qui la montrent à leurs membres.
   Désactiver les Sparks arrête les envois et garde tes objets.
+  L'administrateur du registre peut retrouver un compte par son tag ou son code de
+  parrainage, voir son solde, ses objets et les codes cadeaux utilisés, et les
+  corriger. Il ne voit ni ton pseudo, ni quand ou avec qui tu parles.
 - **Signaler un problème** : l'application tient un petit journal technique
   (`zogmate.log`, à côté de tes réglages) et la page web en garde un en mémoire. Le
   rapport est préparé sur ton appareil, sans message, adresse IP ni mot de passe, et

@@ -251,7 +251,8 @@ complémentaires* puis *Exécuter quand même*.
 - **Sparks** : des points gagnés en parlant avec tes amis et en les parrainant, qui
   débloquent des objets pour ta flamme. Rien n'est envoyé tant que tu ne les actives
   pas. Les comptes sont tenus par un petit service à part, `zogmate-registre`
-  (installation : `deploy/install-registre.sh`).
+  (installation : `deploy/install-registre.sh`). Un panel web, `zogmate-admin`, crée les
+  codes cadeaux et corrige un compte (`deploy/install-admin.sh`).
 - **La même identité sur tous tes appareils** : sans base de comptes, un code
   d'appairage à usage unique (ou un fichier protégé par mot de passe) transporte
   ton identité sur un autre appareil. Tu y retrouves ton tag, tes rôles, tes amis,

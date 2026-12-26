@@ -306,6 +306,94 @@ fn everything_survives_a_restart_and_a_cut() {
     assert!(Ledger::open(&dir.journal(), Catalogue::default()).is_err());
 }
 
+#[test]
+fn corrections_never_go_below_zero_and_survive_a_restart() {
+    let dir = Dir::new();
+    {
+        let mut l = dir.ledger();
+        open(&mut l, "a", MONDAY);
+        assert_eq!(l.adjust("a", 300, "cadeau", MONDAY).unwrap().balance, 300);
+        let sheet = l.adjust("a", -1_000, "triche", MONDAY + 1).unwrap();
+        let applied: Vec<_> = sheet.corrections.iter().map(|c| c.change).collect();
+        assert_eq!((sheet.balance, applied), (0, vec![300, -300]));
+        let refused = |l: &mut Ledger, id: &str, by| l.adjust(id, by, "", MONDAY).err();
+        assert_eq!(refused(&mut l, "a", -1), Some(Refusal::BadRequest));
+        assert_eq!(refused(&mut l, "a", 100_001), Some(Refusal::BadRequest));
+        assert_eq!(refused(&mut l, "a", i64::MIN), Some(Refusal::BadRequest));
+        assert_eq!(refused(&mut l, "b", 10), Some(Refusal::NotOpened));
+        l.adjust("a", 40, "", MONDAY).unwrap();
+        l.give("a", (1, 2), MONDAY).unwrap();
+        assert!(l.give("a", (1, 2), MONDAY).is_err());
+        assert!(l.give("a", (9, 9), MONDAY).is_err());
+        l.give("a", (3, 1), MONDAY).unwrap();
+        l.take("a", (3, 1), MONDAY).unwrap();
+        assert!(l.take("a", (3, 1), MONDAY).is_err());
+    }
+    let l = dir.ledger();
+    let sheet = &l.find("a")[0];
+    assert_eq!((sheet.balance, &sheet.items), (40, &vec![(1, 2)]));
+    assert_eq!(sheet.corrections.len(), 3);
+}
+
+#[test]
+fn a_cleared_tier_is_not_paid_twice() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", MONDAY);
+    let redeem = |l: &mut Ledger, tier| {
+        let code = l.make_code(tier, 1, None, "", MONDAY).unwrap();
+        l.act("a", Action::Redeem(code), MONDAY).unwrap().balance
+    };
+    assert_eq!(redeem(&mut l, Tier::Vip), 1_000);
+    assert_eq!(redeem(&mut l, Tier::Admin), 1_000);
+    assert!(l.unlocked("a").all);
+    assert_eq!(l.clear_tier("a", MONDAY).unwrap().tier, None);
+    assert!(!l.unlocked("a").all);
+    assert!(l.clear_tier("a", MONDAY).is_err());
+    assert_eq!(redeem(&mut l, Tier::Alpha), 1_000);
+    assert_eq!(redeem(&mut l, Tier::Ambassadeur), 2_000);
+}
+
+#[test]
+fn accounts_are_found_by_code_tag_or_identity() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    let id = "5f".repeat(32);
+    let code = open(&mut l, &id, MONDAY).sponsor_code;
+    open(&mut l, "b", MONDAY);
+    let tag = zogmate_proto::tag_of(&id);
+    for asked in [&id, &code.to_lowercase(), &tag, &format!("#{tag}")] {
+        let found: Vec<_> = l.find(asked).into_iter().map(|s| s.id).collect();
+        assert_eq!(found, vec![id.clone()], "{asked}");
+    }
+    assert!(l.find("").is_empty() && l.find("ZZZZZZZZ").is_empty());
+}
+
+#[test]
+fn the_overview_counts_days_and_who_used_a_code() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", MONDAY);
+    open(&mut l, "b", MONDAY + DAY);
+    talk(&mut l, &[("a", 1)], MONDAY + DAY, 11, false);
+    let code = l.make_code(Tier::Alpha, 5, None, "", MONDAY).unwrap();
+    l.act("b", Action::Redeem(code), MONDAY + DAY).unwrap();
+    l.act("b", Action::Buy((1, 2)), MONDAY + DAY).unwrap();
+    let o = l.overview(MONDAY + DAY);
+    assert_eq!((o.accounts, o.active, o.held, o.items), (2, 1, 410, 1));
+    assert_eq!(o.tiers, vec![(Tier::Alpha, 1)]);
+    assert_eq!(o.days.len(), 30);
+    let last = &o.days[29].1;
+    assert_eq!((last.opened, last.earned, last.spent), (1, 510, 100));
+    assert_eq!(o.days[28].1.opened, 1);
+    // Huit jours plus tard, plus personne n'est actif.
+    assert_eq!(l.overview(MONDAY + 9 * DAY).active, 0);
+    let short = l.codes()[0].id.clone();
+    let who = l.redeemers(&short).unwrap();
+    assert_eq!((who.len(), who[0].id.as_str()), (1, "b"));
+    assert!(l.redeemers("00000000").is_err());
+}
+
 struct Person {
     cert: Vec<u8>,
     key: Vec<u8>,

@@ -1,0 +1,141 @@
+#!/bin/sh
+# Installation du panel d'administration de Zogmate sur un VPS Linux.
+#
+#   sudo sh ./install-admin.sh admin.exemple.org
+#   sudo sh ./install-admin.sh admin.exemple.org --nouvel-acces
+#
+# À lancer sur la machine du registre des Sparks (install-registre.sh), après
+# lui. Le panel écoute en local ; le serveur web déjà en place (nginx ou Caddy)
+# fournit le HTTPS.
+#
+# Le script est relançable : il met à jour le programme sans changer l'accès.
+# --nouvel-acces remplace la clé et le téléphone, si l'un des deux est perdu.
+set -eu
+
+DOMAIN="${1:-}"
+MODE="${2:-}"
+PORT="${ZOGMATE_ADMIN_PORT:-8789}"
+REGISTRE="${ZOGMATE_REGISTRE_PORT:-8788}"
+WEB="${ZOGMATE_WEB_PORT:-8787}"
+DATA=/var/lib/zogmate-admin
+KEY=/var/lib/zogmate-registre/admin.key
+BIN=/usr/local/bin/zogmate-admin
+HERE="$(cd "$(dirname "$0")" && pwd)"
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "Lancez ce script avec sudo : sudo sh ./install-admin.sh votre.domaine" >&2
+    exit 1
+fi
+case "$DOMAIN" in
+    ""|-*) echo "Indiquez le domaine du panel : sudo sh ./install-admin.sh admin.exemple.org" >&2; exit 1 ;;
+    *[!A-Za-z0-9.-]*) echo "Nom de domaine invalide : $DOMAIN" >&2; exit 1 ;;
+esac
+# Le navigateur envoie toujours le domaine en minuscules.
+DOMAIN="$(printf %s "$DOMAIN" | tr 'A-Z' 'a-z')"
+case "$MODE" in
+    ""|--nouvel-acces) ;;
+    *) echo "Option inconnue : $MODE" >&2; exit 1 ;;
+esac
+if [ ! -f "$HERE/zogmate-admin" ]; then
+    echo "Fichier zogmate-admin introuvable à côté du script." >&2
+    exit 1
+fi
+if ! command -v systemctl >/dev/null 2>&1; then
+    echo "systemd est requis." >&2
+    exit 1
+fi
+# LoadCredential, qui confie la clé du registre au panel, date de la version 247.
+VERSION="$(systemctl --version | sed -n '1s/^systemd \([0-9]*\).*/\1/p')"
+if [ "${VERSION:-0}" -lt 247 ]; then
+    echo "systemd 247 ou plus récent est requis (Debian 11, Ubuntu 22.04 ou après)." >&2
+    exit 1
+fi
+if [ ! -f "$KEY" ]; then
+    echo "Registre des Sparks introuvable : lancez d'abord install-registre.sh." >&2
+    exit 1
+fi
+
+if ! id zogmate-admin >/dev/null 2>&1; then
+    useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin zogmate-admin
+fi
+install -d -m 700 -o zogmate-admin -g zogmate-admin "$DATA"
+install -m 755 "$HERE/zogmate-admin" "$BIN"
+
+acces() {
+    runuser -u zogmate-admin -- "$BIN" --dossier "$DATA" --origine "https://$DOMAIN" acces "$@"
+}
+if [ ! -f "$DATA/acces.json" ]; then
+    acces
+elif [ "$MODE" = --nouvel-acces ]; then
+    acces --remplacer
+fi
+
+cat > /etc/systemd/system/zogmate-admin.service <<UNIT
+[Unit]
+Description=Panel d'administration de Zogmate
+After=network-online.target zogmate-registre.service
+Wants=network-online.target
+
+[Service]
+User=zogmate-admin
+Group=zogmate-admin
+# La clé qui donne des ordres au registre. Celle qui signe les objets reste à lui.
+LoadCredential=admin.key:$KEY
+ExecStart=$BIN --dossier $DATA --origine https://$DOMAIN servir --adresse 127.0.0.1:$PORT --registre 127.0.0.1:$REGISTRE --service "Registre des Sparks=$REGISTRE" --service "Site et app web=$WEB" --service "Serveur vocal=9987"
+Restart=on-failure
+RestartSec=3
+
+# Durcissement : le service n'écrit que dans son dossier et ne parle qu'à
+# cette machine.
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=$DATA
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable zogmate-admin >/dev/null 2>&1
+systemctl restart zogmate-admin
+
+cat <<TEXTE
+
+Le panel tourne sur 127.0.0.1:$PORT et démarre avec la machine.
+
+À FAIRE, une seule fois : reliez $DOMAIN au panel.
+
+--- nginx : /etc/nginx/sites-available/$DOMAIN ---
+server {
+    listen 80;
+    server_name $DOMAIN;
+    location / {
+        proxy_pass http://127.0.0.1:$PORT;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Forwarded-For \$remote_addr;
+    }
+}
+puis :
+    sudo ln -s /etc/nginx/sites-available/$DOMAIN /etc/nginx/sites-enabled/
+    sudo nginx -t && sudo systemctl reload nginx
+    sudo certbot --nginx -d $DOMAIN --redirect
+
+--- ou Caddy, dans le Caddyfile ---
+$DOMAIN {
+    reverse_proxy 127.0.0.1:$PORT
+}
+
+  Panel   : https://$DOMAIN/
+  Journal : journalctl -u zogmate-admin -f
+TEXTE

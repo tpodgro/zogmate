@@ -1,0 +1,13 @@
+//! Panel d'administration de Zogmate, pour une seule personne.
+//!
+//! Il donne des ordres au registre des Sparks, qui tourne sur la même machine :
+//! codes cadeaux, comptes, vue d'ensemble. C'est un programme à part, avec son
+//! propre utilisateur : même percé, il n'a pas la clé qui signe les objets.
+//!
+//! * `access` : la clé d'accès et le code à usage unique du téléphone.
+//! * `guard` : essais limités, sessions, confirmation des changements.
+//! * `panel` : les pages et les ordres, derrière un serveur web en HTTPS.
+
+pub mod access;
+pub mod guard;
+pub mod panel;

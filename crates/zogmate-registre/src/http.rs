@@ -6,12 +6,12 @@
 //!   cette machine seulement (voir `zogmate-registre code`).
 
 use crate::ledger::{Ledger, Refusal, State};
-use crate::rules::Tier;
+use crate::rules::{Item, Tier};
 use crate::signed::{Action, CLOCK_SKEW, Receipt, Request, Seal};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -44,6 +44,52 @@ pub enum Admin {
     },
     List,
     Revoke(String),
+    Overview,
+    /// Prix de chaque objet.
+    Prices,
+    /// Comptes qui se sont servis d'un code, désigné par son identifiant.
+    Redeemers(String),
+    /// Identité, code de parrainage ou tag.
+    Find(String),
+    Adjust {
+        id: String,
+        change: i64,
+        note: String,
+    },
+    Give {
+        id: String,
+        item: Item,
+    },
+    Take {
+        id: String,
+        item: Item,
+    },
+    ClearTier(String),
+}
+
+/// Envoie un ordre au registre qui tourne sur cette machine. Rend le statut et
+/// la réponse.
+pub fn order(at: SocketAddr, key: &str, order: &Admin) -> anyhow::Result<Reply> {
+    use anyhow::Context;
+    use std::io::{Read, Write};
+    let body = serde_json::to_string(order)?;
+    let mut stream = std::net::TcpStream::connect_timeout(&at, TIMEOUT)
+        .with_context(|| format!("aucun registre ne répond sur {at}"))?;
+    stream.set_read_timeout(Some(TIMEOUT))?;
+    write!(
+        stream,
+        "POST /admin HTTP/1.1\r\nHost: registre\r\nX-Registre-Key: {}\r\nContent-Length: {}\r\n\r\n{body}",
+        key.trim(),
+        body.len()
+    )?;
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer)?;
+    let (head, body) = answer.split_once("\r\n\r\n").context("réponse illisible")?;
+    let status = head.split(' ').nth(1).and_then(|s| s.parse().ok());
+    Ok((
+        status.context("réponse illisible")?,
+        serde_json::from_str(body)?,
+    ))
 }
 
 /// Compteurs en mémoire : aucune adresse n'est écrite sur le disque.
@@ -68,7 +114,7 @@ pub struct Service {
     admin_key: String,
 }
 
-type Reply = (u16, serde_json::Value);
+pub type Reply = (u16, serde_json::Value);
 
 fn refuse(status: u16, error: &str) -> Reply {
     (status, json!({ "error": error }))
@@ -172,42 +218,30 @@ impl Service {
                 .map(|code| json!({ "code": code })),
             Admin::List => Ok(json!(ledger.codes())),
             Admin::Revoke(id) => ledger.revoke_code(&id, now).map(|()| json!({})),
+            Admin::Overview => Ok(json!(ledger.overview(now))),
+            Admin::Prices => Ok(json!(ledger.prices())),
+            Admin::Redeemers(id) => ledger.redeemers(&id).map(|who| json!(who)),
+            Admin::Find(asked) => Ok(json!(ledger.find(&asked))),
+            Admin::Adjust { id, change, note } => {
+                ledger.adjust(&id, change, &note, now).map(|s| json!(s))
+            }
+            Admin::Give { id, item } => ledger.give(&id, item, now).map(|s| json!(s)),
+            Admin::Take { id, item } => ledger.take(&id, item, now).map(|s| json!(s)),
+            Admin::ClearTier(id) => ledger.clear_tier(&id, now).map(|s| json!(s)),
         };
         done.map_or_else(refused, |v| (200, v))
     }
 
-    async fn handle(&self, stream: &mut TcpStream, peer: IpAddr) -> std::io::Result<()> {
-        let reply = match read_request(stream).await? {
-            Err(reply) => reply,
-            Ok(r) => match (r.method.as_str(), r.path.as_str()) {
-                ("POST", "/sparks/v1") => {
-                    // Le serveur web placé devant ajoute la vraie adresse en
-                    // dernier. On ne le croit que s'il tourne ici.
-                    let from = r
-                        .forwarded
-                        .as_deref()
-                        .filter(|_| peer.is_loopback())
-                        .and_then(|f| f.rsplit(',').next()?.trim().parse().ok())
-                        .unwrap_or(peer);
-                    self.ask(&r.body, from, crate::now())
-                }
-                ("GET", "/sparks/cle") => (200, json!({ "key": crate::hex(&self.seal.public()) })),
-                ("POST", "/admin") if peer.is_loopback() && r.forwarded.is_none() => {
-                    self.admin(r.key.as_deref(), &r.body, crate::now())
-                }
-                _ => refuse(404, "not_found"),
-            },
+    fn handle(&self, r: Incoming, peer: IpAddr) -> Response {
+        let reply = match (r.method.as_str(), r.path.as_str()) {
+            ("POST", "/sparks/v1") => self.ask(&r.body, r.visitor(peer), crate::now()),
+            ("GET", "/sparks/cle") => (200, json!({ "key": crate::hex(&self.seal.public()) })),
+            ("POST", "/admin") if peer.is_loopback() && r.header("x-forwarded-for").is_none() => {
+                self.admin(r.header("x-registre-key"), &r.body, crate::now())
+            }
+            _ => refuse(404, "not_found"),
         };
-        let body = reply.1.to_string();
-        let head = format!(
-            "HTTP/1.1 {} -\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
-             Cache-Control: no-store\r\nConnection: close\r\n\r\n",
-            reply.0,
-            body.len()
-        );
-        stream.write_all(head.as_bytes()).await?;
-        stream.write_all(body.as_bytes()).await?;
-        stream.shutdown().await
+        reply.into()
     }
 }
 
@@ -220,12 +254,49 @@ fn refused(refusal: Refusal) -> Reply {
     (status, json!({ "error": refusal }))
 }
 
-struct Incoming {
-    method: String,
-    path: String,
-    forwarded: Option<String>,
-    key: Option<String>,
-    body: Vec<u8>,
+/// Une demande HTTP reçue.
+pub struct Incoming {
+    pub method: String,
+    pub path: String,
+    /// Noms en minuscules.
+    headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl Incoming {
+    /// Le dernier en-tête de ce nom, à donner en minuscules.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        let mut all = self.headers.iter().rev();
+        all.find(|(n, _)| n == name).map(|(_, v)| v.as_str())
+    }
+
+    /// Adresse du visiteur. Le serveur web placé devant ajoute la vraie en
+    /// dernier. On ne le croit que s'il tourne ici.
+    pub fn visitor(&self, peer: IpAddr) -> IpAddr {
+        self.header("x-forwarded-for")
+            .filter(|_| peer.is_loopback())
+            .and_then(|f| f.rsplit(',').next()?.trim().parse().ok())
+            .unwrap_or(peer)
+    }
+}
+
+pub struct Response {
+    pub status: u16,
+    pub headers: Vec<(&'static str, String)>,
+    pub body: Vec<u8>,
+}
+
+impl From<Reply> for Response {
+    fn from((status, value): Reply) -> Self {
+        Self {
+            status,
+            headers: vec![
+                ("Content-Type", "application/json".into()),
+                ("Cache-Control", "no-store".into()),
+            ],
+            body: value.to_string().into_bytes(),
+        }
+    }
 }
 
 async fn read_request(stream: &mut TcpStream) -> std::io::Result<Result<Incoming, Reply>> {
@@ -250,24 +321,20 @@ async fn read_request(stream: &mut TcpStream) -> std::io::Result<Result<Incoming
     let mut incoming = Incoming {
         method: first.next().unwrap_or("").to_string(),
         path: first.next().unwrap_or("").to_string(),
-        forwarded: None,
-        key: None,
+        headers: lines
+            .filter_map(|l| l.split_once(':'))
+            .map(|(n, v)| (n.to_ascii_lowercase(), v.trim().to_string()))
+            .collect(),
         body: vec![],
     };
-    let mut length = 0;
-    for (name, value) in lines.filter_map(|l| l.split_once(':')) {
-        let value = value.trim();
-        match name.to_ascii_lowercase().as_str() {
-            "content-length" => match value.parse::<usize>() {
-                Ok(n) if n <= MAX_BODY => length = n,
-                _ => return Ok(Err(refuse(413, "too_big"))),
-            },
-            "transfer-encoding" => return Ok(Err(refuse(411, "bad_request"))),
-            "x-forwarded-for" => incoming.forwarded = Some(value.to_string()),
-            "x-registre-key" => incoming.key = Some(value.to_string()),
-            _ => {}
-        }
+    if incoming.header("transfer-encoding").is_some() {
+        return Ok(Err(refuse(411, "bad_request")));
     }
+    let length = match incoming.header("content-length").map(str::parse::<usize>) {
+        None => 0,
+        Some(Ok(n)) if n <= MAX_BODY => n,
+        _ => return Ok(Err(refuse(413, "too_big"))),
+    };
     while body.len() < length {
         match stream.read(&mut chunk).await? {
             0 => return Ok(Err(refuse(400, "bad_request"))),
@@ -280,6 +347,20 @@ async fn read_request(stream: &mut TcpStream) -> std::io::Result<Result<Incoming
 }
 
 pub async fn serve(listener: TcpListener, service: Arc<Service>) {
+    listen(listener, move |r, peer| {
+        let service = service.clone();
+        async move { service.handle(r, peer) }
+    })
+    .await;
+}
+
+/// Répond à chaque connexion avec `handle`, une demande par connexion.
+pub async fn listen<F, A>(listener: TcpListener, handle: F)
+where
+    F: Fn(Incoming, IpAddr) -> A + Send + Sync + 'static,
+    A: Future<Output = Response> + Send + 'static,
+{
+    let handle = Arc::new(handle);
     let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     loop {
         let Ok(slot) = slots.clone().acquire_owned().await else {
@@ -293,10 +374,31 @@ pub async fn serve(listener: TcpListener, service: Arc<Service>) {
                 continue;
             }
         };
-        let service = service.clone();
+        let handle = handle.clone();
         tokio::spawn(async move {
             let _slot = slot;
-            let _ = tokio::time::timeout(TIMEOUT, service.handle(&mut stream, peer.ip())).await;
+            let whole = async {
+                let response = match read_request(&mut stream).await? {
+                    Ok(request) => handle(request, peer.ip()).await,
+                    Err(reply) => reply.into(),
+                };
+                write_response(&mut stream, response).await
+            };
+            let _ = tokio::time::timeout(TIMEOUT, whole).await;
         });
     }
+}
+
+async fn write_response(stream: &mut TcpStream, r: Response) -> std::io::Result<()> {
+    let mut head = format!("HTTP/1.1 {} -\r\n", r.status);
+    for (name, value) in &r.headers {
+        head += &format!("{name}: {value}\r\n");
+    }
+    head += &format!(
+        "Content-Length: {}\r\nConnection: close\r\n\r\n",
+        r.body.len()
+    );
+    stream.write_all(head.as_bytes()).await?;
+    stream.write_all(&r.body).await?;
+    stream.shutdown().await
 }
