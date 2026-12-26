@@ -418,8 +418,7 @@ impl App {
                 self.apply(crate::Action::ToggleShare);
                 // Il faut choisir quoi partager : la fenêtre passe devant.
                 if self.view.as_ref().is_some_and(|v| !v.sharing) {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    self.come_forward(ctx);
                 }
             }
             Act::Louder | Act::Quieter => {
@@ -436,10 +435,10 @@ impl App {
                 }
             }
             Act::Window => {
-                let hide = self.focused;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(hide));
-                if !hide {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                if self.focused {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                } else {
+                    self.come_forward(ctx);
                 }
             }
             Act::Mute | Act::Deafen | Act::Overlay => {}

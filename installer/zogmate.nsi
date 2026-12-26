@@ -5,6 +5,7 @@ Unicode true
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
 !include "Sections.nsh"
+!include "WinMessages.nsh"
 
 !ifndef VERSION
   !define VERSION "0.0.0"
@@ -101,9 +102,19 @@ Function RemoveOldCopy
   old_done:
 FunctionEnd
 
+; Zogmate reste souvent ouvert près de l'horloge : on lui demande de se fermer.
+; Il répond « ZogmateTray » (crates/zogmate-client/src/gui/tray/windows.rs).
+!macro CloseApp
+  FindWindow $0 "ZogmateTray"
+  IntCmp $0 0 +3
+  SendMessage $0 ${WM_CLOSE} 0 0 /TIMEOUT=2000
+  Sleep 1500
+!macroend
+
 Section "$(SEC_Client)" SecClient
   SectionIn RO
   SetOutPath "$INSTDIR"
+  !insertmacro CloseApp
   ; Mise à jour lancée depuis l'application : on attend qu'elle se ferme
   ; (15 secondes au plus) avant de remplacer son fichier.
   StrCpy $0 0
@@ -195,6 +206,7 @@ Function .onInstSuccess
 FunctionEnd
 
 Section "Uninstall"
+  !insertmacro CloseApp
   Delete "$INSTDIR\zogmate.exe"
   Delete "$INSTDIR\WebView2Loader.dll"
   Delete "$INSTDIR\zogmate-server.exe"
