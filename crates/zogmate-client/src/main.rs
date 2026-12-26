@@ -4714,28 +4714,42 @@ impl App {
     }
 
     fn ui_toasts(&mut self, ctx: &egui::Context) {
-        // Des Sparks gagnés en jeu attendent qu'on revienne sur Zogmate.
-        if !self.focused {
+        // Fenêtre réduite, des Sparks gagnés attendent qu'on revienne. Sur un
+        // deuxième écran, on les voit : la bulle part toute seule.
+        if ctx.input(|i| i.viewport().minimized == Some(true)) {
             let gains = self.toasts.iter_mut().filter(|t| !t.gains.is_empty());
             gains.for_each(|t| t.at = Instant::now());
         }
         self.toasts.retain(|t| {
-            let long = t.error || t.go.is_some() || !t.gains.is_empty();
-            t.at.elapsed() < Duration::from_secs(if long { 8 } else { 5 })
+            let secs = match t {
+                _ if t.error || t.go.is_some() => 8,
+                _ if !t.gains.is_empty() => 4,
+                _ => 5,
+            };
+            t.at.elapsed() < Duration::from_secs(secs)
         });
         if self.toasts.is_empty() {
             return;
         }
-        let mut go = None;
+        let (mut go, mut close) = (None, None);
         let coin = self.coin();
         egui::Area::new(egui::Id::new("toasts"))
             .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-14.0, -60.0))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 ui.set_max_width(380.0);
-                for t in &self.toasts {
+                for (n, t) in self.toasts.iter().enumerate() {
+                    // Un clic l'enlève, sauf celle qui mène à un message.
+                    let mut closable = |ui: &egui::Ui, rect| {
+                        let id = ui.id().with(("fermer", t.at));
+                        let r = ui.interact(rect, id, egui::Sense::click());
+                        if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            close = Some(n);
+                        }
+                    };
                     if !t.gains.is_empty() {
-                        sparks::ui_gains(ui, &coin, &t.gains);
+                        let rect = sparks::ui_gains(ui, &coin, &t.gains);
+                        closable(ui, rect);
                         continue;
                     }
                     let p = pal();
@@ -4766,9 +4780,14 @@ impl App {
                         if r.clicked() {
                             go = t.go;
                         }
+                    } else {
+                        closable(ui, shown.response.rect);
                     }
                 }
             });
+        if let Some(n) = close {
+            self.toasts.remove(n);
+        }
         if let Some(id) = go {
             self.toasts.retain(|t| t.go != Some(id));
             self.go_to(id);
