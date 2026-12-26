@@ -13,7 +13,7 @@ use std::sync::{OnceLock, mpsc};
 use std::time::{Duration, Instant};
 use zogmate_client::net;
 use zogmate_proto::sparks::{Proof, earned};
-use zogmate_proto::{ClientMsg, skin as slots};
+use zogmate_proto::{ClientMsg, skin as slots, voices};
 use zogmate_registre::http::Answer;
 use zogmate_registre::ledger::{Gain, State};
 use zogmate_registre::rules::{self, First, Tier};
@@ -126,6 +126,8 @@ pub struct Sparks {
     gift: String,
     /// Objet essayé dans l'atelier, pas encore débloqué.
     pub trying: Option<Trying>,
+    /// Voix achetée à l'instant, à choisir tout de suite.
+    bought_voice: Option<&'static str>,
     small: Option<egui::TextureHandle>,
     big: Option<egui::TextureHandle>,
 }
@@ -349,6 +351,13 @@ impl App {
         }
     }
 
+    /// Mon solde. Rien si je refuse les Sparks, ou s'il n'est pas encore connu.
+    pub(super) fn sparks_balance(&self) -> Option<u32> {
+        let state = self.sparks.state.as_ref();
+        let on = !self.settings.sparks_off;
+        state.filter(|_| on).map(|s| s.balance)
+    }
+
     /// Demande quelque chose au registre.
     fn ask_sparks(&mut self, action: Action) {
         let ctx = &self.ctx;
@@ -480,6 +489,9 @@ impl App {
                 }
             }
             Action::Sponsor(_) => self.sparks.sponsor.clear(),
+            Action::Buy((voices::FAMILY, n)) => {
+                self.sparks.bought_voice = voices::sold(*n).map(|v| v.0);
+            }
             _ => {}
         }
         self.sparks.owned = Some(owned);
@@ -625,8 +637,7 @@ impl App {
         let coin = self.coin();
         let p = pal();
         let on = !self.settings.sparks_off;
-        let state = self.sparks.state.as_ref().filter(|_| on);
-        let balance = state.map(|s| s.balance);
+        let balance = self.sparks_balance();
         let (mut buy, mut leave) = (false, false);
         let frame = egui::Frame::new()
             .fill(p.panel)
@@ -909,6 +920,33 @@ impl App {
             let code = self.sparks.gift.clone();
             self.click_sparks(Action::Redeem(code));
         }
+    }
+}
+
+/// Les voix d'annonce, pour la page « Sons ».
+#[allow(dead_code)] // L'écran de choix arrive avec les voix.
+impl App {
+    /// Puis-je choisir cette voix d'annonce ? Les gratuites sont à tout le monde.
+    pub(super) fn voice_owned(&self, id: &str) -> bool {
+        let owned = self.sparks.owned.as_ref();
+        voices::number(id).is_none_or(|n| has(owned, voices::FAMILY, n))
+    }
+
+    /// Ce que coûte une voix. Rien si elle est à moi.
+    pub(super) fn voice_price(&self, id: &str) -> Option<u32> {
+        let sold = voices::number(id).and_then(voices::sold)?;
+        (!self.voice_owned(id)).then(|| rules::price(sold.2))?
+    }
+
+    pub(super) fn buy_voice(&mut self, id: &str) {
+        if let Some(n) = voices::number(id) {
+            self.click_sparks(Action::Buy((voices::FAMILY, n)));
+        }
+    }
+
+    /// La voix que je viens d'acheter, une seule fois.
+    pub(super) fn take_bought_voice(&mut self) -> Option<&'static str> {
+        self.sparks.bought_voice.take()
     }
 }
 
