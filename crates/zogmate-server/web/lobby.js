@@ -560,9 +560,11 @@ function extraLayer(place, light, plan, name) {
   return image;
 }
 // Ce qui passe dans le ciel : nuages, oiseaux le jour, étoile filante la nuit.
-function paintSky(g, x0, y0, unit, high, night, t) {
+function paintSky(g, x0, y0, unit, high, space, night, t) {
+  // Au-dessus de l'atmosphère : ni nuages ni oiseaux, et il fait nuit à toute heure.
+  if (space) night = 1;
   const at = (x, y) => [x0 + x * unit, y0 + y * high], puff = blend('#fff4e6', '#465086', night);
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < (space ? 0 : 9); i++) {
     const x = (i * 0.381 + t * (0.0024 + 0.0003 * (i % 4))) % 1 * 1.3 - 0.15, y = 0.1 + 0.035 * (i * 7 % 6);
     for (const [dx, dy, r] of [[0, 0, 1], [0.028, 0.012, 0.8], [-0.03, 0.014, 0.7]]) glow(g, ...at(x + dx, y + dy), 0.062 * unit * r, 0.017 * unit * r, puff, 0.3 - 0.16 * night);
   }
@@ -589,7 +591,39 @@ function paintSmallLights(g, view, night, t) {
     const k = (t * 0.16 + i / 5) % 1;
     glow(g, ...view.at(x + Math.sin(k * 7 + t * 0.8) * 0.004 * k, y - k * 0.055), (0.005 + 0.008 * k) * unit, (0.008 + 0.01 * k) * unit, '#fff0e0', 0.16 * Math.sin(k * Math.PI));
   }
-  if (view.marge > 1) for (let i = 0; i < 22; i++) glow(g, ...view.at(0.5 + 0.42 * Math.sin(i * 2.399 + t * 0.03), 0.62 - 0.45 * ((i * 0.377 + t * 0.008) % 1)), unit * 0.0022, unit * 0.0022, '#ffe2b8', 0.35 * (0.5 + 0.5 * Math.sin(t * 0.6 + i * 1.9)));
+  paintDrift(g, view, night, t);
+}
+// Ce qui flotte dans l'air du lieu. Mêmes mouvements que `drift` dans `lobby.rs`.
+function paintDrift(g, view, night, t) {
+  const { plan, width: unit } = view, sin = Math.sin;
+  const petal = (x, y, rx, ry, angle) => { g.beginPath(); g.ellipse(...view.at(x, y), rx * unit, ry * unit, angle, 0, Math.PI * 2); g.fill(); };
+  if (plan.air === 'neige') {
+    g.fillStyle = `rgb(255 255 255 / ${0.85 - 0.25 * night})`;
+    for (let i = 0; i < 110; i++) {
+      const near = i % 4, r = 0.001 + 0.0004 * near;
+      petal((i * 0.618 + t * 0.006) % 1 * 1.1 - 0.05 + 0.012 * sin(t * 0.8 + i * 1.7), (i * 0.377 + t * (0.022 + 0.008 * near)) % 1 * 1.1 - 0.05, r, r, 0);
+    }
+  } else if (plan.air === 'petales') {
+    g.fillStyle = blend('#ffc6d8', '#b08cc4', night);
+    for (let i = 0; i < 36; i++) {
+      // En tournant, un pétale se montre de face puis par la tranche.
+      const k = (i * 0.377 + t * (0.016 + 0.004 * (i % 3))) % 1, face = 0.35 + 0.65 * Math.abs(Math.cos(t * 1.3 + i));
+      petal((i * 0.618 + k * 0.22) % 1 * 1.1 - 0.05 + 0.03 * sin(t * 0.5 + i * 1.7), k * 1.05 - 0.02, 0.0042, 0.0026 * face, t * (0.5 + 0.2 * (i % 3)) + i);
+    }
+  } else if (plan.air === 'lucioles' && night > 0.2) {
+    for (let i = 0; i < 30; i++) {
+      const at = view.at(0.5 + 0.47 * sin(i * 2.399 + t * 0.05) + 0.02 * sin(t * 0.7 + i), 0.3 + 0.5 * (i * 0.377 % 1) + 0.03 * sin(t * 0.45 + i * 2.1)), blink = (0.5 + 0.5 * sin(t * 0.9 + i * 1.9)) ** 3;
+      glow(g, ...at, unit * 0.008, unit * 0.008, '#d8ff7a', 0.4 * blink * night);
+      glow(g, ...at, unit * 0.0024, unit * 0.0024, '#d8ff7a', blink * night);
+    }
+  } else {
+    // Le vent du large et du désert porte plus de grains, et plus vite.
+    const [many, wind] = plan.air === 'poussiere' ? [40, 0.012] : [22, 0];
+    for (let i = 0; i < many; i++) {
+      const x = (((0.5 + 0.42 * sin(i * 2.399 + t * 0.03) + t * wind * (1 + i % 3)) % 1) + 1) % 1, edge = Math.min(1, (0.5 - Math.abs(x - 0.5)) * 12);
+      glow(g, ...view.at(x, 0.62 - 0.45 * ((i * 0.377 + t * 0.008) % 1)), unit * 0.0022, unit * 0.0022, '#ffe2b8', 0.35 * (0.5 + 0.5 * sin(t * 0.6 + i * 1.9)) * edge);
+    }
+  }
 }
 // Le décor d'un instant, avec la lumière du feu qui vacille.
 function paintScene(g, w, h, ratio, view, plan, place, light, night, t, fade) {
@@ -597,7 +631,7 @@ function paintScene(g, w, h, ratio, view, plan, place, light, night, t, fade) {
   if (far) {
     const [x0, y0, x1, y1] = plan.loin, [ax, ay] = view.still(x0, y0, PAN_FAR), [bx, by] = view.still(x1, y1, PAN_FAR);
     g.drawImage(far, ax, ay, bx - ax, by - ay);
-    paintSky(g, ax, ay, bx - ax, by - ay, night, t);
+    paintSky(g, ax, ay, bx - ax, by - ay, plan.espace, night, t);
   }
   const flicker = 0.9 + 0.06 * Math.sin(t * 9.1) * Math.sin(t * 3.3) + 0.05 * Math.sin(t * 5.7 + 1), force = Math.min(1, (0.25 + 1.1 * lobby.fire) * flicker);
   if (stage3d.ready()) {
@@ -917,30 +951,43 @@ function placeLabel(place, hour, night) {
   if (placeLabel.shown === text) return;
   placeLabel.shown = text;
   const clock = `${String(Math.floor(hour)).padStart(2, '0')}:${String(Math.floor(hour % 1 * 60)).padStart(2, '0')}`;
-  $('scene-place').replaceChildren(icon(night > 0.5 ? 'moon' : 'sun', 17), el('b', '', PLACES[place - 1][1]), el('span', '', clock));
+  $('scene-place').replaceChildren(icon(night > 0.5 ? 'moon' : 'sun', 17), el('b', '', clock), icon('settings', 19));
 }
-function placeMenu(ev) {
-  const channel = myChannel(), redo = () => { placeLabel.shown = ''; store.set('settings', S.settings); };
-  openMenu(ev, (m) => {
-    const choices = (title, now, list, pick) => {
-      m.node(el('div', 'menu-head', title));
-      const box = el('div', 'pills'); box.setAttribute('role', 'radiogroup'); box.setAttribute('aria-label', title);
-      for (const [n, label] of list) {
-        const b = el('button', now === n ? 'on' : '', label); b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', now === n);
-        b.onclick = (e) => { e.stopPropagation(); for (const x of box.children) { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); } pick(n); };
-        box.append(b);
-      }
-      m.node(box);
-    };
-    const all = PLACES.map(([, label], i) => [i + 1, label]);
-    choices(tr('Lumière'), S.settings.lobbyLight || 0, [[0, tr('Ton heure')], [1, tr('Jour')], [2, tr('Nuit')]], (n) => { S.settings.lobbyLight = n; redo(); });
-    choices(tr('Lieu, seulement chez toi'), S.settings.lobbyPlace || 0, [[0, tr('Celui du serveur')], ...all], (n) => { S.settings.lobbyPlace = n; redo(); });
-    if (S.places && managesChannel(channel)) choices(tr('Lieu du canal, pour tous'), S.places.get(channel) || 0, [[0, tr('Automatique')], ...all], (n) => send({ SetPlace: { channel, place: n } }));
-  });
+// Un choix parmi quelques valeurs, côte à côte.
+function sceneSegments(label, now, list, pick) {
+  const set = el('div', 'segments'); set.setAttribute('role', 'radiogroup'); set.setAttribute('aria-label', label);
+  for (const [n, name] of list) {
+    const b = el('button', now === n ? 'on' : '', name); b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', now === n);
+    b.onclick = () => { pick(n); renderInfo(); };
+    set.append(b);
+  }
+  return set;
 }
+// Le panneau des réglages de la scène : la lumière, le lieu et les flammes.
+let placeForAll = false;
+function renderScene(box) {
+  const channel = myChannel(), s = S.settings, may = !!S.places && managesChannel(channel), forAll = may && placeForAll;
+  const set = (key) => (v) => { s[key] = v; store.set('settings', s); placeLabel.shown = ''; }, head = (text) => el('div', 'scene-head', text);
+  const now = forAll ? S.places.get(channel) || 0 : s.lobbyPlace || 0;
+  const choose = (n) => { if (forAll) send({ SetPlace: { channel, place: n } }); else set('lobbyPlace')(n); renderInfo(); };
+  box.append(el('div', 'info-title strong', tr('Réglages de la scène')), head(tr('Lumière')), sceneSegments(tr('Lumière'), s.lobbyLight || 0, [[0, tr('Ton heure')], [1, tr('Jour')], [2, tr('Nuit')]], set('lobbyLight')), head(tr('Lieu')));
+  if (may) box.append(sceneSegments(tr('Lieu'), forAll, [[false, tr('Pour moi')], [true, tr('Pour tout le canal')]], (v) => { placeForAll = v; }));
+  const grid = el('div', 'places'); grid.setAttribute('role', 'radiogroup'); grid.setAttribute('aria-label', tr('Lieu'));
+  const card = (n, name, picture) => {
+    const b = el('button', now === n ? 'on' : ''); b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', now === n);
+    if (picture) { const i = el('img'); i.src = `lieux/${picture}-mini.webp`; i.alt = ''; b.append(i); } else b.className += ' auto';
+    b.append(el('span', '', name)); b.onclick = () => choose(n); grid.append(b);
+  };
+  card(0, forAll ? tr('Automatique') : tr('Celui du canal'));
+  PLACES.forEach(([file, name], i) => card(i + 1, name, file));
+  box.append(grid, head(tr('Animation')));
+  deskToggle(box, tr('Flammes en 3D'), tr('Demande un peu plus à la carte graphique'), s.solid !== false, set('solid'));
+  deskToggle(box, tr('Réduire les animations'), '', !!s.calm, set('calm'));
+}
+function openScene() { if (phone()) openPeople('scene'); else openPanel(S.panel === 'scene' ? '' : 'scene'); }
 
 function startLobby() {
-  $('scene-place').onclick = placeMenu;
+  $('scene-place').onclick = openScene;
   // La vue tourne avec la souris, ou quand on la fait glisser.
   const box = $('scene').parentElement, part = (ev) => { const r = box.getBoundingClientRect(); return [(ev.clientX - r.left) / r.width * 2 - 1, (ev.clientY - r.top) / r.height * 2 - 1]; };
   box.addEventListener('pointermove', (ev) => {
@@ -954,7 +1001,7 @@ function startLobby() {
   box.addEventListener('pointerdown', (ev) => { if (ev.target === $('scene') || ev.target === $('spots')) { lobby.turn.from = part(ev); box.setPointerCapture(ev.pointerId); } });
   for (const end of ['pointerup', 'pointercancel']) box.addEventListener(end, () => { lobby.turn.from = null; });
   box.addEventListener('dblclick', () => { lobby.turn.at = [0, 0]; });
-  $('scene-place').title = tr('Lieu et lumière du lobby');
+  $('scene-place').title = tr('Réglages de la scène');
   $('scene-watch').onclick = () => watch(+$('scene-watch').dataset.id);
   fetch('lieux/places.json').then((r) => r.json()).then((p) => { plans = p; }).catch((e) => log('lieux :', e));
   requestAnimationFrame(drawLobby);

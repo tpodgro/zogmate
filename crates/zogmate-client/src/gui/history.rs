@@ -244,7 +244,7 @@ impl App {
                 });
                 if let Some(c) = here {
                     let label = tf!("Seulement dans « {} »", v.channel_name(c));
-                    ui.checkbox(&mut finder.here, label);
+                    form::toggle(ui, &mut finder.here, &label, "");
                 }
                 let waiting = finder.waiting.is_some_and(|at| at.elapsed() < PATIENCE);
                 if let Some((sent, _)) = &finder.sent {

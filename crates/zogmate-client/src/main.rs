@@ -2860,7 +2860,17 @@ impl App {
         }
     }
 
-    /// Panneau de droite : le tchat, les membres ou les infos.
+    /// Qui, dans mon canal, partage son écran avec les voix du canal.
+    fn carried_by(&self) -> Option<&str> {
+        let v = self.view.as_ref()?;
+        let mine = v.my_channel();
+        let with = v.voiced.as_ref()?.iter();
+        with.filter_map(|id| v.clients.get(id))
+            .find(|c| c.sharing && c.channel == mine && c.id != v.me)
+            .map(|c| c.nickname.as_str())
+    }
+
+    /// Panneau de droite : le tchat, les membres, les infos ou la scène.
     fn ui_side(&mut self, ui: &mut egui::Ui) {
         let p = pal();
         let mut tab = self.settings.side_tab;
@@ -2924,7 +2934,9 @@ impl App {
         let pad = egui::Margin::symmetric(10, 0);
         egui::Frame::new().inner_margin(pad).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
-            if self.settings.side_tab == 0 {
+            if self.settings.side_tab == lobby::SCENE_TAB {
+                self.ui_scene(ui);
+            } else if self.settings.side_tab == 0 {
                 self.ui_chat(ui);
             } else {
                 self.ui_members(ui);
@@ -3471,6 +3483,22 @@ impl App {
                     if Btn::plain(tr("Couper aussi pour eux")).small().show(ui) {
                         actions.push(Action::MuteStream);
                     }
+                });
+            ui.add_space(6.0);
+        }
+        // Un stream emporte aussi ma voix ailleurs : il faut le savoir.
+        if let Some(name) = self.carried_by() {
+            egui::Frame::new()
+                .fill(p.rail)
+                .corner_radius(12)
+                .inner_margin(egui::Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(icons::text_sized(icons::PEOPLE, "", 16.0, Some(p.accent)));
+                        let text = tf!("Les spectateurs de {} t'entendent aussi.", name);
+                        ui.add(egui::Label::new(RichText::new(text).size(13.0)).wrap());
+                    });
                 });
             ui.add_space(6.0);
         }

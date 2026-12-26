@@ -131,7 +131,10 @@ pub struct Settings {
     pub camera_id: Option<u64>,
     pub camera_place: zogmate_client::screen::CameraPlace,
     pub camera_size: zogmate_client::screen::CameraSize,
-    /// Ceux qui regardent mon partage d'un autre canal entendent le mien.
+    /// Ceux qui regardent mon partage d'un autre canal entendent le mien. Le nom
+    /// a changé en 0.24, où c'est devenu le choix de départ : l'ancien réglage,
+    /// enregistré même par qui n'y avait jamais touché, ne dit rien.
+    #[serde(rename = "share_channel_voices")]
     pub share_voices: bool,
     /// Mes spectateurs m'entendent même quand mon micro est coupé.
     pub stream_voice: bool,
@@ -292,7 +295,7 @@ impl Default for Settings {
             camera_id: None,
             camera_place: Default::default(),
             camera_size: Default::default(),
-            share_voices: false,
+            share_voices: true,
             stream_voice: true,
             stage_layout: Default::default(),
             stage_rect: None,

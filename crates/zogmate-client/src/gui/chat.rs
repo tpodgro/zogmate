@@ -1211,35 +1211,43 @@ impl App {
                                     None,
                                     false,
                                 );
-                                egui::Popup::menu(&r).show(|ui| {
-                                    if can_upload
-                                        && icons::item(
-                                            ui,
-                                            icons::ATTACH,
-                                            tr("Envoyer des fichiers"),
-                                        )
-                                        .clicked()
-                                    {
-                                        pick_files = true;
-                                        ui.close();
-                                    }
-                                    if tight {
-                                        self.chat.next.items(ui);
-                                    }
-                                    let Some(target) = &card_target else { return };
-                                    if icons::item(ui, icons::POLL, tr("Créer un sondage"))
-                                        .clicked()
-                                    {
-                                        card = Some((target.clone(), super::cards::Draft::poll()));
-                                        ui.close();
-                                    }
-                                    if icons::item(ui, icons::EVENT, tr("Créer un évènement"))
-                                        .clicked()
-                                    {
-                                        card = Some((target.clone(), super::cards::Draft::event()));
-                                        ui.close();
-                                    }
-                                });
+                                egui::Popup::menu(&r)
+                                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                                    .show(|ui| {
+                                        egui::Frame::new().inner_margin(6).show(ui, |ui| {
+                                            ui.set_width(marks::MENU_WIDTH);
+                                            let n = u8::from(can_upload)
+                                                + 2 * u8::from(card_target.is_some());
+                                            let width = (marks::MENU_WIDTH
+                                                - 8.0 * f32::from(n.saturating_sub(1)))
+                                                / f32::from(n.max(1));
+                                            ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 8.0;
+                                                let tile = |ui: &mut egui::Ui, icon, label| {
+                                                    let hit =
+                                                        super::form::tile(ui, icon, label, width);
+                                                    if hit {
+                                                        ui.close();
+                                                    }
+                                                    hit
+                                                };
+                                                pick_files |= can_upload
+                                                    && tile(ui, icons::ATTACH, tr("Fichiers"));
+                                                let Some(target) = &card_target else { return };
+                                                if tile(ui, icons::POLL, tr("Sondage")) {
+                                                    let draft = super::cards::Draft::poll();
+                                                    card = Some((target.clone(), draft));
+                                                }
+                                                if tile(ui, icons::EVENT, tr("Évènement")) {
+                                                    let draft = super::cards::Draft::event();
+                                                    card = Some((target.clone(), draft));
+                                                }
+                                            });
+                                            if tight {
+                                                self.chat.next.items(ui);
+                                            }
+                                        });
+                                    });
                             }
                             let area_max = (ui.ctx().screen_rect().height() * 0.35).max(80.0);
                             let area_max = self.chat.input_height.clamp(28.0, area_max);

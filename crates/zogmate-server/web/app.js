@@ -709,7 +709,7 @@ function onControl(m) {
       if (!S.shapes) S.shapes = new Map();
       for (const [identity, shape] of v) { if (shape) S.shapes.set(identity, shape); else S.shapes.delete(identity); }
       facesChanged(); break;
-    case 'Places': S.places = new Map(v); S.shapes ??= new Map(); break;
+    case 'Places': S.places = new Map(v); S.shapes ??= new Map(); if (S.sideScene) renderInfo(); break;
     case 'Twitch':
       if (!S.twitch) S.twitch = new Map();
       for (const l of v) { if (l.channel) S.twitch.set(l.identity, l.channel); else S.twitch.delete(l.identity); }
@@ -738,9 +738,9 @@ function onControl(m) {
     case 'VoicedShares': {
       const first = !S.voiced, old = S.voiced || new Set();
       S.voiced = new Set(v);
-      if (first && S.settings.shareVoices) send({ ShareVoices: true });
+      if (first && carries()) send({ ShareVoices: true });
       for (const id of v) if (!old.has(id)) tellVoiced(S.clients.get(id));
-      applyVolumes(); break;
+      applyVolumes(); renderVoiceStatus(); break;
     }
     case 'Listening':
       if (v.channel) S.listening.set(v.client, v.channel); else S.listening.delete(v.client);
@@ -820,6 +820,7 @@ function onControl(m) {
       S.clients.set(v.id, v);
       if (!v.sharing) S.viewers.delete(v.id);
       else if (old && !old.sharing && S.voiced && S.voiced.has(v.id)) tellVoiced(v);
+      renderVoiceStatus();
       if (old && old.nickname !== v.nickname) {
         if (v.channel === myChannel()) sys(here(), tr`${old.nickname} s'appelle maintenant ${v.nickname}`);
         if (S.friends[v.identity]) noteFriend(v);
@@ -1943,10 +1944,10 @@ function personRow(name, sub, friend, online, identity = '') {
 function renderPeople() {
   // Au téléphone, membres et infos montent du bas ; ailleurs, ils prennent la
   // place du tchat dans le panneau de droite.
-  if (!phone()) S.sideInfo = S.panel === 'info';
-  const shown = phone() ? S.peopleOver : S.panel === 'members' || S.panel === 'info';
+  if (!phone()) { S.sideScene = S.panel === 'scene'; S.sideInfo = S.panel === 'info' || S.sideScene; }
+  const shown = phone() ? S.peopleOver : S.panel === 'members' || S.sideInfo;
   $('app').classList.toggle('no-panel', !S.panel);
-  $('app').classList.toggle('no-people', !shown);
+  $('app').classList.toggle('no-people', !shown); $('app').classList.toggle('scene-open', !!S.sideScene && shown);
   for (const [id, name] of PANELS) { const on = S.panel === name; $(id).classList.toggle('on', on); $(id).setAttribute('aria-pressed', on); }
   $('people-tabs').hidden = $('people-list').hidden = S.sideInfo;
   $('info').hidden = !S.sideInfo;
@@ -2147,8 +2148,8 @@ $('dock-chat').onclick = () => {
 $('dock-out').onclick = chooseRoute;
 $('dock-more').onclick = moreSheet;
 function openPeople(tab) {
-  S.sideInfo = tab === 'info';
-  if (tab !== 'info') S.peopleTab = tab;
+  S.sideScene = tab === 'scene'; S.sideInfo = tab === 'info' || S.sideScene;
+  if (!S.sideInfo) S.peopleTab = tab;
   S.peopleOver = true;
   renderPeople();
 }
@@ -3578,26 +3579,38 @@ function renderNext() {
 function buildMarksMenu(menu) {
   menu.className = 'menu marks-menu';
   menu.textContent = '';
-  const again = () => buildMarksMenu(menu);
-  const eye = el('button', S.next.sensitive ? 'checked' : ''); eye.type = 'button';
-  eye.title = tr("Le texte est chiffré, l'image ou la vidéo floutée, jusqu'à ce qu'on clique sur l'œil");
-  eye.append(icon('eye', 17), el('span', '', tr('Contenu sensible')));
-  eye.onclick = () => { setNext({ sensitive: !S.next.sensitive }); again(); };
-  const times = el('div', 'times');
-  for (const s of [0, ...LIFETIMES]) {
-    const b = el('button', S.next.lifetime === s ? 'on' : '', s ? human(s) : tr('Jamais')); b.type = 'button';
-    b.onclick = () => { setNext({ lifetime: s }); again(); };
+  addMarks(menu);
+}
+// Les réglages du prochain message, dans leur menu ou dans celui du « + ».
+function addMarks(menu) {
+  const line = el('label', 'marks-row'), text = el('span', 'grow'), sw = el('input', 'switch');
+  text.append(el('b', '', tr('Contenu sensible')), el('span', 'muted small', tr("Caché jusqu'à ce qu'on clique sur l'œil")));
+  sw.type = 'checkbox'; sw.checked = S.next.sensitive; sw.setAttribute('role', 'switch');
+  sw.onchange = () => setNext({ sensitive: sw.checked });
+  line.append(text, sw);
+  const times = el('div', 'pills'), own = el('div', 'own'); times.setAttribute('role', 'radiogroup'); times.setAttribute('aria-label', tr("S'efface après"));
+  let free = S.next.lifetime > 0 && !LIFETIMES.includes(S.next.lifetime);
+  const units = [86400, 3600, 60, 1], unit = el('select'), n = el('input');
+  for (const [s, name] of [[1, tr('secondes')], [60, tr('minutes')], [3600, tr('heures')], [86400, tr('jours')]]) { const o = el('option', '', name); o.value = s; unit.append(o); }
+  const start = free ? units.find((u) => S.next.lifetime % u === 0) : 60;
+  unit.value = start; unit.setAttribute('aria-label', tr('Unité'));
+  n.type = 'number'; n.min = 1; n.value = free ? S.next.lifetime / start : 30; n.setAttribute('aria-label', tr('Autre durée'));
+  const apply = () => { const s = Math.round(+n.value * +unit.value); if (s > 0) setNext({ lifetime: Math.min(s, MAX_LIFETIME) }); };
+  n.oninput = unit.onchange = apply;
+  n.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); apply(); closeMenu(); } };
+  own.append(n, unit);
+  const paint = () => {
+    for (const b of times.children) { const on = b.dataset.s ? !free && +b.dataset.s === S.next.lifetime : free; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); }
+    own.hidden = !free;
+  };
+  for (const s of [0, ...LIFETIMES, null]) {
+    const b = el('button', '', s === null ? tr('Autre') : s ? human(s) : tr('Jamais')); b.type = 'button'; b.setAttribute('role', 'radio');
+    if (s !== null) b.dataset.s = s;
+    b.onclick = (e) => { e.stopPropagation(); free = s === null; if (free) { apply(); n.focus(); } else setNext({ lifetime: s }); paint(); };
     times.append(b);
   }
-  const n = el('input'), unit = el('select'), own = el('div', 'own');
-  n.type = 'number'; n.min = 1; n.value = 30; n.setAttribute('aria-label', tr('Autre durée'));
-  for (const [s, name] of [[1, tr('secondes')], [60, tr('minutes')], [3600, tr('heures')], [86400, tr('jours')]]) { const o = el('option', '', name); o.value = s; unit.append(o); }
-  unit.value = 60; unit.setAttribute('aria-label', tr('Unité'));
-  const ok = el('button', '', 'OK'); ok.type = 'button';
-  ok.onclick = () => { const s = Math.round(+n.value * +unit.value); if (s > 0) { setNext({ lifetime: Math.min(s, MAX_LIFETIME) }); closeMenu(); } };
-  n.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); ok.onclick(); } };
-  own.append(n, unit, ok);
-  menu.append(eye, el('hr'), el('div', 'sub muted small', tr('Effacer le message après')), times, el('div', 'sub muted small', tr('Autre durée')), own);
+  paint();
+  menu.append(el('div', 'menu-head', tr('Ton prochain message')), line, el('div', 'marks-label', tr("S'efface après")), times, own);
 }
 $('btn-style').onclick = (ev) => openPicker(ev, buildStyleMenu);
 $('btn-marks').onclick = (ev) => openPicker(ev, buildMarksMenu);
@@ -3943,15 +3956,18 @@ $('btn-plus').onclick = (ev) => {
   const r = $('composer').getBoundingClientRect();
   const cards = S.tab[0] !== 'd' && mayHere(R.CARDS), upload = mayHere(R.UPLOAD);
   openMenu({ clientX: r.left, clientY: r.top }, (m) => {
-    if (upload) m.item(tr('Envoyer des fichiers'), () => $('file-input').click(), { icon: 'attach' });
-    if (cards) {
-      m.item(tr('Créer un sondage'), pollDialog, { icon: 'poll' });
-      m.item(tr('Créer un évènement'), eventDialog, { icon: 'event' });
-    }
-    if (!upload && !cards) m.item(tr("L'envoi de fichiers est désactivé ici"), () => {}, { disabled: true });
+    const tiles = el('div', 'tiles');
+    const tile = (glyph, label, fn) => {
+      const b = el('button'); b.type = 'button'; b.append(icon(glyph, 23), el('span', '', label));
+      b.onclick = (e) => { e.stopPropagation(); closeMenu(); fn(); };
+      tiles.append(b);
+    };
+    if (upload) tile('attach', tr('Fichiers'), () => $('file-input').click());
+    if (cards) { tile('poll', tr('Sondage'), pollDialog); tile('event', tr('Évènement'), eventDialog); }
+    if (tiles.children.length) m.node(tiles); else m.item(tr("L'envoi de fichiers est désactivé ici"), () => {}, { disabled: true });
     if ($('btn-style').offsetParent) return;
     m.item(tr('Mise en forme'), () => openPicker({ stopPropagation() {}, currentTarget: $('btn-plus') }, buildStyleMenu), { icon: 'style' });
-    m.item(tr('Message éphémère ou sensible'), () => openPicker({ stopPropagation() {}, currentTarget: $('btn-plus') }, buildMarksMenu), { icon: 'recent' });
+    addMarks($('menu'));
   });
   const menu = $('menu');
   menu.style.top = Math.max(8, r.top - menu.offsetHeight - 6) + 'px';
@@ -4421,6 +4437,13 @@ function renderVoiceStatus() {
   if (why) {
     const line = el('div', 'vs-line');
     line.append(icon('micOff', 16, 'gold'), el('span', 'grow', why));
+    box.append(line);
+  }
+  // Un stream emporte aussi ma voix ailleurs : il faut le savoir.
+  const carrier = [...(S.voiced || [])].map((id) => S.clients.get(id)).find((c) => c && c.sharing && c.id !== S.me && c.channel === myChannel());
+  if (carrier) {
+    const line = el('div', 'vs-line');
+    line.append(icon('people', 16, 'accent'), el('span', 'grow', tr`Les spectateurs de ${carrier.nickname} t'entendent aussi.`));
     box.append(line);
   }
   const ch = S.listening.get(S.me);
@@ -5278,6 +5301,7 @@ function renderInfo() {
   if (!S.sideInfo || box.hidden) return;
   const scroll = box.scrollTop;
   box.textContent = '';
+  if (S.sideScene) { renderScene(box); box.scrollTop = scroll; return; }
   if (S.tab[0] === 'd') {
     const c = S.clients.get(+S.tab.slice(1)), meta = S.dmMeta.get(S.tab) || {};
     if (c && S.social && !S.presence.has(c.id)) send({ GetPresence: { client: c.id } });
@@ -5607,10 +5631,10 @@ function shareMenu(ev) {
     }
     if (S.voiced) {
       m.item(tr("Faire entendre les voix de mon canal à ceux qui regardent d'un autre canal"), () => {
-        S.settings.shareVoices = !S.settings.shareVoices;
+        S.settings.shareRoom = !carries();
         store.set('settings', S.settings);
-        send({ ShareVoices: S.settings.shareVoices });
-      }, { checked: !!S.settings.shareVoices, icon: 'hearing' }).title = tr("Les personnes de ton canal, elles, t'entendent déjà. Elles sont prévenues que leur voix part aussi.");
+        send({ ShareVoices: carries() });
+      }, { checked: carries(), icon: 'hearing' }).title = tr("Les personnes de ton canal, elles, t'entendent déjà. Elles sont prévenues que leur voix part aussi.");
     }
     if (!S.deafMutes) m.item(tr("Mes spectateurs m'entendent toujours"), () => { S.settings.streamVoice = S.settings.streamVoice === false; store.set('settings', S.settings); renderButtons(); }, { checked: S.settings.streamVoice !== false, icon: 'mic' }).title = tr('Même quand mon micro est coupé dans le canal');
     const set = (key, value) => { S.settings[key] = value; store.set('settings', S.settings); if (share) share.worker.postMessage({ opts: shareOpts() }); };
@@ -5732,6 +5756,8 @@ function watch(id) {
 }
 
 // Dans mon canal, chacun sait que sa voix part avec le partage de quelqu'un.
+// Mon partage emporte les voix de mon canal, sauf si je l'ai refusé.
+const carries = () => S.settings.shareRoom !== false;
 function tellVoiced(c) {
   if (c && c.sharing && c.id !== S.me && c.channel === myChannel()) sys(here(), tr`Le partage de ${c.nickname} fait aussi entendre les voix de ce canal à ceux qui le regardent d'ailleurs`);
 }
