@@ -996,9 +996,9 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
   // On regarde un partage ici : la vue remonte un peu pour lui faire de la place.
   const watched = !!S.watching && !$('viewer').hidden && $('viewer').classList.contains('inscene'), screen = chosenScreen();
   const waiting = here.filter((c) => c.sharing && c.id !== S.me && !S.wall.includes(c.id)), sharing = waiting[0], head = w < 700 ? 60 : 20;
-  // Elle ne monte que de ce qu'il faut à l'écran. En plein écran, mes
-  // commandes flottent en bas.
-  const foot = lobby.whole ? 118 : 40, [bottom, top] = [0, 1].map((k) => floorOf(coverView(w, h, k, plan, [0, 0], foot)));
+  // Elle monte d'un coup, quelle que soit la taille de l'écran : le décor ne
+  // bouge pas quand on tire un coin. En plein écran, mes commandes flottent en bas.
+  const foot = lobby.whole ? 118 : 40, top = floorOf(coverView(w, h, 1, plan, [0, 0], foot));
   const shape = watched && (S.wall.length < 2 || solo) && screen.width > 1 && screen.height > 1 ? clamp(screen.width / screen.height, 0.6, 3.6) : 16 / 9;
   // Tant qu'on ne regarde rien, l'écran reste petit et laisse le décor.
   lobby.grown = calm ? +watched : ease(lobby.grown, +watched, 9, dt);
@@ -1006,9 +1006,9 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
   const goal = screenGoal(now), pulling = watched && $('viewer').classList.contains('sizing'), growing = !pulling && Math.abs(goal - lobby.size) > 0.0005;
   lobby.size = calm || !lobby.size || !growing ? goal : ease(lobby.size, goal, 12, dt);
   const full = Math.min(w - 48, Math.max(110, top - head) * shape), size = mixed(Math.min(0.5, lobby.size), lobby.size, lobby.grown), wide = Math.max(full * size, Math.min(full, NARROWEST)), tall = wide / shape;
-  const up = watched && top > bottom + 1 ? clamp((head + tall - bottom) / (top - bottom)) : 0, lift = Math.abs(lobby.up - up) > 0.004 || Math.abs(lobby.grown - watched) > 0.004;
-  lobby.up = calm || !lift || pulling || growing ? up : ease(lobby.up, up, 7, dt);
-  const turning = turnView(dt, calm), view = coverView(w, h, lobby.up, plan, lobby.look, foot);
+  const up = +watched, lift = Math.abs(lobby.up - up) > 0.004 || Math.abs(lobby.grown - watched) > 0.004;
+  lobby.up = calm || !lift ? up : ease(lobby.up, up, 7, dt);
+  const turning = !pulling && turnView(dt, calm), view = coverView(w, h, lobby.up, plan, lobby.look, foot);
   // Décor.
   const life = Array(MINE + 1).fill(0);
   for (const p of lobby.people.values()) if (p.seat <= MINE) life[p.seat] = Math.max(life[p.seat], Math.round(clamp(p.life) * 16) / 16);
