@@ -204,6 +204,8 @@ complémentaires* puis *Exécuter quand même*.
 - **Blocs de code** : colorés comme dans un éditeur, avec un bouton pour tout
   copier. Le langage est reconnu tout seul, et du code collé dans un message
   devient un bloc de code (« ```rust » reste possible pour l'imposer).
+- **Copier et coller** : clic droit sur un message pour le copier, clic droit dans
+  la zone de saisie pour coller un texte, une image ou des fichiers.
 - **Images en grand** : un clic agrandit l'image dans l'application. Molette pour
   zoomer, clic droit pour l'enregistrer ou la copier.
 - **Rechercher** : la loupe du tchat (ou Ctrl+F dans l'application) cherche dans

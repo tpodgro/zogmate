@@ -61,6 +61,8 @@ pub struct ChatUi {
     pub grown: bool,
     /// Hauteur du fil à l'image précédente.
     fil: f32,
+    /// Menu ouvert par un clic droit sur un message.
+    menu: super::copy::MessageMenu,
     /// Image agrandie par-dessus l'application.
     pub viewer: Option<super::viewer::Viewer>,
     /// Onglet affiché à l'image précédente.
@@ -1133,6 +1135,7 @@ impl App {
         let mut msg_actions: Vec<Action> = Vec::new();
         let mut send_now = false;
         let mut edit_last = false;
+        let mut paste = false;
 
         self.ui_chat_tabs(ui);
 
@@ -1356,6 +1359,7 @@ impl App {
                             }
                             let r = edit.response;
                             typing = Some(r.id);
+                            paste = super::copy::field_menu(ui, &r);
                             if let Some(v) = &self.view {
                                 let text = &mut self.chat_input;
                                 self.chat.mention.show(ui, &r, v, text, picked);
@@ -1793,6 +1797,15 @@ impl App {
                 _ => {}
             }
 
+            // Clic droit : copier le message.
+            let clicked = hovered_msg.filter(|(_, m)| {
+                ui.input(|i| i.pointer.secondary_clicked())
+                    && !v.veiled(m.id)
+                    && !v.cards.contains_key(&m.id)
+                    && chat.editing.as_ref().is_none_or(|(id, _)| *id != m.id)
+            });
+            chat.menu.show(ui, clicked.map(|(_, m)| m.text.as_str()));
+
             // Outils du message survolé.
             let tools = held_msg
                 .or(hovered_msg)
@@ -1927,6 +1940,10 @@ impl App {
                 .pick_files()
         {
             self.send_files(paths);
+        }
+        if paste {
+            // Une image ou des fichiers partent aussitôt, comme avec Ctrl+V.
+            self.paste_clipboard();
         }
         if send_now {
             if !self.chat_input.trim().is_empty() {

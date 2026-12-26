@@ -529,6 +529,8 @@ const EN = new Map([
   ["Réagir avec un autre émoji", "React with another emoji"],
   ["Modifier mon message", "Edit my message"],
   ["Copier le lien du message", "Copy message link"],
+  ["Copier le message", "Copy message"],
+  ["Message copié.", "Message copied."],
   ["Épingler ce message", "Pin this message"],
   ["Supprimer mon message", "Delete my message"],
   ["Supprimer ce message (modération)", "Delete this message (moderation)"],
