@@ -75,6 +75,8 @@ pub(super) struct UpdateUi {
     snoozed: Option<Instant>,
     /// Résultat de la dernière vérification, pour les réglages.
     note: Option<(String, bool)>,
+    /// Demandée depuis l'icône : la réponse s'affiche en bulle.
+    asked: bool,
 }
 
 impl Default for UpdateUi {
@@ -91,6 +93,7 @@ impl Default for UpdateUi {
             restart_at: None,
             snoozed: None,
             note: None,
+            asked: false,
         }
     }
 }
@@ -195,8 +198,28 @@ impl App {
         self.ui_update_banner(ctx);
     }
 
+    /// « Rechercher une mise à jour », depuis l'icône près de l'horloge.
+    pub(super) fn update_asked(&mut self, ctx: &egui::Context) {
+        let u = &mut self.updates;
+        u.later = false;
+        u.snoozed = None;
+        let text = match &u.state {
+            State::Downloading(r, _) => tf!("Téléchargement de Zogmate {}…", r.version),
+            // Le bandeau ou l'avertissement est déjà à l'écran.
+            State::Ready(..) | State::Installing => return,
+            _ => {
+                u.note = None;
+                u.asked = true;
+                u.check(ctx);
+                tr("Recherche de mises à jour…").to_string()
+            }
+        };
+        self.toast(text, false);
+    }
+
     /// Suit la vérification et le téléchargement en cours.
     fn update_poll(&mut self, ctx: &egui::Context) {
+        let mut answer = None;
         let u = &mut self.updates;
         while let Some(msg) = u.rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             match msg {
@@ -216,6 +239,9 @@ impl App {
                             u.state = State::Idle;
                         }
                         Err(e) => u.note = Some((te(e), true)),
+                    }
+                    if std::mem::take(&mut u.asked) {
+                        answer = u.note.clone();
                     }
                 }
                 Msg::Downloaded(result) => {
@@ -261,6 +287,12 @@ impl App {
                             sha256: None,
                         };
                         u.state = State::Ready(release, Package::Store);
+                        u.asked = false;
+                    }
+                    if std::mem::take(&mut u.asked) {
+                        let text =
+                            tr("Le Microsoft Store n'a pas de nouvelle version à installer.");
+                        answer = Some((text.to_string(), false));
                     }
                 }
                 Msg::StoreFailed => {
@@ -268,6 +300,9 @@ impl App {
                     u.state = State::Idle;
                 }
             }
+        }
+        if let Some((text, error)) = answer {
+            self.toast(text, error);
         }
     }
 

@@ -2077,6 +2077,21 @@ pub static EN: &[(&str, &str)] = &[
     ("J'ai un code", "I have a code"),
     ("Ambassadeur", "Ambassador"),
     ("Ce que tu gagnes en parlant avec tes amis", "What you earn by talking with your friends"),
+    ("Rechercher une mise à jour", "Check for updates"),
+    ("Remerciements", "Acknowledgements"),
+    ("Quitter Zogmate", "Quit Zogmate"),
+    ("Zogmate reste ouvert ici", "Zogmate stays open here"),
+    ("Clique sur l'icône pour le rouvrir. Pour le fermer : clic droit, « Quitter Zogmate ».", "Click the icon to bring it back. To close it: right-click, \"Quit Zogmate\"."),
+    ("Le Microsoft Store n'a pas de nouvelle version à installer.", "The Microsoft Store has no new version to install."),
+    ("Zogmate existe grâce au travail de toutes ces personnes. Merci !", "Zogmate exists thanks to the work of all these people. Thank you!"),
+    ("Les émojis (Twitter et autres contributeurs, CC-BY 4.0 ; iamcal, MIT)", "Emojis (Twitter and other contributors, CC-BY 4.0; iamcal, MIT)"),
+    ("La recherche de GIF (« Powered by GIPHY »)", "GIF search (\"Powered by GIPHY\")"),
+    ("Les icônes (Google, Apache 2.0)", "Icons (Google, Apache 2.0)"),
+    ("Les voix des annonces (Kyutai, et les personnes qui ont prêté leur voix)", "Announcement voices (Kyutai, and the people who lent their voice)"),
+    ("Le son et l'image, clairs et légers", "Clear, light sound and video"),
+    ("Le langage, l'interface et la police", "The language, the interface and the font"),
+    ("Voir", "View"),
+    ("Toutes les licences", "All licences"),
 ];
 
 #[rustfmt::skip]

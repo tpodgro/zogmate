@@ -96,10 +96,14 @@ mod stage;
 mod stand;
 #[path = "gui/style_bar.rs"]
 mod style_bar;
+#[path = "gui/thanks.rs"]
+mod thanks;
 #[path = "gui/theme.rs"]
 mod theme;
 #[path = "gui/tour.rs"]
 mod tour;
+#[path = "gui/tray.rs"]
+mod tray;
 #[path = "gui/tree.rs"]
 mod tree;
 #[path = "gui/trial.rs"]
@@ -156,8 +160,6 @@ fn app_icon() -> Option<egui::IconData> {
 const WINDOW_TITLE: &str = "Zogmate";
 
 fn main() -> eframe::Result {
-    report::start_log();
-
     // Lien d'invitation (zogmate://hôte:port) ou lien vers un message.
     let invite = std::env::args()
         .nth(1)
@@ -167,6 +169,12 @@ fn main() -> eframe::Result {
                 .to_string()
         })
         .filter(|a| !a.is_empty() && !a.starts_with('-'));
+
+    // Déjà ouvert, rangé près de l'horloge : c'est lui qui revient.
+    if tray::wake_other(invite.as_deref()) {
+        return Ok(());
+    }
+    report::start_log();
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(WINDOW_TITLE)
@@ -605,6 +613,9 @@ struct App {
     closing: bool,
     /// On demande s'il faut vraiment fermer, avec du monde connecté.
     close_ask: bool,
+    tray: tray::Tray,
+    /// Les remerciements sont à l'écran.
+    thanks: bool,
     /// Fenêtre trop étroite pour trois colonnes, et panneau de droite rouvert
     /// malgré tout.
     narrow: bool,
@@ -806,6 +817,8 @@ impl App {
             rules_due: None,
             closing: false,
             close_ask: false,
+            tray: tray::Tray::new(cc),
+            thanks: false,
             narrow: false,
             narrow_side: false,
             whole: false,
@@ -2407,6 +2420,7 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.tray_tick(ctx);
         if self.update_at_start(ctx) {
             return;
         }
@@ -2533,6 +2547,7 @@ impl eframe::App for App {
         self.ui_calibration(ctx);
         self.ui_port_help(ctx);
         self.ui_tour(ctx);
+        self.ui_thanks(ctx);
         self.close_tick(ctx);
         self.ui_update_countdown(ctx);
         self.ui_toasts(ctx);

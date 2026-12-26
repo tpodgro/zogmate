@@ -338,6 +338,11 @@ fn ticket(identity: &str, addrs: &[SocketAddr]) -> String {
 }
 
 impl App {
+    /// Un appel ou un poke attend une réponse à l'écran.
+    pub(super) fn wants_me(&self) -> bool {
+        self.calls.incoming.is_some() || self.extras.poked()
+    }
+
     /// Suis-je dans un appel direct (et non sur un serveur) ?
     pub(super) fn in_call(&self) -> bool {
         self.view.as_ref().is_some_and(|v| {
