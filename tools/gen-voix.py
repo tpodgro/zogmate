@@ -46,9 +46,12 @@ VOICES = {
     "michael": ("en", "michael"),
     "alex": ("en", CATALOGUE + "unmute-prod-website/developer-1.mp3"),
 }
+# Une virgule sépare deux mots qu'il ne faut pas lier : sans elle, « son activé »
+# se dit « son nactivé ». La pause est ensuite ramenée à PAUSE secondes.
+PAUSE = 0.08
 PHRASES = {
     "fr": ["Connecté.", "Déconnecté.", "Quelqu'un arrive.", "Quelqu'un est parti.", "Canal changé.",
-           "Micro coupé.", "Micro activé.", "Son coupé.", "Son activé.", "Partage d'écran."],
+           "Micro coupé.", "Micro activé.", "Son coupé.", "Son, activé.", "Partage d'écran."],
     "en": ["Connected.", "Disconnected.", "Someone joined.", "Someone left.", "Channel switched.",
            "Microphone muted.", "Microphone activated.", "Sound muted.", "Sound resumed.", "Screen sharing started."],
 }
@@ -80,7 +83,7 @@ def heard(text, lang):
     text = unicodedata.normalize("NFD", text.lower())
     words = re.findall(r"[a-z]+", "".join(c for c in text if not unicodedata.combining(c)))
     if lang == "fr":
-        words = ["son" if w == "sont" else re.sub(r"(ees|ee|es|er|ez|e)$", "e", w) for w in words]
+        words = ["son" if w in ("sont", "sons") else re.sub(r"(ees|ee|es|er|ez|e)$", "e", w) for w in words]
     return "".join(words)
 
 
@@ -101,6 +104,23 @@ def clean(audio, rate):
     return audio
 
 
+def tighten(audio, rate):
+    """Raccourcit la pause de la virgule. Rien si les deux mots sont restés liés."""
+    import numpy as np
+    n = rate // 100
+    level = np.sqrt(np.convolve(audio**2, np.ones(n) / n, "same"))
+    loud = np.where(level > level.max() * 0.05)[0]
+    gaps = [(a, b) for a, b in zip(loud, loud[1:]) if b - a >= 0.04 * rate]
+    # La pause, puis le « c » de « activé », qui coupe aussi le son un instant.
+    pause = next((i for i, (a, b) in enumerate(gaps) if b - a >= 0.06 * rate), None)
+    if pause is None or pause + 1 == len(gaps):
+        return None
+    a, b = gaps[pause]
+    extra = max(0, b - a - int(PAUSE * rate))
+    middle = (a + b - extra) // 2
+    return np.concatenate([audio[:middle], audio[middle + extra:]])
+
+
 def choose(work, voices):
     import numpy as np, soundfile
     from faster_whisper import WhisperModel
@@ -114,11 +134,14 @@ def choose(work, voices):
                 good = []
                 for path in sorted((work / lang / voice).glob(f"{n}_*.wav")):
                     audio, rate = soundfile.read(path)
+                    said = clean(audio, rate)
+                    if "," in text and (audio := (said := tighten(said, rate))) is None:
+                        continue
                     padded = np.pad(resample_poly(audio, 16000, rate), (4000, 8000)).astype("float32")
                     parts = list(model.transcribe(padded, language=lang, beam_size=1, temperature=0,
                                                   condition_on_previous_text=False, without_timestamps=True)[0])
                     if heard(" ".join(p.text for p in parts), lang) == heard(text, lang):
-                        good.append((np.mean([p.avg_logprob for p in parts]), clean(audio, rate)))
+                        good.append((np.mean([p.avg_logprob for p in parts]), said))
                 if not good:
                     sys.exit(f"{voice} ({lang}) : aucune prise comprise pour « {text} »")
                 usual = np.median([len(a) for _, a in good])
