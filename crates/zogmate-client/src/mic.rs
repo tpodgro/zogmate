@@ -1,7 +1,7 @@
 //! Réglage du micro, en direct : on s'entend, on voit quand le micro s'ouvre,
 //! et Zogmate propose un volume et un seuil d'après la voix.
 
-use crate::audio::{Controls, Microphone, PlayerOutput, rms_db};
+use crate::audio::{Controls, LEVEL, Microphone, PlayerOutput, rms_db};
 use crate::dsp::{self, Limiter, Resampler};
 use crate::voice::{Chain, Heard, Lead, Opener};
 use std::collections::VecDeque;
@@ -249,6 +249,7 @@ impl Monitor {
     fn play(&mut self, frame: &[f32]) {
         self.ready.clear();
         self.resampler.process(frame, &mut self.ready);
+        self.ready.iter_mut().for_each(|s| *s *= LEVEL);
         let late = self.room - self.out.vacant();
         if late == 0 {
             // Un peu d'avance, sinon chaque irrégularité s'entend.
@@ -429,6 +430,7 @@ impl Calibration {
             if let Ok(mut out) = PlayerOutput::open(&output) {
                 let mut ready = Vec::new();
                 Resampler::new(SAMPLE_RATE, out.rate).process(&sound, &mut ready);
+                ready.iter_mut().for_each(|s| *s *= LEVEL);
                 let end = Instant::now()
                     + Duration::from_secs_f32(ready.len() as f32 / out.rate as f32 + 0.3);
                 let mut at = 0;

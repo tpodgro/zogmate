@@ -1073,7 +1073,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Que faire des personnes qui ne sont plus là", "What to do with people who have left their device"),
     ("Est inactif qui ne parle pas, n'écrit pas et ne touche ni à son clavier ni à sa souris. Une personne qui partage son écran ou regarde un stream n'est jamais concernée.", "Inactive means not talking, not typing and not touching keyboard or mouse. Someone sharing their screen or watching a stream is never affected."),
     ("2 heures", "2 hours"),
-    ("En kbit/s. 48 convient à la voix, 96 à la musique", "In kbit/s. 48 suits voice, 96 suits music"),
+    ("En kbit/s. 64 convient à la voix, 96 à la musique", "In kbit/s. 64 suits voice, 96 suits music"),
     ("En mettre un", "Set one"),
     ("Entendre un canal en écoute ouverte sans y entrer", "Hear an open channel without joining it"),
     ("Entre toujours", "Always allowed in"),

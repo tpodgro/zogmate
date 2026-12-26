@@ -4665,9 +4665,10 @@ async function startAudio() {
   if (!audio) {
     audio = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
     // Plusieurs voix superposées ne doivent pas saturer. Le filtre du navigateur
-    // remonte le tout d'environ 1,7 dB : on les retire.
+    // remonte le tout d'environ 1,7 dB : on les retire. Le tout sort 6 dB plus bas,
+    // comme `LEVEL` dans l'application (`audio.rs`), pour ne pas couvrir le reste.
     const limit = new DynamicsCompressorNode(audio, { threshold: -3, knee: 0, ratio: 20, attack: 0.002, release: 0.15 });
-    exit = audio.createGain(); exit.gain.value = 0.82;
+    exit = audio.createGain(); exit.gain.value = 0.41;
     exit.connect(limit).connect(audio.destination);
     master = audio.createGain(); master.connect(exit);
     voices = audio.createGain(); voices.connect(master);
@@ -4742,7 +4743,7 @@ async function openMicrophone(turn) {
       },
       error: (e) => { log('encodage audio :', e); if (mic && mic.enc === enc) micBroke(e); },
     });
-    const base = { codec: 'opus', sampleRate: 48000, numberOfChannels: 1, bitrate: 40000 };
+    const base = { codec: 'opus', sampleRate: 48000, numberOfChannels: 1, bitrate: 64000 };
     try {
       enc.configure({ ...base, opus: { frameDuration: 20000, format: 'opus', application: 'voip', useinbandfec: true, packetlossperc: 5 } });
     } catch {

@@ -80,6 +80,15 @@ pub struct WhisperKey {
 /// Change quand le calibrage du micro ne mesure plus de la même façon.
 const MIC_METHOD: u8 = 3;
 
+/// 48 kbit/s était la qualité d'origine, et n'est plus proposé : on passe à la
+/// nouvelle.
+fn bitrate<'de, D: serde::Deserializer<'de>>(from: D) -> Result<i32, D::Error> {
+    Ok(match i32::deserialize(from)? {
+        48_000 => 64_000,
+        chosen => chosen,
+    })
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -107,6 +116,7 @@ pub struct Settings {
     /// Baisser ce que j'entends pendant que je parle, et de combien.
     pub duck: bool,
     pub duck_db: u8,
+    #[serde(deserialize_with = "bitrate")]
     pub bitrate: i32,
     pub input_device: Option<String>,
     pub output_device: Option<String>,
@@ -301,7 +311,7 @@ impl Default for Settings {
             echo: true,
             duck: false,
             duck_db: 10,
-            bitrate: 48_000,
+            bitrate: 64_000,
             input_device: None,
             output_device: None,
             // Ctrl droit ; F9 là où l'on ne reçoit pas les touches seules.
@@ -830,6 +840,18 @@ mod tests {
         let live = "mic_gain = 6.0\nvad_db = -52\nmic_checked = true\nmic_method = 3";
         assert_eq!(load(live), (false, 6.0, -52, true));
         assert!(!Settings::default().recheck_mic());
+    }
+
+    #[test]
+    fn the_old_voice_quality_is_raised() {
+        for (saved, wanted) in [
+            ("", 64_000),
+            ("bitrate = 48000", 64_000),
+            ("bitrate = 24000", 24_000),
+        ] {
+            let s: Settings = toml::from_str(saved).unwrap();
+            assert_eq!(s.bitrate, wanted, "{saved}");
+        }
     }
 
     #[test]
