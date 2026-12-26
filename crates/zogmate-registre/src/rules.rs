@@ -19,6 +19,9 @@ pub const SHARE_SECS: u64 = 600;
 pub const WEEK: u32 = 30;
 pub const WEEK_DAYS: usize = 4;
 
+/// Ce que l'usage rapporte au plus en un jour.
+pub const DAILY: u32 = FIRST_VOICE + BLOCK * BLOCKS as u32 + SHARE;
+
 /// Au-delà de ce silence, le temps écoulé entre deux nouvelles ne compte pas.
 /// L'application en envoie une par minute.
 pub const BEAT_GAP: u64 = 150;
@@ -88,31 +91,20 @@ pub fn price(level: u8) -> Option<u32> {
     [0, 100, 250, 600, 1_200].get(level as usize).copied()
 }
 
-/// Niveau de chaque objet en vente.
+/// Niveau de chaque objet.
 #[derive(Debug, Clone, Default)]
 pub struct Catalogue(BTreeMap<Item, u8>);
-
-#[derive(Deserialize)]
-struct Line {
-    family: u8,
-    number: u8,
-    level: u8,
-}
 
 impl Catalogue {
     pub fn new(items: impl IntoIterator<Item = (Item, u8)>) -> Self {
         Self(items.into_iter().collect())
     }
 
-    /// `[{"family": 1, "number": 2, "level": 3}, …]`
-    pub fn parse(json: &str) -> anyhow::Result<Self> {
-        let mut out = BTreeMap::new();
-        for l in serde_json::from_str::<Vec<Line>>(json)? {
-            let item = (l.family, l.number);
-            anyhow::ensure!(price(l.level).is_some(), "niveau inconnu pour {item:?}");
-            anyhow::ensure!(out.insert(item, l.level).is_none(), "{item:?} en double");
-        }
-        Ok(Self(out))
+    /// Celui de l'application (`assets/accessoires.json`).
+    pub fn builtin() -> Self {
+        use zogmate_proto::skin::{SLOTS, count, level};
+        let items = (0..SLOTS.len()).flat_map(|slot| (1..=count(slot)).map(move |n| (slot, n)));
+        Self::new(items.filter_map(|(slot, n)| Some(((slot as u8, n), level(slot, n)?))))
     }
 
     pub fn price(&self, item: Item) -> Option<u32> {
@@ -163,9 +155,9 @@ mod tests {
     }
 
     #[test]
-    fn catalogue_refuses_mistakes() {
-        assert!(Catalogue::parse(r#"[{"family":1,"number":1,"level":9}]"#).is_err());
-        let twice = r#"[{"family":1,"number":1,"level":1},{"family":1,"number":1,"level":2}]"#;
-        assert!(Catalogue::parse(twice).is_err());
+    fn every_item_has_a_price() {
+        let catalogue = Catalogue::builtin();
+        assert!(catalogue.0.len() > 50);
+        assert!(catalogue.0.keys().all(|i| catalogue.price(*i).is_some()));
     }
 }

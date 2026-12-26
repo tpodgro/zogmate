@@ -89,6 +89,14 @@ struct Today {
     share: bool,
 }
 
+impl Today {
+    fn earned(&self) -> u32 {
+        u32::from(self.voice) * rules::FIRST_VOICE
+            + u32::from(self.blocks) * rules::BLOCK
+            + u32::from(self.share) * rules::SHARE
+    }
+}
+
 #[derive(Debug, Default)]
 struct Account {
     opened: u64,
@@ -106,6 +114,16 @@ struct Account {
     together: BTreeSet<u64>,
     /// Parrainages récompensés, par mois.
     sponsored: BTreeMap<u64, usize>,
+}
+
+impl Account {
+    /// Jours de vocal dans la semaine de `day`.
+    fn voice_days(&self, day: u64) -> usize {
+        let week = rules::week_of(day);
+        let days = self.days.iter();
+        days.filter(|(d, t)| t.voice && rules::week_of(**d) == week)
+            .count()
+    }
 }
 
 /// Présence en vocal, en mémoire.
@@ -161,6 +179,10 @@ pub struct State {
     pub together: usize,
     pub firsts: Vec<First>,
     pub tier: Option<Tier>,
+    /// Gagné aujourd'hui par l'usage, sur `rules::DAILY`.
+    pub today: u32,
+    /// Jours de vocal cette semaine.
+    pub week: usize,
     /// Gains de cette opération.
     pub gains: Vec<(Gain, u32)>,
 }
@@ -371,6 +393,7 @@ impl Ledger {
             .collect();
         self.commit(now, events)?;
         let account = &self.accounts[id];
+        let day = now / DAY;
         Ok(State {
             balance: account.balance,
             sponsor_code: account.code.clone(),
@@ -378,6 +401,8 @@ impl Ledger {
             together: account.together.len().min(rules::SPONSOR_DAYS),
             firsts: account.firsts.iter().copied().collect(),
             tier: account.tier,
+            today: account.days.get(&day).map_or(0, Today::earned),
+            week: account.voice_days(day),
             gains,
         })
     }
@@ -444,12 +469,7 @@ impl Ledger {
         if !today.voice && p.voice_secs >= rules::FIRST_VOICE_SECS {
             earn(id, Gain::Voice, rules::FIRST_VOICE);
             let week = rules::week_of(day);
-            let days = account
-                .days
-                .iter()
-                .filter(|(d, t)| t.voice && rules::week_of(**d) == week)
-                .count();
-            if days + 1 >= rules::WEEK_DAYS && account.week != Some(week) {
+            if account.voice_days(day) + 1 >= rules::WEEK_DAYS && account.week != Some(week) {
                 earn(id, Gain::Week, rules::WEEK);
             }
         }

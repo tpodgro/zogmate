@@ -36,14 +36,6 @@ install -d -m 700 -o zogmate-registre -g zogmate-registre "$DATA"
 install -d -m 700 "$SAVE"
 install -m 755 "$HERE/zogmate-registre" "$BIN"
 
-CATALOGUE=""
-if [ -f "$HERE/catalogue.json" ]; then
-    install -m 644 "$HERE/catalogue.json" /etc/zogmate-registre.json
-fi
-if [ -f /etc/zogmate-registre.json ]; then
-    CATALOGUE="--catalogue /etc/zogmate-registre.json"
-fi
-
 cat > /etc/systemd/system/zogmate-registre.service <<UNIT
 [Unit]
 Description=Registre des Sparks de Zogmate
@@ -53,7 +45,7 @@ Wants=network-online.target
 [Service]
 User=zogmate-registre
 Group=zogmate-registre
-ExecStart=$BIN servir --dossier $DATA --adresse 127.0.0.1:$PORT $CATALOGUE
+ExecStart=$BIN servir --dossier $DATA --adresse 127.0.0.1:$PORT
 Restart=on-failure
 RestartSec=3
 
@@ -119,6 +111,10 @@ Copies quotidiennes : $SAVE (à recopier aussi hors du VPS).
     handle /sparks/* {
         reverse_proxy 127.0.0.1:$PORT
     }
+
+Clé publique du registre, à mettre dans assets/sparks.key avant de publier
+l'application (sans elle, les Sparks restent éteints) :
+    sudo journalctl -u zogmate-registre | grep "clé publique"
 
 Créer un code cadeau :
     sudo zogmate-registre code creer alpha --utilisations 100 --jours 60

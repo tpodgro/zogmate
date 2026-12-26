@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 25;
+pub const PROTOCOL_VERSION: u32 = 26;
 /// Plus ancienne version encore acceptée, celle de Zogmate 0.17. Une version ne
 /// fait qu'ajouter des messages à la fin des énumérations : la 16 les droits
 /// précis des rôles et l'accès réglé canal par canal ; la 17 les icônes des
@@ -91,6 +91,7 @@ pub mod card;
 pub mod format;
 pub mod rights;
 pub mod skin;
+pub mod sparks;
 pub mod syntax;
 
 use card::{Card, CardBody};
@@ -1246,6 +1247,13 @@ pub enum ClientMsg {
     // ---- Protocole 25 ----
     /// La tenue de ma flamme : un numéro par famille (voir `skin::SLOTS`).
     SetSkin(Vec<u8>),
+    // ---- Protocole 26 ----
+    /// Preuve de ce que j'ai débloqué, signée par le registre des Sparks (voir
+    /// `sparks`). Un texte vide la retire.
+    SetReceipt {
+        body: String,
+        signature: String,
+    },
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -1509,6 +1517,10 @@ pub enum ServerMsg {
     // ---- Protocole 25 ----
     /// Tenues choisies, par identité. Une tenue vide retire la précédente.
     Skins(Vec<(String, Vec<u8>)>),
+    // ---- Protocole 26 ----
+    /// Preuves d'objets débloqués. Le serveur les transmet sans les vérifier :
+    /// c'est à chaque client de le faire.
+    Receipts(Vec<sparks::Proof>),
 }
 
 // ---------------------------------------------------------------------------

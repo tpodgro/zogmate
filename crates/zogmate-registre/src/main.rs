@@ -38,11 +38,7 @@ struct Args {
 #[derive(Subcommand)]
 enum Ordre {
     /// Lance le registre.
-    Servir {
-        /// Niveau de chaque objet, au format JSON.
-        #[arg(long)]
-        catalogue: Option<PathBuf>,
-    },
+    Servir,
     /// Gère les codes cadeaux (le registre doit tourner).
     Code {
         #[command(subcommand)]
@@ -99,20 +95,15 @@ fn main() -> Result<()> {
         .init();
     let args = Args::parse();
     match args.ordre {
-        Ordre::Servir { catalogue } => servir(&args.dossier, args.adresse, catalogue),
+        Ordre::Servir => servir(&args.dossier, args.adresse),
         Ordre::Code { ordre } => code(&args.dossier, args.adresse, ordre),
     }
 }
 
-fn servir(dossier: &Path, adresse: SocketAddr, catalogue: Option<PathBuf>) -> Result<()> {
+fn servir(dossier: &Path, adresse: SocketAddr) -> Result<()> {
     std::fs::create_dir_all(dossier)
         .with_context(|| format!("création de {}", dossier.display()))?;
-    let catalogue = match catalogue {
-        Some(path) => Catalogue::parse(&std::fs::read_to_string(&path)?)
-            .with_context(|| format!("catalogue {}", path.display()))?,
-        None => Catalogue::default(),
-    };
-    let ledger = Ledger::open(&dossier.join("journal.jsonl"), catalogue)?;
+    let ledger = Ledger::open(&dossier.join("journal.jsonl"), Catalogue::builtin())?;
     let seal = Seal::load_or_generate(dossier)?;
     let admin = dossier.join("admin.key");
     if !admin.exists() {

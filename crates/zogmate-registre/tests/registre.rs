@@ -66,7 +66,8 @@ fn an_evening_pays_thirty_and_a_day_never_more_than_forty() {
     talk(&mut l, &[("a", 1)], MONDAY, 9, false);
     assert_eq!(balance(&mut l, "a"), 0);
     talk(&mut l, &[("a", 1)], MONDAY + 600, 110, false);
-    assert_eq!(balance(&mut l, "a"), 30);
+    let state = open(&mut l, "a", MONDAY);
+    assert_eq!((state.balance, state.today, state.week), (30, 30, 1));
     // Toute la journée, avec un partage : le plafond tient.
     talk(&mut l, &[("a", 1)], MONDAY + 3 * 3600, 20 * 60, true);
     assert_eq!(balance(&mut l, "a"), 40);
