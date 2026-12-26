@@ -13,6 +13,7 @@
 //! la clé de rendez-vous que deux amis se sont échangée.
 
 use anyhow::{Context, Result, anyhow, bail};
+use futures_util::{StreamExt, TryStreamExt, stream};
 use mainline::errors::{PutMutableError, PutQueryError};
 use mainline::{Dht, MutableItem, SigningKey, async_dht::AsyncDht};
 use ring::aead;
@@ -238,6 +239,9 @@ impl Directory {
 const BLOB_CHUNK: usize = 880;
 /// Nombre maximal de morceaux (environ 56 Ko).
 const BLOB_MAX_CHUNKS: usize = 64;
+/// Morceaux déposés ou relus en même temps : chacun demande plusieurs secondes
+/// de recherche sur le réseau public, l'un après l'autre c'est interminable.
+const BLOB_PARALLEL: usize = 8;
 
 impl Directory {
     fn blob_key(secret: &str, index: usize) -> (SigningKey, [u8; 32]) {
@@ -260,55 +264,64 @@ impl Directory {
         if chunks.len() > BLOB_MAX_CHUNKS {
             bail!("données trop volumineuses pour l'annuaire");
         }
-        // Le premier morceau part en dernier : tant qu'il n'est pas là, un
-        // lecteur voit l'ancien dépôt (ou rien), jamais un mélange.
-        for (index, chunk) in chunks.iter().enumerate().rev() {
-            let (signer, key) = Self::blob_key(secret, index);
-            let mut plain = Vec::with_capacity(chunk.len() + 10);
-            plain.extend_from_slice(&stamp.to_le_bytes());
-            plain.push(chunks.len() as u8);
-            plain.push(index as u8);
-            plain.extend_from_slice(chunk);
-            let item = MutableItem::new(signer, &seal(&key, &plain)?, stamp as i64, None);
-            self.put(item).await?;
-        }
-        Ok(())
+        let count = chunks.len() as u8;
+        let items = chunks
+            .iter()
+            .enumerate()
+            .map(|(index, chunk)| {
+                let (signer, key) = Self::blob_key(secret, index);
+                let mut plain = Vec::with_capacity(chunk.len() + 10);
+                plain.extend_from_slice(&stamp.to_le_bytes());
+                plain.push(count);
+                plain.push(index as u8);
+                plain.extend_from_slice(chunk);
+                let value = seal(&key, &plain)?;
+                Ok(MutableItem::new(signer, &value, stamp as i64, None))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        // Le premier morceau part une fois tous les autres déposés : tant
+        // qu'il n'est pas là, un lecteur voit l'ancien dépôt (ou rien),
+        // jamais un mélange.
+        let mut items = items.into_iter();
+        let first = items.next().context("aucun morceau")?;
+        stream::iter(items.map(|item| self.put(item)))
+            .buffer_unordered(BLOB_PARALLEL)
+            .try_collect::<Vec<()>>()
+            .await?;
+        self.put(first).await
+    }
+
+    /// Relit un morceau : son contenu, la date et la taille de son dépôt.
+    async fn get_chunk(&self, secret: &str, index: usize) -> Option<(Vec<u8>, u64, usize)> {
+        let (signer, key) = Self::blob_key(secret, index);
+        let public = signer.verifying_key().to_bytes();
+        let find = || self.dht.get_mutable_most_recent(&public, None);
+        let item = twice(find).await?;
+        let plain = open(&key, item.value()).filter(|p| p.len() >= 10)?;
+        let stamp = u64::from_le_bytes(plain[..8].try_into().ok()?);
+        let (count, at) = (plain[8] as usize, plain[9] as usize);
+        (at == index && (1..=BLOB_MAX_CHUNKS).contains(&count))
+            .then(|| (plain[10..].to_vec(), stamp, count))
     }
 
     /// Relit des données déposées par [`Directory::put_blob`] et leur date.
     /// `None` : rien sous ce secret (ou dépôt incomplet).
     pub async fn get_blob(&self, secret: &str) -> Result<Option<(Vec<u8>, u64)>> {
         self.ready().await?;
-        let mut data = Vec::new();
-        let mut expected: Option<(u64, usize)> = None;
-        let mut index = 0;
-        loop {
-            let (signer, key) = Self::blob_key(secret, index);
-            let public = signer.verifying_key().to_bytes();
-            let find = || self.dht.get_mutable_most_recent(&public, None);
-            let Some(item) = twice(find).await else {
-                return Ok(None);
-            };
-            let Some(plain) = open(&key, item.value()).filter(|p| p.len() >= 10) else {
-                return Ok(None);
-            };
-            let stamp = u64::from_le_bytes(plain[..8].try_into().unwrap_or_default());
-            let (count, at) = (plain[8] as usize, plain[9] as usize);
-            if at != index || count == 0 || count > BLOB_MAX_CHUNKS {
-                return Ok(None);
-            }
-            match expected {
-                None => expected = Some((stamp, count)),
-                // Morceau d'un autre dépôt : écriture en cours, on repassera.
-                Some(e) if e != (stamp, count) => return Ok(None),
-                Some(_) => {}
-            }
-            data.extend_from_slice(&plain[10..]);
-            index += 1;
-            if index >= count {
-                return Ok(Some((data, stamp)));
+        let Some((mut data, stamp, count)) = self.get_chunk(secret, 0).await else {
+            return Ok(None);
+        };
+        let mut rest = stream::iter((1..count).map(|index| self.get_chunk(secret, index)))
+            .buffered(BLOB_PARALLEL);
+        while let Some(chunk) = rest.next().await {
+            match chunk {
+                Some((part, s, c)) if (s, c) == (stamp, count) => data.extend_from_slice(&part),
+                // Morceau absent ou d'un autre dépôt : écriture en cours, on
+                // repassera.
+                _ => return Ok(None),
             }
         }
+        Ok(Some((data, stamp)))
     }
 }
 
@@ -577,6 +590,33 @@ mod tests {
                     .unwrap()
                     .is_empty()
             );
+        });
+    }
+
+    /// Un gros compte (favoris, amis) tient en beaucoup de morceaux : il
+    /// revient entier et dans l'ordre, et le dépôt le plus récent l'emporte.
+    #[test]
+    fn a_big_blob_comes_back_whole() {
+        let testnet = mainline::Testnet::new(8).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let bootstrap: Vec<String> = testnet
+            .bootstrap
+            .iter()
+            .map(|n| n.replace("0.0.0.0", "127.0.0.1"))
+            .collect();
+        rt.block_on(async {
+            let a = Directory::start(Some(&bootstrap)).unwrap();
+            let b = Directory::start(Some(&bootstrap)).unwrap();
+            let big: Vec<u8> = (0..BLOB_CHUNK * 10 + 5).map(|i| (i / 7) as u8).collect();
+            a.put_blob("gros", &big, 1).await.unwrap();
+            let found = b.get_blob("gros").await.unwrap();
+            assert_eq!(found, Some((big, 1)));
+            a.put_blob("gros", b"petit", 2).await.unwrap();
+            let found = b.get_blob("gros").await.unwrap();
+            assert_eq!(found, Some((b"petit".to_vec(), 2)));
         });
     }
 }

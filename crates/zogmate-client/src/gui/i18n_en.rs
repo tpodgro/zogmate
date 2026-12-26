@@ -177,7 +177,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Ajouter un appareil", "Add a device"),
     ("Sur cet appareil, crée un code. Sur le nouvel appareil, ouvre Réglages, Mes appareils, puis saisis-le.", "On this device, create a code. On the new device, open Settings, My devices, then enter it."),
     ("Créer un code d'appairage", "Create a pairing code"),
-    ("Préparation du code…", "Preparing the code…"),
+    ("Envoi du compte en cours : tu peux déjà recopier le code.", "Sending your account: you can already copy the code."),
     ("Appairage impossible : {}", "Pairing failed: {}"),
     ("Sans accès à l'annuaire, utilise un fichier de compte (plus bas).", "Without access to the directory, use an account file (below)."),
     ("Ce code a expiré.", "This code has expired."),
