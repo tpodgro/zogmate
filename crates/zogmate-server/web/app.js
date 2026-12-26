@@ -4361,7 +4361,7 @@ function pcmOf(ad, sides) {
 }
 
 // Avec plusieurs partages à l'écran, on entend celui qu'on a choisi, ou tous.
-const audible = (sharer) => sharer === S.watching || (!!S.settings.allSounds && S.wall.includes(sharer));
+const audible = (sharer) => sharer === S.watching || (allSounds && S.wall.includes(sharer));
 // Vrai si je n'entends cette personne qu'à travers un partage que je regarde.
 function throughShare(id) {
   const c = S.clients.get(id);
@@ -5843,6 +5843,7 @@ $('twitch-close').onclick = () => { for (const c of [...twitchPlayers.keys()]) c
 const MOST = 4;
 const tiles = new Map(); // partageur -> tuile
 let solo = 0; // image montrée seule, d'un double clic
+let allSounds = false; // entendre toutes les images de ce multiplex
 let raised = false; // passé au centre pour voir plusieurs images
 const ROOMY = 640; // largeur de l'écran du lobby où plusieurs images se voient bien
 const NO_IMAGE = document.createElement('canvas'); NO_IMAGE.width = NO_IMAGE.height = 0;
@@ -5877,6 +5878,7 @@ function setWall(ids, chosen) {
     tile.node.remove();
   }
   S.wall = ids;
+  if (ids.length < 2) allSounds = false;
   S.watching = ids.includes(chosen) ? chosen : ids[0] || 0;
   if (solo) solo = ids.length > 1 ? S.watching : 0;
   // Trop petit pour plusieurs images, l'écran du lobby laisse sa place au centre.
@@ -5963,8 +5965,8 @@ function renderRemote() {
     for (let k = 0; k < n; k++) shape.append(el('i'));
     b.append(shape); splits.append(b);
   }
-  const loud = !!S.settings.allSounds;
-  const sound = button('sound', loud ? tr("Tu entends tous les streams. Clique pour n'entendre que celui que tu choisis") : tr("Tu n'entends que le stream choisi. Clique pour les entendre tous"), () => { setPref('allSounds', !loud); applyVolumes(); renderWall(); });
+  const loud = allSounds;
+  const sound = button('sound', loud ? tr("Tu entends tous les streams. Clique pour n'entendre que celui que tu choisis") : tr("Tu n'entends que le stream choisi. Clique pour les entendre tous"), () => { allSounds = !loud; applyVolumes(); renderWall(); });
   setIcon(sound, loud ? 'volume' : 'headset', 18);
   box.replaceChildren(back, row, next, splits, sound);
   row.scrollLeft = scrolled;

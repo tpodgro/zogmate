@@ -8,13 +8,14 @@ use std::time::{Duration, Instant};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-    NavigationStartingEventHandler, NewWindowRequestedEventHandler,
+    FocusChangedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler,
     PermissionRequestedEventHandler, take_pwstr,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{EnumThreadWindows, GetWindowTextW, IsWindowVisible};
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, Result, w};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use zogmate_client::net;
 
 /// Twitch n'accepte son lecteur que sur un site en https qui dit son nom. La
@@ -36,6 +37,9 @@ struct Shared {
     error: RefCell<Option<String>>,
     /// Plus personne ne la regarde : elle se ferme dès son ouverture.
     closed: Cell<bool>,
+    /// On vient d'y cliquer, et elle a gardé le clavier.
+    clicked: Cell<bool>,
+    focused: Cell<bool>,
 }
 
 pub struct Player {
@@ -46,6 +50,8 @@ pub struct Player {
     host: Option<HWND>,
     at: Option<RECT>,
     visible: bool,
+    /// Ce qu'on a demandé à la page : `Some(true)` si on l'entend.
+    heard: Option<bool>,
     /// Quand la page a été montrée, et si elle est déjà en mémoire basse.
     since: Option<Instant>,
     lean: bool,
@@ -60,6 +66,7 @@ impl Player {
             host: None,
             at: None,
             visible: false,
+            heard: None,
             since: None,
             lean: false,
         }
@@ -118,6 +125,33 @@ impl Player {
         Ok(true)
     }
 
+    /// Le fait entendre, ou taire quel que soit le réglage du lecteur.
+    pub fn listen(&mut self, on: bool) {
+        if self.heard == Some(on) {
+            return;
+        }
+        let page = self.shared.page.borrow();
+        let Some(page) = &*page else { return };
+        self.heard = Some(on);
+        if let Err(e) = mute(page, !on) {
+            tracing::info!("WebView2 sans coupure du son : {e}");
+        }
+        // Le clavier revient à Zogmate : le prochain clic dans ce lecteur se
+        // verra, et les touches changent de chaîne.
+        if !on
+            && self.shared.focused.take()
+            && let Some(host) = self.host
+        {
+            // SAFETY : `host` est une fenêtre de ce fil.
+            unsafe { SetFocus(host.0) };
+        }
+    }
+
+    /// Vient-on de cliquer dedans ?
+    pub fn clicked(&self) -> bool {
+        self.shared.clicked.take()
+    }
+
     /// Le cache sans l'arrêter : posé hors de la fenêtre, car Twitch met en
     /// pause une page invisible.
     pub fn hide(&mut self) {
@@ -155,6 +189,45 @@ fn low_memory(page: &ICoreWebView2Controller) -> Result<()> {
         page.CoreWebView2()?
             .cast::<ICoreWebView2_19>()?
             .SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW)
+    }
+}
+
+/// Coupe le son de la page. Un WebView2 trop ancien ne sait pas le faire.
+fn mute(page: &ICoreWebView2Controller, on: bool) -> Result<()> {
+    // SAFETY : la page vit sur ce fil.
+    unsafe {
+        page.CoreWebView2()?
+            .cast::<ICoreWebView2_8>()?
+            .SetIsMuted(on)
+    }
+}
+
+/// Suit les clics dans la page : elle les garde pour elle, et prend le clavier.
+fn watch_focus(
+    page: &ICoreWebView2Controller,
+    shared: &Rc<Shared>,
+    ctx: &egui::Context,
+) -> Result<()> {
+    let (got, lost, ctx) = (shared.clone(), shared.clone(), ctx.clone());
+    let mut token = 0;
+    // SAFETY : la page vit sur ce fil, qui appelle aussi ces fonctions.
+    unsafe {
+        page.add_GotFocus(
+            &FocusChangedEventHandler::create(Box::new(move |_, _| {
+                got.clicked.set(true);
+                got.focused.set(true);
+                ctx.request_repaint();
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        page.add_LostFocus(
+            &FocusChangedEventHandler::create(Box::new(move |_, _| {
+                lost.focused.set(false);
+                Ok(())
+            })),
+            &mut token,
+        )
     }
 }
 
@@ -221,7 +294,12 @@ fn start(channel: &str, host: HWND, shared: &Rc<Shared>, ctx: &egui::Context) ->
                     match page.filter(|_| result.is_ok()) {
                         Some(page) if shared.closed.get() => unsafe { page.Close()? },
                         Some(page) => match prepare(&page, &folder, &url) {
-                            Ok(()) => *shared.page.borrow_mut() = Some(page),
+                            Ok(()) => {
+                                if let Err(e) = watch_focus(&page, &shared, &ctx) {
+                                    tracing::info!("WebView2 : {e}");
+                                }
+                                *shared.page.borrow_mut() = Some(page);
+                            }
                             Err(e) => {
                                 tracing::warn!("WebView2 : {e}");
                                 fail(&shared, &ctx);

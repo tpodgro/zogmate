@@ -190,8 +190,8 @@ pub struct Controls {
     pub user_volume: Mutex<HashMap<ClientId, f32>>,
     /// Volume du son de chaque partage d'écran regardé (1.0 par défaut).
     pub share_volume: Mutex<HashMap<ClientId, f32>>,
-    /// Partages regardés qui se taisent : on en écoute un autre.
-    pub hushed_shares: Mutex<HashSet<ClientId>>,
+    /// Partages qu'on entend : les autres se taisent, même regardés.
+    pub heard_shares: Mutex<HashSet<ClientId>>,
     /// Partages d'écran dont on reçoit du son en ce moment.
     pub share_sound: Mutex<HashSet<ClientId>>,
     pub vad_db: AtomicI32,
@@ -268,7 +268,7 @@ impl Controls {
             input_level_db: AtomicI32::new(-90),
             user_volume: Mutex::new(HashMap::new()),
             share_volume: Mutex::new(HashMap::new()),
-            hushed_shares: Mutex::default(),
+            heard_shares: Mutex::default(),
             share_sound: Mutex::new(HashSet::new()),
             vad_db: AtomicI32::new(vad_db),
             volume_bits: AtomicU32::new(volume.to_bits()),
@@ -1419,6 +1419,14 @@ impl Desk {
     }
 }
 
+/// Volume d'un partage : rien tant qu'on ne l'a pas choisi.
+fn share_gain(id: &ClientId, heard: &HashSet<ClientId>, volumes: &HashMap<ClientId, f32>) -> f32 {
+    match heard.contains(id) {
+        true => volumes.get(id).copied().unwrap_or(1.0),
+        false => 0.0,
+    }
+}
+
 fn mixer_thread(slot: Slot<Sink>, speakers: Speakers, controls: Arc<Controls>) {
     let mut sink = Sink::null();
     let mut voices_bus = [0f32; FRAME_SAMPLES];
@@ -1470,8 +1478,8 @@ fn mixer_thread(slot: Slot<Sink>, speakers: Speakers, controls: Arc<Controls>) {
                 .lock()
                 .map(|v| v.clone())
                 .unwrap_or_default();
-            let silent = controls
-                .hushed_shares
+            let heard = controls
+                .heard_shares
                 .lock()
                 .map(|h| h.clone())
                 .unwrap_or_default();
@@ -1497,10 +1505,7 @@ fn mixer_thread(slot: Slot<Sink>, speakers: Speakers, controls: Arc<Controls>) {
                     let from = if *share { "un partage" } else { "une voix" };
                     tracing::info!("sifflement de {hz:.0} Hz coupé dans {from}");
                 }
-                let of_share = |id| match silent.contains(id) {
-                    true => 0.0,
-                    false => share_volumes.get(id).copied().unwrap_or(1.0),
-                };
+                let of_share = |id| share_gain(id, &heard, &share_volumes);
                 let (bus, vol) = if *share {
                     let on = if hushed == Some(*id) { 0.0 } else { 1.0 };
                     (&mut mix[..], of_share(id) * SHARE_LEVEL * on)
@@ -1772,6 +1777,18 @@ mod tests {
         let mut frame = hiss();
         level.process(&mut frame, true);
         assert!((rms_db(&frame) + 60.0).abs() < 3.0, "{}", rms_db(&frame));
+    }
+
+    #[test]
+    fn only_the_chosen_share_is_heard() {
+        let volumes = HashMap::from([(1, 0.5), (2, 1.5)]);
+        let gains = |heard: &[ClientId]| {
+            let heard = heard.iter().copied().collect();
+            [1, 2, 3].map(|id| share_gain(&id, &heard, &volumes))
+        };
+        assert_eq!(gains(&[2]), [0.0, 1.5, 0.0]);
+        assert_eq!(gains(&[]), [0.0; 3]);
+        assert_eq!(gains(&[1, 2, 3]), [0.5, 1.5, 1.0]);
     }
 
     #[test]

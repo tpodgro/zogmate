@@ -2447,7 +2447,7 @@ impl eframe::App for App {
         if held != self.controls.held.load(Ordering::Relaxed) {
             self.sync_state();
         }
-        let heard = self.stage.heard;
+        let heard = self.chosen();
         let through = self.view.as_ref().map(|v| v.heard_through(heard));
         if let Ok(mut t) = self.controls.through_share.lock() {
             *t = through.unwrap_or_default();
