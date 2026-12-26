@@ -1642,7 +1642,6 @@ pub static EN: &[(&str, &str)] = &[
     ("{} {} {} {}", "{} {} {} {}"),
     ("Connexion perdue. On te reconnecte…", "Connection lost. Reconnecting you…"),
     ("Écrire un message", "Write a message"),
-    ("Revenir au lobby (Échap)", "Back to the lobby (Esc)"),
     ("En ligne", "Online"),
     ("Elle s'affiche au-dessus des canaux.", "It shows above the channels."),
     ("Mot de bienvenue", "Welcome message"),
