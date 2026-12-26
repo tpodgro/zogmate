@@ -120,12 +120,9 @@ honnêtement :
 
 **What's new in this version**
 
-> THE SCENE: a channel or server admin can lock the place for everyone. When they resize the shared screen, it changes live for everybody, and you can still pick your own size.
-> ANNOUNCEMENTS: recorded voices announce what happens in the channel, eight in French and twelve in English. Two are free in each language, the others unlock with Sparks.
-> THE INTERFACE: buttons, fields and switches catch fire when you touch them. "Reduce animations" turns it all off.
-> SOUND: very loud beeps and feedback are cut in a fraction of a second.
-> YOUR DEVICES: the pairing code shows up right away, and your account is sent faster.
-> ALSO: shared video fills the whole screen in full screen, and follows its frame in the lobby.
+> STREAMS: when several people stream, their streams become numbered channels. One click, Page Down or Page Up and you switch. Watch up to four at once, in the app and in the browser, and listen to the one you pick or to all of them.
+> CLIPS: a clip is two to three times lighter, about 10 to 15 MB for 30 seconds of gameplay.
+> THE INTERFACE: buttons bend into a flame that follows your mouse, and the hand cursor shows on everything you can click.
 
 **Product features**
 
@@ -189,12 +186,9 @@ open source, team chat
 
 **Nouveautés de cette version**
 
-> LA SCÈNE : un admin du canal ou du serveur peut verrouiller le lieu pour tout le monde. Quand il change la taille de l'écran partagé, elle change en direct chez tous, et tu peux toujours choisir la tienne.
-> LES ANNONCES : des voix enregistrées annoncent ce qui se passe dans le canal, huit en français et douze en anglais. Deux sont gratuites dans chaque langue, les autres se débloquent avec des Sparks.
-> L'INTERFACE : les boutons, les champs et les interrupteurs s'enflamment quand tu les touches. « Réduire les animations » coupe tout.
-> LE SON : les bips très forts et les larsens sont coupés en une fraction de seconde.
-> TES APPAREILS : le code d'appairage s'affiche tout de suite, et ton compte est envoyé plus vite.
-> ET AUSSI : la vidéo partagée remplit tout l'écran en plein écran, et suit son cadre dans le lobby.
+> LES STREAMS : quand plusieurs personnes streament, leurs streams deviennent des chaînes numérotées. Un clic, Page suivante ou Page précédente suffit pour zapper. Regardes-en jusqu'à quatre à la fois, dans l'application comme dans le navigateur, en écoutant celui que tu choisis ou tous ensemble.
+> LES CLIPS : un clip pèse deux à trois fois moins, environ 10 à 15 Mo pour 30 secondes de jeu.
+> L'INTERFACE : les boutons se déforment en une flamme qui suit ta souris, et la main apparaît sur tout ce qui se clique.
 
 **Fonctionnalités**
 
