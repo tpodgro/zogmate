@@ -744,7 +744,11 @@ pub fn tip(r: egui::Response, text: impl Into<String>) -> egui::Response {
     let text = text.into();
     r.on_hover_ui(|ui| {
         let ink = ui.visuals().text_color();
-        paragraph(ui, &text, 13.0, ink);
+        let width = ui.available_width();
+        let laid = layout(ui, &text, FontId::proportional(13.0), ink, width);
+        // Pas sélectionnable : la souris la traverse et trouve la ligne du dessous.
+        let r = ui.add(egui::Label::new(laid.galley.clone()).selectable(false));
+        laid.paint(ui, r.rect.min);
     })
 }
 

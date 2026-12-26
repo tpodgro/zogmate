@@ -2529,6 +2529,7 @@ impl eframe::App for App {
         self.ui_toasts(ctx);
         self.ui_drop_overlay(ctx);
         blaze::focus(ctx);
+        theme::hand(ctx);
         motion::openings(ctx);
         self.twitch_tick();
         self.lobby.sweep();
@@ -3469,6 +3470,7 @@ impl App {
                                     ui.available_height().max(48.0),
                                 );
                                 let (rect, r) = ui.allocate_exact_size(rest, egui::Sense::click());
+                                theme::ground(&r);
                                 if r.dnd_hover_payload::<DragChannel>().is_some() {
                                     ui.painter().hline(
                                         rect.x_range(),
@@ -5000,7 +5002,9 @@ fn draw_attachment(
                 if !picture.paint(ui, rect, 6) {
                     ui.painter().rect_filled(rect, 6.0, pal().raised);
                 }
-                let r = r.on_hover_text(tf!("{} (cliquer pour agrandir)", f.name));
+                let r = r
+                    .on_hover_text(tf!("{} (cliquer pour agrandir)", f.name))
+                    .on_hover_cursor(egui::CursorIcon::ZoomIn);
                 if r.clicked() {
                     actions.push((FileAct::Open, f.clone()));
                 }
@@ -5360,10 +5364,8 @@ fn round_button(
         let k = motion::glide(k * 1.5);
         ui.painter().circle_filled(center, radius * k, fill);
     } else {
-        ui.painter().circle_filled(center, radius, fill);
-        blaze::hover(ui, &r, rect, radius, over);
+        blaze::body(ui, &r, (rect, radius), (fill, over));
     }
-    blaze::breath(ui, &r, rect, radius);
     let ink = if off {
         p.red
     } else if active.is_some() {
@@ -5410,7 +5412,6 @@ fn tinted(
     ui.scope(|ui| {
         let painted = motion::painted(ui);
         let back = ui.painter().add(egui::Shape::Noop);
-        let fire = ui.painter().add(egui::Shape::Noop);
         let w = &mut ui.visuals_mut().widgets;
         for w in [&mut w.inactive, &mut w.hovered, &mut w.active] {
             w.weak_bg_fill = Color32::TRANSPARENT;
@@ -5425,9 +5426,7 @@ fn tinted(
         } else {
             base.gamma_multiply(0.5)
         };
-        ui.painter()
-            .set(back, egui::Shape::rect_filled(r.rect, 22.0, rest));
-        blaze::under(ui, fire, &r, 22.0, hover);
+        blaze::under(ui, back, &r, (r.rect, 22.0), (rest, hover));
         motion::press(ui, &r, painted, 0.04);
         r
     })
