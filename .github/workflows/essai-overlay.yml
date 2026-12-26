@@ -1,0 +1,29 @@
+name: Essai overlay
+on:
+  push:
+    branches: [claude/project-thread-9c16h6]
+permissions:
+  contents: read
+jobs:
+  essai:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installe, lance, vérifie, retire
+        shell: powershell
+        run: |
+          cd tools/essai-overlay
+          powershell -NoProfile -ExecutionPolicy Bypass -File installer.ps1
+          if ($LASTEXITCODE) { throw 'installation' }
+          Start-Sleep 6
+          $log = "$env:LOCALAPPDATA\zogmate-essai-overlay.log"
+          $text = Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue
+          $text
+          Get-AuthenticodeSignature "$env:ProgramFiles\Zogmate essai overlay\zogmate-essai-overlay.exe" | Format-List Status, StatusMessage
+          $keys = @(Get-ChildItem Cert:\LocalMachine\My | Where-Object Subject -like '*Zogmate*').Count
+          powershell -NoProfile -ExecutionPolicy Bypass -File desinstaller.ps1
+          $left = @(Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\My | Where-Object Subject -like '*Zogmate*').Count
+          "cles restantes : $keys, certificats restants : $left, dossier : $(Test-Path "$env:ProgramFiles\Zogmate essai overlay")"
+          if ($keys -or $left) { throw 'certificat oublie' }
+          if (-not ($text -match 'UIAccess : oui')) { throw 'UIAccess refuse' }
