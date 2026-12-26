@@ -22,14 +22,21 @@
   VPS Linux. Sans licence et sans limite de places.
 - **Une invitation à coller.** Tes amis entrent avec un nom de serveur du type
   `TonServeur#K7QF2M9XTB`, jamais avec ton adresse IP.
+- **Un lobby autour du feu.** Chaque canal vocal est un lieu en 3D, parmi dix, et
+  chacun y est une flamme qui parle avec sa voix. Tu choisis sa couleur, son
+  visage et sa tenue.
 - **Une voix claire.** Opus 48 kHz, suppression du bruit, de l'écho et du
   clavier, même volume pour tout le monde.
 - **Le partage d'écran.** Un jeu ou l'écran entier, avec le son, à plusieurs en
-  même temps.
+  même temps. Un clic garde les 30 dernières secondes en clip, à envoyer dans le
+  tchat.
 - **Les appels directs.** D'une machine à l'autre, sans serveur, chiffrés de bout
   en bout.
 - **Rien à installer pour tes invités.** Ils peuvent venir depuis un navigateur,
   même au téléphone.
+- **Rien à acheter.** Toutes les fonctions sont incluses. Seules certaines tenues de
+  ta flamme se débloquent, avec des Sparks gagnés en parlant avec tes amis.
+  C'est facultatif, et rien n'est envoyé tant que tu ne les actives pas.
 - **Très léger.** 8 Mo de mémoire pour un serveur de six personnes, voix et
   partage d'écran compris.
 
@@ -266,7 +273,7 @@ complémentaires* puis *Exécuter quand même*.
   pas. Les comptes sont tenus par un petit service à part, `zogmate-registre`
   (installation : `deploy/install-registre.sh`). Un panel web, `zogmate-admin`, crée les
   codes cadeaux et corrige un compte (`deploy/install-admin.sh`).
-- **La même identité sur tous tes appareils** : sans base de comptes, un code
+- **La même identité sur tous tes appareils** : sans mot de passe à retenir, un code
   d'appairage à usage unique (ou un fichier protégé par mot de passe) transporte
   ton identité sur un autre appareil. Tu y retrouves ton tag, tes rôles, tes amis,
   tes favoris et tes préférences, qui restent ensuite synchronisés (voir « Mes
@@ -465,7 +472,7 @@ sans avertissement de certificat. Un lien `https://ton.domaine/app/?s=NOM`
 ouvre directement un serveur.
 
 ```sh
-tar xzf zogmate-web-linux-x86_64.tar.gz && cd zogmate-web-*
+tar xzf zogmate-web-linux-x86_64.tar.gz && cd zogmate-web-*/
 sudo ./install-web.sh ton.domaine
 ```
 
@@ -612,8 +619,6 @@ Clic droit sur un utilisateur ou un canal pour agir.
 |---|---|
 | Serveur, 6 personnes dont 2 navigateurs, voix + partage d'écran | **8 Mo de RAM**, CPU négligeable |
 | Cœur du client (voix + réseau, sans fenêtre) | 7 à 10 Mo |
-| Installeur Windows | 16 Mo |
-| Serveur Linux (à télécharger) | 5 Mo |
 
 Le serveur ne décode jamais l'audio ni l'image : il relaie des paquets.
 
