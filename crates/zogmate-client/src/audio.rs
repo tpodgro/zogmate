@@ -415,6 +415,19 @@ impl Controls {
         }
     }
 
+    /// Qui me chuchote en ce moment. Un dernier paquet perdu ne laisse pas
+    /// quelqu'un chuchoter sans fin.
+    pub fn whisperers(&self) -> HashSet<ClientId> {
+        let fresh = |t: &Instant| t.elapsed() < Duration::from_millis(600);
+        self.whispers_in.lock().map_or_else(
+            |_| HashSet::new(),
+            |w| {
+                let now = w.iter().filter(|(_, t)| fresh(t));
+                now.map(|(id, _)| *id).collect()
+            },
+        )
+    }
+
     /// Ses pokes, ses chuchotements : bloqués ou non.
     pub fn blocked(&self, id: ClientId) -> (bool, bool) {
         let all = self.blocked.lock();

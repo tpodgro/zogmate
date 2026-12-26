@@ -301,11 +301,13 @@ complémentaires* puis *Exécuter quand même*.
 <summary><b>En jeu et au quotidien</b></summary>
 
 - **Overlay en jeu** : par-dessus tes jeux, qui est dans ton canal, qui parle, qui
-  a coupé son micro ou son son. Cinq styles, la place et la taille de ton choix,
-  visible en jeu seulement ou tout le temps (Réglages, « Overlay »).
+  a coupé son micro ou son son. Il montre aussi qui te chuchote, même depuis un
+  autre canal, et à qui tu chuchotes. Cinq styles, la place et la taille de ton
+  choix, visible en jeu seulement ou tout le temps (Réglages, « Overlay »).
 - **Qui parle, dans OBS** : une source « Navigateur » transparente montre à tes
   viewers qui est dans ton canal et qui parle, même si l'overlay est éteint chez
-  toi. Le lien et le style sont dans Réglages, « Overlay », « Intégration dans OBS ».
+  toi. Les chuchotements n'y apparaissent pas. Le lien et le style sont dans
+  Réglages, « Overlay », « Intégration dans OBS ».
 - **Raccourcis clavier** (Réglages, « Raccourcis ») : couper le micro ou le son,
   partager l'écran, régler le volume, afficher ou réduire la fenêtre. Une à trois
   touches ensemble, même en jeu sous Windows.

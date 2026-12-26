@@ -134,6 +134,24 @@ impl Options {
     }
 }
 
+/// Un chuchotement que j'ai le droit de connaître : j'en suis.
+#[derive(Debug, Clone, PartialEq)]
+enum Whisper {
+    ToMe,
+    /// Le mien, et le pseudo de qui l'entend.
+    Mine(String),
+}
+
+impl Whisper {
+    /// Ce qui s'écrit à côté du pseudo de qui chuchote.
+    fn note(&self) -> String {
+        match self {
+            Whisper::ToMe => tr("te chuchote").into(),
+            Whisper::Mine(to) => tf!("à {}", to),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct Person {
     identity: String,
@@ -142,6 +160,7 @@ struct Person {
     muted: bool,
     deafened: bool,
     asleep: bool,
+    whisper: Option<Whisper>,
 }
 
 /// Ce que l'overlay montre à un instant donné.
@@ -215,34 +234,70 @@ impl Roster {
         }
     }
 
+    /// Ce que je vois, moi.
     fn scene(&self, controls: &Controls, options: &Options) -> Scene {
+        self.scene_for(controls, options, true)
+    }
+
+    /// Ce que d'autres peuvent voir : qui chuchote y a l'air de se taire.
+    fn public_scene(&self, controls: &Controls, options: &Options) -> Scene {
+        self.scene_for(controls, options, false)
+    }
+
+    /// Mon chuchotement en cours, et à qui il va.
+    fn my_whisper(&self, controls: &Controls) -> Option<Whisper> {
+        if !controls.whispering.load(Ordering::Relaxed) {
+            return None;
+        }
+        let to = controls.whisper.target()?;
+        Some(Whisper::Mine(self.clients.get(&to)?.nickname.clone()))
+    }
+
+    fn scene_for(&self, controls: &Controls, options: &Options, private: bool) -> Scene {
         let Some(me) = self.clients.get(&self.me) else {
             return Scene::default();
         };
         let speaking = controls.speaking.lock();
         let speaking = speaking.map_or_else(|_| Default::default(), |s| s.clone());
+        let whisperers = controls.whisperers();
         let mut people: Vec<Person> = self
             .clients
             .values()
-            .filter(|c| c.channel == me.channel && (options.me || c.id != self.me))
-            .map(|c| Person {
-                identity: c.identity.clone(),
-                name: c.nickname.clone(),
-                talking: if c.id == self.me {
-                    controls.transmitting.load(Ordering::Relaxed)
+            // On peut me chuchoter depuis un autre canal.
+            .filter(|c| c.channel == me.channel || private && whisperers.contains(&c.id))
+            .filter(|c| options.me || c.id != self.me)
+            .map(|c| {
+                let (talking, whispering, whisper) = if c.id == self.me {
+                    (
+                        controls.transmitting.load(Ordering::Relaxed),
+                        controls.whispering.load(Ordering::Relaxed),
+                        self.my_whisper(controls),
+                    )
                 } else {
-                    speaking.contains(&c.id)
-                },
-                muted: c.muted,
-                deafened: c.deafened,
-                asleep: self.asleep.contains(&c.id),
+                    let to_me = whisperers.contains(&c.id);
+                    let whisper = to_me.then_some(Whisper::ToMe);
+                    (speaking.contains(&c.id), to_me, whisper)
+                };
+                Person {
+                    identity: c.identity.clone(),
+                    name: c.nickname.clone(),
+                    talking: if private {
+                        talking || whispering
+                    } else {
+                        talking && !whispering
+                    },
+                    muted: c.muted,
+                    deafened: c.deafened,
+                    asleep: self.asleep.contains(&c.id),
+                    whisper: whisper.filter(|_| private),
+                }
             })
             .filter(|p| p.talking || !options.talking_only)
             .collect();
         // Trop de monde : ceux qui parlent passent avant les autres.
         let more = people.len().saturating_sub(MOST);
         if more > 0 {
-            people.sort_by_cached_key(|p| (!p.talking, p.name.to_lowercase()));
+            people.sort_by_cached_key(|p| (p.whisper.is_none(), !p.talking, p.name.to_lowercase()));
             people.truncate(MOST);
         }
         people.sort_by_cached_key(|p| (p.name.to_lowercase(), p.identity.clone()));
@@ -460,6 +515,11 @@ fn paint(
                 painter.circle_filled(at, 8.0 * k, Color32::from_rgb(0x1a, 0x1d, 0x22));
                 icons::paint(painter, icon, at, 11.5 * k, RED);
             }
+            if p.whisper.is_some() {
+                let at = center + egui::vec2(12.0, -12.0) * k;
+                painter.circle_filled(at, 8.0 * k, TALK);
+                icons::paint(painter, icons::WHISPER, at, 11.5 * k, WHITE);
+            }
             x += radius * 2.0 + gap;
         }
         if scene.more > 0 {
@@ -483,16 +543,21 @@ fn paint(
     };
     let lead = if style == Style::Dots { 19.0 } else { 31.0 } * k;
     let icon = 18.0 * k;
-    let lines: Vec<(emoji::Laid, f32)> = scene
+    let small = egui::FontId::proportional(12.5 * k);
+    let lines: Vec<(emoji::Laid, Option<emoji::Laid>, f32)> = scene
         .people
         .iter()
         .map(|p| {
             let laid = emoji::fit(ui, &p.name, &font, WHITE, 190.0 * k);
-            let width = lead + laid.galley.size().x + states(p).count() as f32 * icon;
-            (laid, width)
+            let note = p.whisper.as_ref().map(Whisper::note);
+            let note = note.map(|n| emoji::fit(ui, &n, &small, WHITE, 150.0 * k));
+            let aside = note
+                .as_ref()
+                .map_or(0.0, |n| icon + 5.0 * k + n.galley.size().x);
+            let width = lead + laid.galley.size().x + aside + states(p).count() as f32 * icon;
+            (laid, note, width)
         })
         .collect();
-    let small = egui::FontId::proportional(12.5 * k);
     let title = (style == Style::Panel && !scene.channel.is_empty())
         .then(|| emoji::fit(ui, &scene.channel, &small, SILENT, 210.0 * k));
     let more = (scene.more > 0).then(|| {
@@ -501,7 +566,7 @@ fn paint(
     });
     let widest = lines
         .iter()
-        .map(|(_, w)| *w)
+        .map(|(_, _, w)| *w)
         .chain(title.iter().map(|t| t.galley.size().x))
         .fold(0.0, f32::max);
     // Une bulle a une marge de plus à droite : son bord est arrondi.
@@ -525,7 +590,7 @@ fn paint(
         title.paint(ui, at);
         y += title_height;
     }
-    for (p, (laid, line)) in scene.people.iter().zip(&lines) {
+    for (p, (laid, note, line)) in scene.people.iter().zip(&lines) {
         let mut x = pos.x + pad.x;
         let middle = y + row / 2.0;
         if style == Style::Pills {
@@ -559,16 +624,21 @@ fn paint(
         let size = laid.galley.size();
         shadowed(ui, egui::pos2(x, middle - size.y / 2.0), laid, ink, k);
         x += size.x;
-        for i in states(p) {
+        let mark = |x: f32, i: &str, tint: Color32| {
             let at = egui::pos2(x + icon / 2.0 + 2.0 * k, middle);
-            icons::paint(
-                painter,
-                i,
-                at + egui::vec2(0.7, 1.0) * k,
-                15.0 * k,
-                Color32::from_black_alpha(170),
-            );
-            icons::paint(painter, i, at, 15.0 * k, RED);
+            let shade = Color32::from_black_alpha(170);
+            icons::paint(painter, i, at + egui::vec2(0.7, 1.0) * k, 15.0 * k, shade);
+            icons::paint(painter, i, at, 15.0 * k, tint);
+        };
+        if let Some(note) = note {
+            mark(x, icons::WHISPER, TALK);
+            x += icon + 5.0 * k;
+            let size = note.galley.size();
+            shadowed(ui, egui::pos2(x, middle - size.y / 2.0), note, WHITE, k);
+            x += size.x;
+        }
+        for i in states(p) {
+            mark(x, i, RED);
             x += icon;
         }
         y += row + gap;
@@ -1180,6 +1250,7 @@ fn sample(turn: usize, all: bool) -> Scene {
         muted,
         deafened,
         asleep: false,
+        whisper: None,
     };
     let mut people = vec![
         person(0, "Chloé", false, false),
@@ -1274,13 +1345,13 @@ impl App {
         }
         self.overlay_ui.faces = Some(Instant::now());
         let Some(v) = &self.view else { return };
-        let mine = v.my_channel();
         let mut faces = Known {
             shapes: v.shapes.clone(),
             skins: v.skins.clone(),
             ..Default::default()
         };
-        for c in v.clients.values().filter(|c| c.channel == mine) {
+        // Tout le monde : on peut me chuchoter depuis un autre canal.
+        for c in v.clients.values() {
             if let Some(look) = v.look(&c.identity) {
                 faces.looks.insert(c.identity.clone(), look.clone());
             }
@@ -1657,6 +1728,43 @@ mod tests {
     }
 
     #[test]
+    fn whispers_show_only_to_those_concerned() {
+        let controls = Controls::new(TransmitMode::Vad, -45, 1.0);
+        let mut o = Options::default();
+        let mut r = roster();
+        // Léa me chuchote depuis un autre canal.
+        r.clients.insert(4, client(4, "Léa", 2));
+        r.clients.insert(5, client(5, "Max", 2));
+        controls.speaking.lock().unwrap().insert(4);
+        let mut whispers = controls.whispers_in.lock().unwrap();
+        whispers.insert(4, Instant::now() + Duration::from_secs(60));
+        drop(whispers);
+        let seen = |scene: Scene| -> Vec<(String, bool, Option<Whisper>)> {
+            let people = scene.people.into_iter();
+            people.map(|p| (p.name, p.talking, p.whisper)).collect()
+        };
+        let calm = |name: &str| (name.to_string(), false, None);
+        let lea = ("Léa".to_string(), true, Some(Whisper::ToMe));
+        assert_eq!(
+            seen(r.scene(&controls, &o)),
+            [calm("Ali"), lea.clone(), calm("moi"), calm("Zoé")]
+        );
+        // Je chuchote à Max, sans qu'il apparaisse dans mon canal.
+        controls.whisper.want(5);
+        controls.whispering.store(true, Ordering::Relaxed);
+        controls.transmitting.store(true, Ordering::Relaxed);
+        o.talking_only = true;
+        let me = ("moi".to_string(), true, Some(Whisper::Mine("Max".into())));
+        assert_eq!(seen(r.scene(&controls, &o)), [lea, me]);
+        // Les viewers n'en savent rien.
+        o.talking_only = false;
+        assert_eq!(
+            seen(r.public_scene(&controls, &o)),
+            [calm("Ali"), calm("moi"), calm("Zoé")]
+        );
+    }
+
+    #[test]
     fn those_who_talk_stay_visible_in_a_crowd() {
         let controls = Controls::new(TransmitMode::Vad, -45, 1.0);
         let mut r = roster();
@@ -1690,7 +1798,14 @@ mod tests {
     fn every_style_draws_everyone() {
         let mut studio = Studio::new();
         let controls = Controls::new(TransmitMode::Vad, -45, 1.0);
-        let scene = roster().scene(&controls, &Options::default());
+        let mut scene = roster().scene(&controls, &Options::default());
+        for (p, whisper) in scene
+            .people
+            .iter_mut()
+            .zip([Whisper::ToMe, Whisper::Mine("Zoé".into())])
+        {
+            (p.talking, p.whisper) = (true, Some(whisper));
+        }
         for style in Style::ALL {
             let o = Options {
                 style,
