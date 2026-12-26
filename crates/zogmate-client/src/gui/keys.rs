@@ -142,7 +142,7 @@ impl Capture {
             return Some(Caught::Key(ptt::combo(&self.taken)));
         }
         for k in fresh {
-            if self.taken.len() < 2 && !self.taken.contains(&k) {
+            if self.taken.len() < ptt::MOST && !self.taken.contains(&k) {
                 self.taken.push(k);
             }
         }
@@ -271,6 +271,18 @@ fn writes(combo: u32) -> bool {
         matches!(k, 0x08 | 0x0D | 0x10 | 0x20..=0x28 | 0x2E | 0x30..=0x5A | 0x60..=0x6F
             | 0xA0 | 0xA1 | 0xBA..=0xE2)
     })
+}
+
+/// À qui cette touche chuchote déjà, si ce choix la lui prenait. La touche pour
+/// parler passe avant : partagée, elle ouvrirait le micro à tout le canal.
+fn holder<'a>(keys: &'a [WhisperKey], purpose: &Purpose, key: u32) -> Option<&'a str> {
+    let mine = |k: &WhisperKey| match purpose {
+        Purpose::Talk => true,
+        Purpose::Person { identity, .. } => k.identity == *identity,
+        _ => false,
+    };
+    let other = keys.iter().find(|k| k.key == key && !mine(k))?;
+    Some(&other.name)
 }
 
 fn watch(controls: &Controls, overlay: &Overlay, shared: &Shared, ctx: &egui::Context) {
@@ -463,6 +475,16 @@ impl App {
             );
             return;
         }
+        // La touche d'une personne ne passe pas à une autre sans qu'on le veuille.
+        if let Some(name) = holder(&s.whisper_keys, &purpose, key) {
+            let text = tf!(
+                "{} sert déjà à chuchoter à {} : choisis une autre touche, ou retire d'abord celle-ci.",
+                ptt::combo_name(key),
+                name
+            );
+            self.toast(text, true);
+            return;
+        }
         // Une touche ne sert qu'à une chose : elle quitte son ancien usage.
         // Un raccourci qui contient la touche pour parler ouvrirait d'abord le
         // micro à tout le canal.
@@ -509,7 +531,7 @@ impl App {
         if waiting {
             let text = match self.keys.so_far() {
                 Some(name) => format!("{name}…"),
-                None => tr("appuie sur une ou deux touches…").to_string(),
+                None => tr("appuie sur une à trois touches…").to_string(),
             };
             if super::plain(ui, tr("Annuler")).clicked() {
                 self.keys.cancel();
@@ -570,12 +592,12 @@ impl App {
             ui,
             if ptt::GLOBAL {
                 tr(
-                    "Une touche, ou deux ensemble. Les raccourcis marchent partout, même en jeu \
+                    "Une à trois touches ensemble. Les raccourcis marchent partout, même en jeu \
                      ou quand Zogmate est réduit. Une lettre seule ne fait rien pendant que tu \
                      écris dans Zogmate.",
                 )
             } else {
-                tr("Une touche, ou deux ensemble, quand la fenêtre de Zogmate est au premier plan.")
+                tr("Une à trois touches ensemble, quand la fenêtre de Zogmate est au premier plan.")
             },
         );
         form::group(ui, "", |ui| {
@@ -591,8 +613,9 @@ impl App {
         form::note(
             ui,
             tr(
-                "Donne à chaque personne une touche, ou deux à tenir ensemble (Ctrl + F par \
-                 exemple). Tant que tu les tiens, elle seule t'entend, même dans un autre canal.",
+                "Donne à autant de personnes que tu veux leur propre raccourci : une touche, ou \
+                 deux ou trois à tenir ensemble (Ctrl + F par exemple). Tant que tu les tiens, \
+                 seule cette personne t'entend, même dans un autre canal.",
             ),
         );
         let mut people: Vec<(String, String, u32)> = self
@@ -668,7 +691,7 @@ impl App {
             ui.label(
                 RichText::new(match self.keys.so_far() {
                     Some(name) => format!("{name}…"),
-                    None => tr("Appuie sur une touche, ou sur deux ensemble…").to_string(),
+                    None => tr("Appuie sur une touche, ou sur deux ou trois ensemble…").to_string(),
                 })
                 .size(15.0)
                 .color(pal().accent),
@@ -730,7 +753,7 @@ mod tests {
         // Alt Gr arrive avec Ctrl gauche ; Échap annule.
         assert_eq!(chosen(&[], &[&[0xA2], &[0xA2, 0xA5], &[]]), Some(0xA5));
         assert_eq!(chosen(&[], &[&[0x1B]]), Some(0));
-        // Deux touches : dans n'importe quel ordre, une troisième est ignorée.
+        // Deux touches, dans n'importe quel ordre.
         let ctrl_f = ptt::combo(&[0xA2, 0x46]);
         assert_eq!(
             chosen(&[], &[&[0x46], &[0x46, 0xA2], &[0xA2]]),
@@ -738,9 +761,51 @@ mod tests {
         );
         assert_eq!(
             chosen(&[], &[&[0xA2, 0x46], &[0xA2, 0x46, 0x47], &[]]),
-            Some(ctrl_f)
+            Some(ptt::combo(&[0xA2, 0x46, 0x47]))
+        );
+        // Ctrl + Maj + F1 et Ctrl + Maj + F2 ne se confondent pas ; une
+        // quatrième touche est ignorée.
+        let three = |k| chosen(&[], &[&[0xA2], &[0xA0, 0xA2], &[0xA0, 0xA2, k], &[0xA2]]);
+        assert_eq!(three(0x70), Some(ptt::combo(&[0xA0, 0xA2, 0x70])));
+        assert_ne!(three(0x70), three(0x71));
+        assert_eq!(
+            chosen(&[], &[&[0xA0, 0xA2, 0x70], &[0xA0, 0xA2, 0x70, 0x71], &[]]),
+            three(0x70)
         );
         assert!(ptt::includes(ctrl_f, 0x46) && !ptt::includes(0x46, ctrl_f));
+    }
+
+    #[test]
+    fn combos_of_two_keep_their_code() {
+        // Tel que les réglages d'avant l'ont enregistré.
+        assert_eq!(ptt::combo(&[0x46, 0xA2]), 0xA2 | 0x46 << 16);
+        assert_eq!(ptt::parts(0x74).collect::<Vec<_>>(), [0x74]);
+        let three = ptt::combo(&[0x70, 0xA2, 0xA0]);
+        assert_eq!(ptt::parts(three).collect::<Vec<_>>(), [0xA0, 0xA2, 0x70]);
+    }
+
+    #[test]
+    fn a_new_whisper_key_never_takes_someone_elses() {
+        let person = |i: u32| Purpose::Person {
+            identity: i.to_string(),
+            name: format!("P{i}"),
+        };
+        // Vingt personnes, chacune la sienne.
+        let mut keys: Vec<WhisperKey> = Vec::new();
+        for i in 0..20 {
+            let key = ptt::combo(&[0xA2, 0xA0, 0x41 + i]);
+            assert_eq!(holder(&keys, &person(i), key), None);
+            keys.push(WhisperKey {
+                identity: i.to_string(),
+                name: format!("P{i}"),
+                key,
+            });
+        }
+        let third = keys[3].key;
+        assert_eq!(holder(&keys, &person(20), third), Some("P3"));
+        assert_eq!(holder(&keys, &Purpose::Reply, third), Some("P3"));
+        assert_eq!(holder(&keys, &person(3), third), None);
+        assert_eq!(holder(&keys, &Purpose::Talk, third), None);
     }
 
     #[test]

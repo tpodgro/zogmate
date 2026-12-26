@@ -4462,10 +4462,21 @@ function saveWhisperKey(identity, key, name) {
   store.set('whisperKeys', S.whisperKeys);
   renderVoiceStatus();
 }
-// Un raccourci tient en une ou deux touches : « F7 », « Control + F ».
+// Un raccourci tient en une à trois touches : « F7 », « Control + F ».
+const MOST_KEYS = 3;
 const comboParts = (combo) => (combo ? combo.split(' + ') : []);
 const showCombo = (combo) => comboParts(combo).map((k) => ({ Control: 'Ctrl', Shift: tr('Maj'), ' ': tr('Espace'), Espace: tr('Espace') }[k] || k)).join(' + ');
 const usesTalkKey = (combo) => S.settings.mode === 'ptt' && comboParts(combo).includes(S.settings.pttKey);
+// Les mêmes touches, dans n'importe quel ordre.
+const sameCombo = (a, b) => comboParts(a).sort().join() === comboParts(b).sort().join();
+// La touche d'une personne ne passe pas à une autre sans qu'on le veuille : dit à
+// qui elle chuchote déjà, et renvoie vrai.
+function heldByOther(combo, identity) {
+  const other = combo && Object.entries(S.whisperKeys).find(([id, k]) => id !== identity && sameCombo(k.key, combo));
+  if (!other) return false;
+  toast(tr`${showCombo(combo)} sert déjà à chuchoter à ${other[1].name} : choisis une autre touche, ou retire d'abord celle-ci.`, { error: true });
+  return true;
+}
 // Les personnes et leur raccourci, puis la réponse : -1 si personne n'est au bout.
 function whisperTarget(combo) {
   for (const [identity, k] of Object.entries(S.whisperKeys)) {
@@ -4476,7 +4487,7 @@ function whisperTarget(combo) {
   return S.clients.has(S.lastWhisper) ? S.lastWhisper : -1;
 }
 const whisperCombos = () => [...Object.values(S.whisperKeys).map((k) => k.key), S.settings.replyKey].filter(Boolean);
-// Champ qui retient une ou deux touches tenues ensemble.
+// Champ qui retient une à trois touches tenues ensemble.
 function comboInput(value, done) {
   const input = el('input');
   input.readOnly = true; input.combo = value || ''; input.value = showCombo(input.combo);
@@ -4487,7 +4498,7 @@ function comboInput(value, done) {
     e.preventDefault(); e.stopPropagation();
     if (e.repeat) return;
     if (e.key === 'Backspace') { down.clear(); set(''); if (done) done(); return; }
-    if (down.size >= 2) down.clear();
+    if (down.size >= MOST_KEYS) down.clear();
     down.set(e.code, keyName(e));
     set([...new Set(down.values())].join(' + '));
   };
@@ -4498,10 +4509,11 @@ function comboInput(value, done) {
 function whisperKeyDialog(u) {
   dialog(tr`Chuchoter à ${u.nickname}`, (card, ok) => {
     const input = comboInput((S.whisperKeys[u.identity] || {}).key);
-    input.placeholder = tr('Appuie sur une ou deux touches…');
-    card.append(el('div', 'muted small', tr("Une touche, ou deux tenues ensemble. Tant que tu les tiendras, seule cette personne t'entendra, même dans un autre canal. La page doit être au premier plan. Retour arrière pour aucune.")), input);
+    input.placeholder = tr('Appuie sur une à trois touches…');
+    card.append(el('div', 'muted small', tr("Une à trois touches tenues ensemble. Tant que tu les tiendras, seule cette personne t'entendra, même dans un autre canal. La page doit être au premier plan. Retour arrière pour aucune.")), input);
     ok(tr('Enregistrer'), () => {
       if (usesTalkKey(input.combo)) { toast(tr('Cette touche sert déjà à parler : choisis-en une autre.'), { error: true }); return false; }
+      if (heldByOther(input.combo, u.identity)) return false;
       saveWhisperKey(u.identity, input.combo, u.nickname);
       if (input.combo) toast(tr`Maintiens ${input.value} pour chuchoter à ${u.nickname}.`);
     });

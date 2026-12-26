@@ -106,19 +106,28 @@ mod imp {
 
 pub use imp::*;
 
-/// Un raccourci est une touche, ou deux touches tenues ensemble : la seconde
-/// est rangée dans les 16 bits du haut (0 = une seule touche).
+/// Touches qu'un raccourci peut réunir.
+pub const MOST: usize = 3;
+
+/// Où chaque touche est rangée dans un raccourci : un octet lui suffit. Les deux
+/// premières gardent leur place d'avant, quand un raccourci n'en avait que deux.
+const PLACES: [u32; MOST] = [0, 16, 8];
+
+/// Un raccourci est une touche, ou jusqu'à [`MOST`] touches tenues ensemble.
 pub fn parts(combo: u32) -> impl Iterator<Item = u32> {
-    [combo & 0xFFFF, combo >> 16]
+    PLACES
         .into_iter()
+        .map(move |place| combo >> place & 0xFF)
         .filter(|k| *k != 0)
 }
 
-/// Raccourci fait de ces touches (deux au plus), Ctrl, Alt et Maj en premier.
+/// Raccourci fait de ces touches ([`MOST`] au plus), Ctrl, Alt et Maj en premier.
 pub fn combo(keys: &[u32]) -> u32 {
     let mut keys = keys.to_vec();
     keys.sort_by_key(|k| (!matches!(k, 0xA0..=0xA5 | 0x5B | 0x5C), *k));
-    keys.first().copied().unwrap_or(0) | keys.get(1).copied().unwrap_or(0) << 16
+    keys.iter()
+        .zip(PLACES)
+        .fold(0, |combo, (k, place)| combo | (k & 0xFF) << place)
 }
 
 /// Toutes les touches de `inner` sont-elles dans `outer` ?
