@@ -1,0 +1,434 @@
+//! Les pages et les ordres.
+
+use crate::access::Access;
+use crate::guard::{Entry, Guard};
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::VecDeque;
+use std::fs::File;
+use std::io::Write;
+use std::net::{IpAddr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+use zogmate_registre::http::{self, Admin, Incoming, Reply, Response};
+use zogmate_registre::rules::{DAY, Tier};
+
+const COOKIE: &str = "__Host-zogmate-admin";
+const MAX_NOTE: usize = 120;
+const MAX_USES: u32 = 10_000;
+/// Lignes du journal gardées, et lignes montrées.
+const KEPT: usize = 2_000;
+const SHOWN: usize = 100;
+
+/// Rien ne vient d'ailleurs, rien ne part ailleurs, aucun script dans la page.
+const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; \
+     font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; \
+     base-uri 'none'";
+
+const PAGES: [(&str, &str, &[u8]); 9] = [
+    (
+        "/",
+        "text/html; charset=utf-8",
+        include_bytes!("../web/index.html"),
+    ),
+    (
+        "/admin.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../web/admin.js"),
+    ),
+    (
+        "/admin.css",
+        "text/css; charset=utf-8",
+        include_bytes!("../web/admin.css"),
+    ),
+    (
+        "/objets.json",
+        "application/json",
+        zogmate_proto::skin::CATALOG.as_bytes(),
+    ),
+    (
+        "/logo.svg",
+        "image/svg+xml",
+        include_bytes!("../../../assets/zogmate-sombre.svg"),
+    ),
+    (
+        "/icone.svg",
+        "image/svg+xml",
+        include_bytes!("../../../assets/zogmate-icone.svg"),
+    ),
+    (
+        "/spark.png",
+        "image/png",
+        include_bytes!("../../../assets/sparks-96.png"),
+    ),
+    (
+        "/rubik.woff2",
+        "font/woff2",
+        include_bytes!("../../../assets/polices/Rubik-Variable.woff2"),
+    ),
+    (
+        "/rubik-ext.woff2",
+        "font/woff2",
+        include_bytes!("../../../assets/polices/Rubik-Variable-ext.woff2"),
+    ),
+];
+
+/// Une ligne du journal du panel. Jamais un code cadeau, ni une clé.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Line {
+    at: u64,
+    what: String,
+}
+
+struct Journal {
+    file: File,
+    lines: VecDeque<Line>,
+}
+
+impl Journal {
+    fn open(path: &Path) -> Result<Self> {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        let mut lines: VecDeque<Line> = text
+            .lines()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect();
+        while lines.len() > KEPT {
+            lines.pop_front();
+        }
+        let new = path.with_extension("nouveau");
+        let _ = std::fs::remove_file(&new);
+        let mut kept = String::new();
+        for line in &lines {
+            kept += &(serde_json::to_string(line)? + "\n");
+        }
+        zogmate_registre::signed::write_private(&new, kept.as_bytes())?;
+        std::fs::rename(&new, path)?;
+        let file = File::options()
+            .append(true)
+            .open(path)
+            .context("ouverture du journal")?;
+        Ok(Self { file, lines })
+    }
+
+    fn add(&mut self, at: u64, what: String) {
+        tracing::info!("{what}");
+        let line = Line { at, what };
+        let text = serde_json::to_string(&line).unwrap_or_default() + "\n";
+        if let Err(e) = self.file.write_all(text.as_bytes()) {
+            tracing::error!("journal : {e}");
+        }
+        self.lines.push_back(line);
+        if self.lines.len() > KEPT {
+            self.lines.pop_front();
+        }
+    }
+}
+
+pub struct Settings {
+    pub dir: PathBuf,
+    /// Adresse du panel dans le navigateur, `https://admin.exemple.org`.
+    pub origin: String,
+    pub registre: SocketAddr,
+    pub registre_key: String,
+    /// Ce qui doit tourner sur cette machine : un nom et un port.
+    pub services: Vec<(String, u16)>,
+}
+
+struct Inner {
+    guard: Guard,
+    journal: Journal,
+}
+
+pub struct Panel {
+    settings: Settings,
+    inner: Mutex<Inner>,
+}
+
+#[derive(Deserialize)]
+struct Login {
+    key: String,
+    code: String,
+}
+
+#[derive(Deserialize)]
+struct Code {
+    code: String,
+}
+
+fn refuse(status: u16, error: &str) -> Reply {
+    (status, json!({ "error": error }))
+}
+
+fn parse<'a, T: Deserialize<'a>>(body: &'a [u8]) -> Result<T, Reply> {
+    serde_json::from_slice(body).map_err(|_| refuse(400, "bad_request"))
+}
+
+fn cookie(value: &str, age: u32) -> (&'static str, String) {
+    let cookie =
+        format!("{COOKIE}={value}; Path=/; Max-Age={age}; Secure; HttpOnly; SameSite=Strict");
+    ("Set-Cookie", cookie)
+}
+
+fn tier_name(tier: Tier) -> &'static str {
+    match tier {
+        Tier::Alpha => "Alpha",
+        Tier::Vip => "VIP",
+        Tier::Ambassadeur => "Ambassadeur",
+        Tier::Moderateur => "Modérateur",
+        Tier::Admin => "Admin",
+    }
+}
+
+/// Nom d'un objet du catalogue, tel que le journal l'écrit.
+fn item_name((slot, n): (u8, u8)) -> String {
+    let slot = zogmate_proto::skin::SLOTS.get(usize::from(slot));
+    format!("{} n° {n}", slot.unwrap_or(&"objet"))
+}
+
+/// Ce que l'ordre change, pour le journal. Rien s'il ne fait que lire.
+fn change(order: &Admin) -> Option<String> {
+    let who = |id: &str| zogmate_proto::tag_of(id);
+    let because = |note: &str| match note {
+        "" => String::new(),
+        note => format!(" ({note})"),
+    };
+    Some(match order {
+        Admin::Make {
+            tier, uses, note, ..
+        } => {
+            let tier = tier_name(*tier);
+            format!(
+                "Code {tier} créé, {uses} utilisation(s){}",
+                because(note.trim())
+            )
+        }
+        Admin::Revoke(id) => format!("Code {id} annulé"),
+        Admin::Adjust { id, change, note } => {
+            format!("#{} : {change:+} Sparks{}", who(id), because(note.trim()))
+        }
+        Admin::Give { id, item } => format!("#{} : {} donné", who(id), item_name(*item)),
+        Admin::Take { id, item } => format!("#{} : {} repris", who(id), item_name(*item)),
+        Admin::ClearTier(id) => format!("#{} : palier retiré", who(id)),
+        Admin::List | Admin::Overview | Admin::Prices | Admin::Redeemers(_) | Admin::Find(_) => {
+            return None;
+        }
+    })
+}
+
+/// Garde-fous du panel, en plus de ceux du registre.
+fn sensible(order: &Admin, now: u64) -> bool {
+    let short = |note: &str| note.chars().count() <= MAX_NOTE && !note.contains(char::is_control);
+    match order {
+        Admin::Make {
+            tier,
+            uses,
+            until,
+            note,
+        } => {
+            // Un code Admin débloque tout : il est pour une seule personne.
+            let most = if *tier == Tier::Admin { 1 } else { MAX_USES };
+            (1..=most).contains(uses) && until.is_none_or(|t| t > now) && short(note)
+        }
+        Admin::Adjust { note, .. } => short(note),
+        _ => true,
+    }
+}
+
+impl Panel {
+    pub fn new(settings: Settings) -> Result<Self> {
+        let host = settings.origin.split_once("://").map_or("", |(_, h)| h);
+        let local = host == "localhost" || host.starts_with("localhost:");
+        ensure!(
+            !host.is_empty()
+                && !host.contains('/')
+                && (settings.origin.starts_with("https://") || local),
+            "l'adresse du panel doit être en https://, sans rien après le domaine"
+        );
+        Access::load(&settings.dir).context("crée d'abord ton accès : zogmate-admin acces")?;
+        let journal = Journal::open(&settings.dir.join("journal.jsonl"))?;
+        Ok(Self {
+            settings,
+            inner: Mutex::new(Inner {
+                guard: Guard::default(),
+                journal,
+            }),
+        })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub async fn handle(self: Arc<Self>, r: Incoming, peer: IpAddr) -> Response {
+        let from = r.visitor(peer);
+        let mut response = self
+            .route(&r, from)
+            .await
+            .unwrap_or_else(|reply| reply.into());
+        for (name, value) in [
+            ("Content-Security-Policy", POLICY),
+            ("Strict-Transport-Security", "max-age=31536000"),
+            ("X-Content-Type-Options", "nosniff"),
+            ("X-Frame-Options", "DENY"),
+            ("Referrer-Policy", "no-referrer"),
+            ("Cross-Origin-Opener-Policy", "same-origin"),
+            ("Cross-Origin-Resource-Policy", "same-origin"),
+            ("X-Robots-Tag", "noindex, nofollow"),
+        ] {
+            response.headers.push((name, value.into()));
+        }
+        response
+    }
+
+    async fn route(&self, r: &Incoming, from: IpAddr) -> Result<Response, Reply> {
+        let origin = self.settings.origin.as_str();
+        // Un autre domaine qui pointerait ici n'obtient rien.
+        if r.header("host") != origin.split_once("://").map(|(_, h)| h) {
+            return Err(refuse(421, "wrong_host"));
+        }
+        if r.method == "GET" {
+            let page = PAGES.iter().find(|(path, ..)| *path == r.path);
+            let (_, kind, body) = page.ok_or_else(|| refuse(404, "not_found"))?;
+            return Ok(Response {
+                status: 200,
+                headers: vec![
+                    ("Content-Type", kind.to_string()),
+                    ("Cache-Control", "no-cache".into()),
+                ],
+                body: body.to_vec(),
+            });
+        }
+        // Une autre page ne peut pas agir à notre place.
+        if r.method != "POST" || r.header("origin") != Some(origin) {
+            return Err(refuse(403, "wrong_origin"));
+        }
+        let access = Access::load(&self.settings.dir).map_err(|e| {
+            tracing::error!("{e:#}");
+            refuse(500, "no_access")
+        })?;
+        let now = zogmate_registre::now();
+        if r.path == "/api/entrer" {
+            return self.enter(&access, parse(&r.body)?, from, now);
+        }
+
+        let cookies = r.header("cookie").unwrap_or("").split(';');
+        let token = cookies
+            .filter_map(|c| c.trim().split_once('='))
+            .find(|(name, _)| *name == COOKIE)
+            .map(|(_, value)| value)
+            .ok_or_else(|| refuse(401, "signed_out"))?;
+        if !self.lock().guard.is_in(&access, token, now) {
+            return Err(refuse(401, "signed_out"));
+        }
+        let reply = match r.path.as_str() {
+            "/api/confirmer" => {
+                let Code { code } = parse(&r.body)?;
+                let guard = &mut self.lock().guard;
+                if guard.confirm(&access, token, &code, now) {
+                    (200, json!({}))
+                } else if guard.is_in(&access, token, now) {
+                    refuse(422, "wrong_code")
+                } else {
+                    refuse(401, "signed_out")
+                }
+            }
+            "/api/sortir" | "/api/sortir-partout" => {
+                let mut inner = self.lock();
+                if r.path == "/api/sortir" {
+                    inner.guard.leave(token);
+                } else {
+                    inner.guard.leave_all();
+                    inner.journal.add(now, "Toutes les sessions fermées".into());
+                }
+                let mut response = Response::from((200, json!({})));
+                response.headers.push(cookie("", 0));
+                return Ok(response);
+            }
+            "/api/securite" => {
+                let inner = self.lock();
+                let lines: Vec<_> = inner.journal.lines.iter().rev().take(SHOWN).collect();
+                let guard = &inner.guard;
+                let answer = json!({
+                    "sessions": guard.sessions(now),
+                    "refused": guard.refused,
+                    "last_refused": guard.last_refused,
+                    "journal": lines,
+                });
+                (200, answer)
+            }
+            "/api/services" => (200, self.services().await),
+            "/api/registre" => {
+                let order: Admin = parse(&r.body)?;
+                if !sensible(&order, now) {
+                    return Err(refuse(400, "bad_request"));
+                }
+                let change = change(&order);
+                if change.is_some() && !self.lock().guard.is_fresh(&access, token, now) {
+                    return Err(refuse(403, "confirm"));
+                }
+                let reply = self.order(order).await;
+                if let (Some(what), 200) = (change, reply.0) {
+                    self.lock().journal.add(now, what);
+                }
+                reply
+            }
+            _ => refuse(404, "not_found"),
+        };
+        Ok(reply.into())
+    }
+
+    fn enter(
+        &self,
+        access: &Access,
+        login: Login,
+        from: IpAddr,
+        now: u64,
+    ) -> Result<Response, Reply> {
+        let mut inner = self.lock();
+        let entry = inner
+            .guard
+            .enter(access, &login.key, &login.code, from, now);
+        match entry {
+            Entry::Open(token) => {
+                inner.journal.add(now, format!("Connexion depuis {from}"));
+                let mut response = Response::from((200, json!({})));
+                response.headers.push(cookie(&token, DAY as u32 / 2));
+                Ok(response)
+            }
+            Entry::Refused => Err(refuse(403, "refused")),
+            Entry::TooMany => Err(refuse(429, "too_many")),
+        }
+    }
+
+    async fn order(&self, order: Admin) -> Reply {
+        let (at, key) = (self.settings.registre, self.settings.registre_key.clone());
+        let reading = change(&order).is_none();
+        let answer = tokio::task::spawn_blocking(move || http::order(at, &key, &order)).await;
+        match answer {
+            Ok(Ok((403, _))) => refuse(502, "registre_key"),
+            // Lire ne peut échouer ainsi que si le registre ignore cet ordre.
+            Ok(Ok((400, _))) if reading => refuse(502, "registre_old"),
+            Ok(Ok(reply)) => reply,
+            Ok(Err(e)) => {
+                tracing::warn!("{e:#}");
+                refuse(502, "registre_down")
+            }
+            Err(e) => {
+                tracing::error!("{e}");
+                refuse(502, "registre_down")
+            }
+        }
+    }
+
+    async fn services(&self) -> Value {
+        let mut all = vec![];
+        for (name, port) in &self.settings.services {
+            let ask = tokio::net::TcpStream::connect(("127.0.0.1", *port));
+            let up = tokio::time::timeout(Duration::from_secs(1), ask).await;
+            all.push(json!({ "name": name, "port": port, "up": matches!(up, Ok(Ok(_))) }));
+        }
+        json!(all)
+    }
+}

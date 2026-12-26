@@ -1,0 +1,361 @@
+// Le panel. Tout texte reçu passe par `el`, jamais par du HTML : une note de
+// code cadeau ne peut rien exécuter ici.
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+
+// Un élément, ses propriétés, puis son contenu (textes ou éléments).
+function el(tag, props, ...kids) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k in node && k !== 'list') node[k] = v; else node.setAttribute(k, v);
+  }
+  node.append(...kids.flat().filter((k) => k !== null && k !== undefined && k !== false));
+  return node;
+}
+function svg(tag, props, ...kids) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(props || {})) node.setAttribute(k, v);
+  node.append(...kids);
+  return node;
+}
+
+const DAY = 86400;
+const TIERS = { alpha: 'Alpha', vip: 'VIP', ambassadeur: 'Ambassadeur', moderateur: 'Modérateur', admin: 'Admin' };
+const GIFTS = { alpha: '500 Sparks', vip: '1 000 Sparks', ambassadeur: '2 000 Sparks', moderateur: '3 500 Sparks', admin: 'tous les objets' };
+const SLOTS = ['yeux', 'bouche', 'lunettes', 'tete', 'parure', 'outil', 'meches', 'matiere'];
+const FAMILIES = ['Yeux', 'Bouche', 'Lunettes', 'Chapeau', 'Parure', 'Outil', 'Mèches', 'Matière'];
+// Les noms que le catalogue ne contient pas : mêmes listes que `skin.js`.
+const NAMES = {
+  yeux: ['Billes', 'Rieurs', 'Malicieux', 'Doux', 'Écarquillés', 'Blasés', 'Rêveurs', 'Grognons', "Clin d'œil", 'Perles', 'Cœurs', 'Étoiles', 'Pétillants', 'Spirales', 'Félins', 'Cils'],
+  bouche: ['Sourire', 'Grand rire', 'En coin', 'Petite', 'Oh !', 'Blasée', 'Langue tirée', 'Crocs', 'Boudeuse', 'Minou', 'Lapin', 'Toutes dents', 'Rouge à lèvres'],
+  meches: ['Une mèche', 'Deux mèches', 'Trois mèches', 'Quatre mèches', 'Cinq mèches'],
+  matiere: ['Dorée', 'Givrée', 'Crépuscule', 'Toxique', 'Nocturne', 'Magma', 'Néon', 'Abysses', 'Phénix', 'Cosmos'],
+};
+const ERRORS = {
+  refused: 'Clé ou code refusé. Prends le code affiché maintenant sur ton téléphone. Après cinq codes faux avec la bonne clé, la porte se ferme une heure.',
+  too_many: "Trop d'essais. Attends un quart d'heure.",
+  wrong_code: "Ce n'est pas le bon code. S'il a déjà servi, attends le suivant.",
+  registre_down: "Le registre des Sparks ne répond pas. Sur le VPS : sudo systemctl status zogmate-registre",
+  registre_old: 'Le registre des Sparks est trop ancien pour le panel. Mets-le à jour avec son script install-registre.sh.',
+  registre_key: 'Le registre refuse le panel. Relance install-admin.sh sur le VPS.',
+  bad_request: "Le registre n'a pas accepté cette demande. Vérifie ce que tu as saisi.",
+  already_owned: 'Cette personne a déjà cet objet.',
+  unknown_item: 'Cet objet est introuvable.',
+  unknown_code: 'Ce code est introuvable.',
+  not_opened: "Ce compte n'existe pas.",
+  unavailable: "Le registre n'a pas pu enregistrer. Le disque du VPS est peut-être plein.",
+  network: 'Le panel ne répond pas. Vérifie ta connexion.',
+};
+const number = (n) => n.toLocaleString('fr-FR');
+const count = (n, one, many) => `${number(n)} ${n > 1 ? many : one}`;
+const date = (t) => new Date(t * 1000).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
+const moment = (t) => new Date(t * 1000).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+// Les jours du registre sont comptés en temps universel.
+const dayName = (d) => new Date(d * DAY * 1000).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+
+class Refusal extends Error {
+  constructor(code) { super(ERRORS[code] || `Refusé (${code}).`); this.code = code; }
+}
+async function post(path, body) {
+  let answer, value;
+  try {
+    answer = await fetch(path, { method: 'POST', body: JSON.stringify(body || {}), headers: { 'Content-Type': 'application/json' } });
+    value = await answer.json();
+  } catch { throw new Refusal('network'); }
+  if (answer.ok) return value;
+  if (value.error === 'signed_out') showDoor();
+  throw new Refusal(value.error);
+}
+// Un ordre au registre. Un changement peut demander un nouveau code du téléphone.
+async function ask(order) {
+  try { return await post('/api/registre', order); } catch (e) {
+    if (e.code !== 'confirm' || !await confirmPhone()) throw e.code === 'confirm' ? new Refusal('cancelled') : e;
+    return post('/api/registre', order);
+  }
+}
+
+let quiet;
+function say(text) {
+  $('annonce').textContent = text;
+  $('annonce').hidden = false;
+  clearTimeout(quiet);
+  quiet = setTimeout(() => { $('annonce').hidden = true; }, 5000);
+}
+
+// Ouvre le dialogue et attend sa fermeture. `build` reçoit la fonction qui ferme.
+function dialog(build) {
+  const box = $('dialogue');
+  return new Promise((done) => {
+    let result = null;
+    box.replaceChildren(build((value) => { result = value; box.close(); }));
+    box.onclose = () => { box.replaceChildren(); done(result); };
+    box.showModal();
+  });
+}
+function confirmPhone() {
+  return dialog((close) => {
+    const code = el('input', { className: 'chiffres', inputMode: 'numeric', autocomplete: 'one-time-code', maxLength: 7, required: true });
+    const wrong = el('p', { className: 'erreur', role: 'alert' });
+    const form = el('form', {}, el('h2', {}, 'Confirme avec ton téléphone'),
+      el('p', { className: 'aide' }, 'Un nouveau code est demandé dix minutes après le précédent.'),
+      el('label', {}, 'Code du téléphone', code), wrong,
+      el('div', { className: 'fin' }, el('button', { type: 'button', className: 'discret', onclick: () => close(false) }, 'Annuler'), el('button', { className: 'principal' }, 'Confirmer')));
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      try { await post('/api/confirmer', { code: code.value }); close(true); } catch (err) {
+        if (err.code === 'signed_out') return close(false);
+        wrong.textContent = err.message; code.select();
+      }
+    };
+    return form;
+  });
+}
+const sure = (title, text, verb) => dialog((close) => el('div', { className: 'pile' }, el('h2', {}, title), el('p', {}, text),
+  el('div', { className: 'fin' }, el('button', { className: 'discret', onclick: () => close(false) }, 'Garder'), el('button', { className: 'danger', onclick: () => close(true) }, verb))));
+
+// Lance une action depuis un bouton, et montre son refus.
+async function run(button, action) {
+  button.disabled = true;
+  try { return await action(); } catch (e) {
+    if (e.code !== 'cancelled' && e.code !== 'signed_out') say(e.message);
+    if (!(e instanceof Refusal)) console.error(e);
+  } finally { button.disabled = false; }
+}
+const button = (text, className, action) => {
+  const b = el('button', { type: 'button', className }, text);
+  b.onclick = () => run(b, action);
+  return b;
+};
+function form(props, action, ...kids) {
+  const f = el('form', props, ...kids);
+  f.onsubmit = (e) => { e.preventDefault(); run(f.querySelector('button:not([type=button])'), action); };
+  return f;
+}
+const head = (title, text) => el('header', { className: 'entete' }, el('h1', {}, title), el('p', { className: 'discret-texte' }, text));
+const card = (title, ...kids) => el('section', { className: 'carte' }, el('h2', {}, title), ...kids);
+
+// --- Vue d'ensemble
+
+function chart(days) {
+  const [W, H] = [900, 180];
+  const top = Math.max(1, ...days.map(([, t]) => t.earned));
+  const step = W / days.length;
+  const bubble = el('div', { className: 'bulle', hidden: true });
+  const drawing = svg('svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', role: 'img', 'aria-label': 'Sparks gagnés par jour, détaillés dans le tableau' });
+  days.forEach(([d, t], i) => {
+    const h = t.earned ? Math.max(3, t.earned / top * (H - 4)) : 0;
+    const show = () => {
+      bubble.replaceChildren(el('b', {}, count(t.earned, 'Spark gagné', 'Sparks gagnés')), `${dayName(d)}, ${number(t.spent)} dépensés`);
+      bubble.style.left = `${Math.min(88, Math.max(12, (i + 0.5) / days.length * 100))}%`;
+      bubble.hidden = false;
+    };
+    const zone = svg('rect', { class: 'prise', x: i * step, y: 0, width: step, height: H });
+    zone.onpointerenter = show;
+    zone.onpointerleave = () => { bubble.hidden = true; };
+    if (h) drawing.append(svg('path', { class: 'barre', d: `M${i * step + 4} ${H}v${4 - h}q0 -4 4 -4h${step - 16}q4 0 4 4v${h - 4}z` }));
+    drawing.append(zone);
+  });
+  drawing.append(svg('line', { class: 'axe', x1: 0, x2: W, y1: H, y2: H, 'vector-effect': 'non-scaling-stroke' }));
+  const table = el('table', {}, el('thead', {}, el('tr', {}, ['Jour', 'Gagnés', 'Dépensés', 'Arrivées'].map((t) => el('th', {}, t)))),
+    el('tbody', {}, [...days].reverse().map(([d, t]) => el('tr', {}, [dayName(d), number(t.earned), number(t.spent), number(t.opened)].map((v) => el('td', {}, v))))));
+  return [el('div', { className: 'graphe' }, drawing, bubble),
+    el('div', { className: 'reperes' }, el('span', {}, dayName(days[0][0])), el('span', {}, `Maximum : ${number(top)}`), el('span', {}, "Aujourd'hui")),
+    el('details', {}, el('summary', {}, 'Voir les chiffres'), table)];
+}
+
+async function pageOverview() {
+  const services = await post('/api/services');
+  const state = card('Sur ce VPS', el('ul', { className: 'lignes serre' }, services.map((s) => el('li', {}, el('span', {}, s.name),
+    s.up ? el('span', { className: 'etat bon' }, 'En marche') : el('span', { className: 'etat mal' }, `Rien sur le port ${s.port}`)))));
+  let parts;
+  try {
+    const o = await ask('overview');
+    const key = (n, label, more) => el('div', { className: 'chiffre' }, el('b', {}, number(n)), el('span', {}, label), more && el('span', { className: 'aide' }, more));
+    const arrived = o.days.reduce((n, [, t]) => n + t.opened, 0);
+    const any = o.days.some(([, t]) => t.earned);
+    parts = [
+      el('div', { className: 'chiffres-cles' }, key(o.accounts, 'Comptes Sparks', `${number(arrived)} en 30 jours`), key(o.active, 'Actifs cette semaine', 'Au moins un vocal récompensé'),
+        key(o.held, 'Sparks en poche', 'Pas encore dépensés'), key(o.items, 'Objets débloqués', 'Par achat ou par cadeau')),
+      card('Sparks gagnés en 30 jours', any ? chart(o.days) : el('p', { className: 'aide' }, "Personne n'a encore gagné de Sparks sur cette période.")),
+      card('Avantages reçus par un code', o.tiers.length ? el('div', { className: 'rang' }, o.tiers.map(([t, n]) => el('span', { className: 'etat' }, `${TIERS[t]} : ${number(n)}`))) : el('p', { className: 'aide' }, "Aucun code n'a encore servi.")),
+    ];
+  } catch (e) {
+    if (e.code === 'signed_out') throw e;
+    parts = [el('p', { className: 'carte erreur' }, e.message)];
+  }
+  return [head("Vue d'ensemble", 'Seulement les personnes qui ont activé les Sparks. Zogmate ne compte pas les autres, ni les serveurs de chacun.'), ...parts, state];
+}
+
+// --- Codes cadeaux
+
+function codeState(c) {
+  if (c.revoked) return ['Annulé', 'mal'];
+  if (c.until && c.until <= Date.now() / 1000) return ['Expiré', ''];
+  if (c.used >= c.uses) return ['Épuisé', ''];
+  return ['Valable', 'bon'];
+}
+function showCode(code, tier) {
+  return dialog((close) => el('div', { className: 'pile' }, el('h2', {}, `Code ${TIERS[tier]} créé`), el('p', { className: 'code' }, code),
+    el('p', {}, "Copie-le maintenant : il ne sera plus jamais affiché. La personne l'entre dans Réglages, Sparks, Code cadeau."),
+    el('div', { className: 'fin' }, el('button', { className: 'discret', onclick: () => close() }, 'Fermer'),
+      button('Copier le code', 'principal', async () => { await navigator.clipboard.writeText(code); say('Code copié.'); }))));
+}
+async function showRedeemers(c) {
+  const who = await ask({ redeemers: c.id });
+  const go = await dialog((close) => el('div', { className: 'pile' }, el('h2', {}, `Code ${TIERS[c.tier]}${c.note ? `, ${c.note}` : ''}`),
+    who.length ? el('ul', { className: 'lignes serre' }, who.map((w) => el('li', {}, el('span', {}, el('strong', {}, `#${w.tag}`), ' ', el('time', {}, moment(w.at))),
+      el('button', { className: 'petit', onclick: () => close(w.id) }, 'Voir le compte')))) : el('p', {}, "Personne ne s'en est encore servi."),
+    el('div', { className: 'fin' }, el('button', { className: 'discret', onclick: () => close() }, 'Fermer'))));
+  if (go) { wanted = go; location.hash = 'comptes'; }
+}
+async function pageCodes() {
+  const codes = await ask('list');
+  const tier = el('select', {}, Object.entries(TIERS).map(([k, name]) => el('option', { value: k }, `${name} : ${GIFTS[k]}`)));
+  const uses = el('input', { type: 'number', min: 1, max: 10000, value: 1, required: true });
+  const days = el('input', { type: 'number', min: 1, max: 3650, placeholder: 'Sans limite' });
+  const note = el('input', { maxLength: 120, placeholder: 'Pour qui, pour quoi' });
+  tier.onchange = () => { const one = tier.value === 'admin'; uses.disabled = one; if (one) uses.value = 1; };
+  const make = form({ className: 'carte' }, async () => {
+    const until = days.value ? Math.floor(Date.now() / 1000) + days.value * DAY : null;
+    const made = await ask({ make: { tier: tier.value, uses: Number(uses.value), until, note: note.value.trim() } });
+    await showCode(made.code, tier.value);
+    await open();
+  }, el('h2', {}, 'Créer un code'),
+  el('div', { className: 'grille' }, el('label', {}, 'Avantage', tier), el('label', {}, 'Personnes', uses), el('label', {}, 'Jours de validité', days), el('label', {}, 'Note', note)),
+  el('p', { className: 'aide' }, "Un code Admin débloque tout et sert à une seule personne. Aucun code ne donne de droits sur un serveur."),
+  el('div', {}, el('button', { className: 'principal' }, 'Créer le code')));
+
+  // Les valables d'abord.
+  codes.sort((a, b) => (codeState(b)[0] === 'Valable') - (codeState(a)[0] === 'Valable') || a.note.localeCompare(b.note));
+  const rows = codes.map((c) => {
+    const [state, look] = codeState(c);
+    const revoke = async () => {
+      if (!await sure(`Annuler le code ${TIERS[c.tier]} ?`, "Plus personne ne pourra s'en servir. Ce qui a déjà été reçu reste.", 'Annuler le code')) return;
+      await ask({ revoke: c.id });
+      say('Code annulé.');
+      await open();
+    };
+    return el('li', {}, el('div', {}, el('strong', {}, TIERS[c.tier]), c.note && `, ${c.note}`, el('div', { className: 'aide' }, `Servi ${number(c.used)} fois sur ${number(c.uses)}`, c.until && `, jusqu'au ${date(c.until)}`, `, n° ${c.id}`)),
+      el('span', { className: `etat ${look}` }, state),
+      c.used > 0 && button('Qui ?', 'petit', () => showRedeemers(c)),
+      state === 'Valable' && button('Annuler', 'petit', revoke));
+  });
+  return [head('Codes cadeaux', 'Le registre ne garde que leur empreinte : un code perdu se remplace, il ne se retrouve pas.'), make,
+    card('Codes créés', rows.length ? el('ul', { className: 'lignes' }, rows) : el('p', { className: 'aide' }, 'Aucun code pour le moment.'))];
+}
+
+// --- Comptes
+
+let wanted = '';
+let shop;
+async function loadShop() {
+  if (shop) return shop;
+  const [catalogue, prices] = await Promise.all([fetch('/objets.json').then((r) => r.json()), ask('prices')]);
+  const name = ([slot, n]) => (NAMES[SLOTS[slot]] || (catalogue[SLOTS[slot]] || []).map((i) => i[0]))[n - 1] || `${FAMILIES[slot] || 'Objet'} n° ${n}`;
+  shop = { name, prices };
+  return shop;
+}
+function sheet(s, { name, prices }, replace) {
+  const change = async (order, done) => { replace(await ask(order)); say(done); };
+  const owned = new Set(s.items.map(String));
+  const amount = el('input', { type: 'number', min: 1, max: 100000, required: true });
+  const sign = el('select', {}, el('option', { value: 1 }, 'Ajouter'), el('option', { value: -1 }, 'Enlever'));
+  const note = el('input', { maxLength: 120, placeholder: 'Pour t’en souvenir' });
+  const gift = el('select', {}, FAMILIES.map((family, slot) => {
+    const left = prices.filter(([i, price]) => i[0] === slot && price > 0 && !owned.has(String(i)));
+    return left.length > 0 && el('optgroup', { label: family }, left.map(([i, price]) => el('option', { value: i.join() }, `${name(i)} (${number(price)})`)));
+  }));
+  const facts = [`Sparks activés le ${date(s.opened)}`, `code de parrainage ${s.sponsor_code}`, s.sponsored && "a un parrain", count(s.sponsorships, 'parrainage récompensé', 'parrainages récompensés')];
+  return [
+    el('section', { className: 'carte' }, el('div', { className: 'rang entre' }, el('h2', {}, `#${s.tag}`), s.tier && el('span', { className: 'etat' }, TIERS[s.tier])),
+      el('div', { className: 'solde' }, el('img', { src: '/spark.png', alt: '' }), el('div', {}, el('b', {}, count(s.balance, 'Spark', 'Sparks')), el('span', { className: 'aide' }, facts.filter(Boolean).join(', ')))),
+      s.tier && el('div', {}, button(`Retirer ${TIERS[s.tier]}`, 'petit', async () => {
+        if (await sure(`Retirer ${TIERS[s.tier]} à #${s.tag} ?`, 'Les Sparks déjà reçus restent : corrige le solde si tu veux les reprendre. Si le code est encore valable, annule-le aussi, sinon il pourra resservir.', `Retirer ${TIERS[s.tier]}`)) await change({ clear_tier: s.id }, 'Avantage retiré.');
+      }))),
+    form({ className: 'carte' }, () => change({ adjust: { id: s.id, change: sign.value * amount.value, note: note.value.trim() } }, 'Solde corrigé.'),
+      el('h2', {}, 'Corriger le solde'), el('div', { className: 'grille' }, el('label', {}, 'Action', sign), el('label', {}, 'Sparks', amount), el('label', {}, 'Raison', note), el('button', {}, 'Corriger le solde')),
+      s.corrections.length > 0 && el('ul', { className: 'lignes serre' }, [...s.corrections].reverse().map((c) => el('li', {}, el('span', {}, el('strong', {}, `${c.change > 0 ? '+' : '−'}${number(Math.abs(c.change))}`), c.note && ` ${c.note}`), el('time', {}, moment(c.at)))))),
+    card(`Objets débloqués : ${number(s.items.length)}`, s.tier === 'admin' && el('p', { className: 'aide' }, 'Avec Admin, tous les objets sont débloqués. Voici ceux qui resteraient sans cet avantage.'),
+      s.items.length > 0 && el('ul', { className: 'objets' }, s.items.map((i) => el('li', {}, name(i), button('Reprendre', '', async () => {
+        if (await sure(`Reprendre « ${name(i)} » à #${s.tag} ?`, "Son prix n'est pas remboursé. L'objet disparaît quand son application contacte de nouveau le registre. Une application modifiée pourrait continuer à le montrer.", "Reprendre l'objet")) await change({ take: { id: s.id, item: i } }, 'Objet repris.');
+      })))),
+      gift.childElementCount > 0 && form({ className: 'rang bas' }, () => change({ give: { id: s.id, item: gift.value.split(',').map(Number) } }, 'Objet offert.'), el('label', {}, 'Offrir un objet', gift), el('button', {}, "Offrir l'objet"))),
+  ];
+}
+async function pageAccounts() {
+  // Demandé d'abord : sans session, on revient à la porte.
+  const goods = await loadShop();
+  const field = el('input', { type: 'search', maxLength: 64, required: true, autocomplete: 'off', placeholder: '#8ZAWF', value: '' });
+  const results = el('div', {});
+  const search = async (asked) => {
+    const found = await ask({ find: asked });
+    results.replaceChildren(...(found.length ? found.map((s) => {
+      const box = el('div', {});
+      const show = (fresh) => box.replaceChildren(...sheet(fresh, goods, show));
+      show(s);
+      return box;
+    }) : [el('p', { className: 'carte' }, "Aucun compte. Vérifie le tag, ou demande à la personne si elle a activé les Sparks : sans ça, le registre ne la connaît pas.")]));
+  };
+  if (wanted) { const id = wanted; wanted = ''; await search(id); }
+  return [head('Comptes', 'Le registre ne connaît ni les pseudos, ni les messages, ni les serveurs.'),
+    form({ className: 'carte' }, () => search(field.value), el('div', { className: 'rang bas' }, el('label', {}, 'Tag ou code de parrainage', field), el('button', { className: 'principal' }, 'Chercher')),
+      el('p', { className: 'aide' }, 'Le tag est derrière le pseudo dans Zogmate. Le code de parrainage est dans Réglages, Sparks.')), results];
+}
+
+// --- Sécurité
+
+async function pageSecurity() {
+  const s = await post('/api/securite');
+  const everywhere = button('Fermer toutes les sessions', '', async () => { await post('/api/sortir-partout'); showDoor(); });
+  return [head('Sécurité', 'Une session se ferme après 30 minutes sans activité, et au plus tard au bout de 12 heures.'),
+    card('Accès', el('p', {}, count(s.sessions, 'session ouverte', 'sessions ouvertes'), ', celle-ci comprise. ', s.refused ? `${count(s.refused, 'connexion refusée', 'connexions refusées')} depuis le démarrage du panel, la dernière le ${moment(s.last_refused)}.` : 'Aucune connexion refusée depuis le démarrage du panel.'),
+      el('div', {}, everywhere), el('p', { className: 'aide' }, 'Téléphone ou clé perdus ? Relance install-admin.sh sur le VPS avec --nouvel-acces : l’ancien accès cesse aussitôt de marcher.')),
+    card('Journal', el('ul', { className: 'lignes serre' }, s.journal.map((l) => el('li', {}, el('span', {}, l.what), el('time', {}, moment(l.at))))))];
+}
+
+// --- Navigation
+
+const PAGES = { vue: pageOverview, codes: pageCodes, comptes: pageAccounts, securite: pageSecurity };
+let turn = 0;
+async function open() {
+  const key = PAGES[location.hash.slice(1)] ? location.hash.slice(1) : 'vue';
+  const mine = ++turn;
+  let content;
+  try { content = await PAGES[key](); } catch (e) {
+    if (e.code === 'signed_out') return;
+    if (!(e instanceof Refusal)) console.error(e);
+    content = [el('p', { className: 'carte erreur' }, e.message)];
+  }
+  if (mine !== turn) return;
+  for (const a of document.querySelectorAll('nav a')) {
+    if (a.hash === `#${key}`) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  }
+  $('porte').hidden = true;
+  $('panel').hidden = false;
+  $('page').replaceChildren(...content);
+}
+function showDoor() {
+  turn++;
+  shop = null;
+  if ($('dialogue').open) $('dialogue').close();
+  $('page').replaceChildren();
+  $('panel').hidden = true;
+  $('porte').hidden = false;
+  $('cle').focus();
+}
+addEventListener('hashchange', async () => { await open(); $('page').focus(); scrollTo(0, 0); });
+$('sortir').onclick = () => run($('sortir'), async () => { await post('/api/sortir'); showDoor(); });
+$('entrer').onsubmit = async (e) => {
+  e.preventDefault();
+  const wrong = e.target.querySelector('.erreur');
+  const go = e.target.querySelector('button');
+  wrong.textContent = '';
+  go.disabled = true;
+  try {
+    await post('/api/entrer', { key: $('cle').value, code: $('code').value });
+    e.target.reset();
+    await open();
+  } catch (err) { wrong.textContent = err.message; $('code').select(); } finally { go.disabled = false; }
+};
+open();

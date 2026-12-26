@@ -112,6 +112,11 @@ impl Catalogue {
     pub fn price(&self, item: Item) -> Option<u32> {
         self.0.get(&item).and_then(|l| price(*l))
     }
+
+    pub fn prices(&self) -> Vec<(Item, u32)> {
+        let items = self.0.iter();
+        items.filter_map(|(i, l)| Some((*i, price(*l)?))).collect()
+    }
 }
 
 /// Semaine (du lundi au dimanche) d'un jour compté depuis 1970.

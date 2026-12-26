@@ -74,6 +74,23 @@ enum Event {
         id: String,
         code: String,
     },
+    /// Solde corrigé à la main. `change` est ce qui a été réellement appliqué.
+    Adjusted {
+        id: String,
+        change: i64,
+        note: String,
+    },
+    Given {
+        id: String,
+        item: Item,
+    },
+    Taken {
+        id: String,
+        item: Item,
+    },
+    TierCleared {
+        id: String,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -105,6 +122,10 @@ struct Account {
     items: BTreeSet<Item>,
     firsts: BTreeSet<First>,
     tier: Option<Tier>,
+    /// Sparks déjà reçus par des codes. Reste quand le palier est retiré : un
+    /// autre code ne verse pas deux fois la même somme.
+    granted: u32,
+    corrections: Vec<Correction>,
     /// Gains du jour, pour les jours récents seulement.
     days: BTreeMap<u64, Today>,
     /// Dernière semaine récompensée.
@@ -148,6 +169,61 @@ pub struct GiftCode {
     pub until: Option<u64>,
     pub note: String,
     pub revoked: bool,
+}
+
+/// Une correction faite depuis le panel d'administration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Correction {
+    pub at: u64,
+    pub change: i64,
+    pub note: String,
+}
+
+/// Un compte, tel que le panel d'administration le montre. Ni les jours ni les
+/// salons n'y figurent : ils ne servent qu'à compter les gains.
+#[derive(Debug, Clone, Serialize)]
+pub struct Sheet {
+    pub id: String,
+    pub tag: String,
+    pub sponsor_code: String,
+    pub opened: u64,
+    pub balance: u32,
+    pub tier: Option<Tier>,
+    pub items: Vec<Item>,
+    pub sponsored: bool,
+    /// Parrainages récompensés.
+    pub sponsorships: usize,
+    pub corrections: Vec<Correction>,
+}
+
+/// Quelqu'un qui s'est servi d'un code cadeau.
+#[derive(Debug, Clone, Serialize)]
+pub struct Redeemer {
+    pub id: String,
+    pub tag: String,
+    pub at: u64,
+    pub tier: Option<Tier>,
+}
+
+/// Ce qui s'est passé un jour donné, tous comptes confondus.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+pub struct DayTotals {
+    pub opened: u32,
+    pub earned: u64,
+    pub spent: u64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Overview {
+    pub accounts: usize,
+    /// Comptes qui ont gagné des Sparks en vocal ces sept derniers jours.
+    pub active: usize,
+    /// Sparks détenus par tout le monde.
+    pub held: u64,
+    pub items: usize,
+    pub tiers: Vec<(Tier, usize)>,
+    /// Les trente derniers jours, du plus ancien au plus récent.
+    pub days: Vec<(u64, DayTotals)>,
 }
 
 /// Raison d'un refus. L'application en fait une phrase, dans sa langue.
@@ -196,7 +272,13 @@ pub struct Ledger {
     by_code: HashMap<String, String>,
     gifts: BTreeMap<String, GiftCode>,
     presence: HashMap<String, Presence>,
+    /// Qui s'est servi de chaque code, et quand.
+    redeemers: HashMap<String, Vec<(String, u64)>>,
+    totals: BTreeMap<u64, DayTotals>,
 }
+
+/// Plus grande correction d'un solde en une fois : arrête une faute de frappe.
+pub const MAX_CHANGE: i64 = 100_000;
 
 fn digest(code: &str) -> String {
     crate::hex(&Sha256::digest(format!(
@@ -235,6 +317,8 @@ impl Ledger {
             by_code: HashMap::new(),
             gifts: BTreeMap::new(),
             presence: HashMap::new(),
+            redeemers: HashMap::new(),
+            totals: BTreeMap::new(),
         };
         for (n, line) in data[..end].split(|b| *b == b'\n').enumerate() {
             if line.is_empty() {
@@ -283,10 +367,12 @@ impl Ledger {
                 account.opened = at;
                 account.code = code.clone();
                 self.by_code.insert(code.clone(), id.clone());
+                self.totals.entry(day).or_default().opened += 1;
             }
             Event::Earned { id, gain, amount } => {
                 let account = self.accounts.entry(id.clone()).or_default();
                 account.balance = account.balance.saturating_add(*amount);
+                self.totals.entry(day).or_default().earned += u64::from(*amount);
                 match gain {
                     Gain::Voice | Gain::Block | Gain::Share => {
                         account.days.retain(|d, _| d + 7 > day);
@@ -304,7 +390,10 @@ impl Ledger {
                     Gain::Sponsor => {
                         *account.sponsored.entry(rules::month_of(day)).or_default() += 1;
                     }
-                    Gain::Code(tier) => account.tier = Some(*tier),
+                    Gain::Code(tier) => {
+                        account.tier = Some(*tier);
+                        account.granted = account.granted.max(tier.amount());
+                    }
                     Gain::Sponsored => {}
                 }
             }
@@ -312,6 +401,7 @@ impl Ledger {
                 let account = self.accounts.entry(id.clone()).or_default();
                 account.balance = account.balance.saturating_sub(*price);
                 account.items.insert(*item);
+                self.totals.entry(day).or_default().spent += u64::from(*price);
             }
             Event::Sponsored { id, by } => {
                 self.accounts.entry(id.clone()).or_default().sponsor = Some(by.clone());
@@ -345,10 +435,33 @@ impl Ledger {
                     gift.revoked = true;
                 }
             }
-            Event::CodeUsed { code, .. } => {
+            Event::CodeUsed { id, code } => {
                 if let Some(gift) = self.gifts.get_mut(code) {
                     gift.used += 1;
                 }
+                let who = self.redeemers.entry(code.clone()).or_default();
+                who.push((id.clone(), at));
+            }
+            Event::Adjusted { id, change, note } => {
+                let account = self.accounts.entry(id.clone()).or_default();
+                let balance = i64::from(account.balance) + change;
+                account.balance = balance.clamp(0, i64::from(u32::MAX)) as u32;
+                account.corrections.push(Correction {
+                    at,
+                    change: *change,
+                    note: note.clone(),
+                });
+            }
+            Event::Given { id, item } => {
+                let account = self.accounts.entry(id.clone()).or_default();
+                account.items.insert(*item);
+            }
+            Event::Taken { id, item } => {
+                let account = self.accounts.entry(id.clone()).or_default();
+                account.items.remove(item);
+            }
+            Event::TierCleared { id } => {
+                self.accounts.entry(id.clone()).or_default().tier = None;
             }
         }
     }
@@ -566,10 +679,7 @@ impl Ledger {
             return Err(Refusal::CodeSpent);
         }
         // Les paliers ne s'additionnent pas : on verse la différence.
-        let amount = gift
-            .tier
-            .amount()
-            .saturating_sub(current.map_or(0, Tier::amount));
+        let amount = gift.tier.amount().saturating_sub(self.accounts[id].granted);
         let id = id.to_string();
         Ok(vec![
             Event::CodeUsed {
@@ -613,15 +723,147 @@ impl Ledger {
         self.gifts.values().cloned().collect()
     }
 
+    fn code_of(&self, short: &str) -> Result<String, Refusal> {
+        let mut gifts = self.gifts.iter();
+        gifts
+            .find(|(_, g)| g.id == short)
+            .map(|(code, _)| code.clone())
+            .ok_or(Refusal::UnknownCode)
+    }
+
     /// Annule un code, désigné par son identifiant. Ce qui a déjà été reçu le
     /// reste.
     pub fn revoke_code(&mut self, short: &str, now: u64) -> Result<(), Refusal> {
-        let code = self
-            .gifts
-            .iter()
-            .find(|(_, g)| g.id == short)
-            .map(|(code, _)| code.clone())
-            .ok_or(Refusal::UnknownCode)?;
+        let code = self.code_of(short)?;
         self.commit(now, vec![Event::CodeRevoked { code }])
+    }
+
+    /// Les comptes qui se sont servis d'un code, du plus récent au plus ancien.
+    pub fn redeemers(&self, short: &str) -> Result<Vec<Redeemer>, Refusal> {
+        let code = self.code_of(short)?;
+        let who = self.redeemers.get(&code).into_iter().flatten().rev();
+        Ok(who
+            .map(|(id, at)| Redeemer {
+                id: id.clone(),
+                tag: zogmate_proto::tag_of(id),
+                at: *at,
+                tier: self.accounts.get(id).and_then(|a| a.tier),
+            })
+            .collect())
+    }
+
+    pub fn overview(&self, now: u64) -> Overview {
+        let today = now / DAY;
+        let accounts = self.accounts.values();
+        let mut tiers = BTreeMap::new();
+        for tier in accounts.clone().filter_map(|a| a.tier) {
+            *tiers.entry(tier).or_default() += 1;
+        }
+        Overview {
+            accounts: self.accounts.len(),
+            active: accounts
+                .clone()
+                .filter(|a| a.days.iter().any(|(d, t)| d + 7 > today && t.voice))
+                .count(),
+            held: accounts.clone().map(|a| u64::from(a.balance)).sum(),
+            items: accounts.map(|a| a.items.len()).sum(),
+            tiers: tiers.into_iter().collect(),
+            days: (today.saturating_sub(29)..=today)
+                .map(|d| (d, self.totals.get(&d).cloned().unwrap_or_default()))
+                .collect(),
+        }
+    }
+
+    fn sheet(&self, id: &str) -> Result<Sheet, Refusal> {
+        let account = self.accounts.get(id).ok_or(Refusal::NotOpened)?;
+        Ok(Sheet {
+            id: id.to_string(),
+            tag: zogmate_proto::tag_of(id),
+            sponsor_code: account.code.clone(),
+            opened: account.opened,
+            balance: account.balance,
+            tier: account.tier,
+            items: account.items.iter().copied().collect(),
+            sponsored: account.sponsor.is_some(),
+            sponsorships: account.sponsored.values().sum(),
+            corrections: account.corrections.clone(),
+        })
+    }
+
+    /// Cherche un compte par son identité, son code de parrainage ou son tag.
+    /// Un tag est court : plusieurs comptes peuvent avoir le même. On ne peut
+    /// pas parcourir les comptes, seulement en demander un.
+    pub fn find(&self, asked: &str) -> Vec<Sheet> {
+        let asked = asked.trim();
+        let short = crate::normalize_code(asked);
+        let found: Vec<&String> = if let Some((id, _)) = self.accounts.get_key_value(asked) {
+            vec![id]
+        } else if let Some(id) = self.by_code.get(&short) {
+            vec![id]
+        } else {
+            let ids = self.accounts.keys();
+            ids.filter(|id| zogmate_proto::tag_of(id) == short)
+                .collect()
+        };
+        found.iter().filter_map(|id| self.sheet(id).ok()).collect()
+    }
+
+    /// Ajoute ou enlève des Sparks, sans jamais passer sous zéro.
+    pub fn adjust(
+        &mut self,
+        id: &str,
+        change: i64,
+        note: &str,
+        now: u64,
+    ) -> Result<Sheet, Refusal> {
+        let balance = i64::from(self.sheet(id)?.balance);
+        if !(-MAX_CHANGE..=MAX_CHANGE).contains(&change) {
+            return Err(Refusal::BadRequest);
+        }
+        let change = (balance + change).clamp(0, i64::from(u32::MAX)) - balance;
+        if change == 0 {
+            return Err(Refusal::BadRequest);
+        }
+        let (id, note) = (id.to_string(), note.to_string());
+        self.correct(now, id.clone(), Event::Adjusted { id, change, note })
+    }
+
+    pub fn give(&mut self, id: &str, item: Item, now: u64) -> Result<Sheet, Refusal> {
+        let sheet = self.sheet(id)?;
+        let price = self.catalogue.price(item).ok_or(Refusal::UnknownItem)?;
+        if price == 0 || sheet.items.contains(&item) {
+            return Err(Refusal::AlreadyOwned);
+        }
+        let id = id.to_string();
+        self.correct(now, id.clone(), Event::Given { id, item })
+    }
+
+    /// Reprend un objet. L'application le retire quand elle demande son
+    /// prochain reçu ; l'ancien, sans date de fin, reste valable jusque-là.
+    pub fn take(&mut self, id: &str, item: Item, now: u64) -> Result<Sheet, Refusal> {
+        if !self.sheet(id)?.items.contains(&item) {
+            return Err(Refusal::UnknownItem);
+        }
+        let id = id.to_string();
+        self.correct(now, id.clone(), Event::Taken { id, item })
+    }
+
+    /// Retire le palier d'un code. Les Sparks qu'il a donnés restent.
+    pub fn clear_tier(&mut self, id: &str, now: u64) -> Result<Sheet, Refusal> {
+        if self.sheet(id)?.tier.is_none() {
+            return Err(Refusal::BadRequest);
+        }
+        let id = id.to_string();
+        self.correct(now, id.clone(), Event::TierCleared { id })
+    }
+
+    fn correct(&mut self, now: u64, id: String, event: Event) -> Result<Sheet, Refusal> {
+        self.commit(now, vec![event])?;
+        self.sheet(&id)
+    }
+
+    /// Prix de chaque objet du catalogue.
+    pub fn prices(&self) -> Vec<(Item, u32)> {
+        self.catalogue.prices()
     }
 }
