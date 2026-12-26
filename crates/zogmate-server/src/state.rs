@@ -165,6 +165,8 @@ const V21: u32 = 21;
 const V24: u32 = 24;
 /// Protocole des tenues.
 const V25: u32 = 25;
+/// Première version à savoir régler la déconnexion des personnes inactives.
+const V26: u32 = 26;
 
 /// Qui voit un message.
 enum Seen {
@@ -1354,6 +1356,10 @@ impl Server {
             // Même vide, elle dit que ce serveur connaît Twitch.
             out.push(ServerMsg::TwitchLive(st.twitch_live.clone()));
             out.extend(links.chunks(200).map(|l| ServerMsg::Twitch(l.to_vec())));
+        }
+        if protocol >= V26 {
+            // Même à zéro, il dit que ce serveur connaît ce réglage.
+            out.push(ServerMsg::IdleKick(st.store.idle_kick()));
         }
         if protocol >= V21 {
             // Même vide, elle dit que ce serveur connaît les lieux.
@@ -3266,12 +3272,65 @@ impl Server {
         Ok(())
     }
 
-    /// Déplace les personnes inactives depuis trop longtemps. Celles qui
-    /// partagent leur écran ou en regardent un restent où elles sont.
+    /// Règle la déconnexion des personnes inactives (0 = jamais).
+    pub fn set_idle_kick(&self, actor: ClientId, minutes: u16) -> Res {
+        let mut st = self.lock();
+        let Some(a) = st.clients.get(&actor) else {
+            return Ok(());
+        };
+        if !a.may(rights::SERVER) {
+            return Err(NO_SERVER.into());
+        }
+        st.store.set_idle_kick(minutes.min(24 * 60));
+        Self::broadcast_since(&st, V26, &ServerMsg::IdleKick(st.store.idle_kick()));
+        Ok(())
+    }
+
+    /// Déplace ou déconnecte les personnes inactives depuis trop longtemps.
     pub fn sweep_idle(&self) {
-        let minutes = self.lock().store.afk_minutes();
-        if minutes > 0 {
-            self.move_idle(Duration::from_secs(minutes as u64 * 60));
+        let (afk, kick) = {
+            let st = self.lock();
+            (st.store.afk_minutes(), st.store.idle_kick())
+        };
+        // D'abord les départs : inutile de déplacer quelqu'un qui s'en va.
+        if kick > 0 {
+            self.kick_idle(Duration::from_secs(kick as u64 * 60));
+        }
+        if afk > 0 {
+            self.move_idle(Duration::from_secs(afk as u64 * 60));
+        }
+    }
+
+    /// Personnes inactives depuis `limit`. Celles qui partagent leur écran ou
+    /// en regardent un n'en font jamais partie.
+    fn idle_locked(st: &Inner, limit: Duration) -> Vec<ClientId> {
+        let watching: HashSet<ClientId> = st
+            .clients
+            .values()
+            .filter_map(|c| c.share.as_ref())
+            .flat_map(|s| s.viewers.iter())
+            .filter(|(_, v)| !v.tx.is_closed())
+            .map(|(id, _)| *id)
+            .collect();
+        st.clients
+            .values()
+            .filter(|c| {
+                c.share.is_none() && !watching.contains(&c.info.id) && c.active.elapsed() >= limit
+            })
+            .map(|c| c.info.id)
+            .collect()
+    }
+
+    pub fn kick_idle(&self, limit: Duration) {
+        let mut st = self.lock();
+        let minutes = st.store.idle_kick();
+        let text = format!("inactivité de {minutes} min");
+        for id in Self::idle_locked(&st, limit) {
+            if let Some(c) = st.clients.get_mut(&id) {
+                c.leave_reason = Some(text.clone());
+                // Comme une expulsion : l'application ne revient pas d'elle-même.
+                c.link.close(2, &text);
+            }
         }
     }
 
@@ -3281,28 +3340,11 @@ impl Server {
         let Some(afk) = st.channels.values().find(|c| c.afk).map(|c| c.info.id) else {
             return;
         };
-        let watching: HashSet<ClientId> = st
-            .clients
-            .values()
-            .filter_map(|c| c.share.as_ref())
-            .flat_map(|s| s.viewers.iter())
-            .filter(|(_, v)| !v.tx.is_closed())
-            .map(|(id, _)| *id)
-            .collect();
-        let idle: Vec<ClientId> = st
-            .clients
-            .values()
-            .filter(|c| {
-                c.info.channel != afk
-                    && c.share.is_none()
-                    && !watching.contains(&c.info.id)
-                    && c.active.elapsed() >= limit
-            })
-            .map(|c| c.info.id)
-            .collect();
+        let idle = Self::idle_locked(&st, limit);
         let name = st.channels[&afk].info.name.clone();
         for id in idle {
-            if self.join_locked(&mut st, id, afk, None, true).is_ok()
+            if st.clients.get(&id).is_some_and(|c| c.info.channel != afk)
+                && self.join_locked(&mut st, id, afk, None, true).is_ok()
                 && let Some(c) = st.clients.get(&id)
             {
                 Self::send_to(

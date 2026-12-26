@@ -1029,6 +1029,11 @@ pub static EN: &[(&str, &str)] = &[
     ("Droits des rôles", "Role permissions"),
     ("Déplacer des personnes", "Move people"),
     ("Déplacer les personnes inactives", "Move inactive people"),
+    ("Déconnecter les personnes inactives", "Disconnect inactive people"),
+    ("Elles peuvent revenir quand elles veulent", "They can come back whenever they like"),
+    ("Que faire des personnes qui ne sont plus là", "What to do with people who have left their device"),
+    ("Est inactif qui ne parle pas, n'écrit pas et ne touche ni à son clavier ni à sa souris. Une personne qui partage son écran ou regarde un stream n'est jamais concernée.", "Inactive means not talking, not typing and not touching keyboard or mouse. Someone sharing their screen or watching a stream is never affected."),
+    ("2 heures", "2 hours"),
     ("En kbit/s. 48 convient à la voix, 96 à la musique", "In kbit/s. 48 suits voice, 96 suits music"),
     ("En mettre un", "Set one"),
     ("Entendre un canal en écoute ouverte sans y entrer", "Hear an open channel without joining it"),
@@ -1076,7 +1081,6 @@ pub static EN: &[(&str, &str)] = &[
     ("Ouvert", "Open"),
     ("Ouvert à tous", "Open to everyone"),
     ("Ouvert à tous, ou réservé à certains", "Open to everyone, or for some people only"),
-    ("Où vont les personnes qui ne sont plus là", "Where people go when they are away"),
     ("Parler", "Speak"),
     ("Parler à une seule personne, où qu'elle soit", "Talk to one person, wherever they are"),
     ("Permettre", "Allow"),
@@ -1869,6 +1873,7 @@ pub static EN: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 pub static EN_DYN: &[(&str, &str)] = &[
+    ("inactivité de {} min", "inactive for {} min"),
     ("Tu as été déplacé dans « {} » après {} min d'inactivité.", "You were moved to \"{}\" after {} min of inactivity."),
     ("{} partage son écran : pas de poke pendant un stream", "{} is sharing their screen: no pokes during a stream"),
     ("{} est dans un canal « Ne pas déranger »", "{} is in a \"Do not disturb\" channel"),

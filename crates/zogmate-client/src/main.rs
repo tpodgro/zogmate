@@ -301,6 +301,9 @@ struct ServerView {
     cards: HashMap<u64, zogmate_proto::card::Card>,
     /// Minutes d'inactivité (0 = jamais) et canal où l'on est déplacé.
     afk: (u16, Option<ChannelId>),
+    /// Minutes d'inactivité avant d'être déconnecté (0 = jamais), si le serveur
+    /// connaît ce réglage.
+    idle_kick: Option<u16>,
     /// Le serveur a fini de se décrire.
     described: bool,
     /// Protocole parlé avec ce serveur.
@@ -1290,6 +1293,7 @@ impl App {
                 role_keys: HashMap::new(),
                 channel_rules: HashMap::new(),
                 afk: (0, None),
+                idle_kick: None,
                 profiles: HashMap::new(),
                 looks: None,
                 shapes: HashMap::new(),
@@ -1529,6 +1533,7 @@ impl App {
                 self.textures.remove(&sharer);
             }
             ServerMsg::Afk { minutes, channel } => v.afk = (minutes, channel),
+            ServerMsg::IdleKick(minutes) => v.idle_kick = Some(minutes),
             ServerMsg::Rejected { reason } => toast = Some((reason, true)),
             ServerMsg::ChannelCreated(c) | ServerMsg::ChannelUpdated(c) => {
                 v.channels.insert(c.id, c);

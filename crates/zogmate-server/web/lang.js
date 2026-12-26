@@ -745,7 +745,6 @@ const EN = new Map([
   ["Accès et limites", "Access and limits"],
   ["Mot de passe, places et taille des fichiers", "Password, slots and file size"],
   ["Inactivité", "Inactivity"],
-  ["Où vont les personnes qui ne sont plus là", "Where people go when they are away"],
   ["Personnes", "People"],
   ["Rôles et droits", "Roles and permissions"],
   ["Ce que chaque rôle peut faire", "What each role can do"],
@@ -773,12 +772,15 @@ const EN = new Map([
   ["Mo", "MB"],
   ["illimitée", "unlimited"],
   ["Déplacer les personnes inactives", "Move inactive people"],
+  ["Déconnecter les personnes inactives", "Disconnect inactive people"],
+  ["Elles peuvent revenir quand elles veulent", "They can come back whenever they like"],
+  ["Que faire des personnes qui ne sont plus là", "What to do with people who have left their device"],
+  ["Est inactif qui ne parle pas, n'écrit pas et ne touche ni à son clavier ni à sa souris. Une personne qui partage son écran ou regarde un stream n'est jamais concernée.", "Inactive means not talking, not typing and not touching keyboard or mouse. Someone sharing their screen or watching a stream is never affected."],
   ["Vers le canal de ton choix", "To the channel of your choice"],
   ["Après", "After"],
   ["min d'inactivité", "min of inactivity"],
   ["Nouveau canal « AFK »", "New \"AFK\" channel"],
   ["Vers le canal", "To the channel"],
-  ["Est inactif qui ne parle pas, n'écrit pas et ne touche ni à son clavier ni à sa souris. Une personne qui partage son écran ou regarde un partage n'est jamais déplacée.", "Inactive means not talking, not typing and not touching keyboard or mouse. Someone sharing their screen or watching a share is never moved."],
   ["Nouveau rôle", "New role"],
   ["{} (copie)", "{} (copy)"],
   ["Copie du rôle affiché, à renommer et à régler", "Copy of the role shown, to rename and adjust"],
@@ -1358,6 +1360,7 @@ const EN = new Map([
 ]);
 // Messages du serveur dont une partie change.
 const EN_DYN = [
+  ["inactivité de {} min", "inactive for {} min"],
   ["Tu as été déplacé dans « {} » après {} min d'inactivité.", "You were moved to \"{}\" after {} min of inactivity."],
   ["{} partage son écran : pas de poke pendant un stream", "{} is sharing their screen: no pokes during a stream"],
   ["{} est dans un canal « Ne pas déranger »", "{} is in a \"Do not disturb\" channel"],

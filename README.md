@@ -215,6 +215,9 @@ complémentaires* puis *Exécuter quand même*.
   canal temporaire en est l'administrateur.
 - **Canal AFK** : en option, les personnes inactives y sont déplacées après le
   délai de ton choix (30 minutes par défaut).
+- **Déconnexion des inactifs** : en option, les personnes inactives depuis le
+  délai de ton choix sont déconnectées du serveur, jamais celles qui partagent
+  leur écran ou regardent un stream.
 - **Règles et modération** : règlement à accepter en entrant, rôles (membre,
   modérateur, administrateur), expulsion, bannissement temporaire ou définitif.
   L'administrateur règle tout depuis l'application : nom, accueil, règlement, mot

@@ -243,7 +243,7 @@ impl App {
                 IDLE,
                 icons::RECENT,
                 tr("Inactivité"),
-                tr("Où vont les personnes qui ne sont plus là"),
+                tr("Que faire des personnes qui ne sont plus là"),
             ));
             sections.push((tr("Serveur"), pages));
         }
@@ -393,6 +393,12 @@ impl App {
                     channel: new.afk_channel,
                 });
             }
+            if (new.kick, new.kick_minutes) != (old.kick, old.kick_minutes)
+                && let Some(on) = new.kick
+            {
+                let minutes = if on { new.kick_minutes } else { 0 };
+                self.send(ClientMsg::SetIdleKick(minutes));
+            }
         }
         if new.rights != old.rights {
             let list = new.rights.iter().map(|(k, r)| (*k, *r)).collect();
@@ -523,6 +529,37 @@ impl App {
                     );
                     ui.add_enabled_ui(x.afk, |ui| idle_rows(ui, x));
                 });
+                if let Some(kick) = &mut x.kick {
+                    ui.add_space(12.0);
+                    form::group(ui, "", |ui| {
+                        form::toggle(
+                            ui,
+                            kick,
+                            tr("Déconnecter les personnes inactives"),
+                            tr("Elles peuvent revenir quand elles veulent"),
+                        );
+                        ui.add_enabled_ui(*kick, |ui| {
+                            let times = [
+                                (30, tr("30 minutes")),
+                                (60, tr("1 heure")),
+                                (120, tr("2 heures")),
+                                (240, tr("4 heures")),
+                            ];
+                            // Mêmes choix que plus haut : sans ce nom, un clic
+                            // pourrait se tromper de réglage.
+                            ui.push_id("kick", |ui| {
+                                pick_minutes(ui, &mut x.kick_minutes, &times);
+                            });
+                        });
+                    });
+                }
+                ui.add_space(12.0);
+                form::note(
+                    ui,
+                    tr(
+                        "Est inactif qui ne parle pas, n'écrit pas et ne touche ni à son clavier ni à sa souris. Une personne qui partage son écran ou regarde un stream n'est jamais concernée.",
+                    ),
+                );
             }
             ROLES => self.roles_page(ui, desk),
             STAFF => self.staff_page(ui, v, out),
@@ -791,17 +828,23 @@ struct Asked {
     channel: Option<ChannelId>,
 }
 
+/// Un délai parmi `times`, plus celui déjà réglé s'il n'y est pas.
+fn pick_minutes(ui: &mut egui::Ui, minutes: &mut u16, times: &[(u16, &str)]) {
+    let own = tf!("{} minutes", minutes);
+    let mut times = times.to_vec();
+    if !times.iter().any(|(n, _)| n == minutes) {
+        times.insert(0, (*minutes, own.as_str()));
+    }
+    form::pick(ui, tr("Après"), "", minutes, &times);
+}
+
 fn idle_rows(ui: &mut egui::Ui, x: &mut Extra) {
-    let own = tf!("{} minutes", x.afk_minutes);
-    let mut times = vec![
+    let times = [
         (15, tr("15 minutes")),
         (30, tr("30 minutes")),
         (60, tr("1 heure")),
     ];
-    if !times.iter().any(|(n, _)| *n == x.afk_minutes) {
-        times.insert(0, (x.afk_minutes, own.as_str()));
-    }
-    form::pick(ui, tr("Après"), "", &mut x.afk_minutes, &times);
+    pick_minutes(ui, &mut x.afk_minutes, &times);
     form::row(ui, tr("Vers le canal"), "", 250.0, |ui| {
         let known = x.afk_channel;
         let name = x.channels.iter().find(|(id, _)| Some(*id) == known);

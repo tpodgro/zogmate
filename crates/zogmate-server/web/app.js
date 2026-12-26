@@ -102,7 +102,7 @@ const S = {
   profiles: new Map(), presence: new Map(), abouts: new Map(), rules: '', social: false,
   // Qui regarde chaque partage d'écran.
   viewers: new Map(),
-  customRoles: [], roleKeys: new Map(), channelRules: new Map(), afk: { minutes: 0, channel: null },
+  customRoles: [], roleKeys: new Map(), channelRules: new Map(), afk: { minutes: 0, channel: null }, idleKick: null,
   profile: Object.assign({ set: false, avatar: '', data: '', about: '' }, store.get('profile', {})),
   // Droits par rôle, accès de chaque canal, personnes rendues muettes, équipe.
   rights: new Map(), access: new Map(), muzzled: new Set(), staff: null,
@@ -735,6 +735,7 @@ function onControl(m) {
     case 'Viewers': S.viewers.set(v.sharer, v.viewers); if (v.sharer === S.me) shareWatched(); renderAudience(); renderTree(); break;
     case 'ScreenEnded': if (S.watching === v.sharer) { closeViewer(); toast(tr("Tu n'as plus accès au canal de ce partage.")); } break;
     case 'Afk': S.afk = v; renderInfo(); break;
+    case 'IdleKick': S.idleKick = v; break;
     case 'WhisperTo': whisperReady(v.target || 0); break;
     case 'OpenChannels': S.openChannels = new Set(v.ids); renderTree(); break;
     case 'VoicedShares': {
@@ -1044,7 +1045,7 @@ function onWelcome(v) {
   S.tag = ''; S.banner = null; S.editing = null; S.goto = 0;
   S.profiles = new Map(); S.presence = new Map(); S.abouts = new Map(); S.social = false; S.viewers = new Map(); S.rules = v.rules || ''; S.motd = v.motd || '';
   S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.staff = null;
-  S.looks = null; S.shapes = null; S.skins = new Map(); S.places = null; S.levels = new Map(); S.voiced = null; S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.afk = { minutes: 0, channel: null };
+  S.looks = null; S.shapes = null; S.skins = new Map(); S.places = null; S.levels = new Map(); S.voiced = null; S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.afk = { minutes: 0, channel: null }; S.idleKick = null;
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
   closeCard();
   S.friendRequests = []; S.sentRequests = new Set(); S.talking = new Set(); S.bans = null;
@@ -5055,15 +5056,16 @@ addEventListener('keyup', (e) => {
   letGo();
 });
 addEventListener('blur', () => { keysDown.clear(); letGo(); });
-// Le serveur sait ainsi qui se sert encore de son appareil (canal AFK).
+// Le serveur sait ainsi qui se sert encore de son appareil (canal AFK, déconnexion).
 let activeAt = 0;
-for (const ev of ['pointermove', 'pointerdown', 'keydown', 'wheel']) {
-  addEventListener(ev, () => {
-    if (!S.ws || !S.social || Date.now() - activeAt < 45000) return;
-    activeAt = Date.now();
-    send('Active');
-  }, { capture: true, passive: true });
+function tellActive() {
+  if (!S.ws || !S.social || Date.now() - activeAt < 45000) return;
+  activeAt = Date.now();
+  send('Active');
 }
+for (const ev of ['pointermove', 'pointerdown', 'keydown', 'wheel']) addEventListener(ev, tellActive, { capture: true, passive: true });
+// Regarder un stream Twitch, c'est être là, même sans toucher à rien.
+setInterval(() => { if (twitchPlayers.size) tellActive(); }, 50000);
 for (const id of ['ptt-hint', 'ptt-touch']) {
   $(id).onpointerdown = () => setPtt(true);
   $(id).oncontextmenu = (e) => e.preventDefault();
