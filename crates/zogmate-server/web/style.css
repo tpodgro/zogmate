@@ -378,7 +378,8 @@ label.marks-row { display: flex; flex-direction: row; align-items: center; gap: 
 /* La télécommande : les chaînes, puis combien d'images à la fois. */
 #viewer-remote { position: relative; z-index: 1; flex: none; display: flex; align-items: center; gap: 4px; min-width: 0; padding: 4px 8px; background: var(--rail); } #viewer-remote[hidden] { display: none; }
 #viewer-remote > button, .split { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; color: inherit; }
-.stations { display: flex; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 2px; }
+/* La marge rend visible la flamme des boutons, que le défilement couperait. */
+.stations { display: flex; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; margin: -18px -3px -6px; padding: 18px 5px 6px; }
 .station { flex: none; display: flex; align-items: center; gap: 7px; max-width: 170px; height: 32px; min-height: 0; padding: 0 13px; border: 0; border-radius: 99px; background: var(--raised); color: var(--strong); font-size: 13.5px; font-weight: 400; }
 .station:hover { background: var(--hover); } .station.on { background: var(--accent); color: var(--on-accent); } .station.chosen { box-shadow: 0 0 0 2px var(--strong); }
 .splits { flex: none; display: flex; margin-left: auto; padding-left: 8px; } .split:disabled { opacity: .3; } .split.on { color: var(--accent-text); }
