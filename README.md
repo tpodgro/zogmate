@@ -37,7 +37,7 @@
 - **Rien à acheter.** Toutes les fonctions sont incluses. Seules certaines tenues de
   ta flamme se débloquent, avec des Sparks gagnés en parlant avec tes amis.
   C'est facultatif, et rien n'est envoyé tant que tu ne les actives pas.
-- **Très léger.** 8 Mo de mémoire pour un serveur de six personnes, voix et
+- **Très léger.** 13 Mo de mémoire pour un serveur de six personnes, voix et
   partage d'écran compris.
 
 | Ton serveur | Partage d'écran | Depuis un navigateur |
@@ -617,7 +617,7 @@ Clic droit sur un utilisateur ou un canal pour agir.
 
 | | |
 |---|---|
-| Serveur, 6 personnes dont 2 navigateurs, voix + partage d'écran | **8 Mo de RAM**, CPU négligeable |
+| Serveur, 6 personnes dont 2 navigateurs, voix + partage d'écran | **13 Mo de RAM**, CPU négligeable |
 | Cœur du client (voix + réseau, sans fenêtre) | 7 à 10 Mo |
 
 Le serveur ne décode jamais l'audio ni l'image : il relaie des paquets.
