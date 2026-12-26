@@ -111,10 +111,10 @@ complémentaires* puis *Exécuter quand même*.
 - **Même volume pour tout le monde** : ceux qui sont trop forts baissent, ceux
   qu'on entend mal remontent, peu à peu et sans suivre chaque mot. À couper dans
   Réglages, « Voix et micro ».
-- **Chuchoter** : une touche, ou deux ensemble, par personne (clic droit, « Touche
-  pour chuchoter… », ou Réglages, « Voix et micro »). Tant que tu la tiens, seule
-  cette personne t'entend, même dans un autre canal. Une autre touche répond à la
-  dernière personne qui t'a chuchoté.
+- **Chuchoter** : une à trois touches ensemble par personne, pour autant de personnes
+  que tu veux (clic droit, « Touche pour chuchoter… », ou Réglages, « Raccourcis »).
+  Tant que tu les tiens, seule cette personne t'entend, même dans un autre canal. Une
+  autre touche répond à la dernière personne qui t'a chuchoté.
 - **Écoute ouverte** : un canal marqué « Écoute ouverte » s'écoute depuis un
   autre canal, sans le rejoindre ni y être entendu (pratique pendant un stream).
 - **Reconnexion** : si le serveur redémarre ou si la connexion tombe,
@@ -300,8 +300,8 @@ complémentaires* puis *Exécuter quand même*.
   viewers qui est dans ton canal et qui parle, même si l'overlay est éteint chez
   toi. Le lien et le style sont dans Réglages, « Overlay », « Intégration dans OBS ».
 - **Raccourcis clavier** (Réglages, « Raccourcis ») : couper le micro ou le son,
-  partager l'écran, régler le volume, afficher ou réduire la fenêtre. Une touche ou
-  deux ensemble, même en jeu sous Windows.
+  partager l'écran, régler le volume, afficher ou réduire la fenêtre. Une à trois
+  touches ensemble, même en jeu sous Windows.
 - **Près de l'horloge** (Windows) : la croix ne ferme pas Zogmate, elle le range à
   côté de l'horloge, et ta voix ou ton serveur restent en marche. Un clic sur
   l'icône le rouvre, un clic droit permet de chercher une mise à jour ou de quitter.

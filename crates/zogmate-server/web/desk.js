@@ -953,16 +953,17 @@ const PREF_PAGES = {
   },
   keys(box) {
     const taken = () => { toast(tr('Cette touche sert déjà à parler : choisis-en une autre.'), { error: true }); drawDesk(true); };
-    deskNote(box, tr('Une touche, ou deux ensemble. Clique dans la case, puis appuie. Retour arrière pour aucune.'));
+    deskNote(box, tr('Une à trois touches ensemble. Clique dans la case, puis appuie. Retour arrière pour aucune.'));
     const g = deskGroup(box);
     for (const [name, label] of SHORTCUTS) {
-      const input = comboInput(S.shortcuts[name], () => { if (usesTalkKey(input.combo)) return taken(); saveShortcut(name, input.combo); drawDesk(true); });
+      const input = comboInput(S.shortcuts[name], () => { if (usesTalkKey(input.combo)) return taken(); if (heldByOther(input.combo)) return drawDesk(true); saveShortcut(name, input.combo); drawDesk(true); });
       input.placeholder = tr('aucune'); input.setAttribute('aria-label', label);
       deskRow(g, label, '', input);
     }
     const w = deskGroup(box, tr('Chuchoter'));
     const reply = comboInput(S.settings.replyKey, () => {
       if (usesTalkKey(reply.combo)) return taken();
+      if (heldByOther(reply.combo)) return drawDesk(true);
       if (reply.combo) saveWhisperKey('', reply.combo);
       setPref('replyKey', reply.combo); drawDesk(true);
     });
