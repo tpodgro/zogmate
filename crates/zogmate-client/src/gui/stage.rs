@@ -109,6 +109,10 @@ pub struct Stage {
     pub sharing: Option<Sharing>,
     /// Ce qui le remplacera dès que la nouvelle source sera ouverte.
     pub next_sharing: Option<Sharing>,
+    /// Mon partage, coupé avec la connexion : il reprendra avec elle.
+    pub interrupted: Option<super::resume::Interrupted>,
+    /// Ceux que je regardais quand leur connexion ou la mienne a coupé.
+    pub missed: Vec<(String, std::time::Instant)>,
     /// Partage affiché en plein écran.
     pub(super) fullscreen: Option<ClientId>,
     /// Partages agrandis à la molette.
@@ -167,6 +171,8 @@ impl Default for Stage {
             picker: None,
             sharing: None,
             next_sharing: None,
+            interrupted: None,
+            missed: Vec::new(),
             fullscreen: None,
             zooms: HashMap::new(),
             hidden_cameras: HashSet::new(),

@@ -104,6 +104,8 @@ pub enum Event {
     ShareChangeFailed(String),
     ShareStopped {
         error: Option<String>,
+        /// C'est la connexion qui a coupé : il reprendra avec elle.
+        lost: bool,
     },
     /// Le son du partage n'a pas pu démarrer (l'image continue).
     ShareSoundFailed(String),
@@ -433,9 +435,13 @@ async fn run(
         let conn = conn.clone();
         let ctx = ctx.clone();
         let controls = controls.clone();
+        let link = out_tx.clone();
+        let unread: Unread = Arc::default();
         tokio::spawn(async move {
             while let Ok(stream) = conn.accept_uni().await {
-                tokio::spawn(watch_stream(stream, ctx.clone(), controls.clone()));
+                let (ctx, controls) = (ctx.clone(), controls.clone());
+                let (link, unread) = (link.clone(), unread.clone());
+                tokio::spawn(watch_stream(stream, ctx, controls, link, unread));
             }
         });
     }
@@ -519,7 +525,8 @@ async fn run(
                     let (conn, ctx) = (conn.clone(), ctx.clone());
                     tokio::spawn(async move {
                         let error = share_screen(&conn, &ctx, opts, stop, change).await.err().map(|e| format!("{e:#}"));
-                        ctx.emit(Event::ShareStopped { error });
+                        let lost = conn.close_reason().is_some();
+                        ctx.emit(Event::ShareStopped { error, lost });
                     });
                 }
                 Some(Command::StopShare) => {
@@ -808,8 +815,11 @@ async fn share_screen(
     // tous ceux qui regardent lisent le H.264.
     let force_key = Arc::new(AtomicBool::new(true));
     let video = Arc::new(AtomicBool::new(false));
+    // Le serveur a mis fin au partage : ni celui qui partage, ni une panne d'ici.
+    let ended = Arc::new(AtomicBool::new(false));
     {
         let (force_key, video, stop) = (force_key.clone(), video.clone(), stop.clone());
+        let ended = ended.clone();
         tokio::spawn(async move {
             loop {
                 match read_msg::<StreamResponse>(&mut recv).await {
@@ -820,6 +830,9 @@ async fn share_screen(
                     Ok(Some(_)) => {}
                     // Flux fermé par le serveur (changement de canal, etc.).
                     _ => {
+                        if !stop.load(Ordering::Relaxed) {
+                            ended.store(true, Ordering::Relaxed);
+                        }
                         stop.store(true, Ordering::Relaxed);
                         break;
                     }
@@ -859,6 +872,8 @@ async fn share_screen(
                 sound.follow(&opts, &sound_conn, &events);
                 encoder.set_camera(open_camera(&opts, &events));
                 let mut camera_ok = opts.camera.is_some();
+                // Depuis quand aucune image n'a pu être préparée.
+                let mut failing: Option<Instant> = None;
                 // Nouvelle source, ouverte pendant que l'ancienne continue.
                 let mut next = None;
                 while !capture_stop.load(Ordering::Relaxed) {
@@ -871,7 +886,7 @@ async fn share_screen(
                     }
                     let mut first = None;
                     if let Some((o, rx)) = next.take() {
-                        match rx.try_recv() {
+                        match rx.frames.try_recv() {
                             // On ne bascule qu'avec une image en main.
                             Ok(Ok(frame)) => {
                                 opts = o;
@@ -897,7 +912,7 @@ async fn share_screen(
                     }
                     let received = match first {
                         Some(frame) => Ok(Ok(frame)),
-                        None => captured.recv_timeout(Duration::from_millis(200)),
+                        None => captured.frames.recv_timeout(Duration::from_millis(200)),
                     };
                     let frame = match received {
                         Ok(Ok(frame)) => frame,
@@ -908,7 +923,12 @@ async fn share_screen(
                         }
                         Ok(Err(e)) => return Err(e),
                         Err(RecvTimeoutError::Timeout) => continue,
-                        Err(RecvTimeoutError::Disconnected) => break,
+                        Err(RecvTimeoutError::Disconnected) => {
+                            if capture_stop.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            bail!("capture interrompue");
+                        }
                     };
                     // Image clé sur demande et, en JPEG, toutes les 10 s.
                     let requested = force_key.swap(false, Ordering::Relaxed);
@@ -934,7 +954,25 @@ async fn share_screen(
                     }
                     let stale = old_way && last_key.elapsed() > Duration::from_secs(10);
                     let key = requested || sharpen || stale;
-                    let encoded = encoder.encode(frame, key)?;
+                    let encoded = match encoder.encode(frame, key) {
+                        Ok(encoded) => {
+                            failing = None;
+                            encoded
+                        }
+                        // Une image ratée n'arrête pas le partage : la suivante
+                        // repart complète.
+                        Err(e) => {
+                            let since = *failing.get_or_insert_with(|| {
+                                tracing::warn!("image du partage ratée : {e:#}");
+                                Instant::now()
+                            });
+                            if since.elapsed() > GIVE_UP {
+                                return Err(e);
+                            }
+                            force_key.store(true, Ordering::Relaxed);
+                            continue;
+                        }
+                    };
                     stale_preview |= encoded.is_some();
                     // Aperçu local : fluide sans peser, et rien du tout s'il est masqué.
                     if stale_preview
@@ -943,8 +981,10 @@ async fn share_screen(
                     {
                         last_preview = Some(Instant::now());
                         stale_preview = false;
-                        if let Ok(mut view) = preview.lock() {
-                            encoder.preview_into(&mut view, PREVIEW_WIDTH)?;
+                        if let Ok(mut view) = preview.lock()
+                            && let Err(e) = encoder.preview_into(&mut view, PREVIEW_WIDTH)
+                        {
+                            tracing::debug!("aperçu du partage : {e:#}");
                         }
                         notify();
                     }
@@ -983,6 +1023,9 @@ async fn share_screen(
         match item {
             Ok(bytes) => {
                 if send.write_all(&bytes).await.is_err() {
+                    if !stop.load(Ordering::Relaxed) {
+                        ended.store(true, Ordering::Relaxed);
+                    }
                     break;
                 }
             }
@@ -996,6 +1039,10 @@ async fn share_screen(
     drop(frame_rx);
     let _ = send.finish();
     let _ = tokio::task::spawn_blocking(move || thread.join()).await;
+    // Connexion perdue : l'interface s'en occupe, et reprendra le partage.
+    if result.is_ok() && ended.load(Ordering::Relaxed) && conn.close_reason().is_none() {
+        bail!("le serveur y a mis fin");
+    }
     result
 }
 
@@ -1014,17 +1061,31 @@ fn open_camera(
     }
 }
 
+/// Sans une seule image préparée pendant ce temps, le partage s'arrête.
+const GIVE_UP: Duration = Duration::from_secs(10);
+/// Entre deux essais de capture après un échec.
+const RETRY: Duration = Duration::from_millis(250);
+
+/// Images d'une source. La capture s'arrête quand on lâche cette valeur.
+struct Captured {
+    frames: std::sync::mpsc::Receiver<Result<screen::Frame>>,
+    _wanted: Arc<()>,
+}
+
 /// Capture dans son propre thread : une image se prépare pendant que la
 /// précédente s'encode. Si l'encodage ou l'envoi ne suit pas, la capture attend.
 fn capture_frames(
     source: screen::Source,
     interval: Duration,
     stop: Arc<AtomicBool>,
-) -> Result<std::sync::mpsc::Receiver<Result<screen::Frame>>> {
-    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+) -> Result<Captured> {
+    let (tx, frames) = std::sync::mpsc::sync_channel(1);
+    let wanted = Arc::new(());
+    let still = Arc::downgrade(&wanted);
     std::thread::Builder::new()
         .name("zog-capture".into())
         .spawn(move || {
+            screen::stay_awake();
             let mut capturer = match screen::Capturer::new(source) {
                 Ok(capturer) => capturer,
                 Err(e) => {
@@ -1033,29 +1094,90 @@ fn capture_frames(
                 }
             };
             let mut next = Instant::now();
+            let mut started = false;
             while !stop.load(Ordering::Relaxed) {
-                let frame = capturer.frame();
+                let mut frame = capturer.frame();
+                // Une source qui marchait et ne répond plus revient presque
+                // toujours : session verrouillée, demande d'administrateur,
+                // jeu qui change de définition.
+                if started && let Err(e) = frame {
+                    let patience = capturer.patience();
+                    let wanted = || !stop.load(Ordering::Relaxed) && still.strong_count() > 0;
+                    let again = || {
+                        capturer.reopen()?;
+                        capturer.frame()
+                    };
+                    match keep_trying(e, patience, wanted, again) {
+                        Some(result) => frame = result,
+                        None => return,
+                    }
+                }
                 let failed = frame.is_err();
                 if tx.send(frame).is_err() || failed {
                     return;
                 }
+                started = true;
                 // Cadence régulière, sans chercher à rattraper un retard.
                 next = (next + interval).max(Instant::now());
                 std::thread::sleep(next - Instant::now());
             }
         })?;
-    Ok(rx)
+    Ok(Captured {
+        frames,
+        _wanted: wanted,
+    })
 }
 
-async fn watch_stream(mut stream: quinn::RecvStream, ctx: Ctx, controls: Arc<Controls>) {
+/// Réessaie après l'échec `first`, jusqu'à une image, la disparition de la
+/// source, ou la fin de `patience`. `None` : plus personne n'attend la suite.
+fn keep_trying<T>(
+    first: anyhow::Error,
+    patience: Option<Duration>,
+    wanted: impl Fn() -> bool,
+    mut again: impl FnMut() -> Result<T>,
+) -> Option<Result<T>> {
+    let since = Instant::now();
+    let mut error = first;
+    if !error.is::<screen::Gone>() {
+        tracing::warn!("capture en pause : {error:#}");
+    }
+    while !error.is::<screen::Gone>() && patience.is_none_or(|p| since.elapsed() < p) {
+        std::thread::sleep(RETRY);
+        if !wanted() {
+            return None;
+        }
+        match again() {
+            Ok(got) => {
+                tracing::info!("capture reprise après {:?}", since.elapsed());
+                return Some(Ok(got));
+            }
+            Err(e) => error = e,
+        }
+    }
+    Some(Err(error))
+}
+
+/// Partages dont une image n'a pas pu être lue, et combien de fois.
+type Unread = Arc<Mutex<HashMap<ClientId, u32>>>;
+/// Après autant d'échecs, on demande des images en JPEG…
+const UNREAD_JPEG: u32 = 3;
+/// … puis on renonce à ce partage.
+const UNREAD_MAX: u32 = 6;
+
+async fn watch_stream(
+    mut stream: quinn::RecvStream,
+    ctx: Ctx,
+    controls: Arc<Controls>,
+    link: mpsc::UnboundedSender<ClientMsg>,
+    unread: Unread,
+) {
     let Ok(Some(ScreenStreamHeader { sharer })) = read_msg::<ScreenStreamHeader>(&mut stream).await
     else {
         return;
     };
-    ctx.screens
-        .lock()
-        .unwrap()
-        .insert(sharer, ScreenView::default());
+    // La dernière image reste affichée si ce flux en remplace un autre.
+    ctx.screens.lock().unwrap().entry(sharer).or_default();
+    let began = Instant::now();
     let tape = controls.clips.start(sharer);
     let mut reader = None;
     while let Ok(Some((raw, key))) = read_screen_frame_raw(&mut stream).await {
@@ -1074,8 +1196,40 @@ async fn watch_stream(mut stream: quinn::RecvStream, ctx: Ctx, controls: Arc<Con
             (decoded, reader)
         })
         .await;
-        let Ok((Ok(decoded), kept)) = decoded else {
-            break;
+        let (decoded, kept) = match decoded {
+            Ok((Ok(decoded), kept)) => (decoded, kept),
+            // Image illisible : on redemande le partage depuis une image
+            // complète, plutôt que de le fermer.
+            failed => {
+                if let Ok((Err(e), _)) = failed {
+                    tracing::warn!("image d'un partage illisible : {e:#}");
+                }
+                let times = {
+                    let mut unread = unread.lock().unwrap();
+                    let n = unread.entry(sharer).or_default();
+                    if began.elapsed() > Duration::from_secs(60) {
+                        *n = 0;
+                    }
+                    *n += 1;
+                    *n
+                };
+                if times > UNREAD_MAX {
+                    break;
+                }
+                tokio::time::sleep(RETRY).await;
+                if !ctx.screens.lock().unwrap().contains_key(&sharer) {
+                    break;
+                }
+                if times == UNREAD_JPEG {
+                    let _ = link.send(ClientMsg::CanH264(false));
+                }
+                let watch = ClientMsg::ScreenWatch {
+                    client: sharer,
+                    watch: true,
+                };
+                let _ = link.send(watch);
+                return;
+            }
         };
         reader = kept;
         let Some(decoded) = decoded else { continue };
@@ -1091,4 +1245,38 @@ async fn watch_stream(mut stream: quinn::RecvStream, ctx: Ctx, controls: Arc<Con
     controls.clips.end(sharer, &tape);
     ctx.screens.lock().unwrap().remove(&sharer);
     ctx.emit(Event::ScreenEnded { sharer });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failing_capture_waits_for_the_source() {
+        let failed = || anyhow!("accès refusé");
+        // Elle revient au troisième essai.
+        let mut left = 3;
+        let got = keep_trying(
+            failed(),
+            None,
+            || true,
+            || {
+                left -= 1;
+                if left == 0 { Ok(7) } else { Err(failed()) }
+            },
+        );
+        assert_eq!(got.unwrap().unwrap(), 7);
+        // Une fenêtre fermée ne reviendra pas.
+        let gone = capture_frames(
+            Source::Window(u64::MAX),
+            Duration::from_millis(50),
+            Arc::default(),
+        );
+        assert!(gone.unwrap().frames.recv().unwrap().is_err());
+        // Le partage s'est arrêté pendant l'attente, ou l'attente a trop duré.
+        assert!(keep_trying::<()>(failed(), None, || false, || Err(failed())).is_none());
+        let patience = Some(Duration::from_millis(300));
+        let over = keep_trying::<()>(failed(), patience, || true, || Err(failed()));
+        assert!(over.unwrap().is_err());
+    }
 }

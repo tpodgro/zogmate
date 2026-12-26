@@ -423,7 +423,7 @@ fn screen_share() {
     }));
     wait(&alice.s, "changement refusé", |ev| match ev {
         Event::ShareChangeFailed(_) => Some(()),
-        Event::ShareStopped { error } => panic!("partage coupé : {error:?}"),
+        Event::ShareStopped { error, .. } => panic!("partage coupé : {error:?}"),
         _ => None,
     });
 
@@ -436,7 +436,7 @@ fn screen_share() {
     }));
     wait(&alice.s, "changement fait", |ev| match ev {
         Event::ShareChanged(Source::Pattern) => Some(()),
-        Event::ShareStopped { error } => panic!("partage coupé : {error:?}"),
+        Event::ShareStopped { error, .. } => panic!("partage coupé : {error:?}"),
         _ => None,
     });
     let start = Instant::now();
@@ -454,12 +454,42 @@ fn screen_share() {
         std::thread::sleep(Duration::from_millis(20));
     }
 
+    // Une image illisible ne ferme pas le partage chez celui qui regarde :
+    // elle est redemandée.
+    let bad = zogmate_proto::encode_screen_frame(
+        &zogmate_proto::ScreenFrame {
+            width: 320,
+            height: 180,
+            rects: vec![zogmate_proto::ScreenRect {
+                x: 0,
+                y: 0,
+                w: 320,
+                h: 180,
+                jpeg: b"pas une image".to_vec(),
+            }],
+        },
+        true,
+        false,
+        None,
+    )
+    .unwrap();
+    // Le premier partage du serveur porte le numéro 1.
+    srv.server.screen_frame(alice.me, 1, bad, true);
+    std::thread::sleep(Duration::from_millis(1500));
+    while let Ok(ev) = bob.s.events.try_recv() {
+        assert!(!matches!(ev, Event::ScreenEnded { .. }), "partage fermé");
+    }
+    let version = || bob.s.screens.lock().unwrap()[&alice.me].version;
+    let before = version();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(version() > before, "Bob ne reçoit plus d'image");
+
     alice.s.send(Command::StopShare);
     wait(&bob.s, "fin du partage", |ev| {
         matches!(ev, Event::ScreenEnded { .. }).then_some(())
     });
     wait(&alice.s, "arrêt confirmé", |ev| match ev {
-        Event::ShareStopped { error } => {
+        Event::ShareStopped { error, .. } => {
             let _: () = assert!(error.is_none(), "{error:?}");
             Some(())
         }
@@ -551,7 +581,7 @@ fn share_disabled_for_members() {
         ..Default::default()
     }));
     let err = wait(&alice.s, "refus", |ev| match ev {
-        Event::ShareStopped { error } => error,
+        Event::ShareStopped { error, .. } => error,
         _ => None,
     });
     assert!(err.contains("ne permet pas de partager"), "{err}");
@@ -4218,6 +4248,9 @@ fn shares_use_video_when_everyone_can_read_it() {
     until(&bob, false);
     carol.s.send(Command::Unwatch(alice.me));
     until(&bob, true);
+    // Un lecteur qui lâche en cours de route reçoit aussitôt du JPEG.
+    bob.s.msg(ClientMsg::CanH264(false));
+    until(&bob, false);
 }
 
 /// Un clip garde les derniers instants d'un partage : l'image, son son et la voix

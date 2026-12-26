@@ -512,6 +512,7 @@ const RETRY_DELAYS = [1000, 2000, 4000, 8000, 15000, 30000], RETRY_FOR = 15 * 60
 function lost() {
   S.ws = null; S.canShare = false;
   if (share) share.live = false;
+  missedShare();
   if ($('app').hidden || !S.login) return leave(tr('Connexion au serveur perdue.'));
   const me = S.clients.get(S.me);
   const channel = me && S.channels.get(me.channel);
@@ -539,7 +540,7 @@ function leave(reason) {
   if (S.resume) { clearTimeout(S.resume.timer); S.resume = null; }
   if (S.ws) { try { S.ws.close(); } catch { /* déjà fermé */ } }
   S.ws = null; S.canShare = false;
-  stopShare(); stopMic();
+  stopShare(); stopMic(); missed = null;
   for (const id of [...peers.keys()]) dropPeer(id);
   closeViewer();
   closeMenu(); closeCard();
@@ -781,6 +782,7 @@ function onControl(m) {
     case 'ClientLeft': {
       keep.live.delete(v.id);
       const c = S.clients.get(v.id);
+      if (S.watching === v.id) missedShare();
       S.clients.delete(v.id);
       if (c) {
         if (c.channel === myChannel() && v.id !== S.me) { beep('leave'); sys(here(), tr`${c.nickname} est parti (${td(v.reason)})`); }
@@ -5783,6 +5785,22 @@ function watch(id) {
   applyVolumes();
   renderTree();
 }
+
+// La connexion de celui que je regardais a coupé, ou la mienne : son partage
+// se rouvre s'il revient dans les deux minutes.
+let missed = null;
+function missedShare() {
+  const c = S.watching && S.clients.get(S.watching);
+  if (!c) return;
+  missed = { identity: c.identity, until: Date.now() + 120000 };
+  closeViewer();
+}
+setInterval(() => {
+  if (!missed || !S.ws || S.resume) return;
+  if (S.watching || Date.now() > missed.until) { missed = null; return; }
+  const c = [...S.clients.values()].find((u) => u.identity === missed.identity && u.sharing && u.id !== S.me && mayWatch(u.channel));
+  if (c) { missed = null; watch(c.id); }
+}, 1000);
 
 // Dans mon canal, chacun sait que sa voix part avec le partage de quelqu'un.
 // Mon partage emporte les voix de mon canal, sauf si je l'ai refusé.

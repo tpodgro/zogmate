@@ -3527,8 +3527,19 @@ impl Server {
 
     /// L'application de `id` sait lire les partages en H.264, ou non.
     pub fn set_h264(&self, id: ClientId, can: bool) {
-        if let Some(c) = self.lock().clients.get_mut(&id) {
+        let mut st = self.lock();
+        if let Some(c) = st.clients.get_mut(&id) {
             c.h264 = can;
+        }
+        // Y compris pour ce qu'il regarde déjà : un lecteur qui vient de
+        // lâcher attend des images en JPEG.
+        for share in st.clients.values_mut().filter_map(|c| c.share.as_mut()) {
+            if let Some(v) = share.viewers.get_mut(&id) {
+                v.h264 = can;
+                v.synced = false;
+                share.choose_codec();
+                share.request_keyframe();
+            }
         }
     }
 
