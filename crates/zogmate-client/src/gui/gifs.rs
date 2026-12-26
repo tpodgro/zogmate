@@ -171,7 +171,7 @@ fn tile(ui: &mut egui::Ui, image: Option<&Picture>, busy: bool) -> egui::Respons
         ui.painter()
             .rect_filled(rect, 6.0, Color32::from_black_alpha(140));
         let spot = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(24.0));
-        egui::Spinner::new().paint_at(ui, spot);
+        look::waiting_at(ui, spot.expand(4.0));
     } else if r.hovered() {
         let line = egui::Stroke::new(2.0_f32, p.accent);
         ui.painter()

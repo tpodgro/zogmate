@@ -317,12 +317,6 @@ impl App {
                 let state = offer.state.lock().unwrap().clone();
                 let left = OFFER_TIME.saturating_sub(offer.started.elapsed());
                 match state {
-                    OfferState::Publishing => {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            ui.label(tr("Préparation du code…"));
-                        });
-                    }
                     OfferState::Failed(e) => {
                         ui.label(
                             RichText::new(tf!("Appairage impossible : {}", super::i18n::te(e)))
@@ -335,7 +329,9 @@ impl App {
                     OfferState::Ready if left.is_zero() => {
                         ui.label(RichText::new(tr("Ce code a expiré.")).color(p.dim));
                     }
-                    OfferState::Ready => {
+                    // Le code s'affiche tout de suite : le dépôt se termine
+                    // pendant qu'on le recopie sur l'autre appareil.
+                    OfferState::Publishing | OfferState::Ready => {
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new(&offer.code)
@@ -343,10 +339,18 @@ impl App {
                                     .size(22.0)
                                     .color(p.strong),
                             );
-                            if Btn::plain(tr("Copier")).small().show(ui) {
+                            if Btn::plain(tr("Copier")).small().copies().show(ui) {
                                 ui.ctx().copy_text(offer.code.clone());
                             }
                         });
+                        if state == OfferState::Publishing {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label(tr(
+                                    "Envoi du compte en cours : tu peux déjà recopier le code.",
+                                ));
+                            });
+                        }
                         ui.label(dim(&tf!(
                             "Valable encore {} min {} s, pour un seul appairage. Ne le donne à \
                              personne : il donne accès à ton compte.",

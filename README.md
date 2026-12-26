@@ -792,7 +792,8 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   pas signé ; GitHub affiche l'empreinte SHA-256 de
   chaque fichier sur la page des versions.
 - Toute contribution extérieure est relue avant d'être fusionnée.
-- Aucune télémétrie. Détail dans [PRIVACY.md](PRIVACY.md).
+- Aucune statistique d'usage. Pour compter tes Sparks, que tu peux refuser, l'application
+  envoie seulement ce que décrit [PRIVACY.md](PRIVACY.md).
 
 ## Licence
 
@@ -809,6 +810,17 @@ recherche de GIF utilise l'API de GIPHY (« Powered by GIPHY »).
 Les icônes de l'interface viennent de
 [Material Symbols](https://github.com/google/material-design-icons) (Google,
 Apache 2.0) ; `tools/gen-icons.py` les assemble.
+
+Les voix qui annoncent les évènements sont des voix de synthèse, faites avec
+[Pocket TTS](https://github.com/kyutai-labs/pocket-tts) de Kyutai (code MIT,
+modèle CC-BY 4.0) et ses [voix](https://huggingface.co/kyutai/tts-voices) :
+Estelle et Alex (Kyutai, CC0) ; Robin, Sacha, Camille, Louise, Manon, Juliette et
+Charlie ([CML-TTS](https://openslr.org/146/), CC-BY 4.0, modifiées, prénoms
+inventés) ; Stuart et Peter ([Voice-Zero](https://github.com/OwenTyme/voice-zero),
+CC0) ; Alba (Alba MacKenna, CC-BY 4.0, modifiée) ; Anna, Paul, Vera, Éponine,
+Fantine, Jane, George et Michael
+([VCTK](https://datashare.ed.ac.uk/handle/10283/3443), université d'Édimbourg,
+CC-BY 4.0, modifiées). `tools/gen-voix.py` les fabrique.
 
 Le site utilise la police [Rubik](https://github.com/googlefonts/rubik) (SIL Open
 Font License 1.1, texte dans `docs/fonts/LICENSE`).

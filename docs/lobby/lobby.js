@@ -621,9 +621,11 @@ function naturalPlace(id) {
   const i = rooms.findIndex((c) => c.id === id);
   return i <= 0 ? 1 : [8, 5, 6, 3, 2, 9, 7, 10, 4][(i - 1) % 9];
 }
+// Le lieu de ce canal s'impose-t-il à tout le monde ?
+const placeLocked = (id) => !!S.lockedPlaces?.has(id);
 function placeOf(id) {
   const own = S.settings.lobbyPlace || 0;
-  if (own >= 1 && own <= PLACES.length) return own;
+  if (own >= 1 && own <= PLACES.length && !placeLocked(id)) return own;
   return (S.places && S.places.get(id)) || naturalPlace(id);
 }
 function lobbyHour() {
@@ -751,7 +753,8 @@ function paintJourney(g, now, j, w, h) {
 // --- L'écran du lieu -----------------------------------------------------------------
 // Un meuble de l'endroit : un cadre de sa matière, deux pieds qui passent
 // derrière le banc, et la lumière de l'image autour. Mêmes règles que `stand.rs`.
-const FRAME = 8, SCREEN_SIZE = 0.7, SMALLEST = 0.35, NARROWEST = 240;
+// `ROUND` : arrondi de l'image (`#viewer.inscene`) ; le cadre tourne autour du même centre.
+const FRAME = 8, ROUND = 10, SCREEN_SIZE = 0.7, SMALLEST = 0.35, NARROWEST = 240;
 const FRAMES = [['#7a5238'], ['#343842'], ['#c99a5a'], ['#91603a'], ['#74502f'], ['#241a3d', '#ff4fa3'], ['#b06a40'], ['#b23a2c'], ['#805c38'], ['#cdd6e2', '#6fe3ff']];
 const FRONT_OF = [0.1, 0.28, 0.8, 0.36];
 const inked = (color, by) => `rgb(${channels(color).map((v, i) => Math.round(clamp(v * by[i], 0, 255))).join(' ')})`;
@@ -813,20 +816,20 @@ function paintLeg(g, view, r, x, place, night) {
 function paintStand(g, view, r, place, night, light, on) {
   for (const side of [-0.33, 0.33]) paintLeg(g, view, r, r.x + r.w * (0.5 + side), place, night);
   const [color, neon] = FRAMES[place - 1], by = ambient(night, 1), box = (grow, round, h = 0) => { g.beginPath(); g.roundRect(r.x - grow, r.y - grow, r.w + grow * 2, r.h + grow * 2 - h, round); };
-  const shade = (blur, y, tint, times = 1) => { g.save(); g.shadowColor = tint; g.shadowBlur = blur * lobby.ratio; g.shadowOffsetY = y * lobby.ratio; g.fillStyle = inked(color, by.map((v) => v * 0.55)); box(FRAME, 16); for (let i = 0; i < times; i++) g.fill(); g.restore(); };
-  if (on > 0.01) glow(g, r.x + r.w / 2, r.y + r.h / 2, r.w * 0.82, r.h * 0.95, light, (0.22 + 0.3 * night) * on);
+  const shade = (blur, y, tint, times = 1) => { g.save(); g.shadowColor = tint; g.shadowBlur = blur * lobby.ratio; g.shadowOffsetY = y * lobby.ratio; g.fillStyle = inked(color, by.map((v) => v * 0.55)); box(FRAME, ROUND + FRAME); for (let i = 0; i < times; i++) g.fill(); g.restore(); };
+  if (on > 0.01) {
+    glow(g, r.x + r.w / 2, r.y + r.h / 2, r.w * 0.82, r.h * 0.95, light, (0.22 + 0.3 * night) * on);
+    // Ce que l'image éclaire : le banc devant elle, puis le tapis. Le cadre se
+    // pose dessus : une lumière coupée net ferait un trait dans le décor.
+    const x = r.x + r.w / 2, y = r.y + r.h + FRAME, k = on * (0.1 + 0.22 * night);
+    glow(g, x, y + view.width * 0.03, r.w * 0.8, view.width * 0.07, light, k);
+    glow(g, x, y + view.width * 0.13, r.w * 0.6, view.width * 0.08, light, k * 0.7);
+  }
   shade(18, 7, 'rgb(0 0 0 / .5)');
   if (neon) shade(16, 0, neon);
-  g.fillStyle = inked(color, by); box(FRAME, 16, 2.5); g.fill();
-  if (neon) { g.strokeStyle = neon; g.lineWidth = 1.5; box(FRAME - 2.5, 14, 2.5); g.stroke(); }
-  g.fillStyle = '#09090c'; box(2.5, 12); g.fill();
-  if (on <= 0.01) return;
-  // Ce que l'image éclaire : le banc devant elle, puis le tapis.
-  const x = r.x + r.w / 2, y = r.y + r.h + FRAME, k = on * (0.1 + 0.22 * night);
-  g.save(); g.beginPath(); g.rect(0, y, lobby.w, lobby.h); g.clip();
-  glow(g, x, y + view.width * 0.03, r.w * 0.8, view.width * 0.07, light, k);
-  glow(g, x, y + view.width * 0.13, r.w * 0.6, view.width * 0.08, light, k * 0.7);
-  g.restore();
+  g.fillStyle = inked(color, by); box(FRAME, ROUND + FRAME, 2.5); g.fill();
+  if (neon) { g.strokeStyle = neon; g.lineWidth = 1.5; box(FRAME - 2.5, ROUND + FRAME - 2.5, 2.5); g.stroke(); }
+  g.fillStyle = '#09090c'; box(2, ROUND + 2); g.fill();
 }
 
 // --- Peinture ------------------------------------------------------------------------
@@ -1021,7 +1024,7 @@ function namePlate(g, box, x, y, name, mood, talking, muzzled, level, t, show) {
 
 // --- La scène ---------------------------------------------------------------------------
 const lobby = {
-  people: new Map(), channel: 0, fire: 0.35, quiet: 0, heard: 0, heardAt: 0, last: 0, stale: true, ground: null, before: null, beforeAt: 0, key: '', spots: new Map(), up: 0, place: 0, grown: 0, size: SCREEN_SIZE, full: 0, whole: false, facing: false, front: null, look: [0, 0], turn: { at: [0, 0], from: null }, pointer: null, extras: {}, around: {}, wasAround: null, screen: null, tones: null, w: 0, h: 0, drawn: 0,
+  people: new Map(), channel: 0, fire: 0.35, quiet: 0, heard: 0, heardAt: 0, last: 0, stale: true, ground: null, before: null, beforeAt: 0, key: '', spots: new Map(), up: 0, place: 0, grown: 0, size: 0, own: SCREEN_SIZE, against: 0, held: 0, full: 0, whole: false, facing: false, front: null, look: [0, 0], turn: { at: [0, 0], from: null }, pointer: null, extras: {}, around: {}, wasAround: null, screen: null, tones: null, w: 0, h: 0, drawn: 0,
   // Un message écrit dans ce canal passe un instant au-dessus de la flamme.
   say(id, text) {
     const p = this.people.get(id), line = text.split('\n')[0], short = [...line].slice(0, 48).join('');
@@ -1291,6 +1294,13 @@ function drawLobby(stamp) {
   for (const [id, b] of lobby.spots) if (b.seen !== lobby.drawn) { b.remove(); lobby.spots.delete(id); }
 }
 
+// Taille de l'écran : celle que le canal donne à tous, sauf si j'ai choisi la
+// mienne depuis.
+function screenGoal(now) {
+  const shared = S.screenSizes?.get(myChannel());
+  return now < lobby.held || !shared || shared === lobby.against ? lobby.own : clamp(shared / 100, SMALLEST, 1);
+}
+
 function drawScene(g, here, sum, w, h, ratio, t, dt) {
   const place = placeOf(myChannel()), now = performance.now(), calm = still();
   // On quitte un lieu : son image reste, puis brûle quand le suivant est prêt.
@@ -1306,9 +1316,12 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
   const shape = watched && screen.width > 1 && screen.height > 1 ? clamp(screen.width / screen.height, 0.6, 3.6) : 16 / 9;
   // Tant qu'on ne regarde rien, l'écran reste petit et laisse le décor.
   lobby.grown = calm ? +watched : ease(lobby.grown, +watched, 9, dt);
+  // Mon coin suit la souris ; chez les autres, l'écran le rejoint en douceur.
+  const goal = screenGoal(now), pulling = watched && $('viewer').classList.contains('sizing'), growing = !pulling && Math.abs(goal - lobby.size) > 0.0005;
+  lobby.size = calm || !lobby.size || !growing ? goal : ease(lobby.size, goal, 12, dt);
   const full = Math.min(w - 48, Math.max(110, top - head) * shape), size = mixed(Math.min(0.5, lobby.size), lobby.size, lobby.grown), wide = Math.max(full * size, Math.min(full, NARROWEST)), tall = wide / shape;
   const up = watched && top > bottom + 1 ? clamp((head + tall - bottom) / (top - bottom)) : 0, lift = Math.abs(lobby.up - up) > 0.004 || Math.abs(lobby.grown - watched) > 0.004;
-  lobby.up = calm || !lift ? up : ease(lobby.up, up, 7, dt);
+  lobby.up = calm || !lift || pulling || growing ? up : ease(lobby.up, up, 7, dt);
   const turning = turnView(dt, calm), view = coverView(w, h, lobby.up, plan, lobby.look, foot);
   // Décor.
   const life = Array(MINE + 1).fill(0);
@@ -1336,7 +1349,7 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
   if (sharing || watched) {
     // Debout derrière le banc, sans sortir de la scène.
     const half = wide / 2 + FRAME + 4, x = clamp(view.at(0.5, benchAt(plan, 0.5))[0], half, Math.max(half, w - half));
-    const r = { x: Math.round(x - wide / 2), y: Math.round(Math.max(FRAME + 4, floorOf(view) - tall)), w: Math.round(wide), h: Math.round(tall) };
+    const snap = growing ? (v) => v : Math.round, r = { x: snap(x - wide / 2), y: snap(Math.max(FRAME + 4, floorOf(view) - tall)), w: snap(wide), h: snap(tall) };
     lobby.full = full;
     if (watched) { lobby.screen = r; looked = [r.x + r.w / 2, r.y + r.h / 2]; }
     paintStand(g, view, r, place, night, watched ? screenLight(now) : glare.css, lobby.grown);

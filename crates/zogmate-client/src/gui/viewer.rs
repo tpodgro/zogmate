@@ -148,7 +148,7 @@ impl App {
                 }
                 if !viewer.picture.paint(ui, rect, 0) {
                     let spot = egui::Rect::from_center_size(room.center(), egui::Vec2::splat(32.0));
-                    egui::Spinner::new().paint_at(ui, spot);
+                    super::look::waiting_at(ui, spot.expand(8.0));
                 }
                 if on_image(back.hover_pos()) {
                     ui.ctx().set_cursor_icon(if back.dragged() {

@@ -512,7 +512,7 @@ impl App {
                 Some(name) => format!("{name}…"),
                 None => tr("appuie sur une ou deux touches…").to_string(),
             };
-            if ui.button(tr("Annuler")).clicked() {
+            if super::plain(ui, tr("Annuler")).clicked() {
                 self.keys.cancel();
             }
             ui.label(RichText::new(text).color(pal().accent));
@@ -686,7 +686,7 @@ impl App {
         ui.horizontal(|ui| {
             if let Some(key) = key {
                 ui.label(tf!("Touche actuelle : {}", ptt::combo_name(key)));
-                if ui.button(tr("Retirer")).clicked() {
+                if super::plain(ui, tr("Retirer")).clicked() {
                     self.settings
                         .whisper_keys
                         .retain(|k| k.identity != identity);
@@ -694,7 +694,7 @@ impl App {
                     keep = false;
                 }
             }
-            if ui.button(tr("Fermer")).clicked() {
+            if super::plain(ui, tr("Fermer")).clicked() {
                 keep = false;
             }
         });

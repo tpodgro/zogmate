@@ -5,9 +5,11 @@ use super::theme::{self, pal};
 use super::{App, calibrate, icons, profile, sparks, update_ui};
 use eframe::egui::{self, Color32, RichText};
 use std::sync::atomic::Ordering;
+use zogmate_client::announcer::Announcer;
 use zogmate_client::audio::{self, TransmitMode};
 use zogmate_client::sounds::Sound;
 use zogmate_proto::ClientMsg;
+use zogmate_server::voices;
 
 pub const LOOK: usize = 0;
 const NOTICES: usize = 1;
@@ -166,8 +168,7 @@ impl App {
         if changed.theme {
             theme::apply(ctx, &self.settings.theme);
         }
-        self.controls
-            .set_sfx_voice(self.settings.sound_voice, i18n::lang() == i18n::Lang::En);
+        self.voice_tick();
         if let Some(sound) = changed.preview {
             self.controls.play_now(sound);
         }
@@ -320,6 +321,8 @@ impl App {
         });
         let mut tour = false;
         let playing = self.view.is_some();
+        let here = self.view.as_ref();
+        let locked = here.is_some_and(|v| super::lobby::place_locked(v, v.my_channel()));
         form::group(ui, tr("Application"), |ui| {
             let langs = [
                 ("auto".to_string(), tr("Comme Windows")),
@@ -330,7 +333,11 @@ impl App {
                 i18n::set(&s.language);
                 changed.any = true;
             }
-            let hint = tr("Seulement chez toi");
+            let hint = if locked {
+                tr("Un admin a verrouillé le lieu de ce canal")
+            } else {
+                tr("Seulement chez toi")
+            };
             changed.any |= form::row(ui, tr("Lieu du lobby"), hint, 220.0, |ui| {
                 let names = super::lobby::place_names();
                 let now = names.get(s.lobby_place as usize).copied();
@@ -371,6 +378,88 @@ impl App {
         }
     }
 
+    /// La voix qui annonce : celle que j'ai choisie si elle est débloquée, sinon la
+    /// première de ma langue, qui est gratuite.
+    fn announcer(&self) -> &'static voices::Voice {
+        let english = i18n::lang() == i18n::Lang::En;
+        let voice = voices::chosen(&self.settings.sound_speaker, english);
+        if self.voice_owned(voice.id) {
+            voice
+        } else {
+            voices::chosen("", english)
+        }
+    }
+
+    pub(super) fn voice_tick(&mut self) {
+        if let Some(id) = self.take_bought_voice() {
+            self.settings.sound_speaker = id.into();
+            self.settings.save();
+        }
+        let voice = self.announcer();
+        self.controls
+            .set_sfx_voice(self.settings.sound_voice, voice.id, voice.english);
+    }
+
+    /// Les voix de ma langue : on les écoute toutes, on choisit parmi les siennes.
+    fn voices_list(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
+        let now = self.announcer();
+        let balance = self.sparks_balance();
+        let ready = !self.sparks_busy();
+        let (mut hear, mut choose, mut buy) = (None, None, None);
+        form::group(ui, tr("Quelle voix"), |ui| {
+            for v in voices::speaking(now.english) {
+                let owned = self.voice_owned(v.id);
+                let price = self.voice_price(v.id);
+                let hint = match (price, balance) {
+                    (Some(p), Some(b)) if b < p => {
+                        format!(
+                            "{}. {}",
+                            tf!("{} Sparks", p),
+                            tf!("Il t'en manque {}.", p - b)
+                        )
+                    }
+                    (Some(p), _) => tf!("{} Sparks", p),
+                    (None, _) => String::new(),
+                };
+                form::row(ui, v.name, &hint, 290.0, |ui| {
+                    if v.id == now.id {
+                        Btn::quiet(tr("Choisie")).small().enabled(false).show(ui);
+                    } else if owned {
+                        if Btn::plain(tr("Choisir")).small().show(ui) {
+                            choose = Some(v.id);
+                        }
+                    } else {
+                        let enough = price.zip(balance).is_some_and(|(p, b)| b >= p);
+                        let button = Btn::main(tr("Débloquer la voix")).small();
+                        if button.enabled(enough && ready).show(ui) {
+                            buy = Some(v.id);
+                        }
+                    }
+                    if Btn::plain(tr("Écouter")).small().show(ui) {
+                        hear = Some(v.id);
+                    }
+                });
+            }
+            self.ui_sparks_message(ui);
+        });
+        if let Some(id) = choose {
+            self.settings.sound_speaker = id.into();
+            changed.any = true;
+            hear = Some(id);
+        }
+        if let Some(id) = buy {
+            self.buy_voice(id);
+        }
+        // Même hors connexion, et sans être à moi : c'est un essai.
+        if let Some(phrase) = hear
+            .and_then(|id| Announcer::load(id, now.english))
+            .and_then(|mut a| a.say(Sound::Join))
+        {
+            let device = self.settings.output_device.clone();
+            audio::play_standalone(device, phrase, self.settings.sound_volume);
+        }
+    }
+
     fn sounds_page(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
         let connected = self.view.is_some();
         let s = &mut self.settings;
@@ -388,6 +477,10 @@ impl App {
                 );
             });
         });
+        if s.sounds && s.sound_voice {
+            self.voices_list(ui, changed);
+        }
+        let s = &mut self.settings;
         ui.add_enabled_ui(s.sounds, |ui| {
             form::group(ui, tr("Quels sons"), |ui| {
                 let on = &mut s.sound_presence;

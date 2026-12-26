@@ -69,6 +69,11 @@ impl Heights {
         self.rows.insert(id, height);
     }
 
+    /// Ce message a-t-il déjà été affiché ?
+    pub fn drawn(&self, id: u64) -> bool {
+        self.rows.contains_key(&id)
+    }
+
     /// Hauteur à réserver, si ce message est à plus d'un écran de la vue.
     pub fn far(&self, id: u64, top: f32, clip: egui::Rect) -> Option<f32> {
         let h = *self.rows.get(&id)?;
@@ -275,11 +280,11 @@ impl App {
                                 ui.label(RichText::new(tr("Recherche…")).color(p.dim));
                             });
                         } else if finder.more {
-                            next = ui.button(tr("Voir plus de résultats")).clicked();
+                            next = super::plain(ui, tr("Voir plus de résultats")).clicked();
                         }
                     });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.button(tr("Fermer")).clicked()
+                    super::plain(ui, tr("Fermer")).clicked()
                 })
                 .inner
             });

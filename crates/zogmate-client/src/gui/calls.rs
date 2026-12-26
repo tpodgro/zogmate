@@ -313,7 +313,7 @@ async fn watch_lounge(server: Arc<Server>, watch: Arc<Mutex<Watch>>, repaint: eg
             } else if last.is_none_or(|t| t.elapsed() > Duration::from_millis(2600)) {
                 w.ringing = Some((since, Some(Instant::now())));
                 if let Some((device, volume)) = w.sound.clone() {
-                    zogmate_client::audio::play_standalone(device, Sound::Ring, volume);
+                    zogmate_client::audio::play_standalone(device, Sound::Ring.render(), volume);
                 }
             }
         }

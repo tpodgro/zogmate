@@ -251,6 +251,20 @@ impl Form {
         self.face
     }
 
+    /// La mascotte de Zogmate : une silhouette que personne ne peut porter.
+    pub fn mascot() -> Self {
+        let hair = &HAIRS[0];
+        Self {
+            wide: hair.wide,
+            mirror: false,
+            phase: 0.0,
+            locks: hair.locks.to_vec(),
+            dips: hair.dips.to_vec(),
+            face: 1,
+            skin: Skin::default(),
+        }
+    }
+
     /// Silhouette que donne une identité quand on n'en a pas choisi.
     pub fn natural(key: &str) -> u8 {
         let locks = Self::new(key, 0).locks;

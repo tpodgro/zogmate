@@ -5,7 +5,7 @@
 use super::form::{self, Btn};
 use super::i18n::tr;
 use super::theme::{self, pal};
-use super::{App, ServerView, icons};
+use super::{App, ServerView, icons, motion};
 use eframe::egui::{self, RichText};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -13,7 +13,7 @@ use std::sync::{OnceLock, mpsc};
 use std::time::{Duration, Instant};
 use zogmate_client::net;
 use zogmate_proto::sparks::{Proof, earned};
-use zogmate_proto::{ClientMsg, skin as slots};
+use zogmate_proto::{ClientMsg, skin as slots, voices};
 use zogmate_registre::http::Answer;
 use zogmate_registre::ledger::{Gain, State};
 use zogmate_registre::rules::{self, First, Tier};
@@ -126,6 +126,8 @@ pub struct Sparks {
     gift: String,
     /// Objet essayé dans l'atelier, pas encore débloqué.
     pub trying: Option<Trying>,
+    /// Voix achetée à l'instant, à choisir tout de suite.
+    bought_voice: Option<&'static str>,
     small: Option<egui::TextureHandle>,
     big: Option<egui::TextureHandle>,
 }
@@ -211,23 +213,37 @@ fn first_name(first: First) -> &'static str {
     }
 }
 
-/// L'annonce d'un gain, en bas de la fenêtre.
-pub fn ui_gains(ui: &mut egui::Ui, coin: &egui::TextureHandle, gains: &[(u32, &str)]) {
+/// L'annonce d'un gain, en bas de la fenêtre, avec une croix : un clic l'enlève.
+/// `age` : depuis combien de secondes ils sont là. La pièce tourne une fois sur
+/// elle-même pendant que le compte monte. Rend la place qu'elle prend.
+pub fn ui_gains(
+    ui: &mut egui::Ui,
+    coin: &egui::TextureHandle,
+    gains: &[(u32, &str)],
+    age: f32,
+) -> egui::Rect {
     let p = pal();
     let frame = egui::Frame::new()
         .fill(theme::floating())
         .corner_radius(18)
         .shadow(theme::shadow())
         .inner_margin(egui::Margin::symmetric(16, 12));
-    frame.show(ui, |ui| {
+    let shown = frame.show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
             let (at, _) = ui.allocate_exact_size(egui::Vec2::splat(38.0), egui::Sense::hover());
-            paint_coin(ui, coin, at.center(), 38.0);
+            let k = if motion::calm() { 1.0 } else { age / 0.9 }.min(1.0);
+            let turn = (motion::glide(k) * std::f32::consts::TAU).cos();
+            if k < 1.0 {
+                motion::sparks(ui.painter(), at.center(), k, 34.0, 11);
+                ui.ctx().request_repaint();
+            }
+            paint_coin_turned(ui, coin, at.center(), 38.0, turn);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let total: u32 = gains.iter().map(|(n, _)| n).sum();
-                ui.label(theme::bold(tf!("+{} Sparks", total), 17.0));
+                let shown = (total as f32 * motion::glide(k)).round() as u32;
+                ui.label(theme::bold(tf!("+{} Sparks", shown), 17.0));
                 for (n, why) in gains {
                     let line = if gains.len() > 1 {
                         format!("{} (+{n})", super::capitalize(why))
@@ -237,8 +253,16 @@ pub fn ui_gains(ui: &mut egui::Ui, coin: &egui::TextureHandle, gains: &[(u32, &s
                     ui.label(RichText::new(line).color(p.text).size(14.0));
                 }
             });
+            ui.add_space(6.0);
+            let size = egui::Vec2::splat(12.0);
+            let (at, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let (at, ink) = (at.shrink(1.5), egui::Stroke::new(1.5_f32, p.dim));
+            let line = |from, to| ui.painter().line_segment([from, to], ink);
+            line(at.left_top(), at.right_bottom());
+            line(at.right_top(), at.left_bottom());
         });
     });
+    shown.response.rect
 }
 
 /// Une pièce et un nombre, posés à cet endroit.
@@ -258,7 +282,19 @@ pub fn paint_price(ui: &egui::Ui, coin: &egui::TextureHandle, right: egui::Pos2,
 }
 
 fn paint_coin(ui: &egui::Ui, coin: &egui::TextureHandle, center: egui::Pos2, size: f32) {
-    let rect = egui::Rect::from_center_size(center, egui::Vec2::splat(size));
+    paint_coin_turned(ui, coin, center, size, 1.0);
+}
+
+/// `turn` : 1 de face, 0 par la tranche.
+fn paint_coin_turned(
+    ui: &egui::Ui,
+    coin: &egui::TextureHandle,
+    center: egui::Pos2,
+    size: f32,
+    turn: f32,
+) {
+    let size = egui::vec2(size * turn.abs().max(0.08), size);
+    let rect = egui::Rect::from_center_size(center, size);
     let whole = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
     (ui.painter()).image(coin.id(), rect, whole, egui::Color32::WHITE);
 }
@@ -347,6 +383,18 @@ impl App {
             Trying::Item(slot, n) if self.owns(slot, n) => None,
             Trying::Item(slot, n) => slots::level(slot, n).and_then(rules::price),
         }
+    }
+
+    /// Mon solde. Rien si je refuse les Sparks, ou s'il n'est pas encore connu.
+    pub(super) fn sparks_balance(&self) -> Option<u32> {
+        let state = self.sparks.state.as_ref();
+        let on = !self.settings.sparks_off;
+        state.filter(|_| on).map(|s| s.balance)
+    }
+
+    /// Une demande faite d'un clic attend sa réponse.
+    pub(super) fn sparks_busy(&self) -> bool {
+        self.sparks.busy
     }
 
     /// Demande quelque chose au registre.
@@ -480,6 +528,9 @@ impl App {
                 }
             }
             Action::Sponsor(_) => self.sparks.sponsor.clear(),
+            Action::Buy((voices::FAMILY, n)) => {
+                self.sparks.bought_voice = voices::sold(*n).map(|v| v.0);
+            }
             _ => {}
         }
         self.sparks.owned = Some(owned);
@@ -625,8 +676,7 @@ impl App {
         let coin = self.coin();
         let p = pal();
         let on = !self.settings.sparks_off;
-        let state = self.sparks.state.as_ref().filter(|_| on);
-        let balance = state.map(|s| s.balance);
+        let balance = self.sparks_balance();
         let (mut buy, mut leave) = (false, false);
         let frame = egui::Frame::new()
             .fill(p.panel)
@@ -693,7 +743,7 @@ impl App {
         }
     }
 
-    fn ui_sparks_message(&self, ui: &mut egui::Ui) {
+    pub(super) fn ui_sparks_message(&self, ui: &mut egui::Ui) {
         if let Some((text, bad)) = &self.sparks.message {
             let p = pal();
             let ink = if *bad { p.red } else { p.green };
@@ -853,7 +903,7 @@ impl App {
                 rules::SPONSORED
             );
             form::row(ui, tr("Ton code de parrain"), &hint, 230.0, |ui| {
-                if Btn::plain(tr("Copier")).small().show(ui) {
+                if Btn::plain(tr("Copier")).small().copies().show(ui) {
                     ui.ctx().copy_text(state.sponsor_code.clone());
                 }
                 let code = RichText::new(&state.sponsor_code).monospace().size(16.0);
@@ -909,6 +959,32 @@ impl App {
             let code = self.sparks.gift.clone();
             self.click_sparks(Action::Redeem(code));
         }
+    }
+}
+
+/// Les voix d'annonce, pour la page « Sons ».
+impl App {
+    /// Puis-je choisir cette voix d'annonce ? Les gratuites sont à tout le monde.
+    pub(super) fn voice_owned(&self, id: &str) -> bool {
+        let owned = self.sparks.owned.as_ref();
+        voices::number(id).is_none_or(|n| has(owned, voices::FAMILY, n))
+    }
+
+    /// Ce que coûte une voix. Rien si elle est à moi.
+    pub(super) fn voice_price(&self, id: &str) -> Option<u32> {
+        let sold = voices::number(id).and_then(voices::sold)?;
+        (!self.voice_owned(id)).then(|| rules::price(sold.2))?
+    }
+
+    pub(super) fn buy_voice(&mut self, id: &str) {
+        if let Some(n) = voices::number(id) {
+            self.click_sparks(Action::Buy((voices::FAMILY, n)));
+        }
+    }
+
+    /// La voix que je viens d'acheter, une seule fois.
+    pub(super) fn take_bought_voice(&mut self) -> Option<&'static str> {
+        self.sparks.bought_voice.take()
     }
 }
 

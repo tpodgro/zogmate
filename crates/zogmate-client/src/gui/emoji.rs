@@ -6,6 +6,7 @@
 //! mis en page de façon invisible, et l'image est peinte par-dessus.
 
 use super::i18n::{self, tr};
+use super::motion;
 use super::theme::pal;
 use eframe::egui::{self, Color32, FontId, RichText, text::LayoutJob};
 use std::collections::{HashMap, HashSet};
@@ -896,19 +897,16 @@ pub fn entry(
         .response;
     // Le cadre englobe le texte et son bouton.
     let r = ui.ctx().read_response(id.with("texte"));
-    let focused = r.as_ref().is_some_and(|r| r.has_focus());
-    let stroke = if focused {
-        egui::Stroke::new(1.0_f32, p.accent)
-    } else {
-        egui::Stroke::NONE
-    };
+    if let Some(r) = &r {
+        super::blaze::frame_of(ui.ctx(), r.id, Some((inner.rect, 14)));
+    }
     ui.painter().set(
         back,
         egui::Shape::Rect(egui::epaint::RectShape::new(
             inner.rect,
             14.0,
             p.rail,
-            stroke,
+            egui::Stroke::NONE,
             egui::StrokeKind::Inside,
         )),
     );
@@ -1131,7 +1129,9 @@ pub fn search_field(ui: &mut egui::Ui, value: &mut String, hint: &str) -> egui::
             bottom: 7,
         });
     let r = ui.add(edit);
-    let line = if r.has_focus() { p.accent } else { p.line };
+    let line = p.line;
+    let frame = Some((r.rect, (r.rect.height() / 2.0) as u8));
+    super::blaze::frame_of(ui.ctx(), r.id, frame);
     ui.painter().set(
         back,
         egui::Shape::Rect(egui::epaint::RectShape::new(
@@ -1298,9 +1298,19 @@ pub fn emoji_button(ui: &mut egui::Ui, chars: &str, side: f32, tip: &str) -> boo
     r.on_hover_text(tip).clicked()
 }
 
+/// Une réaction vient de changer.
+pub fn reacted(message: u64, emoji: &str) -> egui::Id {
+    egui::Id::new(("reaction", message, emoji))
+}
+
 /// Réactions sous un message : une pastille par émoji avec son nombre,
 /// mise en avant si j'en suis. Renvoie l'émoji cliqué (ajout ou retrait).
-pub fn reactions(ui: &mut egui::Ui, list: &[zogmate_proto::Reaction], me: &str) -> Option<String> {
+pub fn reactions(
+    ui: &mut egui::Ui,
+    message: u64,
+    list: &[zogmate_proto::Reaction],
+    me: &str,
+) -> Option<String> {
     let p = pal();
     let mut clicked = None;
     ui.horizontal_wrapped(|ui| {
@@ -1313,13 +1323,15 @@ pub fn reactions(ui: &mut egui::Ui, list: &[zogmate_proto::Reaction], me: &str) 
             let galley = ui.painter().layout_no_wrap(count, font, color);
             let size = egui::vec2(8.0 + 16.0 + 5.0 + galley.size().x + 9.0, 24.0);
             let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+            // Une réaction de plus : l'emoji rebondit, le nombre le suit.
+            let grown = motion::since(ui.ctx(), reacted(message, &r.emoji), motion::AMPLE);
+            let hot = motion::hover(ui, &resp);
             let fill = if mine {
                 super::theme::mix(p.raised, p.accent, 0.28)
-            } else if resp.hovered() {
-                p.hover
             } else {
-                p.raised
+                super::theme::mix(p.raised, p.hover, hot)
             };
+            let whole = motion::painted(ui);
             ui.painter().rect_filled(rect, 12.0, fill);
             if mine {
                 ui.painter().rect_stroke(
@@ -1333,6 +1345,7 @@ pub fn reactions(ui: &mut egui::Ui, list: &[zogmate_proto::Reaction], me: &str) 
                 egui::pos2(rect.left() + 8.0 + 8.0, rect.center().y),
                 egui::Vec2::splat(16.0),
             );
+            let painted = motion::painted(ui);
             if !paint_named(ui, &r.emoji, icon, Color32::WHITE) {
                 ui.painter().text(
                     icon.center(),
@@ -1342,8 +1355,13 @@ pub fn reactions(ui: &mut egui::Ui, list: &[zogmate_proto::Reaction], me: &str) 
                     p.text,
                 );
             }
-            let text_pos = egui::pos2(icon.right() + 5.0, rect.center().y - galley.size().y / 2.0);
+            let big = motion::pop(grown, 0.42) * (1.0 + 0.1 * hot);
+            painted.scale(ui, icon.center(), big);
+            let late = grown.map_or(0.0, |k| (1.0 - motion::glide(k * 1.6)) * 7.0);
+            let y = rect.center().y - galley.size().y / 2.0 + late;
+            let text_pos = egui::pos2(icon.right() + 5.0, y);
             ui.painter().galley(text_pos, galley, color);
+            motion::press(ui, &resp, whole, 0.08);
             let names = r.names.join(", ");
             let tip = if mine {
                 tf!("{} · clique pour retirer ta réaction", names)

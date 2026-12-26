@@ -345,6 +345,12 @@ pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), Str
         ClientMsg::SetSkin(skin) => server.set_skin(id, skin),
         ClientMsg::SetReceipt { body, signature } => server.set_receipt(id, body, signature),
         ClientMsg::SetPlace { channel, place } => server.set_place(id, channel, place),
+        ClientMsg::LockPlace { channel, locked } => server.lock_place(id, channel, locked),
+        ClientMsg::SetScreenSize {
+            channel,
+            size,
+            moving,
+        } => server.set_screen_size(id, channel, size, moving),
         ClientMsg::KeepPrivate {
             client,
             days,

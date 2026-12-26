@@ -155,6 +155,8 @@ pub struct Controls {
     pub deaf_mutes: AtomicBool,
     /// Je partage mon écran et mes spectateurs m'entendent même micro coupé.
     pub on_air: AtomicBool,
+    /// Je viens de parler micro coupé : l'interface me le signale, puis l'efface.
+    pub unheard: AtomicBool,
     /// Ma voix part en ce moment à mes seuls spectateurs.
     pub to_viewers: AtomicBool,
     mode: AtomicU8,
@@ -204,8 +206,8 @@ pub struct Controls {
     /// Sons de notification en cours de lecture (échantillons, position).
     sfx: Mutex<Vec<(Arc<[f32]>, usize)>>,
     sfx_bank: crate::sounds::SoundBank,
-    /// Notifications dites par une voix : 0 non, 1 en français, 2 en anglais.
-    sfx_voice: AtomicU8,
+    /// Voix qui dit les notifications, s'il y en a une.
+    sfx_voice: Mutex<Option<crate::announcer::Announcer>>,
     sfx_volume_bits: AtomicU32,
     /// Quand se taire (voir `QUIET_*`).
     quiet: AtomicU8,
@@ -321,6 +323,7 @@ impl Controls {
             through_share: Mutex::default(),
             voice_volume_bits: AtomicU32::new(1f32.to_bits()),
             transmitting: AtomicBool::new(false),
+            unheard: AtomicBool::new(false),
             wake: Mutex::new(None),
             speaking: Mutex::new(HashSet::new()),
             levels: Mutex::default(),
@@ -330,7 +333,7 @@ impl Controls {
             stop: AtomicBool::new(false),
             sfx: Mutex::new(Vec::new()),
             sfx_bank: crate::sounds::SoundBank::default(),
-            sfx_voice: AtomicU8::new(0),
+            sfx_voice: Mutex::new(None),
             sfx_volume_bits: AtomicU32::new(1f32.to_bits()),
             quiet: AtomicU8::new(0),
             live: AtomicBool::new(false),
@@ -386,9 +389,16 @@ impl Controls {
             .store(v.clamp(0.0, 2.0).to_bits(), Ordering::Relaxed);
     }
     /// Une voix annonce les évènements qui ont une phrase, à la place du son.
-    pub fn set_sfx_voice(&self, on: bool, english: bool) {
-        let how = if on { 1 + english as u8 } else { 0 };
-        self.sfx_voice.store(how, Ordering::Relaxed);
+    /// `voice` : son identifiant (voir `zogmate_server::voices`).
+    pub fn set_sfx_voice(&self, on: bool, voice: &str, english: bool) {
+        let Ok(mut now) = self.sfx_voice.lock() else {
+            return;
+        };
+        if !on {
+            *now = None;
+        } else if !now.as_ref().is_some_and(|a| a.is(voice, english)) {
+            *now = crate::announcer::Announcer::load(voice, english);
+        }
     }
     /// Choisit quand les sons se taisent : son coupé, pendant un partage
     /// d'écran, pendant qu'une autre application est en plein écran.
@@ -417,31 +427,28 @@ impl Controls {
         if volume <= 0.0 {
             return;
         }
-        if self.say(sound, volume) {
-            return;
-        }
+        let data = self.voiced(sound);
         if let Ok(mut q) = self.sfx.lock()
             && q.len() < 8
         {
-            q.push((self.sfx_bank.get(sound), 0));
+            q.push((data, 0));
         }
     }
     /// Joue un son alors que la sortie du serveur est fermée ou va l'être.
     pub fn play_apart(&self, device: Option<String>, sound: crate::sounds::Sound) {
         let volume = f32::from_bits(self.sfx_volume_bits.load(Ordering::Relaxed));
-        if volume > 0.0 && !self.hushed() && !self.say(sound, volume) {
-            play_standalone(device, sound, volume);
+        if volume > 0.0 && !self.hushed() {
+            play_standalone(device, self.voiced(sound), volume);
         }
     }
 
-    /// Dit l'évènement à voix haute, si on l'a choisi et qu'il a une phrase.
-    fn say(&self, sound: crate::sounds::Sound, volume: f32) -> bool {
-        let voice = self.sfx_voice.load(Ordering::Relaxed);
-        voice > 0
-            && sound.spoken(voice == 2).is_some_and(|text| {
-                let speaker = crate::tts::Voice::ALL[0];
-                crate::tts::speak(text, speaker, voice == 2, volume, Duration::ZERO)
-            })
+    /// L'évènement dit à voix haute, si on l'a choisi et qu'il a une phrase.
+    /// Sinon, ou si la voix parle déjà, son son.
+    fn voiced(&self, sound: crate::sounds::Sound) -> Arc<[f32]> {
+        let voice = self.sfx_voice.lock().ok();
+        voice
+            .and_then(|mut v| v.as_mut()?.say(sound))
+            .unwrap_or_else(|| self.sfx_bank.get(sound))
     }
 
     /// Bloque les pokes et les chuchotements de quelqu'un.
@@ -589,6 +596,7 @@ pub struct Speaker {
     /// Dernier chuchotement reçu.
     whispered: Option<Instant>,
     level: dsp::Leveler,
+    whistle: dsp::Whistle,
     /// 1 pour une voix, 2 pour le son d'un partage.
     channels: usize,
     /// Dernier échantillon joué de chaque côté, pour finir en douceur.
@@ -611,6 +619,10 @@ impl Speaker {
             last_seen: Instant::now(),
             whispered: None,
             level: dsp::Leveler::default(),
+            whistle: match channels {
+                2 => dsp::Whistle::share(),
+                _ => dsp::Whistle::voice(),
+            },
             last: [0.0; 2],
             live: false,
         }
@@ -854,14 +866,13 @@ where
 
 /// Joue un son sans être connecté à un serveur (appel entrant, par exemple) :
 /// ouvre brièvement la sortie audio, puis la referme.
-pub fn play_standalone(device: Option<String>, sound: crate::sounds::Sound, volume: f32) {
+pub fn play_standalone(device: Option<String>, data: Arc<[f32]>, volume: f32) {
     std::thread::spawn(move || {
         let run = || -> Result<()> {
             use cpal::traits::StreamTrait;
             let device = find_device(false, &device)?;
             let (stream, mut prod, rate, _) = open_output(&device)?;
             stream.play()?;
-            let data = sound.render();
             if data.is_empty() {
                 return Ok(());
             }
@@ -1125,6 +1136,11 @@ fn capture_thread(
     const SETTLE_FRAMES: u32 = 100;
     const PAUSE_FRAMES: u32 = 10;
     let (mut was_held, mut settle, mut pause) = (false, 0u32, 0u32);
+    // Trames d'affilée dites micro coupé, et le dernier rappel. Il en faut assez
+    // pour ne pas répondre à une toux.
+    const VAIN_FRAMES: u32 = 25;
+    const CALL_AGAIN: Duration = Duration::from_secs(60);
+    let (mut vain, mut called) = (0u32, None::<Instant>);
 
     while !controls.stop.load(Ordering::Relaxed) {
         if !source.next_frame(&mut frame) {
@@ -1183,6 +1199,17 @@ fn capture_thread(
         let mut streamed = muted && state.is_none() && controls.on_air.load(Ordering::Relaxed);
         let shut = muted && !streamed;
         let mut send = (wants || whisper) && !blocked && !shut;
+        // Je parle micro coupé : le bouton m'appelle, une fois par minute au plus.
+        vain = if wants && shut && !blocked && !whisper {
+            vain + 1
+        } else {
+            0
+        };
+        if vain == VAIN_FRAMES && called.is_none_or(|t: Instant| t.elapsed() > CALL_AGAIN) {
+            called = Some(Instant::now());
+            controls.unheard.store(true, Ordering::Relaxed);
+            controls.changed();
+        }
         if was_sending && send && (whisper, streamed) != (was_whisper, was_streamed) {
             // On change de destinataire : cette trame termine d'abord la
             // prise de parole précédente, la suivante ouvre la nouvelle.
@@ -1395,6 +1422,12 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
                 let Some(talking) = s.render(one, &controls) else {
                     continue;
                 };
+                // Protège les oreilles, même si l'autre a une version qui
+                // laisse passer un larsen.
+                if let Some(hz) = s.whistle.process(one, s.channels) {
+                    let from = if *share { "un partage" } else { "une voix" };
+                    tracing::info!("sifflement de {hz:.0} Hz coupé dans {from}");
+                }
                 let of_share = |id| share_volumes.get(id).copied().unwrap_or(1.0);
                 let (bus, vol) = if *share {
                     let on = if hushed == Some(*id) { 0.0 } else { 1.0 };

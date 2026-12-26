@@ -5,6 +5,7 @@ use super::emoji;
 use super::i18n::tr;
 use super::icons;
 use super::theme::{self, bold, pal};
+use super::{blaze, motion};
 use eframe::egui::{self, Color32, FontFamily, FontId, RichText};
 
 /// Une rubrique de la colonne de gauche.
@@ -226,6 +227,7 @@ pub fn heading(ui: &mut egui::Ui, title: &str, hint: &str) {
 
 fn navigation(ui: &mut egui::Ui, sections: &[Section], tab: &mut usize) {
     let p = pal();
+    let back = ui.painter().add(egui::Shape::Noop);
     ui.spacing_mut().item_spacing.y = 2.0;
     for (name, pages) in sections {
         ui.add_space(12.0);
@@ -241,8 +243,13 @@ fn navigation(ui: &mut egui::Ui, sections: &[Section], tab: &mut usize) {
             r.widget_info(|| {
                 egui::WidgetInfo::selected(egui::WidgetType::Button, true, on, page.label)
             });
-            if on || r.hovered() {
-                ui.painter().rect_filled(rect, 12.0, p.raised);
+            let hot = motion::hover(ui, &r);
+            if on {
+                let id = ui.id().with("rubrique");
+                blaze::chosen(ui, back, (id, page.id), (rect, 12.0), p.raised);
+            } else if hot > 0.0 {
+                let fill = p.raised.gamma_multiply(hot);
+                ui.painter().rect_filled(rect, 12.0, fill);
             }
             let ink = if on { theme::ORANGE } else { p.dim };
             let at = egui::pos2(rect.left() + 21.0, rect.center().y);
@@ -309,6 +316,7 @@ pub struct Btn<'a> {
     height: f32,
     wide: bool,
     enabled: bool,
+    copies: bool,
 }
 
 impl<'a> Btn<'a> {
@@ -320,6 +328,7 @@ impl<'a> Btn<'a> {
             height: 44.0,
             wide: false,
             enabled: true,
+            copies: false,
         }
     }
     pub fn main(label: &'a str) -> Self {
@@ -358,6 +367,11 @@ impl<'a> Btn<'a> {
         self.enabled = on;
         self
     }
+    /// Copie quelque chose : il le dit lui-même un instant.
+    pub fn copies(mut self) -> Self {
+        self.copies = true;
+        self
+    }
 
     pub fn show(self, ui: &mut egui::Ui) -> bool {
         self.ui(ui).clicked()
@@ -375,10 +389,7 @@ impl<'a> Btn<'a> {
         };
         let font = theme::bold_font(size);
         let (fill, over, ink) = match self.tone {
-            Tone::Main => {
-                let over = theme::mix(theme::ORANGE, Color32::WHITE, 0.14);
-                (theme::ORANGE, over, theme::INK)
-            }
+            Tone::Main => (theme::ORANGE, theme::blaze(), theme::INK),
             Tone::Danger => {
                 let over = theme::mix(theme::DANGER, Color32::WHITE, 0.16);
                 (theme::DANGER, over, theme::INK)
@@ -411,32 +422,51 @@ impl<'a> Btn<'a> {
         let (rect, r) = ui.allocate_exact_size(egui::vec2(width, self.height), sense);
         let on = self.enabled && ui.is_enabled();
         r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, on, self.label));
-        let mut back = if on && r.hovered() { over } else { fill };
-        if r.is_pointer_button_down_on() {
-            back = theme::mix(over, p.strong, 0.12);
-        }
         let fade = if on { 1.0 } else { 0.42 };
-        let shape = rect.shrink(if r.is_pointer_button_down_on() {
-            1.0
-        } else {
-            0.0
-        });
+        let painted = motion::painted(ui);
+        let radius = self.height / 2.0;
         ui.painter()
-            .rect_filled(shape, self.height / 2.0, back.gamma_multiply(fade));
+            .rect_filled(rect, radius, fill.gamma_multiply(fade));
+        if on {
+            blaze::hover(ui, &r, rect, radius, over);
+            blaze::breath(ui, &r, rect, radius);
+        }
         if r.has_focus() {
             let line = egui::Stroke::new(2.0_f32, p.accent);
             let around = rect.expand(3.0);
             ui.painter()
                 .rect_stroke(around, 30.0, line, egui::StrokeKind::Inside);
         }
+        // « Copier » répond sur place : une coche et « Copié », à la même largeur.
+        let copy = r.id.with("copie");
+        if self.copies && r.clicked() {
+            motion::copy(ui.ctx(), copy);
+        }
+        let copied = self.copies && motion::copied(ui.ctx(), copy);
+        let (text, icon, lead) = if copied {
+            let font = theme::bold_font(size);
+            let done = tr("Copié").to_string();
+            let text = ui.painter().layout_no_wrap(done, font, ink);
+            // Une coche seule quand le mot ne tient pas à côté d'elle.
+            let room = width - 2.0 * pad.min(12.0) - text.size().x;
+            let lead = if room > size + 7.0 { size + 7.0 } else { 0.0 };
+            (text, if lead > 0.0 { icons::CHECK } else { "" }, lead)
+        } else {
+            (text, self.icon, lead)
+        };
+        let turned = motion::changed(ui.ctx(), copy.with("coche"), copied, motion::NORMAL);
+        let grown = turned.map_or(1.0, |k| 0.7 + 0.3 * motion::bounce(k));
+        let word = motion::painted(ui);
         let left = rect.center().x - (text.size().x + lead) / 2.0;
         let ink = ink.gamma_multiply(fade);
-        if !self.icon.is_empty() {
+        if !icon.is_empty() {
             let at = egui::pos2(left + size / 2.0 + 1.0, rect.center().y);
-            icons::paint(ui.painter(), self.icon, at, size + 4.0, ink);
+            icons::paint(ui.painter(), icon, at, size + 4.0, ink);
         }
         let at = egui::pos2(left + lead, rect.center().y - text.size().y / 2.0);
         ui.painter().galley_with_override_text_color(at, text, ink);
+        word.scale(ui, rect.center(), grown);
+        motion::press(ui, &r, painted, 0.04);
         if on {
             r.on_hover_cursor(egui::CursorIcon::PointingHand)
         } else {
@@ -483,19 +513,17 @@ pub fn choice(ui: &mut egui::Ui, icon: &str, title: &str, hint: &str, radio: Opt
         Some(on) => egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, title),
         None => egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title),
     });
-    let fill = if r.hovered() { p.raised } else { p.panel };
-    ui.painter().rect_filled(rect, 22.0, fill);
-    if radio == Some(true) || r.has_focus() {
-        let line = egui::Stroke::new(3.0_f32, theme::ORANGE);
-        ui.painter()
-            .rect_stroke(rect, 22.0, line, egui::StrokeKind::Inside);
-    }
+    ui.painter().rect_filled(rect, 22.0, p.panel);
+    let hot = blaze::hover(ui, &r, rect, 22.0, p.raised);
+    let line = egui::Stroke::new(3.0_f32, theme::ORANGE);
+    let lit = radio == Some(true) || r.has_focus();
+    blaze::picked(ui, &r, 22.0, lit, line);
     let y = rect.center().y;
     let square = egui::Rect::from_center_size(
         egui::pos2(rect.left() + 18.0 + 28.0, y),
         egui::Vec2::splat(56.0),
     );
-    let back = if r.hovered() { p.hover } else { p.raised };
+    let back = theme::mix(p.raised, p.hover, hot);
     ui.painter().rect_filled(square, 18.0, back);
     icons::paint(ui.painter(), icon, square.center(), 29.0, p.accent);
     let at = egui::pos2(square.right() + 16.0, y - text / 2.0);
@@ -507,18 +535,24 @@ pub fn choice(ui: &mut egui::Ui, icon: &str, title: &str, hint: &str, radio: Opt
         None => {
             icons::paint(ui.painter(), icons::NEXT, end, 20.0, p.dim);
         }
-        Some(on) => paint_radio(ui, end, on),
+        Some(on) => paint_radio(ui, end, r.id, on),
     }
     r.clicked()
 }
 
-fn paint_radio(ui: &egui::Ui, at: egui::Pos2, on: bool) {
-    if on {
-        ui.painter().circle_filled(at, 11.0, theme::ORANGE);
-        ui.painter().circle_filled(at, 4.5, theme::INK);
-    } else {
+/// Le rond prend feu : une pointe jaillit, puis se range dans le cercle.
+fn paint_radio(ui: &egui::Ui, at: egui::Pos2, id: egui::Id, on: bool) {
+    if !on {
         let line = egui::Stroke::new(2.0_f32, theme::outline());
         ui.painter().circle_stroke(at, 10.0, line);
+    }
+    let turned = motion::changed(ui.ctx(), id.with("rond"), on, motion::AMPLE);
+    if on {
+        let k = turned.unwrap_or(1.0);
+        let grown = motion::bounce(k);
+        let tip = egui::vec2(0.0, -11.0 * (k * std::f32::consts::PI).sin());
+        blaze::drop(ui.painter(), at, 11.0 * grown, tip, theme::ORANGE);
+        ui.painter().circle_filled(at, 4.5 * grown, theme::INK);
     }
 }
 
@@ -544,18 +578,30 @@ fn labelled(
     if !label.is_empty() {
         ui.label(bold(label, 14.0));
     }
+    let painted = motion::painted(ui);
     let r = ui.add(
         edit.desired_width(f32::INFINITY)
             .font(FontId::proportional(15.5))
             .margin(egui::vec2(14.0, 13.0)),
     );
+    // Refusé : le champ secoue la tête, ce qui était tapé reste.
+    let wrong = r.id.with("erreur");
+    let turned = motion::changed(ui.ctx(), wrong, !error.is_empty(), 0.36);
+    let turned = turned.or_else(|| motion::since(ui.ctx(), refused(), 0.36));
+    let turned = turned.filter(|_| !error.is_empty());
     if !error.is_empty() {
         let line = egui::Stroke::new(2.0_f32, theme::DANGER);
         ui.painter()
-            .rect_stroke(r.rect, 14.0, line, egui::StrokeKind::Inside);
+            .rect_stroke(r.rect, 12.0, line, egui::StrokeKind::Inside);
+        painted.shift(ui, egui::vec2(motion::shake(turned, 7.0), 0.0));
         ui.add(egui::Label::new(RichText::new(error).color(p.red).size(14.0)).wrap());
     }
     r
+}
+
+/// Le serveur a refusé ce qui était tapé : le prochain champ en erreur le montre.
+pub fn refused() -> egui::Id {
+    egui::Id::new("refus")
 }
 
 /// Où en est une étape d'un suivi.
@@ -587,6 +633,7 @@ pub fn progress(ui: &mut egui::Ui, steps: &[(&str, Done, &str)]) {
                     Done::Later => (p.raised, ""),
                     Done::Failed => (theme::DANGER, icons::CLOSE),
                 };
+                let painted = motion::painted(ui);
                 ui.painter().circle_filled(at, 13.0, fill);
                 if *done == Done::Now {
                     let place = egui::Rect::from_center_size(at, egui::Vec2::splat(15.0));
@@ -594,6 +641,9 @@ pub fn progress(ui: &mut egui::Ui, steps: &[(&str, Done, &str)]) {
                 } else if !icon.is_empty() {
                     icons::paint(ui.painter(), icon, at, 15.0, theme::INK);
                 }
+                let id = ui.id().with(("etape", *label));
+                let turned = motion::changed(ui.ctx(), id, *done as u8, motion::AMPLE);
+                painted.scale(ui, at, motion::pop(turned, 0.3));
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     ui.add_space(10.0);
@@ -690,7 +740,7 @@ pub fn banner(ui: &mut egui::Ui, icon: &str, text: &str, action: &str) -> bool {
         ui.horizontal(|ui| {
             ui.set_height(36.0);
             if icon.is_empty() {
-                ui.add(egui::Spinner::new().size(18.0).color(ink));
+                super::look::waiting(ui, 24.0);
             } else {
                 let (at, _) = ui.allocate_exact_size(egui::Vec2::splat(22.0), egui::Sense::hover());
                 icons::paint(ui.painter(), icon, at.center(), 21.0, ink);
@@ -727,9 +777,10 @@ pub fn fold(ui: &mut egui::Ui, id: &str, label: &str, content: impl FnOnce(&mut 
     let text = theme::bold(label, 14.0).color(p.dim);
     ui.horizontal(|ui| {
         ui.set_height(44.0);
-        let icon = if open { icons::UP } else { icons::NEXT };
         let (at, _) = ui.allocate_exact_size(egui::Vec2::splat(16.0), egui::Sense::hover());
-        icons::paint(ui.painter(), icon, at.center(), 17.0, p.dim);
+        // Le chevron pivote : à droite plié, vers le bas déplié.
+        let turn = motion::toward(ui.ctx(), key.with("chevron"), open, motion::NORMAL);
+        icons::chevron(ui.painter(), at.center(), motion::glide(turn), p.dim);
         let r = ui.add(egui::Label::new(text).sense(egui::Sense::click()));
         if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             open = !open;
@@ -737,7 +788,17 @@ pub fn fold(ui: &mut egui::Ui, id: &str, label: &str, content: impl FnOnce(&mut 
         }
     });
     if open {
-        content(ui);
+        // Le contenu descend de sous son titre.
+        let shown = motion::changed(ui.ctx(), key.with("contenu"), open, motion::NORMAL);
+        let k = shown.map_or(1.0, motion::glide);
+        let painted = motion::painted(ui);
+        ui.scope(|ui| {
+            ui.multiply_opacity(k);
+            content(ui)
+        });
+        painted.shift(ui, egui::vec2(0.0, -8.0 * (1.0 - k)));
+    } else {
+        motion::changed(ui.ctx(), key.with("contenu"), open, motion::NORMAL);
     }
 }
 
@@ -826,8 +887,8 @@ pub fn row_from<R>(
     control(&mut ui)
 }
 
-/// Un interrupteur : une petite flamme qui dort à gauche, les yeux fermés, et se
-/// réveille à droite. Toute la ligne qui le porte répond au clic : voir [`toggle`].
+/// Un interrupteur : une braise éteinte, ronde, à gauche ; elle prend feu en passant
+/// à droite. Toute la ligne qui le porte répond au clic : voir [`toggle`].
 pub fn switch(ui: &mut egui::Ui, on: bool) {
     let p = pal();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(52.0, 30.0), egui::Sense::hover());
@@ -842,26 +903,22 @@ pub fn switch(ui: &mut egui::Ui, on: bool) {
     let awake = theme::mix(p.chat, theme::ORANGE, 0.38);
     let r = rect.height() / 2.0;
     let painter = ui.painter();
-    painter.rect_filled(rect, r, faded(theme::mix(rest, awake, t)));
+    painter.rect_filled(rect, r, faded(rest));
+    blaze::across(painter, rect, r, t, faded(awake));
     let x = egui::lerp(rect.left() + r..=rect.right() - r, t);
-    let at = egui::pos2(x, rect.center().y);
-    // La lueur qu'elle répand une fois réveillée.
-    let glow = theme::ORANGE.gamma_multiply(0.28 * t);
-    painter.circle_filled(at, r, faded(glow));
+    // Allumée, elle descend un peu : sa pointe a besoin de place.
+    let at = egui::pos2(x, rect.center().y + 2.6 * t);
     let asleep = theme::mix(p.dim, p.strong, 0.25);
     let body = theme::mix(asleep, theme::ORANGE, t);
-    painter.circle_filled(at, r - 3.5, faded(body));
-    // Un trait quand elle dort, un œil rond quand elle veille.
-    let ink = if t > 0.5 || p.dark {
-        theme::INK
-    } else {
-        p.chat
-    };
-    let size = egui::vec2(egui::lerp(4.6..=3.4, t), egui::lerp(1.6..=6.4, t));
-    for side in [-1.0, 1.0] {
-        let eye = at + egui::vec2(side * 3.6, egui::lerp(1.5..=-0.5, t));
-        let eye = egui::Rect::from_center_size(eye, size);
-        painter.rect_filled(eye, size.min_elem() / 2.0, faded(ink));
+    // En chemin, sa pointe traîne derrière elle.
+    let side = if on { -1.0 } else { 1.0 };
+    let lean = side * 0.55 * (t * std::f32::consts::PI).sin();
+    blaze::flame(painter, at, egui::lerp(9.5..=9.2, t), t, lean, faded(body));
+    // Le cœur, plus clair, prend en dernier.
+    let heart = ((t - 0.35) / 0.65).max(0.0);
+    if heart > 0.0 {
+        let at = at + egui::vec2(0.2, 3.0);
+        blaze::flame(painter, at, 4.7 * heart, t, lean, faded(theme::HEART));
     }
 }
 
@@ -873,16 +930,21 @@ pub fn pill(ui: &mut egui::Ui, label: &str, on: bool) -> bool {
     let size = egui::vec2(galley.size().x + 24.0, 34.0);
     let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
     r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, label));
-    let fill = match (on, r.hovered() || r.has_focus()) {
-        (true, _) => theme::firm(),
-        (false, true) => p.hover,
-        (false, false) => p.raised,
-    };
+    let hot = f32::from(u8::from(r.has_focus()));
+    let painted = motion::painted(ui);
+    let fill = theme::mix(p.raised, p.hover, hot);
     ui.painter().rect_filled(rect, 17.0, fill);
+    if !on {
+        blaze::hover(ui, &r, rect, 17.0, p.hover);
+    }
+    // Choisie, elle se remplit du même feu.
+    let chosen = motion::toward(ui.ctx(), r.id.with("choisi"), on, 0.30);
+    blaze::across(ui.painter(), rect, 17.0, chosen, theme::firm());
     let ink = if on { p.strong } else { p.text };
     let at = rect.center() - galley.size() / 2.0;
     ui.painter()
         .galley_with_override_text_color(at, galley, ink);
+    motion::press(ui, &r, painted, 0.05);
     r.clicked() && !on
 }
 
@@ -891,16 +953,19 @@ pub fn tile(ui: &mut egui::Ui, icon: &str, label: &str, width: f32) -> bool {
     let p = pal();
     let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 74.0), egui::Sense::click());
     r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
-    let hot = r.hovered() || r.has_focus();
-    let fill = if hot { p.hover } else { p.raised };
-    ui.painter().rect_filled(rect, 14.0, fill);
-    let ink = if hot { p.accent } else { p.text };
-    let at = rect.center_top() + egui::vec2(0.0, 27.0);
+    let painted = motion::painted(ui);
+    ui.painter().rect_filled(rect, 14.0, p.raised);
+    let hot = blaze::hover(ui, &r, rect, 14.0, p.hover);
+    let hot = hot.max(f32::from(u8::from(r.has_focus())));
+    blaze::breath(ui, &r, rect, 14.0);
+    let ink = theme::mix(p.text, p.accent, hot);
+    let at = rect.center_top() + egui::vec2(0.0, 27.0 - 2.0 * hot);
     icons::paint(ui.painter(), icon, at, 23.0, ink);
     let font = theme::bold_font(13.0);
     let galley = (ui.painter()).layout_no_wrap(label.to_string(), font, p.strong);
     let at = egui::pos2(rect.center().x - galley.size().x / 2.0, rect.top() + 46.0);
     ui.painter().galley(at, galley, p.strong);
+    motion::press(ui, &r, painted, 0.05);
     r.clicked()
 }
 
@@ -955,6 +1020,7 @@ pub fn segments<T: PartialEq + Clone>(
     let size = egui::vec2(widths.iter().sum::<f32>() + 8.0, 44.0);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     ui.painter().rect_filled(rect, 22.0, p.rail);
+    let back = ui.painter().add(egui::Shape::Noop);
     let mut changed = false;
     let mut x = rect.left() + 4.0;
     for (i, ((this, label), w)) in choices.iter().zip(widths).enumerate() {
@@ -969,9 +1035,10 @@ pub fn segments<T: PartialEq + Clone>(
             egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, *label)
         });
         if on {
-            ui.painter().rect_filled(cell, 18.0, theme::firm());
-        } else if r.hovered() {
-            ui.painter().rect_filled(cell, 18.0, p.raised);
+            let id = ui.id().with("choix");
+            blaze::chosen(ui, back, (id, i), (cell, 18.0), theme::firm());
+        } else {
+            blaze::hover(ui, &r, cell, 18.0, p.raised);
         }
         let ink = if on { p.strong } else { p.text };
         ui.painter().text(
@@ -1018,7 +1085,7 @@ pub fn pick<T: PartialEq + Clone>(
 pub fn slide(ui: &mut egui::Ui, label: &str, hint: &str, slider: egui::Slider<'_>) -> bool {
     row(ui, label, hint, 250.0, |ui| {
         ui.spacing_mut().slider_width = 170.0;
-        ui.add(slider).changed()
+        blaze::slider(ui, slider).changed()
     })
 }
 

@@ -17,6 +17,13 @@ function mayWear(identity, slot, item) {
   const has = S.proofs.get(identity), at = SLOTS.indexOf(slot);
   return !!has && (has.all || has.items.some(([s, i]) => s === at && i === item));
 }
+// Les voix d'annonce qui se débloquent, dans l'application seulement : même liste
+// que `voices.rs`.
+const SOLD_VOICES = ['estelle', 'camille', 'louise', 'manon', 'juliette', 'charlie', 'vera', 'stuart_bell', 'peter_yearsley', 'alex', 'alba', 'eponine', 'fantine', 'jane', 'george', 'michael'], VOICE_FAMILY = 32;
+function mayVoice(id) {
+  const n = SOLD_VOICES.indexOf(id) + 1, has = S.proofs.get(S.clients.get(S.me)?.identity);
+  return !n || (!!has && (has.all || has.items.some(([s, i]) => s === VOICE_FAMILY && i === n)));
+}
 // La tenue telle qu'on la montre, en texte comme dans `S.skins`.
 function earnedSkin(identity) {
   const sent = S.skins.get(identity) || '';

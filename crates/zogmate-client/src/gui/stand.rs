@@ -5,6 +5,11 @@ use eframe::egui::{self, Color32, Pos2, Rect, pos2, vec2};
 
 /// Épaisseur du cadre autour de l'image.
 pub(super) const FRAME: f32 = 8.0;
+/// Arrondi de l'image. Le cadre et le bord noir tournent autour du même centre :
+/// leur épaisseur reste la même dans les coins.
+pub(super) const ROUND: f32 = 10.0;
+/// Bord noir entre l'image et le cadre.
+const EDGE: f32 = 2.0;
 /// Taille de l'écran, en part de la plus grande qui tienne dans la scène.
 pub(super) const SIZE: f32 = 0.7;
 pub(super) const SMALLEST: f32 = 0.35;
@@ -113,6 +118,7 @@ pub(super) fn paint_frame(
     let (paint, neon) = LOOKS[usize::from(place.clamp(1, 10)) - 1];
     let paint = lit(color(paint), ambient(night, 1.0));
     let frame = screen.expand(FRAME);
+    let round = ROUND + FRAME;
     let shade = |blur: u8, spread: u8, y: i8, color: Color32| egui::epaint::Shadow {
         offset: [0, y],
         blur,
@@ -123,15 +129,15 @@ pub(super) fn paint_frame(
         Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (255.0 * k) as u8)
     };
     let strength = (0.12 + 0.20 * night) * on;
-    painter.add(shade(80, 6, 0, halo(light, strength)).as_shape(frame, 16));
-    painter.add(shade(18, 0, 7, Color32::from_black_alpha(120)).as_shape(frame, 16));
+    painter.add(shade(80, 6, 0, halo(light, strength)).as_shape(frame, round));
+    painter.add(shade(18, 0, 7, Color32::from_black_alpha(120)).as_shape(frame, round));
     if let Some(neon) = neon {
-        painter.add(shade(16, 1, 0, halo(color(neon), 0.45)).as_shape(frame, 16));
+        painter.add(shade(16, 1, 0, halo(color(neon), 0.45)).as_shape(frame, round));
     }
     // La tranche du bas reste dans l'ombre, celle du haut prend la lumière.
-    painter.rect_filled(frame, 16.0, lit(paint, [0.55; 3]));
+    painter.rect_filled(frame, round, lit(paint, [0.55; 3]));
     let face = Rect::from_min_max(frame.min, frame.max - vec2(0.0, 2.5));
-    painter.rect_filled(face, 16.0, paint);
+    painter.rect_filled(face, round, paint);
     let edge = egui::Stroke::new(1.0_f32, lit(paint, [1.35; 3]));
     let inside = egui::StrokeKind::Inside;
     painter
@@ -139,12 +145,13 @@ pub(super) fn paint_frame(
             painter.clip_rect().min,
             pos2(painter.clip_rect().right(), frame.top() + 12.0),
         ))
-        .rect_stroke(face, 16.0, edge, inside);
+        .rect_stroke(face, round, edge, inside);
     if let Some(neon) = neon {
         let line = egui::Stroke::new(1.5_f32, color(neon));
-        painter.rect_stroke(face.shrink(2.0), 14.0, line, inside);
+        painter.rect_stroke(face.shrink(2.0), round - 2.0, line, inside);
     }
-    painter.rect_filled(screen.expand(2.5), 12.0, Color32::from_rgb(9, 9, 12));
+    let black = Color32::from_rgb(9, 9, 12);
+    painter.rect_filled(screen.expand(EDGE), ROUND + EDGE, black);
 }
 
 /// Les coins qu'on tire pour changer la taille, visibles au survol. Renvoie la

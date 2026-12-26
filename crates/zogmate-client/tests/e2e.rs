@@ -797,6 +797,14 @@ fn connects_with_a_server_name() {
             // Le code se saisit sans tirets ni majuscules.
             let typed = code.to_lowercase().replace('-', "");
             assert_eq!(account::claim(&typed).await.unwrap(), bundle);
+            // Le code s'affiche avant la fin du dépôt : saisi trop tôt, il
+            // attend le compte au lieu d'échouer.
+            let early = account::new_code();
+            let (found, ()) = tokio::join!(account::claim(&early), async {
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                account::offer(&early, &bundle).await.unwrap();
+            });
+            assert_eq!(found.unwrap(), bundle);
             // Mauvais code : rien, avec un message clair.
             let err = account::claim(&account::new_code()).await.unwrap_err();
             assert!(format!("{err:#}").contains("aucun compte"), "{err:#}");
@@ -3849,6 +3857,84 @@ fn shapes_and_places() {
     let carol = join(&srv, "Carol");
     seen(&carol, &[(hall, 3)]);
     shape(&carol, mine);
+}
+
+/// La scène d'un canal : son lieu verrouillé et la taille de son écran ne se
+/// règlent que par ses admins, arrivent chez tout le monde, et sont gardés.
+#[test]
+fn a_channel_admin_rules_the_scene() {
+    use zogmate_proto::rights::{Access, ChannelAccess, Person};
+    let srv = server("scene", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let me = person(&bob, "Bob").identity;
+    become_admin(&srv, &alice);
+    let channel = bob.channel;
+    let lock = |locked| ClientMsg::LockPlace { channel, locked };
+    let size = |size, moving| ClientMsg::SetScreenSize {
+        channel,
+        size,
+        moving,
+    };
+    let locked = |c: &Client, wanted: &[u32]| {
+        let wanted = wanted.to_vec();
+        hear(c, "verrou", move |m| match m {
+            ServerMsg::LockedPlaces(l) => (l == wanted).then_some(()),
+            _ => None,
+        });
+    };
+    let sized = |c: &Client, wanted: u8| {
+        hear(c, "taille", move |m| match m {
+            ServerMsg::ScreenSizes(l) => l.contains(&(channel, wanted)).then_some(()),
+            _ => None,
+        });
+    };
+    bob.s.msg(lock(true));
+    refusal(&bob);
+    bob.s.msg(size(50, false));
+    refusal(&bob);
+    for wrong in [0, 34, 101] {
+        alice.s.msg(size(wrong, false));
+        refusal(&alice);
+    }
+    alice.s.msg(lock(true));
+    locked(&bob, &[channel]);
+    // Au fil du geste, puis la taille où le coin est lâché.
+    alice.s.msg(size(60, true));
+    sized(&bob, 60);
+    alice.s.msg(size(61, true));
+    alice.s.msg(size(90, false));
+    sized(&bob, 90);
+
+    // Admin de ce seul canal, Bob peut maintenant le régler.
+    let access = Access {
+        admins: vec![Person {
+            identity: me,
+            name: "Bob".into(),
+        }],
+        ..Default::default()
+    };
+    alice.s.msg(ClientMsg::SetChannelAccess(ChannelAccess {
+        channel,
+        access,
+    }));
+    hear(&bob, "droits", |m| match m {
+        ServerMsg::ChannelAccesses(l) => l.iter().any(|a| a.channel == channel).then_some(()),
+        _ => None,
+    });
+    bob.s.msg(size(40, false));
+    sized(&alice, 40);
+    bob.s.msg(lock(false));
+    locked(&alice, &[]);
+    bob.s.msg(lock(true));
+    locked(&alice, &[channel]);
+
+    drop((alice.s, bob.s));
+    std::thread::sleep(Duration::from_millis(300));
+    let srv = restart(srv);
+    let carol = join(&srv, "Carol");
+    locked(&carol, &[channel]);
+    sized(&carol, 40);
 }
 
 /// Une tenue : vue de tous, gardée après un redémarrage, retirée quand elle est

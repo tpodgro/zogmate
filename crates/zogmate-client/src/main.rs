@@ -6,6 +6,8 @@
 mod i18n;
 #[path = "gui/account_ui.rs"]
 mod account_ui;
+#[path = "gui/blaze.rs"]
+mod blaze;
 #[path = "gui/calibrate.rs"]
 mod calibrate;
 #[path = "gui/calls.rs"]
@@ -52,6 +54,8 @@ mod look;
 mod marks;
 #[path = "gui/mentions.rs"]
 mod mentions;
+#[path = "gui/motion.rs"]
+mod motion;
 #[path = "gui/overlay.rs"]
 mod overlay;
 #[path = "gui/pictures.rs"]
@@ -274,6 +278,10 @@ struct ServerView {
     proofs: HashMap<String, (String, zogmate_registre::signed::Unlocked)>,
     has_skins: bool,
     places: Option<HashMap<ChannelId, u8>>,
+    /// Canaux dont le lieu s'impose à tous, et taille donnée à l'écran du lobby
+    /// de chacun, si le serveur connaît le protocole 28.
+    locked_places: Option<HashSet<ChannelId>>,
+    screen_sizes: Option<HashMap<ChannelId, u8>>,
     /// Partages qui emportent les voix de leur canal, si le serveur connaît le
     /// protocole 18.
     voiced: Option<HashSet<ClientId>>,
@@ -558,6 +566,17 @@ struct Toast {
     at: Instant,
 }
 
+impl Toast {
+    /// Le temps de le lire.
+    fn life(&self) -> Duration {
+        Duration::from_secs(match self {
+            _ if self.error || self.go.is_some() => 8,
+            _ if !self.gains.is_empty() => 4,
+            _ => 5,
+        })
+    }
+}
+
 struct App {
     settings: Settings,
     /// Rapport de problème en cours de relecture.
@@ -730,7 +749,6 @@ impl App {
         } else {
             0.0
         });
-        controls.set_sfx_voice(settings.sound_voice, i18n::lang() == i18n::Lang::En);
         controls.set_quiet(
             settings.quiet_deaf,
             settings.quiet_live,
@@ -1217,6 +1235,7 @@ impl App {
                 if !was_connected && reason.contains("mot de passe incorrect") {
                     // Le texte tapé reste, il suffit de le corriger.
                     self.dialog = Dialog::ServerPassword(self.form_password.clone());
+                    motion::kick(&self.ctx, form::refused());
                 } else if !reason.is_empty() {
                     self.connect_error = Some(if was_connected {
                         tf!("Déconnecté : {}", i18n::te(reason)).into()
@@ -1328,6 +1347,8 @@ impl App {
                 proofs: HashMap::new(),
                 has_skins: protocol >= 25,
                 places: None,
+                locked_places: None,
+                screen_sizes: None,
                 voiced: None,
                 twitch: None,
                 twitch_live: Vec::new(),
@@ -1556,6 +1577,16 @@ impl App {
                 }
             }
             ServerMsg::Places(list) => v.places = Some(list.into_iter().collect()),
+            ServerMsg::LockedPlaces(list) => v.locked_places = Some(list.into_iter().collect()),
+            ServerMsg::ScreenSizes(list) => {
+                // Une nouvelle taille pour tous remplace celle que j'avais prise.
+                let mine = v.my_channel();
+                let against = self.settings.screen_against;
+                if list.iter().any(|(id, s)| *id == mine && *s != against) {
+                    self.settings.screen_against = 0;
+                }
+                v.screen_sizes.get_or_insert_default().extend(list);
+            }
             ServerMsg::ScreenEnded { sharer } => {
                 v.watching.remove(&sharer);
                 self.textures.remove(&sharer);
@@ -1597,6 +1628,7 @@ impl App {
                         v.tab = ChatTab::Dm(c.id);
                     }
                 }
+                motion::kick(&self.ctx, tree::arrival(c.id));
                 v.clients.insert(c.id, c);
             }
             ServerMsg::ClientLeft { id, reason } => {
@@ -1604,6 +1636,7 @@ impl App {
                 v.role_keys.remove(&id);
                 v.listening.remove(&id);
                 if let Some(c) = v.clients.remove(&id) {
+                    tree::note_gone(&self.ctx, c.clone());
                     if v.watching.contains(&id) {
                         let who = (c.identity.clone(), Instant::now());
                         self.stage.missed.push(who);
@@ -1630,6 +1663,8 @@ impl App {
                 let name = v.nick(id);
                 if let Some(c) = v.clients.get_mut(&id) {
                     let old = c.channel;
+                    tree::note_gone(&self.ctx, c.clone());
+                    motion::kick(&self.ctx, tree::arrival(id));
                     c.channel = channel;
                     if id == v.me {
                         // Nouveau canal : l'historique arrive juste après, sauf
@@ -1762,6 +1797,7 @@ impl App {
                         marks::note_file(f);
                     }
                 }
+                motion::kick(&self.ctx, chat::arrival(m.id));
                 let mine = m.from == v.me;
                 if matches!(m.target, ChatTarget::Channel(c) if c == v.my_channel()) {
                     self.lobby.say(m.from, &m.text);
@@ -1875,6 +1911,16 @@ impl App {
                 if reactions.is_empty() {
                     v.reactions.remove(&id);
                 } else {
+                    // Celle qui change sous mes yeux rebondit ; celles qui
+                    // viennent avec un message ancien n'ont rien de nouveau.
+                    let drawn = self.chat.heights.drawn(id);
+                    let old = v.reactions.get(&id).map_or(&[][..], |l| l);
+                    for r in reactions.iter().filter(|_| drawn) {
+                        let before = old.iter().find(|o| o.emoji == r.emoji);
+                        if before.map(|o| o.by.len()) != Some(r.by.len()) {
+                            motion::kick(&self.ctx, emoji::reacted(id, &r.emoji));
+                        }
+                    }
                     v.reactions.insert(id, reactions);
                 }
             }
@@ -2357,6 +2403,7 @@ impl eframe::App for App {
         if self.update_at_start(ctx) {
             return;
         }
+        motion::set_calm(ctx, self.settings.calm);
         self.offer_calibration();
         // Le calibrage passe avant un lien d'invitation : on arrive bien réglé.
         if self.calibrate.is_none() && std::mem::take(&mut self.auto_connect) {
@@ -2389,6 +2436,7 @@ impl eframe::App for App {
         self.volumes_tick(ctx);
         self.look_tick(ctx);
         self.sparks_tick(ctx);
+        self.voice_tick();
         theme::follow_system(ctx, &self.settings.theme);
 
         self.keys_tick(ctx);
@@ -2480,6 +2528,8 @@ impl eframe::App for App {
         self.ui_update_countdown(ctx);
         self.ui_toasts(ctx);
         self.ui_drop_overlay(ctx);
+        blaze::focus(ctx);
+        motion::openings(ctx);
         self.twitch_tick();
         self.lobby.sweep();
     }
@@ -2524,11 +2574,12 @@ impl App {
                     let (rect, r) =
                         ui.allocate_exact_size(egui::vec2(66.0, 46.0), egui::Sense::click());
                     let center = rect.center();
-                    if page == Page::Home {
-                        rail_marker(ui, rect, 28.0);
-                    } else if r.hovered() {
-                        rail_marker(ui, rect, 14.0);
-                    }
+                    let height = match (page == Page::Home, r.hovered()) {
+                        (true, _) => 28.0,
+                        (_, true) => 14.0,
+                        _ => 0.0,
+                    };
+                    rail_marker(ui, &r, rect, height);
                     egui::Image::new((self.logo.id(), egui::vec2(44.0, 44.0))).paint_at(
                         ui,
                         egui::Rect::from_center_size(center, egui::vec2(44.0, 44.0)),
@@ -2654,11 +2705,12 @@ impl App {
                     }
                     let (rect, r) =
                         ui.allocate_exact_size(egui::vec2(66.0, 46.0), egui::Sense::click());
-                    if page == Page::Host {
-                        rail_marker(ui, rect, 28.0);
-                    } else if r.hovered() {
-                        rail_marker(ui, rect, 14.0);
-                    }
+                    let height = match (page == Page::Host, r.hovered()) {
+                        (true, _) => 28.0,
+                        (false, true) => 14.0,
+                        (false, false) => 0.0,
+                    };
+                    rail_marker(ui, &r, rect, height);
                     let lit = page == Page::Host || r.hovered();
                     let fill = if lit {
                         theme::solid(p.accent)
@@ -2950,12 +3002,18 @@ impl App {
             ui.set_height(48.0);
             ui.add_space(8.0);
             ui.spacing_mut().item_spacing.x = 4.0;
+            let back = ui.painter().add(egui::Shape::Noop);
             for (n, icon, tip) in [
                 (0, icons::FORUM, tr("Tchat")),
                 (1, icons::PEOPLE, tr("Membres")),
                 (2, icons::INFO, tr("Infos du canal")),
             ] {
-                let r = icons::button_with(ui, icon, tip, 38.0, None, tab == n);
+                let ink = (tab == n).then_some(p.strong);
+                let r = icons::button_with(ui, icon, tip, 38.0, ink, false);
+                if tab == n {
+                    let id = ui.id().with("choix-panneau");
+                    blaze::chosen(ui, back, (id, n), (r.rect, 7.0), p.raised);
+                }
                 if n == 0 && unread > 0 && tab != 0 {
                     let at = r.rect.right_top() + egui::vec2(-6.0, 7.0);
                     rail_badge(ui, at, &unread.min(99).to_string(), p.accent);
@@ -3402,7 +3460,7 @@ impl App {
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = 2.0;
-                                tree::Tree::new(v, &speaking, me_talking, &self.controls, &friends)
+                                tree::Tree::new(ui, v, &speaking, me_talking, &self.controls, &friends)
                                     .show(ui, None, 0, &mut actions);
                                 // Le vide sous les canaux : clic droit pour créer un
                                 // canal, et dépôt d'un canal pour le mettre à la fin.
@@ -3460,7 +3518,15 @@ impl App {
             (icons::MIC, tr("Couper le micro"))
         };
         let tip = self.with_shortcut(tip, keys::Act::Mute);
+        // Je parle, micro coupé : le bouton appelle une fois, puis se tait.
+        let call = egui::Id::new("micro-appelle");
+        if self.controls.unheard.swap(false, Ordering::Relaxed) && muted {
+            motion::kick(ui.ctx(), call);
+        }
+        let painted = motion::painted(ui);
         let mic = round_button(ui, icon, &tip, muted.then_some(p.red), size);
+        let nudge = motion::shake(motion::since(ui.ctx(), call, motion::AMPLE), 4.0);
+        painted.shift(ui, egui::vec2(nudge, 0.0));
         if mic.clicked() {
             actions.push(Action::ToggleMute);
         }
@@ -4714,28 +4780,53 @@ impl App {
     }
 
     fn ui_toasts(&mut self, ctx: &egui::Context) {
-        // Des Sparks gagnés en jeu attendent qu'on revienne sur Zogmate.
-        if !self.focused {
+        // Fenêtre réduite, des Sparks gagnés attendent qu'on revienne. Sur un
+        // deuxième écran, on les voit : la bulle part toute seule.
+        if ctx.input(|i| i.viewport().minimized == Some(true)) {
             let gains = self.toasts.iter_mut().filter(|t| !t.gains.is_empty());
             gains.for_each(|t| t.at = Instant::now());
         }
-        self.toasts.retain(|t| {
-            let long = t.error || t.go.is_some() || !t.gains.is_empty();
-            t.at.elapsed() < Duration::from_secs(if long { 8 } else { 5 })
-        });
+        self.toasts.retain(|t| t.at.elapsed() < t.life());
         if self.toasts.is_empty() {
             return;
         }
-        let mut go = None;
+        let (mut go, mut close) = (None, None);
         let coin = self.coin();
         egui::Area::new(egui::Id::new("toasts"))
             .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-14.0, -60.0))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 ui.set_max_width(380.0);
-                for t in &self.toasts {
+                for (n, t) in self.toasts.iter().enumerate() {
+                    // Un clic l'enlève, sauf celle qui mène à un message.
+                    let mut closable = |ui: &egui::Ui, rect| {
+                        let id = ui.id().with(("fermer", t.at));
+                        let r = ui.interact(rect, id, egui::Sense::click());
+                        if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            close = Some(n);
+                        }
+                    };
+                    // Il entre par le bord, et s'efface en y retournant.
+                    let age = t.at.elapsed().as_secs_f32();
+                    let (come, go_away) = (age / 0.34, (t.life().as_secs_f32() - age) / 0.22);
+                    let still = motion::calm() || come >= 1.0 && go_away >= 1.0;
+                    if !still && self.focused {
+                        ctx.request_repaint();
+                    } else if !still {
+                        ctx.request_repaint_after(Duration::from_millis(200));
+                    }
+                    let (come, stay) = match still {
+                        true => (1.0, 1.0),
+                        false => (motion::bounce(come), motion::glide(go_away)),
+                    };
+                    let painted = motion::painted(ui);
+                    let whole = ui.opacity();
+                    ui.multiply_opacity(come.min(1.0) * stay);
                     if !t.gains.is_empty() {
-                        sparks::ui_gains(ui, &coin, &t.gains);
+                        let rect = sparks::ui_gains(ui, &coin, &t.gains, age);
+                        closable(ui, rect);
+                        ui.set_opacity(whole);
+                        painted.shift(ui, egui::vec2(70.0 * (1.0 - come.min(stay)), 0.0));
                         continue;
                     }
                     let p = pal();
@@ -4766,9 +4857,16 @@ impl App {
                         if r.clicked() {
                             go = t.go;
                         }
+                    } else {
+                        closable(ui, shown.response.rect);
                     }
+                    ui.set_opacity(whole);
+                    painted.shift(ui, egui::vec2(70.0 * (1.0 - come.min(stay)), 0.0));
                 }
             });
+        if let Some(n) = close {
+            self.toasts.remove(n);
+        }
         if let Some(id) = go {
             self.toasts.retain(|t| t.go != Some(id));
             self.go_to(id);
@@ -5240,18 +5338,32 @@ fn round_button(
 ) -> egui::Response {
     let p = pal();
     let (rect, r) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::click());
-    let down = r.is_pointer_button_down_on();
     let off = active == Some(p.red);
-    let fill = match active {
-        Some(_) if off && r.hovered() => theme::mix(theme::danger_soft(), p.strong, 0.10),
-        Some(_) if off => theme::danger_soft(),
-        Some(c) if r.hovered() => theme::mix(theme::solid(c), Color32::WHITE, 0.16),
-        Some(c) => theme::solid(c),
-        None if down => theme::mix(p.hover, p.strong, 0.12),
-        None if r.hovered() => theme::mix(p.hover, p.strong, 0.10),
-        None => p.raised,
+    let (rest, over) = match active {
+        Some(_) if off => {
+            let soft = theme::danger_soft();
+            (soft, theme::mix(soft, p.strong, 0.10))
+        }
+        Some(c) => {
+            let solid = theme::solid(c);
+            (solid, theme::mix(solid, Color32::WHITE, 0.16))
+        }
+        None => (p.raised, theme::mix(p.hover, p.strong, 0.10)),
     };
-    ui.painter().circle_filled(rect.center(), size / 2.0, fill);
+    let fill = rest;
+    let painted = motion::painted(ui);
+    // L'état a changé : son fond s'étend depuis le centre, l'icône rebondit.
+    let turned = motion::changed(ui.ctx(), r.id.with("etat"), icon, motion::NORMAL * 1.4);
+    let (center, radius) = (rect.center(), size / 2.0);
+    if let Some(k) = turned {
+        ui.painter().circle_filled(center, radius, p.raised);
+        let k = motion::glide(k * 1.5);
+        ui.painter().circle_filled(center, radius * k, fill);
+    } else {
+        ui.painter().circle_filled(center, radius, fill);
+        blaze::hover(ui, &r, rect, radius, over);
+    }
+    blaze::breath(ui, &r, rect, radius);
     let ink = if off {
         p.red
     } else if active.is_some() {
@@ -5259,8 +5371,15 @@ fn round_button(
     } else {
         p.text
     };
-    icons::paint(ui.painter(), icon, rect.center(), size * 0.5, ink);
+    let grown = turned.map_or(1.0, |k| 0.6 + 0.4 * motion::bounce(k));
+    icons::paint_scaled(ui.painter(), icon, center, size * 0.5, ink, grown);
+    motion::press(ui, &r, painted, 0.08);
     r.on_hover_text(tip)
+}
+
+/// Le bouton ordinaire, gris.
+fn plain(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
+    tinted(ui, true, pal().raised, egui::Button::new(text.into()))
 }
 
 /// Bouton à fond coloré qui réagit quand même au survol et au clic (egui
@@ -5289,17 +5408,28 @@ fn tinted(
         )
     };
     ui.scope(|ui| {
+        let painted = motion::painted(ui);
+        let back = ui.painter().add(egui::Shape::Noop);
+        let fire = ui.painter().add(egui::Shape::Noop);
         let w = &mut ui.visuals_mut().widgets;
-        w.inactive.weak_bg_fill = base;
-        w.inactive.bg_fill = base;
-        w.hovered.weak_bg_fill = hover;
-        w.hovered.bg_fill = hover;
-        w.active.weak_bg_fill = down;
-        w.active.bg_fill = down;
         for w in [&mut w.inactive, &mut w.hovered, &mut w.active] {
+            w.weak_bg_fill = Color32::TRANSPARENT;
+            w.bg_fill = Color32::TRANSPARENT;
             w.corner_radius = egui::CornerRadius::same(22);
         }
-        ui.add_enabled(enabled, button)
+        let r = ui.add_enabled(enabled, button);
+        let rest = if r.is_pointer_button_down_on() {
+            down
+        } else if enabled {
+            base
+        } else {
+            base.gamma_multiply(0.5)
+        };
+        ui.painter()
+            .set(back, egui::Shape::rect_filled(r.rect, 22.0, rest));
+        blaze::under(ui, fire, &r, 22.0, hover);
+        motion::press(ui, &r, painted, 0.04);
+        r
     })
     .inner
 }
@@ -5415,18 +5545,21 @@ impl RailView<'_> {
         let target = r
             .dnd_hover_payload::<DragServer>()
             .is_some_and(|d| d.0 != b.address);
-        if active {
-            rail_marker(ui, rect, 28.0);
-        } else if r.hovered() {
-            rail_marker(ui, rect, 14.0);
-        } else if connected {
-            rail_marker(ui, rect, 8.0);
-        }
+        let height = match (active, r.hovered(), connected) {
+            (true, ..) => 28.0,
+            (_, true, _) => 14.0,
+            (.., true) => 8.0,
+            _ => 0.0,
+        };
+        rail_marker(ui, &r, rect, height);
         let lit = active || connected || r.hovered() || target;
         // Carré arrondi quand actif, rond sinon (comme une icône de serveur).
-        let radius = if lit { 14 } else { 22 };
+        let shape = motion::toward(ui.ctx(), r.id.with("forme"), lit, motion::QUICK);
+        let radius = egui::lerp(22.0..=14.0, motion::glide(shape)).round() as u8;
         let square = egui::Rect::from_center_size(rect.center(), egui::vec2(44.0, 44.0));
+        let painted = motion::painted(ui);
         self.face(ui, b, square, radius, lit);
+        motion::press(ui, &r, painted, 0.08);
         if target {
             ui.painter().rect_stroke(
                 square.expand(3.0),
@@ -5510,15 +5643,14 @@ impl RailView<'_> {
         let inside = members
             .iter()
             .any(|&i| self.current == Some(self.servers[i].address.as_str()));
-        if !open {
-            if inside && self.page == Page::Server {
-                rail_marker(ui, rect, 28.0);
-            } else if r.hovered() {
-                rail_marker(ui, rect, 14.0);
-            } else if inside {
-                rail_marker(ui, rect, 8.0);
-            }
-        }
+        let height = match (inside, r.hovered()) {
+            _ if open => 0.0,
+            (true, _) if self.page == Page::Server => 28.0,
+            (_, true) => 14.0,
+            (true, _) => 8.0,
+            _ => 0.0,
+        };
+        rail_marker(ui, &r, rect, height);
         let square = egui::Rect::from_center_size(rect.center(), egui::vec2(44.0, 44.0));
         let fill = if r.hovered() || target {
             theme::mix(p.raised, p.accent, 0.35)
@@ -5619,7 +5751,12 @@ fn server_ghost(ctx: &egui::Context, servers: &[settings::Bookmark]) {
 }
 
 /// Repère blanc sur le bord de la bande des serveurs (serveur actif ou survolé).
-fn rail_marker(ui: &egui::Ui, rect: egui::Rect, height: f32) {
+fn rail_marker(ui: &egui::Ui, r: &egui::Response, rect: egui::Rect, height: f32) {
+    let time = if motion::calm() { 0.0 } else { motion::QUICK };
+    let height = (ui.ctx()).animate_value_with_time(r.id.with("repere"), height, time);
+    if height < 0.5 {
+        return;
+    }
     let mark = egui::Rect::from_center_size(
         egui::pos2(rect.left() + 1.5, rect.center().y),
         egui::vec2(5.0, height),
@@ -5630,6 +5767,7 @@ fn rail_marker(ui: &egui::Ui, rect: egui::Rect, height: f32) {
 /// Pastille en bas à droite d'une icône de la bande (compteur, état).
 fn rail_badge(ui: &egui::Ui, center: egui::Pos2, text: &str, color: Color32) {
     let p = pal();
+    let painted = motion::painted(ui);
     ui.painter().circle_filled(center, 9.0, p.rail);
     let fill = if text.is_empty() {
         color
@@ -5649,6 +5787,8 @@ fn rail_badge(ui: &egui::Ui, center: egui::Pos2, text: &str, color: Color32) {
             egui::FontId::new(9.5, egui::FontFamily::Name("bold".into())),
             theme::INK,
         );
+        let id = ui.id().with(("pastille", center.x as i32, center.y as i32));
+        painted.scale(ui, center, motion::badge(ui.ctx(), id, text));
     }
 }
 
@@ -5665,12 +5805,15 @@ fn person_row(
     let p = pal();
     let width = ui.available_width();
     let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 48.0), egui::Sense::click_and_drag());
-    if r.hovered() {
-        ui.painter().rect_filled(rect, 14.0, p.raised);
+    let hot = motion::hover(ui, &r);
+    if hot > 0.0 {
+        ui.painter()
+            .rect_filled(rect, 14.0, p.raised.gamma_multiply(hot));
     }
     let center = egui::pos2(rect.left() + 22.0, rect.center().y);
     let dim = online == Some(false);
-    paint_avatar(ui, center, 17.0, name, face);
+    let stir = look::Stir::watching(ui, center, hot);
+    look::paint_stirred(ui, (center, 17.0), name, face, flame::Mood::Calm, stir);
     if dim {
         let veil = p.panel.gamma_multiply(0.55);
         ui.painter().circle_filled(center, 17.0, veil);

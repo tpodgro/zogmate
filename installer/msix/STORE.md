@@ -89,13 +89,13 @@ honnêtement :
 
 > Zogmate brings back the spirit of classic voice chat servers with today's comfort. One small application is both the client and the server: host your own server in one click, talk with crystal-clear voice, share your screen and call your friends directly.
 >
-> No account, no seat limit, no ads, no telemetry. Zogmate is free and open source software (MIT / Apache 2.0), written in Rust.
+> No account, no seat limit, no ads. Zogmate is free and open source software (MIT / Apache 2.0), written in Rust.
 >
 > THE LOBBY
 > Everyone sits around the fire as a 3D flame that moves its mouth and grows when they talk, so you see at a glance who is there. Ten places, from the living room to orbit, with light that follows the time of day.
 >
 > YOUR FLAME
-> Any color, nine shapes, eleven faces and a wardrobe: glasses, hats, wings and things to hold. The others see your choice.
+> Any color, nine shapes, eleven faces and a wardrobe: glasses, hats, beards, wings and things to hold. The others see your choice. Some items unlock with Sparks, points you earn by talking, which you can turn off in the settings.
 >
 > SCREEN SHARING AND STREAMS
 > Share a whole screen or a single application, with its sound. A shared screen takes the center and your friends sit in front of it. When several people share, watch them side by side. Twitch streams of your friends open there too.
@@ -120,11 +120,11 @@ honnêtement :
 
 **What's new in this version**
 
-> THE LOBBY IN 3D: ten places made again with real light, shadows and distant views. The view follows your mouse.
-> THE FLAMES: in 3D, with eleven faces and a mouth that moves when you talk. A shout makes them flare up.
-> A WARDROBE: 111 items and styles in six rarities. Common ones are free to wear, the others unlock with Sparks, points you earn by talking. Sparks are off until you turn them on.
-> STREAMS: save the last seconds as a clip, show who is talking in OBS, and no more streams that stop on their own.
-> ALSO: text channels in a tab next to the lobby, headphones off without cutting your mic, private messages kept for as long as you both agree, and inactive people disconnected if you want.
+> THE WARDROBE: eleven beards, and 17 packs that give you a whole outfit for less. Materials now tint the whole body and move, hats and tools are redrawn, and capes and wings show from behind.
+> THE LOBBY: click your flame to turn it around. A shared screen now stands in the scene, and you resize it by its corners. Full screen shows the scene alone. A new place appears through the fire.
+> CLIPS: open the last 90 seconds of a stream, then pick the start and the end.
+> SPARKS: they are on for everyone, with a bubble for each gain. You can turn them off or erase your Sparks account in the settings.
+> ALSO: shouts are recognized better, and the lobby view moves much less with your mouse.
 
 **Product features**
 
@@ -138,7 +138,7 @@ honnêtement :
 - No account: pair your devices with a one-time code
 - Roles, permissions and moderation tools
 - Friends can join from a web browser, even on a phone
-- Free and open source, no ads, no telemetry
+- Free and open source, no ads
 
 **Keywords** (7 au plus) : voice chat, voip, gaming, screen sharing, self-hosted,
 open source, team chat
@@ -157,13 +157,13 @@ open source, team chat
 
 > Zogmate retrouve l'esprit des serveurs vocaux d'autrefois avec le confort d'aujourd'hui. Une seule petite application fait à la fois client et serveur : héberge ton serveur en un clic, parle avec une voix limpide, partage ton écran et appelle tes amis directement.
 >
-> Sans compte, sans limite de places, sans publicité, sans télémétrie. Zogmate est un logiciel libre (MIT / Apache 2.0), écrit en Rust.
+> Sans compte, sans limite de places, sans publicité. Zogmate est un logiciel libre (MIT / Apache 2.0), écrit en Rust.
 >
 > LE LOBBY
 > Chacun est une flamme en 3D assise autour du feu, qui remue la bouche et grandit quand il parle : tu vois d'un coup d'œil qui est là. Dix lieux, du salon à l'orbite, avec la lumière de l'heure qu'il est.
 >
 > TA FLAMME
-> La couleur que tu veux, neuf silhouettes, onze visages et une garde-robe : lunettes, chapeaux, ailes, objets à tenir. Les autres voient ton choix.
+> La couleur que tu veux, neuf silhouettes, onze visages et une garde-robe : lunettes, chapeaux, barbes, ailes, objets à tenir. Les autres voient ton choix. Certains objets se débloquent avec des Sparks, des points gagnés en parlant, que tu peux refuser dans les réglages.
 >
 > PARTAGE D'ÉCRAN ET STREAMS
 > Partage un écran entier ou une seule application, avec son audio. L'écran partagé prend le centre et ta bande s'installe devant. Quand plusieurs personnes partagent, regarde-les côte à côte. Les streams Twitch de tes amis s'ouvrent là aussi.
@@ -188,11 +188,11 @@ open source, team chat
 
 **Nouveautés de cette version**
 
-> LE LOBBY EN 3D : dix lieux refaits avec de vraies lumières, des ombres et un paysage au loin. La vue suit ta souris.
-> LES FLAMMES : en 3D, avec onze visages et une bouche qui bouge quand tu parles. Un cri les fait s'emballer.
-> UNE GARDE-ROBE : 111 objets et styles en six raretés. Les communs se portent tout de suite, les autres se débloquent avec les Sparks, des points gagnés en parlant. Les Sparks sont éteints tant que tu ne les actives pas.
-> LES STREAMS : garde les dernières secondes dans un clip, montre qui parle dans OBS, et plus de stream qui se coupe tout seul.
-> ET AUSSI : les canaux textuels en onglet à côté du lobby, le casque coupé sans couper le micro, des messages privés gardés le temps que vous choisissez à deux, et les personnes inactives déconnectées si tu le veux.
+> LA GARDE-ROBE : onze barbes, et 17 packs qui donnent une tenue entière pour moins cher. Les matières teignent tout le corps et bougent, les chapeaux et les outils sont redessinés, la cape et les ailes se voient de dos.
+> LE LOBBY : clique sur ta flamme pour la retourner. L'écran d'un stream est posé dans le décor et se redimensionne par ses coins. Le plein écran montre la scène seule. Un nouveau lieu apparaît par le feu.
+> LES CLIPS : ouvre les 90 dernières secondes d'un stream, et choisis le début et la fin.
+> LES SPARKS : ils sont actifs pour tout le monde, avec une bulle à chaque gain. Tu peux les refuser ou effacer ton compte Sparks dans les réglages.
+> ET AUSSI : les cris sont mieux reconnus, et la vue du lobby bouge beaucoup moins avec la souris.
 
 **Fonctionnalités**
 
@@ -206,7 +206,7 @@ open source, team chat
 - Sans compte : appaire tes appareils avec un code à usage unique
 - Rôles, permissions et outils de modération
 - Tes amis peuvent venir depuis un navigateur, même sur téléphone
-- Libre et gratuit, sans publicité ni télémétrie
+- Libre et gratuit, sans publicité
 
 **Mots-clés** : chat vocal, voip, jeux, partage d'écran, auto-hébergé, logiciel
 libre, discussion d'équipe

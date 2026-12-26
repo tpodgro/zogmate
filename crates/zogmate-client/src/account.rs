@@ -17,11 +17,14 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::Path;
+use std::time::{Duration, Instant};
 use zogmate_server::names;
 
 /// Longueur du code d'appairage (base 32 : 100 bits).
 pub const CODE_LEN: usize = 20;
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+/// Temps laissé à l'autre appareil pour finir de déposer le compte.
+const CLAIM_PATIENCE: Duration = Duration::from_secs(20);
 /// En-tête d'un fichier de compte.
 const FILE_MAGIC: &[u8] = b"ZOGMATE-COMPTE-1\n";
 
@@ -174,16 +177,26 @@ pub async fn withdraw(code: &str) -> Result<()> {
         .await
 }
 
-/// Relit le compte déposé sous un code (nouvel appareil).
+/// Relit le compte déposé sous un code (nouvel appareil). Le code s'affiche
+/// avant la fin du dépôt : tant que rien n'est là, on repasse un moment.
 pub async fn claim(code: &str) -> Result<Bundle> {
     let code = normalize_code(code)
         .ok_or_else(|| anyhow!("code incomplet : il compte 20 lettres et chiffres"))?;
-    match names::directory()?.get_blob(&pairing_secret(&code)).await? {
-        Some((data, _)) if !data.is_empty() => Bundle::decode(&data),
-        _ => bail!(
-            "aucun compte trouvé avec ce code : vérifie-le, et que la fenêtre d'appairage est \
-             toujours ouverte sur l'autre appareil"
-        ),
+    let (directory, secret) = (names::directory()?, pairing_secret(&code));
+    let started = Instant::now();
+    loop {
+        match directory.get_blob(&secret).await? {
+            Some((data, _)) if !data.is_empty() => return Bundle::decode(&data),
+            // Pas encore déposé, ou dépôt en cours.
+            None if started.elapsed() < CLAIM_PATIENCE => {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            // Dépôt vide : l'appairage est terminé, inutile d'attendre.
+            _ => bail!(
+                "aucun compte trouvé avec ce code : vérifie-le, et que la fenêtre d'appairage est \
+                 toujours ouverte sur l'autre appareil"
+            ),
+        }
     }
 }
 

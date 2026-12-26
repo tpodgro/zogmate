@@ -274,7 +274,12 @@ function icon(name, size = 16, cls = '', tip = '') {
   s.innerHTML = `<svg viewBox="0 -960 960 960" width="${size}" height="${size}" fill="currentColor" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
   return s;
 }
-function setIcon(button, name, size = 18) { button.textContent = ''; button.append(icon(name, size)); }
+function setIcon(button, name, size = 18) {
+  const before = button.dataset.icon;
+  button.dataset.icon = name;
+  button.textContent = ''; button.append(icon(name, size));
+  if (before && before !== name) flipped(button);
+}
 
 // --- Tag, couleurs et initiales (identiques à l'application) ------------------
 function tagOf(identity) {
@@ -366,7 +371,11 @@ function toast(text, opts = {}) {
   t.append(icon(opts.icon || (opts.error ? 'info' : 'check'), 17), el('span', '', text));
   if (opts.detail) t.title = opts.detail; // le message technique, pour qui en a besoin
   $('toasts').append(t);
-  setTimeout(() => t.remove(), opts.long ? 12000 : opts.error ? 8000 : 5000);
+  const gone = () => {
+    const run = move(t, [{ opacity: 1 }, { opacity: 0, translate: '0 6px' }], NORMAL);
+    if (run) run.onfinish = () => t.remove(); else t.remove();
+  };
+  setTimeout(gone, opts.long ? 12000 : opts.error ? 8000 : 5000);
 }
 
 let exit = null; // là où tout le son sort
@@ -398,11 +407,36 @@ const TIMBRES = {
   buzz: [[[1, 0.6], [3, 0.35], [5, 0.22], [7, 0.15], [9, 0.1]], 10, 1.2],
   air: [[], 5, 0.5],
 };
-// Ce que dit la voix à la place du son, quand on l'a choisie.
-const SPOKEN = {
-  connect: tr('Connecté'), disconnect: tr('Déconnecté'), join: tr("Quelqu'un arrive"), leave: tr("Quelqu'un est parti"), moved: tr('Canal changé'), mute: tr('Micro coupé'),
-  unmute: tr('Micro activé'), deafen: tr('Son coupé'), undeafen: tr('Son activé'), share: tr("Partage d'écran"),
-};
+// Ce que dit la voix à la place du son, quand on l'a choisie : un enregistrement
+// par voix et par langue, une phrase toutes les VOICE_SLOT secondes, dans cet
+// ordre (`voices.rs`, `tools/gen-voix.py`).
+const PHRASES = ['connect', 'disconnect', 'join', 'leave', 'moved', 'mute', 'unmute', 'deafen', 'undeafen', 'share'], VOICE_SLOT = 2;
+// Chaque voix ne parle que sa langue maternelle. Sans choix, ou si la voix choisie
+// n'est pas débloquée : la première, qui est gratuite.
+const VOICES = {
+  fr: [['robin', 'Robin'], ['sacha', 'Sacha'], ['estelle', 'Estelle'], ['camille', 'Camille'], ['louise', 'Louise'], ['manon', 'Manon'], ['juliette', 'Juliette'], ['charlie', 'Charlie']],
+  en: [['anna', 'Anna'], ['paul', 'Paul'], ['vera', 'Vera'], ['stuart_bell', 'Stuart'], ['peter_yearsley', 'Peter'], ['alex', 'Alex'], ['alba', 'Alba'], ['eponine', 'Éponine'], ['fantine', 'Fantine'], ['jane', 'Jane'], ['george', 'George'], ['michael', 'Michael']],
+}[LANG];
+const announcer = () => (VOICES.find(([id]) => id === S.settings.soundSpeaker && mayVoice(id)) || VOICES[0])[0];
+const recordings = {}; // voix -> enregistrement, ou sa promesse tant qu'il charge
+let speaking = 0; // fin de la phrase en cours, à l'heure du son
+function loadVoice(id = announcer()) {
+  if (!audio || !S.settings.sounds || !S.settings.soundVoice) return null;
+  recordings[id] ||= fetch(`voix/${id}-${LANG}.mp3`)
+    .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.status)))).then((b) => audio.decodeAudioData(b))
+    .then((b) => (recordings[id] = b)).catch((e) => { log('voix :', e); delete recordings[id]; });
+  return recordings[id];
+}
+// Dit l'évènement. Faux s'il n'a pas de phrase, ou si la voix n'est pas prête ou parle déjà.
+function announce(kind, id = announcer()) {
+  const n = PHRASES.indexOf(kind), voice = n < 0 ? null : loadVoice(id);
+  if (!(voice instanceof AudioBuffer) || audio.currentTime < speaking) return false;
+  const src = audio.createBufferSource();
+  src.buffer = voice; src.connect(exit);
+  src.start(0, n * VOICE_SLOT, VOICE_SLOT);
+  speaking = audio.currentTime + 1;
+  return true;
+}
 function renderSound(layers, rate) {
   const total = Math.max(...layers.map((l) => l[3] + l[4])) + 60;
   const out = new Float32Array(Math.round((total / 1000) * rate));
@@ -435,12 +469,7 @@ const MY_OWN = ['mute', 'unmute', 'deafen', 'undeafen'];
 const hushed = () => (S.deafened && S.settings.quietDeaf !== false) || (!!share && share.live && S.settings.quietLive !== false);
 function beep(kind, asked) {
   if (!S.settings.sounds || (!asked && !MY_OWN.includes(kind) && hushed())) return;
-  if (S.settings.soundVoice && SPOKEN[kind] && 'speechSynthesis' in window && !speechSynthesis.speaking) {
-    const u = new SpeechSynthesisUtterance(SPOKEN[kind]);
-    u.lang = LOCALE; u.volume = Math.min(1, S.settings.volume / 100);
-    speechSynthesis.speak(u);
-    return;
-  }
+  if (announce(kind)) return;
   if (!audio || !SOUNDS[kind]) return;
   if (!soundBuffers[kind]) {
     const data = renderSound(SOUNDS[kind], audio.sampleRate);
@@ -548,6 +577,7 @@ function leave(reason) {
   const err = $('login-error');
   err.hidden = !reason;
   err.textContent = reason || '';
+  if (reason) shake($('password-row').hidden ? err : $('password-row'));
 }
 // Le mot de passe ne se demande que s'il en faut un.
 function askServerPassword() {
@@ -710,6 +740,15 @@ function onControl(m) {
       facesChanged(); break;
     case 'Receipts': readReceipts(v); break;
     case 'Places': S.places = new Map(v); S.shapes ??= new Map(); if (S.sideScene) renderInfo(); break;
+    case 'LockedPlaces': S.lockedPlaces = new Set(v); if (S.sideScene) renderInfo(); break;
+    case 'ScreenSizes':
+      S.screenSizes ??= new Map();
+      for (const [id, size] of v) {
+        S.screenSizes.set(id, size);
+        // Une nouvelle taille pour tous remplace celle que j'avais prise.
+        if (id === myChannel() && size !== lobby.against) { lobby.against = 0; store.set('screenAgainst', 0); }
+      }
+      break;
     case 'Twitch':
       if (!S.twitch) S.twitch = new Map();
       for (const l of v) { if (l.channel) S.twitch.set(l.identity, l.channel); else S.twitch.delete(l.identity); }
@@ -758,6 +797,7 @@ function onControl(m) {
     case 'ChannelCreated': case 'ChannelUpdated': S.channels.set(v.id, v); renderTree(); renderTabs(); renderPeople(); break;
     case 'ChannelDeleted': S.channels.delete(v.id); S.activity.delete(v.id); forgetChannel(v.id); renderTree(); renderTabs(); break;
     case 'ClientJoined': {
+      arrived(v.id);
       if (S.friends[v.identity]) {
         beep('friend'); toast(tr`${v.nickname} vient de se connecter.`);
         noteFriend(v);
@@ -781,6 +821,7 @@ function onControl(m) {
       if (S.watching === v.id) missedShare();
       S.clients.delete(v.id);
       if (c) {
+        departed(c);
         if (c.channel === myChannel() && v.id !== S.me) { beep('leave'); sys(here(), tr`${c.nickname} est parti (${td(v.reason)})`); }
         if (S.dms.includes('d' + v.id)) sys('d' + v.id, tr`${c.nickname} s'est déconnecté`);
       }
@@ -795,6 +836,7 @@ function onControl(m) {
       const c = S.clients.get(v.id);
       if (!c) break;
       const mine = myChannel(), old = c.channel;
+      departed(c); arrived(v.id);
       c.channel = v.channel;
       applyVolumes();
       if (v.id === S.me) {
@@ -922,10 +964,14 @@ function onControl(m) {
       break;
     }
     case 'Reactions': {
+      const before = new Map((S.reactions.get(v.id) || []).map((r) => [r.emoji, r.by.length]));
       if (v.reactions.length) S.reactions.set(v.id, v.reactions); else S.reactions.delete(v.id);
       const row = document.querySelector(`#messages .msg[data-id="${v.id}"]`);
       if (row) {
-        row.querySelector('.content').append(reactionsEl(v.id));
+        const box = reactionsEl(v.id);
+        row.querySelector('.content').append(box);
+        // Seule celle qui a changé rebondit.
+        v.reactions.forEach((r, i) => { if (before.get(r.emoji) !== r.by.length) reacted(box.children[i]); });
         followChat();
       }
       break;
@@ -1045,7 +1091,7 @@ function onWelcome(v) {
   S.tag = ''; S.banner = null; S.editing = null; S.goto = 0;
   S.profiles = new Map(); S.presence = new Map(); S.abouts = new Map(); S.social = false; S.viewers = new Map(); S.rules = v.rules || ''; S.motd = v.motd || '';
   S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.staff = null;
-  S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.levels = new Map(); S.voiced = null; S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.afk = { minutes: 0, channel: null }; S.idleKick = null;
+  S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.afk = { minutes: 0, channel: null }; S.idleKick = null;
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
   closeCard();
   S.friendRequests = []; S.sentRequests = new Set(); S.talking = new Set(); S.bans = null;
@@ -1146,7 +1192,7 @@ function renderTree() {
   // Pas de reconstruction pendant un glisser-déposer : elle l'interromprait.
   if (S.dragUser || S.dragChannel) { treeDirty = true; return; }
   const tree = $('tree');
-  const scroll = tree.scrollTop, refocus = keepFocus(tree);
+  const scroll = tree.scrollTop, refocus = keepFocus(tree), before = chosen(tree, '.chan.read');
   tree.textContent = '';
   const mine = myChannel();
   const byParent = new Map();
@@ -1155,7 +1201,8 @@ function renderTree() {
     if (!byParent.has(k)) byParent.set(k, []);
     byParent.get(k).push(c);
   }
-  const users = [...S.clients.values()].sort((a, b) => a.nickname.toLowerCase().localeCompare(b.nickname.toLowerCase()));
+  const byName = (a, b) => a.nickname.toLowerCase().localeCompare(b.nickname.toLowerCase());
+  const users = [...S.clients.values()].sort(byName);
   const add = (parent, depth) => {
     if (depth > 12) return;
     for (const c of byParent.get(parent) || []) {
@@ -1169,7 +1216,7 @@ function renderTree() {
       const label = el('span', 'grow clip', c.name);
       focusable(label, 'c' + c.id);
       const row = el('div', 'chan' + (current ? ' current' : '') + (S.tab === 'c' + c.id ? ' read' : '') + (news ? ' news' : ''));
-      row.dataset.ch = c.id;
+      row.dataset.ch = row.dataset.slide = c.id;
       const open = S.openChannels.has(c.id);
       const listened = S.listening.get(S.me) === c.id;
       row.append(icon(text ? 'tag' : 'volume', 18), label);
@@ -1207,7 +1254,8 @@ function renderTree() {
       row.oncontextmenu = (ev) => { ev.preventDefault(); ev.stopPropagation(); channelMenu(c, ev); };
       if (manages()) dragChannel(row, c);
       block.append(row);
-      for (const u of members) block.append(userRow(u, c, current || listened));
+      const gone = [...leaving.values()].filter((u) => u.channel === c.id).map((u) => ({ ...u, left: true }));
+      for (const u of [...members, ...gone].sort(byName)) block.append(u.left ? goneRow(u) : userRow(u, c, current || listened));
       // Ceux qui écoutent ce canal depuis le leur.
       for (const u of users.filter((x) => S.listening.get(x.id) === c.id)) {
         const l = el('div', 'user listener');
@@ -1224,6 +1272,7 @@ function renderTree() {
   add(0, 0);
   renderLive(); renderCentre();
   tree.scrollTop = scroll;
+  slide(tree, '.chan.read', before);
   refocus();
   const n = S.clients.size;
   const role = myKey();
@@ -1275,6 +1324,7 @@ function userRow(u, c, current) {
     });
   };
   if (movable) makeDraggable(line, u);
+  arrival(line, u.id, moodOf(u));
   return line;
 }
 
@@ -1533,9 +1583,11 @@ function openMenu(ev, build) {
   menuFrom = byKey ? document.activeElement : null;
   const x = box ? box.left : ev.clientX, y = box ? box.bottom : ev.clientY;
   const place = () => {
-    const r = menu.getBoundingClientRect();
-    menu.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 8)) + 'px';
-    menu.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 8)) + 'px';
+    // Sa taille sans l'animation, puis il grandit depuis l'endroit du clic.
+    const left = Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 8)), top = Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 8));
+    menu.style.left = left + 'px';
+    menu.style.top = top + 'px';
+    menu.style.transformOrigin = `${x - left}px ${y - top}px`;
   };
   fill(build);
   menu.hidden = false;
@@ -1727,8 +1779,9 @@ function serverItems(m) {
 }
 $('btn-menu').onclick = (ev) => { const r = ev.currentTarget.getBoundingClientRect(); serverMenu({ clientX: r.left, clientY: r.bottom + 4 }); };
 
-function copy(text, done) {
-  (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => toast(done), () => toast(text));
+// `button` : le bouton qui le confirme lui-même, à la place d'une notification.
+function copy(text, done, button) {
+  (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => (button ? confirmCopy(button) : toast(done)), () => toast(text));
 }
 
 // --- Boîtes de dialogue ----------------------------------------------------------------
@@ -2004,7 +2057,7 @@ function renderPeople() {
     const box = el('div', 'box');
     box.append(el('div', 'muted small', tr('Ton TAG')), el('div', 'strong clip', mine));
     const row = el('div', 'row');
-    const cp = el('button', '', tr('Copier')); cp.onclick = () => copy(mine, tr('Tag copié.'));
+    const cp = el('button', '', tr('Copier')); cp.onclick = () => copy(mine, tr('Tag copié.'), cp);
     const addb = el('button', '', tr('Ajouter un ami')); addb.onclick = addFriendDialog;
     row.append(cp, addb);
     box.append(row);
@@ -2140,7 +2193,9 @@ function renderDock() {
   set('dock-out', glyph, name, 'on', route.kind === 'speaker');
   const home = atHome(), n = [...S.unread.values()].reduce((a, b) => a + b, 0);
   set('dock-chat', home ? 'forum' : 'home', home ? tr('Tchat') : tr('Lobby'), 'on', false);
-  if (n) $('dock-chat').append(el('b', 'badge', String(Math.min(n, 99))));
+  const unread = n ? el('b', 'badge', String(Math.min(n, 99))) : null;
+  if (unread) $('dock-chat').append(unread);
+  counted('dock', unread, n);
   set('dock-more', 'menu', tr('Plus'), 'on', false);
   if (S.friendRequests.length) $('dock-more').append(el('b', 'badge', String(S.friendRequests.length)));
   $('dock-mic').setAttribute('aria-pressed', S.muted);
@@ -2506,7 +2561,7 @@ function tabLabel(key) {
 let shownTab = '';
 function renderTabs() {
   const tabs = $('tabs');
-  const scroll = tabs.scrollLeft;
+  const scroll = tabs.scrollLeft, before = chosen(tabs, '.tab.active');
   tabs.textContent = '';
   const mine = myChannel();
   for (const key of ['s', here(), ...S.opened.filter((id) => id !== mine).map((id) => 'c' + id), ...S.dms]) {
@@ -2517,7 +2572,10 @@ function renderTabs() {
     const b = el('div', 'tab' + (active ? ' active' : '') + (n ? ' unread' : ''));
     b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', active); b.tabIndex = 0;
     b.append(icon(key === 's' ? 'global' : key[0] === 'd' ? 'person' : textOnly(id) || id !== mine ? 'tag' : 'volume', 17), el('span', 'clip', tabLabel(key)));
-    if (n) b.append(el('span', 'badge', String(Math.min(n, 99))));
+    b.dataset.slide = key;
+    const badge = n ? el('span', 'badge', String(Math.min(n, 99))) : null;
+    if (badge) b.append(badge);
+    counted('onglet-' + key, badge, n);
     const topic = id ? (S.channels.get(id) || {}).topic : '';
     b.title = (topic ? topic + '\n' : '') + (key === 's' ? tr('Tout le serveur : vu par toutes les personnes connectées')
       : key[0] === 'd' ? tr`Conversation privée avec ${tabLabel(key)}` : id === mine ? tr('Le canal où tu es') : tr('Canal lu sans y être'));
@@ -2532,9 +2590,10 @@ function renderTabs() {
       b.oncontextmenu = (e) => { e.preventDefault(); openMenu(e, (m) => m.item(tr("Fermer l'onglet"), close, { icon: 'close' })); };
     }
     tabs.append(b);
-    if (active && shownTab !== key) setTimeout(() => b.scrollIntoView({ block: 'nearest', inline: 'nearest' }), 0);
+    if (active && shownTab !== key) setTimeout(() => { const shown = tabs.querySelector('.tab.active'); if (shown) shown.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, 0);
   }
   tabs.scrollLeft = scroll;
+  slide(tabs, '.tab.active', before);
   shownTab = S.tab;
   renderDock(); renderCentre(); renderKeep();
   const id = tabChannel();
@@ -2742,7 +2801,7 @@ function renderChat() {
   const lines = S.chats.get(S.tab) || [];
   if (!lines.length) {
     const empty = el('div', 'empty');
-    empty.append(icon('forum', 40), el('div', '', S.tab === 's'
+    empty.append(mascot(64), el('div', '', S.tab === 's'
       ? tr('Aucun message dans Global. Ce que tu écris ici est vu par tous les connectés au serveur.')
       : S.tab[0] === 'c' ? tr("Aucun message pour l'instant. Dites bonjour !") : tr("Aucun message privé pour l'instant.")));
     box.append(empty);
@@ -3503,7 +3562,9 @@ function appendLine(m, scroll) {
   } else {
     const grouped = lastAuthor && lastAuthor.name === m.from_name && m.time - lastAuthor.time < 300;
     lastAuthor = { name: m.from_name, time: m.time };
-    box.append(messageRow(m, grouped));
+    const row = messageRow(m, grouped);
+    box.append(row);
+    if (scroll) landed(row);
   }
   if (scroll) followChat();
 }
@@ -3792,6 +3853,7 @@ $('composer').onsubmit = (e) => {
   sendChat(currentTarget(), text, null);
   input.value = '';
   input.oninput();
+  flown($('btn-send'));
 };
 mentionPicker($('chat-input'));
 $('chat-input').onkeydown = (e) => {
@@ -4564,6 +4626,7 @@ async function startAudio() {
   // Sans attendre : le navigateur ne lance le son que pendant le clic.
   const started = audio.state === 'running' ? null : audio.resume();
   loadWorklets().catch(() => {});
+  loadVoice();
   applyVolumes();
   // Un son bloqué peut ne jamais répondre : l'entrée sur le serveur n'attend pas.
   if (started) await Promise.race([started, new Promise((done) => setTimeout(done, 1000))]);
@@ -4747,6 +4810,15 @@ if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator
   renderDock();
 });
 
+// Je parle, micro coupé : son bouton me le rappelle, une fois par minute au plus.
+// Il faut une demi-seconde de voix, pour ne pas répondre à une toux.
+const vain = { frames: 0, at: -Infinity, gate: null };
+function noteVain(frame, db) {
+  vain.frames = gateHears(vain.gate ||= newGate(), frame, db) ? vain.frames + 1 : 0;
+  if (vain.frames < 25 || performance.now() - vain.at < 60000) return;
+  vain.frames = 0; vain.at = performance.now();
+  shake($('btn-mic')); shake($('dock-mic'));
+}
 function onMicFrame(frame, rms) {
   const db = 20 * Math.log10(Math.max(rms, 1e-6));
   S.levels.set(S.me, levelOf(db));
@@ -4777,6 +4849,7 @@ function onMicFrame(frame, rms) {
     if (pause >= 10) afterWhisper = 0;
     want = false;
   }
+  if (S.muted && shut && !aimed && !S.held) noteVain(frame, db);
   if (!want && !talking) {
     // Le début d'un mot précède le moment où on le reconnaît : on le garde.
     if (!calib && !S.held && !shut && !aimed && !afterWhisper && S.settings.mode === 'vad' && !unheard()) { mic.early.push(frame); if (mic.early.length > 3) mic.early.shift(); }
@@ -5877,12 +5950,26 @@ function dragViewer(handle, move) {
   });
 }
 // Sur l'écran du lobby, un coin tiré change la taille ; l'écran reste centré.
-lobby.size = clamp(store.get('screenSize', SCREEN_SIZE), SMALLEST, 1);
-function keepSize(size) { lobby.size = clamp(size, SMALLEST, 1); store.set('screenSize', lobby.size); }
+lobby.own = clamp(store.get('screenSize', SCREEN_SIZE), SMALLEST, 1);
+lobby.against = store.get('screenAgainst', 0);
+let sizeTold = { at: 0, size: 0 };
+// Un admin du canal change la taille chez tout le monde, au fil du geste ; les
+// autres ne changent que la leur.
+function setSize(size, done) {
+  lobby.own = clamp(size, SMALLEST, 1);
+  const channel = myChannel(), now = performance.now(), percent = Math.round(lobby.own * 100);
+  lobby.held = now + 1000;
+  if (S.screenSizes && managesChannel(channel)) {
+    lobby.against = 0;
+    S.screenSizes.set(channel, percent);
+    if (done || (percent !== sizeTold.size && now - sizeTold.at > 60)) { sizeTold = { at: now, size: percent }; send({ SetScreenSize: { channel, size: percent, moving: !done } }); }
+  } else lobby.against = S.screenSizes?.get(channel) || 0;
+  if (done) { store.set('screenSize', lobby.own); store.set('screenAgainst', lobby.against); }
+}
 document.querySelectorAll('#viewer .corner').forEach((corner, i) => {
   corner.title = tr('Tire un coin pour changer la taille, double-clique pour la remettre');
   corner.style.cursor = i % 2 ? 'nesw-resize' : 'nwse-resize';
-  corner.ondblclick = (e) => { e.stopPropagation(); keepSize(SCREEN_SIZE); };
+  corner.ondblclick = (e) => { e.stopPropagation(); setSize(SCREEN_SIZE, true); };
   corner.onpointerdown = (e) => {
     if (e.button !== 0 || !lobby.full) return;
     e.preventDefault(); e.stopPropagation();
@@ -5890,8 +5977,8 @@ document.querySelectorAll('#viewer .corner').forEach((corner, i) => {
     let moved = false;
     corner.setPointerCapture(e.pointerId);
     $('viewer').classList.add('sizing');
-    corner.onpointermove = (m) => { moved ||= Math.abs(m.clientX - e.clientX) > 2; if (moved) lobby.size = clamp((Math.abs(m.clientX - middle) - from) * 2 / lobby.full, SMALLEST, 1); };
-    corner.onpointerup = corner.onpointercancel = () => { corner.onpointermove = corner.onpointerup = corner.onpointercancel = null; $('viewer').classList.remove('sizing'); if (moved) keepSize(lobby.size); };
+    corner.onpointermove = (m) => { moved ||= Math.abs(m.clientX - e.clientX) > 2; if (moved) setSize((Math.abs(m.clientX - middle) - from) * 2 / lobby.full, false); };
+    corner.onpointerup = corner.onpointercancel = () => { corner.onpointermove = corner.onpointerup = corner.onpointercancel = null; $('viewer').classList.remove('sizing'); if (moved) setSize(lobby.own, true); };
   };
 });
 // Le lobby en plein écran : la scène seule, une croix, et mes boutons en bas.
@@ -5936,6 +6023,7 @@ function showFull() {
   $('viewer-full').title = isFull() ? tr('Quitter le plein écran') : tr('Plein écran');
   const lit = S.settings.stageGlow !== false, glow = $('viewer-glow');
   $('viewer').classList.toggle('glow', isFull() && lit);
+  if (isFull()) wakeTools();
   glow.hidden = !isFull(); glow.classList.toggle('on', lit); glow.setAttribute('aria-pressed', lit);
   glow.title = lit ? tr('Éteindre le halo autour du partage') : tr('Allumer le halo autour du partage');
   placeViewer();
@@ -5946,12 +6034,15 @@ addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('viewer').class
 $('viewer-full').onclick = () => setFull(!isFull());
 $('viewer-glow').onclick = () => { setPref('stageGlow', S.settings.stageGlow === false); showFull(); };
 // Au doigt, les commandes s'effacent après un instant ; toucher l'image les remontre.
+// En plein écran, à la souris, elles reviennent dès qu'elle bouge.
 let toolsTimer = 0;
-$('viewer').addEventListener('pointerdown', () => {
+function wakeTools() {
   $('viewer').classList.add('awake');
   clearTimeout(toolsTimer);
   toolsTimer = setTimeout(() => $('viewer').classList.remove('awake'), 3500);
-});
+}
+$('viewer').addEventListener('pointerdown', wakeTools);
+$('viewer').addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' && isFull()) wakeTools(); });
 
 // Réduit : une bulle qui flotte, avec l'image en direct. On la déplace, un clic rouvre.
 let mini = false, bubbleAt = store.get('bubbleAt', null), bubbleDrawn = 0;
@@ -6287,6 +6378,7 @@ async function chooseServer() {
     const err = $('login-error');
     err.textContent = text;
     err.hidden = false;
+    shake($('server'));
     return false;
   };
   let answer;
@@ -6341,4 +6433,5 @@ addEventListener('online', () => {
     connect(S.login.nickname, S.login.password);
   }
 });
+tellCalm();
 startLobby();

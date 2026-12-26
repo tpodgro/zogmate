@@ -121,15 +121,19 @@ impl Catalogue {
         self.1.get(at).map(Vec::as_slice)
     }
 
-    /// Celui de l'application (`assets/accessoires.json`).
+    /// Celui de l'application : les tenues (`assets/accessoires.json`) et les voix.
     pub fn builtin() -> Self {
         use zogmate_proto::skin::{SLOTS, count, level, pack_items, packs};
+        use zogmate_proto::voices;
         let items = (0..SLOTS.len()).flat_map(|slot| (1..=count(slot)).map(move |n| (slot, n)));
         let items = items.filter_map(|(slot, n)| Some(((slot as u8, n), level(slot, n)?)));
+        let voices = (1..)
+            .zip(voices::SOLD)
+            .map(|(n, v)| ((voices::FAMILY, n), v.2));
         let pack = |(_, skin): &(String, Vec<u8>)| {
             pack_items(skin).map(|(slot, n)| (slot as u8, n)).collect()
         };
-        Self::new(items).with_packs(packs().iter().map(pack).collect())
+        Self::new(items.chain(voices)).with_packs(packs().iter().map(pack).collect())
     }
 
     pub fn price(&self, item: Item) -> Option<u32> {
@@ -189,5 +193,10 @@ mod tests {
         let catalogue = Catalogue::builtin();
         assert!(catalogue.0.len() > 50);
         assert!(catalogue.0.keys().all(|i| catalogue.price(*i).is_some()));
+        // Une voix vendue n'est pas gratuite.
+        for n in 1..=zogmate_proto::voices::SOLD.len() as u8 {
+            let price = catalogue.price((zogmate_proto::voices::FAMILY, n));
+            assert!(price > Some(0));
+        }
     }
 }

@@ -5,7 +5,7 @@
 :root, [data-theme="zogmate"] {
   --page: #0e0f11; --rail: #141518; --panel: #1b1c20; --chat: #222327; --raised: #2d2e34; --hover: #393a42; --strongest: #4a4b54;
   --line: #303137; --text: #dcdde2; --strong: #ffffff; --dim: #a5a7b0; --float: #26272c; --field: #141518;
-  --accent: #ff502b; --accent-hover: #ff6b49; --accent-text: #ff8a5c; --on-accent: #141518; --accent-solid: #ff502b; --focus: #ff8a5c;
+  --accent: #ff502b; --accent-hover: #ff7a40; --accent-text: #ff8a5c; --on-accent: #141518; --accent-solid: #ff502b; --focus: #ff8a5c;
   --on: #f4f4f6; --on-ink: #141518; --off: #3b3c44; --mention: #3a2a25;
   --green: #3ecf7a; --green-text: #6fe0a0; --gold: #f2b84b;
   --red: #ffa8b8; --red-solid: #4a2630; --danger: #ff5c7a; --danger-hover: #ff7890;
@@ -42,6 +42,11 @@ button:disabled { opacity: .42; cursor: not-allowed; transform: none; }
 button.primary, #btn-send.ready { background: var(--accent); color: var(--on-accent); font-weight: 700; }
 button.primary:hover, #btn-send.ready:hover { background: var(--accent-hover); color: var(--on-accent); }
 button.big { min-height: 52px; padding: 0 26px; font-size: 16px; }
+/* Le feu du survol et du clic : `motion.js` découpe ces deux fonds en flammes, puis les retire. */
+:where(button.lit, button.breath) { position: relative; } button.lit:not(.sliding), button.breath:not(.sliding) { isolation: isolate; }
+button.lit::before, button.breath::after { content: ""; position: absolute; z-index: -1; left: 0; top: 0; width: 100%; height: 100%; border-radius: inherit; background: var(--burn); pointer-events: none; }
+button.breath::after { background: linear-gradient(to top, transparent, var(--strong)); opacity: 0; }
+.fuse { position: fixed; z-index: 9999; left: 0; top: 0; overflow: visible; pointer-events: none; } .fuse .line { fill: none; stroke: var(--focus); stroke-width: 2; stroke-linejoin: round; } .fuse .head { fill: var(--focus); }
 button.ghost { background: transparent; color: var(--text); border-radius: 12px; }
 button.ghost:hover { background: var(--raised); color: var(--strong); }
 button.ghost.on { background: var(--strongest); color: var(--strong); }
@@ -157,7 +162,10 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
 .chan, .user { height: 36px; margin-bottom: 1px; border-radius: 12px; display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
 .chan { position: relative; padding: 0 9px 0 8px; color: var(--dim); touch-action: manipulation; }
 .chan:hover { background: color-mix(in srgb, var(--panel), var(--raised) 60%); color: var(--text); }
-.chan.read, .chan.current { background: var(--raised); color: var(--text); }
+/* Le fond du choix est à part : il glisse d'un choix à l'autre (motion.js). */
+#tree, #tabs, #desk-nav, .menu { isolation: isolate; }
+.chan.read, .chan.current { background: none; color: var(--text); }
+.chan.read::before, .chan.current::before, .tab.active::before, #desk-nav button.on:not(.sq)::before { content: ""; position: absolute; z-index: -1; left: 0; top: 0; width: 100%; height: 100%; border-radius: inherit; background: var(--raised); }
 .chan { font-weight: 500; } .chan.current, .chan.news { color: var(--strong); }
 .chan.current > .ic:first-child, .ic.accent { color: var(--accent); }
 /* Du nouveau que je n'ai pas vu : un point à côté du nom. */
@@ -174,6 +182,7 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
 .user.me .name { font-weight: 600; color: var(--strong); }
 .user[draggable=true] { cursor: grab; }
 .user.dragging, .person.dragging { opacity: .4; }
+.chan, .user, .person { transition: background .12s, color .12s; }
 .user .state { display: inline-flex; gap: 5px; align-items: center; flex: none; }
 .ic.red { color: var(--red); } .ic.gold { color: var(--gold); }
 .badge-live { font-size: 13px; font-weight: 700; color: #141518; background: #ff8a5c; border-radius: 99px; min-height: 0; padding: 0 8px; line-height: 19px; }
@@ -182,6 +191,8 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
 /* Une flamme, ou l'image de la personne. L'anneau orange : elle parle. */
 .avatar { position: relative; display: inline-block; flex: none; width: var(--size, 32px); height: var(--size, 32px); border-radius: 50%; line-height: 0; user-select: none; }
 .avatar svg { width: 100%; height: 100%; overflow: visible; display: block; }
+.avatar canvas.kindle { position: absolute; inset: -25%; width: 150%; height: 150%; pointer-events: none; } .avatar.kindling svg { visibility: hidden; }
+.user.gone { overflow: hidden; pointer-events: none; }
 .avatar.talk::before { content: ""; position: absolute; inset: -3px; border-radius: 50%; box-shadow: 0 0 0 2px var(--accent); }
 .avatar.away { opacity: .45; }
 .avatar .presence { position: absolute; right: -1px; bottom: -1px; width: 11px; height: 11px; border-radius: 50%; box-shadow: 0 0 0 3px var(--panel); background: var(--dim); }
@@ -225,12 +236,13 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height:
 #topic { display: none; } #app.reading #topic { display: block; flex: 0 1 auto; max-width: 34%; text-align: right; }
 #btn-find, #btn-nav, #btn-mic2 { flex: none; width: 36px; height: 36px; padding: 0; place-items: center; } #btn-find { display: grid; } #btn-aside { display: none; } #app.reading #btn-aside { display: grid; flex: none; width: 36px; height: 36px; padding: 0; place-items: center; }
 .tab { flex: none; height: 36px; padding: 0 12px; border-radius: 99px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; color: var(--dim); cursor: pointer; user-select: none; white-space: nowrap; }
+.tab { position: relative; transition: background .12s, color .12s; }
 .tab .clip { max-width: 160px; }
 .tab:hover { background: color-mix(in srgb, var(--chat), var(--raised) 60%); color: var(--text); }
-.tab.active { background: var(--raised); color: var(--strong); font-weight: 600; }
+.tab.active { background: none; color: var(--strong); font-weight: 600; }
 .tab.active > .ic:first-child { color: var(--accent-text); }
 .tab.unread { color: var(--strong); font-weight: 600; }
-.tab .badge { min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent-solid); color: var(--on-accent); font-size: 13px; line-height: 17px; text-align: center; }
+#tabs .badge { position: static; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent-solid); color: var(--on-accent); font-size: 13px; line-height: 17px; text-align: center; }
 .tab-x { width: 20px; height: 20px; margin-right: -4px; padding: 0; display: grid; place-items: center; background: none; border-radius: 6px; color: var(--dim); }
 .tab-x:hover { border-color: transparent; }
 #pins { display: flex; align-items: center; gap: 9px; width: 100%; margin-top: 7px; padding: 6px 11px; text-align: left; font-size: 13px; background: color-mix(in srgb, var(--chat), var(--raised) 70%); }
@@ -265,7 +277,7 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height:
 .choice.on .ic { color: var(--accent-text); }
 #messages { container-type: size; flex: 1; overflow-y: auto; padding: 4px 0 6px; }
 .empty { text-align: center; color: var(--dim); padding-top: 30px; }
-.empty .ic { opacity: .4; margin-bottom: 6px; }
+.mascot { display: inline-block; width: var(--size); height: var(--size); margin-bottom: 6px; line-height: 0; } .mascot svg { width: 100%; height: 100%; overflow: visible; }
 .msg { position: relative; display: flex; gap: 11px; padding: 2px 6px; margin: 0 -6px; border-radius: 12px; font-size: 14.5px; }
 .msg.first { margin-top: 8px; }
 .msg .gutter { width: 32px; flex: none; }
@@ -327,14 +339,14 @@ label.marks-row { display: flex; flex-direction: row; align-items: center; gap: 
 
 #viewer { position: relative; flex: 1; min-height: 0; margin: 0 14px; background: #000; display: flex; flex-direction: column; border-radius: 16px; overflow: hidden; }
 /* Sur l'écran du lobby : la scène en donne la place et peint le cadre. Les commandes viennent au survol. */
-#viewer.inscene:not(.full):not(:fullscreen) { position: absolute; z-index: 5; flex: none; margin: 0; border-radius: 14px; }
+#viewer.inscene:not(.full):not(:fullscreen) { position: absolute; z-index: 5; flex: none; margin: 0; border-radius: 10px; }
 #viewer.inscene:not(.full):not(:fullscreen) .viewer-bar { position: absolute; z-index: 2; left: 8px; right: 8px; top: 8px; padding: 2px 4px 2px 14px; border-radius: 99px; background: #141518e6; color: #fff; opacity: 0; transition: opacity .22s; cursor: default; }
-#viewer.inscene:hover .viewer-bar, #viewer.inscene:focus-within .viewer-bar { opacity: 1 !important; }
+#viewer.inscene:not(.full):not(:fullscreen):is(:hover, :focus-within) .viewer-bar { opacity: 1 !important; }
 #viewer-quality { white-space: nowrap; }
 #viewer.inscene:not(.full):not(:fullscreen) { container-type: inline-size; } @container (max-width: 330px) { #viewer-quality, #viewer-audience { display: none; } #viewer-volume { width: 64px; } }
 /* Ses coins se tirent pour changer sa taille. */
 .corner { display: none; }
-#viewer.inscene:not(.full):not(:fullscreen) .corner { position: absolute; z-index: 3; display: block; width: 24px; height: 24px; border: solid #fffd; border-width: 4px 0 0 4px; border-radius: 13px 0 0 0; opacity: 0; transition: opacity .18s, border-color .12s; touch-action: none; cursor: nwse-resize; }
+#viewer.inscene:not(.full):not(:fullscreen) .corner { position: absolute; z-index: 3; display: block; width: 24px; height: 24px; border: solid #fffd; border-width: 4px 0 0 4px; border-radius: 10px 0 0 0; opacity: 0; transition: opacity .18s, border-color .12s; touch-action: none; cursor: nwse-resize; }
 #viewer.inscene:hover .corner, #viewer.sizing .corner { opacity: 1 !important; } .corner:hover, #viewer.sizing .corner { border-color: var(--accent) !important; }
 #viewer .corner { left: 0; top: 0; }
 #viewer .corner:nth-last-child(3) { left: auto; right: 0; rotate: 90deg; } #viewer .corner:nth-last-child(2) { left: auto; top: auto; right: 0; bottom: 0; rotate: 180deg; } #viewer .corner:nth-last-child(1) { top: auto; bottom: 0; rotate: 270deg; }
@@ -377,7 +389,11 @@ label.marks-row { display: flex; flex-direction: row; align-items: center; gap: 
 .clip-grip::after { content: ""; position: absolute; left: 5.5px; top: 20px; bottom: 20px; width: 3px; border-radius: 2px; background: #fff; } .clip-grip:focus-visible { outline: 2px solid var(--strong); outline-offset: 2px; }
 .clip-head { position: absolute; top: -3px; bottom: -3px; width: 2.5px; margin-left: -1px; border-radius: 2px; background: var(--strong); pointer-events: none; }
 html.phone .clip-stage { height: clamp(140px, 30vh, 320px); } html.phone .clip-row input[type=range] { width: 70px; }
-#viewer:fullscreen { border: 0; border-radius: 0; } #viewer:fullscreen .viewer-bar { cursor: default; } #viewer:fullscreen #viewer-grip { display: none; }
+#viewer:fullscreen { border: 0; border-radius: 0; }
+/* En plein écran, l'image a toute la place : la barre passe par-dessus, et tout s'efface quand la souris s'arrête. */
+#viewer:is(:fullscreen, .full) .viewer-bar { position: absolute; z-index: 3; left: 0; right: 0; top: 0; padding: 8px 12px 20px 18px; background: linear-gradient(#000c, #0000); color: #fff; cursor: default; opacity: 1; transition: opacity .22s; }
+#viewer:is(:fullscreen, .full):not(.awake) :is(.viewer-bar, .viewer-tools):not(:has(:focus-visible)) { opacity: 0; pointer-events: none; } #viewer:is(:fullscreen, .full):not(.awake) { cursor: none; }
+ #viewer:fullscreen #viewer-grip { display: none; }
 
 /* Streams Twitch : la barre au-dessus du lecteur, jamais dessus. */
 #twitch { position: fixed; z-index: 13; display: flex; flex-direction: column; background: #18181b; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; box-shadow: var(--shadow-big); }
@@ -423,7 +439,8 @@ html.phone .clip-stage { height: clamp(140px, 30vh, 320px); } html.phone .clip-r
 .menu .slider { display: flex; align-items: center; gap: 8px; padding: 4px 11px; font-size: 13px; }
 .menu .slider input { flex: 1; min-width: 0; }
 .modal { position: fixed; inset: 0; background: var(--veil); display: grid; place-items: center; z-index: 30; }
-.modal .card { width: min(460px, 94vw); max-height: 86vh; overflow: auto; }
+.modal .card { width: min(460px, 94vw); max-height: 86vh; overflow: auto; animation: opens .18s cubic-bezier(.3, 1.5, .5, 1); }
+.modal { animation: veil .18s ease-out; } @keyframes veil { from { background: transparent; } }
 .modal pre { white-space: pre-wrap; background: var(--field); padding: 14px 16px; border-radius: 14px; max-height: 45vh; overflow: auto; font: inherit; text-align: left; margin: 0; }
 .swatches { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .swatch { min-height: 60px; background: var(--panel); color: var(--strong); border-radius: 16px; padding: 10px 16px; display: flex; align-items: center; gap: 12px; }
@@ -518,7 +535,7 @@ body[data-theme="clair"] { --i0: #c62828; --i1: #b85c00; --i2: #8a6d00; --i3: #1
 .reactions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
 .reactions:empty { display: none; }
 .reaction { display: inline-flex; align-items: center; gap: 6px; height: 28px; min-height: 0; padding: 0 10px; border-radius: 99px; background: var(--raised); color: var(--strong); font-size: 14px; cursor: pointer; }
-.reaction:hover { background: var(--hover); }
+.reaction:hover { background: var(--hover); } .reaction .e { transition: scale .12s; } .reaction:hover .e { scale: 1.1; }
 .reaction .e { font-size: 15px; line-height: 1; }
 .reaction.mine { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, var(--raised)); color: var(--strong); }
 .menu.style-menu .sub { padding: 8px 4px 2px; }
@@ -774,13 +791,13 @@ textarea.about { color: var(--text); }
 
 /* Fenêtres de réglages : rubriques à gauche, page à droite, barre pour enregistrer. */
 .modal:has(.desk) { padding: 0; background: var(--chat); }
-.modal .card.desk { width: 100%; max-width: none; height: 100%; max-height: none; padding: 0; gap: 0; overflow: hidden; flex-direction: row; background: var(--chat); border-radius: 0; box-shadow: none; }
+.modal .card.desk { width: 100%; max-width: none; height: 100%; max-height: none; padding: 0; gap: 0; overflow: hidden; flex-direction: row; background: var(--chat); border-radius: 0; box-shadow: none; animation: opens .18s cubic-bezier(.3, .7, .2, 1); }
 .desk-nav { width: 270px; flex: none; background: var(--panel); padding: 16px 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
 .desk-title { display: flex; align-items: center; padding: 0 6px 4px; font-size: 16px; color: var(--strong); } .desk .desk-title .desk-close { display: none; }
 .desk-group { margin: 12px 6px 3px; font-size: 13px; font-weight: 600; color: var(--dim); }
-.desk-nav button:not(.sq) { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 9px; text-align: left; background: none; border-color: transparent; }
+.desk-nav button:not(.sq) { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 9px; text-align: left; background: none; border-color: transparent; }
 .desk-nav button:not(.sq):hover { background: var(--hover); } .desk-nav button .ic { color: var(--dim); } .desk-nav .desk-next { display: none; }
-.desk-nav button.on:not(.sq) { background: var(--raised); color: var(--strong); font-weight: 600; } .desk-nav button.on .ic { color: var(--accent-text); }
+.desk-nav button.on:not(.sq) { background: none; color: var(--strong); font-weight: 600; } .desk-nav button.on .ic { color: var(--accent-text); }
 .desk-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .desk-main > header { flex: none; display: flex; align-items: flex-start; gap: 8px; width: 100%; max-width: 800px; margin: 0 auto; padding: 32px 40px 12px; } .desk-main > header h2 { font-size: 28px; line-height: 34px; } .desk .desk-back { display: none; }
 .desk-body { flex: 1; min-height: 0; overflow-y: auto; padding: 4px max(40px, calc((100% - 720px) / 2)) 32px; display: flex; flex-direction: column; gap: 10px; }
@@ -795,12 +812,12 @@ label.desk-row { cursor: pointer; } .desk-row.off { opacity: .5; cursor: default
 .desk-row button.ghost { background: transparent; }
 /* Une petite flamme qui dort à gauche, les yeux fermés, et se réveille à droite. */
 input.switch { appearance: none; flex: none; position: relative; width: 52px; height: 30px; min-height: 0; margin: 0; padding: 0; border-radius: 15px; background: var(--hover); box-shadow: none; cursor: pointer; transition: background .22s; }
-input.switch::before, input.switch::after { content: ""; position: absolute; left: 3.5px; top: 3.5px; width: 23px; height: 23px; border-radius: 50%; transition: transform .24s cubic-bezier(.3, 1.5, .5, 1), background .22s, box-shadow .22s; }
-input.switch::before { background: var(--dim); }
-input.switch::after { --eye: #141518; background: linear-gradient(var(--eye) 0 0) 6px 12px / 4.5px 1.8px no-repeat, linear-gradient(var(--eye) 0 0) 12.5px 12px / 4.5px 1.8px no-repeat; }
-input.switch:checked { background: color-mix(in srgb, var(--chat), #ff502b 38%); } input.switch:checked::before { background: #ff502b; box-shadow: 0 0 0 3.5px rgb(255 80 43 / .28); }
+/* La poignée : une braise ronde, éteinte, qui prend feu en passant à droite. Les deux tracés ont les mêmes courbes : l'un devient l'autre. */
+input.switch { --ember: path("M15.0 24.5C19.9 24.5 24.1 20.7 24.5 15.8C24.7 12.6 23.4 9.5 20.9 7.5C20.7 7.4 20.5 7.3 20.3 7.1C18.2 5.7 15.6 5.2 13.1 5.7C10.7 6.2 8.5 7.6 7.1 9.7C5.9 11.5 5.3 13.7 5.5 16.0C6.0 20.8 10.1 24.5 15.0 24.5Z"); --flame: path("M15.0 26.8C20.3 26.8 24.0 23.1 24.0 18.3C24.0 14.8 22.9 12.4 21.1 9.9C20.7 11.5 19.8 12.6 18.1 13.0C18.3 9.1 15.9 5.6 12.2 3.8C13.2 7.7 10.2 10.1 8.2 13.0C6.7 15.1 6.0 16.5 6.0 18.5C6.0 23.1 9.7 26.8 15.0 26.8Z"); --spark: path("M15 19C15 19 15 19 15 19C15 19 15 19 15 19C15 19 15 19 15 19C15 19 15 19 15 19C15 19 15 19 15 19C15 19 15 19 15 19C15 19 15 19 15 19Z"); --heart: path("M15.2 25.3C17.9 25.3 19.8 23.4 19.8 21.0C19.8 19.2 19.2 18.0 18.3 16.7C18.1 17.5 17.6 18.1 16.8 18.2C16.9 16.3 15.7 14.5 13.8 13.6C14.3 15.5 12.8 16.7 11.7 18.2C11.0 19.3 10.6 20.0 10.6 21.1C10.6 23.4 12.5 25.3 15.2 25.3Z"); }
+input.switch::before, input.switch::after { content: ""; position: absolute; left: 0; top: 0; width: 30px; height: 30px; transition: transform .24s cubic-bezier(.3, 1.3, .5, 1), background .22s, clip-path .3s cubic-bezier(.3, 1.3, .5, 1); }
+input.switch::before { background: var(--dim); clip-path: var(--ember); } input.switch::after { background: #ffb45c; clip-path: var(--spark); }
+input.switch:checked { background: color-mix(in srgb, var(--chat), #ff502b 38%); } input.switch:checked::before { background: #ff502b; clip-path: var(--flame); } input.switch:checked::after { clip-path: var(--heart); }
 input.switch:checked::before, input.switch:checked::after { transform: translateX(22px); }
-input.switch:checked::after { background: radial-gradient(closest-side, var(--eye) 88%, transparent) 6.4px 7.6px / 3.6px 7px no-repeat, radial-gradient(closest-side, var(--eye) 88%, transparent) 13px 7.6px / 3.6px 7px no-repeat; }
 input.switch:disabled { opacity: .5; } input.switch:disabled { cursor: default; } input.switch:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .segments { display: flex; flex: none; gap: 2px; padding: 4px; border-radius: 99px; background: var(--field); }
 .segments button { min-height: 36px; padding: 0 15px; font-size: 14px; background: transparent; color: var(--text); } .segments button:hover { color: var(--strong); } .segments button.on { background: var(--strongest); color: var(--strong); }
@@ -818,7 +835,7 @@ input.switch:disabled { opacity: .5; } input.switch:disabled { cursor: default; 
 }
 html.phone .modal .card.desk { height: 100%; max-height: none; max-width: none; border-radius: 0; padding: 0; animation: none; } html.phone .desk.at-nav .desk-main, html.phone .desk:not(.at-nav) .desk-nav { display: none; }
 html.phone .desk-nav { width: 100%; padding: 14px 12px calc(16px + env(safe-area-inset-bottom)); } html.phone .desk .desk-title .desk-close, html.phone .desk .desk-back, html.phone .desk-nav .desk-next { display: grid; }
-html.phone .desk-nav button:not(.sq) { min-height: 50px; font-size: 15.5px; padding: 8px 10px; } html.phone .desk-nav button.on:not(.sq) { background: none; font-weight: 400; } html.phone .desk-group { margin-top: 16px; }
+html.phone .desk-nav button:not(.sq) { min-height: 50px; font-size: 15.5px; padding: 8px 10px; } html.phone .desk-nav button.on:not(.sq) { font-weight: 400; } html.phone #desk-nav button.on::before { display: none; } html.phone .desk-group { margin-top: 16px; }
 html.phone .desk button.sq { width: 40px; height: 40px; } html.phone .desk-main > header { padding: 12px 8px 8px; align-items: center; } html.phone .desk-body { padding: 4px 14px calc(20px + env(safe-area-inset-bottom)); }
 html.phone .desk-row { min-height: 54px; } html.phone .desk-foot { padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); flex-wrap: wrap; } html.phone .desk-foot .muted { flex: 1 1 100%; } html.phone .desk-foot button { flex: 1; min-height: 44px; }
 html.phone .segments button { min-height: 36px; padding: 4px 3px; font-size: 13px; white-space: nowrap; }
@@ -856,6 +873,7 @@ html.phone .choice { padding: 9px 10px; gap: 9px; } html.phone .choice .clip { w
 .mic-round { --loud: 0; flex: none; width: 56px; height: 56px; margin: 12px; border-radius: 50%; display: grid; place-items: center; color: var(--on-accent); background: var(--accent-solid); box-shadow: 0 0 0 calc(var(--loud) * 14px) color-mix(in srgb, var(--panel), var(--accent) 35%); }
 .mic-round.ok { background: var(--green); color: #141518; }
 /* Au téléphone, au-dessus des commandes : le canal reste visible. */
+html.calm *, html.calm *::before, html.calm *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }

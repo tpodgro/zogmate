@@ -75,16 +75,19 @@ function drawDesk(keepScroll) {
   const card = d.main.parentElement, at = d.body.scrollTop;
   const shut = () => { const x = el('button', 'ghost sq desk-close'); x.type = 'button'; x.title = tr('Fermer (Échap)'); x.setAttribute('aria-label', x.title); setIcon(x, 'close', 20); x.onclick = d.close; return x; };
   const top = el('div', 'desk-title'); top.append(el('div', 'strong clip grow', d.title), shut());
+  d.nav.id = 'desk-nav';
+  const was = chosen(d.nav, 'button.on');
   d.nav.replaceChildren(top);
   for (const [name, list] of sections) {
     d.nav.append(el('div', 'desk-group', name));
     for (const [id, glyph, label] of list) {
-      const b = el('button', id === d.tab ? 'on' : ''); b.type = 'button';
+      const b = el('button', id === d.tab ? 'on' : ''); b.type = 'button'; b.dataset.slide = id;
       b.append(icon(glyph, 18), el('span', 'grow clip', label), icon('next', 18, 'desk-next'));
       b.onclick = () => { d.tab = id; d.opened(); card.classList.remove('at-nav'); drawDesk(); };
       d.nav.append(b);
     }
   }
+  slide(d.nav, 'button.on', was);
   const back = el('button', 'ghost sq desk-back'), text = el('div', 'grow clip');
   back.type = 'button'; back.title = tr('Toutes les rubriques'); back.setAttribute('aria-label', back.title); setIcon(back, 'back', 22);
   back.onclick = () => card.classList.add('at-nav');
@@ -660,7 +663,7 @@ function openSettings(tab) {
   };
   openDesk(d);
 }
-const setPref = (key, value) => { S.settings[key] = value; store.set('settings', S.settings); };
+const setPref = (key, value) => { S.settings[key] = value; store.set('settings', S.settings); if (key === 'calm') tellCalm(); };
 const SOUND_TESTS = [['join', tr('arrivée')], ['leave', tr('départ')], ['moved', tr('changement de canal')], ['message', 'message'], ['mention', tr('tag')], ['mute', tr('micro coupé')], ['unmute', tr('micro activé')], ['deafen', tr('son coupé')], ['undeafen', tr('son activé')], ['share', tr("partage d'écran")], ['friend', tr('ami')], ['poke', 'poke'], ['connect', tr('connexion')], ['disconnect', tr('déconnexion')]];
 // Mon apparence : s'applique aussitôt, et part une fois le choix posé.
 let lookTimer = 0;
@@ -894,7 +897,7 @@ const PREF_PAGES = {
     for (const [n, label] of [[0, tr('Celui du serveur')], ...PLACES.map(([, name], i) => [i + 1, name])]) { const o = el('option', '', label); o.value = n; place.append(o); }
     place.value = S.settings.lobbyPlace || 0;
     place.onchange = () => calm('lobbyPlace')(+place.value);
-    deskRow(l, tr('Lieu, seulement chez toi'), '', place);
+    deskRow(l, tr('Lieu, seulement chez toi'), placeLocked(myChannel()) ? tr('Un admin a verrouillé le lieu de ce canal') : '', place);
     deskToggle(l, tr('Réduire les animations'), '', !!S.settings.calm, calm('calm'));
     deskToggle(l, tr('Flammes en 3D dans le lobby'), tr('Demande un peu plus à la carte graphique'), S.settings.solid !== false, calm('solid'));
     deskPick(deskGroup(box, tr('Langue')), tr("Langue de l'interface"), tr('La page se recharge pour changer de langue'), [['', tr('Celle du navigateur')], ['fr', 'Français'], ['en', 'English']], store.get('lang', ''), (v) => { store.set('lang', v); location.reload(); });
@@ -908,14 +911,26 @@ const PREF_PAGES = {
       const a = el('a'); a.href = URL.createObjectURL(new Blob([text.value], { type: 'text/plain' })); a.download = 'rapport-zogmate.txt';
       a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     };
-    row.append(deskButton(tr('Copier le rapport'), 'copy', () => copy(text.value, tr('Rapport copié : colle-le dans un message.'))),
+    row.append(deskButton(tr('Copier le rapport'), 'copy', (e) => copy(text.value, tr('Rapport copié : colle-le dans un message.'), e.currentTarget)),
       deskButton(tr('Enregistrer dans un fichier…'), 'download', keep), deskButton(tr('Refaire'), '', () => { text.value = writeReport(); }));
     box.append(row, text);
   },
   sounds(box) {
     const s = S.settings, g = deskGroup(box);
     deskToggle(g, tr('Activer les sons'), '', s.sounds, (on) => setPref('sounds', on), { redraw: true });
-    deskToggle(g, tr('Une voix annonce les évènements'), tr('Comme sur TeamSpeak. Les messages et les pokes gardent leur son.'), !!s.soundVoice, (on) => setPref('soundVoice', on), { off: !s.sounds });
+    deskToggle(g, tr('Une voix annonce les évènements'), tr('Comme sur TeamSpeak. Les messages et les pokes gardent leur son.'), !!s.soundVoice, (on) => { setPref('soundVoice', on); loadVoice(); }, { off: !s.sounds, redraw: true });
+    if (s.sounds && s.soundVoice) {
+      // On les écoute toutes, on choisit parmi les siennes.
+      const list = deskGroup(box, tr('Quelle voix')), now = announcer();
+      const hear = async (id) => { await startAudio(); await loadVoice(id); speaking = 0; announce('join', id); };
+      for (const [id, name] of VOICES) {
+        const mine = mayVoice(id), set = el('div', 'row');
+        const pick = deskButton(id === now ? tr('Choisie') : tr('Choisir'), '', () => { setPref('soundSpeaker', id); hear(id); drawDesk(true); });
+        pick.disabled = !mine || id === now;
+        set.append(deskButton(tr('Écouter'), '', () => hear(id)), pick);
+        deskRow(list, name, mine ? '' : tr("À débloquer dans l'application"), set, { off: !mine });
+      }
+    }
     const q = deskGroup(box, tr('Aucun son de notification'));
     deskToggle(q, tr("Quand j'ai coupé le son"), '', s.quietDeaf !== false, (on) => setPref('quietDeaf', on), { off: !s.sounds });
     if (canShare()) deskToggle(q, tr('Quand je partage mon écran'), tr('Tes spectateurs ne les entendent pas non plus'), s.quietLive !== false, (on) => setPref('quietLive', on), { off: !s.sounds });

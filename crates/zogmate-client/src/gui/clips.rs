@@ -447,7 +447,7 @@ impl Editor {
             }
             None => {
                 let at = egui::Rect::from_center_size(center, egui::vec2(24.0, 24.0));
-                ui.put(at, egui::Spinner::new());
+                super::look::waiting_at(ui, at.expand(6.0));
             }
         }
         if self.grip.is_none() && !self.player.status().playing {

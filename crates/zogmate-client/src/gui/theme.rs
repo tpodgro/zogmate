@@ -238,6 +238,14 @@ pub fn title(text: impl Into<String>) -> RichText {
         .color(pal().dim)
 }
 
+/// Le cœur d'une flamme.
+pub const HEART: Color32 = Color32::from_rgb(0xff, 0xb4, 0x5c);
+
+/// L'orange qui a pris feu : le survol du bouton principal.
+pub fn blaze() -> Color32 {
+    mix(ORANGE, HEART, 0.42)
+}
+
 /// Texte appuyé.
 pub fn bold(text: impl Into<String>, size: f32) -> RichText {
     RichText::new(text)
@@ -264,7 +272,8 @@ pub fn apply(ctx: &egui::Context, id: &str) {
     v.code_bg_color = p.rail;
     v.hyperlink_color = p.accent;
     v.selection.bg_fill = mix(p.chat, ORANGE, 0.45);
-    v.selection.stroke = Stroke::new(1.0_f32, p.strong);
+    // Sans trait : le cadre du champ où l'on écrit est celui de `blaze::focus`.
+    v.selection.stroke = Stroke::new(0.0_f32, p.strong);
     // Curseur « main » sur tout ce qui se clique, comme dans un navigateur.
     v.interact_cursor = Some(egui::CursorIcon::PointingHand);
     v.warn_fg_color = p.gold;
