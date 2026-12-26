@@ -44,6 +44,8 @@ pub enum Action {
     Pack(u8),
     /// Code cadeau.
     Redeem(String),
+    /// Efface le compte et tout ce que le registre en sait.
+    Erase,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

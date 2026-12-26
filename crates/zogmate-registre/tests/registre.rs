@@ -254,6 +254,52 @@ fn a_pack_costs_less_and_comes_whole() {
 }
 
 #[test]
+fn an_erased_account_leaves_no_trace() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    let sponsor = open(&mut l, "parrain", MONDAY).sponsor_code;
+    open(&mut l, "filleul", MONDAY + 1);
+    let given = Action::Sponsor(sponsor.clone());
+    l.act("filleul", given, MONDAY + 2).unwrap();
+    let code = l.make_code(Tier::Alpha, 1, None, "", MONDAY).unwrap();
+    let gift = l.make_gift(70, 1, None, "", MONDAY).unwrap();
+    for code in [&code, &gift] {
+        let redeem = Action::Redeem(code.clone());
+        l.act("parrain", redeem, MONDAY).unwrap();
+    }
+    l.act("parrain", Action::Buy((1, 2)), MONDAY).unwrap();
+    talk(&mut l, &[("parrain", 1), ("filleul", 1)], MONDAY, 10, false);
+    let before = balance(&mut l, "filleul");
+
+    let after = l.act("parrain", Action::Erase, MONDAY + DAY).unwrap();
+    assert_eq!((after.balance, after.sponsor_code.as_str()), (0, ""));
+    for fresh in [false, true] {
+        if fresh {
+            drop(l);
+            l = dir.ledger();
+        }
+        assert!(!l.is_open("parrain"));
+        assert_eq!(l.unlocked("parrain").items, vec![]);
+        assert_eq!(balance(&mut l, "filleul"), before);
+        let text = std::fs::read_to_string(dir.journal()).unwrap();
+        assert!(!text.contains("parrain") && !text.contains(&sponsor));
+        let again = l.act("parrain", Action::Erase, MONDAY + DAY);
+        assert_eq!(again, Err(Refusal::NotOpened));
+        // Les codes à usage unique restent utilisés.
+        for code in [&code, &gift] {
+            let redeem = Action::Redeem(code.clone());
+            let spent = l.act("filleul", redeem, MONDAY + DAY);
+            assert_eq!(spent, Err(Refusal::CodeSpent));
+        }
+    }
+    // Le filleul garde sa récompense, et personne n'est payé à la place du parrain.
+    let new = open(&mut l, "parrain", MONDAY + DAY);
+    assert_eq!((new.balance, new.tier), (0, None));
+    l.act("parrain", Action::Erase, MONDAY + DAY).unwrap();
+    assert_eq!(l.overview(MONDAY + DAY).accounts, 1);
+}
+
+#[test]
 fn gift_codes_pay_the_difference_and_run_out() {
     let dir = Dir::new();
     let mut l = dir.ledger();

@@ -1,7 +1,7 @@
 //! Les comptes.
 //!
 //! La seule chose écrite est un journal (`journal.jsonl`), une ligne par
-//! opération, jamais réécrit : les soldes sont recalculés en le relisant au
+//! opération, réécrit seulement quand quelqu'un efface son compte : les soldes sont recalculés en le relisant au
 //! démarrage. Une ligne contient tous les mouvements d'une opération, qui est
 //! donc enregistrée en entier ou pas du tout.
 //!
@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Raison d'un gain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +104,37 @@ enum Event {
         code: String,
         amount: u32,
     },
+}
+
+impl Event {
+    /// Ce qu'il reste d'un mouvement une fois ce compte effacé. Un code utilisé
+    /// et un filleul parrainé le restent, sans dire par qui.
+    fn without(self, gone: &str) -> Option<Event> {
+        match self {
+            Event::Sponsored { id, by } if by == gone && id != gone => {
+                let by = String::new();
+                Some(Event::Sponsored { id, by })
+            }
+            Event::CodeUsed { id, code } | Event::GiftUsed { id, code, .. } if id == gone => {
+                let id = String::new();
+                Some(Event::CodeUsed { id, code })
+            }
+            Event::Opened { ref id, .. }
+            | Event::Earned { ref id, .. }
+            | Event::Bought { ref id, .. }
+            | Event::Sponsored { ref id, .. }
+            | Event::Together { ref id }
+            | Event::Adjusted { ref id, .. }
+            | Event::Given { ref id, .. }
+            | Event::Taken { ref id, .. }
+            | Event::TierCleared { ref id } => (id != gone).then_some(self),
+            Event::CodeUsed { .. }
+            | Event::GiftUsed { .. }
+            | Event::CodeMade { .. }
+            | Event::CodeRevoked { .. }
+            | Event::GiftMade { .. } => Some(self),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -283,7 +314,8 @@ pub enum Refusal {
     Unavailable,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Vide après l'effacement du compte.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct State {
     pub balance: u32,
     pub sponsor_code: String,
@@ -301,6 +333,7 @@ pub struct State {
 }
 
 pub struct Ledger {
+    path: PathBuf,
     journal: File,
     /// Fin de la dernière ligne complète.
     end: u64,
@@ -347,6 +380,7 @@ impl Ledger {
             journal.set_len(end as u64)?;
         }
         let mut ledger = Self {
+            path: path.to_path_buf(),
             journal,
             end: end as u64,
             catalogue,
@@ -368,6 +402,40 @@ impl Ledger {
             }
         }
         Ok(ledger)
+    }
+
+    /// Efface un compte : le journal est réécrit sans lui, puis relu.
+    fn erase(&mut self, id: &str) -> Result<()> {
+        let mut data = vec![0; self.end as usize];
+        self.journal.seek(SeekFrom::Start(0))?;
+        self.journal.read_exact(&mut data)?;
+        let mut kept = Vec::with_capacity(data.len());
+        for line in data.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+            let mut entry: Entry = serde_json::from_slice(line)?;
+            let events = entry.events.into_iter();
+            entry.events = events.filter_map(|e| e.without(id)).collect();
+            if !entry.events.is_empty() {
+                serde_json::to_writer(&mut kept, &entry)?;
+                kept.push(b'\n');
+            }
+        }
+        let new = self.path.with_extension("nouveau");
+        let _ = std::fs::remove_file(&new);
+        crate::signed::write_private(&new, &kept)?;
+        // Relu et verrouillé avant de prendre la place de l'ancien : si quelque
+        // chose échoue, rien n'a changé.
+        let mut next = Self::open(&new, self.catalogue.clone())?;
+        next.journal.sync_all()?;
+        std::fs::rename(&new, &self.path)?;
+        #[cfg(unix)]
+        if let Some(dir) = self.path.parent().and_then(|d| File::open(d).ok()) {
+            let _ = dir.sync_all();
+        }
+        next.path = std::mem::take(&mut self.path);
+        next.presence = std::mem::take(&mut self.presence);
+        next.presence.remove(id);
+        *self = next;
+        Ok(())
     }
 
     /// Écrit l'opération sur le disque, puis seulement l'applique.
@@ -507,6 +575,9 @@ impl Ledger {
         if let Some(gift) = self.gifts.get_mut(code) {
             gift.used += 1;
         }
+        if id.is_empty() {
+            return;
+        }
         let who = self.redeemers.entry(code.to_string()).or_default();
         who.push((id.to_string(), at));
     }
@@ -530,6 +601,13 @@ impl Ledger {
         if action != Action::Open && !self.is_open(id) {
             return Err(Refusal::NotOpened);
         }
+        if action == Action::Erase {
+            self.erase(id).map_err(|e| {
+                tracing::error!("effacement d'un compte : {e:#}");
+                Refusal::Unavailable
+            })?;
+            return Ok(State::default());
+        }
         let events = match action {
             Action::Open => self.open_account(id),
             Action::Beat { room, shared } => self.beat(id, room, shared, now)?,
@@ -538,6 +616,7 @@ impl Ledger {
             Action::Buy(item) => self.buy(id, item)?,
             Action::Pack(n) => self.buy_pack(id, n)?,
             Action::Redeem(code) => self.redeem(id, &code, now)?,
+            Action::Erase => vec![],
         };
         let gains = events
             .iter()
@@ -656,7 +735,8 @@ impl Ledger {
                     .and_then(|s| s.sponsored.get(&month))
                     .copied()
                     .unwrap_or(0);
-                if already < rules::SPONSOR_PER_MONTH {
+                // Le parrain a pu effacer son compte.
+                if self.is_open(sponsor) && already < rules::SPONSOR_PER_MONTH {
                     earn(sponsor, Gain::Sponsor, rules::SPONSOR);
                 }
             }
