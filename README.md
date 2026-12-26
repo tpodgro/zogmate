@@ -106,8 +106,13 @@ complémentaires* puis *Exécuter quand même*.
   vois quand le micro s'ouvre et tu glisses le seuil toi-même, sans limite de
   temps. Zogmate propose un réglage si tu veux.
 - **Traitement de la voix** : bruit de fond (force au choix), frappe au clavier,
-  annulation de l'écho, et baisse des autres pendant que tu parles. La force et
-  l'atténuation du clavier n'existent que dans l'application.
+  annulation de l'écho, et baisse des autres pendant que tu parles. Le réglage
+  « Automatique » s'adapte à ton micro et à ta pièce ; « Naturel », « Pièce
+  bruyante », graves, aigus et coupure des chocs sont là pour aller plus loin.
+  La page web n'a ni la force, ni l'atténuation du clavier, ni ces trois
+  réglages tout faits.
+- **Tes réglages restent les tiens** : une mise à jour ne change ni tes volumes,
+  ni ceux des autres, ni ton micro. Un fichier abîmé reprend sa dernière copie.
 - **Même volume pour tout le monde** : ceux qui sont trop forts baissent, ceux
   qu'on entend mal remontent, peu à peu et sans suivre chaque mot. À couper dans
   Réglages, « Voix et micro ».

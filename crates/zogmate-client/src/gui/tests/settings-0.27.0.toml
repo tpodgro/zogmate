@@ -1,0 +1,139 @@
+nickname = "Test"
+servers = []
+mode = "Vad"
+vad_db = -52
+volume = 0.4
+mic_gain = 4.0
+mic_checked = true
+mic_method = 3
+gate = "hybrid"
+denoise = true
+denoise_level = 70
+typing = false
+echo = true
+duck = false
+duck_db = 10
+bitrate = 48000
+ptt_key = 120
+reply_key = 0
+share_height = 1080
+share_fps = 15
+hide_share_preview = false
+share_audio = true
+share_all_sound = false
+share_camera = false
+camera_place = "bottom-right"
+camera_size = "medium"
+share_channel_voices = true
+stream_voice = true
+stage_layout = "Grid"
+stage_all_sounds = false
+stage_apart = false
+stage_glow = true
+solid_flames = true
+clip_seconds = 30
+media_volume = 0.35
+auto_download_images = true
+theme = "zogmate"
+sounds = true
+sound_volume = 0.3
+sound_presence = true
+sound_voice = false
+sound_speaker = ""
+quiet_deaf = true
+quiet_live = true
+quiet_full = true
+sound_messages = true
+friends = []
+show_people = true
+accept_pokes = true
+poke_shake = true
+rendezvous = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+direct_calls = true
+language = "fr"
+sync_devices = false
+check_updates = false
+auto_update = false
+update_tried = ""
+account_updated = 0
+folders = []
+recent_emojis = []
+giphy_key = ""
+poke_speech = true
+poke_voice = 1
+voice_volume = 0.6
+even_voices = true
+volumes_reset = true
+side_tab = 0
+stage_place = "Scene"
+screen_size = 0.7
+screen_against = 0
+last_server = ""
+toured = true
+profile_set = true
+avatar = ""
+about = ""
+look_set = true
+lobby_place = 0
+lobby_light = 0
+calm = false
+shape = 0
+skin = []
+skin_set = false
+sparks_off = false
+sparks_erased = false
+backed_up = false
+
+[[whisper_keys]]
+identity = "a"
+name = "b"
+key = 4
+
+[shortcuts]
+mute = 120
+
+[accepted_rules]
+
+[overlay]
+when = "never"
+style = "pills"
+place = [
+    0.0,
+    0.0,
+]
+size = 1.0
+back = 0.85
+talking_only = false
+me = true
+screen = 0
+
+[obs]
+on = false
+port = 0
+key = ""
+
+[obs.look]
+when = "never"
+style = "pills"
+place = [
+    0.0,
+    0.0,
+]
+size = 1.5
+back = 0.85
+talking_only = false
+me = true
+screen = 0
+
+[user_volumes]
+abc = 0.3
+muet = 0.0
+
+[share_volumes]
+abc = 1.7
+
+[look]
+identity = ""
+mark = ""
+
+[blocked]

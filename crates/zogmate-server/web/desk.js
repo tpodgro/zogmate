@@ -867,6 +867,10 @@ const PREF_PAGES = {
     const remake = (key) => async (v) => { setPref(key, v); if (mic) { stopMic(); if (!(await startMic())) { S.muted = true; pushState(); } renderButtons(); } };
     deskToggle(t, tr('Éliminer le bruit de fond'), tr('Clavier, ventilateur, souffle. Fait par ton navigateur'), s.denoise !== false, remake('denoise'));
     deskToggle(t, tr("Annuler l'écho"), tr('Retire de ton micro les voix que jouent tes haut-parleurs'), s.echo !== false, remake('echo'));
+    const tone = (key) => (v) => { setPref(key, v); if (mic) setTone(mic.tone); };
+    deskToggle(t, tr('Couper les chocs et le ronflement'), tr('Tout ce qui est plus grave que la voix'), s.lowCut !== false, tone('lowCut'));
+    deskSlide(t, tr('Graves'), '', s.bass || 0, [-8, 8], tr(' dB'), tone('bass'));
+    deskSlide(t, tr('Aigus'), tr('À monter si ta voix paraît sourde'), s.treble || 0, [-8, 8], tr(' dB'), tone('treble'));
     deskToggle(t, tr('Baisser les autres quand je parle'), tr("Utile sur haut-parleurs, si on s'entend encore chez toi"), !!s.duck, (v) => { setPref('duck', v); duck(); }, { redraw: true });
     if (s.duck) deskSlide(t, tr('De combien'), '', s.duckDb || 10, [3, 30], tr(' dB'), (v) => { setPref('duckDb', v); duck(); });
     const o = deskGroup(box, tr('Entendre les autres'));

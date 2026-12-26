@@ -1,6 +1,7 @@
 //! Réglages personnels : une fenêtre à rubriques, tout s'applique aussitôt.
 use super::form::{self, Btn, Page, Section};
 use super::i18n::{self, tr};
+use super::settings::Voicing;
 use super::theme::{self, pal};
 use super::{App, calibrate, icons, profile, sparks, update_ui};
 use eframe::egui::{self, Color32, RichText};
@@ -590,6 +591,40 @@ impl App {
                 .suffix(tr(" dB"));
             let hint = tr("0 : tel que Windows le donne");
             changed.any |= form::slide(ui, tr("Volume de mon micro"), hint, slider);
+        });
+        form::group(ui, tr("Le son de ma voix"), |ui| {
+            let mut way = s.voicing();
+            let ways = [
+                (Voicing::Auto, tr("Automatique")),
+                (Voicing::Natural, tr("Naturel")),
+                (Voicing::Noisy, tr("Pièce bruyante")),
+            ];
+            let hint = match way {
+                Voicing::Auto => tr("Conseillé : s'adapte à ton micro et à ta pièce"),
+                Voicing::Natural => tr("Presque aucun traitement, pour un bon micro au calme"),
+                Voicing::Noisy => tr("Le plus possible contre le bruit"),
+                Voicing::Custom => tr("Réglé à la main. Automatique est conseillé"),
+            };
+            if form::pick(ui, tr("Traitement"), hint, &mut way, &ways) {
+                s.set_voicing(way);
+                changed.any = true;
+            }
+            changed.any |= form::toggle(
+                ui,
+                &mut s.clarity,
+                tr("Voix plus claire"),
+                tr("Rend des aigus à un micro qui en manque"),
+            );
+            for (value, label) in [(&mut s.bass, tr("Graves")), (&mut s.treble, tr("Aigus"))] {
+                let slider = egui::Slider::new(value, -8..=8).suffix(tr(" dB"));
+                changed.any |= form::slide(ui, label, "", slider);
+            }
+            changed.any |= form::toggle(
+                ui,
+                &mut s.low_cut,
+                tr("Couper les chocs et le ronflement"),
+                tr("Tout ce qui est plus grave que la voix"),
+            );
             changed.any |= form::toggle(
                 ui,
                 &mut s.denoise,
@@ -634,9 +669,23 @@ impl App {
                     changed.any |= form::pick(ui, label, hint, &mut s.gate, &calibrate::gates());
                 }
                 if s.denoise {
-                    let slider = egui::Slider::new(&mut s.denoise_level, 10..=100).suffix(" %");
-                    let hint = tr("À baisser si ta voix paraît étouffée");
-                    changed.any |= form::slide(ui, tr("Force contre le bruit"), hint, slider);
+                    let mut auto = s.denoise_auto();
+                    let ways = [(true, tr("Automatique")), (false, tr("À la main"))];
+                    let hint = tr("Automatique : douce dans une pièce calme, forte dans le bruit");
+                    let label = tr("Force contre le bruit");
+                    if form::pick(ui, label, hint, &mut auto, &ways) {
+                        s.denoise_auto = Some(auto);
+                        s.denoise_level = 100;
+                        changed.any = true;
+                    }
+                    if !auto {
+                        let slider = egui::Slider::new(&mut s.denoise_level, 10..=100).suffix(" %");
+                        let hint = tr("À baisser si ta voix paraît étouffée");
+                        if form::slide(ui, tr("De combien"), hint, slider) {
+                            s.denoise_auto = Some(false);
+                            changed.any = true;
+                        }
+                    }
                 }
                 changed.any |= form::toggle(
                     ui,
@@ -648,7 +697,12 @@ impl App {
                     let slider = egui::Slider::new(&mut s.duck_db, 3..=30).suffix(tr(" dB"));
                     changed.any |= form::slide(ui, tr("De combien"), "", slider);
                 }
-                let rates = [(24_000, "24"), (64_000, "64"), (96_000, "96")];
+                let rates = [
+                    (24_000, "24"),
+                    (48_000, "48"),
+                    (64_000, "64"),
+                    (96_000, "96"),
+                ];
                 let hint = tr("En kbit/s. 64 convient à la voix, 96 à la musique");
                 let label = tr("Qualité de la voix");
                 changed.any |= form::pick(ui, label, hint, &mut s.bitrate, &rates);

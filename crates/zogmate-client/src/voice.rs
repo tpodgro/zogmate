@@ -4,6 +4,7 @@
 
 use crate::audio::rms_db;
 use crate::dsp;
+use crate::tone::{LowCut, Tone};
 use aec3::nodes::audio::AudioFormat;
 use aec3::pipelines::linear::{self, LinearPipeline};
 use nnnoiseless::DenoiseState;
@@ -12,7 +13,7 @@ use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI8, AtomicU8, Ordering};
 use zogmate_proto::{FRAME_SAMPLES, SAMPLE_RATE};
 
 /// 10 ms : la longueur que traitent RNNoise et l'annulation d'écho.
@@ -36,6 +37,15 @@ pub enum Gate {
 pub struct Treatment {
     /// Force de la suppression du bruit, de 0 à 100.
     pub denoise: AtomicU8,
+    /// Laisser passer davantage de ma voix d'origine quand la pièce est calme.
+    pub ease: AtomicBool,
+    /// Couper ce qui est plus grave que la voix.
+    pub low_cut: AtomicBool,
+    /// Rendre des aigus à un micro sourd.
+    pub clarity: AtomicBool,
+    /// Graves et aigus choisis à la main, en décibels.
+    pub bass: AtomicI8,
+    pub treble: AtomicI8,
     pub typing: AtomicBool,
     pub echo: AtomicBool,
     gate: AtomicU8,
@@ -51,6 +61,11 @@ impl Default for Treatment {
     fn default() -> Self {
         Self {
             denoise: AtomicU8::new(100),
+            ease: AtomicBool::new(true),
+            low_cut: AtomicBool::new(true),
+            clarity: AtomicBool::new(true),
+            bass: AtomicI8::new(0),
+            treble: AtomicI8::new(0),
             typing: AtomicBool::new(true),
             echo: AtomicBool::new(true),
             gate: AtomicU8::new(Gate::Hybrid as u8),
@@ -358,10 +373,9 @@ impl Typing {
 struct Shout {
     /// Les 40 dernières millisecondes, à 8 kHz.
     past: [f32; Self::SPAN],
-    /// Trames de suite qui y ressemblent, et ce qu'on laisse passer.
+    /// Trames de suite qui y ressemblent, et trames à laisser encore passer.
     sure: u8,
     left: u8,
-    kept: f32,
 }
 
 impl Default for Shout {
@@ -370,7 +384,6 @@ impl Default for Shout {
             past: [0.0; Self::SPAN],
             sure: 0,
             left: 0,
-            kept: 0.0,
         }
     }
 }
@@ -413,8 +426,71 @@ impl Shout {
     }
 }
 
+/// Ce qu'on laisse du son d'origine pendant que je parle. Dans une pièce calme,
+/// la suppression du bruit ôte des bouts de voix pour rien ; dans le bruit, il la
+/// faut entière. Entre les phrases, elle l'est toujours.
+struct Ease {
+    /// Bruit de la pièce et volume de ma voix, en dBFS.
+    floor: f32,
+    speech: f32,
+    /// Dizaines de millisecondes depuis la dernière syllabe.
+    since: u32,
+}
+
+impl Default for Ease {
+    fn default() -> Self {
+        Self {
+            floor: -50.0,
+            speech: -26.0,
+            since: u32::MAX,
+        }
+    }
+}
+
+impl Ease {
+    /// Part d'origine au mieux.
+    const MOST: f32 = 0.5;
+    /// Écart entre la voix et le bruit, en décibels : rien en dessous du
+    /// premier, tout au-dessus du second.
+    const NOISY: f32 = 28.0;
+    const QUIET: f32 = 42.0;
+    /// Une consonne sourde (« s », « ch ») suit une voyelle de près.
+    const WORD: u32 = 15;
+
+    /// 10 ms de micro brut, et la probabilité que ce soit une voix. Rend la part
+    /// d'origine à garder.
+    fn kept(&mut self, raw: &[f32], voice: f32) -> f32 {
+        let level = rms_db(raw).max(-80.0);
+        if voice > 0.6 {
+            self.since = 0;
+            // Les syllabes pleines disent à quel volume je parle, pas les fins
+            // de mots.
+            let speed = if level > self.speech { 0.05 } else { 0.003 };
+            self.speech += (level - self.speech) * speed;
+        } else {
+            self.since = self.since.saturating_add(1);
+        }
+        // Le bruit se lit dans les silences : descente rapide, remontée lente.
+        self.floor += if level < self.floor {
+            (level - self.floor) * 0.2
+        } else {
+            0.01
+        };
+        if self.since >= Self::WORD {
+            return 0.0;
+        }
+        let gap = self.speech - self.floor;
+        Self::MOST * ((gap - Self::NOISY) / (Self::QUIET - Self::NOISY)).clamp(0.0, 1.0)
+    }
+}
+
 /// Tous les traitements, dans l'ordre.
 pub struct Chain {
+    low_cut: LowCut,
+    tone: Tone,
+    ease: Ease,
+    /// Part du son d'origine laissée à la fin des dernières 10 ms.
+    kept: f32,
     noise: Box<DenoiseState<'static>>,
     /// Les 10 dernières millisecondes brutes : RNNoise rend le son avec ce
     /// retard, il faut le même pour mélanger les deux.
@@ -428,6 +504,10 @@ pub struct Chain {
 impl Default for Chain {
     fn default() -> Self {
         Self {
+            low_cut: LowCut::default(),
+            tone: Tone::default(),
+            ease: Ease::default(),
+            kept: 0.0,
             noise: DenoiseState::new(),
             dry: [0.0; TEN_MS],
             typing: Typing::default(),
@@ -452,6 +532,9 @@ impl Chain {
         } else if self.echo.take().is_some() {
             set.untap();
         }
+        if set.low_cut.load(Ordering::Relaxed) {
+            self.low_cut.process(frame);
+        }
         // Avant les autres traitements : un larsen ou une alarme se répète comme
         // un cri, et passerait pour une voix.
         if let Some(hz) = self.whistle.process(frame, 1) {
@@ -468,8 +551,12 @@ impl Chain {
             // Calculé même sans suppression : c'est lui qui reconnaît la voix.
             let sure = self.noise.process_frame(&mut clean, &scaled);
             // D'un cri, on garde l'essentiel du son d'origine.
-            let (from, to) = (self.shout.kept, if shout { 0.7 } else { 0.0 });
-            self.shout.kept = to;
+            let mut to = if shout { 0.7 } else { 0.0 };
+            let eased = self.ease.kept(&raw, sure.max(voice));
+            if set.ease.load(Ordering::Relaxed) {
+                to = eased.max(to);
+            }
+            let from = std::mem::replace(&mut self.kept, to);
             for (i, ((out, dry), clean)) in part.iter_mut().zip(&self.dry).zip(&clean).enumerate() {
                 let kept = from + (to - from) * i as f32 / TEN_MS as f32;
                 *out = dry + (clean / 32767.0 - dry) * wet * (1.0 - kept);
@@ -480,10 +567,11 @@ impl Chain {
             }
             voice = voice.max(sure);
         }
-        Heard {
-            level: rms_db(frame),
-            voice,
-        }
+        // Le seuil se compare au micro sans son timbre : le régler ne change pas
+        // ce qui l'ouvre.
+        let level = rms_db(frame);
+        self.tone.process(frame, voice > 0.8, set);
+        Heard { level, voice }
     }
 }
 
@@ -621,6 +709,8 @@ mod tests {
         set.denoise.store(0, Ordering::Relaxed);
         set.typing.store(false, Ordering::Relaxed);
         set.echo.store(false, Ordering::Relaxed);
+        set.low_cut.store(false, Ordering::Relaxed);
+        set.clarity.store(false, Ordering::Relaxed);
         set
     }
 

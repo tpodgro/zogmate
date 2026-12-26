@@ -2,7 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use zogmate_client::audio::TransmitMode;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -80,15 +81,6 @@ pub struct WhisperKey {
 /// Change quand le calibrage du micro ne mesure plus de la même façon.
 const MIC_METHOD: u8 = 3;
 
-/// 48 kbit/s était la qualité d'origine, et n'est plus proposé : on passe à la
-/// nouvelle.
-fn bitrate<'de, D: serde::Deserializer<'de>>(from: D) -> Result<i32, D::Error> {
-    Ok(match i32::deserialize(from)? {
-        48_000 => 64_000,
-        chosen => chosen,
-    })
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -109,6 +101,17 @@ pub struct Settings {
     pub denoise: bool,
     /// Force de la suppression du bruit, de 0 à 100.
     pub denoise_level: u8,
+    /// Zogmate choisit cette force. Rien : oui, sauf si elle a été réglée à la
+    /// main dans une version d'avant.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub denoise_auto: Option<bool>,
+    /// Couper ce qui est plus grave que la voix.
+    pub low_cut: bool,
+    /// Rendre des aigus à un micro sourd.
+    pub clarity: bool,
+    /// Graves et aigus de ma voix, en décibels.
+    pub bass: i8,
+    pub treble: i8,
     /// Atténuer la frappe au clavier.
     pub typing: bool,
     /// Retirer du micro ce que jouent les haut-parleurs.
@@ -116,7 +119,6 @@ pub struct Settings {
     /// Baisser ce que j'entends pendant que je parle, et de combien.
     pub duck: bool,
     pub duck_db: u8,
-    #[serde(deserialize_with = "bitrate")]
     pub bitrate: i32,
     pub input_device: Option<String>,
     pub output_device: Option<String>,
@@ -223,10 +225,6 @@ pub struct Settings {
     pub voice_volume: f32,
     /// Amener toutes les voix au même volume.
     pub even_voices: bool,
-    /// Les volumes par personne datent d'après cette option : avant, ils
-    /// servaient surtout à compenser les écarts qu'elle corrige.
-    #[serde(default)]
-    pub volumes_reset: bool,
     pub overlay: super::overlay::Options,
     pub obs: super::overlay::Obs,
     /// Volume choisi pour chaque personne et pour son partage d'écran, par
@@ -309,6 +307,11 @@ impl Default for Settings {
             gate: Default::default(),
             denoise: true,
             denoise_level: 100,
+            denoise_auto: None,
+            low_cut: true,
+            clarity: true,
+            bass: 0,
+            treble: 0,
             typing: true,
             echo: true,
             duck: false,
@@ -373,7 +376,6 @@ impl Default for Settings {
             poke_voice: 1,
             voice_volume: 1.0,
             even_voices: true,
-            volumes_reset: true,
             overlay: Default::default(),
             obs: Default::default(),
             user_volumes: BTreeMap::new(),
@@ -405,17 +407,67 @@ impl Default for Settings {
     }
 }
 
+/// Traitements de ma voix réglés d'un coup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Voicing {
+    /// Celui de tout le monde au départ.
+    Auto,
+    /// Le moins de traitement possible.
+    Natural,
+    /// Tout contre le bruit.
+    Noisy,
+    /// Autre chose, choisi un par un.
+    Custom,
+}
+
 impl Settings {
+    /// Zogmate choisit la force contre le bruit.
+    pub fn denoise_auto(&self) -> bool {
+        self.denoise_auto.unwrap_or(self.denoise_level == 100)
+    }
+
+    pub fn voicing(&self) -> Voicing {
+        [Voicing::Auto, Voicing::Natural, Voicing::Noisy]
+            .into_iter()
+            .find(|v| {
+                let mut s = self.clone();
+                s.set_voicing(*v);
+                s.treatment() == self.treatment()
+            })
+            .unwrap_or(Voicing::Custom)
+    }
+
+    fn treatment(&self) -> impl PartialEq + use<> {
+        let force = (self.denoise_auto(), self.denoise_level);
+        (
+            self.denoise.then_some(force),
+            (self.typing, self.echo, self.low_cut, self.clarity),
+            (self.bass, self.treble),
+        )
+    }
+
+    pub fn set_voicing(&mut self, voicing: Voicing) {
+        let natural = voicing == Voicing::Natural;
+        if voicing == Voicing::Custom {
+            return;
+        }
+        self.denoise = !natural;
+        self.denoise_level = 100;
+        self.denoise_auto = Some(voicing == Voicing::Auto);
+        self.typing = !natural;
+        self.clarity = !natural;
+        self.echo = true;
+        self.low_cut = true;
+        (self.bass, self.treble) = (0, 0);
+    }
+
     fn path() -> PathBuf {
         zogmate_client::net::config_dir().join("settings.toml")
     }
 
     pub fn load() -> Self {
         let migrated = zogmate_client::net::migrate_legacy_dir();
-        let mut s: Self = std::fs::read_to_string(Self::path())
-            .ok()
-            .and_then(|t| toml::from_str(&t).ok())
-            .unwrap_or_default();
+        let mut s = Self::read(&Self::path());
         if migrated {
             // Première ouverture sous le nouveau nom : on adopte ses couleurs.
             s.theme = "zogmate".into();
@@ -424,39 +476,58 @@ impl Settings {
             s.rendezvous = zogmate_client::net::random_hex(20);
             s.save();
         }
-        if s.recheck_mic() | s.reset_volumes() {
+        if s.recheck_mic() {
             s.save();
         }
         s.tidy_folders();
         s
     }
 
-    /// Le premier calibrage pouvait se tromper de beaucoup : ce qu'il a choisi
-    /// est oublié. Le réglage en direct est proposé à tous, une fois.
-    /// Vrai s'il faut enregistrer.
+    /// Le calibrage a changé : le nouveau est proposé à tous, une fois. Rien de
+    /// ce qui est déjà réglé ne bouge. Vrai s'il faut enregistrer.
     fn recheck_mic(&mut self) -> bool {
         if self.mic_method == MIC_METHOD {
             return false;
-        }
-        if self.mic_method < 2 && self.mic_gain != 0.0 {
-            self.mic_gain = 0.0;
-            self.vad_db = Self::default().vad_db;
         }
         self.mic_method = MIC_METHOD;
         self.mic_checked = false;
         true
     }
 
-    /// Les voix sont maintenant toutes au même volume : les réglages faits à la
-    /// main pour compenser les fausseraient. Les personnes rendues muettes le
-    /// restent. Vrai s'il faut enregistrer.
-    fn reset_volumes(&mut self) -> bool {
-        if self.volumes_reset {
-            return false;
+    /// Relit les réglages. Une mise à jour ne doit jamais les perdre : fichier
+    /// abîmé ou introuvable, on reprend la copie faite au lancement d'avant.
+    fn read(path: &Path) -> Self {
+        let copy = path.with_extension("bak");
+        let load = |p: &Path| {
+            let text = std::fs::read_to_string(p).ok()?;
+            Self::parse(&text)
+        };
+        if let Some(s) = load(path) {
+            let _ = std::fs::copy(path, copy);
+            return s;
         }
-        self.volumes_reset = true;
-        self.user_volumes.retain(|_, v| *v == 0.0);
-        true
+        if path.exists() {
+            // Gardé à part : le prochain enregistrement l'écraserait.
+            let _ = std::fs::copy(path, path.with_extension("abime"));
+        }
+        load(&copy).unwrap_or_default()
+    }
+
+    /// Un réglage que cette version ne comprend pas reprend sa valeur d'origine,
+    /// et lui seul. `None` si le texte entier est illisible ou vide.
+    fn parse(text: &str) -> Option<Self> {
+        let all: toml::Table = text.parse().ok()?;
+        if all.is_empty() {
+            return None;
+        }
+        if let Ok(s) = all.clone().try_into() {
+            return Some(s);
+        }
+        let known = all.into_iter().filter(|(key, value)| {
+            let alone = toml::Table::from_iter([(key.clone(), value.clone())]);
+            alone.try_into::<Self>().is_ok()
+        });
+        toml::Table::from_iter(known).try_into().ok()
     }
 
     /// Touches de ce raccourci (0 = aucune).
@@ -481,6 +552,11 @@ impl Settings {
         s.gate = d.gate;
         s.denoise = d.denoise;
         s.denoise_level = d.denoise_level;
+        s.denoise_auto = d.denoise_auto;
+        s.low_cut = d.low_cut;
+        s.clarity = d.clarity;
+        s.bass = d.bass;
+        s.treble = d.treble;
         s.typing = d.typing;
         s.echo = d.echo;
         s.duck = d.duck;
@@ -490,7 +566,6 @@ impl Settings {
         s.mic_method = d.mic_method;
         s.voice_volume = d.voice_volume;
         s.even_voices = d.even_voices;
-        s.volumes_reset = d.volumes_reset;
         s.overlay = d.overlay;
         s.obs = d.obs;
         s.user_volumes = d.user_volumes;
@@ -534,6 +609,11 @@ impl Settings {
         r.gate = self.gate;
         r.denoise = self.denoise;
         r.denoise_level = self.denoise_level;
+        r.denoise_auto = self.denoise_auto;
+        r.low_cut = self.low_cut;
+        r.clarity = self.clarity;
+        r.bass = self.bass;
+        r.treble = self.treble;
         r.typing = self.typing;
         r.echo = self.echo;
         r.duck = self.duck;
@@ -543,7 +623,6 @@ impl Settings {
         r.mic_method = self.mic_method;
         r.voice_volume = self.voice_volume;
         r.even_voices = self.even_voices;
-        r.volumes_reset = self.volumes_reset;
         r.overlay = self.overlay.clone();
         r.obs = self.obs.clone();
         r.user_volumes = self.user_volumes.clone();
@@ -579,12 +658,26 @@ impl Settings {
     }
 
     pub fn save(&self) {
-        let path = Self::path();
+        self.write(&Self::path());
+    }
+
+    /// Écrit à côté, puis remplace d'un coup : une mise à jour qui ferme
+    /// l'application à ce moment-là ne laisse pas un fichier coupé.
+    fn write(&self, path: &Path) {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        if let Ok(text) = toml::to_string_pretty(self) {
-            let _ = std::fs::write(path, text);
+        let Ok(text) = toml::to_string_pretty(self) else {
+            return;
+        };
+        let new = path.with_extension("new");
+        let written = std::fs::File::create(&new)
+            .and_then(|mut f| f.write_all(text.as_bytes()).and_then(|()| f.sync_all()))
+            .and_then(|()| std::fs::rename(&new, path))
+            // Un antivirus peut tenir le fichier : on écrit alors dedans.
+            .or_else(|_| std::fs::write(path, &text));
+        if let Err(e) = written {
+            tracing::warn!("enregistrement des réglages : {e}");
         }
     }
 
@@ -828,7 +921,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_first_calibration_is_forgotten_once() {
+    fn a_new_calibration_is_offered_once() {
         let load = |text: &str| {
             let mut s: Settings = toml::from_str(text).unwrap();
             let save = s.recheck_mic();
@@ -836,8 +929,7 @@ mod tests {
             (save, s.mic_gain, s.vad_db, s.mic_checked)
         };
         let old = "mic_gain = 25.0\nvad_db = -32\nmic_checked = true";
-        assert_eq!(load(old), (true, 0.0, -45, false));
-        // Remis à zéro à la main : on garde le seuil.
+        assert_eq!(load(old), (true, 25.0, -32, false));
         let by_hand = "mic_gain = 0.0\nvad_db = -50\nmic_checked = true";
         assert_eq!(load(by_hand), (true, 0.0, -50, false));
         let new = "mic_gain = 6.0\nvad_db = -52\nmic_checked = true\nmic_method = 2";
@@ -848,26 +940,73 @@ mod tests {
     }
 
     #[test]
-    fn the_old_voice_quality_is_raised() {
-        for (saved, wanted) in [
-            ("", 64_000),
-            ("bitrate = 48000", 64_000),
-            ("bitrate = 24000", 24_000),
-        ] {
-            let s: Settings = toml::from_str(saved).unwrap();
-            assert_eq!(s.bitrate, wanted, "{saved}");
+    fn an_update_keeps_what_was_set() {
+        // Réglages d'une version d'avant la 0.19.2.
+        let old = "volume = 0.4\n[user_volumes]\nfort = 0.4\nmuet = 0.0\nfaible = 1.8";
+        let mut s = Settings::parse(old).unwrap();
+        s.recheck_mic();
+        assert_eq!((s.volume, s.user_volumes.len()), (0.4, 3));
+        // Une valeur qui n'existe plus ne fait perdre qu'elle.
+        let s = Settings::parse(&format!("stage_layout = \"Disparu\"\n{old}")).unwrap();
+        assert_eq!((s.volume, s.user_volumes.len()), (0.4, 3));
+        assert_eq!(s.stage_layout, Settings::default().stage_layout);
+    }
+
+    #[test]
+    fn the_settings_of_0_27_come_back_unchanged() {
+        // Fichier écrit par la 0.27.0, avec des volumes et un micro réglés à la main.
+        let old = include_str!("tests/settings-0.27.0.toml");
+        let mut s = Settings::parse(old).unwrap();
+        s.recheck_mic();
+        let new: toml::Table = toml::to_string_pretty(&s).unwrap().parse().unwrap();
+        for (key, value) in old.parse::<toml::Table>().unwrap() {
+            // Témoin d'une remise à zéro qui n'existe plus.
+            if key != "volumes_reset" {
+                assert_eq!(new.get(&key), Some(&value), "{key}");
+            }
         }
     }
 
     #[test]
-    fn volumes_set_by_hand_are_forgotten_once() {
-        let old = "[user_volumes]\nfort = 0.4\nmuet = 0.0\nfaible = 1.8";
-        let mut s: Settings = toml::from_str(old).unwrap();
-        assert!(s.reset_volumes());
-        assert_eq!(s.user_volumes.keys().collect::<Vec<_>>(), ["muet"]);
-        s.user_volumes.insert("fort".into(), 0.7);
-        assert!(!s.reset_volumes());
-        assert_eq!(s.user_volumes.len(), 2);
+    fn the_way_my_voice_is_treated() {
+        // Réglages de la 0.27.0 : jamais touchés, puis choisis à la main.
+        let s = Settings::parse("denoise = true\ndenoise_level = 100").unwrap();
+        assert_eq!(s.voicing(), Voicing::Auto);
+        let mut s = Settings::parse("denoise = true\ndenoise_level = 60").unwrap();
+        assert!(!s.denoise_auto() && s.voicing() == Voicing::Custom);
+        let s_off = Settings::parse("denoise = false").unwrap();
+        assert!(!s_off.denoise);
+        for v in [Voicing::Natural, Voicing::Noisy, Voicing::Auto] {
+            s.set_voicing(v);
+            assert_eq!(s.voicing(), v);
+        }
+        s.treble = 3;
+        assert_eq!(s.voicing(), Voicing::Custom);
+    }
+
+    #[test]
+    fn a_damaged_file_gives_back_the_last_good_settings() {
+        let dir = std::env::temp_dir().join(format!("zogmate-reglages-{}", std::process::id()));
+        let path = dir.join("settings.toml");
+        let mut s = Settings {
+            volume: 0.4,
+            ..Default::default()
+        };
+        s.user_volumes.insert("fort".into(), 0.3);
+        s.write(&path);
+        assert_eq!(Settings::read(&path).volume, 0.4);
+        // Enregistrer par-dessus un fichier existant marche aussi.
+        s.volume = 0.5;
+        s.write(&path);
+        assert_eq!(Settings::read(&path).volume, 0.5);
+        for broken in ["", "volume = 0.", "volume = 0.2\n[user_vol"] {
+            std::fs::write(&path, broken).unwrap();
+            let s = Settings::read(&path);
+            assert_eq!((s.volume, s.user_volumes["fort"]), (0.5, 0.3), "{broken}");
+        }
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(Settings::read(&path).volume, 0.5);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

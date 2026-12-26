@@ -167,6 +167,11 @@ pub(super) fn apply_treatment(controls: &Controls, s: &Settings) {
     let t = &controls.treatment;
     let denoise = if s.denoise { s.denoise_level } else { 0 };
     t.denoise.store(denoise, Ordering::Relaxed);
+    t.ease.store(s.denoise_auto(), Ordering::Relaxed);
+    t.low_cut.store(s.low_cut, Ordering::Relaxed);
+    t.clarity.store(s.clarity, Ordering::Relaxed);
+    t.bass.store(s.bass, Ordering::Relaxed);
+    t.treble.store(s.treble, Ordering::Relaxed);
     t.typing.store(s.typing, Ordering::Relaxed);
     t.echo.store(s.echo, Ordering::Relaxed);
     t.set_gate(s.gate);

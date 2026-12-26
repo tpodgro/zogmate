@@ -115,16 +115,7 @@ const S = {
   // et ce que je bloque : identité -> { name, pokes, whispers }.
   looks: null, roleIcons: new Map(), look: Object.assign({ set: false, name: null, badge: null, mark: '' }, store.get('look', {})), blocked: store.get('blocked', {}),
 };
-// Le premier calibrage pouvait se tromper de beaucoup : on l'oublie, et le nouveau est proposé.
-if (S.settings.micGain && !(S.settings.micMethod >= 2)) Object.assign(S.settings, { micGain: 0, threshold: -45 });
 if (S.settings.micMethod !== 3) S.settings.micChecked = false; // le réglage en direct est proposé à tous, une fois
-
-// Les voix sont maintenant toutes au même volume : ceux réglés à la main pour
-// compenser les fausseraient. Les personnes rendues muettes le restent.
-if (!store.get('volumesReset', false)) {
-  for (const [id, v] of Object.entries(S.userVolume)) if (v) delete S.userVolume[id];
-  store.set('userVolume', S.userVolume); store.set('volumesReset', true);
-}
 
 // --- Icônes (tracés vectoriels : même rendu sur tous les systèmes) -----------
 const ICONS = {
@@ -4653,6 +4644,21 @@ function loadWorklets() {
 // Volume donné à mon micro, en plus du sien.
 const micGain = () => 10 ** ((S.settings.micGain || 0) / 20);
 function applyMicGain() { if (mic) mic.node.port.postMessage(micGain()); }
+// Timbre de ma voix, comme `tone.rs` dans l'application : ce qui est plus grave
+// que la voix est coupé, puis les graves et les aigus choisis.
+function setTone([cut, bass, treble]) {
+  cut.frequency.value = S.settings.lowCut === false ? 1 : 75;
+  bass.gain.value = S.settings.bass || 0;
+  treble.gain.value = S.settings.treble || 0;
+}
+function micTone() {
+  const filter = (type, frequency) => new BiquadFilterNode(audio, { type, frequency });
+  const tone = [filter('highpass', 75), filter('lowshelf', 220), filter('highshelf', 2200)];
+  tone[0].Q.value = -3; // en décibels : la pente la plus plate
+  tone[0].connect(tone[1]).connect(tone[2]);
+  setTone(tone);
+  return tone;
+}
 // Un seul micro à la fois : deux clics pendant la demande du navigateur ouvriraient
 // deux micros, et la voix partirait en double.
 let micTurn = 0, opening = null;
@@ -4689,7 +4695,8 @@ async function openMicrophone(turn) {
     const node = new AudioWorkletNode(audio, 'zog-capture', { numberOfInputs: 1, numberOfOutputs: 1 });
     const sink = audio.createGain();
     sink.gain.value = 0;
-    src.connect(node).connect(sink).connect(audio.destination);
+    const tone = micTone();
+    src.connect(tone[0]); tone[2].connect(node).connect(sink).connect(audio.destination);
     const enc = new AudioEncoder({
       output: (chunk) => {
         const flags = flagQueue.shift() || 0;
@@ -4709,7 +4716,7 @@ async function openMicrophone(turn) {
     }
     node.port.postMessage(micGain());
     node.port.onmessage = (e) => onMicFrame(e.data.frame, e.data.rms);
-    mic = { stream, node, enc, src, sink, gate: newGate(), early: [], quiet: 0, heard: false };
+    mic = { stream, node, enc, src, sink, tone, gate: newGate(), early: [], quiet: 0, heard: false };
     for (const t of stream.getAudioTracks()) {
       t.onended = () => { if (mic && mic.stream === stream) micLost(); };
       t.onmute = t.onunmute = () => { log('micro', t.muted ? 'suspendu par le système' : 'rendu par le système'); renderCheck(); };
