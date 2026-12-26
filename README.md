@@ -436,6 +436,20 @@ Le script installe un service systemd qui écoute en local, et s'occupe du
 certificat HTTPS avec Caddy si les ports 80 et 443 sont libres ; sinon il
 affiche le bloc à ajouter à ton nginx ou à ton Caddy.
 
+Le site et le client web peuvent avoir chacun leur nom, et une ancienne adresse
+renvoyer vers eux :
+
+```sh
+sudo ./install-web.sh ton.domaine --app app.ton.domaine --ancien ancien.domaine
+```
+
+Le client web est alors à la racine de `https://app.ton.domaine/`. Les anciens
+liens d'invitation restent valables, et le navigateur de chacun y récupère son
+identité, ses amis et ses réglages au premier passage ; il redemande seulement
+l'accès au micro. L'ancienne adresse n'est redirigée qu'une fois les nouvelles
+en HTTPS. Le script retient les noms : pour une mise à jour,
+`sudo ./install-web.sh` suffit.
+
 À savoir :
 
 - la passerelle retrouve le serveur dans l'annuaire et, pour un nom de
@@ -448,7 +462,8 @@ affiche le bloc à ajouter à ton nginx ou à ton Caddy.
   d'entrée vers le réseau du VPS ;
 - elle annonce au serveur l'adresse réelle de chaque visiteur. Un serveur
   installé sur la même machine s'y fie d'office, et tous les serveurs
-  connaissent déjà celle du projet (`zogmate.zogma.club`). Pour une autre,
+  connaissent déjà celle du projet (`app.zogmate.com`, avant
+  `zogmate.zogma.club`). Pour une autre,
   déclare-la dans la configuration du serveur :
   `trusted_gateways = ["ton.domaine"]`. Sinon, la limite
   de connexions par adresse compte ensemble tous les visiteurs de cette

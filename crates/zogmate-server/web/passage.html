@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Zogmate</title>
+<link rel="icon" href="/app/icon.png">
+<style>
+body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #222327; color: #dcdde2; font: 16px/1.5 system-ui, sans-serif; text-align: center; }
+main { padding: 24px; max-width: 420px; }
+a { display: inline-block; margin: 8px 6px 0; padding: 10px 18px; border-radius: 12px; background: #ff502b; color: #141518; font-weight: 700; text-decoration: none; }
+#suite { background: #2d2e34; color: #fff; }
+[hidden] { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <img src="/app/icon.png" alt="" width="84" height="84">
+  <p id="texte" role="status"></p>
+  <noscript><p>Zogmate a besoin de JavaScript. / Zogmate needs JavaScript.</p></noscript>
+  <a id="encore" hidden></a><a id="suite" hidden></a>
+</main>
+<script src="/app/passage.js"></script>
+</body>
+</html>

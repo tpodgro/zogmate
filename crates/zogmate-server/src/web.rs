@@ -72,6 +72,8 @@ const LANG_JS: &str = include_str!("../web/lang.js");
 const SHARE_JS: &str = include_str!("../web/share.js");
 /// Le lobby autour du feu.
 const LOBBY_JS: &str = include_str!("../web/lobby.js");
+/// Changement d'adresse du client web (passerelle seulement).
+const PASSAGE_JS: &str = include_str!("../web/passage.js");
 const TOUR_JS: &str = include_str!("../web/tour.js");
 const ICON_PNG: &[u8] = include_bytes!("../web/icon.png");
 /// Rubik, d'un seul fichier pour toutes les graisses ; les lettres rares à part.
@@ -98,6 +100,7 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
         "desk.js" => (JS, FRESH, DESK_JS.as_bytes()),
         "lang.js" => (JS, FRESH, LANG_JS.as_bytes()),
         "share.js" => (JS, FRESH, SHARE_JS.as_bytes()),
+        "passage.js" => (JS, FRESH, PASSAGE_JS.as_bytes()),
         "worklet.js" => (JS, FRESH, WORKLET_JS.as_bytes()),
         "emoji.js" => (JS, DAY, EMOJI_JS.as_bytes()),
         "style.css" => ("text/css; charset=utf-8", FRESH, STYLE_CSS.as_bytes()),
