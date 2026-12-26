@@ -64,6 +64,8 @@ pub struct ChatUi {
     pub viewer: Option<super::viewer::Viewer>,
     /// Onglet affiché à l'image précédente.
     shown_tab: Option<ChatTab>,
+    /// Le canal textuel lu a pris le centre, à la place du lobby.
+    pub(super) centered: bool,
     /// Messages arrivés sans que je les voie, et depuis quand je les ai sous
     /// les yeux : ils restent surlignés jusque-là, puis s'estompent.
     fresh: BTreeMap<u64, Option<Instant>>,
@@ -565,6 +567,7 @@ impl App {
         let mut banners: Vec<FileInfo> = Vec::new();
         match msg {
             ServerMsg::MessageEdited { id, text } => {
+                self.keep.edit(id, &text);
                 v.edited.insert(id);
                 let logs = v.logs.values_mut().map(|l| &mut l.lines);
                 let dms = v.dms.values_mut().map(|d| &mut d.lines);
@@ -628,6 +631,7 @@ impl App {
                                 _ => v.tab = ChatTab::Server,
                             }
                             self.chat.highlight = Some((id, Instant::now(), false));
+                            self.show_chat();
                         }
                         None => self.toast(
                             tr("Ce message n'existe plus, ou tu n'y as pas accès."),
@@ -707,6 +711,7 @@ impl App {
                 log.unread = 0;
             }
             self.scroll_to_bottom = true;
+            self.show_chat();
             return;
         }
         if locked {
@@ -725,6 +730,7 @@ impl App {
         v.logs.insert(ch, Default::default());
         v.tab = ChatTab::Channel(ch);
         self.scroll_to_bottom = true;
+        self.show_chat();
         self.send(ClientMsg::ReadChannel {
             channel: ch,
             open: true,
@@ -739,6 +745,7 @@ impl App {
         if let Some((tab, _)) = v.find(id) {
             v.tab = tab;
             self.chat.highlight = Some((id, Instant::now(), false));
+            self.show_chat();
         } else {
             self.chat.goto = Some(id);
             self.send(ClientMsg::FindMessage { id });
@@ -930,7 +937,9 @@ impl App {
             Some(ChatTab::Channel(c)) => self.apply(Action::Unread(c)),
             Some(ChatTab::Dm(id)) => {
                 if let Some(v) = &mut self.view {
-                    v.dms.remove(&id);
+                    if let Some(dm) = v.dms.remove(&id) {
+                        self.keep.set_closed(&dm.identity, true);
+                    }
                     if v.tab == ChatTab::Dm(id) {
                         v.tab = ChatTab::Channel(v.my_channel());
                         self.scroll_to_bottom = true;
@@ -1349,6 +1358,7 @@ impl App {
 
         self.ui_banner(ui);
         self.ui_pins(ui, &mut msg_actions);
+        self.ui_keep(ui);
 
         // Messages.
         if std::mem::take(&mut self.scroll_to_bottom) && self.chat.highlight.is_none() {

@@ -65,6 +65,9 @@ complémentaires* puis *Exécuter quand même*.
 - **Une personne, une flamme** : chacun a sa silhouette et sa couleur, à choisir
   dans son profil. La flamme bouge avec la voix, et ses yeux disent si la
   personne écoute, parle, a coupé son micro ou son son, ou est inactive.
+- **Une garde-robe** : dans le profil, chacun habille sa flamme. Lunettes,
+  chapeaux, parures, objets à tenir, yeux, bouche, mèches et matière. Tout le
+  monde voit la tenue, dans l'application comme dans le navigateur.
 - **Profils** : une image et un petit texte par personne. Un clic sur quelqu'un
   ouvre sa carte, avec son temps de connexion et d'inactivité. Ton pseudo prend
   la couleur de ta flamme, et chaque rôle a son icône.
@@ -117,13 +120,17 @@ complémentaires* puis *Exécuter quand même*.
 - **Plusieurs streams à la fois** : grille, colonnes, lignes ou un grand flux avec
   les autres en vignettes, séparations à faire glisser, volume par flux.
 - **Streams d'un autre canal** : un partage d'écran se regarde sans rejoindre son
-  canal, dans une fenêtre flottante qu'on déplace, agrandit et ferme. Le bouton
-  « − » la réduit en une bulle qui garde l'image en direct : un clic la rouvre.
+  canal. Il s'affiche sur le grand écran du lobby, au centre, ou dans une fenêtre
+  flottante. Le bouton « − » le réduit en une bulle qui garde l'image en direct,
+  comme quand tu vas sur une autre page : un clic la rouvre.
   Celui qui partage peut changer de canal sans couper son partage.
 - **Un stream sur un autre écran** : fais glisser la fenêtre du stream hors de
   l'application, ou clique sur « Ouvrir dans une fenêtre à part ». Elle devient
   une vraie fenêtre, avec son plein écran, et se rouvre au même endroit la fois
   suivante.
+- **Ta voix reste dans ton stream** : micro coupé pendant un partage, le canal ne
+  t'entend plus, mais ceux qui regardent ton stream dans ce canal, si. Un bandeau
+  le rappelle, avec un bouton pour couper aussi ta voix pour eux.
 - **Halo en plein écran** : un contour lumineux rappelle que tu regardes l'écran
   de quelqu'un d'autre. Un bouton du stream l'éteint.
 - **Zoomer dans un stream** : la molette agrandit là où pointe la souris, on glisse
@@ -177,6 +184,9 @@ complémentaires* puis *Exécuter quand même*.
   Global et dans les canaux que tu peux lire, sans tenir compte des accents. Un
   clic mène au message. En remontant une discussion, les messages plus anciens
   arrivent tout seuls.
+- **Messages privés sauvegardés, ou non** : rien n'est gardé, sauf si vous le
+  choisissez tous les deux, pour 1 jour, 7 jours, 30 jours ou 1 an. Les messages
+  restent sur vos appareils, jamais sur le serveur.
 - **Messages éphémères** : choisis une durée (de quelques secondes à 30 jours), et
   le serveur efface le message et son fichier à l'heure dite.
 - **Contenu sensible** : texte chiffré, image et vidéo floutées, jusqu'à ce qu'on
@@ -664,6 +674,10 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   reconnexion marchent avec tous les serveurs.
 - La silhouette de chacun et le lieu d'un canal demandent un serveur 0.23 ou plus
   récent pour être vus par les autres.
+- La tenue des flammes demande un serveur de la version qui suit la 0.24, ou plus
+  récent, pour être vue par les autres.
+- Couper le son en gardant son micro, et rester entendu de ses spectateurs micro
+  coupé, demandent un serveur 0.24 ou plus récent.
 - Le silence pendant un plein écran n'existe que dans l'application Windows :
   un navigateur ne voit pas les autres applications.
 - Un message éphémère disparaît du serveur et des écrans, mais personne ne

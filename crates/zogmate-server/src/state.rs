@@ -161,6 +161,10 @@ const V19: u32 = 19;
 const V20: u32 = 20;
 /// Protocole des silhouettes et des lieux.
 const V21: u32 = 21;
+/// Protocole de la durée des messages privés.
+const V24: u32 = 24;
+/// Protocole des tenues.
+const V25: u32 = 25;
 
 /// Qui voit un message.
 enum Seen {
@@ -891,9 +895,10 @@ impl Server {
         Ok(())
     }
 
-    /// Change ma silhouette.
+    /// Change ma silhouette et mon visage.
     pub fn set_shape(&self, id: ClientId, shape: u8) -> Res {
-        if shape > zogmate_proto::SHAPES {
+        let (body, face) = zogmate_proto::split_shape(shape);
+        if body > zogmate_proto::SHAPES || face > zogmate_proto::FACES {
             return Err("cette silhouette n'existe pas".into());
         }
         let mut st = self.lock();
@@ -904,6 +909,23 @@ impl Server {
         let identity = c.info.identity.clone();
         if st.store.set_shape(&identity, shape) {
             Self::broadcast_since(&st, V21, &ServerMsg::Shapes(vec![(identity, shape)]));
+        }
+        Ok(())
+    }
+
+    /// Change la tenue de ma flamme.
+    pub fn set_skin(&self, id: ClientId, skin: Vec<u8>) -> Res {
+        let Some(skin) = zogmate_proto::skin::tidy(skin) else {
+            return Err("cette tenue n'existe pas".into());
+        };
+        let mut st = self.lock();
+        let Some(c) = st.clients.get_mut(&id) else {
+            return Ok(());
+        };
+        Self::take_chat_token(c)?;
+        let identity = c.info.identity.clone();
+        if st.store.set_skin(&identity, skin.clone()) {
+            Self::broadcast_since(&st, V25, &ServerMsg::Skins(vec![(identity, skin)]));
         }
         Ok(())
     }
@@ -1339,6 +1361,14 @@ impl Server {
             let shapes: Vec<(String, u8)> =
                 st.store.shapes().map(|(i, s)| (i.to_string(), s)).collect();
             out.extend(shapes.chunks(500).map(|l| ServerMsg::Shapes(l.to_vec())));
+        }
+        if protocol >= V25 {
+            let skins: Vec<(String, Vec<u8>)> = st
+                .store
+                .skins()
+                .map(|(i, s)| (i.into(), s.into()))
+                .collect();
+            out.extend(skins.chunks(500).map(|l| ServerMsg::Skins(l.to_vec())));
         }
         // En dernier : le client sait alors tout du serveur.
         out.push(ServerMsg::Described { reserved: [0; 2] });
@@ -2364,8 +2394,8 @@ impl Server {
         let Some(c) = st.clients.get_mut(&id) else {
             return;
         };
-        // Sourdine implique micro coupé, comme sur TeamSpeak.
-        let muted = muted || deafened;
+        // Couper le son ne coupe pas le micro. Un client d'avant le protocole 22
+        // coupe les deux lui-même.
         if c.info.muted == muted && c.info.deafened == deafened {
             return;
         }
@@ -3491,7 +3521,9 @@ impl Server {
             }
             return;
         }
-        if sender.info.muted {
+        // Micro coupé, seule passe la voix destinée aux spectateurs du partage.
+        let streamed = up.flags & zogmate_proto::VOICE_FLAG_STREAM != 0;
+        if sender.info.muted && !streamed {
             return;
         }
         if sender.voice_window.elapsed() >= Duration::from_secs(1) {
@@ -3507,7 +3539,7 @@ impl Server {
         let whisper = sender.whisper.filter(|_| sender.may(rights::WHISPER));
         // Rendu muet, ou sans le droit de parler ici. Un chuchotement ne passe
         // pas par le canal.
-        let whispering = up.flags & zogmate_proto::VOICE_FLAG_WHISPER != 0;
+        let whispering = !streamed && up.flags & zogmate_proto::VOICE_FLAG_WHISPER != 0;
         let silent = st.clients.get(&from).is_none_or(|c| {
             !st.muzzled.is_empty() && st.muzzled.contains(&c.info.identity)
                 || !whispering && st.rights_in(c, ch) & rights::SPEAK == 0
@@ -3516,6 +3548,22 @@ impl Server {
             return;
         }
         let packet = VoiceUp::relay(from, datagram);
+        if streamed {
+            let Some(me) = st.clients.get(&from) else {
+                return;
+            };
+            // Comme micro ouvert : d'un autre canal, on n'entend que si le
+            // partage en emporte les voix.
+            for v in me.share.iter().flat_map(|s| s.viewers.keys()) {
+                if let Some(c) = st.clients.get(v)
+                    && (c.info.channel == ch || c.listening == Some(ch) || me.share_voices)
+                    && !c.info.deafened
+                {
+                    c.link.send_voice(&packet);
+                }
+            }
+            return;
+        }
         if whispering {
             // Chuchotement : à la seule personne choisie, où qu'elle soit.
             if let Some(c) = whisper.and_then(|w| st.clients.get(&w))
@@ -3931,6 +3979,39 @@ impl Server {
         };
         if from != to {
             Self::send_to(t, &ServerMsg::FriendRequest { from, rendezvous });
+        }
+        Ok(())
+    }
+
+    /// Transmet à `to` combien de temps `from` accepte de garder leurs messages
+    /// privés. Rien n'en est retenu ici.
+    pub fn keep_private(&self, from: ClientId, to: ClientId, days: u16, forget: Vec<u64>) -> Res {
+        if days > zogmate_proto::MAX_KEEP_DAYS || forget.len() > zogmate_proto::MAX_FORGET {
+            return Err("durée de sauvegarde invalide".into());
+        }
+        let mut st = self.lock();
+        let Some(sender) = st.clients.get_mut(&from) else {
+            return Ok(());
+        };
+        // À la connexion, il en part un par interlocuteur présent.
+        if !Self::take_tokens(sender, 0.1) {
+            return Err("tu envoies des messages trop vite".into());
+        }
+        let identity = sender.info.identity.clone();
+        // Ceux que le serveur connaît encore : leur fichier part avec eux.
+        let known: Vec<(u64, Seen)> = forget
+            .iter()
+            .filter_map(|&id| Self::find_locked(&st, id))
+            .filter(|(m, seen)| m.from_identity == identity && matches!(seen, Seen::Pair(..)))
+            .map(|(m, seen)| (m.id, seen))
+            .collect();
+        for (id, seen) in known {
+            Self::erase_locked(&mut st, id, Some(seen));
+        }
+        if let Some(t) = st.clients.get(&to).filter(|t| t.protocol >= V24)
+            && from != to
+        {
+            Self::send_to(t, &ServerMsg::KeepPrivate { from, days, forget });
         }
         Ok(())
     }

@@ -201,6 +201,7 @@ impl App {
                             let me = Face {
                                 key: &self.my_identity,
                                 shape: self.settings.shape,
+                                skin: &self.settings.skin,
                                 ..Default::default()
                             };
                             let nick = self.settings.nickname.trim();

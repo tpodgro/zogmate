@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use zogmate_proto::{
     ClientId, FRAME_SAMPLES, MAX_OPUS_PACKET, SAMPLE_RATE, VOICE_FLAG_END, VOICE_FLAG_SHARE,
-    VOICE_FLAG_WHISPER, VoiceDown, VoiceUp,
+    VOICE_FLAG_STREAM, VOICE_FLAG_WHISPER, VoiceDown, VoiceUp,
 };
 
 /// Clé d'un flux audio reçu : l'émetteur, et s'il s'agit du son de son
@@ -150,6 +150,13 @@ type Wake = Arc<dyn Fn() + Send + Sync>;
 pub struct Controls {
     pub muted: AtomicBool,
     pub deafened: AtomicBool,
+    /// Le serveur date d'avant le protocole 22 : couper le son y coupe aussi
+    /// le micro.
+    pub deaf_mutes: AtomicBool,
+    /// Je partage mon écran et mes spectateurs m'entendent même micro coupé.
+    pub on_air: AtomicBool,
+    /// Ma voix part en ce moment à mes seuls spectateurs.
+    pub to_viewers: AtomicBool,
     mode: AtomicU8,
     /// La voix est désactivée dans mon canal : seuls les chuchotements partent.
     pub silenced: AtomicBool,
@@ -291,6 +298,9 @@ impl Controls {
         Arc::new(Self {
             muted: AtomicBool::new(false),
             deafened: AtomicBool::new(false),
+            deaf_mutes: AtomicBool::new(false),
+            on_air: AtomicBool::new(false),
+            to_viewers: AtomicBool::new(false),
             mode: AtomicU8::new(mode.to_u8()),
             ptt_down: AtomicBool::new(false),
             whisper: Whisper::default(),
@@ -344,22 +354,24 @@ impl Controls {
     pub fn set_mode(&self, m: TransmitMode) {
         self.mode.store(m.to_u8(), Ordering::Relaxed);
     }
-    /// Coupe ou réactive le micro ; le réactiver rend aussi le son.
+    /// Coupe ou réactive le micro, sans toucher au son.
     pub fn toggle_muted(&self) {
         let now = !self.muted.load(Ordering::Relaxed);
         self.play(if now { Sound::Mute } else { Sound::Unmute });
         self.muted.store(now, Ordering::Relaxed);
-        if !now {
+        if !now && self.deaf_mutes.load(Ordering::Relaxed) {
             self.deafened.store(false, Ordering::Relaxed);
         }
     }
 
-    /// Coupe ou réactive le son, et le micro avec lui.
+    /// Coupe ou réactive le son, sans toucher au micro.
     pub fn toggle_deafened(&self) {
         let now = !self.deafened.load(Ordering::Relaxed);
         self.play(if now { Sound::Deafen } else { Sound::Undeafen });
         self.deafened.store(now, Ordering::Relaxed);
-        self.muted.store(now, Ordering::Relaxed);
+        if self.deaf_mutes.load(Ordering::Relaxed) {
+            self.muted.store(now, Ordering::Relaxed);
+        }
     }
 
     pub fn volume(&self) -> f32 {
@@ -1091,6 +1103,7 @@ fn capture_thread(
     let mut seq: u16 = 0;
     let mut was_sending = false;
     let mut was_whisper = false;
+    let mut was_streamed = false;
     // Touche de chuchotement relâchée au milieu d'un mot : la fin ne doit pas
     // partir au canal. On attend un court silence, deux secondes au plus.
     const SETTLE_FRAMES: u32 = 100;
@@ -1149,14 +1162,23 @@ fn capture_thread(
             || controls.held.load(Ordering::Relaxed)
             || state == Some(false)
             || (settle > 0 || controls.silenced.load(Ordering::Relaxed)) && !whisper;
-        let mut send = (wants || whisper) && !blocked && !controls.muted.load(Ordering::Relaxed);
-        if was_sending && send && whisper != was_whisper {
+        // Micro coupé pendant un partage : la voix ne va plus qu'aux spectateurs.
+        let muted = controls.muted.load(Ordering::Relaxed);
+        let mut streamed = muted && state.is_none() && controls.on_air.load(Ordering::Relaxed);
+        let shut = muted && !streamed;
+        let mut send = (wants || whisper) && !blocked && !shut;
+        if was_sending && send && (whisper, streamed) != (was_whisper, was_streamed) {
             // On change de destinataire : cette trame termine d'abord la
             // prise de parole précédente, la suivante ouvre la nouvelle.
             send = false;
-            whisper = was_whisper;
         }
-        was_whisper = whisper;
+        if was_sending && !send {
+            (whisper, streamed) = (was_whisper, was_streamed);
+        }
+        (was_whisper, was_streamed) = (whisper, streamed);
+        controls
+            .to_viewers
+            .store(send && streamed, Ordering::Relaxed);
         controls
             .whispering
             .store(send && whisper, Ordering::Relaxed);
@@ -1169,7 +1191,8 @@ fn capture_thread(
             match encoder.encode(&pcm, &mut packet) {
                 Ok(n) => {
                     let flags = if last { VOICE_FLAG_END } else { 0 }
-                        | if whisper { VOICE_FLAG_WHISPER } else { 0 };
+                        | if whisper { VOICE_FLAG_WHISPER } else { 0 }
+                        | if streamed { VOICE_FLAG_STREAM } else { 0 };
                     let dgram = VoiceUp {
                         seq,
                         flags,
@@ -1207,15 +1230,11 @@ fn capture_thread(
             if !send {
                 encoder.reset();
             }
-        } else if controls.mode() == TransmitMode::Vad
-            && !whisper
-            && !blocked
-            && !controls.muted.load(Ordering::Relaxed)
-        {
+        } else if controls.mode() == TransmitMode::Vad && !whisper && !blocked && !shut {
             lead.keep(&frame);
         }
         // Rien de ce qui précède une coupure ou un chuchotement ne doit partir.
-        if send || blocked || whisper || controls.muted.load(Ordering::Relaxed) {
+        if send || blocked || whisper || shut {
             lead.clear();
         }
         was_sending = send;

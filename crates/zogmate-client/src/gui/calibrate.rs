@@ -237,6 +237,7 @@ impl App {
         let face = super::look::Face {
             key: &self.my_identity,
             shape: s.shape,
+            skin: &s.skin,
             ..Default::default()
         };
         let mood = if now.voice {

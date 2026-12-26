@@ -79,6 +79,19 @@ impl App {
         self.host_delete = false;
     }
 
+    /// Créer un serveur, depuis le « + » : le même pas à pas qu'au premier
+    /// lancement, sur un serveur encore jamais allumé.
+    pub(super) fn create_server(&mut self) {
+        match self.hostings.iter().position(Hosting::is_draft) {
+            Some(i) => self.host_sel = i,
+            None => self.new_hosting(),
+        }
+        self.settings_open = false;
+        self.desk = None;
+        self.room = None;
+        self.welcome = Some(super::welcome::Welcome::host());
+    }
+
     /// Arrête et efface un serveur hébergé, et son favori.
     fn delete_hosting(&mut self, i: usize) {
         let address = self.hostings[i].local_address();

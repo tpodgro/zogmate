@@ -2876,6 +2876,99 @@ fn a_share_carries_the_voices_of_its_channel_on_request() {
     until(&[], "plus de partage, plus de voix");
 }
 
+/// Micro coupé, une personne qui partage reste entendue de ses spectateurs, et
+/// d'eux seuls.
+#[test]
+fn a_muted_streamer_is_heard_by_viewers_only() {
+    let srv = server("streamvoice", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let carol = join(&srv, "Carol");
+    for c in [&alice, &carol] {
+        c.s.controls.muted.store(true, Ordering::Relaxed);
+    }
+    bob.s.send(Command::StartShare(ShareOptions {
+        source: Source::Pattern,
+        fps: 10,
+        ..Default::default()
+    }));
+    hear(&carol, "partage", |m| match m {
+        ServerMsg::ClientUpdated(c) if c.id == bob.me && c.sharing => Some(()),
+        _ => None,
+    });
+    let until = |who: &Client, heard: bool, what: &str| {
+        let start = Instant::now();
+        while who.s.controls.speaking.lock().unwrap().contains(&bob.me) != heard {
+            assert!(start.elapsed() < Duration::from_secs(8), "{what}");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    };
+    until(&alice, true, "micro ouvert : tout le canal");
+    carol.s.send(Command::Watch(bob.me));
+    bob.s.controls.muted.store(true, Ordering::Relaxed);
+    bob.s.msg(ClientMsg::SetState {
+        muted: true,
+        deafened: false,
+    });
+    until(&alice, false, "micro coupé");
+    until(&carol, false, "micro coupé, sans l'accord du streameur");
+    bob.s.controls.on_air.store(true, Ordering::Relaxed);
+    until(&carol, true, "la spectatrice");
+    std::thread::sleep(Duration::from_millis(400));
+    until(&alice, false, "Alice ne regarde pas");
+    assert!(bob.s.controls.to_viewers.load(Ordering::Relaxed));
+    // Le partage fini, plus rien ne part.
+    bob.s.send(Command::StopShare);
+    until(&carol, false, "partage terminé");
+}
+
+/// La durée des messages privés : le serveur transmet le choix de chacun, et
+/// n'efface que les messages de celui qui le demande.
+#[test]
+fn private_messages_are_kept_by_agreement() {
+    let srv = server("garde", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let tell = |from: &Client, to: ClientId, days: u16, forget: Vec<u64>| {
+        from.s.msg(ClientMsg::KeepPrivate {
+            client: to,
+            days,
+            forget,
+        })
+    };
+    let told = |c: &Client| {
+        hear(c, "durée annoncée", |m| match m {
+            ServerMsg::KeepPrivate { from, days, forget } => Some((from, days, forget)),
+            _ => None,
+        })
+    };
+    tell(&alice, bob.me, 7, Vec::new());
+    assert_eq!(told(&bob), (alice.me, 7, Vec::new()));
+    tell(&bob, alice.me, 400, Vec::new());
+    assert!(refusal(&bob).contains("invalide"));
+
+    // Bob ne peut pas effacer le message d'Alice ; Alice, si.
+    let id = say_in(&alice, ChatTarget::Client(bob.me), "secret");
+    tell(&bob, alice.me, 7, vec![id]);
+    assert_eq!(told(&alice), (bob.me, 7, vec![id]));
+    // Même sans destinataire présent, le serveur efface ce qu'il en a.
+    tell(&alice, 0, 0, vec![id]);
+    let gone = hear(&bob, "effacement", |m| match m {
+        ServerMsg::MessageDeleted { id } => Some(id),
+        _ => None,
+    });
+    assert_eq!(gone, id);
+    alice.s.msg(ClientMsg::DeleteMessage { id });
+    assert!(refusal(&alice).contains("introuvable"));
+
+    // Rien n'en reste dans les fichiers du serveur.
+    let state = std::fs::read_dir(srv.dir.join("data")).unwrap().flatten();
+    for f in state.filter(|f| f.path().is_file()) {
+        let text = std::fs::read(f.path()).unwrap();
+        assert!(!String::from_utf8_lossy(&text).contains("secret"));
+    }
+}
+
 /// Un partage se regarde depuis un autre canal, et survit aux déplacements de
 /// celui qui regarde, tant que le canal du partage lui reste ouvert.
 #[test]
@@ -3601,7 +3694,7 @@ fn role_icons_and_looks() {
 /// quand ils n'existent pas ou à qui n'en a pas le droit.
 #[test]
 fn shapes_and_places() {
-    use zogmate_proto::{PLACES, SHAPES};
+    use zogmate_proto::{FACES, PLACES, SHAPES, join_shape};
     let srv = server("silhouettes", |_| {});
     let alice = join(&srv, "Alice");
     let bob = join(&srv, "Bob");
@@ -3616,8 +3709,14 @@ fn shapes_and_places() {
     };
     bob.s.msg(ClientMsg::SetShape(SHAPES + 1));
     refusal(&bob);
+    bob.s.msg(ClientMsg::SetShape(join_shape(4, FACES + 1)));
+    refusal(&bob);
     bob.s.msg(ClientMsg::SetShape(4));
     shape(&alice, 4);
+    // Le visage voyage avec la silhouette.
+    let mine = join_shape(4, FACES);
+    bob.s.msg(ClientMsg::SetShape(mine));
+    shape(&alice, mine);
 
     let hall = bob.channel;
     let place = |place| ClientMsg::SetPlace {
@@ -3643,7 +3742,39 @@ fn shapes_and_places() {
     let srv = restart(srv);
     let carol = join(&srv, "Carol");
     seen(&carol, &[(hall, 3)]);
-    shape(&carol, 4);
+    shape(&carol, mine);
+}
+
+/// Une tenue : vue de tous, gardée après un redémarrage, retirée quand elle est
+/// vide. Un objet inconnu du serveur passe, une tenue trop longue non.
+#[test]
+fn skins_are_shared() {
+    use zogmate_proto::skin::MAX_SLOTS;
+    let srv = server("tenues", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let me = person(&bob, "Bob").identity;
+    let worn = |c: &Client, wanted: &[u8]| {
+        let wanted = (me.clone(), wanted.to_vec());
+        hear(c, "tenue", move |m| match m {
+            ServerMsg::Skins(l) => l.contains(&wanted).then_some(()),
+            _ => None,
+        });
+    };
+    bob.s.msg(ClientMsg::SetSkin(vec![1; MAX_SLOTS + 1]));
+    refusal(&bob);
+    bob.s.msg(ClientMsg::SetSkin(vec![2, 0, 1, 0, 0]));
+    worn(&alice, &[2, 0, 1]);
+    bob.s.msg(ClientMsg::SetSkin(vec![0; 5]));
+    worn(&alice, &[]);
+    bob.s.msg(ClientMsg::SetSkin(vec![0, 0, 0, 250]));
+    worn(&alice, &[0, 0, 0, 250]);
+
+    drop((alice.s, bob.s));
+    std::thread::sleep(Duration::from_millis(300));
+    let srv = restart(srv);
+    let carol = join(&srv, "Carol");
+    worn(&carol, &[0, 0, 0, 250]);
 }
 
 fn older(c: &Client, place: Option<u32>) -> (Vec<String>, bool) {

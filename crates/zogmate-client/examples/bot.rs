@@ -1,5 +1,5 @@
 //! Client automatique pour les démonstrations et les tests manuels :
-//! `cargo run --example bot -- 127.0.0.1 Alice [--share] [--share-sound] [--camera [--camera-apart]] [--file chemin] [--say "texte"] [--channel Nom] [--mute] [--deaf] [--card poll|event] [--vote N]`
+//! `cargo run --example bot -- 127.0.0.1 Alice [--share] [--share-sound] [--camera [--camera-apart]] [--file chemin] [--say "texte"] [--channel Nom] [--mute] [--deaf] [--card poll|event] [--vote N] [--skin 0,0,1,3]`
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -74,6 +74,11 @@ fn main() {
                     std::thread::sleep(Duration::from_millis(300));
                 }
                 println!("{nick} connecté");
+                // `--skin 0,0,1,3` : la tenue de sa flamme, un numéro par famille.
+                if let Some(skin) = value("--skin") {
+                    let skin = skin.split(',').filter_map(|n| n.parse().ok());
+                    s.msg(ClientMsg::SetSkin(skin.collect()));
+                }
                 if flag("--mute") || flag("--deaf") {
                     s.msg(ClientMsg::SetState {
                         muted: true,

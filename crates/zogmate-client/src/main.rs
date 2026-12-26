@@ -36,6 +36,8 @@ mod host;
 mod host_ui;
 #[path = "gui/icons.rs"]
 mod icons;
+#[path = "gui/keep.rs"]
+mod keep;
 #[path = "gui/keys.rs"]
 mod keys;
 #[path = "gui/lobby.rs"]
@@ -72,6 +74,10 @@ mod rules;
 mod server_ui;
 #[path = "gui/settings.rs"]
 mod settings;
+#[path = "gui/skin.rs"]
+mod skin;
+#[path = "gui/solid.rs"]
+mod solid;
 #[path = "gui/stage.rs"]
 mod stage;
 #[path = "gui/style_bar.rs"]
@@ -250,6 +256,9 @@ struct ServerView {
     looks: Option<HashMap<String, zogmate_proto::Look>>,
     /// Silhouettes et lieux choisis, si le serveur connaît le protocole 21.
     shapes: HashMap<String, u8>,
+    /// Tenues choisies, par identité, et si le serveur les connaît.
+    skins: HashMap<String, Vec<u8>>,
+    has_skins: bool,
     places: Option<HashMap<ChannelId, u8>>,
     /// Partages qui emportent les voix de leur canal, si le serveur connaît le
     /// protocole 18.
@@ -294,9 +303,13 @@ struct ServerView {
     afk: (u16, Option<ChannelId>),
     /// Le serveur a fini de se décrire.
     described: bool,
+    /// Protocole parlé avec ce serveur.
+    protocol: u32,
     /// Le serveur connaît le protocole 20 : recherche, et messages plus anciens
     /// à la demande.
     can_search: bool,
+    /// Le serveur connaît le protocole 23 : un visage au choix.
+    has_faces: bool,
     /// Où en est l'historique de chaque canal (`None` : l'onglet Global).
     older: HashMap<Option<ChannelId>, history::Older>,
 }
@@ -577,6 +590,8 @@ struct App {
     scroll_to_bottom: bool,
     follow: follow::Follow,
     chat: chat::ChatUi,
+    /// Messages privés gardés sur ce PC.
+    keep: keep::Book,
     /// Lancé depuis un lien d'invitation : connexion directe.
     auto_connect: bool,
     /// Identité de cet ordinateur (d'où vient le tag `pseudo#TAG`).
@@ -680,6 +695,7 @@ impl App {
         theme::apply(ctx, &settings.theme);
         let mut settings = settings;
         marks::purge();
+        keep::purge();
         let hostings = host::Hosting::load_all(&settings.nickname);
         // Favori d'un serveur hébergé qui n'existe plus sur ce PC.
         let before = settings.servers.len();
@@ -765,6 +781,7 @@ impl App {
             ptt_button: false,
             scroll_to_bottom: false,
             chat: Default::default(),
+            keep: Default::default(),
             follow: Default::default(),
             auto_connect,
             my_identity,
@@ -1220,6 +1237,8 @@ impl App {
                 }
             }
             self.chat.forget_fresh();
+            // Les numéros des personnes ont changé.
+            self.keep = Default::default();
             let mut view = ServerView {
                 me: your_id,
                 name: server_name,
@@ -1256,6 +1275,8 @@ impl App {
                 custom: HashMap::new(),
                 links: HashMap::new(),
                 can_search: protocol >= 20,
+                protocol,
+                has_faces: protocol >= 23,
                 older: HashMap::new(),
                 cards: HashMap::new(),
                 marks: HashMap::new(),
@@ -1272,6 +1293,8 @@ impl App {
                 profiles: HashMap::new(),
                 looks: None,
                 shapes: HashMap::new(),
+                skins: HashMap::new(),
+                has_skins: protocol >= 25,
                 places: None,
                 voiced: None,
                 twitch: None,
@@ -1310,6 +1333,9 @@ impl App {
             if let Some(r) = self.resume.take() {
                 self.resumed(r, before);
             }
+            self.controls
+                .deaf_mutes
+                .store(protocol < 22, Ordering::Relaxed);
             // Applique l'état micro/son déjà choisi.
             self.sync_state();
             return;
@@ -1342,14 +1368,23 @@ impl App {
             // d'envoyer le mien.
             ServerMsg::Described { .. } => {
                 let Some(v) = &mut self.view else { return };
+                let protocol = v.protocol;
                 if !std::mem::replace(&mut v.described, true) {
+                    self.open_kept(protocol);
                     self.send_profile();
                     self.send_look();
                     self.send_twitch();
                 }
                 return;
             }
-            ServerMsg::ClientJoined(ref c) => self.restore_volume(c.id, &c.identity),
+            ServerMsg::ClientJoined(ref c) => {
+                self.restore_volume(c.id, &c.identity);
+                self.announce_kept(c);
+            }
+            ServerMsg::KeepPrivate { from, days, forget } => {
+                self.heard_kept(from, days, &forget);
+                return;
+            }
             _ => {}
         }
         let Some(v) = &mut self.view else { return };
@@ -1383,7 +1418,8 @@ impl App {
             | ServerMsg::ReadEnded { .. }
             | ServerMsg::Found { .. } => {}
             // Traités plus haut.
-            ServerMsg::Profiles(_)
+            ServerMsg::KeepPrivate { .. }
+            | ServerMsg::Profiles(_)
             | ServerMsg::Presence { .. }
             | ServerMsg::ChannelAbout { .. }
             | ServerMsg::Described { .. }
@@ -1469,6 +1505,15 @@ impl App {
                     }
                 }
             }
+            ServerMsg::Skins(list) => {
+                for (identity, skin) in list {
+                    if skin.is_empty() {
+                        v.skins.remove(&identity);
+                    } else {
+                        v.skins.insert(identity, skin);
+                    }
+                }
+            }
             ServerMsg::Shapes(list) => {
                 for (identity, shape) in list {
                     if shape == 0 {
@@ -1522,6 +1567,7 @@ impl App {
                 v.clients.insert(c.id, c);
             }
             ServerMsg::ClientLeft { id, reason } => {
+                self.keep.left(id);
                 v.role_keys.remove(&id);
                 v.listening.remove(&id);
                 if let Some(c) = v.clients.remove(&id) {
@@ -1745,6 +1791,14 @@ impl App {
                             .get(&other)
                             .map(|c| c.identity.clone())
                             .unwrap_or_default();
+                        let kept = v.marks.get(&m.id).map(|k| k.marks()).unwrap_or_default();
+                        if !v.dms.contains_key(&other) {
+                            self.keep.restore(v, other, &identity);
+                        }
+                        self.keep.set_closed(&identity, false);
+                        if other != v.me {
+                            self.keep.save(other, &identity, mine, &m, kept);
+                        }
                         let dm = v.dms.entry(other).or_default();
                         dm.name = name;
                         dm.identity = identity;
@@ -2285,6 +2339,7 @@ impl eframe::App for App {
         self.chat.looking = false;
         self.resume_tick(ctx);
         self.drop_expired();
+        self.keep_tick();
         for e in emoji::sync(ctx, &self.settings.recent_emojis) {
             self.settings.use_emoji(e);
         }
@@ -2321,6 +2376,10 @@ impl eframe::App for App {
         let silent =
             self.view.as_ref().is_some_and(|v| v.unheard().is_some()) || self.calibrate.is_some();
         self.controls.silenced.store(silent, Ordering::Relaxed);
+        let on_air = self.settings.stream_voice
+            && !self.controls.deaf_mutes.load(Ordering::Relaxed)
+            && self.view.as_ref().is_some_and(|v| v.sharing);
+        self.controls.on_air.store(on_air, Ordering::Relaxed);
         if std::mem::take(&mut self.confirm_leave) && self.view.is_some() {
             self.dialog = Dialog::ConfirmLeave;
         }
@@ -2410,6 +2469,7 @@ impl App {
         let mut out = RailOut::default();
         let mut go_page: Option<Page> = None;
         let mut add = false;
+        let mut create = false;
         let mut add_friend = false;
         egui::SidePanel::left("rail")
             .exact_width(66.0)
@@ -2524,8 +2584,13 @@ impl App {
                                     ink,
                                 );
                             }
-                            let r = r.on_hover_text(tr("Ajouter un serveur ou un ami"));
+                            let r =
+                                r.on_hover_text(tr("Créer ou ajouter un serveur, ajouter un ami"));
                             egui::Popup::menu(&r).show(|ui| {
+                                if icons::item(ui, icons::FIRE, tr("Créer un serveur")).clicked() {
+                                    create = true;
+                                    ui.close();
+                                }
                                 if icons::item(ui, icons::SERVER, tr("Ajouter un serveur"))
                                     .clicked()
                                 {
@@ -2674,6 +2739,9 @@ impl App {
                 .unwrap_or_default();
             self.dialog = Dialog::RenameFolder { id, name };
         }
+        if create {
+            self.create_server();
+        }
         if add {
             self.dialog = Dialog::EditFavorite {
                 original: None,
@@ -2687,7 +2755,10 @@ impl App {
     fn ui_main(&mut self, ctx: &egui::Context) {
         self.ui_tree(ctx);
         let p = pal();
-        // Un canal textuel prend le centre : inutile de montrer deux fois son tchat.
+        // Le tchat ne reste au centre que pour les canaux textuels.
+        self.chat.centered &= (self.view.as_ref())
+            .is_some_and(|v| matches!(v.tab, ChatTab::Channel(c) if v.text_only(c)));
+        // Un canal textuel mis au centre : inutile de montrer deux fois son tchat.
         let lobby = self.lobby_open();
         let side = self.side_open() && (lobby || self.settings.side_tab != 0);
         // Fenêtre étroite : le panneau de droite prend toute la place du centre.
@@ -2741,11 +2812,14 @@ impl App {
     /// Bandeau du centre : le canal, qui y est, et les panneaux.
     fn ui_head(&mut self, ui: &mut egui::Ui) {
         let p = pal();
+        let lobby = self.lobby_open();
         let Some(v) = &self.view else { return };
         let id = match v.tab {
             ChatTab::Channel(c) if v.text_only(c) => c,
             _ => v.my_channel(),
         };
+        // Son tchat est dans le panneau : le centre reste au lobby.
+        let id = if lobby { v.my_channel() } else { id };
         let text_only = v.text_only(id);
         let name = v.channel_name(id);
         let topic = v.channels.get(&id).map_or("", |c| c.topic.as_str());
@@ -2769,20 +2843,21 @@ impl App {
         let tab = self.settings.side_tab;
         let mut toggle = false;
         let mut whole = false;
+        let mut aside = false;
         let size = egui::vec2(ui.available_width(), 60.0);
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
         let y = rect.center().y;
         let icon = if text_only { icons::TAG } else { icons::VOLUME };
         let at = egui::pos2(rect.left() + 28.0, y);
         icons::paint(ui.painter(), icon, at, 24.0, theme::ORANGE);
-        let room = rect.width() - 170.0;
+        let room = rect.width() - 214.0;
         let left = rect.left() + 50.0;
         let font = theme::title_font(17.0);
         emoji::paint_line(ui, egui::pos2(left, y - 9.0), &name, font, p.strong, room);
         let font = egui::FontId::proportional(13.0);
         emoji::paint_line(ui, egui::pos2(left, y + 11.0), &sub, font, p.dim, room);
         let tools = rect
-            .with_min_x(rect.right() - 110.0)
+            .with_min_x(rect.right() - 154.0)
             .shrink2(egui::vec2(12.0, 8.0));
         let place = egui::Layout::right_to_left(egui::Align::Center);
         ui.scope_builder(egui::UiBuilder::new().max_rect(tools).layout(place), |ui| {
@@ -2808,12 +2883,19 @@ impl App {
                 tour::mark(ui.ctx(), Spot::Side, r.rect);
             }
             toggle = r.clicked();
+            if !lobby {
+                let tip = tr("Remettre ce tchat dans le panneau et revoir le lobby");
+                aside = icons::button_with(ui, icons::NEXT, tip, 40.0, None, false).clicked();
+            }
             if whole {
                 let now = egui::ViewportCommand::Fullscreen(!full);
                 ui.ctx().send_viewport_cmd(now);
             }
         });
-        if toggle {
+        if aside {
+            self.chat.centered = false;
+            self.show_chat();
+        } else if toggle {
             self.set_side_open(!open);
             self.settings.save();
         }
@@ -2825,6 +2907,10 @@ impl App {
         let mut tab = self.settings.side_tab;
         let mut close = false;
         let mut find = false;
+        let mut center = false;
+        let reading = !self.narrow
+            && (self.view.as_ref())
+                .is_some_and(|v| matches!(v.tab, ChatTab::Channel(c) if v.text_only(c)));
         let can_search = self.view.as_ref().is_some_and(|v| v.can_search);
         let unread = self.view.as_ref().map_or(0, ServerView::unread);
         let row = egui::vec2(ui.available_width(), 48.0);
@@ -2855,11 +2941,18 @@ impl App {
                     let tip = tr("Chercher un message (Ctrl+F)");
                     find = icons::button_with(ui, icons::SEARCH, tip, 38.0, None, false).clicked();
                 }
+                if reading && tab == 0 {
+                    let tip = tr("Lire ce canal au centre, à la place du lobby");
+                    center = icons::button_with(ui, icons::BACK, tip, 38.0, None, false).clicked();
+                }
             });
         });
         if tab != self.settings.side_tab {
             self.settings.side_tab = tab;
             self.settings.save();
+        }
+        if center {
+            self.chat.centered = true;
         }
         if close {
             self.set_side_open(false);
@@ -2897,6 +2990,19 @@ impl App {
             self.narrow_side
         } else {
             self.settings.show_people
+        }
+    }
+
+    /// Montre la discussion choisie : au centre si elle y est, sinon dans le
+    /// panneau de droite, qui s'ouvre au besoin.
+    fn show_chat(&mut self) {
+        if !self.lobby_open() {
+            return;
+        }
+        if !self.side_open() || self.settings.side_tab != 0 {
+            self.settings.side_tab = 0;
+            self.set_side_open(true);
+            self.settings.save();
         }
     }
 
@@ -3352,8 +3458,10 @@ impl App {
                         actions.push(Action::Rename);
                     }
                     let tag = format!("#{}", zogmate_proto::tag_of(&self.my_identity));
-                    let state = if deaf {
+                    let state = if deaf && muted {
                         Some(tr("Son et micro coupés"))
+                    } else if deaf {
+                        Some(tr("Son coupé"))
                     } else if muted {
                         Some(tr("Micro coupé"))
                     } else {
@@ -3388,6 +3496,25 @@ impl App {
             });
         });
         ui.add_space(6.0);
+        // Micro coupé, mais le stream l'entend : cela doit se voir sans chercher.
+        if muted && self.controls.on_air.load(Ordering::Relaxed) {
+            let live = self.controls.to_viewers.load(Ordering::Relaxed);
+            let ink = if live { theme::INK } else { p.strong };
+            egui::Frame::new()
+                .fill(if live { theme::ORANGE } else { p.rail })
+                .corner_radius(12)
+                .inner_margin(egui::Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let text = tr("Micro coupé ici, mais tes spectateurs t'entendent.");
+                    ui.add(egui::Label::new(RichText::new(text).size(13.0).color(ink)).wrap());
+                    ui.add_space(4.0);
+                    if Btn::plain(tr("Couper aussi pour eux")).small().show(ui) {
+                        actions.push(Action::MuteStream);
+                    }
+                });
+            ui.add_space(6.0);
+        }
         ui.horizontal(|ui| {
             // Cinq boutons au plus : ils rétrécissent avec le panneau.
             let gap = 6.0;
@@ -3405,8 +3532,10 @@ impl App {
             }
             let (icon, tip) = if deaf {
                 (icons::HEADSET_OFF, tr("Réactiver le son"))
-            } else {
+            } else if self.controls.deaf_mutes.load(Ordering::Relaxed) {
                 (icons::HEADSET, tr("Couper le son (et le micro)"))
+            } else {
+                (icons::HEADSET, tr("Couper le son"))
             };
             let tip = self.with_shortcut(tip, keys::Act::Deafen);
             let sound = round_button(ui, icon, &tip, deaf.then_some(p.red), size);
@@ -3688,6 +3817,10 @@ impl App {
                         .get(&id)
                         .map(|c| c.identity.clone())
                         .unwrap_or_default();
+                    if !v.dms.contains_key(&id) {
+                        self.keep.restore(v, id, &identity);
+                    }
+                    self.keep.set_closed(&identity, false);
                     let dm = v.dms.entry(id).or_default();
                     dm.name = name;
                     dm.identity = identity;
@@ -3695,6 +3828,7 @@ impl App {
                     v.tab = ChatTab::Dm(id);
                     self.scroll_to_bottom = true;
                 }
+                self.show_chat();
             }
             Action::Send(msg) => self.send(msg),
             Action::Watch(id) => {
@@ -3775,6 +3909,10 @@ impl App {
             Action::ConnectTo(_) => {}
             Action::Toast(text) => self.toast(text, false),
             Action::OpenSettings => self.settings_open = true,
+            Action::MuteStream => {
+                self.settings.stream_voice = false;
+                self.settings.save();
+            }
             Action::Leave if self.trial.is_some() => self.end_trial(),
             Action::Leave => self.dialog = Dialog::ConfirmLeave,
             Action::Call(_) => {}
@@ -3790,7 +3928,7 @@ impl App {
                     v.toggle_veil(id);
                 }
             }
-            Action::DeleteMessage(id) => self.send(ClientMsg::DeleteMessage { id }),
+            Action::DeleteMessage(id) => self.delete_message(id),
             Action::WhisperKey(id) => {
                 if let Some(c) = self.view.as_ref().and_then(|v| v.clients.get(&id)) {
                     let (identity, name) = (c.identity.clone(), c.nickname.clone());
@@ -4638,6 +4776,8 @@ enum Action {
     ConnectTo(String),
     Toast(String),
     OpenSettings,
+    /// Micro coupé : mes spectateurs ne m'entendent plus non plus.
+    MuteStream,
     Leave,
     AskPoke(ClientId),
     /// Appelle un ami directement, ou l'invite dans l'appel en cours.

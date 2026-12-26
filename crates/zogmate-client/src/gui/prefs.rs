@@ -341,6 +341,12 @@ impl App {
             let hint = tr("La lumière du lobby");
             changed.any |= form::pick(ui, tr("Jour et nuit"), hint, &mut s.lobby_light, &lights);
             changed.any |= form::toggle(ui, &mut s.calm, tr("Réduire les animations"), "");
+            changed.any |= form::toggle(
+                ui,
+                &mut s.solid_flames,
+                tr("Flammes en 3D dans le lobby"),
+                tr("Demande un peu plus à la carte graphique"),
+            );
             let hint = if playing {
                 tr("Une minute")
             } else {

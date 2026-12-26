@@ -10,6 +10,7 @@ use super::theme::{self, bold, pal};
 use super::{Action, App, Page, avatar, fmt_time, person_row, settings};
 use eframe::egui::{self, Color32, RichText};
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use zogmate_client::net;
 use zogmate_client::share_audio::Hearing;
@@ -339,7 +340,9 @@ impl App {
         let mut all_sound = false;
         let mut voices = self.settings.share_voices;
         let can_voice = self.can_voice_share();
-        let max_h = 320.0;
+        let mut heard = self.settings.stream_voice;
+        // Le lobby garde de quoi se montrer en dessous.
+        let max_h = (ui.available_height() * 0.26).clamp(110.0, 320.0);
         egui::Frame::new()
             .fill(p.panel)
             .corner_radius(18)
@@ -434,6 +437,11 @@ impl App {
                     let hint = tr("Ceux qui regardent d'un autre canal vous entendent");
                     super::form::toggle(ui, &mut voices, label, hint);
                 }
+                if !self.controls.deaf_mutes.load(Ordering::Relaxed) {
+                    let label = tr("Mes spectateurs m'entendent toujours");
+                    let hint = tr("Même quand mon micro est coupé dans le canal");
+                    super::form::toggle(ui, &mut heard, label, hint);
+                }
                 if !hidden {
                     match &self.extras.preview {
                         Some((tex, _)) => {
@@ -466,6 +474,10 @@ impl App {
             });
         ui.add_space(6.0);
         self.set_share_voices(voices);
+        if heard != self.settings.stream_voice {
+            self.settings.stream_voice = heard;
+            self.settings.save();
+        }
         if all_sound {
             self.share_all_sound();
         }

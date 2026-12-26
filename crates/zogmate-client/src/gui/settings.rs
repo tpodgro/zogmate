@@ -133,6 +133,8 @@ pub struct Settings {
     pub camera_size: zogmate_client::screen::CameraSize,
     /// Ceux qui regardent mon partage d'un autre canal entendent le mien.
     pub share_voices: bool,
+    /// Mes spectateurs m'entendent même quand mon micro est coupé.
+    pub stream_voice: bool,
     /// Disposition des partages regardés en même temps.
     pub stage_layout: super::stage::Layout,
     /// Place de la fenêtre des partages : gauche, haut, largeur, hauteur.
@@ -142,6 +144,8 @@ pub struct Settings {
     /// Halo autour d'un partage en plein écran, pour ne pas le confondre avec
     /// son propre écran.
     pub stage_glow: bool,
+    /// Flammes du lobby en volume, calculées par la carte graphique.
+    pub solid_flames: bool,
     pub stage_window: Option<super::stage::StageWindow>,
     /// Volume du lecteur de vidéos et de sons.
     pub media_volume: f32,
@@ -210,8 +214,8 @@ pub struct Settings {
     /// Le panneau de droite montre la description du canal, pas les membres.
     /// Onglet du panneau de droite : 0 tchat, 1 membres, 2 infos.
     pub side_tab: u8,
-    /// Les partages regardés flottent au lieu de prendre le centre.
-    pub stage_float: bool,
+    /// Où se regardent les partages.
+    pub stage_place: super::stage::Place,
     /// Le dernier serveur où je suis entré : l'accueil y ramène en un clic.
     pub last_server: String,
     /// La visite guidée a été faite, ou refusée.
@@ -235,6 +239,10 @@ pub struct Settings {
     pub calm: bool,
     /// Ma silhouette (0 = celle de mon identité).
     pub shape: u8,
+    /// Sa tenue : un numéro par famille (voir `zogmate_proto::skin`), et si je l'ai
+    /// déjà réglée.
+    pub skin: Vec<u8>,
+    pub skin_set: bool,
     /// Personnes dont je bloque les pokes ou les chuchotements, par identité.
     pub blocked: BTreeMap<String, Blocked>,
 }
@@ -287,10 +295,12 @@ impl Default for Settings {
             camera_place: Default::default(),
             camera_size: Default::default(),
             share_voices: false,
+            stream_voice: true,
             stage_layout: Default::default(),
             stage_rect: None,
             stage_apart: false,
             stage_glow: true,
+            solid_flames: true,
             stage_window: None,
             media_volume: 1.0,
             auto_download_images: true,
@@ -332,7 +342,9 @@ impl Default for Settings {
             lobby_light: 0,
             calm: false,
             shape: 0,
-            stage_float: false,
+            skin: Vec::new(),
+            skin_set: false,
+            stage_place: Default::default(),
             last_server: String::new(),
             toured: false,
             profile_set: false,
