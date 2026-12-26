@@ -120,11 +120,12 @@ honnêtement :
 
 **What's new in this version**
 
-> THE WARDROBE: eleven beards, and 17 packs that give you a whole outfit for less. Materials now tint the whole body and move, hats and tools are redrawn, and capes and wings show from behind.
-> THE LOBBY: click your flame to turn it around. A shared screen now stands in the scene, and you resize it by its corners. Full screen shows the scene alone. A new place appears through the fire.
-> CLIPS: open the last 90 seconds of a stream, then pick the start and the end.
-> SPARKS: they are on for everyone, with a bubble for each gain. You can turn them off or erase your Sparks account in the settings.
-> ALSO: shouts are recognized better, and the lobby view moves much less with your mouse.
+> THE SCENE: a channel or server admin can lock the place for everyone. When they resize the shared screen, it changes live for everybody, and you can still pick your own size.
+> ANNOUNCEMENTS: recorded voices announce what happens in the channel, eight in French and twelve in English. Two are free in each language, the others unlock with Sparks.
+> THE INTERFACE: buttons, fields and switches catch fire when you touch them. "Reduce animations" turns it all off.
+> SOUND: very loud beeps and feedback are cut in a fraction of a second.
+> YOUR DEVICES: the pairing code shows up right away, and your account is sent faster.
+> ALSO: shared video fills the whole screen in full screen, and follows its frame in the lobby.
 
 **Product features**
 
@@ -188,11 +189,12 @@ open source, team chat
 
 **Nouveautés de cette version**
 
-> LA GARDE-ROBE : onze barbes, et 17 packs qui donnent une tenue entière pour moins cher. Les matières teignent tout le corps et bougent, les chapeaux et les outils sont redessinés, la cape et les ailes se voient de dos.
-> LE LOBBY : clique sur ta flamme pour la retourner. L'écran d'un stream est posé dans le décor et se redimensionne par ses coins. Le plein écran montre la scène seule. Un nouveau lieu apparaît par le feu.
-> LES CLIPS : ouvre les 90 dernières secondes d'un stream, et choisis le début et la fin.
-> LES SPARKS : ils sont actifs pour tout le monde, avec une bulle à chaque gain. Tu peux les refuser ou effacer ton compte Sparks dans les réglages.
-> ET AUSSI : les cris sont mieux reconnus, et la vue du lobby bouge beaucoup moins avec la souris.
+> LA SCÈNE : un admin du canal ou du serveur peut verrouiller le lieu pour tout le monde. Quand il change la taille de l'écran partagé, elle change en direct chez tous, et tu peux toujours choisir la tienne.
+> LES ANNONCES : des voix enregistrées annoncent ce qui se passe dans le canal, huit en français et douze en anglais. Deux sont gratuites dans chaque langue, les autres se débloquent avec des Sparks.
+> L'INTERFACE : les boutons, les champs et les interrupteurs s'enflamment quand tu les touches. « Réduire les animations » coupe tout.
+> LE SON : les bips très forts et les larsens sont coupés en une fraction de seconde.
+> TES APPAREILS : le code d'appairage s'affiche tout de suite, et ton compte est envoyé plus vite.
+> ET AUSSI : la vidéo partagée remplit tout l'écran en plein écran, et suit son cadre dans le lobby.
 
 **Fonctionnalités**
 
