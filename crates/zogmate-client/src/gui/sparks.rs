@@ -5,7 +5,7 @@
 use super::form::{self, Btn};
 use super::i18n::tr;
 use super::theme::{self, pal};
-use super::{App, ServerView, icons};
+use super::{App, ServerView, icons, motion};
 use eframe::egui::{self, RichText};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -210,7 +210,9 @@ fn first_name(first: First) -> &'static str {
 }
 
 /// L'annonce d'un gain, en bas de la fenêtre.
-pub fn ui_gains(ui: &mut egui::Ui, coin: &egui::TextureHandle, gains: &[(u32, &str)]) {
+/// `age` : depuis combien de secondes ils sont là. La pièce tourne une fois sur
+/// elle-même pendant que le compte monte.
+pub fn ui_gains(ui: &mut egui::Ui, coin: &egui::TextureHandle, gains: &[(u32, &str)], age: f32) {
     let p = pal();
     let frame = egui::Frame::new()
         .fill(theme::floating())
@@ -221,11 +223,18 @@ pub fn ui_gains(ui: &mut egui::Ui, coin: &egui::TextureHandle, gains: &[(u32, &s
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
             let (at, _) = ui.allocate_exact_size(egui::Vec2::splat(38.0), egui::Sense::hover());
-            paint_coin(ui, coin, at.center(), 38.0);
+            let k = if motion::calm() { 1.0 } else { age / 0.9 }.min(1.0);
+            let turn = (motion::glide(k) * std::f32::consts::TAU).cos();
+            if k < 1.0 {
+                motion::sparks(ui.painter(), at.center(), k, 34.0, 11);
+                ui.ctx().request_repaint();
+            }
+            paint_coin_turned(ui, coin, at.center(), 38.0, turn);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let total: u32 = gains.iter().map(|(n, _)| n).sum();
-                ui.label(theme::bold(tf!("+{} Sparks", total), 17.0));
+                let shown = (total as f32 * motion::glide(k)).round() as u32;
+                ui.label(theme::bold(tf!("+{} Sparks", shown), 17.0));
                 for (n, why) in gains {
                     let line = if gains.len() > 1 {
                         format!("{} (+{n})", super::capitalize(why))
@@ -256,7 +265,19 @@ pub fn paint_price(ui: &egui::Ui, coin: &egui::TextureHandle, right: egui::Pos2,
 }
 
 fn paint_coin(ui: &egui::Ui, coin: &egui::TextureHandle, center: egui::Pos2, size: f32) {
-    let rect = egui::Rect::from_center_size(center, egui::Vec2::splat(size));
+    paint_coin_turned(ui, coin, center, size, 1.0);
+}
+
+/// `turn` : 1 de face, 0 par la tranche.
+fn paint_coin_turned(
+    ui: &egui::Ui,
+    coin: &egui::TextureHandle,
+    center: egui::Pos2,
+    size: f32,
+    turn: f32,
+) {
+    let size = egui::vec2(size * turn.abs().max(0.08), size);
+    let rect = egui::Rect::from_center_size(center, size);
     let whole = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
     (ui.painter()).image(coin.id(), rect, whole, egui::Color32::WHITE);
 }
@@ -768,7 +789,7 @@ impl App {
                 rules::SPONSORED
             );
             form::row(ui, tr("Ton code de parrain"), &hint, 230.0, |ui| {
-                if Btn::plain(tr("Copier")).small().show(ui) {
+                if Btn::plain(tr("Copier")).small().copies().show(ui) {
                     ui.ctx().copy_text(state.sponsor_code.clone());
                 }
                 let code = RichText::new(&state.sponsor_code).monospace().size(16.0);

@@ -1,6 +1,7 @@
 //! Icônes de l'interface : une petite police (`tools/gen-icons.py`), la même
 //! collection que le client web, et les boutons qui les portent.
 
+use super::motion;
 use super::theme::{self, pal};
 use eframe::egui::{self, Align2, Color32, FontFamily, FontId, text::LayoutJob};
 
@@ -29,6 +30,37 @@ pub fn paint(
     let rect = Align2::CENTER_CENTER.anchor_size(center, galley.size());
     painter.galley(rect.min, galley, color);
     rect
+}
+
+/// Comme [`paint`], plus grande ou plus petite le temps d'un mouvement. L'échelle
+/// s'applique au dessin : la police n'en garde pas une taille par image.
+pub fn paint_scaled(
+    painter: &egui::Painter,
+    icon: &str,
+    center: egui::Pos2,
+    size: f32,
+    color: Color32,
+    by: f32,
+) {
+    if by == 1.0 {
+        paint(painter, icon, center, size, color);
+        return;
+    }
+    let galley = painter.layout_no_wrap(icon.to_string(), font(size), color);
+    let rect = Align2::CENTER_CENTER.anchor_size(center, galley.size());
+    let mut shape = egui::Shape::galley(rect.min, galley, color);
+    let to = center.to_vec2() * (1.0 - by);
+    shape.transform(egui::emath::TSTransform::new(to, by));
+    painter.add(shape);
+}
+
+/// Le chevron d'un volet : vers la droite à 0, vers le bas à 1.
+pub fn chevron(painter: &egui::Painter, center: egui::Pos2, open: f32, color: Color32) {
+    let turn = egui::emath::Rot2::from_angle(open * std::f32::consts::FRAC_PI_2);
+    let points = [(-2.2, -4.4), (2.2, 0.0), (-2.2, 4.4)];
+    let points = points.map(|(x, y)| center + turn * egui::vec2(x, y));
+    let line = egui::Stroke::new(2.0_f32, color);
+    painter.add(egui::Shape::line(points.to_vec(), line));
 }
 
 /// Une icône suivie d'un texte, pour un bouton ou un menu. La couleur suit
@@ -106,31 +138,45 @@ pub fn button_with(
     let r = r.on_hover_text(tip);
     r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
     let enabled = ui.is_enabled();
-    let hot = enabled && r.hovered();
+    let hot = motion::hover(ui, &r);
+    let painted = motion::painted(ui);
     if r.is_pointer_button_down_on() {
         ui.painter()
             .rect_filled(rect, 7.0, theme::mix(p.hover, p.accent, 0.35));
-    } else if hot || lit {
-        ui.painter()
-            .rect_filled(rect, 7.0, if hot { p.hover } else { p.raised });
+    } else if hot > 0.0 || lit {
+        let fill = if lit {
+            theme::mix(p.raised, p.hover, hot)
+        } else {
+            p.hover.gamma_multiply(hot)
+        };
+        ui.painter().rect_filled(rect, 7.0, fill);
     }
     let ink = match color {
         Some(c) => c,
-        None if hot || lit => p.strong,
-        None => theme::mix(p.dim, p.text, 0.35),
+        None if lit => p.strong,
+        None => theme::mix(theme::mix(p.dim, p.text, 0.35), p.strong, hot),
     };
     let ink = if enabled {
         ink
     } else {
         ink.gamma_multiply(0.4)
     };
-    paint(
-        ui.painter(),
-        icon,
-        rect.center(),
-        (side * 0.66).round(),
-        ink,
-    );
+    let size = (side * 0.66).round();
+    // « Copier » répond là où l'on a cliqué : une coche, le temps de la voir.
+    let done = r.id.with("copie");
+    if icon == COPY && r.clicked() {
+        motion::copy(ui.ctx(), done);
+    }
+    let (icon, ink) = if icon == COPY && motion::copied(ui.ctx(), done) {
+        (CHECK, p.green)
+    } else {
+        (icon, ink)
+    };
+    // Une icône qui change d'état (épinglé, ouvert…) rebondit.
+    let turned = motion::changed(ui.ctx(), r.id.with("icone"), icon, motion::NORMAL);
+    let grown = turned.map_or(1.0, |k| 0.6 + 0.4 * motion::bounce(k));
+    paint_scaled(ui.painter(), icon, rect.center(), size, ink, grown);
+    motion::press(ui, &r, painted, 0.1);
     r
 }
 

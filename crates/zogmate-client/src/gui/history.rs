@@ -69,6 +69,11 @@ impl Heights {
         self.rows.insert(id, height);
     }
 
+    /// Ce message a-t-il déjà été affiché ?
+    pub fn drawn(&self, id: u64) -> bool {
+        self.rows.contains_key(&id)
+    }
+
     /// Hauteur à réserver, si ce message est à plus d'un écran de la vue.
     pub fn far(&self, id: u64, top: f32, clip: egui::Rect) -> Option<f32> {
         let h = *self.rows.get(&id)?;

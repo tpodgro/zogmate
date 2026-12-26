@@ -1382,7 +1382,7 @@ impl App {
                 form::group(ui, "", |ui| {
                     let label = tr("Lien à coller dans OBS");
                     copied = form::row(ui, label, &o.link(), 110.0, |ui| {
-                        Btn::main(tr("Copier")).small().show(ui)
+                        Btn::main(tr("Copier")).small().copies().show(ui)
                     });
                     let (state, hint, ink) = if watched {
                         (tr("Connecté"), "", pal().green)

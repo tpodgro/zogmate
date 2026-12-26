@@ -155,6 +155,8 @@ pub struct Controls {
     pub deaf_mutes: AtomicBool,
     /// Je partage mon écran et mes spectateurs m'entendent même micro coupé.
     pub on_air: AtomicBool,
+    /// Je viens de parler micro coupé : l'interface me le signale, puis l'efface.
+    pub unheard: AtomicBool,
     /// Ma voix part en ce moment à mes seuls spectateurs.
     pub to_viewers: AtomicBool,
     mode: AtomicU8,
@@ -321,6 +323,7 @@ impl Controls {
             through_share: Mutex::default(),
             voice_volume_bits: AtomicU32::new(1f32.to_bits()),
             transmitting: AtomicBool::new(false),
+            unheard: AtomicBool::new(false),
             wake: Mutex::new(None),
             speaking: Mutex::new(HashSet::new()),
             levels: Mutex::default(),
@@ -1125,6 +1128,11 @@ fn capture_thread(
     const SETTLE_FRAMES: u32 = 100;
     const PAUSE_FRAMES: u32 = 10;
     let (mut was_held, mut settle, mut pause) = (false, 0u32, 0u32);
+    // Trames d'affilée dites micro coupé, et le dernier rappel. Il en faut assez
+    // pour ne pas répondre à une toux.
+    const VAIN_FRAMES: u32 = 25;
+    const CALL_AGAIN: Duration = Duration::from_secs(60);
+    let (mut vain, mut called) = (0u32, None::<Instant>);
 
     while !controls.stop.load(Ordering::Relaxed) {
         if !source.next_frame(&mut frame) {
@@ -1183,6 +1191,17 @@ fn capture_thread(
         let mut streamed = muted && state.is_none() && controls.on_air.load(Ordering::Relaxed);
         let shut = muted && !streamed;
         let mut send = (wants || whisper) && !blocked && !shut;
+        // Je parle micro coupé : le bouton m'appelle, une fois par minute au plus.
+        vain = if wants && shut && !blocked && !whisper {
+            vain + 1
+        } else {
+            0
+        };
+        if vain == VAIN_FRAMES && called.is_none_or(|t: Instant| t.elapsed() > CALL_AGAIN) {
+            called = Some(Instant::now());
+            controls.unheard.store(true, Ordering::Relaxed);
+            controls.changed();
+        }
         if was_sending && send && (whisper, streamed) != (was_whisper, was_streamed) {
             // On change de destinataire : cette trame termine d'abord la
             // prise de parole précédente, la suivante ouvre la nouvelle.

@@ -134,10 +134,8 @@ impl VideoUi {
                     .paint_at(ui, egui::Rect::from_center_size(rect.center(), shown));
             }
             None => {
-                ui.put(
-                    egui::Rect::from_center_size(rect.center(), egui::vec2(24.0, 24.0)),
-                    egui::Spinner::new(),
-                );
+                let at = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(36.0));
+                super::look::waiting_at(ui, at);
             }
         }
         if !status.playing && self.texture.is_some() {

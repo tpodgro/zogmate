@@ -4,6 +4,7 @@
 use super::emoji;
 use super::i18n::tr;
 use super::icons;
+use super::motion;
 use super::theme::{self, bold, pal};
 use eframe::egui::{self, Color32, FontFamily, FontId, RichText};
 
@@ -226,6 +227,7 @@ pub fn heading(ui: &mut egui::Ui, title: &str, hint: &str) {
 
 fn navigation(ui: &mut egui::Ui, sections: &[Section], tab: &mut usize) {
     let p = pal();
+    let back = ui.painter().add(egui::Shape::Noop);
     ui.spacing_mut().item_spacing.y = 2.0;
     for (name, pages) in sections {
         ui.add_space(12.0);
@@ -241,8 +243,14 @@ fn navigation(ui: &mut egui::Ui, sections: &[Section], tab: &mut usize) {
             r.widget_info(|| {
                 egui::WidgetInfo::selected(egui::WidgetType::Button, true, on, page.label)
             });
-            if on || r.hovered() {
-                ui.painter().rect_filled(rect, 12.0, p.raised);
+            let hot = motion::hover(ui, &r);
+            if on {
+                let at = motion::slide(ui, ui.id().with("rubrique"), page.id, rect);
+                let shape = egui::Shape::rect_filled(at, 12.0, p.raised);
+                ui.painter().set(back, shape);
+            } else if hot > 0.0 {
+                let fill = p.raised.gamma_multiply(hot);
+                ui.painter().rect_filled(rect, 12.0, fill);
             }
             let ink = if on { theme::ORANGE } else { p.dim };
             let at = egui::pos2(rect.left() + 21.0, rect.center().y);
@@ -309,6 +317,7 @@ pub struct Btn<'a> {
     height: f32,
     wide: bool,
     enabled: bool,
+    copies: bool,
 }
 
 impl<'a> Btn<'a> {
@@ -320,6 +329,7 @@ impl<'a> Btn<'a> {
             height: 44.0,
             wide: false,
             enabled: true,
+            copies: false,
         }
     }
     pub fn main(label: &'a str) -> Self {
@@ -356,6 +366,11 @@ impl<'a> Btn<'a> {
     }
     pub fn enabled(mut self, on: bool) -> Self {
         self.enabled = on;
+        self
+    }
+    /// Copie quelque chose : il le dit lui-même un instant.
+    pub fn copies(mut self) -> Self {
+        self.copies = true;
         self
     }
 
@@ -411,32 +426,55 @@ impl<'a> Btn<'a> {
         let (rect, r) = ui.allocate_exact_size(egui::vec2(width, self.height), sense);
         let on = self.enabled && ui.is_enabled();
         r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, on, self.label));
-        let mut back = if on && r.hovered() { over } else { fill };
+        let hot = if on { motion::hover(ui, &r) } else { 0.0 };
+        let mut back = if fill == Color32::TRANSPARENT {
+            over.gamma_multiply(hot)
+        } else {
+            theme::mix(fill, over, hot)
+        };
         if r.is_pointer_button_down_on() {
             back = theme::mix(over, p.strong, 0.12);
         }
         let fade = if on { 1.0 } else { 0.42 };
-        let shape = rect.shrink(if r.is_pointer_button_down_on() {
-            1.0
-        } else {
-            0.0
-        });
+        let painted = motion::painted(ui);
         ui.painter()
-            .rect_filled(shape, self.height / 2.0, back.gamma_multiply(fade));
+            .rect_filled(rect, self.height / 2.0, back.gamma_multiply(fade));
         if r.has_focus() {
             let line = egui::Stroke::new(2.0_f32, p.accent);
             let around = rect.expand(3.0);
             ui.painter()
                 .rect_stroke(around, 30.0, line, egui::StrokeKind::Inside);
         }
+        // « Copier » répond sur place : une coche et « Copié », à la même largeur.
+        let copy = r.id.with("copie");
+        if self.copies && r.clicked() {
+            motion::copy(ui.ctx(), copy);
+        }
+        let copied = self.copies && motion::copied(ui.ctx(), copy);
+        let (text, icon, lead) = if copied {
+            let font = theme::bold_font(size);
+            let done = tr("Copié").to_string();
+            let text = ui.painter().layout_no_wrap(done, font, ink);
+            // Une coche seule quand le mot ne tient pas à côté d'elle.
+            let room = width - 2.0 * pad.min(12.0) - text.size().x;
+            let lead = if room > size + 7.0 { size + 7.0 } else { 0.0 };
+            (text, if lead > 0.0 { icons::CHECK } else { "" }, lead)
+        } else {
+            (text, self.icon, lead)
+        };
+        let turned = motion::changed(ui.ctx(), copy.with("coche"), copied, motion::NORMAL);
+        let grown = turned.map_or(1.0, |k| 0.7 + 0.3 * motion::bounce(k));
+        let word = motion::painted(ui);
         let left = rect.center().x - (text.size().x + lead) / 2.0;
         let ink = ink.gamma_multiply(fade);
-        if !self.icon.is_empty() {
+        if !icon.is_empty() {
             let at = egui::pos2(left + size / 2.0 + 1.0, rect.center().y);
-            icons::paint(ui.painter(), self.icon, at, size + 4.0, ink);
+            icons::paint(ui.painter(), icon, at, size + 4.0, ink);
         }
         let at = egui::pos2(left + lead, rect.center().y - text.size().y / 2.0);
         ui.painter().galley_with_override_text_color(at, text, ink);
+        word.scale(ui, rect.center(), grown);
+        motion::press(ui, &r, painted, 0.04);
         if on {
             r.on_hover_cursor(egui::CursorIcon::PointingHand)
         } else {
@@ -544,18 +582,30 @@ fn labelled(
     if !label.is_empty() {
         ui.label(bold(label, 14.0));
     }
+    let painted = motion::painted(ui);
     let r = ui.add(
         edit.desired_width(f32::INFINITY)
             .font(FontId::proportional(15.5))
             .margin(egui::vec2(14.0, 13.0)),
     );
+    // Refusé : le champ secoue la tête, ce qui était tapé reste.
+    let wrong = r.id.with("erreur");
+    let turned = motion::changed(ui.ctx(), wrong, !error.is_empty(), 0.36);
+    let turned = turned.or_else(|| motion::since(ui.ctx(), refused(), 0.36));
+    let turned = turned.filter(|_| !error.is_empty());
     if !error.is_empty() {
         let line = egui::Stroke::new(2.0_f32, theme::DANGER);
         ui.painter()
             .rect_stroke(r.rect, 14.0, line, egui::StrokeKind::Inside);
+        painted.shift(ui, egui::vec2(motion::shake(turned, 7.0), 0.0));
         ui.add(egui::Label::new(RichText::new(error).color(p.red).size(14.0)).wrap());
     }
     r
+}
+
+/// Le serveur a refusé ce qui était tapé : le prochain champ en erreur le montre.
+pub fn refused() -> egui::Id {
+    egui::Id::new("refus")
 }
 
 /// Où en est une étape d'un suivi.
@@ -587,6 +637,7 @@ pub fn progress(ui: &mut egui::Ui, steps: &[(&str, Done, &str)]) {
                     Done::Later => (p.raised, ""),
                     Done::Failed => (theme::DANGER, icons::CLOSE),
                 };
+                let painted = motion::painted(ui);
                 ui.painter().circle_filled(at, 13.0, fill);
                 if *done == Done::Now {
                     let place = egui::Rect::from_center_size(at, egui::Vec2::splat(15.0));
@@ -594,6 +645,9 @@ pub fn progress(ui: &mut egui::Ui, steps: &[(&str, Done, &str)]) {
                 } else if !icon.is_empty() {
                     icons::paint(ui.painter(), icon, at, 15.0, theme::INK);
                 }
+                let id = ui.id().with(("etape", *label));
+                let turned = motion::changed(ui.ctx(), id, *done as u8, motion::AMPLE);
+                painted.scale(ui, at, motion::pop(turned, 0.3));
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     ui.add_space(10.0);
@@ -690,7 +744,7 @@ pub fn banner(ui: &mut egui::Ui, icon: &str, text: &str, action: &str) -> bool {
         ui.horizontal(|ui| {
             ui.set_height(36.0);
             if icon.is_empty() {
-                ui.add(egui::Spinner::new().size(18.0).color(ink));
+                super::look::waiting(ui, 24.0);
             } else {
                 let (at, _) = ui.allocate_exact_size(egui::Vec2::splat(22.0), egui::Sense::hover());
                 icons::paint(ui.painter(), icon, at.center(), 21.0, ink);
@@ -727,9 +781,10 @@ pub fn fold(ui: &mut egui::Ui, id: &str, label: &str, content: impl FnOnce(&mut 
     let text = theme::bold(label, 14.0).color(p.dim);
     ui.horizontal(|ui| {
         ui.set_height(44.0);
-        let icon = if open { icons::UP } else { icons::NEXT };
         let (at, _) = ui.allocate_exact_size(egui::Vec2::splat(16.0), egui::Sense::hover());
-        icons::paint(ui.painter(), icon, at.center(), 17.0, p.dim);
+        // Le chevron pivote : à droite plié, vers le bas déplié.
+        let turn = motion::toward(ui.ctx(), key.with("chevron"), open, motion::NORMAL);
+        icons::chevron(ui.painter(), at.center(), motion::glide(turn), p.dim);
         let r = ui.add(egui::Label::new(text).sense(egui::Sense::click()));
         if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             open = !open;
@@ -737,7 +792,17 @@ pub fn fold(ui: &mut egui::Ui, id: &str, label: &str, content: impl FnOnce(&mut 
         }
     });
     if open {
-        content(ui);
+        // Le contenu descend de sous son titre.
+        let shown = motion::changed(ui.ctx(), key.with("contenu"), open, motion::NORMAL);
+        let k = shown.map_or(1.0, motion::glide);
+        let painted = motion::painted(ui);
+        ui.scope(|ui| {
+            ui.multiply_opacity(k);
+            content(ui)
+        });
+        painted.shift(ui, egui::vec2(0.0, -8.0 * (1.0 - k)));
+    } else {
+        motion::changed(ui.ctx(), key.with("contenu"), open, motion::NORMAL);
     }
 }
 
@@ -873,16 +938,16 @@ pub fn pill(ui: &mut egui::Ui, label: &str, on: bool) -> bool {
     let size = egui::vec2(galley.size().x + 24.0, 34.0);
     let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
     r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, label));
-    let fill = match (on, r.hovered() || r.has_focus()) {
-        (true, _) => theme::firm(),
-        (false, true) => p.hover,
-        (false, false) => p.raised,
-    };
+    let hot = motion::hover(ui, &r).max(f32::from(u8::from(r.has_focus())));
+    let chosen = motion::toward(ui.ctx(), r.id.with("choisi"), on, motion::NORMAL);
+    let fill = theme::mix(theme::mix(p.raised, p.hover, hot), theme::firm(), chosen);
+    let painted = motion::painted(ui);
     ui.painter().rect_filled(rect, 17.0, fill);
     let ink = if on { p.strong } else { p.text };
     let at = rect.center() - galley.size() / 2.0;
     ui.painter()
         .galley_with_override_text_color(at, galley, ink);
+    motion::press(ui, &r, painted, 0.05);
     r.clicked() && !on
 }
 
@@ -891,16 +956,18 @@ pub fn tile(ui: &mut egui::Ui, icon: &str, label: &str, width: f32) -> bool {
     let p = pal();
     let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 74.0), egui::Sense::click());
     r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
-    let hot = r.hovered() || r.has_focus();
-    let fill = if hot { p.hover } else { p.raised };
-    ui.painter().rect_filled(rect, 14.0, fill);
-    let ink = if hot { p.accent } else { p.text };
-    let at = rect.center_top() + egui::vec2(0.0, 27.0);
+    let hot = motion::hover(ui, &r).max(f32::from(u8::from(r.has_focus())));
+    let painted = motion::painted(ui);
+    ui.painter()
+        .rect_filled(rect, 14.0, theme::mix(p.raised, p.hover, hot));
+    let ink = theme::mix(p.text, p.accent, hot);
+    let at = rect.center_top() + egui::vec2(0.0, 27.0 - 2.0 * hot);
     icons::paint(ui.painter(), icon, at, 23.0, ink);
     let font = theme::bold_font(13.0);
     let galley = (ui.painter()).layout_no_wrap(label.to_string(), font, p.strong);
     let at = egui::pos2(rect.center().x - galley.size().x / 2.0, rect.top() + 46.0);
     ui.painter().galley(at, galley, p.strong);
+    motion::press(ui, &r, painted, 0.05);
     r.clicked()
 }
 

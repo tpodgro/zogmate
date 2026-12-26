@@ -343,7 +343,7 @@ impl App {
                                     .size(22.0)
                                     .color(p.strong),
                             );
-                            if Btn::plain(tr("Copier")).small().show(ui) {
+                            if Btn::plain(tr("Copier")).small().copies().show(ui) {
                                 ui.ctx().copy_text(offer.code.clone());
                             }
                         });
