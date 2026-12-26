@@ -1,0 +1,738 @@
+//! Les Sparks : ce que je gagne, ce que je débloque, et ce que les autres ont
+//! vraiment débloqué. Rien ne part vers le registre tant que je ne l'ai pas
+//! demandé dans les réglages.
+
+use super::form::{self, Btn};
+use super::i18n::tr;
+use super::theme::{self, pal};
+use super::{App, ServerView, icons};
+use eframe::egui::{self, RichText};
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+use std::sync::{OnceLock, mpsc};
+use std::time::{Duration, Instant};
+use zogmate_client::net;
+use zogmate_proto::sparks::{Proof, earned};
+use zogmate_proto::{ClientMsg, skin as slots};
+use zogmate_registre::http::Answer;
+use zogmate_registre::ledger::{Gain, State};
+use zogmate_registre::rules::{self, First, Tier};
+use zogmate_registre::signed::{Action, Receipt, Request, Unlocked};
+
+const URL: &str = "https://api.zogmate.com/sparks/v1";
+/// Une nouvelle par minute passée en vocal à plusieurs.
+const BEAT: Duration = Duration::from_secs(60);
+
+/// Clé du registre. Rien : les Sparks sont éteints dans cette version.
+fn registry() -> Option<&'static [u8]> {
+    static KEY: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+    let read = || zogmate_registre::unhex(zogmate_proto::sparks::KEY).filter(|k| k.len() == 32);
+    KEY.get_or_init(read).as_deref()
+}
+
+pub fn live() -> bool {
+    registry().is_some()
+}
+
+fn has(owned: Option<&Unlocked>, slot: u8, item: u8) -> bool {
+    owned.is_some_and(|o| o.all || o.items.contains(&(slot, item)))
+}
+
+/// Adresse du registre. En développement, `ZOGMATE_SPARKS_URL` la remplace.
+fn url() -> String {
+    #[cfg(debug_assertions)]
+    if let Ok(url) = std::env::var("ZOGMATE_SPARKS_URL") {
+        return url;
+    }
+    URL.to_string()
+}
+
+/// La réponse à une demande, ou le code du refus.
+type Reply = (Action, Result<Answer, String>);
+
+fn post(agent: &ureq::Agent, request: &Request) -> Option<serde_json::Value> {
+    let body = serde_json::to_string(request).ok()?;
+    let sent = agent
+        .post(url())
+        .header("Content-Type", "application/json")
+        .send(body);
+    let text = sent.ok()?.body_mut().read_to_string().ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn ask(agent: &ureq::Agent, ahead: &mut i64, action: &Action) -> Result<Answer, String> {
+    let lost = || "network".to_string();
+    let (cert, key) = net::load_or_create_identity(&net::config_dir()).map_err(|_| lost())?;
+    let mut again = true;
+    loop {
+        let now = zogmate_registre::now();
+        let time = now.saturating_add_signed(*ahead);
+        let request = Request::sign(cert.as_ref(), key.secret_der(), time, action.clone());
+        let reply = post(agent, &request.map_err(|_| lost())?).ok_or_else(lost)?;
+        let Some(error) = reply["error"].as_str() else {
+            return serde_json::from_value(reply).map_err(|_| lost());
+        };
+        // Mon horloge n'est pas à l'heure : je prends celle du registre.
+        if let (true, "clock", Some(theirs)) = (again, error, reply["time"].as_u64()) {
+            *ahead = theirs as i64 - now as i64;
+            again = false;
+            continue;
+        }
+        return Err(error.to_string());
+    }
+}
+
+/// Le fil qui parle au registre, une demande à la fois.
+fn worker(ctx: egui::Context) -> (mpsc::Sender<Action>, mpsc::Receiver<Reply>) {
+    let (tx, todo) = mpsc::channel::<Action>();
+    let (done, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(20)))
+            .http_status_as_error(false)
+            .user_agent(concat!("Zogmate/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .into();
+        let mut ahead = 0;
+        for action in todo {
+            let answer = ask(&agent, &mut ahead, &action);
+            if done.send((action, answer)).is_err() {
+                return;
+            }
+            ctx.request_repaint();
+        }
+    });
+    (tx, rx)
+}
+
+#[derive(Default)]
+pub struct Sparks {
+    line: Option<(mpsc::Sender<Action>, mpsc::Receiver<Reply>)>,
+    state: Option<State>,
+    /// Ce que je possède, d'après le dernier reçu.
+    owned: Option<Unlocked>,
+    read: bool,
+    /// Le reçu vient du registre, demandé depuis le lancement.
+    fresh: bool,
+    beat: Option<Instant>,
+    opened: Option<Instant>,
+    asked: HashSet<First>,
+    /// Une demande faite d'un clic attend sa réponse.
+    busy: bool,
+    pub message: Option<(String, bool)>,
+    sponsor: String,
+    gift: String,
+    /// Objet essayé dans l'atelier, pas encore débloqué.
+    pub trying: Option<(usize, u8)>,
+    small: Option<egui::TextureHandle>,
+    big: Option<egui::TextureHandle>,
+}
+
+/// Ce que raconte un refus du registre.
+fn refusal(code: &str) -> &'static str {
+    match code {
+        "not_enough" => tr("Il te manque des Sparks."),
+        "already_owned" => tr("Tu l'as déjà."),
+        "unknown_item" => tr("Cet objet n'est pas encore en vente."),
+        "unknown_code" => tr("Ce code n'existe pas."),
+        "code_expired" => tr("Ce code n'est plus valable."),
+        "code_spent" => tr("Ce code a déjà été utilisé."),
+        "tier_reached" => tr("Tu as déjà cet avantage, ou un plus grand. Le code n'est pas perdu."),
+        "already_sponsored" => tr("Tu as déjà un parrain."),
+        "too_late_for_sponsor" => {
+            tr("Le code d'un parrain se donne dans la semaine qui suit l'activation des Sparks.")
+        }
+        "too_many" => tr("Trop de demandes. Réessaie dans une minute."),
+        _ => tr("Les Sparks sont injoignables. Réessaie plus tard."),
+    }
+}
+
+fn reason(gain: Gain) -> &'static str {
+    match gain {
+        Gain::Voice => tr("premier vocal du jour"),
+        Gain::Block => tr("une demi-heure de vocal"),
+        Gain::Share => tr("ton écran a été regardé"),
+        Gain::Week => tr("quatre jours de vocal cette semaine"),
+        Gain::First(first) => first_name(first),
+        Gain::Sponsor => tr("ton filleul est resté"),
+        Gain::Sponsored => tr("tu as été parrainé"),
+        Gain::Code(_) => tr("code cadeau"),
+    }
+}
+
+const FIRSTS: [First; 6] = [
+    First::Flame,
+    First::Server,
+    First::Friend,
+    First::Call,
+    First::Backup,
+    First::Host,
+];
+
+fn first_name(first: First) -> &'static str {
+    match first {
+        First::Flame => tr("Personnaliser ta flamme"),
+        First::Server => tr("Rejoindre un serveur"),
+        First::Friend => tr("Ajouter un ami"),
+        First::Call => tr("Passer un appel"),
+        First::Backup => tr("Sauvegarder ton compte dans un fichier"),
+        First::Host => tr("Réunir trois personnes sur ton serveur"),
+    }
+}
+
+/// Une pièce et un nombre, posés à cet endroit.
+pub fn paint_price(ui: &egui::Ui, coin: &egui::TextureHandle, right: egui::Pos2, price: u32) {
+    let p = pal();
+    let font = theme::bold_font(12.0);
+    let text = ui
+        .painter()
+        .layout_no_wrap(price.to_string(), font, p.strong);
+    let size = egui::vec2(text.size().x + 27.0, 21.0);
+    let rect = egui::Rect::from_min_size(right - egui::vec2(size.x, 0.0), size);
+    ui.painter().rect_filled(rect, 10.5, p.panel);
+    let at = rect.left_center() + egui::vec2(10.5, 0.0);
+    paint_coin(ui, coin, at, 16.0);
+    let at = rect.left_center() + egui::vec2(21.0, -text.size().y / 2.0);
+    ui.painter().galley(at, text, p.strong);
+}
+
+fn paint_coin(ui: &egui::Ui, coin: &egui::TextureHandle, center: egui::Pos2, size: f32) {
+    let rect = egui::Rect::from_center_size(center, egui::Vec2::splat(size));
+    let whole = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+    (ui.painter()).image(coin.id(), rect, whole, egui::Color32::WHITE);
+}
+
+fn picture(ctx: &egui::Context, name: &str, bytes: &[u8]) -> egui::TextureHandle {
+    let img = image::load_from_memory(bytes)
+        .map(|i| i.to_rgba8())
+        .unwrap_or_else(|_| image::RgbaImage::new(1, 1));
+    let size = [img.width() as usize, img.height() as usize];
+    let img = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+    let options = egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear));
+    ctx.load_texture(name, img, options)
+}
+
+impl ServerView {
+    /// Retient une tenue telle qu'elle a été envoyée.
+    pub fn wear(&mut self, identity: String, skin: Vec<u8>) {
+        if skin.is_empty() {
+            self.sent_skins.remove(&identity);
+        } else {
+            self.sent_skins.insert(identity.clone(), skin);
+        }
+        self.redress(&identity);
+    }
+
+    /// Retient une preuve, si elle vient bien du registre.
+    pub fn prove(&mut self, proof: Proof) {
+        let Proof {
+            identity,
+            body,
+            signature,
+        } = proof;
+        let receipt = Receipt { body, signature };
+        match registry().and_then(|key| receipt.check(key, &identity)) {
+            Some(owned) => {
+                let known = (receipt.body, owned);
+                self.proofs.insert(identity.clone(), known);
+            }
+            None => {
+                self.proofs.remove(&identity);
+            }
+        }
+        self.redress(&identity);
+    }
+
+    /// Ce qu'on montre d'une tenue : les objets gratuits et ceux qui sont prouvés.
+    fn redress(&mut self, identity: &str) {
+        let Some(sent) = self.sent_skins.get(identity) else {
+            self.skins.remove(identity);
+            return;
+        };
+        // Un serveur d'avant les Sparks ne transmet pas les preuves.
+        let shown = if live() && self.protocol >= 27 {
+            let owned = self.proofs.get(identity).map(|(_, o)| o);
+            earned(sent, |slot, item| has(owned, slot, item))
+        } else {
+            sent.clone()
+        };
+        self.skins.insert(identity.to_string(), shown);
+    }
+}
+
+impl App {
+    /// Puis-je porter cet objet ? Tant que les Sparks sont éteints, seulement les
+    /// objets communs : personne n'en perdra quand ils s'allumeront.
+    pub(super) fn owns(&self, slot: usize, item: u8) -> bool {
+        slots::level(slot, item).is_none_or(|l| l == 0)
+            || has(self.sparks.owned.as_ref(), slot as u8, item)
+    }
+
+    /// Demande quelque chose au registre.
+    fn ask_sparks(&mut self, action: Action) {
+        let ctx = &self.ctx;
+        let line = self.sparks.line.get_or_insert_with(|| worker(ctx.clone()));
+        let _ = line.0.send(action);
+    }
+
+    /// Une demande faite d'un clic.
+    fn click_sparks(&mut self, action: Action) {
+        self.sparks.busy = true;
+        self.sparks.message = None;
+        self.ask_sparks(action);
+    }
+
+    pub(super) fn sparks_tick(&mut self, ctx: &egui::Context) {
+        let Some(key) = registry() else { return };
+        if !std::mem::replace(&mut self.sparks.read, true) {
+            let receipt = self.settings.sparks_receipt.as_ref();
+            self.sparks.owned = receipt.and_then(|r| r.check(key, &self.my_identity));
+        }
+        while let Some((action, reply)) =
+            (self.sparks.line.as_ref()).and_then(|(_, rx)| rx.try_recv().ok())
+        {
+            self.sparks_answer(key, action, reply);
+        }
+        // Une tenue choisie avant les Sparks perd ce qui n'est pas à moi, une
+        // fois qu'on en est sûr.
+        if self.sparks.fresh || !self.settings.sparks_on {
+            let mine = earned(&self.settings.skin, |s, i| self.owns(s.into(), i));
+            if mine != self.settings.skin {
+                self.settings.skin = mine;
+                self.settings.save();
+                self.send_look();
+            }
+        }
+        if !self.settings.sparks_on {
+            return;
+        }
+        let due = |t: Option<Instant>, every| t.is_none_or(|t: Instant| t.elapsed() >= every);
+        // Le registre était injoignable au lancement : on réessaie de temps en temps.
+        if self.sparks.state.is_none() && due(self.sparks.opened, Duration::from_secs(300)) {
+            self.sparks.opened = Some(Instant::now());
+            self.ask_sparks(Action::Open);
+        }
+        if let Some(state) = &self.sparks.state {
+            let missing = FIRSTS.into_iter().filter(|f| !state.firsts.contains(f));
+            let new: Vec<First> = missing
+                .filter(|f| !self.sparks.asked.contains(f) && self.has_done(*f))
+                .collect();
+            for first in new {
+                self.sparks.asked.insert(first);
+                self.ask_sparks(Action::First(first));
+            }
+        }
+        if due(self.sparks.beat, BEAT)
+            && let Some(beat) = self.voice_beat()
+        {
+            self.sparks.beat = Some(Instant::now());
+            self.ask_sparks(beat);
+            ctx.request_repaint_after(BEAT);
+        }
+    }
+
+    fn sparks_answer(&mut self, key: &[u8], action: Action, reply: Result<Answer, String>) {
+        let clicked = matches!(
+            action,
+            Action::Buy(_) | Action::Redeem(_) | Action::Sponsor(_)
+        );
+        if clicked || action == Action::Open {
+            self.sparks.busy = false;
+        }
+        let answer = match reply {
+            Ok(answer) => answer,
+            Err(code) => {
+                if code == "not_opened" && !clicked {
+                    self.sparks.state = None;
+                }
+                if let Action::First(first) = action {
+                    // À refaire quand le registre répondra.
+                    if code == "network" {
+                        self.sparks.state = None;
+                        self.sparks.asked.remove(&first);
+                    }
+                } else if clicked || action == Action::Open {
+                    self.sparks.message = Some((refusal(&code).into(), true));
+                }
+                return;
+            }
+        };
+        let Some(owned) = answer.receipt.check(key, &self.my_identity) else {
+            self.sparks.message = Some((refusal("network").into(), true));
+            return;
+        };
+        for (gain, amount) in &answer.state.gains {
+            self.toast(tf!("+{} Sparks : {}", amount, reason(*gain)), false);
+        }
+        if clicked || action == Action::Open {
+            self.sparks.message = None;
+        }
+        match &action {
+            Action::Redeem(_) => {
+                self.sparks.gift.clear();
+                if owned.all {
+                    let all = tr("Tous les objets sont à toi, ceux à venir aussi.");
+                    self.sparks.message = Some((all.into(), false));
+                }
+            }
+            Action::Sponsor(_) => self.sparks.sponsor.clear(),
+            _ => {}
+        }
+        self.sparks.owned = Some(owned);
+        self.sparks.state = Some(answer.state);
+        self.sparks.fresh = true;
+        if self.settings.sparks_receipt.as_ref() != Some(&answer.receipt) {
+            self.settings.sparks_receipt = Some(answer.receipt);
+            self.settings.save();
+            self.send_proof();
+        }
+        // L'objet essayé est à moi : je le porte.
+        if let Some((slot, item)) = self.sparks.trying
+            && self.owns(slot, item)
+        {
+            self.sparks.trying = None;
+            self.settings.skin = super::look::wearing(&self.settings.skin, slot, item);
+            self.settings.skin_set = true;
+            self.profile.look_changed = Some(Instant::now());
+        }
+    }
+
+    /// Donne ma preuve au serveur courant, s'il ne l'a pas déjà.
+    pub(super) fn send_proof(&self) {
+        let (Some(v), Some(receipt)) = (&self.view, &self.settings.sparks_receipt) else {
+            return;
+        };
+        let known = v.proofs.get(&self.my_identity).map(|(body, _)| body);
+        if live()
+            && v.protocol >= 27
+            && v.described
+            && self.sparks.owned.is_some()
+            && known != Some(&receipt.body)
+        {
+            self.send(ClientMsg::SetReceipt {
+                body: receipt.body.clone(),
+                signature: receipt.signature.clone(),
+            });
+        }
+    }
+
+    /// Ce que je dis au registre quand je suis en vocal avec quelqu'un.
+    fn voice_beat(&self) -> Option<Action> {
+        let v = self.view.as_ref().filter(|_| self.trial.is_none())?;
+        let mine = v.my()?.channel;
+        let company = |c: &&zogmate_proto::ClientInfo| c.id != v.me && c.channel == mine;
+        if v.afk.1 == Some(mine) || !v.clients.values().any(|c| company(&c)) {
+            return None;
+        }
+        // Le registre voit que deux personnes sont ensemble, pas où.
+        let day = zogmate_registre::now() / rules::DAY;
+        let place = format!("{}|{mine}|{day}", v.fingerprint);
+        let room = zogmate_registre::hex(&Sha256::digest(place));
+        let watched = v.viewers.get(&v.me).is_some_and(|w| !w.is_empty());
+        Some(Action::Beat {
+            room,
+            shared: v.sharing && watched,
+        })
+    }
+
+    fn has_done(&self, first: First) -> bool {
+        let s = &self.settings;
+        let v = self.view.as_ref().filter(|_| self.trial.is_none());
+        match first {
+            First::Flame => s.look_set || s.skin_set || s.shape != 0,
+            First::Server => v.is_some() && !self.in_call(),
+            First::Friend => !s.friends.is_empty(),
+            First::Call => self.in_call() && v.is_some_and(|v| v.clients.len() >= 2),
+            First::Backup => s.backed_up,
+            First::Host => v.is_some_and(|v| {
+                v.clients.len() >= 3 && !self.in_call() && self.hosted_running(&v.address).is_some()
+            }),
+        }
+    }
+
+    /// La petite pièce, à côté d'un prix.
+    pub(super) fn coin(&mut self) -> egui::TextureHandle {
+        let ctx = &self.ctx;
+        let bytes = include_bytes!("../../../../assets/sparks-48.png");
+        let small = &mut self.sparks.small;
+        small
+            .get_or_insert_with(|| picture(ctx, "sparks", bytes))
+            .clone()
+    }
+
+    /// Sous ma flamme, dans l'atelier : mon solde, ou l'objet essayé et comment
+    /// l'avoir. Toujours là : les objets ne bougent pas quand on en essaie un.
+    pub(super) fn ui_buy(&mut self, ui: &mut egui::Ui) {
+        let live = live();
+        let trying = self.sparks.trying.and_then(|(slot, item)| {
+            let price = slots::level(slot, item).and_then(rules::price)?;
+            Some((slot, item, price))
+        });
+        let coin = self.coin();
+        let p = pal();
+        let on = self.settings.sparks_on;
+        let balance = self.sparks.state.as_ref().map(|s| s.balance);
+        let (mut buy, mut more, mut leave) = (false, false, false);
+        let frame = egui::Frame::new()
+            .fill(p.panel)
+            .corner_radius(16)
+            .inner_margin(egui::Margin::symmetric(14, 8));
+        frame.show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let size = egui::Vec2::splat(30.0);
+                let (at, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                paint_coin(ui, &coin, at.center(), 28.0);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    let title = match (trying, balance) {
+                        (Some((slot, item, price)), _) => {
+                            let name = tr(super::skin::item_name(slot, item));
+                            tf!("{} : {} Sparks", name, price)
+                        }
+                        (None, Some(b)) => tf!("{} Sparks", b),
+                        (None, None) => "Sparks".to_string(),
+                    };
+                    ui.label(theme::bold(&title, 15.0));
+                    let hint = match (trying, balance) {
+                        _ if !live => {
+                            tr("Les Sparks arrivent bientôt. En attendant, essaie les objets.")
+                                .to_string()
+                        }
+                        _ if !on => tr("Active les Sparks pour en gagner.").to_string(),
+                        (_, None) => tr("Je demande ton solde…").to_string(),
+                        (None, _) => tr("Clique sur un objet pour l'essayer.").to_string(),
+                        (Some((.., price)), Some(b)) if b < price => {
+                            tf!("Il t'en manque {}.", price - b)
+                        }
+                        (_, Some(b)) => tf!("Tu en as {}.", b),
+                    };
+                    form::note(ui, &hint);
+                });
+                let right = egui::Layout::right_to_left(egui::Align::Center);
+                ui.with_layout(right, |ui| {
+                    let enough =
+                        |(.., price): (usize, u8, u32)| balance.is_some_and(|b| on && b >= price);
+                    if trying.is_some_and(enough) {
+                        let button = Btn::main(tr("Débloquer l'objet")).enabled(!self.sparks.busy);
+                        buy = button.small().show(ui);
+                    } else if live {
+                        more = Btn::plain(tr("Voir les Sparks")).small().show(ui);
+                    }
+                    if trying.is_some() {
+                        leave = Btn::quiet(tr("Enlever")).small().show(ui);
+                    }
+                });
+            });
+            self.ui_sparks_message(ui);
+        });
+        if let (true, Some((slot, item, _))) = (buy, trying) {
+            self.click_sparks(Action::Buy((slot as u8, item)));
+        }
+        if more {
+            self.settings_tab = super::prefs::SPARKS;
+        }
+        if leave {
+            self.sparks.trying = None;
+            self.sparks.message = None;
+        }
+    }
+
+    fn ui_sparks_message(&self, ui: &mut egui::Ui) {
+        if let Some((text, bad)) = &self.sparks.message {
+            let p = pal();
+            let ink = if *bad { p.red } else { p.green };
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(RichText::new(text).color(ink).size(14.0)).wrap());
+        }
+    }
+
+    /// La page « Sparks » des réglages.
+    pub(super) fn ui_sparks(&mut self, ui: &mut egui::Ui) {
+        let p = pal();
+        let ctx = &self.ctx;
+        let bytes = include_bytes!("../../../../assets/sparks-96.png");
+        let big = &mut self.sparks.big;
+        let coin = big
+            .get_or_insert_with(|| picture(ctx, "sparks-grand", bytes))
+            .clone();
+        let on = self.settings.sparks_on;
+        let state = self.sparks.state.clone().filter(|_| on);
+        let all = self.sparks.owned.as_ref().is_some_and(|o| o.all);
+        ui.horizontal(|ui| {
+            let size = egui::Vec2::splat(72.0);
+            let (at, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            paint_coin(ui, &coin, at.center(), 64.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.add_space(12.0);
+                let (title, hint) = match &state {
+                    Some(s) => (
+                        tf!("{} Sparks", s.balance),
+                        tf!("{} sur {} aujourd'hui", s.today, rules::DAILY),
+                    ),
+                    None if on => (
+                        "Sparks".to_string(),
+                        tr("Je demande ton solde…").to_string(),
+                    ),
+                    None => (
+                        "Sparks".to_string(),
+                        tr("Ils débloquent les objets de ta flamme.").to_string(),
+                    ),
+                };
+                ui.label(theme::bold(&title, 22.0));
+                form::note(ui, &hint);
+            });
+        });
+        if state.is_none() {
+            self.ui_sparks_message(ui);
+        }
+        let mut now = on;
+        form::group(ui, "", |ui| {
+            let hint = tr(
+                "Zogmate envoie alors à son registre l'identité de ton compte, tes minutes de vocal à plusieurs et tes parrainages. Jamais tes messages, ta voix, ni le nom des serveurs.",
+            );
+            form::toggle(ui, &mut now, tr("Gagner des Sparks"), hint);
+        });
+        if now != on {
+            self.settings.sparks_on = now;
+            self.settings.save();
+            self.sparks.message = None;
+            self.sparks.opened = None;
+            self.sparks.state = None;
+        }
+        if all {
+            form::note(ui, tr("Tous les objets sont à toi, ceux à venir aussi."));
+        }
+        form::group(ui, tr("Chaque jour"), |ui| {
+            let mut line = |label: &str, hint: &str, amount: &str| {
+                form::row(ui, label, hint, 130.0, |ui| {
+                    ui.label(theme::bold(amount, 14.5));
+                });
+            };
+            line(
+                tr("Premier vocal"),
+                tr("Dix minutes avec quelqu'un"),
+                &format!("+{}", rules::FIRST_VOICE),
+            );
+            line(
+                tr("Rester en vocal"),
+                tr("Chaque demi-heure avec quelqu'un, quatre fois par jour"),
+                &format!("+{}", rules::BLOCK),
+            );
+            line(
+                tr("Partager ton écran"),
+                tr("Dix minutes regardées par quelqu'un"),
+                &format!("+{}", rules::SHARE),
+            );
+            let week = state.as_ref().map_or(0, |s| s.week.min(rules::WEEK_DAYS));
+            line(
+                tr("Revenir dans la semaine"),
+                &tf!(
+                    "Du vocal {} jours différents : {} pour l'instant",
+                    rules::WEEK_DAYS,
+                    week
+                ),
+                &format!("+{}", rules::WEEK),
+            );
+        });
+        form::group(ui, tr("Une seule fois"), |ui| {
+            for first in FIRSTS {
+                let done = state.as_ref().is_some_and(|s| s.firsts.contains(&first));
+                form::row(ui, first_name(first), "", 130.0, |ui| {
+                    if done {
+                        let size = egui::Vec2::splat(20.0);
+                        let (at, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                        icons::paint(ui.painter(), icons::CHECK, at.center(), 19.0, p.green);
+                    }
+                    let ink = if done { p.dim } else { p.strong };
+                    let amount = format!("+{}", first.amount());
+                    ui.label(theme::bold(&amount, 14.5).color(ink));
+                });
+            }
+        });
+        let Some(state) = state else { return };
+        self.ui_sponsor(ui, &state);
+        self.ui_gift(ui, &state);
+        self.ui_sparks_message(ui);
+    }
+
+    fn ui_sponsor(&mut self, ui: &mut egui::Ui, state: &State) {
+        let mut send = false;
+        let ready = !self.sparks.busy;
+        form::group(ui, tr("Parrainage"), |ui| {
+            let hint = tf!(
+                "Un ami le donne en arrivant. Après {} jours de vocal ensemble, tu gagnes {} Sparks et lui {}.",
+                rules::SPONSOR_DAYS,
+                rules::SPONSOR,
+                rules::SPONSORED
+            );
+            form::row(ui, tr("Ton code de parrain"), &hint, 230.0, |ui| {
+                if Btn::plain(tr("Copier")).small().show(ui) {
+                    ui.ctx().copy_text(state.sponsor_code.clone());
+                }
+                let code = RichText::new(&state.sponsor_code).monospace().size(16.0);
+                ui.label(code.color(pal().strong));
+            });
+            if state.sponsored {
+                let hint = if state.together < rules::SPONSOR_DAYS {
+                    tf!(
+                        "{} jours de vocal ensemble sur {}",
+                        state.together,
+                        rules::SPONSOR_DAYS
+                    )
+                } else {
+                    tr("Vous avez tous les deux reçu vos Sparks.").to_string()
+                };
+                form::row(ui, tr("Tu as un parrain"), &hint, 0.0, |_| {});
+            } else {
+                let hint = tr("À donner dans la semaine, une seule fois");
+                form::row(ui, tr("On t'a invité ?"), hint, 300.0, |ui| {
+                    let filled = !self.sparks.sponsor.trim().is_empty();
+                    let button = Btn::plain(tr("Valider")).enabled(filled && ready);
+                    send = button.small().show(ui);
+                    ui.add(form::text(
+                        &mut self.sparks.sponsor,
+                        tr("Code du parrain"),
+                        150.0,
+                    ));
+                });
+            }
+        });
+        if send {
+            let code = self.sparks.sponsor.clone();
+            self.click_sparks(Action::Sponsor(code));
+        }
+    }
+
+    fn ui_gift(&mut self, ui: &mut egui::Ui, state: &State) {
+        let mut send = false;
+        let ready = !self.sparks.busy;
+        form::group(ui, tr("Code cadeau"), |ui| {
+            let hint = match state.tier {
+                None => String::new(),
+                Some(tier) => tf!("Ton avantage : {}", tier_name(tier)),
+            };
+            form::row(ui, tr("J'ai un code"), &hint, 330.0, |ui| {
+                let filled = !self.sparks.gift.trim().is_empty();
+                let button = Btn::plain(tr("Valider")).enabled(filled && ready);
+                send = button.small().show(ui);
+                ui.add(form::text(&mut self.sparks.gift, tr("Code cadeau"), 180.0));
+            });
+        });
+        if send {
+            let code = self.sparks.gift.clone();
+            self.click_sparks(Action::Redeem(code));
+        }
+    }
+}
+
+fn tier_name(tier: Tier) -> &'static str {
+    match tier {
+        Tier::Alpha => "Alpha",
+        Tier::Vip => "VIP",
+        Tier::Ambassadeur => tr("Ambassadeur"),
+        Tier::Moderateur => tr("Modérateur"),
+        Tier::Admin => "Admin",
+    }
+}

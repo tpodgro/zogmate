@@ -97,7 +97,7 @@ const S = {
   // Panneau de droite : 'chat', 'members', 'info', ou fermé. Au téléphone, `peopleOver`.
   panel: store.get('panel', innerWidth > 900 ? 'chat' : ''), sideInfo: false, peopleTab: 'members',
   // Lieux choisis pour les canaux et silhouettes choisies (`null` : serveur d'avant la 0.23), force de chaque voix.
-  places: null, shapes: null, skins: new Map(), wardrobe: false, levels: new Map(),
+  places: null, shapes: null, skins: new Map(), proofs: new Map(), unproven: false, wardrobe: false, levels: new Map(),
   // Profils par identité, présence, descriptions des canaux (`social` : le serveur les connaît).
   profiles: new Map(), presence: new Map(), abouts: new Map(), rules: '', social: false,
   // Qui regarde chaque partage d'écran.
@@ -713,6 +713,7 @@ function onControl(m) {
     case 'Skins':
       for (const [identity, skin] of v) { if (skin.length) S.skins.set(identity, String(skin)); else S.skins.delete(identity); }
       facesChanged(); break;
+    case 'Receipts': readReceipts(v); break;
     case 'Places': S.places = new Map(v); S.shapes ??= new Map(); if (S.sideScene) renderInfo(); break;
     case 'Twitch':
       if (!S.twitch) S.twitch = new Map();
@@ -1049,7 +1050,7 @@ function onWelcome(v) {
   S.tag = ''; S.banner = null; S.editing = null; S.goto = 0;
   S.profiles = new Map(); S.presence = new Map(); S.abouts = new Map(); S.social = false; S.viewers = new Map(); S.rules = v.rules || ''; S.motd = v.motd || '';
   S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.staff = null;
-  S.looks = null; S.shapes = null; S.skins = new Map(); S.places = null; S.levels = new Map(); S.voiced = null; S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.afk = { minutes: 0, channel: null }; S.idleKick = null;
+  S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.levels = new Map(); S.voiced = null; S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.afk = { minutes: 0, channel: null }; S.idleKick = null;
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
   closeCard();
   S.friendRequests = []; S.sentRequests = new Set(); S.talking = new Set(); S.bans = null;
@@ -5322,7 +5323,7 @@ function sendShape() {
 // Ma tenue, si je l'ai choisie ici et que le serveur n'a pas déjà la même.
 function sendSkin() {
   const me = S.clients.get(S.me), mine = store.get('skin', null);
-  if (S.wardrobe && me && mine && skinFor(me.identity) !== String(mine)) send({ SetSkin: mine });
+  if (S.wardrobe && me && mine && (S.skins.get(me.identity) || '') !== String(mine)) send({ SetSkin: mine });
 }
 $('me-avatar').onclick = () => { const me = S.clients.get(S.me); if (me) showCard(me.identity, me.nickname, $('me-avatar')); };
 

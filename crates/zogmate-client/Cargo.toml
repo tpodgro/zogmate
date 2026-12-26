@@ -41,6 +41,7 @@ rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "t
 open = "5"
 getrandom = "0.4.4"
 zogmate-server = { path = "../zogmate-server" }
+zogmate-registre = { path = "../zogmate-registre" }
 arboard = { version = "3", default-features = false, features = ["image-data"] }
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 openh264 = "0.9.10"

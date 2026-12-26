@@ -2,7 +2,7 @@
 use super::form::{self, Btn, Page, Section};
 use super::i18n::{self, tr};
 use super::theme::{self, pal};
-use super::{App, calibrate, icons, profile, update_ui};
+use super::{App, calibrate, icons, profile, sparks, update_ui};
 use eframe::egui::{self, Color32, RichText};
 use std::sync::atomic::Ordering;
 use zogmate_client::audio::{self, TransmitMode};
@@ -21,6 +21,7 @@ const OVERLAY: usize = 8;
 const UPDATES: usize = 9;
 const CONTACTS: usize = 10;
 const REPORT: usize = 11;
+pub const SPARKS: usize = 12;
 
 fn sections() -> Vec<Section<'static>> {
     let page = |id, icon, label, hint| Page {
@@ -29,7 +30,7 @@ fn sections() -> Vec<Section<'static>> {
         label,
         hint,
     };
-    vec![
+    let mut all = vec![
         (
             tr("Moi"),
             vec![
@@ -117,7 +118,14 @@ fn sections() -> Vec<Section<'static>> {
                 ),
             ],
         ),
-    ]
+    ];
+    if sparks::live() {
+        let hint = tr("Ce que tu gagnes en parlant avec tes amis");
+        all[0]
+            .1
+            .insert(1, page(SPARKS, icons::BOLT, "Sparks", hint));
+    }
+    all
 }
 
 /// Ce qu'une page a changé.
@@ -212,6 +220,7 @@ impl App {
             OVERLAY => self.ui_overlay_settings(ui),
             KEYS => self.ui_keys(ui),
             REPORT => self.ui_report(ui),
+            SPARKS => self.ui_sparks(ui),
             UPDATES => {
                 let s = &mut self.settings;
                 changed.any |= update_ui::settings_section(

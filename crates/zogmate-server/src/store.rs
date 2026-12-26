@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use zogmate_proto::card::{Card, CardBody};
 use zogmate_proto::rights::{Access, Person, Rights, Staff};
+use zogmate_proto::sparks::Proof;
 use zogmate_proto::{
     BanInfo, Banner, ChatMessage, CustomRole, FileInfo, Look, Profile, Reaction, Role, RoleKey,
 };
@@ -99,6 +100,9 @@ struct SavedProfile {
     /// Tenue de sa flamme (voir `zogmate_proto::skin`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     skin: Vec<u8>,
+    /// Preuve de ce qu'elle a débloqué (voir `zogmate_proto::sparks`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    proof: Option<Proof>,
     seen: u64,
 }
 
@@ -821,6 +825,25 @@ impl Store {
         true
     }
 
+    /// Preuves d'objets débloqués.
+    pub fn proofs(&self) -> impl Iterator<Item = &Proof> {
+        self.persist
+            .profiles
+            .iter()
+            .filter_map(|p| p.proof.as_ref())
+    }
+
+    /// Enregistre une preuve (vide = oubliée). Renvoie faux si elle n'a pas changé.
+    pub fn set_proof(&mut self, proof: Proof) -> bool {
+        let old = self.saved_profile(&proof.identity);
+        let new = (!proof.body.is_empty()).then(|| proof.clone());
+        if old.proof == new {
+            return false;
+        }
+        self.keep_profile(SavedProfile { proof: new, ..old });
+        true
+    }
+
     /// Enregistre un profil (vide = oublié). Renvoie faux s'il n'a pas changé.
     pub fn set_profile(&mut self, profile: Profile) -> bool {
         let old = self.saved_profile(&profile.identity);
@@ -861,6 +884,7 @@ impl Store {
             || !saved.twitch.is_empty()
             || saved.shape != 0
             || !saved.skin.is_empty()
+            || saved.proof.is_some()
         {
             saved.seen = now();
             list.push(saved);

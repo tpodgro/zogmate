@@ -1126,7 +1126,7 @@ impl Flame<'_> {
         };
         for p in skin::pieces(wearer, when, self.now, self.gaze.x, self.gaze.aim) {
             let mut color = p.color.unwrap_or(self.color);
-            if let Some(light) = &self.light {
+            if let Some(light) = self.light.as_ref().filter(|_| !p.glow) {
                 let sum = p.points.iter().fold(vec2(0.0, 0.0), |a, b| a + b.to_vec2());
                 let middle = (sum / p.points.len().max(1) as f32).to_pos2();
                 color = light.on(color, middle, self.now.pose.sag * 150.0);

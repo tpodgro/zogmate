@@ -5760,6 +5760,7 @@ dependencies = [
  "winresource",
  "x11rb",
  "zogmate-proto",
+ "zogmate-registre",
  "zogmate-server",
 ]
 
@@ -5775,6 +5776,26 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tokio",
+]
+
+[[package]]
+name = "zogmate-registre"
+version = "0.24.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "getrandom 0.4.4",
+ "rcgen",
+ "ring",
+ "rustls-pki-types",
+ "rustls-webpki",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "zogmate-proto",
 ]
 
 [[package]]

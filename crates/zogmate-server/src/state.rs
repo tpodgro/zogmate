@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use zogmate_proto::card::{Card, CardBody, GOING, MAYBE};
 use zogmate_proto::rights::{self, Access, ChannelAccess, Rights};
+use zogmate_proto::sparks::Proof;
 use zogmate_proto::{
     BanInfo, Banner, BannerRef, ChannelExtra, ChannelId, ChannelInfo, ChannelRule, ChannelSilence,
     ChatMessage, ChatTarget, ClientId, ClientInfo, CustomRole, FIRST_CUSTOM_ROLE, Look, MAX_CHAT,
@@ -172,6 +173,8 @@ const V24: u32 = 24;
 const V25: u32 = 25;
 /// Première version à savoir régler la déconnexion des personnes inactives.
 const V26: u32 = 26;
+/// Première version à transmettre les preuves des Sparks.
+const V27: u32 = 27;
 
 /// Qui voit un message.
 enum Seen {
@@ -937,6 +940,27 @@ impl Server {
         Ok(())
     }
 
+    /// Garde ma preuve d'objets débloqués et la donne aux autres.
+    pub fn set_receipt(&self, id: ClientId, body: String, signature: String) -> Res {
+        if !zogmate_proto::sparks::plausible(&body, &signature) {
+            return Err("cette preuve est illisible".into());
+        }
+        let mut st = self.lock();
+        let Some(c) = st.clients.get_mut(&id) else {
+            return Ok(());
+        };
+        Self::take_chat_token(c)?;
+        let proof = Proof {
+            identity: c.info.identity.clone(),
+            body,
+            signature,
+        };
+        if st.store.set_proof(proof.clone()) {
+            Self::broadcast_since(&st, V27, &ServerMsg::Receipts(vec![proof]));
+        }
+        Ok(())
+    }
+
     /// Change le lieu d'un canal.
     pub fn set_place(&self, actor: ClientId, channel: ChannelId, place: u8) -> Res {
         if place > zogmate_proto::PLACES {
@@ -1380,6 +1404,10 @@ impl Server {
                 .map(|(i, s)| (i.into(), s.into()))
                 .collect();
             out.extend(skins.chunks(500).map(|l| ServerMsg::Skins(l.to_vec())));
+        }
+        if protocol >= V27 {
+            let proofs: Vec<Proof> = st.store.proofs().cloned().collect();
+            out.extend(proofs.chunks(40).map(|l| ServerMsg::Receipts(l.to_vec())));
         }
         // En dernier : le client sait alors tout du serveur.
         out.push(ServerMsg::Described { reserved: [0; 2] });

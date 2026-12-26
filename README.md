@@ -70,8 +70,9 @@ complémentaires* puis *Exécuter quand même*.
   crie, et ses yeux disent si la personne écoute, a coupé son micro ou son son, ou
   est inactive.
 - **Une garde-robe** : dans le profil, chacun habille sa flamme. Lunettes,
-  chapeaux, parures, objets à tenir, yeux, bouche, mèches et matière. Tout le
-  monde voit la tenue, dans l'application comme dans le navigateur.
+  chapeaux, parures, objets à tenir, yeux, bouche, mèches et matière, en six
+  raretés, du commun au mythique. Tout le monde voit la tenue, dans l'application
+  comme dans le navigateur.
 - **Profils** : une image et un petit texte par personne. Un clic sur quelqu'un
   ouvre sa carte, avec son temps de connexion et d'inactivité. Ton pseudo prend
   la couleur de ta flamme, et chaque rôle a son icône.
@@ -260,6 +261,10 @@ complémentaires* puis *Exécuter quand même*.
   les deux. La liste est dans les réglages.
 - **Serveurs favoris** dans une barre latérale, à ranger en **dossiers** : glisse un
   serveur sur un autre, puis clic droit pour renommer le dossier ou le défaire.
+- **Sparks** : des points gagnés en parlant avec tes amis et en les parrainant, qui
+  débloquent des objets pour ta flamme. Rien n'est envoyé tant que tu ne les actives
+  pas. Les comptes sont tenus par un petit service à part, `zogmate-registre`
+  (installation : `deploy/install-registre.sh`).
 - **La même identité sur tous tes appareils** : sans base de comptes, un code
   d'appairage à usage unique (ou un fichier protégé par mot de passe) transporte
   ton identité sur un autre appareil. Tu y retrouves ton tag, tes rôles, tes amis,
@@ -341,7 +346,7 @@ as choisi, suivi d'un code de dix caractères (`TonServeur#K7QF2M9XTB`).
 Seul le code compte ; il est tiré de l'identité du serveur, donc unique et
 impossible à imiter. Il ne change pas quand ton adresse IP change.
 
-Il n'y a pas de serveur central. Le serveur dépose son adresse courante,
+Aucun serveur central n'intervient. Le serveur dépose son adresse courante,
 **chiffrée avec une clé tirée du code**, dans un annuaire décentralisé (la
 table de hachage distribuée « Mainline », un réseau public de millions de
 machines). L'application de tes amis la retrouve avec le code, puis vérifie

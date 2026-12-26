@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/zogmate-proto", "crates/zogmate-server", "crates/zogmate-client"]
+members = ["crates/zogmate-proto", "crates/zogmate-server", "crates/zogmate-client", "crates/zogmate-registre"]
 exclude = ["vendor"]
 
 [workspace.package]

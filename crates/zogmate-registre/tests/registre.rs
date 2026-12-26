@@ -1,0 +1,410 @@
+//! Le barème, les plafonds, les codes et les tentatives de triche.
+
+use std::net::{IpAddr, Ipv4Addr};
+use std::path::PathBuf;
+use zogmate_registre::http::{Answer, Service};
+use zogmate_registre::ledger::{Gain, Ledger, Refusal, State};
+use zogmate_registre::rules::{Catalogue, DAY, First, Tier};
+use zogmate_registre::signed::{Action, Request, Seal};
+
+/// Un lundi à minuit (UTC).
+const MONDAY: u64 = 20_458 * DAY;
+const HOME: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
+
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new() -> Self {
+        let name = format!("zogmate-registre-{}", zogmate_registre::random_code(12));
+        let path = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+    fn journal(&self) -> PathBuf {
+        self.0.join("journal.jsonl")
+    }
+    fn ledger(&self) -> Ledger {
+        let items = [((1, 1), 0), ((1, 2), 1), ((3, 1), 4)];
+        Ledger::open(&self.journal(), Catalogue::new(items)).unwrap()
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn room(n: u8) -> String {
+    format!("{n:02x}").repeat(32)
+}
+
+fn open(l: &mut Ledger, id: &str, now: u64) -> State {
+    l.act(id, Action::Open, now).unwrap()
+}
+
+fn balance(l: &mut Ledger, id: &str) -> u32 {
+    l.act(id, Action::Open, MONDAY).unwrap().balance
+}
+
+/// Parle `minutes` minutes, une nouvelle par minute.
+fn talk(l: &mut Ledger, ids: &[(&str, u8)], from: u64, minutes: u64, shared: bool) {
+    for m in 0..=minutes {
+        for (id, r) in ids {
+            let room = room(*r);
+            l.act(id, Action::Beat { room, shared }, from + m * 60)
+                .unwrap();
+        }
+    }
+}
+
+#[test]
+fn an_evening_pays_thirty_and_a_day_never_more_than_forty() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", MONDAY);
+    talk(&mut l, &[("a", 1)], MONDAY, 9, false);
+    assert_eq!(balance(&mut l, "a"), 0);
+    talk(&mut l, &[("a", 1)], MONDAY + 600, 110, false);
+    let state = open(&mut l, "a", MONDAY);
+    assert_eq!((state.balance, state.today, state.week), (30, 30, 1));
+    // Toute la journée, avec un partage : le plafond tient.
+    talk(&mut l, &[("a", 1)], MONDAY + 3 * 3600, 20 * 60, true);
+    assert_eq!(balance(&mut l, "a"), 40);
+}
+
+#[test]
+fn flooding_the_registry_does_not_speed_up_time() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", MONDAY);
+    for i in 0..5_000 {
+        let room = room(1);
+        l.act("a", Action::Beat { room, shared: true }, MONDAY + i / 100)
+            .unwrap();
+    }
+    assert_eq!(balance(&mut l, "a"), 0);
+    // Deux nouvelles très espacées ne valent pas le temps qui les sépare.
+    for h in 1..20 {
+        let room = room(1);
+        l.act(
+            "a",
+            Action::Beat {
+                room,
+                shared: false,
+            },
+            MONDAY + h * 3600,
+        )
+        .unwrap();
+    }
+    assert_eq!(balance(&mut l, "a"), 0);
+}
+
+#[test]
+fn four_days_in_a_week_pay_once() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", MONDAY);
+    for d in 0..7 {
+        talk(&mut l, &[("a", 1)], MONDAY + d * DAY, 10, false);
+        let expected = 10 * (d as u32 + 1) + if d >= 3 { 30 } else { 0 };
+        assert_eq!(balance(&mut l, "a"), expected, "jour {d}");
+    }
+    // Trois jours la semaine suivante : pas de prime.
+    for d in 7..10 {
+        talk(&mut l, &[("a", 1)], MONDAY + d * DAY, 10, false);
+    }
+    assert_eq!(balance(&mut l, "a"), 130);
+}
+
+#[test]
+fn one_time_gains_are_paid_once() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", MONDAY);
+    for _ in 0..3 {
+        l.act("a", Action::First(First::Host), MONDAY).unwrap();
+    }
+    assert_eq!(balance(&mut l, "a"), 50);
+}
+
+#[test]
+fn sponsoring_needs_three_days_in_the_same_room() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    let code = open(&mut l, "parrain", MONDAY).sponsor_code;
+    open(&mut l, "filleul", MONDAY + 60);
+    let s = l
+        .act("filleul", Action::Sponsor(code.to_lowercase()), MONDAY + 60)
+        .unwrap();
+    assert!(s.sponsored);
+    // Chacun dans son salon : ça ne compte pas.
+    talk(
+        &mut l,
+        &[("parrain", 1), ("filleul", 2)],
+        MONDAY + 600,
+        30,
+        false,
+    );
+    let state = open(&mut l, "filleul", MONDAY);
+    assert_eq!(state.together, 0);
+    for d in 1..=3 {
+        let before = open(&mut l, "filleul", MONDAY);
+        assert_eq!(before.together, d - 1);
+        let both = [("parrain", 1), ("filleul", 1)];
+        talk(&mut l, &both, MONDAY + d as u64 * DAY, 12, false);
+    }
+    // Mardi à jeudi avec le lundi : quatre jours, donc aussi la prime.
+    assert_eq!(balance(&mut l, "filleul"), 100 + 45 + 30);
+    assert_eq!(balance(&mut l, "parrain"), 150 + 45 + 30);
+    // Les jours suivants ne paient plus de parrainage.
+    let both = [("parrain", 1), ("filleul", 1)];
+    talk(&mut l, &both, MONDAY + 4 * DAY, 12, false);
+    assert_eq!(balance(&mut l, "parrain"), 150 + 45 + 30 + 10);
+}
+
+#[test]
+fn a_sponsor_is_paid_five_times_a_month() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    let code = open(&mut l, "parrain", MONDAY).sponsor_code;
+    let ids: Vec<String> = (0..6).map(|i| format!("f{i}")).collect();
+    for id in &ids {
+        open(&mut l, id, MONDAY + 1);
+        l.act(id, Action::Sponsor(code.clone()), MONDAY + 1)
+            .unwrap();
+    }
+    let mut all: Vec<_> = ids.iter().map(|i| (i.as_str(), 1)).collect();
+    all.insert(0, ("parrain", 1));
+    for d in 0..3 {
+        talk(&mut l, &all, MONDAY + d * DAY, 11, false);
+    }
+    assert_eq!(balance(&mut l, "parrain"), 5 * 150 + 30);
+    // Le sixième filleul reçoit quand même sa part.
+    assert_eq!(balance(&mut l, "f5"), 100 + 30);
+}
+
+#[test]
+fn sponsoring_refuses_oneself_loops_and_late_comers() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    let a = open(&mut l, "a", MONDAY).sponsor_code;
+    let b = open(&mut l, "b", MONDAY + 1).sponsor_code;
+    let mut sponsor =
+        |id: &str, code: &str, now| l.act(id, Action::Sponsor(code.into()), now).map(|_| ());
+    assert_eq!(sponsor("a", &a, MONDAY), Err(Refusal::UnknownCode));
+    assert_eq!(sponsor("a", &b, MONDAY + 2), Err(Refusal::UnknownCode));
+    let late = MONDAY + 8 * DAY;
+    assert_eq!(sponsor("b", &a, late), Err(Refusal::TooLateForSponsor));
+    assert_eq!(sponsor("b", &a, MONDAY + 2), Ok(()));
+    assert_eq!(sponsor("b", &a, MONDAY + 2), Err(Refusal::AlreadySponsored));
+}
+
+#[test]
+fn buying_takes_the_price_once() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", MONDAY);
+    let buy = |l: &mut Ledger, item| l.act("a", Action::Buy(item), MONDAY).map(|s| s.balance);
+    assert_eq!(buy(&mut l, (1, 2)), Err(Refusal::NotEnough));
+    let code = l.make_code(Tier::Alpha, 1, None, "", MONDAY).unwrap();
+    l.act("a", Action::Redeem(code), MONDAY).unwrap();
+    assert_eq!(buy(&mut l, (1, 2)), Ok(400));
+    assert_eq!(buy(&mut l, (1, 2)), Err(Refusal::AlreadyOwned));
+    assert_eq!(buy(&mut l, (1, 1)), Err(Refusal::AlreadyOwned));
+    assert_eq!(buy(&mut l, (3, 1)), Err(Refusal::NotEnough));
+    assert_eq!(buy(&mut l, (9, 9)), Err(Refusal::UnknownItem));
+    assert_eq!(l.unlocked("a").items, vec![(1, 2)]);
+}
+
+#[test]
+fn gift_codes_pay_the_difference_and_run_out() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    for id in ["a", "b", "c"] {
+        open(&mut l, id, MONDAY);
+    }
+    let alpha = l
+        .make_code(Tier::Alpha, 2, Some(MONDAY + DAY), "testeurs", MONDAY)
+        .unwrap();
+    let vip = l.make_code(Tier::Vip, 1, None, "Tim", MONDAY).unwrap();
+    let redeem = |l: &mut Ledger, id: &str, code: &str, now| {
+        l.act(id, Action::Redeem(code.into()), now)
+            .map(|s| (s.balance, s.gains))
+    };
+    let typed = alpha.to_lowercase().replace('-', " ");
+    assert_eq!(redeem(&mut l, "a", &typed, MONDAY).unwrap().0, 500);
+    let again = redeem(&mut l, "a", &alpha, MONDAY);
+    assert_eq!(again, Err(Refusal::TierReached));
+    let up = redeem(&mut l, "a", &vip, MONDAY).unwrap();
+    assert_eq!(up, (1_000, vec![(Gain::Code(Tier::Vip), 500)]));
+    assert_eq!(redeem(&mut l, "b", &vip, MONDAY), Err(Refusal::CodeSpent));
+    let late = redeem(&mut l, "b", &alpha, MONDAY + DAY);
+    assert_eq!(late, Err(Refusal::CodeExpired));
+    // Le refus fait à « a » n'a pas consommé la deuxième utilisation.
+    assert_eq!(redeem(&mut l, "b", &alpha, MONDAY).unwrap().0, 500);
+    assert_eq!(redeem(&mut l, "c", &alpha, MONDAY), Err(Refusal::CodeSpent));
+    let guess = redeem(&mut l, "c", "ADMIN", MONDAY);
+    assert_eq!(guess, Err(Refusal::UnknownCode));
+
+    let gone = l.make_code(Tier::Vip, 1, None, "perdu", MONDAY).unwrap();
+    let id = l
+        .codes()
+        .into_iter()
+        .find(|c| c.note == "perdu")
+        .unwrap()
+        .id;
+    l.revoke_code(&id, MONDAY).unwrap();
+    assert_eq!(
+        redeem(&mut l, "c", &gone, MONDAY),
+        Err(Refusal::CodeExpired)
+    );
+}
+
+#[test]
+fn the_admin_code_unlocks_everything() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", MONDAY);
+    let code = l.make_code(Tier::Admin, 1, None, "", MONDAY).unwrap();
+    assert_eq!(l.act("a", Action::Redeem(code), MONDAY).unwrap().balance, 0);
+    assert!(l.unlocked("a").all);
+    assert!(!l.unlocked("b").all);
+}
+
+#[test]
+fn everything_survives_a_restart_and_a_cut() {
+    let dir = Dir::new();
+    let code;
+    {
+        let mut l = dir.ledger();
+        open(&mut l, "a", MONDAY);
+        code = l.make_code(Tier::Alpha, 1, None, "", MONDAY).unwrap();
+        l.act("a", Action::Redeem(code.clone()), MONDAY).unwrap();
+        l.act("a", Action::Buy((1, 2)), MONDAY).unwrap();
+        talk(&mut l, &[("a", 1)], MONDAY, 11, false);
+        // Un deuxième registre ne peut pas écrire dans le même journal.
+        assert!(Ledger::open(&dir.journal(), Catalogue::default()).is_err());
+    }
+    // Le journal ne contient pas le code lui-même.
+    let text = std::fs::read_to_string(dir.journal()).unwrap();
+    assert!(!text.contains(&code) && !text.contains(&code.replace('-', "")));
+    // Coupure de courant au milieu d'une ligne.
+    std::fs::write(dir.journal(), text.clone() + r#"{"at":1,"eve"#).unwrap();
+    {
+        let mut l = dir.ledger();
+        assert_eq!(balance(&mut l, "a"), 410);
+        assert_eq!(l.unlocked("a").items, vec![(1, 2)]);
+        // Le gain du jour n'est pas versé une deuxième fois.
+        talk(&mut l, &[("a", 1)], MONDAY + 3600, 11, false);
+        assert_eq!(balance(&mut l, "a"), 410);
+        l.act("a", Action::First(First::Flame), MONDAY).unwrap();
+    }
+    assert_eq!(balance(&mut dir.ledger(), "a"), 430);
+    // Une ligne abîmée au milieu arrête tout, plutôt que de fausser un solde.
+    std::fs::write(dir.journal(), format!("abîmé\n{text}")).unwrap();
+    assert!(Ledger::open(&dir.journal(), Catalogue::default()).is_err());
+}
+
+struct Person {
+    cert: Vec<u8>,
+    key: Vec<u8>,
+}
+
+impl Person {
+    /// Même fabrication que l'identité de l'application.
+    fn new() -> Self {
+        let ck = rcgen::generate_simple_self_signed(vec!["zogmate".to_string()]).unwrap();
+        Self {
+            cert: ck.cert.der().to_vec(),
+            key: ck.signing_key.serialize_der(),
+        }
+    }
+    fn sign(&self, now: u64, action: Action) -> Request {
+        Request::sign(&self.cert, &self.key, now, action).unwrap()
+    }
+}
+
+fn service(dir: &Dir) -> (Service, Vec<u8>) {
+    let seal = Seal::load_or_generate(&dir.0).unwrap();
+    let public = seal.public();
+    // La clé reste la même d'un lancement à l'autre.
+    assert_eq!(Seal::load_or_generate(&dir.0).unwrap().public(), public);
+    (Service::new(dir.ledger(), seal, "cle".into()), public)
+}
+
+fn send(s: &Service, r: &Request, now: u64) -> (u16, serde_json::Value) {
+    s.ask(&serde_json::to_vec(r).unwrap(), HOME, now)
+}
+
+#[test]
+fn signed_requests_and_receipts() {
+    let dir = Dir::new();
+    let (s, public) = service(&dir);
+    let (tim, eve) = (Person::new(), Person::new());
+    let id = zogmate_proto::identity_of(&tim.cert);
+
+    let open = tim.sign(MONDAY, Action::Open);
+    let (status, answer) = send(&s, &open, MONDAY);
+    assert_eq!(status, 200, "{answer}");
+    let answer: Answer = serde_json::from_value(answer).unwrap();
+    let unlocked = answer.receipt.check(&public, &id).unwrap();
+    assert!(!unlocked.all && unlocked.items.is_empty());
+
+    // Le reçu ne vaut ni pour un autre, ni retouché, ni signé par un autre.
+    let other = zogmate_proto::identity_of(&eve.cert);
+    assert!(answer.receipt.check(&public, &other).is_none());
+    let mut forged = answer.receipt.clone();
+    forged.body = forged.body.replace("false", "true");
+    assert!(forged.check(&public, &id).is_none());
+    let elsewhere = Dir::new();
+    let fake = Seal::load_or_generate(&elsewhere.0).unwrap();
+    assert!(fake.receipt(&unlocked).check(&public, &id).is_none());
+
+    // Demande rejouée, trop vieille, retouchée, ou faite au nom d'un autre.
+    assert_eq!(send(&s, &open, MONDAY).1["error"], "replayed");
+    let (status, late) = send(&s, &tim.sign(MONDAY, Action::Open), MONDAY + 121);
+    assert_eq!((status, &late["time"]), (409, &(MONDAY + 121).into()));
+    let mut changed = tim.sign(MONDAY, Action::First(First::Flame));
+    changed.body = changed.body.replace("flame", "host");
+    assert_eq!(send(&s, &changed, MONDAY).0, 403);
+    let mut stolen = eve.sign(MONDAY, Action::Open);
+    stolen.cert = zogmate_registre::hex(&tim.cert);
+    assert_eq!(send(&s, &stolen, MONDAY).0, 403);
+    assert_eq!(s.ask(b"{}", HOME, MONDAY).0, 400);
+
+    // Sans avoir activé les points, rien n'est compté.
+    let first = eve.sign(MONDAY, Action::First(First::Flame));
+    assert_eq!(send(&s, &first, MONDAY).1["error"], "not_opened");
+}
+
+#[test]
+fn one_address_cannot_open_accounts_forever() {
+    let dir = Dir::new();
+    let (s, _) = service(&dir);
+    let open = |now| {
+        let request = Person::new().sign(now, Action::Open);
+        send(&s, &request, now).0
+    };
+    assert!((0..20).all(|_| open(MONDAY) == 200));
+    assert_eq!(open(MONDAY), 429);
+    assert_eq!(open(MONDAY + DAY), 200);
+}
+
+#[test]
+fn both_kinds_of_identity_can_sign() {
+    for alg in [
+        &rcgen::PKCS_ECDSA_P256_SHA256,
+        &rcgen::PKCS_ECDSA_P384_SHA384,
+    ] {
+        let key = rcgen::KeyPair::generate_for(alg).unwrap();
+        let names = vec!["zogmate-user".to_string()];
+        let cert = rcgen::CertificateParams::new(names)
+            .unwrap()
+            .self_signed(&key)
+            .unwrap();
+        let signed = Request::sign(cert.der(), &key.serialize_der(), MONDAY, Action::Open);
+        let checked = signed.unwrap().check().unwrap();
+        assert_eq!(checked.identity, zogmate_proto::identity_of(cert.der()));
+    }
+}

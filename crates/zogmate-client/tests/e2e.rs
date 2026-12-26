@@ -3883,6 +3883,47 @@ fn skins_are_shared() {
     worn(&carol, &[0, 0, 0, 250]);
 }
 
+/// La preuve de ce que quelqu'un a débloqué arrive chez les autres telle quelle,
+/// y compris chez ceux qui viennent plus tard.
+#[test]
+fn receipts_are_relayed() {
+    use zogmate_registre::signed::{Receipt, Seal, Unlocked};
+    let srv = server("recus", |_| {});
+    let seal = Seal::load_or_generate(&srv.dir).unwrap();
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let me = person(&bob, "Bob").identity;
+    let mine = Unlocked {
+        identity: me.clone(),
+        all: false,
+        items: vec![(2, 3)],
+    };
+    let checked = |c: &Client| {
+        let (me, key) = (me.clone(), seal.public());
+        hear(c, "preuve", move |m| match m {
+            ServerMsg::Receipts(l) => l.into_iter().find(|p| p.identity == me).map(|p| {
+                let (body, signature) = (p.body, p.signature);
+                Receipt { body, signature }.check(&key, &me)
+            }),
+            _ => None,
+        })
+    };
+    let tell = |body: String, signature: String| {
+        bob.s.msg(ClientMsg::SetReceipt { body, signature });
+    };
+    tell("{}".into(), "00".into());
+    refusal(&bob);
+    let receipt = seal.receipt(&mine);
+    tell(receipt.body, receipt.signature);
+    assert_eq!(checked(&alice), Some(mine.clone()));
+
+    drop((alice.s, bob.s));
+    std::thread::sleep(Duration::from_millis(300));
+    let srv = restart(srv);
+    let carol = join(&srv, "Carol");
+    assert_eq!(checked(&carol), Some(mine));
+}
+
 fn older(c: &Client, place: Option<u32>) -> (Vec<String>, bool) {
     hear(c, "messages plus anciens", |m| match m {
         ServerMsg::Older {

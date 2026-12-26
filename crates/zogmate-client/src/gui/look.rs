@@ -145,21 +145,35 @@ pub fn paint_flame(
 /// Ma flamme telle que l'atelier la montre : silhouette et visage, puis tenue.
 type Outfit = (u8, Vec<u8>);
 
+/// Ma flamme dans l'atelier, et la pièce qui marque un prix.
+struct Model<'a> {
+    nick: &'a str,
+    look: &'a Look,
+    key: &'a str,
+    coin: egui::TextureHandle,
+}
+
+/// Un numéro, son nom, sa rareté si c'est un objet, et son prix s'il reste à
+/// débloquer. « Rien » n'a pas de rareté connue, mais garde la hauteur de ses voisins.
+type Choice = (u8, &'static str, Option<u8>, Option<u32>);
+
 /// Une rangée de ma flamme à essayer, une par choix. Celle qu'on survole parle.
 fn pick_flame(
     ui: &mut egui::Ui,
-    nick: &str,
-    look: &Look,
-    key: &str,
-    choices: impl Iterator<Item = (u8, &'static str)>,
+    me: &Model,
+    choices: impl Iterator<Item = Choice>,
     current: u8,
     make: impl Fn(u8) -> Outfit,
 ) -> Option<u8> {
     let p = theme::pal();
     let mut picked = None;
     ui.horizontal_wrapped(|ui| {
-        for (n, name) in choices {
-            let (rect, r) = ui.allocate_exact_size(egui::vec2(88.0, 104.0), egui::Sense::click());
+        for (n, name, level, price) in choices {
+            let rare = level.and_then(slots::rarity);
+            // La rareté prend une ligne de plus.
+            let foot = if level.is_some() { 16.0 } else { 0.0 };
+            let size = egui::vec2(88.0, 104.0 + foot);
+            let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
             if !ui.is_rect_visible(rect) {
                 continue;
             }
@@ -172,8 +186,8 @@ fn pick_flame(
             }
             let (shape, skin) = make(n);
             let face = Face {
-                look: Some(look),
-                key,
+                look: Some(me.look),
+                key: me.key,
                 shape,
                 skin: &skin,
                 ..Default::default()
@@ -183,18 +197,33 @@ fn pick_flame(
             } else {
                 (Mood::Calm, 0.0)
             };
-            let at = rect.center() - egui::vec2(0.0, 6.0);
-            paint_flame(ui, at, 28.0, nick, face, mood, level);
+            let at = rect.center() - egui::vec2(0.0, 6.0 + foot / 2.0);
+            paint_flame(ui, at, 28.0, me.nick, face, mood, level);
             let ink = if on { p.strong } else { p.text };
             let font = egui::FontId::proportional(12.5);
             let name = tr(name);
             let mut job = egui::text::LayoutJob::simple_singleline(name.into(), font, ink);
             job.wrap = egui::text::TextWrapping::truncate_at_width(82.0);
             let text = ui.painter().layout_job(job);
-            let at = rect.center_bottom() - egui::vec2(text.size().x / 2.0, 21.0);
+            let at = rect.center_bottom() - egui::vec2(text.size().x / 2.0, 21.0 + foot);
             ui.painter().galley(at, text, ink);
+            if let Some(price) = price {
+                let corner = rect.right_top() + egui::vec2(-5.0, 5.0);
+                super::sparks::paint_price(ui, &me.coin, corner, price);
+            }
+            if let Some((label, color)) = rare {
+                let color = egui::Color32::from_hex(color).unwrap_or(ink);
+                let color = theme::mix(color, p.strong, if p.dark { 0.15 } else { 0.4 });
+                let at = rect.center_bottom() - egui::vec2(0.0, 7.0);
+                let font = egui::FontId::proportional(11.5);
+                (ui.painter()).text(at, egui::Align2::CENTER_BOTTOM, tr(label), font, color);
+            }
             r.widget_info(|| {
-                egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, name)
+                let mut said = name.to_owned();
+                if let Some((label, _)) = rare {
+                    said = format!("{name}, {}", tr(label));
+                }
+                egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, said)
             });
             if r.clicked() {
                 picked = Some(n);
@@ -236,7 +265,7 @@ fn nothing(slot: usize) -> &'static str {
 }
 
 /// `skin` avec cet objet dans cette famille.
-fn wearing(skin: &[u8], slot: usize, item: u8) -> Vec<u8> {
+pub fn wearing(skin: &[u8], slot: usize, item: u8) -> Vec<u8> {
     let mut skin = skin.to_vec();
     skin.resize(skin.len().max(slot + 1), 0);
     skin[slot] = item;
@@ -244,7 +273,7 @@ fn wearing(skin: &[u8], slot: usize, item: u8) -> Vec<u8> {
 }
 
 /// Une tenue au hasard : toujours un visage, pas toujours un accessoire.
-fn surprise() -> Outfit {
+fn surprise(mine: impl Fn(usize, u8) -> bool) -> Outfit {
     let mut dice = [0u8; 2 + 2 * slots::SLOTS.len()];
     let _ = getrandom::fill(&mut dice);
     let one = |throw: u8, n: u8| throw % n.max(1) + 1;
@@ -256,7 +285,7 @@ fn surprise() -> Outfit {
     for (slot, throws) in dice[2..].as_chunks::<2>().0.iter().enumerate() {
         let item = one(throws[0], slots::count(slot));
         // Trois objets portés en moyenne : au-delà, la flamme disparaît dessous.
-        if slots::offered(slot, item) && throws[1] % 8 < 3 {
+        if slots::offered(slot, item) && mine(slot, item) && throws[1] % 8 < 3 {
             skin = wearing(&skin, slot, item);
         }
     }
@@ -523,14 +552,16 @@ impl App {
         let key = self.my_identity.clone();
         let before: Outfit = (self.settings.shape, self.settings.skin.clone());
         let mut now = before.clone();
+        let mut trying = self.sparks.trying;
         ui.horizontal(|ui| {
             let size = egui::vec2(170.0, 176.0);
             let (rect, r) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let shown = trying.map(|(slot, item)| wearing(&now.1, slot, item));
             let face = Face {
                 look: Some(&look),
                 key: &key,
                 shape: now.0,
-                skin: &now.1,
+                skin: shown.as_deref().unwrap_or(&now.1),
                 ..Default::default()
             };
             // Survolée, elle parle : on voit l'accessoire bouger avec elle.
@@ -545,15 +576,21 @@ impl App {
             ui.vertical(|ui| {
                 ui.add_space(56.0);
                 if form::Btn::plain(tr("Au hasard")).show(ui) {
-                    now = surprise();
+                    now = surprise(|slot, item| self.owns(slot, item));
+                    trying = None;
                 }
                 ui.add_space(4.0);
                 let bare = now.1.is_empty();
                 if (form::Btn::quiet(tr("Tout enlever")).enabled(!bare)).show(ui) {
                     now.1.clear();
+                    trying = None;
                 }
             });
         });
+        self.ui_buy(ui);
+        // La barre a pu l'enlever.
+        trying = trying.and(self.sparks.trying);
+        let picked = self.sparks.trying;
         let id = egui::Id::new("atelier-page");
         let mut page = ui.data(|d| d.get_temp(id)).unwrap_or(0_usize);
         ui.horizontal_wrapped(|ui| {
@@ -581,20 +618,26 @@ impl App {
         };
         let join = zogmate_proto::join_shape;
         let skin = now.1.clone();
-        let key = key.as_str();
+        let me = Model {
+            nick: &nick,
+            look: &look,
+            key: &key,
+            coin: self.coin(),
+        };
         match PAGES[page.min(PAGES.len() - 1)].0 {
             Page::Shape => {
-                let all = (1..=zogmate_proto::SHAPES).map(|n| (n, flame::shape_name(n)));
+                let all =
+                    (1..=zogmate_proto::SHAPES).map(|n| (n, flame::shape_name(n), None, None));
                 let make = |n| (join(n, mine), skin.clone());
-                if let Some(n) = pick_flame(ui, &nick, &look, key, all, own, make) {
+                if let Some(n) = pick_flame(ui, &me, all, own, make) {
                     now.0 = join(n, face);
                 }
             }
             Page::Face => {
-                let all = (1..=zogmate_proto::FACES).map(|n| (n, flame::face_name(n)));
+                let all = (1..=zogmate_proto::FACES).map(|n| (n, flame::face_name(n), None, None));
                 let bare = wearing(&wearing(&skin, slots::EYES, 0), slots::MOUTH, 0);
                 let make = |n| (join(own, n), bare.clone());
-                if let Some(n) = pick_flame(ui, &nick, &look, key, all, mine, make) {
+                if let Some(n) = pick_flame(ui, &me, all, mine, make) {
                     // Un visage entier remplace les yeux et la bouche choisis à part.
                     now = (join(shape, n), bare.clone());
                 }
@@ -602,11 +645,25 @@ impl App {
             Page::Slot(slot) => {
                 let worn = skin.get(slot).copied().unwrap_or(0);
                 let items = (1..=slots::count(slot)).filter(|n| slots::offered(slot, *n));
-                let items = items.map(|n| (n, skin::item_name(slot, n)));
-                let all = std::iter::once((0, nothing(slot))).chain(items);
+                let price = |n| {
+                    let level = slots::level(slot, n).filter(|_| !self.owns(slot, n));
+                    level.and_then(zogmate_registre::rules::price)
+                };
+                // Du plus commun au plus rare.
+                let mut items: Vec<u8> = items.collect();
+                items.sort_by_key(|n| slots::level(slot, *n));
+                let items = (items.into_iter())
+                    .map(|n| (n, skin::item_name(slot, n), slots::level(slot, n), price(n)));
+                let all = std::iter::once((0, nothing(slot), Some(u8::MAX), None)).chain(items);
                 let make = |n| (now.0, wearing(&skin, slot, n));
-                if let Some(n) = pick_flame(ui, &nick, &look, key, all, worn, make) {
-                    now.1 = wearing(&skin, slot, n);
+                let worn = trying.filter(|t| t.0 == slot).map_or(worn, |t| t.1);
+                if let Some(n) = pick_flame(ui, &me, all, worn, make) {
+                    if price(n).is_some() {
+                        trying = Some((slot, n));
+                    } else {
+                        trying = None;
+                        now.1 = wearing(&skin, slot, n);
+                    }
                 }
             }
         }
@@ -615,6 +672,10 @@ impl App {
                 ui,
                 tr("Ce serveur est trop ancien pour montrer ta tenue aux autres."),
             );
+        }
+        if trying != picked {
+            self.sparks.message = None;
+            self.sparks.trying = trying;
         }
         if now == before {
             return false;
@@ -659,8 +720,9 @@ impl App {
         let skin = &self.settings.skin;
         // Une tenue jamais choisie ici n'efface pas celle d'un autre appareil.
         let known = self.view.as_ref().filter(|v| v.has_skins);
-        let known = known.map(|v| v.skin(&self.my_identity));
-        if known.is_some_and(|k| k != skin) && self.settings.skin_set {
+        let known = known.map(|v| v.sent_skins.get(&self.my_identity));
+        if known.is_some_and(|k| k.map_or(&[][..], Vec::as_slice) != skin) && self.settings.skin_set
+        {
             self.send(ClientMsg::SetSkin(skin.clone()));
         }
         let Some(looks) = self.view.as_ref().and_then(|v| v.looks.as_ref()) else {
