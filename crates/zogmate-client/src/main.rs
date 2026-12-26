@@ -3842,9 +3842,7 @@ impl App {
                             }));
                         }
                         if c.id != v.me {
-                            r.context_menu(|ui| {
-                                user_menu(ui, v, c, &self.controls, &friends, &mut actions)
-                            });
+                            user_menu(&r, v, c, &self.controls, &friends, &mut actions);
                         }
                     }
                 }
@@ -5932,7 +5930,21 @@ fn can_muzzle(v: &ServerView, c: &ClientInfo) -> bool {
 }
 
 /// Menu contextuel d'un utilisateur (arbre des canaux et liste des membres).
+/// Un clic dedans ne le ferme pas : on y règle un volume. Chaque ligne s'en charge.
 fn user_menu(
+    row: &egui::Response,
+    v: &ServerView,
+    c: &ClientInfo,
+    controls: &Controls,
+    friends: &HashSet<String>,
+    actions: &mut Vec<Action>,
+) {
+    egui::Popup::context_menu(row)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| user_items(ui, v, c, controls, friends, actions));
+}
+
+fn user_items(
     ui: &mut egui::Ui,
     v: &ServerView,
     c: &ClientInfo,
@@ -5951,9 +5963,7 @@ fn user_menu(
     ui.separator();
     if v.address == trial::ADDRESS {
         // Personne à qui écrire : seul le volume a un effet.
-        if let Some(vol) = profile::volume_slider(ui, controls.user_volume(c.id), 110.0) {
-            controls.set_user_volume(c.id, vol);
-        }
+        profile::volume_row(ui, controls, c.id, None, 110.0);
         return;
     }
     if v.may(rights::PRIVATE) && icons::item(ui, icons::MAIL, tr("Message privé")).clicked() {
@@ -6042,10 +6052,7 @@ fn user_menu(
         actions.push(Action::AddFriend(c.id));
         ui.close();
     }
-    if let Some(vol) = profile::volume_slider(ui, controls.user_volume(c.id), 110.0) {
-        controls.set_user_volume(c.id, vol);
-        ui.data_mut(|d| d.insert_temp(profile::volume_note(), (c.identity.clone(), vol)));
-    }
+    profile::volume_row(ui, controls, c.id, Some(&c.identity), 110.0);
     channel_menu(ui, v, c, actions);
     let muzzle = can_muzzle(v, c);
     if can_move(v, c) || can_kick(v, c) || can_ban(v, c) || muzzle {

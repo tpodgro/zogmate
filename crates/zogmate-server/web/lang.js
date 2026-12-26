@@ -271,6 +271,7 @@ const EN = new Map([
   ["Demande d'ami envoyée", "Friend request sent"],
   ["Ajouter en ami", "Add as a friend"],
   ["Son volume, pour toi seulement", "Their volume, for you only"],
+  ["Couper pour toi seulement", "Mute for you only"],
   ["Poke", "Poke"],
   ["Déplacer vers", "Move to"],
   ["Rôle", "Role"],

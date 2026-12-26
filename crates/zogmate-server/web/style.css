@@ -459,7 +459,8 @@ html.phone .clip-stage { height: clamp(140px, 30vh, 320px); } html.phone .clip-r
 .menu button.danger { color: var(--red); } .menu button.danger:hover { background: var(--red-solid); color: var(--red); }
 .menu hr { height: 8px; border: 0; margin: 0; }
 .menu .slider { display: flex; align-items: center; gap: 8px; padding: 4px 11px; font-size: 13px; }
-.menu .slider input { flex: 1; min-width: 0; }
+.menu .slider input { flex: 1; min-width: 0; } .menu .slider .small { width: 42px; text-align: right; }
+.menu .slider button, .profile .slider button { display: grid; place-items: center; width: 32px; height: 32px; min-height: 0; padding: 0; margin: -4px 0 -4px -8px; color: var(--dim); } .slider button.off, .slider button.off:hover, .slider button.off > .ic:first-child { color: var(--red); }
 .modal { position: fixed; inset: 0; background: var(--veil); display: grid; place-items: center; z-index: 30; }
 .modal .card { width: min(460px, 94vw); max-height: 86vh; overflow: auto; animation: opens .18s cubic-bezier(.3, 1.5, .5, 1); }
 .modal { animation: veil .18s ease-out; } @keyframes veil { from { background: transparent; } }
@@ -719,7 +720,7 @@ html.phone .menu:not(.picker)::before, html.phone #people::before { content: "";
 html.phone .menu.picker { box-shadow: 0 -10px 40px #000a; }
 html.phone .menu button { padding: 13px 12px; font-size: 15.5px; }
 html.phone .menu .slider { flex-direction: row; padding: 10px 12px; color: var(--text); } html.phone .slider-name { width: 128px; } html.phone .menu .slider .small { width: 42px; text-align: right; }
-html.phone .menu .slider input { height: 28px; }
+html.phone .menu .slider input { height: 28px; } html.phone .menu .slider button { width: 44px; height: 44px; padding: 0; }
 html.phone #people-tabs button { flex: 1; min-height: 42px; } html.phone .person { height: 52px; }
 html.phone #scrim { display: block; position: fixed; inset: 0; z-index: 27; }
 html.phone .sheet-me { padding: 6px 10px 10px; } html.phone .menu .sheet-me { gap: 12px; }

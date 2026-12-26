@@ -93,7 +93,7 @@ const S = {
   // Messages plus anciens à charger (`more`), par discussion ; recherche en cours.
   older: new Map(), canSearch: false, find: { text: '', here: false, sent: null, results: [], more: false },
   settings: Object.assign({ mode: 'vad', threshold: -45, pttKey: 'F9', volume: 100, voices: 100, shareVolume: 100, shareHeight: 1080, shareFps: 15, sounds: true, pokes: true, theme: 'zogmate' }, store.get('settings', {})),
-  friends: store.get('friends', {}), userVolume: store.get('userVolume', {}),
+  friends: store.get('friends', {}), userVolume: store.get('userVolume', {}), mutedVolume: store.get('mutedVolume', {}),
   // Panneau de droite : 'chat', 'members', 'info', ou fermé. Au téléphone, `peopleOver`.
   panel: store.get('panel', innerWidth > 900 ? 'chat' : ''), sideInfo: false, peopleTab: 'members',
   // Lieux choisis pour les canaux et silhouettes choisies (`null` : serveur d'avant la 0.23), force de chaque voix.
@@ -1631,11 +1631,36 @@ function channelMenu(c, ev) {
   });
 }
 
-function setUserVolume(u, volume) {
+// `before` : le volume à lui rendre, quand on coupe quelqu'un d'un clic.
+function setUserVolume(u, volume, before = 0) {
   if (volume === 100) delete S.userVolume[u.identity]; else S.userVolume[u.identity] = volume;
-  store.set('userVolume', S.userVolume);
+  if (before) S.mutedVolume[u.identity] = before; else delete S.mutedVolume[u.identity];
+  store.set('userVolume', S.userVolume); store.set('mutedVolume', S.mutedVolume);
   const p = peers.get(u.id);
   if (p) p.gain.gain.value = peerGain(u.id);
+}
+// Volume d'une personne : l'icône la coupe ou la rétablit, le curseur la règle.
+function volumeRow(u) {
+  const row = el('div', 'slider'), mute = el('button', 'ghost sq'), vol = el('input'), shown = el('span', 'muted small');
+  const volume = () => S.userVolume[u.identity] ?? 100;
+  const draw = () => {
+    const on = volume() > 0;
+    vol.value = volume(); shown.textContent = volume() + ' %';
+    setIcon(mute, on ? 'volume' : 'volumeOff', 17);
+    mute.classList.toggle('off', !on);
+    mute.title = on ? tr('Couper pour toi seulement') : tr('Réactiver le son');
+  };
+  vol.type = 'range'; vol.min = 0; vol.max = 200;
+  vol.title = tr('Son volume, pour toi seulement');
+  vol.oninput = () => { setUserVolume(u, +vol.value); draw(); };
+  mute.onclick = (e) => {
+    e.stopPropagation();
+    if (volume() > 0) setUserVolume(u, 0, volume()); else setUserVolume(u, S.mutedVolume[u.identity] || 100);
+    draw();
+  };
+  draw();
+  row.append(mute, vol, shown);
+  return row;
 }
 // Ce que l'administrateur d'un canal peut faire de ceux qui y sont.
 function channelItems(m, u) {
@@ -1672,13 +1697,7 @@ function userMenu(u, ev) {
     if (S.friends[u.identity]) m.item(tr('Retirer des amis'), () => removeFriend(u.identity), { icon: 'heart' });
     else if (S.sentRequests.has(u.id)) m.item(tr("Demande d'ami envoyée"), () => {}, { disabled: true, icon: 'check' });
     else m.item(tr('Ajouter en ami'), () => askFriend(u), { icon: 'personAdd' });
-    const row = el('div', 'slider');
-    const vol = el('input');
-    vol.type = 'range'; vol.min = 0; vol.max = 200; vol.value = S.userVolume[u.identity] ?? 100;
-    vol.oninput = () => setUserVolume(u, +vol.value);
-    row.title = tr('Son volume, pour toi seulement');
-    row.append(icon('volume', 17), vol);
-    m.node(row);
+    m.node(volumeRow(u));
     if (S.perms.poke) m.item(tr('Poke'), () => pokeDialog(u), { icon: 'poke', disabled: !!noPoke(u) }).title = noPoke(u);
     if (canMove(u) || canKick(u) || canBan(u) || canMuzzle(u)) m.sep();
     if (canMove(u)) {
@@ -5378,14 +5397,8 @@ function profileView(identity, fallback) {
     b.onclick = () => { closeCard(); openSettings('profile'); };
     row.append(b);
   } else {
-    const vol = el('input'), slide = el('div', 'slider'), shown = el('span', 'muted small');
-    vol.type = 'range'; vol.min = 0; vol.max = 200; vol.value = S.userVolume[identity] ?? 100;
-    const label = () => { shown.textContent = vol.value + ' %'; };
-    vol.oninput = () => { setUserVolume(u, +vol.value); label(); };
+    const slide = volumeRow(u), vol = slide.querySelector('input');
     vol.onchange = () => vol.blur();
-    label();
-    slide.title = tr('Son volume, pour toi seulement');
-    slide.append(icon('volume', 17), vol, shown);
     body.append(slide);
     const talk = el('button', 'primary with-icon'); talk.append(icon('mail', 16), tr('Message'));
     talk.onclick = () => { closeCard(); openDm(u.id); };

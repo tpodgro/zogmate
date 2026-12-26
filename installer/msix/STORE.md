@@ -124,7 +124,7 @@ honnêtement :
 > STREAMS: with several streams on screen, you only hear the one you picked. Games in exclusive full screen can be shared.
 > WHISPERS: one key for each person, as many as you like, and the overlay shows who whispers to you.
 > CHAT: right click to copy and paste. One click on a friend opens your private conversation.
-> THE APP: closing the window keeps Zogmate next to the clock. Muted flames wear a bandage, and idle ones fall asleep.
+> THE APP: closing the window keeps Zogmate next to the clock. Muted flames wear a bandage, and idle ones fall asleep. One click on the volume icon mutes someone, just for you.
 
 **Product features**
 
@@ -192,7 +192,7 @@ open source, team chat
 > LES STREAMS : avec plusieurs streams à l'écran, tu n'entends que celui que tu as choisi. Les jeux en plein écran exclusif peuvent être partagés.
 > LES CHUCHOTEMENTS : une touche par personne, autant que tu veux, et l'overlay montre qui te chuchote.
 > LE TCHAT : clic droit pour copier et coller. Un clic sur un ami ouvre votre conversation privée.
-> L'APPLICATION : fermer la fenêtre garde Zogmate près de l'horloge. Les flammes au micro coupé portent un pansement, et les inactives s'endorment.
+> L'APPLICATION : fermer la fenêtre garde Zogmate près de l'horloge. Les flammes au micro coupé portent un pansement, et les inactives s'endorment. Un clic sur l'icône volume coupe quelqu'un, pour toi seulement.
 
 **Fonctionnalités**
 

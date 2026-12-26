@@ -188,6 +188,8 @@ pub struct Controls {
     pub input_level_db: AtomicI32,
     /// Volume par utilisateur (1.0 par défaut, 0.0 = muet localement).
     pub user_volume: Mutex<HashMap<ClientId, f32>>,
+    /// Volume à rendre à ceux que j'ai coupés d'un clic.
+    pub muted_volume: Mutex<HashMap<ClientId, f32>>,
     /// Volume du son de chaque partage d'écran regardé (1.0 par défaut).
     pub share_volume: Mutex<HashMap<ClientId, f32>>,
     /// Partages qu'on entend : les autres se taisent, même regardés.
@@ -267,6 +269,7 @@ impl Controls {
             blocked: Mutex::default(),
             input_level_db: AtomicI32::new(-90),
             user_volume: Mutex::new(HashMap::new()),
+            muted_volume: Mutex::default(),
             share_volume: Mutex::new(HashMap::new()),
             heard_shares: Mutex::default(),
             share_sound: Mutex::new(HashSet::new()),
@@ -454,6 +457,26 @@ impl Controls {
     pub fn set_user_volume(&self, id: ClientId, volume: f32) {
         if let Ok(mut v) = self.user_volume.lock() {
             v.insert(id, volume);
+        }
+        // Réglé à la main : il n'y a plus rien à rendre.
+        if let Ok(mut m) = self.muted_volume.lock() {
+            m.remove(&id);
+        }
+    }
+    /// Volume que cette personne retrouvera, si je l'ai coupée d'un clic.
+    pub fn muted_volume(&self, id: ClientId) -> Option<f32> {
+        self.muted_volume.lock().ok()?.get(&id).copied()
+    }
+    /// Coupe cette personne pour moi seul, ou lui rend le volume qu'elle avait.
+    pub fn toggle_user_mute(&self, id: ClientId) {
+        let now = self.user_volume(id);
+        if now > 0.0 {
+            self.set_user_volume(id, 0.0);
+            if let Ok(mut m) = self.muted_volume.lock() {
+                m.insert(id, now);
+            }
+        } else {
+            self.set_user_volume(id, self.muted_volume(id).unwrap_or(1.0));
         }
     }
     pub fn voice_volume(&self) -> f32 {

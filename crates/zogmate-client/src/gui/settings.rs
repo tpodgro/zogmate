@@ -228,6 +228,8 @@ pub struct Settings {
     /// Volume choisi pour chaque personne et pour son partage d'écran, par
     /// identité (seulement ce qui diffère de 100 %).
     pub user_volumes: BTreeMap<String, f32>,
+    /// Volume à rendre à ceux qui ont été coupés d'un clic.
+    pub muted_volumes: BTreeMap<String, f32>,
     pub share_volumes: BTreeMap<String, f32>,
     /// Le panneau de droite montre la description du canal, pas les membres.
     /// Onglet du panneau de droite : 0 tchat, 1 membres, 2 infos.
@@ -376,6 +378,7 @@ impl Default for Settings {
             overlay: Default::default(),
             obs: Default::default(),
             user_volumes: BTreeMap::new(),
+            muted_volumes: BTreeMap::new(),
             share_volumes: BTreeMap::new(),
             side_tab: 0,
             lobby_place: 0,
@@ -566,6 +569,7 @@ impl Settings {
         s.overlay = d.overlay;
         s.obs = d.obs;
         s.user_volumes = d.user_volumes;
+        s.muted_volumes = d.muted_volumes;
         s.share_volumes = d.share_volumes;
         s.stage_layout = d.stage_layout;
         s.stage_rect = d.stage_rect;
@@ -622,6 +626,7 @@ impl Settings {
         r.overlay = self.overlay.clone();
         r.obs = self.obs.clone();
         r.user_volumes = self.user_volumes.clone();
+        r.muted_volumes = self.muted_volumes.clone();
         r.share_volumes = self.share_volumes.clone();
         r.stage_layout = self.stage_layout;
         r.stage_rect = self.stage_rect;
