@@ -12,11 +12,12 @@ const CLIP_MAX = 200 << 20, CLIP_RUN = 96 << 20; // mémoire, en tout et sans im
 const CLIP_RATE = 48000, CLIP_CLOCK = 90000;
 const canClip = 'VideoEncoder' in window && 'AudioEncoder' in window;
 
-const tape = { shots: [], bytes: 0, sound: [], lost: false, whispered: -1e9, busy: false };
-function clipReset() { Object.assign(tape, { shots: [], bytes: 0, sound: [], lost: false, whispered: -1e9 }); }
+// Chaque partage à l'écran a sa bande, vidée avec lui.
+const newTape = () => ({ shots: [], bytes: 0, sound: [], lost: false, whispered: -1e9 });
+let clipBusy = false;
 
 // Une image reçue : { data } en H.264, sinon { rects } en JPEG.
-function clipSee(shot) {
+function clipSee(tape, shot) {
   if (!canClip) return;
   if (shot.key) tape.lost = false; else if (!tape.shots.length) return;
   shot.at = performance.now();
@@ -32,24 +33,25 @@ function clipSee(shot) {
       if (tape.bytes > CLIP_RUN) { tape.shots = []; tape.bytes = 0; tape.lost = true; }
       return;
     }
-    if (tape.bytes <= CLIP_MAX && tape.shots[next].at > start) return;
+    if (tape.bytes <= CLIP_MAX / Math.max(1, S.wall.length) && tape.shots[next].at > start) return;
     for (const old of tape.shots.splice(0, next)) tape.bytes -= old.size;
   }
 }
 // Une trame de son : celui du partage, ou la voix de la personne qui partage, sauf
 // ce qu'elle me chuchote.
 function clipHear(id, pcm, shared) {
-  if (!canClip || !tape.shots.length || id !== (shared ? 's' + S.watching : S.watching)) return;
+  const tape = canClip && tiles.get(shared ? +id.slice(1) : id)?.tape;
+  if (!tape || !tape.shots.length) return;
   const at = performance.now();
   if (!shared && at - tape.whispered < 500) return;
   tape.sound.push({ at, shared, pcm: Int16Array.from(pcm, (v) => Math.max(-1, Math.min(1, v)) * 32767) });
   const start = at - CLIP_WHOLE - CLIP_EDGE;
   while (tape.sound.length && tape.sound[0].at < start) tape.sound.shift();
 }
-function clipWhisper(sender) { if (sender === S.watching) tape.whispered = performance.now(); }
+function clipWhisper(sender) { const tile = tiles.get(sender); if (tile) tile.tape.whispered = performance.now(); }
 
 // Tout ce qui est gardé, depuis une image complète si elle n'est pas trop loin.
-function clipCut() {
+function clipCut(tape) {
   if (tape.lost) throw new Error(tr('ce serveur est trop ancien pour faire des clips'));
   const { shots } = tape, end = performance.now();
   if (!shots.length) throw new Error(tr('ce partage vient de commencer, réessaie dans un instant'));
@@ -84,14 +86,16 @@ const MP4 = (() => {
 
   function videoEntry(film) {
     const { sps, pps } = film;
-    const setup = box('avcC', bytes(1, sps[1], sps[2], sps[3], 0xff, 0xe1), u16(sps.length), sps, bytes(1), u16(pps.length), pps);
+    // Le profil « High » dit aussi ses couleurs : une pour quatre pixels, sur 8 bits.
+    const more = sps[1] === 100 ? bytes(0xfd, 0xf8, 0xf8, 0) : bytes();
+    const setup = box('avcC', bytes(1, sps[1], sps[2], sps[3], 0xff, 0xe1), u16(sps.length), sps, bytes(1), u16(pps.length), pps, more);
     return box('avc1', new Uint8Array(6), u16(1), new Uint8Array(16), u16(film.width), u16(film.height), u32(0x480000), u32(0x480000), u32(0), u16(1), new Uint8Array(32), u16(24), u16(0xffff), setup);
   }
   function soundEntry(track) {
     const head = [new Uint8Array(6), u16(1), new Uint8Array(8), u16(2), u16(16), u32(0), u32(CLIP_RATE * 65536)];
     if (!track.aac) return box('Opus', ...head, box('dOps', bytes(0, 2), u16(312), u32(CLIP_RATE), u16(0), bytes(0)));
     const setup = track.setup || bytes(0x11, 0x90), tag = (id, ...p) => { const b = join(p); return join([bytes(id, b.length), b]); };
-    const decoder = tag(4, bytes(0x40, 0x15, 0, 0, 0), u32(160000), u32(160000), tag(5, setup));
+    const decoder = tag(4, bytes(0x40, 0x15, 0, 0, 0), u32(128000), u32(128000), tag(5, setup));
     return box('mp4a', ...head, box('esds', u32(0), tag(3, u16(2), bytes(0), decoder, tag(6, bytes(2)))));
   }
   function trackBox(id, t) {
@@ -214,10 +218,25 @@ function clipEye() {
   return { sheet, see, ready, close };
 }
 
+// Taille d'un clip encodé à nouveau : le 1080p au plus.
+function clipRoom([w, h]) {
+  const scale = Math.min(1, 1920 / w, 1920 / h);
+  return [Math.max(16, (w * scale) & ~1), Math.max(16, (h * scale) & ~1)];
+}
+// Images par seconde, en moyenne.
+const clipFps = (cut) => Math.max(1, Math.round(cut.shots.filter((s) => s.at >= cut.start).length * 1000 / Math.max(100, cut.end - cut.start)));
+// Même débit que l'application (`h264.rs`) : 3 Mbit/s au plus en 1080p à 30 images.
+const clipBitrate = (w, h, fps) => Math.round(Math.max(8e5, w * h * 30 * (fps / 30) ** 0.4 * 0.048));
+// Vrai si ces images, telles quelles, ne pèsent pas plus qu'encodées à nouveau. Un
+// direct est encodé vite, donc lourd : 30 secondes de jeu font 30 Mo.
+function clipLight(cut, film) {
+  const bits = film.samples.reduce((n, s) => n + s.data.length * 8, 0);
+  return bits <= clipBitrate(...clipRoom([film.width, film.height]), clipFps(cut)) * (cut.end - cut.start) / 1000;
+}
+
 // Redessine l'extrait, webcam dans le coin, et l'encode à nouveau.
 async function clipRedraw(cut) {
-  const [sw, sh] = cut.shots[0].pane || [cut.shots[0].width, cut.shots[0].height];
-  const scale = Math.min(1, 1920 / sw, 1920 / sh), W = Math.max(16, (sw * scale) & ~1), H = Math.max(16, (sh * scale) & ~1);
+  const [W, H] = clipRoom(cut.shots[0].pane || [cut.shots[0].width, cut.shots[0].height]), fps = clipFps(cut);
   const canvas = new OffscreenCanvas(W, H), ctx = canvas.getContext('2d', { alpha: false });
   const eye = clipEye();
   const film = { width: W, height: H, sps: null, pps: null, samples: [] };
@@ -232,9 +251,10 @@ async function clipRedraw(cut) {
     },
     error: (e) => { failed = e; },
   });
-  const config = { width: W, height: H, bitrate: Math.max(1.5e6, Math.min(8e6, W * H * 3)), framerate: 30, latencyMode: 'realtime', avc: { format: 'annexb' } };
+  const config = { width: W, height: H, bitrate: clipBitrate(W, H, fps), framerate: fps, latencyMode: 'realtime', avc: { format: 'annexb' } };
   let codec = null;
-  for (const c of ['avc1.42e028', 'avc1.42e033', 'avc1.42e01f']) {
+  // Le profil « High » d'abord : la même image pèse un sixième de moins.
+  for (const c of ['avc1.64002a', 'avc1.42e02a', 'avc1.42e033', 'avc1.42e01f']) {
     const able = await VideoEncoder.isConfigSupported({ ...config, codec: c }).catch(() => ({}));
     if (able.supported) { codec = c; break; }
   }
@@ -292,7 +312,7 @@ async function clipSound(cut) {
   const sides = clipMix(cut);
   if (!sides) return null;
   const frames = sides[0].length;
-  const config = { sampleRate: CLIP_RATE, numberOfChannels: 2, bitrate: 160000 };
+  const config = { sampleRate: CLIP_RATE, numberOfChannels: 2, bitrate: 128000 };
   // L'AAC se lit partout ; Firefox et Chrome sous Linux n'écrivent que de l'Opus.
   const aac = (await AudioEncoder.isConfigSupported({ ...config, codec: 'mp4a.40.2' }).catch(() => ({}))).supported === true;
   const track = { aac, setup: null, samples: [], long: aac ? 1024 : 960 };
@@ -377,12 +397,12 @@ function clipPlayer(cut, screen, range) {
 }
 
 async function makeClip() {
-  if (tape.busy || !S.watching) return;
+  if (clipBusy || !S.watching) return;
   const sharer = S.watching, who = S.clients.get(sharer), name = who ? who.nickname : '', button = $('viewer-clip');
-  tape.busy = true;
+  clipBusy = true;
   button.classList.add('on');
   try {
-    const cut = clipCut();
+    const cut = clipCut(tiles.get(sharer).tape);
     // La fenêtre ne se verrait pas par-dessus une image en plein écran.
     if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
     clipHushed = sharer;
@@ -395,7 +415,7 @@ async function makeClip() {
     store.set('settings', S.settings);
     const part = clipTrim(cut, pick.from, pick.to);
     let film = clipCopy(part);
-    if (!film) { toast(tr('Clip en préparation…')); film = await clipRedraw(part); }
+    if (!film || !clipLight(part, film)) { toast(tr('Clip en préparation…')); film = await clipRedraw(part); }
     const blob = MP4.file(film, await clipSound(part), part.end - part.start);
     const d = new Date(), two = (n) => String(n).padStart(2, '0');
     const when = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}h${two(d.getMinutes())}m${two(d.getSeconds())}`;
@@ -407,7 +427,7 @@ async function makeClip() {
   } finally {
     clipHushed = 0;
     applyVolumes();
-    tape.busy = false;
+    clipBusy = false;
     button.classList.remove('on');
   }
 }

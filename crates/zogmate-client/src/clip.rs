@@ -35,7 +35,10 @@ const MAX_RUN: usize = 96 << 20;
 /// Unités de temps par seconde dans le fichier.
 const CLOCK: u64 = 90_000;
 const RATE: u32 = 48_000;
-const SOUND_BITRATE: u32 = 160_000;
+const SOUND_BITRATE: u32 = 128_000;
+/// Encodé à nouveau, un clip ne dépasse pas le 1080p : plus grand, il pèserait bien
+/// plus pour peu.
+const LONGEST: usize = 1920;
 /// Écart à partir duquel le son est recalé sur l'horloge.
 const DRIFT: i64 = RATE as i64 / 5;
 
@@ -254,8 +257,8 @@ impl Cut {
     /// l'interface.
     pub fn save(&self, path: &Path) -> Result<()> {
         let picture = match self.copy()? {
-            Some(picture) => picture,
-            None => self.redraw()?,
+            Some(picture) if self.light(&picture) => picture,
+            _ => self.redraw()?,
         };
         let sound = self.sound()?;
         if let Some(dir) = path.parent() {
@@ -268,6 +271,21 @@ impl Cut {
             let _ = std::fs::remove_file(&part);
         }
         written.context("écriture du clip")
+    }
+
+    /// Images par seconde, en moyenne.
+    fn fps(&self) -> u32 {
+        let shots = self.shots.iter().filter(|s| s.at >= self.start).count();
+        (shots as f64 / self.seconds().max(0.1)).round() as u32
+    }
+
+    /// Vrai si ces images, telles quelles, ne pèsent pas plus qu'encodées à nouveau.
+    /// Un direct est encodé vite, donc lourd : 30 secondes de jeu font 30 Mo.
+    fn light(&self, picture: &Picture) -> bool {
+        let (w, h) = Canvas::room([picture.size.0 as usize, picture.size.1 as usize]);
+        let bits: usize = picture.samples.iter().map(|(_, s, _)| s.len() * 8).sum();
+        let most = h264::saved_bitrate(w, h, self.fps()) as f64 * self.seconds();
+        bits as f64 <= most
     }
 
     fn ticks(&self, at: Instant) -> u64 {
@@ -365,18 +383,31 @@ impl Cut {
         let mut reader = None;
         let mut view = ScreenView::default();
         let mut canvas = Canvas::new(size);
-        let mut coder = h264::Coder::new(size.0, size.1, 30, 1.0)?;
+        let mut coder = h264::Coder::saved(size.0, size.1, self.fps())?;
+        let mut plain = Plain::default();
         let mut out: Option<Picture> = None;
         for (i, shot) in self.shots[from..to].iter().enumerate() {
             // Avant le début, seule la dernière image compte.
             let next = self.shots.get(from + i + 1);
             let early = shot.at < self.start && next.is_some_and(|n| n.at <= self.start);
-            if !show(&mut view, &mut reader, &shot.raw, !early)? || early {
-                continue;
-            }
-            canvas.draw(&view)?;
             let at = self.ticks(shot.at);
-            let encoded = coder.encode_at(&canvas.bgra, false, at * 1000 / CLOCK)?;
+            let millis = at * 1000 / CLOCK;
+            let ready = if early {
+                None
+            } else {
+                plain.read(&mut reader, &shot.raw, size)?
+            };
+            let encoded = match ready {
+                Some(false) => continue,
+                Some(true) => coder.encode_planes(plain.image(size), false, millis)?,
+                None => {
+                    if !show(&mut view, &mut reader, &shot.raw, !early)? || early {
+                        continue;
+                    }
+                    canvas.draw(&view)?;
+                    coder.encode_at(&canvas.bgra, false, millis)?
+                }
+            };
             let Some((data, key)) = encoded else { continue };
             let (sets, sample) = pack(&data);
             if out.is_none() {
@@ -555,6 +586,65 @@ fn show(
     Ok(shown)
 }
 
+/// Une image qui va dans la vidéo sans passer par du RGB, deux fois plus vite : pas
+/// de webcam à poser, pas de bandes noires, pas de couleurs à refaire.
+#[derive(Default)]
+struct Plain {
+    decoded: h264::Planes,
+    /// La même à la taille de la vidéo, si elle n'y est pas déjà.
+    scaled: h264::Planes,
+    resizer: fir::Resizer,
+}
+
+impl Plain {
+    /// Décode une image. Faux : elle n'est pas encore complète. `None` : il faut la
+    /// dessiner.
+    fn read(
+        &mut self,
+        reader: &mut Option<h264::Reader>,
+        raw: &[u8],
+        size: (usize, usize),
+    ) -> Result<Option<bool>> {
+        if !screen_frame_h264(raw) {
+            return Ok(None);
+        }
+        let (frame, pane) = decode_screen_frame(raw)?;
+        let [rect] = &frame.rects[..] else {
+            return Ok(None);
+        };
+        let (w, h) = (frame.width as usize, frame.height as usize);
+        let even = w.is_multiple_of(2) && h.is_multiple_of(2);
+        if pane.is_some() || !even || fit(w, h, size) != size {
+            return Ok(None);
+        }
+        let reader = match reader {
+            Some(reader) => reader,
+            None => reader.insert(h264::Reader::new()?),
+        };
+        if !reader.has_our_colors(&rect.jpeg) {
+            return Ok(None);
+        }
+        let ready = reader.decode_planes(&rect.jpeg, &mut self.decoded)?;
+        if ready && self.decoded.size() != (w, h) {
+            bail!("taille d'image incohérente");
+        }
+        if ready && (w, h) != size {
+            self.decoded
+                .resize(&mut self.resizer, size, &mut self.scaled)?;
+        }
+        Ok(Some(ready))
+    }
+
+    /// La dernière image décodée, à la taille de la vidéo.
+    fn image(&self, size: (usize, usize)) -> &h264::Planes {
+        if self.decoded.size() == size {
+            &self.decoded
+        } else {
+            &self.scaled
+        }
+    }
+}
+
 /// L'image d'un clip redessiné : l'écran, et la webcam dans un coin.
 struct Canvas {
     w: usize,
@@ -576,11 +666,10 @@ fn fit(w: usize, h: usize, room: (usize, usize)) -> (usize, usize) {
 impl Canvas {
     /// La taille d'un clip pour un écran de cette taille.
     fn room([w, h]: [usize; 2]) -> (usize, usize) {
-        // Au-delà de la 4K, l'encodeur ne suit pas.
-        let (w, h) = if h264::fits(w, h) {
+        let (w, h) = if w.max(h) <= LONGEST {
             (w, h)
         } else {
-            fit(w, h, (1920, 1080))
+            fit(w, h, (LONGEST, LONGEST))
         };
         ((w & !1).max(16), (h & !1).max(16))
     }
@@ -901,8 +990,10 @@ mod tests {
                 data.extend(unit);
                 rest = after;
             }
-            images.push(reader.decode(&data).unwrap().unwrap().2);
+            images.extend(reader.decode(&data).unwrap().map(|i| i.2));
         }
+        // Une image réencodée ne sort qu'avec la suivante.
+        images.extend(reader.last().map(|i| i.2));
         (long, shape, images.len(), sound, images)
     }
 
@@ -1005,6 +1096,62 @@ mod tests {
         assert!(square(&images[1], 4) < 120);
     }
 
+    /// Un direct lourd donne un clip bien plus léger, même s'il pouvait être copié.
+    #[test]
+    fn a_heavy_share_makes_a_light_clip() {
+        let (mut tape, mut coder) = (Tape::default(), coder(true));
+        let t0 = clock();
+        let (w, h) = (640, 360);
+        for i in 0..90 {
+            // Du grain qui change à chaque image : le plus dur à encoder.
+            let mut frame = test_pattern(w, h, i);
+            let mut seed = i.wrapping_mul(2_654_435_761) | 1;
+            for px in frame.bgra.as_chunks_mut::<4>().0 {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                let grain = (seed & 31) as u8;
+                px[..3]
+                    .iter_mut()
+                    .for_each(|c| *c = c.saturating_add(grain));
+            }
+            push(&mut tape, &mut coder, frame, t0 + ms(i as u64 * 33), i == 0);
+        }
+        let cut = tape.cut(t0 + ms(90 * 33)).unwrap();
+        let weigh = |p: &Picture| p.samples.iter().map(|(_, s, _)| s.len()).sum::<usize>();
+        let copied = cut.copy().unwrap().expect("les images tiennent ensemble");
+        assert!(!cut.light(&copied));
+        let path = out("lourd.mp4");
+        cut.save(&path).unwrap();
+        let (long, shape, count, _, _) = read(&path);
+        assert!((long - 2.97).abs() < 0.05, "{long}");
+        assert_eq!((shape, count), ((640, 360), 90));
+        let size = std::fs::metadata(&path).unwrap().len() as usize;
+        assert!(size * 3 < weigh(&copied) * 2, "{size} octets");
+    }
+
+    /// Un partage plus grand que le 1080p est réduit, sans rien déplacer ni teinter.
+    #[test]
+    fn a_large_share_is_scaled_down() {
+        let (mut tape, mut coder) = (Tape::default(), coder(true));
+        let t0 = clock();
+        let frame = test_pattern(2560, 1440, 3);
+        let wanted = frame.bgra.clone();
+        push(&mut tape, &mut coder, frame, t0, true);
+        let cut = tape.cut(t0 + ms(500)).unwrap();
+        let picture = cut.redraw().unwrap();
+        assert_eq!(picture.size, (1920, 1080));
+        let path = out("grand.mp4");
+        write(&path, cut.ticks(cut.end), &picture, &[]).unwrap();
+        let (_, _, _, _, images) = read(&path);
+        for (x, y) in [(60, 60), (300, 540), (960, 540), (1800, 1000)] {
+            let seen = &images[0][(y * 1920 + x) * 4..][..3];
+            let there = &wanted[(y * 4 / 3 * 2560 + x * 4 / 3) * 4..][..3];
+            let far = (0..3).map(|c| seen[c].abs_diff(there[2 - c])).max();
+            assert!(far < Some(16), "({x}, {y}) : {seen:?} contre {there:?}");
+        }
+    }
+
     #[test]
     fn a_new_size_fits_in_the_same_video() {
         let (mut tape, mut coder) = (Tape::default(), coder(true));
@@ -1085,5 +1232,8 @@ mod tests {
     fn images_fit_their_room() {
         assert_eq!(fit(1280, 720, (640, 640)), (640, 360));
         assert_eq!(fit(100, 50, (400, 100)), (200, 100));
+        assert_eq!(Canvas::room([1280, 721]), (1280, 720));
+        assert_eq!(Canvas::room([3840, 2160]), (1920, 1080));
+        assert_eq!(Canvas::room([1440, 2560]), (1080, 1920));
     }
 }

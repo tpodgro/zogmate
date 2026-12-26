@@ -107,7 +107,7 @@ const S = {
   // Droits par rôle, accès de chaque canal, personnes rendues muettes, équipe.
   rights: new Map(), access: new Map(), muzzled: new Set(), staff: null,
   friendRequests: [], sentRequests: new Set(), talking: new Set(),
-  silences: new Map(), watching: 0, pingAt: 0, dragUser: 0, dragChannel: 0, bans: null,
+  silences: new Map(), wall: [], watching: 0, pingAt: 0, dragUser: 0, dragChannel: 0, bans: null,
   reactions: new Map(),
   // Écoute ouverte : canaux ouverts, et qui écoute quoi. Chuchotement : à qui.
   openChannels: new Set(), listening: new Map(), whispersIn: new Map(), lastWhisper: 0, keys: new Map(),
@@ -563,7 +563,7 @@ function leave(reason) {
   if (S.resume) { clearTimeout(S.resume.timer); S.resume = null; }
   if (S.ws) { try { S.ws.close(); } catch { /* déjà fermé */ } }
   S.ws = null; S.canShare = false;
-  stopShare(); stopMic(); missed = null;
+  stopShare(); stopMic(); missed = [];
   for (const id of [...peers.keys()]) dropPeer(id);
   closeViewer();
   closeMenu(); closeCard();
@@ -770,7 +770,7 @@ function onControl(m) {
     case 'ChannelRules': S.channelRules = new Map(v.map((r) => [r.channel, r])); renderTree(); renderInfo(); break;
     case 'ChannelSilences': S.silences = new Map(v.map((x) => [x.channel, x])); renderNext(); renderTree(); renderInfo(); renderTabs(); refreshTools(); break;
     case 'Viewers': S.viewers.set(v.sharer, v.viewers); if (v.sharer === S.me) shareWatched(); renderAudience(); renderTree(); break;
-    case 'ScreenEnded': if (S.watching === v.sharer) { closeViewer(); toast(tr("Tu n'as plus accès au canal de ce partage.")); } break;
+    case 'ScreenEnded': if (S.wall.includes(v.sharer)) { unwatch(v.sharer); toast(tr("Tu n'as plus accès au canal de ce partage.")); } break;
     case 'Afk': S.afk = v; renderInfo(); break;
     case 'IdleKick': S.idleKick = v; break;
     case 'WhisperTo': whisperReady(v.target || 0); break;
@@ -818,7 +818,7 @@ function onControl(m) {
     case 'ClientLeft': {
       keep.live.delete(v.id);
       const c = S.clients.get(v.id);
-      if (S.watching === v.id) missedShare();
+      if (S.wall.includes(v.id)) missedShare([v.id]);
       S.clients.delete(v.id);
       if (c) {
         departed(c);
@@ -829,7 +829,7 @@ function onControl(m) {
       S.sentRequests.delete(v.id);
       S.talking.delete(v.id); S.presence.delete(v.id); S.roleKeys.delete(v.id); S.viewers.delete(v.id);
       dropPeer(v.id); dropPeer('s' + v.id);
-      if (S.watching === v.id) closeViewer();
+      unwatch(v.id);
       renderAll(); break;
     }
     case 'ClientMoved': {
@@ -854,7 +854,7 @@ function onControl(m) {
         beep('moved');
       } else if (v.channel === mine) { beep('join'); sys(here(), tr`${c.nickname} a rejoint le canal`); }
       else if (old === mine) { beep('leave'); sys(here(), tr`${c.nickname} a quitté le canal`); }
-      if (S.watching === v.id && !mayWatch(v.channel)) closeViewer();
+      if (S.wall.includes(v.id) && !mayWatch(v.channel)) unwatch(v.id);
       renderAll(); if (v.id === S.me) renderChat(); break;
     }
     case 'ClientState': {
@@ -880,7 +880,7 @@ function onControl(m) {
         }
       }
       if (v.id === S.me && share && share.live && old && old.sharing && !v.sharing) { stopShare(); toast(tr('Ton partage d\'écran a été arrêté par le serveur.'), { error: true }); }
-      if (old && old.sharing && !v.sharing && S.watching === v.id) closeViewer();
+      if (old && old.sharing && !v.sharing) unwatch(v.id);
       if (old && !old.sharing && v.sharing && v.channel === myChannel() && v.id !== S.me) {
         beep('share');
         sys(here(), tr`${v.nickname} partage son écran : clique sur « ÉCRAN » à côté de son nom pour regarder`);
@@ -1165,7 +1165,7 @@ function renameDialog() {
   });
 }
 
-function renderAll() { renderTree(); renderTabs(); renderPeople(); }
+function renderAll() { renderTree(); renderTabs(); renderPeople(); if (S.wall.length) renderWall(); else renderRemote(); }
 
 // --- Arbre des canaux -------------------------------------------------------------
 const byPosition = (a, b) => (a.position || 0) - (b.position || 0) || a.id - b.id;
@@ -1289,9 +1289,9 @@ function userRow(u, c, current) {
   const state = el('span', 'state');
   if (u.sharing) {
     const watched = audience(u.id);
-    const live = el('button', 'badge-live' + (S.watching === u.id ? ' watching' : ''), watched.length ? tr`ÉCRAN · ${watched.length}` : tr('ÉCRAN'));
+    const live = el('button', 'badge-live' + (S.wall.includes(u.id) ? ' watching' : ''), watched.length ? tr`ÉCRAN · ${watched.length}` : tr('ÉCRAN'));
     if (watched.length) live.title = tr`Regardé par : ${watched.join(', ')}`;
-    if (!isMe && mayWatch(u.channel)) live.onclick = (ev) => { ev.stopPropagation(); watch(u.id); };
+    if (!isMe && mayWatch(u.channel)) live.onclick = (ev) => { ev.stopPropagation(); watch(u.id, ev.ctrlKey || ev.metaKey); };
     state.append(live);
   }
   if (onTwitch(u)) {
@@ -1668,6 +1668,7 @@ function userMenu(u, ev) {
     m.sep();
     m.item(tr('Message privé'), () => openDm(u.id), { icon: 'mail' });
     if (u.sharing && mayWatch(u.channel)) m.item(tr('Regarder son écran'), () => watch(u.id), { icon: 'eye' });
+    if (u.sharing && mayWatch(u.channel) && S.wall.length && !S.wall.includes(u.id)) m.item(tr('Regarder à côté'), () => watch(u.id, true), { icon: 'add' });
     if (onTwitch(u)) m.item(tr('Regarder son stream Twitch'), () => watchTwitch(u), { icon: 'live' });
     m.item(tr('Touche pour chuchoter…'), () => whisperKeyDialog(u), { icon: 'key' });
     for (const [what, label, glyph, tip] of [['pokes', tr('Bloquer ses pokes'), 'poke', tr("Tu ne verras ni n'entendras plus ses pokes")], ['whispers', tr('Bloquer ses chuchotements'), 'whisper', tr("Tu n'entendras plus ce que cette personne te chuchote")]]) {
@@ -2158,11 +2159,11 @@ $('btn-mic2').onclick = () => $('btn-mic').click();
 const shares = () => [...S.clients.values()].filter((c) => c.sharing && c.id !== S.me && mayWatch(c.channel))
   .sort((a, b) => (b.channel === myChannel()) - (a.channel === myChannel()) || a.nickname.localeCompare(b.nickname));
 function shareCard(c) {
-  const on = S.watching === c.id, line = el('div', 'share-card' + (on ? ' on' : ''));
+  const on = S.wall.includes(c.id), line = el('div', 'share-card' + (on ? ' on' : ''));
   const text = el('div', 'grow clip');
   text.append(el('div', 'strong clip', c.nickname), el('div', 'muted small clip', tr`Partage son écran${c.channel === myChannel() ? '' : tr` dans « ${channelName(c.channel)} »`}`));
   const b = el('button', on ? '' : 'primary', on ? (mini ? tr('Rouvrir') : tr('Fermer')) : tr('Regarder')); b.type = 'button';
-  b.onclick = () => { if (!on) watch(c.id); else if (mini) minimize(false); else closeViewer(); };
+  b.onclick = () => { if (!on) watch(c.id); else if (mini) minimize(false); else unwatch(c.id); };
   line.append(icon('screen', 24, on ? 'green' : 'accent'), text, b);
   return line;
 }
@@ -2173,7 +2174,7 @@ function renderLive() {
   live.textContent = '';
   for (const s of shared) live.append(shareCard(s));
   // Dans la discussion : une ligne tant qu'un partage n'est pas regardé.
-  const other = shared.find((s) => s.id !== S.watching);
+  const other = shared.find((s) => !S.wall.includes(s.id));
   bar.hidden = !other || !!S.watching;
   bar.textContent = '';
   if (!bar.hidden) bar.append(shareCard(other));
@@ -4348,18 +4349,23 @@ function pcmOf(ad, sides) {
   return out;
 }
 
-// Qui partage, si je n'entends cette personne qu'à travers le partage que je regarde.
+// Avec plusieurs partages à l'écran, on entend celui qu'on a choisi, ou tous.
+const audible = (sharer) => sharer === S.watching || (!!S.settings.allSounds && S.wall.includes(sharer));
+// Vrai si je n'entends cette personne qu'à travers un partage que je regarde.
 function throughShare(id) {
-  const c = S.clients.get(id), s = S.clients.get(S.watching);
-  return !!c && !!s && !!S.voiced && S.voiced.has(s.id) && c.channel === s.channel && c.channel !== myChannel() && c.channel !== S.listening.get(S.me);
+  const c = S.clients.get(id);
+  if (!c || !S.voiced || c.channel === myChannel() || c.channel === S.listening.get(S.me)) return null;
+  const from = S.wall.filter((w) => S.voiced.has(w) && S.clients.get(w)?.channel === c.channel);
+  return from.length ? { heard: from.some(audible) } : null;
 }
 // Un jeu ou une vidéo couvrirait les voix s'il était joué tel quel : le son d'un
 // partage est deux fois moins fort que l'original.
 function peerGain(id) {
   const share = S.settings.shareVolume / 100;
-  if (typeof id === 'string') return clipHushed && id === 's' + clipHushed ? 0 : share * 0.5;
+  if (typeof id === 'string') return (clipHushed && id === 's' + clipHushed) || !audible(+id.slice(1)) ? 0 : share * 0.5;
   const c = S.clients.get(id);
-  return ((c && S.userVolume[c.identity]) ?? 100) / 100 * (throughShare(id) ? share : 1);
+  const through = throughShare(id);
+  return ((c && S.userVolume[c.identity]) ?? 100) / 100 * (!through ? 1 : through.heard ? share : 0);
 }
 // La voix de quelqu'un, ou le son de son partage (« s » devant son numéro).
 function peer(id) {
@@ -4562,6 +4568,8 @@ function onVoice(data) {
   const flags = data[7];
   const opus = data.subarray(8);
   if ((flags & FLAG_WHISPER) && blocks(S.clients.get(sender), 'whispers')) return;
+  // Les derniers sons d'un partage qu'on vient de quitter.
+  if (flags & FLAG_SHARE && !S.wall.includes(sender)) return;
   const key = flags & FLAG_SHARE ? 's' + sender : sender;
   const p = peer(key), number = dv.getUint16(5, true), gap = (number - p.seq - 1) & 0xffff;
   LOG.heard++;
@@ -5806,41 +5814,195 @@ setIcon($('twitch-close'), 'close');
 $('twitch-close').onclick = () => { for (const c of [...twitchPlayers.keys()]) closeTwitch(c); };
 
 // --- Partage d'écran (visionnage) ----------------------------------------------------------
-let frameChain = Promise.resolve();
+// Chaque personne qui partage est une chaîne. On en regarde jusqu'à quatre à la
+// fois : `S.wall`, dans l'ordre de l'écran. `S.watching` est celle qu'on a
+// choisie : on l'entend, et la prochaine chaîne prend sa place.
+const MOST = 4;
+const tiles = new Map(); // partageur -> tuile
+let solo = 0; // image montrée seule, d'un double clic
+let raised = false; // passé au centre pour voir plusieurs images
+const ROOMY = 640; // largeur de l'écran du lobby où plusieurs images se voient bien
+const NO_IMAGE = document.createElement('canvas'); NO_IMAGE.width = NO_IMAGE.height = 0;
+const chosenTile = () => tiles.get(S.watching);
+const chosenScreen = () => chosenTile()?.canvas || NO_IMAGE;
 
-function watch(id) {
-  if (phone()) $('twitch-close').click();
-  if (S.watching) { send({ ScreenWatch: { client: S.watching, watch: false } }); dropPeer('s' + S.watching); }
-  stopVideo();
-  clipReset();
-  S.watching = id;
-  minimize(false);
-  const c = S.clients.get(id);
-  look.reset();
-  floating.reset();
-  $('viewer-title').textContent = tr`Écran de ${c ? c.nickname : ''}`;
-  $('viewer').hidden = false;
-  renderAudience();
-  placeViewer();
-  send({ ScreenWatch: { client: id, watch: true } });
-  applyVolumes();
-  renderTree();
+function makeTile(id) {
+  const c = S.clients.get(id), node = el('div', 'tile'), canvas = el('canvas', 'live-image'), close = el('button', 'tile-close ghost');
+  const tile = { id, node, canvas, name: el('span', 'tile-name clip', c ? c.nickname : ''), chain: Promise.resolve(), tape: newTape() };
+  tile.video = { dec: null, codec: '', panes: new Map(), at: 0, ready: false };
+  tile.floating = floatingCamera(tile);
+  close.type = 'button'; close.title = tr('Ne plus regarder ce partage'); setIcon(close, 'close', 16);
+  close.onclick = (e) => { e.stopPropagation(); unwatch(id); };
+  node.append(canvas, tile.floating.box, tile.name, close);
+  tile.look = zoomable(tile);
+  node.addEventListener('click', () => choose(id));
+  canvas.ondblclick = () => { if (S.wall.length < 2) { setFull(!isFull()); return; } solo = solo ? 0 : id; renderWall(); };
+  tiles.set(id, tile);
+  return tile;
 }
+// Remplace ce qu'on regarde ; chaque image qui reste garde sa place.
+function setWall(ids, chosen) {
+  const old = S.wall, fresh = ids.filter((id) => !old.includes(id));
+  for (const id of old) {
+    if (ids.includes(id)) continue;
+    send({ ScreenWatch: { client: id, watch: false } });
+    dropPeer('s' + id);
+    const tile = tiles.get(id);
+    tiles.delete(id);
+    stopVideo(tile);
+    tile.look.stop();
+    tile.node.remove();
+  }
+  S.wall = ids;
+  S.watching = ids.includes(chosen) ? chosen : ids[0] || 0;
+  if (solo) solo = ids.length > 1 ? S.watching : 0;
+  // Trop petit pour plusieurs images, l'écran du lobby laisse sa place au centre.
+  const wide = lobby.screen ? lobby.screen.w : (lobby.full || 0) * lobby.own;
+  if (ids.length > 1 && old.length < 2 && viewerPlace === 'scene' && wide < ROOMY) { viewerPlace = 'centre'; raised = true; placeViewer(); }
+  else if (ids.length < 2 && raised) { viewerPlace = 'scene'; raised = false; placeViewer(); }
+  for (const id of fresh) makeTile(id);
+  const place = $('screens');
+  ids.forEach((id, i) => { const { node } = tiles.get(id); if (place.children[i] !== node) place.insertBefore(node, place.children[i] || null); });
+  if (!ids.length) setFull(false);
+  if (!ids.length || fresh.length) minimize(false); else renderWall();
+  for (const id of fresh) send({ ScreenWatch: { client: id, watch: true } });
+  applyVolumes();
+  if (!$('app').hidden) renderTree();
+}
+// Regarde cette personne, à la place de l'image choisie ou à côté des autres.
+function watch(id, beside = false) {
+  if (phone()) $('twitch-close').click();
+  missed = [];
+  if (S.wall.includes(id)) { if (mini) minimize(false); choose(id); return; }
+  const wall = [...S.wall];
+  if (!wall.length || (beside && wall.length < MOST)) wall.push(id); else wall[wall.indexOf(S.watching)] = id;
+  setWall(wall, id);
+}
+const unwatch = (id) => { if (S.wall.includes(id)) setWall(S.wall.filter((w) => w !== id), S.watching); };
+const closeViewer = () => setWall([], 0);
+function choose(id) {
+  if (!tiles.has(id) || (id === S.watching && (!solo || solo === id))) return;
+  S.watching = id;
+  if (solo) solo = id;
+  applyVolumes();
+  renderWall();
+}
+// `count` images à la fois : les premières chaînes libres complètent, et celle
+// qu'on a choisie reste toujours.
+function divide(count) {
+  if (phone()) $('twitch-close').click();
+  missed = [];
+  const wall = [...S.wall];
+  while (wall.length > count) wall.splice(wall.findLastIndex((id) => id !== S.watching), 1);
+  for (const c of shares()) if (wall.length < count && !wall.includes(c.id)) wall.push(c.id);
+  solo = 0;
+  setWall(wall, S.watching);
+}
+// La chaîne d'après ou d'avant, sans celles qui sont déjà à l'écran.
+function zap(step) {
+  const all = shares().map((c) => c.id), from = all.indexOf(S.watching), n = all.length;
+  for (let k = 1; k < n; k++) { const id = all[(from + k * step + n * k) % n]; if (!S.wall.includes(id)) { watch(id); return; } }
+}
+function stationMenu(m) {
+  const all = shares();
+  all.forEach((c, i) => m.item(`${i + 1}  ${c.nickname}`, () => watch(c.id), { icon: 'screen', checked: S.wall.includes(c.id) }));
+  if (all.length < 2) return;
+  m.sep();
+  m.item(tr`Regarder les ${Math.min(MOST, all.length)} à la fois`, () => divide(MOST), { icon: 'tv' });
+}
+// La télécommande : les chaînes, combien d'images à la fois, et le son. Elle est
+// en haut du lobby ; en plein écran et au téléphone, avec les images.
+function renderRemote() {
+  const box = $('viewer-remote'), all = shares(), inside = phone() || isFull();
+  if (box.parentNode !== (inside ? $('viewer') : $('stage-head'))) { if (inside) $('screens').before(box); else $('btn-invite').before(box); }
+  box.hidden = all.length < 2;
+  if (box.hidden) { box.textContent = ''; return; }
+  const held = box.contains(document.activeElement) ? document.activeElement.dataset.key : '', scrolled = box.querySelector('.stations')?.scrollLeft || 0;
+  const button = (key, title, act, cls = 'ghost') => { const b = el('button', cls); b.type = 'button'; b.dataset.key = key; b.title = title; b.setAttribute('aria-label', title); b.onclick = act; return b; };
+  const back = button('back', tr('Chaîne précédente (Page préc.)'), () => zap(-1)), next = button('next', tr('Chaîne suivante (Page suiv.)'), () => zap(1));
+  setIcon(back, 'back', 18); setIcon(next, 'next', 18);
+  const row = el('div', 'stations'), several = S.wall.length > 1;
+  all.forEach((c, i) => {
+    const on = S.wall.includes(c.id);
+    const b = button('c' + c.id, `${c.nickname}\n${on ? tr("À l'écran : clique pour l'entendre") : tr("Clic : regarder ce stream. Ctrl + clic : l'ajouter à côté")}`, (e) => watch(c.id, e.ctrlKey || e.metaKey), 'station' + (on ? ' on' : '') + (several && c.id === S.watching ? ' chosen' : ''));
+    b.setAttribute('aria-pressed', on);
+    b.append(el('b', '', String(i + 1)), el('span', 'clip', c.nickname));
+    b.oncontextmenu = (e) => { e.preventDefault(); openMenu(e, (m) => { m.item(tr('Regarder'), () => watch(c.id), { icon: 'eye' }); if (on) m.item(tr('Ne plus regarder'), () => unwatch(c.id), { icon: 'close' }); else if (S.wall.length < MOST) m.item(tr('Regarder à côté'), () => watch(c.id, true), { icon: 'add' }); }); };
+    row.append(b);
+  });
+  const splits = el('div', 'splits');
+  for (let n = 1; n <= MOST; n++) {
+    const can = n <= all.length;
+    const b = button('n' + n, !can ? tr`Il faut ${n} streams en direct` : n === 1 ? tr('Un seul stream') : tr`${n} streams à la fois`, () => divide(n), 'ghost split' + (n === S.wall.length ? ' on' : ''));
+    b.disabled = !can;
+    b.setAttribute('aria-pressed', n === S.wall.length);
+    const shape = el('span', 'shape s' + n);
+    for (let k = 0; k < n; k++) shape.append(el('i'));
+    b.append(shape); splits.append(b);
+  }
+  const loud = !!S.settings.allSounds;
+  const sound = button('sound', loud ? tr("Tu entends tous les streams. Clique pour n'entendre que celui que tu choisis") : tr("Tu n'entends que le stream choisi. Clique pour les entendre tous"), () => { setPref('allSounds', !loud); applyVolumes(); renderWall(); });
+  setIcon(sound, loud ? 'volume' : 'headset', 18);
+  box.replaceChildren(back, row, next, splits, sound);
+  row.scrollLeft = scrolled;
+  // La chaîne qu'on vient de choisir se voit toujours.
+  if (box.dataset.on !== String(S.watching)) { box.dataset.on = S.watching; row.querySelector(`[data-key=c${S.watching}]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+  if (held) box.querySelector(`[data-key="${held}"]`)?.focus({ preventScroll: true });
+}
+// La grille qui donne les plus grandes images, comme dans l'application. À peu
+// de chose près, côte à côte plutôt que l'une sur l'autre.
+function layWall() {
+  const place = $('screens'), n = solo ? 1 : S.wall.length, w = place.clientWidth, h = place.clientHeight;
+  if (!n || !w || !h) return;
+  const wide = S.wall.slice(0, n).map((_, i) => Math.min(w / (i + 1), h / Math.ceil(n / (i + 1)) * 16 / 9));
+  const best = Math.max(...wide), cols = wide.findLastIndex((v) => v >= best * 0.9) + 1;
+  place.style.gridTemplateColumns = `repeat(${cols * 2}, minmax(0, 1fr))`;
+  const rows = Math.ceil(n / cols), last = n - (rows - 1) * cols;
+  // Une dernière rangée incomplète est centrée.
+  S.wall.forEach((id, i) => { tiles.get(id).node.style.gridColumn = !solo && i === n - last && last < cols ? `${cols - last + 1} / span 2` : 'span 2'; });
+}
+new ResizeObserver(layWall).observe($('screens'));
+function renderWall() {
+  const c = S.clients.get(S.watching), several = S.wall.length > 1, { width, height } = chosenScreen();
+  $('viewer-title').textContent = several ? tr`${S.wall.length} streams à la fois` : tr`Écran de ${c ? c.nickname : ''}`;
+  $('viewer').classList.toggle('several', several);
+  for (const [id, tile] of tiles) {
+    tile.node.hidden = !!solo && id !== solo;
+    tile.node.classList.toggle('chosen', several && !solo && id === S.watching);
+    tile.name.textContent = S.clients.get(id)?.nickname || '';
+    tile.name.classList.toggle('quiet', !audible(id));
+  }
+  for (const b of ['viewer-zoom', 'viewer-cam']) $(b).hidden = true;
+  const tile = chosenTile();
+  if (tile) { tile.look.draw(); tile.floating.show(); }
+  $('viewer-quality').textContent = width > 1 && tile.seen ? `${width} × ${height}` : '';
+  layWall();
+  renderAudience();
+  renderRemote();
+}
+addEventListener('keydown', (e) => {
+  if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || !S.wall.length || mini || typing() || !$('modal').hidden || document.activeElement.isContentEditable) return;
+  const step = { PageDown: 1, PageUp: -1 }[e.key], all = isFull() && /^[1-9]$/.test(e.key) ? shares()[e.key - 1] : null;
+  if (!step && !all) return;
+  e.preventDefault();
+  if (step) zap(step); else watch(all.id);
+});
 
-// La connexion de celui que je regardais a coupé, ou la mienne : son partage
+// La connexion de quelqu'un que je regardais a coupé, ou la mienne : son partage
 // se rouvre s'il revient dans les deux minutes.
-let missed = null;
-function missedShare() {
-  const c = S.watching && S.clients.get(S.watching);
-  if (!c) return;
-  missed = { identity: c.identity, until: Date.now() + 120000 };
-  closeViewer();
+let missed = [];
+function missedShare(ids = S.wall) {
+  const lost = ids.map((id) => S.clients.get(id)).filter(Boolean).map((c) => ({ identity: c.identity, until: Date.now() + 120000 }));
+  setWall(S.wall.filter((id) => !ids.includes(id)), S.watching);
+  missed.push(...lost);
 }
 setInterval(() => {
-  if (!missed || !S.ws || S.resume) return;
-  if (S.watching || Date.now() > missed.until) { missed = null; return; }
-  const c = [...S.clients.values()].find((u) => u.identity === missed.identity && u.sharing && u.id !== S.me && mayWatch(u.channel));
-  if (c) { missed = null; watch(c.id); }
+  missed = missed.filter((m) => Date.now() < m.until);
+  if (!missed.length || !S.ws || S.resume) return;
+  const back = shares().filter((c) => !S.wall.includes(c.id) && missed.some((m) => m.identity === c.identity));
+  if (!back.length) return;
+  missed = missed.filter((m) => !back.some((c) => c.identity === m.identity));
+  setWall([...S.wall, ...back.map((c) => c.id)].slice(0, MOST), S.watching);
 }, 1000);
 
 // Dans mon canal, chacun sait que sa voix part avec le partage de quelqu'un.
@@ -5858,17 +6020,6 @@ function renderAudience() {
   box.replaceChildren(icon('eye', 15), el('span', 'clip', names.join(', ')));
 }
 
-function closeViewer() {
-  if (S.watching) { send({ ScreenWatch: { client: S.watching, watch: false } }); dropPeer('s' + S.watching); }
-  S.watching = 0;
-  clipReset();
-  stopVideo();
-  minimize(false);
-  setFull(false);
-  $('viewer').hidden = true;
-  placeViewer();
-  if (!$('app').hidden) renderTree();
-}
 // À sa place au centre, au-dessus de la bande ; ou dans une fenêtre qu'on
 // déplace par sa barre et qu'on agrandit par son coin.
 let viewerRect = store.get('viewerRect', null), viewerPlace = store.get('viewerPlace', 'scene');
@@ -5892,7 +6043,7 @@ function placeViewer() {
   const x = Math.max(4, Math.min(r.x, innerWidth - w - 4)), y = Math.max(4, Math.min(r.y, innerHeight - h - 4));
   Object.assign(box.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
 }
-const moveViewer = (to) => { viewerPlace = viewerPlace === to ? 'scene' : to; store.set('viewerPlace', viewerPlace); setFull(false); placeViewer(); };
+const moveViewer = (to) => { raised = false; viewerPlace = viewerPlace === to ? 'scene' : to; store.set('viewerPlace', viewerPlace); setFull(false); placeViewer(); };
 $('viewer-dock').onclick = () => moveViewer('loose');
 $('viewer-big').onclick = () => moveViewer('centre');
 // L'écran du lobby suit la place que la scène lui laisse.
@@ -6027,6 +6178,7 @@ function showFull() {
   glow.hidden = !isFull(); glow.classList.toggle('on', lit); glow.setAttribute('aria-pressed', lit);
   glow.title = lit ? tr('Éteindre le halo autour du partage') : tr('Allumer le halo autour du partage');
   placeViewer();
+  renderRemote();
   seeMessages();
 }
 document.addEventListener('fullscreenchange', showFull);
@@ -6048,6 +6200,7 @@ $('viewer').addEventListener('pointermove', (e) => { if (e.pointerType === 'mous
 let mini = false, bubbleAt = store.get('bubbleAt', null), bubbleDrawn = 0;
 function minimize(on) {
   mini = on && !!S.watching;
+  renderWall();
   if (mini) setFull(false);
   $('viewer').hidden = mini || !S.watching;
   if (mini) placeViewer();
@@ -6059,7 +6212,7 @@ function minimize(on) {
 function drawBubble() {
   if (!mini || performance.now() - bubbleDrawn < 400) return;
   bubbleDrawn = performance.now();
-  const from = $('screen'), to = $('bubble-screen'), side = Math.min(from.width, from.height);
+  const from = chosenScreen(), to = $('bubble-screen'), side = Math.min(from.width, from.height);
   if (!side) return;
   to.getContext('2d').drawImage(from, (from.width - side) / 2, (from.height - side) / 2, side, side, 0, 0, to.width, to.height);
 }
@@ -6096,11 +6249,10 @@ $('bubble').oncontextmenu = (e) => {
 };
 addEventListener('resize', placeBubble);
 $('viewer-min').onclick = () => minimize(true);
-$('screen').ondblclick = $('viewer-full').onclick;
 
 // Molette ou deux doigts pour agrandir là où l'on vise, glisser pour se déplacer.
-const look = (() => {
-  const canvas = $('screen'), button = $('viewer-zoom'), fingers = new Map();
+function zoomable(tile) {
+  const { canvas } = tile, button = $('viewer-zoom'), fingers = new Map();
   let zoom = 1, px = 0, py = 0;
   const draw = () => {
     // L'image touche toujours les bords : on ne la perd pas de vue.
@@ -6110,7 +6262,9 @@ const look = (() => {
     canvas.style.scale = zoom === 1 ? '' : zoom;
     canvas.style.translate = zoom === 1 ? '' : `${px}px ${py}px`;
     canvas.classList.toggle('zoomed', zoom > 1);
-    button.hidden = zoom === 1; button.textContent = `${Math.round(zoom * 100)} %`;
+    // Le bouton est celui de l'image choisie.
+    if (tile !== chosenTile()) return;
+    button.hidden = zoom === 1; button.textContent = `${Math.round(zoom * 100)} %`; button.onclick = reset;
   };
   const zoomAt = (to, x, y) => {
     to = Math.max(1, Math.min(12, to));
@@ -6122,6 +6276,7 @@ const look = (() => {
   const reset = () => { zoom = 1; px = py = 0; fingers.clear(); draw(); };
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
+    choose(tile.id);
     const step = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
     zoomAt(zoom * Math.exp(-Math.max(-200, Math.min(200, step)) * 0.002), e.clientX, e.clientY);
   }, { passive: false });
@@ -6141,24 +6296,27 @@ const look = (() => {
     fingers.set(e.pointerId, [e.clientX, e.clientY]);
   });
   for (const ev of ['pointerup', 'pointercancel']) canvas.addEventListener(ev, (e) => fingers.delete(e.pointerId));
-  new ResizeObserver(draw).observe(canvas);
-  button.onclick = reset;
-  return { reset };
-})();
+  const watcher = new ResizeObserver(draw);
+  watcher.observe(canvas);
+  return { draw, stop: () => watcher.disconnect() };
+}
 
 // La webcam envoyée à part : elle flotte sur l'image, chacun la place.
-const floating = (() => {
-  const box = $('cam-box'), canvas = $('cam'), again = $('viewer-cam');
+function floatingCamera(tile) {
+  const box = el('div', 'cam-box'), canvas = el('canvas'), hide = el('button', 'cam-hide ghost'), again = $('viewer-cam');
   let hidden = false, there = false;
-  const show = () => { box.hidden = !there || hidden; again.hidden = !there || !hidden; };
-  setIcon(again, 'camera', 20); setIcon($('cam-hide'), 'close', 16);
-  $('cam-hide').onclick = () => { hidden = true; show(); };
-  again.onclick = () => { hidden = false; show(); };
+  // Le bouton qui la remontre est celui de l'image choisie.
+  const show = () => { box.hidden = !there || hidden; if (tile === chosenTile()) { again.hidden = !there || !hidden; again.onclick = () => { hidden = false; show(); }; } };
+  box.hidden = true; box.title = tr('Glisse pour déplacer, double clic pour agrandir');
+  setIcon(again, 'camera', 20); setIcon(hide, 'close', 16);
+  hide.type = 'button'; hide.title = tr('Masquer la webcam');
+  hide.onclick = () => { hidden = true; show(); };
+  box.append(canvas, hide);
   box.ondblclick = (e) => { e.stopPropagation(); box.classList.toggle('big'); };
   box.onpointerdown = (e) => {
     if (e.button || e.target.closest('button')) return;
     e.preventDefault();
-    const b = box.getBoundingClientRect(), all = $('viewer').getBoundingClientRect();
+    const b = box.getBoundingClientRect(), all = tile.node.getBoundingClientRect();
     box.setPointerCapture(e.pointerId);
     box.onpointermove = (m) => {
       const x = Math.max(0, Math.min(all.width - b.width, b.x - all.x + m.clientX - e.clientX)), y = Math.max(0, Math.min(all.height - b.height, b.y - all.y + m.clientY - e.clientY));
@@ -6167,7 +6325,7 @@ const floating = (() => {
     box.onpointerup = box.onpointercancel = () => { box.onpointermove = box.onpointerup = box.onpointercancel = null; };
   };
   return {
-    reset: () => { hidden = there = false; show(); },
+    box, show,
     // `pane` : [largeur et hauteur de l'écran, puis x, y, largeur et hauteur de la webcam].
     set: (pane) => {
       if (pane && (canvas.width !== pane[4] || canvas.height !== pane[5])) { canvas.width = pane[4]; canvas.height = pane[5]; }
@@ -6175,11 +6333,11 @@ const floating = (() => {
       return canvas.getContext('2d');
     },
   };
-})();
+}
 
 // Partages reçus en H.264. Le navigateur dit d'abord s'il sait les lire ; à la
 // première erreur, on demande les images une par une (JPEG).
-const video = { dec: null, codec: '', panes: new Map(), at: 0, ready: false, broken: false };
+const video = { broken: false };
 async function tellVideo() {
   if (!S.canSearch) return; // serveur d'avant la 0.22
   let can = false;
@@ -6189,14 +6347,15 @@ async function tellVideo() {
   }
   send({ CanH264: can });
 }
-function stopVideo() {
-  if (video.dec && video.dec.state !== 'closed') video.dec.close();
-  Object.assign(video, { dec: null, codec: '', ready: false });
-  video.panes.clear();
+function stopVideo(tile) {
+  const v = tile.video;
+  if (v.dec && v.dec.state !== 'closed') v.dec.close();
+  Object.assign(v, { dec: null, codec: '', ready: false });
+  v.panes.clear();
 }
-function videoBroken(why) {
+function videoBroken(tile, why) {
   log('H.264 :', why);
-  stopVideo();
+  stopVideo(tile);
   if (!video.broken) { video.broken = true; tellVideo(); }
 }
 // Profil et niveau, écrits au début d'une image complète.
@@ -6208,42 +6367,46 @@ function codecOf(data) {
   }
   return '';
 }
-function onVideo(data, key, pane) {
+function onVideo(tile, data, key, pane) {
   if (video.broken) return;
-  const codec = key ? codecOf(data) : '';
-  if (codec && (codec !== video.codec || !video.dec)) {
-    stopVideo();
-    video.codec = codec;
-    video.dec = new VideoDecoder({ output: showVideo, error: (e) => videoBroken(e.message) });
-    video.dec.configure({ codec, optimizeForLatency: true });
+  const v = tile.video, codec = key ? codecOf(data) : '';
+  if (codec && (codec !== v.codec || !v.dec)) {
+    stopVideo(tile);
+    v.codec = codec;
+    v.dec = new VideoDecoder({ output: (frame) => showVideo(tile, frame), error: (e) => videoBroken(tile, e.message) });
+    v.dec.configure({ codec, optimizeForLatency: true });
   }
-  if (key) video.ready = !!video.dec;
-  if (!video.ready) return;
+  if (key) v.ready = !!v.dec;
+  if (!v.ready) return;
   // Un ordinateur trop lent prendrait toujours plus de retard.
-  if (video.dec.decodeQueueSize > 45) return videoBroken('décodage trop lent');
-  video.at += 1000;
-  video.panes.set(video.at, pane);
-  try { video.dec.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: video.at, data })); } catch (e) { videoBroken(e.message); }
+  if (v.dec.decodeQueueSize > 45) return videoBroken(tile, 'décodage trop lent');
+  v.at += 1000;
+  v.panes.set(v.at, pane);
+  try { v.dec.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: v.at, data })); } catch (e) { videoBroken(tile, e.message); }
 }
-function showVideo(frame) {
-  const pane = video.panes.get(frame.timestamp) || null;
-  for (const at of video.panes.keys()) if (at <= frame.timestamp) video.panes.delete(at);
+function showVideo(tile, frame) {
+  const { panes } = tile.video, pane = panes.get(frame.timestamp) || null;
+  for (const at of panes.keys()) if (at <= frame.timestamp) panes.delete(at);
   const w = frame.displayWidth, h = frame.displayHeight, [sw, sh] = pane || [w, h];
-  sizeScreen(sw, sh).drawImage(frame, 0, 0);
-  const camera = floating.set(pane);
+  sizeScreen(tile, sw, sh).drawImage(frame, 0, 0);
+  const camera = tile.floating.set(pane);
   if (pane) camera.drawImage(frame, -pane[2], -pane[3]);
   frame.close();
   drawBubble();
 }
-function sizeScreen(w, h) {
-  const canvas = $('screen');
-  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; $('viewer-quality').textContent = `${w} × ${h}`; $('viewer-quality').title = tr('Image reçue. La qualité est choisie par la personne qui partage.'); }
+function sizeScreen(tile, w, h) {
+  const { canvas } = tile;
+  if (!tile.seen || canvas.width !== w || canvas.height !== h) {
+    tile.seen = true; canvas.width = w; canvas.height = h;
+    if (tile === chosenTile()) { $('viewer-quality').textContent = `${w} × ${h}`; $('viewer-quality').title = tr('Image reçue. La qualité est choisie par la personne qui partage.'); }
+  }
   return canvas.getContext('2d');
 }
 
 function onScreen(data) {
   const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
-  if (dv.getUint32(1, true) !== S.watching) return;
+  const tile = tiles.get(dv.getUint32(1, true));
+  if (!tile) return;
   // [type u8][partageur u32][longueur u32][drapeaux u8][postcard ScreenFrame]
   let i = 10;
   const varint = () => { let v = 0, s = 0, b; do { b = data[i++]; v |= (b & 127) << s; s += 7; } while (b & 128); return v >>> 0; };
@@ -6257,17 +6420,17 @@ function onScreen(data) {
     i += len;
   }
   const pane = data[9] & 2 ? [varint(), varint(), varint(), varint(), varint(), varint()] : null;
-  if (!h264 || stream) clipSee({ key: !!(data[9] & 1), data: stream, rects, width, height, pane });
-  if (h264) { if (stream) onVideo(stream, !!(data[9] & 1), pane); return; }
-  if (video.dec) stopVideo();
+  if (!h264 || stream) clipSee(tile.tape, { key: !!(data[9] & 1), data: stream, rects, width, height, pane });
+  if (h264) { if (stream) onVideo(tile, stream, !!(data[9] & 1), pane); return; }
+  if (tile.video.dec) stopVideo(tile);
   const [sw, sh] = pane || [width, height];
   // Décodées dès leur arrivée, plusieurs à la fois, mais dessinées dans l'ordre.
   const decoded = Promise.all(rects.map((r) => createImageBitmap(r.blob)));
   decoded.catch(() => {});
-  frameChain = frameChain.then(async () => {
+  tile.chain = tile.chain.then(async () => {
     const bitmaps = await decoded;
-    const ctx = sizeScreen(sw, sh);
-    const camera = floating.set(pane);
+    const ctx = sizeScreen(tile, sw, sh);
+    const camera = tile.floating.set(pane);
     rects.forEach((r, k) => {
       if (r.y < sh) ctx.drawImage(bitmaps[k], r.x, r.y);
       if (pane && r.y + r.h > pane[3]) camera.drawImage(bitmaps[k], r.x - pane[2], r.y - pane[3]);

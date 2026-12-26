@@ -1242,7 +1242,7 @@ impl App {
         if shared.focused.swap(self.focused, Ordering::Relaxed) != self.focused {
             self.overlay.wake();
         }
-        let covered = self.focused && self.stage.fullscreen.is_some();
+        let covered = self.focused && self.stage.is_full();
         if shared.covered.swap(covered, Ordering::Relaxed) != covered {
             self.overlay.wake();
         }

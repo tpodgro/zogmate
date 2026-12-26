@@ -4,8 +4,9 @@
 //! vidéo pèse dix fois moins qu'en JPEG. L'encodage se fait sur le processeur.
 
 use anyhow::{Result, anyhow, bail};
+use fast_image_resize as fir;
 use openh264::OpenH264API;
-use openh264::decoder::{Decoder, DecoderConfig, Flush};
+use openh264::decoder::{DecodedYUV, Decoder, DecoderConfig, Flush};
 use openh264::encoder::{
     self, BitRate, EncoderConfig, FrameRate, FrameType, Profile, QpRange, RateControlMode,
     UsageType, VuiConfig,
@@ -19,6 +20,12 @@ const BITS_PER_PIXEL: f64 = 0.1;
 /// Un partage peu fluide ou petit garde de quoi rester lisible.
 const MIN_BITRATE: f64 = 800_000.0;
 const MAX_BITRATE: f64 = 20_000_000.0;
+/// Le même débit pour une vidéo qu'on enregistre : 3 Mbit/s en 1080p à 30 images par
+/// seconde, au plus.
+const SAVED_BITS_PER_PIXEL: f64 = 0.048;
+/// En dessous de ce niveau de compression, l'œil ne voit plus la différence, mais le
+/// fichier grossit : une vidéo enregistrée s'arrête là, même s'il lui reste du débit.
+const SAVED_QP: u8 = 26;
 
 /// L'encodeur ne va pas au-delà de la 4K.
 pub fn fits(w: usize, h: usize) -> bool {
@@ -28,7 +35,7 @@ pub fn fits(w: usize, h: usize) -> bool {
 
 /// Image en luminosité et couleurs séparées, comme la veut le codec.
 #[derive(Default)]
-struct Planes {
+pub(crate) struct Planes {
     w: usize,
     h: usize,
     y: Vec<u8>,
@@ -55,6 +62,51 @@ impl YUVSource for Planes {
 }
 
 impl Planes {
+    pub(crate) fn size(&self) -> (usize, usize) {
+        (self.w, self.h)
+    }
+
+    /// La même image à cette taille, paire.
+    pub(crate) fn resize(
+        &self,
+        resizer: &mut fir::Resizer,
+        (w, h): (usize, usize),
+        to: &mut Planes,
+    ) -> Result<()> {
+        (to.w, to.h) = (w, h);
+        let opts = fir::ResizeOptions::new()
+            .resize_alg(fir::ResizeAlg::Convolution(fir::FilterType::Bilinear));
+        for (from, to, part) in [
+            (&self.y, &mut to.y, 1),
+            (&self.u, &mut to.u, 2),
+            (&self.v, &mut to.v, 2),
+        ] {
+            let size = |v: usize| (v / part) as u32;
+            to.resize(w / part * (h / part), 0);
+            let kind = fir::PixelType::U8;
+            let from = fir::images::ImageRef::new(size(self.w), size(self.h), from, kind)?;
+            let mut to = fir::images::Image::from_slice_u8(size(w), size(h), to, kind)?;
+            resizer.resize(&from, &mut to, &opts)?;
+        }
+        Ok(())
+    }
+
+    /// Recopie une image décodée, sans les marges du décodeur.
+    fn copy(&mut self, from: &impl YUVSource) {
+        let ((w, h), (sy, su, sv)) = (from.dimensions(), from.strides());
+        (self.w, self.h) = (w, h);
+        for (to, from, stride, w, h) in [
+            (&mut self.y, from.y(), sy, w, h),
+            (&mut self.u, from.u(), su, w / 2, h / 2),
+            (&mut self.v, from.v(), sv, w / 2, h / 2),
+        ] {
+            to.clear();
+            for line in from.chunks(stride).take(h) {
+                to.extend_from_slice(&line[..w]);
+            }
+        }
+    }
+
     /// Convertit une image BGRA aux dimensions paires (BT.601, plage réduite).
     fn fill(&mut self, bgra: &[u8], w: usize, h: usize) {
         (self.w, self.h) = (w, h);
@@ -116,12 +168,53 @@ fn bitrate(w: usize, h: usize, fps: u32, share: f64) -> u32 {
     (full.clamp(MIN_BITRATE, MAX_BITRATE) * share.clamp(0.15, 1.0)) as u32
 }
 
+/// Débit le plus haut d'une vidéo enregistrée, pour cette taille d'image.
+pub fn saved_bitrate(w: usize, h: usize, fps: u32) -> u32 {
+    let rate = 30.0 * (fps.max(1) as f64 / 30.0).powf(0.4);
+    ((w * h) as f64 * rate * SAVED_BITS_PER_PIXEL).max(MIN_BITRATE) as u32
+}
+
 impl Coder {
+    /// Pour un direct : une image doit partir vite, et se lire partout.
     pub fn new(w: usize, h: usize, fps: u32, share: f64) -> Result<Self> {
+        Self::open(w, h, fps, bitrate(w, h, fps, share), QpRange::new(12, 42))
+    }
+
+    /// Pour une vidéo enregistrée : bien plus légère, à l'œil la même.
+    pub fn saved(w: usize, h: usize, fps: u32) -> Result<Self> {
+        let qp = QpRange::new(SAVED_QP, 42);
+        let mut coder = Self::open(w, h, fps, saved_bitrate(w, h, fps), qp)?;
+        coder.pack_tighter()?;
+        Ok(coder)
+    }
+
+    /// Passe au profil « Main » et à son codage CABAC : un sixième de moins, pour la
+    /// même image. L'encodeur n'offre ce réglage qu'une fois en route : une image
+    /// grise le lance, puis il repart de zéro.
+    fn pack_tighter(&mut self) -> Result<()> {
+        let (w, h) = self.size;
+        self.encode_at(&vec![128; w * h * 4], true, 0)?;
+        let mut params = openh264_sys2::SEncParamExt::default();
+        let option = openh264_sys2::ENCODER_OPTION_SVC_ENCODE_PARAM_EXT;
+        // SAFETY : l'option attend ce type, que l'encodeur remplit puis recopie aussitôt.
+        let failed = unsafe {
+            let raw = self.encoder.raw_api();
+            let got = raw.get_option(option, std::ptr::from_mut(&mut params).cast());
+            params.iEntropyCodingModeFlag = 1;
+            params.sSpatialLayers[0].uiProfileIdc = openh264_sys2::PRO_MAIN;
+            got | raw.set_option(option, std::ptr::from_mut(&mut params).cast())
+        };
+        if failed != 0 {
+            bail!("réglages H.264 refusés ({failed})");
+        }
+        self.encoder.force_intra_frame();
+        Ok(())
+    }
+
+    fn open(w: usize, h: usize, fps: u32, bitrate: u32, qp: QpRange) -> Result<Self> {
         if !fits(w, h) {
             bail!("image trop grande pour le H.264");
         }
-        let bitrate = bitrate(w, h, fps, share);
         let config = EncoderConfig::new()
             .usage_type(UsageType::CameraVideoRealTime)
             .rate_control_mode(RateControlMode::Bitrate)
@@ -130,7 +223,7 @@ impl Coder {
             .complexity(encoder::Complexity::Low)
             .profile(Profile::Baseline)
             .skip_frames(false)
-            .qp(QpRange::new(12, 42))
+            .qp(qp)
             .scene_change_detect(true)
             .background_detection(false)
             .adaptive_quantization(false)
@@ -190,14 +283,28 @@ impl Coder {
         millis: u64,
     ) -> Result<Option<(Vec<u8>, bool)>> {
         let (w, h) = self.size;
-        self.planes.fill(bgra, w, h);
+        let mut planes = std::mem::take(&mut self.planes);
+        planes.fill(bgra, w, h);
+        let out = self.encode_planes(&planes, key, millis);
+        self.planes = planes;
+        out
+    }
+
+    /// Comme [`encode_at`](Self::encode_at), pour une image déjà aux couleurs du
+    /// codec (voir [`Reader::decode_planes`]), de la taille de la vidéo.
+    pub(crate) fn encode_planes(
+        &mut self,
+        planes: &Planes,
+        key: bool,
+        millis: u64,
+    ) -> Result<Option<(Vec<u8>, bool)>> {
         if key {
             self.encoder.force_intra_frame();
         }
         let at = openh264::Timestamp::from_millis(millis);
         let out = self
             .encoder
-            .encode_at(&self.planes, at)
+            .encode_at(planes, at)
             .map_err(|e| anyhow!("encodage H.264 : {e}"))?;
         let key = matches!(out.frame_type(), FrameType::IDR);
         let data = out.to_vec();
@@ -413,6 +520,28 @@ impl Reader {
         Ok(())
     }
 
+    /// Vrai si cette image a les couleurs qu'écrit [`Coder`] : la réencoder n'oblige
+    /// pas à repasser par du RGB.
+    pub(crate) fn has_our_colors(&mut self, data: &[u8]) -> bool {
+        self.tint = tint_of(data).or(self.tint);
+        self.tint
+            == Some(Tint {
+                hd: false,
+                full: false,
+            })
+    }
+
+    /// Décode une image sans toucher à ses couleurs. Faux : elle n'est pas encore là.
+    pub(crate) fn decode_planes(&mut self, data: &[u8], to: &mut Planes) -> Result<bool> {
+        self.tint = tint_of(data).or(self.tint);
+        let image = self.decoder.decode(data);
+        let image = image.map_err(|e| anyhow!("décodage H.264 : {e}"))?;
+        if let Some(image) = &image {
+            to.copy(image);
+        }
+        Ok(image.is_some())
+    }
+
     /// Décode une image en RGBA, avec sa taille.
     pub fn decode(&mut self, data: &[u8]) -> Result<Option<(usize, usize, Vec<u8>)>> {
         let tint = tint_of(data);
@@ -423,25 +552,35 @@ impl Reader {
             .decoder
             .decode(data)
             .map_err(|e| anyhow!("décodage H.264 : {e}"))?;
-        Ok(image.map(|yuv| {
-            let (w, h) = yuv.dimensions();
-            // Sans précision, la haute définition est en BT.709.
-            let tint = self.tint.unwrap_or(Tint {
-                hd: h > 576,
-                full: false,
-            });
-            let mut rgba = vec![0u8; w * h * 4];
-            let palette = Palette::new(tint);
-            // Deux moitiés d'image, deux cœurs.
-            let top = h / 4 * 2;
-            let (above, below) = rgba.split_at_mut(top * w * 4);
-            std::thread::scope(|scope| {
-                scope.spawn(|| palette.rgba(&yuv, 0..top, above));
-                palette.rgba(&yuv, top..h, below);
-            });
-            (w, h, rgba)
-        }))
+        Ok(image.map(|yuv| paint(&yuv, self.tint)))
     }
+
+    /// L'image que le décodeur garde encore, à la fin d'une vidéo enregistrée.
+    #[cfg(test)]
+    pub fn last(&mut self) -> Option<(usize, usize, Vec<u8>)> {
+        let rest = self.decoder.flush_remaining().ok()?;
+        rest.last().map(|yuv| paint(yuv, self.tint))
+    }
+}
+
+/// Remet une image décodée en RGBA, avec sa taille.
+fn paint(yuv: &DecodedYUV<'_>, tint: Option<Tint>) -> (usize, usize, Vec<u8>) {
+    let (w, h) = yuv.dimensions();
+    // Sans précision, la haute définition est en BT.709.
+    let tint = tint.unwrap_or(Tint {
+        hd: h > 576,
+        full: false,
+    });
+    let mut rgba = vec![0u8; w * h * 4];
+    let palette = Palette::new(tint);
+    // Deux moitiés d'image, deux cœurs.
+    let top = h / 4 * 2;
+    let (above, below) = rgba.split_at_mut(top * w * 4);
+    std::thread::scope(|scope| {
+        scope.spawn(|| palette.rgba(yuv, 0..top, above));
+        palette.rgba(yuv, top..h, below);
+    });
+    (w, h, rgba)
 }
 
 #[cfg(test)]
@@ -523,6 +662,34 @@ mod tests {
             let psnr = quality(&f.bgra, &rgba);
             assert!(psnr > 24.0, "image {i} : {psnr}");
         }
+    }
+
+    /// Une vidéo enregistrée pèse moins que le direct, se relit, et ne se voit pas.
+    #[test]
+    fn saved_images_are_lighter() {
+        let (w, h) = (1280, 720);
+        let weigh = |mut coder: Coder| {
+            let mut reader = Reader::new().unwrap();
+            let (mut bytes, mut out) = (0, Vec::new());
+            for i in 0..30 {
+                let at = i as u64 * 33;
+                let encoded = coder.encode_at(&noise(w, h, i * 6), false, at);
+                let (data, key) = encoded.unwrap().unwrap();
+                assert_eq!(key, i == 0, "image {i}");
+                assert!(reader.has_our_colors(&data));
+                out.extend(reader.decode(&data).unwrap());
+                bytes += data.len();
+            }
+            out.extend(reader.last());
+            assert_eq!(out.len(), 30);
+            let seen = out.iter().enumerate();
+            let seen = seen.map(|(i, (_, _, rgba))| quality(&noise(w, h, i * 6), rgba));
+            (bytes, seen.fold(f64::MAX, f64::min))
+        };
+        let (live, _) = weigh(Coder::new(w, h, 30, 1.0).unwrap());
+        let (saved, worst) = weigh(Coder::saved(w, h, 30).unwrap());
+        assert!(saved * 5 < live * 3, "{saved} contre {live}");
+        assert!(worst > 28.0, "{worst}");
     }
 
     /// Les navigateurs n'écrivent pas les couleurs comme l'application : leur

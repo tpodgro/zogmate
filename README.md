@@ -131,8 +131,13 @@ complémentaires* puis *Exécuter quand même*.
   application (Windows). Tu es prévenu si aucun son n'est capté. Ceux qui
   regardent d'un autre canal entendent aussi les voix du tien, sauf si tu le
   coupes, et les personnes de ton canal en sont prévenues. Le crayon sur ton aperçu change d'écran ou de fenêtre sans couper le partage.
-- **Plusieurs streams à la fois** : grille, colonnes, lignes ou un grand flux avec
-  les autres en vignettes, séparations à faire glisser, volume par flux.
+- **Zapper d'un stream à l'autre** : dès que deux personnes partagent, elles
+  deviennent des chaînes numérotées en haut du lobby. Un clic change de stream, comme
+  les touches Page suivante et Page précédente, et les chiffres en plein écran.
+- **Multiplex** : 1, 2, 3 ou 4 streams à la fois, dans l'application comme dans le
+  navigateur, aussi en plein écran. On entend celui qu'on choisit, ou tous.
+  Ctrl + clic sur une chaîne l'ajoute à côté. Dans l'application : grille, colonnes,
+  lignes ou un grand flux avec les autres en vignettes, et volume par flux.
 - **Streams d'un autre canal** : un partage d'écran se regarde sans rejoindre son
   canal. Il s'affiche sur le grand écran du lobby, au centre, ou dans une fenêtre
   flottante. Le bouton « − » le réduit en une bulle qui garde l'image en direct,
@@ -155,7 +160,8 @@ complémentaires* puis *Exécuter quand même*.
   la fin, donne un titre si tu veux, et la vidéo MP4 est prête : le son du partage
   et la voix de celui qui partage y sont, pas celles des autres. Tu la revois et tu
   l'envoies dans le tchat. L'application range les clips dans `Vidéos/Zogmate` ; le
-  navigateur te propose de les télécharger.
+  navigateur te propose de les télécharger. Compte 10 à 15 Mo pour 30 secondes
+  de jeu, en 1080p au plus.
 - **Webcam** : jointe à ton écran ou partagée seule. Superposée, elle se pose dans
   le coin de ton choix. Séparée, chacun la place, l'agrandit ou la masque de son
   côté. Dans l'application Windows (caméras virtuelles comprises : OBS, Logi

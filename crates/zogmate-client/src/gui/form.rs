@@ -425,11 +425,11 @@ impl<'a> Btn<'a> {
         let fade = if on { 1.0 } else { 0.42 };
         let painted = motion::painted(ui);
         let radius = self.height / 2.0;
-        ui.painter()
-            .rect_filled(rect, radius, fill.gamma_multiply(fade));
         if on {
-            blaze::hover(ui, &r, rect, radius, over);
-            blaze::breath(ui, &r, rect, radius);
+            blaze::body(ui, &r, (rect, radius), (fill, over));
+        } else {
+            ui.painter()
+                .rect_filled(rect, radius, fill.gamma_multiply(fade));
         }
         if r.has_focus() {
             let line = egui::Stroke::new(2.0_f32, p.accent);
@@ -933,9 +933,10 @@ pub fn pill(ui: &mut egui::Ui, label: &str, on: bool) -> bool {
     let hot = f32::from(u8::from(r.has_focus()));
     let painted = motion::painted(ui);
     let fill = theme::mix(p.raised, p.hover, hot);
-    ui.painter().rect_filled(rect, 17.0, fill);
-    if !on {
-        blaze::hover(ui, &r, rect, 17.0, p.hover);
+    if on {
+        ui.painter().rect_filled(rect, 17.0, fill);
+    } else {
+        blaze::body(ui, &r, (rect, 17.0), (fill, p.hover));
     }
     // Choisie, elle se remplit du même feu.
     let chosen = motion::toward(ui.ctx(), r.id.with("choisi"), on, 0.30);
@@ -954,10 +955,8 @@ pub fn tile(ui: &mut egui::Ui, icon: &str, label: &str, width: f32) -> bool {
     let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 74.0), egui::Sense::click());
     r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
     let painted = motion::painted(ui);
-    ui.painter().rect_filled(rect, 14.0, p.raised);
-    let hot = blaze::hover(ui, &r, rect, 14.0, p.hover);
+    let hot = blaze::body(ui, &r, (rect, 14.0), (p.raised, p.hover));
     let hot = hot.max(f32::from(u8::from(r.has_focus())));
-    blaze::breath(ui, &r, rect, 14.0);
     let ink = theme::mix(p.text, p.accent, hot);
     let at = rect.center_top() + egui::vec2(0.0, 27.0 - 2.0 * hot);
     icons::paint(ui.painter(), icon, at, 23.0, ink);

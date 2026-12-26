@@ -181,6 +181,8 @@ pub struct Controls {
     pub user_volume: Mutex<HashMap<ClientId, f32>>,
     /// Volume du son de chaque partage d'écran regardé (1.0 par défaut).
     pub share_volume: Mutex<HashMap<ClientId, f32>>,
+    /// Partages regardés qui se taisent : on en écoute un autre.
+    pub hushed_shares: Mutex<HashSet<ClientId>>,
     /// Partages d'écran dont on reçoit du son en ce moment.
     pub share_sound: Mutex<HashSet<ClientId>>,
     pub vad_db: AtomicI32,
@@ -316,6 +318,7 @@ impl Controls {
             input_level_db: AtomicI32::new(-90),
             user_volume: Mutex::new(HashMap::new()),
             share_volume: Mutex::new(HashMap::new()),
+            hushed_shares: Mutex::default(),
             share_sound: Mutex::new(HashSet::new()),
             vad_db: AtomicI32::new(vad_db),
             volume_bits: AtomicU32::new(volume.to_bits()),
@@ -1406,6 +1409,11 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
                 .lock()
                 .map(|v| v.clone())
                 .unwrap_or_default();
+            let silent = controls
+                .hushed_shares
+                .lock()
+                .map(|h| h.clone())
+                .unwrap_or_default();
             let through = controls
                 .through_share
                 .lock()
@@ -1428,7 +1436,10 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
                     let from = if *share { "un partage" } else { "une voix" };
                     tracing::info!("sifflement de {hz:.0} Hz coupé dans {from}");
                 }
-                let of_share = |id| share_volumes.get(id).copied().unwrap_or(1.0);
+                let of_share = |id| match silent.contains(id) {
+                    true => 0.0,
+                    false => share_volumes.get(id).copied().unwrap_or(1.0),
+                };
                 let (bus, vol) = if *share {
                     let on = if hushed == Some(*id) { 0.0 } else { 1.0 };
                     (&mut mix[..], of_share(id) * SHARE_LEVEL * on)

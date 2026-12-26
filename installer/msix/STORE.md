@@ -120,11 +120,9 @@ honnêtement :
 
 **What's new in this version**
 
-> THE WARDROBE: eleven beards, and 17 packs that give you a whole outfit for less. Materials now tint the whole body and move, hats and tools are redrawn, and capes and wings show from behind.
-> THE LOBBY: click your flame to turn it around. A shared screen now stands in the scene, and you resize it by its corners. Full screen shows the scene alone. A new place appears through the fire.
-> CLIPS: open the last 90 seconds of a stream, then pick the start and the end.
-> SPARKS: they are on for everyone, with a bubble for each gain. You can turn them off or erase your Sparks account in the settings.
-> ALSO: shouts are recognized better, and the lobby view moves much less with your mouse.
+> STREAMS: when several people stream, their streams become numbered channels. One click, Page Down or Page Up and you switch. Watch up to four at once, in the app and in the browser, and listen to the one you pick or to all of them.
+> CLIPS: a clip is two to three times lighter, about 10 to 15 MB for 30 seconds of gameplay.
+> THE INTERFACE: buttons bend into a flame that follows your mouse, and the hand cursor shows on everything you can click.
 
 **Product features**
 
@@ -188,11 +186,9 @@ open source, team chat
 
 **Nouveautés de cette version**
 
-> LA GARDE-ROBE : onze barbes, et 17 packs qui donnent une tenue entière pour moins cher. Les matières teignent tout le corps et bougent, les chapeaux et les outils sont redessinés, la cape et les ailes se voient de dos.
-> LE LOBBY : clique sur ta flamme pour la retourner. L'écran d'un stream est posé dans le décor et se redimensionne par ses coins. Le plein écran montre la scène seule. Un nouveau lieu apparaît par le feu.
-> LES CLIPS : ouvre les 90 dernières secondes d'un stream, et choisis le début et la fin.
-> LES SPARKS : ils sont actifs pour tout le monde, avec une bulle à chaque gain. Tu peux les refuser ou effacer ton compte Sparks dans les réglages.
-> ET AUSSI : les cris sont mieux reconnus, et la vue du lobby bouge beaucoup moins avec la souris.
+> LES STREAMS : quand plusieurs personnes streament, leurs streams deviennent des chaînes numérotées. Un clic, Page suivante ou Page précédente suffit pour zapper. Regardes-en jusqu'à quatre à la fois, dans l'application comme dans le navigateur, en écoutant celui que tu choisis ou tous ensemble.
+> LES CLIPS : un clip pèse deux à trois fois moins, environ 10 à 15 Mo pour 30 secondes de jeu.
+> L'INTERFACE : les boutons se déforment en une flamme qui suit ta souris, et la main apparaît sur tout ce qui se clique.
 
 **Fonctionnalités**
 

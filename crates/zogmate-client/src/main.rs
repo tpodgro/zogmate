@@ -72,6 +72,8 @@ mod profile;
 mod ptt;
 #[path = "gui/raster.rs"]
 mod raster;
+#[path = "gui/remote.rs"]
+mod remote;
 #[path = "gui/report.rs"]
 mod report;
 #[path = "gui/resume.rs"]
@@ -339,7 +341,8 @@ struct ServerView {
 
 impl ServerView {
     /// Qui je n'entends qu'à travers un partage que je regarde, et qui partage.
-    fn heard_through(&self) -> HashMap<ClientId, ClientId> {
+    /// Entendue par deux partages, elle vient de celui que j'écoute (`heard`).
+    fn heard_through(&self, heard: Option<ClientId>) -> HashMap<ClientId, ClientId> {
         let Some(voiced) = &self.voiced else {
             return HashMap::new();
         };
@@ -348,7 +351,11 @@ impl ServerView {
             self.listening.get(&self.me).copied(),
         ];
         let shares = self.watching.iter().filter(|id| voiced.contains(id));
+        let mut shares: Vec<ClientId> = shares.copied().collect();
+        // Le dernier l'emporte.
+        shares.sort_by_key(|id| Some(*id) == heard);
         shares
+            .iter()
             .filter_map(|id| self.clients.get(id))
             .filter(|s| !near.contains(&Some(s.channel)))
             .flat_map(|s| {
@@ -2415,7 +2422,8 @@ impl eframe::App for App {
         if held != self.controls.held.load(Ordering::Relaxed) {
             self.sync_state();
         }
-        let through = self.view.as_ref().map(ServerView::heard_through);
+        let heard = self.stage.heard;
+        let through = self.view.as_ref().map(|v| v.heard_through(heard));
         if let Ok(mut t) = self.controls.through_share.lock() {
             *t = through.unwrap_or_default();
         }
@@ -2423,6 +2431,7 @@ impl eframe::App for App {
         self.chat.looking = false;
         self.resume_tick(ctx);
         self.share_again_tick();
+        self.remote_tick();
         self.drop_expired();
         self.keep_tick();
         for e in emoji::sync(ctx, &self.settings.recent_emojis) {
@@ -2529,6 +2538,7 @@ impl eframe::App for App {
         self.ui_toasts(ctx);
         self.ui_drop_overlay(ctx);
         blaze::focus(ctx);
+        theme::hand(ctx);
         motion::openings(ctx);
         self.twitch_tick();
         self.lobby.sweep();
@@ -2940,11 +2950,23 @@ impl App {
         let at = egui::pos2(rect.left() + 28.0, y);
         icons::paint(ui.painter(), icon, at, 24.0, theme::ORANGE);
         let room = rect.width() - if scene { 64.0 } else { 164.0 };
+        // Plusieurs streams : la télécommande est au bout du bandeau.
+        let remote = lobby && self.has_remote() && room > 420.0;
+        let room = if remote {
+            (room * 0.24).clamp(90.0, 210.0)
+        } else {
+            room
+        };
         let left = rect.left() + 50.0;
         let font = theme::title_font(17.0);
         emoji::paint_line(ui, egui::pos2(left, y - 9.0), &name, font, p.strong, room);
         let font = egui::FontId::proportional(13.0);
         emoji::paint_line(ui, egui::pos2(left, y + 11.0), &sub, font, p.dim, room);
+        if remote {
+            let end = rect.right() - if open || scene { 10.0 } else { 62.0 };
+            let bar = rect.with_min_x(left + room + 10.0).with_max_x(end);
+            self.ui_remote(ui, bar.shrink2(egui::vec2(0.0, 12.0)), false);
+        }
         let tools = rect
             .with_min_x(rect.right() - 104.0)
             .shrink2(egui::vec2(12.0, 8.0));
@@ -3469,6 +3491,7 @@ impl App {
                                     ui.available_height().max(48.0),
                                 );
                                 let (rect, r) = ui.allocate_exact_size(rest, egui::Sense::click());
+                                theme::ground(&r);
                                 if r.dnd_hover_payload::<DragChannel>().is_some() {
                                     ui.painter().hline(
                                         rect.x_range(),
@@ -3944,15 +3967,9 @@ impl App {
                 self.show_chat();
             }
             Action::Send(msg) => self.send(msg),
-            Action::Watch(id) => {
-                self.stage.restore();
-                self.raise_stage();
-                let newly = self.view.as_mut().is_some_and(|v| v.watching.insert(id));
-                if newly {
-                    self.cmd(Command::Watch(id));
-                }
-            }
-            Action::WatchTwitch(id) => self.watch_twitch(id),
+            Action::Watch(id) => self.tune(id, false),
+            Action::WatchTwitch(id) => self.tune(id | twitch::TWITCH, false),
+            Action::WatchBeside(tile) => self.tune(tile, true),
             Action::Kick(id) => {
                 self.dialog = Dialog::Kick {
                     client: id,
@@ -4911,6 +4928,8 @@ enum Action {
     DeleteChannel(ChannelId),
     OpenDm(ClientId),
     Watch(ClientId),
+    /// Regarder ce partage ou ce stream à côté de ceux qu'on regarde déjà.
+    WatchBeside(ClientId),
     WatchTwitch(ClientId),
     Kick(ClientId),
     Ban(ClientId),
@@ -5000,7 +5019,9 @@ fn draw_attachment(
                 if !picture.paint(ui, rect, 6) {
                     ui.painter().rect_filled(rect, 6.0, pal().raised);
                 }
-                let r = r.on_hover_text(tf!("{} (cliquer pour agrandir)", f.name));
+                let r = r
+                    .on_hover_text(tf!("{} (cliquer pour agrandir)", f.name))
+                    .on_hover_cursor(egui::CursorIcon::ZoomIn);
                 if r.clicked() {
                     actions.push((FileAct::Open, f.clone()));
                 }
@@ -5360,10 +5381,8 @@ fn round_button(
         let k = motion::glide(k * 1.5);
         ui.painter().circle_filled(center, radius * k, fill);
     } else {
-        ui.painter().circle_filled(center, radius, fill);
-        blaze::hover(ui, &r, rect, radius, over);
+        blaze::body(ui, &r, (rect, radius), (fill, over));
     }
-    blaze::breath(ui, &r, rect, radius);
     let ink = if off {
         p.red
     } else if active.is_some() {
@@ -5410,7 +5429,6 @@ fn tinted(
     ui.scope(|ui| {
         let painted = motion::painted(ui);
         let back = ui.painter().add(egui::Shape::Noop);
-        let fire = ui.painter().add(egui::Shape::Noop);
         let w = &mut ui.visuals_mut().widgets;
         for w in [&mut w.inactive, &mut w.hovered, &mut w.active] {
             w.weak_bg_fill = Color32::TRANSPARENT;
@@ -5425,9 +5443,7 @@ fn tinted(
         } else {
             base.gamma_multiply(0.5)
         };
-        ui.painter()
-            .set(back, egui::Shape::rect_filled(r.rect, 22.0, rest));
-        blaze::under(ui, fire, &r, 22.0, hover);
+        blaze::under(ui, back, &r, (r.rect, 22.0), (rest, hover));
         motion::press(ui, &r, painted, 0.04);
         r
     })
@@ -5912,6 +5928,15 @@ fn user_menu(
         && icons::item(ui, icons::EYE, tr("Regarder son écran")).clicked()
     {
         actions.push(Action::Watch(c.id));
+        ui.close();
+    }
+    if c.sharing
+        && v.may_watch(c.channel)
+        && !v.watching.is_empty()
+        && !v.watching.contains(&c.id)
+        && icons::item(ui, icons::ADD, tr("Regarder à côté")).clicked()
+    {
+        actions.push(Action::WatchBeside(c.id));
         ui.close();
     }
     if v.on_twitch(&c.identity)
