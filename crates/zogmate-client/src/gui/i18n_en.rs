@@ -1170,6 +1170,8 @@ pub static EN: &[(&str, &str)] = &[
     ("Une personne invitée entre toujours, quel que soit son rôle, sans mot de passe", "An invited person always enters, whatever their role, without a password"),
     ("Une phrase, affichée au survol du canal", "A sentence, shown when hovering the channel"),
     ("Une voix annonce les évènements", "A voice announces events"),
+    ("Quelle voix", "Which voice"),
+    ("Dit un exemple quand tu en choisis une", "Says an example when you pick one"),
     ("Vers un canal où son rôle peut entrer", "To a channel their role can enter"),
     ("Voix et écran", "Voice and screen"),
     ("Volume des voix", "Voice volume"),

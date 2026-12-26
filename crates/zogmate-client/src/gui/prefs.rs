@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering;
 use zogmate_client::audio::{self, TransmitMode};
 use zogmate_client::sounds::Sound;
 use zogmate_proto::ClientMsg;
+use zogmate_server::voices::{self, VOICES};
 
 pub const LOOK: usize = 0;
 const NOTICES: usize = 1;
@@ -166,8 +167,11 @@ impl App {
         if changed.theme {
             theme::apply(ctx, &self.settings.theme);
         }
-        self.controls
-            .set_sfx_voice(self.settings.sound_voice, i18n::lang() == i18n::Lang::En);
+        self.controls.set_sfx_voice(
+            self.settings.sound_voice,
+            &self.settings.sound_speaker,
+            i18n::lang() == i18n::Lang::En,
+        );
         if let Some(sound) = changed.preview {
             self.controls.play_now(sound);
         }
@@ -386,6 +390,29 @@ impl App {
                     tr("Une voix annonce les évènements"),
                     tr("Comme sur TeamSpeak. Les messages et les pokes gardent leur son."),
                 );
+                if s.sound_voice {
+                    let hint = tr("Dit un exemple quand tu en choisis une");
+                    changed.any |= form::row(ui, tr("Quelle voix"), hint, 180.0, |ui| {
+                        let english = i18n::lang() == i18n::Lang::En;
+                        let now = &VOICES[voices::index(&s.sound_speaker, english)];
+                        let mut moved = false;
+                        egui::ComboBox::from_id_salt("annonces")
+                            .width(160.0)
+                            .selected_text(now.name)
+                            .show_ui(ui, |ui| {
+                                for v in &VOICES {
+                                    if ui.selectable_label(v.id == now.id, v.name).clicked() {
+                                        s.sound_speaker = v.id.into();
+                                        moved = true;
+                                    }
+                                }
+                            });
+                        if moved && connected {
+                            changed.preview = Some(Sound::Join);
+                        }
+                        moved
+                    });
+                }
             });
         });
         ui.add_enabled_ui(s.sounds, |ui| {

@@ -730,7 +730,11 @@ impl App {
         } else {
             0.0
         });
-        controls.set_sfx_voice(settings.sound_voice, i18n::lang() == i18n::Lang::En);
+        controls.set_sfx_voice(
+            settings.sound_voice,
+            &settings.sound_speaker,
+            i18n::lang() == i18n::Lang::En,
+        );
         controls.set_quiet(
             settings.quiet_deaf,
             settings.quiet_live,

@@ -18,6 +18,7 @@ use crate::scenes;
 use crate::state::{CLIENT_QUEUE, Server};
 use crate::store;
 use crate::visitor::{self, Gateways, Origin};
+use crate::voices;
 use bytes::{Bytes, BytesMut};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
@@ -144,10 +145,13 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
             FRESH,
             scenes::PLAN.as_bytes(),
         ),
-        _ => {
-            let image = scenes::image(name.strip_prefix("lieux/")?)?;
-            ("image/webp", MONTH, image)
-        }
+        _ => match name.strip_prefix("voix/") {
+            Some(voice) => ("audio/mpeg", DAY, voices::file(voice)?),
+            None => {
+                let image = scenes::image(name.strip_prefix("lieux/")?)?;
+                ("image/webp", MONTH, image)
+            }
+        },
     };
     Some(Asset { mime, cache, body })
 }

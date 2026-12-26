@@ -151,23 +151,23 @@ impl Sound {
         }
     }
 
-    /// Ce que dit la voix à la place du son, quand on l'a choisie. Les autres
+    /// Place de la phrase que dit la voix à la place du son, quand on l'a
+    /// choisie (même ordre que `PHRASES` dans `tools/gen-voix.py`). Les autres
     /// sons n'ont pas de phrase : ils reviennent trop souvent.
-    pub fn spoken(self, english: bool) -> Option<&'static str> {
-        let (fr, en) = match self {
-            Sound::Connected => ("Connecté", "Connected"),
-            Sound::Disconnected => ("Déconnecté", "Disconnected"),
-            Sound::Join => ("Quelqu'un arrive", "Someone joined"),
-            Sound::Leave => ("Quelqu'un est parti", "Someone left"),
-            Sound::Moved => ("Canal changé", "Channel switched"),
-            Sound::Mute => ("Micro coupé", "Microphone muted"),
-            Sound::Unmute => ("Micro activé", "Microphone activated"),
-            Sound::Deafen => ("Son coupé", "Sound muted"),
-            Sound::Undeafen => ("Son activé", "Sound resumed"),
-            Sound::ShareStart => ("Partage d'écran", "Screen sharing started"),
+    pub fn phrase(self) -> Option<usize> {
+        Some(match self {
+            Sound::Connected => 0,
+            Sound::Disconnected => 1,
+            Sound::Join => 2,
+            Sound::Leave => 3,
+            Sound::Moved => 4,
+            Sound::Mute => 5,
+            Sound::Unmute => 6,
+            Sound::Deafen => 7,
+            Sound::Undeafen => 8,
+            Sound::ShareStart => 9,
             _ => return None,
-        };
-        Some(if english { en } else { fr })
+        })
     }
 
     /// Calcule les échantillons (mono, 48 kHz).

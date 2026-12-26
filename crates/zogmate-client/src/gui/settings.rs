@@ -164,6 +164,8 @@ pub struct Settings {
     pub sound_presence: bool,
     /// Une voix annonce les évènements, comme sur TeamSpeak.
     pub sound_voice: bool,
+    /// Laquelle (vide : celle qui va avec la langue).
+    pub sound_speaker: String,
     /// Se taire quand j'ai coupé le son, quand je partage mon écran, quand une
     /// autre application est en plein écran.
     pub quiet_deaf: bool,
@@ -328,6 +330,7 @@ impl Default for Settings {
             sound_volume: 0.8,
             sound_presence: true,
             sound_voice: false,
+            sound_speaker: String::new(),
             quiet_deaf: true,
             quiet_live: true,
             quiet_full: true,

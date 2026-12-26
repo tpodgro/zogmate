@@ -204,8 +204,8 @@ pub struct Controls {
     /// Sons de notification en cours de lecture (échantillons, position).
     sfx: Mutex<Vec<(Arc<[f32]>, usize)>>,
     sfx_bank: crate::sounds::SoundBank,
-    /// Notifications dites par une voix : 0 non, 1 en français, 2 en anglais.
-    sfx_voice: AtomicU8,
+    /// Voix qui dit les notifications, s'il y en a une.
+    sfx_voice: Mutex<Option<crate::announcer::Announcer>>,
     sfx_volume_bits: AtomicU32,
     /// Quand se taire (voir `QUIET_*`).
     quiet: AtomicU8,
@@ -330,7 +330,7 @@ impl Controls {
             stop: AtomicBool::new(false),
             sfx: Mutex::new(Vec::new()),
             sfx_bank: crate::sounds::SoundBank::default(),
-            sfx_voice: AtomicU8::new(0),
+            sfx_voice: Mutex::new(None),
             sfx_volume_bits: AtomicU32::new(1f32.to_bits()),
             quiet: AtomicU8::new(0),
             live: AtomicBool::new(false),
@@ -386,9 +386,16 @@ impl Controls {
             .store(v.clamp(0.0, 2.0).to_bits(), Ordering::Relaxed);
     }
     /// Une voix annonce les évènements qui ont une phrase, à la place du son.
-    pub fn set_sfx_voice(&self, on: bool, english: bool) {
-        let how = if on { 1 + english as u8 } else { 0 };
-        self.sfx_voice.store(how, Ordering::Relaxed);
+    /// `voice` : son identifiant (voir `zogmate_server::voices`).
+    pub fn set_sfx_voice(&self, on: bool, voice: &str, english: bool) {
+        let Ok(mut now) = self.sfx_voice.lock() else {
+            return;
+        };
+        if !on {
+            *now = None;
+        } else if !now.as_ref().is_some_and(|a| a.is(voice, english)) {
+            *now = crate::announcer::Announcer::load(voice, english);
+        }
     }
     /// Choisit quand les sons se taisent : son coupé, pendant un partage
     /// d'écran, pendant qu'une autre application est en plein écran.
@@ -417,31 +424,28 @@ impl Controls {
         if volume <= 0.0 {
             return;
         }
-        if self.say(sound, volume) {
-            return;
-        }
+        let data = self.voiced(sound);
         if let Ok(mut q) = self.sfx.lock()
             && q.len() < 8
         {
-            q.push((self.sfx_bank.get(sound), 0));
+            q.push((data, 0));
         }
     }
     /// Joue un son alors que la sortie du serveur est fermée ou va l'être.
     pub fn play_apart(&self, device: Option<String>, sound: crate::sounds::Sound) {
         let volume = f32::from_bits(self.sfx_volume_bits.load(Ordering::Relaxed));
-        if volume > 0.0 && !self.hushed() && !self.say(sound, volume) {
-            play_standalone(device, sound, volume);
+        if volume > 0.0 && !self.hushed() {
+            play_standalone(device, self.voiced(sound), volume);
         }
     }
 
-    /// Dit l'évènement à voix haute, si on l'a choisi et qu'il a une phrase.
-    fn say(&self, sound: crate::sounds::Sound, volume: f32) -> bool {
-        let voice = self.sfx_voice.load(Ordering::Relaxed);
-        voice > 0
-            && sound.spoken(voice == 2).is_some_and(|text| {
-                let speaker = crate::tts::Voice::ALL[0];
-                crate::tts::speak(text, speaker, voice == 2, volume, Duration::ZERO)
-            })
+    /// L'évènement dit à voix haute, si on l'a choisi et qu'il a une phrase.
+    /// Sinon, ou si la voix parle déjà, son son.
+    fn voiced(&self, sound: crate::sounds::Sound) -> Arc<[f32]> {
+        let voice = self.sfx_voice.lock().ok();
+        voice
+            .and_then(|mut v| v.as_mut()?.say(sound))
+            .unwrap_or_else(|| self.sfx_bank.get(sound))
     }
 
     /// Bloque les pokes et les chuchotements de quelqu'un.
@@ -854,14 +858,13 @@ where
 
 /// Joue un son sans être connecté à un serveur (appel entrant, par exemple) :
 /// ouvre brièvement la sortie audio, puis la referme.
-pub fn play_standalone(device: Option<String>, sound: crate::sounds::Sound, volume: f32) {
+pub fn play_standalone(device: Option<String>, data: Arc<[f32]>, volume: f32) {
     std::thread::spawn(move || {
         let run = || -> Result<()> {
             use cpal::traits::StreamTrait;
             let device = find_device(false, &device)?;
             let (stream, mut prod, rate, _) = open_output(&device)?;
             stream.play()?;
-            let data = sound.render();
             if data.is_empty() {
                 return Ok(());
             }

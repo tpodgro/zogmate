@@ -915,7 +915,14 @@ const PREF_PAGES = {
   sounds(box) {
     const s = S.settings, g = deskGroup(box);
     deskToggle(g, tr('Activer les sons'), '', s.sounds, (on) => setPref('sounds', on), { redraw: true });
-    deskToggle(g, tr('Une voix annonce les évènements'), tr('Comme sur TeamSpeak. Les messages et les pokes gardent leur son.'), !!s.soundVoice, (on) => setPref('soundVoice', on), { off: !s.sounds });
+    deskToggle(g, tr('Une voix annonce les évènements'), tr('Comme sur TeamSpeak. Les messages et les pokes gardent leur son.'), !!s.soundVoice, (on) => { setPref('soundVoice', on); loadVoice(); }, { off: !s.sounds, redraw: true });
+    if (s.soundVoice) {
+      const pick = el('select'); pick.setAttribute('aria-label', tr('Quelle voix')); pick.disabled = !s.sounds;
+      for (const [id, name] of VOICES) { const o = el('option', '', name); o.value = id; pick.append(o); }
+      pick.value = announcer();
+      pick.onchange = async () => { setPref('soundSpeaker', pick.value); await loadVoice(); speaking = 0; beep('join', true); };
+      deskRow(g, tr('Quelle voix'), tr('Dit un exemple quand tu en choisis une'), pick);
+    }
     const q = deskGroup(box, tr('Aucun son de notification'));
     deskToggle(q, tr("Quand j'ai coupé le son"), '', s.quietDeaf !== false, (on) => setPref('quietDeaf', on), { off: !s.sounds });
     if (canShare()) deskToggle(q, tr('Quand je partage mon écran'), tr('Tes spectateurs ne les entendent pas non plus'), s.quietLive !== false, (on) => setPref('quietLive', on), { off: !s.sounds });
