@@ -263,6 +263,7 @@ pub struct Chain {
     dry: [f32; TEN_MS],
     typing: Typing,
     shout: Shout,
+    whistle: dsp::Whistle,
     echo: Option<Echo>,
 }
 
@@ -273,6 +274,7 @@ impl Default for Chain {
             dry: [0.0; TEN_MS],
             typing: Typing::default(),
             shout: Shout::default(),
+            whistle: dsp::Whistle::voice(),
             echo: None,
         }
     }
@@ -291,6 +293,11 @@ impl Chain {
             }
         } else if self.echo.take().is_some() {
             set.untap();
+        }
+        // Avant les autres traitements : un larsen ou une alarme se répète comme
+        // un cri, et passerait pour une voix.
+        if let Some(hz) = self.whistle.process(frame, 1) {
+            tracing::info!("sifflement de {hz:.0} Hz coupé dans le micro");
         }
         let wet = set.denoise.load(Ordering::Relaxed).min(100) as f32 / 100.0;
         let typing = set.typing.load(Ordering::Relaxed);
@@ -583,6 +590,30 @@ mod tests {
                     assert!(open, "{pitch} Hz, {force} : fermé à la trame {n}");
                     assert!(heard.level > raw - 7.0, "{pitch} Hz, {force} : effacé");
                 }
+            }
+        }
+    }
+
+    /// Un larsen ou une alarme : personne ne doit l'entendre longtemps.
+    #[test]
+    fn a_whistle_does_not_stay_on_air() {
+        for hz in [440.0f32, 800.0, 1000.0, 1500.0, 2500.0, 3500.0] {
+            let set = Treatment::default();
+            set.echo.store(false, Ordering::Relaxed);
+            let (mut chain, mut opener) = (Chain::default(), Opener::default());
+            for n in 0..150 {
+                let mut f: [f32; FRAME_SAMPLES] = std::array::from_fn(|i| {
+                    let at = n * FRAME_SAMPLES + i;
+                    let turn = (at as f32 * hz / SAMPLE_RATE as f32).fract();
+                    match n {
+                        0..50 => speech(at),
+                        _ => (turn * std::f32::consts::TAU).sin() * 0.3,
+                    }
+                });
+                let heard = chain.process(&mut f, &set);
+                let open = opener.hears(Gate::Hybrid, -45.0, heard);
+                assert!(n < 62 || rms_db(&f) < -45.0, "{hz} Hz, trame {n}");
+                assert!(n < 80 || !open, "{hz} Hz : ouvert à la trame {n}");
             }
         }
     }
