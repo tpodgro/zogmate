@@ -120,7 +120,7 @@ honnêtement :
 
 **What's new in this version**
 
-> VOICES: clearer, especially when several people talk at once, and less loud. Set "Overall volume" to 200% to get the old level back. Unplug your headset, plug it back in, and the sound returns by itself.
+> VOICES: clearer, especially when several people talk at once, and less loud. Set "Overall volume" to 200% to get the old level back. Unplug your headset, plug it back in, and the sound returns by itself. Your microphone gets new options, and updates keep your settings.
 > STREAMS: with several streams on screen, you only hear the one you picked. Games in exclusive full screen can be shared.
 > WHISPERS: one key for each person, as many as you like, and the overlay shows who whispers to you.
 > CHAT: right click to copy and paste. One click on a friend opens your private conversation.
@@ -188,7 +188,7 @@ open source, team chat
 
 **Nouveautés de cette version**
 
-> LES VOIX : plus nettes, surtout quand plusieurs personnes parlent en même temps, et moins fortes. Mets « Volume général » à 200 % pour retrouver le niveau d'avant. Débranche ton casque, rebranche-le, et le son revient tout seul.
+> LES VOIX : plus nettes, surtout quand plusieurs personnes parlent en même temps, et moins fortes. Mets « Volume général » à 200 % pour retrouver le niveau d'avant. Débranche ton casque, rebranche-le, et le son revient tout seul. Ton micro a de nouvelles options, et les mises à jour gardent tes réglages.
 > LES STREAMS : avec plusieurs streams à l'écran, tu n'entends que celui que tu as choisi. Les jeux en plein écran exclusif peuvent être partagés.
 > LES CHUCHOTEMENTS : une touche par personne, autant que tu veux, et l'overlay montre qui te chuchote.
 > LE TCHAT : clic droit pour copier et coller. Un clic sur un ami ouvre votre conversation privée.
