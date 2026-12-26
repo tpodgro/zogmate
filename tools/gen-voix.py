@@ -25,12 +25,13 @@ from pathlib import Path
 SLOT, TAKES = 2.0, 12
 CATALOGUE = "hf://kyutai/tts-voices/"
 VOICES = {
+    "robin": ("fr", CATALOGUE + "cml-tts/fr/4482_3103_000063-0001_enhanced.wav"),
+    "sacha": ("fr", CATALOGUE + "cml-tts/fr/928_486_000075-0001_enhanced.wav"),
     "estelle": ("fr", "estelle"),
     "camille": ("fr", CATALOGUE + "cml-tts/fr/12080_11650_000047-0001_enhanced.wav"),
     "louise": ("fr", CATALOGUE + "cml-tts/fr/1591_1028_000108-0004_enhanced.wav"),
     "manon": ("fr", CATALOGUE + "cml-tts/fr/2154_2576_000020-0003_enhanced.wav"),
     "juliette": ("fr", CATALOGUE + "cml-tts/fr/577_394_000070-0001_enhanced.wav"),
-    "sacha": ("fr", CATALOGUE + "cml-tts/fr/928_486_000075-0001_enhanced.wav"),
     "charlie": ("fr", CATALOGUE + "cml-tts/fr/8128_7016_000047-0002_enhanced.wav"),
     "anna": ("en", "anna"),
     "vera": ("en", "vera"),

@@ -916,12 +916,17 @@ const PREF_PAGES = {
     const s = S.settings, g = deskGroup(box);
     deskToggle(g, tr('Activer les sons'), '', s.sounds, (on) => setPref('sounds', on), { redraw: true });
     deskToggle(g, tr('Une voix annonce les évènements'), tr('Comme sur TeamSpeak. Les messages et les pokes gardent leur son.'), !!s.soundVoice, (on) => { setPref('soundVoice', on); loadVoice(); }, { off: !s.sounds, redraw: true });
-    if (s.soundVoice) {
-      const pick = el('select'); pick.setAttribute('aria-label', tr('Quelle voix')); pick.disabled = !s.sounds;
-      for (const [id, name] of VOICES) { const o = el('option', '', name); o.value = id; pick.append(o); }
-      pick.value = announcer();
-      pick.onchange = async () => { setPref('soundSpeaker', pick.value); await loadVoice(); speaking = 0; beep('join', true); };
-      deskRow(g, tr('Quelle voix'), tr('Dit un exemple quand tu en choisis une'), pick);
+    if (s.sounds && s.soundVoice) {
+      // On les écoute toutes, on choisit parmi les siennes.
+      const list = deskGroup(box, tr('Quelle voix')), now = announcer();
+      const hear = async (id) => { await startAudio(); await loadVoice(id); speaking = 0; announce('join', id); };
+      for (const [id, name] of VOICES) {
+        const mine = mayVoice(id), set = el('div', 'row');
+        const pick = deskButton(id === now ? tr('Choisie') : tr('Choisir'), '', () => { setPref('soundSpeaker', id); hear(id); drawDesk(true); });
+        pick.disabled = !mine || id === now;
+        set.append(deskButton(tr('Écouter'), '', () => hear(id)), pick);
+        deskRow(list, name, mine ? '' : tr("À débloquer dans l'application"), set, { off: !mine });
+      }
     }
     const q = deskGroup(box, tr('Aucun son de notification'));
     deskToggle(q, tr("Quand j'ai coupé le son"), '', s.quietDeaf !== false, (on) => setPref('quietDeaf', on), { off: !s.sounds });

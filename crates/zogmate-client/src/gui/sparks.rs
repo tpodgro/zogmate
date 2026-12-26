@@ -358,6 +358,11 @@ impl App {
         state.filter(|_| on).map(|s| s.balance)
     }
 
+    /// Une demande faite d'un clic attend sa réponse.
+    pub(super) fn sparks_busy(&self) -> bool {
+        self.sparks.busy
+    }
+
     /// Demande quelque chose au registre.
     fn ask_sparks(&mut self, action: Action) {
         let ctx = &self.ctx;
@@ -704,7 +709,7 @@ impl App {
         }
     }
 
-    fn ui_sparks_message(&self, ui: &mut egui::Ui) {
+    pub(super) fn ui_sparks_message(&self, ui: &mut egui::Ui) {
         if let Some((text, bad)) = &self.sparks.message {
             let p = pal();
             let ink = if *bad { p.red } else { p.green };
@@ -924,7 +929,6 @@ impl App {
 }
 
 /// Les voix d'annonce, pour la page « Sons ».
-#[allow(dead_code)] // L'écran de choix arrive avec les voix.
 impl App {
     /// Puis-je choisir cette voix d'annonce ? Les gratuites sont à tout le monde.
     pub(super) fn voice_owned(&self, id: &str) -> bool {

@@ -5,6 +5,7 @@ use super::theme::{self, pal};
 use super::{App, calibrate, icons, profile, sparks, update_ui};
 use eframe::egui::{self, Color32, RichText};
 use std::sync::atomic::Ordering;
+use zogmate_client::announcer::Announcer;
 use zogmate_client::audio::{self, TransmitMode};
 use zogmate_client::sounds::Sound;
 use zogmate_proto::ClientMsg;
@@ -167,11 +168,7 @@ impl App {
         if changed.theme {
             theme::apply(ctx, &self.settings.theme);
         }
-        self.controls.set_sfx_voice(
-            self.settings.sound_voice,
-            &self.settings.sound_speaker,
-            i18n::lang() == i18n::Lang::En,
-        );
+        self.voice_tick();
         if let Some(sound) = changed.preview {
             self.controls.play_now(sound);
         }
@@ -375,6 +372,88 @@ impl App {
         }
     }
 
+    /// La voix qui annonce : celle que j'ai choisie si elle est débloquée, sinon la
+    /// première de ma langue, qui est gratuite.
+    fn announcer(&self) -> &'static voices::Voice {
+        let english = i18n::lang() == i18n::Lang::En;
+        let voice = voices::chosen(&self.settings.sound_speaker, english);
+        if self.voice_owned(voice.id) {
+            voice
+        } else {
+            voices::chosen("", english)
+        }
+    }
+
+    pub(super) fn voice_tick(&mut self) {
+        if let Some(id) = self.take_bought_voice() {
+            self.settings.sound_speaker = id.into();
+            self.settings.save();
+        }
+        let voice = self.announcer();
+        self.controls
+            .set_sfx_voice(self.settings.sound_voice, voice.id, voice.english);
+    }
+
+    /// Les voix de ma langue : on les écoute toutes, on choisit parmi les siennes.
+    fn voices_list(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
+        let now = self.announcer();
+        let balance = self.sparks_balance();
+        let ready = !self.sparks_busy();
+        let (mut hear, mut choose, mut buy) = (None, None, None);
+        form::group(ui, tr("Quelle voix"), |ui| {
+            for v in voices::speaking(now.english) {
+                let owned = self.voice_owned(v.id);
+                let price = self.voice_price(v.id);
+                let hint = match (price, balance) {
+                    (Some(p), Some(b)) if b < p => {
+                        format!(
+                            "{} {}",
+                            tf!("{} Sparks", p),
+                            tf!("Il t'en manque {}.", p - b)
+                        )
+                    }
+                    (Some(p), _) => tf!("{} Sparks", p),
+                    (None, _) => String::new(),
+                };
+                form::row(ui, v.name, &hint, 290.0, |ui| {
+                    if v.id == now.id {
+                        Btn::quiet(tr("Choisie")).small().enabled(false).show(ui);
+                    } else if owned {
+                        if Btn::plain(tr("Choisir")).small().show(ui) {
+                            choose = Some(v.id);
+                        }
+                    } else {
+                        let enough = price.zip(balance).is_some_and(|(p, b)| b >= p);
+                        let button = Btn::main(tr("Débloquer la voix")).small();
+                        if button.enabled(enough && ready).show(ui) {
+                            buy = Some(v.id);
+                        }
+                    }
+                    if Btn::plain(tr("Écouter")).small().show(ui) {
+                        hear = Some(v.id);
+                    }
+                });
+            }
+            self.ui_sparks_message(ui);
+        });
+        if let Some(id) = choose {
+            self.settings.sound_speaker = id.into();
+            changed.any = true;
+            hear = Some(id);
+        }
+        if let Some(id) = buy {
+            self.buy_voice(id);
+        }
+        // Même hors connexion, et sans être à moi : c'est un essai.
+        if let Some(phrase) = hear
+            .and_then(|id| Announcer::load(id, now.english))
+            .and_then(|mut a| a.say(Sound::Join))
+        {
+            let device = self.settings.output_device.clone();
+            audio::play_standalone(device, phrase, self.settings.sound_volume);
+        }
+    }
+
     fn sounds_page(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
         let connected = self.view.is_some();
         let s = &mut self.settings;
@@ -390,31 +469,12 @@ impl App {
                     tr("Une voix annonce les évènements"),
                     tr("Comme sur TeamSpeak. Les messages et les pokes gardent leur son."),
                 );
-                if s.sound_voice {
-                    let hint = tr("Dit un exemple quand tu en choisis une");
-                    changed.any |= form::row(ui, tr("Quelle voix"), hint, 180.0, |ui| {
-                        let english = i18n::lang() == i18n::Lang::En;
-                        let now = voices::chosen(&s.sound_speaker, english);
-                        let mut moved = false;
-                        egui::ComboBox::from_id_salt("annonces")
-                            .width(160.0)
-                            .selected_text(now.name)
-                            .show_ui(ui, |ui| {
-                                for v in voices::speaking(english) {
-                                    if ui.selectable_label(v.id == now.id, v.name).clicked() {
-                                        s.sound_speaker = v.id.into();
-                                        moved = true;
-                                    }
-                                }
-                            });
-                        if moved && connected {
-                            changed.preview = Some(Sound::Join);
-                        }
-                        moved
-                    });
-                }
             });
         });
+        if s.sounds && s.sound_voice {
+            self.voices_list(ui, changed);
+        }
+        let s = &mut self.settings;
         ui.add_enabled_ui(s.sounds, |ui| {
             form::group(ui, tr("Quels sons"), |ui| {
                 let on = &mut s.sound_presence;

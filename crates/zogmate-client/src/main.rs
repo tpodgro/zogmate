@@ -730,11 +730,6 @@ impl App {
         } else {
             0.0
         });
-        controls.set_sfx_voice(
-            settings.sound_voice,
-            &settings.sound_speaker,
-            i18n::lang() == i18n::Lang::En,
-        );
         controls.set_quiet(
             settings.quiet_deaf,
             settings.quiet_live,
@@ -2393,6 +2388,7 @@ impl eframe::App for App {
         self.volumes_tick(ctx);
         self.look_tick(ctx);
         self.sparks_tick(ctx);
+        self.voice_tick();
         theme::follow_system(ctx, &self.settings.theme);
 
         self.keys_tick(ctx);

@@ -813,7 +813,7 @@ Apache 2.0) ; `tools/gen-icons.py` les assemble.
 Les voix qui annoncent les évènements sont des voix de synthèse, faites avec
 [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) de Kyutai (code MIT,
 modèle CC-BY 4.0) et ses [voix](https://huggingface.co/kyutai/tts-voices) :
-Estelle et Alex (Kyutai, CC0), Camille, Louise, Manon, Juliette, Sacha et Charlie
+Estelle et Alex (Kyutai, CC0), Camille, Louise, Manon, Juliette, Robin, Sacha et Charlie
 ([CML-TTS](https://openslr.org/146/), CC-BY 4.0, modifiées ; ces prénoms sont
 inventés), Stuart et Peter ([Voice-Zero](https://github.com/OwenTyme/voice-zero),
 CC0), Alba

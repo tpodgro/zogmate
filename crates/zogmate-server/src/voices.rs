@@ -24,17 +24,18 @@ macro_rules! voices {
 }
 
 /// La première de chaque langue est celle qu'on entend sans avoir choisi.
-pub static VOICES: [Voice; 19] = voices!(
+pub static VOICES: [Voice; 20] = voices!(
+    "robin" "fr" "Robin",
+    "sacha" "fr" "Sacha",
     "estelle" "fr" "Estelle",
     "camille" "fr" "Camille",
     "louise" "fr" "Louise",
     "manon" "fr" "Manon",
     "juliette" "fr" "Juliette",
-    "sacha" "fr" "Sacha",
     "charlie" "fr" "Charlie",
     "anna" "en" "Anna",
-    "vera" "en" "Vera",
     "paul" "en" "Paul",
+    "vera" "en" "Vera",
     "stuart_bell" "en" "Stuart",
     "peter_yearsley" "en" "Peter",
     "alex" "en" "Alex",
@@ -86,11 +87,25 @@ mod tests {
         assert_eq!(file("paul-fr.mp3"), None);
         assert_eq!(file("paul-de.mp3"), None);
         assert_eq!(file("../paul-en.mp3"), None);
-        assert_eq!(chosen("", false).id, "estelle");
+        assert_eq!(chosen("", false).id, "robin");
         assert_eq!(chosen("partie", true).id, "anna");
         assert_eq!(chosen("vera", true).id, "vera");
         // Une voix anglaise ne parle pas français.
-        assert_eq!(chosen("vera", false).id, "estelle");
+        assert_eq!(chosen("vera", false).id, "robin");
+    }
+
+    /// Deux voix gratuites par langue, en tête de liste : la première sert de
+    /// repli, elle ne doit jamais être à débloquer.
+    #[test]
+    fn two_free_voices_come_first() {
+        let sold = |v: &Voice| zogmate_proto::voices::number(v.id).is_some();
+        for english in [false, true] {
+            let free: Vec<_> = speaking(english).map(|v| !sold(v)).collect();
+            assert!(free[0] && free[1] && !free[2..].contains(&true));
+        }
+        for (id, name, _) in zogmate_proto::voices::SOLD {
+            assert!(VOICES.iter().any(|v| v.id == *id && v.name == *name), "{id}");
+        }
     }
 
     /// Le client web a sa propre liste : elle doit rester la même.
