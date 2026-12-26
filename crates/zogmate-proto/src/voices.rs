@@ -7,10 +7,23 @@ pub const FAMILY: u8 = 32;
 /// Identifiant, nom et rareté. Une voix absente d'ici est gratuite. Sa place
 /// est son numéro au registre : en ajouter à la fin, ne jamais en déplacer.
 pub const SOLD: &[(&str, &str, u8)] = &[
+    // Françaises.
+    ("louise", "Louise", 2),
+    ("manon", "Manon", 2),
+    ("juliette", "Juliette", 2),
+    ("sacha", "Sacha", 2),
+    ("charlie", "Charlie", 2),
+    // Anglaises.
     ("vera", "Vera", 2),
-    ("paul", "Paul", 2),
     ("stuart_bell", "Stuart", 2),
     ("peter_yearsley", "Peter", 2),
+    ("alex", "Alex", 2),
+    ("alba", "Alba", 2),
+    ("eponine", "Éponine", 2),
+    ("fantine", "Fantine", 2),
+    ("jane", "Jane", 2),
+    ("george", "George", 2),
+    ("michael", "Michael", 2),
 ];
 
 /// Le numéro d'une voix, à partir de 1. Rien si elle est gratuite.

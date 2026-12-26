@@ -29,7 +29,7 @@ const capital = (text) => text[0].toUpperCase() + text.slice(1);
 const SLOTS = ['yeux', 'bouche', 'lunettes', 'tete', 'parure', 'outil', 'meches', 'matiere', 'barbe'];
 const FAMILIES = ['Yeux', 'Bouche', 'Lunettes', 'Chapeau', 'Parure', 'Outil', 'Mèches', 'Matière', 'Barbe'];
 // Les voix d'annonce qui se vendent : même liste que `voices.rs`.
-const VOICES = ['Vera', 'Paul', 'Stuart', 'Peter'], VOICE_FAMILY = 32;
+const VOICES = ['Louise', 'Manon', 'Juliette', 'Sacha', 'Charlie', 'Vera', 'Stuart', 'Peter', 'Alex', 'Alba', 'Éponine', 'Fantine', 'Jane', 'George', 'Michael'], VOICE_FAMILY = 32;
 // Les noms que le catalogue ne contient pas : mêmes listes que `skin.js`.
 const NAMES = {
   yeux: ['Billes', 'Rieurs', 'Malicieux', 'Doux', 'Écarquillés', 'Blasés', 'Rêveurs', 'Grognons', "Clin d'œil", 'Perles', 'Cœurs', 'Étoiles', 'Pétillants', 'Spirales', 'Félins', 'Cils'],
