@@ -278,9 +278,7 @@ struct ServerView {
     /// Icônes des rôles qui n'ont pas celle d'origine.
     role_icons: HashMap<RoleKey, String>,
     /// Images de profil par fichier (`None` : en route, ou illisible).
-    faces: HashMap<String, Option<pictures::Picture>>,
     /// Images de profil vues à l'écran et pas encore demandées.
-    wanted_faces: std::cell::RefCell<Vec<FileInfo>>,
     presence: HashMap<ClientId, profile::Presence>,
     /// Descriptions des canaux.
     abouts: HashMap<ChannelId, String>,
@@ -460,8 +458,6 @@ enum Purpose {
     /// Lire cette vidéo dans le fil de discussion.
     Play,
     Save,
-    /// Image de profil.
-    Face(String),
 }
 
 struct Transfer {
@@ -1063,10 +1059,11 @@ impl App {
             Event::UploadDone { id } => {
                 self.transfers.remove(&id);
             }
+            // Plus personne n'envoie d'image de profil depuis l'application.
             Event::Deposited {
                 kind: Deposit::Avatar,
-                file,
-            } => self.avatar_deposited(file),
+                ..
+            } => {}
             Event::Deposited {
                 kind: Deposit::Banner,
                 file,
@@ -1107,7 +1104,6 @@ impl App {
                         };
                         self.images.insert(fid, state);
                     }
-                    Some(Purpose::Face(fid)) => self.face_arrived(fid, &file.name, &path),
                     Some(Purpose::Icon) => {
                         // Rechargée à la prochaine image affichée.
                         self.icons.retain(|_, texture| texture.is_some());
@@ -1328,8 +1324,6 @@ impl App {
                 twitch: None,
                 twitch_live: Vec::new(),
                 role_icons: HashMap::new(),
-                faces: HashMap::new(),
-                wanted_faces: Default::default(),
                 presence: HashMap::new(),
                 abouts: HashMap::new(),
                 rules: rules.clone(),
@@ -2384,8 +2378,6 @@ impl eframe::App for App {
         self.update_tick(ctx);
         self.ui_resume_banner(ctx);
         self.load_icons(ctx);
-        self.load_my_face();
-        self.profile_tick();
         self.volumes_tick(ctx);
         self.look_tick(ctx);
         self.sparks_tick(ctx);
@@ -3485,7 +3477,7 @@ impl App {
         ui.horizontal(|ui| {
             // Ma flamme se glisse sur un canal, comme les autres personnes.
             let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(40.0), egui::Sense::hover());
-            paint_person(ui, rect.center(), 20.0, &nick, self.my_face(), mood, level);
+            look::paint_flame(ui, rect.center(), 20.0, &nick, self.my_face(), mood, level);
             let grab = ui
                 .interact(rect, ui.id().with("moi"), egui::Sense::click_and_drag())
                 .on_hover_text(tr("Ton profil. Glisse-toi sur un canal pour y entrer"));
@@ -5226,36 +5218,9 @@ fn host_only(address: &str) -> String {
     }
 }
 
-/// Image de profil ronde, ou pastille colorée avec l'initiale.
+/// La flamme de quelqu'un, dans un cercle de ce rayon.
 fn paint_avatar(ui: &egui::Ui, center: egui::Pos2, radius: f32, name: &str, face: Face) {
-    let rect = egui::Rect::from_center_size(center, egui::Vec2::splat(radius * 2.0));
-    let picture = face.picture;
-    if picture.is_some_and(|f| f.cover(ui, rect, radius.round() as u8)) {
-        return;
-    }
     look::paint_badge(ui, center, radius, name, face);
-}
-
-/// Quelqu'un avec son humeur : sa flamme change, ou sa photo se cercle de
-/// braises quand il parle.
-fn paint_person(
-    ui: &egui::Ui,
-    center: egui::Pos2,
-    radius: f32,
-    name: &str,
-    face: Face,
-    mood: flame::Mood,
-    level: f32,
-) {
-    if face.picture.is_none() {
-        look::paint_flame(ui, center, radius, name, face, mood, level);
-        return;
-    }
-    paint_avatar(ui, center, radius, name, face);
-    if level > 0.0 {
-        let line = egui::Stroke::new(1.5 + 1.5 * level, theme::ORANGE);
-        ui.painter().circle_stroke(center, radius + 1.5, line);
-    }
 }
 
 /// Pastille colorée avec les initiales. `square` : coins arrondis (serveur).

@@ -38,7 +38,7 @@ fn sections() -> Vec<Section<'static>> {
                     PROFILE,
                     icons::PERSON,
                     tr("Mon profil"),
-                    tr("Ton image et ton texte, vus d'un clic sur ton nom"),
+                    tr("Ta flamme et ton texte, vus d'un clic sur ton nom"),
                 ),
                 page(
                     DEVICES,

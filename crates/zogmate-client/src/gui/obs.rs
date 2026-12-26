@@ -346,7 +346,7 @@ fn refresh(shared: &Shared, frame: &mut Frame) {
         Vec::new()
     } else {
         let studio = frame.studio.get_or_insert_with(Studio::new);
-        studio.load_faces(&now.0, &now.2);
+        studio.load_faces(&now.2);
         png(&studio.draw(&now.0, &now.1, 1.0))
     };
     // Ce qui a changé ne se voit pas toujours : rien à renvoyer alors.

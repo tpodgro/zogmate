@@ -166,7 +166,7 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
 .badge-live.watching, .badge-live.watching:hover { background: var(--strongest); color: var(--strong); }
 /* Une flamme, ou l'image de la personne. L'anneau orange : elle parle. */
 .avatar { position: relative; display: inline-block; flex: none; width: var(--size, 32px); height: var(--size, 32px); border-radius: 50%; line-height: 0; user-select: none; }
-.avatar svg { width: 100%; height: 100%; overflow: visible; display: block; } .avatar:has(img) svg { visibility: hidden; }
+.avatar svg { width: 100%; height: 100%; overflow: visible; display: block; }
 .avatar.talk::before { content: ""; position: absolute; inset: -3px; border-radius: 50%; box-shadow: 0 0 0 2px var(--accent); }
 .avatar.away { opacity: .45; }
 .avatar .presence { position: absolute; right: -1px; bottom: -1px; width: 11px; height: 11px; border-radius: 50%; box-shadow: 0 0 0 3px var(--panel); background: var(--dim); }
@@ -697,7 +697,6 @@ html.phone #login { overflow-y: auto; align-items: safe center; } html.phone #lo
 }
 
 /* Images de profil, carte d'une personne, panneau « i ». */
-.avatar img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
 .avatar .presence { z-index: 1; }
 .avatar.open, .who.open { cursor: pointer; } .who.open:hover { text-decoration: underline; }
 #me-avatar { display: flex; border-radius: 50%; } #me-avatar:hover { filter: brightness(1.12); }

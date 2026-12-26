@@ -94,7 +94,6 @@ impl App {
                 super::ImgState::Ready(picture) => Some(&**picture),
                 _ => None,
             });
-            self.sweep_faces();
             for picture in chat.chain(self.extras.gifs.pictures()) {
                 picture.sweep();
             }

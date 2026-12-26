@@ -82,7 +82,7 @@ complémentaires* puis *Exécuter quand même*.
   chapeaux, barbes, parures, outils animés, yeux, bouche, mèches et matière, en six
   raretés, du commun au mythique. Des packs donnent une tenue entière pour moins
   cher. Tout le monde voit la tenue, dans l'application comme dans le navigateur.
-- **Profils** : une image et un petit texte par personne. Un clic sur quelqu'un
+- **Profils** : une flamme et un petit texte par personne. Un clic sur quelqu'un
   ouvre sa carte, avec son temps de connexion et d'inactivité. Ton pseudo prend
   la couleur de ta flamme, et chaque rôle a son icône.
 - **Apparence** : sombre, claire, ou comme Windows.

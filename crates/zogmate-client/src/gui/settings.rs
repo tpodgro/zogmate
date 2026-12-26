@@ -229,7 +229,8 @@ pub struct Settings {
     /// Mon profil a été réglé au moins une fois (sinon celui que le serveur
     /// connaît déjà n'est pas remplacé).
     pub profile_set: bool,
-    /// Nom du fichier de mon image de profil (il contient son condensé).
+    /// Nom du fichier de mon image de profil. Elle ne se montre plus : gardée pour
+    /// ne rien perdre des réglages d'avant.
     pub avatar: String,
     pub about: String,
     /// Ma chaîne Twitch, une fois réglée (vide = aucune).

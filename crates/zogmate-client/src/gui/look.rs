@@ -3,7 +3,6 @@
 
 use super::flame::{self, Flame, Form, Gaze, Mood, Now, Pose};
 use super::i18n::tr;
-use super::pictures::Picture;
 use super::sparks::Trying;
 use super::theme::{self, pal};
 use super::{App, ServerView, emoji, form, icons, skin, tinted};
@@ -14,10 +13,9 @@ use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
 use zogmate_proto::{ClientMsg, Look, NO_ROLE_ICON, RoleKey, skin as slots};
 
-/// Ce qui représente une personne : son image, sinon sa pastille.
+/// Ce qui représente une personne : sa flamme.
 #[derive(Clone, Copy, Default)]
 pub struct Face<'a> {
-    pub picture: Option<&'a Picture>,
     pub look: Option<&'a Look>,
     /// Son identité, et la silhouette choisie (0 : celle de son identité).
     pub key: &'a str,
@@ -205,7 +203,6 @@ fn pick_flame(
                 key: me.key,
                 shape,
                 skin: &skin,
-                ..Default::default()
             };
             let (mood, voice) = if r.hovered() {
                 (Mood::Talking, Some(0.6))
@@ -613,7 +610,6 @@ impl App {
                 key: &key,
                 shape: now.0,
                 skin: shown.as_deref().unwrap_or(&now.1),
-                ..Default::default()
             };
             // Elle vit toujours ; elle parle un moment après un choix, ou survolée.
             let time = ui.input(|i| i.time);

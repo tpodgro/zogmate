@@ -630,7 +630,7 @@ const CHANNEL_PAGES = {
 
 // --- Mes réglages : tout s'applique aussitôt -----------------------------------------
 const PREF_SECTIONS = () => [
-  [tr('Compte'), [['profile', 'person', tr('Mon profil'), tr("Ton image et ton texte, vus d'un clic sur ton nom")]]],
+  [tr('Compte'), [['profile', 'person', tr('Mon profil'), tr("Ta flamme et ton texte, vus d'un clic sur ton nom")]]],
   [tr('Voix et écran'), [
     ['voice', 'mic', tr('Voix et micro'), tr("Comment on t'entend et comment tu entends")],
     ...(canShare() ? [['share', 'screen', tr("Partage d'écran"), tr('La qualité de ce que tu partages')]] : []),
@@ -645,7 +645,7 @@ const PREF_SECTIONS = () => [
 ];
 function openSettings(tab) {
   const known = typeof tab === 'string' ? tab : '';
-  const mine = () => ({ avatar: S.profile.avatar, data: S.profile.data, about: S.profile.about, twitch: store.get('twitch', null) || '' });
+  const mine = () => ({ about: S.profile.about, twitch: store.get('twitch', null) || '' });
   const d = {
     kind: 'prefs', title: tr('Réglages'), tab: known || 'profile', direct: !!known, sections: PREF_SECTIONS, was: mine(), now: mine(),
     opened() {},
@@ -654,7 +654,7 @@ function openSettings(tab) {
       const { twitch, ...profile } = d.now, channel = twitchChannel(twitch);
       if (twitch.trim() && !channel) { toast(tr("Ce n'est pas le nom d'une chaîne Twitch."), { error: true }); return; }
       if (twitch !== d.was.twitch) { store.set('twitch', channel); sendTwitch(); }
-      S.profile = { set: true, ...profile, about: profile.about.trim() }; store.set('profile', S.profile); sendProfile(); d.was = mine(); d.now = mine(); toast(tr('Profil enregistré.'));
+      S.profile = { ...S.profile, set: true, ...profile, about: profile.about.trim() }; store.set('profile', S.profile); sendProfile(); d.was = mine(); d.now = mine(); toast(tr('Profil enregistré.'));
     },
     page: (box, t) => PREF_PAGES[t](box, d),
   };
@@ -831,22 +831,10 @@ function writeReport() {
 }
 const PREF_PAGES = {
   profile(box, d) {
-    const me = S.clients.get(S.me) || { nickname: '?' }, next = d.now, g = deskGroup(box), line = el('div', 'desk-media'), side = el('div'), row = el('div', 'row'), file = el('input');
+    const me = S.clients.get(S.me) || { nickname: '?' }, next = d.now, g = deskGroup(box), line = el('div', 'desk-media');
     const face = el('span', 'avatar'); face.style.setProperty('--size', '88px');
     face.innerHTML = flameSvg(me.identity || me.nickname, store.get('shape', null) ?? shapeOf(me.identity), badgeColor(me.nickname, S.look), 'calm', store.get('skin', null) ?? skinFor(me.identity));
-    if (next.data) { const img = el('img'); img.alt = ''; img.src = next.data; face.append(img); }
-    file.type = 'file'; file.accept = 'image/*'; file.hidden = true;
-    const pick = deskButton(next.data ? tr("Changer l'image") : tr('Choisir une image'), 'imageAdd', () => file.click());
-    pick.title = tr('Elle est recadrée au centre, en carré.');
-    file.onchange = async () => {
-      const f = file.files[0]; file.value = '';
-      if (!f) return;
-      try { Object.assign(next, await prepareAvatar(f)); drawDesk(true); } catch (e) { toast(tr`Image refusée : ${td(e.message || e)}`, { error: true }); }
-    };
-    row.append(pick, file);
-    if (next.data) row.append(deskButton(tr('Retirer'), 'delete', () => { next.avatar = next.data = ''; drawDesk(true); }, 'danger'));
-    side.append(el('div', 'strong clip', me.nickname), row);
-    line.append(face, side); g.append(line);
+    line.append(face, el('div', 'strong clip', me.nickname)); g.append(line);
     deskRow(g, tr('Pseudo'), `#${tagOf(me.identity || '')}`, deskButton(tr('Changer…'), 'edit', () => { d.close(); renameDialog(); }));
     lookPage(box, me.nickname);
     deskText(box, tr('À propos de moi'), '', next.about, 190, 3, '', (v) => { next.about = v; });
