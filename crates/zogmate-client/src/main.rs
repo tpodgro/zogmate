@@ -551,6 +551,8 @@ struct Toast {
     /// Annonce du volume : la suivante la remplace.
     volume: bool,
     error: bool,
+    /// Sparks gagnés, et pourquoi : une pièce, le total, puis chaque raison.
+    gains: Vec<(u32, &'static str)>,
     at: Instant,
 }
 
@@ -856,6 +858,7 @@ impl App {
             go: None,
             volume: false,
             error,
+            gains: Vec::new(),
             at: Instant::now(),
         });
     }
@@ -4730,20 +4733,30 @@ impl App {
     }
 
     fn ui_toasts(&mut self, ctx: &egui::Context) {
+        // Des Sparks gagnés en jeu attendent qu'on revienne sur Zogmate.
+        if !self.focused {
+            let gains = self.toasts.iter_mut().filter(|t| !t.gains.is_empty());
+            gains.for_each(|t| t.at = Instant::now());
+        }
         self.toasts.retain(|t| {
-            let long = t.error || t.go.is_some();
+            let long = t.error || t.go.is_some() || !t.gains.is_empty();
             t.at.elapsed() < Duration::from_secs(if long { 8 } else { 5 })
         });
         if self.toasts.is_empty() {
             return;
         }
         let mut go = None;
+        let coin = self.coin();
         egui::Area::new(egui::Id::new("toasts"))
             .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-14.0, -60.0))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 ui.set_max_width(380.0);
                 for t in &self.toasts {
+                    if !t.gains.is_empty() {
+                        sparks::ui_gains(ui, &coin, &t.gains);
+                        continue;
+                    }
                     let p = pal();
                     let (icon, tint) = if t.go.is_some() {
                         (icons::FORUM, p.accent)

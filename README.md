@@ -271,8 +271,8 @@ complémentaires* puis *Exécuter quand même*.
 - **Serveurs favoris** dans une barre latérale, à ranger en **dossiers** : glisse un
   serveur sur un autre, puis clic droit pour renommer le dossier ou le défaire.
 - **Sparks** : des points gagnés en parlant avec tes amis et en les parrainant, qui
-  débloquent des objets pour ta flamme. Rien n'est envoyé tant que tu ne les actives
-  pas. Les comptes sont tenus par un petit service à part, `zogmate-registre`
+  débloquent des objets pour ta flamme. Ce que l'application envoie pour les compter
+  est décrit dans [PRIVACY.md](PRIVACY.md). Les comptes sont tenus par un petit service à part, `zogmate-registre`
   (installation : `deploy/install-registre.sh`). Un panel web, `zogmate-admin`, crée les
   codes cadeaux et corrige un compte (`deploy/install-admin.sh`).
 - **La même identité sur tous tes appareils** : sans mot de passe à retenir, un code
