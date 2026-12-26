@@ -250,6 +250,10 @@ pub struct Settings {
     /// déjà réglée.
     pub skin: Vec<u8>,
     pub skin_set: bool,
+    /// Je refuse les Sparks : plus rien ne part vers le registre.
+    pub sparks_off: bool,
+    /// Le registre n'a plus de compte à mon nom, je l'ai effacé.
+    pub sparks_erased: bool,
     /// Dernier reçu du registre : ce que j'ai débloqué, signé.
     pub sparks_receipt: Option<zogmate_registre::signed::Receipt>,
     /// Mon compte a été sauvegardé dans un fichier.
@@ -357,6 +361,8 @@ impl Default for Settings {
             shape: 0,
             skin: Vec::new(),
             skin_set: false,
+            sparks_off: false,
+            sparks_erased: false,
             sparks_receipt: None,
             backed_up: false,
             stage_place: Default::default(),
