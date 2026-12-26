@@ -721,10 +721,12 @@ function wardrobePage(g, me, nick, color) {
     b.onclick = () => { wardrobeAt = id; drawDesk(true); };
     tabs.append(b);
   }
-  const list = el('div', 'shapes'), tile = (name, on, look, dress, pick) => {
+  const list = el('div', 'shapes'), tile = (name, on, look, dress, pick, level) => {
     const b = el('button', on ? 'on' : ''), label = el('span', '', tr(name)); b.type = 'button'; b.title = tr(name); b.setAttribute('aria-pressed', on);
     b.innerHTML = flameSvg(key, look, color, 'calm', dress);
     b.append(label); b.onclick = pick; list.append(b);
+    if (level === undefined) return;
+    const [rarity, ink] = WARDROBE.raretes[level], small = el('small', '', tr(rarity)); small.style.setProperty('--rare', ink); b.append(small); b.title += ', ' + tr(rarity);
   };
   if (wardrobeAt === 'shape') HAIRS.slice(1).forEach((h, i) => tile(h.name, form.shape === i + 1, joinShape(i + 1, form.face), skin, () => choose(joinShape(i + 1, face))));
   else if (wardrobeAt === 'face') {
@@ -732,9 +734,11 @@ function wardrobePage(g, me, nick, color) {
     const bare = wearing(wearing(skin, 'yeux', 0), 'bouche', 0);
     FACES.forEach((f, i) => tile(f.name, form.face === i + 1, joinShape(form.shape, i + 1), bare, () => choose(joinShape(shape, i + 1), bare)));
   } else {
-    const worn = skin[SLOTS.indexOf(wardrobeAt)] || 0, put = (name, item) => { const dress = wearing(skin, wardrobeAt, item); tile(name, worn === item, choice, dress, () => choose(choice, dress)); };
+    const worn = skin[SLOTS.indexOf(wardrobeAt)] || 0, put = (name, item, level) => { const dress = wearing(skin, wardrobeAt, item); tile(name, worn === item, choice, dress, () => choose(choice, dress), level); };
     put(NOTHING[wardrobeAt] || 'Rien', 0);
-    slotNames(wardrobeAt).forEach((name, i) => { if (offered(wardrobeAt, i + 1)) put(name, i + 1); });
+    // Du plus commun au plus rare.
+    const levels = WARDROBE.niveaux[wardrobeAt]; list.classList.add('ranked');
+    slotNames(wardrobeAt).map((name, i) => [name, i + 1, levels[i]]).filter(([, n]) => offered(wardrobeAt, n)).sort((a, b) => a[2] - b[2]).forEach((o) => put(...o));
   }
   g.append(tabs, list);
 }

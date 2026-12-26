@@ -25,6 +25,7 @@ const LOCK_NAMES = ['Une mèche', 'Deux mèches', 'Trois mèches', 'Quatre mèch
 // Matières : couleur des pointes et sa force, couleur du pied et sa force.
 const MATTERS = [
   ['Dorée', '#ffe27a', 0.9, null, 0], ['Givrée', '#e4f7ff', 0.92, null, 0], ['Crépuscule', '#8b5cff', 0.9, null, 0], ['Toxique', '#a6ff4d', 0.9, null, 0], ['Nocturne', '#1d2036', 0.92, null, 0], ['Magma', '#ffd36b', 0.75, '#2b0d14', 0.92],
+  ['Néon', '#25f0ff', 0.92, '#ff2fa8', 0.85], ['Abysses', '#4dffd2', 0.9, '#0a1f5c', 0.95], ['Phénix', '#fff0a0', 0.95, '#c4103a', 0.9], ['Cosmos', '#ff8be0', 0.92, '#2a1a9c', 0.95],
 ];
 // Noms d'une famille, dans l'ordre des numéros.
 const slotNames = (slot) => ({ yeux: () => EYES().map((e) => e[0]), bouche: () => MOUTHS.map((m) => m[0]), meches: () => LOCK_NAMES, matiere: () => MATTERS.map((m) => m[0]) }[slot] || (() => WARDROBE[slot].map((i) => i[0])))();
@@ -105,11 +106,14 @@ function skinParts(form, when, mood, { x = 0, aim = 0 } = {}, { t = 0, level: vo
     }
     const c = Math.cos(angle) * size, s = Math.sin(angle) * size;
     for (const l of layers) {
-      const has = (f) => l.flags.includes(f), time = has('b') ? 'behind' : has('u') ? 'under' : 'over';
+      const has = (f) => l.flags.includes(f), time = has('b') && !(back && has('k')) ? 'behind' : has('u') ? 'under' : 'over';
       if (time !== when || (back && has('f'))) continue;
-      const fixed = has('s') && slot !== 'outil', broad = fixed || slot === 'tete' ? wide : 1;
-      const put = ([p, b]) => ((a) => (fixed ? [a, b] : [about[0] + (a - about[0]) * c - (b - about[1]) * s + dx, about[1] + (a - about[0]) * s + (b - about[1]) * c + dy]))(200 + (p - 200) * broad);
-      const add = (points) => out.push({ color: l.color, alpha: l.alpha, width: l.width, closed: !l.width || has('o'), turn: fixed ? '' : turn, points: points.map(put) });
+      const fixed = has('s') && slot !== 'outil', broad = has('k') ? 1 + (wide - 1) * 0.4 : fixed || slot === 'tete' ? wide : 1; // Des ailes ne grandissent qu'un peu.
+      // Une aile bat, une étoile flotte et scintille : voir `gen-accessoires.py`.
+      const flap = has('a') ? 1 + on * (0.06 * Math.sin(t * 2.6 + form.phase) + 0.06 * level * Math.sin(t * 9)) : 1, hover = has('d') ? on * 6 * Math.sin(t * 1.7 + form.phase) : 0;
+      const alpha = has('c') ? l.alpha * (1 - on * 0.35 * (1 + Math.sin(t * 3.1 + l.points[0][0]))) : l.alpha;
+      const put = ([p, q]) => ((a, b) => (fixed ? [a, b] : [about[0] + (a - about[0]) * c - (b - about[1]) * s + dx, about[1] + (a - about[0]) * s + (b - about[1]) * c + dy]))(200 + (p - 200) * broad * flap, q + hover);
+      const add = (points) => out.push({ color: l.color, alpha, width: l.width, glow: has('l'), closed: !l.width || has('o'), turn: fixed ? '' : turn, points: points.map(put) });
       add(l.points);
       if (has('m')) add(l.points.map(([a, b]) => [400 - a, b]));
     }
@@ -142,7 +146,7 @@ function paintParts(g, parts, { color, light, now }, open, turned = null) {
   for (const p of parts) {
     const points = turned ? p.points.map((q) => turned(q, p.turn)) : p.points;
     let ink = p.color === 'F' ? color : p.color;
-    if (light) { const n = points.length, mid = points.reduce((a, b) => [a[0] + b[0] / n, a[1] + b[1] / n], [0, 0]); ink = litAt(ink, light, mid, now.pose.sag * 150); }
+    if (light && !p.glow) { const n = points.length, mid = points.reduce((a, b) => [a[0] + b[0] / n, a[1] + b[1] / n], [0, 0]); ink = litAt(ink, light, mid, now.pose.sag * 150); }
     g.globalAlpha = open * p.alpha; g.beginPath();
     points.forEach(([a, b], i) => (i ? g.lineTo(a, b) : g.moveTo(a, b)));
     if (p.closed) g.closePath();
