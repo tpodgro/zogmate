@@ -141,6 +141,8 @@ struct Client {
     /// écrit ou agi.
     since: Instant,
     active: Instant,
+    /// Inactive depuis assez longtemps pour que sa flamme dorme.
+    asleep: bool,
 }
 
 impl Client {
@@ -177,6 +179,8 @@ const V26: u32 = 26;
 const V27: u32 = 27;
 /// Protocole de la scène verrouillée et de la taille de l'écran.
 const V28: u32 = 28;
+/// Première version à montrer les personnes endormies.
+const V29: u32 = 29;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 
@@ -1373,6 +1377,7 @@ impl Server {
                 rights,
                 since: now_i,
                 active: now_i,
+                asleep: false,
             },
         );
 
@@ -1491,6 +1496,9 @@ impl Server {
             let sized = st.channels.values().filter(|c| c.screen_size != 0);
             let sizes = sized.map(|c| (c.info.id, c.screen_size)).collect();
             out.push(ServerMsg::ScreenSizes(sizes));
+        }
+        if protocol >= V29 {
+            out.push(Self::asleep_msg(&st));
         }
         // En dernier : le client sait alors tout du serveur.
         out.push(ServerMsg::Described { reserved: [0; 2] });
@@ -3193,9 +3201,18 @@ impl Server {
 
     /// Note que cette personne est active.
     pub fn touch(&self, id: ClientId) {
-        if let Some(c) = self.lock().clients.get_mut(&id) {
+        let mut st = self.lock();
+        if let Some(c) = st.clients.get_mut(&id) {
             c.active = Instant::now();
+            if std::mem::take(&mut c.asleep) {
+                Self::broadcast_since(&st, V29, &Self::asleep_msg(&st));
+            }
         }
+    }
+
+    fn asleep_msg(st: &Inner) -> ServerMsg {
+        let asleep = st.clients.values().filter(|c| c.asleep);
+        ServerMsg::Asleep(asleep.map(|c| c.info.id).collect())
     }
 
     /// Dit à `actor` depuis quand quelqu'un est connecté, et inactif.
@@ -3407,8 +3424,9 @@ impl Server {
         Ok(())
     }
 
-    /// Déplace ou déconnecte les personnes inactives depuis trop longtemps.
+    /// Endort, déplace ou déconnecte les personnes inactives depuis trop longtemps.
     pub fn sweep_idle(&self) {
+        self.sleep_idle(Duration::from_secs(zogmate_proto::SLEEP_MINUTES * 60));
         let (afk, kick) = {
             let st = self.lock();
             (st.store.afk_minutes(), st.store.idle_kick())
@@ -3440,6 +3458,22 @@ impl Server {
             })
             .map(|c| c.info.id)
             .collect()
+    }
+
+    /// Endort les personnes inactives depuis `limit`, et le dit à tous si cela
+    /// change quelque chose.
+    pub fn sleep_idle(&self, limit: Duration) {
+        let mut st = self.lock();
+        let idle: HashSet<ClientId> = Self::idle_locked(&st, limit).into_iter().collect();
+        let mut changed = false;
+        for (id, c) in &mut st.clients {
+            let asleep = idle.contains(id);
+            changed |= c.asleep != asleep;
+            c.asleep = asleep;
+        }
+        if changed {
+            Self::broadcast_since(&st, V29, &Self::asleep_msg(&st));
+        }
     }
 
     pub fn kick_idle(&self, limit: Duration) {
@@ -3709,8 +3743,12 @@ impl Server {
             return;
         }
         sender.active = Instant::now();
+        let woke = std::mem::take(&mut sender.asleep);
         let ch = sender.info.channel;
         let whisper = sender.whisper.filter(|_| sender.may(rights::WHISPER));
+        if woke {
+            Self::broadcast_since(&st, V29, &Self::asleep_msg(&st));
+        }
         // Rendu muet, ou sans le droit de parler ici. Un chuchotement ne passe
         // pas par le canal.
         let whispering = !streamed && up.flags & zogmate_proto::VOICE_FLAG_WHISPER != 0;

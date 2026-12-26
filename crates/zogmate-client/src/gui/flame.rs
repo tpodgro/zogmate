@@ -344,11 +344,11 @@ pub enum Mood {
     #[default]
     Calm,
     Talking,
-    /// Micro coupé : une croix sur la bouche, mèches un peu plus basses.
+    /// Micro coupé : un pansement sur la bouche, mèches un peu plus basses.
     Mute,
     /// Son coupé : yeux serrés, mèches rabattues.
     Deaf,
-    /// Inactif : le corps s'affaisse, une seule mèche veille.
+    /// Endormi : le corps s'affaisse, une seule mèche veille, et des Z montent.
     Away,
 }
 
@@ -1094,6 +1094,7 @@ impl Flame<'_> {
             self.face(mesh, &|p| on(p, Hold::Ball), u, feather, open, true);
         }
         self.dress(mesh, When::Over, &on, u, feather);
+        self.snore(mesh, &place, u, feather);
     }
 
     /// Ce qui passe derrière le volume : cornes, oreilles, dos d'une couronne.
@@ -1223,6 +1224,18 @@ impl Flame<'_> {
             self.face(mesh, &place, u, feather, open, false);
         }
         self.dress(mesh, When::Over, &flat, u, feather);
+        self.snore(mesh, &place, u, feather);
+    }
+
+    /// Les Z d'un dormeur, au-dessus de lui.
+    fn snore(&self, mesh: &mut Mesh, place: &impl Fn(Pos2) -> Pos2, u: f32, feather: f32) {
+        let open = cl((self.now.life - 0.5) * 2.6);
+        for (points, width) in snores(self.now, open) {
+            let points: Vec<Pos2> = points.into_iter().map(place).collect();
+            for (width, color) in [(width * 2.0, INK), (width, SNORE)] {
+                stroke(mesh, &points, width * u, color, feather);
+            }
+        }
     }
 
     fn face(
@@ -1246,6 +1259,8 @@ impl Flame<'_> {
                 Tint::Red => Color32::from_rgb(0xe2, 0x26, 0x4d),
                 Tint::Gold => Color32::from_rgb(0xff, 0xd3, 0x4f),
                 Tint::Green => Color32::from_rgb(0xa8, 0xe0, 0x5f),
+                Tint::Plaster => Color32::from_rgb(0xff, 0xe3, 0xcf),
+                Tint::Pad => Color32::from_rgb(0xf3, 0xb9, 0x9b),
             };
             let color = color.gamma_multiply(open);
             let points: Vec<Pos2> = part.points.iter().map(grown).collect();
@@ -1288,6 +1303,8 @@ enum Tint {
     Red,
     Gold,
     Green,
+    Plaster,
+    Pad,
 }
 
 /// Un morceau de visage : une forme pleine, ou un trait si `width` compte.
@@ -1295,6 +1312,31 @@ struct Part {
     tint: Tint,
     points: Vec<Pos2>,
     width: f32,
+}
+
+const SNORE: Color32 = Color32::from_rgb(0xcf, 0xd8, 0xff);
+
+/// Trois Z qui montent en grandissant : contour et épaisseur. Ils viennent et
+/// s'en vont avec l'affaissement du corps. Le client web dessine les mêmes
+/// (`snores` dans `lobby.js`).
+fn snores(now: Now, open: f32) -> Vec<(Vec<Pos2>, f32)> {
+    let there = cl((now.pose.sag - 0.04) / 0.09) * open;
+    if there <= 0.0 {
+        return Vec::new();
+    }
+    let one = |i: i32| {
+        let f = (now.t * 0.2 + 0.2 + i as f32 / 3.0).rem_euclid(1.0);
+        let sway = f * 6.0 + i as f32;
+        let middle = pos2(270.0 + 78.0 * f + 5.0 * sway.sin(), 160.0 - 140.0 * f);
+        let (sin, cos) = (0.14 + 0.12 * sway.cos()).sin_cos();
+        // Il naît et disparaît en changeant de taille.
+        let shown = there * cl(f * 6.0) * cl((1.0 - f) * 8.0);
+        let h = (10.0 + 14.0 * f) * shown;
+        let corner = |(x, y): (f32, f32)| middle + vec2(x * cos - y * sin, x * sin + y * cos) * h;
+        let points = [(-0.85, -1.0), (0.85, -1.0), (-0.85, 1.0), (0.85, 1.0)];
+        (points.map(corner).to_vec(), (6.0 + 5.0 * f) * shown)
+    };
+    (0..3).map(one).collect()
 }
 
 /// Le visage d'un instant, dans le repère de la flamme. Le client web dessine
@@ -1426,13 +1468,14 @@ fn features(form: &Form, mood: Mood, now: Now, gaze: Gaze) -> Vec<Part> {
     let smile = smile * (w / 32.0).min(1.0);
     match mood {
         Mood::Mute => {
-            // Une petite croix : bouche fermée, sans avoir l'air triste.
-            for s in [-1.0, 1.0] {
-                let cross = vec![
-                    pos2(200.0 - s * 13.0, my - 8.0),
-                    pos2(200.0 + s * 13.0, my + 18.0),
-                ];
-                add(Tint::Ink, 10.0, cross);
+            // Un pansement posé un peu de travers.
+            let at = pos2(200.0, my + 5.0);
+            add(Tint::Ink, 0.0, plaster(at, vec2(47.0, 21.0), 13.0));
+            add(Tint::Plaster, 0.0, plaster(at, vec2(42.0, 16.0), 9.0));
+            add(Tint::Pad, 0.0, plaster(at, vec2(15.0, 16.0), 2.0));
+            for (x, y) in [(-28.0, -6.0), (-28.0, 6.0), (28.0, -6.0), (28.0, 6.0)] {
+                let hole = at + vec2(x, y - x * 0.1);
+                add(Tint::Ink, 0.0, plaster(hole, vec2(2.7, 2.7), 2.7));
             }
             return parts;
         }
@@ -1603,6 +1646,20 @@ fn features(form: &Form, mood: Mood, now: Now, gaze: Gaze) -> Vec<Part> {
         add(Tint::White, 0.0, teeth);
     }
     parts
+}
+
+/// Un rectangle aux coins ronds, penché comme un pansement ; `half` : ses
+/// demi-côtés.
+fn plaster(at: Pos2, half: egui::Vec2, round: f32) -> Vec<Pos2> {
+    let (sin, cos) = (-0.1f32).sin_cos();
+    let corners = [(1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0)];
+    let point = |i: usize| {
+        let ((x, y), q) = (corners[i / 6], (i / 6) as f32 - 1.0 + (i % 6) as f32 / 5.0);
+        let p = vec2(x * (half.x - round), y * (half.y - round))
+            + egui::Vec2::angled(q * PI / 2.0) * round;
+        at + vec2(p.x * cos - p.y * sin, p.x * sin + p.y * cos)
+    };
+    (0..24).map(point).collect()
 }
 
 /// Une dent carrée, depuis son coin en haut à gauche.

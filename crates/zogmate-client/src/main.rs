@@ -334,6 +334,8 @@ struct ServerView {
     /// Minutes d'inactivité avant d'être déconnecté (0 = jamais), si le serveur
     /// connaît ce réglage.
     idle_kick: Option<u16>,
+    /// Personnes endormies, si le serveur le dit.
+    asleep: HashSet<ClientId>,
     /// Le serveur a fini de se décrire.
     described: bool,
     /// Protocole parlé avec ce serveur.
@@ -444,6 +446,10 @@ impl ServerView {
             }
         }
         None
+    }
+    /// Sa flamme dort : canal AFK, ou inactif depuis un moment sans parler.
+    fn away(&self, c: &ClientInfo, talking: bool) -> bool {
+        self.afk.0 > 0 && self.afk.1 == Some(c.channel) || !talking && self.asleep.contains(&c.id)
     }
     fn my_channel(&self) -> ChannelId {
         self.my().map(|c| c.channel).unwrap_or(0)
@@ -1359,6 +1365,7 @@ impl App {
                 channel_rules: HashMap::new(),
                 afk: (0, None),
                 idle_kick: None,
+                asleep: HashSet::new(),
                 profiles: HashMap::new(),
                 looks: None,
                 shapes: HashMap::new(),
@@ -1613,6 +1620,7 @@ impl App {
             }
             ServerMsg::Afk { minutes, channel } => v.afk = (minutes, channel),
             ServerMsg::IdleKick(minutes) => v.idle_kick = Some(minutes),
+            ServerMsg::Asleep(list) => v.asleep = list.into_iter().collect(),
             ServerMsg::Rejected { reason } => toast = Some((reason, true)),
             ServerMsg::ChannelCreated(c) | ServerMsg::ChannelUpdated(c) => {
                 v.channels.insert(c.id, c);
@@ -3608,6 +3616,7 @@ impl App {
             0.0
         };
         let mood = match (deaf, muted) {
+            _ if v.my().is_some_and(|c| v.away(c, me_talking)) => flame::Mood::Away,
             (true, _) => flame::Mood::Deaf,
             (_, true) => flame::Mood::Mute,
             _ if me_talking => flame::Mood::Talking,

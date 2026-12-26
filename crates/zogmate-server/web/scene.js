@@ -195,6 +195,7 @@ function paintOver(g, x, y, size, { form, now, mood, color, gaze = {}, back, spi
       g.fillStyle = '#8c93a6'; g.beginPath(); g.ellipse((Math.min(...xs) + Math.max(...xs)) / 2 - h * 0.2, top + h * 0.17, h * 0.14, h * 0.075, -0.4, 0, TAU); g.fill();
     }
     parts('over');
+    paintSnores(g, now, open);
   }
   g.restore();
 }

@@ -574,8 +574,7 @@ impl<'a> Tree<'a> {
         } else {
             0.0
         };
-        let away = v.afk.0 > 0 && v.afk.1 == Some(ch.id);
-        let mood = super::lobby::mood_of(c, away, talking);
+        let mood = super::lobby::mood_of(c, v.away(c, talking), talking);
         let face = v.face(&c.identity);
         let id = egui::Id::new(("flamme", c.id));
         let mut stir = Stir::watching(ui, center, hot).settling(ui.ctx(), id, mood);
@@ -613,6 +612,10 @@ impl<'a> Tree<'a> {
         } else if c.muted {
             mark(icons::MIC_OFF, p.red);
             states.push(tr("Micro coupé"));
+        }
+        if v.asleep.contains(&c.id) && !talking {
+            mark(icons::MOON, p.dim);
+            states.push(tr("Endormi : inactif depuis plus de 5 minutes"));
         }
         if self.whisperers.contains(&c.id)
             || (is_me && self.controls.whispering.load(Ordering::Relaxed))
