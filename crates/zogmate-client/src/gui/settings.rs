@@ -955,8 +955,9 @@ mod tests {
         s.recheck_mic();
         let new: toml::Table = toml::to_string_pretty(&s).unwrap().parse().unwrap();
         for (key, value) in old.parse::<toml::Table>().unwrap() {
-            // Témoin d'une remise à zéro qui n'existe plus.
-            if key != "volumes_reset" {
+            // Témoin d'une remise à zéro, et écoute de tous les streams : ces
+            // deux-là ne sont plus enregistrés.
+            if !["volumes_reset", "stage_all_sounds"].contains(&key.as_str()) {
                 assert_eq!(new.get(&key), Some(&value), "{key}");
             }
         }
