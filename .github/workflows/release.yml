@@ -88,7 +88,7 @@ jobs:
         with:
           targets: x86_64-unknown-linux-musl
       - run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - run: cargo build --release --target x86_64-unknown-linux-musl -p zogmate-server --bins
+      - run: cargo build --release --target x86_64-unknown-linux-musl -p zogmate-server -p zogmate-registre --bins
       - name: Archive du serveur
         run: |
           V="${TAG#v}"
