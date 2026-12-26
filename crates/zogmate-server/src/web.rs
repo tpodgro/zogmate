@@ -72,13 +72,14 @@ const LANG_JS: &str = include_str!("../web/lang.js");
 const SHARE_JS: &str = include_str!("../web/share.js");
 /// Le lobby autour du feu.
 const LOBBY_JS: &str = include_str!("../web/lobby.js");
-/// Changement d'adresse du client web (passerelle seulement).
-const PASSAGE_JS: &str = include_str!("../web/passage.js");
 const TOUR_JS: &str = include_str!("../web/tour.js");
 const ICON_PNG: &[u8] = include_bytes!("../web/icon.png");
 /// Rubik, d'un seul fichier pour toutes les graisses ; les lettres rares à part.
 const FONT: &[u8] = include_bytes!("../../../assets/polices/Rubik-Variable.woff2");
 const FONT_EXT: &[u8] = include_bytes!("../../../assets/polices/Rubik-Variable-ext.woff2");
+
+/// Changement d'adresse du client web (passerelle seulement).
+const PASSAGE_JS: &str = include_str!("../web/passage.js");
 
 /// Un fichier de la page.
 pub(crate) struct Asset {
@@ -100,10 +101,10 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
         "desk.js" => (JS, FRESH, DESK_JS.as_bytes()),
         "lang.js" => (JS, FRESH, LANG_JS.as_bytes()),
         "share.js" => (JS, FRESH, SHARE_JS.as_bytes()),
-        "passage.js" => (JS, FRESH, PASSAGE_JS.as_bytes()),
         "worklet.js" => (JS, FRESH, WORKLET_JS.as_bytes()),
         "emoji.js" => (JS, DAY, EMOJI_JS.as_bytes()),
         "style.css" => ("text/css; charset=utf-8", FRESH, STYLE_CSS.as_bytes()),
+        "passage.js" => (JS, FRESH, PASSAGE_JS.as_bytes()),
         "icon.png" | "favicon.ico" => ("image/png", DAY, ICON_PNG),
         "rubik.woff2" => ("font/woff2", MONTH, FONT),
         "rubik-ext.woff2" => ("font/woff2", MONTH, FONT_EXT),
