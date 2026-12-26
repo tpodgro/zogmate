@@ -28,8 +28,8 @@
 - **Une voix claire.** Opus 48 kHz, suppression du bruit, de l'écho et du
   clavier, même volume pour tout le monde.
 - **Le partage d'écran.** Un jeu ou l'écran entier, avec le son, à plusieurs en
-  même temps. Un clic garde les 30 dernières secondes en clip, à envoyer dans le
-  tchat.
+  même temps. Un clic ouvre les 90 dernières secondes : choisis le début et la fin
+  de ton clip, puis envoie-le dans le tchat.
 - **Les appels directs.** D'une machine à l'autre, sans serveur, chiffrés de bout
   en bout.
 - **Rien à installer pour tes invités.** Ils peuvent venir depuis un navigateur,
@@ -150,11 +150,12 @@ complémentaires* puis *Exécuter quand même*.
 - **Zoomer dans un stream** : la molette agrandit là où pointe la souris, on glisse
   pour se déplacer, et un bouton revient à l'image entière. Sur téléphone, écarte
   deux doigts.
-- **Clips** : pendant que tu regardes un stream, le bouton au clap garde ses 30
-  dernières secondes (15 ou 60 par un clic droit) dans une vidéo MP4, avec le son
-  du partage et la voix de celui qui partage, sans celles des autres. Tu la revois
-  et tu l'envoies dans le tchat. L'application range les clips dans
-  `Vidéos/Zogmate` ; le navigateur te propose de les télécharger.
+- **Clips** : pendant que tu regardes un stream, le bouton au clap ouvre ses 90
+  dernières secondes. Tire les deux poignées de la frise pour choisir le début et
+  la fin, donne un titre si tu veux, et la vidéo MP4 est prête : le son du partage
+  et la voix de celui qui partage y sont, pas celles des autres. Tu la revois et tu
+  l'envoies dans le tchat. L'application range les clips dans `Vidéos/Zogmate` ; le
+  navigateur te propose de les télécharger.
 - **Webcam** : jointe à ton écran ou partagée seule. Superposée, elle se pose dans
   le coin de ton choix. Séparée, chacun la place, l'agrandit ou la masque de son
   côté. Dans l'application Windows (caméras virtuelles comprises : OBS, Logi

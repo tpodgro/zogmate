@@ -150,7 +150,7 @@ pub struct Settings {
     /// Flammes du lobby en volume, calculées par la carte graphique.
     pub solid_flames: bool,
     pub stage_window: Option<super::stage::StageWindow>,
-    /// Durée des clips, en secondes.
+    /// Durée du dernier clip, proposée pour le suivant, en secondes.
     pub clip_seconds: u32,
     /// Volume du lecteur de vidéos et de sons.
     pub media_volume: f32,

@@ -4301,7 +4301,7 @@ function throughShare(id) {
 // partage est deux fois moins fort que l'original.
 function peerGain(id) {
   const share = S.settings.shareVolume / 100;
-  if (typeof id === 'string') return share * 0.5;
+  if (typeof id === 'string') return clipHushed && id === 's' + clipHushed ? 0 : share * 0.5;
   const c = S.clients.get(id);
   return ((c && S.userVolume[c.identity]) ?? 100) / 100 * (throughShare(id) ? share : 1);
 }

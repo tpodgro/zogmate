@@ -5,6 +5,7 @@
 //! refusés à l'ouverture, pour que l'interface les confie au lecteur du système.
 
 use crate::audio::PlayerOutput;
+use crate::clip::{Cut, Reel};
 use anyhow::{Context, Result, anyhow, bail};
 use openh264::OpenH264API;
 use openh264::decoder::{Decoder, DecoderConfig, Flush};
@@ -50,6 +51,8 @@ struct State {
     seek: Option<f64>,
     stop: bool,
     volume: f32,
+    /// Partie jouée en boucle, pour un extrait dont on choisit un clip.
+    range: (f64, f64),
 }
 
 pub struct Player {
@@ -175,6 +178,38 @@ impl Player {
             state,
             thread: Some(thread),
         })
+    }
+
+    /// Relit un extrait encore en mémoire, en pause.
+    pub fn open_cut(
+        cut: Arc<Cut>,
+        device: Option<String>,
+        volume: f32,
+        wake: impl Fn() + Send + 'static,
+    ) -> Result<Self> {
+        let duration = cut.seconds();
+        let state = Arc::new(Mutex::new(State {
+            status: Status {
+                duration,
+                ..Status::default()
+            },
+            volume,
+            range: (0.0, duration),
+            ..State::default()
+        }));
+        let shared = state.clone();
+        let thread = std::thread::Builder::new()
+            .name("extrait".into())
+            .spawn(move || run_cut(cut, device, shared, wake))?;
+        Ok(Self {
+            state,
+            thread: Some(thread),
+        })
+    }
+
+    /// La partie d'un extrait à jouer en boucle.
+    pub fn set_range(&self, from: f64, to: f64) {
+        self.with(|s| s.range = (from, to));
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
@@ -553,6 +588,115 @@ fn run(
                 std::thread::sleep(Duration::from_secs_f64((at - clock).clamp(0.001, 0.01)));
             }
             None => {}
+        }
+    }
+}
+
+fn run_cut(cut: Arc<Cut>, device: Option<String>, state: Arc<Mutex<State>>, wake: impl Fn()) {
+    const RATE: usize = 48_000;
+    const CHUNK: usize = RATE / 50;
+    let sound = cut.mix();
+    let mut output = (!sound.is_empty())
+        .then(|| PlayerOutput::open(&device).ok())
+        .flatten();
+    let mut resampler = Resampler::default();
+    let mut pcm: Vec<f32> = Vec::new();
+    let mut reel = Reel::new(cut);
+    let mut heard = 0usize;
+    let mut base = 0.0f64;
+    let mut since: Option<Instant> = None;
+    // Les images jusqu'au moment demandé ne sont pas toutes décodées.
+    let mut behind = true;
+    let mut fresh = false;
+    let mut serial = 0u64;
+    let mut told = Instant::now();
+    loop {
+        let (playing, volume, range) = {
+            let Ok(mut s) = state.lock() else { return };
+            if s.stop {
+                return;
+            }
+            let clock = base + since.map_or(0.0, |at| at.elapsed().as_secs_f64());
+            let over = s.status.playing && since.is_some() && clock >= s.range.1;
+            let to = s.seek.take().or(over.then_some(s.range.0));
+            if let Some(t) = to {
+                base = t.clamp(0.0, s.status.duration);
+                since = None;
+                heard = (base * RATE as f64) as usize;
+                resampler = Resampler::default();
+                behind = true;
+                s.status.position = base;
+            }
+            (s.status.playing, s.volume, s.range)
+        };
+        // L'horloge attend l'image demandée.
+        match (playing && !behind, since) {
+            (true, None) => since = Some(Instant::now()),
+            (false, Some(at)) => {
+                base += at.elapsed().as_secs_f64();
+                heard = (base * RATE as f64) as usize;
+                since = None;
+            }
+            _ => {}
+        }
+        let clock = base + since.map_or(0.0, |at| at.elapsed().as_secs_f64());
+
+        if since.is_some()
+            && let Some(out) = &mut output
+        {
+            let end = (range.1 * RATE as f64) as usize;
+            let ahead = ((clock + 0.25) * RATE as f64) as usize;
+            // En retard, on reprend à l'heure plutôt que de tout rejouer.
+            heard = heard.max((((clock - 0.1).max(0.0)) * RATE as f64) as usize);
+            while heard < ahead.min(end) && out.vacant() >= out.rate as usize / 8 {
+                let to = (heard + CHUNK).min(sound.len() / 2);
+                if to <= heard {
+                    break;
+                }
+                pcm.clear();
+                let part = &sound[heard * 2..to * 2];
+                resampler.feed(part, 2, RATE as u32, out.rate, volume, &mut pcm);
+                out.push(&pcm);
+                heard = to;
+            }
+        }
+
+        // Quelques images à la fois : on répond vite à un nouveau saut, et la
+        // recherche se voit à l'écran.
+        let start = Instant::now();
+        behind = loop {
+            if !reel.step(clock) {
+                break false;
+            }
+            fresh = true;
+            if start.elapsed() > Duration::from_millis(60) {
+                break true;
+            }
+        };
+        let picture = if fresh { reel.picture() } else { None };
+        let changed = picture.is_some();
+        fresh = false;
+        if let Ok(mut s) = state.lock() {
+            if let Some(([width, height], rgba)) = picture {
+                serial += 1;
+                s.frame = Some(Arc::new(Frame {
+                    rgba,
+                    width,
+                    height,
+                    serial,
+                }));
+            }
+            if s.seek.is_none() {
+                s.status.position = clock;
+            }
+        }
+        if changed || (since.is_some() && told.elapsed() > Duration::from_millis(30)) {
+            told = Instant::now();
+            wake();
+        }
+        if !behind {
+            let nap = if playing { 5 } else { 15 };
+            std::thread::sleep(Duration::from_millis(nap));
         }
     }
 }
