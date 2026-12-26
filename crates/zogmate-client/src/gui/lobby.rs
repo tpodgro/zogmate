@@ -1851,7 +1851,7 @@ impl App {
             }
             let friends: HashSet<String> =
                 HashSet::from_iter((self.settings.friends.iter()).map(|f| f.identity.clone()));
-            r.context_menu(|ui| user_menu(ui, v, c, &self.controls, &friends, actions));
+            user_menu(&r, v, c, &self.controls, &friends, actions);
         }
         if !fire_done {
             paint_fire(&mut mesh, hearth, unit, lobby.fire, time, pixel, own_fire);

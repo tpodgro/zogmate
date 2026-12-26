@@ -762,7 +762,7 @@ impl<'a> Tree<'a> {
         } else if r.clicked() {
             actions.push(card());
         }
-        r.context_menu(|ui| user_menu(ui, v, c, self.controls, self.friends, actions));
+        user_menu(&r, v, c, self.controls, self.friends, actions);
     }
 
     /// Quelqu'un qui n'est plus là : sa flamme s'éteint et sa place se referme.
@@ -834,7 +834,7 @@ impl<'a> Tree<'a> {
                 ),
             );
             if c.id != v.me {
-                r.context_menu(|ui| user_menu(ui, v, c, self.controls, self.friends, actions));
+                user_menu(&r, v, c, self.controls, self.friends, actions);
             }
         }
     }

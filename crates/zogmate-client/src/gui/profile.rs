@@ -9,6 +9,7 @@ use super::{
 };
 use eframe::egui::{self, RichText};
 use std::time::{Duration, Instant};
+use zogmate_client::audio::Controls;
 use zogmate_proto::{ClientId, ClientMsg, Profile, rights};
 
 const CARD_WIDTH: f32 = 288.0;
@@ -343,7 +344,7 @@ impl App {
                     *edit |= tinted(ui, true, p.hover, b).clicked();
                     return;
                 }
-                self.person_volume(ui, c.id, identity);
+                volume_row(ui, &self.controls, c.id, Some(identity), 130.0);
                 if self.trial.is_some() {
                     return;
                 }
@@ -389,13 +390,6 @@ impl App {
                     }
                 });
             });
-    }
-
-    fn person_volume(&self, ui: &mut egui::Ui, id: ClientId, identity: &str) {
-        if let Some(vol) = volume_slider(ui, self.controls.user_volume(id), 130.0) {
-            self.controls.set_user_volume(id, vol);
-            ui.data_mut(|d| d.insert_temp(volume_note(), (identity.to_string(), vol)));
-        }
     }
 
     // -----------------------------------------------------------------------
@@ -610,6 +604,7 @@ impl App {
     pub(super) fn restore_volume(&self, id: ClientId, identity: &str) {
         for (saved, live) in [
             (&self.settings.user_volumes, &self.controls.user_volume),
+            (&self.settings.muted_volumes, &self.controls.muted_volume),
             (&self.settings.share_volumes, &self.controls.share_volume),
         ] {
             if let Ok(mut live) = live.lock() {
@@ -641,9 +636,14 @@ impl App {
     /// Retient le volume réglé dans un menu ou une carte, et l'écrit sur le
     /// disque une fois le curseur relâché.
     pub(super) fn volumes_tick(&mut self, ctx: &egui::Context) {
-        let note = ctx.data_mut(|d| d.remove_temp::<(String, f32)>(volume_note()));
-        if let Some((identity, volume)) = note {
-            self.remember_volume(&identity, volume, false);
+        let note = ctx.data_mut(|d| d.remove_temp::<VolumeNote>(volume_note()));
+        if let Some(note) = note {
+            self.remember_volume(&note.identity, note.volume, false);
+            let muted = &mut self.settings.muted_volumes;
+            match note.muted.filter(|_| !note.identity.is_empty()) {
+                Some(before) => muted.insert(note.identity, before),
+                None => muted.remove(&note.identity),
+            };
         }
         if let Some(at) = self.unsaved {
             if at.elapsed() > Duration::from_millis(700) {
@@ -659,37 +659,67 @@ impl App {
 /// Pourquoi le poke est grisé.
 pub const NO_POKE: &str = "Cette personne partage son écran : pas de poke pendant un stream";
 
+/// Un volume réglé dans un menu ou une carte, à retenir pour cette identité.
+#[derive(Clone, Default)]
+struct VolumeNote {
+    identity: String,
+    volume: f32,
+    /// Le volume à lui rendre, si elle vient d'être coupée.
+    muted: Option<f32>,
+}
+
 /// Où un curseur de volume laisse son réglage, pour qu'il soit retenu.
-pub fn volume_note() -> egui::Id {
+fn volume_note() -> egui::Id {
     egui::Id::new("volume-regle")
 }
 
-/// Curseur de volume d'une personne. Renvoie le nouveau volume s'il a changé.
-pub fn volume_slider(ui: &mut egui::Ui, volume: f32, width: f32) -> Option<f32> {
-    let mut vol = volume;
+/// Volume d'une personne : l'icône la coupe ou la rétablit, le curseur la règle.
+/// Retenu pour la prochaine fois si on donne son identité.
+pub fn volume_row(
+    ui: &mut egui::Ui,
+    controls: &Controls,
+    id: ClientId,
+    identity: Option<&str>,
+    width: f32,
+) {
+    let mut vol = controls.user_volume(id);
     let row = egui::vec2(ui.available_width(), 24.0);
     let center = egui::Layout::left_to_right(egui::Align::Center);
-    ui.allocate_ui_with_layout(row, center, |ui| {
-        ui.add_space(4.0);
-        let icon = if vol > 0.0 {
-            icons::VOLUME
-        } else {
-            icons::VOLUME_OFF
+    let changed = ui
+        .allocate_ui_with_layout(row, center, |ui| {
+            let p = pal();
+            let (icon, tip, ink) = if vol > 0.0 {
+                (icons::VOLUME, tr("Couper pour toi seulement"), p.text)
+            } else {
+                (icons::VOLUME_OFF, tr("Réactiver le son"), p.red)
+            };
+            let muted = icons::button_with(ui, icon, tip, 24.0, Some(ink), false).clicked();
+            if muted {
+                controls.toggle_user_mute(id);
+                vol = controls.user_volume(id);
+            }
+            ui.spacing_mut().slider_width = width;
+            // Le fond des cartes a la couleur habituelle du rail.
+            ui.visuals_mut().widgets.inactive.bg_fill = theme::mix(p.hover, p.strong, 0.12);
+            let r = ui
+                .add(percent(&mut vol, 2.0).show_value(false))
+                .on_hover_text(tr("Son volume, pour toi seulement"));
+            let shown = format!("{:.0} %", vol * 100.0);
+            ui.label(RichText::new(shown).color(p.dim).size(13.0));
+            if r.changed() {
+                controls.set_user_volume(id, vol);
+            }
+            muted || r.changed()
+        })
+        .inner;
+    if let Some(identity) = identity.filter(|_| changed) {
+        let note = VolumeNote {
+            identity: identity.to_string(),
+            volume: vol,
+            muted: controls.muted_volume(id),
         };
-        ui.label(icons::text_sized(icon, "", 14.5, Some(pal().text)));
-        ui.spacing_mut().slider_width = width;
-        // Le fond des cartes a la couleur habituelle du rail.
-        let p = pal();
-        ui.visuals_mut().widgets.inactive.bg_fill = theme::mix(p.hover, p.strong, 0.12);
-        let r = ui
-            .add(percent(&mut vol, 2.0).show_value(false))
-            .on_hover_text(tr("Son volume, pour toi seulement"));
-        let shown = format!("{:.0} %", vol * 100.0);
-        ui.label(RichText::new(shown).color(p.dim).size(13.0));
-        r.changed()
-    })
-    .inner
-    .then_some(vol)
+        ui.data_mut(|d| d.insert_temp(volume_note(), note));
+    }
 }
 
 /// Curseur en pour cent.
@@ -705,6 +735,53 @@ pub fn percent(value: &mut f32, max: f32) -> egui::Slider<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zogmate_client::audio::TransmitMode;
+
+    /// Un clic sur l'icône coupe la personne, le suivant lui rend son volume.
+    #[test]
+    fn the_icon_mutes_and_gives_the_volume_back() {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        let controls = Controls::new(TransmitMode::Continuous, -45, 1.0);
+        controls.set_user_volume(7, 0.5);
+        let frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut at = egui::Pos2::ZERO;
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    at = ui.cursor().min + egui::vec2(12.0, 12.0);
+                    volume_row(ui, &controls, 7, Some("elle"), 110.0);
+                });
+            });
+            at
+        };
+        let click = || {
+            let pos = frame(Vec::new());
+            for pressed in [true, false] {
+                frame(vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ]);
+            }
+            let note = ctx.data_mut(|d| d.remove_temp::<VolumeNote>(volume_note()));
+            let note = note.expect("à retenir");
+            assert_eq!(note.identity, "elle");
+            (controls.user_volume(7), note.volume, note.muted)
+        };
+        assert_eq!(click(), (0.0, 0.0, Some(0.5)));
+        assert_eq!(click(), (0.5, 0.5, None));
+        // Descendue à zéro au curseur : rien à rendre, elle revient à 100 %.
+        controls.set_user_volume(7, 0.0);
+        assert_eq!(click(), (1.0, 1.0, None));
+    }
 
     #[test]
     fn durations_read_well() {
