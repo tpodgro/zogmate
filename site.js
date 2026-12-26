@@ -59,6 +59,12 @@
   var served = location.protocol.indexOf('http') === 0 && !/\.github\.io$/.test(location.hostname);
   if (!served) return;
   document.querySelectorAll('a.webapp').forEach(function (a) { a.href = 'app/'; });
+  // Le message pour la bande donne l'adresse où l'on est.
+  if (/(^|\.)zogmate\.com$/.test(location.hostname)) {
+    var mot = document.getElementById('mot'), ici = function (x) { return x.replace(/https:\/\/tpodgro\.github\.io\/zogmate\//, 'https://zogmate.com'); };
+    ['fr', 'en'].forEach(function (l) { mot.dataset[l] = ici(mot.dataset[l]); });
+    mot.innerHTML = ici(mot.innerHTML);
+  }
 })();
 
 // Le partage du système s'il existe, sinon le presse-papiers. Rend « copie » ou « partage ».

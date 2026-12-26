@@ -4,21 +4,7 @@ import { adn, trace, enSVG, POSES, melange } from './flamme.js';
 
 const ENCRE = '#141518';
 // clé, coiffure, couleur
-const GENS = {
-  thomas: ['Thomas', 2, '#D98FA6'], chloe: ['Chloé', 1, '#6DB3A4'], clara: ['Clara', 3, '#8FA3D9'],
-  lucas: ['Lucas', 5, '#D98FA6'], lena: ['Léna', 8, '#E8B04A'], samir: ['Samir', 9, '#FF502B'],
-  axel: ['Axel', 6, '#6DB3A4'], emma: ['Emma', 4, '#D98FA6'], noe: ['Noé', 7, '#8FA3D9'],
-  tim: ['Tim', 6, '#E8B04A'], marque: ['Zogmate', 0, ENCRE]
-};
-// Les sept places du Salon, en pour cent de l'image : x, y de la base, largeur.
-const PLACES = [
-  ['samir', 44.85, 40.5, 9.1, 'mic'], ['axel', 55.15, 40.5, 9.1], ['lucas', 32, 46.3, 9.8], ['lena', 68, 46.3, 9.8],
-  ['chloe', 23.3, 68.5, 12.3], ['clara', 76.7, 68.5, 12.3, 'son'], ['thomas', 50, 88.7, 14.6]
-];
-const DIT = {
-  fr: { lucas: 'On lance une partie ?', samir: 'Pardon, j\'étais en muet.', axel: 'On est bien, ici.', lena: 'Salut ! Assieds-toi.', chloe: 'Je t\'entends bien.', clara: 'Me revoilà.', thomas: 'C\'est toi.' },
-  en: { lucas: 'Shall we play?', samir: 'Sorry, I was muted.', axel: 'Nice and warm here.', lena: 'Hi! Have a seat.', chloe: 'I can hear you fine.', clara: 'I\'m back.', thomas: 'That\'s you.' }
-};
+const GENS = { marque: ['Zogmate', 0, ENCRE] };
 const calme = matchMedia('(prefers-reduced-motion: reduce)');
 let arret = false;
 
@@ -91,43 +77,7 @@ function dessiner(f, t, dt) {
   if (f.braises) souffler(f.braises, t, f.niveau, f.etat === 'mic' || f.etat === 'son');
 }
 
-// Le cercle autour du feu : une personne parle à la fois, et un clic donne la parole.
-const feu = document.getElementById('feu'), sol = feu.querySelector('.sol'), cercle = [];
-let parleur = null, bulle = null, fin = 0;
-function parler(f, dit) {
-  if (parleur && parleur !== f) changer(parleur, 'ok');
-  if (bulle) { bulle.remove(); bulle = null; }
-  parleur = f;
-  changer(f, 'parle');
-  if (dit) {
-    bulle = document.createElement('i');
-    bulle.className = 'dit';
-    bulle.textContent = DIT[document.documentElement.lang === 'en' ? 'en' : 'fr'][f.el.dataset.qui];
-    f.el.append(bulle);
-  }
-}
-const nommer = () => cercle.forEach(f => {
-  const en = document.documentElement.lang === 'en', toi = f.dos;
-  const nom = toi ? (en ? 'You' : 'Toi') : GENS[f.el.dataset.qui][0];
-  f.el.querySelector('b').textContent = nom;
-  f.el.setAttribute('aria-label', toi ? (en ? 'You: talk' : 'Toi : parler') : (en ? 'Let ' + nom + ' talk' : 'Donner la parole à ' + nom));
-});
-PLACES.slice().sort((a, b) => a[2] - b[2]).forEach(([qui, x, y, c, etat]) => {
-  const b = document.createElement('button');
-  b.type = 'button'; b.className = 'fl siege'; b.dataset.qui = qui; b.dataset.etat = etat || 'ok';
-  if (qui === 'thomas') b.dataset.dos = '';
-  b.style.cssText = `--x:${x};--c:${c};top:${y}%`;
-  b.innerHTML = '<span class="plaque"><b></b><svg class="braises" data-c="4" data-l="4" aria-hidden="true"></svg>' +
-    ['micro', 'casque'].map(n => `<svg class="coupe ${n}" aria-hidden="true"><use href="img/icones.svg#${n}_coupe"/></svg>`).join('') + '</span>';
-  sol.append(b);
-  const f = naitre(b);
-  cercle.push(f);
-  b.addEventListener('click', () => { parler(f, true); fin = performance.now() / 1000 + 3.5; });
-});
-nommer();
-new MutationObserver(nommer).observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
-
-document.querySelectorAll('.fl:not(.siege)').forEach(naitre);
+document.querySelectorAll('.fl[data-qui]').forEach(naitre);
 const spectre = document.getElementById('spectre');
 semer(spectre);
 
@@ -158,11 +108,6 @@ let avant = 0, boucle = 0;
 function image(ms) {
   const t = ms / 1000, dt = Math.min(.1, t - avant);
   avant = t;
-  if (t > fin) {
-    const libres = cercle.filter(f => f !== parleur && f.etat === 'ok' && !f.dos);
-    if (libres.length) parler(libres[Math.floor(Math.random() * libres.length)], false);
-    fin = t + 2.6 + Math.random() * 2;
-  }
   flammes.forEach(f => { if (f.vue) dessiner(f, t, dt); });
   logos.forEach(l => { if (l.vue) onduler(l, t, dt); });
   if (spectre._vu) souffler(spectre, t, voix(t, .5), false);
@@ -171,7 +116,6 @@ function image(ms) {
 const pause = document.getElementById('pause');
 function regler() {
   cancelAnimationFrame(boucle);
-  pause.hidden = calme.matches;
   if (calme.matches || arret) {
     flammes.forEach(f => { f.niveau = 0; dessiner(f, 0, 0); });
     logos.forEach(l => l.trait.setAttribute('d', l.fixe));
@@ -179,10 +123,6 @@ function regler() {
     souffler(spectre, 1.3, .8, false);
   } else boucle = requestAnimationFrame(image);
 }
-pause.addEventListener('click', () => {
-  arret = !arret;
-  pause.setAttribute('aria-pressed', arret);
-  regler();
-});
+pause.addEventListener('click', () => { arret = !arret; regler(); });
 calme.addEventListener('change', regler);
 regler();
