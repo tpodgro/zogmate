@@ -583,7 +583,11 @@ function paintGround(place, light, view, plan, life, ratio) {
   if (!layers.every((h) => loaded(picture(place, h)))) return false;
   const made = document.createElement('canvas'), full = picture(place, a).naturalWidth, m = view.marge;
   const w = made.width = Math.min(full, Math.ceil(view.width * m * ratio / 160) * 160), h = made.height = Math.round(w / RATIO);
-  const lay = (g, name) => { layers.forEach((hour, i) => { const img = picture(place, hour, name); if (!loaded(img)) return; g.globalAlpha = i ? k : 1; g.drawImage(img, 0, 0, w, h); }); g.globalAlpha = 1; };
+  // Entre deux heures, chaque image compte pour sa part, transparence comprise.
+  const lay = (g, name) => {
+    layers.forEach((hour, i) => { const img = picture(place, hour, name); if (!loaded(img)) return; g.globalCompositeOperation = i ? 'lighter' : 'source-over'; g.globalAlpha = i ? k : 1 - k; g.drawImage(img, 0, 0, w, h); });
+    g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+  };
   const g = made.getContext('2d'), at = (x, y) => [((x - 0.5) / m + 0.5) * w, ((y - 0.5) / m + 0.5) * h];
   lay(g);
   const cover = document.createElement('canvas');
