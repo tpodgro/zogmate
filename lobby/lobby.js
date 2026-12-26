@@ -817,19 +817,19 @@ function paintStand(g, view, r, place, night, light, on) {
   for (const side of [-0.33, 0.33]) paintLeg(g, view, r, r.x + r.w * (0.5 + side), place, night);
   const [color, neon] = FRAMES[place - 1], by = ambient(night, 1), box = (grow, round, h = 0) => { g.beginPath(); g.roundRect(r.x - grow, r.y - grow, r.w + grow * 2, r.h + grow * 2 - h, round); };
   const shade = (blur, y, tint, times = 1) => { g.save(); g.shadowColor = tint; g.shadowBlur = blur * lobby.ratio; g.shadowOffsetY = y * lobby.ratio; g.fillStyle = inked(color, by.map((v) => v * 0.55)); box(FRAME, ROUND + FRAME); for (let i = 0; i < times; i++) g.fill(); g.restore(); };
-  if (on > 0.01) glow(g, r.x + r.w / 2, r.y + r.h / 2, r.w * 0.82, r.h * 0.95, light, (0.22 + 0.3 * night) * on);
+  if (on > 0.01) {
+    glow(g, r.x + r.w / 2, r.y + r.h / 2, r.w * 0.82, r.h * 0.95, light, (0.22 + 0.3 * night) * on);
+    // Ce que l'image éclaire : le banc devant elle, puis le tapis. Le cadre se
+    // pose dessus : une lumière coupée net ferait un trait dans le décor.
+    const x = r.x + r.w / 2, y = r.y + r.h + FRAME, k = on * (0.1 + 0.22 * night);
+    glow(g, x, y + view.width * 0.03, r.w * 0.8, view.width * 0.07, light, k);
+    glow(g, x, y + view.width * 0.13, r.w * 0.6, view.width * 0.08, light, k * 0.7);
+  }
   shade(18, 7, 'rgb(0 0 0 / .5)');
   if (neon) shade(16, 0, neon);
   g.fillStyle = inked(color, by); box(FRAME, ROUND + FRAME, 2.5); g.fill();
   if (neon) { g.strokeStyle = neon; g.lineWidth = 1.5; box(FRAME - 2.5, ROUND + FRAME - 2.5, 2.5); g.stroke(); }
   g.fillStyle = '#09090c'; box(2, ROUND + 2); g.fill();
-  if (on <= 0.01) return;
-  // Ce que l'image éclaire : le banc devant elle, puis le tapis.
-  const x = r.x + r.w / 2, y = r.y + r.h + FRAME, k = on * (0.1 + 0.22 * night);
-  g.save(); g.beginPath(); g.rect(0, y, lobby.w, lobby.h); g.clip();
-  glow(g, x, y + view.width * 0.03, r.w * 0.8, view.width * 0.07, light, k);
-  glow(g, x, y + view.width * 0.13, r.w * 0.6, view.width * 0.08, light, k * 0.7);
-  g.restore();
 }
 
 // --- Peinture ------------------------------------------------------------------------
