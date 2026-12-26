@@ -1,0 +1,923 @@
+//! Clips : les derniers instants d'un partage regardé, gardés dans une vidéo.
+//!
+//! Tant qu'on regarde un partage, ses images restent en mémoire telles qu'elles
+//! sont arrivées, avec le son du partage et la voix de celui qui partage. Un clip
+//! les recopie dans un fichier MP4 (H.264 et AAC) sans les encoder à nouveau, sauf
+//! quand le partage est en JPEG, que sa taille change ou que la webcam est à part.
+
+use crate::dsp::Limiter;
+use crate::h264;
+use crate::screen::{self, ScreenView};
+use anyhow::{Context, Result, anyhow, bail};
+use bytes::Bytes;
+use fast_image_resize as fir;
+use filmcraft_aac::{Encoder, EncoderConfig};
+use std::collections::{HashMap, VecDeque};
+use std::fs::File;
+use std::io::BufWriter;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+use zogmate_proto::{
+    CameraPane, ClientId, FRAME_SAMPLES, ScreenFrame, decode_screen_frame, screen_frame_h264,
+};
+
+/// Durées proposées, en secondes.
+pub const LENGTHS: [u32; 3] = [15, 30, 60];
+/// Un clip commence sur une image complète si elle est à moins de cela du
+/// début voulu : il est alors copié sans rien encoder.
+const NEAR: Duration = Duration::from_secs(6);
+/// Mémoire prise au plus par un partage regardé.
+const MAX_BYTES: usize = 200 << 20;
+/// Au-delà sans image complète, on ne garde plus rien jusqu'à la prochaine : le
+/// serveur, trop ancien, n'en demande pas.
+const MAX_RUN: usize = 96 << 20;
+/// Unités de temps par seconde dans le fichier.
+const CLOCK: u64 = 90_000;
+const RATE: u32 = 48_000;
+const SOUND_BITRATE: u32 = 160_000;
+/// Écart à partir duquel le son est recalé sur l'horloge.
+const DRIFT: i64 = RATE as i64 / 5;
+
+type Stereo = Arc<[i16]>;
+
+#[derive(Clone)]
+struct Shot {
+    at: Instant,
+    raw: Bytes,
+    key: bool,
+}
+
+/// Les derniers instants d'un partage.
+#[derive(Default)]
+pub struct Tape {
+    /// Commence toujours par une image complète.
+    shots: VecDeque<Shot>,
+    bytes: usize,
+    /// Une trame stéréo de 20 ms à chaque fois.
+    sound: VecDeque<(Instant, Stereo)>,
+    /// Trop d'images depuis la dernière complète.
+    lost: bool,
+}
+
+impl Tape {
+    fn see(&mut self, at: Instant, raw: Bytes, key: bool, keep: Duration) {
+        if key {
+            self.lost = false;
+        } else if self.shots.is_empty() {
+            return;
+        }
+        self.bytes += raw.len();
+        self.shots.push_back(Shot { at, raw, key });
+        // Avant la dernière image complète qui précède le début, rien ne sert.
+        let start = at.checked_sub(keep);
+        while let Some(next) = self.next_key()
+            && (self.bytes > MAX_BYTES || start.is_some_and(|s| self.shots[next].at <= s))
+        {
+            for old in self.shots.drain(..next) {
+                self.bytes -= old.raw.len();
+            }
+        }
+        if self.bytes > MAX_RUN && self.next_key().is_none() {
+            self.shots.clear();
+            self.bytes = 0;
+            self.lost = true;
+        }
+    }
+
+    /// Deuxième image complète de la mémoire.
+    fn next_key(&self) -> Option<usize> {
+        let mut keys = self.shots.iter().skip(1);
+        keys.position(|s| s.key).map(|i| i + 1)
+    }
+
+    fn hear(&mut self, at: Instant, frame: Stereo, keep: Duration) {
+        self.sound.push_back((at, frame));
+        while self.sound.front().is_some_and(|(t, _)| at - *t > keep) {
+            self.sound.pop_front();
+        }
+    }
+
+    fn cut(&self, now: Instant, length: Duration) -> Result<Cut> {
+        if self.lost {
+            bail!("ce serveur est trop ancien pour faire des clips");
+        }
+        if self.shots.is_empty() {
+            bail!("ce partage vient de commencer, réessaie dans un instant");
+        }
+        let wanted = now.checked_sub(length).unwrap_or(self.shots[0].at);
+        let off = |s: &Shot| {
+            if s.at > wanted {
+                s.at - wanted
+            } else {
+                wanted - s.at
+            }
+        };
+        let keys = self.shots.iter().enumerate().filter(|(_, s)| s.key);
+        let near = keys.min_by_key(|(_, s)| off(s));
+        let (first, start) = match near {
+            Some((i, s)) if off(s) <= NEAR => (i, s.at),
+            // Rien n'a bougé pendant longtemps, puis l'image a repris : on relit
+            // depuis l'image complète d'avant.
+            _ if self.shots[0].at <= wanted => {
+                let before = |s: &Shot| s.key && s.at <= wanted;
+                (self.shots.iter().rposition(before).unwrap_or(0), wanted)
+            }
+            _ => (0, self.shots[0].at),
+        };
+        Ok(Cut {
+            start,
+            end: now,
+            shots: self.shots.range(first..).cloned().collect(),
+            sound: self.sound.iter().cloned().collect(),
+        })
+    }
+}
+
+/// Les partages regardés en ce moment.
+pub struct Tapes {
+    tapes: Mutex<HashMap<ClientId, Arc<Mutex<Tape>>>>,
+    seconds: AtomicU32,
+}
+
+impl Default for Tapes {
+    fn default() -> Self {
+        Self {
+            tapes: Mutex::default(),
+            seconds: AtomicU32::new(30),
+        }
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Tapes {
+    /// Durée des clips, en secondes.
+    pub fn set_length(&self, seconds: u32) {
+        self.seconds.store(seconds.clamp(5, 60), Ordering::Relaxed);
+    }
+
+    fn length(&self) -> Duration {
+        Duration::from_secs(self.seconds.load(Ordering::Relaxed) as u64)
+    }
+
+    pub(crate) fn start(&self, sharer: ClientId) -> Arc<Mutex<Tape>> {
+        let tape: Arc<Mutex<Tape>> = Arc::default();
+        lock(&self.tapes).insert(sharer, tape.clone());
+        tape
+    }
+
+    /// Oublie ce partage, sauf si on le regarde à nouveau depuis.
+    pub(crate) fn end(&self, sharer: ClientId, tape: &Arc<Mutex<Tape>>) {
+        let mut tapes = lock(&self.tapes);
+        if tapes.get(&sharer).is_some_and(|t| Arc::ptr_eq(t, tape)) {
+            tapes.remove(&sharer);
+        }
+    }
+
+    pub(crate) fn see(&self, tape: &Mutex<Tape>, raw: &Bytes, key: bool) {
+        // Un peu plus que demandé : le clip peut commencer avant.
+        let keep = self.length() + NEAR;
+        lock(tape).see(Instant::now(), raw.clone(), key, keep);
+    }
+
+    /// De quoi réunir une trame de son pour chaque partage regardé.
+    pub(crate) fn ears(&self) -> Vec<Ear> {
+        let tapes = lock(&self.tapes);
+        let ears = tapes.iter().map(|(id, tape)| Ear {
+            sharer: *id,
+            tape: tape.clone(),
+            mix: [0.0; FRAME_SAMPLES * 2],
+        });
+        ears.collect()
+    }
+
+    pub(crate) fn hear(&self, ears: Vec<Ear>) {
+        let (now, keep) = (Instant::now(), self.length() + NEAR);
+        for ear in ears {
+            let frame = ear.mix.map(|s| (s.clamp(-1.0, 1.0) * 32767.0) as i16);
+            lock(&ear.tape).hear(now, Arc::new(frame), keep);
+        }
+    }
+
+    /// Les derniers instants d'un partage, à enregistrer avec [`Cut::save`].
+    pub fn cut(&self, sharer: ClientId) -> Result<Cut> {
+        let tape = lock(&self.tapes).get(&sharer).cloned();
+        let tape = tape.context("ce partage est terminé")?;
+        lock(&tape).cut(Instant::now(), self.length())
+    }
+}
+
+/// Une trame de son en préparation pour un partage.
+pub(crate) struct Ear {
+    pub sharer: ClientId,
+    tape: Arc<Mutex<Tape>>,
+    mix: [f32; FRAME_SAMPLES * 2],
+}
+
+impl Ear {
+    /// Ajoute une trame, mono ou stéréo.
+    pub fn add(&mut self, frame: &[f32], volume: f32) {
+        let channels = (frame.len() / FRAME_SAMPLES).clamp(1, 2);
+        for (sides, from) in self.mix.chunks_mut(2).zip(frame.chunks(channels)) {
+            sides[0] += from[0] * volume;
+            sides[1] += from[channels - 1] * volume;
+        }
+    }
+}
+
+/// Un extrait, encore en mémoire.
+pub struct Cut {
+    start: Instant,
+    end: Instant,
+    shots: Vec<Shot>,
+    sound: Vec<(Instant, Stereo)>,
+}
+
+/// Une image du fichier : son moment, ses octets, et si elle est complète.
+type Sample = (u64, Vec<u8>, bool);
+
+/// La piste vidéo d'un clip.
+struct Picture {
+    size: (u16, u16),
+    sps: Vec<u8>,
+    pps: Vec<u8>,
+    samples: Vec<Sample>,
+}
+
+impl Cut {
+    /// Enregistre l'extrait. Peut prendre quelques secondes : à appeler hors de
+    /// l'interface.
+    pub fn save(&self, path: &Path) -> Result<()> {
+        let picture = match self.copy()? {
+            Some(picture) => picture,
+            None => self.redraw()?,
+        };
+        let sound = self.sound()?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).context("création du dossier des clips")?;
+        }
+        let part = path.with_extension("part");
+        let written = write(&part, self.ticks(self.end), &picture, &sound)
+            .and_then(|()| Ok(std::fs::rename(&part, path)?));
+        if written.is_err() {
+            let _ = std::fs::remove_file(&part);
+        }
+        written.context("écriture du clip")
+    }
+
+    fn ticks(&self, at: Instant) -> u64 {
+        let since = at.saturating_duration_since(self.start);
+        (since.as_micros() as u64) * CLOCK / 1_000_000
+    }
+
+    /// Les images telles quelles. `None` : elles ne tiennent pas ensemble dans un
+    /// fichier, il faut les redessiner.
+    fn copy(&self) -> Result<Option<Picture>> {
+        let mut picture: Option<Picture> = None;
+        for shot in &self.shots {
+            if shot.at < self.start || !screen_frame_h264(&shot.raw) {
+                return Ok(None);
+            }
+            let (frame, pane) = decode_screen_frame(&shot.raw)?;
+            let [rect] = &frame.rects[..] else {
+                bail!("image H.264 incomplète");
+            };
+            let (sets, sample) = pack(&rect.jpeg);
+            let size = (frame.width, frame.height);
+            let clip = match &mut picture {
+                Some(clip) => clip,
+                None => {
+                    let Some((sps, pps)) = sets.clone() else {
+                        return Ok(None);
+                    };
+                    picture.insert(Picture {
+                        size,
+                        sps,
+                        pps,
+                        samples: Vec::new(),
+                    })
+                }
+            };
+            let same = sets.is_none_or(|(sps, pps)| sps == clip.sps && pps == clip.pps);
+            if pane.is_some() || size != clip.size || !same {
+                return Ok(None);
+            }
+            clip.samples.push((self.ticks(shot.at), sample, shot.key));
+        }
+        Ok(picture)
+    }
+
+    /// Décode l'extrait et l'encode à nouveau.
+    fn redraw(&self) -> Result<Picture> {
+        let mut reader = None;
+        let mut view = ScreenView::default();
+        let mut canvas: Option<Canvas> = None;
+        let mut out: Option<Picture> = None;
+        for (i, shot) in self.shots.iter().enumerate() {
+            let (frame, pane) = decode_screen_frame(&shot.raw)?;
+            if !show(&mut view, &mut reader, &shot.raw, &frame, pane)? {
+                continue;
+            }
+            // Avant le début, seule la dernière image compte.
+            let next = self.shots.get(i + 1);
+            if shot.at < self.start && next.is_some_and(|n| n.at <= self.start) {
+                continue;
+            }
+            let canvas = match &mut canvas {
+                Some(canvas) => canvas,
+                None => canvas.insert(Canvas::new(&view)?),
+            };
+            canvas.draw(&view)?;
+            let at = self.ticks(shot.at);
+            let encoded = canvas
+                .coder
+                .encode_at(&canvas.bgra, false, at * 1000 / CLOCK)?;
+            let Some((data, key)) = encoded else { continue };
+            let (sets, sample) = pack(&data);
+            if out.is_none() {
+                let (sps, pps) = sets.context("en-tête H.264 absent")?;
+                out = Some(Picture {
+                    size: (canvas.w as u16, canvas.h as u16),
+                    sps,
+                    pps,
+                    samples: Vec::new(),
+                });
+            }
+            if let Some(out) = &mut out {
+                out.samples.push((at, sample, key));
+            }
+        }
+        out.context("aucune image à enregistrer")
+    }
+
+    /// Le son en AAC, calé sur les images. Vide s'il n'y en a pas eu.
+    fn sound(&self) -> Result<Vec<Vec<u8>>> {
+        let long = self.end.saturating_duration_since(self.start);
+        let frames = (long.as_micros() as u64 * RATE as u64 / 1_000_000) as usize;
+        let mut mix = vec![0f32; frames * 2];
+        // Les trames se suivent : leur heure d'arrivée ne sert qu'à les placer.
+        let mut next: Option<i64> = None;
+        for (at, frame) in &self.sound {
+            let since = |d: Duration| (d.as_micros() as i64) * RATE as i64 / 1_000_000;
+            let due = if *at >= self.start {
+                since(*at - self.start)
+            } else {
+                -since(self.start - *at)
+            };
+            let pos = next.filter(|n| (n - due).abs() < DRIFT).unwrap_or(due);
+            next = Some(pos + FRAME_SAMPLES as i64);
+            for (i, side) in frame.as_chunks::<2>().0.iter().enumerate() {
+                let to = usize::try_from(pos + i as i64).ok();
+                if let Some(to) = to.filter(|to| *to < frames) {
+                    mix[to * 2] = side[0] as f32 / 32768.0;
+                    mix[to * 2 + 1] = side[1] as f32 / 32768.0;
+                }
+            }
+        }
+        let peak = mix.iter().fold(0f32, |p, s| p.max(s.abs()));
+        if peak < 1e-3 {
+            return Ok(Vec::new());
+        }
+        // Un partage calme se réécoute sans monter le volume.
+        let gain = (0.85 / peak).clamp(1.0, 2.0);
+        mix.iter_mut().for_each(|s| *s *= gain);
+        let mut limiter = Limiter::default();
+        for frame in mix.chunks_mut(FRAME_SAMPLES * 2) {
+            limiter.hold_stereo(frame, Limiter::CEILING);
+        }
+        let failed = |e| anyhow!("encodage du son : {e}");
+        let mut encoder =
+            Encoder::new(EncoderConfig::cbr(RATE, 2, SOUND_BITRATE)).map_err(failed)?;
+        // L'encodeur retarde le son de quelques millisecondes : on les saute.
+        let late = (encoder.priming_samples() as usize).min(frames);
+        let side =
+            |i: usize| -> Vec<f32> { mix[late * 2..].iter().skip(i).step_by(2).copied().collect() };
+        let mut out = encoder.encode(&[&side(0), &side(1)]);
+        out.extend(encoder.flush());
+        out.truncate(frames.div_ceil(1024));
+        Ok(out)
+    }
+}
+
+/// Applique une image reçue. Faux : elle n'est pas encore complète.
+fn show(
+    view: &mut ScreenView,
+    reader: &mut Option<h264::Reader>,
+    raw: &[u8],
+    frame: &ScreenFrame,
+    pane: Option<CameraPane>,
+) -> Result<bool> {
+    let decoded = if screen_frame_h264(raw) {
+        screen::decode_video(reader, frame, pane)?
+    } else {
+        *reader = None;
+        Some(screen::decode(frame, pane)?)
+    };
+    let shown = decoded.is_some();
+    if let Some(d) = decoded {
+        view.apply(d);
+    }
+    Ok(shown)
+}
+
+/// L'image d'un clip redessiné : l'écran, et la webcam dans un coin.
+struct Canvas {
+    w: usize,
+    h: usize,
+    bgra: Vec<u8>,
+    coder: h264::Coder,
+    resizer: fir::Resizer,
+}
+
+/// Part de la largeur prise par une webcam envoyée à part.
+const CAMERA_PART: f64 = 0.22;
+
+/// Taille d'une image `w` × `h` réduite ou agrandie pour tenir dans `room`.
+fn fit(w: usize, h: usize, room: (usize, usize)) -> (usize, usize) {
+    let scale = (room.0 as f64 / w as f64).min(room.1 as f64 / h as f64);
+    let side = |v: usize, max: usize| ((v as f64 * scale).round() as usize).clamp(1, max);
+    (side(w, room.0), side(h, room.1))
+}
+
+impl Canvas {
+    fn new(view: &ScreenView) -> Result<Self> {
+        let ([w, h], _) = view.part(false).context("image vide")?;
+        // Au-delà de la 4K, l'encodeur ne suit pas.
+        let (w, h) = if h264::fits(w, h) {
+            (w, h)
+        } else {
+            fit(w, h, (1920, 1080))
+        };
+        let (w, h) = ((w & !1).max(16), (h & !1).max(16));
+        Ok(Self {
+            w,
+            h,
+            bgra: vec![0; w * h * 4],
+            coder: h264::Coder::new(w, h, 30, 1.0)?,
+            resizer: fir::Resizer::new(),
+        })
+    }
+
+    fn draw(&mut self, view: &ScreenView) -> Result<()> {
+        let (size, screen) = view.part(false).context("image vide")?;
+        let (w, h) = fit(size[0], size[1], (self.w, self.h));
+        if (w, h) != (self.w, self.h) {
+            self.bgra.fill(0);
+        }
+        let at = ((self.w - w) / 2, (self.h - h) / 2);
+        self.put(size, &screen, (w, h), at)?;
+        if let Some((size, camera)) = view.part(true) {
+            let room = ((self.w as f64 * CAMERA_PART) as usize, self.h / 2);
+            let (w, h) = fit(size[0], size[1], (room.0.max(1), room.1));
+            let gap = self.w / 60;
+            let at = (
+                self.w.saturating_sub(w + gap),
+                self.h.saturating_sub(h + gap),
+            );
+            self.put(size, &camera, (w, h), at)?;
+        }
+        Ok(())
+    }
+
+    /// Pose une image RGBA, à cette taille et à cette place.
+    fn put(
+        &mut self,
+        [sw, sh]: [usize; 2],
+        rgba: &[u8],
+        (w, h): (usize, usize),
+        (x, y): (usize, usize),
+    ) -> Result<()> {
+        let scaled;
+        let pixels = if (sw, sh) == (w, h) {
+            rgba
+        } else {
+            let failed = |e: String| anyhow!("redimensionnement : {e}");
+            let kind = fir::PixelType::U8x4;
+            let from = fir::images::ImageRef::new(sw as u32, sh as u32, rgba, kind)
+                .map_err(|e| failed(e.to_string()))?;
+            let mut to = fir::images::Image::new(w as u32, h as u32, kind);
+            let opts = fir::ResizeOptions::new()
+                .resize_alg(fir::ResizeAlg::Convolution(fir::FilterType::Bilinear))
+                .use_alpha(false);
+            self.resizer
+                .resize(&from, &mut to, &opts)
+                .map_err(|e| failed(e.to_string()))?;
+            scaled = to.into_vec();
+            &scaled
+        };
+        for (row, line) in pixels.chunks_exact(w * 4).enumerate() {
+            let to = ((y + row) * self.w + x) * 4;
+            let to = &mut self.bgra[to..to + w * 4];
+            for (d, s) in to
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(line.as_chunks::<4>().0)
+            {
+                *d = [s[2], s[1], s[0], 255];
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Les morceaux d'une image H.264, séparés par `0 0 1` (Annexe B).
+fn units(data: &[u8]) -> Vec<&[u8]> {
+    let mut out = Vec::new();
+    let mut from = None;
+    let mut i = 0;
+    while i + 3 <= data.len() {
+        if data[i..i + 3] == [0, 0, 1] {
+            if let Some(from) = from {
+                out.push(&data[from..i]);
+            }
+            i += 3;
+            from = Some(i);
+        } else {
+            i += 1;
+        }
+    }
+    out.extend(from.map(|from| &data[from..]));
+    // Un morceau ne finit jamais par un zéro : ceux-là précèdent le suivant.
+    for unit in &mut out {
+        while let [rest @ .., 0] = unit {
+            *unit = rest;
+        }
+    }
+    out.retain(|unit| !unit.is_empty());
+    out
+}
+
+/// Réglages d'un flux H.264 : SPS et PPS.
+type Setup = (Vec<u8>, Vec<u8>);
+
+/// Les réglages du flux (SPS et PPS), s'ils sont là, et l'image comme la veut un
+/// fichier MP4 : chaque morceau précédé de sa longueur.
+fn pack(data: &[u8]) -> (Option<Setup>, Vec<u8>) {
+    let (mut sps, mut pps) = (None, None);
+    let mut out = Vec::with_capacity(data.len() + 16);
+    for unit in units(data) {
+        match unit[0] & 31 {
+            7 => sps = Some(unit.to_vec()),
+            8 => pps = Some(unit.to_vec()),
+            9 => {}
+            _ => {
+                out.extend_from_slice(&(unit.len() as u32).to_be_bytes());
+                out.extend_from_slice(unit);
+            }
+        }
+    }
+    (sps.zip(pps), out)
+}
+
+fn write(path: &Path, end: u64, picture: &Picture, sound: &[Vec<u8>]) -> Result<()> {
+    let brand = |b: &[u8; 4]| mp4::FourCC { value: *b };
+    let config = mp4::Mp4Config {
+        major_brand: brand(b"isom"),
+        minor_version: 512,
+        compatible_brands: [b"isom", b"iso2", b"avc1", b"mp41"].map(brand).to_vec(),
+        timescale: CLOCK as u32,
+    };
+    let mut file = mp4::Mp4Writer::write_start(BufWriter::new(File::create(path)?), &config)?;
+    file.add_track(&mp4::TrackConfig {
+        track_type: mp4::TrackType::Video,
+        timescale: CLOCK as u32,
+        language: "und".into(),
+        media_conf: mp4::MediaConfig::AvcConfig(mp4::AvcConfig {
+            width: picture.size.0,
+            height: picture.size.1,
+            seq_param_set: picture.sps.clone(),
+            pic_param_set: picture.pps.clone(),
+        }),
+    })?;
+    if !sound.is_empty() {
+        file.add_track(&mp4::TrackConfig {
+            track_type: mp4::TrackType::Audio,
+            timescale: RATE,
+            language: "und".into(),
+            media_conf: mp4::MediaConfig::AacConfig(mp4::AacConfig {
+                bitrate: SOUND_BITRATE,
+                profile: mp4::AudioObjectType::AacLowComplexity,
+                freq_index: mp4::SampleFreqIndex::Freq48000,
+                chan_conf: mp4::ChannelConfig::Stereo,
+            }),
+        })?;
+    }
+    let mut heard = sound.iter().enumerate().peekable();
+    let samples = &picture.samples;
+    // Le fichier commence à zéro, et deux images n'ont jamais la même heure.
+    let mut now = 0;
+    for (i, (_, bytes, key)) in samples.iter().enumerate() {
+        let next = samples.get(i + 1).map_or(end, |s| s.0).max(now + 1);
+        // Images et sons se suivent dans le fichier comme à l'écran.
+        while let Some((k, frame)) =
+            heard.next_if(|(k, _)| *k as u64 * 1024 * CLOCK / RATE as u64 <= now)
+        {
+            file.write_sample(2, &sound_sample(k, frame))?;
+        }
+        let sample = mp4::Mp4Sample {
+            start_time: now,
+            duration: (next - now) as u32,
+            rendering_offset: 0,
+            is_sync: *key,
+            bytes: Bytes::copy_from_slice(bytes),
+        };
+        file.write_sample(1, &sample)?;
+        now = next;
+    }
+    for (k, frame) in heard {
+        file.write_sample(2, &sound_sample(k, frame))?;
+    }
+    file.write_end()?;
+    let file = file
+        .into_writer()
+        .into_inner()
+        .map_err(|e| e.into_error())?;
+    file.sync_all()?;
+    Ok(())
+}
+
+fn sound_sample(k: usize, frame: &[u8]) -> mp4::Mp4Sample {
+    mp4::Mp4Sample {
+        start_time: k as u64 * 1024,
+        duration: 1024,
+        rendering_offset: 0,
+        is_sync: true,
+        bytes: Bytes::copy_from_slice(frame),
+    }
+}
+
+/// Le dossier des clips : « Zogmate », dans les vidéos de la personne.
+pub fn folder() -> PathBuf {
+    let videos = videos().unwrap_or_else(|| crate::net::config_dir().join("clips"));
+    videos.join("Zogmate")
+}
+
+#[cfg(windows)]
+fn videos() -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::{FOLDERID_Videos, SHGetKnownFolderPath};
+    let mut raw = std::ptr::null_mut();
+    // SAFETY : Windows rend une chaîne finie par un zéro, à libérer dans tous les cas.
+    unsafe {
+        let ok = SHGetKnownFolderPath(&FOLDERID_Videos, 0, std::ptr::null_mut(), &mut raw) == 0;
+        let path = (ok && !raw.is_null()).then(|| {
+            let len = (0..).take_while(|i| *raw.add(*i) != 0).count();
+            let text = std::slice::from_raw_parts(raw, len);
+            PathBuf::from(std::ffi::OsString::from_wide(text))
+        });
+        CoTaskMemFree(raw as *const _);
+        path
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn videos() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("HOME")?).join("Movies"))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn videos() -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    let mut ask = std::process::Command::new("xdg-user-dir");
+    let told = ask.arg("VIDEOS").output().ok();
+    let told = told.map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()));
+    // Sans dossier choisi, il répond le dossier personnel.
+    let told = told.filter(|p| p.is_absolute() && *p != home);
+    Some(told.unwrap_or_else(|| home.join("Videos")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::screen::{Encoder as Screen, Frame, ShareOptions, Source, test_pattern};
+    use zogmate_proto::encode_screen_frame;
+
+    const KEEP: Duration = Duration::from_secs(36);
+    const LENGTH: Duration = Duration::from_secs(30);
+
+    /// Une heure de départ assez loin du démarrage de la machine.
+    fn clock() -> Instant {
+        Instant::now() + Duration::from_secs(1000)
+    }
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    /// Filme `frames` images de la mire à 10 par seconde, complètes toutes les
+    /// `every` images, avec un son.
+    fn film(tape: &mut Tape, t0: Instant, coder: &mut Screen, frames: u32, every: u32) -> Instant {
+        for i in 0..frames {
+            let at = t0 + ms(i as u64 * 100);
+            let frame = test_pattern(640, 360, i);
+            push(tape, coder, frame, at, i % every == 0);
+            for k in 0..5 {
+                let tone = std::array::from_fn::<i16, { FRAME_SAMPLES * 2 }, _>(|n| {
+                    (((n / 2) as f32 * 0.0576).sin() * 8000.0) as i16
+                });
+                tape.hear(at + ms(k * 20), Arc::new(tone), KEEP);
+            }
+        }
+        t0 + ms(frames as u64 * 100)
+    }
+
+    fn push(tape: &mut Tape, coder: &mut Screen, frame: Frame, at: Instant, key: bool) {
+        if let Some((frame, key)) = coder.encode(frame, key).unwrap() {
+            let raw = encode_screen_frame(&frame, key, coder.is_video(), coder.pane()).unwrap();
+            tape.see(at, raw, key, KEEP);
+        }
+    }
+
+    fn coder(video: bool) -> Screen {
+        let mut coder = Screen::new(ShareOptions {
+            source: Source::Pattern,
+            ..Default::default()
+        });
+        coder.set_video(video);
+        coder
+    }
+
+    /// Durée, taille, nombre d'images et de trames de son, et les images décodées.
+    fn read(path: &Path) -> (f64, (u16, u16), usize, u32, Vec<Vec<u8>>) {
+        let file = File::open(path).unwrap();
+        let size = file.metadata().unwrap().len();
+        let mut file = mp4::Mp4Reader::read_header(std::io::BufReader::new(file), size).unwrap();
+        let track = &file.tracks()[&1];
+        let shape = (track.width(), track.height());
+        let mut head = Vec::new();
+        for set in [
+            track.sequence_parameter_set().unwrap(),
+            track.picture_parameter_set().unwrap(),
+        ] {
+            head.extend([0, 0, 0, 1]);
+            head.extend(set);
+        }
+        let sound = file.tracks().get(&2).map_or(0, |t| t.sample_count());
+        let long = file.duration().as_secs_f64();
+        let mut reader = h264::Reader::new().unwrap();
+        let mut images = Vec::new();
+        for i in 1..=file.sample_count(1).unwrap() {
+            let sample = file.read_sample(1, i).unwrap().unwrap();
+            let mut data = std::mem::take(&mut head);
+            let mut rest = &sample.bytes[..];
+            while let Some((len, after)) = rest.split_first_chunk::<4>() {
+                let (unit, after) = after.split_at(u32::from_be_bytes(*len) as usize);
+                data.extend([0, 0, 0, 1]);
+                data.extend(unit);
+                rest = after;
+            }
+            images.push(reader.decode(&data).unwrap().unwrap().2);
+        }
+        (long, shape, images.len(), sound, images)
+    }
+
+    fn out(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("zogmate-clip-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join(name)
+    }
+
+    #[test]
+    fn a_clip_keeps_the_last_moments_as_they_came() {
+        let mut tape = Tape::default();
+        let end = film(&mut tape, clock(), &mut coder(true), 420, 60);
+        assert!(tape.shots.len() <= 420, "{} images", tape.shots.len());
+        let cut = tape.cut(end, LENGTH).unwrap();
+        assert!(cut.copy().unwrap().is_some(), "rien à encoder");
+        let path = out("copie.mp4");
+        cut.save(&path).unwrap();
+        let (long, shape, images, sound, _) = read(&path);
+        assert!((long - 30.0).abs() < 0.1, "{long}");
+        assert_eq!((shape, images), ((640, 360), 300));
+        assert!((sound as i64 - 1407).abs() < 4, "{sound}");
+        assert!(!path.with_extension("part").exists());
+    }
+
+    #[test]
+    fn a_clip_of_jpeg_images_is_encoded() {
+        let mut tape = Tape::default();
+        let end = film(&mut tape, clock(), &mut coder(false), 40, 20);
+        let cut = tape.cut(end, LENGTH).unwrap();
+        assert!(cut.copy().unwrap().is_none());
+        let path = out("jpeg.mp4");
+        cut.save(&path).unwrap();
+        let (long, shape, images, _, _) = read(&path);
+        assert!((long - 4.0).abs() < 0.1, "{long}");
+        assert_eq!((shape, images), ((640, 360), 40));
+    }
+
+    /// Un écran immobile n'envoie rien : le clip dure quand même ce qu'il faut, et
+    /// montre bien ce qui était à l'écran.
+    #[test]
+    fn a_still_screen_makes_a_full_clip() {
+        let (mut tape, mut coder) = (Tape::default(), coder(true));
+        let t0 = clock();
+        film(&mut tape, t0, &mut coder, 5, 100);
+        let later = t0 + Duration::from_secs(300);
+        push(
+            &mut tape,
+            &mut coder,
+            test_pattern(640, 360, 20),
+            later,
+            false,
+        );
+        let cut = tape.cut(later + ms(2000), LENGTH).unwrap();
+        let path = out("immobile.mp4");
+        cut.save(&path).unwrap();
+        let (long, _, count, _, images) = read(&path);
+        assert!((long - 30.0).abs() < 0.1, "{long}");
+        assert_eq!(count, 2);
+        let square = |rgba: &[u8], t: usize| rgba[(180 * 640 + t * 16 + 32) * 4 + 2];
+        assert!(square(&images[0], 4) > 200, "l'image d'avant d'abord");
+        assert!(square(&images[1], 20) > 200, "puis la nouvelle");
+        assert!(square(&images[1], 4) < 120);
+    }
+
+    #[test]
+    fn a_new_size_fits_in_the_same_video() {
+        let (mut tape, mut coder) = (Tape::default(), coder(true));
+        let t0 = clock();
+        let end = film(&mut tape, t0, &mut coder, 10, 100);
+        for i in 0..10 {
+            let frame = test_pattern(300, 500, i);
+            push(
+                &mut tape,
+                &mut coder,
+                frame,
+                end + ms(i as u64 * 100),
+                i == 0,
+            );
+        }
+        let cut = tape.cut(end + ms(1000), LENGTH).unwrap();
+        assert!(cut.copy().unwrap().is_none());
+        let path = out("taille.mp4");
+        cut.save(&path).unwrap();
+        let (_, shape, count, _, images) = read(&path);
+        assert_eq!((shape, count), ((640, 360), 20));
+        let side = &images[19][(180 * 640 + 20) * 4..][..3];
+        assert!(side.iter().all(|c| *c < 12), "bande noire : {side:?}");
+    }
+
+    #[test]
+    fn a_webcam_sent_apart_lands_in_the_corner() {
+        let view = ScreenView {
+            width: 640,
+            height: 480,
+            rgba: [vec![0; 640 * 368 * 4], vec![255; 640 * 112 * 4]].concat(),
+            pane: Some(CameraPane {
+                screen: (640, 360),
+                camera: (0, 368, 150, 112),
+            }),
+            ..Default::default()
+        };
+        let mut canvas = Canvas::new(&view).unwrap();
+        canvas.draw(&view).unwrap();
+        assert_eq!((canvas.w, canvas.h), (640, 360));
+        let at = |x: usize, y: usize| canvas.bgra[(y * 640 + x) * 4];
+        assert_eq!((at(100, 100), at(560, 300), at(635, 355)), (0, 255, 0));
+    }
+
+    /// Un serveur d'avant les clips ne demande jamais d'autre image complète.
+    #[test]
+    fn memory_stays_bounded() {
+        let mut tape = Tape::default();
+        let t0 = clock();
+        let raw = Bytes::from(vec![0; 1 << 20]);
+        let at = |i: u64| t0 + ms(i * 10);
+        tape.see(at(0), raw.clone(), true, KEEP);
+        for i in 1..100 {
+            tape.see(at(i), raw.clone(), false, KEEP);
+        }
+        assert!(tape.lost && tape.shots.is_empty() && tape.bytes == 0);
+        assert!(tape.cut(at(100), LENGTH).is_err());
+        for i in 100..1000 {
+            tape.see(at(i), raw.clone(), i % 50 == 0, KEEP);
+        }
+        assert!(tape.shots[0].key && !tape.lost);
+        assert_eq!(tape.bytes, tape.shots.len() << 20);
+        assert!(tape.bytes <= MAX_BYTES);
+    }
+
+    #[test]
+    fn units_split_whatever_the_separator() {
+        let data = [
+            0, 0, 0, 1, 0x67, 9, 0, 0, 1, 0x68, 8, 0, 0, 0, 1, 0x65, 7, 7,
+        ];
+        assert_eq!(units(&data), [&[0x67, 9][..], &[0x68, 8], &[0x65, 7, 7]]);
+        let (sets, sample) = pack(&data);
+        assert_eq!(sets, Some((vec![0x67, 9], vec![0x68, 8])));
+        assert_eq!(sample, [0, 0, 0, 3, 0x65, 7, 7]);
+    }
+
+    #[test]
+    fn images_fit_their_room() {
+        assert_eq!(fit(1280, 720, (640, 640)), (640, 360));
+        assert_eq!(fit(100, 50, (400, 100)), (200, 100));
+    }
+}

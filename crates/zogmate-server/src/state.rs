@@ -39,6 +39,9 @@ const SEARCH_STEP: usize = 500;
 const MAX_PIN: usize = 2000;
 /// Images en attente par spectateur avant de sauter jusqu'à la prochaine image clé.
 const VIEWER_QUEUE: usize = 8;
+/// Une image complète revient au moins à ce rythme tant que l'image bouge : un clip
+/// commence par l'une d'elles.
+const KEY_EVERY: Duration = Duration::from_secs(10);
 /// Anti-flood du chat : rafale de 6 messages puis 1 message par seconde.
 const CHAT_BURST: f32 = 6.0;
 /// Nombre de messages récents gardés en mémoire (modification, suppression, liens).
@@ -59,6 +62,8 @@ struct Share {
     ctrl: mpsc::Sender<StreamResponse>,
     reader: Option<tokio::task::AbortHandle>,
     last_key_request: Option<Instant>,
+    /// Dernière image complète reçue.
+    last_key: Option<Instant>,
     /// Ce qu'on a dit à celui qui partage : le H.264 est-il permis ? `None` :
     /// son application ne connaît pas la question.
     h264: Option<bool>,
@@ -165,6 +170,8 @@ const V21: u32 = 21;
 const V24: u32 = 24;
 /// Protocole des tenues.
 const V25: u32 = 25;
+/// Première version à savoir régler la déconnexion des personnes inactives.
+const V26: u32 = 26;
 
 /// Qui voit un message.
 enum Seen {
@@ -1354,6 +1361,10 @@ impl Server {
             // Même vide, elle dit que ce serveur connaît Twitch.
             out.push(ServerMsg::TwitchLive(st.twitch_live.clone()));
             out.extend(links.chunks(200).map(|l| ServerMsg::Twitch(l.to_vec())));
+        }
+        if protocol >= V26 {
+            // Même à zéro, il dit que ce serveur connaît ce réglage.
+            out.push(ServerMsg::IdleKick(st.store.idle_kick()));
         }
         if protocol >= V21 {
             // Même vide, elle dit que ce serveur connaît les lieux.
@@ -3266,12 +3277,65 @@ impl Server {
         Ok(())
     }
 
-    /// Déplace les personnes inactives depuis trop longtemps. Celles qui
-    /// partagent leur écran ou en regardent un restent où elles sont.
+    /// Règle la déconnexion des personnes inactives (0 = jamais).
+    pub fn set_idle_kick(&self, actor: ClientId, minutes: u16) -> Res {
+        let mut st = self.lock();
+        let Some(a) = st.clients.get(&actor) else {
+            return Ok(());
+        };
+        if !a.may(rights::SERVER) {
+            return Err(NO_SERVER.into());
+        }
+        st.store.set_idle_kick(minutes.min(24 * 60));
+        Self::broadcast_since(&st, V26, &ServerMsg::IdleKick(st.store.idle_kick()));
+        Ok(())
+    }
+
+    /// Déplace ou déconnecte les personnes inactives depuis trop longtemps.
     pub fn sweep_idle(&self) {
-        let minutes = self.lock().store.afk_minutes();
-        if minutes > 0 {
-            self.move_idle(Duration::from_secs(minutes as u64 * 60));
+        let (afk, kick) = {
+            let st = self.lock();
+            (st.store.afk_minutes(), st.store.idle_kick())
+        };
+        // D'abord les départs : inutile de déplacer quelqu'un qui s'en va.
+        if kick > 0 {
+            self.kick_idle(Duration::from_secs(kick as u64 * 60));
+        }
+        if afk > 0 {
+            self.move_idle(Duration::from_secs(afk as u64 * 60));
+        }
+    }
+
+    /// Personnes inactives depuis `limit`. Celles qui partagent leur écran ou
+    /// en regardent un n'en font jamais partie.
+    fn idle_locked(st: &Inner, limit: Duration) -> Vec<ClientId> {
+        let watching: HashSet<ClientId> = st
+            .clients
+            .values()
+            .filter_map(|c| c.share.as_ref())
+            .flat_map(|s| s.viewers.iter())
+            .filter(|(_, v)| !v.tx.is_closed())
+            .map(|(id, _)| *id)
+            .collect();
+        st.clients
+            .values()
+            .filter(|c| {
+                c.share.is_none() && !watching.contains(&c.info.id) && c.active.elapsed() >= limit
+            })
+            .map(|c| c.info.id)
+            .collect()
+    }
+
+    pub fn kick_idle(&self, limit: Duration) {
+        let mut st = self.lock();
+        let minutes = st.store.idle_kick();
+        let text = format!("inactivité de {minutes} min");
+        for id in Self::idle_locked(&st, limit) {
+            if let Some(c) = st.clients.get_mut(&id) {
+                c.leave_reason = Some(text.clone());
+                // Comme une expulsion : l'application ne revient pas d'elle-même.
+                c.link.close(2, &text);
+            }
         }
     }
 
@@ -3281,28 +3345,11 @@ impl Server {
         let Some(afk) = st.channels.values().find(|c| c.afk).map(|c| c.info.id) else {
             return;
         };
-        let watching: HashSet<ClientId> = st
-            .clients
-            .values()
-            .filter_map(|c| c.share.as_ref())
-            .flat_map(|s| s.viewers.iter())
-            .filter(|(_, v)| !v.tx.is_closed())
-            .map(|(id, _)| *id)
-            .collect();
-        let idle: Vec<ClientId> = st
-            .clients
-            .values()
-            .filter(|c| {
-                c.info.channel != afk
-                    && c.share.is_none()
-                    && !watching.contains(&c.info.id)
-                    && c.active.elapsed() >= limit
-            })
-            .map(|c| c.info.id)
-            .collect();
+        let idle = Self::idle_locked(&st, limit);
         let name = st.channels[&afk].info.name.clone();
         for id in idle {
-            if self.join_locked(&mut st, id, afk, None, true).is_ok()
+            if st.clients.get(&id).is_some_and(|c| c.info.channel != afk)
+                && self.join_locked(&mut st, id, afk, None, true).is_ok()
                 && let Some(c) = st.clients.get(&id)
             {
                 Self::send_to(
@@ -3480,8 +3527,19 @@ impl Server {
 
     /// L'application de `id` sait lire les partages en H.264, ou non.
     pub fn set_h264(&self, id: ClientId, can: bool) {
-        if let Some(c) = self.lock().clients.get_mut(&id) {
+        let mut st = self.lock();
+        if let Some(c) = st.clients.get_mut(&id) {
             c.h264 = can;
+        }
+        // Y compris pour ce qu'il regarde déjà : un lecteur qui vient de
+        // lâcher attend des images en JPEG.
+        for share in st.clients.values_mut().filter_map(|c| c.share.as_mut()) {
+            if let Some(v) = share.viewers.get_mut(&id) {
+                v.h264 = can;
+                v.synced = false;
+                share.choose_codec();
+                share.request_keyframe();
+            }
         }
     }
 
@@ -4094,6 +4152,7 @@ impl Server {
             ctrl,
             reader: None,
             last_key_request: None,
+            last_key: None,
             h264: (c.protocol >= V20).then_some(false),
         };
         share.choose_codec();
@@ -4224,6 +4283,11 @@ impl Server {
                     need_key = true;
                 }
             }
+        }
+        if keyframe {
+            share.last_key = Some(Instant::now());
+        } else if share.last_key.is_some_and(|t| t.elapsed() > KEY_EVERY) {
+            need_key = true;
         }
         if need_key {
             share.request_keyframe();

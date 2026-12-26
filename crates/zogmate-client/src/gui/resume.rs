@@ -3,6 +3,7 @@
 
 use super::form::Btn;
 use super::i18n::{te, tr};
+use super::stage::Sharing;
 use super::theme::{self, bold};
 use super::{App, ChatTab, Dm, Page, ServerView};
 use eframe::egui;
@@ -11,6 +12,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use zogmate_client::screen::ShareOptions;
+use zogmate_client::session::Command;
 use zogmate_client::sounds::Sound;
 use zogmate_proto::{ChannelId, ClientId, ClientMsg};
 
@@ -34,6 +37,18 @@ pub(super) struct Place {
     deafened: bool,
     /// Quand l'application s'est fermée (secondes Unix).
     at: u64,
+}
+
+/// Au-delà, un partage coupé ne repart plus tout seul : on ne s'attend plus à
+/// montrer son écran.
+const SHARE_AGAIN: Duration = Duration::from_secs(2 * 60);
+
+/// Un partage coupé avec la connexion.
+pub struct Interrupted {
+    sharing: Sharing,
+    at: Instant,
+    /// Là où il reprendra : le canal où il était, une fois de retour.
+    channel: Option<ChannelId>,
 }
 
 pub(super) struct Resume {
@@ -131,14 +146,83 @@ impl App {
         if let Ok(mut s) = self.controls.speaking.lock() {
             s.clear();
         }
+        self.note_interrupted();
         self.stage.sharing = None;
         self.stage.next_sharing = None;
         self.textures.clear();
         self.transfers.clear();
         self.downloads.clear();
         if let Some(v) = &mut self.view {
-            v.watching.clear();
+            let watched = v.watching.drain().filter_map(|id| v.clients.get(&id));
+            let missed = watched.map(|c| (c.identity.clone(), Instant::now()));
+            self.stage.missed.extend(missed);
             v.sharing = false;
+        }
+    }
+
+    /// Mon partage vient de couper avec la connexion : on le retient.
+    pub(super) fn note_interrupted(&mut self) {
+        if let Some(sharing) = self.stage.sharing.take() {
+            self.stage.interrupted = Some(Interrupted {
+                sharing,
+                at: Instant::now(),
+                channel: None,
+            });
+        }
+    }
+
+    /// À chaque image, une fois reconnecté : relance mon partage, et ceux que
+    /// je regardais dès qu'ils reviennent.
+    pub(super) fn share_again_tick(&mut self) {
+        let interrupted = &mut self.stage.interrupted;
+        if interrupted
+            .as_ref()
+            .is_some_and(|i| i.at.elapsed() > SHARE_AGAIN)
+        {
+            *interrupted = None;
+        }
+        self.stage
+            .missed
+            .retain(|(_, at)| at.elapsed() < SHARE_AGAIN);
+        if self.resume.is_some() || self.session.is_none() {
+            return;
+        }
+        let Some(v) = &mut self.view else { return };
+        let back: Vec<ClientId> = v
+            .clients
+            .values()
+            .filter(|c| c.sharing && c.id != v.me && v.may_watch(c.channel))
+            .filter(|c| self.stage.missed.iter().any(|(who, _)| *who == c.identity))
+            .map(|c| c.id)
+            .collect();
+        let mut watch = Vec::new();
+        for id in back {
+            let who = &v.clients[&id].identity;
+            self.stage.missed.retain(|(w, _)| w != who);
+            if v.watching.insert(id) {
+                watch.push(id);
+            }
+        }
+        let here = Some(v.my_channel());
+        let already = v.sharing;
+        for id in watch {
+            self.cmd(Command::Watch(id));
+        }
+        if already {
+            self.stage.interrupted = None;
+        }
+        if let Some(i) = self.stage.interrupted.take_if(|i| i.channel == here) {
+            self.cmd(Command::StartShare(ShareOptions {
+                source: i.sharing.source,
+                audio: i.sharing.sound,
+                all_sound: i.sharing.all_sound,
+                max_height: self.settings.share_height,
+                fps: self.settings.share_fps,
+                quality: 70,
+                camera: i.sharing.camera,
+            }));
+            self.stage.sharing = Some(i.sharing);
+            self.toast(tr("Ton partage d'écran a repris."), false);
         }
     }
 
@@ -245,6 +329,11 @@ impl App {
         }
         if let Some(v) = &mut self.view {
             v.tab = tab;
+        }
+        // Le partage attend d'être revenu dans son canal, jamais dans un autre.
+        match (back, &mut self.stage.interrupted) {
+            (Some(channel), Some(i)) => i.channel = Some(channel),
+            _ => self.stage.interrupted = None,
         }
         match back {
             Some(channel) if channel != here => {

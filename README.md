@@ -61,14 +61,18 @@ complémentaires* puis *Exécuter quand même*.
 <summary><b>Le lobby et les flammes</b></summary>
 
 - **Autour du feu** : chaque canal vocal est un lieu, parmi dix, éclairé selon
-  l'heure de ton ordinateur. Les personnes du canal y sont assises en cercle.
+  l'heure de ton ordinateur. Les personnes du canal y sont assises en cercle, et
+  la vue suit ta souris ou se fait glisser. L'heure et l'icône des réglages, en
+  haut à droite, ouvrent les réglages de la scène : lumière, lieu et flammes.
 - **Une personne, une flamme** : chacun a sa silhouette et sa couleur, à choisir
-  dans son profil. La flamme bouge avec la voix, et ses yeux disent si la
-  personne écoute, parle, a coupé son micro ou son son, ou est inactive.
+  dans son profil, avec un visage parmi onze. La flamme est en 3D, éclairée par le
+  feu (en 2D si tu préfères). Elle bouge et parle avec la voix, s'emballe quand on
+  crie, et ses yeux disent si la personne écoute, a coupé son micro ou son son, ou
+  est inactive.
 - **Une garde-robe** : dans le profil, chacun habille sa flamme. Lunettes,
   chapeaux, parures, objets à tenir, yeux, bouche, mèches et matière, en six
-  raretés, du commun au mythique. Tout le
-  monde voit la tenue, dans l'application comme dans le navigateur.
+  raretés, du commun au mythique. Tout le monde voit la tenue, dans l'application
+  comme dans le navigateur.
 - **Profils** : une image et un petit texte par personne. Un clic sur quelqu'un
   ouvre sa carte, avec son temps de connexion et d'inactivité. Ton pseudo prend
   la couleur de ta flamme, et chaque rôle a son icône.
@@ -115,9 +119,9 @@ complémentaires* puis *Exécuter quand même*.
 - **Partage d'écran** : en vidéo H.264, avec le son en stéréo. Choisis un écran ou
   une seule application, avec un aperçu de chacun. Le son suit ce choix : tout le
   son du PC pour un écran, celui de l'application ou de tout le PC pour une
-  application (Windows). Tu es prévenu si aucun son n'est capté, et tu décides si
-  ceux qui regardent d'un autre canal entendent aussi les voix du tien. Le crayon
-  sur ton aperçu change d'écran ou de fenêtre sans couper le partage.
+  application (Windows). Tu es prévenu si aucun son n'est capté. Ceux qui
+  regardent d'un autre canal entendent aussi les voix du tien, sauf si tu le
+  coupes, et les personnes de ton canal en sont prévenues. Le crayon sur ton aperçu change d'écran ou de fenêtre sans couper le partage.
 - **Plusieurs streams à la fois** : grille, colonnes, lignes ou un grand flux avec
   les autres en vignettes, séparations à faire glisser, volume par flux.
 - **Streams d'un autre canal** : un partage d'écran se regarde sans rejoindre son
@@ -137,6 +141,11 @@ complémentaires* puis *Exécuter quand même*.
 - **Zoomer dans un stream** : la molette agrandit là où pointe la souris, on glisse
   pour se déplacer, et un bouton revient à l'image entière. Sur téléphone, écarte
   deux doigts.
+- **Clips** : pendant que tu regardes un stream, le bouton au clap garde ses 30
+  dernières secondes (15 ou 60 par un clic droit) dans une vidéo MP4, avec le son
+  du partage et la voix de celui qui partage, sans celles des autres. Tu la revois
+  et tu l'envoies dans le tchat. L'application range les clips dans
+  `Vidéos/Zogmate` ; le navigateur te propose de les télécharger.
 - **Webcam** : jointe à ton écran ou partagée seule. Superposée, elle se pose dans
   le coin de ton choix. Séparée, chacun la place, l'agrandit ou la masque de son
   côté. Dans l'application Windows (caméras virtuelles comprises : OBS, Logi
@@ -216,6 +225,9 @@ complémentaires* puis *Exécuter quand même*.
   canal temporaire en est l'administrateur.
 - **Canal AFK** : en option, les personnes inactives y sont déplacées après le
   délai de ton choix (30 minutes par défaut).
+- **Déconnexion des inactifs** : en option, les personnes inactives depuis le
+  délai de ton choix sont déconnectées du serveur, jamais celles qui partagent
+  leur écran ou regardent un stream.
 - **Règles et modération** : règlement à accepter en entrant, rôles (membre,
   modérateur, administrateur), expulsion, bannissement temporaire ou définitif.
   L'administrateur règle tout depuis l'application : nom, accueil, règlement, mot
@@ -263,6 +275,9 @@ complémentaires* puis *Exécuter quand même*.
 - **Overlay en jeu** : par-dessus tes jeux, qui est dans ton canal, qui parle, qui
   a coupé son micro ou son son. Cinq styles, la place et la taille de ton choix,
   visible en jeu seulement ou tout le temps (Réglages, « Overlay »).
+- **Qui parle, dans OBS** : une source « Navigateur » transparente montre à tes
+  viewers qui est dans ton canal et qui parle, même si l'overlay est éteint chez
+  toi. Le lien et le style sont dans Réglages, « Overlay », « Intégration dans OBS ».
 - **Raccourcis clavier** (Réglages, « Raccourcis ») : couper le micro ou le son,
   partager l'écran, régler le volume, afficher ou réduire la fenêtre. Une touche ou
   deux ensemble, même en jeu sous Windows.
@@ -399,6 +414,12 @@ onglet** depuis un ordinateur. Sur téléphone, seul Safari le permet, à partir
 d'iOS 27 (menu « Plus ») ; aucun navigateur Android ne le propose. Un clic droit règle la taille et la fluidité. Le son part aussi quand le
 navigateur le propose ; pour un écran entier, il faut une version récente de
 Chrome ou Edge, capable d'en retirer les voix de Zogmate.
+
+La page **vérifie que le vocal marche**. Si le micro est refusé, coupé, absent ou
+déjà pris, elle dit pourquoi et le redemande. Après un refus, Chrome et Edge
+(version 152 ou plus récente) reposent la question d'un clic ; ailleurs, la page
+montre où redonner l'autorisation, puis le micro repart tout seul. Le micro à
+utiliser se choisit dans Réglages, « Voix et micro ».
 
 Sans nom de domaine, le serveur utilise un certificat auto-signé : le
 navigateur affiche un avertissement à la première visite (*Paramètres avancés*
@@ -605,7 +626,7 @@ sans transcodage.
 
 ## Compiler
 
-Rust stable ≥ 1.88.
+Rust stable ≥ 1.95.
 
 ```sh
 cargo build --release      # target/release/zogmate et zogmate-server
@@ -675,8 +696,8 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   reconnexion marchent avec tous les serveurs.
 - La silhouette de chacun et le lieu d'un canal demandent un serveur 0.23 ou plus
   récent pour être vus par les autres.
-- La tenue des flammes demande un serveur 0.24 ou plus
-  récent, pour être vue par les autres.
+- Le visage et la tenue de chacun demandent un serveur 0.24 ou plus récent pour être
+  vus par les autres.
 - Couper le son en gardant son micro, et rester entendu de ses spectateurs micro
   coupé, demandent un serveur 0.24 ou plus récent.
 - Le silence pendant un plein écran n'existe que dans l'application Windows :
@@ -687,6 +708,9 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - Overlay : il n'existe que dans l'application (Windows, et Linux avec X11 ou
   XWayland). Un jeu en plein écran exclusif le cache ; en plein écran fenêtré
   ou sans bordure, il reste visible.
+- Overlay dans OBS : OBS doit tourner sur le même PC que l'application Zogmate.
+  Si OBS a été ouvert avant Zogmate, la source reste vide jusqu'à ce que tu
+  l'actualises.
 - Son d'un partage d'écran : Zogmate en est exclu, mais pas un Zogmate ouvert
   dans un navigateur sur le même PC : Windows n'y voit que le son du
   navigateur.

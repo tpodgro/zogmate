@@ -14,6 +14,8 @@ mod calls;
 mod cards;
 #[path = "gui/chat.rs"]
 mod chat;
+#[path = "gui/clips.rs"]
+mod clips;
 #[path = "gui/emoji.rs"]
 mod emoji;
 #[path = "gui/extras.rs"]
@@ -301,6 +303,9 @@ struct ServerView {
     cards: HashMap<u64, zogmate_proto::card::Card>,
     /// Minutes d'inactivité (0 = jamais) et canal où l'on est déplacé.
     afk: (u16, Option<ChannelId>),
+    /// Minutes d'inactivité avant d'être déconnecté (0 = jamais), si le serveur
+    /// connaît ce réglage.
+    idle_kick: Option<u16>,
     /// Le serveur a fini de se décrire.
     described: bool,
     /// Protocole parlé avec ce serveur.
@@ -629,6 +634,7 @@ struct App {
     video: Option<player::VideoUi>,
     /// Partages d'écran regardés et choix de ce qu'on partage.
     stage: stage::Stage,
+    clips: clips::Clips,
     lobby: lobby::Lobby,
     twitch: twitch::Twitch,
     /// Appairage et synchronisation des appareils du compte.
@@ -706,6 +712,7 @@ impl App {
             settings.save();
         }
         let controls = Controls::new(settings.mode, settings.vad_db, settings.volume);
+        controls.clips.set_length(settings.clip_seconds);
         controls.set_sfx_volume(if settings.sounds {
             settings.sound_volume
         } else {
@@ -726,7 +733,7 @@ impl App {
         let my_identity = net::load_or_create_identity(&net::config_dir())
             .map(|(cert, _)| zogmate_proto::identity_of(&cert))
             .unwrap_or_default();
-        let overlay = overlay::Overlay::new(controls.clone(), &settings.overlay);
+        let overlay = overlay::Overlay::new(controls.clone(), &settings.overlay, &settings.obs);
         let keys = keys::Keys::start(
             controls.clone(),
             overlay.clone(),
@@ -809,6 +816,7 @@ impl App {
             video: None,
             lobby: lobby::Lobby::default(),
             stage: Default::default(),
+            clips: Default::default(),
             twitch: Default::default(),
             account: Default::default(),
             updates: Default::default(),
@@ -968,6 +976,8 @@ impl App {
     }
 
     fn disconnect(&mut self) {
+        self.stage.interrupted = None;
+        self.stage.missed.clear();
         self.keys.attach(None);
         self.resume = None;
         self.session = None;
@@ -1120,7 +1130,10 @@ impl App {
                     self.controls.live.store(true, Ordering::Relaxed);
                 }
             }
-            Event::ShareStopped { error } => {
+            Event::ShareStopped { error, lost } => {
+                if lost {
+                    self.note_interrupted();
+                }
                 if let Some(v) = &mut self.view {
                     v.sharing = false;
                     self.controls.live.store(false, Ordering::Relaxed);
@@ -1129,6 +1142,7 @@ impl App {
                 self.stage.next_sharing = None;
                 if let Some(e) = error {
                     tracing::warn!("partage arrêté : {e}");
+                    let e = te(&e);
                     self.toast(tf!("Partage d'écran arrêté : {}", e), true);
                 }
             }
@@ -1290,6 +1304,7 @@ impl App {
                 role_keys: HashMap::new(),
                 channel_rules: HashMap::new(),
                 afk: (0, None),
+                idle_kick: None,
                 profiles: HashMap::new(),
                 looks: None,
                 shapes: HashMap::new(),
@@ -1529,6 +1544,7 @@ impl App {
                 self.textures.remove(&sharer);
             }
             ServerMsg::Afk { minutes, channel } => v.afk = (minutes, channel),
+            ServerMsg::IdleKick(minutes) => v.idle_kick = Some(minutes),
             ServerMsg::Rejected { reason } => toast = Some((reason, true)),
             ServerMsg::ChannelCreated(c) | ServerMsg::ChannelUpdated(c) => {
                 v.channels.insert(c.id, c);
@@ -1571,6 +1587,10 @@ impl App {
                 v.role_keys.remove(&id);
                 v.listening.remove(&id);
                 if let Some(c) = v.clients.remove(&id) {
+                    if v.watching.contains(&id) {
+                        let who = (c.identity.clone(), Instant::now());
+                        self.stage.missed.push(who);
+                    }
                     if c.channel == v.my_channel() {
                         if presence {
                             controls.play(Sound::Leave);
@@ -2338,6 +2358,7 @@ impl eframe::App for App {
         // Redevient vrai si la fin de la discussion s'affiche à cette image.
         self.chat.looking = false;
         self.resume_tick(ctx);
+        self.share_again_tick();
         self.drop_expired();
         self.keep_tick();
         for e in emoji::sync(ctx, &self.settings.recent_emojis) {
@@ -2433,6 +2454,7 @@ impl eframe::App for App {
         self.ui_finder(ctx);
         self.ui_dialog(ctx);
         self.ui_share_picker(ctx);
+        self.ui_clips(ctx);
         self.ui_poke_banner(ctx);
         self.ui_call_banner(ctx);
         self.ui_calibration(ctx);
@@ -2901,7 +2923,17 @@ impl App {
         }
     }
 
-    /// Panneau de droite : le tchat, les membres ou les infos.
+    /// Qui, dans mon canal, partage son écran avec les voix du canal.
+    fn carried_by(&self) -> Option<&str> {
+        let v = self.view.as_ref()?;
+        let mine = v.my_channel();
+        let with = v.voiced.as_ref()?.iter();
+        with.filter_map(|id| v.clients.get(id))
+            .find(|c| c.sharing && c.channel == mine && c.id != v.me)
+            .map(|c| c.nickname.as_str())
+    }
+
+    /// Panneau de droite : le tchat, les membres, les infos ou la scène.
     fn ui_side(&mut self, ui: &mut egui::Ui) {
         let p = pal();
         let mut tab = self.settings.side_tab;
@@ -2965,7 +2997,9 @@ impl App {
         let pad = egui::Margin::symmetric(10, 0);
         egui::Frame::new().inner_margin(pad).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
-            if self.settings.side_tab == 0 {
+            if self.settings.side_tab == lobby::SCENE_TAB {
+                self.ui_scene(ui);
+            } else if self.settings.side_tab == 0 {
                 self.ui_chat(ui);
             } else {
                 self.ui_members(ui);
@@ -3512,6 +3546,22 @@ impl App {
                     if Btn::plain(tr("Couper aussi pour eux")).small().show(ui) {
                         actions.push(Action::MuteStream);
                     }
+                });
+            ui.add_space(6.0);
+        }
+        // Un stream emporte aussi ma voix ailleurs : il faut le savoir.
+        if let Some(name) = self.carried_by() {
+            egui::Frame::new()
+                .fill(p.rail)
+                .corner_radius(12)
+                .inner_margin(egui::Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(icons::text_sized(icons::PEOPLE, "", 16.0, Some(p.accent)));
+                        let text = tf!("Les spectateurs de {} t'entendent aussi.", name);
+                        ui.add(egui::Label::new(RichText::new(text).size(13.0)).wrap());
+                    });
                 });
             ui.add_space(6.0);
         }

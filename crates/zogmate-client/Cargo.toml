@@ -46,6 +46,8 @@ chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 openh264 = "0.9.10"
 openh264-sys2 = "0.9"
 mp4 = "0.14.0"
+# Son des clips, en Rust pur.
+filmcraft-aac = "0.9"
 symphonia = { version = "0.5", default-features = false, features = ["aac", "mp3", "ogg", "vorbis", "flac", "wav", "pcm", "isomp4"] }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 serde_json = "1.0.157"
@@ -59,7 +61,7 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_Speec
 windows-core = "0.62"
 # Lecteur Twitch : une page web dans la fenêtre (WebView2, fourni par Windows).
 webview2-com = "0.39.1"
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Graphics_Dwm", "Win32_Graphics_OpenGL", "Win32_Storage_Xps", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_Globalization", "Win32_UI_Shell", "Win32_UI_HiDpi", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Recovery", "Wdk_System_SystemServices"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Graphics_Dwm", "Win32_Graphics_OpenGL", "Win32_Storage_Xps", "Win32_System_Com", "Win32_System_Threading", "Win32_System_Power", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_Globalization", "Win32_UI_Shell", "Win32_UI_HiDpi", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Recovery", "Wdk_System_SystemServices"] }
 
 [dev-dependencies]
 mainline = "8"

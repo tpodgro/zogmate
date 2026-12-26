@@ -1,0 +1,63 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<title>Zogmate</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+  body { display: flex; }
+  /* Trop grande pour la source, l'image rétrécit au lieu d'être coupée. */
+  img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  img:not([src]) { display: none; }
+</style>
+</head>
+<body><img alt=""><script>
+// Demande l'image à Zogmate, qui ne répond que lorsqu'elle a changé.
+const base = location.pathname.replace(/\/?$/, '/');
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+let shown = document.querySelector('img');
+let version = '';
+
+function clear() {
+  if (shown.src) URL.revokeObjectURL(shown.src);
+  shown.removeAttribute('src');
+}
+
+async function next() {
+  const answer = await fetch(base + 'image?v=' + version, { cache: 'no-store' });
+  if (answer.status === 204) return;
+  if (!answer.ok) throw new Error(answer.status);
+  const picture = await answer.blob();
+  if (picture.size) {
+    // Décodée avant d'être montrée : rien ne clignote.
+    const img = new Image();
+    img.src = URL.createObjectURL(picture);
+    await img.decode();
+    const [x, y] = answer.headers.get('X-Place').split(' ');
+    document.body.style.justifyContent = x;
+    document.body.style.alignItems = y;
+    shown.replaceWith(img);
+    if (shown.src) URL.revokeObjectURL(shown.src);
+    shown = img;
+  } else {
+    clear();
+  }
+  version = answer.headers.get('X-Version');
+}
+
+(async () => {
+  for (;;) {
+    try {
+      await next();
+      await sleep(30);
+    } catch {
+      // Zogmate est fermé : on attend qu'il revienne.
+      clear();
+      version = '';
+      await sleep(2000);
+    }
+  }
+})();
+</script></body>
+</html>
