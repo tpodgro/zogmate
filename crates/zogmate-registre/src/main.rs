@@ -149,10 +149,12 @@ fn code(dossier: &Path, adresse: SocketAddr, ordre: Code) -> Result<()> {
                 let ended = c["until"]
                     .as_u64()
                     .is_some_and(|t| t <= zogmate_registre::now());
+                let gift = c["tier"]
+                    .as_str()
+                    .map_or_else(|| format!("{} Sparks", c["amount"]), str::to_string);
                 println!(
-                    "{}  {:<12} {}/{}  {}{}",
+                    "{}  {gift:<13} {}/{}  {}{}",
                     c["id"].as_str().unwrap_or("?"),
-                    c["tier"].as_str().unwrap_or("?"),
                     c["used"],
                     c["uses"],
                     c["note"].as_str().unwrap_or(""),

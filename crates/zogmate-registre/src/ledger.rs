@@ -91,6 +91,19 @@ enum Event {
     TierCleared {
         id: String,
     },
+    /// Code qui donne un nombre de Sparks choisi, sans palier.
+    GiftMade {
+        code: String,
+        amount: u32,
+        uses: u32,
+        until: Option<u64>,
+        note: String,
+    },
+    GiftUsed {
+        id: String,
+        code: String,
+        amount: u32,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -163,12 +176,36 @@ struct Presence {
 pub struct GiftCode {
     /// Début de l'empreinte, pour le désigner sans le révéler.
     pub id: String,
-    pub tier: Tier,
+    /// Rien pour un code personnalisé, qui donne `amount` Sparks.
+    pub tier: Option<Tier>,
+    pub amount: u32,
     pub uses: u32,
     pub used: u32,
     pub until: Option<u64>,
     pub note: String,
     pub revoked: bool,
+}
+
+impl GiftCode {
+    fn new(
+        code: &str,
+        tier: Option<Tier>,
+        amount: u32,
+        uses: u32,
+        until: Option<u64>,
+        note: &str,
+    ) -> Self {
+        Self {
+            id: code[..8].to_string(),
+            tier,
+            amount,
+            uses,
+            used: 0,
+            until,
+            note: note.to_string(),
+            revoked: false,
+        }
+    }
 }
 
 /// Une correction faite depuis le panel d'administration.
@@ -277,7 +314,7 @@ pub struct Ledger {
     totals: BTreeMap<u64, DayTotals>,
 }
 
-/// Plus grande correction d'un solde en une fois : arrête une faute de frappe.
+/// Plus grande correction d'un solde, ou plus gros cadeau, en une fois : arrête une faute de frappe.
 pub const MAX_CHANGE: i64 = 100_000;
 
 fn digest(code: &str) -> String {
@@ -417,31 +454,15 @@ impl Ledger {
                 until,
                 note,
             } => {
-                self.gifts.insert(
-                    code.clone(),
-                    GiftCode {
-                        id: code[..8].to_string(),
-                        tier: *tier,
-                        uses: *uses,
-                        used: 0,
-                        until: *until,
-                        note: note.clone(),
-                        revoked: false,
-                    },
-                );
+                let gift = GiftCode::new(code, Some(*tier), tier.amount(), *uses, *until, note);
+                self.gifts.insert(code.clone(), gift);
             }
             Event::CodeRevoked { code } => {
                 if let Some(gift) = self.gifts.get_mut(code) {
                     gift.revoked = true;
                 }
             }
-            Event::CodeUsed { id, code } => {
-                if let Some(gift) = self.gifts.get_mut(code) {
-                    gift.used += 1;
-                }
-                let who = self.redeemers.entry(code.clone()).or_default();
-                who.push((id.clone(), at));
-            }
+            Event::CodeUsed { id, code } => self.count_use(at, id, code),
             Event::Adjusted { id, change, note } => {
                 let account = self.accounts.entry(id.clone()).or_default();
                 let balance = i64::from(account.balance) + change;
@@ -463,7 +484,31 @@ impl Ledger {
             Event::TierCleared { id } => {
                 self.accounts.entry(id.clone()).or_default().tier = None;
             }
+            Event::GiftMade {
+                code,
+                amount,
+                uses,
+                until,
+                note,
+            } => {
+                let gift = GiftCode::new(code, None, *amount, *uses, *until, note);
+                self.gifts.insert(code.clone(), gift);
+            }
+            Event::GiftUsed { id, code, amount } => {
+                let account = self.accounts.entry(id.clone()).or_default();
+                account.balance = account.balance.saturating_add(*amount);
+                self.totals.entry(day).or_default().earned += u64::from(*amount);
+                self.count_use(at, id, code);
+            }
         }
+    }
+
+    fn count_use(&mut self, at: u64, id: &str, code: &str) {
+        if let Some(gift) = self.gifts.get_mut(code) {
+            gift.used += 1;
+        }
+        let who = self.redeemers.entry(code.to_string()).or_default();
+        who.push((id.to_string(), at));
     }
 
     pub fn is_open(&self, id: &str) -> bool {
@@ -502,6 +547,9 @@ impl Ledger {
                     gain,
                     amount,
                 } if who == id => Some((*gain, *amount)),
+                // L'application 0.24.0 ne lirait pas un gain inconnu, et elle
+                // écrit « code cadeau » quel que soit le palier.
+                Event::GiftUsed { amount, .. } => Some((Gain::Code(Tier::Alpha), *amount)),
                 _ => None,
             })
             .collect();
@@ -705,15 +753,26 @@ impl Ledger {
         if gift.revoked || gift.until.is_some_and(|t| now >= t) {
             return Err(Refusal::CodeExpired);
         }
-        let current = self.accounts[id].tier;
-        if current >= Some(gift.tier) {
+        let Some(tier) = gift.tier else {
+            // Il s'ajoute au reste, mais une seule fois par personne.
+            let mut who = self.redeemers.get(&code).into_iter().flatten();
+            if who.any(|(who, _)| who == id) || gift.used >= gift.uses {
+                return Err(Refusal::CodeSpent);
+            }
+            return Ok(vec![Event::GiftUsed {
+                id: id.to_string(),
+                amount: gift.amount,
+                code,
+            }]);
+        };
+        if self.accounts[id].tier >= Some(tier) {
             return Err(Refusal::TierReached);
         }
         if gift.used >= gift.uses {
             return Err(Refusal::CodeSpent);
         }
         // Les paliers ne s'additionnent pas : on verse la différence.
-        let amount = gift.tier.amount().saturating_sub(self.accounts[id].granted);
+        let amount = tier.amount().saturating_sub(self.accounts[id].granted);
         let id = id.to_string();
         Ok(vec![
             Event::CodeUsed {
@@ -722,7 +781,7 @@ impl Ledger {
             },
             Event::Earned {
                 id,
-                gain: Gain::Code(gift.tier),
+                gain: Gain::Code(tier),
                 amount,
             },
         ])
@@ -738,17 +797,40 @@ impl Ledger {
         note: &str,
         now: u64,
     ) -> Result<String, Refusal> {
+        self.make(now, |code| Event::CodeMade {
+            code,
+            tier,
+            uses,
+            until,
+            note: note.to_string(),
+        })
+    }
+
+    /// Crée un code qui donne `amount` Sparks à chaque personne, en plus de ce
+    /// qu'elle a déjà. Même secret que `make_code`.
+    pub fn make_gift(
+        &mut self,
+        amount: u32,
+        uses: u32,
+        until: Option<u64>,
+        note: &str,
+        now: u64,
+    ) -> Result<String, Refusal> {
+        if amount == 0 || i64::from(amount) > MAX_CHANGE {
+            return Err(Refusal::BadRequest);
+        }
+        self.make(now, |code| Event::GiftMade {
+            code,
+            amount,
+            uses,
+            until,
+            note: note.to_string(),
+        })
+    }
+
+    fn make(&mut self, now: u64, event: impl FnOnce(String) -> Event) -> Result<String, Refusal> {
         let code = crate::random_code(16);
-        self.commit(
-            now,
-            vec![Event::CodeMade {
-                code: digest(&code),
-                tier,
-                uses,
-                until,
-                note: note.to_string(),
-            }],
-        )?;
+        self.commit(now, vec![event(digest(&code))])?;
         let groups: Vec<_> = (0..4).map(|i| &code[i * 4..i * 4 + 4]).collect();
         Ok(groups.join("-"))
     }
