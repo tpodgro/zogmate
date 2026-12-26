@@ -155,7 +155,8 @@ complémentaires* puis *Exécuter quand même*.
   la fin, donne un titre si tu veux, et la vidéo MP4 est prête : le son du partage
   et la voix de celui qui partage y sont, pas celles des autres. Tu la revois et tu
   l'envoies dans le tchat. L'application range les clips dans `Vidéos/Zogmate` ; le
-  navigateur te propose de les télécharger.
+  navigateur te propose de les télécharger. Compte 10 à 15 Mo pour 30 secondes
+  de jeu, en 1080p au plus.
 - **Webcam** : jointe à ton écran ou partagée seule. Superposée, elle se pose dans
   le coin de ton choix. Séparée, chacun la place, l'agrandit ou la masque de son
   côté. Dans l'application Windows (caméras virtuelles comprises : OBS, Logi
