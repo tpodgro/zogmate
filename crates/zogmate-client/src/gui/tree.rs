@@ -1,9 +1,11 @@
 //! Arborescence des canaux : lignes, personnes, menus et glisser-déposer.
 
 use super::i18n::tr;
+use super::look::Stir;
 use super::theme::{self, pal};
 use super::twitch;
 use super::{Action, DragUser, ServerView, can_move, chat, emoji, icons, profile, user_menu};
+use super::{blaze, motion};
 use eframe::egui::{self, Color32, FontFamily, FontId};
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
@@ -31,6 +33,10 @@ pub struct Tree<'a> {
     pub friends: &'a HashSet<String>,
     /// Qui me chuchote en ce moment.
     whisperers: HashSet<ClientId>,
+    /// Ceux qui viennent de partir, le temps que leur flamme s'éteigne.
+    gone: Vec<Gone>,
+    /// La place du fond du canal lu, dessiné sous toutes les lignes.
+    back: egui::layers::ShapeIdx,
 }
 
 /// Menu ouvert par le bouton « ⋯ » d'un canal.
@@ -40,6 +46,7 @@ fn more_id(channel: ChannelId) -> egui::Id {
 
 impl<'a> Tree<'a> {
     pub fn new(
+        ui: &egui::Ui,
         v: &'a ServerView,
         speaking: &'a HashSet<ClientId>,
         me_talking: bool,
@@ -63,6 +70,8 @@ impl<'a> Tree<'a> {
             controls,
             friends,
             whisperers,
+            gone: fading(ui.ctx()),
+            back: ui.painter().add(egui::Shape::Noop),
         }
     }
 
@@ -94,15 +103,18 @@ impl<'a> Tree<'a> {
             // Fond de tout le bloc (canal et occupants), décidé à la fin.
             let block = ui.painter().add(egui::Shape::Noop);
             self.channel(ui, ch, &children[rank + 1..], indent, actions);
-            let mut members: Vec<&ClientInfo> = self
-                .v
-                .clients
-                .values()
-                .filter(|c| c.channel == ch.id)
+            let here = self.v.clients.values().filter(|c| c.channel == ch.id);
+            let gone = self.gone.iter().filter(|g| g.who.channel == ch.id);
+            let mut members: Vec<(&ClientInfo, Option<f32>)> = here
+                .map(|c| (c, None))
+                .chain(gone.map(|g| (&g.who, Some(g.left()))))
                 .collect();
-            members.sort_by_key(|c| c.nickname.to_lowercase());
-            for c in members {
-                self.member(ui, ch, c, indent, actions);
+            members.sort_by_key(|(c, left)| (c.nickname.to_lowercase(), left.is_some()));
+            for (c, left) in members {
+                match left {
+                    Some(left) => self.leaving(ui, c, indent, left),
+                    None => self.member(ui, ch, c, indent, actions),
+                }
             }
             self.listeners(ui, ch, indent, actions);
             let rect = egui::Rect::from_min_max(
@@ -196,11 +208,14 @@ impl<'a> Tree<'a> {
             r.dnd_set_drag_payload(DragChannel(ch.id));
         }
         let dragging = egui::DragAndDrop::has_any_payload(ui.ctx());
+        let hot = motion::hover(ui, &r);
         if read && !dragging {
-            ui.painter().rect_filled(row, 12.0, p.raised);
-        } else if r.hovered() && !dragging {
-            ui.painter()
-                .rect_filled(row, 12.0, theme::mix(p.panel, p.raised, 0.6));
+            // Le fond glisse depuis le canal lu juste avant.
+            let id = egui::Id::new("canal-lu");
+            blaze::chosen(ui, self.back, (id, ch.id), (row, 12.0), p.raised);
+        } else if hot > 0.0 && !dragging {
+            let fill = theme::mix(p.panel, p.raised, 0.6 * hot);
+            ui.painter().rect_filled(row, 12.0, fill);
         }
         self.reorder(ui, ch, next, &r, row, actions);
 
@@ -303,8 +318,10 @@ impl<'a> Tree<'a> {
         let name = emoji::paint_line(ui, egui::pos2(left, y), &ch.name, font, ink, room);
         // Du nouveau que je n'ai pas vu : un point à côté du nom.
         if news {
-            ui.painter()
-                .circle_filled(egui::pos2(name.right() + 10.0, y), 4.0, p.accent);
+            let id = egui::Id::new(("nouveau", ch.id));
+            let born = motion::appears(ui.ctx(), id, motion::AMPLE).map_or(1.0, motion::bounce);
+            let at = egui::pos2(name.right() + 10.0, y);
+            ui.painter().circle_filled(at, 4.0 * born, p.accent);
         }
 
         let how = if text_only {
@@ -531,18 +548,23 @@ impl<'a> Tree<'a> {
             egui::Sense::click()
         };
         let width = ui.available_width();
-        let (_, rect) = ui.allocate_space(egui::vec2(width, ROW));
+        // Qui arrive : la ligne s'ouvre, puis sa flamme prend.
+        let came = motion::since(ui.ctx(), arrival(c.id), motion::KINDLE);
+        let tall = came.map_or(1.0, |k| motion::glide(k * 2.2));
+        let (_, rect) = ui.allocate_space(egui::vec2(width, ROW * tall));
         let r = ui.interact(rect, egui::Id::new(("ligne-personne", c.id)), sense);
         if movable {
             r.dnd_set_drag_payload(DragUser(c.id));
         }
         let carried = egui::DragAndDrop::payload::<DragUser>(ui.ctx()).is_some_and(|d| d.0 == c.id);
         let dragging = egui::DragAndDrop::has_any_payload(ui.ctx());
-        let fade = if carried { 0.35 } else { 1.0 };
+        let shown = came.map_or(1.0, |k| ((k - 0.25) / 0.5).clamp(0.0, 1.0));
+        let fade = if carried { 0.35 } else { shown };
         let row = rect.with_min_x(rect.left() + indent + 16.0);
-        if r.hovered() && !dragging {
-            ui.painter()
-                .rect_filled(row, 12.0, theme::mix(p.panel, p.raised, 0.6));
+        let hot = motion::hover(ui, &r);
+        if hot > 0.0 && !dragging {
+            let fill = theme::mix(p.panel, p.raised, 0.6 * hot);
+            ui.painter().rect_filled(row, 12.0, fill);
         }
         let y = row.center().y;
         let center = egui::pos2(row.left() + 18.0, y);
@@ -554,15 +576,17 @@ impl<'a> Tree<'a> {
         };
         let away = v.afk.0 > 0 && v.afk.1 == Some(ch.id);
         let mood = super::lobby::mood_of(c, away, talking);
-        super::look::paint_flame(
-            ui,
-            center,
-            13.0,
-            &c.nickname,
-            v.face(&c.identity),
-            mood,
-            level,
-        );
+        let face = v.face(&c.identity);
+        let id = egui::Id::new(("flamme", c.id));
+        let mut stir = Stir::watching(ui, center, hot).settling(ui.ctx(), id, mood);
+        if let Some(k) = came {
+            stir.life = motion::glide((k - 0.15) / 0.85).max(0.02);
+        }
+        if talking {
+            super::look::paint_flame(ui, center, 13.0, &c.nickname, face, mood, level);
+        } else {
+            super::look::paint_stirred(ui, (center, 13.0), &c.nickname, face, mood, stir);
+        }
         if carried {
             painter.circle_filled(center, 13.0, p.panel.gamma_multiply(0.65));
         }
@@ -749,6 +773,27 @@ impl<'a> Tree<'a> {
         r.context_menu(|ui| user_menu(ui, v, c, self.controls, self.friends, actions));
     }
 
+    /// Quelqu'un qui n'est plus là : sa flamme s'éteint et sa place se referme.
+    fn leaving(&self, ui: &mut egui::Ui, c: &ClientInfo, indent: f32, left: f32) {
+        let width = ui.available_width();
+        let tall = 1.0 - motion::glide((0.55 - left) / 0.55);
+        let (_, rect) = ui.allocate_space(egui::vec2(width, ROW * tall));
+        let row = rect.with_min_x(rect.left() + indent + 16.0);
+        let y = row.center().y;
+        let center = egui::pos2(row.left() + 18.0, y);
+        let stir = Stir {
+            life: left.max(0.02),
+            ..Default::default()
+        };
+        let mood = super::lobby::mood_of(c, false, false);
+        let face = self.v.face(&c.identity);
+        super::look::paint_stirred(ui, (center, 13.0), &c.nickname, face, mood, stir);
+        let ink = pal().text.gamma_multiply(left * left);
+        let at = egui::pos2(row.left() + 38.0, y);
+        let room = row.right() - at.x - 9.0;
+        emoji::paint_line(ui, at, &c.nickname, FontId::proportional(14.0), ink, room);
+    }
+
     /// Ceux qui écoutent ce canal depuis le leur.
     fn listeners(
         &self,
@@ -801,6 +846,49 @@ impl<'a> Tree<'a> {
             }
         }
     }
+}
+
+/// L'arrivée de quelqu'un dans un canal.
+pub fn arrival(id: ClientId) -> egui::Id {
+    egui::Id::new(("arrivee", id))
+}
+
+/// Quelqu'un qui vient de partir ou de changer de canal, tel qu'il était.
+#[derive(Clone)]
+pub struct Gone {
+    who: ClientInfo,
+    at: std::time::Instant,
+}
+
+impl Gone {
+    /// Ce qu'il lui reste de lumière, de 1 à 0.
+    fn left(&self) -> f32 {
+        (1.0 - self.at.elapsed().as_secs_f32() / motion::FADE_OUT).max(0.0)
+    }
+}
+
+pub fn note_gone(ctx: &egui::Context, who: ClientInfo) {
+    if motion::calm() {
+        return;
+    }
+    let at = std::time::Instant::now();
+    ctx.data_mut(|d| {
+        let list: &mut Vec<Gone> = d.get_temp_mut_or_default(egui::Id::new("partis"));
+        list.retain(|g| g.left() > 0.0);
+        list.push(Gone { who, at });
+    });
+    ctx.request_repaint();
+}
+
+/// Ceux dont la flamme s'éteint encore.
+fn fading(ctx: &egui::Context) -> Vec<Gone> {
+    let list: Option<Vec<Gone>> = ctx.data(|d| d.get_temp(egui::Id::new("partis")));
+    let mut list = list.unwrap_or_default();
+    list.retain(|g| g.left() > 0.0);
+    if !list.is_empty() {
+        ctx.request_repaint();
+    }
+    list
 }
 
 /// Étiquette qui suit le pointeur : ce qu'on déplace, et ce qui va se passer.

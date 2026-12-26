@@ -75,16 +75,19 @@ function drawDesk(keepScroll) {
   const card = d.main.parentElement, at = d.body.scrollTop;
   const shut = () => { const x = el('button', 'ghost sq desk-close'); x.type = 'button'; x.title = tr('Fermer (Échap)'); x.setAttribute('aria-label', x.title); setIcon(x, 'close', 20); x.onclick = d.close; return x; };
   const top = el('div', 'desk-title'); top.append(el('div', 'strong clip grow', d.title), shut());
+  d.nav.id = 'desk-nav';
+  const was = chosen(d.nav, 'button.on');
   d.nav.replaceChildren(top);
   for (const [name, list] of sections) {
     d.nav.append(el('div', 'desk-group', name));
     for (const [id, glyph, label] of list) {
-      const b = el('button', id === d.tab ? 'on' : ''); b.type = 'button';
+      const b = el('button', id === d.tab ? 'on' : ''); b.type = 'button'; b.dataset.slide = id;
       b.append(icon(glyph, 18), el('span', 'grow clip', label), icon('next', 18, 'desk-next'));
       b.onclick = () => { d.tab = id; d.opened(); card.classList.remove('at-nav'); drawDesk(); };
       d.nav.append(b);
     }
   }
+  slide(d.nav, 'button.on', was);
   const back = el('button', 'ghost sq desk-back'), text = el('div', 'grow clip');
   back.type = 'button'; back.title = tr('Toutes les rubriques'); back.setAttribute('aria-label', back.title); setIcon(back, 'back', 22);
   back.onclick = () => card.classList.add('at-nav');
@@ -660,7 +663,7 @@ function openSettings(tab) {
   };
   openDesk(d);
 }
-const setPref = (key, value) => { S.settings[key] = value; store.set('settings', S.settings); };
+const setPref = (key, value) => { S.settings[key] = value; store.set('settings', S.settings); if (key === 'calm') tellCalm(); };
 const SOUND_TESTS = [['join', tr('arrivée')], ['leave', tr('départ')], ['moved', tr('changement de canal')], ['message', 'message'], ['mention', tr('tag')], ['mute', tr('micro coupé')], ['unmute', tr('micro activé')], ['deafen', tr('son coupé')], ['undeafen', tr('son activé')], ['share', tr("partage d'écran")], ['friend', tr('ami')], ['poke', 'poke'], ['connect', tr('connexion')], ['disconnect', tr('déconnexion')]];
 // Mon apparence : s'applique aussitôt, et part une fois le choix posé.
 let lookTimer = 0;
@@ -908,7 +911,7 @@ const PREF_PAGES = {
       const a = el('a'); a.href = URL.createObjectURL(new Blob([text.value], { type: 'text/plain' })); a.download = 'rapport-zogmate.txt';
       a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     };
-    row.append(deskButton(tr('Copier le rapport'), 'copy', () => copy(text.value, tr('Rapport copié : colle-le dans un message.'))),
+    row.append(deskButton(tr('Copier le rapport'), 'copy', (e) => copy(text.value, tr('Rapport copié : colle-le dans un message.'), e.currentTarget)),
       deskButton(tr('Enregistrer dans un fichier…'), 'download', keep), deskButton(tr('Refaire'), '', () => { text.value = writeReport(); }));
     box.append(row, text);
   },

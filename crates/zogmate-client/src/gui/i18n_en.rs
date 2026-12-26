@@ -182,6 +182,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Sans accès à l'annuaire, utilise un fichier de compte (plus bas).", "Without access to the directory, use an account file (below)."),
     ("Ce code a expiré.", "This code has expired."),
     ("Copier", "Copy"),
+    ("Copié", "Copied"),
     ("Valable encore {} min {} s, pour un seul appairage. Ne le donne à personne : il donne accès à ton compte.", "Valid for another {} min {} s, for a single pairing. Do not give it to anyone: it gives access to your account."),
     ("Terminer", "Finish"),
     ("Retrouver mon compte sur cet appareil", "Get my account on this device"),

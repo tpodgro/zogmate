@@ -464,7 +464,7 @@ impl App {
                         ui.label(icons::text_sized(icons::VOLUME_OFF, "", 14.0, Some(p.gold)));
                         ui.label(RichText::new(text).size(13.0));
                         all_sound = elsewhere
-                            && ui.button(tr("Partager tout le son de l'ordinateur")).clicked();
+                            && super::plain(ui, tr("Partager tout le son de l'ordinateur")).clicked();
                     });
                 }
                 if can_voice && !hidden {
@@ -622,7 +622,7 @@ impl App {
         if self.settings.friends.is_empty() {
             ui.add_space((ui.available_height() / 2.0 - 90.0).max(12.0));
             let hint = tr("Clique sur quelqu'un dans un lobby pour l'ajouter.");
-            super::home::nothing(ui, icons::PEOPLE, tr("Pas encore d'amis"), hint);
+            super::home::nothing(ui, tr("Pas encore d'amis"), hint);
         }
         // En ligne sur ce serveur, puis les autres.
         let online: Vec<(&settings::Friend, Option<&ClientInfo>)> = self

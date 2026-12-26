@@ -101,6 +101,7 @@ const FONT: &[u8] = include_bytes!("../../../assets/polices/Rubik-Variable.woff2
 const FONT_EXT: &[u8] = include_bytes!("../../../assets/polices/Rubik-Variable-ext.woff2");
 
 /// Changement d'adresse du client web (passerelle seulement).
+const MOTION_JS: &str = include_str!("../web/motion.js");
 const PASSAGE_JS: &str = include_str!("../web/passage.js");
 
 /// Un fichier de la page.
@@ -120,6 +121,7 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
         "app.js" => (JS, FRESH, APP_JS.as_bytes()),
         "lobby.js" => (JS, FRESH, LOBBY_JS.as_bytes()),
         "scene.js" => (JS, FRESH, SCENE_JS.as_bytes()),
+        "motion.js" => (JS, FRESH, MOTION_JS.as_bytes()),
         "keep.js" => (JS, FRESH, KEEP_JS.as_bytes()),
         "skin.js" => (JS, FRESH, SKIN_JS.as_bytes()),
         "sparks.js" => (JS, FRESH, SPARKS_JS.as_bytes()),
@@ -801,7 +803,7 @@ mod tests {
         assert!(keys.len() > 800);
         let mut missing = Vec::new();
         for source in [
-            APP_JS, CHECK_JS, CLIP_JS, DESK_JS, LOBBY_JS, TOUR_JS, KEEP_JS,
+            APP_JS, CHECK_JS, CLIP_JS, DESK_JS, LOBBY_JS, TOUR_JS, KEEP_JS, MOTION_JS,
         ] {
             let mut rest = source;
             while let Some(at) = rest.find("tr") {

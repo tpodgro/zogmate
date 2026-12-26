@@ -689,7 +689,9 @@ pub(super) fn invitation(ui: &mut egui::Ui, address: &str) -> bool {
             let side = egui::Layout::right_to_left(egui::Align::Center);
             let size = egui::vec2(ui.available_width(), 36.0);
             ui.allocate_ui_with_layout(size, side, |ui| {
-                let b = Btn::main(tr("Copier l'invitation")).icon(icons::COPY);
+                let b = Btn::main(tr("Copier l'invitation"))
+                    .icon(icons::COPY)
+                    .copies();
                 copy = b.small().show(ui);
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     let mut text = egui::text::LayoutJob::default();
@@ -763,7 +765,7 @@ fn other_ways(
 fn way(ui: &mut egui::Ui, label: &str, value: &str, hint: &str) -> bool {
     let hint = format!("{value}\n{hint}");
     let copied = form::row(ui, label, &hint, 110.0, |ui| {
-        Btn::plain(tr("Copier")).small().show(ui)
+        Btn::plain(tr("Copier")).small().copies().show(ui)
     });
     if copied {
         ui.ctx().copy_text(value.to_string());

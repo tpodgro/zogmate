@@ -5,7 +5,7 @@ use super::flame::{self, Flame, Form, Gaze, Mood, Now, Pose};
 use super::i18n::tr;
 use super::sparks::Trying;
 use super::theme::{self, pal};
-use super::{App, ServerView, emoji, form, icons, skin, tinted};
+use super::{App, ServerView, emoji, form, icons, motion, skin, tinted};
 use eframe::egui::{self, Color32, Pos2, RichText};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -90,14 +90,159 @@ pub fn paint_flame(
     paint_moving(ui, (center, radius), name, face, mood, voice);
 }
 
+/// Ce qui la fait bouger en dehors de la voix. Par défaut, rien.
+#[derive(Clone, Copy)]
+pub struct Stir {
+    /// 0 : éteinte, 1 : là.
+    pub life: f32,
+    pub gaze: Gaze,
+    /// Mèches qui se dressent, de 0 à 1.
+    pub shock: f32,
+    /// Une pose de passage, entre deux humeurs.
+    pub pose: Option<Pose>,
+}
+
+impl Default for Stir {
+    fn default() -> Self {
+        Self {
+            life: 1.0,
+            gaze: Gaze::default(),
+            shock: 0.0,
+            pose: None,
+        }
+    }
+}
+
+impl Stir {
+    /// On la survole (`hot`, de 0 à 1) : ses mèches se dressent un instant, et ses
+    /// yeux suivent la souris.
+    pub fn watching(ui: &egui::Ui, center: Pos2, hot: f32) -> Self {
+        let pointer = ui.ctx().pointer_hover_pos().filter(|_| hot > 0.0);
+        let Some(pointer) = pointer.filter(|_| !motion::calm()) else {
+            return Self::default();
+        };
+        let to = (pointer - center) / 46.0;
+        let to = to / to.length().max(1.0) * hot;
+        Self {
+            gaze: Gaze {
+                x: to.x,
+                y: to.y,
+                ..Default::default()
+            },
+            shock: 0.3 * (hot * std::f32::consts::PI).sin(),
+            ..Default::default()
+        }
+    }
+
+    /// Passe en douceur de l'humeur d'avant à celle-ci.
+    pub fn settling(mut self, ctx: &egui::Context, id: egui::Id, mood: Mood) -> Self {
+        let before: Option<(Mood, Pose)> = ctx.data(|d| d.get_temp(id));
+        let turned = motion::changed(ctx, id.with("humeur"), mood, motion::AMPLE);
+        match (before, turned) {
+            (Some((_, from)), Some(k)) => {
+                self.pose = Some(from.toward(Pose::of(mood), motion::glide(k)));
+            }
+            _ => ctx.data_mut(|d| d.insert_temp(id, (mood, Pose::of(mood)))),
+        }
+        self
+    }
+
+    fn still(&self) -> bool {
+        let Gaze { x, y, .. } = self.gaze;
+        self.life == 1.0 && self.shock == 0.0 && self.pose.is_none() && x == 0.0 && y == 0.0
+    }
+}
+
+/// Comme [`paint_badge`], avec ce qui la fait bouger.
+pub fn paint_stirred(
+    ui: &egui::Ui,
+    place: (Pos2, f32),
+    name: &str,
+    face: Face,
+    mood: Mood,
+    stir: Stir,
+) {
+    let voice = (!stir.still()).then_some(0.0);
+    paint_with(ui, place, name, face, mood, voice, stir);
+}
+
 /// `voice` l'anime, même à zéro ; sans elle, la flamme ne bouge pas.
 fn paint_moving(
+    ui: &egui::Ui,
+    place: (Pos2, f32),
+    name: &str,
+    face: Face,
+    mood: Mood,
+    voice: Option<f32>,
+) {
+    paint_with(ui, place, name, face, mood, voice, Stir::default());
+}
+
+/// La mascotte, pour une attente ou une page vide : ce n'est personne.
+pub fn mascot(ui: &egui::Ui, center: Pos2, radius: f32, mood: Mood, level: Option<f32>, hot: f32) {
+    let u = radius / 180.0;
+    let alive = !motion::calm();
+    let stir = Stir::watching(ui, center, hot);
+    let mut mesh = egui::Mesh::default();
+    let now = Now {
+        t: ui.input(|i| i.time) as f32,
+        level: level.unwrap_or(0.0),
+        pose: Pose::of(mood),
+        shock: stir.shock,
+        ..Default::default()
+    };
+    let form = Form::mascot();
+    let flame = Flame {
+        form: &form,
+        now: if alive && (level.is_some() || hot > 0.0) {
+            now
+        } else {
+            Now {
+                pose: now.pose,
+                ..Default::default()
+            }
+        },
+        mood,
+        color: flame::dimmed(theme::ORANGE, mood),
+        gaze: stir.gaze,
+        back: false,
+        spin: 0.0,
+        light: None,
+    };
+    let at = center + egui::vec2(0.0, 184.0 * u);
+    flame.mesh(&mut mesh, at, 400.0 * u, 1.0 / ui.ctx().pixels_per_point());
+    ui.painter().add(mesh);
+    if alive && (level.is_some() || hot > 0.0) {
+        super::lobby::animate(ui.ctx(), Duration::from_millis(33));
+    }
+}
+
+/// La mascotte d'une page vide : elle suit la souris qui passe sur elle.
+pub fn greeter(ui: &mut egui::Ui, size: f32, mood: Mood) {
+    let (rect, r) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::hover());
+    let hot = motion::hover(ui, &r);
+    mascot(ui, rect.center(), size * 0.42, mood, None, hot);
+}
+
+/// Une attente : la mascotte brûle le temps que ça vienne.
+pub fn waiting(ui: &mut egui::Ui, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::hover());
+    waiting_at(ui, rect);
+}
+
+pub fn waiting_at(ui: &egui::Ui, rect: egui::Rect) {
+    let radius = rect.size().min_elem() * 0.42;
+    mascot(ui, rect.center(), radius, Mood::Calm, Some(0.35), 0.0);
+}
+
+fn paint_with(
     ui: &egui::Ui,
     (center, radius): (Pos2, f32),
     name: &str,
     face: Face,
     mood: Mood,
     voice: Option<f32>,
+    stir: Stir,
 ) {
     let u = radius / 180.0;
     let (at, size) = (center + egui::vec2(0.0, 184.0 * u), 400.0 * u);
@@ -110,7 +255,7 @@ fn paint_moving(
             now,
             mood,
             color,
-            gaze: Gaze::default(),
+            gaze: stir.gaze,
             back: false,
             spin: 0.0,
             light: None,
@@ -119,7 +264,9 @@ fn paint_moving(
         mesh
     };
     let mut now = Now {
-        pose: Pose::of(mood),
+        pose: stir.pose.unwrap_or(Pose::of(mood)),
+        life: stir.life,
+        shock: stir.shock,
         ..Default::default()
     };
     if let Some(level) = voice {

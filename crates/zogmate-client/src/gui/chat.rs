@@ -5,8 +5,9 @@ use super::history::{Finder, Heights};
 use super::i18n::tr;
 use super::theme::{self, bold, pal};
 use super::{
-    Action, App, ChatTab, Dialog, FileAct, ImgState, Line, Page, ServerView, avatar, capitalize,
-    draw_attachment, emoji, fmt_size, fmt_time, follow, icons, look, marks, tinted,
+    Action, App, ChatTab, Dialog, FileAct, ImgState, Line, Page, ServerView, avatar, blaze,
+    capitalize, draw_attachment, emoji, fmt_size, fmt_time, follow, icons, look, marks, motion,
+    tinted,
 };
 use eframe::egui::{self, Color32, RichText};
 use std::collections::{BTreeMap, HashMap};
@@ -55,7 +56,7 @@ pub struct ChatUi {
     input_height: f32,
     /// Recherche dans les messages.
     pub finder: Finder,
-    heights: Heights,
+    pub(super) heights: Heights,
     /// Des messages plus anciens viennent d'arriver dans l'onglet affiché.
     pub grown: bool,
     /// Hauteur du fil à l'image précédente.
@@ -337,7 +338,7 @@ pub fn quoted(
             if v.veiled(m.id) {
                 let text = tr("Contenu sensible");
                 let text = icons::text(icons::EYE, text);
-                if ui.button(text).clicked() {
+                if super::plain(ui, text).clicked() {
                     actions.push(Action::Reveal(m.id));
                 }
                 return;
@@ -465,6 +466,37 @@ fn quote(ui: &mut egui::Ui, v: &ServerView, link: &MessageLink) -> egui::Respons
     r.on_hover_text(tr("Aller à ce message"))
 }
 
+/// L'arrivée d'un message dans le fil.
+pub fn arrival(message: u64) -> egui::Id {
+    egui::Id::new(("message-arrive", message))
+}
+
+/// Mon message part : la flèche s'envole du bouton, la suivante remonte.
+fn send_button(ui: &mut egui::Ui, color: Color32) -> bool {
+    let flying = motion::since(ui.ctx(), sent(), motion::AMPLE);
+    // Elle s'en va de la couleur qu'elle avait quand on a appuyé.
+    let leaves = flying.is_some_and(|k| k < 0.4);
+    let color = if leaves { theme::ORANGE } else { color };
+    let painted = motion::painted(ui);
+    let tip = tr("Envoyer (Entrée)");
+    let r = icons::button_with(ui, icons::SEND, tip, 30.0, Some(color), false);
+    if let Some(k) = flying {
+        let (by, rise) = if k < 0.4 {
+            let k = (k / 0.4).powi(2);
+            (1.0 - k, -20.0 * k)
+        } else {
+            let k = motion::bounce((k - 0.4) / 0.6);
+            (k, 14.0 * (1.0 - k))
+        };
+        painted.place(ui, r.rect.center(), by.max(0.01), egui::vec2(0.0, rise));
+    }
+    r.clicked()
+}
+
+fn sent() -> egui::Id {
+    egui::Id::new("message-parti")
+}
+
 /// Onglet du tchat. Renvoie le clic sur l'onglet et sur sa croix.
 fn tab_button(
     ui: &mut egui::Ui,
@@ -473,6 +505,7 @@ fn tab_button(
     unread: u32,
     selected: bool,
     closable: bool,
+    back: egui::layers::ShapeIdx,
 ) -> (egui::Response, bool) {
     let p = pal();
     let family = if selected || unread > 0 {
@@ -490,21 +523,19 @@ fn tab_button(
     let extra = if count.is_some() { 24.0 } else { 0.0 } + if closable { 22.0 } else { 0.0 };
     let size = egui::vec2(10.0 + 18.0 + 5.0 + text_w + extra + 10.0, 32.0);
     let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
-    let hot = r.hovered();
-    if selected || hot {
-        let fill = if selected {
-            p.raised
-        } else {
-            theme::mix(p.chat, p.raised, 0.6)
-        };
+    let hot = motion::hover(ui, &r);
+    if selected {
+        // Le fond glisse depuis l'onglet lu juste avant.
+        let id = egui::Id::new("onglet-lu");
+        blaze::chosen(ui, back, (id, r.id), (rect, 8.0), p.raised);
+    } else if hot > 0.0 {
+        let fill = theme::mix(p.chat, p.raised, 0.6 * hot);
         ui.painter().rect_filled(rect, 8.0, fill);
     }
     let ink = if selected || unread > 0 {
         p.strong
-    } else if hot {
-        p.text
     } else {
-        p.dim
+        theme::mix(p.dim, p.text, hot)
     };
     let y = rect.center().y;
     let tint = if selected { p.accent } else { ink };
@@ -542,6 +573,8 @@ fn tab_button(
     if let Some(n) = count {
         let c = egui::pos2(right - 9.0, y);
         let pill = egui::Rect::from_center_size(c, egui::vec2(20.0, 17.0));
+        let grown = motion::badge(ui.ctx(), r.id.with("non-lus"), &n);
+        let painted = motion::painted(ui);
         ui.painter().rect_filled(pill, 8.5, theme::solid(p.accent));
         ui.painter().text(
             c,
@@ -550,6 +583,7 @@ fn tab_button(
             egui::FontId::new(11.0, egui::FontFamily::Name("bold".into())),
             theme::INK,
         );
+        painted.scale(ui, c, grown);
     }
     (r, closed)
 }
@@ -837,6 +871,7 @@ impl App {
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 4.0;
+                                let back = ui.painter().add(egui::Shape::Noop);
                                 let mine = v.my_channel();
                                 let mut tabs = vec![ChatTab::Server, ChatTab::Channel(mine)];
                                 tabs.extend(
@@ -895,8 +930,13 @@ impl App {
                                             )
                                         }
                                     };
-                                    let (r, closed) =
-                                        tab_button(ui, icon, &label, unread, selected, closable);
+                                    let (r, closed) = ui
+                                        .push_id(tab, |ui| {
+                                            tab_button(
+                                                ui, icon, &label, unread, selected, closable, back,
+                                            )
+                                        })
+                                        .inner;
                                     // L'onglet qu'on vient d'ouvrir reste visible.
                                     if selected && shown != Some(tab) {
                                         r.scroll_to_me(None);
@@ -1119,18 +1159,15 @@ impl App {
                     } else {
                         tr("Réception")
                     };
-                    ui.add(
-                        egui::ProgressBar::new(frac)
-                            .fill(theme::solid(p.accent))
-                            .text(tf!(
-                                "{} de {} : {} / {}",
-                                verb,
-                                t.name,
-                                fmt_size(t.done),
-                                fmt_size(t.total)
-                            ))
-                            .desired_height(16.0),
+                    let text = tf!(
+                        "{} de {} : {} / {}",
+                        verb,
+                        t.name,
+                        fmt_size(t.done),
+                        fmt_size(t.total)
                     );
+                    ui.label(RichText::new(text).color(p.dim).size(13.0));
+                    blaze::bar(ui, ("transfert", &t.name, t.total), frac, 8.0);
                 }
                 // Canal vocal lu de l'extérieur : le rappeler, et proposer d'y entrer.
                 let visited = self.view.as_ref().and_then(|v| match v.tab {
@@ -1190,7 +1227,8 @@ impl App {
                     ChatTab::Server => Some(ChatTarget::Server),
                     ChatTab::Channel(c) => Some(ChatTarget::Channel(c)),
                 });
-                egui::Frame::new()
+                let mut typing = None;
+                let framed = egui::Frame::new()
                     .fill(p.rail)
                     .corner_radius(20)
                     .inner_margin(egui::Margin::symmetric(8, 6))
@@ -1317,6 +1355,7 @@ impl App {
                                 );
                             }
                             let r = edit.response;
+                            typing = Some(r.id);
                             if let Some(v) = &self.view {
                                 let text = &mut self.chat_input;
                                 self.chat.mention.show(ui, &r, v, text, picked);
@@ -1347,20 +1386,13 @@ impl App {
                             }
                             let ready = !self.chat_input.trim().is_empty();
                             let color = if ready { theme::ORANGE } else { p.dim };
-                            if icons::button_with(
-                                ui,
-                                icons::SEND,
-                                tr("Envoyer (Entrée)"),
-                                30.0,
-                                Some(color),
-                                false,
-                            )
-                            .clicked()
-                            {
-                                send_now = true;
-                            }
+                            send_now |= send_button(ui, color);
                         });
                     });
+                if let Some(id) = typing {
+                    let frame = Some((framed.response.rect, 20));
+                    blaze::frame_of(ui.ctx(), id, frame);
+                }
                 ui.add_space(4.0);
             });
 
@@ -1438,7 +1470,7 @@ impl App {
                 if lines.is_empty() || alone && unused {
                     ui.add_space(40.0);
                     ui.vertical_centered(|ui| {
-                        ui.label(icons::text_sized(icons::FORUM, "", 34.0, Some(p.hover)));
+                        look::greeter(ui, 64.0, super::flame::Mood::Calm);
                         if alone {
                             ui.add_space(4.0);
                             ui.label(bold(tr("Invite tes amis"), 18.0));
@@ -1458,7 +1490,7 @@ impl App {
                                     ui.set_max_width(460.0);
                                     ui.add(egui::Label::new(RichText::new(warning).color(p.gold)).wrap());
                                 });
-                                fix_access = ui.button(tr("Voir comment faire")).clicked();
+                                fix_access = super::plain(ui, tr("Voir comment faire")).clicked();
                                 ui.add_space(6.0);
                             }
                             invite = tinted(ui, can_invite, p.accent, b).clicked();
@@ -1483,7 +1515,7 @@ impl App {
                     });
                 }
                 if loading {
-                    ui.vertical_centered(|ui| ui.add(egui::Spinner::new().size(18.0)));
+                    ui.vertical_centered(|ui| look::waiting(ui, 30.0));
                 }
                 chat.heights.begin(ui.available_width(), lines.len());
                 let mut last_author: Option<(&str, u64)> = None;
@@ -1516,7 +1548,12 @@ impl App {
                     }
                     let tag_back = ui.painter().add(egui::Shape::Noop);
                     let backdrop = ui.painter().add(egui::Shape::Noop);
+                    // Il monte à sa place : on voit ce qui vient d'arriver.
+                    let came = motion::since(ui.ctx(), arrival(m.id), motion::NORMAL);
+                    let came = came.map_or(1.0, motion::glide);
+                    let painted = motion::painted(ui);
                     let row = ui.horizontal_top(|ui| {
+                        ui.multiply_opacity(came);
                         if grouped {
                             ui.add_space(38.0 + ui.spacing().item_spacing.x);
                         } else {
@@ -1638,12 +1675,13 @@ impl App {
                                 msg_actions.push(Action::Reveal(m.id));
                             }
                             if let Some(list) = v.reactions.get(&m.id)
-                                && let Some(e) = emoji::reactions(ui, list, my_identity)
+                                && let Some(e) = emoji::reactions(ui, m.id, list, my_identity)
                             {
                                 msg_actions.push(Action::React(m.id, e));
                             }
                         });
                     });
+                    painted.shift(ui, egui::vec2(0.0, 12.0 * (1.0 - came)));
                     let mut rect = row.response.rect;
                     chat.heights.note(m.id, rect.height());
                     rect.max.x = ui.max_rect().right();
@@ -1891,6 +1929,9 @@ impl App {
             self.send_files(paths);
         }
         if send_now {
+            if !self.chat_input.trim().is_empty() {
+                motion::kick(ui.ctx(), sent());
+            }
             self.send_chat();
         }
         if let Some((target, draft)) = card {

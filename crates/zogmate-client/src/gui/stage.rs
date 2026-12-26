@@ -1570,14 +1570,14 @@ impl App {
                 }
             }
             for (id, name) in &on_air {
-                let b = ui.button(icons::text(icons::LIVE, name));
+                let b = super::plain(ui, icons::text(icons::LIVE, name));
                 if b.on_hover_text(tr("Regarder aussi ce stream")).clicked() {
                     self.twitch.watched.insert(*id);
                 }
             }
             for (id, name) in &hidden {
                 let text = icons::text(icons::CAMERA, name);
-                let again = ui.button(text).on_hover_text(tr("Revoir cette webcam"));
+                let again = super::plain(ui, text).on_hover_text(tr("Revoir cette webcam"));
                 if again.clicked() {
                     self.stage.hidden_cameras.remove(id);
                 }
@@ -1585,7 +1585,7 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if apart {
                     let tip = tr("Les partages reviennent dans la fenêtre de Zogmate");
-                    let back = ui.button(tr("Remettre dans Zogmate"));
+                    let back = super::plain(ui, tr("Remettre dans Zogmate"));
                     if back.on_hover_text(tip).clicked() {
                         self.settings.stage_apart = false;
                         self.settings.save();

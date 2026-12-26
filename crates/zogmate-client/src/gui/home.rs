@@ -443,13 +443,11 @@ fn status(on: Option<bool>) -> &'static str {
 }
 
 /// Une phrase discrète, au milieu d'une colonne vide.
-pub(super) fn nothing(ui: &mut egui::Ui, icon: &str, title: &str, hint: &str) {
+pub(super) fn nothing(ui: &mut egui::Ui, title: &str, hint: &str) {
     let p = pal();
     ui.vertical_centered(|ui| {
         ui.spacing_mut().item_spacing.y = 8.0;
-        let (at, _) = ui.allocate_exact_size(egui::Vec2::splat(56.0), egui::Sense::hover());
-        ui.painter().rect_filled(at, 18.0, p.raised);
-        icons::paint(ui.painter(), icon, at.center(), 28.0, p.dim);
+        super::look::greeter(ui, 64.0, super::flame::Mood::Calm);
         ui.label(theme::bold(title, 15.0));
         let hint = RichText::new(hint).color(p.dim).size(14.0);
         ui.add(egui::Label::new(hint).wrap());
