@@ -203,6 +203,7 @@ pub struct Settings {
     #[serde(default)]
     pub volumes_reset: bool,
     pub overlay: super::overlay::Options,
+    pub obs: super::overlay::Obs,
     /// Volume choisi pour chaque personne et pour son partage d'écran, par
     /// identité (seulement ce qui diffère de 100 %).
     pub user_volumes: BTreeMap<String, f32>,
@@ -325,6 +326,7 @@ impl Default for Settings {
             even_voices: true,
             volumes_reset: true,
             overlay: Default::default(),
+            obs: Default::default(),
             user_volumes: BTreeMap::new(),
             share_volumes: BTreeMap::new(),
             side_tab: 0,
@@ -433,6 +435,7 @@ impl Settings {
         s.even_voices = d.even_voices;
         s.volumes_reset = d.volumes_reset;
         s.overlay = d.overlay;
+        s.obs = d.obs;
         s.user_volumes = d.user_volumes;
         s.share_volumes = d.share_volumes;
         s.stage_layout = d.stage_layout;
@@ -483,6 +486,7 @@ impl Settings {
         r.even_voices = self.even_voices;
         r.volumes_reset = self.volumes_reset;
         r.overlay = self.overlay.clone();
+        r.obs = self.obs.clone();
         r.user_volumes = self.user_volumes.clone();
         r.share_volumes = self.share_volumes.clone();
         r.stage_layout = self.stage_layout;

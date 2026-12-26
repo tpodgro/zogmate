@@ -6,7 +6,7 @@
 //! Zogmate est réduit, et ne coûte rien quand il est éteint.
 
 use super::flame::Mood;
-use super::form;
+use super::form::{self, Btn};
 use super::i18n::tr;
 use super::raster::{Image, Raster};
 use super::theme::{self, pal};
@@ -21,6 +21,10 @@ use std::time::{Duration, Instant};
 use zogmate_client::audio::Controls;
 use zogmate_client::session::Event;
 use zogmate_proto::{ChannelId, ClientId, ClientInfo, Look, ServerMsg};
+
+#[path = "obs.rs"]
+mod obs;
+pub use obs::Obs;
 
 /// Personnes affichées au plus ; les autres sont comptées.
 const MOST: usize = 14;
@@ -262,6 +266,8 @@ struct Shared {
     /// Agrandissement de l'interface, là où le système ne le dit pas par écran.
     scale: AtomicU32,
     thread: Mutex<Option<std::thread::Thread>>,
+    /// Ce qu'OBS affiche, à part de l'écran.
+    obs: obs::Feed,
 }
 
 impl Shared {
@@ -283,7 +289,7 @@ impl Overlay {
     /// L'overlay existe-t-il sur ce système ?
     pub const AVAILABLE: bool = cfg!(any(windows, target_os = "linux"));
 
-    pub fn new(controls: Arc<Controls>, options: &Options) -> Self {
+    pub fn new(controls: Arc<Controls>, options: &Options, obs: &Obs) -> Self {
         let overlay = Self(Arc::new(Shared {
             controls,
             roster: Mutex::default(),
@@ -294,7 +300,9 @@ impl Overlay {
             covered: AtomicBool::new(false),
             scale: AtomicU32::new(1f32.to_bits()),
             thread: Mutex::new(None),
+            obs: obs::Feed::new(obs),
         }));
+        obs::serve(&overlay.0);
         overlay.wake();
         overlay
     }
@@ -315,6 +323,7 @@ impl Overlay {
 
     /// Quelque chose a changé : redessine, ou lance le fil s'il en faut un.
     pub fn wake(&self) {
+        self.0.obs.wake();
         let Ok(mut thread) = self.0.thread.lock() else {
             return;
         };
@@ -337,6 +346,11 @@ impl Overlay {
             *o = options.clone().sane();
         }
         self.wake();
+    }
+
+    fn set_obs(&self, options: &Obs) {
+        self.0.obs.set(options);
+        obs::serve(&self.0);
     }
 
     /// Le raccourci : montre l'overlay s'il est caché, le cache sinon.
@@ -1166,13 +1180,16 @@ pub struct OverlayUi {
     screens: Option<(usize, Instant)>,
     /// Images de profil déjà données à l'overlay, revues de temps en temps.
     faces: Option<Instant>,
+    /// On règle ce qu'OBS montre, plutôt que l'écran.
+    obs: bool,
+    /// Dernier essai d'ouvrir la page d'OBS.
+    served: Option<Instant>,
 }
 
 /// Quelques personnes pour l'aperçu. Elles prennent la parole à tour de rôle.
-fn sample(ui: &egui::Ui, all: bool) -> Scene {
-    let turn = (ui.input(|i| i.time) / 1.6) as usize;
+fn sample(turn: usize, all: bool) -> Scene {
     let person = |i: usize, name: &str, muted: bool, deafened: bool| Person {
-        identity: String::new(),
+        identity: name.into(),
         name: name.into(),
         talking: !muted && turn % 2 == i,
         muted,
@@ -1191,6 +1208,11 @@ fn sample(ui: &egui::Ui, all: bool) -> Scene {
         people,
         more: 0,
     }
+}
+
+/// À qui le tour de parler dans les aperçus.
+fn turn(ui: &egui::Ui) -> usize {
+    (ui.input(|i| i.time) / 1.6) as usize
 }
 
 /// Fond qui rappelle un jeu : clair en haut, sombre en bas.
@@ -1250,7 +1272,18 @@ impl App {
         let scale = ctx.native_pixels_per_point().unwrap_or(1.0);
         shared.scale.store(scale.to_bits(), Ordering::Relaxed);
         let due = |t: Instant| t.elapsed() > Duration::from_secs(1);
-        if shared.when() == When::Never || !self.overlay_ui.faces.is_none_or(due) {
+        shared.obs.rest();
+        let obs = shared.obs.on();
+        if obs && !shared.obs.serving() {
+            // Le port est pris : peut-être pour peu de temps.
+            let late = |t: Instant| t.elapsed() > Duration::from_secs(5);
+            if self.overlay_ui.served.is_none_or(late) {
+                self.overlay_ui.served = Some(Instant::now());
+                obs::serve(shared);
+            }
+            ctx.request_repaint_after(Duration::from_secs(5));
+        }
+        if shared.when() == When::Never && !obs || !self.overlay_ui.faces.is_none_or(due) {
             return;
         }
         self.overlay_ui.faces = Some(Instant::now());
@@ -1283,6 +1316,18 @@ impl App {
     }
 
     pub fn ui_overlay_settings(&mut self, ui: &mut egui::Ui) {
+        let places = [
+            (false, tr("Sur mon écran")),
+            (true, tr("Intégration dans OBS")),
+        ];
+        form::segments(ui, &mut self.overlay_ui.obs, &places);
+        ui.add_space(4.0);
+        // Les aperçus sont vivants : chacun y parle à son tour.
+        ui.ctx().request_repaint_after(Duration::from_millis(400));
+        if self.overlay_ui.obs {
+            self.ui_obs_settings(ui);
+            return;
+        }
         if !Overlay::AVAILABLE {
             ui.label(tr("L'overlay n'existe pas encore sur ce système."));
             return;
@@ -1306,38 +1351,13 @@ impl App {
             ui,
             tr("Si rien ne s'affiche, mets ton jeu en « plein écran fenêtré »."),
         );
-
-        ui.add_space(12.0);
-        ui.label(theme::title(tr("Style")));
-        let gap = 14.0;
-        ui.spacing_mut().item_spacing = egui::Vec2::splat(gap);
-        let side = ((ui.available_width() - gap * 2.0) / 3.0).floor();
-        for row in Style::ALL.chunks(3) {
-            ui.horizontal(|ui| {
-                for style in row {
-                    if style_tile(ui, *style, &o, side).clicked() {
-                        o.style = *style;
-                    }
-                }
-            });
-        }
+        style_tiles(ui, &mut o);
 
         ui.add_space(8.0);
         ui.label(theme::title(tr("Place à l'écran")));
         form::note(ui, tr("Fais glisser l'aperçu où tu le veux."));
         self.ui_overlay_place(ui, &mut o);
-        form::group(ui, "", |ui| {
-            let slider = egui::Slider::new(&mut o.size, 0.7..=2.0)
-                .custom_formatter(|v, _| format!("{:.0} %", v * 100.0));
-            form::slide(ui, tr("Taille"), "", slider);
-            if matches!(o.style, Style::Pills | Style::Panel) {
-                let slider = super::profile::percent(&mut o.back, 1.0);
-                form::slide(ui, tr("Opacité du fond"), "", slider);
-            }
-            let label = tr("Seulement les personnes qui parlent");
-            form::toggle(ui, &mut o.talking_only, label, "");
-            form::toggle(ui, &mut o.me, tr("M'afficher aussi"), "");
-        });
+        form::group(ui, "", |ui| details(ui, &mut o));
 
         if self
             .overlay_ui
@@ -1365,11 +1385,109 @@ impl App {
                 });
             });
         }
-        // L'aperçu est vivant : chacun y parle à son tour.
-        ui.ctx().request_repaint_after(Duration::from_millis(400));
         if o != self.settings.overlay {
             self.overlay.set(&o);
             self.settings.overlay = o;
+            self.overlay_ui.faces = None;
+            self.unsaved = Some(Instant::now());
+        }
+    }
+
+    /// La page à ajouter dans OBS, et ce qu'elle montre.
+    fn ui_obs_settings(&mut self, ui: &mut egui::Ui) {
+        let mut o = self.settings.obs.clone();
+        let feed = &self.overlay.0.obs;
+        let (serving, watched) = (feed.serving(), feed.watched());
+        let example = feed.example_on();
+        let mut copied = false;
+        form::group(ui, "", |ui| {
+            let hint = tr("Tes viewers voient qui parle, même si l'overlay est éteint chez toi");
+            form::toggle(ui, &mut o.on, tr("Afficher qui parle dans OBS"), hint);
+        });
+        if o.on && o.key.is_empty() {
+            o.renew();
+        }
+        if o.on && self.settings.obs.on {
+            if serving {
+                form::group(ui, "", |ui| {
+                    let label = tr("Lien à coller dans OBS");
+                    copied = form::row(ui, label, &o.link(), 110.0, |ui| {
+                        Btn::main(tr("Copier")).small().show(ui)
+                    });
+                    let (state, hint, ink) = if watched {
+                        (tr("Connecté"), "", pal().green)
+                    } else {
+                        let hint = tr("Si OBS était ouvert avant Zogmate, actualise la source");
+                        (tr("En attente d'OBS"), hint, pal().dim)
+                    };
+                    form::row(ui, tr("État"), hint, 180.0, |ui| {
+                        ui.label(theme::bold(state, 14.0).color(ink))
+                    });
+                    let hint = tr(
+                        "Quatre personnes inventées pendant 30 secondes, visibles aussi par tes viewers si tu es en direct",
+                    );
+                    form::row(ui, tr("Exemple pour le placer"), hint, 130.0, |ui| {
+                        let show = Btn::plain(tr("Afficher")).small().enabled(!example);
+                        if show.show(ui) {
+                            feed.show_example();
+                        }
+                    });
+                });
+                form::note(
+                    ui,
+                    tr(
+                        "Dans OBS : Sources, « + », Navigateur. Colle le lien dans « URL » et valide, puis place la source où tu veux dans ta scène. Le lien ne marche que sur ce PC.",
+                    ),
+                );
+            } else {
+                form::group(ui, "", |ui| {
+                    let hint =
+                        tr("Zogmate réessaie tout seul. Un nouveau lien sera à recoller dans OBS.");
+                    form::row(
+                        ui,
+                        tr("Une autre application utilise ce lien"),
+                        hint,
+                        150.0,
+                        |ui| {
+                            if Btn::plain(tr("Nouveau lien")).small().show(ui) {
+                                o.renew();
+                            }
+                        },
+                    );
+                });
+            }
+        }
+        if o.on {
+            style_tiles(ui, &mut o.look);
+            form::group(ui, "", |ui| {
+                details(ui, &mut o.look);
+                let corners = [
+                    ([0.0, 0.0], tr("En haut à gauche")),
+                    ([1.0, 0.0], tr("En haut à droite")),
+                    ([0.0, 1.0], tr("En bas à gauche")),
+                    ([1.0, 1.0], tr("En bas à droite")),
+                ];
+                let hint = tr("Le coin de la source qui ne bouge pas quand quelqu'un arrive");
+                form::row(ui, tr("Point d'ancrage"), hint, 200.0, |ui| {
+                    let now = corners.iter().find(|(c, _)| *c == o.look.place);
+                    egui::ComboBox::from_id_salt("coin-obs")
+                        .width(180.0)
+                        .selected_text(now.map_or("", |(_, name)| name))
+                        .show_ui(ui, |ui| {
+                            for (corner, name) in corners {
+                                ui.selectable_value(&mut o.look.place, corner, name);
+                            }
+                        });
+                });
+            });
+        }
+        if copied {
+            ui.ctx().copy_text(o.link());
+            self.toast(tr("Copié."), false);
+        }
+        if o != self.settings.obs {
+            self.overlay.set_obs(&o);
+            self.settings.obs = o;
             self.overlay_ui.faces = None;
             self.unsaved = Some(Instant::now());
         }
@@ -1382,7 +1500,7 @@ impl App {
             ui.allocate_exact_size(egui::vec2(width, width * 0.42), egui::Sense::hover());
         scenery(ui, rect);
         let inner = rect.shrink(8.0);
-        let mut scene = sample(ui, true);
+        let mut scene = sample(turn(ui), true);
         scene.people.retain(|p| p.talking || !o.talking_only);
         let id = ui.id().with("place-overlay");
         let k = o.size.min(1.35) * 0.8;
@@ -1417,6 +1535,38 @@ impl App {
     }
 }
 
+/// Les styles, au choix.
+fn style_tiles(ui: &mut egui::Ui, o: &mut Options) {
+    ui.add_space(12.0);
+    ui.label(theme::title(tr("Style")));
+    let gap = 14.0;
+    ui.spacing_mut().item_spacing = egui::Vec2::splat(gap);
+    let side = ((ui.available_width() - gap * 2.0) / 3.0).floor();
+    for row in Style::ALL.chunks(3) {
+        ui.horizontal(|ui| {
+            for style in row {
+                if style_tile(ui, *style, o, side).clicked() {
+                    o.style = *style;
+                }
+            }
+        });
+    }
+}
+
+/// Taille, fond et personnes à montrer.
+fn details(ui: &mut egui::Ui, o: &mut Options) {
+    let slider = egui::Slider::new(&mut o.size, 0.7..=2.0)
+        .custom_formatter(|v, _| format!("{:.0} %", v * 100.0));
+    form::slide(ui, tr("Taille"), "", slider);
+    if matches!(o.style, Style::Pills | Style::Panel) {
+        let slider = super::profile::percent(&mut o.back, 1.0);
+        form::slide(ui, tr("Opacité du fond"), "", slider);
+    }
+    let label = tr("Seulement les personnes qui parlent");
+    form::toggle(ui, &mut o.talking_only, label, "");
+    form::toggle(ui, &mut o.me, tr("M'afficher aussi"), "");
+}
+
 /// Un style, montré tel qu'il sera.
 fn style_tile(ui: &mut egui::Ui, style: Style, o: &Options, side: f32) -> egui::Response {
     let p = pal();
@@ -1427,7 +1577,7 @@ fn style_tile(ui: &mut egui::Ui, style: Style, o: &Options, side: f32) -> egui::
     let mut look = o.clone();
     look.style = style;
     look.place = [0.0; 2];
-    let scene = sample(ui, false);
+    let scene = sample(turn(ui), false);
     // Un premier passage hors de vue donne la taille, pour centrer.
     let id = ui.id().with(("style-overlay", style as u8));
     let size: egui::Vec2 = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
@@ -1471,7 +1621,7 @@ mod tests {
         }
     }
 
-    fn roster() -> Roster {
+    pub(super) fn roster() -> Roster {
         let clients = [
             client(1, "moi", 1),
             client(2, "Zoé", 1),
@@ -1585,6 +1735,7 @@ mod tests {
             covered: AtomicBool::new(false),
             scale: AtomicU32::new(0),
             thread: Mutex::new(None),
+            obs: obs::Feed::new(&Obs::default()),
         };
         assert_eq!(shared(When::Never).when(), When::Always);
         assert_eq!(shared(When::Away).when(), When::Never);

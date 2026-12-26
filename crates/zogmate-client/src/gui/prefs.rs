@@ -66,7 +66,7 @@ fn sections() -> Vec<Section<'static>> {
                     OVERLAY,
                     icons::MONITOR,
                     tr("Overlay"),
-                    tr("Qui parle, affiché par-dessus tes jeux"),
+                    tr("Qui parle, par-dessus tes jeux ou dans OBS"),
                 ),
             ],
         ),

@@ -252,6 +252,9 @@ complémentaires* puis *Exécuter quand même*.
 - **Overlay en jeu** : par-dessus tes jeux, qui est dans ton canal, qui parle, qui
   a coupé son micro ou son son. Cinq styles, la place et la taille de ton choix,
   visible en jeu seulement ou tout le temps (Réglages, « Overlay »).
+- **Qui parle, dans OBS** : une source « Navigateur » transparente montre à tes
+  viewers qui est dans ton canal et qui parle, même si l'overlay est éteint chez
+  toi. Le lien et le style sont dans Réglages, « Overlay », « Intégration dans OBS ».
 - **Raccourcis clavier** (Réglages, « Raccourcis ») : couper le micro ou le son,
   partager l'écran, régler le volume, afficher ou réduire la fenêtre. Une touche ou
   deux ensemble, même en jeu sous Windows.
@@ -672,6 +675,9 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - Overlay : il n'existe que dans l'application (Windows, et Linux avec X11 ou
   XWayland). Un jeu en plein écran exclusif le cache ; en plein écran fenêtré
   ou sans bordure, il reste visible.
+- Overlay dans OBS : OBS doit tourner sur le même PC que l'application Zogmate.
+  Si OBS a été ouvert avant Zogmate, la source reste vide jusqu'à ce que tu
+  l'actualises.
 - Son d'un partage d'écran : Zogmate en est exclu, mais pas un Zogmate ouvert
   dans un navigateur sur le même PC : Windows n'y voit que le son du
   navigateur.
