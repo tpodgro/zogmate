@@ -81,12 +81,12 @@
       <button id="btn-tree" class="ghost sq" title="Les canaux"></button>
       <div class="grow clip"><b id="stage-name" class="clip"></b><span id="stage-topic" class="clip"></span></div>
       <button id="btn-members" class="ghost sq" title="Membres et amis"></button>
+      <div id="viewer-remote" role="toolbar" aria-label="Streams" hidden></div>
       <button id="btn-invite" class="ghost sq" title="Inviter des amis"></button>
     </header>
     <section id="viewer" hidden>
       <div id="viewer-bar" class="viewer-bar" title="Glisse pour déplacer"><span id="viewer-title" class="strong clip"></span><span id="viewer-audience" class="small" hidden></span><button id="viewer-big" class="ghost"></button><button id="viewer-dock" class="ghost"></button><button id="viewer-min" class="ghost" title="Réduire dans une bulle"></button><button id="viewer-close" class="ghost" title="Ne plus regarder ce partage"></button></div>
-      <canvas id="screen"></canvas>
-      <div id="cam-box" title="Glisse pour déplacer, double clic pour agrandir" hidden><canvas id="cam"></canvas><button type="button" id="cam-hide" class="ghost" title="Masquer la webcam"></button></div>
+      <div id="screens"></div>
       <div class="viewer-tools">
         <span id="viewer-quality" class="small"></span>
         <input id="viewer-volume" type="range" min="0" max="150" title="Volume de ce partage" aria-label="Volume de ce partage">

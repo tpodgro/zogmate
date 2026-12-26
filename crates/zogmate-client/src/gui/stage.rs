@@ -56,7 +56,7 @@ const LAYOUTS: [(Layout, &str, &str); 4] = [
 ];
 
 /// Une webcam envoyée à part a sa propre tuile : celle de son partage, plus ce bit.
-const CAMERA: ClientId = 1 << 31;
+pub(super) const CAMERA: ClientId = 1 << 31;
 
 /// Où se regardent les partages, dans la fenêtre de Zogmate.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
@@ -70,7 +70,7 @@ pub enum Place {
     Float,
 }
 
-fn is_camera(tile: ClientId) -> bool {
+pub(super) fn is_camera(tile: ClientId) -> bool {
     tile & CAMERA != 0
 }
 
@@ -89,7 +89,11 @@ struct DragTile(ClientId);
 
 pub struct Stage {
     /// Ordre d'affichage des partages regardés.
-    order: Vec<ClientId>,
+    pub(super) order: Vec<ClientId>,
+    /// L'image choisie : la prochaine chaîne prend sa place.
+    pub(super) chosen: Option<ClientId>,
+    /// Le partage qu'on entend quand il y en a plusieurs.
+    pub(super) heard: Option<ClientId>,
     /// Couleur moyenne des dernières images reçues.
     light: Option<[f32; 3]>,
     /// Poids de chaque tuile (largeur en colonnes, hauteur en lignes).
@@ -97,7 +101,7 @@ pub struct Stage {
     /// Part de la largeur donnée au partage principal en mode Focus.
     focus_split: f32,
     /// Partage affiché seul (double clic).
-    solo: Option<ClientId>,
+    pub(super) solo: Option<ClientId>,
     /// Les partages sont réduits dans une bulle flottante.
     minimized: bool,
     /// Les partages ont leur place dans la page : sur l'écran du lobby ou au
@@ -119,6 +123,12 @@ pub struct Stage {
     pub missed: Vec<(String, std::time::Instant)>,
     /// Partage affiché en plein écran.
     pub(super) fullscreen: Option<ClientId>,
+    /// Toutes les images ensemble, en plein écran.
+    pub(super) whole: bool,
+    /// Plusieurs images, à l'étroit sur l'écran du lobby : elles sont au centre.
+    pub(super) raised: bool,
+    /// Largeur que l'écran du lobby donne aux images.
+    pub(super) scene_width: f32,
     /// Partages agrandis à la molette.
     zooms: HashMap<ClientId, Zoom>,
     /// Webcams que je ne veux pas voir.
@@ -165,6 +175,8 @@ impl Default for Stage {
     fn default() -> Self {
         Self {
             order: Vec::new(),
+            chosen: None,
+            heard: None,
             light: None,
             weights: HashMap::new(),
             focus_split: 0.76,
@@ -179,6 +191,9 @@ impl Default for Stage {
             interrupted: None,
             missed: Vec::new(),
             fullscreen: None,
+            whole: false,
+            raised: false,
+            scene_width: 0.0,
             zooms: HashMap::new(),
             hidden_cameras: HashSet::new(),
             dragged_to: None,
@@ -197,6 +212,16 @@ impl Stage {
     pub fn restore(&mut self) {
         self.minimized = false;
         self.bubble = None;
+    }
+
+    /// Les partages sont réduits dans leur bulle.
+    pub fn reduced(&self) -> bool {
+        self.minimized
+    }
+
+    /// Un partage, ou tous ensemble, en plein écran.
+    pub fn is_full(&self) -> bool {
+        self.fullscreen.is_some() || self.whole
     }
 }
 
@@ -688,7 +713,7 @@ impl App {
     // -----------------------------------------------------------------------
 
     /// Ne plus regarder ce partage. Une webcam seule est juste masquée.
-    fn unwatch(&mut self, id: ClientId) {
+    pub(super) fn unwatch(&mut self, id: ClientId) {
         self.stage.zooms.remove(&id);
         self.textures.remove(&id);
         if is_camera(id) {
@@ -716,7 +741,7 @@ impl App {
     }
 
     /// Nom affiché d'une tuile.
-    fn tile_name(&self, id: ClientId) -> String {
+    pub(super) fn tile_name(&self, id: ClientId) -> String {
         let name = self.view.as_ref().map(|v| v.nick(owner(id)));
         let name = name.unwrap_or_default();
         if is_camera(id) {
@@ -774,6 +799,10 @@ impl App {
     /// se déplace, s'agrandit et reste là quand on change de canal ou de page.
     pub(super) fn ui_stage(&mut self, ctx: &egui::Context) {
         let was_apart = self.stage.window.is_some();
+        // Sur une autre page, ces touches servent à autre chose.
+        if self.page == super::Page::Server && !self.settings_open {
+            self.remote_keys(ctx);
+        }
         self.ui_stage_place(ctx);
         // Les deux fenêtres partagent la même carte graphique : seule
         // l'application attend l'écran, sinon les images iraient moitié moins vite.
@@ -827,7 +856,7 @@ impl App {
         self.close_stage_window();
         // Sur une autre page, ou si l'on ne voit pas le lobby qui le porte, le
         // partage attend dans sa bulle et reprend sa place au retour.
-        let place = self.settings.stage_place;
+        let place = self.stage_place();
         let away = self.page != super::Page::Server
             || self.settings_open
             || self.desk.is_some()
@@ -902,12 +931,26 @@ impl App {
 
     /// Les partages regardés sont-ils au centre, à la place du lobby ?
     pub(super) fn stage_open(&self) -> bool {
-        self.settings.stage_place == Place::Center && self.stage_docked()
+        self.stage_place() == Place::Center && self.stage_docked()
     }
 
     /// Les partages regardés sont-ils sur l'écran du lobby ?
     pub(super) fn stage_in_scene(&self) -> bool {
-        self.settings.stage_place == Place::Scene && self.stage_docked()
+        self.stage_place() == Place::Scene && self.stage_docked()
+    }
+
+    /// Où sont les partages en ce moment.
+    pub(super) fn stage_place(&self) -> Place {
+        match self.settings.stage_place {
+            Place::Scene if self.stage.raised => Place::Center,
+            place => place,
+        }
+    }
+
+    fn set_stage_place(&mut self, place: Place) {
+        self.stage.raised = false;
+        self.settings.stage_place = place;
+        self.settings.save();
     }
 
     fn stage_docked(&self) -> bool {
@@ -978,6 +1021,12 @@ impl App {
             self.refresh_texture(ui.ctx(), *id);
         }
         let frame = screen.expand(super::stand::FRAME);
+        // Tant qu'on ne regarde rien, il est plus petit qu'il ne le sera.
+        self.stage.scene_width = if shown.is_empty() {
+            screen.width().max(full * self.settings.screen_size)
+        } else {
+            screen.width()
+        };
         if shown.is_empty() {
             let weights = vec![1.0; waiting.len()];
             let rects = tile_rects(Layout::Grid, screen, &weights, 0.5, 8.0);
@@ -986,22 +1035,14 @@ impl App {
                     self.apply(super::Action::Watch(*id));
                 }
             }
+            if waiting.len() > 1 && !self.stage_docked() && self.stage.order.is_empty() {
+                self.ui_watch_all(ui, screen, waiting.len());
+            }
             // Regardé dans une autre fenêtre : le lobby ne le montre pas deux fois.
             return None;
         }
 
-        let mut layout = self.settings.stage_layout;
-        if let ([a, b], Layout::Grid) = (shown.as_slice(), layout)
-            && owner(*a) == owner(*b)
-        {
-            layout = Layout::Columns;
-        }
-        let weight = |id: &ClientId| {
-            let first = if is_camera(*id) { CAMERA_WEIGHT } else { 1.0 };
-            self.stage.weights.get(id).copied().unwrap_or(first)
-        };
-        let weights: Vec<f32> = shown.iter().map(weight).collect();
-        let rects = tile_rects(layout, screen, &weights, self.stage.focus_split, 8.0);
+        let (layout, _, rects) = self.placed(&shown, self.settings.stage_layout, screen, 8.0);
         for (i, (id, rect)) in shown.iter().zip(rects).enumerate() {
             let name = self.tile_name(*id);
             let side = layout == Layout::Focus && i > 0;
@@ -1010,7 +1051,7 @@ impl App {
         }
         let over = ui.rect_contains_pointer(frame);
         if over {
-            self.scene_tools(ui, screen, &waiting);
+            self.scene_tools(ui, screen, shown.len());
         }
         let tip = tr("Tire un coin pour changer la taille, double-clique pour la remettre");
         if let Some((size, done)) = super::stand::corners(ui, screen, full, over, tip) {
@@ -1054,7 +1095,10 @@ impl App {
         }
         let label = tr("Regarder");
         let font = theme::bold_font(14.0);
-        let what = if low {
+        // Trop étroit pour les deux : le nom dit lequel on ouvre.
+        let what = if rect.width() < 170.0 {
+            name.to_string()
+        } else if low {
             format!("{label} : {name}")
         } else {
             label.to_string()
@@ -1080,17 +1124,15 @@ impl App {
     }
 
     /// Au survol de l'écran du lobby : où le mettre, et les autres partages.
-    fn scene_tools(
-        &mut self,
-        ui: &mut egui::Ui,
-        screen: egui::Rect,
-        waiting: &[(ClientId, String)],
-    ) {
+    fn scene_tools(&mut self, ui: &mut egui::Ui, screen: egui::Rect, shown: usize) {
         if screen.width() < 300.0 {
             return;
         }
         let size = egui::vec2(124.0, 40.0);
-        let at = egui::pos2(screen.center().x - size.x / 2.0, screen.top() + 8.0);
+        // Avec plusieurs images, leurs noms restent visibles au-dessus.
+        let low = shown > 1 && screen.height() > 200.0;
+        let top = screen.top() + if low { 52.0 } else { 8.0 };
+        let at = egui::pos2(screen.center().x - size.x / 2.0, top);
         let bar = egui::Rect::from_min_size(at, size);
         ui.painter()
             .rect_filled(bar, 20.0, theme::INK.gamma_multiply(0.92));
@@ -1116,41 +1158,49 @@ impl App {
             apart = button(icons::OPEN, tip);
         });
         if let Some(place) = place {
-            self.settings.stage_place = place;
-            self.settings.save();
+            self.set_stage_place(place);
         }
         if apart {
             self.settings.stage_apart = true;
             self.settings.save();
         }
-        // Les autres partages du canal, à ajouter d'un clic.
-        let mut top = screen.top() + 54.0;
-        for (id, name) in waiting {
-            let text = tf!("＋ {}", name);
-            let font = theme::bold_font(13.0);
-            let mut job = egui::text::LayoutJob::simple_singleline(text, font, Color32::WHITE);
-            job.wrap = egui::text::TextWrapping::truncate_at_width(180.0);
-            let galley = ui.painter().layout_job(job);
-            let size = egui::vec2(galley.size().x + 24.0, 30.0);
-            let at = egui::pos2(screen.center().x - size.x / 2.0, top);
-            let pill = egui::Rect::from_min_size(at, size);
-            if pill.bottom() > screen.bottom() - 60.0 {
-                break;
-            }
-            let r = ui.interact(pill, ui.id().with(("autre", *id)), egui::Sense::click());
-            let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
-            let fill = if r.hovered() {
-                theme::ORANGE
-            } else {
-                theme::INK
-            };
-            ui.painter().rect_filled(pill, 15.0, fill);
-            let at = pill.center() - galley.size() / 2.0;
-            ui.painter().galley(at, galley, Color32::WHITE);
-            if r.on_hover_text(tr("Regarder aussi ce partage")).clicked() {
-                self.apply(super::Action::Watch(*id));
-            }
-            top += 36.0;
+        // Le lobby en plein écran n'a pas de bandeau.
+        if self.whole {
+            self.ui_remote_over(ui, screen, top + 46.0);
+        }
+    }
+
+    /// Personne n'est encore regardé : de quoi voir tout le monde à la fois.
+    fn ui_watch_all(&mut self, ui: &mut egui::Ui, screen: egui::Rect, sharing: usize) {
+        if screen.width() < 300.0 || screen.height() < 150.0 {
+            return;
+        }
+        let count = sharing.min(super::remote::MOST);
+        let text = tf!("Regarder les {} à la fois", count);
+        let galley = ui
+            .painter()
+            .layout_no_wrap(text.clone(), theme::bold_font(13.5), theme::INK);
+        // Entre les tuiles, là où rien n'est écrit.
+        let y = if sharing > 2 {
+            screen.center().y
+        } else {
+            screen.bottom() - 28.0
+        };
+        let size = galley.size() + egui::vec2(28.0, 14.0);
+        let pill = egui::Rect::from_center_size(egui::pos2(screen.center().x, y), size);
+        let r = ui.interact(pill, ui.id().with("tout-regarder"), egui::Sense::click());
+        let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let fill = if r.hovered() {
+            Color32::WHITE
+        } else {
+            Color32::from_gray(215)
+        };
+        ui.painter().rect_filled(pill, size.y / 2.0, fill);
+        let at = pill.center() - galley.size() / 2.0;
+        ui.painter().galley(at, galley, theme::INK);
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &text));
+        if r.clicked() {
+            self.divide(count);
         }
     }
 
@@ -1160,13 +1210,16 @@ impl App {
         match act {
             TileAct::None => {}
             TileAct::Close => self.unwatch(id),
+            TileAct::Choose => self.choose(id),
             TileAct::Solo => {
                 self.stage.solo = match self.stage.solo {
                     Some(_) => None,
                     None => Some(id),
-                }
+                };
+                self.choose(id);
             }
             TileAct::Front => {
+                self.choose(id);
                 if let Some(i) = pos(&self.stage.order, id) {
                     self.stage.order.swap(0, i);
                 }
@@ -1179,6 +1232,7 @@ impl App {
             }
             TileAct::Fullscreen => {
                 self.stage.fullscreen = Some(id);
+                self.choose(id);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
             }
         }
@@ -1210,7 +1264,7 @@ impl App {
     }
 
     /// Partages regardés, sans compter les webcams.
-    fn shares(&self) -> Vec<ClientId> {
+    pub(super) fn shares(&self) -> Vec<ClientId> {
         let all = self.stage.order.iter();
         all.copied().filter(|id| !is_camera(*id)).collect()
     }
@@ -1233,6 +1287,7 @@ impl App {
     fn close_stage_window(&mut self) {
         if self.stage.window.take().is_some() {
             self.stage.fullscreen = None;
+            self.stage.whole = false;
         }
     }
 
@@ -1307,6 +1362,7 @@ impl App {
         if info.minimized == Some(true) {
             return;
         }
+        self.remote_keys(ctx);
         if !self.stage_fullscreen_page(ctx) {
             let frame = egui::Frame::new()
                 .fill(pal().panel)
@@ -1318,7 +1374,7 @@ impl App {
         wait_for_screen(&ctx.layer_painter(egui::LayerId::background()), false);
 
         // Sa place est gardée une fois la souris relâchée.
-        let busy = moving || info.fullscreen == Some(true) || self.stage.fullscreen.is_some();
+        let busy = moving || info.fullscreen == Some(true) || self.stage.is_full();
         if busy || !self.settings.stage_apart || ctx.input(|i| i.pointer.any_down()) {
             return;
         }
@@ -1436,7 +1492,7 @@ impl App {
             self.desk = None;
             self.room = None;
             self.page = super::Page::Server;
-            if self.settings.stage_place == Place::Scene {
+            if self.stage_place() == Place::Scene {
                 self.chat.centered = false;
                 if self.narrow {
                     self.set_side_open(false);
@@ -1480,21 +1536,9 @@ impl App {
     }
 
     fn stage_content(&mut self, ui: &mut egui::Ui) {
-        let Some(v) = &self.view else { return };
-        let others: Vec<(ClientId, String)> = v
-            .clients
-            .values()
-            .filter(|c| {
-                c.sharing && c.id != v.me && v.may_watch(c.channel) && !v.watching.contains(&c.id)
-            })
-            .map(|c| (c.id, c.nickname.clone()))
-            .collect();
-        let on_air: Vec<(ClientId, String)> = v
-            .clients
-            .values()
-            .filter(|c| v.on_twitch(&c.identity) && !self.twitch.watched.contains(&c.id))
-            .map(|c| (c.id, tf!("{} sur Twitch", c.nickname)))
-            .collect();
+        if self.view.is_none() {
+            return;
+        }
         let names: HashMap<ClientId, String> = self
             .stage
             .order
@@ -1521,7 +1565,6 @@ impl App {
 
         let total = self.stage.order.len();
         let mut close_all = false;
-        let mut watch_more = Vec::new();
         let mut layout = self.settings.stage_layout;
 
         let apart = self.settings.stage_apart;
@@ -1560,21 +1603,6 @@ impl App {
                     }
                 }
             }
-            for (id, name) in &others {
-                if ui
-                    .button(tf!("＋ {}", name))
-                    .on_hover_text(tr("Regarder aussi ce partage"))
-                    .clicked()
-                {
-                    watch_more.push(*id);
-                }
-            }
-            for (id, name) in &on_air {
-                let b = super::plain(ui, icons::text(icons::LIVE, name));
-                if b.on_hover_text(tr("Regarder aussi ce stream")).clicked() {
-                    self.twitch.watched.insert(*id);
-                }
-            }
             for (id, name) in &hidden {
                 let text = icons::text(icons::CAMERA, name);
                 let again = super::plain(ui, text).on_hover_text(tr("Revoir cette webcam"));
@@ -1610,10 +1638,9 @@ impl App {
                     (Place::Center, icons::TV, tr("Afficher en grand, au centre")),
                     (Place::Scene, icons::FIRE, tr("Sur l'écran du lobby")),
                 ] {
-                    let on = self.settings.stage_place == place;
+                    let on = self.stage_place() == place;
                     if icons::button_with(ui, icon, tip, 30.0, None, on).clicked() && !on {
-                        self.settings.stage_place = place;
-                        self.settings.save();
+                        self.set_stage_place(place);
                     }
                 }
             });
@@ -1635,6 +1662,15 @@ impl App {
             self.settings.save();
         }
 
+        // ---- Télécommande ----
+        // Au centre, elle est déjà dans le bandeau du canal.
+        let alone = apart || self.stage_place() == Place::Float;
+        if alone && self.has_remote() {
+            let size = egui::vec2(ui.available_width(), 38.0);
+            let (bar, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            self.ui_remote(ui, bar.shrink2(egui::vec2(2.0, 2.0)), false);
+        }
+
         // ---- Zone des tuiles ----
         let (area, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
 
@@ -1642,19 +1678,7 @@ impl App {
             Some(id) => vec![id],
             None => self.stage.order.clone(),
         };
-        // Un écran et sa webcam : côte à côte, l'écran en grand.
-        if let ([a, b], Layout::Grid) = (shown.as_slice(), layout)
-            && owner(*a) == owner(*b)
-        {
-            layout = Layout::Columns;
-        }
-        let gap = 10.0;
-        let weight = |id: &ClientId| {
-            let first = if is_camera(*id) { CAMERA_WEIGHT } else { 1.0 };
-            self.stage.weights.get(id).copied().unwrap_or(first)
-        };
-        let weights: Vec<f32> = shown.iter().map(weight).collect();
-        let rects = tile_rects(layout, area, &weights, self.stage.focus_split, gap);
+        let (layout, weights, rects) = self.placed(&shown, layout, area, 10.0);
 
         let mut acts = Vec::new();
         for (i, (id, rect)) in shown.iter().zip(&rects).enumerate() {
@@ -1717,9 +1741,6 @@ impl App {
         for (id, act) in acts {
             self.tile_act(ui.ctx(), id, act);
         }
-        for id in watch_more {
-            self.apply(super::Action::Watch(id));
-        }
         if close_all {
             self.unwatch_all();
         }
@@ -1728,14 +1749,20 @@ impl App {
     /// Partage en plein écran à la place de l'application. Dans une fenêtre à
     /// part, il ne prend que l'écran de celle-ci.
     pub(super) fn ui_stage_fullscreen(&mut self, ctx: &egui::Context) -> bool {
-        self.stage.window.is_none() && self.stage_fullscreen_page(ctx)
+        if self.stage.window.is_some() {
+            return false;
+        }
+        if self.stage.is_full() {
+            self.remote_keys(ctx);
+        }
+        self.stage_fullscreen_page(ctx)
     }
 
     /// Partage en plein écran : il occupe toute la fenêtre, sans rien autour.
     /// Renvoie vrai tant qu'il est affiché.
     fn stage_fullscreen_page(&mut self, ctx: &egui::Context) -> bool {
         let Some(id) = self.stage.fullscreen else {
-            return false;
+            return self.stage.whole && self.stage_whole_page(ctx);
         };
         let watching = self
             .view
@@ -1744,6 +1771,11 @@ impl App {
             || is_twitch(id) && self.twitch_tiles().contains(&id);
         let leave = |app: &mut Self| {
             app.stage.fullscreen = None;
+            // Ouvert depuis toutes les images en plein écran, on y revient.
+            if app.stage.whole && app.stage.order.len() > 1 {
+                return;
+            }
+            app.stage.whole = false;
             // Ouvert depuis le lobby en plein écran, on y revient.
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(app.whole));
         };
@@ -1768,6 +1800,9 @@ impl App {
                 if self.settings.stage_glow && !is_twitch(id) {
                     glow(ui.painter(), rect);
                 }
+                if pointer_awake(ui) && !is_twitch(id) {
+                    self.ui_remote_over(ui, rect, rect.top() + 8.0);
+                }
             });
         self.ui_floating_camera(ctx, id);
         match act {
@@ -1779,6 +1814,68 @@ impl App {
             _ => {}
         }
         true
+    }
+
+    /// Toutes les images en plein écran, avec la télécommande dès que la souris
+    /// bouge. Renvoie vrai tant qu'elles sont affichées.
+    fn stage_whole_page(&mut self, ctx: &egui::Context) -> bool {
+        let quit = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if quit || self.shares().is_empty() {
+            self.stage.whole = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.whole));
+            return false;
+        }
+        for id in self.stage.order.clone() {
+            self.refresh_texture(ctx, id);
+        }
+        let order = &self.stage.order;
+        let solo = self.stage.solo.filter(|id| order.contains(id));
+        let shown = solo.map_or_else(|| order.clone(), |id| vec![id]);
+        let mut acts = Vec::new();
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(Color32::BLACK))
+            .show(ctx, |ui| {
+                let area = ui.max_rect();
+                let layout = self.settings.stage_layout;
+                let rects = self.placed(&shown, layout, area, 4.0).2;
+                for (i, (id, rect)) in shown.iter().zip(rects).enumerate() {
+                    let name = self.tile_name(*id);
+                    let side = layout == Layout::Focus && i > 0;
+                    acts.push((*id, self.stage_tile(ui, rect, *id, &name, side, 4.0)));
+                }
+                if self.settings.stage_glow && !shown.iter().any(|id| is_twitch(*id)) {
+                    glow(ui.painter(), area);
+                }
+                if pointer_awake(ui) {
+                    self.ui_remote_over(ui, area, area.top() + 52.0);
+                }
+            });
+        for (id, act) in acts {
+            self.tile_act(ctx, id, act);
+        }
+        true
+    }
+
+    /// La disposition de ces images, leurs poids et leurs places.
+    fn placed(
+        &self,
+        shown: &[ClientId],
+        layout: Layout,
+        area: egui::Rect,
+        gap: f32,
+    ) -> (Layout, Vec<f32>, Vec<egui::Rect>) {
+        // Un écran et sa webcam : côte à côte, l'écran en grand.
+        let layout = match (shown, layout) {
+            ([a, b], Layout::Grid) if owner(*a) == owner(*b) => Layout::Columns,
+            _ => layout,
+        };
+        let weight = |id: &ClientId| {
+            let first = if is_camera(*id) { CAMERA_WEIGHT } else { 1.0 };
+            self.stage.weights.get(id).copied().unwrap_or(first)
+        };
+        let weights: Vec<f32> = shown.iter().map(weight).collect();
+        let rects = tile_rects(layout, area, &weights, self.stage.focus_split, gap);
+        (layout, weights, rects)
     }
 
     /// En plein écran, la webcam du partage flotte par-dessus : on la déplace,
@@ -1896,6 +1993,8 @@ impl App {
                 act = TileAct::Solo;
             } else if r.clicked() && side {
                 act = TileAct::Front;
+            } else if r.clicked() && several {
+                act = TileAct::Choose;
             }
         }
         act
@@ -1990,6 +2089,16 @@ impl App {
             }
         }
 
+        // L'image choisie : celle qu'on entend, et que la prochaine remplace.
+        if several
+            && self.stage.solo.is_none()
+            && self.shares().len() > 1
+            && self.chosen() == Some(id)
+        {
+            let ring = egui::Stroke::new(2.0_f32, theme::ORANGE);
+            painter.rect_stroke(rect, round, ring, egui::StrokeKind::Inside);
+        }
+
         // Une autre tuile est déposée ici : on échange les places.
         if let Some(d) = r.dnd_hover_payload::<DragTile>()
             && d.0 != id
@@ -2050,7 +2159,8 @@ impl App {
             painter.galley(pos, galley, Color32::WHITE);
             at
         };
-        let muted = volume <= 0.0;
+        let hushed = self.hushed(id);
+        let muted = volume <= 0.0 || hushed;
         let icon = if is_camera(id) {
             icons::CAMERA
         } else if muted {
@@ -2096,7 +2206,6 @@ impl App {
         }
         // En bas à droite, au survol : les commandes d'un lecteur.
         if hovered && rect.width() >= 150.0 && rect.height() >= 90.0 {
-            let muted = volume <= 0.0;
             // La webcam n'a pas de son à elle.
             let sound = !is_camera(id);
             let wide = sound && rect.width() >= 380.0;
@@ -2229,17 +2338,27 @@ impl App {
                     } else {
                         icons::VOLUME
                     }),
-                    if muted {
+                    if hushed {
+                        tr("Entendre ce stream")
+                    } else if muted {
                         tr("Réactiver le son de ce partage")
                     } else {
                         tr("Couper le son de ce partage")
                     },
                 )
             {
-                new_volume = Some(if muted { 1.0 } else { 0.0 });
+                new_volume = Some(match (muted, hushed && volume > 0.0) {
+                    (_, true) => volume,
+                    (true, _) => 1.0,
+                    (false, _) => 0.0,
+                });
             }
         }
         if let Some(vol) = new_volume {
+            // On règle le son de celui qu'on veut entendre.
+            if hushed {
+                act = TileAct::Choose;
+            }
             if let Ok(mut m) = self.controls.share_volume.lock() {
                 m.insert(id, vol);
             }
@@ -2261,6 +2380,8 @@ impl App {
                 };
             } else if r.clicked() && side {
                 act = TileAct::Front;
+            } else if r.clicked() && several {
+                act = TileAct::Choose;
             }
         }
         if side && hovered {
@@ -2268,6 +2389,17 @@ impl App {
         }
         act
     }
+}
+
+/// La souris a bougé il y a peu : les commandes du plein écran se montrent.
+fn pointer_awake(ui: &egui::Ui) -> bool {
+    const AWAKE: f32 = 2.5;
+    let still = ui.input(|i| i.pointer.time_since_last_movement());
+    if still < AWAKE {
+        let left = std::time::Duration::from_secs_f32(AWAKE - still + 0.05);
+        ui.ctx().request_repaint_after(left);
+    }
+    still < AWAKE
 }
 
 fn stage_viewport() -> egui::ViewportId {
@@ -2337,6 +2469,8 @@ fn thumbnail(rgba: &[u8], width: usize, height: usize, side: usize) -> egui::Col
 enum TileAct {
     None,
     Close,
+    /// Elle devient l'image choisie : on l'entend.
+    Choose,
     Solo,
     /// Vignette cliquée en mode Focus : elle devient le partage principal.
     Front,
@@ -2434,18 +2568,16 @@ pub(super) fn tile_rects(
             out
         }
         Layout::Grid => {
-            // Le nombre de colonnes qui donne les plus grandes images 16:9.
-            let mut best = (1, 0.0f32);
-            for cols in 1..=n {
+            // Le nombre de colonnes qui donne les plus grandes images 16:9. À peu
+            // de chose près, côte à côte plutôt que l'une sur l'autre.
+            let shown = |cols: usize| {
                 let rows = n.div_ceil(cols);
                 let w = (area.width() - gap * (cols - 1) as f32) / cols as f32;
                 let h = (area.height() - gap * (rows - 1) as f32) / rows as f32;
-                let shown = w.min(h * 16.0 / 9.0);
-                if shown > best.1 {
-                    best = (cols, shown);
-                }
-            }
-            let cols = best.0;
+                w.min(h * 16.0 / 9.0)
+            };
+            let best = (1..=n).map(shown).fold(0.0, f32::max);
+            let cols = (1..=n).rfind(|c| shown(*c) >= best * 0.9).unwrap_or(1);
             let rows = n.div_ceil(cols);
             let w = (area.width() - gap * (cols - 1) as f32) / cols as f32;
             let h = (area.height() - gap * (rows - 1) as f32) / rows as f32;
