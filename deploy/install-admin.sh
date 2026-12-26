@@ -65,7 +65,9 @@ acces() {
     runuser -u zogmate-admin -- "$BIN" --dossier "$DATA" --origine "https://$DOMAIN" acces "$@"
 }
 if [ ! -f "$DATA/acces.json" ]; then
-    acces
+    # La clé et le QR code ne doivent s'afficher que devant leur propriétaire :
+    # sans terminal, on installe le reste et l'accès se crée ensuite.
+    if [ -t 0 ] && [ -t 1 ]; then acces; fi
 elif [ "$MODE" = --nouvel-acces ]; then
     acces --remplacer
 fi
@@ -108,11 +110,17 @@ UNIT
 
 systemctl daemon-reload
 systemctl enable zogmate-admin >/dev/null 2>&1
-systemctl restart zogmate-admin
+if [ -f "$DATA/acces.json" ]; then
+    systemctl restart zogmate-admin
+    STATE="Le panel tourne sur 127.0.0.1:$PORT et démarre avec la machine."
+else
+    STATE="Le panel est installé, mais pas lancé : il lui manque ton accès.
+Dans TON terminal, relance : sudo sh $HERE/install-admin.sh $DOMAIN"
+fi
 
 cat <<TEXTE
 
-Le panel tourne sur 127.0.0.1:$PORT et démarre avec la machine.
+$STATE
 
 À FAIRE, une seule fois : reliez $DOMAIN au panel.
 
