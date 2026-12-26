@@ -1580,8 +1580,8 @@ impl App {
                     }
                 }
             }
-            stand::paint_frame(&painter, screen, place, night, light, grow);
-            // Ce que l'image éclaire : le banc devant elle, puis le tapis.
+            // Ce que l'image éclaire : le banc devant elle, puis le tapis. Le cadre
+            // se pose dessus : une lumière coupée net ferait un trait dans le décor.
             let mut mesh = Mesh::default();
             let k = grow * (0.10 + 0.22 * night);
             let wide = screen.width();
@@ -1601,9 +1601,8 @@ impl App {
                 light,
                 k * 0.7,
             );
-            let below = Rect::everything_below(screen.bottom() + stand::FRAME);
-            let lit = painter.with_clip_rect(below.intersect(painter.clip_rect()));
-            lit.add(mesh);
+            painter.add(mesh);
+            stand::paint_frame(&painter, screen, place, night, light, grow);
             gaze_at = ui
                 .scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
                     ui.set_clip_rect(area.intersect(ui.clip_rect()));
