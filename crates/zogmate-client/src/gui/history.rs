@@ -280,11 +280,11 @@ impl App {
                                 ui.label(RichText::new(tr("Recherche…")).color(p.dim));
                             });
                         } else if finder.more {
-                            next = ui.button(tr("Voir plus de résultats")).clicked();
+                            next = super::plain(ui, tr("Voir plus de résultats")).clicked();
                         }
                     });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.button(tr("Fermer")).clicked()
+                    super::plain(ui, tr("Fermer")).clicked()
                 })
                 .inner
             });

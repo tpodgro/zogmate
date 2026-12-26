@@ -5,7 +5,7 @@
 :root, [data-theme="zogmate"] {
   --page: #0e0f11; --rail: #141518; --panel: #1b1c20; --chat: #222327; --raised: #2d2e34; --hover: #393a42; --strongest: #4a4b54;
   --line: #303137; --text: #dcdde2; --strong: #ffffff; --dim: #a5a7b0; --float: #26272c; --field: #141518;
-  --accent: #ff502b; --accent-hover: #ff6b49; --accent-text: #ff8a5c; --on-accent: #141518; --accent-solid: #ff502b; --focus: #ff8a5c;
+  --accent: #ff502b; --accent-hover: #ff7a40; --accent-text: #ff8a5c; --on-accent: #141518; --accent-solid: #ff502b; --focus: #ff8a5c;
   --on: #f4f4f6; --on-ink: #141518; --off: #3b3c44; --mention: #3a2a25;
   --green: #3ecf7a; --green-text: #6fe0a0; --gold: #f2b84b;
   --red: #ffa8b8; --red-solid: #4a2630; --danger: #ff5c7a; --danger-hover: #ff7890;
@@ -42,6 +42,11 @@ button:disabled { opacity: .42; cursor: not-allowed; transform: none; }
 button.primary, #btn-send.ready { background: var(--accent); color: var(--on-accent); font-weight: 700; }
 button.primary:hover, #btn-send.ready:hover { background: var(--accent-hover); color: var(--on-accent); }
 button.big { min-height: 52px; padding: 0 26px; font-size: 16px; }
+/* Le feu du survol et du clic : `motion.js` découpe ces deux fonds en flammes, puis les retire. */
+:where(button.lit, button.breath) { position: relative; } button.lit:not(.sliding), button.breath:not(.sliding) { isolation: isolate; }
+button.lit::before, button.breath::after { content: ""; position: absolute; z-index: -1; left: 0; top: 0; width: 100%; height: 100%; border-radius: inherit; background: var(--burn); pointer-events: none; }
+button.breath::after { background: linear-gradient(to top, transparent, var(--strong)); opacity: 0; }
+.fuse { position: fixed; z-index: 9999; left: 0; top: 0; overflow: visible; pointer-events: none; } .fuse .line { fill: none; stroke: var(--focus); stroke-width: 2; stroke-linejoin: round; } .fuse .head { fill: var(--focus); }
 button.ghost { background: transparent; color: var(--text); border-radius: 12px; }
 button.ghost:hover { background: var(--raised); color: var(--strong); }
 button.ghost.on { background: var(--strongest); color: var(--strong); }
@@ -158,7 +163,7 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
 .chan { position: relative; padding: 0 9px 0 8px; color: var(--dim); touch-action: manipulation; }
 .chan:hover { background: color-mix(in srgb, var(--panel), var(--raised) 60%); color: var(--text); }
 /* Le fond du choix est à part : il glisse d'un choix à l'autre (motion.js). */
-#tree, #tabs, #desk-nav { isolation: isolate; }
+#tree, #tabs, #desk-nav, .menu { isolation: isolate; }
 .chan.read, .chan.current { background: none; color: var(--text); }
 .chan.read::before, .chan.current::before, .tab.active::before, #desk-nav button.on:not(.sq)::before { content: ""; position: absolute; z-index: -1; left: 0; top: 0; width: 100%; height: 100%; border-radius: inherit; background: var(--raised); }
 .chan { font-weight: 500; } .chan.current, .chan.news { color: var(--strong); }

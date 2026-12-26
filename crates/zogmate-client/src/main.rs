@@ -6,6 +6,8 @@
 mod i18n;
 #[path = "gui/account_ui.rs"]
 mod account_ui;
+#[path = "gui/blaze.rs"]
+mod blaze;
 #[path = "gui/calibrate.rs"]
 mod calibrate;
 #[path = "gui/calls.rs"]
@@ -2507,6 +2509,7 @@ impl eframe::App for App {
         self.ui_update_countdown(ctx);
         self.ui_toasts(ctx);
         self.ui_drop_overlay(ctx);
+        blaze::focus(ctx);
         motion::openings(ctx);
         self.twitch_tick();
         self.lobby.sweep();
@@ -2990,9 +2993,7 @@ impl App {
                 let r = icons::button_with(ui, icon, tip, 38.0, ink, false);
                 if tab == n {
                     let id = ui.id().with("choix-panneau");
-                    let at = motion::slide(ui, id, n, r.rect);
-                    ui.painter()
-                        .set(back, egui::Shape::rect_filled(at, 7.0, p.raised));
+                    blaze::chosen(ui, back, (id, n), (r.rect, 7.0), p.raised);
                 }
                 if n == 0 && unread > 0 && tab != 0 {
                     let at = r.rect.right_top() + egui::vec2(-6.0, 7.0);
@@ -5315,7 +5316,7 @@ fn round_button(
         }
         None => (p.raised, theme::mix(p.hover, p.strong, 0.10)),
     };
-    let fill = theme::mix(rest, over, motion::hover(ui, &r));
+    let fill = rest;
     let painted = motion::painted(ui);
     // L'état a changé : son fond s'étend depuis le centre, l'icône rebondit.
     let turned = motion::changed(ui.ctx(), r.id.with("etat"), icon, motion::NORMAL * 1.4);
@@ -5326,7 +5327,9 @@ fn round_button(
         ui.painter().circle_filled(center, radius * k, fill);
     } else {
         ui.painter().circle_filled(center, radius, fill);
+        blaze::hover(ui, &r, rect, radius, over);
     }
+    blaze::breath(ui, &r, rect, radius);
     let ink = if off {
         p.red
     } else if active.is_some() {
@@ -5338,6 +5341,11 @@ fn round_button(
     icons::paint_scaled(ui.painter(), icon, center, size * 0.5, ink, grown);
     motion::press(ui, &r, painted, 0.08);
     r.on_hover_text(tip)
+}
+
+/// Le bouton ordinaire, gris.
+fn plain(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
+    tinted(ui, true, pal().raised, egui::Button::new(text.into()))
 }
 
 /// Bouton à fond coloré qui réagit quand même au survol et au clic (egui
@@ -5366,17 +5374,28 @@ fn tinted(
         )
     };
     ui.scope(|ui| {
+        let painted = motion::painted(ui);
+        let back = ui.painter().add(egui::Shape::Noop);
+        let fire = ui.painter().add(egui::Shape::Noop);
         let w = &mut ui.visuals_mut().widgets;
-        w.inactive.weak_bg_fill = base;
-        w.inactive.bg_fill = base;
-        w.hovered.weak_bg_fill = hover;
-        w.hovered.bg_fill = hover;
-        w.active.weak_bg_fill = down;
-        w.active.bg_fill = down;
         for w in [&mut w.inactive, &mut w.hovered, &mut w.active] {
+            w.weak_bg_fill = Color32::TRANSPARENT;
+            w.bg_fill = Color32::TRANSPARENT;
             w.corner_radius = egui::CornerRadius::same(22);
         }
-        ui.add_enabled(enabled, button)
+        let r = ui.add_enabled(enabled, button);
+        let rest = if r.is_pointer_button_down_on() {
+            down
+        } else if enabled {
+            base
+        } else {
+            base.gamma_multiply(0.5)
+        };
+        ui.painter()
+            .set(back, egui::Shape::rect_filled(r.rect, 22.0, rest));
+        blaze::under(ui, fire, &r, 22.0, hover);
+        motion::press(ui, &r, painted, 0.04);
+        r
     })
     .inner
 }

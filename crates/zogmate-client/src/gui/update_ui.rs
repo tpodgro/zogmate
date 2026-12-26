@@ -373,7 +373,7 @@ impl App {
                             );
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button(tr("Plus tard")).clicked() {
+                            if super::plain(ui, tr("Plus tard")).clicked() {
                                 later = true;
                             }
                             let auto = u.kind == Kind::Installed && release.installer.is_some();
@@ -575,12 +575,12 @@ impl App {
                             tf!("Redémarrage dans {} s.", seconds)
                         });
                         let part = left.as_secs_f32() / COUNTDOWN.as_secs_f32();
-                        ui.add(egui::ProgressBar::new(part).desired_height(5.0));
+                        super::blaze::bar(ui, "compte-a-rebours", part, 5.0);
                         let row = egui::Layout::right_to_left(egui::Align::Center);
                         ui.allocate_ui_with_layout(egui::vec2(400.0, 32.0), row, |ui| {
                             let text = RichText::new(tr("Maintenant")).color(super::theme::INK);
                             now = tinted(ui, true, p.accent, egui::Button::new(text)).clicked();
-                            later = ui.button(tr("Plus tard")).clicked();
+                            later = super::plain(ui, tr("Plus tard")).clicked();
                         });
                     });
             });
@@ -613,13 +613,13 @@ fn splash(ctx: &egui::Context, logo: egui::TextureId, state: &State) -> bool {
                         ));
                         ui.add_space(10.0);
                         let done = received.load(Ordering::Relaxed) as f32;
-                        ui.add(
-                            egui::ProgressBar::new(done / release.size.max(1) as f32)
-                                .desired_width(280.0)
-                                .desired_height(8.0),
-                        );
+                        let part = done / release.size.max(1) as f32;
+                        ui.scope(|ui| {
+                            ui.set_max_width(280.0);
+                            super::blaze::bar(ui, "telechargement", part, 8.0);
+                        });
                         ui.add_space(14.0);
-                        later = ui.button(tr("Plus tard")).clicked();
+                        later = super::plain(ui, tr("Plus tard")).clicked();
                     }
                     State::Installing => {
                         ui.label(bold(tr("Installation de la mise à jour…"), 16.0));

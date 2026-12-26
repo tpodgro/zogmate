@@ -47,13 +47,214 @@ function slide(list, selector, before) {
   const node = list.querySelector(selector), name = 'choix-' + list.id;
   if (!node) return;
   if (before && before.key !== node.dataset.slide && before.box.width) { slides.set(name, before.box); kick(name); }
-  if (since(name) >= NORMAL) return;
+  if (since(name) >= SLIDE) return;
   const from = slides.get(name), to = node.getBoundingClientRect();
-  resume(name, node, [
-    { translate: `${from.left - to.left}px ${from.top - to.top}px`, width: from.width + 'px', height: from.height + 'px' },
-    { translate: '0 0', width: to.width + 'px', height: to.height + 'px' },
-  ], NORMAL, GLIDE, { pseudoElement: '::before' });
+  resume(name, node, trail(from, to, radiusOf(node), seedOf(name)), SLIDE, 'linear', { pseudoElement: '::before' });
 }
+
+// Le feu dans les éléments, comme `blaze.rs` : le bord d'un aplat qui monte ou qui
+// glisse a le contour d'une flamme, le temps du mouvement. Au repos, il ne reste
+// qu'une forme simple.
+const RISE = 300, SINK = 200, BREATH = 420, SLIDE = 300, FUSE = 340, STEPS = 16;
+const seedOf = (text) => { let n = 7; for (const c of text) n = (n * 31 + c.charCodeAt(0)) % 97; return n; };
+const radiusOf = (node) => parseFloat(getComputedStyle(node).borderTopLeftRadius) || 0;
+// Des mèches côte à côte, de 0 à 1. À `thin` 1 elles se touchent, au-delà elles se
+// détachent.
+function tongues(s, seed, t, thin) {
+  const one = (i) => {
+    const rough = (k) => Math.sin((i + seed) * k) / 2 + 0.5;
+    const tip = i + 0.5 + 0.22 * (rough(91.7) - 0.5) + 0.06 * Math.sin(t * 9 + i * 2.1);
+    const far = Math.min(1, Math.abs(s - tip) / (0.62 + 0.18 * rough(23.9)));
+    return (0.42 + 0.58 * rough(47.3)) * (0.5 + 0.5 * Math.cos(Math.PI * far)) ** (1.35 * thin);
+  };
+  const i = Math.floor(s);
+  return Math.min(1, (one(i - 1) ** 5 + one(i) ** 5 + one(i + 1) ** 5) ** 0.2);
+}
+// La pointe d'une mèche s'enroule du même côté que ses voisines.
+const curl = (fire, lick, step) => fire ** 1.7 * Math.min(lick * 0.62, step * 0.42);
+// De combien un coin arrondi rentre, à `s` du début d'un bord.
+function inset(s, long, radius) {
+  const into = radius - Math.min(s, long - s);
+  return into <= 0 ? 0 : radius - Math.sqrt(Math.max(0, radius * radius - into * into));
+}
+const outlined = (points) => `path("M${points.map(([x, y]) => x.toFixed(1) + ' ' + y.toFixed(1)).join('L')}Z")`;
+
+// Un aplat rempli de 0 à 1 par un feu parti de `from`, le long du bord bas.
+function filled(wide, tall, k, from, seed) {
+  const step = wide / Math.max(1.6, wide / clamp(tall * 0.85, 26, 70)), count = Math.min(120, Math.ceil(wide / 2));
+  const lick = clamp(tall * 0.75, 6, 34) * Math.sin(Math.PI * k) ** 0.7, spread = 0.45 * Math.min(1, wide / 90);
+  const top = [];
+  for (let i = 0; i <= count; i++) {
+    const s = wide * i / count, here = clamp((k - spread * Math.abs(s / wide - from)) / (1 - spread));
+    const fire = tongues(s / step, seed, here, 1) * Math.min(1, here * 6);
+    top.push([clamp(s + curl(fire, lick, step), 0, wide), tall - Math.min(tall, here * (tall + 1) + fire * lick)]);
+  }
+  return outlined([[0, tall], ...top, [wide, tall]]);
+}
+// Les images de ce feu, de `a` à `b`.
+function burning(node, a, b, from) {
+  const wide = node.offsetWidth, tall = node.offsetHeight, seed = seedOf(node.id || node.textContent);
+  return Array.from({ length: STEPS + 1 }, (_, i) => ({ clipPath: filled(wide, tall, a + (b - a) * i / STEPS, from, seed) }));
+}
+
+// Un fond qui va de `from` à `to` en laissant une traînée de feu derrière lui.
+// L'aplat déborde par une ombre, que le contour recoupe.
+function trail(from, to, radius, seed, color = 'var(--raised)') {
+  const dx = to.left - from.left + (to.width - from.width) / 2, dy = to.top - from.top + (to.height - from.height) / 2, far = Math.hypot(dx, dy);
+  const flat = Math.abs(dx) > Math.abs(dy), frames = [], mix = (a, b, k) => a + (b - a) * k;
+  for (let n = 0; n <= STEPS; n++) {
+    const t = n / STEPS, k = 1 - (1 - t) ** 3, wide = mix(from.width, to.width, k), tall = mix(from.height, to.height, k);
+    const [long, deep] = flat ? [tall, wide] : [wide, tall], round = Math.min(radius, long / 2, deep / 2), step = Math.max(15, long / 3.4);
+    const lick = Math.min(26, far * 0.6) * (1 - t) ** 0.8 * Math.min(1, t * 7), tail = [], front = [];
+    for (let i = 0; i <= 72; i++) {
+      // Plus de points dans les coins.
+      const s = long * (0.5 - 0.5 * Math.cos(Math.PI * i / 72)), taper = Math.min(1, Math.min(s, long - s) / (round + 1));
+      const fire = tongues(s / step, seed, t, 2.6) * Math.sqrt(taper), edge = inset(s, long, round);
+      tail.push([clamp(s + curl(fire, lick * 1.3, step) * taper, 0, long), edge - fire * lick]);
+      front.unshift([s, deep - edge]);
+    }
+    const back = (flat ? dx : dy) > 0;
+    const points = [...tail, ...front].map(([s, h]) => { const at = back ? h : deep - h; return flat ? [at, s] : [s, at]; });
+    frames.push({ translate: `${mix(from.left - to.left, 0, k)}px ${mix(from.top - to.top, 0, k)}px`, width: wide + 'px', height: tall + 'px', borderRadius: 0, boxShadow: '0 0 0 30px ' + color, clipPath: outlined(points) });
+  }
+  return frames;
+}
+
+// La couleur de fond d'avant et celle vers laquelle la feuille de style va.
+function repainted(node) {
+  const style = getComputedStyle(node), old = style.backgroundColor;
+  node.style.transition = 'none';
+  const next = style.backgroundColor;
+  node.style.transition = '';
+  return [old, next];
+}
+// Le bouton survolé : où le feu a pris, et sa couleur.
+const lit = new WeakMap();
+const burnable = (node) => node && !node.disabled && !node.matches('.link, [role=tab]') && !still()
+  && (node.classList.contains('lit') || getComputedStyle(node, '::before').content === 'none');
+function douse(node) { lit.delete(node); node.classList.remove('lit', 'sliding'); }
+function ignite(node, on, x, from) {
+  const last = lit.get(node), run = last && last.run, going = run && run.playState === 'running';
+  if (going) { last.k = run.effect.getComputedTiming().progress * (last.b - last.a) + last.a; run.cancel(); last.hold.cancel(); }
+  const [old, next] = repainted(node), box = node.getBoundingClientRect();
+  const now = on ? { at: clamp((x - box.left) / (box.width || 1)), color: next, rest: going ? last.rest : old } : { ...last };
+  if (now.color === now.rest || !box.width) { douse(node); return; }
+  const a = going ? last.k : on ? 0 : 1, b = on ? 1 : 0, ms = Math.max(60, (on ? RISE : SINK) * Math.abs(b - a));
+  node.style.setProperty('--burn', now.color);
+  node.classList.add('lit');
+  node.classList.toggle('sliding', !!from);
+  const span = from ? SLIDE : ms;
+  now.run = node.animate(from ? trail(from, box, radiusOf(node), 5, now.color) : burning(node, a, b, now.at), { duration: span, pseudoElement: '::before' });
+  now.hold = node.animate([{ backgroundColor: now.rest }, { backgroundColor: now.rest }], span);
+  Object.assign(now, { a, b });
+  lit.set(node, now);
+  now.run.onfinish = () => { if (lit.get(node) === now) node.classList.remove('lit', 'sliding'); };
+}
+const outer = (e) => { const b = e.target.closest && e.target.closest('button'); return b && !b.contains(e.relatedTarget) ? b : null; };
+const menuOf = (node) => node && node.closest && node.closest('.menu');
+document.addEventListener('pointerover', (e) => {
+  const b = outer(e);
+  if (!b || e.pointerType !== 'mouse' || !burnable(b)) return;
+  // Dans un menu, un seul fond passe d'une ligne à l'autre.
+  const menu = menuOf(b), last = menu && menu.last;
+  const near = last && last !== b && last.isConnected && performance.now() - menu.left < 120 && last.offsetWidth === b.offsetWidth;
+  if (menu) menu.last = b;
+  ignite(b, true, e.clientX, near ? last.getBoundingClientRect() : null);
+}, { passive: true });
+document.addEventListener('pointerout', (e) => {
+  const b = outer(e);
+  if (!b || e.pointerType !== 'mouse') return;
+  const menu = menuOf(b);
+  if (menu) menu.left = performance.now();
+  const last = lit.get(b);
+  if (!last) return;
+  // Le fond part vers la ligne voisine : celle-ci n'en garde rien.
+  if (menu && menuOf(e.relatedTarget) === menu) { last.run.cancel(); last.hold.cancel(); repainted(b); douse(b); return; }
+  ignite(b, false);
+}, { passive: true });
+
+// Le clic a compté : un souffle clair traverse le bouton, une fois.
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('button');
+  if (!b || !burnable(b) || !b.offsetWidth || getComputedStyle(b, '::after').content !== 'none') return;
+  const box = b.getBoundingClientRect(), at = e.detail ? clamp((e.clientX - box.left) / box.width) : 0.5;
+  b.classList.add('breath');
+  const frames = burning(b, 0, 0.999, at).map((f, i) => ({ ...f, opacity: 0.22 * (1 - i / STEPS) ** 0.8 }));
+  const run = b.animate(frames, { duration: BREATH, pseudoElement: '::after' });
+  run.onfinish = run.oncancel = () => b.classList.remove('breath');
+}, { capture: true, passive: true });
+
+// Un champ s'allume depuis l'endroit du clic : le trait court des deux côtés, comme
+// une mèche, une petite flamme à chaque bout.
+let touched = null;
+document.addEventListener('pointerdown', (e) => { touched = { x: e.clientX, y: e.clientY, at: performance.now() }; }, { capture: true, passive: true });
+document.addEventListener('focusin', (e) => {
+  if (still() || !e.target.matches('textarea, select, input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file])')) return;
+  const frame = e.target.closest('#composer, .pk-search') || e.target;
+  if (!frame.contains(e.relatedTarget)) fuse(frame);
+});
+function fuse(frame) {
+  const box = frame.getBoundingClientRect(), wide = box.width - 2, tall = box.height - 2;
+  if (wide < 8 || tall < 8) return;
+  const click = touched && performance.now() - touched.at < 400 && touched.x >= box.left && touched.x <= box.right && touched.y >= box.top && touched.y <= box.bottom;
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('class', 'fuse');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.style.cssText = `width:${box.width}px;height:${box.height}px`;
+  svg.innerHTML = '<rect fill="none"/><path class="line"/><path class="head"/><path class="head"/>';
+  const [rect, line, one, two] = svg.children, radius = Math.max(0, radiusOf(frame) - 1);
+  for (const [k, v] of Object.entries({ x: 1, y: 1, width: wide, height: tall, rx: Math.min(radius, wide / 2, tall / 2) })) rect.setAttribute(k, v);
+  document.body.append(svg);
+  const full = rect.getTotalLength(), count = Math.max(24, Math.ceil(full / 3)), points = Array.from({ length: count }, (_, i) => rect.getPointAtLength(full * i / count));
+  const from = click ? { x: touched.x - box.left, y: tall } : { x: 0, y: tall / 2 };
+  const near = (p) => (p.x - from.x) ** 2 + (p.y - from.y) ** 2, start = points.reduce((best, p, i) => (near(p) < near(points[best]) ? i : best), 0);
+  const at = (i) => points[(((start + i) % count) + count) % count];
+  // Le cadre ordinaire attend que le trait soit refermé.
+  const hold = frame.animate([{ boxShadow: 'none' }, { boxShadow: 'none' }], FUSE), begun = performance.now();
+  const draw = () => {
+    const t = clamp((performance.now() - begun) / FUSE), k = t * t * (3 - 2 * t), half = Math.round(k * count / 2);
+    if (t >= 1 || !frame.isConnected || !frame.contains(document.activeElement)) { svg.remove(); hold.cancel(); return; }
+    // Le champ peut bouger : la page défile, ou le clavier s'ouvre.
+    const now = frame.getBoundingClientRect();
+    svg.style.translate = now.left + 'px ' + now.top + 'px';
+    let d = '';
+    for (let i = -half; i <= half; i++) d += (d ? 'L' : 'M') + at(i).x.toFixed(1) + ' ' + at(i).y.toFixed(1);
+    line.setAttribute('d', d);
+    const small = Math.min(1, k * 8) * Math.min(1, (1 - k) * 4);
+    for (const [head, side] of [[one, -1], [two, 1]]) {
+      const p = at(half * side), q = at((half - 3) * side), gap = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+      head.setAttribute('d', droplet(p.x, p.y, 2.3 * small, (q.x - p.x) / gap * 6 * small, ((q.y - p.y) / gap * 6 - 7) * small));
+    }
+    requestAnimationFrame(draw);
+  };
+  draw();
+}
+// Une petite flamme : un rond dont un côté s'étire en pointe vers (`tx`, `ty`).
+function droplet(x, y, radius, tx, ty) {
+  const long = Math.hypot(tx, ty), way = Math.atan2(ty, tx), points = [];
+  for (let i = 0; i < 40; i++) {
+    const a = (i / 40 - 0.5) * 2 * Math.PI, far = a < 0 ? -a / 1.35 : a / 0.85;
+    const out = radius + long * (1 - clamp(Math.sqrt(far * far + 0.004) - 0.05)) ** 2.4;
+    points.push((x + Math.cos(way + a) * out).toFixed(1) + ' ' + (y + Math.sin(way + a) * out).toFixed(1));
+  }
+  return 'M' + points.join('L') + 'Z';
+}
+
+// La poignée d'un interrupteur devient une flamme le temps de sa course.
+document.addEventListener('change', (e) => {
+  const s = e.target;
+  if (!s.matches('input.switch') || still()) return;
+  const on = s.checked, frames = [];
+  for (let i = 0; i <= STEPS; i++) {
+    const t = i / STEPS, k = on ? t : 1 - t, burn = Math.sin(Math.PI * t) ** 0.8;
+    // Freine à l'arrivée ; la pointe traîne derrière.
+    const x = 22 * (on ? 1 - (1 - t) ** 3 : (1 - t) ** 3);
+    frames.push({ transform: `translateX(${x}px)`, backgroundColor: `color-mix(in srgb, #ff502b ${Math.round(k * 100)}%, var(--dim))`, borderRadius: 0, boxShadow: `0 0 0 12px color-mix(in srgb, #ff502b ${Math.round(k * 100)}%, var(--dim))`,
+      clipPath: `path("${droplet(11.5, 11.5, 11.5, (on ? -9 : 9) * burn, -5 * burn)}")` });
+  }
+  s.animate(frames, { duration: SLIDE, pseudoElement: '::before' });
+  s.animate(frames.map(({ transform }) => ({ transform })), { duration: SLIDE, pseudoElement: '::after' });
+});
 
 // Un compteur : il naît, puis gonfle à chaque nouvelle valeur.
 const counts = new Map();

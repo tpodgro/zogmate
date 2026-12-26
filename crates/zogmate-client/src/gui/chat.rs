@@ -5,8 +5,9 @@ use super::history::{Finder, Heights};
 use super::i18n::tr;
 use super::theme::{self, bold, pal};
 use super::{
-    Action, App, ChatTab, Dialog, FileAct, ImgState, Line, Page, ServerView, avatar, capitalize,
-    draw_attachment, emoji, fmt_size, fmt_time, follow, icons, look, marks, motion, tinted,
+    Action, App, ChatTab, Dialog, FileAct, ImgState, Line, Page, ServerView, avatar, blaze,
+    capitalize, draw_attachment, emoji, fmt_size, fmt_time, follow, icons, look, marks, motion,
+    tinted,
 };
 use eframe::egui::{self, Color32, RichText};
 use std::collections::{BTreeMap, HashMap};
@@ -337,7 +338,7 @@ pub fn quoted(
             if v.veiled(m.id) {
                 let text = tr("Contenu sensible");
                 let text = icons::text(icons::EYE, text);
-                if ui.button(text).clicked() {
+                if super::plain(ui, text).clicked() {
                     actions.push(Action::Reveal(m.id));
                 }
                 return;
@@ -525,9 +526,8 @@ fn tab_button(
     let hot = motion::hover(ui, &r);
     if selected {
         // Le fond glisse depuis l'onglet lu juste avant.
-        let at = motion::slide(ui, egui::Id::new("onglet-lu"), r.id, rect);
-        let shape = egui::Shape::rect_filled(at, 8.0, p.raised);
-        ui.painter().set(back, shape);
+        let id = egui::Id::new("onglet-lu");
+        blaze::chosen(ui, back, (id, r.id), (rect, 8.0), p.raised);
     } else if hot > 0.0 {
         let fill = theme::mix(p.chat, p.raised, 0.6 * hot);
         ui.painter().rect_filled(rect, 8.0, fill);
@@ -1159,18 +1159,15 @@ impl App {
                     } else {
                         tr("Réception")
                     };
-                    ui.add(
-                        egui::ProgressBar::new(frac)
-                            .fill(theme::solid(p.accent))
-                            .text(tf!(
-                                "{} de {} : {} / {}",
-                                verb,
-                                t.name,
-                                fmt_size(t.done),
-                                fmt_size(t.total)
-                            ))
-                            .desired_height(16.0),
+                    let text = tf!(
+                        "{} de {} : {} / {}",
+                        verb,
+                        t.name,
+                        fmt_size(t.done),
+                        fmt_size(t.total)
                     );
+                    ui.label(RichText::new(text).color(p.dim).size(13.0));
+                    blaze::bar(ui, ("transfert", &t.name, t.total), frac, 8.0);
                 }
                 // Canal vocal lu de l'extérieur : le rappeler, et proposer d'y entrer.
                 let visited = self.view.as_ref().and_then(|v| match v.tab {
@@ -1230,7 +1227,8 @@ impl App {
                     ChatTab::Server => Some(ChatTarget::Server),
                     ChatTab::Channel(c) => Some(ChatTarget::Channel(c)),
                 });
-                egui::Frame::new()
+                let mut typing = None;
+                let framed = egui::Frame::new()
                     .fill(p.rail)
                     .corner_radius(20)
                     .inner_margin(egui::Margin::symmetric(8, 6))
@@ -1357,6 +1355,7 @@ impl App {
                                 );
                             }
                             let r = edit.response;
+                            typing = Some(r.id);
                             if let Some(v) = &self.view {
                                 let text = &mut self.chat_input;
                                 self.chat.mention.show(ui, &r, v, text, picked);
@@ -1390,6 +1389,10 @@ impl App {
                             send_now |= send_button(ui, color);
                         });
                     });
+                if let Some(id) = typing {
+                    let frame = Some((framed.response.rect, 20));
+                    blaze::frame_of(ui.ctx(), id, frame);
+                }
                 ui.add_space(4.0);
             });
 
@@ -1487,7 +1490,7 @@ impl App {
                                     ui.set_max_width(460.0);
                                     ui.add(egui::Label::new(RichText::new(warning).color(p.gold)).wrap());
                                 });
-                                fix_access = ui.button(tr("Voir comment faire")).clicked();
+                                fix_access = super::plain(ui, tr("Voir comment faire")).clicked();
                                 ui.add_space(6.0);
                             }
                             invite = tinted(ui, can_invite, p.accent, b).clicked();

@@ -1,8 +1,8 @@
 //! Icônes de l'interface : une petite police (`tools/gen-icons.py`), la même
 //! collection que le client web, et les boutons qui les portent.
 
-use super::motion;
 use super::theme::{self, pal};
+use super::{blaze, motion};
 use eframe::egui::{self, Align2, Color32, FontFamily, FontId, text::LayoutJob};
 
 #[allow(dead_code)]
@@ -97,7 +97,21 @@ pub fn line(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Respo
     let b = egui::Button::new(text)
         .corner_radius(12)
         .min_size(egui::vec2(0.0, 36.0));
-    ui.add(b)
+    // Un seul fond de survol pour tout le menu : il passe d'une ligne à l'autre.
+    let back = blaze::shared(ui);
+    let w = &mut ui.visuals_mut().widgets;
+    let fill = w.hovered.weak_bg_fill;
+    for w in [&mut w.inactive, &mut w.hovered, &mut w.active] {
+        w.weak_bg_fill = Color32::TRANSPARENT;
+    }
+    let r = ui.add(b);
+    ui.visuals_mut().widgets.hovered.weak_bg_fill = fill;
+    if r.hovered() || r.has_focus() {
+        let id = egui::Id::new(("ligne-menu", ui.layer_id()));
+        blaze::chosen(ui, back, (id, r.id), (r.rect, 12.0), fill);
+    }
+    blaze::breath(ui, &r, r.rect, 12.0);
+    r
 }
 
 /// Ligne de menu qui s'active et se désactive : une coche à droite quand
@@ -140,17 +154,11 @@ pub fn button_with(
     let enabled = ui.is_enabled();
     let hot = motion::hover(ui, &r);
     let painted = motion::painted(ui);
-    if r.is_pointer_button_down_on() {
-        ui.painter()
-            .rect_filled(rect, 7.0, theme::mix(p.hover, p.accent, 0.35));
-    } else if hot > 0.0 || lit {
-        let fill = if lit {
-            theme::mix(p.raised, p.hover, hot)
-        } else {
-            p.hover.gamma_multiply(hot)
-        };
-        ui.painter().rect_filled(rect, 7.0, fill);
+    if lit {
+        ui.painter().rect_filled(rect, 7.0, p.raised);
     }
+    blaze::hover(ui, &r, rect, 7.0, p.hover);
+    blaze::breath(ui, &r, rect, 7.0);
     let ink = match color {
         Some(c) => c,
         None if lit => p.strong,

@@ -464,7 +464,7 @@ impl App {
                         ui.label(icons::text_sized(icons::VOLUME_OFF, "", 14.0, Some(p.gold)));
                         ui.label(RichText::new(text).size(13.0));
                         all_sound = elsewhere
-                            && ui.button(tr("Partager tout le son de l'ordinateur")).clicked();
+                            && super::plain(ui, tr("Partager tout le son de l'ordinateur")).clicked();
                     });
                 }
                 if can_voice && !hidden {

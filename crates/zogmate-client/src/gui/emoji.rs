@@ -897,19 +897,16 @@ pub fn entry(
         .response;
     // Le cadre englobe le texte et son bouton.
     let r = ui.ctx().read_response(id.with("texte"));
-    let focused = r.as_ref().is_some_and(|r| r.has_focus());
-    let stroke = if focused {
-        egui::Stroke::new(1.0_f32, p.accent)
-    } else {
-        egui::Stroke::NONE
-    };
+    if let Some(r) = &r {
+        super::blaze::frame_of(ui.ctx(), r.id, Some((inner.rect, 14)));
+    }
     ui.painter().set(
         back,
         egui::Shape::Rect(egui::epaint::RectShape::new(
             inner.rect,
             14.0,
             p.rail,
-            stroke,
+            egui::Stroke::NONE,
             egui::StrokeKind::Inside,
         )),
     );
@@ -1132,7 +1129,9 @@ pub fn search_field(ui: &mut egui::Ui, value: &mut String, hint: &str) -> egui::
             bottom: 7,
         });
     let r = ui.add(edit);
-    let line = if r.has_focus() { p.accent } else { p.line };
+    let line = p.line;
+    let frame = Some((r.rect, (r.rect.height() / 2.0) as u8));
+    super::blaze::frame_of(ui.ctx(), r.id, frame);
     ui.painter().set(
         back,
         egui::Shape::Rect(egui::epaint::RectShape::new(

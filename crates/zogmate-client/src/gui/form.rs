@@ -4,8 +4,8 @@
 use super::emoji;
 use super::i18n::tr;
 use super::icons;
-use super::motion;
 use super::theme::{self, bold, pal};
+use super::{blaze, motion};
 use eframe::egui::{self, Color32, FontFamily, FontId, RichText};
 
 /// Une rubrique de la colonne de gauche.
@@ -245,9 +245,8 @@ fn navigation(ui: &mut egui::Ui, sections: &[Section], tab: &mut usize) {
             });
             let hot = motion::hover(ui, &r);
             if on {
-                let at = motion::slide(ui, ui.id().with("rubrique"), page.id, rect);
-                let shape = egui::Shape::rect_filled(at, 12.0, p.raised);
-                ui.painter().set(back, shape);
+                let id = ui.id().with("rubrique");
+                blaze::chosen(ui, back, (id, page.id), (rect, 12.0), p.raised);
             } else if hot > 0.0 {
                 let fill = p.raised.gamma_multiply(hot);
                 ui.painter().rect_filled(rect, 12.0, fill);
@@ -390,10 +389,7 @@ impl<'a> Btn<'a> {
         };
         let font = theme::bold_font(size);
         let (fill, over, ink) = match self.tone {
-            Tone::Main => {
-                let over = theme::mix(theme::ORANGE, Color32::WHITE, 0.14);
-                (theme::ORANGE, over, theme::INK)
-            }
+            Tone::Main => (theme::ORANGE, theme::blaze(), theme::INK),
             Tone::Danger => {
                 let over = theme::mix(theme::DANGER, Color32::WHITE, 0.16);
                 (theme::DANGER, over, theme::INK)
@@ -426,19 +422,15 @@ impl<'a> Btn<'a> {
         let (rect, r) = ui.allocate_exact_size(egui::vec2(width, self.height), sense);
         let on = self.enabled && ui.is_enabled();
         r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, on, self.label));
-        let hot = if on { motion::hover(ui, &r) } else { 0.0 };
-        let mut back = if fill == Color32::TRANSPARENT {
-            over.gamma_multiply(hot)
-        } else {
-            theme::mix(fill, over, hot)
-        };
-        if r.is_pointer_button_down_on() {
-            back = theme::mix(over, p.strong, 0.12);
-        }
         let fade = if on { 1.0 } else { 0.42 };
         let painted = motion::painted(ui);
+        let radius = self.height / 2.0;
         ui.painter()
-            .rect_filled(rect, self.height / 2.0, back.gamma_multiply(fade));
+            .rect_filled(rect, radius, fill.gamma_multiply(fade));
+        if on {
+            blaze::hover(ui, &r, rect, radius, over);
+            blaze::breath(ui, &r, rect, radius);
+        }
         if r.has_focus() {
             let line = egui::Stroke::new(2.0_f32, p.accent);
             let around = rect.expand(3.0);
@@ -521,19 +513,17 @@ pub fn choice(ui: &mut egui::Ui, icon: &str, title: &str, hint: &str, radio: Opt
         Some(on) => egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, title),
         None => egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title),
     });
-    let fill = if r.hovered() { p.raised } else { p.panel };
-    ui.painter().rect_filled(rect, 22.0, fill);
-    if radio == Some(true) || r.has_focus() {
-        let line = egui::Stroke::new(3.0_f32, theme::ORANGE);
-        ui.painter()
-            .rect_stroke(rect, 22.0, line, egui::StrokeKind::Inside);
-    }
+    ui.painter().rect_filled(rect, 22.0, p.panel);
+    let hot = blaze::hover(ui, &r, rect, 22.0, p.raised);
+    let line = egui::Stroke::new(3.0_f32, theme::ORANGE);
+    let lit = radio == Some(true) || r.has_focus();
+    blaze::picked(ui, &r, 22.0, lit, line);
     let y = rect.center().y;
     let square = egui::Rect::from_center_size(
         egui::pos2(rect.left() + 18.0 + 28.0, y),
         egui::Vec2::splat(56.0),
     );
-    let back = if r.hovered() { p.hover } else { p.raised };
+    let back = theme::mix(p.raised, p.hover, hot);
     ui.painter().rect_filled(square, 18.0, back);
     icons::paint(ui.painter(), icon, square.center(), 29.0, p.accent);
     let at = egui::pos2(square.right() + 16.0, y - text / 2.0);
@@ -545,18 +535,24 @@ pub fn choice(ui: &mut egui::Ui, icon: &str, title: &str, hint: &str, radio: Opt
         None => {
             icons::paint(ui.painter(), icons::NEXT, end, 20.0, p.dim);
         }
-        Some(on) => paint_radio(ui, end, on),
+        Some(on) => paint_radio(ui, end, r.id, on),
     }
     r.clicked()
 }
 
-fn paint_radio(ui: &egui::Ui, at: egui::Pos2, on: bool) {
-    if on {
-        ui.painter().circle_filled(at, 11.0, theme::ORANGE);
-        ui.painter().circle_filled(at, 4.5, theme::INK);
-    } else {
+/// Le rond prend feu : une pointe jaillit, puis se range dans le cercle.
+fn paint_radio(ui: &egui::Ui, at: egui::Pos2, id: egui::Id, on: bool) {
+    if !on {
         let line = egui::Stroke::new(2.0_f32, theme::outline());
         ui.painter().circle_stroke(at, 10.0, line);
+    }
+    let turned = motion::changed(ui.ctx(), id.with("rond"), on, motion::AMPLE);
+    if on {
+        let k = turned.unwrap_or(1.0);
+        let grown = motion::bounce(k);
+        let tip = egui::vec2(0.0, -11.0 * (k * std::f32::consts::PI).sin());
+        blaze::drop(ui.painter(), at, 11.0 * grown, tip, theme::ORANGE);
+        ui.painter().circle_filled(at, 4.5 * grown, theme::INK);
     }
 }
 
@@ -596,7 +592,7 @@ fn labelled(
     if !error.is_empty() {
         let line = egui::Stroke::new(2.0_f32, theme::DANGER);
         ui.painter()
-            .rect_stroke(r.rect, 14.0, line, egui::StrokeKind::Inside);
+            .rect_stroke(r.rect, 12.0, line, egui::StrokeKind::Inside);
         painted.shift(ui, egui::vec2(motion::shake(turned, 7.0), 0.0));
         ui.add(egui::Label::new(RichText::new(error).color(p.red).size(14.0)).wrap());
     }
@@ -907,7 +903,8 @@ pub fn switch(ui: &mut egui::Ui, on: bool) {
     let awake = theme::mix(p.chat, theme::ORANGE, 0.38);
     let r = rect.height() / 2.0;
     let painter = ui.painter();
-    painter.rect_filled(rect, r, faded(theme::mix(rest, awake, t)));
+    painter.rect_filled(rect, r, faded(rest));
+    blaze::across(painter, rect, r, t, faded(awake));
     let x = egui::lerp(rect.left() + r..=rect.right() - r, t);
     let at = egui::pos2(x, rect.center().y);
     // La lueur qu'elle répand une fois réveillée.
@@ -915,7 +912,11 @@ pub fn switch(ui: &mut egui::Ui, on: bool) {
     painter.circle_filled(at, r, faded(glow));
     let asleep = theme::mix(p.dim, p.strong, 0.25);
     let body = theme::mix(asleep, theme::ORANGE, t);
-    painter.circle_filled(at, r - 3.5, faded(body));
+    // En chemin, une mèche traîne derrière elle ; arrivée, elle se range.
+    let run = (t * std::f32::consts::PI).sin();
+    let side = if on { -1.0 } else { 1.0 };
+    let tip = egui::vec2(side * 9.0, -4.0) * run;
+    blaze::drop(painter, at, r - 3.5, tip, faded(body));
     // Un trait quand elle dort, un œil rond quand elle veille.
     let ink = if t > 0.5 || p.dark {
         theme::INK
@@ -938,11 +939,16 @@ pub fn pill(ui: &mut egui::Ui, label: &str, on: bool) -> bool {
     let size = egui::vec2(galley.size().x + 24.0, 34.0);
     let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
     r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, label));
-    let hot = motion::hover(ui, &r).max(f32::from(u8::from(r.has_focus())));
-    let chosen = motion::toward(ui.ctx(), r.id.with("choisi"), on, motion::NORMAL);
-    let fill = theme::mix(theme::mix(p.raised, p.hover, hot), theme::firm(), chosen);
+    let hot = f32::from(u8::from(r.has_focus()));
     let painted = motion::painted(ui);
+    let fill = theme::mix(p.raised, p.hover, hot);
     ui.painter().rect_filled(rect, 17.0, fill);
+    if !on {
+        blaze::hover(ui, &r, rect, 17.0, p.hover);
+    }
+    // Choisie, elle se remplit du même feu.
+    let chosen = motion::toward(ui.ctx(), r.id.with("choisi"), on, 0.30);
+    blaze::across(ui.painter(), rect, 17.0, chosen, theme::firm());
     let ink = if on { p.strong } else { p.text };
     let at = rect.center() - galley.size() / 2.0;
     ui.painter()
@@ -956,10 +962,11 @@ pub fn tile(ui: &mut egui::Ui, icon: &str, label: &str, width: f32) -> bool {
     let p = pal();
     let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 74.0), egui::Sense::click());
     r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
-    let hot = motion::hover(ui, &r).max(f32::from(u8::from(r.has_focus())));
     let painted = motion::painted(ui);
-    ui.painter()
-        .rect_filled(rect, 14.0, theme::mix(p.raised, p.hover, hot));
+    ui.painter().rect_filled(rect, 14.0, p.raised);
+    let hot = blaze::hover(ui, &r, rect, 14.0, p.hover);
+    let hot = hot.max(f32::from(u8::from(r.has_focus())));
+    blaze::breath(ui, &r, rect, 14.0);
     let ink = theme::mix(p.text, p.accent, hot);
     let at = rect.center_top() + egui::vec2(0.0, 27.0 - 2.0 * hot);
     icons::paint(ui.painter(), icon, at, 23.0, ink);
@@ -1022,6 +1029,7 @@ pub fn segments<T: PartialEq + Clone>(
     let size = egui::vec2(widths.iter().sum::<f32>() + 8.0, 44.0);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     ui.painter().rect_filled(rect, 22.0, p.rail);
+    let back = ui.painter().add(egui::Shape::Noop);
     let mut changed = false;
     let mut x = rect.left() + 4.0;
     for (i, ((this, label), w)) in choices.iter().zip(widths).enumerate() {
@@ -1036,9 +1044,10 @@ pub fn segments<T: PartialEq + Clone>(
             egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, *label)
         });
         if on {
-            ui.painter().rect_filled(cell, 18.0, theme::firm());
-        } else if r.hovered() {
-            ui.painter().rect_filled(cell, 18.0, p.raised);
+            let id = ui.id().with("choix");
+            blaze::chosen(ui, back, (id, i), (cell, 18.0), theme::firm());
+        } else {
+            blaze::hover(ui, &r, cell, 18.0, p.raised);
         }
         let ink = if on { p.strong } else { p.text };
         ui.painter().text(
@@ -1085,7 +1094,7 @@ pub fn pick<T: PartialEq + Clone>(
 pub fn slide(ui: &mut egui::Ui, label: &str, hint: &str, slider: egui::Slider<'_>) -> bool {
     row(ui, label, hint, 250.0, |ui| {
         ui.spacing_mut().slider_width = 170.0;
-        ui.add(slider).changed()
+        blaze::slider(ui, slider).changed()
     })
 }
 

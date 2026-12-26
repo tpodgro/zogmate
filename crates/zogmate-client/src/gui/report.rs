@@ -301,7 +301,7 @@ impl App {
         ui.horizontal(|ui| {
             let Some(text) = &self.report else { return };
             let label = icons::text(icons::COPY, tr("Copier le rapport"));
-            if ui.button(label).clicked() {
+            if super::plain(ui, label).clicked() {
                 ui.ctx().copy_text(text.clone());
                 said = Some((
                     tr("Rapport copié : colle-le dans un message.").to_string(),
@@ -309,7 +309,7 @@ impl App {
                 ));
             }
             let label = icons::text(icons::DOWNLOAD, tr("Enregistrer dans un fichier"));
-            if ui.button(label).clicked()
+            if super::plain(ui, label).clicked()
                 && let Some(path) = rfd::FileDialog::new()
                     .set_file_name("rapport-zogmate.txt")
                     .save_file()
@@ -319,7 +319,7 @@ impl App {
                     Err(e) => (tf!("Impossible d'enregistrer le rapport : {}", e), true),
                 });
             }
-            again = ui.button(tr("Refaire")).clicked();
+            again = super::plain(ui, tr("Refaire")).clicked();
         });
         if let Some(text) = &mut self.report {
             egui::ScrollArea::vertical()

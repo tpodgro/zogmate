@@ -2,10 +2,10 @@
 
 use super::i18n::tr;
 use super::look::Stir;
-use super::motion;
 use super::theme::{self, pal};
 use super::twitch;
 use super::{Action, DragUser, ServerView, can_move, chat, emoji, icons, profile, user_menu};
+use super::{blaze, motion};
 use eframe::egui::{self, Color32, FontFamily, FontId};
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
@@ -211,9 +211,8 @@ impl<'a> Tree<'a> {
         let hot = motion::hover(ui, &r);
         if read && !dragging {
             // Le fond glisse depuis le canal lu juste avant.
-            let at = motion::slide(ui, egui::Id::new("canal-lu"), ch.id, row);
-            let shape = egui::Shape::rect_filled(at, 12.0, p.raised);
-            ui.painter().set(self.back, shape);
+            let id = egui::Id::new("canal-lu");
+            blaze::chosen(ui, self.back, (id, ch.id), (row, 12.0), p.raised);
         } else if hot > 0.0 && !dragging {
             let fill = theme::mix(p.panel, p.raised, 0.6 * hot);
             ui.painter().rect_filled(row, 12.0, fill);

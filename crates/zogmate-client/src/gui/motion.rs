@@ -15,6 +15,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub const QUICK: f32 = 0.12;
 /// Changement d'état.
 pub const NORMAL: f32 = 0.22;
+/// Le fond d'un choix qui passe à un autre.
+pub const SLIDE: f32 = 0.30;
 /// Déplacement, compteur qui naît.
 pub const AMPLE: f32 = 0.45;
 /// Une flamme qui prend ou qui s'éteint.
@@ -186,8 +188,10 @@ struct Slide {
 }
 
 /// Le fond de ce qui est choisi : il glisse jusqu'à sa nouvelle place quand le
-/// choix change, et suit sans retard quand c'est la page qui bouge.
-pub fn slide(ui: &egui::Ui, id: Id, key: impl Hash, to: Rect) -> Rect {
+/// choix change, et suit sans retard quand c'est la page qui bouge. Donne où il
+/// est, d'où il vient, et où il en est. Quelques images d'absence ne comptent pas :
+/// la souris passe entre deux lignes d'un menu.
+pub fn sliding(ui: &egui::Ui, id: Id, key: impl Hash, to: Rect) -> (Rect, Rect, f32) {
     let (ctx, key) = (ui.ctx(), Id::new(key));
     let (time, pass) = (now(ctx), ctx.cumulative_pass_nr());
     let rest = Slide {
@@ -199,12 +203,12 @@ pub fn slide(ui: &egui::Ui, id: Id, key: impl Hash, to: Rect) -> Rect {
     };
     let before = ctx.data(|d| d.get_temp::<Slide>(id));
     let mut s = before
-        .filter(|s| !calm() && pass <= s.pass + 1)
+        .filter(|s| !calm() && pass <= s.pass + 6)
         .unwrap_or(rest);
     if s.key != key {
         (s.key, s.from, s.at) = (key, s.shown, time);
     }
-    let k = (((time - s.at) as f32) / NORMAL).min(1.0);
+    let k = (((time - s.at) as f32) / SLIDE).min(1.0);
     s.shown = if k < 1.0 {
         super::lobby::animate(ctx, std::time::Duration::from_millis(8));
         s.from.lerp_towards(&to, glide(k))
@@ -213,7 +217,7 @@ pub fn slide(ui: &egui::Ui, id: Id, key: impl Hash, to: Rect) -> Rect {
     };
     s.pass = pass;
     ctx.data_mut(|d| d.insert_temp(id, s));
-    s.shown
+    (s.shown, s.from, k)
 }
 
 /// L'arrivée de ce qui n'était pas là à l'image d'avant.
@@ -359,7 +363,7 @@ mod tests {
             let mut top = 0.0;
             let _ = frame(&ctx, time, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    top = slide(ui, Id::new("choix"), key, place(y)).top();
+                    top = sliding(ui, Id::new("choix"), key, place(y)).0.top();
                 });
             });
             top

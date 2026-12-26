@@ -74,7 +74,7 @@ fn people(app: &App) -> Vec<Person> {
 fn person_menu(ui: &mut egui::Ui, label: &str, from: &[Person]) -> Option<Person> {
     let mut chosen = None;
     let id = ui.id().with(("cherche", label));
-    let button = ui.button(icons::text(icons::PERSON_ADD, label));
+    let button = super::plain(ui, icons::text(icons::PERSON_ADD, label));
     egui::Popup::menu(&button)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .width(250.0)
