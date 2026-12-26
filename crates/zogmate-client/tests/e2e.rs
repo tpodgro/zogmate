@@ -2744,6 +2744,82 @@ fn idle_people_move_to_the_afk_channel() {
     assert_eq!(there, [bob.me], "Alice et Carol n'ont pas bougé");
 }
 
+/// Les personnes inactives sont déconnectées pour de bon, sauf celles qui
+/// partagent leur écran, en regardent un ou se servent de leur appareil.
+#[test]
+fn idle_people_are_disconnected() {
+    let srv = server("inactifs", |_| {});
+    let quiet = |nick: &str| {
+        let s = connect_as(&srv, nick, None, TransmitMode::PushToTalk);
+        let me = wait(&s, "bienvenue", |ev| match ev {
+            Event::Server(ServerMsg::Welcome { your_id, .. }) => Some(your_id),
+            _ => None,
+        });
+        Client {
+            s,
+            me,
+            channel: 0,
+            identity: String::new(),
+        }
+    };
+    let alice = quiet("Alice");
+    let bob = quiet("Bob");
+    let carol = quiet("Carol");
+    let dave = quiet("Dave");
+    let setting = |c: &Client| {
+        hear(c, "réglage", |m| match m {
+            ServerMsg::IdleKick(minutes) => Some(minutes),
+            _ => None,
+        })
+    };
+    assert_eq!(setting(&bob), 0, "désactivé au départ");
+    become_admin(&srv, &alice);
+    bob.s.msg(ClientMsg::SetIdleKick(60));
+    refusal(&bob);
+    alice.s.msg(ClientMsg::SetIdleKick(60));
+    assert_eq!(setting(&bob), 60);
+
+    // Carol partage son écran, Dave le regarde, Alice bouge sa souris.
+    carol.s.send(Command::StartShare(ShareOptions {
+        source: Source::Pattern,
+        ..Default::default()
+    }));
+    hear(&dave, "partage", |m| match m {
+        ServerMsg::ClientUpdated(c) if c.id == carol.me && c.sharing => Some(()),
+        _ => None,
+    });
+    dave.s.msg(ClientMsg::ScreenWatch {
+        client: carol.me,
+        watch: true,
+    });
+    hear(&alice, "spectateur", |m| match m {
+        ServerMsg::Viewers { viewers, .. } if viewers == [dave.me] => Some(()),
+        _ => None,
+    });
+    // Personne n'est inactif depuis une heure.
+    srv.server.sweep_idle();
+    assert_eq!(srv.server.client_count(), 4);
+
+    std::thread::sleep(Duration::from_millis(1200));
+    alice.s.msg(ClientMsg::Active);
+    std::thread::sleep(Duration::from_millis(200));
+    srv.server.kick_idle(Duration::from_secs(1));
+    let (reason, lost) = wait(&bob.s, "déconnexion", |ev| match ev {
+        Event::Disconnected { reason, lost } => Some((reason, lost)),
+        _ => None,
+    });
+    assert_eq!(reason, "inactivité de 60 min");
+    assert!(!lost, "l'application ne revient pas d'elle-même");
+    let left = hear(&alice, "départ", |m| match m {
+        ServerMsg::ClientLeft { id, reason } => Some((id, reason)),
+        _ => None,
+    });
+    assert_eq!(left, (bob.me, reason));
+    let mut there: Vec<_> = srv.server.snapshot().iter().map(|(c, _)| c.id).collect();
+    there.sort();
+    assert_eq!(there, [alice.me, carol.me, dave.me]);
+}
+
 /// Canal sans messages ou sans voix : les membres sont refusés, ceux qui
 /// gèrent les canaux écrivent encore, et un chuchotement passe toujours.
 #[test]
@@ -2920,6 +2996,53 @@ fn a_muted_streamer_is_heard_by_viewers_only() {
     // Le partage fini, plus rien ne part.
     bob.s.send(Command::StopShare);
     until(&carol, false, "partage terminé");
+}
+
+/// La durée des messages privés : le serveur transmet le choix de chacun, et
+/// n'efface que les messages de celui qui le demande.
+#[test]
+fn private_messages_are_kept_by_agreement() {
+    let srv = server("garde", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let tell = |from: &Client, to: ClientId, days: u16, forget: Vec<u64>| {
+        from.s.msg(ClientMsg::KeepPrivate {
+            client: to,
+            days,
+            forget,
+        })
+    };
+    let told = |c: &Client| {
+        hear(c, "durée annoncée", |m| match m {
+            ServerMsg::KeepPrivate { from, days, forget } => Some((from, days, forget)),
+            _ => None,
+        })
+    };
+    tell(&alice, bob.me, 7, Vec::new());
+    assert_eq!(told(&bob), (alice.me, 7, Vec::new()));
+    tell(&bob, alice.me, 400, Vec::new());
+    assert!(refusal(&bob).contains("invalide"));
+
+    // Bob ne peut pas effacer le message d'Alice ; Alice, si.
+    let id = say_in(&alice, ChatTarget::Client(bob.me), "secret");
+    tell(&bob, alice.me, 7, vec![id]);
+    assert_eq!(told(&alice), (bob.me, 7, vec![id]));
+    // Même sans destinataire présent, le serveur efface ce qu'il en a.
+    tell(&alice, 0, 0, vec![id]);
+    let gone = hear(&bob, "effacement", |m| match m {
+        ServerMsg::MessageDeleted { id } => Some(id),
+        _ => None,
+    });
+    assert_eq!(gone, id);
+    alice.s.msg(ClientMsg::DeleteMessage { id });
+    assert!(refusal(&alice).contains("introuvable"));
+
+    // Rien n'en reste dans les fichiers du serveur.
+    let state = std::fs::read_dir(srv.dir.join("data")).unwrap().flatten();
+    for f in state.filter(|f| f.path().is_file()) {
+        let text = std::fs::read(f.path()).unwrap();
+        assert!(!String::from_utf8_lossy(&text).contains("secret"));
+    }
 }
 
 /// Un partage se regarde depuis un autre canal, et survit aux déplacements de
@@ -3696,6 +3819,38 @@ fn shapes_and_places() {
     let carol = join(&srv, "Carol");
     seen(&carol, &[(hall, 3)]);
     shape(&carol, mine);
+}
+
+/// Une tenue : vue de tous, gardée après un redémarrage, retirée quand elle est
+/// vide. Un objet inconnu du serveur passe, une tenue trop longue non.
+#[test]
+fn skins_are_shared() {
+    use zogmate_proto::skin::MAX_SLOTS;
+    let srv = server("tenues", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let me = person(&bob, "Bob").identity;
+    let worn = |c: &Client, wanted: &[u8]| {
+        let wanted = (me.clone(), wanted.to_vec());
+        hear(c, "tenue", move |m| match m {
+            ServerMsg::Skins(l) => l.contains(&wanted).then_some(()),
+            _ => None,
+        });
+    };
+    bob.s.msg(ClientMsg::SetSkin(vec![1; MAX_SLOTS + 1]));
+    refusal(&bob);
+    bob.s.msg(ClientMsg::SetSkin(vec![2, 0, 1, 0, 0]));
+    worn(&alice, &[2, 0, 1]);
+    bob.s.msg(ClientMsg::SetSkin(vec![0; 5]));
+    worn(&alice, &[]);
+    bob.s.msg(ClientMsg::SetSkin(vec![0, 0, 0, 250]));
+    worn(&alice, &[0, 0, 0, 250]);
+
+    drop((alice.s, bob.s));
+    std::thread::sleep(Duration::from_millis(300));
+    let srv = restart(srv);
+    let carol = join(&srv, "Carol");
+    worn(&carol, &[0, 0, 0, 250]);
 }
 
 fn older(c: &Client, place: Option<u32>) -> (Vec<String>, bool) {

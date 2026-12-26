@@ -343,6 +343,7 @@ struct Person {
     seat: usize,
     form: Form,
     shape: u8,
+    skin: Vec<u8>,
     /// Est-elle encore là ? Sinon sa flamme s'éteint.
     gone: bool,
     life: f32,
@@ -1200,10 +1201,12 @@ impl App {
         for c in &here {
             let is_me = c.id == v.me;
             let shape = v.shapes.get(&c.identity).copied().unwrap_or(0);
+            let skin = v.skin(&c.identity);
             let p = (lobby.people.entry(c.id)).or_insert_with(|| Person {
                 seat: seats.get(&c.id).copied().unwrap_or(NOWHERE),
-                form: Form::new(&c.identity, shape),
+                form: Form::new(&c.identity, shape).dressed(skin),
                 shape,
+                skin: skin.to_vec(),
                 gone: false,
                 life: if calm { 1.0 } else { 0.0 },
                 level: 0.0,
@@ -1226,9 +1229,10 @@ impl App {
                 bubble: None,
             });
             p.gone = false;
-            if p.shape != shape {
+            if p.shape != shape || p.skin != skin {
                 p.shape = shape;
-                p.form = Form::new(&c.identity, shape);
+                p.skin = skin.to_vec();
+                p.form = Form::new(&c.identity, shape).dressed(skin);
             }
             p.name.clone_from(&c.nickname);
             p.color = look::badge_color(&c.nickname, v.look(&c.identity));
@@ -1513,6 +1517,7 @@ impl App {
                 light: Some(light),
             };
             if solid {
+                flame.behind(&mut mesh, foot, size, pixel);
                 painter.add(std::mem::take(&mut mesh));
                 let shown = (p.life * 9.0).clamp(0.0, 1.0);
                 let volume = flame.volume(foot, size);

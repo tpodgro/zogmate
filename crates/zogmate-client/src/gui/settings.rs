@@ -244,6 +244,10 @@ pub struct Settings {
     pub calm: bool,
     /// Ma silhouette (0 = celle de mon identité).
     pub shape: u8,
+    /// Sa tenue : un numéro par famille (voir `zogmate_proto::skin`), et si je l'ai
+    /// déjà réglée.
+    pub skin: Vec<u8>,
+    pub skin_set: bool,
     /// Personnes dont je bloque les pokes ou les chuchotements, par identité.
     pub blocked: BTreeMap<String, Blocked>,
 }
@@ -344,6 +348,8 @@ impl Default for Settings {
             lobby_light: 0,
             calm: false,
             shape: 0,
+            skin: Vec::new(),
+            skin_set: false,
             stage_place: Default::default(),
             last_server: String::new(),
             toured: false,

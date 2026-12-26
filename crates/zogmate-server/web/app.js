@@ -97,12 +97,12 @@ const S = {
   // Panneau de droite : 'chat', 'members', 'info', ou fermé. Au téléphone, `peopleOver`.
   panel: store.get('panel', innerWidth > 900 ? 'chat' : ''), sideInfo: false, peopleTab: 'members',
   // Lieux choisis pour les canaux et silhouettes choisies (`null` : serveur d'avant la 0.23), force de chaque voix.
-  places: null, shapes: null, levels: new Map(),
+  places: null, shapes: null, skins: new Map(), wardrobe: false, levels: new Map(),
   // Profils par identité, présence, descriptions des canaux (`social` : le serveur les connaît).
   profiles: new Map(), presence: new Map(), abouts: new Map(), rules: '', social: false,
   // Qui regarde chaque partage d'écran.
   viewers: new Map(),
-  customRoles: [], roleKeys: new Map(), channelRules: new Map(), afk: { minutes: 0, channel: null },
+  customRoles: [], roleKeys: new Map(), channelRules: new Map(), afk: { minutes: 0, channel: null }, idleKick: null,
   profile: Object.assign({ set: false, avatar: '', data: '', about: '' }, store.get('profile', {})),
   // Droits par rôle, accès de chaque canal, personnes rendues muettes, équipe.
   rights: new Map(), access: new Map(), muzzled: new Set(), staff: null,
@@ -346,7 +346,7 @@ function initials(name) {
 function avatar(name, size, identity = '', u = null) {
   const a = el('span', 'avatar'), face = (S.profiles.get(identity) || {}).avatar;
   a.style.setProperty('--size', size + 'px');
-  Object.assign(a.dataset, { key: identity || name, shape: shapeOf(identity), color: badgeColor(name, lookOf(identity)) });
+  Object.assign(a.dataset, { key: identity || name, shape: shapeOf(identity), skin: skinFor(identity), color: badgeColor(name, lookOf(identity)) });
   if (u) a.dataset.who = u.id;
   drawFace(a, u);
   if (face) {
@@ -357,8 +357,8 @@ function avatar(name, size, identity = '', u = null) {
   return a;
 }
 function drawFace(a, u) {
-  const { key, shape, color } = a.dataset, mood = u ? moodOf(u) : 'calm', old = a.querySelector('svg');
-  const made = el('span'); made.innerHTML = flameSvg(key, +shape, color, mood);
+  const { key, shape, color, skin } = a.dataset, mood = u ? moodOf(u) : 'calm', old = a.querySelector('svg');
+  const made = el('span'); made.innerHTML = flameSvg(key, +shape, color, mood, skin);
   if (old) old.replaceWith(made.firstChild); else a.prepend(made.firstChild);
   a.classList.toggle('talk', mood === 'talking');
 }
@@ -698,7 +698,7 @@ function onControl(m) {
     case 'ChannelAbout': S.abouts.set(v.channel, v.about); renderInfo(); break;
     // Le serveur a fini de se décrire, profils compris (`Soundboard` : avant la 0.22).
     case 'Described': case 'Soundboard':
-      if (!S.social) { S.social = true; sendProfile(); sendLook(); sendShape(); sendTwitch(); tellVideo(); }
+      if (!S.social) { S.social = true; sendProfile(); sendLook(); sendShape(); sendSkin(); sendTwitch(); tellVideo(); keep.open(); }
       break;
     case 'RoleIcons': S.roleIcons = new Map(v); if (!S.looks) S.looks = new Map(); renderAll(); refreshCard(); break;
     case 'Looks':
@@ -708,6 +708,9 @@ function onControl(m) {
     case 'Shapes':
       if (!S.shapes) S.shapes = new Map();
       for (const [identity, shape] of v) { if (shape) S.shapes.set(identity, shape); else S.shapes.delete(identity); }
+      facesChanged(); break;
+    case 'Skins':
+      for (const [identity, skin] of v) { if (skin.length) S.skins.set(identity, String(skin)); else S.skins.delete(identity); }
       facesChanged(); break;
     case 'Places': S.places = new Map(v); S.shapes ??= new Map(); if (S.sideScene) renderInfo(); break;
     case 'Twitch':
@@ -733,6 +736,7 @@ function onControl(m) {
     case 'Viewers': S.viewers.set(v.sharer, v.viewers); if (v.sharer === S.me) shareWatched(); renderAudience(); renderTree(); break;
     case 'ScreenEnded': if (S.watching === v.sharer) { closeViewer(); toast(tr("Tu n'as plus accès au canal de ce partage.")); } break;
     case 'Afk': S.afk = v; renderInfo(); break;
+    case 'IdleKick': S.idleKick = v; break;
     case 'WhisperTo': whisperReady(v.target || 0); break;
     case 'OpenChannels': S.openChannels = new Set(v.ids); renderTree(); break;
     case 'VoicedShares': {
@@ -770,9 +774,12 @@ function onControl(m) {
         if (S.tab === old) S.tab = key;
       }
       S.clients.set(v.id, v);
+      keep.announce(v); renderKeep();
       renderAll(); break;
     }
+    case 'KeepPrivate': keep.heard(v); break;
     case 'ClientLeft': {
+      keep.live.delete(v.id);
       const c = S.clients.get(v.id);
       S.clients.delete(v.id);
       if (c) {
@@ -861,6 +868,7 @@ function onControl(m) {
     }
     case 'MessageEdited': {
       S.edited.add(v.id);
+      keep.edit(v.id, v.text);
       for (const lines of S.chats.values()) for (const m of lines) if (m.id === v.id) m.text = v.text;
       const quoted = S.links.get(v.id);
       if (quoted) quoted.text = v.text;
@@ -1005,11 +1013,15 @@ const keyFor = (id) => S.keys.get((S.channels.get(id) || {}).name) || null;
 const opens = (c) => !c.has_password || may(R.NO_PASSWORD) || !!keyFor(c.id);
 function onWelcome(v) {
   S.me = v.your_id;
+  S.protocol = v.protocol;
+  keep.on = false;
   S.canSearch = v.protocol >= 20;
   // Avant le protocole 22, couper le son y coupe aussi le micro.
   S.deafMutes = v.protocol < 22;
   // Le visage au choix est venu avec le protocole 23.
   S.faces = v.protocol >= 23;
+  // Et la tenue avec le 25.
+  S.wardrobe = v.protocol >= 25;
   $('btn-find').hidden = !S.canSearch;
   S.older = new Map(); S.find = { text: '', here: false, sent: null, results: [], more: false };
   S.serverName = v.server_name;
@@ -1035,7 +1047,7 @@ function onWelcome(v) {
   S.tag = ''; S.banner = null; S.editing = null; S.goto = 0;
   S.profiles = new Map(); S.presence = new Map(); S.abouts = new Map(); S.social = false; S.viewers = new Map(); S.rules = v.rules || ''; S.motd = v.motd || '';
   S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.staff = null;
-  S.looks = null; S.shapes = null; S.places = null; S.levels = new Map(); S.voiced = null; S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.afk = { minutes: 0, channel: null };
+  S.looks = null; S.shapes = null; S.skins = new Map(); S.places = null; S.levels = new Map(); S.voiced = null; S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.afk = { minutes: 0, channel: null }; S.idleKick = null;
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
   closeCard();
   S.friendRequests = []; S.sentRequests = new Set(); S.talking = new Set(); S.bans = null;
@@ -2301,14 +2313,16 @@ function ensureDm(key) {
 const MAX_LINES = 300;
 function onChat(msg, live) {
   const key = chatKey(msg);
+  if (key[0] === 'd' && live) { reopenDm(key); keep.save(key, msg); }
   if (!S.chats.has(key)) S.chats.set(key, []);
   const lines = S.chats.get(key);
   lines.push(msg);
   // Les fils très longs perdent leurs plus vieux messages.
   // Celui qu'on est en train de remonter attend.
-  if (lines.length > MAX_LINES + 50 && (following || key !== S.tab)) {
+  // Un tchat privé est entier : le serveur ne pourrait pas en redonner la suite.
+  if (key[0] !== 'd' && lines.length > MAX_LINES + 50 && (following || key !== S.tab)) {
     lines.splice(0, lines.length - MAX_LINES);
-    if (key[0] !== 'd') S.older.set(key, { more: S.canSearch, asked: 0 });
+    S.older.set(key, { more: S.canSearch, asked: 0 });
     if (key === S.tab && live) { const box = $('messages'); while (box.childElementCount > MAX_LINES) box.firstElementChild.remove(); }
   }
   if (key[0] === 'd') ensureDm(key);
@@ -2452,12 +2466,20 @@ function quotedCard(m, place, close, extra) {
   return card;
 }
 
+// Une conversation fermée reprend avec ce qui en est gardé.
+function reopenDm(key) {
+  const identity = (S.clients.get(+key.slice(1)) || {}).identity;
+  if (!S.dms.includes(key)) keep.restore(key, identity);
+  keep.setClosed(identity, false);
+}
 function openDm(id) {
+  reopenDm('d' + id);
   ensureDm('d' + id);
   selectTab('d' + id);
 }
 
 function closeDm(key) {
+  keep.setClosed((S.dmMeta.get(key) || {}).identity, true);
   S.dms = S.dms.filter((k) => k !== key);
   S.chats.delete(key); S.unread.delete(key); S.dmMeta.delete(key);
   if (S.tab === key) { S.tab = here(); renderChat(); }
@@ -2516,7 +2538,7 @@ function renderTabs() {
   }
   tabs.scrollLeft = scroll;
   shownTab = S.tab;
-  renderDock(); renderCentre();
+  renderDock(); renderCentre(); renderKeep();
   const id = tabChannel();
   const topic = id ? (S.channels.get(id) || {}).topic || '' : '';
   $('topic').textContent = topic;
@@ -3499,6 +3521,7 @@ function sendChat(target, text, file, marks = S.next) {
 }
 function dropMessage(id) {
   S.reactions.delete(id); S.marks.delete(id); S.edited.delete(id); S.cards.delete(id);
+  keep.remove(id);
   if (S.links.has(id)) S.links.set(id, null);
   S.find.results = S.find.results.filter((m) => m.id !== id);
   if (!$('modal').hidden) renderFound();
@@ -3677,7 +3700,7 @@ function messageTools(m) {
     const on = (S.pins.get(chatKey(m)) || []).some((p) => p.id === m.id);
     add(on ? 'pinOff' : 'pin', on ? tr('Détacher ce message') : tr('Épingler ce message'), () => send({ PinMessage: { id: m.id, pinned: !on } }));
   }
-  if (mine || (!dm && mayHere(R.DELETE))) add('delete', mine ? tr('Supprimer mon message') : tr('Supprimer ce message (modération)'), () => send({ DeleteMessage: { id: m.id } }), 'danger');
+  if (mine || (!dm && mayHere(R.DELETE))) add('delete', mine ? tr('Supprimer mon message') : tr('Supprimer ce message (modération)'), () => keep.drop(m.id), 'danger');
   return tools;
 }
 function refreshTools() {
@@ -5082,15 +5105,16 @@ addEventListener('keyup', (e) => {
   letGo();
 });
 addEventListener('blur', () => { keysDown.clear(); letGo(); });
-// Le serveur sait ainsi qui se sert encore de son appareil (canal AFK).
+// Le serveur sait ainsi qui se sert encore de son appareil (canal AFK, déconnexion).
 let activeAt = 0;
-for (const ev of ['pointermove', 'pointerdown', 'keydown', 'wheel']) {
-  addEventListener(ev, () => {
-    if (!S.ws || !S.social || Date.now() - activeAt < 45000) return;
-    activeAt = Date.now();
-    send('Active');
-  }, { capture: true, passive: true });
+function tellActive() {
+  if (!S.ws || !S.social || Date.now() - activeAt < 45000) return;
+  activeAt = Date.now();
+  send('Active');
 }
+for (const ev of ['pointermove', 'pointerdown', 'keydown', 'wheel']) addEventListener(ev, tellActive, { capture: true, passive: true });
+// Regarder un stream Twitch, c'est être là, même sans toucher à rien.
+setInterval(() => { if (twitchPlayers.size) tellActive(); }, 50000);
 for (const id of ['ptt-hint', 'ptt-touch']) {
   $(id).onpointerdown = () => setPtt(true);
   $(id).oncontextmenu = (e) => e.preventDefault();
@@ -5292,6 +5316,11 @@ function sendLook() {
 function sendShape() {
   const me = S.clients.get(S.me), choice = store.get('shape', null), mine = choice === null || S.faces ? choice : splitShape(choice)[0];
   if (S.shapes && me && mine != null && shapeOf(me.identity) !== mine) send({ SetShape: mine });
+}
+// Ma tenue, si je l'ai choisie ici et que le serveur n'a pas déjà la même.
+function sendSkin() {
+  const me = S.clients.get(S.me), mine = store.get('skin', null);
+  if (S.wardrobe && me && mine && skinFor(me.identity) !== String(mine)) send({ SetSkin: mine });
 }
 $('me-avatar').onclick = () => { const me = S.clients.get(S.me); if (me) showCard(me.identity, me.nickname, $('me-avatar')); };
 

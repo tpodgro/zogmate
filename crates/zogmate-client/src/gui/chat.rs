@@ -567,6 +567,7 @@ impl App {
         let mut banners: Vec<FileInfo> = Vec::new();
         match msg {
             ServerMsg::MessageEdited { id, text } => {
+                self.keep.edit(id, &text);
                 v.edited.insert(id);
                 let logs = v.logs.values_mut().map(|l| &mut l.lines);
                 let dms = v.dms.values_mut().map(|d| &mut d.lines);
@@ -936,7 +937,9 @@ impl App {
             Some(ChatTab::Channel(c)) => self.apply(Action::Unread(c)),
             Some(ChatTab::Dm(id)) => {
                 if let Some(v) = &mut self.view {
-                    v.dms.remove(&id);
+                    if let Some(dm) = v.dms.remove(&id) {
+                        self.keep.set_closed(&dm.identity, true);
+                    }
                     if v.tab == ChatTab::Dm(id) {
                         v.tab = ChatTab::Channel(v.my_channel());
                         self.scroll_to_bottom = true;
@@ -1363,6 +1366,7 @@ impl App {
 
         self.ui_banner(ui);
         self.ui_pins(ui, &mut msg_actions);
+        self.ui_keep(ui);
 
         // Messages.
         if std::mem::take(&mut self.scroll_to_bottom) && self.chat.highlight.is_none() {

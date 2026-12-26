@@ -166,6 +166,12 @@ const V19: u32 = 19;
 const V20: u32 = 20;
 /// Protocole des silhouettes et des lieux.
 const V21: u32 = 21;
+/// Protocole de la durée des messages privés.
+const V24: u32 = 24;
+/// Protocole des tenues.
+const V25: u32 = 25;
+/// Première version à savoir régler la déconnexion des personnes inactives.
+const V26: u32 = 26;
 
 /// Qui voit un message.
 enum Seen {
@@ -914,6 +920,23 @@ impl Server {
         Ok(())
     }
 
+    /// Change la tenue de ma flamme.
+    pub fn set_skin(&self, id: ClientId, skin: Vec<u8>) -> Res {
+        let Some(skin) = zogmate_proto::skin::tidy(skin) else {
+            return Err("cette tenue n'existe pas".into());
+        };
+        let mut st = self.lock();
+        let Some(c) = st.clients.get_mut(&id) else {
+            return Ok(());
+        };
+        Self::take_chat_token(c)?;
+        let identity = c.info.identity.clone();
+        if st.store.set_skin(&identity, skin.clone()) {
+            Self::broadcast_since(&st, V25, &ServerMsg::Skins(vec![(identity, skin)]));
+        }
+        Ok(())
+    }
+
     /// Change le lieu d'un canal.
     pub fn set_place(&self, actor: ClientId, channel: ChannelId, place: u8) -> Res {
         if place > zogmate_proto::PLACES {
@@ -1339,12 +1362,24 @@ impl Server {
             out.push(ServerMsg::TwitchLive(st.twitch_live.clone()));
             out.extend(links.chunks(200).map(|l| ServerMsg::Twitch(l.to_vec())));
         }
+        if protocol >= V26 {
+            // Même à zéro, il dit que ce serveur connaît ce réglage.
+            out.push(ServerMsg::IdleKick(st.store.idle_kick()));
+        }
         if protocol >= V21 {
             // Même vide, elle dit que ce serveur connaît les lieux.
             out.push(Self::places_msg(&st));
             let shapes: Vec<(String, u8)> =
                 st.store.shapes().map(|(i, s)| (i.to_string(), s)).collect();
             out.extend(shapes.chunks(500).map(|l| ServerMsg::Shapes(l.to_vec())));
+        }
+        if protocol >= V25 {
+            let skins: Vec<(String, Vec<u8>)> = st
+                .store
+                .skins()
+                .map(|(i, s)| (i.into(), s.into()))
+                .collect();
+            out.extend(skins.chunks(500).map(|l| ServerMsg::Skins(l.to_vec())));
         }
         // En dernier : le client sait alors tout du serveur.
         out.push(ServerMsg::Described { reserved: [0; 2] });
@@ -3242,12 +3277,65 @@ impl Server {
         Ok(())
     }
 
-    /// Déplace les personnes inactives depuis trop longtemps. Celles qui
-    /// partagent leur écran ou en regardent un restent où elles sont.
+    /// Règle la déconnexion des personnes inactives (0 = jamais).
+    pub fn set_idle_kick(&self, actor: ClientId, minutes: u16) -> Res {
+        let mut st = self.lock();
+        let Some(a) = st.clients.get(&actor) else {
+            return Ok(());
+        };
+        if !a.may(rights::SERVER) {
+            return Err(NO_SERVER.into());
+        }
+        st.store.set_idle_kick(minutes.min(24 * 60));
+        Self::broadcast_since(&st, V26, &ServerMsg::IdleKick(st.store.idle_kick()));
+        Ok(())
+    }
+
+    /// Déplace ou déconnecte les personnes inactives depuis trop longtemps.
     pub fn sweep_idle(&self) {
-        let minutes = self.lock().store.afk_minutes();
-        if minutes > 0 {
-            self.move_idle(Duration::from_secs(minutes as u64 * 60));
+        let (afk, kick) = {
+            let st = self.lock();
+            (st.store.afk_minutes(), st.store.idle_kick())
+        };
+        // D'abord les départs : inutile de déplacer quelqu'un qui s'en va.
+        if kick > 0 {
+            self.kick_idle(Duration::from_secs(kick as u64 * 60));
+        }
+        if afk > 0 {
+            self.move_idle(Duration::from_secs(afk as u64 * 60));
+        }
+    }
+
+    /// Personnes inactives depuis `limit`. Celles qui partagent leur écran ou
+    /// en regardent un n'en font jamais partie.
+    fn idle_locked(st: &Inner, limit: Duration) -> Vec<ClientId> {
+        let watching: HashSet<ClientId> = st
+            .clients
+            .values()
+            .filter_map(|c| c.share.as_ref())
+            .flat_map(|s| s.viewers.iter())
+            .filter(|(_, v)| !v.tx.is_closed())
+            .map(|(id, _)| *id)
+            .collect();
+        st.clients
+            .values()
+            .filter(|c| {
+                c.share.is_none() && !watching.contains(&c.info.id) && c.active.elapsed() >= limit
+            })
+            .map(|c| c.info.id)
+            .collect()
+    }
+
+    pub fn kick_idle(&self, limit: Duration) {
+        let mut st = self.lock();
+        let minutes = st.store.idle_kick();
+        let text = format!("inactivité de {minutes} min");
+        for id in Self::idle_locked(&st, limit) {
+            if let Some(c) = st.clients.get_mut(&id) {
+                c.leave_reason = Some(text.clone());
+                // Comme une expulsion : l'application ne revient pas d'elle-même.
+                c.link.close(2, &text);
+            }
         }
     }
 
@@ -3257,28 +3345,11 @@ impl Server {
         let Some(afk) = st.channels.values().find(|c| c.afk).map(|c| c.info.id) else {
             return;
         };
-        let watching: HashSet<ClientId> = st
-            .clients
-            .values()
-            .filter_map(|c| c.share.as_ref())
-            .flat_map(|s| s.viewers.iter())
-            .filter(|(_, v)| !v.tx.is_closed())
-            .map(|(id, _)| *id)
-            .collect();
-        let idle: Vec<ClientId> = st
-            .clients
-            .values()
-            .filter(|c| {
-                c.info.channel != afk
-                    && c.share.is_none()
-                    && !watching.contains(&c.info.id)
-                    && c.active.elapsed() >= limit
-            })
-            .map(|c| c.info.id)
-            .collect();
+        let idle = Self::idle_locked(&st, limit);
         let name = st.channels[&afk].info.name.clone();
         for id in idle {
-            if self.join_locked(&mut st, id, afk, None, true).is_ok()
+            if st.clients.get(&id).is_some_and(|c| c.info.channel != afk)
+                && self.join_locked(&mut st, id, afk, None, true).is_ok()
                 && let Some(c) = st.clients.get(&id)
             {
                 Self::send_to(
@@ -3955,6 +4026,39 @@ impl Server {
         };
         if from != to {
             Self::send_to(t, &ServerMsg::FriendRequest { from, rendezvous });
+        }
+        Ok(())
+    }
+
+    /// Transmet à `to` combien de temps `from` accepte de garder leurs messages
+    /// privés. Rien n'en est retenu ici.
+    pub fn keep_private(&self, from: ClientId, to: ClientId, days: u16, forget: Vec<u64>) -> Res {
+        if days > zogmate_proto::MAX_KEEP_DAYS || forget.len() > zogmate_proto::MAX_FORGET {
+            return Err("durée de sauvegarde invalide".into());
+        }
+        let mut st = self.lock();
+        let Some(sender) = st.clients.get_mut(&from) else {
+            return Ok(());
+        };
+        // À la connexion, il en part un par interlocuteur présent.
+        if !Self::take_tokens(sender, 0.1) {
+            return Err("tu envoies des messages trop vite".into());
+        }
+        let identity = sender.info.identity.clone();
+        // Ceux que le serveur connaît encore : leur fichier part avec eux.
+        let known: Vec<(u64, Seen)> = forget
+            .iter()
+            .filter_map(|&id| Self::find_locked(&st, id))
+            .filter(|(m, seen)| m.from_identity == identity && matches!(seen, Seen::Pair(..)))
+            .map(|(m, seen)| (m.id, seen))
+            .collect();
+        for (id, seen) in known {
+            Self::erase_locked(&mut st, id, Some(seen));
+        }
+        if let Some(t) = st.clients.get(&to).filter(|t| t.protocol >= V24)
+            && from != to
+        {
+            Self::send_to(t, &ServerMsg::KeepPrivate { from, days, forget });
         }
         Ok(())
     }

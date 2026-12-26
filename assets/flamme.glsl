@@ -7,6 +7,7 @@ uniform int u_count;
 uniform vec4 u_body;      // demi-axes x, y, z, et hauteur du centre
 uniform vec3 u_color, u_sky, u_fire; // u_fire : vers le feu
 uniform vec4 u_power;     // jour, chaleur du feu, lumière propre, opacité
+uniform vec4 u_ends, u_foot; // matière : couleur des pointes, puis du pied, et leur force
 uniform float u_pixel, u_floor;
 varying vec2 v_at;
 
@@ -50,7 +51,9 @@ vec4 flame() {
   vec2 e = vec2(0.012, 0.0);
   vec3 n = normalize(vec3(map(p + e.xyy) - map(p - e.xyy), map(p + e.yxy) - map(p - e.yxy), max(0.02, map(p + e.yyx) - map(p - e.yyx))));
   float day = u_power.x, warm = u_power.y, own = u_power.z;
-  vec3 base = pow(u_color, vec3(2.2)), deep = base * base * 0.55 + base * 0.25, tint = mix(vec3(1.0), pow(u_sky, vec3(2.2)), 0.35);
+  float tip = smoothstep(-0.15, 1.32, p.y), sole = 1.0 - smoothstep(-0.85, -0.02, p.y);
+  vec3 paint = mix(mix(u_color, u_ends.rgb, u_ends.a * tip), u_foot.rgb, u_foot.a * sole);
+  vec3 base = pow(paint, vec3(2.2)), deep = base * base * 0.55 + base * 0.25, tint = mix(vec3(1.0), pow(u_sky, vec3(2.2)), 0.35);
   // Matière : un volume translucide, plus clair là où il est mince.
   float thin = clamp(map(p - n * 0.42) * 2.0 + 0.80, 0.0, 1.0), high = clamp((p.y - 0.2) / 1.5, 0.0, 1.0);
   vec3 key = normalize(vec3(-0.45, 0.75, 0.55));

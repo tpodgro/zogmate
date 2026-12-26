@@ -69,6 +69,9 @@ complémentaires* puis *Exécuter quand même*.
   feu (en 2D si tu préfères). Elle bouge et parle avec la voix, s'emballe quand on
   crie, et ses yeux disent si la personne écoute, a coupé son micro ou son son, ou
   est inactive.
+- **Une garde-robe** : dans le profil, chacun habille sa flamme. Lunettes,
+  chapeaux, parures, objets à tenir, yeux, bouche, mèches et matière. Tout le
+  monde voit la tenue, dans l'application comme dans le navigateur.
 - **Profils** : une image et un petit texte par personne. Un clic sur quelqu'un
   ouvre sa carte, avec son temps de connexion et d'inactivité. Ton pseudo prend
   la couleur de ta flamme, et chaque rôle a son icône.
@@ -190,6 +193,9 @@ complémentaires* puis *Exécuter quand même*.
   Global et dans les canaux que tu peux lire, sans tenir compte des accents. Un
   clic mène au message. En remontant une discussion, les messages plus anciens
   arrivent tout seuls.
+- **Messages privés sauvegardés, ou non** : rien n'est gardé, sauf si vous le
+  choisissez tous les deux, pour 1 jour, 7 jours, 30 jours ou 1 an. Les messages
+  restent sur vos appareils, jamais sur le serveur.
 - **Messages éphémères** : choisis une durée (de quelques secondes à 30 jours), et
   le serveur efface le message et son fichier à l'heure dite.
 - **Contenu sensible** : texte chiffré, image et vidéo floutées, jusqu'à ce qu'on
@@ -218,6 +224,9 @@ complémentaires* puis *Exécuter quand même*.
   canal temporaire en est l'administrateur.
 - **Canal AFK** : en option, les personnes inactives y sont déplacées après le
   délai de ton choix (30 minutes par défaut).
+- **Déconnexion des inactifs** : en option, les personnes inactives depuis le
+  délai de ton choix sont déconnectées du serveur, jamais celles qui partagent
+  leur écran ou regardent un stream.
 - **Règles et modération** : règlement à accepter en entrant, rôles (membre,
   modérateur, administrateur), expulsion, bannissement temporaire ou définitif.
   L'administrateur règle tout depuis l'application : nom, accueil, règlement, mot
@@ -683,8 +692,8 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   reconnexion marchent avec tous les serveurs.
 - La silhouette de chacun et le lieu d'un canal demandent un serveur 0.23 ou plus
   récent pour être vus par les autres.
-- Le visage de chacun demande un serveur 0.24 ou plus récent pour être vu par les
-  autres.
+- Le visage et la tenue de chacun demandent un serveur 0.24 ou plus récent pour être
+  vus par les autres.
 - Couper le son en gardant son micro, et rester entendu de ses spectateurs micro
   coupé, demandent un serveur 0.24 ou plus récent.
 - Le silence pendant un plein écran n'existe que dans l'application Windows :
