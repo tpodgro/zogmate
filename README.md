@@ -43,6 +43,8 @@
 | Ton serveur | Partage d'écran | Depuis un navigateur |
 |---|---|---|
 | ![Ton serveur](assets/screenshots/serveur.webp) | ![Partage d'écran](assets/screenshots/partage-ecran.webp) | ![Version web](assets/screenshots/navigateur.webp) |
+| **Des lieux à choisir** | **Une flamme à ton image** | **Des clips à garder** |
+| ![La plage, l'après-midi](assets/screenshots/lieux.webp) | ![La garde-robe de ta flamme](assets/screenshots/garde-robe.webp) | ![Un clip du partage d'écran](assets/screenshots/clip.webp) |
 
 **Aller à :** [Installer](#installer-windows) · [Toutes les fonctions](#toutes-les-fonctions) · [Héberger un serveur](#héberger-un-serveur) · [Rôles](#rôles) · [Sécurité](#sécurité) · [Compiler](#compiler) · [Limites connues](#état-et-limites-connues)
 
