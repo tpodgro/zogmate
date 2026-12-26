@@ -15,7 +15,10 @@ six nombres par courbe. La couleur « F » est celle de la flamme.
 
 Drapeaux : m, la couche a sa jumelle en miroir ; v, un verre (le Cyclope n'en
 porte qu'un, au milieu) ; b, derrière la flamme ; f, invisible de dos ; u, sous
-le visage ; s, posé au pied, sans suivre le visage ; o, trait fermé.
+le visage ; s, posé au pied, sans suivre le visage ; o, trait fermé ; k, dans le
+dos, donc devant la flamme quand on la voit de dos ; l, une lumière, que le lieu
+n'assombrit pas. Trois font vivre un objet : c, il scintille ; d, il flotte ; a,
+il bat comme une aile.
 
 Ne jamais changer l'ordre d'une liste : le numéro voyage entre les membres. Un
 nouvel accessoire se met à la fin.
@@ -236,6 +239,29 @@ LUNETTES = [
         fill(CREAM, box(130, 254, 18, 14, 4), "v"),
         fill(INK, oval(132, 247, 4.5, 5), "v"), fill(INK, oval(146, 247, 4.5, 5), "v"),
     ]),
+    ("Visière", [
+        fill("#2b2e38", box(46, 214, 34, 62, 12), "m"),
+        fill("#14161f", "M 70 208 C 140 192 260 192 330 208 C 338 212 338 262 328 274 C 290 292 240 288 222 276 C 210 268 190 268 178 276 C 160 288 110 292 72 274 C 62 262 62 212 70 208 Z"),
+        fill("#20e0e6", "M 80 222 C 144 208 256 208 320 222 C 324 230 323 246 318 254 C 256 242 144 242 82 254 C 77 246 76 230 80 222 Z", "l"),
+        fill("#b9fbff", "M 88 228 C 148 216 252 216 312 228 L 312 234 C 252 222 148 222 88 234 Z", "lc"),
+        line("#ff3fa4", 5, "M 88 270 C 120 278 150 276 172 266", "ml"),
+    ]),
+    ("Flammèches", [
+        arm("#8f1f12", 10, 226), bridge("#8f1f12", 11, 238),
+        fill("#8f1f12", "M 138 306 C 96 306 74 276 80 240 C 82 222 78 206 70 192 C 92 196 104 206 108 216 C 112 198 110 182 100 166 C 128 176 142 194 146 212 C 154 202 156 188 152 174 C 178 192 196 222 194 252 C 192 286 170 306 138 306 Z", "mv"),
+        fill("#ff7a1f", "M 138 297 C 104 297 84 272 89 242 C 91 228 90 216 86 206 C 100 212 108 222 112 234 C 120 216 122 200 118 186 C 134 198 140 214 142 230 C 154 220 162 208 164 196 C 180 212 187 232 185 252 C 183 280 164 297 138 297 Z", "mvl"),
+        fill("#ffd34f", "M 138 290 C 114 290 102 274 106 256 C 110 262 116 264 120 262 C 126 250 132 240 142 236 C 144 246 150 250 156 246 C 166 254 172 262 169 272 C 166 284 154 290 138 290 Z", "mvlc"),
+    ]),
+    ("Nébuleuse", [
+        line("#ffe9a8", 7, "M 66 246 L 334 246", "l"),
+        fill("#3a1f86", star(138, 246, 72, 0.62, points=8), "mv"),
+        fill("#7a4bff", star(138, 246, 58, 0.66, points=8), "mvl"),
+        fill("#1a1147", oval(138, 246, 35), "mv"),
+        fill("#ff7ad9", "M 110 252 C 118 226 154 222 166 240 C 150 236 136 242 132 254 C 128 266 116 264 110 252 Z", "mvl", 0.8),
+        fill("#6fe3ff", "M 166 244 C 164 268 134 276 116 266 C 134 264 144 258 146 248 C 150 240 162 238 166 244 Z", "mvl", 0.8),
+        fill(WHITE, star(138, 248, 15, 0.3, points=4), "mvlc"),
+        fill("#ffe9a8", star(74, 190, 13, 0.3, points=4), "mlc"), fill("#ffe9a8", star(196, 204, 10, 0.3, points=4), "lc"),
+    ]),
 ]
 
 # --- Sur la tête : posé vers y = 170 ----------------------------------------------------------
@@ -355,7 +381,74 @@ TETE = [
         fill("#8a5a34", "M 42 142 C 60 152 88 160 122 164 C 170 170 230 170 278 164 C 312 160 340 152 358 142 C 366 140 370 148 366 156 C 344 190 268 198 200 198 C 132 198 56 190 34 156 C 30 148 34 140 42 142 Z"),
         line("#6d4425", 4, "M 46 158 C 90 186 310 186 354 158"),
     ]),
+    ("Viking", [
+        fill("#efe6d2", "M 104 128 C 74 126 46 104 48 48 C 50 38 60 38 64 48 C 70 74 92 86 122 88 Z", "m"),
+        fill("#cbbd9f", "M 104 128 C 74 126 46 104 48 48 C 60 92 84 106 116 108 Z", "m"),
+        fill("#8a92a5", "M 92 172 C 92 100 136 62 200 62 C 264 62 308 100 308 172 C 250 158 150 158 92 172 Z"),
+        fill("#b4bccb", "M 92 172 C 92 100 136 62 200 62 C 168 80 152 116 150 162 C 128 164 108 167 92 172 Z"),
+        fill("#7a4a2b", "M 86 158 C 150 142 250 142 314 158 L 314 184 C 250 168 150 168 86 184 Z"),
+        fill("#7a4a2b", box(188, 62, 24, 96, 6)),
+        *[fill(GOLD, oval(x, y, 6)) for x, y in ((108, 167), (154, 159), (200, 156), (246, 159), (292, 167), (200, 92), (200, 122))],
+    ]),
+    ("Astronaute", [
+        fill("#d5d9e4", box(30, 206, 38, 76, 16), "m"), fill(ORANGE, box(36, 226, 14, 36, 7), "m"),
+        fill("#9fd8ff", "M 200 40 C 306 40 352 122 350 214 C 348 306 290 352 200 352 C 110 352 52 306 50 214 C 48 122 94 40 200 40 Z", "", 0.17),
+        line(CREAM, 15, "M 200 40 C 306 40 352 122 350 214 C 348 306 290 352 200 352 C 110 352 52 306 50 214 C 48 122 94 40 200 40 Z", "o"),
+        line("#b9bfce", 5, "M 60 214 C 62 306 116 342 200 342 C 284 342 338 306 340 214"),
+        fill(WHITE, "M 92 118 C 108 84 136 66 164 60 C 134 86 114 118 104 158 C 92 154 86 134 92 118 Z", "f", 0.5),
+        fill(WHITE, oval(98, 184, 7, 12, 10), "f", 0.45),
+        line("#d5d9e4", 6, "M 292 66 L 316 24"), fill(ORANGE, oval(318, 20, 11), "lc"),
+    ]),
+    ("Licorne", [
+        fill("#ff8fc7", "M 96 190 C 60 150 74 104 118 98 C 100 122 112 146 134 156 Z"), fill("#9f8bff", "M 128 164 C 90 128 104 78 152 74 C 136 100 146 124 168 138 Z"),
+        fill("#8fe3ff", "M 304 190 C 340 150 326 104 282 98 C 300 122 288 146 266 156 Z"), fill("#ffd98a", "M 272 164 C 310 128 296 78 248 74 C 264 100 254 124 232 138 Z"),
+        fill("#f7d774", "M 170 166 L 196 -8 C 198 -16 204 -16 206 -8 L 230 166 C 212 174 188 174 170 166 Z", "l"),
+        fill("#fff3bf", "M 170 166 L 196 -8 C 198 -14 201 -15 202 -12 L 192 171 C 184 170 176 169 170 166 Z", "l"),
+        *[line("#d79a2b", 5, f"M {201-w} {y+9} Q 200 {y+10} {200+w} {y-7}") for y, w in ((140, 25), (106, 20), (72, 15), (40, 10), (12, 6))],
+        fill("#ffc9e6", star(150, 28, 13, 0.3, points=4), "lcd"), fill("#c9f3ff", star(258, 44, 16, 0.3, points=4), "lcd"), fill("#fff2c2", star(240, -6, 9, 0.3, points=4), "lcd"),
+    ]),
+    ("Samouraï", [
+        fill("#7c1220", "M 82 176 C 58 186 44 206 40 232 L 88 222 C 92 208 98 198 106 190 Z", "m"),
+        line("#d99a2b", 4, "M 48 214 C 58 202 74 194 92 190", "m"),
+        fill("#1f222c", "M 88 172 C 88 98 138 66 200 66 C 262 66 312 98 312 172 C 250 154 150 154 88 172 Z"),
+        *[line("#3d4252", 4, f"M {x} 160 Q {x+(200-x)*0.35} 100 200 70") for x in (118, 158, 242, 282)],
+        fill("#b51f31", "M 70 178 C 140 146 260 146 330 178 L 322 194 C 260 168 140 168 78 194 Z"),
+        fill("#b47a18", "M 188 146 C 130 128 96 84 92 14 C 118 66 150 96 192 112 Z", "m"),
+        fill("#ffd15c", "M 188 140 C 138 122 106 84 96 32 C 122 74 152 100 192 114 Z", "m"),
+        fill("#b47a18", oval(200, 130, 27)), fill("#ffd15c", oval(200, 129, 22)), fill("#b51f31", oval(200, 129, 12), "c"),
+    ]),
+    ("Glacier", [
+        fill("#3f86c9", "M 112 126 L 100 60 L 140 106 L 166 34 L 200 98 L 234 34 L 260 106 L 300 60 L 288 126 Z", "b"),
+        fill("#6fc3f5", "M 98 180 L 66 76 L 128 132 L 146 32 L 178 118 L 200 -8 L 222 118 L 254 32 L 272 132 L 334 76 L 302 180 C 240 194 160 194 98 180 Z", "l"),
+        fill("#d6f4ff", "M 98 180 L 66 76 L 116 150 L 118 184 Z", "l"), fill("#d6f4ff", "M 146 32 L 178 118 L 170 170 L 150 168 Z", "l", 0.85),
+        fill("#d6f4ff", "M 200 -8 L 200 188 L 184 176 L 178 118 Z", "l"), fill("#d6f4ff", "M 254 32 L 250 174 L 230 172 L 222 118 Z", "l", 0.7), fill("#d6f4ff", "M 334 76 L 290 166 L 272 132 Z", "l", 0.6),
+        line(WHITE, 5, "M 98 180 C 160 194 240 194 302 180"),
+        fill(WHITE, star(104, 34, 14, 0.3, points=4), "lcd"), fill(WHITE, star(300, 28, 17, 0.3, points=4), "lcd"), fill(WHITE, star(246, -8, 10, 0.3, points=4), "lcd"),
+    ]),
+    ("Soleil", [
+        *[fill("#ff8a1f" if i % 2 else "#ffd34f", move(path("M -13 0 C -10 -34 -2 -50 0 -64 C 2 -50 10 -34 13 0 Z" if i % 2 else "M -16 0 C -14 -44 -3 -70 0 -88 C 3 -70 14 -44 16 0 Z"),
+               -78 + i * 19.5, (0, 0), (200 + 132 * math.sin(math.radians(-78 + i * 19.5)), 186 - 132 * math.cos(math.radians(-78 + i * 19.5)))), "blc" if i % 2 else "bl") for i in range(9)],
+        line("#ffb52e", 15, "M 66 196 C 58 20 342 20 334 196", "bl"), line("#fff2c2", 5, "M 66 196 C 58 20 342 20 334 196", "bl"),
+        fill("#c4801a", "M 104 182 L 98 130 L 142 152 L 200 100 L 258 152 L 302 130 L 296 182 C 240 194 160 194 104 182 Z"),
+        fill("#ffd34f", "M 112 174 L 108 144 L 146 164 L 200 114 L 254 164 L 292 144 L 288 174 C 240 185 160 185 112 174 Z", "l"),
+        fill("#fff6d8", oval(200, 158, 15), "l"), fill("#ff6a1f", oval(200, 158, 9), "lc"),
+    ]),
+    ("Dragon", [
+        fill("#3b1a5e", "M 86 196 C 40 170 6 112 22 36 C 26 26 34 28 36 38 C 46 88 92 104 146 128 Z", "mb"),
+        fill("#7e3fd0", "M 86 196 C 44 164 14 108 28 38 C 34 96 78 130 128 154 Z", "mb"),
+        *[line("#2a1145", 6, d, "mb") for d in ("M 28 104 C 42 106 54 100 62 92", "M 44 138 C 58 136 72 128 80 116", "M 68 168 C 82 162 94 152 102 138")],
+        fill("#ff5a2a", "M 28 60 C 22 50 24 38 30 32 C 38 40 38 54 28 60 Z", "mblc"),
+        fill("#4d2380", "M 92 178 C 112 120 150 92 200 88 C 250 92 288 120 308 178 C 250 158 150 158 92 178 Z"),
+        fill("#7e3fd0", "M 134 164 L 142 94 L 172 130 L 200 48 L 228 130 L 258 94 L 266 164 C 226 156 174 156 134 164 Z"),
+        fill("#a56bf0", "M 200 48 L 200 158 C 176 158 154 160 134 164 L 142 94 L 172 130 Z", "", 0.55),
+        fill("#ffb52e", "M 200 104 C 216 122 216 142 200 156 C 184 142 184 122 200 104 Z", "l"), fill("#fff2c2", "M 200 116 C 207 126 207 138 200 146 C 193 138 193 126 200 116 Z", "lc"),
+    ]),
 ]
+
+def folded(*layers):
+    """Des ailes repliées juste assez pour tenir dans une tuile."""
+    return [[f, c, a, w, [v if i % 2 or v > 100 else 100 - (100 - v) * 0.8 for i, v in enumerate(d)]] for f, c, a, w, d in layers]
+
 
 # --- Parures : le reste du visage et le pied ---------------------------------------------------
 
@@ -389,7 +482,7 @@ PARURE = [
         fill("#f7dcc0", box(287, 285, 24, 23, 4, -24)),
         *[fill("#c98f63", oval(299 + a, 296.5 + b, 2.2)) for a, b in ((-5, -2), (3, -5), (-3, 5), (5, 2))],
     ]),
-    ("Taches de rousseur", [
+    ("Rousseur", [
         *[fill("#8a3c1c", oval(x, y, r), "m", 0.6) for x, y, r in ((82, 288, 5), (98, 296, 5.5), (114, 290, 4.5), (90, 306, 4.5), (108, 309, 5))],
     ]),
     ("Joues roses", [
@@ -405,12 +498,48 @@ PARURE = [
         fill("#b47a18", oval(200, 370, 25), "s"), fill("#ffd15c", oval(200, 369, 21), "s"),
         fill("#b47a18", "M 189 359 L 212 359 L 212 364 L 198 375 L 212 375 L 212 380 L 188 380 L 188 375 L 202 364 L 189 364 Z", "s"),
     ]),
-    ("Collier de fleurs", [
+    ("Hawaï", [
         line("#3f7d4c", 8, "M 80 334 C 122 372 278 372 320 334", "s"),
         *flower(80, 334, 20, "#ffc85c", "#b5542a", 5, "s"), *flower(320, 334, 20, "#ff8fae", GOLD, 15, "s"),
         *flower(116, 353, 22, "#ff6f91", GOLD, 25, "s"), *flower(284, 353, 22, "#ffc85c", "#b5542a", 0, "s"),
         *flower(154, 364, 23, CREAM, GOLD, 40, "s"), *flower(246, 364, 23, CREAM, GOLD, 10, "s"),
         *flower(200, 368, 24, "#ff6f91", GOLD, -18, "s"),
+    ]),
+    ("Cape", [
+        fill("#7c1220", "M 84 268 C 40 300 14 346 8 392 C 60 410 340 410 392 392 C 386 346 360 300 316 268 C 260 300 140 300 84 268 Z", "bska"),
+        fill("#b51f31", "M 84 268 C 50 300 34 346 30 390 C 100 402 300 402 370 390 C 366 346 350 300 316 268 C 260 300 140 300 84 268 Z", "bska"),
+        *[line("#7c1220", 5, f"M {200+(x-200)*0.6} 296 Q {200+(x-200)*0.85} 340 {x} 392", "bska") for x in (90, 160, 240, 310)],
+        line("#ffd15c", 7, "M 10 391 C 60 410 340 410 390 391", "bska"),
+        fill(GOLD, oval(82, 322, 14), "ms"), fill("#b51f31", oval(82, 322, 7), "ms"),
+        line(GOLD, 6, "M 82 324 C 124 366 276 366 318 324", "s"),
+    ]),
+    ("Monarque", folded(
+        fill("#1d2a55", "M 100 280 C 70 200 10 140 -26 158 C -48 176 -30 258 10 284 C -16 296 -14 356 24 370 C 66 380 100 336 108 300 Z", "mbska"),
+        fill("#4f8dff", "M 92 270 C 66 206 14 158 -14 172 C -28 188 -14 246 24 272 C 50 284 76 282 92 270 Z", "mbska"),
+        fill("#b07cff", "M 92 292 C 60 290 14 296 6 322 C 4 346 22 360 40 356 C 68 346 92 320 92 292 Z", "mbska"),
+        fill("#9fe0ff", oval(18, 204, 17, 24, -38), "mbska"), fill("#ffe08a", oval(42, 326, 13, 11), "mbska"),
+        fill(WHITE, oval(-16, 188, 4.5), "mbskac"), fill(WHITE, oval(-16, 232, 4.5), "mbskac"), fill(WHITE, oval(4, 352, 4), "mbskac"))),
+    ("Ailes d'ange", folded(
+        fill("#c9d3ea", "M 112 318 C 70 344 20 336 2 312 C 8 312 14 310 18 308 C -8 298 -26 274 -30 250 C -24 252 -18 252 -12 250 C -34 222 -42 180 -32 142 C -22 128 -10 132 -4 142 C 24 188 80 206 122 236 Z", "mbska"),
+        fill(WHITE, "M 110 304 C 72 324 36 318 22 300 C 28 300 34 298 40 294 C 14 284 -4 264 -12 240 C -4 242 4 240 10 236 C -14 212 -28 176 -22 146 C -18 138 -12 140 -8 146 C 18 196 80 212 118 244 Z", "mbska"),
+        line("#c9d3ea", 5, "M 40 294 C 62 294 84 286 100 272", "mbska"), line("#c9d3ea", 5, "M 10 236 C 40 250 70 252 98 250", "mbska"),
+        line("#ffe9a8", 6, "M -22 146 C 0 200 74 212 118 240", "mbskalc"),
+        fill("#ffe9a8", star(-24, 112, 12, 0.3, points=4), "mbslcd"), fill("#ffe9a8", star(-22, 306, 10, 0.3, points=4), "mbslcd"))),
+    ("Ailes de feu", folded(
+        fill("#2a1145", "M 104 318 C 88 300 70 298 52 312 C 46 286 24 274 -2 282 C 2 250 -14 228 -40 222 C -16 196 -14 150 -36 104 C 20 124 84 178 122 246 Z", "mbska"),
+        fill("#a82438", "M 102 304 C 88 288 70 286 58 292 C 50 270 30 260 10 264 C 10 238 -4 220 -20 214 C -2 190 -2 156 -14 126 C 32 148 82 194 112 250 Z", "mbska"),
+        fill("#ff6a2a", "M 104 286 C 84 252 44 196 -10 132 C 34 156 80 196 112 250 Z", "mbskal", 0.75),
+        *[line("#2a1145", 7, d, "mbska") for d in ("M -36 104 C 14 154 66 206 108 270", "M -40 222 C 6 224 56 240 104 276", "M -2 282 C 36 274 70 276 102 290")],
+        fill("#ffd34f", "M -36 104 C -46 92 -46 76 -38 64 C -26 76 -24 92 -36 104 Z", "mbskalc"),
+        fill("#ff8a3f", oval(-12, 330, 5), "mbslcd"), fill("#ffd34f", oval(18, 346, 4), "mbslcd"), fill("#ff8a3f", oval(-26, 292, 4), "mbslcd"))),
+    ("Anneau astral", [
+        line("#7a4bff", 17, "M 22 306 C 10 262 390 262 378 306", "bsld"), line("#6fe3ff", 5, "M 36 298 C 40 266 360 266 364 298", "bsld"),
+        line("#7a4bff", 17, "M 22 306 C 34 372 366 372 378 306", "sld"), line("#6fe3ff", 5, "M 38 318 C 66 364 334 364 362 318", "sld"),
+        line("#ff7ad9", 4, "M 16 312 C 34 388 366 388 384 312", "sldc"),
+        fill("#ffb86b", oval(28, 318, 21), "sld"), fill("#ffdca8", oval(22, 311, 8, 6, -30), "sld"), line("#fff2dc", 4, "M 0 326 C 16 334 44 326 56 310", "sld"),
+        fill("#8ff0c0", oval(352, 338, 12), "sld"),
+        fill(WHITE, star(124, 366, 13, 0.3, points=4), "slcd"), fill(WHITE, star(268, 364, 10, 0.3, points=4), "slcd"),
+        fill("#ffe9a8", star(384, 268, 11, 0.3, points=4), "slcd"), fill("#ffe9a8", star(8, 262, 9, 0.3, points=4), "slcd"),
     ]),
 ]
 
@@ -488,24 +617,77 @@ OUTILS = [
         fill(RED, "M 345 172 C 306 156 296 116 304 86 C 312 58 334 48 352 50 C 378 52 396 74 394 106 C 392 138 372 164 345 172 Z", "s"),
         fill("#ff8a8a", oval(326, 84, 11, 19, 24), "s", 0.75),
     ]),
+    ("Trident", turned(
+        18, (320, 330),
+        line("#2b5f8a", 11, "M 320 390 L 320 190", "s"), line("#5fa8d8", 4, "M 317 386 L 317 196", "s"),
+        fill("#2f9fb0", "M 276 128 L 288 150 L 286 184 C 290 200 304 204 312 204 L 312 140 L 304 140 L 320 104 L 336 140 L 328 140 L 328 204 C 336 204 350 200 354 184 L 352 150 L 364 128 L 372 188 C 370 216 346 226 320 226 C 294 226 270 216 268 188 Z", "s"),
+        fill("#9ff0ee", "M 276 128 L 281 150 L 278 190 C 282 210 300 218 316 220 C 294 224 272 214 268 188 Z", "s"), fill("#9ff0ee", "M 320 104 L 320 214 L 312 204 L 312 140 L 304 140 Z", "s"),
+        fill("#ffd15c", oval(320, 226, 13), "s"), fill("#ff6f61", oval(320, 226, 7), "slc"))),
+    ("Faux", turned(
+        14, (322, 330),
+        line("#3a2a4a", 12, "M 322 392 L 322 146", "s"), line("#6a5080", 4, "M 319 388 L 319 150", "s"),
+        fill("#59617a", "M 332 134 C 290 112 226 120 188 178 C 226 156 280 154 334 172 Z", "s"), fill("#d3dbec", "M 330 150 C 282 130 228 138 188 178 C 226 156 280 154 332 168 Z", "s"),
+        line("#a9ffcf", 4, "M 190 177 C 226 156 280 154 330 169", "slc"),
+        fill("#3a2a4a", box(308, 130, 30, 46, 8), "s"), fill("#a9ffcf", oval(323, 153, 7), "slc"))),
+    ("Sabre néon", turned(
+        26, (316, 330),
+        line("#1fd17a", 34, "M 316 306 L 316 130", "sl"), line("#8dffc4", 22, "M 316 306 L 316 130", "slc"), line(WHITE, 11, "M 316 306 L 316 130", "sl"),
+        fill("#8a92a5", box(303, 306, 26, 80, 6), "s"), fill("#c9cfdc", box(306, 308, 7, 76, 3), "s"),
+        fill("#2b2e38", box(300, 304, 32, 12, 4), "s"), *[fill("#2b2e38", box(303, y, 26, 6, 2), "s") for y in (340, 352, 364)], fill("#e0365a", oval(316, 328, 5), "slc"))),
+    ("Sceptre", turned(
+        13, (318, 330),
+        line("#8a5a12", 14, "M 318 390 L 318 220", "s"), line("#ffd15c", 7, "M 316 388 L 316 222", "s"),
+        fill(GOLD, oval(318, 390, 12), "s"), fill(GOLD, box(300, 292, 36, 12, 6), "s"),
+        fill("#b47a18", "M 318 232 C 278 226 266 186 280 150 C 284 176 298 194 318 200 C 338 194 352 176 356 150 C 370 186 358 226 318 232 Z", "s"),
+        fill("#ffd15c", "M 318 224 C 288 218 276 192 281 164 C 290 190 302 202 318 208 C 334 202 346 190 355 164 C 360 192 348 218 318 224 Z", "s"),
+        fill("#7a1fd0", "M 318 112 L 346 146 L 318 200 L 290 146 Z", "sl"), fill("#c98bff", "M 318 112 L 318 200 L 290 146 Z", "sl"), fill("#f1dcff", "M 318 112 L 332 146 L 318 150 L 304 146 Z", "slc"),
+        fill("#fff2c2", star(360, 126, 14, 0.3, points=4), "slcd"), fill("#fff2c2", star(270, 112, 11, 0.3, points=4), "slcd"))),
+    ("Galaxie", [
+        fill("#7a4bff", oval(334, 286, 62), "sld", 0.22), fill("#1a1147", oval(334, 286, 48), "sld"),
+        fill("#ff7ad9", "M 294 294 C 300 250 352 238 374 268 C 352 258 330 268 326 286 C 320 310 298 312 294 294 Z", "sld", 0.85),
+        fill("#6fe3ff", "M 374 276 C 372 320 322 334 302 308 C 324 314 340 304 342 288 C 346 268 370 262 374 276 Z", "sld", 0.85),
+        fill("#fff6d8", oval(334, 287, 10), "sldc"),
+        *[fill(WHITE, oval(x, y, r), "sldc") for x, y, r in ((308, 262, 3), (358, 304, 3), (352, 252, 2.5), (314, 322, 2.5), (334, 248, 2))],
+        fill(WHITE, oval(314, 256, 13, 6, -38), "sld", 0.55),
+        line("#ffe9a8", 5, "M 272 304 C 278 326 392 290 394 264", "sld"), fill("#ffe9a8", oval(276, 311, 8), "sld"),
+        fill("#ffe9a8", star(386, 214, 14, 0.3, points=4), "slcd"), fill("#ffe9a8", star(284, 222, 10, 0.3, points=4), "slcd"), fill("#ffe9a8", star(352, 364, 11, 0.3, points=4), "slcd"),
+    ]),
+    ("Dragonnet", [
+        fill("#0f6e5c", "M 336 300 C 350 262 376 242 402 246 C 396 258 398 268 404 276 C 392 278 388 286 390 296 C 376 294 362 304 352 318 Z", "sda"),
+        line("#1fa88a", 13, "M 346 366 C 384 380 400 350 384 332", "sd"), fill("#ffb52e", "M 372 336 L 382 310 L 398 332 Z", "sd"),
+        fill("#1fa88a", "M 298 348 C 296 316 318 304 336 308 C 360 314 368 346 354 370 C 344 386 308 386 300 370 Z", "sd"), fill("#ffe2a0", "M 304 350 C 306 334 322 330 328 342 C 334 358 328 376 316 378 C 306 374 302 364 304 350 Z", "sd"),
+        fill("#0f6e5c", "M 300 258 C 292 244 292 230 298 220 C 308 228 316 240 318 252 Z", "sd"), fill("#0f6e5c", "M 336 250 C 340 236 348 226 360 222 C 362 236 358 250 350 262 Z", "sd"),
+        fill("#27c49f", "M 278 288 C 276 260 298 244 324 244 C 350 244 364 264 360 288 C 356 312 338 322 316 322 C 292 322 280 310 278 288 Z", "sd"),
+        fill(WHITE, oval(302, 280, 13, 15), "sd"), fill(WHITE, oval(336, 280, 13, 15), "sd"), fill(INK, oval(301, 283, 7, 9), "sd"), fill(INK, oval(334, 283, 7, 9), "sd"), fill(WHITE, oval(298, 278, 3), "sd"), fill(WHITE, oval(331, 278, 3), "sd"),
+        line("#0f6e5c", 4, "M 308 306 Q 317 313 328 306", "sd"),
+        fill("#ff6a1f", "M 286 322 C 262 322 246 308 240 290 C 250 296 256 294 258 286 C 272 292 286 304 292 312 Z", "sdlc"), fill("#ffd34f", "M 286 318 C 272 318 262 310 258 300 C 270 302 282 308 288 313 Z", "sdlc"),
+    ]),
 ]
 
 # --- Le catalogue -----------------------------------------------------------------------------
-# Niveau de chaque objet : 0 gratuit, 1 petit, 2 moyen, 3 grand, 4 rare. Les familles sont
-# dans l'ordre où elles voyagent. Yeux, bouches, mèches et matières sont dessinés
-# par `flame.rs` et `lobby.js` ; ce qui existait déjà reste gratuit.
-# Niveau le plus haut que l'atelier propose. À 0, seuls les objets gratuits se
-# choisissent ; les autres restent visibles sur ceux qui les portent.
-NIVEAU_MAX = 4
+# Rareté de chaque objet. Les familles sont dans l'ordre où elles voyagent. Yeux,
+# bouches, mèches et matières sont dessinés par `flame.rs` et `lobby.js` ; ce qui
+# existait avant la garde-robe reste commun.
+RARETES = [
+    ("Commun", "#a5a7b0"),
+    ("Peu commun", "#6cc070"),
+    ("Rare", "#5b9dff"),
+    ("Épique", "#b07cff"),
+    ("Légendaire", "#ffb52e"),
+    ("Mythique", "#ff4f6d"),
+]
+# Rareté la plus haute que l'atelier propose. À 0, seuls les communs se choisissent ;
+# les autres restent visibles sur ceux qui les portent.
+NIVEAU_MAX = 5
 NIVEAUX = {
-    "yeux": [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 2, 1, 2, 1, 1],
-    "bouche": [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1],
-    "lunettes": [0, 1, 2, 0, 2, 2, 4, 2, 3, 2, 3],
-    "tete": [0, 0, 4, 3, 1, 3, 2, 4, 2, 3, 2, 2, 2, 1, 3],
-    "parure": [0, 1, 1, 2, 0, 0, 0, 1, 4, 2],
-    "outil": [0, 1, 0, 2, 1, 1, 3, 3, 4, 2],
+    "yeux": [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 2, 1, 3, 1, 1],
+    "bouche": [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 1],
+    "lunettes": [0, 1, 1, 0, 1, 2, 3, 1, 2, 2, 2, 3, 4, 5],
+    "tete": [0, 0, 3, 2, 1, 2, 1, 3, 1, 2, 1, 1, 1, 1, 2, 2, 3, 4, 4, 4, 5, 5],
+    "parure": [0, 1, 1, 1, 0, 0, 0, 1, 3, 2, 3, 3, 4, 5, 5],
+    "outil": [0, 1, 0, 1, 1, 1, 2, 2, 3, 1, 3, 3, 4, 4, 5, 5],
     "meches": [0, 0, 0, 0, 0],
-    "matiere": [0, 2, 2, 3, 3, 4],
+    "matiere": [0, 1, 2, 2, 2, 3, 3, 4, 4, 5],
 }
 
 
@@ -526,9 +708,10 @@ def tidy(slot, items):
 
 def main():
     all_ = {"lunettes": tidy("lunettes", LUNETTES), "tete": tidy("tete", TETE), "parure": tidy("parure", PARURE), "outil": tidy("outil", OUTILS)}
+    assert all(n < len(RARETES) for items in NIVEAUX.values() for n in items)
     for slot, items in all_.items():
         assert len(items) == len(NIVEAUX[slot]), slot
-    lines = [f'"niveau_max":{NIVEAU_MAX}', f'"niveaux":{json.dumps(NIVEAUX, separators=(",", ":"))}']
+    lines = [f'"niveau_max":{NIVEAU_MAX}', f'"raretes":{json.dumps(RARETES, ensure_ascii=False, separators=(",", ":"))}', f'"niveaux":{json.dumps(NIVEAUX, separators=(",", ":"))}']
     for slot, items in all_.items():
         rows = ",\n".join(json.dumps(i, ensure_ascii=False, separators=(",", ":")) for i in items)
         lines.append(f"{json.dumps(slot)}:[\n{rows}\n]")

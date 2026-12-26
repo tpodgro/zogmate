@@ -28,16 +28,19 @@ pub const MAX_SLOTS: usize = 16;
 #[derive(Deserialize)]
 struct Levels {
     niveau_max: u8,
+    raretes: Vec<(String, String)>,
     niveaux: HashMap<String, Vec<u8>>,
 }
 
-/// Le niveau le plus haut qu'on propose, et celui de chaque objet.
-static LEVELS: LazyLock<(u8, [Vec<u8>; 8])> = LazyLock::new(|| {
+/// La rareté la plus haute qu'on propose, celle de chaque objet, puis le nom et la
+/// couleur de chacune.
+type Rarities = Vec<(String, String)>;
+static LEVELS: LazyLock<(u8, [Vec<u8>; 8], Rarities)> = LazyLock::new(|| {
     let Ok(mut all) = serde_json::from_str::<Levels>(CATALOG) else {
         return Default::default();
     };
     let levels = SLOTS.map(|slot| all.niveaux.remove(slot).unwrap_or_default());
-    (all.niveau_max, levels)
+    (all.niveau_max, levels, all.raretes)
 });
 
 /// Nombre d'objets d'une famille.
@@ -45,11 +48,17 @@ pub fn count(slot: usize) -> u8 {
     LEVELS.1.get(slot).map_or(0, |l| l.len() as u8)
 }
 
-/// Niveau d'un objet : 0 gratuit, 1 petit, 2 moyen, 3 grand, 4 rare. Rien si
-/// l'objet n'est pas au catalogue.
+/// Rareté d'un objet : 0 commun, 1 peu commun, 2 rare, 3 épique, 4 légendaire,
+/// 5 mythique. Rien si l'objet n'est pas au catalogue.
 pub fn level(slot: usize, item: u8) -> Option<u8> {
     let at = usize::from(item).checked_sub(1)?;
     LEVELS.1.get(slot)?.get(at).copied()
+}
+
+/// Nom d'une rareté et sa couleur, en « #rrggbb ».
+pub fn rarity(level: u8) -> Option<(&'static str, &'static str)> {
+    let (name, color) = LEVELS.2.get(usize::from(level))?;
+    Some((name, color))
 }
 
 /// Peut-on choisir cet objet dans l'atelier ?
@@ -73,10 +82,14 @@ mod tests {
     fn the_catalog_is_complete() {
         for (slot, name) in SLOTS.iter().enumerate() {
             assert!(count(slot) > 0, "{name}");
-            assert!((1..=count(slot)).all(|n| level(slot, n).is_some_and(|l| l <= 4)));
+            assert!((1..=count(slot)).all(|n| level(slot, n).and_then(rarity).is_some()));
             assert_eq!((level(slot, 0), level(slot, count(slot) + 1)), (None, None));
         }
         assert_eq!(level(SLOTS.len(), 1), None);
+        // Chaque rareté a au moins un objet à montrer.
+        let any = |l| (0..SLOTS.len()).any(|s| (1..=count(s)).any(|n| level(s, n) == Some(l)));
+        assert!((0..6).all(any));
+        assert_eq!(rarity(6), None);
     }
 
     #[test]
