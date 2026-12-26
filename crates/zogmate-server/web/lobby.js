@@ -593,12 +593,12 @@ function paintShadow(g, x, y, rx, ry, strength) {
 
 // Peint une flamme dont le pied est en (x, y).
 // `light` : ce qui l'éclaire là où elle est ; sans elle, la flamme reste plate.
-function paintFlame(g, x, y, size, { form, now, mood, color, gaze, back, light }) {
+function paintFlame(g, x, y, size, { form, now, mood, color, gaze, back, spin = 0, light }) {
   const shown = clamp(now.life * 9);
   if (!shown) return;
   const { t = 0, shout = 0 } = now, u = size / 400 * (1 + 0.38 * shout), shake = (Math.sin(t * 53) + Math.sin(t * 31) * 0.6) * shout * 7 * u;
   g.save();
-  g.translate(x + shake, y); g.scale(u, u); g.translate(-200, -FLAME_BASE);
+  g.translate(x + shake, y); g.scale(u * Math.max(0.05, Math.cos(spin)), u); g.translate(-200, -FLAME_BASE); // Une flamme plate se retourne comme une carte.
   const open = clamp((now.life - 0.5) * 2.6), parts = (when) => {
     if (open <= 0.02) return;
     g.save(); g.translate(200, 270); g.scale(open, open); g.translate(-200, -270);
@@ -706,7 +706,7 @@ function namePlate(g, box, x, y, name, mood, talking, muzzled, level, t, show) {
 
 // --- La scène ---------------------------------------------------------------------------
 const lobby = {
-  people: new Map(), channel: 0, fire: 0.35, quiet: 0, heard: 0, heardAt: 0, last: 0, stale: true, ground: null, before: null, beforeAt: 0, key: '', spots: new Map(), up: 0, place: 0, grown: 0, size: SCREEN_SIZE, full: 0, whole: false, front: null, look: [0, 0], turn: { at: [0, 0], from: null }, pointer: null, extras: {}, around: {}, wasAround: null, screen: null, tones: null, w: 0, h: 0, drawn: 0,
+  people: new Map(), channel: 0, fire: 0.35, quiet: 0, heard: 0, heardAt: 0, last: 0, stale: true, ground: null, before: null, beforeAt: 0, key: '', spots: new Map(), up: 0, place: 0, grown: 0, size: SCREEN_SIZE, full: 0, whole: false, facing: false, front: null, look: [0, 0], turn: { at: [0, 0], from: null }, pointer: null, extras: {}, around: {}, wasAround: null, screen: null, tones: null, w: 0, h: 0, drawn: 0,
   // Un message écrit dans ce canal passe un instant au-dessus de la flamme.
   say(id, text) {
     const p = this.people.get(id), line = text.split('\n')[0], short = [...line].slice(0, 48).join('');
@@ -915,7 +915,7 @@ function lobbyPeople(dt) {
   for (const c of here) {
     let p = lobby.people.get(c.id);
     if (!p) {
-      p = { seat: found.get(c.id), life: calm ? 1 : 0, level: 0, smooth: 0, spoke: -9e9, near: 0, pose: { ...POSES.calm }, gx: 0, gy: 0, aim: 0, lean: 0, blink: 2 + chance() * 4, shock: 0, cry: { usual: 0.58, held: 0, now: 0 }, at: null, bubble: null };
+      p = { seat: found.get(c.id), life: calm ? 1 : 0, level: 0, smooth: 0, spoke: -9e9, near: 0, pose: { ...POSES.calm }, turn: +lobby.facing, gx: 0, gy: 0, aim: 0, lean: 0, blink: 2 + chance() * 4, shock: 0, cry: { usual: 0.58, held: 0, now: 0 }, at: null, bubble: null };
       lobby.people.set(c.id, p);
     }
     p.gone = false;
@@ -942,13 +942,13 @@ function lobbySpot(u, x, y, w, h) {
   let b = lobby.spots.get(u.id);
   if (!b) {
     b = el('button', 'spot'); b.type = 'button';
-    onPerson(b, u);
+    if (u.id === S.me) b.onclick = () => { lobby.facing = !lobby.facing; }; else onPerson(b, u);
     b.oncontextmenu = (ev) => { ev.preventDefault(); const c = S.clients.get(u.id); if (c && c.id !== S.me) userMenu(c, ev); };
     $('spots').append(b);
     lobby.spots.set(u.id, b);
   }
-  const name = u.id === S.me ? tr('Toi') : u.nickname;
-  if (b.dataset.name !== name) { b.dataset.name = name; b.setAttribute('aria-label', name); }
+  const name = u.id === S.me ? tr('Te retourner') : u.nickname;
+  if (b.dataset.name !== name) { b.dataset.name = name; if (u.id === S.me) b.title = name; b.setAttribute('aria-label', name); }
   const css = `left:${Math.round(x)}px;top:${Math.round(y)}px;width:${Math.round(w)}px;height:${Math.round(h)}px`;
   if (b.dataset.css !== css) { b.dataset.css = css; b.style.cssText = css; }
   b.seen = lobby.drawn;
@@ -1072,13 +1072,22 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
       p.shock = Math.max(0, p.shock - dt * 1.5);
     }
     p.lean = ease(p.lean, lean, 16, dt);
-    const [tx, ty] = looked && !me ? looked : voice && id !== lobby.heard ? voice : [fx, fy], dx = tx - x, dy = ty - (y - size * 0.4), far = Math.hypot(dx, dy) || 1;
+    // Un clic sur ma flamme : un demi-tour, avec un petit saut.
+    let back = false, spin = 0, hop = 0;
+    if (me) {
+      const goal = +lobby.facing, step = calm ? 1 : dt / 0.55;
+      p.turn += clamp(goal - p.turn + step, 0, 2 * step) - step;
+      const k = p.turn * p.turn * (3 - 2 * p.turn);
+      back = k < 0.5; spin = Math.PI * (back ? k : k - 1); hop = Math.sin(k * Math.PI) * size * 0.07;
+      if (Math.abs(spin) < 1e-6) spin = 0;
+    }
+    const [tx, ty] = me && lobby.facing ? [x, y - size * 0.3] : looked && !me ? looked : voice && id !== lobby.heard ? voice : [fx, fy], dx = tx - x, dy = ty - (y - size * 0.4), far = me && lobby.facing ? size : Math.hypot(dx, dy) || 1;
     p.gx = ease(p.gx, dx / far, 7, dt); p.gy = ease(p.gy, dy / far, 7, dt);
     p.aim = ease(p.aim, looked && !me ? 1 : 0, 6, dt);
     p.blink -= dt;
     if (p.blink < -0.15) p.blink = 2.2 + chance() * 4.5;
     const spot = u && !p.gone ? lobbySpot(u, x - size * 0.39, y - size * 0.895, size * 0.78, size * 0.95) : null;
-    const over = spot && !me && spot.matches(':hover');
+    const over = spot && spot.matches(':hover');
     // La lumière du lieu à sa place, et le feu, plus fort la nuit.
     const tone = (lobby.tones && lobby.tones[p.seat]) || [0.6, 0.6, 0.6], mean = Math.max(0.02, 0.3 * tone[0] + 0.55 * tone[1] + 0.15 * tone[2]);
     const hx = fx - x, hy = fy - (y - size * 0.35), gap = Math.hypot(hx, hy) || 1, near = clamp(1 - gap / (view.width * 0.42), 0.35);
@@ -1086,7 +1095,7 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
     // Son ombre, sur le siège, du côté opposé au feu.
     const shade = [x - hx / gap * size * 0.1, y - hy / gap * size * 0.05, size * 0.5, size * 0.15, 0.42 * clamp(p.life)];
     const paint = dimmed(p.color, p.mood);
-    drawn.push({ x, y, size, shade, form: p.form, now: { t, level: calm ? 0 : p.smooth, pose: p.pose, life: p.life, lean: p.lean, shock, shout: calm ? 0 : p.cry.now }, mood: p.mood, color: over ? blend(paint, '#ffffff', 0.12) : paint, light: lamp, gaze: { x: p.gx, y: p.gy, aim: p.aim, blink: p.blink < 0 && !calm }, back: me });
+    drawn.push({ x, y: y - hop, size, shade, form: p.form, now: { t, level: calm ? 0 : p.smooth, pose: p.pose, life: p.life, lean: p.lean, shock, shout: calm ? 0 : p.cry.now }, mood: p.mood, color: over ? blend(paint, '#ffffff', 0.12) : paint, light: lamp, gaze: { x: p.gx, y: p.gy, aim: p.aim, blink: p.blink < 0 && !calm }, back, spin });
     names.push([id, p, x, y, size]);
   }
   if (!fireDone) putFire();

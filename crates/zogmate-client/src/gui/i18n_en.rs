@@ -640,6 +640,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Ce message n'existe plus, ou tu n'y as pas accès.", "This message no longer exists, or you do not have access to it."),
     ("Ce message se trouve sur {}. S'y connecter maintenant ?", "This message is on {}. Connect to it now?"),
     ("Changer de pseudo", "Change nickname"),
+    ("Te retourner", "Turn around"),
     ("Changer l'image", "Change image"),
     ("Choisir une image", "Choose an image"),
     ("Chuchote en ce moment", "Whispering right now"),

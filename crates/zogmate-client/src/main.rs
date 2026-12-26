@@ -3621,22 +3621,11 @@ impl App {
             let size = ((ui.available_width() - 4.0 * gap) / 5.0).min(44.0);
             self.ui_voice_buttons(ui, size, actions);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                if icons::button_with(
-                    ui,
-                    icons::LEAVE,
-                    tr("Quitter le serveur"),
-                    size,
-                    None,
-                    false,
-                )
-                .clicked()
-                {
+                let tip = tr("Quitter le serveur");
+                if round_button(ui, icons::LEAVE, tip, None, size).clicked() {
                     actions.push(Action::Leave);
                 }
-                if icons::button_with(ui, icons::SETTINGS, tr("Réglages"), size, None, false)
-                    .clicked()
-                {
+                if round_button(ui, icons::SETTINGS, tr("Réglages"), None, size).clicked() {
                     actions.push(Action::OpenSettings);
                 }
             });

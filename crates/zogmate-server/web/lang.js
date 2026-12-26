@@ -193,6 +193,7 @@ const EN = new Map([
   ["J'accepte", "I accept"],
   ["Tu as refusé le règlement.", "You declined the rules."],
   ["Changer de pseudo", "Change nickname"],
+  ["Te retourner", "Turn around"],
   ["Ton pseudo", "Your nickname"],
   ["Visible tout de suite par tout le monde. Ton tag #{} ne change pas : tes amis te retrouvent toujours.", "Visible to everyone right away. Your tag #{} does not change: your friends can always find you."],
   ["Enregistrer", "Save"],

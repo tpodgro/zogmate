@@ -84,9 +84,8 @@ impl App {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
                             self.ui_voice_buttons(ui, 44.0, actions);
-                            let red = Some(theme::pal().red);
                             let tip = tr("Quitter le serveur");
-                            if super::round_button(ui, icons::LEAVE, tip, red, 44.0).clicked() {
+                            if super::round_button(ui, icons::LEAVE, tip, None, 44.0).clicked() {
                                 actions.push(Action::Leave);
                             }
                         });

@@ -356,6 +356,8 @@ pub enum Hold {
     Ball,
     /// Posé sur la tête : il tourne d'un bloc.
     Rigid,
+    /// Accroché dans le dos : il ne suit pas le regard, mais s'efface de profil.
+    Back,
     /// Au sol : il ne bouge pas.
     Still,
 }
@@ -509,7 +511,11 @@ pub fn pieces(w: Wearer, when: When, now: Now, gaze: f32, aim: f32) -> Vec<Piece
                     width: l.width,
                     glow: l.has('l'),
                     closed: l.width == 0.0 || l.has('o'),
-                    hold: if fixed { Hold::Still } else { hold },
+                    hold: match fixed {
+                        true if l.has('k') => Hold::Back,
+                        true => Hold::Still,
+                        false => hold,
+                    },
                     points,
                 });
             };

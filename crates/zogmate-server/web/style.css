@@ -125,7 +125,6 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
 /* Une marge autour : la barre se montre avant qu'on la touche. */
 #whole-bar::before { content: ""; position: absolute; inset: -70px -160px -14px; z-index: -1; } #whole-close::before { content: ""; position: absolute; inset: -16px -16px -50px -60px; }
 #app.whole #whole-bar:is(:hover, :focus-within) { opacity: 1; translate: -50% -6px; } #app.whole #whole-close:is(:hover, :focus-visible) { opacity: 1; }
-#whole-quit { color: var(--red); }
 #scene-watch { position: absolute; height: 36px; background: var(--accent); color: var(--on-accent); translate: -50% -50%; }
 #scene-watch:hover { background: #fff; color: #141518; }
 #stage-cards { position: absolute; right: 16px; bottom: 66px; display: grid; gap: 10px; width: min(340px, calc(100% - 32px)); } #stage-cards:empty { display: none; }

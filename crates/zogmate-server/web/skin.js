@@ -113,7 +113,7 @@ function skinParts(form, when, mood, { x = 0, aim = 0 } = {}, { t = 0, level: vo
       const flap = has('a') ? 1 + on * (0.06 * Math.sin(t * 2.6 + form.phase) + 0.06 * level * Math.sin(t * 9)) : 1, hover = has('d') ? on * 6 * Math.sin(t * 1.7 + form.phase) : 0;
       const alpha = has('c') ? l.alpha * (1 - on * 0.35 * (1 + Math.sin(t * 3.1 + l.points[0][0]))) : l.alpha;
       const put = ([p, q]) => ((a, b) => (fixed ? [a, b] : [about[0] + (a - about[0]) * c - (b - about[1]) * s + dx, about[1] + (a - about[0]) * s + (b - about[1]) * c + dy]))(200 + (p - 200) * broad * flap, q + hover);
-      const add = (points) => out.push({ color: l.color, alpha, width: l.width, glow: has('l'), closed: !l.width || has('o'), turn: fixed ? '' : turn, points: points.map(put) });
+      const add = (points) => out.push({ color: l.color, alpha, width: l.width, glow: has('l'), closed: !l.width || has('o'), turn: fixed ? (has('k') ? 'back' : '') : turn, points: points.map(put) });
       add(l.points);
       if (has('m')) add(l.points.map(([a, b]) => [400 - a, b]));
     }

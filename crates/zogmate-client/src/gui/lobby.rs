@@ -434,6 +434,8 @@ struct Person {
     /// Prochain clignement, en secondes.
     blink: f32,
     shock: f32,
+    /// Pour moi : de dos à 0, de face à 1.
+    turn: f32,
     cry: Cry,
     at: Option<[f32; 3]>,
     /// Dernier état connu, pour finir de la dessiner quand elle part.
@@ -544,6 +546,8 @@ pub struct Lobby {
     /// Où l'on regarde, de -1 à 1, et ce qu'on a tourné en faisant glisser.
     look: egui::Vec2,
     dragged: egui::Vec2,
+    /// J'ai cliqué sur ma flamme : elle me fait face.
+    facing: bool,
     channel: Option<ChannelId>,
     people: HashMap<ClientId, Person>,
     scene: Option<Scene>,
@@ -1339,6 +1343,7 @@ impl App {
                 aim: 0.0,
                 lean: 0.0,
                 blink: 2.0 + chance(c.id) * 4.0,
+                turn: if lobby.facing { 1.0 } else { 0.0 },
                 shock: 0.0,
                 cry: Cry::default(),
                 at: None,
@@ -1661,7 +1666,22 @@ impl App {
             let screen = gaze_at.filter(|_| !is_me);
             let other = speaker.filter(|(s, _)| *s != id).map(|(_, at)| at);
             let target = screen.or(other).unwrap_or(hearth);
-            let to = (target - (foot - vec2(0.0, size * 0.4))).normalized();
+            let mut to = (target - (foot - vec2(0.0, size * 0.4))).normalized();
+            // Un demi-tour, avec un petit saut.
+            let (mut back, mut spin, mut hop) = (false, 0.0, 0.0);
+            if is_me {
+                let goal = if lobby.facing { 1.0 } else { 0.0 };
+                let step = if calm { 1.0 } else { dt / 0.55 };
+                p.turn += (goal - p.turn).clamp(-step, step);
+                moving |= p.turn != goal;
+                let k = p.turn * p.turn * (3.0 - 2.0 * p.turn);
+                back = k < 0.5;
+                spin = PI * if back { k } else { k - 1.0 };
+                hop = (k * PI).sin() * size * 0.07;
+                if lobby.facing {
+                    to = vec2(0.0, 0.1);
+                }
+            }
             ease(&mut p.gaze.x, to.x, 7.0, dt);
             ease(&mut p.gaze.y, to.y, 7.0, dt);
             ease(
@@ -1684,7 +1704,7 @@ impl App {
             let r = ui.interact(
                 body,
                 ui.id().with(("flamme", id)),
-                if is_me || p.gone {
+                if p.gone {
                     egui::Sense::hover()
                 } else {
                     egui::Sense::click()
@@ -1693,7 +1713,7 @@ impl App {
             // Seule l'absence éteint une flamme : le visage et l'icône disent
             // déjà qu'un micro est coupé.
             let mut color = flame::dimmed(p.color, p.mood);
-            if r.hovered() && !is_me {
+            if r.hovered() {
                 color = mix(color, Color32::WHITE, 0.12);
             }
             if whispering && !is_me {
@@ -1721,6 +1741,8 @@ impl App {
             let away = -far.normalized() * size * vec2(0.10, 0.05);
             let spread = vec2(0.50, 0.15) * size;
             shadow(&mut mesh, foot + away, spread, 0.42 * p.life.min(1.0));
+            let ground = foot;
+            let foot = foot - vec2(0.0, hop);
             let flame = Flame {
                 form: &p.form,
                 now: Now {
@@ -1740,7 +1762,8 @@ impl App {
                     aim: p.aim,
                     blink: p.blink < 0.0 && !calm,
                 },
-                back: is_me,
+                back,
+                spin,
                 light: Some(light),
             };
             if solid {
@@ -1753,7 +1776,17 @@ impl App {
             } else {
                 flame.mesh(&mut mesh, foot, size, pixel);
             }
-            names.push((id, foot, size));
+            names.push((id, ground, size));
+            if is_me && !p.gone {
+                let tip = tr("Te retourner");
+                r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+                let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+                if r.on_hover_text(tip).clicked() {
+                    lobby.facing = !lobby.facing;
+                    ctx.request_repaint();
+                }
+                continue;
+            }
             let Some(c) = v.clients.get(&id).filter(|_| !is_me && !p.gone) else {
                 continue;
             };

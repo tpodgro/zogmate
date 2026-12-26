@@ -959,6 +959,9 @@ pub struct Flame<'a> {
     pub gaze: Gaze,
     /// De dos : on ne voit pas le visage.
     pub back: bool,
+    /// Pendant un demi-tour, ce qu'il reste à tourner, en radians : jamais plus
+    /// d'un quart de tour, car `back` change au moment où elle est de profil.
+    pub spin: f32,
     /// La lumière du lieu. Sans elle, la flamme est d'une seule couleur.
     pub light: Option<Light>,
 }
@@ -1009,7 +1012,7 @@ impl Flame<'_> {
         let tall = BASE - bones.roof;
         let middle = bones.roof + tall * 0.4917;
         let side = if self.form.mirror { -1.0 } else { 1.0 };
-        let yaw = if self.back { 0.0 } else { turned(self.gaze).0 };
+        let yaw = self.spin + if self.back { 0.0 } else { turned(self.gaze).0 };
         let (sin, cos) = yaw.sin_cos();
         let turn = |[x, y, z]: [f32; 3], w| [x * cos + z * sin, y, z * cos - x * sin, w];
         let count = bones.tips.len().min(5);
@@ -1088,17 +1091,29 @@ impl Flame<'_> {
     /// boule, un chapeau tourne d'un bloc, ce qui est au sol ne bouge pas.
     fn turn(&self, p: Pos2, hold: Hold, roof: f32) -> Pos2 {
         const R: f32 = 150.0;
-        if self.back || hold == Hold::Still {
-            return p;
-        }
         let middle = roof + (BASE - roof) * 0.4917;
-        let (yaw, pitch) = turned(self.gaze);
-        let (x, y) = ((p.x - 200.0) / R, (p.y - middle) / R);
-        let z = match hold {
-            Hold::Rigid => 0.35,
-            _ => (1.0 - x * x - y * y).max(0.05).sqrt(),
+        let (yaw, pitch) = if self.back {
+            (0.0, 0.0)
+        } else {
+            turned(self.gaze)
         };
-        let (x, z) = (x * yaw.cos() + z * yaw.sin(), z * yaw.cos() - x * yaw.sin());
+        let (x, y) = ((p.x - 200.0) / R, (p.y - middle) / R);
+        let (x, z, yaw) = match hold {
+            Hold::Still => return p,
+            Hold::Back => return pos2(200.0 + x * R * self.spin.cos(), p.y),
+            _ if self.back && self.spin == 0.0 => return p,
+            // Un chapeau est rond : de profil, il est à peine plus étroit.
+            Hold::Rigid => (x * (0.75 + 0.25 * self.spin.cos()), 0.35, yaw),
+            Hold::Ball => {
+                let z = (1.0 - x * x - y * y).max(0.05).sqrt();
+                (x, z, yaw + self.spin)
+            }
+        };
+        let (mut x, mut z) = (x * yaw.cos() + z * yaw.sin(), z * yaw.cos() - x * yaw.sin());
+        if z < 0.0 && self.spin != 0.0 {
+            // Passé de l'autre côté : il s'arrête au bord de la boule.
+            (x, z) = (x.hypot(z).copysign(x), 0.0);
+        }
         let y = y * pitch.cos() + z * pitch.sin();
         pos2(200.0 + x * R, middle + y * R)
     }
@@ -1144,7 +1159,9 @@ impl Flame<'_> {
 
     pub fn mesh(&self, mesh: &mut Mesh, at: Pos2, size: f32, pixel: f32) {
         let (at, u) = self.shaken(at, size);
-        let place = |p: Pos2| at + vec2((p.x - 200.0) * u, (p.y - BASE) * u);
+        // Une flamme plate se retourne comme une carte.
+        let thin = self.spin.cos().max(0.05);
+        let place = |p: Pos2| at + vec2((p.x - 200.0) * u * thin, (p.y - BASE) * u);
         let feather = pixel * 0.6;
         // Assez de points pour la taille, pas plus.
         let steps = ((size / pixel / 5.0).sqrt().ceil() as usize).clamp(3, 12);
@@ -1156,7 +1173,7 @@ impl Flame<'_> {
         self.dress(mesh, When::Behind, &flat, u, feather);
         let color = self.color.gamma_multiply(shown);
         let matter = self.form.skin.get(zogmate_proto::skin::MATTER) != 0;
-        let from = |p: Pos2| pos2(200.0 + (p.x - at.x) / u, BASE + (p.y - at.y) / u);
+        let from = |p: Pos2| pos2(200.0 + (p.x - at.x) / (u * thin), BASE + (p.y - at.y) / u);
         let mut points = Vec::new();
         for curve in trace(self.form, self.now) {
             flatten(&curve, steps, &mut points);
@@ -1965,6 +1982,7 @@ mod tests {
                                 blink: step == 7,
                             },
                             back,
+                            spin: 0.0,
                             light: None,
                         };
                         let mut mesh = Mesh::default();
@@ -2000,6 +2018,7 @@ mod tests {
                     color: Color32::WHITE,
                     gaze: Gaze::default(),
                     back: false,
+                    spin: 0.0,
                     light: None,
                 };
                 let mut mesh = Mesh::default();

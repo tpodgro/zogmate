@@ -100,6 +100,7 @@ pub fn paint_flame(
             color,
             gaze: Gaze::default(),
             back: false,
+            spin: 0.0,
             light: None,
         };
         flame.mesh(&mut mesh, at, size, pixel);
