@@ -919,6 +919,9 @@ mod platform {
             if self.size != (self.surface.w, self.surface.h) {
                 self.surface = Surface::new(self.screen_dc, self.size.0, self.size.1)?;
             }
+            // Sans CAPTUREBLT : Windows cacherait le vrai curseur à chaque image,
+            // et il clignoterait chez qui partage. Les fenêtres transparentes
+            // sont là quand même, le bureau étant toujours composé.
             unsafe {
                 if BitBlt(
                     self.surface.dc,
@@ -929,7 +932,7 @@ mod platform {
                     self.screen_dc,
                     self.origin.0,
                     self.origin.1,
-                    SRCCOPY | CAPTUREBLT,
+                    SRCCOPY,
                 ) == 0
                 {
                     bail!("la capture d'écran a échoué");
@@ -1144,6 +1147,57 @@ mod platform {
                 assert!(!front::covers_screen(GetShellWindow()));
                 DestroyWindow(whole);
                 DestroyWindow(part);
+            }
+        }
+
+        /// Les fenêtres transparentes, comme l'overlay, restent dans l'image de
+        /// l'écran sans CAPTUREBLT, qui ferait clignoter le curseur.
+        #[test]
+        fn a_layered_window_is_in_the_screen() {
+            const PINK: [u8; 3] = [200, 30, 250];
+            let class: Vec<u16> = "STATIC".encode_utf16().chain([0]).collect();
+            let (r, _) = monitors()[0];
+            unsafe {
+                let hwnd = CreateWindowExW(
+                    WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                    class.as_ptr(),
+                    std::ptr::null(),
+                    WS_POPUP | WS_VISIBLE,
+                    r.left + 20,
+                    r.top + 20,
+                    100,
+                    100,
+                    null_mut(),
+                    null_mut(),
+                    null_mut(),
+                    std::ptr::null(),
+                );
+                assert!(!hwnd.is_null());
+                assert!(SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA) != 0);
+                UpdateWindow(hwnd);
+                let dc = GetDC(hwnd);
+                let [blue, green, red] = PINK.map(u32::from);
+                let brush = CreateSolidBrush(red | green << 8 | blue << 16);
+                let all = RECT {
+                    left: 0,
+                    top: 0,
+                    right: 100,
+                    bottom: 100,
+                };
+                // Le bureau se recompose à son rythme.
+                let seen = (0..40).any(|_| {
+                    FillRect(dc, &all, brush);
+                    GdiFlush();
+                    std::thread::sleep(Duration::from_millis(50));
+                    // Une capture neuve commence toujours par GDI.
+                    let frame = Native::new(Source::Screen(0)).unwrap().frame().unwrap();
+                    let at = (80 * frame.width as usize + 80) * 4;
+                    frame.bgra[at..at + 3] == PINK
+                });
+                DeleteObject(brush as HGDIOBJ);
+                ReleaseDC(hwnd, dc);
+                DestroyWindow(hwnd);
+                assert!(seen);
             }
         }
 
