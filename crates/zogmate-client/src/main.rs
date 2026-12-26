@@ -38,6 +38,8 @@ mod host;
 mod host_ui;
 #[path = "gui/icons.rs"]
 mod icons;
+#[path = "gui/journey.rs"]
+mod journey;
 #[path = "gui/keep.rs"]
 mod keep;
 #[path = "gui/keys.rs"]
@@ -84,6 +86,8 @@ mod solid;
 mod sparks;
 #[path = "gui/stage.rs"]
 mod stage;
+#[path = "gui/stand.rs"]
+mod stand;
 #[path = "gui/style_bar.rs"]
 mod style_bar;
 #[path = "gui/theme.rs"]
@@ -102,6 +106,8 @@ mod update_ui;
 mod viewer;
 #[path = "gui/welcome.rs"]
 mod welcome;
+#[path = "gui/whole.rs"]
+mod whole;
 
 use eframe::egui::{self, Color32, RichText};
 use form::Btn;
@@ -579,6 +585,8 @@ struct App {
     /// malgré tout.
     narrow: bool,
     narrow_side: bool,
+    /// Le lobby occupe tout l'écran, sans rien autour.
+    whole: bool,
     pending_fingerprint: String,
     // Interface principale
     chat_input: String,
@@ -778,6 +786,7 @@ impl App {
             close_ask: false,
             narrow: false,
             narrow_side: false,
+            whole: false,
             pending_fingerprint: String::new(),
             chat_input: String::new(),
             dialog: Dialog::None,
@@ -2429,7 +2438,7 @@ impl eframe::App for App {
         if self.welcome.is_some() && !desk {
             self.ui_welcome(ctx);
         // Un partage en plein écran occupe toute la fenêtre.
-        } else if !self.ui_stage_fullscreen(ctx) {
+        } else if !self.ui_stage_fullscreen(ctx) && !self.ui_whole(ctx, desk) {
             self.ui_rail(ctx);
             match self.page {
                 // Les réglages prennent la place des canaux et du centre.
@@ -2875,9 +2884,8 @@ impl App {
         }
         let unread = v.unread();
         let open = self.side_open();
-        let tab = self.settings.side_tab;
+        let scene = lobby && !self.stage_open();
         let mut toggle = false;
-        let mut whole = false;
         let mut aside = false;
         let size = egui::vec2(ui.available_width(), 60.0);
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
@@ -2885,53 +2893,37 @@ impl App {
         let icon = if text_only { icons::TAG } else { icons::VOLUME };
         let at = egui::pos2(rect.left() + 28.0, y);
         icons::paint(ui.painter(), icon, at, 24.0, theme::ORANGE);
-        let room = rect.width() - 214.0;
+        let room = rect.width() - if scene { 64.0 } else { 164.0 };
         let left = rect.left() + 50.0;
         let font = theme::title_font(17.0);
         emoji::paint_line(ui, egui::pos2(left, y - 9.0), &name, font, p.strong, room);
         let font = egui::FontId::proportional(13.0);
         emoji::paint_line(ui, egui::pos2(left, y + 11.0), &sub, font, p.dim, room);
         let tools = rect
-            .with_min_x(rect.right() - 154.0)
+            .with_min_x(rect.right() - 104.0)
             .shrink2(egui::vec2(12.0, 8.0));
         let place = egui::Layout::right_to_left(egui::Align::Center);
-        ui.scope_builder(egui::UiBuilder::new().max_rect(tools).layout(place), |ui| {
-            let full = ui.input(|i| i.viewport().fullscreen == Some(true));
-            let (icon, tip) = if full {
-                (icons::FULLSCREEN_EXIT, tr("Quitter le plein écran"))
-            } else {
-                (icons::FULLSCREEN, tr("Plein écran"))
-            };
-            whole = icons::button_with(ui, icon, tip, 40.0, None, full).clicked();
-            let tip = if open {
-                tr("Fermer le panneau")
-            } else {
-                tr("Ouvrir le tchat")
-            };
-            let on = open && (tab == 0 || !text_only);
-            let r = icons::button_with(ui, icons::FORUM, tip, 40.0, None, on);
-            if unread > 0 && !open {
+        let mut row = ui.new_child(egui::UiBuilder::new().max_rect(tools).layout(place));
+        let ui = &mut row;
+        // Sur la scène, le tchat s'ouvre dans son coin ; ouvert, il a sa croix.
+        if !open && !scene {
+            let r = icons::button_with(ui, icons::FORUM, tr("Ouvrir le tchat"), 40.0, None, false);
+            if unread > 0 {
                 let at = r.rect.right_top() + egui::vec2(-7.0, 8.0);
                 rail_badge(ui, at, &unread.min(99).to_string(), p.accent);
             }
-            if !open {
-                tour::mark(ui.ctx(), Spot::Side, r.rect);
-            }
+            tour::mark(ui.ctx(), Spot::Side, r.rect);
             toggle = r.clicked();
-            if !lobby {
-                let tip = tr("Remettre ce tchat dans le panneau et revoir le lobby");
-                aside = icons::button_with(ui, icons::NEXT, tip, 40.0, None, false).clicked();
-            }
-            if whole {
-                let now = egui::ViewportCommand::Fullscreen(!full);
-                ui.ctx().send_viewport_cmd(now);
-            }
-        });
+        }
+        if !lobby {
+            let tip = tr("Remettre ce tchat dans le panneau et revoir le lobby");
+            aside = icons::button_with(ui, icons::NEXT, tip, 40.0, None, false).clicked();
+        }
         if aside {
             self.chat.centered = false;
             self.show_chat();
         } else if toggle {
-            self.set_side_open(!open);
+            self.set_side_open(true);
             self.settings.save();
         }
     }
@@ -3462,6 +3454,50 @@ impl App {
         }
     }
 
+    /// Micro, son et partage d'écran.
+    fn ui_voice_buttons(&self, ui: &mut egui::Ui, size: f32, actions: &mut Vec<Action>) {
+        let p = pal();
+        let Some(v) = &self.view else { return };
+        let muted = self.controls.muted.load(Ordering::Relaxed);
+        let deaf = self.controls.deafened.load(Ordering::Relaxed);
+        let (icon, tip) = if muted {
+            (icons::MIC_OFF, tr("Réactiver le micro"))
+        } else {
+            (icons::MIC, tr("Couper le micro"))
+        };
+        let tip = self.with_shortcut(tip, keys::Act::Mute);
+        let mic = round_button(ui, icon, &tip, muted.then_some(p.red), size);
+        if mic.clicked() {
+            actions.push(Action::ToggleMute);
+        }
+        let (icon, tip) = if deaf {
+            (icons::HEADSET_OFF, tr("Réactiver le son"))
+        } else if self.controls.deaf_mutes.load(Ordering::Relaxed) {
+            (icons::HEADSET, tr("Couper le son (et le micro)"))
+        } else {
+            (icons::HEADSET, tr("Couper le son"))
+        };
+        let tip = self.with_shortcut(tip, keys::Act::Deafen);
+        let sound = round_button(ui, icon, &tip, deaf.then_some(p.red), size);
+        tour::mark(ui.ctx(), Spot::Voice, mic.rect.union(sound.rect));
+        if sound.clicked() {
+            actions.push(Action::ToggleDeaf);
+        }
+        if v.sharing || v.may_in(v.my_channel(), rights::SHARE) {
+            let (icon, tip) = if v.sharing {
+                (icons::SCREEN_STOP, tr("Arrêter le partage d'écran"))
+            } else {
+                (icons::SCREEN, tr("Partager ton écran avec le canal"))
+            };
+            let tip = self.with_shortcut(tip, keys::Act::Share);
+            let r = round_button(ui, icon, &tip, v.sharing.then_some(p.accent), size);
+            tour::mark(ui.ctx(), Spot::Share, r.rect);
+            if r.clicked() {
+                actions.push(Action::ToggleShare);
+            }
+        }
+    }
+
     fn ui_self_bar(&mut self, ui: &mut egui::Ui, me_talking: bool, actions: &mut Vec<Action>) {
         let p = pal();
         let Some(v) = &self.view else { return };
@@ -3583,42 +3619,7 @@ impl App {
             let gap = 6.0;
             ui.spacing_mut().item_spacing.x = gap;
             let size = ((ui.available_width() - 4.0 * gap) / 5.0).min(44.0);
-            let (icon, tip) = if muted {
-                (icons::MIC_OFF, tr("Réactiver le micro"))
-            } else {
-                (icons::MIC, tr("Couper le micro"))
-            };
-            let tip = self.with_shortcut(tip, keys::Act::Mute);
-            let mic = round_button(ui, icon, &tip, muted.then_some(p.red), size);
-            if mic.clicked() {
-                actions.push(Action::ToggleMute);
-            }
-            let (icon, tip) = if deaf {
-                (icons::HEADSET_OFF, tr("Réactiver le son"))
-            } else if self.controls.deaf_mutes.load(Ordering::Relaxed) {
-                (icons::HEADSET, tr("Couper le son (et le micro)"))
-            } else {
-                (icons::HEADSET, tr("Couper le son"))
-            };
-            let tip = self.with_shortcut(tip, keys::Act::Deafen);
-            let sound = round_button(ui, icon, &tip, deaf.then_some(p.red), size);
-            tour::mark(ui.ctx(), Spot::Voice, mic.rect.union(sound.rect));
-            if sound.clicked() {
-                actions.push(Action::ToggleDeaf);
-            }
-            if v.sharing || v.may_in(v.my_channel(), rights::SHARE) {
-                let (icon, tip) = if v.sharing {
-                    (icons::SCREEN_STOP, tr("Arrêter le partage d'écran"))
-                } else {
-                    (icons::SCREEN, tr("Partager ton écran avec le canal"))
-                };
-                let tip = self.with_shortcut(tip, keys::Act::Share);
-                let r = round_button(ui, icon, &tip, v.sharing.then_some(p.accent), size);
-                tour::mark(ui.ctx(), Spot::Share, r.rect);
-                if r.clicked() {
-                    actions.push(Action::ToggleShare);
-                }
-            }
+            self.ui_voice_buttons(ui, size, actions);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 if icons::button_with(

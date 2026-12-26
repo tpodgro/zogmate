@@ -1432,8 +1432,11 @@ pub static EN: &[(&str, &str)] = &[
     ("« {} »", "\"{}\""),
     ("{} personnes", "{} people"),
     ("Toi seulement", "Just you"),
-    ("Quitter le plein écran", "Exit full screen"),
-    ("Fermer le panneau", "Close the panel"),
+    ("Le lobby en plein écran (F11)", "Lobby in full screen (F11)"),
+    (
+        "Tire un coin pour changer la taille, double-clique pour la remettre",
+        "Drag a corner to resize, double-click to reset",
+    ),
     ("Ouvrir le tchat", "Open the chat"),
     ("Membres", "Members"),
     ("Infos du canal", "Channel info"),

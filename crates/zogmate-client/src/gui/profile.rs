@@ -257,6 +257,10 @@ impl App {
         });
     }
 
+    pub(super) fn card_open(&self) -> bool {
+        self.profile.card.is_some()
+    }
+
     /// Ouvre la carte de quelqu'un, ou la referme si c'était la sienne.
     pub(super) fn show_card(&mut self, card: Card) {
         let same = self

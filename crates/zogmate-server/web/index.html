@@ -82,7 +82,6 @@
       <div class="grow clip"><b id="stage-name" class="clip"></b><span id="stage-topic" class="clip"></span></div>
       <button id="btn-members" class="ghost sq" title="Membres et amis"></button>
       <button id="btn-invite" class="ghost sq" title="Inviter des amis"></button>
-      <button id="btn-panel" class="ghost sq" title="Ouvrir le tchat"></button>
     </header>
     <section id="viewer" hidden>
       <div id="viewer-bar" class="viewer-bar" title="Glisse pour déplacer"><span id="viewer-title" class="strong clip"></span><span id="viewer-audience" class="small" hidden></span><button id="viewer-big" class="ghost"></button><button id="viewer-dock" class="ghost"></button><button id="viewer-min" class="ghost" title="Réduire dans une bulle"></button><button id="viewer-close" class="ghost" title="Ne plus regarder ce partage"></button></div>
@@ -98,11 +97,15 @@
         <button id="viewer-full" class="ghost" title="Plein écran"></button>
       </div>
       <div id="viewer-grip" title="Glisse pour agrandir ou réduire"></div>
+      <i class="corner"></i><i class="corner"></i><i class="corner"></i><i class="corner"></i>
     </section>
     <div id="stage">
       <canvas id="scene" aria-hidden="true"></canvas>
       <div id="spots"></div>
       <button type="button" id="scene-place"></button>
+      <div id="scene-tools"><button type="button" id="btn-panel" title="Ouvrir le tchat"></button><button type="button" id="scene-full" title="Le lobby en plein écran"></button></div>
+      <button type="button" id="whole-close" title="Quitter le plein écran (Échap)"></button>
+      <div id="whole-bar" role="toolbar" aria-label="Commandes"><button type="button" class="round" id="whole-quit" title="Quitter le serveur"></button></div>
       <button type="button" id="scene-watch" hidden>Regarder</button>
       <div id="stage-cards"></div>
     </div>

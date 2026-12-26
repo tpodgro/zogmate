@@ -110,14 +110,30 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
 #scene-place { position: absolute; right: 14px; top: 14px; display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 11px 0 10px; background: rgb(20 21 24 / .82); color: #c5c7cf; font-size: 14px; }
 #scene-place b { color: #fff; font-variant-numeric: tabular-nums; } #scene-place .ic:last-child { margin-left: 4px; } #scene-place:hover { background: #2d2e34; color: #fff; } .scene-open #scene-place { background: #2d2e34; } .scene-open #scene-place .ic:last-child { color: #ff8a5c; }
 #stage.band #scene-place { display: none; }
+/* Dans le coin de la scène : le tchat, quand son panneau est fermé, et le plein écran. */
+#scene-tools { position: absolute; right: 14px; bottom: 14px; display: flex; gap: 8px; }
+#scene-tools button, #whole-close { position: relative; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; background: rgb(20 21 24 / .82); color: #c5c7cf; }
+#scene-tools button:hover, #whole-close:hover { background: #2d2e34; color: #fff; }
+#stage.band #scene-full, html.phone #scene-tools, #app:not(.whole) :is(#whole-bar, #whole-close) { display: none; }
+/* Le lobby en plein écran : la scène seule. Les commandes se font discrètes tant qu'on n'en approche pas. */
+#app.whole { grid-template-columns: minmax(0, 1fr) !important; }
+#app.whole :is(#rail, #side, #panel, #stage-head, #scene-tools, #scene-place) { display: none; }
+#whole-close { position: absolute; right: 16px; top: 16px; width: 44px; height: 44px; z-index: 6; }
+#whole-bar { position: absolute; left: 50%; bottom: 14px; z-index: 6; display: flex; gap: 8px; padding: 8px; border-radius: 99px; background: rgb(22 23 27 / .9); translate: -50% 0; }
+#whole-bar, #whole-close { opacity: .6; transition: opacity .18s, translate .18s; }
+#app.whole.quiet :is(#whole-bar, #whole-close) { opacity: .25; }
+/* Une marge autour : la barre se montre avant qu'on la touche. */
+#whole-bar::before { content: ""; position: absolute; inset: -70px -160px -14px; z-index: -1; } #whole-close::before { content: ""; position: absolute; inset: -16px -16px -50px -60px; }
+#app.whole #whole-bar:is(:hover, :focus-within) { opacity: 1; translate: -50% -6px; } #app.whole #whole-close:is(:hover, :focus-visible) { opacity: 1; }
+#whole-quit { color: var(--red); }
 #scene-watch { position: absolute; height: 36px; background: var(--accent); color: var(--on-accent); translate: -50% -50%; }
 #scene-watch:hover { background: #fff; color: #141518; }
-#stage-cards { position: absolute; right: 16px; bottom: 16px; display: grid; gap: 10px; width: min(340px, calc(100% - 32px)); } #stage-cards:empty { display: none; }
+#stage-cards { position: absolute; right: 16px; bottom: 66px; display: grid; gap: 10px; width: min(340px, calc(100% - 32px)); } #stage-cards:empty { display: none; }
 .stage-card { padding: 18px; border-radius: 22px; background: var(--float); box-shadow: var(--shadow-big); } .stage-card b { display: block; font-weight: 700; color: var(--strong); } .stage-card .row { justify-content: flex-end; margin-top: 12px; }
 #panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); }
 #panel-tabs { flex: none; display: flex; align-items: center; gap: 4px; height: 56px; padding: 0 10px; }
 #panel-tabs .sq { width: 42px; height: 38px; }
-#panel .badge, #stage-head .badge { position: absolute; top: -5px; right: -5px; min-width: 19px; padding: 0 6px; border-radius: 99px; background: var(--accent); color: var(--on-accent); font-size: 13px; line-height: 19px; font-weight: 700; }
+#panel .badge, #scene-tools .badge { position: absolute; top: -5px; right: -5px; min-width: 19px; padding: 0 6px; border-radius: 99px; background: var(--accent); color: var(--on-accent); font-size: 13px; line-height: 19px; font-weight: 700; }
 #app:not(.no-people) #panel main, #app.no-people #people { display: none; }
 /* Un canal textuel : son tchat occupe le centre. */
 #app.reading { grid-template-columns: 66px 270px minmax(0, 1fr); }
@@ -315,6 +331,14 @@ label.marks-row { display: flex; flex-direction: row; align-items: center; gap: 
 #viewer.inscene:not(.full):not(:fullscreen) { position: absolute; z-index: 5; flex: none; margin: 0; border-radius: 14px; }
 #viewer.inscene:not(.full):not(:fullscreen) .viewer-bar { position: absolute; z-index: 2; left: 8px; right: 8px; top: 8px; padding: 2px 4px 2px 14px; border-radius: 99px; background: #141518e6; color: #fff; opacity: 0; transition: opacity .22s; cursor: default; }
 #viewer.inscene:hover .viewer-bar, #viewer.inscene:focus-within .viewer-bar { opacity: 1 !important; }
+#viewer-quality { white-space: nowrap; }
+#viewer.inscene:not(.full):not(:fullscreen) { container-type: inline-size; } @container (max-width: 330px) { #viewer-quality, #viewer-audience { display: none; } #viewer-volume { width: 64px; } }
+/* Ses coins se tirent pour changer sa taille. */
+.corner { display: none; }
+#viewer.inscene:not(.full):not(:fullscreen) .corner { position: absolute; z-index: 3; display: block; width: 24px; height: 24px; border: solid #fffd; border-width: 4px 0 0 4px; border-radius: 13px 0 0 0; opacity: 0; transition: opacity .18s, border-color .12s; touch-action: none; cursor: nwse-resize; }
+#viewer.inscene:hover .corner, #viewer.sizing .corner { opacity: 1 !important; } .corner:hover, #viewer.sizing .corner { border-color: var(--accent) !important; }
+#viewer .corner { left: 0; top: 0; }
+#viewer .corner:nth-last-child(3) { left: auto; right: 0; rotate: 90deg; } #viewer .corner:nth-last-child(2) { left: auto; top: auto; right: 0; bottom: 0; rotate: 180deg; } #viewer .corner:nth-last-child(1) { top: auto; bottom: 0; rotate: 270deg; }
 #viewer.loose { position: fixed; z-index: 14; margin: 0; box-shadow: var(--shadow-big); }
 #viewer:not(.loose) #viewer-grip { display: none; } #viewer:not(.loose) .viewer-bar { position: relative; z-index: 1; flex: none; display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 4px 6px 4px 14px; background: var(--rail); cursor: move; touch-action: none; user-select: none; }
 #viewer[hidden] { display: none; }

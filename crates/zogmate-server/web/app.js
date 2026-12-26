@@ -544,6 +544,7 @@ function leave(reason) {
   for (const id of [...peers.keys()]) dropPeer(id);
   closeViewer();
   closeMenu(); closeCard();
+  setWhole(false);
   $('app').hidden = true;
   $('login').hidden = false;
   setNav(true); S.peopleOver = false; letSleep();
@@ -5827,7 +5828,6 @@ function closeViewer() {
   setFull(false);
   $('viewer').hidden = true;
   placeViewer();
-  if (document.fullscreenElement) document.exitFullscreen();
   if (!$('app').hidden) renderTree();
 }
 // À sa place au centre, au-dessus de la bande ; ou dans une fenêtre qu'on
@@ -5886,7 +5886,9 @@ $('btn-aside').onclick = () => { S.centred = false; openPanel('chat'); renderCen
 // Le centre : le lobby, ou le tchat d'un canal textuel.
 function renderCentre() {
   const c = S.channels.get(myChannel()), id = tabChannel(), n = [...S.clients.values()].filter((u) => u.channel === myChannel()).length;
-  $('app').classList.toggle('reading', !phone() && !!id && textOnly(id) && !!S.centred);
+  const reading = !phone() && !!id && textOnly(id) && !!S.centred;
+  if (reading) setWhole(false);
+  $('app').classList.toggle('reading', reading);
   $('btn-centre').hidden = !(id && textOnly(id)) || S.panel !== 'chat';
   $('stage-name').textContent = c ? c.name : '';
   $('stage-topic').textContent = phone() ? S.serverName : (c && c.topic) || tr`${n} personne${n > 1 ? 's' : ''} en vocal`;
@@ -5908,6 +5910,44 @@ function dragViewer(handle, move) {
     };
   });
 }
+// Sur l'écran du lobby, un coin tiré change la taille ; l'écran reste centré.
+lobby.size = clamp(store.get('screenSize', SCREEN_SIZE), SMALLEST, 1);
+function keepSize(size) { lobby.size = clamp(size, SMALLEST, 1); store.set('screenSize', lobby.size); }
+document.querySelectorAll('#viewer .corner').forEach((corner, i) => {
+  corner.title = tr('Tire un coin pour changer la taille, double-clique pour la remettre');
+  corner.style.cursor = i % 2 ? 'nesw-resize' : 'nwse-resize';
+  corner.ondblclick = (e) => { e.stopPropagation(); keepSize(SCREEN_SIZE); };
+  corner.onpointerdown = (e) => {
+    if (e.button !== 0 || !lobby.full) return;
+    e.preventDefault(); e.stopPropagation();
+    const r = $('viewer').getBoundingClientRect(), middle = r.x + r.width / 2, from = Math.abs(e.clientX - middle) - r.width / 2;
+    let moved = false;
+    corner.setPointerCapture(e.pointerId);
+    $('viewer').classList.add('sizing');
+    corner.onpointermove = (m) => { moved ||= Math.abs(m.clientX - e.clientX) > 2; if (moved) lobby.size = clamp((Math.abs(m.clientX - middle) - from) * 2 / lobby.full, SMALLEST, 1); };
+    corner.onpointerup = corner.onpointercancel = () => { corner.onpointermove = corner.onpointerup = corner.onpointercancel = null; $('viewer').classList.remove('sizing'); if (moved) keepSize(lobby.size); };
+  };
+});
+// Le lobby en plein écran : la scène seule, une croix, et mes boutons en bas.
+const WHOLE = ['btn-mic', 'btn-deaf', 'btn-share'];
+let quiet = 0;
+function wakeWhole() { $('app').classList.remove('quiet'); clearTimeout(quiet); quiet = setTimeout(() => $('app').classList.add('quiet'), 3000); }
+function setWhole(on) {
+  if (on === lobby.whole) return;
+  lobby.whole = on;
+  $('app').classList.toggle('whole', on);
+  // Les mêmes boutons changent de place : leur état les suit.
+  const quit = $('whole-quit'), home = document.querySelector('#side .controls'), before = home.querySelector('.grow');
+  for (const id of WHOLE) if (on) quit.before($(id)); else before.before($(id));
+  if (on) { wakeWhole(); document.body.requestFullscreen?.().catch(() => {}); } else if (document.fullscreenElement === document.body) document.exitFullscreen();
+  placeViewer();
+}
+$('scene-full').onclick = () => setWhole(true);
+$('whole-close').onclick = () => setWhole(false);
+$('whole-quit').onclick = () => $('btn-quit').click();
+addEventListener('pointermove', () => { if (lobby.whole) wakeWhole(); });
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) setWhole(false); });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented && lobby.whole && !document.fullscreenElement && $('modal').hidden && $('menu').hidden && $('card').hidden && !isFull()) setWhole(false); });
 dragViewer($('viewer-bar'), (f, dx, dy) => ({ x: f.x + dx, y: f.y + dy }));
 dragViewer($('viewer-grip'), (f, dx, dy) => ({ w: Math.min(f.w + dx, innerWidth - f.x - 4), h: Math.min(f.h + dy, innerHeight - f.y - 4) }));
 addEventListener('resize', placeViewer);
@@ -5920,11 +5960,11 @@ function setFull(on) {
     box.requestFullscreen().then(() => (screen.orientation && screen.orientation.lock ? screen.orientation.lock('landscape') : 0)).catch(() => {});
     return;
   }
-  if (!on && document.fullscreenElement) document.exitFullscreen();
+  if (!on && document.fullscreenElement === box) document.exitFullscreen();
   box.classList.toggle('full', on);
   showFull();
 }
-const isFull = () => !!document.fullscreenElement || $('viewer').classList.contains('full');
+const isFull = () => document.fullscreenElement === $('viewer') || $('viewer').classList.contains('full');
 function showFull() {
   setIcon($('viewer-full'), isFull() ? 'fullscreenExit' : 'fullscreen', 20);
   $('viewer-full').title = isFull() ? tr('Quitter le plein écran') : tr('Plein écran');
@@ -6196,6 +6236,9 @@ setIcon($('btn-people'), 'people', 20);
 setIcon($('btn-chat'), 'forum', 20);
 setIcon($('btn-panel'), 'forum', 20);
 setIcon($('btn-close'), 'close', 18);
+setIcon($('scene-full'), 'fullscreen', 20);
+setIcon($('whole-close'), 'close', 20);
+setIcon($('whole-quit'), 'leave', 22);
 setIcon($('btn-centre'), 'back', 20);
 setIcon($('btn-aside'), 'next', 20);
 setIcon($('btn-tree'), 'volume', 22);

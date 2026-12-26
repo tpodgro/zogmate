@@ -222,6 +222,8 @@ pub struct Settings {
     pub side_tab: u8,
     /// Où se regardent les partages.
     pub stage_place: super::stage::Place,
+    /// Taille de l'écran du lobby, en part de la plus grande possible.
+    pub screen_size: f32,
     /// Le dernier serveur où je suis entré : l'accueil y ramène en un clic.
     pub last_server: String,
     /// La visite guidée a été faite, ou refusée.
@@ -362,6 +364,7 @@ impl Default for Settings {
             sparks_receipt: None,
             backed_up: false,
             stage_place: Default::default(),
+            screen_size: super::stand::SIZE,
             last_server: String::new(),
             toured: false,
             profile_set: false,
