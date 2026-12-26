@@ -9,7 +9,7 @@ use super::icons;
 use super::theme::{self, pal};
 use super::{App, tinted};
 use eframe::egui::{self, Color32, RichText};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use zogmate_proto::{ClientId, ClientMsg, twitch_channel};
 
 #[cfg(windows)]
@@ -45,6 +45,21 @@ pub struct Twitch {
     /// Ma chaîne, en cours de saisie dans les réglages.
     draft: Option<String>,
     wrong: bool,
+}
+
+impl Twitch {
+    /// Le stream où l'on vient de cliquer, dans son lecteur.
+    pub(super) fn clicked(&self) -> Option<ClientId> {
+        let mut players = self.players.iter();
+        players.find_map(|(id, (_, p))| p.clicked().then_some(*id))
+    }
+
+    /// Fait taire les lecteurs dont la tuile n'est pas dans `heard`.
+    pub(super) fn listen(&mut self, heard: &HashSet<ClientId>) {
+        for (id, (_, player)) in &mut self.players {
+            player.listen(heard.contains(&(id | TWITCH)));
+        }
+    }
 }
 
 impl super::ServerView {

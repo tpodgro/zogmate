@@ -140,8 +140,6 @@ pub struct Settings {
     pub stream_voice: bool,
     /// Disposition des partages regardés en même temps.
     pub stage_layout: super::stage::Layout,
-    /// Entendre tous les partages regardés, pas seulement celui qu'on a choisi.
-    pub stage_all_sounds: bool,
     /// Place de la fenêtre des partages : gauche, haut, largeur, hauteur.
     pub stage_rect: Option<[f32; 4]>,
     /// Les partages s'ouvrent dans une fenêtre à part, sur l'écran de son choix.
@@ -323,7 +321,6 @@ impl Default for Settings {
             share_voices: true,
             stream_voice: true,
             stage_layout: Default::default(),
-            stage_all_sounds: false,
             stage_rect: None,
             stage_apart: false,
             stage_glow: true,
@@ -486,7 +483,6 @@ impl Settings {
         s.user_volumes = d.user_volumes;
         s.share_volumes = d.share_volumes;
         s.stage_layout = d.stage_layout;
-        s.stage_all_sounds = d.stage_all_sounds;
         s.stage_rect = d.stage_rect;
         s.stage_apart = d.stage_apart;
         s.stage_window = d.stage_window;
@@ -539,7 +535,6 @@ impl Settings {
         r.user_volumes = self.user_volumes.clone();
         r.share_volumes = self.share_volumes.clone();
         r.stage_layout = self.stage_layout;
-        r.stage_all_sounds = self.stage_all_sounds;
         r.stage_rect = self.stage_rect;
         r.stage_apart = self.stage_apart;
         r.stage_window = self.stage_window;

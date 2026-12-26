@@ -129,9 +129,6 @@ impl App {
         // La webcam d'un partage n'a pas de son : c'est lui qu'on choisit.
         let tile = tile & !CAMERA;
         self.stage.chosen = Some(tile);
-        if !is_twitch(tile) {
-            self.stage.heard = Some(tile);
-        }
     }
 
     /// Regarde cette chaîne, à la place de celle qu'on a choisie ou à côté.
@@ -210,31 +207,29 @@ impl App {
         }
     }
 
-    /// Ce partage se tait, parce qu'on en écoute un autre.
+    /// Ce stream se tait, parce qu'on en écoute un autre.
     pub(super) fn hushed(&self, tile: ClientId) -> bool {
-        let hushed = self.controls.hushed_shares.lock();
-        hushed.is_ok_and(|h| h.contains(&tile))
+        !audible(&self.shares(), self.chosen(), self.stage.all_sounds).contains(&tile)
     }
 
-    /// À chaque image : dit au son quels partages se taisent.
+    /// À chaque image : dit au son quels streams on entend.
     pub(super) fn remote_tick(&mut self) {
-        let mut shares = self.shares();
-        shares.retain(|id| !is_twitch(*id));
-        if self.shares().len() < 2 {
-            self.stage.raised = false;
+        // On a cliqué dans un lecteur Twitch : c'est lui qu'on veut entendre.
+        if let Some(id) = self.twitch.clicked() {
+            self.choose(id | TWITCH);
         }
-        let heard = self.stage.heard.filter(|id| shares.contains(id));
-        self.stage.heard = heard.or(shares.first().copied());
-        let hushed: HashSet<ClientId> = if self.settings.stage_all_sounds {
-            HashSet::new()
-        } else {
-            let heard = self.stage.heard;
-            shares.into_iter().filter(|id| Some(*id) != heard).collect()
-        };
-        if let Ok(mut h) = self.controls.hushed_shares.lock()
-            && *h != hushed
+        let wall = self.shares();
+        if wall.len() < 2 {
+            self.stage.raised = false;
+            // Tous les entendre ne vaut que pour ce multiplex.
+            self.stage.all_sounds = false;
+        }
+        let heard = audible(&wall, self.chosen(), self.stage.all_sounds);
+        self.twitch.listen(&heard);
+        if let Ok(mut h) = self.controls.heard_shares.lock()
+            && *h != heard
         {
-            *h = hushed;
+            *h = heard;
         }
     }
 
@@ -288,8 +283,7 @@ impl App {
             Press::Step(back) => self.step(back),
             Press::Divide(count) => self.divide(count),
             Press::Sounds => {
-                self.settings.stage_all_sounds = !self.settings.stage_all_sounds;
-                self.settings.save();
+                self.stage.all_sounds = !self.stage.all_sounds;
             }
             Press::Whole => {
                 self.stage.whole = !self.stage.whole;
@@ -368,7 +362,7 @@ impl App {
                 if icons::button_with(ui, icon, tip, CHIP, ink, false).clicked() {
                     press = Some(Press::Whole);
                 }
-                let all = self.settings.stage_all_sounds;
+                let all = self.stage.all_sounds;
                 let (icon, tip) = if all {
                     (
                         icons::VOLUME,
@@ -550,6 +544,13 @@ fn split_button(
     r.on_hover_text(tip)
 }
 
+/// Les streams qu'on entend parmi ceux à l'écran : celui qu'on a choisi, ou
+/// tous si on l'a demandé.
+fn audible(wall: &[ClientId], chosen: Option<ClientId>, all: bool) -> HashSet<ClientId> {
+    let heard = wall.iter().copied();
+    heard.filter(|id| all || Some(*id) == chosen).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -586,5 +587,18 @@ mod tests {
         assert_eq!(neighbour(&[1], Some(1), &all, true), Some(4));
         assert_eq!(neighbour(&[1, 2], Some(1), &all, false), Some(3));
         assert_eq!(neighbour(&all, Some(1), &all, false), None);
+    }
+
+    #[test]
+    fn only_the_chosen_stream_is_heard() {
+        let live = 2 | TWITCH;
+        assert_eq!(audible(&[1, live, 3], Some(3), false), HashSet::from([3]));
+        // Un stream Twitch fait taire les partages, et l'inverse.
+        assert_eq!(
+            audible(&[1, live], Some(live), false),
+            HashSet::from([live])
+        );
+        assert_eq!(audible(&[1, live], Some(1), true), HashSet::from([1, live]));
+        assert!(audible(&[], None, false).is_empty());
     }
 }
