@@ -715,6 +715,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Créer un serveur", "Create a server"),
     ("Créer ou ajouter un serveur, ajouter un ami", "Create or add a server, add a friend"),
     ("Son volume, pour toi seulement", "Their volume, for you only"),
+    ("Couper pour toi seulement", "Mute for you only"),
     ("Textuel", "Text"),
     ("Tout le serveur : vu par toutes les personnes connectées", "Whole server: seen by everyone connected"),
     ("Un message ne peut pas être vide : supprime-le plutôt.", "A message cannot be empty: delete it instead."),
