@@ -153,6 +153,8 @@ const EN = new Map([
   ["Les messages sont désactivés dans ce canal", "Messages are turned off in this channel"],
   ["Ton rôle ne permet pas d'écrire dans ce canal", "Your role does not allow writing in this channel"],
   ["Ton rôle ne permet pas d'écrire dans Global", "Your role does not allow writing in Global"],
+  ["Pas connecté à ce serveur : tu pourras lui écrire à son retour", "Not connected to this server: you can write once they are back"],
+  ["{}#{}\nClic : message privé", "{}#{}\nClick: private message"],
   ["Ton rôle ne permet pas d'envoyer de message privé", "Your role does not allow sending private messages"],
   ["Un modérateur t'a rendu muet : personne ne t'entend.", "A moderator muted you: nobody can hear you."],
   ["La voix est désactivée dans ce canal", "Voice is turned off in this channel"],

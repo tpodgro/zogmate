@@ -734,7 +734,10 @@ impl App {
                 .color(if ok { theme::ONLINE } else { pal().dim })
                 .size(13.0),
         );
-        form::note(ui, tr("Pour appeler : accueil, double-clic sur un ami."));
+        form::note(
+            ui,
+            tr("Pour appeler : accueil, le téléphone au bout de la ligne d'un ami."),
+        );
     }
 }
 

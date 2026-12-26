@@ -425,6 +425,18 @@ fn state(mine: u16, theirs: u16, name: &str) -> String {
     }
 }
 
+impl ServerView {
+    /// Numéro de la conversation avec cette personne : le sien si elle est là,
+    /// celui d'une conversation déjà ouverte, ou un numéro libre.
+    fn dm_with(&self, identity: &str) -> Option<ClientId> {
+        let here = self.clients.values().find(|c| c.identity == identity);
+        let open = || self.dms.iter().find(|(_, dm)| dm.identity == identity);
+        here.map(|c| c.id)
+            .or_else(|| open().map(|(id, _)| *id))
+            .or_else(|| (ABSENT..).find(|id| !self.dms.contains_key(id)))
+    }
+}
+
 impl App {
     /// Le serveur a fini de se décrire : je retrouve mes conversations, et je
     /// dis aux personnes présentes ce que je veux garder.
@@ -530,6 +542,36 @@ impl App {
         };
         (id != v.me && !identity.is_empty() && identity != self.my_identity)
             .then_some((identity, name))
+    }
+
+    /// Écrire à un ami depuis la liste d'amis. Absent, sa conversation s'ouvre
+    /// quand même : elle reprendra d'elle-même à son retour.
+    pub(super) fn write_to(&mut self, identity: &str) {
+        let friend = self
+            .settings
+            .friends
+            .iter()
+            .find(|f| f.identity == identity);
+        let Some(name) = friend.map(|f| f.name.clone()) else {
+            return;
+        };
+        // Les messages privés passent par un serveur : sans lui, rien à ouvrir.
+        let served = !self.in_call();
+        let found = self
+            .view
+            .as_ref()
+            .filter(|v| served && v.address != trial::ADDRESS)
+            .and_then(|v| v.dm_with(identity));
+        match found {
+            Some(id) => self.open_dm(id, identity.to_string(), name),
+            None => self.toast(
+                tf!(
+                    "Pour écrire à {}, retrouvez-vous sur un même serveur. Le téléphone, au bout de sa ligne, l'appelle directement.",
+                    name
+                ),
+                false,
+            ),
+        }
     }
 
     /// Supprime un de mes messages, chez moi et chez l'autre.
