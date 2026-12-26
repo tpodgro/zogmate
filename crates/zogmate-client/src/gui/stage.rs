@@ -2154,10 +2154,7 @@ impl App {
             }
             // Garder les derniers instants dans une vidéo.
             if clip {
-                let tip = tf!(
-                    "Clip : garder les {} dernières secondes (clic droit : durée)",
-                    self.settings.clip_seconds
-                );
+                let tip = tr("Créer un clip des 90 dernières secondes");
                 let b = egui::Button::new(glyph(icons::MOVIE))
                     .corner_radius(18)
                     .min_size(egui::Vec2::splat(36.0));

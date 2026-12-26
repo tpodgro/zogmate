@@ -27,15 +27,37 @@ pub struct Asked {
     pub volume: Option<f32>,
 }
 
-fn clock(seconds: f64) -> String {
+pub(super) fn clock(seconds: f64) -> String {
     let s = seconds.max(0.0) as u64;
     format!("{}:{:02}", s / 60, s % 60)
 }
 
 /// L'oreille juge le niveau par paliers : sans cette courbe, presque tout se
 /// jouerait dans les premiers pour cent du curseur.
-fn gain(volume: f32) -> f32 {
+pub(super) fn gain(volume: f32) -> f32 {
     volume * volume
+}
+
+/// Envoie la dernière image du lecteur à la carte graphique, si elle est nouvelle.
+pub(super) fn upload(
+    ctx: &egui::Context,
+    player: &Player,
+    texture: &mut Option<(u64, egui::TextureHandle)>,
+) {
+    let Some(frame) = player.frame() else { return };
+    if texture.as_ref().is_some_and(|(s, _)| *s == frame.serial) {
+        return;
+    }
+    let size = [frame.width, frame.height];
+    let image = egui::ColorImage::from_rgba_unmultiplied(size, &frame.rgba);
+    let look = egui::TextureOptions::LINEAR;
+    match texture {
+        Some((serial, tex)) => {
+            tex.set(image, look);
+            *serial = frame.serial;
+        }
+        None => *texture = Some((frame.serial, ctx.load_texture("video", image, look))),
+    }
 }
 
 impl VideoUi {
@@ -69,27 +91,7 @@ impl VideoUi {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) -> Asked {
-        if let Some(frame) = self.player.frame()
-            && self
-                .texture
-                .as_ref()
-                .is_none_or(|(serial, _)| *serial != frame.serial)
-        {
-            let image =
-                egui::ColorImage::from_rgba_unmultiplied([frame.width, frame.height], &frame.rgba);
-            match &mut self.texture {
-                Some((serial, tex)) => {
-                    tex.set(image, egui::TextureOptions::LINEAR);
-                    *serial = frame.serial;
-                }
-                None => {
-                    let tex = ui
-                        .ctx()
-                        .load_texture("video", image, egui::TextureOptions::LINEAR);
-                    self.texture = Some((frame.serial, tex));
-                }
-            }
-        }
+        upload(ui.ctx(), &self.player, &mut self.texture);
         let status = self.player.status();
         let ratio = self
             .texture

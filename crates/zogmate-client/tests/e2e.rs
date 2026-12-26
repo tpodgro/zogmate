@@ -4313,16 +4313,12 @@ fn clips_keep_the_last_moments_of_a_share() {
     });
     bob.s.send(Command::Watch(alice.me));
 
-    // (durée, images complètes, trames de son)
-    let clip = |name: &str| {
+    // Les `last` dernières secondes : (durée, images complètes, trames de son).
+    let clip = |name: &str, last: f64| {
         let path = srv.dir.join("clips").join(name);
-        bob.s
-            .controls
-            .clips
-            .cut(alice.me)
-            .unwrap()
-            .save(&path)
-            .unwrap();
+        let all = bob.s.controls.clips.cut(alice.me).unwrap();
+        let long = all.seconds();
+        all.trim(long - last, long).save(&path).unwrap();
         let file = std::fs::File::open(&path).unwrap();
         let size = file.metadata().unwrap().len();
         let mut file = mp4::Mp4Reader::read_header(std::io::BufReader::new(file), size).unwrap();
@@ -4338,7 +4334,7 @@ fn clips_keep_the_last_moments_of_a_share() {
     let start = Instant::now();
     std::thread::sleep(Duration::from_secs(10));
     let (long, sound) = loop {
-        let (long, keys, sound) = clip("voix.mp4");
+        let (long, keys, sound) = clip("voix.mp4", 90.0);
         if keys >= 2 {
             break (long, sound);
         }
@@ -4349,15 +4345,15 @@ fn clips_keep_the_last_moments_of_a_share() {
     let waited = start.elapsed().as_secs_f64();
     assert!((8.0..waited + 1.0).contains(&long), "{long} s");
     assert!(sound as f64 > long * 40.0, "{sound} trames de son");
-    bob.s.controls.clips.set_length(5);
 
     // Alice ne parle plus qu'à Bob : le clip suivant est muet.
     alice.s.controls.whisper.want(bob.me);
     session::whisper(&alice.s.controls, &alice.s.sender(), Some(bob.me));
-    std::thread::sleep(Duration::from_secs(12));
+    std::thread::sleep(Duration::from_secs(8));
     let heard = bob.s.controls.whispers_in.lock().unwrap().clone();
     assert!(heard.contains_key(&alice.me), "Bob entend le chuchotement");
-    let (_, _, sound) = clip("chuchote.mp4");
+    let (long, _, sound) = clip("chuchote.mp4", 5.0);
+    assert!((4.8..5.2).contains(&long), "{long} s");
     assert_eq!(sound, 0, "le chuchotement est dans le clip");
 
     bob.s.send(Command::Unwatch(alice.me));

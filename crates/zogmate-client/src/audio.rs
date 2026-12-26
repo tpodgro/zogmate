@@ -1384,6 +1384,7 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
                 .lock()
                 .map(|v| v.clone())
                 .unwrap_or_default();
+            let hushed = controls.clips.hushed();
             let even = controls.even_voices.load(Ordering::Relaxed);
             let mut sp = speakers.lock().unwrap();
             // Gardé longtemps : on n'a pas à réapprendre le volume de quelqu'un
@@ -1396,7 +1397,8 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
                 };
                 let of_share = |id| share_volumes.get(id).copied().unwrap_or(1.0);
                 let (bus, vol) = if *share {
-                    (&mut mix[..], of_share(id) * SHARE_LEVEL)
+                    let on = if hushed == Some(*id) { 0.0 } else { 1.0 };
+                    (&mut mix[..], of_share(id) * SHARE_LEVEL * on)
                 } else {
                     s.level.process(one, even);
                     let own = volumes.get(id).copied().unwrap_or(1.0);

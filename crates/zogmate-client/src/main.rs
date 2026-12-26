@@ -719,7 +719,6 @@ impl App {
             settings.save();
         }
         let controls = Controls::new(settings.mode, settings.vad_db, settings.volume);
-        controls.clips.set_length(settings.clip_seconds);
         controls.set_sfx_volume(if settings.sounds {
             settings.sound_volume
         } else {
