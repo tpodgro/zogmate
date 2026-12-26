@@ -978,7 +978,6 @@ pub static EN: &[(&str, &str)] = &[
     ("Couleur du texte", "Text color"),
     ("Couleur de fond", "Background color"),
     ("Aucune", "None"),
-    ("Copié", "Copied"),
     ("Afficher les {} lignes", "Show all {} lines"),
     ("Réduire", "Collapse"),
     ("Enregistrer l'image", "Save image"),
