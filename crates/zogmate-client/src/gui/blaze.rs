@@ -370,6 +370,70 @@ pub fn drop(painter: &Painter, center: Pos2, radius: f32, tip: Vec2, color: Colo
     painter.add(mesh);
 }
 
+/// Une flamme à deux langues, autour d'un corps de rayon 1 : sept courbes, chacune
+/// par ses deux poignées et sa fin. La première part du bas.
+const FLAME: [[(f32, f32); 3]; 7] = [
+    [(0.58, 1.0), (0.98, 0.6), (0.98, 0.08)],
+    [(0.98, -0.3), (0.86, -0.56), (0.66, -0.84)],
+    [(0.62, -0.66), (0.52, -0.54), (0.34, -0.5)],
+    [(0.36, -0.92), (0.1, -1.3), (-0.3, -1.5)],
+    [(-0.2, -1.08), (-0.52, -0.82), (-0.74, -0.5)],
+    [(-0.9, -0.27), (-0.98, -0.12), (-0.98, 0.1)],
+    [(-0.98, 0.6), (-0.58, 1.0), (0.0, 1.0)],
+];
+/// Le même tracé, refermé en rond : `FLAME` en sort point par point.
+const EMBER: [[(f32, f32); 3]; 7] = [
+    [(0.521, 1.0), (0.954, 0.6), (0.997, 0.081)],
+    [(1.024, -0.253), (0.882, -0.579), (0.618, -0.786)],
+    [(0.6, -0.8), (0.581, -0.814), (0.562, -0.827)],
+    [(0.34, -0.978), (0.067, -1.033), (-0.196, -0.981)],
+    [(-0.454, -0.929), (-0.681, -0.778), (-0.829, -0.56)],
+    [(-0.96, -0.366), (-1.019, -0.132), (-0.995, 0.102)],
+    [(-0.943, 0.612), (-0.513, 1.0), (0.0, 1.0)],
+];
+
+/// Une braise ronde (`k` à 0) qui devient flamme (à 1). `lean` penche ce qui dépasse
+/// du corps.
+pub fn flame(painter: &Painter, center: Pos2, radius: f32, k: f32, lean: f32, color: Color32) {
+    const N: usize = 10;
+    let place = |curve: usize, i: usize| {
+        let (x, y) = EMBER[curve][i];
+        let (to_x, to_y) = FLAME[curve][i];
+        let (x, y) = (x + (to_x - x) * k, y + (to_y - y) * k);
+        vec2(x - lean * (-y).max(0.0), y) * radius
+    };
+    let mut points = Vec::with_capacity(7 * N);
+    for curve in 0..7 {
+        let start = place((curve + 6) % 7, 2);
+        let [a, b, end] = [0, 1, 2].map(|i| place(curve, i));
+        for i in 0..N {
+            let t = i as f32 / N as f32;
+            let u = 1.0 - t;
+            points.push(
+                start * (u * u * u)
+                    + a * (3.0 * u * u * t)
+                    + b * (3.0 * u * t * t)
+                    + end * (t * t * t),
+            );
+        }
+    }
+    let soft = 0.5 / painter.ctx().pixels_per_point();
+    let count = points.len();
+    let mut mesh = Mesh::default();
+    mesh.colored_vertex(center, color);
+    for (i, p) in points.iter().enumerate() {
+        let along = points[(i + 1) % count] - points[(i + count - 1) % count];
+        let out = -along.normalized().rot90() * soft;
+        mesh.colored_vertex(center + *p - out, color);
+        mesh.colored_vertex(center + *p + out, Color32::TRANSPARENT);
+        let (here, next) = (1 + 2 * i as u32, 1 + 2 * ((i + 1) % count) as u32);
+        mesh.add_triangle(0, here, next);
+        mesh.add_triangle(here, here + 1, next);
+        mesh.add_triangle(here + 1, next + 1, next);
+    }
+    painter.add(mesh);
+}
+
 /// Le tour d'un rectangle arrondi, point par point, à partir du coin haut gauche.
 fn outline(rect: Rect, radius: f32) -> Vec<Pos2> {
     let radius = radius.min(rect.size().min_elem() / 2.0);

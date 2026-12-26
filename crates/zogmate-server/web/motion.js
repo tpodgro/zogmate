@@ -240,20 +240,19 @@ function droplet(x, y, radius, tx, ty) {
   return 'M' + points.join('L') + 'Z';
 }
 
-// La poignée d'un interrupteur devient une flamme le temps de sa course.
+// La braise d'un interrupteur prend feu dans style.css ; en chemin, sa pointe traîne
+// derrière elle.
 document.addEventListener('change', (e) => {
   const s = e.target;
   if (!s.matches('input.switch') || still()) return;
-  const on = s.checked, frames = [];
-  for (let i = 0; i <= STEPS; i++) {
-    const t = i / STEPS, k = on ? t : 1 - t, burn = Math.sin(Math.PI * t) ** 0.8;
-    // Freine à l'arrivée ; la pointe traîne derrière.
-    const x = 22 * (on ? 1 - (1 - t) ** 3 : (1 - t) ** 3);
-    frames.push({ transform: `translateX(${x}px)`, backgroundColor: `color-mix(in srgb, #ff502b ${Math.round(k * 100)}%, var(--dim))`, borderRadius: 0, boxShadow: `0 0 0 12px color-mix(in srgb, #ff502b ${Math.round(k * 100)}%, var(--dim))`,
-      clipPath: `path("${droplet(11.5, 11.5, 11.5, (on ? -9 : 9) * burn, -5 * burn)}")` });
+  const on = s.checked, back = on ? -0.45 : 0.45, look = getComputedStyle(s);
+  const lean = (path) => path.replace(/(-?[\d.]+) (-?[\d.]+)/g, (_, x, y) => `${(+x + back * Math.max(0, 18 - y)).toFixed(1)} ${y}`);
+  for (const [pseudoElement, off, burning] of [['::before', '--ember', '--flame'], ['::after', '--spark', '--heart']]) {
+    const [cold, hot] = [off, burning].map((name) => look.getPropertyValue(name).trim());
+    // Le cœur prend en dernier, et s'éteint en premier.
+    const small = pseudoElement === '::after' ? cold : lean(hot);
+    s.animate([{ clipPath: on ? cold : hot }, { offset: 0.45, clipPath: small, easing: SPRING }, { clipPath: on ? hot : cold }], { duration: SLIDE, pseudoElement });
   }
-  s.animate(frames, { duration: SLIDE, pseudoElement: '::before' });
-  s.animate(frames.map(({ transform }) => ({ transform })), { duration: SLIDE, pseudoElement: '::after' });
 });
 
 // Un compteur : il naît, puis gonfle à chaque nouvelle valeur.

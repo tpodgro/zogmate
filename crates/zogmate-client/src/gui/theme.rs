@@ -238,9 +238,12 @@ pub fn title(text: impl Into<String>) -> RichText {
         .color(pal().dim)
 }
 
+/// Le cœur d'une flamme.
+pub const HEART: Color32 = Color32::from_rgb(0xff, 0xb4, 0x5c);
+
 /// L'orange qui a pris feu : le survol du bouton principal.
 pub fn blaze() -> Color32 {
-    mix(ORANGE, Color32::from_rgb(0xff, 0xb4, 0x5c), 0.42)
+    mix(ORANGE, HEART, 0.42)
 }
 
 /// Texte appuyé.

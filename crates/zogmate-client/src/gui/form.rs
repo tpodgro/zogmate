@@ -887,8 +887,8 @@ pub fn row_from<R>(
     control(&mut ui)
 }
 
-/// Un interrupteur : une petite flamme qui dort à gauche, les yeux fermés, et se
-/// réveille à droite. Toute la ligne qui le porte répond au clic : voir [`toggle`].
+/// Un interrupteur : une braise éteinte, ronde, à gauche ; elle prend feu en passant
+/// à droite. Toute la ligne qui le porte répond au clic : voir [`toggle`].
 pub fn switch(ui: &mut egui::Ui, on: bool) {
     let p = pal();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(52.0, 30.0), egui::Sense::hover());
@@ -906,28 +906,19 @@ pub fn switch(ui: &mut egui::Ui, on: bool) {
     painter.rect_filled(rect, r, faded(rest));
     blaze::across(painter, rect, r, t, faded(awake));
     let x = egui::lerp(rect.left() + r..=rect.right() - r, t);
-    let at = egui::pos2(x, rect.center().y);
-    // La lueur qu'elle répand une fois réveillée.
-    let glow = theme::ORANGE.gamma_multiply(0.28 * t);
-    painter.circle_filled(at, r, faded(glow));
+    // Allumée, elle descend un peu : sa pointe a besoin de place.
+    let at = egui::pos2(x, rect.center().y + 2.6 * t);
     let asleep = theme::mix(p.dim, p.strong, 0.25);
     let body = theme::mix(asleep, theme::ORANGE, t);
-    // En chemin, une mèche traîne derrière elle ; arrivée, elle se range.
-    let run = (t * std::f32::consts::PI).sin();
+    // En chemin, sa pointe traîne derrière elle.
     let side = if on { -1.0 } else { 1.0 };
-    let tip = egui::vec2(side * 9.0, -4.0) * run;
-    blaze::drop(painter, at, r - 3.5, tip, faded(body));
-    // Un trait quand elle dort, un œil rond quand elle veille.
-    let ink = if t > 0.5 || p.dark {
-        theme::INK
-    } else {
-        p.chat
-    };
-    let size = egui::vec2(egui::lerp(4.6..=3.4, t), egui::lerp(1.6..=6.4, t));
-    for side in [-1.0, 1.0] {
-        let eye = at + egui::vec2(side * 3.6, egui::lerp(1.5..=-0.5, t));
-        let eye = egui::Rect::from_center_size(eye, size);
-        painter.rect_filled(eye, size.min_elem() / 2.0, faded(ink));
+    let lean = side * 0.55 * (t * std::f32::consts::PI).sin();
+    blaze::flame(painter, at, egui::lerp(9.5..=9.2, t), t, lean, faded(body));
+    // Le cœur, plus clair, prend en dernier.
+    let heart = ((t - 0.35) / 0.65).max(0.0);
+    if heart > 0.0 {
+        let at = at + egui::vec2(0.2, 3.0);
+        blaze::flame(painter, at, 4.7 * heart, t, lean, faded(theme::HEART));
     }
 }
 
