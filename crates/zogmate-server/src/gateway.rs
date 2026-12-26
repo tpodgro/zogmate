@@ -828,6 +828,15 @@ impl Gateway {
             )
             .await;
         }
+        // Une seule taille, et un corps seulement pour un envoi.
+        let lengths = head
+            .headers
+            .iter()
+            .filter(|(n, _)| n.eq_ignore_ascii_case("content-length"))
+            .count();
+        if lengths > 1 || (head.method != "POST" && length > 0) {
+            return respond_json(&mut down, "400 Bad Request", false, "requête invalide").await;
+        }
 
         // Requête vers le serveur : mêmes en-têtes utiles, chemin d'origine.
         let mut request = format!("{} /{action}", head.method);
@@ -840,7 +849,6 @@ impl Gateway {
             let keep = matches!(
                 name.to_ascii_lowercase().as_str(),
                 "content-type"
-                    | "content-length"
                     | "range"
                     | "sec-websocket-key"
                     | "sec-websocket-version"
@@ -850,6 +858,10 @@ impl Gateway {
             if keep {
                 request.push_str(&format!("{name}: {value}\r\n"));
             }
+        }
+        // La taille lue plus haut.
+        if head.method == "POST" {
+            request.push_str(&format!("Content-Length: {length}\r\n"));
         }
         // L'adresse du visiteur, que le serveur ne voit pas lui-même. Celle que
         // le visiteur aurait écrite dans cet en-tête n'est pas reprise.

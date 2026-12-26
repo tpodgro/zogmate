@@ -279,6 +279,10 @@ impl ServerView {
             ChatTab::Dm(id) if id != self.me && !self.may(rights::PRIVATE) => {
                 Some(tr("Ton rôle ne permet pas d'envoyer de message privé"))
             }
+            // Le serveur ne garde rien pour les absents : le message serait perdu.
+            ChatTab::Dm(id) if !self.clients.contains_key(&id) => Some(tr(
+                "Pas connecté à ce serveur : tu pourras lui écrire à son retour",
+            )),
             _ => None,
         }
     }

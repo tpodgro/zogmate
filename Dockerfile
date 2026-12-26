@@ -6,10 +6,15 @@ RUN apk add --no-cache musl-dev
 WORKDIR /src
 COPY . .
 RUN cargo build --release -p zogmate-server
+# Dossier de données appartenant au compte non-root de l'image finale.
+RUN mkdir -p /data && chown 10001:10001 /data
 
 FROM scratch
 COPY --from=build /src/target/release/zogmate-server /zogmate-server
+COPY --from=build --chown=10001:10001 /data /data
 WORKDIR /data
 VOLUME /data
+# Ne tourne pas en root : le serveur n'a besoin d'aucun privilège (port > 1024).
+USER 10001:10001
 EXPOSE 9987/udp 9987/tcp
 ENTRYPOINT ["/zogmate-server", "--no-upnp"]

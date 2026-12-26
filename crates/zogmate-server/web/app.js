@@ -115,16 +115,7 @@ const S = {
   // et ce que je bloque : identité -> { name, pokes, whispers }.
   looks: null, roleIcons: new Map(), look: Object.assign({ set: false, name: null, badge: null, mark: '' }, store.get('look', {})), blocked: store.get('blocked', {}),
 };
-// Le premier calibrage pouvait se tromper de beaucoup : on l'oublie, et le nouveau est proposé.
-if (S.settings.micGain && !(S.settings.micMethod >= 2)) Object.assign(S.settings, { micGain: 0, threshold: -45 });
 if (S.settings.micMethod !== 3) S.settings.micChecked = false; // le réglage en direct est proposé à tous, une fois
-
-// Les voix sont maintenant toutes au même volume : ceux réglés à la main pour
-// compenser les fausseraient. Les personnes rendues muettes le restent.
-if (!store.get('volumesReset', false)) {
-  for (const [id, v] of Object.entries(S.userVolume)) if (v) delete S.userVolume[id];
-  store.set('userVolume', S.userVolume); store.set('volumesReset', true);
-}
 
 // --- Icônes (tracés vectoriels : même rendu sur tous les systèmes) -----------
 const ICONS = {
@@ -667,6 +658,8 @@ function closedWhy() {
   if (id && !mayIn(id, R.WRITE)) return tr("Ton rôle ne permet pas d'écrire dans ce canal");
   if (S.tab === 's' && !may(R.GLOBAL)) return tr("Ton rôle ne permet pas d'écrire dans Global");
   if (S.tab[0] === 'd' && !may(R.PRIVATE)) return tr("Ton rôle ne permet pas d'envoyer de message privé");
+  // Le serveur ne garde rien pour les absents : le message serait perdu.
+  if (S.tab[0] === 'd' && !S.clients.has(+S.tab.slice(1))) return tr('Pas connecté à ce serveur : tu pourras lui écrire à son retour');
   return '';
 }
 const tabClosed = () => !!closedWhy();
@@ -2083,7 +2076,8 @@ function renderPeople() {
     if (here.length) list.append(el('div', 'section', tr`EN LIGNE ICI · ${here.length}`));
     for (const { identity, c } of here) {
       const r3 = personRow(c.nickname, channelName(c.channel), true, true, identity);
-      onPerson(r3, c);
+      r3.title = tr`${c.nickname}#${tagOf(identity)}\nClic : message privé`;
+      onFriend(r3, identity, c.nickname);
       r3.oncontextmenu = (ev) => {
         ev.preventDefault();
         openMenu(ev, (m) => {
@@ -2099,10 +2093,11 @@ function renderPeople() {
     if (away.length) list.append(el('div', 'section', tr`AILLEURS OU HORS LIGNE · ${away.length}`));
     for (const { identity, f } of away) {
       const r4 = personRow(f.name, f.seen ? tr`vu ici · ${fmtTime(f.seen)}` : '#' + tagOf(identity), true, false, identity);
-      r4.title = `${f.name}#${tagOf(identity)}`;
+      r4.title = tr`${f.name}#${tagOf(identity)}\nClic : message privé`;
+      onFriend(r4, identity, f.name);
       r4.oncontextmenu = (ev) => {
         ev.preventDefault();
-        openMenu(ev, (m) => { m.title(f.name, '#' + tagOf(identity)); m.item(tr('Retirer des amis'), () => removeFriend(identity), { icon: 'heart' }); });
+        openMenu(ev, (m) => { m.title(f.name, '#' + tagOf(identity)); m.item(tr('Message privé'), () => writeTo(identity, f.name), { icon: 'mail' }); m.item(tr('Retirer des amis'), () => removeFriend(identity), { icon: 'heart' }); });
       };
       list.append(r4);
     }
@@ -2532,6 +2527,21 @@ function openDm(id) {
   reopenDm('d' + id);
   ensureDm('d' + id);
   selectTab('d' + id);
+}
+
+// Écrire à un ami, présent ou non : absent, sa conversation reprend à son retour.
+function writeTo(identity, name) {
+  closeCard();
+  S.peopleOver = false;
+  const c = [...S.clients.values()].find((x) => x.identity === identity);
+  let key = c ? 'd' + c.id : S.dms.find((k) => (S.dmMeta.get(k) || {}).identity === identity);
+  if (!key) { let id = 0xE0000000; while (S.dms.includes('d' + id)) id++; key = 'd' + id; }
+  if (!S.dms.includes(key)) keep.restore(key, identity);
+  keep.setClosed(identity, false);
+  S.dmMeta.set(key, { name, identity });
+  ensureDm(key);
+  selectTab(key);
+  renderPeople();
 }
 
 function closeDm(key) {
@@ -3734,7 +3744,16 @@ function messageRow(m, grouped) {
   if (m.id) { row.dataset.id = m.id; content.append(reactionsEl(m.id)); }
   row.append(gutter, content);
   if (!editing) { const tools = messageTools(m); if (tools) row.append(tools); }
+  if (!editing && m.text && !S.cards.has(m.id)) row.oncontextmenu = (ev) => messageMenu(m, ev);
   return row;
+}
+// Clic droit : copier le message. Le navigateur garde son menu pour ce qu'il sait
+// déjà copier : un texte sélectionné, un lien, une image, un champ. Au doigt,
+// un appui long sélectionne le texte.
+function messageMenu(m, ev) {
+  if (touchInput || veiled(m.id) || String(getSelection()) || ev.target.closest('a, img, video, audio, input, textarea')) return;
+  ev.preventDefault();
+  openMenu(ev, (menu) => menu.item(tr('Copier le message'), () => copy(m.text, tr('Message copié.')), { icon: 'copy' }));
 }
 // Outils au survol : réagir, modifier, copier le lien, épingler, supprimer.
 function messageTools(m) {
@@ -4352,7 +4371,7 @@ function pcmOf(ad, sides) {
 }
 
 // Avec plusieurs partages à l'écran, on entend celui qu'on a choisi, ou tous.
-const audible = (sharer) => sharer === S.watching || (!!S.settings.allSounds && S.wall.includes(sharer));
+const audible = (sharer) => sharer === S.watching || (allSounds && S.wall.includes(sharer));
 // Vrai si je n'entends cette personne qu'à travers un partage que je regarde.
 function throughShare(id) {
   const c = S.clients.get(id);
@@ -4462,10 +4481,21 @@ function saveWhisperKey(identity, key, name) {
   store.set('whisperKeys', S.whisperKeys);
   renderVoiceStatus();
 }
-// Un raccourci tient en une ou deux touches : « F7 », « Control + F ».
+// Un raccourci tient en une à trois touches : « F7 », « Control + F ».
+const MOST_KEYS = 3;
 const comboParts = (combo) => (combo ? combo.split(' + ') : []);
 const showCombo = (combo) => comboParts(combo).map((k) => ({ Control: 'Ctrl', Shift: tr('Maj'), ' ': tr('Espace'), Espace: tr('Espace') }[k] || k)).join(' + ');
 const usesTalkKey = (combo) => S.settings.mode === 'ptt' && comboParts(combo).includes(S.settings.pttKey);
+// Les mêmes touches, dans n'importe quel ordre.
+const sameCombo = (a, b) => comboParts(a).sort().join() === comboParts(b).sort().join();
+// La touche d'une personne ne passe pas à une autre sans qu'on le veuille : dit à
+// qui elle chuchote déjà, et renvoie vrai.
+function heldByOther(combo, identity) {
+  const other = combo && Object.entries(S.whisperKeys).find(([id, k]) => id !== identity && sameCombo(k.key, combo));
+  if (!other) return false;
+  toast(tr`${showCombo(combo)} sert déjà à chuchoter à ${other[1].name} : choisis une autre touche, ou retire d'abord celle-ci.`, { error: true });
+  return true;
+}
 // Les personnes et leur raccourci, puis la réponse : -1 si personne n'est au bout.
 function whisperTarget(combo) {
   for (const [identity, k] of Object.entries(S.whisperKeys)) {
@@ -4476,7 +4506,7 @@ function whisperTarget(combo) {
   return S.clients.has(S.lastWhisper) ? S.lastWhisper : -1;
 }
 const whisperCombos = () => [...Object.values(S.whisperKeys).map((k) => k.key), S.settings.replyKey].filter(Boolean);
-// Champ qui retient une ou deux touches tenues ensemble.
+// Champ qui retient une à trois touches tenues ensemble.
 function comboInput(value, done) {
   const input = el('input');
   input.readOnly = true; input.combo = value || ''; input.value = showCombo(input.combo);
@@ -4487,7 +4517,7 @@ function comboInput(value, done) {
     e.preventDefault(); e.stopPropagation();
     if (e.repeat) return;
     if (e.key === 'Backspace') { down.clear(); set(''); if (done) done(); return; }
-    if (down.size >= 2) down.clear();
+    if (down.size >= MOST_KEYS) down.clear();
     down.set(e.code, keyName(e));
     set([...new Set(down.values())].join(' + '));
   };
@@ -4498,10 +4528,11 @@ function comboInput(value, done) {
 function whisperKeyDialog(u) {
   dialog(tr`Chuchoter à ${u.nickname}`, (card, ok) => {
     const input = comboInput((S.whisperKeys[u.identity] || {}).key);
-    input.placeholder = tr('Appuie sur une ou deux touches…');
-    card.append(el('div', 'muted small', tr("Une touche, ou deux tenues ensemble. Tant que tu les tiendras, seule cette personne t'entendra, même dans un autre canal. La page doit être au premier plan. Retour arrière pour aucune.")), input);
+    input.placeholder = tr('Appuie sur une à trois touches…');
+    card.append(el('div', 'muted small', tr("Une à trois touches tenues ensemble. Tant que tu les tiendras, seule cette personne t'entendra, même dans un autre canal. La page doit être au premier plan. Retour arrière pour aucune.")), input);
     ok(tr('Enregistrer'), () => {
       if (usesTalkKey(input.combo)) { toast(tr('Cette touche sert déjà à parler : choisis-en une autre.'), { error: true }); return false; }
+      if (heldByOther(input.combo, u.identity)) return false;
       saveWhisperKey(u.identity, input.combo, u.nickname);
       if (input.combo) toast(tr`Maintiens ${input.value} pour chuchoter à ${u.nickname}.`);
     });
@@ -4625,9 +4656,10 @@ async function startAudio() {
   if (!audio) {
     audio = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
     // Plusieurs voix superposées ne doivent pas saturer. Le filtre du navigateur
-    // remonte le tout d'environ 1,7 dB : on les retire.
+    // remonte le tout d'environ 1,7 dB : on les retire. Le tout sort 6 dB plus bas,
+    // comme `LEVEL` dans l'application (`audio.rs`), pour ne pas couvrir le reste.
     const limit = new DynamicsCompressorNode(audio, { threshold: -3, knee: 0, ratio: 20, attack: 0.002, release: 0.15 });
-    exit = audio.createGain(); exit.gain.value = 0.82;
+    exit = audio.createGain(); exit.gain.value = 0.41;
     exit.connect(limit).connect(audio.destination);
     master = audio.createGain(); master.connect(exit);
     voices = audio.createGain(); voices.connect(master);
@@ -4654,6 +4686,21 @@ function loadWorklets() {
 // Volume donné à mon micro, en plus du sien.
 const micGain = () => 10 ** ((S.settings.micGain || 0) / 20);
 function applyMicGain() { if (mic) mic.node.port.postMessage(micGain()); }
+// Timbre de ma voix, comme `tone.rs` dans l'application : ce qui est plus grave
+// que la voix est coupé, puis les graves et les aigus choisis.
+function setTone([cut, bass, treble]) {
+  cut.frequency.value = S.settings.lowCut === false ? 1 : 75;
+  bass.gain.value = S.settings.bass || 0;
+  treble.gain.value = S.settings.treble || 0;
+}
+function micTone() {
+  const filter = (type, frequency) => new BiquadFilterNode(audio, { type, frequency });
+  const tone = [filter('highpass', 75), filter('lowshelf', 220), filter('highshelf', 2200)];
+  tone[0].Q.value = -3; // en décibels : la pente la plus plate
+  tone[0].connect(tone[1]).connect(tone[2]);
+  setTone(tone);
+  return tone;
+}
 // Un seul micro à la fois : deux clics pendant la demande du navigateur ouvriraient
 // deux micros, et la voix partirait en double.
 let micTurn = 0, opening = null;
@@ -4690,7 +4737,8 @@ async function openMicrophone(turn) {
     const node = new AudioWorkletNode(audio, 'zog-capture', { numberOfInputs: 1, numberOfOutputs: 1 });
     const sink = audio.createGain();
     sink.gain.value = 0;
-    src.connect(node).connect(sink).connect(audio.destination);
+    const tone = micTone();
+    src.connect(tone[0]); tone[2].connect(node).connect(sink).connect(audio.destination);
     const enc = new AudioEncoder({
       output: (chunk) => {
         const flags = flagQueue.shift() || 0;
@@ -4702,7 +4750,7 @@ async function openMicrophone(turn) {
       },
       error: (e) => { log('encodage audio :', e); if (mic && mic.enc === enc) micBroke(e); },
     });
-    const base = { codec: 'opus', sampleRate: 48000, numberOfChannels: 1, bitrate: 40000 };
+    const base = { codec: 'opus', sampleRate: 48000, numberOfChannels: 1, bitrate: 64000 };
     try {
       enc.configure({ ...base, opus: { frameDuration: 20000, format: 'opus', application: 'voip', useinbandfec: true, packetlossperc: 5 } });
     } catch {
@@ -4710,7 +4758,7 @@ async function openMicrophone(turn) {
     }
     node.port.postMessage(micGain());
     node.port.onmessage = (e) => onMicFrame(e.data.frame, e.data.rms);
-    mic = { stream, node, enc, src, sink, gate: newGate(), early: [], quiet: 0, heard: false };
+    mic = { stream, node, enc, src, sink, tone, gate: newGate(), early: [], quiet: 0, heard: false };
     for (const t of stream.getAudioTracks()) {
       t.onended = () => { if (mic && mic.stream === stream) micLost(); };
       t.onmute = t.onunmute = () => { log('micro', t.muted ? 'suspendu par le système' : 'rendu par le système'); renderCheck(); };
@@ -5214,6 +5262,16 @@ function facesChanged() {
     renderChat();
     if (!stay) { following = false; box.scrollTop = at; }
   }, 60);
+}
+
+// Dans la liste d'amis, un seul clic ouvre la conversation.
+function onFriend(node, identity, name) {
+  focusable(node.querySelector('.name'), 'f' + identity);
+  node.onclick = (e) => {
+    if (Date.now() - longPressed < 700) return;
+    e.stopPropagation();
+    writeTo(identity, name);
+  };
 }
 
 // Un clic sur une personne ouvre sa carte, deux clics sa conversation.
@@ -5822,6 +5880,7 @@ $('twitch-close').onclick = () => { for (const c of [...twitchPlayers.keys()]) c
 const MOST = 4;
 const tiles = new Map(); // partageur -> tuile
 let solo = 0; // image montrée seule, d'un double clic
+let allSounds = false; // entendre toutes les images de ce multiplex
 let raised = false; // passé au centre pour voir plusieurs images
 const ROOMY = 640; // largeur de l'écran du lobby où plusieurs images se voient bien
 const NO_IMAGE = document.createElement('canvas'); NO_IMAGE.width = NO_IMAGE.height = 0;
@@ -5856,6 +5915,7 @@ function setWall(ids, chosen) {
     tile.node.remove();
   }
   S.wall = ids;
+  if (ids.length < 2) allSounds = false;
   S.watching = ids.includes(chosen) ? chosen : ids[0] || 0;
   if (solo) solo = ids.length > 1 ? S.watching : 0;
   // Trop petit pour plusieurs images, l'écran du lobby laisse sa place au centre.
@@ -5942,8 +6002,8 @@ function renderRemote() {
     for (let k = 0; k < n; k++) shape.append(el('i'));
     b.append(shape); splits.append(b);
   }
-  const loud = !!S.settings.allSounds;
-  const sound = button('sound', loud ? tr("Tu entends tous les streams. Clique pour n'entendre que celui que tu choisis") : tr("Tu n'entends que le stream choisi. Clique pour les entendre tous"), () => { setPref('allSounds', !loud); applyVolumes(); renderWall(); });
+  const loud = allSounds;
+  const sound = button('sound', loud ? tr("Tu entends tous les streams. Clique pour n'entendre que celui que tu choisis") : tr("Tu n'entends que le stream choisi. Clique pour les entendre tous"), () => { allSounds = !loud; applyVolumes(); renderWall(); });
   setIcon(sound, loud ? 'volume' : 'headset', 18);
   box.replaceChildren(back, row, next, splits, sound);
   row.scrollLeft = scrolled;

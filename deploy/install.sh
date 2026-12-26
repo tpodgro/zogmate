@@ -66,6 +66,8 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 ReadWritePaths=$DATA
+# Fichiers créés lisibles par le seul compte du service.
+UMask=0077
 CapabilityBoundingSet=
 LimitNOFILE=65536
 

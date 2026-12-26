@@ -18,6 +18,8 @@ mod cards;
 mod chat;
 #[path = "gui/clips.rs"]
 mod clips;
+#[path = "gui/copy.rs"]
+mod copy;
 #[path = "gui/emoji.rs"]
 mod emoji;
 #[path = "gui/extras.rs"]
@@ -712,6 +714,7 @@ struct App {
 impl App {
     fn new(cc: &eframe::CreationContext<'_>, invite: Option<String>) -> Self {
         let ctx = &cc.egui_ctx;
+        copy::install(ctx);
         theme::install_fonts(ctx);
         let logo = {
             let img = image::load_from_memory(include_bytes!("../../../assets/icon.png"))
@@ -2444,7 +2447,7 @@ impl eframe::App for App {
         if held != self.controls.held.load(Ordering::Relaxed) {
             self.sync_state();
         }
-        let heard = self.stage.heard;
+        let heard = self.chosen();
         let through = self.view.as_ref().map(|v| v.heard_through(heard));
         if let Ok(mut t) = self.controls.through_share.lock() {
             *t = through.unwrap_or_default();
@@ -2544,6 +2547,7 @@ impl eframe::App for App {
                 .is_ok_and(|w| w.values().all(|t| t.elapsed() > Duration::from_secs(1)));
             ctx.request_repaint_after(Duration::from_millis(if quiet { 1000 } else { 200 }));
         }
+        extras::friend_shield(ctx);
         self.ui_card(ctx);
         self.ui_viewer(ctx);
         self.ui_finder(ctx);
@@ -3968,28 +3972,15 @@ impl App {
                 before,
             }),
             Action::OpenDm(id) => {
-                self.close_card();
-                self.page = Page::Server;
-                if let Some(v) = &mut self.view {
-                    let name = v.nick(id);
-                    let identity = v
-                        .clients
-                        .get(&id)
-                        .map(|c| c.identity.clone())
-                        .unwrap_or_default();
-                    if !v.dms.contains_key(&id) {
-                        self.keep.restore(v, id, &identity);
-                    }
-                    self.keep.set_closed(&identity, false);
-                    let dm = v.dms.entry(id).or_default();
-                    dm.name = name;
-                    dm.identity = identity;
-                    dm.unread = 0;
-                    v.tab = ChatTab::Dm(id);
-                    self.scroll_to_bottom = true;
-                }
-                self.show_chat();
+                let who = self.view.as_ref().map(|v| {
+                    let c = v.clients.get(&id);
+                    let identity = c.map(|c| c.identity.clone()).unwrap_or_default();
+                    (identity, v.nick(id))
+                });
+                let (identity, name) = who.unwrap_or_default();
+                self.open_dm(id, identity, name);
             }
+            Action::WriteTo(identity) => self.write_to(&identity),
             Action::Send(msg) => self.send(msg),
             Action::Watch(id) => self.tune(id, false),
             Action::WatchTwitch(id) => self.tune(id | twitch::TWITCH, false),
@@ -4123,6 +4114,26 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Affiche la conversation privée avec cette personne, présente ou non.
+    fn open_dm(&mut self, id: ClientId, identity: String, name: String) {
+        self.close_card();
+        self.page = Page::Server;
+        if let Some(v) = &mut self.view {
+            if !v.dms.contains_key(&id) {
+                self.keep.restore(v, id, &identity);
+            }
+            self.keep.set_closed(&identity, false);
+            let dm = v.dms.entry(id).or_default();
+            dm.name = name;
+            dm.identity = identity;
+            dm.unread = 0;
+            v.tab = ChatTab::Dm(id);
+            self.scroll_to_bottom = true;
+            self.chat.write_focus = true;
+        }
+        self.show_chat();
     }
 
     fn nick_of(&self, id: ClientId) -> String {
@@ -4951,6 +4962,8 @@ enum Action {
     },
     DeleteChannel(ChannelId),
     OpenDm(ClientId),
+    /// Écrire à un ami, qu'il soit là ou non (son identité).
+    WriteTo(String),
     Watch(ClientId),
     /// Regarder ce partage ou ce stream à côté de ceux qu'on regarde déjà.
     WatchBeside(ClientId),

@@ -14,4 +14,10 @@ impl Player {
     }
 
     pub fn hide(&mut self) {}
+
+    pub fn listen(&mut self, _on: bool) {}
+
+    pub fn clicked(&self) -> bool {
+        false
+    }
 }

@@ -87,7 +87,7 @@ class Leveler {
         // Un éclat de voix ne dépasse pas ce niveau.
         this.trim += (1 - this.trim) * 0.0002;
         const top = Math.abs(v);
-        if (top * this.trim > 0.45) this.trim = 0.45 / top;
+        if (top * this.trim > 0.8) this.trim = 0.8 / top;
         v *= this.trim;
       }
       f[k] = v;

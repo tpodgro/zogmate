@@ -4502,3 +4502,89 @@ fn clips_keep_the_last_moments_of_a_share() {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
+
+/// « / » est réservé dans les noms de canaux.
+#[test]
+fn channel_name_rejects_slash() {
+    let srv = server("slash", |_| {});
+    let eve = join(&srv, "Eve");
+    eve.s.msg(ClientMsg::CreateChannel {
+        name: "Jeux/Escouade 1".into(),
+        parent: None,
+        password: None,
+        permanent: false,
+    });
+    let err = wait(&eve.s, "refus du /", |ev| match ev {
+        Event::Server(ServerMsg::Error { message }) => Some(message),
+        Event::Server(ServerMsg::ChannelCreated(c)) => {
+            panic!("canal « {} » créé à tort", c.name)
+        }
+        _ => None,
+    });
+    assert!(err.contains('/'), "message : {err}");
+    // Un nom normal passe toujours.
+    eve.s.msg(ClientMsg::CreateChannel {
+        name: "Escouade".into(),
+        parent: None,
+        password: None,
+        permanent: false,
+    });
+    let made = wait(&eve.s, "canal créé", |ev| match ev {
+        Event::Server(ServerMsg::ChannelCreated(c)) => Some(c.name),
+        Event::Server(ServerMsg::Error { message }) => panic!("refus inattendu : {message}"),
+        _ => None,
+    });
+    assert_eq!(made, "Escouade");
+}
+
+/// Après deux erreurs, le mot de passe d'un canal se fait attendre, sans gêner
+/// l'entrée d'un autre canal.
+#[test]
+fn channel_password_slows_down() {
+    let srv = server("essais", |_| {});
+    let guest = join(&srv, "Invité");
+    // Un canal temporaire disparaît quand il se vide : chacun garde le sien.
+    let hosts = [join(&srv, "Anna"), join(&srv, "Bruno")];
+    let mut made = Vec::new();
+    for (host, name) in hosts.iter().zip(["Un", "Deux"]) {
+        host.s.msg(ClientMsg::CreateChannel {
+            name: name.into(),
+            parent: None,
+            password: Some("sésame".into()),
+            permanent: false,
+        });
+        made.push(wait(&guest.s, "canal créé", |ev| match ev {
+            Event::Server(ServerMsg::ChannelCreated(c)) if c.name == name => Some(c.id),
+            _ => None,
+        }));
+    }
+    let enter = |channel, password: &str| {
+        guest.s.msg(ClientMsg::JoinChannel {
+            channel,
+            password: Some(password.into()),
+        })
+    };
+    let refused = || {
+        wait(&guest.s, "refus", |ev| match ev {
+            Event::Server(ServerMsg::Error { message }) => Some(message),
+            _ => None,
+        })
+    };
+    for _ in 0..3 {
+        enter(made[0], "faux");
+        let message = refused();
+        assert!(message.contains("incorrect"), "message : {message}");
+    }
+    enter(made[0], "sésame");
+    let message = refused();
+    assert!(message.contains("réessaie dans"), "message : {message}");
+    enter(made[1], "sésame");
+    wait(&guest.s, "entrée dans l'autre canal", |ev| match ev {
+        Event::Server(ServerMsg::ClientMoved { id, channel, .. })
+            if id == guest.me && channel == made[1] =>
+        {
+            Some(())
+        }
+        _ => None,
+    });
+}

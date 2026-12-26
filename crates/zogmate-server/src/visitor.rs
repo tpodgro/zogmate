@@ -35,6 +35,22 @@ pub struct Origin {
     pub ban: Option<String>,
 }
 
+/// Clé de regroupement d'une adresse pour les limites et bannissements : une
+/// IPv4 entière, ou le préfixe /64 d'une IPv6. Un fournisseur attribue en
+/// général un /64 complet à un abonné : le viser en entier empêche de
+/// contourner une limite ou un bannissement en changeant d'adresse dans ce
+/// bloc.
+pub fn net_key(ip: IpAddr) -> String {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => v4.to_string(),
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            let net = std::net::Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0);
+            format!("{net}/64")
+        }
+    }
+}
+
 impl Origin {
     /// Visiteur connecté directement au serveur.
     pub fn direct(ip: IpAddr) -> Self {
@@ -42,7 +58,8 @@ impl Origin {
         Self {
             ip,
             // On ne bannit jamais l'adresse locale (ce serait bannir l'hôte).
-            ban: (!ip.is_loopback()).then(|| ip.to_string()),
+            // Pour une IPv6, on retient le /64 plutôt que l'adresse exacte.
+            ban: (!ip.is_loopback()).then(|| net_key(ip)),
         }
     }
 

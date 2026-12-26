@@ -867,6 +867,10 @@ const PREF_PAGES = {
     const remake = (key) => async (v) => { setPref(key, v); if (mic) { stopMic(); if (!(await startMic())) { S.muted = true; pushState(); } renderButtons(); } };
     deskToggle(t, tr('Éliminer le bruit de fond'), tr('Clavier, ventilateur, souffle. Fait par ton navigateur'), s.denoise !== false, remake('denoise'));
     deskToggle(t, tr("Annuler l'écho"), tr('Retire de ton micro les voix que jouent tes haut-parleurs'), s.echo !== false, remake('echo'));
+    const tone = (key) => (v) => { setPref(key, v); if (mic) setTone(mic.tone); };
+    deskToggle(t, tr('Couper les chocs et le ronflement'), tr('Tout ce qui est plus grave que la voix'), s.lowCut !== false, tone('lowCut'));
+    deskSlide(t, tr('Graves'), '', s.bass || 0, [-8, 8], tr(' dB'), tone('bass'));
+    deskSlide(t, tr('Aigus'), tr('À monter si ta voix paraît sourde'), s.treble || 0, [-8, 8], tr(' dB'), tone('treble'));
     deskToggle(t, tr('Baisser les autres quand je parle'), tr("Utile sur haut-parleurs, si on s'entend encore chez toi"), !!s.duck, (v) => { setPref('duck', v); duck(); }, { redraw: true });
     if (s.duck) deskSlide(t, tr('De combien'), '', s.duckDb || 10, [3, 30], tr(' dB'), (v) => { setPref('duckDb', v); duck(); });
     const o = deskGroup(box, tr('Entendre les autres'));
@@ -953,16 +957,17 @@ const PREF_PAGES = {
   },
   keys(box) {
     const taken = () => { toast(tr('Cette touche sert déjà à parler : choisis-en une autre.'), { error: true }); drawDesk(true); };
-    deskNote(box, tr('Une touche, ou deux ensemble. Clique dans la case, puis appuie. Retour arrière pour aucune.'));
+    deskNote(box, tr('Une à trois touches ensemble. Clique dans la case, puis appuie. Retour arrière pour aucune.'));
     const g = deskGroup(box);
     for (const [name, label] of SHORTCUTS) {
-      const input = comboInput(S.shortcuts[name], () => { if (usesTalkKey(input.combo)) return taken(); saveShortcut(name, input.combo); drawDesk(true); });
+      const input = comboInput(S.shortcuts[name], () => { if (usesTalkKey(input.combo)) return taken(); if (heldByOther(input.combo)) return drawDesk(true); saveShortcut(name, input.combo); drawDesk(true); });
       input.placeholder = tr('aucune'); input.setAttribute('aria-label', label);
       deskRow(g, label, '', input);
     }
     const w = deskGroup(box, tr('Chuchoter'));
     const reply = comboInput(S.settings.replyKey, () => {
       if (usesTalkKey(reply.combo)) return taken();
+      if (heldByOther(reply.combo)) return drawDesk(true);
       if (reply.combo) saveWhisperKey('', reply.combo);
       setPref('replyKey', reply.combo); drawDesk(true);
     });

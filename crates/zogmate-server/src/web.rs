@@ -380,6 +380,19 @@ impl Web {
                     return Ok(());
                 }
             };
+            // Un corps n'est attendu que sur l'envoi de fichier. Ailleurs, on
+            // répond et on ferme la connexion.
+            let has_body = req
+                .headers
+                .get("content-length")
+                .and_then(|v| v.parse::<u64>().ok())
+                .is_some_and(|n| n > 0)
+                || req.headers.contains_key("transfer-encoding");
+            let is_upload = req.method == "POST" && req.path == "/upload";
+            if has_body && !is_upload {
+                let _ = respond_error(&mut stream, "400 Bad Request", "corps inattendu").await;
+                return Ok(());
+            }
             let cache = "Cache-Control: no-cache\r\n";
             match (req.method.as_str(), req.path.as_str()) {
                 ("GET", "/") | ("GET", "/index.html") => {
@@ -598,10 +611,14 @@ Sec-WebSocket-Accept: {}\r\n\r\n",
         let server = &self.server;
         let rejection = if !secret_ok {
             Some("identité du navigateur invalide".to_string())
+        } else if let Err(locked) = server.password_gate(origin.ip) {
+            Some(locked)
         } else if !server.password_ok(hello.password.as_deref()) {
+            server.note_password(origin.ip, false);
             tokio::time::sleep(Duration::from_millis(800)).await;
             Some("mot de passe incorrect".to_string())
         } else {
+            server.note_password(origin.ip, true);
             None
         };
         let identity: String = Sha256::digest(format!("zogmate-web:{}", hello.secret))

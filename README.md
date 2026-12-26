@@ -96,7 +96,7 @@ complémentaires* puis *Exécuter quand même*.
 <details>
 <summary><b>La voix</b></summary>
 
-- **Voix** : Opus 48 kHz, suppression de bruit, détection de la voix ou
+- **Voix** : Opus 48 kHz à 64 kbit/s, suppression de bruit, détection de la voix ou
   « appuyer pour parler » (touche globale sous Windows), volume par personne
   gardé d'une connexion à l'autre, et volume général de toutes les voix.
 - **Activation vocale hybride** : le micro s'ouvre quand on reconnaît une voix et
@@ -106,19 +106,26 @@ complémentaires* puis *Exécuter quand même*.
   vois quand le micro s'ouvre et tu glisses le seuil toi-même, sans limite de
   temps. Zogmate propose un réglage si tu veux.
 - **Traitement de la voix** : bruit de fond (force au choix), frappe au clavier,
-  annulation de l'écho, et baisse des autres pendant que tu parles. La force et
-  l'atténuation du clavier n'existent que dans l'application.
+  annulation de l'écho, et baisse des autres pendant que tu parles. Le réglage
+  « Automatique » s'adapte à ton micro et à ta pièce ; « Naturel », « Pièce
+  bruyante », graves, aigus et coupure des chocs sont là pour aller plus loin.
+  La page web n'a ni la force, ni l'atténuation du clavier, ni ces trois
+  réglages tout faits.
+- **Tes réglages restent les tiens** : une mise à jour ne change ni tes volumes,
+  ni ceux des autres, ni ton micro. Un fichier abîmé reprend sa dernière copie.
 - **Même volume pour tout le monde** : ceux qui sont trop forts baissent, ceux
   qu'on entend mal remontent, peu à peu et sans suivre chaque mot. À couper dans
   Réglages, « Voix et micro ».
-- **Chuchoter** : une touche, ou deux ensemble, par personne (clic droit, « Touche
-  pour chuchoter… », ou Réglages, « Voix et micro »). Tant que tu la tiens, seule
-  cette personne t'entend, même dans un autre canal. Une autre touche répond à la
-  dernière personne qui t'a chuchoté.
+- **Chuchoter** : une à trois touches ensemble par personne, pour autant de personnes
+  que tu veux (clic droit, « Touche pour chuchoter… », ou Réglages, « Raccourcis »).
+  Tant que tu les tiens, seule cette personne t'entend, même dans un autre canal. Une
+  autre touche répond à la dernière personne qui t'a chuchoté.
 - **Écoute ouverte** : un canal marqué « Écoute ouverte » s'écoute depuis un
   autre canal, sans le rejoindre ni y être entendu (pratique pendant un stream).
 - **Reconnexion** : si le serveur redémarre ou si la connexion tombe,
   l'application revient toute seule dans le canal où tu étais.
+- **Casque débranché** : rebranche-le ou rallume-le, le son et le micro
+  reviennent tout seuls, sans relancer l'application.
 
 </details>
 
@@ -204,6 +211,8 @@ complémentaires* puis *Exécuter quand même*.
 - **Blocs de code** : colorés comme dans un éditeur, avec un bouton pour tout
   copier. Le langage est reconnu tout seul, et du code collé dans un message
   devient un bloc de code (« ```rust » reste possible pour l'imposer).
+- **Copier et coller** : clic droit sur un message pour le copier, clic droit dans
+  la zone de saisie pour coller un texte, une image ou des fichiers.
 - **Images en grand** : un clic agrandit l'image dans l'application. Molette pour
   zoomer, clic droit pour l'enregistrer ou la copier.
 - **Rechercher** : la loupe du tchat (ou Ctrl+F dans l'application) cherche dans
@@ -297,14 +306,16 @@ complémentaires* puis *Exécuter quand même*.
 <summary><b>En jeu et au quotidien</b></summary>
 
 - **Overlay en jeu** : par-dessus tes jeux, qui est dans ton canal, qui parle, qui
-  a coupé son micro ou son son. Cinq styles, la place et la taille de ton choix,
-  visible en jeu seulement ou tout le temps (Réglages, « Overlay »).
+  a coupé son micro ou son son. Il montre aussi qui te chuchote, même depuis un
+  autre canal, et à qui tu chuchotes. Cinq styles, la place et la taille de ton
+  choix, visible en jeu seulement ou tout le temps (Réglages, « Overlay »).
 - **Qui parle, dans OBS** : une source « Navigateur » transparente montre à tes
   viewers qui est dans ton canal et qui parle, même si l'overlay est éteint chez
-  toi. Le lien et le style sont dans Réglages, « Overlay », « Intégration dans OBS ».
+  toi. Les chuchotements n'y apparaissent pas. Le lien et le style sont dans
+  Réglages, « Overlay », « Intégration dans OBS ».
 - **Raccourcis clavier** (Réglages, « Raccourcis ») : couper le micro ou le son,
-  partager l'écran, régler le volume, afficher ou réduire la fenêtre. Une touche ou
-  deux ensemble, même en jeu sous Windows.
+  partager l'écran, régler le volume, afficher ou réduire la fenêtre. Une à trois
+  touches ensemble, même en jeu sous Windows.
 - **Près de l'horloge** (Windows) : la croix ne ferme pas Zogmate, elle le range à
   côté de l'horloge, et ta voix ou ton serveur restent en marche. Un clic sur
   l'icône le rouvre, un clic droit permet de chercher une mise à jour ou de quitter.

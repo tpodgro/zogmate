@@ -13,6 +13,7 @@
 
 use crate::dsp::{self, Limiter, Resampler};
 use crate::jitter::{JitterBuffer, Next};
+use crate::link::{Link, discard, tend};
 use crate::opus::{Decoder, Encoder};
 use crate::sounds::Sound;
 use crate::voice::{Chain, Heard, Lead, Opener, Treatment};
@@ -38,6 +39,14 @@ type Speakers = Arc<Mutex<HashMap<(ClientId, bool), Speaker>>>;
 
 type Prod = <HeapRb<f32> as Split>::Prod;
 type Cons = <HeapRb<f32> as Split>::Cons;
+
+/// Ce qui remplace le micro ou la sortie d'un thread, déposé par celui qui
+/// surveille l'appareil.
+type Slot<T> = Arc<Mutex<Option<T>>>;
+
+fn swap<T>(slot: &Slot<T>, new: T) {
+    *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(new);
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
 pub enum TransmitMode {
@@ -181,8 +190,8 @@ pub struct Controls {
     pub user_volume: Mutex<HashMap<ClientId, f32>>,
     /// Volume du son de chaque partage d'écran regardé (1.0 par défaut).
     pub share_volume: Mutex<HashMap<ClientId, f32>>,
-    /// Partages regardés qui se taisent : on en écoute un autre.
-    pub hushed_shares: Mutex<HashSet<ClientId>>,
+    /// Partages qu'on entend : les autres se taisent, même regardés.
+    pub heard_shares: Mutex<HashSet<ClientId>>,
     /// Partages d'écran dont on reçoit du son en ce moment.
     pub share_sound: Mutex<HashSet<ClientId>>,
     pub vad_db: AtomicI32,
@@ -259,7 +268,7 @@ impl Controls {
             input_level_db: AtomicI32::new(-90),
             user_volume: Mutex::new(HashMap::new()),
             share_volume: Mutex::new(HashMap::new()),
-            hushed_shares: Mutex::default(),
+            heard_shares: Mutex::default(),
             share_sound: Mutex::new(HashSet::new()),
             vad_db: AtomicI32::new(vad_db),
             volume_bits: AtomicU32::new(volume.to_bits()),
@@ -406,6 +415,19 @@ impl Controls {
         }
     }
 
+    /// Qui me chuchote en ce moment. Un dernier paquet perdu ne laisse pas
+    /// quelqu'un chuchoter sans fin.
+    pub fn whisperers(&self) -> HashSet<ClientId> {
+        let fresh = |t: &Instant| t.elapsed() < Duration::from_millis(600);
+        self.whispers_in.lock().map_or_else(
+            |_| HashSet::new(),
+            |w| {
+                let now = w.iter().filter(|(_, t)| fresh(t));
+                now.map(|(id, _)| *id).collect()
+            },
+        )
+    }
+
     /// Ses pokes, ses chuchotements : bloqués ou non.
     pub fn blocked(&self, id: ClientId) -> (bool, bool) {
         let all = self.blocked.lock();
@@ -467,7 +489,6 @@ pub struct AudioOptions {
 
 /// Tout ce qui doit rester vivant pendant la session audio.
 pub struct AudioSession {
-    _streams: Vec<cpal::Stream>,
     threads: Vec<std::thread::JoinHandle<()>>,
     controls: Arc<Controls>,
     speakers: Speakers,
@@ -663,107 +684,176 @@ fn find_device(input: bool, wanted: &Option<String>) -> Result<cpal::Device> {
             )
         }),
         Some(w) => {
-            let w = w.to_lowercase();
-            let mut devices = if input {
+            let devices = if input {
                 host.input_devices()?
             } else {
                 host.output_devices()?
             };
-            devices
-                .find(|d| {
-                    d.description()
-                        .map(|desc| desc.name().to_lowercase().contains(&w))
-                        .unwrap_or(false)
-                })
-                .ok_or_else(|| anyhow!("périphérique « {w} » introuvable (voir --list-devices)"))
+            let (names, mut devices): (Vec<_>, Vec<_>) = devices
+                .filter_map(|d| Some((d.description().ok()?.name().to_string(), d)))
+                .unzip();
+            pick(&names, w)
+                .map(|i| devices.swap_remove(i))
+                .ok_or_else(|| anyhow!("périphérique « {w} » introuvable"))
         }
     }
 }
 
+/// L'appareil demandé : son nom exact, sinon un nom qui le contient, sinon le
+/// même rebranché sur une autre prise, que Windows numérote (« 2- Casque »).
+fn pick(names: &[String], wanted: &str) -> Option<usize> {
+    let plain = |name: &str| {
+        let part = |p: &str| {
+            let rest = p.trim_start_matches(|c: char| c.is_ascii_digit());
+            let cut = rest.strip_prefix("- ").filter(|_| rest.len() < p.len());
+            cut.unwrap_or(p).to_string()
+        };
+        name.split('(').map(part).collect::<Vec<_>>().join("(")
+    };
+    let wanted = wanted.to_lowercase();
+    let names: Vec<_> = names.iter().map(|n| n.to_lowercase()).collect();
+    let same = plain(&wanted);
+    (names.iter().position(|n| *n == wanted))
+        .or_else(|| names.iter().position(|n| n.contains(&wanted)))
+        .or_else(|| names.iter().position(|n| plain(n) == same))
+}
+
+/// Lance l'audio d'une session. Un appareil absent ou débranché ne l'arrête
+/// pas : il est repris dès qu'il revient. `tell` apprend ce qui manque.
 pub fn start(
     opts: AudioOptions,
     controls: Arc<Controls>,
     conn: quinn::Connection,
+    tell: impl Fn(String) + Clone + Send + 'static,
 ) -> Result<AudioSession> {
     // Les réglages sont réutilisés d'une connexion à l'autre.
     controls.stop.store(false, Ordering::Relaxed);
     controls.transmitting.store(false, Ordering::Relaxed);
-    let mut streams = Vec::new();
-    let mut threads = Vec::new();
-    let speakers: Speakers = Arc::default();
-
-    // ---- Capture ----
-    let source = if opts.test_tone {
-        Source::Tone {
-            phase: 0.0,
-            next: Instant::now(),
-        }
-    } else {
-        let device = find_device(true, &opts.input_device)?;
-        let (stream, cons, rate) = open_input(&device)?;
-        streams.push(stream);
-        Source::Mic {
-            cons,
-            resampler: Resampler::new(rate, SAMPLE_RATE),
-            pending: Vec::with_capacity(FRAME_SAMPLES * 4),
-        }
-    };
     let encoder = Encoder::new(opts.bitrate)?;
-    {
-        let controls = controls.clone();
-        threads.push(
-            std::thread::Builder::new()
-                .name("zog-capture".into())
-                .spawn(move || capture_thread(source, encoder, controls, conn))?,
-        );
-    }
-
-    // ---- Lecture ----
-    let sink = if opts.null_output {
-        Sink::Null {
-            next: Instant::now(),
-        }
-    } else {
-        let device = find_device(false, &opts.output_device)?;
-        let (stream, prod, rate, needs) = open_output(&device)?;
-        streams.push(stream);
-        Sink::Device {
-            prod,
-            sides: Box::new([
-                Resampler::new(SAMPLE_RATE, rate),
-                Resampler::new(SAMPLE_RATE, rate),
-            ]),
-            rate: rate as usize,
-            needs,
-            scratch: Default::default(),
-        }
+    let speakers: Speakers = Arc::default();
+    let (mic, out): (Slot<Source>, Slot<Sink>) = Default::default();
+    let mut session = AudioSession {
+        threads: Vec::new(),
+        controls: controls.clone(),
+        speakers: speakers.clone(),
     };
-    {
-        let controls = controls.clone();
-        let speakers = speakers.clone();
-        threads.push(
-            std::thread::Builder::new()
-                .name("zog-mixer".into())
-                .spawn(move || mixer_thread(sink, speakers, controls))?,
-        );
+    let mut spawn = |name: &str, run: Box<dyn FnOnce() + Send>| -> Result<()> {
+        let thread = std::thread::Builder::new().name(name.into());
+        session.threads.push(thread.spawn(run)?);
+        Ok(())
+    };
+
+    // ---- Appareils ---- Chaque flux cpal reste sur le thread qui le surveille.
+    let (tried, first) = std::sync::mpsc::channel::<()>();
+    if opts.test_tone {
+        swap(&mic, Source::tone());
+    } else {
+        let (slot, wanted, tried) = (mic.clone(), opts.input_device, tried.clone());
+        let (c, tell) = (controls.clone(), tell.clone());
+        let open = move || {
+            let (stream, source, link) = open_mic(&wanted)?;
+            swap(&slot, source);
+            Ok((stream, link))
+        };
+        let slot = mic.clone();
+        spawn(
+            "zog-micro",
+            Box::new(move || {
+                tend(
+                    || !c.stop.load(Ordering::Relaxed),
+                    || {
+                        let opened = open();
+                        let _ = tried.send(());
+                        opened
+                    },
+                    || swap(&slot, Source::silence()),
+                    tell,
+                )
+            }),
+        )?;
+    }
+    if !opts.null_output {
+        let (slot, wanted, tried) = (out.clone(), opts.output_device, tried.clone());
+        let c = controls.clone();
+        let open = move || {
+            let (stream, sink, link) = open_sink(&wanted)?;
+            swap(&slot, sink);
+            Ok((stream, link))
+        };
+        let slot = out.clone();
+        spawn(
+            "zog-sortie",
+            Box::new(move || {
+                tend(
+                    || !c.stop.load(Ordering::Relaxed),
+                    || {
+                        let opened = open();
+                        let _ = tried.send(());
+                        opened
+                    },
+                    || swap(&slot, Sink::null()),
+                    tell,
+                )
+            }),
+        )?;
+    }
+    drop(tried);
+    // Les premiers sons ne doivent pas partir avant l'ouverture de la sortie.
+    for _ in 0..usize::from(!opts.test_tone) + usize::from(!opts.null_output) {
+        let _ = first.recv_timeout(Duration::from_secs(5));
     }
 
-    for s in &streams {
-        s.play().context("démarrage du flux audio")?;
+    // ---- Traitement ----
+    {
+        let controls = controls.clone();
+        let voice = !opts.test_tone;
+        spawn(
+            "zog-capture",
+            Box::new(move || capture_thread(mic, voice, encoder, controls, conn)),
+        )?;
     }
-    Ok(AudioSession {
-        _streams: streams,
-        threads,
-        controls,
-        speakers,
-    })
+    spawn(
+        "zog-mixer",
+        Box::new(move || mixer_thread(out, speakers, controls)),
+    )?;
+    Ok(session)
 }
 
 // ---------------------------------------------------------------------------
 // Périphériques cpal
 // ---------------------------------------------------------------------------
 
-fn open_input(device: &cpal::Device) -> Result<(cpal::Stream, Cons, u32)> {
+/// Ouvre le micro et le met en marche.
+fn open_mic(device: &Option<String>) -> Result<(cpal::Stream, Source, Arc<Link>)> {
+    let (stream, cons, rate, link) = open_input(&find_device(true, device)?)?;
+    stream.play().context("démarrage du micro")?;
+    let source = Source::Mic {
+        cons,
+        resampler: Resampler::new(rate, SAMPLE_RATE),
+        pending: Vec::with_capacity(FRAME_SAMPLES * 4),
+    };
+    Ok((stream, source, link))
+}
+
+/// Ouvre la sortie de la session et la met en marche.
+fn open_sink(device: &Option<String>) -> Result<(cpal::Stream, Sink, Arc<Link>)> {
+    let (stream, prod, rate, needs) = open_output(&find_device(false, device)?)?;
+    stream.play().context("démarrage de la sortie")?;
+    let link = needs.link.clone();
+    let sink = Sink::Device {
+        prod,
+        sides: Box::new([
+            Resampler::new(SAMPLE_RATE, rate),
+            Resampler::new(SAMPLE_RATE, rate),
+        ]),
+        rate: rate as usize,
+        needs,
+        scratch: Default::default(),
+    };
+    Ok((stream, sink, link))
+}
+
+fn open_input(device: &cpal::Device) -> Result<(cpal::Stream, Cons, u32, Arc<Link>)> {
     let supported = device
         .default_input_config()
         .context("configuration du micro")?;
@@ -772,37 +862,41 @@ fn open_input(device: &cpal::Device) -> Result<(cpal::Stream, Cons, u32)> {
     let rate = config.sample_rate;
     // 500 ms de marge à la fréquence du périphérique.
     let (prod, cons) = HeapRb::<f32>::new(rate as usize / 2).split();
+    let link = Arc::new(Link::default());
     let stream = match format {
-        SampleFormat::F32 => build_input::<f32>(device, config, prod),
-        SampleFormat::I16 => build_input::<i16>(device, config, prod),
-        SampleFormat::I32 => build_input::<i32>(device, config, prod),
-        SampleFormat::U16 => build_input::<u16>(device, config, prod),
-        SampleFormat::U8 => build_input::<u8>(device, config, prod),
+        SampleFormat::F32 => build_input::<f32>(device, config, prod, link.clone()),
+        SampleFormat::I16 => build_input::<i16>(device, config, prod, link.clone()),
+        SampleFormat::I32 => build_input::<i32>(device, config, prod, link.clone()),
+        SampleFormat::U16 => build_input::<u16>(device, config, prod, link.clone()),
+        SampleFormat::U8 => build_input::<u8>(device, config, prod, link.clone()),
         other => Err(anyhow!("format d'échantillon non géré : {other}")),
     }?;
-    Ok((stream, cons, rate))
+    Ok((stream, cons, rate, link))
 }
 
 fn build_input<T>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
     mut prod: Prod,
+    link: Arc<Link>,
 ) -> Result<cpal::Stream>
 where
     T: SizedSample,
     f32: FromSample<T>,
 {
     let channels = config.channels as usize;
+    let watch = link.clone();
     let stream = device.build_input_stream(
         config,
         move |data: &[T], _: &cpal::InputCallbackInfo| {
+            link.beat();
             // Mixage en mono, sans allocation.
             for frame in data.chunks(channels) {
                 let sum: f32 = frame.iter().map(|s| f32::from_sample_(*s)).sum();
                 let _ = prod.try_push(sum / channels as f32);
             }
         },
-        |e| tracing::warn!("erreur micro : {e}"),
+        move |e| watch.error("erreur micro", &e),
         None,
     )?;
     Ok(stream)
@@ -815,7 +909,7 @@ pub fn play_standalone(device: Option<String>, data: Arc<[f32]>, volume: f32) {
         let run = || -> Result<()> {
             use cpal::traits::StreamTrait;
             let device = find_device(false, &device)?;
-            let (stream, mut prod, rate, _) = open_output(&device)?;
+            let (stream, mut prod, rate, needs) = open_output(&device)?;
             stream.play()?;
             if data.is_empty() {
                 return Ok(());
@@ -823,10 +917,10 @@ pub fn play_standalone(device: Option<String>, data: Arc<[f32]>, volume: f32) {
             let step = SAMPLE_RATE as f64 / rate as f64;
             let total = (data.len() as f64 / step) as usize;
             let mut i = 0;
-            while i < total {
+            while i < total && !needs.link.lost() {
                 while i < total {
                     let s = data[((i as f64 * step) as usize).min(data.len() - 1)];
-                    if !prod.push(&[s * volume.clamp(0.0, 1.5)], 1) {
+                    if !prod.push(&[s * volume.clamp(0.0, 1.5) * LEVEL], 1) {
                         break;
                     }
                     i += 1;
@@ -846,6 +940,7 @@ pub fn play_standalone(device: Option<String>, data: Arc<[f32]>, volume: f32) {
 /// Ce que la carte son réclame, mesuré pendant la lecture.
 #[derive(Default)]
 struct OutputNeeds {
+    link: Arc<Link>,
     /// Plus gros bloc demandé d'un coup, en échantillons.
     block: AtomicUsize,
     /// Fois où il n'y avait plus rien à lui donner.
@@ -926,9 +1021,11 @@ where
     let fade = 200.0 / config.sample_rate as f32;
     let (mut last, mut gain) = ([0f32; 2], 0f32);
     let mut dry = true;
+    let watch = needs.link.clone();
     let stream = device.build_output_stream(
         config,
         move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+            needs.link.beat();
             needs
                 .block
                 .fetch_max(data.len() / channels, Ordering::Relaxed);
@@ -953,7 +1050,7 @@ where
                 }
             }
         },
-        |e| tracing::warn!("erreur haut-parleurs : {e}"),
+        move |e| watch.error("erreur haut-parleurs", &e),
         None,
     )?;
     Ok(stream)
@@ -973,9 +1070,36 @@ enum Source {
         phase: f32,
         next: Instant,
     },
+    /// Micro débranché : du silence, pour finir proprement la phrase en cours.
+    Silence {
+        next: Instant,
+    },
+}
+
+/// Vrai une fois par trame, à l'heure. Après un retard, on ne rattrape rien.
+fn due(next: &mut Instant) -> bool {
+    let now = Instant::now();
+    if now < *next {
+        return false;
+    }
+    *next += Duration::from_millis(zogmate_proto::FRAME_MS as u64);
+    if now > *next + Duration::from_millis(200) {
+        *next = now;
+    }
+    true
 }
 
 impl Source {
+    fn tone() -> Self {
+        let next = Instant::now();
+        Source::Tone { phase: 0.0, next }
+    }
+
+    fn silence() -> Self {
+        let next = Instant::now();
+        Source::Silence { next }
+    }
+
     /// Remplit `frame` (48 kHz, échelle ±1.0). Renvoie `false` si rien n'est prêt.
     fn next_frame(&mut self, frame: &mut [f32; FRAME_SAMPLES]) -> bool {
         match self {
@@ -1004,13 +1128,8 @@ impl Source {
                 true
             }
             Source::Tone { phase, next } => {
-                let now = Instant::now();
-                if now < *next {
+                if !due(next) {
                     return false;
-                }
-                *next += Duration::from_millis(zogmate_proto::FRAME_MS as u64);
-                if now > *next + Duration::from_millis(200) {
-                    *next = now;
                 }
                 // Bip de 440 Hz modulé, pour un signal « vivant ».
                 for s in frame.iter_mut() {
@@ -1018,6 +1137,10 @@ impl Source {
                     *s = (*phase * std::f32::consts::TAU).sin() * 0.25;
                 }
                 true
+            }
+            Source::Silence { next } => {
+                frame.fill(0.0);
+                due(next)
             }
         }
     }
@@ -1032,22 +1155,22 @@ pub(crate) fn rms_db(frame: &[f32]) -> f32 {
 pub(crate) struct Microphone {
     _stream: cpal::Stream,
     source: Source,
+    link: Arc<Link>,
 }
 
 impl Microphone {
     pub(crate) fn open(device: &Option<String>) -> Result<Self> {
-        let device = find_device(true, device)?;
-        let (stream, cons, rate) = open_input(&device)?;
-        stream.play().context("démarrage du micro")?;
-        let source = Source::Mic {
-            cons,
-            resampler: Resampler::new(rate, SAMPLE_RATE),
-            pending: Vec::with_capacity(FRAME_SAMPLES * 4),
-        };
+        let (stream, source, link) = open_mic(device)?;
         Ok(Self {
             _stream: stream,
             source,
+            link,
         })
+    }
+
+    /// Débranché : il faut le rouvrir.
+    pub(crate) fn lost(&self) -> bool {
+        self.link.lost()
     }
 
     pub(crate) fn next_frame(&mut self, frame: &mut [f32; FRAME_SAMPLES]) -> bool {
@@ -1056,15 +1179,17 @@ impl Microphone {
 }
 
 fn capture_thread(
-    mut source: Source,
+    slot: Slot<Source>,
+    // Le son de test n'est pas une voix : il passe tel quel, au volume.
+    voice: bool,
     mut encoder: Encoder,
     controls: Arc<Controls>,
     conn: quinn::Connection,
 ) {
     raise_priority();
     let mut limiter = Limiter::default();
-    // Le son de test n'est pas une voix : il passe tel quel, au volume.
-    let mut chain = matches!(source, Source::Mic { .. }).then(Chain::default);
+    let mut source = Source::silence();
+    let mut chain = voice.then(Chain::default);
     let mut opener = Opener::default();
     let mut lead = Lead::default();
     let mut last_gain = controls.mic_gain();
@@ -1087,6 +1212,11 @@ fn capture_thread(
     let (mut vain, mut called) = (0u32, None::<Instant>);
 
     while !controls.stop.load(Ordering::Relaxed) {
+        if let Some(new) = slot.lock().ok().and_then(|mut s| s.take()) {
+            source = new;
+            // Ce que la chaîne a appris de l'ancien micro ne vaut plus.
+            chain = voice.then(Chain::default);
+        }
         if !source.next_frame(&mut frame) {
             std::thread::sleep(Duration::from_millis(2));
             continue;
@@ -1249,6 +1379,13 @@ enum Sink {
 }
 
 impl Sink {
+    /// Pas de sortie : les voix défilent sans s'entendre, pour ne pas revenir
+    /// en retard.
+    fn null() -> Self {
+        let next = Instant::now();
+        Sink::Null { next }
+    }
+
     /// Échantillons à garder d'avance : 40 ms, davantage si la carte son
     /// demande de gros blocs (Bluetooth) ou s'est déjà trouvée à court.
     fn target(rate: usize, needs: &OutputNeeds) -> usize {
@@ -1275,6 +1412,11 @@ fn raise_priority() {
 /// sonore, et couvrirait les voix s'il était joué tel quel.
 const SHARE_LEVEL: f32 = 0.5;
 
+/// Tout ce qu'on entend à 100 %, voix, partages et notifications : 6 dB sous le
+/// mélange. Plus haut, Zogmate couvre le jeu ou la musique d'à côté ; 200 % rend
+/// le volume d'avant.
+pub(crate) const LEVEL: f32 = 0.5;
+
 /// Table de mixage. Les voix et les partages ont chacun leur limiteur : une
 /// explosion dans un jeu partagé ne fait pas baisser ceux qui parlent.
 #[derive(Default)]
@@ -1287,7 +1429,7 @@ struct Desk {
 impl Desk {
     /// Réunit les voix (mono, au centre) et les partages (stéréo) dans `shares`.
     fn blend(&mut self, voices: &mut [f32], shares: &mut [f32]) {
-        self.voices.hold(voices, 0.6);
+        self.voices.hold(voices, 0.9);
         self.shares.hold_stereo(shares, 0.35);
         for (v, sides) in voices.iter().zip(shares.chunks_mut(2)) {
             sides.iter_mut().for_each(|s| *s += v);
@@ -1295,7 +1437,16 @@ impl Desk {
     }
 }
 
-fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
+/// Volume d'un partage : rien tant qu'on ne l'a pas choisi.
+fn share_gain(id: &ClientId, heard: &HashSet<ClientId>, volumes: &HashMap<ClientId, f32>) -> f32 {
+    match heard.contains(id) {
+        true => volumes.get(id).copied().unwrap_or(1.0),
+        false => 0.0,
+    }
+}
+
+fn mixer_thread(slot: Slot<Sink>, speakers: Speakers, controls: Arc<Controls>) {
+    let mut sink = Sink::null();
     let mut voices_bus = [0f32; FRAME_SAMPLES];
     // Une voix, ou un partage en stéréo.
     let mut one = [0f32; FRAME_SAMPLES * 2];
@@ -1311,21 +1462,16 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
     let mut levels: HashMap<ClientId, f32> = HashMap::new();
 
     while !controls.stop.load(Ordering::Relaxed) {
+        if let Some(new) = slot.lock().ok().and_then(|mut s| s.take()) {
+            sink = new;
+        }
         // On produit une trame quand la sortie en a besoin : c'est l'horloge
         // de la carte son qui cadence tout, sans dérive.
         let ready = match &mut sink {
             Sink::Device {
                 prod, rate, needs, ..
             } => prod.waiting() < Sink::target(*rate, needs),
-            Sink::Null { next } => {
-                let now = Instant::now();
-                if now >= *next {
-                    *next += Duration::from_millis(zogmate_proto::FRAME_MS as u64);
-                    true
-                } else {
-                    false
-                }
-            }
+            Sink::Null { next } => due(next),
         };
         if !ready {
             std::thread::sleep(Duration::from_millis(2));
@@ -1350,8 +1496,8 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
                 .lock()
                 .map(|v| v.clone())
                 .unwrap_or_default();
-            let silent = controls
-                .hushed_shares
+            let heard = controls
+                .heard_shares
                 .lock()
                 .map(|h| h.clone())
                 .unwrap_or_default();
@@ -1377,10 +1523,7 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
                     let from = if *share { "un partage" } else { "une voix" };
                     tracing::info!("sifflement de {hz:.0} Hz coupé dans {from}");
                 }
-                let of_share = |id| match silent.contains(id) {
-                    true => 0.0,
-                    false => share_volumes.get(id).copied().unwrap_or(1.0),
-                };
+                let of_share = |id| share_gain(id, &heard, &share_volumes);
                 let (bus, vol) = if *share {
                     let on = if hushed == Some(*id) { 0.0 } else { 1.0 };
                     (&mut mix[..], of_share(id) * SHARE_LEVEL * on)
@@ -1442,6 +1585,7 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
         last_gain = gain;
         // Les notifications restent audibles même son coupé, comme sur Discord.
         controls.mix_sfx(&mut mix);
+        mix.iter_mut().for_each(|s| *s *= LEVEL);
         desk.out.hold_stereo(&mut mix, Limiter::CEILING);
         for (m, sides) in mono.iter_mut().zip(mix.chunks(2)) {
             *m = (sides[0] + sides[1]) / 2.0;
@@ -1475,19 +1619,40 @@ pub struct PlayerOutput {
     _stream: cpal::Stream,
     prod: OutputQueue,
     pub rate: u32,
+    device: Option<String>,
+    link: Arc<Link>,
+    /// Dernier essai de réouverture.
+    tried: Instant,
 }
 
 impl PlayerOutput {
     pub fn open(device: &Option<String>) -> Result<Self> {
-        use cpal::traits::StreamTrait;
-        let device = find_device(false, device)?;
-        let (stream, prod, rate, _) = open_output(&device)?;
+        let (stream, prod, rate, needs) = open_output(&find_device(false, device)?)?;
         stream.play()?;
         Ok(Self {
             _stream: stream,
             prod,
             rate,
+            device: device.clone(),
+            link: needs.link.clone(),
+            tried: Instant::now(),
         })
+    }
+
+    /// Le casque a été débranché, ou n'est plus la sortie par défaut.
+    pub fn lost(&self) -> bool {
+        self.link.lost()
+    }
+
+    /// Rouvre une sortie perdue, une fois par seconde au plus. `rate` peut
+    /// changer.
+    pub fn revive(&mut self) {
+        if self.lost() && self.tried.elapsed() > Duration::from_secs(1) {
+            match Self::open(&self.device) {
+                Ok(new) => discard(std::mem::replace(self, new)),
+                Err(_) => self.tried = Instant::now(),
+            }
+        }
     }
 
     /// Place libre dans la file, en échantillons.
@@ -1539,6 +1704,18 @@ mod tests {
             .filter(|w| (w[1] - w[0]).abs() > 0.03)
             .count();
         (controls.lost_frames.load(Ordering::Relaxed), jumps)
+    }
+
+    #[test]
+    fn a_headset_is_found_again_on_another_port() {
+        let names = |n: &[&str]| n.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let two = names(&["Casque (HyperX 2)", "Casque (HyperX)"]);
+        assert_eq!(pick(&two, "Casque (HyperX)"), Some(1));
+        assert_eq!(pick(&two, "hyperx 2"), Some(0));
+        let moved = names(&["Écran (NVIDIA)", "Casque (2- HyperX)"]);
+        assert_eq!(pick(&moved, "Casque (HyperX)"), Some(1));
+        assert_eq!(pick(&moved, "Casque (3- HyperX)"), Some(1));
+        assert_eq!(pick(&moved, "Casque (Autre)"), None);
     }
 
     #[test]
@@ -1619,6 +1796,18 @@ mod tests {
         let mut frame = hiss();
         level.process(&mut frame, true);
         assert!((rms_db(&frame) + 60.0).abs() < 3.0, "{}", rms_db(&frame));
+    }
+
+    #[test]
+    fn only_the_chosen_share_is_heard() {
+        let volumes = HashMap::from([(1, 0.5), (2, 1.5)]);
+        let gains = |heard: &[ClientId]| {
+            let heard = heard.iter().copied().collect();
+            [1, 2, 3].map(|id| share_gain(&id, &heard, &volumes))
+        };
+        assert_eq!(gains(&[2]), [0.0, 1.5, 0.0]);
+        assert_eq!(gains(&[]), [0.0; 3]);
+        assert_eq!(gains(&[1, 2, 3]), [0.5, 1.5, 1.0]);
     }
 
     #[test]

@@ -4,6 +4,7 @@
 
 use crate::audio::rms_db;
 use crate::dsp;
+use crate::tone::{LowCut, Tone};
 use aec3::nodes::audio::AudioFormat;
 use aec3::pipelines::linear::{self, LinearPipeline};
 use nnnoiseless::DenoiseState;
@@ -12,7 +13,7 @@ use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI8, AtomicU8, Ordering};
 use zogmate_proto::{FRAME_SAMPLES, SAMPLE_RATE};
 
 /// 10 ms : la longueur que traitent RNNoise et l'annulation d'écho.
@@ -36,6 +37,15 @@ pub enum Gate {
 pub struct Treatment {
     /// Force de la suppression du bruit, de 0 à 100.
     pub denoise: AtomicU8,
+    /// Laisser passer davantage de ma voix d'origine quand la pièce est calme.
+    pub ease: AtomicBool,
+    /// Couper ce qui est plus grave que la voix.
+    pub low_cut: AtomicBool,
+    /// Rendre des aigus à un micro sourd.
+    pub clarity: AtomicBool,
+    /// Graves et aigus choisis à la main, en décibels.
+    pub bass: AtomicI8,
+    pub treble: AtomicI8,
     pub typing: AtomicBool,
     pub echo: AtomicBool,
     gate: AtomicU8,
@@ -51,6 +61,11 @@ impl Default for Treatment {
     fn default() -> Self {
         Self {
             denoise: AtomicU8::new(100),
+            ease: AtomicBool::new(true),
+            low_cut: AtomicBool::new(true),
+            clarity: AtomicBool::new(true),
+            bass: AtomicI8::new(0),
+            treble: AtomicI8::new(0),
             typing: AtomicBool::new(true),
             echo: AtomicBool::new(true),
             gate: AtomicU8::new(Gate::Hybrid as u8),
@@ -105,13 +120,140 @@ pub struct Heard {
     pub voice: f32,
 }
 
+/// Est-ce que le micro entend les haut-parleurs ? Au casque, non : l'annulation
+/// d'écho n'a rien à retirer, mais elle hache quand même ma voix dès que
+/// quelqu'un parle en même temps que moi. On compare donc ce que jouent les
+/// haut-parleurs et ce que capte le micro, chaque seconde.
+struct Leak {
+    /// La dernière seconde du micro, et celle des haut-parleurs avec le plus
+    /// long retard possible en plus, à 4 kHz.
+    near: VecDeque<f32>,
+    far: VecDeque<f32>,
+    /// Échantillons de micro depuis la dernière comparaison.
+    fresh: usize,
+    /// Retard trouvé la dernière fois.
+    lag: usize,
+    /// Secondes de suite où les haut-parleurs jouent sans que le micro les
+    /// entende, et ce qu'il en faut pour conclure qu'il n'y a pas d'écho.
+    clear: u32,
+    needed: u32,
+    /// Trames depuis le dernier son joué.
+    silent: u32,
+}
+
+impl Default for Leak {
+    fn default() -> Self {
+        Self {
+            near: VecDeque::from(vec![0.0; Self::SPAN]),
+            far: VecDeque::from(vec![0.0; Self::SPAN + Self::LAGS]),
+            fresh: 0,
+            lag: usize::MAX,
+            clear: 0,
+            needed: 3,
+            silent: u32::MAX,
+        }
+    }
+}
+
+impl Leak {
+    const DOWN: usize = 12;
+    const SPAN: usize = SAMPLE_RATE as usize / Self::DOWN;
+    /// Retard le plus long : une demi-seconde.
+    const LAGS: usize = Self::SPAN / 2;
+    /// Ressemblance qui suffit à elle seule, et celle qui suffit quand le retard
+    /// est le même que la seconde d'avant.
+    const SURE: f32 = 0.35;
+    const LIKELY: f32 = 0.15;
+    /// En dessous, en dBFS, personne n'entend l'écho.
+    const FAINT: f32 = -60.0;
+    /// Une fois l'écho entendu, on ne s'en croit débarrassé qu'après 20 s.
+    const LONG: u32 = 20;
+    /// Les haut-parleurs se sont tus depuis une seconde : plus rien ne résonne.
+    const STILL: u32 = 50;
+
+    fn add(to: &mut VecDeque<f32>, sound: &[f32]) {
+        for part in sound.as_chunks::<{ Self::DOWN }>().0 {
+            to.pop_front();
+            to.push_back(part.iter().sum::<f32>() / Self::DOWN as f32);
+        }
+    }
+
+    fn played(&mut self, sound: &[f32]) {
+        Self::add(&mut self.far, sound);
+        if rms_db(sound) > -65.0 {
+            self.silent = 0;
+        }
+    }
+
+    fn captured(&mut self, sound: &[f32]) {
+        Self::add(&mut self.near, sound);
+        self.silent = self.silent.saturating_add(1);
+        self.fresh += sound.len() / Self::DOWN;
+        if self.fresh >= Self::SPAN {
+            self.fresh = 0;
+            self.compare();
+        }
+    }
+
+    /// Faut-il retirer l'écho ? Oui tant qu'on ne sait pas.
+    fn present(&self) -> bool {
+        self.clear < self.needed && self.silent < Self::STILL
+    }
+
+    fn compare(&mut self) {
+        if rms_db(&self.far.make_contiguous()[Self::LAGS..]) < -50.0 {
+            return;
+        }
+        let sharp = |x: &[f32]| x.windows(2).map(|w| w[1] - w[0]).collect::<Vec<_>>();
+        let level = rms_db(self.near.make_contiguous());
+        let near = sharp(self.near.make_contiguous());
+        let far = sharp(self.far.make_contiguous());
+        let mine = near.iter().map(|s| s * s).sum::<f32>().max(1e-9);
+        let (mut best, mut lag) = (0f32, 0);
+        for l in 0..Self::LAGS {
+            let start = Self::LAGS - l;
+            let (mut both, mut theirs) = ([0f32; 8], [0f32; 8]);
+            let heard = far[start..start + near.len()].as_chunks::<8>().0;
+            for (n, f) in near.as_chunks::<8>().0.iter().zip(heard) {
+                for i in 0..8 {
+                    both[i] += n[i] * f[i];
+                    theirs[i] += f[i] * f[i];
+                }
+            }
+            let theirs = theirs.iter().sum::<f32>().max(1e-9);
+            let alike = both.iter().sum::<f32>().abs() / (mine * theirs).sqrt();
+            if alike > best {
+                (best, lag) = (alike, l);
+            }
+        }
+        let same = lag.abs_diff(self.lag) <= 8;
+        self.lag = lag;
+        let echo = best > Self::SURE || best > Self::LIKELY && same;
+        if echo && level + 20.0 * best.log10() > Self::FAINT {
+            (self.clear, self.needed) = (0, Self::LONG);
+        } else {
+            self.clear = (self.clear + 1).min(self.needed);
+        }
+    }
+}
+
 /// Annulation d'écho.
 struct Echo {
     line: LinearPipeline,
+    leak: Leak,
+    /// Part du son sans écho dans ce qui sort : 0 au casque, et tant que rien ne
+    /// joue.
+    part: f32,
+    /// Le micro d'origine, retardé autant que `line` retarde le sien : passer de
+    /// l'un à l'autre au milieu d'un mot ne s'entend pas.
+    dry: VecDeque<f32>,
     far: <HeapRb<f32> as Split>::Cons,
 }
 
 impl Echo {
+    /// Retard de `line`, en échantillons (19 ms).
+    const DELAY: usize = 910;
+
     fn new(treatment: &Treatment) -> Option<Self> {
         let format = AudioFormat::ten_ms(SAMPLE_RATE, 1);
         let line = linear::builder(format, format)
@@ -123,6 +265,9 @@ impl Echo {
             .ok()?;
         Some(Self {
             line,
+            leak: Leak::default(),
+            part: 0.0,
+            dry: VecDeque::from(vec![0.0; Self::DELAY]),
             far: treatment.tap()?,
         })
     }
@@ -134,12 +279,22 @@ impl Echo {
         self.far.skip(late);
         while self.far.occupied_len() >= TEN_MS {
             self.far.pop_slice(&mut far);
+            self.leak.played(&far);
             let _ = self.line.handle_render_frame(&far);
         }
+        self.leak.captured(frame);
+        let goal = if self.leak.present() { 1.0 } else { 0.0 };
         for part in frame.as_chunks_mut::<TEN_MS>().0 {
             let mut clean = [0f32; TEN_MS];
-            if matches!(self.line.process_capture_frame(part, &mut clean), Ok(true)) {
-                *part = clean;
+            // Calculé même au casque : il est prêt si les haut-parleurs reviennent.
+            let done = matches!(self.line.process_capture_frame(part, &mut clean), Ok(true));
+            let goal = if done { goal } else { 0.0 };
+            let from = std::mem::replace(&mut self.part, goal);
+            self.dry.extend(part.iter());
+            let dry = self.dry.drain(..TEN_MS);
+            for (i, ((out, dry), clean)) in part.iter_mut().zip(dry).zip(&clean).enumerate() {
+                let now = from + (goal - from) * i as f32 / TEN_MS as f32;
+                *out = dry + (clean - dry) * now;
             }
         }
     }
@@ -152,6 +307,9 @@ struct Typing {
     last: f32,
     /// Dizaines de millisecondes à atténuer encore.
     hold: u8,
+    /// Dizaines de millisecondes d'aigus de suite, et depuis la dernière voix.
+    run: u32,
+    since: u32,
     gain: f32,
 }
 
@@ -161,6 +319,8 @@ impl Default for Typing {
             calm: 0.001,
             last: 0.0,
             hold: 0,
+            run: 0,
+            since: u32::MAX,
             gain: 1.0,
         }
     }
@@ -169,6 +329,10 @@ impl Default for Typing {
 impl Typing {
     /// Baisse d'une frappe : -20 dB.
     const LOW: f32 = 0.1;
+    /// Un « s » ou un « ch » est aigu lui aussi et ne ressemble pas à une voix,
+    /// mais il dure plus qu'un choc, ou suit une voyelle de près.
+    const KEY: u32 = 3;
+    const WORD: u32 = 15;
 
     /// `raw` est en avance de 10 ms sur `out` : la baisse commence avant le choc.
     fn process(&mut self, raw: &[f32], out: &mut [f32], voice: f32) {
@@ -178,7 +342,16 @@ impl Typing {
             self.last = *s;
         }
         let sharp = (sum / raw.len() as f32).sqrt();
-        if sharp > 4.0 * self.calm && sharp > 0.001 && voice < 0.6 {
+        // Une touche ressemble parfois un peu à une voix : il faut en être sûr.
+        self.since = match voice {
+            0.8.. => 0,
+            _ => self.since.saturating_add(1),
+        };
+        let shrill = sharp > 4.0 * self.calm && sharp > 0.001;
+        self.run = if shrill { self.run + 1 } else { 0 };
+        if self.since < Self::WORD || self.run > Self::KEY {
+            self.hold = 0;
+        } else if shrill && voice < 0.6 {
             self.hold = 6;
         } else {
             self.hold = self.hold.saturating_sub(1);
@@ -200,10 +373,9 @@ impl Typing {
 struct Shout {
     /// Les 40 dernières millisecondes, à 8 kHz.
     past: [f32; Self::SPAN],
-    /// Trames de suite qui y ressemblent, et ce qu'on laisse passer.
+    /// Trames de suite qui y ressemblent, et trames à laisser encore passer.
     sure: u8,
     left: u8,
-    kept: f32,
 }
 
 impl Default for Shout {
@@ -212,7 +384,6 @@ impl Default for Shout {
             past: [0.0; Self::SPAN],
             sure: 0,
             left: 0,
-            kept: 0.0,
         }
     }
 }
@@ -255,8 +426,71 @@ impl Shout {
     }
 }
 
+/// Ce qu'on laisse du son d'origine pendant que je parle. Dans une pièce calme,
+/// la suppression du bruit ôte des bouts de voix pour rien ; dans le bruit, il la
+/// faut entière. Entre les phrases, elle l'est toujours.
+struct Ease {
+    /// Bruit de la pièce et volume de ma voix, en dBFS.
+    floor: f32,
+    speech: f32,
+    /// Dizaines de millisecondes depuis la dernière syllabe.
+    since: u32,
+}
+
+impl Default for Ease {
+    fn default() -> Self {
+        Self {
+            floor: -50.0,
+            speech: -26.0,
+            since: u32::MAX,
+        }
+    }
+}
+
+impl Ease {
+    /// Part d'origine au mieux.
+    const MOST: f32 = 0.5;
+    /// Écart entre la voix et le bruit, en décibels : rien en dessous du
+    /// premier, tout au-dessus du second.
+    const NOISY: f32 = 28.0;
+    const QUIET: f32 = 42.0;
+    /// Une consonne sourde (« s », « ch ») suit une voyelle de près.
+    const WORD: u32 = 15;
+
+    /// 10 ms de micro brut, et la probabilité que ce soit une voix. Rend la part
+    /// d'origine à garder.
+    fn kept(&mut self, raw: &[f32], voice: f32) -> f32 {
+        let level = rms_db(raw).max(-80.0);
+        if voice > 0.6 {
+            self.since = 0;
+            // Les syllabes pleines disent à quel volume je parle, pas les fins
+            // de mots.
+            let speed = if level > self.speech { 0.05 } else { 0.003 };
+            self.speech += (level - self.speech) * speed;
+        } else {
+            self.since = self.since.saturating_add(1);
+        }
+        // Le bruit se lit dans les silences : descente rapide, remontée lente.
+        self.floor += if level < self.floor {
+            (level - self.floor) * 0.2
+        } else {
+            0.01
+        };
+        if self.since >= Self::WORD {
+            return 0.0;
+        }
+        let gap = self.speech - self.floor;
+        Self::MOST * ((gap - Self::NOISY) / (Self::QUIET - Self::NOISY)).clamp(0.0, 1.0)
+    }
+}
+
 /// Tous les traitements, dans l'ordre.
 pub struct Chain {
+    low_cut: LowCut,
+    tone: Tone,
+    ease: Ease,
+    /// Part du son d'origine laissée à la fin des dernières 10 ms.
+    kept: f32,
     noise: Box<DenoiseState<'static>>,
     /// Les 10 dernières millisecondes brutes : RNNoise rend le son avec ce
     /// retard, il faut le même pour mélanger les deux.
@@ -270,6 +504,10 @@ pub struct Chain {
 impl Default for Chain {
     fn default() -> Self {
         Self {
+            low_cut: LowCut::default(),
+            tone: Tone::default(),
+            ease: Ease::default(),
+            kept: 0.0,
             noise: DenoiseState::new(),
             dry: [0.0; TEN_MS],
             typing: Typing::default(),
@@ -294,6 +532,9 @@ impl Chain {
         } else if self.echo.take().is_some() {
             set.untap();
         }
+        if set.low_cut.load(Ordering::Relaxed) {
+            self.low_cut.process(frame);
+        }
         // Avant les autres traitements : un larsen ou une alarme se répète comme
         // un cri, et passerait pour une voix.
         if let Some(hz) = self.whistle.process(frame, 1) {
@@ -310,8 +551,12 @@ impl Chain {
             // Calculé même sans suppression : c'est lui qui reconnaît la voix.
             let sure = self.noise.process_frame(&mut clean, &scaled);
             // D'un cri, on garde l'essentiel du son d'origine.
-            let (from, to) = (self.shout.kept, if shout { 0.7 } else { 0.0 });
-            self.shout.kept = to;
+            let mut to = if shout { 0.7 } else { 0.0 };
+            let eased = self.ease.kept(&raw, sure.max(voice));
+            if set.ease.load(Ordering::Relaxed) {
+                to = eased.max(to);
+            }
+            let from = std::mem::replace(&mut self.kept, to);
             for (i, ((out, dry), clean)) in part.iter_mut().zip(&self.dry).zip(&clean).enumerate() {
                 let kept = from + (to - from) * i as f32 / TEN_MS as f32;
                 *out = dry + (clean / 32767.0 - dry) * wet * (1.0 - kept);
@@ -322,10 +567,11 @@ impl Chain {
             }
             voice = voice.max(sure);
         }
-        Heard {
-            level: rms_db(frame),
-            voice,
-        }
+        // Le seuil se compare au micro sans son timbre : le régler ne change pas
+        // ce qui l'ouvre.
+        let level = rms_db(frame);
+        self.tone.process(frame, voice > 0.8, set);
+        Heard { level, voice }
     }
 }
 
@@ -463,6 +709,8 @@ mod tests {
         set.denoise.store(0, Ordering::Relaxed);
         set.typing.store(false, Ordering::Relaxed);
         set.echo.store(false, Ordering::Relaxed);
+        set.low_cut.store(false, Ordering::Relaxed);
+        set.clarity.store(false, Ordering::Relaxed);
         set
     }
 
@@ -523,6 +771,63 @@ mod tests {
         let after = after - 100.0;
         assert!(after < -50.0, "écho restant : {after} dB");
         assert!(mine - 100.0 > -25.0, "ma voix : {} dB", mine - 100.0);
+    }
+
+    /// Bruit entre -1 et 1.
+    fn hiss(seed: &mut u32) -> f32 {
+        *seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        *seed as f32 / u32::MAX as f32 * 2.0 - 1.0
+    }
+
+    /// Au casque, quelqu'un parle en même temps que moi : ma voix ne doit pas
+    /// être touchée, une fois qu'on sait que le micro ne l'entend pas.
+    #[test]
+    fn with_a_headset_my_voice_is_left_alone() {
+        let set = quiet_set();
+        set.echo.store(true, Ordering::Relaxed);
+        let (mut chain, mut seed) = (Chain::default(), 1u32);
+        chain.process(&mut [0.0; FRAME_SAMPLES], &set);
+        for n in 0..400 {
+            // Une autre voix, par bouffées.
+            let force = if n / 12 % 3 == 0 { 0.01 } else { 0.2 };
+            set.heard(&std::array::from_fn::<_, FRAME_SAMPLES, _>(|_| {
+                hiss(&mut seed) * force
+            }));
+            let at = n * FRAME_SAMPLES;
+            let mut f: [f32; FRAME_SAMPLES] = std::array::from_fn(|i| speech(at + i));
+            chain.process(&mut f, &set);
+            if n > 210 {
+                for (i, s) in f.iter().enumerate() {
+                    let mine = speech(at + i - Echo::DELAY - TEN_MS);
+                    assert!((s - mine).abs() < 1e-4, "trame {n}");
+                }
+            }
+        }
+    }
+
+    /// Un « s » est aigu comme une touche, mais il fait partie du mot.
+    #[test]
+    fn an_s_is_not_a_key() {
+        let mut seed = 5u32;
+        let mut level = |typing: &mut Typing, count: usize, voice: f32, force: f32| {
+            let mut gain = 0.0;
+            for _ in 0..count {
+                let raw: [f32; TEN_MS] = std::array::from_fn(|_| hiss(&mut seed) * force);
+                let mut out = [1f32; TEN_MS];
+                typing.process(&raw, &mut out, voice);
+                gain = out[TEN_MS - 1];
+            }
+            gain
+        };
+        // Juste après une voyelle.
+        let mut typing = Typing::default();
+        level(&mut typing, 50, 0.9, 0.001);
+        assert_eq!(level(&mut typing, 1, 0.1, 0.1), 1.0);
+        // En début de phrase : il est rendu dès qu'il dure.
+        let mut typing = Typing::default();
+        level(&mut typing, 50, 0.0, 0.001);
+        assert!(level(&mut typing, 1, 0.1, 0.1) < 0.2);
+        assert_eq!(level(&mut typing, 4, 0.1, 0.1), 1.0);
     }
 
     #[test]

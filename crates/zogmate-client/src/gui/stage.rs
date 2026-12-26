@@ -92,8 +92,8 @@ pub struct Stage {
     pub(super) order: Vec<ClientId>,
     /// L'image choisie : la prochaine chaîne prend sa place.
     pub(super) chosen: Option<ClientId>,
-    /// Le partage qu'on entend quand il y en a plusieurs.
-    pub(super) heard: Option<ClientId>,
+    /// Entendre tous les streams de ce multiplex, pas seulement l'image choisie.
+    pub(super) all_sounds: bool,
     /// Couleur moyenne des dernières images reçues.
     light: Option<[f32; 3]>,
     /// Poids de chaque tuile (largeur en colonnes, hauteur en lignes).
@@ -176,7 +176,7 @@ impl Default for Stage {
         Self {
             order: Vec::new(),
             chosen: None,
-            heard: None,
+            all_sounds: false,
             light: None,
             weights: HashMap::new(),
             focus_split: 0.76,

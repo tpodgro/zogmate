@@ -1,7 +1,7 @@
 //! Réglage du micro, en direct : on s'entend, on voit quand le micro s'ouvre,
 //! et Zogmate propose un volume et un seuil d'après la voix.
 
-use crate::audio::{Controls, Microphone, PlayerOutput, rms_db};
+use crate::audio::{Controls, LEVEL, Microphone, PlayerOutput, rms_db};
 use crate::dsp::{self, Limiter, Resampler};
 use crate::voice::{Chain, Heard, Lead, Opener};
 use std::collections::VecDeque;
@@ -249,6 +249,7 @@ impl Monitor {
     fn play(&mut self, frame: &[f32]) {
         self.ready.clear();
         self.resampler.process(frame, &mut self.ready);
+        self.ready.iter_mut().for_each(|s| *s *= LEVEL);
         let late = self.room - self.out.vacant();
         if late == 0 {
             // Un peu d'avance, sinon chaque irrégularité s'entend.
@@ -288,12 +289,19 @@ impl Calibration {
             let (mut chain, mut opener, mut limiter) =
                 (Chain::default(), Opener::default(), Limiter::default());
             let mut lead = Lead::default();
-            let mut monitor = None;
+            let mut monitor: Option<Monitor> = None;
             let mut was_open = false;
             let mut gain = set.mic_gain();
             let mut frame = [0f32; FRAME_SAMPLES];
             while !stopped.load(Ordering::Relaxed) {
                 if !mic.next_frame(&mut frame) {
+                    if mic.lost() {
+                        // Débranché : on attend qu'il revienne.
+                        match input(&device) {
+                            Ok(m) => crate::link::discard(std::mem::replace(&mut mic, m)),
+                            Err(_) => std::thread::sleep(Duration::from_millis(500)),
+                        }
+                    }
                     std::thread::sleep(Duration::from_millis(4));
                     continue;
                 }
@@ -333,7 +341,7 @@ impl Calibration {
                 if !aloud.load(Ordering::Relaxed) {
                     monitor = None;
                 } else {
-                    if monitor.is_none() {
+                    if monitor.as_ref().is_none_or(|m| m.out.lost()) {
                         match Monitor::open(&output) {
                             Ok(m) => monitor = Some(m),
                             Err(e) => {
@@ -422,6 +430,7 @@ impl Calibration {
             if let Ok(mut out) = PlayerOutput::open(&output) {
                 let mut ready = Vec::new();
                 Resampler::new(SAMPLE_RATE, out.rate).process(&sound, &mut ready);
+                ready.iter_mut().for_each(|s| *s *= LEVEL);
                 let end = Instant::now()
                     + Duration::from_secs_f32(ready.len() as f32 / out.rate as f32 + 0.3);
                 let mut at = 0;
@@ -469,6 +478,10 @@ fn input(device: &Option<String>) -> anyhow::Result<Input> {
 }
 
 impl Input {
+    fn lost(&self) -> bool {
+        matches!(self, Input::Mic(m) if m.lost())
+    }
+
     fn next_frame(&mut self, frame: &mut [f32; FRAME_SAMPLES]) -> bool {
         match self {
             Input::Mic(m) => m.next_frame(frame),
