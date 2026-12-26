@@ -1798,10 +1798,12 @@ fetch('lobby/places.json').then((r) => r.json()).then((p) => { plans = p; relanc
 // Les grandes flammes : la bande devant la fenêtre de l'accueil, et sur le bord du
 // pied de page. Même moteur que le lobby, sans décor. Une image attend dessous.
 // Qui, son socle (en part de la largeur et de la hauteur), sa taille, sa tenue.
+// La toile déborde de son cadre (`.bande` dans style.css) : aucun objet n'est coupé.
+const DEBORD = 1.24;
 const TROUPES = {
   une: { feu: [0.5, 1.02], gens: [
     ['Bord', '#e8b04a', [9, 7], '0,0,0,2', 0.7, 0.243, 0.19],
-    ['Braise', '#ff502b', [2, 3], '0,0,2', 0.175, 0.955, 0.36], ['Bleu', '#8fa3d9', [6, 2], '0,0,0,9,0,4', 0.83, 0.955, 0.33]] },
+    ['Braise', '#ff502b', [2, 3], '0,0,2', 0.175, 0.955, 0.36], ['Bleu', '#8fa3d9', [6, 2], '0,0,0,9,0,4', 0.79, 0.955, 0.33]] },
   pied: { feu: [0.5, 0.9], gens: [
     ['P1', '#8fa3d9', [2, 1], '0,0,0,10', 0.13, 0.965, 0.17], ['P2', '#e8b04a', [5, 3], '0,0,3', 0.29, 0.965, 0.21], ['P3', '#d98fa6', [4, 2], '0,0,0,0,13', 0.46, 0.965, 0.25],
     ['P4', '#ff502b', [8, 7], '0,0,0,3', 0.64, 0.965, 0.27], ['P5', '#6db3a4', [3, 9], '0,0,0,0,0,8', 0.8, 0.965, 0.2], ['P6', '#d98fa6', [9, 4], '0,0,0,2', 0.925, 0.965, 0.15]] },
@@ -1816,11 +1818,11 @@ const troupes = [...document.querySelectorAll('canvas[data-troupe]')].map((toile
   return t;
 });
 function dessinerTroupe(o, ms, dt, calme) {
-  const { toile, feu } = o, w = toile.clientWidth, h = toile.clientHeight, ratio = Math.min(1.5, devicePixelRatio || 1, 1700 / w), r = toile.getBoundingClientRect();
+  const { toile, feu } = o, w = toile.clientWidth / DEBORD, h = toile.clientHeight / DEBORD, bx = w * (DEBORD - 1) / 2, by = h * (DEBORD - 1) / 2, ratio = Math.min(1.5, devicePixelRatio || 1, 1900 / toile.clientWidth), r = toile.parentNode.getBoundingClientRect();
   if (!w || !stage3d.ready() || !stage3d.flames) return;
-  const W = Math.round(w * ratio), H = Math.round(h * ratio), g = toile.getContext('2d');
+  const W = Math.round(toile.clientWidth * ratio), H = Math.round(toile.clientHeight * ratio), g = toile.getContext('2d');
   if (toile.width !== W || toile.height !== H) { toile.width = W; toile.height = H; }
-  g.setTransform(ratio, 0, 0, ratio, 0, 0); g.clearRect(0, 0, w, h);
+  g.setTransform(ratio, 0, 0, ratio, bx * ratio, by * ratio); g.clearRect(-bx, -by, w + 2 * bx, h + 2 * by);
   if (ms > o.fin) { o.parleur = Math.floor(chance() * o.gens.length); o.fin = ms + 2400 + chance() * 2200; }
   const liste = o.gens.map((p, i) => {
     const x = p.x * w, y = p.y * h, size = p.taille * w, parle = !calme && i === o.parleur && ms < o.fin - 700, mood = parle ? 'talking' : 'calm';
