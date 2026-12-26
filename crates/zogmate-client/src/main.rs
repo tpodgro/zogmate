@@ -951,6 +951,8 @@ impl App {
     }
 
     fn disconnect(&mut self) {
+        self.stage.interrupted = None;
+        self.stage.missed.clear();
         self.keys.attach(None);
         self.resume = None;
         self.session = None;
@@ -1103,7 +1105,10 @@ impl App {
                     self.controls.live.store(true, Ordering::Relaxed);
                 }
             }
-            Event::ShareStopped { error } => {
+            Event::ShareStopped { error, lost } => {
+                if lost {
+                    self.note_interrupted();
+                }
                 if let Some(v) = &mut self.view {
                     v.sharing = false;
                     self.controls.live.store(false, Ordering::Relaxed);
@@ -1112,6 +1117,7 @@ impl App {
                 self.stage.next_sharing = None;
                 if let Some(e) = error {
                     tracing::warn!("partage arrêté : {e}");
+                    let e = te(&e);
                     self.toast(tf!("Partage d'écran arrêté : {}", e), true);
                 }
             }
@@ -1525,6 +1531,10 @@ impl App {
                 v.role_keys.remove(&id);
                 v.listening.remove(&id);
                 if let Some(c) = v.clients.remove(&id) {
+                    if v.watching.contains(&id) {
+                        let who = (c.identity.clone(), Instant::now());
+                        self.stage.missed.push(who);
+                    }
                     if c.channel == v.my_channel() {
                         if presence {
                             controls.play(Sound::Leave);
@@ -2284,6 +2294,7 @@ impl eframe::App for App {
         // Redevient vrai si la fin de la discussion s'affiche à cette image.
         self.chat.looking = false;
         self.resume_tick(ctx);
+        self.share_again_tick();
         self.drop_expired();
         for e in emoji::sync(ctx, &self.settings.recent_emojis) {
             self.settings.use_emoji(e);

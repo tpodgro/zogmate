@@ -710,6 +710,8 @@ pub static EN: &[(&str, &str)] = &[
     ("Changer de fenêtre ou d'écran", "Switch window or screen"),
     ("Le partage n'a pas changé : {}", "Your share did not change: {}"),
     ("capture interrompue", "capture interrupted"),
+    ("le serveur y a mis fin", "the server ended it"),
+    ("Ton partage d'écran a repris.", "Your screen share is back on."),
     (" (copie)", " (copy)"),
     (" min d'inactivité", " min of inactivity"),
     ("Actif en ce moment", "Active right now"),
