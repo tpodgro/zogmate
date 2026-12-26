@@ -29,6 +29,9 @@ pub enum Foot {
     Cancel,
 }
 
+/// Côté de la croix qui ferme une page de réglages.
+const CROSS: f32 = 40.0;
+
 /// Page de réglages : les rubriques prennent la place des canaux, la page
 /// occupe le centre. `content` reçoit la rubrique à montrer, ou `None` pour le
 /// bas de la colonne (ma barre de voix). `footer` : `None` quand tout
@@ -63,11 +66,7 @@ pub fn window(
             let line = egui::Layout::left_to_right(egui::Align::Center);
             ui.allocate_ui_with_layout(row, line, |ui| {
                 ui.set_height(56.0);
-                ui.add_space(8.0);
-                let tip = tr("Revenir au lobby (Échap)");
-                if icons::button_with(ui, icons::BACK, tip, 40.0, None, false).clicked() {
-                    open = false;
-                }
+                ui.add_space(20.0);
                 emoji::title(ui, title, 17.0);
             });
             let pad = egui::Margin::symmetric(8, 0);
@@ -92,12 +91,32 @@ pub fn window(
                     .frame(egui::Frame::new().fill(p.panel))
                     .show_inside(ui, |ui| foot = save_bar(ui, footer));
             }
-            sheet(ui, (id, *tab), 700.0, |ui| {
+            // La croix reste en haut à droite pendant que la page défile : le
+            // contenu lui laisse la place à côté, ou dessous s'il est étroit.
+            let whole = ui.available_rect_before_wrap();
+            let slim = whole.width() < 520.0;
+            let gap = if slim { 8.0 } else { 20.0 };
+            if slim {
+                ui.add_space(CROSS + gap);
+            }
+            let width = if slim {
+                700.0
+            } else {
+                (whole.width() - 2.0 * (CROSS + gap + 4.0)).min(700.0)
+            };
+            sheet(ui, (id, *tab), width, |ui| {
                 if let Some(page) = page {
                     heading(ui, page.label, page.hint);
                 }
                 content(ui, Some(*tab));
             });
+            let at = whole.right_top() + egui::vec2(-CROSS - gap, gap);
+            let corner = egui::Rect::from_min_size(at, egui::Vec2::splat(CROSS));
+            let mut x = ui.new_child(egui::UiBuilder::new().max_rect(corner));
+            let tip = tr("Fermer (Échap)");
+            if icons::button_with(&mut x, icons::CLOSE, tip, CROSS, None, false).clicked() {
+                open = false;
+            }
         });
     // Échap ferme la page, sauf s'il sert déjà à autre chose.
     let busy = egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.focused().is_some());
