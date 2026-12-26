@@ -17,6 +17,9 @@ MODE="${2:-}"
 PORT="${ZOGMATE_ADMIN_PORT:-8789}"
 REGISTRE="${ZOGMATE_REGISTRE_PORT:-8788}"
 WEB="${ZOGMATE_WEB_PORT:-8787}"
+# Serveur vocal : le port de son service sur cette machine, sinon 9987.
+VOCAL="$(sed -n 's/^ExecStart=.*--bind [^ ]*:\([0-9][0-9]*\).*$/\1/p' /etc/systemd/system/zogmate.service 2>/dev/null | head -n 1)"
+VOCAL="${ZOGMATE_PORT:-${VOCAL:-9987}}"
 DATA=/var/lib/zogmate-admin
 KEY=/var/lib/zogmate-registre/admin.key
 BIN=/usr/local/bin/zogmate-admin
@@ -83,7 +86,7 @@ User=zogmate-admin
 Group=zogmate-admin
 # La clé qui donne des ordres au registre. Celle qui signe les objets reste à lui.
 LoadCredential=admin.key:$KEY
-ExecStart=$BIN --dossier $DATA --origine https://$DOMAIN servir --adresse 127.0.0.1:$PORT --registre 127.0.0.1:$REGISTRE --service "Registre des Sparks=$REGISTRE" --service "Site et app web=$WEB" --service "Serveur vocal=9987"
+ExecStart=$BIN --dossier $DATA --origine https://$DOMAIN servir --adresse 127.0.0.1:$PORT --registre 127.0.0.1:$REGISTRE --service "Registre des Sparks=$REGISTRE" --service "Site et app web=$WEB" --service "Serveur vocal=$VOCAL"
 Restart=on-failure
 RestartSec=3
 
