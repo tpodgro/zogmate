@@ -320,6 +320,8 @@ impl App {
         });
         let mut tour = false;
         let playing = self.view.is_some();
+        let here = self.view.as_ref();
+        let locked = here.is_some_and(|v| super::lobby::place_locked(v, v.my_channel()));
         form::group(ui, tr("Application"), |ui| {
             let langs = [
                 ("auto".to_string(), tr("Comme Windows")),
@@ -330,7 +332,11 @@ impl App {
                 i18n::set(&s.language);
                 changed.any = true;
             }
-            let hint = tr("Seulement chez toi");
+            let hint = if locked {
+                tr("Un admin a verrouillé le lieu de ce canal")
+            } else {
+                tr("Seulement chez toi")
+            };
             changed.any |= form::row(ui, tr("Lieu du lobby"), hint, 220.0, |ui| {
                 let names = super::lobby::place_names();
                 let now = names.get(s.lobby_place as usize).copied();

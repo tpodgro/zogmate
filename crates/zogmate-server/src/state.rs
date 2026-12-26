@@ -175,6 +175,10 @@ const V25: u32 = 25;
 const V26: u32 = 26;
 /// Première version à transmettre les preuves des Sparks.
 const V27: u32 = 27;
+/// Protocole de la scène verrouillée et de la taille de l'écran.
+const V28: u32 = 28;
+/// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
+const SCREEN_PACE: Duration = Duration::from_millis(30);
 
 /// Qui voit un message.
 enum Seen {
@@ -213,8 +217,13 @@ struct Channel {
     banner: Option<Banner>,
     /// Description, affichée à côté du tchat.
     about: String,
-    /// Lieu où l'on se retrouve (0 = automatique).
+    /// Lieu où l'on se retrouve (0 = automatique), et s'il s'impose à tous.
     place: u8,
+    place_locked: bool,
+    /// Taille de l'écran du lobby, en pour cent (0 = au choix de chacun), et
+    /// quand elle a bougé.
+    screen_size: u8,
+    screen_moved: Option<Instant>,
     /// « Ne pas déranger » : pas de poke venu d'un autre canal.
     quiet: bool,
     /// Verrouillé : les seuls rôles qui peuvent entrer, avec les
@@ -408,6 +417,9 @@ impl Server {
                         banner: ch.banner.clone(),
                         about: ch.about.clone(),
                         place: ch.place,
+                        place_locked: ch.place_locked,
+                        screen_size: ch.screen_size,
+                        screen_moved: None,
                         quiet: ch.quiet,
                         lock: ch.lock.clone(),
                         no_text: ch.no_text,
@@ -458,6 +470,9 @@ impl Server {
                     banner: None,
                     about: String::new(),
                     place: 0,
+                    place_locked: false,
+                    screen_size: 0,
+                    screen_moved: None,
                     quiet: false,
                     lock: None,
                     no_text: false,
@@ -500,6 +515,9 @@ impl Server {
                     banner: None,
                     about: String::new(),
                     place: 0,
+                    place_locked: false,
+                    screen_size: 0,
+                    screen_moved: None,
                     quiet: false,
                     lock: None,
                     no_text: false,
@@ -983,6 +1001,64 @@ impl Server {
         Ok(())
     }
 
+    /// Impose le lieu d'un canal à tout le monde, ou rend le choix à chacun.
+    pub fn lock_place(&self, actor: ClientId, channel: ChannelId, locked: bool) -> Res {
+        let mut st = self.lock();
+        st.check_manager(actor, channel)?;
+        let Some(ch) = st.channels.get_mut(&channel) else {
+            return Ok(());
+        };
+        if ch.place_locked == locked {
+            return Ok(());
+        }
+        ch.place_locked = locked;
+        let permanent = ch.info.permanent;
+        Self::broadcast_since(&st, V28, &Self::locked_places_msg(&st));
+        if permanent {
+            Self::save_layout_locked(&mut st);
+        }
+        Ok(())
+    }
+
+    /// Change la taille de l'écran du lobby chez tout le monde. Tant que le coin
+    /// est tiré (`moving`), rien n'est écrit sur le disque.
+    pub fn set_screen_size(
+        &self,
+        actor: ClientId,
+        channel: ChannelId,
+        size: u8,
+        moving: bool,
+    ) -> Res {
+        if !(zogmate_proto::SMALLEST_SCREEN..=100).contains(&size) {
+            return Err("cette taille n'existe pas".into());
+        }
+        let mut st = self.lock();
+        st.check_manager(actor, channel)?;
+        let Some(ch) = st.channels.get_mut(&channel) else {
+            return Ok(());
+        };
+        if moving && ch.screen_moved.is_some_and(|t| t.elapsed() < SCREEN_PACE) {
+            return Ok(());
+        }
+        let changed = ch.screen_size != size;
+        ch.screen_size = size;
+        ch.screen_moved = moving.then(Instant::now);
+        let permanent = ch.info.permanent;
+        if changed {
+            let msg = ServerMsg::ScreenSizes(vec![(channel, size)]);
+            Self::broadcast_since(&st, V28, &msg);
+        }
+        if permanent && !moving {
+            Self::save_layout_locked(&mut st);
+        }
+        Ok(())
+    }
+
+    fn locked_places_msg(st: &Inner) -> ServerMsg {
+        let locked = st.channels.values().filter(|c| c.place_locked);
+        ServerMsg::LockedPlaces(locked.map(|c| c.info.id).collect())
+    }
+
     fn places_msg(st: &Inner) -> ServerMsg {
         let chosen = st.channels.values().filter(|c| c.place != 0);
         ServerMsg::Places(chosen.map(|c| (c.info.id, c.place)).collect())
@@ -1408,6 +1484,13 @@ impl Server {
         if protocol >= V27 {
             let proofs: Vec<Proof> = st.store.proofs().cloned().collect();
             out.extend(proofs.chunks(40).map(|l| ServerMsg::Receipts(l.to_vec())));
+        }
+        if protocol >= V28 {
+            // Même vide, elle dit que ce serveur sait verrouiller un lieu.
+            out.push(Self::locked_places_msg(&st));
+            let sized = st.channels.values().filter(|c| c.screen_size != 0);
+            let sizes = sized.map(|c| (c.info.id, c.screen_size)).collect();
+            out.push(ServerMsg::ScreenSizes(sizes));
         }
         // En dernier : le client sait alors tout du serveur.
         out.push(ServerMsg::Described { reserved: [0; 2] });
@@ -2115,6 +2198,9 @@ impl Server {
                 banner: None,
                 about: String::new(),
                 place: 0,
+                place_locked: false,
+                screen_size: 0,
+                screen_moved: None,
                 quiet: false,
                 lock: None,
                 no_text: false,
@@ -2236,6 +2322,8 @@ impl Server {
                     banner: ch.banner.clone(),
                     about: ch.about.clone(),
                     place: ch.place,
+                    place_locked: ch.place_locked,
+                    screen_size: ch.screen_size,
                     quiet: ch.quiet,
                     lock: ch.lock.clone(),
                     no_text: ch.no_text,

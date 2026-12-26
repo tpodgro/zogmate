@@ -224,6 +224,9 @@ pub struct Settings {
     pub stage_place: super::stage::Place,
     /// Taille de l'écran du lobby, en part de la plus grande possible.
     pub screen_size: f32,
+    /// La taille que le canal donnait à tous quand j'ai choisi la mienne, en
+    /// pour cent : la mienne tient tant que l'autre ne change pas.
+    pub screen_against: u8,
     /// Le dernier serveur où je suis entré : l'accueil y ramène en un clic.
     pub last_server: String,
     /// La visite guidée a été faite, ou refusée.
@@ -369,6 +372,7 @@ impl Default for Settings {
             backed_up: false,
             stage_place: Default::default(),
             screen_size: super::stand::SIZE,
+            screen_against: 0,
             last_server: String::new(),
             toured: false,
             profile_set: false,

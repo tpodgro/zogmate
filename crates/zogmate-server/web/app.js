@@ -710,6 +710,15 @@ function onControl(m) {
       facesChanged(); break;
     case 'Receipts': readReceipts(v); break;
     case 'Places': S.places = new Map(v); S.shapes ??= new Map(); if (S.sideScene) renderInfo(); break;
+    case 'LockedPlaces': S.lockedPlaces = new Set(v); if (S.sideScene) renderInfo(); break;
+    case 'ScreenSizes':
+      S.screenSizes ??= new Map();
+      for (const [id, size] of v) {
+        S.screenSizes.set(id, size);
+        // Une nouvelle taille pour tous remplace celle que j'avais prise.
+        if (id === myChannel() && size !== lobby.against) { lobby.against = 0; store.set('screenAgainst', 0); }
+      }
+      break;
     case 'Twitch':
       if (!S.twitch) S.twitch = new Map();
       for (const l of v) { if (l.channel) S.twitch.set(l.identity, l.channel); else S.twitch.delete(l.identity); }
@@ -1045,7 +1054,7 @@ function onWelcome(v) {
   S.tag = ''; S.banner = null; S.editing = null; S.goto = 0;
   S.profiles = new Map(); S.presence = new Map(); S.abouts = new Map(); S.social = false; S.viewers = new Map(); S.rules = v.rules || ''; S.motd = v.motd || '';
   S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.staff = null;
-  S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.levels = new Map(); S.voiced = null; S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.afk = { minutes: 0, channel: null }; S.idleKick = null;
+  S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.afk = { minutes: 0, channel: null }; S.idleKick = null;
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
   closeCard();
   S.friendRequests = []; S.sentRequests = new Set(); S.talking = new Set(); S.bans = null;
@@ -5877,12 +5886,26 @@ function dragViewer(handle, move) {
   });
 }
 // Sur l'écran du lobby, un coin tiré change la taille ; l'écran reste centré.
-lobby.size = clamp(store.get('screenSize', SCREEN_SIZE), SMALLEST, 1);
-function keepSize(size) { lobby.size = clamp(size, SMALLEST, 1); store.set('screenSize', lobby.size); }
+lobby.own = clamp(store.get('screenSize', SCREEN_SIZE), SMALLEST, 1);
+lobby.against = store.get('screenAgainst', 0);
+let sizeTold = { at: 0, size: 0 };
+// Un admin du canal change la taille chez tout le monde, au fil du geste ; les
+// autres ne changent que la leur.
+function setSize(size, done) {
+  lobby.own = clamp(size, SMALLEST, 1);
+  const channel = myChannel(), now = performance.now(), percent = Math.round(lobby.own * 100);
+  lobby.held = now + 1000;
+  if (S.screenSizes && managesChannel(channel)) {
+    lobby.against = 0;
+    S.screenSizes.set(channel, percent);
+    if (done || (percent !== sizeTold.size && now - sizeTold.at > 60)) { sizeTold = { at: now, size: percent }; send({ SetScreenSize: { channel, size: percent, moving: !done } }); }
+  } else lobby.against = S.screenSizes?.get(channel) || 0;
+  if (done) { store.set('screenSize', lobby.own); store.set('screenAgainst', lobby.against); }
+}
 document.querySelectorAll('#viewer .corner').forEach((corner, i) => {
   corner.title = tr('Tire un coin pour changer la taille, double-clique pour la remettre');
   corner.style.cursor = i % 2 ? 'nesw-resize' : 'nwse-resize';
-  corner.ondblclick = (e) => { e.stopPropagation(); keepSize(SCREEN_SIZE); };
+  corner.ondblclick = (e) => { e.stopPropagation(); setSize(SCREEN_SIZE, true); };
   corner.onpointerdown = (e) => {
     if (e.button !== 0 || !lobby.full) return;
     e.preventDefault(); e.stopPropagation();
@@ -5890,8 +5913,8 @@ document.querySelectorAll('#viewer .corner').forEach((corner, i) => {
     let moved = false;
     corner.setPointerCapture(e.pointerId);
     $('viewer').classList.add('sizing');
-    corner.onpointermove = (m) => { moved ||= Math.abs(m.clientX - e.clientX) > 2; if (moved) lobby.size = clamp((Math.abs(m.clientX - middle) - from) * 2 / lobby.full, SMALLEST, 1); };
-    corner.onpointerup = corner.onpointercancel = () => { corner.onpointermove = corner.onpointerup = corner.onpointercancel = null; $('viewer').classList.remove('sizing'); if (moved) keepSize(lobby.size); };
+    corner.onpointermove = (m) => { moved ||= Math.abs(m.clientX - e.clientX) > 2; if (moved) setSize((Math.abs(m.clientX - middle) - from) * 2 / lobby.full, false); };
+    corner.onpointerup = corner.onpointercancel = () => { corner.onpointermove = corner.onpointerup = corner.onpointercancel = null; $('viewer').classList.remove('sizing'); if (moved) setSize(lobby.own, true); };
   };
 });
 // Le lobby en plein écran : la scène seule, une croix, et mes boutons en bas.
@@ -5936,6 +5959,7 @@ function showFull() {
   $('viewer-full').title = isFull() ? tr('Quitter le plein écran') : tr('Plein écran');
   const lit = S.settings.stageGlow !== false, glow = $('viewer-glow');
   $('viewer').classList.toggle('glow', isFull() && lit);
+  if (isFull()) wakeTools();
   glow.hidden = !isFull(); glow.classList.toggle('on', lit); glow.setAttribute('aria-pressed', lit);
   glow.title = lit ? tr('Éteindre le halo autour du partage') : tr('Allumer le halo autour du partage');
   placeViewer();
@@ -5946,12 +5970,15 @@ addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('viewer').class
 $('viewer-full').onclick = () => setFull(!isFull());
 $('viewer-glow').onclick = () => { setPref('stageGlow', S.settings.stageGlow === false); showFull(); };
 // Au doigt, les commandes s'effacent après un instant ; toucher l'image les remontre.
+// En plein écran, à la souris, elles reviennent dès qu'elle bouge.
 let toolsTimer = 0;
-$('viewer').addEventListener('pointerdown', () => {
+function wakeTools() {
   $('viewer').classList.add('awake');
   clearTimeout(toolsTimer);
   toolsTimer = setTimeout(() => $('viewer').classList.remove('awake'), 3500);
-});
+}
+$('viewer').addEventListener('pointerdown', wakeTools);
+$('viewer').addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' && isFull()) wakeTools(); });
 
 // Réduit : une bulle qui flotte, avec l'image en direct. On la déplace, un clic rouvre.
 let mini = false, bubbleAt = store.get('bubbleAt', null), bubbleDrawn = 0;

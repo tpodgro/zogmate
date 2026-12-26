@@ -118,6 +118,10 @@ fn plan(place: u8) -> &'static Plan {
 const MINE: usize = 8;
 /// Largeur sur hauteur des images.
 const RATIO: f32 = 1.5;
+/// Au plus une taille d'écran envoyée dans ce délai pendant qu'on tire un coin.
+const PACE: Duration = Duration::from_millis(60);
+/// Le temps que la dernière revienne du serveur, la mienne passe devant.
+const HELD: Duration = Duration::from_secs(1);
 /// Part de l'image toujours visible en hauteur : l'écran, et mon nom.
 const TOP: f32 = 0.13;
 const BOTTOM: f32 = 0.86;
@@ -542,6 +546,13 @@ pub struct Lobby {
     minis: Option<Vec<Option<egui::TextureHandle>>>,
     /// Le lieu qu'on y choisit est pour tout le canal.
     for_all: bool,
+    /// Taille montrée de l'écran, qui rejoint en douceur celle qu'il doit avoir.
+    screen: Option<f32>,
+    /// Quand j'ai tiré un coin de l'écran : ma taille passe alors avant celle
+    /// qui revient du serveur.
+    sized: Option<Instant>,
+    /// Ce que j'en ai dit aux autres, et quand.
+    told: Option<(u8, Instant)>,
     solids: super::solid::Solids,
     /// Où l'on regarde, de -1 à 1, et ce qu'on a tourné en faisant glisser.
     look: egui::Vec2,
@@ -671,13 +682,29 @@ impl Lobby {
 
 /// Lieu d'un canal : celui qu'on lui a donné, sinon selon ce qu'il est.
 pub fn place_of(v: &ServerView, settings: &Settings, id: ChannelId) -> u8 {
-    if (1..=PLACES).contains(&settings.lobby_place) {
+    if (1..=PLACES).contains(&settings.lobby_place) && !place_locked(v, id) {
         return settings.lobby_place;
     }
     if let Some(p) = v.places.as_ref().and_then(|p| p.get(&id)) {
         return *p;
     }
     natural_place(v, id)
+}
+
+/// Le lieu de ce canal s'impose-t-il à tout le monde ?
+pub fn place_locked(v: &ServerView, id: ChannelId) -> bool {
+    v.locked_places.as_ref().is_some_and(|l| l.contains(&id))
+}
+
+/// Taille de l'écran du lobby : celle que le canal donne à tous, sauf si j'ai
+/// choisi la mienne depuis.
+fn screen_size(v: &ServerView, settings: &Settings, id: ChannelId) -> f32 {
+    let shared = v.screen_sizes.as_ref().and_then(|s| s.get(&id));
+    let size = match shared {
+        Some(&s) if s != settings.screen_against => f32::from(s) / 100.0,
+        _ => settings.screen_size,
+    };
+    size.clamp(stand::SMALLEST, 1.0)
 }
 
 /// Le premier canal est au salon, celui des absents au chalet ; les autres se
@@ -1266,18 +1293,34 @@ impl App {
         let foot = if self.whole { 118.0 } else { 40.0 };
         let still = |up: f32| View::cover(area, foot, up, egui::Vec2::ZERO, plan).floor();
         let (low, high) = (still(0.0), still(1.0));
-        let wanted = self.settings.screen_size.clamp(stand::SMALLEST, 1.0);
+        let tick = ctx.input(|i| i.stable_dt).min(0.1);
+        let held = |t: Instant| t.elapsed() < HELD;
+        let pulling = self.lobby.sized.is_some_and(held);
+        let goal = if pulling {
+            self.settings.screen_size
+        } else {
+            screen_size(v, &self.settings, mine)
+        };
+        let wanted = self.lobby.screen.get_or_insert(goal);
+        // Mon coin suit la souris ; chez les autres, l'écran le rejoint.
+        if self.settings.calm || pulling && ctx.input(|i| i.pointer.any_down()) {
+            *wanted = goal;
+        } else if (goal - *wanted).abs() > 0.0005 {
+            ease(wanted, goal, 12.0, tick);
+            ctx.request_repaint();
+        }
+        let wanted = *wanted;
         // Tant qu'on ne regarde rien, l'écran reste petit et laisse le décor.
         let size = egui::lerp(wanted.min(0.5)..=wanted, grow);
         let ratio = shape.map_or(16.0 / 9.0, |(ratio, _)| ratio);
         let full = (area.width() - 48.0).min((high - head).max(110.0) * ratio);
         let tall = stand::place(area, area.center(), full, size, ratio).height();
-        let need = if grown && high > low + 1.0 {
-            ((head + tall - low) / (high - low)).clamp(0.0, 1.0)
+        // La vue monte avec l'écran, du même pas : un seul mouvement.
+        let up = if high > low + 1.0 {
+            ((head + tall - low) / (high - low)).clamp(0.0, 1.0) * grow
         } else {
             0.0
         };
-        let up = ctx.animate_value_with_time(ui.id().with("vue-ecran"), need, 0.2);
         let calm = self.settings.calm;
         let pixel = 1.0 / ctx.pixels_per_point();
         let lobby = &mut self.lobby;
@@ -1906,6 +1949,8 @@ impl App {
             .and_then(|p| p.get(&channel))
             .copied()
             .unwrap_or(0);
+        let locked = place_locked(v, channel);
+        let can_lock = may && v.locked_places.is_some();
         let mut saved = false;
         let mut send = None;
         egui::ScrollArea::vertical()
@@ -1919,19 +1964,40 @@ impl App {
                 saved |= form::segments(ui, &mut s.lobby_light, &lights);
                 ui.add_space(12.0);
                 ui.label(theme::title(tr("Lieu")));
-                if may {
+                if locked && !may {
+                    form::note(ui, tr("Un admin a choisi ce lieu pour tout le canal."));
+                }
+                if may && !locked {
                     let whom = [(false, tr("Pour moi")), (true, tr("Pour tout le canal"))];
                     form::segments(ui, &mut self.lobby.for_all, &whom);
                 }
-                let for_all = may && self.lobby.for_all;
+                let for_all = may && (locked || self.lobby.for_all);
                 let now = if for_all { shared } else { s.lobby_place };
                 let (auto, hint) = if for_all {
                     (tr("Automatique"), tr("Zogmate choisit d'après le canal"))
                 } else {
                     (tr("Celui du canal"), tr("Le même lieu que les autres"))
                 };
+                if for_all && can_lock {
+                    let mut on = locked;
+                    let hint = if locked {
+                        tr("Tout le monde voit le lieu choisi ici")
+                    } else {
+                        tr("Tout le monde verra ce lieu, même ceux qui en ont choisi un autre")
+                    };
+                    if form::toggle(ui, &mut on, tr("Verrouiller la scène"), hint) {
+                        // Déverrouillé, on reste sur le choix pour tout le canal.
+                        self.lobby.for_all = true;
+                        send = Some(zogmate_proto::ClientMsg::LockPlace {
+                            channel,
+                            locked: on,
+                        });
+                    }
+                    ui.add_space(4.0);
+                }
                 let mut chosen = None;
-                if form::choice(ui, icons::PLACE, auto, hint, Some(now == 0)) {
+                let free = may || !locked;
+                if free && form::choice(ui, icons::PLACE, auto, hint, Some(now == 0)) {
                     chosen = Some(0);
                 }
                 ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
@@ -1947,7 +2013,8 @@ impl App {
                     };
                     scenes::NAMES.iter().map(open).collect()
                 });
-                egui::Grid::new("lieux").spacing([8.0, 8.0]).show(ui, |ui| {
+                let places = egui::Grid::new("lieux").spacing([8.0, 8.0]);
+                let pick = |ui: &mut egui::Ui| {
                     for (i, (_, name)) in NAMES.iter().enumerate() {
                         let n = i as u8 + 1;
                         let picture = minis.get(i).and_then(Option::as_ref);
@@ -1958,7 +2025,10 @@ impl App {
                             ui.end_row();
                         }
                     }
-                });
+                };
+                if free {
+                    places.show(ui, pick);
+                }
                 if let Some(place) = chosen.filter(|n| *n != now) {
                     if for_all {
                         send = Some(zogmate_proto::ClientMsg::SetPlace { channel, place });
@@ -1979,6 +2049,41 @@ impl App {
         }
         if let Some(msg) = send {
             self.send(msg);
+        }
+    }
+
+    /// J'ai tiré un coin de l'écran. Un admin du canal change la taille chez tout
+    /// le monde, au fil du geste ; les autres ne changent que la leur.
+    pub(super) fn set_screen_size(&mut self, size: f32, done: bool) {
+        let Some(v) = &mut self.view else { return };
+        let channel = v.my_channel();
+        let now = Instant::now();
+        let percent = (size * 100.0).round() as u8;
+        let mut tell = false;
+        let may = v.manages(channel);
+        let shared = v.screen_sizes.as_mut();
+        if let Some(sizes) = shared.filter(|_| may) {
+            let news = |(p, at): (u8, Instant)| p != percent && now - at > PACE;
+            tell = done || self.lobby.told.is_none_or(news);
+            sizes.insert(channel, percent);
+            self.settings.screen_against = 0;
+        } else {
+            let sizes = v.screen_sizes.as_ref();
+            let shared = sizes.and_then(|s| s.get(&channel)).copied();
+            self.settings.screen_against = shared.unwrap_or(0);
+        }
+        self.settings.screen_size = size;
+        self.lobby.sized = Some(now);
+        if done {
+            self.settings.save();
+        }
+        if tell {
+            self.lobby.told = Some((percent, now));
+            self.send(zogmate_proto::ClientMsg::SetScreenSize {
+                channel,
+                size: percent,
+                moving: !done,
+            });
         }
     }
 

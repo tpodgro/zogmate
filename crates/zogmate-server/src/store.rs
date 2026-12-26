@@ -79,6 +79,12 @@ pub struct LayoutChannel {
     /// Lieu du canal (0 = automatique).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub place: u8,
+    /// Ce lieu s'impose à tout le monde.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub place_locked: bool,
+    /// Taille de l'écran du lobby, en pour cent (0 = au choix de chacun).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub screen_size: u8,
 }
 
 fn is_zero(n: &u8) -> bool {

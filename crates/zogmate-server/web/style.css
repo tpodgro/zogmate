@@ -327,14 +327,14 @@ label.marks-row { display: flex; flex-direction: row; align-items: center; gap: 
 
 #viewer { position: relative; flex: 1; min-height: 0; margin: 0 14px; background: #000; display: flex; flex-direction: column; border-radius: 16px; overflow: hidden; }
 /* Sur l'écran du lobby : la scène en donne la place et peint le cadre. Les commandes viennent au survol. */
-#viewer.inscene:not(.full):not(:fullscreen) { position: absolute; z-index: 5; flex: none; margin: 0; border-radius: 14px; }
+#viewer.inscene:not(.full):not(:fullscreen) { position: absolute; z-index: 5; flex: none; margin: 0; border-radius: 10px; }
 #viewer.inscene:not(.full):not(:fullscreen) .viewer-bar { position: absolute; z-index: 2; left: 8px; right: 8px; top: 8px; padding: 2px 4px 2px 14px; border-radius: 99px; background: #141518e6; color: #fff; opacity: 0; transition: opacity .22s; cursor: default; }
-#viewer.inscene:hover .viewer-bar, #viewer.inscene:focus-within .viewer-bar { opacity: 1 !important; }
+#viewer.inscene:not(.full):not(:fullscreen):is(:hover, :focus-within) .viewer-bar { opacity: 1 !important; }
 #viewer-quality { white-space: nowrap; }
 #viewer.inscene:not(.full):not(:fullscreen) { container-type: inline-size; } @container (max-width: 330px) { #viewer-quality, #viewer-audience { display: none; } #viewer-volume { width: 64px; } }
 /* Ses coins se tirent pour changer sa taille. */
 .corner { display: none; }
-#viewer.inscene:not(.full):not(:fullscreen) .corner { position: absolute; z-index: 3; display: block; width: 24px; height: 24px; border: solid #fffd; border-width: 4px 0 0 4px; border-radius: 13px 0 0 0; opacity: 0; transition: opacity .18s, border-color .12s; touch-action: none; cursor: nwse-resize; }
+#viewer.inscene:not(.full):not(:fullscreen) .corner { position: absolute; z-index: 3; display: block; width: 24px; height: 24px; border: solid #fffd; border-width: 4px 0 0 4px; border-radius: 10px 0 0 0; opacity: 0; transition: opacity .18s, border-color .12s; touch-action: none; cursor: nwse-resize; }
 #viewer.inscene:hover .corner, #viewer.sizing .corner { opacity: 1 !important; } .corner:hover, #viewer.sizing .corner { border-color: var(--accent) !important; }
 #viewer .corner { left: 0; top: 0; }
 #viewer .corner:nth-last-child(3) { left: auto; right: 0; rotate: 90deg; } #viewer .corner:nth-last-child(2) { left: auto; top: auto; right: 0; bottom: 0; rotate: 180deg; } #viewer .corner:nth-last-child(1) { top: auto; bottom: 0; rotate: 270deg; }
@@ -377,7 +377,11 @@ label.marks-row { display: flex; flex-direction: row; align-items: center; gap: 
 .clip-grip::after { content: ""; position: absolute; left: 5.5px; top: 20px; bottom: 20px; width: 3px; border-radius: 2px; background: #fff; } .clip-grip:focus-visible { outline: 2px solid var(--strong); outline-offset: 2px; }
 .clip-head { position: absolute; top: -3px; bottom: -3px; width: 2.5px; margin-left: -1px; border-radius: 2px; background: var(--strong); pointer-events: none; }
 html.phone .clip-stage { height: clamp(140px, 30vh, 320px); } html.phone .clip-row input[type=range] { width: 70px; }
-#viewer:fullscreen { border: 0; border-radius: 0; } #viewer:fullscreen .viewer-bar { cursor: default; } #viewer:fullscreen #viewer-grip { display: none; }
+#viewer:fullscreen { border: 0; border-radius: 0; }
+/* En plein écran, l'image a toute la place : la barre passe par-dessus, et tout s'efface quand la souris s'arrête. */
+#viewer:is(:fullscreen, .full) .viewer-bar { position: absolute; z-index: 3; left: 0; right: 0; top: 0; padding: 8px 12px 20px 18px; background: linear-gradient(#000c, #0000); color: #fff; cursor: default; opacity: 1; transition: opacity .22s; }
+#viewer:is(:fullscreen, .full):not(.awake) :is(.viewer-bar, .viewer-tools):not(:has(:focus-visible)) { opacity: 0; pointer-events: none; } #viewer:is(:fullscreen, .full):not(.awake) { cursor: none; }
+ #viewer:fullscreen #viewer-grip { display: none; }
 
 /* Streams Twitch : la barre au-dessus du lecteur, jamais dessus. */
 #twitch { position: fixed; z-index: 13; display: flex; flex-direction: column; background: #18181b; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; box-shadow: var(--shadow-big); }

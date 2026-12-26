@@ -274,6 +274,10 @@ struct ServerView {
     proofs: HashMap<String, (String, zogmate_registre::signed::Unlocked)>,
     has_skins: bool,
     places: Option<HashMap<ChannelId, u8>>,
+    /// Canaux dont le lieu s'impose à tous, et taille donnée à l'écran du lobby
+    /// de chacun, si le serveur connaît le protocole 28.
+    locked_places: Option<HashSet<ChannelId>>,
+    screen_sizes: Option<HashMap<ChannelId, u8>>,
     /// Partages qui emportent les voix de leur canal, si le serveur connaît le
     /// protocole 18.
     voiced: Option<HashSet<ClientId>>,
@@ -1328,6 +1332,8 @@ impl App {
                 proofs: HashMap::new(),
                 has_skins: protocol >= 25,
                 places: None,
+                locked_places: None,
+                screen_sizes: None,
                 voiced: None,
                 twitch: None,
                 twitch_live: Vec::new(),
@@ -1556,6 +1562,16 @@ impl App {
                 }
             }
             ServerMsg::Places(list) => v.places = Some(list.into_iter().collect()),
+            ServerMsg::LockedPlaces(list) => v.locked_places = Some(list.into_iter().collect()),
+            ServerMsg::ScreenSizes(list) => {
+                // Une nouvelle taille pour tous remplace celle que j'avais prise.
+                let mine = v.my_channel();
+                let against = self.settings.screen_against;
+                if list.iter().any(|(id, s)| *id == mine && *s != against) {
+                    self.settings.screen_against = 0;
+                }
+                v.screen_sizes.get_or_insert_default().extend(list);
+            }
             ServerMsg::ScreenEnded { sharer } => {
                 v.watching.remove(&sharer);
                 self.textures.remove(&sharer);

@@ -894,7 +894,7 @@ const PREF_PAGES = {
     for (const [n, label] of [[0, tr('Celui du serveur')], ...PLACES.map(([, name], i) => [i + 1, name])]) { const o = el('option', '', label); o.value = n; place.append(o); }
     place.value = S.settings.lobbyPlace || 0;
     place.onchange = () => calm('lobbyPlace')(+place.value);
-    deskRow(l, tr('Lieu, seulement chez toi'), '', place);
+    deskRow(l, tr('Lieu, seulement chez toi'), placeLocked(myChannel()) ? tr('Un admin a verrouillé le lieu de ce canal') : '', place);
     deskToggle(l, tr('Réduire les animations'), '', !!S.settings.calm, calm('calm'));
     deskToggle(l, tr('Flammes en 3D dans le lobby'), tr('Demande un peu plus à la carte graphique'), S.settings.solid !== false, calm('solid'));
     deskPick(deskGroup(box, tr('Langue')), tr("Langue de l'interface"), tr('La page se recharge pour changer de langue'), [['', tr('Celle du navigateur')], ['fr', 'Français'], ['en', 'English']], store.get('lang', ''), (v) => { store.set('lang', v); location.reload(); });

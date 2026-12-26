@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 27;
+pub const PROTOCOL_VERSION: u32 = 28;
 /// Plus ancienne version encore acceptée, celle de Zogmate 0.17. Une version ne
 /// fait qu'ajouter des messages à la fin des énumérations : la 16 les droits
 /// précis des rôles et l'accès réglé canal par canal ; la 17 les icônes des
@@ -30,7 +30,7 @@ pub const PROTOCOL_VERSION: u32 = 27;
 /// silhouette de chacun et le lieu de chaque canal ; la 22 le son coupé sans le
 /// micro ; la 23 le visage de chacun ; la 24 la durée des messages privés ; la 25
 /// la tenue de chaque flamme ; la 26 la déconnexion des personnes inactives ; la 27 les preuves
-/// d'objets débloqués. Le serveur n'envoie à un client que ce qu'il
+/// d'objets débloqués ; la 28 la scène verrouillée et la taille de l'écran de chaque canal. Le serveur n'envoie à un client que ce qu'il
 /// comprend, et un client refusé par un serveur plus ancien se reconnecte avec la
 /// version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 15;
@@ -53,6 +53,8 @@ pub fn join_shape(shape: u8, face: u8) -> u8 {
 }
 /// Lieux où un canal peut se retrouver.
 pub const PLACES: u8 = 10;
+/// Plus petite taille de l'écran du lobby, en pour cent de la plus grande.
+pub const SMALLEST_SCREEN: u8 = 35;
 /// Nombre maximal d'émojis différents en réaction à un même message.
 pub const MAX_REACTIONS: usize = 20;
 /// Taille maximale d'une réaction (un émoji, octets UTF-8).
@@ -1259,6 +1261,20 @@ pub enum ClientMsg {
         body: String,
         signature: String,
     },
+    // ---- Protocole 28 ----
+    /// Verrouille le lieu d'un canal : chacun y voit celui-là, même s'il en a
+    /// choisi un autre pour lui.
+    LockPlace {
+        channel: ChannelId,
+        locked: bool,
+    },
+    /// Taille de l'écran du lobby dans ce canal, de `SMALLEST_SCREEN` à 100.
+    /// `moving` : on tire encore le coin, d'autres tailles suivent.
+    SetScreenSize {
+        channel: ChannelId,
+        size: u8,
+        moving: bool,
+    },
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -1529,6 +1545,11 @@ pub enum ServerMsg {
     /// Preuves d'objets débloqués. Le serveur les transmet sans les vérifier :
     /// c'est à chaque client de le faire.
     Receipts(Vec<sparks::Proof>),
+    // ---- Protocole 28 ----
+    /// Canaux dont le lieu est verrouillé (liste complète).
+    LockedPlaces(Vec<ChannelId>),
+    /// Tailles choisies pour l'écran du lobby, par canal.
+    ScreenSizes(Vec<(ChannelId, u8)>),
 }
 
 // ---------------------------------------------------------------------------

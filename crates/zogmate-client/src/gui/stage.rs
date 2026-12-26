@@ -81,6 +81,8 @@ pub fn owner(tile: ClientId) -> ClientId {
 
 /// Place d'une webcam à côté de l'écran, tant qu'on ne l'a pas changée.
 const CAMERA_WEIGHT: f32 = 0.35;
+/// Arrondi d'un partage affiché en grand, au centre.
+const TILE: f32 = 18.0;
 
 /// Tuile en cours de déplacement (pour changer l'ordre).
 struct DragTile(ClientId);
@@ -1003,7 +1005,7 @@ impl App {
         for (i, (id, rect)) in shown.iter().zip(rects).enumerate() {
             let name = self.tile_name(*id);
             let side = layout == Layout::Focus && i > 0;
-            let act = self.stage_tile(ui, rect, *id, &name, side);
+            let act = self.stage_tile(ui, rect, *id, &name, side, super::stand::ROUND);
             self.tile_act(ui.ctx(), *id, act);
         }
         let over = ui.rect_contains_pointer(frame);
@@ -1012,10 +1014,7 @@ impl App {
         }
         let tip = tr("Tire un coin pour changer la taille, double-clique pour la remettre");
         if let Some((size, done)) = super::stand::corners(ui, screen, full, over, tip) {
-            self.settings.screen_size = size;
-            if done {
-                self.settings.save();
-            }
+            self.set_screen_size(size, done);
         }
         Some(screen.center())
     }
@@ -1041,7 +1040,7 @@ impl App {
         let y = rect.center().y;
         let low = rect.height() < 90.0;
         if !low {
-            painter.rect_filled(rect, 14.0, Color32::from_rgb(9, 9, 12));
+            painter.rect_filled(rect, super::stand::ROUND, Color32::from_rgb(9, 9, 12));
         }
         if !low {
             let text = tf!("{} partage son écran", name);
@@ -1661,7 +1660,7 @@ impl App {
         for (i, (id, rect)) in shown.iter().zip(&rects).enumerate() {
             let name = names.get(id).cloned().unwrap_or_default();
             let side = layout == Layout::Focus && i > 0 && shown.len() > 1;
-            acts.push((*id, self.stage_tile(ui, *rect, *id, &name, side)));
+            acts.push((*id, self.stage_tile(ui, *rect, *id, &name, side, TILE)));
         }
 
         // ---- Séparations réglables ----
@@ -1765,7 +1764,7 @@ impl App {
             .frame(egui::Frame::new().fill(Color32::BLACK))
             .show(ctx, |ui| {
                 let rect = ui.max_rect();
-                act = self.stage_tile(ui, rect, id, &name, false);
+                act = self.stage_tile(ui, rect, id, &name, false, 0.0);
                 if self.settings.stage_glow && !is_twitch(id) {
                     glow(ui.painter(), rect);
                 }
@@ -1910,6 +1909,7 @@ impl App {
         id: ClientId,
         name: &str,
         side: bool,
+        round: f32,
     ) -> TileAct {
         if is_twitch(id) {
             return self.twitch_tile(ui, rect, id, name, side);
@@ -1918,7 +1918,7 @@ impl App {
         let mut act = TileAct::None;
         let several = self.stage.order.len() > 1 && self.stage.fullscreen.is_none();
         let painter = ui.painter().clone();
-        painter.rect_filled(rect, 18.0, Color32::from_rgb(9, 9, 12));
+        painter.rect_filled(rect, round, Color32::from_rgb(9, 9, 12));
         let mut look = self.stage.zooms.get(&id).copied().unwrap_or_default();
         let zoomed = look.zoom > 1.0;
         let r = ui.interact(
@@ -1938,7 +1938,10 @@ impl App {
         match self.textures.get(&id) {
             Some((tex, _)) => {
                 let size = tex.size_vec2();
-                let inner = rect.shrink(2.0);
+                // Une tuile seule sur la page garde un fin bord noir ; l'écran
+                // du lobby a son cadre, et le plein écran n'en veut pas.
+                let edge = if round == TILE { 2.0 } else { 0.0 };
+                let inner = rect.shrink(edge);
                 let scale = (inner.width() / size.x).min(inner.height() / size.y);
                 if !side {
                     // La molette sur les commandes du bas règle le volume.
@@ -1969,7 +1972,7 @@ impl App {
                     let part = |p: egui::Pos2| ((p - img.min) / img.size()).to_pos2();
                     let uv = egui::Rect::from_min_max(part(seen.min), part(seen.max));
                     let gap = (seen.min - inner.min).max_elem();
-                    let round = (16.0 - gap).max(4.0) as u8;
+                    let round = (round - edge - gap).max(round.min(4.0));
                     painter.add(
                         egui::epaint::RectShape::filled(seen, round, Color32::WHITE)
                             .with_texture(tex.id(), uv),
@@ -1993,7 +1996,7 @@ impl App {
         {
             painter.rect_stroke(
                 rect,
-                18.0,
+                round,
                 egui::Stroke::new(3.0_f32, p.accent),
                 egui::StrokeKind::Inside,
             );
