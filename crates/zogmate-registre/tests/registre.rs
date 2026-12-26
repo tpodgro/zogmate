@@ -355,6 +355,44 @@ fn a_cleared_tier_is_not_paid_twice() {
 }
 
 #[test]
+fn a_custom_code_adds_its_sparks_once_per_person() {
+    let dir = Dir::new();
+    let code;
+    {
+        let mut l = dir.ledger();
+        for id in ["a", "b", "c"] {
+            open(&mut l, id, MONDAY);
+        }
+        let make = |l: &mut Ledger, amount| l.make_gift(amount, 2, None, "Concours", MONDAY);
+        assert_eq!(make(&mut l, 0), Err(Refusal::BadRequest));
+        assert_eq!(make(&mut l, 100_001), Err(Refusal::BadRequest));
+        code = make(&mut l, 750).unwrap();
+        let state = l.act("a", Action::Redeem(code.clone()), MONDAY).unwrap();
+        // L'application publiée sait lire ce gain.
+        assert_eq!(state.gains, vec![(Gain::Code(Tier::Alpha), 750)]);
+        assert_eq!((state.balance, state.tier), (750, None));
+        // Il s'ajoute à un palier, dans les deux sens.
+        let vip = l.make_code(Tier::Vip, 1, None, "", MONDAY).unwrap();
+        let state = l.act("a", Action::Redeem(vip), MONDAY).unwrap();
+        assert_eq!(state.balance, 1_750);
+        let more = make(&mut l, 20).unwrap();
+        let state = l.act("a", Action::Redeem(more), MONDAY).unwrap();
+        assert_eq!((state.balance, state.tier), (1_770, Some(Tier::Vip)));
+    }
+    let mut l = dir.ledger();
+    assert_eq!(balance(&mut l, "a"), 1_770);
+    let mut redeem = |id: &str| l.act(id, Action::Redeem(code.clone()), MONDAY).err();
+    assert_eq!(redeem("a"), Some(Refusal::CodeSpent));
+    assert_eq!(redeem("b"), None);
+    assert_eq!(redeem("c"), Some(Refusal::CodeSpent));
+    let codes = l.codes();
+    let gift = codes.iter().find(|c| c.amount == 750).unwrap();
+    assert_eq!((gift.tier, gift.used), (None, 2));
+    assert_eq!(l.redeemers(&gift.id).unwrap().len(), 2);
+    l.revoke_code(&gift.id, MONDAY).unwrap();
+}
+
+#[test]
 fn accounts_are_found_by_code_tag_or_identity() {
     let dir = Dir::new();
     let mut l = dir.ledger();
