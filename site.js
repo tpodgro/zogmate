@@ -37,13 +37,13 @@ if (/\.github\.io$/.test(location.hostname))
   try { saved = localStorage.getItem('lang'); } catch (e) {}
   var wanted = new URLSearchParams(location.search).get('lang') || saved ||
     ((navigator.language || 'fr').toLowerCase().indexOf('fr') === 0 ? 'fr' : 'en');
-  if (wanted === 'en') apply('en');
+  apply(wanted === 'en' ? 'en' : 'fr');
 
-  document.getElementById('lang').addEventListener('click', function () {
-    var next = current === 'en' ? 'fr' : 'en';
+  function choisir(next) {
     apply(next);
     try { localStorage.setItem('lang', next); } catch (e) {}
-  });
+  }
+  document.getElementById('lang').addEventListener('click', function () { choisir(current === 'en' ? 'fr' : 'en'); });
 
   // Captures : un onglet par écran.
   document.querySelectorAll('.tabs button').forEach(function (b) {
@@ -105,10 +105,45 @@ document.querySelectorAll('[data-copie]').forEach(function (bouton) {
   });
 });
 
-// Le bouton du haut prend la couleur d'action dès que celui de l'accueil n'est plus visible.
+// Le menu : des volets au survol ou au clic, une feuille entière sur petit écran.
 (function () {
-  var haut = document.querySelector('.nav .btn');
-  new IntersectionObserver(function (l) {
-    haut.classList.toggle('neutre', l[0].isIntersecting);
-  }).observe(document.querySelector('.hero-agir'));
+  var racine = document.documentElement, burger = document.getElementById('burger'), menus = [].slice.call(document.querySelectorAll('.menu'));
+  var souris = matchMedia('(hover: hover) and (min-width: 1081px)'), attente;
+  function ouvrir(m) {
+    clearTimeout(attente);
+    menus.forEach(function (o) {
+      o.classList.toggle('ouvert', o === m);
+      o.firstElementChild.setAttribute('aria-expanded', o === m);
+    });
+    racine.classList.toggle('volet-ouvert', !!m);
+  }
+  function feuille(oui) {
+    if (!oui) ouvrir();
+    racine.classList.toggle('feuille', oui);
+    burger.setAttribute('aria-expanded', oui);
+  }
+  menus.forEach(function (m) {
+    m.firstElementChild.addEventListener('click', function (e) {
+      // Le survol l'a déjà ouvert : un clic de souris ne le referme pas.
+      ouvrir(m.classList.contains('ouvert') && !(souris.matches && e.detail) ? null : m);
+    });
+    m.addEventListener('pointerenter', function (e) { if (souris.matches && e.pointerType === 'mouse') ouvrir(m); });
+    m.addEventListener('pointerleave', function (e) { if (souris.matches && e.pointerType === 'mouse') attente = setTimeout(ouvrir, 180); });
+    m.addEventListener('focusout', function (e) { if (souris.matches && e.relatedTarget && !m.contains(e.relatedTarget)) ouvrir(); });
+  });
+  burger.addEventListener('click', function () { feuille(!racine.classList.contains('feuille')); });
+  document.getElementById('liens').addEventListener('click', function (e) { if (e.target.closest('a')) { ouvrir(); feuille(false); } });
+  document.getElementById('voile').addEventListener('click', function () { ouvrir(); });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    var m = document.querySelector('.menu.ouvert');
+    if (m && m.contains(document.activeElement)) m.firstElementChild.focus();
+    ouvrir(); feuille(false);
+  });
+  // « Tout le reste » est replié : le lien l'ouvre.
+  function deplier() { if (location.hash === '#reste') document.getElementById('reste').open = true; }
+  addEventListener('hashchange', deplier); deplier();
+  // Le menu flotte sur la nuit, puis prend un fond dès qu'on descend.
+  function fond() { racine.classList.toggle('descendu', scrollY > 24); }
+  addEventListener('scroll', fond, { passive: true }); fond();
 })();
