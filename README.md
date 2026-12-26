@@ -36,7 +36,7 @@
   même au téléphone.
 - **Toutes les fonctions sont incluses.** Seules certaines tenues de ta flamme se
   débloquent, avec des Sparks gagnés en utilisant l'app et en parrainant tes amis.
-  C'est facultatif, et rien n'est envoyé tant que tu ne les actives pas.
+  C'est facultatif : tu peux les refuser dans les réglages.
 - **Très léger.** 13 Mo de mémoire pour un serveur de six personnes, voix et
   partage d'écran compris.
 
