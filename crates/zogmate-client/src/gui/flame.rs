@@ -1936,7 +1936,8 @@ mod tests {
     fn every_item_holds_on_its_flame() {
         use zogmate_proto::skin::{SLOTS, count};
         let items = (0..SLOTS.len()).flat_map(|s| (1..=count(s)).map(move |n| (s, n)));
-        // Un outil est tenu à côté du corps, ou tourne autour ; le reste s'en éloigne peu.
+        // Un outil est tenu à côté du corps, ou tourne autour, et une
+        // longue barbe pend sous lui ; le reste s'en éloigne peu.
         for (slot, item) in items {
             let mut skin = [0; SLOTS.len()];
             skin[slot] = item;
@@ -1984,7 +1985,7 @@ mod tests {
                             } else {
                                 340.0
                             };
-                            let near = p.x.abs() < far && (-900.0..110.0).contains(&p.y);
+                            let near = p.x.abs() < far && (-900.0..130.0).contains(&p.y);
                             assert!(near, "{slot} {item} {mood:?} {step} : {p:?}");
                         }
                     }

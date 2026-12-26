@@ -609,6 +609,36 @@ mod tests {
         }
     }
 
+    /// De dos, un nœud papillon et une barbe se cachent ; une cape et des ailes se
+    /// montrent, devant le corps.
+    #[test]
+    fn the_back_shows_only_what_is_there() {
+        let drawn = |slot: usize, name: &str, back: bool| {
+            let mut all = 1..=slots::count(slot);
+            let item = all.find(|n| item_name(slot, *n) == name).unwrap();
+            let mut skin = [0; SLOTS.len()];
+            skin[slot] = item;
+            let w = Wearer {
+                skin: Skin::new(&skin),
+                one: false,
+                wide: 1.0,
+                phase: 0.0,
+                mood: Mood::Calm,
+                back,
+            };
+            [When::Behind, When::Under, When::Over]
+                .map(|when| pieces(w, when, Now::default(), 0.0, 0.0).len())
+        };
+        for (slot, name) in [(slots::TRIM, "Papillon"), (slots::BEARD, "Bouc")] {
+            assert_ne!(drawn(slot, name, false), [0; 3], "{name}");
+            assert_eq!(drawn(slot, name, true), [0; 3], "{name}");
+        }
+        for name in ["Cape", "Monarque", "Ailes d'ange", "Ailes de feu"] {
+            assert!(drawn(slots::TRIM, name, false)[0] > 0, "{name}");
+            assert!(drawn(slots::TRIM, name, true)[2] > 0, "{name}");
+        }
+    }
+
     /// Un numéro venu d'une version plus récente ne se voit pas.
     #[test]
     fn unknown_items_are_ignored() {

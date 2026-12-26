@@ -79,9 +79,9 @@ complémentaires* puis *Exécuter quand même*.
   crie, et ses yeux disent si la personne écoute, a coupé son micro ou son son, ou
   est inactive.
 - **Une garde-robe** : dans le profil, chacun habille sa flamme. Lunettes,
-  chapeaux, parures, objets à tenir, yeux, bouche, mèches et matière, en six
-  raretés, du commun au mythique. Tout le monde voit la tenue, dans l'application
-  comme dans le navigateur.
+  chapeaux, barbes, parures, outils animés, yeux, bouche, mèches et matière, en six
+  raretés, du commun au mythique. Des packs donnent une tenue entière pour moins
+  cher. Tout le monde voit la tenue, dans l'application comme dans le navigateur.
 - **Profils** : une image et un petit texte par personne. Un clic sur quelqu'un
   ouvre sa carte, avec son temps de connexion et d'inactivité. Ton pseudo prend
   la couleur de ta flamme, et chaque rôle a son icône.
