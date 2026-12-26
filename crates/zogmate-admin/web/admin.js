@@ -30,7 +30,7 @@ const NAMES = {
   yeux: ['Billes', 'Rieurs', 'Malicieux', 'Doux', 'Écarquillés', 'Blasés', 'Rêveurs', 'Grognons', "Clin d'œil", 'Perles', 'Cœurs', 'Étoiles', 'Pétillants', 'Spirales', 'Félins', 'Cils'],
   bouche: ['Sourire', 'Grand rire', 'En coin', 'Petite', 'Oh !', 'Blasée', 'Langue tirée', 'Crocs', 'Boudeuse', 'Minou', 'Lapin', 'Toutes dents', 'Rouge à lèvres'],
   meches: ['Une mèche', 'Deux mèches', 'Trois mèches', 'Quatre mèches', 'Cinq mèches'],
-  matiere: ['Dorée', 'Givrée', 'Crépuscule', 'Toxique', 'Nocturne', 'Magma'],
+  matiere: ['Dorée', 'Givrée', 'Crépuscule', 'Toxique', 'Nocturne', 'Magma', 'Néon', 'Abysses', 'Phénix', 'Cosmos'],
 };
 const ERRORS = {
   refused: 'Clé ou code refusé. Prends le code affiché maintenant sur ton téléphone. Après cinq codes faux avec la bonne clé, la porte se ferme une heure.',
