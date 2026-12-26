@@ -3,6 +3,7 @@
 pub mod account;
 pub mod audio;
 pub mod camera;
+pub mod clip;
 mod dsp;
 pub mod friendcode;
 pub mod giphy;

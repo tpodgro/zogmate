@@ -1379,6 +1379,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 
 [[package]]
+name = "filmcraft-aac"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "320f035b1c55004b37025f8db667f908bc6fafe98fbe0b1ab8efcdf559c7440a"
+dependencies = [
+ "filmcraft-bitstream",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "filmcraft-bitstream"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08f8be9fae696d78e233591b4d57871c39f15ac0ac7445168356cda705efa499"
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3120,6 +3136,12 @@ name = "pxfm"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9d5207175643fe365c695fd1305b42d6092df342c55a9e9468fed7f65b6ad54f"
+
+[[package]]
+name = "qrcode"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
 
 [[package]]
 name = "quick-error"
@@ -5697,8 +5719,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
+name = "zogmate-admin"
+version = "0.24.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "qrcode",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "zogmate-proto",
+ "zogmate-registre",
+]
+
+[[package]]
 name = "zogmate-client"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "aec3",
  "anyhow",
@@ -5708,6 +5748,7 @@ dependencies = [
  "cpal",
  "eframe",
  "fast_image_resize",
+ "filmcraft-aac",
  "futures-util",
  "getrandom 0.4.4",
  "image",
@@ -5743,25 +5784,47 @@ dependencies = [
  "winresource",
  "x11rb",
  "zogmate-proto",
+ "zogmate-registre",
  "zogmate-server",
 ]
 
 [[package]]
 name = "zogmate-proto"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "anyhow",
  "bytes",
  "postcard",
  "quinn",
  "serde",
+ "serde_json",
  "sha2 0.10.9",
  "tokio",
 ]
 
 [[package]]
+name = "zogmate-registre"
+version = "0.24.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "getrandom 0.4.4",
+ "rcgen",
+ "ring",
+ "rustls-pki-types",
+ "rustls-webpki",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "zogmate-proto",
+]
+
+[[package]]
 name = "zogmate-server"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "anyhow",
  "bytes",

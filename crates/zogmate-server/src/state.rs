@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use zogmate_proto::card::{Card, CardBody, GOING, MAYBE};
 use zogmate_proto::rights::{self, Access, ChannelAccess, Rights};
+use zogmate_proto::sparks::Proof;
 use zogmate_proto::{
     BanInfo, Banner, BannerRef, ChannelExtra, ChannelId, ChannelInfo, ChannelRule, ChannelSilence,
     ChatMessage, ChatTarget, ClientId, ClientInfo, CustomRole, FIRST_CUSTOM_ROLE, Look, MAX_CHAT,
@@ -39,6 +40,9 @@ const SEARCH_STEP: usize = 500;
 const MAX_PIN: usize = 2000;
 /// Images en attente par spectateur avant de sauter jusqu'à la prochaine image clé.
 const VIEWER_QUEUE: usize = 8;
+/// Une image complète revient au moins à ce rythme tant que l'image bouge : un clip
+/// commence par l'une d'elles.
+const KEY_EVERY: Duration = Duration::from_secs(10);
 /// Anti-flood du chat : rafale de 6 messages puis 1 message par seconde.
 const CHAT_BURST: f32 = 6.0;
 /// Nombre de messages récents gardés en mémoire (modification, suppression, liens).
@@ -59,6 +63,8 @@ struct Share {
     ctrl: mpsc::Sender<StreamResponse>,
     reader: Option<tokio::task::AbortHandle>,
     last_key_request: Option<Instant>,
+    /// Dernière image complète reçue.
+    last_key: Option<Instant>,
     /// Ce qu'on a dit à celui qui partage : le H.264 est-il permis ? `None` :
     /// son application ne connaît pas la question.
     h264: Option<bool>,
@@ -161,6 +167,14 @@ const V19: u32 = 19;
 const V20: u32 = 20;
 /// Protocole des silhouettes et des lieux.
 const V21: u32 = 21;
+/// Protocole de la durée des messages privés.
+const V24: u32 = 24;
+/// Protocole des tenues.
+const V25: u32 = 25;
+/// Première version à savoir régler la déconnexion des personnes inactives.
+const V26: u32 = 26;
+/// Première version à transmettre les preuves des Sparks.
+const V27: u32 = 27;
 
 /// Qui voit un message.
 enum Seen {
@@ -891,9 +905,10 @@ impl Server {
         Ok(())
     }
 
-    /// Change ma silhouette.
+    /// Change ma silhouette et mon visage.
     pub fn set_shape(&self, id: ClientId, shape: u8) -> Res {
-        if shape > zogmate_proto::SHAPES {
+        let (body, face) = zogmate_proto::split_shape(shape);
+        if body > zogmate_proto::SHAPES || face > zogmate_proto::FACES {
             return Err("cette silhouette n'existe pas".into());
         }
         let mut st = self.lock();
@@ -904,6 +919,44 @@ impl Server {
         let identity = c.info.identity.clone();
         if st.store.set_shape(&identity, shape) {
             Self::broadcast_since(&st, V21, &ServerMsg::Shapes(vec![(identity, shape)]));
+        }
+        Ok(())
+    }
+
+    /// Change la tenue de ma flamme.
+    pub fn set_skin(&self, id: ClientId, skin: Vec<u8>) -> Res {
+        let Some(skin) = zogmate_proto::skin::tidy(skin) else {
+            return Err("cette tenue n'existe pas".into());
+        };
+        let mut st = self.lock();
+        let Some(c) = st.clients.get_mut(&id) else {
+            return Ok(());
+        };
+        Self::take_chat_token(c)?;
+        let identity = c.info.identity.clone();
+        if st.store.set_skin(&identity, skin.clone()) {
+            Self::broadcast_since(&st, V25, &ServerMsg::Skins(vec![(identity, skin)]));
+        }
+        Ok(())
+    }
+
+    /// Garde ma preuve d'objets débloqués et la donne aux autres.
+    pub fn set_receipt(&self, id: ClientId, body: String, signature: String) -> Res {
+        if !zogmate_proto::sparks::plausible(&body, &signature) {
+            return Err("cette preuve est illisible".into());
+        }
+        let mut st = self.lock();
+        let Some(c) = st.clients.get_mut(&id) else {
+            return Ok(());
+        };
+        Self::take_chat_token(c)?;
+        let proof = Proof {
+            identity: c.info.identity.clone(),
+            body,
+            signature,
+        };
+        if st.store.set_proof(proof.clone()) {
+            Self::broadcast_since(&st, V27, &ServerMsg::Receipts(vec![proof]));
         }
         Ok(())
     }
@@ -1333,12 +1386,28 @@ impl Server {
             out.push(ServerMsg::TwitchLive(st.twitch_live.clone()));
             out.extend(links.chunks(200).map(|l| ServerMsg::Twitch(l.to_vec())));
         }
+        if protocol >= V26 {
+            // Même à zéro, il dit que ce serveur connaît ce réglage.
+            out.push(ServerMsg::IdleKick(st.store.idle_kick()));
+        }
         if protocol >= V21 {
             // Même vide, elle dit que ce serveur connaît les lieux.
             out.push(Self::places_msg(&st));
             let shapes: Vec<(String, u8)> =
                 st.store.shapes().map(|(i, s)| (i.to_string(), s)).collect();
             out.extend(shapes.chunks(500).map(|l| ServerMsg::Shapes(l.to_vec())));
+        }
+        if protocol >= V25 {
+            let skins: Vec<(String, Vec<u8>)> = st
+                .store
+                .skins()
+                .map(|(i, s)| (i.into(), s.into()))
+                .collect();
+            out.extend(skins.chunks(500).map(|l| ServerMsg::Skins(l.to_vec())));
+        }
+        if protocol >= V27 {
+            let proofs: Vec<Proof> = st.store.proofs().cloned().collect();
+            out.extend(proofs.chunks(40).map(|l| ServerMsg::Receipts(l.to_vec())));
         }
         // En dernier : le client sait alors tout du serveur.
         out.push(ServerMsg::Described { reserved: [0; 2] });
@@ -2364,8 +2433,8 @@ impl Server {
         let Some(c) = st.clients.get_mut(&id) else {
             return;
         };
-        // Sourdine implique micro coupé, comme sur TeamSpeak.
-        let muted = muted || deafened;
+        // Couper le son ne coupe pas le micro. Un client d'avant le protocole 22
+        // coupe les deux lui-même.
         if c.info.muted == muted && c.info.deafened == deafened {
             return;
         }
@@ -3236,12 +3305,65 @@ impl Server {
         Ok(())
     }
 
-    /// Déplace les personnes inactives depuis trop longtemps. Celles qui
-    /// partagent leur écran ou en regardent un restent où elles sont.
+    /// Règle la déconnexion des personnes inactives (0 = jamais).
+    pub fn set_idle_kick(&self, actor: ClientId, minutes: u16) -> Res {
+        let mut st = self.lock();
+        let Some(a) = st.clients.get(&actor) else {
+            return Ok(());
+        };
+        if !a.may(rights::SERVER) {
+            return Err(NO_SERVER.into());
+        }
+        st.store.set_idle_kick(minutes.min(24 * 60));
+        Self::broadcast_since(&st, V26, &ServerMsg::IdleKick(st.store.idle_kick()));
+        Ok(())
+    }
+
+    /// Déplace ou déconnecte les personnes inactives depuis trop longtemps.
     pub fn sweep_idle(&self) {
-        let minutes = self.lock().store.afk_minutes();
-        if minutes > 0 {
-            self.move_idle(Duration::from_secs(minutes as u64 * 60));
+        let (afk, kick) = {
+            let st = self.lock();
+            (st.store.afk_minutes(), st.store.idle_kick())
+        };
+        // D'abord les départs : inutile de déplacer quelqu'un qui s'en va.
+        if kick > 0 {
+            self.kick_idle(Duration::from_secs(kick as u64 * 60));
+        }
+        if afk > 0 {
+            self.move_idle(Duration::from_secs(afk as u64 * 60));
+        }
+    }
+
+    /// Personnes inactives depuis `limit`. Celles qui partagent leur écran ou
+    /// en regardent un n'en font jamais partie.
+    fn idle_locked(st: &Inner, limit: Duration) -> Vec<ClientId> {
+        let watching: HashSet<ClientId> = st
+            .clients
+            .values()
+            .filter_map(|c| c.share.as_ref())
+            .flat_map(|s| s.viewers.iter())
+            .filter(|(_, v)| !v.tx.is_closed())
+            .map(|(id, _)| *id)
+            .collect();
+        st.clients
+            .values()
+            .filter(|c| {
+                c.share.is_none() && !watching.contains(&c.info.id) && c.active.elapsed() >= limit
+            })
+            .map(|c| c.info.id)
+            .collect()
+    }
+
+    pub fn kick_idle(&self, limit: Duration) {
+        let mut st = self.lock();
+        let minutes = st.store.idle_kick();
+        let text = format!("inactivité de {minutes} min");
+        for id in Self::idle_locked(&st, limit) {
+            if let Some(c) = st.clients.get_mut(&id) {
+                c.leave_reason = Some(text.clone());
+                // Comme une expulsion : l'application ne revient pas d'elle-même.
+                c.link.close(2, &text);
+            }
         }
     }
 
@@ -3251,28 +3373,11 @@ impl Server {
         let Some(afk) = st.channels.values().find(|c| c.afk).map(|c| c.info.id) else {
             return;
         };
-        let watching: HashSet<ClientId> = st
-            .clients
-            .values()
-            .filter_map(|c| c.share.as_ref())
-            .flat_map(|s| s.viewers.iter())
-            .filter(|(_, v)| !v.tx.is_closed())
-            .map(|(id, _)| *id)
-            .collect();
-        let idle: Vec<ClientId> = st
-            .clients
-            .values()
-            .filter(|c| {
-                c.info.channel != afk
-                    && c.share.is_none()
-                    && !watching.contains(&c.info.id)
-                    && c.active.elapsed() >= limit
-            })
-            .map(|c| c.info.id)
-            .collect();
+        let idle = Self::idle_locked(&st, limit);
         let name = st.channels[&afk].info.name.clone();
         for id in idle {
-            if self.join_locked(&mut st, id, afk, None, true).is_ok()
+            if st.clients.get(&id).is_some_and(|c| c.info.channel != afk)
+                && self.join_locked(&mut st, id, afk, None, true).is_ok()
                 && let Some(c) = st.clients.get(&id)
             {
                 Self::send_to(
@@ -3450,8 +3555,19 @@ impl Server {
 
     /// L'application de `id` sait lire les partages en H.264, ou non.
     pub fn set_h264(&self, id: ClientId, can: bool) {
-        if let Some(c) = self.lock().clients.get_mut(&id) {
+        let mut st = self.lock();
+        if let Some(c) = st.clients.get_mut(&id) {
             c.h264 = can;
+        }
+        // Y compris pour ce qu'il regarde déjà : un lecteur qui vient de
+        // lâcher attend des images en JPEG.
+        for share in st.clients.values_mut().filter_map(|c| c.share.as_mut()) {
+            if let Some(v) = share.viewers.get_mut(&id) {
+                v.h264 = can;
+                v.synced = false;
+                share.choose_codec();
+                share.request_keyframe();
+            }
         }
     }
 
@@ -3491,7 +3607,9 @@ impl Server {
             }
             return;
         }
-        if sender.info.muted {
+        // Micro coupé, seule passe la voix destinée aux spectateurs du partage.
+        let streamed = up.flags & zogmate_proto::VOICE_FLAG_STREAM != 0;
+        if sender.info.muted && !streamed {
             return;
         }
         if sender.voice_window.elapsed() >= Duration::from_secs(1) {
@@ -3507,7 +3625,7 @@ impl Server {
         let whisper = sender.whisper.filter(|_| sender.may(rights::WHISPER));
         // Rendu muet, ou sans le droit de parler ici. Un chuchotement ne passe
         // pas par le canal.
-        let whispering = up.flags & zogmate_proto::VOICE_FLAG_WHISPER != 0;
+        let whispering = !streamed && up.flags & zogmate_proto::VOICE_FLAG_WHISPER != 0;
         let silent = st.clients.get(&from).is_none_or(|c| {
             !st.muzzled.is_empty() && st.muzzled.contains(&c.info.identity)
                 || !whispering && st.rights_in(c, ch) & rights::SPEAK == 0
@@ -3516,6 +3634,22 @@ impl Server {
             return;
         }
         let packet = VoiceUp::relay(from, datagram);
+        if streamed {
+            let Some(me) = st.clients.get(&from) else {
+                return;
+            };
+            // Comme micro ouvert : d'un autre canal, on n'entend que si le
+            // partage en emporte les voix.
+            for v in me.share.iter().flat_map(|s| s.viewers.keys()) {
+                if let Some(c) = st.clients.get(v)
+                    && (c.info.channel == ch || c.listening == Some(ch) || me.share_voices)
+                    && !c.info.deafened
+                {
+                    c.link.send_voice(&packet);
+                }
+            }
+            return;
+        }
         if whispering {
             // Chuchotement : à la seule personne choisie, où qu'elle soit.
             if let Some(c) = whisper.and_then(|w| st.clients.get(&w))
@@ -3935,6 +4069,39 @@ impl Server {
         Ok(())
     }
 
+    /// Transmet à `to` combien de temps `from` accepte de garder leurs messages
+    /// privés. Rien n'en est retenu ici.
+    pub fn keep_private(&self, from: ClientId, to: ClientId, days: u16, forget: Vec<u64>) -> Res {
+        if days > zogmate_proto::MAX_KEEP_DAYS || forget.len() > zogmate_proto::MAX_FORGET {
+            return Err("durée de sauvegarde invalide".into());
+        }
+        let mut st = self.lock();
+        let Some(sender) = st.clients.get_mut(&from) else {
+            return Ok(());
+        };
+        // À la connexion, il en part un par interlocuteur présent.
+        if !Self::take_tokens(sender, 0.1) {
+            return Err("tu envoies des messages trop vite".into());
+        }
+        let identity = sender.info.identity.clone();
+        // Ceux que le serveur connaît encore : leur fichier part avec eux.
+        let known: Vec<(u64, Seen)> = forget
+            .iter()
+            .filter_map(|&id| Self::find_locked(&st, id))
+            .filter(|(m, seen)| m.from_identity == identity && matches!(seen, Seen::Pair(..)))
+            .map(|(m, seen)| (m.id, seen))
+            .collect();
+        for (id, seen) in known {
+            Self::erase_locked(&mut st, id, Some(seen));
+        }
+        if let Some(t) = st.clients.get(&to).filter(|t| t.protocol >= V24)
+            && from != to
+        {
+            Self::send_to(t, &ServerMsg::KeepPrivate { from, days, forget });
+        }
+        Ok(())
+    }
+
     pub fn friend_answer(
         &self,
         from: ClientId,
@@ -4013,6 +4180,7 @@ impl Server {
             ctrl,
             reader: None,
             last_key_request: None,
+            last_key: None,
             h264: (c.protocol >= V20).then_some(false),
         };
         share.choose_codec();
@@ -4143,6 +4311,11 @@ impl Server {
                     need_key = true;
                 }
             }
+        }
+        if keyframe {
+            share.last_key = Some(Instant::now());
+        } else if share.last_key.is_some_and(|t| t.elapsed() > KEY_EVERY) {
+            need_key = true;
         }
         if need_key {
             share.request_keyframe();

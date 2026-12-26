@@ -1,6 +1,7 @@
 # Confidentialité
 
-Zogmate n'a ni compte, ni serveur central, ni télémétrie, ni publicité.
+Zogmate n'a ni compte à créer, ni télémétrie, ni publicité, et tes conversations ne
+passent par aucun serveur central.
 L'application ne transmet aucune information à des systèmes en réseau, sauf
 ce que tu lui demandes de faire :
 
@@ -59,8 +60,28 @@ ce que tu lui demandes de faire :
 
 - **Ce que garde un serveur** : ses messages de canal, avec leurs fichiers, et une
   sauvegarde par jour de ses données pendant sept jours. Un message supprimé est
-  retiré de l'historique et des sauvegardes, et son fichier est effacé. Les messages
-  privés ne sont pas gardés. La personne qui héberge le serveur peut changer ces durées.
+  retiré de l'historique et des sauvegardes, et son fichier est effacé. Le texte des
+  messages privés n'est pas gardé ; un fichier envoyé en privé y reste un mois au
+  plus. La personne qui héberge le serveur peut changer ces durées.
+- **Messages privés** : ils disparaissent quand tu fermes Zogmate, sauf si vous
+  choisissez tous les deux de les sauvegarder (1 jour, 7 jours, 30 jours ou 1 an).
+  La durée la plus courte s'applique. Chacun garde alors sa copie, non chiffrée,
+  sur son ordinateur ou dans son navigateur. Le serveur transmet ce choix sans le
+  retenir. Si l'un de vous arrête, les copies sont effacées des deux côtés, dès que
+  l'autre est connecté. Un message éphémère n'est jamais sauvegardé.
+- **Sparks** (désactivés tant que tu ne les actives pas dans Réglages, Sparks) :
+  l'application envoie au registre de Zogmate ta clé publique d'identité, une
+  nouvelle par minute passée en vocal à plusieurs (avec une empreinte du salon, qui
+  change chaque jour et ne donne pas son nom), le fait que ton écran partagé soit
+  regardé, tes premières fois (rejoindre un serveur, ajouter un ami, etc.), tes
+  parrainages, tes codes et tes achats. Jamais tes messages, ta voix, ton pseudo
+  ni l'adresse des serveurs. Le registre voit ton adresse IP pendant la demande et
+  ne l'enregistre pas. La liste des objets que tu as débloqués, signée, est
+  transmise aux serveurs où tu te connectes, qui la montrent à leurs membres.
+  Désactiver les Sparks arrête les envois et garde tes objets.
+  L'administrateur du registre peut retrouver un compte par son tag ou son code de
+  parrainage, voir son solde, ses objets et les codes cadeaux utilisés, et les
+  corriger. Il ne voit ni ton pseudo, ni quand ou avec qui tu parles.
 - **Signaler un problème** : l'application tient un petit journal technique
   (`zogmate.log`, à côté de tes réglages) et la page web en garde un en mémoire. Le
   rapport est préparé sur ton appareil, sans message, adresse IP ni mot de passe, et

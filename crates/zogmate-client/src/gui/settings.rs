@@ -131,8 +131,13 @@ pub struct Settings {
     pub camera_id: Option<u64>,
     pub camera_place: zogmate_client::screen::CameraPlace,
     pub camera_size: zogmate_client::screen::CameraSize,
-    /// Ceux qui regardent mon partage d'un autre canal entendent le mien.
+    /// Ceux qui regardent mon partage d'un autre canal entendent le mien. Le nom
+    /// a changé en 0.24, où c'est devenu le choix de départ : l'ancien réglage,
+    /// enregistré même par qui n'y avait jamais touché, ne dit rien.
+    #[serde(rename = "share_channel_voices")]
     pub share_voices: bool,
+    /// Mes spectateurs m'entendent même quand mon micro est coupé.
+    pub stream_voice: bool,
     /// Disposition des partages regardés en même temps.
     pub stage_layout: super::stage::Layout,
     /// Place de la fenêtre des partages : gauche, haut, largeur, hauteur.
@@ -142,7 +147,11 @@ pub struct Settings {
     /// Halo autour d'un partage en plein écran, pour ne pas le confondre avec
     /// son propre écran.
     pub stage_glow: bool,
+    /// Flammes du lobby en volume, calculées par la carte graphique.
+    pub solid_flames: bool,
     pub stage_window: Option<super::stage::StageWindow>,
+    /// Durée des clips, en secondes.
+    pub clip_seconds: u32,
     /// Volume du lecteur de vidéos et de sons.
     pub media_volume: f32,
     pub auto_download_images: bool,
@@ -203,6 +212,7 @@ pub struct Settings {
     #[serde(default)]
     pub volumes_reset: bool,
     pub overlay: super::overlay::Options,
+    pub obs: super::overlay::Obs,
     /// Volume choisi pour chaque personne et pour son partage d'écran, par
     /// identité (seulement ce qui diffère de 100 %).
     pub user_volumes: BTreeMap<String, f32>,
@@ -210,8 +220,8 @@ pub struct Settings {
     /// Le panneau de droite montre la description du canal, pas les membres.
     /// Onglet du panneau de droite : 0 tchat, 1 membres, 2 infos.
     pub side_tab: u8,
-    /// Les partages regardés flottent au lieu de prendre le centre.
-    pub stage_float: bool,
+    /// Où se regardent les partages.
+    pub stage_place: super::stage::Place,
     /// Le dernier serveur où je suis entré : l'accueil y ramène en un clic.
     pub last_server: String,
     /// La visite guidée a été faite, ou refusée.
@@ -235,6 +245,16 @@ pub struct Settings {
     pub calm: bool,
     /// Ma silhouette (0 = celle de mon identité).
     pub shape: u8,
+    /// Sa tenue : un numéro par famille (voir `zogmate_proto::skin`), et si je l'ai
+    /// déjà réglée.
+    pub skin: Vec<u8>,
+    pub skin_set: bool,
+    /// J'ai activé les Sparks : le registre sait quand je suis en vocal.
+    pub sparks_on: bool,
+    /// Dernier reçu du registre : ce que j'ai débloqué, signé.
+    pub sparks_receipt: Option<zogmate_registre::signed::Receipt>,
+    /// Mon compte a été sauvegardé dans un fichier.
+    pub backed_up: bool,
     /// Personnes dont je bloque les pokes ou les chuchotements, par identité.
     pub blocked: BTreeMap<String, Blocked>,
 }
@@ -286,12 +306,15 @@ impl Default for Settings {
             camera_id: None,
             camera_place: Default::default(),
             camera_size: Default::default(),
-            share_voices: false,
+            share_voices: true,
+            stream_voice: true,
             stage_layout: Default::default(),
             stage_rect: None,
             stage_apart: false,
             stage_glow: true,
+            solid_flames: true,
             stage_window: None,
+            clip_seconds: 30,
             media_volume: 1.0,
             auto_download_images: true,
             accepted_rules: BTreeMap::new(),
@@ -325,6 +348,7 @@ impl Default for Settings {
             even_voices: true,
             volumes_reset: true,
             overlay: Default::default(),
+            obs: Default::default(),
             user_volumes: BTreeMap::new(),
             share_volumes: BTreeMap::new(),
             side_tab: 0,
@@ -332,7 +356,12 @@ impl Default for Settings {
             lobby_light: 0,
             calm: false,
             shape: 0,
-            stage_float: false,
+            skin: Vec::new(),
+            skin_set: false,
+            sparks_on: false,
+            sparks_receipt: None,
+            backed_up: false,
+            stage_place: Default::default(),
             last_server: String::new(),
             toured: false,
             profile_set: false,
@@ -433,6 +462,7 @@ impl Settings {
         s.even_voices = d.even_voices;
         s.volumes_reset = d.volumes_reset;
         s.overlay = d.overlay;
+        s.obs = d.obs;
         s.user_volumes = d.user_volumes;
         s.share_volumes = d.share_volumes;
         s.stage_layout = d.stage_layout;
@@ -483,6 +513,7 @@ impl Settings {
         r.even_voices = self.even_voices;
         r.volumes_reset = self.volumes_reset;
         r.overlay = self.overlay.clone();
+        r.obs = self.obs.clone();
         r.user_volumes = self.user_volumes.clone();
         r.share_volumes = self.share_volumes.clone();
         r.stage_layout = self.stage_layout;

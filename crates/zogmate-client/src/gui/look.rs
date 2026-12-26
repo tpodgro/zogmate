@@ -5,13 +5,13 @@ use super::flame::{self, Flame, Form, Gaze, Mood, Now, Pose};
 use super::i18n::tr;
 use super::pictures::Picture;
 use super::theme::{self, pal};
-use super::{App, ServerView, emoji, form, icons, tinted};
+use super::{App, ServerView, emoji, form, icons, skin, tinted};
 use eframe::egui::{self, Color32, Pos2, RichText};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
-use zogmate_proto::{ClientMsg, Look, NO_ROLE_ICON, RoleKey};
+use zogmate_proto::{ClientMsg, Look, NO_ROLE_ICON, RoleKey, skin as slots};
 
 /// Ce qui représente une personne : son image, sinon sa pastille.
 #[derive(Clone, Copy, Default)]
@@ -21,6 +21,8 @@ pub struct Face<'a> {
     /// Son identité, et la silhouette choisie (0 : celle de son identité).
     pub key: &'a str,
     pub shape: u8,
+    /// Sa tenue (voir `zogmate_proto::skin`).
+    pub skin: &'a [u8],
 }
 
 pub fn rgb(c: u32) -> Color32 {
@@ -67,7 +69,7 @@ pub fn name_color(name: &str, look: Option<&Look>) -> Color32 {
 /// Clé et silhouette de la flamme de quelqu'un.
 fn form_of(name: &str, face: Face) -> Form {
     let key = if face.key.is_empty() { name } else { face.key };
-    Form::new(key, face.shape)
+    Form::new(key, face.shape).dressed(face.skin)
 }
 
 /// Peint la flamme de quelqu'un, au repos, dans un cercle de ce rayon.
@@ -98,6 +100,7 @@ pub fn paint_flame(
             color,
             gaze: Gaze::default(),
             back: false,
+            light: None,
         };
         flame.mesh(&mut mesh, at, size, pixel);
         mesh
@@ -118,7 +121,15 @@ pub fn paint_flame(
         static DRAWN: RefCell<HashMap<u64, egui::Mesh>> = RefCell::default();
     }
     let mut key = std::hash::DefaultHasher::new();
-    (name, face.key, face.shape, mood, color.to_array()).hash(&mut key);
+    (
+        name,
+        face.key,
+        face.shape,
+        face.skin,
+        mood,
+        color.to_array(),
+    )
+        .hash(&mut key);
     (radius.to_bits(), pixel.to_bits()).hash(&mut key);
     let mut mesh = DRAWN.with_borrow_mut(|drawn| {
         if drawn.len() > 600 {
@@ -129,6 +140,156 @@ pub fn paint_flame(
     });
     mesh.translate(at.to_vec2());
     ui.painter().add(mesh);
+}
+
+/// Ma flamme telle que l'atelier la montre : silhouette et visage, puis tenue.
+type Outfit = (u8, Vec<u8>);
+
+/// Ma flamme dans l'atelier, et la pièce qui marque un prix.
+struct Model<'a> {
+    nick: &'a str,
+    look: &'a Look,
+    key: &'a str,
+    coin: egui::TextureHandle,
+}
+
+/// Un numéro, son nom, sa rareté si c'est un objet, et son prix s'il reste à
+/// débloquer. « Rien » n'a pas de rareté connue, mais garde la hauteur de ses voisins.
+type Choice = (u8, &'static str, Option<u8>, Option<u32>);
+
+/// Une rangée de ma flamme à essayer, une par choix. Celle qu'on survole parle.
+fn pick_flame(
+    ui: &mut egui::Ui,
+    me: &Model,
+    choices: impl Iterator<Item = Choice>,
+    current: u8,
+    make: impl Fn(u8) -> Outfit,
+) -> Option<u8> {
+    let p = theme::pal();
+    let mut picked = None;
+    ui.horizontal_wrapped(|ui| {
+        for (n, name, level, price) in choices {
+            let rare = level.and_then(slots::rarity);
+            // La rareté prend une ligne de plus.
+            let foot = if level.is_some() { 16.0 } else { 0.0 };
+            let size = egui::vec2(88.0, 104.0 + foot);
+            let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+            if !ui.is_rect_visible(rect) {
+                continue;
+            }
+            let on = n == current;
+            let fill = if on || r.hovered() { p.hover } else { p.raised };
+            ui.painter().rect_filled(rect, 12.0, fill);
+            if on {
+                let line = egui::Stroke::new(2.0_f32, p.strong);
+                (ui.painter()).rect_stroke(rect, 12.0, line, egui::StrokeKind::Inside);
+            }
+            let (shape, skin) = make(n);
+            let face = Face {
+                look: Some(me.look),
+                key: me.key,
+                shape,
+                skin: &skin,
+                ..Default::default()
+            };
+            let (mood, level) = if r.hovered() {
+                (Mood::Talking, 0.6)
+            } else {
+                (Mood::Calm, 0.0)
+            };
+            let at = rect.center() - egui::vec2(0.0, 6.0 + foot / 2.0);
+            paint_flame(ui, at, 28.0, me.nick, face, mood, level);
+            let ink = if on { p.strong } else { p.text };
+            let font = egui::FontId::proportional(12.5);
+            let name = tr(name);
+            let mut job = egui::text::LayoutJob::simple_singleline(name.into(), font, ink);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(82.0);
+            let text = ui.painter().layout_job(job);
+            let at = rect.center_bottom() - egui::vec2(text.size().x / 2.0, 21.0 + foot);
+            ui.painter().galley(at, text, ink);
+            if let Some(price) = price {
+                let corner = rect.right_top() + egui::vec2(-5.0, 5.0);
+                super::sparks::paint_price(ui, &me.coin, corner, price);
+            }
+            if let Some((label, color)) = rare {
+                let color = egui::Color32::from_hex(color).unwrap_or(ink);
+                let color = theme::mix(color, p.strong, if p.dark { 0.15 } else { 0.4 });
+                let at = rect.center_bottom() - egui::vec2(0.0, 7.0);
+                let font = egui::FontId::proportional(11.5);
+                (ui.painter()).text(at, egui::Align2::CENTER_BOTTOM, tr(label), font, color);
+            }
+            r.widget_info(|| {
+                let mut said = name.to_owned();
+                if let Some((label, _)) = rare {
+                    said = format!("{name}, {}", tr(label));
+                }
+                egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, said)
+            });
+            if r.clicked() {
+                picked = Some(n);
+            }
+        }
+    });
+    picked
+}
+
+/// Les pages de l'atelier : une famille de la tenue, ou ce que porte `shape`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Shape,
+    Face,
+    Slot(usize),
+}
+
+const PAGES: [(Page, &str); 10] = [
+    (Page::Shape, "Silhouette"),
+    (Page::Slot(slots::LOCKS), "Mèches"),
+    (Page::Slot(slots::MATTER), "Matière"),
+    (Page::Face, "Visage"),
+    (Page::Slot(slots::EYES), "Yeux"),
+    (Page::Slot(slots::MOUTH), "Bouche"),
+    (Page::Slot(slots::GLASSES), "Lunettes"),
+    (Page::Slot(slots::HEAD), "Chapeau"),
+    (Page::Slot(slots::TRIM), "Parure"),
+    (Page::Slot(slots::TOOL), "Outil"),
+];
+
+/// Ce que veut dire « rien » dans une famille.
+fn nothing(slot: usize) -> &'static str {
+    match slot {
+        slots::EYES | slots::MOUTH => "Du visage",
+        slots::LOCKS => "Naturel",
+        slots::MATTER => "Unie",
+        _ => "Rien",
+    }
+}
+
+/// `skin` avec cet objet dans cette famille.
+pub fn wearing(skin: &[u8], slot: usize, item: u8) -> Vec<u8> {
+    let mut skin = skin.to_vec();
+    skin.resize(skin.len().max(slot + 1), 0);
+    skin[slot] = item;
+    slots::tidy(skin).unwrap_or_default()
+}
+
+/// Une tenue au hasard : toujours un visage, pas toujours un accessoire.
+fn surprise(mine: impl Fn(usize, u8) -> bool) -> Outfit {
+    let mut dice = [0u8; 2 + 2 * slots::SLOTS.len()];
+    let _ = getrandom::fill(&mut dice);
+    let one = |throw: u8, n: u8| throw % n.max(1) + 1;
+    let (shape, face) = (
+        one(dice[0], zogmate_proto::SHAPES),
+        one(dice[1], zogmate_proto::FACES),
+    );
+    let mut skin = Vec::new();
+    for (slot, throws) in dice[2..].as_chunks::<2>().0.iter().enumerate() {
+        let item = one(throws[0], slots::count(slot));
+        // Trois objets portés en moyenne : au-delà, la flamme disparaît dessous.
+        if slots::offered(slot, item) && mine(slot, item) && throws[1] % 8 < 3 {
+            skin = wearing(&skin, slot, item);
+        }
+    }
+    (zogmate_proto::join_shape(shape, face), skin)
 }
 
 /// Icônes proposées pour les rôles. Les noms sont ceux du client web.
@@ -368,43 +529,7 @@ impl App {
             look.name = look.badge;
         }
         ui.add_space(6.0);
-        let mut shape = self.settings.shape;
-        let own = Form::natural(&self.my_identity);
-        ui.horizontal_wrapped(|ui| {
-            for n in 1..=zogmate_proto::SHAPES {
-                let (rect, r) =
-                    ui.allocate_exact_size(egui::vec2(82.0, 96.0), egui::Sense::click());
-                let on = n == if shape == 0 { own } else { shape };
-                let fill = if on || r.hovered() { p.hover } else { p.raised };
-                ui.painter().rect_filled(rect, 12.0, fill);
-                if on {
-                    let line = egui::Stroke::new(2.0_f32, p.strong);
-                    ui.painter()
-                        .rect_stroke(rect, 12.0, line, egui::StrokeKind::Inside);
-                }
-                let face = Face {
-                    look: Some(look),
-                    key: &self.my_identity,
-                    shape: n,
-                    ..Default::default()
-                };
-                paint_badge(ui, rect.center() - egui::vec2(0.0, 8.0), 26.0, &nick, face);
-                ui.painter().text(
-                    rect.center_bottom() - egui::vec2(0.0, 13.0),
-                    egui::Align2::CENTER_CENTER,
-                    tr(flame::shape_name(n)),
-                    egui::FontId::proportional(13.0),
-                    if on { p.strong } else { p.text },
-                );
-                if r.clicked() {
-                    shape = n;
-                }
-            }
-        });
-        if shape != self.settings.shape {
-            self.settings.shape = shape;
-            changed = true;
-        }
+        changed |= self.ui_wardrobe(ui);
         if self.view.as_ref().is_some_and(|v| v.looks.is_none()) {
             ui.label(
                 RichText::new(tr(
@@ -418,6 +543,146 @@ impl App {
             self.settings.look_set = true;
             self.profile.look_changed = Some(Instant::now());
         }
+    }
+
+    /// L'atelier : ma flamme en grand, puis une page par partie. Vrai si elle a changé.
+    fn ui_wardrobe(&mut self, ui: &mut egui::Ui) -> bool {
+        let nick = self.settings.nickname.clone();
+        let look = self.settings.look.clone();
+        let key = self.my_identity.clone();
+        let before: Outfit = (self.settings.shape, self.settings.skin.clone());
+        let mut now = before.clone();
+        let mut trying = self.sparks.trying;
+        ui.horizontal(|ui| {
+            let size = egui::vec2(170.0, 176.0);
+            let (rect, r) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let shown = trying.map(|(slot, item)| wearing(&now.1, slot, item));
+            let face = Face {
+                look: Some(&look),
+                key: &key,
+                shape: now.0,
+                skin: shown.as_deref().unwrap_or(&now.1),
+                ..Default::default()
+            };
+            // Survolée, elle parle : on voit l'accessoire bouger avec elle.
+            let (mood, level) = if r.hovered() {
+                (Mood::Talking, 0.6)
+            } else {
+                (Mood::Calm, 0.0)
+            };
+            let at = rect.center() + egui::vec2(0.0, 10.0);
+            paint_flame(ui, at, 72.0, &nick, face, mood, level);
+            ui.add_space(8.0);
+            ui.vertical(|ui| {
+                ui.add_space(56.0);
+                if form::Btn::plain(tr("Au hasard")).show(ui) {
+                    now = surprise(|slot, item| self.owns(slot, item));
+                    trying = None;
+                }
+                ui.add_space(4.0);
+                let bare = now.1.is_empty();
+                if (form::Btn::quiet(tr("Tout enlever")).enabled(!bare)).show(ui) {
+                    now.1.clear();
+                    trying = None;
+                }
+            });
+        });
+        self.ui_buy(ui);
+        // La barre a pu l'enlever.
+        trying = trying.and(self.sparks.trying);
+        let picked = self.sparks.trying;
+        let id = egui::Id::new("atelier-page");
+        let mut page = ui.data(|d| d.get_temp(id)).unwrap_or(0_usize);
+        ui.horizontal_wrapped(|ui| {
+            for (i, (_, name)) in PAGES.iter().enumerate() {
+                let label = tr(name);
+                let tab = if i == page {
+                    form::Btn::main(label)
+                } else {
+                    form::Btn::plain(label)
+                };
+                if tab.small().show(ui) {
+                    page = i;
+                    ui.data_mut(|d| d.insert_temp(id, i));
+                }
+            }
+        });
+        ui.add_space(4.0);
+        let (shape, face) = zogmate_proto::split_shape(now.0);
+        // La silhouette se choisit avec mon visage, le visage avec ma silhouette.
+        let mine = Form::new(&key, now.0).face();
+        let own = if shape == 0 {
+            Form::natural(&key)
+        } else {
+            shape
+        };
+        let join = zogmate_proto::join_shape;
+        let skin = now.1.clone();
+        let me = Model {
+            nick: &nick,
+            look: &look,
+            key: &key,
+            coin: self.coin(),
+        };
+        match PAGES[page.min(PAGES.len() - 1)].0 {
+            Page::Shape => {
+                let all =
+                    (1..=zogmate_proto::SHAPES).map(|n| (n, flame::shape_name(n), None, None));
+                let make = |n| (join(n, mine), skin.clone());
+                if let Some(n) = pick_flame(ui, &me, all, own, make) {
+                    now.0 = join(n, face);
+                }
+            }
+            Page::Face => {
+                let all = (1..=zogmate_proto::FACES).map(|n| (n, flame::face_name(n), None, None));
+                let bare = wearing(&wearing(&skin, slots::EYES, 0), slots::MOUTH, 0);
+                let make = |n| (join(own, n), bare.clone());
+                if let Some(n) = pick_flame(ui, &me, all, mine, make) {
+                    // Un visage entier remplace les yeux et la bouche choisis à part.
+                    now = (join(shape, n), bare.clone());
+                }
+            }
+            Page::Slot(slot) => {
+                let worn = skin.get(slot).copied().unwrap_or(0);
+                let items = (1..=slots::count(slot)).filter(|n| slots::offered(slot, *n));
+                let price = |n| {
+                    let level = slots::level(slot, n).filter(|_| !self.owns(slot, n));
+                    level.and_then(zogmate_registre::rules::price)
+                };
+                // Du plus commun au plus rare.
+                let mut items: Vec<u8> = items.collect();
+                items.sort_by_key(|n| slots::level(slot, *n));
+                let items = (items.into_iter())
+                    .map(|n| (n, skin::item_name(slot, n), slots::level(slot, n), price(n)));
+                let all = std::iter::once((0, nothing(slot), Some(u8::MAX), None)).chain(items);
+                let make = |n| (now.0, wearing(&skin, slot, n));
+                let worn = trying.filter(|t| t.0 == slot).map_or(worn, |t| t.1);
+                if let Some(n) = pick_flame(ui, &me, all, worn, make) {
+                    if price(n).is_some() {
+                        trying = Some((slot, n));
+                    } else {
+                        trying = None;
+                        now.1 = wearing(&skin, slot, n);
+                    }
+                }
+            }
+        }
+        if self.view.as_ref().is_some_and(|v| !v.has_skins) && !now.1.is_empty() {
+            form::note(
+                ui,
+                tr("Ce serveur est trop ancien pour montrer ta tenue aux autres."),
+            );
+        }
+        if trying != picked {
+            self.sparks.message = None;
+            self.sparks.trying = trying;
+        }
+        if now == before {
+            return false;
+        }
+        self.settings.skin_set |= now.1 != before.1;
+        (self.settings.shape, self.settings.skin) = now;
+        true
     }
 
     /// Enregistre et envoie mon apparence une fois le choix posé.
@@ -436,15 +701,33 @@ impl App {
 
     /// Donne mon apparence au serveur courant, s'il ne l'a pas déjà.
     pub(super) fn send_look(&mut self) {
+        if self.view.as_ref().is_none_or(|v| v.looks.is_none()) {
+            return;
+        }
+        let shape = self.view.as_ref().and_then(|v| {
+            let known = v.shapes.get(&self.my_identity).copied().unwrap_or(0);
+            // Un serveur d'avant refuserait le visage : il reçoit la silhouette.
+            let shape = if v.has_faces {
+                self.settings.shape
+            } else {
+                zogmate_proto::split_shape(self.settings.shape).0
+            };
+            (v.places.is_some() && shape != 0 && known != shape).then_some(shape)
+        });
+        if let Some(shape) = shape {
+            self.send(ClientMsg::SetShape(shape));
+        }
+        let skin = &self.settings.skin;
+        // Une tenue jamais choisie ici n'efface pas celle d'un autre appareil.
+        let known = self.view.as_ref().filter(|v| v.has_skins);
+        let known = known.map(|v| v.sent_skins.get(&self.my_identity));
+        if known.is_some_and(|k| k.map_or(&[][..], Vec::as_slice) != skin) && self.settings.skin_set
+        {
+            self.send(ClientMsg::SetSkin(skin.clone()));
+        }
         let Some(looks) = self.view.as_ref().and_then(|v| v.looks.as_ref()) else {
             return;
         };
-        if self.view.as_ref().is_some_and(|v| {
-            let known = v.shapes.get(&self.my_identity).copied().unwrap_or(0);
-            v.places.is_some() && self.settings.shape != 0 && known != self.settings.shape
-        }) {
-            self.send(ClientMsg::SetShape(self.settings.shape));
-        }
         let mine = &self.settings.look;
         let color = chosen(Some(mine));
         let known = looks.get(&self.my_identity);

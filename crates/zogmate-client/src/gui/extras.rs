@@ -10,8 +10,10 @@ use super::theme::{self, bold, pal};
 use super::{Action, App, Page, avatar, fmt_time, person_row, settings};
 use eframe::egui::{self, Color32, RichText};
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use zogmate_client::net;
+use zogmate_client::screen::Source;
 use zogmate_client::share_audio::Hearing;
 use zogmate_client::sounds::Sound;
 use zogmate_proto::ClientInfo;
@@ -339,7 +341,39 @@ impl App {
         let mut all_sound = false;
         let mut voices = self.settings.share_voices;
         let can_voice = self.can_voice_share();
-        let max_h = 320.0;
+        let mut heard = self.settings.stream_voice;
+        let can_heard = !self.controls.deaf_mutes.load(Ordering::Relaxed);
+        let names = self.view.as_ref().and_then(|v| v.audience(v.me));
+        let watched = names.as_ref().map_or(0, Vec::len);
+        let audience = names.map(|names| match names.is_empty() {
+            true => tr("Personne ne regarde pour l'instant").to_string(),
+            false => tf!("Regardé par : {}", names.join(", ")),
+        });
+        let state = self.stage.sharing.as_ref();
+        let trouble = state.and_then(|s| match (&s.failed, s.hearing) {
+            (Some(e), _) => Some((tf!("Ton partage n'a pas de son : {}", e), false)),
+            _ if !s.sound => None,
+            (_, Some(Hearing::Elsewhere)) => Some((
+                tr("Aucun son ne vient de cette fenêtre, alors que l'ordinateur en joue.")
+                    .to_string(),
+                true,
+            )),
+            (_, Some(Hearing::Nothing))
+                if s.all_sound || !matches!(s.source, Source::Window(_)) =>
+            {
+                Some((
+                    tr("Ton ordinateur ne joue aucun son pour l'instant.").to_string(),
+                    false,
+                ))
+            }
+            (_, Some(Hearing::Nothing)) => Some((
+                tr("Aucun son ne vient de cette fenêtre pour l'instant.").to_string(),
+                false,
+            )),
+            _ => None,
+        });
+        // Le lobby garde de quoi se montrer en dessous.
+        let max_h = (ui.available_height() * 0.26).clamp(110.0, 320.0);
         egui::Frame::new()
             .fill(p.panel)
             .corner_radius(18)
@@ -378,9 +412,38 @@ impl App {
                             ui.label(icons::text_sized(icons::CAMERA, "", 14.0, Some(p.dim)))
                                 .on_hover_text(tr("avec ta webcam"));
                         }
-                        if sound {
-                            ui.label(icons::text_sized(icons::VOLUME, "", 14.0, Some(p.dim)))
-                                .on_hover_text(tr("avec le son"));
+                        match &trouble {
+                            Some((text, _)) if hidden => {
+                                let icon = icons::text_sized(icons::VOLUME_OFF, "", 16.0, Some(p.gold));
+                                ui.label(icon).on_hover_text(text);
+                            }
+                            _ if sound => {
+                                ui.label(icons::text_sized(icons::VOLUME, "", 14.0, Some(p.dim)))
+                                    .on_hover_text(tr("avec le son"));
+                            }
+                            _ => {}
+                        }
+                        // Réduit, les deux choix deviennent des boutons allumés ou éteints.
+                        if hidden {
+                            let choice = |ui: &mut egui::Ui, icon, label: &str, on: &mut bool| {
+                                let state = if *on { tr("activé") } else { tr("désactivé") };
+                                let tip = format!("{label} : {state}");
+                                let ink = on.then_some(p.accent);
+                                *on ^= icons::button_with(ui, icon, &tip, 30.0, ink, *on).clicked();
+                            };
+                            if can_heard {
+                                let label = tr("Mes spectateurs m'entendent toujours");
+                                choice(ui, icons::MIC, label, &mut heard);
+                            }
+                            if can_voice {
+                                let label = tr("Partager les voix de mon canal");
+                                choice(ui, icons::PEOPLE, label, &mut voices);
+                            }
+                            if let Some(text) = &audience {
+                                let label = watched.to_string();
+                                let eye = icons::text_sized(icons::EYE, &label, 14.0, Some(p.dim));
+                                ui.label(eye).on_hover_text(text);
+                            }
                         }
                         // Le titre prend ce qui reste, et se coupe au besoin.
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -389,39 +452,15 @@ impl App {
                         });
                     });
                 });
-                let audience = self.view.as_ref().and_then(|v| v.audience(v.me));
-                if let Some(names) = audience {
-                    let text = if names.is_empty() {
-                        tr("Personne ne regarde pour l'instant").to_string()
-                    } else {
-                        tf!("Regardé par : {}", names.join(", "))
-                    };
+                if let Some(text) = audience.as_ref().filter(|_| !hidden) {
                     ui.horizontal(|ui| {
                         let eye = icons::text_sized(icons::EYE, "", 14.0, Some(p.dim));
                         ui.label(eye);
-                        emoji::paragraph(ui, &text, 13.0, p.dim);
+                        emoji::paragraph(ui, text, 13.0, p.dim);
                     });
                 }
-                let state = self.stage.sharing.as_ref();
-                let trouble = state.and_then(|s| match (&s.failed, s.hearing) {
-                    (Some(e), _) => Some((tf!("Ton partage n'a pas de son : {}", e), false)),
-                    _ if !s.sound => None,
-                    (_, Some(Hearing::Elsewhere)) => Some((
-                        tr("Aucun son ne vient de cette fenêtre, alors que l'ordinateur en joue.")
-                            .to_string(),
-                        true,
-                    )),
-                    (_, Some(Hearing::Nothing)) if s.all_sound => Some((
-                        tr("Ton ordinateur ne joue aucun son pour l'instant.").to_string(),
-                        false,
-                    )),
-                    (_, Some(Hearing::Nothing)) => Some((
-                        tr("Aucun son ne vient de cette fenêtre pour l'instant.").to_string(),
-                        false,
-                    )),
-                    _ => None,
-                });
-                if let Some((text, elsewhere)) = trouble {
+                // Réduit, seul un son qui n'arrive pas vaut une deuxième ligne.
+                if let Some((text, elsewhere)) = trouble.filter(|t| !hidden || t.1) {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(icons::text_sized(icons::VOLUME_OFF, "", 14.0, Some(p.gold)));
                         ui.label(RichText::new(text).size(13.0));
@@ -429,10 +468,15 @@ impl App {
                             && ui.button(tr("Partager tout le son de l'ordinateur")).clicked();
                     });
                 }
-                if can_voice {
+                if can_voice && !hidden {
                     let label = tr("Partager les voix de mon canal");
                     let hint = tr("Ceux qui regardent d'un autre canal vous entendent");
                     super::form::toggle(ui, &mut voices, label, hint);
+                }
+                if can_heard && !hidden {
+                    let label = tr("Mes spectateurs m'entendent toujours");
+                    let hint = tr("Même quand mon micro est coupé dans le canal");
+                    super::form::toggle(ui, &mut heard, label, hint);
                 }
                 if !hidden {
                     match &self.extras.preview {
@@ -466,6 +510,10 @@ impl App {
             });
         ui.add_space(6.0);
         self.set_share_voices(voices);
+        if heard != self.settings.stream_voice {
+            self.settings.stream_voice = heard;
+            self.settings.save();
+        }
         if all_sound {
             self.share_all_sound();
         }

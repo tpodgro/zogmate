@@ -25,11 +25,12 @@ const HAIRS = [
   { name: 'Braise', wide: 1.08, locks: [[140, 60, -38, 28, 13], [244, 84, 20, 30, 12]], dips: [[204, 110]] },
 ];
 
-// La flamme de quelqu'un : une même clé donne toujours la même. `shape` vaut
-// zéro quand la personne n'a pas choisi sa silhouette.
+// La flamme de quelqu'un : une même clé donne toujours la même. `choice` porte
+// la silhouette et le visage, zéro pour ce que la personne n'a pas choisi ; `skin`,
+// sa tenue (voir skin.js).
 const FORMS = new Map();
-function flameForm(key, shape = 0) {
-  const id = shape + '|' + key;
+function flameForm(key, choice = 0, skin = '') {
+  const id = choice + '|' + skin + '|' + key, [shape, wanted] = splitShape(choice);
   const known = FORMS.get(id);
   if (known) return known;
   let h = 2166136261;
@@ -41,6 +42,9 @@ function flameForm(key, shape = 0) {
   const wide = hair.wide * (1 + (next() - 0.5) * 0.05), mirror = next() < 0.5, phase = next() * TAU;
   const locks = hair.locks.map(([x, y, a, o, r]) => [around(x, 14), around(y, 20), around(a, 12), o, r]);
   const form = { shape: HAIRS.indexOf(hair), wide, mirror, phase, locks, dips: hair.dips.map(([x, y]) => [around(x, 6), around(y, 10)]) };
+  form.face = wanted >= 1 && wanted <= FACES.length ? wanted : GIVEN[Math.floor(next() * GIVEN.length) % GIVEN.length];
+  form.skin = skinOf(skin);
+  [form.locks, form.dips] = withLocks(form.locks, form.dips, form.skin.meches);
   if (FORMS.size > 600) FORMS.clear();
   FORMS.set(id, form);
   return form;
@@ -50,13 +54,15 @@ function flameForm(key, shape = 0) {
 // `fold` : les bouts retombent ; `sag` : le corps s'étale ; `lively` : le repos.
 const POSES = {
   calm: { tall: 1, others: 1, fold: 0, sag: 0, lively: 1 },
-  mute: { tall: 0.5, others: 0.26, fold: 0.1, sag: 0.04, lively: 0.45 },
+  mute: { tall: 0.8, others: 0.66, fold: 0.05, sag: 0.02, lively: 0.7 },
   deaf: { tall: 0.62, others: 0.62, fold: 1, sag: 0.03, lively: 0.3 },
   away: { tall: 0.42, others: 0, fold: 0.9, sag: 0.13, lively: 0.5 },
 };
 POSES.talking = POSES.calm;
 
-function flameCurves(A, { t = 0, level: l = 0, pose: P = POSES.calm, life = 1, lean = 0, shock = 0 } = {}) {
+function flameCurves(A, { t = 0, level = 0, pose: P = POSES.calm, life = 1, lean = 0, shock: jolt = 0, shout = 0 } = {}) {
+  // Un cri pousse la voix au-delà de son maximum, et hérisse les mèches.
+  const l = level + shout * 0.45, shock = jolt + shout * (0.55 + 0.35 * Math.sin(t * 21));
   const n = A.locks.length, v = clamp(life), body = 1 - (1 - clamp(v / 0.62)) ** 2, on = clamp(t), wake = on * P.lively, out = [];
   // L'onde qui monte de la base vers les pointes : lente au repos, rapide avec la voix.
   const wave = (y, q) => wake * (0.62 * Math.sin(t * 2.3 + y * 0.017 + q + A.phase) + 0.38 * Math.sin(t * 3.7 + y * 0.029 + q * 1.7)) + on * l * 1.25 * Math.sin(t * 9.4 + y * 0.024 + q * 1.3 + A.phase);
@@ -113,34 +119,147 @@ function flameCurves(A, { t = 0, level: l = 0, pose: P = POSES.calm, life = 1, l
     const x = m.x + Math.sin(m.a * RAD) * 10 + Math.sin(a * 6 + m.q) * 10 * a + c * a * 16 + lean * 40 * a, y = m.y + 8 - a * 92, w = wave(y, i) * s * 0.35;
     out.push([[x + w, y - s * 2], [[x + s * 0.2 + w * 0.6, y - s * 1.05], [x + s * 0.95, y - s * 0.6], [x + s * 0.95, y + s * 0.1]], [[x + s * 0.95, y + s * 0.7], [x + s * 0.5, y + s], [x, y + s]], [[x - s * 0.5, y + s], [x - s * 0.95, y + s * 0.7], [x - s * 0.95, y + s * 0.1]], [[x - s * 0.95, y - s * 0.6], [x - s * 0.2 + w * 0.6, y - s * 1.05], [x + w, y - s * 2]]]);
   });
+  out.bones = { tips, roof, wide: g };
   if (A.mirror) for (const c of out) { c[0] = [398 - c[0][0], c[0][1]]; for (let i = 1; i < c.length; i++) c[i] = c[i].map(([x, y]) => [398 - x, y]); }
   return out;
 }
-const flamePath = (form, now) => flameCurves(form, now).map((c) => `M${c[0].map((n) => n.toFixed(1)).join(' ')}` + c.slice(1).map((s) => 'C' + s.flat().map((n) => n.toFixed(1)).join(' ')).join('') + 'z').join('');
+const curvesPath = (curves) => curves.map((c) => `M${c[0].map((n) => n.toFixed(1)).join(' ')}` + c.slice(1).map((s) => 'C' + s.flat().map((n) => n.toFixed(1)).join(' ')).join('') + 'z').join('');
+const flamePath = (form, now) => curvesPath(flameCurves(form, now));
 
-// Le visage : ce qui est plein, ce qui est un trait, et le blanc de l'œil.
-function flameFace(mood, { x = 0, y = 0, aim = 0, blink = false } = {}, level = 0, open = 1, sag = 0) {
-  const calm = mood === 'calm', talking = mood === 'talking';
-  const grown = (talking ? 0.86 + level * 0.3 : 1) * open, shut = blink && (calm || talking) ? 0.12 : 1, pivot = calm ? 234 : 258;
-  const mx = x * aim * 16, my = -aim * 24 + sag * 150;
-  const at = (px, py) => `${(200 + (px - 200) * grown + mx).toFixed(1)} ${(pivot + (py - pivot) * grown * shut + my).toFixed(1)}`;
-  const lx = x * (17 + aim * 4), ly = y * (calm ? 5 : 14 + aim * 9);
-  const round = (c, r, ox, oy) => `M${at(c - r + ox, 258 + oy)}A${(r * grown).toFixed(1)} ${(r * grown * shut).toFixed(1)} 0 0 1 ${at(c + r + ox, 258 + oy)}A${(r * grown).toFixed(1)} ${(r * grown * shut).toFixed(1)} 0 0 1 ${at(c - r + ox, 258 + oy)}z`;
-  const bowl = (c, w, high, deep, tilt, ox, oy) => `M${at(c - w + ox, high - tilt + oy)}L${at(c + w + ox, high + tilt + oy)}C${at(c + w + ox, deep + oy)} ${at(c - w + ox, deep + oy)} ${at(c - w + ox, high - tilt + oy)}z`;
-  let ink = '', line = '', white = '';
-  for (const s of [-1, 1]) {
-    const c = 200 + s * 62;
-    if (mood === 'mute') line += `M${at(c - 46, 263)}L${at(c + 46, 263)}`;
-    else if (mood === 'away') line += `M${at(c - 46, 262)}Q${at(c, 306)} ${at(c + 46, 262)}`;
-    else if (mood === 'deaf') { const [from, tip] = s < 0 ? [104, 162] : [296, 238]; line += `M${at(from, 236)}L${at(tip, 262)}L${at(from, 288)}`; }
-    else if (talking) { ink += round(c, 46, 0, 0); white += round(c, 23, lx, ly); }
-    else { ink += bowl(c, 46, 234, 307.6, -s * 5, 0, 0); white += bowl(c, 23, 232, 282, -s * 2.5, lx, ly); }
+// Les visages, comme dans `flame.rs`. Un œil : rayon (0 : il rit, fermé), part
+// cachée par la paupière puis par la joue, pente, pupille. La bouche :
+// demi-largeur, sourire, travers, ouverture au repos.
+const E_LAUGH = [0, 0, 0, 0, 0], E_ROUND = [42, 0, 0, 0, 20], E_SLY = [44, 0.28, 0.18, 2, 19], E_SHY = [39, 0, 0, 0, 23], E_WOW = [45, 0, 0, 0, 14], E_COOL = [46, 0.37, 0, -5, 22], E_BITE = [43, 0.12, 0, 0, 18], E_DREAM = [43, 0.36, 0, 6, 20], E_GRUMPY = [43, 0.3, 0, -11, 18];
+const FACES = [
+  { name: 'Joyeux', eyes: [E_ROUND, E_ROUND], mouth: [36, 1, 0, 0] },
+  { name: 'Rieur', eyes: [E_LAUGH, E_LAUGH], mouth: [40, 0.9, 0, 0.55] },
+  { name: 'Malicieux', eyes: [E_SLY, E_SLY], mouth: [34, 0.7, 1, 0] },
+  { name: 'Timide', eyes: [E_SHY, E_SHY], mouth: [15, 0.9, 0, 0], extra: 'blush' },
+  { name: 'Étonné', eyes: [E_WOW, E_WOW], mouth: [13, 0, 0, 0.5] },
+  { name: 'Blasé', eyes: [E_COOL, E_COOL], mouth: [26, 0.1, 0.7, 0] },
+  { name: 'Taquin', eyes: [E_ROUND, E_LAUGH], mouth: [34, 0.9, 0, 0], extra: 'tongue' },
+  { name: 'Cyclope', eyes: [[56, 0, 0, 0, 26]], mouth: [32, 0.9, 0, 0], extra: 'one' },
+  { name: 'Croqueur', eyes: [E_BITE, E_BITE], mouth: [42, 0.8, 0, 0], extra: 'fangs' },
+  { name: 'Rêveur', eyes: [E_DREAM, E_DREAM], mouth: [20, 0.8, 0, 0] },
+  { name: 'Grognon', eyes: [E_GRUMPY, E_GRUMPY], mouth: [28, -0.8, 0, 0] },
+];
+// Ceux qu'une identité peut donner d'office : les plus gais.
+const GIVEN = [1, 2, 3, 4, 5, 7, 9, 10, 1, 7];
+// Silhouette et visage voyagent ensemble : quatre bits chacun, zéro sans choix.
+const splitShape = (choice) => [choice & 15, choice >> 4], joinShape = (shape, face) => (shape & 15) | (face << 4);
+const TINTS = { ink: ['#141518', 1], white: ['#fff', 1], tongue: ['#ff6f61', 1], blush: ['#ff4a5e', 0.38], red: ['#e2264d', 1], gold: ['#ffd34f', 1], green: ['#a8e05f', 1] };
+
+// Le visage d'un instant : des formes pleines, ou des traits si `width` compte.
+function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { t = 0, level: voice = 0, shout: cry = 0, pose = POSES.calm } = {}) {
+  const look = FACES[form.face - 1], eyes = form.skin.yeux ? EYES()[form.skin.yeux - 1].slice(1) : look.eyes, worn = form.skin.bouche ? MOUTHS[form.skin.bouche - 1] : null;
+  // Des yeux choisis remplacent celui du Cyclope ; une bouche choisie, ses détails.
+  const extra = worn ? worn[2] : look.extra, talking = mood === 'talking', shout = talking ? cry : 0, level = talking ? clamp(voice) : 0, one = look.extra === 'one' && !form.skin.yeux;
+  const mx = x * aim * 16, my0 = -aim * 18 + pose.sag * 150, parts = [], span = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+  const add = (tint, width, points) => parts.push({ tint, width, points: points.map(([a, b]) => [a + mx, b + my0]) });
+  const high = 246 - 14 * shout, arc = (c, w, from, by) => span(11, (i) => { const k = i / 10; return [c - w + 2 * w * k, from + 4 * by * k * (1 - k)]; });
+  (one ? (eyeHidden(form.skin) && mood !== 'away' ? [] : eyes) : [eyes[0], eyes[1] ?? eyes[0]]).forEach((e, i) => {
+    const s = i ? 1 : -1, c = one ? 200 : 200 + s * 62;
+    if (mood === 'away') return add('ink', 15, arc(c, 40, high + 6, 20));
+    if (mood === 'deaf') return add('ink', 16, [[c + s * 34, high - 24], [c - s * 24, high], [c + s * 34, high + 24]]);
+    const [R, LID, CHEEK, tilt, PUPIL] = e === 'lash' ? E_ROUND : e;
+    if (typeof e === 'string') { drawnEye(e, add, c, high, s, { x, y, t, level, shout, blink }); if (e !== 'lash') return; }
+    if (!R) return add('ink', 16, arc(c, 36, high + 12, -26 - 10 * shout));
+    const wide = (talking ? 0.45 - 0.2 * level : 1) * (1 - shout), r = R * (1 + 0.05 * level + 0.1 * shout), shut = blink ? 0.12 : 1, lid = LID * wide, cheek = CHEEK * wide;
+    const ball = (q, ox, oy, edge) => span(28, (n) => {
+      const a = n / 28 * TAU, px = ox + Math.cos(a) * q;
+      let py = oy + Math.sin(a) * q;
+      if (lid > 0) py = Math.max(py, -r + 2 * r * lid + tilt * wide * px / r * s + edge);
+      if (cheek > 0) py = Math.min(py, r - 2 * r * cheek - edge);
+      return [c + px, high + py * shut];
+    });
+    add('ink', 0, ball(r, 0, 0, 0));
+    const pupil = PUPIL * (1 - 0.45 * shout), far = Math.max(0, r - pupil - 5);
+    add('white', 0, ball(pupil, x * far + Math.sin(t * 41) * 3 * shout, y * far * (1 - lid - cheek) + r * lid * 0.9 - r * cheek * 0.9 + Math.cos(t * 37) * 3 * shout, blink ? 60 : 0));
+  });
+  if (look.extra === 'blush' && mood !== 'away') for (const s of [-1, 1]) add('blush', 0, span(20, (i) => [200 + s * 98 + Math.cos(i / 20 * TAU) * 20, 298 + Math.sin(i / 20 * TAU) * 12]));
+  // La bouche.
+  let [w, smile, skew, open] = worn ? worn[1] : look.mouth, my = one ? 320 : 313;
+  const rest = open;
+  // Un petit sourire reste un sourire, pas un V.
+  smile *= Math.min(1, w / 32);
+  if (mood === 'mute') { for (const s of [-1, 1]) add('ink', 10, [[200 - s * 13, my - 8], [200 + s * 13, my + 18]]); return parts; }
+  if (mood === 'deaf') { add('ink', 10, span(17, (i) => [168 + 4 * i, my + 5 + 6 * Math.sin(i / 16 * TAU * 1.5 + t * 3)])); return parts; }
+  // Une voix ne fait pas que s'ouvrir : elle s'arrondit et s'étire aussi.
+  const beat = 0.5 + 0.5 * Math.sin(t * 13 + form.phase), vowel = 0.5 + 0.5 * Math.sin(t * 5.3 + form.phase * 2);
+  if (mood === 'away') { const breath = 0.5 + 0.5 * Math.sin(t * 1.6); [w, smile, skew, open] = [8 + 3 * breath, 0, 0, 0.28 + 0.16 * breath]; }
+  else if (talking) {
+    const said = 0.16 + level ** 0.8 * (0.42 + 0.5 * beat);
+    [w, smile, skew, open] = [mixed(mixed(Math.max(26, w), 42, 0.5) * (1 - 0.38 * vowel * level), 60, shout), mixed(smile * 0.8, 0.35, shout), skew * (1 - shout), Math.max(said, rest * 0.6)];
   }
-  return { ink, line, white };
+  const tall = mixed(open * 54, 66 + 6 * Math.sin(t * 27), shout) * (one ? 0.8 : 1);
+  my -= 6 * shout;
+  const middle = (k) => my + smile * (9 - 20 * k * k) - skew * k * 7 + (1 - Math.abs(k)) * 0.5, line = (f, wide, back) => span(17, (i) => { const k = (i / 8 - 1) * (back ? -1 : 1); return [200 + k * wide, f(k)]; });
+  // Un contour : le bord du haut, puis celui du bas à rebours.
+  const shape = (up, down, wide) => [...line(up, wide), ...line(down, wide, true).slice(1, 16)];
+  if (tall < 5) {
+    if (extra === 'cat') {
+      add('tongue', 0, [[190, my - 17], [210, my - 17], [200, my - 7]]);
+      add('ink', 9, span(25, (i) => { const k = i / 12 - 1; return [200 + k * w, my + 13 * Math.abs(Math.sin(k * Math.PI)) - 3 * Math.abs(k)]; }));
+      return parts;
+    }
+    if (extra === 'lips') {
+      const round = (k) => Math.sqrt(Math.max(0, 1 - k * k));
+      add('red', 0, shape((k) => middle(k) - 13 * round(k) * (1 - 0.45 * Math.exp(-((k / 0.17) ** 2))), (k) => middle(k) + 15 * round(k), w + 6));
+      add('ink', 4.5, line(middle, w * 0.9));
+      return parts;
+    }
+    if (extra === 'tongue') { const c = 200 + w * 0.35, top = middle(0.35); add('tongue', 0, [[c - 13, top], [c + 13, top], ...span(11, (i) => [c + Math.cos(i / 10 * Math.PI) * 13, top + 9 + Math.sin(i / 10 * Math.PI) * 13])]); }
+    add('ink', 10, line(middle, w));
+    if (extra === 'fangs') for (const k of [-0.55, 0.55]) { const a = 200 + k * w, b = middle(k) + 2; add('white', 0, [[a - 7.5, b], [a + 7.5, b], [a, b + 17]]); }
+    if (extra === 'rabbit') { const b = middle(0) + 1; add('ink', 0, [[183, b], [217, b], [215, b + 25], [185, b + 25]]); for (const a of [187, 201.5]) add('white', 0, [[a, b + 2], [a + 11.5, b + 2], [a + 11.5, b + 21], [a, b + 21]]); }
+    return parts;
+  }
+  const bulge = (k) => Math.sqrt(Math.max(0, 1 - k * k)), part = 0.42 - 0.27 * Math.max(0, smile), top = (k) => middle(k) - tall * part * bulge(k), low = (k) => middle(k) + tall * (1 - part) * bulge(k);
+  if (extra === 'lips') add('red', 0, shape((k) => top(k) - 9 * bulge(k), (k) => low(k) + 11 * bulge(k), w + 14));
+  add('ink', 0, shape(top, low, w + 5));
+  if (mood === 'away' || tall < 16) return parts;
+  if (extra === 'grin' && tall < 40) {
+    const upper = (k) => top(k * 0.86) + 4.5, under = (k) => Math.max(upper(k), low(k * 0.86) - 4.5);
+    add('white', 0, shape(upper, under, w * 0.9));
+    add('ink', 3, line((k) => (upper(k) + under(k)) / 2, w * 0.86));
+    for (const k of [-0.5, 0, 0.5]) add('ink', 3, [[200 + k * w * 0.9, upper(k)], [200 + k * w * 0.9, under(k)]]);
+    return parts;
+  }
+  // La langue, posée au fond.
+  const deep = (k) => low(k * 0.74) - 4.5, back = (k) => Math.min(deep(k), Math.max(deep(0) - tall * 0.36 * bulge(k), top(k * 0.74) + 4));
+  add('tongue', 0, shape(back, deep, w * 0.74));
+  // Les dents : deux crocs, ou une rangée quand la bouche est grande.
+  if (extra === 'fangs') for (const k of [-0.5, 0.5]) { const a = 200 + k * w, b = top(k) + 3; add('white', 0, [[a - 8, b], [a + 8, b], [a, b + Math.min(20, tall * 0.36)]]); }
+  else if (extra === 'rabbit') { const b = top(0) + 4, h = Math.min(24, tall * 0.42); for (const a of [186, 201]) add('white', 0, [[a, b], [a + 13, b], [a + 13, b + h], [a, b + h]]); }
+  else if (tall > 30) { const h = Math.min(13, (tall - 30) * 0.5), row = (k) => top(k * 0.8) + 4.5; add('white', 0, shape(row, (k) => row(k) + h * Math.sqrt(bulge(k)), w * 0.8)); }
+  return parts;
 }
+// Les yeux qui ont leur propre dessin.
+function drawnEye(kind, add, c, high, s, { x, y, t, level, shout, blink }) {
+  const big = 1 + 0.05 * level + 0.1 * shout, shut = blink ? 0.12 : 1, put = (points) => points.map(([a, b]) => [c + a * big, high + b * big * shut]);
+  const oval = (rx, ry = rx, ox = 0, oy = 0, n = 28) => put(Array.from({ length: n }, (_, i) => [ox + Math.cos(i / n * TAU) * rx, oy + Math.sin(i / n * TAU) * ry]));
+  if (kind === 'heart') {
+    const beat = 1 + 0.07 * Math.sin(t * 5), heart = (r) => put(Array.from({ length: 32 }, (_, i) => { const a = i / 32 * TAU; return [16 * Math.sin(a) ** 3 / 16 * r * beat, -(13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a)) / 16 * r * beat + r * 0.05]; }));
+    add('ink', 0, heart(52)); add('red', 0, heart(40)); add('white', 0, oval(8, 6, -17 + x * 4, -15 + y * 4, 14));
+  } else if (kind === 'star') {
+    const star = (r) => put(Array.from({ length: 10 }, (_, i) => { const a = i / 10 * TAU - TAU / 4 + 0.1 * Math.sin(t * 2), q = i % 2 ? r * 0.56 : r; return [Math.cos(a) * q + x * 3, Math.sin(a) * q + 3 + y * 3]; }));
+    add('ink', 0, star(60)); add('gold', 0, star(43));
+  } else if (kind === 'cat') {
+    add('ink', 0, oval(45)); add('green', 0, oval(37, 37, 0, 0, 27)); add('ink', 0, oval(7 + 9 * level + 8 * shout, 30, x * 16, y * 5, 20)); add('white', 0, oval(7, 6, -14, -17, 14));
+  } else if (kind === 'spiral') {
+    add('ink', 0, oval(45, 45, 0, 0, 27)); add('white', 0, oval(38, 38, 0, 0, 27));
+    add('ink', 6, put(Array.from({ length: 34 }, (_, i) => { const k = i / 33, a = k * TAU * 2.3 - t * 2.4 * s; return [Math.cos(a) * (2 + 29 * k), Math.sin(a) * (2 + 29 * k)]; })));
+  } else if (kind === 'sparkle') {
+    add('ink', 0, oval(46, 46, 0, 0, 27)); add('white', 0, oval(16, 17, -13 + x * 7, -14 + y * 7, 18)); add('white', 0, oval(8, 8, 15 + x * 7, 14 + y * 7, 14)); add('white', 0, oval(4, 4, 19 + x * 7, -13 + y * 7, 10));
+  } else if (kind === 'pearl') {
+    add('ink', 0, oval(22, 23, x * 12, y * 10, 26)); add('white', 0, oval(6.5, 6.5, x * 12 - 7, y * 10 - 8, 14));
+  } else if (!blink) for (const a of [-0.35, -0.75, -1.15]) add('ink', 9, put([[Math.cos(a) * 40 * s, Math.sin(a) * 40], [Math.cos(a + 0.12) * 60 * s, Math.sin(a + 0.12) * 60]]));
+}
+const facePath = ({ points, width }) => 'M' + points.map(([a, b]) => `${a.toFixed(1)} ${b.toFixed(1)}`).join('L') + (width ? '' : 'z');
+const faceSvg = (parts) => parts.map((p) => [p.tint, p.width, facePath(p)]).map(([tint, width, d]) => (width ? `<path fill="none" stroke="${TINTS[tint][0]}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" d="${d}"/>` : `<path fill="${TINTS[tint][0]}"${TINTS[tint][1] < 1 ? ` opacity="${TINTS[tint][1]}"` : ''} d="${d}"/>`)).join('');
 
-// Le corps s'éteint un peu quand la personne ne peut pas répondre.
-const DIM = { mute: 0.42, deaf: 0.5, away: 0.6 };
+// Seule l'absence éteint le corps : les yeux et l'icône disent déjà le reste.
+const DIM = { away: 0.6 };
 const channels = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
 function blend(a, b, k) {
   const [x, y] = [channels(a), channels(b)];
@@ -150,13 +269,14 @@ const dimmed = (color, mood) => (DIM[mood] ? blend(color, '#2a2220', DIM[mood]) 
 
 // Une flamme au repos, en image vectorielle : pastilles, listes, tchat.
 const STILLS = new Map();
-function flameSvg(key, shape, color, mood = 'calm') {
-  const id = [key, shape, color, mood].join('|');
+function flameSvg(key, shape, color, mood = 'calm', skin = '') {
+  const id = [key, shape, color, mood, skin].join('|');
   let svg = STILLS.get(id);
   if (!svg) {
-    const f = flameFace(mood, {}, 0, 1, POSES[mood].sag);
-    svg = `<svg viewBox="20 4 360 360" aria-hidden="true"><path class="body" fill="${dimmed(color, mood)}" d="${flamePath(flameForm(key, shape), { pose: POSES[mood] })}"/>`
-      + (f.ink ? `<path fill="#141518" d="${f.ink}"/><path fill="#fff" d="${f.white}"/>` : `<path fill="none" stroke="#141518" stroke-width="17" stroke-linecap="round" stroke-linejoin="round" d="${f.line}"/>`) + '</svg>';
+    const form = flameForm(key, shape, skin), now = { pose: POSES[mood] }, tone = dimmed(color, mood), { matiere } = form.skin, parts = (when) => partsSvg(skinParts(form, when, mood, {}, now), tone);
+    const fade = `matiere-${matiere}-${mood}-${color.slice(1)}`, stops = MATTER_STOPS.map((y) => `<stop offset="${((y - MATTER_STOPS[0]) / (FLAME_BASE - MATTER_STOPS[0])).toFixed(3)}" stop-color="${matterAt(tone, matiere, mood, y)}"/>`);
+    svg = '<svg viewBox="20 4 360 360" aria-hidden="true">' + (matiere ? `<linearGradient id="${fade}" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${MATTER_STOPS[0]}" y2="${FLAME_BASE}">${stops.join('')}</linearGradient>` : '')
+      + parts('behind') + `<path class="body" fill="${matiere ? `url(#${fade})` : tone}" d="${flamePath(form, now)}"/>` + parts('under') + faceSvg(flameFace(form, mood, {}, now)) + parts('over') + '</svg>';
     if (STILLS.size > 600) STILLS.clear();
     STILLS.set(id, svg);
   }
@@ -166,6 +286,7 @@ function flameSvg(key, shape, color, mood = 'calm') {
 // --- Ce que je sais de quelqu'un ---------------------------------------------------
 const levelOf = (db) => clamp((db + 46) / 36);
 const shapeOf = (identity) => (S.shapes && S.shapes.get(identity)) || 0;
+const skinFor = (identity) => earnedSkin(identity);
 const isAway = (u) => !!S.afk.minutes && S.afk.channel === u.channel;
 const moodOf = (u) => (isAway(u) ? 'away' : u.deafened ? 'deaf' : u.muted ? 'mute' : S.talking.has(u.id) ? 'talking' : 'calm');
 const voiceOf = (id) => (S.talking.has(id) ? S.levels.get(id) || 0 : null);
@@ -210,8 +331,9 @@ function darkness(hour) {
   return dark[a] + (dark[b] - dark[a]) * k;
 }
 const PICTURES = new Map();
-function picture(place, hour, seats) {
-  const name = `${PLACES[place - 1][0]}-${HOURS[hour]}${seats ? '-sieges' : ''}`;
+// `layer` : rien pour le décor, `sieges`, `loin` ou `feu`.
+function picture(place, hour, layer) {
+  const name = `${PLACES[place - 1][0]}-${HOURS[hour]}${layer ? '-' + layer : ''}`;
   let img = PICTURES.get(name);
   if (!img) {
     img = new Image();
@@ -219,18 +341,33 @@ function picture(place, hour, seats) {
     img.onload = () => { lobby.stale = true; };
     PICTURES.set(name, img);
     // Trois lieux gardés, pas plus.
-    if (PICTURES.size > 24) PICTURES.delete(PICTURES.keys().next().value);
+    if (PICTURES.size > 32) PICTURES.delete(PICTURES.keys().next().value);
   }
   return img;
 }
 const loaded = (img) => img.complete && img.naturalWidth > 0;
 
 // L'image couvre toute la zone, en gardant l'écran et le premier rang.
-function coverView(w, h) {
+// `up` : la vue remonte pour laisser la place à l'écran.
+// Proximité d'un point du cadre, de 0 (au fond) à 1. Sans relevé, le bas est
+// plus près.
+function nearness(plan, x, y) {
+  if (!plan.proche) return clamp((y - 0.2) / 0.8);
+  const [w, h] = plan.grille, a = clamp((x - 0.5) / plan.marge + 0.5, 0, 0.9999) * w, b = clamp((y - 0.5) / plan.marge + 0.5, 0, 0.9999) * h, i = Math.floor(a), j = Math.floor(b), v = (p, q) => plan.proche[q * (w + 1) + p];
+  return mixed(mixed(v(i, j), v(i + 1, j), a - i), mixed(v(i, j + 1), v(i + 1, j + 1), a - i), b - j);
+}
+// `look` dit où l'on regarde, de -1 à 1 : la vue glisse de ce côté, et chaque
+// plan à sa vitesse. Mêmes règles que `View::cover` dans `lobby.rs`.
+function coverView(w, h, up = lobby.up, plan = plans.salon, look = [0, 0]) {
   const width = Math.max(w, h * RATIO), tall = width / RATIO;
-  const middle = (KEEP_TOP + KEEP_BOTTOM) / 2 * tall - h / 2, low = plans.salon.sieges[MINE][1] / RATIO * width + 40 - h;
-  const top = clamp(Math.max(middle, low), 0, Math.max(0, tall - h)), left = (width - w) / 2;
-  return { width, at: (x, y) => [x * width - left, y / RATIO * width - top], left, top, tall };
+  const middle = (KEEP_TOP + KEEP_BOTTOM) / 2 * tall - h / 2, low = plan.sieges[MINE][1] / RATIO * width + 40 - h;
+  const top = clamp(Math.max(middle * (1 - up), low), 0, Math.max(0, tall - h)), left = (width - w) / 2;
+  const g = plan.marge || 1, more = (g - 1) / 2, room = (hidden, extra, most) => clamp((hidden + extra) / PAN_FRONT - 0.5, 0, most * width);
+  const px = -look[0] * room(left, more * width, 0.13), py = -look[1] * (look[1] < 0 ? room(top, more * tall, 0.06) : room(tall - h - top, more * tall, 0.04));
+  // Sans carte graphique, tout glisse d'un bloc.
+  const flat = stage3d.broken, k = (x, y) => (flat ? PAN_BACK : mixed(PAN_BACK, PAN_FRONT, nearness(plan, x, y)));
+  const still = (x, y, part = 0) => [x * width - left + px * part, y / RATIO * width - top + py * part];
+  return { width, at: (x, y) => still(x, y, k(x, y)), still, left, top, tall, plan, marge: g };
 }
 
 // --- Peinture ------------------------------------------------------------------------
@@ -253,23 +390,94 @@ function glow(g, x, y, rx, ry, color, strength) {
   g.globalCompositeOperation = 'source-over';
 }
 
+// Le relief d'une flamme, dans son repère : le corps est un volume rond, que le
+// ciel éclaire par le haut et le feu de camp par le côté. Mêmes règles que
+// `Light` dans `flame.rs`.
+function paintRelief(g, { sky, day, fx, fy, behind, warm, own }, low) {
+  const bright = 0.9 + 0.14 * day, lit = 0.45 * own, part = 0.22 * (1 - own);
+  const shade = (v) => 'rgb(' + sky.map((c) => Math.round(255 * clamp(mixed(v * bright, 1.04, lit) * mixed(1, c, part)))).join(' ') + ')';
+  const cy = 246 + low, box = (fill, mode, alpha = 1) => { g.globalCompositeOperation = mode; g.globalAlpha = alpha; g.fillStyle = fill; g.fillRect(-60, -140, 520, 540); };
+  const spot = (x, y, r, color, steps) => { const s = g.createRadialGradient(x, y, 0, x, y, r); for (const [at, a] of steps) s.addColorStop(at, `rgb(${color} / ${a})`); return s; };
+  // L'ombre propre, douce, à l'opposé du ciel.
+  const body = g.createRadialGradient(140, cy - 100, 10, 160, cy - 40, 265);
+  [[0, 1.14], [0.35, 1.06], [0.62, 0.88], [0.85, 0.66], [1, 0.54]].forEach(([at, v]) => body.addColorStop(at, shade(v)));
+  box(body, 'multiply');
+  const foot = g.createLinearGradient(0, 300, 0, FLAME_BASE), dark = 0.2 * (1 - own);
+  foot.addColorStop(0, 'rgb(0 0 0 / 0)'); foot.addColorStop(1, `rgb(0 0 0 / ${dark})`);
+  box(foot, 'source-over');
+  // Le feu : de face pour ceux d'en face, un liseré quand il est derrière.
+  const glowing = '255 143 61';
+  if (behind) {
+    const rim = g.createRadialGradient(200 - fx * 46, cy + 10 - fy * 46, 96, 200 - fx * 46, cy + 10 - fy * 46, 214);
+    rim.addColorStop(0, `rgb(${glowing} / 0)`); rim.addColorStop(1, `rgb(${glowing} / .8)`);
+    box(rim, 'lighter', clamp(0.75 * warm));
+  } else box(spot(200 + fx * 128, cy + 8 + fy * 118, 230, glowing, [[0, 0.62], [0.45, 0.26], [1, 0]]), 'lighter', clamp(warm));
+  // Un reflet mat, là où la lumière du ciel frappe de face.
+  box(spot(142, cy - 72, 74, '255 255 255', [[0, 0.17], [0.5, 0.07], [1, 0]]), 'source-over', 0.6 + 0.4 * day);
+  g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
+}
+// La couleur du décor autour de chaque siège : c'est sa lumière.
+function readTones(ground, view, plan, wide, high) {
+  const small = document.createElement('canvas'), W = 96, H = Math.max(1, Math.round(W * high / wide));
+  small.width = W; small.height = H;
+  const g = small.getContext('2d', { willReadFrequently: true });
+  g.drawImage(ground, 0, 0, W, H);
+  const px = g.getImageData(0, 0, W, H).data, k = W / wide;
+  return plan.sieges.map(([x, y, size]) => {
+    const [sx, sy] = view.at(x, y), far = size * view.width * 1.1, cx = sx, cy = sy - size * view.width * 0.6, sum = [0, 0, 0];
+    let n = 0;
+    for (let j = 0; j < 12; j++) for (let i = 0; i < 12; i++) {
+      const ax = Math.floor((cx + (i / 5.5 - 1) * far) * k), ay = Math.floor((cy + (j / 5.5 - 1) * far) * k);
+      if (ax < 0 || ay < 0 || ax >= W || ay >= H) continue;
+      for (let c = 0; c < 3; c++) sum[c] += px[(ay * W + ax) * 4 + c] / 255;
+      n++;
+    }
+    return n ? sum.map((v) => v / n) : [0.6, 0.6, 0.6];
+  });
+}
+// L'ombre d'une flamme sur son siège.
+let shadowDot = null;
+function paintShadow(g, x, y, rx, ry, strength) {
+  if (!shadowDot) {
+    shadowDot = document.createElement('canvas'); shadowDot.width = shadowDot.height = 128;
+    const c = shadowDot.getContext('2d'), r = c.createRadialGradient(64, 64, 0, 64, 64, 64);
+    r.addColorStop(0, '#000'); r.addColorStop(0.55, 'rgb(0 0 0 / .72)'); r.addColorStop(1, 'rgb(0 0 0 / 0)');
+    c.fillStyle = r; c.fillRect(0, 0, 128, 128);
+  }
+  g.globalAlpha = strength; g.drawImage(shadowDot, x - rx, y - ry, rx * 2, ry * 2); g.globalAlpha = 1;
+}
+
 // Peint une flamme dont le pied est en (x, y).
-function paintFlame(g, x, y, size, { form, now, mood, color, gaze, back }) {
+// `light` : ce qui l'éclaire là où elle est ; sans elle, la flamme reste plate.
+function paintFlame(g, x, y, size, { form, now, mood, color, gaze, back, light }) {
   const shown = clamp(now.life * 9);
   if (!shown) return;
-  const u = size / 400;
+  const { t = 0, shout = 0 } = now, u = size / 400 * (1 + 0.38 * shout), shake = (Math.sin(t * 53) + Math.sin(t * 31) * 0.6) * shout * 7 * u;
   g.save();
-  g.translate(x, y); g.scale(u, u); g.translate(-200, -FLAME_BASE);
+  g.translate(x + shake, y); g.scale(u, u); g.translate(-200, -FLAME_BASE);
+  const open = clamp((now.life - 0.5) * 2.6), parts = (when) => {
+    if (open <= 0.02) return;
+    g.save(); g.translate(200, 270); g.scale(open, open); g.translate(-200, -270);
+    paintParts(g, skinParts(form, when, mood, gaze, now, back), { color, light, now }, open); g.restore();
+  };
+  parts('behind');
   g.globalAlpha = shown;
-  g.fillStyle = color;
-  g.fill(new Path2D(flamePath(form, now)));
-  const open = clamp((now.life - 0.5) * 2.6);
+  g.fillStyle = bodyFill(g, color, form.skin.matiere, mood);
+  const shape = new Path2D(flamePath(form, now));
+  g.fill(shape);
+  if (light) { g.save(); g.clip(shape); paintRelief(g, light, 368 * now.pose.sag * 0.35); g.restore(); }
+  parts('under');
   if (!back && open > 0.02) {
-    const f = flameFace(mood, gaze, now.level, open, now.pose.sag);
-    g.globalAlpha = open;
-    if (f.ink) { g.fillStyle = '#141518'; g.fill(new Path2D(f.ink)); g.fillStyle = '#fff'; g.fill(new Path2D(f.white)); }
-    if (f.line) { g.strokeStyle = '#141518'; g.lineWidth = 17 * open; g.lineCap = g.lineJoin = 'round'; g.stroke(new Path2D(f.line)); }
+    g.save(); g.translate(200, 270); g.scale(open, open); g.translate(-200, -270);
+    g.lineCap = g.lineJoin = 'round';
+    for (const part of flameFace(form, mood, gaze, now)) {
+      const { tint, width } = part, [ink, alpha] = TINTS[tint], path = new Path2D(facePath(part));
+      g.globalAlpha = open * alpha;
+      if (width) { g.strokeStyle = ink; g.lineWidth = width; g.stroke(path); } else { g.fillStyle = ink; g.fill(path); }
+    }
+    g.restore();
   }
+  parts('over');
   g.restore();
 }
 
@@ -288,10 +496,11 @@ function tongue(g, w, h, t, q) {
   g.bezierCurveTo(w * 1.04, -h * 0.14, w * 0.8, 4, 0, 4);
   g.fill();
 }
-function paintFire(g, x, y, unit, fire, t) {
+function paintFire(g, x, y, unit, fire, t, own) {
   const k = unit / 75, h = fire * 170, w = 20 + fire * 44, flicker = 1 + 0.05 * Math.sin(t * 9) + 0.04 * Math.sin(t * 5.7), big = unit * (0.55 + fire * 0.6) * flicker;
   glow(g, x, y - h * k * 0.3, 3.4 * big, 2.5 * big, '#ff7a34', 0.1 + fire * 0.34);
-  if (fire > 0.09) for (const [a, c, color] of [[1, 1, '#ff502b'], [0.68, 0.68, '#ff8f3f'], [0.36, 0.38, '#ffd98a']]) {
+  if (fire > 0.09 && own) g.drawImage(own, x - w * 2.1 * k, y - h * 1.32 * k, w * 4.2 * k, h * 1.4 * k);
+  else if (fire > 0.09) for (const [a, c, color] of [[1, 1, '#ff502b'], [0.68, 0.68, '#ff8f3f'], [0.36, 0.38, '#ffd98a']]) {
     g.save(); g.translate(x, y); g.scale(k, k); g.fillStyle = color;
     tongue(g, w * a, h * c, t * (1 + a / 9), a * 5);
     g.restore();
@@ -331,8 +540,8 @@ function clipText(g, text, room) {
   return cut.join('') + '…';
 }
 // Le nom sous la flamme, avec ses braises quand la personne parle.
-function namePlate(g, box, x, y, name, mood, muzzled, level, t, show) {
-  const tight = box.w < 100, talking = mood === 'talking', dots = talking && !tight;
+function namePlate(g, box, x, y, name, mood, talking, muzzled, level, t, show) {
+  const tight = box.w < 100, dots = talking && !tight;
   let marks = mood === 'mute' ? ['micOff'] : mood === 'deaf' ? ['headsetOff'] : mood === 'away' ? ['moon'] : muzzled ? ['micOff'] : [];
   if (tight) marks = marks.slice(0, 1);
   const extra = marks.length * 20 + (dots ? 24 : 0), pad = tight ? 8 : 12, gap = tight ? 2 : 6;
@@ -353,7 +562,7 @@ function namePlate(g, box, x, y, name, mood, muzzled, level, t, show) {
 
 // --- La scène ---------------------------------------------------------------------------
 const lobby = {
-  people: new Map(), channel: 0, fire: 0.35, quiet: 0, heard: 0, heardAt: 0, last: 0, stale: true, ground: null, before: null, beforeAt: 0, key: '', spots: new Map(), w: 0, h: 0, drawn: 0,
+  people: new Map(), channel: 0, fire: 0.35, quiet: 0, heard: 0, heardAt: 0, last: 0, stale: true, ground: null, before: null, beforeAt: 0, key: '', spots: new Map(), up: 0, look: [0, 0], turn: { at: [0, 0], from: null }, pointer: null, extras: {}, screen: null, tones: null, w: 0, h: 0, drawn: 0,
   // Un message écrit dans ce canal passe un instant au-dessus de la flamme.
   say(id, text) {
     const p = this.people.get(id), line = text.split('\n')[0], short = [...line].slice(0, 48).join('');
@@ -367,59 +576,206 @@ const ease = (v, to, rate, dt) => v + (to - v) * (1 - Math.exp(-dt * rate));
 
 // Coussins et ombres : autour du feu, chaque secteur suit la présence de celui
 // qui s'y assoit. Le décor ne change presque jamais : il est peint à part.
+// Compose le décor et les coussins de ceux qui sont là, dans le repère de
+// l'image : la vue la déplace ensuite.
 function paintGround(place, light, view, plan, life, ratio) {
   const [a, b, k] = light, layers = [a, ...(k ? [b] : [])];
-  if (!layers.every((h) => loaded(picture(place, h, false)))) return false;
-  const made = document.createElement('canvas');
-  made.width = Math.round(lobby.w * ratio); made.height = Math.round(lobby.h * ratio);
-  const lay = (g, seats) => { g.setTransform(ratio, 0, 0, ratio, 0, 0); layers.forEach((h, i) => { const img = picture(place, h, seats); if (!loaded(img)) return; g.globalAlpha = i ? k : 1; g.drawImage(img, -view.left, -view.top, view.width, view.tall); }); g.globalAlpha = 1; };
-  const g = made.getContext('2d');
-  lay(g, false);
+  if (!layers.every((h) => loaded(picture(place, h)))) return false;
+  const made = document.createElement('canvas'), full = picture(place, a).naturalWidth, m = view.marge;
+  const w = made.width = Math.min(full, Math.ceil(view.width * m * ratio / 160) * 160), h = made.height = Math.round(w / RATIO);
+  // Entre deux heures, chaque image compte pour sa part, transparence comprise.
+  const lay = (g, name) => {
+    layers.forEach((hour, i) => { const img = picture(place, hour, name); if (!loaded(img)) return; g.globalCompositeOperation = i ? 'lighter' : 'source-over'; g.globalAlpha = i ? k : 1 - k; g.drawImage(img, 0, 0, w, h); });
+    g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+  };
+  const g = made.getContext('2d'), at = (x, y) => [((x - 0.5) / m + 0.5) * w, ((y - 0.5) / m + 0.5) * h];
+  lay(g);
   const cover = document.createElement('canvas');
-  cover.width = made.width; cover.height = made.height;
+  cover.width = w; cover.height = h;
   const c = cover.getContext('2d');
-  lay(c, true);
-  const [fx, fy] = view.at(plan.feu[0], plan.feu[1]);
+  lay(c, 'sieges');
+  const [fx, fy] = at(plan.feu[0], plan.feu[1]);
   if (c.createConicGradient) {
-    const around = plan.sieges.slice(0, MINE + 1).map(([x, y], i) => { const [px, py] = view.at(x, y - 0.02); return [(Math.atan2(py - fy, px - fx) + TAU) % TAU, life[i] || 0]; }).sort((x, y) => x[0] - y[0]);
+    const around = plan.sieges.slice(0, MINE + 1).map(([x, y], i) => { const [px, py] = at(x, y); return [(Math.atan2(py - fy, px - fx) + TAU) % TAU, life[i] || 0]; }).sort((x, y) => x[0] - y[0]);
     const n = around.length, start = (around[0][0] + around[n - 1][0] - TAU) / 2, fan = c.createConicGradient(start, fx, fy);
     around.forEach(([angle, on], i) => {
       const from = i ? (around[i - 1][0] + angle) / 2 : start, to = i + 1 < n ? (angle + around[i + 1][0]) / 2 : start + TAU;
       for (const edge of [from + 0.03, to - 0.03]) fan.addColorStop(clamp((edge - start) / TAU), `rgb(0 0 0 / ${on})`);
     });
     c.globalCompositeOperation = 'destination-in';
-    c.fillStyle = fan; c.fillRect(0, 0, lobby.w, lobby.h);
+    c.fillStyle = fan; c.fillRect(0, 0, w, h);
   }
-  g.setTransform(1, 0, 0, 1, 0, 0);
   g.drawImage(cover, 0, 0);
   lobby.ground = made;
+  lobby.tones = readTones(made, { width: w / m, at }, plan, w, h);
   return true;
+}
+// Un plan de plus du lieu, mélangé à cette heure ; rien s'il n'en a pas.
+function extraLayer(place, light, plan, name) {
+  if (!plan.loin) return null;
+  const [a, b, k] = light, key = [place, a, b, k, name].join(), kept = lobby.extras[name];
+  if (kept && kept.key === key) return kept.image;
+  const one = picture(place, a, name), two = k ? picture(place, b, name) : null;
+  if (!loaded(one) || (two && !loaded(two))) return kept ? kept.image : null;
+  const image = document.createElement('canvas'), g = image.getContext('2d');
+  image.width = one.naturalWidth; image.height = one.naturalHeight; g.drawImage(one, 0, 0);
+  if (two) { g.globalAlpha = k; g.drawImage(two, 0, 0); }
+  lobby.extras[name] = { key, image };
+  return image;
+}
+// Ce qui passe dans le ciel : nuages, oiseaux le jour, étoile filante la nuit.
+function paintSky(g, x0, y0, unit, high, space, night, t) {
+  // Au-dessus de l'atmosphère : ni nuages ni oiseaux, et il fait nuit à toute heure.
+  if (space) night = 1;
+  const at = (x, y) => [x0 + x * unit, y0 + y * high], puff = blend('#fff4e6', '#465086', night);
+  for (let i = 0; i < (space ? 0 : 9); i++) {
+    const x = (i * 0.381 + t * (0.0024 + 0.0003 * (i % 4))) % 1 * 1.3 - 0.15, y = 0.1 + 0.035 * (i * 7 % 6);
+    for (const [dx, dy, r] of [[0, 0, 1], [0.028, 0.012, 0.8], [-0.03, 0.014, 0.7]]) glow(g, ...at(x + dx, y + dy), 0.062 * unit * r, 0.017 * unit * r, puff, 0.3 - 0.16 * night);
+  }
+  const k = t / 19 % 1 * 24;
+  if (night > 0.7 && k < 1) for (let i = 0; i < 12; i++) {
+    const back = k - i * 0.03, x = 0.15 + 0.7 * (Math.floor(t / 19) * 0.618 % 1);
+    glow(g, ...at(x + back * 0.1, 0.05 + back * 0.16), unit * 0.0028, unit * 0.0028, '#ffffff', (1 - i / 12) * Math.sin(k * Math.PI));
+  }
+  if (night >= 0.3) return;
+  g.strokeStyle = '#3a4052'; g.lineWidth = unit * 0.0012;
+  for (let i = 0; i < 5; i++) {
+    const [x, y] = at((t * 0.011 + 0.3) % 1 * 1.4 - 0.2 - 0.014 * i, 0.17 + 0.012 * Math.abs(i - 2) + 0.006 * Math.sin(t * 0.9 + i)), w = unit * 0.0052, flap = w * 0.8 * (0.4 + 0.6 * Math.sin(t * 7 + i * 1.3));
+    g.beginPath(); g.moveTo(x - w, y - flap); g.lineTo(x, y); g.lineTo(x + w, y - flap); g.stroke();
+  }
+}
+// Guirlandes qui scintillent, tasses qui fument, poussières dans la lumière.
+function paintSmallLights(g, view, night, t) {
+  const { plan, width: unit } = view;
+  (plan.ampoules || []).forEach(([x, y], i) => {
+    const slow = 0.5 + 0.5 * Math.sin(t * (0.7 + 0.13 * (i % 5)) + i * 2.4), r = unit * (0.016 + 0.008 * slow);
+    glow(g, ...view.at(x, y), r, r, '#ffc070', (0.1 + 0.3 * slow * slow) * (0.15 + 0.85 * night));
+  });
+  for (const [x, y] of plan.vapeurs || []) for (let i = 0; i < 5; i++) {
+    const k = (t * 0.16 + i / 5) % 1;
+    glow(g, ...view.at(x + Math.sin(k * 7 + t * 0.8) * 0.004 * k, y - k * 0.055), (0.005 + 0.008 * k) * unit, (0.008 + 0.01 * k) * unit, '#fff0e0', 0.16 * Math.sin(k * Math.PI));
+  }
+  paintDrift(g, view, night, t);
+}
+// Ce qui flotte dans l'air du lieu. Mêmes mouvements que `drift` dans `lobby.rs`.
+function paintDrift(g, view, night, t) {
+  const { plan, width: unit } = view, sin = Math.sin;
+  const petal = (x, y, rx, ry, angle) => { g.beginPath(); g.ellipse(...view.at(x, y), rx * unit, ry * unit, angle, 0, Math.PI * 2); g.fill(); };
+  if (plan.air === 'neige') {
+    g.fillStyle = `rgb(255 255 255 / ${0.85 - 0.25 * night})`;
+    for (let i = 0; i < 110; i++) {
+      const near = i % 4, r = 0.001 + 0.0004 * near;
+      petal((i * 0.618 + t * 0.006) % 1 * 1.1 - 0.05 + 0.012 * sin(t * 0.8 + i * 1.7), (i * 0.377 + t * (0.022 + 0.008 * near)) % 1 * 1.1 - 0.05, r, r, 0);
+    }
+  } else if (plan.air === 'petales') {
+    g.fillStyle = blend('#ffc6d8', '#b08cc4', night);
+    for (let i = 0; i < 36; i++) {
+      // En tournant, un pétale se montre de face puis par la tranche.
+      const k = (i * 0.377 + t * (0.016 + 0.004 * (i % 3))) % 1, face = 0.35 + 0.65 * Math.abs(Math.cos(t * 1.3 + i));
+      petal((i * 0.618 + k * 0.22) % 1 * 1.1 - 0.05 + 0.03 * sin(t * 0.5 + i * 1.7), k * 1.05 - 0.02, 0.0042, 0.0026 * face, t * (0.5 + 0.2 * (i % 3)) + i);
+    }
+  } else if (plan.air === 'lucioles' && night > 0.2) {
+    for (let i = 0; i < 30; i++) {
+      const at = view.at(0.5 + 0.47 * sin(i * 2.399 + t * 0.05) + 0.02 * sin(t * 0.7 + i), 0.3 + 0.5 * (i * 0.377 % 1) + 0.03 * sin(t * 0.45 + i * 2.1)), blink = (0.5 + 0.5 * sin(t * 0.9 + i * 1.9)) ** 3;
+      glow(g, ...at, unit * 0.008, unit * 0.008, '#d8ff7a', 0.4 * blink * night);
+      glow(g, ...at, unit * 0.0024, unit * 0.0024, '#d8ff7a', blink * night);
+    }
+  } else {
+    // Le vent du large et du désert porte plus de grains, et plus vite.
+    const [many, wind] = plan.air === 'poussiere' ? [40, 0.012] : [22, 0];
+    for (let i = 0; i < many; i++) {
+      const x = (((0.5 + 0.42 * sin(i * 2.399 + t * 0.03) + t * wind * (1 + i % 3)) % 1) + 1) % 1, edge = Math.min(1, (0.5 - Math.abs(x - 0.5)) * 12);
+      glow(g, ...view.at(x, 0.62 - 0.45 * ((i * 0.377 + t * 0.008) % 1)), unit * 0.0022, unit * 0.0022, '#ffe2b8', 0.35 * (0.5 + 0.5 * sin(t * 0.6 + i * 1.9)) * edge);
+    }
+  }
+}
+// Le décor d'un instant, avec la lumière du feu qui vacille.
+function paintScene(g, w, h, ratio, view, plan, place, light, night, t, fade) {
+  const far = extraLayer(place, light, plan, 'loin'), fire = extraLayer(place, light, plan, 'feu');
+  if (far) {
+    const [x0, y0, x1, y1] = plan.loin, [ax, ay] = view.still(x0, y0, PAN_FAR), [bx, by] = view.still(x1, y1, PAN_FAR);
+    g.drawImage(far, ax, ay, bx - ax, by - ay);
+    paintSky(g, ax, ay, bx - ax, by - ay, plan.espace, night, t);
+  }
+  const flicker = 0.9 + 0.06 * Math.sin(t * 9.1) * Math.sin(t * 3.3) + 0.05 * Math.sin(t * 5.7 + 1), force = Math.min(1, (0.25 + 1.1 * lobby.fire) * flicker);
+  if (stage3d.ready()) {
+    const layers = [];
+    if (lobby.before && fade < 1) layers.push({ name: 'avant', image: lobby.before, force: 1 });
+    layers.push({ name: 'decor', image: lobby.ground, force: fade });
+    if (fire) layers.push({ name: 'feu', image: fire, force: force * fade, light: true });
+    stage3d.paint(w, h, ratio, view, layers);
+    g.drawImage(stage3d.canvas, 0, 0, Math.round(w * ratio), Math.round(h * ratio), 0, 0, w, h);
+  } else {
+    const more = (view.marge - 1) / 2, [x, y] = view.at(-more, -more), wide = view.width * view.marge, tall = wide / RATIO;
+    if (lobby.before && fade < 1) g.drawImage(lobby.before, x, y, wide, tall);
+    g.globalAlpha = fade; g.drawImage(lobby.ground, x, y, wide, tall); g.globalAlpha = 1;
+    if (fire) { g.globalCompositeOperation = 'lighter'; g.globalAlpha = force * fade; g.drawImage(fire, x, y, wide, tall); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; }
+  }
+  paintSmallLights(g, view, night, t);
+}
+// La vue suit un peu la souris, et on la fait glisser pour voir plus loin.
+function turnView(dt, calm) {
+  const { look, turn, pointer } = lobby, held = !!turn.from;
+  let far = 0;
+  for (const i of [0, 1]) {
+    const goal = clamp(turn.at[i] + (pointer && !calm ? pointer[i] * 0.45 : 0), -1, 1);
+    look[i] = ease(look[i], goal, calm || held ? 30 : 3.5, dt);
+    far = Math.max(far, Math.abs(goal - look[i]));
+  }
+  return far > 0.002;
+}
+
+// Une place pour chacun, jamais deux personnes sur la même. Qui est assis le
+// reste ; un arrivant évite aussi, tant qu'il peut, une flamme qui s'éteint.
+function seatAll(here) {
+  const seats = plans.salon.sieges, view = coverView(lobby.w, lobby.h), ids = new Set(here.map((c) => c.id)), taken = new Set([MINE]), left = [];
+  // Ceux qui sont restés passent avant ceux qui reviennent.
+  for (const c of [...here].sort((a, b) => !!lobby.people.get(a.id)?.gone - !!lobby.people.get(b.id)?.gone)) {
+    const p = lobby.people.get(c.id);
+    if (c.id === S.me) { if (p) p.seat = MINE; } else if (p && p.seat < seats.length && !taken.has(p.seat)) taken.add(p.seat); else left.push(c.id);
+  }
+  const leaving = new Set([...lobby.people].filter(([id]) => !ids.has(id)).map(([, p]) => p.seat));
+  // Sur un écran étroit, les places visibles d'abord.
+  const shown = (i) => { const [x] = view.at(seats[i][0], 0); return x > 0 && x < lobby.w; };
+  const found = new Map([[S.me, MINE]]);
+  for (const id of left.sort((a, b) => a - b)) {
+    const free = seats.map((_, i) => i).filter((i) => !taken.has(i)), quiet = free.filter((i) => !leaving.has(i));
+    const seat = quiet.find(shown) ?? free.find(shown) ?? free[0] ?? seats.length, p = lobby.people.get(id);
+    taken.add(seat); found.set(id, seat);
+    if (p) p.seat = seat;
+  }
+  return found;
+}
+
+// Un cri : une voix très forte, ou bien plus forte que d'habitude chez cette
+// personne, car chacun a son micro. Mêmes règles que `Cry` dans `lobby.rs`.
+function hearCry(c, voice, dt) {
+  c.held = ease(c.held, voice || 0, 11, dt);
+  const goal = clamp(Math.max((c.held - 0.82) / 0.07, Math.min((c.held - c.usual - 0.2) / 0.1, (c.held - 0.7) / 0.06)));
+  c.now = ease(c.now, goal, goal > c.now ? 14 : 3.2, dt);
+  if (voice > 0.15) c.usual = ease(c.usual, clamp(voice, 0.35, 0.8), 0.22 * (1 - 0.9 * goal), dt);
 }
 
 function lobbyPeople(dt) {
   const mine = myChannel(), here = [...S.clients.values()].filter((c) => c.channel === mine).sort((a, b) => a.id - b.id), calm = still();
   if (lobby.channel !== mine) { lobby.people.clear(); lobby.heard = 0; lobby.fire = 0.35; lobby.channel = mine; }
+  const found = seatAll(here);
   for (const p of lobby.people.values()) p.gone = true;
   let sum = 0;
   for (const c of here) {
     let p = lobby.people.get(c.id);
     if (!p) {
-      const taken = new Set([...lobby.people.values()].filter((x) => !x.gone).map((x) => x.seat));
-      let seat = MINE;
-      // Sur un écran étroit, les places visibles d'abord.
-      const view = coverView(lobby.w, lobby.h), seats = plans.salon.sieges, shown = (i) => { const [x] = view.at(seats[i][0], 0); return x > 0 && x < lobby.w; };
-      const free = seats.map((_, i) => i).filter((i) => i !== MINE && !taken.has(i));
-      if (c.id !== S.me) seat = free.find(shown) ?? free[0] ?? seats.length;
-      p = { seat, life: calm ? 1 : 0, level: 0, smooth: 0, spoke: -9e9, near: 0, pose: { ...POSES.calm }, gx: 0, gy: 0, aim: 0, lean: 0, blink: 2 + chance() * 4, shock: 0, at: null, bubble: null };
+      p = { seat: found.get(c.id), life: calm ? 1 : 0, level: 0, smooth: 0, spoke: -9e9, near: 0, pose: { ...POSES.calm }, gx: 0, gy: 0, aim: 0, lean: 0, blink: 2 + chance() * 4, shock: 0, cry: { usual: 0.58, held: 0, now: 0 }, at: null, bubble: null };
       lobby.people.set(c.id, p);
     }
     p.gone = false;
-    p.form = flameForm(c.identity, shapeOf(c.identity));
+    p.form = flameForm(c.identity, shapeOf(c.identity), skinFor(c.identity));
     p.name = c.nickname;
     p.color = badgeColor(c.nickname, lookOf(c.identity));
     p.mood = moodOf(c);
     const voice = voiceOf(c.id);
     p.level = ease(p.level, voice === null ? 0 : 0.16 + 0.84 * voice, voice === null ? 8 : 16, dt);
+    hearCry(p.cry, voice, dt);
     if (voice !== null) p.spoke = performance.now();
     sum += p.level;
   }
@@ -452,6 +808,8 @@ function lobbySpot(u, x, y, w, h) {
 function drawLobby(stamp) {
   requestAnimationFrame(drawLobby);
   if ($('app').hidden || !S.clients.has(S.me)) return;
+  tuckViewer();
+  $('on-air').hidden = !(S.muted && onAir());
   stirBadges(stamp);
   const stage = $('stage'), canvas = $('scene');
   if (!plans || !stage.offsetParent || !stage.clientWidth || !stage.clientHeight) return;
@@ -469,11 +827,15 @@ function drawLobby(stamp) {
 }
 
 function drawScene(g, here, sum, w, h, ratio, t, dt) {
-  const place = placeOf(myChannel()), plan = plans[PLACES[place - 1][0]], hour = lobbyHour(), night = darkness(hour), light = lightAt(hour), view = coverView(w, h), calm = still(), now = performance.now();
+  const place = placeOf(myChannel()), plan = plans[PLACES[place - 1][0]], hour = lobbyHour(), night = darkness(hour), light = lightAt(hour), calm = still(), now = performance.now();
+  // On regarde un partage ici : la vue remonte un peu pour lui faire de la place.
+  const watched = !!S.watching && !$('viewer').hidden && $('viewer').classList.contains('inscene'), up = watched ? 1 : 0, lift = Math.abs(lobby.up - up) > 0.004;
+  lobby.up = calm || !lift ? up : ease(lobby.up, up, 7, dt);
+  const turning = turnView(dt, calm), view = coverView(w, h, lobby.up, plan, lobby.look);
   // Décor.
   const life = Array(MINE + 1).fill(0);
   for (const p of lobby.people.values()) if (p.seat <= MINE) life[p.seat] = Math.max(life[p.seat], Math.round(clamp(p.life) * 16) / 16);
-  const where = [place, ...light].join(), key = where + '|' + life.join();
+  const where = [place, ...light].join(), key = where + '|' + life.join() + '|' + Math.ceil(view.width * ratio / 160);
   if (lobby.stale || lobby.key !== key) {
     const old = lobby.ground;
     if (paintGround(place, light, view, plan, life, ratio)) {
@@ -482,22 +844,36 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
     }
   }
   g.fillStyle = '#2b2321'; g.fillRect(0, 0, w, h);
-  if (lobby.ground) g.drawImage(lobby.ground, 0, 0, w, h);
-  if (lobby.before) {
-    const k = (now - lobby.beforeAt) / 600;
-    if (k >= 1) lobby.before = null; else { g.globalAlpha = 1 - k; g.drawImage(lobby.before, 0, 0, w, h); g.globalAlpha = 1; }
+  const fade = lobby.before ? (now - lobby.beforeAt) / 600 : 1;
+  if (fade >= 1) lobby.before = null;
+  if (lobby.ground) paintScene(g, w, h, ratio, view, plan, place, light, night, t, clamp(fade));
+  const sharing = here.find((c) => c.sharing && c.id !== S.me && c.id !== S.watching), go = $('scene-watch');
+  go.hidden = !sharing || watched;
+  lobby.screen = null;
+  let looked = null;
+  if (sharing || watched) {
+    // Du haut de la scène aux flammes du fond : la place de l'écran.
+    const crown = Math.min(...plan.sieges.slice(0, MINE).map(([x, y, s]) => view.at(x, y)[1] - s * view.width * 0.86)), head = w < 700 ? 60 : 20;
+    const room = { w: w - 48, h: Math.max(110, crown - head) }, screen = $('screen');
+    const shape = watched && screen.width > 1 && screen.height > 1 ? clamp(screen.width / screen.height, 0.6, 3.6) : 16 / 9;
+    const wide = Math.min(room.w, room.h * shape) * (watched ? 1 : 0.62), tall = wide / shape;
+    const r = { x: Math.round((w - wide) / 2), y: Math.round(head + room.h - tall), w: Math.round(wide), h: Math.round(tall) };
+    if (watched) { lobby.screen = r; looked = [r.x + r.w / 2, r.y + r.h / 2]; glow(g, w / 2, r.y + r.h / 2, r.w * 0.85, r.h * 0.95, '#b8ccff', 0.2); }
+    g.save(); g.shadowColor = 'rgb(0 0 0 / .5)'; g.shadowBlur = 22; g.shadowOffsetY = 8;
+    g.fillStyle = '#1b1c21'; g.beginPath(); g.roundRect(r.x - 6, r.y - 6, r.w + 12, r.h + 12, 20); g.fill(); g.restore();
+    g.strokeStyle = 'rgb(255 255 255 / .13)'; g.lineWidth = 1; g.beginPath(); g.roundRect(r.x - 5.5, r.y - 5.5, r.w + 11, r.h + 11, 19.5); g.stroke();
+    g.fillStyle = '#09090c'; g.beginPath(); g.roundRect(r.x, r.y, r.w, r.h, 14); g.fill();
+    if (sharing && !watched) {
+      g.font = '400 14px Rubik, sans-serif'; g.textBaseline = 'middle'; g.fillStyle = '#c8c8c8';
+      const roomy = r.h >= 90, text = clipText(g, tr`${sharing.nickname} partage son écran`, r.w - 24);
+      if (roomy) g.fillText(text, w / 2 - g.measureText(text).width / 2, r.y + r.h / 2 - 24);
+      const css = `left:${Math.round(w / 2)}px;top:${Math.round(r.y + r.h / 2 + (roomy ? 14 : 0))}px`;
+      if (go.dataset.css !== css) { go.dataset.css = css; go.style.cssText = css; }
+      go.dataset.id = sharing.id;
+      go.title = tr`Partage de ${sharing.nickname}`;
+    }
   }
-  // L'écran de quelqu'un, au mur du lieu.
-  const sharing = here.find((c) => c.sharing && c.id !== S.me), go = $('scene-watch');
-  go.hidden = !sharing;
-  if (sharing) {
-    const c = plan.ecran.map(([x, y]) => view.at(x, y));
-    g.fillStyle = '#141518'; g.beginPath(); c.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.fill();
-    const x = Math.round((c[0][0] + c[2][0]) / 2), y = Math.round((c[0][1] + c[2][1]) / 2), css = `left:${x}px;top:${y}px`;
-    if (go.dataset.css !== css) { go.dataset.css = css; go.style.cssText = css; }
-    go.dataset.id = sharing.id;
-    go.title = tr`Partage de ${sharing.nickname}`;
-  }
+  layScreen();
   // Le feu, et la lumière que les voix jettent autour d'elles.
   const [fx, fy] = view.at(plan.feu[0], plan.feu[1]), unit = plan.feu[2] * view.width;
   for (const p of lobby.people.values()) {
@@ -509,8 +885,8 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
   const heard = lobby.people.get(lobby.heard);
   let voice = null;
   if (heard && heard.at) { const [x, y] = view.at(heard.at[0], heard.at[1]); voice = [x, y - heard.at[2] * view.width * 0.4]; }
-  let moving = !!lobby.before, fireDone = false;
-  const names = [];
+  let moving = !!lobby.before || lift || turning, fireDone = false;
+  const names = [], drawn = [], solid = S.settings.solid !== false && stage3d.ready() && !!stage3d.flames, putFire = () => { fireDone = true; drawn.push({ fire: true }); };
   for (const [id, p] of [...lobby.people].sort((a, b) => (a[1].at ? a[1].at[1] : 0) - (b[1].at ? b[1].at[1] : 0))) {
     const seat = plan.sieges[p.seat];
     if (!seat) continue;
@@ -518,7 +894,7 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
     p.life = calm ? +!p.gone : ease(p.life, +!p.gone, 3.8, dt);
     if (p.life < 0.98 || p.shock > 0 || p.bubble) moving = true;
     p.at = p.at ? p.at.map((v, i) => ease(v, seat[i], 4.5, dt)) : [...seat];
-    if (!fireDone && p.at[1] > plan.feu[1]) { fireDone = true; paintFire(g, fx, fy, unit, lobby.fire, t); }
+    if (!fireDone && p.at[1] > plan.feu[1]) putFire();
     const [x, y] = view.at(p.at[0], p.at[1]), size = p.at[2] * view.width;
     p.smooth = ease(p.smooth, p.level, p.level > p.smooth ? 14 : 6, dt);
     p.near = ease(p.near, +(now - p.spoke < 1200), 5, dt);
@@ -532,21 +908,51 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
       p.shock = Math.max(0, p.shock - dt * 1.5);
     }
     p.lean = ease(p.lean, lean, 16, dt);
-    const [tx, ty] = voice && id !== lobby.heard ? voice : [fx, fy], dx = tx - x, dy = ty - (y - size * 0.4), far = Math.hypot(dx, dy) || 1;
+    const [tx, ty] = looked && !me ? looked : voice && id !== lobby.heard ? voice : [fx, fy], dx = tx - x, dy = ty - (y - size * 0.4), far = Math.hypot(dx, dy) || 1;
     p.gx = ease(p.gx, dx / far, 7, dt); p.gy = ease(p.gy, dy / far, 7, dt);
+    p.aim = ease(p.aim, looked && !me ? 1 : 0, 6, dt);
     p.blink -= dt;
     if (p.blink < -0.15) p.blink = 2.2 + chance() * 4.5;
     const spot = u && !p.gone ? lobbySpot(u, x - size * 0.39, y - size * 0.895, size * 0.78, size * 0.95) : null;
     const over = spot && !me && spot.matches(':hover');
-    const shade = ((DIM[p.mood] || 0.3) - (over ? 0.18 : 0)) * (1 - p.near) * (0.45 + 0.55 * night);
-    paintFlame(g, x, y, size, { form: p.form, now: { t, level: calm ? 0 : p.smooth, pose: p.pose, life: p.life, lean: p.lean, shock }, mood: p.mood, color: blend(p.color, '#2a2220', shade), gaze: { x: p.gx, y: p.gy, blink: p.blink < 0 && !calm }, back: me });
+    // La lumière du lieu à sa place, et le feu, plus fort la nuit.
+    const tone = (lobby.tones && lobby.tones[p.seat]) || [0.6, 0.6, 0.6], mean = Math.max(0.02, 0.3 * tone[0] + 0.55 * tone[1] + 0.15 * tone[2]);
+    const hx = fx - x, hy = fy - (y - size * 0.35), gap = Math.hypot(hx, hy) || 1, near = clamp(1 - gap / (view.width * 0.42), 0.35);
+    const lamp = { sky: tone.map((c) => clamp(c / mean, 0.55, 1.6)), day: clamp((mean - 0.12) / 0.45), fx: hx / gap, fy: hy / gap, behind: y > fy, warm: near * (0.35 + 0.65 * lobby.fire) * (0.35 + 0.65 * night), own: Math.max(p.near * (0.5 + 0.5 * p.smooth), solid ? 0.3 * night : 0) };
+    // Son ombre, sur le siège, du côté opposé au feu.
+    const shade = [x - hx / gap * size * 0.1, y - hy / gap * size * 0.05, size * 0.5, size * 0.15, 0.42 * clamp(p.life)];
+    const paint = dimmed(p.color, p.mood);
+    drawn.push({ x, y, size, shade, form: p.form, now: { t, level: calm ? 0 : p.smooth, pose: p.pose, life: p.life, lean: p.lean, shock, shout: calm ? 0 : p.cry.now }, mood: p.mood, color: over ? blend(paint, '#ffffff', 0.12) : paint, light: lamp, gaze: { x: p.gx, y: p.gy, aim: p.aim, blink: p.blink < 0 && !calm }, back: me });
     names.push([id, p, x, y, size]);
   }
-  if (!fireDone) paintFire(g, fx, fy, unit, lobby.fire, t);
+  if (!fireDone) putFire();
+  // Le feu, calculé par la carte puis gardé : les flammes utilisent la même image.
+  let camp = null;
+  if (solid && stage3d.camp && lobby.fire > 0.09) {
+    const k = unit / 75, cw = Math.min(700, Math.ceil((20 + lobby.fire * 44) * 4.2 * k * ratio)), ch = Math.min(900, Math.ceil(lobby.fire * 238 * k * ratio));
+    camp = lobby.camp ||= document.createElement('canvas');
+    camp.width = cw; camp.height = ch;
+    stage3d.campfire(cw, ch, t, clamp((lobby.fire - 0.09) * 12)); camp.getContext('2d').drawImage(stage3d.canvas, 0, 0, cw, ch, 0, 0, cw, ch);
+  }
+  // Les flammes en volume se calculent d'un coup, puis chacune prend sa place.
+  if (solid) {
+    const list = drawn.filter((f) => !f.fire && f.now.life > 0.02);
+    for (const f of list) { f.volume = flameVolume(f.x, f.y, f.size, f); f.shown = clamp(f.now.life * 9); }
+    stage3d.volumes(list, ratio).forEach((cell, i) => { list[i].cell = cell; });
+  }
+  for (const f of drawn) {
+    if (f.fire) { paintFire(g, fx, fy, unit, lobby.fire, t, camp); continue; }
+    paintShadow(g, ...f.shade);
+    if (!f.cell) { paintFlame(g, f.x, f.y, f.size, f); continue; }
+    paintBehind(g, f.x, f.y, f.size, f);
+    const { volume: v, cell: c } = f;
+    g.drawImage(stage3d.canvas, c.x, c.y, c.w, c.h, v.x + v.around[0] * v.unit, v.y - v.around[3] * v.unit, c.w / ratio, c.h / ratio);
+    paintOver(g, f.x, f.y, f.size, f);
+  }
   for (const [id, p] of lobby.people) if (p.gone && p.life <= 0.02) lobby.people.delete(id);
   // Noms et bulles, jamais cachés par un voisin.
   for (const [id, p, x, y, size] of names) {
-    namePlate(g, { x: 0, y: 0, w, h }, x, y, id === S.me ? tr('Toi') : p.name, p.mood, S.muzzled.has(id), p.smooth, t, clamp(p.life));
+    namePlate(g, { x: 0, y: 0, w, h }, x, y, id === S.me ? tr('Toi') : p.name, p.mood, S.talking.has(id), S.muzzled.has(id), p.smooth, t, clamp(p.life));
     if (p.bubble && now - p.bubble.at > 4500) p.bubble = null;
     if (!p.bubble) continue;
     g.font = '400 14px Rubik, sans-serif'; g.textBaseline = 'middle';
@@ -562,6 +968,7 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
 function drawBand(g, here, w, h, t, dt) {
   g.clearRect(0, 0, w, h);
   $('scene-watch').hidden = true;
+  lobby.screen = null;
   const list = [...here].sort((a, b) => (a.id === S.me) - (b.id === S.me) || a.nickname.localeCompare(b.nickname)), n = list.length || 1;
   const rows = clamp(Math.ceil(n / Math.max(1, Math.floor(w / 104))), 1, Math.max(1, Math.floor(h / 96))), per = Math.ceil(n / rows), step = Math.min(w / per, 130), tall = Math.min(h / rows, 130), size = Math.min(tall - 34, step * 0.8, 84);
   list.forEach((u, i) => {
@@ -571,8 +978,8 @@ function drawBand(g, here, w, h, t, dt) {
     const goal = POSES[p.mood];
     for (const k in goal) p.pose[k] = ease(p.pose[k], goal[k], 5, dt);
     p.shock = Math.max(0, p.shock - dt * 1.5);
-    paintFlame(g, x, foot, size * 1.08, { form: p.form, now: { t, level: still() ? 0 : p.smooth, pose: p.pose, life: 1, shock: p.shock ** 1.6 }, mood: p.mood, color: dimmed(p.color, p.mood) });
-    namePlate(g, { x: x - step / 2, y: top, w: step, h: tall }, x, foot, u.id === S.me ? tr('Toi') : u.nickname, p.mood, S.muzzled.has(u.id), p.smooth, t, 1);
+    paintFlame(g, x, foot, size * 1.08, { form: p.form, now: { t, level: still() ? 0 : p.smooth, pose: p.pose, life: 1, shock: p.shock ** 1.6, shout: still() ? 0 : p.cry.now }, mood: p.mood, color: dimmed(p.color, p.mood) });
+    namePlate(g, { x: x - step / 2, y: top, w: step, h: tall }, x, foot, u.id === S.me ? tr('Toi') : u.nickname, p.mood, S.talking.has(u.id), S.muzzled.has(u.id), p.smooth, t, 1);
     lobbySpot(u, x - step / 2, top, step, tall);
   });
   for (const [id, p] of lobby.people) if (p.gone) lobby.people.delete(id);
@@ -588,7 +995,7 @@ function stirBadges(stamp) {
     const body = a.querySelector('.body'), id = +a.dataset.who, level = Math.max(0.12, S.levels.get(id) || 0);
     if (!body) continue;
     a.level = ease(a.level || 0, level, 14, 0.033);
-    body.setAttribute('d', flamePath(flameForm(a.dataset.key, +a.dataset.shape), { t: stamp / 1000 + 1, level: a.level }));
+    body.setAttribute('d', flamePath(flameForm(a.dataset.key, +a.dataset.shape, a.dataset.skin), { t: stamp / 1000 + 1, level: a.level }));
   }
   paintDots(stamp / 1000);
 }
@@ -599,7 +1006,7 @@ function paintDots(t) {
   const ratio = Math.min(2, devicePixelRatio || 1), w = 60, h = 24, g = c.getContext('2d');
   if (c.width !== w * ratio) { c.width = w * ratio; c.height = h * ratio; }
   g.setTransform(ratio, 0, 0, ratio, 0, 0); g.clearRect(0, 0, w, h);
-  paintDots.level = ease(paintDots.level || 0, S.muted || S.deafened ? 0 : S.talking.has(S.me) ? Math.max(0.12, S.levels.get(S.me) || 0) : 0, 14, 0.033);
+  paintDots.level = ease(paintDots.level || 0, S.talking.has(S.me) ? Math.max(0.12, S.levels.get(S.me) || 0) : 0, 14, 0.033);
   paintEmbers(g, 0, 0, w, h, 10, 4, t, paintDots.level, getComputedStyle(document.body).getPropertyValue('--off') || '#3b3c44');
 }
 
@@ -609,31 +1016,57 @@ function placeLabel(place, hour, night) {
   if (placeLabel.shown === text) return;
   placeLabel.shown = text;
   const clock = `${String(Math.floor(hour)).padStart(2, '0')}:${String(Math.floor(hour % 1 * 60)).padStart(2, '0')}`;
-  $('scene-place').replaceChildren(icon(night > 0.5 ? 'moon' : 'sun', 17), el('b', '', PLACES[place - 1][1]), el('span', '', clock));
+  $('scene-place').replaceChildren(icon(night > 0.5 ? 'moon' : 'sun', 17), el('b', '', clock), icon('settings', 19));
 }
-function placeMenu(ev) {
-  const channel = myChannel(), redo = () => { placeLabel.shown = ''; store.set('settings', S.settings); };
-  openMenu(ev, (m) => {
-    const choices = (title, now, list, pick) => {
-      m.node(el('div', 'menu-head', title));
-      const box = el('div', 'pills'); box.setAttribute('role', 'radiogroup'); box.setAttribute('aria-label', title);
-      for (const [n, label] of list) {
-        const b = el('button', now === n ? 'on' : '', label); b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', now === n);
-        b.onclick = (e) => { e.stopPropagation(); for (const x of box.children) { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); } pick(n); };
-        box.append(b);
-      }
-      m.node(box);
-    };
-    const all = PLACES.map(([, label], i) => [i + 1, label]);
-    choices(tr('Lumière'), S.settings.lobbyLight || 0, [[0, tr('Ton heure')], [1, tr('Jour')], [2, tr('Nuit')]], (n) => { S.settings.lobbyLight = n; redo(); });
-    choices(tr('Lieu, seulement chez toi'), S.settings.lobbyPlace || 0, [[0, tr('Celui du serveur')], ...all], (n) => { S.settings.lobbyPlace = n; redo(); });
-    if (S.places && managesChannel(channel)) choices(tr('Lieu du canal, pour tous'), S.places.get(channel) || 0, [[0, tr('Automatique')], ...all], (n) => send({ SetPlace: { channel, place: n } }));
-  });
+// Un choix parmi quelques valeurs, côte à côte.
+function sceneSegments(label, now, list, pick) {
+  const set = el('div', 'segments'); set.setAttribute('role', 'radiogroup'); set.setAttribute('aria-label', label);
+  for (const [n, name] of list) {
+    const b = el('button', now === n ? 'on' : '', name); b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', now === n);
+    b.onclick = () => { pick(n); renderInfo(); };
+    set.append(b);
+  }
+  return set;
 }
+// Le panneau des réglages de la scène : la lumière, le lieu et les flammes.
+let placeForAll = false;
+function renderScene(box) {
+  const channel = myChannel(), s = S.settings, may = !!S.places && managesChannel(channel), forAll = may && placeForAll;
+  const set = (key) => (v) => { s[key] = v; store.set('settings', s); placeLabel.shown = ''; }, head = (text) => el('div', 'scene-head', text);
+  const now = forAll ? S.places.get(channel) || 0 : s.lobbyPlace || 0;
+  const choose = (n) => { if (forAll) send({ SetPlace: { channel, place: n } }); else set('lobbyPlace')(n); renderInfo(); };
+  box.append(el('div', 'info-title strong', tr('Réglages de la scène')), head(tr('Lumière')), sceneSegments(tr('Lumière'), s.lobbyLight || 0, [[0, tr('Ton heure')], [1, tr('Jour')], [2, tr('Nuit')]], set('lobbyLight')), head(tr('Lieu')));
+  if (may) box.append(sceneSegments(tr('Lieu'), forAll, [[false, tr('Pour moi')], [true, tr('Pour tout le canal')]], (v) => { placeForAll = v; }));
+  const grid = el('div', 'places'); grid.setAttribute('role', 'radiogroup'); grid.setAttribute('aria-label', tr('Lieu'));
+  const card = (n, name, picture) => {
+    const b = el('button', now === n ? 'on' : ''); b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', now === n);
+    if (picture) { const i = el('img'); i.src = `lieux/${picture}-mini.webp`; i.alt = ''; b.append(i); } else b.className += ' auto';
+    b.append(el('span', '', name)); b.onclick = () => choose(n); grid.append(b);
+  };
+  card(0, forAll ? tr('Automatique') : tr('Celui du canal'));
+  PLACES.forEach(([file, name], i) => card(i + 1, name, file));
+  box.append(grid, head(tr('Animation')));
+  deskToggle(box, tr('Flammes en 3D'), tr('Demande un peu plus à la carte graphique'), s.solid !== false, set('solid'));
+  deskToggle(box, tr('Réduire les animations'), '', !!s.calm, set('calm'));
+}
+function openScene() { if (phone()) openPeople('scene'); else openPanel(S.panel === 'scene' ? '' : 'scene'); }
 
 function startLobby() {
-  $('scene-place').onclick = placeMenu;
-  $('scene-place').title = tr('Lieu et lumière du lobby');
+  $('scene-place').onclick = openScene;
+  // La vue tourne avec la souris, ou quand on la fait glisser.
+  const box = $('scene').parentElement, part = (ev) => { const r = box.getBoundingClientRect(); return [(ev.clientX - r.left) / r.width * 2 - 1, (ev.clientY - r.top) / r.height * 2 - 1]; };
+  box.addEventListener('pointermove', (ev) => {
+    if (ev.pointerType === 'mouse') lobby.pointer = part(ev);
+    const { turn } = lobby;
+    if (!turn.from) return;
+    const now = part(ev);
+    turn.at = turn.at.map((v, i) => clamp(v - (now[i] - turn.from[i]) * 1.4, -1, 1)); turn.from = now;
+  });
+  box.addEventListener('pointerleave', () => { lobby.pointer = null; });
+  box.addEventListener('pointerdown', (ev) => { if (ev.target === $('scene') || ev.target === $('spots')) { lobby.turn.from = part(ev); box.setPointerCapture(ev.pointerId); } });
+  for (const end of ['pointerup', 'pointercancel']) box.addEventListener(end, () => { lobby.turn.from = null; });
+  box.addEventListener('dblclick', () => { lobby.turn.at = [0, 0]; });
+  $('scene-place').title = tr('Réglages de la scène');
   $('scene-watch').onclick = () => watch(+$('scene-watch').dataset.id);
   fetch('lieux/places.json').then((r) => r.json()).then((p) => { plans = p; }).catch((e) => log('lieux :', e));
   requestAnimationFrame(drawLobby);

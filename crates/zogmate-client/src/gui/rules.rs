@@ -513,6 +513,9 @@ pub struct Extra {
     pub afk: bool,
     pub afk_minutes: u16,
     pub afk_channel: Option<ChannelId>,
+    /// Déconnexion des personnes inactives, si le serveur la connaît.
+    pub kick: Option<bool>,
+    pub kick_minutes: u16,
     /// Canaux où l'on peut envoyer les personnes inactives.
     pub channels: Vec<(ChannelId, String)>,
     /// Icônes des rôles, si le serveur les connaît.
@@ -534,6 +537,8 @@ impl Extra {
             afk: minutes > 0 && afk_channel.is_some(),
             afk_minutes: if minutes > 0 { minutes } else { 30 },
             afk_channel,
+            kick: v.idle_kick.map(|m| m > 0),
+            kick_minutes: v.idle_kick.filter(|m| *m > 0).unwrap_or(60),
             channels: channels.iter().map(|c| (c.id, c.name.clone())).collect(),
             icons: (v.looks.is_some())
                 .then(|| v.role_icons.iter().map(|(k, i)| (*k, i.clone())).collect()),

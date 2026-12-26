@@ -19,6 +19,13 @@ impl Known {
     pub fn is_ephemeral(&self) -> bool {
         self.until.is_some()
     }
+
+    pub fn marks(&self) -> Marks {
+        Marks {
+            lifetime: u32::from(self.is_ephemeral()),
+            sensitive: self.sensitive,
+        }
+    }
 }
 
 /// Réglages du prochain message, gardés jusqu'à ce qu'on les retire.
@@ -27,7 +34,12 @@ pub struct Composer {
     pub marks: Marks,
     /// Durée libre : nombre, et unité en secondes.
     custom: (u32, u32),
+    /// La durée libre est choisie : ses commandes se montrent.
+    free: bool,
 }
+
+/// Largeur du menu d'envoi.
+pub const MENU_WIDTH: f32 = 306.0;
 
 /// Durées proposées, en secondes.
 const LIFETIMES: [u32; 6] = [10, 60, 300, 3600, 86_400, 604_800];
@@ -86,6 +98,18 @@ impl ServerView {
         if let Some(k) = self.marks.get_mut(&id) {
             k.shown = !k.shown;
         }
+    }
+
+    /// Images des conversations privées, à afficher sans qu'on les demande.
+    pub fn dm_images(&self) -> Vec<FileInfo> {
+        let lines = self.dms.values().flat_map(|d| &d.lines);
+        let files = lines.filter_map(|l| match l {
+            Line::Msg(m) => m.file.clone(),
+            Line::Info(_) => None,
+        });
+        files
+            .filter(|f| f.is_image() && f.size <= AUTO_IMAGE_MAX)
+            .collect()
     }
 
     /// Retire un message de partout ; rend les fichiers qu'il portait.
@@ -245,69 +269,67 @@ impl Composer {
             .id(egui::Id::new("menu-marques"))
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
-                ui.set_width(268.0);
-                self.items(ui);
+                egui::Frame::new().inner_margin(6).show(ui, |ui| {
+                    ui.set_width(MENU_WIDTH);
+                    self.items(ui);
+                });
             });
     }
 
     /// Les mêmes choix, dans un menu déjà ouvert.
     pub fn items(&mut self, ui: &mut egui::Ui) {
         let p = pal();
-        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         let m = &mut self.marks;
-        let tip = tr(
-            "Le texte est chiffré, l'image ou la vidéo floutée, jusqu'à ce qu'on clique sur l'œil",
-        );
-        if icons::check(ui, icons::EYE, tr("Contenu sensible"), m.sensitive)
-            .on_hover_text(tip)
-            .clicked()
-        {
-            m.sensitive = !m.sensitive;
-        }
-        ui.separator();
-        ui.label(
-            RichText::new(tr("Effacer le message après"))
-                .color(p.dim)
-                .small(),
-        );
-        if icons::check(ui, icons::FORUM, tr("Jamais"), m.lifetime == 0).clicked() {
-            m.lifetime = 0;
-        }
-        ui.style_mut().wrap_mode = None;
+        ui.add_space(4.0);
+        ui.label(super::theme::title(tr("Ton prochain message")));
+        let tip = tr("Caché jusqu'à ce qu'on clique sur l'œil");
+        form::toggle(ui, &mut m.sensitive, tr("Contenu sensible"), tip);
+        ui.label(super::theme::bold(tr("S'efface après"), 14.5));
+        ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+            if form::pill(ui, tr("Jamais"), m.lifetime == 0 && !self.free) {
+                (m.lifetime, self.free) = (0, false);
+            }
             for secs in LIFETIMES {
-                if ui
-                    .selectable_label(m.lifetime == secs, human(secs))
-                    .clicked()
-                {
-                    m.lifetime = secs;
+                if form::pill(ui, &human(secs), m.lifetime == secs && !self.free) {
+                    (m.lifetime, self.free) = (secs, false);
                 }
             }
+            if form::pill(ui, tr("Autre"), self.free) {
+                self.free = true;
+                if self.custom.1 == 0 {
+                    self.custom = (30, 60);
+                }
+                m.lifetime = self.custom.0 * self.custom.1;
+            }
         });
-        ui.horizontal(|ui| {
+        if self.free {
             let (n, unit) = &mut self.custom;
-            if *unit == 0 {
-                (*n, *unit) = (30, 60);
-            }
-            ui.label(tr("Autre durée :"));
-            let max = MAX_LIFETIME / *unit;
-            let mut changed = ui
-                .add(egui::DragValue::new(n).range(1..=max).speed(0.2))
-                .changed();
-            let units = [
-                (1, tr("s")),
-                (60, tr("min")),
-                (3600, tr("h")),
-                (86_400, tr("j")),
-            ];
-            for (secs, name) in units {
-                changed |= ui.selectable_value(unit, secs, name).changed();
-            }
-            changed |= ui.button("OK").clicked();
-            if changed {
-                m.lifetime = (*n * *unit).clamp(1, MAX_LIFETIME);
-            }
-        });
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let max = MAX_LIFETIME / *unit;
+                egui::Frame::new()
+                    .fill(p.rail)
+                    .corner_radius(17)
+                    .inner_margin(egui::Margin::symmetric(8, 7))
+                    .show(ui, |ui| {
+                        ui.add_sized(
+                            [38.0, 20.0],
+                            egui::DragValue::new(n).range(1..=max).speed(0.2),
+                        );
+                    });
+                let units = [
+                    (1, tr("s")),
+                    (60, tr("min")),
+                    (3600, tr("h")),
+                    (86_400, tr("j")),
+                ];
+                form::segments(ui, unit, &units);
+            });
+            m.lifetime = (*n * *unit).clamp(1, MAX_LIFETIME);
+        }
+        ui.add_space(4.0);
     }
 
     /// Rappel au-dessus de la zone de saisie, tant qu'un mode est actif.
@@ -332,7 +354,7 @@ impl Composer {
                     .inner
             };
             if m.lifetime > 0 && chip(icons::RECENT, &tf!("Éphémère : {}", human(m.lifetime))) {
-                m.lifetime = 0;
+                (m.lifetime, self.free) = (0, false);
             }
             if m.sensitive && chip(icons::EYE, tr("Contenu sensible")) {
                 m.sensitive = false;
@@ -391,6 +413,7 @@ impl App {
     /// Oublie un message, et la copie de son fichier sur ce PC.
     pub(super) fn drop_message(&mut self, id: u64) {
         self.forget_result(id);
+        self.keep.remove(id);
         let Some(v) = &mut self.view else { return };
         for f in v.forget_message(id) {
             if self.video.as_ref().is_some_and(|p| p.file_id == f.id) {

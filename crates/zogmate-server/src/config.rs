@@ -135,7 +135,7 @@ impl Default for Config {
             web_port: 0,
             web_cert: None,
             web_key: None,
-            trusted_gateways: vec![crate::visitor::OFFICIAL_GATEWAY.into()],
+            trusted_gateways: crate::visitor::OFFICIAL_GATEWAYS.map(String::from).to_vec(),
             data_dir: "zogmate-data".into(),
             permissions: MemberPermissions::default(),
             channels: vec![

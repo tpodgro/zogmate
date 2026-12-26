@@ -14,6 +14,9 @@
 //! * `GET /app/gw/<serveur>/file/<id>` téléchargement relayé
 //! * tout le reste                     fichiers du site (`--site`)
 //!
+//! Avec `--domain` et `--app-domain`, le site et le client web ont chacun leur
+//! nom : le client web est alors à la racine du sien. Voir [`Domains`].
+//!
 //! La passerelle écoute en HTTP simple : placez-la derrière un serveur web
 //! qui s'occupe du certificat (Caddy, nginx). Elle voit passer en clair ce
 //! qu'elle relaie : c'est le prix d'une connexion sans avertissement.
@@ -44,11 +47,94 @@ const RESOLVE_CACHE: Duration = Duration::from_secs(120);
 const DEFAULT_PORT: u16 = 9987;
 /// Marque ajoutée à la page : le client web sait qu'il passe par la passerelle.
 const GATEWAY_META: &str = "<meta name=\"zogmate-gateway\" content=\"1\">";
+/// Page qui fait suivre l'identité d'un navigateur quand l'adresse change.
+const PASSAGE_HTML: &str = include_str!("../web/passage.html");
 /// Ce qu'un serveur relayé renvoie ne doit jamais s'exécuter comme une page
 /// de la passerelle.
 const RELAY_HEADERS: &str = "Content-Security-Policy: sandbox; default-src 'none'; \
 img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'\r\n\
 X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n";
+
+/// Noms sous lesquels la passerelle répond, sans `https://`. Une demande faite
+/// sous un autre nom (adresse IP, essai local) est servie comme sans eux.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Domains {
+    /// Le site. `www.` y renvoie.
+    pub site: String,
+    /// Le client web, à la racine de ce nom.
+    pub app: String,
+    /// Anciennes adresses : elles renvoient vers les deux premières, et le
+    /// client web y fait suivre ce que le navigateur avait gardé.
+    pub old: Vec<String>,
+}
+
+/// Que faire d'une demande, selon le nom de domaine demandé.
+#[derive(Debug, PartialEq, Eq)]
+enum Route {
+    /// Servir ce chemin.
+    Serve(String),
+    Redirect(String),
+    /// Page de passage : sur l'ancienne adresse, ou sur la nouvelle.
+    Leave,
+    Arrive,
+}
+
+impl Domains {
+    fn route(&self, host: &str, path: &str, query: &str) -> Route {
+        let host = host.split(':').next().unwrap_or_default();
+        let is = |name: &str| host.eq_ignore_ascii_case(name);
+        let serve = || Route::Serve(path.to_string());
+        let to = |domain: &str, path: &str| {
+            let mark = if query.is_empty() { "" } else { "?" };
+            Route::Redirect(format!("https://{domain}{path}{mark}{query}"))
+        };
+        // Chemin dans le client web, quand l'adresse passe par `/app`.
+        let in_app = match path.strip_prefix("/app") {
+            Some("") => Some("/"),
+            Some(rest) if rest.starts_with('/') => Some(rest),
+            _ => None,
+        };
+        if path == "/healthz" {
+            return serve();
+        }
+        if is(&self.app) {
+            return match (path, in_app) {
+                ("/passage", _) if !self.old.is_empty() => Route::Arrive,
+                // La page de passage prend ses fichiers sous le même chemin
+                // aux deux adresses.
+                (_, Some(rest)) if asset(rest.trim_start_matches('/')).is_some() => serve(),
+                (_, Some(rest)) => to(&self.app, rest),
+                (_, None) => Route::Serve(format!("/app{path}")),
+            };
+        }
+        if is(&self.site) {
+            return in_app.map_or_else(serve, |rest| to(&self.app, rest));
+        }
+        if host
+            .get(..4)
+            .is_some_and(|www| www.eq_ignore_ascii_case("www."))
+            && host[4..].eq_ignore_ascii_case(&self.site)
+        {
+            return to(&self.site, path);
+        }
+        if self.old.iter().any(|old| is(old)) {
+            return match in_app {
+                Some("/" | "/index.html") => Route::Leave,
+                // Les pages déjà ouvertes continuent de marcher.
+                Some(_) => serve(),
+                None => to(&self.site, path),
+            };
+        }
+        serve()
+    }
+
+    /// Ce que la page du client web doit savoir des anciennes adresses.
+    fn old_meta(&self) -> String {
+        self.old.first().map_or_else(String::new, |old| {
+            format!("<meta name=\"zogmate-ancienne\" content=\"https://{old}\">")
+        })
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -63,6 +149,8 @@ pub struct Options {
     /// Serveurs web de confiance placés devant la passerelle, en plus de
     /// celui de cette machine.
     pub trusted_proxies: Vec<IpAddr>,
+    /// Noms du site et du client web, s'ils sont séparés.
+    pub domains: Option<Domains>,
 }
 
 impl Default for Options {
@@ -73,6 +161,7 @@ impl Default for Options {
             allow_private: false,
             max_connections: 2000,
             trusted_proxies: Vec::new(),
+            domains: None,
         }
     }
 }
@@ -406,7 +495,7 @@ impl Gateway {
         mut stream: Downstream,
         remote: IpAddr,
     ) -> Result<(), String> {
-        let head = match tokio::time::timeout(HEAD_TIMEOUT, read_head(&mut stream)).await {
+        let mut head = match tokio::time::timeout(HEAD_TIMEOUT, read_head(&mut stream)).await {
             Ok(Ok(Some(head))) => head,
             Ok(Ok(None)) | Err(_) => return Ok(()),
             Ok(Err(e)) => {
@@ -422,6 +511,49 @@ impl Gateway {
         };
         let cache = "Cache-Control: no-cache\r\n";
         let get = head.method == "GET" || head.method == "HEAD";
+        let mut login_meta = GATEWAY_META.to_string();
+        if let Some(domains) = &self.options.domains {
+            let host = head.header("host").unwrap_or_default();
+            match domains.route(host, &head.path, &head.query) {
+                Route::Serve(path) => head.path = path,
+                Route::Redirect(url) => {
+                    // Une heure : un nom de domaine peut encore changer d'avis.
+                    let extra = format!("Location: {url}\r\nCache-Control: max-age=3600\r\n");
+                    return respond(
+                        &mut stream,
+                        "308 Permanent Redirect",
+                        "text/plain; charset=utf-8",
+                        &extra,
+                        b"",
+                    )
+                    .await;
+                }
+                way @ (Route::Leave | Route::Arrive) => {
+                    let meta = if way == Route::Leave {
+                        format!(
+                            "<meta name=\"zogmate-nouvelle\" content=\"https://{}\">",
+                            domains.app
+                        )
+                    } else {
+                        domains.old_meta()
+                    };
+                    let page = PASSAGE_HTML.replacen("<head>", &format!("<head>\n{meta}"), 1);
+                    let extra = format!("{PAGE_CSP}{cache}");
+                    return respond(
+                        &mut stream,
+                        "200 OK",
+                        "text/html; charset=utf-8",
+                        &extra,
+                        page.as_bytes(),
+                    )
+                    .await;
+                }
+            }
+            if !domains.old.is_empty() {
+                login_meta.push_str(&domains.old_meta());
+                login_meta.push_str("<script src=\"passage.js\" defer></script>");
+            }
+        }
         match head.path.as_str() {
             "/healthz" => {
                 respond(
@@ -452,7 +584,7 @@ impl Gateway {
                 .await
             }
             "/app/" | "/app/index.html" if get => {
-                let page = index_page(GATEWAY_META);
+                let page = index_page(&login_meta);
                 let extra = format!("{PAGE_CSP}{cache}");
                 respond(
                     &mut stream,
@@ -859,6 +991,71 @@ mod tests {
         assert!(parse_target("Les-copains#K7").is_err());
         assert!(parse_target("hôte/chemin").is_err());
         assert!(parse_target("exemple.org:port").is_err());
+    }
+
+    #[test]
+    fn each_domain_has_its_place() {
+        let domains = Domains {
+            site: "zogmate.com".into(),
+            app: "app.zogmate.com".into(),
+            old: vec!["ancien.exemple.org".into()],
+        };
+        let route = |host: &str, path: &str, query: &str| domains.route(host, path, query);
+        let serve = |path: &str| Route::Serve(path.into());
+        let to = |url: &str| Route::Redirect(url.into());
+        // Le client web est à la racine de son nom, serveurs relayés compris.
+        assert_eq!(route("app.zogmate.com", "/", "s=a%23b"), serve("/app/"));
+        assert_eq!(
+            route("APP.zogmate.com:443", "/app.js", ""),
+            serve("/app/app.js")
+        );
+        assert_eq!(
+            route("app.zogmate.com", "/gw/Nom%23CODE/ws", ""),
+            serve("/app/gw/Nom%23CODE/ws")
+        );
+        assert_eq!(
+            route("app.zogmate.com", "/app/", "s=a%23b"),
+            to("https://app.zogmate.com/?s=a%23b")
+        );
+        assert_eq!(route("app.zogmate.com", "/passage", "s=a"), Route::Arrive);
+        // Le site.
+        assert_eq!(
+            route("zogmate.com", "/img/a.webp", ""),
+            serve("/img/a.webp")
+        );
+        assert_eq!(route("zogmate.com", "/apparence", ""), serve("/apparence"));
+        assert_eq!(
+            route("zogmate.com", "/app/", "s=a%23b"),
+            to("https://app.zogmate.com/?s=a%23b")
+        );
+        assert_eq!(
+            route("zogmate.com", "/app", ""),
+            to("https://app.zogmate.com/")
+        );
+        assert_eq!(
+            route("www.zogmate.com", "/a", "b=c"),
+            to("https://zogmate.com/a?b=c")
+        );
+        // Les anciennes adresses : invitations, page déjà ouverte, site.
+        assert_eq!(
+            route("ancien.exemple.org", "/app/", "s=a%23b"),
+            Route::Leave
+        );
+        assert_eq!(
+            route("ancien.exemple.org", "/app/gw/a/ws", ""),
+            serve("/app/gw/a/ws")
+        );
+        assert_eq!(
+            route("ancien.exemple.org", "/", ""),
+            to("https://zogmate.com/")
+        );
+        // Un nom inconnu, ou l'adresse IP : comme sans noms de domaine.
+        for host in ["203.0.113.9", "", "é.fr"] {
+            assert_eq!(route(host, "/app/", ""), serve("/app/"), "{host}");
+        }
+        for host in ["app.zogmate.com", "zogmate.com", "ancien.exemple.org"] {
+            assert_eq!(route(host, "/healthz", ""), serve("/healthz"), "{host}");
+        }
     }
 
     #[test]

@@ -4,7 +4,7 @@
 use super::form;
 use super::i18n::tr;
 use super::theme::pal;
-use super::{Action, App, ChatTab, Line, MAX_LINES, ServerView, icons, marks};
+use super::{Action, App, ChatTab, Line, MAX_LINES, ServerView, icons, keep, marks};
 use eframe::egui::{self, RichText};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -111,24 +111,25 @@ impl ServerView {
     /// Les fils très longs perdent leurs plus vieux messages : tout est gardé
     /// en mémoire. Celui qu'on est en train de remonter attend.
     pub fn trim(&mut self, reading: Option<ChatTab>) {
-        fn cut(lines: &mut Vec<Line>) -> bool {
-            let cut = lines.len() > MAX_LINES + 50;
+        fn cut(lines: &mut Vec<Line>, max: usize) -> bool {
+            let cut = lines.len() > max + 50;
             if cut {
-                lines.drain(..lines.len() - MAX_LINES);
+                lines.drain(..lines.len() - max);
             }
             cut
         }
         for (id, log) in &mut self.logs {
-            if reading != Some(ChatTab::Channel(*id)) && cut(&mut log.lines) {
+            if reading != Some(ChatTab::Channel(*id)) && cut(&mut log.lines, MAX_LINES) {
                 self.older.insert(Some(*id), Older::new(self.can_search));
             }
         }
         for (id, dm) in &mut self.dms {
             if reading != Some(ChatTab::Dm(*id)) {
-                cut(&mut dm.lines);
+                // Le serveur ne les a pas : on ne pourrait pas les redemander.
+                cut(&mut dm.lines, keep::MAX_SAVED);
             }
         }
-        if reading != Some(ChatTab::Server) && cut(&mut self.server_log) {
+        if reading != Some(ChatTab::Server) && cut(&mut self.server_log, MAX_LINES) {
             self.older.insert(None, Older::new(self.can_search));
         }
     }
@@ -244,7 +245,7 @@ impl App {
                 });
                 if let Some(c) = here {
                     let label = tf!("Seulement dans « {} »", v.channel_name(c));
-                    ui.checkbox(&mut finder.here, label);
+                    form::toggle(ui, &mut finder.here, &label, "");
                 }
                 let waiting = finder.waiting.is_some_and(|at| at.elapsed() < PATIENCE);
                 if let Some((sent, _)) = &finder.sent {

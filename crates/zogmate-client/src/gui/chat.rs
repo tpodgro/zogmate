@@ -64,6 +64,8 @@ pub struct ChatUi {
     pub viewer: Option<super::viewer::Viewer>,
     /// Onglet affiché à l'image précédente.
     shown_tab: Option<ChatTab>,
+    /// Le canal textuel lu a pris le centre, à la place du lobby.
+    pub(super) centered: bool,
     /// Messages arrivés sans que je les voie, et depuis quand je les ai sous
     /// les yeux : ils restent surlignés jusque-là, puis s'estompent.
     fresh: BTreeMap<u64, Option<Instant>>,
@@ -565,6 +567,7 @@ impl App {
         let mut banners: Vec<FileInfo> = Vec::new();
         match msg {
             ServerMsg::MessageEdited { id, text } => {
+                self.keep.edit(id, &text);
                 v.edited.insert(id);
                 let logs = v.logs.values_mut().map(|l| &mut l.lines);
                 let dms = v.dms.values_mut().map(|d| &mut d.lines);
@@ -628,6 +631,7 @@ impl App {
                                 _ => v.tab = ChatTab::Server,
                             }
                             self.chat.highlight = Some((id, Instant::now(), false));
+                            self.show_chat();
                         }
                         None => self.toast(
                             tr("Ce message n'existe plus, ou tu n'y as pas accès."),
@@ -707,6 +711,7 @@ impl App {
                 log.unread = 0;
             }
             self.scroll_to_bottom = true;
+            self.show_chat();
             return;
         }
         if locked {
@@ -725,6 +730,7 @@ impl App {
         v.logs.insert(ch, Default::default());
         v.tab = ChatTab::Channel(ch);
         self.scroll_to_bottom = true;
+        self.show_chat();
         self.send(ClientMsg::ReadChannel {
             channel: ch,
             open: true,
@@ -739,6 +745,7 @@ impl App {
         if let Some((tab, _)) = v.find(id) {
             v.tab = tab;
             self.chat.highlight = Some((id, Instant::now(), false));
+            self.show_chat();
         } else {
             self.chat.goto = Some(id);
             self.send(ClientMsg::FindMessage { id });
@@ -930,7 +937,9 @@ impl App {
             Some(ChatTab::Channel(c)) => self.apply(Action::Unread(c)),
             Some(ChatTab::Dm(id)) => {
                 if let Some(v) = &mut self.view {
-                    v.dms.remove(&id);
+                    if let Some(dm) = v.dms.remove(&id) {
+                        self.keep.set_closed(&dm.identity, true);
+                    }
                     if v.tab == ChatTab::Dm(id) {
                         v.tab = ChatTab::Channel(v.my_channel());
                         self.scroll_to_bottom = true;
@@ -1205,35 +1214,43 @@ impl App {
                                     None,
                                     false,
                                 );
-                                egui::Popup::menu(&r).show(|ui| {
-                                    if can_upload
-                                        && icons::item(
-                                            ui,
-                                            icons::ATTACH,
-                                            tr("Envoyer des fichiers"),
-                                        )
-                                        .clicked()
-                                    {
-                                        pick_files = true;
-                                        ui.close();
-                                    }
-                                    if tight {
-                                        self.chat.next.items(ui);
-                                    }
-                                    let Some(target) = &card_target else { return };
-                                    if icons::item(ui, icons::POLL, tr("Créer un sondage"))
-                                        .clicked()
-                                    {
-                                        card = Some((target.clone(), super::cards::Draft::poll()));
-                                        ui.close();
-                                    }
-                                    if icons::item(ui, icons::EVENT, tr("Créer un évènement"))
-                                        .clicked()
-                                    {
-                                        card = Some((target.clone(), super::cards::Draft::event()));
-                                        ui.close();
-                                    }
-                                });
+                                egui::Popup::menu(&r)
+                                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                                    .show(|ui| {
+                                        egui::Frame::new().inner_margin(6).show(ui, |ui| {
+                                            ui.set_width(marks::MENU_WIDTH);
+                                            let n = u8::from(can_upload)
+                                                + 2 * u8::from(card_target.is_some());
+                                            let width = (marks::MENU_WIDTH
+                                                - 8.0 * f32::from(n.saturating_sub(1)))
+                                                / f32::from(n.max(1));
+                                            ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 8.0;
+                                                let tile = |ui: &mut egui::Ui, icon, label| {
+                                                    let hit =
+                                                        super::form::tile(ui, icon, label, width);
+                                                    if hit {
+                                                        ui.close();
+                                                    }
+                                                    hit
+                                                };
+                                                pick_files |= can_upload
+                                                    && tile(ui, icons::ATTACH, tr("Fichiers"));
+                                                let Some(target) = &card_target else { return };
+                                                if tile(ui, icons::POLL, tr("Sondage")) {
+                                                    let draft = super::cards::Draft::poll();
+                                                    card = Some((target.clone(), draft));
+                                                }
+                                                if tile(ui, icons::EVENT, tr("Évènement")) {
+                                                    let draft = super::cards::Draft::event();
+                                                    card = Some((target.clone(), draft));
+                                                }
+                                            });
+                                            if tight {
+                                                self.chat.next.items(ui);
+                                            }
+                                        });
+                                    });
                             }
                             let area_max = (ui.ctx().screen_rect().height() * 0.35).max(80.0);
                             let area_max = self.chat.input_height.clamp(28.0, area_max);
@@ -1349,6 +1366,7 @@ impl App {
 
         self.ui_banner(ui);
         self.ui_pins(ui, &mut msg_actions);
+        self.ui_keep(ui);
 
         // Messages.
         if std::mem::take(&mut self.scroll_to_bottom) && self.chat.highlight.is_none() {

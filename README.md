@@ -22,20 +22,29 @@
   VPS Linux. Sans licence et sans limite de places.
 - **Une invitation à coller.** Tes amis entrent avec un nom de serveur du type
   `TonServeur#K7QF2M9XTB`, jamais avec ton adresse IP.
+- **Un lobby autour du feu.** Chaque canal vocal est un lieu en 3D, parmi dix, et
+  chacun y est une flamme qui parle avec sa voix. Tu choisis sa couleur, son
+  visage et sa tenue.
 - **Une voix claire.** Opus 48 kHz, suppression du bruit, de l'écho et du
   clavier, même volume pour tout le monde.
 - **Le partage d'écran.** Un jeu ou l'écran entier, avec le son, à plusieurs en
-  même temps.
+  même temps. Un clic garde les 30 dernières secondes en clip, à envoyer dans le
+  tchat.
 - **Les appels directs.** D'une machine à l'autre, sans serveur, chiffrés de bout
   en bout.
 - **Rien à installer pour tes invités.** Ils peuvent venir depuis un navigateur,
   même au téléphone.
-- **Très léger.** 8 Mo de mémoire pour un serveur de six personnes, voix et
+- **Toutes les fonctions sont incluses.** Seules certaines tenues de ta flamme se
+  débloquent, avec des Sparks gagnés en utilisant l'app et en parrainant tes amis.
+  C'est facultatif, et rien n'est envoyé tant que tu ne les actives pas.
+- **Très léger.** 13 Mo de mémoire pour un serveur de six personnes, voix et
   partage d'écran compris.
 
 | Ton serveur | Partage d'écran | Depuis un navigateur |
 |---|---|---|
 | ![Ton serveur](assets/screenshots/serveur.webp) | ![Partage d'écran](assets/screenshots/partage-ecran.webp) | ![Version web](assets/screenshots/navigateur.webp) |
+| **Des lieux à choisir** | **Une flamme à ton image** | **Des clips à garder** |
+| ![La plage, l'après-midi](assets/screenshots/lieux.webp) | ![La garde-robe de ta flamme](assets/screenshots/garde-robe.webp) | ![Un clip du partage d'écran](assets/screenshots/clip.webp) |
 
 **Aller à :** [Installer](#installer-windows) · [Toutes les fonctions](#toutes-les-fonctions) · [Héberger un serveur](#héberger-un-serveur) · [Rôles](#rôles) · [Sécurité](#sécurité) · [Compiler](#compiler) · [Limites connues](#état-et-limites-connues)
 
@@ -61,10 +70,18 @@ complémentaires* puis *Exécuter quand même*.
 <summary><b>Le lobby et les flammes</b></summary>
 
 - **Autour du feu** : chaque canal vocal est un lieu, parmi dix, éclairé selon
-  l'heure de ton ordinateur. Les personnes du canal y sont assises en cercle.
+  l'heure de ton ordinateur. Les personnes du canal y sont assises en cercle, et
+  la vue suit ta souris ou se fait glisser. L'heure et l'icône des réglages, en
+  haut à droite, ouvrent les réglages de la scène : lumière, lieu et flammes.
 - **Une personne, une flamme** : chacun a sa silhouette et sa couleur, à choisir
-  dans son profil. La flamme bouge avec la voix, et ses yeux disent si la
-  personne écoute, parle, a coupé son micro ou son son, ou est inactive.
+  dans son profil, avec un visage parmi onze. La flamme est en 3D, éclairée par le
+  feu (en 2D si tu préfères). Elle bouge et parle avec la voix, s'emballe quand on
+  crie, et ses yeux disent si la personne écoute, a coupé son micro ou son son, ou
+  est inactive.
+- **Une garde-robe** : dans le profil, chacun habille sa flamme. Lunettes,
+  chapeaux, parures, objets à tenir, yeux, bouche, mèches et matière, en six
+  raretés, du commun au mythique. Tout le monde voit la tenue, dans l'application
+  comme dans le navigateur.
 - **Profils** : une image et un petit texte par personne. Un clic sur quelqu'un
   ouvre sa carte, avec son temps de connexion et d'inactivité. Ton pseudo prend
   la couleur de ta flamme, et chaque rôle a son icône.
@@ -111,24 +128,33 @@ complémentaires* puis *Exécuter quand même*.
 - **Partage d'écran** : en vidéo H.264, avec le son en stéréo. Choisis un écran ou
   une seule application, avec un aperçu de chacun. Le son suit ce choix : tout le
   son du PC pour un écran, celui de l'application ou de tout le PC pour une
-  application (Windows). Tu es prévenu si aucun son n'est capté, et tu décides si
-  ceux qui regardent d'un autre canal entendent aussi les voix du tien. Le crayon
-  sur ton aperçu change d'écran ou de fenêtre sans couper le partage.
+  application (Windows). Tu es prévenu si aucun son n'est capté. Ceux qui
+  regardent d'un autre canal entendent aussi les voix du tien, sauf si tu le
+  coupes, et les personnes de ton canal en sont prévenues. Le crayon sur ton aperçu change d'écran ou de fenêtre sans couper le partage.
 - **Plusieurs streams à la fois** : grille, colonnes, lignes ou un grand flux avec
   les autres en vignettes, séparations à faire glisser, volume par flux.
 - **Streams d'un autre canal** : un partage d'écran se regarde sans rejoindre son
-  canal, dans une fenêtre flottante qu'on déplace, agrandit et ferme. Le bouton
-  « − » la réduit en une bulle qui garde l'image en direct : un clic la rouvre.
+  canal. Il s'affiche sur le grand écran du lobby, au centre, ou dans une fenêtre
+  flottante. Le bouton « − » le réduit en une bulle qui garde l'image en direct,
+  comme quand tu vas sur une autre page : un clic la rouvre.
   Celui qui partage peut changer de canal sans couper son partage.
 - **Un stream sur un autre écran** : fais glisser la fenêtre du stream hors de
   l'application, ou clique sur « Ouvrir dans une fenêtre à part ». Elle devient
   une vraie fenêtre, avec son plein écran, et se rouvre au même endroit la fois
   suivante.
+- **Ta voix reste dans ton stream** : micro coupé pendant un partage, le canal ne
+  t'entend plus, mais ceux qui regardent ton stream dans ce canal, si. Un bandeau
+  le rappelle, avec un bouton pour couper aussi ta voix pour eux.
 - **Halo en plein écran** : un contour lumineux rappelle que tu regardes l'écran
   de quelqu'un d'autre. Un bouton du stream l'éteint.
 - **Zoomer dans un stream** : la molette agrandit là où pointe la souris, on glisse
   pour se déplacer, et un bouton revient à l'image entière. Sur téléphone, écarte
   deux doigts.
+- **Clips** : pendant que tu regardes un stream, le bouton au clap garde ses 30
+  dernières secondes (15 ou 60 par un clic droit) dans une vidéo MP4, avec le son
+  du partage et la voix de celui qui partage, sans celles des autres. Tu la revois
+  et tu l'envoies dans le tchat. L'application range les clips dans
+  `Vidéos/Zogmate` ; le navigateur te propose de les télécharger.
 - **Webcam** : jointe à ton écran ou partagée seule. Superposée, elle se pose dans
   le coin de ton choix. Séparée, chacun la place, l'agrandit ou la masque de son
   côté. Dans l'application Windows (caméras virtuelles comprises : OBS, Logi
@@ -177,6 +203,9 @@ complémentaires* puis *Exécuter quand même*.
   Global et dans les canaux que tu peux lire, sans tenir compte des accents. Un
   clic mène au message. En remontant une discussion, les messages plus anciens
   arrivent tout seuls.
+- **Messages privés sauvegardés, ou non** : rien n'est gardé, sauf si vous le
+  choisissez tous les deux, pour 1 jour, 7 jours, 30 jours ou 1 an. Les messages
+  restent sur vos appareils, jamais sur le serveur.
 - **Messages éphémères** : choisis une durée (de quelques secondes à 30 jours), et
   le serveur efface le message et son fichier à l'heure dite.
 - **Contenu sensible** : texte chiffré, image et vidéo floutées, jusqu'à ce qu'on
@@ -205,6 +234,9 @@ complémentaires* puis *Exécuter quand même*.
   canal temporaire en est l'administrateur.
 - **Canal AFK** : en option, les personnes inactives y sont déplacées après le
   délai de ton choix (30 minutes par défaut).
+- **Déconnexion des inactifs** : en option, les personnes inactives depuis le
+  délai de ton choix sont déconnectées du serveur, jamais celles qui partagent
+  leur écran ou regardent un stream.
 - **Règles et modération** : règlement à accepter en entrant, rôles (membre,
   modérateur, administrateur), expulsion, bannissement temporaire ou définitif.
   L'administrateur règle tout depuis l'application : nom, accueil, règlement, mot
@@ -238,7 +270,12 @@ complémentaires* puis *Exécuter quand même*.
   les deux. La liste est dans les réglages.
 - **Serveurs favoris** dans une barre latérale, à ranger en **dossiers** : glisse un
   serveur sur un autre, puis clic droit pour renommer le dossier ou le défaire.
-- **La même identité sur tous tes appareils** : sans base de comptes, un code
+- **Sparks** : des points gagnés en parlant avec tes amis et en les parrainant, qui
+  débloquent des objets pour ta flamme. Rien n'est envoyé tant que tu ne les actives
+  pas. Les comptes sont tenus par un petit service à part, `zogmate-registre`
+  (installation : `deploy/install-registre.sh`). Un panel web, `zogmate-admin`, crée les
+  codes cadeaux et corrige un compte (`deploy/install-admin.sh`).
+- **La même identité sur tous tes appareils** : sans mot de passe à retenir, un code
   d'appairage à usage unique (ou un fichier protégé par mot de passe) transporte
   ton identité sur un autre appareil. Tu y retrouves ton tag, tes rôles, tes amis,
   tes favoris et tes préférences, qui restent ensuite synchronisés (voir « Mes
@@ -252,6 +289,9 @@ complémentaires* puis *Exécuter quand même*.
 - **Overlay en jeu** : par-dessus tes jeux, qui est dans ton canal, qui parle, qui
   a coupé son micro ou son son. Cinq styles, la place et la taille de ton choix,
   visible en jeu seulement ou tout le temps (Réglages, « Overlay »).
+- **Qui parle, dans OBS** : une source « Navigateur » transparente montre à tes
+  viewers qui est dans ton canal et qui parle, même si l'overlay est éteint chez
+  toi. Le lien et le style sont dans Réglages, « Overlay », « Intégration dans OBS ».
 - **Raccourcis clavier** (Réglages, « Raccourcis ») : couper le micro ou le son,
   partager l'écran, régler le volume, afficher ou réduire la fenêtre. Une touche ou
   deux ensemble, même en jeu sous Windows.
@@ -316,7 +356,7 @@ as choisi, suivi d'un code de dix caractères (`TonServeur#K7QF2M9XTB`).
 Seul le code compte ; il est tiré de l'identité du serveur, donc unique et
 impossible à imiter. Il ne change pas quand ton adresse IP change.
 
-Il n'y a pas de serveur central. Le serveur dépose son adresse courante,
+Aucun serveur central n'intervient. Le serveur dépose son adresse courante,
 **chiffrée avec une clé tirée du code**, dans un annuaire décentralisé (la
 table de hachage distribuée « Mainline », un réseau public de millions de
 machines). L'application de tes amis la retrouve avec le code, puis vérifie
@@ -389,6 +429,12 @@ d'iOS 27 (menu « Plus ») ; aucun navigateur Android ne le propose. Un clic dro
 navigateur le propose ; pour un écran entier, il faut une version récente de
 Chrome ou Edge, capable d'en retirer les voix de Zogmate.
 
+La page **vérifie que le vocal marche**. Si le micro est refusé, coupé, absent ou
+déjà pris, elle dit pourquoi et le redemande. Après un refus, Chrome et Edge
+(version 152 ou plus récente) reposent la question d'un clic ; ailleurs, la page
+montre où redonner l'autorisation, puis le micro repart tout seul. Le micro à
+utiliser se choisit dans Réglages, « Voix et micro ».
+
 Sans nom de domaine, le serveur utilise un certificat auto-signé : le
 navigateur affiche un avertissement à la première visite (*Paramètres avancés*
 puis *Continuer*). Pour le supprimer, donne un vrai certificat au serveur :
@@ -428,13 +474,27 @@ sans avertissement de certificat. Un lien `https://ton.domaine/app/?s=NOM`
 ouvre directement un serveur.
 
 ```sh
-tar xzf zogmate-web-linux-x86_64.tar.gz && cd zogmate-web-*
+tar xzf zogmate-web-linux-x86_64.tar.gz && cd zogmate-web-*/
 sudo ./install-web.sh ton.domaine
 ```
 
 Le script installe un service systemd qui écoute en local, et s'occupe du
 certificat HTTPS avec Caddy si les ports 80 et 443 sont libres ; sinon il
 affiche le bloc à ajouter à ton nginx ou à ton Caddy.
+
+Le site et le client web peuvent avoir chacun leur nom, et une ancienne adresse
+renvoyer vers eux :
+
+```sh
+sudo ./install-web.sh ton.domaine --app app.ton.domaine --ancien ancien.domaine
+```
+
+Le client web est alors à la racine de `https://app.ton.domaine/`. Les anciens
+liens d'invitation restent valables, et le navigateur de chacun y récupère son
+identité, ses amis et ses réglages au premier passage ; il redemande seulement
+l'accès au micro. L'ancienne adresse n'est redirigée qu'une fois les nouvelles
+en HTTPS. Le script retient les noms : pour une mise à jour,
+`sudo ./install-web.sh` suffit.
 
 À savoir :
 
@@ -448,7 +508,8 @@ affiche le bloc à ajouter à ton nginx ou à ton Caddy.
   d'entrée vers le réseau du VPS ;
 - elle annonce au serveur l'adresse réelle de chaque visiteur. Un serveur
   installé sur la même machine s'y fie d'office, et tous les serveurs
-  connaissent déjà celle du projet (`zogmate.zogma.club`). Pour une autre,
+  connaissent déjà celle du projet (`app.zogmate.com`, avant
+  `zogmate.zogma.club`). Pour une autre,
   déclare-la dans la configuration du serveur :
   `trusted_gateways = ["ton.domaine"]`. Sinon, la limite
   de connexions par adresse compte ensemble tous les visiteurs de cette
@@ -558,10 +619,8 @@ Clic droit sur un utilisateur ou un canal pour agir.
 
 | | |
 |---|---|
-| Serveur, 6 personnes dont 2 navigateurs, voix + partage d'écran | **8 Mo de RAM**, CPU négligeable |
+| Serveur, 6 personnes dont 2 navigateurs, voix + partage d'écran | **13 Mo de RAM**, CPU négligeable |
 | Cœur du client (voix + réseau, sans fenêtre) | 7 à 10 Mo |
-| Installeur Windows | 16 Mo |
-| Serveur Linux (à télécharger) | 5 Mo |
 
 Le serveur ne décode jamais l'audio ni l'image : il relaie des paquets.
 
@@ -594,7 +653,7 @@ sans transcodage.
 
 ## Compiler
 
-Rust stable ≥ 1.88.
+Rust stable ≥ 1.95.
 
 ```sh
 cargo build --release      # target/release/zogmate et zogmate-server
@@ -664,6 +723,10 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   reconnexion marchent avec tous les serveurs.
 - La silhouette de chacun et le lieu d'un canal demandent un serveur 0.23 ou plus
   récent pour être vus par les autres.
+- Le visage et la tenue de chacun demandent un serveur 0.24 ou plus récent pour être
+  vus par les autres.
+- Couper le son en gardant son micro, et rester entendu de ses spectateurs micro
+  coupé, demandent un serveur 0.24 ou plus récent.
 - Le silence pendant un plein écran n'existe que dans l'application Windows :
   un navigateur ne voit pas les autres applications.
 - Un message éphémère disparaît du serveur et des écrans, mais personne ne
@@ -672,6 +735,9 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - Overlay : il n'existe que dans l'application (Windows, et Linux avec X11 ou
   XWayland). Un jeu en plein écran exclusif le cache ; en plein écran fenêtré
   ou sans bordure, il reste visible.
+- Overlay dans OBS : OBS doit tourner sur le même PC que l'application Zogmate.
+  Si OBS a été ouvert avant Zogmate, la source reste vide jusqu'à ce que tu
+  l'actualises.
 - Son d'un partage d'écran : Zogmate en est exclu, mais pas un Zogmate ouvert
   dans un navigateur sur le même PC : Windows n'y voit que le son du
   navigateur.

@@ -1,0 +1,869 @@
+//! Les comptes.
+//!
+//! La seule chose écrite est un journal (`journal.jsonl`), une ligne par
+//! opération, jamais réécrit : les soldes sont recalculés en le relisant au
+//! démarrage. Une ligne contient tous les mouvements d'une opération, qui est
+//! donc enregistrée en entier ou pas du tout.
+//!
+//! Le temps passé en vocal vit en mémoire : un redémarrage fait perdre au plus
+//! la demi-heure en cours, jamais un gain déjà versé.
+
+use crate::rules::{self, Catalogue, DAY, First, Item, Tier};
+use crate::signed::{Action, Unlocked};
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::Path;
+
+/// Raison d'un gain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Gain {
+    Voice,
+    Block,
+    Share,
+    Week,
+    First(First),
+    Sponsor,
+    Sponsored,
+    Code(Tier),
+}
+
+/// Un mouvement du journal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Event {
+    Opened {
+        id: String,
+        /// Code à donner à ses filleuls.
+        code: String,
+    },
+    Earned {
+        id: String,
+        gain: Gain,
+        amount: u32,
+    },
+    Bought {
+        id: String,
+        item: Item,
+        price: u32,
+    },
+    Sponsored {
+        id: String,
+        by: String,
+    },
+    /// Un jour de vocal avec son parrain.
+    Together {
+        id: String,
+    },
+    CodeMade {
+        /// Empreinte du code : le journal ne permet pas de s'en servir.
+        code: String,
+        tier: Tier,
+        uses: u32,
+        until: Option<u64>,
+        note: String,
+    },
+    CodeRevoked {
+        code: String,
+    },
+    CodeUsed {
+        id: String,
+        code: String,
+    },
+    /// Solde corrigé à la main. `change` est ce qui a été réellement appliqué.
+    Adjusted {
+        id: String,
+        change: i64,
+        note: String,
+    },
+    Given {
+        id: String,
+        item: Item,
+    },
+    Taken {
+        id: String,
+        item: Item,
+    },
+    TierCleared {
+        id: String,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+struct Entry {
+    at: u64,
+    events: Vec<Event>,
+}
+
+#[derive(Debug, Default, Clone)]
+struct Today {
+    voice: bool,
+    blocks: u8,
+    share: bool,
+}
+
+impl Today {
+    fn earned(&self) -> u32 {
+        u32::from(self.voice) * rules::FIRST_VOICE
+            + u32::from(self.blocks) * rules::BLOCK
+            + u32::from(self.share) * rules::SHARE
+    }
+}
+
+#[derive(Debug, Default)]
+struct Account {
+    opened: u64,
+    code: String,
+    balance: u32,
+    items: BTreeSet<Item>,
+    firsts: BTreeSet<First>,
+    tier: Option<Tier>,
+    /// Sparks déjà reçus par des codes. Reste quand le palier est retiré : un
+    /// autre code ne verse pas deux fois la même somme.
+    granted: u32,
+    corrections: Vec<Correction>,
+    /// Gains du jour, pour les jours récents seulement.
+    days: BTreeMap<u64, Today>,
+    /// Dernière semaine récompensée.
+    week: Option<u64>,
+    sponsor: Option<String>,
+    /// Jours de vocal avec le parrain.
+    together: BTreeSet<u64>,
+    /// Parrainages récompensés, par mois.
+    sponsored: BTreeMap<u64, usize>,
+}
+
+impl Account {
+    /// Jours de vocal dans la semaine de `day`.
+    fn voice_days(&self, day: u64) -> usize {
+        let week = rules::week_of(day);
+        let days = self.days.iter();
+        days.filter(|(d, t)| t.voice && rules::week_of(**d) == week)
+            .count()
+    }
+}
+
+/// Présence en vocal, en mémoire.
+#[derive(Debug, Default)]
+struct Presence {
+    last: u64,
+    room: String,
+    shared: bool,
+    day: u64,
+    voice_secs: u64,
+    share_secs: u64,
+    together_secs: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GiftCode {
+    /// Début de l'empreinte, pour le désigner sans le révéler.
+    pub id: String,
+    pub tier: Tier,
+    pub uses: u32,
+    pub used: u32,
+    pub until: Option<u64>,
+    pub note: String,
+    pub revoked: bool,
+}
+
+/// Une correction faite depuis le panel d'administration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Correction {
+    pub at: u64,
+    pub change: i64,
+    pub note: String,
+}
+
+/// Un compte, tel que le panel d'administration le montre. Ni les jours ni les
+/// salons n'y figurent : ils ne servent qu'à compter les gains.
+#[derive(Debug, Clone, Serialize)]
+pub struct Sheet {
+    pub id: String,
+    pub tag: String,
+    pub sponsor_code: String,
+    pub opened: u64,
+    pub balance: u32,
+    pub tier: Option<Tier>,
+    pub items: Vec<Item>,
+    pub sponsored: bool,
+    /// Parrainages récompensés.
+    pub sponsorships: usize,
+    pub corrections: Vec<Correction>,
+}
+
+/// Quelqu'un qui s'est servi d'un code cadeau.
+#[derive(Debug, Clone, Serialize)]
+pub struct Redeemer {
+    pub id: String,
+    pub tag: String,
+    pub at: u64,
+    pub tier: Option<Tier>,
+}
+
+/// Ce qui s'est passé un jour donné, tous comptes confondus.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+pub struct DayTotals {
+    pub opened: u32,
+    pub earned: u64,
+    pub spent: u64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Overview {
+    pub accounts: usize,
+    /// Comptes qui ont gagné des Sparks en vocal ces sept derniers jours.
+    pub active: usize,
+    /// Sparks détenus par tout le monde.
+    pub held: u64,
+    pub items: usize,
+    pub tiers: Vec<(Tier, usize)>,
+    /// Les trente derniers jours, du plus ancien au plus récent.
+    pub days: Vec<(u64, DayTotals)>,
+}
+
+/// Raison d'un refus. L'application en fait une phrase, dans sa langue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Refusal {
+    NotOpened,
+    BadRequest,
+    UnknownItem,
+    AlreadyOwned,
+    NotEnough,
+    UnknownCode,
+    CodeExpired,
+    CodeSpent,
+    /// Palier déjà atteint : le code n'est pas consommé.
+    TierReached,
+    AlreadySponsored,
+    TooLateForSponsor,
+    /// Le disque a refusé l'écriture : rien n'a été compté.
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct State {
+    pub balance: u32,
+    pub sponsor_code: String,
+    pub sponsored: bool,
+    /// Jours de vocal déjà passés avec son parrain.
+    pub together: usize,
+    pub firsts: Vec<First>,
+    pub tier: Option<Tier>,
+    /// Gagné aujourd'hui par l'usage, sur `rules::DAILY`.
+    pub today: u32,
+    /// Jours de vocal cette semaine.
+    pub week: usize,
+    /// Gains de cette opération.
+    pub gains: Vec<(Gain, u32)>,
+}
+
+pub struct Ledger {
+    journal: File,
+    /// Fin de la dernière ligne complète.
+    end: u64,
+    catalogue: Catalogue,
+    accounts: HashMap<String, Account>,
+    by_code: HashMap<String, String>,
+    gifts: BTreeMap<String, GiftCode>,
+    presence: HashMap<String, Presence>,
+    /// Qui s'est servi de chaque code, et quand.
+    redeemers: HashMap<String, Vec<(String, u64)>>,
+    totals: BTreeMap<u64, DayTotals>,
+}
+
+/// Plus grande correction d'un solde en une fois : arrête une faute de frappe.
+pub const MAX_CHANGE: i64 = 100_000;
+
+fn digest(code: &str) -> String {
+    crate::hex(&Sha256::digest(format!(
+        "zogmate-cadeau:{}",
+        crate::normalize_code(code)
+    )))
+}
+
+impl Ledger {
+    pub fn open(path: &Path, catalogue: Catalogue) -> Result<Self> {
+        let mut journal = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)
+            .with_context(|| format!("ouverture de {}", path.display()))?;
+        journal
+            .try_lock()
+            .context("un autre registre utilise déjà ce dossier")?;
+        let mut data = Vec::new();
+        journal.read_to_end(&mut data)?;
+        // Une coupure pendant l'écriture laisse une fin de ligne manquante :
+        // cette opération n'a pas été confirmée, on l'enlève. Toute autre
+        // ligne illisible arrête le démarrage plutôt que de fausser un solde.
+        let end = data.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+        if end < data.len() {
+            tracing::warn!("dernière ligne du journal incomplète, retirée");
+            journal.set_len(end as u64)?;
+        }
+        let mut ledger = Self {
+            journal,
+            end: end as u64,
+            catalogue,
+            accounts: HashMap::new(),
+            by_code: HashMap::new(),
+            gifts: BTreeMap::new(),
+            presence: HashMap::new(),
+            redeemers: HashMap::new(),
+            totals: BTreeMap::new(),
+        };
+        for (n, line) in data[..end].split(|b| *b == b'\n').enumerate() {
+            if line.is_empty() {
+                continue;
+            }
+            let entry: Entry = serde_json::from_slice(line)
+                .with_context(|| format!("journal illisible, ligne {}", n + 1))?;
+            for event in &entry.events {
+                ledger.apply(entry.at, event);
+            }
+        }
+        Ok(ledger)
+    }
+
+    /// Écrit l'opération sur le disque, puis seulement l'applique.
+    fn commit(&mut self, at: u64, events: Vec<Event>) -> Result<(), Refusal> {
+        if events.is_empty() {
+            return Ok(());
+        }
+        let entry = Entry { at, events };
+        let mut line = serde_json::to_vec(&entry).map_err(|_| Refusal::Unavailable)?;
+        line.push(b'\n');
+        let written = self
+            .journal
+            .seek(SeekFrom::Start(self.end))
+            .and_then(|_| self.journal.write_all(&line))
+            .and_then(|()| self.journal.sync_data());
+        if let Err(e) = written {
+            tracing::error!("écriture du journal : {e}");
+            // Une ligne à moitié écrite serait relue au prochain démarrage.
+            let _ = self.journal.set_len(self.end);
+            return Err(Refusal::Unavailable);
+        }
+        self.end += line.len() as u64;
+        for event in &entry.events {
+            self.apply(at, event);
+        }
+        Ok(())
+    }
+
+    fn apply(&mut self, at: u64, event: &Event) {
+        let day = at / DAY;
+        match event {
+            Event::Opened { id, code } => {
+                let account = self.accounts.entry(id.clone()).or_default();
+                account.opened = at;
+                account.code = code.clone();
+                self.by_code.insert(code.clone(), id.clone());
+                self.totals.entry(day).or_default().opened += 1;
+            }
+            Event::Earned { id, gain, amount } => {
+                let account = self.accounts.entry(id.clone()).or_default();
+                account.balance = account.balance.saturating_add(*amount);
+                self.totals.entry(day).or_default().earned += u64::from(*amount);
+                match gain {
+                    Gain::Voice | Gain::Block | Gain::Share => {
+                        account.days.retain(|d, _| d + 7 > day);
+                        let today = account.days.entry(day).or_default();
+                        match gain {
+                            Gain::Voice => today.voice = true,
+                            Gain::Block => today.blocks += 1,
+                            _ => today.share = true,
+                        }
+                    }
+                    Gain::Week => account.week = Some(rules::week_of(day)),
+                    Gain::First(first) => {
+                        account.firsts.insert(*first);
+                    }
+                    Gain::Sponsor => {
+                        *account.sponsored.entry(rules::month_of(day)).or_default() += 1;
+                    }
+                    Gain::Code(tier) => {
+                        account.tier = Some(*tier);
+                        account.granted = account.granted.max(tier.amount());
+                    }
+                    Gain::Sponsored => {}
+                }
+            }
+            Event::Bought { id, item, price } => {
+                let account = self.accounts.entry(id.clone()).or_default();
+                account.balance = account.balance.saturating_sub(*price);
+                account.items.insert(*item);
+                self.totals.entry(day).or_default().spent += u64::from(*price);
+            }
+            Event::Sponsored { id, by } => {
+                self.accounts.entry(id.clone()).or_default().sponsor = Some(by.clone());
+            }
+            Event::Together { id } => {
+                let account = self.accounts.entry(id.clone()).or_default();
+                account.together.insert(day);
+            }
+            Event::CodeMade {
+                code,
+                tier,
+                uses,
+                until,
+                note,
+            } => {
+                self.gifts.insert(
+                    code.clone(),
+                    GiftCode {
+                        id: code[..8].to_string(),
+                        tier: *tier,
+                        uses: *uses,
+                        used: 0,
+                        until: *until,
+                        note: note.clone(),
+                        revoked: false,
+                    },
+                );
+            }
+            Event::CodeRevoked { code } => {
+                if let Some(gift) = self.gifts.get_mut(code) {
+                    gift.revoked = true;
+                }
+            }
+            Event::CodeUsed { id, code } => {
+                if let Some(gift) = self.gifts.get_mut(code) {
+                    gift.used += 1;
+                }
+                let who = self.redeemers.entry(code.clone()).or_default();
+                who.push((id.clone(), at));
+            }
+            Event::Adjusted { id, change, note } => {
+                let account = self.accounts.entry(id.clone()).or_default();
+                let balance = i64::from(account.balance) + change;
+                account.balance = balance.clamp(0, i64::from(u32::MAX)) as u32;
+                account.corrections.push(Correction {
+                    at,
+                    change: *change,
+                    note: note.clone(),
+                });
+            }
+            Event::Given { id, item } => {
+                let account = self.accounts.entry(id.clone()).or_default();
+                account.items.insert(*item);
+            }
+            Event::Taken { id, item } => {
+                let account = self.accounts.entry(id.clone()).or_default();
+                account.items.remove(item);
+            }
+            Event::TierCleared { id } => {
+                self.accounts.entry(id.clone()).or_default().tier = None;
+            }
+        }
+    }
+
+    pub fn is_open(&self, id: &str) -> bool {
+        self.accounts.contains_key(id)
+    }
+
+    /// Objets débloqués, à signer.
+    pub fn unlocked(&self, id: &str) -> Unlocked {
+        let account = self.accounts.get(id);
+        Unlocked {
+            identity: id.to_string(),
+            all: account.is_some_and(|a| a.tier == Some(Tier::Admin)),
+            items: account.map_or(vec![], |a| a.items.iter().copied().collect()),
+        }
+    }
+
+    /// Exécute une demande déjà vérifiée. `now` est l'heure du registre.
+    pub fn act(&mut self, id: &str, action: Action, now: u64) -> Result<State, Refusal> {
+        if action != Action::Open && !self.is_open(id) {
+            return Err(Refusal::NotOpened);
+        }
+        let events = match action {
+            Action::Open => self.open_account(id),
+            Action::Beat { room, shared } => self.beat(id, room, shared, now)?,
+            Action::First(first) => self.first(id, first),
+            Action::Sponsor(code) => self.sponsor(id, &code, now)?,
+            Action::Buy(item) => self.buy(id, item)?,
+            Action::Redeem(code) => self.redeem(id, &code, now)?,
+        };
+        let gains = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Earned {
+                    id: who,
+                    gain,
+                    amount,
+                } if who == id => Some((*gain, *amount)),
+                _ => None,
+            })
+            .collect();
+        self.commit(now, events)?;
+        let account = &self.accounts[id];
+        let day = now / DAY;
+        Ok(State {
+            balance: account.balance,
+            sponsor_code: account.code.clone(),
+            sponsored: account.sponsor.is_some(),
+            together: account.together.len().min(rules::SPONSOR_DAYS),
+            firsts: account.firsts.iter().copied().collect(),
+            tier: account.tier,
+            today: account.days.get(&day).map_or(0, Today::earned),
+            week: account.voice_days(day),
+            gains,
+        })
+    }
+
+    fn open_account(&self, id: &str) -> Vec<Event> {
+        if self.is_open(id) {
+            return vec![];
+        }
+        let code = loop {
+            let code = crate::random_code(8);
+            if !self.by_code.contains_key(&code) {
+                break code;
+            }
+        };
+        let id = id.to_string();
+        vec![Event::Opened { id, code }]
+    }
+
+    fn beat(
+        &mut self,
+        id: &str,
+        room: String,
+        shared: bool,
+        now: u64,
+    ) -> Result<Vec<Event>, Refusal> {
+        if room.len() != 64 || !room.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(Refusal::BadRequest);
+        }
+        let day = now / DAY;
+        let account = &self.accounts[id];
+        let with_sponsor = account
+            .sponsor
+            .as_ref()
+            .and_then(|s| self.presence.get(s))
+            .is_some_and(|p| p.room == room && now.saturating_sub(p.last) <= rules::BEAT_GAP);
+
+        let p = self.presence.entry(id.to_string()).or_default();
+        if p.day != day {
+            (p.voice_secs, p.share_secs, p.together_secs) = (0, 0, 0);
+            p.day = day;
+        }
+        let gap = now.saturating_sub(p.last);
+        if gap <= rules::BEAT_GAP {
+            p.voice_secs += gap;
+            // Un partage ne compte qu'entre deux nouvelles qui l'annoncent.
+            if shared && p.shared {
+                p.share_secs += gap;
+            }
+            if with_sponsor && p.room == room {
+                p.together_secs += gap;
+            }
+        }
+        (p.last, p.room, p.shared) = (now, room, shared);
+
+        let today = account.days.get(&day).cloned().unwrap_or_default();
+        let mut events = vec![];
+        let mut earn = |id: &str, gain, amount| {
+            events.push(Event::Earned {
+                id: id.to_string(),
+                gain,
+                amount,
+            });
+        };
+        if !today.voice && p.voice_secs >= rules::FIRST_VOICE_SECS {
+            earn(id, Gain::Voice, rules::FIRST_VOICE);
+            let week = rules::week_of(day);
+            if account.voice_days(day) + 1 >= rules::WEEK_DAYS && account.week != Some(week) {
+                earn(id, Gain::Week, rules::WEEK);
+            }
+        }
+        let blocks = (p.voice_secs / rules::BLOCK_SECS).min(rules::BLOCKS as u64) as u8;
+        for _ in today.blocks..blocks {
+            earn(id, Gain::Block, rules::BLOCK);
+        }
+        if !today.share && p.share_secs >= rules::SHARE_SECS {
+            earn(id, Gain::Share, rules::SHARE);
+        }
+        if let Some(sponsor) = &account.sponsor
+            && p.together_secs >= rules::SPONSOR_SECS
+            && account.together.len() < rules::SPONSOR_DAYS
+            && !account.together.contains(&day)
+        {
+            if account.together.len() + 1 == rules::SPONSOR_DAYS {
+                earn(id, Gain::Sponsored, rules::SPONSORED);
+                let month = rules::month_of(day);
+                let already = self
+                    .accounts
+                    .get(sponsor)
+                    .and_then(|s| s.sponsored.get(&month))
+                    .copied()
+                    .unwrap_or(0);
+                if already < rules::SPONSOR_PER_MONTH {
+                    earn(sponsor, Gain::Sponsor, rules::SPONSOR);
+                }
+            }
+            events.push(Event::Together { id: id.to_string() });
+        }
+        Ok(events)
+    }
+
+    fn first(&self, id: &str, first: First) -> Vec<Event> {
+        if self.accounts[id].firsts.contains(&first) {
+            return vec![];
+        }
+        vec![Event::Earned {
+            id: id.to_string(),
+            gain: Gain::First(first),
+            amount: first.amount(),
+        }]
+    }
+
+    fn sponsor(&self, id: &str, code: &str, now: u64) -> Result<Vec<Event>, Refusal> {
+        let account = &self.accounts[id];
+        if account.sponsor.is_some() {
+            return Err(Refusal::AlreadySponsored);
+        }
+        if now.saturating_sub(account.opened) > rules::SPONSOR_DELAY {
+            return Err(Refusal::TooLateForSponsor);
+        }
+        let by = self
+            .by_code
+            .get(&crate::normalize_code(code))
+            .ok_or(Refusal::UnknownCode)?;
+        // Un parrain était là avant : ni soi-même, ni parrainage croisé.
+        if by == id || self.accounts[by].opened >= account.opened {
+            return Err(Refusal::UnknownCode);
+        }
+        Ok(vec![Event::Sponsored {
+            id: id.to_string(),
+            by: by.clone(),
+        }])
+    }
+
+    fn buy(&self, id: &str, item: Item) -> Result<Vec<Event>, Refusal> {
+        let account = &self.accounts[id];
+        let price = self.catalogue.price(item).ok_or(Refusal::UnknownItem)?;
+        if price == 0 || account.tier == Some(Tier::Admin) || account.items.contains(&item) {
+            return Err(Refusal::AlreadyOwned);
+        }
+        if account.balance < price {
+            return Err(Refusal::NotEnough);
+        }
+        Ok(vec![Event::Bought {
+            id: id.to_string(),
+            item,
+            price,
+        }])
+    }
+
+    fn redeem(&self, id: &str, code: &str, now: u64) -> Result<Vec<Event>, Refusal> {
+        let code = digest(code);
+        let gift = self.gifts.get(&code).ok_or(Refusal::UnknownCode)?;
+        if gift.revoked || gift.until.is_some_and(|t| now >= t) {
+            return Err(Refusal::CodeExpired);
+        }
+        let current = self.accounts[id].tier;
+        if current >= Some(gift.tier) {
+            return Err(Refusal::TierReached);
+        }
+        if gift.used >= gift.uses {
+            return Err(Refusal::CodeSpent);
+        }
+        // Les paliers ne s'additionnent pas : on verse la différence.
+        let amount = gift.tier.amount().saturating_sub(self.accounts[id].granted);
+        let id = id.to_string();
+        Ok(vec![
+            Event::CodeUsed {
+                id: id.clone(),
+                code,
+            },
+            Event::Earned {
+                id,
+                gain: Gain::Code(gift.tier),
+                amount,
+            },
+        ])
+    }
+
+    /// Crée un code cadeau. Il n'est montré qu'ici : le journal n'en garde que
+    /// l'empreinte.
+    pub fn make_code(
+        &mut self,
+        tier: Tier,
+        uses: u32,
+        until: Option<u64>,
+        note: &str,
+        now: u64,
+    ) -> Result<String, Refusal> {
+        let code = crate::random_code(16);
+        self.commit(
+            now,
+            vec![Event::CodeMade {
+                code: digest(&code),
+                tier,
+                uses,
+                until,
+                note: note.to_string(),
+            }],
+        )?;
+        let groups: Vec<_> = (0..4).map(|i| &code[i * 4..i * 4 + 4]).collect();
+        Ok(groups.join("-"))
+    }
+
+    pub fn codes(&self) -> Vec<GiftCode> {
+        self.gifts.values().cloned().collect()
+    }
+
+    fn code_of(&self, short: &str) -> Result<String, Refusal> {
+        let mut gifts = self.gifts.iter();
+        gifts
+            .find(|(_, g)| g.id == short)
+            .map(|(code, _)| code.clone())
+            .ok_or(Refusal::UnknownCode)
+    }
+
+    /// Annule un code, désigné par son identifiant. Ce qui a déjà été reçu le
+    /// reste.
+    pub fn revoke_code(&mut self, short: &str, now: u64) -> Result<(), Refusal> {
+        let code = self.code_of(short)?;
+        self.commit(now, vec![Event::CodeRevoked { code }])
+    }
+
+    /// Les comptes qui se sont servis d'un code, du plus récent au plus ancien.
+    pub fn redeemers(&self, short: &str) -> Result<Vec<Redeemer>, Refusal> {
+        let code = self.code_of(short)?;
+        let who = self.redeemers.get(&code).into_iter().flatten().rev();
+        Ok(who
+            .map(|(id, at)| Redeemer {
+                id: id.clone(),
+                tag: zogmate_proto::tag_of(id),
+                at: *at,
+                tier: self.accounts.get(id).and_then(|a| a.tier),
+            })
+            .collect())
+    }
+
+    pub fn overview(&self, now: u64) -> Overview {
+        let today = now / DAY;
+        let accounts = self.accounts.values();
+        let mut tiers = BTreeMap::new();
+        for tier in accounts.clone().filter_map(|a| a.tier) {
+            *tiers.entry(tier).or_default() += 1;
+        }
+        Overview {
+            accounts: self.accounts.len(),
+            active: accounts
+                .clone()
+                .filter(|a| a.days.iter().any(|(d, t)| d + 7 > today && t.voice))
+                .count(),
+            held: accounts.clone().map(|a| u64::from(a.balance)).sum(),
+            items: accounts.map(|a| a.items.len()).sum(),
+            tiers: tiers.into_iter().collect(),
+            days: (today.saturating_sub(29)..=today)
+                .map(|d| (d, self.totals.get(&d).cloned().unwrap_or_default()))
+                .collect(),
+        }
+    }
+
+    fn sheet(&self, id: &str) -> Result<Sheet, Refusal> {
+        let account = self.accounts.get(id).ok_or(Refusal::NotOpened)?;
+        Ok(Sheet {
+            id: id.to_string(),
+            tag: zogmate_proto::tag_of(id),
+            sponsor_code: account.code.clone(),
+            opened: account.opened,
+            balance: account.balance,
+            tier: account.tier,
+            items: account.items.iter().copied().collect(),
+            sponsored: account.sponsor.is_some(),
+            sponsorships: account.sponsored.values().sum(),
+            corrections: account.corrections.clone(),
+        })
+    }
+
+    /// Cherche un compte par son identité, son code de parrainage ou son tag.
+    /// Un tag est court : plusieurs comptes peuvent avoir le même. On ne peut
+    /// pas parcourir les comptes, seulement en demander un.
+    pub fn find(&self, asked: &str) -> Vec<Sheet> {
+        let asked = asked.trim();
+        let short = crate::normalize_code(asked);
+        let found: Vec<&String> = if let Some((id, _)) = self.accounts.get_key_value(asked) {
+            vec![id]
+        } else if let Some(id) = self.by_code.get(&short) {
+            vec![id]
+        } else {
+            let ids = self.accounts.keys();
+            ids.filter(|id| zogmate_proto::tag_of(id) == short)
+                .collect()
+        };
+        found.iter().filter_map(|id| self.sheet(id).ok()).collect()
+    }
+
+    /// Ajoute ou enlève des Sparks, sans jamais passer sous zéro.
+    pub fn adjust(
+        &mut self,
+        id: &str,
+        change: i64,
+        note: &str,
+        now: u64,
+    ) -> Result<Sheet, Refusal> {
+        let balance = i64::from(self.sheet(id)?.balance);
+        if !(-MAX_CHANGE..=MAX_CHANGE).contains(&change) {
+            return Err(Refusal::BadRequest);
+        }
+        let change = (balance + change).clamp(0, i64::from(u32::MAX)) - balance;
+        if change == 0 {
+            return Err(Refusal::BadRequest);
+        }
+        let (id, note) = (id.to_string(), note.to_string());
+        self.correct(now, id.clone(), Event::Adjusted { id, change, note })
+    }
+
+    pub fn give(&mut self, id: &str, item: Item, now: u64) -> Result<Sheet, Refusal> {
+        let sheet = self.sheet(id)?;
+        let price = self.catalogue.price(item).ok_or(Refusal::UnknownItem)?;
+        if price == 0 || sheet.items.contains(&item) {
+            return Err(Refusal::AlreadyOwned);
+        }
+        let id = id.to_string();
+        self.correct(now, id.clone(), Event::Given { id, item })
+    }
+
+    /// Reprend un objet. L'application le retire quand elle demande son
+    /// prochain reçu ; l'ancien, sans date de fin, reste valable jusque-là.
+    pub fn take(&mut self, id: &str, item: Item, now: u64) -> Result<Sheet, Refusal> {
+        if !self.sheet(id)?.items.contains(&item) {
+            return Err(Refusal::UnknownItem);
+        }
+        let id = id.to_string();
+        self.correct(now, id.clone(), Event::Taken { id, item })
+    }
+
+    /// Retire le palier d'un code. Les Sparks qu'il a donnés restent.
+    pub fn clear_tier(&mut self, id: &str, now: u64) -> Result<Sheet, Refusal> {
+        if self.sheet(id)?.tier.is_none() {
+            return Err(Refusal::BadRequest);
+        }
+        let id = id.to_string();
+        self.correct(now, id.clone(), Event::TierCleared { id })
+    }
+
+    fn correct(&mut self, now: u64, id: String, event: Event) -> Result<Sheet, Refusal> {
+        self.commit(now, vec![event])?;
+        self.sheet(&id)
+    }
+
+    /// Prix de chaque objet du catalogue.
+    pub fn prices(&self) -> Vec<(Item, u32)> {
+        self.catalogue.prices()
+    }
+}

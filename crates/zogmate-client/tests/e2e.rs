@@ -423,7 +423,7 @@ fn screen_share() {
     }));
     wait(&alice.s, "changement refusé", |ev| match ev {
         Event::ShareChangeFailed(_) => Some(()),
-        Event::ShareStopped { error } => panic!("partage coupé : {error:?}"),
+        Event::ShareStopped { error, .. } => panic!("partage coupé : {error:?}"),
         _ => None,
     });
 
@@ -436,7 +436,7 @@ fn screen_share() {
     }));
     wait(&alice.s, "changement fait", |ev| match ev {
         Event::ShareChanged(Source::Pattern) => Some(()),
-        Event::ShareStopped { error } => panic!("partage coupé : {error:?}"),
+        Event::ShareStopped { error, .. } => panic!("partage coupé : {error:?}"),
         _ => None,
     });
     let start = Instant::now();
@@ -454,12 +454,42 @@ fn screen_share() {
         std::thread::sleep(Duration::from_millis(20));
     }
 
+    // Une image illisible ne ferme pas le partage chez celui qui regarde :
+    // elle est redemandée.
+    let bad = zogmate_proto::encode_screen_frame(
+        &zogmate_proto::ScreenFrame {
+            width: 320,
+            height: 180,
+            rects: vec![zogmate_proto::ScreenRect {
+                x: 0,
+                y: 0,
+                w: 320,
+                h: 180,
+                jpeg: b"pas une image".to_vec(),
+            }],
+        },
+        true,
+        false,
+        None,
+    )
+    .unwrap();
+    // Le premier partage du serveur porte le numéro 1.
+    srv.server.screen_frame(alice.me, 1, bad, true);
+    std::thread::sleep(Duration::from_millis(1500));
+    while let Ok(ev) = bob.s.events.try_recv() {
+        assert!(!matches!(ev, Event::ScreenEnded { .. }), "partage fermé");
+    }
+    let version = || bob.s.screens.lock().unwrap()[&alice.me].version;
+    let before = version();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(version() > before, "Bob ne reçoit plus d'image");
+
     alice.s.send(Command::StopShare);
     wait(&bob.s, "fin du partage", |ev| {
         matches!(ev, Event::ScreenEnded { .. }).then_some(())
     });
     wait(&alice.s, "arrêt confirmé", |ev| match ev {
-        Event::ShareStopped { error } => {
+        Event::ShareStopped { error, .. } => {
             let _: () = assert!(error.is_none(), "{error:?}");
             Some(())
         }
@@ -551,7 +581,7 @@ fn share_disabled_for_members() {
         ..Default::default()
     }));
     let err = wait(&alice.s, "refus", |ev| match ev {
-        Event::ShareStopped { error } => error,
+        Event::ShareStopped { error, .. } => error,
         _ => None,
     });
     assert!(err.contains("ne permet pas de partager"), "{err}");
@@ -2744,6 +2774,82 @@ fn idle_people_move_to_the_afk_channel() {
     assert_eq!(there, [bob.me], "Alice et Carol n'ont pas bougé");
 }
 
+/// Les personnes inactives sont déconnectées pour de bon, sauf celles qui
+/// partagent leur écran, en regardent un ou se servent de leur appareil.
+#[test]
+fn idle_people_are_disconnected() {
+    let srv = server("inactifs", |_| {});
+    let quiet = |nick: &str| {
+        let s = connect_as(&srv, nick, None, TransmitMode::PushToTalk);
+        let me = wait(&s, "bienvenue", |ev| match ev {
+            Event::Server(ServerMsg::Welcome { your_id, .. }) => Some(your_id),
+            _ => None,
+        });
+        Client {
+            s,
+            me,
+            channel: 0,
+            identity: String::new(),
+        }
+    };
+    let alice = quiet("Alice");
+    let bob = quiet("Bob");
+    let carol = quiet("Carol");
+    let dave = quiet("Dave");
+    let setting = |c: &Client| {
+        hear(c, "réglage", |m| match m {
+            ServerMsg::IdleKick(minutes) => Some(minutes),
+            _ => None,
+        })
+    };
+    assert_eq!(setting(&bob), 0, "désactivé au départ");
+    become_admin(&srv, &alice);
+    bob.s.msg(ClientMsg::SetIdleKick(60));
+    refusal(&bob);
+    alice.s.msg(ClientMsg::SetIdleKick(60));
+    assert_eq!(setting(&bob), 60);
+
+    // Carol partage son écran, Dave le regarde, Alice bouge sa souris.
+    carol.s.send(Command::StartShare(ShareOptions {
+        source: Source::Pattern,
+        ..Default::default()
+    }));
+    hear(&dave, "partage", |m| match m {
+        ServerMsg::ClientUpdated(c) if c.id == carol.me && c.sharing => Some(()),
+        _ => None,
+    });
+    dave.s.msg(ClientMsg::ScreenWatch {
+        client: carol.me,
+        watch: true,
+    });
+    hear(&alice, "spectateur", |m| match m {
+        ServerMsg::Viewers { viewers, .. } if viewers == [dave.me] => Some(()),
+        _ => None,
+    });
+    // Personne n'est inactif depuis une heure.
+    srv.server.sweep_idle();
+    assert_eq!(srv.server.client_count(), 4);
+
+    std::thread::sleep(Duration::from_millis(1200));
+    alice.s.msg(ClientMsg::Active);
+    std::thread::sleep(Duration::from_millis(200));
+    srv.server.kick_idle(Duration::from_secs(1));
+    let (reason, lost) = wait(&bob.s, "déconnexion", |ev| match ev {
+        Event::Disconnected { reason, lost } => Some((reason, lost)),
+        _ => None,
+    });
+    assert_eq!(reason, "inactivité de 60 min");
+    assert!(!lost, "l'application ne revient pas d'elle-même");
+    let left = hear(&alice, "départ", |m| match m {
+        ServerMsg::ClientLeft { id, reason } => Some((id, reason)),
+        _ => None,
+    });
+    assert_eq!(left, (bob.me, reason));
+    let mut there: Vec<_> = srv.server.snapshot().iter().map(|(c, _)| c.id).collect();
+    there.sort();
+    assert_eq!(there, [alice.me, carol.me, dave.me]);
+}
+
 /// Canal sans messages ou sans voix : les membres sont refusés, ceux qui
 /// gèrent les canaux écrivent encore, et un chuchotement passe toujours.
 #[test]
@@ -2874,6 +2980,99 @@ fn a_share_carries_the_voices_of_its_channel_on_request() {
     until(&[alice.me, bob.me], "remises");
     carol.s.send(Command::Unwatch(bob.me));
     until(&[], "plus de partage, plus de voix");
+}
+
+/// Micro coupé, une personne qui partage reste entendue de ses spectateurs, et
+/// d'eux seuls.
+#[test]
+fn a_muted_streamer_is_heard_by_viewers_only() {
+    let srv = server("streamvoice", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let carol = join(&srv, "Carol");
+    for c in [&alice, &carol] {
+        c.s.controls.muted.store(true, Ordering::Relaxed);
+    }
+    bob.s.send(Command::StartShare(ShareOptions {
+        source: Source::Pattern,
+        fps: 10,
+        ..Default::default()
+    }));
+    hear(&carol, "partage", |m| match m {
+        ServerMsg::ClientUpdated(c) if c.id == bob.me && c.sharing => Some(()),
+        _ => None,
+    });
+    let until = |who: &Client, heard: bool, what: &str| {
+        let start = Instant::now();
+        while who.s.controls.speaking.lock().unwrap().contains(&bob.me) != heard {
+            assert!(start.elapsed() < Duration::from_secs(8), "{what}");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    };
+    until(&alice, true, "micro ouvert : tout le canal");
+    carol.s.send(Command::Watch(bob.me));
+    bob.s.controls.muted.store(true, Ordering::Relaxed);
+    bob.s.msg(ClientMsg::SetState {
+        muted: true,
+        deafened: false,
+    });
+    until(&alice, false, "micro coupé");
+    until(&carol, false, "micro coupé, sans l'accord du streameur");
+    bob.s.controls.on_air.store(true, Ordering::Relaxed);
+    until(&carol, true, "la spectatrice");
+    std::thread::sleep(Duration::from_millis(400));
+    until(&alice, false, "Alice ne regarde pas");
+    assert!(bob.s.controls.to_viewers.load(Ordering::Relaxed));
+    // Le partage fini, plus rien ne part.
+    bob.s.send(Command::StopShare);
+    until(&carol, false, "partage terminé");
+}
+
+/// La durée des messages privés : le serveur transmet le choix de chacun, et
+/// n'efface que les messages de celui qui le demande.
+#[test]
+fn private_messages_are_kept_by_agreement() {
+    let srv = server("garde", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let tell = |from: &Client, to: ClientId, days: u16, forget: Vec<u64>| {
+        from.s.msg(ClientMsg::KeepPrivate {
+            client: to,
+            days,
+            forget,
+        })
+    };
+    let told = |c: &Client| {
+        hear(c, "durée annoncée", |m| match m {
+            ServerMsg::KeepPrivate { from, days, forget } => Some((from, days, forget)),
+            _ => None,
+        })
+    };
+    tell(&alice, bob.me, 7, Vec::new());
+    assert_eq!(told(&bob), (alice.me, 7, Vec::new()));
+    tell(&bob, alice.me, 400, Vec::new());
+    assert!(refusal(&bob).contains("invalide"));
+
+    // Bob ne peut pas effacer le message d'Alice ; Alice, si.
+    let id = say_in(&alice, ChatTarget::Client(bob.me), "secret");
+    tell(&bob, alice.me, 7, vec![id]);
+    assert_eq!(told(&alice), (bob.me, 7, vec![id]));
+    // Même sans destinataire présent, le serveur efface ce qu'il en a.
+    tell(&alice, 0, 0, vec![id]);
+    let gone = hear(&bob, "effacement", |m| match m {
+        ServerMsg::MessageDeleted { id } => Some(id),
+        _ => None,
+    });
+    assert_eq!(gone, id);
+    alice.s.msg(ClientMsg::DeleteMessage { id });
+    assert!(refusal(&alice).contains("introuvable"));
+
+    // Rien n'en reste dans les fichiers du serveur.
+    let state = std::fs::read_dir(srv.dir.join("data")).unwrap().flatten();
+    for f in state.filter(|f| f.path().is_file()) {
+        let text = std::fs::read(f.path()).unwrap();
+        assert!(!String::from_utf8_lossy(&text).contains("secret"));
+    }
 }
 
 /// Un partage se regarde depuis un autre canal, et survit aux déplacements de
@@ -3601,7 +3800,7 @@ fn role_icons_and_looks() {
 /// quand ils n'existent pas ou à qui n'en a pas le droit.
 #[test]
 fn shapes_and_places() {
-    use zogmate_proto::{PLACES, SHAPES};
+    use zogmate_proto::{FACES, PLACES, SHAPES, join_shape};
     let srv = server("silhouettes", |_| {});
     let alice = join(&srv, "Alice");
     let bob = join(&srv, "Bob");
@@ -3616,8 +3815,14 @@ fn shapes_and_places() {
     };
     bob.s.msg(ClientMsg::SetShape(SHAPES + 1));
     refusal(&bob);
+    bob.s.msg(ClientMsg::SetShape(join_shape(4, FACES + 1)));
+    refusal(&bob);
     bob.s.msg(ClientMsg::SetShape(4));
     shape(&alice, 4);
+    // Le visage voyage avec la silhouette.
+    let mine = join_shape(4, FACES);
+    bob.s.msg(ClientMsg::SetShape(mine));
+    shape(&alice, mine);
 
     let hall = bob.channel;
     let place = |place| ClientMsg::SetPlace {
@@ -3643,7 +3848,80 @@ fn shapes_and_places() {
     let srv = restart(srv);
     let carol = join(&srv, "Carol");
     seen(&carol, &[(hall, 3)]);
-    shape(&carol, 4);
+    shape(&carol, mine);
+}
+
+/// Une tenue : vue de tous, gardée après un redémarrage, retirée quand elle est
+/// vide. Un objet inconnu du serveur passe, une tenue trop longue non.
+#[test]
+fn skins_are_shared() {
+    use zogmate_proto::skin::MAX_SLOTS;
+    let srv = server("tenues", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let me = person(&bob, "Bob").identity;
+    let worn = |c: &Client, wanted: &[u8]| {
+        let wanted = (me.clone(), wanted.to_vec());
+        hear(c, "tenue", move |m| match m {
+            ServerMsg::Skins(l) => l.contains(&wanted).then_some(()),
+            _ => None,
+        });
+    };
+    bob.s.msg(ClientMsg::SetSkin(vec![1; MAX_SLOTS + 1]));
+    refusal(&bob);
+    bob.s.msg(ClientMsg::SetSkin(vec![2, 0, 1, 0, 0]));
+    worn(&alice, &[2, 0, 1]);
+    bob.s.msg(ClientMsg::SetSkin(vec![0; 5]));
+    worn(&alice, &[]);
+    bob.s.msg(ClientMsg::SetSkin(vec![0, 0, 0, 250]));
+    worn(&alice, &[0, 0, 0, 250]);
+
+    drop((alice.s, bob.s));
+    std::thread::sleep(Duration::from_millis(300));
+    let srv = restart(srv);
+    let carol = join(&srv, "Carol");
+    worn(&carol, &[0, 0, 0, 250]);
+}
+
+/// La preuve de ce que quelqu'un a débloqué arrive chez les autres telle quelle,
+/// y compris chez ceux qui viennent plus tard.
+#[test]
+fn receipts_are_relayed() {
+    use zogmate_registre::signed::{Receipt, Seal, Unlocked};
+    let srv = server("recus", |_| {});
+    let seal = Seal::load_or_generate(&srv.dir).unwrap();
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let me = person(&bob, "Bob").identity;
+    let mine = Unlocked {
+        identity: me.clone(),
+        all: false,
+        items: vec![(2, 3)],
+    };
+    let checked = |c: &Client| {
+        let (me, key) = (me.clone(), seal.public());
+        hear(c, "preuve", move |m| match m {
+            ServerMsg::Receipts(l) => l.into_iter().find(|p| p.identity == me).map(|p| {
+                let (body, signature) = (p.body, p.signature);
+                Receipt { body, signature }.check(&key, &me)
+            }),
+            _ => None,
+        })
+    };
+    let tell = |body: String, signature: String| {
+        bob.s.msg(ClientMsg::SetReceipt { body, signature });
+    };
+    tell("{}".into(), "00".into());
+    refusal(&bob);
+    let receipt = seal.receipt(&mine);
+    tell(receipt.body, receipt.signature);
+    assert_eq!(checked(&alice), Some(mine.clone()));
+
+    drop((alice.s, bob.s));
+    std::thread::sleep(Duration::from_millis(300));
+    let srv = restart(srv);
+    let carol = join(&srv, "Carol");
+    assert_eq!(checked(&carol), Some(mine));
 }
 
 fn older(c: &Client, place: Option<u32>) -> (Vec<String>, bool) {
@@ -4011,4 +4289,84 @@ fn shares_use_video_when_everyone_can_read_it() {
     until(&bob, false);
     carol.s.send(Command::Unwatch(alice.me));
     until(&bob, true);
+    // Un lecteur qui lâche en cours de route reçoit aussitôt du JPEG.
+    bob.s.msg(ClientMsg::CanH264(false));
+    until(&bob, false);
+}
+
+/// Un clip garde les derniers instants d'un partage : l'image, son son et la voix
+/// de celui qui partage, mais pas ce qu'il me chuchote.
+#[test]
+fn clips_keep_the_last_moments_of_a_share() {
+    let srv = server("clips", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    bob.s.controls.muted.store(true, Ordering::Relaxed);
+    assert!(bob.s.controls.clips.cut(alice.me).is_err());
+    alice.s.send(Command::StartShare(ShareOptions {
+        source: Source::Pattern,
+        fps: 20,
+        ..Default::default()
+    }));
+    wait(&alice.s, "partage démarré", |ev| {
+        matches!(ev, Event::ShareStarted).then_some(())
+    });
+    bob.s.send(Command::Watch(alice.me));
+
+    // (durée, images complètes, trames de son)
+    let clip = |name: &str| {
+        let path = srv.dir.join("clips").join(name);
+        bob.s
+            .controls
+            .clips
+            .cut(alice.me)
+            .unwrap()
+            .save(&path)
+            .unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        let size = file.metadata().unwrap().len();
+        let mut file = mp4::Mp4Reader::read_header(std::io::BufReader::new(file), size).unwrap();
+        let count = file.sample_count(1).unwrap();
+        let keys = (1..=count).filter(|i| file.read_sample(1, *i).unwrap().unwrap().is_sync);
+        let keys = keys.count();
+        let sound = file.tracks().get(&2).map_or(0, |t| t.sample_count());
+        (file.duration().as_secs_f64(), keys, sound)
+    };
+
+    // Le serveur redemande une image complète de temps en temps, sans quoi les
+    // clips d'un long partage n'auraient pas de début.
+    let start = Instant::now();
+    std::thread::sleep(Duration::from_secs(10));
+    let (long, sound) = loop {
+        let (long, keys, sound) = clip("voix.mp4");
+        if keys >= 2 {
+            break (long, sound);
+        }
+        let waited = start.elapsed();
+        assert!(waited < Duration::from_secs(25), "{keys} image complète");
+        std::thread::sleep(Duration::from_millis(500));
+    };
+    let waited = start.elapsed().as_secs_f64();
+    assert!((8.0..waited + 1.0).contains(&long), "{long} s");
+    assert!(sound as f64 > long * 40.0, "{sound} trames de son");
+    bob.s.controls.clips.set_length(5);
+
+    // Alice ne parle plus qu'à Bob : le clip suivant est muet.
+    alice.s.controls.whisper.want(bob.me);
+    session::whisper(&alice.s.controls, &alice.s.sender(), Some(bob.me));
+    std::thread::sleep(Duration::from_secs(12));
+    let heard = bob.s.controls.whispers_in.lock().unwrap().clone();
+    assert!(heard.contains_key(&alice.me), "Bob entend le chuchotement");
+    let (_, _, sound) = clip("chuchote.mp4");
+    assert_eq!(sound, 0, "le chuchotement est dans le clip");
+
+    bob.s.send(Command::Unwatch(alice.me));
+    let start = Instant::now();
+    while bob.s.controls.clips.cut(alice.me).is_ok() {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "clip gardé en mémoire"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }

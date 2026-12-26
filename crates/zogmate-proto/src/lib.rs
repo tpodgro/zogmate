@@ -20,19 +20,37 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 21;
+pub const PROTOCOL_VERSION: u32 = 27;
 /// Plus ancienne version encore acceptée, celle de Zogmate 0.17. Une version ne
 /// fait qu'ajouter des messages à la fin des énumérations : la 16 les droits
 /// précis des rôles et l'accès réglé canal par canal ; la 17 les icônes des
 /// rôles, la couleur des pseudos et les pastilles ; la 18 les voix du canal
 /// jointes à un partage d'écran ; la 19 les chaînes Twitch ; la 20 la recherche,
 /// l'historique remonté à la demande et les partages d'écran en H.264 ; la 21 la
-/// silhouette de chacun et le lieu de chaque canal. Le serveur
-/// n'envoie à un client que ce qu'il comprend, et un client refusé par un serveur
-/// plus ancien se reconnecte avec la version d'avant.
+/// silhouette de chacun et le lieu de chaque canal ; la 22 le son coupé sans le
+/// micro ; la 23 le visage de chacun ; la 24 la durée des messages privés ; la 25
+/// la tenue de chaque flamme ; la 26 la déconnexion des personnes inactives ; la 27 les preuves
+/// d'objets débloqués. Le serveur n'envoie à un client que ce qu'il
+/// comprend, et un client refusé par un serveur plus ancien se reconnecte avec la
+/// version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 15;
 /// Silhouettes de flamme au choix de chacun.
 pub const SHAPES: u8 = 9;
+
+/// Nombre de visages. Le visage choisi voyage avec la silhouette, dans les
+/// quatre bits du haut : un client d'avant n'y reconnaît pas de silhouette et
+/// dessine celle que donne l'identité.
+pub const FACES: u8 = 11;
+
+/// La silhouette et le visage d'un choix, zéro pour ce qui n'est pas choisi.
+pub fn split_shape(choice: u8) -> (u8, u8) {
+    (choice & 15, choice >> 4)
+}
+
+/// L'inverse de `split_shape`.
+pub fn join_shape(shape: u8, face: u8) -> u8 {
+    shape & 15 | face << 4
+}
 /// Lieux où un canal peut se retrouver.
 pub const PLACES: u8 = 10;
 /// Nombre maximal d'émojis différents en réaction à un même message.
@@ -73,6 +91,8 @@ pub const MAX_SEARCH: usize = 100;
 pub mod card;
 pub mod format;
 pub mod rights;
+pub mod skin;
+pub mod sparks;
 pub mod syntax;
 
 use card::{Card, CardBody};
@@ -88,6 +108,9 @@ pub const VOICE_FLAG_SHARE: u8 = 0b0000_0010;
 /// Indicateur : chuchotement, relayé à la seule personne choisie avec
 /// `ClientMsg::SetWhisper` (protocole 9).
 pub const VOICE_FLAG_WHISPER: u8 = 0b0000_0100;
+/// Indicateur : voix d'une personne qui partage son écran, micro coupé dans son
+/// canal. Relayée aux seules personnes qui regardent son partage (protocole 22).
+pub const VOICE_FLAG_STREAM: u8 = 0b0000_1000;
 
 /// Rôles, du moins au plus privilégié.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Default)]
@@ -530,6 +553,18 @@ impl FileInfo {
 
 /// Durée de vie la plus longue d'un message éphémère : 30 jours.
 pub const MAX_LIFETIME: u32 = 30 * 24 * 3600;
+
+/// Plus longue durée de sauvegarde des messages privés, en jours.
+pub const MAX_KEEP_DAYS: u16 = 365;
+/// Messages supprimés rappelés en une fois à un interlocuteur.
+pub const MAX_FORGET: usize = 200;
+
+/// Jours pendant lesquels deux personnes gardent leurs messages privés : il
+/// faut leur accord à toutes les deux, et la durée la plus courte l'emporte
+/// (0 = rien n'est gardé).
+pub fn agreed_days(mine: u16, theirs: u16) -> u16 {
+    mine.min(theirs).min(MAX_KEEP_DAYS)
+}
 
 /// Ce qu'un message a de particulier.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -1191,13 +1226,38 @@ pub enum ClientMsg {
     /// Je sais afficher les partages d'écran en H.264.
     CanH264(bool),
     // ---- Protocole 21 ----
-    /// Ma silhouette, de 1 à `SHAPES` (0 = celle que donne mon identité).
+    /// Ma silhouette, de 1 à `SHAPES`, et mon visage (voir `split_shape`). Zéro
+    /// laisse mon identité choisir.
     SetShape(u8),
     /// Le lieu où l'on se retrouve dans ce canal, de 1 à `PLACES` (0 = choisi
     /// selon le canal).
     SetPlace {
         channel: ChannelId,
         place: u8,
+    },
+    // ---- Protocole 24 ----
+    /// Combien de jours j'accepte que mes messages privés avec cette personne
+    /// soient gardés, chacun sur son appareil (0 = pas du tout). `forget` : mes
+    /// messages que j'ai supprimés, à retirer aussi chez elle. Le serveur
+    /// transmet sans rien retenir.
+    KeepPrivate {
+        client: ClientId,
+        days: u16,
+        forget: Vec<u64>,
+    },
+    // ---- Protocole 25 ----
+    /// La tenue de ma flamme : un numéro par famille (voir `skin::SLOTS`).
+    SetSkin(Vec<u8>),
+    // ---- Protocole 26 ----
+    /// Déconnecte les personnes inactives depuis tant de minutes (0 = jamais)
+    /// (administrateur).
+    SetIdleKick(u16),
+    // ---- Protocole 27 ----
+    /// Preuve de ce que j'ai débloqué, signée par le registre des Sparks (voir
+    /// `sparks`). Un texte vide la retire.
+    SetReceipt {
+        body: String,
+        signature: String,
     },
 }
 
@@ -1452,6 +1512,23 @@ pub enum ServerMsg {
     Shapes(Vec<(String, u8)>),
     /// Lieux choisis pour les canaux (liste complète).
     Places(Vec<(ChannelId, u8)>),
+    // ---- Protocole 24 ----
+    /// Ce que `KeepPrivate` dit de la part de `from`.
+    KeepPrivate {
+        from: ClientId,
+        days: u16,
+        forget: Vec<u64>,
+    },
+    // ---- Protocole 25 ----
+    /// Tenues choisies, par identité. Une tenue vide retire la précédente.
+    Skins(Vec<(String, Vec<u8>)>),
+    // ---- Protocole 26 ----
+    /// Minutes d'inactivité avant d'être déconnecté (0 = jamais).
+    IdleKick(u16),
+    // ---- Protocole 27 ----
+    /// Preuves d'objets débloqués. Le serveur les transmet sans les vérifier :
+    /// c'est à chaque client de le faire.
+    Receipts(Vec<sparks::Proof>),
 }
 
 // ---------------------------------------------------------------------------

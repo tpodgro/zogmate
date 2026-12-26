@@ -25,7 +25,7 @@
     <label>Ton pseudo<input id="nick" maxlength="32" autocomplete="nickname" required></label>
     <label id="password-row" hidden>Mot de passe du serveur<input id="password" type="password" autocomplete="off"></label>
     <button type="button" id="password-show" class="link small">J'ai un mot de passe</button>
-    <p id="mic-note" class="small" hidden>Ton navigateur va te demander le micro : choisis « Autoriser » pour qu'on t'entende.</p>
+    <p id="mic-note" class="small" hidden></p>
     <button class="primary big" type="submit">Entrer</button>
     <p id="login-error" class="error" role="alert" hidden></p>
     <p class="muted small">Ton identité est liée à ce navigateur : aucun compte à créer.</p>
@@ -61,6 +61,10 @@
         </div>
         <canvas id="me-dots" title="Ta voix"></canvas>
       </div>
+      <div id="on-air" role="status" hidden>
+        <span>Micro coupé ici, mais tes spectateurs t'entendent.</span>
+        <button type="button" id="on-air-off">Couper aussi pour eux</button>
+      </div>
       <div class="controls">
         <button class="round" id="btn-mic"></button>
         <button class="round" id="btn-deaf"></button>
@@ -81,7 +85,7 @@
       <button id="btn-panel" class="ghost sq" title="Ouvrir le tchat"></button>
     </header>
     <section id="viewer" hidden>
-      <div id="viewer-bar" class="viewer-bar" title="Glisse pour déplacer"><span id="viewer-title" class="strong clip"></span><span id="viewer-audience" class="small" hidden></span><button id="viewer-dock" class="ghost"></button><button id="viewer-min" class="ghost" title="Réduire dans une bulle"></button><button id="viewer-close" class="ghost" title="Ne plus regarder ce partage"></button></div>
+      <div id="viewer-bar" class="viewer-bar" title="Glisse pour déplacer"><span id="viewer-title" class="strong clip"></span><span id="viewer-audience" class="small" hidden></span><button id="viewer-big" class="ghost"></button><button id="viewer-dock" class="ghost"></button><button id="viewer-min" class="ghost" title="Réduire dans une bulle"></button><button id="viewer-close" class="ghost" title="Ne plus regarder ce partage"></button></div>
       <canvas id="screen"></canvas>
       <div id="cam-box" title="Glisse pour déplacer, double clic pour agrandir" hidden><canvas id="cam"></canvas><button type="button" id="cam-hide" class="ghost" title="Masquer la webcam"></button></div>
       <div class="viewer-tools">
@@ -90,6 +94,7 @@
         <button type="button" id="viewer-cam" class="ghost" title="Revoir la webcam" hidden></button>
         <button type="button" id="viewer-zoom" class="ghost" title="Revenir à la taille normale" hidden></button>
         <button type="button" id="viewer-glow" class="ghost" hidden></button>
+        <button type="button" id="viewer-clip" class="ghost" hidden></button>
         <button id="viewer-full" class="ghost" title="Plein écran"></button>
       </div>
       <div id="viewer-grip" title="Glisse pour agrandir ou réduire"></div>
@@ -108,6 +113,7 @@
       <button id="btn-people" class="ghost sq" title="Membres et amis"></button>
       <button id="btn-info" class="ghost sq" title="Infos du canal"></button>
       <span class="grow"></span>
+      <button id="btn-centre" class="ghost sq" title="Lire ce canal au centre, à la place du lobby" hidden></button>
       <button id="btn-close" class="ghost sq" title="Fermer le panneau"></button>
     </nav>
     <main>
@@ -117,10 +123,12 @@
         <span id="topic" class="muted small clip"></span>
         <button id="btn-mic2" class="ghost"></button>
         <button id="btn-find" class="ghost" title="Rechercher dans les messages" hidden></button>
+        <button id="btn-aside" class="ghost" title="Remettre ce tchat dans le panneau et revoir le lobby"></button>
       </div>
       <div id="share-bar" hidden></div>
       <div id="chat-banner" hidden></div>
       <button type="button" id="pins" hidden></button>
+      <button type="button" id="keep" hidden></button>
       <div id="messages" role="region" aria-label="Messages" tabindex="0"></div>
       <div id="visit" hidden></div>
       <div id="uploads"></div>
@@ -159,6 +167,7 @@
   </div>
 </div>
 
+<div id="voice-check" role="status" hidden></div>
 <div id="bubble" role="button" tabindex="0" hidden><canvas id="bubble-screen" width="176" height="176"></canvas></div>
 <div id="self" hidden><video id="self-video" muted playsinline></video><button type="button" id="self-stop" title="Arrêter la caméra"></button><button type="button" id="self-flip"></button></div>
 <div id="scrim" hidden></div>
@@ -171,8 +180,15 @@
 <div id="drag-ghost" hidden></div>
 <script src="lang.js"></script>
 <script src="emoji.js"></script>
+<script src="accessoires.js"></script>
+<script src="skin.js"></script>
+<script src="sparks.js"></script>
 <script src="lobby.js"></script>
+<script src="scene.js"></script>
 <script src="app.js"></script>
+<script src="clip.js"></script>
+<script src="check.js"></script>
+<script src="keep.js"></script>
 <script src="desk.js"></script>
 <script src="tour.js"></script>
 </body>

@@ -178,12 +178,23 @@ impl Coder {
     /// Encode une image BGRA. Renvoie ses octets (Annexe B) et si elle se suffit à
     /// elle-même. `None` : l'encodeur n'a rien à envoyer.
     pub fn encode(&mut self, bgra: &[u8], key: bool) -> Result<Option<(Vec<u8>, bool)>> {
+        self.encode_at(bgra, key, self.started.elapsed().as_millis() as u64)
+    }
+
+    /// Comme [`encode`](Self::encode), pour une image dont l'heure (en
+    /// millisecondes) n'est pas celle d'aujourd'hui.
+    pub fn encode_at(
+        &mut self,
+        bgra: &[u8],
+        key: bool,
+        millis: u64,
+    ) -> Result<Option<(Vec<u8>, bool)>> {
         let (w, h) = self.size;
         self.planes.fill(bgra, w, h);
         if key {
             self.encoder.force_intra_frame();
         }
-        let at = openh264::Timestamp::from_millis(self.started.elapsed().as_millis() as u64);
+        let at = openh264::Timestamp::from_millis(millis);
         let out = self
             .encoder
             .encode_at(&self.planes, at)

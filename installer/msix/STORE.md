@@ -92,10 +92,10 @@ honnêtement :
 > No account, no seat limit, no ads, no telemetry. Zogmate is free and open source software (MIT / Apache 2.0), written in Rust.
 >
 > THE LOBBY
-> Everyone sits around the fire as a flame that grows when they talk, so you see at a glance who is there. Ten places, from the living room to orbit, with light that follows the time of day.
+> Everyone sits around the fire as a 3D flame that moves its mouth and grows when they talk, so you see at a glance who is there. Ten places, from the living room to orbit, with light that follows the time of day.
 >
 > YOUR FLAME
-> Any color and nine shapes. The others see your choice.
+> Any color, nine shapes, eleven faces and a wardrobe: glasses, hats, wings and things to hold. The others see your choice.
 >
 > SCREEN SHARING AND STREAMS
 > Share a whole screen or a single application, with its sound. A shared screen takes the center and your friends sit in front of it. When several people share, watch them side by side. Twitch streams of your friends open there too.
@@ -120,11 +120,11 @@ honnêtement :
 
 **What's new in this version**
 
-> THE LOBBY: everyone sits around the fire as a flame that grows when they talk. Ten places, with light that follows your computer's clock.
-> STREAMS IN THE CENTER: a shared screen shows on the lobby wall, then fills the middle.
-> YOUR FLAME: any color and nine shapes, seen by everyone. Your nickname takes the same color.
-> SIMPLER FROM THE START: invites checked as you paste them, a guided tour and a trial lobby.
-> NEW LOOK: dark, light or matching Windows, with calmer settings pages.
+> THE LOBBY IN 3D: ten places made again with real light, shadows and distant views. The view follows your mouse.
+> THE FLAMES: in 3D, with eleven faces and a mouth that moves when you talk. A shout makes them flare up.
+> A WARDROBE: 111 items and styles in six rarities. Common ones are free to wear, the others unlock with Sparks, points you earn by talking. Sparks are off until you turn them on.
+> STREAMS: save the last seconds as a clip, show who is talking in OBS, and no more streams that stop on their own.
+> ALSO: text channels in a tab next to the lobby, headphones off without cutting your mic, private messages kept for as long as you both agree, and inactive people disconnected if you want.
 
 **Product features**
 
@@ -160,10 +160,10 @@ open source, team chat
 > Sans compte, sans limite de places, sans publicité, sans télémétrie. Zogmate est un logiciel libre (MIT / Apache 2.0), écrit en Rust.
 >
 > LE LOBBY
-> Chacun est une flamme assise autour du feu, qui grandit quand il parle : tu vois d'un coup d'œil qui est là. Dix lieux, du salon à l'orbite, avec la lumière de l'heure qu'il est.
+> Chacun est une flamme en 3D assise autour du feu, qui remue la bouche et grandit quand il parle : tu vois d'un coup d'œil qui est là. Dix lieux, du salon à l'orbite, avec la lumière de l'heure qu'il est.
 >
 > TA FLAMME
-> La couleur que tu veux et neuf silhouettes. Les autres voient ton choix.
+> La couleur que tu veux, neuf silhouettes, onze visages et une garde-robe : lunettes, chapeaux, ailes, objets à tenir. Les autres voient ton choix.
 >
 > PARTAGE D'ÉCRAN ET STREAMS
 > Partage un écran entier ou une seule application, avec son audio. L'écran partagé prend le centre et ta bande s'installe devant. Quand plusieurs personnes partagent, regarde-les côte à côte. Les streams Twitch de tes amis s'ouvrent là aussi.
@@ -188,11 +188,11 @@ open source, team chat
 
 **Nouveautés de cette version**
 
-> LE LOBBY : chacun est une flamme assise autour du feu, qui grandit quand il parle. Dix lieux, avec la lumière de l'heure de ton ordinateur.
-> LES STREAMS AU CENTRE : un écran partagé s'affiche au mur du lobby, puis prend le milieu.
-> TA FLAMME : la couleur que tu veux et neuf silhouettes, visibles par tous. Ton pseudo prend la même couleur.
-> PLUS SIMPLE AU DÉPART : une invitation vérifiée dès qu'on la colle, une visite guidée et un lobby d'essai.
-> NOUVELLE APPARENCE : sombre, claire ou comme Windows, et des réglages plus calmes.
+> LE LOBBY EN 3D : dix lieux refaits avec de vraies lumières, des ombres et un paysage au loin. La vue suit ta souris.
+> LES FLAMMES : en 3D, avec onze visages et une bouche qui bouge quand tu parles. Un cri les fait s'emballer.
+> UNE GARDE-ROBE : 111 objets et styles en six raretés. Les communs se portent tout de suite, les autres se débloquent avec les Sparks, des points gagnés en parlant. Les Sparks sont éteints tant que tu ne les actives pas.
+> LES STREAMS : garde les dernières secondes dans un clip, montre qui parle dans OBS, et plus de stream qui se coupe tout seul.
+> ET AUSSI : les canaux textuels en onglet à côté du lobby, le casque coupé sans couper le micro, des messages privés gardés le temps que vous choisissez à deux, et les personnes inactives déconnectées si tu le veux.
 
 **Fonctionnalités**
 

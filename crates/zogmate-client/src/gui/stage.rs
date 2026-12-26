@@ -58,6 +58,18 @@ const LAYOUTS: [(Layout, &str, &str); 4] = [
 /// Une webcam envoyée à part a sa propre tuile : celle de son partage, plus ce bit.
 const CAMERA: ClientId = 1 << 31;
 
+/// Où se regardent les partages, dans la fenêtre de Zogmate.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+pub enum Place {
+    /// Sur le grand écran du lobby, au-dessus de la bande.
+    #[default]
+    Scene,
+    /// En grand au centre, à la place du lobby.
+    Center,
+    /// Dans une fenêtre posée sur l'application.
+    Float,
+}
+
 fn is_camera(tile: ClientId) -> bool {
     tile & CAMERA != 0
 }
@@ -84,7 +96,8 @@ pub struct Stage {
     solo: Option<ClientId>,
     /// Les partages sont réduits dans une bulle flottante.
     minimized: bool,
-    /// Les partages occupent le centre de la fenêtre, à la place du lobby.
+    /// Les partages ont leur place dans la page : sur l'écran du lobby ou au
+    /// centre, sans fenêtre par-dessus.
     docked: bool,
     /// Centre de la bulle, une fois déplacée.
     bubble_at: Option<egui::Pos2>,
@@ -96,6 +109,10 @@ pub struct Stage {
     pub sharing: Option<Sharing>,
     /// Ce qui le remplacera dès que la nouvelle source sera ouverte.
     pub next_sharing: Option<Sharing>,
+    /// Mon partage, coupé avec la connexion : il reprendra avec elle.
+    pub interrupted: Option<super::resume::Interrupted>,
+    /// Ceux que je regardais quand leur connexion ou la mienne a coupé.
+    pub missed: Vec<(String, std::time::Instant)>,
     /// Partage affiché en plein écran.
     pub(super) fullscreen: Option<ClientId>,
     /// Partages agrandis à la molette.
@@ -154,6 +171,8 @@ impl Default for Stage {
             picker: None,
             sharing: None,
             next_sharing: None,
+            interrupted: None,
+            missed: Vec::new(),
             fullscreen: None,
             zooms: HashMap::new(),
             hidden_cameras: HashSet::new(),
@@ -798,11 +817,19 @@ impl App {
             return;
         }
         self.close_stage_window();
-        self.stage.docked = !self.settings.stage_float && self.page == super::Page::Server;
+        // Sur une autre page, ou si l'on ne voit pas le lobby qui le porte, le
+        // partage attend dans sa bulle et reprend sa place au retour.
+        let place = self.settings.stage_place;
+        let away = self.page != super::Page::Server
+            || self.settings_open
+            || self.desk.is_some()
+            || self.room.is_some()
+            || place == Place::Scene && !self.scene_visible();
+        self.stage.docked = !away && place != Place::Float;
         if self.stage.docked && !self.stage.minimized {
             return;
         }
-        if self.stage.minimized {
+        if self.stage.minimized || away {
             self.ui_bubble(ctx);
             return;
         }
@@ -865,10 +892,287 @@ impl App {
         }
     }
 
-    /// Les partages regardés sont-ils au centre ?
+    /// Les partages regardés sont-ils au centre, à la place du lobby ?
     pub(super) fn stage_open(&self) -> bool {
+        self.settings.stage_place == Place::Center && self.stage_docked()
+    }
+
+    /// Les partages regardés sont-ils sur l'écran du lobby ?
+    pub(super) fn stage_in_scene(&self) -> bool {
+        self.settings.stage_place == Place::Scene && self.stage_docked()
+    }
+
+    fn stage_docked(&self) -> bool {
         let s = &self.stage;
         s.docked && !s.order.is_empty() && !s.minimized && !self.settings.stage_apart
+    }
+
+    /// Le lobby est à l'écran : ni un tchat au centre, ni le panneau qui prend
+    /// toute la place d'une fenêtre étroite.
+    fn scene_visible(&self) -> bool {
+        self.lobby_open() && !(self.narrow && self.side_open())
+    }
+
+    /// L'écran du lobby : les partages que je regarde, et ceux que je peux
+    /// regarder. `room` est la place libre au-dessus de la bande. Renvoie le
+    /// milieu de l'écran quand on y regarde quelque chose.
+    pub(super) fn ui_scene_screen(
+        &mut self,
+        ui: &mut egui::Ui,
+        room: egui::Rect,
+    ) -> Option<egui::Pos2> {
+        let v = self.view.as_ref()?;
+        let mine = v.my_channel();
+        let here = self.stage_in_scene();
+        let mut waiting: Vec<(ClientId, String)> = v
+            .clients
+            .values()
+            .filter(|c| c.sharing && c.id != v.me && c.channel == mine)
+            .filter(|c| !v.watching.contains(&c.id))
+            .map(|c| (c.id, c.nickname.clone()))
+            .collect();
+        waiting.sort_unstable();
+        let shown: Vec<ClientId> = match (here, self.stage.solo) {
+            (false, _) => Vec::new(),
+            (true, Some(id)) => vec![id],
+            (true, None) => self.stage.order.clone(),
+        };
+        if shown.is_empty() && waiting.is_empty() {
+            return None;
+        }
+        // Pas la place d'un écran au-dessus des flammes : un bouton suffit.
+        if shown.is_empty() && room.height() < 120.0 {
+            let size = egui::vec2(150.0, 34.0);
+            for (i, (id, name)) in waiting.iter().take(2).enumerate() {
+                let at = room.right_top() - egui::vec2(size.x, -(i as f32) * (size.y + 6.0));
+                if self.waiting_tile(ui, egui::Rect::from_min_size(at, size), *id, name) {
+                    self.apply(super::Action::Watch(*id));
+                }
+            }
+            return None;
+        }
+        for id in &shown {
+            self.refresh_texture(ui.ctx(), *id);
+        }
+        // Tant qu'on ne regarde rien, l'écran reste petit et laisse le décor.
+        let grown = !shown.is_empty();
+        let grow = ui.id().with("ecran-lobby");
+        let grow = ui.ctx().animate_bool_with_time(grow, grown, 0.25);
+        // Un partage seul donne sa forme à l'écran.
+        let ratio = match shown.as_slice() {
+            [one] => self.textures.get(one).map(|(t, _)| t.size_vec2()),
+            _ => None,
+        };
+        let ratio = ratio.map_or(16.0 / 9.0, |s| (s.x / s.y.max(1.0)).clamp(0.6, 3.6));
+        let width = room.width().min(room.height() * ratio);
+        let size = egui::vec2(width, width / ratio) * egui::lerp(0.62..=1.0, grow);
+        let middle = egui::pos2(room.center().x, room.bottom() - size.y / 2.0);
+        let screen = egui::Rect::from_center_size(middle, size);
+
+        // Le cadre, son ombre, et la lumière que l'écran jette autour de lui.
+        let painter = ui.painter().clone();
+        let bezel = screen.expand(6.0);
+        let shade = |blur: u8, spread: u8, y: i8, color: Color32| egui::epaint::Shadow {
+            offset: [0, y],
+            blur,
+            spread,
+            color,
+        };
+        let light = Color32::from_rgba_unmultiplied(0xb8, 0xcc, 0xff, (46.0 * grow) as u8);
+        painter.add(shade(70, 10, 0, light).as_shape(bezel, 20));
+        let dark = Color32::from_black_alpha(130);
+        painter.add(shade(22, 0, 8, dark).as_shape(bezel, 20));
+        painter.rect_filled(bezel, 20.0, Color32::from_rgb(0x1b, 0x1c, 0x21));
+        let edge = egui::Stroke::new(1.0_f32, Color32::from_white_alpha(34));
+        painter.rect_stroke(bezel, 20.0, edge, egui::StrokeKind::Inside);
+
+        if shown.is_empty() {
+            let weights = vec![1.0; waiting.len()];
+            let rects = tile_rects(Layout::Grid, screen, &weights, 0.5, 8.0);
+            for ((id, name), rect) in waiting.iter().zip(rects) {
+                if self.waiting_tile(ui, rect, *id, name) {
+                    self.apply(super::Action::Watch(*id));
+                }
+            }
+            // Regardé dans une autre fenêtre : le lobby ne le montre pas deux fois.
+            return None;
+        }
+
+        let mut layout = self.settings.stage_layout;
+        if let ([a, b], Layout::Grid) = (shown.as_slice(), layout)
+            && owner(*a) == owner(*b)
+        {
+            layout = Layout::Columns;
+        }
+        let weight = |id: &ClientId| {
+            let first = if is_camera(*id) { CAMERA_WEIGHT } else { 1.0 };
+            self.stage.weights.get(id).copied().unwrap_or(first)
+        };
+        let weights: Vec<f32> = shown.iter().map(weight).collect();
+        let rects = tile_rects(layout, screen, &weights, self.stage.focus_split, 8.0);
+        for (i, (id, rect)) in shown.iter().zip(rects).enumerate() {
+            let name = self.tile_name(*id);
+            let side = layout == Layout::Focus && i > 0;
+            let act = self.stage_tile(ui, rect, *id, &name, side);
+            self.tile_act(ui.ctx(), *id, act);
+        }
+        if ui.rect_contains_pointer(bezel) {
+            self.scene_tools(ui, screen, &waiting);
+        }
+        Some(middle)
+    }
+
+    /// Un partage qu'on ne regarde pas encore : qui partage, et de quoi le
+    /// regarder. Aucune image n'arrive avant qu'on le demande.
+    fn waiting_tile(&self, ui: &mut egui::Ui, rect: egui::Rect, id: ClientId, name: &str) -> bool {
+        let r = ui.interact(rect, ui.id().with(("ecran", id)), egui::Sense::click());
+        let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+        let y = rect.center().y;
+        let low = rect.height() < 90.0;
+        if !low {
+            painter.rect_filled(rect, 14.0, Color32::from_rgb(9, 9, 12));
+        }
+        if !low {
+            let text = tf!("{} partage son écran", name);
+            let font = egui::FontId::proportional(14.0);
+            let soft = Color32::from_gray(200);
+            let mut job = egui::text::LayoutJob::simple_singleline(text, font, soft);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 24.0);
+            let galley = painter.layout_job(job);
+            let at = egui::pos2(rect.center().x - galley.size().x / 2.0, y - 32.0);
+            painter.galley(at, galley, soft);
+        }
+        let label = tr("Regarder");
+        let font = theme::bold_font(14.0);
+        let what = if low {
+            format!("{label} : {name}")
+        } else {
+            label.to_string()
+        };
+        let mut job = egui::text::LayoutJob::simple_singleline(what, font, Color32::WHITE);
+        job.wrap = egui::text::TextWrapping::truncate_at_width((rect.width() - 32.0).max(40.0));
+        let text = painter.layout_job(job);
+        let at = egui::pos2(rect.center().x, if low { y } else { y + 14.0 });
+        let size = egui::vec2(text.size().x + 32.0, 34.0);
+        let pill = egui::Rect::from_center_size(at, size);
+        let (fill, ink) = if r.hovered() {
+            (Color32::WHITE, theme::INK)
+        } else {
+            (theme::ORANGE, theme::INK)
+        };
+        painter.rect_filled(pill, 17.0, fill);
+        painter.galley_with_override_text_color(pill.center() - text.size() / 2.0, text, ink);
+        r.widget_info(|| {
+            let what = format!("{label} : {name}");
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, what)
+        });
+        r.clicked()
+    }
+
+    /// Au survol de l'écran du lobby : où le mettre, et les autres partages.
+    fn scene_tools(
+        &mut self,
+        ui: &mut egui::Ui,
+        screen: egui::Rect,
+        waiting: &[(ClientId, String)],
+    ) {
+        if screen.width() < 300.0 {
+            return;
+        }
+        let size = egui::vec2(124.0, 40.0);
+        let at = egui::pos2(screen.center().x - size.x / 2.0, screen.top() + 8.0);
+        let bar = egui::Rect::from_min_size(at, size);
+        ui.painter()
+            .rect_filled(bar, 20.0, theme::INK.gamma_multiply(0.92));
+        let row = egui::Layout::left_to_right(egui::Align::Center);
+        let inner = bar.shrink2(egui::vec2(6.0, 3.0));
+        let builder = egui::UiBuilder::new().max_rect(inner).layout(row);
+        let mut place = None;
+        let mut apart = false;
+        ui.scope_builder(builder, |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let mut button = |icon: &str, tip: &str| {
+                let ink = Some(Color32::WHITE);
+                icons::button_with(ui, icon, tip, 34.0, ink, false).clicked()
+            };
+            if button(icons::TV, tr("Afficher en grand, au centre")) {
+                place = Some(Place::Center);
+            }
+            let tip = tr("Fenêtre flottante, par-dessus le lobby");
+            if button(icons::FLOATING, tip) {
+                place = Some(Place::Float);
+            }
+            let tip = tr("Ouvrir dans une fenêtre à part, à poser sur l'écran de ton choix");
+            apart = button(icons::OPEN, tip);
+        });
+        if let Some(place) = place {
+            self.settings.stage_place = place;
+            self.settings.save();
+        }
+        if apart {
+            self.settings.stage_apart = true;
+            self.settings.save();
+        }
+        // Les autres partages du canal, à ajouter d'un clic.
+        let mut top = screen.top() + 54.0;
+        for (id, name) in waiting {
+            let text = tf!("＋ {}", name);
+            let font = theme::bold_font(13.0);
+            let mut job = egui::text::LayoutJob::simple_singleline(text, font, Color32::WHITE);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(180.0);
+            let galley = ui.painter().layout_job(job);
+            let size = egui::vec2(galley.size().x + 24.0, 30.0);
+            let at = egui::pos2(screen.center().x - size.x / 2.0, top);
+            let pill = egui::Rect::from_min_size(at, size);
+            if pill.bottom() > screen.bottom() - 60.0 {
+                break;
+            }
+            let r = ui.interact(pill, ui.id().with(("autre", *id)), egui::Sense::click());
+            let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+            let fill = if r.hovered() {
+                theme::ORANGE
+            } else {
+                theme::INK
+            };
+            ui.painter().rect_filled(pill, 15.0, fill);
+            let at = pill.center() - galley.size() / 2.0;
+            ui.painter().galley(at, galley, Color32::WHITE);
+            if r.on_hover_text(tr("Regarder aussi ce partage")).clicked() {
+                self.apply(super::Action::Watch(*id));
+            }
+            top += 36.0;
+        }
+    }
+
+    /// Ce qu'on a demandé à une tuile.
+    fn tile_act(&mut self, ctx: &egui::Context, id: ClientId, act: TileAct) {
+        let pos = |all: &[ClientId], id| all.iter().position(|x| *x == id);
+        match act {
+            TileAct::None => {}
+            TileAct::Close => self.unwatch(id),
+            TileAct::Solo => {
+                self.stage.solo = match self.stage.solo {
+                    Some(_) => None,
+                    None => Some(id),
+                }
+            }
+            TileAct::Front => {
+                if let Some(i) = pos(&self.stage.order, id) {
+                    self.stage.order.swap(0, i);
+                }
+            }
+            TileAct::Dropped(other) => {
+                let all = &mut self.stage.order;
+                if let (Some(i), Some(j)) = (pos(all, other), pos(all, id)) {
+                    all.swap(i, j);
+                }
+            }
+            TileAct::Fullscreen => {
+                self.stage.fullscreen = Some(id);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+            }
+        }
     }
 
     /// Les partages au centre, et la bande dessous, qui continue de parler.
@@ -1117,7 +1421,18 @@ impl App {
             self.stage.bubble_at = Some(at + r.drag_delta());
         }
         if r.clicked() || open {
+            // La rouvrir ramène là où elle se regarde.
             self.stage.restore();
+            self.settings_open = false;
+            self.desk = None;
+            self.room = None;
+            self.page = super::Page::Server;
+            if self.settings.stage_place == Place::Scene {
+                self.chat.centered = false;
+                if self.narrow {
+                    self.set_side_open(false);
+                }
+            }
         }
         if close {
             self.unwatch_all();
@@ -1277,15 +1592,20 @@ impl App {
                 }
                 let tip = tr("Ouvrir dans une fenêtre à part, à poser sur l'écran de ton choix");
                 detach = icons::button(ui, icons::OPEN, tip).clicked();
-                let float = self.settings.stage_float;
-                let tip = if float {
-                    tr("Remettre au centre")
-                } else {
-                    tr("Fenêtre flottante, par-dessus le lobby")
-                };
-                if icons::button_with(ui, icons::FLOATING, tip, 30.0, None, float).clicked() {
-                    self.settings.stage_float = !float;
-                    self.settings.save();
+                for (place, icon, tip) in [
+                    (
+                        Place::Float,
+                        icons::FLOATING,
+                        tr("Fenêtre flottante, par-dessus le lobby"),
+                    ),
+                    (Place::Center, icons::TV, tr("Afficher en grand, au centre")),
+                    (Place::Scene, icons::FIRE, tr("Sur l'écran du lobby")),
+                ] {
+                    let on = self.settings.stage_place == place;
+                    if icons::button_with(ui, icon, tip, 30.0, None, on).clicked() && !on {
+                        self.settings.stage_place = place;
+                        self.settings.save();
+                    }
                 }
             });
         });
@@ -1327,26 +1647,11 @@ impl App {
         let weights: Vec<f32> = shown.iter().map(weight).collect();
         let rects = tile_rects(layout, area, &weights, self.stage.focus_split, gap);
 
-        let mut close = None;
-        let mut swap = None;
-        let mut front = None;
-        let mut fullscreen = None;
+        let mut acts = Vec::new();
         for (i, (id, rect)) in shown.iter().zip(&rects).enumerate() {
             let name = names.get(id).cloned().unwrap_or_default();
             let side = layout == Layout::Focus && i > 0 && shown.len() > 1;
-            match self.stage_tile(ui, *rect, *id, &name, side) {
-                TileAct::None => {}
-                TileAct::Close => close = Some(*id),
-                TileAct::Solo => {
-                    self.stage.solo = match self.stage.solo {
-                        Some(_) => None,
-                        None => Some(*id),
-                    }
-                }
-                TileAct::Front => front = Some(*id),
-                TileAct::Dropped(other) => swap = Some((other, *id)),
-                TileAct::Fullscreen => fullscreen = Some(*id),
-            }
+            acts.push((*id, self.stage_tile(ui, *rect, *id, &name, side)));
         }
 
         // ---- Séparations réglables ----
@@ -1400,24 +1705,8 @@ impl App {
             }
         }
 
-        if let Some((a, b)) = swap {
-            let pos = |id| self.stage.order.iter().position(|x| *x == id);
-            if let (Some(i), Some(j)) = (pos(a), pos(b)) {
-                self.stage.order.swap(i, j);
-            }
-        }
-        if let Some(id) = front
-            && let Some(i) = self.stage.order.iter().position(|x| *x == id)
-        {
-            self.stage.order.swap(0, i);
-        }
-        if let Some(id) = close {
-            self.unwatch(id);
-        }
-        if let Some(id) = fullscreen {
-            self.stage.fullscreen = Some(id);
-            ui.ctx()
-                .send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+        for (id, act) in acts {
+            self.tile_act(ui.ctx(), id, act);
         }
         for id in watch_more {
             self.apply(super::Action::Watch(id));
@@ -1661,14 +1950,19 @@ impl App {
                     inner.center() + look.pan,
                     size * scale * look.zoom,
                 );
-                painter
-                    .with_clip_rect(rect.intersect(ui.clip_rect()))
-                    .image(
-                        tex.id(),
-                        img,
-                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                        Color32::WHITE,
+                // Seule la partie visible est peinte, et ses coins suivent
+                // l'arrondi du cadre : l'image n'en dépasse jamais.
+                let seen = img.intersect(inner);
+                if seen.is_positive() {
+                    let part = |p: egui::Pos2| ((p - img.min) / img.size()).to_pos2();
+                    let uv = egui::Rect::from_min_max(part(seen.min), part(seen.max));
+                    let gap = (seen.min - inner.min).max_elem();
+                    let round = (16.0 - gap).max(4.0) as u8;
+                    painter.add(
+                        egui::epaint::RectShape::filled(seen, round, Color32::WHITE)
+                            .with_texture(tex.id(), uv),
                     );
+                }
             }
             None => {
                 painter.text(
@@ -1698,7 +1992,7 @@ impl App {
             act = TileAct::Dropped(d.0);
         }
 
-        let hovered = ui.rect_contains_pointer(rect);
+        let hovered = ui.rect_contains_pointer(rect) || self.clips.menu == Some(id);
         let sounding = self
             .controls
             .share_sound
@@ -1771,6 +2065,20 @@ impl App {
             ui.interact(at, r.id.with("public"), egui::Sense::hover())
                 .on_hover_text(tf!("Regardé par : {}", audience.join(", ")));
         }
+        // En bas à gauche : le clip demandé.
+        if let Some(note) = self.clip_note(id).filter(|_| rect.width() >= 220.0) {
+            let job = icons::text_sized(icons::MOVIE, note, 14.0, Some(Color32::WHITE));
+            let galley = painter.layout_job(job);
+            let size = egui::vec2(galley.size().x + 24.0, 32.0);
+            let up = if hovered { 98.0 } else { 44.0 };
+            let at = rect.left_bottom() + egui::vec2(12.0, -up);
+            let at = egui::Rect::from_min_size(at, size);
+            painter.rect_filled(at, 16.0, theme::INK.gamma_multiply(0.92));
+            let pos = at.min + egui::vec2(12.0, (32.0 - galley.size().y) / 2.0);
+            painter.galley(pos, galley, Color32::WHITE);
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(500));
+        }
         // En bas à droite, au survol : les commandes d'un lecteur.
         if hovered && rect.width() >= 150.0 && rect.height() >= 90.0 {
             let muted = volume <= 0.0;
@@ -1778,8 +2086,10 @@ impl App {
             let sound = !is_camera(id);
             let wide = sound && rect.width() >= 380.0;
             let zoom = Some(look.zoom).filter(|z| *z > 1.0);
-            let width: f32 = if sound { 130.0 } else { 92.0 }
-                + if wide { 194.0 } else { 0.0 }
+            let clip = sound && rect.width() >= if several { 294.0 } else { 232.0 };
+            let width: f32 = if sound { 165.0 } else { 92.0 }
+                + if clip { 51.0 } else { 0.0 }
+                + if wide { 148.0 } else { 0.0 }
                 + if several { 62.0 } else { 0.0 }
                 + if zoom.is_some() { 68.0 } else { 0.0 }
                 + if self.stage.fullscreen == Some(id) {
@@ -1841,6 +2151,26 @@ impl App {
                 },
             ) {
                 act = TileAct::Fullscreen;
+            }
+            // Garder les derniers instants dans une vidéo.
+            if clip {
+                let tip = tf!(
+                    "Clip : garder les {} dernières secondes (clic droit : durée)",
+                    self.settings.clip_seconds
+                );
+                let b = egui::Button::new(glyph(icons::MOVIE))
+                    .corner_radius(18)
+                    .min_size(egui::Vec2::splat(36.0));
+                let b = tinted(ui, true, Color32::TRANSPARENT, b).on_hover_text(tip);
+                if b.clicked() {
+                    self.make_clip(id);
+                }
+                let menu = b.context_menu(|ui| self.clip_menu(ui)).is_some();
+                if menu {
+                    self.clips.menu = Some(id);
+                } else if self.clips.menu == Some(id) {
+                    self.clips.menu = None;
+                }
             }
             // Halo du plein écran.
             if full {

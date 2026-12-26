@@ -186,6 +186,7 @@ pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), Str
             | ClientMsg::FindMessage { .. }
             | ClientMsg::SetProfile { .. }
             | ClientMsg::CanH264(_)
+            | ClientMsg::KeepPrivate { .. }
     ) {
         server.touch(id);
     }
@@ -341,9 +342,17 @@ pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), Str
         ),
         ClientMsg::SetTwitch(channel) => server.set_twitch(id, &channel),
         ClientMsg::SetShape(shape) => server.set_shape(id, shape),
+        ClientMsg::SetSkin(skin) => server.set_skin(id, skin),
+        ClientMsg::SetReceipt { body, signature } => server.set_receipt(id, body, signature),
         ClientMsg::SetPlace { channel, place } => server.set_place(id, channel, place),
+        ClientMsg::KeepPrivate {
+            client,
+            days,
+            forget,
+        } => server.keep_private(id, client, days, forget),
         ClientMsg::ShareVoices(on) => server.set_share_voices(id, on),
         ClientMsg::SetAfk { minutes, channel } => server.set_afk(id, minutes, channel),
+        ClientMsg::SetIdleKick(minutes) => server.set_idle_kick(id, minutes),
         // `touch` a déjà noté l'activité.
         ClientMsg::Active => Ok(()),
         ClientMsg::GetSettings => server.get_settings(id),

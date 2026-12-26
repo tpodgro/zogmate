@@ -471,6 +471,10 @@ impl App {
                     account::export_file(&path, &self.account.password, &b)
                         .map_err(|e| format!("{e:#}"))
                 });
+                if result.is_ok() {
+                    self.settings.backed_up = true;
+                    self.settings.save();
+                }
                 self.account.message = Some(match result {
                     Ok(()) => (
                         tr("Compte exporté. Garde ce fichier et son mot de passe en lieu sûr.")

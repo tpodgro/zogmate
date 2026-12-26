@@ -4,31 +4,57 @@
 #   tar xzf zogmate-web-linux-x86_64.tar.gz && cd zogmate-web-*
 #   sudo ./install-web.sh zogmate.exemple.org
 #
+# Ou avec un nom pour le site et un pour le client web, et une ancienne adresse
+# à faire suivre :
+#   sudo ./install-web.sh exemple.org --app app.exemple.org --ancien vocal.exemple.org
+#
 # La passerelle sert le site et le client web (https://domaine/app/), et relie
 # les navigateurs à n'importe quel serveur Zogmate. Elle écoute en local ; le
 # certificat HTTPS est fourni par Caddy (installé par ce script si les ports
 # 80 et 443 sont libres) ou par le serveur web déjà en place.
 #
-# Le script est relançable : il met à jour le binaire et le site.
+# Le script est relançable : il met à jour le binaire et le site. Il retient les
+# noms de domaine : « sudo ./install-web.sh » suffit pour une mise à jour.
 set -eu
 
-DOMAIN="${1:-}"
 PORT="${ZOGMATE_WEB_PORT:-8787}"
 SITE=/var/lib/zogmate-web/site
 BIN=/usr/local/bin/zogmate-web
+NOMS=/var/lib/zogmate-web/domaines
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 if [ "$(id -u)" -ne 0 ]; then
     echo "Lancez ce script avec sudo : sudo ./install-web.sh votre.domaine" >&2
     exit 1
 fi
-if [ -z "$DOMAIN" ]; then
-    echo "Indiquez le nom de domaine : sudo ./install-web.sh zogmate.exemple.org" >&2
+usage() {
+    echo "Usage : sudo ./install-web.sh DOMAINE [--app DOMAINE_DU_CLIENT_WEB] [--ancien ANCIEN_DOMAINE]" >&2
     exit 1
+}
+DOMAIN="" APP="" OLD=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --app) [ $# -ge 2 ] || usage; APP="$2"; shift 2 ;;
+        --ancien) [ $# -ge 2 ] || usage; OLD="$2"; shift 2 ;;
+        -*) usage ;;
+        *) [ -z "$DOMAIN" ] || usage; DOMAIN="$1"; shift ;;
+    esac
+done
+# Sans options, une mise à jour garde les noms de la fois précédente.
+if [ -z "$APP$OLD" ] && [ -f "$NOMS" ]; then
+    read -r SITE_AVANT APP_AVANT OLD_AVANT < "$NOMS" || true
+    case "$DOMAIN" in
+        ""|"$SITE_AVANT"|"$APP_AVANT"|"$OLD_AVANT")
+            DOMAIN="$SITE_AVANT" APP="$APP_AVANT" OLD="$OLD_AVANT" ;;
+    esac
 fi
-case "$DOMAIN" in
-    *[!A-Za-z0-9.-]*) echo "Nom de domaine invalide : $DOMAIN" >&2; exit 1 ;;
-esac
+[ -n "$DOMAIN" ] || usage
+if [ -n "$OLD" ] && [ -z "$APP" ]; then usage; fi
+for nom in "$DOMAIN" "$APP" "$OLD"; do
+    case "$nom" in
+        *[!A-Za-z0-9.-]*) echo "Nom de domaine invalide : $nom" >&2; exit 1 ;;
+    esac
+done
 if [ ! -f "$HERE/zogmate-web" ] || [ ! -f "$HERE/site/index.html" ]; then
     echo "Fichiers zogmate-web et site/ introuvables à côté du script." >&2
     exit 1
@@ -51,6 +77,26 @@ mv "$SITE.nouveau" "$SITE"
 rm -rf "$SITE.ancien"
 install -m 755 "$HERE/zogmate-web" "$BIN"
 
+if [ -n "$APP" ]; then
+    echo "$DOMAIN $APP $OLD" > "$NOMS"
+else
+    rm -f "$NOMS"
+fi
+
+# L'ancienne adresse ne renvoie vers les nouvelles que si elles répondent.
+repond() { curl -fsS -m 10 "https://$1/healthz" 2>/dev/null | grep -qx ok; }
+OPTIONS="" ATTENTE=""
+if [ -n "$APP" ]; then
+    OPTIONS=" --domain $DOMAIN --app-domain $APP"
+    if [ -n "$OLD" ]; then
+        if repond "$DOMAIN" && repond "$APP"; then
+            OPTIONS="$OPTIONS --old-domain $OLD"
+        else
+            ATTENTE=1
+        fi
+    fi
+fi
+
 cat > /etc/systemd/system/zogmate-web.service <<UNIT
 [Unit]
 Description=Site et passerelle web de Zogmate
@@ -60,7 +106,7 @@ Wants=network-online.target
 [Service]
 User=zogmate-web
 Group=zogmate-web
-ExecStart=$BIN --bind 127.0.0.1:$PORT --site $SITE
+ExecStart=$BIN --bind 127.0.0.1:$PORT --site $SITE$OPTIONS
 Restart=on-failure
 RestartSec=3
 
@@ -85,16 +131,24 @@ systemctl daemon-reload
 systemctl enable zogmate-web >/dev/null 2>&1
 systemctl restart zogmate-web
 
-CADDY_BLOCK="$DOMAIN {
+CADDY_NAMES="$DOMAIN" NGINX_NAMES="$DOMAIN"
+if [ -n "$APP" ]; then
+    CADDY_NAMES="$DOMAIN, www.$DOMAIN, $APP"
+    NGINX_NAMES="$DOMAIN www.$DOMAIN $APP"
+fi
+
+CADDY_BLOCK="$CADDY_NAMES {
     encode zstd gzip
     reverse_proxy 127.0.0.1:$PORT
 }"
 
 NGINX_BLOCK="server {
-    listen 443 ssl http2;
-    server_name $DOMAIN;
-    # ssl_certificate et ssl_certificate_key : ceux de votre domaine
-    # (par exemple avec : certbot --nginx -d $DOMAIN)
+    listen 80;
+    server_name $NGINX_NAMES;
+    # Le certificat HTTPS s'ajoute ensuite tout seul :
+    # certbot --nginx$(for n in $NGINX_NAMES; do printf ' -d %s' "$n"; done)
+    # Ces adresses contiennent le nom du serveur rejoint et un jeton.
+    access_log off;
     client_max_body_size 0;
     location / {
         proxy_pass http://127.0.0.1:$PORT;
@@ -132,7 +186,7 @@ if [ -d /etc/nginx ]; then
 fi
 
 if command -v caddy >/dev/null 2>&1 && [ -f /etc/caddy/Caddyfile ]; then
-    if grep -q "^$DOMAIN" /etc/caddy/Caddyfile; then
+    if grep -qF "$CADDY_NAMES {" /etc/caddy/Caddyfile; then
         echo "Caddy connaît déjà $DOMAIN : rien à changer."
     else
         printf '\n%s\n' "$CADDY_BLOCK" >> /etc/caddy/Caddyfile
@@ -164,8 +218,17 @@ if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: a
 fi
 
 echo
-echo "  Le domaine $DOMAIN doit pointer (enregistrement DNS A) vers ce VPS."
+if [ -n "$ATTENTE" ]; then
+    echo "  À FAIRE : https://$DOMAIN/ ou https://$APP/ ne répond pas encore. $OLD marche"
+    echo "  comme avant. Une fois le certificat en place, relancez : sudo ./install-web.sh"
+    echo
+fi
+echo "  À faire pointer (enregistrement DNS A) vers ce VPS : $NGINX_NAMES"
 echo "  Site        : https://$DOMAIN/"
-echo "  Client web  : https://$DOMAIN/app/"
+if [ -n "$APP" ]; then
+    echo "  Client web  : https://$APP/"
+else
+    echo "  Client web  : https://$DOMAIN/app/"
+fi
 echo "  Journal     : journalctl -u zogmate-web -f"
 echo "  Mise à jour : relancez ce script avec la nouvelle archive."

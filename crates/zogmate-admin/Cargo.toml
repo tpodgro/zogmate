@@ -1,0 +1,29 @@
+[package]
+name = "zogmate-admin"
+description = "Panel d'administration de Zogmate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "zogmate_admin"
+path = "src/lib.rs"
+
+[[bin]]
+name = "zogmate-admin"
+path = "src/main.rs"
+
+[dependencies]
+zogmate-proto.workspace = true
+zogmate-registre = { path = "../zogmate-registre" }
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+qrcode = { version = "0.14", default-features = false }
+ring = "0.17"
+serde_json = "1.0.157"
