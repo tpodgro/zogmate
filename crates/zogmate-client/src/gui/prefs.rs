@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 use zogmate_client::audio::{self, TransmitMode};
 use zogmate_client::sounds::Sound;
 use zogmate_proto::ClientMsg;
-use zogmate_server::voices::{self, VOICES};
+use zogmate_server::voices;
 
 pub const LOOK: usize = 0;
 const NOTICES: usize = 1;
@@ -394,13 +394,13 @@ impl App {
                     let hint = tr("Dit un exemple quand tu en choisis une");
                     changed.any |= form::row(ui, tr("Quelle voix"), hint, 180.0, |ui| {
                         let english = i18n::lang() == i18n::Lang::En;
-                        let now = &VOICES[voices::index(&s.sound_speaker, english)];
+                        let now = voices::chosen(&s.sound_speaker, english);
                         let mut moved = false;
                         egui::ComboBox::from_id_salt("annonces")
                             .width(160.0)
                             .selected_text(now.name)
                             .show_ui(ui, |ui| {
-                                for v in &VOICES {
+                                for v in voices::speaking(english) {
                                     if ui.selectable_label(v.id == now.id, v.name).clicked() {
                                         s.sound_speaker = v.id.into();
                                         moved = true;

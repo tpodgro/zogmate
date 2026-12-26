@@ -10,6 +10,11 @@ fait plusieurs prises, une reconnaissance vocale les écoute, et la meilleure va
 dans assets/voix/<voix>-<langue>.mp3. Une phrase toutes les SLOT secondes, dans
 l'ordre de PHRASES : le même que dans `voices.rs` et `app.js`.
 
+Chaque voix parle seulement sa langue maternelle. Certaines sont dans Pocket TTS,
+les autres partent d'un enregistrement du catalogue de Kyutai : il faut alors
+avoir accepté les conditions de https://huggingface.co/kyutai/pocket-tts et être
+connecté à Hugging Face.
+
 N'utiliser que des voix dont la licence permet la distribution : ni Cosette ni
 Jean (usage non commercial). Une voix ajoutée ici s'ajoute aussi à `voices.rs`,
 à `VOICES` dans `app.js`, et au README.
@@ -18,7 +23,28 @@ import os, re, subprocess, sys, unicodedata
 from pathlib import Path
 
 SLOT, TAKES = 2.0, 12
-VOICES = ["estelle", "anna", "vera", "paul", "stuart_bell", "peter_yearsley"]
+CATALOGUE = "hf://kyutai/tts-voices/"
+VOICES = {
+    "estelle": ("fr", "estelle"),
+    "camille": ("fr", CATALOGUE + "cml-tts/fr/12080_11650_000047-0001_enhanced.wav"),
+    "louise": ("fr", CATALOGUE + "cml-tts/fr/1591_1028_000108-0004_enhanced.wav"),
+    "manon": ("fr", CATALOGUE + "cml-tts/fr/2154_2576_000020-0003_enhanced.wav"),
+    "juliette": ("fr", CATALOGUE + "cml-tts/fr/577_394_000070-0001_enhanced.wav"),
+    "sacha": ("fr", CATALOGUE + "cml-tts/fr/928_486_000075-0001_enhanced.wav"),
+    "charlie": ("fr", CATALOGUE + "cml-tts/fr/8128_7016_000047-0002_enhanced.wav"),
+    "anna": ("en", "anna"),
+    "vera": ("en", "vera"),
+    "paul": ("en", "paul"),
+    "stuart_bell": ("en", "stuart_bell"),
+    "peter_yearsley": ("en", "peter_yearsley"),
+    "alba": ("en", "alba"),
+    "eponine": ("en", "eponine"),
+    "fantine": ("en", "fantine"),
+    "jane": ("en", "jane"),
+    "george": ("en", "george"),
+    "michael": ("en", "michael"),
+    "alex": ("en", CATALOGUE + "unmute-prod-website/developer-1.mp3"),
+}
 PHRASES = {
     "fr": ["Connecté.", "Déconnecté.", "Quelqu'un arrive.", "Quelqu'un est parti.", "Canal changé.",
            "Micro coupé.", "Micro activé.", "Son coupé.", "Son activé.", "Partage d'écran."],
@@ -33,9 +59,10 @@ def say(work, voices):
     import soundfile, torch
     from pocket_tts import TTSModel
     for lang, phrases in PHRASES.items():
-        model = TTSModel.load_model(language=MODELS[lang])
-        for voice in voices:
-            state = model.get_state_for_audio_prompt(voice)
+        mine = [v for v in voices if VOICES[v][0] == lang]
+        model = TTSModel.load_model(language=MODELS[lang]) if mine else None
+        for voice in mine:
+            state = model.get_state_for_audio_prompt(VOICES[voice][1])
             for n, text in enumerate(phrases):
                 for take in range(TAKES):
                     path = work / lang / voice / f"{n}_{take}.wav"
@@ -80,8 +107,8 @@ def choose(work, voices):
     model = WhisperModel("large-v3")
     OUT.mkdir(parents=True, exist_ok=True)
     for voice in voices:
-        for lang, phrases in PHRASES.items():
-            track = None
+        for lang in [VOICES[voice][0]]:
+            phrases, track = PHRASES[lang], None
             for n, text in enumerate(phrases):
                 good = []
                 for path in sorted((work / lang / voice).glob(f"{n}_*.wav")):
@@ -111,4 +138,4 @@ def choose(work, voices):
 
 if len(sys.argv) < 3 or sys.argv[1] not in ("dire", "choisir"):
     sys.exit(__doc__)
-(say if sys.argv[1] == "dire" else choose)(Path(sys.argv[2]), sys.argv[3:] or VOICES)
+(say if sys.argv[1] == "dire" else choose)(Path(sys.argv[2]), sys.argv[3:] or list(VOICES))

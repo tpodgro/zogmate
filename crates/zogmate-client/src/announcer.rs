@@ -10,11 +10,10 @@ use symphonia::core::audio::SampleBuffer;
 use symphonia::core::formats::FormatOptions;
 use symphonia::core::io::MediaSourceStream;
 use zogmate_proto::SAMPLE_RATE;
-use zogmate_server::voices::{self, PHRASES, SLOT, VOICES};
+use zogmate_server::voices::{self, PHRASES, SLOT, Voice};
 
 pub struct Announcer {
-    voice: usize,
-    english: bool,
+    voice: &'static Voice,
     phrases: Vec<Arc<[f32]>>,
     /// Fin de la phrase en cours : une seule à la fois.
     until: Option<Instant>,
@@ -22,16 +21,15 @@ pub struct Announcer {
 
 impl Announcer {
     pub fn load(voice: &str, english: bool) -> Option<Self> {
-        let voice = voices::index(voice, english);
-        let Some(all) = decode(VOICES[voice].recording(english)) else {
-            tracing::warn!("voix illisible : {}", VOICES[voice].id);
+        let voice = voices::chosen(voice, english);
+        let Some(all) = decode(voice.recording) else {
+            tracing::warn!("voix illisible : {}", voice.id);
             return None;
         };
         let slot = SLOT * SAMPLE_RATE as usize;
         let phrases = all.chunks(slot).take(PHRASES).map(trim).collect();
         Some(Self {
             voice,
-            english,
             phrases,
             until: None,
         })
@@ -39,7 +37,7 @@ impl Announcer {
 
     /// Est-ce déjà la voix demandée ?
     pub fn is(&self, voice: &str, english: bool) -> bool {
-        self.english == english && self.voice == voices::index(voice, english)
+        self.voice.id == voices::chosen(voice, english).id
     }
 
     /// La phrase de cet évènement, s'il en a une et que la voix est libre.
@@ -98,17 +96,15 @@ mod tests {
     /// Chaque voix dit chaque phrase, entière et à un volume raisonnable.
     #[test]
     fn every_voice_says_every_phrase() {
-        for v in &VOICES {
-            for english in [false, true] {
-                let a = Announcer::load(v.id, english).expect(v.id);
-                assert!(a.is(v.id, english) && !a.is(v.id, !english));
-                assert_eq!(a.phrases.len(), PHRASES);
-                for (n, p) in a.phrases.iter().enumerate() {
-                    let secs = p.len() as f32 / SAMPLE_RATE as f32;
-                    assert!((0.3..1.9).contains(&secs), "{} {n} dure {secs} s", v.id);
-                    let peak = p.iter().fold(0f32, |m, v| m.max(v.abs()));
-                    assert!((0.15..0.9).contains(&peak), "{} {n} crête {peak}", v.id);
-                }
+        for v in &voices::VOICES {
+            let a = Announcer::load(v.id, v.english).expect(v.id);
+            assert!(a.is(v.id, v.english) && !a.is(v.id, !v.english));
+            assert_eq!(a.phrases.len(), PHRASES);
+            for (n, p) in a.phrases.iter().enumerate() {
+                let secs = p.len() as f32 / SAMPLE_RATE as f32;
+                assert!((0.3..1.9).contains(&secs), "{} {n} dure {secs} s", v.id);
+                let peak = p.iter().fold(0f32, |m, v| m.max(v.abs()));
+                assert!((0.15..0.9).contains(&peak), "{} {n} crête {peak}", v.id);
             }
         }
     }

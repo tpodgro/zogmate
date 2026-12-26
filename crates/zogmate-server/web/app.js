@@ -402,15 +402,18 @@ const TIMBRES = {
 // par voix et par langue, une phrase toutes les VOICE_SLOT secondes, dans cet
 // ordre (`voices.rs`, `tools/gen-voix.py`).
 const PHRASES = ['connect', 'disconnect', 'join', 'leave', 'moved', 'mute', 'unmute', 'deafen', 'undeafen', 'share'], VOICE_SLOT = 2;
-const VOICES = [['estelle', 'Estelle'], ['anna', 'Anna'], ['vera', 'Vera'], ['paul', 'Paul'], ['stuart_bell', 'Stuart'], ['peter_yearsley', 'Peter']];
-// Sans choix : la voix qui parle sa langue maternelle.
-const announcer = () => (VOICES.some(([id]) => id === S.settings.soundSpeaker) ? S.settings.soundSpeaker : LANG === 'fr' ? 'estelle' : 'anna');
+// Chaque voix ne parle que sa langue maternelle. Sans choix : la première.
+const VOICES = {
+  fr: [['estelle', 'Estelle'], ['camille', 'Camille'], ['louise', 'Louise'], ['manon', 'Manon'], ['juliette', 'Juliette'], ['sacha', 'Sacha'], ['charlie', 'Charlie']],
+  en: [['anna', 'Anna'], ['vera', 'Vera'], ['paul', 'Paul'], ['stuart_bell', 'Stuart'], ['peter_yearsley', 'Peter'], ['alex', 'Alex'], ['alba', 'Alba'], ['eponine', 'Éponine'], ['fantine', 'Fantine'], ['jane', 'Jane'], ['george', 'George'], ['michael', 'Michael']],
+}[LANG];
+const announcer = () => (VOICES.find(([id]) => id === S.settings.soundSpeaker) || VOICES[0])[0];
 const recordings = {}; // voix -> enregistrement, ou sa promesse tant qu'il charge
 let speaking = 0; // fin de la phrase en cours, à l'heure du son
 function loadVoice() {
   const id = announcer();
   if (!audio || !S.settings.sounds || !S.settings.soundVoice) return null;
-  recordings[id] ||= fetch(`voix/${id}-${LANG === 'fr' ? 'fr' : 'en'}.mp3`)
+  recordings[id] ||= fetch(`voix/${id}-${LANG}.mp3`)
     .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.status)))).then((b) => audio.decodeAudioData(b))
     .then((b) => (recordings[id] = b)).catch((e) => { log('voix :', e); delete recordings[id]; });
   return recordings[id];
