@@ -80,13 +80,13 @@ button { font: inherit; }
 
 /* Accueil : la nuit d'un feu de camp. Le texte à gauche ; à droite, la vraie
    fenêtre, et la bande assise devant. */
-.hero { position: relative; overflow: hidden; display: grid; align-items: center; min-height: min(100svh, 960px); padding: 100px 0 56px; background: radial-gradient(64% 74% at 68% 100%, #ff6a35 0, #d8431fcc 26%, #8a2a1880 55%, #8a2a1800 100%), linear-gradient(#141518, #2a1416 52%, #64231a); }
-.hero > .hero-tete { position: relative; z-index: 1; width: min(1560px, 100% - 48px); display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); gap: 24px; align-items: center; }
+.hero { position: relative; overflow: hidden; display: grid; align-items: center; min-height: min(100svh, 960px); padding: 100px 0 60px; background: radial-gradient(64% 74% at 68% 100%, #ff6a35 0, #d8431fcc 26%, #8a2a1880 55%, #8a2a1800 100%), linear-gradient(#141518, #2a1416 52%, #64231a); }
+.hero > .hero-tete { position: relative; z-index: 1; width: min(1560px, 100% - 48px); display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); gap: 24px; align-self: stretch; align-items: center; }
 /* Les étincelles : deux semis de points qui montent sans fin. */
 .hero::before, .hero::after { content: ""; position: absolute; inset: 0 0 -840px; background: url(img/etincelles.svg); opacity: .85; animation: monter 46s linear infinite; }
 .hero::after { background-position: 610px 380px; opacity: .45; animation-duration: 74s; }
 @keyframes monter { to { transform: translateY(-840px); } }
-.sol { position: absolute; left: -10%; right: -10%; bottom: -260px; height: 400px; border-radius: 50%; background: var(--encre); }
+.sol { position: absolute; left: -35%; right: -35%; bottom: -304px; height: 400px; border-radius: 50%; background: var(--encre); }
 .hero h1 { font-size: clamp(46px, 6.1vw, 104px); line-height: .98; letter-spacing: -.025em; }
 .hero-agir { margin-top: 26px; max-width: 34em; }
 .lead { margin: 0; color: #fff; text-wrap: pretty; font-size: clamp(18px, 1.4vw, 22px); }
@@ -95,7 +95,7 @@ button { font: inherit; }
 .hero .btn.gros { padding-inline: 26px; }
 .hero .btn.neutre { background: #f4f4f6; color: #141518; font-weight: 700; }
 .hero .btn.neutre:hover { background: #fff; }
-.scene { position: relative; aspect-ratio: 5 / 4; }
+.scene { position: relative; align-self: end; aspect-ratio: 5 / 4; }
 .ecran { position: absolute; left: 7%; top: 24%; width: 86%; border-radius: 1.4vw; box-shadow: 0 0 0 6px #0b0b0d, 0 40px 90px #0009; }
 .bande { position: absolute; inset: 0; width: 100%; height: 100%; }
 canvas.bande { opacity: 0; }
@@ -262,6 +262,7 @@ footer .wrap { width: min(1560px, 100% - 48px); }
   .hero > .hero-tete { grid-template-columns: minmax(0, 1fr); justify-items: center; text-align: center; }
   .hero .cta { justify-content: center; }
   .scene { width: min(100%, 820px); }
+  .sol { height: 180px; bottom: -88px; }
 }
 @media (max-width: 900px) {
   .rangs article, .mot, .linux, .dl-wrap { grid-template-columns: minmax(0, 1fr); }
