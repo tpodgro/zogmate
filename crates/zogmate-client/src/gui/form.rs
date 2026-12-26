@@ -826,23 +826,82 @@ pub fn row_from<R>(
     control(&mut ui)
 }
 
-/// Un interrupteur. Toute la ligne qui le porte répond au clic : voir [`toggle`].
+/// Un interrupteur : une petite flamme qui dort à gauche, les yeux fermés, et se
+/// réveille à droite. Toute la ligne qui le porte répond au clic : voir [`toggle`].
 pub fn switch(ui: &mut egui::Ui, on: bool) {
     let p = pal();
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(48.0, 28.0), egui::Sense::hover());
-    let id = ui.id().with("interrupteur");
-    let t = ui.ctx().animate_bool_responsive(id, on);
-    let mut fill = theme::mix(theme::mix(p.hover, p.strong, 0.1), p.strong, t);
-    let mut knob = theme::mix(Color32::WHITE, p.chat, t);
-    if !ui.is_enabled() {
-        fill = theme::mix(fill, p.chat, 0.55);
-        knob = theme::mix(knob, p.chat, 0.5);
-    }
-    ui.painter().rect_filled(rect, rect.height() / 2.0, fill);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(52.0, 30.0), egui::Sense::hover());
+    let t = ui
+        .ctx()
+        .animate_bool_responsive(ui.id().with("interrupteur"), on);
+    let faded = |c: Color32| match ui.is_enabled() {
+        true => c,
+        false => theme::mix(c, p.chat, 0.55),
+    };
+    let rest = theme::mix(p.hover, p.strong, 0.06);
+    let awake = theme::mix(p.chat, theme::ORANGE, 0.38);
     let r = rect.height() / 2.0;
+    let painter = ui.painter();
+    painter.rect_filled(rect, r, faded(theme::mix(rest, awake, t)));
     let x = egui::lerp(rect.left() + r..=rect.right() - r, t);
+    let at = egui::pos2(x, rect.center().y);
+    // La lueur qu'elle répand une fois réveillée.
+    let glow = theme::ORANGE.gamma_multiply(0.28 * t);
+    painter.circle_filled(at, r, faded(glow));
+    let asleep = theme::mix(p.dim, p.strong, 0.25);
+    let body = theme::mix(asleep, theme::ORANGE, t);
+    painter.circle_filled(at, r - 3.5, faded(body));
+    // Un trait quand elle dort, un œil rond quand elle veille.
+    let ink = if t > 0.5 || p.dark {
+        theme::INK
+    } else {
+        p.chat
+    };
+    let size = egui::vec2(egui::lerp(4.6..=3.4, t), egui::lerp(1.6..=6.4, t));
+    for side in [-1.0, 1.0] {
+        let eye = at + egui::vec2(side * 3.6, egui::lerp(1.5..=-0.5, t));
+        let eye = egui::Rect::from_center_size(eye, size);
+        painter.rect_filled(eye, size.min_elem() / 2.0, faded(ink));
+    }
+}
+
+/// Un choix parmi d'autres, en pastille. Vrai au clic.
+pub fn pill(ui: &mut egui::Ui, label: &str, on: bool) -> bool {
+    let p = pal();
+    let font = theme::bold_font(13.5);
+    let galley = (ui.painter()).layout_no_wrap(label.to_string(), font, p.text);
+    let size = egui::vec2(galley.size().x + 24.0, 34.0);
+    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+    r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, label));
+    let fill = match (on, r.hovered() || r.has_focus()) {
+        (true, _) => theme::firm(),
+        (false, true) => p.hover,
+        (false, false) => p.raised,
+    };
+    ui.painter().rect_filled(rect, 17.0, fill);
+    let ink = if on { p.strong } else { p.text };
+    let at = rect.center() - galley.size() / 2.0;
     ui.painter()
-        .circle_filled(egui::pos2(x, rect.center().y), r - 3.0, knob);
+        .galley_with_override_text_color(at, galley, ink);
+    r.clicked() && !on
+}
+
+/// Une action en tuile : l'icône au-dessus de son nom. Vrai au clic.
+pub fn tile(ui: &mut egui::Ui, icon: &str, label: &str, width: f32) -> bool {
+    let p = pal();
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 74.0), egui::Sense::click());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    let hot = r.hovered() || r.has_focus();
+    let fill = if hot { p.hover } else { p.raised };
+    ui.painter().rect_filled(rect, 14.0, fill);
+    let ink = if hot { p.accent } else { p.text };
+    let at = rect.center_top() + egui::vec2(0.0, 27.0);
+    icons::paint(ui.painter(), icon, at, 23.0, ink);
+    let font = theme::bold_font(13.0);
+    let galley = (ui.painter()).layout_no_wrap(label.to_string(), font, p.strong);
+    let at = egui::pos2(rect.center().x - galley.size().x / 2.0, rect.top() + 46.0);
+    ui.painter().galley(at, galley, p.strong);
+    r.clicked()
 }
 
 /// Une ligne à interrupteur. Renvoie vrai si elle vient de changer.
@@ -860,7 +919,7 @@ pub fn toggle_from(
 ) -> bool {
     let top = ui.cursor().top();
     let left = ui.max_rect().x_range();
-    row_from(ui, icon, tint, label, hint, 48.0, |ui| switch(ui, *on));
+    row_from(ui, icon, tint, label, hint, 52.0, |ui| switch(ui, *on));
     let rect = egui::Rect::from_x_y_ranges(left, top..=ui.min_rect().bottom());
     let sense = if ui.is_enabled() {
         egui::Sense::click()

@@ -102,7 +102,7 @@ const S = {
   profiles: new Map(), presence: new Map(), abouts: new Map(), rules: '', social: false,
   // Qui regarde chaque partage d'écran.
   viewers: new Map(),
-  customRoles: [], roleKeys: new Map(), channelRules: new Map(), afk: { minutes: 0, channel: null },
+  customRoles: [], roleKeys: new Map(), channelRules: new Map(), afk: { minutes: 0, channel: null }, idleKick: null,
   profile: Object.assign({ set: false, avatar: '', data: '', about: '' }, store.get('profile', {})),
   // Droits par rôle, accès de chaque canal, personnes rendues muettes, équipe.
   rights: new Map(), access: new Map(), muzzled: new Set(), staff: null,
@@ -512,6 +512,7 @@ const RETRY_DELAYS = [1000, 2000, 4000, 8000, 15000, 30000], RETRY_FOR = 15 * 60
 function lost() {
   S.ws = null; S.canShare = false;
   if (share) share.live = false;
+  missedShare();
   if ($('app').hidden || !S.login) return leave(tr('Connexion au serveur perdue.'));
   const me = S.clients.get(S.me);
   const channel = me && S.channels.get(me.channel);
@@ -539,7 +540,7 @@ function leave(reason) {
   if (S.resume) { clearTimeout(S.resume.timer); S.resume = null; }
   if (S.ws) { try { S.ws.close(); } catch { /* déjà fermé */ } }
   S.ws = null; S.canShare = false;
-  stopShare(); stopMic();
+  stopShare(); stopMic(); missed = null;
   for (const id of [...peers.keys()]) dropPeer(id);
   closeViewer();
   closeMenu(); closeCard();
@@ -548,6 +549,7 @@ function leave(reason) {
   setNav(true); S.peopleOver = false; letSleep();
   $('modal').hidden = true;
   if ($('enlarged')) $('enlarged').remove();
+  Object.assign(check, { trouble: null, seen: true, hush: false, quiet: false }); renderCheck();
   const err = $('login-error');
   err.hidden = !reason;
   err.textContent = reason || '';
@@ -712,7 +714,7 @@ function onControl(m) {
       for (const [identity, skin] of v) { if (skin.length) S.skins.set(identity, String(skin)); else S.skins.delete(identity); }
       facesChanged(); break;
     case 'Receipts': readReceipts(v); break;
-    case 'Places': S.places = new Map(v); S.shapes ??= new Map(); break;
+    case 'Places': S.places = new Map(v); S.shapes ??= new Map(); if (S.sideScene) renderInfo(); break;
     case 'Twitch':
       if (!S.twitch) S.twitch = new Map();
       for (const l of v) { if (l.channel) S.twitch.set(l.identity, l.channel); else S.twitch.delete(l.identity); }
@@ -736,14 +738,15 @@ function onControl(m) {
     case 'Viewers': S.viewers.set(v.sharer, v.viewers); if (v.sharer === S.me) shareWatched(); renderAudience(); renderTree(); break;
     case 'ScreenEnded': if (S.watching === v.sharer) { closeViewer(); toast(tr("Tu n'as plus accès au canal de ce partage.")); } break;
     case 'Afk': S.afk = v; renderInfo(); break;
+    case 'IdleKick': S.idleKick = v; break;
     case 'WhisperTo': whisperReady(v.target || 0); break;
     case 'OpenChannels': S.openChannels = new Set(v.ids); renderTree(); break;
     case 'VoicedShares': {
       const first = !S.voiced, old = S.voiced || new Set();
       S.voiced = new Set(v);
-      if (first && S.settings.shareVoices) send({ ShareVoices: true });
+      if (first && carries()) send({ ShareVoices: true });
       for (const id of v) if (!old.has(id)) tellVoiced(S.clients.get(id));
-      applyVolumes(); break;
+      applyVolumes(); renderVoiceStatus(); break;
     }
     case 'Listening':
       if (v.channel) S.listening.set(v.client, v.channel); else S.listening.delete(v.client);
@@ -780,6 +783,7 @@ function onControl(m) {
     case 'ClientLeft': {
       keep.live.delete(v.id);
       const c = S.clients.get(v.id);
+      if (S.watching === v.id) missedShare();
       S.clients.delete(v.id);
       if (c) {
         if (c.channel === myChannel() && v.id !== S.me) { beep('leave'); sys(here(), tr`${c.nickname} est parti (${td(v.reason)})`); }
@@ -826,6 +830,7 @@ function onControl(m) {
       S.clients.set(v.id, v);
       if (!v.sharing) S.viewers.delete(v.id);
       else if (old && !old.sharing && S.voiced && S.voiced.has(v.id)) tellVoiced(v);
+      renderVoiceStatus();
       if (old && old.nickname !== v.nickname) {
         if (v.channel === myChannel()) sys(here(), tr`${old.nickname} s'appelle maintenant ${v.nickname}`);
         if (S.friends[v.identity]) noteFriend(v);
@@ -1045,7 +1050,7 @@ function onWelcome(v) {
   S.tag = ''; S.banner = null; S.editing = null; S.goto = 0;
   S.profiles = new Map(); S.presence = new Map(); S.abouts = new Map(); S.social = false; S.viewers = new Map(); S.rules = v.rules || ''; S.motd = v.motd || '';
   S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.staff = null;
-  S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.levels = new Map(); S.voiced = null; S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.afk = { minutes: 0, channel: null };
+  S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.levels = new Map(); S.voiced = null; S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.afk = { minutes: 0, channel: null }; S.idleKick = null;
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
   closeCard();
   S.friendRequests = []; S.sentRequests = new Set(); S.talking = new Set(); S.bans = null;
@@ -1954,10 +1959,10 @@ function personRow(name, sub, friend, online, identity = '') {
 function renderPeople() {
   // Au téléphone, membres et infos montent du bas ; ailleurs, ils prennent la
   // place du tchat dans le panneau de droite.
-  if (!phone()) S.sideInfo = S.panel === 'info';
-  const shown = phone() ? S.peopleOver : S.panel === 'members' || S.panel === 'info';
+  if (!phone()) { S.sideScene = S.panel === 'scene'; S.sideInfo = S.panel === 'info' || S.sideScene; }
+  const shown = phone() ? S.peopleOver : S.panel === 'members' || S.sideInfo;
   $('app').classList.toggle('no-panel', !S.panel);
-  $('app').classList.toggle('no-people', !shown);
+  $('app').classList.toggle('no-people', !shown); $('app').classList.toggle('scene-open', !!S.sideScene && shown);
   for (const [id, name] of PANELS) { const on = S.panel === name; $(id).classList.toggle('on', on); $(id).setAttribute('aria-pressed', on); }
   $('people-tabs').hidden = $('people-list').hidden = S.sideInfo;
   $('info').hidden = !S.sideInfo;
@@ -2158,8 +2163,8 @@ $('dock-chat').onclick = () => {
 $('dock-out').onclick = chooseRoute;
 $('dock-more').onclick = moreSheet;
 function openPeople(tab) {
-  S.sideInfo = tab === 'info';
-  if (tab !== 'info') S.peopleTab = tab;
+  S.sideScene = tab === 'scene'; S.sideInfo = tab === 'info' || S.sideScene;
+  if (!S.sideInfo) S.peopleTab = tab;
   S.peopleOver = true;
   renderPeople();
 }
@@ -3600,26 +3605,38 @@ function renderNext() {
 function buildMarksMenu(menu) {
   menu.className = 'menu marks-menu';
   menu.textContent = '';
-  const again = () => buildMarksMenu(menu);
-  const eye = el('button', S.next.sensitive ? 'checked' : ''); eye.type = 'button';
-  eye.title = tr("Le texte est chiffré, l'image ou la vidéo floutée, jusqu'à ce qu'on clique sur l'œil");
-  eye.append(icon('eye', 17), el('span', '', tr('Contenu sensible')));
-  eye.onclick = () => { setNext({ sensitive: !S.next.sensitive }); again(); };
-  const times = el('div', 'times');
-  for (const s of [0, ...LIFETIMES]) {
-    const b = el('button', S.next.lifetime === s ? 'on' : '', s ? human(s) : tr('Jamais')); b.type = 'button';
-    b.onclick = () => { setNext({ lifetime: s }); again(); };
+  addMarks(menu);
+}
+// Les réglages du prochain message, dans leur menu ou dans celui du « + ».
+function addMarks(menu) {
+  const line = el('label', 'marks-row'), text = el('span', 'grow'), sw = el('input', 'switch');
+  text.append(el('b', '', tr('Contenu sensible')), el('span', 'muted small', tr("Caché jusqu'à ce qu'on clique sur l'œil")));
+  sw.type = 'checkbox'; sw.checked = S.next.sensitive; sw.setAttribute('role', 'switch');
+  sw.onchange = () => setNext({ sensitive: sw.checked });
+  line.append(text, sw);
+  const times = el('div', 'pills'), own = el('div', 'own'); times.setAttribute('role', 'radiogroup'); times.setAttribute('aria-label', tr("S'efface après"));
+  let free = S.next.lifetime > 0 && !LIFETIMES.includes(S.next.lifetime);
+  const units = [86400, 3600, 60, 1], unit = el('select'), n = el('input');
+  for (const [s, name] of [[1, tr('secondes')], [60, tr('minutes')], [3600, tr('heures')], [86400, tr('jours')]]) { const o = el('option', '', name); o.value = s; unit.append(o); }
+  const start = free ? units.find((u) => S.next.lifetime % u === 0) : 60;
+  unit.value = start; unit.setAttribute('aria-label', tr('Unité'));
+  n.type = 'number'; n.min = 1; n.value = free ? S.next.lifetime / start : 30; n.setAttribute('aria-label', tr('Autre durée'));
+  const apply = () => { const s = Math.round(+n.value * +unit.value); if (s > 0) setNext({ lifetime: Math.min(s, MAX_LIFETIME) }); };
+  n.oninput = unit.onchange = apply;
+  n.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); apply(); closeMenu(); } };
+  own.append(n, unit);
+  const paint = () => {
+    for (const b of times.children) { const on = b.dataset.s ? !free && +b.dataset.s === S.next.lifetime : free; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); }
+    own.hidden = !free;
+  };
+  for (const s of [0, ...LIFETIMES, null]) {
+    const b = el('button', '', s === null ? tr('Autre') : s ? human(s) : tr('Jamais')); b.type = 'button'; b.setAttribute('role', 'radio');
+    if (s !== null) b.dataset.s = s;
+    b.onclick = (e) => { e.stopPropagation(); free = s === null; if (free) { apply(); n.focus(); } else setNext({ lifetime: s }); paint(); };
     times.append(b);
   }
-  const n = el('input'), unit = el('select'), own = el('div', 'own');
-  n.type = 'number'; n.min = 1; n.value = 30; n.setAttribute('aria-label', tr('Autre durée'));
-  for (const [s, name] of [[1, tr('secondes')], [60, tr('minutes')], [3600, tr('heures')], [86400, tr('jours')]]) { const o = el('option', '', name); o.value = s; unit.append(o); }
-  unit.value = 60; unit.setAttribute('aria-label', tr('Unité'));
-  const ok = el('button', '', 'OK'); ok.type = 'button';
-  ok.onclick = () => { const s = Math.round(+n.value * +unit.value); if (s > 0) { setNext({ lifetime: Math.min(s, MAX_LIFETIME) }); closeMenu(); } };
-  n.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); ok.onclick(); } };
-  own.append(n, unit, ok);
-  menu.append(eye, el('hr'), el('div', 'sub muted small', tr('Effacer le message après')), times, el('div', 'sub muted small', tr('Autre durée')), own);
+  paint();
+  menu.append(el('div', 'menu-head', tr('Ton prochain message')), line, el('div', 'marks-label', tr("S'efface après")), times, own);
 }
 $('btn-style').onclick = (ev) => openPicker(ev, buildStyleMenu);
 $('btn-marks').onclick = (ev) => openPicker(ev, buildMarksMenu);
@@ -3965,15 +3982,18 @@ $('btn-plus').onclick = (ev) => {
   const r = $('composer').getBoundingClientRect();
   const cards = S.tab[0] !== 'd' && mayHere(R.CARDS), upload = mayHere(R.UPLOAD);
   openMenu({ clientX: r.left, clientY: r.top }, (m) => {
-    if (upload) m.item(tr('Envoyer des fichiers'), () => $('file-input').click(), { icon: 'attach' });
-    if (cards) {
-      m.item(tr('Créer un sondage'), pollDialog, { icon: 'poll' });
-      m.item(tr('Créer un évènement'), eventDialog, { icon: 'event' });
-    }
-    if (!upload && !cards) m.item(tr("L'envoi de fichiers est désactivé ici"), () => {}, { disabled: true });
+    const tiles = el('div', 'tiles');
+    const tile = (glyph, label, fn) => {
+      const b = el('button'); b.type = 'button'; b.append(icon(glyph, 23), el('span', '', label));
+      b.onclick = (e) => { e.stopPropagation(); closeMenu(); fn(); };
+      tiles.append(b);
+    };
+    if (upload) tile('attach', tr('Fichiers'), () => $('file-input').click());
+    if (cards) { tile('poll', tr('Sondage'), pollDialog); tile('event', tr('Évènement'), eventDialog); }
+    if (tiles.children.length) m.node(tiles); else m.item(tr("L'envoi de fichiers est désactivé ici"), () => {}, { disabled: true });
     if ($('btn-style').offsetParent) return;
     m.item(tr('Mise en forme'), () => openPicker({ stopPropagation() {}, currentTarget: $('btn-plus') }, buildStyleMenu), { icon: 'style' });
-    m.item(tr('Message éphémère ou sensible'), () => openPicker({ stopPropagation() {}, currentTarget: $('btn-plus') }, buildMarksMenu), { icon: 'recent' });
+    addMarks($('menu'));
   });
   const menu = $('menu');
   menu.style.top = Math.max(8, r.top - menu.offsetHeight - 6) + 'px';
@@ -4301,9 +4321,10 @@ function peer(id) {
       const pcm = pcmOf(ad, sides);
       ad.close();
       if (!shared) S.levels.set(id, loudness(pcm));
+      clipHear(id, pcm, shared);
       play.port.postMessage(pcm, [pcm.buffer]);
     },
-    error: () => dropPeer(id),
+    error: (e) => { log('décodage audio :', e); dropPeer(id); },
   });
   p.dec.configure({ codec: 'opus', sampleRate: 48000, numberOfChannels: sides });
   peers.set(id, p);
@@ -4444,6 +4465,13 @@ function renderVoiceStatus() {
     line.append(icon('micOff', 16, 'gold'), el('span', 'grow', why));
     box.append(line);
   }
+  // Un stream emporte aussi ma voix ailleurs : il faut le savoir.
+  const carrier = [...(S.voiced || [])].map((id) => S.clients.get(id)).find((c) => c && c.sharing && c.id !== S.me && c.channel === myChannel());
+  if (carrier) {
+    const line = el('div', 'vs-line');
+    line.append(icon('people', 16, 'accent'), el('span', 'grow', tr`Les spectateurs de ${carrier.nickname} t'entendent aussi.`));
+    box.append(line);
+  }
   const ch = S.listening.get(S.me);
   if (ch) {
     const c = S.channels.get(ch);
@@ -4471,7 +4499,7 @@ function loudness(pcm) {
 }
 
 function onVoice(data) {
-  if (S.held || S.deafened || !audioReady || data.length < 8) return;
+  if (S.held || S.deafened || !audioReady || !CAN_HEAR || data.length < 8) return;
   const dv = new DataView(data.buffer, data.byteOffset);
   const sender = dv.getUint32(1, true);
   const flags = data[7];
@@ -4493,6 +4521,7 @@ function onVoice(data) {
   if (flags & FLAG_SHARE) return;
   setTalking(sender, !(flags & FLAG_END));
   if (flags & FLAG_WHISPER) {
+    clipWhisper(sender);
     const was = isWhispering(sender);
     if (flags & FLAG_END) S.whispersIn.delete(sender); else { S.whispersIn.set(sender, Date.now()); S.lastWhisper = sender; }
     if (was !== isWhispering(sender)) renderTree();
@@ -4535,34 +4564,60 @@ async function startAudio() {
     exit.connect(limit).connect(audio.destination);
     master = audio.createGain(); master.connect(exit);
     voices = audio.createGain(); voices.connect(master);
-    worklets = audio.audioWorklet.addModule('worklet.js').then(() => { audioReady = true; });
-    worklets.catch(() => {});
+    audio.onstatechange = () => { log('son :', audio.state); renderCheck(); };
   }
+  // Sans attendre : le navigateur ne lance le son que pendant le clic.
+  const started = audio.state === 'running' ? null : audio.resume();
+  loadWorklets().catch(() => {});
   applyVolumes();
-  if (audio.state !== 'running') await audio.resume();
+  // Un son bloqué peut ne jamais répondre : l'entrée sur le serveur n'attend pas.
+  if (started) await Promise.race([started, new Promise((done) => setTimeout(done, 1000))]);
+}
+// Un chargement raté (réseau) se retente : sans ces modules, rien ne s'entend.
+let workletTries = 0;
+function loadWorklets() {
+  if (worklets) return worklets;
+  const mine = audio.audioWorklet.addModule('worklet.js' + (workletTries ? `?${workletTries}` : '')).then(() => { audioReady = true; });
+  workletTries++;
+  mine.catch((e) => { log('modules audio :', e); if (worklets === mine) worklets = null; });
+  return (worklets = mine);
 }
 
 // Volume donné à mon micro, en plus du sien.
 const micGain = () => 10 ** ((S.settings.micGain || 0) / 20);
 function applyMicGain() { if (mic) mic.node.port.postMessage(micGain()); }
-// Pourquoi le micro ne s'ouvre pas, et quoi faire.
-function micTrouble(e) {
-  switch (e.name) {
-    case 'NotAllowedError': return tr("Le navigateur n'a pas le droit d'utiliser ton micro. Autorise-le près de l'adresse de la page, puis clique sur le bouton du micro.");
-    case 'NotFoundError': return tr('Aucun micro trouvé. Branches-en un, puis clique sur le bouton du micro. Tu peux déjà écouter et écrire.');
-    case 'NotReadableError': return tr('Ton micro est déjà pris par une autre application. Ferme-la, puis clique sur le bouton du micro.');
-    default: return tr("Le micro ne s'ouvre pas. Tu peux quand même écouter et écrire.");
-  }
+// Un seul micro à la fois : deux clics pendant la demande du navigateur ouvriraient
+// deux micros, et la voix partirait en double.
+let micTurn = 0, opening = null;
+function startMic() {
+  if (mic) return Promise.resolve(true);
+  if (opening && opening.turn === micTurn) return opening.done;
+  const mine = opening = { turn: micTurn };
+  const waiting = setTimeout(() => micAsking(true), 600);
+  mine.done = openMicrophone(mine.turn).finally(() => {
+    clearTimeout(waiting);
+    if (opening === mine) { opening = null; micAsking(false); }
+  });
+  return mine.done;
 }
-async function startMic() {
-  if (mic) return true;
-  if (!('AudioEncoder' in window) || !navigator.mediaDevices) {
-    toast(tr("Ce navigateur ne permet pas d'envoyer la voix (WebCodecs absent). Tu peux écouter et écrire. Essaie Chrome, Edge ou Firefox récents."), { error: true });
-    return false;
-  }
+async function openMicrophone(turn) {
+  if (!('AudioEncoder' in window) || !navigator.mediaDevices) { micFailed({ kind: 'browser' }); return false; }
+  const asked = performance.now();
+  let stream = null;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: S.settings.echo !== false, noiseSuppression: S.settings.denoise !== false, autoGainControl: !S.settings.micChecked && !calib, channelCount: 1, ...(route.input ? { deviceId: { ideal: route.id } } : {}) } });
-    await worklets;
+    const device = route.input ? route.id : S.settings.micId;
+    const wanted = { echoCancellation: S.settings.echo !== false, noiseSuppression: S.settings.denoise !== false, autoGainControl: !S.settings.micChecked && !calib, channelCount: 1, ...(device ? { deviceId: { ideal: device } } : {}) };
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: wanted });
+    } catch (e) {
+      // Certains micros refusent ces traitements : on le prend alors tel quel.
+      if (['NotAllowedError', 'SecurityError', 'NotFoundError'].includes(e.name) || turn !== micTurn) throw e;
+      log('micro, second essai :', e);
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    }
+    if (turn === micTurn) await loadWorklets();
+    // Parti ou recommencé pendant la demande : ce micro ne sert plus à personne.
+    if (turn !== micTurn) { stream.getTracks().forEach((t) => t.stop()); return false; }
     const src = audio.createMediaStreamSource(stream);
     const node = new AudioWorkletNode(audio, 'zog-capture', { numberOfInputs: 1, numberOfOutputs: 1 });
     const sink = audio.createGain();
@@ -4577,7 +4632,7 @@ async function startMic() {
         seq = (seq + 1) & 0xffff;
         if (S.ws && S.ws.readyState === 1 && S.ws.bufferedAmount < 64000) { S.ws.send(pkt); LOG.sent++; }
       },
-      error: (e) => { log('encodage audio :', e); toast(tr`Erreur d'encodage audio : ${e.message}`, { error: true }); },
+      error: (e) => { log('encodage audio :', e); if (mic && mic.enc === enc) micBroke(e); },
     });
     const base = { codec: 'opus', sampleRate: 48000, numberOfChannels: 1, bitrate: 40000 };
     try {
@@ -4587,32 +4642,27 @@ async function startMic() {
     }
     node.port.postMessage(micGain());
     node.port.onmessage = (e) => onMicFrame(e.data.frame, e.data.rms);
-    mic = { stream, node, enc, src, sink, gate: newGate(), early: [] };
-    // Micro débranché ou repris par le système : on en reprend un autre,
-    // sans quitter le serveur.
-    stream.getAudioTracks().forEach((t) => {
-      t.onended = () => {
-        if (!mic || mic.stream !== stream) return;
-        stopMic();
-        log('micro débranché');
-        toast(tr('Le micro a été débranché. Recherche d\'un autre micro…'), { error: true });
-        setTimeout(async () => {
-          if (!S.ws || mic) return;
-          if (!(await startMic())) { S.muted = true; pushState(); renderButtons(); }
-        }, 800);
-      };
-    });
+    mic = { stream, node, enc, src, sink, gate: newGate(), early: [], quiet: 0, heard: false };
+    for (const t of stream.getAudioTracks()) {
+      t.onended = () => { if (mic && mic.stream === stream) micLost(); };
+      t.onmute = t.onunmute = () => { log('micro', t.muted ? 'suspendu par le système' : 'rendu par le système'); renderCheck(); };
+    }
     S.micOk = true;
+    micWorks();
     noteRoute(stream);
     return true;
   } catch (e) {
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+    if (turn !== micTurn) return false;
     log('micro :', e);
-    toast(micTrouble(e), { error: true, detail: e.message });
+    const why = await micRefusal(e, performance.now() - asked);
+    if (turn === micTurn) micFailed(why);
     return false;
   }
 }
 
 function stopMic() {
+  micTurn++;
   if (!mic) return;
   mic.stream.getTracks().forEach((t) => t.stop());
   try { mic.src.disconnect(); mic.node.disconnect(); mic.enc.close(); } catch { /* déjà fermé */ }
@@ -4708,6 +4758,7 @@ function onMicFrame(frame, rms) {
   // Le son peut arriver avant que la fenêtre du calibrage soit construite.
   if (calib && calib.frame) calib.frame(frame, db);
   if (!mic) return; // arrêté entre-temps
+  micSound(rms);
   let want;
   // Chuchoter passe avant le reste : la voix ne va qu'à la personne choisie.
   // Personne au bout de la touche : rien ne part, surtout pas vers le canal.
@@ -4986,6 +5037,7 @@ function renderButtons() {
   $('ptt-touch').hidden = S.settings.mode !== 'ptt';
   $('on-air').hidden = !(S.muted && onAir());
   renderDock();
+  renderCheck();
   const hint = $('ptt-hint');
   hint.hidden = S.settings.mode !== 'ptt';
   hint.textContent = tr`Maintenir « ${showCombo(S.settings.pttKey)} » ou ce bouton pour parler`;
@@ -5020,7 +5072,7 @@ $('me-tag').onclick = () => { const me = S.clients.get(S.me); if (me) copy(`${me
 
 const keyName = (e) => (e.code === 'Space' ? 'Espace' : e.key.length === 1 ? e.key.toUpperCase() : e.key);
 const typing = () => ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName);
-const setPtt = (on) => { pttDown = on; $('ptt-hint').classList.toggle('down', on); $('ptt-touch').classList.toggle('down', on); };
+const setPtt = (on) => { if (on && !pttDown) needMic(); pttDown = on; $('ptt-hint').classList.toggle('down', on); $('ptt-touch').classList.toggle('down', on); };
 addEventListener('keydown', (e) => {
   if (S.settings.mode === 'ptt' && keyName(e) === S.settings.pttKey && !e.repeat) {
     if (!typing() || e.key.length > 1) { setPtt(true); e.preventDefault(); }
@@ -5056,15 +5108,16 @@ addEventListener('keyup', (e) => {
   letGo();
 });
 addEventListener('blur', () => { keysDown.clear(); letGo(); });
-// Le serveur sait ainsi qui se sert encore de son appareil (canal AFK).
+// Le serveur sait ainsi qui se sert encore de son appareil (canal AFK, déconnexion).
 let activeAt = 0;
-for (const ev of ['pointermove', 'pointerdown', 'keydown', 'wheel']) {
-  addEventListener(ev, () => {
-    if (!S.ws || !S.social || Date.now() - activeAt < 45000) return;
-    activeAt = Date.now();
-    send('Active');
-  }, { capture: true, passive: true });
+function tellActive() {
+  if (!S.ws || !S.social || Date.now() - activeAt < 45000) return;
+  activeAt = Date.now();
+  send('Active');
 }
+for (const ev of ['pointermove', 'pointerdown', 'keydown', 'wheel']) addEventListener(ev, tellActive, { capture: true, passive: true });
+// Regarder un stream Twitch, c'est être là, même sans toucher à rien.
+setInterval(() => { if (twitchPlayers.size) tellActive(); }, 50000);
 for (const id of ['ptt-hint', 'ptt-touch']) {
   $(id).onpointerdown = () => setPtt(true);
   $(id).oncontextmenu = (e) => e.preventDefault();
@@ -5280,6 +5333,7 @@ function renderInfo() {
   if (!S.sideInfo || box.hidden) return;
   const scroll = box.scrollTop;
   box.textContent = '';
+  if (S.sideScene) { renderScene(box); box.scrollTop = scroll; return; }
   if (S.tab[0] === 'd') {
     const c = S.clients.get(+S.tab.slice(1)), meta = S.dmMeta.get(S.tab) || {};
     if (c && S.social && !S.presence.has(c.id)) send({ GetPresence: { client: c.id } });
@@ -5609,10 +5663,10 @@ function shareMenu(ev) {
     }
     if (S.voiced) {
       m.item(tr("Faire entendre les voix de mon canal à ceux qui regardent d'un autre canal"), () => {
-        S.settings.shareVoices = !S.settings.shareVoices;
+        S.settings.shareRoom = !carries();
         store.set('settings', S.settings);
-        send({ ShareVoices: S.settings.shareVoices });
-      }, { checked: !!S.settings.shareVoices, icon: 'hearing' }).title = tr("Les personnes de ton canal, elles, t'entendent déjà. Elles sont prévenues que leur voix part aussi.");
+        send({ ShareVoices: carries() });
+      }, { checked: carries(), icon: 'hearing' }).title = tr("Les personnes de ton canal, elles, t'entendent déjà. Elles sont prévenues que leur voix part aussi.");
     }
     if (!S.deafMutes) m.item(tr("Mes spectateurs m'entendent toujours"), () => { S.settings.streamVoice = S.settings.streamVoice === false; store.set('settings', S.settings); renderButtons(); }, { checked: S.settings.streamVoice !== false, icon: 'mic' }).title = tr('Même quand mon micro est coupé dans le canal');
     const set = (key, value) => { S.settings[key] = value; store.set('settings', S.settings); if (share) share.worker.postMessage({ opts: shareOpts() }); };
@@ -5718,6 +5772,7 @@ function watch(id) {
   if (phone()) $('twitch-close').click();
   if (S.watching) { send({ ScreenWatch: { client: S.watching, watch: false } }); dropPeer('s' + S.watching); }
   stopVideo();
+  clipReset();
   S.watching = id;
   minimize(false);
   const c = S.clients.get(id);
@@ -5732,7 +5787,25 @@ function watch(id) {
   renderTree();
 }
 
+// La connexion de celui que je regardais a coupé, ou la mienne : son partage
+// se rouvre s'il revient dans les deux minutes.
+let missed = null;
+function missedShare() {
+  const c = S.watching && S.clients.get(S.watching);
+  if (!c) return;
+  missed = { identity: c.identity, until: Date.now() + 120000 };
+  closeViewer();
+}
+setInterval(() => {
+  if (!missed || !S.ws || S.resume) return;
+  if (S.watching || Date.now() > missed.until) { missed = null; return; }
+  const c = [...S.clients.values()].find((u) => u.identity === missed.identity && u.sharing && u.id !== S.me && mayWatch(u.channel));
+  if (c) { missed = null; watch(c.id); }
+}, 1000);
+
 // Dans mon canal, chacun sait que sa voix part avec le partage de quelqu'un.
+// Mon partage emporte les voix de mon canal, sauf si je l'ai refusé.
+const carries = () => S.settings.shareRoom !== false;
 function tellVoiced(c) {
   if (c && c.sharing && c.id !== S.me && c.channel === myChannel()) sys(here(), tr`Le partage de ${c.nickname} fait aussi entendre les voix de ce canal à ceux qui le regardent d'ailleurs`);
 }
@@ -5748,6 +5821,7 @@ function renderAudience() {
 function closeViewer() {
   if (S.watching) { send({ ScreenWatch: { client: S.watching, watch: false } }); dropPeer('s' + S.watching); }
   S.watching = 0;
+  clipReset();
   stopVideo();
   minimize(false);
   setFull(false);
@@ -6086,6 +6160,7 @@ function onScreen(data) {
     i += len;
   }
   const pane = data[9] & 2 ? [varint(), varint(), varint(), varint(), varint(), varint()] : null;
+  if (!h264 || stream) clipSee({ key: !!(data[9] & 1), data: stream, rects, width, height, pane });
   if (h264) { if (stream) onVideo(stream, !!(data[9] & 1), pane); return; }
   if (video.dec) stopVideo();
   const [sw, sh] = pane || [width, height];
@@ -6176,13 +6251,6 @@ if (phone()) $('way-web').className = 'primary big';
 loginWays(!store.get('nick', '') && (!GATEWAY || !!TARGET));
 // Le serveur montre ses initiales, sur sa couleur.
 function loginFace(name) { $('login-face').textContent = initials(name); $('login-face').style.background = avatarColor(name); }
-// La demande du navigateur ne doit pas surprendre : on l'annonce, sauf si le
-// micro est déjà autorisé.
-(async () => {
-  let state = 'prompt';
-  try { state = (await navigator.permissions.query({ name: 'microphone' })).state; } catch { /* certains navigateurs ne le disent pas */ }
-  $('mic-note').hidden = state === 'granted' || !navigator.mediaDevices || !('AudioEncoder' in window);
-})();
 $('password-show').onclick = () => { askServerPassword(); $('password').focus(); };
 
 // L'adresse du serveur dans ce qui a été collé : le message d'invitation
@@ -6233,6 +6301,8 @@ $('login-form').onsubmit = async (e) => {
   if (!nickname) return;
   store.set('nick', nickname);
   $('login-error').hidden = true;
+  // Dès le clic, avant toute attente : après, le navigateur peut refuser le son.
+  const sound = startAudio().catch((err) => log('son :', err));
   if (GATEWAY) {
     const button = $('login-form').querySelector('button[type="submit"]');
     button.disabled = true;
@@ -6240,19 +6310,17 @@ $('login-form').onsubmit = async (e) => {
     button.disabled = false;
     if (!found) return;
   }
-  try { await startAudio(); } catch { /* le son démarrera au prochain clic */ }
+  await sound; // bloqué, il repart au prochain clic
   S.muted = true; S.deafened = false; S.micOk = false; S.held = true;
   connect(nickname, $('password').value);
   // Demande le micro tout de suite : c'est un salon vocal.
-  if (await startMic()) { S.muted = false; pushState(); offerCalibration(); }
-  else renderButtons();
+  if (!(await openMic())) renderButtons();
 };
 addEventListener('beforeunload', () => { S.closing = true; });
 // De retour sur l'onglet : le son reprend s'il avait été mis en pause, et la
 // reconnexion n'attend pas la fin de son délai.
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
-  if (audio && audio.state !== 'running') audio.resume().catch(() => {});
   if (S.resume && !S.ws) {
     clearTimeout(S.resume.timer);
     connect(S.login.nickname, S.login.password);

@@ -19,7 +19,7 @@ use zogmate_registre::ledger::{Gain, State};
 use zogmate_registre::rules::{self, First, Tier};
 use zogmate_registre::signed::{Action, Receipt, Request, Unlocked};
 
-const URL: &str = "https://zogmate.zogma.club/sparks/v1";
+const URL: &str = "https://api.zogmate.com/sparks/v1";
 /// Une nouvelle par minute passée en vocal à plusieurs.
 const BEAT: Duration = Duration::from_secs(60);
 

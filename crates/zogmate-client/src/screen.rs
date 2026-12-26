@@ -180,25 +180,73 @@ pub fn thumbnail(f: &Frame, max_w: u32) -> Frame {
 // Capture
 // ---------------------------------------------------------------------------
 
+/// La source partagée a disparu pour de bon : inutile de réessayer.
+#[derive(Debug)]
+pub struct Gone(&'static str);
+
+impl std::fmt::Display for Gone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for Gone {}
+
+/// Empêche l'ordinateur de se mettre en veille tant que ce thread existe :
+/// jouer à la manette ou montrer un film ne compte pas comme une activité, et
+/// la veille coupe la connexion.
+pub fn stay_awake() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Power::*;
+        // SAFETY : ne touche que ce thread ; Windows l'oublie quand il finit.
+        unsafe {
+            SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED)
+        };
+    }
+}
+
 pub enum Capturer {
     Native(Box<platform::Native>),
-    Camera(Arc<Feed>, u64),
-    Pattern { t: u32 },
+    /// Le flux, sa webcam, et la dernière image vue.
+    Camera(Arc<Feed>, u64, u64),
+    Pattern {
+        t: u32,
+    },
 }
 
 impl Capturer {
     pub fn new(source: Source) -> Result<Self> {
         match source {
             Source::Pattern => Ok(Self::Pattern { t: 0 }),
-            Source::Camera(id) => Ok(Self::Camera(camera::open(id)?, 0)),
+            Source::Camera(id) => Ok(Self::Camera(camera::open(id)?, id, 0)),
             other => Ok(Self::Native(Box::new(platform::Native::new(other)?))),
         }
+    }
+
+    /// Repart de zéro sur la même source, après un échec.
+    pub fn reopen(&mut self) -> Result<()> {
+        match self {
+            Self::Native(n) => n.reopen()?,
+            Self::Camera(feed, id, seen) => {
+                *feed = camera::open(*id)?;
+                *seen = 0;
+            }
+            Self::Pattern { .. } => {}
+        }
+        Ok(())
+    }
+
+    /// Combien de temps attendre qu'elle remarche. `None` : tant que dure le
+    /// partage (session verrouillée, demande d'administrateur…).
+    pub fn patience(&self) -> Option<Duration> {
+        matches!(self, Self::Camera(..)).then_some(Duration::from_secs(20))
     }
 
     pub fn frame(&mut self) -> Result<Frame> {
         match self {
             Self::Native(n) => n.frame(),
-            Self::Camera(feed, seen) => {
+            Self::Camera(feed, _, seen) => {
                 let (at, frame) = feed.wait(*seen)?;
                 *seen = at;
                 Ok((*frame).clone())
@@ -240,9 +288,10 @@ pub fn test_pattern(w: u32, h: u32, t: u32) -> Frame {
 
 #[cfg(windows)]
 mod platform {
-    use super::{Frame, Source, SourceInfo};
-    use anyhow::{Result, bail};
+    use super::{Frame, Gone, Source, SourceInfo};
+    use anyhow::{Context, Result, bail};
     use std::ptr::null_mut;
+    use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM, POINT, RECT};
     use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
     use windows_sys::Win32::Graphics::Gdi::*;
@@ -256,8 +305,11 @@ mod platform {
     /// accélérées par la carte graphique : navigateurs, jeux fenêtrés…).
     const PW_RENDERFULLCONTENT: u32 = 2;
 
+    /// Nom que Windows donne à un écran (« \\\\.\\DISPLAY1 »).
+    type ScreenName = [u16; 32];
+
     /// Écrans, le principal d'abord puis de gauche à droite.
-    fn monitors() -> Vec<RECT> {
+    fn monitors() -> Vec<(RECT, ScreenName)> {
         unsafe extern "system" fn each(
             monitor: HMONITOR,
             _dc: HDC,
@@ -265,17 +317,18 @@ mod platform {
             out: LPARAM,
         ) -> BOOL {
             unsafe {
-                let out = &mut *(out as *mut Vec<(bool, RECT)>);
-                let mut info: MONITORINFO = std::mem::zeroed();
-                info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-                if GetMonitorInfoW(monitor, &mut info) != 0 {
+                let out = &mut *(out as *mut Vec<(bool, RECT, ScreenName)>);
+                let mut info: MONITORINFOEXW = std::mem::zeroed();
+                info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+                if GetMonitorInfoW(monitor, &mut info as *mut _ as *mut MONITORINFO) != 0 {
+                    let (name, info) = (info.szDevice, info.monitorInfo);
                     // MONITORINFOF_PRIMARY
-                    out.push((info.dwFlags & 1 != 0, info.rcMonitor));
+                    out.push((info.dwFlags & 1 != 0, info.rcMonitor, name));
                 }
             }
             1
         }
-        let mut found: Vec<(bool, RECT)> = Vec::new();
+        let mut found: Vec<(bool, RECT, ScreenName)> = Vec::new();
         unsafe {
             EnumDisplayMonitors(
                 null_mut(),
@@ -284,8 +337,8 @@ mod platform {
                 &mut found as *mut _ as LPARAM,
             );
         }
-        found.sort_by_key(|(primary, r)| (!*primary, r.left, r.top));
-        found.into_iter().map(|(_, r)| r).collect()
+        found.sort_by_key(|(primary, r, _)| (!*primary, r.left, r.top));
+        found.into_iter().map(|(_, r, name)| (r, name)).collect()
     }
 
     fn window_title(hwnd: HWND) -> String {
@@ -391,10 +444,64 @@ mod platform {
         found
     }
 
+    /// Toutes les fenêtres d'un programme, même cachées ou réduites.
+    fn windows_of(pid: u32) -> Vec<HWND> {
+        unsafe extern "system" fn each(hwnd: HWND, out: LPARAM) -> BOOL {
+            let (pid, found) = unsafe { &mut *(out as *mut (u32, Vec<HWND>)) };
+            if owner(hwnd) == *pid {
+                found.push(hwnd);
+            }
+            1
+        }
+        let mut search = (pid, Vec::new());
+        unsafe { EnumWindows(Some(each), &mut search as *mut _ as LPARAM) };
+        search.1
+    }
+
+    /// Un jeu qui passe en plein écran ou change de définition ferme souvent
+    /// sa fenêtre pour en ouvrir une autre : on attend celle-ci ce temps-là.
+    const REPLACED: Duration = Duration::from_secs(5);
+
+    /// De quoi reconnaître la fenêtre qui remplace celle qu'on partage.
+    struct Kin {
+        pid: u32,
+        class: String,
+        title: String,
+        /// Les fenêtres que ce programme avait déjà : aucune n'a été choisie
+        /// par celui qui partage, on ne doit jamais passer à l'une d'elles.
+        others: Vec<HWND>,
+        looked: Instant,
+        /// Depuis quand la fenêtre a disparu.
+        lost: Option<Instant>,
+    }
+
+    impl Kin {
+        fn of(hwnd: HWND) -> Self {
+            let pid = owner(hwnd);
+            Self {
+                pid,
+                class: class_name(hwnd),
+                title: window_title(hwnd),
+                others: windows_of(pid),
+                looked: Instant::now(),
+                lost: None,
+            }
+        }
+
+        fn successor(&self) -> Option<HWND> {
+            windows().into_iter().find(|&w| {
+                owner(w) == self.pid
+                    && !self.others.contains(&w)
+                    && class_name(w) == self.class
+                    && window_title(w) == self.title
+            })
+        }
+    }
+
     pub fn list() -> Vec<SourceInfo> {
         let mut out = Vec::new();
         let screens = monitors();
-        for (i, r) in screens.iter().enumerate() {
+        for (i, (r, _)) in screens.iter().enumerate() {
             out.push(SourceInfo {
                 source: Source::Screen(i as u32),
                 title: if screens.len() == 1 {
@@ -514,6 +621,9 @@ mod platform {
         hwnd: HWND,
         /// Coin haut gauche de l'écran partagé dans le bureau.
         origin: (i32, i32),
+        /// L'écran partagé, pour retrouver le même après un échec.
+        screen: Option<ScreenName>,
+        kin: Option<Kin>,
         screen_dc: HDC,
         surface: Surface,
         /// Dernière image d'une fenêtre (réutilisée quand elle est réduite).
@@ -525,11 +635,12 @@ mod platform {
 
     impl Native {
         pub fn new(source: Source) -> Result<Self> {
+            let mut screen = None;
             let (hwnd, origin, w, h) = match source {
                 Source::Window(id) => {
                     let hwnd = id as usize as HWND;
                     if unsafe { IsWindow(hwnd) } == 0 {
-                        bail!("cette fenêtre n'existe plus");
+                        bail!(Gone("cette fenêtre n'existe plus"));
                     }
                     let (w, h) = client_size(hwnd);
                     (hwnd, (0, 0), w.max(2), h.max(2))
@@ -541,12 +652,15 @@ mod platform {
                         _ => 0,
                     };
                     match screens.get(index).or(screens.first()) {
-                        Some(r) => (
-                            null_mut(),
-                            (r.left, r.top),
-                            r.right - r.left,
-                            r.bottom - r.top,
-                        ),
+                        Some((r, name)) => {
+                            screen = Some(*name);
+                            (
+                                null_mut(),
+                                (r.left, r.top),
+                                r.right - r.left,
+                                r.bottom - r.top,
+                            )
+                        }
                         None => unsafe {
                             (
                                 null_mut(),
@@ -558,6 +672,16 @@ mod platform {
                     }
                 }
             };
+            Self::open(hwnd, origin, screen, w, h)
+        }
+
+        fn open(
+            hwnd: HWND,
+            origin: (i32, i32),
+            screen: Option<ScreenName>,
+            w: i32,
+            h: i32,
+        ) -> Result<Self> {
             if w <= 0 || h <= 0 {
                 bail!("taille d'écran inconnue");
             }
@@ -570,6 +694,8 @@ mod platform {
                     Ok(surface) => Ok(Self {
                         hwnd,
                         origin,
+                        screen,
+                        kin: (!hwnd.is_null()).then(|| Kin::of(hwnd)),
                         screen_dc,
                         surface,
                         last: None,
@@ -580,6 +706,25 @@ mod platform {
                     }
                 }
             }
+        }
+
+        /// Rouvre la même fenêtre ou le même écran, jamais un autre.
+        pub fn reopen(&mut self) -> Result<()> {
+            let mut new = if !self.hwnd.is_null() {
+                Self::new(Source::Window(self.hwnd as usize as u64))?
+            } else if let Some(name) = self.screen {
+                let (r, _) = monitors()
+                    .into_iter()
+                    .find(|(_, n)| *n == name)
+                    .context("l'écran partagé n'est plus branché")?;
+                let (w, h) = (r.right - r.left, r.bottom - r.top);
+                Self::open(null_mut(), (r.left, r.top), self.screen, w, h)?
+            } else {
+                Self::new(Source::Primary)?
+            };
+            new.last = self.last.take();
+            *self = new;
+            Ok(())
         }
 
         pub fn frame(&mut self) -> Result<Frame> {
@@ -613,10 +758,26 @@ mod platform {
         }
 
         fn window_frame(&mut self) -> Result<Frame> {
-            unsafe {
-                if IsWindow(self.hwnd) == 0 {
-                    bail!("la fenêtre partagée a été fermée");
+            if let Some(kin) = &mut self.kin {
+                // Windows peut redonner le même numéro à une autre fenêtre.
+                if unsafe { IsWindow(self.hwnd) } == 0 || owner(self.hwnd) != kin.pid {
+                    let lost = *kin.lost.get_or_insert_with(Instant::now);
+                    match (kin.successor(), &self.last) {
+                        (Some(hwnd), _) => {
+                            tracing::info!("la fenêtre partagée a été remplacée");
+                            self.hwnd = hwnd;
+                            *kin = Kin::of(hwnd);
+                        }
+                        (None, Some(last)) if lost.elapsed() < REPLACED => {
+                            return Ok(last.clone());
+                        }
+                        _ => bail!(Gone("la fenêtre partagée a été fermée")),
+                    }
+                } else if kin.looked.elapsed() > Duration::from_secs(1) {
+                    *kin = Kin::of(self.hwnd);
                 }
+            }
+            unsafe {
                 let (w, h) = client_size(self.hwnd);
                 // Fenêtre réduite dans la barre des tâches : on garde la
                 // dernière image, comme une pause.
@@ -708,7 +869,7 @@ mod platform {
 
 #[cfg(target_os = "linux")]
 mod platform {
-    use super::{Frame, Source, SourceInfo};
+    use super::{Frame, Gone, Source, SourceInfo};
     use anyhow::{Context, Result, bail};
     use x11rb::connection::Connection;
     use x11rb::protocol::randr::ConnectionExt as _;
@@ -849,6 +1010,7 @@ mod platform {
 
     /// Capture X11 (fonctionne aussi sous XWayland pour les fenêtres X11).
     pub struct Native {
+        source: Source,
         conn: RustConnection,
         root: u32,
         /// Fenêtre partagée, ou zone de l'écran.
@@ -864,7 +1026,7 @@ mod platform {
                 Source::Window(id) => {
                     conn.get_geometry(id as u32)?
                         .reply()
-                        .context("cette fenêtre n'existe plus")?;
+                        .map_err(|_| Gone("cette fenêtre n'existe plus"))?;
                     (Some(id as u32), (0, 0, 0, 0))
                 }
                 other => {
@@ -877,12 +1039,20 @@ mod platform {
                 }
             };
             Ok(Self {
+                source,
                 conn,
                 root,
                 window,
                 area,
                 last: None,
             })
+        }
+
+        pub fn reopen(&mut self) -> Result<()> {
+            let last = self.last.take();
+            *self = Self::new(self.source)?;
+            self.last = last;
+            Ok(())
         }
 
         pub fn frame(&mut self) -> Result<Frame> {
@@ -899,7 +1069,7 @@ mod platform {
                         .conn
                         .get_geometry(window)?
                         .reply()
-                        .map_err(|_| anyhow::anyhow!("la fenêtre partagée a été fermée"))?;
+                        .map_err(|_| Gone("la fenêtre partagée a été fermée"))?;
                     (window, 0, 0, g.width, g.height)
                 }
             };
@@ -952,6 +1122,9 @@ mod platform {
     impl Native {
         pub fn new(_source: Source) -> Result<Self> {
             bail!("le partage d'écran n'est pas encore disponible sur ce système")
+        }
+        pub fn reopen(&mut self) -> Result<()> {
+            bail!("non disponible")
         }
         pub fn frame(&mut self) -> Result<Frame> {
             bail!("non disponible")

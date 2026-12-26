@@ -253,6 +253,7 @@ function showServerDesk(settings) {
   const lists = () => ({
     settings, banner: S.banner ? { image: S.banner.image, link: S.banner.link } : null, roles: S.customRoles, icons: Object.fromEntries(S.roleIcons),
     afk: { minutes: S.afk.minutes || 30, on: S.afk.minutes > 0 && S.channels.has(S.afk.channel), channel: S.channels.has(S.afk.channel) ? S.afk.channel : null },
+    kick: { minutes: S.idleKick || 60, on: S.idleKick > 0 },
     rights: Object.fromEntries(fine() ? roleOrder().map((k) => [k, rightsOf(k)]) : []),
   });
   const d = {
@@ -262,7 +263,7 @@ function showServerDesk(settings) {
         ['identity', 'server', tr('Identité'), tr('Le nom et les images du serveur')],
         ['welcome', 'mood', tr('Accueil'), tr('Ce que voit une personne qui arrive')],
         ['limits', 'lock', tr('Accès et limites'), tr('Mot de passe, places et taille des fichiers')],
-        ...(S.social ? [['idle', 'recent', tr('Inactivité'), tr('Où vont les personnes qui ne sont plus là')]] : []),
+        ...(S.social ? [['idle', 'recent', tr('Inactivité'), tr('Que faire des personnes qui ne sont plus là')]] : []),
       ] : []],
       [tr('Personnes'), [
         ...(myRank() === 2 && settings ? [['roles', 'shield', tr('Rôles et droits'), tr('Ce que chaque rôle peut faire')]] : []),
@@ -290,6 +291,7 @@ function saveServer(d) {
   if (!same(now.roles, was.roles)) send({ SetCustomRoles: { roles: now.roles } });
   if (!same(now.icons, was.icons)) send({ SetRoleIcons: Object.entries(now.icons).map(([k, i]) => [+k, i]) });
   if (!same(now.afk, was.afk)) send({ SetAfk: { minutes: now.afk.on ? now.afk.minutes : 0, channel: now.afk.channel } });
+  if (!same(now.kick, was.kick)) send({ SetIdleKick: now.kick.on ? now.kick.minutes : 0 });
   if (!same(now.rights, was.rights)) send({ SetRoleRights: Object.entries(now.rights).map(([k, r]) => [+k, r]) });
 }
 // Les rôles du brouillon, du plus au moins important : [numéro, nom, couleur].
@@ -340,7 +342,7 @@ const SERVER_PAGES = {
     deskNumber(g, tr('Nombre de places'), '', s.max_clients, [0, 10000], '', tr('illimité'), (v) => { s.max_clients = v; });
     deskNumber(g, tr("Taille maximale d'un fichier"), '', s.max_file_mb, [0, 100000], tr('Mo'), tr('illimitée'), (v) => { s.max_file_mb = v; });
   },
-  idle(box, { afk }) {
+  idle(box, { afk, kick }) {
     const g = deskGroup(box), to = el('select');
     deskToggle(g, tr('Déplacer les personnes inactives'), tr('Vers le canal de ton choix'), afk.on, (on) => { afk.on = on; }, { redraw: true });
     deskNumber(g, tr('Après'), '', afk.minutes, [1, 1440], tr("min d'inactivité"), '', (v) => { afk.minutes = v; }).disabled = !afk.on;
@@ -352,7 +354,13 @@ const SERVER_PAGES = {
     to.value = afk.channel || ''; to.disabled = !afk.on; to.setAttribute('aria-label', tr('Vers le canal'));
     to.onchange = () => { afk.channel = +to.value || null; deskFoot(); };
     deskRow(g, tr('Vers le canal'), '', to);
-    deskNote(box, tr("Est inactif qui ne parle pas, n'écrit pas et ne touche ni à son clavier ni à sa souris. Une personne qui partage son écran ou regarde un partage n'est jamais déplacée."));
+    // Absent d'un serveur d'avant le protocole 26.
+    if (S.idleKick != null) {
+      const k = deskGroup(box);
+      deskToggle(k, tr('Déconnecter les personnes inactives'), tr('Elles peuvent revenir quand elles veulent'), kick.on, (on) => { kick.on = on; }, { redraw: true });
+      deskNumber(k, tr('Après'), '', kick.minutes, [1, 1440], tr("min d'inactivité"), '', (v) => { kick.minutes = v; }).disabled = !kick.on;
+    }
+    deskNote(box, tr("Est inactif qui ne parle pas, n'écrit pas et ne touche ni à son clavier ni à sa souris. Une personne qui partage son écran ou regarde un stream n'est jamais concernée."));
   },
   roles(box, now, d) {
     const s = now.settings, custom = now.roles.find((r) => r.id === d.role), key = d.role;
@@ -722,10 +730,12 @@ function wardrobePage(g, me, nick, color) {
     b.onclick = () => { wardrobeAt = id; drawDesk(true); };
     tabs.append(b);
   }
-  const list = el('div', 'shapes'), tile = (name, on, look, dress, pick) => {
+  const list = el('div', 'shapes'), tile = (name, on, look, dress, pick, level) => {
     const b = el('button', on ? 'on' : ''), label = el('span', '', tr(name)); b.type = 'button'; b.title = tr(name); b.setAttribute('aria-pressed', on);
     b.innerHTML = flameSvg(key, look, color, 'calm', dress);
     b.append(label); b.onclick = pick; list.append(b);
+    if (level === undefined) return;
+    const [rarity, ink] = WARDROBE.raretes[level], small = el('small', '', tr(rarity)); small.style.setProperty('--rare', ink); b.append(small); b.title += ', ' + tr(rarity);
   };
   if (wardrobeAt === 'shape') HAIRS.slice(1).forEach((h, i) => tile(h.name, form.shape === i + 1, joinShape(i + 1, form.face), skin, () => choose(joinShape(i + 1, face))));
   else if (wardrobeAt === 'face') {
@@ -733,9 +743,11 @@ function wardrobePage(g, me, nick, color) {
     const bare = wearing(wearing(skin, 'yeux', 0), 'bouche', 0);
     FACES.forEach((f, i) => tile(f.name, form.face === i + 1, joinShape(form.shape, i + 1), bare, () => choose(joinShape(shape, i + 1), bare)));
   } else {
-    const worn = skin[SLOTS.indexOf(wardrobeAt)] || 0, put = (name, item) => { const dress = wearing(skin, wardrobeAt, item); tile(name, worn === item, choice, dress, () => choose(choice, dress)); };
+    const worn = skin[SLOTS.indexOf(wardrobeAt)] || 0, put = (name, item, level) => { const dress = wearing(skin, wardrobeAt, item); tile(name, worn === item, choice, dress, () => choose(choice, dress), level); };
     put(NOTHING[wardrobeAt] || 'Rien', 0);
-    slotNames(wardrobeAt).forEach((name, i) => { if (offered(wardrobeAt, i + 1)) put(name, i + 1); });
+    // Du plus commun au plus rare.
+    const levels = WARDROBE.niveaux[wardrobeAt]; list.classList.add('ranked');
+    slotNames(wardrobeAt).map((name, i) => [name, i + 1, levels[i]]).filter(([, n]) => offered(wardrobeAt, n)).sort((a, b) => a[2] - b[2]).forEach((o) => put(...o));
   }
   g.append(tabs, list);
 }
@@ -773,6 +785,7 @@ function writeReport() {
     ['Langue', `${LANG} (${navigator.language})`],
     ['Son', audio ? `${audio.state}, ${audio.sampleRate} Hz` : 'pas démarré'],
     ['Micro', `${mic ? 'ouvert' : 'fermé'}, ${s.mode}, seuil ${s.threshold} dB, bruit ${yes(s.denoise !== false)}, écho ${yes(s.echo !== false)}`],
+    ['État du vocal', checkReport()],
     ['Serveur', S.ws ? `connecté, ${S.clients.size} personnes, ${S.channels.size} canaux` : 'non connecté'],
     ['Paquets de voix', `${LOG.sent} envoyés, ${LOG.heard} reçus, ${LOG.lost} perdus`],
     ['Partage', `${share ? (share.alone ? 'caméra' : 'écran') : 'aucun'}, ${s.shareHeight} lignes, ${s.shareFps} images/s`],
@@ -821,15 +834,17 @@ const PREF_PAGES = {
       ptt.onkeydown = (e) => { if (e.key === 'Tab' || e.key === 'Escape') return; e.preventDefault(); e.stopPropagation(); setPref('pttKey', keyName(e)); ptt.value = showCombo(s.pttKey); renderButtons(); };
       deskRow(g, tr('Touche pour parler'), tr('Clique, puis appuie sur la touche. La page doit être au premier plan'), ptt);
     }
+    if (!ANDROID) micPick(g);
     deskSlide(g, tr('Volume de mon micro'), tr('0 : tel que ton appareil le donne'), s.micGain || 0, [-15, 30], tr(' dB'), (v) => { setPref('micGain', v); applyMicGain(); }, 0.5);
     deskRow(g, tr('Test et réglage du micro'), tr("Écoute-toi en direct et ajuste l'activation de ta voix"), deskButton(tr('Régler mon micro'), 'mic', () => { desk.close(); openCalibration(); }));
     const t = deskGroup(box, tr('Traitement de ma voix'));
-    const remake = (key) => async (v) => { setPref(key, v); if (mic) { stopMic(); await startMic(); renderButtons(); } };
+    const remake = (key) => async (v) => { setPref(key, v); if (mic) { stopMic(); if (!(await startMic())) { S.muted = true; pushState(); } renderButtons(); } };
     deskToggle(t, tr('Éliminer le bruit de fond'), tr('Clavier, ventilateur, souffle. Fait par ton navigateur'), s.denoise !== false, remake('denoise'));
     deskToggle(t, tr("Annuler l'écho"), tr('Retire de ton micro les voix que jouent tes haut-parleurs'), s.echo !== false, remake('echo'));
     deskToggle(t, tr('Baisser les autres quand je parle'), tr("Utile sur haut-parleurs, si on s'entend encore chez toi"), !!s.duck, (v) => { setPref('duck', v); duck(); }, { redraw: true });
     if (s.duck) deskSlide(t, tr('De combien'), '', s.duckDb || 10, [3, 30], tr(' dB'), (v) => { setPref('duckDb', v); duck(); });
     const o = deskGroup(box, tr('Entendre les autres'));
+    deskRow(o, tr('Vérifier le son'), tr("Joue un petit son : si tu ne l'entends pas, regarde le volume et la sortie de ton appareil"), deskButton(tr('Jouer un son'), 'volume', testSound));
     const vol = (key) => (v) => { setPref(key, v); applyVolumes(); };
     deskSlide(o, tr('Volume général'), '', s.volume, [0, 200], ' %', vol('volume'));
     deskSlide(o, tr('Volume des voix'), tr("Toutes les personnes d'un coup, sans toucher au son des partages d'écran"), s.voices, [0, 200], ' %', vol('voices'));

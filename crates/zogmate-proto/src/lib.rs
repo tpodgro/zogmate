@@ -29,7 +29,7 @@ pub const PROTOCOL_VERSION: u32 = 27;
 /// l'historique remonté à la demande et les partages d'écran en H.264 ; la 21 la
 /// silhouette de chacun et le lieu de chaque canal ; la 22 le son coupé sans le
 /// micro ; la 23 le visage de chacun ; la 24 la durée des messages privés ; la 25
-/// la tenue de chaque flamme ; la 26 la déconnexion des inactifs ; la 27 les preuves
+/// la tenue de chaque flamme ; la 26 la déconnexion des personnes inactives ; la 27 les preuves
 /// d'objets débloqués. Le serveur n'envoie à un client que ce qu'il
 /// comprend, et un client refusé par un serveur plus ancien se reconnecte avec la
 /// version d'avant.
@@ -1248,7 +1248,11 @@ pub enum ClientMsg {
     // ---- Protocole 25 ----
     /// La tenue de ma flamme : un numéro par famille (voir `skin::SLOTS`).
     SetSkin(Vec<u8>),
-    // ---- Protocole 27 (la 26 : déconnexion des inactifs) ----
+    // ---- Protocole 26 ----
+    /// Déconnecte les personnes inactives depuis tant de minutes (0 = jamais)
+    /// (administrateur).
+    SetIdleKick(u16),
+    // ---- Protocole 27 ----
     /// Preuve de ce que j'ai débloqué, signée par le registre des Sparks (voir
     /// `sparks`). Un texte vide la retire.
     SetReceipt {
@@ -1518,7 +1522,10 @@ pub enum ServerMsg {
     // ---- Protocole 25 ----
     /// Tenues choisies, par identité. Une tenue vide retire la précédente.
     Skins(Vec<(String, Vec<u8>)>),
-    // ---- Protocole 27 (la 26 : déconnexion des inactifs) ----
+    // ---- Protocole 26 ----
+    /// Minutes d'inactivité avant d'être déconnecté (0 = jamais).
+    IdleKick(u16),
+    // ---- Protocole 27 ----
     /// Preuves d'objets débloqués. Le serveur les transmet sans les vérifier :
     /// c'est à chaque client de le faire.
     Receipts(Vec<sparks::Proof>),

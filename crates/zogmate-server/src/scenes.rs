@@ -3,9 +3,10 @@
 
 use zogmate_proto::PLACES;
 
-/// Images d'un lieu à une heure : le décor, puis les coussins et les ombres de
-/// ceux qui y sont assis.
-type Pair = [&'static [u8]; 2];
+/// Images d'un lieu à une heure : le décor, les coussins et les ombres de ceux
+/// qui y sont assis, ce qu'on voit au loin derrière le décor, et la lumière que
+/// le feu ajoute.
+type Layers = [&'static [u8]; 4];
 
 /// Les heures, dans l'ordre des images.
 pub const HOURS: [&str; 4] = ["matin", "jour", "coucher", "nuit"];
@@ -29,51 +30,45 @@ macro_rules! files {
     };
     (@hour $place:literal, $hour:literal) => {
         [
-            include_bytes!(concat!("../../../assets/lieux/", $place, "-", $hour, ".webp")),
-            include_bytes!(concat!("../../../assets/lieux/", $place, "-", $hour, "-sieges.webp")),
+            files!(@file $place, $hour, ""),
+            files!(@file $place, $hour, "-sieges"),
+            files!(@file $place, $hour, "-loin"),
+            files!(@file $place, $hour, "-feu"),
         ]
+    };
+    (@file $place:literal, $hour:literal, $layer:literal) => {
+        include_bytes!(concat!("../../../assets/lieux/", $place, "-", $hour, $layer, ".webp"))
     };
 }
 
-static FILES: [[Pair; 4]; PLACES as usize] = files!(
+static FILES: [[Layers; 4]; PLACES as usize] = files!(
     "salon", "toit", "plage", "chalet", "crete", "arcade", "desert", "jardin", "cabane", "orbite"
 );
 
-/// Un lieu vivant a deux images de plus par heure : ce qu'on voit au loin,
-/// derrière le décor, et la lumière que son feu ajoute.
-macro_rules! alive {
-    ($($place:literal),*) => {
-        &[$(($place, [
-            alive!(@hour $place, "matin"),
-            alive!(@hour $place, "jour"),
-            alive!(@hour $place, "coucher"),
-            alive!(@hour $place, "nuit"),
-        ])),*]
-    };
-    (@hour $place:literal, $hour:literal) => {
-        [
-            include_bytes!(concat!("../../../assets/lieux/", $place, "-", $hour, "-loin.webp")),
-            include_bytes!(concat!("../../../assets/lieux/", $place, "-", $hour, "-feu.webp")),
-        ]
-    };
-}
-
-static ALIVE: &[(&str, [Pair; 4])] = alive!("salon");
-
 /// Les plans d'un lieu, de 0 à 3 : le décor, les coussins, le lointain et la
-/// lumière du feu. Les deux derniers manquent dans certains lieux.
+/// lumière du feu.
 pub fn layer(place: usize, hour: usize, layer: usize) -> Option<&'static [u8]> {
-    if layer < 2 {
-        return FILES.get(place)?.get(hour)?.get(layer).copied();
-    }
-    let name = NAMES.get(place)?;
-    let (_, hours) = ALIVE.iter().find(|(n, _)| n == name)?;
-    hours.get(hour)?.get(layer - 2).copied()
+    FILES.get(place)?.get(hour)?.get(layer).copied()
 }
+
+macro_rules! minis {
+    ($($place:literal),*) => {
+        [$(include_bytes!(concat!("../../../assets/lieux/", $place, "-mini.webp"))),*]
+    };
+}
+
+/// Une petite image de chaque lieu, pour le choisir.
+static MINIS: [&[u8]; PLACES as usize] = minis!(
+    "salon", "toit", "plage", "chalet", "crete", "arcade", "desert", "jardin", "cabane", "orbite"
+);
 
 /// L'image qui porte ce nom : `salon-nuit.webp`, `salon-nuit-sieges.webp`.
 pub fn image(name: &str) -> Option<&'static [u8]> {
-    let mut parts = name.strip_suffix(".webp")?.split('-');
+    let name = name.strip_suffix(".webp")?;
+    if let Some(place) = name.strip_suffix("-mini") {
+        return MINIS.get(NAMES.iter().position(|n| *n == place)?).copied();
+    }
+    let mut parts = name.split('-');
     let (place, hour) = (parts.next()?, parts.next()?);
     let plan = match parts.next() {
         None => 0,
@@ -97,15 +92,16 @@ mod tests {
     #[test]
     fn images_have_a_name() {
         for place in NAMES {
+            assert!(image(&format!("{place}-mini.webp")).is_some());
             for hour in HOURS {
-                let ground = image(&format!("{place}-{hour}.webp")).unwrap();
-                let seats = image(&format!("{place}-{hour}-sieges.webp")).unwrap();
-                assert!(ground.starts_with(b"RIFF") && seats.starts_with(b"RIFF"));
-                assert_ne!(ground, seats);
+                let all = ["", "-sieges", "-loin", "-feu"]
+                    .map(|layer| image(&format!("{place}-{hour}{layer}.webp")).unwrap());
+                for (i, one) in all.iter().enumerate() {
+                    assert!(one.starts_with(b"RIFF"));
+                    assert!(all[..i].iter().all(|other| other != one));
+                }
             }
         }
-        assert_ne!(image("salon-nuit-loin.webp"), image("salon-nuit-feu.webp"));
-        assert!(image("salon-nuit-feu.webp").is_some());
         assert!(image("salon-nuit-feu-feu.webp").is_none());
         assert!(image("salon-nuit-ailleurs.webp").is_none());
         assert!(image("salon.webp").is_none());

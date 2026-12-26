@@ -107,7 +107,7 @@ const fn matter(name: &'static str, ends: (Color32, f32)) -> Matter {
     Matter { name, ends, foot }
 }
 
-const MATTERS: [Matter; 6] = [
+const MATTERS: [Matter; 10] = [
     matter("Dorée", (Color32::from_rgb(0xff, 0xe2, 0x7a), 0.9)),
     matter("Givrée", (Color32::from_rgb(0xe4, 0xf7, 0xff), 0.92)),
     matter("Crépuscule", (Color32::from_rgb(0x8b, 0x5c, 0xff), 0.9)),
@@ -117,6 +117,26 @@ const MATTERS: [Matter; 6] = [
         name: "Magma",
         ends: (Color32::from_rgb(0xff, 0xd3, 0x6b), 0.75),
         foot: (Color32::from_rgb(0x2b, 0x0d, 0x14), 0.92),
+    },
+    Matter {
+        name: "Néon",
+        ends: (Color32::from_rgb(0x25, 0xf0, 0xff), 0.92),
+        foot: (Color32::from_rgb(0xff, 0x2f, 0xa8), 0.85),
+    },
+    Matter {
+        name: "Abysses",
+        ends: (Color32::from_rgb(0x4d, 0xff, 0xd2), 0.9),
+        foot: (Color32::from_rgb(0x0a, 0x1f, 0x5c), 0.95),
+    },
+    Matter {
+        name: "Phénix",
+        ends: (Color32::from_rgb(0xff, 0xf0, 0xa0), 0.95),
+        foot: (Color32::from_rgb(0xc4, 0x10, 0x3a), 0.9),
+    },
+    Matter {
+        name: "Cosmos",
+        ends: (Color32::from_rgb(0xff, 0x8b, 0xe0), 0.92),
+        foot: (Color32::from_rgb(0x2a, 0x1a, 0x9c), 0.95),
     },
 ];
 
@@ -347,6 +367,8 @@ pub struct Piece {
     pub alpha: f32,
     pub width: f32,
     pub closed: bool,
+    /// Une lumière : le lieu ne l'assombrit pas.
+    pub glow: bool,
     pub hold: Hold,
     pub points: Vec<Pos2>,
 }
@@ -436,7 +458,7 @@ pub fn pieces(w: Wearer, when: When, now: Now, gaze: f32, aim: f32) -> Vec<Piece
         }
         let (sin, cos) = (angle.sin() * size, angle.cos() * size);
         for l in &item.layers {
-            let time = if l.has('b') {
+            let time = if l.has('b') && !(w.back && l.has('k')) {
                 When::Behind
             } else if l.has('u') {
                 When::Under
@@ -447,13 +469,33 @@ pub fn pieces(w: Wearer, when: When, now: Now, gaze: f32, aim: f32) -> Vec<Piece
                 continue;
             }
             let fixed = l.has('s') && slot != slots::TOOL;
-            let broad = if fixed || slot == slots::HEAD {
+            let broad = if l.has('k') {
+                // Des ailes ne grandissent qu'un peu.
+                1.0 + (wide - 1.0) * 0.4
+            } else if fixed || slot == slots::HEAD {
                 wide
             } else {
                 1.0
             };
+            // Une aile bat, une étoile flotte et scintille : voir `gen-accessoires.py`.
+            let flap = if l.has('a') {
+                let beat = 0.06 * (t * 2.6 + w.phase).sin() + 0.06 * level * (t * 9.0).sin();
+                1.0 + on * beat
+            } else {
+                1.0
+            };
+            let hover = if l.has('d') {
+                on * 6.0 * (t * 1.7 + w.phase).sin()
+            } else {
+                0.0
+            };
+            let alpha = if l.has('c') {
+                l.alpha * (1.0 - on * 0.35 * (1.0 + (t * 3.1 + l.points[0].x).sin()))
+            } else {
+                l.alpha
+            };
             let put = |p: Pos2| {
-                let p = pos2(200.0 + (p.x - 200.0) * broad, p.y);
+                let p = pos2(200.0 + (p.x - 200.0) * broad * flap, p.y + hover);
                 if fixed {
                     return p;
                 }
@@ -463,8 +505,9 @@ pub fn pieces(w: Wearer, when: When, now: Now, gaze: f32, aim: f32) -> Vec<Piece
             let mut add = |points: Vec<Pos2>| {
                 out.push(Piece {
                     color: l.color,
-                    alpha: l.alpha,
+                    alpha,
                     width: l.width,
+                    glow: l.has('l'),
                     closed: l.width == 0.0 || l.has('o'),
                     hold: if fixed { Hold::Still } else { hold },
                     points,
