@@ -102,7 +102,7 @@ const S = {
   profiles: new Map(), presence: new Map(), abouts: new Map(), rules: '', social: false,
   // Qui regarde chaque partage d'écran.
   viewers: new Map(),
-  customRoles: [], roleKeys: new Map(), channelRules: new Map(), afk: { minutes: 0, channel: null }, idleKick: null,
+  customRoles: [], roleKeys: new Map(), channelRules: new Map(), afk: { minutes: 0, channel: null }, idleKick: null, asleep: new Set(),
   profile: Object.assign({ set: false, about: '' }, store.get('profile', {})),
   // Droits par rôle, accès de chaque canal, personnes rendues muettes, équipe.
   rights: new Map(), access: new Map(), muzzled: new Set(), staff: null,
@@ -764,6 +764,7 @@ function onControl(m) {
     case 'ScreenEnded': if (S.wall.includes(v.sharer)) { unwatch(v.sharer); toast(tr("Tu n'as plus accès au canal de ce partage.")); } break;
     case 'Afk': S.afk = v; renderInfo(); break;
     case 'IdleKick': S.idleKick = v; break;
+    case 'Asleep': S.asleep = new Set(v); renderTree(); renderMe(); break;
     case 'WhisperTo': whisperReady(v.target || 0); break;
     case 'OpenChannels': S.openChannels = new Set(v.ids); renderTree(); break;
     case 'VoicedShares': {
@@ -1082,7 +1083,7 @@ function onWelcome(v) {
   S.tag = ''; S.banner = null; S.editing = null; S.goto = 0;
   S.profiles = new Map(); S.presence = new Map(); S.abouts = new Map(); S.social = false; S.viewers = new Map(); S.rules = v.rules || ''; S.motd = v.motd || '';
   S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.staff = null;
-  S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.afk = { minutes: 0, channel: null }; S.idleKick = null;
+  S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.afk = { minutes: 0, channel: null }; S.idleKick = null;
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
   closeCard();
   S.friendRequests = []; S.sentRequests = new Set(); S.talking = new Set(); S.bans = null;
@@ -1295,6 +1296,7 @@ function userRow(u, c, current) {
   if (S.friends[u.identity]) state.append(icon('heart', 14, 'red', tr('Dans tes amis')));
   if (u.role !== 'Admin' && isBoss(c.id, u.identity)) state.append(icon('key', 15, 'gold', tr('Administrateur de ce canal')));
   const badge = roleIcon(keyOf(u), 16); if (badge) state.append(badge);
+  if (S.asleep.has(u.id) && !S.talking.has(u.id)) state.append(icon('moon', 16, 'muted', tr('Endormi : inactif depuis plus de 5 minutes')));
   if (isWhispering(u.id)) state.append(icon('whisper', 16, 'accent', tr('Chuchote en ce moment')));
   if (S.muzzled.has(u.id)) state.append(icon('micOff', 16, 'gold', tr("Rendu muet par un modérateur : personne ne l'entend")));
   else if (u.muted) state.append(icon('micOff', 16, 'red', tr('Micro coupé')));

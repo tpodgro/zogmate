@@ -706,6 +706,7 @@ const EN = new Map([
   ["Connecté depuis {}", "Connected for {}"],
   ["Actif en ce moment", "Active right now"],
   ["Inactif depuis {}", "Inactive for {}"],
+  ["Endormi : inactif depuis plus de 5 minutes", "Asleep: inactive for more than 5 minutes"],
   ["Partage son écran", "Sharing their screen"],
   ["Modifier mon profil", "Edit my profile"],
   ["Message", "Message"],

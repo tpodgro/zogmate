@@ -754,6 +754,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Donner une touche à quelqu'un", "Give someone a key"),
     ("Impossible de poker les personnes de ce canal, sauf entre elles", "People in this channel cannot be poked, except by each other"),
     ("Inactif depuis {}", "Inactive for {}"),
+    ("Endormi : inactif depuis plus de 5 minutes", "Asleep: inactive for more than 5 minutes"),
     ("Maintiens {} pour chuchoter à {}.", "Hold {} to whisper to {}."),
     ("Message", "Message"),
     ("Modifier mon profil", "Edit my profile"),

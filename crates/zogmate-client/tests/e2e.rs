@@ -2782,6 +2782,56 @@ fn idle_people_move_to_the_afk_channel() {
     assert_eq!(there, [bob.me], "Alice et Carol n'ont pas bougé");
 }
 
+/// La flamme d'une personne inactive s'endort chez tout le monde, et se réveille
+/// dès qu'elle bouge. Partager son écran garde éveillé.
+#[test]
+fn idle_people_fall_asleep() {
+    let srv = server("endormis", |_| {});
+    let quiet = |nick: &str| {
+        let s = connect_as(&srv, nick, None, TransmitMode::PushToTalk);
+        let me = wait(&s, "bienvenue", |ev| match ev {
+            Event::Server(ServerMsg::Welcome { your_id, .. }) => Some(your_id),
+            _ => None,
+        });
+        Client {
+            s,
+            me,
+            channel: 0,
+            identity: String::new(),
+        }
+    };
+    let asleep = |c: &Client| {
+        hear(c, "endormis", |m| match m {
+            ServerMsg::Asleep(list) => Some(list),
+            _ => None,
+        })
+    };
+    let alice = quiet("Alice");
+    let bob = quiet("Bob");
+    let carol = quiet("Carol");
+    assert!(asleep(&alice).is_empty(), "personne ne dort au départ");
+    carol.s.send(Command::StartShare(ShareOptions {
+        source: Source::Pattern,
+        ..Default::default()
+    }));
+    hear(&alice, "partage", |m| match m {
+        ServerMsg::ClientUpdated(c) if c.id == carol.me && c.sharing => Some(()),
+        _ => None,
+    });
+    std::thread::sleep(Duration::from_millis(1200));
+    alice.s.msg(ClientMsg::Active);
+    std::thread::sleep(Duration::from_millis(200));
+    // Cinq minutes ne sont pas passées.
+    srv.server.sweep_idle();
+    srv.server.sleep_idle(Duration::from_secs(1));
+    assert_eq!(asleep(&alice), [bob.me]);
+    // Qui arrive ensuite le sait aussi.
+    let dave = quiet("Dave");
+    assert_eq!(asleep(&dave), [bob.me]);
+    bob.s.msg(ClientMsg::Active);
+    assert!(asleep(&alice).is_empty(), "un geste réveille");
+}
+
 /// Les personnes inactives sont déconnectées pour de bon, sauf celles qui
 /// partagent leur écran, en regardent un ou se servent de leur appareil.
 #[test]

@@ -246,6 +246,9 @@ complémentaires* puis *Exécuter quand même*.
   canal temporaire en est l'administrateur.
 - **Canal AFK** : en option, les personnes inactives y sont déplacées après le
   délai de ton choix (30 minutes par défaut).
+- **Flammes endormies** : après 5 minutes sans parler, écrire ni toucher à son
+  appareil, la flamme de quelqu'un s'endort sous des « Zzz ». Partager son écran
+  ou regarder un stream garde éveillé.
 - **Déconnexion des inactifs** : en option, les personnes inactives depuis le
   délai de ton choix sont déconnectées du serveur, jamais celles qui partagent
   leur écran ou regardent un stream.
