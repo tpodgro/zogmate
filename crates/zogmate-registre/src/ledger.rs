@@ -491,6 +491,7 @@ impl Ledger {
             Action::First(first) => self.first(id, first),
             Action::Sponsor(code) => self.sponsor(id, &code, now)?,
             Action::Buy(item) => self.buy(id, item)?,
+            Action::Pack(n) => self.buy_pack(id, n)?,
             Action::Redeem(code) => self.redeem(id, &code, now)?,
         };
         let gains = events
@@ -663,6 +664,39 @@ impl Ledger {
             item,
             price,
         }])
+    }
+
+    /// Les objets d'un pack que ce compte n'a pas, tous ou aucun. Dans le
+    /// journal, ce sont des achats normaux, qui se partagent le prix du pack.
+    fn buy_pack(&self, id: &str, n: u8) -> Result<Vec<Event>, Refusal> {
+        let account = &self.accounts[id];
+        let pack = self.catalogue.pack(n).ok_or(Refusal::UnknownItem)?;
+        let mut missing = std::collections::BTreeMap::new();
+        for item in pack {
+            let price = self.catalogue.price(*item).ok_or(Refusal::UnknownItem)?;
+            if price > 0 && !account.items.contains(item) {
+                missing.insert(*item, price);
+            }
+        }
+        if missing.is_empty() || account.tier == Some(Tier::Admin) {
+            return Err(Refusal::AlreadyOwned);
+        }
+        let mut full: u32 = missing.values().sum();
+        let mut left = rules::pack_price(full);
+        if account.balance < left {
+            return Err(Refusal::NotEnough);
+        }
+        let share = |(item, price)| {
+            let part = left * price / full;
+            left -= part;
+            full -= price;
+            Event::Bought {
+                id: id.to_string(),
+                item,
+                price: part,
+            }
+        };
+        Ok(missing.into_iter().map(share).collect())
     }
 
     fn redeem(&self, id: &str, code: &str, now: u64) -> Result<Vec<Event>, Refusal> {

@@ -93,13 +93,32 @@ pub fn price(level: u8) -> Option<u32> {
         .copied()
 }
 
-/// Niveau de chaque objet.
+/// Remise d'un pack, en centièmes.
+pub const PACK_DISCOUNT: u32 = 30;
+
+/// Prix d'un pack : ses objets qu'on n'a pas encore, avec la remise, à la
+/// dizaine la plus proche.
+pub fn pack_price(missing: u32) -> u32 {
+    (missing * (100 - PACK_DISCOUNT) + 500) / 1_000 * 10
+}
+
+/// Niveau de chaque objet, et objets de chaque pack.
 #[derive(Debug, Clone, Default)]
-pub struct Catalogue(BTreeMap<Item, u8>);
+pub struct Catalogue(BTreeMap<Item, u8>, Vec<Vec<Item>>);
 
 impl Catalogue {
     pub fn new(items: impl IntoIterator<Item = (Item, u8)>) -> Self {
-        Self(items.into_iter().collect())
+        Self(items.into_iter().collect(), Vec::new())
+    }
+
+    /// Avec ces packs, numérotés à partir de 1. Un numéro ne change jamais.
+    pub fn with_packs(self, packs: Vec<Vec<Item>>) -> Self {
+        Self(self.0, packs)
+    }
+
+    pub fn pack(&self, n: u8) -> Option<&[Item]> {
+        let at = usize::from(n).checked_sub(1)?;
+        self.1.get(at).map(Vec::as_slice)
     }
 
     /// Celui de l'application (`assets/accessoires.json`).
