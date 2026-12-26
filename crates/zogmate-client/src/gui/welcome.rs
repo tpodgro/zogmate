@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use zogmate_client::net;
 
 /// Où l'on télécharge Zogmate.
-const SITE: &str = "https://tpodgro.github.io/zogmate/";
+const SITE: &str = "https://zogmate.com/";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Step {
