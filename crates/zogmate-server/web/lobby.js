@@ -148,7 +148,7 @@ const FACES = [
 const GIVEN = [1, 2, 3, 4, 5, 7, 9, 10, 1, 7];
 // Silhouette et visage voyagent ensemble : quatre bits chacun, zéro sans choix.
 const splitShape = (choice) => [choice & 15, choice >> 4], joinShape = (shape, face) => (shape & 15) | (face << 4);
-const TINTS = { ink: ['#141518', 1], white: ['#fff', 1], tongue: ['#ff6f61', 1], blush: ['#ff4a5e', 0.38], red: ['#e2264d', 1], gold: ['#ffd34f', 1], green: ['#a8e05f', 1] };
+const TINTS = { ink: ['#141518', 1], white: ['#fff', 1], tongue: ['#ff6f61', 1], blush: ['#ff4a5e', 0.38], red: ['#e2264d', 1], gold: ['#ffd34f', 1], green: ['#a8e05f', 1], plaster: ['#ffe3cf', 1], pad: ['#f3b99b', 1] };
 
 // Le visage d'un instant : des formes pleines, ou des traits si `width` compte.
 function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { t = 0, level: voice = 0, shout: cry = 0, pose = POSES.calm } = {}) {
@@ -184,12 +184,14 @@ function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { 
   // Un petit sourire reste un sourire, pas un V.
   smile *= Math.min(1, w / 32);
   if (mood === 'mute') {
-    // Une fermeture éclair qui sourit, et sa tirette qui se balance.
-    const zip = (k, by = 0) => [200 + 40 * k, my + 11 - 14 * k * k + by], a = -0.25 + 0.16 * Math.sin(t * 1.9), [px, py] = zip(1, 2);
-    const pull = (from) => [from, 27].map((d) => [px + 3 - Math.sin(a) * d, py + Math.cos(a) * d]);
-    add('ink', 23, span(17, (i) => zip(i / 8 - 1)));
-    for (let i = 0; i < 11; i++) add('gold', 5, [zip(i / 5.5 - 1), zip(i / 5.5 - 1, i % 2 ? -5.5 : 5.5)]);
-    add('ink', 20, pull(0)); add('gold', 10, pull(4));
+    // Un pansement posé un peu de travers, comme `plaster` dans `flame.rs`.
+    const plaster = (ox, oy, w, h, r) => span(24, (i) => {
+      const c = Math.floor(i / 6), q = (c - 1 + i % 6 / 5) * Math.PI / 2, a = -0.1;
+      const x = (c < 2 ? 1 : -1) * (w - r) + Math.cos(q) * r, y = (c % 3 ? 1 : -1) * (h - r) + Math.sin(q) * r;
+      return [200 + ox + x * Math.cos(a) - y * Math.sin(a), my + 5 + oy + x * Math.sin(a) + y * Math.cos(a)];
+    });
+    add('ink', 0, plaster(0, 0, 47, 21, 13)); add('plaster', 0, plaster(0, 0, 42, 16, 9)); add('pad', 0, plaster(0, 0, 15, 16, 2));
+    for (const x of [-28, 28]) for (const y of [-6, 6]) add('ink', 0, plaster(x, y - x * 0.1, 2.7, 2.7, 2.7));
     return parts;
   }
   if (mood === 'deaf') { add('ink', 10, span(17, (i) => [168 + 4 * i, my + 5 + 6 * Math.sin(i / 16 * TAU * 1.5 + t * 3)])); return parts; }

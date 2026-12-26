@@ -344,7 +344,7 @@ pub enum Mood {
     #[default]
     Calm,
     Talking,
-    /// Micro coupé : la bouche fermée par une fermeture éclair, mèches un peu plus basses.
+    /// Micro coupé : un pansement sur la bouche, mèches un peu plus basses.
     Mute,
     /// Son coupé : yeux serrés, mèches rabattues.
     Deaf,
@@ -1259,6 +1259,8 @@ impl Flame<'_> {
                 Tint::Red => Color32::from_rgb(0xe2, 0x26, 0x4d),
                 Tint::Gold => Color32::from_rgb(0xff, 0xd3, 0x4f),
                 Tint::Green => Color32::from_rgb(0xa8, 0xe0, 0x5f),
+                Tint::Plaster => Color32::from_rgb(0xff, 0xe3, 0xcf),
+                Tint::Pad => Color32::from_rgb(0xf3, 0xb9, 0x9b),
             };
             let color = color.gamma_multiply(open);
             let points: Vec<Pos2> = part.points.iter().map(grown).collect();
@@ -1301,6 +1303,8 @@ enum Tint {
     Red,
     Gold,
     Green,
+    Plaster,
+    Pad,
 }
 
 /// Un morceau de visage : une forme pleine, ou un trait si `width` compte.
@@ -1464,20 +1468,15 @@ fn features(form: &Form, mood: Mood, now: Now, gaze: Gaze) -> Vec<Part> {
     let smile = smile * (w / 32.0).min(1.0);
     match mood {
         Mood::Mute => {
-            // Une fermeture éclair qui sourit, et sa tirette qui se balance.
-            let zip = |k: f32| pos2(200.0 + 40.0 * k, my + 11.0 - 14.0 * k * k);
-            let at = |i: i32| zip(i as f32 / 8.0 - 1.0);
-            add(Tint::Ink, 23.0, (0..=16).map(at).collect());
-            for i in 0..11 {
-                let at = zip(i as f32 / 5.5 - 1.0);
-                let side = if i % 2 == 0 { 5.5 } else { -5.5 };
-                add(Tint::Gold, 5.0, vec![at, at + vec2(0.0, side)]);
+            // Un pansement posé un peu de travers.
+            let at = pos2(200.0, my + 5.0);
+            add(Tint::Ink, 0.0, plaster(at, vec2(47.0, 21.0), 13.0));
+            add(Tint::Plaster, 0.0, plaster(at, vec2(42.0, 16.0), 9.0));
+            add(Tint::Pad, 0.0, plaster(at, vec2(15.0, 16.0), 2.0));
+            for (x, y) in [(-28.0, -6.0), (-28.0, 6.0), (28.0, -6.0), (28.0, 6.0)] {
+                let hole = at + vec2(x, y - x * 0.1);
+                add(Tint::Ink, 0.0, plaster(hole, vec2(2.7, 2.7), 2.7));
             }
-            let (sin, cos) = (-0.25 + 0.16 * (t * 1.9).sin()).sin_cos();
-            let top = zip(1.0) + vec2(3.0, 2.0);
-            let pull = |from: f32| vec![top + vec2(-sin, cos) * from, top + vec2(-sin, cos) * 27.0];
-            add(Tint::Ink, 20.0, pull(0.0));
-            add(Tint::Gold, 10.0, pull(4.0));
             return parts;
         }
         Mood::Deaf => {
@@ -1647,6 +1646,20 @@ fn features(form: &Form, mood: Mood, now: Now, gaze: Gaze) -> Vec<Part> {
         add(Tint::White, 0.0, teeth);
     }
     parts
+}
+
+/// Un rectangle aux coins ronds, penché comme un pansement ; `half` : ses
+/// demi-côtés.
+fn plaster(at: Pos2, half: egui::Vec2, round: f32) -> Vec<Pos2> {
+    let (sin, cos) = (-0.1f32).sin_cos();
+    let corners = [(1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0)];
+    let point = |i: usize| {
+        let ((x, y), q) = (corners[i / 6], (i / 6) as f32 - 1.0 + (i % 6) as f32 / 5.0);
+        let p = vec2(x * (half.x - round), y * (half.y - round))
+            + egui::Vec2::angled(q * PI / 2.0) * round;
+        at + vec2(p.x * cos - p.y * sin, p.x * sin + p.y * cos)
+    };
+    (0..24).map(point).collect()
 }
 
 /// Une dent carrée, depuis son coin en haut à gauche.
