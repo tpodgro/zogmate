@@ -240,65 +240,6 @@ const QUIET_DEAF: u8 = 1;
 const QUIET_LIVE: u8 = 2;
 const QUIET_FULL: u8 = 4;
 
-/// Une autre application occupe-t-elle tout l'écran, un jeu par exemple ?
-#[cfg(windows)]
-pub fn other_app_fullscreen() -> bool {
-    use windows_sys::Win32::Foundation::RECT;
-    use windows_sys::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
-    };
-    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
-    use windows_sys::Win32::UI::Shell::{
-        QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
-    };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowRect,
-        GetWindowThreadProcessId, WS_CAPTION,
-    };
-    unsafe {
-        let window = GetForegroundWindow();
-        let mut pid = 0;
-        GetWindowThreadProcessId(window, &mut pid);
-        if window.is_null() || pid == GetCurrentProcessId() {
-            return false;
-        }
-        // Un jeu en plein écran exclusif, ou une présentation.
-        let mut state = 0;
-        if SHQueryUserNotificationState(&mut state) == 0
-            && (state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE)
-        {
-            return true;
-        }
-        // Une fenêtre sans barre de titre qui couvre tout son écran, sauf le bureau.
-        let mut name = [0u16; 64];
-        let len = GetClassNameW(window, name.as_mut_ptr(), name.len() as i32).max(0) as usize;
-        let class = String::from_utf16_lossy(&name[..len]);
-        if class == "Progman" || class == "WorkerW" {
-            return false;
-        }
-        if GetWindowLongW(window, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION {
-            return false;
-        }
-        let mut at: RECT = std::mem::zeroed();
-        let mut info: MONITORINFO = std::mem::zeroed();
-        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-        let monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
-        if GetWindowRect(window, &mut at) == 0 || GetMonitorInfoW(monitor, &mut info) == 0 {
-            return false;
-        }
-        let whole = info.rcMonitor;
-        at.left <= whole.left
-            && at.top <= whole.top
-            && at.right >= whole.right
-            && at.bottom >= whole.bottom
-    }
-}
-
-#[cfg(not(windows))]
-pub fn other_app_fullscreen() -> bool {
-    false
-}
-
 impl Controls {
     pub fn new(mode: TransmitMode, vad_db: i32, volume: f32) -> Arc<Self> {
         Arc::new(Self {
@@ -416,7 +357,7 @@ impl Controls {
         let quiet = self.quiet.load(Ordering::Relaxed);
         quiet & QUIET_DEAF != 0 && self.deafened.load(Ordering::Relaxed)
             || quiet & QUIET_LIVE != 0 && self.live.load(Ordering::Relaxed)
-            || quiet & QUIET_FULL != 0 && other_app_fullscreen()
+            || quiet & QUIET_FULL != 0 && crate::front::busy()
     }
     /// Joue un son de notification (audible une fois connecté à un serveur).
     pub fn play(&self, sound: crate::sounds::Sound) {

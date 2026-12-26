@@ -129,6 +129,9 @@ pub struct SourceInfo {
     pub detail: String,
     /// Processus propriétaire d'une fenêtre (0 pour un écran).
     pub pid: u32,
+    /// Fenêtre réduite : son image ne viendra qu'à son retour. Un jeu en plein
+    /// écran exclusif se réduit dès qu'on passe à Zogmate.
+    pub minimized: bool,
     /// Vignette de ce qui serait partagé.
     pub thumb: Option<Frame>,
 }
@@ -137,14 +140,14 @@ pub struct SourceInfo {
 /// Peut prendre quelques dixièmes de seconde : à appeler hors de l'interface.
 pub fn list_sources() -> Vec<SourceInfo> {
     let mut list = platform::list();
-    for s in &mut list {
+    for s in list.iter_mut().filter(|s| !s.minimized) {
         s.thumb = Capturer::new(s.source)
             .and_then(|mut c| c.frame())
             .ok()
             .map(|f| thumbnail(&f, 320));
     }
     // Une fenêtre dont on ne peut pas obtenir d'image ne se partage pas.
-    list.retain(|s| s.thumb.is_some() || !matches!(s.source, Source::Window(_)));
+    list.retain(|s| s.thumb.is_some() || s.minimized || !matches!(s.source, Source::Window(_)));
     list
 }
 
@@ -289,6 +292,8 @@ pub fn test_pattern(w: u32, h: u32, t: u32) -> Frame {
 #[cfg(windows)]
 mod platform {
     use super::{Frame, Gone, Source, SourceInfo};
+    use crate::duplicate::Duplicate;
+    use crate::front;
     use anyhow::{Context, Result, bail};
     use std::ptr::null_mut;
     use std::time::{Duration, Instant};
@@ -410,12 +415,21 @@ mod platform {
         (r.right - r.left, r.bottom - r.top)
     }
 
-    /// Fenêtres que l'on proposerait dans la barre des tâches.
+    /// Taille d'une fenêtre réduite, une fois rouverte.
+    fn restored_size(hwnd: HWND) -> (i32, i32) {
+        let mut place: WINDOWPLACEMENT = unsafe { std::mem::zeroed() };
+        place.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
+        unsafe { GetWindowPlacement(hwnd, &mut place) };
+        let r = place.rcNormalPosition;
+        (r.right - r.left, r.bottom - r.top)
+    }
+
+    /// Fenêtres que l'on proposerait dans la barre des tâches, même réduites.
     fn windows() -> Vec<HWND> {
         unsafe extern "system" fn each(hwnd: HWND, out: LPARAM) -> BOOL {
             unsafe {
                 let out = &mut *(out as *mut Vec<HWND>);
-                if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+                if IsWindowVisible(hwnd) == 0 {
                     return 1;
                 }
                 let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
@@ -520,6 +534,7 @@ mod platform {
                     }
                 ),
                 pid: 0,
+                minimized: false,
                 thumb: None,
             });
         }
@@ -527,7 +542,12 @@ mod platform {
         for hwnd in windows() {
             let pid = pid_of(hwnd);
             let title = window_title(hwnd);
-            let (w, h) = client_size(hwnd);
+            let minimized = unsafe { IsIconic(hwnd) } != 0;
+            let (w, h) = if minimized {
+                restored_size(hwnd)
+            } else {
+                client_size(hwnd)
+            };
             if pid == me || title.is_empty() || title == "Program Manager" || w < 32 || h < 32 {
                 continue;
             }
@@ -536,9 +556,12 @@ mod platform {
                 title,
                 detail: process_name(pid),
                 pid,
+                minimized,
                 thumb: None,
             });
         }
+        // Ce qui est à l'écran d'abord.
+        out.sort_by_key(|s| s.minimized);
         out
     }
 
@@ -593,6 +616,15 @@ mod platform {
             }
         }
 
+        /// Les pixels, une fois que GDI a fini de dessiner.
+        fn pixels(&mut self) -> &mut [u8] {
+            let len = (self.w * self.h * 4) as usize;
+            unsafe {
+                GdiFlush();
+                std::slice::from_raw_parts_mut(self.bits, len)
+            }
+        }
+
         fn frame(&self) -> Frame {
             let len = (self.w * self.h * 4) as usize;
             let bgra = unsafe { std::slice::from_raw_parts(self.bits, len).to_vec() };
@@ -615,7 +647,8 @@ mod platform {
 
     /// Capture par GDI (aucune dépendance, fonctionne sur toutes les versions
     /// de Windows) : un écran par BitBlt, une fenêtre par PrintWindow, ce qui
-    /// la capture même recouverte par une autre.
+    /// la capture même recouverte par une autre. Un jeu en plein écran exclusif
+    /// leur échappe : son écran est alors copié par la carte graphique.
     pub struct Native {
         /// Fenêtre partagée, ou nul pour un écran.
         hwnd: HWND,
@@ -628,6 +661,118 @@ mod platform {
         surface: Surface,
         /// Dernière image d'une fenêtre (réutilisée quand elle est réduite).
         last: Option<Frame>,
+        /// Taille de l'écran partagé pour GDI.
+        size: (i32, i32),
+        gpu: Gpu,
+    }
+
+    /// Entre deux essais de copie par la carte graphique, ou deux questions à
+    /// Windows sur le plein écran.
+    const AGAIN: Duration = Duration::from_millis(500);
+
+    /// Copie de l'écran par la carte graphique, seulement quand GDI ne voit rien.
+    #[derive(Default)]
+    struct Gpu {
+        copy: Option<Duplicate>,
+        /// Dernier refus.
+        refused: Option<Instant>,
+        /// GDI a déjà donné une image, et la dernière était toute noire.
+        tried: bool,
+        dark: bool,
+        /// Un jeu a l'écran pour lui seul, et quand on l'a demandé.
+        exclusive: Option<(Instant, bool)>,
+    }
+
+    impl Gpu {
+        /// La première image vient toujours de GDI : une vignette s'en contente,
+        /// et un écran ne se copie qu'une fois à la fois.
+        fn needed(&mut self) -> bool {
+            if !self.tried {
+                return false;
+            }
+            if self.exclusive.is_none_or(|(at, _)| at.elapsed() > AGAIN) {
+                self.exclusive = Some((Instant::now(), front::exclusive()));
+            }
+            self.copy.is_some() || self.dark || self.exclusive.is_some_and(|(_, on)| on)
+        }
+
+        fn saw(&mut self, bgra: &[u8]) {
+            self.tried = true;
+            self.dark = is_black(bgra);
+        }
+
+        /// L'image de cet écran est prête : sa taille et sa place.
+        fn image(&mut self, name: &ScreenName) -> Option<((i32, i32), (i32, i32))> {
+            if self.copy.as_ref().is_some_and(|c| c.name != *name) {
+                self.copy = None;
+            }
+            // Un changement de définition oblige à rouvrir : une fois suffit.
+            for _ in 0..2 {
+                if self.copy.is_none() {
+                    if self.refused.is_some_and(|at| at.elapsed() < AGAIN) {
+                        return None;
+                    }
+                    match Duplicate::open(*name) {
+                        Ok(copy) => {
+                            tracing::info!("écran copié par la carte graphique");
+                            self.copy = Some(copy);
+                        }
+                        Err(e) => {
+                            if self.refused.is_none() {
+                                tracing::warn!("copie par la carte graphique refusée : {e:#}");
+                            }
+                            self.refused = Some(Instant::now());
+                            return None;
+                        }
+                    }
+                }
+                let copy = self.copy.as_mut()?;
+                match copy.refresh() {
+                    Ok(size) => return size.map(|(w, h)| ((w as i32, h as i32), copy.origin)),
+                    Err(e) => {
+                        tracing::debug!("copie de l'écran à rouvrir : {e:#}");
+                        self.copy = None;
+                    }
+                }
+            }
+            None
+        }
+    }
+
+    /// Image noire en attendant qu'une fenêtre réduite revienne.
+    fn waiting((w, h): (i32, i32)) -> Frame {
+        let (width, height) = if w < 32 || h < 32 {
+            (1280, 720)
+        } else {
+            (w as u32, h as u32)
+        };
+        Frame {
+            width,
+            height,
+            bgra: [0, 0, 0, 255].repeat((width * height) as usize),
+        }
+    }
+
+    /// Image toute noire, jugée sur quelques milliers de points.
+    fn is_black(bgra: &[u8]) -> bool {
+        let pixels = bgra.as_chunks::<4>().0;
+        let step = (pixels.len() / 5000).max(1) | 1;
+        pixels.iter().step_by(step).all(|p| p[..3] == [0; 3])
+    }
+
+    /// L'écran que cette fenêtre remplit, si elle est devant : une image de
+    /// l'écran ne montre alors rien d'autre qu'elle.
+    fn screen_filled_by(hwnd: HWND) -> Option<ScreenName> {
+        unsafe {
+            if GetForegroundWindow() != hwnd || !front::covers_screen(hwnd) {
+                return None;
+            }
+            let mut info: MONITORINFOEXW = std::mem::zeroed();
+            info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+            let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            (GetMonitorInfoW(monitor, &mut info as *mut _ as *mut MONITORINFO) != 0)
+                .then_some(info.szDevice)
+        }
     }
 
     // Les handles GDI ne sont utilisés que par le thread de capture.
@@ -699,6 +844,8 @@ mod platform {
                         screen_dc,
                         surface,
                         last: None,
+                        size: (w, h),
+                        gpu: Gpu::default(),
                     }),
                     Err(e) => {
                         ReleaseDC(null_mut(), screen_dc);
@@ -735,7 +882,43 @@ mod platform {
             }
         }
 
+        /// Met dans la surface l'image de cet écran vue par la carte graphique,
+        /// avec le curseur. Faux : il faut s'en passer cette fois.
+        fn draw_gpu(&mut self, name: &ScreenName) -> bool {
+            let Some(((w, h), origin)) = self.gpu.image(name) else {
+                return false;
+            };
+            if (w, h) != (self.surface.w, self.surface.h) {
+                match Surface::new(self.screen_dc, w, h) {
+                    Ok(surface) => self.surface = surface,
+                    Err(_) => return false,
+                }
+            }
+            let Some(copy) = &self.gpu.copy else {
+                return false;
+            };
+            if let Err(e) = copy.read(self.surface.pixels()) {
+                tracing::debug!("copie de l'écran illisible : {e:#}");
+                self.gpu.copy = None;
+                return false;
+            }
+            unsafe {
+                self.draw_cursor(origin);
+                GdiFlush();
+            }
+            true
+        }
+
         fn screen_frame(&mut self) -> Result<Frame> {
+            if let Some(name) = self.screen
+                && self.gpu.needed()
+                && self.draw_gpu(&name)
+            {
+                return Ok(self.surface.frame());
+            }
+            if self.size != (self.surface.w, self.surface.h) {
+                self.surface = Surface::new(self.screen_dc, self.size.0, self.size.1)?;
+            }
             unsafe {
                 if BitBlt(
                     self.surface.dc,
@@ -751,6 +934,7 @@ mod platform {
                 {
                     bail!("la capture d'écran a échoué");
                 }
+                self.gpu.saw(self.surface.pixels());
                 self.draw_cursor(self.origin);
                 GdiFlush();
             }
@@ -777,6 +961,21 @@ mod platform {
                     *kin = Kin::of(self.hwnd);
                 }
             }
+            match screen_filled_by(self.hwnd) {
+                Some(name) => {
+                    if self.gpu.needed()
+                        && self.draw_gpu(&name)
+                        // Toujours devant : rien d'autre n'a pu se glisser
+                        // dans l'image.
+                        && screen_filled_by(self.hwnd).is_some()
+                    {
+                        let frame = self.surface.frame();
+                        self.last = Some(frame.clone());
+                        return Ok(frame);
+                    }
+                }
+                None => self.gpu.copy = None,
+            }
             unsafe {
                 let (w, h) = client_size(self.hwnd);
                 // Fenêtre réduite dans la barre des tâches : on garde la
@@ -784,7 +983,7 @@ mod platform {
                 if IsIconic(self.hwnd) != 0 || w < 2 || h < 2 {
                     return Ok(match &self.last {
                         Some(f) => f.clone(),
-                        None => self.surface.frame(),
+                        None => waiting(restored_size(self.hwnd)),
                     });
                 }
                 if (w, h) != (self.surface.w, self.surface.h) {
@@ -808,6 +1007,7 @@ mod platform {
                         bail!("la capture de la fenêtre a échoué");
                     }
                 }
+                self.gpu.saw(self.surface.pixels());
                 // Le curseur n'apparaît que s'il survole cette fenêtre.
                 let mut pos: POINT = std::mem::zeroed();
                 if GetCursorPos(&mut pos) != 0 {
@@ -862,6 +1062,106 @@ mod platform {
         fn drop(&mut self) {
             unsafe {
                 ReleaseDC(null_mut(), self.screen_dc);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn black_is_seen_from_a_few_points() {
+            let mut image = [0, 0, 0, 255].repeat(300 * 200);
+            assert!(is_black(&image));
+            for px in image.as_chunks_mut::<4>().0.iter_mut().skip(20_000) {
+                px[1] = 9;
+            }
+            assert!(!is_black(&image));
+        }
+
+        /// Un jeu en plein écran exclusif se réduit dès qu'on le quitte : il
+        /// doit rester proposé, et se partager en attendant son retour.
+        #[test]
+        fn a_minimized_window_can_be_shared() {
+            let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+            let (class, title) = (wide("STATIC"), wide("Jeu réduit"));
+            unsafe {
+                let hwnd = CreateWindowExW(
+                    WS_EX_APPWINDOW,
+                    class.as_ptr(),
+                    title.as_ptr(),
+                    WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                    50,
+                    50,
+                    640,
+                    400,
+                    null_mut(),
+                    null_mut(),
+                    null_mut(),
+                    std::ptr::null(),
+                );
+                assert!(!hwnd.is_null());
+                ShowWindow(hwnd, SW_MINIMIZE);
+                assert!(IsIconic(hwnd) != 0);
+                assert!(windows().contains(&hwnd));
+                assert_eq!(restored_size(hwnd), (640, 400));
+                assert!(!front::covers_screen(hwnd));
+                let mut native = Native::new(Source::Window(hwnd as usize as u64)).unwrap();
+                let frame = native.frame().unwrap();
+                assert_eq!((frame.width, frame.height), (640, 400));
+                DestroyWindow(hwnd);
+            }
+        }
+
+        /// Une fenêtre sans bord qui remplit l'écran compte comme un jeu, le
+        /// bureau non.
+        #[test]
+        fn a_borderless_window_fills_the_screen() {
+            let class: Vec<u16> = "STATIC".encode_utf16().chain([0]).collect();
+            let (r, _) = monitors()[0];
+            unsafe {
+                let open = |h: i32| {
+                    CreateWindowExW(
+                        WS_EX_NOACTIVATE,
+                        class.as_ptr(),
+                        std::ptr::null(),
+                        WS_POPUP | WS_VISIBLE,
+                        r.left,
+                        r.top,
+                        r.right - r.left,
+                        h,
+                        null_mut(),
+                        null_mut(),
+                        null_mut(),
+                        std::ptr::null(),
+                    )
+                };
+                let whole = open(r.bottom - r.top);
+                let part = open((r.bottom - r.top) / 2);
+                assert!(front::covers_screen(whole));
+                assert!(!front::covers_screen(part));
+                assert!(!front::covers_screen(GetShellWindow()));
+                DestroyWindow(whole);
+                DestroyWindow(part);
+            }
+        }
+
+        /// La carte graphique et GDI donnent la même taille d'écran. Une
+        /// machine sans carte graphique refuse, et GDI continue seul.
+        #[test]
+        fn the_graphics_card_copies_the_screen() {
+            let (r, name) = monitors()[0];
+            let mut native = Native::new(Source::Screen(0)).unwrap();
+            native.frame().unwrap();
+            native.gpu.dark = true;
+            let frame = native.frame().unwrap();
+            let size = ((r.right - r.left) as u32, (r.bottom - r.top) as u32);
+            assert_eq!((frame.width, frame.height), size);
+            native.gpu.copy = None;
+            match Duplicate::open(name) {
+                Ok(mut copy) => println!("copie : {:?}", copy.refresh()),
+                Err(e) => println!("copie refusée : {e:#}"),
             }
         }
     }
@@ -956,6 +1256,7 @@ mod platform {
                 },
                 detail: format!("{} × {}", m.2, m.3),
                 pid: 0,
+                minimized: false,
                 thumb: None,
             });
         }
@@ -997,6 +1298,7 @@ mod platform {
                 title,
                 detail,
                 pid,
+                minimized: false,
                 thumb: None,
             });
         }

@@ -59,7 +59,7 @@ x11rb = { version = "0.13", features = ["randr", "shape"] }
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
 wasapi = "0.28.0"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_Speech", "Win32_System_Com", "Win32_Media_MediaFoundation", "Win32_Media_DirectShow", "Win32_Graphics_Gdi", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_Variant", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "ApplicationModel", "Foundation_Collections", "Services_Store"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_Speech", "Win32_System_Com", "Win32_Media_MediaFoundation", "Win32_Media_DirectShow", "Win32_Graphics_Gdi", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_Variant", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "ApplicationModel", "Foundation_Collections", "Services_Store"] }
 windows-core = "0.62"
 # Lecteur Twitch : une page web dans la fenêtre (WebView2, fourni par Windows).
 webview2-com = "0.39.1"

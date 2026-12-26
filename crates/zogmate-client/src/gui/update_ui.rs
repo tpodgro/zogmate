@@ -503,7 +503,7 @@ impl App {
             || !matches!(self.dialog, super::Dialog::None)
             // Mon serveur s'arrêterait pour tout le monde.
             || self.hostings.iter().any(|h| h.active())
-            || zogmate_client::audio::other_app_fullscreen()
+            || zogmate_client::front::busy()
     }
 
     /// Mise à jour prête : lance le compte à rebours quand c'est le moment.

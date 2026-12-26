@@ -293,6 +293,7 @@ fn load_sources(ctx: &egui::Context) -> mpsc::Receiver<Sources> {
             title: c.name.clone(),
             detail: String::new(),
             pid: 0,
+            minimized: false,
             thumb: None,
         }));
         if std::env::var_os("ZOGMATE_TEST_PATTERN").is_some() {
@@ -303,6 +304,7 @@ fn load_sources(ctx: &egui::Context) -> mpsc::Receiver<Sources> {
                     title: tr("Mire de test").into(),
                     detail: "640 × 360".into(),
                     pid: 0,
+                    minimized: false,
                     thumb: Some(screen::thumbnail(&screen::test_pattern(640, 360, 3), 320)),
                 },
             );
@@ -2685,6 +2687,8 @@ fn source_card(ui: &mut egui::Ui, item: &Item, selected: bool) -> egui::Response
         );
     } else if tab_of(item.info.source) == 2 {
         icons::paint(painter, icons::CAMERA, thumb.center(), 44.0, p.dim);
+    } else if item.info.minimized {
+        icons::paint(painter, icons::MINIMIZE, thumb.center(), 44.0, p.dim);
     }
     let text = |pos: egui::Pos2, s: &str, font: egui::FontId, color: Color32| {
         let galley = painter.layout_job({
@@ -2721,7 +2725,14 @@ fn source_card(ui: &mut egui::Ui, item: &Item, selected: bool) -> egui::Response
 /// de fenêtres appartiennent aux applications : on n'y touche pas.
 fn source_texts(info: &screen::SourceInfo) -> (String, String) {
     if matches!(info.source, Source::Window(_) | Source::Camera(_)) {
-        return (info.title.clone(), info.detail.clone());
+        let mut detail = info.detail.clone();
+        if info.minimized {
+            if !detail.is_empty() {
+                detail.push_str(" · ");
+            }
+            detail.push_str(tr("Réduite"));
+        }
+        return (info.title.clone(), detail);
     }
     (
         super::i18n::td(&info.title),
