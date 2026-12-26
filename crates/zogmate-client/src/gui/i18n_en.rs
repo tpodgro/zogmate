@@ -1896,6 +1896,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Tu en as {}.", "You have {}."),
     ("Débloquer l'objet", "Unlock"),
     ("Clique sur un objet pour l'essayer.", "Click an item to try it on."),
+    ("Les Sparks arrivent bientôt. En attendant, essaie les objets.", "Sparks are coming soon. Until then, try the items on."),
     ("Voir les Sparks", "See Sparks"),
     ("Enlever", "Take off"),
     ("{} Sparks", "{} Sparks"),

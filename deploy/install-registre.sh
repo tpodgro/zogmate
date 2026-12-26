@@ -113,7 +113,7 @@ Copies quotidiennes : $SAVE (à recopier aussi hors du VPS).
         reverse_proxy 127.0.0.1:$PORT
     }
 
-Clé publique du registre, à mettre dans assets/sparks.key avant de publier
+Clé publique du registre, à mettre dans assets/sparks-cle-publique.txt avant de publier
 l'application (sans elle, les Sparks restent éteints) :
     sudo journalctl -u zogmate-registre | grep "clé publique"
 

@@ -78,7 +78,7 @@ const WARDROBE_JS: &str = concat!(
     "const WARDROBE = ",
     include_str!("../../../assets/accessoires.json"),
     ";\nconst SPARKS_KEY = `",
-    include_str!("../../../assets/sparks.key"),
+    include_str!("../../../assets/sparks-cle-publique.txt"),
     "`.trim();"
 );
 /// Les objets débloqués.

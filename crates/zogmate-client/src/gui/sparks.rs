@@ -261,10 +261,10 @@ impl ServerView {
 }
 
 impl App {
-    /// Puis-je porter cet objet ?
+    /// Puis-je porter cet objet ? Tant que les Sparks sont éteints, seulement les
+    /// objets communs : personne n'en perdra quand ils s'allumeront.
     pub(super) fn owns(&self, slot: usize, item: u8) -> bool {
-        !live()
-            || slots::level(slot, item).is_none_or(|l| l == 0)
+        slots::level(slot, item).is_none_or(|l| l == 0)
             || has(self.sparks.owned.as_ref(), slot as u8, item)
     }
 
@@ -463,9 +463,7 @@ impl App {
     /// Sous ma flamme, dans l'atelier : mon solde, ou l'objet essayé et comment
     /// l'avoir. Toujours là : les objets ne bougent pas quand on en essaie un.
     pub(super) fn ui_buy(&mut self, ui: &mut egui::Ui) {
-        if !live() {
-            return;
-        }
+        let live = live();
         let trying = self.sparks.trying.and_then(|(slot, item)| {
             let price = slots::level(slot, item).and_then(rules::price)?;
             Some((slot, item, price))
@@ -497,6 +495,10 @@ impl App {
                     };
                     ui.label(theme::bold(&title, 15.0));
                     let hint = match (trying, balance) {
+                        _ if !live => {
+                            tr("Les Sparks arrivent bientôt. En attendant, essaie les objets.")
+                                .to_string()
+                        }
                         _ if !on => tr("Active les Sparks pour en gagner.").to_string(),
                         (_, None) => tr("Je demande ton solde…").to_string(),
                         (None, _) => tr("Clique sur un objet pour l'essayer.").to_string(),
@@ -514,7 +516,7 @@ impl App {
                     if trying.is_some_and(enough) {
                         let button = Btn::main(tr("Débloquer l'objet")).enabled(!self.sparks.busy);
                         buy = button.small().show(ui);
-                    } else {
+                    } else if live {
                         more = Btn::plain(tr("Voir les Sparks")).small().show(ui);
                     }
                     if trying.is_some() {

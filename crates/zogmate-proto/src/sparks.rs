@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 /// Clé publique du registre, en hexadécimal. Tant que le fichier est vide, les
 /// Sparks sont éteints : rien n'est à débloquer, rien n'est caché.
-pub const KEY: &str = include_str!("../../../assets/sparks.key").trim_ascii();
+pub const KEY: &str = include_str!("../../../assets/sparks-cle-publique.txt").trim_ascii();
 
 /// Taille maximale du texte d'une preuve.
 pub const MAX_PROOF: usize = 4096;

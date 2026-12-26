@@ -88,7 +88,9 @@ pub type Item = (u8, u8);
 
 /// Prix d'un niveau. `None` : niveau inconnu.
 pub fn price(level: u8) -> Option<u32> {
-    [0, 100, 250, 600, 1_200].get(level as usize).copied()
+    [0, 100, 250, 600, 1_200, 3_000]
+        .get(level as usize)
+        .copied()
 }
 
 /// Niveau de chaque objet.

@@ -10,9 +10,10 @@ const sparksKey = SPARKS_KEY && globalThis.crypto?.subtle
   ? crypto.subtle.importKey('raw', unhex(SPARKS_KEY), 'Ed25519', false, ['verify']).catch(() => null) : Promise.resolve(null);
 
 const priceLevel = (slot, item) => WARDROBE.niveaux[slot]?.[item - 1] || 0;
-// Un objet gratuit, prouvé, ou inconnu ici.
+// Un objet commun, prouvé, ou inconnu ici : ce que l'atelier laisse choisir, même
+// quand les Sparks sont éteints.
 function mayWear(identity, slot, item) {
-  if (!item || !sparksLive() || !priceLevel(slot, item)) return true;
+  if (!item || !priceLevel(slot, item)) return true;
   const has = S.proofs.get(identity), at = SLOTS.indexOf(slot);
   return !!has && (has.all || has.items.some(([s, i]) => s === at && i === item));
 }
