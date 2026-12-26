@@ -981,7 +981,7 @@ const EN = new Map([
   ["déconnexion", "disconnected"],
   ["Mon apparence", "My look"],
   ["Celle de ton pseudo aussi", "Your nickname's too"],
-  ["Une autre couleur", "Another color"],
+  ["Couleur personnalisée", "Custom color"],
   ["Couleur de ma pastille", "My badge color"],
   ["Ce qu'on voit tant que tu n'as pas d'image", "What people see while you have no picture"],
   ["Texte de ma pastille", "My badge text"],

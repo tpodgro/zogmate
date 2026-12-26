@@ -1716,7 +1716,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Régler le canal", "Channel settings"),
     ("Ma flamme", "My flame"),
     ("Sa couleur est aussi celle de ton pseudo.", "Its color is also your nickname's color."),
-    ("Une autre couleur", "Another color"),
+    ("Couleur personnalisée", "Custom color"),
     ("Dis quelques mots", "Say a few words"),
     ("Les braises montent quand on t'entend.", "The embers rise when people hear you."),
     ("Personne ne t'entend pendant ce réglage", "Nobody hears you during this setup"),

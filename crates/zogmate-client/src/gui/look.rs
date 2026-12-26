@@ -461,34 +461,43 @@ fn emoji_grid(ui: &mut egui::Ui, key: &str) -> Option<&'static str> {
 }
 
 /// Une couleur de flamme à choisir, cerclée si c'est la mienne.
-fn swatch(ui: &mut egui::Ui, color: Option<Color32>, on: bool) -> egui::Response {
+fn swatch(ui: &mut egui::Ui, color: Color32, on: bool) -> egui::Response {
     let (rect, r) = ui.allocate_exact_size(egui::Vec2::splat(44.0), egui::Sense::click());
     let (p, center) = (pal(), rect.center());
-    match color {
-        Some(c) => {
-            ui.painter().circle_filled(center, 15.0, c);
-        }
-        None => {
-            // Toutes les teintes à la fois : la couleur est au choix.
-            let mut wheel = egui::Mesh::default();
-            wheel.colored_vertex(center, Color32::WHITE);
-            for i in 0..=48_u32 {
-                let turn = i as f32 / 48.0;
-                let at = center + egui::Vec2::angled(turn * std::f32::consts::TAU) * 15.0;
-                let hue = egui::ecolor::Hsva::new(turn % 1.0, 0.75, 0.95, 1.0);
-                wheel.colored_vertex(at, hue.into());
-                if i > 0 {
-                    wheel.add_triangle(0, i, i + 1);
-                }
-            }
-            ui.painter().add(wheel);
-        }
-    }
+    ui.painter().circle_filled(center, 15.0, color);
     if on || r.hovered() {
         let ink = if on { p.strong } else { p.dim };
         let ring = egui::Stroke::new(2.0_f32, ink);
         ui.painter().circle_stroke(center, 19.0, ring);
     }
+    r
+}
+
+/// Le bouton des autres couleurs : toutes les teintes à la fois, et son nom.
+fn any_color(ui: &mut egui::Ui) -> egui::Response {
+    let (p, label) = (pal(), tr("Couleur personnalisée"));
+    let font = theme::bold_font(14.0);
+    let text = (ui.painter()).layout_no_wrap(label.into(), font, p.strong);
+    let size = egui::vec2(text.size().x + 54.0, 36.0);
+    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+    let fill = if r.hovered() { p.hover } else { p.raised };
+    ui.painter().rect_filled(rect, 18.0, fill);
+    let center = rect.left_center() + egui::vec2(21.0, 0.0);
+    let mut wheel = egui::Mesh::default();
+    wheel.colored_vertex(center, Color32::WHITE);
+    for i in 0..=48_u32 {
+        let turn = i as f32 / 48.0;
+        let at = center + egui::Vec2::angled(turn * std::f32::consts::TAU) * 11.0;
+        let hue = egui::ecolor::Hsva::new(turn % 1.0, 0.75, 0.95, 1.0);
+        wheel.colored_vertex(at, hue.into());
+        if i > 0 {
+            wheel.add_triangle(0, i, i + 1);
+        }
+    }
+    ui.painter().add(wheel);
+    let at = egui::pos2(rect.left() + 39.0, rect.center().y - text.size().y / 2.0);
+    ui.painter().galley(at, text, p.strong);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
     r
 }
 
@@ -504,15 +513,18 @@ impl App {
         ui.horizontal(|ui| {
             let now = badge_color(&nick, Some(look));
             for c in FLAMES {
-                if swatch(ui, Some(c), now == c).clicked() {
+                if swatch(ui, c, now == c).clicked() {
                     look.badge = Some(packed([c.r(), c.g(), c.b()]));
                     changed = true;
                 }
             }
-            // La sienne, au bout des cinq autres.
-            let own = !FLAMES.contains(&now);
-            let more = swatch(ui, own.then_some(now), own).on_hover_text(tr("Une autre couleur"));
-            egui::Popup::menu(&more)
+            // La sienne, au bout des cinq autres, puis de quoi la choisir.
+            let own = (!FLAMES.contains(&now)).then(|| swatch(ui, now, true));
+            let more = any_color(ui);
+            let open = own.map_or(more.clone(), |own| more.union(own));
+            egui::Popup::menu(&open)
+                // Son rond apparaît pendant le choix : le panneau reste le même.
+                .id(egui::Id::new("couleur-personnalisee"))
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .show(|ui| {
                     ui.spacing_mut().slider_width = 220.0;

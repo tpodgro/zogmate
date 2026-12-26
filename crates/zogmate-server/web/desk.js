@@ -679,13 +679,13 @@ function lookPage(box, nick) {
     b.onclick = () => { look.badge = look.name = parseInt(color.slice(1), 16); changed(); drawDesk(true); };
     chips.append(b);
   }
-  // La sienne, au bout des cinq autres.
-  const own = !FLAMES.includes(mine), more = el('label', own ? 'more on' : 'more'), input = el('input');
-  input.type = 'color'; input.value = flameColor(look) != null ? hex(flameColor(look)) : mine; input.setAttribute('aria-label', tr('Une autre couleur')); more.title = tr('Une autre couleur');
-  if (own) more.style.background = mine;
-  input.oninput = () => { look.badge = look.name = parseInt(input.value.slice(1), 16); more.style.background = badgeColor(nick, look); more.classList.add('on'); changed(); };
+  // La sienne, au bout des cinq autres, puis de quoi la choisir.
+  const own = el('label', 'own'), more = el('label', 'more', tr('Couleur personnalisée')), input = el('input');
+  own.hidden = FLAMES.includes(mine); own.style.background = mine; own.title = tr('Couleur personnalisée');
+  input.type = 'color'; input.id = own.htmlFor = 'flame-color'; input.value = flameColor(look) != null ? hex(flameColor(look)) : mine; input.setAttribute('aria-label', tr('Couleur personnalisée'));
+  input.oninput = () => { look.badge = look.name = parseInt(input.value.slice(1), 16); own.style.background = badgeColor(nick, look); own.hidden = false; for (const b of chips.querySelectorAll('.on')) b.classList.remove('on'); changed(); };
   input.onchange = () => drawDesk(true);
-  more.append(input); chips.append(more);
+  more.append(input); chips.append(own, more);
   deskRow(g, tr('Couleur de ta flamme'), tr('Celle de ton pseudo aussi'), chips, { wide: true });
   if (S.shapes) wardrobePage(g, me, nick, mine);
   if (!S.looks) deskNote(box, tr("Ce serveur ne montre pas encore les apparences : il faut qu'il passe à la 0.19."));
