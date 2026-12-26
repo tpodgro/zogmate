@@ -1023,7 +1023,7 @@ fn paint_seats(
     let mut order: Vec<(f32, usize)> = (0..=MINE)
         .map(|i| {
             let [x, y, _] = plan.seats[i];
-            let d = vec2(x, (y - 0.02) / RATIO) - center;
+            let d = vec2(x, y / RATIO) - center;
             (d.y.atan2(d.x), i)
         })
         .collect();

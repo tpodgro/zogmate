@@ -842,7 +842,7 @@ function paintGround(place, light, view, plan, life, ratio) {
   lay(c, 'sieges');
   const [fx, fy] = at(plan.feu[0], plan.feu[1]);
   if (c.createConicGradient) {
-    const around = plan.sieges.slice(0, MINE + 1).map(([x, y], i) => { const [px, py] = at(x, y - 0.02); return [(Math.atan2(py - fy, px - fx) + TAU) % TAU, life[i] || 0]; }).sort((x, y) => x[0] - y[0]);
+    const around = plan.sieges.slice(0, MINE + 1).map(([x, y], i) => { const [px, py] = at(x, y); return [(Math.atan2(py - fy, px - fx) + TAU) % TAU, life[i] || 0]; }).sort((x, y) => x[0] - y[0]);
     const n = around.length, start = (around[0][0] + around[n - 1][0] - TAU) / 2, fan = c.createConicGradient(start, fx, fy);
     around.forEach(([angle, on], i) => {
       const from = i ? (around[i - 1][0] + angle) / 2 : start, to = i + 1 < n ? (angle + around[i + 1][0]) / 2 : start + TAU;
