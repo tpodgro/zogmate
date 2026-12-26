@@ -585,13 +585,15 @@ function picture(place, hour, layer) {
   if (!img) {
     img = new Image();
     img.src = `lobby/${name}.webp`;
-    img.onload = () => { lobby.stale = true; };
+    img.onload = img.onerror = () => { lobby.stale = true; };
     PICTURES.set(name, img);
     // Trois lieux gardés, pas plus.
     if (PICTURES.size > 32) PICTURES.delete(PICTURES.keys().next().value);
   }
   return img;
 }
+// Chargée, ou absente : on ne l'attend plus.
+const settled = (img) => img.complete;
 const loaded = (img) => img.complete && img.naturalWidth > 0;
 
 // L'image couvre toute la zone, en gardant l'écran et le premier rang.
@@ -950,7 +952,7 @@ function namePlate(g, box, x, y, name, mood, talking, muzzled, level, t, show) {
 
 // --- La scène ---------------------------------------------------------------------------
 const lobby = {
-  people: new Map(), channel: 0, fire: 0.35, quiet: 0, heard: 0, heardAt: 0, last: 0, stale: true, ground: null, before: null, beforeAt: 0, key: '', spots: new Map(), up: 0, place: 0, grown: 0, size: SCREEN_SIZE, full: 0, whole: false, front: null, look: [0, 0], turn: { at: [0, 0], from: null }, pointer: null, extras: {}, screen: null, tones: null, w: 0, h: 0, drawn: 0,
+  people: new Map(), channel: 0, fire: 0.35, quiet: 0, heard: 0, heardAt: 0, last: 0, stale: true, ground: null, before: null, beforeAt: 0, key: '', spots: new Map(), up: 0, place: 0, grown: 0, size: SCREEN_SIZE, full: 0, whole: false, front: null, look: [0, 0], turn: { at: [0, 0], from: null }, pointer: null, extras: {}, around: {}, wasAround: null, screen: null, tones: null, w: 0, h: 0, drawn: 0,
   // Un message écrit dans ce canal passe un instant au-dessus de la flamme.
   say(id, text) {
     const p = this.people.get(id), line = text.split('\n')[0], short = [...line].slice(0, 48).join('');
@@ -969,6 +971,7 @@ const ease = (v, to, rate, dt) => v + (to - v) * (1 - Math.exp(-dt * rate));
 function paintGround(place, light, view, plan, life, ratio) {
   const [a, b, k] = light, layers = [a, ...(k ? [b] : [])];
   if (!layers.every((h) => loaded(picture(place, h)))) return false;
+  if (plan.loin && !['loin', 'feu'].flatMap((n) => layers.map((h) => picture(place, h, n))).every(settled)) return false;
   const made = document.createElement('canvas'), full = picture(place, a).naturalWidth, m = view.marge;
   const w = made.width = Math.min(full, Math.ceil(view.width * m * ratio / 160) * 160), h = made.height = Math.round(w / RATIO);
   // Entre deux heures, chaque image compte pour sa part, transparence comprise.
@@ -1080,10 +1083,12 @@ function paintDrift(g, view, night, t) {
 }
 // Le décor d'un instant, avec la lumière du feu qui vacille.
 function paintScene(g, w, h, ratio, view, plan, place, light, night, t, fade) {
-  const far = extraLayer(place, light, plan, 'loin'), fire = extraLayer(place, light, plan, 'feu');
+  // Le lointain et le feu changent d'heure avec le décor, pas avant lui.
+  const { loin: far, feu: fire } = lobby.around, was = lobby.before && fade < 1 ? lobby.wasAround : null;
   if (far) {
     const [x0, y0, x1, y1] = plan.loin, [ax, ay] = view.still(x0, y0, PAN_FAR), [bx, by] = view.still(x1, y1, PAN_FAR);
-    g.drawImage(far, ax, ay, bx - ax, by - ay);
+    if (was && was.loin) { g.drawImage(was.loin, ax, ay, bx - ax, by - ay); g.globalAlpha = fade; }
+    g.drawImage(far, ax, ay, bx - ax, by - ay); g.globalAlpha = 1;
     paintSky(g, ax, ay, bx - ax, by - ay, plan.espace, night, t);
   }
   const flicker = 0.9 + 0.06 * Math.sin(t * 9.1) * Math.sin(t * 3.3) + 0.05 * Math.sin(t * 5.7 + 1), force = Math.min(1, (0.25 + 1.1 * lobby.fire) * flicker);
@@ -1091,6 +1096,7 @@ function paintScene(g, w, h, ratio, view, plan, place, light, night, t, fade) {
     const layers = [];
     if (lobby.before && fade < 1) layers.push({ name: 'avant', image: lobby.before, force: 1 });
     layers.push({ name: 'decor', image: lobby.ground, force: fade });
+    if (was && was.feu) layers.push({ name: 'feu-avant', image: was.feu, force: force * (1 - fade), light: true });
     if (fire) layers.push({ name: 'feu', image: fire, force: force * fade, light: true });
     stage3d.paint(w, h, ratio, view, layers);
     g.drawImage(stage3d.canvas, 0, 0, Math.round(w * ratio), Math.round(h * ratio), 0, 0, w, h);
@@ -1098,7 +1104,7 @@ function paintScene(g, w, h, ratio, view, plan, place, light, night, t, fade) {
     const more = (view.marge - 1) / 2, [x, y] = view.at(-more, -more), wide = view.width * view.marge, tall = wide / RATIO;
     if (lobby.before && fade < 1) g.drawImage(lobby.before, x, y, wide, tall);
     g.globalAlpha = fade; g.drawImage(lobby.ground, x, y, wide, tall); g.globalAlpha = 1;
-    if (fire) { g.globalCompositeOperation = 'lighter'; g.globalAlpha = force * fade; g.drawImage(fire, x, y, wide, tall); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; }
+    if (fire || was) { g.globalCompositeOperation = 'lighter'; if (was && was.feu) { g.globalAlpha = force * (1 - fade); g.drawImage(was.feu, x, y, wide, tall); } g.globalAlpha = force * fade; if (fire) g.drawImage(fire, x, y, wide, tall); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; }
   }
   paintSmallLights(g, view, night, t);
 }
@@ -1240,9 +1246,10 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
   for (const p of lobby.people.values()) if (p.seat <= MINE) life[p.seat] = Math.max(life[p.seat], Math.round(clamp(p.life) * 16) / 16);
   const where = [place, ...light].join(), key = where + '|' + life.join() + '|' + Math.ceil(view.width * ratio / 160);
   if (lobby.stale || lobby.key !== key) {
-    const old = lobby.ground;
+    const old = lobby.ground, around = lobby.around;
     if (paintGround(place, light, view, plan, life, ratio)) {
-      if (journey.old) { if (!journey.at) { journey.at = now; lobby.fire = 1; } } else if (old && lobby.where && lobby.where !== where && !calm) { lobby.before = old; lobby.beforeAt = now; }
+      if (journey.old) { if (!journey.at) { journey.at = now; lobby.fire = 1; } } else if (old && lobby.where && lobby.where !== where && !calm) { lobby.before = old; lobby.beforeAt = now; lobby.wasAround = around; }
+      lobby.around = { loin: extraLayer(place, light, plan, 'loin'), feu: extraLayer(place, light, plan, 'feu') };
       Object.assign(lobby, { key, where, stale: false });
     }
   }

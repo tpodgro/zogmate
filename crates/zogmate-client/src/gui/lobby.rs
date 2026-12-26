@@ -1432,12 +1432,24 @@ impl App {
                 *l = l.max(p.life.min(1.0));
             }
         }
-        let layers = lobby.before.iter().map(|(s, _)| (s, 1.0, None));
-        let now = (lobby.scene.iter()).map(|s| match journey {
-            Some(j) => (s, 1.0, Some(j)),
-            None => (s, fade, None),
-        });
-        for (scene, fade, journey) in layers.chain(now) {
+        let (travelling, left) = (journey.is_some(), 1.0 - fade);
+        let old = lobby.before.iter().map(|(s, _)| (s, true));
+        let layers: Vec<_> = old.chain(lobby.scene.iter().map(|s| (s, false))).collect();
+        // En fondu, les deux lointains passent avant les deux décors : sinon le
+        // nouveau couvre l'ancien décor, et son bord se voit. En voyage, un lieu
+        // entier passe devant l'autre.
+        let order: Vec<_> = if journey.is_some() {
+            layers.iter().map(|l| (l, true, true)).collect()
+        } else {
+            let far = layers.iter().map(|l| (l, true, false));
+            far.chain(layers.iter().map(|l| (l, false, true))).collect()
+        };
+        for ((scene, old), distant, close) in order {
+            let (fade, journey) = match (old, journey) {
+                (true, _) => (1.0, None),
+                (false, Some(j)) => (1.0, Some(j)),
+                (false, None) => (fade, None),
+            };
             // Chacun avec son plan : les lieux n'ont pas les mêmes places.
             let plan = self::plan(scene.want.place);
             let view = View::cover(area, foot, up, lobby.look, plan);
@@ -1453,23 +1465,29 @@ impl App {
                 (36, 24)
             };
             let tint = Color32::WHITE.gamma_multiply(fade);
-            if let Some(far) = &scene.far {
+            if let Some(far) = scene.far.as_ref().filter(|_| distant) {
                 let [x0, y0, x1, y1] = plan.far;
                 let slide = view.pan * FAR;
                 let rect = Rect::from_min_max(view.flat(x0, y0), view.flat(x1, y1));
                 paint(sheet(far.id(), rect.translate(slide), tint, cut));
-                if journey.is_none() {
+                // Un seul ciel : celui de l'ancien lieu en voyage, sinon le nouveau.
+                if *old == travelling {
                     sky(&painter, rect.translate(slide), plan.space, hour, time);
                 }
             }
+            if !close {
+                continue;
+            }
             paint(view.ground_in(scene.ground.id(), tint, cut));
             paint(seats_mesh(scene, &view, plan, &life, fade));
+            // Deux lumières s'ajoutent : l'une baisse quand l'autre monte.
+            let shine = if *old && !travelling { left } else { fade };
             if let Some(glow) = &scene.glow {
                 // Le feu éclaire toute la pièce, et vacille.
                 let flicker = 0.90
                     + 0.06 * (time * 9.1).sin() * (time * 3.3).sin()
                     + 0.05 * (time * 5.7 + 1.0).sin();
-                let k = (0.25 + 1.1 * lobby.fire) * flicker * fade;
+                let k = (0.25 + 1.1 * lobby.fire) * flicker * shine;
                 let tint = Color32::WHITE.gamma_multiply(k.min(1.0));
                 paint(view.ground_in(glow.id(), tint, cut));
             }
