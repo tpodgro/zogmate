@@ -119,6 +119,8 @@ complémentaires* puis *Exécuter quand même*.
   autre canal, sans le rejoindre ni y être entendu (pratique pendant un stream).
 - **Reconnexion** : si le serveur redémarre ou si la connexion tombe,
   l'application revient toute seule dans le canal où tu étais.
+- **Casque débranché** : rebranche-le ou rallume-le, le son et le micro
+  reviennent tout seuls, sans relancer l'application.
 
 </details>
 

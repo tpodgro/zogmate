@@ -288,12 +288,19 @@ impl Calibration {
             let (mut chain, mut opener, mut limiter) =
                 (Chain::default(), Opener::default(), Limiter::default());
             let mut lead = Lead::default();
-            let mut monitor = None;
+            let mut monitor: Option<Monitor> = None;
             let mut was_open = false;
             let mut gain = set.mic_gain();
             let mut frame = [0f32; FRAME_SAMPLES];
             while !stopped.load(Ordering::Relaxed) {
                 if !mic.next_frame(&mut frame) {
+                    if mic.lost() {
+                        // Débranché : on attend qu'il revienne.
+                        match input(&device) {
+                            Ok(m) => crate::link::discard(std::mem::replace(&mut mic, m)),
+                            Err(_) => std::thread::sleep(Duration::from_millis(500)),
+                        }
+                    }
                     std::thread::sleep(Duration::from_millis(4));
                     continue;
                 }
@@ -333,7 +340,7 @@ impl Calibration {
                 if !aloud.load(Ordering::Relaxed) {
                     monitor = None;
                 } else {
-                    if monitor.is_none() {
+                    if monitor.as_ref().is_none_or(|m| m.out.lost()) {
                         match Monitor::open(&output) {
                             Ok(m) => monitor = Some(m),
                             Err(e) => {
@@ -469,6 +476,10 @@ fn input(device: &Option<String>) -> anyhow::Result<Input> {
 }
 
 impl Input {
+    fn lost(&self) -> bool {
+        matches!(self, Input::Mic(m) if m.lost())
+    }
+
     fn next_frame(&mut self, frame: &mut [f32; FRAME_SAMPLES]) -> bool {
         match self {
             Input::Mic(m) => m.next_frame(frame),
