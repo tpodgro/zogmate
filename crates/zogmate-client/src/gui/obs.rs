@@ -335,7 +335,8 @@ fn refresh(shared: &Shared, frame: &mut Frame) {
             scene.people.retain(|p| p.talking || !options.talking_only);
             scene
         }
-        None => lock(&shared.roster).scene(&shared.controls, &options),
+        // Un chuchotement ne regarde pas les viewers.
+        None => lock(&shared.roster).public_scene(&shared.controls, &options),
     };
     let known = lock(&shared.faces).clone();
     let now = (scene, options, known);
@@ -447,6 +448,21 @@ mod tests {
         overlay.wake();
         let (_, talking) = waiting.join().unwrap();
         assert!(!talking.is_empty() && talking != quiet);
+
+        // Ce qu'on me chuchote ne se voit pas : l'anneau de qui parle s'en va.
+        // Les flammes sont orange aussi, et bougent un peu d'une image à l'autre.
+        let orange = |png: &[u8]| {
+            let image = image::load_from_memory(png).unwrap().to_rgba8();
+            let talk = super::super::TALK.to_array();
+            image.pixels().filter(|p| p.0 == talk).count()
+        };
+        let ring = orange(&talking) - orange(&quiet);
+        assert!(ring > 200);
+        let mut whispers = controls.whispers_in.lock().unwrap();
+        whispers.insert(2, Instant::now() + Duration::from_secs(60));
+        drop(whispers);
+        let (_, whispered) = get(&o, &image);
+        assert!(orange(&whispered) < orange(&quiet) + ring / 4);
 
         // Éteint : la porte se ferme, et le port se reprend aussitôt.
         o.on = false;

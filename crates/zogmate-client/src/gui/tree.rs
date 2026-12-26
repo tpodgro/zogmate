@@ -9,7 +9,6 @@ use super::{blaze, motion};
 use eframe::egui::{self, Color32, FontFamily, FontId};
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
 use zogmate_client::audio::Controls;
 use zogmate_proto::rights;
 use zogmate_proto::{ChannelId, ChannelInfo, ClientId, ClientInfo, Role};
@@ -53,23 +52,13 @@ impl<'a> Tree<'a> {
         controls: &'a Controls,
         friends: &'a HashSet<String>,
     ) -> Self {
-        let whisperers = controls
-            .whispers_in
-            .lock()
-            .map(|w| {
-                w.iter()
-                    .filter(|(_, t)| t.elapsed() < Duration::from_millis(600))
-                    .map(|(id, _)| *id)
-                    .collect()
-            })
-            .unwrap_or_default();
         Self {
             v,
             speaking,
             me_talking,
             controls,
             friends,
-            whisperers,
+            whisperers: controls.whisperers(),
             gone: fading(ui.ctx()),
             back: ui.painter().add(egui::Shape::Noop),
         }
