@@ -239,10 +239,7 @@ footer .wrap { width: min(1560px, 100% - 48px); }
 .pied nav { display: grid; grid-template-columns: repeat(3, auto); gap: 40px clamp(40px, 6vw, 110px); }
 .pied a { display: block; padding: 7px 0; color: #141518; font-size: 17px; font-weight: 700; text-decoration: none; }
 .pied a:hover { text-decoration: underline; text-underline-offset: 4px; }
-.langues { display: inline-flex; gap: 4px; padding: 5px; border-radius: 18px; background: rgb(20 21 24 / .14); }
-.langues button { min-height: 44px; padding: 8px 20px; border: 0; border-radius: 14px; background: none; color: #141518; font-weight: 700; cursor: pointer; }
-.langues button[aria-pressed="true"] { background: #141518; color: #fff; }
-.pied .licences { margin-top: 28px; max-width: 22em; }
+.pied .licences { margin: 0; max-width: 13em; font-size: 22px; font-weight: 700; line-height: 1.35; text-wrap: balance; }
 .enseigne { margin-top: clamp(48px, 6vw, 96px); fill: #141518; }
 
 @media (max-width: 1080px) {

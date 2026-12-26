@@ -30,7 +30,6 @@ if (/\.github\.io$/.test(location.hostname))
     alts.forEach(function (n) { n.alt = lang === 'en' ? n.dataset.enAlt : n.dataset.frAlt; });
     document.title = titles[lang];
     document.getElementById('lang').textContent = lang === 'en' ? 'FR' : 'EN';
-    document.querySelectorAll('[data-langue]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.langue === lang); });
     caption();
   }
 
@@ -45,9 +44,6 @@ if (/\.github\.io$/.test(location.hostname))
     try { localStorage.setItem('lang', next); } catch (e) {}
   }
   document.getElementById('lang').addEventListener('click', function () { choisir(current === 'en' ? 'fr' : 'en'); });
-  document.querySelectorAll('[data-langue]').forEach(function (b) {
-    b.addEventListener('click', function () { choisir(b.dataset.langue); });
-  });
 
   // Captures : un onglet par écran.
   document.querySelectorAll('.tabs button').forEach(function (b) {
