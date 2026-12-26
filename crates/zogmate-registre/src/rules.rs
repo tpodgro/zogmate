@@ -123,9 +123,13 @@ impl Catalogue {
 
     /// Celui de l'application (`assets/accessoires.json`).
     pub fn builtin() -> Self {
-        use zogmate_proto::skin::{SLOTS, count, level};
+        use zogmate_proto::skin::{SLOTS, count, level, pack_items, packs};
         let items = (0..SLOTS.len()).flat_map(|slot| (1..=count(slot)).map(move |n| (slot, n)));
-        Self::new(items.filter_map(|(slot, n)| Some(((slot as u8, n), level(slot, n)?))))
+        let items = items.filter_map(|(slot, n)| Some(((slot as u8, n), level(slot, n)?)));
+        let pack = |(_, skin): &(String, Vec<u8>)| {
+            pack_items(skin).map(|(slot, n)| (slot as u8, n)).collect()
+        };
+        Self::new(items).with_packs(packs().iter().map(pack).collect())
     }
 
     pub fn price(&self, item: Item) -> Option<u32> {

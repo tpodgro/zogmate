@@ -691,27 +691,51 @@ function lookPage(box, nick) {
   if (!S.looks) deskNote(box, tr("Ce serveur ne montre pas encore les apparences : il faut qu'il passe à la 0.19."));
 }
 // L'atelier : ma flamme en grand, puis une page par partie, comme dans `look.rs`.
-const WARDROBE_PAGES = [['shape', 'Silhouette'], ['meches', 'Mèches'], ['matiere', 'Matière'], ['face', 'Visage'], ['yeux', 'Yeux'], ['bouche', 'Bouche'], ['lunettes', 'Lunettes'], ['tete', 'Chapeau'], ['parure', 'Parure'], ['outil', 'Outil']];
+const WARDROBE_PAGES = [['packs', 'Packs'], ['meches', 'Mèches'], ['matiere', 'Matière'], ['face', 'Visage'], ['yeux', 'Yeux'], ['bouche', 'Bouche'], ['lunettes', 'Lunettes'], ['tete', 'Chapeau'], ['barbe', 'Barbe'], ['parure', 'Parure'], ['outil', 'Outil']];
 const NOTHING = { yeux: 'Du visage', bouche: 'Du visage', meches: 'Naturel', matiere: 'Unie' };
 // Une fois les Sparks allumés, seulement ce que j'ai le droit de porter.
-const offered = (slot, item) => WARDROBE.niveaux[slot][item - 1] <= WARDROBE.niveau_max && mayWear(S.clients.get(S.me)?.identity, slot, item);
+const offered = (slot, item) => !WARDROBE.retires[slot]?.includes(item) && WARDROBE.niveaux[slot][item - 1] <= WARDROBE.niveau_max && mayWear(S.clients.get(S.me)?.identity, slot, item);
 function wearing(skin, slot, item) {
   const next = SLOTS.map((_, i) => skin[i] || 0).concat(skin.slice(SLOTS.length));
   next[SLOTS.indexOf(slot)] = item;
   while (next.length && !next[next.length - 1]) next.pop();
   return next;
 }
-let wardrobeAt = 'shape';
+// `skin` habillée par un pack : il laisse mes mèches, et mes yeux et ma bouche s'il
+// n'en a pas.
+const wearingPack = (skin, pack) => ['yeux', 'bouche', 'meches'].reduce((worn, slot) => {
+  const at = SLOTS.indexOf(slot);
+  return wearing(worn, slot, worn[at] || skin[at] || 0);
+}, pack.skin);
+let wardrobeAt = 'packs', chosenAt = -9;
+// Une flamme vivante, tant que son dessin est à l'écran. `talks` dit si elle parle.
+function livingFlame(key, look, color, skin, talks) {
+  const canvas = el('canvas'), form = flameForm(key, look, skin), g = canvas.getContext('2d');
+  canvas.setAttribute('aria-hidden', 'true');
+  const draw = () => {
+    if (!canvas.isConnected) return;
+    const wide = canvas.clientWidth, dots = Math.min(2, devicePixelRatio || 1), calm = still(), t = calm ? 0 : performance.now() / 1000, mood = !calm && talks(t) ? 'talking' : 'calm';
+    if (canvas.width !== Math.round(wide * dots)) canvas.width = canvas.height = Math.round(wide * dots);
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, canvas.width, canvas.height); g.scale(dots, dots);
+    // Le même cadre que `flameSvg`, avec de la place autour pour ce qui dépasse.
+    paintFlame(g, wide / 2, wide * 0.84, wide * 0.72, { form, now: { t, life: 1, level: mood === 'talking' ? 0.6 : 0, pose: POSES[mood] }, mood, color, gaze: {} });
+    if (!calm) requestAnimationFrame(draw);
+  };
+  requestAnimationFrame(draw);
+  return canvas;
+}
 function wardrobePage(g, me, nick, color) {
   const key = me.identity || nick, choice = store.get('shape', null) ?? shapeOf(me.identity), [shape, face] = splitShape(choice), form = flameForm(me.identity || '', choice);
   const known = skinFor(me.identity), skin = S.wardrobe ? store.get('skin', null) ?? (known ? known.split(',').map(Number) : []) : [];
   const choose = (next, dress = skin) => {
+    chosenAt = performance.now() / 1000;
     if (next !== choice) { store.set('shape', next); sendShape(); }
     if (S.wardrobe && String(dress) !== String(skin)) { store.set('skin', dress); sendSkin(); }
     drawDesk(true);
   };
   const top = el('div', 'atelier'), big = el('div', 'big'), side = el('div', 'side');
-  big.innerHTML = flameSvg(key, choice, color, 'calm', skin);
+  // Elle vit toujours ; elle parle un moment après un choix, ou survolée.
+  big.append(livingFlame(key, choice, color, skin, (t) => t - chosenAt < 3 || big.matches(':hover')));
   if (S.wardrobe) {
     side.append(deskButton(tr('Au hasard'), '', () => {
       const one = (n) => 1 + Math.floor(Math.random() * n);
@@ -723,33 +747,44 @@ function wardrobePage(g, me, nick, color) {
     if (skin.length) side.append(deskButton(tr('Tout enlever'), '', () => choose(choice, [])));
   }
   top.append(big, side); g.append(top);
-  const pages = WARDROBE_PAGES.filter(([id]) => (SLOTS.includes(id) ? S.wardrobe : id === 'shape' || S.faces)), tabs = el('div', 'atelier-tabs');
-  if (!pages.some(([id]) => id === wardrobeAt)) wardrobeAt = 'shape';
+  const pages = WARDROBE_PAGES.filter(([id]) => (id === 'face' ? S.faces : id === 'meches' || S.wardrobe)), tabs = el('div', 'atelier-tabs');
+  if (!pages.some(([id]) => id === wardrobeAt)) wardrobeAt = pages[0][0];
   for (const [id, name] of pages) {
     const b = el('button', id === wardrobeAt ? 'on' : '', tr(name)); b.type = 'button'; b.setAttribute('aria-pressed', id === wardrobeAt);
     b.onclick = () => { wardrobeAt = id; drawDesk(true); };
     tabs.append(b);
   }
-  const list = el('div', 'shapes'), tile = (name, on, look, dress, pick, level) => {
+  let list = el('div', 'shapes');
+  g.append(tabs);
+  const shelf = (title) => { g.append(el('h4', 'shelf', tr(title)), list = el('div', 'shapes')); }, tile = (name, on, look, dress, pick, level) => {
     const b = el('button', on ? 'on' : ''), label = el('span', '', tr(name)); b.type = 'button'; b.title = tr(name); b.setAttribute('aria-pressed', on);
-    b.innerHTML = flameSvg(key, look, color, 'calm', dress);
+    if (on) b.append(livingFlame(key, look, color, dress, () => b.matches(':hover'))); else b.innerHTML = flameSvg(key, look, color, 'calm', dress);
     b.append(label); b.onclick = pick; list.append(b);
     if (level === undefined) return;
     const [rarity, ink] = WARDROBE.raretes[level], small = el('small', '', tr(rarity)); small.style.setProperty('--rare', ink); b.append(small); b.title += ', ' + tr(rarity);
   };
-  if (wardrobeAt === 'shape') HAIRS.slice(1).forEach((h, i) => tile(h.name, form.shape === i + 1, joinShape(i + 1, form.face), skin, () => choose(joinShape(i + 1, face))));
-  else if (wardrobeAt === 'face') {
+  const slotPage = (slot) => {
+    const worn = skin[SLOTS.indexOf(slot)] || 0, put = (name, item, level) => { const dress = wearing(skin, slot, item); tile(name, worn === item, choice, dress, () => choose(choice, dress), level); };
+    put(NOTHING[slot] || 'Rien', 0);
+    // Du plus commun au plus rare. Le nombre de mèches n'a pas de rareté.
+    const levels = WARDROBE.niveaux[slot], plain = slot === 'meches'; list.classList.toggle('ranked', !plain);
+    slotNames(slot).map((name, i) => [name, i + 1, levels[i]]).filter(([, n]) => offered(slot, n)).sort((a, b) => a[2] - b[2]).forEach(([name, n, level]) => put(name, n, plain ? undefined : level));
+  };
+  if (wardrobeAt === 'packs') {
+    const mine = PACKS.filter((p) => p.skin.every((n, i) => !n || offered(SLOTS[i], n)));
+    deskNote(g, tr("Une tenue entière d'un coup. Ta silhouette ne change pas.") + (mine.length < PACKS.length ? ' ' + tr("Les autres packs se débloquent dans l'application.") : ''));
+    g.append(list);
+    for (const p of mine) { const dress = wearingPack(skin, p); tile(p.name, String(dress) === String(skin), choice, dress, () => choose(choice, dress)); }
+  } else if (wardrobeAt === 'meches') {
+    shelf('Forme');
+    HAIRS.slice(1).forEach((h, i) => tile(h.name, form.shape === i + 1, joinShape(i + 1, form.face), skin, () => choose(joinShape(i + 1, face))));
+    if (S.wardrobe) { shelf('Nombre'); slotPage('meches'); }
+  } else if (wardrobeAt === 'face') {
+    g.append(list);
     // Un visage entier remplace les yeux et la bouche choisis à part.
     const bare = wearing(wearing(skin, 'yeux', 0), 'bouche', 0);
     FACES.forEach((f, i) => tile(f.name, form.face === i + 1, joinShape(form.shape, i + 1), bare, () => choose(joinShape(shape, i + 1), bare)));
-  } else {
-    const worn = skin[SLOTS.indexOf(wardrobeAt)] || 0, put = (name, item, level) => { const dress = wearing(skin, wardrobeAt, item); tile(name, worn === item, choice, dress, () => choose(choice, dress), level); };
-    put(NOTHING[wardrobeAt] || 'Rien', 0);
-    // Du plus commun au plus rare.
-    const levels = WARDROBE.niveaux[wardrobeAt]; list.classList.add('ranked');
-    slotNames(wardrobeAt).map((name, i) => [name, i + 1, levels[i]]).filter(([, n]) => offered(wardrobeAt, n)).sort((a, b) => a[2] - b[2]).forEach((o) => put(...o));
-  }
-  g.append(tabs, list);
+  } else { g.append(list); slotPage(wardrobeAt); }
 }
 // Icônes possibles d'un rôle, puis tous les émojis.
 function rolePicker(menu, key, staff, color, chosen) {

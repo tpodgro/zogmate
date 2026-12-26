@@ -45,6 +45,7 @@ function flameForm(key, choice = 0, skin = '') {
   form.face = wanted >= 1 && wanted <= FACES.length ? wanted : GIVEN[Math.floor(next() * GIVEN.length) % GIVEN.length];
   form.skin = skinOf(skin);
   [form.locks, form.dips] = withLocks(form.locks, form.dips, form.skin.meches);
+  [form.locks, form.dips] = underHat(form.locks, form.dips, form.skin.tete);
   if (FORMS.size > 600) FORMS.clear();
   FORMS.set(id, form);
   return form;
@@ -273,7 +274,7 @@ function flameSvg(key, shape, color, mood = 'calm', skin = '') {
   const id = [key, shape, color, mood, skin].join('|');
   let svg = STILLS.get(id);
   if (!svg) {
-    const form = flameForm(key, shape, skin), now = { pose: POSES[mood] }, tone = dimmed(color, mood), { matiere } = form.skin, parts = (when) => partsSvg(skinParts(form, when, mood, {}, now), tone);
+    const form = flameForm(key, shape, skin), now = { pose: POSES[mood] }, tone = dimmed(color, mood), { matiere } = form.skin, parts = (when) => partsSvg(skinParts(form, when, mood, {}, now), flameInk(tone, matiere, mood));
     const fade = `matiere-${matiere}-${mood}-${color.slice(1)}`, stops = MATTER_STOPS.map((y) => `<stop offset="${((y - MATTER_STOPS[0]) / (FLAME_BASE - MATTER_STOPS[0])).toFixed(3)}" stop-color="${matterAt(tone, matiere, mood, y)}"/>`);
     svg = '<svg viewBox="20 4 360 360" aria-hidden="true">' + (matiere ? `<linearGradient id="${fade}" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${MATTER_STOPS[0]}" y2="${FLAME_BASE}">${stops.join('')}</linearGradient>` : '')
       + parts('behind') + `<path class="body" fill="${matiere ? `url(#${fade})` : tone}" d="${flamePath(form, now)}"/>` + parts('under') + faceSvg(flameFace(form, mood, {}, now)) + parts('over') + '</svg>';
@@ -458,7 +459,7 @@ function paintFlame(g, x, y, size, { form, now, mood, color, gaze, back, light }
   const open = clamp((now.life - 0.5) * 2.6), parts = (when) => {
     if (open <= 0.02) return;
     g.save(); g.translate(200, 270); g.scale(open, open); g.translate(-200, -270);
-    paintParts(g, skinParts(form, when, mood, gaze, now, back), { color, light, now }, open); g.restore();
+    paintParts(g, skinParts(form, when, mood, gaze, now, back), { color, light, now, form, mood }, open); g.restore();
   };
   parts('behind');
   g.globalAlpha = shown;

@@ -123,9 +123,38 @@ pub struct Sparks {
     sponsor: String,
     gift: String,
     /// Objet essayé dans l'atelier, pas encore débloqué.
-    pub trying: Option<(usize, u8)>,
+    pub trying: Option<Trying>,
     small: Option<egui::TextureHandle>,
     big: Option<egui::TextureHandle>,
+}
+
+/// Ce que j'essaie dans l'atelier sans l'avoir : un objet et sa famille, ou un pack.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Trying {
+    Item(usize, u8),
+    Pack(u8),
+}
+
+impl Trying {
+    /// Cette tenue, avec ce que j'essaie.
+    pub fn on(self, skin: &[u8]) -> Vec<u8> {
+        match self {
+            Self::Item(slot, item) => super::look::wearing(skin, slot, item),
+            Self::Pack(n) => super::look::wearing_pack(skin, n),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Item(slot, item) => super::skin::item_name(slot, item),
+            Self::Pack(n) => {
+                let pack = usize::from(n)
+                    .checked_sub(1)
+                    .and_then(|n| slots::packs().get(n));
+                pack.map_or("", |(name, _)| name)
+            }
+        }
+    }
 }
 
 /// Ce que raconte un refus du registre.
@@ -268,6 +297,26 @@ impl App {
             || has(self.sparks.owned.as_ref(), slot as u8, item)
     }
 
+    /// Prix d'un pack : celui des objets qui me manquent, avec la remise. Rien s'ils
+    /// sont tous à moi.
+    pub(super) fn pack_price(&self, pack: u8) -> Option<u32> {
+        let (_, skin) = slots::packs().get(usize::from(pack).checked_sub(1)?)?;
+        let missing = slots::pack_items(skin).filter(|(slot, n)| !self.owns(*slot, *n));
+        let missing: u32 = missing
+            .filter_map(|(slot, n)| slots::level(slot, n).and_then(rules::price))
+            .sum();
+        (missing > 0).then(|| rules::pack_price(missing))
+    }
+
+    /// Ce que coûte ce que j'essaie, s'il n'est pas déjà à moi.
+    fn trying_price(&self, trying: Trying) -> Option<u32> {
+        match trying {
+            Trying::Pack(n) => self.pack_price(n),
+            Trying::Item(slot, n) if self.owns(slot, n) => None,
+            Trying::Item(slot, n) => slots::level(slot, n).and_then(rules::price),
+        }
+    }
+
     /// Demande quelque chose au registre.
     fn ask_sparks(&mut self, action: Action) {
         let ctx = &self.ctx;
@@ -334,7 +383,7 @@ impl App {
     fn sparks_answer(&mut self, key: &[u8], action: Action, reply: Result<Answer, String>) {
         let clicked = matches!(
             action,
-            Action::Buy(_) | Action::Redeem(_) | Action::Sponsor(_)
+            Action::Buy(_) | Action::Pack(_) | Action::Redeem(_) | Action::Sponsor(_)
         );
         if clicked || action == Action::Open {
             self.sparks.busy = false;
@@ -387,11 +436,11 @@ impl App {
             self.send_proof();
         }
         // L'objet essayé est à moi : je le porte.
-        if let Some((slot, item)) = self.sparks.trying
-            && self.owns(slot, item)
+        if let Some(trying) = self.sparks.trying
+            && self.trying_price(trying).is_none()
         {
             self.sparks.trying = None;
-            self.settings.skin = super::look::wearing(&self.settings.skin, slot, item);
+            self.settings.skin = trying.on(&self.settings.skin);
             self.settings.skin_set = true;
             self.profile.look_changed = Some(Instant::now());
         }
@@ -464,10 +513,8 @@ impl App {
     /// l'avoir. Toujours là : les objets ne bougent pas quand on en essaie un.
     pub(super) fn ui_buy(&mut self, ui: &mut egui::Ui) {
         let live = live();
-        let trying = self.sparks.trying.and_then(|(slot, item)| {
-            let price = slots::level(slot, item).and_then(rules::price)?;
-            Some((slot, item, price))
-        });
+        let trying = self.sparks.trying;
+        let trying = trying.and_then(|t| Some((t, self.trying_price(t)?)));
         let coin = self.coin();
         let p = pal();
         let on = self.settings.sparks_on;
@@ -486,10 +533,7 @@ impl App {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     let title = match (trying, balance) {
-                        (Some((slot, item, price)), _) => {
-                            let name = tr(super::skin::item_name(slot, item));
-                            tf!("{} : {} Sparks", name, price)
-                        }
+                        (Some((t, price)), _) => tf!("{} : {} Sparks", tr(t.name()), price),
                         (None, Some(b)) => tf!("{} Sparks", b),
                         (None, None) => "Sparks".to_string(),
                     };
@@ -512,9 +556,13 @@ impl App {
                 let right = egui::Layout::right_to_left(egui::Align::Center);
                 ui.with_layout(right, |ui| {
                     let enough =
-                        |(.., price): (usize, u8, u32)| balance.is_some_and(|b| on && b >= price);
+                        |(_, price): (Trying, u32)| balance.is_some_and(|b| on && b >= price);
                     if trying.is_some_and(enough) {
-                        let button = Btn::main(tr("Débloquer l'objet")).enabled(!self.sparks.busy);
+                        let label = match trying {
+                            Some((Trying::Pack(_), _)) => tr("Débloquer le pack"),
+                            _ => tr("Débloquer l'objet"),
+                        };
+                        let button = Btn::main(label).enabled(!self.sparks.busy);
                         buy = button.small().show(ui);
                     } else if live {
                         more = Btn::plain(tr("Voir les Sparks")).small().show(ui);
@@ -526,8 +574,11 @@ impl App {
             });
             self.ui_sparks_message(ui);
         });
-        if let (true, Some((slot, item, _))) = (buy, trying) {
-            self.click_sparks(Action::Buy((slot as u8, item)));
+        if let (true, Some((trying, _))) = (buy, trying) {
+            self.click_sparks(match trying {
+                Trying::Item(slot, item) => Action::Buy((slot as u8, item)),
+                Trying::Pack(n) => Action::Pack(n),
+            });
         }
         if more {
             self.settings_tab = super::prefs::SPARKS;
