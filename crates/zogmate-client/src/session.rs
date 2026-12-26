@@ -70,7 +70,8 @@ pub enum Event {
         first_time: bool,
     },
     Server(ServerMsg),
-    /// L'audio n'a pas pu démarrer (pas de micro, etc.) : on reste connecté.
+    /// Le micro ou la sortie manque : on reste connecté, et il est repris dès
+    /// qu'il revient.
     AudioError(String),
     Transfer {
         id: u64,
@@ -386,8 +387,9 @@ async fn run(
 
     let controls = params.controls.clone();
     controls.whisper.reset();
-    // Audio (les flux cpal doivent rester sur ce thread).
-    let audio = match audio::start(params.audio, params.controls.clone(), conn.clone()) {
+    let teller = ctx.clone();
+    let tell = move |e| teller.emit(Event::AudioError(e));
+    let audio = match audio::start(params.audio, params.controls.clone(), conn.clone(), tell) {
         Ok(a) => Some(a),
         Err(e) => {
             ctx.emit(Event::AudioError(format!("{e:#}")));

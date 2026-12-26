@@ -13,6 +13,7 @@ pub mod front;
 pub mod giphy;
 mod h264;
 mod jitter;
+mod link;
 pub mod mic;
 pub mod net;
 mod opus;

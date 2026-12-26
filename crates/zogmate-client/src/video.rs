@@ -420,6 +420,9 @@ fn run(
     let mut pcm: Vec<f32> = Vec::new();
 
     loop {
+        if let Some(out) = &mut output {
+            out.revive();
+        }
         let (playing, volume) = {
             let Ok(mut s) = state.lock() else { return };
             if s.stop {
@@ -611,6 +614,9 @@ fn run_cut(cut: Arc<Cut>, device: Option<String>, state: Arc<Mutex<State>>, wake
     let mut serial = 0u64;
     let mut told = Instant::now();
     loop {
+        if let Some(out) = &mut output {
+            out.revive();
+        }
         let (playing, volume, range) = {
             let Ok(mut s) = state.lock() else { return };
             if s.stop {
@@ -713,6 +719,9 @@ fn run_audio(mut song: Song, device: Option<String>, state: Arc<Mutex<State>>, w
     let mut over = false;
     let mut told = Instant::now();
     loop {
+        if let Some(out) = &mut output {
+            out.revive();
+        }
         let (playing, volume) = {
             let Ok(mut s) = state.lock() else { return };
             if s.stop {
