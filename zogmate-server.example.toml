@@ -20,10 +20,10 @@ bind = "0.0.0.0:9987"
 # Mot de passe pour entrer sur le serveur (supprimez la ligne pour un serveur ouvert).
 # password = "secret"
 
-# Aucune limite par défaut : 0 = illimité.
+# 0 = illimité.
 max_clients = 0               # nombre de personnes connectées
-max_connections_per_ip = 0    # connexions par adresse IP (utile contre les abus)
-max_file_mb = 0               # taille maximale d'un fichier envoyé, en Mo
+max_connections_per_ip = 10   # connexions par adresse IP (contre les abus ; large pour un foyer)
+max_file_mb = 100             # taille maximale d'un fichier envoyé, en Mo (0 = illimité)
 
 # Messages conservés par canal, et dans l'onglet Global.
 history_size = 2000

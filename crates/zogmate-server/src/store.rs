@@ -1196,6 +1196,12 @@ pub fn read_file_info(files_dir: &Path, id: &str) -> Option<FileInfo> {
 pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, data)?;
+    // Lisible par le seul compte du service.
+    #[cfg(unix)]
+    std::fs::set_permissions(
+        &tmp,
+        <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o600),
+    )?;
     std::fs::rename(&tmp, path)?;
     Ok(())
 }

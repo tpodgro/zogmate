@@ -122,8 +122,12 @@ impl Default for Config {
             bind: SocketAddr::from(([0, 0, 0, 0], zogmate_proto::DEFAULT_PORT)),
             password: None,
             max_clients: 0,
-            max_connections_per_ip: 0,
-            max_file_mb: 0,
+            // Assez large pour un foyer (plusieurs personnes derrière la même
+            // box), mais borne les connexions en masse depuis une seule adresse.
+            max_connections_per_ip: 10,
+            // Plafond par défaut d'un fichier envoyé (0 = sans limite). Évite
+            // qu'un seul envoi remplisse le disque du serveur.
+            max_file_mb: 100,
             history_size: 2000,
             backups: 7,
             upnp: true,

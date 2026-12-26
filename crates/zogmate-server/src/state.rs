@@ -7,6 +7,7 @@ use crate::visitor::Origin;
 use anyhow::{Result, bail};
 use bytes::Bytes;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -26,6 +27,13 @@ use zogmate_proto::{
 pub const CLIENT_QUEUE: usize = 1024;
 pub const MAX_NICK: usize = 32;
 pub const MAX_CHANNEL_NAME: usize = 40;
+
+/// Nom de canal nettoyé pour l'affichage. « / » et « \ » sont réservés : ils
+/// séparent les noms dans le chemin d'un canal ([`Server::channel_key`]).
+fn clean_channel_name(name: &str) -> Option<String> {
+    let name = sanitize_name(name, MAX_CHANNEL_NAME)?;
+    (!name.contains(['/', '\\'])).then_some(name)
+}
 /// Texte envoyé d'un coup avec l'historique d'un canal : au-delà, les plus
 /// anciens messages restent sur le serveur (une trame tient dans 1 Mo).
 const MAX_HISTORY_TEXT: usize = 600 * 1024;
@@ -45,6 +53,11 @@ const VIEWER_QUEUE: usize = 8;
 const KEY_EVERY: Duration = Duration::from_secs(10);
 /// Anti-flood du chat : rafale de 6 messages puis 1 message par seconde.
 const CHAT_BURST: f32 = 6.0;
+/// Anti-flood général (toutes les commandes de contrôle) : une rafale large,
+/// jamais atteinte par un usage humain.
+const ACTION_BURST: f32 = 40.0;
+/// Jetons d'action rendus par seconde.
+const ACTION_PER_SEC: f32 = 25.0;
 /// Nombre de messages récents gardés en mémoire (modification, suppression, liens).
 const RECENT_MESSAGES: usize = 5000;
 /// Paquets voix max par seconde et par client (50 en usage normal).
@@ -111,10 +124,15 @@ struct Client {
     origin: Origin,
     chat_tokens: f32,
     chat_last: Instant,
+    /// Anti-flood général (voir [`Server::allow_action`]).
+    act_tokens: f32,
+    act_last: Instant,
     voice_count: u32,
     voice_window: Instant,
     share_count: u32,
     share_window: Instant,
+    /// Envois de fichiers en cours (plafonnés pour borner l'usage du disque).
+    uploads: u32,
     /// Page web qui joue aussi le son des partages (les anciennes l'ignorent).
     hears_shares: bool,
     /// Sait lire les partages en H.264.
@@ -300,6 +318,19 @@ struct Inner {
     muzzled: HashSet<String>,
     /// Chaînes Twitch en direct.
     twitch_live: Vec<String>,
+    /// Essais de mot de passe ratés par adresse IP (serveur et canaux), pour
+    /// ralentir le forçage. Voir [`Server::gate_locked`].
+    guesses: HashMap<Door, Guess>,
+}
+
+/// Un mot de passe vu d'une adresse : celui d'un canal, ou celui du serveur.
+type Door = (IpAddr, Option<ChannelId>);
+
+/// Essais de mot de passe ratés récents depuis une adresse.
+struct Guess {
+    fails: u32,
+    /// Jusqu'à cet instant, les essais de cette adresse sont refusés.
+    until: Instant,
 }
 
 impl Inner {
@@ -390,6 +421,7 @@ impl Server {
             recent: Default::default(),
             muzzled: HashSet::new(),
             twitch_live: Vec::new(),
+            guesses: HashMap::new(),
         };
         let mut by_name: HashMap<String, ChannelId> = HashMap::new();
         // Disposition modifiée depuis l'application : elle remplace les
@@ -1304,15 +1336,16 @@ impl Server {
         if settings.max_clients > 0 && st.clients.len() as u32 >= settings.max_clients {
             return Err("serveur plein".into());
         }
-        if self.max_connections_per_ip > 0
-            && st
+        if self.max_connections_per_ip > 0 {
+            let group = crate::visitor::net_key(origin.ip);
+            let same = st
                 .clients
                 .values()
-                .filter(|c| c.origin.ip == origin.ip)
-                .count() as u32
-                >= self.max_connections_per_ip
-        {
-            return Err("trop de connexions depuis cette adresse".into());
+                .filter(|c| crate::visitor::net_key(c.origin.ip) == group)
+                .count() as u32;
+            if same >= self.max_connections_per_ip {
+                return Err("trop de connexions depuis cette adresse".into());
+            }
         }
         let Some(base) = sanitize_name(nickname, MAX_NICK) else {
             return Err("pseudo invalide".into());
@@ -1359,10 +1392,13 @@ impl Server {
                 origin,
                 chat_tokens: CHAT_BURST,
                 chat_last: now_i,
+                act_tokens: ACTION_BURST,
+                act_last: now_i,
                 voice_count: 0,
                 voice_window: now_i,
                 share_count: 0,
                 share_window: now_i,
+                uploads: 0,
                 hears_shares: false,
                 h264: false,
                 share: None,
@@ -1967,14 +2003,83 @@ impl Server {
         parts.join("/")
     }
 
-    /// Le mot de passe d'un canal : inutile à qui le droit le permet, et demandé
-    /// une seule fois aux autres.
-    fn check_password(st: &Inner, id: ClientId, ch: &Channel, given: Option<&str>) -> Res {
-        let Some(pw) = &ch.password else {
+    /// Refuse les essais de mot de passe d'une adresse qui en a trop ratés
+    /// récemment (forçage). À n'appeler que lorsqu'un mot de passe va être
+    /// vérifié.
+    fn gate_locked(st: &Inner, door: Door) -> Res {
+        if let Some(g) = st.guesses.get(&door) {
+            let left = g.until.saturating_duration_since(Instant::now());
+            if !left.is_zero() {
+                return Err(format!(
+                    "trop d'essais de mot de passe : réessaie dans {} s",
+                    left.as_secs() + 1
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Note un essai de mot de passe. En cas de succès, l'adresse repart de
+    /// zéro ; sinon le délai avant le prochain essai croît (back-off).
+    fn note_password_locked(st: &mut Inner, door: Door, ok: bool) {
+        if ok {
+            st.guesses.remove(&door);
+            return;
+        }
+        let now = Instant::now();
+        // Borne la mémoire : oublie les adresses dont le délai est écoulé.
+        if st.guesses.len() > 4096 {
+            st.guesses.retain(|_, g| g.until > now);
+        }
+        let g = st.guesses.entry(door).or_insert(Guess {
+            fails: 0,
+            until: now,
+        });
+        g.fails = g.fails.saturating_add(1);
+        // Les deux premiers ratés sont gratuits (fautes de frappe) ; ensuite
+        // 1, 2, 4… secondes, plafonné à 5 minutes.
+        let wait = if g.fails <= 2 {
+            0
+        } else {
+            (1u64 << (g.fails - 3).min(8)).min(300)
+        };
+        g.until = now + Duration::from_secs(wait);
+    }
+
+    /// Refuse l'entrée d'une adresse qui force le mot de passe du serveur.
+    pub fn password_gate(&self, ip: IpAddr) -> Res {
+        Self::gate_locked(&self.lock(), (ip, None))
+    }
+
+    /// Note un essai de mot de passe serveur depuis `ip`.
+    pub fn note_password(&self, ip: IpAddr, ok: bool) {
+        Self::note_password_locked(&mut self.lock(), (ip, None), ok);
+    }
+
+    /// Vérifie le mot de passe d'un canal, avec ralentissement du forçage par
+    /// adresse. À n'appeler que quand le canal a un mot de passe et que la
+    /// personne n'y a pas déjà accès.
+    fn check_channel_password(
+        st: &mut Inner,
+        id: ClientId,
+        channel: ChannelId,
+        given: Option<&str>,
+    ) -> Res {
+        let Some(pw) = st.channels.get(&channel).and_then(|c| c.password.clone()) else {
             return Ok(());
         };
-        let known = st.clients.get(&id).is_some_and(|c| ch.trusts(c));
-        if known || given.is_some_and(|p| ct_eq(p, pw)) {
+        let ip = st.clients.get(&id).map(|c| c.origin.ip);
+        if let Some(ip) = ip {
+            Self::gate_locked(st, (ip, Some(channel)))?;
+        }
+        let ok = given.is_some_and(|p| ct_eq(p, &pw));
+        // Sans mot de passe, ce n'est pas un essai.
+        if let Some(ip) = ip
+            && given.is_some()
+        {
+            Self::note_password_locked(st, (ip, Some(channel)), ok);
+        }
+        if ok {
             Ok(())
         } else {
             Err("mot de passe du canal incorrect".into())
@@ -1999,10 +2104,15 @@ impl Server {
         let Some(ch) = st.channels.get(&channel) else {
             return Err("canal inconnu".into());
         };
-        if !st.clients.get(&id).is_some_and(|c| ch.lets_in(c)) && !st.sees(id, channel) {
+        let lets_in = st.clients.get(&id).is_some_and(|c| ch.lets_in(c));
+        let needs_password =
+            ch.password.is_some() && !st.clients.get(&id).is_some_and(|c| ch.trusts(c));
+        if !lets_in && !st.sees(id, channel) {
             return Err(LOCKED.into());
         }
-        Self::check_password(&st, id, ch, password)?;
+        if needs_password {
+            Self::check_channel_password(&mut st, id, channel, password)?;
+        }
         let Some(c) = st.clients.get_mut(&id) else {
             return Ok(());
         };
@@ -2058,21 +2168,31 @@ impl Server {
         if ch.text_only {
             return Err("ce canal est textuel : on y écrit sans y entrer".into());
         }
+        // On retient tout ce qu'il faut du canal avant de toucher à l'état :
+        // le contrôle de mot de passe mute `st` et ne peut donc pas garder une
+        // référence au canal en même temps.
+        let max_clients = ch.info.max_clients;
+        let lets_in = st.clients.get(&id).is_some_and(|c| ch.lets_in(c));
+        let welcome = st
+            .clients
+            .get(&id)
+            .is_some_and(|c| ch.access.is_welcome(&c.info.identity));
+        let needs_password =
+            ch.password.is_some() && !st.clients.get(&id).is_some_and(|c| ch.trusts(c));
         if !force {
             let inside = st.clients.get(&id).map(|c| c.info.channel) == Some(channel);
             let home = channel == st.default_channel;
-            if !inside && !home && !st.clients.get(&id).is_some_and(|c| ch.lets_in(c)) {
+            if !inside && !home && !lets_in {
                 return Err(LOCKED.into());
             }
-            Self::check_password(st, id, ch, password)?;
+            if needs_password {
+                Self::check_channel_password(st, id, channel, password)?;
+            }
         }
-        let staff = st
-            .clients
-            .get(&id)
-            .is_some_and(|c| c.may(rights::NO_LIMIT) || ch.access.is_welcome(&c.info.identity));
+        let staff = welcome || st.clients.get(&id).is_some_and(|c| c.may(rights::NO_LIMIT));
         if !force
             && !staff
-            && let Some(max) = ch.info.max_clients
+            && let Some(max) = max_clients
         {
             let n = st
                 .clients
@@ -2147,8 +2267,8 @@ impl Server {
         permanent: bool,
         text_only: bool,
     ) -> Res {
-        let Some(name) = sanitize_name(name, MAX_CHANNEL_NAME) else {
-            return Err("nom de canal invalide".into());
+        let Some(name) = clean_channel_name(name) else {
+            return Err("nom de canal invalide (le « / » n'est pas autorisé)".into());
         };
         let password = password.filter(|p| !p.is_empty());
         let mut st = self.lock();
@@ -2357,8 +2477,8 @@ impl Server {
         keep_password: bool,
         max_clients: Option<u32>,
     ) -> Res {
-        let Some(name) = sanitize_name(name, MAX_CHANNEL_NAME) else {
-            return Err("nom de canal invalide".into());
+        let Some(name) = clean_channel_name(name) else {
+            return Err("nom de canal invalide (le « / » n'est pas autorisé)".into());
         };
         let topic: String = topic
             .trim()
@@ -4005,17 +4125,40 @@ impl Server {
                 &reason
             }
         );
-        t.leave_reason = Some(text.clone());
-        t.link.close(3, &text);
+        let identity = t.info.identity.clone();
+        let ban_ip = t.origin.ban.clone();
         let ban = BanInfo {
-            identity: Some(t.info.identity.clone()),
-            ip: t.origin.ban.clone(),
+            identity: Some(identity.clone()),
+            ip: ban_ip.clone(),
             nickname: t.info.nickname.clone(),
             reason,
             by,
             until: minutes.map(|m| now() + m as u64 * 60),
         };
         st.store.add_ban(ban);
+        // Déconnecte toutes les sessions de cette personne (même identité, ou
+        // même adresse bannie), pas seulement la connexion visée. Chez soi, on
+        // partage la même adresse : ceux que `actor` ne pourrait pas bannir, et
+        // lui-même, restent.
+        let sessions: Vec<ClientId> = st
+            .clients
+            .iter()
+            .filter(|(cid, c)| {
+                let may = |p: &Permissions| (p.ban, p.ban_power);
+                c.info.identity == identity
+                    || (ban_ip.is_some()
+                        && c.origin.ban == ban_ip
+                        && **cid != actor
+                        && self.check_power(&st, actor, **cid, may).is_ok())
+            })
+            .map(|(cid, _)| *cid)
+            .collect();
+        for cid in sessions {
+            if let Some(c) = st.clients.get_mut(&cid) {
+                c.leave_reason = Some(text.clone());
+                c.link.close(3, &text);
+            }
+        }
         Ok(())
     }
 
@@ -4168,6 +4311,25 @@ impl Server {
         }
     }
 
+    /// Anti-flood général, appelé pour chaque commande de contrôle (voir
+    /// [`crate::conn::dispatch`]). Un seau à jetons large : invisible pour un
+    /// humain.
+    pub fn allow_action(&self, id: ClientId) -> Res {
+        let mut st = self.lock();
+        let Some(c) = st.clients.get_mut(&id) else {
+            return Ok(());
+        };
+        let elapsed = c.act_last.elapsed().as_secs_f32();
+        c.act_last = Instant::now();
+        c.act_tokens = (c.act_tokens + elapsed * ACTION_PER_SEC).min(ACTION_BURST);
+        if c.act_tokens >= 1.0 {
+            c.act_tokens -= 1.0;
+            Ok(())
+        } else {
+            Err("tu agis trop vite : attends un instant".into())
+        }
+    }
+
     /// Anti-flood (seau à jetons) : faux si cette personne va trop vite.
     fn take_tokens(c: &mut Client, cost: f32) -> bool {
         let elapsed = c.chat_last.elapsed().as_secs_f32();
@@ -4274,6 +4436,32 @@ impl Server {
             return Err(format!("fichier trop volumineux (maximum {max_mb} Mo)"));
         }
         Ok(())
+    }
+
+    /// Nombre d'envois de fichiers simultanés autorisés par personne.
+    const MAX_UPLOADS: u32 = 3;
+
+    /// Réserve un créneau d'envoi (borne les envois simultanés d'une même
+    /// personne). À appairer
+    /// avec [`Server::end_upload`].
+    pub fn begin_upload(&self, id: ClientId) -> Res {
+        let mut st = self.lock();
+        let Some(c) = st.clients.get_mut(&id) else {
+            return Err("client inconnu".into());
+        };
+        if c.uploads >= Self::MAX_UPLOADS {
+            return Err("trop d'envois en même temps : attends qu'ils finissent".into());
+        }
+        c.uploads += 1;
+        Ok(())
+    }
+
+    /// Libère un créneau d'envoi réservé par [`Server::begin_upload`].
+    pub fn end_upload(&self, id: ClientId) {
+        let mut st = self.lock();
+        if let Some(c) = st.clients.get_mut(&id) {
+            c.uploads = c.uploads.saturating_sub(1);
+        }
     }
 
     // -----------------------------------------------------------------------

@@ -72,11 +72,16 @@ pub async fn handle_connection(server: Arc<Server>, incoming: quinn::Incoming) -
         } else {
             "ce serveur est trop ancien pour ton client".to_string()
         })
+    } else if let Err(locked) = server.password_gate(remote.ip()) {
+        // Trop d'essais ratés récents depuis cette adresse.
+        Some(locked)
     } else if !server.password_ok(server_password.as_deref()) {
+        server.note_password(remote.ip(), false);
         // Ralentit les essais de mots de passe.
         tokio::time::sleep(Duration::from_millis(800)).await;
         Some("mot de passe incorrect".to_string())
     } else {
+        server.note_password(remote.ip(), true);
         None
     };
 
@@ -177,6 +182,8 @@ async fn control_loop(server: &Server, id: ClientId, recv: &mut quinn::RecvStrea
 
 /// Exécute une commande de contrôle (commune aux clients natifs et web).
 pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), String> {
+    // Anti-flood général, invisible en usage normal.
+    server.allow_action(id)?;
     // Ce que l'application envoie d'elle-même n'est pas une activité.
     if !matches!(
         msg,
@@ -423,6 +430,22 @@ async fn upload(
     mime: String,
 ) -> Result<(), String> {
     server.check_upload(id, size)?;
+    // Réserve un créneau d'envoi, libéré quoi qu'il arrive à la fin.
+    server.begin_upload(id)?;
+    let result = upload_inner(server, id, send, recv, name, size, mime).await;
+    server.end_upload(id);
+    result
+}
+
+async fn upload_inner(
+    server: &Server,
+    id: ClientId,
+    send: &mut quinn::SendStream,
+    recv: &mut quinn::RecvStream,
+    name: String,
+    size: u64,
+    mime: String,
+) -> Result<(), String> {
     write_msg(send, &StreamResponse::UploadReady)
         .await
         .map_err(|e| e.to_string())?;

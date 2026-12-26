@@ -21,8 +21,10 @@ env:
   # GIF). Sans ce secret, chacun saisit sa propre clé dans les réglages.
   ZOGMATE_GIPHY_KEY: ${{ secrets.GIPHY_API_KEY }}
 
+# Par défaut, lecture seule : seul le job « publish » (qui crée la release)
+# reçoit le droit d'écriture.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   # Le numéro demandé doit être celui du code, sans quoi on publierait une
@@ -125,6 +127,9 @@ jobs:
   publish:
     needs: [tests, windows, linux]
     runs-on: ubuntu-latest
+    # Seul ce job écrit dans le dépôt (création de la release).
+    permissions:
+      contents: write
     steps:
       # Les notes écrites pour cette version, s'il y en a, avant la liste des
       # changements que GitHub ajoute.
