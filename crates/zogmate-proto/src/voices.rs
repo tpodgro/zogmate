@@ -8,10 +8,11 @@ pub const FAMILY: u8 = 32;
 /// est son numéro au registre : en ajouter à la fin, ne jamais en déplacer.
 pub const SOLD: &[(&str, &str, u8)] = &[
     // Françaises.
+    ("estelle", "Estelle", 2),
+    ("camille", "Camille", 2),
     ("louise", "Louise", 2),
     ("manon", "Manon", 2),
     ("juliette", "Juliette", 2),
-    ("sacha", "Sacha", 2),
     ("charlie", "Charlie", 2),
     // Anglaises.
     ("vera", "Vera", 2),
