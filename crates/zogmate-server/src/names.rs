@@ -137,6 +137,16 @@ fn decode(text: &str) -> Vec<SocketAddr> {
 /// Essais pour déposer une entrée.
 const PUT_TRIES: u32 = 3;
 
+/// Cherche, et recommence une fois si rien ne vient : des réponses perdues
+/// ressemblent à une entrée absente.
+async fn twice<T, F: Future<Output = Option<T>>>(find: impl Fn() -> F) -> Option<T> {
+    if let Some(found) = find().await {
+        return Some(found);
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    find().await
+}
+
 /// Accès à l'annuaire décentralisé.
 pub struct Directory {
     dht: AsyncDht,
@@ -213,8 +223,8 @@ impl Directory {
         self.ready().await?;
         let signer = SigningKey::from_bytes(&derive("zogmate-signature", secret));
         let public = signer.verifying_key().to_bytes();
-        let item = self.dht.get_mutable_most_recent(&public, None).await;
-        let Some(item) = item else {
+        let find = || self.dht.get_mutable_most_recent(&public, None);
+        let Some(item) = twice(find).await else {
             return Ok(Vec::new());
         };
         let plain = open(&derive("zogmate-chiffrement", secret), item.value())
@@ -478,6 +488,26 @@ mod tests {
             addrs
         );
         assert!(open(&derive("zogmate-chiffrement", "autre"), &sealed).is_none());
+    }
+
+    /// Une réponse perdue ne fait pas croire à une entrée absente.
+    #[test]
+    fn a_lost_answer_is_asked_again() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            for (lost, found, asked) in [(0, true, 1), (1, true, 2), (9, false, 2)] {
+                let tries = std::cell::Cell::new(0);
+                let find = || {
+                    tries.set(tries.get() + 1);
+                    std::future::ready((tries.get() > lost).then_some(()))
+                };
+                assert_eq!(twice(find).await.is_some(), found);
+                assert_eq!(tries.get(), asked);
+            }
+        });
     }
 
     /// Aucun nœud ne répond d'abord, puis un seul : le dépôt finit par passer.
