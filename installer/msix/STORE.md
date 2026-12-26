@@ -48,7 +48,7 @@ sans avertissement SmartScreen. L'inscription est gratuite pour un particulier.
 | Champ | Valeur |
 |---|---|
 | Category | Social |
-| Website | https://tpodgro.github.io/zogmate/ |
+| Website | https://zogmate.com/ |
 | Privacy policy URL | https://github.com/tpodgro/zogmate/blob/main/PRIVACY.md |
 | Support contact | https://github.com/tpodgro/zogmate/issues |
 | System requirements | Windows 10 version 2004 ou plus récent, 64 bits ; micro recommandé |
