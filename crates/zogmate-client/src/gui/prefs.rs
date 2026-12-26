@@ -407,7 +407,7 @@ impl App {
                 let hint = match (price, balance) {
                     (Some(p), Some(b)) if b < p => {
                         format!(
-                            "{} {}",
+                            "{}. {}",
                             tf!("{} Sparks", p),
                             tf!("Il t'en manque {}.", p - b)
                         )

@@ -104,7 +104,10 @@ mod tests {
             assert!(free[0] && free[1] && !free[2..].contains(&true));
         }
         for (id, name, _) in zogmate_proto::voices::SOLD {
-            assert!(VOICES.iter().any(|v| v.id == *id && v.name == *name), "{id}");
+            assert!(
+                VOICES.iter().any(|v| v.id == *id && v.name == *name),
+                "{id}"
+            );
         }
     }
 
