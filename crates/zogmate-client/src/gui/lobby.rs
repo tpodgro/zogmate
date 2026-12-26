@@ -1364,7 +1364,6 @@ impl App {
                 p.seat = seat;
             }
         }
-        let away = v.afk.0 > 0 && v.afk.1 == Some(mine);
         let mut sum = 0.0;
         for c in &here {
             let is_me = c.id == v.me;
@@ -1425,7 +1424,7 @@ impl App {
             if voice.is_some() {
                 p.spoke = Some(Instant::now());
             }
-            p.mood = mood_of(c, away, voice.is_some());
+            p.mood = mood_of(c, v.away(c, voice.is_some()), voice.is_some());
             p.talking = voice.is_some();
             sum += p.level;
         }
@@ -2098,7 +2097,6 @@ impl App {
         let step = (area.width() / here.len().max(1) as f32).min(104.0);
         let left = area.center().x - step * here.len() as f32 / 2.0;
         let t = ui.input(|i| i.time) as f32;
-        let away = v.afk.0 > 0 && v.afk.1 == Some(mine);
         for (i, c) in here.iter().enumerate() {
             let is_me = c.id == v.me;
             let voice = if is_me {
@@ -2108,7 +2106,7 @@ impl App {
             } else {
                 levels.get(&c.id).copied()
             };
-            let mood = mood_of(c, away, voice.is_some());
+            let mood = mood_of(c, v.away(c, voice.is_some()), voice.is_some());
             let id = ui.id().with(("bande", c.id));
             let level = ui
                 .ctx()

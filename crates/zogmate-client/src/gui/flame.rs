@@ -344,11 +344,11 @@ pub enum Mood {
     #[default]
     Calm,
     Talking,
-    /// Micro coupé : une croix sur la bouche, mèches un peu plus basses.
+    /// Micro coupé : la bouche fermée par une fermeture éclair, mèches un peu plus basses.
     Mute,
     /// Son coupé : yeux serrés, mèches rabattues.
     Deaf,
-    /// Inactif : le corps s'affaisse, une seule mèche veille.
+    /// Endormi : le corps s'affaisse, une seule mèche veille, et des Z montent.
     Away,
 }
 
@@ -1094,6 +1094,7 @@ impl Flame<'_> {
             self.face(mesh, &|p| on(p, Hold::Ball), u, feather, open, true);
         }
         self.dress(mesh, When::Over, &on, u, feather);
+        self.snore(mesh, &place, u, feather);
     }
 
     /// Ce qui passe derrière le volume : cornes, oreilles, dos d'une couronne.
@@ -1223,6 +1224,18 @@ impl Flame<'_> {
             self.face(mesh, &place, u, feather, open, false);
         }
         self.dress(mesh, When::Over, &flat, u, feather);
+        self.snore(mesh, &place, u, feather);
+    }
+
+    /// Les Z d'un dormeur, au-dessus de lui.
+    fn snore(&self, mesh: &mut Mesh, place: &impl Fn(Pos2) -> Pos2, u: f32, feather: f32) {
+        let open = cl((self.now.life - 0.5) * 2.6);
+        for (points, width) in snores(self.now, open) {
+            let points: Vec<Pos2> = points.into_iter().map(place).collect();
+            for (width, color) in [(width * 2.0, INK), (width, SNORE)] {
+                stroke(mesh, &points, width * u, color, feather);
+            }
+        }
     }
 
     fn face(
@@ -1295,6 +1308,31 @@ struct Part {
     tint: Tint,
     points: Vec<Pos2>,
     width: f32,
+}
+
+const SNORE: Color32 = Color32::from_rgb(0xcf, 0xd8, 0xff);
+
+/// Trois Z qui montent en grandissant : contour et épaisseur. Ils viennent et
+/// s'en vont avec l'affaissement du corps. Le client web dessine les mêmes
+/// (`snores` dans `lobby.js`).
+fn snores(now: Now, open: f32) -> Vec<(Vec<Pos2>, f32)> {
+    let there = cl((now.pose.sag - 0.04) / 0.09) * open;
+    if there <= 0.0 {
+        return Vec::new();
+    }
+    let one = |i: i32| {
+        let f = (now.t * 0.2 + 0.2 + i as f32 / 3.0).rem_euclid(1.0);
+        let sway = f * 6.0 + i as f32;
+        let middle = pos2(270.0 + 78.0 * f + 5.0 * sway.sin(), 160.0 - 140.0 * f);
+        let (sin, cos) = (0.14 + 0.12 * sway.cos()).sin_cos();
+        // Il naît et disparaît en changeant de taille.
+        let shown = there * cl(f * 6.0) * cl((1.0 - f) * 8.0);
+        let h = (10.0 + 14.0 * f) * shown;
+        let corner = |(x, y): (f32, f32)| middle + vec2(x * cos - y * sin, x * sin + y * cos) * h;
+        let points = [(-0.85, -1.0), (0.85, -1.0), (-0.85, 1.0), (0.85, 1.0)];
+        (points.map(corner).to_vec(), (6.0 + 5.0 * f) * shown)
+    };
+    (0..3).map(one).collect()
 }
 
 /// Le visage d'un instant, dans le repère de la flamme. Le client web dessine
@@ -1426,14 +1464,20 @@ fn features(form: &Form, mood: Mood, now: Now, gaze: Gaze) -> Vec<Part> {
     let smile = smile * (w / 32.0).min(1.0);
     match mood {
         Mood::Mute => {
-            // Une petite croix : bouche fermée, sans avoir l'air triste.
-            for s in [-1.0, 1.0] {
-                let cross = vec![
-                    pos2(200.0 - s * 13.0, my - 8.0),
-                    pos2(200.0 + s * 13.0, my + 18.0),
-                ];
-                add(Tint::Ink, 10.0, cross);
+            // Une fermeture éclair qui sourit, et sa tirette qui se balance.
+            let zip = |k: f32| pos2(200.0 + 40.0 * k, my + 11.0 - 14.0 * k * k);
+            let at = |i: i32| zip(i as f32 / 8.0 - 1.0);
+            add(Tint::Ink, 23.0, (0..=16).map(at).collect());
+            for i in 0..11 {
+                let at = zip(i as f32 / 5.5 - 1.0);
+                let side = if i % 2 == 0 { 5.5 } else { -5.5 };
+                add(Tint::Gold, 5.0, vec![at, at + vec2(0.0, side)]);
             }
+            let (sin, cos) = (-0.25 + 0.16 * (t * 1.9).sin()).sin_cos();
+            let top = zip(1.0) + vec2(3.0, 2.0);
+            let pull = |from: f32| vec![top + vec2(-sin, cos) * from, top + vec2(-sin, cos) * 27.0];
+            add(Tint::Ink, 20.0, pull(0.0));
+            add(Tint::Gold, 10.0, pull(4.0));
             return parts;
         }
         Mood::Deaf => {

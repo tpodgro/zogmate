@@ -4,7 +4,7 @@
 const tr = (s, ...v) => (typeof s === 'string' ? s : s.reduce((a, b, i) => a + v[i - 1] + b));
 const FAUX = {}, $ = (id) => (id === 'spots' ? document.getElementById('places') : FAUX[id] ||= document.createElement(id === 'screen' ? 'canvas' : 'div'));
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-const S = { me: 1, clients: new Map(), channels: new Map(), talking: new Set(), levels: new Map(), muzzled: new Set(), afk: {}, settings: { lobbyPlace: 1 }, userVolume: {}, watching: 0 };
+const S = { me: 1, clients: new Map(), channels: new Map(), talking: new Set(), levels: new Map(), muzzled: new Set(), asleep: new Set(), afk: {}, settings: { lobbyPlace: 1 }, userVolume: {}, watching: 0 };
 const myChannel = () => 1, textOnly = () => false, layScreen = () => {}, log = () => {};
 const earnedSkin = (qui) => [...S.clients.values()].find((c) => c.identity === qui).skin;
 const lookOf = (qui) => qui, badgeColor = (nom) => BANDE.find((p) => p[1] === nom)[2];
@@ -497,7 +497,15 @@ function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { 
   const rest = open;
   // Un petit sourire reste un sourire, pas un V.
   smile *= Math.min(1, w / 32);
-  if (mood === 'mute') { for (const s of [-1, 1]) add('ink', 10, [[200 - s * 13, my - 8], [200 + s * 13, my + 18]]); return parts; }
+  if (mood === 'mute') {
+    // Une fermeture éclair qui sourit, et sa tirette qui se balance.
+    const zip = (k, by = 0) => [200 + 40 * k, my + 11 - 14 * k * k + by], a = -0.25 + 0.16 * Math.sin(t * 1.9), [px, py] = zip(1, 2);
+    const pull = (from) => [from, 27].map((d) => [px + 3 - Math.sin(a) * d, py + Math.cos(a) * d]);
+    add('ink', 23, span(17, (i) => zip(i / 8 - 1)));
+    for (let i = 0; i < 11; i++) add('gold', 5, [zip(i / 5.5 - 1), zip(i / 5.5 - 1, i % 2 ? -5.5 : 5.5)]);
+    add('ink', 20, pull(0)); add('gold', 10, pull(4));
+    return parts;
+  }
   if (mood === 'deaf') { add('ink', 10, span(17, (i) => [168 + 4 * i, my + 5 + 6 * Math.sin(i / 16 * TAU * 1.5 + t * 3)])); return parts; }
   // Une voix ne fait pas que s'ouvrir : elle s'arrondit et s'étire aussi.
   const beat = 0.5 + 0.5 * Math.sin(t * 13 + form.phase), vowel = 0.5 + 0.5 * Math.sin(t * 5.3 + form.phase * 2);
@@ -549,6 +557,24 @@ function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { 
   else if (tall > 30) { const h = Math.min(13, (tall - 30) * 0.5), row = (k) => top(k * 0.8) + 4.5; add('white', 0, shape(row, (k) => row(k) + h * Math.sqrt(bulge(k)), w * 0.8)); }
   return parts;
 }
+// Trois Z qui montent en grandissant au-dessus d'un dormeur, comme `snores` dans
+// `flame.rs`. Ils viennent et s'en vont avec l'affaissement du corps.
+const SNORE = '#cfd8ff';
+function snores({ t = 0, pose }, open = 1) {
+  const there = clamp((pose.sag - 0.04) / 0.09) * open;
+  return there <= 0 ? [] : [0, 1, 2].map((i) => {
+    const f = (t * 0.2 + 0.2 + i / 3) % 1, sway = f * 6 + i, x = 270 + 78 * f + 5 * Math.sin(sway), y = 160 - 140 * f, a = 0.14 + 0.12 * Math.cos(sway);
+    // Il naît et disparaît en changeant de taille.
+    const shown = there * clamp(f * 6) * clamp((1 - f) * 8), h = (10 + 14 * f) * shown;
+    return { width: (6 + 5 * f) * shown, points: [[-0.85, -1], [0.85, -1], [-0.85, 1], [0.85, 1]].map(([p, q]) => [x + (p * Math.cos(a) - q * Math.sin(a)) * h, y + (p * Math.sin(a) + q * Math.cos(a)) * h]) };
+  }).filter((z) => z.width > 0);
+}
+const snoreLines = (now, open) => snores(now, open).flatMap((z) => [[z.width * 2, TINTS.ink[0], facePath(z)], [z.width, SNORE, facePath(z)]]);
+function paintSnores(g, now, open) {
+  g.lineCap = g.lineJoin = 'round'; g.globalAlpha = 1;
+  for (const [width, ink, path] of snoreLines(now, open)) { g.strokeStyle = ink; g.lineWidth = width; g.stroke(new Path2D(path)); }
+}
+const snoresSvg = (now) => snoreLines(now).map(([width, ink, d]) => `<path fill="none" stroke="${ink}" stroke-width="${width.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" d="${d}"/>`).join('');
 // Les yeux qui ont leur propre dessin.
 function drawnEye(kind, add, c, high, s, { x, y, t, level, shout, blink }) {
   const big = 1 + 0.05 * level + 0.1 * shout, shut = blink ? 0.12 : 1, put = (points) => points.map(([a, b]) => [c + a * big, high + b * big * shut]);
@@ -591,7 +617,7 @@ function flameSvg(key, shape, color, mood = 'calm', skin = '') {
     const form = flameForm(key, shape, skin), now = { pose: POSES[mood] }, tone = dimmed(color, mood), { matiere } = form.skin, parts = (when) => partsSvg(skinParts(form, when, mood, {}, now), flameInk(tone, matiere, mood));
     const fade = `matiere-${matiere}-${mood}-${color.slice(1)}`, stops = MATTER_STOPS.map((y) => `<stop offset="${((y - MATTER_STOPS[0]) / (FLAME_BASE - MATTER_STOPS[0])).toFixed(3)}" stop-color="${matterAt(tone, matiere, mood, y)}"/>`);
     svg = '<svg viewBox="20 4 360 360" aria-hidden="true">' + (matiere ? `<linearGradient id="${fade}" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${MATTER_STOPS[0]}" y2="${FLAME_BASE}">${stops.join('')}</linearGradient>` : '')
-      + parts('behind') + `<path class="body" fill="${matiere ? `url(#${fade})` : tone}" d="${flamePath(form, now)}"/>` + parts('under') + faceSvg(flameFace(form, mood, {}, now)) + parts('over') + '</svg>';
+      + parts('behind') + `<path class="body" fill="${matiere ? `url(#${fade})` : tone}" d="${flamePath(form, now)}"/>` + parts('under') + faceSvg(flameFace(form, mood, {}, now)) + parts('over') + snoresSvg(now) + '</svg>';
     if (STILLS.size > 600) STILLS.clear();
     STILLS.set(id, svg);
   }
@@ -602,7 +628,8 @@ function flameSvg(key, shape, color, mood = 'calm', skin = '') {
 const levelOf = (db) => clamp((db + 46) / 36);
 const shapeOf = (identity) => (S.shapes && S.shapes.get(identity)) || 0;
 const skinFor = (identity) => earnedSkin(identity);
-const isAway = (u) => !!S.afk.minutes && S.afk.channel === u.channel;
+// Sa flamme dort : canal AFK, ou inactif depuis un moment sans parler.
+const isAway = (u) => (!!S.afk.minutes && S.afk.channel === u.channel) || (S.asleep.has(u.id) && !S.talking.has(u.id));
 const moodOf = (u) => (isAway(u) ? 'away' : u.deafened ? 'deaf' : u.muted ? 'mute' : S.talking.has(u.id) ? 'talking' : 'calm');
 const voiceOf = (id) => (S.talking.has(id) ? S.levels.get(id) || 0 : null);
 const still = () => !!S.settings.calm || matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -940,6 +967,7 @@ function paintFlame(g, x, y, size, { form, now, mood, color, gaze, back, spin = 
     g.restore();
   }
   parts('over');
+  paintSnores(g, now, open);
   g.restore();
 }
 
@@ -1718,6 +1746,7 @@ function paintOver(g, x, y, size, { form, now, mood, color, gaze = {}, back, spi
       g.fillStyle = '#8c93a6'; g.beginPath(); g.ellipse((Math.min(...xs) + Math.max(...xs)) / 2 - h * 0.2, top + h * 0.17, h * 0.14, h * 0.075, -0.4, 0, TAU); g.fill();
     }
     parts('over');
+    paintSnores(g, now, open);
   }
   g.restore();
 }

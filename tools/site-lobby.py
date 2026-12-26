@@ -24,7 +24,7 @@ DEBUT = """// Fait par tools/site-lobby.py à partir de la version web : ne pas 
 const tr = (s, ...v) => (typeof s === 'string' ? s : s.reduce((a, b, i) => a + v[i - 1] + b));
 const FAUX = {}, $ = (id) => (id === 'spots' ? document.getElementById('places') : FAUX[id] ||= document.createElement(id === 'screen' ? 'canvas' : 'div'));
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-const S = { me: 1, clients: new Map(), channels: new Map(), talking: new Set(), levels: new Map(), muzzled: new Set(), afk: {}, settings: { lobbyPlace: 1 }, userVolume: {}, watching: 0 };
+const S = { me: 1, clients: new Map(), channels: new Map(), talking: new Set(), levels: new Map(), muzzled: new Set(), asleep: new Set(), afk: {}, settings: { lobbyPlace: 1 }, userVolume: {}, watching: 0 };
 const myChannel = () => 1, textOnly = () => false, layScreen = () => {}, log = () => {};
 const earnedSkin = (qui) => [...S.clients.values()].find((c) => c.identity === qui).skin;
 const lookOf = (qui) => qui, badgeColor = (nom) => BANDE.find((p) => p[1] === nom)[2];

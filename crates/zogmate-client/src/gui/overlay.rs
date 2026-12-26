@@ -13,7 +13,7 @@ use super::theme::{self, pal};
 use super::{App, emoji, icons, keys, look};
 use eframe::egui::{self, Color32};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -141,6 +141,7 @@ struct Person {
     talking: bool,
     muted: bool,
     deafened: bool,
+    asleep: bool,
 }
 
 /// Ce que l'overlay montre à un instant donné.
@@ -158,6 +159,7 @@ struct Roster {
     me: ClientId,
     clients: HashMap<ClientId, ClientInfo>,
     channels: HashMap<ChannelId, String>,
+    asleep: HashSet<ClientId>,
 }
 
 impl Roster {
@@ -208,6 +210,7 @@ impl Roster {
                     c.deafened = *deafened;
                 }
             }
+            ServerMsg::Asleep(list) => self.asleep = list.iter().copied().collect(),
             _ => {}
         }
     }
@@ -232,6 +235,7 @@ impl Roster {
                 },
                 muted: c.muted,
                 deafened: c.deafened,
+                asleep: self.asleep.contains(&c.id),
             })
             .filter(|p| p.talking || !options.talking_only)
             .collect();
@@ -409,7 +413,9 @@ fn preview(ui: &egui::Ui, p: &Person, rect: egui::Rect) {
 }
 
 fn mood(p: &Person) -> Mood {
-    if p.deafened {
+    if p.asleep && !p.talking {
+        Mood::Away
+    } else if p.deafened {
         Mood::Deaf
     } else if p.muted {
         Mood::Mute
@@ -1173,6 +1179,7 @@ fn sample(turn: usize, all: bool) -> Scene {
         talking: !muted && turn % 2 == i,
         muted,
         deafened,
+        asleep: false,
     };
     let mut people = vec![
         person(0, "Chloé", false, false),
@@ -1612,6 +1619,7 @@ mod tests {
             me: 1,
             clients: clients.into_iter().map(|c| (c.id, c)).collect(),
             channels: [(1, "Jeux".to_string())].into(),
+            ..Default::default()
         }
     }
 
