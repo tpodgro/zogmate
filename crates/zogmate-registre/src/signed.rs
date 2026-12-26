@@ -40,6 +40,8 @@ pub enum Action {
     /// Code de parrainage reçu d'un ami.
     Sponsor(String),
     Buy(Item),
+    /// Pack de tenue, par son numéro : tous ses objets que je n'ai pas encore.
+    Pack(u8),
     /// Code cadeau.
     Redeem(String),
 }
