@@ -110,7 +110,6 @@ pub fn line(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Respo
         let id = egui::Id::new(("ligne-menu", ui.layer_id()));
         blaze::chosen(ui, back, (id, r.id), (r.rect, 12.0), fill);
     }
-    blaze::breath(ui, &r, r.rect, 12.0);
     r
 }
 
@@ -154,11 +153,8 @@ pub fn button_with(
     let enabled = ui.is_enabled();
     let hot = motion::hover(ui, &r);
     let painted = motion::painted(ui);
-    if lit {
-        ui.painter().rect_filled(rect, 7.0, p.raised);
-    }
-    blaze::hover(ui, &r, rect, 7.0, p.hover);
-    blaze::breath(ui, &r, rect, 7.0);
+    let rest = if lit { p.raised } else { Color32::TRANSPARENT };
+    blaze::body(ui, &r, (rect, 7.0), (rest, p.hover));
     let ink = match color {
         Some(c) => c,
         None if lit => p.strong,

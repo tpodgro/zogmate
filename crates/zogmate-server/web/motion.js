@@ -55,7 +55,7 @@ function slide(list, selector, before) {
 // Le feu dans les éléments, comme `blaze.rs` : le bord d'un aplat qui monte ou qui
 // glisse a le contour d'une flamme, le temps du mouvement. Au repos, il ne reste
 // qu'une forme simple.
-const RISE = 300, SINK = 200, BREATH = 420, SLIDE = 300, FUSE = 340, STEPS = 16;
+const RISE = 320, SINK = 240, FLARE = 420, SLIDE = 300, FUSE = 340, STEPS = 16;
 const seedOf = (text) => { let n = 7; for (const c of text) n = (n * 31 + c.charCodeAt(0)) % 97; return n; };
 const radiusOf = (node) => parseFloat(getComputedStyle(node).borderTopLeftRadius) || 0;
 // Des mèches côte à côte, de 0 à 1. À `thin` 1 elles se touchent, au-delà elles se
@@ -78,24 +78,6 @@ function inset(s, long, radius) {
   return into <= 0 ? 0 : radius - Math.sqrt(Math.max(0, radius * radius - into * into));
 }
 const outlined = (points) => `path("M${points.map(([x, y]) => x.toFixed(1) + ' ' + y.toFixed(1)).join('L')}Z")`;
-
-// Un aplat rempli de 0 à 1 par un feu parti de `from`, le long du bord bas.
-function filled(wide, tall, k, from, seed) {
-  const step = wide / Math.max(1.6, wide / clamp(tall * 0.85, 26, 70)), count = Math.min(120, Math.ceil(wide / 2));
-  const lick = clamp(tall * 0.75, 6, 34) * Math.sin(Math.PI * k) ** 0.7, spread = 0.45 * Math.min(1, wide / 90);
-  const top = [];
-  for (let i = 0; i <= count; i++) {
-    const s = wide * i / count, here = clamp((k - spread * Math.abs(s / wide - from)) / (1 - spread));
-    const fire = tongues(s / step, seed, here, 1) * Math.min(1, here * 6);
-    top.push([clamp(s + curl(fire, lick, step), 0, wide), tall - Math.min(tall, here * (tall + 1) + fire * lick)]);
-  }
-  return outlined([[0, tall], ...top, [wide, tall]]);
-}
-// Les images de ce feu, de `a` à `b`.
-function burning(node, a, b, from) {
-  const wide = node.offsetWidth, tall = node.offsetHeight, seed = seedOf(node.id || node.textContent);
-  return Array.from({ length: STEPS + 1 }, (_, i) => ({ clipPath: filled(wide, tall, a + (b - a) * i / STEPS, from, seed) }));
-}
 
 // Un fond qui va de `from` à `to` en laissant une traînée de feu derrière lui.
 // L'aplat déborde par une ombre, que le contour recoupe.
@@ -120,69 +102,101 @@ function trail(from, to, radius, seed, color = 'var(--raised)') {
   return frames;
 }
 
-// La couleur de fond d'avant et celle vers laquelle la feuille de style va.
-function repainted(node) {
-  const style = getComputedStyle(node), old = style.backgroundColor;
-  node.style.transition = 'none';
-  const next = style.backgroundColor;
-  node.style.transition = '';
-  return [old, next];
+// Le contour d'un bouton survolé se déforme : il monte en flamme vers la souris et la
+// suit. Chaque mèche : sa place par rapport à la souris, sa hauteur, sa largeur de
+// chaque côté, de combien sa pointe s'enroule, puis la hauteur et la largeur de la
+// bosse d'où elle sort.
+const LOCKS = [[0, 12, 17, 12, 7, 8, 28], [36, 5.6, 12, 10, 4, 4, 17], [-40, 3.4, 14, 10, 2.5, 3.2, 20]], ABOVE = 40;
+function lifted(s, heat, u, t) {
+  let up = 0, bend = 0;
+  LOCKS.forEach(([place, tall, left, right, curls, hill, wide], i) => {
+    const beat = 0.86 + 0.14 * Math.sin(t * (3.1 + 0.6 * i) + i * 2.3), d = s - (heat + place * u + Math.sin(t * 1.7 + place) * 1.2 * u);
+    const far = Math.abs(d) / ((d < 0 ? left : right) * u * 1.25);
+    up += hill * beat * u * Math.exp(-((d / (wide * u)) ** 2));
+    if (far >= 1) return;
+    // La pointe est ronde, comme celle de la mascotte.
+    const f = (1 - clamp((Math.sqrt(far * far + 0.012) - 0.11) / 0.896)) ** 1.6;
+    up += tall * beat * u * f;
+    bend = Math.max(bend, curls * u * f ** 2.2 * (1 + 0.35 * Math.sin(t * 2.3 + place)));
+  });
+  return [up, bend];
 }
-// Le bouton survolé : où le feu a pris, et sa couleur.
-const lit = new WeakMap();
-const burnable = (node) => node && !node.disabled && !node.matches('.link, [role=tab]') && !still()
-  && (node.classList.contains('lit') || getComputedStyle(node, '::before').content === 'none');
-function douse(node) { lit.delete(node); node.classList.remove('lit', 'sliding'); }
-function ignite(node, on, x, from) {
-  const last = lit.get(node), run = last && last.run, going = run && run.playState === 'running';
-  if (going) { last.k = run.effect.getComputedTiming().progress * (last.b - last.a) + last.a; run.cancel(); last.hold.cancel(); }
-  const [old, next] = repainted(node), box = node.getBoundingClientRect();
-  const now = on ? { at: clamp((x - box.left) / (box.width || 1)), color: next, rest: going ? last.rest : old } : { ...last };
-  if (now.color === now.rest || !box.width) { douse(node); return; }
-  const a = going ? last.k : on ? 0 : 1, b = on ? 1 : 0, ms = Math.max(60, (on ? RISE : SINK) * Math.abs(b - a));
-  node.style.setProperty('--burn', now.color);
-  node.classList.add('lit');
-  node.classList.toggle('sliding', !!from);
-  const span = from ? SLIDE : ms;
-  now.run = node.animate(from ? trail(from, box, radiusOf(node), 5, now.color) : burning(node, a, b, now.at), { duration: span, pseudoElement: '::before' });
-  now.hold = node.animate([{ backgroundColor: now.rest }, { backgroundColor: now.rest }], span);
-  Object.assign(now, { a, b });
-  lit.set(node, now);
-  now.run.onfinish = () => { if (lit.get(node) === now) node.classList.remove('lit', 'sliding'); };
+// Le tracé, dans une boîte qui dépasse le bouton de `ABOVE` par le haut.
+function flaming(wide, tall, radius, heat, grown, t) {
+  const round = Math.min(radius, wide / 2, tall / 2), edge = Math.min(round * 0.9, wide / 2), at = clamp(heat, edge, wide - edge);
+  const u = clamp(tall / 38, 0.85, 1.15) * Math.min(0.8, 0.48 + wide / 200), count = Math.min(260, Math.ceil(wide)), top = [], foot = [];
+  for (let i = 0; i <= count; i++) {
+    // Plus de points dans les coins.
+    const s = wide * (0.5 - 0.5 * Math.cos(Math.PI * i / count)), low = inset(s, wide, round), q = clamp(Math.min(s, wide - s) / Math.max(1, round * 0.75));
+    // Rien ne dépasse sur les côtés : la place du bouton reste la sienne.
+    const side = q * q * (3 - 2 * q) * grown, [up, bend] = lifted(s, at, u, t), wave = 1.2 * u * (1 + Math.sin(s / 19 + t * 2.4));
+    top.push([clamp(s + bend * side, 0, wide), ABOVE + low - (up + wave) * side]);
+    foot.unshift([s, ABOVE + tall - low]);
+  }
+  return outlined([...top, ...foot]);
 }
+const burners = new Map(), mouse = { x: 0, at: 0 };
+let burning = 0;
+// Les cases d'une grille et les lignes d'une liste gardent un survol simple.
+const burnable = (node) => !node.disabled && !still() && node.offsetHeight <= 90 && !node.closest('.link, [role=tab], .menu, .segments, #desk-nav, .mentions')
+  && (burners.has(node) || getComputedStyle(node, '::before').content === 'none');
 const outer = (e) => { const b = e.target.closest && e.target.closest('button'); return b && !b.contains(e.relatedTarget) ? b : null; };
-const menuOf = (node) => node && node.closest && node.closest('.menu');
 document.addEventListener('pointerover', (e) => {
   const b = outer(e);
   if (!b || e.pointerType !== 'mouse' || !burnable(b)) return;
-  // Dans un menu, un seul fond passe d'une ligne à l'autre.
-  const menu = menuOf(b), last = menu && menu.last;
-  const near = last && last !== b && last.isConnected && performance.now() - menu.left < 120 && last.offsetWidth === b.offsetWidth;
-  if (menu) menu.last = b;
-  ignite(b, true, e.clientX, near ? last.getBoundingClientRect() : null);
+  const f = burners.get(b) || { k: 0, t: 0, flare: -Infinity, radius: radiusOf(b) };
+  Object.assign(mouse, { x: e.clientX, at: performance.now() });
+  if (f.k < 0.1) f.x = e.clientX - b.getBoundingClientRect().left;
+  f.on = true;
+  burners.set(b, f);
+  if (!burning) { burning = performance.now(); requestAnimationFrame(burn); }
+}, { passive: true });
+document.addEventListener('pointermove', (e) => { Object.assign(mouse, { x: e.clientX, at: performance.now() }); }, { passive: true });
+document.addEventListener('pointerout', (e) => { const f = burners.get(outer(e)); if (f) f.on = false; }, { passive: true });
+// Un clic le fait flamber.
+document.addEventListener('click', (e) => { const f = burners.get(e.target.closest && e.target.closest('button')); if (f) f.flare = performance.now(); }, { capture: true, passive: true });
+function burn() {
+  const now = performance.now(), dt = Math.min(50, now - burning);
+  // Une souris oubliée sur un bouton : la flamme ralentit, puis se pose.
+  const awake = clamp((3000 - (now - mouse.at)) / 1000);
+  burning = now;
+  for (const [b, f] of burners) {
+    const box = b.getBoundingClientRect(), on = f.on && !b.disabled;
+    f.k = clamp(f.k + dt / (on ? RISE : -SINK));
+    if (f.k <= 0 || !box.width || !b.isConnected || still()) { burners.delete(b); b.classList.remove('lit'); b.style.removeProperty('--fire'); continue; }
+    if (on && f.k >= 1 && !awake && now - f.flare > FLARE) continue;
+    if (on) f.x += (mouse.x - box.left - f.x) * (1 - Math.exp(-0.014 * dt));
+    const flare = clamp((now - f.flare) / FLARE), grown = f.k * f.k * (3 - 2 * f.k) + 0.25 * Math.sin(Math.PI * f.k) + 0.4 * Math.sin(Math.PI * flare);
+    b.style.setProperty('--fire', flaming(b.offsetWidth, b.offsetHeight, f.radius, f.x, grown, f.t += dt * awake / 1000));
+    b.classList.add('lit');
+  }
+  if (burners.size) requestAnimationFrame(burn); else burning = 0;
+}
+
+// Dans un menu, un seul fond passe d'une ligne à l'autre.
+document.addEventListener('pointerover', (e) => {
+  const b = outer(e), menu = b && b.closest('.menu');
+  if (!menu || e.pointerType !== 'mouse' || b.disabled) return;
+  const last = menu.last;
+  menu.last = b;
+  if (still() || !last || last === b || !last.isConnected || performance.now() - menu.left > 120 || last.offsetWidth !== b.offsetWidth || getComputedStyle(b, '::before').content !== 'none') return;
+  b.style.transition = 'none';
+  const color = getComputedStyle(b).backgroundColor, rest = getComputedStyle(last).backgroundColor;
+  b.style.transition = '';
+  if (color === rest) return;
+  b.style.setProperty('--burn', color);
+  b.classList.add('sliding');
+  const run = b.animate(trail(last.getBoundingClientRect(), b.getBoundingClientRect(), radiusOf(b), 5, color), { duration: SLIDE, pseudoElement: '::before' });
+  const hold = b.animate([{ backgroundColor: 'transparent' }, { backgroundColor: 'transparent' }], SLIDE);
+  b.slid = () => { b.slid = null; b.classList.remove('sliding'); run.cancel(); hold.cancel(); };
+  run.onfinish = b.slid;
 }, { passive: true });
 document.addEventListener('pointerout', (e) => {
-  const b = outer(e);
-  if (!b || e.pointerType !== 'mouse') return;
-  const menu = menuOf(b);
-  if (menu) menu.left = performance.now();
-  const last = lit.get(b);
-  if (!last) return;
-  // Le fond part vers la ligne voisine : celle-ci n'en garde rien.
-  if (menu && menuOf(e.relatedTarget) === menu) { last.run.cancel(); last.hold.cancel(); repainted(b); douse(b); return; }
-  ignite(b, false);
+  const b = outer(e), menu = b && b.closest('.menu');
+  if (!menu) return;
+  menu.left = performance.now();
+  if (b.slid) b.slid();
 }, { passive: true });
-
-// Le clic a compté : un souffle clair traverse le bouton, une fois.
-document.addEventListener('click', (e) => {
-  const b = e.target.closest && e.target.closest('button');
-  if (!b || !burnable(b) || !b.offsetWidth || getComputedStyle(b, '::after').content !== 'none') return;
-  const box = b.getBoundingClientRect(), at = e.detail ? clamp((e.clientX - box.left) / box.width) : 0.5;
-  b.classList.add('breath');
-  const frames = burning(b, 0, 0.999, at).map((f, i) => ({ ...f, opacity: 0.22 * (1 - i / STEPS) ** 0.8 }));
-  const run = b.animate(frames, { duration: BREATH, pseudoElement: '::after' });
-  run.onfinish = run.oncancel = () => b.classList.remove('breath');
-}, { capture: true, passive: true });
 
 // Un champ s'allume depuis l'endroit du clic : le trait court des deux côtés, comme
 // une mèche, une petite flamme à chaque bout.

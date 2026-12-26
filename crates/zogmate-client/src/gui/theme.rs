@@ -238,6 +238,37 @@ pub fn title(text: impl Into<String>) -> RichText {
         .color(pal().dim)
 }
 
+/// Un vide qui ne répond qu'au clic droit : il garde la flèche.
+pub fn ground(r: &egui::Response) {
+    r.ctx.data_mut(|d| d.insert_temp(r.id.with("vide"), ()));
+}
+
+/// Le curseur « main » sur tout ce qui se clique, comme dans un navigateur : egui ne
+/// s'en occupe pas. À appeler une fois par image, quand tout est peint ; un curseur
+/// déjà choisi reste.
+pub fn hand(ctx: &egui::Context) {
+    if ctx.output(|o| o.cursor_icon) != egui::CursorIcon::Default {
+        return;
+    }
+    let under: Vec<egui::Id> = ctx.interaction_snapshot(|i| i.hovered.iter().copied().collect());
+    let clicks = under.into_iter().any(|id| {
+        ctx.read_response(id).is_some_and(|r| {
+            // Une fenêtre qui passe devant, un fond de page ou une barre de défilement
+            // répondent aussi au clic, mais ce ne sont pas des commandes.
+            let window = id == r.layer_id.id.with("move");
+            let page = r.rect.width() > 240.0 && r.rect.height() > 240.0;
+            let slides = r.sense.senses_drag();
+            let bar = slides && r.rect.size().min_elem() <= 14.0;
+            let command = r.sense.senses_click() || slides;
+            let ground = ctx.data(|d| d.get_temp::<()>(id.with("vide")).is_some());
+            r.enabled() && command && !window && !page && !bar && !ground
+        })
+    });
+    if clicks {
+        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+}
+
 /// Le cœur d'une flamme.
 pub const HEART: Color32 = Color32::from_rgb(0xff, 0xb4, 0x5c);
 
@@ -274,8 +305,6 @@ pub fn apply(ctx: &egui::Context, id: &str) {
     v.selection.bg_fill = mix(p.chat, ORANGE, 0.45);
     // Sans trait : le cadre du champ où l'on écrit est celui de `blaze::focus`.
     v.selection.stroke = Stroke::new(0.0_f32, p.strong);
-    // Curseur « main » sur tout ce qui se clique, comme dans un navigateur.
-    v.interact_cursor = Some(egui::CursorIcon::PointingHand);
     v.warn_fg_color = p.gold;
     v.error_fg_color = p.red;
     let radius = CornerRadius::same(12);

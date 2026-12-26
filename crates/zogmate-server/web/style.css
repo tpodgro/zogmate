@@ -38,14 +38,15 @@ button { min-height: 36px; padding: 6px 16px; background: var(--raised); border:
 button:hover { background: var(--hover); }
 button:active { transform: scale(.96); }
 button:focus-visible, input:focus-visible, select:focus-visible, .tab:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+select { cursor: pointer; }
 button:disabled { opacity: .42; cursor: not-allowed; transform: none; }
 button.primary, #btn-send.ready { background: var(--accent); color: var(--on-accent); font-weight: 700; }
 button.primary:hover, #btn-send.ready:hover { background: var(--accent-hover); color: var(--on-accent); }
 button.big { min-height: 52px; padding: 0 26px; font-size: 16px; }
-/* Le feu du survol et du clic : `motion.js` découpe ces deux fonds en flammes, puis les retire. */
-:where(button.lit, button.breath) { position: relative; } button.lit:not(.sliding), button.breath:not(.sliding) { isolation: isolate; }
-button.lit::before, button.breath::after { content: ""; position: absolute; z-index: -1; left: 0; top: 0; width: 100%; height: 100%; border-radius: inherit; background: var(--burn); pointer-events: none; }
-button.breath::after { background: linear-gradient(to top, transparent, var(--strong)); opacity: 0; }
+/* Le survol d'un bouton : `motion.js` découpe ce fond en flamme, le temps du survol. Il dépasse par le haut. */
+:where(button.lit, button.sliding) { position: relative; } button.lit { isolation: isolate; }
+button.lit::before { content: ""; position: absolute; z-index: -1; inset: -40px 0 0; background: inherit; clip-path: var(--fire); pointer-events: none; }
+button.sliding::before { content: ""; position: absolute; z-index: -1; left: 0; top: 0; width: 100%; height: 100%; border-radius: inherit; background: var(--burn); pointer-events: none; }
 .fuse { position: fixed; z-index: 9999; left: 0; top: 0; overflow: visible; pointer-events: none; } .fuse .line { fill: none; stroke: var(--focus); stroke-width: 2; stroke-linejoin: round; } .fuse .head { fill: var(--focus); }
 button.ghost { background: transparent; color: var(--text); border-radius: 12px; }
 button.ghost:hover { background: var(--raised); color: var(--strong); }

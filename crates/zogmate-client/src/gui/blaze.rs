@@ -9,11 +9,11 @@ use eframe::egui::{
 };
 use std::f32::consts::{PI, TAU};
 
-/// L'embrasement d'un fond, plus lent que le survol : on voit la forme.
-const RISE: f32 = 0.30;
-const SINK: f32 = 0.20;
-/// Un souffle, après un clic.
-const BREATH: f32 = 0.42;
+/// Le contour d'un bouton qui prend, puis qui retombe.
+const RISE: f32 = 0.32;
+const SINK: f32 = 0.24;
+/// La flambée d'un clic.
+const FLARE: f32 = 0.42;
 
 /// Des mèches côte à côte, de 0 à 1, rondes comme celles de la mascotte. `s` avance
 /// d'une mèche par unité ; elles sont inégales et ne battent pas ensemble. `thin` :
@@ -77,21 +77,21 @@ impl Way {
     }
 }
 
-/// Une bande lissée, une colonne à la fois. `foot` et `head` : la couleur du bas et
-/// celle du haut.
+/// Une bande lissée, une colonne à la fois.
 fn strip(
     painter: &Painter,
     rect: Rect,
     way: Way,
-    (foot, head): (Color32, Color32),
+    color: Color32,
     column: impl Fn(f32) -> Column,
 ) -> Shape {
     let soft = 0.5 / painter.ctx().pixels_per_point();
     let (long, _) = way.size(rect);
-    let count = (long / 1.1).ceil().max(2.0) as u32;
+    let count = (long / 0.8).ceil().max(2.0) as u32;
     let columns: Vec<(Pos2, Pos2, f32)> = (0..=count)
         .map(|i| {
-            let s = long * i as f32 / count as f32;
+            // Plus de colonnes dans les coins.
+            let s = long * (0.5 - 0.5 * (PI * i as f32 / count as f32).cos());
             let c = column(s);
             let high = c.high.max(c.low);
             let seen = ((high - c.low) / (2.0 * soft)).min(1.0);
@@ -103,14 +103,18 @@ fn strip(
     let up = way.at(rect, 0.0, 1.0) - way.at(rect, 0.0, 0.0);
     for (i, &(low, high, seen)) in columns.iter().enumerate() {
         // Le lissage suit la pente : un bord raide est aussi net qu'un bord plat.
-        let before = columns[i.saturating_sub(1)].1;
-        let after = columns[(i + 1).min(columns.len() - 1)].1;
-        let slope = (after - before).normalized().rot90();
-        let out = if slope.dot(up) < 0.0 { -slope } else { slope };
-        let (foot, head) = (foot.gamma_multiply(seen), head.gamma_multiply(seen));
-        mesh.colored_vertex(low - up * soft, Color32::TRANSPARENT);
-        mesh.colored_vertex(low + up * soft, foot);
-        mesh.colored_vertex(high - out * soft, head);
+        let before = columns[i.saturating_sub(1)];
+        let after = columns[(i + 1).min(columns.len() - 1)];
+        let outward = |slope: Vec2, up: Vec2| {
+            let out = slope.normalized().rot90();
+            if out.dot(up) < 0.0 { -out } else { out }
+        };
+        let out = outward(after.1 - before.1, up);
+        let down = outward(after.0 - before.0, -up);
+        let color = color.gamma_multiply(seen);
+        mesh.colored_vertex(low + down * soft, Color32::TRANSPARENT);
+        mesh.colored_vertex(low - down * soft, color);
+        mesh.colored_vertex(high - out * soft, color);
         mesh.colored_vertex(high + out * soft, Color32::TRANSPARENT);
         if i > 0 {
             let at = i as u32 * 4;
@@ -164,10 +168,6 @@ impl Fill {
         if k >= 1.0 {
             return Shape::rect_filled(self.rect, self.radius, color);
         }
-        self.burning(painter, k, (color, color))
-    }
-
-    fn burning(&self, painter: &Painter, k: f32, colors: (Color32, Color32)) -> Shape {
         if k <= 0.0 {
             return Shape::Noop;
         }
@@ -176,15 +176,13 @@ impl Fill {
         let lick = (deep * 0.75).clamp(6.0, 34.0) * (PI * k).sin().powf(0.7);
         // Ce qui est loin du départ prend plus tard.
         let spread = 0.45 * (long / 90.0).min(1.0);
-        strip(painter, self.rect, self.way, colors, |s| {
+        strip(painter, self.rect, self.way, color, |s| {
             let late = spread * (s / long - self.from).abs();
             let k = ((k - late) / (1.0 - spread)).clamp(0.0, 1.0);
             let edge = |s| inset(s, long, self.radius);
             let fire = tongues(s / step, self.seed, k, 1.0) * (k * 6.0).min(1.0);
             let high = k * (deep + 1.0) + fire * lick;
-            // Une bande transparente ne se replie pas sur elle-même : on le verrait.
-            let calm = if colors.1.is_opaque() { 1.0 } else { 0.45 };
-            let bend = curl(fire, lick, step) * calm;
+            let bend = curl(fire, lick, step);
             Column {
                 low: edge(s),
                 high: high.min(deep - edge((s + bend).clamp(0.0, long))),
@@ -203,42 +201,162 @@ fn seed_of(id: Id) -> f32 {
     (id.value() % 97) as f32
 }
 
-/// Où la souris est entrée, le long du bord bas, de 0 à 1.
-fn entry(ui: &egui::Ui, r: &Response, rect: Rect, on: bool) -> f32 {
-    let (id, inside) = (r.id.with("foyer"), r.id.with("dedans"));
-    let was = ui.data(|d| d.get_temp::<bool>(inside)).unwrap_or(false);
-    if on != was {
-        ui.data_mut(|d| d.insert_temp(inside, on));
-    }
-    let pointer = ui.ctx().pointer_hover_pos().filter(|_| on && !was);
-    if let Some(at) = pointer {
-        let from = ((at.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
-        ui.data_mut(|d| d.insert_temp(id, from));
-        return from;
-    }
-    ui.data(|d| d.get_temp(id)).unwrap_or(0.5)
+/// Une mèche du contour d'un bouton, et la bosse d'où elle sort.
+struct Lock {
+    /// Sa place par rapport à la souris.
+    place: f32,
+    tall: f32,
+    left: f32,
+    right: f32,
+    /// De combien sa pointe s'enroule.
+    curl: f32,
+    hill: f32,
+    wide: f32,
 }
 
-fn rise(ui: &egui::Ui, r: &Response, rect: Rect, radius: f32, color: Color32) -> (Shape, f32) {
+const LOCKS: [Lock; 3] = [
+    Lock {
+        place: 0.0,
+        tall: 12.0,
+        left: 17.0,
+        right: 12.0,
+        curl: 7.0,
+        hill: 8.0,
+        wide: 28.0,
+    },
+    Lock {
+        place: 36.0,
+        tall: 5.6,
+        left: 12.0,
+        right: 10.0,
+        curl: 4.0,
+        hill: 4.0,
+        wide: 17.0,
+    },
+    Lock {
+        place: -40.0,
+        tall: 3.4,
+        left: 14.0,
+        right: 10.0,
+        curl: 2.5,
+        hill: 3.2,
+        wide: 20.0,
+    },
+];
+
+/// Le bord du haut d'un bouton, soulevé près de `heat` : de combien il monte à `s`,
+/// et de combien il penche. `u` : la taille des mèches.
+fn lifted(s: f32, heat: f32, u: f32, t: f32) -> (f32, f32) {
+    let (mut up, mut bend) = (0.0, 0.0_f32);
+    for (i, l) in LOCKS.iter().enumerate() {
+        let i = i as f32;
+        let beat = u * (0.86 + 0.14 * (t * (3.1 + 0.6 * i) + i * 2.3).sin());
+        let d = s - (heat + l.place * u + (t * 1.7 + l.place).sin() * 1.2 * u);
+        up += l.hill * beat * (-(d / (l.wide * u)).powi(2)).exp();
+        let far = d.abs() / (if d < 0.0 { l.left } else { l.right } * u * 1.25);
+        if far >= 1.0 {
+            continue;
+        }
+        // La pointe est ronde, comme celle de la mascotte.
+        let far = ((far * far + 0.012).sqrt() - 0.11) / 0.896;
+        let f = (1.0 - far.clamp(0.0, 1.0)).powf(1.6);
+        up += l.tall * beat * f;
+        bend = bend.max(l.curl * u * f.powf(2.2) * (1.0 + 0.35 * (t * 2.3 + l.place).sin()));
+    }
+    (up, bend)
+}
+
+/// Le fond d'un bouton. Au repos, `rest` et un simple rectangle arrondi ; survolé,
+/// `over`, et c'est son contour qui se déforme : il monte en flamme vers la souris
+/// et la suit. Un clic le fait flamber. Renvoie où en est le survol, de 0 à 1.
+pub fn body(
+    ui: &egui::Ui,
+    r: &Response,
+    (rect, radius): (Rect, f32),
+    colors: (Color32, Color32),
+) -> f32 {
+    let at = ui.painter().add(Shape::Noop);
+    under(ui, at, r, (rect, radius), colors)
+}
+
+/// Comme [`body`], dans une place gardée sous un bouton d'egui.
+pub fn under(
+    ui: &egui::Ui,
+    at: ShapeIdx,
+    r: &Response,
+    (rect, radius): (Rect, f32),
+    (rest, over): (Color32, Color32),
+) -> f32 {
     let on = ui.is_enabled() && (r.hovered() || r.is_pointer_button_down_on());
     let secs = if on { RISE } else { SINK };
     let k = motion::toward(ui.ctx(), r.id.with("feu"), on, secs);
-    let from = entry(ui, r, rect, on);
-    let fill = Fill::new(rect, radius, Way::Up, from, seed_of(r.id));
-    (fill.shape(ui.painter(), k, color), k)
-}
+    let tint = (k * 1.6).min(1.0);
+    let color = match rest == Color32::TRANSPARENT {
+        true => over.gamma_multiply(tint),
+        false if tint <= 0.0 => rest,
+        false => theme::mix(rest, over, tint),
+    };
+    let flare = r.id.with("flambee");
+    if r.clicked() {
+        motion::kick(ui.ctx(), flare);
+    }
+    if k <= 0.0 || motion::calm() {
+        ui.painter()
+            .set(at, Shape::rect_filled(rect, radius, color));
+        return k;
+    }
+    let flare = motion::since(ui.ctx(), flare, FLARE).map_or(0.0, |q| (PI * q).sin());
+    let grown = k * k * (3.0 - 2.0 * k) + 0.25 * (PI * k).sin() + 0.4 * flare;
+    let (long, deep) = (rect.width(), rect.height());
+    let radius = radius.min(long.min(deep) / 2.0);
 
-/// Le survol d'une commande : `color` prend sous la souris et monte. Renvoie où
-/// il en est, de 0 à 1, pour ce qui change avec lui.
-pub fn hover(ui: &egui::Ui, r: &Response, rect: Rect, radius: f32, color: Color32) -> f32 {
-    let (shape, k) = rise(ui, r, rect, radius, color);
-    ui.painter().add(shape);
+    // Le feu suit la souris, avec un peu de retard.
+    let (id, dt) = (r.id.with("foyer"), ui.input(|i| i.stable_dt.min(0.05)));
+    let known: Option<(f32, f32)> = ui.data(|d| d.get_temp(id));
+    let t = known.map_or(0.0, |(_, t)| t);
+    let mouse = ui.ctx().pointer_hover_pos().filter(|_| on);
+    let mouse = mouse.map(|m| m.x - rect.left());
+    let last = known.map(|(heat, _)| heat);
+    let last = last.filter(|_| k > 0.1 || !on).or(mouse);
+    let last = last.unwrap_or(long / 2.0);
+    let heat = last + (mouse.unwrap_or(last) - last) * (1.0 - (-14.0 * dt).exp());
+    // Une souris oubliée sur un bouton ne fait pas travailler la machine : la flamme
+    // ralentit, puis se pose.
+    let idle = ui.input(|i| i.pointer.time_since_last_movement());
+    let awake = (3.0 - idle).clamp(0.0, 1.0);
+    ui.data_mut(|d| d.insert_temp(id, (heat, (t + dt * awake) % 3600.0)));
+    let still = k >= 1.0 && flare == 0.0 && (heat - last).abs() < 0.2;
+    if !still || awake > 0.0 {
+        let every = if still { 33 } else { 8 };
+        super::lobby::animate(ui.ctx(), std::time::Duration::from_millis(every));
+    }
+
+    let edge = (radius * 0.9).min(long / 2.0);
+    let heat = heat.clamp(edge, long - edge);
+    let u = (deep / 38.0).clamp(0.85, 1.15) * (0.48 + long / 200.0).min(0.8);
+    let shape = strip(ui.painter(), rect, Way::Up, color, |s| {
+        let low = inset(s, long, radius);
+        // Rien ne dépasse sur les côtés : la place du bouton reste la sienne.
+        let q = (s.min(long - s) / (radius * 0.75).max(1.0)).clamp(0.0, 1.0);
+        let side = q * q * (3.0 - 2.0 * q) * grown;
+        let (up, bend) = lifted(s, heat, u, t);
+        let wave = 1.2 * u * (1.0 + (s / 19.0 + t * 2.4).sin());
+        Column {
+            low,
+            high: deep - low + (up + wave) * side,
+            bend: bend * side,
+        }
+    });
+    ui.painter().set(at, shape);
     k
 }
 
-/// Comme [`hover`], dans une place gardée sous un bouton d'egui.
-pub fn under(ui: &egui::Ui, at: ShapeIdx, r: &Response, radius: f32, color: Color32) {
-    ui.painter().set(at, rise(ui, r, r.rect, radius, color).0);
+/// Le survol de ce qui n'est pas un bouton isolé : une case, une carte, une ligne.
+pub fn hover(ui: &egui::Ui, r: &Response, rect: Rect, radius: f32, color: Color32) -> f32 {
+    let k = motion::hover(ui, r);
+    ui.painter()
+        .rect_filled(rect, radius, color.gamma_multiply(k));
+    k
 }
 
 /// Un curseur dont la poignée devient une flamme quand on la tire : sa pointe
@@ -283,26 +401,6 @@ pub fn slider(ui: &mut egui::Ui, slider: egui::Slider<'_>) -> Response {
     r
 }
 
-/// Le clic a compté : un souffle clair traverse la commande, une fois.
-pub fn breath(ui: &egui::Ui, r: &Response, rect: Rect, radius: f32) {
-    let id = r.id.with("souffle");
-    if r.clicked() {
-        motion::kick(ui.ctx(), id);
-    }
-    let Some(k) = motion::since(ui.ctx(), id, BREATH) else {
-        return;
-    };
-    let from = ui.data(|d| d.get_temp(r.id.with("foyer"))).unwrap_or(0.5);
-    let light = theme::pal()
-        .strong
-        .gamma_multiply(0.22 * (1.0 - k).powf(0.8));
-    let fill = Fill::new(rect, radius, Way::Up, from, seed_of(id));
-    let k = (k * 1.05).min(0.999);
-    let foot = light.gamma_multiply(0.15);
-    ui.painter()
-        .add(fill.burning(ui.painter(), k, (foot, light)));
-}
-
 /// Le fond de ce qui est choisi. Il glisse d'un choix à l'autre en laissant une
 /// traînée de feu derrière lui, puis redevient un simple rectangle arrondi.
 pub fn chosen(
@@ -330,7 +428,7 @@ pub fn chosen(
     // Trois ou quatre mèches, pas plus : on doit les voir passer.
     let (step, seed) = ((long / 3.4).max(15.0), seed_of(id));
     let radius = radius.min(at.size().min_elem() / 2.0);
-    let tail = strip(ui.painter(), at, way, (color, color), |s| {
+    let tail = strip(ui.painter(), at, way, color, |s| {
         let taper = (s.min(long - s) / (radius + 1.0)).min(1.0);
         let fire = tongues(s / step, seed, k, 2.6) * taper.sqrt();
         Column {
@@ -568,8 +666,7 @@ pub fn bar(ui: &mut egui::Ui, id: impl std::hash::Hash, part: f32, height: f32) 
     let lick = if moving { 8.0 } else { 0.0 };
     let wide = (rect.width() * shown).max(height.min(rect.width() * shown * 8.0));
     let t = shown * 40.0;
-    let ink = (theme::ORANGE, theme::ORANGE);
-    let fill = strip(ui.painter(), rect, Way::Right, ink, |s| {
+    let fill = strip(ui.painter(), rect, Way::Right, theme::ORANGE, |s| {
         let edge = inset(s, height, radius);
         // Une seule langue : la barre est mince.
         let tip = (1.0 - ((s / height - 0.45) * 2.0).abs()).max(0.0).powf(1.4);
