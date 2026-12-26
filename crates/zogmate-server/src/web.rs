@@ -100,6 +100,9 @@ const ICON_PNG: &[u8] = include_bytes!("../web/icon.png");
 const FONT: &[u8] = include_bytes!("../../../assets/polices/Rubik-Variable.woff2");
 const FONT_EXT: &[u8] = include_bytes!("../../../assets/polices/Rubik-Variable-ext.woff2");
 
+/// Changement d'adresse du client web (passerelle seulement).
+const PASSAGE_JS: &str = include_str!("../web/passage.js");
+
 /// Un fichier de la page.
 pub(crate) struct Asset {
     pub mime: &'static str,
@@ -132,6 +135,7 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
         "worklet.js" => (JS, FRESH, WORKLET_JS.as_bytes()),
         "emoji.js" => (JS, DAY, EMOJI_JS.as_bytes()),
         "style.css" => ("text/css; charset=utf-8", FRESH, STYLE_CSS.as_bytes()),
+        "passage.js" => (JS, FRESH, PASSAGE_JS.as_bytes()),
         "icon.png" | "favicon.ico" => ("image/png", DAY, ICON_PNG),
         "rubik.woff2" => ("font/woff2", MONTH, FONT),
         "rubik-ext.woff2" => ("font/woff2", MONTH, FONT_EXT),

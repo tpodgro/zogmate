@@ -5,7 +5,7 @@ use clap::Parser;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use tracing_subscriber::EnvFilter;
-use zogmate_server::gateway::{self, Options};
+use zogmate_server::gateway::{self, Domains, Options};
 
 #[derive(Parser)]
 #[command(
@@ -32,6 +32,16 @@ struct Args {
     /// (X-Forwarded-For). Celui de cette machine est reconnu d'office.
     #[arg(long = "trusted-proxy", value_name = "IP")]
     trusted_proxies: Vec<std::net::IpAddr>,
+    /// Nom de domaine du site, quand le client web a le sien.
+    #[arg(long, value_name = "NOM", requires = "app_domain")]
+    domain: Option<String>,
+    /// Nom de domaine du client web, qui est alors à sa racine.
+    #[arg(long, value_name = "NOM", requires = "domain")]
+    app_domain: Option<String>,
+    /// Ancien nom de domaine : il renvoie vers les nouveaux, et les
+    /// navigateurs y récupèrent leur identité et leurs réglages.
+    #[arg(long = "old-domain", value_name = "NOM", requires = "domain")]
+    old_domains: Vec<String>,
     /// Nombre de connexions simultanées.
     #[arg(long, default_value_t = 2000)]
     max_connections: usize,
@@ -50,6 +60,23 @@ async fn main() -> anyhow::Result<()> {
     {
         anyhow::bail!("{} ne contient pas de index.html", site.display());
     }
+    let domains = args.domain.zip(args.app_domain).map(|(site, app)| Domains {
+        site,
+        app,
+        old: args.old_domains,
+    });
+    if let Some(d) = &domains {
+        tracing::info!(
+            "site : https://{}/   client web : https://{}/   anciennes adresses : {}",
+            d.site,
+            d.app,
+            if d.old.is_empty() {
+                "aucune".into()
+            } else {
+                d.old.join(", ")
+            }
+        );
+    }
     let listener = tokio::net::TcpListener::bind(args.bind).await?;
     tracing::info!("passerelle web sur http://{}", listener.local_addr()?);
     tracing::info!(
@@ -67,6 +94,7 @@ async fn main() -> anyhow::Result<()> {
             allow_private: args.allow_private,
             max_connections: args.max_connections,
             trusted_proxies: args.trusted_proxies,
+            domains,
         },
     )
     .await;
