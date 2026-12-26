@@ -332,12 +332,7 @@ fn upright(source: &Source, max: u32) -> Option<image::DynamicImage> {
     Some(img)
 }
 
-/// Une image du disque, dans le bon sens, pour en faire autre chose.
-pub fn load_upright(path: &Path) -> Option<image::DynamicImage> {
-    upright(&Source::File(path.to_path_buf()), MAX_SIDE)
-}
-
-/// La même, à sa taille d'origine.
+/// Une image du disque, dans le bon sens et à sa taille d'origine.
 pub fn load_whole(path: &Path) -> Option<image::DynamicImage> {
     upright(&Source::File(path.to_path_buf()), u32::MAX)
 }

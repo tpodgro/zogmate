@@ -3,7 +3,7 @@
 Zogmate n'a ni compte à créer, ni télémétrie, ni publicité, et tes conversations ne
 passent par aucun serveur central.
 L'application ne transmet aucune information à des systèmes en réseau, sauf
-ce que tu lui demandes de faire :
+pour compter tes Sparks (voir plus bas) et faire ce que tu lui demandes :
 
 - **Se connecter à un serveur** : ton pseudo, ta clé publique d'identité,
   ton profil (image, texte, couleur et silhouette de ta flamme) et ce que tu y
@@ -69,8 +69,8 @@ ce que tu lui demandes de faire :
   sur son ordinateur ou dans son navigateur. Le serveur transmet ce choix sans le
   retenir. Si l'un de vous arrête, les copies sont effacées des deux côtés, dès que
   l'autre est connecté. Un message éphémère n'est jamais sauvegardé.
-- **Sparks** (désactivés tant que tu ne les actives pas dans Réglages, Sparks) :
-  l'application envoie au registre de Zogmate ta clé publique d'identité, une
+- **Sparks** : pour les compter, l'application envoie au registre de Zogmate, dès
+  que l'accueil est terminé, ta clé publique d'identité, une
   nouvelle par minute passée en vocal à plusieurs (avec une empreinte du salon, qui
   change chaque jour et ne donne pas son nom), le fait que ton écran partagé soit
   regardé, tes premières fois (rejoindre un serveur, ajouter un ami, etc.), tes
@@ -78,7 +78,6 @@ ce que tu lui demandes de faire :
   ni l'adresse des serveurs. Le registre voit ton adresse IP pendant la demande et
   ne l'enregistre pas. La liste des objets que tu as débloqués, signée, est
   transmise aux serveurs où tu te connectes, qui la montrent à leurs membres.
-  Désactiver les Sparks arrête les envois et garde tes objets.
   L'administrateur du registre peut retrouver un compte par son tag ou son code de
   parrainage, voir son solde, ses objets et les codes cadeaux utilisés, et les
   corriger. Il ne voit ni ton pseudo, ni quand ou avec qui tu parles.

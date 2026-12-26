@@ -103,7 +103,7 @@ const S = {
   // Qui regarde chaque partage d'écran.
   viewers: new Map(),
   customRoles: [], roleKeys: new Map(), channelRules: new Map(), afk: { minutes: 0, channel: null }, idleKick: null,
-  profile: Object.assign({ set: false, avatar: '', data: '', about: '' }, store.get('profile', {})),
+  profile: Object.assign({ set: false, about: '' }, store.get('profile', {})),
   // Droits par rôle, accès de chaque canal, personnes rendues muettes, équipe.
   rights: new Map(), access: new Map(), muzzled: new Set(), staff: null,
   friendRequests: [], sentRequests: new Set(), talking: new Set(),
@@ -341,19 +341,13 @@ function initials(name) {
   if (!w.length) return '?';
   return ([...w[0]][0] + (w[1] ? [...w[1]][0] : '')).toUpperCase();
 }
-// Image de profil de cette personne, ou sa flamme. Avec `u`, la flamme a son
-// humeur et suit sa voix.
+// La flamme de cette personne. Avec `u`, elle a son humeur et suit sa voix.
 function avatar(name, size, identity = '', u = null) {
-  const a = el('span', 'avatar'), face = (S.profiles.get(identity) || {}).avatar;
+  const a = el('span', 'avatar');
   a.style.setProperty('--size', size + 'px');
   Object.assign(a.dataset, { key: identity || name, shape: shapeOf(identity), skin: skinFor(identity), color: badgeColor(name, lookOf(identity)) });
   if (u) a.dataset.who = u.id;
   drawFace(a, u);
-  if (face) {
-    const img = el('img'); img.alt = ''; img.draggable = false; img.src = fileUrl(face);
-    img.onerror = () => img.remove();
-    a.append(img);
-  }
   return a;
 }
 function drawFace(a, u) {
@@ -5195,7 +5189,7 @@ function duration(secs) {
   if (secs < 86400) return tr`${Math.floor(secs / 3600)} h ${String(Math.floor((secs % 3600) / 60)).padStart(2, '0')}`;
   return tr`${Math.floor(secs / 86400)} j ${Math.floor((secs % 86400) / 3600)} h`;
 }
-// Image, nom, rôle, texte, présence et gestes utiles.
+// Flamme, nom, rôle, texte, présence et gestes utiles.
 function profileView(identity, fallback) {
   const u = personHere(identity), name = u ? u.nickname : fallback, me = u && u.id === S.me;
   const view = el('div', 'profile');
@@ -5269,41 +5263,13 @@ function profileView(identity, fallback) {
   return view;
 }
 
-// Mon image, carrée et réduite, et son nom qui contient son condensé.
-async function prepareAvatar(f) {
-  let bmp;
-  try { bmp = await createImageBitmap(f); } catch { throw new Error(tr("ce fichier n'est pas une image lisible")); }
-  const side = Math.min(bmp.width, bmp.height), canvas = el('canvas');
-  canvas.width = canvas.height = 256;
-  const ctx = canvas.getContext('2d');
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, 256, 256);
-  const px = ctx.getImageData(0, 0, 256, 256).data;
-  let opaque = true;
-  for (let i = 3; i < px.length && opaque; i += 4) opaque = px[i] === 255;
-  const data = canvas.toDataURL(opaque ? 'image/jpeg' : 'image/png', 0.88);
-  let h = 0xcbf29ce484222325n;
-  for (let i = 0; i < data.length; i++) h = BigInt.asUintN(64, (h ^ BigInt(data.charCodeAt(i))) * 0x100000001b3n);
-  return { data, avatar: `avatar-${h.toString(16).padStart(16, '0')}.${opaque ? 'jpg' : 'png'}` };
-}
-// Donne mon profil au serveur, s'il ne l'a pas déjà.
-async function sendProfile() {
+// Donne mon texte au serveur, s'il ne l'a pas déjà.
+function sendProfile() {
   const me = S.clients.get(S.me), mine = S.profile;
   if (!S.social || !me || !mine.set) return;
   const known = S.profiles.get(me.identity) || {};
-  const there = known.avatar || null;
-  let avatar = there ? there.id : null;
-  if ((there ? there.name : '') !== mine.avatar) {
-    avatar = null;
-    if (mine.avatar && may(R.UPLOAD)) {
-      try {
-        const [head, body] = mine.data.split(',');
-        const bytes = Uint8Array.from(atob(body), (c) => c.charCodeAt(0));
-        avatar = (await postFile(new File([bytes], mine.avatar, { type: head.slice(5, head.indexOf(';')) }))).id;
-      } catch (e) { toast(tr`Image de profil refusée : ${td(e.message || e)}`, { error: true }); }
-    }
-  } else if ((known.about || '') === mine.about) return;
-  send({ SetProfile: { avatar, about: mine.about } });
+  // L'image d'une version d'avant ne se montre plus, mais elle reste.
+  if ((known.about || '') !== mine.about) send({ SetProfile: { avatar: known.avatar ? known.avatar.id : null, about: mine.about } });
 }
 // Donne mon apparence au serveur, s'il ne l'a pas déjà.
 function sendLook() {

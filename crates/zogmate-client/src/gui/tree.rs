@@ -554,7 +554,7 @@ impl<'a> Tree<'a> {
         };
         let away = v.afk.0 > 0 && v.afk.1 == Some(ch.id);
         let mood = super::lobby::mood_of(c, away, talking);
-        super::paint_person(
+        super::look::paint_flame(
             ui,
             center,
             13.0,

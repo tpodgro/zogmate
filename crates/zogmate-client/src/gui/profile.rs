@@ -1,24 +1,16 @@
-//! Profils : l'image et le texte de chacun, la carte qui s'ouvre d'un clic
+//! Profils : la flamme et le texte de chacun, la carte qui s'ouvre d'un clic
 //! sur quelqu'un, et le panneau de droite (membres ou description).
 
 use super::i18n::tr;
 use super::look::Face;
-use super::pictures::{self, Picture};
 use super::theme::{self, pal};
 use super::{
-    Action, App, ChatTab, ImgState, Purpose, ServerView, avatar, emoji, icons, look, net,
-    paint_avatar, tinted,
+    Action, App, ChatTab, ImgState, ServerView, avatar, emoji, icons, look, paint_avatar, tinted,
 };
 use eframe::egui::{self, RichText};
-use sha2::{Digest, Sha256};
-use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use zogmate_client::session::{Command, Deposit};
-use zogmate_proto::rights;
-use zogmate_proto::{ClientId, ClientMsg, FileInfo, Profile};
+use zogmate_proto::{ClientId, ClientMsg, Profile, rights};
 
-/// Côté des images de profil envoyées, en pixels.
-const AVATAR: u32 = 256;
 const CARD_WIDTH: f32 = 288.0;
 /// On redemande la présence de la personne affichée à ce rythme.
 const REFRESH: Duration = Duration::from_secs(10);
@@ -40,8 +32,6 @@ pub struct ProfileUi {
     draft: Option<String>,
     /// Mon apparence vient de changer : elle part une fois le choix posé.
     pub(super) look_changed: Option<Instant>,
-    /// Mon image, pour l'écran d'accueil et les réglages (nom du fichier).
-    face: Option<(String, Option<Picture>)>,
 }
 
 /// Depuis quand quelqu'un est connecté et inactif, tel que reçu.
@@ -71,45 +61,10 @@ fn duration(secs: u64) -> String {
     }
 }
 
-fn avatars_dir() -> PathBuf {
-    net::config_dir().join("avatars")
-}
-
-/// Mon image de profil : carrée, réduite, rangée sous un nom qui contient son
-/// condensé. Renvoie ce nom.
-fn prepare_avatar(source: &Path) -> Result<String, String> {
-    let img = pictures::load_upright(source)
-        .ok_or_else(|| tr("ce fichier n'est pas une image lisible").to_string())?;
-    let img = img.resize_to_fill(AVATAR, AVATAR, image::imageops::FilterType::Lanczos3);
-    let opaque = !img.color().has_alpha() || img.to_rgba8().pixels().all(|px| px[3] == 255);
-    let mut bytes = std::io::Cursor::new(Vec::new());
-    let ext = if opaque { "jpg" } else { "png" };
-    if opaque {
-        let coder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 88);
-        img.to_rgb8().write_with_encoder(coder)
-    } else {
-        img.write_to(&mut bytes, image::ImageFormat::Png)
-    }
-    .map_err(|e| e.to_string())?;
-    let bytes = bytes.into_inner();
-    let hash: String = Sha256::digest(&bytes)[..8]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    let name = format!("avatar-{hash}.{ext}");
-    let dir = avatars_dir();
-    std::fs::create_dir_all(&dir)
-        .and_then(|()| std::fs::write(dir.join(&name), bytes))
-        .map_err(|e| e.to_string())?;
-    Ok(name)
-}
-
 impl ServerView {
-    /// Image de profil de cette personne, si elle en a une et qu'elle est là.
-    /// Sinon, elle est demandée au serveur.
+    /// Ce qui représente cette personne.
     pub fn face<'a>(&'a self, identity: &'a str) -> Face<'a> {
         Face {
-            picture: self.picture(identity),
             look: self.look(identity),
             key: identity,
             shape: self.shapes.get(identity).copied().unwrap_or(0),
@@ -120,18 +75,6 @@ impl ServerView {
     /// Tenue de la flamme de cette personne.
     pub fn skin(&self, identity: &str) -> &[u8] {
         self.skins.get(identity).map_or(&[], Vec::as_slice)
-    }
-
-    pub fn picture(&self, identity: &str) -> Option<&Picture> {
-        let avatar = self.profiles.get(identity)?.avatar.as_ref()?;
-        let known = self.faces.get(&avatar.id);
-        if known.is_none() {
-            let mut wanted = self.wanted_faces.borrow_mut();
-            if !wanted.iter().any(|f| f.id == avatar.id) {
-                wanted.push(avatar.clone());
-            }
-        }
-        known?.as_ref()
     }
 
     pub fn learn_profiles(&mut self, list: Vec<Profile>) {
@@ -146,63 +89,8 @@ impl ServerView {
 }
 
 impl App {
-    pub(super) fn profile_tick(&mut self) {
-        let wanted: Vec<FileInfo> = match &self.view {
-            Some(v) => std::mem::take(&mut v.wanted_faces.borrow_mut()),
-            None => return,
-        };
-        for file in wanted {
-            if !zogmate_proto::valid_file_id(&file.id)
-                || !file.is_image()
-                || file.size > zogmate_proto::MAX_AVATAR_BYTES
-            {
-                self.set_face(file.id, None);
-                continue;
-            }
-            let path = Self::cache_path(&file);
-            if path.exists() {
-                self.set_face(file.id, Picture::from_file(&path));
-                continue;
-            }
-            self.set_face(file.id.clone(), None);
-            self.downloads
-                .insert(path.clone(), Purpose::Face(file.id.clone()));
-            self.cmd(Command::Download { file, dest: path });
-        }
-    }
-
-    fn set_face(&mut self, id: String, face: Option<Picture>) {
-        if let Some(v) = &mut self.view {
-            v.faces.insert(id, face);
-        }
-    }
-
-    pub(super) fn face_arrived(&mut self, id: String, name: &str, path: &Path) {
-        self.set_face(id, Picture::from_file(path));
-        // Mon image, choisie sur un autre de mes appareils.
-        let mine = avatars_dir().join(name);
-        if name == self.settings.avatar && !mine.exists() {
-            let _ = std::fs::create_dir_all(avatars_dir());
-            let _ = std::fs::copy(path, mine);
-            self.profile.face = None;
-        }
-    }
-
-    /// Mon image de profil, avec ou sans serveur.
-    pub(super) fn load_my_face(&mut self) {
-        let name = &self.settings.avatar;
-        if self.profile.face.as_ref().is_none_or(|(n, _)| n != name) {
-            let path = avatars_dir().join(name);
-            let face = (!name.is_empty())
-                .then(|| Picture::from_file(&path))
-                .flatten();
-            self.profile.face = Some((name.clone(), face));
-        }
-    }
-
     pub(super) fn my_face(&self) -> Face<'_> {
         Face {
-            picture: self.profile.face.as_ref().and_then(|f| f.1.as_ref()),
             look: Some(&self.settings.look),
             key: &self.my_identity,
             shape: self.settings.shape,
@@ -210,14 +98,7 @@ impl App {
         }
     }
 
-    pub(super) fn sweep_faces(&self) {
-        let faces = self.view.iter().flat_map(|v| v.faces.values()).flatten();
-        for face in faces.chain(self.my_face().picture) {
-            face.sweep();
-        }
-    }
-
-    /// Donne mon profil au serveur courant, s'il ne l'a pas déjà.
+    /// Donne mon texte au serveur courant, s'il ne l'a pas déjà.
     pub(super) fn send_profile(&mut self) {
         let Some(v) = &self.view else {
             return;
@@ -226,35 +107,12 @@ impl App {
             return;
         }
         let known = v.profiles.get(&self.my_identity);
-        let there = known.and_then(|p| p.avatar.as_ref());
         let about = self.settings.about.trim().to_string();
-        let same_about = known.map_or("", |p| p.about.as_str()) == about;
-        let wanted = &self.settings.avatar;
-        if there.map_or("", |f| f.name.as_str()) == wanted {
-            if !same_about {
-                let avatar = there.map(|f| f.id.clone());
-                self.send(ClientMsg::SetProfile { avatar, about });
-            }
-            return;
-        }
-        let path = avatars_dir().join(wanted);
-        if !wanted.is_empty() && path.exists() && v.may(rights::UPLOAD) {
-            // La suite à l'arrivée du fichier, dans `avatar_deposited`.
-            self.cmd(Command::Upload {
-                kind: Deposit::Avatar,
-                path,
-            });
-        } else if wanted.is_empty() || !same_about {
-            let avatar = there.map(|f| f.id.clone()).filter(|_| !wanted.is_empty());
+        if known.map_or("", |p| p.about.as_str()) != about {
+            // L'image d'une version d'avant ne se montre plus, mais elle reste.
+            let avatar = known.and_then(|p| p.avatar.as_ref()).map(|f| f.id.clone());
             self.send(ClientMsg::SetProfile { avatar, about });
         }
-    }
-
-    pub(super) fn avatar_deposited(&mut self, file: FileInfo) {
-        self.send(ClientMsg::SetProfile {
-            avatar: Some(file.id),
-            about: self.settings.about.trim().to_string(),
-        });
     }
 
     pub(super) fn card_open(&self) -> bool {
@@ -546,32 +404,13 @@ impl App {
 
     pub(super) fn ui_profile_settings(&mut self, ui: &mut egui::Ui) {
         let p = pal();
-        let mut pick = false;
-        let mut remove = false;
         ui.horizontal(|ui| {
             let nick = self.settings.nickname.clone();
             avatar(ui, &nick, self.my_face(), 96.0, false);
             ui.add_space(8.0);
             ui.vertical(|ui| {
-                ui.add_space(8.0);
+                ui.add_space(34.0);
                 emoji::title(ui, &nick, 17.0);
-                ui.horizontal(|ui| {
-                    let b = egui::Button::new(icons::text(
-                        icons::IMAGE_ADD,
-                        if self.settings.avatar.is_empty() {
-                            tr("Choisir une image")
-                        } else {
-                            tr("Changer l'image")
-                        },
-                    ));
-                    pick = ui
-                        .add(b)
-                        .on_hover_text(tr("Elle est recadrée au centre, en carré."))
-                        .clicked();
-                    if !self.settings.avatar.is_empty() {
-                        remove = icons::danger(ui, icons::DELETE, tr("Retirer")).clicked();
-                    }
-                });
             });
         });
         ui.add_space(6.0);
@@ -610,40 +449,11 @@ impl App {
         } else {
             self.profile.draft = Some(draft);
         }
-        if remove {
-            self.settings.avatar.clear();
-        }
-        let mut picked = false;
-        if pick && let Some(source) = self.pick_image("ZOGMATE_TEST_AVATAR") {
-            match prepare_avatar(&source) {
-                Ok(name) => {
-                    self.settings.avatar = name;
-                    picked = true;
-                }
-                Err(e) => {
-                    self.toast(super::capitalize(&tf!("image refusée : {}", e)), true);
-                }
-            }
-        }
-        if save || remove || picked {
+        if save {
             self.settings.profile_set = true;
             self.settings.save();
-            self.load_my_face();
             self.send_profile();
         }
-    }
-
-    /// Fait choisir une image. La variable d'environnement sert aux essais
-    /// sans fenêtre de choix de fichier.
-    pub(super) fn pick_image(&self, test: &str) -> Option<PathBuf> {
-        if cfg!(debug_assertions)
-            && let Some(path) = std::env::var_os(test)
-        {
-            return Some(path.into());
-        }
-        rfd::FileDialog::new()
-            .add_filter(tr("Images"), &["png", "jpg", "jpeg", "webp", "gif", "bmp"])
-            .pick_file()
     }
 
     // -----------------------------------------------------------------------

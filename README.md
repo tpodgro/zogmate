@@ -79,10 +79,10 @@ complémentaires* puis *Exécuter quand même*.
   crie, et ses yeux disent si la personne écoute, a coupé son micro ou son son, ou
   est inactive.
 - **Une garde-robe** : dans le profil, chacun habille sa flamme. Lunettes,
-  chapeaux, parures, objets à tenir, yeux, bouche, mèches et matière, en six
-  raretés, du commun au mythique. Tout le monde voit la tenue, dans l'application
-  comme dans le navigateur.
-- **Profils** : une image et un petit texte par personne. Un clic sur quelqu'un
+  chapeaux, barbes, parures, outils animés, yeux, bouche, mèches et matière, en six
+  raretés, du commun au mythique. Des packs donnent une tenue entière pour moins
+  cher. Tout le monde voit la tenue, dans l'application comme dans le navigateur.
+- **Profils** : une flamme et un petit texte par personne. Un clic sur quelqu'un
   ouvre sa carte, avec son temps de connexion et d'inactivité. Ton pseudo prend
   la couleur de ta flamme, et chaque rôle a son icône.
 - **Apparence** : sombre, claire, ou comme Windows.
@@ -272,8 +272,8 @@ complémentaires* puis *Exécuter quand même*.
 - **Serveurs favoris** dans une barre latérale, à ranger en **dossiers** : glisse un
   serveur sur un autre, puis clic droit pour renommer le dossier ou le défaire.
 - **Sparks** : des points gagnés en parlant avec tes amis et en les parrainant, qui
-  débloquent des objets pour ta flamme. Rien n'est envoyé tant que tu ne les actives
-  pas. Les comptes sont tenus par un petit service à part, `zogmate-registre`
+  débloquent des objets pour ta flamme. Ce que l'application envoie pour les compter
+  est décrit dans [PRIVACY.md](PRIVACY.md). Les comptes sont tenus par un petit service à part, `zogmate-registre`
   (installation : `deploy/install-registre.sh`). Un panel web, `zogmate-admin`, crée les
   codes cadeaux et corrige un compte (`deploy/install-admin.sh`).
 - **La même identité sur tous tes appareils** : sans mot de passe à retenir, un code

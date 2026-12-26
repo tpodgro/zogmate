@@ -231,7 +231,8 @@ pub struct Settings {
     /// Mon profil a été réglé au moins une fois (sinon celui que le serveur
     /// connaît déjà n'est pas remplacé).
     pub profile_set: bool,
-    /// Nom du fichier de mon image de profil (il contient son condensé).
+    /// Nom du fichier de mon image de profil. Elle ne se montre plus : gardée pour
+    /// ne rien perdre des réglages d'avant.
     pub avatar: String,
     pub about: String,
     /// Ma chaîne Twitch, une fois réglée (vide = aucune).
@@ -251,8 +252,6 @@ pub struct Settings {
     /// déjà réglée.
     pub skin: Vec<u8>,
     pub skin_set: bool,
-    /// J'ai activé les Sparks : le registre sait quand je suis en vocal.
-    pub sparks_on: bool,
     /// Dernier reçu du registre : ce que j'ai débloqué, signé.
     pub sparks_receipt: Option<zogmate_registre::signed::Receipt>,
     /// Mon compte a été sauvegardé dans un fichier.
@@ -360,7 +359,6 @@ impl Default for Settings {
             shape: 0,
             skin: Vec::new(),
             skin_set: false,
-            sparks_on: false,
             sparks_receipt: None,
             backed_up: false,
             stage_place: Default::default(),

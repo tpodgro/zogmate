@@ -313,6 +313,7 @@ impl Form {
     pub fn dressed(mut self, skin: &[u8]) -> Self {
         self.skin = Skin::new(skin);
         skin::with_locks(&mut self.locks, &mut self.dips, self.skin);
+        skin::tuck(&mut self.locks, &mut self.dips, self.skin);
         self
     }
 
@@ -984,7 +985,9 @@ pub struct Volume {
     pub unit: f32,
     /// Ce qu'il faut dessiner autour du centre : gauche, bas, droite et haut.
     pub around: [f32; 4],
-    /// Matière : couleur des pointes, puis du pied, et leur force.
+    /// Couleur du corps ; puis, d'une matière, celles des pointes et du pied, et
+    /// leur force.
+    pub color: Color32,
     pub ends: [[f32; 4]; 2],
 }
 
@@ -1027,6 +1030,7 @@ impl Flame<'_> {
             center: at + vec2((CX - 200.0) * u, (middle - BASE) * u),
             unit: BODY * u,
             around: [-1.2, floor - 0.05, 1.2, 1.0],
+            color: skin::base_color(self.color, self.form.skin, self.mood),
             ends: skin::ends(self.form.skin, self.mood),
             ..Default::default()
         };
@@ -1140,10 +1144,12 @@ impl Flame<'_> {
             back: self.back,
         };
         for p in skin::pieces(wearer, when, self.now, self.gaze.x, self.gaze.aim) {
-            let mut color = p.color.unwrap_or(self.color);
+            let sum = p.points.iter().fold(vec2(0.0, 0.0), |a, b| a + b.to_vec2());
+            let middle = (sum / p.points.len().max(1) as f32).to_pos2();
+            // La couleur de la flamme à cet endroit : une matière la fait varier.
+            let own = || skin::body_color(self.color, self.form.skin, self.mood, middle.y);
+            let mut color = p.color.unwrap_or_else(own);
             if let Some(light) = self.light.as_ref().filter(|_| !p.glow) {
-                let sum = p.points.iter().fold(vec2(0.0, 0.0), |a, b| a + b.to_vec2());
-                let middle = (sum / p.points.len().max(1) as f32).to_pos2();
                 color = light.on(color, middle, self.now.pose.sag * 150.0);
             }
             let color = color.gamma_multiply(p.alpha * open);
@@ -1947,7 +1953,8 @@ mod tests {
     fn every_item_holds_on_its_flame() {
         use zogmate_proto::skin::{SLOTS, count};
         let items = (0..SLOTS.len()).flat_map(|s| (1..=count(s)).map(move |n| (s, n)));
-        // Un ballon ou une guitare débordent du cadre ; le reste s'en éloigne peu.
+        // Un outil est tenu à côté du corps, ou tourne autour, et une
+        // longue barbe pend sous lui ; le reste s'en éloigne peu.
         for (slot, item) in items {
             let mut skin = [0; SLOTS.len()];
             skin[slot] = item;
@@ -1991,7 +1998,12 @@ mod tests {
                         flame.over(&mut mesh, Pos2::ZERO, 400.0, 1.0);
                         let all = mesh.vertices.iter().map(|v| v.pos);
                         for p in all {
-                            let near = p.x.abs() < 340.0 && (-900.0..90.0).contains(&p.y);
+                            let far = if slot == zogmate_proto::skin::TOOL {
+                                430.0
+                            } else {
+                                340.0
+                            };
+                            let near = p.x.abs() < far && (-900.0..130.0).contains(&p.y);
                             assert!(near, "{slot} {item} {mood:?} {step} : {p:?}");
                         }
                     }

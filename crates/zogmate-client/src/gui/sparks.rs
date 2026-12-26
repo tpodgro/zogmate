@@ -1,6 +1,6 @@
 //! Les Sparks : ce que je gagne, ce que je débloque, et ce que les autres ont
-//! vraiment débloqué. Rien ne part vers le registre tant que je ne l'ai pas
-//! demandé dans les réglages.
+//! vraiment débloqué. Tout le monde en gagne : le registre est contacté dès que
+//! l'accueil est passé.
 
 use super::form::{self, Btn};
 use super::i18n::tr;
@@ -123,9 +123,38 @@ pub struct Sparks {
     sponsor: String,
     gift: String,
     /// Objet essayé dans l'atelier, pas encore débloqué.
-    pub trying: Option<(usize, u8)>,
+    pub trying: Option<Trying>,
     small: Option<egui::TextureHandle>,
     big: Option<egui::TextureHandle>,
+}
+
+/// Ce que j'essaie dans l'atelier sans l'avoir : un objet et sa famille, ou un pack.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Trying {
+    Item(usize, u8),
+    Pack(u8),
+}
+
+impl Trying {
+    /// Cette tenue, avec ce que j'essaie.
+    pub fn on(self, skin: &[u8]) -> Vec<u8> {
+        match self {
+            Self::Item(slot, item) => super::look::wearing(skin, slot, item),
+            Self::Pack(n) => super::look::wearing_pack(skin, n),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Item(slot, item) => super::skin::item_name(slot, item),
+            Self::Pack(n) => {
+                let pack = usize::from(n)
+                    .checked_sub(1)
+                    .and_then(|n| slots::packs().get(n));
+                pack.map_or("", |(name, _)| name)
+            }
+        }
+    }
 }
 
 /// Ce que raconte un refus du registre.
@@ -140,7 +169,7 @@ fn refusal(code: &str) -> &'static str {
         "tier_reached" => tr("Tu as déjà cet avantage, ou un plus grand. Le code n'est pas perdu."),
         "already_sponsored" => tr("Tu as déjà un parrain."),
         "too_late_for_sponsor" => {
-            tr("Le code d'un parrain se donne dans la semaine qui suit l'activation des Sparks.")
+            tr("Le code d'un parrain se donne dans la semaine qui suit ton arrivée.")
         }
         "too_many" => tr("Trop de demandes. Réessaie dans une minute."),
         _ => tr("Les Sparks sont injoignables. Réessaie plus tard."),
@@ -178,6 +207,36 @@ fn first_name(first: First) -> &'static str {
         First::Backup => tr("Sauvegarder ton compte dans un fichier"),
         First::Host => tr("Réunir trois personnes sur ton serveur"),
     }
+}
+
+/// L'annonce d'un gain, en bas de la fenêtre.
+pub fn ui_gains(ui: &mut egui::Ui, coin: &egui::TextureHandle, gains: &[(u32, &str)]) {
+    let p = pal();
+    let frame = egui::Frame::new()
+        .fill(theme::floating())
+        .corner_radius(18)
+        .shadow(theme::shadow())
+        .inner_margin(egui::Margin::symmetric(16, 12));
+    frame.show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            let (at, _) = ui.allocate_exact_size(egui::Vec2::splat(38.0), egui::Sense::hover());
+            paint_coin(ui, coin, at.center(), 38.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                let total: u32 = gains.iter().map(|(n, _)| n).sum();
+                ui.label(theme::bold(tf!("+{} Sparks", total), 17.0));
+                for (n, why) in gains {
+                    let line = if gains.len() > 1 {
+                        format!("{} (+{n})", super::capitalize(why))
+                    } else {
+                        super::capitalize(why)
+                    };
+                    ui.label(RichText::new(line).color(p.text).size(14.0));
+                }
+            });
+        });
+    });
 }
 
 /// Une pièce et un nombre, posés à cet endroit.
@@ -268,6 +327,26 @@ impl App {
             || has(self.sparks.owned.as_ref(), slot as u8, item)
     }
 
+    /// Prix d'un pack : celui des objets qui me manquent, avec la remise. Rien s'ils
+    /// sont tous à moi.
+    pub(super) fn pack_price(&self, pack: u8) -> Option<u32> {
+        let (_, skin) = slots::packs().get(usize::from(pack).checked_sub(1)?)?;
+        let missing = slots::pack_items(skin).filter(|(slot, n)| !self.owns(*slot, *n));
+        let missing: u32 = missing
+            .filter_map(|(slot, n)| slots::level(slot, n).and_then(rules::price))
+            .sum();
+        (missing > 0).then(|| rules::pack_price(missing))
+    }
+
+    /// Ce que coûte ce que j'essaie, s'il n'est pas déjà à moi.
+    fn trying_price(&self, trying: Trying) -> Option<u32> {
+        match trying {
+            Trying::Pack(n) => self.pack_price(n),
+            Trying::Item(slot, n) if self.owns(slot, n) => None,
+            Trying::Item(slot, n) => slots::level(slot, n).and_then(rules::price),
+        }
+    }
+
     /// Demande quelque chose au registre.
     fn ask_sparks(&mut self, action: Action) {
         let ctx = &self.ctx;
@@ -295,7 +374,7 @@ impl App {
         }
         // Une tenue choisie avant les Sparks perd ce qui n'est pas à moi, une
         // fois qu'on en est sûr.
-        if self.sparks.fresh || !self.settings.sparks_on {
+        if self.sparks.fresh {
             let mine = earned(&self.settings.skin, |s, i| self.owns(s.into(), i));
             if mine != self.settings.skin {
                 self.settings.skin = mine;
@@ -303,7 +382,8 @@ impl App {
                 self.send_look();
             }
         }
-        if !self.settings.sparks_on {
+        // Pendant l'accueil, on peut encore récupérer un compte existant.
+        if self.welcome.is_some() {
             return;
         }
         let due = |t: Option<Instant>, every| t.is_none_or(|t: Instant| t.elapsed() >= every);
@@ -334,7 +414,7 @@ impl App {
     fn sparks_answer(&mut self, key: &[u8], action: Action, reply: Result<Answer, String>) {
         let clicked = matches!(
             action,
-            Action::Buy(_) | Action::Redeem(_) | Action::Sponsor(_)
+            Action::Buy(_) | Action::Pack(_) | Action::Redeem(_) | Action::Sponsor(_)
         );
         if clicked || action == Action::Open {
             self.sparks.busy = false;
@@ -361,8 +441,13 @@ impl App {
             self.sparks.message = Some((refusal("network").into(), true));
             return;
         };
-        for (gain, amount) in &answer.state.gains {
-            self.toast(tf!("+{} Sparks : {}", amount, reason(*gain)), false);
+        self.toast_gains(&answer.state.gains);
+        // Première fois : dire ce qui commence, et où le lire en détail.
+        if action == Action::Open && self.settings.sparks_receipt.is_none() {
+            let hello = tr(
+                "Tu gagnes des Sparks en parlant avec tes amis. Ce que Zogmate envoie pour les compter est écrit dans Réglages, Sparks.",
+            );
+            self.toast(hello, false);
         }
         if clicked || action == Action::Open {
             self.sparks.message = None;
@@ -387,14 +472,48 @@ impl App {
             self.send_proof();
         }
         // L'objet essayé est à moi : je le porte.
-        if let Some((slot, item)) = self.sparks.trying
-            && self.owns(slot, item)
+        if let Some(trying) = self.sparks.trying
+            && self.trying_price(trying).is_none()
         {
             self.sparks.trying = None;
-            self.settings.skin = super::look::wearing(&self.settings.skin, slot, item);
+            self.settings.skin = trying.on(&self.settings.skin);
             self.settings.skin_set = true;
             self.profile.look_changed = Some(Instant::now());
         }
+    }
+
+    /// Annonce des gains. Ceux qui arrivent ensemble tiennent dans une seule bulle.
+    fn toast_gains(&mut self, gains: &[(Gain, u32)]) {
+        if gains.is_empty() {
+            return;
+        }
+        let new = gains.iter().map(|(gain, n)| (*n, reason(*gain)));
+        let shown = self.toasts.iter().position(|t| !t.gains.is_empty());
+        let mut toast = match shown {
+            Some(at) => self.toasts.remove(at),
+            None => super::Toast {
+                text: String::new(),
+                go: None,
+                volume: false,
+                error: false,
+                gains: Vec::new(),
+                at: Instant::now(),
+            },
+        };
+        for (n, why) in new {
+            // Une demi-heure après l'autre : une seule ligne.
+            match toast.gains.iter_mut().find(|(_, w)| *w == why) {
+                Some((total, _)) => *total += n,
+                None => toast.gains.push((n, why)),
+            }
+        }
+        toast.at = Instant::now();
+        self.toasts.push(toast);
+    }
+
+    /// Achète un pack entier, moins cher que ses objets un par un.
+    pub(super) fn buy_pack(&mut self, n: u8) {
+        self.click_sparks(Action::Pack(n));
     }
 
     /// Donne ma preuve au serveur courant, s'il ne l'a pas déjà.
@@ -464,15 +583,12 @@ impl App {
     /// l'avoir. Toujours là : les objets ne bougent pas quand on en essaie un.
     pub(super) fn ui_buy(&mut self, ui: &mut egui::Ui) {
         let live = live();
-        let trying = self.sparks.trying.and_then(|(slot, item)| {
-            let price = slots::level(slot, item).and_then(rules::price)?;
-            Some((slot, item, price))
-        });
+        let trying = self.sparks.trying;
+        let trying = trying.and_then(|t| Some((t, self.trying_price(t)?)));
         let coin = self.coin();
         let p = pal();
-        let on = self.settings.sparks_on;
         let balance = self.sparks.state.as_ref().map(|s| s.balance);
-        let (mut buy, mut more, mut leave) = (false, false, false);
+        let (mut buy, mut leave) = (false, false);
         let frame = egui::Frame::new()
             .fill(p.panel)
             .corner_radius(16)
@@ -486,10 +602,7 @@ impl App {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     let title = match (trying, balance) {
-                        (Some((slot, item, price)), _) => {
-                            let name = tr(super::skin::item_name(slot, item));
-                            tf!("{} : {} Sparks", name, price)
-                        }
+                        (Some((t, price)), _) => tf!("{} : {} Sparks", tr(t.name()), price),
                         (None, Some(b)) => tf!("{} Sparks", b),
                         (None, None) => "Sparks".to_string(),
                     };
@@ -499,7 +612,6 @@ impl App {
                             tr("Les Sparks arrivent bientôt. En attendant, essaie les objets.")
                                 .to_string()
                         }
-                        _ if !on => tr("Active les Sparks pour en gagner.").to_string(),
                         (_, None) => tr("Je demande ton solde…").to_string(),
                         (None, _) => tr("Clique sur un objet pour l'essayer.").to_string(),
                         (Some((.., price)), Some(b)) if b < price => {
@@ -511,13 +623,14 @@ impl App {
                 });
                 let right = egui::Layout::right_to_left(egui::Align::Center);
                 ui.with_layout(right, |ui| {
-                    let enough =
-                        |(.., price): (usize, u8, u32)| balance.is_some_and(|b| on && b >= price);
+                    let enough = |(_, price): (Trying, u32)| balance.is_some_and(|b| b >= price);
                     if trying.is_some_and(enough) {
-                        let button = Btn::main(tr("Débloquer l'objet")).enabled(!self.sparks.busy);
+                        let label = match trying {
+                            Some((Trying::Pack(_), _)) => tr("Débloquer le pack"),
+                            _ => tr("Débloquer l'objet"),
+                        };
+                        let button = Btn::main(label).enabled(!self.sparks.busy);
                         buy = button.small().show(ui);
-                    } else if live {
-                        more = Btn::plain(tr("Voir les Sparks")).small().show(ui);
                     }
                     if trying.is_some() {
                         leave = Btn::quiet(tr("Enlever")).small().show(ui);
@@ -526,11 +639,11 @@ impl App {
             });
             self.ui_sparks_message(ui);
         });
-        if let (true, Some((slot, item, _))) = (buy, trying) {
-            self.click_sparks(Action::Buy((slot as u8, item)));
-        }
-        if more {
-            self.settings_tab = super::prefs::SPARKS;
+        if let (true, Some((trying, _))) = (buy, trying) {
+            match trying {
+                Trying::Item(slot, item) => self.click_sparks(Action::Buy((slot as u8, item))),
+                Trying::Pack(n) => self.buy_pack(n),
+            }
         }
         if leave {
             self.sparks.trying = None;
@@ -556,8 +669,7 @@ impl App {
         let coin = big
             .get_or_insert_with(|| picture(ctx, "sparks-grand", bytes))
             .clone();
-        let on = self.settings.sparks_on;
-        let state = self.sparks.state.clone().filter(|_| on);
+        let state = self.sparks.state.clone();
         let all = self.sparks.owned.as_ref().is_some_and(|o| o.all);
         ui.horizontal(|ui| {
             let size = egui::Vec2::splat(72.0);
@@ -571,13 +683,9 @@ impl App {
                         tf!("{} Sparks", s.balance),
                         tf!("{} sur {} aujourd'hui", s.today, rules::DAILY),
                     ),
-                    None if on => (
-                        "Sparks".to_string(),
-                        tr("Je demande ton solde…").to_string(),
-                    ),
                     None => (
                         "Sparks".to_string(),
-                        tr("Ils débloquent les objets de ta flamme.").to_string(),
+                        tr("Je demande ton solde…").to_string(),
                     ),
                 };
                 ui.label(theme::bold(&title, 22.0));
@@ -587,20 +695,12 @@ impl App {
         if state.is_none() {
             self.ui_sparks_message(ui);
         }
-        let mut now = on;
-        form::group(ui, "", |ui| {
-            let hint = tr(
-                "Zogmate envoie alors à son registre l'identité de ton compte, tes minutes de vocal à plusieurs et tes parrainages. Jamais tes messages, ta voix, ni le nom des serveurs.",
-            );
-            form::toggle(ui, &mut now, tr("Gagner des Sparks"), hint);
-        });
-        if now != on {
-            self.settings.sparks_on = now;
-            self.settings.save();
-            self.sparks.message = None;
-            self.sparks.opened = None;
-            self.sparks.state = None;
-        }
+        form::note(
+            ui,
+            tr(
+                "Pour compter tes Sparks, Zogmate envoie à son registre l'identité de ton compte, tes minutes de vocal à plusieurs et tes parrainages. Jamais tes messages, ta voix, ni le nom des serveurs.",
+            ),
+        );
         if all {
             form::note(ui, tr("Tous les objets sont à toi, ceux à venir aussi."));
         }

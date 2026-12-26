@@ -1771,7 +1771,7 @@ impl App {
                 painter.add(std::mem::take(&mut mesh));
                 let shown = (p.life * 9.0).clamp(0.0, 1.0);
                 let volume = flame.volume(foot, size);
-                painter.add(solids.flame(volume, color, light, shown));
+                painter.add(solids.flame(volume, light, shown));
                 flame.over(&mut mesh, foot, size, pixel);
             } else {
                 flame.mesh(&mut mesh, foot, size, pixel);

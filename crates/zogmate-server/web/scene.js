@@ -112,9 +112,9 @@ const stage3d = {
       gl.viewport(c.x, H - c.y - c.h, c.w, c.h);
       gl.uniform4f(f.u_place, -1 - l * sx, -1 - b * sy, sx, sy); gl.uniform4f(f.u_box, l, b, r, t);
       gl.uniform4fv(f.u_tip, v.tips); gl.uniform4fv(f.u_bend, v.bends); gl.uniform4fv(f.u_root, v.roots); gl.uniform1i(f.u_count, v.count);
-      gl.uniform4f(f.u_body, v.body[0], v.body[1], v.body[2], 0); gl.uniform3fv(f.u_color, channels(color).map((n) => n / 255)); gl.uniform3fv(f.u_sky, light.sky);
+      gl.uniform4f(f.u_body, v.body[0], v.body[1], v.body[2], 0); gl.uniform3fv(f.u_color, channels(matterBase(color, form.skin.matiere, mood)).map((n) => n / 255)); gl.uniform3fv(f.u_sky, light.sky);
       gl.uniform3f(f.u_fire, light.fx, -light.fy * 0.6, light.behind ? -0.9 : 0.55); gl.uniform4f(f.u_power, light.day, light.warm, light.own, shown);
-      const [, tip, strong, foot, deep] = MATTERS[form.skin.matiere - 1] || [], shade = (c, k) => [...channels(dimmed(c || color, mood)).map((n) => n / 255), k || 0];
+      const [, , tip, strong, foot, deep] = WARDROBE.teintes[form.skin.matiere - 1] || [], shade = (c, k) => [...channels(dimmed(c || color, mood)).map((n) => n / 255), k || 0];
       gl.uniform4fv(f.u_ends, shade(tip, strong)); gl.uniform4fv(f.u_foot, shade(foot, deep));
       gl.uniform1f(f.u_floor, v.floor); gl.uniform1f(f.u_pixel, 1 / (v.unit * ratio));
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -169,7 +169,7 @@ function paintBehind(g, x, y, size, { form, now, mood, color, gaze = {}, back, s
   const [px, u] = shaken(x, size, now), { roof } = flameCurves(form, now).bones;
   g.save();
   g.translate(px, y); g.scale(u, u); g.translate(0, 270 - FLAME_BASE); g.scale(open, open); g.translate(-200, -270);
-  paintParts(g, parts, { color, light, now }, open, turnHead(gaze, roof + (FLAME_BASE - roof) * 0.4917, back, spin));
+  paintParts(g, parts, { color, light, now, form, mood }, open, turnHead(gaze, roof + (FLAME_BASE - roof) * 0.4917, back, spin));
   g.restore();
 }
 // Ce qui va par-dessus : les flammèches, et le visage tourné avec la tête.
@@ -179,7 +179,7 @@ function paintOver(g, x, y, size, { form, now, mood, color, gaze = {}, back, spi
   g.translate(px, y); g.scale(u, u); g.translate(-200, -FLAME_BASE);
   if (curves.length > 1) { g.globalAlpha = clamp(now.life * 9); g.fillStyle = blend(color, '#ffe0a0', 0.35); g.fill(new Path2D(curvesPath(curves.slice(1)))); }
   if (open > 0.02) {
-    const on = turnHead(gaze, middle, back, spin), parts = (when) => paintParts(g, skinParts(form, when, mood, gaze, now, back), { color, light, now }, open, on);
+    const on = turnHead(gaze, middle, back, spin), parts = (when) => paintParts(g, skinParts(form, when, mood, gaze, now, back), { color, light, now, form, mood }, open, on);
     g.translate(200, 270); g.scale(open, open); g.translate(-200, -270);
     parts('under');
     g.lineCap = g.lineJoin = 'round';

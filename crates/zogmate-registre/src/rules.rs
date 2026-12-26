@@ -93,20 +93,43 @@ pub fn price(level: u8) -> Option<u32> {
         .copied()
 }
 
-/// Niveau de chaque objet.
+/// Remise d'un pack, en centièmes.
+pub const PACK_DISCOUNT: u32 = 30;
+
+/// Prix d'un pack : ses objets qu'on n'a pas encore, avec la remise, à la
+/// dizaine la plus proche.
+pub fn pack_price(missing: u32) -> u32 {
+    (missing * (100 - PACK_DISCOUNT) + 500) / 1_000 * 10
+}
+
+/// Niveau de chaque objet, et objets de chaque pack.
 #[derive(Debug, Clone, Default)]
-pub struct Catalogue(BTreeMap<Item, u8>);
+pub struct Catalogue(BTreeMap<Item, u8>, Vec<Vec<Item>>);
 
 impl Catalogue {
     pub fn new(items: impl IntoIterator<Item = (Item, u8)>) -> Self {
-        Self(items.into_iter().collect())
+        Self(items.into_iter().collect(), Vec::new())
+    }
+
+    /// Avec ces packs, numérotés à partir de 1. Un numéro ne change jamais.
+    pub fn with_packs(self, packs: Vec<Vec<Item>>) -> Self {
+        Self(self.0, packs)
+    }
+
+    pub fn pack(&self, n: u8) -> Option<&[Item]> {
+        let at = usize::from(n).checked_sub(1)?;
+        self.1.get(at).map(Vec::as_slice)
     }
 
     /// Celui de l'application (`assets/accessoires.json`).
     pub fn builtin() -> Self {
-        use zogmate_proto::skin::{SLOTS, count, level};
+        use zogmate_proto::skin::{SLOTS, count, level, pack_items, packs};
         let items = (0..SLOTS.len()).flat_map(|slot| (1..=count(slot)).map(move |n| (slot, n)));
-        Self::new(items.filter_map(|(slot, n)| Some(((slot as u8, n), level(slot, n)?))))
+        let items = items.filter_map(|(slot, n)| Some(((slot as u8, n), level(slot, n)?)));
+        let pack = |(_, skin): &(String, Vec<u8>)| {
+            pack_items(skin).map(|(slot, n)| (slot as u8, n)).collect()
+        };
+        Self::new(items).with_packs(packs().iter().map(pack).collect())
     }
 
     pub fn price(&self, item: Item) -> Option<u32> {
