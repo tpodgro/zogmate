@@ -202,6 +202,128 @@ impl Leveler {
     }
 }
 
+/// Coupe les sifflements : larsen, alarme, bip électronique. Un son fort, fait
+/// d'une seule note qui ne bouge pas, n'est jamais de la parole : même un cri
+/// tremble et porte des harmoniques.
+pub struct Whistle {
+    /// Cosinus d'un tour complet, en `SIZE` pas.
+    wave: [f32; Self::SIZE],
+    /// Dernière note reconnue, en Hz.
+    note: f32,
+    /// Trames de suite où elle tient, et où elle manque.
+    held: u32,
+    gone: u32,
+    /// Part de l'énergie que doit avoir la note, et trames avant de couper.
+    purity: f32,
+    patience: u32,
+    cutting: bool,
+}
+
+impl Whistle {
+    /// Une trame de 20 ms ramenée à 16 kHz : 50 Hz entre deux raies.
+    const SIZE: usize = 320;
+    const STEP: f32 = 50.0;
+    /// De 400 Hz à 7 kHz. Plus bas, une voix qui fredonne y ressemble trop.
+    const BINS: std::ops::Range<usize> = 8..141;
+    /// En dessous, en dBFS, un sifflement ne gêne personne.
+    const LEAST: f32 = -45.0;
+    /// Baisse d'un sifflement : -40 dB.
+    const LOW: f32 = 0.01;
+    /// Trames sans sifflement avant de rouvrir.
+    const RELEASE: u32 = 5;
+
+    /// Pour une voix : coupe après 0,2 s.
+    pub fn voice() -> Self {
+        Self::new(0.75, 10)
+    }
+
+    /// Pour le son d'un partage : une note de musique peut durer, seul un son
+    /// presque pur est coupé, après 0,5 s.
+    pub fn share() -> Self {
+        Self::new(0.9, 25)
+    }
+
+    fn new(purity: f32, patience: u32) -> Self {
+        let turn = std::f32::consts::TAU / Self::SIZE as f32;
+        Self {
+            wave: std::array::from_fn(|i| (i as f32 * turn).cos()),
+            note: 0.0,
+            held: 0,
+            gone: 0,
+            purity,
+            patience,
+            cutting: false,
+        }
+    }
+
+    /// Traite une trame de 20 ms, de `channels` canaux entrelacés. Rend la note
+    /// au moment où un sifflement commence à être coupé.
+    pub fn process(&mut self, frame: &mut [f32], channels: usize) -> Option<f32> {
+        let was = self.cutting;
+        match self.note_of(frame, channels) {
+            Some(note) => {
+                let same = (note - self.note).abs() < 15.0 + note * 0.01;
+                self.held = if same { self.held + 1 } else { 1 };
+                self.note = note;
+                self.gone = 0;
+                self.cutting |= self.held >= self.patience;
+            }
+            None => {
+                self.held = 0;
+                self.gone += 1;
+                self.cutting &= self.gone < Self::RELEASE;
+            }
+        }
+        let gain = |cut| if cut { Self::LOW } else { 1.0 };
+        if was || self.cutting {
+            let (from, to) = (gain(was), gain(self.cutting));
+            let count = (frame.len() / channels) as f32;
+            for (i, sides) in frame.chunks_mut(channels).enumerate() {
+                let now = from + (to - from) * (i + 1) as f32 / count;
+                sides.iter_mut().for_each(|s| *s *= now);
+            }
+        }
+        (self.cutting && !was).then_some(self.note)
+    }
+
+    /// Fréquence de la note qui porte presque toute l'énergie de la trame.
+    fn note_of(&self, frame: &[f32], channels: usize) -> Option<f32> {
+        let group = frame.len() / Self::SIZE;
+        debug_assert_eq!(group, 3 * channels);
+        let mut x = [0f32; Self::SIZE];
+        for (x, part) in x.iter_mut().zip(frame.chunks(group)) {
+            *x = part.iter().sum::<f32>() / group as f32;
+        }
+        let mean = x.iter().map(|s| s * s).sum::<f32>() / Self::SIZE as f32;
+        if 10.0 * mean.max(1e-10).log10() < Self::LEAST {
+            return None;
+        }
+        // Fenêtre de Hann : une note tient dans trois raies.
+        for (s, w) in x.iter_mut().zip(&self.wave) {
+            *s *= 0.5 - 0.5 * w;
+        }
+        let whole = x.iter().map(|s| s * s).sum::<f32>() * Self::SIZE as f32 / 2.0;
+        let mut power = [0f32; Self::BINS.end];
+        for bin in Self::BINS {
+            let (mut re, mut im) = (0f32, 0f32);
+            let mut at = 0;
+            for s in &x {
+                re += s * self.wave[at];
+                // Le sinus est le cosinus, un quart de tour plus tôt.
+                im += s * self.wave[(at + Self::SIZE * 3 / 4) % Self::SIZE];
+                at = (at + bin) % Self::SIZE;
+            }
+            power[bin] = re * re + im * im;
+        }
+        let top = (Self::BINS.start + 1..Self::BINS.end - 1)
+            .max_by(|a, b| power[*a].total_cmp(&power[*b]))?;
+        let around = &power[top - 1..=top + 1];
+        let sum: f32 = around.iter().sum();
+        let shift = (around[2] - around[0]) / sum.max(1e-12);
+        (sum > self.purity * whole).then_some((top as f32 + shift) * Self::STEP)
+    }
+}
+
 /// Applique un volume en passant progressivement du précédent au nouveau.
 pub fn ramp(frame: &mut [f32], from: f32, to: f32) {
     let step = (to - from) / frame.len() as f32;
@@ -315,6 +437,72 @@ mod tests {
         let mut loud: Vec<f32> = before.iter().map(|s| s * 6.0).collect();
         limiter.process(&mut loud);
         assert!(loud.iter().all(|s| s.abs() <= 0.951));
+    }
+
+    /// Trames de 20 ms coupées parmi celles de `sound`, et la plus longue suite
+    /// de trames fortes qui passent.
+    fn cut(mut guard: Whistle, sound: &[f32], channels: usize) -> (usize, usize) {
+        let (mut cut, mut run, mut longest) = (0, 0, 0);
+        for frame in sound.chunks_exact(960 * channels) {
+            let mut frame = frame.to_vec();
+            guard.process(&mut frame, channels);
+            cut += guard.cutting as usize;
+            let loud = frame.iter().any(|s| s.abs() > 0.05);
+            run = if loud { run + 1 } else { 0 };
+            longest = longest.max(run);
+        }
+        (cut, longest)
+    }
+
+    #[test]
+    fn a_whistle_is_cut_quickly() {
+        for freq in [440.0, 815.0, 1_000.0, 2_730.0, 3_500.0, 6_000.0] {
+            let tone = sine(freq, 48_000, 48_000 * 2);
+            // Larsen qui sature : presque un carré.
+            let harsh: Vec<f32> = tone.iter().map(|s| (s * 4.0).clamp(-0.5, 0.5)).collect();
+            for sound in [&tone, &harsh] {
+                let (_, longest) = cut(Whistle::voice(), sound, 1);
+                assert!(longest <= 10, "{freq} Hz : {longest} trames");
+            }
+            let both: Vec<f32> = tone.iter().flat_map(|s| [*s, *s * 0.5]).collect();
+            let (_, longest) = cut(Whistle::share(), &both, 2);
+            assert!(longest <= 25, "{freq} Hz : {longest} trames");
+        }
+    }
+
+    #[test]
+    fn the_sound_comes_back_after_a_whistle() {
+        let mut guard = Whistle::voice();
+        for frame in sine(1_000.0, 48_000, 48_000).chunks_mut(960) {
+            guard.process(frame, 1);
+        }
+        assert!(guard.cutting);
+        let mut last = vec![0.0; 960];
+        for n in 0..10 {
+            last = melody(n * 960, 960, 1);
+            guard.process(&mut last, 1);
+        }
+        assert_eq!(last, melody(9 * 960, 960, 1));
+    }
+
+    /// Accords tenus d'une seconde, avec des harmoniques.
+    fn melody(from: usize, count: usize, channels: usize) -> Vec<f32> {
+        (from..from + count)
+            .flat_map(|i| {
+                let t = i as f64 / 48_000.0;
+                let root = [440.0, 523.25, 659.25, 880.0][i / 48_000 % 4];
+                let voice =
+                    |f: f64| (1..5).map(move |h| (t * f * h as f64 * 2.0 * PI).sin() / h as f64);
+                let sum: f64 = voice(root).chain(voice(root * 1.5)).sum();
+                std::iter::repeat_n((sum * 0.1) as f32, channels)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn music_is_not_a_whistle() {
+        let song = melody(0, 48_000 * 4, 2);
+        assert_eq!(cut(Whistle::share(), &song, 2).0, 0);
     }
 
     #[test]

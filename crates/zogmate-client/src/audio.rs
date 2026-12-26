@@ -589,6 +589,7 @@ pub struct Speaker {
     /// Dernier chuchotement reçu.
     whispered: Option<Instant>,
     level: dsp::Leveler,
+    whistle: dsp::Whistle,
     /// 1 pour une voix, 2 pour le son d'un partage.
     channels: usize,
     /// Dernier échantillon joué de chaque côté, pour finir en douceur.
@@ -611,6 +612,10 @@ impl Speaker {
             last_seen: Instant::now(),
             whispered: None,
             level: dsp::Leveler::default(),
+            whistle: match channels {
+                2 => dsp::Whistle::share(),
+                _ => dsp::Whistle::voice(),
+            },
             last: [0.0; 2],
             live: false,
         }
@@ -1395,6 +1400,12 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
                 let Some(talking) = s.render(one, &controls) else {
                     continue;
                 };
+                // Protège les oreilles, même si l'autre a une version qui
+                // laisse passer un larsen.
+                if let Some(hz) = s.whistle.process(one, s.channels) {
+                    let from = if *share { "un partage" } else { "une voix" };
+                    tracing::info!("sifflement de {hz:.0} Hz coupé dans {from}");
+                }
                 let of_share = |id| share_volumes.get(id).copied().unwrap_or(1.0);
                 let (bus, vol) = if *share {
                     let on = if hushed == Some(*id) { 0.0 } else { 1.0 };
