@@ -139,6 +139,8 @@ struct Persist {
     role_icons: BTreeMap<RoleKey, String>,
     /// Minutes d'inactivité avant le déplacement (0 = jamais).
     afk_minutes: u16,
+    /// Minutes d'inactivité avant la déconnexion (0 = jamais).
+    idle_kick: u16,
     /// Messages éphémères ou sensibles.
     marks: BTreeMap<u64, Mark>,
     /// Sondages et évènements, par message.
@@ -396,6 +398,15 @@ impl Store {
 
     pub fn set_afk_minutes(&mut self, minutes: u16) {
         self.persist.afk_minutes = minutes;
+        self.save();
+    }
+
+    pub fn idle_kick(&self) -> u16 {
+        self.persist.idle_kick
+    }
+
+    pub fn set_idle_kick(&mut self, minutes: u16) {
+        self.persist.idle_kick = minutes;
         self.save();
     }
 

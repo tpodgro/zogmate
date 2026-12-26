@@ -217,6 +217,8 @@ pub struct Controls {
     pub testing: AtomicBool,
     /// Volume de mon micro, réglé par le calibrage.
     mic_gain_bits: AtomicU32,
+    /// Derniers instants des partages regardés.
+    pub clips: crate::clip::Tapes,
 }
 
 /// Force d'une voix, de 0 (murmure) à 1 (cri), pour une trame.
@@ -335,6 +337,7 @@ impl Controls {
             treatment: Treatment::default(),
             testing: AtomicBool::new(false),
             mic_gain_bits: AtomicU32::new(1f32.to_bits()),
+            clips: Default::default(),
         })
     }
     pub fn on_change(&self, wake: Wake) {
@@ -571,6 +574,9 @@ impl VoiceRx {
             .entry(key)
             .or_insert_with(|| Speaker::new(if key.1 { 2 } else { 1 }));
         sp.last_seen = Instant::now();
+        if pkt.flags & VOICE_FLAG_WHISPER != 0 {
+            sp.whispered = Some(Instant::now());
+        }
         sp.jitter
             .push(pkt.seq, pkt.opus, pkt.flags & VOICE_FLAG_END != 0);
     }
@@ -580,6 +586,8 @@ pub struct Speaker {
     jitter: JitterBuffer,
     decoder: Option<Decoder>,
     last_seen: Instant,
+    /// Dernier chuchotement reçu.
+    whispered: Option<Instant>,
     level: dsp::Leveler,
     /// 1 pour une voix, 2 pour le son d'un partage.
     channels: usize,
@@ -601,10 +609,18 @@ impl Speaker {
             decoder: decoder.ok(),
             channels,
             last_seen: Instant::now(),
+            whispered: None,
             level: dsp::Leveler::default(),
             last: [0.0; 2],
             live: false,
         }
+    }
+
+    /// Ce qu'il dit n'est que pour moi, ou vient de l'être : des paquets
+    /// attendent encore d'être joués.
+    fn whispers(&self) -> bool {
+        self.whispered
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(500))
     }
 
     /// Trame suivante de ce locuteur. Renvoie vrai s'il parle ; `out` est
@@ -1350,6 +1366,7 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
         active.clear();
         sounding.clear();
         levels.clear();
+        let mut ears = controls.clips.ears();
         {
             let volumes = controls
                 .user_volume
@@ -1386,6 +1403,13 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
                     let around = through.get(id).map_or(1.0, of_share);
                     (&mut voices_bus[..], own * around * voices)
                 };
+                // Un clip garde le partage et la voix de celui qui partage, quels
+                // que soient mes volumes, mais pas ce qu'il me chuchote.
+                if let Some(ear) = ears.iter_mut().find(|e| e.sharer == *id)
+                    && !s.whispers()
+                {
+                    ear.add(one, if *share { SHARE_LEVEL } else { 1.0 });
+                }
                 if talking {
                     if *share { &mut sounding } else { &mut active }.insert(*id);
                     if !*share {
@@ -1397,6 +1421,7 @@ fn mixer_thread(mut sink: Sink, speakers: Speakers, controls: Arc<Controls>) {
                 }
             }
         }
+        controls.clips.hear(ears);
         if let Ok(mut s) = controls.speaking.lock()
             && *s != active
         {

@@ -4,9 +4,9 @@
 
 use super::flame::{self, Flame, Form, Gaze, Mood, Now, Pose};
 use super::i18n::tr;
-use super::theme::{INK, ORANGE, bold_font, mix};
+use super::theme::{self, INK, ORANGE, bold_font, mix};
 use super::tour::{self, Spot};
-use super::{Action, App, ChatTab, ServerView, Settings, icons, look, profile, user_menu};
+use super::{Action, App, ChatTab, ServerView, Settings, form, icons, look, profile, user_menu};
 use eframe::egui::{self, Color32, Mesh, Pos2, Rect, epaint::Vertex, pos2, vec2};
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::{PI, TAU};
@@ -49,6 +49,12 @@ struct Plan {
     bulbs: Vec<[f32; 2]>,
     #[serde(rename = "vapeurs", default)]
     steams: Vec<[f32; 2]>,
+    /// Ce qui flotte dans l'air : neige, pétales, lucioles ou poussière.
+    #[serde(rename = "air", default)]
+    air: String,
+    /// Un lieu dans l'espace n'a ni nuages ni oiseaux.
+    #[serde(rename = "espace", default)]
+    space: bool,
     /// Cadre du lointain : gauche, haut, droite et bas.
     #[serde(rename = "loin", default)]
     far: [f32; 4],
@@ -449,8 +455,15 @@ fn seating(
     seats
 }
 
+/// Le panneau de droite quand il montre les réglages de la scène.
+pub const SCENE_TAB: u8 = 3;
+
 #[derive(Default)]
 pub struct Lobby {
+    /// Images des lieux, dans les réglages de la scène.
+    minis: Option<Vec<Option<egui::TextureHandle>>>,
+    /// Le lieu qu'on y choisit est pour tout le canal.
+    for_all: bool,
     solids: super::solid::Solids,
     /// Où l'on regarde, de -1 à 1, et ce qu'on a tourné en faisant glisser.
     look: egui::Vec2,
@@ -595,8 +608,9 @@ pub fn natural_place(v: &ServerView, id: ChannelId) -> u8 {
 
 /// Ce qui passe dans le ciel, derrière les vitres : des nuages qui dérivent,
 /// des oiseaux le jour, une étoile filante de temps en temps la nuit.
-fn sky(painter: &egui::Painter, rect: Rect, hour: f32, t: f32) {
-    let night = darkness(hour);
+fn sky(painter: &egui::Painter, rect: Rect, space: bool, hour: f32, t: f32) {
+    // Au-dessus de l'atmosphère, il fait nuit à toute heure.
+    let night = if space { 1.0 } else { darkness(hour) };
     let mut mesh = Mesh::default();
     let unit = rect.width();
     let at = |x: f32, y: f32| rect.min + vec2(x * unit, y * rect.height());
@@ -605,7 +619,7 @@ fn sky(painter: &egui::Painter, rect: Rect, hour: f32, t: f32) {
         Color32::from_rgb(0x46, 0x50, 0x86),
         night,
     );
-    for i in 0..9 {
+    for i in 0..if space { 0 } else { 9 } {
         let f = i as f32;
         // Un tour complet dure de quatre à sept minutes.
         let x = (f * 0.381 + t * (0.0024 + 0.0003 * (i % 4) as f32)).fract() * 1.3 - 0.15;
@@ -676,18 +690,138 @@ fn small_lights(view: &View, night: f32, t: f32) -> Mesh {
             glow(&mut mesh, spot, size, steam, 0.16 * (k * PI).sin());
         }
     }
-    if plan.margin > 1.0 {
-        for i in 0..22 {
-            let f = i as f32;
-            let x = 0.5 + 0.42 * (f * 2.399 + t * 0.03).sin();
-            let y = 0.62 - 0.45 * ((f * 0.377 + t * 0.008) % 1.0);
-            let blink = 0.5 + 0.5 * (t * 0.6 + f * 1.9).sin();
-            let size = egui::Vec2::splat(unit * 0.0022);
-            let dust = Color32::from_rgb(0xff, 0xe2, 0xb8);
-            glow(&mut mesh, view.at(x, y), size, dust, 0.35 * blink);
+    drift(&mut mesh, view, night, t);
+    mesh
+}
+
+/// Un lieu à choisir : son image, et son nom posé dessus. Vrai au clic.
+fn place_card(
+    ui: &mut egui::Ui,
+    name: &str,
+    picture: Option<&egui::TextureHandle>,
+    width: f32,
+    on: bool,
+) -> bool {
+    let p = theme::pal();
+    let size = vec2(width, (width * 0.6).round());
+    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+    r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, name));
+    let hot = r.hovered() || r.has_focus();
+    let painter = ui.painter();
+    painter.rect_filled(rect, 14.0, p.raised);
+    if let Some(picture) = picture {
+        let tint = if hot || on { 255 } else { 215 };
+        egui::Image::new((picture.id(), size))
+            .corner_radius(14)
+            .tint(Color32::from_gray(tint))
+            .paint_at(ui, rect);
+    }
+    let text = painter.layout_no_wrap(name.into(), bold_font(13.5), Color32::WHITE);
+    let label = Rect::from_min_size(
+        pos2(rect.left() + 7.0, rect.bottom() - 33.0),
+        vec2(text.size().x + 18.0, 26.0),
+    );
+    painter.rect_filled(label, 13.0, INK.gamma_multiply(0.82));
+    let at = label.center() - text.size() / 2.0;
+    painter.galley(at, text, Color32::WHITE);
+    if on {
+        let line = egui::Stroke::new(3.0_f32, ORANGE);
+        painter.rect_stroke(rect, 14.0, line, egui::StrokeKind::Inside);
+        let at = rect.right_top() + vec2(-18.0, 18.0);
+        painter.circle_filled(at, 11.0, ORANGE);
+        icons::paint(painter, icons::CHECK, at, 15.0, INK);
+    } else if hot {
+        let line = egui::Stroke::new(2.0_f32, Color32::WHITE.gamma_multiply(0.6));
+        painter.rect_stroke(rect, 14.0, line, egui::StrokeKind::Inside);
+    }
+    r.clicked()
+}
+
+/// Ce qui flotte dans l'air du lieu.
+fn drift(mesh: &mut Mesh, view: &View, night: f32, t: f32) {
+    let unit = view.width;
+    match view.plan.air.as_str() {
+        "neige" => {
+            for i in 0..110 {
+                let (f, near) = (i as f32, (i % 4) as f32);
+                let y = (f * 0.377 + t * (0.022 + 0.008 * near)).fract() * 1.1 - 0.05;
+                let sway = 0.012 * (t * 0.8 + f * 1.7).sin();
+                let x = (f * 0.618 + t * 0.006).fract() * 1.1 - 0.05 + sway;
+                let size = egui::Vec2::splat(unit * (0.0010 + 0.0004 * near));
+                let white = Color32::WHITE.gamma_multiply(0.85 - 0.25 * night);
+                petal(mesh, view.at(x, y), size, 0.0, white);
+            }
+        }
+        "petales" => {
+            let day = Color32::from_rgb(0xff, 0xc6, 0xd8);
+            let color = mix(day, Color32::from_rgb(0xb0, 0x8c, 0xc4), night);
+            for i in 0..36 {
+                let f = i as f32;
+                let k = (f * 0.377 + t * (0.016 + 0.004 * (i % 3) as f32)).fract();
+                let sway = 0.03 * (t * 0.5 + f * 1.7).sin();
+                let x = (f * 0.618 + k * 0.22).fract() * 1.1 - 0.05 + sway;
+                // En tournant, un pétale se montre de face puis par la tranche.
+                let face = 0.35 + 0.65 * (t * 1.3 + f).cos().abs();
+                let size = vec2(0.0042, 0.0026 * face) * unit;
+                let angle = t * (0.5 + 0.2 * (i % 3) as f32) + f;
+                petal(mesh, view.at(x, k * 1.05 - 0.02), size, angle, color);
+            }
+        }
+        "lucioles" if night > 0.2 => {
+            let color = Color32::from_rgb(0xd8, 0xff, 0x7a);
+            for i in 0..30 {
+                let f = i as f32;
+                let x = 0.5 + 0.47 * (f * 2.399 + t * 0.05).sin() + 0.02 * (t * 0.7 + f).sin();
+                let y = 0.30 + 0.5 * (f * 0.377).fract() + 0.03 * (t * 0.45 + f * 2.1).sin();
+                let blink = (0.5 + 0.5 * (t * 0.9 + f * 1.9).sin()).powi(3);
+                let at = view.at(x, y);
+                let halo = egui::Vec2::splat(unit * 0.008);
+                glow(mesh, at, halo, color, 0.4 * blink * night);
+                glow(mesh, at, halo * 0.3, color, blink * night);
+            }
+        }
+        kind => {
+            // Le vent du large et du désert porte plus de grains, et plus vite.
+            let (many, wind) = if kind == "poussiere" {
+                (40, 0.012)
+            } else {
+                (22, 0.0)
+            };
+            for i in 0..many {
+                let f = i as f32;
+                let x = 0.42 * (f * 2.399 + t * 0.03).sin() + t * wind * (1.0 + (i % 3) as f32);
+                let x = (x + 0.5).rem_euclid(1.0);
+                let y = 0.62 - 0.45 * (f * 0.377 + t * 0.008).fract();
+                // Effacé aux bords, là où un grain sort et un autre entre.
+                let edge = ((0.5 - (x - 0.5).abs()) * 12.0).min(1.0);
+                let blink = (0.5 + 0.5 * (t * 0.6 + f * 1.9).sin()) * edge;
+                let size = egui::Vec2::splat(unit * 0.0022);
+                let dust = Color32::from_rgb(0xff, 0xe2, 0xb8);
+                glow(mesh, view.at(x, y), size, dust, 0.35 * blink);
+            }
         }
     }
-    mesh
+}
+
+/// Un flocon ou un pétale : une petite forme pleine au bord adouci.
+fn petal(mesh: &mut Mesh, at: Pos2, size: egui::Vec2, angle: f32, color: Color32) {
+    let first = mesh.vertices.len() as u32;
+    let turn = egui::emath::Rot2::from_angle(angle);
+    mesh.colored_vertex(at, color);
+    const N: u32 = 10;
+    for (r, part) in [(0.8, color), (1.25, Color32::TRANSPARENT)] {
+        for i in 0..N {
+            let (sin, cos) = (i as f32 / N as f32 * TAU).sin_cos();
+            mesh.colored_vertex(at + turn * (vec2(cos * size.x, sin * size.y) * r), part);
+        }
+    }
+    for i in 0..N {
+        let j = (i + 1) % N;
+        let (a, b) = (first + 1 + i, first + 1 + j);
+        mesh.add_triangle(first, a, b);
+        mesh.add_triangle(a, a + N, b);
+        mesh.add_triangle(b, a + N, b + N);
+    }
 }
 
 /// Une lueur ronde qui s'ajoute à ce qu'il y a dessous.
@@ -1174,7 +1308,7 @@ impl App {
                 let rect = Rect::from_min_max(view.flat(x0, y0), view.flat(x1, y1));
                 let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
                 painter.image(far.id(), rect.translate(slide), all, tint);
-                sky(&painter, rect.translate(slide), hour, time);
+                sky(&painter, rect.translate(slide), plan.space, hour, time);
             }
             painter.add(view.ground(scene.ground.id(), tint));
             paint_seats(&painter, scene, &view, plan, &life, fade);
@@ -1450,26 +1584,27 @@ impl App {
                 painter.galley(spot.center() - galley.size() / 2.0, galley, INK);
             }
         }
-        self.ui_place_button(ui, area, place, hour);
+        self.ui_scene_button(ui, area, hour);
         if !calm {
             let busy = sum > 0.02 || moving || self.lobby.fire > 0.3;
             animate(&ctx, if busy { RHYTHM } else { REST });
         }
     }
 
-    /// Lieu et heure, en haut à gauche de la scène.
-    fn ui_place_button(&mut self, ui: &mut egui::Ui, area: Rect, place: u8, hour: f32) {
-        let name = tr(NAMES[usize::from(place.clamp(1, PLACES)) - 1].1);
+    /// L'heure et les réglages de la scène, en haut à droite.
+    fn ui_scene_button(&mut self, ui: &mut egui::Ui, area: Rect, hour: f32) {
         let time = format!("{:02}:{:02}", hour as u32, (hour.fract() * 60.0) as u32);
-        let font = bold_font(14.0);
         let painter = ui.painter().clone();
-        let a = painter.layout_no_wrap(name.into(), font, Color32::WHITE);
-        let dim = Color32::from_rgb(0xc5, 0xc7, 0xcf);
-        let b = painter.layout_no_wrap(time, egui::FontId::proportional(14.0), dim);
-        let size = vec2(a.size().x + b.size().x + 52.0, 36.0);
-        let spot = Rect::from_min_size(area.min + vec2(14.0, 14.0), size);
+        let time = painter.layout_no_wrap(time, bold_font(14.0), Color32::WHITE);
+        let size = vec2(time.size().x + 78.0, 36.0);
+        let min = pos2(area.right() - size.x - 14.0, area.top() + 14.0);
+        let spot = Rect::from_min_size(min, size);
         let r = ui.interact(spot, ui.id().with("lieu"), egui::Sense::click());
-        let fill = if r.hovered() {
+        let tip = tr("Réglages de la scène");
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+        let open = self.side_open() && self.settings.side_tab == SCENE_TAB;
+        let hot = r.hovered() || r.has_focus();
+        let fill = if hot || open {
             Color32::from_rgb(0x2d, 0x2e, 0x34)
         } else {
             INK.gamma_multiply(0.82)
@@ -1481,59 +1616,100 @@ impl App {
         } else {
             icons::SUN
         };
+        let dim = Color32::from_rgb(0xc5, 0xc7, 0xcf);
         icons::paint(&painter, glyph, pos2(spot.left() + 18.0, y), 17.0, dim);
-        let left = spot.left() + 32.0;
-        painter.galley(pos2(left, y - a.size().y / 2.0), a.clone(), Color32::WHITE);
-        painter.galley(pos2(left + a.size().x + 8.0, y - b.size().y / 2.0), b, dim);
+        let at = pos2(spot.left() + 32.0, y - time.size().y / 2.0);
+        painter.galley(at, time, Color32::WHITE);
+        let ink = match (open, hot) {
+            (true, _) => Color32::from_rgb(0xff, 0x8a, 0x5c),
+            (_, true) => Color32::WHITE,
+            _ => dim,
+        };
+        let at = pos2(spot.right() - 20.0, y);
+        icons::paint(&painter, icons::SETTINGS, at, 19.0, ink);
+        if r.on_hover_text(tip).clicked() {
+            self.settings.side_tab = SCENE_TAB;
+            self.set_side_open(!open);
+            self.settings.save();
+        }
+    }
+
+    /// Le panneau des réglages de la scène : la lumière, le lieu et les flammes.
+    pub(super) fn ui_scene(&mut self, ui: &mut egui::Ui) {
+        let Some(v) = &self.view else { return };
+        let channel = v.my_channel();
+        let may = v.places.is_some() && v.manages(channel);
+        let shared = (v.places.as_ref())
+            .and_then(|p| p.get(&channel))
+            .copied()
+            .unwrap_or(0);
         let mut saved = false;
         let mut send = None;
-        egui::Popup::menu(&r)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| {
-                ui.set_width(300.0);
-                let Some(v) = &self.view else { return };
-                let channel = v.my_channel();
-                let may = v.places.is_some() && v.manages(channel);
-                ui.label(super::theme::title(tr("Lumière")));
-                let choices = [(0, tr("Ton heure")), (1, tr("Jour")), (2, tr("Nuit"))];
-                ui.horizontal(|ui| {
-                    for (n, label) in choices {
-                        let on = self.settings.lobby_light == n;
-                        if ui.selectable_label(on, label).clicked() {
-                            self.settings.lobby_light = n;
-                            saved = true;
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.label(theme::bold(tr("Réglages de la scène"), 17.0));
+                ui.add_space(8.0);
+                ui.label(theme::title(tr("Lumière")));
+                let s = &mut self.settings;
+                let lights = [(0, tr("Ton heure")), (1, tr("Jour")), (2, tr("Nuit"))];
+                saved |= form::segments(ui, &mut s.lobby_light, &lights);
+                ui.add_space(12.0);
+                ui.label(theme::title(tr("Lieu")));
+                if may {
+                    let whom = [(false, tr("Pour moi")), (true, tr("Pour tout le canal"))];
+                    form::segments(ui, &mut self.lobby.for_all, &whom);
+                }
+                let for_all = may && self.lobby.for_all;
+                let now = if for_all { shared } else { s.lobby_place };
+                let (auto, hint) = if for_all {
+                    (tr("Automatique"), tr("Zogmate choisit d'après le canal"))
+                } else {
+                    (tr("Celui du canal"), tr("Le même lieu que les autres"))
+                };
+                let mut chosen = None;
+                if form::choice(ui, icons::PLACE, auto, hint, Some(now == 0)) {
+                    chosen = Some(0);
+                }
+                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                let width = ((ui.available_width() - 8.0) / 2.0).floor();
+                let ctx = ui.ctx().clone();
+                let minis = (self.lobby.minis).get_or_insert_with(|| {
+                    let open = |name: &&str| {
+                        let bytes = scenes::image(&format!("{name}-mini.webp"))?;
+                        let image = image::load_from_memory(bytes).ok()?.to_rgba8();
+                        let size = [image.width() as usize, image.height() as usize];
+                        let image = egui::ColorImage::from_rgba_unmultiplied(size, &image);
+                        Some(ctx.load_texture(*name, image, egui::TextureOptions::LINEAR))
+                    };
+                    scenes::NAMES.iter().map(open).collect()
+                });
+                egui::Grid::new("lieux").spacing([8.0, 8.0]).show(ui, |ui| {
+                    for (i, (_, name)) in NAMES.iter().enumerate() {
+                        let n = i as u8 + 1;
+                        let picture = minis.get(i).and_then(Option::as_ref);
+                        if place_card(ui, tr(name), picture, width, now == n) {
+                            chosen = Some(n);
+                        }
+                        if i % 2 == 1 {
+                            ui.end_row();
                         }
                     }
                 });
-                ui.add_space(6.0);
-                ui.label(super::theme::title(tr("Lieu, seulement chez toi")));
-                let pick = |ui: &mut egui::Ui, now: u8, none: &str| {
-                    let mut chosen = None;
-                    ui.horizontal_wrapped(|ui| {
-                        ui.set_width(300.0);
-                        let auto = [(0, none.to_string())];
-                        let all = NAMES.iter().enumerate();
-                        let all = all.map(|(i, (_, n))| (i as u8 + 1, tr(n).to_string()));
-                        for (n, label) in auto.into_iter().chain(all) {
-                            if ui.selectable_label(now == n, label).clicked() {
-                                chosen = Some(n);
-                            }
-                        }
-                    });
-                    chosen
-                };
-                if let Some(n) = pick(ui, self.settings.lobby_place, tr("Celui du serveur")) {
-                    self.settings.lobby_place = n;
-                    saved = true;
-                }
-                if may {
-                    ui.add_space(6.0);
-                    ui.label(super::theme::title(tr("Lieu du canal, pour tous")));
-                    let now = v.places.as_ref().and_then(|p| p.get(&channel)).copied();
-                    if let Some(place) = pick(ui, now.unwrap_or(0), tr("Automatique")) {
+                if let Some(place) = chosen.filter(|n| *n != now) {
+                    if for_all {
                         send = Some(zogmate_proto::ClientMsg::SetPlace { channel, place });
+                    } else {
+                        s.lobby_place = place;
+                        saved = true;
                     }
                 }
+                ui.add_space(12.0);
+                ui.label(theme::title(tr("Animation")));
+                let hint = tr("Demande un peu plus à la carte graphique");
+                saved |= form::toggle(ui, &mut s.solid_flames, tr("Flammes en 3D"), hint);
+                saved |= form::toggle(ui, &mut s.calm, tr("Réduire les animations"), "");
+                ui.add_space(10.0);
             });
         if saved {
             self.settings.save();
@@ -1541,7 +1717,6 @@ impl App {
         if let Some(msg) = send {
             self.send(msg);
         }
-        r.on_hover_text(tr("Lieu et lumière du lobby"));
     }
 
     /// La bande en une ligne, sous un partage regardé.

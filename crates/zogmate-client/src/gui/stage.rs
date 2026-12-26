@@ -109,6 +109,10 @@ pub struct Stage {
     pub sharing: Option<Sharing>,
     /// Ce qui le remplacera dès que la nouvelle source sera ouverte.
     pub next_sharing: Option<Sharing>,
+    /// Mon partage, coupé avec la connexion : il reprendra avec elle.
+    pub interrupted: Option<super::resume::Interrupted>,
+    /// Ceux que je regardais quand leur connexion ou la mienne a coupé.
+    pub missed: Vec<(String, std::time::Instant)>,
     /// Partage affiché en plein écran.
     pub(super) fullscreen: Option<ClientId>,
     /// Partages agrandis à la molette.
@@ -167,6 +171,8 @@ impl Default for Stage {
             picker: None,
             sharing: None,
             next_sharing: None,
+            interrupted: None,
+            missed: Vec::new(),
             fullscreen: None,
             zooms: HashMap::new(),
             hidden_cameras: HashSet::new(),
@@ -1986,7 +1992,7 @@ impl App {
             act = TileAct::Dropped(d.0);
         }
 
-        let hovered = ui.rect_contains_pointer(rect);
+        let hovered = ui.rect_contains_pointer(rect) || self.clips.menu == Some(id);
         let sounding = self
             .controls
             .share_sound
@@ -2059,6 +2065,20 @@ impl App {
             ui.interact(at, r.id.with("public"), egui::Sense::hover())
                 .on_hover_text(tf!("Regardé par : {}", audience.join(", ")));
         }
+        // En bas à gauche : le clip demandé.
+        if let Some(note) = self.clip_note(id).filter(|_| rect.width() >= 220.0) {
+            let job = icons::text_sized(icons::MOVIE, note, 14.0, Some(Color32::WHITE));
+            let galley = painter.layout_job(job);
+            let size = egui::vec2(galley.size().x + 24.0, 32.0);
+            let up = if hovered { 98.0 } else { 44.0 };
+            let at = rect.left_bottom() + egui::vec2(12.0, -up);
+            let at = egui::Rect::from_min_size(at, size);
+            painter.rect_filled(at, 16.0, theme::INK.gamma_multiply(0.92));
+            let pos = at.min + egui::vec2(12.0, (32.0 - galley.size().y) / 2.0);
+            painter.galley(pos, galley, Color32::WHITE);
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(500));
+        }
         // En bas à droite, au survol : les commandes d'un lecteur.
         if hovered && rect.width() >= 150.0 && rect.height() >= 90.0 {
             let muted = volume <= 0.0;
@@ -2066,8 +2086,10 @@ impl App {
             let sound = !is_camera(id);
             let wide = sound && rect.width() >= 380.0;
             let zoom = Some(look.zoom).filter(|z| *z > 1.0);
-            let width: f32 = if sound { 130.0 } else { 92.0 }
-                + if wide { 194.0 } else { 0.0 }
+            let clip = sound && rect.width() >= if several { 294.0 } else { 232.0 };
+            let width: f32 = if sound { 165.0 } else { 92.0 }
+                + if clip { 51.0 } else { 0.0 }
+                + if wide { 148.0 } else { 0.0 }
                 + if several { 62.0 } else { 0.0 }
                 + if zoom.is_some() { 68.0 } else { 0.0 }
                 + if self.stage.fullscreen == Some(id) {
@@ -2129,6 +2151,26 @@ impl App {
                 },
             ) {
                 act = TileAct::Fullscreen;
+            }
+            // Garder les derniers instants dans une vidéo.
+            if clip {
+                let tip = tf!(
+                    "Clip : garder les {} dernières secondes (clic droit : durée)",
+                    self.settings.clip_seconds
+                );
+                let b = egui::Button::new(glyph(icons::MOVIE))
+                    .corner_radius(18)
+                    .min_size(egui::Vec2::splat(36.0));
+                let b = tinted(ui, true, Color32::TRANSPARENT, b).on_hover_text(tip);
+                if b.clicked() {
+                    self.make_clip(id);
+                }
+                let menu = b.context_menu(|ui| self.clip_menu(ui)).is_some();
+                if menu {
+                    self.clips.menu = Some(id);
+                } else if self.clips.menu == Some(id) {
+                    self.clips.menu = None;
+                }
             }
             // Halo du plein écran.
             if full {
