@@ -359,16 +359,36 @@ label.marks-row { display: flex; flex-direction: row; align-items: center; gap: 
 #viewer-grip { position: absolute; right: 0; bottom: 0; width: 20px; height: 20px; cursor: nwse-resize; touch-action: none; }
 #viewer-grip::after { content: ""; position: absolute; right: 4px; bottom: 4px; width: 9px; height: 9px; border: solid #fffa; border-width: 0 2px 2px 0; border-radius: 0 0 3px; }
 /* Webcam envoyée à part du partage. */
-#cam-box { position: absolute; left: 12px; bottom: 12px; width: 26%; min-width: 110px; border-radius: 10px; overflow: hidden; box-shadow: 0 6px 22px #000a; cursor: move; touch-action: none; user-select: none; }
-#cam-box.big { width: 45%; } #cam-box[hidden] { display: none; } #cam { display: block; width: 100%; }
-#cam-hide { position: absolute; top: 4px; right: 4px; padding: 4px 6px; background: #000a; color: #fff; opacity: 0; } #cam-box:hover #cam-hide, #cam-hide:focus-visible, html.phone #viewer.awake #cam-hide { opacity: 1; }
+.cam-box { position: absolute; left: 12px; bottom: 12px; width: 26%; min-width: 110px; border-radius: 10px; overflow: hidden; box-shadow: 0 6px 22px #000a; cursor: move; touch-action: none; user-select: none; }
+.cam-box.big { width: 45%; } .cam-box[hidden] { display: none; } .cam-box canvas { display: block; width: 100%; }
+.cam-hide { position: absolute; top: 4px; right: 4px; padding: 4px 6px; background: #000a; color: #fff; opacity: 0; } .cam-box:hover .cam-hide, .cam-hide:focus-visible, html.phone #viewer.awake .cam-hide { opacity: 1; }
 /* Commandes de lecteur, en bas à droite au survol. */
 .viewer-tools { position: absolute; right: 12px; bottom: 12px; display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 6px 0 14px; border-radius: 99px; background: #141518e6; color: #fff; opacity: 0; transition: opacity .22s; }
 #viewer:hover .viewer-tools, #viewer:focus-within .viewer-tools { opacity: 1; }
 #viewer-volume { width: 90px; margin: 0; }
 .viewer-tools button, .viewer-bar button { display: grid; place-items: center; min-width: 36px; height: 36px; padding: 0 8px; color: inherit; }
-#screen { flex: 1; width: 100%; min-height: 0; object-fit: contain; touch-action: none; }
-#screen.zoomed { cursor: grab; } #screen.zoomed:active { cursor: grabbing; }
+#screens { flex: 1; width: 100%; min-height: 0; display: grid; grid-auto-rows: minmax(0, 1fr); gap: 4px; }
+.tile { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: #09090c; border-radius: 4px; grid-column: span 2; } .tile[hidden] { display: none; }
+.live-image { display: block; width: 100%; height: 100%; object-fit: contain; touch-action: none; }
+.live-image.zoomed { cursor: grab; } .live-image.zoomed:active { cursor: grabbing; }
+/* L'image choisie : celle qu'on entend, et que la prochaine chaîne remplace. */
+.tile.chosen::after { content: ""; position: absolute; inset: 0; border: 2px solid var(--accent); border-radius: inherit; pointer-events: none; }
+.tile-name, .tile-close { display: none; } #viewer.several .tile-name { position: absolute; left: 10px; bottom: 10px; display: block; max-width: calc(100% - 20px); padding: 4px 12px; border-radius: 99px; background: #141518d9; color: #fff; font-size: 13px; pointer-events: none; } #viewer.several .tile-name.quiet { color: #b9b9c0; }
+#viewer.several .tile-close { position: absolute; right: 8px; top: 8px; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: 99px; background: #141518e6; color: #fff; opacity: 0; transition: opacity .18s; } .tile:hover .tile-close, .tile-close:focus-visible { opacity: 1 !important; }
+/* La télécommande : les chaînes, puis combien d'images à la fois. */
+#viewer-remote { position: relative; z-index: 1; flex: none; display: flex; align-items: center; gap: 4px; min-width: 0; padding: 4px 8px; background: var(--rail); } #viewer-remote[hidden] { display: none; }
+#viewer-remote > button, .split { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; color: inherit; }
+.stations { display: flex; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 2px; }
+.station { flex: none; display: flex; align-items: center; gap: 7px; max-width: 170px; height: 32px; min-height: 0; padding: 0 13px; border: 0; border-radius: 99px; background: var(--raised); color: var(--strong); font-size: 13.5px; font-weight: 400; }
+.station:hover { background: var(--hover); } .station.on { background: var(--accent); color: var(--on-accent); } .station.chosen { box-shadow: 0 0 0 2px var(--strong); }
+.splits { flex: none; display: flex; margin-left: auto; padding-left: 8px; } .split:disabled { opacity: .3; } .split.on { color: var(--accent-text); }
+.shape { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; width: 22px; height: 14px; } .shape i { width: 10px; height: 6px; border-radius: 1.5px; background: currentColor; } .shape.s1 i { width: 22px; height: 14px; } .shape.s2 i { height: 14px; }
+/* En haut du lobby, elle est au bout de la barre ; en plein écran, par-dessus les images. */
+#stage-head #viewer-remote { flex: 0 1 auto; max-width: 78%; padding: 0; background: none; } #stage-head:has(#viewer-remote:not([hidden])) #stage-topic { display: none; }
+#viewer:is(.full, :fullscreen) #viewer-remote { position: absolute; z-index: 3; left: 50%; top: 58px; max-width: calc(100% - 16px); translate: -50% 0; border-radius: 99px; background: #141518e6; color: #fff; opacity: 0; transition: opacity .22s; }
+#viewer:is(.full, :fullscreen) .station:not(.on) { background: #34353a; color: #fff; } #viewer:is(.full, :fullscreen) .station.chosen { box-shadow: 0 0 0 2px #fff; }
+#viewer:is(.full, :fullscreen).awake #viewer-remote, #viewer:is(.full, :fullscreen) #viewer-remote:focus-within { opacity: 1; }
+#viewer:is(.full, :fullscreen):not(.awake) #viewer-remote:not(:focus-within) { pointer-events: none; }
 /* En plein écran, un liseré lumineux rappelle que ce n'est pas son propre écran. */
 #viewer.glow::after { content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none; box-shadow: inset 0 0 9vmin 0 color-mix(in srgb, var(--accent), transparent 45%); }
 .viewer-tools #viewer-glow.on { color: var(--accent-text); }
@@ -658,7 +678,7 @@ html.phone #ptt-touch { height: 84px; font-size: 17px; font-weight: 700; border-
 html.phone #ptt-touch.down { background: var(--accent); color: var(--on-accent); }
 /* Le partage regardé : au-dessus des flammes. */
 html.phone #viewer:not(.full) { flex: none; margin: 0; border-radius: 0; }
-html.phone #viewer:not(.full):not(:fullscreen) #screen { flex: none; height: min(56.25vw, 38dvh); }
+html.phone #viewer:not(.full):not(:fullscreen) #screens { flex: none; height: min(56.25vw, 38dvh); }
 html.phone #app:not(.nav-open) #twitch { grid-area: 1 / 1; align-self: start; }
 html.phone #twitch { position: relative; grid-area: 1 / 1; align-self: start; margin-top: 62px; border: 0; border-radius: 0; box-shadow: none; }
 html.phone #twitch-bar, html.phone #twitch-grip { display: none; }
@@ -676,7 +696,7 @@ html.phone.typing #dock { display: none; }
 html.phone.typing #btn-mic2 { display: grid; place-items: center; flex: none; width: 40px; height: 40px; padding: 0; }
 html.phone.typing #share-bar, html.phone.typing #chat-banner { display: none; }
 html.phone.typing main { padding-bottom: calc(6px + env(safe-area-inset-bottom)); }
-html.phone.typing #viewer:not(.full):not(:fullscreen) #screen { height: min(56.25vw, 22dvh); }
+html.phone.typing #viewer:not(.full):not(:fullscreen) #screens { height: min(56.25vw, 22dvh); }
 html.phone #composer { gap: 2px; padding: 4px 6px; }
 html.phone #btn-plus, html.phone #btn-emoji, html.phone #btn-style, html.phone #btn-marks, html.phone #btn-send { width: 40px; height: 40px; }
 html.phone #chat-input { padding: 9px 4px; }
@@ -727,7 +747,7 @@ html.phone #login { overflow-y: auto; align-items: safe center; } html.phone #lo
   html.phone #ptt-touch { height: 72px; padding: 4px; font-size: 13px; }
   html.phone #twitch { margin-top: 0; }
   html.phone .twitch-tile iframe, html.phone.typing .twitch-tile iframe { flex: 1; height: 0; }
-  html.phone #viewer:not(.full):not(:fullscreen) #screen, html.phone.typing #viewer:not(.full):not(:fullscreen) #screen { flex: 1; height: 0; }
+  html.phone #viewer:not(.full):not(:fullscreen) #screens, html.phone.typing #viewer:not(.full):not(:fullscreen) #screens { flex: 1; height: 0; }
   html.phone .pk-body { height: 44dvh; } html.phone .pk-gifs { height: calc(44dvh - 19px); } html.phone .sheet-grid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
   html.phone .menu, html.phone #card, html.phone #people, html.phone .modal .card { max-width: 620px; }
 }

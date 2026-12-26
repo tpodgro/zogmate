@@ -788,7 +788,7 @@ function readFront(place, ground) {
 // La lumière que jette l'image : sa couleur moyenne, jamais tout à fait noire.
 const glare = { c: null, at: 0, mean: null, css: '#96a5d2' };
 function screenLight(now) {
-  const screen = $('screen');
+  const screen = chosenScreen();
   if (now - glare.at < 200 || screen.width < 2) return glare.css;
   glare.at = now;
   if (!glare.c) { glare.c = document.createElement('canvas'); glare.c.width = glare.c.height = 12; }
@@ -1308,12 +1308,12 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
   lobby.place = place;
   const plan = plans[PLACES[place - 1][0]], hour = lobbyHour(), night = darkness(hour), light = lightAt(hour);
   // On regarde un partage ici : la vue remonte un peu pour lui faire de la place.
-  const watched = !!S.watching && !$('viewer').hidden && $('viewer').classList.contains('inscene'), screen = $('screen');
-  const sharing = here.find((c) => c.sharing && c.id !== S.me && c.id !== S.watching), head = w < 700 ? 60 : 20;
+  const watched = !!S.watching && !$('viewer').hidden && $('viewer').classList.contains('inscene'), screen = chosenScreen();
+  const waiting = here.filter((c) => c.sharing && c.id !== S.me && !S.wall.includes(c.id)), sharing = waiting[0], head = w < 700 ? 60 : 20;
   // Elle ne monte que de ce qu'il faut à l'écran. En plein écran, mes
   // commandes flottent en bas.
   const foot = lobby.whole ? 118 : 40, [bottom, top] = [0, 1].map((k) => floorOf(coverView(w, h, k, plan, [0, 0], foot)));
-  const shape = watched && screen.width > 1 && screen.height > 1 ? clamp(screen.width / screen.height, 0.6, 3.6) : 16 / 9;
+  const shape = watched && (S.wall.length < 2 || solo) && screen.width > 1 && screen.height > 1 ? clamp(screen.width / screen.height, 0.6, 3.6) : 16 / 9;
   // Tant qu'on ne regarde rien, l'écran reste petit et laisse le décor.
   lobby.grown = calm ? +watched : ease(lobby.grown, +watched, 9, dt);
   // Mon coin suit la souris ; chez les autres, l'écran le rejoint en douceur.
@@ -1355,12 +1355,14 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
     paintStand(g, view, r, place, night, watched ? screenLight(now) : glare.css, lobby.grown);
     if (sharing && !watched) {
       g.font = '400 14px Rubik, sans-serif'; g.textBaseline = 'middle'; g.fillStyle = '#c8c8c8';
-      const roomy = r.h >= 90, text = clipText(g, tr`${sharing.nickname} partage son écran`, r.w - 24);
+      const roomy = r.h >= 90, many = waiting.length > 1, text = clipText(g, many ? tr`${waiting.length} personnes partagent leur écran` : tr`${sharing.nickname} partage son écran`, r.w - 24);
       if (roomy) g.fillText(text, x - g.measureText(text).width / 2, r.y + r.h / 2 - 24);
       const css = `left:${Math.round(x)}px;top:${Math.round(r.y + r.h / 2 + (roomy ? 14 : 0))}px`;
       if (go.dataset.css !== css) { go.dataset.css = css; go.style.cssText = css; }
-      go.dataset.id = sharing.id;
-      go.title = tr`Partage de ${sharing.nickname}`;
+      go.dataset.id = many ? 0 : sharing.id;
+      const label = many ? tr('Choisir un stream') : tr('Regarder');
+      if (go.textContent !== label) go.textContent = label;
+      go.title = many ? waiting.map((c) => c.nickname).join(', ') : tr`Partage de ${sharing.nickname}`;
     }
   }
   layScreen();

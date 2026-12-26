@@ -12,11 +12,12 @@ const CLIP_MAX = 200 << 20, CLIP_RUN = 96 << 20; // mémoire, en tout et sans im
 const CLIP_RATE = 48000, CLIP_CLOCK = 90000;
 const canClip = 'VideoEncoder' in window && 'AudioEncoder' in window;
 
-const tape = { shots: [], bytes: 0, sound: [], lost: false, whispered: -1e9, busy: false };
-function clipReset() { Object.assign(tape, { shots: [], bytes: 0, sound: [], lost: false, whispered: -1e9 }); }
+// Chaque partage à l'écran a sa bande, vidée avec lui.
+const newTape = () => ({ shots: [], bytes: 0, sound: [], lost: false, whispered: -1e9 });
+let clipBusy = false;
 
 // Une image reçue : { data } en H.264, sinon { rects } en JPEG.
-function clipSee(shot) {
+function clipSee(tape, shot) {
   if (!canClip) return;
   if (shot.key) tape.lost = false; else if (!tape.shots.length) return;
   shot.at = performance.now();
@@ -32,24 +33,25 @@ function clipSee(shot) {
       if (tape.bytes > CLIP_RUN) { tape.shots = []; tape.bytes = 0; tape.lost = true; }
       return;
     }
-    if (tape.bytes <= CLIP_MAX && tape.shots[next].at > start) return;
+    if (tape.bytes <= CLIP_MAX / Math.max(1, S.wall.length) && tape.shots[next].at > start) return;
     for (const old of tape.shots.splice(0, next)) tape.bytes -= old.size;
   }
 }
 // Une trame de son : celui du partage, ou la voix de la personne qui partage, sauf
 // ce qu'elle me chuchote.
 function clipHear(id, pcm, shared) {
-  if (!canClip || !tape.shots.length || id !== (shared ? 's' + S.watching : S.watching)) return;
+  const tape = canClip && tiles.get(shared ? +id.slice(1) : id)?.tape;
+  if (!tape || !tape.shots.length) return;
   const at = performance.now();
   if (!shared && at - tape.whispered < 500) return;
   tape.sound.push({ at, shared, pcm: Int16Array.from(pcm, (v) => Math.max(-1, Math.min(1, v)) * 32767) });
   const start = at - CLIP_WHOLE - CLIP_EDGE;
   while (tape.sound.length && tape.sound[0].at < start) tape.sound.shift();
 }
-function clipWhisper(sender) { if (sender === S.watching) tape.whispered = performance.now(); }
+function clipWhisper(sender) { const tile = tiles.get(sender); if (tile) tile.tape.whispered = performance.now(); }
 
 // Tout ce qui est gardé, depuis une image complète si elle n'est pas trop loin.
-function clipCut() {
+function clipCut(tape) {
   if (tape.lost) throw new Error(tr('ce serveur est trop ancien pour faire des clips'));
   const { shots } = tape, end = performance.now();
   if (!shots.length) throw new Error(tr('ce partage vient de commencer, réessaie dans un instant'));
@@ -395,12 +397,12 @@ function clipPlayer(cut, screen, range) {
 }
 
 async function makeClip() {
-  if (tape.busy || !S.watching) return;
+  if (clipBusy || !S.watching) return;
   const sharer = S.watching, who = S.clients.get(sharer), name = who ? who.nickname : '', button = $('viewer-clip');
-  tape.busy = true;
+  clipBusy = true;
   button.classList.add('on');
   try {
-    const cut = clipCut();
+    const cut = clipCut(tiles.get(sharer).tape);
     // La fenêtre ne se verrait pas par-dessus une image en plein écran.
     if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
     clipHushed = sharer;
@@ -425,7 +427,7 @@ async function makeClip() {
   } finally {
     clipHushed = 0;
     applyVolumes();
-    tape.busy = false;
+    clipBusy = false;
     button.classList.remove('on');
   }
 }

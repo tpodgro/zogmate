@@ -61,12 +61,6 @@ impl super::ServerView {
 }
 
 impl App {
-    pub(super) fn watch_twitch(&mut self, id: ClientId) {
-        self.stage.restore();
-        self.raise_stage();
-        self.twitch.watched.insert(id);
-    }
-
     pub(super) fn unwatch_twitch(&mut self, id: ClientId) {
         self.twitch.watched.remove(&id);
         self.twitch.players.remove(&id);

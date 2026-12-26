@@ -827,7 +827,7 @@ function writeReport() {
     ['Serveur', S.ws ? `connecté, ${S.clients.size} personnes, ${S.channels.size} canaux` : 'non connecté'],
     ['Paquets de voix', `${LOG.sent} envoyés, ${LOG.heard} reçus, ${LOG.lost} perdus`],
     ['Partage', `${share ? (share.alone ? 'caméra' : 'écran') : 'aucun'}, ${s.shareHeight} lignes, ${s.shareFps} images/s`],
-    ['Je regarde', S.watching ? `un partage, ${video.codec || 'JPEG'}` : 'rien'],
+    ['Je regarde', S.wall.length ? `${S.wall.length} partage(s), ${chosenTile().video.codec || 'JPEG'}` : 'rien'],
     ['Vidéo', `lecture H.264 ${'VideoDecoder' in window ? (video.broken ? 'en panne' : 'possible') : 'absente'}, envoi ${'VideoEncoder' in window ? 'possible' : 'absent'}`],
   ];
   return `${tr("Ce qui s'est passé")}${LANG === 'fr' ? ' :' : ':'}\n\n\n${facts.map(([k, v]) => `${k} : ${v}`).join('\n')}\n\nJournal :\n${hideNames(LOG.lines.join('\n'))}\n`;
