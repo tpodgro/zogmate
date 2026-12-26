@@ -791,7 +791,9 @@ mod tests {
             .collect();
         assert!(keys.len() > 800);
         let mut missing = Vec::new();
-        for source in [APP_JS, CHECK_JS, CLIP_JS, DESK_JS, LOBBY_JS, TOUR_JS, KEEP_JS] {
+        for source in [
+            APP_JS, CHECK_JS, CLIP_JS, DESK_JS, LOBBY_JS, TOUR_JS, KEEP_JS,
+        ] {
             let mut rest = source;
             while let Some(at) = rest.find("tr") {
                 let before = rest[..at].chars().next_back();
