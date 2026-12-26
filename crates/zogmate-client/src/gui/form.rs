@@ -1021,6 +1021,9 @@ pub fn segments<T: PartialEq + Clone>(
     ui.painter().rect_filled(rect, 22.0, p.rail);
     let back = ui.painter().add(egui::Shape::Noop);
     let mut changed = false;
+    // Deux choix peuvent se suivre dans le même panneau : leurs étiquettes les distinguent.
+    let labels: Vec<&str> = choices.iter().map(|c| c.1).collect();
+    let id = ui.id().with(("choix", labels));
     let mut x = rect.left() + 4.0;
     for (i, ((this, label), w)) in choices.iter().zip(widths).enumerate() {
         let cell = egui::Rect::from_min_size(
@@ -1029,12 +1032,11 @@ pub fn segments<T: PartialEq + Clone>(
         );
         x += w;
         let on = *this == *value;
-        let r = ui.interact(cell, ui.id().with(("choix", i)), egui::Sense::click());
+        let r = ui.interact(cell, id.with(i), egui::Sense::click());
         r.widget_info(|| {
             egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, *label)
         });
         if on {
-            let id = ui.id().with("choix");
             blaze::chosen(ui, back, (id, i), (cell, 18.0), theme::firm());
         } else {
             blaze::hover(ui, &r, cell, 18.0, p.raised);
@@ -1094,4 +1096,59 @@ pub fn text<'a>(value: &'a mut String, hint: &str, width: f32) -> egui::TextEdit
         .hint_text(hint.to_string())
         .desired_width(width)
         .margin(egui::vec2(12.0, 9.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, Pos2, Rect};
+
+    /// Deux choix à la suite dans le même panneau, comme Lumière et Lieu dans les
+    /// réglages de la scène : chacun répond à son propre clic.
+    #[test]
+    fn two_choices_in_a_row_answer_separately() {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        let (mut light, mut for_all) = (2, false);
+        let mut time = 0.0;
+        // Une image : les deux valeurs, puis la place des deux choix.
+        let mut see = |events: Vec<Event>| {
+            time += 0.1;
+            let input = egui::RawInput {
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let mut spots = [Rect::NOTHING; 2];
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    spots[0] = ui.cursor();
+                    let lights = [(0, "Ton heure"), (1, "Jour"), (2, "Nuit")];
+                    segments(ui, &mut light, &lights);
+                    spots[1] = ui.cursor();
+                    let whom = [(false, "Pour moi"), (true, "Pour tout le canal")];
+                    segments(ui, &mut for_all, &whom);
+                });
+            });
+            ((light, for_all), spots)
+        };
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        see(vec![]);
+        let (_, spots) = see(vec![]);
+        let mut click = |spot: Rect, x: f32| {
+            let pos: Pos2 = spot.left_top() + egui::vec2(x, 22.0);
+            see(vec![Event::PointerMoved(pos)]);
+            see(vec![button(pos, true)]);
+            see(vec![button(pos, false)]).0
+        };
+        assert_eq!(click(spots[0], 115.0), (1, false));
+        assert_eq!(click(spots[0], 30.0), (0, false));
+        assert_eq!(click(spots[1], 130.0), (0, true));
+        assert_eq!(click(spots[1], 30.0), (0, false));
+    }
 }
