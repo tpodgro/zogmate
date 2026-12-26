@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://tpodgro.github.io/zogmate/"><img src="assets/readme/banniere.jpg" width="100%" alt="Zogmate : ton serveur, ta bande, vos voix"></a>
+  <a href="https://zogmate.com/"><img src="assets/readme/banniere.jpg" width="100%" alt="Zogmate : ton serveur, ta bande, vos voix"></a>
 </p>
 
 <p align="center">
@@ -10,8 +10,8 @@
 <p align="center">
   <a href="https://apps.microsoft.com/detail/9PPCV5705M6T"><b>Microsoft Store</b></a> ·
   <a href="https://github.com/tpodgro/zogmate/releases/latest/download/Zogmate-Setup.exe"><b>Installeur Windows</b></a> ·
-  <a href="https://zogmate.zogma.club/app/"><b>Version web</b></a> ·
-  <a href="https://tpodgro.github.io/zogmate/"><b>Site</b></a>
+  <a href="https://app.zogmate.com/"><b>Version web</b></a> ·
+  <a href="https://zogmate.com/"><b>Site</b></a>
 </p>
 
 ![Le lobby : la bande autour du feu, les canaux à gauche, le tchat à droite](assets/screenshots/lobby.webp)
