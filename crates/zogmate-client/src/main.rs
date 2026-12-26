@@ -18,6 +18,8 @@ mod cards;
 mod chat;
 #[path = "gui/clips.rs"]
 mod clips;
+#[path = "gui/copy.rs"]
+mod copy;
 #[path = "gui/emoji.rs"]
 mod emoji;
 #[path = "gui/extras.rs"]
@@ -712,6 +714,7 @@ struct App {
 impl App {
     fn new(cc: &eframe::CreationContext<'_>, invite: Option<String>) -> Self {
         let ctx = &cc.egui_ctx;
+        copy::install(ctx);
         theme::install_fonts(ctx);
         let logo = {
             let img = image::load_from_memory(include_bytes!("../../../assets/icon.png"))

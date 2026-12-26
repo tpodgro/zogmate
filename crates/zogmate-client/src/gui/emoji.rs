@@ -426,14 +426,14 @@ pub fn message(ui: &mut egui::Ui, text: &str, people: &[super::mentions::Person]
     let ink = ui.visuals().text_color();
     // Sans marque, rien à mettre en forme : c'est le cas le plus courant.
     if !text.contains(['*', '_', '~', '`', '>', '[']) {
-        return linked(ui, text, &[], font, ink, people);
+        return linked(ui, text, &[], font, ink, people, true);
     }
     let blocks = ui.memory_mut(|m| m.caches.cache::<Formatted>().get(text));
     let mut clicked = None;
     for block in blocks.iter() {
         let styles = &block.styles;
         let hit = match block.kind {
-            BlockKind::Text => linked(ui, &block.text, styles, font.clone(), ink, people),
+            BlockKind::Text => linked(ui, &block.text, styles, font.clone(), ink, people, true),
             BlockKind::Quote => {
                 let margin = egui::Margin {
                     left: 12,
@@ -441,7 +441,7 @@ pub fn message(ui: &mut egui::Ui, text: &str, people: &[super::mentions::Person]
                 };
                 let shown = egui::Frame::new().inner_margin(margin).show(ui, |ui| {
                     let ink = super::theme::mix(p.text, p.dim, 0.45);
-                    linked(ui, &block.text, styles, font.clone(), ink, people)
+                    linked(ui, &block.text, styles, font.clone(), ink, people, true)
                 });
                 let mut bar = shown.response.rect;
                 bar.set_width(3.0);
@@ -553,6 +553,7 @@ fn linked(
     font: FontId,
     color: Color32,
     people: &[super::mentions::Person],
+    in_message: bool,
 ) -> Option<usize> {
     let mut links: Vec<Link> = zogmate_proto::find_web_links(text)
         .into_iter()
@@ -600,7 +601,12 @@ fn linked(
     // Le menu reste ouvert quand la souris quitte l'adresse pour l'atteindre :
     // on retient celle sur laquelle on a cliqué.
     let kept = r.id.with("adresse");
-    if r.secondary_clicked() {
+    if in_message {
+        // Le menu du message s'en charge.
+        if let Some(Target::Web(url)) = target.filter(|_| r.secondary_clicked()) {
+            super::copy::note_link(ui.ctx(), url);
+        }
+    } else if r.secondary_clicked() {
         ui.data_mut(|d| match target {
             Some(Target::Web(url)) => d.insert_temp(kept, url.clone()),
             _ => d.remove::<String>(kept),
@@ -709,7 +715,7 @@ pub fn paragraph(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) -> eg
 
 /// Texte de plusieurs lignes dont les adresses web s'ouvrent d'un clic.
 pub fn rich(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) {
-    linked(ui, text, &[], FontId::proportional(size), color, &[]);
+    linked(ui, text, &[], FontId::proportional(size), color, &[], false);
 }
 
 /// Ligne de menu dont le texte peut contenir des émojis.
@@ -971,6 +977,7 @@ fn lines(
     if let Some(l) = &laid {
         l.paint_clipped(ui, out.galley_pos, out.text_clip_rect);
     }
+    super::copy::field_menu(ui, &out.response);
     out.response
 }
 

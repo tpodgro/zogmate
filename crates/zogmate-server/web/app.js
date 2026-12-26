@@ -3734,7 +3734,16 @@ function messageRow(m, grouped) {
   if (m.id) { row.dataset.id = m.id; content.append(reactionsEl(m.id)); }
   row.append(gutter, content);
   if (!editing) { const tools = messageTools(m); if (tools) row.append(tools); }
+  if (!editing && m.text && !S.cards.has(m.id)) row.oncontextmenu = (ev) => messageMenu(m, ev);
   return row;
+}
+// Clic droit : copier le message. Le navigateur garde son menu pour ce qu'il sait
+// déjà copier : un texte sélectionné, un lien, une image, un champ. Au doigt,
+// un appui long sélectionne le texte.
+function messageMenu(m, ev) {
+  if (touchInput || veiled(m.id) || String(getSelection()) || ev.target.closest('a, img, video, audio, input, textarea')) return;
+  ev.preventDefault();
+  openMenu(ev, (menu) => menu.item(tr('Copier le message'), () => copy(m.text, tr('Message copié.')), { icon: 'copy' }));
 }
 // Outils au survol : réagir, modifier, copier le lien, épingler, supprimer.
 function messageTools(m) {
