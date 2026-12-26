@@ -656,8 +656,19 @@ impl Lobby {
     }
 
     /// Tourne la vue : elle suit un peu la souris, et on la fait glisser pour
-    /// voir plus loin. Vrai tant qu'elle bouge.
-    fn turn(&mut self, ctx: &egui::Context, area: Rect, r: &egui::Response, calm: bool) -> bool {
+    /// voir plus loin. Vrai tant qu'elle bouge. `locked` : on tire un coin de
+    /// l'écran, elle attend.
+    fn turn(
+        &mut self,
+        ctx: &egui::Context,
+        area: Rect,
+        r: &egui::Response,
+        calm: bool,
+        locked: bool,
+    ) -> bool {
+        if locked {
+            return false;
+        }
         let half = (area.size() / 2.0).max(vec2(1.0, 1.0));
         if r.dragged() {
             self.dragged -= r.drag_delta() / half * 1.4;
@@ -1284,15 +1295,15 @@ impl App {
             _ => self.lobby.hour.unwrap_or_else(clock),
         };
         // Le partage se regarde ici même : la vue lui fait de la place.
-        // Elle ne monte que de ce qu'il faut à l'écran.
+        // Elle monte d'un coup, quelle que soit la taille de l'écran : le décor ne
+        // bouge pas quand on tire un coin.
         let head = area.top() + if area.width() < 700.0 { 60.0 } else { 20.0 };
         let shape = self.scene_screen_shape();
         let grown = shape.is_some_and(|(_, on)| on);
         let grow = ctx.animate_bool_with_time(ui.id().with("ecran-lobby"), grown, 0.25);
         // En plein écran, mes commandes flottent en bas.
         let foot = if self.whole { 118.0 } else { 40.0 };
-        let still = |up: f32| View::cover(area, foot, up, egui::Vec2::ZERO, plan).floor();
-        let (low, high) = (still(0.0), still(1.0));
+        let high = View::cover(area, foot, 1.0, egui::Vec2::ZERO, plan).floor();
         let tick = ctx.input(|i| i.stable_dt).min(0.1);
         let held = |t: Instant| t.elapsed() < HELD;
         let pulling = self.lobby.sized.is_some_and(held);
@@ -1303,7 +1314,8 @@ impl App {
         };
         let wanted = self.lobby.screen.get_or_insert(goal);
         // Mon coin suit la souris ; chez les autres, l'écran le rejoint.
-        if self.settings.calm || pulling && ctx.input(|i| i.pointer.any_down()) {
+        let dragging = pulling && ctx.input(|i| i.pointer.any_down());
+        if self.settings.calm || dragging {
             *wanted = goal;
         } else if (goal - *wanted).abs() > 0.0005 {
             ease(wanted, goal, 12.0, tick);
@@ -1314,18 +1326,11 @@ impl App {
         let size = egui::lerp(wanted.min(0.5)..=wanted, grow);
         let ratio = shape.map_or(16.0 / 9.0, |(ratio, _)| ratio);
         let full = (area.width() - 48.0).min((high - head).max(110.0) * ratio);
-        let tall = stand::place(area, area.center(), full, size, ratio).height();
-        // La vue monte avec l'écran, du même pas : un seul mouvement.
-        let up = if high > low + 1.0 {
-            ((head + tall - low) / (high - low)).clamp(0.0, 1.0) * grow
-        } else {
-            0.0
-        };
         let calm = self.settings.calm;
         let pixel = 1.0 / ctx.pixels_per_point();
         let lobby = &mut self.lobby;
-        let turning = lobby.turn(&ctx, area, &scenery, calm);
-        let view = View::cover(area, foot, up, lobby.look, plan);
+        let turning = lobby.turn(&ctx, area, &scenery, calm, dragging);
+        let view = View::cover(area, foot, grow, lobby.look, plan);
         let useful = (view.width / pixel / 160.0).ceil() as u32 * 160;
         lobby.prepare(
             &ctx,
@@ -1499,7 +1504,7 @@ impl App {
             };
             // Chacun avec son plan : les lieux n'ont pas les mêmes places.
             let plan = self::plan(scene.want.place);
-            let view = View::cover(area, foot, up, lobby.look, plan);
+            let view = View::cover(area, foot, grow, lobby.look, plan);
             let paint = |mut mesh: Mesh| {
                 if let Some(j) = &journey {
                     j.reveal(&mut mesh);
