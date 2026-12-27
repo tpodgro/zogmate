@@ -3,7 +3,7 @@
 
 use super::flame::{self, Flame, Form, Gaze, Mood, Now, Pose};
 use super::i18n::tr;
-use super::sparks::Trying;
+use super::sparks::{Deed, Trying};
 use super::theme::{self, pal};
 use super::tools::Art;
 use super::{App, ServerView, emoji, form, icons, motion, skin, tinted};
@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
 use zogmate_proto::{ClientMsg, Look, NO_ROLE_ICON, RoleKey, skin as slots};
+use zogmate_registre::rules::Quest;
 
 /// Ce qui représente une personne : sa flamme.
 #[derive(Clone, Copy, Default)]
@@ -939,6 +940,7 @@ impl App {
     fn look_chosen(&mut self) {
         self.settings.look_set = true;
         self.profile.look_changed = Some(Instant::now());
+        self.sparks_did(Deed::Quest(Quest::Dress));
     }
 
     /// L'atelier : une page par partie de la tenue.

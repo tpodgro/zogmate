@@ -5,6 +5,7 @@ use super::form::{self, Btn};
 use super::i18n::tr;
 use super::icons;
 use super::player::{VideoUi, clock, gain, upload, volume};
+use super::sparks::Deed;
 use super::theme::{self, bold, pal};
 use super::{App, fmt_size};
 use eframe::egui::{self, Color32, RichText};
@@ -14,7 +15,7 @@ use std::time::{Duration, Instant};
 use zogmate_client::clip::{self, Cut};
 use zogmate_client::video::Player;
 use zogmate_proto::{ClientId, FileInfo, sanitize_filename};
-use zogmate_registre::rules::First;
+use zogmate_registre::rules::{First, Quest};
 
 /// Un clip dure au moins cela, en secondes.
 const SHORTEST: f64 = 1.0;
@@ -273,7 +274,8 @@ impl App {
             Err(mpsc::TryRecvError::Disconnected) => false,
         });
         if saved {
-            self.sparks_did(First::Clip);
+            self.sparks_did(Deed::First(First::Clip));
+            self.sparks_did(Deed::Quest(Quest::Clip));
         }
         if let Some(e) = failed {
             self.toast(tf!("Pas de clip : {}", super::te(&e)), true);

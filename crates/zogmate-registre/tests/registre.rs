@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use zogmate_registre::http::{Answer, Service};
 use zogmate_registre::ledger::{Gain, Ledger, Refusal, State};
 use zogmate_registre::pots::Fate;
-use zogmate_registre::rules::{Catalogue, DAY, First, Tier};
+use zogmate_registre::rules::{self, Catalogue, DAY, First, Quest, Tier};
 use zogmate_registre::signed::{Action, Request, Seal};
 
 /// Un lundi à minuit (UTC).
@@ -183,6 +183,48 @@ fn voice_days_reach_milestones_once() {
     assert_eq!(open(&mut l, "a", MONDAY).days, Some(30));
     talk(&mut l, &[("a", 1)], MONDAY + 300 * DAY, 10, false);
     assert_eq!(balance(&mut l, "a"), 310 + 200);
+}
+
+#[test]
+fn quests_of_the_day_pay_once_and_change_tomorrow() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", MONDAY);
+    let today = rules::quests(MONDAY / DAY);
+    let tomorrow = rules::quests(MONDAY / DAY + 1);
+    for _ in 0..2 {
+        for quest in today.into_iter().chain(tomorrow).chain([Quest::Unknown]) {
+            l.act("a", Action::Quest(quest), MONDAY).unwrap();
+        }
+    }
+    let state = open(&mut l, "a", MONDAY);
+    assert_eq!((state.balance, state.today), (15, 15));
+    assert_eq!(state.daily.unwrap().quests, today.map(|q| (q, true)));
+    drop(l);
+    let mut l = dir.ledger();
+    l.act("a", Action::Quest(today[0]), MONDAY).unwrap();
+    assert_eq!(balance(&mut l, "a"), 15);
+    let next = open(&mut l, "a", MONDAY + DAY).daily.unwrap();
+    assert_eq!(next.quests, tomorrow.map(|q| (q, false)));
+    let state = l.act("a", Action::Quest(tomorrow[1]), MONDAY + DAY);
+    assert_eq!(state.unwrap().gains, vec![(Gain::Quest(tomorrow[1]), 5)]);
+}
+
+#[test]
+fn the_day_shows_what_is_paid_and_what_is_left() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", MONDAY);
+    talk(&mut l, &[("a", 1)], MONDAY, 6, true);
+    let day = open(&mut l, "a", MONDAY + 400).daily.unwrap();
+    assert_eq!((day.voice, day.share), ((false, 360), (false, 360)));
+    talk(&mut l, &[("a", 1)], MONDAY + 420, 30, true);
+    let day = open(&mut l, "a", MONDAY + 3_000).daily.unwrap();
+    assert!(day.voice.0 && day.share.0 && !day.game.0 && !day.crowd.0);
+    assert_eq!((day.blocks, day.week), (1, false));
+    // Le lendemain, tout recommence.
+    let day = open(&mut l, "a", MONDAY + DAY).daily.unwrap();
+    assert_eq!((day.voice, day.blocks), ((false, 0), 0));
 }
 
 #[test]
