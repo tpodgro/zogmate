@@ -178,7 +178,7 @@ impl App {
         ui.horizontal(|ui| {
             let field = egui::TextEdit::singleline(&mut draft)
                 .hint_text(tr("Nom ou adresse de la chaîne"))
-                .desired_width(260.0)
+                .desired_width((ui.available_width() - 130.0).min(260.0))
                 .margin(egui::vec2(8.0, 6.0))
                 .char_limit(80);
             let r = ui.add(field);
