@@ -45,7 +45,8 @@ def main():
     code += lire("skin.js") + lire("lobby.js") + lire("scene.js")
     # `lobby.js` se sert de constantes de `scene.js` seulement une fois lancé.
     for avant, apres in (("`lieux/${name}.webp`", "`lobby/${name}.webp`"), ("later('feu.glsl'", "later('lobby/feu.glsl'"),
-                         ("later('flamme.glsl'", "later('lobby/flamme.glsl'")):
+                         ("later('flamme.glsl'", "later('lobby/flamme.glsl'"), ("`outils/${name}.webp`", "`lobby/outils/${name}.webp`"),
+                         ('href="outils/repos.webp"', 'href="lobby/outils/repos.webp"')):
         assert avant in code, avant
         code = code.replace(avant, apres)
     # Les panneaux de l'application n'ont rien à faire ici.
@@ -55,6 +56,12 @@ def main():
     (SORTIE / "lobby.js").write_text(code)
     for nom in ("feu.glsl", "flamme.glsl"):
         shutil.copy(ASSETS / nom, SORTIE / nom)
+    # L'essayage du site tire n'importe quel outil : la planche des premières images les
+    # a tous. Les boucles, seulement pour ceux que la bande tient.
+    (SORTIE / "outils").mkdir()
+    tenus = set(re.findall(r"'0,0,0,\d+,0,(\d+)'", (RACINE / "tools/site-lobby.js").read_text()))
+    for nom in ("repos", *sorted(tenus)):
+        shutil.copy(ASSETS / f"outils/{nom}.webp", SORTIE / f"outils/{nom}.webp")
     plans = json.loads((ASSETS / "lieux/places.json").read_text())
     (SORTIE / "places.json").write_text(json.dumps({n: plans[n] for n in LIEUX}, separators=(",", ":")))
     for lieu, heure in LIEUX.items():
@@ -66,7 +73,7 @@ def main():
                 image.save(SORTIE / nom, quality=80, method=6)
             else:
                 shutil.copy(ASSETS / "lieux" / nom, SORTIE / nom)
-    print(sum(f.stat().st_size for f in SORTIE.iterdir()) // 1024, "Ko dans", SORTIE.relative_to(RACINE))
+    print(sum(f.stat().st_size for f in SORTIE.rglob("*.webp")) // 1024, "Ko dans", SORTIE.relative_to(RACINE))
 
 
 main()

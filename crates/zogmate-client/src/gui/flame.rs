@@ -7,6 +7,7 @@
 
 use super::skin::{self, Drawn, Eyes, Hold, Skin, When};
 use super::theme::{INK, mix};
+use super::tools::Art;
 use eframe::egui::{self, Color32, Pos2, epaint::Mesh, pos2, vec2};
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
@@ -1075,7 +1076,7 @@ impl Flame<'_> {
 
     /// Ce qui se dessine par-dessus le volume : le visage, tourné avec la tête,
     /// et les flammèches.
-    pub fn over(&self, mesh: &mut Mesh, at: Pos2, size: f32, pixel: f32) {
+    pub fn over(&self, art: &mut Art, at: Pos2, size: f32, pixel: f32) {
         let (at, u) = self.shaken(at, size);
         let feather = pixel * 0.6;
         let place = |p: Pos2| at + vec2((p.x - 200.0) * u, (p.y - BASE) * u);
@@ -1086,25 +1087,37 @@ impl Flame<'_> {
         for curve in curves.iter().skip(1) {
             flatten(curve, 4, &mut points);
             points.iter_mut().for_each(|p| *p = place(*p));
-            fill(mesh, &points, bright.gamma_multiply(shown), feather);
+            fill(
+                &mut art.mesh,
+                &points,
+                bright.gamma_multiply(shown),
+                feather,
+            );
         }
         let on = |p, hold| place(self.turn(p, hold, bones.roof));
-        self.dress(mesh, When::Under, &on, u, feather);
+        self.dress(art, When::Under, &on, u, feather);
         let open = cl((self.now.life - 0.5) * 2.6);
         if !self.back && open > 0.02 {
-            self.face(mesh, &|p| on(p, Hold::Ball), u, feather, open, true);
+            self.face(
+                &mut art.mesh,
+                &|p| on(p, Hold::Ball),
+                u,
+                feather,
+                open,
+                true,
+            );
         }
-        self.dress(mesh, When::Over, &on, u, feather);
-        self.snore(mesh, &place, u, feather);
+        self.dress(art, When::Over, &on, u, feather);
+        self.snore(&mut art.mesh, &place, u, feather);
     }
 
     /// Ce qui passe derrière le volume : cornes, oreilles, dos d'une couronne.
-    pub fn behind(&self, mesh: &mut Mesh, at: Pos2, size: f32, pixel: f32) {
+    pub fn behind(&self, art: &mut Art, at: Pos2, size: f32, pixel: f32) {
         let (at, u) = self.shaken(at, size);
         let place = |p: Pos2| at + vec2((p.x - 200.0) * u, (p.y - BASE) * u);
         let roof = grow(self.form, self.now).1.roof;
         let on = |p, hold| place(self.turn(p, hold, roof));
-        self.dress(mesh, When::Behind, &on, u, pixel * 0.6);
+        self.dress(art, When::Behind, &on, u, pixel * 0.6);
     }
 
     /// Un point quand la tête tourne : le visage et ses lunettes sont sur une
@@ -1141,7 +1154,7 @@ impl Flame<'_> {
     /// Les accessoires qui se peignent à ce moment.
     fn dress(
         &self,
-        mesh: &mut Mesh,
+        art: &mut Art,
         when: When,
         place: &impl Fn(Pos2, Hold) -> Pos2,
         u: f32,
@@ -1159,7 +1172,7 @@ impl Flame<'_> {
             mood: self.mood,
             back: self.back,
         };
-        for p in skin::pieces(wearer, when, self.now, self.gaze.x, self.gaze.aim) {
+        for p in skin::pieces(wearer, when, self.now, self.gaze) {
             let sum = p.points.iter().fold(vec2(0.0, 0.0), |a, b| a + b.to_vec2());
             let middle = (sum / p.points.len().max(1) as f32).to_pos2();
             // La couleur de la flamme à cet endroit : une matière la fait varier.
@@ -1167,11 +1180,18 @@ impl Flame<'_> {
             let mut color = p.color.unwrap_or_else(own);
             if let Some(light) = self.light.as_ref().filter(|_| !p.glow) {
                 color = light.on(color, middle, self.now.pose.sag * 150.0);
+                if p.image.is_some() {
+                    // Un outil a déjà son relief : le lieu le teinte à moitié.
+                    color = mix(color, Color32::WHITE, 0.5);
+                }
             }
             let color = color.gamma_multiply(p.alpha * open);
             let grown = |q: &Pos2| place(pos2(200.0, 270.0).lerp(*q, open), p.hold);
             let points: Vec<Pos2> = p.points.iter().map(grown).collect();
-            if p.width > 0.0 {
+            let mesh = &mut art.mesh;
+            if let (Some(frame), [a, b, c, d]) = (p.image, &points[..]) {
+                art.image(frame, [*a, *b, *c, *d], color, 400.0 * u);
+            } else if p.width > 0.0 {
                 ribbon(mesh, &points, p.width * u * open, color, feather, p.closed);
             } else {
                 fill(mesh, &points, color, feather);
@@ -1179,7 +1199,7 @@ impl Flame<'_> {
         }
     }
 
-    pub fn mesh(&self, mesh: &mut Mesh, at: Pos2, size: f32, pixel: f32) {
+    pub fn mesh(&self, art: &mut Art, at: Pos2, size: f32, pixel: f32) {
         let (at, u) = self.shaken(at, size);
         // Une flamme plate se retourne comme une carte.
         let thin = self.spin.cos().max(0.05);
@@ -1192,7 +1212,7 @@ impl Flame<'_> {
             return;
         }
         let flat = |p: Pos2, _: Hold| place(p);
-        self.dress(mesh, When::Behind, &flat, u, feather);
+        self.dress(art, When::Behind, &flat, u, feather);
         let color = self.color.gamma_multiply(shown);
         let matter = self.form.skin.get(zogmate_proto::skin::MATTER) != 0;
         let from = |p: Pos2| pos2(200.0 + (p.x - at.x) / (u * thin), BASE + (p.y - at.y) / u);
@@ -1207,25 +1227,25 @@ impl Flame<'_> {
                     let body = skin::body_color(self.color, self.form.skin, self.mood, p.y);
                     light.on(body, p, low).gamma_multiply(shown)
                 };
-                fill_lit(mesh, &points, lit, feather, 46.0 * u);
+                fill_lit(&mut art.mesh, &points, lit, feather, 46.0 * u);
             } else if matter {
                 let body = |p: Pos2| {
                     let y = from(p).y;
                     let body = skin::body_color(self.color, self.form.skin, self.mood, y);
                     body.gamma_multiply(shown)
                 };
-                fill_lit(mesh, &points, body, feather, 46.0 * u);
+                fill_lit(&mut art.mesh, &points, body, feather, 46.0 * u);
             } else {
-                fill(mesh, &points, color, feather);
+                fill(&mut art.mesh, &points, color, feather);
             }
         }
-        self.dress(mesh, When::Under, &flat, u, feather);
+        self.dress(art, When::Under, &flat, u, feather);
         let open = cl((self.now.life - 0.5) * 2.6);
         if !self.back && open > 0.02 {
-            self.face(mesh, &place, u, feather, open, false);
+            self.face(&mut art.mesh, &place, u, feather, open, false);
         }
-        self.dress(mesh, When::Over, &flat, u, feather);
-        self.snore(mesh, &place, u, feather);
+        self.dress(art, When::Over, &flat, u, feather);
+        self.snore(&mut art.mesh, &place, u, feather);
     }
 
     /// Les Z d'un dormeur, au-dessus de lui.
@@ -1376,9 +1396,13 @@ fn features(form: &Form, mood: Mood, now: Now, gaze: Gaze) -> Vec<Part> {
         };
         (0..=10).map(at).collect()
     };
+    let covered = skin::eyes_hidden(form.skin);
     for (i, s) in [-1.0f32, 1.0].into_iter().enumerate() {
         if hidden || one && i == 1 {
             break;
+        }
+        if !one && covered[i] {
+            continue;
         }
         let c = if one { 200.0 } else { 200.0 + s * 62.0 };
         let (mut e, drawn) = match eyes {
@@ -2094,12 +2118,11 @@ mod tests {
                             spin: 0.0,
                             light: None,
                         };
-                        let mut mesh = Mesh::default();
-                        flame.mesh(&mut mesh, Pos2::ZERO, 400.0, 1.0);
-                        flame.behind(&mut mesh, Pos2::ZERO, 400.0, 1.0);
-                        flame.over(&mut mesh, Pos2::ZERO, 400.0, 1.0);
-                        let all = mesh.vertices.iter().map(|v| v.pos);
-                        for p in all {
+                        let mut art = Art::default();
+                        flame.mesh(&mut art, Pos2::ZERO, 400.0, 1.0);
+                        flame.behind(&mut art, Pos2::ZERO, 400.0, 1.0);
+                        flame.over(&mut art, Pos2::ZERO, 400.0, 1.0);
+                        for p in art.vertices().map(|v| v.pos) {
                             let far = if slot == zogmate_proto::skin::TOOL {
                                 430.0
                             } else {
@@ -2135,8 +2158,9 @@ mod tests {
                     spin: 0.0,
                     light: None,
                 };
-                let mut mesh = Mesh::default();
-                flame.mesh(&mut mesh, Pos2::ZERO, 200.0, 1.0);
+                let mut art = Art::default();
+                flame.mesh(&mut art, Pos2::ZERO, 200.0, 1.0);
+                let mesh = art.mesh;
                 -(mesh.vertices.iter()).map(|v| v.pos.y).fold(0.0, f32::min)
             };
             (1..30).map(size).sum::<f32>() / 29.0

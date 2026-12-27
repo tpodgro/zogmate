@@ -5,6 +5,7 @@ use super::flame::{self, Flame, Form, Gaze, Mood, Now, Pose};
 use super::i18n::tr;
 use super::sparks::Trying;
 use super::theme::{self, pal};
+use super::tools::Art;
 use super::{App, ServerView, emoji, form, icons, motion, skin, tinted};
 use eframe::egui::{self, Color32, Pos2, RichText};
 use std::cell::{Cell, RefCell};
@@ -183,7 +184,7 @@ pub fn mascot(ui: &egui::Ui, center: Pos2, radius: f32, mood: Mood, level: Optio
     let u = radius / 180.0;
     let alive = !motion::calm();
     let stir = Stir::watching(ui, center, hot);
-    let mut mesh = egui::Mesh::default();
+    let mut art = Art::new(ui.ctx());
     let now = Now {
         t: ui.input(|i| i.time) as f32,
         level: level.unwrap_or(0.0),
@@ -210,8 +211,8 @@ pub fn mascot(ui: &egui::Ui, center: Pos2, radius: f32, mood: Mood, level: Optio
         light: None,
     };
     let at = center + egui::vec2(0.0, 184.0 * u);
-    flame.mesh(&mut mesh, at, 400.0 * u, 1.0 / ui.ctx().pixels_per_point());
-    ui.painter().add(mesh);
+    flame.mesh(&mut art, at, 400.0 * u, 1.0 / ui.ctx().pixels_per_point());
+    art.paint(ui.painter());
     if alive && (level.is_some() || hot > 0.0) {
         super::lobby::animate(ui.ctx(), Duration::from_millis(33));
     }
@@ -236,7 +237,7 @@ pub fn waiting_at(ui: &egui::Ui, rect: egui::Rect) {
 }
 
 /// Le dessin d'une flamme au repos, et quand on l'a vu pour la dernière fois.
-type Drawn = (f64, egui::Mesh);
+type Drawn = (f64, Art);
 
 /// Un dessin pèse 100 Ko : passé ce temps sans le voir, en secondes, on l'oublie.
 const SEEN: f64 = 5.0;
@@ -271,7 +272,7 @@ pub fn paint_with(
     let pixel = 1.0 / ui.ctx().pixels_per_point();
     let color = flame::dimmed(badge_color(name, face.look), mood);
     let draw = |form: &Form, now: Now, at: Pos2| {
-        let mut mesh = egui::Mesh::default();
+        let mut art = Art::new(ui.ctx());
         let flame = Flame {
             form,
             now,
@@ -282,8 +283,8 @@ pub fn paint_with(
             spin: 0.0,
             light: None,
         };
-        flame.mesh(&mut mesh, at, size, pixel);
-        mesh
+        flame.mesh(&mut art, at, size, pixel);
+        art
     };
     let mut now = Now {
         pose: stir.pose.unwrap_or(Pose::of(mood)),
@@ -294,7 +295,7 @@ pub fn paint_with(
     if let Some(level) = voice {
         now.level = level;
         now.t = ui.input(|i| i.time) as f32;
-        ui.painter().add(draw(&form_of(name, face), now, at));
+        draw(&form_of(name, face), now, at).paint(ui.painter());
         super::lobby::animate(ui.ctx(), Duration::from_millis(33));
         return;
     }
@@ -310,21 +311,20 @@ pub fn paint_with(
     )
         .hash(&mut key);
     (radius.to_bits(), pixel.to_bits()).hash(&mut key);
-    let mut mesh = DRAWN.with_borrow_mut(|drawn| {
+    let mut art = DRAWN.with_borrow_mut(|drawn| {
         let time = ui.input(|i| i.time);
         tidy(drawn, time);
         let new = || {
-            let mut mesh = draw(&form_of(name, face), now, Pos2::ZERO);
-            mesh.vertices.shrink_to_fit();
-            mesh.indices.shrink_to_fit();
-            (time, mesh)
+            let mut art = draw(&form_of(name, face), now, Pos2::ZERO);
+            art.shrink_to_fit();
+            (time, art)
         };
-        let (seen, mesh) = drawn.entry(key.finish()).or_insert_with(new);
+        let (seen, art) = drawn.entry(key.finish()).or_insert_with(new);
         *seen = time;
-        mesh.clone()
+        art.clone()
     });
-    mesh.translate(at.to_vec2());
-    ui.painter().add(mesh);
+    art.translate(at.to_vec2());
+    art.paint(ui.painter());
 }
 
 /// Ce qu'une flamme habillée occupe autour de son centre, en rayons : de chaque
@@ -1220,9 +1220,9 @@ mod tests {
     fn unseen_flames_are_forgotten() {
         let mut drawn = HashMap::new();
         for n in 0..300 {
-            drawn.insert(n, (100.0, egui::Mesh::default()));
+            drawn.insert(n, (100.0, Art::default()));
         }
-        drawn.insert(300, (105.5, egui::Mesh::default()));
+        drawn.insert(300, (105.5, Art::default()));
         tidy(&mut drawn, 103.0);
         assert_eq!(drawn.len(), 301);
         tidy(&mut drawn, 106.0);
@@ -1252,9 +1252,9 @@ mod tests {
                     spin: 0.0,
                     light: None,
                 };
-                let mut mesh = egui::Mesh::default();
-                flame.mesh(&mut mesh, egui::pos2(0.0, 184.0), 400.0, 1.0);
-                for v in mesh.vertices.iter().filter(|v| v.color.a() > 20) {
+                let mut art = Art::default();
+                flame.mesh(&mut art, egui::pos2(0.0, 184.0), 400.0, 1.0);
+                for v in art.vertices().filter(|v| v.color.a() > 20) {
                     let at = v.pos / 180.0;
                     let inside = at.x.abs() <= REACH.x && -at.y <= REACH.y && at.y <= BELOW;
                     let name = skin::item_name(slot, item);

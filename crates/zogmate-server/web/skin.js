@@ -113,8 +113,23 @@ function polyline(d) {
 const CUT = new Map();
 function layersOf(slot, n) {
   const id = slot + n;
-  if (!CUT.has(id)) CUT.set(id, WARDROBE[slot][n - 1].at(-1).map(([flags, color, alpha, width, d]) => ({ flags, color, alpha, width, points: polyline(d) })));
+  if (!CUT.has(id)) CUT.set(id, WARDROBE[slot][n - 1].at(-1).map(([flags, color, alpha, width, d, life]) => ({ flags, color, alpha, width, life, points: polyline(d) })));
   return CUT.get(id);
+}
+
+// Une couche vit autour d'un point : elle se balance, gonfle, tourne ou glisse (voir
+// `vit` dans `gen-accessoires.py`).
+function alive({ life, points }, t, phase, level) {
+  if (!life || t <= 0) return points;
+  const [px, py, swing, speed, late, swell, spin, dx, dy] = life, on = clamp(t), wave = on * Math.sin(t * speed + phase + late);
+  const angle = swing * wave * (1 + level) + spin * t, size = 1 + swell * wave, c = Math.cos(angle) * size, s = Math.sin(angle) * size;
+  return points.map(([a, b]) => [px + (a - px) * c - (b - py) * s + dx * wave, py + (a - px) * s + (b - py) * c + dy * wave]);
+}
+// Un éclat dort, puis jaillit : sa force, de 0 à 1.
+const flash = ([[x, y]], t) => clamp(t) * Math.max(0, Math.sin(t * 0.9 + x * 0.11 + y * 0.07)) ** 16;
+function flashed(points, k) {
+  const n = points.length, cx = points.reduce((v, p) => v + p[0], 0) / n, cy = points.reduce((v, p) => v + p[1], 0) / n, c = Math.cos(k) * k, s = Math.sin(k) * k;
+  return points.map(([a, b]) => [cx + (a - cx) * c - (b - cy) * s, cy + (a - cx) * s + (b - cy) * c]);
 }
 
 // Un poil teint : plus sombre ou plus clair que la couleur choisie, comme il l'était
@@ -128,11 +143,11 @@ function hairInk(color, base, chosen) {
   return by < 0 ? blend(chosen, '#000000', -by * 1.4) : blend(chosen, '#ffffff', by);
 }
 // Ce qu'un œil ou une bouche dessinés à part ajoutent au visage. `put` place un point.
-function faceLayers(slot, n, add, keep, put) {
+function faceLayers(slot, n, t, add, keep, put) {
   for (const l of layersOf(slot, n)) {
     const has = (f) => l.flags.includes(f);
     if (!keep(has)) continue;
-    const { points, alpha } = put(has, l.points);
+    const { points, alpha } = put(has, alive(l, t, 0, 0), l.points);
     add(l.color === TINTS.ink[0] ? 'ink' : [l.color, l.alpha * alpha], l.width, l.width && has('o') ? [...points, points[0]] : points);
   }
 }
@@ -140,7 +155,7 @@ function faceLayers(slot, n, add, keep, put) {
 // Les accessoires d'un instant. `when` : 'behind' (sous la flamme), 'under' (sous
 // le visage) ou 'over'. `turn` dit comment la tête les emporte : 'ball' (posé sur
 // le visage), 'rigid' (posé sur la tête) ou rien (au sol).
-function skinParts(form, when, mood, { x = 0, aim = 0 } = {}, { t = 0, level: voice = 0, shout: cry = 0, shock = 0, lean = 0, pose = POSES.calm } = {}, back = false) {
+function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { t = 0, level: voice = 0, shout: cry = 0, shock = 0, lean = 0, pose = POSES.calm } = {}, back = false) {
   const { skin } = form, talking = mood === 'talking', shout = talking ? cry : 0, level = talking ? clamp(voice) : 0, on = clamp(t), out = [];
   const one = oneEyed(form);
   // Une écharpe et un chapeau vont à la taille de chacun.
@@ -152,7 +167,7 @@ function skinParts(form, when, mood, { x = 0, aim = 0 } = {}, { t = 0, level: vo
       // Un chapeau suit la tête, frémit avec la voix et saute quand on crie.
       turn = 'rigid'; dx = x * aim * 8;
       dy = pose.sag * 250 - aim * 9 - level * 5 - shout * (8 + 22 * Math.abs(Math.sin(t * 13))) - shock * 24;
-      angle = lean * 0.25 + on * (0.018 * Math.sin(t * 1.7 + form.phase) + 0.03 * level * Math.sin(t * 9.4 + form.phase)) + 0.07 * shout * Math.sin(t * 21);
+      angle = lean * 0.25 + on * (0.026 * Math.sin(t * 1.7 + form.phase) + 0.03 * level * Math.sin(t * 9.4 + form.phase)) + 0.07 * shout * Math.sin(t * 21);
     } else if (slot === 'outil') {
       // Tenu par une main au bord du corps ; chaque outil a son geste.
       const [sway, swayAt, hit, hitAt, ox, oy, moveAt, orbit] = WARDROBE.gestes[skin.outil - 1];
@@ -174,19 +189,29 @@ function skinParts(form, when, mood, { x = 0, aim = 0 } = {}, { t = 0, level: vo
       if (slot === 'lunettes' && one && layers.some((l) => l.flags.includes('v'))) { layers = layers.filter((l) => l.flags.includes('v')).map((l) => ({ ...l, flags: l.flags.replace('m', '') })); dx += 62; size = 1.14; about = [138, 246]; }
     }
     const c = Math.cos(angle) * size, s = Math.sin(angle) * size, hair = slot === 'barbe' && skin.poil && layers.find((l) => l.flags.includes('w'));
+    if (slot === 'outil' && when === (early || WARDROBE.images[skin.outil - 1][0].includes('b') ? 'behind' : 'over')) out.push(toolImage(skin.outil, t, ([a, b]) => {
+      a -= about[0]; b -= about[1];
+      return [about[0] + a * c - b * s + dx, about[1] + a * s + b * c + dy];
+    }));
     for (const l of layers) {
       const has = (f) => l.flags.includes(f), time = early || (has('b') && !(back && has('k'))) ? 'behind' : has('u') || slot === 'matiere' ? 'under' : 'over';
       if (time !== when || has(back ? 'f' : 'q')) continue;
       const fixed = has('s') && slot !== 'outil', broad = has('k') ? 1 + (wide - 1) * 0.4 : fixed || slot === 'tete' || slot === 'matiere' || slot === 'barbe' ? wide : 1; // Des ailes ne grandissent qu'un peu.
       // Une aile bat, une étoile flotte et scintille : voir `gen-accessoires.py`.
-      const flap = has('a') ? 1 + on * (0.06 * Math.sin(t * 2.6 + form.phase) + 0.06 * level * Math.sin(t * 9)) : 1, hover = has('d') ? on * 6 * Math.sin(t * 1.7 + form.phase) : 0;
+      const flap = has('a') ? 1 + on * (0.13 * Math.sin(t * 2.6 + form.phase) + 0.06 * level * Math.sin(t * 9)) : 1, hover = has('d') ? on * 6 * Math.sin(t * 1.7 + form.phase) : 0;
       // Une bulle monte et s'efface ; un disque tourne à plat, vu de biais.
       const [first] = l.points, climb = has('r') ? (t * 0.32 + first[0] * 0.137 + first[1] * 0.071) % 1 : 0, rise = on * climb * 64, spin = t * 1.3;
-      const alpha = l.alpha * (has('c') ? 1 - on * 0.35 * (1 + Math.sin(t * 3.1 + first[0])) : 1) * (has('r') ? mixed(1, Math.sin(climb * Math.PI), on) : 1);
-      const middle = slot === 'outil' ? about[0] : 200, squash = 1 - 1.375 * pose.sag;
+      const alpha = l.alpha * (has('c') ? 1 - on * 0.35 * (1 + Math.sin(t * 3.1 + first[0])) : 1) * (has('r') ? mixed(1, Math.sin(climb * Math.PI), on) : 1) * (has('n') ? 1 - 0.75 * shout : 1);
+      const middle = slot === 'outil' ? about[0] : 200, squash = 1 - 1.375 * pose.sag, spark = has('e') ? flash(l.points, t) : 1, drop = has('j') ? 16 * shout : 0;
+      if (spark < 0.02) continue;
       const put = ([p, q]) => {
         let a = middle + (p - middle) * broad * flap, b = q + hover - rise;
-        if (fixed) return [a, b];
+        // Des yeux dessinés sur des lunettes regardent, clignent et dorment.
+        if (has('y')) b = 248 + (b - 248) * (blink ? 0.12 : 1 - 0.92 * clamp((pose.sag - 0.04) / 0.09));
+        if (has('p')) { a += x * 8; b += y * 6; }
+        if (fixed) return [a, b + drop];
+        // Une barbe pend du menton : le bas se balance, et ne quitte pas le sol.
+        if (slot === 'barbe') return [a + dx + on * Math.max(0, b - 300) * 0.05 * wave(1.7) * (1 + level), b + dy * clamp((380 - b) / 60)];
         if (slot === 'matiere') return [a, FLAME_BASE - (FLAME_BASE - b) * squash];
         if (has('h')) return [a + held[0], b + held[1]];
         a -= about[0]; b -= about[1];
@@ -194,19 +219,73 @@ function skinParts(form, when, mood, { x = 0, aim = 0 } = {}, { t = 0, level: vo
         return [about[0] + a * c - b * s + dx, about[1] + a * s + b * c + dy];
       };
       const add = (points) => out.push({ color: hair && has('w') ? hairInk(l.color, hair.color, skin.poil) : l.color, alpha, width: l.width, glow: has('l'), closed: !l.width || has('o'), turn: fixed ? (has('k') ? 'back' : '') : turn, points: points.map(put) });
-      add(l.points);
-      if (has('m')) add(l.points.map(([a, b]) => [400 - a, b]));
+      let points = alive(l, t, form.phase, level);
+      if (has('e')) points = flashed(points, spark);
+      add(points);
+      if (has('m')) add(points.map(([a, b]) => [400 - a, b]));
     }
   }
   return out;
 }
-// Le Cyclope garde son œil sous un verre clair ; un verre opaque le cache.
+// Les outils : des images en 3D rendues d'avance, en boucle (voir `gen-outils.py`).
+// Celles d'un outil n'arrivent que s'il est porté et bouge ; toutes les premières,
+// en petit, sont sur une même planche.
+const TOOLS = new Map();
+function toolSheet(name) {
+  let img = TOOLS.get(name);
+  if (!img) {
+    img = new Image();
+    img.src = `outils/${name}.webp`;
+    img.onload = () => { lobby.stale = true; };
+    TOOLS.set(name, img);
+    // Une dizaine d'outils gardés, pas plus.
+    if (TOOLS.size > 11) TOOLS.delete([...TOOLS.keys()].find((k) => k !== 'repos'));
+  }
+  return img;
+}
+function toolImage(n, t, put) {
+  const [flags, [x, y, w, h], [, frames, rate]] = WARDROBE.images[n - 1], points = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]].map(put);
+  return { image: n, frame: (Math.max(0, t) * rate) % frames, still: t <= 0, color: '#ffffff', alpha: 1, glow: flags.includes('l'), turn: '', points };
+}
+// Une image posée sur un parallélogramme : trois de ses coins suffisent.
+const tinted = document.createElement('canvas');
+function paintImage(g, { image: n, frame, still, points: [a, b, , d] }, ink, open) {
+  const [, , [cols, frames], [x, y, w, h]] = WARDROBE.images[n - 1], whole = !still && toolSheet(n), moving = whole && whole.complete && whole.naturalWidth > 0, img = moving ? whole : toolSheet('repos');
+  if (!img.complete || !img.naturalWidth) return;
+  const W = moving ? whole.naturalWidth / cols : w, H = moving ? whole.naturalHeight * cols / frames : h, from = Math.floor(frame), k = frame - from;
+  g.save();
+  g.transform((b[0] - a[0]) / W, (b[1] - a[1]) / W, (d[0] - a[0]) / H, (d[1] - a[1]) / H, a[0], a[1]);
+  const put = (i, alpha) => {
+    const X = moving ? i % cols * W : x, Y = moving ? Math.floor(i / cols) * H : y;
+    g.globalAlpha = open * alpha;
+    if (ink === '#ffffff') { g.drawImage(img, X, Y, W, H, 0, 0, W, H); return; }
+    // La lumière du lieu teinte l'image, sur une toile à part.
+    const c = tinted.getContext('2d');
+    if (tinted.width < W || tinted.height < H) { tinted.width = Math.max(tinted.width, W); tinted.height = Math.max(tinted.height, H); }
+    c.globalCompositeOperation = 'copy'; c.drawImage(img, X, Y, W, H, 0, 0, W, H);
+    c.globalCompositeOperation = 'source-atop'; c.globalAlpha = 1; c.fillStyle = ink; c.globalCompositeOperation = 'multiply'; c.fillRect(0, 0, W, H);
+    c.globalCompositeOperation = 'destination-in'; c.drawImage(img, X, Y, W, H, 0, 0, W, H);
+    g.drawImage(tinted, 0, 0, W, H, 0, 0, W, H);
+  };
+  // Une image se fond dans la suivante : la boucle reste douce.
+  put(from, moving ? 1 - k ** 4 : 1);
+  if (moving && k > 0.02) put((from + 1) % frames, k);
+  g.restore();
+}
+
+// Un verre opaque cache les yeux : tous les deux, ou le gauche. Le Cyclope garde le
+// sien sous un verre clair.
+const eyesHidden = (skin) => [WARDROBE.cache.includes(skin.lunettes) || WARDROBE.cache_gauche.includes(skin.lunettes), WARDROBE.cache.includes(skin.lunettes)];
 function eyeHidden(skin) {
   const glass = skin.lunettes && layersOf('lunettes', skin.lunettes).find((l) => l.flags.includes('v') && !l.width);
   return !!skin.lunettes && !(glass && glass.alpha < 0.3);
 }
 const partPath = ({ points, closed }) => 'M' + points.map(([a, b]) => `${a.toFixed(1)} ${b.toFixed(1)}`).join('L') + (closed ? 'z' : '');
 const partsSvg = (parts, color) => parts.map((p) => {
+  if (p.image) {
+    const [x, y, w, h] = WARDROBE.images[p.image - 1][3], [W, H] = WARDROBE.repos, [a, b, , d] = p.points, m = [(b[0] - a[0]) / w, (b[1] - a[1]) / w, (d[0] - a[0]) / h, (d[1] - a[1]) / h, a[0], a[1]];
+    return `<g transform="matrix(${m.map((v) => v.toFixed(4)).join(' ')})"><svg width="${w}" height="${h}" viewBox="${x} ${y} ${w} ${h}"><image href="outils/repos.webp" width="${W}" height="${H}"/></svg></g>`;
+  }
   const ink = p.color === 'F' ? color(p) : p.color, soft = p.alpha < 1 ? ` opacity="${p.alpha.toFixed(2)}"` : '';
   return p.width ? `<path fill="none" stroke="${ink}"${soft} stroke-width="${p.width}" stroke-linecap="round" stroke-linejoin="round" d="${partPath(p)}"/>` : `<path fill="${ink}"${soft} d="${partPath(p)}"/>`;
 }).join('');
@@ -231,6 +310,8 @@ function paintParts(g, parts, { color, light, now, form, mood }, open, turned = 
     const points = turned ? p.points.map((q) => turned(q, p.turn)) : p.points;
     let ink = p.color === 'F' ? own(p) : p.color;
     if (light && !p.glow) ink = litAt(ink, light, partMiddle(points), now.pose.sag * 150);
+    // Un outil a déjà son relief : le lieu le teinte à moitié.
+    if (p.image) { paintImage(g, { ...p, points }, blend(ink, '#ffffff', 0.5), open); continue; }
     g.globalAlpha = open * p.alpha; g.beginPath();
     points.forEach(([a, b], i) => (i ? g.lineTo(a, b) : g.moveTo(a, b)));
     if (p.closed) g.closePath();

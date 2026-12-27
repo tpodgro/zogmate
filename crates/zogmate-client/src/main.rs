@@ -114,6 +114,8 @@ mod style_bar;
 mod thanks;
 #[path = "gui/theme.rs"]
 mod theme;
+#[path = "gui/tools.rs"]
+mod tools;
 #[path = "gui/tour.rs"]
 mod tour;
 #[path = "gui/tray.rs"]
@@ -2532,6 +2534,7 @@ impl eframe::App for App {
             return;
         }
         motion::set_calm(ctx, self.settings.calm);
+        tools::tidy(ctx);
         self.offer_calibration();
         // Le calibrage passe avant un lien d'invitation : on arrive bien réglé.
         if self.calibrate.is_none() && std::mem::take(&mut self.auto_connect) {
