@@ -1,5 +1,7 @@
 //! État partagé du serveur : canaux, clients, rôles, relais voix et écran.
 
+mod table;
+
 use crate::config::Config;
 use crate::link::{self, Link};
 use crate::store::{self, SavedChannel, Store, now};
@@ -199,6 +201,8 @@ const V27: u32 = 27;
 const V28: u32 = 28;
 /// Première version à montrer les personnes endormies.
 const V29: u32 = 29;
+/// Protocole des jeux.
+const V30: u32 = 30;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 
@@ -321,6 +325,9 @@ struct Inner {
     /// Essais de mot de passe ratés par adresse IP (serveur et canaux), pour
     /// ralentir le forçage. Voir [`Server::gate_locked`].
     guesses: HashMap<Door, Guess>,
+    /// La partie de chaque canal, et la dernière liste envoyée.
+    games: BTreeMap<ChannelId, table::Game>,
+    games_told: Option<ServerMsg>,
 }
 
 /// Un mot de passe vu d'une adresse : celui d'un canal, ou celui du serveur.
@@ -422,6 +429,8 @@ impl Server {
             muzzled: HashSet::new(),
             twitch_live: Vec::new(),
             guesses: HashMap::new(),
+            games: BTreeMap::new(),
+            games_told: None,
         };
         let mut by_name: HashMap<String, ChannelId> = HashMap::new();
         // Disposition modifiée depuis l'application : elle remplace les
@@ -1536,6 +1545,13 @@ impl Server {
         if protocol >= V29 {
             out.push(Self::asleep_msg(&st));
         }
+        if protocol >= V30 {
+            // Même vide, elle dit que ce serveur connaît les jeux.
+            out.push(Self::games_msg(&st));
+            let identity = st.clients.get(&id).map(|c| c.info.identity.clone());
+            Self::moved_games(&mut st, id, &identity.unwrap_or_default());
+            out.extend(Self::show_game(&st, id));
+        }
         // En dernier : le client sait alors tout du serveur.
         out.push(ServerMsg::Described { reserved: [0; 2] });
         Ok((id, out))
@@ -1552,6 +1568,7 @@ impl Server {
             .clone()
             .unwrap_or_else(|| reason.to_string());
         Self::broadcast_locked(&st, &ServerMsg::ClientLeft { id, reason });
+        Self::moved_games(&mut st, id, &client.info.identity);
         Self::cleanup_channel_locked(&mut st, client.info.channel);
     }
 
@@ -2224,6 +2241,14 @@ impl Server {
             Self::stop_share_locked(st, id);
         }
         Self::check_listeners_locked(st);
+        if let Some(identity) = st.clients.get(&id).map(|c| c.info.identity.clone()) {
+            Self::moved_games(st, id, &identity);
+            for m in Self::show_game(st, id) {
+                if let Some(c) = st.clients.get(&id) {
+                    Self::send_to(c, &m);
+                }
+            }
+        }
         // Celui qui lisait déjà ce canal en a déjà l'historique.
         if let Some(c) = st.clients.get(&id)
             && !already_reading

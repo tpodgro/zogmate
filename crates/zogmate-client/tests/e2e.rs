@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use zogmate_client::audio::{AudioOptions, Controls, TransmitMode};
 use zogmate_client::screen::{ShareOptions, Source};
 use zogmate_client::session::{self, Command, ConnectParams, Deposit, Event, Session};
+use zogmate_proto::games::{self, Act, DrawPhase, Ink, Move, Said, Setup, Stage, Table};
 use zogmate_proto::{
     ChannelRule, ChannelSilence, ChatTarget, ClientId, ClientMsg, CustomRole, Marks, Role,
     ServerMsg,
@@ -4592,4 +4593,210 @@ fn channel_password_slows_down() {
         }
         _ => None,
     });
+}
+
+fn play(c: &Client, act: Act) {
+    c.s.msg(ClientMsg::Game(act));
+}
+
+/// Attend que la table de cette personne soit comme il faut.
+fn table<T>(c: &Client, what: &str, mut f: impl FnMut(&Table) -> Option<T>) -> T {
+    wait(&c.s, what, |ev| match ev {
+        Event::Server(ServerMsg::Table(Some(t))) => f(&t),
+        _ => None,
+    })
+}
+
+fn drawing(t: &Table) -> Option<&games::DrawView> {
+    match &t.stage {
+        Stage::Draw(d) => Some(d),
+        _ => None,
+    }
+}
+
+/// Un dessin à deviner, du salon au mot trouvé. Le mot ne va qu'à qui le sait.
+#[test]
+fn a_drawing_is_guessed() {
+    let srv = server("gribouille", |_| {});
+    let (ana, bob, zoe) = (join(&srv, "Ana"), join(&srv, "Bob"), join(&srv, "Zoe"));
+    let mine: Vec<String> = (0..12)
+        .map(|i| format!("Zogmot{}", "abcdefghijkl".chars().nth(i).unwrap()))
+        .collect();
+    let setup = games::DrawSetup {
+        words: mine.clone(),
+        only_mine: true,
+        rounds: 1,
+        ..Default::default()
+    };
+    play(&ana, Act::Open(Setup::Draw(setup)));
+    // Les mots ajoutés ne vont qu'à celui qui gère.
+    let words = |t: &Table| match &t.setup {
+        Setup::Draw(d) => Some((d.words.len(), t.custom)),
+        Setup::Poker(_) => None,
+    };
+    assert_eq!(table(&ana, "table", words), (12, 12));
+    assert_eq!(table(&bob, "table", words), (0, 12));
+    play(&bob, Act::Start);
+    wait(&bob.s, "refus", |ev| match ev {
+        Event::Server(ServerMsg::Error { message }) => Some(message),
+        _ => None,
+    });
+    play(&bob, Act::Join);
+    // Chacun son tour : l'ordre d'arrivée donne le numéro de place.
+    table(&ana, "deux joueurs", |t| (t.seats.len() == 2).then_some(()));
+    play(&zoe, Act::Join);
+    table(&ana, "trois joueurs", |t| {
+        (t.seats.len() == 3).then_some(())
+    });
+    play(&ana, Act::Start);
+    let choices = table(&ana, "mots au choix", |t| {
+        drawing(t).map(|d| d.choices.clone())
+    });
+    assert_eq!(choices.len(), 3);
+    assert!(table(&bob, "le choix se cache", |t| drawing(t)
+        .map(|d| d.choices.is_empty())));
+    play(&ana, Act::Pick(1));
+    let word = table(&ana, "mot", |t| {
+        drawing(t)
+            .filter(|d| d.phase == DrawPhase::Drawing)
+            .map(|d| d.word.clone())
+    });
+    assert!(mine.contains(&word));
+    let seen = table(&bob, "mot caché", |t| {
+        drawing(t)
+            .filter(|d| d.phase == DrawPhase::Drawing)
+            .map(|d| d.word.clone())
+    });
+    assert_eq!(seen, "_______");
+    let line = Ink::Line {
+        start: true,
+        ink: 1,
+        width: 12,
+        points: vec![(10, 10), (400, 300)],
+    };
+    play(&ana, Act::Ink(vec![line.clone()]));
+    let inked = |ev| match ev {
+        Event::Server(ServerMsg::Inked { strokes, .. }) if !strokes.is_empty() => Some(strokes),
+        _ => None,
+    };
+    assert_eq!(wait(&bob.s, "trait", inked), std::slice::from_ref(&line));
+    // Qui arrive en route voit la feuille entière.
+    let max = join(&srv, "Max");
+    assert_eq!(wait(&max.s, "feuille", inked), [line]);
+    play(&bob, Act::Guess(format!("  {} ", word.to_uppercase())));
+    let found = |ev| match ev {
+        Event::Server(ServerMsg::Said(s)) => Some(s),
+        _ => None,
+    };
+    assert_eq!(wait(&zoe.s, "trouvé", found), Said::Found { seat: 1 });
+    // Ce que dit qui a trouvé ne va pas à qui cherche encore.
+    play(&bob, Act::Guess(word.clone()));
+    assert!(matches!(wait(&ana.s, "trouvé", found), Said::Found { .. }));
+    assert!(matches!(
+        wait(&ana.s, "aparté", found),
+        Said::Guess { secret: true, .. }
+    ));
+    let short = word[..word.len() - 1].to_lowercase();
+    play(&zoe, Act::Guess(short.clone()));
+    match wait(&zoe.s, "à une lettre près", found) {
+        Said::Guess { text, secret, .. } => assert_eq!((text, secret), (short, false)),
+        s => panic!("{s:?}"),
+    }
+    assert!(matches!(wait(&zoe.s, "presque", found), Said::Near { .. }));
+    play(&zoe, Act::Guess(word.clone()));
+    let scores = table(&zoe, "mot montré", |t| {
+        drawing(t)
+            .filter(|d| d.phase == DrawPhase::Reveal)
+            .map(|d| {
+                (
+                    d.word.clone(),
+                    t.seats.iter().map(|s| s.score).collect::<Vec<_>>(),
+                )
+            })
+    });
+    assert_eq!(scores.0, word);
+    assert!(scores.1[1] > scores.1[2] && scores.1[0] > 0, "{scores:?}");
+    // Le gérant s'en va : un autre prend la suite.
+    play(&ana, Act::Leave);
+    table(&bob, "nouveau gérant", |t| {
+        (t.host == bob.identity).then_some(())
+    });
+    play(&bob, Act::Close);
+    wait(&zoe.s, "fermée", |ev| match ev {
+        Event::Server(ServerMsg::Table(None)) => Some(()),
+        _ => None,
+    });
+}
+
+/// Une partie de poker jouée jusqu'au bout ; personne ne reçoit les cartes des
+/// autres avant qu'elles se montrent.
+#[test]
+fn a_poker_game_ends() {
+    let srv = server("poker", |_| {});
+    let (ana, bob) = (join(&srv, "Ana"), join(&srv, "Bob"));
+    play(&ana, Act::Open(Setup::new(games::Kind::Poker)));
+    table(&bob, "table", |_| Some(()));
+    play(&bob, Act::Join);
+    table(&ana, "deux joueurs", |t| (t.seats.len() == 2).then_some(()));
+    play(&ana, Act::Start);
+    let end = Instant::now() + Duration::from_secs(90);
+    let mut done = [None, None];
+    while done.iter().any(Option::is_none) {
+        assert!(Instant::now() < end, "la partie ne finit pas");
+        for (i, c) in [&ana, &bob].into_iter().enumerate() {
+            while let Ok(ev) = c.s.events.try_recv() {
+                let Event::Server(ServerMsg::Table(Some(t))) = ev else {
+                    continue;
+                };
+                match &t.stage {
+                    Stage::Over(order) => done[i] = Some(order.clone()),
+                    Stage::Poker(p) => {
+                        let chips: u32 = p.hands.iter().map(|h| h.chips).sum();
+                        let pot = if p.over { 0 } else { p.pot };
+                        assert_eq!(chips + pot, 2 * games::CHIPS);
+                        if !p.over && p.turn.is_some() {
+                            assert_eq!(p.hands[1 - i].cards, [games::HIDDEN; 2]);
+                            assert!(p.hands[i].cards.iter().all(|c| *c < 52));
+                        }
+                        if p.turn == Some(i as u8) {
+                            // Tout sur la table : la partie finit vite.
+                            let all = Move::Raise(p.raise.1);
+                            play(c, Act::Play(if p.raise.1 > 0 { all } else { Move::Call }));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(done[0], done[1]);
+    play(&ana, Act::Again);
+    table(&bob, "une autre", |t| {
+        (t.stage == Stage::Waiting).then_some(())
+    });
+}
+
+/// Une connexion perdue garde sa place, avec ses cartes, pour qui revient.
+#[test]
+fn a_seat_waits_for_its_player() {
+    let srv = server("place", |_| {});
+    let (ana, bob) = (join(&srv, "Ana"), join(&srv, "Bob"));
+    play(&ana, Act::Open(Setup::new(games::Kind::Poker)));
+    table(&bob, "table", |_| Some(()));
+    play(&bob, Act::Join);
+    table(&ana, "deux joueurs", |t| (t.seats.len() == 2).then_some(()));
+    play(&ana, Act::Start);
+    table(&ana, "départ", |t| {
+        matches!(t.stage, Stage::Poker(_)).then_some(())
+    });
+    drop(bob);
+    table(&ana, "parti", |t| (!t.seats[1].here).then_some(()));
+    let bob = connect_as(&srv, "Bob", None, TransmitMode::Continuous);
+    let me = wait(&bob, "table retrouvée", |ev| match ev {
+        Event::Server(ServerMsg::Table(Some(t))) => Some(t.me),
+        _ => None,
+    });
+    assert_eq!(me, Some(1));
+    table(&ana, "revenu", |t| t.seats[1].here.then_some(()));
 }

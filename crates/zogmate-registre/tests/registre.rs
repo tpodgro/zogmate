@@ -4,6 +4,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use zogmate_registre::http::{Answer, Service};
 use zogmate_registre::ledger::{Gain, Ledger, Refusal, State};
+use zogmate_registre::pots::Fate;
 use zogmate_registre::rules::{Catalogue, DAY, First, Tier};
 use zogmate_registre::signed::{Action, Request, Seal};
 
@@ -711,4 +712,178 @@ fn both_kinds_of_identity_can_sign() {
         let checked = signed.unwrap().check().unwrap();
         assert_eq!(checked.identity, zogmate_proto::identity_of(cert.der()));
     }
+}
+
+const TABLE: &str = "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a";
+
+fn stake(table: &str, amount: u32) -> Action {
+    let table = table.to_string();
+    Action::Stake { table, amount }
+}
+
+fn playing(players: u8) -> Action {
+    let table = TABLE.to_string();
+    Action::Playing { table, players }
+}
+
+fn concede() -> Action {
+    Action::Concede {
+        table: TABLE.into(),
+    }
+}
+
+fn claim() -> Action {
+    Action::Claim {
+        table: TABLE.into(),
+    }
+}
+
+fn fate(l: &mut Ledger, id: &str, action: Action, now: u64) -> Option<Fate> {
+    l.act(id, action, now).unwrap().stake.map(|s| s.fate)
+}
+
+/// Des comptes d'une semaine avec 100 Sparks chacun, et leur mise de 50.
+fn staked(l: &mut Ledger, ids: &[&str]) {
+    for id in ids {
+        open(l, id, MONDAY - 7 * DAY);
+        l.adjust(id, 100, "", MONDAY).unwrap();
+        assert_eq!(fate(l, id, stake(TABLE, 50), MONDAY), Some(Fate::Open));
+        assert_eq!(balance(l, id), 50);
+    }
+}
+
+#[test]
+fn the_pot_goes_to_the_last_one_standing() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    staked(&mut l, &["a", "b", "c"]);
+    // Redemander sa preuve ne mise pas deux fois.
+    l.act("a", stake(TABLE, 50), MONDAY).unwrap();
+    assert_eq!(balance(&mut l, "a"), 50);
+    assert_eq!(fate(&mut l, "a", playing(3), MONDAY), Some(Fate::Playing));
+    // Une fois la partie commencée, la mise ne se reprend plus.
+    let table = TABLE.to_string();
+    l.act("b", Action::Unstake { table }, MONDAY).unwrap();
+    assert_eq!(balance(&mut l, "b"), 50);
+    l.act("b", concede(), MONDAY + 60).unwrap();
+    assert_eq!(fate(&mut l, "a", claim(), MONDAY + 61), Some(Fate::Playing));
+    // Relu au démarrage, le pot est toujours là.
+    drop(l);
+    let mut l = dir.ledger();
+    assert_eq!(fate(&mut l, "c", concede(), MONDAY + 90), Some(Fate::Lost));
+    assert_eq!(fate(&mut l, "a", claim(), MONDAY + 91), Some(Fate::Won));
+    for (id, has) in [("a", 200), ("b", 50), ("c", 50)] {
+        assert_eq!(balance(&mut l, id), has, "{id}");
+    }
+    drop(l);
+    assert_eq!(balance(&mut dir.ledger(), "a"), 200);
+}
+
+#[test]
+fn nobody_takes_the_stake_of_someone_still_playing() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    staked(&mut l, &["a", "b"]);
+    l.act("a", playing(2), MONDAY).unwrap();
+    // « a » réclame dès le début ; « b » joue toujours.
+    for m in 0..15 {
+        let now = MONDAY + m * 60;
+        assert_eq!(fate(&mut l, "a", claim(), now), Some(Fate::Playing));
+        assert_eq!(fate(&mut l, "b", playing(2), now), Some(Fate::Playing));
+    }
+    let end = MONDAY + 15 * 60;
+    assert_eq!(fate(&mut l, "a", claim(), end), Some(Fate::Refunded));
+    assert_eq!((balance(&mut l, "a"), balance(&mut l, "b")), (100, 100));
+}
+
+#[test]
+fn a_loser_who_vanishes_does_not_block_the_winner() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    staked(&mut l, &["a", "b"]);
+    l.act("a", playing(2), MONDAY).unwrap();
+    l.act("b", playing(2), MONDAY + 60).unwrap();
+    assert_eq!(
+        fate(&mut l, "a", claim(), MONDAY + 120),
+        Some(Fate::Playing)
+    );
+    assert_eq!(
+        fate(&mut l, "a", claim(), MONDAY + 359),
+        Some(Fate::Playing)
+    );
+    assert_eq!(fate(&mut l, "a", claim(), MONDAY + 360), Some(Fate::Won));
+}
+
+#[test]
+fn a_registry_restart_silences_nobody() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    staked(&mut l, &["a", "b"]);
+    l.act("a", playing(2), MONDAY).unwrap();
+    drop(l);
+    let mut l = dir.ledger();
+    // Une heure d'arrêt : « b » n'a pas eu le temps de se manifester.
+    let back = MONDAY + 3600;
+    assert_eq!(fate(&mut l, "a", claim(), back), Some(Fate::Playing));
+    assert_eq!(fate(&mut l, "a", claim(), back + 300), Some(Fate::Won));
+}
+
+#[test]
+fn stakes_come_back_when_the_game_does_not_happen() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    staked(&mut l, &["a", "b", "c"]);
+    let table = TABLE.to_string();
+    l.act("c", Action::Unstake { table }, MONDAY + 60).unwrap();
+    assert_eq!(balance(&mut l, "c"), 100);
+    // « c » a repris sa mise sans le dire : personne ne joue pour rien.
+    let now = MONDAY + 90;
+    assert_eq!(fate(&mut l, "a", playing(3), now), Some(Fate::Refunded));
+    assert_eq!((balance(&mut l, "a"), balance(&mut l, "b")), (100, 100));
+    let again = l.act("a", stake(TABLE, 50), now);
+    assert_eq!(again, Err(Refusal::PotClosed));
+    // Personne ne commence jamais.
+    let other = TABLE.replace('a', "b");
+    l.act("a", stake(&other, 50), now).unwrap();
+    assert_eq!(balance(&mut l, "a"), 50);
+    open(&mut l, "b", now + 600);
+    assert_eq!(balance(&mut l, "a"), 100);
+}
+
+#[test]
+fn a_new_account_stakes_what_it_wants() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", MONDAY);
+    l.adjust("a", 5000, "", MONDAY).unwrap();
+    let ask = |l: &mut Ledger, n: u8, amount| l.act("a", stake(&room(n), amount), MONDAY);
+    assert_eq!(ask(&mut l, 1, 0), Err(Refusal::BadRequest));
+    assert_eq!(l.act("a", stake("x", 50), MONDAY), Err(Refusal::BadRequest));
+    // Dès le premier jour, sans plafond, à autant de tables qu'on veut.
+    for (n, amount) in [(1, 33), (2, 4000), (3, 1), (4, 900), (5, 60)] {
+        ask(&mut l, n, amount).unwrap();
+    }
+    // Il ne reste que six Sparks : on ne mise que ce qu'on a.
+    assert_eq!(ask(&mut l, 6, 7), Err(Refusal::NotEnough));
+    ask(&mut l, 6, 6).unwrap();
+    assert_eq!(balance(&mut l, "a"), 0);
+}
+
+#[test]
+fn erasing_an_account_leaves_the_pot_to_the_others() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    staked(&mut l, &["a", "b", "c"]);
+    l.act("a", playing(3), MONDAY).unwrap();
+    l.act("b", Action::Erase, MONDAY + 60).unwrap();
+    l.act("c", concede(), MONDAY + 90).unwrap();
+    assert_eq!(fate(&mut l, "a", claim(), MONDAY + 91), Some(Fate::Won));
+    assert_eq!(balance(&mut l, "a"), 200);
+    // Windows ne laisse pas lire un journal ouvert.
+    drop(l);
+    let journal = std::fs::read_to_string(dir.journal()).unwrap();
+    assert!(!journal.contains("\"b\""), "{journal}");
+    let mut l = dir.ledger();
+    l.act("a", Action::Erase, MONDAY + 120).unwrap();
+    assert_eq!(balance(&mut l, "c"), 50);
 }

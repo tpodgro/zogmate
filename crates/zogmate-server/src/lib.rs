@@ -3,6 +3,7 @@
 pub mod backup;
 pub mod config;
 mod conn;
+pub mod games;
 pub mod gateway;
 pub mod host;
 pub mod link;
@@ -119,6 +120,20 @@ pub fn start(cfg: &config::Config, data_dir: &Path) -> Result<Running> {
                         server.erase_expired();
                         server.announce_events();
                     }
+                    None => return,
+                }
+            }
+        });
+    }
+    {
+        // Les parties en cours : leurs tours et leurs minuteurs.
+        let server = Arc::downgrade(&server);
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_millis(150));
+            loop {
+                tick.tick().await;
+                match server.upgrade() {
+                    Some(server) => server.games_tick(),
                     None => return,
                 }
             }

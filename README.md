@@ -201,6 +201,11 @@ complémentaires* puis *Exécuter quand même*.
 - **Sondages et évènements** : le bouton « + » crée un sondage (2 à 10 réponses,
   choix multiple, durée ; un vote est définitif) ou un évènement (date, heure, lieu, « Je participe »). Le
   canal est prévenu quand l'évènement commence.
+- **Jeux** : le bouton manette, en haut du canal, propose une partie. Qui la propose
+  la gère. **Gribouille** : chacun dessine un mot à son tour, les autres le devinent
+  (12 joueurs, mots en français ou en anglais, et les tiens). **Poker** : du Texas
+  hold'em jusqu'au dernier joueur (8 joueurs), gratuit, ou en misant des Sparks. On y
+  joue aussi depuis un navigateur ; seules les mises demandent l'application.
 - **Taguer quelqu'un** : tape `@` et choisis son pseudo. La personne est prévenue
   par un son et une notification, même si elle est dans un autre canal (sauf si ce
   canal lui est fermé).
@@ -295,7 +300,10 @@ complémentaires* puis *Exécuter quand même*.
   serveur sur un autre, puis clic droit pour renommer le dossier ou le défaire.
 - **Sparks** : des points gagnés en parlant avec tes amis et en les parrainant, qui
   débloquent des objets pour ta flamme, ou que tu envoies à un ami depuis
-  Réglages, Sparks. Ce que l'application envoie pour les compter
+  Réglages, Sparks. On peut aussi en miser au poker : celui
+  qui propose la partie fixe la mise, sans limite. Le registre garde les mises
+  et paie le gagnant quand les autres joueurs ont confirmé, ou ne répondent plus depuis cinq
+  minutes ; si la partie n'a pas lieu ou finit en désaccord, chacun est remboursé. Ce que l'application envoie pour les compter
   est décrit dans [PRIVACY.md](PRIVACY.md). Les comptes sont tenus par un petit service à part, `zogmate-registre`
   (installation : `deploy/install-registre.sh`). Un panel web, `zogmate-admin`, crée les
   codes cadeaux et corrige un compte (`deploy/install-admin.sh`).

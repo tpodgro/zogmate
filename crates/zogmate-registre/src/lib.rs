@@ -16,6 +16,7 @@
 
 pub mod http;
 pub mod ledger;
+pub mod pots;
 pub mod rules;
 pub mod signed;
 

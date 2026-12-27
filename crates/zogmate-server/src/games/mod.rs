@@ -1,0 +1,26 @@
+//! Les règles des jeux, sans réseau : [`holdem`] pour le poker, [`sketch`] pour
+//! le dessin à deviner. `state/table.rs` les relie aux personnes d'un canal.
+
+pub mod holdem;
+pub mod sketch;
+
+/// Un nombre au hasard sous `n`, sans préférence. Le hasard vient du système :
+/// personne ne peut prévoir les cartes.
+pub fn below(n: usize) -> usize {
+    let n = n.max(1) as u64;
+    let limit = u64::MAX - u64::MAX % n;
+    loop {
+        let mut raw = [0; 8];
+        getrandom::fill(&mut raw).expect("générateur aléatoire du système indisponible");
+        let value = u64::from_le_bytes(raw);
+        if value < limit {
+            return (value % n) as usize;
+        }
+    }
+}
+
+pub fn shuffle<T>(list: &mut [T]) {
+    for i in (1..list.len()).rev() {
+        list.swap(i, below(i + 1));
+    }
+}

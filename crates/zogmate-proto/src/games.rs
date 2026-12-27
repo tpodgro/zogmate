@@ -1,0 +1,493 @@
+//! Les jeux d'un canal : un dessin à deviner (« Gribouille ») et un poker.
+//!
+//! Le serveur tient la partie. Chacun reçoit sa vue de la table, sans ce qu'il ne
+//! doit pas savoir : le mot à trouver, les cartes des autres.
+
+use crate::{ChannelId, clean_text};
+use serde::{Deserialize, Serialize};
+
+/// Places autour d'une table.
+pub const MAX_ARTISTS: usize = 12;
+pub const MAX_POKER: usize = 8;
+
+/// La mise par joueur, en Sparks, est au choix du gérant. Zéro : partie gratuite.
+/// Cette borne ne sert qu'à garder des comptes justes : huit mises tiennent dans
+/// un `u32`.
+pub const MAX_STAKE: u32 = 100_000_000;
+/// Jetons donnés à chacun au début d'une partie de poker.
+pub const CHIPS: u32 = 1500;
+
+/// Mots ajoutés par celui qui propose la partie.
+pub const MAX_WORDS: usize = 200;
+pub const MAX_WORD: usize = 30;
+/// Longueur d'une proposition.
+pub const MAX_GUESS: usize = 60;
+
+/// Taille de la feuille, en points.
+pub const SHEET: (u16, u16) = (1200, 900);
+/// Couleurs du pinceau, 0xRRGGBB. La première est celle de la feuille.
+pub const INKS: [u32; 20] = [
+    0xffffff, 0x141518, 0x6d6f7a, 0xc6c6cf, 0x8a4b2a, 0xe0a070, 0xffd9b8, 0xd9263a, 0xff502b,
+    0xf2b84b, 0xffe45c, 0x2f8f4e, 0x7ed069, 0x6db3a4, 0x1f6fd6, 0x7cc4ff, 0x2b2f8f, 0x8a4fd0,
+    0xf08fc0, 0x7a1f3d,
+];
+/// Largeurs du trait, en points de la feuille.
+pub const WIDTHS: [u8; 5] = [5, 12, 24, 44, 80];
+/// Points d'un trait envoyés d'un coup.
+pub const MAX_POINTS: usize = 256;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Kind {
+    Draw,
+    Poker,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DrawSetup {
+    pub rounds: u8,
+    /// Secondes pour dessiner.
+    pub seconds: u16,
+    pub english: bool,
+    /// Mots ajoutés. Seul le gérant les reçoit.
+    pub words: Vec<String>,
+    /// Ne jouer qu'avec les mots ajoutés.
+    pub only_mine: bool,
+}
+
+impl Default for DrawSetup {
+    fn default() -> Self {
+        Self {
+            rounds: 3,
+            seconds: 80,
+            english: false,
+            words: Vec::new(),
+            only_mine: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PokerSetup {
+    /// Sparks misés par chacun ; le gagnant prend tout.
+    pub stake: u32,
+    /// Secondes pour jouer.
+    pub seconds: u8,
+    /// Minutes avant que les blindes montent.
+    pub level: u8,
+}
+
+impl Default for PokerSetup {
+    fn default() -> Self {
+        Self {
+            stake: 0,
+            seconds: 30,
+            level: 4,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Setup {
+    Draw(DrawSetup),
+    Poker(PokerSetup),
+}
+
+impl Setup {
+    pub fn new(kind: Kind) -> Self {
+        match kind {
+            Kind::Draw => Self::Draw(DrawSetup::default()),
+            Kind::Poker => Self::Poker(PokerSetup::default()),
+        }
+    }
+
+    pub fn kind(&self) -> Kind {
+        match self {
+            Self::Draw(_) => Kind::Draw,
+            Self::Poker(_) => Kind::Poker,
+        }
+    }
+
+    pub fn stake(&self) -> u32 {
+        match self {
+            Self::Draw(_) => 0,
+            Self::Poker(p) => p.stake,
+        }
+    }
+
+    pub fn seats(&self) -> usize {
+        match self {
+            Self::Draw(_) => MAX_ARTISTS,
+            Self::Poker(_) => MAX_POKER,
+        }
+    }
+
+    /// Remet les réglages dans des bornes raisonnables.
+    pub fn sanitize(&mut self) {
+        match self {
+            Self::Draw(d) => {
+                d.rounds = d.rounds.clamp(1, 10);
+                d.seconds = d.seconds.clamp(30, 240);
+                let mut seen = std::collections::HashSet::new();
+                d.words = std::mem::take(&mut d.words)
+                    .into_iter()
+                    .map(|w| clean_text(&w.replace(['\n', '_'], " "), MAX_WORD))
+                    .filter(|w| !plain(w).is_empty() && seen.insert(plain(w)))
+                    .take(MAX_WORDS)
+                    .collect();
+                // Trois mots au choix à chaque tour : il en faut un peu plus.
+                d.only_mine &= d.words.len() >= 10;
+            }
+            Self::Poker(p) => {
+                p.stake = p.stake.min(MAX_STAKE);
+                p.seconds = p.seconds.clamp(10, 90);
+                p.level = p.level.clamp(1, 20);
+            }
+        }
+    }
+}
+
+/// Un mot réduit à ses lettres : ni accent, ni majuscule, ni espace, ni trait
+/// d'union. Deux mots égaux ainsi sont le même mot.
+pub fn plain(word: &str) -> String {
+    let mut out = String::new();
+    for c in word.chars().flat_map(char::to_lowercase) {
+        out.push_str(match c {
+            'à' | 'á' | 'â' | 'ä' | 'ã' | 'å' => "a",
+            'ç' => "c",
+            'è' | 'é' | 'ê' | 'ë' => "e",
+            'ì' | 'í' | 'î' | 'ï' => "i",
+            'ñ' => "n",
+            'ò' | 'ó' | 'ô' | 'ö' | 'õ' => "o",
+            'ù' | 'ú' | 'û' | 'ü' => "u",
+            'ÿ' | 'ý' => "y",
+            'œ' => "oe",
+            'æ' => "ae",
+            c if c.is_alphanumeric() => {
+                out.push(c);
+                continue;
+            }
+            _ => continue,
+        });
+    }
+    out
+}
+
+/// Un coup de pinceau. Les points sont ceux de la feuille ([`SHEET`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Ink {
+    /// `start` : un nouveau trait. Sinon, la suite du précédent, qui reprend son
+    /// dernier point.
+    Line {
+        start: bool,
+        ink: u8,
+        width: u8,
+        points: Vec<(u16, u16)>,
+    },
+    Fill {
+        ink: u8,
+        at: (u16, u16),
+    },
+    /// Retire le dernier trait ou remplissage.
+    Undo,
+    Clear,
+}
+
+impl Ink {
+    pub fn valid(&self) -> bool {
+        let known = |ink: &u8| usize::from(*ink) < INKS.len();
+        let inside = |(x, y): &(u16, u16)| *x < SHEET.0 && *y < SHEET.1;
+        match self {
+            Self::Line {
+                ink, width, points, ..
+            } => {
+                known(ink)
+                    && WIDTHS.contains(width)
+                    && (1..=MAX_POINTS).contains(&points.len())
+                    && points.iter().all(inside)
+            }
+            Self::Fill { ink, at } => known(ink) && inside(at),
+            Self::Undo | Self::Clear => true,
+        }
+    }
+
+    /// Range ce coup de pinceau à la suite des autres.
+    pub fn add_to(self, sheet: &mut Vec<Ink>) {
+        match self {
+            Self::Clear => sheet.clear(),
+            Self::Undo => {
+                while let Some(last) = sheet.pop() {
+                    if !matches!(last, Self::Line { start: false, .. }) {
+                        break;
+                    }
+                }
+            }
+            ink => sheet.push(ink),
+        }
+    }
+}
+
+/// Un coup au poker. `Raise` donne le total de la mise de ce tour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Move {
+    Fold,
+    Check,
+    Call,
+    Raise(u32),
+}
+
+/// Ce que quelqu'un demande à la partie de son canal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Act {
+    /// Propose un jeu. Celui qui propose gère la partie.
+    Open(Setup),
+    Join,
+    Leave,
+    /// Change les réglages (gérant, avant le début).
+    Setup(Setup),
+    Start,
+    /// Ferme la partie (gérant, ou qui règle le canal).
+    Close,
+    /// Enlève un joueur, par son identité (gérant).
+    Remove(String),
+    /// Ma mise en Sparks est déposée : preuve signée par le registre.
+    Ticket {
+        body: String,
+        signature: String,
+    },
+    /// Choisit un des mots proposés.
+    Pick(u8),
+    Ink(Vec<Ink>),
+    Guess(String),
+    Play(Move),
+    /// Une autre partie avec les mêmes joueurs (gérant).
+    Again,
+}
+
+/// Une partie en cours sur le serveur, telle que tout le monde la voit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Brief {
+    pub channel: ChannelId,
+    pub kind: Kind,
+    pub host: String,
+    pub players: u8,
+    pub running: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Seat {
+    pub identity: String,
+    pub name: String,
+    /// Dans le canal en ce moment.
+    pub here: bool,
+    /// Sa mise en Sparks est déposée.
+    pub paid: bool,
+    pub score: u32,
+}
+
+/// La table, vue par quelqu'un.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Table {
+    /// Désigne cette partie, aussi auprès du registre des Sparks.
+    pub id: String,
+    pub channel: ChannelId,
+    pub setup: Setup,
+    /// Nombre de mots ajoutés, que seul le gérant peut lire.
+    pub custom: u16,
+    pub host: String,
+    pub seats: Vec<Seat>,
+    /// Ma place, si je joue.
+    pub me: Option<u8>,
+    pub stage: Stage,
+    /// Temps restant et durée de ce qui se passe, en millisecondes (0 : sans limite).
+    pub left: u32,
+    pub total: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Stage {
+    /// On attend les joueurs.
+    Waiting,
+    Draw(DrawView),
+    Poker(PokerView),
+    /// Fini : les places, du premier au dernier.
+    Over(Vec<u8>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DrawPhase {
+    /// Le dessinateur choisit son mot.
+    Choosing,
+    Drawing,
+    /// Le mot est montré.
+    Reveal,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DrawView {
+    pub phase: DrawPhase,
+    pub round: u8,
+    pub artist: u8,
+    /// Le mot, ou ce qu'on en montre : « _ » pour une lettre cachée.
+    pub word: String,
+    /// Les mots au choix, pour le dessinateur seul.
+    pub choices: Vec<String>,
+    /// Qui a trouvé, dans l'ordre.
+    pub found: Vec<u8>,
+    /// Points gagnés à ce tour, une fois le mot montré.
+    pub gains: Vec<(u8, u32)>,
+}
+
+/// Une carte : hauteur (0 pour le deux, 12 pour l'as) fois quatre, plus la
+/// couleur (pique, cœur, carreau, trèfle).
+pub type Card = u8;
+/// Une carte de dos.
+pub const HIDDEN: Card = 255;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Status {
+    Playing,
+    Folded,
+    AllIn,
+    /// Plus de jetons, ou parti.
+    Out,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hand {
+    pub chips: u32,
+    /// Mise de ce tour.
+    pub bet: u32,
+    pub status: Status,
+    /// Deux cartes, ou aucune.
+    pub cards: Vec<Card>,
+    pub last: Option<Move>,
+    /// Jetons gagnés à ce coup.
+    pub won: u32,
+    /// Ce que valent ses cartes ([`RANKS`]), une fois montrées, ou pour moi.
+    pub rank: Option<u8>,
+    /// N'a pas joué à temps : son tour passe vite.
+    pub away: bool,
+}
+
+/// Les combinaisons, de la plus faible à la plus forte.
+pub const RANKS: [&str; 10] = [
+    "Carte haute",
+    "Paire",
+    "Double paire",
+    "Brelan",
+    "Suite",
+    "Couleur",
+    "Full",
+    "Carré",
+    "Quinte flush",
+    "Quinte flush royale",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PokerView {
+    /// Numéro du coup.
+    pub number: u32,
+    pub button: u8,
+    pub blinds: (u32, u32),
+    /// Millisecondes avant que les blindes montent.
+    pub raise_in: u32,
+    pub board: Vec<Card>,
+    /// Tout ce qui est misé sur ce coup.
+    pub pot: u32,
+    pub hands: Vec<Hand>,
+    pub turn: Option<u8>,
+    /// Ce qu'il me faut ajouter pour suivre, et les totaux de relance permis
+    /// (zéro : je ne peux pas relancer). Vides hors de mon tour.
+    pub call: u32,
+    pub raise: (u32, u32),
+    /// Les cartes sont montrées, ou le coup est gagné.
+    pub over: bool,
+    /// Les cinq cartes gagnantes.
+    pub best: Vec<Card>,
+}
+
+/// Ce qui se dit pendant un dessin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Said {
+    /// `secret` : entre ceux qui ont trouvé.
+    Guess {
+        seat: u8,
+        text: String,
+        secret: bool,
+    },
+    Found {
+        seat: u8,
+    },
+    /// Pour moi seul : j'y suis presque.
+    Near {
+        text: String,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_compare_by_their_letters() {
+        assert_eq!(plain("  Arc-en-Ciel "), "arcenciel");
+        assert_eq!(plain("Œuf à la coque"), "oeufalacoque");
+        assert_eq!(plain("--"), "");
+    }
+
+    #[test]
+    fn settings_stay_reasonable() {
+        let mut s = Setup::Draw(DrawSetup {
+            rounds: 0,
+            seconds: 9999,
+            words: vec!["Été".into(), "ete".into(), " ".into()],
+            only_mine: true,
+            english: false,
+        });
+        s.sanitize();
+        let Setup::Draw(d) = s else { panic!() };
+        assert_eq!((d.rounds, d.seconds), (1, 240));
+        assert_eq!(d.words, ["Été"]);
+        assert!(!d.only_mine);
+        let mut s = Setup::Poker(PokerSetup {
+            stake: u32::MAX,
+            ..Default::default()
+        });
+        s.sanitize();
+        assert_eq!(s.stake(), MAX_STAKE);
+        assert!(MAX_STAKE.checked_mul(MAX_POKER as u32).is_some());
+    }
+
+    #[test]
+    fn undo_takes_a_whole_line() {
+        let line = |start| Ink::Line {
+            start,
+            ink: 1,
+            width: 5,
+            points: vec![(0, 0)],
+        };
+        let mut sheet = vec![];
+        for i in [line(true), line(true), line(false), line(false), Ink::Undo] {
+            assert!(i.valid());
+            i.add_to(&mut sheet);
+        }
+        assert_eq!(sheet, [line(true)]);
+        Ink::Clear.add_to(&mut sheet);
+        Ink::Undo.add_to(&mut sheet);
+        assert!(sheet.is_empty());
+        assert!(
+            !Ink::Fill {
+                ink: 99,
+                at: (0, 0)
+            }
+            .valid()
+        );
+        assert!(
+            !Ink::Fill {
+                ink: 1,
+                at: (1200, 0)
+            }
+            .valid()
+        );
+    }
+}

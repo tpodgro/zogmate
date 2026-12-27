@@ -378,6 +378,7 @@ pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), Str
             before,
         } => server.search(id, &text, channel, before),
         ClientMsg::LoadOlder { channel, before } => server.load_older(id, channel, before),
+        ClientMsg::Game(act) => server.game(id, act),
         ClientMsg::CanH264(can) => {
             server.set_h264(id, can);
             Ok(())

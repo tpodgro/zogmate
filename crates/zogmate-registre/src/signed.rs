@@ -14,6 +14,7 @@ use ring::signature::{ED25519, EcdsaKeyPair};
 use ring::signature::{Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use zogmate_proto::sparks::{TICKET, Ticket};
 
 /// Préfixes : une signature faite pour un usage ne vaut pas pour un autre.
 const REQUEST: &[u8] = b"zogmate-registre-1\n";
@@ -48,6 +49,29 @@ pub enum Action {
     Send {
         to: String,
         amount: u32,
+    },
+    /// Dépose ma mise pour une partie, désignée par son numéro.
+    Stake {
+        table: String,
+        amount: u32,
+    },
+    /// La reprend, avant le début.
+    Unstake {
+        table: String,
+    },
+    /// Je suis toujours là. `players` : combien nous jouons, ou zéro avant le
+    /// début.
+    Playing {
+        table: String,
+        players: u8,
+    },
+    /// J'ai perdu.
+    Concede {
+        table: String,
+    },
+    /// J'ai gagné.
+    Claim {
+        table: String,
     },
     /// Efface le compte et tout ce que le registre en sait.
     Erase,
@@ -193,6 +217,13 @@ impl Seal {
     pub fn receipt(&self, unlocked: &Unlocked) -> Receipt {
         let body = serde_json::to_string(unlocked).expect("reçu sérialisable");
         let signature = hex(self.0.sign(&prefixed(RECEIPT, &body)).as_ref());
+        Receipt { body, signature }
+    }
+
+    /// Preuve d'une mise, que le serveur de la partie vérifie.
+    pub fn ticket(&self, ticket: &Ticket) -> Receipt {
+        let body = serde_json::to_string(ticket).expect("mise sérialisable");
+        let signature = hex(self.0.sign(&prefixed(TICKET, &body)).as_ref());
         Receipt { body, signature }
     }
 }

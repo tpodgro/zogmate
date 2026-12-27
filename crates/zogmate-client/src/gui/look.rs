@@ -66,7 +66,7 @@ pub fn name_color(name: &str, look: Option<&Look>) -> Color32 {
 }
 
 /// Clé et silhouette de la flamme de quelqu'un.
-fn form_of(name: &str, face: Face) -> Form {
+pub fn form_of(name: &str, face: Face) -> Form {
     let key = if face.key.is_empty() { name } else { face.key };
     Form::new(key, face.shape).dressed(face.skin)
 }

@@ -20,6 +20,8 @@ mod chat;
 mod clips;
 #[path = "gui/copy.rs"]
 mod copy;
+#[path = "gui/decor.rs"]
+mod decor;
 #[path = "gui/emoji.rs"]
 mod emoji;
 #[path = "gui/extras.rs"]
@@ -30,6 +32,8 @@ mod flame;
 mod follow;
 #[path = "gui/form.rs"]
 mod form;
+#[path = "gui/games.rs"]
+mod games;
 #[path = "gui/gifs.rs"]
 mod gifs;
 #[path = "gui/history.rs"]
@@ -60,12 +64,16 @@ mod mentions;
 mod motion;
 #[path = "gui/overlay.rs"]
 mod overlay;
+#[path = "gui/parlor.rs"]
+mod parlor;
 #[path = "gui/pictures.rs"]
 mod pictures;
 #[path = "gui/plain.rs"]
 mod plain;
 #[path = "gui/player.rs"]
 mod player;
+#[path = "gui/poker.rs"]
+mod poker;
 #[path = "gui/prefs.rs"]
 mod prefs;
 #[path = "gui/profile.rs"]
@@ -86,6 +94,8 @@ mod rules;
 mod server_ui;
 #[path = "gui/settings.rs"]
 mod settings;
+#[path = "gui/sketch.rs"]
+mod sketch;
 #[path = "gui/skin.rs"]
 mod skin;
 #[path = "gui/solid.rs"]
@@ -270,6 +280,8 @@ struct ServerView {
     open_channels: HashSet<ChannelId>,
     /// Qui écoute quel canal ouvert (moi compris).
     listening: HashMap<ClientId, ChannelId>,
+    /// Parties ouvertes. Rien : ce serveur ne connaît pas les jeux.
+    briefs: Option<Vec<zogmate_proto::games::Brief>>,
     /// Réactions par message.
     reactions: HashMap<u64, Vec<zogmate_proto::Reaction>>,
     /// Messages modifiés par leur auteur.
@@ -699,6 +711,8 @@ struct App {
     /// Partages d'écran regardés et choix de ce qu'on partage.
     stage: stage::Stage,
     clips: clips::Clips,
+    /// La partie de mon canal.
+    play: games::Play,
     lobby: lobby::Lobby,
     twitch: twitch::Twitch,
     /// Appairage et synchronisation des appareils du compte.
@@ -886,6 +900,7 @@ impl App {
             lobby: lobby::Lobby::default(),
             stage: Default::default(),
             clips: Default::default(),
+            play: Default::default(),
             twitch: Default::default(),
             account: Default::default(),
             updates: Default::default(),
@@ -1059,6 +1074,7 @@ impl App {
         self.session = None;
         self.rules_due = None;
         self.overlay.forget();
+        self.play.leave();
         self.view = None;
         self.connecting = false;
         self.pending_host_connect = None;
@@ -1371,6 +1387,7 @@ impl App {
                 reactions: HashMap::new(),
                 open_channels: HashSet::new(),
                 listening: HashMap::new(),
+                briefs: None,
                 edited: HashSet::new(),
                 pins: HashMap::new(),
                 tag: String::new(),
@@ -1522,6 +1539,10 @@ impl App {
         let focused = self.focused;
         let friends = &self.settings.friends;
         match msg {
+            ServerMsg::Games(_)
+            | ServerMsg::Table(_)
+            | ServerMsg::Inked { .. }
+            | ServerMsg::Said(_) => self.hear_game(msg),
             ServerMsg::Welcome { .. } | ServerMsg::Pong { .. } => {}
             // Traités par `handle_chat`.
             ServerMsg::MessageEdited { .. }
@@ -2614,6 +2635,7 @@ impl eframe::App for App {
         self.ui_viewer(ctx);
         self.ui_finder(ctx);
         self.ui_dialog(ctx);
+        self.ui_game_choice(ctx);
         self.ui_share_picker(ctx);
         self.ui_clips(ctx);
         self.ui_poke_banner(ctx);
@@ -2979,6 +3001,7 @@ impl App {
                 egui::Frame::new().inner_margin(pad).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 6.0;
                     self.ui_trial_banner(ui);
+                    self.ui_game_banner(ui);
                     self.ui_share_preview(ui);
                 });
                 if !lobby {
@@ -2987,6 +3010,8 @@ impl App {
                         ui.spacing_mut().item_spacing.y = 6.0;
                         self.ui_chat(ui);
                     });
+                } else if self.game_shown() {
+                    self.ui_play(ui);
                 } else if self.stage_open() {
                     self.ui_stage_center(ui, &mut actions);
                 } else {
@@ -3029,7 +3054,9 @@ impl App {
         }
         let unread = v.unread();
         let open = self.side_open();
-        let scene = lobby && !self.stage_open();
+        let game = lobby && self.game_shown();
+        let scene = lobby && !self.stage_open() && !game;
+        let games = lobby && !game && self.may_play();
         let mut toggle = false;
         let mut aside = false;
         let size = egui::vec2(ui.available_width(), 60.0);
@@ -3038,7 +3065,7 @@ impl App {
         let icon = if text_only { icons::TAG } else { icons::VOLUME };
         let at = egui::pos2(rect.left() + 28.0, y);
         icons::paint(ui.painter(), icon, at, 24.0, theme::ORANGE);
-        let room = rect.width() - if scene { 64.0 } else { 164.0 };
+        let room = rect.width() - if scene { 64.0 } else { 164.0 } - if games { 46.0 } else { 0.0 };
         // Plusieurs streams : la télécommande est au bout du bandeau.
         let remote = lobby && self.has_remote() && room > 420.0;
         let room = if remote {
@@ -3052,12 +3079,14 @@ impl App {
         let font = egui::FontId::proportional(13.0);
         emoji::paint_line(ui, egui::pos2(left, y + 11.0), &sub, font, p.dim, room);
         if remote {
-            let end = rect.right() - if open || scene { 10.0 } else { 62.0 };
+            let end = rect.right()
+                - if open || scene { 10.0 } else { 62.0 }
+                - if games { 48.0 } else { 0.0 };
             let bar = rect.with_min_x(left + room + 10.0).with_max_x(end);
             self.ui_remote(ui, bar.shrink2(egui::vec2(0.0, 12.0)), false);
         }
         let tools = rect
-            .with_min_x(rect.right() - 104.0)
+            .with_min_x(rect.right() - 152.0)
             .shrink2(egui::vec2(12.0, 8.0));
         let place = egui::Layout::right_to_left(egui::Align::Center);
         let mut row = ui.new_child(egui::UiBuilder::new().max_rect(tools).layout(place));
@@ -3072,9 +3101,17 @@ impl App {
             tour::mark(ui.ctx(), Spot::Side, r.rect);
             toggle = r.clicked();
         }
+        let mut play = false;
+        if games {
+            let tip = tr("Jouer à un jeu");
+            play = icons::button_with(ui, icons::GAMEPAD, tip, 40.0, None, false).clicked();
+        }
         if !lobby {
             let tip = tr("Remettre ce tchat dans le panneau et revoir le lobby");
             aside = icons::button_with(ui, icons::NEXT, tip, 40.0, None, false).clicked();
+        }
+        if play {
+            self.open_games();
         }
         if aside {
             self.chat.centered = false;
@@ -3998,6 +4035,7 @@ impl App {
             Action::GoTo(id) => self.go_to(id),
             Action::OpenLink(link) => self.open_link(link),
             Action::CopyLink(id) => self.copy_link(id),
+            Action::Games => self.open_games(),
             Action::CreateSub(parent) => {
                 let admin = self.view.as_ref().is_some_and(|v| v.may(rights::CHANNELS));
                 self.dialog = Dialog::CreateChannel {
@@ -5012,6 +5050,8 @@ enum Action {
     /// Ouvre un lien vers un message, d'ici ou d'un autre serveur.
     OpenLink(zogmate_proto::MessageLink),
     CopyLink(u64),
+    /// Propose un jeu dans mon canal, ou montre celui qui s'y joue.
+    Games,
     CreateSub(ChannelId),
     CreateRoot,
     EditChannel(ChannelId),

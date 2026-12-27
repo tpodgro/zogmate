@@ -67,7 +67,18 @@ honnêtement :
 - les utilisateurs peuvent échanger des fichiers, images et vidéos : **oui** ;
 - le contenu échangé n'est pas modéré par l'éditeur (chaque serveur a ses
   propres modérateurs) ;
-- pas d'achats, pas de publicité, pas de partage de position.
+- pas d'achats, pas de publicité, pas de partage de position ;
+- **jeu d'argent simulé : oui**. Le canal propose un poker (Texas hold'em), gratuit
+  ou en misant des Sparks. Les Sparks se gagnent en utilisant l'application : ils ne
+  s'achètent pas, ne se revendent pas et ne s'échangent contre aucun argent ni lot ;
+- jeu d'argent réel, mises en argent réel ou en cryptomonnaie : **non**.
+
+**À refaire avant d'envoyer la première version avec le poker** : le questionnaire
+déjà rempli ne parle pas de jeu d'argent simulé. Dans Partner Center, ouvre
+« Age ratings », refais le questionnaire avec les réponses ci-dessus, puis envoie la
+version. Le poker fait passer la note à **PEGI 18** en Europe, et à une note pour
+adultes ou grands adolescents ailleurs. Une note qui ne correspond pas au contenu
+peut faire refuser ou retirer l'application (règles 11.11 du Store).
 
 ## Justification de la capacité `runFullTrust`
 
@@ -109,6 +120,9 @@ honnêtement :
 > CHAT
 > Per channel, server-wide or private. Paste images, drop files, play videos in place, color emoji and GIF search.
 >
+> GAMES
+> Start a game in your channel: Scribble, where one draws and the others guess, or Texas hold'em poker, free or with Sparks at stake. Sparks are points you earn in the app: they can't be bought or turned into money.
+>
 > FRIENDS AND DIRECT CALLS
 > Add a friend with a friend code, then call them without any server, machine to machine, end-to-end encrypted.
 >
@@ -136,6 +150,7 @@ honnêtement :
 - Direct end-to-end encrypted calls between friends
 - Chat with files, images, videos, color emoji and GIFs
 - No account: pair your devices with a one-time code
+- Two games to play in a channel: Scribble and poker
 - Roles, permissions and moderation tools
 - Friends can join from a web browser, even on a phone
 - Free and open source, no ads
@@ -177,6 +192,9 @@ open source, team chat
 > TCHAT
 > Par canal, global ou privé. Colle des images, dépose des fichiers, lis les vidéos sur place, émojis en couleur et recherche de GIF.
 >
+> JEUX
+> Lance une partie dans ton canal : Gribouille, où l'un dessine et les autres devinent, ou un poker Texas hold'em, gratuit ou en misant des Sparks. Les Sparks sont des points gagnés dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
+>
 > AMIS ET APPELS DIRECTS
 > Ajoute un ami avec son code ami, puis appelle-le sans serveur, d'une machine à l'autre, chiffré de bout en bout.
 >
@@ -204,6 +222,7 @@ open source, team chat
 - Appels directs chiffrés de bout en bout entre amis
 - Tchat avec fichiers, images, vidéos, émojis en couleur et GIF
 - Sans compte : appaire tes appareils avec un code à usage unique
+- Deux jeux à lancer dans un canal : Gribouille et le poker
 - Rôles, permissions et outils de modération
 - Tes amis peuvent venir depuis un navigateur, même sur téléphone
 - Libre et gratuit, sans publicité
