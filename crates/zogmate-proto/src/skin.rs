@@ -10,8 +10,8 @@ use std::sync::LazyLock;
 pub const CATALOG: &str = include_str!("../../../assets/accessoires.json");
 
 /// Les familles, dans l'ordre où elles voyagent.
-pub const SLOTS: [&str; 9] = [
-    "yeux", "bouche", "lunettes", "tete", "parure", "outil", "meches", "matiere", "barbe",
+pub const SLOTS: [&str; 10] = [
+    "yeux", "bouche", "lunettes", "tete", "parure", "outil", "meches", "matiere", "barbe", "coupe",
 ];
 pub const EYES: usize = 0;
 pub const MOUTH: usize = 1;
@@ -22,6 +22,15 @@ pub const TOOL: usize = 5;
 pub const LOCKS: usize = 6;
 pub const MATTER: usize = 7;
 pub const BEARD: usize = 8;
+/// D'autres mèches, à la place de celles de la silhouette.
+pub const CUT: usize = 9;
+
+/// Après les familles, la couleur de la barbe : rouge, vert et bleu, trois zéros
+/// sans choix. Une version d'avant ne la lit pas.
+pub const BEARD_COLOR: usize = SLOTS.len();
+
+/// Les yeux du Cyclope : un seul, au milieu.
+pub const CYCLOPS: u8 = 17;
 
 /// Place gardée pour des familles à venir.
 pub const MAX_SLOTS: usize = 16;
@@ -37,6 +46,10 @@ struct Levels {
     couvre: Vec<u8>,
     /// Une tenue entière, sous un nom.
     packs: Vec<(String, Vec<u8>)>,
+    /// Un visage d'avant, en éléments séparés : yeux, bouche et parure.
+    visages: Vec<[u8; 3]>,
+    /// Couleurs proposées pour une barbe.
+    poils: Vec<(String, String)>,
 }
 
 #[derive(Default)]
@@ -47,6 +60,8 @@ struct Catalog {
     retired: [Vec<u8>; SLOTS.len()],
     covering: Vec<u8>,
     packs: Vec<(String, Vec<u8>)>,
+    faces: Vec<[u8; 3]>,
+    beard_colors: Vec<(String, String)>,
 }
 
 static READ: LazyLock<Catalog> = LazyLock::new(|| {
@@ -60,6 +75,8 @@ static READ: LazyLock<Catalog> = LazyLock::new(|| {
         retired: SLOTS.map(|slot| all.retires.remove(slot).unwrap_or_default()),
         covering: all.couvre,
         packs: all.packs,
+        faces: all.visages,
+        beard_colors: all.poils,
     }
 });
 
@@ -102,6 +119,35 @@ pub fn pack_items(skin: &[u8]) -> impl Iterator<Item = (usize, u8)> {
     skin.iter().copied().enumerate().filter(|(_, n)| *n != 0)
 }
 
+/// Les yeux, la bouche et la parure (zéro : aucune) d'un visage, de 1 à `FACES`.
+pub fn face_parts(face: u8) -> [u8; 3] {
+    let at = usize::from(face).saturating_sub(1);
+    READ.faces.get(at).copied().unwrap_or([1, 1, 0])
+}
+
+/// Couleurs proposées pour une barbe : un nom, et la couleur en « #rrggbb ».
+pub fn beard_colors() -> &'static [(String, String)] {
+    &READ.beard_colors
+}
+
+/// La couleur choisie pour la barbe.
+pub fn beard_color(skin: &[u8]) -> Option<[u8; 3]> {
+    let own = [0, 1, 2].map(|i| skin.get(BEARD_COLOR + i).copied().unwrap_or(0));
+    (own != [0; 3]).then_some(own)
+}
+
+/// La même tenue, avec cette couleur de barbe. Le noir pur ne voyage pas : il
+/// dirait « sans choix ».
+pub fn with_beard_color(mut skin: Vec<u8>, color: Option<[u8; 3]>) -> Vec<u8> {
+    let color = match color {
+        Some([0, 0, 0]) => [1; 3],
+        other => other.unwrap_or_default(),
+    };
+    skin.resize(skin.len().max(BEARD_COLOR + 3), 0);
+    skin[BEARD_COLOR..BEARD_COLOR + 3].copy_from_slice(&color);
+    tidy(skin).unwrap_or_default()
+}
+
 /// La même tenue, sans zéros à la fin. Rien si elle est trop longue. Un numéro
 /// inconnu passe : un client plus récent que le serveur a droit à ses objets.
 pub fn tidy(mut skin: Vec<u8>) -> Option<Vec<u8>> {
@@ -138,11 +184,37 @@ mod tests {
         let free = |skin: &[u8]| pack_items(skin).all(|(slot, n)| level(slot, n) == Some(0));
         assert!(packs().iter().any(|(_, skin)| free(skin)));
         // Un pack habille la flamme sans toucher à ses mèches.
-        assert!(
-            packs()
+        assert!(packs().iter().all(|(_, s)| {
+            [LOCKS, CUT]
                 .iter()
-                .all(|(_, s)| s.get(LOCKS).is_none_or(|n| *n == 0))
-        );
+                .all(|l| s.get(*l).is_none_or(|n| *n == 0))
+        }));
+    }
+
+    /// Un visage d'avant se retrouve en éléments séparés, tous gratuits : personne
+    /// ne perd le sien.
+    #[test]
+    fn every_face_has_free_parts() {
+        assert_eq!(READ.faces.len(), usize::from(crate::FACES));
+        for face in 1..=crate::FACES {
+            let [eyes, mouth, trim] = face_parts(face);
+            for (slot, n) in [(EYES, eyes), (MOUTH, mouth)] {
+                assert!(offered(slot, n) && level(slot, n) == Some(0), "{face}");
+            }
+            assert!(trim == 0 || offered(TRIM, trim) && level(TRIM, trim) == Some(0));
+        }
+    }
+
+    #[test]
+    fn a_beard_keeps_its_color() {
+        let red = with_beard_color(vec![0, 3], Some([200, 0, 0]));
+        assert_eq!((red.len(), beard_color(&red)), (11, Some([200, 0, 0])));
+        assert_eq!(with_beard_color(red.clone(), None), vec![0, 3]);
+        // Le noir reste un choix, et la couleur est à tout le monde.
+        let black = with_beard_color(Vec::new(), Some([0; 3]));
+        assert_eq!(beard_color(&black), Some([1; 3]));
+        assert_eq!(crate::sparks::earned(&black, |_, _| false), black);
+        assert!(black.len() <= MAX_SLOTS && beard_colors().len() > 9);
     }
 
     #[test]

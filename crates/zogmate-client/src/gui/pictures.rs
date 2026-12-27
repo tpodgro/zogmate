@@ -5,6 +5,7 @@
 //! l'écran (le fichier reste dans le cache du disque). D'un GIF, on ne garde
 //! que l'image affichée et la suivante, jamais toute l'animation.
 
+use super::vault::Vault;
 use eframe::egui;
 use image::{AnimationDecoder, ImageDecoder, ImageFormat, ImageReader};
 use std::cell::RefCell;
@@ -26,19 +27,38 @@ const KEEP: Duration = Duration::from_secs(12);
 const KEEP_MOVING: Duration = Duration::from_secs(2);
 
 #[derive(Clone)]
-enum Source {
+pub enum Source {
     File(PathBuf),
     Bytes(Arc<[u8]>),
+    /// Image chiffrée d'une conversation privée gardée.
+    Sealed(Arc<Vault>, String),
 }
 
 trait Data: BufRead + Seek + Send {}
 impl<T: BufRead + Seek + Send> Data for T {}
 
 impl Source {
+    /// Le fichier tel quel.
+    pub fn bytes(&self) -> std::io::Result<Vec<u8>> {
+        match self {
+            Source::File(path) => std::fs::read(path),
+            Source::Bytes(bytes) => Ok(bytes.to_vec()),
+            Source::Sealed(vault, id) => vault.image(id),
+        }
+    }
+
+    pub fn copy_to(&self, dest: &Path) -> std::io::Result<()> {
+        match self {
+            Source::File(path) => std::fs::copy(path, dest).map(|_| ()),
+            _ => std::fs::write(dest, self.bytes()?),
+        }
+    }
+
     fn open(&self) -> std::io::Result<ImageReader<Box<dyn Data>>> {
         let data: Box<dyn Data> = match self {
             Source::File(path) => Box::new(std::io::BufReader::new(std::fs::File::open(path)?)),
             Source::Bytes(bytes) => Box::new(Cursor::new(bytes.clone())),
+            Source::Sealed(vault, id) => Box::new(Cursor::new(vault.image(id)?)),
         };
         ImageReader::new(data).with_guessed_format()
     }
@@ -66,6 +86,8 @@ pub struct Picture {
     max: u32,
     /// Taille d'origine, en pixels.
     pub size: egui::Vec2,
+    /// Version réduite : l'originale n'est plus là.
+    pub reduced: bool,
     shown: RefCell<Shown>,
     /// Version floue, pour un contenu caché.
     blurred: RefCell<Blurred>,
@@ -85,8 +107,8 @@ impl Picture {
     }
 
     /// Pour la voir en grand, dans tous ses détails.
-    pub fn large(path: &Path) -> Option<Self> {
-        let mut picture = Self::from_file(path)?;
+    pub fn large(source: Source) -> Option<Self> {
+        let mut picture = Self::open(source)?;
         picture.max = if picture.animated {
             MAX_SIDE
         } else {
@@ -99,7 +121,35 @@ impl Picture {
         Self::new(Source::Bytes(bytes))
     }
 
-    /// Ne lit que l'en-tête.
+    /// Ne lit que l'en-tête, même d'une image chiffrée.
+    pub fn open(source: Source) -> Option<Self> {
+        let Source::Sealed(vault, id) = &source else {
+            return Self::new(source);
+        };
+        let head = vault.head(id)?;
+        let size = egui::vec2(head.width, head.height);
+        Some(Self {
+            reduced: head.reduced,
+            ..Self::build(source, head.animated, size)
+        })
+    }
+
+    pub fn animated(&self) -> bool {
+        self.animated
+    }
+
+    fn build(source: Source, animated: bool, size: egui::Vec2) -> Self {
+        Self {
+            source,
+            animated,
+            max: if animated { MAX_ANIMATED } else { MAX_SIDE },
+            size,
+            reduced: false,
+            shown: RefCell::default(),
+            blurred: RefCell::default(),
+        }
+    }
+
     fn new(source: Source) -> Option<Self> {
         let reader = source.open().ok()?;
         let animated = match reader.format()? {
@@ -119,14 +169,7 @@ impl Picture {
         ) {
             (w, h) = (h, w);
         }
-        fits(w, h).then(|| Self {
-            source,
-            animated,
-            max: if animated { MAX_ANIMATED } else { MAX_SIDE },
-            size: egui::vec2(w as f32, h as f32),
-            shown: RefCell::default(),
-            blurred: RefCell::default(),
-        })
+        fits(w, h).then(|| Self::build(source, animated, egui::vec2(w as f32, h as f32)))
     }
 
     /// La texture à peindre maintenant. À n'appeler que si l'image est
@@ -294,9 +337,10 @@ fn to_egui(img: image::RgbaImage, max: u32) -> egui::ColorImage {
     egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw())
 }
 
+/// Une à la fois : une photo de téléphone occupe 40 Mo le temps du décodage.
+static TURN: Mutex<()> = Mutex::new(());
+
 fn decode(source: &Source, max: u32) -> Option<egui::ColorImage> {
-    // Une à la fois : une photo de téléphone occupe 40 Mo le temps du décodage.
-    static TURN: Mutex<()> = Mutex::new(());
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     Some(to_egui(upright(source, max)?.into_rgba8(), max))
 }
@@ -332,9 +376,11 @@ fn upright(source: &Source, max: u32) -> Option<image::DynamicImage> {
     Some(img)
 }
 
-/// Une image du disque, dans le bon sens et à sa taille d'origine.
-pub fn load_whole(path: &Path) -> Option<image::DynamicImage> {
-    upright(&Source::File(path.to_path_buf()), u32::MAX)
+/// Une image dans le bon sens, réduite à `max` de côté. Une à la fois, comme
+/// pour l'affichage.
+pub fn reduced(source: &Source, max: u32) -> Option<image::DynamicImage> {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    upright(source, max)
 }
 
 /// Joue une animation en boucle, une image d'avance, jusqu'à ce que plus

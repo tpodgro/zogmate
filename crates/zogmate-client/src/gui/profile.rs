@@ -537,7 +537,10 @@ impl App {
                 if c.has_password {
                     facts.push((icons::LOCK, tr("Protégé par un mot de passe").into()));
                 }
-                if v.lock(id).is_some() {
+                if v.hides(id) {
+                    let label = tr("Privé, invisible pour les autres");
+                    facts.push((icons::LOCKED, label.into()));
+                } else if v.lock(id).is_some() {
                     facts.push((icons::LOCKED, tr("Verrouillé").into()));
                 }
                 let silence = v.silence(id);

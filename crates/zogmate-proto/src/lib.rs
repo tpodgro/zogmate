@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 29;
+pub const PROTOCOL_VERSION: u32 = 31;
 /// Plus ancienne version encore acceptée, celle de Zogmate 0.17. Une version ne
 /// fait qu'ajouter des messages à la fin des énumérations : la 16 les droits
 /// précis des rôles et l'accès réglé canal par canal ; la 17 les icônes des
@@ -31,8 +31,8 @@ pub const PROTOCOL_VERSION: u32 = 29;
 /// micro ; la 23 le visage de chacun ; la 24 la durée des messages privés ; la 25
 /// la tenue de chaque flamme ; la 26 la déconnexion des personnes inactives ; la 27 les preuves
 /// d'objets débloqués ; la 28 la scène verrouillée et la taille de l'écran de chaque canal ; la 29 les
-/// personnes endormies. Le serveur n'envoie à un client que ce qu'il
-/// comprend, et un client refusé par un serveur plus ancien se reconnecte avec la
+/// personnes endormies ; la 30 les jeux d'un canal ; la 31 les canaux privés. Le serveur n'envoie à un client
+/// que ce qu'il comprend, et un client refusé par un serveur plus ancien se reconnecte avec la
 /// version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 15;
 /// Minutes d'inactivité avant que la flamme de quelqu'un s'endorme.
@@ -95,6 +95,7 @@ pub const MAX_SEARCH: usize = 100;
 
 pub mod card;
 pub mod format;
+pub mod games;
 pub mod rights;
 pub mod skin;
 pub mod sparks;
@@ -1279,6 +1280,26 @@ pub enum ClientMsg {
         size: u8,
         moving: bool,
     },
+    // ---- Protocole 30 ----
+    /// Le jeu de mon canal.
+    Game(games::Act),
+    // ---- Protocole 31 ----
+    /// Crée un canal privé : lui et ceux qui y sont n'apparaissent qu'à
+    /// `guests`, à son auteur et aux administrateurs du serveur.
+    CreatePrivateChannel {
+        name: String,
+        parent: Option<ChannelId>,
+        password: Option<String>,
+        permanent: bool,
+        text_only: bool,
+        guests: Vec<rights::Person>,
+    },
+    /// Rend un canal privé : ceux qui ne peuvent pas y entrer ne le voient plus,
+    /// ni qui s'y trouve. Ou le montre de nouveau, toujours fermé.
+    HideChannel {
+        channel: ChannelId,
+        hidden: bool,
+    },
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -1557,6 +1578,21 @@ pub enum ServerMsg {
     // ---- Protocole 29 ----
     /// Personnes endormies : inactives depuis `SLEEP_MINUTES` (liste complète).
     Asleep(Vec<ClientId>),
+    // ---- Protocole 30 ----
+    /// Parties en cours sur le serveur (liste complète).
+    Games(Vec<games::Brief>),
+    /// La partie de mon canal, telle que je la vois (`None` : il n'y en a pas).
+    Table(Option<Box<games::Table>>),
+    /// Coups de pinceau. `fresh` : la feuille repart de zéro avec ceux-là.
+    Inked {
+        fresh: bool,
+        strokes: Vec<games::Ink>,
+    },
+    /// Ce qui se dit dans la partie.
+    Said(games::Said),
+    // ---- Protocole 31 ----
+    /// Canaux privés parmi ceux que je vois (liste complète).
+    HiddenChannels(Vec<ChannelId>),
 }
 
 // ---------------------------------------------------------------------------

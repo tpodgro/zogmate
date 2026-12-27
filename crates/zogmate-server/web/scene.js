@@ -184,7 +184,7 @@ function paintOver(g, x, y, size, { form, now, mood, color, gaze = {}, back, spi
     parts('under');
     g.lineCap = g.lineJoin = 'round';
     for (const { tint, width, points } of back ? [] : flameFace(form, mood, gaze, now)) {
-      const [ink, alpha] = TINTS[tint], at = points.map((p) => on(p));
+      const [ink, alpha] = tintOf(tint), at = points.map((p) => on(p));
       g.globalAlpha = open * alpha; g.beginPath(); at.forEach(([a, b], i) => (i ? g.lineTo(a, b) : g.moveTo(a, b)));
       if (width) { g.strokeStyle = ink; g.lineWidth = width; g.stroke(); continue; }
       g.closePath(); g.fillStyle = ink; g.fill();

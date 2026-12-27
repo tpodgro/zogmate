@@ -15,7 +15,7 @@ use zogmate_client::net;
 use zogmate_proto::sparks::{Proof, earned};
 use zogmate_proto::{ClientMsg, skin as slots, voices};
 use zogmate_registre::http::Answer;
-use zogmate_registre::ledger::{Gain, State};
+use zogmate_registre::ledger::{Gain, Received, State};
 use zogmate_registre::rules::{self, First, Tier};
 use zogmate_registre::signed::{Action, Receipt, Request, Unlocked};
 
@@ -26,8 +26,7 @@ const BEAT: Duration = Duration::from_secs(60);
 /// Clé du registre. Rien : les Sparks sont éteints dans cette version.
 fn registry() -> Option<&'static [u8]> {
     static KEY: OnceLock<Option<Vec<u8>>> = OnceLock::new();
-    let read = || zogmate_registre::unhex(zogmate_proto::sparks::KEY).filter(|k| k.len() == 32);
-    KEY.get_or_init(read).as_deref()
+    KEY.get_or_init(zogmate_proto::sparks::key).as_deref()
 }
 
 pub fn live() -> bool {
@@ -124,12 +123,25 @@ pub struct Sparks {
     pub message: Option<(String, bool)>,
     sponsor: String,
     gift: String,
+    send: Draft,
     /// Objet essayé dans l'atelier, pas encore débloqué.
     pub trying: Option<Trying>,
     /// Voix achetée à l'instant, à choisir tout de suite.
     bought_voice: Option<&'static str>,
     small: Option<egui::TextureHandle>,
     big: Option<egui::TextureHandle>,
+}
+
+/// Un don que je prépare.
+#[derive(Default)]
+struct Draft {
+    /// Identité de la personne.
+    to: String,
+    amount: String,
+    /// J'ai cliqué sur « Envoyer », il reste à confirmer.
+    sure: bool,
+    /// Le message affiché parle de ce don.
+    spoke: bool,
 }
 
 /// Ce que j'essaie dans l'atelier sans l'avoir : un objet et sa famille, ou un pack.
@@ -175,6 +187,13 @@ fn refusal(code: &str) -> &'static str {
         "too_late_for_sponsor" => {
             tr("Le code d'un parrain se donne dans la semaine qui suit ton arrivée.")
         }
+        "no_account" => tr("Cette personne n'a pas activé ses Sparks."),
+        "too_soon" => tr("Tu pourras envoyer des Sparks une semaine après ton arrivée."),
+        "sent_enough" => tr("Tu as atteint ta limite d'envoi pour aujourd'hui."),
+        "received_enough" => {
+            tr("Cette personne a déjà beaucoup reçu aujourd'hui. Réessaie demain.")
+        }
+        "pot_closed" => tr("Cette partie ne prend plus de mise."),
         "too_many" => tr("Trop de demandes. Réessaie dans une minute."),
         _ => tr("Les Sparks sont injoignables. Réessaie plus tard."),
     }
@@ -219,7 +238,7 @@ fn first_name(first: First) -> &'static str {
 pub fn ui_gains(
     ui: &mut egui::Ui,
     coin: &egui::TextureHandle,
-    gains: &[(u32, &str)],
+    gains: &[(u32, String)],
     age: f32,
 ) -> egui::Rect {
     let p = pal();
@@ -398,16 +417,17 @@ impl App {
     }
 
     /// Demande quelque chose au registre.
-    fn ask_sparks(&mut self, action: Action) {
+    pub(super) fn ask_sparks(&mut self, action: Action) {
         let ctx = &self.ctx;
         let line = self.sparks.line.get_or_insert_with(|| worker(ctx.clone()));
         let _ = line.0.send(action);
     }
 
     /// Une demande faite d'un clic.
-    fn click_sparks(&mut self, action: Action) {
+    pub(super) fn click_sparks(&mut self, action: Action) {
         self.sparks.busy = true;
         self.sparks.message = None;
+        self.sparks.send.spoke = matches!(action, Action::Send { .. });
         self.ask_sparks(action);
     }
 
@@ -452,6 +472,7 @@ impl App {
                 self.ask_sparks(Action::First(first));
             }
         }
+        self.wager_tick();
         if due(self.sparks.beat, BEAT)
             && let Some(beat) = self.voice_beat()
         {
@@ -468,9 +489,14 @@ impl App {
                 | Action::Pack(_)
                 | Action::Redeem(_)
                 | Action::Sponsor(_)
+                | Action::Send { .. }
+                | Action::Stake { .. }
                 | Action::Erase
         );
-        if clicked || action == Action::Open {
+        // Une simple mise à jour du solde ne touche ni au message affiché, ni à
+        // une demande en cours.
+        let opening = action == Action::Open && self.sparks.state.is_none();
+        if clicked || opening {
             self.sparks.busy = false;
         }
         let answer = match reply {
@@ -489,7 +515,12 @@ impl App {
                         self.sparks.state = None;
                         self.sparks.asked.remove(&first);
                     }
-                } else if clicked || action == Action::Open {
+                } else if matches!(action, Action::Send { .. }) && code == "network" {
+                    // Le don est peut-être parti : le solde le dira.
+                    let text = tr("Pas de réponse. Vérifie ton solde avant de recommencer.");
+                    self.sparks.message = Some((text.into(), true));
+                    self.ask_sparks(Action::Open);
+                } else if clicked || opening {
                     self.sparks.message = Some((refusal(&code).into(), true));
                 }
                 return;
@@ -499,7 +530,11 @@ impl App {
             self.sparks.message = Some((refusal("network").into(), true));
             return;
         };
-        self.toast_gains(&answer.state.gains);
+        let gains = answer.state.gains.iter();
+        let mut gains: Vec<_> = gains.map(|(g, n)| (*n, reason(*g).to_string())).collect();
+        gains.extend(self.new_gifts(&answer.state.received));
+        self.toast_sparks(gains);
+        self.wager_answer(&action, answer.state.stake.as_ref(), answer.ticket.as_ref());
         // Première fois : dire ce qui commence, et où le lire en détail.
         if action == Action::Open && self.settings.sparks_receipt.is_none() {
             let hello = tr(
@@ -507,7 +542,7 @@ impl App {
             );
             self.toast(hello, false);
         }
-        if clicked || action == Action::Open {
+        if clicked || opening {
             self.sparks.message = None;
         }
         if action == Action::Erase {
@@ -528,6 +563,11 @@ impl App {
                 }
             }
             Action::Sponsor(_) => self.sparks.sponsor.clear(),
+            Action::Send { to, amount } => {
+                let text = tf!("{} Sparks envoyés à {}.", amount, self.name_of(to));
+                self.sparks.message = Some((text, false));
+                self.sparks.send.amount.clear();
+            }
             Action::Buy((voices::FAMILY, n)) => {
                 self.sparks.bought_voice = voices::sold(*n).map(|v| v.0);
             }
@@ -556,6 +596,7 @@ impl App {
     fn sparks_erased(&mut self) {
         self.refuse_sparks(true);
         self.settings.sparks_erased = true;
+        self.settings.sparks_gift_seen = 0;
         self.settings.save();
         self.toast(tr("Ton compte Sparks est effacé."), false);
     }
@@ -568,14 +609,52 @@ impl App {
         self.sparks.state = None;
         self.sparks.asked.clear();
         self.sparks.erasing = false;
+        self.sparks.send = Draft::default();
+    }
+
+    /// Le nom de quelqu'un, d'après mes amis puis le serveur où je suis.
+    fn name_of(&self, identity: &str) -> String {
+        if identity.is_empty() {
+            return tr("un compte effacé").to_string();
+        }
+        if let Some(f) = (self.settings.friends.iter()).find(|f| f.identity == identity) {
+            return f.name.clone();
+        }
+        let mut here = self.view.iter().flat_map(|v| v.clients.values());
+        here.find(|c| c.identity == identity).map_or_else(
+            || format!("#{}", zogmate_proto::tag_of(identity)),
+            |c| c.nickname.clone(),
+        )
+    }
+
+    /// Les dons que je n'ai pas encore vus, à annoncer. Sur un nouvel appareil,
+    /// les plus vieux sont passés sous silence.
+    fn new_gifts(&mut self, received: &[Received]) -> Vec<(u32, String)> {
+        let last = received.last().map_or(0, |r| r.n);
+        let seen = self.settings.sparks_gift_seen;
+        if last == seen {
+            return vec![];
+        }
+        // Moins de dons qu'avant : le compte a été effacé, puis rouvert.
+        let seen = if last < seen { 0 } else { seen };
+        self.settings.sparks_gift_seen = last;
+        self.settings.save();
+        let recent = zogmate_registre::now().saturating_sub(7 * rules::DAY);
+        let new = received.iter().filter(|r| r.n > seen && r.at >= recent);
+        new.map(|r| (r.amount, tf!("cadeau de {}", self.name_of(&r.from))))
+            .collect()
+    }
+
+    /// Le pot d'une partie est à moi.
+    pub(super) fn toast_won(&mut self, pot: u32) {
+        self.toast_sparks(vec![(pot, tr("tu remportes la partie").into())]);
     }
 
     /// Annonce des gains. Ceux qui arrivent ensemble tiennent dans une seule bulle.
-    fn toast_gains(&mut self, gains: &[(Gain, u32)]) {
-        if gains.is_empty() {
+    fn toast_sparks(&mut self, new: Vec<(u32, String)>) {
+        if new.is_empty() {
             return;
         }
-        let new = gains.iter().map(|(gain, n)| (*n, reason(*gain)));
         let shown = self.toasts.iter().position(|t| !t.gains.is_empty());
         let mut toast = match shown {
             Some(at) => self.toasts.remove(at),
@@ -802,6 +881,10 @@ impl App {
         if now != on {
             self.refuse_sparks(!now);
         }
+        if let Some(state) = &state {
+            self.refresh_sparks();
+            self.ui_send(ui, state);
+        }
         if all {
             form::note(ui, tr("Tous les objets sont à toi, ceux à venir aussi."));
         }
@@ -855,9 +938,124 @@ impl App {
         if let Some(state) = state {
             self.ui_sponsor(ui, &state);
             self.ui_gift(ui, &state);
-            self.ui_sparks_message(ui);
+            if !self.sparks.send.spoke {
+                self.ui_sparks_message(ui);
+            }
         }
         self.ui_erase(ui);
+    }
+
+    /// La page est ouverte : mon solde se met à jour chaque minute, on a pu me
+    /// donner des Sparks.
+    fn refresh_sparks(&mut self) {
+        let old = |t: Instant| t.elapsed() >= BEAT;
+        if !self.sparks.busy && self.sparks.opened.is_none_or(old) {
+            self.sparks.opened = Some(Instant::now());
+            self.ask_sparks(Action::Open);
+        }
+        self.ctx.request_repaint_after(BEAT);
+    }
+
+    /// À qui je peux donner : mes amis, puis les autres personnes du serveur.
+    fn sparks_friends(&self) -> Vec<(String, String)> {
+        let friends = self.settings.friends.iter();
+        let friends = friends.map(|f| (f.identity.clone(), f.name.clone()));
+        let view = self.view.iter().filter(|_| self.trial.is_none());
+        let here = view.flat_map(|v| v.clients.values());
+        let here = here.map(|c| (c.identity.clone(), c.nickname.clone()));
+        let (mut friends, mut here): (Vec<_>, Vec<_>) = (friends.collect(), here.collect());
+        friends.sort_by_key(|(_, name)| name.to_lowercase());
+        here.sort_by_key(|(_, name)| name.to_lowercase());
+        let mut seen = HashSet::from([self.my_identity.clone(), String::new()]);
+        friends.extend(here);
+        friends.retain(|(identity, _)| seen.insert(identity.clone()));
+        friends
+    }
+
+    /// Donner mes Sparks, en deux clics : un don ne se reprend pas.
+    fn ui_send(&mut self, ui: &mut egui::Ui, state: &State) {
+        // Un registre d'avant les dons ne saurait pas quoi en faire.
+        let Some(sending) = &state.sending else {
+            return;
+        };
+        let people = self.sparks_friends();
+        let wait = sending.from.saturating_sub(zogmate_registre::now());
+        let ready = !self.sparks.busy;
+        let name = |to: &str| {
+            let found = people.iter().find(|(identity, _)| identity == to);
+            found.map(|(_, name)| name.as_str())
+        };
+        let mut confirmed = None;
+        let send = &mut self.sparks.send;
+        form::group(ui, tr("Envoyer des Sparks"), |ui| {
+            if wait > 0 {
+                let hint = tf!(
+                    "Possible une semaine après ton arrivée : encore {} j",
+                    wait.div_ceil(rules::DAY)
+                );
+                form::row(ui, tr("Bientôt"), &hint, 0.0, |_| {});
+                return;
+            }
+            if people.is_empty() {
+                let hint = tr("Ajoute un ami, ou rejoins un serveur.");
+                form::row(ui, tr("Personne à qui en envoyer"), hint, 0.0, |_| {});
+                return;
+            }
+            let amount = send.amount.parse::<u32>().unwrap_or(0);
+            if let (true, Some(who)) = (send.sure, name(&send.to)) {
+                let title = tf!("Envoyer {} Sparks à {} ?", amount, who);
+                let hint = tr("Tu ne pourras pas les reprendre.");
+                form::row(ui, &title, hint, 260.0, |ui| {
+                    if Btn::quiet(tr("Annuler")).small().show(ui) {
+                        send.sure = false;
+                    }
+                    if Btn::main(tr("Confirmer")).small().show(ui) {
+                        send.sure = false;
+                        confirmed = Some((send.to.clone(), amount));
+                    }
+                });
+                return;
+            }
+            let hint = tr("Tes amis et les personnes de ton serveur");
+            form::row(ui, tr("À qui"), hint, 260.0, |ui| {
+                let label = |identity: &str, name: &str| {
+                    format!("{name} #{}", zogmate_proto::tag_of(identity))
+                };
+                let chosen = name(&send.to).map(|name| label(&send.to, name));
+                egui::ComboBox::from_id_salt("don-sparks")
+                    .width(240.0)
+                    .selected_text(chosen.unwrap_or_else(|| tr("Choisir").to_string()))
+                    .show_ui(ui, |ui| {
+                        for (identity, name) in &people {
+                            let label = label(identity, name);
+                            ui.selectable_value(&mut send.to, identity.clone(), label);
+                        }
+                    });
+            });
+            let hint = if amount > state.balance {
+                tf!("Il t'en manque {}.", amount - state.balance)
+            } else {
+                tf!("Encore {} aujourd'hui au plus", sending.left)
+            };
+            form::row(ui, tr("Combien"), &hint, 260.0, |ui| {
+                let most = state.balance.min(sending.left);
+                let good = (1..=most).contains(&amount) && name(&send.to).is_some();
+                let button = Btn::main(tr("Envoyer")).enabled(good && ready);
+                send.sure = button.small().show(ui);
+                if ui
+                    .add(form::text(&mut send.amount, "50", 90.0).char_limit(6))
+                    .changed()
+                {
+                    send.amount.retain(|c| c.is_ascii_digit());
+                }
+            });
+        });
+        if self.sparks.send.spoke {
+            self.ui_sparks_message(ui);
+        }
+        if let Some((to, amount)) = confirmed {
+            self.click_sparks(Action::Send { to, amount });
+        }
     }
 
     /// Effacer mon compte, en deux clics. Possible aussi quand je les refuse.

@@ -4,28 +4,54 @@
 'use strict';
 
 // Un octet par famille, dans cet ordre ; zéro quand rien n'est choisi.
-const SLOTS = ['yeux', 'bouche', 'lunettes', 'tete', 'parure', 'outil', 'meches', 'matiere', 'barbe'];
+const SLOTS = ['yeux', 'bouche', 'lunettes', 'tete', 'parure', 'outil', 'meches', 'matiere', 'barbe', 'coupe'];
+// Puis la couleur de la barbe : rouge, vert et bleu, trois zéros sans choix.
+const BEARD_COLOR = SLOTS.length;
 // `skin` : une liste, ou la même en texte. Un objet inconnu ici ne se voit pas.
 function skinOf(skin) {
   const list = String(skin || '').split(',').map(Number);
-  return Object.fromEntries(SLOTS.map((slot, i) => [slot, list[i] > 0 && list[i] <= WARDROBE.niveaux[slot].length ? list[i] : 0]));
+  const worn = Object.fromEntries(SLOTS.map((slot, i) => [slot, list[i] > 0 && list[i] <= WARDROBE.niveaux[slot].length ? list[i] : 0]));
+  return Object.assign(worn, { poil: beardColor(list) });
+}
+// La couleur choisie pour la barbe, ou rien. Le noir pur ne voyage pas : il dirait
+// « sans choix ».
+function beardColor(list) {
+  const own = [0, 1, 2].map((i) => clamp(list[BEARD_COLOR + i] | 0, 0, 255));
+  return own.some(Boolean) ? '#' + own.map((n) => n.toString(16).padStart(2, '0')).join('') : '';
+}
+function withBeardColor(skin, color) {
+  const next = Array.from({ length: Math.max(skin.length, BEARD_COLOR + 3) }, (_, i) => skin[i] || 0);
+  next.splice(BEARD_COLOR, 3, ...(color ? channels(color === '#000000' ? '#010101' : color) : [0, 0, 0]));
+  while (next.length && !next[next.length - 1]) next.pop();
+  return next;
 }
 
 // Yeux : un nom, puis un œil de `FACES` par côté, ou le nom d'un dessin à part.
 const EYES = () => [
   ['Billes', E_ROUND], ['Rieurs', E_LAUGH], ['Malicieux', E_SLY], ['Doux', E_SHY], ['Écarquillés', E_WOW], ['Blasés', E_COOL], ['Rêveurs', E_DREAM], ['Grognons', E_GRUMPY], ["Clin d'œil", E_ROUND, E_LAUGH],
   ['Perles', 'pearl'], ['Cœurs', 'heart'], ['Étoiles', 'star'], ['Pétillants', 'sparkle'], ['Spirales', 'spiral'], ['Félins', 'cat'], ['Cils', 'lash'],
+  ['Cyclope', E_ROUND], ['Gourmands', E_BITE], ...WARDROBE.yeux.map(([name], i) => [name, i + 1]),
 ];
+const CYCLOPS = 17;
+// Un seul œil, au milieu : le visage Cyclope sans yeux choisis, ou ses yeux choisis.
+const oneEyed = (form) => (form.skin.yeux ? form.skin.yeux === CYCLOPS : FACES[form.face - 1].extra === 'one');
 // Bouches : demi-largeur, sourire, travers, ouverture au repos, et son détail.
 const MOUTHS = [
   ['Sourire', [36, 1, 0, 0]], ['Grand rire', [40, 0.9, 0, 0.55]], ['En coin', [34, 0.7, 1, 0]], ['Petite', [15, 0.9, 0, 0]], ['Oh !', [13, 0, 0, 0.5]], ['Blasée', [26, 0.1, 0.7, 0]], ['Langue tirée', [34, 0.9, 0, 0], 'tongue'], ['Crocs', [42, 0.8, 0, 0], 'fangs'], ['Boudeuse', [28, -0.8, 0, 0]],
   ['Minou', [30, 0.6, 0, 0], 'cat'], ['Lapin', [36, 0.9, 0, 0], 'rabbit'], ['Toutes dents', [45, 0.9, 0, 0.5], 'grin'], ['Rouge à lèvres', [30, 0.4, 0, 0], 'lips'],
+  ...WARDROBE.bouche.map(([name, base, extra], i) => [name, base, extra, i + 1]),
 ];
 const LOCK_NAMES = ['Une mèche', 'Deux mèches', 'Trois mèches', 'Quatre mèches', 'Cinq mèches'];
 // Un pack : une tenue entière, vendue moins cher que ses objets un par un.
 const PACKS = WARDROBE.packs.map(([name, skin]) => ({ name, skin: SLOTS.map((_, i) => skin[i] || 0) }));
 // Noms d'une famille, dans l'ordre des numéros.
 const slotNames = (slot) => ({ yeux: () => EYES().map((e) => e[0]), bouche: () => MOUTHS.map((m) => m[0]), meches: () => LOCK_NAMES }[slot] || (() => WARDROBE[slot].map((i) => i[0])))();
+
+// Une coupe remplace les mèches de la silhouette, et sa largeur.
+function withCut(form) {
+  const cut = WARDROBE.coupe[form.skin.coupe - 1];
+  if (cut) [, form.wide, form.locks, form.dips] = cut;
+}
 
 // Le même caractère de silhouette, avec le nombre de mèches voulu.
 function withLocks(locks, dips, n) {
@@ -87,8 +113,28 @@ function polyline(d) {
 const CUT = new Map();
 function layersOf(slot, n) {
   const id = slot + n;
-  if (!CUT.has(id)) CUT.set(id, WARDROBE[slot][n - 1][1].map(([flags, color, alpha, width, d]) => ({ flags, color, alpha, width, points: polyline(d) })));
+  if (!CUT.has(id)) CUT.set(id, WARDROBE[slot][n - 1].at(-1).map(([flags, color, alpha, width, d]) => ({ flags, color, alpha, width, points: polyline(d) })));
   return CUT.get(id);
+}
+
+// Un poil teint : plus sombre ou plus clair que la couleur choisie, comme il l'était
+// à côté de `base`, la première couche. Une couleur presque noire ne peut que
+// s'éclaircir, une presque blanche que s'assombrir.
+const lightness = (color) => { const [r, g, b] = channels(color); return (0.299 * r + 0.587 * g + 0.114 * b) / 255; };
+function hairInk(color, base, chosen) {
+  const own = lightness(chosen);
+  let by = lightness(color) - lightness(base);
+  if (own < 0.22) by = Math.abs(by); else if (own > 0.8) by = -0.5 * Math.abs(by);
+  return by < 0 ? blend(chosen, '#000000', -by * 1.4) : blend(chosen, '#ffffff', by);
+}
+// Ce qu'un œil ou une bouche dessinés à part ajoutent au visage. `put` place un point.
+function faceLayers(slot, n, add, keep, put) {
+  for (const l of layersOf(slot, n)) {
+    const has = (f) => l.flags.includes(f);
+    if (!keep(has)) continue;
+    const { points, alpha } = put(has, l.points);
+    add(l.color === TINTS.ink[0] ? 'ink' : [l.color, l.alpha * alpha], l.width, l.width && has('o') ? [...points, points[0]] : points);
+  }
 }
 
 // Les accessoires d'un instant. `when` : 'behind' (sous la flamme), 'under' (sous
@@ -96,7 +142,7 @@ function layersOf(slot, n) {
 // le visage), 'rigid' (posé sur la tête) ou rien (au sol).
 function skinParts(form, when, mood, { x = 0, aim = 0 } = {}, { t = 0, level: voice = 0, shout: cry = 0, shock = 0, lean = 0, pose = POSES.calm } = {}, back = false) {
   const { skin } = form, talking = mood === 'talking', shout = talking ? cry : 0, level = talking ? clamp(voice) : 0, on = clamp(t), out = [];
-  const one = !skin.yeux && FACES[form.face - 1].extra === 'one';
+  const one = oneEyed(form);
   // Une écharpe et un chapeau vont à la taille de chacun.
   const wide = form.wide * (1 + pose.sag * 0.4), wave = (speed, more = 0) => Math.sin(t * speed + form.phase + more);
   for (const slot of ['matiere', 'barbe', 'parure', 'lunettes', 'tete', 'outil']) {
@@ -127,7 +173,7 @@ function skinParts(form, when, mood, { x = 0, aim = 0 } = {}, { t = 0, level: vo
       dx = x * aim * 16; dy = pose.sag * 150 - aim * 18 - (slot === 'lunettes' ? 2 * level + 14 * shout : 4 * level + 12 * shout);
       if (slot === 'lunettes' && one && layers.some((l) => l.flags.includes('v'))) { layers = layers.filter((l) => l.flags.includes('v')).map((l) => ({ ...l, flags: l.flags.replace('m', '') })); dx += 62; size = 1.14; about = [138, 246]; }
     }
-    const c = Math.cos(angle) * size, s = Math.sin(angle) * size;
+    const c = Math.cos(angle) * size, s = Math.sin(angle) * size, hair = slot === 'barbe' && skin.poil && layers.find((l) => l.flags.includes('w'));
     for (const l of layers) {
       const has = (f) => l.flags.includes(f), time = early || (has('b') && !(back && has('k'))) ? 'behind' : has('u') || slot === 'matiere' ? 'under' : 'over';
       if (time !== when || has(back ? 'f' : 'q')) continue;
@@ -147,7 +193,7 @@ function skinParts(form, when, mood, { x = 0, aim = 0 } = {}, { t = 0, level: vo
         if (has('t')) [a, b] = [a * Math.cos(spin) - b * Math.sin(spin), (a * Math.sin(spin) + b * Math.cos(spin)) * 0.5];
         return [about[0] + a * c - b * s + dx, about[1] + a * s + b * c + dy];
       };
-      const add = (points) => out.push({ color: l.color, alpha, width: l.width, glow: has('l'), closed: !l.width || has('o'), turn: fixed ? (has('k') ? 'back' : '') : turn, points: points.map(put) });
+      const add = (points) => out.push({ color: hair && has('w') ? hairInk(l.color, hair.color, skin.poil) : l.color, alpha, width: l.width, glow: has('l'), closed: !l.width || has('o'), turn: fixed ? (has('k') ? 'back' : '') : turn, points: points.map(put) });
       add(l.points);
       if (has('m')) add(l.points.map(([a, b]) => [400 - a, b]));
     }

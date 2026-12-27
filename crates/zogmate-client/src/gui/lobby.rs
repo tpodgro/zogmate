@@ -128,7 +128,7 @@ const BOTTOM: f32 = 0.86;
 /// Cadence quand quelqu'un parle.
 const RHYTHM: Duration = Duration::from_millis(16);
 /// Personne ne parle : la bande respire, plus lentement.
-const REST: Duration = Duration::from_millis(33);
+pub const REST: Duration = Duration::from_millis(33);
 /// Derrière une autre fenêtre, un jeu par exemple, dix images par seconde.
 const BEHIND: Duration = Duration::from_millis(100);
 
@@ -453,6 +453,26 @@ struct Person {
     bubble: Option<(String, Instant)>,
 }
 
+impl Person {
+    /// Son dernier message, un instant au-dessus de la flamme. Vrai tant qu'il
+    /// se montre.
+    fn speech(&mut self, painter: &egui::Painter, area: Rect, foot: Pos2, size: f32) -> bool {
+        self.bubble
+            .take_if(|(_, at)| at.elapsed().as_secs_f32() > 4.5);
+        let Some((text, _)) = &self.bubble else {
+            return false;
+        };
+        let galley = painter.layout_no_wrap(text.clone(), egui::FontId::proportional(14.0), INK);
+        let half = galley.size().x / 2.0 + 12.0;
+        let x = within(foot.x, half + 8.0, area);
+        let y = (foot.y - size * 1.05 - 20.0).max(area.top() + 24.0);
+        let spot = Rect::from_center_size(pos2(x, y), vec2(half * 2.0, 30.0));
+        painter.rect_filled(spot, 15.0, Color32::from_rgb(0xf4, 0xf4, 0xf6));
+        painter.galley(spot.center() - galley.size() / 2.0, galley, INK);
+        true
+    }
+}
+
 /// Reconnaît un cri : une voix très forte, ou bien plus forte que d'habitude
 /// chez cette personne, car chacun a son micro et son volume.
 struct Cry {
@@ -573,6 +593,20 @@ pub struct Lobby {
     last: Option<Instant>,
 }
 
+/// Scène masquée : combien de flammes par rangée, et la place de chacune, pour
+/// qu'elles soient les plus grandes possible.
+fn grid(count: usize, room: egui::Vec2) -> (usize, egui::Vec2) {
+    let cell = |per: usize| {
+        let rows = count.max(1).div_ceil(per);
+        (room / vec2(per as f32, rows as f32)).min(vec2(200.0, 200.0))
+    };
+    let size = |per: usize| (cell(per).y - 56.0).min(cell(per).x * 0.78);
+    // À taille égale, le moins de rangées.
+    let best = (1..=count.max(1)).max_by(|a, b| size(*a).total_cmp(&size(*b)));
+    let per = best.unwrap_or(1);
+    (per, cell(per))
+}
+
 /// Approche une valeur de son but ; `rate` par seconde, quelle que soit la
 /// cadence des images.
 fn ease(v: &mut f32, to: f32, rate: f32, dt: f32) {
@@ -604,6 +638,104 @@ impl Lobby {
         if let Some(p) = self.people.get_mut(&who) {
             p.shock = 1.0;
         }
+    }
+
+    /// Qui est là, et avec quelle voix. Renvoie la force de toutes les voix.
+    fn gather(
+        &mut self,
+        v: &super::ServerView,
+        controls: &audio::Controls,
+        calm: bool,
+        seats: usize,
+        dt: f32,
+    ) -> f32 {
+        let mine = v.my_channel();
+        if self.channel != Some(mine) {
+            // Ceux d'avant s'éteignent à leur place, les autres s'allument.
+            self.heard = None;
+            self.fire = 0.35;
+            self.channel = Some(mine);
+        }
+
+        // Qui est là, et avec quelle voix.
+        let levels = controls.levels.lock().map(|l| l.clone());
+        let levels = levels.unwrap_or_default();
+        let mut here: Vec<_> = v.clients.values().filter(|c| c.channel == mine).collect();
+        here.sort_by_key(|c| c.id);
+        let ids: Vec<ClientId> = here.iter().map(|c| c.id).collect();
+        let before = (self.people.iter()).map(|(id, p)| (*id, (p.seat, p.gone)));
+        let places = seating(&before.collect(), &ids, v.me, seats);
+        for (id, p) in &mut self.people {
+            p.gone = true;
+            if let Some(&seat) = places.get(id) {
+                p.seat = seat;
+            }
+        }
+        let mut sum = 0.0;
+        for c in &here {
+            let is_me = c.id == v.me;
+            let shape = v.shapes.get(&c.identity).copied().unwrap_or(0);
+            let skin = v.skin(&c.identity);
+            let p = (self.people.entry(c.id)).or_insert_with(|| Person {
+                seat: places.get(&c.id).copied().unwrap_or(NOWHERE),
+                form: Form::new(&c.identity, shape).dressed(skin),
+                shape,
+                skin: skin.to_vec(),
+                gone: false,
+                life: if calm { 1.0 } else { 0.0 },
+                level: 0.0,
+                smooth: 0.0,
+                spoke: None,
+                near: 0.0,
+                pose: Pose::of(Mood::Calm),
+                gaze: egui::Vec2::ZERO,
+                aim: 0.0,
+                lean: 0.0,
+                blink: 2.0 + chance(c.id) * 4.0,
+                turn: if self.facing { 1.0 } else { 0.0 },
+                shock: 0.0,
+                cry: Cry::default(),
+                at: None,
+                name: String::new(),
+                color: ORANGE,
+                mood: Mood::Calm,
+                talking: false,
+                tone: None,
+                bubble: None,
+            });
+            p.gone = false;
+            if p.shape != shape || p.skin != skin {
+                p.shape = shape;
+                p.skin = skin.to_vec();
+                p.form = Form::new(&c.identity, shape).dressed(skin);
+            }
+            p.name.clone_from(&c.nickname);
+            p.color = look::badge_color(&c.nickname, v.look(&c.identity));
+            let voice = if !is_me {
+                levels.get(&c.id).copied()
+            } else if controls.transmitting.load(Ordering::Relaxed) && !c.muted {
+                let db = controls.input_level_db.load(Ordering::Relaxed);
+                Some(audio::level_of(db as f32))
+            } else {
+                None
+            };
+            // Une voix ouverte se voit toujours un peu.
+            let goal = voice.map_or(0.0, |l| 0.16 + 0.84 * l);
+            ease(
+                &mut p.level,
+                goal,
+                if voice.is_some() { 16.0 } else { 8.0 },
+                dt,
+            );
+            p.cry.hear(voice, dt);
+            if voice.is_some() {
+                p.spoke = Some(Instant::now());
+            }
+            p.mood = mood_of(c, v.away(c, voice.is_some()), voice.is_some());
+            p.talking = voice.is_some();
+            sum += p.level;
+        }
+        sum
     }
 
     /// Libère le décor quand le lobby n'est plus affiché depuis un moment.
@@ -1110,6 +1242,91 @@ fn paint_fire(
     }
 }
 
+/// Quelqu'un assis ailleurs qu'au lobby, à une table de jeu par exemple.
+pub struct Sitter<'a> {
+    pub form: &'a Form,
+    pub color: Color32,
+    pub mood: Mood,
+    /// Sa voix, de 0 à 1.
+    pub level: f32,
+    /// Ce qu'il regarde, et d'où vient la lumière la plus chaude.
+    pub looks: Pos2,
+    pub fire: Pos2,
+    /// De quoi le faire cligner des yeux à son rythme.
+    pub seed: u32,
+}
+
+impl Lobby {
+    /// Une flamme en volume, comme au coin du feu. `foot` : là où elle est assise.
+    pub fn sit(&self, p: &egui::Painter, who: &Sitter, foot: Pos2, size: f32, solid: bool) {
+        let calm = super::motion::calm();
+        let time = p.ctx().input(|i| i.time) as f32;
+        let t = if calm { 0.0 } else { time };
+        let middle = foot - vec2(0.0, size * 0.4);
+        let to = (who.looks - middle).normalized();
+        let rhythm = 3.0 + chance(who.seed) * 3.0;
+        let flame = Flame {
+            form: who.form,
+            now: Now {
+                t: t + chance(who.seed ^ 7) * 9.0,
+                level: if calm { 0.0 } else { who.level },
+                pose: Pose::of(who.mood),
+                life: 1.0,
+                lean: 0.0,
+                shock: 0.0,
+                shout: 0.0,
+            },
+            mood: who.mood,
+            color: flame::dimmed(who.color, who.mood),
+            gaze: Gaze {
+                x: to.x,
+                y: to.y,
+                aim: 0.0,
+                blink: !calm && (t + chance(who.seed) * 5.0) % rhythm < 0.15,
+            },
+            back: false,
+            spin: 0.0,
+            light: None,
+        };
+        let light = flame::Light {
+            sky: [1.12, 0.97, 0.90],
+            day: 0.55,
+            fire: (who.fire - middle).normalized(),
+            behind: who.fire.y > middle.y,
+            warm: 0.45,
+            own: 0.25 + 0.4 * who.level.min(1.0),
+        };
+        let pixel = 1.0 / p.ctx().pixels_per_point();
+        let mut mesh = Mesh::default();
+        shadow(&mut mesh, foot, vec2(0.50, 0.15) * size, 0.45);
+        if solid && !self.solids.broken() {
+            flame.behind(&mut mesh, foot, size, pixel);
+            p.add(std::mem::take(&mut mesh));
+            p.add(self.solids.flame(flame.volume(foot, size), light, 1.0));
+            flame.over(&mut mesh, foot, size, pixel);
+        } else {
+            let light = Some(light);
+            Flame { light, ..flame }.mesh(&mut mesh, foot, size, pixel);
+        }
+        p.add(mesh);
+    }
+}
+
+/// Un feu dans une cheminée. `unit` : une unité de la scène, à cet endroit.
+pub fn chimney(p: &egui::Painter, at: Pos2, unit: f32, fire: f32, t: f32) {
+    let mut mesh = Mesh::default();
+    let pixel = 1.0 / p.ctx().pixels_per_point();
+    paint_fire(&mut mesh, at, unit, fire, t, pixel, None);
+    p.add(mesh);
+}
+
+/// Une lueur ronde.
+pub fn halo(p: &egui::Painter, at: Pos2, size: egui::Vec2, color: Color32, strength: f32) {
+    let mut mesh = Mesh::default();
+    glow(&mut mesh, at, size, color, strength);
+    p.add(mesh);
+}
+
 /// Le petit feu d'un serveur : éteint, il ne reste que les bûches.
 pub fn hearth(ui: &egui::Ui, rect: Rect, fire: f32) {
     let unit = rect.width() / 100.0;
@@ -1277,6 +1494,10 @@ pub(super) fn place_names() -> Vec<&'static str> {
 impl App {
     /// La scène, sur toute la place disponible.
     pub(super) fn ui_lobby(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        if self.settings.scene_hidden {
+            self.ui_bare_lobby(ui, actions);
+            return;
+        }
         let (area, scenery) =
             ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
         tour::mark(ui.ctx(), Spot::Scene, area);
@@ -1347,95 +1568,11 @@ impl App {
             .last
             .map_or(0.0, |l| l.elapsed().as_secs_f32().min(0.1));
         lobby.last = Some(Instant::now());
-        if lobby.channel != Some(mine) {
-            // Ceux d'avant s'éteignent à leur place, les autres s'allument.
-            lobby.heard = None;
-            lobby.fire = 0.35;
-            lobby.channel = Some(mine);
-        }
-
-        // Qui est là, et avec quelle voix.
-        let levels = self.controls.levels.lock().map(|l| l.clone());
-        let levels = levels.unwrap_or_default();
         let whispering = self.controls.whispering.load(Ordering::Relaxed);
-        let mut here: Vec<_> = v.clients.values().filter(|c| c.channel == mine).collect();
-        here.sort_by_key(|c| c.id);
-        let ids: Vec<ClientId> = here.iter().map(|c| c.id).collect();
-        let before = (lobby.people.iter()).map(|(id, p)| (*id, (p.seat, p.gone)));
-        let seats = seating(&before.collect(), &ids, v.me, plan.seats.len());
-        for (id, p) in &mut lobby.people {
-            p.gone = true;
-            if let Some(&seat) = seats.get(id) {
-                p.seat = seat;
-            }
-        }
-        let mut sum = 0.0;
-        for c in &here {
-            let is_me = c.id == v.me;
-            let shape = v.shapes.get(&c.identity).copied().unwrap_or(0);
-            let skin = v.skin(&c.identity);
-            let p = (lobby.people.entry(c.id)).or_insert_with(|| Person {
-                seat: seats.get(&c.id).copied().unwrap_or(NOWHERE),
-                form: Form::new(&c.identity, shape).dressed(skin),
-                shape,
-                skin: skin.to_vec(),
-                gone: false,
-                life: if calm { 1.0 } else { 0.0 },
-                level: 0.0,
-                smooth: 0.0,
-                spoke: None,
-                near: 0.0,
-                pose: Pose::of(Mood::Calm),
-                gaze: egui::Vec2::ZERO,
-                aim: 0.0,
-                lean: 0.0,
-                blink: 2.0 + chance(c.id) * 4.0,
-                turn: if lobby.facing { 1.0 } else { 0.0 },
-                shock: 0.0,
-                cry: Cry::default(),
-                at: None,
-                name: String::new(),
-                color: ORANGE,
-                mood: Mood::Calm,
-                talking: false,
-                tone: None,
-                bubble: None,
-            });
-            p.gone = false;
-            if p.shape != shape || p.skin != skin {
-                p.shape = shape;
-                p.skin = skin.to_vec();
-                p.form = Form::new(&c.identity, shape).dressed(skin);
-            }
-            p.name.clone_from(&c.nickname);
-            p.color = look::badge_color(&c.nickname, v.look(&c.identity));
-            let voice = if !is_me {
-                levels.get(&c.id).copied()
-            } else if self.controls.transmitting.load(Ordering::Relaxed) && !c.muted {
-                let db = self.controls.input_level_db.load(Ordering::Relaxed);
-                Some(audio::level_of(db as f32))
-            } else {
-                None
-            };
-            // Une voix ouverte se voit toujours un peu.
-            let goal = voice.map_or(0.0, |l| 0.16 + 0.84 * l);
-            ease(
-                &mut p.level,
-                goal,
-                if voice.is_some() { 16.0 } else { 8.0 },
-                dt,
-            );
-            p.cry.hear(voice, dt);
-            if voice.is_some() {
-                p.spoke = Some(Instant::now());
-            }
-            p.mood = mood_of(c, v.away(c, voice.is_some()), voice.is_some());
-            p.talking = voice.is_some();
-            sum += p.level;
-        }
+        let sum = lobby.gather(v, &self.controls, calm, plan.seats.len(), dt);
 
         lobby.quiet = if sum > 0.1 { 0.0 } else { lobby.quiet + dt };
-        let want = if here.is_empty() {
+        let want = if lobby.people.values().all(|p| p.gone) {
             0.0
         } else if lobby.quiet > 5.0 {
             0.16
@@ -1566,7 +1703,7 @@ impl App {
                 pos2(area.left() + 24.0, head),
                 pos2(area.right() - 24.0, head + 110.0),
             );
-            self.ui_scene_buttons(ui, room);
+            self.ui_scene_buttons(ui, room, 150.0);
         } else if shape.is_some() {
             let foot = pos2(view.at(0.5, plan.bench(0.5)).x, floor);
             let screen = stand::place(area, foot, full, size, ratio);
@@ -1870,28 +2007,10 @@ impl App {
             name_plate(
                 &painter, area, foot, name, p.mood, p.talking, muzzled, p.smooth, t, show,
             );
-            if p.bubble
-                .as_ref()
-                .is_some_and(|(_, at)| at.elapsed().as_secs_f32() > 4.5)
-            {
-                p.bubble = None;
-            }
-            if let Some((text, _)) = &p.bubble {
-                moving = true;
-                let galley =
-                    painter.layout_no_wrap(text.clone(), egui::FontId::proportional(14.0), INK);
-                let half = galley.size().x / 2.0 + 12.0;
-                let x = foot
-                    .x
-                    .clamp(area.left() + half + 8.0, area.right() - half - 8.0);
-                let y = (foot.y - size * 1.05 - 20.0).max(area.top() + 24.0);
-                let spot = Rect::from_center_size(pos2(x, y), vec2(half * 2.0, 30.0));
-                painter.rect_filled(spot, 15.0, Color32::from_rgb(0xf4, 0xf4, 0xf6));
-                painter.galley(spot.center() - galley.size() / 2.0, galley, INK);
-            }
+            moving |= p.speech(&painter, area, foot, size);
         }
         if !self.whole {
-            self.ui_scene_button(ui, area, hour);
+            self.ui_scene_button(ui, area, Some(hour));
             self.ui_scene_corner(ui, area);
         }
         if !calm {
@@ -1900,12 +2019,162 @@ impl App {
         }
     }
 
-    /// L'heure et les réglages de la scène, en haut à droite.
-    fn ui_scene_button(&mut self, ui: &mut egui::Ui, area: Rect, hour: f32) {
-        let time = format!("{:02}:{:02}", hour as u32, (hour.fract() * 60.0) as u32);
+    /// La scène masquée : les flammes en grille, sur le fond de l'application.
+    fn ui_bare_lobby(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let (area, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
+        tour::mark(ui.ctx(), Spot::Scene, area);
+        // Les partages qu'on me propose, en haut au milieu.
+        let room = Rect::from_center_size(
+            pos2(area.center().x, area.top() + 50.0),
+            vec2(260.0f32.min(area.width() - 200.0).max(120.0), 72.0),
+        );
+        let offers = self.ui_scene_buttons(ui, room, room.width());
+        let Some(v) = &self.view else { return };
+        let ctx = ui.ctx().clone();
+        let painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
+        let calm = self.settings.calm;
+        let t = ui.input(|i| i.time) as f32;
+        let lobby = &mut self.lobby;
+        // Le décor ne sert plus : sa mémoire est rendue.
+        (lobby.scene, lobby.before, lobby.coming) = (None, None, None);
+        let dt = lobby
+            .last
+            .map_or(0.0, |l| l.elapsed().as_secs_f32().min(0.1));
+        lobby.last = Some(Instant::now());
+        let sum = lobby.gather(v, &self.controls, calm, plan(1).seats.len(), dt);
+        lobby.people.retain(|_, p| !p.gone);
+
+        let mut order: Vec<ClientId> = lobby.people.keys().copied().collect();
+        order.sort_by_cached_key(|id| (*id == v.me, lobby.people[id].name.to_lowercase(), *id));
+        let head = 58.0 + (offers as f32 - 1.0).max(0.0) * 40.0;
+        let foot = if self.whole { 110.0 } else { 58.0 };
+        let mut inner = area.shrink2(vec2(14.0, 0.0));
+        inner.min.y += head;
+        inner.max.y = (inner.max.y - foot).max(inner.min.y + 60.0);
+        let (per, cell) = grid(order.len(), inner.size());
+        let rows = order.len().div_ceil(per);
+        let size = (cell.y - 56.0).min(cell.x * 0.78).max(20.0);
+        let pixel = 1.0 / ctx.pixels_per_point();
+        let whispering = self.controls.whispering.load(Ordering::Relaxed);
+        let friends: HashSet<String> =
+            HashSet::from_iter((self.settings.friends.iter()).map(|f| f.identity.clone()));
+        let count = order.len();
+        let mut names = Vec::new();
+        for (i, id) in order.into_iter().enumerate() {
+            let (Some(p), Some(c)) = (lobby.people.get_mut(&id), v.clients.get(&id)) else {
+                continue;
+            };
+            let is_me = id == v.me;
+            let (row, column) = (i / per, i % per);
+            // La dernière rangée, plus courte, reste au milieu.
+            let in_row = per.min(count - row * per) as f32;
+            let x = inner.center().x + (column as f32 - (in_row - 1.0) / 2.0) * cell.x;
+            let y = inner.center().y + (row as f32 + 0.5 - rows as f32 / 2.0) * cell.y;
+            let spot = Rect::from_center_size(pos2(x, y), cell);
+            let foot = pos2(x, spot.bottom() - 38.0);
+
+            p.life = 1.0;
+            // De retour dans la scène, chacun reprend sa place d'un coup.
+            p.at = None;
+            let rate = if p.level > p.smooth { 14.0 } else { 6.0 };
+            ease(&mut p.smooth, p.level, rate, dt);
+            let volume = if is_me {
+                1.0
+            } else {
+                self.controls.user_volume(id)
+            };
+            let goal = Pose::of(p.mood).lowered((1.0 - volume).max(0.0) * 0.6);
+            p.pose = p.pose.toward(goal, 1.0 - (-dt * 5.0).exp());
+            p.shock = (p.shock - dt * 1.5).max(0.0);
+
+            let body = Rect::from_center_size(
+                foot - vec2(0.0, size * 0.42),
+                vec2(size * 0.78, size * 0.95),
+            );
+            let sense = if is_me {
+                egui::Sense::hover()
+            } else {
+                egui::Sense::click()
+            };
+            let r = ui.interact(body, ui.id().with(("flamme", id)), sense);
+            let mut color = flame::dimmed(p.color, p.mood);
+            if r.hovered() && !is_me {
+                color = mix(color, Color32::WHITE, 0.12);
+            }
+            if whispering && !is_me {
+                color = color.gamma_multiply(0.75);
+            }
+            let flame = Flame {
+                form: &p.form,
+                now: Now {
+                    t: if calm { 0.0 } else { t + 1.0 },
+                    level: if calm { 0.0 } else { p.smooth },
+                    pose: p.pose,
+                    life: 1.0,
+                    lean: 0.0,
+                    shock: p.shock.powf(1.6),
+                    shout: if calm { 0.0 } else { p.cry.now },
+                },
+                mood: p.mood,
+                color,
+                gaze: Gaze::default(),
+                back: false,
+                spin: 0.0,
+                light: None,
+            };
+            let mut mesh = Mesh::default();
+            flame.mesh(&mut mesh, foot, size, pixel);
+            painter.add(mesh);
+            names.push((id, spot, foot));
+            if is_me {
+                continue;
+            }
+            tour::mark(&ctx, Spot::Someone, body);
+            r.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &c.nickname)
+            });
+            let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+            if r.double_clicked() {
+                actions.push(Action::OpenDm(id));
+            } else if r.clicked() {
+                actions.push(Action::Card(profile::Card {
+                    identity: c.identity.clone(),
+                    name: c.nickname.clone(),
+                    anchor: body,
+                }));
+            }
+            user_menu(&r, v, c, &self.controls, &friends, actions);
+        }
+        // Noms et bulles, jamais cachés par une flamme qui s'emballe.
+        for (id, spot, foot) in names {
+            let Some(p) = lobby.people.get_mut(&id) else {
+                continue;
+            };
+            let name = if id == v.me { tr("Toi") } else { &p.name };
+            let muzzled = v.muzzled.contains(&id);
+            name_plate(
+                &painter, spot, foot, name, p.mood, p.talking, muzzled, p.smooth, t, 1.0,
+            );
+            p.speech(&painter, area, foot, size);
+        }
+        if !self.whole {
+            self.ui_scene_button(ui, area, None);
+            self.ui_scene_corner(ui, area);
+        }
+        if !calm {
+            animate(&ctx, if sum > 0.02 { RHYTHM } else { REST });
+        }
+    }
+
+    /// L'heure et les réglages de la scène, en haut à droite. Sans scène, il n'y
+    /// a pas d'heure à montrer.
+    fn ui_scene_button(&mut self, ui: &mut egui::Ui, area: Rect, hour: Option<f32>) {
+        let time = hour.map_or(String::new(), |hour| {
+            format!("{:02}:{:02}", hour as u32, (hour.fract() * 60.0) as u32)
+        });
         let painter = ui.painter().clone();
         let time = painter.layout_no_wrap(time, bold_font(14.0), Color32::WHITE);
-        let size = vec2(time.size().x + 78.0, 36.0);
+        let size = vec2(hour.map_or(40.0, |_| time.size().x + 78.0), 36.0);
         let min = pos2(area.right() - size.x - 14.0, area.top() + 14.0);
         let spot = Rect::from_min_size(min, size);
         let r = ui.interact(spot, ui.id().with("lieu"), egui::Sense::click());
@@ -1920,13 +2189,15 @@ impl App {
         };
         painter.rect_filled(spot, 18.0, fill);
         let y = spot.center().y;
-        let glyph = if darkness(hour) > 0.5 {
-            icons::MOON
-        } else {
-            icons::SUN
-        };
         let dim = Color32::from_rgb(0xc5, 0xc7, 0xcf);
-        icons::paint(&painter, glyph, pos2(spot.left() + 18.0, y), 17.0, dim);
+        if let Some(hour) = hour {
+            let glyph = if darkness(hour) > 0.5 {
+                icons::MOON
+            } else {
+                icons::SUN
+            };
+            icons::paint(&painter, glyph, pos2(spot.left() + 18.0, y), 17.0, dim);
+        }
         let at = pos2(spot.left() + 32.0, y - time.size().y / 2.0);
         painter.galley(at, time, Color32::WHITE);
         let ink = match (open, hot) {
@@ -1961,8 +2232,16 @@ impl App {
             .show(ui, |ui| {
                 ui.label(theme::bold(tr("Réglages de la scène"), 17.0));
                 ui.add_space(8.0);
-                ui.label(theme::title(tr("Lumière")));
                 let s = &mut self.settings;
+                let hint = tr("Seulement chez toi : les flammes restent, sur un fond uni");
+                saved |= form::toggle(ui, &mut s.scene_hidden, tr("Masquer la scène"), hint);
+                if s.scene_hidden {
+                    // Sans décor, ni la lumière, ni le lieu, ni la 3D ne se voient.
+                    saved |= form::toggle(ui, &mut s.calm, tr("Réduire les animations"), "");
+                    return;
+                }
+                ui.add_space(12.0);
+                ui.label(theme::title(tr("Lumière")));
                 let lights = [(0, tr("Ton heure")), (1, tr("Jour")), (2, tr("Nuit"))];
                 saved |= form::segments(ui, &mut s.lobby_light, &lights);
                 ui.add_space(12.0);
@@ -2206,10 +2485,7 @@ fn name_plate(
     job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(16.0));
     let galley = painter.layout_job(job);
     let half = (galley.size().x + 2.0 * pad + extra) / 2.0;
-    let x = foot.x.clamp(
-        area.left() + half + gap,
-        (area.right() - half - gap).max(area.left() + half + gap),
-    );
+    let x = within(foot.x, half + gap, area);
     let y = (foot.y + 22.0).min(area.bottom() - 18.0);
     let plate = Rect::from_center_size(pos2(x, y), vec2(half * 2.0, 26.0));
     painter.rect_filled(plate, 13.0, INK.gamma_multiply(0.92 * show));
@@ -2250,9 +2526,24 @@ fn name_plate(
     }
 }
 
+/// Milieu d'une étiquette posée en `x` sans sortir de `area`. `half` : la moitié de
+/// sa largeur, marge comprise. Trop large pour la place, elle part du bord gauche.
+fn within(x: f32, half: f32, area: Rect) -> f32 {
+    let least = area.left() + half;
+    x.clamp(least, (area.right() - half).max(least))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_label_wider_than_the_scene_still_has_a_place() {
+        let area = Rect::from_min_size(pos2(100.0, 0.0), vec2(300.0, 200.0));
+        assert_eq!(within(120.0, 50.0, area), 150.0);
+        assert_eq!(within(390.0, 50.0, area), 350.0);
+        assert_eq!(within(250.0, 210.0, area), 310.0);
+    }
 
     /// Chaque lieu a ses places et s'ouvre à toute heure.
     #[test]
@@ -2279,6 +2570,23 @@ mod tests {
         let mut cry = Cry::default();
         assert!(hear(&mut cry, 0.3, 20.0) < 0.05);
         assert!(hear(&mut cry, 0.68, 0.8) > 0.6);
+    }
+
+    #[test]
+    fn bare_flames_fit_the_room() {
+        for room in [vec2(1400.0, 700.0), vec2(320.0, 600.0), vec2(700.0, 200.0)] {
+            for count in 1..=40 {
+                let (per, cell) = grid(count, room);
+                let rows = count.div_ceil(per);
+                assert!(per as f32 * cell.x <= room.x + 0.5, "{count} dans {room:?}");
+                assert!(
+                    rows as f32 * cell.y <= room.y + 0.5,
+                    "{count} dans {room:?}"
+                );
+            }
+        }
+        // Peu de monde dans une grande fenêtre : une seule rangée.
+        assert_eq!(grid(5, vec2(1400.0, 700.0)).0, 5);
     }
 
     #[test]

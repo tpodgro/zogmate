@@ -173,7 +173,7 @@ impl Fill {
         }
         let (long, deep) = self.way.size(self.rect);
         let step = pitch(long, deep);
-        let lick = (deep * 0.75).clamp(6.0, 34.0) * (PI * k).sin().powf(0.7);
+        let lick = (deep * 0.4).clamp(3.0, 14.0) * (PI * k).sin().powf(0.7);
         // Ce qui est loin du départ prend plus tard.
         let spread = 0.45 * (long / 90.0).min(1.0);
         strip(painter, self.rect, self.way, color, |s| {
@@ -201,7 +201,8 @@ fn seed_of(id: Id) -> f32 {
     (id.value() % 97) as f32
 }
 
-/// Une mèche du contour d'un bouton, et la bosse d'où elle sort.
+/// Une mèche du contour d'un bouton, et la bosse d'où elle sort. Elles restent basses :
+/// un frémissement du bord, pas un brasier.
 struct Lock {
     /// Sa place par rapport à la souris.
     place: f32,
@@ -217,29 +218,29 @@ struct Lock {
 const LOCKS: [Lock; 3] = [
     Lock {
         place: 0.0,
-        tall: 12.0,
+        tall: 5.0,
+        left: 20.0,
+        right: 15.0,
+        curl: 2.2,
+        hill: 2.0,
+        wide: 30.0,
+    },
+    Lock {
+        place: 32.0,
+        tall: 1.5,
+        left: 15.0,
+        right: 13.0,
+        curl: 0.5,
+        hill: 0.8,
+        wide: 18.0,
+    },
+    Lock {
+        place: -36.0,
+        tall: 1.0,
         left: 17.0,
-        right: 12.0,
-        curl: 7.0,
-        hill: 8.0,
-        wide: 28.0,
-    },
-    Lock {
-        place: 36.0,
-        tall: 5.6,
-        left: 12.0,
-        right: 10.0,
-        curl: 4.0,
-        hill: 4.0,
-        wide: 17.0,
-    },
-    Lock {
-        place: -40.0,
-        tall: 3.4,
-        left: 14.0,
-        right: 10.0,
-        curl: 2.5,
-        hill: 3.2,
+        right: 14.0,
+        curl: 0.3,
+        hill: 0.6,
         wide: 20.0,
     },
 ];
@@ -306,7 +307,7 @@ pub fn under(
         return k;
     }
     let flare = motion::since(ui.ctx(), flare, FLARE).map_or(0.0, |q| (PI * q).sin());
-    let grown = k * k * (3.0 - 2.0 * k) + 0.25 * (PI * k).sin() + 0.4 * flare;
+    let grown = k * k * (3.0 - 2.0 * k) + 0.1 * (PI * k).sin() + 0.35 * flare;
     let (long, deep) = (rect.width(), rect.height());
     let radius = radius.min(long.min(deep) / 2.0);
 
@@ -340,7 +341,7 @@ pub fn under(
         let q = (s.min(long - s) / (radius * 0.75).max(1.0)).clamp(0.0, 1.0);
         let side = q * q * (3.0 - 2.0 * q) * grown;
         let (up, bend) = lifted(s, heat, u, t);
-        let wave = 1.2 * u * (1.0 + (s / 19.0 + t * 2.4).sin());
+        let wave = 0.4 * u * (1.0 + (s / 19.0 + t * 2.4).sin());
         Column {
             low,
             high: deep - low + (up + wave) * side,
@@ -389,7 +390,7 @@ pub fn slider(ui: &mut egui::Ui, slider: egui::Slider<'_>) -> Response {
         found
     });
     if let Some((center, radius)) = handle {
-        let tip = vec2(-lean * 9.0, -9.0) * held;
+        let tip = vec2(-lean * 6.0, -6.0) * held;
         drop(
             ui.painter(),
             center,
@@ -413,7 +414,7 @@ pub fn chosen(
     let (at, from, k) = motion::sliding(ui, id, key, to);
     let body = Shape::rect_filled(at, radius, color);
     let gone = to.center() - from.center();
-    let lick = (gone.length() * 0.6).min(26.0) * (1.0 - k).powf(0.8) * (k * 7.0).min(1.0);
+    let lick = (gone.length() * 0.3).min(11.0) * (1.0 - k).powf(0.8) * (k * 7.0).min(1.0);
     if k >= 1.0 || lick < 0.5 {
         ui.painter().set(back, body);
         return;
@@ -663,7 +664,7 @@ pub fn bar(ui: &mut egui::Ui, id: impl std::hash::Hash, part: f32, height: f32) 
         false => ui.ctx().animate_value_with_time(id, part, motion::NORMAL),
     };
     let moving = shown > 0.0 && shown < 1.0 && !motion::calm();
-    let lick = if moving { 8.0 } else { 0.0 };
+    let lick = if moving { 5.0 } else { 0.0 };
     let wide = (rect.width() * shown).max(height.min(rect.width() * shown * 8.0));
     let t = shown * 40.0;
     let fill = strip(ui.painter(), rect, Way::Right, theme::ORANGE, |s| {

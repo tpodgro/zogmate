@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use zogmate_proto::sparks::Ticket;
 
 const MAX_HEAD: usize = 8 * 1024;
 const MAX_BODY: usize = 16 * 1024;
@@ -31,6 +32,9 @@ const OPENED_PER_DAY: u32 = 20;
 pub struct Answer {
     pub state: State,
     pub receipt: Receipt,
+    /// Preuve de la mise que je viens de déposer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<Receipt>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -195,10 +199,24 @@ impl Service {
             }
             *opened += 1;
         }
+        let ticket = match &checked.action {
+            Action::Stake { table, amount } => Some(Ticket {
+                table: table.clone(),
+                identity: id.clone(),
+                amount: *amount,
+            }),
+            _ => None,
+        };
         match ledger.act(&id, checked.action, now) {
             Ok(state) => {
                 let receipt = self.seal.receipt(&ledger.unlocked(&id));
-                (200, json!(Answer { state, receipt }))
+                let ticket = ticket.map(|t| self.seal.ticket(&t));
+                let answer = Answer {
+                    state,
+                    receipt,
+                    ticket,
+                };
+                (200, json!(answer))
             }
             Err(refusal) => refused(refusal),
         }

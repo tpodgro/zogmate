@@ -65,27 +65,42 @@ pour compter tes Sparks (voir plus bas) et faire ce que tu lui demandes :
   plus. La personne qui héberge le serveur peut changer ces durées.
 - **Messages privés** : ils disparaissent quand tu fermes Zogmate, sauf si vous
   choisissez tous les deux de les sauvegarder (1 jour, 7 jours, 30 jours ou 1 an).
-  La durée la plus courte s'applique. Chacun garde alors sa copie, non chiffrée,
-  sur son ordinateur ou dans son navigateur. Le serveur transmet ce choix sans le
+  La durée la plus courte s'applique. Chacun garde alors sa copie, chiffrée,
+  sur son ordinateur ou dans son navigateur. Les images y sont aussi ; quand leur
+  message a plus de 30 jours, il n'en reste qu'une version réduite. Sous Windows,
+  la clé est protégée par ta session : ces copies ne se lisent pas depuis un autre
+  compte ou un autre ordinateur, mais un programme lancé dans ta session le
+  pourrait. Les autres fichiers (vidéos, sons, documents) ne sont pas repris : ceux
+  que tu ouvres restent, non chiffrés, dans le cache de l'application. Une image
+  gardée que tu ouvres avec un autre programme y est copiée en clair jusqu'au
+  prochain lancement. Le serveur transmet ce choix sans le
   retenir. Si l'un de vous arrête, les copies sont effacées des deux côtés, dès que
   l'autre est connecté. Un message éphémère n'est jamais sauvegardé.
+- **Jeux** : le serveur tient la partie en mémoire (dessins, propositions, cartes,
+  scores) et l'oublie quand elle se ferme. Rien n'en est enregistré.
 - **Sparks** (tu peux les refuser dans Réglages, Sparks) : pour les compter,
   l'application envoie au registre de Zogmate, dès
   que l'accueil est terminé, ta clé publique d'identité, une
   nouvelle par minute passée en vocal à plusieurs (avec une empreinte du salon, qui
   change chaque jour et ne donne pas son nom), le fait que ton écran partagé soit
   regardé, tes premières fois (rejoindre un serveur, ajouter un ami, etc.), tes
-  parrainages, tes codes et tes achats. Jamais tes messages, ta voix, ton pseudo
-  ni l'adresse des serveurs. Le registre voit ton adresse IP pendant la demande et
+  parrainages, tes codes, tes achats, et les Sparks que tu envoies (à qui et combien).
+  Jamais tes messages, ta voix, ton pseudo ni l'adresse des serveurs. Le registre voit ton adresse IP pendant la demande et
   ne l'enregistre pas. La liste des objets que tu as débloqués, signée, est
   transmise aux serveurs où tu te connectes, qui la montrent à leurs membres.
+  Si tu mises des Sparks au poker, le registre reçoit aussi le numéro de la partie,
+  tiré au hasard, ta mise, et si tu as gagné ou perdu : il sait donc quels comptes
+  ont misé dans la même partie. Il ne reçoit ni les cartes, ni le nom du serveur.
   L'administrateur du registre peut retrouver un compte par son tag ou son code de
   parrainage, voir son solde, ses objets et les codes cadeaux utilisés, et les
-  corriger. Il ne voit ni ton pseudo, ni quand ou avec qui tu parles.
+  corriger. Il ne voit ni ton pseudo, ni quand ou avec qui tu parles. Le journal du
+  registre garde les dons, avec l'identité des deux personnes. Celle qui reçoit voit
+  de qui vient le don.
   Refuser les Sparks arrête les envois et garde tes objets. Au même endroit, tu peux
   effacer ton compte Sparks : le registre retire aussitôt ton identité, ton solde,
-  tes objets, tes parrainages et tes codes. Il reste dans ses sauvegardes, gardées
-  trente jours. Si l'administrateur a corrigé ton compte, ton tag reste dans son
+  tes objets, tes parrainages et tes codes. Un don reste compté chez l'autre personne,
+  sans ton identité. Ton compte reste dans les sauvegardes du registre, gardées trente
+  jours. Si l'administrateur a corrigé ton compte, ton tag reste dans son
   journal. Les serveurs oublient tes objets à ta prochaine connexion.
 - **Signaler un problème** : l'application tient un petit journal technique
   (`zogmate.log`, à côté de tes réglages) et la page web en garde un en mémoire. Le

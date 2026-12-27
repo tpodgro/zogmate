@@ -431,7 +431,9 @@ impl<'a> Btn<'a> {
         let pad = if small { 16.0 } else { 22.0 };
         let mut width = text.size().x + lead + 2.0 * pad;
         if self.wide {
-            width = width.max(ui.available_width());
+            // À l'étroit, les marges cèdent avant que le bouton déborde.
+            let least = text.size().x + lead + 16.0;
+            width = least.max(ui.available_width());
         }
         let sense = if self.enabled && ui.is_enabled() {
             egui::Sense::click()

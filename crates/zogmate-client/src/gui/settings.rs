@@ -174,6 +174,11 @@ pub struct Settings {
     pub sounds: bool,
     pub sound_volume: f32,
     pub sound_presence: bool,
+    /// Entendre aussi qui se connecte au serveur ou le quitte, dans les autres
+    /// canaux.
+    pub sound_server: bool,
+    /// Les arrivées et les départs passent outre `quiet_live` et `quiet_full`.
+    pub presence_kept: bool,
     /// Une voix annonce les évènements, comme sur TeamSpeak.
     pub sound_voice: bool,
     /// Laquelle (vide : celle qui va avec la langue).
@@ -261,6 +266,8 @@ pub struct Settings {
     pub lobby_place: u8,
     /// Lumière du lobby : 0 mon heure, 1 le jour, 2 la nuit.
     pub lobby_light: u8,
+    /// Masquer la scène du lobby : les flammes sur un fond uni.
+    pub scene_hidden: bool,
     /// Réduire les animations.
     pub calm: bool,
     /// Ma silhouette (0 = celle de mon identité).
@@ -275,6 +282,8 @@ pub struct Settings {
     pub sparks_erased: bool,
     /// Dernier reçu du registre : ce que j'ai débloqué, signé.
     pub sparks_receipt: Option<zogmate_registre::signed::Receipt>,
+    /// Numéro du dernier don reçu qui m'a été annoncé.
+    pub sparks_gift_seen: u32,
     /// Mon compte a été sauvegardé dans un fichier.
     pub backed_up: bool,
     /// Personnes dont je bloque les pokes ou les chuchotements, par identité.
@@ -349,6 +358,8 @@ impl Default for Settings {
             sounds: true,
             sound_volume: 0.8,
             sound_presence: true,
+            sound_server: true,
+            presence_kept: true,
             sound_voice: false,
             sound_speaker: String::new(),
             quiet_deaf: true,
@@ -383,6 +394,7 @@ impl Default for Settings {
             side_tab: 0,
             lobby_place: 0,
             lobby_light: 0,
+            scene_hidden: false,
             calm: false,
             shape: 0,
             skin: Vec::new(),
@@ -390,6 +402,7 @@ impl Default for Settings {
             sparks_off: false,
             sparks_erased: false,
             sparks_receipt: None,
+            sparks_gift_seen: 0,
             backed_up: false,
             stage_place: Default::default(),
             screen_size: super::stand::SIZE,

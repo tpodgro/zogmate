@@ -2,9 +2,13 @@
 //!
 //! Rien n'est gardé tant que les deux personnes ne l'ont pas choisi, et la
 //! durée la plus courte l'emporte. Le serveur transmet ce choix et n'en retient
-//! rien : chacun garde sa propre copie, un fichier par conversation.
+//! rien : chacun garde sa propre copie, un fichier par conversation, dans un
+//! coffre chiffré (voir `vault.rs`). Leurs images y entrent aussi ; passé un
+//! mois, il n'en reste qu'une version réduite, de quoi savoir de quoi on parlait.
 
+use super::pictures::Source;
 use super::theme::{self, pal};
+use super::vault::Vault;
 use super::*;
 use i18n::tr;
 use serde::{Deserialize, Serialize};
@@ -16,6 +20,11 @@ const CHOICES: [u16; 5] = [0, 1, 7, 30, 365];
 /// Messages gardés par conversation : au-delà, les plus anciens partent.
 pub const MAX_SAVED: usize = 2000;
 const DAY: u64 = 86_400;
+/// Au-delà, une image est réduite. C'est aussi le temps que le serveur garde
+/// d'ordinaire l'originale.
+const WHOLE_DAYS: u16 = 30;
+/// Entre deux passages sur les vieilles images.
+const TEND_EVERY: Duration = Duration::from_secs(6 * 3600);
 /// Identifiants des conversations gardées dont l'interlocuteur est absent :
 /// loin de ceux que le serveur distribue, et de ceux de `resume`.
 const ABSENT: ClientId = 0xE000_0000;
@@ -63,17 +72,26 @@ impl Record {
         time + u64::from(days) * DAY <= now
     }
 
-    /// Retire ce qui a fait son temps ; rend les messages retirés.
-    fn expire(&mut self, now: u64) -> Vec<u64> {
-        let days = self.days();
+    /// Retire des messages, avec leurs images ; rend ceux qui sont partis.
+    fn cut(&mut self, vault: &Vault, leaves: impl Fn(&Saved) -> bool) -> Vec<u64> {
         let mut gone = Vec::new();
         self.lines.retain(|l| {
-            let late = Self::late(l.time, days, now);
-            if late {
+            let leaves = leaves(l);
+            if leaves {
                 gone.push(l.id);
+                if let Some(f) = &l.file {
+                    vault.drop_image(&f.id);
+                }
             }
-            !late
+            !leaves
         });
+        gone
+    }
+
+    /// Retire ce qui a fait son temps ; rend les messages retirés.
+    fn expire(&mut self, vault: &Vault, now: u64) -> Vec<u64> {
+        let days = self.days();
+        let gone = self.cut(vault, |l| Self::late(l.time, days, now));
         // Chez l'autre aussi, ces messages ont disparu d'eux-mêmes.
         self.forget
             .retain(|(_, time)| !Self::late(*time, zogmate_proto::MAX_KEEP_DAYS, now));
@@ -90,37 +108,82 @@ impl Record {
     fn path(&self, dir: &Path) -> PathBuf {
         let key = format!("{}\n{}", self.tag, self.identity);
         dir.join(format!(
-            "{}.json",
+            "{}.zog",
             zogmate_proto::identity_of(key.as_bytes())
         ))
     }
 
-    /// Écrit la conversation d'un coup : une coupure ne laisse pas de moitié.
-    fn write(&self, dir: &Path) {
-        let path = self.path(dir);
-        let done = std::fs::create_dir_all(dir)
-            .and_then(|()| Ok(serde_json::to_vec(self)?))
-            .and_then(|bytes| {
-                let part = path.with_extension("part");
-                std::fs::write(&part, bytes)?;
-                std::fs::rename(part, &path)
-            });
-        if let Err(e) = done {
+    /// Écrit la conversation dans le coffre. Faux si elle n'a pas pu l'être.
+    fn write(&self, vault: &Vault) -> bool {
+        let done = serde_json::to_vec(self)
+            .map_err(Into::into)
+            .and_then(|bytes| vault.write(&self.path(vault.dir()), &bytes));
+        if let Err(e) = &done {
             tracing::error!("messages privés non enregistrés : {e}");
+        }
+        done.is_ok()
+    }
+
+    /// Images de cette conversation, avec la date de leur message.
+    fn images(&self) -> impl Iterator<Item = (&FileInfo, u64)> {
+        let files = self
+            .lines
+            .iter()
+            .filter_map(|l| Some((l.file.as_ref()?, l.time)));
+        files.filter(|(f, _)| f.is_image())
+    }
+}
+
+/// Les fichiers de conversation de ce dossier qui portent cette extension.
+fn files(dir: &Path, ext: &str) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    entries
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == ext))
+        .collect()
+}
+
+/// Les conversations gardées. `None` à la place d'une fiche illisible.
+fn read_all(vault: &Vault) -> Vec<Option<Record>> {
+    files(vault.dir(), "zog")
+        .into_iter()
+        .map(|p| serde_json::from_slice(&vault.read(&p).ok()?).ok())
+        .collect()
+}
+
+/// Jusqu'à la 0.28, les conversations étaient écrites en clair : elles entrent
+/// dans le coffre.
+fn take_in(vault: &Vault) {
+    for path in files(vault.dir(), "json") {
+        let bytes = std::fs::read(&path).unwrap_or_default();
+        let Ok(r) = serde_json::from_slice::<Record>(&bytes) else {
+            continue;
+        };
+        if r.path(vault.dir()).exists() || r.write(vault) {
+            let _ = std::fs::remove_file(path);
         }
     }
 }
 
-fn read_all(dir: &Path) -> Vec<Record> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
+/// Réduit les images dont le message a plus d'un mois.
+fn shrink_old(vault: &Vault, now: u64) {
+    for r in read_all(vault).into_iter().flatten() {
+        for (f, time) in r.images() {
+            if Record::late(time, WHOLE_DAYS, now) {
+                vault.reduce(&f.id);
+            }
+        }
+    }
+}
+
+/// Extension d'une image réduite : ce n'est plus celle de son nom.
+pub fn reduced_ext(source: &Source) -> Option<&'static str> {
+    let Source::Sealed(vault, id) = source else {
+        return None;
     };
-    entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "json"))
-        .filter_map(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok())
-        .collect()
+    vault.head(id).filter(|h| h.reduced)?;
+    let png = vault.image(id).ok()?.starts_with(b"\x89PNG");
+    Some(if png { "png" } else { "jpg" })
 }
 
 fn folder() -> PathBuf {
@@ -135,24 +198,61 @@ fn now() -> u64 {
 /// Au lancement : ce qui a expiré s'efface, même pour un serveur où l'on ne
 /// retourne pas.
 pub fn purge() {
-    purge_in(&folder(), now());
+    let dir = folder();
+    // Rien n'a jamais été gardé ici.
+    if !dir.exists() {
+        return;
+    }
+    match Vault::open(&dir) {
+        Ok(vault) => {
+            purge_in(&vault, now(), App::cache_path);
+            std::thread::spawn(move || shrink_old(&vault, now()));
+        }
+        Err(e) => tracing::error!("messages privés gardés inaccessibles : {e}"),
+    }
 }
 
-fn purge_in(dir: &Path, now: u64) {
-    for mut r in read_all(dir) {
-        let gone: Vec<FileInfo> = {
-            let before = r.lines.clone();
-            let ids = r.expire(now);
-            let old = before.into_iter().filter(|l| ids.contains(&l.id));
-            if ids.is_empty() {
-                continue;
+/// `cached` : où une image reçue a pu être rangée en clair.
+fn purge_in(vault: &Vault, now: u64, cached: impl Fn(&FileInfo) -> PathBuf) {
+    take_in(vault);
+    let mut all = read_all(vault);
+    for r in all.iter_mut().flatten() {
+        let before = r.lines.clone();
+        let gone = r.expire(vault, now);
+        if !gone.is_empty() {
+            for f in before.iter().filter(|l| gone.contains(&l.id)) {
+                let _ = f.file.as_ref().map(|f| std::fs::remove_file(cached(f)));
             }
-            old.filter_map(|l| l.file).collect()
-        };
-        for f in gone {
-            let _ = std::fs::remove_file(App::cache_path(&f));
+            r.write(vault);
         }
-        r.write(dir);
+        for (f, _) in r.images() {
+            shelve_in(vault, f, &cached(f));
+        }
+    }
+    // Une fiche illisible parle peut-être de ces images : on n'y touche pas.
+    if all.iter().all(Option::is_some) {
+        let known = all.iter().flatten().flat_map(Record::images);
+        vault.sweep(&known.map(|(f, _)| f.id.as_str()).collect());
+    }
+}
+
+/// Range dans le coffre une image reçue, et efface sa copie en clair.
+fn shelve_in(vault: &Vault, f: &FileInfo, cached: &Path) {
+    if !zogmate_proto::valid_file_id(&f.id) || vault.has_image(&f.id) {
+        return;
+    }
+    let Ok(bytes) = std::fs::read(cached) else {
+        return;
+    };
+    match vault.put_image(&f.id, &bytes) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(cached);
+        }
+        Err(e) => {
+            tracing::error!("image privée non gardée : {e}");
+            // La copie en clair ne survivra pas à la fermeture.
+            marks::note_file(f);
+        }
     }
 }
 
@@ -161,7 +261,7 @@ fn purge_in(dir: &Path, now: u64) {
 pub struct Book {
     /// Marque du serveur (vide : il ne connaît pas ce réglage).
     tag: String,
-    dir: PathBuf,
+    vault: Option<Arc<Vault>>,
     /// Par identité de l'interlocuteur.
     records: HashMap<String, Record>,
     /// Durée annoncée par chaque personne présente, depuis cette connexion :
@@ -170,6 +270,8 @@ pub struct Book {
     /// Choix qui effacerait des messages, en attente de confirmation.
     confirm: Option<(ClientId, u16)>,
     checked: Option<Instant>,
+    /// Dernier passage sur les vieilles images.
+    tended: Option<Instant>,
 }
 
 impl Book {
@@ -178,18 +280,55 @@ impl Book {
     }
 
     fn open(tag: String, dir: PathBuf) -> Self {
-        let mut records = HashMap::new();
-        if !tag.is_empty() {
-            for r in read_all(&dir).into_iter().filter(|r| r.tag == tag) {
-                records.insert(r.identity.clone(), r);
-            }
+        if tag.is_empty() {
+            return Self::default();
         }
+        // Sans coffre, rien n'est gardé : jamais en clair.
+        let vault = match Vault::open(&dir) {
+            Ok(vault) => vault,
+            Err(e) => {
+                tracing::error!("messages privés gardés inaccessibles : {e}");
+                return Self::default();
+            }
+        };
+        take_in(&vault);
+        let all = read_all(&vault).into_iter().flatten();
+        let here = all.filter(|r| r.tag == tag);
         Self {
+            records: here.map(|r| (r.identity.clone(), r)).collect(),
             tag,
-            dir,
-            records,
+            vault: Some(vault),
+            tended: Some(Instant::now()),
             ..Default::default()
         }
+    }
+
+    /// Ce fichier est-il celui d'un message gardé ?
+    pub fn holds(&self, file: &str) -> bool {
+        let mut lines = self.records.values().flat_map(|r| &r.lines);
+        lines.any(|l| {
+            l.file
+                .as_ref()
+                .is_some_and(|f| f.is_image() && f.id == file)
+        })
+    }
+
+    /// Images de messages gardés qui ne sont pas encore ici, et que le serveur
+    /// doit encore avoir.
+    fn missing(&self, now: u64) -> Vec<FileInfo> {
+        let Some(vault) = &self.vault else {
+            return Vec::new();
+        };
+        let all = self.records.values().flat_map(Record::images);
+        all.filter(|(f, time)| !Record::late(*time, WHOLE_DAYS, now) && !vault.has_image(&f.id))
+            .map(|(f, _)| f.clone())
+            .collect()
+    }
+
+    /// Son image, telle que le coffre la garde.
+    fn image(&self, file: &str) -> Option<Source> {
+        let vault = self.vault.as_ref().filter(|v| v.has_image(file))?;
+        Some(Source::Sealed(vault.clone(), file.to_string()))
     }
 
     /// La fiche de cette personne, créée au besoin.
@@ -209,8 +348,8 @@ impl Book {
     }
 
     fn write(&self, identity: &str) {
-        if let Some(r) = self.records.get(identity) {
-            r.write(&self.dir);
+        if let (Some(r), Some(vault)) = (self.records.get(identity), &self.vault) {
+            r.write(vault);
         }
     }
 
@@ -243,29 +382,34 @@ impl Book {
             sensitive: k.sensitive,
             edited: false,
         });
-        if r.lines.len() > MAX_SAVED {
-            r.lines.drain(..r.lines.len() - MAX_SAVED);
+        if r.lines.len() > MAX_SAVED
+            && let Some(vault) = &self.vault
+        {
+            let oldest = r.lines[r.lines.len() - MAX_SAVED].id;
+            let cut = r.lines.iter().position(|l| l.id == oldest).unwrap_or(0);
+            let old: HashSet<u64> = r.lines[..cut].iter().map(|l| l.id).collect();
+            r.cut(vault, |l| old.contains(&l.id));
         }
         self.write(identity);
     }
 
     /// Retire un message supprimé.
     pub fn remove(&mut self, id: u64) {
+        let Some(vault) = &self.vault else { return };
         for r in self.records.values_mut() {
-            let before = r.lines.len();
-            r.lines.retain(|l| l.id != id);
-            if r.lines.len() != before {
-                r.write(&self.dir);
+            if !r.cut(vault, |l| l.id == id).is_empty() {
+                r.write(vault);
             }
         }
     }
 
     pub fn edit(&mut self, id: u64, text: &str) {
+        let Some(vault) = &self.vault else { return };
         for r in self.records.values_mut() {
             if let Some(l) = r.lines.iter_mut().find(|l| l.id == id) {
                 l.text = text.to_string();
                 l.edited = true;
-                r.write(&self.dir);
+                r.write(vault);
             }
         }
     }
@@ -274,9 +418,10 @@ impl Book {
     pub fn set_closed(&mut self, identity: &str, closed: bool) {
         if let Some(r) = self.records.get_mut(identity)
             && r.closed != closed
+            && let Some(vault) = &self.vault
         {
             r.closed = closed;
-            r.write(&self.dir);
+            r.write(vault);
         }
     }
 
@@ -300,26 +445,26 @@ impl Book {
     /// à retirer.
     fn heard(&mut self, c: &ClientInfo, days: u16, forget: &[u64], now: u64) -> (u16, Vec<u64>) {
         self.live.insert(c.id, days);
+        let Some(vault) = self.vault.clone() else {
+            return (0, Vec::new());
+        };
         let r = self.record(&c.identity, &c.nickname);
         let before = std::mem::replace(&mut r.theirs, days);
         // On ne retire que les siens : personne n'efface mes messages.
-        let mut gone: Vec<u64> = r
-            .lines
-            .iter()
-            .filter(|l| !l.mine && forget.contains(&l.id))
-            .map(|l| l.id)
-            .collect();
-        r.lines.retain(|l| !gone.contains(&l.id));
-        gone.extend(r.expire(now));
+        let mut gone = r.cut(&vault, |l| !l.mine && forget.contains(&l.id));
+        gone.extend(r.expire(&vault, now));
         self.write(&c.identity);
         (before, gone)
     }
 
     /// Je choisis une durée. Rend les messages à retirer.
     fn choose(&mut self, identity: &str, name: &str, days: u16, now: u64) -> Vec<u64> {
+        let Some(vault) = self.vault.clone() else {
+            return Vec::new();
+        };
         let r = self.record(identity, name);
         r.mine = days;
-        let gone = r.expire(now);
+        let gone = r.expire(&vault, now);
         self.write(identity);
         gone
     }
@@ -327,14 +472,15 @@ impl Book {
     /// Supprime un de mes messages gardés. Rend l'identité de l'autre personne,
     /// ou rien si ce message n'est pas gardé.
     fn delete(&mut self, id: u64) -> Option<String> {
+        let vault = self.vault.as_ref()?;
         let r = self
             .records
             .values_mut()
             .find(|r| r.lines.iter().any(|l| l.id == id && l.mine))?;
         let time = r.lines.iter().find(|l| l.id == id).map_or(0, |l| l.time);
-        r.lines.retain(|l| l.id != id);
+        r.cut(vault, |l| l.id == id);
         r.forget.push((id, time));
-        r.write(&self.dir);
+        r.write(vault);
         Some(r.identity.clone())
     }
 
@@ -457,7 +603,8 @@ impl App {
             let id = id.unwrap_or(ABSENT + n as ClientId);
             self.keep.restore(v, id, &identity);
         }
-        let files = v.dm_images();
+        let mut files = v.dm_images();
+        files.extend(self.keep.missing(now()));
         let people: Vec<ClientInfo> = v.clients.values().cloned().collect();
         for f in files {
             self.ensure_image(&f);
@@ -465,6 +612,44 @@ impl App {
         for c in people {
             self.announce_kept(&c);
         }
+    }
+
+    /// Une image d'un message gardé vient d'arriver : elle passe du cache au
+    /// coffre. Rend sa copie chiffrée, si elle en a une.
+    pub(super) fn shelve(&self, file: &FileInfo) -> Option<Source> {
+        let vault = self.keep.vault.as_ref()?;
+        if self.keep.holds(&file.id) {
+            shelve_in(vault, file, &Self::cache_path(file));
+        }
+        self.keep.image(&file.id)
+    }
+
+    /// La copie de ce fichier qui est déjà sur ce PC.
+    pub(super) fn copy_of(&self, file: &FileInfo) -> Option<Source> {
+        if !zogmate_proto::valid_file_id(&file.id) {
+            return None;
+        }
+        self.keep.image(&file.id).or_else(|| {
+            let path = Self::cache_path(file);
+            path.exists().then_some(Source::File(path))
+        })
+    }
+
+    /// La même, lisible par un autre programme. Celle d'une image du coffre
+    /// s'efface au prochain lancement.
+    pub(super) fn readable_copy(&self, file: &FileInfo) -> Option<PathBuf> {
+        let source = self.copy_of(file)?;
+        let mut path = Self::cache_path(file);
+        if let Source::File(path) = source {
+            return Some(path);
+        }
+        if let Some(ext) = reduced_ext(&source) {
+            path.set_extension(ext);
+        }
+        marks::note_file(file);
+        source.copy_to(&path).ok()?;
+        mark_from_internet(&path);
+        Some(path)
     }
 
     pub(super) fn announce_kept(&mut self, c: &ClientInfo) {
@@ -612,16 +797,24 @@ impl App {
             return;
         }
         self.keep.checked = Some(Instant::now());
+        let Some(vault) = self.keep.vault.clone() else {
+            return;
+        };
         let (mut gone, now) = (Vec::new(), now());
         for r in self.keep.records.values_mut() {
-            let late = r.expire(now);
+            let late = r.expire(&vault, now);
             if !late.is_empty() {
-                r.write(&self.keep.dir);
+                r.write(&vault);
                 gone.extend(late);
             }
         }
         for id in gone {
             self.drop_message(id);
+        }
+        // L'application peut rester ouverte des semaines.
+        if self.keep.tended.is_none_or(|t| t.elapsed() > TEND_EVERY) {
+            self.keep.tended = Some(Instant::now());
+            std::thread::spawn(move || shrink_old(&vault, now));
         }
     }
 
@@ -760,7 +953,7 @@ impl App {
         ui.separator();
         ui.label(
             RichText::new(tr(
-                "Il faut votre accord à tous les deux, et la durée la plus courte s'applique. Les messages restent sur vos appareils, jamais sur le serveur.",
+                "Il faut votre accord à tous les deux, et la durée la plus courte s'applique. Les messages restent sur vos appareils, jamais sur le serveur. Ils y sont chiffrés, images comprises ; après 30 jours, les images sont réduites.",
             ))
             .color(p.dim)
             .small(),
@@ -858,7 +1051,7 @@ mod tests {
         }
         let r = &b.records["bob"];
         assert_eq!((r.would_erase(1, NOW), r.would_erase(0, NOW)), (2, 3));
-        purge_in(&dir, NOW + DAY);
+        purge_in(b.vault.as_ref().unwrap(), NOW + DAY, |_| dir.join("rien"));
         assert_eq!(ids(&Book::open("srv".into(), dir.clone())), [2, 3]);
         assert_eq!(b.choose("bob", "Bob", 1, NOW), [1, 2]);
         assert_eq!(ids(&b), [3]);
@@ -883,6 +1076,74 @@ mod tests {
         b.save(7, "bob", true, &message(3, NOW), Marks::default());
         assert_eq!(b.heard(&bob(), 7, &[2, 3], NOW).1, [2]);
         assert_eq!(ids(&b), [3]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Conversations et images d'une ancienne version, en clair : tout entre
+    /// dans le coffre, et les images y vivent autant que leur message.
+    #[test]
+    fn plain_copies_move_into_the_vault_and_age() {
+        let dir = folder("coffre");
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = dir.join("cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_fn(900, 600, |x, y| {
+            let n = (x * 7919) ^ (y * 104_729).rotate_left(x % 29);
+            image::Rgb([n as u8, (n >> 7) as u8, (n >> 13) as u8])
+        })
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+        let line = |id: u64, age: u64| Saved {
+            id,
+            time: NOW - age * DAY,
+            text: "secret".into(),
+            file: Some(FileInfo {
+                id: format!("{id:032x}"),
+                name: "photo.png".into(),
+                size: 1,
+                mime: "image/png".into(),
+            }),
+            ..Default::default()
+        };
+        let old = Record {
+            tag: "srv".into(),
+            identity: "bob".into(),
+            mine: 365,
+            theirs: 365,
+            lines: vec![line(1, 400), line(2, 40), line(3, 5)],
+            ..Default::default()
+        };
+        std::fs::write(dir.join("a.json"), serde_json::to_vec(&old).unwrap()).unwrap();
+        let cached = |f: &FileInfo| cache.join(&f.id);
+        for l in &old.lines {
+            std::fs::write(cached(l.file.as_ref().unwrap()), png.get_ref()).unwrap();
+        }
+
+        let vault = Vault::open(&dir).unwrap();
+        purge_in(&vault, NOW, cached);
+        shrink_old(&vault, NOW);
+        assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 0, "en clair");
+        assert!(files(&dir, "json").is_empty());
+        for path in files(&dir, "zog") {
+            let raw = std::fs::read(path).unwrap();
+            assert!(!raw.windows(6).any(|w| w == b"secret"));
+        }
+        let mut b = Book::open("srv".into(), dir.clone());
+        assert_eq!(ids(&b), [2, 3]);
+        let id = |n: u64| format!("{n:032x}");
+        assert!(b.holds(&id(3)) && !b.holds(&id(1)));
+        let reduced = |b: &Book, n| Some(pictures::Picture::open(b.image(&id(n))?)?.reduced);
+        let seen = [1, 2, 3].map(|n| reduced(&b, n));
+        assert_eq!(seen, [None, Some(true), Some(false)]);
+        assert_eq!(reduced_ext(&b.image(&id(2)).unwrap()), Some("jpg"));
+        assert_eq!(b.image(&id(3)).unwrap().bytes().unwrap(), *png.get_ref());
+
+        // L'image part avec son message.
+        b.remove(3);
+        assert!(!vault.has_image(&id(3)));
+        assert_eq!(b.heard(&bob(), 0, &[], NOW).1, [2]);
+        assert!(!vault.has_image(&id(2)));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -20,6 +20,8 @@ mod chat;
 mod clips;
 #[path = "gui/copy.rs"]
 mod copy;
+#[path = "gui/decor.rs"]
+mod decor;
 #[path = "gui/emoji.rs"]
 mod emoji;
 #[path = "gui/extras.rs"]
@@ -30,6 +32,8 @@ mod flame;
 mod follow;
 #[path = "gui/form.rs"]
 mod form;
+#[path = "gui/games.rs"]
+mod games;
 #[path = "gui/gifs.rs"]
 mod gifs;
 #[path = "gui/history.rs"]
@@ -60,12 +64,16 @@ mod mentions;
 mod motion;
 #[path = "gui/overlay.rs"]
 mod overlay;
+#[path = "gui/parlor.rs"]
+mod parlor;
 #[path = "gui/pictures.rs"]
 mod pictures;
 #[path = "gui/plain.rs"]
 mod plain;
 #[path = "gui/player.rs"]
 mod player;
+#[path = "gui/poker.rs"]
+mod poker;
 #[path = "gui/prefs.rs"]
 mod prefs;
 #[path = "gui/profile.rs"]
@@ -86,6 +94,8 @@ mod rules;
 mod server_ui;
 #[path = "gui/settings.rs"]
 mod settings;
+#[path = "gui/sketch.rs"]
+mod sketch;
 #[path = "gui/skin.rs"]
 mod skin;
 #[path = "gui/solid.rs"]
@@ -114,6 +124,8 @@ mod trial;
 mod twitch;
 #[path = "gui/update_ui.rs"]
 mod update_ui;
+#[path = "gui/vault.rs"]
+mod vault;
 #[path = "gui/viewer.rs"]
 mod viewer;
 #[path = "gui/welcome.rs"]
@@ -186,14 +198,19 @@ fn main() -> eframe::Result {
     if let Some(icon) = app_icon() {
         viewport = viewport.with_icon(icon);
     }
-    eframe::run_native(
+    let end = eframe::run_native(
         WINDOW_TITLE,
         eframe::NativeOptions {
             viewport,
             ..Default::default()
         },
         Box::new(move |cc| Ok(Box::new(App::new(cc, invite)))),
-    )
+    );
+    if let Err(e) = &end {
+        tracing::error!("l'affichage s'est arrêté : {e}");
+        report::mark_crash();
+    }
+    end
 }
 
 // ---------------------------------------------------------------------------
@@ -263,6 +280,8 @@ struct ServerView {
     open_channels: HashSet<ChannelId>,
     /// Qui écoute quel canal ouvert (moi compris).
     listening: HashMap<ClientId, ChannelId>,
+    /// Parties ouvertes. Rien : ce serveur ne connaît pas les jeux.
+    briefs: Option<Vec<zogmate_proto::games::Brief>>,
     /// Réactions par message.
     reactions: HashMap<u64, Vec<zogmate_proto::Reaction>>,
     /// Messages modifiés par leur auteur.
@@ -319,6 +338,9 @@ struct ServerView {
     /// Dernier changement de canal de ma part.
     moved_at: Option<Instant>,
     silences: HashMap<ChannelId, zogmate_proto::ChannelSilence>,
+    /// Canaux privés, si le serveur connaît le protocole 31 : ceux qui ne peuvent
+    /// pas y entrer ne les voient pas.
+    hidden: Option<HashSet<ChannelId>>,
     /// Droits de chaque rôle (vide : serveur d'avant le protocole 16).
     role_rights: HashMap<zogmate_proto::RoleKey, zogmate_proto::rights::Rights>,
     /// Administrateurs, invités et droits propres à chaque canal.
@@ -518,6 +540,9 @@ enum Dialog {
         password: String,
         permanent: bool,
         text_only: bool,
+        /// Invisible pour ceux qui n'y sont pas invités.
+        private: bool,
+        guests: Vec<rights::Person>,
     },
     ChannelPassword {
         channel: ChannelId,
@@ -585,7 +610,7 @@ struct Toast {
     volume: bool,
     error: bool,
     /// Sparks gagnés, et pourquoi : une pièce, le total, puis chaque raison.
-    gains: Vec<(u32, &'static str)>,
+    gains: Vec<(u32, String)>,
     at: Instant,
 }
 
@@ -692,6 +717,8 @@ struct App {
     /// Partages d'écran regardés et choix de ce qu'on partage.
     stage: stage::Stage,
     clips: clips::Clips,
+    /// La partie de mon canal.
+    play: games::Play,
     lobby: lobby::Lobby,
     twitch: twitch::Twitch,
     /// Appairage et synchronisation des appareils du compte.
@@ -780,7 +807,9 @@ impl App {
             settings.quiet_deaf,
             settings.quiet_live,
             settings.quiet_full,
+            settings.presence_kept,
         );
+        controls.set_sfx_device(settings.output_device.clone());
         controls.set_voice_volume(settings.voice_volume);
         calibrate::apply_treatment(&controls, &settings);
         controls
@@ -877,6 +906,7 @@ impl App {
             lobby: lobby::Lobby::default(),
             stage: Default::default(),
             clips: Default::default(),
+            play: Default::default(),
             twitch: Default::default(),
             account: Default::default(),
             updates: Default::default(),
@@ -1029,10 +1059,15 @@ impl App {
     /// Quitte le serveur, avec le son qui le dit. Pour passer d'un serveur à
     /// un autre, `disconnect` suffit : l'arrivée a déjà le sien.
     fn leave_server(&mut self) {
+        self.leave_with(Sound::Disconnected);
+    }
+
+    fn leave_with(&mut self, sound: Sound) {
         // Une coupure a déjà fait entendre le sien.
         if self.view.is_some() && self.resume.is_none() {
-            let device = self.settings.output_device.clone();
-            self.controls.play_apart(device, Sound::Disconnected);
+            let call = self.in_call();
+            self.controls
+                .play_apart(if call { Sound::CallEnd } else { sound });
         }
         self.disconnect();
     }
@@ -1045,6 +1080,7 @@ impl App {
         self.session = None;
         self.rules_due = None;
         self.overlay.forget();
+        self.play.leave();
         self.view = None;
         self.connecting = false;
         self.pending_host_connect = None;
@@ -1153,7 +1189,11 @@ impl App {
                 }
                 match purpose {
                     Some(Purpose::Image(fid)) => {
-                        let state = match pictures::Picture::from_file(&path) {
+                        let picture = match self.shelve(&file) {
+                            Some(source) => pictures::Picture::open(source),
+                            None => pictures::Picture::from_file(&path),
+                        };
+                        let state = match picture {
                             Some(picture) => ImgState::Ready(Box::new(picture)),
                             None => ImgState::Failed,
                         };
@@ -1205,6 +1245,7 @@ impl App {
                 if let Some(e) = error {
                     tracing::warn!("partage arrêté : {e}");
                     let e = te(&e);
+                    self.controls.play(Sound::ShareStop);
                     self.toast(tf!("Partage d'écran arrêté : {}", e), true);
                 }
             }
@@ -1260,7 +1301,14 @@ impl App {
                     return;
                 }
                 let was_connected = self.view.is_some();
-                self.leave_server();
+                if !was_connected && !reason.is_empty() {
+                    self.controls.play_apart(Sound::Error);
+                }
+                self.leave_with(match lost {
+                    true => Sound::Lost,
+                    false if reason.is_empty() => Sound::Disconnected,
+                    false => Sound::Kicked,
+                });
                 if !was_connected && reason.contains("mot de passe incorrect") {
                     // Le texte tapé reste, il suffit de le corriger.
                     self.dialog = Dialog::ServerPassword(self.form_password.clone());
@@ -1345,6 +1393,7 @@ impl App {
                 reactions: HashMap::new(),
                 open_channels: HashSet::new(),
                 listening: HashMap::new(),
+                briefs: None,
                 edited: HashSet::new(),
                 pins: HashMap::new(),
                 tag: String::new(),
@@ -1366,6 +1415,7 @@ impl App {
                 custom_roles: Vec::new(),
                 role_keys: HashMap::new(),
                 channel_rules: HashMap::new(),
+                hidden: None,
                 afk: (0, None),
                 idle_kick: None,
                 asleep: HashSet::new(),
@@ -1402,7 +1452,10 @@ impl App {
                 self.exchange_keys(c);
                 self.restore_volume(c.id, &c.identity);
             }
-            self.controls.play(Sound::Connected);
+            // Revenu d'une coupure, ou arrivé.
+            let back = self.resume.is_some() && before.is_some();
+            self.controls
+                .play(if back { Sound::Back } else { Sound::Connected });
             if !self.settings.accept_pokes {
                 self.send(ClientMsg::SetPrefs {
                     accept_pokes: false,
@@ -1469,6 +1522,7 @@ impl App {
             }
             _ => {}
         }
+        let call = self.in_call();
         let Some(v) = &mut self.view else { return };
         let mut toast: Option<(String, bool)> = None;
         let mut new_files: Vec<FileInfo> = Vec::new();
@@ -1486,10 +1540,16 @@ impl App {
         let mut join_voices = false;
         let controls = &self.controls;
         let presence = self.settings.sound_presence;
+        // Dans un appel direct, « en ligne » n'a pas de sens : on rejoint l'appel.
+        let elsewhere = self.settings.sound_server && !call;
         let messages = self.settings.sound_messages;
         let focused = self.focused;
         let friends = &self.settings.friends;
         match msg {
+            ServerMsg::Games(_)
+            | ServerMsg::Table(_)
+            | ServerMsg::Inked { .. }
+            | ServerMsg::Said(_) => self.hear_game(msg),
             ServerMsg::Welcome { .. } | ServerMsg::Pong { .. } => {}
             // Traités par `handle_chat`.
             ServerMsg::MessageEdited { .. }
@@ -1522,7 +1582,15 @@ impl App {
             ServerMsg::ChannelAccesses(list) => {
                 v.accesses = list.into_iter().map(|a| (a.channel, a.access)).collect();
             }
-            ServerMsg::Muzzled(list) => v.muzzled = list.into_iter().collect(),
+            ServerMsg::Muzzled(list) => {
+                let before = v.muzzled.contains(&v.me);
+                v.muzzled = list.into_iter().collect();
+                match (before, v.muzzled.contains(&v.me)) {
+                    (false, true) => controls.play(Sound::MicBlocked),
+                    (true, false) => controls.play(Sound::MicFreed),
+                    _ => {}
+                }
+            }
             ServerMsg::Staff(list) => v.staff = Some(list),
             ServerMsg::RoleIcons(list) => {
                 v.role_icons = list.into_iter().collect();
@@ -1623,6 +1691,7 @@ impl App {
             }
             ServerMsg::Afk { minutes, channel } => v.afk = (minutes, channel),
             ServerMsg::IdleKick(minutes) => v.idle_kick = Some(minutes),
+            ServerMsg::HiddenChannels(list) => v.hidden = Some(list.into_iter().collect()),
             ServerMsg::Asleep(list) => v.asleep = list.into_iter().collect(),
             ServerMsg::Rejected { reason } => toast = Some((reason, true)),
             ServerMsg::ChannelCreated(c) | ServerMsg::ChannelUpdated(c) => {
@@ -1635,12 +1704,14 @@ impl App {
                 v.forget(id);
             }
             ServerMsg::ClientJoined(c) => {
-                if friends.iter().any(|f| f.identity == c.identity) {
-                    controls.play(Sound::Friend);
+                let friend = friends.iter().any(|f| f.identity == c.identity);
+                let here = c.channel == v.my_channel();
+                if let Some(s) = arrival_sound(friend && !call, here, presence, elsewhere) {
+                    controls.play(s);
+                }
+                if friend {
                     toast = Some((tf!("{} vient de se connecter.", c.nickname), false));
                     seen = Some(c.clone());
-                } else if c.channel == v.my_channel() && presence {
-                    controls.play(Sound::Join);
                 }
                 // Il revient : sa conversation privée reprend sous son nouvel identifiant.
                 let old = v
@@ -1672,10 +1743,12 @@ impl App {
                         let who = (c.identity.clone(), Instant::now());
                         self.stage.missed.push(who);
                     }
-                    if c.channel == v.my_channel() {
-                        if presence {
-                            controls.play(Sound::Leave);
-                        }
+                    let friend = friends.iter().any(|f| f.identity == c.identity);
+                    let here = c.channel == v.my_channel();
+                    if let Some(s) = departure_sound(friend && !call, here, presence, elsewhere) {
+                        controls.play(s);
+                    }
+                    if here {
                         v.info(tf!("{} est parti ({})", c.nickname, i18n::td(&reason)));
                     }
                     if let Some(dm) = v.dms.get_mut(&id) {
@@ -1759,6 +1832,9 @@ impl App {
                     }
                 }
                 if !c.sharing {
+                    if was_sharing && c.channel == v.my_channel() && c.id != v.me {
+                        controls.play(Sound::ShareStop);
+                    }
                     v.watching.remove(&c.id);
                     v.viewers.remove(&c.id);
                 } else if c.channel == v.my_channel() && c.id != v.me && !was_sharing {
@@ -1916,7 +1992,10 @@ impl App {
             }
             ServerMsg::Bans(b) => v.bans = Some(b),
             ServerMsg::Notice { message } => toast = Some((message, false)),
-            ServerMsg::Error { message } => toast = Some((capitalize(&i18n::td(&message)), true)),
+            ServerMsg::Error { message } => {
+                controls.play(Sound::Error);
+                toast = Some((capitalize(&i18n::td(&message)), true));
+            }
             ServerMsg::ServerInfo {
                 name,
                 motd,
@@ -1995,7 +2074,7 @@ impl App {
                         seen = Some(c.clone());
                     } else if !v.friend_requests.contains(&from) {
                         v.friend_requests.push(from);
-                        controls.play(Sound::Friend);
+                        controls.play(Sound::Request);
                         toast = Some((
                             tf!(
                                 "{}#{} veut t'ajouter en ami : réponds dans la liste d'amis (accueil).",
@@ -2023,7 +2102,7 @@ impl App {
                     && let Some(c) = v.clients.get(&from)
                 {
                     if accept {
-                        controls.play(Sound::Friend);
+                        controls.play(Sound::Accepted);
                         toast = Some((tf!("{} a accepté ta demande d'ami.", c.nickname), false));
                         new_friend = Some(c.clone());
                     } else {
@@ -2091,6 +2170,12 @@ impl App {
                 if let Some(t) = self.toasts.last_mut() {
                     t.go = Some(id);
                 }
+            }
+        }
+        // Gardée aussi longtemps que son message : le serveur, lui, l'effacera.
+        for f in &new_files {
+            if self.keep.holds(&f.id) {
+                self.ensure_image(f);
             }
         }
         if self.settings.auto_download_images {
@@ -2246,12 +2331,13 @@ impl App {
         if self.images.contains_key(&file.id) || !zogmate_proto::valid_file_id(&file.id) {
             return;
         }
-        let path = Self::cache_path(file);
-        if let Some(picture) = pictures::Picture::from_file(&path) {
+        self.shelve(file);
+        if let Some(picture) = self.copy_of(file).and_then(pictures::Picture::open) {
             self.images
                 .insert(file.id.clone(), ImgState::Ready(Box::new(picture)));
             return;
         }
+        let path = Self::cache_path(file);
         self.images.insert(file.id.clone(), ImgState::Loading);
         self.downloads
             .insert(path.clone(), Purpose::Image(file.id.clone()));
@@ -2271,7 +2357,7 @@ impl App {
             return;
         }
         let path = Self::cache_path(file);
-        if path.exists() {
+        if let Some(path) = self.readable_copy(file) {
             if let Err(e) = open::that(&path) {
                 self.toast(tf!("Impossible d'ouvrir le fichier : {}", e), true);
             }
@@ -2330,14 +2416,19 @@ impl App {
     }
 
     fn save_file(&mut self, file: &FileInfo) {
-        let Some(dest) = rfd::FileDialog::new()
-            .set_file_name(zogmate_proto::sanitize_filename(&file.name))
-            .save_file()
-        else {
+        let copy = self.copy_of(file);
+        let mut name = zogmate_proto::sanitize_filename(&file.name);
+        if let Some(ext) = copy.as_ref().and_then(keep::reduced_ext) {
+            name = PathBuf::from(name)
+                .with_extension(ext)
+                .display()
+                .to_string();
+        }
+        let Some(dest) = rfd::FileDialog::new().set_file_name(name).save_file() else {
             return;
         };
         // Déjà là : inutile de la redemander au serveur.
-        if std::fs::copy(Self::cache_path(file), &dest).is_ok() {
+        if copy.is_some_and(|s| s.copy_to(&dest).is_ok()) {
             mark_from_internet(&dest);
             self.toast(tf!("« {} » enregistré.", file.name), false);
             return;
@@ -2552,6 +2643,7 @@ impl eframe::App for App {
         self.ui_viewer(ctx);
         self.ui_finder(ctx);
         self.ui_dialog(ctx);
+        self.ui_game_choice(ctx);
         self.ui_share_picker(ctx);
         self.ui_clips(ctx);
         self.ui_poke_banner(ctx);
@@ -2917,6 +3009,7 @@ impl App {
                 egui::Frame::new().inner_margin(pad).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 6.0;
                     self.ui_trial_banner(ui);
+                    self.ui_game_banner(ui);
                     self.ui_share_preview(ui);
                 });
                 if !lobby {
@@ -2925,6 +3018,8 @@ impl App {
                         ui.spacing_mut().item_spacing.y = 6.0;
                         self.ui_chat(ui);
                     });
+                } else if self.game_shown() {
+                    self.ui_play(ui);
                 } else if self.stage_open() {
                     self.ui_stage_center(ui, &mut actions);
                 } else {
@@ -2967,7 +3062,9 @@ impl App {
         }
         let unread = v.unread();
         let open = self.side_open();
-        let scene = lobby && !self.stage_open();
+        let game = lobby && self.game_shown();
+        let scene = lobby && !self.stage_open() && !game;
+        let games = lobby && !game && self.may_play();
         let mut toggle = false;
         let mut aside = false;
         let size = egui::vec2(ui.available_width(), 60.0);
@@ -2976,7 +3073,7 @@ impl App {
         let icon = if text_only { icons::TAG } else { icons::VOLUME };
         let at = egui::pos2(rect.left() + 28.0, y);
         icons::paint(ui.painter(), icon, at, 24.0, theme::ORANGE);
-        let room = rect.width() - if scene { 64.0 } else { 164.0 };
+        let room = rect.width() - if scene { 64.0 } else { 164.0 } - if games { 46.0 } else { 0.0 };
         // Plusieurs streams : la télécommande est au bout du bandeau.
         let remote = lobby && self.has_remote() && room > 420.0;
         let room = if remote {
@@ -2990,12 +3087,14 @@ impl App {
         let font = egui::FontId::proportional(13.0);
         emoji::paint_line(ui, egui::pos2(left, y + 11.0), &sub, font, p.dim, room);
         if remote {
-            let end = rect.right() - if open || scene { 10.0 } else { 62.0 };
+            let end = rect.right()
+                - if open || scene { 10.0 } else { 62.0 }
+                - if games { 48.0 } else { 0.0 };
             let bar = rect.with_min_x(left + room + 10.0).with_max_x(end);
             self.ui_remote(ui, bar.shrink2(egui::vec2(0.0, 12.0)), false);
         }
         let tools = rect
-            .with_min_x(rect.right() - 104.0)
+            .with_min_x(rect.right() - 152.0)
             .shrink2(egui::vec2(12.0, 8.0));
         let place = egui::Layout::right_to_left(egui::Align::Center);
         let mut row = ui.new_child(egui::UiBuilder::new().max_rect(tools).layout(place));
@@ -3010,9 +3109,17 @@ impl App {
             tour::mark(ui.ctx(), Spot::Side, r.rect);
             toggle = r.clicked();
         }
+        let mut play = false;
+        if games {
+            let tip = tr("Jouer à un jeu");
+            play = icons::button_with(ui, icons::GAMEPAD, tip, 40.0, None, false).clicked();
+        }
         if !lobby {
             let tip = tr("Remettre ce tchat dans le panneau et revoir le lobby");
             aside = icons::button_with(ui, icons::NEXT, tip, 40.0, None, false).clicked();
+        }
+        if play {
+            self.open_games();
         }
         if aside {
             self.chat.centered = false;
@@ -3262,6 +3369,8 @@ impl App {
                 password: String::new(),
                 permanent: v_admin,
                 text_only: false,
+                private: false,
+                guests: Vec::new(),
             };
             ui.close();
         }
@@ -3936,6 +4045,7 @@ impl App {
             Action::GoTo(id) => self.go_to(id),
             Action::OpenLink(link) => self.open_link(link),
             Action::CopyLink(id) => self.copy_link(id),
+            Action::Games => self.open_games(),
             Action::CreateSub(parent) => {
                 let admin = self.view.as_ref().is_some_and(|v| v.may(rights::CHANNELS));
                 self.dialog = Dialog::CreateChannel {
@@ -3944,6 +4054,8 @@ impl App {
                     password: String::new(),
                     permanent: admin,
                     text_only: false,
+                    private: false,
+                    guests: Vec::new(),
                 }
             }
             Action::DeleteChannel(ch) => self.dialog = Dialog::DeleteChannel(ch),
@@ -3955,11 +4067,12 @@ impl App {
                     password: String::new(),
                     permanent: admin,
                     text_only: false,
+                    private: false,
+                    guests: Vec::new(),
                 }
             }
-            Action::EditChannel(ch) => {
-                self.open_channel_desk(ch);
-            }
+            Action::EditChannel(ch) => self.open_channel_desk(ch, false),
+            Action::EditAccess(ch) => self.open_channel_desk(ch, true),
             Action::MoveChannel {
                 channel,
                 parent,
@@ -4272,6 +4385,8 @@ impl App {
                     password,
                     permanent,
                     text_only,
+                    private,
+                    guests,
                 } => {
                     if admin {
                         let kinds = [(false, tr("Vocal")), (true, tr("Textuel"))];
@@ -4295,11 +4410,26 @@ impl App {
                     } else if !*text_only {
                         form::note(ui, tr("Il disparaît quand il est vide."));
                     }
+                    if let Some(v) = self.view.as_ref().filter(|v| v.hidden.is_some()) {
+                        form::toggle(ui, private, tr("Canal privé"), tr(rules::PRIVATE_TIP));
+                        if *private {
+                            server_ui::guest_list(self, ui, v, guests);
+                        }
+                    }
                     let valid = !name.trim().is_empty();
                     if buttons(ui, tr("Créer le canal"), valid, &mut keep) || (enter && valid) {
                         let name = name.trim().to_string();
                         let password = Some(password.clone()).filter(|p| !p.is_empty());
-                        self.send(if *text_only {
+                        self.send(if *private {
+                            ClientMsg::CreatePrivateChannel {
+                                name,
+                                parent: *parent,
+                                password,
+                                permanent: *permanent,
+                                text_only: *text_only,
+                                guests: guests.clone(),
+                            }
+                        } else if *text_only {
                             ClientMsg::CreateTextChannel {
                                 name,
                                 parent: *parent,
@@ -4950,9 +5080,13 @@ enum Action {
     /// Ouvre un lien vers un message, d'ici ou d'un autre serveur.
     OpenLink(zogmate_proto::MessageLink),
     CopyLink(u64),
+    /// Propose un jeu dans mon canal, ou montre celui qui s'y joue.
+    Games,
     CreateSub(ChannelId),
     CreateRoot,
     EditChannel(ChannelId),
+    /// Ses réglages, à la page de qui peut entrer.
+    EditAccess(ChannelId),
     MoveChannel {
         channel: ChannelId,
         parent: Option<ChannelId>,
@@ -5267,6 +5401,26 @@ fn file_name(p: &std::path::Path) -> String {
     p.file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default()
+}
+
+/// Ce qu'on entend quand quelqu'un se connecte au serveur. `here` : il arrive
+/// dans mon canal ; `presence` et `elsewhere` : mes réglages, pour mon canal et
+/// pour le reste du serveur.
+fn arrival_sound(friend: bool, here: bool, presence: bool, elsewhere: bool) -> Option<Sound> {
+    match (friend, here) {
+        (true, _) => Some(Sound::Friend),
+        (false, true) => presence.then_some(Sound::Join),
+        (false, false) => elsewhere.then_some(Sound::Online),
+    }
+}
+
+/// Et quand il le quitte.
+fn departure_sound(friend: bool, here: bool, presence: bool, elsewhere: bool) -> Option<Sound> {
+    match (friend, here) {
+        (true, _) => Some(Sound::FriendGone),
+        (false, true) => presence.then_some(Sound::Leave),
+        (false, false) => elsewhere.then_some(Sound::Offline),
+    }
 }
 
 fn capitalize(s: &str) -> String {
@@ -6238,6 +6392,30 @@ mod tests {
         assert!(
             heights.iter().all(|h| (h - 210.0).abs() < 2.0),
             "{heights:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod presence_tests {
+    use super::*;
+
+    /// Chaque arrivée et chaque départ a son son, où que soit la personne.
+    #[test]
+    fn nobody_comes_or_goes_in_silence() {
+        for friend in [true, false] {
+            for here in [true, false] {
+                let came = arrival_sound(friend, here, true, true);
+                let gone = departure_sound(friend, here, true, true);
+                assert!(came.is_some() && gone.is_some() && came != gone);
+            }
+        }
+        assert_eq!(arrival_sound(false, true, true, true), Some(Sound::Join));
+        assert_eq!(arrival_sound(false, false, true, false), None);
+        assert_eq!(departure_sound(false, true, false, true), None);
+        assert_eq!(
+            departure_sound(true, false, false, false),
+            Some(Sound::FriendGone)
         );
     }
 }

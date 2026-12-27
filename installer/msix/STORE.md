@@ -67,7 +67,18 @@ honnêtement :
 - les utilisateurs peuvent échanger des fichiers, images et vidéos : **oui** ;
 - le contenu échangé n'est pas modéré par l'éditeur (chaque serveur a ses
   propres modérateurs) ;
-- pas d'achats, pas de publicité, pas de partage de position.
+- pas d'achats, pas de publicité, pas de partage de position ;
+- **jeu d'argent simulé : oui**. Le canal propose un poker (Texas hold'em), gratuit
+  ou en misant des Sparks. Les Sparks se gagnent en utilisant l'application : ils ne
+  s'achètent pas, ne se revendent pas et ne s'échangent contre aucun argent ni lot ;
+- jeu d'argent réel, mises en argent réel ou en cryptomonnaie : **non**.
+
+**À refaire avant d'envoyer la première version avec le poker** : le questionnaire
+déjà rempli ne parle pas de jeu d'argent simulé. Dans Partner Center, ouvre
+« Age ratings », refais le questionnaire avec les réponses ci-dessus, puis envoie la
+version. Le poker fait passer la note à **PEGI 18** en Europe, et à une note pour
+adultes ou grands adolescents ailleurs. Une note qui ne correspond pas au contenu
+peut faire refuser ou retirer l'application (règles 11.11 du Store).
 
 ## Justification de la capacité `runFullTrust`
 
@@ -95,7 +106,7 @@ honnêtement :
 > Everyone sits around the fire as a 3D flame that moves its mouth and grows when they talk, so you see at a glance who is there. Ten places, from the living room to orbit, with light that follows the time of day.
 >
 > YOUR FLAME
-> Any color, nine shapes, eleven faces and a wardrobe: glasses, hats, beards, wings and things to hold. The others see your choice. Some items unlock with Sparks, points you earn by talking, which you can turn off in the settings.
+> Any color, twenty-one shapes and a wardrobe: eyes, mouths, glasses, hats, beards, wings and things to hold. The others see your choice. Some items unlock with Sparks, points you earn by talking, which you can turn off in the settings.
 >
 > SCREEN SHARING AND STREAMS
 > Share a whole screen or a single application, with its sound. A shared screen takes the center and your friends sit in front of it. When several people share, watch them side by side. Twitch streams of your friends open there too.
@@ -109,6 +120,9 @@ honnêtement :
 > CHAT
 > Per channel, server-wide or private. Paste images, drop files, play videos in place, color emoji and GIF search.
 >
+> GAMES
+> Start a game in your channel: Scribble, where one draws and the others guess, or Texas hold'em poker, free or with Sparks at stake. Sparks are points you earn in the app: they can't be bought or turned into money.
+>
 > FRIENDS AND DIRECT CALLS
 > Add a friend with a friend code, then call them without any server, machine to machine, end-to-end encrypted.
 >
@@ -120,11 +134,12 @@ honnêtement :
 
 **What's new in this version**
 
-> VOICES: clearer, especially when several people talk at once, and less loud. Set "Overall volume" to 200% to get the old level back. Unplug your headset, plug it back in, and the sound returns by itself. Your microphone gets new options, and updates keep your settings.
-> STREAMS: with several streams on screen, you only hear the one you picked. Games in exclusive full screen can be shared.
-> WHISPERS: one key for each person, as many as you like, and the overlay shows who whispers to you.
-> CHAT: right click to copy and paste. One click on a friend opens your private conversation.
-> THE APP: closing the window keeps Zogmate next to the clock. Muted flames wear a bandage, and idle ones fall asleep. One click on the volume icon mutes someone, just for you.
+> GAMES: start Scribble (one draws, the others guess) or Texas hold'em poker in your channel, free or with Sparks at stake. Sparks can't be bought or turned into money.
+> PRIVATE CHANNELS: only the people you choose see them. For everyone else, the people inside look offline.
+> YOUR FLAME: at least ten new items in every category, and a color for your beard. You can also send Sparks to a friend.
+> PRIVATE MESSAGES: saved conversations and their pictures are now encrypted on your computer.
+> SOUNDS: you always hear who comes and goes, even in a game.
+> AND MORE: hide the lobby scene if you prefer, and Zogmate should no longer close when a 4:3 game changes the screen resolution.
 
 **Product features**
 
@@ -136,6 +151,7 @@ honnêtement :
 - Direct end-to-end encrypted calls between friends
 - Chat with files, images, videos, color emoji and GIFs
 - No account: pair your devices with a one-time code
+- Two games to play in a channel: Scribble and poker
 - Roles, permissions and moderation tools
 - Friends can join from a web browser, even on a phone
 - Free and open source, no ads
@@ -163,7 +179,7 @@ open source, team chat
 > Chacun est une flamme en 3D assise autour du feu, qui remue la bouche et grandit quand il parle : tu vois d'un coup d'œil qui est là. Dix lieux, du salon à l'orbite, avec la lumière de l'heure qu'il est.
 >
 > TA FLAMME
-> La couleur que tu veux, neuf silhouettes, onze visages et une garde-robe : lunettes, chapeaux, barbes, ailes, objets à tenir. Les autres voient ton choix. Certains objets se débloquent avec des Sparks, des points gagnés en parlant, que tu peux refuser dans les réglages.
+> La couleur que tu veux, vingt et une silhouettes et une garde-robe : yeux, bouches, lunettes, chapeaux, barbes, ailes, objets à tenir. Les autres voient ton choix. Certains objets se débloquent avec des Sparks, des points gagnés en parlant, que tu peux refuser dans les réglages.
 >
 > PARTAGE D'ÉCRAN ET STREAMS
 > Partage un écran entier ou une seule application, avec son audio. L'écran partagé prend le centre et ta bande s'installe devant. Quand plusieurs personnes partagent, regarde-les côte à côte. Les streams Twitch de tes amis s'ouvrent là aussi.
@@ -177,6 +193,9 @@ open source, team chat
 > TCHAT
 > Par canal, global ou privé. Colle des images, dépose des fichiers, lis les vidéos sur place, émojis en couleur et recherche de GIF.
 >
+> JEUX
+> Lance une partie dans ton canal : Gribouille, où l'un dessine et les autres devinent, ou un poker Texas hold'em, gratuit ou en misant des Sparks. Les Sparks sont des points gagnés dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
+>
 > AMIS ET APPELS DIRECTS
 > Ajoute un ami avec son code ami, puis appelle-le sans serveur, d'une machine à l'autre, chiffré de bout en bout.
 >
@@ -188,11 +207,12 @@ open source, team chat
 
 **Nouveautés de cette version**
 
-> LES VOIX : plus nettes, surtout quand plusieurs personnes parlent en même temps, et moins fortes. Mets « Volume général » à 200 % pour retrouver le niveau d'avant. Débranche ton casque, rebranche-le, et le son revient tout seul. Ton micro a de nouvelles options, et les mises à jour gardent tes réglages.
-> LES STREAMS : avec plusieurs streams à l'écran, tu n'entends que celui que tu as choisi. Les jeux en plein écran exclusif peuvent être partagés.
-> LES CHUCHOTEMENTS : une touche par personne, autant que tu veux, et l'overlay montre qui te chuchote.
-> LE TCHAT : clic droit pour copier et coller. Un clic sur un ami ouvre votre conversation privée.
-> L'APPLICATION : fermer la fenêtre garde Zogmate près de l'horloge. Les flammes au micro coupé portent un pansement, et les inactives s'endorment. Un clic sur l'icône volume coupe quelqu'un, pour toi seulement.
+> LES JEUX : lance un Gribouille (l'un dessine, les autres devinent) ou un poker Texas hold'em dans ton canal, gratuit ou en misant des Sparks. Les Sparks ne s'achètent pas et ne se changent pas en argent.
+> LES CANAUX PRIVÉS : seules les personnes choisies les voient. Pour les autres, ceux qui y sont semblent déconnectés.
+> TA FLAMME : au moins dix nouveautés dans chaque catégorie, et une couleur pour ta barbe. Tu peux aussi envoyer des Sparks à un ami.
+> LES MESSAGES PRIVÉS : les conversations sauvegardées et leurs images sont maintenant chiffrées sur ton ordinateur.
+> LES SONS : tu entends toujours qui arrive et qui part, même en jeu.
+> ET AUSSI : tu peux masquer la scène du lobby, et Zogmate ne devrait plus se fermer quand un jeu en 4/3 change la définition de l'écran.
 
 **Fonctionnalités**
 
@@ -204,6 +224,7 @@ open source, team chat
 - Appels directs chiffrés de bout en bout entre amis
 - Tchat avec fichiers, images, vidéos, émojis en couleur et GIF
 - Sans compte : appaire tes appareils avec un code à usage unique
+- Deux jeux à lancer dans un canal : Gribouille et le poker
 - Rôles, permissions et outils de modération
 - Tes amis peuvent venir depuis un navigateur, même sur téléphone
 - Libre et gratuit, sans publicité

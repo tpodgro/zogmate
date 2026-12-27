@@ -13,6 +13,8 @@ pub const NO_POKE_QUIET: &str =
     "Cette personne est dans un canal « Ne pas déranger » : seuls ceux qui y sont peuvent la poker";
 pub const LOCKED: &str = "Ce canal est privé : tu n'as pas le droit d'y entrer.";
 
+pub const PRIVATE_TIP: &str = "Seules les personnes choisies le voient et y entrent. Pour les autres, ni le canal ni ceux qui y sont n'apparaissent : ils semblent déconnectés.";
+
 pub fn color_of(style: &RoleStyle) -> Color32 {
     let c = style.color;
     Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
@@ -120,6 +122,11 @@ impl ServerView {
 
     pub fn lock(&self, channel: ChannelId) -> Option<&Vec<RoleKey>> {
         self.channel_rules.get(&channel)?.lock.as_ref()
+    }
+
+    /// Ce canal est-il privé : invisible pour ceux qui ne peuvent pas entrer ?
+    pub fn hides(&self, channel: ChannelId) -> bool {
+        self.hidden.as_ref().is_some_and(|h| h.contains(&channel))
     }
 
     /// Le serveur règle chaque droit à part (protocole 16).
@@ -339,6 +346,15 @@ impl ServerView {
         {
             rule.lock = (!locked).then(|| self.default_lock());
             actions.push(Action::SetRule(rule));
+            return ui.close();
+        }
+        if self.hidden.is_some()
+            && !self.is_home(channel)
+            && icons::check(ui, icons::EYE, tr("Canal privé…"), self.hides(channel))
+                .on_hover_text(tr(PRIVATE_TIP))
+                .clicked()
+        {
+            actions.push(Action::EditAccess(channel));
             return ui.close();
         }
         if icons::check(ui, icons::QUIET, tr("Ne pas déranger"), rule.quiet)

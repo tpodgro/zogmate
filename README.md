@@ -23,8 +23,8 @@
 - **Une invitation à coller.** Tes amis entrent avec un nom de serveur du type
   `TonServeur#K7QF2M9XTB`, jamais avec ton adresse IP.
 - **Un lobby autour du feu.** Chaque canal vocal est un lieu en 3D, parmi dix, et
-  chacun y est une flamme qui parle avec sa voix. Tu choisis sa couleur, son
-  visage et sa tenue.
+  chacun y est une flamme qui parle avec sa voix. Tu choisis sa couleur, ses
+  yeux, sa bouche et sa tenue.
 - **Une voix claire.** Opus 48 kHz, suppression du bruit, de l'écho et du
   clavier, même volume pour tout le monde.
 - **Le partage d'écran.** Un jeu ou l'écran entier, avec le son, à plusieurs en
@@ -73,15 +73,18 @@ complémentaires* puis *Exécuter quand même*.
   l'heure de ton ordinateur. Les personnes du canal y sont assises en cercle, et
   la vue suit ta souris ou se fait glisser. L'heure et l'icône des réglages, en
   haut à droite, ouvrent les réglages de la scène : lumière, lieu et flammes.
+  On peut aussi masquer la scène, seulement chez soi : les flammes restent, en
+  grille sur un fond uni.
 - **Une personne, une flamme** : chacun a sa silhouette et sa couleur, à choisir
-  dans son profil, avec un visage parmi onze. La flamme est en 3D, éclairée par le
+  dans son profil, parmi vingt et une. La flamme est en 3D, éclairée par le
   feu (en 2D si tu préfères). Elle bouge et parle avec la voix, s'emballe quand on
   crie, et ses yeux disent si la personne écoute, a coupé son micro ou son son, ou
   est inactive.
 - **Une garde-robe** : dans le profil, chacun habille sa flamme. Lunettes,
   chapeaux, barbes, parures, outils animés, yeux, bouche, mèches et matière, en six
   raretés, du commun au mythique. Des packs donnent une tenue entière pour moins
-  cher. Tout le monde voit la tenue, dans l'application comme dans le navigateur.
+  cher. La barbe se teint de la couleur qu'on veut, gratuitement. Tout le monde voit la
+  tenue, dans l'application comme dans le navigateur.
 - **Profils** : une flamme et un petit texte par personne. Un clic sur quelqu'un
   ouvre sa carte, avec son temps de connexion et d'inactivité. Ton pseudo prend
   la couleur de ta flamme, et chaque rôle a son icône.
@@ -196,8 +199,13 @@ complémentaires* puis *Exécuter quand même*.
   animés avec recherche sur GIPHY et collection personnelle, réactions par émoji.
 - **Modifier et supprimer** ses messages, et ceux des autres pour la modération.
 - **Sondages et évènements** : le bouton « + » crée un sondage (2 à 10 réponses,
-  choix multiple, durée) ou un évènement (date, heure, lieu, « Je participe »). Le
+  choix multiple, durée ; un vote est définitif) ou un évènement (date, heure, lieu, « Je participe »). Le
   canal est prévenu quand l'évènement commence.
+- **Jeux** : le bouton manette, en haut du canal, propose une partie. Qui la propose
+  la gère. **Gribouille** : chacun dessine un mot à son tour, les autres le devinent
+  (12 joueurs, mots en français ou en anglais, et les tiens). **Poker** : du Texas
+  hold'em jusqu'au dernier joueur (8 joueurs), gratuit, ou en misant des Sparks. On y
+  joue aussi depuis un navigateur ; seules les mises demandent l'application.
 - **Taguer quelqu'un** : tape `@` et choisis son pseudo. La personne est prévenue
   par un son et une notification, même si elle est dans un autre canal (sauf si ce
   canal lui est fermé).
@@ -221,7 +229,8 @@ complémentaires* puis *Exécuter quand même*.
   arrivent tout seuls.
 - **Messages privés sauvegardés, ou non** : rien n'est gardé, sauf si vous le
   choisissez tous les deux, pour 1 jour, 7 jours, 30 jours ou 1 an. Les messages
-  restent sur vos appareils, jamais sur le serveur.
+  restent sur vos appareils, jamais sur le serveur, et y sont chiffrés. Leurs
+  images sont gardées aussi longtemps, en plus petit après 30 jours.
 - **Messages éphémères** : choisis une durée (de quelques secondes à 30 jours), et
   le serveur efface le message et son fichier à l'heure dite.
 - **Contenu sensible** : texte chiffré, image et vidéo floutées, jusqu'à ce qu'on
@@ -290,7 +299,11 @@ complémentaires* puis *Exécuter quand même*.
 - **Serveurs favoris** dans une barre latérale, à ranger en **dossiers** : glisse un
   serveur sur un autre, puis clic droit pour renommer le dossier ou le défaire.
 - **Sparks** : des points gagnés en parlant avec tes amis et en les parrainant, qui
-  débloquent des objets pour ta flamme. Ce que l'application envoie pour les compter
+  débloquent des objets pour ta flamme, ou que tu envoies à un ami depuis
+  Réglages, Sparks. On peut aussi en miser au poker : celui
+  qui propose la partie fixe la mise, sans limite. Le registre garde les mises
+  et paie le gagnant quand les autres joueurs ont confirmé, ou ne répondent plus depuis cinq
+  minutes ; si la partie n'a pas lieu ou finit en désaccord, chacun est remboursé. Ce que l'application envoie pour les compter
   est décrit dans [PRIVACY.md](PRIVACY.md). Les comptes sont tenus par un petit service à part, `zogmate-registre`
   (installation : `deploy/install-registre.sh`). Un panel web, `zogmate-admin`, crée les
   codes cadeaux et corrige un compte (`deploy/install-admin.sh`).
@@ -321,7 +334,12 @@ complémentaires* puis *Exécuter quand même*.
   l'icône le rouvre, un clic droit permet de chercher une mise à jour ou de quitter.
 - **Sons discrets** : pas de son de notification quand tu as coupé le son, quand tu
   partages ton écran, ou quand une autre application est en plein écran (Windows).
-  Trois interrupteurs dans Réglages, « Sons ».
+  Les arrivées et les départs s'entendent quand même en jeu et pendant un partage,
+  comme ce qui t'arrive à toi (micro bloqué, connexion perdue). Tout se règle dans
+  Réglages, « Sons ».
+- **Savoir qui vient et qui part** : un son, ou une voix, quand quelqu'un rejoint
+  ou quitte ton canal, et un autre quand un ami ou une autre personne se connecte
+  au serveur ou s'en va.
 - **Mises à jour automatiques** : au lancement, Zogmate installe la nouvelle
   version s'il y en a une, puis se relance (version installée sous Windows, réglage
   désactivable). S'il est déjà ouvert, il prévient, laisse quelques secondes pour
@@ -580,6 +598,11 @@ regarder un écran, poker, changer de pseudo, déplacer, expulser, rendre muet,
 - « Qui peut entrer » : ouvert à tous, ou privé. Un canal privé ne laisse entrer
   que les rôles et les personnes choisis. Un modérateur qui n'est pas choisi
   n'entre pas et ne peut pas changer ce réglage.
+- « Invisible pour les autres », activé d'office sur un canal privé : ceux qui ne
+  peuvent pas y entrer ne voient ni le canal, ni ses sous-canaux, ni les personnes
+  qui y sont. Elles leur semblent déconnectées, et ne peuvent pas leur écrire en
+  privé tant qu'elles y restent. Les administrateurs du serveur voient tout. On
+  peut aussi cocher « Canal privé » dès la création du canal et choisir les invités.
 - « Droits des rôles » : ce que chaque rôle peut faire dans ce canal, quand
   c'est différent du reste du serveur.
 - « Administrateurs » : des personnes qui règlent ce canal et décident qui y
@@ -742,13 +765,15 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - Les droits précis, les canaux privés avec invités et exclus, les
   administrateurs de canal et « Rendre muet » demandent un serveur 0.18 ou plus
   récent.
+- Rendre un canal privé invisible demande un serveur 0.29 ou plus récent. Une
+  application plus ancienne n'en voit rien non plus : c'est le serveur qui trie.
 - L'icône des rôles et la couleur de la flamme demandent un serveur
   0.19 ou plus récent. Le réglage du micro, les blocages, le halo et la
   reconnexion marchent avec tous les serveurs.
 - La silhouette de chacun et le lieu d'un canal demandent un serveur 0.23 ou plus
   récent pour être vus par les autres.
-- Le visage et la tenue de chacun demandent un serveur 0.24 ou plus récent pour être
-  vus par les autres.
+- La tenue de chacun demande un serveur 0.24 ou plus récent pour être vue par les
+  autres.
 - Couper le son en gardant son micro, et rester entendu de ses spectateurs micro
   coupé, demandent un serveur 0.24 ou plus récent.
 - Le silence pendant un plein écran n'existe que dans l'application Windows :

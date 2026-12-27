@@ -4,7 +4,7 @@ members = ["crates/zogmate-proto", "crates/zogmate-server", "crates/zogmate-clie
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.28.1"
+version = "0.29.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/tpodgro/zogmate"
@@ -35,3 +35,6 @@ panic = "abort"
 # Copie corrigée : l'originale claque à plein volume quand un paquet manque.
 [patch.crates-io]
 unsafe-libopus = { path = "vendor/unsafe-libopus" }
+# Copie corrigée : l'originale ferme l'application dès que Windows refuse une
+# image, par exemple quand un jeu change la définition de l'écran.
+eframe = { path = "vendor/eframe" }

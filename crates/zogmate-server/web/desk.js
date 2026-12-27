@@ -222,16 +222,16 @@ function personMenu(ev, from, chosen) {
   });
 }
 const whereIs = (identity) => `#${tagOf(identity)} · ${personHere(identity) ? tr('Connecté') : tr('Absent')}`;
-function deskPersons(box, list, add, empty) {
+function deskPersons(box, list, add, empty, redraw = () => drawDesk(true)) {
   const g = deskGroup(box);
   list.forEach((p, i) => {
     const x = el('button', 'ghost sq'); x.type = 'button'; x.title = tr('Retirer'); x.setAttribute('aria-label', tr`Retirer ${p.name}`); setIcon(x, 'close', 17);
-    x.onclick = () => { list.splice(i, 1); drawDesk(true); };
+    x.onclick = () => { list.splice(i, 1); redraw(); };
     deskRow(g, (personHere(p.identity) || {}).nickname || p.name, whereIs(p.identity), x, { icon: 'person' });
   });
-  const free = deskPeople().filter((p) => !list.some((q) => q.identity === p.identity));
+  const free = deskPeople().filter((p) => p.identity !== S.identity && !list.some((q) => q.identity === p.identity));
   deskRow(g, list.length ? tr("Ajouter quelqu'un") : tr("Personne pour l'instant"), list.length ? '' : empty,
-    deskButton(add, 'personAdd', (ev) => personMenu(ev, free, (p) => { list.push(p); drawDesk(true); })));
+    deskButton(add, 'personAdd', (ev) => personMenu(ev, free, (p) => { list.push(p); redraw(); })));
 }
 function roleChips(box, order, current, fn) {
   const row = el('div', 'row role-chips');
@@ -481,6 +481,7 @@ async function squareIcon(f) {
 // Qui entre dans un canal, en une ligne.
 function accessSummary(c) {
   const lock = lockOf(c.id), a = S.access.get(c.id), facts = [];
+  if (isHidden(c.id)) facts.push(tr('Invisible pour les autres'));
   facts.push(!lock ? tr('Ouvert à tous') : lock.length ? tr`Privé : ${lock.map(roleName).join(', ')}` : tr('Privé, sur invitation'));
   if (c.has_password) facts.push(tr('mot de passe'));
   if (a && a.admins.length) facts.push(tr`administré par ${a.admins.map((p) => p.name).join(', ')}`);
@@ -496,7 +497,7 @@ function openChannelDesk(c, tab) {
   const room = {
     name: c.name, topic: c.topic || '', about: S.abouts.get(c.id) || '', password: null, limit: c.max_clients || 0,
     text_only: !!extra.text_only, banner: extra.banner ? { image: extra.banner.image, link: extra.banner.link } : null,
-    rule: S.channelRules.get(c.id) || { channel: c.id, quiet: false, lock: null },
+    rule: S.channelRules.get(c.id) || { channel: c.id, quiet: false, lock: null }, hidden: isHidden(c.id),
     silence: { channel: c.id, text: silenceOf(c.id).text, voice: silenceOf(c.id).voice },
     open: S.openChannels.has(c.id), access: S.access.get(c.id) || NO_ACCESS,
   };
@@ -531,6 +532,8 @@ function saveChannel({ channel, now, was }) {
   // Les invités avant le verrou : personne ne reste dehors entre les deux.
   if (!same(now.access, was.access)) send({ SetChannelAccess: { channel, access: now.access } });
   if (!same(now.rule, was.rule)) send({ SetChannelRule: now.rule });
+  // Rouvert à tous, il n'est déjà plus privé.
+  if (now.hidden !== was.hidden && now.rule.lock) send({ HideChannel: { channel, hidden: now.hidden } });
   if (!same(now.silence, was.silence)) send({ SetChannelSilence: now.silence });
   if (now.open !== was.open) send({ SetOpenListen: { channel, open: now.open } });
   if (now.text_only !== was.text_only || !same(now.banner, was.banner)) send({ SetChannelExtra: { channel, text_only: now.text_only, banner: sentBanner(now.banner) } });
@@ -573,11 +576,19 @@ const CHANNEL_PAGES = {
         const b = el('button', 'choice' + (closed === !!lock ? ' on' : '')), t = el('span', 'clip'); b.type = 'button';
         t.append(el('div', 'strong', title), el('div', 'muted small', sub));
         b.append(icon(glyph, 24), t);
-        b.onclick = () => { if (closed !== !!lock) { now.rule.lock = closed ? [] : null; drawDesk(true); } };
+        b.onclick = () => {
+          if (closed === !!lock) return;
+          now.rule.lock = closed ? [] : null; now.hidden = closed && !!S.hidden;
+          // Ceux qui y sont déjà restent, sauf si on les retire.
+          if (!closed) now.access.guests = copyOf(d.was.access.guests);
+          else if (fine()) for (const u of S.clients.values()) if (u.channel === d.channel && u.id !== S.me && !inList([...now.access.admins, ...now.access.guests], u.identity)) now.access.guests.push({ identity: u.identity, name: u.nickname });
+          drawDesk(true);
+        };
         kinds.append(b);
       }
       box.append(kinds);
     }
+    if (lock && S.hidden) deskToggle(deskGroup(box), tr('Invisible pour les autres'), tr("Ils ne voient ni le canal, ni ceux qui y sont, qui leur semblent déconnectés. Ceux qui n'y ont pas droit en sortent."), now.hidden, (on) => { now.hidden = on; }, { redraw: true });
     if (lock) {
       const g = deskGroup(box, tr('Rôles qui entrent'));
       for (const key of roleOrder()) {
@@ -586,7 +597,7 @@ const CHANNEL_PAGES = {
           now.rule.lock = now.rule.lock.filter((k) => k !== key).concat(on ? [key] : []).sort((a, b) => a - b);
         }, { off: admin, icon: 'shield', tint: roleColor(key) });
       }
-      deskNote(box, tr('Les personnes déjà dans le canal y restent.'));
+      if (!now.hidden) deskNote(box, tr('Les personnes déjà dans le canal y restent.'));
     }
     if (fine() && !home) {
       box.append(el('h3', '', tr('Personnes invitées')));
@@ -664,7 +675,7 @@ function openSettings(tab) {
   openDesk(d);
 }
 const setPref = (key, value) => { S.settings[key] = value; store.set('settings', S.settings); if (key === 'calm') tellCalm(); };
-const SOUND_TESTS = [['join', tr('arrivée')], ['leave', tr('départ')], ['moved', tr('changement de canal')], ['message', 'message'], ['mention', tr('tag')], ['mute', tr('micro coupé')], ['unmute', tr('micro activé')], ['deafen', tr('son coupé')], ['undeafen', tr('son activé')], ['share', tr("partage d'écran")], ['friend', tr('ami')], ['poke', 'poke'], ['connect', tr('connexion')], ['disconnect', tr('déconnexion')]];
+const SOUND_TESTS = [['join', tr('arrivée')], ['leave', tr('départ')], ['moved', tr('changement de canal')], ['message', 'message'], ['mention', tr('tag')], ['mute', tr('micro coupé')], ['unmute', tr('micro activé')], ['deafen', tr('son coupé')], ['undeafen', tr('son activé')], ['share', tr("partage d'écran")], ['shareend', tr('fin de partage')], ['friend', tr('ami en ligne')], ['friendgone', tr('ami hors ligne')], ['online', tr('connexion ailleurs')], ['offline', tr('déconnexion ailleurs')], ['request', tr("demande d'ami")], ['accepted', tr('demande acceptée')], ['poke', 'poke'], ['connect', tr('connexion')], ['disconnect', tr('déconnexion')], ['lost', tr('connexion perdue')], ['back', tr('connexion rétablie')], ['kicked', tr('expulsion')], ['micblocked', tr('micro bloqué')], ['micfreed', tr('micro débloqué')], ['error', tr('erreur')]];
 // Mon apparence : s'applique aussitôt, et part une fois le choix posé.
 let lookTimer = 0;
 function lookPage(box, nick) {
@@ -694,8 +705,8 @@ function lookPage(box, nick) {
   if (!S.looks) deskNote(box, tr("Ce serveur ne montre pas encore les apparences : il faut qu'il passe à la 0.19."));
 }
 // L'atelier : ma flamme en grand, puis une page par partie, comme dans `look.rs`.
-const WARDROBE_PAGES = [['packs', 'Packs'], ['meches', 'Mèches'], ['matiere', 'Matière'], ['face', 'Visage'], ['yeux', 'Yeux'], ['bouche', 'Bouche'], ['lunettes', 'Lunettes'], ['tete', 'Chapeau'], ['barbe', 'Barbe'], ['parure', 'Parure'], ['outil', 'Outil']];
-const NOTHING = { yeux: 'Du visage', bouche: 'Du visage', meches: 'Naturel', matiere: 'Unie' };
+const WARDROBE_PAGES = [['packs', 'Packs'], ['meches', 'Mèches'], ['matiere', 'Matière'], ['yeux', 'Yeux'], ['bouche', 'Bouche'], ['lunettes', 'Lunettes'], ['tete', 'Chapeau'], ['barbe', 'Barbe'], ['parure', 'Parure'], ['outil', 'Outil']];
+const NOTHING = { meches: 'Naturel', matiere: 'Unie' };
 // Une fois les Sparks allumés, seulement ce que j'ai le droit de porter.
 const offered = (slot, item) => !WARDROBE.retires[slot]?.includes(item) && WARDROBE.niveaux[slot][item - 1] <= WARDROBE.niveau_max && mayWear(S.clients.get(S.me)?.identity, slot, item);
 function wearing(skin, slot, item) {
@@ -704,12 +715,20 @@ function wearing(skin, slot, item) {
   while (next.length && !next[next.length - 1]) next.pop();
   return next;
 }
-// `skin` habillée par un pack : il laisse mes mèches, et mes yeux et ma bouche s'il
-// n'en a pas.
-const wearingPack = (skin, pack) => ['yeux', 'bouche', 'meches'].reduce((worn, slot) => {
+// `skin` habillée par un pack : il laisse mes mèches, la couleur de ma barbe, et mes
+// yeux et ma bouche s'il n'en a pas.
+const wearingPack = (skin, pack) => withBeardColor(['yeux', 'bouche', 'meches', 'coupe'].reduce((worn, slot) => {
   const at = SLOTS.indexOf(slot);
   return wearing(worn, slot, worn[at] || skin[at] || 0);
-}, pack.skin);
+}, pack.skin), beardColor(skin));
+// Un visage d'avant se compose d'yeux, d'une bouche et parfois de joues roses :
+// `form`, la même, avec ses éléments séparés. Rend la silhouette et la tenue.
+function separated(form, choice, skin) {
+  const [eyes, mouth, cheeks] = WARDROBE.visages[form.face - 1], at = (slot) => skin[SLOTS.indexOf(slot)] || 0;
+  let next = wearing(wearing(skin, 'yeux', at('yeux') || eyes), 'bouche', at('bouche') || mouth);
+  if (cheeks && !at('parure')) next = wearing(next, 'parure', cheeks);
+  return [joinShape(splitShape(choice)[0], 1), next];
+}
 let wardrobeAt = 'packs', chosenAt = -9;
 // Une flamme vivante, tant que son dessin est à l'écran. `talks` dit si elle parle.
 function livingFlame(key, look, color, skin, talks) {
@@ -726,6 +745,23 @@ function livingFlame(key, look, color, skin, talks) {
   };
   requestAnimationFrame(draw);
   return canvas;
+}
+// Les couleurs d'une barbe : la sienne, celles proposées, puis n'importe laquelle.
+function beardColors(g, skin, choose) {
+  const now = beardColor(skin), known = WARDROBE.poils.some(([, color]) => color === now), chips = el('div', 'flames');
+  const natural = deskButton(tr("D'origine"), '', () => choose(withBeardColor(skin, ''))); natural.className = 'natural' + (now ? '' : ' on'); natural.setAttribute('aria-pressed', !now);
+  chips.append(natural);
+  for (const [name, color] of WARDROBE.poils) {
+    const b = el('button', now === color ? 'on' : ''); b.type = 'button'; b.style.background = color; b.title = tr(name); b.setAttribute('aria-label', tr(name)); b.setAttribute('aria-pressed', now === color);
+    b.onclick = () => choose(withBeardColor(skin, color));
+    chips.append(b);
+  }
+  const own = el('label', 'own'), more = el('label', 'more', tr('Couleur personnalisée')), input = el('input');
+  own.hidden = !now || known; own.style.background = now; own.title = tr('Couleur personnalisée');
+  input.type = 'color'; input.id = own.htmlFor = 'beard-color'; input.value = now || WARDROBE.poils[1][1]; input.setAttribute('aria-label', tr('Couleur personnalisée'));
+  input.onchange = () => choose(withBeardColor(skin, input.value));
+  more.append(input); chips.append(own, more);
+  deskRow(g, tr('Couleur de la barbe'), tr('Toutes les couleurs sont gratuites'), chips, { wide: true }).classList.add('beard');
 }
 function wardrobePage(g, me, nick, color) {
   const key = me.identity || nick, choice = store.get('shape', null) ?? shapeOf(me.identity), [shape, face] = splitShape(choice), form = flameForm(me.identity || '', choice);
@@ -745,12 +781,14 @@ function wardrobePage(g, me, nick, color) {
       let dress = [];
       // Trois objets portés en moyenne : au-delà, la flamme disparaît dessous.
       for (const slot of SLOTS) { const item = one(WARDROBE.niveaux[slot].length); if (offered(slot, item) && Math.random() < 0.375) dress = wearing(dress, slot, item); }
+      if (dress[SLOTS.indexOf('barbe')] && Math.random() < 0.5) dress = withBeardColor(dress, WARDROBE.poils[one(WARDROBE.poils.length) - 1][1]);
       choose(joinShape(one(HAIRS.length - 1), one(FACES.length)), dress);
     }));
-    if (skin.length) side.append(deskButton(tr('Tout enlever'), '', () => choose(choice, [])));
+    const cut = wearing([], 'coupe', skin[SLOTS.indexOf('coupe')] || 0);
+    if (String(skin) !== String(cut)) side.append(deskButton(tr('Tout enlever'), '', () => choose(choice, cut)));
   }
   top.append(big, side); g.append(top);
-  const pages = WARDROBE_PAGES.filter(([id]) => (id === 'face' ? S.faces : id === 'meches' || S.wardrobe)), tabs = el('div', 'atelier-tabs');
+  const pages = WARDROBE_PAGES.filter(([id]) => id === 'meches' || S.wardrobe), tabs = el('div', 'atelier-tabs');
   if (!pages.some(([id]) => id === wardrobeAt)) wardrobeAt = pages[0][0];
   for (const [id, name] of pages) {
     const b = el('button', id === wardrobeAt ? 'on' : '', tr(name)); b.type = 'button'; b.setAttribute('aria-pressed', id === wardrobeAt);
@@ -767,8 +805,10 @@ function wardrobePage(g, me, nick, color) {
     const [rarity, ink] = WARDROBE.raretes[level], small = el('small', '', tr(rarity)); small.style.setProperty('--rare', ink); b.append(small); b.title += ', ' + tr(rarity);
   };
   const slotPage = (slot) => {
-    const worn = skin[SLOTS.indexOf(slot)] || 0, put = (name, item, level) => { const dress = wearing(skin, slot, item); tile(name, worn === item, choice, dress, () => choose(choice, dress), level); };
-    put(NOTHING[slot] || 'Rien', 0);
+    // Un visage d'avant se défait en éléments séparés dès qu'on en touche un.
+    const part = ['yeux', 'bouche', 'parure'].includes(slot), [base, own] = part ? separated(form, choice, skin) : [choice, skin];
+    const worn = own[SLOTS.indexOf(slot)] || 0, put = (name, item, level) => { const dress = wearing(own, slot, item); tile(name, worn === item, base, dress, () => choose(base, dress), level); };
+    if (slot !== 'yeux' && slot !== 'bouche') put(NOTHING[slot] || 'Rien', 0);
     // Du plus commun au plus rare. Le nombre de mèches n'a pas de rareté.
     const levels = WARDROBE.niveaux[slot], plain = slot === 'meches'; list.classList.toggle('ranked', !plain);
     slotNames(slot).map((name, i) => [name, i + 1, levels[i]]).filter(([, n]) => offered(slot, n)).sort((a, b) => a[2] - b[2]).forEach(([name, n, level]) => put(name, n, plain ? undefined : level));
@@ -780,14 +820,13 @@ function wardrobePage(g, me, nick, color) {
     for (const p of mine) { const dress = wearingPack(skin, p); tile(p.name, String(dress) === String(skin), choice, dress, () => choose(choice, dress)); }
   } else if (wardrobeAt === 'meches') {
     shelf('Forme');
-    HAIRS.slice(1).forEach((h, i) => tile(h.name, form.shape === i + 1, joinShape(i + 1, form.face), skin, () => choose(joinShape(i + 1, face))));
-    if (S.wardrobe) { shelf('Nombre'); slotPage('meches'); }
-  } else if (wardrobeAt === 'face') {
-    g.append(list);
-    // Un visage entier remplace les yeux et la bouche choisis à part.
-    const bare = wearing(wearing(skin, 'yeux', 0), 'bouche', 0);
-    FACES.forEach((f, i) => tile(f.name, form.face === i + 1, joinShape(form.shape, i + 1), bare, () => choose(joinShape(shape, i + 1), bare)));
-  } else { g.append(list); slotPage(wardrobeAt); }
+    const cut = skin[SLOTS.indexOf('coupe')] || 0, bare = wearing(skin, 'coupe', 0);
+    HAIRS.slice(1).forEach((h, i) => tile(h.name, !cut && form.shape === i + 1, joinShape(i + 1, form.face), bare, () => choose(joinShape(i + 1, face), bare)));
+    if (S.wardrobe) {
+      WARDROBE.coupe.forEach(([name], i) => { const dress = wearing(skin, 'coupe', i + 1); tile(name, cut === i + 1, choice, dress, () => choose(choice, dress)); });
+      shelf('Nombre'); slotPage('meches');
+    }
+  } else { if (wardrobeAt === 'barbe') beardColors(g, skin, (dress) => choose(choice, dress)); g.append(list); slotPage(wardrobeAt); }
 }
 // Icônes possibles d'un rôle, puis tous les émojis.
 function rolePicker(menu, key, staff, color, chosen) {
@@ -896,6 +935,7 @@ const PREF_PAGES = {
     }
     box.append(grid);
     const l = deskGroup(box, tr('Le lobby')), place = el('select'), calm = (key) => (v) => { setPref(key, v); placeLabel.shown = ''; };
+    deskToggle(l, tr('Masquer la scène du lobby'), tr('Seulement chez toi : les flammes restent, sur un fond uni'), !!S.settings.sceneHidden, setSceneHidden);
     deskPick(l, tr('Jour et nuit'), tr('La lumière du lobby'), [[0, tr('Ton heure')], [1, tr('Jour')], [2, tr('Nuit')]], S.settings.lobbyLight || 0, calm('lobbyLight'));
     place.setAttribute('aria-label', tr('Lieu, seulement chez toi'));
     for (const [n, label] of [[0, tr('Celui du serveur')], ...PLACES.map(([, name], i) => [i + 1, name])]) { const o = el('option', '', label); o.value = n; place.append(o); }
@@ -935,10 +975,14 @@ const PREF_PAGES = {
         deskRow(list, name, mine ? '' : tr("À débloquer dans l'application"), set, { off: !mine });
       }
     }
+    const w = deskGroup(box, tr('Quels sons'));
+    deskToggle(w, tr('Arrivées et départs dans mon canal'), '', s.soundPresence !== false, (on) => setPref('soundPresence', on), { off: !s.sounds });
+    deskToggle(w, tr('Connexions et déconnexions sur tout le serveur'), '', s.soundServer !== false, (on) => setPref('soundServer', on), { off: !s.sounds });
     const q = deskGroup(box, tr('Aucun son de notification'));
     deskToggle(q, tr("Quand j'ai coupé le son"), '', s.quietDeaf !== false, (on) => setPref('quietDeaf', on), { off: !s.sounds });
     if (canShare()) deskToggle(q, tr('Quand je partage mon écran'), tr('Tes spectateurs ne les entendent pas non plus'), s.quietLive !== false, (on) => setPref('quietLive', on), { off: !s.sounds });
-    deskNote(box, tr('Couper ou rouvrir ton micro et ton son garde sa confirmation sonore.'));
+    if (canShare()) deskToggle(q, tr('Garder les arrivées et les départs'), tr('On les entend quand même pendant ton partage'), s.presenceKept !== false, (on) => setPref('presenceKept', on), { off: !s.sounds });
+    deskNote(box, tr("Ce qui t'arrive à toi s'entend toujours : micro, son, canal et connexion."));
     box.append(el('h3', '', tr('Écouter chaque son')));
     const listen = el('div', 'sound-tests');
     for (const [kind, name] of SOUND_TESTS) { const b = el('button', 'small', name); b.type = 'button'; b.onclick = () => beep(kind, true); listen.append(b); }

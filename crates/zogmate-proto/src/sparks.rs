@@ -8,6 +8,33 @@ use serde::{Deserialize, Serialize};
 /// Sparks sont éteints : rien n'est à débloquer, rien n'est caché.
 pub const KEY: &str = include_str!("../../../assets/sparks-cle-publique.txt").trim_ascii();
 
+/// La clé qui compte. En développement, `ZOGMATE_SPARKS_KEY` la remplace, pour
+/// essayer avec un registre à soi.
+pub fn key() -> Option<Vec<u8>> {
+    #[cfg(debug_assertions)]
+    if let Ok(key) = std::env::var("ZOGMATE_SPARKS_KEY") {
+        return unhex(key.trim()).filter(|k| k.len() == 32);
+    }
+    unhex(KEY).filter(|k| k.len() == 32)
+}
+
+pub fn unhex(text: &str) -> Option<Vec<u8>> {
+    let digit = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+    let pair = |p: &[u8]| Some(digit(p[0])? << 4 | digit(*p.get(1)?)?);
+    text.as_bytes().chunks(2).map(pair).collect()
+}
+
+/// Ce que le registre signe devant la preuve d'une mise.
+pub const TICKET: &[u8] = b"zogmate-mise-1\n";
+
+/// Une mise déposée auprès du registre pour une partie.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Ticket {
+    pub table: String,
+    pub identity: String,
+    pub amount: u32,
+}
+
 /// Taille maximale du texte d'une preuve.
 pub const MAX_PROOF: usize = 4096;
 

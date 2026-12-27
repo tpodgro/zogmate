@@ -86,6 +86,9 @@ const WARDROBE_JS: &str = concat!(
 const SPARKS_JS: &str = include_str!("../web/sparks.js");
 /// Le décor en relief et les flammes en volume.
 const SCENE_JS: &str = include_str!("../web/scene.js");
+const GAMES_JS: &str = include_str!("../web/games.js");
+const POKER_JS: &str = include_str!("../web/poker.js");
+const DECOR_JS: &str = include_str!("../web/decor.js");
 const KEEP_JS: &str = include_str!("../web/keep.js");
 /// Le programme des flammes, le même que dans l'application.
 const FLAME_GLSL: &str = include_str!("../../../assets/flamme.glsl");
@@ -123,6 +126,9 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
         "lobby.js" => (JS, FRESH, LOBBY_JS.as_bytes()),
         "scene.js" => (JS, FRESH, SCENE_JS.as_bytes()),
         "motion.js" => (JS, FRESH, MOTION_JS.as_bytes()),
+        "games.js" => (JS, FRESH, GAMES_JS.as_bytes()),
+        "poker.js" => (JS, FRESH, POKER_JS.as_bytes()),
+        "decor.js" => (JS, FRESH, DECOR_JS.as_bytes()),
         "keep.js" => (JS, FRESH, KEEP_JS.as_bytes()),
         "skin.js" => (JS, FRESH, SKIN_JS.as_bytes()),
         "sparks.js" => (JS, FRESH, SPARKS_JS.as_bytes()),
@@ -149,10 +155,18 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
         ),
         _ => match name.strip_prefix("voix/") {
             Some(voice) => ("audio/mpeg", DAY, voices::file(voice)?),
-            None => {
-                let image = scenes::image(name.strip_prefix("lieux/")?)?;
-                ("image/webp", MONTH, image)
-            }
+            None => match name.strip_prefix("jeux/") {
+                Some(plan) if plan.ends_with(".json") => (
+                    "application/json; charset=utf-8",
+                    FRESH,
+                    scenes::game(plan)?,
+                ),
+                Some(image) => ("image/webp", DAY, scenes::game(image)?),
+                None => {
+                    let image = scenes::image(name.strip_prefix("lieux/")?)?;
+                    ("image/webp", MONTH, image)
+                }
+            },
         },
     };
     Some(Asset { mime, cache, body })
@@ -411,7 +425,7 @@ impl Web {
                 ("GET", "/info") => {
                     let settings = self.server.settings();
                     let locked = settings.password.as_ref().is_some_and(|p| !p.is_empty());
-                    let online = (!locked).then(|| self.server.snapshot().len());
+                    let online = (!locked).then(|| self.server.visible_count());
                     let body = serde_json::json!({
                         "name": settings.name,
                         "password": locked,
@@ -824,7 +838,8 @@ mod tests {
         assert!(keys.len() > 800);
         let mut missing = Vec::new();
         for source in [
-            APP_JS, CHECK_JS, CLIP_JS, DESK_JS, LOBBY_JS, TOUR_JS, KEEP_JS, MOTION_JS,
+            APP_JS, CHECK_JS, CLIP_JS, DESK_JS, LOBBY_JS, TOUR_JS, KEEP_JS, MOTION_JS, GAMES_JS,
+            POKER_JS,
         ] {
             let mut rest = source;
             while let Some(at) = rest.find("tr") {

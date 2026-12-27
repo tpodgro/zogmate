@@ -8,6 +8,7 @@
 //! Le temps passé en vocal vit en mémoire : un redémarrage fait perdre au plus
 //! la demi-heure en cours, jamais un gain déjà versé.
 
+use crate::pots::{Pots, Stake};
 use crate::rules::{self, Catalogue, DAY, First, Item, Tier};
 use crate::signed::{Action, Unlocked};
 use anyhow::{Context, Result};
@@ -35,7 +36,7 @@ pub enum Gain {
 /// Un mouvement du journal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Event {
+pub(crate) enum Event {
     Opened {
         id: String,
         /// Code à donner à ses filleuls.
@@ -104,11 +105,44 @@ enum Event {
         code: String,
         amount: u32,
     },
+    /// Don d'une personne à une autre.
+    Sent {
+        from: String,
+        to: String,
+        amount: u32,
+    },
+    /// Mise déposée pour une partie (voir `pots`), puis ce qu'elle devient.
+    Staked {
+        id: String,
+        table: String,
+        amount: u32,
+    },
+    Unstaked {
+        id: String,
+        table: String,
+    },
+    PotStarted {
+        table: String,
+    },
+    Conceded {
+        id: String,
+        table: String,
+    },
+    PotPaid {
+        table: String,
+        to: String,
+        amount: u32,
+    },
+    /// Chacun retrouve sa mise.
+    PotRefunded {
+        table: String,
+    },
 }
 
 impl Event {
     /// Ce qu'il reste d'un mouvement une fois ce compte effacé. Un code utilisé
-    /// et un filleul parrainé le restent, sans dire par qui.
+    /// et un filleul parrainé le restent, sans dire par qui. Un don reste compté
+    /// chez l'autre personne.
     fn without(self, gone: &str) -> Option<Event> {
         match self {
             Event::Sponsored { id, by } if by == gone && id != gone => {
@@ -119,6 +153,25 @@ impl Event {
                 let id = String::new();
                 Some(Event::CodeUsed { id, code })
             }
+            Event::Sent { from, to, amount } => {
+                let keep = |id: String| if id == gone { String::new() } else { id };
+                let (from, to) = (keep(from), keep(to));
+                let known = !(from.is_empty() && to.is_empty());
+                known.then_some(Event::Sent { from, to, amount })
+            }
+            // Le pot des autres joueurs garde le même montant.
+            Event::Staked { id, table, amount } if id == gone => {
+                let id = String::new();
+                Some(Event::Staked { id, table, amount })
+            }
+            Event::Unstaked { id, table } if id == gone => {
+                let id = String::new();
+                Some(Event::Unstaked { id, table })
+            }
+            Event::PotPaid { table, to, amount } if to == gone => {
+                let to = String::new();
+                Some(Event::PotPaid { table, to, amount })
+            }
             Event::Opened { ref id, .. }
             | Event::Earned { ref id, .. }
             | Event::Bought { ref id, .. }
@@ -127,9 +180,15 @@ impl Event {
             | Event::Adjusted { ref id, .. }
             | Event::Given { ref id, .. }
             | Event::Taken { ref id, .. }
+            | Event::Conceded { ref id, .. }
             | Event::TierCleared { ref id } => (id != gone).then_some(self),
             Event::CodeUsed { .. }
             | Event::GiftUsed { .. }
+            | Event::Staked { .. }
+            | Event::Unstaked { .. }
+            | Event::PotStarted { .. }
+            | Event::PotPaid { .. }
+            | Event::PotRefunded { .. }
             | Event::CodeMade { .. }
             | Event::CodeRevoked { .. }
             | Event::GiftMade { .. } => Some(self),
@@ -179,6 +238,25 @@ struct Account {
     together: BTreeSet<u64>,
     /// Parrainages récompensés, par mois.
     sponsored: BTreeMap<u64, usize>,
+    /// Dernier jour où j'ai donné, et reçu, et combien ce jour-là.
+    sent: (u64, u32),
+    got: (u64, u32),
+    /// Derniers dons reçus, du plus ancien au plus récent.
+    received: Vec<Received>,
+}
+
+/// Ce qui reste d'une limite du jour, d'après le dernier jour compté.
+fn left(counted: (u64, u32), day: u64) -> u32 {
+    let used = if counted.0 == day { counted.1 } else { 0 };
+    rules::SEND_DAILY.saturating_sub(used)
+}
+
+/// Ajoute `amount` au compte du jour.
+fn count(counted: &mut (u64, u32), day: u64, amount: u32) {
+    if counted.0 != day {
+        *counted = (day, 0);
+    }
+    counted.1 = counted.1.saturating_add(amount);
 }
 
 impl Account {
@@ -310,8 +388,40 @@ pub enum Refusal {
     TierReached,
     AlreadySponsored,
     TooLateForSponsor,
+    /// La personne à qui je donne n'a pas de compte.
+    NoAccount,
+    /// Mon compte est trop récent pour donner.
+    TooSoon,
+    /// Limite du jour atteinte, pour moi ou pour l'autre.
+    SentEnough,
+    ReceivedEnough,
+    /// Cette partie ne prend plus de mise, ou pas celle-là.
+    PotClosed,
     /// Le disque a refusé l'écriture : rien n'a été compté.
     Unavailable,
+}
+
+/// Un don reçu.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Received {
+    /// Numéro du don, à partir de 1 : l'application annonce les nouveaux.
+    pub n: u32,
+    pub at: u64,
+    /// Identité. Vide si cette personne a effacé son compte.
+    pub from: String,
+    pub amount: u32,
+}
+
+/// Dons gardés en mémoire pour chaque personne.
+const RECEIVED: usize = 20;
+
+/// Ce que je peux donner.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sending {
+    /// À partir de quand (secondes Unix).
+    pub from: u64,
+    /// Encore aujourd'hui, quel que soit mon solde.
+    pub left: u32,
 }
 
 /// Vide après l'effacement du compte.
@@ -330,6 +440,15 @@ pub struct State {
     pub week: usize,
     /// Gains de cette opération.
     pub gains: Vec<(Gain, u32)>,
+    /// Derniers dons reçus, du plus ancien au plus récent.
+    #[serde(default)]
+    pub received: Vec<Received>,
+    /// Rien : ce registre est d'avant les dons.
+    #[serde(default)]
+    pub sending: Option<Sending>,
+    /// Ma mise dans la partie dont parlait la demande.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stake: Option<Stake>,
 }
 
 pub struct Ledger {
@@ -345,6 +464,7 @@ pub struct Ledger {
     /// Qui s'est servi de chaque code, et quand.
     redeemers: HashMap<String, Vec<(String, u64)>>,
     totals: BTreeMap<u64, DayTotals>,
+    pots: Pots,
 }
 
 /// Plus grande correction d'un solde, ou plus gros cadeau, en une fois : arrête une faute de frappe.
@@ -390,6 +510,7 @@ impl Ledger {
             presence: HashMap::new(),
             redeemers: HashMap::new(),
             totals: BTreeMap::new(),
+            pots: Pots::default(),
         };
         for (n, line) in data[..end].split(|b| *b == b'\n').enumerate() {
             if line.is_empty() {
@@ -434,6 +555,7 @@ impl Ledger {
         next.path = std::mem::take(&mut self.path);
         next.presence = std::mem::take(&mut self.presence);
         next.presence.remove(id);
+        next.pots.take_over(&self.pots);
         *self = next;
         Ok(())
     }
@@ -568,6 +690,41 @@ impl Ledger {
                 self.totals.entry(day).or_default().earned += u64::from(*amount);
                 self.count_use(at, id, code);
             }
+            Event::Sent { from, to, amount } => {
+                // Un nom vide : ce compte a été effacé depuis.
+                if let Some(account) = self.accounts.get_mut(from) {
+                    account.balance = account.balance.saturating_sub(*amount);
+                    count(&mut account.sent, day, *amount);
+                }
+                if let Some(account) = self.accounts.get_mut(to) {
+                    account.balance = account.balance.saturating_add(*amount);
+                    count(&mut account.got, day, *amount);
+                    let n = account.received.last().map_or(1, |r| r.n + 1);
+                    account.received.push(Received {
+                        n,
+                        at,
+                        from: from.clone(),
+                        amount: *amount,
+                    });
+                    if account.received.len() > RECEIVED {
+                        account.received.remove(0);
+                    }
+                }
+            }
+            Event::Staked { .. }
+            | Event::Unstaked { .. }
+            | Event::PotStarted { .. }
+            | Event::Conceded { .. }
+            | Event::PotPaid { .. }
+            | Event::PotRefunded { .. } => {
+                for (id, change) in self.pots.apply(at, event) {
+                    // Un nom vide : ce compte a été effacé depuis.
+                    if let Some(account) = self.accounts.get_mut(&id) {
+                        let balance = i64::from(account.balance) + change;
+                        account.balance = balance.clamp(0, i64::from(u32::MAX)) as u32;
+                    }
+                }
+            }
         }
     }
 
@@ -608,6 +765,15 @@ impl Ledger {
             })?;
             return Ok(State::default());
         }
+        self.settle_pots(now);
+        let table = match &action {
+            Action::Stake { table, .. }
+            | Action::Unstake { table }
+            | Action::Playing { table, .. }
+            | Action::Concede { table }
+            | Action::Claim { table } => Some(table.clone()),
+            _ => None,
+        };
         let events = match action {
             Action::Open => self.open_account(id),
             Action::Beat { room, shared } => self.beat(id, room, shared, now)?,
@@ -616,6 +782,15 @@ impl Ledger {
             Action::Buy(item) => self.buy(id, item)?,
             Action::Pack(n) => self.buy_pack(id, n)?,
             Action::Redeem(code) => self.redeem(id, &code, now)?,
+            Action::Send { to, amount } => self.send(id, to, amount, now)?,
+            Action::Stake { table, amount } => self.stake(id, &table, amount)?,
+            Action::Unstake { table } => self.pots.unstake(id, &table),
+            Action::Playing { table, players } => self.pots.playing(id, &table, players, now),
+            Action::Concede { table } => self.pots.concede(id, &table),
+            Action::Claim { table } => {
+                self.pots.claim(id, &table, now);
+                vec![]
+            }
             Action::Erase => vec![],
         };
         let gains = events
@@ -633,6 +808,7 @@ impl Ledger {
             })
             .collect();
         self.commit(now, events)?;
+        self.settle_pots(now);
         let account = &self.accounts[id];
         let day = now / DAY;
         Ok(State {
@@ -645,7 +821,31 @@ impl Ledger {
             today: account.days.get(&day).map_or(0, Today::earned),
             week: account.voice_days(day),
             gains,
+            received: account.received.clone(),
+            sending: Some(Sending {
+                from: account.opened + rules::SEND_DELAY,
+                left: left(account.sent, day),
+            }),
+            stake: table.and_then(|t| self.pots.view(id, &t)),
         })
+    }
+
+    /// Règle les pots dont le sort est connu. Si le disque refuse, ce sera pour
+    /// la prochaine demande.
+    fn settle_pots(&mut self, now: u64) {
+        let events = self.pots.settle(now);
+        let _ = self.commit(now, events);
+    }
+
+    fn stake(&self, id: &str, table: &str, amount: u32) -> Result<Vec<Event>, Refusal> {
+        let Some(event) = self.pots.stake(id, table, amount)? else {
+            return Ok(vec![]);
+        };
+        let account = &self.accounts[id];
+        if account.balance < amount {
+            return Err(Refusal::NotEnough);
+        }
+        Ok(vec![event])
     }
 
     fn open_account(&self, id: &str) -> Vec<Event> {
@@ -865,6 +1065,29 @@ impl Ledger {
                 amount,
             },
         ])
+    }
+
+    fn send(&self, id: &str, to: String, amount: u32, now: u64) -> Result<Vec<Event>, Refusal> {
+        if amount == 0 || to == id {
+            return Err(Refusal::BadRequest);
+        }
+        let account = &self.accounts[id];
+        if now < account.opened + rules::SEND_DELAY {
+            return Err(Refusal::TooSoon);
+        }
+        let other = self.accounts.get(&to).ok_or(Refusal::NoAccount)?;
+        if account.balance < amount {
+            return Err(Refusal::NotEnough);
+        }
+        let day = now / DAY;
+        if left(account.sent, day) < amount {
+            return Err(Refusal::SentEnough);
+        }
+        if left(other.got, day) < amount {
+            return Err(Refusal::ReceivedEnough);
+        }
+        let from = id.to_string();
+        Ok(vec![Event::Sent { from, to, amount }])
     }
 
     /// Crée un code cadeau. Il n'est montré qu'ici : le journal n'en garde que

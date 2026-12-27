@@ -49,7 +49,7 @@ pub static VOICES: [Voice; 20] = voices!(
 
 /// Chaque enregistrement dit toutes les phrases, une toutes les `SLOT` secondes.
 pub const SLOT: usize = 2;
-pub const PHRASES: usize = 10;
+pub const PHRASES: usize = 24;
 
 /// Les voix qui parlent cette langue.
 pub fn speaking(english: bool) -> impl Iterator<Item = &'static Voice> {
@@ -109,6 +109,15 @@ mod tests {
                 "{id}"
             );
         }
+    }
+
+    /// Le client web lit les phrases à la même place.
+    #[test]
+    fn the_web_client_knows_every_phrase() {
+        let js = include_str!("../web/app.js");
+        let (_, list) = js.split_once("const PHRASES = [").unwrap();
+        let (list, _) = list.split_once("], VOICE_SLOT").unwrap();
+        assert_eq!(list.split(',').count(), PHRASES);
     }
 
     /// Le client web a sa propre liste : elle doit rester la même.

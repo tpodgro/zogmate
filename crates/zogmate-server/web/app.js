@@ -86,8 +86,8 @@ const S = {
   tag: '', banner: null, extras: new Map(), pins: new Map(), edited: new Set(), links: new Map(),
   // Messages éphémères ou sensibles, et modes du prochain message.
   marks: new Map(), next: { lifetime: 0, sensitive: false },
-  // Sondages et évènements, par message.
-  cards: new Map(),
+  // Sondages et évènements, par message, et ce que j'ai coché sans avoir encore voté.
+  cards: new Map(), picks: new Map(),
   editing: null, goto: 0, highlight: 0, afterJoin: null,
   muted: false, deafened: false, micOk: false, held: false,
   // Messages plus anciens à charger (`more`), par discussion ; recherche en cours.
@@ -258,6 +258,10 @@ const ICONS = {
   live: 'M140-480q0 63 21 118t58 100q8 10 8.5 22.5T219-218q-9 9-22.5 8T174-222q-45-52-69.5-117.5T80-480q0-75 24.5-140.5T174-738q8-11 21.5-11.5T218-741q9 9 8.5 21.5T218-697q-37 45-57.5 99.5T140-480Zm160 0q0 29 8.5 56t25.5 50q8 10 7 22.5T331-331q-9 9-21 8.5T290-333q-23-30-36.5-67.5T240-480q0-42 13.5-79.5T290-627q8-10 20-10.5t21 8.5q9 9 9.5 21.5T333-584q-16 22-24.5 48.5T300-480Zm123.5 56.5Q400-447 400-480t23.5-56.5Q447-560 480-560t56.5 23.5Q560-513 560-480t-23.5 56.5Q513-400 480-400t-56.5-23.5ZM660-480q0-29-8.5-56T626-586q-8-10-7-22.5t10-20.5q9-9 21-8.5t20 10.5q23 30 36.5 67.5T720-480q0 42-13.5 79.5T669-332q-8 10-19.5 9.5T629-332q-9-9-9.5-21t7.5-23q16-22 24.5-48.5T660-480Zm160 0q0-63-21-118t-58-100q-8-10-8.5-22.5T741-742q9-9 23-8t22 12q45 53 69.5 118.5T880-480q0 75-25.5 141T784-220q-8 10-20.5 10t-21.5-9q-9-9-8.5-21.5T742-263q37-45 57.5-99.5T820-480Z',
   sun: 'M886 -436 874 -434 806 -435 794 -436 784 -440 777 -445 771 -451 766 -459 762 -468 761 -476V-485L763 -493L766 -502L774 -512L781 -518L789 -522L802 -525H877L887 -523L896 -520L906 -512L914 -501L919 -489V-475L916 -462L908 -450L899 -442ZM736 -162 726 -170 679 -217 671 -228 667 -236 665 -246V-254L667 -263L671 -272L676 -278L683 -285L690 -290L698 -293L707 -295L719 -294L729 -291L739 -285L793 -231L798 -224L803 -214L804 -201L802 -188L796 -176L787 -166L775 -159L762 -156L749 -157ZM798 -736 790 -726 743 -679 732 -671 724 -667 714 -665H706L697 -667L688 -671L682 -676L675 -683L670 -690L667 -698L665 -710L666 -720L670 -732L675 -739L729 -793L736 -798L746 -803L759 -804L772 -802L784 -796L794 -787L801 -775L804 -762L803 -749ZM668 -517 672 -493V-480L670 -455L668 -443L662 -419L658 -406L646 -384L639 -373L625 -353L615 -344L597 -328L587 -320L565 -308L553 -302L530 -295L517 -292L493 -288H480L455 -290L443 -292L419 -298L406 -302L384 -314L373 -321L353 -335L344 -345L328 -363L320 -373L308 -395L302 -407L295 -430L292 -443L288 -467V-480L290 -505L292 -517L298 -541L302 -554L314 -576L321 -587L335 -607L345 -616L363 -632L373 -640L395 -652L407 -658L430 -665L443 -668L467 -672H480L505 -670L517 -668L541 -662L554 -658L576 -646L587 -639L607 -625L616 -615L632 -597L640 -587L652 -565L658 -553L665 -530ZM438 -69 435 -78V-86L434 -154L436 -163L440 -175L444 -182L450 -188L458 -194L467 -197L475 -199H484L492 -198L501 -194L509 -189L516 -182L522 -172L525 -162L526 -154L525 -86L524 -77L520 -65L513 -55L502 -46L490 -42L476 -41L467 -43L454 -49L444 -58ZM524 -886 525 -874V-806L524 -794L520 -784L515 -777L509 -771L501 -766L492 -762L484 -761H475L467 -763L458 -766L448 -774L443 -780L438 -789L435 -802V-877L436 -886L440 -896L448 -906L459 -914L471 -919H485L498 -916L510 -908L518 -899ZM159 -220 164 -228 169 -233 217 -281 225 -287 235 -293 244 -295H253L262 -293L270 -290L277 -285L284 -278L289 -272L293 -263L295 -253L294 -241L291 -231L287 -224L281 -217L233 -169L227 -163L215 -158L203 -156L189 -157L177 -163L167 -172L161 -180L156 -193V-206ZM224 -798 234 -790 281 -743 289 -732 293 -724 295 -714V-706L293 -697L289 -688L284 -682L277 -675L270 -670L262 -667L250 -665L240 -666L231 -669L221 -675L167 -729L161 -737L157 -746L156 -759L158 -772L164 -784L173 -794L185 -801L198 -804L211 -803ZM74 -524 86 -525H154L166 -524L176 -520L183 -515L189 -509L194 -501L198 -492L199 -484V-475L197 -467L194 -458L186 -448L180 -443L171 -438L158 -435H83L74 -436L64 -440L54 -448L46 -459L41 -471V-485L44 -498L52 -510L61 -518Z',
   floating: 'M140-160q-24 0-42-18t-18-42v-520q0-24 18-42t42-18h680q24 0 42 18t18 42v520q0 24-18 42t-42 18H140Zm336-283h275q13 0 21.5-8.5T781-473v-197q0-13-8.5-21.5T751-700H476q-13 0-21.5 8.5T446-670v197q0 13 8.5 21.5T476-443Zm138-129Z',
+  brush: 'M215-117q-34 0-67-11.5T90-166q35-12 50-35t15-62q0-44 30.5-74.5T260-368q44 0 74.5 30.5T365-263q0 64-43.5 105T215-117Zm230-237-90-95 376-376q14-14 31-14.5t32 14.5l29 29q15 15 14.5 32.5T823-732L445-354Z',
+  fill: 'm320-939 326 327q23 22.8 23 56.5T646-499L468-321q-23 23-54 23t-54-23L182-499q-23-22.77-23-56.44 0-33.66 23-56.44L371-801l-95-95q-9-9.27-8.5-21.64.5-12.36 9.5-21.75 9-8.61 21.5-8.61t21.5 9Zm94 181L215-559h398L414-758Zm287 455.85Q680-323.3 680-353q0-17.35 8-37.17Q696-410 710-431q8-13 19.5-28t22.5-28q11 13 22.5 28t19.5 28q14 21 22 40.83 8 19.82 8 37.17 0 29.7-21.21 50.85-21.21 21.15-51 21.15T701-302.15ZM140 1q-24.75 0-42.37-17.88Q80-34.77 80-59.88 80-85 97.92-102.5 115.84-120 141-120h679q24.75 0 42.38 17.68Q880-84.65 880-59.82 880-35 862.08-17T819 1H140Z',
+  undo: 'M289-200q-13 0-21.5-8.5T259-230q0-13 8.5-21.5T289-260h280q70 0 120.5-46.5T740-422q0-69-50.5-115.5T569-584H274l93 93q9 9 9 21t-9 21q-9 9-21 9t-21-9L181-593q-5-5-7-10t-2-11q0-6 2-11t7-10l144-144q9-9 21-9t21 9q9 9 9 21t-9 21l-93 93h294q95 0 163.5 64T800-422q0 94-68.5 158T568-200H289Z',
+  cards: 'm610-409 29-105q2-9-1-18t-11-14l-90-62q-6-5-13.5-2t-9.5 11l-29 105q-2 9 1 18t11 14l90 62q6 5 13.5 2t9.5-11ZM195-160l-66-27q-32-14-43.5-48t6.5-67l103-245v387Zm142 58q-34 0-58-24t-24-58v-313l137 368q3 8 6.5 14t9.5 13h-71Zm183-25q-23 8-46-2t-31-33L251-684q-8-23 2.5-46t33.5-31l319-115q23-8 46.5 2t31.5 33l193 521q8 23-2 46t-33 31L520-127Z',
 };
 function icon(name, size = 16, cls = '', tip = '') {
   const s = el('span', 'ic ' + cls);
@@ -387,6 +391,18 @@ const SOUNDS = {
   undeafen: [['soft', 130, 620, 0, 330, 1.1]],
   share: [['buzz', 220, 220, 0, 380, 0.55], ['buzz', 329.63, 329.63, 60, 340, 0.5], ['buzz', 440, 440, 120, 420, 0.5]],
   friend: [['bell', 1568, 1568, 0, 160, 0.6], ['bell', 1318.5, 1318.5, 110, 160, 0.6], ['bell', 2093, 2093, 220, 420, 0.7]],
+  shareend: [['buzz', 440, 440, 0, 120, 0.5], ['buzz', 329.63, 329.63, 110, 120, 0.5], ['buzz', 220, 110, 220, 300, 0.7]],
+  friendgone: [['bell', 2093, 2093, 0, 140, 0.6], ['bell', 1318.5, 1318.5, 110, 160, 0.6], ['bell', 1046.5, 1046.5, 220, 420, 0.7]],
+  online: [['soft', 349.23, 349.23, 0, 150, 0.8], ['soft', 523.25, 523.25, 150, 300, 0.8]],
+  offline: [['soft', 523.25, 523.25, 0, 150, 0.8], ['soft', 349.23, 349.23, 150, 300, 0.8]],
+  request: [['bell', 987.77, 987.77, 0, 200, 0.7], ['bell', 1480, 1480, 200, 460, 0.7]],
+  accepted: [['wood', 523.25, 523.25, 0, 90, 0.9], ['wood', 659.25, 659.25, 80, 90, 0.9], ['wood', 783.99, 783.99, 160, 90, 0.9], ['bell', 1046.5, 1046.5, 240, 420, 0.8]],
+  lost: [['buzz', 392, 98, 0, 520, 0.8], ['soft', 196, 65, 120, 560, 0.9]],
+  back: [['buzz', 98, 196, 0, 140, 0.8], ['bell', 659.25, 659.25, 130, 160, 0.8], ['bell', 987.77, 987.77, 260, 420, 0.8]],
+  kicked: [['air', 300, 1400, 0, 130, 0.9], ['wood', 130, 90, 120, 160, 1.6], ['buzz', 98, 73.4, 130, 420, 0.8]],
+  micblocked: [['wood', 233.08, 185, 0, 110, 1.3], ['buzz', 185, 185, 110, 260, 0.7]],
+  micfreed: [['buzz', 185, 370, 0, 160, 0.6], ['wood', 1244.5, 1244.5, 160, 110, 1.2]],
+  error: [['buzz', 155.56, 155.56, 0, 120, 0.9], ['buzz', 116.54, 116.54, 150, 220, 0.9]],
   poke: [['wood', 311.13, 280, 0, 90, 1.5], ['wood', 311.13, 280, 120, 90, 1.5], ['wood', 311.13, 280, 240, 90, 1.5], ['buzz', 740, 1108.7, 380, 240, 0.8]],
 };
 // Partiels [rapport, force], montée en ms, vitesse d'extinction.
@@ -401,7 +417,8 @@ const TIMBRES = {
 // Ce que dit la voix à la place du son, quand on l'a choisie : un enregistrement
 // par voix et par langue, une phrase toutes les VOICE_SLOT secondes, dans cet
 // ordre (`voices.rs`, `tools/gen-voix.py`).
-const PHRASES = ['connect', 'disconnect', 'join', 'leave', 'moved', 'mute', 'unmute', 'deafen', 'undeafen', 'share'], VOICE_SLOT = 2;
+const PHRASES = ['connect', 'disconnect', 'join', 'leave', 'moved', 'mute', 'unmute', 'deafen', 'undeafen', 'share',
+  'friend', 'friendgone', 'online', 'offline', 'shareend', 'lost', 'back', 'request', 'accepted', 'kicked', 'callend', 'missed', 'micblocked', 'micfreed'], VOICE_SLOT = 2;
 // Chaque voix ne parle que sa langue maternelle. Sans choix, ou si la voix choisie
 // n'est pas débloquée : la première, qui est gratuite.
 const VOICES = {
@@ -421,7 +438,7 @@ function loadVoice(id = announcer()) {
 // Dit l'évènement. Faux s'il n'a pas de phrase, ou si la voix n'est pas prête ou parle déjà.
 function announce(kind, id = announcer()) {
   const n = PHRASES.indexOf(kind), voice = n < 0 ? null : loadVoice(id);
-  if (!(voice instanceof AudioBuffer) || audio.currentTime < speaking) return false;
+  if (!(voice instanceof AudioBuffer) || audio.currentTime < speaking || voice.duration < (n + 0.5) * VOICE_SLOT) return false;
   const src = audio.createBufferSource();
   src.buffer = voice; src.connect(exit);
   src.start(0, n * VOICE_SLOT, VOICE_SLOT);
@@ -454,12 +471,31 @@ function renderSound(layers, rate) {
   return out;
 }
 const soundBuffers = {};
-// Mes propres gestes (micro, son) gardent leur confirmation.
-const MY_OWN = ['mute', 'unmute', 'deafen', 'undeafen'];
+// Ce qui parle de moi (micro, son, canal, connexion) s'entend toujours.
+const MY_OWN = ['mute', 'unmute', 'deafen', 'undeafen', 'micblocked', 'micfreed', 'moved', 'connect', 'disconnect', 'lost', 'back', 'kicked'];
+const PRESENCE = ['join', 'leave', 'online', 'offline', 'friend', 'friendgone'];
 // Moments sans notification : son coupé, ou pendant que je partage mon écran.
-const hushed = () => (S.deafened && S.settings.quietDeaf !== false) || (!!share && share.live && S.settings.quietLive !== false);
+const deafQuiet = () => S.deafened && S.settings.quietDeaf !== false;
+const hushed = () => deafQuiet() || (!!share && share.live && S.settings.quietLive !== false);
+// Les arrivées et les départs s'entendent même pendant mon partage, sauf réglage contraire.
+const silent = (kind) => !MY_OWN.includes(kind) && (PRESENCE.includes(kind) && S.settings.presenceKept !== false ? deafQuiet() : hushed());
+// Quand un serveur redémarre, tout le monde y revient d'un coup : un son suffit.
+const PAUSES = { online: 4000, offline: 4000, join: 500, leave: 500, friend: 500, friendgone: 500 }, beeped = {};
+function tooSoon(kind) {
+  const now = performance.now();
+  if (!PAUSES[kind]) return false;
+  if (now - (beeped[kind] ?? -1e9) < PAUSES[kind]) return true;
+  beeped[kind] = now;
+  return false;
+}
+// Quelqu'un se connecte au serveur ou le quitte : un ami, une personne de mon canal, ou une autre.
+function presenceBeep(c, came) {
+  if (S.friends[c.identity]) beep(came ? 'friend' : 'friendgone');
+  else if (c.channel === myChannel()) { if (S.settings.soundPresence !== false) beep(came ? 'join' : 'leave'); }
+  else if (S.settings.soundServer !== false) beep(came ? 'online' : 'offline');
+}
 function beep(kind, asked) {
-  if (!S.settings.sounds || (!asked && !MY_OWN.includes(kind) && hushed())) return;
+  if (!S.settings.sounds || (!asked && (silent(kind) || tooSoon(kind)))) return;
   if (announce(kind)) return;
   if (!audio || !SOUNDS[kind]) return;
   if (!soundBuffers[kind]) {
@@ -532,7 +568,7 @@ function lost() {
   const channel = me && S.channels.get(me.channel);
   if (!S.resume) {
     S.resume = { attempt: 0, since: Date.now(), channel: channel ? channel.name : null };
-    beep('disconnect');
+    beep('lost');
     toast(tr('Connexion perdue, reconnexion en cours…'), { error: true });
   }
   const r = S.resume;
@@ -547,9 +583,10 @@ function lost() {
   }, RETRY_DELAYS[Math.min(r.attempt++, RETRY_DELAYS.length - 1)]);
 }
 
-function leave(reason) {
+function leave(reason, sound = 'disconnect') {
   // Une connexion perdue a déjà fait entendre le sien.
-  if (!$('app').hidden && !S.resume) beep('disconnect');
+  if (!$('app').hidden && !S.resume) beep(sound);
+  else if ($('app').hidden && reason) beep('error');
   S.closing = true;
   if (S.resume) { clearTimeout(S.resume.timer); S.resume = null; }
   if (S.ws) { try { S.ws.close(); } catch { /* déjà fermé */ } }
@@ -642,6 +679,8 @@ const isHome = (id) => [...S.channels.keys()].sort((a, b) => a - b).find((c) => 
 const myKey = () => { const me = S.clients.get(S.me); return me ? keyOf(me) : 0; };
 // Règles d'un canal : verrou (les rôles qui passent) et « Ne pas déranger ».
 const lockOf = (id) => (S.channelRules.get(id) || {}).lock || null;
+// Privé : ceux qui ne peuvent pas y entrer ne le voient pas (protocole 31).
+const isHidden = (id) => !!S.hidden && S.hidden.has(id);
 const isQuiet = (id) => !!(S.channelRules.get(id) || {}).quiet;
 function lockedOut(id) {
   if (myRank() === 2 || isWelcome(id)) return false;
@@ -757,7 +796,12 @@ function onControl(m) {
     case 'RoleKeys': for (const [id, key] of v) S.roleKeys.set(id, key); renderAll(); break;
     case 'RoleRights': S.rights = new Map(v); renderAll(); renderTabs(); refreshTools(); break;
     case 'ChannelAccesses': S.access = new Map(v.map((x) => [x.channel, x.access])); renderAll(); renderTabs(); refreshTools(); deskNews('channels'); break;
-    case 'Muzzled': S.muzzled = new Set(v); renderTree(); renderVoiceStatus(); break;
+    case 'Muzzled': {
+      const before = S.muzzled.has(S.me);
+      S.muzzled = new Set(v);
+      if (before !== S.muzzled.has(S.me)) beep(before ? 'micfreed' : 'micblocked');
+      renderTree(); renderVoiceStatus(); break;
+    }
     case 'Staff': S.staff = v; deskNews('staff'); break;
     case 'Settings': showServerDesk(v); break;
     case 'ChannelRules': S.channelRules = new Map(v.map((r) => [r.channel, r])); renderTree(); renderInfo(); break;
@@ -766,6 +810,7 @@ function onControl(m) {
     case 'ScreenEnded': if (S.wall.includes(v.sharer)) { unwatch(v.sharer); toast(tr("Tu n'as plus accès au canal de ce partage.")); } break;
     case 'Afk': S.afk = v; renderInfo(); break;
     case 'IdleKick': S.idleKick = v; break;
+    case 'HiddenChannels': S.hidden = new Set(v); renderTree(); renderInfo(); break;
     case 'Asleep': S.asleep = new Set(v); renderTree(); renderMe(); break;
     case 'WhisperTo': whisperReady(v.target || 0); break;
     case 'OpenChannels': S.openChannels = new Set(v.ids); renderTree(); break;
@@ -787,15 +832,16 @@ function onControl(m) {
         leave(tried ? tr("Ce mot de passe n'est pas le bon.") : tr('Ce serveur demande un mot de passe.'));
         askServerPassword(); $('password').focus(); break;
       }
-      leave(v.reason ? tr`Déconnecté : ${td(v.reason)}` : tr('Déconnecté.')); break;
+      leave(v.reason ? tr`Déconnecté : ${td(v.reason)}` : tr('Déconnecté.'), 'kicked'); break;
     case 'ChannelCreated': case 'ChannelUpdated': S.channels.set(v.id, v); renderTree(); renderTabs(); renderPeople(); break;
     case 'ChannelDeleted': S.channels.delete(v.id); S.activity.delete(v.id); forgetChannel(v.id); renderTree(); renderTabs(); break;
     case 'ClientJoined': {
       arrived(v.id);
+      presenceBeep(v, true);
       if (S.friends[v.identity]) {
-        beep('friend'); toast(tr`${v.nickname} vient de se connecter.`);
+        toast(tr`${v.nickname} vient de se connecter.`);
         noteFriend(v);
-      } else if (v.channel === myChannel()) beep('join');
+      }
       // Il revient : sa conversation privée reprend sous son nouvel identifiant.
       const old = S.dms.find((k) => S.dmMeta.get(k)?.identity === v.identity && k !== 'd' + v.id && !S.clients.has(+k.slice(1)));
       const key = 'd' + v.id;
@@ -816,7 +862,8 @@ function onControl(m) {
       S.clients.delete(v.id);
       if (c) {
         departed(c);
-        if (c.channel === myChannel() && v.id !== S.me) { beep('leave'); sys(here(), tr`${c.nickname} est parti (${td(v.reason)})`); }
+        if (v.id !== S.me) presenceBeep(c, false);
+        if (c.channel === myChannel() && v.id !== S.me) { sys(here(), tr`${c.nickname} est parti (${td(v.reason)})`); }
         if (S.dms.includes('d' + v.id)) sys('d' + v.id, tr`${c.nickname} s'est déconnecté`);
       }
       S.friendRequests = S.friendRequests.filter((id) => id !== v.id);
@@ -846,8 +893,8 @@ function onControl(m) {
         movedAt = Date.now();
         if (phone()) showTree(false);
         beep('moved');
-      } else if (v.channel === mine) { beep('join'); sys(here(), tr`${c.nickname} a rejoint le canal`); }
-      else if (old === mine) { beep('leave'); sys(here(), tr`${c.nickname} a quitté le canal`); }
+      } else if (v.channel === mine) { if (S.settings.soundPresence !== false) beep('join'); sys(here(), tr`${c.nickname} a rejoint le canal`); }
+      else if (old === mine) { if (S.settings.soundPresence !== false) beep('leave'); sys(here(), tr`${c.nickname} a quitté le canal`); }
       if (S.wall.includes(v.id) && !mayWatch(v.channel)) unwatch(v.id);
       renderAll(); if (v.id === S.me) renderChat(); break;
     }
@@ -873,8 +920,11 @@ function onControl(m) {
           renderMe();
         }
       }
-      if (v.id === S.me && share && share.live && old && old.sharing && !v.sharing) { stopShare(); toast(tr('Ton partage d\'écran a été arrêté par le serveur.'), { error: true }); }
-      if (old && old.sharing && !v.sharing) unwatch(v.id);
+      if (v.id === S.me && share && share.live && old && old.sharing && !v.sharing) { stopShare(); beep('shareend'); toast(tr('Ton partage d\'écran a été arrêté par le serveur.'), { error: true }); }
+      if (old && old.sharing && !v.sharing) {
+        if (v.channel === myChannel() && v.id !== S.me) beep('shareend');
+        unwatch(v.id);
+      }
       if (old && !old.sharing && v.sharing && v.channel === myChannel() && v.id !== S.me) {
         beep('share');
         sys(here(), tr`${v.nickname} partage son écran : clique sur « ÉCRAN » à côté de son nom pour regarder`);
@@ -945,9 +995,13 @@ function onControl(m) {
       showHighlight();
       break;
     }
+    case 'Games': onGames(v); break;
+    case 'Table': onTable(v); break;
+    case 'Inked': onInked(v); break;
+    case 'Said': onSaid(v); break;
     case 'Bans': S.bans = v; deskNews('bans'); break;
     case 'Notice': toast(td(v.message)); break;
-    case 'Error': toast(capitalize(td(v.message)), { error: true }); break;
+    case 'Error': beep('error'); toast(capitalize(td(v.message)), { error: true }); break;
     case 'Pong': break;
     case 'ServerInfo': {
       S.serverName = v.name; S.roles = v.roles; S.icon = v.icon || null;
@@ -1005,7 +1059,7 @@ function onControl(m) {
       if (S.friends[c.identity]) { send({ FriendAnswer: { client: c.id, accept: true } }); break; }
       if (S.friendRequests.includes(c.id)) break;
       S.friendRequests.push(c.id);
-      beep('friend');
+      beep('request');
       toast(tr`${c.nickname}#${tagOf(c.identity)} veut t'ajouter en ami : réponds dans l'onglet « Amis ».`);
       renderPeople();
       break;
@@ -1014,7 +1068,7 @@ function onControl(m) {
       const c = S.clients.get(v.from);
       // On ignore les réponses à des demandes qu'on n'a pas envoyées.
       if (!c || !S.sentRequests.delete(v.from)) break;
-      if (v.accept) { beep('friend'); noteFriend(c, true); toast(tr`${c.nickname} a accepté ta demande d'ami.`); }
+      if (v.accept) { beep('accepted'); noteFriend(c, true); toast(tr`${c.nickname} a accepté ta demande d'ami.`); }
       else toast(tr`${c.nickname} a refusé ta demande d'ami.`);
       renderAll();
       break;
@@ -1052,7 +1106,7 @@ const opens = (c) => !c.has_password || may(R.NO_PASSWORD) || !!keyFor(c.id);
 function onWelcome(v) {
   S.me = v.your_id;
   S.protocol = v.protocol;
-  keep.on = false;
+  keep.close();
   S.canSearch = v.protocol >= 20;
   // Avant le protocole 22, couper le son y coupe aussi le micro.
   S.deafMutes = v.protocol < 22;
@@ -1081,13 +1135,13 @@ function onWelcome(v) {
     S.tab = here();
   }
   S.activity = new Set(); S.extras = new Map(); S.pins = new Map(); S.edited = new Set(); S.links = new Map(); S.marks = new Map();
-  S.cards = new Map();
+  S.cards = new Map(); S.picks = new Map();
   S.tag = ''; S.banner = null; S.editing = null; S.goto = 0;
   S.profiles = new Map(); S.presence = new Map(); S.abouts = new Map(); S.social = false; S.viewers = new Map(); S.rules = v.rules || ''; S.motd = v.motd || '';
   S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.staff = null;
-  S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.afk = { minutes: 0, channel: null }; S.idleKick = null;
+  S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.hidden = null; S.afk = { minutes: 0, channel: null }; S.idleKick = null;
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
-  closeCard();
+  closeCard(); dropGames();
   S.friendRequests = []; S.sentRequests = new Set(); S.talking = new Set(); S.bans = null;
   if (resumed) {
     // Les onglets ouverts reprennent, avec le mot de passe déjà donné.
@@ -1118,6 +1172,7 @@ function onWelcome(v) {
     if (back && back.id !== me.channel && opens(back)) {
       send({ JoinChannel: { channel: back.id, password: keyFor(back.id) } });
     }
+    beep('back');
     toast(tr('Connexion rétablie.'));
     return;
   }
@@ -1218,7 +1273,7 @@ function renderTree() {
       if (open) row.append(icon('hearing', 15, listened ? 'accent' : ''));
       if (silenceOf(c.id).voice) row.append(icon('micOff', 14, '', tr('La voix est désactivée dans ce canal')));
       if (isQuiet(c.id)) row.append(icon('quiet', 14, '', tr("Ne pas déranger : pas de poke venu d'un autre canal")));
-      if (lockOf(c.id)) row.append(icon('locked', 15, lockedOut(c.id) ? 'red' : 'gold', lockedOut(c.id) ? tr("Privé : tu n'as pas le droit d'y entrer") : tr('Privé, mais tu peux y entrer')));
+      if (lockOf(c.id)) row.append(icon('locked', 15, lockedOut(c.id) ? 'red' : 'gold', lockedOut(c.id) ? tr("Privé : tu n'as pas le droit d'y entrer") : isHidden(c.id) ? tr('Privé : les autres ne le voient pas, ni ceux qui y sont') : tr('Privé, mais tu peux y entrer')));
       if (c.has_password) row.append(icon('lock', 14));
       if (phone() && !text && !lockedOut(c.id)) {
         const read = el('button', 'ghost sq chan-chat'); read.type = 'button'; read.title = tr('Lire la discussion'); read.setAttribute('aria-label', tr`Lire la discussion de ${c.name}`);
@@ -1238,6 +1293,8 @@ function renderTree() {
         if (!text && !current && !lockedOut(c.id)) act('enter', 'join', tr('Entrer dans le canal'), () => joinChannel(c));
         act('more', 'more', tr('Autres actions'), (ev) => channelMenu(c, ev));
       }
+      const game = gameIn(c.id);
+      if (game) row.append(icon(GAME_ICONS[game.kind], 16, 'accent', tr`Jeu en cours : ${GAME_NAMES[game.kind]} (${game.players} joueurs)`));
       if (c.max_clients && !text) row.append(el('span', 'count', `${members.length}/${c.max_clients}`));
       row.title = (c.topic ? c.topic + '\n' : '')
         + (text ? tr('Canal textuel : clique pour le lire et y écrire')
@@ -1612,6 +1669,7 @@ function channelMenu(c, ev) {
       if (S.listening.get(S.me) === c.id) m.item(tr("Arrêter d'écouter"), () => send({ Listen: { channel: null } }), { icon: 'hearing' });
       else m.item(tr('Écouter ce canal'), () => send({ Listen: { channel: c.id } }), { icon: 'hearing' });
     }
+    if (current && playable()) m.item(gameIn(c.id) ? tr('Voir la partie') : tr('Jouer à un jeu'), openGames, { icon: 'gamepad' });
     const editable = managesChannel(c.id);
     if (editable || mayCreate()) m.sep();
     if (editable && !text) {
@@ -1620,6 +1678,7 @@ function channelMenu(c, ev) {
     if (editable && S.social) {
       const rule = S.channelRules.get(c.id) || { channel: c.id, quiet: false, lock: null };
       m.item(tr('Verrouillé'), () => send({ SetChannelRule: { ...rule, lock: rule.lock ? null : defaultLock() } }), { icon: 'locked', checked: !!rule.lock });
+      if (S.hidden && !isHome(c.id)) m.item(tr('Canal privé…'), () => openChannelDesk(c, 'access'), { icon: 'eye', checked: isHidden(c.id) }).title = PRIVATE_TIP;
       m.item(tr('Ne pas déranger'), () => send({ SetChannelRule: { ...rule, quiet: !rule.quiet } }), { icon: 'quiet', checked: rule.quiet });
       const { text: noText, voice } = silenceOf(c.id);
       m.item(tr('Messages interdits'), () => send({ SetChannelSilence: { channel: c.id, text: !noText, voice } }), { icon: 'forum', checked: noText }).title = TEXT_OFF_TIP;
@@ -1920,6 +1979,7 @@ async function postFile(f) {
   if (!res.ok) throw new Error((await res.text()) || String(res.status));
   return res.json();
 }
+const PRIVATE_TIP = tr("Seules les personnes choisies le voient et y entrent. Pour les autres, ni le canal ni ceux qui y sont n'apparaissent : ils semblent déconnectés.");
 function createChannel(parent) {
   dialog(parent ? tr('Créer un sous-canal') : tr('Créer un canal'), (card, ok) => {
     const name = el('input'); name.maxLength = 40; name.placeholder = tr('Par exemple : Jeux');
@@ -1943,11 +2003,22 @@ function createChannel(parent) {
     field(card, tr('Nom'), emojiField(name));
     field(card, tr('Mot de passe (facultatif)'), pw);
     card.append(permLabel, note);
+    const secret = el('input'), secretLabel = el('label', 'check'), guests = [], invited = el('div');
+    secret.type = 'checkbox'; secretLabel.append(secret, tr('Canal privé'));
+    const drawGuests = () => {
+      invited.replaceChildren();
+      if (!secret.checked) return;
+      invited.append(el('div', 'muted small', PRIVATE_TIP));
+      deskPersons(invited, guests, tr('Inviter'), tr('Tu y entres toujours, comme les administrateurs du serveur'), drawGuests);
+    };
+    secret.onchange = drawGuests;
+    if (S.hidden) card.append(secretLabel, invited);
     perm.onchange = show;
     show();
     ok(tr('Créer'), () => {
       if (!name.value.trim()) return false;
       const base = { name: name.value.trim(), parent, password: pw.value || null };
+      if (secret.checked) return void send({ CreatePrivateChannel: { ...base, permanent: perm.checked, text_only: text, guests } });
       send(text ? { CreateTextChannel: base } : { CreateChannel: { ...base, permanent: perm.checked } });
     });
     return name;
@@ -2278,6 +2349,7 @@ function goBack() {
   if (S.peopleOver) return $('scrim').click();
   if (!atHome()) return setNav(true);
   if ($('app').classList.contains('channels')) return showTree(false);
+  if (G.table && G.shown) return hideGame();
   confirmLeave();
 }
 let guarded = false;
@@ -3457,6 +3529,7 @@ function downloadLink(file, cls = 'btn') {
   const save = el('a', cls);
   save.append(icon('download', 16), tr(' Télécharger'));
   save.href = fileUrl(file) + '&dl=1'; save.download = file.name; save.title = tr`Télécharger ${file.name}`;
+  save.onclick = (e) => { if (shelf.has(file.id)) { e.preventDefault(); shelf.download(file); } };
   return save;
 }
 // Sous un lecteur : volume au pour cent près (molette et flèches comprises) et téléchargement.
@@ -3496,11 +3569,12 @@ function enlarge(file) {
   const old = $('enlarged'); if (old) old.remove();
   const box = el('div'), bar = el('div', 'enlarged-bar'), img = el('img');
   box.id = 'enlarged'; box.tabIndex = -1; box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', file.name);
-  img.src = fileUrl(file); img.alt = file.name; img.draggable = false;
+  img.alt = file.name; img.draggable = false;
   const name = el('span', 'grow clip', `${file.name} · ${fmtSize(file.size)}`), x = el('button', 'ghost sq');
   x.type = 'button'; x.title = tr('Fermer (Échap)'); x.setAttribute('aria-label', x.title); setIcon(x, 'close', 20);
   bar.append(name, downloadLink(file), x);
   box.append(img, bar);
+  shelf.show(img, file, (kept) => { if (kept.reduced) name.textContent = `${file.name} · ${tr('copie réduite')}`; });
   let zoom = 1, px = 0, py = 0, moved = false;
   const fingers = new Map();
   const draw = () => {
@@ -3548,13 +3622,15 @@ function enlarge(file) {
   document.body.append(box);
   box.focus();
 }
+const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp'];
 function attachment(file) {
   const url = fileUrl(file);
-  if (['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp'].includes(file.mime)) {
-    const img = el('img'); img.src = url; img.alt = file.name; img.loading = 'lazy';
+  if (IMAGE_TYPES.includes(file.mime)) {
+    const img = el('img'); img.alt = file.name; img.loading = 'lazy';
     img.title = tr`${file.name} (cliquer pour agrandir)`;
     img.onclick = () => enlarge(file);
     img.onload = followChat;
+    shelf.show(img, file);
     const box = el('div', 'picture'), save = downloadLink(file, 'save');
     save.lastChild.remove();
     save.setAttribute('aria-label', save.title);
@@ -3611,7 +3687,7 @@ function sendChat(target, text, file, marks = S.next) {
   else send({ Chat: { target, text, file } });
 }
 function dropMessage(id) {
-  S.reactions.delete(id); S.marks.delete(id); S.edited.delete(id); S.cards.delete(id);
+  S.reactions.delete(id); S.marks.delete(id); S.edited.delete(id); S.cards.delete(id); S.picks.delete(id);
   keep.remove(id);
   if (S.links.has(id)) S.links.set(id, null);
   S.find.results = S.find.results.filter((m) => m.id !== id);
@@ -3651,7 +3727,7 @@ function veil(m) {
     const b = el('button', 'veil-file' + (image || video ? ' media' : '')); b.type = 'button'; b.title = tip; b.onclick = show;
     if (image || video) {
       const pic = el(image ? 'img' : 'video');
-      pic.src = fileUrl(m.file); if (image) pic.alt = ''; else { pic.preload = 'metadata'; pic.muted = true; }
+      if (image) { pic.alt = ''; shelf.show(pic, m.file); } else { pic.src = fileUrl(m.file); pic.preload = 'metadata'; pic.muted = true; }
       pic.onload = pic.onloadedmetadata = followChat;
       b.append(pic);
     }
@@ -3916,37 +3992,41 @@ function eventWhen(e) {
 }
 const pollLeft = (ends) => tr`encore ${human(Math.max(1, Math.ceil(ends - Date.now() / 1000)))}`;
 const pollClosed = (card) => card.ends > 0 && Date.now() / 1000 >= card.ends;
-// Un clic ajoute, remplace ou retire mon choix.
-function vote(id, card, i) {
-  let mine = card.votes.flatMap((v, k) => (v.by.includes(S.identity) ? [k] : []));
-  if (mine.includes(i)) mine = mine.filter((k) => k !== i);
-  else mine = card.body.Poll && card.body.Poll.multiple ? [...mine, i] : [i];
-  send({ Vote: { id, choices: mine } });
-}
+const myVotes = (card) => card.votes.flatMap((v, k) => (v.by.includes(S.identity) ? [k] : []));
+// Un clic ajoute, remplace ou retire un choix.
+const toggled = (mine, multiple, i) => mine.includes(i) ? mine.filter((k) => k !== i) : multiple ? [...mine, i] : [i];
 const whoVoted = (v) => v.names.join(', ') || tr("Personne pour l'instant");
 function cardView(m, card) {
   const box = el('div', 'zcard'), poll = card.body.Poll, event = card.body.Event;
   if (poll) {
-    const closed = pollClosed(card), total = new Set(card.votes.flatMap((v) => v.by)).size;
-    box.append(el('div', 'zcard-title', poll.question), el('div', 'muted small', closed ? tr('Sondage terminé') : poll.multiple ? tr('Choisis une ou plusieurs réponses') : tr('Choisis une réponse')));
+    // Un vote est définitif : on coche d'abord, puis on vote.
+    const closed = pollClosed(card), voted = myVotes(card).length > 0, open = !closed && !voted;
+    const picks = open ? S.picks.get(m.id) || [] : [], total = new Set(card.votes.flatMap((v) => v.by)).size;
+    box.append(el('div', 'zcard-title', poll.question), el('div', 'muted small', closed ? tr('Sondage terminé') : voted ? tr('Tu as voté') : poll.multiple ? tr('Choisis une ou plusieurs réponses, puis vote. Ton vote sera définitif.') : tr('Choisis une réponse, puis vote. Ton vote sera définitif.')));
     const best = Math.max(...card.votes.map((v) => v.by.length));
     poll.answers.forEach((answer, i) => {
-      const v = card.votes[i], mine = v.by.includes(S.identity), part = total ? v.by.length / total : 0;
+      const v = card.votes[i], mine = picks.includes(i) || v.by.includes(S.identity), part = total ? v.by.length / total : 0;
       const b = el('button', 'zanswer' + (mine ? ' mine' : '') + (closed && total && v.by.length === best ? ' best' : ''));
-      b.type = 'button'; b.disabled = closed; b.title = `${v.by.length} · ${whoVoted(v)}`;
+      b.type = 'button'; b.disabled = !open; b.title = `${v.by.length} · ${whoVoted(v)}`;
       b.setAttribute('aria-pressed', mine);
       const bar = el('i'); bar.style.width = part * 100 + '%';
       b.append(bar, mine ? icon('done', 19, 'accent') : el('span', 'zdot'), el('span', 'grow', answer), el('span', 'zpart', `${Math.round(part * 100)} %`));
-      b.onclick = () => vote(m.id, card, i);
+      b.onclick = () => { S.picks.set(m.id, toggled(picks, poll.multiple, i)); refreshMessage(m.id); };
       box.append(b);
     });
     const foot = el('div', 'zcard-foot muted small');
     foot.append(el('span', '', total ? tr`${total} vote${total > 1 ? 's' : ''}` : tr('Aucun vote')));
     if (card.ends && !closed) { const left = el('span', '', pollLeft(card.ends)); left.dataset.ends = card.ends; left.dataset.id = m.id; foot.append(' · ', left); }
+    foot.append(el('span', 'grow'));
     if (!closed && (m.from_identity === S.identity || mayHere(R.DELETE))) {
       const end = el('button', 'small', tr('Terminer')); end.type = 'button'; end.title = tr('Plus personne ne pourra voter');
       end.onclick = () => send({ ClosePoll: { id: m.id } });
-      foot.append(el('span', 'grow'), end);
+      foot.append(end);
+    }
+    if (open) {
+      const go = el('button', 'small primary', tr('Voter')); go.type = 'button'; go.disabled = !picks.length;
+      go.onclick = () => { S.picks.delete(m.id); refreshMessage(m.id); send({ Vote: { id: m.id, choices: picks } }); };
+      foot.append(go);
     }
     box.append(foot);
   } else if (event) {
@@ -3966,7 +4046,7 @@ function cardView(m, card) {
       const v = card.votes[i], mine = v.by.includes(S.identity);
       const b = el('button', mine ? 'primary' : '', `${label}  ${v.by.length}`); b.type = 'button'; b.title = whoVoted(v);
       b.setAttribute('aria-pressed', mine);
-      b.onclick = () => vote(m.id, card, i);
+      b.onclick = () => send({ Vote: { id: m.id, choices: toggled(myVotes(card), false, i) } });
       row.append(b);
     });
     box.append(row);
@@ -5483,7 +5563,7 @@ function renderInfo() {
       b.onclick = () => openChannelDesk(c);
       box.append(b);
     }
-    for (const [on, glyph, text] of [[c.max_clients && !textOnly(id), 'people', tr`${c.max_clients} places`], [c.has_password, 'lock', tr('Protégé par un mot de passe')], [lockOf(id), 'locked', tr('Verrouillé')], [isQuiet(id), 'quiet', tr('Ne pas déranger')], [silenceOf(id).text, 'forum', tr('Messages interdits')], [silenceOf(id).voice, 'micOff', tr('Voix interdite')], [S.afk.minutes && S.afk.channel === id, 'recent', tr`On y est déplacé après ${S.afk.minutes} min d'inactivité`], [S.openChannels.has(id), 'hearing', tr('Écoute ouverte')]]) {
+    for (const [on, glyph, text] of [[c.max_clients && !textOnly(id), 'people', tr`${c.max_clients} places`], [c.has_password, 'lock', tr('Protégé par un mot de passe')], [lockOf(id), 'locked', isHidden(id) ? tr('Privé, invisible pour les autres') : tr('Verrouillé')], [isQuiet(id), 'quiet', tr('Ne pas déranger')], [silenceOf(id).text, 'forum', tr('Messages interdits')], [silenceOf(id).voice, 'micOff', tr('Voix interdite')], [S.afk.minutes && S.afk.channel === id, 'recent', tr`On y est déplacé après ${S.afk.minutes} min d'inactivité`], [S.openChannels.has(id), 'hearing', tr('Écoute ouverte')]]) {
       if (!on) continue;
       const l = el('div', 'fact muted'); l.append(icon(glyph, 15), el('span', '', text)); box.append(l);
     }
@@ -6098,14 +6178,16 @@ function renderAudience() {
 // À sa place au centre, au-dessus de la bande ; ou dans une fenêtre qu'on
 // déplace par sa barre et qu'on agrandit par son coin.
 let viewerRect = store.get('viewerRect', null), viewerPlace = store.get('viewerPlace', 'scene');
-// `scene` : sur l'écran du lobby ; `centre` : à sa place, en grand ; `loose` : fenêtre.
+// `scene` : sur l'écran du lobby, ou au centre si la scène est masquée ; `centre` : à sa place, en grand ; `loose` : fenêtre.
 function placeViewer() {
-  const box = $('viewer'), loose = viewerPlace === 'loose' && !phone(), scene = viewerPlace === 'scene' && !phone(), docked = !box.hidden && !loose && !scene;
+  const box = $('viewer'), loose = viewerPlace === 'loose' && !phone(), bare = !!S.settings.sceneHidden, scene = viewerPlace === 'scene' && !phone() && !bare, docked = !box.hidden && !loose && !scene;
   box.classList.toggle('loose', loose);
   box.classList.toggle('inscene', scene);
   $('stage').classList.toggle('band', docked);
-  $('viewer-dock').title = loose ? tr("Sur l'écran du lobby") : tr('Fenêtre flottante');
-  setIcon($('viewer-dock'), loose ? 'fire' : 'floating', 19);
+  $('viewer-dock').title = loose ? (bare ? tr('À sa place, au centre') : tr("Sur l'écran du lobby")) : tr('Fenêtre flottante');
+  setIcon($('viewer-dock'), loose ? (bare ? 'tv' : 'fire') : 'floating', 19);
+  // Sans scène, il est déjà au centre.
+  $('viewer-big').hidden = bare;
   $('viewer-big').title = docked ? tr("Sur l'écran du lobby") : tr('Afficher en grand, au centre');
   setIcon($('viewer-big'), docked ? 'fire' : 'tv', 19);
   renderCentre();
@@ -6155,6 +6237,7 @@ function renderCentre() {
   if (reading) setWhole(false);
   $('app').classList.toggle('reading', reading);
   $('btn-centre').hidden = !(id && textOnly(id)) || S.panel !== 'chat';
+  $('btn-game').hidden = !playable();
   $('stage-name').textContent = c ? c.name : '';
   $('stage-topic').textContent = phone() ? S.serverName : (c && c.topic) || tr`${n} personne${n > 1 ? 's' : ''} en vocal`;
   const unread = [...S.unread.values()].reduce((a, b) => a + b, 0);
@@ -6524,6 +6607,8 @@ function onBinary(data) {
 
 // --- Démarrage ---------------------------------------------------------------------------------
 applyTheme();
+// Quand toute la page est chargée : les jeux, dessinés au même endroit, viennent après.
+addEventListener('DOMContentLoaded', applySceneHidden);
 setIcon($('btn-menu'), 'menu');
 setIcon($('btn-settings'), 'settings', 22);
 setIcon($('btn-quit'), 'leave', 22);

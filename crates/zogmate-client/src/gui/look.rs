@@ -66,7 +66,7 @@ pub fn name_color(name: &str, look: Option<&Look>) -> Color32 {
 }
 
 /// Clé et silhouette de la flamme de quelqu'un.
-fn form_of(name: &str, face: Face) -> Form {
+pub fn form_of(name: &str, face: Face) -> Form {
     let key = if face.key.is_empty() { name } else { face.key };
     Form::new(key, face.shape).dressed(face.skin)
 }
@@ -400,15 +400,13 @@ enum Page {
     Packs,
     /// La forme des mèches, puis leur nombre.
     Locks,
-    Face,
     Slot(usize),
 }
 
-const PAGES: [(Page, &str); 11] = [
+const PAGES: [(Page, &str); 10] = [
     (Page::Packs, "Packs"),
     (Page::Locks, "Mèches"),
     (Page::Slot(slots::MATTER), "Matière"),
-    (Page::Face, "Visage"),
     (Page::Slot(slots::EYES), "Yeux"),
     (Page::Slot(slots::MOUTH), "Bouche"),
     (Page::Slot(slots::GLASSES), "Lunettes"),
@@ -421,7 +419,6 @@ const PAGES: [(Page, &str); 11] = [
 /// Ce que veut dire « rien » dans une famille.
 fn nothing(slot: usize) -> &'static str {
     match slot {
-        slots::EYES | slots::MOUTH => "Du visage",
         slots::LOCKS => "Naturel",
         slots::MATTER => "Unie",
         _ => "Rien",
@@ -436,8 +433,26 @@ pub fn wearing(skin: &[u8], slot: usize, item: u8) -> Vec<u8> {
     slots::tidy(skin).unwrap_or_default()
 }
 
-/// `skin` habillée par un pack. Il laisse mes mèches, et mes yeux et ma bouche s'il
-/// n'en a pas.
+/// Un visage d'avant, défait en éléments séparés : ses yeux, sa bouche, et ses joues
+/// roses si la parure est libre. `face` : celui que la flamme montre.
+fn separated(face: u8, (shape, skin): &Outfit) -> Outfit {
+    let [eyes, mouth, cheeks] = slots::face_parts(face);
+    let mut skin = skin.clone();
+    for (slot, n) in [
+        (slots::EYES, eyes),
+        (slots::MOUTH, mouth),
+        (slots::TRIM, cheeks),
+    ] {
+        if n != 0 && skin.get(slot).is_none_or(|n| *n == 0) {
+            skin = wearing(&skin, slot, n);
+        }
+    }
+    let shape = zogmate_proto::split_shape(*shape).0;
+    (zogmate_proto::join_shape(shape, 1), skin)
+}
+
+/// `skin` habillée par un pack. Il laisse mes mèches, la couleur de ma barbe, et mes
+/// yeux et ma bouche s'il n'en a pas.
 pub fn wearing_pack(skin: &[u8], pack: u8) -> Vec<u8> {
     let Some((_, worn)) = usize::from(pack)
         .checked_sub(1)
@@ -446,18 +461,18 @@ pub fn wearing_pack(skin: &[u8], pack: u8) -> Vec<u8> {
         return skin.to_vec();
     };
     let mut worn = worn.clone();
-    for slot in [slots::EYES, slots::MOUTH, slots::LOCKS] {
+    for slot in [slots::EYES, slots::MOUTH, slots::LOCKS, slots::CUT] {
         let own = skin.get(slot).copied().unwrap_or(0);
         if own != 0 && worn.get(slot).is_none_or(|n| *n == 0) {
             worn = wearing(&worn, slot, own);
         }
     }
-    worn
+    slots::with_beard_color(worn, slots::beard_color(skin))
 }
 
 /// Une tenue au hasard : toujours un visage, pas toujours un accessoire.
 fn surprise(mine: impl Fn(usize, u8) -> bool) -> Outfit {
-    let mut dice = [0u8; 2 + 2 * slots::SLOTS.len()];
+    let mut dice = [0u8; 4 + 2 * slots::SLOTS.len()];
     let _ = getrandom::fill(&mut dice);
     let one = |throw: u8, n: u8| throw % n.max(1) + 1;
     let (shape, face) = (
@@ -465,14 +480,28 @@ fn surprise(mine: impl Fn(usize, u8) -> bool) -> Outfit {
         one(dice[1], zogmate_proto::FACES),
     );
     let mut skin = Vec::new();
-    for (slot, throws) in dice[2..].as_chunks::<2>().0.iter().enumerate() {
+    for (slot, throws) in dice[4..].as_chunks::<2>().0.iter().enumerate() {
         let item = one(throws[0], slots::count(slot));
         // Trois objets portés en moyenne : au-delà, la flamme disparaît dessous.
         if slots::offered(slot, item) && mine(slot, item) && throws[1] % 8 < 3 {
             skin = wearing(&skin, slot, item);
         }
     }
+    // Une barbe sur deux est teinte.
+    let hues = slots::beard_colors();
+    let hue = hues.get(usize::from(dice[2]) % hues.len().max(1));
+    if let Some(color) =
+        hue.filter(|_| dice[3] % 2 == 0 && skin.get(slots::BEARD).is_some_and(|n| *n != 0))
+    {
+        skin = slots::with_beard_color(skin, hair_color(&color.1));
+    }
     (zogmate_proto::join_shape(shape, face), skin)
+}
+
+/// Une couleur du catalogue, prête à voyager.
+fn hair_color(hex: &str) -> Option<[u8; 3]> {
+    let c = Color32::from_hex(hex).ok()?;
+    Some([c.r(), c.g(), c.b()])
 }
 
 /// Icônes proposées pour les rôles. Les noms sont ceux du client web.
@@ -684,6 +713,71 @@ fn any_color(ui: &mut egui::Ui) -> egui::Response {
     r
 }
 
+/// La couleur personnalisée : la mienne, si elle n'est pas proposée, puis le bouton
+/// qui ouvre la palette. Rend la nouvelle.
+fn own_color(ui: &mut egui::Ui, id: &str, own: Option<Color32>, now: Color32) -> Option<Color32> {
+    let own = own.map(|c| swatch(ui, c, true));
+    let more = any_color(ui);
+    let open = own.map_or(more.clone(), |own| more.union(own));
+    let mut picked = None;
+    egui::Popup::menu(&open)
+        // Son rond apparaît pendant le choix : le panneau reste le même.
+        .id(egui::Id::new(id))
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.spacing_mut().slider_width = 220.0;
+            let mut c = now;
+            let alpha = egui::color_picker::Alpha::Opaque;
+            if egui::color_picker::color_picker_color32(ui, &mut c, alpha) {
+                picked = Some(c);
+            }
+        });
+    picked
+}
+
+/// Les couleurs d'une barbe, toutes gratuites. Rend la tenue quand elle change.
+fn beard_colors(ui: &mut egui::Ui, skin: &[u8]) -> Option<Vec<u8>> {
+    let now = slots::beard_color(skin);
+    let mut picked = None;
+    ui.label(theme::bold(tr("Couleur de la barbe"), 15.0));
+    form::note(ui, tr("Toutes les couleurs sont gratuites"));
+    ui.horizontal_wrapped(|ui| {
+        let natural = tr("D'origine");
+        let natural = if now.is_none() {
+            form::Btn::main(natural)
+        } else {
+            form::Btn::plain(natural)
+        };
+        if natural.small().show(ui) {
+            picked = Some(None);
+        }
+        let mut known = false;
+        for (name, hex) in slots::beard_colors() {
+            let Some(color) = hair_color(hex) else {
+                continue;
+            };
+            let on = now == Some(color);
+            known |= on;
+            let [r, g, b] = color;
+            let name = tr(name);
+            let dot = swatch(ui, Color32::from_rgb(r, g, b), on).on_hover_text(name);
+            dot.widget_info(|| {
+                egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, name)
+            });
+            if dot.clicked() {
+                picked = Some(Some(color));
+            }
+        }
+        let mine = now.map(|[r, g, b]| Color32::from_rgb(r, g, b));
+        let start = mine.unwrap_or(Color32::from_rgb(0x5b, 0x34, 0x20));
+        if let Some(c) = own_color(ui, "couleur-barbe", mine.filter(|_| !known), start) {
+            picked = Some(Some([c.r(), c.g(), c.b()]));
+        }
+    });
+    ui.add_space(6.0);
+    picked.map(|color| slots::with_beard_color(skin.to_vec(), color))
+}
+
 impl App {
     /// Réglages de mon apparence, dans la page du profil.
     pub(super) fn ui_look_settings(&mut self, ui: &mut egui::Ui) {
@@ -702,22 +796,12 @@ impl App {
                 }
             }
             // La sienne, au bout des cinq autres, puis de quoi la choisir.
-            let own = (!FLAMES.contains(&now)).then(|| swatch(ui, now, true));
-            let more = any_color(ui);
-            let open = own.map_or(more.clone(), |own| more.union(own));
-            egui::Popup::menu(&open)
-                // Son rond apparaît pendant le choix : le panneau reste le même.
-                .id(egui::Id::new("couleur-personnalisee"))
-                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                .show(|ui| {
-                    ui.spacing_mut().slider_width = 220.0;
-                    let mut c = chosen(Some(look)).map_or(now, rgb);
-                    let alpha = egui::color_picker::Alpha::Opaque;
-                    if egui::color_picker::color_picker_color32(ui, &mut c, alpha) {
-                        look.badge = Some(packed([c.r(), c.g(), c.b()]));
-                        changed = true;
-                    }
-                });
+            let own = (!FLAMES.contains(&now)).then_some(now);
+            let start = chosen(Some(look)).map_or(now, rgb);
+            if let Some(c) = own_color(ui, "couleur-personnalisee", own, start) {
+                look.badge = Some(packed([c.r(), c.g(), c.b()]));
+                changed = true;
+            }
         });
         if changed {
             // Les versions d'avant la 0.23 lisent encore la couleur du pseudo.
@@ -778,9 +862,12 @@ impl App {
                     trying = None;
                 }
                 ui.add_space(4.0);
-                let bare = now.1.is_empty();
+                // Une coupe est une silhouette, pas un habit.
+                let cut = now.1.get(slots::CUT).copied().unwrap_or(0);
+                let stripped = wearing(&[], slots::CUT, cut);
+                let bare = now.1 == stripped;
                 if (form::Btn::quiet(tr("Tout enlever")).enabled(!bare)).show(ui) {
-                    now.1.clear();
+                    now.1 = stripped;
                     trying = None;
                 }
             });
@@ -855,11 +942,22 @@ impl App {
             }
             Page::Locks => {
                 ui.label(theme::bold(tr("Forme"), 15.0));
-                let all =
-                    (1..=zogmate_proto::SHAPES).map(|n| (n, flame::shape_name(n), None, None));
-                let make = |n| (join(n, mine), skin.clone());
-                if let Some(n) = pick_flame(ui, &me, all, own, make) {
-                    now.0 = join(n, face);
+                // Les coupes viennent à la suite des silhouettes : elles les remplacent.
+                let shapes = zogmate_proto::SHAPES;
+                let all = (1..=shapes).map(|n| (n, flame::shape_name(n), None, None));
+                let cuts = (1..=slots::count(slots::CUT))
+                    .map(|n| (shapes + n, skin::item_name(slots::CUT, n), None, None));
+                let worn = match skin.get(slots::CUT) {
+                    None | Some(0) => own,
+                    Some(cut) => shapes + cut,
+                };
+                let made = |n: u8, face| match n.checked_sub(shapes) {
+                    None | Some(0) => (join(n, face), wearing(&skin, slots::CUT, 0)),
+                    Some(cut) => (now.0, wearing(&skin, slots::CUT, cut)),
+                };
+                let make = |n| made(n, mine);
+                if let Some(n) = pick_flame(ui, &me, all.chain(cuts), worn, make) {
+                    now = made(n, face);
                 }
                 ui.add_space(6.0);
                 ui.label(theme::bold(tr("Nombre"), 15.0));
@@ -878,16 +976,19 @@ impl App {
                     now.1 = wearing(&skin, slot, n);
                 }
             }
-            Page::Face => {
-                let all = (1..=zogmate_proto::FACES).map(|n| (n, flame::face_name(n), None, None));
-                let bare = wearing(&wearing(&skin, slots::EYES, 0), slots::MOUTH, 0);
-                let make = |n| (join(own, n), bare.clone());
-                if let Some(n) = pick_flame(ui, &me, all, mine, make) {
-                    // Un visage entier remplace les yeux et la bouche choisis à part.
-                    now = (join(shape, n), bare.clone());
-                }
-            }
             Page::Slot(slot) => {
+                if slot == slots::BEARD
+                    && let Some(dyed) = beard_colors(ui, &skin)
+                {
+                    now.1 = dyed;
+                }
+                // Un visage d'avant se défait en éléments dès qu'on en touche un.
+                let part = matches!(slot, slots::EYES | slots::MOUTH | slots::TRIM);
+                let (shape, skin) = if part {
+                    separated(mine, &now)
+                } else {
+                    now.clone()
+                };
                 let worn = skin.get(slot).copied().unwrap_or(0);
                 let items = (1..=slots::count(slot)).filter(|n| slots::offered(slot, *n));
                 let price = |n| {
@@ -899,8 +1000,11 @@ impl App {
                 items.sort_by_key(|n| slots::level(slot, *n));
                 let items = (items.into_iter())
                     .map(|n| (n, skin::item_name(slot, n), slots::level(slot, n), price(n)));
-                let all = std::iter::once((0, nothing(slot), Some(u8::MAX), None)).chain(items);
-                let make = |n| (now.0, wearing(&skin, slot, n));
+                // Une flamme a toujours des yeux et une bouche.
+                let none = (!matches!(slot, slots::EYES | slots::MOUTH))
+                    .then(|| (0, nothing(slot), Some(u8::MAX), None));
+                let all = none.into_iter().chain(items);
+                let make = |n| (shape, wearing(&skin, slot, n));
                 let worn = match trying {
                     Some(Trying::Item(s, n)) if s == slot => n,
                     _ => worn,
@@ -910,7 +1014,7 @@ impl App {
                         trying = Some(Trying::Item(slot, n));
                     } else {
                         trying = None;
-                        now.1 = wearing(&skin, slot, n);
+                        now = (shape, wearing(&skin, slot, n));
                     }
                 }
             }

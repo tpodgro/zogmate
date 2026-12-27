@@ -181,7 +181,7 @@ async fn control_loop(server: &Server, id: ClientId, recv: &mut quinn::RecvStrea
 }
 
 /// Exécute une commande de contrôle (commune aux clients natifs et web).
-pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), String> {
+pub fn dispatch(server: &Server, id: ClientId, mut msg: ClientMsg) -> Result<(), String> {
     // Anti-flood général, invisible en usage normal.
     server.allow_action(id)?;
     // Ce que l'application envoie d'elle-même n'est pas une activité.
@@ -197,6 +197,8 @@ pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), Str
     ) {
         server.touch(id);
     }
+    // Un canal privé et ceux qui y sont n'existent pas pour les autres.
+    server.veil_request(id, &mut msg)?;
     match msg {
         ClientMsg::Hello { .. } => Err("déjà connecté".to_string()),
         ClientMsg::JoinChannel { channel, password } => {
@@ -307,6 +309,17 @@ pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), Str
             parent,
             password,
         } => server.create_text_channel(id, &name, parent, password),
+        ClientMsg::CreatePrivateChannel {
+            name,
+            parent,
+            password,
+            permanent,
+            text_only,
+            guests,
+        } => {
+            server.create_private_channel(id, &name, parent, password, permanent, text_only, guests)
+        }
+        ClientMsg::HideChannel { channel, hidden } => server.hide_channel(id, channel, hidden),
         ClientMsg::SetChannelExtra {
             channel,
             text_only,
@@ -378,6 +391,7 @@ pub fn dispatch(server: &Server, id: ClientId, msg: ClientMsg) -> Result<(), Str
             before,
         } => server.search(id, &text, channel, before),
         ClientMsg::LoadOlder { channel, before } => server.load_older(id, channel, before),
+        ClientMsg::Game(act) => server.game(id, act),
         ClientMsg::CanH264(can) => {
             server.set_h264(id, can);
             Ok(())

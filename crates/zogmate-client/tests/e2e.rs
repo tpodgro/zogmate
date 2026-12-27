@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use zogmate_client::audio::{AudioOptions, Controls, TransmitMode};
 use zogmate_client::screen::{ShareOptions, Source};
 use zogmate_client::session::{self, Command, ConnectParams, Deposit, Event, Session};
+use zogmate_proto::games::{self, Act, DrawPhase, Ink, Move, Said, Setup, Stage, Table};
 use zogmate_proto::{
     ChannelRule, ChannelSilence, ChatTarget, ClientId, ClientMsg, CustomRole, Marks, Role,
     ServerMsg,
@@ -3367,9 +3368,11 @@ fn polls_and_events() {
     };
     vote(&bob, msg.id, &[1]);
     assert_eq!(news(&alice, msg.id).votes[1].names, ["Bob"]);
-    vote(&bob, msg.id, &[0, 1]);
-    let card = news(&alice, msg.id);
-    assert_eq!((card.votes[0].by.len(), card.votes[1].by.len()), (1, 0));
+    // Le vote est définitif : ni changé, ni complété, ni retiré.
+    for again in [&[0u8][..], &[0, 1], &[]] {
+        vote(&bob, msg.id, again);
+        assert!(refusal(&bob).contains("déjà voté"));
+    }
 
     // Seul son auteur le termine, et il ne se modifie pas.
     bob.s.msg(ClientMsg::ClosePoll { id: msg.id });
@@ -3380,7 +3383,8 @@ fn polls_and_events() {
     });
     assert!(refusal(&alice).contains("ne se modifie pas"));
     alice.s.msg(ClientMsg::ClosePoll { id: msg.id });
-    news(&alice, msg.id);
+    let card = news(&alice, msg.id);
+    assert_eq!((card.votes[0].by.len(), card.votes[1].by.len()), (0, 1));
     vote(&alice, msg.id, &[1]);
     assert!(refusal(&alice).contains("terminé"));
 
@@ -3403,6 +3407,8 @@ fn polls_and_events() {
         _ => None,
     });
     assert_eq!(card.votes[0].names, ["Alice"], "celui qui organise vient");
+    // La réponse à un évènement, elle, peut changer.
+    vote(&bob, party, &[2]);
     vote(&bob, party, &[1]);
     for c in [&alice, &bob] {
         hear(c, "rappel", |m| match m {
@@ -3422,7 +3428,7 @@ fn polls_and_events() {
         _ => None,
     });
     let old = &list.iter().find(|(i, _)| *i == msg.id).unwrap().1;
-    assert_eq!(old.votes[0].names, ["Bob"]);
+    assert_eq!(old.votes[1].names, ["Bob"]);
     assert!(list.iter().any(|(i, c)| *i == party && c.voters() == 2));
 }
 
@@ -3638,6 +3644,302 @@ fn private_channels_and_their_own_admins() {
     assert_eq!((kept.len(), kept[0].channel), (1, other));
     assert_eq!(kept[0].access.admins[0].name, "Bob");
     assert!(kept[0].access.rights(0, "", rights::SPEAK) == rights::SPEAK);
+}
+
+/// Tout ce qui arrive à `c` pendant `ms`, pour vérifier qu'une chose n'y est pas.
+fn overheard(c: &Client, ms: u64) -> Vec<ServerMsg> {
+    std::thread::sleep(Duration::from_millis(ms));
+    let events = c.s.events.try_iter();
+    events
+        .filter_map(|e| match e {
+            Event::Server(m) => Some(m),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Un canal privé et ceux qui y sont n'existent pas pour les autres : ni à leur
+/// arrivée, ni pendant, ni en devinant leurs numéros.
+#[test]
+fn hidden_channels_and_the_people_inside() {
+    use zogmate_proto::rights::{Access, ChannelAccess};
+    let srv = server("canal-cache", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let carol = join(&srv, "Carol");
+    let mia = join(&srv, "Mia");
+    become_admin(&srv, &alice);
+    set_role(&alice, &mia, Role::Moderator);
+    let home = alice.channel;
+    overheard(&carol, 200);
+
+    // Créé privé : Bob, invité, l'apprend. Carol et la modératrice, non.
+    alice.s.msg(ClientMsg::CreatePrivateChannel {
+        name: "Cachette".into(),
+        parent: None,
+        password: None,
+        permanent: true,
+        text_only: false,
+        guests: vec![person(&bob, "Bob")],
+    });
+    let den = hear(&bob, "canal privé", |m| match m {
+        ServerMsg::ChannelCreated(c) if c.name == "Cachette" => Some(c.id),
+        _ => None,
+    });
+    hear(&bob, "marqué privé", |m| match m {
+        ServerMsg::HiddenChannels(l) => (l == [den]).then_some(()),
+        _ => None,
+    });
+    let traces = |c: &Client| -> Vec<String> {
+        let all = overheard(c, 300).into_iter().map(|m| format!("{m:?}"));
+        all.filter(|m| {
+            m.contains("Cachette")
+                || m.contains(&format!("channel: {den}"))
+                || m.contains(&format!("[{den}]"))
+                || m.contains(&format!("ChannelDeleted {{ id: {den}"))
+        })
+        .collect()
+    };
+    assert_eq!(traces(&carol), [""; 0]);
+    assert_eq!(traces(&mia), [""; 0]);
+
+    // Bob y entre : pour Carol il s'en va, pour Alice il change de canal.
+    let enter = |c: &Client, channel| {
+        c.s.msg(ClientMsg::JoinChannel {
+            channel,
+            password: None,
+        })
+    };
+    enter(&bob, den);
+    hear(&alice, "déplacement", |m| match m {
+        ServerMsg::ClientMoved { id, channel } if id == bob.me => {
+            assert_eq!(channel, den);
+            Some(())
+        }
+        _ => None,
+    });
+    let gone = |c: &Client, who: ClientId| {
+        hear(c, "départ", |m| match m {
+            ServerMsg::ClientLeft { id, .. } if id == who => Some(()),
+            ServerMsg::ClientMoved { id, channel } if id == who => {
+                panic!("vu dans le canal {channel}")
+            }
+            _ => None,
+        })
+    };
+    gone(&carol, bob.me);
+    gone(&mia, bob.me);
+    assert_eq!(srv.server.visible_count(), 3);
+
+    // Ce qu'il fait ne se voit pas non plus.
+    bob.s.msg(ClientMsg::SetState {
+        muted: true,
+        deafened: false,
+    });
+    say_in(&bob, ChatTarget::Channel(den), "ici Cachette");
+    hear(&alice, "du nouveau", |m| match m {
+        ServerMsg::Activity { channel } => {
+            assert_eq!(channel, den);
+            Some(())
+        }
+        _ => None,
+    });
+    let seen = overheard(&carol, 300);
+    assert!(seen.is_empty(), "{seen:?}");
+
+    // En devinant les numéros, on obtient la réponse d'un canal ou d'une
+    // personne qui n'existe pas.
+    let same = |c: &Client, ask: &dyn Fn(u32) -> ClientMsg, hidden: u32| {
+        c.s.msg(ask(hidden));
+        let answer = refusal(c);
+        c.s.msg(ask(9999));
+        assert_eq!(answer, refusal(c));
+    };
+    for c in [&carol, &mia] {
+        same(
+            c,
+            &|channel| ClientMsg::JoinChannel {
+                channel,
+                password: None,
+            },
+            den,
+        );
+        same(
+            c,
+            &|channel| ClientMsg::ReadChannel {
+                channel,
+                open: true,
+                password: None,
+            },
+            den,
+        );
+        same(
+            c,
+            &|channel| ClientMsg::HideChannel {
+                channel,
+                hidden: false,
+            },
+            den,
+        );
+        same(
+            c,
+            &|client| ClientMsg::Kick {
+                client,
+                reason: String::new(),
+            },
+            bob.me,
+        );
+        same(
+            c,
+            &|client| ClientMsg::Chat {
+                target: ChatTarget::Client(client),
+                text: "?".into(),
+                file: None,
+            },
+            bob.me,
+        );
+    }
+    carol.s.msg(ClientMsg::GetPresence { client: bob.me });
+    carol.s.msg(ClientMsg::Search {
+        text: "Cachette".into(),
+        channel: None,
+        before: None,
+    });
+    let answers = overheard(&carol, 300);
+    assert!(
+        !answers
+            .iter()
+            .any(|m| matches!(m, ServerMsg::Presence { .. })),
+        "{answers:?}"
+    );
+    assert!(
+        answers
+            .iter()
+            .any(|m| matches!(m, ServerMsg::SearchResults { messages, .. } if messages.is_empty()))
+    );
+    // Bob ne se trahit pas en écrivant à Carol.
+    bob.s.msg(ClientMsg::Chat {
+        target: ChatTarget::Client(carol.me),
+        text: "coucou".into(),
+        file: None,
+    });
+    assert!(refusal(&bob).contains("ne te voit pas"));
+
+    // Qui arrive n'en sait rien.
+    let dave = connect_as(&srv, "Dave", None, TransmitMode::Vad);
+    let mut first = Vec::new();
+    wait(&dave, "accueil", |ev| match ev {
+        Event::Server(ServerMsg::Described { .. }) => Some(()),
+        Event::Server(m) => {
+            first.push(format!("{m:?}"));
+            None
+        }
+        _ => None,
+    });
+    assert!(!first.iter().any(|m| m.contains("Cachette")));
+    assert!(!first[0].contains("Bob") && first[0].contains("Carol"));
+    drop(dave);
+
+    // Un sous-canal est caché avec lui.
+    alice.s.msg(ClientMsg::CreateChannel {
+        name: "Recoin".into(),
+        parent: Some(den),
+        password: None,
+        permanent: true,
+    });
+    let nook = hear(&bob, "sous-canal", |m| match m {
+        ServerMsg::ChannelCreated(c) if c.name == "Recoin" => Some(c.id),
+        _ => None,
+    });
+    enter(&carol, nook);
+    assert!(refusal(&carol).contains("inconnu"));
+
+    // Invitée, Carol découvre le canal et Bob. Retirée, elle en sort et tout
+    // disparaît.
+    let access = |guests| {
+        alice.s.msg(ClientMsg::SetChannelAccess(ChannelAccess {
+            channel: den,
+            access: Access {
+                guests,
+                ..Access::default()
+            },
+        }))
+    };
+    access(vec![person(&bob, "Bob"), person(&carol, "Carol")]);
+    hear(&carol, "canal découvert", |m| match m {
+        ServerMsg::ChannelCreated(c) => {
+            assert_eq!(c.id, den);
+            Some(())
+        }
+        _ => None,
+    });
+    hear(&carol, "Bob retrouvé", |m| match m {
+        ServerMsg::ClientJoined(c) if c.id == bob.me => {
+            assert!(c.muted && c.channel == den);
+            Some(())
+        }
+        _ => None,
+    });
+    enter(&carol, den);
+    gone(&mia, carol.me);
+    access(vec![person(&bob, "Bob")]);
+    let mut back = false;
+    hear(&carol, "sortie", |m| match m {
+        ServerMsg::ClientMoved { id, channel } if id == carol.me => {
+            back = channel == home;
+            None
+        }
+        // Déjà ailleurs quand le canal disparaît.
+        ServerMsg::ChannelDeleted { id } if id == den => {
+            assert!(back);
+            Some(())
+        }
+        _ => None,
+    });
+
+    // Montré de nouveau, il reste fermé.
+    alice.s.msg(ClientMsg::HideChannel {
+        channel: den,
+        hidden: false,
+    });
+    hear(&carol, "canal montré", |m| match m {
+        ServerMsg::ClientJoined(c) if c.id == bob.me => Some(()),
+        _ => None,
+    });
+    enter(&carol, den);
+    assert!(refusal(&carol).contains("verrouillé"));
+
+    // Rendu privé en plein usage : ceux qui n'y ont pas droit en sortent, et le
+    // canal d'accueil ne peut pas l'être.
+    alice.s.msg(ClientMsg::Move {
+        client: carol.me,
+        channel: den,
+    });
+    alice.s.msg(ClientMsg::HideChannel {
+        channel: den,
+        hidden: true,
+    });
+    hear(&carol, "canal caché", |m| match m {
+        ServerMsg::ChannelDeleted { id } if id == den => Some(()),
+        _ => None,
+    });
+    alice.s.msg(ClientMsg::HideChannel {
+        channel: home,
+        hidden: true,
+    });
+    assert!(refusal(&alice).contains("accueil"));
+
+    // Gardé après un redémarrage.
+    drop((alice.s, bob.s, carol.s, mia.s));
+    std::thread::sleep(Duration::from_millis(300));
+    let srv = restart(srv);
+    let names = |nick: &str| {
+        let s = connect_as(&srv, nick, None, TransmitMode::Vad);
+        let list = welcome_channels(&s);
+        list.into_iter().any(|c| c.name == "Cachette")
+    };
+    assert!(names("Bob") && names("Alice"));
+    assert!(!names("Carol") && !names("Mia"));
 }
 
 /// Chaque droit retiré à un rôle est refusé par le serveur, pas seulement
@@ -4585,6 +4887,287 @@ fn channel_password_slows_down() {
         {
             Some(())
         }
+        _ => None,
+    });
+}
+
+fn play(c: &Client, act: Act) {
+    c.s.msg(ClientMsg::Game(act));
+}
+
+/// Attend que la table de cette personne soit comme il faut.
+fn table<T>(c: &Client, what: &str, mut f: impl FnMut(&Table) -> Option<T>) -> T {
+    wait(&c.s, what, |ev| match ev {
+        Event::Server(ServerMsg::Table(Some(t))) => f(&t),
+        _ => None,
+    })
+}
+
+fn drawing(t: &Table) -> Option<&games::DrawView> {
+    match &t.stage {
+        Stage::Draw(d) => Some(d),
+        _ => None,
+    }
+}
+
+/// Un dessin à deviner, du salon au mot trouvé. Le mot ne va qu'à qui le sait.
+#[test]
+fn a_drawing_is_guessed() {
+    let srv = server("gribouille", |_| {});
+    let (ana, bob, zoe) = (join(&srv, "Ana"), join(&srv, "Bob"), join(&srv, "Zoe"));
+    let mine: Vec<String> = (0..12)
+        .map(|i| format!("Zogmot{}", "abcdefghijkl".chars().nth(i).unwrap()))
+        .collect();
+    let setup = games::DrawSetup {
+        words: mine.clone(),
+        only_mine: true,
+        rounds: 1,
+        ..Default::default()
+    };
+    play(&ana, Act::Open(Setup::Draw(setup)));
+    // Les mots ajoutés ne vont qu'à celui qui gère.
+    let words = |t: &Table| match &t.setup {
+        Setup::Draw(d) => Some((d.words.len(), t.custom)),
+        Setup::Poker(_) => None,
+    };
+    assert_eq!(table(&ana, "table", words), (12, 12));
+    assert_eq!(table(&bob, "table", words), (0, 12));
+    play(&bob, Act::Start);
+    wait(&bob.s, "refus", |ev| match ev {
+        Event::Server(ServerMsg::Error { message }) => Some(message),
+        _ => None,
+    });
+    play(&bob, Act::Join);
+    // Chacun son tour : l'ordre d'arrivée donne le numéro de place.
+    table(&ana, "deux joueurs", |t| (t.seats.len() == 2).then_some(()));
+    play(&zoe, Act::Join);
+    table(&ana, "trois joueurs", |t| {
+        (t.seats.len() == 3).then_some(())
+    });
+    play(&ana, Act::Start);
+    let choices = table(&ana, "mots au choix", |t| {
+        drawing(t).map(|d| d.choices.clone())
+    });
+    assert_eq!(choices.len(), 3);
+    assert!(table(&bob, "le choix se cache", |t| drawing(t)
+        .map(|d| d.choices.is_empty())));
+    play(&ana, Act::Pick(1));
+    let word = table(&ana, "mot", |t| {
+        drawing(t)
+            .filter(|d| d.phase == DrawPhase::Drawing)
+            .map(|d| d.word.clone())
+    });
+    assert!(mine.contains(&word));
+    let seen = table(&bob, "mot caché", |t| {
+        drawing(t)
+            .filter(|d| d.phase == DrawPhase::Drawing)
+            .map(|d| d.word.clone())
+    });
+    assert_eq!(seen, "_______");
+    let line = Ink::Line {
+        start: true,
+        ink: 1,
+        width: 12,
+        points: vec![(10, 10), (400, 300)],
+    };
+    play(&ana, Act::Ink(vec![line.clone()]));
+    let inked = |ev| match ev {
+        Event::Server(ServerMsg::Inked { strokes, .. }) if !strokes.is_empty() => Some(strokes),
+        _ => None,
+    };
+    assert_eq!(wait(&bob.s, "trait", inked), std::slice::from_ref(&line));
+    // Qui arrive en route voit la feuille entière.
+    let max = join(&srv, "Max");
+    assert_eq!(wait(&max.s, "feuille", inked), [line]);
+    play(&bob, Act::Guess(format!("  {} ", word.to_uppercase())));
+    let found = |ev| match ev {
+        Event::Server(ServerMsg::Said(s)) => Some(s),
+        _ => None,
+    };
+    assert_eq!(wait(&zoe.s, "trouvé", found), Said::Found { seat: 1 });
+    // Ce que dit qui a trouvé ne va pas à qui cherche encore.
+    play(&bob, Act::Guess(word.clone()));
+    assert!(matches!(wait(&ana.s, "trouvé", found), Said::Found { .. }));
+    assert!(matches!(
+        wait(&ana.s, "aparté", found),
+        Said::Guess { secret: true, .. }
+    ));
+    let short = word[..word.len() - 1].to_lowercase();
+    play(&zoe, Act::Guess(short.clone()));
+    match wait(&zoe.s, "à une lettre près", found) {
+        Said::Guess { text, secret, .. } => assert_eq!((text, secret), (short, false)),
+        s => panic!("{s:?}"),
+    }
+    assert!(matches!(wait(&zoe.s, "presque", found), Said::Near { .. }));
+    play(&zoe, Act::Guess(word.clone()));
+    let scores = table(&zoe, "mot montré", |t| {
+        drawing(t)
+            .filter(|d| d.phase == DrawPhase::Reveal)
+            .map(|d| {
+                (
+                    d.word.clone(),
+                    t.seats.iter().map(|s| s.score).collect::<Vec<_>>(),
+                )
+            })
+    });
+    assert_eq!(scores.0, word);
+    assert!(scores.1[1] > scores.1[2] && scores.1[0] > 0, "{scores:?}");
+    // Le gérant s'en va : un autre prend la suite.
+    play(&ana, Act::Leave);
+    table(&bob, "nouveau gérant", |t| {
+        (t.host == bob.identity).then_some(())
+    });
+    play(&bob, Act::Close);
+    wait(&zoe.s, "fermée", |ev| match ev {
+        Event::Server(ServerMsg::Table(None)) => Some(()),
+        _ => None,
+    });
+}
+
+/// Une partie de poker jouée jusqu'au bout ; personne ne reçoit les cartes des
+/// autres avant qu'elles se montrent.
+#[test]
+fn a_poker_game_ends() {
+    let srv = server("poker", |_| {});
+    let (ana, bob) = (join(&srv, "Ana"), join(&srv, "Bob"));
+    play(&ana, Act::Open(Setup::new(games::Kind::Poker)));
+    table(&bob, "table", |_| Some(()));
+    play(&bob, Act::Join);
+    table(&ana, "deux joueurs", |t| (t.seats.len() == 2).then_some(()));
+    play(&ana, Act::Start);
+    let end = Instant::now() + Duration::from_secs(90);
+    let mut done = [None, None];
+    while done.iter().any(Option::is_none) {
+        assert!(Instant::now() < end, "la partie ne finit pas");
+        for (i, c) in [&ana, &bob].into_iter().enumerate() {
+            while let Ok(ev) = c.s.events.try_recv() {
+                let Event::Server(ServerMsg::Table(Some(t))) = ev else {
+                    continue;
+                };
+                match &t.stage {
+                    Stage::Over(order) => done[i] = Some(order.clone()),
+                    Stage::Poker(p) => {
+                        let chips: u32 = p.hands.iter().map(|h| h.chips).sum();
+                        let pot = if p.over { 0 } else { p.pot };
+                        assert_eq!(chips + pot, 2 * games::CHIPS);
+                        if !p.over && p.turn.is_some() {
+                            assert_eq!(p.hands[1 - i].cards, [games::HIDDEN; 2]);
+                            assert!(p.hands[i].cards.iter().all(|c| *c < 52));
+                        }
+                        if p.turn == Some(i as u8) {
+                            // Tout sur la table : la partie finit vite.
+                            let all = Move::Raise(p.raise.1);
+                            play(c, Act::Play(if p.raise.1 > 0 { all } else { Move::Call }));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(done[0], done[1]);
+    play(&ana, Act::Again);
+    table(&bob, "une autre", |t| {
+        (t.stage == Stage::Waiting).then_some(())
+    });
+}
+
+/// Une connexion perdue garde sa place, avec ses cartes, pour qui revient.
+#[test]
+fn a_seat_waits_for_its_player() {
+    let srv = server("place", |_| {});
+    let (ana, bob) = (join(&srv, "Ana"), join(&srv, "Bob"));
+    play(&ana, Act::Open(Setup::new(games::Kind::Poker)));
+    table(&bob, "table", |_| Some(()));
+    play(&bob, Act::Join);
+    table(&ana, "deux joueurs", |t| (t.seats.len() == 2).then_some(()));
+    play(&ana, Act::Start);
+    table(&ana, "départ", |t| {
+        matches!(t.stage, Stage::Poker(_)).then_some(())
+    });
+    drop(bob);
+    table(&ana, "parti", |t| (!t.seats[1].here).then_some(()));
+    let bob = connect_as(&srv, "Bob", None, TransmitMode::Continuous);
+    let me = wait(&bob, "table retrouvée", |ev| match ev {
+        Event::Server(ServerMsg::Table(Some(t))) => Some(t.me),
+        _ => None,
+    });
+    assert_eq!(me, Some(1));
+    table(&ana, "revenu", |t| t.seats[1].here.then_some(()));
+}
+
+/// Une partie dans un canal privé ne se devine pas de l'extérieur, et se montre
+/// à qui découvre le canal.
+#[test]
+fn a_game_in_a_hidden_channel_stays_there() {
+    use zogmate_proto::rights::{Access, ChannelAccess};
+    let srv = server("jeu-cache", |_| {});
+    let (ana, bob, zoe) = (join(&srv, "Ana"), join(&srv, "Bob"), join(&srv, "Zoe"));
+    become_admin(&srv, &ana);
+    ana.s.msg(ClientMsg::CreatePrivateChannel {
+        name: "Tripot".into(),
+        parent: None,
+        password: None,
+        permanent: true,
+        text_only: false,
+        guests: vec![person(&bob, "Bob")],
+    });
+    let den = hear(&bob, "canal privé", |m| match m {
+        ServerMsg::ChannelCreated(c) if c.name == "Tripot" => Some(c.id),
+        _ => None,
+    });
+    for c in [&ana, &bob] {
+        c.s.msg(ClientMsg::JoinChannel {
+            channel: den,
+            password: None,
+        });
+    }
+    hear(&bob, "Bob entré", |m| match m {
+        ServerMsg::ClientMoved { id, channel } if id == bob.me => (channel == den).then_some(()),
+        _ => None,
+    });
+    overheard(&zoe, 300);
+    play(&ana, Act::Open(Setup::new(games::Kind::Poker)));
+    table(&bob, "table", |_| Some(()));
+    play(&bob, Act::Join);
+    table(&ana, "deux joueurs", |t| (t.seats.len() == 2).then_some(()));
+    play(&ana, Act::Start);
+    table(&bob, "départ", |t| {
+        matches!(t.stage, Stage::Poker(_)).then_some(())
+    });
+    // La liste des parties peut repartir, mais vide.
+    let listed = |all: &[ServerMsg]| {
+        all.iter().any(|m| match m {
+            ServerMsg::Games(l) => !l.is_empty(),
+            ServerMsg::Table(Some(_)) | ServerMsg::Inked { .. } | ServerMsg::Said(_) => true,
+            _ => false,
+        })
+    };
+    let seen = overheard(&zoe, 500);
+    assert!(!listed(&seen), "{seen:?}");
+    // Ni en arrivant sur le serveur.
+    let max = connect_as(&srv, "Max", None, TransmitMode::Vad);
+    let mut first = Vec::new();
+    wait(&max, "accueil", |ev| match ev {
+        Event::Server(ServerMsg::Described { .. }) => Some(()),
+        Event::Server(m) => {
+            first.push(m);
+            None
+        }
+        _ => None,
+    });
+    assert!(!listed(&first), "{first:?}");
+    // Invitée, Zoé découvre le canal et sa partie.
+    ana.s.msg(ClientMsg::SetChannelAccess(ChannelAccess {
+        channel: den,
+        access: Access {
+            guests: vec![person(&bob, "Bob"), person(&zoe, "Zoe")],
+            ..Access::default()
+        },
+    }));
+    hear(&zoe, "partie découverte", |m| match m {
+        ServerMsg::Games(l) => l.iter().any(|g| g.channel == den).then_some(()),
         _ => None,
     });
 }
