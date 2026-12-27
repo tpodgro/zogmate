@@ -133,6 +133,8 @@ pub struct Settings {
     pub shortcuts: std::collections::BTreeMap<String, u32>,
     pub share_height: u32,
     pub share_fps: u32,
+    /// Mode étiré : pas de bandes noires autour d'un jeu en 4/3.
+    pub share_stretched: bool,
     /// Masquer l'aperçu de mon propre partage (il n'est alors plus calculé).
     pub hide_share_preview: bool,
     /// Partager le son avec l'écran (dernier choix).
@@ -339,6 +341,7 @@ impl Default for Settings {
             shortcuts: Default::default(),
             share_height: 1080,
             share_fps: 15,
+            share_stretched: false,
             hide_share_preview: false,
             share_audio: true,
             share_all_sound: false,

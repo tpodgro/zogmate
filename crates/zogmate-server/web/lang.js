@@ -1235,6 +1235,8 @@ const EN = new Map([
   ["Écran : sa taille réelle, plus nette mais plus lourde", "Screen: its actual size, sharper but heavier"],
   ["Écran", "Screen"],
   ["Images par seconde", "Frames per second"],
+  ["Étirer l'image", "Stretch the picture"],
+  ["Un jeu en 4/3 remplit l'image, sans bandes noires", "A 4:3 game fills the picture, without black bars"],
   ["Plus il y en a, plus c'est fluide et plus il faut de débit", "The higher, the smoother, and the more bandwidth it needs"],
   ["Thème", "Theme"],
   ["Activer les sons", "Enable sounds"],

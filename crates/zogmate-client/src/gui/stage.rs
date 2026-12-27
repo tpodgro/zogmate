@@ -387,6 +387,7 @@ impl App {
             audio: true,
             all_sound: true,
             max_height: self.settings.share_height,
+            stretch: self.settings.share_stretched,
             fps: self.settings.share_fps,
             quality: 70,
             camera,
@@ -624,6 +625,16 @@ impl App {
                     (s.share_height, s.share_fps) = quality;
                     s.save();
                 }
+                if !alone
+                    && form::toggle(
+                        ui,
+                        &mut s.share_stretched,
+                        tr("Étirer l'image"),
+                        tr("Un jeu en 4/3 remplit l'image, sans bandes noires"),
+                    )
+                {
+                    s.save();
+                }
             });
             form::ending(ui, |ui| {
                 let label = if picker.change {
@@ -691,6 +702,7 @@ impl App {
                 audio,
                 all_sound,
                 max_height: self.settings.share_height,
+                stretch: self.settings.share_stretched,
                 fps: self.settings.share_fps,
                 quality: 70,
                 camera,

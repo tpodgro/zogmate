@@ -100,10 +100,21 @@ pub struct ShareOptions {
     pub all_sound: bool,
     /// Hauteur maximale envoyée (0 = résolution native).
     pub max_height: u32,
+    /// Mode étiré : une image plus étroite que le 16/9 est élargie, sans bandes.
+    pub stretch: bool,
     pub fps: u32,
     /// Qualité JPEG (1-100).
     pub quality: u8,
     pub camera: Option<CameraOptions>,
+}
+
+impl ShareOptions {
+    /// Les proportions du mode étiré, si cette image en a besoin. Une webcam ou
+    /// une fenêtre plus haute que large gardent les leurs.
+    fn widened(&self, w: u32, h: u32) -> Option<(u32, u32)> {
+        let camera = matches!(self.source, Source::Camera(_));
+        (self.stretch && !camera && w > h && w * 9 < h * 16).then_some((16, 9))
+    }
 }
 
 impl Default for ShareOptions {
@@ -113,6 +124,7 @@ impl Default for ShareOptions {
             audio: false,
             all_sound: false,
             max_height: 1080,
+            stretch: false,
             fps: 15,
             quality: 70,
             camera: None,
@@ -1847,7 +1859,10 @@ impl Encoder {
         // Réduction éventuelle (toujours à des dimensions paires, ≤ 65535).
         // L'écran étire l'image : on l'élargit pareil, pour que tous ceux qui
         // regardent la voient comme le joueur, quelle que soit leur version.
-        let (sw, sh) = frame.shape.unwrap_or((frame.width, frame.height));
+        let (sw, sh) = frame
+            .shape
+            .or_else(|| self.opts.widened(frame.width, frame.height))
+            .unwrap_or((frame.width, frame.height));
         let mut h = frame.height;
         let max_h = if self.opts.max_height == 0 {
             4320
@@ -2545,6 +2560,28 @@ mod tests {
                 assert!(px[0] > 180 && px[2] < 60, "bord noir : {px:?}");
             }
         }
+    }
+
+    /// Le mode étiré élargit le 4/3 sans rien demander à Windows, et laisse le
+    /// reste tranquille.
+    #[test]
+    fn the_stretched_mode_fills_16_9() {
+        let size = |stretch, source, w, h| {
+            let mut enc = Encoder::new(ShareOptions {
+                stretch,
+                source,
+                ..Default::default()
+            });
+            let (f, _) = enc.encode(test_pattern(w, h, 1), false).unwrap().unwrap();
+            (f.width, f.height)
+        };
+        let screen = Source::Primary;
+        assert_eq!(size(true, screen, 640, 480), (852, 480));
+        assert_eq!(size(false, screen, 640, 480), (640, 480));
+        assert_eq!(size(true, screen, 640, 360), (640, 360));
+        assert_eq!(size(true, screen, 840, 360), (840, 360));
+        assert_eq!(size(true, screen, 360, 640), (360, 640));
+        assert_eq!(size(true, Source::Camera(1), 640, 480), (640, 480));
     }
 
     #[test]

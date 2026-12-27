@@ -5682,7 +5682,7 @@ const canScreen = () => !!(navigator.mediaDevices && navigator.mediaDevices.getD
 const canCamera = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
 const canShare = () => !!S.canShare && mayIn(myChannel(), R.SHARE) && (canScreen() || canCamera()) && 'OffscreenCanvas' in window;
 const order = (what) => { if (S.ws && S.ws.readyState === 1) S.ws.send(new Uint8Array([SHARE, what])); };
-const shareOpts = () => ({ height: S.settings.shareHeight, fps: S.settings.shareFps });
+const shareOpts = () => ({ height: S.settings.shareHeight, fps: S.settings.shareFps, stretch: !!S.settings.shareStretched && !(share && share.alone) });
 
 async function pickScreen() {
   try {
@@ -5786,10 +5786,10 @@ async function startShare(what = 'screen') {
     share = { stream: null, worker, video: null, sound: null, live: false };
     worker.onmessage = ({ data }) => fromWorker(worker, data);
     worker.onerror = () => { if (share && share.worker === worker) { stopShare(); toast(tr('Le partage a été interrompu par le navigateur.'), { error: true }); } };
-    worker.postMessage({ opts: shareOpts() });
     order(SHARE_START);
   }
   share.alone = what === 'camera';
+  share.worker.postMessage({ opts: shareOpts() });
   if (what !== 'both') shareCamera(false);
   useStream(stream);
   renderButtons();
@@ -5973,6 +5973,8 @@ function shareMenu(ev) {
     for (const [h, name] of [[720, tr('720p, légère')], [1080, '1080p'], [1440, '1440p'], [0, tr("Taille réelle de l'écran")]]) m.item(name, () => set('shareHeight', h), { checked: S.settings.shareHeight === h });
     m.sep();
     for (const f of [10, 15, 30]) m.item(tr`${f} images par seconde`, () => set('shareFps', f), { checked: S.settings.shareFps === f });
+    m.sep();
+    m.item(tr("Étirer l'image"), () => set('shareStretched', !S.settings.shareStretched), { checked: !!S.settings.shareStretched }).title = tr("Un jeu en 4/3 remplit l'image, sans bandes noires");
   });
   // Au-dessus du bouton, sans le cacher.
   if (!phone()) $('menu').style.top = Math.max(4, r.top - $('menu').offsetHeight - 8) + 'px';

@@ -100,7 +100,9 @@ async function step() {
     const w0 = latest.displayWidth || latest.width, h0 = latest.displayHeight || latest.height;
     const scale = opts.height ? Math.min(1, opts.height / h0) : 1;
     // Toujours pair : la vidéo ne connaît que ça.
-    const w = Math.max(2, Math.round(w0 * scale / 2) * 2), h = Math.max(2, Math.round(h0 * scale / 2) * 2);
+    // Mode étiré : un jeu en 4/3 remplit le 16/9, comme dans `screen.rs`.
+    const wide = opts.stretch && w0 > h0 && w0 * 9 < h0 * 16 ? h0 * 16 / 9 : w0;
+    const w = Math.max(2, Math.round(wide * scale / 2) * 2), h = Math.max(2, Math.round(h0 * scale / 2) * 2);
     if (!base || w !== screenW || h !== screenH) {
       screenW = w; screenH = h;
       base = new OffscreenCanvas(w, h);
