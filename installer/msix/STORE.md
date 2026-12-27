@@ -106,7 +106,7 @@ peut faire refuser ou retirer l'application (règles 11.11 du Store).
 > Everyone sits around the fire as a 3D flame that moves its mouth and grows when they talk, so you see at a glance who is there. Ten places, from the living room to orbit, with light that follows the time of day.
 >
 > YOUR FLAME
-> Any color, nine shapes, eleven faces and a wardrobe: glasses, hats, beards, wings and things to hold. The others see your choice. Some items unlock with Sparks, points you earn by talking, which you can turn off in the settings.
+> Any color, twenty-one shapes and a wardrobe: eyes, mouths, glasses, hats, beards, wings and things to hold. The others see your choice. Some items unlock with Sparks, points you earn by talking, which you can turn off in the settings.
 >
 > SCREEN SHARING AND STREAMS
 > Share a whole screen or a single application, with its sound. A shared screen takes the center and your friends sit in front of it. When several people share, watch them side by side. Twitch streams of your friends open there too.
@@ -134,11 +134,12 @@ peut faire refuser ou retirer l'application (règles 11.11 du Store).
 
 **What's new in this version**
 
-> VOICES: clearer, especially when several people talk at once, and less loud. Set "Overall volume" to 200% to get the old level back. Unplug your headset, plug it back in, and the sound returns by itself. Your microphone gets new options, and updates keep your settings.
-> STREAMS: with several streams on screen, you only hear the one you picked. Games in exclusive full screen can be shared.
-> WHISPERS: one key for each person, as many as you like, and the overlay shows who whispers to you.
-> CHAT: right click to copy and paste. One click on a friend opens your private conversation.
-> THE APP: closing the window keeps Zogmate next to the clock. Muted flames wear a bandage, and idle ones fall asleep. One click on the volume icon mutes someone, just for you.
+> GAMES: start Scribble (one draws, the others guess) or Texas hold'em poker in your channel, free or with Sparks at stake. Sparks can't be bought or turned into money.
+> PRIVATE CHANNELS: only the people you choose see them. For everyone else, the people inside look offline.
+> YOUR FLAME: at least ten new items in every category, and a color for your beard. You can also send Sparks to a friend.
+> PRIVATE MESSAGES: saved conversations and their pictures are now encrypted on your computer.
+> SOUNDS: you always hear who comes and goes, even in a game.
+> AND MORE: hide the lobby scene if you prefer, and Zogmate should no longer close when a 4:3 game changes the screen resolution.
 
 **Product features**
 
@@ -206,11 +207,12 @@ open source, team chat
 
 **Nouveautés de cette version**
 
-> LES VOIX : plus nettes, surtout quand plusieurs personnes parlent en même temps, et moins fortes. Mets « Volume général » à 200 % pour retrouver le niveau d'avant. Débranche ton casque, rebranche-le, et le son revient tout seul. Ton micro a de nouvelles options, et les mises à jour gardent tes réglages.
-> LES STREAMS : avec plusieurs streams à l'écran, tu n'entends que celui que tu as choisi. Les jeux en plein écran exclusif peuvent être partagés.
-> LES CHUCHOTEMENTS : une touche par personne, autant que tu veux, et l'overlay montre qui te chuchote.
-> LE TCHAT : clic droit pour copier et coller. Un clic sur un ami ouvre votre conversation privée.
-> L'APPLICATION : fermer la fenêtre garde Zogmate près de l'horloge. Les flammes au micro coupé portent un pansement, et les inactives s'endorment. Un clic sur l'icône volume coupe quelqu'un, pour toi seulement.
+> LES JEUX : lance un Gribouille (l'un dessine, les autres devinent) ou un poker Texas hold'em dans ton canal, gratuit ou en misant des Sparks. Les Sparks ne s'achètent pas et ne se changent pas en argent.
+> LES CANAUX PRIVÉS : seules les personnes choisies les voient. Pour les autres, ceux qui y sont semblent déconnectés.
+> TA FLAMME : au moins dix nouveautés dans chaque catégorie, et une couleur pour ta barbe. Tu peux aussi envoyer des Sparks à un ami.
+> LES MESSAGES PRIVÉS : les conversations sauvegardées et leurs images sont maintenant chiffrées sur ton ordinateur.
+> LES SONS : tu entends toujours qui arrive et qui part, même en jeu.
+> ET AUSSI : tu peux masquer la scène du lobby, et Zogmate ne devrait plus se fermer quand un jeu en 4/3 change la définition de l'écran.
 
 **Fonctionnalités**
 

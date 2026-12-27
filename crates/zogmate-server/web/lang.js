@@ -123,7 +123,6 @@ const EN = new Map([
   ["{} a trouvé !", "{} got it!"],
   ["« {} » : tu y es presque !", "\"{}\": so close!"],
   ["Le mot était : {}", "The word was: {}"],
-  ["Pinceau", "Brush"],
   ["Remplir", "Fill"],
   ["Couleur du pinceau", "Brush colour"],
   ["Blanc : la gomme", "White: the eraser"],

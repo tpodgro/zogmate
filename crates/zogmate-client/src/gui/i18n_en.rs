@@ -2294,7 +2294,6 @@ pub static EN: &[(&str, &str)] = &[
     ("Voir", "View"),
     ("Toutes les licences", "All licences"),
     // Jeux
-    ("Pinceau", "Brush"),
     ("Remplir", "Fill"),
     ("Blanc : la gomme", "White: the eraser"),
     ("Couleur du pinceau", "Brush colour"),
