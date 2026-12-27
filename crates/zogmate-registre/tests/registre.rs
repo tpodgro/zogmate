@@ -850,6 +850,206 @@ fn stakes_come_back_when_the_game_does_not_happen() {
     assert_eq!(balance(&mut l, "a"), 100);
 }
 
+fn rebuy(entry: u8) -> Action {
+    Action::Rebuy {
+        table: TABLE.into(),
+        entry,
+    }
+}
+
+#[test]
+fn a_rebuy_grows_the_pot() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    staked(&mut l, &["a", "b"]);
+    // Pas avant le début, ni en sautant une recave.
+    assert_eq!(l.act("b", rebuy(2), MONDAY), Err(Refusal::PotClosed));
+    l.act("a", playing(2), MONDAY).unwrap();
+    assert_eq!(l.act("b", rebuy(3), MONDAY), Err(Refusal::PotClosed));
+    // Redemander la même ne la paie qu'une fois.
+    for _ in 0..2 {
+        let stake = l.act("b", rebuy(2), MONDAY).unwrap().stake.unwrap();
+        assert_eq!((stake.pot, stake.mine), (150, 100));
+        assert_eq!(balance(&mut l, "b"), 0);
+    }
+    assert_eq!(l.act("b", rebuy(3), MONDAY), Err(Refusal::NotEnough));
+    drop(l);
+    let mut l = dir.ledger();
+    l.act("b", concede(), MONDAY + 60).unwrap();
+    assert_eq!(l.act("b", rebuy(3), MONDAY + 60), Err(Refusal::PotClosed));
+    assert_eq!((balance(&mut l, "a"), balance(&mut l, "b")), (200, 0));
+}
+
+#[test]
+fn a_refund_returns_every_rebuy() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    staked(&mut l, &["a", "b"]);
+    l.act("a", playing(2), MONDAY).unwrap();
+    l.act("b", rebuy(2), MONDAY).unwrap();
+    open(&mut l, "a", MONDAY + 900);
+    assert_eq!((balance(&mut l, "a"), balance(&mut l, "b")), (100, 100));
+}
+
+fn bring(amount: u32, before: u32) -> Action {
+    Action::Bring {
+        table: TABLE.into(),
+        amount,
+        before,
+    }
+}
+
+fn nets(list: &[(&str, i64)]) -> Vec<(String, i64)> {
+    list.iter().map(|(id, n)| (id.to_string(), *n)).collect()
+}
+
+fn books(hand: u32, list: &[(&str, i64)]) -> Action {
+    Action::Books {
+        table: TABLE.into(),
+        hand,
+        nets: nets(list),
+    }
+}
+
+fn cash_out(hand: u32, list: &[(&str, i64)]) -> Action {
+    Action::CashOut {
+        table: TABLE.into(),
+        hand,
+        nets: nets(list),
+    }
+}
+
+/// Des comptes de 100 Sparks, qui en apportent 60 à la même table.
+fn seated(l: &mut Ledger, ids: &[&str]) {
+    for id in ids {
+        open(l, id, MONDAY - 7 * DAY);
+        l.adjust(id, 100, "", MONDAY).unwrap();
+        l.act(id, bring(60, 0), MONDAY).unwrap();
+        assert_eq!(balance(l, id), 40);
+    }
+}
+
+fn has(l: &mut Ledger, all: &[(&str, u32)]) {
+    for (id, sparks) in all {
+        assert_eq!(balance(l, id), *sparks, "{id}");
+    }
+}
+
+#[test]
+fn a_cash_table_pays_what_everyone_confirms() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    seated(&mut l, &["a", "b", "c"]);
+    // Une preuve perdue se redonne sans payer deux fois.
+    let again = l.act("a", bring(60, 0), MONDAY).unwrap().stake.unwrap();
+    assert_eq!((again.mine, again.pot), (60, 60));
+    let one = [("a", 25), ("b", -20), ("c", -5)];
+    l.act("a", books(1, &one), MONDAY + 10).unwrap();
+    // « a » part aussitôt : ses gains attendent l'accord des autres.
+    let leaves = |l: &mut Ledger, now| fate(l, "a", cash_out(1, &one), now);
+    assert_eq!(leaves(&mut l, MONDAY + 11), Some(Fate::Playing));
+    l.act("b", books(1, &one), MONDAY + 12).unwrap();
+    has(&mut l, &[("a", 40)]);
+    l.act("c", books(1, &one), MONDAY + 13).unwrap();
+    assert_eq!(leaves(&mut l, MONDAY + 14), Some(Fate::Cashed));
+    has(&mut l, &[("a", 125), ("b", 40), ("c", 40)]);
+    // La suite se joue sans lui, avec les mêmes comptes, même après un redémarrage.
+    drop(l);
+    let mut l = dir.ledger();
+    let two = [("a", 25), ("b", 35), ("c", -60)];
+    l.act("b", books(2, &two), MONDAY + 20).unwrap();
+    l.act("c", cash_out(2, &two), MONDAY + 21).unwrap();
+    l.act("b", cash_out(2, &two), MONDAY + 22).unwrap();
+    has(&mut l, &[("a", 125), ("b", 135), ("c", 40)]);
+    // « c » se recave : la table compte déjà 60 pour lui.
+    let stake = l.act("c", bring(40, 60), MONDAY + 30).unwrap().stake;
+    assert_eq!(stake.map(|s| (s.mine, s.pot)), Some((100, 40)));
+    l.act("c", cash_out(2, &two), MONDAY + 31).unwrap();
+    has(&mut l, &[("c", 40)]);
+}
+
+#[test]
+fn nobody_takes_the_sparks_of_a_cash_table() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    seated(&mut l, &["a", "b"]);
+    // « a » invente un gain. « b » dit autre chose, puis plus rien n'avance.
+    let lie = [("a", 60), ("b", -60)];
+    l.act("a", cash_out(1, &lie), MONDAY + 10).unwrap();
+    for m in 0..15 {
+        l.act("b", books(1, &[]), MONDAY + 10 + m * 60).unwrap();
+        has(&mut l, &[("a", 40), ("b", 40)]);
+    }
+    // Chacun repart avec ce qui était confirmé.
+    l.act("b", books(1, &[]), MONDAY + 910).unwrap();
+    has(&mut l, &[("a", 100)]);
+    l.act("b", cash_out(0, &[]), MONDAY + 911).unwrap();
+    l.act("b", books(1, &[]), MONDAY + 1900).unwrap();
+    has(&mut l, &[("a", 100), ("b", 100)]);
+}
+
+#[test]
+fn impossible_books_are_ignored() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    seated(&mut l, &["a", "b"]);
+    // Plus que ce qu'il a, des Sparks sortis de nulle part, un inconnu.
+    let wrong: [&[(&str, i64)]; 3] = [
+        &[("a", 61), ("b", -61)],
+        &[("a", 10), ("b", -5)],
+        &[("a", 10), ("z", -10)],
+    ];
+    for (n, list) in wrong.into_iter().enumerate() {
+        for id in ["a", "b"] {
+            l.act(id, books(n as u32 + 1, list), MONDAY).unwrap();
+        }
+    }
+    assert_eq!(l.act("a", bring(0, 60), MONDAY), Err(Refusal::BadRequest));
+    assert_eq!(l.act("a", bring(41, 60), MONDAY), Err(Refusal::NotEnough));
+    assert_eq!(l.act("a", bring(10, 70), MONDAY), Err(Refusal::PotClosed));
+    let stake = l.act("a", books(4, &[]), MONDAY).unwrap().stake;
+    assert_eq!(stake.map(|s| s.pot), Some(60));
+}
+
+#[test]
+fn a_player_who_vanishes_gets_the_rest_back() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    seated(&mut l, &["a", "b", "c"]);
+    let one = [("a", 30), ("b", -30)];
+    for id in ["a", "b", "c"] {
+        l.act(id, books(1, &one), MONDAY).unwrap();
+    }
+    // « b » ne répond plus : les autres continuent, puis il est remboursé.
+    let two = [("a", 20), ("b", -30), ("c", 10)];
+    for m in 1..=15 {
+        for id in ["a", "c"] {
+            l.act(id, books(2, &two), MONDAY + m * 60).unwrap();
+        }
+    }
+    has(&mut l, &[("b", 70)]);
+    l.act("a", cash_out(2, &two), MONDAY + 960).unwrap();
+    l.act("c", cash_out(2, &two), MONDAY + 960).unwrap();
+    has(&mut l, &[("a", 120), ("b", 70), ("c", 110)]);
+}
+
+#[test]
+fn erasing_an_account_keeps_the_cash_table_fair() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    seated(&mut l, &["a", "b", "c"]);
+    let one = [("a", 30), ("b", -30)];
+    for id in ["a", "b", "c"] {
+        l.act(id, books(1, &one), MONDAY).unwrap();
+    }
+    l.act("b", Action::Erase, MONDAY + 5).unwrap();
+    let two = [("a", 35), ("b", -40), ("c", 5)];
+    l.act("a", books(2, &two), MONDAY + 6).unwrap();
+    l.act("c", cash_out(2, &two), MONDAY + 7).unwrap();
+    l.act("a", cash_out(2, &two), MONDAY + 8).unwrap();
+    has(&mut l, &[("a", 135), ("c", 105)]);
+}
+
 #[test]
 fn a_new_account_stakes_what_it_wants() {
     let dir = Dir::new();

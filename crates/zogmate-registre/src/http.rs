@@ -207,10 +207,21 @@ impl Service {
             }),
             _ => None,
         };
+        let cave = match &checked.action {
+            Action::Rebuy { table, .. } | Action::Bring { table, .. } => Some(table.clone()),
+            _ => None,
+        };
         match ledger.act(&id, checked.action, now) {
             Ok(state) => {
                 let receipt = self.seal.receipt(&ledger.unlocked(&id));
-                let ticket = ticket.map(|t| self.seal.ticket(&t));
+                // Une recave prouve tout ce qui a été déposé jusque-là.
+                let cave = cave.map(|table| Ticket {
+                    table,
+                    identity: id.clone(),
+                    amount: state.stake.as_ref().map_or(0, |s| s.mine),
+                });
+                let cave = cave.map(|t| self.seal.cave(&t));
+                let ticket = ticket.map(|t| self.seal.ticket(&t)).or(cave);
                 let answer = Answer {
                     state,
                     receipt,

@@ -5,6 +5,7 @@
 //! débloqués : chacun la vérifie avec la clé publique du registre, sans le
 //! contacter, et même quand il est éteint.
 
+use crate::cash::Nets;
 use crate::rules::{First, Item};
 use crate::{hex, unhex};
 use anyhow::{Context, Result, anyhow, ensure};
@@ -14,7 +15,7 @@ use ring::signature::{ED25519, EcdsaKeyPair};
 use ring::signature::{Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use zogmate_proto::sparks::{TICKET, Ticket};
+use zogmate_proto::sparks::{CAVE, TICKET, Ticket};
 
 /// Préfixes : une signature faite pour un usage ne vaut pas pour un autre.
 const REQUEST: &[u8] = b"zogmate-registre-1\n";
@@ -72,6 +73,31 @@ pub enum Action {
     /// J'ai gagné.
     Claim {
         table: String,
+    },
+    /// Remet ma mise dans un tournoi qui permet la recave. `entry` : la deuxième,
+    /// la troisième...
+    Rebuy {
+        table: String,
+        entry: u8,
+    },
+    /// Apporte des Sparks à une table de cashgame, qui en compte déjà `before`
+    /// pour moi.
+    Bring {
+        table: String,
+        amount: u32,
+        before: u32,
+    },
+    /// Les comptes d'un cashgame après `hand` coups : gains et pertes de chacun.
+    Books {
+        table: String,
+        hand: u32,
+        nets: Nets,
+    },
+    /// Les mêmes, et je m'en vais avec ce qui me revient.
+    CashOut {
+        table: String,
+        hand: u32,
+        nets: Nets,
     },
     /// Efface le compte et tout ce que le registre en sait.
     Erase,
@@ -222,8 +248,17 @@ impl Seal {
 
     /// Preuve d'une mise, que le serveur de la partie vérifie.
     pub fn ticket(&self, ticket: &Ticket) -> Receipt {
+        self.stamp(TICKET, ticket)
+    }
+
+    /// Preuve d'une recave, ou de ce qui est apporté à un cashgame.
+    pub fn cave(&self, ticket: &Ticket) -> Receipt {
+        self.stamp(CAVE, ticket)
+    }
+
+    fn stamp(&self, kind: &[u8], ticket: &Ticket) -> Receipt {
         let body = serde_json::to_string(ticket).expect("mise sérialisable");
-        let signature = hex(self.0.sign(&prefixed(TICKET, &body)).as_ref());
+        let signature = hex(self.0.sign(&prefixed(kind, &body)).as_ref());
         Receipt { body, signature }
     }
 }

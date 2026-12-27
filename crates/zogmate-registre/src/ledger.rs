@@ -8,6 +8,7 @@
 //! Le temps passé en vocal vit en mémoire : un redémarrage fait perdre au plus
 //! la demi-heure en cours, jamais un gain déjà versé.
 
+use crate::cash::{Nets, Tables};
 use crate::pots::{Pots, Stake};
 use crate::rules::{self, Catalogue, DAY, First, Item, Tier};
 use crate::signed::{Action, Unlocked};
@@ -137,6 +138,28 @@ pub(crate) enum Event {
     PotRefunded {
         table: String,
     },
+    /// Une mise de plus dans le même pot.
+    Restaked {
+        id: String,
+        table: String,
+    },
+    /// Sparks apportés à un cashgame (voir `cash`), comptes confirmés par tous, et
+    /// ce que quelqu'un a repris en partant.
+    Caved {
+        id: String,
+        table: String,
+        amount: u32,
+    },
+    Booked {
+        table: String,
+        hand: u32,
+        nets: Nets,
+    },
+    Cashed {
+        id: String,
+        table: String,
+        amount: u32,
+    },
 }
 
 impl Event {
@@ -168,6 +191,28 @@ impl Event {
                 let id = String::new();
                 Some(Event::Unstaked { id, table })
             }
+            Event::Restaked { id, table } if id == gone => {
+                let id = String::new();
+                Some(Event::Restaked { id, table })
+            }
+            Event::Caved { id, table, amount } if id == gone => {
+                let id = String::new();
+                Some(Event::Caved { id, table, amount })
+            }
+            Event::Cashed { id, table, amount } if id == gone => {
+                let id = String::new();
+                Some(Event::Cashed { id, table, amount })
+            }
+            Event::Booked {
+                table,
+                hand,
+                mut nets,
+            } => {
+                for (id, _) in nets.iter_mut().filter(|(id, _)| id == gone) {
+                    id.clear();
+                }
+                Some(Event::Booked { table, hand, nets })
+            }
             Event::PotPaid { table, to, amount } if to == gone => {
                 let to = String::new();
                 Some(Event::PotPaid { table, to, amount })
@@ -189,6 +234,9 @@ impl Event {
             | Event::PotStarted { .. }
             | Event::PotPaid { .. }
             | Event::PotRefunded { .. }
+            | Event::Restaked { .. }
+            | Event::Caved { .. }
+            | Event::Cashed { .. }
             | Event::CodeMade { .. }
             | Event::CodeRevoked { .. }
             | Event::GiftMade { .. } => Some(self),
@@ -465,6 +513,7 @@ pub struct Ledger {
     redeemers: HashMap<String, Vec<(String, u64)>>,
     totals: BTreeMap<u64, DayTotals>,
     pots: Pots,
+    tables: Tables,
 }
 
 /// Plus grande correction d'un solde, ou plus gros cadeau, en une fois : arrête une faute de frappe.
@@ -511,6 +560,7 @@ impl Ledger {
             redeemers: HashMap::new(),
             totals: BTreeMap::new(),
             pots: Pots::default(),
+            tables: Tables::default(),
         };
         for (n, line) in data[..end].split(|b| *b == b'\n').enumerate() {
             if line.is_empty() {
@@ -556,6 +606,7 @@ impl Ledger {
         next.presence = std::mem::take(&mut self.presence);
         next.presence.remove(id);
         next.pots.take_over(&self.pots);
+        next.tables.take_over(&self.tables);
         *self = next;
         Ok(())
     }
@@ -716,8 +767,14 @@ impl Ledger {
             | Event::PotStarted { .. }
             | Event::Conceded { .. }
             | Event::PotPaid { .. }
-            | Event::PotRefunded { .. } => {
-                for (id, change) in self.pots.apply(at, event) {
+            | Event::PotRefunded { .. }
+            | Event::Restaked { .. }
+            | Event::Caved { .. }
+            | Event::Booked { .. }
+            | Event::Cashed { .. } => {
+                let mut changes = self.pots.apply(at, event);
+                changes.extend(self.tables.apply(at, event));
+                for (id, change) in changes {
                     // Un nom vide : ce compte a été effacé depuis.
                     if let Some(account) = self.accounts.get_mut(&id) {
                         let balance = i64::from(account.balance) + change;
@@ -771,7 +828,11 @@ impl Ledger {
             | Action::Unstake { table }
             | Action::Playing { table, .. }
             | Action::Concede { table }
-            | Action::Claim { table } => Some(table.clone()),
+            | Action::Claim { table }
+            | Action::Rebuy { table, .. }
+            | Action::Bring { table, .. }
+            | Action::Books { table, .. }
+            | Action::CashOut { table, .. } => Some(table.clone()),
             _ => None,
         };
         let events = match action {
@@ -789,6 +850,20 @@ impl Ledger {
             Action::Concede { table } => self.pots.concede(id, &table),
             Action::Claim { table } => {
                 self.pots.claim(id, &table, now);
+                vec![]
+            }
+            Action::Rebuy { table, entry } => self.rebuy(id, &table, entry)?,
+            Action::Bring {
+                table,
+                amount,
+                before,
+            } => self.bring(id, &table, amount, before)?,
+            Action::Books { table, hand, nets } => {
+                self.tables.books(id, &table, hand, nets, false, now)?;
+                vec![]
+            }
+            Action::CashOut { table, hand, nets } => {
+                self.tables.books(id, &table, hand, nets, true, now)?;
                 vec![]
             }
             Action::Erase => vec![],
@@ -826,7 +901,7 @@ impl Ledger {
                 from: account.opened + rules::SEND_DELAY,
                 left: left(account.sent, day),
             }),
-            stake: table.and_then(|t| self.pots.view(id, &t)),
+            stake: table.and_then(|t| self.pots.view(id, &t).or_else(|| self.tables.view(id, &t))),
         })
     }
 
@@ -835,6 +910,39 @@ impl Ledger {
     fn settle_pots(&mut self, now: u64) {
         let events = self.pots.settle(now);
         let _ = self.commit(now, events);
+        // Des comptes confirmés libèrent ceux qui attendaient pour partir.
+        for _ in 0..3 {
+            let events = self.tables.settle(now);
+            if events.is_empty() || self.commit(now, events).is_err() {
+                break;
+            }
+        }
+    }
+
+    fn rebuy(&self, id: &str, table: &str, entry: u8) -> Result<Vec<Event>, Refusal> {
+        let Some(event) = self.pots.rebuy(id, table, entry)? else {
+            return Ok(vec![]);
+        };
+        if self.accounts[id].balance < self.pots.price(table) {
+            return Err(Refusal::NotEnough);
+        }
+        Ok(vec![event])
+    }
+
+    fn bring(
+        &self,
+        id: &str,
+        table: &str,
+        amount: u32,
+        before: u32,
+    ) -> Result<Vec<Event>, Refusal> {
+        let Some(event) = self.tables.bring(id, table, amount, before)? else {
+            return Ok(vec![]);
+        };
+        if self.accounts[id].balance < amount {
+            return Err(Refusal::NotEnough);
+        }
+        Ok(vec![event])
     }
 
     fn stake(&self, id: &str, table: &str, amount: u32) -> Result<Vec<Event>, Refusal> {
