@@ -869,6 +869,18 @@ pub fn row<R>(
     row_from(ui, "", Color32::TRANSPARENT, label, hint, room, control)
 }
 
+/// Comme [`row`], mais moins haute : pour une longue liste sans gros boutons.
+pub fn slim<R>(
+    ui: &mut egui::Ui,
+    label: &str,
+    hint: &str,
+    room: f32,
+    control: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let none = Color32::TRANSPARENT;
+    row_sized(ui, ("", none), label, hint, (room, 38.0, 12.0), control)
+}
+
 /// Comme [`row`], avec une icône devant.
 pub fn row_from<R>(
     ui: &mut egui::Ui,
@@ -877,6 +889,19 @@ pub fn row_from<R>(
     label: &str,
     hint: &str,
     room: f32,
+    control: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    row_sized(ui, (icon, tint), label, hint, (room, 56.0, 20.0), control)
+}
+
+/// `room` : place de la commande ; `least` : hauteur minimale ; `air` : vide
+/// au-dessus et au-dessous du texte, ensemble.
+fn row_sized<R>(
+    ui: &mut egui::Ui,
+    (icon, tint): (&str, Color32),
+    label: &str,
+    hint: &str,
+    (room, least, air): (f32, f32, f32),
     control: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
     let p = pal();
@@ -892,7 +917,7 @@ pub fn row_from<R>(
     let sub = (!hint.is_empty()).then(|| lay(hint, 13.5, p.dim));
     let high = title.galley.size().y;
     let text = high + sub.as_ref().map_or(0.0, |s| s.size().y + 2.0);
-    let height = (text + 20.0).max(56.0);
+    let height = (text + air).max(least);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     if !icon.is_empty() {
         let at = egui::pos2(rect.left() + 9.0, rect.center().y);
@@ -914,7 +939,7 @@ pub fn row_from<R>(
     );
     ui.spacing_mut().item_spacing.x = 6.0;
     // Tout ce qui tient dans une ligne a la hauteur d'un bouton : rien ne se décale.
-    ui.spacing_mut().interact_size.y = 36.0;
+    ui.spacing_mut().interact_size.y = least.min(36.0);
     control(&mut ui)
 }
 

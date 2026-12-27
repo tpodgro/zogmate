@@ -84,7 +84,9 @@ pour compter tes Sparks (voir plus bas) et faire ce que tu lui demandes :
   nouvelle par minute passée en vocal à plusieurs (avec une empreinte du salon, qui
   change chaque jour et ne donne pas son nom), le fait que ton écran partagé soit
   regardé, que tu joues à un jeu de Zogmate, le nombre de personnes dans le salon
-  (compté jusqu'à cinq), tes premières fois (rejoindre un serveur, ajouter un ami, etc.), tes
+  (compté jusqu'à cinq), tes défis du jour réussis (poker quelqu'un, réagir à un
+  message, etc., sans dire qui ni quoi), tes premières fois (rejoindre un serveur,
+  ajouter un ami, etc.), tes
   parrainages, tes codes, tes achats, et les Sparks que tu envoies (à qui et combien).
   Jamais tes messages, ta voix, ton pseudo ni l'adresse des serveurs. Le registre voit ton adresse IP pendant la demande et
   ne l'enregistre pas. La liste des objets que tu as débloqués, signée, est
