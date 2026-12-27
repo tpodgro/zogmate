@@ -88,7 +88,8 @@ fn derive(label: &str, secret: &str) -> [u8; 32] {
     h.finalize().into()
 }
 
-fn seal(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>> {
+/// Chiffre avec une clé de 32 octets ; [`open`] fait l'inverse.
+pub fn seal(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>> {
     let key = aead::LessSafeKey::new(
         aead::UnboundKey::new(&aead::CHACHA20_POLY1305, key).map_err(|_| anyhow!("clé"))?,
     );
@@ -106,7 +107,8 @@ fn seal(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-fn open(key: &[u8; 32], sealed: &[u8]) -> Option<Vec<u8>> {
+/// Déchiffre ce qu'a produit [`seal`]. `None` : mauvaise clé, ou données abîmées.
+pub fn open(key: &[u8; 32], sealed: &[u8]) -> Option<Vec<u8>> {
     if sealed.len() < 12 + 16 {
         return None;
     }

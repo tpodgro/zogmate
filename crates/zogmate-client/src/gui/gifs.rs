@@ -567,7 +567,6 @@ impl App {
 
     /// Garde un GIF reçu dans ma collection.
     pub(super) fn keep_gif(&mut self, file: &FileInfo) {
-        let src = Self::cache_path(file);
         let name: String = file
             .name
             .chars()
@@ -585,11 +584,15 @@ impl App {
             format!("{name}.gif")
         };
         let ok = std::fs::create_dir_all(gif_dir()).is_ok()
-            && std::fs::copy(
-                &src,
-                gif_dir().join(format!("{}-{name}", &file.id[..file.id.len().min(6)])),
-            )
-            .is_ok();
+            && self
+                .copy_of(file)
+                .and_then(|s| s.bytes().ok())
+                // Réduite, ce n'est plus un GIF.
+                .filter(|bytes| bytes.starts_with(b"GIF8"))
+                .is_some_and(|bytes| {
+                    let name = format!("{}-{name}", &file.id[..file.id.len().min(6)]);
+                    std::fs::write(gif_dir().join(name), bytes).is_ok()
+                });
         self.extras.gifs.mine = None;
         if ok {
             self.toast(

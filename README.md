@@ -223,7 +223,8 @@ complémentaires* puis *Exécuter quand même*.
   arrivent tout seuls.
 - **Messages privés sauvegardés, ou non** : rien n'est gardé, sauf si vous le
   choisissez tous les deux, pour 1 jour, 7 jours, 30 jours ou 1 an. Les messages
-  restent sur vos appareils, jamais sur le serveur.
+  restent sur vos appareils, jamais sur le serveur, et y sont chiffrés. Leurs
+  images sont gardées aussi longtemps, en plus petit après 30 jours.
 - **Messages éphémères** : choisis une durée (de quelques secondes à 30 jours), et
   le serveur efface le message et son fichier à l'heure dite.
 - **Contenu sensible** : texte chiffré, image et vidéo floutées, jusqu'à ce qu'on
