@@ -257,7 +257,7 @@ pub fn word(ui: &egui::Ui, center: Pos2, room: f32, word: &str, ink: Color32) {
         .iter()
         .map(|c| if *c == ' ' { 0.6 } else { 1.0 })
         .sum();
-    let step = (room / units.max(1.0)).min(24.0);
+    let step = (room / units.max(1.0)).min(28.0);
     let mut x = center.x - units * step / 2.0;
     let p = ui.painter();
     for c in chars {
@@ -267,7 +267,7 @@ pub fn word(ui: &egui::Ui, center: Pos2, room: f32, word: &str, ink: Color32) {
         }
         let middle = x + step / 2.0;
         if c != '_' {
-            let font = theme::bold_font((step * 0.95).min(21.0));
+            let font = theme::bold_font((step * 0.95).min(24.0));
             let text = c.to_uppercase().to_string();
             p.text(
                 pos2(middle, center.y),
@@ -305,8 +305,8 @@ impl App {
         let (sheet, people, talk);
         if all.width() >= 780.0 {
             // Trois colonnes : la feuille prend tout ce qu'elle peut.
-            let left = 188.0;
-            let right = (all.width() * 0.25).clamp(210.0, 300.0);
+            let left = 172.0;
+            let right = (all.width() * 0.2).clamp(200.0, 300.0);
             let room = vec2(all.width() - left - right - gap * 2.0, all.height() - tools);
             let size = vec2(room.x.min(room.y * ratio), room.y.min(room.x / ratio));
             let spare = room.x - size.x;
@@ -354,11 +354,11 @@ impl App {
     fn tools_height(&self, width: f32) -> f32 {
         // La colonne de la feuille est plus étroite que la page.
         let room = if width >= 780.0 {
-            width - 188.0 - (width * 0.25).clamp(210.0, 300.0) - 24.0
+            width - 172.0 - (width * 0.2).clamp(200.0, 300.0) - 24.0
         } else {
             width
         };
-        if room >= 600.0 { 68.0 } else { 120.0 }
+        if room >= 645.0 { 68.0 } else { 126.0 }
     }
 
     fn ui_sheet(&mut self, ui: &mut egui::Ui, rect: Rect, d: &DrawView, seats: &Seats) {
@@ -527,7 +527,7 @@ impl App {
             });
             // Deux rangées de dix couleurs ; la première est la gomme.
             group(ui, 252.0, &mut |ui| {
-                let corner = ui.min_rect().left_top();
+                let corner = ui.max_rect().left_top();
                 for (i, color) in INKS.iter().enumerate() {
                     let at =
                         corner + vec2(12.0 + (i % 10) as f32 * 24.0, 11.0 + (i / 10) as f32 * 22.0);
@@ -547,7 +547,7 @@ impl App {
                     let name = if i == 0 {
                         tr("Blanc : la gomme")
                     } else {
-                        tr("Couleur")
+                        tr("Couleur du pinceau")
                     };
                     r.widget_info(|| {
                         let kind = egui::WidgetType::RadioButton;
@@ -611,7 +611,7 @@ impl App {
                 egui::WidgetInfo::labeled(egui::WidgetType::Button, true, word.as_str())
             });
             let painted = motion::painted(ui);
-            blaze::body(ui, &r, (area, 26.0), (theme::ORANGE, theme::blaze()));
+            blaze::body(ui, &r, (area, 26.0), (Color32::WHITE, theme::HEART));
             let font = theme::bold_font(19.0);
             let middle = egui::Align2::CENTER_CENTER;
             ui.painter().text(at, middle, word, font, theme::INK);
@@ -654,7 +654,7 @@ impl App {
         }
         let low = all.with_min_y(all.bottom() - foot).shrink2(vec2(10.0, 9.0));
         let hint = if knows && d.phase == DrawPhase::Drawing {
-            tr("Parle avec ceux qui savent")
+            tr("En secret")
         } else {
             tr("Ta proposition")
         };
@@ -731,7 +731,7 @@ fn ui_line(ui: &mut egui::Ui, line: &Line) {
 }
 
 fn veil(ui: &egui::Ui, rect: Rect) {
-    let dark = Color32::from_rgba_unmultiplied(0x2b, 0x23, 0x21, 232);
+    let dark = Color32::from_rgba_unmultiplied(0x2b, 0x23, 0x21, 246);
     ui.painter().rect_filled(rect, 18.0, dark);
 }
 
@@ -853,7 +853,7 @@ fn ui_people(ui: &mut egui::Ui, d: &DrawView, seats: &Seats) {
                     icons::paint(ui.painter(), icons::BRUSH, at, 21.0, theme::ORANGE);
                 } else if found {
                     icons::paint(ui.painter(), icons::CHECK, at, 21.0, p.green);
-                } else {
+                } else if seats.all[i].score > 0 {
                     let font = theme::bold_font(13.0);
                     let middle = egui::Align2::CENTER_CENTER;
                     ui.painter()
@@ -926,7 +926,7 @@ mod tests {
         let print = s.pixels.iter().fold(0u32, |h, p| {
             h.wrapping_mul(31).wrapping_add(u32::from(*p) + 1)
         });
-        assert_eq!(print, 0);
+        assert_eq!(print, 2_483_276_295);
     }
 
     #[test]

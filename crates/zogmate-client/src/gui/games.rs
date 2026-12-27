@@ -47,6 +47,8 @@ struct Wager {
     said: Option<(Action, Instant)>,
     /// La partie a commencé avec ma mise.
     started: bool,
+    /// Je l'ai gagnée : je réclame le pot, même si la table a changé depuis.
+    won: bool,
 }
 
 #[derive(Default)]
@@ -69,6 +71,10 @@ pub struct Play {
     /// Mots ajoutés, pendant qu'ils s'écrivent.
     words: Option<String>,
     wager: Option<Wager>,
+    /// La dernière partie dont ma mise est réglée.
+    settled: Option<String>,
+    /// La partie et la mise pour lesquelles mon solde a été redemandé.
+    checked: Option<(String, u32)>,
     /// Le canal que j'administre, si c'est le mien.
     manages: Option<zogmate_proto::ChannelId>,
 }
@@ -91,6 +97,11 @@ impl Play {
 
     fn age(&self) -> u32 {
         self.at.map_or(0, |at| at.elapsed().as_millis() as u32)
+    }
+
+    /// Le registre a réglé ma mise.
+    fn settle(&mut self) {
+        self.settled = self.wager.take().map(|w| w.table);
     }
 
     /// La connexion s'arrête : la table disparaît, ma mise reste suivie.
@@ -168,7 +179,7 @@ pub fn act_name(act: Move) -> String {
         Move::Fold => tr("Se couche").into(),
         Move::Check => tr("Parole").into(),
         Move::Call => tr("Suit").into(),
-        Move::Raise(n) => poker::amount(n),
+        Move::Raise(n) => tf!("Relance à {}", poker::amount(n)),
     }
 }
 
@@ -1053,11 +1064,20 @@ impl App {
 
     /// Tient le registre au courant de la partie où j'ai misé.
     pub(super) fn wager_tick(&mut self) {
+        if let Some(t) = self.play.table.as_deref() {
+            // On va me proposer de miser : mon solde a pu changer ailleurs.
+            let new = (t.id.clone(), t.setup.stake());
+            if new.1 > 0 && self.play.checked.as_ref() != Some(&new) {
+                self.play.checked = Some(new);
+                self.ask_sparks(Action::Open);
+            }
+        }
         let table = self.play.table.as_deref();
         if self.play.wager.is_none()
             && let Some(t) = table
             && t.setup.stake() > 0
             && t.me.is_some_and(|i| t.seats[usize::from(i)].paid)
+            && self.play.settled.as_ref() != Some(&t.id)
             && !matches!(t.stage, Stage::Over(_))
         {
             // Zogmate a redémarré en pleine partie : ma mise y est toujours.
@@ -1066,6 +1086,7 @@ impl App {
                 pot: 0,
                 said: None,
                 started: false,
+                won: false,
             });
         }
         let away = self.view.is_none();
@@ -1075,6 +1096,7 @@ impl App {
         let id = w.table.clone();
         let current = table.filter(|t| t.id == id);
         let (action, every) = match current {
+            _ if w.won => (Action::Claim { table: id }, CLAIM),
             // Connexion perdue : je peux revenir. Le registre patiente un moment.
             None if away => return,
             Some(t) if t.me.is_some() => {
@@ -1096,6 +1118,7 @@ impl App {
                         }
                     }
                     Stage::Over(order) if order.first().map(|i| usize::from(*i)) == Some(me) => {
+                        w.won = true;
                         (Action::Claim { table: id }, CLAIM)
                     }
                     _ => (Action::Concede { table: id }, BEAT),
@@ -1125,6 +1148,7 @@ impl App {
                 pot: 0,
                 said: None,
                 started: false,
+                won: false,
             });
             if self.play.table.as_ref().is_some_and(|t| t.id == *table) {
                 self.act(Act::Ticket {
@@ -1146,7 +1170,7 @@ impl App {
         };
         let Some(stake) = stake else {
             // Reprise, ou rendue avant le début.
-            self.play.wager = None;
+            self.play.settle();
             return;
         };
         w.pot = stake.pot;
@@ -1154,12 +1178,12 @@ impl App {
             Fate::Open | Fate::Playing => {}
             Fate::Won => {
                 let pot = w.pot;
-                self.play.wager = None;
+                self.play.settle();
                 self.toast_won(pot);
             }
-            Fate::Lost => self.play.wager = None,
+            Fate::Lost => self.play.settle(),
             Fate::Refunded => {
-                self.play.wager = None;
+                self.play.settle();
                 self.toast(
                     tr("Les mises ont été rendues : chacun retrouve ses Sparks."),
                     false,
@@ -1168,7 +1192,7 @@ impl App {
         }
         // J'ai concédé : il ne me reste rien à dire.
         if matches!(action, Action::Concede { .. }) {
-            self.play.wager = None;
+            self.play.settle();
         }
     }
 }

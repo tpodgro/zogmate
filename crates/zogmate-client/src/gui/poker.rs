@@ -248,7 +248,7 @@ impl App {
             all.min + vec2(if narrow { 52.0 } else { 84.0 }, 66.0),
             all.max - vec2(if narrow { 52.0 } else { 84.0 }, foot + hand),
         );
-        let high = room.height().clamp(150.0, 400.0);
+        let high = room.height().clamp(150.0, 440.0);
         let size = vec2(room.width().min(high * 2.3).max(200.0), high);
         let table = Rect::from_center_size(room.center(), size);
         let round = high / 2.0;
@@ -370,7 +370,9 @@ impl App {
         }
         seats.flame_as(ui, i, at, r, out || hand.away);
         // Son nom et ses jetons.
-        let plate = Rect::from_center_size(at + vec2(0.0, r + 20.0), vec2(104.0, 38.0));
+        let tight = table.width() < 420.0;
+        let wide = if tight { 86.0 } else { 104.0 };
+        let plate = Rect::from_center_size(at + vec2(0.0, r + 20.0), vec2(wide, 38.0));
         let fill = if turn {
             theme::HEART
         } else {
@@ -406,11 +408,23 @@ impl App {
         self.ui_said(p, at - vec2(0.0, r + 15.0), i, v);
         let center = table.center();
         if hand.bet > 0 && !v.over {
-            let to = at.lerp(center, 0.4) + vec2(0.0, 12.0);
+            let to = if tight && at.y < center.y {
+                // Pas la place à côté du nom : la mise se range dessous.
+                pos2(at.x + side * 16.0, plate.bottom() + 15.0)
+            } else if tight {
+                at + vec2(side * 58.0, 26.0)
+            } else {
+                at.lerp(center, 0.4) + vec2(0.0, 12.0)
+            };
             stack(p, to, hand.bet, false);
         }
         if usize::from(v.button) == i {
-            button(p, at.lerp(center, 0.2) + vec2(-side * 24.0, 22.0));
+            let to = if tight {
+                at + vec2(-side * 25.0, -18.0)
+            } else {
+                at.lerp(center, 0.2) + vec2(-side * 24.0, 22.0)
+            };
+            button(p, to);
         }
     }
 
@@ -527,6 +541,10 @@ impl App {
             let align = egui::Align2::CENTER_CENTER;
             ui.painter().text(at, align, text, font, theme::ON_SCENE);
         };
+        if v.turn != Some(i as u8) {
+            // Une relance choisie ne sert qu'à ce tour, jamais au suivant.
+            self.play.raise = Default::default();
+        }
         if hand.status == Status::Out {
             middle(ui, tr("Tu es éliminé. Tu peux regarder la suite."));
             return;
@@ -606,7 +624,28 @@ impl App {
             (true, true) => 420.0,
             (false, _) => 270.0,
         };
-        {
+        if can_raise && narrow {
+            // Trois boutons sur toute la largeur, la relance plus large.
+            let mut ui = centered(ui, wide, row_rect);
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let room = ui.available_width() - 12.0;
+            let buttons = [
+                (Btn::plain(tr("Se coucher")), 0.28, Move::Fold),
+                (
+                    Btn::main(&call),
+                    0.32,
+                    if v.call == 0 { Move::Check } else { Move::Call },
+                ),
+                (Btn::plain(&more), 0.40, Move::Raise(*raise)),
+            ];
+            for (button, part, does) in buttons {
+                let size = vec2(room * part, 48.0);
+                let pressed = ui.allocate_ui(size, |ui| button.wide().show(ui)).inner;
+                if pressed {
+                    play = Some(does);
+                }
+            }
+        } else {
             let mut ui = centered(ui, wide, row_rect);
             if Btn::plain(tr("Se coucher")).show(&mut ui) {
                 play = Some(Move::Fold);
@@ -618,9 +657,7 @@ impl App {
                 if Btn::plain(&more).show(&mut ui) {
                     play = Some(Move::Raise(*raise));
                 }
-                if !narrow {
-                    slider(&mut ui, raise, 100.0);
-                }
+                slider(&mut ui, raise, 100.0);
             }
         }
         if can_raise && narrow {
