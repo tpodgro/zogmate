@@ -757,7 +757,8 @@ impl App {
 
     /// Met à jour la texture d'un partage si une nouvelle image est arrivée.
     fn refresh_texture(&mut self, ctx: &egui::Context, id: ClientId) {
-        if is_twitch(id) {
+        // Personne ne voit une fenêtre réduite : l'image suivante attendra.
+        if is_twitch(id) || ctx.input(|i| i.viewport().minimized == Some(true)) {
             return;
         }
         let Some(session) = &self.session else { return };

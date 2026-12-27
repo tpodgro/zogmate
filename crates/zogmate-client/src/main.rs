@@ -58,6 +58,8 @@ mod lobby;
 mod look;
 #[path = "gui/marks.rs"]
 mod marks;
+#[path = "gui/memory.rs"]
+mod memory;
 #[path = "gui/mentions.rs"]
 mod mentions;
 #[path = "gui/motion.rs"]
@@ -725,6 +727,7 @@ struct App {
     play: games::Play,
     lobby: lobby::Lobby,
     twitch: twitch::Twitch,
+    memory: memory::Memory,
     /// Appairage et synchronisation des appareils du compte.
     account: account_ui::AccountUi,
     updates: update_ui::UpdateUi,
@@ -912,6 +915,7 @@ impl App {
             clips: Default::default(),
             play: Default::default(),
             twitch: Default::default(),
+            memory: Default::default(),
             account: Default::default(),
             updates: Default::default(),
             calibrate: None,
@@ -2665,6 +2669,7 @@ impl eframe::App for App {
         motion::openings(ctx);
         self.twitch_tick();
         self.lobby.sweep();
+        self.memory_tick(ctx);
     }
 }
 

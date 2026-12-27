@@ -15,6 +15,15 @@ jeu en 4/3, par exemple). Ici, l'erreur est notée une fois dans le journal,
 l'application continue, et l'image suivante réessaie. Les textures des images
 perdues sont gardées pour la première qui s'affiche.
 
+Au même endroit, deux limites sur ce qui part à la carte graphique :
+
+- une fenêtre réduite ne peint plus rien. L'originale continue, sans que rien ne
+  la ralentisse, puisque l'écran ne l'attend plus. Les textures passent toujours,
+  et la carte les a prises avant l'image suivante ;
+- quatre images au plus attendent leur tour. Un pilote peut en garder bien
+  davantage quand un jeu occupe la carte, et chacune garde une copie des textures
+  qu'elle a changées : 8 Mo pour un écran partagé.
+
 Les passages modifiés portent la mention « Zogmate ». Les versions 0.33 et 0.34
 d'eframe ont le même défaut : cette copie pourra disparaître quand une version
 corrigée sera publiée.

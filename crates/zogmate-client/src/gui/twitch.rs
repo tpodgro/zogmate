@@ -54,6 +54,14 @@ impl Twitch {
         players.find_map(|(id, (_, p))| p.clicked().then_some(*id))
     }
 
+    /// Ferme les pages des lecteurs : elles se rouvrent à l'image suivante. Faux
+    /// s'il n'y en a pas.
+    pub(super) fn reopen(&mut self) -> bool {
+        let any = !self.players.is_empty();
+        self.players.clear();
+        any
+    }
+
     /// Fait taire les lecteurs dont la tuile n'est pas dans `heard`.
     pub(super) fn listen(&mut self, heard: &HashSet<ClientId>) {
         for (id, (_, player)) in &mut self.players {

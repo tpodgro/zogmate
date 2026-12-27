@@ -733,6 +733,9 @@ impl Lobby {
         {
             *self = Self {
                 hour: self.hour,
+                // Ses programmes restent dans la carte graphique : on les garde
+                // plutôt que d'en refaire à chaque retour.
+                solids: self.solids.clone(),
                 ..Self::default()
             };
         }
