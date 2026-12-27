@@ -257,6 +257,9 @@ fn main() {
                     stake(&s, &nick, &t);
                 }
                 play(&s, &t, seats, flag("--bold"));
+                if let Stage::Refuge(v) = &t.stage {
+                    println!("{:?} : {} sur {}, {:?}", v.phase, v.done, v.total, v.ending);
+                }
                 night = match (night.take(), &t.stage) {
                     (before, Stage::Refuge(v)) => {
                         let mut n = before.unwrap_or_default();
@@ -427,6 +430,8 @@ fn play(s: &Session, t: &Table, seats: usize, bold: bool) {
 struct Night {
     me: u8,
     view: Option<RefugeView>,
+    /// Quand je pourrai souffler.
+    ready: Option<Instant>,
     voted: bool,
     at: Point,
     leap: Option<u8>,
@@ -454,6 +459,7 @@ impl Night {
             self.path.clear();
             self.busy = None;
         }
+        self.ready = Some(Instant::now() + Duration::from_millis(v.breath.into()));
         self.view = Some(v.clone());
     }
 
@@ -473,6 +479,7 @@ impl Night {
         }
         let blower = v.blowers.contains(&self.me);
         let alive = !v.gone.contains(&self.me);
+        let ready = self.ready.is_some_and(|r| Instant::now() >= r);
         let c = chart();
         if alive
             && !blower
@@ -482,7 +489,7 @@ impl Night {
             act(s, RefugeAct::Report(*i));
         }
         let prey = steps.seen.iter().find(|(i, _)| !v.blowers.contains(i));
-        if let Some((i, at)) = prey.filter(|_| blower && alive && v.breath == 0) {
+        if let Some((i, at)) = prey.filter(|_| blower && alive && ready) {
             let at = unpack(*at);
             if c.sees(self.at, at, BREATH) {
                 act(s, RefugeAct::Blow(*i));
@@ -561,6 +568,8 @@ fn way(from: Point, to: Point) -> Vec<Point> {
         out.push(mid(at));
         at = *before;
     }
+    // D'abord le milieu de sa case : de là, aucun coin ne dépasse.
+    out.push(mid(start));
     out.reverse();
     out
 }

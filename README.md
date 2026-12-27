@@ -206,8 +206,11 @@ complémentaires* puis *Exécuter quand même*.
 - **Jeux** : le bouton manette, en haut du canal, propose une partie. Qui la propose
   la gère. **Gribouille** : chacun dessine un mot à son tour, les autres le devinent
   (12 joueurs, mots en français ou en anglais, et les tiens). **Poker** : du Texas
-  hold'em jusqu'au dernier joueur (8 joueurs), gratuit, ou en misant des Sparks. On y
-  joue aussi depuis un navigateur ; seules les mises demandent l'application.
+  hold'em jusqu'au dernier joueur (8 joueurs), gratuit, ou en misant des Sparks.
+  **Qui a soufflé ?** : une nuit dans un refuge (4 à 12 joueurs). Les flammes font leurs
+  corvées pour nourrir le grand feu, un Souffleur caché parmi elles les éteint, et on se
+  réunit pour voter. On n'entend que ceux qui sont près de soi, sauf réglage contraire.
+  On y joue aussi depuis un navigateur ; seules les mises demandent l'application.
 - **Taguer quelqu'un** : tape `@` et choisis son pseudo. La personne est prévenue
   par un son et une notification, même si elle est dans un autre canal (sauf si ce
   canal lui est fermé).

@@ -295,7 +295,7 @@ impl App {
     /// Les jeux que ce serveur connaît.
     fn known_games(&self) -> &'static [Kind] {
         match &self.view {
-            Some(v) if v.protocol >= 34 => &[Kind::Draw, Kind::Poker, Kind::Refuge],
+            Some(v) if v.protocol >= 35 => &[Kind::Draw, Kind::Poker, Kind::Refuge],
             _ => &[Kind::Draw, Kind::Poker],
         }
     }
@@ -1006,11 +1006,7 @@ impl App {
                 (Voices::Meetings, tr("Aux réunions")),
                 (Voices::Always, tr("Toujours")),
             ];
-            let hint = match s.voices {
-                Voices::Near => tr("On n'entend que les flammes proches de soi"),
-                Voices::Meetings => tr("Silence jusqu'à la prochaine réunion"),
-                Voices::Always => tr("Tout le monde s'entend, sauf les flammes éteintes"),
-            };
+            let hint = refuge::voice_hint(s.voices);
             let voices = voices.map(|(v, l)| (v, l.to_string()));
             pills(ui, tr("Voix"), hint, &mut new.voices, &voices);
             let auto = tf!("Auto ({})", s.blowers_for(t.seats.len().max(4)));

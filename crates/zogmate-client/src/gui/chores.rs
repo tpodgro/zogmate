@@ -238,7 +238,11 @@ impl Doing {
                         || lit.is_some_and(|(l, at)| l == n && t - at < 0.25)
                         || mine && r.hovered() && r.is_pointer_button_down_on();
                     let ink = look::rgb(*tint);
-                    let body = if glows { ink } else { ink.gamma_multiply(0.38) };
+                    let body = if glows {
+                        ink
+                    } else {
+                        theme::mix(TRAY, ink, 0.45)
+                    };
                     if glows {
                         p.circle_filled(c, 54.0, ink.gamma_multiply(0.25));
                     }

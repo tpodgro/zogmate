@@ -67,7 +67,7 @@ function litShape(at, sight) {
     angles.push(a - 0.0006, a, a + 0.0006);
   }
   return angles.sort((a, b) => a - b).map((a) => {
-    const dir = [Math.cos(a), Math.sin(a)], [free, above] = ray(at, dir, sight), end = Math.min(sight, free + (above ? Math.min(1.6, 1.02 / Math.max(0.2, Math.abs(dir[1]))) : 0.12));
+    const dir = [Math.cos(a), Math.sin(a)], [free, above] = ray(at, dir, sight), end = Math.min(sight, free + (above ? Math.min(sight, 1.02 / Math.max(0.12, Math.abs(dir[1]))) : 0.12));
     return [at[0] + dir[0] * end, at[1] + dir[1] * end];
   });
 }
@@ -224,7 +224,9 @@ addEventListener('keydown', (e) => {
   if (b && !b.disabled) { e.preventDefault(); b.click(); }
 });
 addEventListener('keyup', (e) => { night.keys.delete(e.key.toLowerCase()); });
-addEventListener('blur', () => { night.keys.clear(); night.goal = null; });
+addEventListener('pointerdown', () => { night.pressed = true; }, true);
+for (const end of ['pointerup', 'pointercancel']) addEventListener(end, () => { night.pressed = false; setTimeout(() => { if (refugeOn() && G.nodes) renderRefuge(); }); }, true);
+addEventListener('blur', () => { night.pressed = false; night.keys.clear(); night.goal = null; });
 
 // Ce que je peux faire ici et maintenant : [icône, texte, touche, action, attente, couleur].
 function nightDeeds(v) {
@@ -255,7 +257,7 @@ function renderDeeds(v) {
     n.deeds.textContent = ''; n.said.states = '';
     for (const [glyph, label, key] of list) {
       const b = el('button', 'rf-deed'); b.type = 'button'; b.dataset.key = key;
-      b.append(el('i'), el('span', '', phone() ? label : `${label} (${key.toUpperCase()})`)); b.firstChild.append(icon(glyph, 34), el('b')); n.deeds.append(b);
+      b.append(el('i'), el('span', '', label)); b.firstChild.append(icon(glyph, 34), el('b')); if (!phone()) b.append(el('kbd', '', key.toUpperCase())); n.deeds.append(b);
     }
   });
   once('states', list, () => list.forEach(([, , , what, wait, tint], k) => {
@@ -404,6 +406,8 @@ function renderRoles(t, v, n) {
   warmRefuge();
 }
 function renderMeeting(t, v, n) {
+  // Un clic en cours : la page attend qu'il finisse, sinon le bouton disparaîtrait sous le doigt.
+  if (night.pressed && n.body.querySelector('.rf-page.meet')) return;
   const me = t.me, verdict = v.phase === 'Verdict', voted = me !== null && v.voted.includes(me), out = me === null || gone(v, me), may = !verdict && !voted && !out;
   once('meeting', [v, night.choice, t.seats.map((s) => [s.name, s.here])], () => {
     const focus = document.activeElement?.dataset?.seat, page = el('div', 'rf-page meet'), grid = el('div', 'rf-votes'), name = (i) => seatName(i);

@@ -1,7 +1,7 @@
 //! La partie de chaque canal : qui y joue, qui la gère, et ce que chacun en voit.
 //! Les règles sont dans `games`.
 
-use super::{Channel, ChannelId, Client, Inner, Res, Server, V30, V34};
+use super::{Channel, ChannelId, Client, Inner, Res, Server, V30, V35};
 use crate::games::holdem::{Holdem, Next};
 use crate::games::refuge::Refuge;
 use crate::games::sketch::{self, Answer, Sketch};
@@ -683,7 +683,7 @@ impl Server {
 
     fn table_msg(st: &Inner, c: &Client) -> ServerMsg {
         let channel = c.info.channel;
-        let known = |g: &&Game| c.protocol >= V34 || g.setup.kind() != Kind::Refuge;
+        let known = |g: &&Game| c.protocol >= V35 || g.setup.kind() != Kind::Refuge;
         let game = st.games.get(&channel).filter(known);
         ServerMsg::Table(game.map(|g| Box::new(g.view(channel, &c.info.identity))))
     }
@@ -748,7 +748,7 @@ impl Server {
         for (channel, g) in &st.games {
             let Play::Refuge(r) = &g.play else { continue };
             for c in Self::players_in(&st, *channel) {
-                if c.protocol < V34 || c.tx.capacity() < super::CLIENT_QUEUE / 2 {
+                if c.protocol < V35 || c.tx.capacity() < super::CLIENT_QUEUE / 2 {
                     continue;
                 }
                 if let Some(steps) = r.steps(g.playing(&c.info.identity)) {
@@ -925,4 +925,29 @@ fn ticket_ok(body: &str, signature: &str, table: &str, identity: &str, stake: u3
         amount: stake,
     };
     signed && serde_json::from_str::<sparks::Ticket>(body).is_ok_and(|t| t == wanted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Un client d'avant le refuge ne reçoit jamais un jeu qu'il ne sait pas lire.
+    #[test]
+    fn older_clients_never_hear_of_the_refuge() {
+        let brief = |kind, channel| Brief {
+            channel,
+            kind,
+            host: "Ana".into(),
+            players: 4,
+            running: false,
+        };
+        let old = vec![brief(Kind::Draw, 1), brief(Kind::Poker, 3)];
+        assert!(Server::older_games(&ServerMsg::Games(old.clone())).is_none());
+        let mut all = old.clone();
+        all.insert(1, brief(Kind::Refuge, 2));
+        match Server::older_games(&ServerMsg::Games(all)) {
+            Some(ServerMsg::Games(list)) => assert_eq!(list, old),
+            m => panic!("{m:?}"),
+        }
+    }
 }

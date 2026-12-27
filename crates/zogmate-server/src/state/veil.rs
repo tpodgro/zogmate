@@ -273,7 +273,7 @@ impl Server {
             .iter()
             .filter_map(|m| veil.sift(st, m).map(Cow::into_owned))
             .map(
-                |m| match (c.protocol < super::V34).then(|| Self::older_games(&m)) {
+                |m| match (c.protocol < super::V35).then(|| Self::older_games(&m)) {
                     Some(Some(older)) => older,
                     _ => m,
                 },

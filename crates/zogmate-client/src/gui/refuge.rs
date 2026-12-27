@@ -12,10 +12,10 @@ use std::collections::HashMap;
 use std::f32::consts::TAU;
 use std::time::{Duration, Instant};
 use zogmate_client::sounds::Sound;
-use zogmate_proto::games::{Act, Table};
+use zogmate_proto::games::{Act, Setup, Table};
 use zogmate_proto::refuge::{
     BREATH, DIM_SIGHT, Ending, KEEN_SIGHT, NOTICE, REACH, RefugeAct, RefugePhase, RefugeView,
-    SIGHT, SPEED, Spot, Steps, Trick,
+    SIGHT, SPEED, Spot, Steps, Trick, Voices,
 };
 use zogmate_server::games::chart::{Point, chart, far, pack, unpack};
 
@@ -24,6 +24,8 @@ const PACE: Duration = Duration::from_millis(90);
 const DARK: Color32 = Color32::from_rgb(0x14, 0x0c, 0x13);
 const PLATE: Color32 = Color32::from_rgba_premultiplied(0x15, 0x0e, 0x12, 0xe4);
 const GREEN: Color32 = Color32::from_rgb(0x7e, 0xd0, 0x69);
+/// Sous cette largeur, on serre tout.
+const NARROW: f32 = 640.0;
 /// Hauteur d'une flamme, en cases.
 const TALL: f32 = 1.45;
 
@@ -114,8 +116,19 @@ pub fn state(v: &RefugeView) -> String {
     }
 }
 
+/// Qui entend qui, pendant la nuit.
+pub fn voice_hint(voices: Voices) -> &'static str {
+    match voices {
+        Voices::Near => tr("On n'entend que les flammes proches de soi"),
+        Voices::Meetings => tr("Silence jusqu'à la prochaine réunion"),
+        Voices::Always => tr("Tout le monde s'entend, sauf les flammes éteintes"),
+    }
+}
+
 /// Les règles, pour qui n'y a jamais joué.
 pub fn ui_rules(ui: &mut egui::Ui) {
+    // La carte se charge pendant qu'on attend les joueurs.
+    parlor::chart(ui.ctx());
     form::fold(ui, "règles-refuge", tr("Comment jouer"), |ui| {
         for text in [
             tr(
@@ -194,7 +207,7 @@ impl App {
         let all = ui.available_rect_before_wrap();
         ui.painter().rect_filled(all, 0.0, DARK);
         match v.phase {
-            RefugePhase::Roles => self.ui_roles(ui, all, v, seats),
+            RefugePhase::Roles => self.ui_roles(ui, all, t, v, seats),
             RefugePhase::Night => self.ui_night(ui, all, v, seats),
             RefugePhase::Meeting | RefugePhase::Verdict => self.ui_meeting(ui, all, v, seats),
             RefugePhase::Over => self.ui_dawn(ui, all, t, v, seats),
@@ -277,23 +290,10 @@ impl App {
             fog(&p, all, lens, self.play.night.sight);
         }
         self.paint_flames(ui, &p, lens, (v, seats, ghost), tf);
-        if let Some(me) = me {
-            if ghost && v.gone.contains(&(me as u8)) {
-                let text = tr(
-                    "Tu es éteint : finis tes corvées. Seules les flammes éteintes t'entendent.",
-                );
-                note(
-                    &p,
-                    pos2(all.center().x, all.top() + 26.0),
-                    all,
-                    text,
-                    PLATE,
-                    Color32::WHITE,
-                );
-            }
+        if me.is_some() {
             self.paint_guides(&p, all, lens, v);
         }
-        self.ui_trouble(&p, all, v, blower);
+        self.ui_alerts(&p, all, v, (ghost, blower));
         if me.is_none() {
             return;
         }
@@ -529,8 +529,23 @@ impl App {
         }
     }
 
-    /// Ce que les Souffleurs ont déclenché, en haut de l'écran.
-    fn ui_trouble(&self, p: &egui::Painter, all: Rect, v: &RefugeView, blower: bool) {
+    /// Ce qu'il faut savoir tout de suite, en haut de l'écran : mon état, et ce que
+    /// les Souffleurs ont déclenché.
+    fn ui_alerts(&self, p: &egui::Painter, all: Rect, v: &RefugeView, me: (bool, bool)) {
+        let (ghost, blower) = me;
+        // Entre mes corvées et le bouton du plan ; à l'étroit, dessous.
+        let (lane, mut top) = if all.width() < NARROW {
+            (all, all.top() + 76.0)
+        } else {
+            let lane = all.with_min_x(all.left() + 260.0);
+            (lane.with_max_x(all.right() - 56.0), all.top() + 27.0)
+        };
+        if ghost {
+            let text =
+                tr("Tu es éteint : finis tes corvées. Seules les flammes éteintes t'entendent.");
+            let at = pos2(lane.center().x, top);
+            top += note(p, at, lane, text, PLATE, Color32::WHITE) + 6.0;
+        }
         let text = match v.trouble {
             None => return,
             Some(Trick::Gust) if blower => {
@@ -547,14 +562,20 @@ impl App {
                 )
             }
         };
-        let at = pos2(all.center().x, all.top() + 62.0);
-        note(p, at, all, &text, theme::DANGER, theme::INK);
+        note(
+            p,
+            pos2(lane.center().x, top),
+            lane,
+            &text,
+            theme::DANGER,
+            theme::INK,
+        );
     }
 
     /// Mes corvées, en haut à gauche.
     fn ui_list(&self, ui: &egui::Ui, all: Rect, v: &RefugeView, blower: bool) {
         let p = ui.painter().with_clip_rect(all);
-        let narrow = all.width() < 640.0;
+        let narrow = all.width() < NARROW;
         let corner = all.min + vec2(14.0, 12.0);
         let bar = Rect::from_min_size(corner, vec2(if narrow { 150.0 } else { 236.0 }, 14.0));
         p.rect_filled(bar.expand(3.0), 10.0, PLATE);
@@ -608,7 +629,7 @@ impl App {
         };
         let k = ((all.width() - 24.0) / 432.0).min((all.height() - 24.0) / 380.0);
         let board = chores::BOARD * k.clamp(0.5, 1.0);
-        let size = board + vec2(40.0, 112.0);
+        let size = board + vec2(40.0, 94.0);
         let card = Rect::from_center_size(all.center(), size);
         // Le fond de la carte garde les clics pour elle.
         ui.interact(
@@ -789,8 +810,8 @@ impl App {
         }
         let typing = ui.ctx().wants_keyboard_input();
         let buttons = self.buttons(v, seats, ghost, blower);
-        let r = if all.width() < 640.0 { 29.0 } else { 36.0 };
-        let gap = r * 2.0 + 22.0;
+        let r = if all.width() < NARROW { 29.0 } else { 36.0 };
+        let gap = r * 2.0 + 24.0;
         // À l'étroit, une deuxième rangée au-dessus.
         let per = (((all.width() - 20.0) / gap) as usize).max(1);
         let mut chosen = None;
@@ -826,9 +847,13 @@ impl App {
             } else {
                 icons::paint(&p, b.icon, c, r * 0.94, ink);
             }
+            // Sa touche, sur le bord.
+            let key = c - vec2(r, r) * 0.72;
+            p.circle_filled(key, 11.0, DARK);
             let font = theme::bold_font(12.5);
+            p.text(key, middle, b.key.1, font.clone(), Color32::WHITE);
             let ink = Color32::WHITE.gamma_multiply(if on { 1.0 } else { 0.6 });
-            let text = p.layout_no_wrap(format!("{} ({})", b.label, b.key.1), font, ink);
+            let text = p.layout_no_wrap(b.label.clone(), font, ink);
             let at = c + vec2(0.0, r + 14.0);
             let x = (at.x - text.size().x / 2.0).min(all.right() - text.size().x - 8.0);
             let from = pos2(x, at.y - text.size().y / 2.0);
@@ -966,7 +991,7 @@ impl App {
         }
     }
 
-    fn ui_roles(&self, ui: &egui::Ui, all: Rect, v: &RefugeView, seats: &Seats) {
+    fn ui_roles(&self, ui: &egui::Ui, all: Rect, t: &Table, v: &RefugeView, seats: &Seats) {
         let p = ui.painter().with_clip_rect(all);
         self.paint_dusk(&p, all);
         lobby::animate(ui.ctx(), lobby::REST);
@@ -1011,6 +1036,11 @@ impl App {
         );
         let under = high + vec2(0.0, size * 0.95);
         note(&p, under, all, &text, PLATE, Color32::WHITE);
+        if let Setup::Refuge(s) = &t.setup {
+            let low = under + vec2(0.0, 58.0);
+            let font = FontId::proportional(15.0);
+            p.text(low, middle, voice_hint(s.voices), font, theme::ON_SCENE);
+        }
         // Les Souffleurs se reconnaissent ; une flamme voit tout le monde.
         let who: Vec<usize> = if blower {
             v.blowers.iter().map(|i| usize::from(*i)).collect()
@@ -1262,7 +1292,7 @@ impl App {
         let middle = Align2::CENTER_CENTER;
         lobby::halo(&p, at, vec2(size * 7.0, size * 2.0), ink, 0.25);
         p.text(at, middle, title, theme::title_font(size), ink);
-        let under = at + vec2(0.0, size * 0.95);
+        let under = at + vec2(0.0, size * 1.12);
         note(&p, under, all, why, PLATE, Color32::WHITE);
         let blows = |i: &usize| v.blowers.contains(&(*i as u8));
         let blowers: Vec<usize> = (0..seats.all.len()).filter(blows).collect();
@@ -1322,8 +1352,8 @@ impl App {
     }
 }
 
-/// Un texte dans sa pastille, gardé dans la zone.
-fn note(p: &egui::Painter, at: Pos2, all: Rect, text: &str, fill: Color32, ink: Color32) {
+/// Un texte dans sa pastille, gardé dans la zone. Rend la hauteur prise.
+fn note(p: &egui::Painter, at: Pos2, all: Rect, text: &str, fill: Color32, ink: Color32) -> f32 {
     let mut job = egui::text::LayoutJob::simple(
         text.to_owned(),
         theme::bold_font(14.5),
@@ -1337,6 +1367,7 @@ fn note(p: &egui::Painter, at: Pos2, all: Rect, text: &str, fill: Color32, ink: 
     let rect = rect.translate(vec2(0.0, (size.y - 18.0).max(0.0) / 2.0));
     p.rect_filled(rect, 14.0, fill);
     p.galley(pos2(rect.center().x, rect.top() + 6.0), galley, ink);
+    rect.height()
 }
 
 /// Le nom de quelqu'un, sous ses pieds.
@@ -1420,7 +1451,7 @@ fn fog(p: &egui::Painter, all: Rect, lens: Lens, sight: f32) {
         let (free, above) = c.ray(at, dir, sight);
         // La façade d'un mur se voit d'en bas.
         let more = if above {
-            (1.02 / dir.1.abs().max(0.2)).min(1.6)
+            (1.02 / dir.1.abs().max(0.12)).min(sight)
         } else {
             0.12
         };

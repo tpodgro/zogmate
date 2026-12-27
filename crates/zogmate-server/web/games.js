@@ -176,8 +176,8 @@ function openGames() {
     card.classList.add('game-choice');
     card.append(el('h2', '', tr('À quoi on joue ?')), el('p', 'muted', tr("La partie s'ouvre dans ton canal et tu la gères. Tu règles tout avant de commencer.")));
     const row = el('div', 'game-cards');
-    // Le refuge est venu avec le protocole 34.
-    for (const kind of S.protocol >= 34 ? ['Refuge', 'Draw', 'Poker'] : ['Draw', 'Poker']) {
+    // Le refuge est venu avec le protocole 35.
+    for (const kind of S.protocol >= 35 ? ['Draw', 'Poker', 'Refuge'] : ['Draw', 'Poker']) {
       const b = el('button', 'game-card'); b.type = 'button';
       b.append(gameArt(kind), el('b', '', GAME_NAMES[kind]), el('span', '', GAME_PITCH[kind]));
       b.onclick = () => { close(); act({ Open: { [kind]: GAME_STARTS[kind] } }); };

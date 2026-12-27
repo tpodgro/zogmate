@@ -211,7 +211,7 @@ const V30: u32 = 30;
 /// Protocole des canaux privés.
 const V31: u32 = 31;
 /// Protocole du refuge (« Qui a soufflé ? »).
-const V34: u32 = 34;
+const V35: u32 = 35;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 
@@ -4823,7 +4823,7 @@ impl Server {
     // -----------------------------------------------------------------------
 
     fn send_to(c: &Client, msg: &ServerMsg) {
-        let older = (c.protocol < V34).then(|| Self::older_games(msg)).flatten();
+        let older = (c.protocol < V35).then(|| Self::older_games(msg)).flatten();
         if c.tx.try_send(older.unwrap_or_else(|| msg.clone())).is_err() {
             tracing::warn!(client = c.info.id, "file d'envoi pleine, déconnexion");
             c.link.close(1, "connexion trop lente");
