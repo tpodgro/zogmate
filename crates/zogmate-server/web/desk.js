@@ -694,8 +694,8 @@ function lookPage(box, nick) {
   if (!S.looks) deskNote(box, tr("Ce serveur ne montre pas encore les apparences : il faut qu'il passe à la 0.19."));
 }
 // L'atelier : ma flamme en grand, puis une page par partie, comme dans `look.rs`.
-const WARDROBE_PAGES = [['packs', 'Packs'], ['meches', 'Mèches'], ['matiere', 'Matière'], ['face', 'Visage'], ['yeux', 'Yeux'], ['bouche', 'Bouche'], ['lunettes', 'Lunettes'], ['tete', 'Chapeau'], ['barbe', 'Barbe'], ['parure', 'Parure'], ['outil', 'Outil']];
-const NOTHING = { yeux: 'Du visage', bouche: 'Du visage', meches: 'Naturel', matiere: 'Unie' };
+const WARDROBE_PAGES = [['packs', 'Packs'], ['meches', 'Mèches'], ['matiere', 'Matière'], ['yeux', 'Yeux'], ['bouche', 'Bouche'], ['lunettes', 'Lunettes'], ['tete', 'Chapeau'], ['barbe', 'Barbe'], ['parure', 'Parure'], ['outil', 'Outil']];
+const NOTHING = { meches: 'Naturel', matiere: 'Unie' };
 // Une fois les Sparks allumés, seulement ce que j'ai le droit de porter.
 const offered = (slot, item) => !WARDROBE.retires[slot]?.includes(item) && WARDROBE.niveaux[slot][item - 1] <= WARDROBE.niveau_max && mayWear(S.clients.get(S.me)?.identity, slot, item);
 function wearing(skin, slot, item) {
@@ -704,12 +704,20 @@ function wearing(skin, slot, item) {
   while (next.length && !next[next.length - 1]) next.pop();
   return next;
 }
-// `skin` habillée par un pack : il laisse mes mèches, et mes yeux et ma bouche s'il
-// n'en a pas.
-const wearingPack = (skin, pack) => ['yeux', 'bouche', 'meches'].reduce((worn, slot) => {
+// `skin` habillée par un pack : il laisse mes mèches, la couleur de ma barbe, et mes
+// yeux et ma bouche s'il n'en a pas.
+const wearingPack = (skin, pack) => withBeardColor(['yeux', 'bouche', 'meches', 'coupe'].reduce((worn, slot) => {
   const at = SLOTS.indexOf(slot);
   return wearing(worn, slot, worn[at] || skin[at] || 0);
-}, pack.skin);
+}, pack.skin), beardColor(skin));
+// Un visage d'avant se compose d'yeux, d'une bouche et parfois de joues roses :
+// `form`, la même, avec ses éléments séparés. Rend la silhouette et la tenue.
+function separated(form, choice, skin) {
+  const [eyes, mouth, cheeks] = WARDROBE.visages[form.face - 1], at = (slot) => skin[SLOTS.indexOf(slot)] || 0;
+  let next = wearing(wearing(skin, 'yeux', at('yeux') || eyes), 'bouche', at('bouche') || mouth);
+  if (cheeks && !at('parure')) next = wearing(next, 'parure', cheeks);
+  return [joinShape(splitShape(choice)[0], 1), next];
+}
 let wardrobeAt = 'packs', chosenAt = -9;
 // Une flamme vivante, tant que son dessin est à l'écran. `talks` dit si elle parle.
 function livingFlame(key, look, color, skin, talks) {
@@ -726,6 +734,23 @@ function livingFlame(key, look, color, skin, talks) {
   };
   requestAnimationFrame(draw);
   return canvas;
+}
+// Les couleurs d'une barbe : la sienne, celles proposées, puis n'importe laquelle.
+function beardColors(g, skin, choose) {
+  const now = beardColor(skin), known = WARDROBE.poils.some(([, color]) => color === now), chips = el('div', 'flames');
+  const natural = deskButton(tr("D'origine"), '', () => choose(withBeardColor(skin, ''))); natural.className = 'natural' + (now ? '' : ' on'); natural.setAttribute('aria-pressed', !now);
+  chips.append(natural);
+  for (const [name, color] of WARDROBE.poils) {
+    const b = el('button', now === color ? 'on' : ''); b.type = 'button'; b.style.background = color; b.title = tr(name); b.setAttribute('aria-label', tr(name)); b.setAttribute('aria-pressed', now === color);
+    b.onclick = () => choose(withBeardColor(skin, color));
+    chips.append(b);
+  }
+  const own = el('label', 'own'), more = el('label', 'more', tr('Couleur personnalisée')), input = el('input');
+  own.hidden = !now || known; own.style.background = now; own.title = tr('Couleur personnalisée');
+  input.type = 'color'; input.id = own.htmlFor = 'beard-color'; input.value = now || WARDROBE.poils[1][1]; input.setAttribute('aria-label', tr('Couleur personnalisée'));
+  input.onchange = () => choose(withBeardColor(skin, input.value));
+  more.append(input); chips.append(own, more);
+  deskRow(g, tr('Couleur de la barbe'), tr('Toutes les couleurs sont gratuites'), chips, { wide: true }).classList.add('beard');
 }
 function wardrobePage(g, me, nick, color) {
   const key = me.identity || nick, choice = store.get('shape', null) ?? shapeOf(me.identity), [shape, face] = splitShape(choice), form = flameForm(me.identity || '', choice);
@@ -745,12 +770,14 @@ function wardrobePage(g, me, nick, color) {
       let dress = [];
       // Trois objets portés en moyenne : au-delà, la flamme disparaît dessous.
       for (const slot of SLOTS) { const item = one(WARDROBE.niveaux[slot].length); if (offered(slot, item) && Math.random() < 0.375) dress = wearing(dress, slot, item); }
+      if (dress[SLOTS.indexOf('barbe')] && Math.random() < 0.5) dress = withBeardColor(dress, WARDROBE.poils[one(WARDROBE.poils.length) - 1][1]);
       choose(joinShape(one(HAIRS.length - 1), one(FACES.length)), dress);
     }));
-    if (skin.length) side.append(deskButton(tr('Tout enlever'), '', () => choose(choice, [])));
+    const cut = wearing([], 'coupe', skin[SLOTS.indexOf('coupe')] || 0);
+    if (String(skin) !== String(cut)) side.append(deskButton(tr('Tout enlever'), '', () => choose(choice, cut)));
   }
   top.append(big, side); g.append(top);
-  const pages = WARDROBE_PAGES.filter(([id]) => (id === 'face' ? S.faces : id === 'meches' || S.wardrobe)), tabs = el('div', 'atelier-tabs');
+  const pages = WARDROBE_PAGES.filter(([id]) => id === 'meches' || S.wardrobe), tabs = el('div', 'atelier-tabs');
   if (!pages.some(([id]) => id === wardrobeAt)) wardrobeAt = pages[0][0];
   for (const [id, name] of pages) {
     const b = el('button', id === wardrobeAt ? 'on' : '', tr(name)); b.type = 'button'; b.setAttribute('aria-pressed', id === wardrobeAt);
@@ -767,8 +794,10 @@ function wardrobePage(g, me, nick, color) {
     const [rarity, ink] = WARDROBE.raretes[level], small = el('small', '', tr(rarity)); small.style.setProperty('--rare', ink); b.append(small); b.title += ', ' + tr(rarity);
   };
   const slotPage = (slot) => {
-    const worn = skin[SLOTS.indexOf(slot)] || 0, put = (name, item, level) => { const dress = wearing(skin, slot, item); tile(name, worn === item, choice, dress, () => choose(choice, dress), level); };
-    put(NOTHING[slot] || 'Rien', 0);
+    // Un visage d'avant se défait en éléments séparés dès qu'on en touche un.
+    const part = ['yeux', 'bouche', 'parure'].includes(slot), [base, own] = part ? separated(form, choice, skin) : [choice, skin];
+    const worn = own[SLOTS.indexOf(slot)] || 0, put = (name, item, level) => { const dress = wearing(own, slot, item); tile(name, worn === item, base, dress, () => choose(base, dress), level); };
+    if (slot !== 'yeux' && slot !== 'bouche') put(NOTHING[slot] || 'Rien', 0);
     // Du plus commun au plus rare. Le nombre de mèches n'a pas de rareté.
     const levels = WARDROBE.niveaux[slot], plain = slot === 'meches'; list.classList.toggle('ranked', !plain);
     slotNames(slot).map((name, i) => [name, i + 1, levels[i]]).filter(([, n]) => offered(slot, n)).sort((a, b) => a[2] - b[2]).forEach(([name, n, level]) => put(name, n, plain ? undefined : level));
@@ -780,14 +809,13 @@ function wardrobePage(g, me, nick, color) {
     for (const p of mine) { const dress = wearingPack(skin, p); tile(p.name, String(dress) === String(skin), choice, dress, () => choose(choice, dress)); }
   } else if (wardrobeAt === 'meches') {
     shelf('Forme');
-    HAIRS.slice(1).forEach((h, i) => tile(h.name, form.shape === i + 1, joinShape(i + 1, form.face), skin, () => choose(joinShape(i + 1, face))));
-    if (S.wardrobe) { shelf('Nombre'); slotPage('meches'); }
-  } else if (wardrobeAt === 'face') {
-    g.append(list);
-    // Un visage entier remplace les yeux et la bouche choisis à part.
-    const bare = wearing(wearing(skin, 'yeux', 0), 'bouche', 0);
-    FACES.forEach((f, i) => tile(f.name, form.face === i + 1, joinShape(form.shape, i + 1), bare, () => choose(joinShape(shape, i + 1), bare)));
-  } else { g.append(list); slotPage(wardrobeAt); }
+    const cut = skin[SLOTS.indexOf('coupe')] || 0, bare = wearing(skin, 'coupe', 0);
+    HAIRS.slice(1).forEach((h, i) => tile(h.name, !cut && form.shape === i + 1, joinShape(i + 1, form.face), bare, () => choose(joinShape(i + 1, face), bare)));
+    if (S.wardrobe) {
+      WARDROBE.coupe.forEach(([name], i) => { const dress = wearing(skin, 'coupe', i + 1); tile(name, cut === i + 1, choice, dress, () => choose(choice, dress)); });
+      shelf('Nombre'); slotPage('meches');
+    }
+  } else { if (wardrobeAt === 'barbe') beardColors(g, skin, (dress) => choose(choice, dress)); g.append(list); slotPage(wardrobeAt); }
 }
 // Icônes possibles d'un rôle, puis tous les émojis.
 function rolePicker(menu, key, staff, color, chosen) {

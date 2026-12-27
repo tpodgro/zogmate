@@ -44,6 +44,7 @@ function flameForm(key, choice = 0, skin = '') {
   const form = { shape: HAIRS.indexOf(hair), wide, mirror, phase, locks, dips: hair.dips.map(([x, y]) => [around(x, 6), around(y, 10)]) };
   form.face = wanted >= 1 && wanted <= FACES.length ? wanted : GIVEN[Math.floor(next() * GIVEN.length) % GIVEN.length];
   form.skin = skinOf(skin);
+  withCut(form);
   [form.locks, form.dips] = withLocks(form.locks, form.dips, form.skin.meches);
   [form.locks, form.dips] = underHat(form.locks, form.dips, form.skin.tete);
   if (FORMS.size > 600) FORMS.clear();
@@ -149,19 +150,22 @@ const GIVEN = [1, 2, 3, 4, 5, 7, 9, 10, 1, 7];
 // Silhouette et visage voyagent ensemble : quatre bits chacun, zéro sans choix.
 const splitShape = (choice) => [choice & 15, choice >> 4], joinShape = (shape, face) => (shape & 15) | (face << 4);
 const TINTS = { ink: ['#141518', 1], white: ['#fff', 1], tongue: ['#ff6f61', 1], blush: ['#ff4a5e', 0.38], red: ['#e2264d', 1], gold: ['#ffd34f', 1], green: ['#a8e05f', 1], plaster: ['#ffe3cf', 1], pad: ['#f3b99b', 1] };
+// Une teinte du visage : par son nom, ou une couleur et son opacité.
+const tintOf = (tint) => TINTS[tint] || tint;
 
 // Le visage d'un instant : des formes pleines, ou des traits si `width` compte.
 function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { t = 0, level: voice = 0, shout: cry = 0, pose = POSES.calm } = {}) {
   const look = FACES[form.face - 1], eyes = form.skin.yeux ? EYES()[form.skin.yeux - 1].slice(1) : look.eyes, worn = form.skin.bouche ? MOUTHS[form.skin.bouche - 1] : null;
   // Des yeux choisis remplacent celui du Cyclope ; une bouche choisie, ses détails.
-  const extra = worn ? worn[2] : look.extra, talking = mood === 'talking', shout = talking ? cry : 0, level = talking ? clamp(voice) : 0, one = look.extra === 'one' && !form.skin.yeux;
+  const on = clamp(t), extra = worn ? worn[2] : look.extra, talking = mood === 'talking', shout = talking ? cry : 0, level = talking ? clamp(voice) : 0, one = oneEyed(form);
   const mx = x * aim * 16, my0 = -aim * 18 + pose.sag * 150, parts = [], span = (n, f) => Array.from({ length: n }, (_, i) => f(i));
   const add = (tint, width, points) => parts.push({ tint, width, points: points.map(([a, b]) => [a + mx, b + my0]) });
   const high = 246 - 14 * shout, arc = (c, w, from, by) => span(11, (i) => { const k = i / 10; return [c - w + 2 * w * k, from + 4 * by * k * (1 - k)]; });
-  (one ? (eyeHidden(form.skin) && mood !== 'away' ? [] : eyes) : [eyes[0], eyes[1] ?? eyes[0]]).forEach((e, i) => {
+  (one ? (eyeHidden(form.skin) && mood !== 'away' ? [] : [[56, 0, 0, 0, 26]]) : [eyes[0], eyes[1] ?? eyes[0]]).forEach((e, i) => {
     const s = i ? 1 : -1, c = one ? 200 : 200 + s * 62;
     if (mood === 'away') return add('ink', 15, arc(c, 40, high + 6, 20));
     if (mood === 'deaf') return add('ink', 16, [[c + s * 34, high - 24], [c - s * 24, high], [c + s * 34, high + 24]]);
+    if (typeof e === 'number') return layeredEye(e, add, c, high, s, { x, y, t, level, shout, blink });
     const [R, LID, CHEEK, tilt, PUPIL] = e === 'lash' ? E_ROUND : e;
     if (typeof e === 'string') { drawnEye(e, add, c, high, s, { x, y, t, level, shout, blink }); if (e !== 'lash') return; }
     if (!R) return add('ink', 16, arc(c, 36, high + 12, -26 - 10 * shout));
@@ -204,37 +208,44 @@ function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { 
   }
   const tall = mixed(open * 54, 66 + 6 * Math.sin(t * 27), shout) * (one ? 0.8 : 1);
   my -= 6 * shout;
+  // Une bouche dessinée à part : ce qu'elle ajoute, sous la bouche puis par-dessus.
+  const extras = (under) => worn?.[3] && mood !== 'away' && faceLayers('bouche', worn[3], add, (has) => has('u') === under && !has(tall < (extra === 'grin' ? 40 : 5) ? 'g' : 'r'), (has, points) => {
+    const beat = has('b') ? 1 + on * 0.06 * Math.sin(t * 2.6) : 1, down = has('j') && tall >= 5 ? tall * 0.55 : 0;
+    return { points: points.map(([a, b]) => [200 + a * beat, my + b * beat + down]), alpha: twinkle(has, points, t) };
+  });
   const middle = (k) => my + smile * (9 - 20 * k * k) - skew * k * 7 + (1 - Math.abs(k)) * 0.5, line = (f, wide, back) => span(17, (i) => { const k = (i / 8 - 1) * (back ? -1 : 1); return [200 + k * wide, f(k)]; });
   // Un contour : le bord du haut, puis celui du bas à rebours.
   const shape = (up, down, wide) => [...line(up, wide), ...line(down, wide, true).slice(1, 16)];
+  extras(true);
+  const done = () => { extras(false); return parts; };
   if (tall < 5) {
     if (extra === 'cat') {
       add('tongue', 0, [[190, my - 17], [210, my - 17], [200, my - 7]]);
       add('ink', 9, span(25, (i) => { const k = i / 12 - 1; return [200 + k * w, my + 13 * Math.abs(Math.sin(k * Math.PI)) - 3 * Math.abs(k)]; }));
-      return parts;
+      return done();
     }
     if (extra === 'lips') {
       const round = (k) => Math.sqrt(Math.max(0, 1 - k * k));
       add('red', 0, shape((k) => middle(k) - 13 * round(k) * (1 - 0.45 * Math.exp(-((k / 0.17) ** 2))), (k) => middle(k) + 15 * round(k), w + 6));
       add('ink', 4.5, line(middle, w * 0.9));
-      return parts;
+      return done();
     }
     if (extra === 'tongue') { const c = 200 + w * 0.35, top = middle(0.35); add('tongue', 0, [[c - 13, top], [c + 13, top], ...span(11, (i) => [c + Math.cos(i / 10 * Math.PI) * 13, top + 9 + Math.sin(i / 10 * Math.PI) * 13])]); }
-    add('ink', 10, line(middle, w));
+    if (extra !== 'blank') add('ink', 10, line(middle, w));
     if (extra === 'fangs') for (const k of [-0.55, 0.55]) { const a = 200 + k * w, b = middle(k) + 2; add('white', 0, [[a - 7.5, b], [a + 7.5, b], [a, b + 17]]); }
     if (extra === 'rabbit') { const b = middle(0) + 1; add('ink', 0, [[183, b], [217, b], [215, b + 25], [185, b + 25]]); for (const a of [187, 201.5]) add('white', 0, [[a, b + 2], [a + 11.5, b + 2], [a + 11.5, b + 21], [a, b + 21]]); }
-    return parts;
+    return done();
   }
   const bulge = (k) => Math.sqrt(Math.max(0, 1 - k * k)), part = 0.42 - 0.27 * Math.max(0, smile), top = (k) => middle(k) - tall * part * bulge(k), low = (k) => middle(k) + tall * (1 - part) * bulge(k);
   if (extra === 'lips') add('red', 0, shape((k) => top(k) - 9 * bulge(k), (k) => low(k) + 11 * bulge(k), w + 14));
   add('ink', 0, shape(top, low, w + 5));
-  if (mood === 'away' || tall < 16) return parts;
+  if (mood === 'away' || tall < 16) return done();
   if (extra === 'grin' && tall < 40) {
     const upper = (k) => top(k * 0.86) + 4.5, under = (k) => Math.max(upper(k), low(k * 0.86) - 4.5);
     add('white', 0, shape(upper, under, w * 0.9));
     add('ink', 3, line((k) => (upper(k) + under(k)) / 2, w * 0.86));
     for (const k of [-0.5, 0, 0.5]) add('ink', 3, [[200 + k * w * 0.9, upper(k)], [200 + k * w * 0.9, under(k)]]);
-    return parts;
+    return done();
   }
   // La langue, posée au fond.
   const deep = (k) => low(k * 0.74) - 4.5, back = (k) => Math.min(deep(k), Math.max(deep(0) - tall * 0.36 * bulge(k), top(k * 0.74) + 4));
@@ -243,7 +254,7 @@ function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { 
   if (extra === 'fangs') for (const k of [-0.5, 0.5]) { const a = 200 + k * w, b = top(k) + 3; add('white', 0, [[a - 8, b], [a + 8, b], [a, b + Math.min(20, tall * 0.36)]]); }
   else if (extra === 'rabbit') { const b = top(0) + 4, h = Math.min(24, tall * 0.42); for (const a of [186, 201]) add('white', 0, [[a, b], [a + 13, b], [a + 13, b + h], [a, b + h]]); }
   else if (tall > 30) { const h = Math.min(13, (tall - 30) * 0.5), row = (k) => top(k * 0.8) + 4.5; add('white', 0, shape(row, (k) => row(k) + h * Math.sqrt(bulge(k)), w * 0.8)); }
-  return parts;
+  return done();
 }
 // Trois Z qui montent en grandissant au-dessus d'un dormeur, comme `snores` dans
 // `flame.rs`. Ils viennent et s'en vont avec l'affaissement du corps.
@@ -263,6 +274,16 @@ function paintSnores(g, now, open) {
   for (const [width, ink, path] of snoreLines(now, open)) { g.strokeStyle = ink; g.lineWidth = width; g.stroke(new Path2D(path)); }
 }
 const snoresSvg = (now) => snoreLines(now).map(([width, ink, d]) => `<path fill="none" stroke="${ink}" stroke-width="${width.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" d="${d}"/>`).join('');
+// Une couche qui scintille, et un œil en couches : voir `gen-accessoires.py`.
+const twinkle = (has, [[x]], t) => (has('c') ? 1 - clamp(t) * 0.35 * (1 + Math.sin(t * 3.1 + x)) : 1);
+function layeredEye(n, add, c, high, s, { x, y, t, level, shout, blink }) {
+  const big = 1 + 0.05 * level + 0.1 * shout, shut = blink ? 0.12 : 1, on = clamp(t);
+  faceLayers('yeux', n, add, () => true, (has, points) => {
+    const size = big * (has('g') ? 1 + 0.18 * level - 0.3 * shout : 1), side = has('m') ? s : 1, fall = has('y') ? (t * 0.45 + (s > 0 ? 0.5 : 0)) % 1 : 0;
+    const [ox, oy] = has('p') ? [x * 9, y * 9] : [0, 0], alpha = twinkle(has, points, t) * (has('y') ? mixed(1, Math.sin(Math.min(1, fall * 1.15) * Math.PI), on) : 1);
+    return { points: points.map(([a, b]) => [c + (a * side * size + ox) * big, high + (b * size + oy) * shut + on * fall * 34]), alpha };
+  });
+}
 // Les yeux qui ont leur propre dessin.
 function drawnEye(kind, add, c, high, s, { x, y, t, level, shout, blink }) {
   const big = 1 + 0.05 * level + 0.1 * shout, shut = blink ? 0.12 : 1, put = (points) => points.map(([a, b]) => [c + a * big, high + b * big * shut]);
@@ -285,7 +306,7 @@ function drawnEye(kind, add, c, high, s, { x, y, t, level, shout, blink }) {
   } else if (!blink) for (const a of [-0.35, -0.75, -1.15]) add('ink', 9, put([[Math.cos(a) * 40 * s, Math.sin(a) * 40], [Math.cos(a + 0.12) * 60 * s, Math.sin(a + 0.12) * 60]]));
 }
 const facePath = ({ points, width }) => 'M' + points.map(([a, b]) => `${a.toFixed(1)} ${b.toFixed(1)}`).join('L') + (width ? '' : 'z');
-const faceSvg = (parts) => parts.map((p) => [p.tint, p.width, facePath(p)]).map(([tint, width, d]) => (width ? `<path fill="none" stroke="${TINTS[tint][0]}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" d="${d}"/>` : `<path fill="${TINTS[tint][0]}"${TINTS[tint][1] < 1 ? ` opacity="${TINTS[tint][1]}"` : ''} d="${d}"/>`)).join('');
+const faceSvg = (parts) => parts.map((p) => [tintOf(p.tint), p.width, facePath(p)]).map(([[ink, alpha], width, d]) => (width ? `<path fill="none" stroke="${ink}"${alpha < 1 ? ` opacity="${alpha.toFixed(2)}"` : ''} stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" d="${d}"/>` : `<path fill="${ink}"${alpha < 1 ? ` opacity="${alpha.toFixed(2)}"` : ''} d="${d}"/>`)).join('');
 
 // Seule l'absence éteint le corps : les yeux et l'icône disent déjà le reste.
 const DIM = { away: 0.6 };
@@ -648,7 +669,7 @@ function paintFlame(g, x, y, size, { form, now, mood, color, gaze, back, spin = 
     g.save(); g.translate(200, 270); g.scale(open, open); g.translate(-200, -270);
     g.lineCap = g.lineJoin = 'round';
     for (const part of flameFace(form, mood, gaze, now)) {
-      const { tint, width } = part, [ink, alpha] = TINTS[tint], path = new Path2D(facePath(part));
+      const { tint, width } = part, [ink, alpha] = tintOf(tint), path = new Path2D(facePath(part));
       g.globalAlpha = open * alpha;
       if (width) { g.strokeStyle = ink; g.lineWidth = width; g.stroke(path); } else { g.fillStyle = ink; g.fill(path); }
     }
