@@ -261,6 +261,8 @@ pub struct Settings {
     pub lobby_place: u8,
     /// Lumière du lobby : 0 mon heure, 1 le jour, 2 la nuit.
     pub lobby_light: u8,
+    /// Masquer la scène du lobby : les flammes sur un fond uni.
+    pub scene_hidden: bool,
     /// Réduire les animations.
     pub calm: bool,
     /// Ma silhouette (0 = celle de mon identité).
@@ -383,6 +385,7 @@ impl Default for Settings {
             side_tab: 0,
             lobby_place: 0,
             lobby_light: 0,
+            scene_hidden: false,
             calm: false,
             shape: 0,
             skin: Vec::new(),

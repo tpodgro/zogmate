@@ -334,6 +334,12 @@ impl App {
                 i18n::set(&s.language);
                 changed.any = true;
             }
+            changed.any |= form::toggle(
+                ui,
+                &mut s.scene_hidden,
+                tr("Masquer la scène du lobby"),
+                tr("Seulement chez toi : les flammes restent, sur un fond uni"),
+            );
             let hint = if locked {
                 tr("Un admin a verrouillé le lieu de ce canal")
             } else {

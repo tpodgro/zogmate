@@ -975,7 +975,7 @@ function lobbyPeople(dt) {
 function lobbySpot(u, x, y, w, h) {
   let b = lobby.spots.get(u.id);
   if (!b) {
-    b = el('button', 'spot'); b.type = 'button';
+    b = el('button', u.id === S.me ? 'spot mine' : 'spot'); b.type = 'button';
     if (u.id === S.me) b.onclick = () => { lobby.facing = !lobby.facing; }; else onPerson(b, u);
     b.oncontextmenu = (ev) => { ev.preventDefault(); const c = S.clients.get(u.id); if (c && c.id !== S.me) userMenu(c, ev); };
     $('spots').append(b);
@@ -1006,7 +1006,7 @@ function drawLobby(stamp) {
   if (lobby.w !== w || lobby.h !== h || lobby.ratio !== ratio) { Object.assign(lobby, { w, h, ratio, stale: true, before: null }); canvas.width = Math.round(w * ratio); canvas.height = Math.round(h * ratio); }
   const { here, sum } = lobbyPeople(dt), g = canvas.getContext('2d');
   g.setTransform(ratio, 0, 0, ratio, 0, 0);
-  if (band) drawBand(g, here, w, h, t, dt); else drawScene(g, here, sum, w, h, ratio, t, dt);
+  if (band) drawBand(g, here, w, h, t, dt); else if (S.settings.sceneHidden) drawBare(g, here, sum, w, h, t, dt); else drawScene(g, here, sum, w, h, ratio, t, dt);
   for (const [id, b] of lobby.spots) if (b.seen !== lobby.drawn) { b.remove(); lobby.spots.delete(id); }
 }
 
@@ -1017,6 +1017,16 @@ function screenGoal(now) {
   return now < lobby.held || !shared || shared === lobby.against ? lobby.own : clamp(shared / 100, SMALLEST, 1);
 }
 
+// Le dernier message de quelqu'un, un instant au-dessus de sa flamme.
+function paintBubble(g, p, x, y, size, w, now) {
+  if (p.bubble && now - p.bubble.at > 4500) p.bubble = null;
+  if (!p.bubble) return;
+  g.font = '400 14px Rubik, sans-serif'; g.textBaseline = 'middle';
+  const text = clipText(g, p.bubble.text, w - 48), half = g.measureText(text).width / 2 + 12, bx = clamp(x, half + 8, w - half - 8), by = Math.max(24, y - size * 1.05 - 20);
+  pill(g, bx - half, by - 15, half * 2, 30, '#f4f4f6');
+  g.fillStyle = '#141518'; g.fillText(text, bx - half + 12, by + 1);
+}
+
 function drawScene(g, here, sum, w, h, ratio, t, dt) {
   const place = placeOf(myChannel()), now = performance.now(), calm = still();
   // On quitte un lieu : son image reste, puis brûle quand le suivant est prêt.
@@ -1025,7 +1035,7 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
   const plan = plans[PLACES[place - 1][0]], hour = lobbyHour(), night = darkness(hour), light = lightAt(hour);
   // On regarde un partage ici : la vue remonte un peu pour lui faire de la place.
   const watched = !!S.watching && !$('viewer').hidden && $('viewer').classList.contains('inscene'), screen = chosenScreen();
-  const waiting = here.filter((c) => c.sharing && c.id !== S.me && !S.wall.includes(c.id)), sharing = waiting[0], head = w < 700 ? 60 : 20;
+  const waiting = proposed(here), sharing = waiting[0], head = w < 700 ? 60 : 20;
   // Elle monte d'un coup, quelle que soit la taille de l'écran : le décor ne
   // bouge pas quand on tire un coin. En plein écran, mes commandes flottent en bas.
   const foot = lobby.whole ? 118 : 40, top = floorOf(coverView(w, h, 1, plan, [0, 0], foot));
@@ -1073,12 +1083,7 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
       g.font = '400 14px Rubik, sans-serif'; g.textBaseline = 'middle'; g.fillStyle = '#c8c8c8';
       const roomy = r.h >= 90, many = waiting.length > 1, text = clipText(g, many ? tr`${waiting.length} personnes partagent leur écran` : tr`${sharing.nickname} partage son écran`, r.w - 24);
       if (roomy) g.fillText(text, x - g.measureText(text).width / 2, r.y + r.h / 2 - 24);
-      const css = `left:${Math.round(x)}px;top:${Math.round(r.y + r.h / 2 + (roomy ? 14 : 0))}px`;
-      if (go.dataset.css !== css) { go.dataset.css = css; go.style.cssText = css; }
-      go.dataset.id = many ? 0 : sharing.id;
-      const label = many ? tr('Choisir un stream') : tr('Regarder');
-      if (go.textContent !== label) go.textContent = label;
-      go.title = many ? waiting.map((c) => c.nickname).join(', ') : tr`Partage de ${sharing.nickname}`;
+      layWatch(waiting, x, r.y + r.h / 2 + (roomy ? 14 : 0));
     }
   }
   layScreen();
@@ -1172,16 +1177,82 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
   // Noms et bulles, jamais cachés par un voisin.
   for (const [id, p, x, y, size] of names) {
     namePlate(g, { x: 0, y: 0, w, h }, x, y, id === S.me ? tr('Toi') : p.name, p.mood, S.talking.has(id), S.muzzled.has(id), p.smooth, t, clamp(p.life));
-    if (p.bubble && now - p.bubble.at > 4500) p.bubble = null;
-    if (!p.bubble) continue;
-    g.font = '400 14px Rubik, sans-serif'; g.textBaseline = 'middle';
-    const text = clipText(g, p.bubble.text, w - 48), half = g.measureText(text).width / 2 + 12, bx = clamp(x, half + 8, w - half - 8), by = Math.max(24, y - size * 1.05 - 20);
-    pill(g, bx - half, by - 15, half * 2, 30, '#f4f4f6');
-    g.fillStyle = '#141518'; g.fillText(text, bx - half + 12, by + 1);
+    paintBubble(g, p, x, y, size, w, now);
   }
   if (journey.old) paintJourney(g, now, voyage, w, h);
   lobby.busy = !calm && (sum > 0.02 || moving || lobby.fire > 0.3);
   placeLabel(place, hour, night);
+}
+
+// Les partages de ce canal que je ne regarde pas, et de quoi les ouvrir.
+const proposed = (here) => here.filter((c) => c.sharing && c.id !== S.me && !S.wall.includes(c.id));
+function layWatch(waiting, x, y) {
+  const go = $('scene-watch'), many = waiting.length > 1, css = `left:${Math.round(x)}px;top:${Math.round(y)}px`, label = many ? tr('Choisir un stream') : tr('Regarder');
+  if (go.dataset.css !== css) { go.dataset.css = css; go.style.cssText = css; }
+  go.dataset.id = many ? 0 : waiting[0].id;
+  if (go.textContent !== label) go.textContent = label;
+  go.title = many ? waiting.map((c) => c.nickname).join(', ') : tr`Partage de ${waiting[0].nickname}`;
+}
+
+// Une flamme et son nom dans sa case, sans décor.
+function drawCell(g, u, x, top, foot, step, tall, size, t, dt) {
+  const p = lobby.people.get(u.id);
+  p.life = 1; p.at = null;
+  p.smooth = ease(p.smooth, p.level, p.level > p.smooth ? 14 : 6, dt);
+  const goal = POSES[p.mood];
+  for (const k in goal) p.pose[k] = ease(p.pose[k], goal[k], 5, dt);
+  p.shock = Math.max(0, p.shock - dt * 1.5);
+  paintFlame(g, x, foot, size * 1.08, { form: p.form, now: { t, level: still() ? 0 : p.smooth, pose: p.pose, life: 1, shock: p.shock ** 1.6, shout: still() ? 0 : p.cry.now }, mood: p.mood, color: dimmed(p.color, p.mood) });
+  lobbySpot(u, x - step / 2, top, step, tall);
+  // Son nom vient après toutes les flammes : aucune ne doit le cacher.
+  return () => namePlate(g, { x: x - step / 2, y: top, w: step, h: tall }, x, foot, u.id === S.me ? tr('Toi') : u.nickname, p.mood, S.talking.has(u.id), S.muzzled.has(u.id), p.smooth, t, 1);
+}
+const inOrder = (here) => [...here].sort((a, b) => (a.id === S.me) - (b.id === S.me) || a.nickname.localeCompare(b.nickname));
+
+// Scène masquée : les flammes en grille, les plus grandes possible, sur le fond
+// de la page.
+function drawBare(g, here, sum, w, h, t, dt) {
+  g.clearRect(0, 0, w, h);
+  const list = inOrder(here), n = list.length || 1, waiting = proposed(here), now = performance.now(), names = [];
+  lobby.screen = null;
+  layScreen();
+  $('scene-watch').hidden = !waiting.length;
+  if (waiting.length) {
+    g.font = '400 14px Rubik, sans-serif'; g.textBaseline = 'middle'; g.fillStyle = getComputedStyle(document.body).getPropertyValue('--text');
+    const text = clipText(g, waiting.length > 1 ? tr`${waiting.length} personnes partagent leur écran` : tr`${waiting[0].nickname} partage son écran`, w - 160);
+    g.fillText(text, w / 2 - g.measureText(text).width / 2, 28);
+    layWatch(waiting, w / 2, 62);
+  }
+  const head = waiting.length ? 92 : 58, foot = lobby.whole ? 110 : phone() ? 16 : 58, room = Math.max(60, h - head - foot), wide = w - 28;
+  let per = 1, step = 0, tall = 0, size = 0;
+  for (let k = 1; k <= n; k++) {
+    const a = Math.min(wide / k, 200), b = Math.min(room / Math.ceil(n / k), 200), s = Math.min(b - 56, a * 0.78);
+    // À taille égale, le moins de rangées.
+    if (k === 1 || s >= size) { per = k; step = a; tall = b; size = s; }
+  }
+  size = Math.max(20, size);
+  const rows = Math.ceil(n / per);
+  list.forEach((u, i) => {
+    const row = Math.floor(i / per), inRow = Math.min(per, n - row * per), x = w / 2 + (i % per - (inRow - 1) / 2) * step, top = head + room / 2 + (row - rows / 2) * tall, y = top + tall - 38;
+    names.push([lobby.people.get(u.id), x, y, drawCell(g, u, x, top, y, step, tall, size, t, dt)]);
+  });
+  for (const [,,, plate] of names) plate();
+  for (const [p, x, y] of names) paintBubble(g, p, x, y, size, w, now);
+  for (const [id, p] of lobby.people) if (p.gone) lobby.people.delete(id);
+  lobby.busy = !still() && sum > 0.02;
+}
+// Masque la scène ou la remontre. Sans elle, un partage se regarde au centre.
+function setSceneHidden(on) {
+  S.settings.sceneHidden = on; store.set('settings', S.settings);
+  applySceneHidden();
+}
+function applySceneHidden() {
+  const on = !!S.settings.sceneHidden;
+  $('app').classList.toggle('bare', on);
+  placeLabel.shown = '';
+  // Le décor ne sert plus : sa mémoire est rendue.
+  if (on) { journey.old = null; Object.assign(lobby, { ground: null, before: null, around: {}, stale: true }); $('scene-place').replaceChildren(icon('settings', 19)); }
+  placeViewer();
 }
 
 // La bande en une ligne, sous un partage regardé (en grille au téléphone).
@@ -1189,19 +1260,14 @@ function drawBand(g, here, w, h, t, dt) {
   g.clearRect(0, 0, w, h);
   $('scene-watch').hidden = true;
   lobby.screen = null;
-  const list = [...here].sort((a, b) => (a.id === S.me) - (b.id === S.me) || a.nickname.localeCompare(b.nickname)), n = list.length || 1;
+  const list = inOrder(here), n = list.length || 1;
   const rows = clamp(Math.ceil(n / Math.max(1, Math.floor(w / 104))), 1, Math.max(1, Math.floor(h / 96))), per = Math.ceil(n / rows), step = Math.min(w / per, 130), tall = Math.min(h / rows, 130), size = Math.min(tall - 34, step * 0.8, 84);
-  list.forEach((u, i) => {
-    const p = lobby.people.get(u.id), row = Math.floor(i / per), inRow = Math.min(per, n - row * per), x = w / 2 + (i % per - (inRow - 1) / 2) * step, top = h / 2 + (row - rows / 2) * tall, foot = top + size + 2;
-    p.life = 1; p.at = null;
-    p.smooth = ease(p.smooth, p.level, p.level > p.smooth ? 14 : 6, dt);
-    const goal = POSES[p.mood];
-    for (const k in goal) p.pose[k] = ease(p.pose[k], goal[k], 5, dt);
-    p.shock = Math.max(0, p.shock - dt * 1.5);
-    paintFlame(g, x, foot, size * 1.08, { form: p.form, now: { t, level: still() ? 0 : p.smooth, pose: p.pose, life: 1, shock: p.shock ** 1.6, shout: still() ? 0 : p.cry.now }, mood: p.mood, color: dimmed(p.color, p.mood) });
-    namePlate(g, { x: x - step / 2, y: top, w: step, h: tall }, x, foot, u.id === S.me ? tr('Toi') : u.nickname, p.mood, S.talking.has(u.id), S.muzzled.has(u.id), p.smooth, t, 1);
-    lobbySpot(u, x - step / 2, top, step, tall);
+  const plates = list.map((u, i) => {
+    const row = Math.floor(i / per), inRow = Math.min(per, n - row * per), x = w / 2 + (i % per - (inRow - 1) / 2) * step;
+    const top = h / 2 + (row - rows / 2) * tall;
+    return drawCell(g, u, x, top, top + size + 2, step, tall, size, t, dt);
   });
+  for (const plate of plates) plate();
   for (const [id, p] of lobby.people) if (p.gone) lobby.people.delete(id);
   lobby.busy = !still();
 }
@@ -1255,7 +1321,11 @@ function renderScene(box) {
   const set = (key) => (v) => { s[key] = v; store.set('settings', s); placeLabel.shown = ''; }, head = (text) => el('div', 'scene-head', text);
   const now = forAll ? S.places.get(channel) || 0 : s.lobbyPlace || 0;
   const choose = (n) => { if (forAll) send({ SetPlace: { channel, place: n } }); else set('lobbyPlace')(n); renderInfo(); };
-  box.append(el('div', 'info-title strong', tr('Réglages de la scène')), head(tr('Lumière')), sceneSegments(tr('Lumière'), s.lobbyLight || 0, [[0, tr('Ton heure')], [1, tr('Jour')], [2, tr('Nuit')]], set('lobbyLight')), head(tr('Lieu')));
+  box.append(el('div', 'info-title strong', tr('Réglages de la scène')));
+  deskToggle(box, tr('Masquer la scène'), tr('Seulement chez toi : les flammes restent, sur un fond uni'), !!s.sceneHidden, (on) => { setSceneHidden(on); renderInfo(); });
+  // Sans décor, ni la lumière, ni le lieu, ni la 3D ne se voient.
+  if (s.sceneHidden) { deskToggle(box, tr('Réduire les animations'), '', !!s.calm, set('calm')); return; }
+  box.append(head(tr('Lumière')), sceneSegments(tr('Lumière'), s.lobbyLight || 0, [[0, tr('Ton heure')], [1, tr('Jour')], [2, tr('Nuit')]], set('lobbyLight')), head(tr('Lieu')));
   if (may && !locked) box.append(sceneSegments(tr('Lieu'), forAll, [[false, tr('Pour moi')], [true, tr('Pour tout le canal')]], (v) => { placeForAll = v; }));
   if (forAll && S.lockedPlaces) {
     const hint = locked ? tr('Tout le monde voit le lieu choisi ici') : tr('Tout le monde verra ce lieu, même ceux qui en ont choisi un autre');
