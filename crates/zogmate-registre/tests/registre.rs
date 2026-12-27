@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use zogmate_registre::http::{Answer, Service};
 use zogmate_registre::ledger::{Gain, Ledger, Refusal, State};
 use zogmate_registre::pots::Fate;
-use zogmate_registre::rules::{Catalogue, DAY, First, Tier};
+use zogmate_registre::rules::{Catalogue, DAY, First, SEND_AT_ONCE_BEFORE, Tier};
 use zogmate_registre::signed::{Action, Request, Seal};
 
 /// Un lundi à minuit (UTC).
@@ -269,9 +269,6 @@ fn sparks_go_from_one_person_to_another() {
             open(&mut l, id, MONDAY);
         }
         l.adjust("a", 300, "", MONDAY).unwrap();
-        // Un compte tout neuf ne donne rien.
-        let early = give(&mut l, "a", "b", 10, week - 1);
-        assert_eq!(early, Err(Refusal::TooSoon));
         for (to, amount, refusal) in [
             ("a", 10, Refusal::BadRequest),
             ("b", 0, Refusal::BadRequest),
@@ -297,6 +294,28 @@ fn sparks_go_from_one_person_to_another() {
     assert_eq!(got, vec![(1, 120), (2, 30)]);
     assert!(state.received.iter().all(|r| r.from == "a"));
     assert_eq!(balance(&mut l, "a"), 150);
+}
+
+#[test]
+fn new_accounts_wait_a_week_and_the_first_ones_do_not() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    let since = SEND_AT_ONCE_BEFORE;
+    for (id, opened) in [("ancien", since - 1), ("nouveau", since)] {
+        open(&mut l, id, opened);
+        l.adjust(id, 100, "", opened).unwrap();
+    }
+    let from = |l: &mut Ledger, id: &str| open(l, id, since).sending.unwrap().from;
+    assert!(from(&mut l, "ancien") <= since);
+    assert_eq!(from(&mut l, "nouveau"), since + 7 * DAY);
+    assert!(give(&mut l, "ancien", "nouveau", 10, since).is_ok());
+    let early = give(&mut l, "nouveau", "ancien", 10, since + 7 * DAY - 1);
+    assert_eq!(early, Err(Refusal::TooSoon));
+    assert!(give(&mut l, "nouveau", "ancien", 10, since + 7 * DAY).is_ok());
+    // Un vieux compte effacé puis rouvert est un nouveau compte.
+    l.act("ancien", Action::Erase, since).unwrap();
+    open(&mut l, "ancien", since);
+    assert_eq!(from(&mut l, "ancien"), since + 7 * DAY);
 }
 
 #[test]
