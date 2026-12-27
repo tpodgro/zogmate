@@ -489,7 +489,6 @@ function noticeWay(kind) {
   if (s.soundServer === false && (kind === 'online' || kind === 'offline')) return 'off';
   return s.soundVoice && !UNSPOKEN.includes(kind) ? 'voice' : 'sound';
 }
-const someVoice = () => PHRASES.some((kind) => SOUNDS[kind] && noticeWay(kind) === 'voice');
 const soundBuffers = {};
 // Ce qui parle de moi (micro, son, canal, connexion) s'entend toujours.
 const MY_OWN = ['mute', 'unmute', 'deafen', 'undeafen', 'micblocked', 'micfreed', 'moved', 'connect', 'disconnect', 'lost', 'back', 'kicked'];

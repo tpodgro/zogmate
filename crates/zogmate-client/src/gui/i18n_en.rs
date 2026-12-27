@@ -1240,7 +1240,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Une personne exclue n'entre jamais, même avec le mot de passe", "An excluded person never enters, even with the password"),
     ("Une personne invitée entre toujours, quel que soit son rôle, sans mot de passe", "An invited person always enters, whatever their role, without a password"),
     ("Une phrase, affichée au survol du canal", "A sentence, shown when hovering the channel"),
-    ("Quelle voix", "Which voice"),
+    ("Quelle voix : {}", "Which voice: {}"),
     ("Débloquer la voix", "Unlock the voice"),
     ("Choisir", "Choose"),
     ("Choisie", "Chosen"),

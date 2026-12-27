@@ -417,41 +417,44 @@ impl App {
         let balance = self.sparks_balance();
         let ready = !self.sparks_busy();
         let (mut hear, mut choose, mut buy) = (None, None, None);
-        form::group(ui, tr("Quelle voix"), |ui| {
-            for v in voices::speaking(now.english) {
-                let owned = self.voice_owned(v.id);
-                let price = self.voice_price(v.id);
-                let hint = match (price, balance) {
-                    (Some(p), Some(b)) if b < p => {
-                        format!(
-                            "{}. {}",
-                            tf!("{} Sparks", p),
-                            tf!("Il t'en manque {}.", p - b)
-                        )
-                    }
-                    (Some(p), _) => tf!("{} Sparks", p),
-                    (None, _) => String::new(),
-                };
-                form::row(ui, v.name, &hint, 290.0, |ui| {
-                    if v.id == now.id {
-                        Btn::quiet(tr("Choisie")).small().enabled(false).show(ui);
-                    } else if owned {
-                        if Btn::plain(tr("Choisir")).small().show(ui) {
-                            choose = Some(v.id);
+        // Toujours là, repliée : les réglages dessous ne bougent pas quand on choisit « Voix ».
+        form::fold(ui, "voix", &tf!("Quelle voix : {}", now.name), |ui| {
+            form::group(ui, "", |ui| {
+                for v in voices::speaking(now.english) {
+                    let owned = self.voice_owned(v.id);
+                    let price = self.voice_price(v.id);
+                    let hint = match (price, balance) {
+                        (Some(p), Some(b)) if b < p => {
+                            format!(
+                                "{}. {}",
+                                tf!("{} Sparks", p),
+                                tf!("Il t'en manque {}.", p - b)
+                            )
                         }
-                    } else {
-                        let enough = price.zip(balance).is_some_and(|(p, b)| b >= p);
-                        let button = Btn::main(tr("Débloquer la voix")).small();
-                        if button.enabled(enough && ready).show(ui) {
-                            buy = Some(v.id);
+                        (Some(p), _) => tf!("{} Sparks", p),
+                        (None, _) => String::new(),
+                    };
+                    form::row(ui, v.name, &hint, 290.0, |ui| {
+                        if v.id == now.id {
+                            Btn::quiet(tr("Choisie")).small().enabled(false).show(ui);
+                        } else if owned {
+                            if Btn::plain(tr("Choisir")).small().show(ui) {
+                                choose = Some(v.id);
+                            }
+                        } else {
+                            let enough = price.zip(balance).is_some_and(|(p, b)| b >= p);
+                            let button = Btn::main(tr("Débloquer la voix")).small();
+                            if button.enabled(enough && ready).show(ui) {
+                                buy = Some(v.id);
+                            }
                         }
-                    }
-                    if Btn::plain(tr("Écouter")).small().show(ui) {
-                        hear = Some(v.id);
-                    }
-                });
-            }
-            self.ui_sparks_message(ui);
+                        if Btn::plain(tr("Écouter")).small().show(ui) {
+                            hear = Some(v.id);
+                        }
+                    });
+                }
+                self.ui_sparks_message(ui);
+            });
         });
         if let Some(id) = choose {
             self.settings.sound_speaker = id.into();
@@ -492,7 +495,7 @@ impl App {
                 }
             });
         });
-        if s.sounds && s.some_voice() {
+        if s.sounds {
             self.voices_list(ui, changed);
         }
         let s = &mut self.settings;

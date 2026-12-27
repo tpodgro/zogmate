@@ -1238,7 +1238,7 @@ const EN = new Map([
   ["Plus il y en a, plus c'est fluide et plus il faut de débit", "The higher, the smoother, and the more bandwidth it needs"],
   ["Thème", "Theme"],
   ["Activer les sons", "Enable sounds"],
-  ["Quelle voix", "Which voice"],
+  ["Quelle voix : {}", "Which voice: {}"],
   ["Choisir", "Choose"],
   ["Choisie", "Chosen"],
   ["À débloquer dans l'application", "Unlock it in the app"],

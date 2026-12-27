@@ -684,6 +684,7 @@ const NOTICES = [
   [tr('Mon micro et mon son'), [['mute', tr('Micro coupé')], ['unmute', tr('Micro ouvert')], ['deafen', tr('Son coupé')], ['undeafen', tr('Son remis')], ['micblocked', tr('Un modérateur bloque mon micro')], ['micfreed', tr('Un modérateur débloque mon micro')]]],
   [tr('Ma connexion'), [['connect', tr('Connexion')], ['disconnect', tr('Déconnexion')], ['moved', tr('Changement de canal')], ['lost', tr('Connexion perdue')], ['back', tr('Connexion rétablie')], ['kicked', tr('Expulsion')], ['error', tr('Erreur')]]],
 ];
+let voicesOpen = false; // la liste des voix, d'un affichage à l'autre
 const setNotices = (ways) => setPref('notices', { ...S.settings.notices, ...ways });
 async function hearNotice(kind) { await startAudio(); if (noticeWay(kind) === 'voice') await loadVoice(); beep(kind, true); }
 // Mon apparence : s'applique aussitôt, et part une fois le choix posé.
@@ -975,9 +976,13 @@ const PREF_PAGES = {
     const kinds = NOTICES.flatMap(([, list]) => list.map(([kind]) => kind)), on = kinds.filter((kind) => noticeWay(kind) !== 'off');
     const common = on.length && on.every((kind) => noticeWay(kind) === noticeWay(on[0])) ? noticeWay(on[0]) : '';
     if (s.sounds) deskPick(g, tr('Tout annoncer par'), tr('Celles que tu as coupées le restent'), [['voice', tr('Voix')], ['sound', tr('Son')]], common, (way) => { setNotices(Object.fromEntries(kinds.map((kind) => [kind, on.includes(kind) ? way : 'off']))); drawDesk(true); });
-    if (s.sounds && someVoice()) {
-      // On les écoute toutes, on choisit parmi les siennes.
-      const list = deskGroup(box, tr('Quelle voix')), now = announcer();
+    if (s.sounds) {
+      // On les écoute toutes, on choisit parmi les siennes. Toujours là, repliée : les
+      // réglages dessous ne bougent pas quand on choisit « Voix ».
+      const now = announcer(), fold = el('details', 'voices'), list = deskGroup(fold);
+      fold.prepend(el('summary', '', tr`Quelle voix : ${VOICES.find(([id]) => id === now)[1]}`));
+      fold.open = voicesOpen; fold.ontoggle = () => { voicesOpen = fold.open; };
+      box.append(fold);
       const hear = async (id) => { await startAudio(); await loadVoice(id); speaking = 0; announce('join', id); };
       for (const [id, name] of VOICES) {
         const mine = mayVoice(id), set = el('div', 'row');

@@ -848,6 +848,7 @@ input.switch::before { background: var(--dim); clip-path: var(--ember); } input.
 input.switch:checked { background: color-mix(in srgb, var(--chat), #ff502b 38%); } input.switch:checked::before { background: #ff502b; clip-path: var(--flame); } input.switch:checked::after { clip-path: var(--heart); }
 input.switch:checked::before, input.switch:checked::after { transform: translateX(22px); }
 input.switch:disabled { opacity: .5; } input.switch:disabled { cursor: default; } input.switch:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.voices summary { cursor: pointer; font-weight: 600; padding: 10px 0; }
 .segments { display: flex; flex: none; gap: 2px; padding: 4px; border-radius: 99px; background: var(--field); }
 .segments button { min-height: 36px; padding: 0 15px; font-size: 14px; background: transparent; color: var(--text); } .segments button:hover { color: var(--strong); } .segments button.on { background: var(--strongest); color: var(--strong); }
 .desk-note { line-height: 1.4; } .desk-foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 40px; background: var(--panel); } .desk-foot[hidden] { display: none; }
