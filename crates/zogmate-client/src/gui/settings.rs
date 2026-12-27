@@ -179,6 +179,8 @@ pub struct Settings {
     pub notices: BTreeMap<String, Notice>,
     /// Les bruitages des jeux : crayon, cartes, jetons.
     pub game_sounds: bool,
+    /// Leur volume, par-dessus celui des sons. Gardé quand on les coupe.
+    pub game_volume: f32,
     pub sound_presence: bool,
     /// Entendre aussi qui se connecte au serveur ou le quitte, dans les autres
     /// canaux.
@@ -365,6 +367,7 @@ impl Default for Settings {
             theme: "zogmate".into(),
             sounds: true,
             game_sounds: true,
+            game_volume: 1.0,
             sound_volume: 0.8,
             notices: BTreeMap::new(),
             sound_presence: true,
@@ -445,6 +448,34 @@ pub enum Voicing {
 }
 
 impl Settings {
+    /// Ce qu'on entend des bruitages des jeux, de 0 à 1.
+    pub fn game_loudness(&self) -> f32 {
+        if self.game_sounds {
+            self.game_volume.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// Règle les bruitages des jeux. À zéro, ils sont coupés, et le volume d'avant
+    /// attend qu'on les remette.
+    pub fn set_game_loudness(&mut self, volume: f32) {
+        self.game_sounds = volume > 0.0;
+        if self.game_sounds {
+            self.game_volume = volume.min(1.0);
+        }
+    }
+
+    /// Coupe les bruitages des jeux, ou les remet assez fort pour qu'on les entende.
+    pub fn toggle_game_sounds(&mut self) {
+        let muted = self.game_loudness() <= 0.0;
+        self.set_game_loudness(if muted {
+            self.game_volume.max(0.2)
+        } else {
+            0.0
+        });
+    }
+
     /// Zogmate choisit la force contre le bruit.
     pub fn denoise_auto(&self) -> bool {
         self.denoise_auto.unwrap_or(self.denoise_level == 100)
@@ -988,6 +1019,21 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_muted_game_comes_back_at_its_volume() {
+        let mut s = Settings::default();
+        s.set_game_loudness(0.4);
+        s.toggle_game_sounds();
+        assert_eq!(s.game_loudness(), 0.0);
+        s.toggle_game_sounds();
+        assert_eq!(s.game_loudness(), 0.4);
+        // Glissé jusqu'à zéro, on ne le remet pas inaudible.
+        s.set_game_loudness(0.01);
+        s.set_game_loudness(0.0);
+        s.toggle_game_sounds();
+        assert_eq!(s.game_loudness(), 0.2);
+    }
 
     #[test]
     fn a_new_calibration_is_offered_once() {

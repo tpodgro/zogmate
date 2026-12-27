@@ -183,7 +183,7 @@ impl App {
             let s = &self.settings;
             self.controls
                 .set_quiet(s.quiet_deaf, s.quiet_live, s.quiet_full, s.presence_kept);
-            self.controls.set_effects(s.game_sounds);
+            self.controls.set_effects(s.game_loudness());
             self.controls.set_sfx_device(s.output_device.clone());
             self.controls.set_mode(self.settings.mode);
             self.controls
@@ -518,6 +518,10 @@ impl App {
                         let label = tr("Bruitages des jeux");
                         let hint = tr("Le crayon, les cartes, les jetons, pendant la partie");
                         changed.any |= form::toggle(ui, &mut s.game_sounds, label, hint);
+                        ui.add_enabled_ui(s.game_sounds, |ui| {
+                            let slider = profile::percent(&mut s.game_volume, 1.0);
+                            changed.any |= form::slide(ui, tr("Volume des bruitages"), "", slider);
+                        });
                     }
                     for (sound, label) in sounds {
                         let mut way = s.notice(sound);

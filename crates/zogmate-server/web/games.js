@@ -165,7 +165,7 @@ function onTable(table, felt = null) {
     if (p.turn !== null && p.turn === table.me && old !== p.turn) call = 'gameturn';
   } else if (now === 'Over' && (then === 'Draw' || then === 'Poker')) call = 'gameover';
   let cues = before && before.id === table.id ? heardBetween(before, feltBefore, table, felt) : [];
-  if (call && !(effectFor(call) && cues.length)) { beep(call); cues = cues.filter((c) => !['a_toi', 'victoire', 'fin'].includes(c)); }
+  if (call && !(effectFor(call) && cues.length)) { gameCall(call); cues = cues.filter((c) => !['a_toi', 'victoire', 'fin'].includes(c)); }
   gameEffect(...cues);
   renderGame();
 }
@@ -259,10 +259,29 @@ function renderStrip() {
   }
   if (hosting() || managesChannel(t.channel)) tool('close', tr('Fermer la partie'), () => askGame(tr('Fermer la partie pour tout le monde ?'), 'Close'));
   if (kind === 'Poker') { tool('info', tr('Règles de la partie'), pokerRules); tool('recent', tr('Historique des mains'), () => { G.history = !G.history; renderHands(); }); }
-  const heard = S.settings.gameSounds !== false;
-  tool(heard ? 'volume' : 'volumeOff', heard ? tr('Couper les bruitages du jeu') : tr('Remettre les bruitages du jeu'), () => { setPref('gameSounds', !heard); renderStrip(); });
+  tool(gameVolume() > 0 ? 'volume' : 'volumeOff', tr('Son du jeu'), (e) => openMenu(e, (m) => m.node(gameVolumeRow())));
   tool('minimize', tr('Revoir le lobby, la partie continue'), hideGame);
   tickGame();
+}
+// Le son du jeu : l'icône le coupe ou le remet, le curseur règle son volume.
+function gameVolumeRow() {
+  const row = el('div', 'slider'), mute = el('button', 'ghost sq'), vol = el('input'), shown = el('span', 'muted small');
+  const draw = () => {
+    const now = gameVolume(), tip = now > 0 ? tr('Couper le son du jeu') : tr('Remettre le son du jeu');
+    vol.value = now; shown.textContent = now + ' %';
+    setIcon(mute, now > 0 ? 'volume' : 'volumeOff', 18);
+    mute.classList.toggle('off', now === 0); mute.title = tip; mute.setAttribute('aria-label', tip);
+    renderStrip();
+  };
+  mute.type = 'button'; vol.type = 'range'; vol.min = 0; vol.max = 100;
+  vol.title = tr('Volume du jeu, pour toi seulement'); vol.setAttribute('aria-label', tr('Volume du jeu, pour toi seulement'));
+  vol.oninput = () => { setGameVolume(+vol.value); draw(); };
+  // Réglé : on fait entendre ce que ça donne.
+  vol.onchange = () => gameEffect('rejoint');
+  mute.onclick = (e) => { e.stopPropagation(); setGameVolume(gameVolume() > 0 ? 0 : Math.max(20, S.settings.gameVolume ?? 100)); draw(); gameEffect('rejoint'); };
+  draw();
+  row.append(mute, vol, shown);
+  return row;
 }
 // Ce qui suit l'horloge, entre deux nouvelles du serveur.
 function tickGame() {

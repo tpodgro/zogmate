@@ -52,11 +52,19 @@ function renderEffect(kind, name, rate) {
   const gain = EFFECT_PEAK * force / peak;
   return out.map((v) => v * gain);
 }
-const effectsHeard = () => !!audio && S.settings.sounds && S.settings.gameSounds !== false && !hushed();
+// Leur volume, en pour cent, par-dessus celui des sons. Coupés, il attend qu'on les remette.
+const gameVolume = () => (S.settings.gameSounds === false ? 0 : S.settings.gameVolume ?? 100);
+function setGameVolume(volume) {
+  setPref('gameSounds', volume > 0);
+  if (volume > 0) setPref('gameVolume', volume);
+}
+const effectsHeard = () => !!audio && S.settings.sounds && gameVolume() > 0 && !hushed();
 // Des bruitages l'un après l'autre, chacun un peu avant la fin du précédent.
 function playEffects(kind, names) {
   if (!effectsHeard()) return;
   let at = audio.currentTime;
+  const loud = audio.createGain();
+  loud.gain.value = gameVolume() / 100; loud.connect(exit);
   for (const name of names) {
     const { couches } = GAME_STYLES[kind].sons[name], key = `${kind} ${name}`;
     if (!effectBuffers[key]) {
@@ -65,7 +73,7 @@ function playEffects(kind, names) {
       effectBuffers[key].copyToChannel(data, 0);
     }
     const src = audio.createBufferSource();
-    src.buffer = effectBuffers[key]; src.connect(exit); src.start(at);
+    src.buffer = effectBuffers[key]; src.connect(loud); src.start(at);
     at += Math.min(0.6 * Math.max(...couches.map((l) => l[3] + l[4])), 420) / 1000;
   }
 }
@@ -74,7 +82,10 @@ const gameEffect = (...names) => { if (G.table && G.shown) playEffects(kindOf(G.
 // Le bruitage du jeu remplace-t-il cette notification ? Une voix qui l'annonce passe
 // devant lui, et une notification coupée le reste.
 const effectFor = (notice) => !!G.table && G.shown && effectsHeard() && noticeWay(notice) === 'sound';
-function gameNews(notice, effect) { if (effectFor(notice)) gameEffect(effect); else beep(notice); }
+function gameNews(notice, effect) { if (effectFor(notice)) gameEffect(effect); else gameCall(notice); }
+// Une notification de la partie. Qui a coupé le jeu et l'a sous les yeux n'en entend
+// plus rien ; dans une autre fenêtre, elle le prévient encore.
+function gameCall(notice) { if (gameVolume() > 0 || !G.shown || document.hidden || !document.hasFocus()) beep(notice); }
 
 // --- Ce qui vient de se passer à la table ------------------------------------------------------------
 // Les dernières secondes s'entendent.

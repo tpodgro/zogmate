@@ -994,7 +994,8 @@ const PREF_PAGES = {
     }
     for (const [title, list] of s.sounds ? NOTICES : []) {
       const w = deskGroup(box, title);
-      if (title === tr('Jeux')) deskToggle(w, tr('Bruitages des jeux'), tr('Le crayon, les cartes, les jetons, pendant la partie'), s.gameSounds !== false, (on) => setPref('gameSounds', on));
+      if (title === tr('Jeux')) deskToggle(w, tr('Bruitages des jeux'), tr('Le crayon, les cartes, les jetons, pendant la partie'), s.gameSounds !== false, (on) => { setPref('gameSounds', on); drawDesk(true); });
+      if (title === tr('Jeux') && s.gameSounds !== false) deskSlide(w, tr('Volume des bruitages'), '', s.gameVolume ?? 100, [0, 100], ' %', (v) => setPref('gameVolume', v));
       for (const [kind, name] of list) {
         const row = deskPick(w, name, '', [['voice', tr('Voix')], ['sound', tr('Son')], ['off', tr('Rien')]], noticeWay(kind), (way) => {
           setNotices({ [kind]: way });

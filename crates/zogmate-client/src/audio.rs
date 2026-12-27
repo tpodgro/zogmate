@@ -224,7 +224,8 @@ pub struct Controls {
     sfx: Mutex<Vec<(Arc<[f32]>, usize)>>,
     sfx_bank: crate::sounds::SoundBank,
     /// Les bruitages des jeux : voulus ou non, et ceux déjà calculés.
-    effects_on: AtomicBool,
+    /// Volume des bruitages des jeux, par-dessus celui des sons. À zéro, coupés.
+    effects_volume_bits: AtomicU32,
     effects: Mutex<Effects>,
     /// Voix qui dit les notifications, s'il y en a une.
     sfx_voice: Mutex<Option<crate::announcer::Announcer>>,
@@ -306,7 +307,7 @@ impl Controls {
             stop: AtomicBool::new(false),
             sfx: Mutex::new(Vec::new()),
             sfx_bank: crate::sounds::SoundBank::default(),
-            effects_on: AtomicBool::new(true),
+            effects_volume_bits: AtomicU32::new(1.0_f32.to_bits()),
             effects: Mutex::default(),
             sfx_voice: Mutex::new(None),
             sfx_ways: Mutex::new([Notice::default(); Sound::ALL.len()]),
@@ -464,12 +465,21 @@ impl Controls {
             q.push((data, 0));
         }
     }
-    pub fn set_effects(&self, on: bool) {
-        self.effects_on.store(on, Ordering::Relaxed);
+    /// Volume des bruitages des jeux, de 0 (coupés) à 1.
+    pub fn set_effects(&self, volume: f32) {
+        let bits = volume.clamp(0.0, 1.0).to_bits();
+        self.effects_volume_bits.store(bits, Ordering::Relaxed);
+    }
+    fn effects_volume(&self) -> f32 {
+        f32::from_bits(self.effects_volume_bits.load(Ordering::Relaxed))
+    }
+    /// Les bruitages des jeux sont-ils coupés ?
+    pub fn effects_muted(&self) -> bool {
+        self.effects_volume() <= 0.0
     }
     /// Entend-on les bruitages des jeux en ce moment ?
     pub fn effects_heard(&self) -> bool {
-        self.effects_on.load(Ordering::Relaxed) && !self.hushed()
+        !self.effects_muted() && !self.hushed()
     }
     /// Des bruitages de ce jeu, par leurs noms dans `styles.json`, l'un après l'autre.
     pub fn play_effects(&self, kind: Kind, names: &[&'static str]) {
@@ -486,7 +496,12 @@ impl Controls {
             all.entry(key).or_insert_with(made).clone()
         });
         if let Some(data) = data {
-            self.play_data(data);
+            let volume = self.effects_volume();
+            self.play_data(if volume < 1.0 {
+                data.iter().map(|v| v * volume).collect()
+            } else {
+                data
+            });
         }
     }
     /// Plus de partie : ses bruitages rendent leur mémoire.
@@ -2054,13 +2069,21 @@ mod tests {
         c.play_effects(Kind::Poker, &["suit"]);
         c.play_effects(Kind::Poker, &[]);
         assert_eq!(count(), 1);
-        c.set_effects(false);
+        let loudest = |i: usize| {
+            let q = c.sfx.lock().unwrap();
+            q[i].0.iter().fold(0.0_f32, |m, v| m.max(v.abs()))
+        };
+        c.set_effects(0.5);
         c.play_effects(Kind::Poker, &["suit"]);
-        c.set_effects(true);
+        assert!((loudest(1) - loudest(0) / 2.0).abs() < 1e-4);
+        c.set_effects(0.0);
+        assert!(c.effects_muted());
+        c.play_effects(Kind::Poker, &["suit"]);
+        c.set_effects(1.0);
         c.set_quiet(true, true, true, true);
         c.deafened.store(true, Ordering::Relaxed);
         c.play_effects(Kind::Poker, &["suit"]);
-        assert_eq!(count(), 1);
+        assert_eq!(count(), 2);
     }
 
     #[test]

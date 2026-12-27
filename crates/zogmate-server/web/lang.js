@@ -1886,8 +1886,11 @@ const EN = new Map([
   ["Les spectateurs de {} t'entendent aussi.", "{}'s viewers can hear you too."],
   ["Bruitages des jeux", "Game sound effects"],
   ["Le crayon, les cartes, les jetons, pendant la partie", "Pencil, cards and chips, while you play"],
-  ["Couper les bruitages du jeu", "Turn the game's sound effects off"],
-  ["Remettre les bruitages du jeu", "Turn the game's sound effects back on"],
+  ["Volume des bruitages", "Sound effects volume"],
+  ["Son du jeu", "Game sound"],
+  ["Couper le son du jeu", "Mute the game"],
+  ["Remettre le son du jeu", "Unmute the game"],
+  ["Volume du jeu, pour toi seulement", "Game volume, for you only"],
 ]);
 // Messages du serveur dont une partie change.
 const EN_DYN = [

@@ -6,8 +6,8 @@ use super::form::{self, Btn};
 use super::i18n::tr;
 use super::theme::{self, pal};
 use super::{
-    App, ServerView, blaze, cash, cues, emoji, hands, icons, lobby, look, motion, poker, sketch,
-    sparks,
+    App, ServerView, blaze, cash, cues, emoji, hands, icons, lobby, look, motion, poker, profile,
+    sketch, sparks,
 };
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, pos2, vec2};
 use std::collections::HashMap;
@@ -431,6 +431,14 @@ impl App {
         if self.effect_for(sound) {
             self.effects(&[effect]);
         } else {
+            self.call(sound);
+        }
+    }
+
+    /// Une notification de la partie. Qui a coupé le jeu et l'a sous les yeux n'en
+    /// entend plus rien ; dans une autre fenêtre, elle le prévient encore.
+    fn call(&self, sound: Sound) {
+        if !(self.controls.effects_muted() && self.focused && self.at_table()) {
             self.controls.play(sound);
         }
     }
@@ -518,7 +526,7 @@ impl App {
         if let Some(sound) = call
             && !(self.effect_for(sound) && !cues.is_empty())
         {
-            self.controls.play(sound);
+            self.call(sound);
             cues.retain(|c| !matches!(*c, "a_toi" | "victoire" | "fin"));
         }
         self.effects(&cues);
@@ -687,17 +695,15 @@ impl App {
         if icons::button_with(&mut row, icons::MINIMIZE, tip, 40.0, None, false).clicked() {
             self.play.shown = false;
         }
-        let on = self.settings.game_sounds;
-        let (glyph, tip) = if on {
-            (icons::VOLUME, tr("Couper les bruitages du jeu"))
+        let glyph = if self.controls.effects_muted() {
+            icons::VOLUME_OFF
         } else {
-            (icons::VOLUME_OFF, tr("Remettre les bruitages du jeu"))
+            icons::VOLUME
         };
-        if icons::button_with(&mut row, glyph, tip, 40.0, None, false).clicked() {
-            self.settings.game_sounds = !on;
-            self.controls.set_effects(!on);
-            self.settings.save();
-        }
+        let r = icons::button_with(&mut row, glyph, tr("Son du jeu"), 40.0, None, false);
+        egui::Popup::menu(&r)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| self.ui_loudness(ui));
         if host || mine {
             tools += 1.0;
             let r = icons::button_with(
@@ -812,6 +818,45 @@ impl App {
 
     fn view_manages(&self, channel: zogmate_proto::ChannelId) -> bool {
         self.play.manages == Some(channel)
+    }
+
+    /// Le son du jeu : l'icône le coupe ou le remet, le curseur règle son volume.
+    fn ui_loudness(&mut self, ui: &mut egui::Ui) {
+        let p = pal();
+        let mut volume = self.settings.game_loudness();
+        ui.horizontal(|ui| {
+            let (glyph, tip, ink) = if volume > 0.0 {
+                (icons::VOLUME, tr("Couper le son du jeu"), p.text)
+            } else {
+                (icons::VOLUME_OFF, tr("Remettre le son du jeu"), p.red)
+            };
+            let toggled = icons::button_with(ui, glyph, tip, 36.0, Some(ink), false).clicked();
+            if toggled {
+                self.settings.toggle_game_sounds();
+                volume = self.settings.game_loudness();
+            }
+            ui.spacing_mut().slider_width = 150.0;
+            ui.visuals_mut().widgets.inactive.bg_fill = theme::mix(p.hover, p.strong, 0.12);
+            let r = ui
+                .add(profile::percent(&mut volume, 1.0).show_value(false))
+                .on_hover_text(tr("Volume du jeu, pour toi seulement"));
+            let shown = egui::RichText::new(format!("{:.0} %", volume * 100.0));
+            ui.add_sized(
+                [44.0, 20.0],
+                egui::Label::new(shown.color(p.dim).size(13.0)),
+            );
+            if r.changed() {
+                self.settings.set_game_loudness(volume);
+            }
+            if toggled || r.changed() {
+                self.controls.set_effects(volume);
+            }
+            // Réglé : on enregistre, et on fait entendre ce que ça donne.
+            if toggled || r.drag_stopped() || r.changed() && !r.dragged() {
+                self.settings.save();
+                self.effects(&["rejoint"]);
+            }
+        });
     }
 
     /// Un second clic, sur une petite bulle, pour ce qui ne se rattrape pas.
