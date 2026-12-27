@@ -48,9 +48,8 @@ pour compter tes Sparks (voir plus bas) et faire ce que tu lui demandes :
   envoyée aux serveurs où tu es connecté, et leurs membres la voient. Le
   serveur demande à Twitch si les chaînes de ses membres connectés sont en
   direct ; Twitch voit l'adresse IP du serveur, pas la tienne. Quand tu
-  regardes un stream dans Zogmate, c'est le lecteur de Twitch qui s'ouvre :
-  Twitch voit alors ton adresse IP et peut déposer ses cookies, comme sur son
-  site. Rien n'est chargé tant que tu n'ouvres pas de stream.
+  regardes un stream, c'est le site de Twitch qui s'ouvre dans ton navigateur :
+  Zogmate n'en charge rien.
 - **Code ami** : c'est ton pseudo et le début de ton identité. Tant que les
   appels directs sont activés, l'application dépose dans la même table de
   hachage une carte signée : ton identité, ton pseudo et de quoi t'écrire,

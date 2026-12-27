@@ -185,9 +185,8 @@ complémentaires* puis *Exécuter quand même*.
   Capture…) et dans le navigateur. Sur un téléphone, passe de la caméra selfie à
   celle du dos sans couper le partage.
 - **Streams Twitch** : donne ta chaîne dans ton profil. Quand tu es en direct,
-  « TWITCH » apparaît à côté de ton pseudo et les autres regardent ton stream dans
-  Zogmate, un ou plusieurs à la fois, avec les partages d'écran. C'est le lecteur
-  officiel de Twitch, muet au départ : le serveur ne transporte pas la vidéo.
+  « TWITCH » apparaît à côté de ton pseudo et un clic dessus ouvre ton stream dans
+  le navigateur.
 
 </details>
 
@@ -869,12 +868,9 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   l'application. Une version plus ancienne que la 0.20 montre une webcam
   séparée sous l'écran, dans la même image. Une caméra virtuelle (OBS, Logi
   Capture) doit avoir été démarrée au moins une fois dans son logiciel.
-- Twitch : le lecteur s'affiche dans l'application Windows (il demande WebView2,
-  présent d'origine sous Windows 11) et sur le site ; ailleurs, le stream s'ouvre
-  dans le navigateur. Il s'efface quand un menu passe devant, car Twitch ne veut
-  pas que son lecteur soit recouvert. Un début ou une fin de direct se voit
-  avec quelques minutes de retard. `twitch_lookup = false` dans la configuration
-  du serveur coupe cette vérification.
+- Twitch : un début ou une fin de direct se voit avec quelques minutes de retard.
+  `twitch_lookup = false` dans la configuration du serveur coupe cette
+  vérification.
 - Linux : capture d'écran sous X11 uniquement. macOS : pas de partage d'écran.
 
 ## Feuille de route

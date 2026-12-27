@@ -222,6 +222,7 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     report::start_log();
+    twitch::forget_player();
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(WINDOW_TITLE)
@@ -2787,7 +2788,6 @@ impl eframe::App for App {
         blaze::focus(ctx);
         theme::hand(ctx);
         motion::openings(ctx);
-        self.twitch_tick();
         self.lobby.sweep();
         self.memory_tick(ctx);
     }
@@ -4272,7 +4272,7 @@ impl App {
             Action::WriteTo(identity) => self.write_to(&identity),
             Action::Send(msg) => self.send(msg),
             Action::Watch(id) => self.tune(id, false),
-            Action::WatchTwitch(id) => self.tune(id | twitch::TWITCH, false),
+            Action::WatchTwitch(id) => self.open_twitch(id),
             Action::WatchBeside(tile) => self.tune(tile, true),
             Action::Kick(id) => {
                 self.dialog = Dialog::Kick {

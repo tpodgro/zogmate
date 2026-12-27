@@ -883,13 +883,13 @@ function onControl(m) {
     case 'Twitch':
       if (!S.twitch) S.twitch = new Map();
       for (const l of v) { if (l.channel) S.twitch.set(l.identity, l.channel); else S.twitch.delete(l.identity); }
-      twitchChanged(); break;
+      facesChanged(); break;
     case 'TwitchLive': {
       const first = !S.twitch, before = S.live;
       if (first) S.twitch = new Map();
       S.live = new Set(v);
       if (!first) for (const c of S.clients.values()) if (c.id !== S.me && c.channel === myChannel() && onTwitch(c) && !before.has(twitchOf(c.identity))) { sys(here(), tr`${c.nickname} est en direct sur Twitch : clique sur « TWITCH » à côté de son nom pour regarder`); beep('live'); alertOf('live', c.id, tr`${c.nickname} est en direct sur Twitch`, { go: () => { const u = S.clients.get(c.id); if (u) watchTwitch(u); } }); }
-      twitchChanged(); break;
+      facesChanged(); break;
     }
     case 'CustomRoles': S.customRoles = v; renderAll(); break;
     case 'RoleKeys': for (const [id, key] of v) S.roleKeys.set(id, key); renderAll(); break;
@@ -1469,7 +1469,7 @@ function userRow(u, c, current) {
   }
   if (onTwitch(u)) {
     const live = el('button', 'badge-live twitch', 'TWITCH');
-    live.title = tr('En direct sur Twitch : clique pour regarder');
+    live.title = tr('En direct sur Twitch : clique pour regarder dans un autre onglet');
     live.onclick = (ev) => { ev.stopPropagation(); watchTwitch(u); };
     state.append(live);
   }
@@ -5584,8 +5584,6 @@ function tellActive() {
   send('Active');
 }
 for (const ev of ['pointermove', 'pointerdown', 'keydown', 'wheel']) addEventListener(ev, tellActive, { capture: true, passive: true });
-// Regarder un stream Twitch, c'est être là, même sans toucher à rien.
-setInterval(() => { if (twitchPlayers.size) tellActive(); }, 50000);
 for (const id of ['ptt-hint', 'ptt-touch']) {
   $(id).onpointerdown = () => setPtt(true);
   $(id).oncontextmenu = (e) => e.preventDefault();
@@ -6195,11 +6193,9 @@ $('viewer-volume').oninput = (ev) => {
 };
 
 // --- Streams Twitch -----------------------------------------------------------------------
-// Le lecteur officiel, dans sa propre fenêtre flottante. Rien ne doit le
-// recouvrir : la barre est au-dessus de l'image, jamais dessus.
+// Le stream s'ouvre dans un autre onglet.
 const twitchOf = (identity) => (S.twitch && S.twitch.get(identity)) || '';
 const onTwitch = (u) => S.live.has(twitchOf(u.identity));
-const twitchPlayers = new Map(); // chaîne -> tuile
 // Le nom d'une chaîne, seul ou dans une adresse. Même règle que `twitch_channel`.
 function twitchChannel(text) {
   const name = text.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^(www|m)\./, '').replace(/^twitch\.tv\//, '').split(/[/?#]/)[0].replace(/^@/, '');
@@ -6209,68 +6205,10 @@ function sendTwitch() {
   const me = S.clients.get(S.me), mine = store.get('twitch', null);
   if (S.twitch && me && mine != null && twitchOf(me.identity) !== mine) send({ SetTwitch: mine });
 }
-function twitchChanged() {
-  // Une chaîne retirée, ou une personne partie, ferme son lecteur.
-  for (const [channel, tile] of twitchPlayers) if (twitchOf(tile.identity) !== channel) closeTwitch(channel);
-  facesChanged();
-}
 function watchTwitch(u) {
-  const channel = twitchOf(u.identity), box = $('twitch');
-  if (!twitchChannel(channel)) return;
-  // Au téléphone, une seule image tient en haut de l'écran.
-  if (phone()) { if (S.watching) closeViewer(); for (const c of [...twitchPlayers.keys()]) if (c !== channel) closeTwitch(c); }
-  if (!twitchPlayers.has(channel)) {
-    const node = el('div', 'twitch-tile'), bar = el('div', 'twitch-name'), frame = el('iframe'), close = el('button', 'ghost');
-    setIcon(close, 'close', 15); close.title = tr('Ne plus regarder ce stream'); close.onclick = () => closeTwitch(channel);
-    bar.append(icon('live', 15), el('span', 'clip grow', u.nickname), close);
-    frame.allow = 'autoplay; fullscreen; encrypted-media; picture-in-picture'; frame.allowFullscreen = true; frame.title = tr`Stream Twitch de ${u.nickname}`;
-    // Sans le son au départ : le vocal du streamer s'y entend souvent en retard.
-    frame.src = `https://player.twitch.tv/?channel=${channel}&parent=${location.hostname}&autoplay=true&muted=true`;
-    node.append(bar, frame);
-    $('twitch-tiles').append(node);
-    twitchPlayers.set(channel, { node, identity: u.identity });
-  }
-  box.hidden = false;
-  placeTwitch();
+  const channel = twitchChannel(twitchOf(u.identity));
+  if (channel) window.open(`https://www.twitch.tv/${channel}`, '_blank', 'noopener,noreferrer');
 }
-function closeTwitch(channel) {
-  const tile = twitchPlayers.get(channel);
-  if (!tile) return;
-  tile.node.remove();
-  twitchPlayers.delete(channel);
-  $('twitch').hidden = !twitchPlayers.size;
-  placeTwitch();
-}
-let twitchRect = store.get('twitchRect', null);
-function placeTwitch() {
-  const box = $('twitch'), n = twitchPlayers.size;
-  $('twitch-tiles').style.gridTemplateColumns = `repeat(${Math.ceil(Math.sqrt(n || 1))}, minmax(0, 1fr))`;
-  if (box.hidden) return;
-  if (phone()) { box.style.cssText = ''; return; }
-  const wide = Math.min(640, innerWidth * 0.5), r = twitchRect || { w: wide, h: wide * 0.5625 + 66, x: innerWidth - wide - 24, y: 90 };
-  const w = Math.max(300, Math.min(r.w, innerWidth - 8)), h = Math.max(230, Math.min(r.h, innerHeight - 8));
-  Object.assign(box.style, { width: w + 'px', height: h + 'px', left: Math.max(4, Math.min(r.x, innerWidth - w - 4)) + 'px', top: Math.max(4, Math.min(r.y, innerHeight - h - 4)) + 'px' });
-}
-for (const [handle, move] of [['twitch-bar', (f, dx, dy) => ({ x: f.x + dx, y: f.y + dy })], ['twitch-grip', (f, dx, dy) => ({ w: f.w + dx, h: f.h + dy })]]) {
-  $(handle).addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || e.target.closest('button') || phone()) return;
-    e.preventDefault();
-    const box = $('twitch'), from = { x: box.offsetLeft, y: box.offsetTop, w: box.offsetWidth, h: box.offsetHeight };
-    e.currentTarget.setPointerCapture(e.pointerId);
-    // Le lecteur garderait la souris pour lui en passant dessus.
-    box.classList.add('moving');
-    $(handle).onpointermove = (m) => { twitchRect = { ...from, ...move(from, m.clientX - e.clientX, m.clientY - e.clientY) }; placeTwitch(); };
-    $(handle).onpointerup = $(handle).onpointercancel = () => {
-      $(handle).onpointermove = $(handle).onpointerup = $(handle).onpointercancel = null;
-      box.classList.remove('moving');
-      twitchRect = { x: box.offsetLeft, y: box.offsetTop, w: box.offsetWidth, h: box.offsetHeight };
-      store.set('twitchRect', twitchRect);
-    };
-  });
-}
-addEventListener('resize', placeTwitch);
-setIcon($('twitch-close'), 'close');
-$('twitch-close').onclick = () => { for (const c of [...twitchPlayers.keys()]) closeTwitch(c); };
 
 // --- Partage d'écran (visionnage) ----------------------------------------------------------
 // Chaque personne qui partage est une chaîne. On en regarde jusqu'à quatre à la
@@ -6332,7 +6270,6 @@ function setWall(ids, chosen) {
 }
 // Regarde cette personne, à la place de l'image choisie ou à côté des autres.
 function watch(id, beside = false) {
-  if (phone()) $('twitch-close').click();
   missed = [];
   if (S.wall.includes(id)) { if (mini) minimize(false); choose(id); return; }
   const wall = [...S.wall];
@@ -6351,7 +6288,6 @@ function choose(id) {
 // `count` images à la fois : les premières chaînes libres complètent, et celle
 // qu'on a choisie reste toujours.
 function divide(count) {
-  if (phone()) $('twitch-close').click();
   missed = [];
   const wall = [...S.wall];
   while (wall.length > count) wall.splice(wall.findLastIndex((id) => id !== S.watching), 1);
