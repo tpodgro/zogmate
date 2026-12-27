@@ -123,7 +123,9 @@ complémentaires* puis *Exécuter quand même*.
 - **Chuchoter** : une à trois touches ensemble par personne, pour autant de personnes
   que tu veux (clic droit, « Touche pour chuchoter… », ou Réglages, « Raccourcis »).
   Tant que tu les tiens, seule cette personne t'entend, même dans un autre canal. Une
-  autre touche répond à la dernière personne qui t'a chuchoté.
+  autre touche répond à la dernière personne qui t'a chuchoté. Pendant ce temps, vos
+  deux pseudos passent à l'orange. Un son annonce un chuchotement juste avant la voix,
+  même en jeu ; il se coupe dans Réglages, « Sons et alertes ».
 - **Écoute ouverte** : un canal marqué « Écoute ouverte » s'écoute depuis un
   autre canal, sans le rejoindre ni y être entendu (pratique pendant un stream).
 - **Reconnexion** : si le serveur redémarre ou si la connexion tombe,

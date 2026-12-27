@@ -32,6 +32,8 @@ pub struct Tree<'a> {
     pub friends: &'a HashSet<String>,
     /// Qui me chuchote en ce moment.
     whisperers: HashSet<ClientId>,
+    /// Ceux qui se chuchotent, moi compris.
+    aside: HashSet<ClientId>,
     /// Ceux qui viennent de partir, le temps que leur flamme s'éteigne.
     gone: Vec<Gone>,
     /// La place du fond du canal lu, dessiné sous toutes les lignes.
@@ -59,6 +61,7 @@ impl<'a> Tree<'a> {
             controls,
             friends,
             whisperers: controls.whisperers(),
+            aside: controls.aside(v.me),
             gone: fading(ui.ctx()),
             back: ui.painter().add(egui::Shape::Noop),
         }
@@ -577,6 +580,12 @@ impl<'a> Tree<'a> {
         }
         let y = row.center().y;
         let center = egui::pos2(row.left() + 18.0, y);
+        // Un chuchotement en cours : la ligne des deux personnes se teinte.
+        let aside = self.aside.contains(&c.id);
+        if aside {
+            let fill = theme::mix(p.panel, theme::ORANGE, 0.2).gamma_multiply(fade);
+            ui.painter().rect_filled(row, 12.0, fill);
+        }
         let painter = ui.painter();
         let level = if talking {
             super::lobby::level(self.controls, c.id, is_me)
@@ -698,8 +707,12 @@ impl<'a> Tree<'a> {
             super::flame::embers(painter, place, (5, 4), t, level, p.hover);
             right -= 28.0;
         }
-        let ink = if talking { p.strong } else { p.text };
-        let font = if is_me {
+        let ink = match (aside, talking) {
+            (true, _) => p.accent,
+            (_, true) => p.strong,
+            _ => p.text,
+        };
+        let font = if is_me || aside {
             bold(14.0)
         } else {
             FontId::proportional(14.0)

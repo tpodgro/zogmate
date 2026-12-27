@@ -1982,6 +1982,7 @@ impl App {
         lobby.people.retain(|_, p| !p.gone || p.life > 0.02);
 
         // Noms et bulles, jamais cachés par un voisin.
+        let aside = self.controls.aside(v.me);
         for (id, foot, size) in names {
             let Some(p) = lobby.people.get_mut(&id) else {
                 continue;
@@ -1989,8 +1990,9 @@ impl App {
             let show = p.life.min(1.0);
             let name = if id == v.me { tr("Toi") } else { &p.name };
             let muzzled = v.muzzled.contains(&id);
+            let aside = aside.contains(&id);
             name_plate(
-                &painter, area, foot, name, p.mood, p.talking, muzzled, p.smooth, t, show,
+                &painter, area, foot, name, p.mood, p.talking, muzzled, aside, p.smooth, t, show,
             );
             moving |= p.speech(&painter, area, foot, size);
         }
@@ -2214,6 +2216,7 @@ impl App {
         let levels = levels.unwrap_or_default();
         let mut here: Vec<_> = v.clients.values().filter(|c| c.channel == mine).collect();
         here.sort_by_key(|c| (c.id == v.me, c.nickname.to_lowercase()));
+        let aside = self.controls.aside(v.me);
         let step = (area.width() / here.len().max(1) as f32).min(104.0);
         let left = area.center().x - step * here.len() as f32 / 2.0;
         let t = ui.input(|i| i.time) as f32;
@@ -2254,6 +2257,7 @@ impl App {
                 mood,
                 voice.is_some(),
                 muzzled,
+                aside.contains(&c.id),
                 level,
                 t,
                 1.0,
@@ -2318,7 +2322,8 @@ impl App {
     }
 }
 
-/// Nom d'une personne sous sa flamme, avec ses braises quand elle parle.
+/// Nom d'une personne sous sa flamme, avec ses braises quand elle parle. `aside` :
+/// elle et moi nous chuchotons, tout le cartouche passe à l'orange.
 #[allow(clippy::too_many_arguments)]
 fn name_plate(
     painter: &egui::Painter,
@@ -2328,11 +2333,12 @@ fn name_plate(
     mood: Mood,
     talking: bool,
     muzzled: bool,
+    aside: bool,
     level: f32,
     t: f32,
     show: f32,
 ) {
-    let ink = Color32::WHITE.gamma_multiply(show);
+    let ink = if aside { INK } else { Color32::WHITE }.gamma_multiply(show);
     let mut short: String = name.chars().take(18).collect();
     if short.len() < name.len() {
         short.push('…');
@@ -2348,10 +2354,13 @@ fn name_plate(
         _ if muzzled => marks.push(icons::MIC_OFF),
         _ => {}
     }
+    if aside {
+        marks.insert(0, icons::WHISPER);
+    }
     if tight {
         marks.truncate(1);
     }
-    let glow = talking && !tight;
+    let glow = talking && !tight && !aside;
     let extra = marks.len() as f32 * 20.0 + if glow { 24.0 } else { 0.0 };
     let pad = if tight { 8.0 } else { 12.0 };
     let gap = if tight { 2.0 } else { 6.0 };
@@ -2363,7 +2372,12 @@ fn name_plate(
     let x = within(foot.x, half + gap, area);
     let y = (foot.y + 22.0).min(area.bottom() - 18.0);
     let plate = Rect::from_center_size(pos2(x, y), vec2(half * 2.0, 26.0));
-    painter.rect_filled(plate, 13.0, INK.gamma_multiply(0.92 * show));
+    let fill = if aside {
+        ORANGE.gamma_multiply(show)
+    } else {
+        INK.gamma_multiply(0.92 * show)
+    };
+    painter.rect_filled(plate, 13.0, fill);
     if talking {
         let line = egui::Stroke::new(2.0_f32, ORANGE.gamma_multiply(show));
         painter.rect_stroke(plate, 13.0, line, egui::StrokeKind::Outside);
@@ -2385,7 +2399,9 @@ fn name_plate(
         left += 24.0;
     }
     for m in marks {
-        let tint = if m == icons::MOON {
+        let tint = if aside {
+            INK
+        } else if m == icons::MOON {
             Color32::from_rgb(0x8f, 0xa3, 0xd9)
         } else {
             Color32::from_rgb(0xff, 0xa8, 0xb8)

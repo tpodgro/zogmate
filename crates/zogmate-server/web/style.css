@@ -194,6 +194,7 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
 .user:hover { background: color-mix(in srgb, var(--panel), var(--raised) 60%); }
 #app.moving .chan:hover, #app.moving .user:hover { background: none; }
 .user.me .name { font-weight: 600; color: var(--strong); }
+.user.aside { background: color-mix(in srgb, var(--panel), var(--accent) 20%); } .user.aside .name { font-weight: 600; color: var(--accent-text); }
 .user[draggable=true] { cursor: grab; }
 .user.dragging, .person.dragging { opacity: .4; }
 .chan, .user, .person { transition: background .12s, color .12s; }
@@ -216,7 +217,7 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
 #voice-status { padding: 6px 10px; background: color-mix(in srgb, var(--accent) 12%, var(--rail)); display: flex; flex-direction: column; gap: 4px; }
 #voice-status[hidden] { display: none; }
 .vs-line { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); min-width: 0; }
-.vs-line.on { color: var(--strong); font-weight: 600; }
+.vs-line.on { color: var(--accent-text); font-size: 14px; font-weight: 600; }
 .vs-line button { background: transparent; border: 0; color: var(--dim); cursor: pointer; padding: 2px 6px; border-radius: 6px; }
 .vs-line button:hover { background: var(--hover); color: var(--text); }
 .user.listener { color: var(--dim); height: 26px; font-size: 13px; }

@@ -60,7 +60,7 @@ pub(super) fn by_default(sound: Sound) -> Option<bool> {
         // Fréquents, et rarement attendus.
         Leave | ShareStop | FriendGone | Online | Offline | GameFound => Some(false),
         Connected | Disconnected | Moved | Mute | Unmute | Deafen | Undeafen | Lost | Back
-        | Kicked | Ring | CallEnd | Error => None,
+        | Whisper | Kicked | Ring | CallEnd | Error => None,
     }
 }
 

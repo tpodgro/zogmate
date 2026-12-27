@@ -110,7 +110,7 @@ const S = {
   silences: new Map(), wall: [], watching: 0, pingAt: 0, dragUser: 0, dragChannel: 0, bans: null,
   reactions: new Map(),
   // Écoute ouverte : canaux ouverts, et qui écoute quoi. Chuchotement : à qui.
-  openChannels: new Set(), listening: new Map(), whispersIn: new Map(), lastWhisper: 0, keys: new Map(),
+  openChannels: new Set(), listening: new Map(), whispersIn: new Map(), lastWhisper: 0, aside: new Set(), keys: new Map(),
   // Apparence de chacun (`null` : serveur d'avant la 0.19), icônes des rôles,
   // et ce que je bloque : identité -> { name, pokes, whispers }.
   looks: null, roleIcons: new Map(), look: Object.assign({ set: false, name: null, badge: null, mark: '' }, store.get('look', {})), blocked: store.get('blocked', {}),
@@ -437,6 +437,7 @@ const SOUNDS = {
   gamefound: [['drop', 330, 990, 0, 110, 1], ['soft', 1318.5, 1318.5, 110, 240, 0.8]],
   gameover: [['buzz', 392, 392, 0, 110, 0.6], ['buzz', 392, 392, 130, 80, 0.6], ['buzz', 523.25, 523.25, 230, 160, 0.6], ['buzz', 659.25, 659.25, 400, 420, 0.6]],
   error: [['buzz', 155.56, 155.56, 0, 120, 0.9], ['buzz', 116.54, 116.54, 150, 220, 0.9]],
+  whisper: [['air', 4200, 2400, 0, 110, 1.2], ['bell', 1396.9, 1396.9, 80, 140, 0.8]],
   poke: [['wood', 311.13, 280, 0, 90, 1.5], ['wood', 311.13, 280, 120, 90, 1.5], ['wood', 311.13, 280, 240, 90, 1.5], ['buzz', 740, 1108.7, 380, 240, 0.8]],
 };
 // Partiels [rapport, force], montée en ms, vitesse d'extinction.
@@ -508,10 +509,11 @@ function renderSound(layers, rate) {
 }
 // Voix, son ou rien, pour chaque notification. Sans choix : comme avant qu'on
 // puisse choisir pour chacune (`Settings::notice` dans l'application).
-const UNSPOKEN = ['message', 'private', 'mention', 'poke', 'error'];
+// Une phrase ferait attendre qui me chuchote : là, c'est un son ou rien.
+const SOUND_ONLY = ['whisper'], UNSPOKEN = ['message', 'private', 'mention', 'poke', 'error', ...SOUND_ONLY];
 function noticeWay(kind) {
   const s = S.settings, way = (s.notices || {})[kind];
-  if (way) return way;
+  if (way) return way === 'voice' && SOUND_ONLY.includes(kind) ? 'sound' : way;
   if (s.soundPresence === false && (kind === 'join' || kind === 'leave')) return 'off';
   if (s.soundServer === false && (kind === 'online' || kind === 'offline')) return 'off';
   return s.soundVoice && !UNSPOKEN.includes(kind) ? 'voice' : 'sound';
@@ -524,7 +526,8 @@ const PRESENCE = ['join', 'leave', 'online', 'offline', 'friend', 'friendgone'];
 const deafQuiet = () => S.deafened && S.settings.quietDeaf !== false;
 const hushed = () => deafQuiet() || (!!share && share.live && S.settings.quietLive !== false);
 // Les arrivées et les départs s'entendent même pendant mon partage, sauf réglage contraire.
-const silent = (kind) => !MY_OWN.includes(kind) && (PRESENCE.includes(kind) && S.settings.presenceKept !== false ? deafQuiet() : hushed());
+// Un chuchotement s'entend même pendant mon partage : le son qui l'annonce aussi.
+const silent = (kind) => !MY_OWN.includes(kind) && (kind === 'whisper' || (PRESENCE.includes(kind) && S.settings.presenceKept !== false) ? deafQuiet() : hushed());
 // Quand un serveur redémarre, tout le monde y revient d'un coup : un son suffit.
 const PAUSES = { online: 4000, offline: 4000, join: 500, leave: 500, friend: 500, friendgone: 500 }, beeped = {};
 function tooSoon(kind) {
@@ -798,7 +801,7 @@ function onControl(m) {
   switch (kind) {
     case 'Session': S.token = v.token; S.identity = v.identity; renderServerIcon(); break;
     case 'Welcome':
-      S.reactions.clear(); S.openChannels.clear(); S.listening.clear(); S.lastWhisper = 0;
+      S.reactions.clear(); S.openChannels.clear(); S.listening.clear(); S.lastWhisper = 0; S.aside = new Set();
       onWelcome(v); renderVoiceStatus(); break;
     case 'Profiles':
       for (const p of v) { if (p.avatar || p.about) S.profiles.set(p.identity, p); else S.profiles.delete(p.identity); }
@@ -1396,7 +1399,7 @@ function renderTree() {
 function userRow(u, c, current) {
   const isMe = u.id === S.me;
   const movable = isMe || canMove(u);
-  const line = el('div', 'user' + (isMe ? ' me' : ''));
+  const line = el('div', 'user' + (isMe ? ' me' : '') + (S.aside.has(u.id) ? ' aside' : ''));
   const av = avatar(u.nickname, 26, u.identity, u);
   av.id = 'av-' + u.id;
   line.append(av, el('span', 'name grow clip', u.nickname));
@@ -1419,7 +1422,7 @@ function userRow(u, c, current) {
   if (u.role !== 'Admin' && isBoss(c.id, u.identity)) state.append(icon('key', 15, 'gold', tr('Administrateur de ce canal')));
   const badge = roleIcon(keyOf(u), 16); if (badge) state.append(badge);
   if (S.asleep.has(u.id) && !S.talking.has(u.id)) state.append(icon('moon', 16, 'muted', tr('Endormi : inactif depuis plus de 5 minutes')));
-  if (isWhispering(u.id)) state.append(icon('whisper', 16, 'accent', tr('Chuchote en ce moment')));
+  if (isWhispering(u.id) || (isMe && iWhisper())) state.append(icon('whisper', 16, 'accent', tr('Chuchote en ce moment')));
   if (S.muzzled.has(u.id)) state.append(icon('micOff', 16, 'gold', tr("Rendu muet par un modérateur : personne ne l'entend")));
   else if (u.muted) state.append(icon('micOff', 16, 'red', tr('Micro coupé')));
   if (u.deafened) state.append(icon('headsetOff', 16, 'red', tr("Son coupé : n'entend personne")));
@@ -4729,6 +4732,26 @@ function whisperKeyDialog(u) {
   });
 }
 const isWhispering = (id) => (S.whispersIn.get(id) || 0) > Date.now() - 600;
+const iWhisper = () => talking && whispering && whisper.held > 0;
+// Ceux qui se chuchotent, moi compris : leurs pseudos passent à l'orange.
+function markAside() {
+  const now = new Set([...S.whispersIn.keys()].filter(isWhispering));
+  if (iWhisper()) now.add(whisper.held);
+  if (now.size) now.add(S.me);
+  if (now.size === S.aside.size && [...now].every((id) => S.aside.has(id))) return;
+  S.aside = now;
+  renderTree();
+}
+// Le son qui annonce un chuchotement passe avant la voix, qui l'attend. Pas à
+// chaque phrase d'une même conversation (`WHISPER_PAUSE` dans l'application).
+const WHISPER_PAUSE = 5000, WHISPER_HOLD = 0.22;
+function announceWhisper(p) {
+  const last = p.whispered ?? -1e9;
+  p.whispered = performance.now();
+  if (p.whispered - last <= WHISPER_PAUSE || !S.settings.sounds || noticeWay('whisper') === 'off') return;
+  beep('whisper');
+  p.play.port.postMessage({ hold: Math.round(WHISPER_HOLD * audio.sampleRate) });
+}
 function renderVoiceStatus() {
   const box = $('voice-status');
   if (!box) return;
@@ -4797,6 +4820,7 @@ function onVoice(data) {
   LOG.heard++;
   if (p.seq >= 0 && gap < 100) LOG.lost += gap;
   p.seq = flags & FLAG_END ? -1 : number;
+  if ((flags & FLAG_WHISPER) && !(flags & FLAG_END)) announceWhisper(p);
   if (opus.length) {
     try {
       p.dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: p.ts, duration: 20000, data: opus }));
@@ -4809,11 +4833,10 @@ function onVoice(data) {
   setTalking(sender, !(flags & FLAG_END));
   if (flags & FLAG_WHISPER) {
     clipWhisper(sender);
-    const was = isWhispering(sender);
     if (flags & FLAG_END) S.whispersIn.delete(sender); else { S.whispersIn.set(sender, Date.now()); S.lastWhisper = sender; }
-    if (was !== isWhispering(sender)) renderTree();
+    markAside();
     clearTimeout(p.wtimer);
-    p.wtimer = setTimeout(() => { S.whispersIn.delete(sender); renderTree(); }, 700);
+    p.wtimer = setTimeout(() => { S.whispersIn.delete(sender); markAside(); }, 700);
   }
   clearTimeout(p.timer);
   p.timer = setTimeout(() => setTalking(sender, false), 400);
@@ -5129,7 +5152,7 @@ function onMicFrame(frame, rms) {
     const end = cut ? fade : frame.length - 360;
     for (let i = 0; i < frame.length - end + fade; i++) frame[end - fade + i] *= Math.max(0, 1 - i / fade);
   }
-  if (want !== talking) { talking = want; setTalking(S.me, want); duck(); }
+  if (want !== talking) { talking = want; setTalking(S.me, want); markAside(); duck(); }
   for (const data of lead) { flagQueue.push(aim); encode(data); }
   flagQueue.push((want ? 0 : FLAG_END) | aim);
   encode(frame);
@@ -5399,7 +5422,7 @@ addEventListener('blur', () => setPtt(false));
 // de ses touches l'arrête, sans jamais passer à celui d'une autre personne.
 const keysDown = new Map();
 let hushKey = '';
-const setHeld = (id) => { if (whisper.held !== id) { whisper.held = id; if (id) askWhisper(id); renderVoiceStatus(); } };
+const setHeld = (id) => { if (whisper.held !== id) { whisper.held = id; if (id) askWhisper(id); renderVoiceStatus(); markAside(); } };
 const heldKeys = (combo) => { const names = [...keysDown.values()]; return comboParts(combo).every((k) => names.includes(k)); };
 function letGo() { if (hushKey && !heldKeys(hushKey)) { hushKey = ''; setHeld(0); } }
 addEventListener('keydown', (e) => {

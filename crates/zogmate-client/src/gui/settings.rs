@@ -685,7 +685,10 @@ impl Settings {
     pub fn notice(&self, sound: Sound) -> Notice {
         use Sound::*;
         if let Some(way) = self.notices.get(sound.key()) {
-            return *way;
+            return match way {
+                Notice::Voice if !sound.is_spoken() => Notice::Sound,
+                way => *way,
+            };
         }
         let on = match sound {
             Join | Leave => self.sound_presence,
@@ -693,7 +696,8 @@ impl Settings {
             Message | Private | Mention => self.sound_messages,
             _ => true,
         };
-        let spoken = !matches!(sound, Message | Private | Mention | Poke | Ring | Error);
+        let quiet = matches!(sound, Message | Private | Mention | Poke | Ring | Error);
+        let spoken = sound.is_spoken() && !quiet;
         match (on, self.sound_voice && spoken) {
             (false, _) => Notice::Off,
             (true, true) => Notice::Voice,
@@ -708,8 +712,8 @@ impl Settings {
 
     /// Ce que font toutes les notifications actives, si c'est la même chose.
     pub fn common_notice(&self) -> Option<Notice> {
-        let ways = Sound::ALL.map(|s| self.notice(s));
-        let mut on = ways.into_iter().filter(|w| *w != Notice::Off);
+        let all = Sound::ALL.into_iter().filter(|s| s.is_spoken());
+        let mut on = all.map(|s| self.notice(s)).filter(|w| *w != Notice::Off);
         let first = on.next()?;
         on.all(|w| w == first).then_some(first)
     }
@@ -1209,6 +1213,7 @@ mod tests {
         assert_eq!(s.notice(Sound::Poke), Notice::Voice);
         assert_eq!(s.notice(Sound::Online), Notice::Off);
         assert_eq!(s.common_notice(), Some(Notice::Voice));
+        assert_eq!(s.notice(Sound::Whisper), Notice::Sound);
         s.notices.insert(Sound::Online.key().into(), Notice::Sound);
         let text = toml::to_string_pretty(&s).unwrap();
         let s: Settings = toml::from_str(&text).unwrap();

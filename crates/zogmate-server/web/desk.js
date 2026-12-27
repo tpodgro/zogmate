@@ -679,7 +679,7 @@ const setPref = (key, value) => { S.settings[key] = value; store.set('settings',
 const NOTICES = [
   [tr('Dans mon canal'), [['join', tr("Quelqu'un arrive")], ['leave', tr("Quelqu'un s'en va")], ['share', tr("Partage d'écran")], ['shareend', tr("Fin d'un partage d'écran")], ['live', tr('Direct sur Twitch')]]],
   [tr('Amis et serveur'), [['friend', tr('Un ami arrive')], ['friendgone', tr("Un ami s'en va")], ['online', tr("Quelqu'un rejoint le serveur")], ['offline', tr("Quelqu'un quitte le serveur")], ['request', tr("Demande d'ami")], ['accepted', tr("Demande d'ami acceptée")]]],
-  [tr('Messages et pokes'), [['message', tr('Nouveau message')], ['private', tr('Message privé')], ['mention', tr('On me mentionne')], ['poke', 'Poke']]],
+  [tr('Messages et pokes'), [['message', tr('Nouveau message')], ['private', tr('Message privé')], ['mention', tr('On me mentionne')], ['whisper', tr('On me chuchote')], ['poke', 'Poke']]],
   [tr('Jeux'), [['gamenew', tr('On propose une partie')], ['gameturn', tr('À moi de jouer')], ['gamedraw', tr('À moi de dessiner')], ['gamefound', tr('Mot trouvé')], ['gameover', tr('Fin de la partie')]]],
   [tr('Mon micro et mon son'), [['mute', tr('Micro coupé')], ['unmute', tr('Micro ouvert')], ['deafen', tr('Son coupé')], ['undeafen', tr('Son remis')], ['micblocked', tr('Un modérateur bloque mon micro')], ['micfreed', tr('Un modérateur débloque mon micro')]]],
   [tr('Ma connexion'), [['connect', tr('Connexion')], ['disconnect', tr('Déconnexion')], ['moved', tr('Changement de canal')], ['lost', tr('Connexion perdue')], ['back', tr('Connexion rétablie')], ['kicked', tr('Expulsion')], ['error', tr('Erreur')]]],
@@ -973,7 +973,7 @@ const PREF_PAGES = {
   sounds(box) {
     const s = S.settings, g = deskGroup(box);
     deskToggle(g, tr('Activer les sons'), '', s.sounds, (on) => setPref('sounds', on), { redraw: true });
-    const kinds = NOTICES.flatMap(([, list]) => list.map(([kind]) => kind)), on = kinds.filter((kind) => noticeWay(kind) !== 'off');
+    const kinds = NOTICES.flatMap(([, list]) => list.map(([kind]) => kind)).filter((kind) => !SOUND_ONLY.includes(kind)), on = kinds.filter((kind) => noticeWay(kind) !== 'off');
     const common = on.length && on.every((kind) => noticeWay(kind) === noticeWay(on[0])) ? noticeWay(on[0]) : '';
     if (s.sounds) deskPick(g, tr('Tout annoncer par'), tr('Celles que tu as coupées le restent'), [['voice', tr('Voix')], ['sound', tr('Son')]], common, (way) => { setNotices(Object.fromEntries(kinds.map((kind) => [kind, on.includes(kind) ? way : 'off']))); drawDesk(true); });
     deskToggle(deskGroup(box), tr("Alertes à l'écran"), tr("Une bulle dans un coin de la page. Un clic mène à ce qu'elle annonce"), s.alerts !== false, (on) => setPref('alerts', on), { redraw: true });
@@ -1008,7 +1008,7 @@ const PREF_PAGES = {
     for (const [title, list] of s.sounds ? NOTICES : []) {
       const w = deskGroup(box, title);
       for (const [kind, name] of list) {
-        const row = deskPick(w, name, '', [['voice', tr('Voix')], ['sound', tr('Son')], ['off', tr('Rien')]], noticeWay(kind), (way) => {
+        const row = deskPick(w, name, '', [['voice', tr('Voix')], ['sound', tr('Son')], ['off', tr('Rien')]].slice(SOUND_ONLY.includes(kind) ? 1 : 0), noticeWay(kind), (way) => {
           setNotices({ [kind]: way });
           if (way !== 'off') hearNotice(kind);
           drawDesk(true);

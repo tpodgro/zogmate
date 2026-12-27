@@ -3646,8 +3646,8 @@ impl App {
                                     };
                                     ui.add(
                                         egui::Label::new(
-                                            RichText::new(text).small().color(if active {
-                                                p.strong
+                                            RichText::new(text).size(14.0).color(if active {
+                                                p.accent
                                             } else {
                                                 p.text
                                             }),

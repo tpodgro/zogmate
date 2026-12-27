@@ -343,6 +343,7 @@ const EN = new Map([
   ["Dans tes amis", "In your friends"],
   ["Administrateur de ce canal", "Administrator of this channel"],
   ["Chuchote en ce moment", "Whispering right now"],
+  ["On me chuchote", "Someone whispers to me"],
   ["Rendu muet par un modérateur : personne ne l'entend", "Muted by a moderator: nobody can hear them"],
   ["Son coupé : n'entend personne", "Deafened: cannot hear anyone"],
   ["\nClique sur ÉCRAN pour regarder son partage", "\nClick SCREEN to watch their share"],

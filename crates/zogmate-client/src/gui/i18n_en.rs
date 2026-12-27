@@ -672,6 +672,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Changer l'image", "Change image"),
     ("Choisir une image", "Choose an image"),
     ("Chuchote en ce moment", "Whispering right now"),
+    ("On me chuchote", "Someone whispers to me"),
     ("te chuchote", "whispers to you"),
     ("à {}", "to {}"),
     ("Clique pour lire sa discussion, double-clique pour y entrer", "Click to read its chat, double-click to join"),

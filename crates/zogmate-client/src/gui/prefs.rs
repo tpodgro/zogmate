@@ -838,6 +838,7 @@ fn notices() -> Vec<(&'static str, Vec<(Sound, &'static str)>)> {
                 (Sound::Message, tr("Nouveau message")),
                 (Sound::Private, tr("Message privé")),
                 (Sound::Mention, tr("On me mentionne")),
+                (Sound::Whisper, tr("On me chuchote")),
                 (Sound::Poke, tr("Poke")),
             ],
         ),
@@ -898,9 +899,15 @@ fn heard(
         (Notice::Sound, tr("Son")),
         (Notice::Off, tr("Rien")),
     ];
-    let room = form::segments_room(ui, &ways.map(|w| w.1)) + 50.0;
+    let ways = if sound.is_spoken() {
+        &ways[..]
+    } else {
+        &ways[1..]
+    };
+    let names: Vec<_> = ways.iter().map(|w| w.1).collect();
+    let room = form::segments_room(ui, &names) + 50.0;
     form::row(ui, label, "", room, |ui| {
-        let moved = form::segments(ui, way, &ways);
+        let moved = form::segments(ui, way, ways);
         ui.add_enabled_ui(*way != Notice::Off, |ui| {
             if icons::button(ui, icons::PLAY, tr("Écouter")).clicked() {
                 *preview = Some(sound);

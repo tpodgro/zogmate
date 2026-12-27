@@ -72,6 +72,12 @@ impl TransmitMode {
     }
 }
 
+/// Silence après lequel un nouveau chuchotement s'annonce encore : pas de son à
+/// chaque phrase d'une même conversation.
+const WHISPER_PAUSE: Duration = Duration::from_secs(5);
+/// Ce que la voix attend derrière ce son, en trames (220 ms).
+const WHISPER_HOLD: usize = 11;
+
 /// Une touche pour chuchoter est tenue, mais il n'y a personne au bout : le
 /// micro se tait.
 pub const NOBODY: ClientId = ClientId::MAX;
@@ -409,7 +415,9 @@ impl Controls {
         if sound.is_my_own() {
             return false;
         }
-        if sound.is_presence() && self.presence_kept.load(Ordering::Relaxed) {
+        // Un chuchotement s'entend même en jeu : le son qui l'annonce aussi.
+        let kept = sound.is_presence() && self.presence_kept.load(Ordering::Relaxed);
+        if kept || sound == Sound::Whisper {
             let deaf = self.quiet.load(Ordering::Relaxed) & QUIET_DEAF != 0;
             return deaf && self.deafened.load(Ordering::Relaxed);
         }
@@ -435,6 +443,15 @@ impl Controls {
         if !self.silent(sound) && !self.too_soon(sound) {
             self.play_data(self.voiced(sound));
         }
+    }
+    /// Annonce un chuchotement. Faux si on ne l'entendra pas : rien à attendre.
+    fn announce_whisper(&self) -> bool {
+        let volume = f32::from_bits(self.sfx_volume_bits.load(Ordering::Relaxed));
+        if volume <= 0.0 || self.silent(Sound::Whisper) {
+            return false;
+        }
+        self.play(Sound::Whisper);
+        true
     }
     /// Fait écouter une notification telle qu'elle est réglée, même à un moment
     /// où elles se taisent. Désactivée, on entend son son.
@@ -522,6 +539,18 @@ impl Controls {
                 now.map(|(id, _)| *id).collect()
             },
         )
+    }
+
+    /// Ceux qui se chuchotent, moi compris : à qui je parle, et qui me parle.
+    pub fn aside(&self, me: ClientId) -> HashSet<ClientId> {
+        let mut all = self.whisperers();
+        if self.whispering.load(Ordering::Relaxed) {
+            all.extend(self.whisper.target().filter(|&id| id != NOBODY));
+        }
+        if !all.is_empty() {
+            all.insert(me);
+        }
+        all
     }
 
     /// Ses pokes, ses chuchotements : bloqués ou non.
@@ -663,7 +692,14 @@ impl VoiceRx {
             .or_insert_with(|| Speaker::new(if key.1 { 2 } else { 1 }));
         sp.last_seen = Instant::now();
         if pkt.flags & VOICE_FLAG_WHISPER != 0 {
-            sp.whispered = Some(Instant::now());
+            let before = sp.whispered.replace(Instant::now());
+            // La fin d'un chuchotement dont le début s'est perdu n'annonce rien.
+            if pkt.flags & VOICE_FLAG_END == 0
+                && before.is_none_or(|t| t.elapsed() > WHISPER_PAUSE)
+                && self.controls.announce_whisper()
+            {
+                sp.jitter.hold(WHISPER_HOLD);
+            }
         }
         sp.jitter
             .push(pkt.seq, pkt.opus, pkt.flags & VOICE_FLAG_END != 0);
@@ -2004,6 +2040,54 @@ mod tests {
         assert_ne!(join, c.sfx_bank.get(Sound::Join));
         assert_eq!(heard(Sound::Join), Some(join));
         assert_eq!(heard(Sound::Leave), Some(c.sfx_bank.get(Sound::Leave)));
+    }
+
+    /// Le son vient avant la voix, une fois par conversation, et se coupe.
+    #[test]
+    fn a_whisper_is_announced_before_the_voice() {
+        let controls = Controls::new(TransmitMode::from_u8(0), -45, 1.0);
+        controls.mix_sounds(true);
+        // En jeu et pendant un partage aussi : on entend bien la voix.
+        controls.set_quiet(true, true, true, false);
+        controls.live.store(true, Ordering::Relaxed);
+        let rx = VoiceRx {
+            speakers: Speakers::default(),
+            controls: controls.clone(),
+        };
+        let say = |sender: ClientId, seq, flags| {
+            let opus = &[0u8; 4][..];
+            let up = VoiceUp { seq, flags, opus }.encode();
+            rx.on_datagram(&[&sender.to_le_bytes()[..], &up].concat());
+        };
+        let cues = || controls.sfx.lock().unwrap().len();
+        let next = |id| {
+            let mut all = rx.speakers.lock().unwrap();
+            all.get_mut(&(id, false)).unwrap().jitter.pop()
+        };
+        // Une voix ordinaire ne s'annonce pas et n'attend pas.
+        say(1, 0, 0);
+        say(1, 1, 0);
+        assert_eq!(cues(), 0);
+        assert_ne!(next(1), crate::jitter::Next::Silent);
+        for seq in 0..5 {
+            say(2, seq, VOICE_FLAG_WHISPER);
+        }
+        assert_eq!(cues(), 1);
+        for _ in 0..WHISPER_HOLD {
+            assert_eq!(next(2), crate::jitter::Next::Silent);
+        }
+        assert_ne!(next(2), crate::jitter::Next::Silent);
+        assert_eq!(controls.aside(9), HashSet::from([2, 9]));
+        // La phrase suivante de la même conversation.
+        say(2, 5, VOICE_FLAG_WHISPER | VOICE_FLAG_END);
+        say(2, 6, VOICE_FLAG_WHISPER);
+        assert_eq!(cues(), 1);
+        // Coupé : la voix part tout de suite.
+        controls.set_sfx_ways(|_| Notice::Off);
+        say(3, 0, VOICE_FLAG_WHISPER);
+        say(3, 1, VOICE_FLAG_WHISPER);
+        assert_eq!(cues(), 1);
+        assert_ne!(next(3), crate::jitter::Next::Silent);
     }
 
     #[test]
