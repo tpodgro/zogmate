@@ -1,16 +1,18 @@
 //! La partie de chaque canal : qui y joue, qui la gère, et ce que chacun en voit.
 //! Les règles sont dans `games`.
 
-use super::{Channel, ChannelId, Client, Inner, Res, Server, V30, V33, V34};
+use super::{Channel, ChannelId, Client, Inner, Res, Server, V30, V33, V34, V35};
 use crate::games::holdem::{Holdem, Next};
+use crate::games::refuge::Refuge;
 use crate::games::sketch::{self, Answer, Sketch};
 use crate::store::random_hex;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 use zogmate_proto::games::{
     Act, Brief, CHEER_EVERY, CHEERS, CHIPS, DrawPhase, DrawView, Felt, HIDDEN, Hand, House, Ink,
-    MAX_GUESS, Move, PokerSetup, PokerView, Rebuy, Said, Seat, Setup, Stage, Status, Table,
+    Kind, MAX_GUESS, Move, PokerSetup, PokerView, Rebuy, Said, Seat, Setup, Stage, Status, Table,
 };
+use zogmate_proto::refuge::RefugeAct;
 use zogmate_proto::{ClientId, ServerMsg, clean_message, rights, sparks};
 
 /// Une place gardée à qui perd sa connexion, le temps de revenir.
@@ -65,6 +67,8 @@ enum Play {
     Waiting,
     Draw(Box<Sketch>),
     Poker(Box<Poker>),
+    /// Sa fin aussi : c'est elle qui dit qui soufflait.
+    Refuge(Box<Refuge>),
     Over(Vec<u8>),
 }
 
@@ -161,12 +165,21 @@ impl Game {
         self.chairs.iter().position(|c| c.identity == identity)
     }
 
+    /// La place de quelqu'un qui joue encore.
+    fn playing(&self, identity: &str) -> Option<usize> {
+        self.seat_of(identity).filter(|i| !self.chairs[*i].left)
+    }
+
     fn waiting(&self) -> bool {
         matches!(self.play, Play::Waiting)
     }
 
     fn running(&self) -> bool {
-        matches!(self.play, Play::Draw(_) | Play::Poker(_))
+        match &self.play {
+            Play::Draw(_) | Play::Poker(_) => true,
+            Play::Refuge(r) => !r.over(),
+            Play::Waiting | Play::Over(_) => false,
+        }
     }
 
     fn here(&self) -> Vec<bool> {
@@ -190,8 +203,12 @@ impl Game {
             return self.start_cash();
         }
         self.chairs.retain(Chair::here);
-        if self.chairs.len() < 2 {
-            return Err("il faut être au moins deux pour jouer".into());
+        let least = self.setup.least();
+        if self.chairs.len() < least {
+            return Err(match least {
+                2 => "il faut être au moins deux pour jouer".into(),
+                n => format!("il faut être au moins {n} pour jouer"),
+            });
         }
         if self.setup.stake() > 0 && self.chairs.iter().any(|c| !c.paid) {
             return Err("tout le monde n'a pas encore déposé sa mise".into());
@@ -219,6 +236,11 @@ impl Game {
                     level_ends: Instant::now() + level,
                 }));
                 self.pace();
+            }
+            Setup::Refuge(r) => {
+                let night = Refuge::new(r.clone(), self.chairs.len(), Instant::now());
+                self.until = night.until;
+                self.play = Play::Refuge(Box::new(night));
             }
         }
         Ok(())
@@ -330,7 +352,7 @@ impl Game {
     fn step_poker(&mut self) {
         let level = match &self.setup {
             Setup::Poker(p) => Duration::from_secs(u64::from(p.level) * 60),
-            Setup::Draw(_) => return,
+            Setup::Draw(_) | Setup::Refuge(_) => return,
         };
         let Play::Poker(p) = &mut self.play else {
             return;
@@ -532,6 +554,9 @@ impl Game {
             } else if p.next != was || p.table.turn != turn {
                 self.pace();
             }
+        } else if let Play::Refuge(r) = &mut self.play {
+            r.leave(i);
+            self.until = r.until;
         }
         self.check_sketch();
         self.pass_on();
@@ -560,7 +585,7 @@ impl Game {
 
     /// Ce que cette personne voit de la table.
     fn view(&self, channel: ChannelId, identity: &str) -> Table {
-        let me = self.seat_of(identity).filter(|i| !self.chairs[*i].left);
+        let me = self.playing(identity);
         let mut setup = self.setup.clone();
         let mut custom = 0;
         if let Setup::Draw(d) = &mut setup {
@@ -574,6 +599,7 @@ impl Game {
         let stage = match &self.play {
             Play::Waiting => Stage::Waiting,
             Play::Over(order) => Stage::Over(order.clone()),
+            Play::Refuge(r) => Stage::Refuge(Box::new(r.view(me, Instant::now()))),
             Play::Draw(s) => {
                 let knows = s.phase == DrawPhase::Reveal
                     || me.is_some_and(|m| m == s.artist || s.found.contains(&m));
@@ -736,7 +762,7 @@ impl Server {
         }
         let manages = (st.channels.get(&channel)).is_some_and(|ch: &Channel| ch.managed_by(c));
         let g = st.games.get_mut(&channel).ok_or(NO_GAME)?;
-        let seat = g.seat_of(&me).filter(|i| !g.chairs[*i].left);
+        let seat = g.playing(&me);
         let host = g.host == me;
         g.touched = Instant::now();
         match act {
@@ -747,7 +773,8 @@ impl Server {
                 }
                 let cash = g.is_cash();
                 if !cash
-                    && (g.setup.stake() > 0 && !g.waiting() || matches!(g.play, Play::Poker(_)))
+                    && (g.setup.stake() > 0 && !g.waiting()
+                        || matches!(g.play, Play::Poker(_) | Play::Refuge(_)))
                 {
                     return Err(STARTED.into());
                 }
@@ -778,7 +805,9 @@ impl Server {
                     return Err(NOT_HOST.into());
                 }
                 let i = g.seat_of(&who).ok_or("cette personne ne joue pas")?;
-                g.leave(i);
+                if !g.chairs[i].left {
+                    g.leave(i);
+                }
             }
             Act::Setup(mut setup) => {
                 if !host {
@@ -897,6 +926,19 @@ impl Server {
                     g.wait(REVEALED);
                 }
             }
+            Act::Refuge(act) => {
+                let Play::Refuge(r) = &mut g.play else {
+                    return Ok(());
+                };
+                // Ses pas partent avec ceux des autres, à leur rythme.
+                let quiet = matches!(act, RefugeAct::Walk { .. });
+                let seat = seat.ok_or("tu ne joues pas")?;
+                let changed = r.act(seat, act, Instant::now())?;
+                g.until = r.until;
+                if quiet || !changed {
+                    return Ok(());
+                }
+            }
             Act::Pick(n) => {
                 let Play::Draw(s) = &mut g.play else {
                     return Err(NO_GAME.into());
@@ -1013,14 +1055,22 @@ impl Server {
         }
         let g = st.games.get(&channel).ok_or(NO_GAME)?;
         let seat = (g.seat_of(&c.info.identity).filter(|i| !g.chairs[*i].left))
-            .ok_or("tu ne joues pas")? as u8;
+            .ok_or("tu ne joues pas")?;
+        if let Play::Refuge(r) = &g.play
+            && !r.may_cheer(seat)
+        {
+            return Err("on ne réagit pas pendant la nuit".into());
+        }
         if c.cheered.is_some_and(|at| at.elapsed() < CHEER_PACE) {
             return Err("tu réagis trop vite".into());
         }
         if let Some(c) = st.clients.get_mut(&id) {
             c.cheered = Some(Instant::now());
         }
-        let msg = ServerMsg::Cheered { seat, emoji };
+        let msg = ServerMsg::Cheered {
+            seat: seat as u8,
+            emoji,
+        };
         for c in Self::players_in(&st, channel).filter(|c| c.protocol >= V33) {
             Self::send_to(c, &msg);
         }
@@ -1034,7 +1084,8 @@ impl Server {
 
     fn table_msg(st: &Inner, c: &Client) -> ServerMsg {
         let channel = c.info.channel;
-        let Some(g) = st.games.get(&channel) else {
+        let known = |g: &&Game| c.protocol >= V35 || g.setup.kind() != Kind::Refuge;
+        let Some(g) = st.games.get(&channel).filter(known) else {
             return ServerMsg::Table(None);
         };
         let me = &c.info.identity;
@@ -1088,6 +1139,52 @@ impl Server {
             running: g.running(),
         };
         ServerMsg::Games(st.games.iter().map(brief).collect())
+    }
+
+    /// Les parties qu'un client d'avant comprend.
+    pub(super) fn older_games(msg: &ServerMsg) -> Option<ServerMsg> {
+        let ServerMsg::Games(list) = msg else {
+            return None;
+        };
+        let new = |b: &Brief| b.kind == Kind::Refuge;
+        let old = || list.iter().filter(|b| !new(b)).cloned().collect();
+        (list.iter().any(new)).then(|| ServerMsg::Games(old()))
+    }
+
+    /// Envoie à chacun ce qu'il voit bouger dans les refuges. Appelé souvent : un
+    /// client en retard saute un tour, sans rien perdre.
+    pub fn games_steps(&self) {
+        let st = self.lock();
+        for (channel, g) in &st.games {
+            let Play::Refuge(r) = &g.play else { continue };
+            for c in Self::players_in(&st, *channel) {
+                if c.protocol < V35 || c.tx.capacity() < super::CLIENT_QUEUE / 2 {
+                    continue;
+                }
+                if let Some(steps) = r.steps(g.playing(&c.info.identity)) {
+                    let _ = c.tx.try_send(ServerMsg::Steps(steps));
+                }
+            }
+        }
+    }
+
+    /// Dans la partie de ce canal, `listener` entend-il `speaker` ? Une partie peut
+    /// ne laisser passer que les voix proches.
+    pub(super) fn game_hears(
+        st: &Inner,
+        channel: ChannelId,
+        listener: &Client,
+        speaker: &Client,
+    ) -> bool {
+        let Some(g) = st.games.get(&channel) else {
+            return true;
+        };
+        let Play::Refuge(r) = &g.play else {
+            return true;
+        };
+        // D'un autre canal, on écoute sans jouer.
+        let seat = |c: &Client| (c.info.channel == channel).then(|| g.playing(&c.info.identity));
+        r.hears(seat(listener).flatten(), seat(speaker).flatten())
     }
 
     /// Dit à tous quelles parties sont ouvertes, si cela a changé.
@@ -1183,7 +1280,11 @@ impl Server {
             let host = g.host.clone();
             g.pass_on();
             moved |= host != g.host;
-            if g.until.is_some_and(|(end, _)| now >= end) {
+            let here = g.here();
+            if let Play::Refuge(r) = &mut g.play {
+                moved |= r.tick(now, &here);
+                g.until = r.until;
+            } else if g.until.is_some_and(|(end, _)| now >= end) {
                 moved = true;
                 match &mut g.play {
                     Play::Draw(s) => match s.phase {
@@ -1230,4 +1331,29 @@ fn ticket(kind: &[u8], body: &str, signature: &str, table: &str, identity: &str)
     let ticket: sparks::Ticket = serde_json::from_str(body).ok()?;
     let mine = ticket.table == table && ticket.identity == identity;
     mine.then_some(ticket.amount)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Un client d'avant le refuge ne reçoit jamais un jeu qu'il ne sait pas lire.
+    #[test]
+    fn older_clients_never_hear_of_the_refuge() {
+        let brief = |kind, channel| Brief {
+            channel,
+            kind,
+            host: "Ana".into(),
+            players: 4,
+            running: false,
+        };
+        let old = vec![brief(Kind::Draw, 1), brief(Kind::Poker, 3)];
+        assert!(Server::older_games(&ServerMsg::Games(old.clone())).is_none());
+        let mut all = old.clone();
+        all.insert(1, brief(Kind::Refuge, 2));
+        match Server::older_games(&ServerMsg::Games(all)) {
+            Some(ServerMsg::Games(list)) => assert_eq!(list, old),
+            m => panic!("{m:?}"),
+        }
+    }
 }

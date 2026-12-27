@@ -20,6 +20,8 @@ mod cash;
 mod chat;
 #[path = "gui/cheers.rs"]
 mod cheers;
+#[path = "gui/chores.rs"]
+mod chores;
 #[path = "gui/clips.rs"]
 mod clips;
 #[path = "gui/copy.rs"]
@@ -94,6 +96,8 @@ mod profile;
 mod ptt;
 #[path = "gui/raster.rs"]
 mod raster;
+#[path = "gui/refuge.rs"]
+mod refuge;
 #[path = "gui/remote.rs"]
 mod remote;
 #[path = "gui/report.rs"]
@@ -1576,7 +1580,8 @@ impl App {
             | ServerMsg::Poker(..)
             | ServerMsg::Inked { .. }
             | ServerMsg::Said(_)
-            | ServerMsg::Cheered { .. } => self.hear_game(msg),
+            | ServerMsg::Cheered { .. }
+            | ServerMsg::Steps(_) => self.hear_game(msg),
             ServerMsg::Welcome { .. } | ServerMsg::Pong { .. } => {}
             // Traités par `handle_chat`.
             ServerMsg::MessageEdited { .. }

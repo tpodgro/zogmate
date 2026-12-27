@@ -72,6 +72,7 @@ pub fn of(kind: Kind) -> &'static Style {
     let name = match kind {
         Kind::Draw => "Draw",
         Kind::Poker => "Poker",
+        Kind::Refuge => "Refuge",
     };
     &all()[name]
 }

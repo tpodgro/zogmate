@@ -210,8 +210,11 @@ complémentaires* puis *Exécuter quand même*.
   emporte tout ; qui le propose peut permettre la recave jusqu'à un niveau de blindes.
   Ou en cashgame : un jeton vaut un Spark, les blindes ne montent pas, chacun arrive et
   repart quand il veut avec ses jetons. Les règles de la partie et l'historique des
-  mains restent à portée de clic, et le gagnant montre sa main s'il le veut. On y joue
-  aussi depuis un navigateur ; seuls les Sparks demandent l'application.
+  mains restent à portée de clic, et le gagnant montre sa main s'il le veut.
+  **Qui a soufflé ?** : une nuit dans un refuge (4 à 12 joueurs). Les flammes font leurs
+  corvées pour nourrir le grand feu, un Souffleur caché parmi elles les éteint, et on se
+  réunit pour voter. On n'entend que ceux qui sont près de soi, sauf réglage contraire.
+  On y joue aussi depuis un navigateur ; seuls les Sparks demandent l'application.
   Chaque jeu a son style (couleurs, titres, motif) et ses bruitages, décrits dans
   `assets/jeux/styles.json` et partagés par les deux clients. Le bandeau du jeu règle leur volume ou les coupe.
   Pendant une partie, un joueur peut **réagir** d'un émoji, qui s'affiche au-dessus de sa

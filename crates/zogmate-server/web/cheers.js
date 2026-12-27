@@ -13,6 +13,13 @@ function cheerSpots(chairs) {
   for (const c of chairs) cheers.spots.set(c.seat, { x: c.flame[0], y: c.flame[1], r: c.r, beside: c.place !== undefined });
 }
 
+// Une réaction en pleine nuit dirait qui est là : au refuge, on ne réagit qu'en réunion,
+// entre vivants, ou une fois le jour levé.
+function mayCheer(t) {
+  const v = t.stage.Refuge;
+  return !v || v.phase === 'Over' || ((v.phase === 'Meeting' || v.phase === 'Verdict') && !v.gone.includes(t.me));
+}
+
 // Le bouton du bandeau. Il se refait souvent : le délai se lit sur l'heure de ma dernière réaction.
 function cheerButton() {
   const b = el('button', 'ghost sq cheer-button'), tip = tr('Réagir au-dessus de ta flamme'), left = CHEER_EVERY - (performance.now() - cheers.sent);

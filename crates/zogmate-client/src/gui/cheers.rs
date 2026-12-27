@@ -10,7 +10,8 @@ use super::{ServerView, emoji, icons, lobby, motion};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
-use zogmate_proto::games::{CHEER_EVERY, CHEER_SHOWN, CHEERS};
+use zogmate_proto::games::{CHEER_EVERY, CHEER_SHOWN, CHEERS, Stage, Table};
+use zogmate_proto::refuge::RefugePhase;
 use zogmate_proto::rights;
 
 const EVERY: Duration = Duration::from_millis(CHEER_EVERY);
@@ -55,6 +56,19 @@ impl Seats<'_> {
 /// Ce serveur et mon rôle permettent-ils de réagir ?
 pub fn allowed(v: &ServerView) -> bool {
     v.protocol >= 33 && v.may_in(v.my_channel(), rights::REACT)
+}
+
+/// Une réaction en pleine nuit dirait qui est là, et un éteint se tairait mal :
+/// au refuge, on ne réagit qu'en réunion, entre vivants, ou une fois le jour levé.
+pub fn fair(t: &Table) -> bool {
+    let Stage::Refuge(r) = &t.stage else {
+        return true;
+    };
+    match r.phase {
+        RefugePhase::Roles | RefugePhase::Night => false,
+        RefugePhase::Meeting | RefugePhase::Verdict => t.me.is_some_and(|m| !r.gone.contains(&m)),
+        RefugePhase::Over => true,
+    }
 }
 
 /// Taille et transparence d'une réaction, `age` secondes après son arrivée.

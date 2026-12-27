@@ -5,9 +5,27 @@
 use zogmate_proto::games::{
     Card, DrawPhase, DrawView, Felt, HIDDEN, Move, PokerView, Stage, Status, Table,
 };
+use zogmate_proto::refuge::{RefugePhase, RefugeView};
 
 /// Les dernières secondes s'entendent.
 pub const LAST: u32 = 5;
+
+/// Ce qui m'appelle. Une notification jouée à la place le fait taire.
+pub fn calls(name: &str) -> bool {
+    matches!(
+        name,
+        "a_toi"
+            | "victoire"
+            | "fin"
+            | "flamme"
+            | "souffleur"
+            | "cloche"
+            | "cendres"
+            | "verdict"
+            | "eteinte"
+            | "tempete"
+    )
+}
 
 /// Une table, avec ce que le poker y ajoute.
 pub type Seen<'a> = (&'a Table, &'a Felt);
@@ -52,9 +70,58 @@ pub fn heard((before, then): Seen, (now, felt): Seen) -> Vec<&'static str> {
                 out.push("a_toi");
             }
         }
+        (Stage::Refuge(b), Stage::Refuge(n)) => refuge(Some(b), n, now.me, &mut out),
+        (_, Stage::Refuge(n)) => refuge(None, n, now.me, &mut out),
         _ => {}
     }
     out
+}
+
+fn refuge(before: Option<&RefugeView>, now: &RefugeView, me: Option<u8>, out: &mut Vec<&str>) {
+    let mine = |all: &[u8]| me.is_some_and(|m| all.contains(&m));
+    let Some(before) = before.filter(|b| b.phase == now.phase) else {
+        out.extend(match now.phase {
+            RefugePhase::Roles if mine(&now.blowers) => Some("souffleur"),
+            RefugePhase::Roles => me.map(|_| "flamme"),
+            RefugePhase::Night => None,
+            RefugePhase::Meeting if now.found.is_some() => Some("cendres"),
+            RefugePhase::Meeting => Some("cloche"),
+            RefugePhase::Verdict => Some("verdict"),
+            RefugePhase::Over => Some(if won(now, me) { "victoire" } else { "fin" }),
+        });
+        return;
+    };
+    match now.phase {
+        RefugePhase::Night => {
+            if mine(&now.gone) && !mine(&before.gone) {
+                out.push("eteinte");
+                return;
+            }
+            // Mon délai repart : je viens de souffler quelqu'un.
+            if now.breath > before.breath + 1000 {
+                out.push("souffle");
+            }
+            let done = |v: &RefugeView| v.chores.iter().filter(|c| c.1).count();
+            if done(now) > done(before) {
+                out.push("corvee");
+            }
+            match (before.trouble, now.trouble) {
+                (None, Some(_)) => out.push("tempete"),
+                (Some(_), None) => out.push("rallume"),
+                _ => {}
+            }
+        }
+        RefugePhase::Meeting if now.voted.len() > before.voted.len() => out.push("vote"),
+        _ => {}
+    }
+}
+
+/// Mon camp a-t-il gagné la nuit ?
+pub fn won(v: &RefugeView, me: Option<u8>) -> bool {
+    match (v.ending, me) {
+        (Some(end), Some(m)) => end.flames_won() != v.blowers.contains(&m),
+        _ => false,
+    }
 }
 
 fn draw(before: Option<&DrawView>, now: &DrawView, me: Option<usize>, out: &mut Vec<&str>) {
@@ -134,6 +201,10 @@ pub fn hurries(t: &Table) -> bool {
     match &t.stage {
         Stage::Draw(d) => d.phase == DrawPhase::Drawing,
         Stage::Poker(p) => p.turn.is_some() && p.turn == t.me,
+        Stage::Refuge(r) => {
+            let votes = |m: u8| !r.gone.contains(&m) && !r.voted.contains(&m);
+            r.phase == RefugePhase::Meeting && t.me.is_some_and(votes)
+        }
         _ => false,
     }
 }
@@ -285,6 +356,70 @@ mod tests {
     }
 
     #[test]
+    fn a_night_is_heard_by_each_side() {
+        use zogmate_proto::refuge::{Ending, Trick};
+        let night = |phase| RefugeView {
+            phase,
+            blowers: vec![],
+            count: 1,
+            gone: vec![],
+            chores: vec![(0, false)],
+            done: 0,
+            total: 5,
+            caller: None,
+            found: None,
+            voted: vec![],
+            ballots: vec![],
+            chased: None,
+            was_blower: None,
+            breath: 0,
+            trick: 0,
+            trouble: None,
+            storm: 0,
+            held: (false, false),
+            bell: true,
+            flue: None,
+            ending: None,
+        };
+        let stage = |v: &RefugeView| Stage::Refuge(Box::new(v.clone()));
+        let of = |me, a: &RefugeView, b: &RefugeView| between(Kind::Refuge, me, stage(a), stage(b));
+        let with = |phase, change: &dyn Fn(&mut RefugeView)| {
+            let mut v = night(phase);
+            change(&mut v);
+            v
+        };
+        let roles = with(RefugePhase::Roles, &|v| v.blowers = vec![1]);
+        let start = |me| between(Kind::Refuge, me, Stage::Waiting, stage(&roles));
+        assert_eq!(start(1), ["debut", "souffleur"]);
+        assert_eq!(start(0), ["debut", "flamme"]);
+        let calm = night(RefugePhase::Night);
+        let then = |change| of(0, &calm, &with(RefugePhase::Night, change));
+        assert!(of(0, &roles, &calm).is_empty());
+        assert_eq!(then(&|v| v.chores[0].1 = true), ["corvee"]);
+        assert_eq!(then(&|v| v.breath = 25_000), ["souffle"]);
+        assert_eq!(then(&|v| v.trouble = Some(Trick::Gust)), ["tempete"]);
+        assert_eq!(then(&|v| v.gone = vec![0]), ["eteinte"]);
+        assert!(then(&|v| v.gone = vec![1]).is_empty());
+        let gust = with(RefugePhase::Night, &|v| v.trouble = Some(Trick::Gust));
+        assert_eq!(of(0, &gust, &calm), ["rallume"]);
+        let meeting = night(RefugePhase::Meeting);
+        assert_eq!(of(0, &calm, &meeting), ["cloche"]);
+        let found = with(RefugePhase::Meeting, &|v| v.found = Some(1));
+        assert_eq!(of(0, &calm, &found), ["cendres"]);
+        let voted = with(RefugePhase::Meeting, &|v| v.voted = vec![0]);
+        assert_eq!(of(0, &meeting, &voted), ["vote"]);
+        assert_eq!(of(0, &meeting, &night(RefugePhase::Verdict)), ["verdict"]);
+        let over = with(RefugePhase::Over, &|v| {
+            (v.blowers, v.ending) = (vec![1], Some(Ending::Chased))
+        });
+        assert_eq!(of(0, &meeting, &over), ["victoire"]);
+        assert_eq!(of(1, &meeting, &over), ["fin"]);
+        // Qui n'a pas encore voté entend les dernières secondes.
+        let hurried = |v: &RefugeView| hurries(&table(Kind::Refuge, 0, stage(v)));
+        assert!(hurried(&meeting) && !hurried(&voted) && !hurried(&calm));
+    }
+
+    #[test]
     fn the_waiting_room_hears_who_comes_and_pays() {
         let felt = Felt::default();
         let room = || table(Kind::Poker, 0, Stage::Waiting);
@@ -313,6 +448,8 @@ mod tests {
         ] {
             assert!(styles::of(Kind::Draw).render(name).is_some(), "{name}");
         }
-        assert!(styles::of(Kind::Poker).render("tic").is_some());
+        for kind in [Kind::Poker, Kind::Refuge] {
+            assert!(styles::of(kind).render("tic").is_some());
+        }
     }
 }

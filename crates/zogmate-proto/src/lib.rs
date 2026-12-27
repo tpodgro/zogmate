@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 34;
+pub const PROTOCOL_VERSION: u32 = 35;
 /// Plus ancienne version encore acceptée, celle de Zogmate 0.17. Une version ne
 /// fait qu'ajouter des messages à la fin des énumérations : la 16 les droits
 /// précis des rôles et l'accès réglé canal par canal ; la 17 les icônes des
@@ -99,6 +99,7 @@ pub mod card;
 pub mod format;
 pub mod games;
 pub mod pokes;
+pub mod refuge;
 pub mod rights;
 pub mod skin;
 pub mod sparks;
@@ -1637,6 +1638,8 @@ pub enum ServerMsg {
     // ---- Protocole 34 ----
     /// Remplace `Table` pour une table de poker.
     Poker(Box<games::Table>, Box<games::Felt>),
+    /// Où sont les flammes que je vois, plusieurs fois par seconde.
+    Steps(refuge::Steps),
 }
 
 // ---------------------------------------------------------------------------

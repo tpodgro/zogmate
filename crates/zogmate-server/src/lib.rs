@@ -140,6 +140,21 @@ pub fn start(cfg: &config::Config, data_dir: &Path) -> Result<Running> {
         });
     }
     {
+        // Les pas de ceux qui se promènent au refuge.
+        let server = Arc::downgrade(&server);
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_millis(80));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tick.tick().await;
+                match server.upgrade() {
+                    Some(server) => server.games_steps(),
+                    None => return,
+                }
+            }
+        });
+    }
+    {
         // Sauvegarde du jour, puis fichiers qui ne servent plus.
         let keep = cfg.backups;
         let data_dir = data_dir.to_path_buf();

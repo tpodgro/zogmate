@@ -90,6 +90,8 @@ function gameCall(notice) { if (gameVolume() > 0 || !G.shown || document.hidden 
 // --- Ce qui vient de se passer à la table ------------------------------------------------------------
 // Les dernières secondes s'entendent.
 const LAST_SECONDS = 5;
+// Ce qui m'appelle. Une notification jouée à la place le fait taire.
+const CALLS = ['a_toi', 'victoire', 'fin', 'flamme', 'souffleur', 'cloche', 'cendres', 'verdict', 'eteinte', 'tempete'];
 // Ce qu'on entend en passant d'une vue à l'autre, dans l'ordre.
 function heardBetween(before, then, now, felt) {
   const was = stageOf(before), is = stageOf(now), { me } = now, out = [], brought = (f) => (f ? f.brought : 0);
@@ -107,7 +109,25 @@ function heardBetween(before, then, now, felt) {
     if (brought(felt) > brought(then) || coming(felt) > coming(then)) out.push('jetons');
     pokerCues(before.stage.Poker, now.stage.Poker, me, out);
   } else if (is === 'Poker') { out.push('distribue'); if (me !== null && now.stage.Poker.turn === me) out.push('a_toi'); }
+  else if (is === 'Refuge') nightCues(was === 'Refuge' ? before.stage.Refuge : null, now.stage.Refuge, me, out);
   return out;
+}
+function nightCues(before, now, me, out) {
+  const mine = (all) => me !== null && all.includes(me);
+  if (!before || before.phase !== now.phase) {
+    if (now.phase === 'Roles' && me !== null) out.push(mine(now.blowers) ? 'souffleur' : 'flamme');
+    else if (now.phase === 'Meeting') out.push(now.found !== null ? 'cendres' : 'cloche');
+    else if (now.phase === 'Verdict') out.push('verdict');
+    else if (now.phase === 'Over') out.push(me !== null && ['Chores', 'Chased'].includes(now.ending) !== mine(now.blowers) ? 'victoire' : 'fin');
+  } else if (now.phase === 'Night') {
+    if (mine(now.gone) && !mine(before.gone)) { out.push('eteinte'); return; }
+    // Mon délai repart : je viens de souffler quelqu'un.
+    if (now.breath > before.breath + 1000) out.push('souffle');
+    const done = (v) => v.chores.filter((c) => c[1]).length;
+    if (done(now) > done(before)) out.push('corvee');
+    if (now.trouble && !before.trouble) out.push('tempete');
+    if (!now.trouble && before.trouble) out.push('rallume');
+  } else if (now.phase === 'Meeting' && now.voted.length > before.voted.length) out.push('vote');
 }
 function drawCues(before, now, me, out) {
   if (!before || before.round !== now.round || before.artist !== now.artist || before.phase !== now.phase) {
@@ -146,5 +166,6 @@ function pokerCues(before, now, me, out) {
 // Le temps presse-t-il pour moi : qui dessine ou devine, qui doit jouer.
 function hurries(t) {
   const stage = stageOf(t);
+  if (stage === 'Refuge') { const v = t.stage.Refuge; return v.phase === 'Meeting' && t.me !== null && !v.gone.includes(t.me) && !v.voted.includes(t.me); }
   return stage === 'Draw' ? t.stage.Draw.phase === 'Drawing' : stage === 'Poker' && t.me !== null && t.stage.Poker.turn === t.me;
 }

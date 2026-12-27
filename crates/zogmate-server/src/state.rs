@@ -220,6 +220,8 @@ const V32: u32 = 32;
 const V33: u32 = 33;
 /// Protocole des recaves et du cashgame.
 const V34: u32 = 34;
+/// Protocole du refuge (« Qui a soufflé ? »).
+const V35: u32 = 35;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 
@@ -4071,7 +4073,11 @@ impl Server {
                 && st
                     .clients
                     .get(&from)
-                    .is_some_and(|me| st.meets(me, c) && st.meets(c, me))
+                    .is_some_and(|me| {
+                        st.meets(me, c)
+                            && st.meets(c, me)
+                            && (c.info.channel != ch || Self::game_hears(&st, ch, c, me))
+                    })
             {
                 c.link.send_voice(&packet);
             }
@@ -4087,12 +4093,16 @@ impl Server {
             .filter(|c| c.share_voices && c.info.channel == ch)
             .filter_map(|c| c.share.as_ref())
             .collect();
+        let Some(me) = st.clients.get(&from) else {
+            return;
+        };
         for c in st.clients.values() {
             if c.info.id != from
                 && (c.info.channel == ch
                     || c.listening == Some(ch)
                     || voiced.iter().any(|s| s.viewers.contains_key(&c.info.id)))
                 && !c.info.deafened
+                && Self::game_hears(&st, ch, c, me)
             {
                 // Échec = client saturé ou parti : on jette le paquet, c'est de la voix.
                 c.link.send_voice(&packet);
@@ -4930,7 +4940,8 @@ impl Server {
     // -----------------------------------------------------------------------
 
     fn send_to(c: &Client, msg: &ServerMsg) {
-        if c.tx.try_send(msg.clone()).is_err() {
+        let older = (c.protocol < V35).then(|| Self::older_games(msg)).flatten();
+        if c.tx.try_send(older.unwrap_or_else(|| msg.clone())).is_err() {
             tracing::warn!(client = c.info.id, "file d'envoi pleine, déconnexion");
             c.link.close(1, "connexion trop lente");
         }

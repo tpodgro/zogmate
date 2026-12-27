@@ -5140,6 +5140,78 @@ fn drawing(t: &Table) -> Option<&games::DrawView> {
     }
 }
 
+/// Une nuit au refuge : personne ne sait qui souffle, sauf lui. Quelqu'un sonne la
+/// cloche, et tous le chassent.
+#[test]
+fn a_blower_is_chased() {
+    use zogmate_proto::refuge::{Ending, RefugeAct, RefugePhase, RefugeView, SPEED, Spot};
+    use zogmate_server::games::chart::{chart, far, pack, unpack};
+    fn night(t: &Table) -> Option<&RefugeView> {
+        match &t.stage {
+            Stage::Refuge(r) => Some(r),
+            _ => None,
+        }
+    }
+    let srv = server("refuge", |_| {});
+    let all = ["Ana", "Bob", "Zoe", "Max"].map(|n| join(&srv, n));
+    let ana = &all[0];
+    play(ana, Act::Open(Setup::new(games::Kind::Refuge)));
+    // Une demande arrivée avant la table serait refusée.
+    table(ana, "table", |t| (t.seats.len() == 1).then_some(()));
+    for (n, c) in all.iter().enumerate().skip(1) {
+        play(c, Act::Join);
+        table(ana, "une personne de plus", |t| {
+            (t.seats.len() == n + 1).then_some(())
+        });
+    }
+    play(ana, Act::Start);
+    let blowers: Vec<Vec<u8>> = (all.iter())
+        .map(|c| table(c, "rôle", |t| night(t).map(|r| r.blowers.clone())))
+        .collect();
+    let known: Vec<usize> = (0..4).filter(|i| !blowers[*i].is_empty()).collect();
+    let [blower] = known[..] else {
+        panic!("un seul le sait : {blowers:?}");
+    };
+    assert_eq!(blowers[blower], [blower as u8]);
+    table(ana, "la nuit", |t| {
+        night(t).filter(|r| r.phase == RefugePhase::Night).map(drop)
+    });
+    // Ana va jusqu'à la cloche, à son pas, et la sonne.
+    let (me, leap): (Spot, u8) = wait(&ana.s, "où je suis", |ev| match ev {
+        Event::Server(ServerMsg::Steps(s)) => Some((s.me, s.leap)),
+        _ => None,
+    });
+    let (mut at, bell) = (unpack(me), chart().bell);
+    for _ in 0..200 {
+        if far(at, bell) < 1.0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        let k = SPEED * 0.05 / far(at, bell);
+        let by = ((bell.0 - at.0) * k, (bell.1 - at.1) * k);
+        at = chart().slide(at, by);
+        play(ana, Act::Refuge(RefugeAct::Walk { at: pack(at), leap }));
+    }
+    // La nuit, une réaction trahirait qui est là.
+    ana.s.msg(ClientMsg::Cheer("😂".into()));
+    assert!(refusal(ana).contains("nuit"));
+    play(ana, Act::Refuge(RefugeAct::Bell));
+    for c in &all {
+        let caller = table(c, "réunion", |t| {
+            night(t)
+                .filter(|r| r.phase == RefugePhase::Meeting)
+                .map(|r| (r.caller, r.found))
+        });
+        assert_eq!(caller, (Some(0), None));
+        play(c, Act::Refuge(RefugeAct::Vote(Some(blower as u8))));
+    }
+    let end = table(&all[(blower + 1) % 4], "fin", |t| {
+        night(t).filter(|r| r.phase == RefugePhase::Over).cloned()
+    });
+    assert_eq!(end.ending, Some(Ending::Chased));
+    assert_eq!(end.blowers, [blower as u8]);
+}
+
 /// Un dessin à deviner, du salon au mot trouvé. Le mot ne va qu'à qui le sait.
 #[test]
 fn a_drawing_is_guessed() {
@@ -5158,7 +5230,7 @@ fn a_drawing_is_guessed() {
     // Les mots ajoutés ne vont qu'à celui qui gère.
     let words = |t: &Table| match &t.setup {
         Setup::Draw(d) => Some((d.words.len(), t.custom)),
-        Setup::Poker(_) => None,
+        _ => None,
     };
     assert_eq!(table(&ana, "table", words), (12, 12));
     assert_eq!(table(&bob, "table", words), (0, 12));
