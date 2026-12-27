@@ -23,8 +23,8 @@
 - **Une invitation à coller.** Tes amis entrent avec un nom de serveur du type
   `TonServeur#K7QF2M9XTB`, jamais avec ton adresse IP.
 - **Un lobby autour du feu.** Chaque canal vocal est un lieu en 3D, parmi dix, et
-  chacun y est une flamme qui parle avec sa voix. Tu choisis sa couleur, son
-  visage et sa tenue.
+  chacun y est une flamme qui parle avec sa voix. Tu choisis sa couleur, ses
+  yeux, sa bouche et sa tenue.
 - **Une voix claire.** Opus 48 kHz, suppression du bruit, de l'écho et du
   clavier, même volume pour tout le monde.
 - **Le partage d'écran.** Un jeu ou l'écran entier, avec le son, à plusieurs en
@@ -74,14 +74,15 @@ complémentaires* puis *Exécuter quand même*.
   la vue suit ta souris ou se fait glisser. L'heure et l'icône des réglages, en
   haut à droite, ouvrent les réglages de la scène : lumière, lieu et flammes.
 - **Une personne, une flamme** : chacun a sa silhouette et sa couleur, à choisir
-  dans son profil, avec un visage parmi onze. La flamme est en 3D, éclairée par le
+  dans son profil, parmi vingt et une. La flamme est en 3D, éclairée par le
   feu (en 2D si tu préfères). Elle bouge et parle avec la voix, s'emballe quand on
   crie, et ses yeux disent si la personne écoute, a coupé son micro ou son son, ou
   est inactive.
 - **Une garde-robe** : dans le profil, chacun habille sa flamme. Lunettes,
   chapeaux, barbes, parures, outils animés, yeux, bouche, mèches et matière, en six
   raretés, du commun au mythique. Des packs donnent une tenue entière pour moins
-  cher. Tout le monde voit la tenue, dans l'application comme dans le navigateur.
+  cher. La barbe se teint de la couleur qu'on veut, gratuitement. Tout le monde voit la
+  tenue, dans l'application comme dans le navigateur.
 - **Profils** : une flamme et un petit texte par personne. Un clic sur quelqu'un
   ouvre sa carte, avec son temps de connexion et d'inactivité. Ton pseudo prend
   la couleur de ta flamme, et chaque rôle a son icône.
@@ -747,8 +748,8 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   reconnexion marchent avec tous les serveurs.
 - La silhouette de chacun et le lieu d'un canal demandent un serveur 0.23 ou plus
   récent pour être vus par les autres.
-- Le visage et la tenue de chacun demandent un serveur 0.24 ou plus récent pour être
-  vus par les autres.
+- La tenue de chacun demande un serveur 0.24 ou plus récent pour être vue par les
+  autres.
 - Couper le son en gardant son micro, et rester entendu de ses spectateurs micro
   coupé, demandent un serveur 0.24 ou plus récent.
 - Le silence pendant un plein écran n'existe que dans l'application Windows :

@@ -152,7 +152,6 @@ pub struct Eye {
 
 /// Un visage : deux yeux, une bouche au repos et ce qui le rend unique.
 struct Look {
-    name: &'static str,
     eyes: [Eye; 2],
     /// Demi-largeur, sourire (de -1 à 1), travers et ouverture au repos.
     mouth: [f32; 4],
@@ -172,6 +171,8 @@ pub enum Extra {
     Rabbit,
     Grin,
     Lips,
+    /// Au repos, elle n'a que le dessin du catalogue.
+    Blank,
 }
 
 pub const fn eye(r: f32, lid: f32, cheek: f32, tilt: f32, pupil: f32) -> Eye {
@@ -184,13 +185,8 @@ pub const fn eye(r: f32, lid: f32, cheek: f32, tilt: f32, pupil: f32) -> Eye {
     }
 }
 
-const fn look(name: &'static str, eyes: [Eye; 2], mouth: [f32; 4], extra: Extra) -> Look {
-    Look {
-        name,
-        eyes,
-        mouth,
-        extra,
-    }
+const fn look(eyes: [Eye; 2], mouth: [f32; 4], extra: Extra) -> Look {
+    Look { eyes, mouth, extra }
 }
 
 pub const LAUGH: Eye = eye(0.0, 0.0, 0.0, 0.0, 0.0);
@@ -199,38 +195,39 @@ const SLY: Eye = eye(44.0, 0.28, 0.18, 2.0, 19.0);
 const SHY: Eye = eye(39.0, 0.0, 0.0, 0.0, 23.0);
 const WOW: Eye = eye(45.0, 0.0, 0.0, 0.0, 14.0);
 const COOL: Eye = eye(46.0, 0.37, 0.0, -5.0, 22.0);
-const BITE: Eye = eye(43.0, 0.12, 0.0, 0.0, 18.0);
+pub const BITE: Eye = eye(43.0, 0.12, 0.0, 0.0, 18.0);
 const DREAM: Eye = eye(43.0, 0.36, 0.0, 6.0, 20.0);
 const GRUMPY: Eye = eye(43.0, 0.30, 0.0, -11.0, 18.0);
 
-/// Les visages au choix, dans l'ordre de `zogmate_proto::FACES`.
+/// Les visages que donne une identité, ou choisis avant que l'atelier ne sépare les
+/// yeux et la bouche, dans l'ordre de `zogmate_proto::FACES`.
 const LOOKS: [Look; 11] = [
-    look("Joyeux", [ROUND; 2], [36.0, 1.0, 0.0, 0.0], Extra::None),
-    look("Rieur", [LAUGH; 2], [40.0, 0.9, 0.0, 0.55], Extra::None),
-    look("Malicieux", [SLY; 2], [34.0, 0.7, 1.0, 0.0], Extra::None),
-    look("Timide", [SHY; 2], [15.0, 0.9, 0.0, 0.0], Extra::Blush),
-    look("Étonné", [WOW; 2], [13.0, 0.0, 0.0, 0.5], Extra::None),
-    look("Blasé", [COOL; 2], [26.0, 0.1, 0.7, 0.0], Extra::None),
-    look(
-        "Taquin",
-        [ROUND, LAUGH],
-        [34.0, 0.9, 0.0, 0.0],
-        Extra::Tongue,
-    ),
-    look("Cyclope", [ROUND; 2], [32.0, 0.9, 0.0, 0.0], Extra::One),
-    look("Croqueur", [BITE; 2], [42.0, 0.8, 0.0, 0.0], Extra::Fangs),
-    look("Rêveur", [DREAM; 2], [20.0, 0.8, 0.0, 0.0], Extra::None),
-    look("Grognon", [GRUMPY; 2], [28.0, -0.8, 0.0, 0.0], Extra::None),
+    // Joyeux.
+    look([ROUND; 2], [36.0, 1.0, 0.0, 0.0], Extra::None),
+    // Rieur.
+    look([LAUGH; 2], [40.0, 0.9, 0.0, 0.55], Extra::None),
+    // Malicieux.
+    look([SLY; 2], [34.0, 0.7, 1.0, 0.0], Extra::None),
+    // Timide.
+    look([SHY; 2], [15.0, 0.9, 0.0, 0.0], Extra::Blush),
+    // Étonné.
+    look([WOW; 2], [13.0, 0.0, 0.0, 0.5], Extra::None),
+    // Blasé.
+    look([COOL; 2], [26.0, 0.1, 0.7, 0.0], Extra::None),
+    // Taquin.
+    look([ROUND, LAUGH], [34.0, 0.9, 0.0, 0.0], Extra::Tongue),
+    // Cyclope.
+    look([ROUND; 2], [32.0, 0.9, 0.0, 0.0], Extra::One),
+    // Croqueur.
+    look([BITE; 2], [42.0, 0.8, 0.0, 0.0], Extra::Fangs),
+    // Rêveur.
+    look([DREAM; 2], [20.0, 0.8, 0.0, 0.0], Extra::None),
+    // Grognon.
+    look([GRUMPY; 2], [28.0, -0.8, 0.0, 0.0], Extra::None),
 ];
 
 /// Ceux qu'une identité peut donner d'office : les plus gais.
 const GIVEN: [u8; 10] = [1, 2, 3, 4, 5, 7, 9, 10, 1, 7];
-
-/// Nom d'un visage, de 1 à `FACES`.
-pub fn face_name(face: u8) -> &'static str {
-    let at = usize::from(face).checked_sub(1);
-    at.and_then(|i| LOOKS.get(i)).map_or("", |l| l.name)
-}
 
 /// La flamme d'une personne : sa coiffure, retouchée par son identité.
 #[derive(Clone, Debug, PartialEq)]
@@ -326,15 +323,19 @@ impl Form {
     /// La même, avec sa tenue (voir `zogmate_proto::skin`).
     pub fn dressed(mut self, skin: &[u8]) -> Self {
         self.skin = Skin::new(skin);
+        skin::with_cut(&mut self.wide, &mut self.locks, &mut self.dips, self.skin);
         skin::with_locks(&mut self.locks, &mut self.dips, self.skin);
         skin::tuck(&mut self.locks, &mut self.dips, self.skin);
         self
     }
 
-    /// Un seul œil, au milieu : le Cyclope, sauf s'il en a choisi d'autres.
+    /// Un seul œil, au milieu : le visage Cyclope sans yeux choisis, ou ses yeux.
     fn one_eyed(&self) -> bool {
         let look = &LOOKS[usize::from(self.face).clamp(1, LOOKS.len()) - 1];
-        look.extra == Extra::One && self.skin.get(zogmate_proto::skin::EYES) == 0
+        match self.skin.get(zogmate_proto::skin::EYES) {
+            0 => look.extra == Extra::One,
+            eyes => eyes == zogmate_proto::skin::CYCLOPS,
+        }
     }
 }
 
@@ -1252,6 +1253,7 @@ impl Flame<'_> {
         let grown = |p: &Pos2| place(pos2(200.0, 270.0).lerp(*p, open));
         for part in features(self.form, self.mood, self.now, self.gaze) {
             let color = match part.tint {
+                Tint::Own(color) => color,
                 Tint::Ink => INK,
                 Tint::White => Color32::WHITE,
                 Tint::Tongue => tongue,
@@ -1295,7 +1297,9 @@ impl Flame<'_> {
 const EYE: usize = 28;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Tint {
+pub enum Tint {
+    /// Sa propre couleur.
+    Own(Color32),
     Ink,
     White,
     Tongue,
@@ -1361,7 +1365,8 @@ fn features(form: &Form, mood: Mood, now: Now, gaze: Gaze) -> Vec<Part> {
     let one = form.one_eyed();
     let eyes = skin::eyes(form.skin).unwrap_or(Eyes::Pair(look.eyes[0], look.eyes[1]));
     // Une bouche choisie garde ses propres détails.
-    let (own_mouth, extra) = skin::mouth(form.skin).unwrap_or((look.mouth, look.extra));
+    let (own_mouth, extra, drawn_mouth) =
+        skin::mouth(form.skin).unwrap_or((look.mouth, look.extra, 0));
     let hidden = one && mood != Mood::Away && skin::eye_hidden(form.skin);
     let high = 246.0 - 14.0 * shout;
     let arc = |c: f32, w: f32, from: f32, by: f32| -> Vec<Pos2> {
@@ -1379,6 +1384,7 @@ fn features(form: &Form, mood: Mood, now: Now, gaze: Gaze) -> Vec<Part> {
         let (mut e, drawn) = match eyes {
             Eyes::Pair(a, b) => ([a, b][i], None),
             Eyes::Drawn(kind) => (ROUND, Some(kind)),
+            Eyes::Layers(_) => (ROUND, None),
         };
         if one {
             e.r = 56.0;
@@ -1394,6 +1400,11 @@ fn features(form: &Form, mood: Mood, now: Now, gaze: Gaze) -> Vec<Part> {
                     pos2(from, high + 24.0),
                 ];
                 add(Tint::Ink, 16.0, line.to_vec());
+            }
+            _ if matches!(eyes, Eyes::Layers(_)) => {
+                if let Eyes::Layers(n) = eyes {
+                    skin::layered_eye(n, &mut add, pos2(c, high), s, gaze, t, level, shout);
+                }
             }
             _ if drawn.is_some_and(|k| k != Drawn::Lash) => {
                 if let Some(kind) = drawn {
@@ -1528,6 +1539,23 @@ fn features(form: &Form, mood: Mood, now: Now, gaze: Gaze) -> Vec<Part> {
             })
             .collect()
     };
+    // Une bouche du catalogue : ce qu'elle ajoute, sous le trait puis par-dessus.
+    let shown = if mood == Mood::Away { 0 } else { drawn_mouth };
+    let wide_open = tall >= if extra == Extra::Grin { 40.0 } else { 5.0 };
+    let (at, opened) = (pos2(200.0, my), (tall, wide_open));
+    skin::mouth_layers(shown, &mut add, true, at, opened, t);
+    let finish = |mut parts: Vec<Part>| {
+        let mut add = |tint, width, points: Vec<Pos2>| {
+            let points = points.into_iter().map(|p| p + moved).collect();
+            parts.push(Part {
+                tint,
+                points,
+                width,
+            });
+        };
+        skin::mouth_layers(shown, &mut add, false, at, opened, t);
+        parts
+    };
     if tall < 5.0 {
         if extra == Extra::Cat {
             let nose = [(190.0, -17.0), (210.0, -17.0), (200.0, -7.0)];
@@ -1541,7 +1569,7 @@ fn features(form: &Form, mood: Mood, now: Now, gaze: Gaze) -> Vec<Part> {
                 )
             };
             add(Tint::Ink, 9.0, (0..=24).map(at).collect());
-            return parts;
+            return finish(parts);
         }
         if extra == Extra::Lips {
             let round = |k: f32| (1.0 - k * k).max(0.0).sqrt();
@@ -1552,7 +1580,7 @@ fn features(form: &Form, mood: Mood, now: Now, gaze: Gaze) -> Vec<Part> {
             lips.extend(down.into_iter().skip(1).take(15));
             add(Tint::Red, 0.0, lips);
             add(Tint::Ink, 4.5, line(&middle, w * 0.9, false));
-            return parts;
+            return finish(parts);
         }
         if extra == Extra::Tongue {
             let c = 200.0 + w * 0.35;
@@ -1564,7 +1592,9 @@ fn features(form: &Form, mood: Mood, now: Now, gaze: Gaze) -> Vec<Part> {
             }));
             add(Tint::Tongue, 0.0, lick);
         }
-        add(Tint::Ink, 10.0, line(&middle, w, false));
+        if extra != Extra::Blank {
+            add(Tint::Ink, 10.0, line(&middle, w, false));
+        }
         if extra == Extra::Rabbit {
             let b = middle(0.0) + 1.0;
             let gum = [(183.0, b), (217.0, b), (215.0, b + 25.0), (185.0, b + 25.0)];
@@ -1583,7 +1613,7 @@ fn features(form: &Form, mood: Mood, now: Now, gaze: Gaze) -> Vec<Part> {
                 );
             }
         }
-        return parts;
+        return finish(parts);
     }
     let bulge = |k: f32| (1.0 - k * k).max(0.0).sqrt();
     let part = 0.42 - 0.27 * smile.max(0.0);
@@ -1599,7 +1629,7 @@ fn features(form: &Form, mood: Mood, now: Now, gaze: Gaze) -> Vec<Part> {
     }
     add(Tint::Ink, 0.0, lips);
     if mood == Mood::Away || tall < 16.0 {
-        return parts;
+        return finish(parts);
     }
     if extra == Extra::Grin && tall < 40.0 {
         let upper = |k: f32| top(k * 0.86) + 4.5;
@@ -1613,7 +1643,7 @@ fn features(form: &Form, mood: Mood, now: Now, gaze: Gaze) -> Vec<Part> {
             let x = 200.0 + k * w * 0.9;
             add(Tint::Ink, 3.0, vec![pos2(x, upper(k)), pos2(x, under(k))]);
         }
-        return parts;
+        return finish(parts);
     }
     // La langue, posée au fond.
     let deep = |k: f32| low(k * 0.74) - 4.5;
@@ -1645,7 +1675,7 @@ fn features(form: &Form, mood: Mood, now: Now, gaze: Gaze) -> Vec<Part> {
         teeth.extend(line(&under, w * 0.8, true).into_iter().skip(1).take(15));
         add(Tint::White, 0.0, teeth);
     }
-    parts
+    finish(parts)
 }
 
 /// Un rectangle aux coins ronds, penché comme un pansement ; `half` : ses
@@ -1990,7 +2020,6 @@ mod tests {
         for face in 1..=zogmate_proto::FACES {
             let form = Form::new("abc", zogmate_proto::join_shape(3, face));
             assert_eq!(form.face(), face);
-            assert!(!face_name(face).is_empty());
             for (mood, step) in moods.into_iter().flat_map(|m| (0..30).map(move |i| (m, i))) {
                 let part = step as f32 / 29.0;
                 let now = Now {

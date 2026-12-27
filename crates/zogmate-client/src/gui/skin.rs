@@ -2,7 +2,7 @@
 //! sa matière. Mêmes règles que `skin.js` du client web. Les dessins viennent du
 //! catalogue commun (`assets/accessoires.json`).
 
-use super::flame::{Extra, Eye, LAUGH, Lock, Mood, Now, ROUND, dimmed, eye};
+use super::flame::{BITE, Extra, Eye, LAUGH, Lock, Mood, Now, ROUND, Tint, dimmed, eye};
 use super::theme::mix;
 use eframe::egui::{Color32, Pos2, Vec2, pos2, vec2};
 use serde::Deserialize;
@@ -13,7 +13,11 @@ use zogmate_proto::skin::{self as slots, SLOTS};
 /// Une tenue : un numéro par famille, zéro sans choix. Un objet que cette version
 /// ne connaît pas ne se voit pas.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-pub struct Skin([u8; SLOTS.len()]);
+pub struct Skin {
+    worn: [u8; SLOTS.len()],
+    /// Couleur choisie pour la barbe.
+    beard: Option<[u8; 3]>,
+}
 
 impl Skin {
     pub fn new(sent: &[u8]) -> Self {
@@ -21,11 +25,14 @@ impl Skin {
         for (slot, (to, n)) in own.iter_mut().zip(sent).enumerate() {
             *to = if *n <= slots::count(slot) { *n } else { 0 };
         }
-        Self(own)
+        Self {
+            worn: own,
+            beard: slots::beard_color(sent),
+        }
     }
 
     pub fn get(self, slot: usize) -> u8 {
-        self.0[slot]
+        self.worn[slot]
     }
 }
 
@@ -45,14 +52,16 @@ pub enum Drawn {
 pub enum Eyes {
     Pair(Eye, Eye),
     Drawn(Drawn),
+    /// Un dessin du catalogue, par son numéro.
+    Layers(u8),
 }
 
 const fn both(e: Eye) -> Eyes {
     Eyes::Pair(e, e)
 }
 
-/// Les yeux au choix, dans l'ordre du catalogue.
-const EYES: [(&str, Eyes); 16] = [
+/// Les premiers yeux, dans l'ordre du catalogue ; ses dessins viennent à la suite.
+const EYES: [(&str, Eyes); 18] = [
     ("Billes", both(ROUND)),
     ("Rieurs", both(LAUGH)),
     ("Malicieux", both(eye(44.0, 0.28, 0.18, 2.0, 19.0))),
@@ -69,9 +78,11 @@ const EYES: [(&str, Eyes); 16] = [
     ("Spirales", Eyes::Drawn(Drawn::Spiral)),
     ("Félins", Eyes::Drawn(Drawn::Cat)),
     ("Cils", Eyes::Drawn(Drawn::Lash)),
+    ("Cyclope", both(ROUND)),
+    ("Gourmands", both(BITE)),
 ];
 
-/// Les bouches : demi-largeur, sourire, travers, ouverture au repos, et le détail.
+/// Les premières bouches : demi-largeur, sourire, travers, ouverture au repos, et le détail.
 const MOUTHS: [(&str, [f32; 4], Extra); 13] = [
     ("Sourire", [36.0, 1.0, 0.0, 0.0], Extra::None),
     ("Grand rire", [40.0, 0.9, 0.0, 0.55], Extra::None),
@@ -102,20 +113,34 @@ fn pick<T>(table: &[T], item: u8) -> Option<&T> {
 }
 
 pub fn eyes(skin: Skin) -> Option<Eyes> {
-    pick(&EYES, skin.get(slots::EYES)).map(|e| e.1)
+    let item = skin.get(slots::EYES);
+    let layers = || Eyes::Layers(item - EYES.len() as u8);
+    (item != 0).then(|| pick(&EYES, item).map_or_else(layers, |e| e.1))
 }
 
-pub fn mouth(skin: Skin) -> Option<([f32; 4], Extra)> {
-    pick(&MOUTHS, skin.get(slots::MOUTH)).map(|m| (m.1, m.2))
+/// Une bouche choisie : son trait, son détail, et son dessin du catalogue s'il y en a.
+pub fn mouth(skin: Skin) -> Option<([f32; 4], Extra, u8)> {
+    let item = skin.get(slots::MOUTH);
+    if let Some((_, base, extra)) = pick(&MOUTHS, item) {
+        return Some((*base, *extra, 0));
+    }
+    let drawn = item.checked_sub(MOUTHS.len() as u8)?;
+    let (base, extra) = pick(&WARDROBE.mouths, drawn)?;
+    Some((*base, *extra, drawn))
 }
 
 /// Nom d'un objet.
 pub fn item_name(slot: usize, item: u8) -> &'static str {
+    let later = |old: usize| {
+        let item = item.checked_sub(old as u8)?;
+        wardrobe(slot, item).map(|i| i.name.as_str())
+    };
     let name = match slot {
-        slots::EYES => pick(&EYES, item).map(|e| e.0),
-        slots::MOUTH => pick(&MOUTHS, item).map(|m| m.0),
+        slots::EYES => pick(&EYES, item).map_or_else(|| later(EYES.len()), |e| Some(e.0)),
+        slots::MOUTH => pick(&MOUTHS, item).map_or_else(|| later(MOUTHS.len()), |m| Some(m.0)),
         slots::LOCKS => pick(&LOCKS, item).copied(),
-        _ => wardrobe(slot, item).map(|i| i.name.as_str()),
+        slots::CUT => pick(&WARDROBE.cuts, item).map(|c| c.0.as_str()),
+        _ => later(0),
     };
     name.unwrap_or_default()
 }
@@ -160,6 +185,13 @@ pub fn body_color(color: Color32, skin: Skin, mood: Mood, y: f32) -> Color32 {
         ends.1 * high,
     );
     mix(up, dimmed(foot.0, mood), foot.1 * low)
+}
+
+/// Une coupe remplace les mèches de la silhouette, et sa largeur.
+pub fn with_cut(wide: &mut f32, locks: &mut Vec<Lock>, dips: &mut Vec<[f32; 2]>, skin: Skin) {
+    if let Some((_, w, l, d)) = pick(&WARDROBE.cuts, skin.get(slots::CUT)) {
+        (*wide, *locks, *dips) = (*w, l.clone(), d.clone());
+    }
 }
 
 /// Un chapeau qui couvre la tête range les mèches dessous, au ras du crâne.
@@ -263,7 +295,11 @@ struct Item {
     layers: Vec<Layer>,
 }
 
-type RawItem = (String, Vec<(String, String, f32, f32, Vec<f32>)>);
+type RawLayers = Vec<(String, String, f32, f32, Vec<f32>)>;
+type RawItem = (String, RawLayers);
+type RawMouth = (String, [f32; 4], String, RawLayers);
+/// Une coupe : son nom, la largeur du corps, ses mèches et leurs creux.
+type Cut = (String, f32, Vec<Lock>, Vec<[f32; 2]>);
 
 #[derive(Deserialize)]
 struct Drawings {
@@ -273,6 +309,9 @@ struct Drawings {
     outil: Vec<RawItem>,
     matiere: Vec<RawItem>,
     barbe: Vec<RawItem>,
+    yeux: Vec<RawItem>,
+    bouche: Vec<RawMouth>,
+    coupe: Vec<Cut>,
     gestes: Vec<Gesture>,
     teintes: Vec<Tints>,
 }
@@ -286,6 +325,9 @@ struct Wardrobe {
     items: [Vec<Item>; SLOTS.len()],
     gestures: Vec<Gesture>,
     tints: Vec<[(Color32, f32); 3]>,
+    /// Le trait de chaque bouche du catalogue, et son détail.
+    mouths: Vec<([f32; 4], Extra)>,
+    cuts: Vec<Cut>,
 }
 
 static WARDROBE: LazyLock<Wardrobe> = LazyLock::new(|| {
@@ -314,6 +356,15 @@ static WARDROBE: LazyLock<Wardrobe> = LazyLock::new(|| {
     items[slots::TOOL] = ready(d.outil);
     items[slots::MATTER] = ready(d.matiere);
     items[slots::BEARD] = ready(d.barbe);
+    items[slots::EYES] = ready(d.yeux);
+    let extra = |name: &str| match name {
+        "grin" => Extra::Grin,
+        "fangs" => Extra::Fangs,
+        "blank" => Extra::Blank,
+        _ => Extra::None,
+    };
+    let mouths = d.bouche.iter().map(|m| (m.1, extra(&m.2))).collect();
+    items[slots::MOUTH] = ready(d.bouche.into_iter().map(|m| (m.0, m.3)).collect());
     let ink = |c: &str| Color32::from_hex(c).unwrap_or_default();
     let tints =
         |(own, a, ends, b, foot, c): Tints| [(ink(&own), a), (ink(&ends), b), (ink(&foot), c)];
@@ -321,6 +372,8 @@ static WARDROBE: LazyLock<Wardrobe> = LazyLock::new(|| {
         items,
         gestures: d.gestes,
         tints: d.teintes.into_iter().map(tints).collect(),
+        mouths,
+        cuts: d.coupe,
     }
 });
 
@@ -349,6 +402,123 @@ fn polyline(d: &[f32]) -> Vec<Pos2> {
         out.pop();
     }
     out
+}
+
+/// Une couche qui scintille.
+fn twinkle(l: &Layer, t: f32) -> f32 {
+    if !l.has('c') {
+        return 1.0;
+    }
+    1.0 - t.clamp(0.0, 1.0) * 0.35 * (1.0 + (t * 3.1 + l.points[0].x).sin())
+}
+
+/// Donne au visage une couche dessinée à part, une fois ses points à leur place.
+fn add_layer(l: &Layer, add: &mut impl FnMut(Tint, f32, Vec<Pos2>), alpha: f32, points: Vec<Pos2>) {
+    let color = l.color.unwrap_or_default();
+    // L'encre des yeux prend un reflet en volume.
+    let tint = if color == super::theme::INK {
+        Tint::Ink
+    } else {
+        Tint::Own(color.gamma_multiply((l.alpha * alpha).max(0.0)))
+    };
+    let mut points = points;
+    if l.width > 0.0 && l.has('o') {
+        points.push(points[0]);
+    }
+    add(tint, l.width, points);
+}
+
+/// Un œil du catalogue, autour de `c` ; `s` : le côté. Voir `gen-accessoires.py`.
+#[allow(clippy::too_many_arguments)]
+pub fn layered_eye(
+    item: u8,
+    add: &mut impl FnMut(Tint, f32, Vec<Pos2>),
+    c: Pos2,
+    s: f32,
+    super::flame::Gaze { x, y, blink, .. }: super::flame::Gaze,
+    t: f32,
+    level: f32,
+    shout: f32,
+) {
+    let big = 1.0 + 0.05 * level + 0.1 * shout;
+    let shut = if blink { 0.12 } else { 1.0 };
+    let on = t.clamp(0.0, 1.0);
+    for l in wardrobe(slots::EYES, item).iter().flat_map(|i| &i.layers) {
+        // La pupille grandit avec la voix ; une larme coule, d'un côté puis de l'autre.
+        let grown = if l.has('g') {
+            1.0 + 0.18 * level - 0.3 * shout
+        } else {
+            1.0
+        };
+        let size = big * grown;
+        let side = if l.has('m') { s } else { 1.0 };
+        let look = if l.has('p') {
+            vec2(x, y) * 9.0
+        } else {
+            Vec2::ZERO
+        };
+        let (mut alpha, mut fall) = (twinkle(l, t), 0.0);
+        if l.has('y') {
+            fall = (t * 0.45 + if s > 0.0 { 0.5 } else { 0.0 }).rem_euclid(1.0);
+            alpha *= 1.0 + on * (((fall * 1.15).min(1.0) * PI).sin() - 1.0);
+        }
+        let put = |p: &Pos2| {
+            let across = (p.x * side * size + look.x) * big;
+            c + vec2(across, (p.y * size + look.y) * shut + on * fall * 34.0)
+        };
+        add_layer(l, add, alpha, l.points.iter().map(put).collect());
+    }
+}
+
+/// Ce qu'une bouche du catalogue ajoute, sous elle ou par-dessus, autour de `c`.
+/// `tall` : de combien elle s'ouvre ; `open` : si elle montre son intérieur.
+pub fn mouth_layers(
+    item: u8,
+    add: &mut impl FnMut(Tint, f32, Vec<Pos2>),
+    under: bool,
+    c: Pos2,
+    (tall, open): (f32, bool),
+    t: f32,
+) {
+    for l in wardrobe(slots::MOUTH, item).iter().flat_map(|i| &i.layers) {
+        if l.has('u') != under || l.has(if open { 'r' } else { 'g' }) {
+            continue;
+        }
+        let beat = if l.has('b') {
+            1.0 + t.clamp(0.0, 1.0) * 0.06 * (t * 2.6).sin()
+        } else {
+            1.0
+        };
+        let down = if l.has('j') && tall >= 5.0 {
+            tall * 0.55
+        } else {
+            0.0
+        };
+        let put = |p: &Pos2| c + p.to_vec2() * beat + vec2(0.0, down);
+        add_layer(l, add, twinkle(l, t), l.points.iter().map(put).collect());
+    }
+}
+
+/// Part de lumière d'une couleur, de 0 à 1.
+fn lightness(c: Color32) -> f32 {
+    (0.299 * f32::from(c.r()) + 0.587 * f32::from(c.g()) + 0.114 * f32::from(c.b())) / 255.0
+}
+
+/// Un poil teint : plus sombre ou plus clair que la couleur choisie, comme il
+/// l'était à côté de `base`, la première couche. Une couleur presque noire ne peut
+/// que s'éclaircir, une presque blanche que s'assombrir.
+fn hair_ink(color: Color32, base: Color32, chosen: Color32) -> Color32 {
+    let own = lightness(chosen);
+    let by = match lightness(color) - lightness(base) {
+        by if own < 0.22 => by.abs(),
+        by if own > 0.8 => -0.5 * by.abs(),
+        by => by,
+    };
+    if by < 0.0 {
+        mix(chosen, Color32::BLACK, (-by * 1.4).min(1.0))
+    } else {
+        mix(chosen, Color32::WHITE, by)
+    }
 }
 
 /// Quand peindre une couche : sous la flamme, sous le visage ou par-dessus.
@@ -500,6 +670,15 @@ pub fn pieces(w: Wearer, when: When, now: Now, gaze: f32, aim: f32) -> Vec<Piece
             }
         }
         let (sin, cos) = (angle.sin() * size, angle.cos() * size);
+        // La couleur choisie pour la barbe, et la première qu'elle remplace.
+        let dye = w
+            .skin
+            .beard
+            .filter(|_| slot == slots::BEARD)
+            .and_then(|[r, g, b]| {
+                let base = item.layers.iter().find(|l| l.has('w'))?.color?;
+                Some((base, Color32::from_rgb(r, g, b)))
+            });
         for l in &item.layers {
             let time = if early || (l.has('b') && !(w.back && l.has('k'))) {
                 When::Behind
@@ -540,9 +719,7 @@ pub fn pieces(w: Wearer, when: When, now: Now, gaze: f32, aim: f32) -> Vec<Piece
                 0.0
             };
             let mut alpha = l.alpha;
-            if l.has('c') {
-                alpha *= 1.0 - on * 0.35 * (1.0 + (t * 3.1 + first.x).sin());
-            }
+            alpha *= twinkle(l, t);
             if l.has('r') {
                 alpha *= 1.0 + on * ((climb * PI).sin() - 1.0);
             }
@@ -570,9 +747,15 @@ pub fn pieces(w: Wearer, when: When, now: Now, gaze: f32, aim: f32) -> Vec<Piece
                 }
                 about + turned(d, (sin, cos)) + by
             };
+            let color = match (l.color, dye) {
+                (Some(own), Some((base, chosen))) if l.has('w') => {
+                    Some(hair_ink(own, base, chosen))
+                }
+                (own, _) => own,
+            };
             let mut add = |points: Vec<Pos2>| {
                 out.push(Piece {
-                    color: l.color,
+                    color,
                     alpha,
                     width: l.width,
                     glow: l.has('l'),
@@ -605,9 +788,15 @@ mod tests {
         for (slot, family) in SLOTS.iter().enumerate() {
             for item in 1..=slots::count(slot) {
                 assert!(!item_name(slot, item).is_empty(), "{family} {item}");
-                if !matches!(slot, slots::EYES | slots::MOUTH | slots::LOCKS) {
-                    let layers = &wardrobe(slot, item).unwrap().layers;
-                    assert!(layers.iter().all(|l| l.points.len() > 1));
+                if !matches!(slot, slots::LOCKS | slots::CUT) {
+                    let old = match slot {
+                        slots::EYES => EYES.len() as u8,
+                        slots::MOUTH => MOUTHS.len() as u8,
+                        _ => 0,
+                    };
+                    let drawn = item.checked_sub(old).filter(|n| *n > 0);
+                    let layers = drawn.map(|n| &wardrobe(slot, n).unwrap().layers);
+                    assert!(layers.into_iter().flatten().all(|l| l.points.len() > 1));
                 }
             }
             let next = slots::count(slot) + 1;
@@ -645,10 +834,45 @@ mod tests {
         }
     }
 
+    /// Une barbe prend la couleur choisie, pas ses anneaux, et reste en relief.
+    #[test]
+    fn a_beard_can_be_dyed() {
+        let colors = |beard: u8, color: Option<[u8; 3]>| -> Vec<_> {
+            let mut skin = vec![0; SLOTS.len()];
+            skin[slots::BEARD] = beard;
+            let w = Wearer {
+                skin: Skin::new(&slots::with_beard_color(skin, color)),
+                one: false,
+                wide: 1.0,
+                phase: 0.0,
+                mood: Mood::Calm,
+                back: false,
+            };
+            let all =
+                [When::Under, When::Over].map(|when| pieces(w, when, Now::default(), 0.0, 0.0));
+            all.into_iter().flatten().map(|p| p.color).collect()
+        };
+        let gold = Some(Color32::from_rgb(0xf2, 0xb6, 0x3c));
+        for beard in 1..=slots::count(slots::BEARD) {
+            let plain = colors(beard, None);
+            for dye in [[0, 0, 0], [255, 255, 255], [40, 90, 220]] {
+                let dyed = colors(beard, Some(dye));
+                assert_eq!(plain.len(), dyed.len());
+                assert_ne!(plain, dyed, "{beard}");
+                for (a, b) in plain.iter().zip(&dyed).filter(|(a, _)| **a == gold) {
+                    assert_eq!(a, b, "{beard}");
+                }
+            }
+        }
+    }
+
     /// Un numéro venu d'une version plus récente ne se voit pas.
     #[test]
     fn unknown_items_are_ignored() {
         assert_eq!(Skin::new(&[200, 0, 1]), Skin::new(&[0, 0, 1]));
-        assert_eq!(Skin::new(&[1; 16]), Skin::new(&[1; SLOTS.len()]));
+        // Après les familles vient la couleur de la barbe, puis rien de connu ici.
+        let known = slots::BEARD_COLOR + 3;
+        assert_eq!(Skin::new(&[1; 16]), Skin::new(&[1; 16][..known]));
+        assert_ne!(Skin::new(&[1; 16]), Skin::new(&[1; SLOTS.len()]));
     }
 }
