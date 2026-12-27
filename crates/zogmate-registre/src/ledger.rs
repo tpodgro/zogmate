@@ -8,8 +8,9 @@
 //! Le temps passé en vocal vit en mémoire : un redémarrage fait perdre au plus
 //! la demi-heure en cours, jamais un gain déjà versé.
 
+use crate::feedback::{Board, Feedbacks, Mine, Sheet as FeedbackSheet};
 use crate::pots::{Pots, Stake};
-use crate::rules::{self, Catalogue, DAY, First, Item, Tier};
+use crate::rules::{self, Catalogue, DAY, First, Item, Status, Tier, Topic};
 use crate::signed::{Action, Unlocked};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -149,6 +150,20 @@ pub(crate) enum Event {
     PotRefunded {
         table: String,
     },
+    /// Feedback envoyé (voir `feedback`), puis ce qu'il devient et rapporte.
+    FeedbackSent {
+        id: String,
+        n: u32,
+        topic: Topic,
+        text: String,
+        version: String,
+    },
+    FeedbackJudged {
+        id: String,
+        n: u32,
+        status: Status,
+        amount: u32,
+    },
 }
 
 impl Event {
@@ -184,6 +199,14 @@ impl Event {
                 let to = String::new();
                 Some(Event::PotPaid { table, to, amount })
             }
+            // Son numéro reste pris : il ne désignera jamais un autre feedback.
+            Event::FeedbackSent { id, n, topic, .. } if id == gone => Some(Event::FeedbackSent {
+                id: String::new(),
+                n,
+                topic,
+                text: String::new(),
+                version: String::new(),
+            }),
             Event::Opened { ref id, .. }
             | Event::Earned { ref id, .. }
             | Event::Bought { ref id, .. }
@@ -193,6 +216,7 @@ impl Event {
             | Event::Given { ref id, .. }
             | Event::Taken { ref id, .. }
             | Event::Conceded { ref id, .. }
+            | Event::FeedbackJudged { ref id, .. }
             | Event::TierCleared { ref id } => (id != gone).then_some(self),
             Event::CodeUsed { .. }
             | Event::GiftUsed { .. }
@@ -201,6 +225,7 @@ impl Event {
             | Event::PotStarted { .. }
             | Event::PotPaid { .. }
             | Event::PotRefunded { .. }
+            | Event::FeedbackSent { .. }
             | Event::CodeMade { .. }
             | Event::CodeRevoked { .. }
             | Event::GiftMade { .. } => Some(self),
@@ -420,6 +445,10 @@ pub enum Refusal {
     ReceivedEnough,
     /// Cette partie ne prend plus de mise, ou pas celle-là.
     PotClosed,
+    /// Ce feedback n'existe pas, ou plus.
+    UnknownFeedback,
+    /// Assez de feedbacks pour aujourd'hui.
+    FeedbackEnough,
     /// Le disque a refusé l'écriture : rien n'a été compté.
     Unavailable,
 }
@@ -478,6 +507,10 @@ pub struct State {
     /// Ma mise dans la partie dont parlait la demande.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stake: Option<Stake>,
+    /// Mes derniers feedbacks, du plus récemment changé au plus ancien. Rien :
+    /// ce registre ne les connaît pas.
+    #[serde(default)]
+    pub feedbacks: Option<Vec<Mine>>,
 }
 
 impl State {
@@ -500,6 +533,7 @@ pub struct Ledger {
     redeemers: HashMap<String, Vec<(String, u64)>>,
     totals: BTreeMap<u64, DayTotals>,
     pots: Pots,
+    board: Board,
 }
 
 /// Plus grande correction d'un solde, ou plus gros cadeau, en une fois : arrête une faute de frappe.
@@ -546,6 +580,7 @@ impl Ledger {
             redeemers: HashMap::new(),
             totals: BTreeMap::new(),
             pots: Pots::default(),
+            board: Board::default(),
         };
         for (n, line) in data[..end].split(|b| *b == b'\n').enumerate() {
             if line.is_empty() {
@@ -768,6 +803,24 @@ impl Ledger {
                     }
                 }
             }
+            Event::FeedbackSent {
+                id,
+                n,
+                topic,
+                text,
+                version,
+            } => self.board.add(at, id, *n, *topic, text, version),
+            Event::FeedbackJudged {
+                id,
+                n,
+                status,
+                amount,
+            } => {
+                self.board.judge(at, *n, *status, *amount);
+                let account = self.accounts.entry(id.clone()).or_default();
+                account.balance = account.balance.saturating_add(*amount);
+                self.totals.entry(day).or_default().earned += u64::from(*amount);
+            }
         }
     }
 
@@ -843,6 +896,11 @@ impl Ledger {
                 self.pots.claim(id, &table, now);
                 vec![]
             }
+            Action::Feedback {
+                topic,
+                text,
+                version,
+            } => self.feedback(id, topic, &text, version, now)?,
             Action::Erase => vec![],
         };
         let gains = events
@@ -882,6 +940,7 @@ impl Ledger {
                 left: left(account.sent, day),
             }),
             stake: table.and_then(|t| self.pots.view(id, &t)),
+            feedbacks: Some(self.board.mine(id)),
         })
     }
 
@@ -1164,6 +1223,60 @@ impl Ledger {
         }
         let from = id.to_string();
         Ok(vec![Event::Sent { from, to, amount }])
+    }
+
+    fn feedback(
+        &self,
+        id: &str,
+        topic: Topic,
+        text: &str,
+        version: String,
+        now: u64,
+    ) -> Result<Vec<Event>, Refusal> {
+        let text = text.trim();
+        let odd = |c: char| c.is_control() && c != '\n';
+        if !(rules::FEEDBACK_MIN..=rules::FEEDBACK_MAX).contains(&text.chars().count())
+            || text.contains(odd)
+            || version.len() > 32
+            || version.contains(char::is_control)
+        {
+            return Err(Refusal::BadRequest);
+        }
+        // Renvoyé faute de réponse : il est déjà là.
+        if self.board.has(id, text) {
+            return Ok(vec![]);
+        }
+        if self.board.sent_on(id, now / DAY) >= rules::FEEDBACK_DAILY {
+            return Err(Refusal::FeedbackEnough);
+        }
+        Ok(vec![Event::FeedbackSent {
+            id: id.to_string(),
+            n: self.board.next(),
+            topic,
+            text: text.to_string(),
+            version,
+        }])
+    }
+
+    pub fn feedbacks(&self, status: Status) -> Feedbacks {
+        self.board.list(status)
+    }
+
+    /// Dit ce que devient un feedback. Chaque étape ne paie qu'une fois, et
+    /// revenir en arrière ne reprend rien.
+    pub fn judge(&mut self, n: u32, status: Status, now: u64) -> Result<FeedbackSheet, Refusal> {
+        let feedback = self.board.get(n).ok_or(Refusal::UnknownFeedback)?;
+        if status == Status::New || status == feedback.status {
+            return Err(Refusal::BadRequest);
+        }
+        let event = Event::FeedbackJudged {
+            id: feedback.id.clone(),
+            n,
+            status,
+            amount: status.worth().saturating_sub(feedback.paid),
+        };
+        self.commit(now, vec![event])?;
+        self.board.get(n).cloned().ok_or(Refusal::UnknownFeedback)
     }
 
     /// Crée un code cadeau. Il n'est montré qu'ici : le journal n'en garde que

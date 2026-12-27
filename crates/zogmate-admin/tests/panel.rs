@@ -9,7 +9,7 @@ use zogmate_admin::access::Access;
 use zogmate_admin::panel::{Panel, Settings};
 use zogmate_registre::http::{self, Service};
 use zogmate_registre::ledger::Ledger;
-use zogmate_registre::rules::Catalogue;
+use zogmate_registre::rules::{Catalogue, Topic};
 use zogmate_registre::signed::{Action, Seal};
 
 const ORIGIN: &str = "https://admin.exemple.org";
@@ -35,6 +35,14 @@ fn site(registre_key: &str) -> Site {
     let mut ledger = Ledger::open(&dir.join("comptes.jsonl"), Catalogue::builtin()).unwrap();
     ledger
         .act("ab12", Action::Open, zogmate_registre::now())
+        .unwrap();
+    let feedback = Action::Feedback {
+        topic: Topic::Idea,
+        text: "Un thème violet".into(),
+        version: "0.30.0".into(),
+    };
+    ledger
+        .act("ab12", feedback, zogmate_registre::now())
         .unwrap();
     let seal = Seal::load_or_generate(&dir).unwrap();
     let service = Arc::new(Service::new(ledger, seal, "bonne".into()));
@@ -164,6 +172,25 @@ fn orders_reach_the_registry_and_the_journal() {
     assert!(!seen.contains(&code) && !seen.contains("51 Sparks"));
     let (_, services) = s.send("POST /api/services", &signed, "");
     assert!(services.contains(r#""up":true"#));
+}
+
+#[test]
+fn feedbacks_are_read_and_judged() {
+    let s = site("bonne");
+    assert_eq!(s.order(SAME, r#"{"feedbacks":"new"}"#).0, 401);
+    let signed = s.enter();
+    let (_, new) = s.order(&signed, r#"{"feedbacks":"new"}"#);
+    assert!(new.contains("Un thème violet") && new.contains(r#""counts":{"new":1}"#));
+    let (_, judged) = s.order(&signed, r#"{"judge":{"n":1,"status":"accepted"}}"#);
+    assert!(judged.contains(r#""paid":50"#), "{judged}");
+    let twice = s.order(&signed, r#"{"judge":{"n":1,"status":"accepted"}}"#);
+    assert_eq!(twice.0, 400);
+    let missing = s.order(&signed, r#"{"judge":{"n":9,"status":"done"}}"#);
+    assert!(missing.1.contains("unknown_feedback"), "{}", missing.1);
+    let (_, account) = s.order(&signed, r#"{"find":"ab12"}"#);
+    assert!(account.contains(r#""balance":50"#), "{account}");
+    let (_, seen) = s.send("POST /api/securite", &signed, "");
+    assert!(seen.contains("Feedback n° 1 accepté") && !seen.contains("violet"));
 }
 
 #[test]

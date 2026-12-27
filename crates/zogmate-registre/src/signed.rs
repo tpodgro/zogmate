@@ -5,7 +5,7 @@
 //! débloqués : chacun la vérifie avec la clé publique du registre, sans le
 //! contacter, et même quand il est éteint.
 
-use crate::rules::{First, Item};
+use crate::rules::{First, Item, Topic};
 use crate::{hex, unhex};
 use anyhow::{Context, Result, anyhow, ensure};
 use ring::rand::SystemRandom;
@@ -79,6 +79,13 @@ pub enum Action {
     /// J'ai gagné.
     Claim {
         table: String,
+    },
+    /// Une idée ou un problème, pour l'administrateur de Zogmate.
+    Feedback {
+        topic: Topic,
+        text: String,
+        /// Version de l'application.
+        version: String,
     },
     /// Efface le compte et tout ce que le registre en sait.
     Erase,

@@ -308,7 +308,10 @@ complémentaires* puis *Exécuter quand même*.
   minutes ; si la partie n'a pas lieu ou finit en désaccord, chacun est remboursé. Ce que l'application envoie pour les compter
   est décrit dans [PRIVACY.md](PRIVACY.md). Les comptes sont tenus par un petit service à part, `zogmate-registre`
   (installation : `deploy/install-registre.sh`). Un panel web, `zogmate-admin`, crée les
-  codes cadeaux et corrige un compte (`deploy/install-admin.sh`).
+  codes cadeaux, corrige un compte et lit les feedbacks (`deploy/install-admin.sh`).
+- **Feedback** (Réglages) : envoie une idée ou un problème au créateur de Zogmate et
+  suis ce qu'il devient. Retenu, il rapporte 50 Sparks ; traité, 100 de plus. Depuis
+  l'application seulement, avec un compte Sparks.
 - **La même identité sur tous tes appareils** : sans mot de passe à retenir, un code
   d'appairage à usage unique (ou un fichier protégé par mot de passe) transporte
   ton identité sur un autre appareil. Tu y retrouves ton tag, tes rôles, tes amis,

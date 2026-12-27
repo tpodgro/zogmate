@@ -25,6 +25,7 @@ const UPDATES: usize = 9;
 const CONTACTS: usize = 10;
 const REPORT: usize = 11;
 pub const SPARKS: usize = 12;
+const FEEDBACK: usize = 13;
 
 fn sections() -> Vec<Section<'static>> {
     let page = |id, icon, label, hint| Page {
@@ -128,6 +129,12 @@ fn sections() -> Vec<Section<'static>> {
         all[0]
             .1
             .insert(1, page(SPARKS, icons::BOLT, "Sparks", hint));
+        // Le registre des Sparks reçoit aussi les feedbacks.
+        let hint = tr("Une idée, un problème : les meilleurs rapportent des Sparks");
+        let page = page(FEEDBACK, icons::MEGAPHONE, "Feedback", hint);
+        if let Some((_, app)) = all.last_mut() {
+            app.insert(app.len() - 1, page);
+        }
     }
     all
 }
@@ -224,6 +231,7 @@ impl App {
             OVERLAY => self.ui_overlay_settings(ui),
             KEYS => self.ui_keys(ui),
             REPORT => self.ui_report(ui),
+            FEEDBACK => self.ui_feedback(ui),
             SPARKS => self.ui_sparks(ui),
             UPDATES => {
                 let s = &mut self.settings;
