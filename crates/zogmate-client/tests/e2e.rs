@@ -4937,6 +4937,8 @@ fn a_blower_is_chased() {
     let all = ["Ana", "Bob", "Zoe", "Max"].map(|n| join(&srv, n));
     let ana = &all[0];
     play(ana, Act::Open(Setup::new(games::Kind::Refuge)));
+    // Une demande arrivée avant la table serait refusée.
+    table(ana, "table", |t| (t.seats.len() == 1).then_some(()));
     for (n, c) in all.iter().enumerate().skip(1) {
         play(c, Act::Join);
         table(ana, "une personne de plus", |t| {
