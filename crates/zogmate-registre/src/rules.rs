@@ -27,7 +27,12 @@ pub const WEEK: u32 = 30;
 pub const WEEK_DAYS: usize = 4;
 
 /// Ce que l'usage rapporte au plus en un jour.
-pub const DAILY: u32 = FIRST_VOICE + BLOCK * BLOCKS as u32 + SHARE + GAME + CROWD;
+pub const DAILY: u32 =
+    FIRST_VOICE + BLOCK * BLOCKS as u32 + SHARE + GAME + CROWD + QUEST * QUESTS_DAILY as u32;
+
+/// Défis tirés chaque jour, les mêmes pour tout le monde.
+pub const QUEST: u32 = 5;
+pub const QUESTS_DAILY: usize = 3;
 
 /// Jours de vocal, depuis toujours et pas forcément de suite, et ce qu'ils
 /// rapportent une fois atteints.
@@ -123,6 +128,42 @@ impl First {
             First::Host => 50,
         }
     }
+}
+
+/// Un défi du jour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Quest {
+    Poke,
+    Watch,
+    Win,
+    React,
+    Trio,
+    Clip,
+    Dress,
+    Call,
+    /// Venu d'un registre plus récent que l'application.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Dans l'ordre du tirage : chaque jour mêle des défis rapides et d'autres qui
+/// demandent plus.
+const QUESTS: [Quest; 8] = [
+    Quest::Poke,
+    Quest::Watch,
+    Quest::Win,
+    Quest::React,
+    Quest::Trio,
+    Quest::Clip,
+    Quest::Dress,
+    Quest::Call,
+];
+
+/// Les défis de ce jour, compté depuis 1970.
+pub fn quests(day: u64) -> [Quest; QUESTS_DAILY] {
+    let first = day % QUESTS.len() as u64 * QUESTS_DAILY as u64;
+    std::array::from_fn(|n| QUESTS[(first as usize + n) % QUESTS.len()])
 }
 
 /// Paliers des codes cadeaux, du plus petit au plus grand. Ils ne donnent
@@ -240,6 +281,23 @@ mod tests {
         assert_eq!(week_of(0), week_of(3));
         assert_ne!(week_of(3), week_of(4));
         assert_eq!(week_of(4), week_of(10));
+    }
+
+    #[test]
+    fn every_quest_comes_back_within_eight_days() {
+        for start in [0, 20_458] {
+            let seen: Vec<Quest> = (start..start + 8).flat_map(quests).collect();
+            for quest in QUESTS {
+                let times = seen.iter().filter(|q| **q == quest).count();
+                assert_eq!(times, QUESTS_DAILY, "{quest:?}");
+            }
+            assert!(
+                (start..start + 8).all(|d| !quests(d).iter().any(|q| quests(d + 1).contains(q)))
+            );
+        }
+        // Un défi inventé plus tard n'empêche pas de lire les autres.
+        let later: Vec<Quest> = serde_json::from_str(r#"["poke","dance"]"#).unwrap();
+        assert_eq!(later, [Quest::Poke, Quest::Unknown]);
     }
 
     #[test]

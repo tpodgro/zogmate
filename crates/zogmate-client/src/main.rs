@@ -3749,6 +3749,7 @@ impl App {
 
     fn ui_self_bar(&mut self, ui: &mut egui::Ui, me_talking: bool, actions: &mut Vec<Action>) {
         let p = pal();
+        let purse = self.purse();
         let Some(v) = &self.view else { return };
         let muted = self.controls.muted.load(Ordering::Relaxed);
         let deaf = self.controls.deafened.load(Ordering::Relaxed);
@@ -3780,9 +3781,11 @@ impl App {
                 }));
             }
             grab.dnd_set_drag_payload(DragUser(v.me));
-            let width = (ui.available_width() - 48.0).max(40.0);
+            let side = purse.as_ref().map_or(40.0, |s| s.width(ui).max(40.0));
+            let width = (ui.available_width() - side - 8.0).max(40.0);
             ui.allocate_ui(egui::vec2(width, 40.0), |ui| {
                 ui.vertical(|ui| {
+                    ui.set_width(width);
                     ui.spacing_mut().item_spacing.y = 1.0;
                     let font = theme::bold_font(15.0);
                     let r = emoji::line(ui, &nick, font, p.strong, egui::Sense::click())
@@ -3818,14 +3821,28 @@ impl App {
                     }
                 });
             });
-            // Mes braises : la preuve que ma voix part.
-            let (place, r) = ui.allocate_exact_size(egui::vec2(40.0, 18.0), egui::Sense::hover());
-            let t = ui.input(|i| i.time) as f32;
-            flame::embers(ui.painter(), place, (10, 4), t, level, p.raised);
-            r.on_hover_text(if me_talking {
-                tr("On t'entend")
-            } else {
-                tr("Ta voix ne part pas en ce moment")
+            let embers = |ui: &mut egui::Ui| {
+                // Mes braises : la preuve que ma voix part.
+                let size = egui::vec2(40.0, 18.0);
+                let (place, r) = ui.allocate_exact_size(size, egui::Sense::hover());
+                let t = ui.input(|i| i.time) as f32;
+                flame::embers(ui.painter(), place, (10, 4), t, level, p.raised);
+                r.on_hover_text(if me_talking {
+                    tr("On t'entend")
+                } else {
+                    tr("Ta voix ne part pas en ce moment")
+                });
+            };
+            let Some(purse) = &purse else {
+                embers(ui);
+                return;
+            };
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                if purse.ui(ui) {
+                    actions.push(Action::OpenSparks);
+                }
+                embers(ui);
             });
         });
         ui.add_space(6.0);
@@ -4195,6 +4212,10 @@ impl App {
             Action::ConnectTo(_) => {}
             Action::Toast(text) => self.toast(text, false),
             Action::OpenSettings => self.settings_open = true,
+            Action::OpenSparks => {
+                self.settings_open = true;
+                self.settings_tab = prefs::SPARKS;
+            }
             Action::MuteStream => {
                 self.settings.stream_voice = false;
                 self.settings.save();
@@ -4233,6 +4254,7 @@ impl App {
             Action::React(id, emoji) => {
                 self.settings.use_emoji(&emoji);
                 self.send(ClientMsg::React { id, emoji });
+                self.sparks_did(sparks::Deed::Quest(zogmate_registre::rules::Quest::React));
             }
             Action::OpenServer => {
                 if self.view.is_some() {
@@ -4873,6 +4895,7 @@ impl App {
                             message: message.trim().to_string(),
                             voice: if has_text { *voice } else { 0 },
                         });
+                        self.sparks_did(sparks::Deed::Quest(zogmate_registre::rules::Quest::Poke));
                         if self.settings.poke_voice != *voice {
                             self.settings.poke_voice = *voice;
                             self.settings.save();
@@ -5150,6 +5173,8 @@ enum Action {
     ConnectTo(String),
     Toast(String),
     OpenSettings,
+    /// La page Sparks des réglages.
+    OpenSparks,
     /// Micro coupé : mes spectateurs ne m'entendent plus non plus.
     MuteStream,
     Leave,

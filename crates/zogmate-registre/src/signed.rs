@@ -5,7 +5,7 @@
 //! débloqués : chacun la vérifie avec la clé publique du registre, sans le
 //! contacter, et même quand il est éteint.
 
-use crate::rules::{First, Item, Topic};
+use crate::rules::{First, Item, Quest, Topic};
 use crate::{hex, unhex};
 use anyhow::{Context, Result, anyhow, ensure};
 use ring::rand::SystemRandom;
@@ -45,6 +45,8 @@ pub enum Action {
         people: u8,
     },
     First(First),
+    /// Un défi du jour est réussi.
+    Quest(Quest),
     /// Code de parrainage reçu d'un ami.
     Sponsor(String),
     Buy(Item),
