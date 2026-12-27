@@ -228,6 +228,8 @@ pub struct Settings {
     pub poke_speech: bool,
     /// Dernière voix choisie pour mes pokes (0 = aucune).
     pub poke_voice: u8,
+    /// Dernière animation choisie pour mes pokes (voir `pokes::STYLES`).
+    pub poke_style: u8,
     /// Volume de toutes les voix d'un coup.
     pub voice_volume: f32,
     /// Amener toutes les voix au même volume.
@@ -389,6 +391,7 @@ impl Default for Settings {
             giphy_key: String::new(),
             poke_speech: true,
             poke_voice: 1,
+            poke_style: 0,
             voice_volume: 1.0,
             even_voices: true,
             overlay: Default::default(),

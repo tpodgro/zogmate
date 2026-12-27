@@ -31,7 +31,7 @@ pub const PROTOCOL_VERSION: u32 = 32;
 /// micro ; la 23 le visage de chacun ; la 24 la durée des messages privés ; la 25
 /// la tenue de chaque flamme ; la 26 la déconnexion des personnes inactives ; la 27 les preuves
 /// d'objets débloqués ; la 28 la scène verrouillée et la taille de l'écran de chaque canal ; la 29 les
-/// personnes endormies ; la 30 les jeux d'un canal ; la 31 les canaux privés ; la 32 le sursaut
+/// personnes endormies ; la 30 les jeux d'un canal ; la 31 les canaux privés ; la 32 l'animation
 /// de qui se fait poker. Le serveur n'envoie à un client que ce qu'il comprend, et un client refusé par un serveur plus ancien se reconnecte avec la
 /// version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 15;
@@ -96,6 +96,7 @@ pub const MAX_SEARCH: usize = 100;
 pub mod card;
 pub mod format;
 pub mod games;
+pub mod pokes;
 pub mod rights;
 pub mod skin;
 pub mod sparks;
@@ -1300,6 +1301,14 @@ pub enum ClientMsg {
         channel: ChannelId,
         hidden: bool,
     },
+    // ---- Protocole 32 ----
+    /// `Poke`, avec l'animation choisie (voir `pokes::STYLES`).
+    PokeWith {
+        client: ClientId,
+        message: String,
+        voice: u8,
+        style: u8,
+    },
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -1594,9 +1603,14 @@ pub enum ServerMsg {
     /// Canaux privés parmi ceux que je vois (liste complète).
     HiddenChannels(Vec<ChannelId>),
     // ---- Protocole 32 ----
-    /// Cette personne vient de se faire poker : sa flamme sursaute chez ceux de son
-    /// canal et chez qui l'a pokée. Elle-même reçoit `Poke`.
-    Poked(ClientId),
+    /// Cette personne vient de se faire poker : sa flamme s'anime chez elle, chez
+    /// ceux de son canal et chez qui l'a pokée. Chacun vérifie que `from` a bien
+    /// débloqué `style` ; un `from` que je ne vois pas vaut 0, sans animation choisie.
+    Poked {
+        client: ClientId,
+        from: ClientId,
+        style: u8,
+    },
 }
 
 // ---------------------------------------------------------------------------

@@ -30,6 +30,7 @@ const SLOTS = ['yeux', 'bouche', 'lunettes', 'tete', 'parure', 'outil', 'meches'
 const FAMILIES = ['Yeux', 'Bouche', 'Lunettes', 'Chapeau', 'Parure', 'Outil', 'Mèches', 'Matière', 'Barbe'];
 // Les voix d'annonce qui se vendent : même liste que `voices.rs`.
 const VOICES = ['Estelle', 'Camille', 'Louise', 'Manon', 'Juliette', 'Charlie', 'Vera', 'Stuart', 'Peter', 'Alex', 'Alba', 'Éponine', 'Fantine', 'Jane', 'George', 'Michael', 'Yass', 'Bruno', 'Momo', 'Toma', 'Lucas', 'Karim', 'Ludo'], VOICE_FAMILY = 32;
+const POKES = ["Sursaut", "Tremblote", "Pirouette", "Salto", "Crêpe", "Ballon", "Fusée", "Coup de foudre", "Feu d'artifice"], POKE_FAMILY = 33;
 // Les noms que le catalogue ne contient pas : mêmes listes que `skin.js`.
 const NAMES = {
   yeux: ['Billes', 'Rieurs', 'Malicieux', 'Doux', 'Écarquillés', 'Blasés', 'Rêveurs', 'Grognons', "Clin d'œil", 'Perles', 'Cœurs', 'Étoiles', 'Pétillants', 'Spirales', 'Félins', 'Cils'],
@@ -261,7 +262,7 @@ let shop;
 async function loadShop() {
   if (shop) return shop;
   const [catalogue, prices] = await Promise.all([fetch('/objets.json').then((r) => r.json()), ask('prices')]);
-  const name = ([slot, n]) => (slot === VOICE_FAMILY ? VOICES[n - 1] || `Voix n° ${n}` : (NAMES[SLOTS[slot]] || (catalogue[SLOTS[slot]] || []).map((i) => i[0]))[n - 1] || `${FAMILIES[slot] || 'Objet'} n° ${n}`);
+  const name = ([slot, n]) => (slot === VOICE_FAMILY ? VOICES[n - 1] || `Voix n° ${n}` : slot === POKE_FAMILY ? POKES[n] || `Animation n° ${n}` : (NAMES[SLOTS[slot]] || (catalogue[SLOTS[slot]] || []).map((i) => i[0]))[n - 1] || `${FAMILIES[slot] || 'Objet'} n° ${n}`);
   shop = { name, prices };
   return shop;
 }
@@ -271,7 +272,7 @@ function sheet(s, { name, prices }, replace) {
   const amount = el('input', { type: 'number', min: 1, max: 100000, required: true });
   const sign = el('select', {}, el('option', { value: 1 }, 'Ajouter'), el('option', { value: -1 }, 'Enlever'));
   const note = el('input', { maxLength: 120, placeholder: 'Pour t’en souvenir' });
-  const gift = el('select', {}, [...FAMILIES.entries(), [VOICE_FAMILY, "Voix d'annonce"]].map(([slot, family]) => {
+  const gift = el('select', {}, [...FAMILIES.entries(), [VOICE_FAMILY, "Voix d'annonce"], [POKE_FAMILY, 'Animation de poke']].map(([slot, family]) => {
     const left = prices.filter(([i, price]) => i[0] === slot && price > 0 && !owned.has(String(i)));
     return left.length > 0 && el('optgroup', { label: family }, left.map(([i, price]) => el('option', { value: i.join() }, `${name(i)} (${number(price)})`)));
   }));

@@ -471,6 +471,7 @@ impl Server {
                 ChatTarget::Server => {}
             },
             ClientMsg::Poke { client, .. }
+            | ClientMsg::PokeWith { client, .. }
             | ClientMsg::FriendRequest { client, .. }
             | ClientMsg::FriendAnswer { client, .. } => {
                 if apart(*client) {

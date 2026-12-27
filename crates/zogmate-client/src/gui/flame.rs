@@ -8,7 +8,7 @@
 use super::skin::{self, Drawn, Eyes, Hold, Skin, When};
 use super::theme::{INK, mix};
 use super::tools::Art;
-use eframe::egui::{self, Color32, Pos2, epaint::Mesh, pos2, vec2};
+use eframe::egui::{self, Color32, Pos2, Vec2, epaint::Mesh, pos2, vec2};
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
@@ -1004,6 +1004,8 @@ pub struct Volume {
     /// Centre du corps à l'écran, et longueur d'une unité, en points.
     pub center: Pos2,
     pub unit: f32,
+    /// Où vont ses `x` et ses `y` à l'écran.
+    pub axes: [Vec2; 2],
     /// Ce qu'il faut dessiner autour du centre : gauche, bas, droite et haut.
     pub around: [f32; 4],
     /// Couleur du corps ; puis, d'une matière, celles des pointes et du pied, et
@@ -1050,6 +1052,7 @@ impl Flame<'_> {
             floor: floor + 0.02,
             center: at + vec2((CX - 200.0) * u, (middle - BASE) * u),
             unit: BODY * u,
+            axes: [vec2(1.0, 0.0), vec2(0.0, -1.0)],
             around: [-1.2, floor - 0.05, 1.2, 1.0],
             color: skin::base_color(self.color, self.form.skin),
             ends: skin::ends(self.form.skin),

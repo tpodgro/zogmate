@@ -1,7 +1,7 @@
 //! Arborescence des canaux : lignes, personnes, menus et glisser-déposer.
 
 use super::i18n::tr;
-use super::lobby::{Lobby, Startle};
+use super::lobby::Lobby;
 use super::look::Stir;
 use super::theme::{self, pal};
 use super::twitch;
@@ -597,7 +597,7 @@ impl<'a> Tree<'a> {
         }
         // Un poke la fait sursauter, qu'elle parle ou non.
         let startle = self.lobby.startled(c.id);
-        let place = (Startle::lift(startle, center, 13.0), 13.0);
+        let place = (center, 13.0);
         if talking {
             let stir = Stir::default().startled(startle);
             super::look::paint_with(ui, place, &c.nickname, face, mood, Some(level), stir);

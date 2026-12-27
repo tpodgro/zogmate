@@ -1039,12 +1039,25 @@ fn pokes_respect_preferences_and_roles() {
     });
     assert_eq!(next_poke(&bob).2, 0);
     std::thread::sleep(Duration::from_millis(3200));
-    alice.s.msg(ClientMsg::Poke {
+    // L'animation choisie se joue chez lui comme chez qui le poke.
+    alice.s.msg(ClientMsg::PokeWith {
         client: bob.me,
         message: "  ".into(),
         voice: 2,
+        style: 4,
     });
     assert_eq!(next_poke(&bob), (alice.me, String::new(), 0));
+    for c in [&alice, &bob] {
+        let poked = hear(c, "animation", |m| match m {
+            ServerMsg::Poked {
+                client,
+                from,
+                style: 4,
+            } => Some((client, from)),
+            _ => None,
+        });
+        assert_eq!(poked, (bob.me, alice.me));
+    }
 
     // Bob ne veut plus être poké.
     bob.s.msg(ClientMsg::SetPrefs {
@@ -3824,6 +3837,20 @@ fn hidden_channels_and_the_people_inside() {
         file: None,
     });
     assert!(refusal(&bob).contains("ne te voit pas"));
+    // Alice voit qui la poke. Carol, à côté d'elle, seulement qu'on la poke.
+    bob.s.msg(ClientMsg::PokeWith {
+        client: alice.me,
+        message: String::new(),
+        voice: 0,
+        style: 4,
+    });
+    for (c, seen) in [(&alice, (bob.me, 4)), (&carol, (0, 0))] {
+        let poked = hear(c, "animation", |m| match m {
+            ServerMsg::Poked { from, style, .. } => Some((from, style)),
+            _ => None,
+        });
+        assert_eq!(poked, seen);
+    }
 
     // Qui arrive n'en sait rien.
     let dave = connect_as(&srv, "Dave", None, TransmitMode::Vad);

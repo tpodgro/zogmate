@@ -183,9 +183,12 @@ fn tier_name(tier: Tier) -> &'static str {
 
 /// Nom d'un objet du catalogue, tel que le journal l'écrit.
 fn item_name((slot, n): (u8, u8)) -> String {
-    use zogmate_proto::voices;
+    use zogmate_proto::{pokes, voices};
     if let Some((_, name, _)) = voices::sold(n).filter(|_| slot == voices::FAMILY) {
         return format!("voix {name}");
+    }
+    if slot == pokes::FAMILY {
+        return format!("animation de poke {}", pokes::style(n).0);
     }
     let slot = zogmate_proto::skin::SLOTS.get(usize::from(slot));
     format!("{} n° {n}", slot.unwrap_or(&"objet"))

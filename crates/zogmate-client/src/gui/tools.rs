@@ -84,6 +84,13 @@ impl Art {
         self.under.iter_mut().for_each(|m| m.translate(by));
     }
 
+    /// Déplace chacun de ses points.
+    pub fn map(&mut self, to: impl Fn(Pos2) -> Pos2) {
+        let all = self.under.iter_mut().chain([&mut self.mesh]);
+        all.flat_map(|m| &mut m.vertices)
+            .for_each(|v| v.pos = to(v.pos));
+    }
+
     pub fn shrink_to_fit(&mut self) {
         for mesh in self.under.iter_mut().chain([&mut self.mesh]) {
             mesh.vertices.shrink_to_fit();

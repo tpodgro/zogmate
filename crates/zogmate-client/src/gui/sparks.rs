@@ -13,7 +13,7 @@ use std::sync::{OnceLock, mpsc};
 use std::time::{Duration, Instant};
 use zogmate_client::net;
 use zogmate_proto::sparks::{Proof, earned};
-use zogmate_proto::{ClientMsg, skin as slots, voices};
+use zogmate_proto::{ClientId, ClientMsg, pokes, skin as slots, voices};
 use zogmate_registre::http::Answer;
 use zogmate_registre::ledger::{Gain, Received, State};
 use zogmate_registre::rules::{self, First, Tier};
@@ -300,7 +300,7 @@ pub fn paint_price(ui: &egui::Ui, coin: &egui::TextureHandle, right: egui::Pos2,
     ui.painter().galley(at, text, p.strong);
 }
 
-fn paint_coin(ui: &egui::Ui, coin: &egui::TextureHandle, center: egui::Pos2, size: f32) {
+pub fn paint_coin(ui: &egui::Ui, coin: &egui::TextureHandle, center: egui::Pos2, size: f32) {
     paint_coin_turned(ui, coin, center, size, 1.0);
 }
 
@@ -357,6 +357,19 @@ impl ServerView {
             }
         }
         self.redress(&identity);
+    }
+
+    /// L'animation d'un poke de `from` : celle qu'il a choisie, s'il l'a débloquée.
+    pub fn poke_style(&self, from: ClientId, style: u8) -> u8 {
+        let owned = (self.clients.get(&from))
+            .and_then(|c| self.proofs.get(&c.identity))
+            .map(|(_, o)| o);
+        let free = pokes::style(style).1 == 0 || !live();
+        if free || has(owned, pokes::FAMILY, style) {
+            style
+        } else {
+            0
+        }
     }
 
     /// Ce qu'on montre d'une tenue : les objets gratuits et ceux qui sont prouvés.
@@ -1191,6 +1204,20 @@ impl App {
     /// La voix que je viens d'acheter, une seule fois.
     pub(super) fn take_bought_voice(&mut self) -> Option<&'static str> {
         self.sparks.bought_voice.take()
+    }
+}
+
+/// Les animations de poke, pour la boîte qui en envoie un.
+impl App {
+    /// Ce que coûte une animation. Rien si elle est à moi, ou gratuite.
+    pub(super) fn poke_price(&self, style: u8) -> Option<u32> {
+        let rarity = pokes::style(style).1;
+        let owned = rarity == 0 || has(self.sparks.owned.as_ref(), pokes::FAMILY, style);
+        (!owned).then(|| rules::price(rarity))?
+    }
+
+    pub(super) fn buy_poke(&mut self, style: u8) {
+        self.click_sparks(Action::Buy((pokes::FAMILY, style)));
     }
 }
 

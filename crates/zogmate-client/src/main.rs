@@ -72,6 +72,8 @@ mod pictures;
 mod plain;
 #[path = "gui/player.rs"]
 mod player;
+#[path = "gui/poke_ui.rs"]
+mod poke_ui;
 #[path = "gui/poker.rs"]
 mod poker;
 #[path = "gui/portrait.rs"]
@@ -108,6 +110,8 @@ mod sparks;
 mod stage;
 #[path = "gui/stand.rs"]
 mod stand;
+#[path = "gui/startle.rs"]
+mod startle;
 #[path = "gui/style_bar.rs"]
 mod style_bar;
 #[path = "gui/thanks.rs"]
@@ -595,6 +599,8 @@ enum Dialog {
         message: String,
         /// Voix qui lira le message chez lui (0 = aucune).
         voice: u8,
+        /// Ce que fera sa flamme.
+        chosen: poke_ui::Chosen,
     },
 }
 
@@ -2064,10 +2070,21 @@ impl App {
                     && !controls.blocked(from).0
                 {
                     poke = Some((c.nickname.clone(), message, voice));
-                    self.lobby.poke(v.me);
+                    // Un serveur plus ancien n'envoie pas `Poked`.
+                    if v.protocol < 32 {
+                        self.lobby.poke(v.me, 0);
+                    }
                 }
             }
-            ServerMsg::Poked(who) => self.lobby.poke(who),
+            ServerMsg::Poked {
+                client,
+                from,
+                style,
+            } => {
+                if client != v.me || !controls.blocked(from).0 {
+                    self.lobby.poke(client, v.poke_style(from, style));
+                }
+            }
             ServerMsg::FriendRequest { from, rendezvous } => {
                 v.friend_keys.insert(from, rendezvous);
                 if let Some(c) = v.clients.get(&from) {
@@ -4207,6 +4224,7 @@ impl App {
                     client,
                     message: String::new(),
                     voice: self.settings.poke_voice,
+                    chosen: poke_ui::Chosen::new(self.settings.poke_style),
                 }
             }
             Action::Reveal(id) => {
@@ -4818,6 +4836,7 @@ impl App {
                     client,
                     message,
                     voice,
+                    chosen,
                 } => {
                     let hint = tr("Petit mot (facultatif) : « Tu viens ? »");
                     let r = emoji::field(ui, "poke", message, 100, hint);
@@ -4866,15 +4885,31 @@ impl App {
                             .color(pal().dim)
                             .small(),
                         );
-                    if buttons(ui, tr("Poker"), true, &mut keep) || enter {
-                        self.send(ClientMsg::Poke {
-                            client: *client,
-                            message: message.trim().to_string(),
-                            voice: if has_text { *voice } else { 0 },
+                    let styled = self.poke_styles();
+                    let mine = !styled || self.ui_poke_styles(ui, *client, chosen);
+                    if buttons(ui, tr("Poker"), mine, &mut keep) || (enter && mine) {
+                        let (client, style) = (*client, chosen.style);
+                        let message = message.trim().to_string();
+                        let read = *voice;
+                        let voice = if has_text { read } else { 0 };
+                        self.send(if styled {
+                            ClientMsg::PokeWith {
+                                client,
+                                message,
+                                voice,
+                                style,
+                            }
+                        } else {
+                            ClientMsg::Poke {
+                                client,
+                                message,
+                                voice,
+                            }
                         });
-                        if self.settings.poke_voice != *voice {
-                            self.settings.poke_voice = *voice;
-                            self.settings.save();
+                        let s = &mut self.settings;
+                        if (s.poke_voice, s.poke_style) != (read, style) {
+                            (s.poke_voice, s.poke_style) = (read, style);
+                            s.save();
                         }
                         keep = false;
                     }

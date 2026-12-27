@@ -767,31 +767,140 @@ function namePlate(g, box, x, y, name, mood, talking, muzzled, level, t, show) {
 
 // --- La scène ---------------------------------------------------------------------------
 const lobby = {
-  people: new Map(), channel: 0, fire: 0.35, quiet: 0, heard: 0, heardAt: 0, last: 0, stale: true, ground: null, before: null, beforeAt: 0, key: '', spots: new Map(), up: 0, place: 0, grown: 0, size: 0, own: SCREEN_SIZE, against: 0, held: 0, full: 0, whole: false, facing: false, front: null, look: [0, 0], turn: { at: [0, 0], from: null }, pointer: null, extras: {}, around: {}, wasAround: null, screen: null, tones: null, w: 0, h: 0, drawn: 0,
+  people: new Map(), poked: new Map(), channel: 0, fire: 0.35, quiet: 0, heard: 0, heardAt: 0, last: 0, stale: true, ground: null, before: null, beforeAt: 0, key: '', spots: new Map(), up: 0, place: 0, grown: 0, size: 0, own: SCREEN_SIZE, against: 0, held: 0, full: 0, whole: false, facing: false, front: null, look: [0, 0], turn: { at: [0, 0], from: null }, pointer: null, extras: {}, around: {}, wasAround: null, screen: null, tones: null, w: 0, h: 0, drawn: 0,
   // Un message écrit dans ce canal passe un instant au-dessus de la flamme.
   say(id, text) {
     const p = this.people.get(id), line = text.split('\n')[0], short = [...line].slice(0, 48).join('');
     if (p && short.trim()) p.bubble = { text: short.length < text.trimEnd().length ? short + '…' : short, at: performance.now() };
   },
-  // Un poke : la flamme sursaute, dans la scène comme dans les listes.
-  poke(id) {
+  // Un poke : la flamme s'anime, dans la scène comme dans les listes.
+  poke(id, style = 0) {
     if (still()) return;
-    const p = this.people.get(id);
-    if (p) p.shock = 1;
-    for (const a of document.querySelectorAll(`.avatar[data-who="${id}"]`)) { a.classList.remove('startled'); void a.offsetWidth; a.classList.add('startled'); }
+    this.poked.set(id, { style, at: performance.now() });
+    for (const a of document.querySelectorAll(`.avatar[data-who="${id}"]`)) startleBadge(a, id);
   },
 };
 const chance = () => Math.random();
 const ease = (v, to, rate, dt) => v + (to - v) * (1 - Math.exp(-dt * rate));
-// Le sursaut d'un poke : un bond, un petit rebond, et les mèches hérissées. `hop`
-// est la hauteur du bond, de 0 à 1. Mêmes mouvements que `Startle` dans `lobby.rs`.
-const HOP = 0.3;
-function startle(p, dt) {
-  if (p.shock <= 0) return { shock: 0, lean: 0, hop: 0 };
-  const a = 1 - p.shock, arc = (k) => 4 * k * (1 - k);
-  const now = { shock: Math.sin(Math.min(1, a * 3.4) * Math.PI / 2) * p.shock ** 1.6, lean: Math.sin(a * 30) * 0.7 * p.shock ** 2, hop: a < 0.6 ? arc(a / 0.6) : 0.2 * arc((a - 0.6) / 0.4) };
-  p.shock = Math.max(0, p.shock - dt * 1.3);
-  return now;
+// Les animations d'un poke : nom, rareté (0 : gratuite) et durée. Même liste que
+// `pokes.rs`, mêmes mouvements que `startle.rs` dans l'application.
+const POKES = [["Sursaut", 0, 770], ["Tremblote", 0, 900], ["Pirouette", 1, 1000], ["Salto", 1, 950], ["Crêpe", 2, 1200], ["Ballon", 2, 1700], ["Fusée", 3, 1700], ["Coup de foudre", 3, 1300], ["Feu d'artifice", 4, 1900]], POKE_FAMILY = 33;
+// Un bond en part de la taille, le plus haut dans une liste, la hauteur de la fusée,
+// le moment où la foudre tombe, et du pied au milieu du corps.
+const HOP = 0.3, LOW = 1.3, HIGH = 6.5, STRUCK = 0.12, MIDDLE = 0.42, REST = { style: 0, a: 0, shock: 0, lean: 0, hop: 0, top: HIGH, shift: 0, wide: 1, tall: 1, roll: 0, spin: 0 };
+const part = (a, from, to) => clamp((a - from) / (to - from)), smooth = (k) => k * k * (3 - 2 * k), arc = (k) => 4 * k * (1 - k), rocket = (a) => HIGH * (part(a, 0.15, 0.45) ** 2 - part(a, 0.6, 0.88) ** 2);
+// `a` : l'avancée, de 0 à 1. `hop` compte en bonds, `shift` en part de la taille.
+function startleAt(style, a) {
+  const { sin, cos, min, PI } = Math, left = 1 - a, s = { ...REST, style, a };
+  if (style === 1) { // Tremblote.
+    const force = min(1, a * 8) * left;
+    s.shift = sin(a * 62) * 0.045 * force; s.roll = sin(a * 62 + 1) * 0.09 * force; s.shock = 0.6 * force;
+  } else if (style === 2) { // Pirouette.
+    s.spin = 4 * PI * smooth(a); s.hop = 0.7 * arc(a);
+  } else if (style === 3) { // Salto.
+    s.hop = 1.7 * arc(part(a, 0, 0.82)); s.roll = 2 * PI * smooth(part(a, 0.08, 0.76));
+    s.tall = 1 - 0.22 * sin(part(a, 0.82, 1) * PI); s.wide = 2 - s.tall;
+  } else if (style === 4) { // Crêpe : aplatie d'un coup, puis elle se déplie en rebondissant.
+    const k = part(a, 0.42, 1), flat = part(a, 0, 0.1) ** 2 * cos(k * 5 * PI) * (1 - k) ** 4;
+    s.tall = 1 - 0.68 * flat; s.wide = 1 + 0.62 * flat; s.shock = 0.7 * arc(k) * (1 - k);
+  } else if (style === 5) { // Ballon : trois souffles, puis il se dégonfle en zigzag.
+    const air = [0, 0.16, 0.32].reduce((sum, t) => sum + smooth(part(a, t, t + 0.12)), 0) / 3, k = part(a, 0.62, 1), sway = min(1, k * 6) * (1 - k);
+    s.wide = 1 + 0.55 * air * (1 - k) ** 2; s.tall = 1 + 0.4 * air * (1 - k) ** 2;
+    s.hop = 0.6 * smooth(part(a, 0.3, 0.6)) * (1 - k) + 1.2 * arc(k) * (1 - k);
+    s.shift = sin(k * 22) * 0.16 * sway; s.roll = sin(k * 22 + 1) * 0.4 * sway;
+  } else if (style === 6) { // Fusée.
+    const flight = part(a, 0.15, 0.2) * (1 - part(a, 0.45, 0.6));
+    s.hop = rocket(a); s.tall = 1 - 0.25 * part(a, 0, 0.15) * (1 - part(a, 0.15, 0.2)) + 0.14 * flight - 0.3 * sin(part(a, 0.88, 1) * PI);
+    s.wide = 2 - s.tall; s.shift = sin(a * 95) * 0.02 * flight; s.shock = 0.8 * flight;
+  } else if (style === 7) { // Coup de foudre.
+    const force = a < STRUCK ? 0 : (1 - (a - STRUCK) / (1 - STRUCK)) ** 2;
+    s.shock = force ** 0.5; s.shift = sin(a * 90) * 0.06 * force; s.tall = 1 - 0.32 * force ** 3; s.wide = 1 + 0.22 * force ** 3;
+  } else if (style === 8) { // Feu d'artifice : elle saute de joie dessous.
+    s.hop = 0.6 * arc((part(a, 0, 0.8) * 4) % 1); s.shock = 0.5 * arc(a);
+  } else { // Sursaut : un bond, un petit rebond.
+    s.shock = sin(min(1, a * 3.4) * PI / 2) * left ** 1.6; s.lean = sin(a * 30) * 0.7 * left ** 2; s.hop = a < 0.6 ? arc(a / 0.6) : 0.2 * arc((a - 0.6) / 0.4);
+  }
+  return s;
+}
+// L'animation commencée à cet instant, ou rien si elle est finie. `low` : pour une
+// liste, où la place manque.
+function startle(poke, low = false) {
+  if (!poke || still()) return null;
+  const a = (performance.now() - poke.at) / (POKES[poke.style] || POKES[0])[2];
+  if (a >= 1) return null;
+  const s = startleAt(poke.style, Math.max(0, a));
+  if (low) { s.top = LOW; s.hop = Math.min(LOW, s.hop); }
+  return s;
+}
+// Ajoute son tour à celui de la flamme : de dos la moitié du temps.
+function startleTurn({ spin: more }, back = false, spin = 0) {
+  if (!more) return { back, spin };
+  const turn = 2 * Math.PI, angle = ((spin + (back ? Math.PI : 0) + more + Math.PI) % turn + turn) % turn - Math.PI;
+  back = Math.abs(angle) > Math.PI / 2;
+  return { back, spin: back ? angle - Math.PI * Math.sign(angle) : angle };
+}
+// Déplace, bascule et étire ce que `paint` dessine d'une flamme posée en (x, y).
+function startleBend(g, x, y, size, s, paint) {
+  g.save();
+  g.translate(x + s.shift * size, y - (s.hop * HOP + MIDDLE * s.tall) * size); g.rotate(s.roll); g.translate(0, MIDDLE * s.tall * size); g.scale(s.wide, s.tall); g.translate(-x, -y);
+  paint();
+  g.restore();
+}
+// Ce qui jaillit : place depuis le pied, rayon, couleur et force.
+function startleDots({ style, a, top }) {
+  const out = [], { sin, cos, PI } = Math, gold = '#ffd166';
+  if (style === 6) for (let i = 0; i < 26; i++) { // La traînée de la fusée.
+    const born = 0.15 + i * 0.012, k = (a - born) / 0.26;
+    if (k >= 0 && k < 1) out.push([sin(i * 2.4) * (0.05 + 0.16 * k), 0.02 + 0.22 * k - Math.min(top, rocket(born)) * HOP, 0.045 + 0.05 * k, k < 0.35 ? gold : '#b8b2ac', 0.85 * (1 - k)]);
+  }
+  if (style === 7) { // Les étincelles de l'impact.
+    const k = (a - STRUCK) / 0.4, far = 0.3 + 0.55 * (1 - (1 - k) ** 2);
+    if (k >= 0 && k < 1) for (let i = 0; i < 10; i++) { const w = i * PI / 5 + 0.3; out.push([cos(w) * far, sin(w) * far * 0.8 - 0.5, 0.036 * (1 - 0.5 * k), gold, 1 - k]); }
+  }
+  if (style === 8) for (const [start, x, y, color] of [[0.1, -0.5, -1.15, gold], [0.28, 0.5, -1.25, '#ff6fa3'], [0.46, 0, -1.45, '#6fc3ff']]) { // Trois gerbes.
+    const k = (a - start) / 0.5, full = 0.46 * (1 - (1 - k) ** 3);
+    if (k >= 0 && k < 1) for (let i = 0; i < 18; i++) { const w = i * 2 * PI / 9 + start * 9, far = i < 9 ? full : full * 0.55; out.push([x + cos(w) * far, y + sin(w) * far + 0.22 * k * k, 0.042 * (1 - 0.6 * k), color, 1 - k * k]); }
+  }
+  return out;
+}
+function startlePaint(g, x, y, size, s) {
+  g.save();
+  g.translate(x, y); g.scale(size, size);
+  for (const [dx, dy, r, color, force] of startleDots(s)) { g.globalAlpha = force; g.fillStyle = color; g.beginPath(); g.arc(dx, dy, r, 0, Math.PI * 2); g.fill(); }
+  // L'éclair, de haut en bas : il clignote.
+  const k = (s.a - 0.05) / 0.25;
+  if (s.style === 7 && k >= 0 && k < 1) {
+    const force = (1 - k * k) * (Math.floor(k * 5) === 1 ? 0.3 : 1), line = new Path2D('M.22-2.4L-.06-1.95.16-1.85-.12-1.4.1-1.3 0-.82');
+    for (const [width, color, part] of [[0.13, '#ffd166', 0.35], [0.05, '#fff6d6', 1]]) { g.lineWidth = width; g.strokeStyle = color; g.globalAlpha = force * part; g.stroke(line); }
+  }
+  g.restore();
+}
+// Une flamme pokée dans une liste : son image laisse la place à un dessin animé,
+// plus grand qu'elle.
+function startleBadge(av, id) {
+  for (const c of av.querySelectorAll('.startle')) c.remove();
+  if (!startle(lobby.poked.get(id))) return;
+  const canvas = document.createElement('canvas'), size = parseFloat(av.style.getPropertyValue('--size')) || 26;
+  canvas.className = 'startle'; canvas.setAttribute('aria-hidden', 'true');
+  av.classList.add('kindling'); av.append(canvas);
+  const draw = () => {
+    if (!canvas.isConnected) return;
+    const s = startle(lobby.poked.get(id), true);
+    if (!s) { canvas.remove(); av.classList.remove('kindling'); return; }
+    paintStartled(canvas, av.dataset, size, s, S.clients.get(id));
+    requestAnimationFrame(draw);
+  };
+  draw();
+}
+// `size` : le diamètre de la pastille ; la toile en fait cinq de haut et trois de large.
+function paintStartled(canvas, { key, shape, color, skin }, size, s, u) {
+  const dots = Math.min(2, devicePixelRatio || 1), g = canvas.getContext('2d'), w = Math.round(size * 3 * dots), h = Math.round(size * 5 * dots), mood = u ? moodOf(u) : 'calm';
+  if (canvas.width !== w) { canvas.width = w; canvas.height = h; }
+  g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, w, h); g.setTransform(dots, 0, 0, dots, size * dots, size * 3 * dots);
+  // Le même cadre que `flameSvg`.
+  const x = size * 0.497, y = size * 1.011, big = size * 1.111;
+  startleBend(g, x, y, big, s, () => paintFlame(g, x, y, big, { form: flameForm(key, +shape, skin), now: { t: performance.now() / 1000 + 1, life: 1, level: 0, pose: POSES[mood], lean: s.lean, shock: s.shock }, mood, color, gaze: {}, ...startleTurn(s) }));
+  startlePaint(g, x, y, big, s);
 }
 
 // Coussins et ombres : autour du feu, chaque secteur suit la présence de celui
@@ -991,7 +1100,7 @@ function lobbyPeople(dt) {
   for (const c of here) {
     let p = lobby.people.get(c.id);
     if (!p) {
-      p = { seat: found.get(c.id), life: calm ? 1 : 0, level: 0, smooth: 0, spoke: -9e9, near: 0, pose: { ...POSES.calm }, turn: +lobby.facing, gx: 0, gy: 0, aim: 0, lean: 0, blink: 2 + chance() * 4, shock: 0, cry: { usual: 0.58, held: 0, now: 0 }, at: null, bubble: null };
+      p = { seat: found.get(c.id), life: calm ? 1 : 0, level: 0, smooth: 0, spoke: -9e9, near: 0, pose: { ...POSES.calm }, turn: +lobby.facing, gx: 0, gy: 0, aim: 0, lean: 0, blink: 2 + chance() * 4, cry: { usual: 0.58, held: 0, now: 0 }, at: null, bubble: null };
       lobby.people.set(c.id, p);
     }
     p.gone = false;
@@ -1150,7 +1259,8 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
     // Un arrivant s'allume quand le nouveau lieu atteint sa place.
     const ready = !journey.old || (voyage && voyage.shown(...view.at(seat[0], seat[1])) > 0.5);
     if (calm) p.life = +!p.gone; else if (p.gone || ready || p.life > 0.5) p.life = ease(p.life, +!p.gone, 3.8, dt);
-    if (p.life < 0.98 || p.shock > 0 || p.bubble) moving = true;
+    const poked = startle(lobby.poked.get(id)), pose = poked || REST;
+    if (p.life < 0.98 || poked || p.bubble) moving = true;
     p.at = p.at ? p.at.map((v, i) => ease(v, seat[i], 4.5, dt)) : [...seat];
     if (!fireDone && p.at[1] > plan.feu[1]) putFire();
     const [x, y] = view.at(p.at[0], p.at[1]), size = p.at[2] * view.width;
@@ -1159,15 +1269,14 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
     // Le volume que je laisse à cette personne raccourcit ses mèches.
     const loud = me || !u ? 1 : Math.min(1, (S.userVolume[u.identity] ?? 100) / 100), low = 1 - (1 - loud) * 0.6, goal = POSES[p.mood];
     for (const k in goal) p.pose[k] = ease(p.pose[k], goal[k] * (k === 'tall' || k === 'others' ? low : 1), 5, dt);
-    const { shock, lean, hop: jump } = startle(p, dt);
-    p.lean = ease(p.lean, lean, 16, dt);
+    p.lean = ease(p.lean, pose.lean, 16, dt);
     // Un clic sur ma flamme : un demi-tour, avec un petit saut.
-    let back = false, spin = 0, hop = jump * size * HOP;
+    let back = false, spin = 0, hop = 0;
     if (me) {
       const goal = +lobby.facing, step = calm ? 1 : dt / 0.55;
       p.turn += clamp(goal - p.turn + step, 0, 2 * step) - step;
       const k = p.turn * p.turn * (3 - 2 * p.turn);
-      back = k < 0.5; spin = Math.PI * (back ? k : k - 1); hop += Math.sin(k * Math.PI) * size * 0.07;
+      back = k < 0.5; spin = Math.PI * (back ? k : k - 1); hop = Math.sin(k * Math.PI) * size * 0.07;
       if (Math.abs(spin) < 1e-6) spin = 0;
     }
     const [tx, ty] = me && lobby.facing ? [x, y - size * 0.3] : looked && !me ? looked : voice && id !== lobby.heard ? voice : [fx, fy], dx = tx - x, dy = ty - (y - size * 0.4), far = me && lobby.facing ? size : Math.hypot(dx, dy) || 1;
@@ -1182,8 +1291,8 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
     const hx = fx - x, hy = fy - (y - size * 0.35), gap = Math.hypot(hx, hy) || 1, near = clamp(1 - gap / (view.width * 0.42), 0.35);
     const lamp = { sky: tone.map((c) => clamp(c / mean, 0.55, 1.6)), day: clamp((mean - 0.12) / 0.45), fx: hx / gap, fy: hy / gap, behind: y > fy, warm: near * (0.35 + 0.65 * lobby.fire) * (0.35 + 0.65 * night), own: Math.max(p.near * (0.5 + 0.5 * p.smooth), solid ? 0.3 * night : 0) };
     // Son ombre, sur le siège, du côté opposé au feu. Elle rétrécit sous un bond.
-    const under = size * (1 - 0.35 * jump), shade = [x - hx / gap * size * 0.1, y - hy / gap * size * 0.05, under * 0.5, under * 0.15, 0.42 * clamp(p.life)];
-    drawn.push({ x, y: y - hop, size, shade, form: p.form, now: { t, level: calm ? 0 : p.smooth, pose: p.pose, life: p.life, lean: p.lean, shock, shout: calm ? 0 : p.cry.now }, mood: p.mood, color: over ? blend(p.color, '#ffffff', 0.12) : p.color, light: lamp, gaze: { x: p.gx, y: p.gy, aim: p.aim, blink: p.blink < 0 && !calm }, back, spin });
+    const under = size * (1 - 0.35 * Math.min(1.6, pose.hop)), shade = [x - hx / gap * size * 0.1, y - hy / gap * size * 0.05, under * 0.5, under * 0.15, 0.42 * clamp(p.life)];
+    drawn.push({ x, y: y - hop, size, shade, form: p.form, now: { t, level: calm ? 0 : p.smooth, pose: p.pose, life: p.life, lean: p.lean, shock: pose.shock, shout: calm ? 0 : p.cry.now }, mood: p.mood, color: over ? blend(p.color, '#ffffff', 0.12) : p.color, light: lamp, gaze: { x: p.gx, y: p.gy, aim: p.aim, blink: p.blink < 0 && !calm }, ...startleTurn(pose, back, spin), pose });
     names.push([id, p, x, y, size]);
   }
   if (!fireDone) putFire();
@@ -1204,11 +1313,14 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
   for (const f of drawn) {
     if (f.fire) { paintFire(g, fx, fy, unit, lobby.fire, t, camp); continue; }
     paintShadow(g, ...f.shade);
-    if (!f.cell) { paintFlame(g, f.x, f.y, f.size, f); continue; }
-    paintBehind(g, f.x, f.y, f.size, f);
-    const { volume: v, cell: c } = f;
-    g.drawImage(stage3d.canvas, c.x, c.y, c.w, c.h, v.x + v.around[0] * v.unit, v.y - v.around[3] * v.unit, c.w / ratio, c.h / ratio);
-    paintOver(g, f.x, f.y, f.size, f);
+    startleBend(g, f.x, f.y, f.size, f.pose, () => {
+      if (!f.cell) { paintFlame(g, f.x, f.y, f.size, f); return; }
+      paintBehind(g, f.x, f.y, f.size, f);
+      const { volume: v, cell: c } = f;
+      g.drawImage(stage3d.canvas, c.x, c.y, c.w, c.h, v.x + v.around[0] * v.unit, v.y - v.around[3] * v.unit, c.w / ratio, c.h / ratio);
+      paintOver(g, f.x, f.y, f.size, f);
+    });
+    startlePaint(g, f.x, f.y, f.size, f.pose);
   }
   for (const [id, p] of lobby.people) if (p.gone && p.life <= 0.02) lobby.people.delete(id);
   // Noms et bulles, jamais cachés par un voisin.
@@ -1238,8 +1350,9 @@ function drawCell(g, u, x, top, foot, step, tall, size, t, dt) {
   p.smooth = ease(p.smooth, p.level, p.level > p.smooth ? 14 : 6, dt);
   const goal = POSES[p.mood];
   for (const k in goal) p.pose[k] = ease(p.pose[k], goal[k], 5, dt);
-  const { shock, hop } = startle(p, dt);
-  paintFlame(g, x, foot - hop * size * HOP, size * 1.08, { form: p.form, now: { t, level: still() ? 0 : p.smooth, pose: p.pose, life: 1, shock, shout: still() ? 0 : p.cry.now }, mood: p.mood, color: p.color });
+  const s = startle(lobby.poked.get(u.id), true) || REST, big = size * 1.08;
+  startleBend(g, x, foot, big, s, () => paintFlame(g, x, foot, big, { form: p.form, now: { t, level: still() ? 0 : p.smooth, pose: p.pose, life: 1, lean: s.lean, shock: s.shock, shout: still() ? 0 : p.cry.now }, mood: p.mood, color: p.color, ...startleTurn(s) }));
+  startlePaint(g, x, foot, big, s);
   lobbySpot(u, x - step / 2, top, step, tall);
   // Son nom vient après toutes les flammes : aucune ne doit le cacher.
   return () => namePlate(g, { x: x - step / 2, y: top, w: step, h: tall }, x, foot + plateDrop(p.form, size, p.pose.sag), u.id === S.me ? tr('Toi') : u.nickname, p.mood, S.talking.has(u.id), S.muzzled.has(u.id), p.smooth, t, 1);

@@ -1065,7 +1065,8 @@ function onControl(m) {
     case 'Poke': {
       const c = S.clients.get(v.from);
       if (!c || !S.settings.pokes || blocks(c, 'pokes')) break;
-      beep('poke'); lobby.poke(S.me);
+      beep('poke');
+      if (S.protocol < 32) lobby.poke(S.me); // Un serveur plus ancien n'envoie pas `Poked`.
       if (v.voice && v.message && S.settings.pokeSpeech !== false && S.settings.sounds && !hushed()) setTimeout(() => speakPoke(v.message, v.voice), { voice: 1600, sound: 900, off: 0 }[noticeWay('poke')]);
       const text = tr`${c.nickname} t'a poké` + (v.message ? ` : ${v.message}` : ' !');
       toast(text, { long: true, icon: 'poke' });
@@ -1074,8 +1075,10 @@ function onControl(m) {
       if (document.hidden) document.title = tr`${c.nickname} t'a poké`;
       break;
     }
-    // Quelqu'un d'autre s'est fait poker, dans ce canal ou par moi.
-    case 'Poked': lobby.poke(v); break;
+    // Quelqu'un s'est fait poker : moi, dans ce canal, ou par moi.
+    case 'Poked':
+      if (v.client !== S.me || (S.settings.pokes && !(v.from && blocks(S.clients.get(v.from), 'pokes')))) lobby.poke(v.client, pokeStyle(v.from, v.style));
+      break;
     case 'Settings': break;
     case 'FriendRequest': {
       const c = S.clients.get(v.from);
@@ -1834,25 +1837,63 @@ function speakPoke(text, voice) {
   speechSynthesis.cancel();
   speechSynthesis.speak(u);
 }
+// Ce que fera sa flamme, avec un aperçu. Renvoie de quoi lire le choix : rien si
+// l'animation n'est pas à moi.
+function pokePicker(card, u) {
+  const mine = (style) => ownsPoke(S.clients.get(S.me)?.identity, style), saved = store.get('pokeStyle', 0);
+  let style = POKES[saved] && mine(saved) ? saved : 0, since = 0;
+  const canvas = el('canvas'), stage = el('div', 'poke-stage'), list = el('div', 'poke-styles'), hint = el('p', 'muted small');
+  stage.append(canvas); list.setAttribute('role', 'radiogroup'); list.setAttribute('aria-label', tr('Ce que fera sa flamme'));
+  const face = avatar(u.nickname, 48, u.identity).dataset;
+  const draw = () => {
+    const s = startle({ style, at: since }, true);
+    paintStartled(canvas, face, 48, s || REST);
+    if (s && canvas.isConnected) requestAnimationFrame(draw);
+  };
+  const show = (n) => {
+    style = n; since = performance.now();
+    for (const [i, b] of [...list.children].entries()) { b.classList.toggle('on', i === n); b.setAttribute('aria-checked', i === n); }
+    hint.textContent = mine(n) ? tr('Elle se joue sur sa flamme, et son canal la voit aussi.') : tr("À débloquer dans l'application");
+    const go = card.querySelector('.ending .primary');
+    if (go) go.disabled = !mine(n);
+    requestAnimationFrame(draw);
+  };
+  POKES.forEach(([name], n) => {
+    const b = el('button', mine(n) ? '' : 'locked', tr(name));
+    b.type = 'button'; b.setAttribute('role', 'radio');
+    if (!mine(n)) b.prepend(icon('lock', 14));
+    b.onclick = () => show(n);
+    list.append(b);
+  });
+  card.append(stage, list, hint);
+  show(style);
+  return () => { if (!mine(style)) return null; store.set('pokeStyle', style); return style; };
+}
 function pokeDialog(u) {
   dialog(tr`Poker ${u.nickname}`, (card, ok) => {
     card.append(el('p', 'muted small', tr('Un son retentit chez lui et sa fenêtre tremble, sauf s\'il a désactivé les pokes.')));
-    const field = (label, input) => { const l = el('label', '', label); l.append(input); card.append(l); return input; };
     const text = el('input');
     text.maxLength = 100; text.placeholder = tr('« Tu viens ? »');
     const line = el('label', '', tr('Petit mot (facultatif)')); line.append(emojiField(text)); card.append(line);
-    const voice = field(tr('Lu à voix haute chez lui'), el('select'));
+    // La voix ne sert qu'à lire un petit mot.
+    const read = el('div', 'poke-voice'), voice = el('select'), said = el('label', '', tr('Lu à voix haute chez lui'));
     for (const [label, n] of POKE_VOICES) { const o = el('option', '', label); o.value = n; voice.append(o); }
     voice.value = String(store.get('pokeVoice', 1));
     const listen = el('button', 'with-icon'); listen.append(icon('play', 16), tr('Écouter')); listen.type = 'button';
     listen.onclick = () => speakPoke(text.value.trim(), +voice.value);
-    card.append(listen);
-    card.append(el('p', 'muted small', tr('La voix est celle de son appareil : elle peut différer de l\'écoute ici.')));
+    said.append(voice);
+    read.append(said, listen, el('p', 'muted small', tr('La voix est celle de son appareil : elle peut différer de l\'écoute ici.')));
+    read.hidden = true; text.oninput = () => { read.hidden = !text.value.trim(); };
+    card.append(read);
+    const chosen = S.protocol >= 32 ? pokePicker(card, u) : () => 0;
     setTimeout(() => text.focus(), 0);
     ok(tr('Poker'), () => {
+      const style = chosen();
+      if (style === null) return false;
       const message = text.value.trim().slice(0, 100);
       store.set('pokeVoice', +voice.value);
-      send({ Poke: { client: u.id, message, voice: message ? +voice.value : 0 } });
+      const poke = { client: u.id, message, voice: message ? +voice.value : 0 };
+      send(S.protocol >= 32 ? { PokeWith: { ...poke, style } } : { Poke: poke });
     });
   });
 }

@@ -4,6 +4,7 @@
 
 use super::flame::{self, Flame, Form, Gaze, Mood, Now, Pose};
 use super::i18n::tr;
+use super::startle::{self, Startle};
 use super::theme::{self, INK, ORANGE, bold_font, mix};
 use super::tools::Art;
 use super::tour::{self, Spot};
@@ -582,7 +583,8 @@ pub struct Lobby {
     channel: Option<ChannelId>,
     people: HashMap<ClientId, Person>,
     /// Qui s'est fait poker, et quand.
-    poked: HashMap<ClientId, Instant>,
+    /// Qui vient de se faire poker, avec quelle animation, et quand.
+    poked: HashMap<ClientId, (u8, Instant)>,
     scene: Option<Scene>,
     before: Option<(Scene, Instant)>,
     coming: Option<(Want, Receiver<Option<Scene>>)>,
@@ -593,48 +595,6 @@ pub struct Lobby {
     /// Heure choisie à la main, sinon celle de l'ordinateur.
     pub hour: Option<f32>,
     last: Option<Instant>,
-}
-
-/// Durée du sursaut d'un poke.
-const STARTLED: Duration = Duration::from_millis(770);
-/// Hauteur du bond, en part de la taille de la flamme.
-const HOP: f32 = 0.3;
-
-/// Le sursaut d'un poke : un bond, un petit rebond, et les mèches hérissées.
-/// Mêmes mouvements que `startle` dans `lobby.js`.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Startle {
-    pub shock: f32,
-    lean: f32,
-    /// Hauteur du bond, de 0 à 1.
-    hop: f32,
-}
-
-impl Startle {
-    /// `a` : l'avancée du sursaut, de 0 à 1.
-    fn at(a: f32) -> Self {
-        let left = 1.0 - a;
-        let arc = |k: f32| 4.0 * k * (1.0 - k);
-        Self {
-            shock: ((a * 3.4).min(1.0) * PI / 2.0).sin() * left.powf(1.6),
-            lean: (a * 30.0).sin() * 0.7 * left.powi(2),
-            hop: if a < 0.6 {
-                arc(a / 0.6)
-            } else {
-                0.2 * arc((a - 0.6) / 0.4)
-            },
-        }
-    }
-
-    /// De combien monte une flamme de cette taille.
-    fn rise(self, size: f32) -> egui::Vec2 {
-        vec2(0.0, -self.hop * size * HOP)
-    }
-
-    /// Le centre d'une pastille de ce rayon, pendant son bond.
-    pub fn lift(startle: Option<Self>, center: Pos2, radius: f32) -> Pos2 {
-        center + startle.unwrap_or_default().rise(radius * 2.0)
-    }
 }
 
 /// Du pied d'une flamme au milieu de son nom : il passe sous ce qui pend de sa
@@ -669,17 +629,16 @@ impl Lobby {
         }
     }
 
-    /// Un poke : la flamme sursaute, dans la scène comme dans les listes.
-    pub fn poke(&mut self, who: ClientId) {
-        self.poked.retain(|_, at| at.elapsed() < STARTLED);
-        self.poked.insert(who, Instant::now());
+    /// Un poke : la flamme s'anime, dans la scène comme dans les listes.
+    pub fn poke(&mut self, who: ClientId, style: u8) {
+        (self.poked).retain(|_, (style, at)| at.elapsed() < startle::length(*style));
+        self.poked.insert(who, (style, Instant::now()));
     }
 
-    /// Le sursaut en cours de cette personne, s'il y en a un.
+    /// L'animation en cours de cette personne, s'il y en a une.
     pub fn startled(&self, who: ClientId) -> Option<Startle> {
-        let past = self.poked.get(&who)?.elapsed();
-        let shown = past < STARTLED && !super::motion::calm();
-        shown.then(|| Startle::at(past.as_secs_f32() / STARTLED.as_secs_f32()))
+        let (style, at) = self.poked.get(&who)?;
+        Startle::since(*style, *at)
     }
 
     /// Qui est là, et avec quelle voix. Renvoie la force de toutes les voix.
@@ -1956,12 +1915,12 @@ impl App {
             };
             // Son ombre, sur le siège, du côté opposé au feu. Elle rétrécit sous un bond.
             let away = -far.normalized() * size * vec2(0.10, 0.05);
-            let spread = vec2(0.50, 0.15) * size * (1.0 - 0.35 * startle.hop);
+            let spread = vec2(0.50, 0.15) * size * (1.0 - 0.35 * startle.hop.min(1.6));
             let mut art = Art::new(&ctx);
             shadow(&mut art.mesh, foot + away, spread, 0.42 * p.life.min(1.0));
             let ground = foot;
-            let foot = foot - vec2(0.0, hop) + startle.rise(size);
-            let flame = Flame {
+            let foot = foot - vec2(0.0, hop);
+            let mut flame = Flame {
                 form: &p.form,
                 now: Now {
                     t: time,
@@ -1984,17 +1943,24 @@ impl App {
                 spin,
                 light: Some(light),
             };
+            startle.turn(&mut flame);
+            // L'ombre reste au sol.
+            std::mem::replace(&mut art, Art::new(&ctx)).paint(&painter);
             if solid {
                 flame.behind(&mut art, foot, size, pixel);
+                startle.bend(&mut art, foot, size);
                 std::mem::replace(&mut art, Art::new(&ctx)).paint(&painter);
                 let shown = (p.life * 9.0).clamp(0.0, 1.0);
-                let volume = flame.volume(foot, size);
+                let mut volume = flame.volume(foot, size);
+                startle.bend_volume(&mut volume, foot, size);
                 painter.add(solids.flame(volume, light, shown));
                 flame.over(&mut art, foot, size, pixel);
             } else {
                 flame.mesh(&mut art, foot, size, pixel);
             }
+            startle.bend(&mut art, foot, size);
             art.paint(&painter);
+            startle.paint(&painter, foot, size);
             names.push((id, ground, size));
             if is_me && !p.gone {
                 let tip = tr("Te retourner");
@@ -2295,7 +2261,7 @@ impl App {
             };
             let face = v.face(&c.identity);
             let startle = self.lobby.startled(c.id);
-            let place = (Startle::lift(startle, center, 27.0), 27.0);
+            let place = (center, 27.0);
             let moves = shown > 0.0 || startle.is_some();
             let stir = look::Stir::default().startled(startle);
             let voice = moves.then_some(shown);
@@ -2486,15 +2452,6 @@ mod tests {
         assert!(tie - 13.0 > 28.0 && tie > bare, "{tie} {bare}");
         assert!(drop(slots::TRIM, 16, 0.13) > tie);
         assert!(drop(slots::BEARD, 21, 0.0) > tie);
-    }
-
-    /// Un sursaut part du sol et y revient.
-    #[test]
-    fn a_poke_lands_where_it_began() {
-        assert_eq!(Startle::at(0.0).hop, 0.0);
-        assert!(Startle::at(0.3).hop > 0.99);
-        let end = Startle::at(1.0);
-        assert!(end.hop.abs() < 1e-3 && end.shock.abs() < 1e-3 && end.lean.abs() < 1e-3);
     }
 
     #[test]
