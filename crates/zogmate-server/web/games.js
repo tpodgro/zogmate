@@ -441,11 +441,14 @@ function laySketch() {
   const left = wide ? Math.min(172, W * 0.22) : 0, right = wide ? Math.min(300, Math.max(180, W * 0.2)) : 0, room = W - (wide ? left + right + gap * 2 : 0);
   box.classList.toggle('snug', room < 500);
   n.tools.style.cssText = `left:14px;top:0;width:${room}px`;
-  const tools = n.tools.hidden ? 0 : n.tools.offsetHeight + 8, strip = wide ? 0 : 64;
-  const tall = wide ? H - tools : Math.max(120, H - strip - tools - 130 - gap), w = Math.min(room, tall * 4 / 3), h = w * 0.75, x = wide ? left + gap + (room - w) / 2 : (W - w) / 2;
+  // Le dessinateur, à l'étroit : la feuille d'abord, sans les joueurs ni le champ.
+  const tight = !wide && !n.tools.hidden, least = tight ? 62 : 130;
+  n.people.hidden = tight; if (n.form) n.form.hidden = tight;
+  const tools = n.tools.hidden ? 0 : n.tools.offsetHeight + 8, strip = wide || tight ? 0 : 64;
+  const tall = wide ? H - tools : Math.max(120, H - strip - tools - least - gap), w = Math.min(room, tall * 4 / 3), h = w * 0.75, x = wide ? left + gap + (room - w) / 2 : (W - w) / 2;
   put(n.wrap, x, strip, w, h);
   n.tools.style.left = (wide ? left + gap : 0) + 14 + 'px'; n.tools.style.top = strip + h + 8 + 'px';
-  if (wide) { put(n.people, 0, 0, x - gap, H); put(n.talk, x + w + gap, 0, W - x - w - gap, H); } else { put(n.people, 0, 0, W, 58); const top = strip + h + tools + gap; put(n.talk, 0, top, W, Math.max(70, H - top)); }
+  if (wide) { put(n.people, 0, 0, x - gap, H); put(n.talk, x + w + gap, 0, W - x - w - gap, H); } else { put(n.people, 0, 0, W, 58); const top = strip + h + tools + gap; put(n.talk, 0, top, W, Math.max(56, H - top)); }
 }
 function renderGuesses() {
   const n = G.nodes;
