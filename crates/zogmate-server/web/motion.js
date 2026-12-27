@@ -87,7 +87,7 @@ function trail(from, to, radius, seed, color = 'var(--raised)') {
   for (let n = 0; n <= STEPS; n++) {
     const t = n / STEPS, k = 1 - (1 - t) ** 3, wide = mix(from.width, to.width, k), tall = mix(from.height, to.height, k);
     const [long, deep] = flat ? [tall, wide] : [wide, tall], round = Math.min(radius, long / 2, deep / 2), step = Math.max(15, long / 3.4);
-    const lick = Math.min(26, far * 0.6) * (1 - t) ** 0.8 * Math.min(1, t * 7), tail = [], front = [];
+    const lick = Math.min(11, far * 0.3) * (1 - t) ** 0.8 * Math.min(1, t * 7), tail = [], front = [];
     for (let i = 0; i <= 72; i++) {
       // Plus de points dans les coins.
       const s = long * (0.5 - 0.5 * Math.cos(Math.PI * i / 72)), taper = Math.min(1, Math.min(s, long - s) / (round + 1));
@@ -105,8 +105,8 @@ function trail(from, to, radius, seed, color = 'var(--raised)') {
 // Le contour d'un bouton survolé se déforme : il monte en flamme vers la souris et la
 // suit. Chaque mèche : sa place par rapport à la souris, sa hauteur, sa largeur de
 // chaque côté, de combien sa pointe s'enroule, puis la hauteur et la largeur de la
-// bosse d'où elle sort.
-const LOCKS = [[0, 12, 17, 12, 7, 8, 28], [36, 5.6, 12, 10, 4, 4, 17], [-40, 3.4, 14, 10, 2.5, 3.2, 20]], ABOVE = 40;
+// bosse d'où elle sort. Elles restent basses : un frémissement du bord, pas un brasier.
+const LOCKS = [[0, 5, 20, 15, 2.2, 2, 30], [32, 1.5, 15, 13, 0.5, 0.8, 18], [-36, 1, 17, 14, 0.3, 0.6, 20]], ABOVE = 40;
 function lifted(s, heat, u, t) {
   let up = 0, bend = 0;
   LOCKS.forEach(([place, tall, left, right, curls, hill, wide], i) => {
@@ -129,7 +129,7 @@ function flaming(wide, tall, radius, heat, grown, t) {
     // Plus de points dans les coins.
     const s = wide * (0.5 - 0.5 * Math.cos(Math.PI * i / count)), low = inset(s, wide, round), q = clamp(Math.min(s, wide - s) / Math.max(1, round * 0.75));
     // Rien ne dépasse sur les côtés : la place du bouton reste la sienne.
-    const side = q * q * (3 - 2 * q) * grown, [up, bend] = lifted(s, at, u, t), wave = 1.2 * u * (1 + Math.sin(s / 19 + t * 2.4));
+    const side = q * q * (3 - 2 * q) * grown, [up, bend] = lifted(s, at, u, t), wave = 0.4 * u * (1 + Math.sin(s / 19 + t * 2.4));
     top.push([clamp(s + bend * side, 0, wide), ABOVE + low - (up + wave) * side]);
     foot.unshift([s, ABOVE + tall - low]);
   }
@@ -166,7 +166,7 @@ function burn() {
     if (f.k <= 0 || !box.width || !b.isConnected || still()) { burners.delete(b); b.classList.remove('lit'); b.style.removeProperty('--fire'); continue; }
     if (on && f.k >= 1 && !awake && now - f.flare > FLARE) continue;
     if (on) f.x += (mouse.x - box.left - f.x) * (1 - Math.exp(-0.014 * dt));
-    const flare = clamp((now - f.flare) / FLARE), grown = f.k * f.k * (3 - 2 * f.k) + 0.25 * Math.sin(Math.PI * f.k) + 0.4 * Math.sin(Math.PI * flare);
+    const flare = clamp((now - f.flare) / FLARE), grown = f.k * f.k * (3 - 2 * f.k) + 0.1 * Math.sin(Math.PI * f.k) + 0.35 * Math.sin(Math.PI * flare);
     b.style.setProperty('--fire', flaming(b.offsetWidth, b.offsetHeight, f.radius, f.x, grown, f.t += dt * awake / 1000));
     b.classList.add('lit');
   }
