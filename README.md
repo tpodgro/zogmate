@@ -208,6 +208,8 @@ complémentaires* puis *Exécuter quand même*.
   (12 joueurs, mots en français ou en anglais, et les tiens). **Poker** : du Texas
   hold'em jusqu'au dernier joueur (8 joueurs), gratuit, ou en misant des Sparks. On y
   joue aussi depuis un navigateur ; seules les mises demandent l'application.
+  Pendant une partie, un joueur peut **réagir** d'un émoji, qui s'affiche au-dessus de sa
+  flamme : une réaction toutes les deux secondes, parmi douze.
 - **Taguer quelqu'un** : tape `@` et choisis son pseudo. La personne est prévenue
   par un son et une notification, même si elle est dans un autre canal (sauf si ce
   canal lui est fermé).

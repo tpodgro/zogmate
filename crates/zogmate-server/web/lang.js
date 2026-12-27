@@ -71,6 +71,8 @@ const EN = new Map([
   ["Fermer la partie", "Close the game"],
   ["Fermer la partie pour tout le monde ?", "Close the game for everyone?"],
   ["Revoir le lobby, la partie continue", "Back to the lobby, the game goes on"],
+  ["Réagir au-dessus de ta flamme", "React above your flame"],
+  ["{} réagit : {}", "{} reacts: {}"],
   ["On attend les joueurs", "Waiting for players"],
   ["La partie est finie", "The game is over"],
   ["Manche {} sur {}", "Round {} of {}"],

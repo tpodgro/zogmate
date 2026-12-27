@@ -192,7 +192,7 @@ function renderGame() {
   $('btn-game').title = t ? tr('Voir la partie') : tr('Jouer à un jeu');
   $('app').classList.toggle('gaming', on);
   box.hidden = !on;
-  renderCentre();
+  renderCentre(); layCheers();
   const banner = $('game-banner');
   banner.hidden = !t || on;
   if (t && !on) {
@@ -239,6 +239,7 @@ function renderStrip() {
     clock.innerHTML = '<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="17"/><circle class="k" cx="20" cy="20" r="17" pathLength="100"/></svg><b></b>';
     strip.append(clock); G.nodes.clock = clock;
   }
+  if (t.me !== null && mayHere(R.REACT)) strip.append(cheerButton());
   const tool = (glyph, tip, fn) => { const b = el('button', 'ghost sq'); b.type = 'button'; b.title = tip; b.setAttribute('aria-label', tip); setIcon(b, glyph, 20); b.onclick = fn; strip.append(b); };
   if (t.me !== null) {
     tool('leave', tr('Quitter la partie'), () => (stage === 'Waiting' ? act('Leave') : askGame(stage === 'Poker' && stakeOf(t) > 0 ? tr('Quitter la partie ? Ta mise sera perdue.') : tr('Quitter la partie ?'), 'Leave')));
@@ -290,7 +291,7 @@ function renderWaiting() {
   page.append(gameArt(kind), el('p', 'muted', GAME_PITCH[kind]), el('h3', '', tr`Joueurs (${t.seats.length} sur ${most})`));
   const chairs = el('div', 'game-chairs');
   t.seats.forEach((seat, i) => {
-    const c = el('div', 'game-chair');
+    const c = el('div', 'game-chair'); c.dataset.seat = i;
     c.append(gameFace(i, 52), el('b', 'clip', seat.name));
     if (seat.identity === t.host) c.append(icon('star', 16, 'gold game-host', tr('Gère la partie')));
     if (stake) c.append(el('span', seat.paid ? 'paid' : 'muted', seat.paid ? tr('Mise déposée') : tr('Sans mise')));
@@ -376,7 +377,7 @@ function renderSketch() {
   n.people.textContent = '';
   for (const [rank, i] of ranking()) {
     const seat = t.seats[i], found = d.found.includes(i), p = el('div', 'sk-player' + (found ? ' found' : '') + (i === t.me ? ' me' : '')), text = el('div', 'grow clip');
-    text.append(el('b', 'clip', seat.name), el('span', '', tr`${seat.score} points`));
+    text.append(el('b', 'clip', seat.name), el('span', '', tr`${seat.score} points`)); p.dataset.seat = i;
     p.title = seat.name; p.append(gameFace(i, 34), text, el('em', '', String(seat.score)));
     if (i === d.artist) p.append(icon('brush', 20, 'accent')); else if (found) p.append(icon('check', 20, 'green')); else if (seat.score > 0) p.append(el('i', '', String(rank)));
     n.people.append(p);

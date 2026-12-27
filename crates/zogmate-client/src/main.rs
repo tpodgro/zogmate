@@ -16,6 +16,8 @@ mod calls;
 mod cards;
 #[path = "gui/chat.rs"]
 mod chat;
+#[path = "gui/cheers.rs"]
+mod cheers;
 #[path = "gui/clips.rs"]
 mod clips;
 #[path = "gui/copy.rs"]
@@ -1553,7 +1555,8 @@ impl App {
             ServerMsg::Games(_)
             | ServerMsg::Table(_)
             | ServerMsg::Inked { .. }
-            | ServerMsg::Said(_) => self.hear_game(msg),
+            | ServerMsg::Said(_)
+            | ServerMsg::Cheered { .. } => self.hear_game(msg),
             ServerMsg::Welcome { .. } | ServerMsg::Pong { .. } => {}
             // Traités par `handle_chat`.
             ServerMsg::MessageEdited { .. }

@@ -2342,6 +2342,7 @@ pub static EN: &[(&str, &str)] = &[
     ("La partie s'ouvre dans ton canal et tu la gères. Tu règles tout avant de commencer.", "The game opens in your channel and you run it. You set everything up before it starts."),
     ("À quoi on joue ?", "What are we playing?"),
     ("Revoir le lobby, la partie continue", "Back to the lobby, the game goes on"),
+    ("Réagir au-dessus de ta flamme", "React above your flame"),
     ("Fermer la partie", "Close the game"),
     ("Fermer la partie pour tout le monde ?", "Close the game for everyone?"),
     ("Quitter la partie", "Leave the game"),

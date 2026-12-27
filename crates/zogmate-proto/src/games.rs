@@ -23,6 +23,16 @@ pub const MAX_WORD: usize = 30;
 /// Longueur d'une proposition.
 pub const MAX_GUESS: usize = 60;
 
+/// Les réactions d'un joueur, au-dessus de sa flamme. La liste est fermée : avec
+/// tous les émojis, le dessinateur montrerait son mot au lieu de le dessiner.
+pub const CHEERS: [&str; 12] = [
+    "😂", "😍", "😮", "😱", "😭", "😡", "🤔", "🙄", "👏", "👍", "👎", "🎉",
+];
+/// Millisecondes entre deux réactions d'une même personne.
+pub const CHEER_EVERY: u64 = 2000;
+/// Millisecondes pendant lesquelles une réaction reste affichée.
+pub const CHEER_SHOWN: u64 = 3000;
+
 /// Taille de la feuille, en points.
 pub const SHEET: (u16, u16) = (1200, 900);
 /// Couleurs du pinceau, 0xRRGGBB. La première est celle de la feuille.

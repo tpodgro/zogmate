@@ -145,6 +145,7 @@ const flight = (from, to, k) => to.map((v, i) => mixed(from[i], v, k) + (i === 2
 // Les flammes de la table, calculées d'un coup par la carte graphique.
 function seatFlames(chairs, view, t, ratio) {
   const fire = view.at(view.room.feu), list = [];
+  cheerSpots(chairs);
   for (const c of chairs) {
     const seat = G.table.seats[c.seat], u = seat && personHere(seat.identity); if (!seat) continue;
     const cheer = c.cheer !== undefined && !!u && !c.asleep, mood = !u || c.asleep ? 'away' : cheer ? 'talking' : moodOf(u), level = still() || !u ? 0 : cheer ? c.cheer : S.levels.get(u.id) || 0, size = c.r * FLAME_SIZE, seed = (hashName(seat.identity) % 997) / 997;

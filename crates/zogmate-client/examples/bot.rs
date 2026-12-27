@@ -1,5 +1,5 @@
 //! Client automatique pour les démonstrations et les tests manuels :
-//! `cargo run --example bot -- 127.0.0.1 Alice [--share] [--share-sound] [--camera [--camera-apart]] [--file chemin] [--say "texte"] [--channel Nom] [--mute] [--deaf] [--card poll|event] [--vote N] [--skin 0,0,1,3] [--play] [--bold] [--stake] [--host draw|poker [--seats N]]`
+//! `cargo run --example bot -- 127.0.0.1 Alice [--share] [--share-sound] [--camera [--camera-apart]] [--file chemin] [--say "texte"] [--channel Nom] [--mute] [--deaf] [--card poll|event] [--vote N] [--skin 0,0,1,3] [--play] [--bold] [--stake] [--cheer] [--host draw|poker [--seats N]]`
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,7 +8,9 @@ use zogmate_client::camera;
 use zogmate_client::screen::{CameraOptions, CameraPlace, CameraSize, ShareOptions};
 use zogmate_client::session::{Command, ConnectParams, Event, Session};
 use zogmate_proto::card::{CardBody, Meeting, Poll};
-use zogmate_proto::games::{Act, DrawPhase, Ink, Kind, Move, Setup, Stage, Table};
+use zogmate_proto::games::{
+    Act, CHEER_EVERY, CHEERS, DrawPhase, Ink, Kind, Move, Setup, Stage, Table,
+};
 use zogmate_proto::{ChatTarget, ClientMsg, ServerMsg};
 use zogmate_registre::http::Answer;
 use zogmate_registre::signed::{Action, Request};
@@ -183,6 +185,16 @@ fn main() {
                             voice: 1,
                         });
                     }
+                }
+                // `--cheer` : réagit sans arrêt dans la partie, aussi vite que permis.
+                if flag("--cheer") {
+                    let to = s.sender();
+                    std::thread::spawn(move || {
+                        for e in CHEERS.iter().cycle().skip(your_id as usize * 5) {
+                            let _ = to.send(Command::Send(ClientMsg::Cheer((*e).into())));
+                            std::thread::sleep(Duration::from_millis(CHEER_EVERY));
+                        }
+                    });
                 }
                 if let Some(key) = value("--key") {
                     s.msg(ClientMsg::UsePrivilegeKey { key });

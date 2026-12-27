@@ -1,16 +1,16 @@
 //! La partie de chaque canal : qui y joue, qui la gère, et ce que chacun en voit.
 //! Les règles sont dans `games`.
 
-use super::{Channel, ChannelId, Client, Inner, Res, Server, V30};
+use super::{Channel, ChannelId, Client, Inner, Res, Server, V30, V33};
 use crate::games::holdem::{Holdem, Next};
 use crate::games::sketch::{self, Answer, Sketch};
 use crate::store::random_hex;
 use std::time::{Duration, Instant};
 use zogmate_proto::games::{
-    Act, Brief, CHIPS, DrawPhase, DrawView, HIDDEN, Hand, Ink, MAX_GUESS, Move, PokerSetup,
-    PokerView, Said, Seat, Setup, Stage, Status, Table,
+    Act, Brief, CHEER_EVERY, CHEERS, CHIPS, DrawPhase, DrawView, HIDDEN, Hand, Ink, MAX_GUESS,
+    Move, PokerSetup, PokerView, Said, Seat, Setup, Stage, Status, Table,
 };
-use zogmate_proto::{ClientId, ServerMsg, clean_message, sparks};
+use zogmate_proto::{ClientId, ServerMsg, clean_message, rights, sparks};
 
 /// Une place gardée à qui perd sa connexion, le temps de revenir.
 const GRACE: Duration = Duration::from_secs(180);
@@ -21,6 +21,8 @@ const PACE: Duration = Duration::from_millis(900);
 const RUNOUT: Duration = Duration::from_millis(1700);
 const HAND_WON: Duration = Duration::from_millis(3200);
 const SHOWDOWN: Duration = Duration::from_millis(7000);
+/// Le délai entre deux réactions, moins ce que le réseau peut resserrer.
+const CHEER_PACE: Duration = Duration::from_millis(CHEER_EVERY - 200);
 /// Une partie finie ou jamais commencée ne reste pas là pour toujours.
 const FORGOTTEN: Duration = Duration::from_secs(1800);
 
@@ -630,6 +632,34 @@ impl Server {
         }
         Self::send_table(st, channel);
         Self::send_games(st);
+        Ok(())
+    }
+
+    /// Un joueur réagit d'un émoji. Une réaction à la fois, avec un délai entre
+    /// deux : personne ne peut noyer la table.
+    pub fn cheer(&self, id: ClientId, emoji: String) -> Res {
+        if !CHEERS.contains(&emoji.as_str()) {
+            return Err("réaction invalide".into());
+        }
+        let mut st = self.lock();
+        let c = st.clients.get(&id).ok_or("client inconnu")?;
+        let channel = c.info.channel;
+        if st.rights_in(c, channel) & rights::REACT == 0 {
+            return Err("ton rôle ne permet pas de réagir ici".into());
+        }
+        let g = st.games.get(&channel).ok_or(NO_GAME)?;
+        let seat = (g.seat_of(&c.info.identity).filter(|i| !g.chairs[*i].left))
+            .ok_or("tu ne joues pas")? as u8;
+        if c.cheered.is_some_and(|at| at.elapsed() < CHEER_PACE) {
+            return Err("tu réagis trop vite".into());
+        }
+        if let Some(c) = st.clients.get_mut(&id) {
+            c.cheered = Some(Instant::now());
+        }
+        let msg = ServerMsg::Cheered { seat, emoji };
+        for c in Self::players_in(&st, channel).filter(|c| c.protocol >= V33) {
+            Self::send_to(c, &msg);
+        }
         Ok(())
     }
 

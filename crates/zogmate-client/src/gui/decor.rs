@@ -221,6 +221,8 @@ impl App {
         looks: Pos2,
         cheer: Option<f32>,
     ) {
+        let r = size * 0.42;
+        seats.spot(p, i, foot - vec2(0.0, r), r, false);
         let away = seats.all.get(i).is_some_and(|s| !s.here);
         let Some((form, color, mood, level)) = seats.sitter(i, away) else {
             return;

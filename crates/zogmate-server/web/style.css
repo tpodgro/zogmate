@@ -1034,4 +1034,18 @@ input:not([type=checkbox]):not([type=range]):not([type=color]):focus-visible, te
 .over-foot p { color: #fff; } .podium-names { margin: 0; padding: 0; list-style: none; } .podium-name { position: absolute; translate: -50% 0; visibility: hidden; padding: 5px 6px 6px; border-radius: 14px; background: rgb(23 16 18 / .88); color: #fff; text-align: center; font-size: 15px; line-height: 1.25; } .podium-name b, .podium-name span { display: block; } .podium-name span { white-space: nowrap; font-size: 13.5px; font-weight: 700; color: #ffb45c; }
 .over .rest { font-size: 14px; white-space: pre-wrap; text-align: center; } .over .big { width: min(360px, 100%); }
 html.phone .game-strip { padding: 0 6px 0 12px; gap: 5px; height: 54px; } html.phone .game-names:has(+ .game-word:not(:empty)) { display: none; } html.phone .game-word i { font-size: clamp(11px, calc(200px / var(--n)), 19px); }
+/* Les réactions des joueurs, au-dessus de leur flamme. */
+#game { position: relative; }
+.cheers { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 5; }
+.cheer { position: absolute; translate: -50% -50%; width: calc(var(--half) * 2); height: calc(var(--half) * 2); display: grid; place-items: center; border-radius: 50%; background: var(--raised); box-shadow: 0 2px 6px #0005; animation: cheer-in .3s cubic-bezier(.3, 1.6, .5, 1), cheer-out .35s 2.65s forwards; }
+.cheer::before { content: ""; position: absolute; left: 50%; top: 50%; width: calc(var(--half) * 1.36); height: calc(var(--half) * .68); translate: 0 -50%; transform-origin: 0 50%; rotate: var(--toward); background: var(--raised); clip-path: polygon(62% 0, 100% 50%, 62% 100%); }
+.cheer .e { position: relative; font-size: calc(var(--half) * 1.1); line-height: 1; } .cheer b { display: none; }
+.cheer.named { width: auto; height: 34px; max-width: 80%; display: flex; gap: 8px; padding: 0 14px 0 10px; border-radius: 17px; } .cheer.named::before { display: none; } .cheer.named .e { font-size: 20px; } .cheer.named b { display: block; font-size: 14px; color: var(--strong); }
+@keyframes cheer-in { from { scale: 0; } } @keyframes cheer-out { to { opacity: 0; } }
+html.calm .cheer { animation: none; } @media (prefers-reduced-motion: reduce) { .cheer { animation: none; } }
+.cheer-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; } .cheer-grid button { width: 44px; height: 44px; min-height: 0; padding: 0; background: none; font-size: 27px; line-height: 1; } .cheer-grid button:hover { background: var(--hover); }
+html.phone .cheer-grid button { width: 100%; min-width: 0; height: 52px; font-size: 31px; }
+.cheer-button { position: relative; } .cheer-button svg:last-child:not(:first-child) { position: absolute; inset: 0; width: 100%; height: 100%; rotate: -90deg; }
+.cheer-button circle { fill: none; stroke: var(--accent); stroke-width: 3; stroke-dasharray: 100 100; animation: cheer-cool 2s linear var(--since); } @keyframes cheer-cool { from { stroke-dasharray: 0 100; } }
+html.phone .game-strip:has(.game-word:not(:empty)) > .ic { display: none; }
 html.phone .centre-banner { margin: 0 12px 8px; }
