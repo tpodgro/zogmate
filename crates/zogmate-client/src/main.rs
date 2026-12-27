@@ -4252,6 +4252,7 @@ impl App {
             Action::React(id, emoji) => {
                 self.settings.use_emoji(&emoji);
                 self.send(ClientMsg::React { id, emoji });
+                self.sparks_did(sparks::Deed::Quest(zogmate_registre::rules::Quest::React));
             }
             Action::OpenServer => {
                 if self.view.is_some() {
@@ -4892,6 +4893,7 @@ impl App {
                             message: message.trim().to_string(),
                             voice: if has_text { *voice } else { 0 },
                         });
+                        self.sparks_did(sparks::Deed::Quest(zogmate_registre::rules::Quest::Poke));
                         if self.settings.poke_voice != *voice {
                             self.settings.poke_voice = *voice;
                             self.settings.save();

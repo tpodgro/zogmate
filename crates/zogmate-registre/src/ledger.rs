@@ -9,7 +9,7 @@
 //! la demi-heure en cours, jamais un gain déjà versé.
 
 use crate::pots::{Pots, Stake};
-use crate::rules::{self, Catalogue, DAY, First, Item, Tier};
+use crate::rules::{self, Catalogue, DAY, First, Item, Quest, Tier};
 use crate::signed::{Action, Unlocked};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -35,13 +35,17 @@ pub enum Gain {
     Crowd,
     /// Ce nombre de jours de vocal, depuis toujours.
     Days(u16),
+    Quest(Quest),
 }
 
 impl Gain {
     /// Inconnu des applications d'avant la 0.30.0, qui ne liraient pas une
     /// réponse où il figure.
     fn recent(self) -> bool {
-        matches!(self, Gain::Game | Gain::Crowd | Gain::Days(_))
+        matches!(
+            self,
+            Gain::Game | Gain::Crowd | Gain::Days(_) | Gain::Quest(_)
+        )
     }
 }
 
@@ -221,6 +225,7 @@ struct Today {
     share: bool,
     game: bool,
     crowd: bool,
+    quests: BTreeSet<Quest>,
 }
 
 impl Today {
@@ -230,6 +235,7 @@ impl Today {
             + u32::from(self.share) * rules::SHARE
             + u32::from(self.game) * rules::GAME
             + u32::from(self.crowd) * rules::CROWD
+            + self.quests.len() as u32 * rules::QUEST
     }
 }
 
@@ -447,6 +453,24 @@ pub struct Sending {
     pub left: u32,
 }
 
+/// Où en est la journée : déjà payé ou non, et le temps compté, en secondes. Un
+/// redémarrage du registre oublie ce temps, jamais ce qui est payé.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Daily {
+    /// Jour dont il s'agit, compté depuis 1970 (UTC).
+    pub day: u64,
+    pub voice: (bool, u32),
+    /// Demi-heures payées.
+    pub blocks: u8,
+    pub share: (bool, u32),
+    pub game: (bool, u32),
+    pub crowd: (bool, u32),
+    /// Les défis du jour, et ceux qui sont réussis.
+    pub quests: Vec<(Quest, bool)>,
+    /// La prime de la semaine est payée.
+    pub week: bool,
+}
+
 /// Vide après l'effacement du compte.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct State {
@@ -462,6 +486,9 @@ pub struct State {
     /// Jours de vocal depuis toujours. Rien : ce registre est plus ancien.
     #[serde(default)]
     pub days: Option<u16>,
+    /// Le détail du jour. Rien : ce registre est plus ancien.
+    #[serde(default)]
+    pub daily: Option<Daily>,
     pub tier: Option<Tier>,
     /// Gagné aujourd'hui par l'usage, sur `rules::DAILY`.
     pub today: u32,
@@ -636,7 +663,12 @@ impl Ledger {
                 account.balance = account.balance.saturating_add(*amount);
                 self.totals.entry(day).or_default().earned += u64::from(*amount);
                 match gain {
-                    Gain::Voice | Gain::Block | Gain::Share | Gain::Game | Gain::Crowd => {
+                    Gain::Voice
+                    | Gain::Block
+                    | Gain::Share
+                    | Gain::Game
+                    | Gain::Crowd
+                    | Gain::Quest(_) => {
                         if *gain == Gain::Voice {
                             account.voice_total = account.voice_total.saturating_add(1);
                         }
@@ -647,6 +679,9 @@ impl Ledger {
                             Gain::Block => today.blocks += 1,
                             Gain::Game => today.game = true,
                             Gain::Crowd => today.crowd = true,
+                            Gain::Quest(quest) => {
+                                today.quests.insert(*quest);
+                            }
                             _ => today.share = true,
                         }
                     }
@@ -830,6 +865,7 @@ impl Ledger {
                 self.beat(id, room, [shared, game, crowd], now)?
             }
             Action::First(first) => self.first(id, first),
+            Action::Quest(quest) => self.quest(id, quest, now),
             Action::Sponsor(code) => self.sponsor(id, &code, now)?,
             Action::Buy(item) => self.buy(id, item)?,
             Action::Pack(n) => self.buy_pack(id, n)?,
@@ -872,6 +908,7 @@ impl Ledger {
             firsts: known,
             more_firsts,
             days: Some(account.voice_total),
+            daily: Some(self.daily(id, now)),
             tier: account.tier,
             today: account.days.get(&day).map_or(0, Today::earned),
             week: account.voice_days(day),
@@ -1030,6 +1067,42 @@ impl Ledger {
             gain: Gain::First(first),
             amount: first.amount(),
         }]
+    }
+
+    /// Un défi d'un autre jour ne rapporte rien : l'application n'a pas encore vu
+    /// les nouveaux.
+    fn quest(&self, id: &str, quest: Quest, now: u64) -> Vec<Event> {
+        let day = now / DAY;
+        let done = self.accounts[id].days.get(&day);
+        if !rules::quests(day).contains(&quest) || done.is_some_and(|t| t.quests.contains(&quest)) {
+            return vec![];
+        }
+        vec![Event::Earned {
+            id: id.to_string(),
+            gain: Gain::Quest(quest),
+            amount: rules::QUEST,
+        }]
+    }
+
+    /// Où en est la journée.
+    fn daily(&self, id: &str, now: u64) -> Daily {
+        let day = now / DAY;
+        let account = &self.accounts[id];
+        let today = account.days.get(&day).cloned().unwrap_or_default();
+        let live = self.presence.get(id).filter(|p| p.day == day);
+        let secs = |of: fn(&Presence) -> u64| live.map_or(0, of) as u32;
+        Daily {
+            day,
+            voice: (today.voice, secs(|p| p.voice_secs)),
+            blocks: today.blocks,
+            share: (today.share, secs(|p| p.share_secs)),
+            game: (today.game, secs(|p| p.game_secs)),
+            crowd: (today.crowd, secs(|p| p.crowd_secs)),
+            quests: (rules::quests(day).into_iter())
+                .map(|q| (q, today.quests.contains(&q)))
+                .collect(),
+            week: account.week == Some(rules::week_of(day)),
+        }
     }
 
     fn sponsor(&self, id: &str, code: &str, now: u64) -> Result<Vec<Event>, Refusal> {
