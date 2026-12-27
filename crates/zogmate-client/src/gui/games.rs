@@ -12,8 +12,8 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use zogmate_client::sounds::Sound;
 use zogmate_proto::games::{
-    Act, Brief, DrawPhase, DrawSetup, Kind, MAX_WORDS, Move, PokerSetup, STAKES, Said, Seat, Setup,
-    Stage, Status, Table,
+    Act, Brief, DrawPhase, DrawSetup, Kind, MAX_STAKE, MAX_WORDS, Move, PokerSetup, Said, Seat,
+    Setup, Stage, Status, Table,
 };
 use zogmate_proto::{ClientMsg, ServerMsg};
 use zogmate_registre::pots::Fate;
@@ -902,7 +902,7 @@ impl App {
                         n.to_string()
                     }
                 };
-                let stakes = STAKES.map(|n| (n, free(n)));
+                let stakes = [0u32, 10, 50, 200, 1000].map(|n| (n, free(n)));
                 let hint = if locked {
                     tr("Des mises sont déjà déposées : elle ne change plus.")
                 } else {
@@ -910,6 +910,16 @@ impl App {
                 };
                 ui.add_enabled_ui(!locked, |ui| {
                     pills(ui, tr("Mise"), hint, &mut new.stake, &stakes);
+                    ui.horizontal(|ui| {
+                        ui.label(tr("Ou le montant de ton choix"));
+                        ui.spacing_mut().interact_size = vec2(96.0, 32.0);
+                        let other = egui::DragValue::new(&mut new.stake)
+                            .range(0..=MAX_STAKE)
+                            .speed(0.0)
+                            .update_while_editing(false);
+                        ui.add(other);
+                    });
+                    ui.add_space(12.0);
                 });
             }
             let times = [15u8, 30, 60].map(|n| (n, format!("{n} s")));

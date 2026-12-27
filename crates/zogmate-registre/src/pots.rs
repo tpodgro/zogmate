@@ -22,8 +22,6 @@ const DESERTED: u64 = 900;
 const LONGEST: u64 = 12 * 3600;
 /// Le sort d'une partie finie se sait encore quelque temps.
 const REMEMBERED: u64 = rules::DAY;
-/// Parties où une même personne peut avoir une mise.
-const AT_ONCE: usize = 3;
 /// Places autour d'une table.
 const SEATS: usize = 8;
 
@@ -232,7 +230,7 @@ impl Pots {
     }
 
     pub fn stake(&self, id: &str, table: &str, amount: u32) -> Result<Option<Event>, Refusal> {
-        let known = zogmate_proto::games::STAKES.contains(&amount) && amount > 0;
+        let known = (1..=zogmate_proto::games::MAX_STAKE).contains(&amount);
         if !known || table.len() != 64 || !table.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(Refusal::BadRequest);
         }
@@ -247,10 +245,6 @@ impl Pots {
             if pot.started.is_some() || pot.stake != amount || pot.players.len() >= SEATS {
                 return Err(Refusal::PotClosed);
             }
-        }
-        let mine = |p: &&Pot| p.players.iter().any(|p| p.id == id);
-        if self.live.values().filter(mine).count() >= AT_ONCE {
-            return Err(Refusal::StakedEnough);
         }
         Ok(Some(Event::Staked {
             id: id.to_string(),

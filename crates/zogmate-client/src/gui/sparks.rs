@@ -174,8 +174,6 @@ fn refusal(code: &str) -> &'static str {
         "too_late_for_sponsor" => {
             tr("Le code d'un parrain se donne dans la semaine qui suit ton arrivée.")
         }
-        "stake_too_soon" => tr("On peut miser une semaine après son arrivée."),
-        "staked_enough" => tr("Tu as assez misé pour aujourd'hui."),
         "pot_closed" => tr("Cette partie ne prend plus de mise."),
         "too_many" => tr("Trop de demandes. Réessaie dans une minute."),
         _ => tr("Les Sparks sont injoignables. Réessaie plus tard."),

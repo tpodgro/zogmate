@@ -756,26 +756,22 @@ fn stakes_come_back_when_the_game_does_not_happen() {
 }
 
 #[test]
-fn stakes_have_limits() {
+fn a_new_account_stakes_what_it_wants() {
     let dir = Dir::new();
     let mut l = dir.ledger();
     open(&mut l, "a", MONDAY);
     l.adjust("a", 5000, "", MONDAY).unwrap();
-    let ask = |l: &mut Ledger, n: u8, amount, now| l.act("a", stake(&room(n), amount), now);
-    let early = ask(&mut l, 1, 50, MONDAY + 7 * DAY - 1);
-    assert_eq!(early, Err(Refusal::StakeTooSoon));
-    let now = MONDAY + 7 * DAY;
-    assert_eq!(ask(&mut l, 1, 33, now), Err(Refusal::BadRequest));
-    assert_eq!(l.act("a", stake("x", 50), now), Err(Refusal::BadRequest));
-    ask(&mut l, 1, 250, now).unwrap();
-    ask(&mut l, 2, 250, now).unwrap();
-    assert_eq!(ask(&mut l, 3, 10, now), Err(Refusal::StakedEnough));
-    // Le lendemain, ce sont les parties ouvertes qui comptent.
-    let next = now + DAY;
-    for n in 4..7 {
-        ask(&mut l, n, 10, next).unwrap();
+    let ask = |l: &mut Ledger, n: u8, amount| l.act("a", stake(&room(n), amount), MONDAY);
+    assert_eq!(ask(&mut l, 1, 0), Err(Refusal::BadRequest));
+    assert_eq!(l.act("a", stake("x", 50), MONDAY), Err(Refusal::BadRequest));
+    // Dès le premier jour, sans plafond, à autant de tables qu'on veut.
+    for (n, amount) in [(1, 33), (2, 4000), (3, 1), (4, 900), (5, 60)] {
+        ask(&mut l, n, amount).unwrap();
     }
-    assert_eq!(ask(&mut l, 7, 10, next), Err(Refusal::StakedEnough));
+    // Il ne reste que six Sparks : on ne mise que ce qu'on a.
+    assert_eq!(ask(&mut l, 6, 7), Err(Refusal::NotEnough));
+    ask(&mut l, 6, 6).unwrap();
+    assert_eq!(balance(&mut l, "a"), 0);
 }
 
 #[test]

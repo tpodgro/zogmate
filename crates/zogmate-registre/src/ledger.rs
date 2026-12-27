@@ -225,8 +225,6 @@ struct Account {
     together: BTreeSet<u64>,
     /// Parrainages récompensés, par mois.
     sponsored: BTreeMap<u64, usize>,
-    /// Dernier jour où j'ai misé, et combien ce jour-là.
-    staked: (u64, u32),
 }
 
 impl Account {
@@ -359,8 +357,6 @@ pub enum Refusal {
     AlreadySponsored,
     TooLateForSponsor,
     /// Mon compte est trop récent pour miser, ou j'ai assez misé pour aujourd'hui.
-    StakeTooSoon,
-    StakedEnough,
     /// Cette partie ne prend plus de mise, ou pas celle-là.
     PotClosed,
     /// Le disque a refusé l'écriture : rien n'a été compté.
@@ -633,14 +629,6 @@ impl Ledger {
             | Event::Conceded { .. }
             | Event::PotPaid { .. }
             | Event::PotRefunded { .. } => {
-                if let Event::Staked { id, amount, .. } = event
-                    && let Some(account) = self.accounts.get_mut(id)
-                {
-                    if account.staked.0 != day {
-                        account.staked = (day, 0);
-                    }
-                    account.staked.1 += amount;
-                }
                 for (id, change) in self.pots.apply(at, event) {
                     // Un nom vide : ce compte a été effacé depuis.
                     if let Some(account) = self.accounts.get_mut(&id) {
@@ -706,7 +694,7 @@ impl Ledger {
             Action::Buy(item) => self.buy(id, item)?,
             Action::Pack(n) => self.buy_pack(id, n)?,
             Action::Redeem(code) => self.redeem(id, &code, now)?,
-            Action::Stake { table, amount } => self.stake(id, &table, amount, now)?,
+            Action::Stake { table, amount } => self.stake(id, &table, amount)?,
             Action::Unstake { table } => self.pots.unstake(id, &table),
             Action::Playing { table, players } => self.pots.playing(id, &table, players, now),
             Action::Concede { table } => self.pots.concede(id, &table),
@@ -755,20 +743,13 @@ impl Ledger {
         let _ = self.commit(now, events);
     }
 
-    fn stake(&self, id: &str, table: &str, amount: u32, now: u64) -> Result<Vec<Event>, Refusal> {
+    fn stake(&self, id: &str, table: &str, amount: u32) -> Result<Vec<Event>, Refusal> {
         let Some(event) = self.pots.stake(id, table, amount)? else {
             return Ok(vec![]);
         };
         let account = &self.accounts[id];
-        if now < account.opened + rules::STAKE_DELAY {
-            return Err(Refusal::StakeTooSoon);
-        }
         if account.balance < amount {
             return Err(Refusal::NotEnough);
-        }
-        let (day, already) = account.staked;
-        if day == now / DAY && already + amount > rules::STAKE_DAILY {
-            return Err(Refusal::StakedEnough);
         }
         Ok(vec![event])
     }

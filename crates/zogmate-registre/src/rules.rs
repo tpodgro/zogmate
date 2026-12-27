@@ -36,12 +36,6 @@ pub const SPONSOR_DELAY: u64 = 7 * DAY;
 /// Parrainages récompensés par mois, pour le parrain.
 pub const SPONSOR_PER_MONTH: usize = 5;
 
-/// Mises : ce qu'on peut jouer au plus en un jour, et combien de temps après son
-/// arrivée. Sans ces limites, quelqu'un qui ouvre des comptes à la chaîne
-/// pourrait perdre exprès pour réunir leurs gains sur un seul.
-pub const STAKE_DAILY: u32 = 500;
-pub const STAKE_DELAY: u64 = 7 * DAY;
-
 /// Gains versés une seule fois.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

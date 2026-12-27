@@ -10,8 +10,10 @@ use serde::{Deserialize, Serialize};
 pub const MAX_ARTISTS: usize = 12;
 pub const MAX_POKER: usize = 8;
 
-/// Mises possibles, en Sparks. Zéro : partie gratuite.
-pub const STAKES: [u32; 6] = [0, 10, 25, 50, 100, 250];
+/// La mise par joueur, en Sparks, est au choix du gérant. Zéro : partie gratuite.
+/// Cette borne ne sert qu'à garder des comptes justes : huit mises tiennent dans
+/// un `u32`.
+pub const MAX_STAKE: u32 = 100_000_000;
 /// Jetons donnés à chacun au début d'une partie de poker.
 pub const CHIPS: u32 = 1500;
 
@@ -136,9 +138,7 @@ impl Setup {
                 d.only_mine &= d.words.len() >= 10;
             }
             Self::Poker(p) => {
-                if !STAKES.contains(&p.stake) {
-                    p.stake = 0;
-                }
+                p.stake = p.stake.min(MAX_STAKE);
                 p.seconds = p.seconds.clamp(10, 90);
                 p.level = p.level.clamp(1, 20);
             }
@@ -450,11 +450,12 @@ mod tests {
         assert_eq!(d.words, ["Été"]);
         assert!(!d.only_mine);
         let mut s = Setup::Poker(PokerSetup {
-            stake: 7,
+            stake: u32::MAX,
             ..Default::default()
         });
         s.sanitize();
-        assert_eq!(s.stake(), 0);
+        assert_eq!(s.stake(), MAX_STAKE);
+        assert!(MAX_STAKE.checked_mul(MAX_POKER as u32).is_some());
     }
 
     #[test]

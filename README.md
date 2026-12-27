@@ -295,8 +295,8 @@ complémentaires* puis *Exécuter quand même*.
 - **Serveurs favoris** dans une barre latérale, à ranger en **dossiers** : glisse un
   serveur sur un autre, puis clic droit pour renommer le dossier ou le défaire.
 - **Sparks** : des points gagnés en parlant avec tes amis et en les parrainant, qui
-  débloquent des objets pour ta flamme. On peut en miser au poker, de 10 à 250 par
-  partie et 500 par jour, une semaine après son arrivée. Le registre garde les mises
+  débloquent des objets pour ta flamme. On peut en miser au poker : celui
+  qui propose la partie fixe la mise, sans limite. Le registre garde les mises
   et paie le gagnant quand les autres joueurs ont confirmé, ou ne répondent plus depuis cinq
   minutes ; si la partie n'a pas lieu ou finit en désaccord, chacun est remboursé. Ce que l'application envoie pour les compter
   est décrit dans [PRIVACY.md](PRIVACY.md). Les comptes sont tenus par un petit service à part, `zogmate-registre`
