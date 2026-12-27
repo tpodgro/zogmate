@@ -75,17 +75,20 @@ pour compter tes Sparks (voir plus bas) et faire ce que tu lui demandes :
   nouvelle par minute passée en vocal à plusieurs (avec une empreinte du salon, qui
   change chaque jour et ne donne pas son nom), le fait que ton écran partagé soit
   regardé, tes premières fois (rejoindre un serveur, ajouter un ami, etc.), tes
-  parrainages, tes codes et tes achats. Jamais tes messages, ta voix, ton pseudo
-  ni l'adresse des serveurs. Le registre voit ton adresse IP pendant la demande et
+  parrainages, tes codes, tes achats, et les Sparks que tu envoies (à qui et combien).
+  Jamais tes messages, ta voix, ton pseudo ni l'adresse des serveurs. Le registre voit ton adresse IP pendant la demande et
   ne l'enregistre pas. La liste des objets que tu as débloqués, signée, est
   transmise aux serveurs où tu te connectes, qui la montrent à leurs membres.
   L'administrateur du registre peut retrouver un compte par son tag ou son code de
   parrainage, voir son solde, ses objets et les codes cadeaux utilisés, et les
-  corriger. Il ne voit ni ton pseudo, ni quand ou avec qui tu parles.
+  corriger. Il ne voit ni ton pseudo, ni quand ou avec qui tu parles. Le journal du
+  registre garde les dons, avec l'identité des deux personnes. Celle qui reçoit voit
+  de qui vient le don.
   Refuser les Sparks arrête les envois et garde tes objets. Au même endroit, tu peux
   effacer ton compte Sparks : le registre retire aussitôt ton identité, ton solde,
-  tes objets, tes parrainages et tes codes. Il reste dans ses sauvegardes, gardées
-  trente jours. Si l'administrateur a corrigé ton compte, ton tag reste dans son
+  tes objets, tes parrainages et tes codes. Un don reste compté chez l'autre personne,
+  sans ton identité. Ton compte reste dans les sauvegardes du registre, gardées trente
+  jours. Si l'administrateur a corrigé ton compte, ton tag reste dans son
   journal. Les serveurs oublient tes objets à ta prochaine connexion.
 - **Signaler un problème** : l'application tient un petit journal technique
   (`zogmate.log`, à côté de tes réglages) et la page web en garde un en mémoire. Le

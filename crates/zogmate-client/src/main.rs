@@ -585,7 +585,7 @@ struct Toast {
     volume: bool,
     error: bool,
     /// Sparks gagnés, et pourquoi : une pièce, le total, puis chaque raison.
-    gains: Vec<(u32, &'static str)>,
+    gains: Vec<(u32, String)>,
     at: Instant,
 }
 
