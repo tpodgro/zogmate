@@ -89,11 +89,12 @@ def say(work, voices, first=0):
 
 
 def heard(text, lang):
-    """Ce qu'on entend, sans l'orthographe : « sont activés » vaut « son activé »."""
+    """Ce qu'on entend, sans l'orthographe : « demande d'amis » vaut « demande d'ami »."""
     text = unicodedata.normalize("NFD", text.lower())
     words = re.findall(r"[a-z]+", "".join(c for c in text if not unicodedata.combining(c)))
     if lang == "fr":
-        words = ["son" if w in ("sont", "sons") else re.sub(r"(ees|ee|es|er|ez|e)$", "e", w) for w in words]
+        same = {"sont": "son", "sons": "son", "amis": "ami"}
+        words = [same[w] if w in same else re.sub(r"(ees|ee|es|er|ez|e)$", "e", w) for w in words]
     return "".join(words)
 
 
