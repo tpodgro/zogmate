@@ -80,6 +80,7 @@
     <header id="stage-head">
       <button id="btn-tree" class="ghost sq" title="Les canaux"></button>
       <div class="grow clip"><b id="stage-name" class="clip"></b><span id="stage-topic" class="clip"></span></div>
+      <button id="btn-game" class="ghost sq" title="Jouer à un jeu" hidden></button>
       <button id="btn-members" class="ghost sq" title="Membres et amis"></button>
       <div id="viewer-remote" role="toolbar" aria-label="Streams" hidden></div>
       <button id="btn-invite" class="ghost sq" title="Inviter des amis"></button>
@@ -99,6 +100,8 @@
       <div id="viewer-grip" title="Glisse pour agrandir ou réduire"></div>
       <i class="corner"></i><i class="corner"></i><i class="corner"></i><i class="corner"></i>
     </section>
+    <div id="game-banner" hidden></div>
+    <section id="game" aria-label="Partie" hidden></section>
     <div id="stage">
       <canvas id="scene" aria-hidden="true"></canvas>
       <div id="spots"></div>
@@ -190,6 +193,7 @@
 <script src="scene.js"></script>
 <script src="motion.js"></script>
 <script src="app.js"></script>
+<script src="games.js"></script>
 <script src="clip.js"></script>
 <script src="check.js"></script>
 <script src="keep.js"></script>

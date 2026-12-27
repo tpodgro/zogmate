@@ -376,6 +376,12 @@ impl App {
         let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
         let paper = egui::epaint::RectShape::filled(rect, 18.0, Color32::WHITE);
         ui.painter().add(paper.with_texture(texture, whole));
+        if pal().chat == Color32::WHITE {
+            // Blanche sur fond blanc : un bord la dessine.
+            let edge = egui::Stroke::new(2.0_f32, pal().raised);
+            let outside = egui::StrokeKind::Outside;
+            ui.painter().rect_stroke(rect, 18.0, edge, outside);
+        }
         let shown = &self.play.sheet;
         if drawing && shown.is_empty() {
             let text = tr("Dessine ici, sans lettres ni chiffres");

@@ -17,6 +17,9 @@ const WOOD_DARK: Color32 = Color32::from_rgb(0x44, 0x29, 0x1c);
 const PAPER: Color32 = Color32::from_rgb(0xff, 0xfa, 0xf3);
 const RED: Color32 = Color32::from_rgb(0xd9, 0x26, 0x3a);
 
+/// En dessous de cette largeur de tapis, noms et mises se serrent.
+const TIGHT: f32 = 420.0;
+
 const HEIGHTS: [&str; 13] = [
     "2", "3", "4", "5", "6", "7", "8", "9", "10", "V", "D", "R", "A",
 ];
@@ -325,8 +328,10 @@ impl App {
             );
         }
         if v.pot > 0 {
-            let at = middle - vec2(0.0, w * 0.71 + 27.0);
-            stack(p, at, v.pot, true);
+            // À l'étroit, il se glisse entre les cartes et le joueur du haut.
+            let tight = table.width() < TIGHT;
+            let up = if tight { 17.0 } else { 27.0 };
+            stack(p, middle - vec2(0.0, w * 0.71 + up), v.pot, !tight);
         }
     }
 
@@ -353,7 +358,8 @@ impl App {
         };
         let shown = hand.cards.first().is_some_and(|c| *c != HIDDEN);
         let w = if shown { 36.0 } else { 26.0 };
-        if !out {
+        // Éliminé à l'instant : ses cartes restent le temps de voir pourquoi.
+        if !out || v.over && hand.status == Status::Out {
             for (n, c) in hand.cards.iter().enumerate() {
                 let x = side * (r + 14.0 + n as f32 * w * 0.62);
                 let id = ui.id().with(("main", v.number, i, n));
@@ -370,7 +376,7 @@ impl App {
         }
         seats.flame_as(ui, i, at, r, out || hand.away);
         // Son nom et ses jetons.
-        let tight = table.width() < 420.0;
+        let tight = table.width() < TIGHT;
         let wide = if tight { 86.0 } else { 104.0 };
         let plate = Rect::from_center_size(at + vec2(0.0, r + 20.0), vec2(wide, 38.0));
         let fill = if turn {
@@ -408,7 +414,9 @@ impl App {
         self.ui_said(p, at - vec2(0.0, r + 15.0), i, v);
         let center = table.center();
         if hand.bet > 0 && !v.over {
-            let to = if tight && at.y < center.y {
+            let to = if tight && at.y < center.y && (at.x - center.x).abs() < 60.0 {
+                at + vec2(side * 76.0, 45.0)
+            } else if tight && at.y < center.y {
                 // Pas la place à côté du nom : la mise se range dessous.
                 pos2(at.x + side * 16.0, plate.bottom() + 15.0)
             } else if tight {
@@ -475,7 +483,7 @@ impl App {
         let hand = &v.hands[i];
         let w = 62.0;
         let center = table.center_bottom() + vec2(0.0, 12.0);
-        let gone = matches!(hand.status, Status::Folded | Status::Out);
+        let gone = hand.status == Status::Folded || hand.status == Status::Out && !v.over;
         for (n, c) in hand.cards.iter().enumerate() {
             let side = n as f32 * 2.0 - 1.0;
             let id = ui.id().with(("main", v.number, i, n));

@@ -357,7 +357,12 @@ impl Game {
             Play::Poker(p) => {
                 let t = &p.table;
                 let hand = |(i, h): (usize, &crate::games::holdem::Player)| {
-                    let open = matches!(h.status, Status::Playing | Status::AllIn) || h.won > 0;
+                    // Éliminé à ce coup : ses cartes étaient sur la table.
+                    let open = match h.status {
+                        Status::Playing | Status::AllIn => true,
+                        Status::Out => !h.gone,
+                        Status::Folded => h.won > 0,
+                    };
                     let seen = me == Some(i) || t.shown && open;
                     Hand {
                         chips: h.chips,

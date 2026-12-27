@@ -949,6 +949,10 @@ function onControl(m) {
       showHighlight();
       break;
     }
+    case 'Games': onGames(v); break;
+    case 'Table': onTable(v); break;
+    case 'Inked': onInked(v); break;
+    case 'Said': onSaid(v); break;
     case 'Bans': S.bans = v; deskNews('bans'); break;
     case 'Notice': toast(td(v.message)); break;
     case 'Error': toast(capitalize(td(v.message)), { error: true }); break;
@@ -1091,7 +1095,7 @@ function onWelcome(v) {
   S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.staff = null;
   S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.afk = { minutes: 0, channel: null }; S.idleKick = null;
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
-  closeCard();
+  closeCard(); dropGames();
   S.friendRequests = []; S.sentRequests = new Set(); S.talking = new Set(); S.bans = null;
   if (resumed) {
     // Les onglets ouverts reprennent, avec le mot de passe déjà donné.
@@ -1242,6 +1246,8 @@ function renderTree() {
         if (!text && !current && !lockedOut(c.id)) act('enter', 'join', tr('Entrer dans le canal'), () => joinChannel(c));
         act('more', 'more', tr('Autres actions'), (ev) => channelMenu(c, ev));
       }
+      const game = gameIn(c.id);
+      if (game) row.append(icon(GAME_ICONS[game.kind], 16, 'accent', tr`Jeu en cours : ${GAME_NAMES[game.kind]} (${game.players} joueurs)`));
       if (c.max_clients && !text) row.append(el('span', 'count', `${members.length}/${c.max_clients}`));
       row.title = (c.topic ? c.topic + '\n' : '')
         + (text ? tr('Canal textuel : clique pour le lire et y écrire')
@@ -1616,6 +1622,7 @@ function channelMenu(c, ev) {
       if (S.listening.get(S.me) === c.id) m.item(tr("Arrêter d'écouter"), () => send({ Listen: { channel: null } }), { icon: 'hearing' });
       else m.item(tr('Écouter ce canal'), () => send({ Listen: { channel: c.id } }), { icon: 'hearing' });
     }
+    if (current && playable()) m.item(gameIn(c.id) ? tr('Voir la partie') : tr('Jouer à un jeu'), openGames, { icon: 'gamepad' });
     const editable = managesChannel(c.id);
     if (editable || mayCreate()) m.sep();
     if (editable && !text) {
@@ -2282,6 +2289,7 @@ function goBack() {
   if (S.peopleOver) return $('scrim').click();
   if (!atHome()) return setNav(true);
   if ($('app').classList.contains('channels')) return showTree(false);
+  if (G.table && G.shown) return hideGame();
   confirmLeave();
 }
 let guarded = false;
@@ -6159,6 +6167,7 @@ function renderCentre() {
   if (reading) setWhole(false);
   $('app').classList.toggle('reading', reading);
   $('btn-centre').hidden = !(id && textOnly(id)) || S.panel !== 'chat';
+  $('btn-game').hidden = !playable();
   $('stage-name').textContent = c ? c.name : '';
   $('stage-topic').textContent = phone() ? S.serverName : (c && c.topic) || tr`${n} personne${n > 1 ? 's' : ''} en vocal`;
   const unread = [...S.unread.values()].reduce((a, b) => a + b, 0);

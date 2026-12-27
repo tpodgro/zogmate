@@ -186,7 +186,8 @@ pub fn act_name(act: Move) -> String {
 pub fn name(kind: Kind) -> &'static str {
     match kind {
         Kind::Draw => tr("Gribouille"),
-        Kind::Poker => tr("Poker"),
+        // Le même mot partout ; « Poker » quelqu'un, lui, se traduit.
+        Kind::Poker => "Poker",
     }
 }
 

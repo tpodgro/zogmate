@@ -69,6 +69,8 @@ pour compter tes Sparks (voir plus bas) et faire ce que tu lui demandes :
   sur son ordinateur ou dans son navigateur. Le serveur transmet ce choix sans le
   retenir. Si l'un de vous arrête, les copies sont effacées des deux côtés, dès que
   l'autre est connecté. Un message éphémère n'est jamais sauvegardé.
+- **Jeux** : le serveur tient la partie en mémoire (dessins, propositions, cartes,
+  scores) et l'oublie quand elle se ferme. Rien n'en est enregistré.
 - **Sparks** (tu peux les refuser dans Réglages, Sparks) : pour les compter,
   l'application envoie au registre de Zogmate, dès
   que l'accueil est terminé, ta clé publique d'identité, une
@@ -79,6 +81,9 @@ pour compter tes Sparks (voir plus bas) et faire ce que tu lui demandes :
   ni l'adresse des serveurs. Le registre voit ton adresse IP pendant la demande et
   ne l'enregistre pas. La liste des objets que tu as débloqués, signée, est
   transmise aux serveurs où tu te connectes, qui la montrent à leurs membres.
+  Si tu mises des Sparks au poker, le registre reçoit aussi le numéro de la partie,
+  tiré au hasard, ta mise, et si tu as gagné ou perdu : il sait donc quels comptes
+  ont misé dans la même partie. Il ne reçoit ni les cartes, ni le nom du serveur.
   L'administrateur du registre peut retrouver un compte par son tag ou son code de
   parrainage, voir son solde, ses objets et les codes cadeaux utilisés, et les
   corriger. Il ne voit ni ton pseudo, ni quand ou avec qui tu parles.
