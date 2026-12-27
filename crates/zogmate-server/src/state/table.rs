@@ -1,0 +1,829 @@
+//! La partie de chaque canal : qui y joue, qui la gère, et ce que chacun en voit.
+//! Les règles sont dans `games`.
+
+use super::{Channel, ChannelId, Client, Inner, Res, Server, V30};
+use crate::games::holdem::{Holdem, Next};
+use crate::games::sketch::{self, Answer, Sketch};
+use crate::store::random_hex;
+use std::time::{Duration, Instant};
+use zogmate_proto::games::{
+    Act, Brief, CHIPS, DrawPhase, DrawView, HIDDEN, Hand, Ink, MAX_GUESS, Move, PokerSetup,
+    PokerView, Said, Seat, Setup, Stage, Status, Table,
+};
+use zogmate_proto::{ClientId, ServerMsg, clean_message, sparks};
+
+/// Une place gardée à qui perd sa connexion, le temps de revenir.
+const GRACE: Duration = Duration::from_secs(180);
+/// Ses tours passent alors sans attendre.
+const HURRY: Duration = Duration::from_millis(1200);
+/// Entre deux tours de cartes, à la fin d'un coup, et quand les cartes se montrent.
+const PACE: Duration = Duration::from_millis(900);
+const RUNOUT: Duration = Duration::from_millis(1700);
+const HAND_WON: Duration = Duration::from_millis(3200);
+const SHOWDOWN: Duration = Duration::from_millis(7000);
+/// Une partie finie ou jamais commencée ne reste pas là pour toujours.
+const FORGOTTEN: Duration = Duration::from_secs(1800);
+
+struct Chair {
+    identity: String,
+    name: String,
+    client: Option<ClientId>,
+    /// Parti de lui-même, ou enlevé.
+    left: bool,
+    /// Depuis quand il n'est plus là.
+    since: Option<Instant>,
+    paid: bool,
+    score: u32,
+    /// Tours de suite passés sans jouer.
+    missed: u8,
+}
+
+impl Chair {
+    fn here(&self) -> bool {
+        self.client.is_some() && !self.left
+    }
+}
+
+enum Play {
+    Waiting,
+    Draw(Box<Sketch>),
+    Poker(Box<Poker>),
+    Over(Vec<u8>),
+}
+
+struct Poker {
+    table: Holdem,
+    next: Next,
+    level: usize,
+    level_ends: Instant,
+}
+
+pub(super) struct Game {
+    id: String,
+    setup: Setup,
+    host: String,
+    chairs: Vec<Chair>,
+    play: Play,
+    /// Fin de ce qui se passe, et sa durée.
+    until: Option<(Instant, Duration)>,
+    /// Lettres montrées au dernier envoi.
+    hints: usize,
+    touched: Instant,
+}
+
+impl Game {
+    fn new(setup: Setup, host: &Client) -> Self {
+        let mut game = Self {
+            id: random_hex(32),
+            setup,
+            host: host.info.identity.clone(),
+            chairs: vec![],
+            play: Play::Waiting,
+            until: None,
+            hints: 0,
+            touched: Instant::now(),
+        };
+        game.sit(host);
+        game
+    }
+
+    fn sit(&mut self, c: &Client) {
+        self.chairs.push(Chair {
+            identity: c.info.identity.clone(),
+            name: c.info.nickname.clone(),
+            client: Some(c.info.id),
+            left: false,
+            since: None,
+            paid: false,
+            score: 0,
+            missed: 0,
+        });
+    }
+
+    fn seat_of(&self, identity: &str) -> Option<usize> {
+        self.chairs.iter().position(|c| c.identity == identity)
+    }
+
+    fn waiting(&self) -> bool {
+        matches!(self.play, Play::Waiting)
+    }
+
+    fn running(&self) -> bool {
+        matches!(self.play, Play::Draw(_) | Play::Poker(_))
+    }
+
+    fn here(&self) -> Vec<bool> {
+        self.chairs.iter().map(Chair::here).collect()
+    }
+
+    fn wait(&mut self, time: Duration) {
+        self.until = Some((Instant::now() + time, time));
+    }
+
+    /// Part du temps déjà écoulée, de 0 à 1.
+    fn spent(&self) -> f32 {
+        self.until.map_or(0.0, |(end, total)| {
+            let left = end.saturating_duration_since(Instant::now());
+            1.0 - left.as_secs_f32() / total.as_secs_f32().max(0.001)
+        })
+    }
+
+    fn start(&mut self) -> Res {
+        self.chairs.retain(Chair::here);
+        if self.chairs.len() < 2 {
+            return Err("il faut être au moins deux pour jouer".into());
+        }
+        if self.setup.stake() > 0 && self.chairs.iter().any(|c| !c.paid) {
+            return Err("tout le monde n'a pas encore déposé sa mise".into());
+        }
+        for c in &mut self.chairs {
+            (c.score, c.missed) = (0, 0);
+        }
+        match &self.setup {
+            Setup::Draw(d) => {
+                self.play = Play::Draw(Box::new(Sketch::new(d.clone())));
+                self.next_artist();
+            }
+            Setup::Poker(p) => {
+                let level = Duration::from_secs(u64::from(p.level) * 60);
+                let mut table = Holdem::new(self.chairs.len(), CHIPS);
+                let next = table.deal(0);
+                self.play = Play::Poker(Box::new(Poker {
+                    table,
+                    next,
+                    level: 0,
+                    level_ends: Instant::now() + level,
+                }));
+                self.pace();
+            }
+        }
+        Ok(())
+    }
+
+    // -- Dessin ------------------------------------------------------------
+
+    fn next_artist(&mut self) {
+        let here = self.here();
+        let enough = here.iter().filter(|h| **h).count() >= 2;
+        let Play::Draw(s) = &mut self.play else {
+            return;
+        };
+        self.hints = 0;
+        if enough && s.next_artist(&here) {
+            self.wait(Duration::from_secs(sketch::CHOOSE.into()));
+            return;
+        }
+        let mut order: Vec<u8> = (0..self.chairs.len() as u8).collect();
+        order.sort_by_key(|i| std::cmp::Reverse(self.chairs[usize::from(*i)].score));
+        self.play = Play::Over(order);
+        self.until = None;
+    }
+
+    fn picked(&mut self) {
+        if let Setup::Draw(d) = &self.setup {
+            self.wait(Duration::from_secs(d.seconds.into()));
+        }
+    }
+
+    fn reveal(&mut self) {
+        let here = self.here();
+        if let Play::Draw(s) = &mut self.play {
+            s.reveal(&here);
+            for (i, n) in &s.gains {
+                self.chairs[*i].score += n;
+            }
+        }
+        self.wait(Duration::from_secs(sketch::REVEAL.into()));
+    }
+
+    /// Le dessinateur est parti, ou tous ceux qui restent ont trouvé.
+    fn check_sketch(&mut self) {
+        let here = self.here();
+        let Play::Draw(s) = &self.play else { return };
+        match s.phase {
+            DrawPhase::Choosing if !here[s.artist] => self.next_artist(),
+            DrawPhase::Drawing if !here[s.artist] || s.all_found(&here) => self.reveal(),
+            _ => {}
+        }
+    }
+
+    // -- Poker -------------------------------------------------------------
+
+    /// Combien de temps attendre la suite du coup.
+    fn pace(&mut self) {
+        let Play::Poker(p) = &self.play else { return };
+        let Setup::Poker(PokerSetup { seconds, .. }) = self.setup else {
+            return;
+        };
+        let time = match (p.next, p.table.turn) {
+            (Next::Turn, Some(i)) => {
+                let c = &self.chairs[i];
+                if c.here() && c.missed < 2 {
+                    Duration::from_secs(seconds.into())
+                } else {
+                    HURRY
+                }
+            }
+            (Next::Over, _) if p.table.shown => SHOWDOWN,
+            (Next::Over, _) => HAND_WON,
+            _ if p.table.shown => RUNOUT,
+            _ => PACE,
+        };
+        self.wait(time);
+    }
+
+    /// Le temps est passé : la carte suivante, le coup suivant, ou un tour sauté.
+    fn step_poker(&mut self) {
+        let level = match &self.setup {
+            Setup::Poker(p) => Duration::from_secs(u64::from(p.level) * 60),
+            Setup::Draw(_) => return,
+        };
+        let Play::Poker(p) = &mut self.play else {
+            return;
+        };
+        match (p.next, p.table.turn) {
+            (Next::Turn, Some(i)) => {
+                let c = &mut self.chairs[i];
+                c.missed = c.missed.saturating_add(1);
+                let play = match p.table.options(i).0 {
+                    0 => Move::Check,
+                    _ => Move::Fold,
+                };
+                p.next = p.table.play(play).unwrap_or(p.next);
+            }
+            (Next::Over, _) => {
+                if p.table.alive() <= 1 {
+                    self.finish_poker();
+                    return;
+                }
+                if Instant::now() >= p.level_ends {
+                    p.level += 1;
+                    p.level_ends = Instant::now() + level;
+                }
+                p.next = p.table.deal(p.level);
+            }
+            _ => p.next = p.table.street(),
+        }
+        self.pace();
+    }
+
+    fn finish_poker(&mut self) {
+        let Play::Poker(p) = &self.play else { return };
+        let mut order: Vec<u8> = p.table.ranking.iter().map(|i| *i as u8).collect();
+        let last = (p.table.players.iter()).position(|p| p.status != Status::Out);
+        order.extend(last.map(|i| i as u8));
+        order.reverse();
+        self.play = Play::Over(order);
+        self.until = None;
+    }
+
+    // -- Les personnes -----------------------------------------------------
+
+    /// Quelqu'un quitte la partie pour de bon.
+    fn leave(&mut self, i: usize) {
+        self.chairs[i].left = true;
+        if self.waiting() {
+            self.chairs.remove(i);
+        } else if let Play::Poker(p) = &mut self.play {
+            let turn = p.table.turn;
+            let was = p.next;
+            p.next = p.table.leave(i);
+            if p.next == Next::Over && p.table.alive() <= 1 && was == Next::Over {
+                self.finish_poker();
+            } else if p.next != was || p.table.turn != turn {
+                self.pace();
+            }
+        }
+        self.check_sketch();
+        self.pass_on();
+    }
+
+    /// Un gérant parti laisse la partie à quelqu'un qui est là.
+    fn pass_on(&mut self) {
+        let host = self.chairs.iter().find(|c| c.identity == self.host);
+        let gone = host.is_none_or(|c| {
+            let long = |s: Instant| s.elapsed() > Duration::from_secs(20);
+            c.left || c.client.is_none() && c.since.is_none_or(long)
+        });
+        if gone && let Some(next) = self.chairs.iter().find(|c| c.here()) {
+            self.host = next.identity.clone();
+        }
+    }
+
+    /// Plus personne n'y joue.
+    fn deserted(&self) -> bool {
+        let gone = |c: &Chair| c.left || c.since.is_some_and(|s| s.elapsed() > GRACE);
+        self.chairs.iter().all(gone) || !self.running() && self.touched.elapsed() > FORGOTTEN
+    }
+
+    /// Ce que cette personne voit de la table.
+    fn view(&self, channel: ChannelId, identity: &str) -> Table {
+        let me = self.seat_of(identity).filter(|i| !self.chairs[*i].left);
+        let mut setup = self.setup.clone();
+        let mut custom = 0;
+        if let Setup::Draw(d) = &mut setup {
+            custom = d.words.len() as u16;
+            if identity != self.host {
+                d.words.clear();
+            }
+        }
+        let millis = |d: Duration| d.as_millis().min(u128::from(u32::MAX)) as u32;
+        let left = |end: Instant| millis(end.saturating_duration_since(Instant::now()));
+        let stage = match &self.play {
+            Play::Waiting => Stage::Waiting,
+            Play::Over(order) => Stage::Over(order.clone()),
+            Play::Draw(s) => {
+                let knows = s.phase == DrawPhase::Reveal
+                    || me.is_some_and(|m| m == s.artist || s.found.contains(&m));
+                let drawing = me == Some(s.artist);
+                Stage::Draw(DrawView {
+                    phase: s.phase,
+                    round: s.round,
+                    artist: s.artist as u8,
+                    word: if knows {
+                        s.word.clone()
+                    } else {
+                        s.masked(self.spent())
+                    },
+                    choices: if drawing { s.choices.clone() } else { vec![] },
+                    found: s.found.iter().map(|i| *i as u8).collect(),
+                    gains: if s.phase == DrawPhase::Reveal {
+                        s.gains.iter().map(|(i, n)| (*i as u8, *n)).collect()
+                    } else {
+                        vec![]
+                    },
+                })
+            }
+            Play::Poker(p) => {
+                let t = &p.table;
+                let hand = |(i, h): (usize, &crate::games::holdem::Player)| {
+                    let open = matches!(h.status, Status::Playing | Status::AllIn) || h.won > 0;
+                    let seen = me == Some(i) || t.shown && open;
+                    Hand {
+                        chips: h.chips,
+                        bet: h.bet,
+                        status: h.status,
+                        cards: if seen {
+                            h.cards.clone()
+                        } else {
+                            vec![HIDDEN; h.cards.len()]
+                        },
+                        last: h.last,
+                        won: h.won,
+                        rank: t.rank(i).filter(|_| seen),
+                        away: !self.chairs[i].here() || self.chairs[i].missed >= 2,
+                    }
+                };
+                let mine = me.filter(|m| t.turn == Some(*m));
+                let (call, raise) = mine.map_or((0, (0, 0)), |m| t.options(m));
+                Stage::Poker(PokerView {
+                    number: t.number,
+                    button: t.button as u8,
+                    blinds: t.blinds,
+                    raise_in: left(p.level_ends),
+                    board: t.board.clone(),
+                    pot: t.pot(),
+                    hands: t.players.iter().enumerate().map(hand).collect(),
+                    turn: t.turn.map(|i| i as u8),
+                    call,
+                    raise,
+                    over: t.over,
+                    best: t.best.clone(),
+                })
+            }
+        };
+        Table {
+            id: self.id.clone(),
+            channel,
+            setup,
+            custom,
+            host: self.host.clone(),
+            seats: (self.chairs.iter())
+                .map(|c| Seat {
+                    identity: c.identity.clone(),
+                    name: c.name.clone(),
+                    here: c.here(),
+                    paid: c.paid,
+                    score: c.score,
+                })
+                .collect(),
+            me: me.map(|i| i as u8),
+            stage,
+            left: self.until.map_or(0, |(end, _)| left(end)),
+            total: self.until.map_or(0, |(_, total)| millis(total)),
+        }
+    }
+}
+
+const NO_GAME: &str = "il n'y a pas de partie dans ce canal";
+const NOT_HOST: &str = "seul celui qui gère la partie peut faire ça";
+const STARTED: &str = "la partie a déjà commencé";
+
+impl Server {
+    /// Quelqu'un agit dans la partie de son canal.
+    pub fn game(&self, id: ClientId, act: Act) -> Res {
+        let mut st = self.lock();
+        let st = &mut *st;
+        let c = st.clients.get(&id).ok_or("client inconnu")?;
+        let channel = c.info.channel;
+        let me = c.info.identity.clone();
+        if let Act::Open(mut setup) = act {
+            let ch = st.channels.get(&channel).ok_or("canal inconnu")?;
+            if ch.afk {
+                return Err("on ne joue pas dans le canal des inactifs".into());
+            }
+            if st.games.get(&channel).is_some_and(|g| !g.deserted()) {
+                return Err("une partie est déjà ouverte dans ce canal".into());
+            }
+            setup.sanitize();
+            st.games.insert(channel, Game::new(setup, c));
+            Self::send_table(st, channel);
+            Self::send_games(st);
+            return Ok(());
+        }
+        let manages = (st.channels.get(&channel)).is_some_and(|ch: &Channel| ch.managed_by(c));
+        let g = st.games.get_mut(&channel).ok_or(NO_GAME)?;
+        let seat = g.seat_of(&me).filter(|i| !g.chairs[*i].left);
+        let host = g.host == me;
+        g.touched = Instant::now();
+        match act {
+            Act::Open(_) => {}
+            Act::Join => {
+                if seat.is_some() {
+                    return Ok(());
+                }
+                if g.setup.stake() > 0 && !g.waiting() || matches!(g.play, Play::Poker(_)) {
+                    return Err(STARTED.into());
+                }
+                // Il revient : il retrouve sa place et ses points.
+                if let Some(i) = g.seat_of(&me) {
+                    let chair = &mut g.chairs[i];
+                    (chair.left, chair.client, chair.since) = (false, Some(id), None);
+                } else if g.chairs.len() >= g.setup.seats() {
+                    return Err("la table est pleine".into());
+                } else if matches!(g.play, Play::Over(_)) {
+                    return Err("attends la prochaine partie".into());
+                } else {
+                    g.sit(c);
+                }
+            }
+            Act::Leave => g.leave(seat.ok_or("tu ne joues pas")?),
+            Act::Remove(who) => {
+                if !host {
+                    return Err(NOT_HOST.into());
+                }
+                let i = g.seat_of(&who).ok_or("cette personne ne joue pas")?;
+                g.leave(i);
+            }
+            Act::Setup(mut setup) => {
+                if !host {
+                    return Err(NOT_HOST.into());
+                }
+                if !g.waiting() {
+                    return Err(STARTED.into());
+                }
+                setup.sanitize();
+                if g.chairs.iter().any(|c| c.paid) && setup.stake() != g.setup.stake() {
+                    return Err("des mises sont déjà déposées".into());
+                }
+                if g.chairs.len() > setup.seats() {
+                    return Err("il y a trop de joueurs pour ce jeu".into());
+                }
+                g.setup = setup;
+            }
+            Act::Start if !host => return Err(NOT_HOST.into()),
+            Act::Start if !g.waiting() => return Err(STARTED.into()),
+            Act::Start => g.start()?,
+            Act::Again => {
+                if !host {
+                    return Err(NOT_HOST.into());
+                }
+                if g.running() {
+                    return Err(STARTED.into());
+                }
+                g.chairs.retain(Chair::here);
+                for c in &mut g.chairs {
+                    (c.score, c.paid) = (0, false);
+                }
+                g.id = random_hex(32);
+                g.play = Play::Waiting;
+                g.until = None;
+            }
+            Act::Close => {
+                if !host && !manages {
+                    return Err(NOT_HOST.into());
+                }
+                st.games.remove(&channel);
+            }
+            Act::Ticket { body, signature } => {
+                let seat = seat.ok_or("tu ne joues pas")?;
+                let stake = g.setup.stake();
+                if !g.waiting() || stake == 0 {
+                    return Err(STARTED.into());
+                }
+                if !ticket_ok(&body, &signature, &g.id, &me, stake) {
+                    return Err("cette mise n'est pas valable".into());
+                }
+                g.chairs[seat].paid = true;
+            }
+            Act::Pick(n) => {
+                let Play::Draw(s) = &mut g.play else {
+                    return Err(NO_GAME.into());
+                };
+                if seat != Some(s.artist) || !s.pick(n.into()) {
+                    return Err("ce n'est pas à toi de choisir".into());
+                }
+                g.picked();
+                Self::send_ink(st, channel, None, true, vec![]);
+            }
+            Act::Ink(strokes) => {
+                let Play::Draw(s) = &mut g.play else {
+                    return Ok(());
+                };
+                // Un trait arrivé juste après la fin n'est pas une faute.
+                if seat != Some(s.artist) || s.phase != DrawPhase::Drawing {
+                    return Ok(());
+                }
+                if strokes.len() > 64 {
+                    return Err("ce trait ne peut pas être dessiné".into());
+                }
+                let mut kept = vec![];
+                let mut wrong = None;
+                for ink in strokes {
+                    match s.ink(ink.clone()) {
+                        Ok(()) => kept.push(ink),
+                        Err(e) => wrong = Some(e),
+                    }
+                }
+                Self::send_ink(st, channel, Some(id), false, kept);
+                return wrong.map_or(Ok(()), |e| Err(e.into()));
+            }
+            Act::Guess(text) => {
+                let text = clean_message(&text.replace('\n', " "), MAX_GUESS);
+                if text.is_empty() {
+                    return Ok(());
+                }
+                let left = 1.0 - g.spent();
+                let Play::Draw(s) = &mut g.play else {
+                    return Err(NO_GAME.into());
+                };
+                let at = seat.ok_or("rejoins la partie pour proposer un mot")?;
+                let artist = s.artist;
+                let answer = s.guess(Some(at), &text, left);
+                let knows = s.found.clone();
+                let one = [id];
+                let seat = at as u8;
+                if answer != Answer::Found
+                    && !Self::take_tokens(st.clients.get_mut(&id).ok_or("client inconnu")?, 0.5)
+                {
+                    return Err("tu envoies des messages trop vite".into());
+                }
+                match answer {
+                    Answer::Found => {
+                        Self::send_said(st, channel, Said::Found { seat }, None);
+                        if let Some(g) = st.games.get_mut(&channel) {
+                            g.check_sketch();
+                        }
+                    }
+                    Answer::Near => {
+                        let near = Said::Near { text: text.clone() };
+                        let secret = false;
+                        let said = Said::Guess { seat, text, secret };
+                        Self::send_said(st, channel, said, None);
+                        Self::send_said(st, channel, near, Some(&one));
+                        return Ok(());
+                    }
+                    Answer::Talk(secret) => {
+                        let who: Vec<ClientId> = (st.games.get(&channel).into_iter())
+                            .flat_map(|g| g.chairs.iter().enumerate())
+                            .filter(|(i, _)| *i == artist || knows.contains(i))
+                            .filter_map(|(_, c)| c.client)
+                            .collect();
+                        let said = Said::Guess { seat, text, secret };
+                        Self::send_said(st, channel, said, secret.then_some(&who[..]));
+                        return Ok(());
+                    }
+                }
+            }
+            Act::Play(play) => {
+                let seat = seat.ok_or("tu ne joues pas")?;
+                let Play::Poker(p) = &mut g.play else {
+                    return Err(NO_GAME.into());
+                };
+                // Le revoilà : ses tours ne passent plus tout seuls.
+                g.chairs[seat].missed = 0;
+                if p.table.turn != Some(seat) {
+                    // « Me revoilà » se dit en demandant à attendre.
+                    if play != Move::Check {
+                        return Err("ce n'est pas ton tour".into());
+                    }
+                } else {
+                    p.next = p.table.play(play)?;
+                    g.pace();
+                }
+            }
+        }
+        Self::send_table(st, channel);
+        Self::send_games(st);
+        Ok(())
+    }
+
+    fn players_in(st: &Inner, channel: ChannelId) -> impl Iterator<Item = &Client> {
+        let inside = move |c: &&Client| c.info.channel == channel && c.protocol >= V30;
+        st.clients.values().filter(inside)
+    }
+
+    fn table_msg(st: &Inner, c: &Client) -> ServerMsg {
+        let channel = c.info.channel;
+        let game = st.games.get(&channel);
+        ServerMsg::Table(game.map(|g| Box::new(g.view(channel, &c.info.identity))))
+    }
+
+    /// Envoie la table à chacun de ce canal, comme il doit la voir.
+    fn send_table(st: &Inner, channel: ChannelId) {
+        for c in Self::players_in(st, channel) {
+            Self::send_to(c, &Self::table_msg(st, c));
+        }
+    }
+
+    fn send_ink(
+        st: &Inner,
+        channel: ChannelId,
+        but: Option<ClientId>,
+        fresh: bool,
+        strokes: Vec<Ink>,
+    ) {
+        if strokes.is_empty() && !fresh {
+            return;
+        }
+        let msg = ServerMsg::Inked { fresh, strokes };
+        for c in Self::players_in(st, channel).filter(|c| Some(c.info.id) != but) {
+            Self::send_to(c, &msg);
+        }
+    }
+
+    fn send_said(st: &Inner, channel: ChannelId, said: Said, only: Option<&[ClientId]>) {
+        let msg = ServerMsg::Said(said);
+        for c in Self::players_in(st, channel) {
+            if only.is_none_or(|o| o.contains(&c.info.id)) {
+                Self::send_to(c, &msg);
+            }
+        }
+    }
+
+    pub(super) fn games_msg(st: &Inner) -> ServerMsg {
+        let brief = |(channel, g): (&ChannelId, &Game)| Brief {
+            channel: *channel,
+            kind: g.setup.kind(),
+            host: g.host.clone(),
+            players: g.chairs.iter().filter(|c| !c.left).count() as u8,
+            running: g.running(),
+        };
+        ServerMsg::Games(st.games.iter().map(brief).collect())
+    }
+
+    /// Dit à tous quelles parties sont ouvertes, si cela a changé.
+    fn send_games(st: &mut Inner) {
+        let msg = Self::games_msg(st);
+        if st.games_told.as_ref() != Some(&msg) {
+            Self::broadcast_since(st, V30, &msg);
+            st.games_told = Some(msg);
+        }
+    }
+
+    /// La partie du canal où quelqu'un vient d'arriver.
+    pub(super) fn show_game(st: &Inner, id: ClientId) -> Vec<ServerMsg> {
+        let Some(c) = st.clients.get(&id).filter(|c| c.protocol >= V30) else {
+            return vec![];
+        };
+        let mut out = vec![Self::table_msg(st, c)];
+        if let Some(g) = st.games.get(&c.info.channel)
+            && let Play::Draw(s) = &g.play
+        {
+            // Par morceaux : une feuille pleine ne tient pas dans une trame.
+            let mut fresh = true;
+            for part in s.sheet.chunks(300) {
+                out.push(ServerMsg::Inked {
+                    fresh: std::mem::take(&mut fresh),
+                    strokes: part.to_vec(),
+                });
+            }
+        }
+        out
+    }
+
+    /// Quelqu'un arrive dans un canal, en change ou s'en va.
+    pub(super) fn moved_games(st: &mut Inner, id: ClientId, identity: &str) {
+        let now = st.clients.get(&id).map(|c| c.info.channel);
+        let mut changed = vec![];
+        for (channel, g) in &mut st.games {
+            let Some(i) = g.seat_of(identity) else {
+                continue;
+            };
+            let chair = &mut g.chairs[i];
+            if chair.left {
+                continue;
+            }
+            if now == Some(*channel) {
+                (chair.client, chair.since) = (Some(id), None);
+            } else if chair.client == Some(id) {
+                (chair.client, chair.since) = (None, Some(Instant::now()));
+                g.check_sketch();
+                // Son tour ne fait pas attendre les autres.
+                if matches!(&g.play, Play::Poker(p) if p.table.turn == Some(i)) {
+                    g.pace();
+                }
+            } else {
+                continue;
+            }
+            changed.push(*channel);
+        }
+        for channel in changed {
+            Self::send_table(st, channel);
+        }
+        Self::send_games(st);
+    }
+
+    /// Fait avancer les parties. Appelé plusieurs fois par seconde.
+    pub fn games_tick(&self) {
+        let mut st = self.lock();
+        let st = &mut *st;
+        if st.games.is_empty() {
+            return;
+        }
+        let channels = &st.channels;
+        let before = st.games.len();
+        let mut closed = vec![];
+        st.games.retain(|channel, g| {
+            let keep = channels.contains_key(channel) && !g.deserted();
+            if !keep {
+                closed.push(*channel);
+            }
+            keep
+        });
+        let mut changed = closed;
+        let now = Instant::now();
+        for (channel, g) in &mut st.games {
+            let mut moved = false;
+            // Parti depuis trop longtemps : sa place ne lui est plus gardée.
+            let late = |c: &Chair| !c.left && c.since.is_some_and(|s| s.elapsed() > GRACE);
+            while let Some(i) = g.chairs.iter().position(late) {
+                g.leave(i);
+                moved = true;
+            }
+            let host = g.host.clone();
+            g.pass_on();
+            moved |= host != g.host;
+            if g.until.is_some_and(|(end, _)| now >= end) {
+                moved = true;
+                match &mut g.play {
+                    Play::Draw(s) => match s.phase {
+                        DrawPhase::Choosing => {
+                            s.pick(0);
+                            g.picked();
+                        }
+                        DrawPhase::Drawing => g.reveal(),
+                        DrawPhase::Reveal => g.next_artist(),
+                    },
+                    Play::Poker(_) => g.step_poker(),
+                    _ => g.until = None,
+                }
+            }
+            if let Play::Draw(s) = &g.play {
+                let hints = s.hint_count(g.spent());
+                if s.phase == DrawPhase::Drawing && hints != g.hints {
+                    g.hints = hints;
+                    moved = true;
+                }
+            }
+            if moved {
+                g.touched = now;
+                changed.push(*channel);
+            }
+        }
+        for channel in &changed {
+            Self::send_table(st, *channel);
+        }
+        if !changed.is_empty() || before != st.games.len() {
+            Self::send_games(st);
+        }
+    }
+}
+
+/// La preuve d'une mise vient-elle du registre, pour cette partie, cette
+/// personne et ce montant ?
+fn ticket_ok(body: &str, signature: &str, table: &str, identity: &str, stake: u32) -> bool {
+    let (Some(key), Some(signature)) = (sparks::key(), sparks::unhex(signature)) else {
+        return false;
+    };
+    let text = [sparks::TICKET, body.as_bytes()].concat();
+    let signed = ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+        .verify(&text, &signature)
+        .is_ok();
+    let wanted = sparks::Ticket {
+        table: table.into(),
+        identity: identity.into(),
+        amount: stake,
+    };
+    signed && serde_json::from_str::<sparks::Ticket>(body).is_ok_and(|t| t == wanted)
+}

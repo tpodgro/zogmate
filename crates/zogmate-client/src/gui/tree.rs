@@ -277,6 +277,9 @@ impl<'a> Tree<'a> {
             icons::paint(ui.painter(), icon, egui::pos2(right - 7.0, y), 15.0, tint);
             right -= 19.0;
         };
+        if let Some(game) = v.game_in(ch.id) {
+            mark(super::games::icon(game.kind), p.accent);
+        }
         if ch.has_password {
             mark(icons::LOCK, p.dim);
         }
@@ -337,6 +340,11 @@ impl<'a> Tree<'a> {
             } else {
                 tr("Canal privé, où tu peux entrer")
             });
+        }
+        if let Some(game) = v.game_in(ch.id) {
+            hint.push('\n');
+            let name = super::games::name(game.kind);
+            hint.push_str(&tf!("Jeu en cours : {} ({} joueurs)", name, game.players));
         }
         if v.quiet(ch.id) {
             hint.push('\n');
@@ -418,6 +426,16 @@ impl<'a> Tree<'a> {
                     .clicked()
                 {
                     actions.push(Action::Listen(to));
+                    ui.close();
+                }
+            }
+            if mine && v.briefs.is_some() && v.afk.1 != Some(ch.id) {
+                let label = match v.game_in(ch.id) {
+                    Some(_) => tr("Voir la partie"),
+                    None => tr("Jouer à un jeu"),
+                };
+                if icons::item(ui, icons::GAMEPAD, label).clicked() {
+                    actions.push(Action::Games);
                     ui.close();
                 }
             }

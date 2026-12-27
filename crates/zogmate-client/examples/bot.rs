@@ -1,5 +1,5 @@
 //! Client automatique pour les démonstrations et les tests manuels :
-//! `cargo run --example bot -- 127.0.0.1 Alice [--share] [--share-sound] [--camera [--camera-apart]] [--file chemin] [--say "texte"] [--channel Nom] [--mute] [--deaf] [--card poll|event] [--vote N] [--skin 0,0,1,3]`
+//! `cargo run --example bot -- 127.0.0.1 Alice [--share] [--share-sound] [--camera [--camera-apart]] [--file chemin] [--say "texte"] [--channel Nom] [--mute] [--deaf] [--card poll|event] [--vote N] [--skin 0,0,1,3] [--play] [--host draw|poker [--seats N]]`
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,6 +8,7 @@ use zogmate_client::camera;
 use zogmate_client::screen::{CameraOptions, CameraPlace, CameraSize, ShareOptions};
 use zogmate_client::session::{Command, ConnectParams, Event, Session};
 use zogmate_proto::card::{CardBody, Meeting, Poll};
+use zogmate_proto::games::{Act, DrawPhase, Ink, Kind, Move, Setup, Stage, Table};
 use zogmate_proto::{ChatTarget, ClientMsg, ServerMsg};
 
 fn main() {
@@ -228,6 +229,22 @@ fn main() {
                     }
                 }
             }
+            // `--play` : rejoint la partie du canal et y joue. `--host poker` :
+            // en propose une, et la commence à `--seats` joueurs.
+            Ok(Event::Server(ServerMsg::Games(list))) if value("--host").is_some() => {
+                let open = list.iter().any(|b| b.channel == channel);
+                let kind = match value("--host").as_deref() {
+                    Some("poker") => Kind::Poker,
+                    _ => Kind::Draw,
+                };
+                if !open {
+                    s.msg(ClientMsg::Game(Act::Open(Setup::new(kind))));
+                }
+            }
+            Ok(Event::Server(ServerMsg::Table(Some(t)))) if flag("--play") => {
+                let seats = value("--seats").and_then(|v| v.parse().ok()).unwrap_or(2);
+                play(&s, &t, seats);
+            }
             Ok(Event::Disconnected { reason, .. }) => {
                 println!("{nick} déconnecté : {reason}");
                 break;
@@ -238,4 +255,89 @@ fn main() {
         }
     }
     let _ = channel;
+}
+
+/// Une braise dessinée, trait par trait.
+fn doodle() -> Vec<Ink> {
+    let line = |ink, width, points: Vec<(u16, u16)>| Ink::Line {
+        start: true,
+        ink,
+        width,
+        points,
+    };
+    let round = |x: f32, y: f32, r: f32| {
+        let at = move |i: i32| {
+            let a = i as f32 / 24.0 * std::f32::consts::TAU;
+            ((x + r * a.cos()) as u16, (y + r * a.sin()) as u16)
+        };
+        (0..=24).map(at).collect::<Vec<_>>()
+    };
+    vec![
+        line(1, 12, round(600.0, 480.0, 230.0)),
+        Ink::Fill {
+            ink: 10,
+            at: (600, 480),
+        },
+        line(1, 12, round(520.0, 420.0, 24.0)),
+        line(1, 12, round(680.0, 420.0, 24.0)),
+        line(
+            8,
+            24,
+            vec![(480, 560), (540, 610), (600, 625), (660, 610), (720, 560)],
+        ),
+        line(
+            14,
+            24,
+            vec![
+                (120, 780),
+                (300, 740),
+                (480, 790),
+                (700, 745),
+                (900, 790),
+                (1080, 750),
+            ],
+        ),
+        line(9, 12, vec![(960, 120), (960, 40)]),
+        line(9, 12, vec![(1020, 170), (1100, 130)]),
+    ]
+}
+
+/// Joue sans réfléchir, avec le temps d'une personne.
+fn play(s: &Session, t: &Table, seats: usize) {
+    let act = |a| s.msg(ClientMsg::Game(a));
+    let Some(me) = t.me else {
+        if t.stage == Stage::Waiting {
+            act(Act::Join);
+        }
+        return;
+    };
+    let mine = t.seats[usize::from(me)].identity == t.host;
+    match &t.stage {
+        Stage::Waiting if mine && t.seats.len() >= seats => act(Act::Start),
+        Stage::Draw(d) if d.artist == me && d.phase == DrawPhase::Choosing => {
+            std::thread::sleep(Duration::from_secs(2));
+            act(Act::Pick(0));
+            for ink in doodle() {
+                std::thread::sleep(Duration::from_millis(350));
+                act(Act::Ink(vec![ink]));
+            }
+        }
+        Stage::Draw(d) if d.phase == DrawPhase::Drawing && t.left + 500 > t.total => {
+            std::thread::sleep(Duration::from_millis(900 + u64::from(me) * 700));
+            act(Act::Guess(
+                ["Un ballon ?", "Le soleil", "Une orange"][usize::from(me) % 3].into(),
+            ));
+        }
+        Stage::Poker(p) if p.turn == Some(me) => {
+            std::thread::sleep(Duration::from_millis(1500));
+            let roll = (p.number as usize + p.board.len() + usize::from(me)) % 5;
+            act(Act::Play(match roll {
+                0 if p.raise.0 > 0 => Move::Raise(p.raise.0),
+                4 if p.call > p.blinds.1 * 3 => Move::Fold,
+                _ if p.call > 0 => Move::Call,
+                _ => Move::Check,
+            }));
+        }
+        _ => {}
+    }
 }

@@ -1,0 +1,1258 @@
+//! Les jeux d'un canal : proposer une partie, l'attendre à plusieurs, y jouer,
+//! et voir qui a gagné. Chaque jeu a sa table : `sketch` et `poker`.
+
+use super::form::{self, Btn};
+use super::i18n::tr;
+use super::theme::{self, pal};
+use super::{App, ServerView, blaze, emoji, icons, lobby, look, motion, poker, sketch, sparks};
+use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, pos2, vec2};
+use std::collections::HashMap;
+use std::f32::consts::{PI, TAU};
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+use zogmate_client::sounds::Sound;
+use zogmate_proto::games::{
+    Act, Brief, DrawPhase, DrawSetup, Kind, MAX_WORDS, Move, PokerSetup, STAKES, Said, Seat, Setup,
+    Stage, Status, Table,
+};
+use zogmate_proto::{ClientMsg, ServerMsg};
+use zogmate_registre::pots::Fate;
+use zogmate_registre::signed::Action;
+
+/// Une ligne à côté du dessin.
+pub enum Line {
+    Said {
+        name: String,
+        text: String,
+        secret: bool,
+        color: Color32,
+    },
+    Found(String),
+    Near(String),
+    Word(String),
+}
+
+/// Lignes gardées.
+const LINES: usize = 200;
+/// Des nouvelles au registre, tant qu'une mise est en jeu.
+const BEAT: Duration = Duration::from_secs(60);
+/// Le gagnant insiste jusqu'à ce que le pot soit réglé.
+const CLAIM: Duration = Duration::from_secs(20);
+
+/// Ma mise dans une partie, tant que le registre ne l'a pas réglée.
+struct Wager {
+    table: String,
+    pot: u32,
+    /// Ce que j'ai dit au registre en dernier, et quand.
+    said: Option<(Action, Instant)>,
+    /// La partie a commencé avec ma mise.
+    started: bool,
+}
+
+#[derive(Default)]
+pub struct Play {
+    table: Option<Box<Table>>,
+    /// Quand cette vue de la table est arrivée.
+    at: Option<Instant>,
+    /// La partie occupe le centre.
+    pub shown: bool,
+    /// On choisit un jeu à proposer.
+    pub choosing: bool,
+    pub(super) sheet: sketch::Sheet,
+    pub(super) pen: sketch::Pen,
+    pub(super) said: Vec<Line>,
+    pub(super) guess: String,
+    /// Le tour où le champ a déjà été mis en avant.
+    pub(super) turn: Option<(u8, u8, bool)>,
+    /// Relance préparée, et le tour auquel elle appartient.
+    pub(super) raise: ((u32, usize, u32, u32), u32),
+    /// Mots ajoutés, pendant qu'ils s'écrivent.
+    words: Option<String>,
+    wager: Option<Wager>,
+    /// Le canal que j'administre, si c'est le mien.
+    manages: Option<zogmate_proto::ChannelId>,
+}
+
+impl Play {
+    /// Part du temps qui reste, de 0 à 1.
+    pub(super) fn left(&self) -> f32 {
+        let total = self.table.as_ref().map_or(0, |t| t.total);
+        if total == 0 {
+            return 0.0;
+        }
+        self.remaining() as f32 / total as f32
+    }
+
+    /// Millisecondes qui restent.
+    fn remaining(&self) -> u32 {
+        let left = self.table.as_ref().map_or(0, |t| t.left);
+        left.saturating_sub(self.age())
+    }
+
+    fn age(&self) -> u32 {
+        self.at.map_or(0, |at| at.elapsed().as_millis() as u32)
+    }
+
+    /// La connexion s'arrête : la table disparaît, ma mise reste suivie.
+    pub fn leave(&mut self) {
+        let wager = self.wager.take();
+        *self = Self {
+            wager,
+            ..Self::default()
+        };
+    }
+
+    fn note(&mut self, line: Line) {
+        self.said.push(line);
+        if self.said.len() > LINES {
+            self.said.remove(0);
+        }
+    }
+}
+
+/// Les joueurs, et de quoi peindre leurs flammes avec leur voix.
+pub struct Seats<'a> {
+    pub all: &'a [Seat],
+    pub me: Option<usize>,
+    view: &'a ServerView,
+    /// Voix en ce moment, par identité.
+    voices: HashMap<&'a str, f32>,
+}
+
+impl Seats<'_> {
+    pub fn name(&self, i: usize) -> String {
+        self.all.get(i).map_or(String::new(), |s| s.name.clone())
+    }
+
+    /// Cette place compte-t-elle encore au classement ?
+    pub fn playing(&self, i: usize) -> bool {
+        self.all.get(i).is_some_and(|s| s.here || s.score > 0)
+    }
+
+    pub fn flame(&self, ui: &egui::Ui, i: usize, center: Pos2, r: f32) {
+        let away = self.all.get(i).is_some_and(|s| !s.here);
+        self.flame_as(ui, i, center, r, away);
+    }
+
+    /// La même, endormie ou non.
+    pub fn flame_as(&self, ui: &egui::Ui, i: usize, center: Pos2, r: f32, asleep: bool) {
+        let Some(seat) = self.all.get(i) else { return };
+        let voice = self.voices.get(seat.identity.as_str()).copied();
+        let who = (self.view.clients.values()).find(|c| c.identity == seat.identity);
+        let mood = match who {
+            Some(c) => lobby::mood_of(c, asleep, voice.is_some()),
+            None => super::flame::Mood::Away,
+        };
+        let face = self.view.face(&seat.identity);
+        look::paint_flame(ui, center, r, &seat.name, face, mood, voice.unwrap_or(0.0));
+    }
+}
+
+/// Un arc de cercle depuis le haut, dans le sens des aiguilles d'une montre.
+pub fn arc(p: &egui::Painter, center: Pos2, r: f32, k: f32, line: Stroke) {
+    let k = k.clamp(0.0, 1.0);
+    if k <= 0.0 {
+        return;
+    }
+    let steps = (k * 48.0).ceil() as usize;
+    let point = |n: usize| {
+        let a = -PI / 2.0 + TAU * k * n as f32 / steps as f32;
+        center + vec2(a.cos(), a.sin()) * r
+    };
+    p.add(egui::Shape::line((0..=steps).map(point).collect(), line));
+}
+
+/// Un coup, en quelques lettres.
+pub fn act_name(act: Move) -> String {
+    match act {
+        Move::Fold => tr("Se couche").into(),
+        Move::Check => tr("Parole").into(),
+        Move::Call => tr("Suit").into(),
+        Move::Raise(n) => poker::amount(n),
+    }
+}
+
+pub fn name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Draw => tr("Gribouille"),
+        Kind::Poker => tr("Poker"),
+    }
+}
+
+pub fn icon(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Draw => icons::BRUSH,
+        Kind::Poker => icons::CARDS,
+    }
+}
+
+fn pitch(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Draw => {
+            tr("Chacun dessine un mot à son tour. Les autres le devinent, le plus vite possible.")
+        }
+        Kind::Poker => {
+            tr("Texas hold'em, jusqu'au dernier joueur. Gratuit, ou en misant des Sparks.")
+        }
+    }
+}
+
+/// Le dessin de chaque jeu, sur sa carte et en haut de sa salle d'attente.
+fn art(p: &egui::Painter, rect: Rect, kind: Kind) {
+    match kind {
+        Kind::Poker => poker::art(p, rect),
+        Kind::Draw => {
+            let p = &p.with_clip_rect(rect.intersect(p.clip_rect()));
+            p.rect_filled(rect, 20.0, look::rgb(0xf2b84b));
+            let u = rect.height() / 150.0;
+            let paper = Rect::from_center_size(rect.center(), vec2(190.0, 118.0) * u);
+            let below = paper.translate(vec2(5.0, 6.0) * u);
+            p.rect_filled(below, 12.0 * u, look::rgb(0xc98f2a));
+            p.rect_filled(paper, 12.0 * u, Color32::WHITE);
+            let at = |x: f32, y: f32| paper.center() + vec2(x, y) * u;
+            let line = |points: &[(f32, f32)], width: f32, ink: u32| {
+                let ink = look::rgb(ink);
+                let points: Vec<Pos2> = points.iter().map(|(x, y)| at(*x, *y)).collect();
+                for end in &points {
+                    p.circle_filled(*end, width * u / 2.0, ink);
+                }
+                p.add(egui::Shape::line(points, Stroke::new(width * u, ink)));
+            };
+            // Une flamme gribouillée d'un trait, et la braise dessous.
+            blaze::flame(p, at(0.0, 10.0), 27.0 * u, 1.0, 0.0, look::rgb(0xffb45c));
+            let round = |n: i32| {
+                let a = n as f32 / 22.0 * TAU;
+                let r = 33.0 + 3.0 * (a * 3.0).sin();
+                let peak = (-(a + PI / 2.0).cos()).max(0.0).powi(6) * 0.0
+                    + (-a.sin()).max(0.0).powi(8) * 24.0;
+                (a.cos() * r, a.sin() * r + 8.0 - peak)
+            };
+            line(&(0..=22).map(round).collect::<Vec<_>>(), 5.0, 0xff502b);
+            line(&[(-11.0, 6.0), (-11.0, 13.0)], 5.0, 0x141518);
+            line(&[(11.0, 6.0), (11.0, 13.0)], 5.0, 0x141518);
+            line(&[(-8.0, 24.0), (0.0, 29.0), (8.0, 24.0)], 4.0, 0x141518);
+            line(
+                &[(-78.0, 40.0), (-66.0, 34.0), (-56.0, 42.0), (-44.0, 35.0)],
+                5.0,
+                0x1f6fd6,
+            );
+            line(
+                &[(52.0, -34.0), (62.0, -44.0), (72.0, -34.0), (82.0, -44.0)],
+                5.0,
+                0x2f8f4e,
+            );
+        }
+    }
+}
+
+impl ServerView {
+    /// La partie ouverte dans ce canal.
+    pub fn game_in(&self, channel: zogmate_proto::ChannelId) -> Option<&Brief> {
+        self.briefs.as_ref()?.iter().find(|b| b.channel == channel)
+    }
+}
+
+impl App {
+    pub(super) fn act(&self, act: Act) {
+        self.send(ClientMsg::Game(act));
+    }
+
+    /// Peut-on proposer un jeu dans mon canal ?
+    pub(super) fn may_play(&self) -> bool {
+        let Some(v) = &self.view else { return false };
+        let mine = v.my_channel();
+        v.briefs.is_some() && v.afk.1 != Some(mine) && !self.in_call()
+    }
+
+    /// Le bouton des jeux : la partie du canal, ou de quoi en proposer une.
+    pub(super) fn open_games(&mut self) {
+        if self.play.table.is_some() {
+            self.play.shown = true;
+        } else {
+            self.play.choosing = true;
+        }
+    }
+
+    pub(super) fn game_shown(&self) -> bool {
+        self.play.shown && self.play.table.is_some()
+    }
+
+    /// Ce que le serveur dit des jeux.
+    pub(super) fn hear_game(&mut self, msg: ServerMsg) {
+        match msg {
+            ServerMsg::Games(list) => {
+                if let Some(v) = &mut self.view {
+                    v.briefs = Some(list);
+                }
+            }
+            ServerMsg::Table(table) => self.see_table(table),
+            ServerMsg::Inked { fresh, strokes } => {
+                if fresh {
+                    self.play.sheet.clear();
+                }
+                for ink in strokes {
+                    self.play.sheet.add(ink);
+                }
+            }
+            ServerMsg::Said(said) => {
+                let who = |seat: u8| {
+                    let seats = self.play.table.as_ref().map(|t| &t.seats);
+                    seats.and_then(|s| s.get(usize::from(seat))).cloned()
+                };
+                let line = match said {
+                    Said::Guess { seat, text, secret } => {
+                        let Some(seat) = who(seat) else { return };
+                        let look = self.view.as_ref().and_then(|v| v.look(&seat.identity));
+                        Line::Said {
+                            color: look::name_color(&seat.name, look),
+                            name: seat.name,
+                            text,
+                            secret,
+                        }
+                    }
+                    Said::Found { seat } => {
+                        self.controls.play(Sound::Friend);
+                        Line::Found(who(seat).map_or(String::new(), |s| s.name))
+                    }
+                    Said::Near { text } => Line::Near(text),
+                };
+                self.play.note(line);
+            }
+            _ => {}
+        }
+    }
+
+    fn see_table(&mut self, table: Option<Box<Table>>) {
+        let play = &mut self.play;
+        let before = play.table.take();
+        play.at = Some(Instant::now());
+        let Some(table) = table else {
+            play.shown = false;
+            play.words = None;
+            return;
+        };
+        let seated = table.me.is_some();
+        let new = before.as_ref().is_none_or(|b| b.id != table.id);
+        if new {
+            play.said.clear();
+            play.sheet.clear();
+            play.turn = None;
+        }
+        if before.is_none() {
+            play.shown = seated;
+            if !seated {
+                self.controls.play(Sound::ShareStart);
+            }
+        }
+        let was_me = before.as_ref().is_some_and(|b| b.me.is_some());
+        let was_waiting = before.as_ref().is_some_and(|b| b.stage == Stage::Waiting);
+        if seated && (!was_me || was_waiting && table.stage != Stage::Waiting) {
+            play.shown = true;
+        }
+        match (&table.stage, before.as_ref().map(|b| &b.stage)) {
+            (Stage::Draw(now), then) => {
+                let phase = match then {
+                    Some(Stage::Draw(d)) => Some((d.phase, d.artist, d.round)),
+                    _ => None,
+                };
+                if phase != Some((now.phase, now.artist, now.round)) {
+                    match now.phase {
+                        DrawPhase::Choosing => {
+                            play.sheet.clear();
+                            if table.me == Some(now.artist) {
+                                self.controls.play(Sound::Mention);
+                            }
+                        }
+                        DrawPhase::Reveal => play.note(Line::Word(now.word.clone())),
+                        DrawPhase::Drawing => {}
+                    }
+                }
+            }
+            (Stage::Poker(now), then) => {
+                let turn = match then {
+                    Some(Stage::Poker(p)) => p.turn,
+                    _ => None,
+                };
+                if now.turn.is_some() && now.turn == table.me && turn != now.turn {
+                    self.controls.play(Sound::Message);
+                }
+            }
+            (Stage::Over(_), Some(Stage::Draw(_) | Stage::Poker(_))) => {
+                self.controls.play(Sound::Connected);
+            }
+            _ => {}
+        }
+        self.play.table = Some(table);
+    }
+
+    /// La partie du canal, annoncée au-dessus du reste quand on ne la voit pas.
+    pub(super) fn ui_game_banner(&mut self, ui: &mut egui::Ui) {
+        let Some(t) = self.play.table.as_ref().filter(|_| !self.game_shown()) else {
+            return;
+        };
+        let kind = t.setup.kind();
+        let host = t.seats.iter().find(|s| s.identity == t.host);
+        let host = host.map_or(String::new(), |s| s.name.clone());
+        let text = match (t.me.is_some(), &t.stage) {
+            (false, Stage::Waiting) => tf!("{} propose une partie : {}", host, name(kind)),
+            _ => tf!("Partie en cours : {}", name(kind)),
+        };
+        let action = match t.me {
+            Some(_) => tr("Revenir au jeu"),
+            None => tr("Voir la partie"),
+        };
+        if form::banner(ui, icon(kind), &text, action) {
+            self.play.shown = true;
+        }
+        ui.add_space(4.0);
+    }
+
+    /// « À quoi on joue ? »
+    pub(super) fn ui_game_choice(&mut self, ctx: &egui::Context) {
+        if !self.play.choosing {
+            return;
+        }
+        let mut chosen = None;
+        let hint = tr(
+            "La partie s'ouvre dans ton canal et tu la gères. Tu règles tout avant de commencer.",
+        );
+        let title = tr("À quoi on joue ?");
+        let open = form::dialog(ctx, "choix-jeu", 620.0, title, hint, |ui| {
+            let wide = ui.available_width();
+            let two = wide >= 460.0;
+            let width = if two { (wide - 14.0) / 2.0 } else { wide };
+            let cards = |ui: &mut egui::Ui| {
+                ui.spacing_mut().item_spacing = vec2(14.0, 14.0);
+                for kind in [Kind::Draw, Kind::Poker] {
+                    if choice_card(ui, kind, width) {
+                        chosen = Some(kind);
+                    }
+                }
+            };
+            if two {
+                ui.horizontal(cards);
+            } else {
+                ui.vertical(cards);
+            }
+        });
+        if let Some(kind) = chosen {
+            self.act(Act::Open(Setup::new(kind)));
+        }
+        self.play.choosing = open && chosen.is_none() && self.view.is_some();
+    }
+
+    /// La partie, au centre.
+    pub(super) fn ui_play(&mut self, ui: &mut egui::Ui) {
+        // Sortie le temps de peindre : les tables ont besoin du reste de l'application.
+        let Some(table) = self.play.table.take() else {
+            return;
+        };
+        let mine = table.channel;
+        let boss = self.view.as_ref().is_some_and(|v| v.manages(mine));
+        self.play.manages = boss.then_some(mine);
+        let view = self.view.take();
+        if let Some(v) = &view {
+            let levels = self.controls.levels.lock().map(|l| l.clone());
+            let levels = levels.unwrap_or_default();
+            let mut voices: HashMap<&str, f32> = HashMap::new();
+            for c in v.clients.values() {
+                let mine = c.id == v.me;
+                let on = if mine {
+                    self.controls.transmitting.load(Ordering::Relaxed) && !c.muted
+                } else {
+                    levels.contains_key(&c.id)
+                };
+                if on {
+                    voices.insert(&c.identity, lobby::level(&self.controls, c.id, mine));
+                }
+            }
+            let speaking = !voices.is_empty();
+            let seats = Seats {
+                all: &table.seats,
+                me: table.me.map(usize::from),
+                view: v,
+                voices,
+            };
+            // `left` a besoin de la table : une copie légère de ses temps suffit.
+            self.play.table = Some(Box::new(Table {
+                seats: vec![],
+                stage: Stage::Waiting,
+                ..(*table).clone()
+            }));
+            self.ui_strip(ui, &table);
+            match &table.stage {
+                Stage::Waiting => self.ui_waiting(ui, &table, &seats),
+                Stage::Draw(d) => self.ui_sketch(ui, d, &seats),
+                Stage::Poker(p) => self.ui_poker(ui, p, &seats),
+                Stage::Over(order) => self.ui_over(ui, &table, order, &seats),
+            }
+            if speaking || self.play.remaining() > 0 {
+                lobby::animate(ui.ctx(), Duration::from_millis(33));
+            }
+        }
+        self.view = view;
+        self.play.table = Some(table);
+    }
+
+    /// Bandeau du jeu : où on en est, le temps, et comment en sortir.
+    fn ui_strip(&mut self, ui: &mut egui::Ui, t: &Table) {
+        let p = pal();
+        let kind = t.setup.kind();
+        let (rect, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), 58.0), egui::Sense::hover());
+        let y = rect.center().y;
+        let painter = ui.painter().clone();
+        icons::paint(
+            &painter,
+            icon(kind),
+            pos2(rect.left() + 28.0, y),
+            24.0,
+            theme::ORANGE,
+        );
+        let host = self.my_identity == t.host;
+        let mine = self.view_manages(t.channel);
+        let left = egui::Align2::LEFT_CENTER;
+        let mut tools = 1.0;
+        let bar = rect
+            .with_min_x(rect.right() - 160.0)
+            .shrink2(vec2(12.0, 8.0));
+        let line = egui::Layout::right_to_left(egui::Align::Center);
+        let mut row = ui.new_child(egui::UiBuilder::new().max_rect(bar).layout(line));
+        row.spacing_mut().item_spacing.x = 2.0;
+        let tip = tr("Revoir le lobby, la partie continue");
+        if icons::button_with(&mut row, icons::MINIMIZE, tip, 40.0, None, false).clicked() {
+            self.play.shown = false;
+        }
+        if host || mine {
+            tools += 1.0;
+            let r = icons::button_with(
+                &mut row,
+                icons::CLOSE,
+                tr("Fermer la partie"),
+                40.0,
+                None,
+                false,
+            );
+            self.confirm(&r, tr("Fermer la partie pour tout le monde ?"), Act::Close);
+        }
+        if t.me.is_some() {
+            tools += 1.0;
+            let r = icons::button_with(
+                &mut row,
+                icons::LEAVE,
+                tr("Quitter la partie"),
+                40.0,
+                None,
+                false,
+            );
+            if t.stage == Stage::Waiting {
+                if r.clicked() {
+                    self.act(Act::Leave);
+                }
+            } else {
+                let lost = matches!(&t.stage, Stage::Poker(_)) && t.setup.stake() > 0;
+                let ask = if lost {
+                    tr("Quitter la partie ? Ta mise sera perdue.")
+                } else {
+                    tr("Quitter la partie ?")
+                };
+                self.confirm(&r, ask, Act::Leave);
+            }
+        }
+        let right = rect.right() - 20.0 - tools * 42.0;
+        let mut end = right;
+        if t.total > 0 && !matches!(t.stage, Stage::Poker(_)) {
+            // Le temps qui reste, dans son cercle.
+            let k = self.play.left();
+            let secs = self.play.remaining().div_ceil(1000);
+            let at = pos2(right - 22.0, y);
+            painter.circle_stroke(at, 17.0, Stroke::new(4.0_f32, p.raised));
+            let hurry = secs <= 10;
+            let ink = if hurry { theme::DANGER } else { theme::ORANGE };
+            arc(&painter, at, 17.0, k, Stroke::new(4.0_f32, ink));
+            let beat = motion::changed(ui.ctx(), ui.id().with("seconde"), secs, 0.3);
+            let grown = if hurry { motion::pop(beat, 0.18) } else { 1.0 };
+            let font = theme::bold_font(13.5 * grown);
+            let middle = egui::Align2::CENTER_CENTER;
+            painter.text(at, middle, secs, font, p.strong);
+            end = at.x - 28.0;
+        }
+        let x = rect.left() + 50.0;
+        let sub = match &t.stage {
+            Stage::Waiting => tr("On attend les joueurs").to_string(),
+            Stage::Over(_) => tr("La partie est finie").to_string(),
+            Stage::Draw(d) => {
+                let Setup::Draw(s) = &t.setup else { return };
+                tf!("Manche {} sur {}", d.round, s.rounds)
+            }
+            Stage::Poker(v) => poker::blinds(v, v.raise_in.saturating_sub(self.play.age())),
+        };
+        let drawing = match &t.stage {
+            Stage::Draw(d) if d.phase == DrawPhase::Drawing => Some(d),
+            _ => None,
+        };
+        // Pendant un dessin, le mot est au milieu : le reste lui laisse la place.
+        let room = match drawing {
+            Some(_) => ((end - x) * 0.3).clamp(90.0, 170.0),
+            None => end - x - 8.0,
+        };
+        let clip = painter.with_clip_rect(rect.with_max_x(x + room));
+        clip.text(
+            pos2(x, y - 9.0),
+            left,
+            name(kind),
+            theme::title_font(17.0),
+            p.strong,
+        );
+        clip.text(
+            pos2(x, y + 11.0),
+            left,
+            sub,
+            FontId::proportional(13.0),
+            p.dim,
+        );
+        if let Some(d) = drawing {
+            let from = x + room;
+            let center = pos2((from + end) / 2.0, y - 4.0);
+            sketch::word(ui, center, end - from - 10.0, &d.word, p.strong);
+        }
+    }
+
+    fn view_manages(&self, channel: zogmate_proto::ChannelId) -> bool {
+        self.play.manages == Some(channel)
+    }
+
+    /// Un second clic, sur une petite bulle, pour ce qui ne se rattrape pas.
+    fn confirm(&self, r: &egui::Response, question: &str, act: Act) {
+        egui::Popup::menu(r).show(|ui| {
+            ui.set_max_width(260.0);
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                ui.vertical(|ui| {
+                    ui.set_max_width(236.0);
+                    ui.add(egui::Label::new(theme::bold(question, 14.5)).wrap());
+                });
+            });
+            ui.add_space(4.0);
+            if icons::danger(ui, icons::CHECK, tr("Oui")).clicked() {
+                self.act(act);
+                ui.close();
+            }
+            if icons::item(ui, icons::CLOSE, tr("Non")).clicked() {
+                ui.close();
+            }
+        });
+    }
+
+    // -- La salle d'attente -------------------------------------------------
+
+    fn ui_waiting(&mut self, ui: &mut egui::Ui, t: &Table, seats: &Seats) {
+        let host = self.my_identity == t.host;
+        let kind = t.setup.kind();
+        form::sheet(ui, "salle-attente", 620.0, |ui| {
+            ui.spacing_mut().item_spacing.y = 10.0;
+            let (rect, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 150.0), egui::Sense::hover());
+            art(ui.painter(), rect, kind);
+            form::note(ui, pitch(kind));
+            self.ui_chairs(ui, t, seats, host);
+            self.ui_ready(ui, t, seats, host);
+            if host {
+                match &t.setup {
+                    Setup::Draw(d) => self.ui_draw_setup(ui, d.clone()),
+                    Setup::Poker(s) => self.ui_poker_setup(ui, s.clone(), t),
+                }
+            } else {
+                ui_summary(ui, t);
+            }
+            ui.add_space(16.0);
+        });
+    }
+
+    /// Les places : une flamme par joueur, puis les places libres.
+    fn ui_chairs(&self, ui: &mut egui::Ui, t: &Table, seats: &Seats, host: bool) {
+        let staked = t.setup.stake() > 0;
+        let title = tf!("Joueurs ({} sur {})", t.seats.len(), t.setup.seats());
+        ui.add_space(4.0);
+        ui.label(theme::title(title));
+        let wide = ui.available_width();
+        let per = ((wide + 8.0) / 104.0).floor().max(2.0);
+        let width = (wide + 8.0) / per - 8.0;
+        let free = usize::from(t.seats.len() < t.setup.seats());
+        let shown = t.seats.len() + free;
+        let p = pal();
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            for i in 0..shown {
+                let size = vec2(width, if staked { 124.0 } else { 104.0 });
+                let (rect, r) = ui.allocate_exact_size(size, egui::Sense::hover());
+                let Some(seat) = t.seats.get(i) else {
+                    // La prochaine place s'allume pour qui la prendra.
+                    let line = Stroke::new(1.5_f32, p.raised);
+                    let inside = egui::StrokeKind::Inside;
+                    ui.painter().rect_stroke(rect, 16.0, line, inside);
+                    icons::paint(ui.painter(), icons::ADD, rect.center(), 24.0, p.dim);
+                    let joins = t.me.is_none();
+                    let sense = if joins {
+                        egui::Sense::click()
+                    } else {
+                        egui::Sense::hover()
+                    };
+                    let r = ui.interact(rect, r.id.with("place"), sense);
+                    if joins && r.on_hover_text(tr("Rejoindre la partie")).clicked() {
+                        self.act(Act::Join);
+                    }
+                    continue;
+                };
+                let id = ui.id().with(("place", &seat.identity));
+                let born = motion::appears(ui.ctx(), id, motion::AMPLE);
+                let k = born.map_or(1.0, motion::bounce);
+                ui.painter().rect_filled(rect, 16.0, p.panel);
+                let at = rect.center_top() + vec2(0.0, 42.0);
+                seats.flame(ui, i, at, 26.0 * k.max(0.05));
+                let font = theme::bold_font(13.5);
+                let room = rect.width() - 14.0;
+                let laid = emoji::fit(ui, &seat.name, &font, p.strong, room);
+                let half = laid.galley.size().x / 2.0;
+                let from = pos2(rect.center().x - half, rect.top() + 86.0);
+                emoji::paint_line(ui, from, &seat.name, font, p.strong, room);
+                if seat.identity == t.host {
+                    let at = rect.left_top() + vec2(16.0, 16.0);
+                    icons::paint(ui.painter(), icons::STAR, at, 16.0, p.gold);
+                }
+                if staked {
+                    let (text, ink) = if seat.paid {
+                        (tr("Mise déposée"), p.green)
+                    } else {
+                        (tr("Sans mise"), p.dim)
+                    };
+                    let at = pos2(rect.center().x, rect.top() + 106.0);
+                    let font = FontId::proportional(12.5);
+                    ui.painter()
+                        .text(at, egui::Align2::CENTER_CENTER, text, font, ink);
+                }
+                let mine = seat.identity == self.my_identity;
+                if host && !mine && ui.rect_contains_pointer(rect) {
+                    let at = rect.right_top() + vec2(-32.0, 4.0);
+                    let corner = Rect::from_min_size(at, egui::Vec2::splat(28.0));
+                    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(corner));
+                    let tip = tr("Enlever de la partie");
+                    if icons::button(&mut ui, icons::CLOSE, tip).clicked() {
+                        self.act(Act::Remove(seat.identity.clone()));
+                    }
+                }
+                if seat.identity == t.host {
+                    r.on_hover_text(tr("Gère la partie"));
+                }
+            }
+        });
+    }
+
+    /// Le bouton qui fait avancer : rejoindre, miser ou commencer.
+    fn ui_ready(&mut self, ui: &mut egui::Ui, t: &Table, seats: &Seats, host: bool) {
+        let stake = t.setup.stake();
+        let paid = seats.me.is_some_and(|i| t.seats[i].paid);
+        ui.add_space(4.0);
+        if seats.me.is_none() {
+            let full = t.seats.len() >= t.setup.seats();
+            let label = if full {
+                tr("La table est pleine")
+            } else {
+                tr("Rejoindre la partie")
+            };
+            if Btn::main(label).big().wide().enabled(!full).show(ui) {
+                self.act(Act::Join);
+            }
+            return;
+        }
+        let missing = t.seats.iter().filter(|s| s.here && !s.paid).count();
+        if stake > 0 && !paid {
+            let coin = self.coin();
+            let balance = self.sparks_balance();
+            let label = tf!("Miser {} Sparks", stake);
+            let enough = balance.is_some_and(|b| b >= stake) && sparks::live();
+            let busy = self.sparks_busy() || self.play.wager.is_some();
+            if Btn::main(&label)
+                .big()
+                .wide()
+                .enabled(enough && !busy)
+                .show(ui)
+            {
+                self.click_sparks(Action::Stake {
+                    table: t.id.clone(),
+                    amount: stake,
+                });
+            }
+            ui.horizontal(|ui| {
+                let (at, _) = ui.allocate_exact_size(egui::Vec2::splat(20.0), egui::Sense::hover());
+                let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+                ui.painter().image(coin.id(), at, whole, Color32::WHITE);
+                let text = match balance {
+                    None => tr("Active les Sparks dans les réglages pour miser.").to_string(),
+                    Some(b) if b < stake => tf!("Tu as {} Sparks, il t'en manque {}.", b, stake - b),
+                    Some(b) => tf!("Tu as {} Sparks. Le dernier en jeu emporte tout, et chacun retrouve sa mise si la partie n'a pas lieu.", b),
+                };
+                form::note(ui, &text);
+            });
+            self.ui_sparks_message(ui);
+            return;
+        }
+        if !host {
+            let name = t.seats.iter().find(|s| s.identity == t.host);
+            let name = name.map_or(String::new(), |s| s.name.clone());
+            form::note(
+                ui,
+                &tf!("{} lancera la partie quand tout le monde sera prêt.", name),
+            );
+            return;
+        }
+        let here = t.seats.iter().filter(|s| s.here).count();
+        let ready = here >= 2 && (stake == 0 || missing == 0);
+        if Btn::main(tr("Commencer"))
+            .big()
+            .wide()
+            .enabled(ready)
+            .show(ui)
+        {
+            self.act(Act::Start);
+        }
+        if here < 2 {
+            form::note(
+                ui,
+                tr(
+                    "Il faut être au moins deux. Tout le canal voit ta partie et peut la rejoindre.",
+                ),
+            );
+        } else if stake > 0 && missing > 0 {
+            form::note(ui, tr("On commence quand chacun a déposé sa mise."));
+        }
+    }
+
+    fn ui_draw_setup(&mut self, ui: &mut egui::Ui, d: DrawSetup) {
+        let mut new = d.clone();
+        form::group(ui, tr("Réglages"), |ui| {
+            let rounds = [2u8, 3, 5, 8].map(|n| (n, n.to_string()));
+            pills(
+                ui,
+                tr("Manches"),
+                tr("Chacun dessine une fois par manche"),
+                &mut new.rounds,
+                &rounds,
+            );
+            let times = [60u16, 80, 120, 180].map(|n| (n, format!("{n} s")));
+            pills(ui, tr("Temps pour dessiner"), "", &mut new.seconds, &times);
+            let langs = [
+                (false, "Français".to_string()),
+                (true, "English".to_string()),
+            ];
+            pills(ui, tr("Langue des mots"), "", &mut new.english, &langs);
+        });
+        form::fold(ui, "mots", tr("Ajouter mes mots"), |ui| {
+            let first = || d.words.join(", ");
+            let words = self.play.words.get_or_insert_with(first);
+            let edit = egui::TextEdit::multiline(words)
+                .hint_text(tr(
+                    "Séparés par des virgules : raclette, Bob en vacances, le chat de Zoé",
+                ))
+                .desired_rows(3);
+            let r = form::field(ui, "", "", edit);
+            if r.lost_focus() {
+                let split = words.split([',', ';', '\n']).map(str::trim);
+                let list = split.filter(|w| !w.is_empty()).take(MAX_WORDS);
+                new.words = list.map(String::from).collect();
+            }
+            let enough = d.words.len() >= 10;
+            ui.add_enabled_ui(enough, |ui| {
+                let hint = tr("À partir de dix mots");
+                form::toggle(
+                    ui,
+                    &mut new.only_mine,
+                    tr("Ne jouer qu'avec mes mots"),
+                    hint,
+                );
+            });
+        });
+        if new != d {
+            self.act(Act::Setup(Setup::Draw(new)));
+        }
+    }
+
+    fn ui_poker_setup(&mut self, ui: &mut egui::Ui, s: PokerSetup, t: &Table) {
+        let mut new = s.clone();
+        let locked = t.seats.iter().any(|s| s.paid);
+        form::group(ui, tr("Réglages"), |ui| {
+            if sparks::live() {
+                let free = |n: u32| {
+                    if n == 0 {
+                        tr("Gratuit").to_string()
+                    } else {
+                        n.to_string()
+                    }
+                };
+                let stakes = STAKES.map(|n| (n, free(n)));
+                let hint = if locked {
+                    tr("Des mises sont déjà déposées : elle ne change plus.")
+                } else {
+                    tr("En Sparks, par joueur. Le gagnant emporte tout.")
+                };
+                ui.add_enabled_ui(!locked, |ui| {
+                    pills(ui, tr("Mise"), hint, &mut new.stake, &stakes);
+                });
+            }
+            let times = [15u8, 30, 60].map(|n| (n, format!("{n} s")));
+            pills(ui, tr("Temps pour jouer"), "", &mut new.seconds, &times);
+            let paces = [(2u8, tr("Courte")), (4, tr("Normale")), (8, tr("Longue"))];
+            let paces = paces.map(|(n, l)| (n, l.to_string()));
+            let hint = tf!("Les blindes montent toutes les {} minutes", new.level);
+            pills(ui, tr("Partie"), &hint, &mut new.level, &paces);
+        });
+        if new != s {
+            self.act(Act::Setup(Setup::Poker(new)));
+        }
+    }
+
+    // -- La fin --------------------------------------------------------------
+
+    fn ui_over(&mut self, ui: &mut egui::Ui, t: &Table, order: &[u8], seats: &Seats) {
+        let all = ui.available_rect_before_wrap();
+        let p = ui.painter().clone();
+        p.rect_filled(all, 0.0, theme::SCENE);
+        let host = self.my_identity == t.host;
+        let kind = t.setup.kind();
+        let order: Vec<usize> = order.iter().map(|i| usize::from(*i)).collect();
+        let born = motion::changed(ui.ctx(), ui.id().with("podium"), &t.id, 0.9);
+        let born = born.or(motion::appears(ui.ctx(), ui.id().with(("fin", &t.id)), 0.9));
+        let k = born.map_or(1.0, |k| k);
+        let middle = egui::Align2::CENTER_CENTER;
+        let Some(first) = order.first() else { return };
+        let win = tf!("{} gagne la partie !", seats.name(*first));
+        let title = if seats.me == Some(*first) {
+            tr("Tu gagnes la partie !").to_string()
+        } else {
+            win
+        };
+        let top = all.top() + (all.height() * 0.06).max(18.0);
+        let font = theme::title_font((all.width() / 18.0).clamp(20.0, 34.0));
+        let laid = emoji::fit(ui, &title, &font, Color32::WHITE, all.width() - 40.0);
+        let at = pos2(all.center().x - laid.galley.size().x / 2.0, top);
+        p.galley(at, laid.galley.clone(), Color32::WHITE);
+        laid.paint(ui, at);
+        if let Some(text) = self.pot_text(t, seats.me == Some(*first)) {
+            let at = pos2(all.center().x, top + 58.0);
+            p.text(at, middle, text, theme::bold_font(16.0), theme::HEART);
+        }
+        // Le podium : le premier au milieu, plus haut que les autres.
+        let foot = all.bottom() - 100.0;
+        let rest: Vec<usize> = order.iter().copied().skip(3).collect();
+        let foot = if rest.is_empty() { foot } else { foot - 44.0 };
+        let high = (foot - top - 190.0).clamp(60.0, 190.0);
+        let wide = (all.width() / 3.6).min(168.0);
+        let colors = [theme::ORANGE, look::rgb(0xf2b84b), look::rgb(0x8a4b2a)];
+        for (place, seat) in order.iter().take(3).enumerate() {
+            let x = all.center().x + [0.0, -1.0, 1.0][place] * (wide + 8.0);
+            let rise = motion::glide(((k - 0.15 * (2 - place) as f32) / 0.6).clamp(0.0, 1.0));
+            let h = high * [1.0, 0.68, 0.46][place] * rise;
+            let step =
+                Rect::from_min_max(pos2(x - wide / 2.0, foot - h), pos2(x + wide / 2.0, foot));
+            let round = egui::CornerRadius {
+                nw: 18,
+                ne: 18,
+                sw: 0,
+                se: 0,
+            };
+            p.rect_filled(step, round, colors[place]);
+            let ink = if place == 2 {
+                Color32::WHITE
+            } else {
+                theme::INK
+            };
+            if step.height() > 40.0 {
+                let size = [40.0, 32.0, 26.0][place];
+                p.text(
+                    step.center_top() + vec2(0.0, 12.0 + size * 0.5),
+                    middle,
+                    place + 1,
+                    theme::title_font(size),
+                    ink,
+                );
+            }
+            let r = [44.0, 34.0, 30.0][place];
+            let at = pos2(x, step.top() - r - 34.0);
+            seats.flame(ui, *seat, at, r);
+            if place == 0 && k < 1.0 && !motion::calm() {
+                motion::sparks(&p, at, k, 170.0, 26);
+            }
+            let font = theme::bold_font(15.0);
+            let name = seats.name(*seat);
+            let laid = emoji::fit(ui, &name, &font, Color32::WHITE, wide);
+            let from = pos2(x - laid.galley.size().x / 2.0, step.top() - 17.0);
+            emoji::paint_line(ui, from, &name, font, Color32::WHITE, wide);
+            if kind == Kind::Draw && step.height() > 74.0 {
+                let points = tf!("{} points", seats.all[*seat].score);
+                p.text(
+                    step.center_top() + vec2(0.0, 66.0),
+                    middle,
+                    points,
+                    theme::bold_font(13.5),
+                    ink,
+                );
+            }
+        }
+        if !rest.is_empty() {
+            let line = |(n, i): (usize, &usize)| match kind {
+                Kind::Draw => format!("{}. {} ({})", n + 4, seats.name(*i), seats.all[*i].score),
+                Kind::Poker => format!("{}. {}", n + 4, seats.name(*i)),
+            };
+            let text: Vec<String> = rest.iter().enumerate().map(line).collect();
+            let font = FontId::proportional(14.0);
+            let laid = emoji::fit(
+                ui,
+                &text.join("   "),
+                &font,
+                theme::ON_SCENE,
+                all.width() - 40.0,
+            );
+            let at = pos2(all.center().x - laid.galley.size().x / 2.0, foot + 16.0);
+            p.galley(at, laid.galley.clone(), theme::ON_SCENE);
+            laid.paint(ui, at);
+        }
+        let low =
+            Rect::from_center_size(pos2(all.center().x, all.bottom() - 44.0), vec2(360.0, 48.0));
+        let row = egui::Layout::left_to_right(egui::Align::Center);
+        let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(low).layout(row));
+        if host {
+            let button = Btn::main(tr("Rejouer")).icon(icons::REFRESH).wide();
+            if button.show(&mut ui) {
+                self.act(Act::Again);
+            }
+        } else {
+            let font = FontId::proportional(15.0);
+            let text = tr("Le gérant de la partie peut en relancer une.");
+            ui.painter()
+                .text(low.center(), middle, text, font, theme::ON_SCENE);
+        }
+    }
+
+    /// Ce que devient le pot, sous le nom du gagnant.
+    fn pot_text(&self, t: &Table, won: bool) -> Option<String> {
+        let paid = t.seats.iter().filter(|s| s.paid).count() as u32;
+        let pot = t.setup.stake() * paid;
+        if pot == 0 {
+            return None;
+        }
+        let waiting = self.play.wager.as_ref().is_some_and(|w| w.table == t.id);
+        Some(if won && waiting {
+            tf!("Le pot de {} Sparks arrive…", pot)
+        } else {
+            tf!("Pot : {} Sparks", pot)
+        })
+    }
+
+    // -- Les mises -----------------------------------------------------------
+
+    /// Tient le registre au courant de la partie où j'ai misé.
+    pub(super) fn wager_tick(&mut self) {
+        let table = self.play.table.as_deref();
+        if self.play.wager.is_none()
+            && let Some(t) = table
+            && t.setup.stake() > 0
+            && t.me.is_some_and(|i| t.seats[usize::from(i)].paid)
+            && !matches!(t.stage, Stage::Over(_))
+        {
+            // Zogmate a redémarré en pleine partie : ma mise y est toujours.
+            self.play.wager = Some(Wager {
+                table: t.id.clone(),
+                pot: 0,
+                said: None,
+                started: false,
+            });
+        }
+        let away = self.view.is_none();
+        let Some(w) = &mut self.play.wager else {
+            return;
+        };
+        let id = w.table.clone();
+        let current = table.filter(|t| t.id == id);
+        let (action, every) = match current {
+            // Connexion perdue : je peux revenir. Le registre patiente un moment.
+            None if away => return,
+            Some(t) if t.me.is_some() => {
+                let me = usize::from(t.me.unwrap_or_default());
+                let players = t.seats.iter().filter(|s| s.paid).count() as u8;
+                match &t.stage {
+                    Stage::Waiting => (
+                        Action::Playing {
+                            table: id,
+                            players: 0,
+                        },
+                        BEAT,
+                    ),
+                    Stage::Poker(p) => {
+                        w.started = true;
+                        match p.hands.get(me).map(|h| h.status) {
+                            Some(Status::Out) => (Action::Concede { table: id }, BEAT),
+                            _ => (Action::Playing { table: id, players }, BEAT),
+                        }
+                    }
+                    Stage::Over(order) if order.first().map(|i| usize::from(*i)) == Some(me) => {
+                        (Action::Claim { table: id }, CLAIM)
+                    }
+                    _ => (Action::Concede { table: id }, BEAT),
+                }
+            }
+            // J'ai quitté la table, ou elle a fermé.
+            _ if w.started => (Action::Concede { table: id }, BEAT),
+            _ => (Action::Unstake { table: id }, BEAT),
+        };
+        let due = (w.said.as_ref()).is_none_or(|(a, at)| *a != action || at.elapsed() >= every);
+        if due {
+            w.said = Some((action.clone(), Instant::now()));
+            self.ask_sparks(action);
+        }
+    }
+
+    /// Réponse du registre à propos d'une mise.
+    pub(super) fn wager_answer(
+        &mut self,
+        action: &Action,
+        stake: Option<&zogmate_registre::pots::Stake>,
+        ticket: Option<&zogmate_registre::signed::Receipt>,
+    ) {
+        if let (Action::Stake { table, .. }, Some(ticket)) = (action, ticket) {
+            self.play.wager = Some(Wager {
+                table: table.clone(),
+                pot: 0,
+                said: None,
+                started: false,
+            });
+            if self.play.table.as_ref().is_some_and(|t| t.id == *table) {
+                self.act(Act::Ticket {
+                    body: ticket.body.clone(),
+                    signature: ticket.signature.clone(),
+                });
+            }
+        }
+        let about = match action {
+            Action::Stake { table, .. }
+            | Action::Unstake { table }
+            | Action::Playing { table, .. }
+            | Action::Concede { table }
+            | Action::Claim { table } => table,
+            _ => return,
+        };
+        let Some(w) = self.play.wager.as_mut().filter(|w| w.table == *about) else {
+            return;
+        };
+        let Some(stake) = stake else {
+            // Reprise, ou rendue avant le début.
+            self.play.wager = None;
+            return;
+        };
+        w.pot = stake.pot;
+        match stake.fate {
+            Fate::Open | Fate::Playing => {}
+            Fate::Won => {
+                let pot = w.pot;
+                self.play.wager = None;
+                self.toast_won(pot);
+            }
+            Fate::Lost => self.play.wager = None,
+            Fate::Refunded => {
+                self.play.wager = None;
+                self.toast(
+                    tr("Les mises ont été rendues : chacun retrouve ses Sparks."),
+                    false,
+                );
+            }
+        }
+        // J'ai concédé : il ne me reste rien à dire.
+        if matches!(action, Action::Concede { .. }) {
+            self.play.wager = None;
+        }
+    }
+}
+
+/// Un jeu à choisir : son dessin, son nom, ce qu'on y fait.
+fn choice_card(ui: &mut egui::Ui, kind: Kind, width: f32) -> bool {
+    let p = pal();
+    let (rect, r) = ui.allocate_exact_size(vec2(width, 262.0), egui::Sense::click());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name(kind)));
+    let painted = motion::painted(ui);
+    let fill = if r.has_focus() { p.hover } else { p.raised };
+    blaze::body(ui, &r, (rect, 22.0), (fill, p.hover));
+    let top = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(width - 16.0, 140.0));
+    art(ui.painter(), top, kind);
+    let at = pos2(rect.left() + 18.0, top.bottom() + 24.0);
+    let left = egui::Align2::LEFT_CENTER;
+    ui.painter()
+        .text(at, left, name(kind), theme::title_font(20.0), p.strong);
+    let font = FontId::proportional(14.0);
+    let text = (ui.painter()).layout(pitch(kind).to_string(), font, p.text, width - 36.0);
+    ui.painter().galley(at + vec2(0.0, 16.0), text, p.text);
+    motion::press(ui, &r, painted, 0.03);
+    r.clicked()
+}
+
+/// Un réglage à choisir en pastilles, sous son nom.
+fn pills<T: PartialEq + Clone>(
+    ui: &mut egui::Ui,
+    label: &str,
+    hint: &str,
+    value: &mut T,
+    choices: &[(T, String)],
+) {
+    ui.add_space(12.0);
+    ui.label(theme::bold(label, 14.5));
+    if !hint.is_empty() {
+        ui.add_space(2.0);
+        form::note(ui, hint);
+    }
+    ui.add_space(8.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+        for (v, label) in choices {
+            if form::pill(ui, label, value == v) {
+                *value = v.clone();
+            }
+        }
+    });
+    ui.add_space(12.0);
+}
+
+/// Les réglages, pour qui ne les choisit pas.
+fn ui_summary(ui: &mut egui::Ui, t: &Table) {
+    let mut tags = vec![];
+    match &t.setup {
+        Setup::Draw(d) => {
+            tags.push(tf!("{} manches", d.rounds));
+            tags.push(tf!("{} s par dessin", d.seconds));
+            tags.push(
+                if d.english {
+                    tr("Mots en anglais")
+                } else {
+                    tr("Mots en français")
+                }
+                .to_string(),
+            );
+            if t.custom > 0 {
+                tags.push(tf!("{} mots ajoutés", t.custom));
+            }
+        }
+        Setup::Poker(s) => {
+            tags.push(match s.stake {
+                0 => tr("Gratuit").to_string(),
+                n => tf!("Mise : {} Sparks", n),
+            });
+            tags.push(tf!("{} s pour jouer", s.seconds));
+            tags.push(tf!("Blindes toutes les {} min", s.level));
+        }
+    }
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+        for text in &tags {
+            form::tag(ui, text, pal().text);
+        }
+    });
+}

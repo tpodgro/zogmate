@@ -278,3 +278,11 @@ pub const LIVE: &str = "\u{e088}";
 pub const SUN: &str = "\u{e089}";
 /// Icône : fenêtre flottante.
 pub const FLOATING: &str = "\u{e08a}";
+/// Icône : dessiner.
+pub const BRUSH: &str = "\u{e08b}";
+/// Icône : remplir de couleur.
+pub const FILL: &str = "\u{e08c}";
+/// Icône : annuler le dernier trait.
+pub const UNDO: &str = "\u{e08d}";
+/// Icône : poker.
+pub const CARDS: &str = "\u{e08e}";

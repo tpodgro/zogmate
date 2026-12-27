@@ -170,6 +170,10 @@ ICONS = {
     "LIVE": ("sensors", 1, "stream Twitch en direct"),
     "SUN": ("light_mode", 1, "jour"),
     "FLOATING": ("picture_in_picture", 1, "fenêtre flottante"),
+    "BRUSH": ("brush", 1, "dessiner"),
+    "FILL": ("format_color_fill", 1, "remplir de couleur"),
+    "UNDO": ("undo", 0, "annuler le dernier trait"),
+    "CARDS": ("playing_cards", 1, "poker"),
 }
 
 # Nom dans le code -> dessin de Zogmate, sur une grille de 100.

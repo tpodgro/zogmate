@@ -26,8 +26,7 @@ const BEAT: Duration = Duration::from_secs(60);
 /// Clé du registre. Rien : les Sparks sont éteints dans cette version.
 fn registry() -> Option<&'static [u8]> {
     static KEY: OnceLock<Option<Vec<u8>>> = OnceLock::new();
-    let read = || zogmate_registre::unhex(zogmate_proto::sparks::KEY).filter(|k| k.len() == 32);
-    KEY.get_or_init(read).as_deref()
+    KEY.get_or_init(zogmate_proto::sparks::key).as_deref()
 }
 
 pub fn live() -> bool {
@@ -175,6 +174,9 @@ fn refusal(code: &str) -> &'static str {
         "too_late_for_sponsor" => {
             tr("Le code d'un parrain se donne dans la semaine qui suit ton arrivée.")
         }
+        "stake_too_soon" => tr("On peut miser une semaine après son arrivée."),
+        "staked_enough" => tr("Tu as assez misé pour aujourd'hui."),
+        "pot_closed" => tr("Cette partie ne prend plus de mise."),
         "too_many" => tr("Trop de demandes. Réessaie dans une minute."),
         _ => tr("Les Sparks sont injoignables. Réessaie plus tard."),
     }
@@ -398,14 +400,14 @@ impl App {
     }
 
     /// Demande quelque chose au registre.
-    fn ask_sparks(&mut self, action: Action) {
+    pub(super) fn ask_sparks(&mut self, action: Action) {
         let ctx = &self.ctx;
         let line = self.sparks.line.get_or_insert_with(|| worker(ctx.clone()));
         let _ = line.0.send(action);
     }
 
     /// Une demande faite d'un clic.
-    fn click_sparks(&mut self, action: Action) {
+    pub(super) fn click_sparks(&mut self, action: Action) {
         self.sparks.busy = true;
         self.sparks.message = None;
         self.ask_sparks(action);
@@ -452,6 +454,7 @@ impl App {
                 self.ask_sparks(Action::First(first));
             }
         }
+        self.wager_tick();
         if due(self.sparks.beat, BEAT)
             && let Some(beat) = self.voice_beat()
         {
@@ -468,6 +471,7 @@ impl App {
                 | Action::Pack(_)
                 | Action::Redeem(_)
                 | Action::Sponsor(_)
+                | Action::Stake { .. }
                 | Action::Erase
         );
         if clicked || action == Action::Open {
@@ -499,6 +503,7 @@ impl App {
             self.sparks.message = Some((refusal("network").into(), true));
             return;
         };
+        self.wager_answer(&action, answer.state.stake.as_ref(), answer.ticket.as_ref());
         self.toast_gains(&answer.state.gains);
         // Première fois : dire ce qui commence, et où le lire en détail.
         if action == Action::Open && self.settings.sparks_receipt.is_none() {
@@ -572,10 +577,19 @@ impl App {
 
     /// Annonce des gains. Ceux qui arrivent ensemble tiennent dans une seule bulle.
     fn toast_gains(&mut self, gains: &[(Gain, u32)]) {
-        if gains.is_empty() {
+        let new = gains.iter().map(|(gain, n)| (*n, reason(*gain)));
+        self.toast_sparks(new.collect());
+    }
+
+    /// Le pot d'une partie est à moi.
+    pub(super) fn toast_won(&mut self, pot: u32) {
+        self.toast_sparks(vec![(pot, tr("tu remportes la partie"))]);
+    }
+
+    fn toast_sparks(&mut self, new: Vec<(u32, &'static str)>) {
+        if new.is_empty() {
             return;
         }
-        let new = gains.iter().map(|(gain, n)| (*n, reason(*gain)));
         let shown = self.toasts.iter().position(|t| !t.gains.is_empty());
         let mut toast = match shown {
             Some(at) => self.toasts.remove(at),
