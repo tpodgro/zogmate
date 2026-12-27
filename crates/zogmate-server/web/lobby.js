@@ -745,9 +745,11 @@ function clipText(g, text, room) {
 // tenue. Même règle que `plate_drop` dans `lobby.rs`.
 const plateDrop = (form, size, sag = 0) => 21 + size * Math.max(0.06, hangOf(form.skin, sag));
 // Le nom sous la flamme, avec ses braises quand la personne parle. `y` : son milieu.
-function namePlate(g, box, x, y, name, mood, talking, muzzled, level, t, show) {
-  const tight = box.w < 100, dots = talking && !tight;
+// `aside` : elle et moi nous chuchotons, tout le cartouche passe à l'orange.
+function namePlate(g, box, x, y, name, mood, talking, muzzled, level, t, show, aside) {
+  const tight = box.w < 100, dots = talking && !tight && !aside;
   let marks = mood === 'mute' ? ['micOff'] : mood === 'deaf' ? ['headsetOff'] : mood === 'away' ? ['moon'] : muzzled ? ['micOff'] : [];
+  if (aside) marks = ['whisper', ...marks];
   if (tight) marks = marks.slice(0, 1);
   const extra = marks.length * 20 + (dots ? 24 : 0), pad = tight ? 8 : 12, gap = tight ? 2 : 6;
   g.font = '500 14px Rubik, sans-serif'; g.textBaseline = 'middle';
@@ -755,13 +757,13 @@ function namePlate(g, box, x, y, name, mood, talking, muzzled, level, t, show) {
   const text = clipText(g, short, Math.max(16, box.w - 2 * (pad + gap) - extra)), wide = g.measureText(text).width, half = (wide + 2 * pad + extra) / 2;
   const cx = clamp(x, box.x + half + gap, Math.max(box.x + half + gap, box.x + box.w - half - gap)), cy = Math.min(y, box.y + box.h - 18);
   g.globalAlpha = show;
-  pill(g, cx - half, cy - 13, half * 2, 26, 'rgb(20 21 24 / .92)');
+  pill(g, cx - half, cy - 13, half * 2, 26, aside ? '#ff502b' : 'rgb(20 21 24 / .92)');
   if (talking) { g.strokeStyle = '#ff502b'; g.lineWidth = 2; g.beginPath(); g.roundRect(cx - half - 1, cy - 14, half * 2 + 2, 28, 14); g.stroke(); }
   let left = cx - half + pad;
-  g.fillStyle = '#fff'; g.fillText(text, left, cy + 1);
+  g.fillStyle = aside ? '#141518' : '#fff'; g.fillText(text, left, cy + 1);
   left += wide + 6;
   if (dots) { paintEmbers(g, left, cy - 8, 16, 16, 4, 4, t, level, '#3b3c44'); left += 24; }
-  for (const m of marks) { paintIcon(g, m, left + 7, cy, 15, m === 'moon' ? '#8fa3d9' : '#ffa8b8'); left += 20; }
+  for (const m of marks) { paintIcon(g, m, left + 7, cy, 15, aside ? '#141518' : m === 'moon' ? '#8fa3d9' : '#ffa8b8'); left += 20; }
   g.globalAlpha = 1;
 }
 
@@ -1325,7 +1327,7 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
   for (const [id, p] of lobby.people) if (p.gone && p.life <= 0.02) lobby.people.delete(id);
   // Noms et bulles, jamais cachés par un voisin.
   for (const [id, p, x, y, size] of names) {
-    namePlate(g, { x: 0, y: 0, w, h }, x, y + plateDrop(p.form, size, p.pose.sag), id === S.me ? tr('Toi') : p.name, p.mood, S.talking.has(id), S.muzzled.has(id), p.smooth, t, clamp(p.life));
+    namePlate(g, { x: 0, y: 0, w, h }, x, y + plateDrop(p.form, size, p.pose.sag), id === S.me ? tr('Toi') : p.name, p.mood, S.talking.has(id), S.muzzled.has(id), p.smooth, t, clamp(p.life), !!S.aside?.has(id));
     paintBubble(g, p, x, y, size, w, now);
   }
   if (journey.old) paintJourney(g, now, voyage, w, h);
@@ -1355,7 +1357,7 @@ function drawCell(g, u, x, top, foot, step, tall, size, t, dt) {
   startlePaint(g, x, foot, big, s);
   lobbySpot(u, x - step / 2, top, step, tall);
   // Son nom vient après toutes les flammes : aucune ne doit le cacher.
-  return () => namePlate(g, { x: x - step / 2, y: top, w: step, h: tall }, x, foot + plateDrop(p.form, size, p.pose.sag), u.id === S.me ? tr('Toi') : u.nickname, p.mood, S.talking.has(u.id), S.muzzled.has(u.id), p.smooth, t, 1);
+  return () => namePlate(g, { x: x - step / 2, y: top, w: step, h: tall }, x, foot + plateDrop(p.form, size, p.pose.sag), u.id === S.me ? tr('Toi') : u.nickname, p.mood, S.talking.has(u.id), S.muzzled.has(u.id), p.smooth, t, 1, !!S.aside?.has(u.id));
 }
 const inOrder = (here) => [...here].sort((a, b) => (a.id === S.me) - (b.id === S.me) || a.nickname.localeCompare(b.nickname));
 

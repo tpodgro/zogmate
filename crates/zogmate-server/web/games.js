@@ -146,37 +146,51 @@ function onInked({ fresh, strokes }) {
 function noteGuess(line) { G.said.push(line); if (G.said.length > 200) G.said.shift(); renderGuesses(); }
 function onSaid(v) {
   if (!G.table) return;
-  if (v.Found) { gameNews('gamefound', v.Found.seat === G.table.me ? 'trouve_moi' : 'trouve'); noteGuess({ found: seatName(v.Found.seat) }); }
+  if (v.Found) { gameNews('gamefound', v.Found.seat === G.table.me ? 'trouve_moi' : 'trouve'); alertGame('gamefound', tr`${seatName(v.Found.seat)} a trouvé le mot`); noteGuess({ found: seatName(v.Found.seat) }); }
   else if (v.Near) { gameEffect('presque'); noteGuess({ near: v.Near.text }); }
   else if (v.Guess) { const seat = G.table.seats[v.Guess.seat]; if (seat) noteGuess({ name: seat.name, identity: seat.identity, text: v.Guess.text, secret: v.Guess.secret }); }
 }
+// Inutile quand la partie est sous les yeux.
+function alertGame(kind, text) { if (!G.shown) alertOf(kind, '', text, { go: openGames }); }
+const hostName = (t) => (t.seats.find((s) => s.identity === t.host) || { name: '' }).name;
 function onTable(table, felt = null) {
   const before = G.table, feltBefore = G.felt;
   G.felt = felt;
   G.table = table; G.at = performance.now();
   // Une nouvelle partie part d'une carte vide.
   if (table && before && stageOf(before) === 'Refuge' && stageOf(table) !== 'Refuge') forgetNight();
-  if (!table) { G.shown = false; G.words = null; G.nodes = null; renderGame(); return; }
+  if (!table) { dropAlerts((d) => d.alert.startsWith('game')); G.shown = false; G.words = null; G.nodes = null; renderGame(); return; }
   const seated = table.me !== null, now = stageOf(table), then = before ? stageOf(before) : '';
+  const game = GAME_NAMES[kindOf(table)];
+  let news = null;
   if (!before || before.id !== table.id) { G.said = []; sheet.clear(); forgetNight(); G.nodes = null; G.raise = { key: '', to: 0 }; G.hands = []; }
-  if (!before) { G.shown = seated; if (!seated) beep('gamenew'); }
+  if (!before) { G.shown = seated; if (!seated) { beep('gamenew'); news = ['gamenew', now === 'Waiting' ? tr`${hostName(table)} propose une partie : ${game}` : tr`Partie en cours : ${game}`]; } }
   if (seated && (!before || before.me === null || (then === 'Waiting' && now !== 'Waiting'))) { G.shown = true; if (phone() && !atHome()) setNav(true); }
   let call = ''; // ce qui m'appelle : une notification, ou le bruitage du jeu à sa place
   if (now === 'Draw') {
     const d = table.stage.Draw, old = then === 'Draw' ? before.stage.Draw : null;
     if (!old || old.phase !== d.phase || old.artist !== d.artist || old.round !== d.round) {
-      if (d.phase === 'Choosing') { sheet.clear(); if (table.me === d.artist) call = 'gamedraw'; }
+      if (d.phase === 'Choosing') { sheet.clear(); if (table.me === d.artist) { call = 'gamedraw'; news = ['gamedraw', tr`${game} : à toi de dessiner`]; } }
       if (d.phase === 'Reveal') noteGuess({ word: d.word });
     }
   } else if (now === 'Poker') {
     const p = table.stage.Poker, old = then === 'Poker' ? before.stage.Poker.turn : null;
     noteHand(then === 'Poker' ? before.stage.Poker : null, p);
-    if (p.turn !== null && p.turn === table.me && old !== p.turn) call = 'gameturn';
-  } else if (now === 'Refuge') call = refugeNews(table.stage.Refuge, then === 'Refuge' ? before.stage.Refuge : null, table.me);
-  else if (now === 'Over' && (then === 'Draw' || then === 'Poker')) call = 'gameover';
+    if (p.turn !== null && p.turn === table.me && old !== p.turn) { call = 'gameturn'; news = ['gameturn', tr`${game} : à toi de jouer`]; }
+  } else if (now === 'Refuge') {
+    const v = table.stage.Refuge;
+    call = refugeNews(table.stage.Refuge, then === 'Refuge' ? before.stage.Refuge : null, table.me);
+    if (call && (v.phase === 'Roles' || v.phase === 'Meeting')) news = ['gameturn', refugeState(v)];
+    if (call && v.phase === 'Over') news = ['gameover', tr`Partie terminée : ${game}`];
+  } else if (now === 'Over' && (then === 'Draw' || then === 'Poker')) { call = 'gameover'; news = ['gameover', tr`Partie terminée : ${game}`]; }
   let cues = before && before.id === table.id ? heardBetween(before, feltBefore, table, felt) : [];
   if (call && !(effectFor(call) && cues.length)) { gameCall(call); cues = cues.filter((c) => !CALLS.includes(c)); }
   gameEffect(...cues);
+  // Mon tour est passé, ou la partie a commencé : on ne l'annonce plus.
+  const turn = (now === 'Refuge' && seated && ['Roles', 'Meeting'].includes(table.stage.Refuge.phase)) || now === 'Poker' && table.stage.Poker.turn !== null && table.stage.Poker.turn === table.me;
+  const draw = now === 'Draw' && table.stage.Draw.phase === 'Choosing' && table.stage.Draw.artist === table.me;
+  dropAlerts(({ alert }) => (alert === 'gamenew' && (seated || now !== 'Waiting')) || (alert === 'gameturn' && !turn) || (alert === 'gamedraw' && !draw));
+  if (news) alertGame(...news);
   renderGame();
 }
 // La connexion s'arrête, ou reprend sur un serveur qui dira où on en est.

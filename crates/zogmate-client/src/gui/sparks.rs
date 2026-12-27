@@ -869,6 +869,9 @@ impl App {
             None => super::Toast {
                 text: String::new(),
                 go: None,
+                alert: None,
+                swipe: Default::default(),
+                out: None,
                 volume: false,
                 error: false,
                 gains: Vec::new(),

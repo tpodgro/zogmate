@@ -56,7 +56,8 @@ pub fn other_app_fullscreen() -> bool {
 fn is_shell(class: &str) -> bool {
     matches!(
         class,
-        "Progman"
+        "#32769"
+            | "Progman"
             | "WorkerW"
             | "Shell_TrayWnd"
             | "Windows.UI.Core.CoreWindow"
@@ -147,7 +148,7 @@ mod tests {
 
     #[test]
     fn the_desktop_is_not_a_game() {
-        assert!(is_shell("Progman") && is_shell("WorkerW"));
+        assert!(is_shell("Progman") && is_shell("WorkerW") && is_shell("#32769"));
         assert!(!is_shell("SDL_app") && !is_shell(""));
     }
 }

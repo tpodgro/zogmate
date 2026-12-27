@@ -110,7 +110,7 @@ const S = {
   silences: new Map(), wall: [], watching: 0, pingAt: 0, dragUser: 0, dragChannel: 0, bans: null,
   reactions: new Map(),
   // Écoute ouverte : canaux ouverts, et qui écoute quoi. Chuchotement : à qui.
-  openChannels: new Set(), listening: new Map(), whispersIn: new Map(), lastWhisper: 0, keys: new Map(),
+  openChannels: new Set(), listening: new Map(), whispersIn: new Map(), lastWhisper: 0, aside: new Set(), keys: new Map(),
   // Apparence de chacun (`null` : serveur d'avant la 0.19), icônes des rôles,
   // et ce que je bloque : identité -> { name, pokes, whispers }.
   looks: null, roleIcons: new Map(), look: Object.assign({ set: false, name: null, badge: null, mark: '' }, store.get('look', {})), blocked: store.get('blocked', {}),
@@ -362,16 +362,76 @@ function toast(text, opts = {}) {
   // Le même message deux fois de suite ne s'affiche qu'une fois.
   for (const old of [...$('toasts').children]) if (old.textContent === text) old.remove();
   const t = el('div', 'toast' + (opts.error ? ' error' : opts.go ? ' go' : ''));
-  if (opts.go) t.onclick = () => { t.remove(); goTo(opts.go); };
+  swipeAway(t);
+  if (opts.go) t.onclick = () => { t.remove(); opts.go(); };
   t.append(icon(opts.icon || (opts.error ? 'info' : 'check'), 17), el('span', '', text));
   if (opts.detail) t.title = opts.detail; // le message technique, pour qui en a besoin
   $('toasts').append(t);
   const gone = () => {
+    // Sous la souris ou le doigt, elle ne part pas toute seule.
+    if (t.matches(':hover') || t.classList.contains('held')) { setTimeout(gone, 1000); return; }
     const run = move(t, [{ opacity: 1 }, { opacity: 0, translate: '0 6px' }], NORMAL);
     if (run) run.onfinish = () => t.remove(); else t.remove();
   };
-  setTimeout(gone, opts.long ? 12000 : opts.error ? 8000 : 5000);
+  const leave = () => setTimeout(gone, opts.long ? 12000 : opts.error || opts.go ? 8000 : 5000);
+  // Une alerte attend qu'on revienne sur la page.
+  if (opts.wait && document.hidden) document.addEventListener('visibilitychange', leave, { once: true }); else leave();
+  return t;
 }
+// Glissée assez loin ou assez vite d'un côté, une bulle s'en va ; sinon elle revient.
+function swipeAway(t) {
+  let from = null, x = 0, last = 0, at = 0, speed = 0;
+  t.addEventListener('pointerdown', (e) => { if (e.button === 0) { from = last = e.clientX; at = e.timeStamp; x = speed = 0; } });
+  t.addEventListener('pointermove', (e) => {
+    if (from === null) return;
+    x = e.clientX - from;
+    if (!t.classList.contains('held')) {
+      if (Math.abs(x) < 6) return;
+      t.classList.add('held'); t.setPointerCapture(e.pointerId);
+    }
+    if (e.timeStamp > at) speed = (e.clientX - last) / (e.timeStamp - at);
+    last = e.clientX; at = e.timeStamp;
+    t.style.translate = x + 'px 0'; t.style.opacity = Math.max(0.2, 1 - Math.abs(x) / 400);
+  });
+  const drop = (e) => {
+    if (from === null) return;
+    from = null;
+    if (!t.classList.contains('held')) return;
+    const side = Math.sign(x), quick = e.timeStamp - at < 100 && Math.abs(speed) > 0.4;
+    const away = e.type === 'pointerup' && (quick ? Math.sign(speed) === side : Math.abs(x) > 90);
+    const run = move(t, [{ translate: x + 'px 0', opacity: t.style.opacity }, away ? { translate: side * innerWidth + 'px 0', opacity: 0 } : { translate: '0 0', opacity: 1 }], NORMAL);
+    t.style.translate = t.style.opacity = '';
+    if (away && run) run.onfinish = () => t.remove(); else if (away) t.remove();
+    // Le clic qui suit un glissement n'ouvre rien.
+    setTimeout(() => t.classList.remove('held'));
+  };
+  t.addEventListener('pointerup', drop); t.addEventListener('pointercancel', drop);
+  t.addEventListener('click', (e) => { if (t.classList.contains('held')) e.stopImmediatePropagation(); }, true);
+}
+// Alertes à l'écran : chaque évènement a sa bulle, qui mène à ce qu'elle annonce
+// (`alerts.rs` dans l'application). Faux : seulement si on l'a demandée.
+const ALERTS = {
+  join: ['person', true], leave: ['person', false], share: ['screen', true], shareend: ['screen', false], live: ['live', true],
+  friend: ['person', true], friendgone: ['person', false], online: ['person', false], offline: ['person', false], request: ['person', true], accepted: ['person', true],
+  message: ['forum', true], private: ['mail', true], mention: ['forum', true], poke: ['poke', true],
+  gamenew: ['gamepad', true], gameturn: ['gamepad', true], gamedraw: ['gamepad', true], gamefound: ['gamepad', false], gameover: ['gamepad', true],
+  micblocked: ['mic', true], micfreed: ['mic', true],
+}, MOST_ALERTS = 5;
+const alertChoice = (kind) => !!ALERTS[kind] && ((S.settings.alertChoices || {})[kind] ?? ALERTS[kind][1]);
+const alerting = (kind) => S.settings.alerts !== false && alertChoice(kind);
+const shownAlerts = () => [...$('toasts').children].filter((t) => t.dataset.alert);
+// `who` : une nouvelle alerte remplace celle du même évènement pour la même personne.
+function alertOf(kind, who, text, opts = {}) {
+  if (!alerting(kind)) return;
+  dropAlert(kind, who);
+  for (const old of shownAlerts().slice(0, 1 - MOST_ALERTS)) old.remove();
+  const t = toast(text, { icon: ALERTS[kind][0], wait: true, ...opts });
+  Object.assign(t.dataset, { alert: kind, who, tab: opts.tab || '', message: opts.message || '' });
+}
+function dropAlerts(stale) { for (const t of shownAlerts()) if (stale(t.dataset)) t.remove(); }
+const dropAlert = (kind, who) => dropAlerts((d) => d.alert === kind && d.who === String(who));
+// Une alerte qui mène à un message, tant qu'on ne l'a pas lu.
+const toMessage = (tab, id) => ({ tab, message: id, go: () => (id ? goTo(id) : selectTab(tab)) });
 
 let exit = null; // là où tout le son sort
 let audio = null; // AudioContext, créé au premier clic (exigence des navigateurs)
@@ -410,6 +470,7 @@ const SOUNDS = {
   gamefound: [['drop', 330, 990, 0, 110, 1], ['soft', 1318.5, 1318.5, 110, 240, 0.8]],
   gameover: [['buzz', 392, 392, 0, 110, 0.6], ['buzz', 392, 392, 130, 80, 0.6], ['buzz', 523.25, 523.25, 230, 160, 0.6], ['buzz', 659.25, 659.25, 400, 420, 0.6]],
   error: [['buzz', 155.56, 155.56, 0, 120, 0.9], ['buzz', 116.54, 116.54, 150, 220, 0.9]],
+  whisper: [['air', 4200, 2400, 0, 110, 1.2], ['bell', 1396.9, 1396.9, 80, 140, 0.8]],
   poke: [['wood', 311.13, 280, 0, 90, 1.5], ['wood', 311.13, 280, 120, 90, 1.5], ['wood', 311.13, 280, 240, 90, 1.5], ['buzz', 740, 1108.7, 380, 240, 0.8]],
 };
 // Partiels [rapport, force], montée en ms, vitesse d'extinction.
@@ -489,10 +550,11 @@ function renderSound(layers, rate) {
 }
 // Voix, son ou rien, pour chaque notification. Sans choix : comme avant qu'on
 // puisse choisir pour chacune (`Settings::notice` dans l'application).
-const UNSPOKEN = ['message', 'private', 'mention', 'poke', 'error'];
+// Une phrase ferait attendre qui me chuchote : là, c'est un son ou rien.
+const SOUND_ONLY = ['whisper'], UNSPOKEN = ['message', 'private', 'mention', 'poke', 'error', ...SOUND_ONLY];
 function noticeWay(kind) {
   const s = S.settings, way = (s.notices || {})[kind];
-  if (way) return way;
+  if (way) return way === 'voice' && SOUND_ONLY.includes(kind) ? 'sound' : way;
   if (s.soundPresence === false && (kind === 'join' || kind === 'leave')) return 'off';
   if (s.soundServer === false && (kind === 'online' || kind === 'offline')) return 'off';
   return s.soundVoice && !UNSPOKEN.includes(kind) ? 'voice' : 'sound';
@@ -505,7 +567,8 @@ const PRESENCE = ['join', 'leave', 'online', 'offline', 'friend', 'friendgone'];
 const deafQuiet = () => S.deafened && S.settings.quietDeaf !== false;
 const hushed = () => deafQuiet() || (!!share && share.live && S.settings.quietLive !== false);
 // Les arrivées et les départs s'entendent même pendant mon partage, sauf réglage contraire.
-const silent = (kind) => !MY_OWN.includes(kind) && (PRESENCE.includes(kind) && S.settings.presenceKept !== false ? deafQuiet() : hushed());
+// Un chuchotement s'entend même pendant mon partage : le son qui l'annonce aussi.
+const silent = (kind) => !MY_OWN.includes(kind) && (kind === 'whisper' || (PRESENCE.includes(kind) && S.settings.presenceKept !== false) ? deafQuiet() : hushed());
 // Quand un serveur redémarre, tout le monde y revient d'un coup : un son suffit.
 const PAUSES = { online: 4000, offline: 4000, join: 500, leave: 500, friend: 500, friendgone: 500 }, beeped = {};
 function tooSoon(kind) {
@@ -623,6 +686,7 @@ function leave(reason, sound = 'disconnect') {
   if (S.ws) { try { S.ws.close(); } catch { /* déjà fermé */ } }
   S.ws = null; S.canShare = false;
   stopShare(); stopMic(); missed = [];
+  dropAlerts(() => true);
   for (const id of [...peers.keys()]) dropPeer(id);
   closeViewer();
   closeMenu(); closeCard();
@@ -782,7 +846,7 @@ function onControl(m) {
   switch (kind) {
     case 'Session': S.token = v.token; S.identity = v.identity; renderServerIcon(); break;
     case 'Welcome':
-      S.reactions.clear(); S.openChannels.clear(); S.listening.clear(); S.lastWhisper = 0;
+      S.reactions.clear(); S.openChannels.clear(); S.listening.clear(); S.lastWhisper = 0; S.aside = new Set();
       onWelcome(v); renderVoiceStatus(); break;
     case 'Profiles':
       for (const p of v) { if (p.avatar || p.about) S.profiles.set(p.identity, p); else S.profiles.delete(p.identity); }
@@ -824,7 +888,7 @@ function onControl(m) {
       const first = !S.twitch, before = S.live;
       if (first) S.twitch = new Map();
       S.live = new Set(v);
-      if (!first) for (const c of S.clients.values()) if (c.id !== S.me && c.channel === myChannel() && onTwitch(c) && !before.has(twitchOf(c.identity))) { sys(here(), tr`${c.nickname} est en direct sur Twitch : clique sur « TWITCH » à côté de son nom pour regarder`); beep('live'); }
+      if (!first) for (const c of S.clients.values()) if (c.id !== S.me && c.channel === myChannel() && onTwitch(c) && !before.has(twitchOf(c.identity))) { sys(here(), tr`${c.nickname} est en direct sur Twitch : clique sur « TWITCH » à côté de son nom pour regarder`); beep('live'); alertOf('live', c.id, tr`${c.nickname} est en direct sur Twitch`, { go: () => { const u = S.clients.get(c.id); if (u) watchTwitch(u); } }); }
       twitchChanged(); break;
     }
     case 'CustomRoles': S.customRoles = v; renderAll(); break;
@@ -834,7 +898,11 @@ function onControl(m) {
     case 'Muzzled': {
       const before = S.muzzled.has(S.me);
       S.muzzled = new Set(v);
-      if (before !== S.muzzled.has(S.me)) beep(before ? 'micfreed' : 'micblocked');
+      if (before !== S.muzzled.has(S.me)) {
+        beep(before ? 'micfreed' : 'micblocked');
+        dropAlert(before ? 'micblocked' : 'micfreed', '');
+        alertOf(before ? 'micfreed' : 'micblocked', '', before ? tr('Un modérateur a débloqué ton micro.') : tr('Un modérateur a bloqué ton micro.'));
+      }
       renderTree(); renderVoiceStatus(); break;
     }
     case 'Staff': S.staff = v; deskNews('staff'); break;
@@ -875,10 +943,10 @@ function onControl(m) {
     case 'ClientJoined': {
       arrived(v.id);
       presenceBeep(v, true);
-      if (S.friends[v.identity]) {
-        toast(tr`${v.nickname} vient de se connecter.`);
-        noteFriend(v);
-      }
+      if (S.friends[v.identity] && alerting('friend')) alertOf('friend', v.id, tr`${v.nickname} vient de se connecter.`);
+      else if (v.channel === myChannel()) alertOf('join', v.id, tr`${v.nickname} a rejoint le canal`);
+      else alertOf('online', v.id, tr`${v.nickname} a rejoint le serveur`);
+      if (S.friends[v.identity]) noteFriend(v);
       // Il revient : sa conversation privée reprend sous son nouvel identifiant.
       const old = S.dms.find((k) => S.dmMeta.get(k)?.identity === v.identity && k !== 'd' + v.id && !S.clients.has(+k.slice(1)));
       const key = 'd' + v.id;
@@ -900,6 +968,11 @@ function onControl(m) {
       if (c) {
         departed(c);
         if (v.id !== S.me) presenceBeep(c, false);
+        dropAlert('share', v.id);
+        if (v.id === S.me) { /* c'est moi qui pars */ }
+        else if (S.friends[c.identity] && alerting('friendgone')) alertOf('friendgone', v.id, tr`${c.nickname} s'est déconnecté`);
+        else if (c.channel === myChannel()) alertOf('leave', v.id, tr`${c.nickname} a quitté le canal`);
+        else alertOf('offline', v.id, tr`${c.nickname} a quitté le serveur`);
         if (c.channel === myChannel() && v.id !== S.me) { sys(here(), tr`${c.nickname} est parti (${td(v.reason)})`); }
         if (S.dms.includes('d' + v.id)) sys('d' + v.id, tr`${c.nickname} s'est déconnecté`);
       }
@@ -930,8 +1003,8 @@ function onControl(m) {
         movedAt = Date.now();
         if (phone()) showTree(false);
         beep('moved');
-      } else if (v.channel === mine) { beep('join'); sys(here(), tr`${c.nickname} a rejoint le canal`); }
-      else if (old === mine) { beep('leave'); sys(here(), tr`${c.nickname} a quitté le canal`); }
+      } else if (v.channel === mine) { beep('join'); const text = tr`${c.nickname} a rejoint le canal`; alertOf('join', c.id, text); sys(here(), text); }
+      else if (old === mine) { beep('leave'); const text = tr`${c.nickname} a quitté le canal`; alertOf('leave', c.id, text); sys(here(), text); }
       if (S.wall.includes(v.id) && !mayWatch(v.channel)) unwatch(v.id);
       renderAll(); if (v.id === S.me) renderChat(); break;
     }
@@ -959,11 +1032,13 @@ function onControl(m) {
       }
       if (v.id === S.me && share && share.live && old && old.sharing && !v.sharing) { stopShare(); beep('shareend'); toast(tr('Ton partage d\'écran a été arrêté par le serveur.'), { error: true }); }
       if (old && old.sharing && !v.sharing) {
-        if (v.channel === myChannel() && v.id !== S.me) beep('shareend');
+        dropAlert('share', v.id);
+        if (v.channel === myChannel() && v.id !== S.me) { beep('shareend'); alertOf('shareend', v.id, tr`${v.nickname} ne partage plus son écran`); }
         unwatch(v.id);
       }
       if (old && !old.sharing && v.sharing && v.channel === myChannel() && v.id !== S.me) {
         beep('share');
+        alertOf('share', v.id, tr`${v.nickname} partage son écran`, { go: () => { const u = S.clients.get(v.id); if (u && u.sharing && mayWatch(u.channel)) watch(u.id); } });
         sys(here(), tr`${v.nickname} partage son écran : clique sur « ÉCRAN » à côté de son nom pour regarder`);
       }
       renderAll(); break;
@@ -1066,7 +1141,7 @@ function onControl(m) {
     }
     case 'Mentioned':
       S.activity.add(v.channel); renderTree();
-      noticeMention(v.from_name, `« ${channelName(v.channel)} »`, v.id);
+      noticeMention(v.from_name, `« ${channelName(v.channel)} »`, 'c' + v.channel, v.id);
       if (!isQuiet(myChannel())) beep('mention');
       break;
     case 'Cards':
@@ -1086,7 +1161,7 @@ function onControl(m) {
       if (S.protocol < 32) lobby.poke(S.me); // Un serveur plus ancien n'envoie pas `Poked`.
       if (v.voice && v.message && S.settings.pokeSpeech !== false && S.settings.sounds && !hushed()) setTimeout(() => speakPoke(v.message, v.voice), { voice: 1600, sound: 900, off: 0 }[noticeWay('poke')]);
       const text = tr`${c.nickname} t'a poké` + (v.message ? ` : ${v.message}` : ' !');
-      toast(text, { long: true, icon: 'poke' });
+      alertOf('poke', c.id, text, { long: true });
       sys(here(), text);
       if (!still()) { document.body.classList.remove('wizz'); void document.body.offsetWidth; document.body.classList.add('wizz'); }
       if (document.hidden) document.title = tr`${c.nickname} t'a poké`;
@@ -1105,7 +1180,7 @@ function onControl(m) {
       if (S.friendRequests.includes(c.id)) break;
       S.friendRequests.push(c.id);
       beep('request');
-      toast(tr`${c.nickname}#${tagOf(c.identity)} veut t'ajouter en ami : réponds dans l'onglet « Amis ».`);
+      alertOf('request', c.id, tr`${c.nickname}#${tagOf(c.identity)} veut t'ajouter en ami : réponds dans l'onglet « Amis ».`);
       renderPeople();
       break;
     }
@@ -1113,7 +1188,7 @@ function onControl(m) {
       const c = S.clients.get(v.from);
       // On ignore les réponses à des demandes qu'on n'a pas envoyées.
       if (!c || !S.sentRequests.delete(v.from)) break;
-      if (v.accept) { beep('accepted'); noteFriend(c, true); toast(tr`${c.nickname} a accepté ta demande d'ami.`); }
+      if (v.accept) { beep('accepted'); noteFriend(c, true); alertOf('accepted', c.id, tr`${c.nickname} a accepté ta demande d'ami.`); }
       else toast(tr`${c.nickname} a refusé ta demande d'ami.`);
       renderAll();
       break;
@@ -1187,6 +1262,7 @@ function onWelcome(v) {
   S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.hidden = null; S.afk = { minutes: 0, channel: null }; S.idleKick = null;
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
   closeCard(); dropGames();
+  dropAlerts(() => true); // chacun a un nouvel identifiant
   S.friendRequests = []; S.sentRequests = new Set(); S.talking = new Set(); S.bans = null;
   if (resumed) {
     // Les onglets ouverts reprennent, avec le mot de passe déjà donné.
@@ -1378,7 +1454,7 @@ function renderTree() {
 function userRow(u, c, current) {
   const isMe = u.id === S.me;
   const movable = isMe || canMove(u);
-  const line = el('div', 'user' + (isMe ? ' me' : ''));
+  const line = el('div', 'user' + (isMe ? ' me' : '') + (S.aside.has(u.id) ? ' aside' : ''));
   const av = avatar(u.nickname, 26, u.identity, u);
   av.id = 'av-' + u.id;
   line.append(av, el('span', 'name grow clip', u.nickname));
@@ -1401,7 +1477,7 @@ function userRow(u, c, current) {
   if (u.role !== 'Admin' && isBoss(c.id, u.identity)) state.append(icon('key', 15, 'gold', tr('Administrateur de ce canal')));
   const badge = roleIcon(keyOf(u), 16); if (badge) state.append(badge);
   if (S.asleep.has(u.id) && !S.talking.has(u.id)) state.append(icon('moon', 16, 'muted', tr('Endormi : inactif depuis plus de 5 minutes')));
-  if (isWhispering(u.id)) state.append(icon('whisper', 16, 'accent', tr('Chuchote en ce moment')));
+  if (isWhispering(u.id) || (isMe && iWhisper())) state.append(icon('whisper', 16, 'accent', tr('Chuchote en ce moment')));
   if (S.muzzled.has(u.id)) state.append(icon('micOff', 16, 'gold', tr("Rendu muet par un modérateur : personne ne l'entend")));
   else if (u.muted) state.append(icon('micOff', 16, 'red', tr('Micro coupé')));
   if (u.deafened) state.append(icon('headsetOff', 16, 'red', tr("Son coupé : n'entend personne")));
@@ -2582,11 +2658,13 @@ function onChat(msg, live) {
   if (key === S.tab) seeMessages();
   // Tagué : un son à part, même si le message est sous les yeux.
   if (!mine && mentionsMe(msg.text)) {
-    if (away && key[0] !== 'd') noticeMention(msg.from_name, key === 's' ? tr('Global') : `« ${channelName(+key.slice(1))} »`, msg.id);
+    if (away && key[0] !== 'd') noticeMention(msg.from_name, key === 's' ? tr('Global') : `« ${channelName(+key.slice(1))} »`, key, msg.id);
+    else if (away) alertMessage(key, msg);
     if (key === here() || !isQuiet(myChannel())) beep('mention');
     renderTabs();
     return;
   }
+  if (!mine && away) alertMessage(key, msg);
   // Un son seulement si on regarde ailleurs (ou pour un message privé).
   // Un canal lu sans y être reste silencieux.
   if (!mine && (key[0] !== 'c' || key === here()) && (away || document.hidden || key[0] === 'd')) beep(key[0] === 'd' ? 'private' : 'message');
@@ -2979,6 +3057,7 @@ function lookingAtEnd() {
 }
 function seeMessages() {
   if (!chatVisible()) return;
+  dropAlerts((d) => d.tab === S.tab);
   const box = $('messages'), view = box.getBoundingClientRect();
   if (S.fresh.size) for (const row of box.querySelectorAll('.msg.fresh:not(.seen)')) {
     const r = row.getBoundingClientRect();
@@ -3408,7 +3487,16 @@ function tagged(parent, text) {
   }
   parent.append(text.slice(last));
 }
-const noticeMention = (who, place, id) => toast(tr`${who} t'a tagué dans ${place}`, { go: id, icon: 'forum', long: true });
+const noticeMention = (who, place, key, id) => alertOf('mention', id, tr`${who} t'a tagué dans ${place}`, { ...toMessage(key, id), long: true });
+// Pendant que je partage mon écran, l'alerte ne montre pas ce qu'on m'écrit en privé.
+function alertMessage(key, msg) {
+  const said = veiled(msg.id) ? tr('Contenu sensible') : plainText(msg.text).split(/\s+/).filter(Boolean).join(' ') || (msg.file ? msg.file.name : '');
+  const short = [...said].slice(0, 120).join(''), who = msg.from_name;
+  if (key[0] !== 'd') {
+    const place = key === 's' ? tr('Global') : `« ${channelName(+key.slice(1))} »`;
+    alertOf('message', key, tr`${who} dans ${place} : ${short}`, toMessage(key, msg.id));
+  } else alertOf('private', key, share && share.live ? tr`${who} t'a écrit en privé` : tr`${who} t'a écrit en privé : ${short}`, toMessage(key, msg.id));
+}
 
 // Le texte modifié et sa sélection : mêmes règles que `style_bar.rs` de l'application.
 function restyle(text, a, b, act) {
@@ -3786,6 +3874,7 @@ function sendChat(target, text, file, marks = S.next) {
 function dropMessage(id) {
   S.reactions.delete(id); S.marks.delete(id); S.edited.delete(id); S.cards.delete(id); S.picks.delete(id);
   keep.remove(id);
+  dropAlerts((d) => d.message === String(id));
   if (S.links.has(id)) S.links.set(id, null);
   S.find.results = S.find.results.filter((m) => m.id !== id);
   if (!$('modal').hidden) renderFound();
@@ -4736,6 +4825,26 @@ function whisperKeyDialog(u) {
   });
 }
 const isWhispering = (id) => (S.whispersIn.get(id) || 0) > Date.now() - 600;
+const iWhisper = () => talking && whispering && whisper.held > 0;
+// Ceux qui se chuchotent, moi compris : leurs pseudos passent à l'orange.
+function markAside() {
+  const now = new Set([...S.whispersIn.keys()].filter(isWhispering));
+  if (iWhisper()) now.add(whisper.held);
+  if (now.size) now.add(S.me);
+  if (now.size === S.aside.size && [...now].every((id) => S.aside.has(id))) return;
+  S.aside = now;
+  renderTree();
+}
+// Le son qui annonce un chuchotement passe avant la voix, qui l'attend. Pas à
+// chaque phrase d'une même conversation (`WHISPER_PAUSE` dans l'application).
+const WHISPER_PAUSE = 5000, WHISPER_HOLD = 0.22;
+function announceWhisper(p) {
+  const last = p.whispered ?? -1e9;
+  p.whispered = performance.now();
+  if (p.whispered - last <= WHISPER_PAUSE || !S.settings.sounds || noticeWay('whisper') === 'off') return;
+  beep('whisper');
+  p.play.port.postMessage({ hold: Math.round(WHISPER_HOLD * audio.sampleRate) });
+}
 function renderVoiceStatus() {
   const box = $('voice-status');
   if (!box) return;
@@ -4804,6 +4913,7 @@ function onVoice(data) {
   LOG.heard++;
   if (p.seq >= 0 && gap < 100) LOG.lost += gap;
   p.seq = flags & FLAG_END ? -1 : number;
+  if ((flags & FLAG_WHISPER) && !(flags & FLAG_END)) announceWhisper(p);
   if (opus.length) {
     try {
       p.dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: p.ts, duration: 20000, data: opus }));
@@ -4816,11 +4926,10 @@ function onVoice(data) {
   setTalking(sender, !(flags & FLAG_END));
   if (flags & FLAG_WHISPER) {
     clipWhisper(sender);
-    const was = isWhispering(sender);
     if (flags & FLAG_END) S.whispersIn.delete(sender); else { S.whispersIn.set(sender, Date.now()); S.lastWhisper = sender; }
-    if (was !== isWhispering(sender)) renderTree();
+    markAside();
     clearTimeout(p.wtimer);
-    p.wtimer = setTimeout(() => { S.whispersIn.delete(sender); renderTree(); }, 700);
+    p.wtimer = setTimeout(() => { S.whispersIn.delete(sender); markAside(); }, 700);
   }
   clearTimeout(p.timer);
   p.timer = setTimeout(() => setTalking(sender, false), 400);
@@ -5136,7 +5245,7 @@ function onMicFrame(frame, rms) {
     const end = cut ? fade : frame.length - 360;
     for (let i = 0; i < frame.length - end + fade; i++) frame[end - fade + i] *= Math.max(0, 1 - i / fade);
   }
-  if (want !== talking) { talking = want; setTalking(S.me, want); duck(); }
+  if (want !== talking) { talking = want; setTalking(S.me, want); markAside(); duck(); }
   for (const data of lead) { flagQueue.push(aim); encode(data); }
   flagQueue.push((want ? 0 : FLAG_END) | aim);
   encode(frame);
@@ -5406,7 +5515,7 @@ addEventListener('blur', () => setPtt(false));
 // de ses touches l'arrête, sans jamais passer à celui d'une autre personne.
 const keysDown = new Map();
 let hushKey = '';
-const setHeld = (id) => { if (whisper.held !== id) { whisper.held = id; if (id) askWhisper(id); renderVoiceStatus(); } };
+const setHeld = (id) => { if (whisper.held !== id) { whisper.held = id; if (id) askWhisper(id); renderVoiceStatus(); markAside(); } };
 const heldKeys = (combo) => { const names = [...keysDown.values()]; return comboParts(combo).every((k) => names.includes(k)); };
 function letGo() { if (hushKey && !heldKeys(hushKey)) { hushKey = ''; setHeld(0); } }
 addEventListener('keydown', (e) => {

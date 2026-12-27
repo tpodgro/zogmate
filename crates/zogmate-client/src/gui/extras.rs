@@ -1,6 +1,7 @@
 //! Compléments de l'interface : amis à gauche, pokes, collage, émojis, GIF,
 //! aperçu du partage d'écran, réglages du serveur, barre de titre.
 
+use super::alerts::Alert;
 use super::emoji;
 use super::form::Btn;
 use super::i18n::tr;
@@ -284,11 +285,21 @@ impl App {
             };
             v.info(text);
         }
-        self.extras.poke = Some(PokeBanner {
-            from,
-            message,
-            at: Instant::now(),
-        });
+        if self.settings.alert(Sound::Poke) {
+            // Hors de la fenêtre, la carte ne se verrait pas.
+            if self.alerts_go_out() {
+                let text = match message.is_empty() {
+                    true => tf!("{} t'a poké", from),
+                    false => tf!("{} t'a poké : {}", from, message),
+                };
+                self.alert(Alert::new(Sound::Poke, 0u64, text));
+            }
+            self.extras.poke = Some(PokeBanner {
+                from,
+                message,
+                at: Instant::now(),
+            });
+        }
         ctx.request_repaint();
     }
 

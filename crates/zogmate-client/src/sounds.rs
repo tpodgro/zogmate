@@ -65,6 +65,8 @@ pub enum Sound {
     /// Un modérateur me rend muet, ou me rend la parole.
     MicBlocked,
     MicFreed,
+    /// Quelqu'un va me chuchoter : juste avant sa voix.
+    Whisper,
     /// Quelqu'un me poke : volontairement insistant.
     Poke,
     /// Appel direct entrant (répété tant que ça sonne).
@@ -115,6 +117,12 @@ impl Sound {
         matches!(self, Join | Leave | Online | Offline | Friend | FriendGone)
     }
 
+    /// La voix sait-elle le dire ? Une phrase ferait attendre qui me chuchote :
+    /// là, c'est un son ou rien.
+    pub fn is_spoken(self) -> bool {
+        self != Sound::Whisper
+    }
+
     /// Temps minimal avant de rejouer ce son. Quand un serveur redémarre, tout
     /// le monde y revient d'un coup : un seul son pour la rafale.
     pub fn pause(self) -> Duration {
@@ -125,7 +133,7 @@ impl Sound {
         })
     }
 
-    pub const ALL: [Sound; 36] = [
+    pub const ALL: [Sound; 37] = [
         Sound::Connected,
         Sound::Disconnected,
         Sound::Join,
@@ -152,6 +160,7 @@ impl Sound {
         Sound::Kicked,
         Sound::MicBlocked,
         Sound::MicFreed,
+        Sound::Whisper,
         Sound::Poke,
         Sound::Ring,
         Sound::CallEnd,
@@ -314,6 +323,11 @@ impl Sound {
                 Layer(Bell, 587.33, 587.33, 240, 200, 0.7),
                 Layer(Bell, 440.0, 440.0, 460, 440, 0.8),
             ],
+            // « Psst » : un souffle bref, puis une note. Court, car la voix l'attend.
+            Sound::Whisper => &[
+                Layer(Air, 4200.0, 2400.0, 0, 110, 1.2),
+                Layer(Bell, 1396.9, 1396.9, 80, 140, 0.8),
+            ],
             // Trois coups francs à la porte, puis un appel : on ne peut pas le rater.
             Sound::Poke => &[
                 Layer(Wood, 311.13, 280.0, 0, 90, 1.5),
@@ -367,7 +381,8 @@ impl Sound {
     }
 
     /// Place de la phrase que dit la voix à la place du son, quand on l'a
-    /// choisie (même ordre que `PHRASES` dans `tools/gen-voix.py`).
+    /// choisie (même ordre que `PHRASES` dans `tools/gen-voix.py`). Ce qui ne se
+    /// dit pas ([`Sound::is_spoken`]) vient après.
     pub fn phrase(self) -> usize {
         match self {
             Sound::Connected => 0,
@@ -406,6 +421,7 @@ impl Sound {
             Sound::Ring => 33,
             Sound::Live => 34,
             Sound::Error => 35,
+            Sound::Whisper => 36,
         }
     }
 
@@ -438,6 +454,7 @@ impl Sound {
             Sound::Kicked => "kicked",
             Sound::MicBlocked => "micblocked",
             Sound::MicFreed => "micfreed",
+            Sound::Whisper => "whisper",
             Sound::Poke => "poke",
             Sound::Ring => "ring",
             Sound::CallEnd => "callend",

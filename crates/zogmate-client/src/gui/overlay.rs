@@ -36,6 +36,8 @@ const WHITE: Color32 = Color32::WHITE;
 const SILENT: Color32 = Color32::from_rgb(0xc9, 0xce, 0xd6);
 /// Qui parle : la couleur de la marque, partout pareille.
 const TALK: Color32 = theme::ORANGE;
+/// Pseudos d'un chuchotement : le même orange, plus clair, lisible en petit.
+const ASIDE: Color32 = Color32::from_rgb(0xff, 0x8a, 0x5c);
 const RED: Color32 = Color32::from_rgb(0xff, 0x82, 0x99);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -620,7 +622,11 @@ fn paint(
             portrait(egui::pos2(x + 12.0 * k, middle), radius, p);
         }
         x += lead;
-        let ink = if p.talking { WHITE } else { SILENT };
+        let ink = match (&p.whisper, p.talking) {
+            (Some(_), _) => ASIDE,
+            (_, true) => WHITE,
+            _ => SILENT,
+        };
         let size = laid.galley.size();
         shadowed(ui, egui::pos2(x, middle - size.y / 2.0), laid, ink, k);
         x += size.x;
@@ -634,7 +640,7 @@ fn paint(
             mark(x, icons::WHISPER, TALK);
             x += icon + 5.0 * k;
             let size = note.galley.size();
-            shadowed(ui, egui::pos2(x, middle - size.y / 2.0), note, WHITE, k);
+            shadowed(ui, egui::pos2(x, middle - size.y / 2.0), note, ASIDE, k);
             x += size.x;
         }
         for i in states(p) {

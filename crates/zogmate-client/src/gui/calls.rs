@@ -10,6 +10,7 @@
 //! bout en bout (TLS 1.3, identités vérifiées des deux côtés).
 
 use super::App;
+use super::alerts::Alert;
 use super::i18n::tr;
 use super::icons;
 use super::theme::{self, bold, pal};
@@ -108,6 +109,11 @@ pub struct FriendAsk {
 const DELIVERY_PAUSE: Duration = Duration::from_secs(90);
 
 impl Calls {
+    /// Quelqu'un m'appelle en ce moment.
+    pub fn ringing(&self) -> bool {
+        self.incoming.is_some()
+    }
+
     fn state(&self) -> LoungeState {
         self.state.lock().map(|s| s.clone()).unwrap_or_default()
     }
@@ -358,7 +364,8 @@ impl App {
                 let name = inc.name.clone();
                 self.calls.incoming = None;
                 self.controls.play(Sound::Missed);
-                self.toast(tf!("Appel manqué de {}.", name), false);
+                let text = tf!("Appel manqué de {}.", name);
+                self.alert(Alert::new(Sound::Missed, 0u64, text));
             }
             ctx.request_repaint_after(Duration::from_millis(300));
         }
@@ -422,11 +429,17 @@ impl App {
             let already = self.view.as_ref().is_some_and(|v| v.address == ring.ticket);
             match friend {
                 Some(friend) if ring.ticket.starts_with("appel:") && !already => {
+                    let name = friend.name.clone();
+                    let text = tf!("{} t'appelle", name);
                     self.calls.incoming = Some(Incoming {
-                        name: friend.name.clone(),
+                        name,
                         ticket: ring.ticket,
                         at: Instant::now(),
                     });
+                    // Dans la fenêtre, la carte de l'appel suffit.
+                    if self.alerts_go_out() {
+                        self.alert(Alert::new(Sound::Ring, 0u64, text));
+                    }
                 }
                 _ => self.calls.quiet(),
             }
@@ -473,7 +486,8 @@ impl App {
             return;
         }
         self.controls.play(Sound::Request);
-        self.toast(tf!("{} veut t'ajouter en ami.", name), false);
+        let text = tf!("{} veut t'ajouter en ami.", name);
+        self.alert(Alert::new(Sound::Request, 0u64, text));
         self.calls.asks.push(FriendAsk {
             identity,
             name,

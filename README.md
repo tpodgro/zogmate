@@ -123,7 +123,9 @@ complémentaires* puis *Exécuter quand même*.
 - **Chuchoter** : une à trois touches ensemble par personne, pour autant de personnes
   que tu veux (clic droit, « Touche pour chuchoter… », ou Réglages, « Raccourcis »).
   Tant que tu les tiens, seule cette personne t'entend, même dans un autre canal. Une
-  autre touche répond à la dernière personne qui t'a chuchoté.
+  autre touche répond à la dernière personne qui t'a chuchoté. Pendant ce temps, vos
+  deux pseudos passent à l'orange. Un son annonce un chuchotement juste avant la voix,
+  même en jeu ; il se coupe dans Réglages, « Sons et alertes ».
 - **Écoute ouverte** : un canal marqué « Écoute ouverte » s'écoute depuis un
   autre canal, sans le rejoindre ni y être entendu (pratique pendant un stream).
 - **Reconnexion** : si le serveur redémarre ou si la connexion tombe,
@@ -356,13 +358,18 @@ complémentaires* puis *Exécuter quand même*.
   partages ton écran, ou quand une autre application est en plein écran (Windows).
   Les arrivées et les départs s'entendent quand même en jeu et pendant un partage,
   comme ce qui t'arrive à toi (micro bloqué, connexion perdue). Tout se règle dans
-  Réglages, « Sons ».
+  Réglages, « Sons et alertes ».
 - **Savoir qui vient et qui part** : un son, ou une voix, quand quelqu'un rejoint
   ou quitte ton canal, et un autre quand un ami ou une autre personne se connecte
   au serveur ou s'en va.
 - **Une voix, un son ou rien** : pour chaque notification (arrivées, messages, pokes,
-  appels, jeux, micro, connexion), dans Réglages, « Sons ». Un bouton fait écouter
-  chacune.
+  appels, jeux, micro, connexion), dans Réglages, « Sons et alertes ». Un bouton fait
+  écouter chacune.
+- **Alertes à l'écran** : une bulle pour chaque évènement (message privé, mention,
+  poke, ami, partage d'écran, nouvelle partie, ton tour de jouer). Un clic mène à ce
+  qu'elle annonce, et chacune se coupe au même endroit. Quand Zogmate est réduit ou en
+  arrière-plan, elles s'affichent dans un coin de l'écran. Pour en enlever une, fais-la
+  glisser hors de l'écran ; les autres attendent ton retour.
 - **Mises à jour automatiques** : au lancement, Zogmate installe la nouvelle
   version s'il y en a une, puis se relance (version installée sous Windows, réglage
   désactivable). S'il est déjà ouvert, il prévient, laisse quelques secondes pour

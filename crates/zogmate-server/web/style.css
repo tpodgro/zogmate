@@ -197,6 +197,7 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
 .user:hover { background: color-mix(in srgb, var(--panel), var(--raised) 60%); }
 #app.moving .chan:hover, #app.moving .user:hover { background: none; }
 .user.me .name { font-weight: 600; color: var(--strong); }
+.user.aside { background: color-mix(in srgb, var(--panel), var(--accent) 20%); } .user.aside .name { font-weight: 600; color: var(--accent-text); }
 .user[draggable=true] { cursor: grab; }
 .user.dragging, .person.dragging { opacity: .4; }
 .chan, .user, .person { transition: background .12s, color .12s; }
@@ -221,7 +222,7 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
 #voice-status { padding: 6px 10px; background: color-mix(in srgb, var(--accent) 12%, var(--rail)); display: flex; flex-direction: column; gap: 4px; }
 #voice-status[hidden] { display: none; }
 .vs-line { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); min-width: 0; }
-.vs-line.on { color: var(--strong); font-weight: 600; }
+.vs-line.on { color: var(--accent-text); font-size: 14px; font-weight: 600; }
 .vs-line button { background: transparent; border: 0; color: var(--dim); cursor: pointer; padding: 2px 6px; border-radius: 6px; }
 .vs-line button:hover { background: var(--hover); color: var(--text); }
 .user.listener { color: var(--dim); height: 26px; font-size: 13px; }
@@ -492,7 +493,7 @@ html.phone .clip-stage { height: clamp(140px, 30vh, 320px); } html.phone .clip-r
 .swatch i { width: 28px; height: 28px; border-radius: 50%; background: linear-gradient(90deg, var(--rail) 50%, var(--accent) 50%); flex: none; } .swatch[data-theme=systeme] i { background: linear-gradient(90deg, #141518 50%, #f4f4f6 50%); }
 .ban { display: flex; gap: 10px; align-items: center; background: var(--raised); border-radius: 8px; padding: 8px 10px; }
 
-#toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 10px; z-index: 46; align-items: flex-end; }
+#toasts { position: fixed; right: 16px; bottom: 76px; display: flex; flex-direction: column; gap: 10px; z-index: 46; align-items: flex-end; }
 .toast { display: flex; gap: 12px; align-items: flex-start; background: var(--float); border-radius: 16px; box-shadow: var(--shadow); color: var(--strong); padding: 12px 16px; max-width: 360px; font-size: 14.5px; line-height: 1.35; animation: rise .22s cubic-bezier(.3, 1.5, .5, 1); }
 .toast .ic { flex: none; margin-top: 1px; color: var(--green-text); } .toast.error .ic { color: var(--red); }
 .toast.error { background: color-mix(in srgb, var(--panel), var(--red) 22%); border-color: color-mix(in srgb, var(--panel), var(--red) 60%); }
@@ -576,6 +577,7 @@ body[data-theme="clair"] { --i0: #c62828; --i1: #b85c00; --i2: #8a6d00; --i3: #1
 .mentions button { display: flex; align-items: center; gap: 9px; padding: 4px 7px; border: 0; border-radius: 8px; background: none; color: var(--strong); text-align: left; cursor: pointer; }
 .mentions button .small { flex: none; max-width: 92px; }
 .mentions button.sel { background: var(--hover); }
+.toast { touch-action: pan-y; user-select: none; }
 .toast.go { cursor: pointer; }
 .toast.go .ic { color: var(--accent-text); }
 .msg:hover .tools { display: flex; z-index: 2; }

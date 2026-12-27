@@ -115,16 +115,18 @@ class ZogPlay extends AudioWorkletProcessor {
     this.calm = 0;
     this.skip = false;
     this.closed = false;
+    this.wait = this.extra = 0; // la voix attend la fin d'un son, et l'avance que ça donne
     this.port.onmessage = (e) => {
       if (e.data === 'end') { this.ended = true; return; }
       if (e.data === 'close') { this.closed = true; return; }
       if (typeof e.data === 'boolean') { this.even = e.data; return; }
+      if (e.data.hold) { this.wait = this.extra = e.data.hold; return; }
       this.ended = false;
       if (this.leveler) this.leveler.process(e.data, this.even);
       this.queue.push(e.data);
       this.held += e.data.length / this.sides;
       // Trop de retard accumulé : on saute ce qui dépasse, sous un fondu.
-      if (this.held > this.lead + 14400) this.skip = true;
+      if (this.held > this.lead + this.extra + 14400) this.skip = true;
     };
   }
   next() {
@@ -138,8 +140,10 @@ class ZogPlay extends AudioWorkletProcessor {
     const out = outputs[0];
     const put = (i) => { for (let c = 0; c < out.length; c++) out[c][i] = this.last[c] * this.gain; };
     for (let i = 0; i < out[0].length; i++) {
-      if (!this.playing && this.held && (this.held >= this.lead || this.ended)) this.playing = true;
-      if (this.playing && this.held && !this.skip) {
+      const waits = this.wait > 0;
+      if (waits) this.wait--;
+      if (!this.playing && !waits && this.held && (this.held >= this.lead || this.ended)) this.playing = true;
+      if (this.playing && this.held && !this.skip && !waits) {
         // Fin de la prise de parole : on baisse avant le dernier échantillon.
         const step = this.ended && this.held <= FADE ? -1 : 1;
         this.gain = Math.max(0, Math.min(1, this.gain + step / FADE));
@@ -158,7 +162,8 @@ class ZogPlay extends AudioWorkletProcessor {
             this.skip = false;
           } else {
             this.playing = false;
-            if (!this.ended) this.lead = Math.min(LEAD_MAX, this.lead + 960);
+            if (!waits) this.extra = 0;
+            if (!this.ended && !waits) this.lead = Math.min(LEAD_MAX, this.lead + 960);
           }
           this.calm = 0;
           this.last.fill(0);
