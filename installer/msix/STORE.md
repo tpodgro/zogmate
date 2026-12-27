@@ -68,7 +68,7 @@ honnêtement :
 - le contenu échangé n'est pas modéré par l'éditeur (chaque serveur a ses
   propres modérateurs) ;
 - pas d'achats, pas de publicité, pas de partage de position ;
-- **jeu d'argent simulé : oui**. Le canal propose un poker (Texas hold'em), gratuit
+- **jeu d'argent simulé : oui**. Le canal propose un poker (Texas hold'em, en tournoi ou en cashgame), gratuit
   ou en misant des Sparks. Les Sparks se gagnent en utilisant l'application : ils ne
   s'achètent pas, ne se revendent pas et ne s'échangent contre aucun argent ni lot ;
 - jeu d'argent réel, mises en argent réel ou en cryptomonnaie : **non**.

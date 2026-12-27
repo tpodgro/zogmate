@@ -205,9 +205,13 @@ complémentaires* puis *Exécuter quand même*.
   canal est prévenu quand l'évènement commence.
 - **Jeux** : le bouton manette, en haut du canal, propose une partie. Qui la propose
   la gère. **Gribouille** : chacun dessine un mot à son tour, les autres le devinent
-  (12 joueurs, mots en français ou en anglais, et les tiens). **Poker** : du Texas
-  hold'em jusqu'au dernier joueur (8 joueurs), gratuit, ou en misant des Sparks. On y
-  joue aussi depuis un navigateur ; seules les mises demandent l'application.
+  (12 joueurs, mots en français ou en anglais, et les tiens). **Poker** (8 joueurs) :
+  du Texas hold'em en tournoi, gratuit ou en misant des Sparks, où le dernier en jeu
+  emporte tout ; qui le propose peut permettre la recave jusqu'à un niveau de blindes.
+  Ou en cashgame : un jeton vaut un Spark, les blindes ne montent pas, chacun arrive et
+  repart quand il veut avec ses jetons. Les règles de la partie et l'historique des
+  mains restent à portée de clic, et le gagnant montre sa main s'il le veut. On y joue
+  aussi depuis un navigateur ; seuls les Sparks demandent l'application.
 - **Taguer quelqu'un** : tape `@` et choisis son pseudo. La personne est prévenue
   par un son et une notification, même si elle est dans un autre canal (sauf si ce
   canal lui est fermé).
@@ -305,7 +309,9 @@ complémentaires* puis *Exécuter quand même*.
   Réglages, Sparks. On peut aussi en miser au poker : celui
   qui propose la partie fixe la mise, sans limite. Le registre garde les mises
   et paie le gagnant quand les autres joueurs ont confirmé, ou ne répondent plus depuis cinq
-  minutes ; si la partie n'a pas lieu ou finit en désaccord, chacun est remboursé. Ce que l'application envoie pour les compter
+  minutes ; si la partie n'a pas lieu ou finit en désaccord, chacun est remboursé. En
+  cashgame, les comptes d'un coup valent quand les joueurs présents ont envoyé les
+  mêmes ; en cas de désaccord, chacun repart avec ce qui était confirmé. Ce que l'application envoie pour les compter
   est décrit dans [PRIVACY.md](PRIVACY.md). Les comptes sont tenus par un petit service à part, `zogmate-registre`
   (installation : `deploy/install-registre.sh`). Un panel web, `zogmate-admin`, crée les
   codes cadeaux et corrige un compte (`deploy/install-admin.sh`).

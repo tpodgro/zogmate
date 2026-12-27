@@ -91,7 +91,9 @@ pour compter tes Sparks (voir plus bas) et faire ce que tu lui demandes :
   transmise aux serveurs où tu te connectes, qui la montrent à leurs membres.
   Si tu mises des Sparks au poker, le registre reçoit aussi le numéro de la partie,
   tiré au hasard, ta mise, et si tu as gagné ou perdu : il sait donc quels comptes
-  ont misé dans la même partie. Il ne reçoit ni les cartes, ni le nom du serveur.
+  ont misé dans la même partie. En cashgame, il reçoit après chaque coup ce que chaque
+  compte de la table a gagné ou perdu depuis son arrivée, ce que chacun apporte et ce
+  avec quoi il repart. Il ne reçoit ni les cartes, ni le nom du serveur.
   L'administrateur du registre peut retrouver un compte par son tag ou son code de
   parrainage, voir son solde, ses objets et les codes cadeaux utilisés, et les
   corriger. Il ne voit ni ton pseudo, ni quand ou avec qui tu parles. Le journal du
