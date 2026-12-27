@@ -438,7 +438,6 @@ struct Person {
     lean: f32,
     /// Prochain clignement, en secondes.
     blink: f32,
-    shock: f32,
     /// Pour moi : de dos à 0, de face à 1.
     turn: f32,
     cry: Cry,
@@ -582,6 +581,8 @@ pub struct Lobby {
     facing: bool,
     channel: Option<ChannelId>,
     people: HashMap<ClientId, Person>,
+    /// Qui s'est fait poker, et quand.
+    poked: HashMap<ClientId, Instant>,
     scene: Option<Scene>,
     before: Option<(Scene, Instant)>,
     coming: Option<(Want, Receiver<Option<Scene>>)>,
@@ -592,6 +593,54 @@ pub struct Lobby {
     /// Heure choisie à la main, sinon celle de l'ordinateur.
     pub hour: Option<f32>,
     last: Option<Instant>,
+}
+
+/// Durée du sursaut d'un poke.
+const STARTLED: Duration = Duration::from_millis(770);
+/// Hauteur du bond, en part de la taille de la flamme.
+const HOP: f32 = 0.3;
+
+/// Le sursaut d'un poke : un bond, un petit rebond, et les mèches hérissées.
+/// Mêmes mouvements que `startle` dans `lobby.js`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Startle {
+    pub shock: f32,
+    lean: f32,
+    /// Hauteur du bond, de 0 à 1.
+    hop: f32,
+}
+
+impl Startle {
+    /// `a` : l'avancée du sursaut, de 0 à 1.
+    fn at(a: f32) -> Self {
+        let left = 1.0 - a;
+        let arc = |k: f32| 4.0 * k * (1.0 - k);
+        Self {
+            shock: ((a * 3.4).min(1.0) * PI / 2.0).sin() * left.powf(1.6),
+            lean: (a * 30.0).sin() * 0.7 * left.powi(2),
+            hop: if a < 0.6 {
+                arc(a / 0.6)
+            } else {
+                0.2 * arc((a - 0.6) / 0.4)
+            },
+        }
+    }
+
+    /// De combien monte une flamme de cette taille.
+    fn rise(self, size: f32) -> egui::Vec2 {
+        vec2(0.0, -self.hop * size * HOP)
+    }
+
+    /// Le centre d'une pastille de ce rayon, pendant son bond.
+    pub fn lift(startle: Option<Self>, center: Pos2, radius: f32) -> Pos2 {
+        center + startle.unwrap_or_default().rise(radius * 2.0)
+    }
+}
+
+/// Du pied d'une flamme au milieu de son nom : il passe sous ce qui pend de sa
+/// tenue. Même règle que `plateDrop` dans `lobby.js`.
+fn plate_drop(form: &Form, size: f32, sag: f32) -> f32 {
+    21.0 + size * form.hang(sag).max(0.06)
 }
 
 /// Approche une valeur de son but ; `rate` par seconde, quelle que soit la
@@ -620,11 +669,17 @@ impl Lobby {
         }
     }
 
-    /// Un poke : les mèches se hérissent d'un coup.
+    /// Un poke : la flamme sursaute, dans la scène comme dans les listes.
     pub fn poke(&mut self, who: ClientId) {
-        if let Some(p) = self.people.get_mut(&who) {
-            p.shock = 1.0;
-        }
+        self.poked.retain(|_, at| at.elapsed() < STARTLED);
+        self.poked.insert(who, Instant::now());
+    }
+
+    /// Le sursaut en cours de cette personne, s'il y en a un.
+    pub fn startled(&self, who: ClientId) -> Option<Startle> {
+        let past = self.poked.get(&who)?.elapsed();
+        let shown = past < STARTLED && !super::motion::calm();
+        shown.then(|| Startle::at(past.as_secs_f32() / STARTLED.as_secs_f32()))
     }
 
     /// Qui est là, et avec quelle voix. Renvoie la force de toutes les voix.
@@ -680,7 +735,6 @@ impl Lobby {
                 lean: 0.0,
                 blink: 2.0 + chance(c.id) * 4.0,
                 turn: if self.facing { 1.0 } else { 0.0 },
-                shock: 0.0,
                 cry: Cry::default(),
                 at: None,
                 name: String::new(),
@@ -1264,7 +1318,7 @@ impl Lobby {
                 shout: 0.0,
             },
             mood: who.mood,
-            color: flame::dimmed(who.color, who.mood),
+            color: who.color,
             gaze: Gaze {
                 x: to.x,
                 y: to.y,
@@ -1505,8 +1559,12 @@ impl App {
         let shape = self.scene_screen_shape();
         let grown = shape.is_some_and(|(_, on)| on);
         let grow = ctx.animate_bool_with_time(ui.id().with("ecran-lobby"), grown, 0.25);
-        // En plein écran, mes commandes flottent en bas.
-        let foot = if self.whole { 118.0 } else { 40.0 };
+        // Mon nom garde sa place en bas ; en plein écran, mes commandes y flottent
+        // aussi.
+        let me = self.lobby.people.get(&v.me);
+        let mine_wide = plan.seats[MINE][2] * area.width().max(area.height() * RATIO);
+        let foot = if self.whole { 96.0 } else { 18.0 }
+            + me.map_or(22.0, |p| plate_drop(&p.form, mine_wide, 0.0));
         let high = View::cover(area, foot, 1.0, egui::Vec2::ZERO, plan).floor();
         let tick = ctx.input(|i| i.stable_dt).min(0.1);
         let held = |t: Instant| t.elapsed() < HELD;
@@ -1781,6 +1839,7 @@ impl App {
         let mut names: Vec<(ClientId, Pos2, f32)> = Vec::new();
         let mut moving = turning || lobby.before.is_some() || lobby.coming.is_some();
         for id in order {
+            let startled = lobby.startled(id);
             let Some(p) = lobby.people.get_mut(&id) else {
                 continue;
             };
@@ -1798,7 +1857,7 @@ impl App {
             if calm {
                 p.life = if p.gone { 0.0 } else { 1.0 };
             }
-            moving |= p.life < 0.98 || p.shock > 0.0;
+            moving |= p.life < 0.98 || startled.is_some();
             let at = p.at.get_or_insert(seat);
             for (v, to) in at.iter_mut().zip(seat) {
                 ease(v, to, 4.5, dt);
@@ -1821,14 +1880,8 @@ impl App {
             };
             let goal = Pose::of(p.mood).lowered((1.0 - volume).max(0.0) * 0.6);
             p.pose = p.pose.toward(goal, 1.0 - (-dt * 5.0).exp());
-            let (mut lean, mut shock) = (0.0, 0.0);
-            if p.shock > 0.0 {
-                let a = 1.0 - p.shock;
-                shock = ((a * 3.4).min(1.0) * PI / 2.0).sin() * p.shock.powf(1.6);
-                lean = (a * 30.0).sin() * 0.7 * p.shock.powi(2);
-                p.shock = (p.shock - dt * 1.5).max(0.0);
-            }
-            ease(&mut p.lean, lean, 16.0, dt);
+            let startle = startled.unwrap_or_default();
+            ease(&mut p.lean, startle.lean, 16.0, dt);
             let screen = gaze_at.filter(|_| !is_me);
             let other = speaker.filter(|(s, _)| *s != id).map(|(_, at)| at);
             let target = screen.or(other).unwrap_or(hearth);
@@ -1876,9 +1929,7 @@ impl App {
                     egui::Sense::click()
                 },
             );
-            // Seule l'absence éteint une flamme : le visage et l'icône disent
-            // déjà qu'un micro est coupé.
-            let mut color = flame::dimmed(p.color, p.mood);
+            let mut color = p.color;
             if r.hovered() {
                 color = mix(color, Color32::WHITE, 0.12);
             }
@@ -1903,13 +1954,13 @@ impl App {
                 warm: near * (0.35 + 0.65 * lobby.fire) * (0.35 + 0.65 * night),
                 own: (p.near * (0.5 + 0.5 * p.smooth)).max(if solid { 0.30 * night } else { 0.0 }),
             };
-            // Son ombre, sur le siège, du côté opposé au feu.
+            // Son ombre, sur le siège, du côté opposé au feu. Elle rétrécit sous un bond.
             let away = -far.normalized() * size * vec2(0.10, 0.05);
-            let spread = vec2(0.50, 0.15) * size;
+            let spread = vec2(0.50, 0.15) * size * (1.0 - 0.35 * startle.hop);
             let mut art = Art::new(&ctx);
             shadow(&mut art.mesh, foot + away, spread, 0.42 * p.life.min(1.0));
             let ground = foot;
-            let foot = foot - vec2(0.0, hop);
+            let foot = foot - vec2(0.0, hop) + startle.rise(size);
             let flame = Flame {
                 form: &p.form,
                 now: Now {
@@ -1918,7 +1969,7 @@ impl App {
                     pose: p.pose,
                     life: p.life,
                     lean: p.lean,
-                    shock,
+                    shock: startle.shock,
                     shout: if calm { 0.0 } else { p.cry.now },
                 },
                 mood: p.mood,
@@ -1989,8 +2040,9 @@ impl App {
             let show = p.life.min(1.0);
             let name = if id == v.me { tr("Toi") } else { &p.name };
             let muzzled = v.muzzled.contains(&id);
+            let at = foot + vec2(0.0, plate_drop(&p.form, size, p.pose.sag));
             name_plate(
-                &painter, area, foot, name, p.mood, p.talking, muzzled, p.smooth, t, show,
+                &painter, area, at, name, p.mood, p.talking, muzzled, p.smooth, t, show,
             );
             moving |= p.speech(&painter, area, foot, size);
         }
@@ -2242,14 +2294,20 @@ impl App {
                 0.0
             };
             let face = v.face(&c.identity);
-            look::paint_flame(ui, center, 27.0, &c.nickname, face, mood, shown);
+            let startle = self.lobby.startled(c.id);
+            let place = (Startle::lift(startle, center, 27.0), 27.0);
+            let moves = shown > 0.0 || startle.is_some();
+            let stir = look::Stir::default().startled(startle);
+            let voice = moves.then_some(shown);
+            look::paint_with(ui, place, &c.nickname, face, mood, voice, stir);
             let name = if is_me { tr("Toi") } else { &c.nickname };
-            let foot = pos2(x, area.top() + 58.0);
+            // Sous ce qui pend de sa tenue.
+            let at = pos2(x, area.top() + 86.0);
             let muzzled = v.muzzled.contains(&c.id);
             name_plate(
                 ui.painter(),
                 spot,
-                foot,
+                at,
                 name,
                 mood,
                 voice.is_some(),
@@ -2318,12 +2376,13 @@ impl App {
     }
 }
 
-/// Nom d'une personne sous sa flamme, avec ses braises quand elle parle.
+/// Nom d'une personne sous sa flamme, avec ses braises quand elle parle. `at` :
+/// son milieu.
 #[allow(clippy::too_many_arguments)]
 fn name_plate(
     painter: &egui::Painter,
     area: Rect,
-    foot: Pos2,
+    at: Pos2,
     name: &str,
     mood: Mood,
     talking: bool,
@@ -2360,8 +2419,8 @@ fn name_plate(
     job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(16.0));
     let galley = painter.layout_job(job);
     let half = (galley.size().x + 2.0 * pad + extra) / 2.0;
-    let x = within(foot.x, half + gap, area);
-    let y = (foot.y + 22.0).min(area.bottom() - 18.0);
+    let x = within(at.x, half + gap, area);
+    let y = at.y.min(area.bottom() - 18.0);
     let plate = Rect::from_center_size(pos2(x, y), vec2(half * 2.0, 26.0));
     painter.rect_filled(plate, 13.0, INK.gamma_multiply(0.92 * show));
     if talking {
@@ -2411,6 +2470,32 @@ fn within(x: f32, half: f32, area: Rect) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Le nom d'une flamme endormie ou debout passe sous sa cravate et sa barbe.
+    #[test]
+    fn a_name_clears_what_hangs() {
+        use zogmate_proto::skin as slots;
+        let drop = |slot: usize, item: u8, sag: f32| {
+            let mut skin = [0; 10];
+            skin[slot] = item;
+            plate_drop(&Form::new("a", 0).dressed(&skin), 200.0, sag)
+        };
+        let bare = drop(slots::TRIM, 0, 0.0);
+        // Le bas de la cravate est 56 points sous le pied, pour une flamme de 400.
+        let tie = drop(slots::TRIM, 16, 0.0);
+        assert!(tie - 13.0 > 28.0 && tie > bare, "{tie} {bare}");
+        assert!(drop(slots::TRIM, 16, 0.13) > tie);
+        assert!(drop(slots::BEARD, 21, 0.0) > tie);
+    }
+
+    /// Un sursaut part du sol et y revient.
+    #[test]
+    fn a_poke_lands_where_it_began() {
+        assert_eq!(Startle::at(0.0).hop, 0.0);
+        assert!(Startle::at(0.3).hop > 0.99);
+        let end = Startle::at(1.0);
+        assert!(end.hop.abs() < 1e-3 && end.shock.abs() < 1e-3 && end.lean.abs() < 1e-3);
+    }
 
     #[test]
     fn a_label_wider_than_the_scene_still_has_a_place() {
@@ -2517,7 +2602,10 @@ mod tests {
     #[test]
     fn the_scene_fills_the_window() {
         let sizes = [vec2(400.0, 700.0), vec2(844.0, 660.0), vec2(1500.0, 620.0)];
-        for (size, foot) in sizes.into_iter().flat_map(|s| [(s, 40.0), (s, 118.0)]) {
+        for (size, foot) in sizes
+            .into_iter()
+            .flat_map(|s| [(s, 40.0), (s, 75.0), (s, 153.0)])
+        {
             let area = Rect::from_min_size(pos2(66.0, 60.0), size);
             // Où qu'on regarde, et quel que soit le lieu.
             for (place, look) in (1..=PLACES).flat_map(|p| (0..25).map(move |i| (p, i))) {

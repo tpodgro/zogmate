@@ -2067,6 +2067,7 @@ impl App {
                     self.lobby.poke(v.me);
                 }
             }
+            ServerMsg::Poked(who) => self.lobby.poke(who),
             ServerMsg::FriendRequest { from, rendezvous } => {
                 v.friend_keys.insert(from, rendezvous);
                 if let Some(c) = v.clients.get(&from) {
@@ -3646,7 +3647,7 @@ impl App {
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = 2.0;
-                                tree::Tree::new(ui, v, &speaking, me_talking, &self.controls, &friends)
+                                tree::Tree::new(ui, v, &speaking, me_talking, &self.controls, &self.lobby, &friends)
                                     .show(ui, None, 0, &mut actions);
                                 // Le vide sous les canaux : clic droit pour créer un
                                 // canal, et dépôt d'un canal pour le mettre à la fin.

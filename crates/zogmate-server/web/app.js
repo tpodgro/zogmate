@@ -1074,6 +1074,8 @@ function onControl(m) {
       if (document.hidden) document.title = tr`${c.nickname} t'a poké`;
       break;
     }
+    // Quelqu'un d'autre s'est fait poker, dans ce canal ou par moi.
+    case 'Poked': lobby.poke(v); break;
     case 'Settings': break;
     case 'FriendRequest': {
       const c = S.clients.get(v.from);

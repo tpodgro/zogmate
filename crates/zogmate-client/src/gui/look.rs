@@ -115,6 +115,12 @@ impl Default for Stir {
 }
 
 impl Stir {
+    /// Le sursaut d'un poke s'ajoute à ce qui la fait déjà bouger.
+    pub fn startled(mut self, startle: Option<super::lobby::Startle>) -> Self {
+        self.shock = startle.map_or(self.shock, |s| self.shock.max(s.shock));
+        self
+    }
+
     /// On la survole (`hot`, de 0 à 1) : ses mèches se dressent un instant, et ses
     /// yeux suivent la souris.
     pub fn watching(ui: &egui::Ui, center: Pos2, hot: f32) -> Self {
@@ -204,7 +210,7 @@ pub fn mascot(ui: &egui::Ui, center: Pos2, radius: f32, mood: Mood, level: Optio
             }
         },
         mood,
-        color: flame::dimmed(theme::ORANGE, mood),
+        color: theme::ORANGE,
         gaze: stir.gaze,
         back: false,
         spin: 0.0,
@@ -270,7 +276,7 @@ pub fn paint_with(
     let u = radius / 180.0;
     let (at, size) = (center + egui::vec2(0.0, 184.0 * u), 400.0 * u);
     let pixel = 1.0 / ui.ctx().pixels_per_point();
-    let color = flame::dimmed(badge_color(name, face.look), mood);
+    let color = badge_color(name, face.look);
     let draw = |form: &Form, now: Now, at: Pos2| {
         let mut art = Art::new(ui.ctx());
         let flame = Flame {

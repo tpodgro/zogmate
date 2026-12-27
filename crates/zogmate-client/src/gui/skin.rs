@@ -2,7 +2,7 @@
 //! sa matière. Mêmes règles que `skin.js` du client web. Les dessins viennent du
 //! catalogue commun (`assets/accessoires.json`).
 
-use super::flame::{BITE, Extra, Eye, Gaze, LAUGH, Lock, Mood, Now, ROUND, Tint, dimmed, eye};
+use super::flame::{BASE, BITE, Extra, Eye, Gaze, LAUGH, Lock, Mood, Now, ROUND, Tint, eye};
 use super::theme::mix;
 use eframe::egui::{Color32, Pos2, Vec2, pos2, vec2};
 use serde::Deserialize;
@@ -153,24 +153,23 @@ fn matter(skin: Skin) -> Option<&'static [(Color32, f32); 3]> {
 }
 
 /// La couleur que la matière donne au corps, avant ses pointes et son pied.
-pub fn base_color(color: Color32, skin: Skin, mood: Mood) -> Color32 {
-    matter(skin).map_or(color, |[(own, k), ..]| mix(color, dimmed(*own, mood), *k))
+pub fn base_color(color: Color32, skin: Skin) -> Color32 {
+    matter(skin).map_or(color, |[(own, k), ..]| mix(color, *own, *k))
 }
 
 /// Les couleurs des pointes et du pied, avec leur force, pour la carte graphique.
-pub fn ends(skin: Skin, mood: Mood) -> [[f32; 4]; 2] {
+pub fn ends(skin: Skin) -> [[f32; 4]; 2] {
     let Some([_, ends, foot]) = matter(skin) else {
         return [[0.0; 4]; 2];
     };
-    [ends, foot].map(|(color, k)| {
-        let c = dimmed(*color, mood);
+    [ends, foot].map(|(c, k)| {
         let part = |v: u8| f32::from(v) / 255.0;
         [part(c.r()), part(c.g()), part(c.b()), *k]
     })
 }
 
 /// Couleur du corps à la hauteur `y` de son repère.
-pub fn body_color(color: Color32, skin: Skin, mood: Mood, y: f32) -> Color32 {
+pub fn body_color(color: Color32, skin: Skin, y: f32) -> Color32 {
     let Some([_, ends, foot]) = matter(skin) else {
         return color;
     };
@@ -179,12 +178,8 @@ pub fn body_color(color: Color32, skin: Skin, mood: Mood, y: f32) -> Color32 {
         k * k * (3.0 - 2.0 * k)
     };
     let (high, low) = (soft((250.0 - y) / 210.0), soft((y - 225.0) / 125.0));
-    let up = mix(
-        base_color(color, skin, mood),
-        dimmed(ends.0, mood),
-        ends.1 * high,
-    );
-    mix(up, dimmed(foot.0, mood), foot.1 * low)
+    let up = mix(base_color(color, skin), ends.0, ends.1 * high);
+    mix(up, foot.0, foot.1 * low)
 }
 
 /// Une coupe remplace les mèches de la silhouette, et sa largeur.
@@ -699,6 +694,17 @@ pub fn eye_hidden(skin: Skin) -> bool {
     let mut glass = glasses.layers.iter();
     let glass = glass.find(|l| l.has('v') && l.width == 0.0);
     glass.is_none_or(|l| l.alpha >= 0.3)
+}
+
+/// Ce qui dépasse du pied de la flamme quand elle porte une cravate ou une longue
+/// barbe, en part de sa taille. `sag` : une flamme qui s'endort s'affaisse.
+pub fn hang(skin: Skin, sag: f32) -> f32 {
+    let worn = [slots::BEARD, slots::TRIM].into_iter();
+    let layers = worn
+        .filter_map(|slot| wardrobe(slot, skin.get(slot)))
+        .flat_map(|item| &item.layers);
+    let low = layers.flat_map(|l| l.points.iter().map(|p| p.y + l.width / 2.0));
+    (low.fold(0.0, f32::max) + sag * 150.0 - BASE).max(0.0) / 400.0
 }
 
 /// Les accessoires d'un instant.

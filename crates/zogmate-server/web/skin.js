@@ -79,22 +79,22 @@ function underHat(locks, dips, hat) {
 
 // Une matière teint le corps, puis ses pointes et son pied : trois couleurs, avec
 // leur force. Celle du corps :
-function matterBase(color, matter, mood) {
+function matterBase(color, matter) {
   const tints = WARDROBE.teintes[matter - 1];
-  return tints ? blend(color, dimmed(tints[0], mood), tints[1]) : color;
+  return tints ? blend(color, tints[0], tints[1]) : color;
 }
 // Couleur du corps à la hauteur `y` de son repère.
-function matterAt(color, matter, mood, y) {
+function matterAt(color, matter, y) {
   if (!matter) return color;
   const [, , tip, strong, foot, deep] = WARDROBE.teintes[matter - 1], soft = (k) => k * k * (3 - 2 * k);
-  const up = blend(matterBase(color, matter, mood), dimmed(tip, mood), strong * soft(clamp((250 - y) / 210)));
-  return blend(up, dimmed(foot, mood), deep * soft(clamp((y - 225) / 125)));
+  const up = blend(matterBase(color, matter), tip, strong * soft(clamp((250 - y) / 210)));
+  return blend(up, foot, deep * soft(clamp((y - 225) / 125)));
 }
 const MATTER_STOPS = [30, 80, 130, 180, 215, 250, 290, 330, 368];
-function bodyFill(g, color, matter, mood) {
+function bodyFill(g, color, matter) {
   if (!matter) return color;
   const fill = g.createLinearGradient(0, MATTER_STOPS[0], 0, FLAME_BASE);
-  for (const y of MATTER_STOPS) fill.addColorStop((y - MATTER_STOPS[0]) / (FLAME_BASE - MATTER_STOPS[0]), matterAt(color, matter, mood, y));
+  for (const y of MATTER_STOPS) fill.addColorStop((y - MATTER_STOPS[0]) / (FLAME_BASE - MATTER_STOPS[0]), matterAt(color, matter, y));
   return fill;
 }
 
@@ -115,6 +115,15 @@ function layersOf(slot, n) {
   const id = slot + n;
   if (!CUT.has(id)) CUT.set(id, WARDROBE[slot][n - 1].at(-1).map(([flags, color, alpha, width, d, life]) => ({ flags, color, alpha, width, life, points: polyline(d) })));
   return CUT.get(id);
+}
+
+// Ce qui dépasse du pied de la flamme quand elle porte une cravate ou une longue
+// barbe, en part de sa taille. `sag` : une flamme qui s'endort s'affaisse.
+const HANGING = ['barbe', 'parure'], LOWEST = new Map();
+function hangOf(skin, sag = 0) {
+  const id = HANGING.map((slot) => skin[slot]).join();
+  if (!LOWEST.has(id)) LOWEST.set(id, Math.max(0, ...HANGING.flatMap((slot) => (skin[slot] ? layersOf(slot, skin[slot]).flatMap((l) => l.points.map(([, y]) => y + l.width / 2)) : []))));
+  return Math.max(0, LOWEST.get(id) + sag * 150 - FLAME_BASE) / 400;
 }
 
 // Une couche vit autour d'un point : elle se balance, gonfle, tourne ou glisse (voir
@@ -300,11 +309,11 @@ function litAt(color, { sky, day, fx, fy, behind, warm, own }, [ax, ay], low) {
 }
 // La couleur de la flamme là où se trouve cette pièce : une matière la fait varier.
 const partMiddle = (points) => points.reduce((a, b) => [a[0] + b[0] / points.length, a[1] + b[1] / points.length], [0, 0]);
-const flameInk = (color, matter, mood) => (p) => matterAt(color, matter, mood, partMiddle(p.points)[1]);
+const flameInk = (color, matter) => (p) => matterAt(color, matter, partMiddle(p.points)[1]);
 // Peint des accessoires dans le repère de la flamme. `turned` place un point quand
 // la tête tourne.
 function paintParts(g, parts, { color, light, now, form, mood }, open, turned = null) {
-  const own = flameInk(color, form.skin.matiere, mood);
+  const own = flameInk(color, form.skin.matiere);
   g.lineCap = g.lineJoin = 'round';
   for (const p of parts) {
     const points = turned ? p.points.map((q) => turned(q, p.turn)) : p.points;

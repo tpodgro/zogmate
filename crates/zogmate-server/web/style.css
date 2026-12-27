@@ -209,6 +209,9 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
 .user.gone { overflow: hidden; pointer-events: none; }
 .avatar.talk::before { content: ""; position: absolute; inset: -3px; border-radius: 50%; box-shadow: 0 0 0 2px var(--accent); }
 .avatar.away { opacity: .45; }
+/* Un poke : la flamme sursaute, avec un petit rebond. */
+@keyframes startled { 0%, 60%, 100% { transform: none; } 15% { transform: translateY(-20%) rotate(-7deg); } 30% { transform: translateY(-28%) rotate(5deg); } 45% { transform: translateY(-20%) rotate(-3deg); } 80% { transform: translateY(-6%); } }
+.avatar.startled svg { animation: startled .77s ease-out; }
 .avatar .presence { position: absolute; right: -1px; bottom: -1px; width: 11px; height: 11px; border-radius: 50%; box-shadow: 0 0 0 3px var(--panel); background: var(--dim); }
 .avatar .presence.on { background: var(--green); }
 

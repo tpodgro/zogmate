@@ -1,6 +1,7 @@
 //! Arborescence des canaux : lignes, personnes, menus et glisser-déposer.
 
 use super::i18n::tr;
+use super::lobby::{Lobby, Startle};
 use super::look::Stir;
 use super::theme::{self, pal};
 use super::twitch;
@@ -29,6 +30,8 @@ pub struct Tree<'a> {
     pub speaking: &'a HashSet<ClientId>,
     pub me_talking: bool,
     pub controls: &'a Controls,
+    /// Il sait qui sursaute.
+    lobby: &'a Lobby,
     pub friends: &'a HashSet<String>,
     /// Qui me chuchote en ce moment.
     whisperers: HashSet<ClientId>,
@@ -50,6 +53,7 @@ impl<'a> Tree<'a> {
         speaking: &'a HashSet<ClientId>,
         me_talking: bool,
         controls: &'a Controls,
+        lobby: &'a Lobby,
         friends: &'a HashSet<String>,
     ) -> Self {
         Self {
@@ -57,6 +61,7 @@ impl<'a> Tree<'a> {
             speaking,
             me_talking,
             controls,
+            lobby,
             friends,
             whisperers: controls.whisperers(),
             gone: fading(ui.ctx()),
@@ -590,10 +595,15 @@ impl<'a> Tree<'a> {
         if let Some(k) = came {
             stir.life = motion::glide((k - 0.15) / 0.85).max(0.02);
         }
+        // Un poke la fait sursauter, qu'elle parle ou non.
+        let startle = self.lobby.startled(c.id);
+        let place = (Startle::lift(startle, center, 13.0), 13.0);
         if talking {
-            super::look::paint_flame(ui, center, 13.0, &c.nickname, face, mood, level);
+            let stir = Stir::default().startled(startle);
+            super::look::paint_with(ui, place, &c.nickname, face, mood, Some(level), stir);
         } else {
-            super::look::paint_stirred(ui, (center, 13.0), &c.nickname, face, mood, stir);
+            let stir = stir.startled(startle);
+            super::look::paint_stirred(ui, place, &c.nickname, face, mood, stir);
         }
         if carried {
             painter.circle_filled(center, 13.0, p.panel.gamma_multiply(0.65));

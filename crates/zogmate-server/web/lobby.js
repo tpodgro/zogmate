@@ -314,14 +314,11 @@ function drawnEye(kind, add, c, high, s, { x, y, t, level, shout, blink }) {
 const facePath = ({ points, width }) => 'M' + points.map(([a, b]) => `${a.toFixed(1)} ${b.toFixed(1)}`).join('L') + (width ? '' : 'z');
 const faceSvg = (parts) => parts.map((p) => [tintOf(p.tint), p.width, facePath(p)]).map(([[ink, alpha], width, d]) => (width ? `<path fill="none" stroke="${ink}"${alpha < 1 ? ` opacity="${alpha.toFixed(2)}"` : ''} stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" d="${d}"/>` : `<path fill="${ink}"${alpha < 1 ? ` opacity="${alpha.toFixed(2)}"` : ''} d="${d}"/>`)).join('');
 
-// Seule l'absence éteint le corps : les yeux et l'icône disent déjà le reste.
-const DIM = { away: 0.6 };
 const channels = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
 function blend(a, b, k) {
   const [x, y] = [channels(a), channels(b)];
   return '#' + x.map((v, i) => Math.round(v + (y[i] - v) * clamp(k)).toString(16).padStart(2, '0')).join('');
 }
-const dimmed = (color, mood) => (DIM[mood] ? blend(color, '#2a2220', DIM[mood]) : color);
 
 // Une flamme au repos, en image vectorielle : pastilles, listes, tchat.
 const STILLS = new Map();
@@ -329,10 +326,10 @@ function flameSvg(key, shape, color, mood = 'calm', skin = '') {
   const id = [key, shape, color, mood, skin].join('|');
   let svg = STILLS.get(id);
   if (!svg) {
-    const form = flameForm(key, shape, skin), now = { pose: POSES[mood] }, tone = dimmed(color, mood), { matiere } = form.skin, parts = (when) => partsSvg(skinParts(form, when, mood, {}, now), flameInk(tone, matiere, mood));
-    const fade = `matiere-${matiere}-${mood}-${color.slice(1)}`, stops = MATTER_STOPS.map((y) => `<stop offset="${((y - MATTER_STOPS[0]) / (FLAME_BASE - MATTER_STOPS[0])).toFixed(3)}" stop-color="${matterAt(tone, matiere, mood, y)}"/>`);
+    const form = flameForm(key, shape, skin), now = { pose: POSES[mood] }, { matiere } = form.skin, parts = (when) => partsSvg(skinParts(form, when, mood, {}, now), flameInk(color, matiere));
+    const fade = `matiere-${matiere}-${mood}-${color.slice(1)}`, stops = MATTER_STOPS.map((y) => `<stop offset="${((y - MATTER_STOPS[0]) / (FLAME_BASE - MATTER_STOPS[0])).toFixed(3)}" stop-color="${matterAt(color, matiere, y)}"/>`);
     svg = '<svg viewBox="20 4 360 360" aria-hidden="true">' + (matiere ? `<linearGradient id="${fade}" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${MATTER_STOPS[0]}" y2="${FLAME_BASE}">${stops.join('')}</linearGradient>` : '')
-      + parts('behind') + `<path class="body" fill="${matiere ? `url(#${fade})` : tone}" d="${flamePath(form, now)}"/>` + parts('under') + faceSvg(flameFace(form, mood, {}, now)) + parts('over') + snoresSvg(now) + '</svg>';
+      + parts('behind') + `<path class="body" fill="${matiere ? `url(#${fade})` : color}" d="${flamePath(form, now)}"/>` + parts('under') + faceSvg(flameFace(form, mood, {}, now)) + parts('over') + snoresSvg(now) + '</svg>';
     if (STILLS.size > 600) STILLS.clear();
     STILLS.set(id, svg);
   }
@@ -666,7 +663,7 @@ function paintFlame(g, x, y, size, { form, now, mood, color, gaze, back, spin = 
   };
   parts('behind');
   g.globalAlpha = shown;
-  g.fillStyle = bodyFill(g, color, form.skin.matiere, mood);
+  g.fillStyle = bodyFill(g, color, form.skin.matiere);
   const shape = new Path2D(flamePath(form, now));
   g.fill(shape);
   if (light) { g.save(); g.clip(shape); paintRelief(g, light, 368 * now.pose.sag * 0.35); g.restore(); }
@@ -744,7 +741,10 @@ function clipText(g, text, room) {
   while (cut.length > 1 && g.measureText(cut.join('') + '…').width > room) cut.pop();
   return cut.join('') + '…';
 }
-// Le nom sous la flamme, avec ses braises quand la personne parle.
+// Du pied d'une flamme au milieu de son nom : il passe sous ce qui pend de sa
+// tenue. Même règle que `plate_drop` dans `lobby.rs`.
+const plateDrop = (form, size, sag = 0) => 21 + size * Math.max(0.06, hangOf(form.skin, sag));
+// Le nom sous la flamme, avec ses braises quand la personne parle. `y` : son milieu.
 function namePlate(g, box, x, y, name, mood, talking, muzzled, level, t, show) {
   const tight = box.w < 100, dots = talking && !tight;
   let marks = mood === 'mute' ? ['micOff'] : mood === 'deaf' ? ['headsetOff'] : mood === 'away' ? ['moon'] : muzzled ? ['micOff'] : [];
@@ -753,7 +753,7 @@ function namePlate(g, box, x, y, name, mood, talking, muzzled, level, t, show) {
   g.font = '500 14px Rubik, sans-serif'; g.textBaseline = 'middle';
   const short = [...name].length > 18 ? [...name].slice(0, 18).join('') + '…' : name;
   const text = clipText(g, short, Math.max(16, box.w - 2 * (pad + gap) - extra)), wide = g.measureText(text).width, half = (wide + 2 * pad + extra) / 2;
-  const cx = clamp(x, box.x + half + gap, Math.max(box.x + half + gap, box.x + box.w - half - gap)), cy = Math.min(y + 22, box.y + box.h - 18);
+  const cx = clamp(x, box.x + half + gap, Math.max(box.x + half + gap, box.x + box.w - half - gap)), cy = Math.min(y, box.y + box.h - 18);
   g.globalAlpha = show;
   pill(g, cx - half, cy - 13, half * 2, 26, 'rgb(20 21 24 / .92)');
   if (talking) { g.strokeStyle = '#ff502b'; g.lineWidth = 2; g.beginPath(); g.roundRect(cx - half - 1, cy - 14, half * 2 + 2, 28, 14); g.stroke(); }
@@ -773,11 +773,26 @@ const lobby = {
     const p = this.people.get(id), line = text.split('\n')[0], short = [...line].slice(0, 48).join('');
     if (p && short.trim()) p.bubble = { text: short.length < text.trimEnd().length ? short + '…' : short, at: performance.now() };
   },
-  // Un poke : les mèches se hérissent d'un coup.
-  poke(id) { const p = this.people.get(id); if (p) p.shock = 1; },
+  // Un poke : la flamme sursaute, dans la scène comme dans les listes.
+  poke(id) {
+    if (still()) return;
+    const p = this.people.get(id);
+    if (p) p.shock = 1;
+    for (const a of document.querySelectorAll(`.avatar[data-who="${id}"]`)) { a.classList.remove('startled'); void a.offsetWidth; a.classList.add('startled'); }
+  },
 };
 const chance = () => Math.random();
 const ease = (v, to, rate, dt) => v + (to - v) * (1 - Math.exp(-dt * rate));
+// Le sursaut d'un poke : un bond, un petit rebond, et les mèches hérissées. `hop`
+// est la hauteur du bond, de 0 à 1. Mêmes mouvements que `Startle` dans `lobby.rs`.
+const HOP = 0.3;
+function startle(p, dt) {
+  if (p.shock <= 0) return { shock: 0, lean: 0, hop: 0 };
+  const a = 1 - p.shock, arc = (k) => 4 * k * (1 - k);
+  const now = { shock: Math.sin(Math.min(1, a * 3.4) * Math.PI / 2) * p.shock ** 1.6, lean: Math.sin(a * 30) * 0.7 * p.shock ** 2, hop: a < 0.6 ? arc(a / 0.6) : 0.2 * arc((a - 0.6) / 0.4) };
+  p.shock = Math.max(0, p.shock - dt * 1.3);
+  return now;
+}
 
 // Coussins et ombres : autour du feu, chaque secteur suit la présence de celui
 // qui s'y assoit. Le décor ne change presque jamais : il est peint à part.
@@ -1065,7 +1080,8 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
   const waiting = proposed(here), sharing = waiting[0], head = w < 700 ? 60 : 20;
   // Elle monte d'un coup, quelle que soit la taille de l'écran : le décor ne
   // bouge pas quand on tire un coin. En plein écran, mes commandes flottent en bas.
-  const foot = lobby.whole ? 118 : 40, top = floorOf(coverView(w, h, 1, plan, [0, 0], foot));
+  // Mon nom garde sa place en bas ; en plein écran, mes commandes y flottent aussi.
+  const my = lobby.people.get(S.me), foot = (lobby.whole ? 96 : 18) + (my ? plateDrop(my.form, plan.sieges[MINE][2] * Math.max(w, h * RATIO)) : 22), top = floorOf(coverView(w, h, 1, plan, [0, 0], foot));
   const shape = watched && (S.wall.length < 2 || solo) && screen.width > 1 && screen.height > 1 ? clamp(screen.width / screen.height, 0.6, 3.6) : 16 / 9;
   // Tant qu'on ne regarde rien, l'écran reste petit et laisse le décor.
   lobby.grown = calm ? +watched : ease(lobby.grown, +watched, 9, dt);
@@ -1143,20 +1159,15 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
     // Le volume que je laisse à cette personne raccourcit ses mèches.
     const loud = me || !u ? 1 : Math.min(1, (S.userVolume[u.identity] ?? 100) / 100), low = 1 - (1 - loud) * 0.6, goal = POSES[p.mood];
     for (const k in goal) p.pose[k] = ease(p.pose[k], goal[k] * (k === 'tall' || k === 'others' ? low : 1), 5, dt);
-    let lean = 0, shock = 0;
-    if (p.shock > 0) {
-      const a = 1 - p.shock;
-      shock = Math.sin(Math.min(1, a * 3.4) * Math.PI / 2) * p.shock ** 1.6; lean = Math.sin(a * 30) * 0.7 * p.shock ** 2;
-      p.shock = Math.max(0, p.shock - dt * 1.5);
-    }
+    const { shock, lean, hop: jump } = startle(p, dt);
     p.lean = ease(p.lean, lean, 16, dt);
     // Un clic sur ma flamme : un demi-tour, avec un petit saut.
-    let back = false, spin = 0, hop = 0;
+    let back = false, spin = 0, hop = jump * size * HOP;
     if (me) {
       const goal = +lobby.facing, step = calm ? 1 : dt / 0.55;
       p.turn += clamp(goal - p.turn + step, 0, 2 * step) - step;
       const k = p.turn * p.turn * (3 - 2 * p.turn);
-      back = k < 0.5; spin = Math.PI * (back ? k : k - 1); hop = Math.sin(k * Math.PI) * size * 0.07;
+      back = k < 0.5; spin = Math.PI * (back ? k : k - 1); hop += Math.sin(k * Math.PI) * size * 0.07;
       if (Math.abs(spin) < 1e-6) spin = 0;
     }
     const [tx, ty] = me && lobby.facing ? [x, y - size * 0.3] : looked && !me ? looked : voice && id !== lobby.heard ? voice : [fx, fy], dx = tx - x, dy = ty - (y - size * 0.4), far = me && lobby.facing ? size : Math.hypot(dx, dy) || 1;
@@ -1170,10 +1181,9 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
     const tone = (lobby.tones && lobby.tones[p.seat]) || [0.6, 0.6, 0.6], mean = Math.max(0.02, 0.3 * tone[0] + 0.55 * tone[1] + 0.15 * tone[2]);
     const hx = fx - x, hy = fy - (y - size * 0.35), gap = Math.hypot(hx, hy) || 1, near = clamp(1 - gap / (view.width * 0.42), 0.35);
     const lamp = { sky: tone.map((c) => clamp(c / mean, 0.55, 1.6)), day: clamp((mean - 0.12) / 0.45), fx: hx / gap, fy: hy / gap, behind: y > fy, warm: near * (0.35 + 0.65 * lobby.fire) * (0.35 + 0.65 * night), own: Math.max(p.near * (0.5 + 0.5 * p.smooth), solid ? 0.3 * night : 0) };
-    // Son ombre, sur le siège, du côté opposé au feu.
-    const shade = [x - hx / gap * size * 0.1, y - hy / gap * size * 0.05, size * 0.5, size * 0.15, 0.42 * clamp(p.life)];
-    const paint = dimmed(p.color, p.mood);
-    drawn.push({ x, y: y - hop, size, shade, form: p.form, now: { t, level: calm ? 0 : p.smooth, pose: p.pose, life: p.life, lean: p.lean, shock, shout: calm ? 0 : p.cry.now }, mood: p.mood, color: over ? blend(paint, '#ffffff', 0.12) : paint, light: lamp, gaze: { x: p.gx, y: p.gy, aim: p.aim, blink: p.blink < 0 && !calm }, back, spin });
+    // Son ombre, sur le siège, du côté opposé au feu. Elle rétrécit sous un bond.
+    const under = size * (1 - 0.35 * jump), shade = [x - hx / gap * size * 0.1, y - hy / gap * size * 0.05, under * 0.5, under * 0.15, 0.42 * clamp(p.life)];
+    drawn.push({ x, y: y - hop, size, shade, form: p.form, now: { t, level: calm ? 0 : p.smooth, pose: p.pose, life: p.life, lean: p.lean, shock, shout: calm ? 0 : p.cry.now }, mood: p.mood, color: over ? blend(p.color, '#ffffff', 0.12) : p.color, light: lamp, gaze: { x: p.gx, y: p.gy, aim: p.aim, blink: p.blink < 0 && !calm }, back, spin });
     names.push([id, p, x, y, size]);
   }
   if (!fireDone) putFire();
@@ -1203,7 +1213,7 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
   for (const [id, p] of lobby.people) if (p.gone && p.life <= 0.02) lobby.people.delete(id);
   // Noms et bulles, jamais cachés par un voisin.
   for (const [id, p, x, y, size] of names) {
-    namePlate(g, { x: 0, y: 0, w, h }, x, y, id === S.me ? tr('Toi') : p.name, p.mood, S.talking.has(id), S.muzzled.has(id), p.smooth, t, clamp(p.life));
+    namePlate(g, { x: 0, y: 0, w, h }, x, y + plateDrop(p.form, size, p.pose.sag), id === S.me ? tr('Toi') : p.name, p.mood, S.talking.has(id), S.muzzled.has(id), p.smooth, t, clamp(p.life));
     paintBubble(g, p, x, y, size, w, now);
   }
   if (journey.old) paintJourney(g, now, voyage, w, h);
@@ -1228,11 +1238,11 @@ function drawCell(g, u, x, top, foot, step, tall, size, t, dt) {
   p.smooth = ease(p.smooth, p.level, p.level > p.smooth ? 14 : 6, dt);
   const goal = POSES[p.mood];
   for (const k in goal) p.pose[k] = ease(p.pose[k], goal[k], 5, dt);
-  p.shock = Math.max(0, p.shock - dt * 1.5);
-  paintFlame(g, x, foot, size * 1.08, { form: p.form, now: { t, level: still() ? 0 : p.smooth, pose: p.pose, life: 1, shock: p.shock ** 1.6, shout: still() ? 0 : p.cry.now }, mood: p.mood, color: dimmed(p.color, p.mood) });
+  const { shock, hop } = startle(p, dt);
+  paintFlame(g, x, foot - hop * size * HOP, size * 1.08, { form: p.form, now: { t, level: still() ? 0 : p.smooth, pose: p.pose, life: 1, shock, shout: still() ? 0 : p.cry.now }, mood: p.mood, color: p.color });
   lobbySpot(u, x - step / 2, top, step, tall);
   // Son nom vient après toutes les flammes : aucune ne doit le cacher.
-  return () => namePlate(g, { x: x - step / 2, y: top, w: step, h: tall }, x, foot, u.id === S.me ? tr('Toi') : u.nickname, p.mood, S.talking.has(u.id), S.muzzled.has(u.id), p.smooth, t, 1);
+  return () => namePlate(g, { x: x - step / 2, y: top, w: step, h: tall }, x, foot + plateDrop(p.form, size, p.pose.sag), u.id === S.me ? tr('Toi') : u.nickname, p.mood, S.talking.has(u.id), S.muzzled.has(u.id), p.smooth, t, 1);
 }
 const inOrder = (here) => [...here].sort((a, b) => (a.id === S.me) - (b.id === S.me) || a.nickname.localeCompare(b.nickname));
 
@@ -1267,7 +1277,7 @@ function drawBand(g, here, w, h, t, dt) {
   $('scene-watch').hidden = true;
   lobby.screen = null;
   const list = inOrder(here), n = list.length || 1;
-  const rows = clamp(Math.ceil(n / Math.max(1, Math.floor(w / 104))), 1, Math.max(1, Math.floor(h / 96))), per = Math.ceil(n / rows), step = Math.min(w / per, 130), tall = Math.min(h / rows, 130), size = Math.min(tall - 34, step * 0.8, 84);
+  const rows = clamp(Math.ceil(n / Math.max(1, Math.floor(w / 104))), 1, Math.max(1, Math.floor(h / 96))), per = Math.ceil(n / rows), step = Math.min(w / per, 130), tall = Math.min(h / rows, 130), size = Math.min(tall - 40, step * 0.8, 84);
   const plates = list.map((u, i) => {
     const row = Math.floor(i / per), inRow = Math.min(per, n - row * per), x = w / 2 + (i % per - (inRow - 1) / 2) * step;
     const top = h / 2 + (row - rows / 2) * tall;

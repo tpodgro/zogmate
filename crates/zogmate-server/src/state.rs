@@ -210,6 +210,8 @@ const V29: u32 = 29;
 const V30: u32 = 30;
 /// Protocole des canaux privés.
 const V31: u32 = 31;
+/// Première version à montrer le sursaut de qui se fait poker.
+const V32: u32 = 32;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 
@@ -3778,7 +3780,8 @@ impl Server {
         Ok(())
     }
 
-    /// Poke : signal sonore et visuel chez le destinataire.
+    /// Poke : signal sonore et visuel chez le destinataire. Son canal et
+    /// l'expéditeur voient sa flamme sursauter.
     pub fn poke(&self, from: ClientId, to: ClientId, message: &str, voice: u8) -> Res {
         let mut st = self.lock();
         let Some(sender) = st.clients.get_mut(&from) else {
@@ -3834,6 +3837,13 @@ impl Server {
                 voice,
             },
         );
+        let there = t.info.channel;
+        for c in st.clients.values().filter(|c| {
+            let sees = c.info.channel == there || c.info.id == from;
+            c.info.id != to && c.protocol >= V32 && sees
+        }) {
+            Self::send_to(c, &ServerMsg::Poked(to));
+        }
         Ok(())
     }
 
