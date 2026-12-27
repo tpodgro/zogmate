@@ -187,7 +187,8 @@ pub struct Kit {
     chips: TextureHandle,
 }
 
-enum Slot<T> {
+/// Ce qui se prépare à part, puis reste prêt.
+pub(super) enum Slot<T> {
     Empty,
     Coming(Receiver<Option<T>>),
     Ready(Arc<T>),
@@ -195,7 +196,7 @@ enum Slot<T> {
 
 impl<T: Send + 'static> Slot<T> {
     /// Ce qui est prêt. Sinon, le prépare sans faire attendre l'affichage.
-    fn get(
+    pub(super) fn get(
         &mut self,
         ctx: &egui::Context,
         make: impl FnOnce(&egui::Context) -> Option<T> + Send + 'static,

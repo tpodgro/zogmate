@@ -162,10 +162,13 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
                     scenes::game(plan)?,
                 ),
                 Some(image) => ("image/webp", DAY, scenes::game(image)?),
-                None => {
-                    let image = scenes::image(name.strip_prefix("lieux/")?)?;
-                    ("image/webp", MONTH, image)
-                }
+                None => match name.strip_prefix("outils/") {
+                    Some(tool) => ("image/webp", DAY, scenes::tool(tool)?),
+                    None => {
+                        let image = scenes::image(name.strip_prefix("lieux/")?)?;
+                        ("image/webp", MONTH, image)
+                    }
+                },
             },
         },
     };

@@ -5,6 +5,7 @@
 use super::flame::{self, Flame, Form, Gaze, Mood, Now, Pose};
 use super::i18n::tr;
 use super::theme::{self, INK, ORANGE, bold_font, mix};
+use super::tools::Art;
 use super::tour::{self, Spot};
 use super::{
     Action, App, ChatTab, ServerView, Settings, form, icons, journey, look, profile, stand,
@@ -1297,18 +1298,18 @@ impl Lobby {
             own: 0.25 + 0.4 * who.level.min(1.0),
         };
         let pixel = 1.0 / p.ctx().pixels_per_point();
-        let mut mesh = Mesh::default();
-        shadow(&mut mesh, foot, vec2(0.50, 0.15) * size, 0.45);
+        let mut art = Art::new(p.ctx());
+        shadow(&mut art.mesh, foot, vec2(0.50, 0.15) * size, 0.45);
         if solid && !self.solids.broken() {
-            flame.behind(&mut mesh, foot, size, pixel);
-            p.add(std::mem::take(&mut mesh));
+            flame.behind(&mut art, foot, size, pixel);
+            std::mem::replace(&mut art, Art::new(p.ctx())).paint(p);
             p.add(self.solids.flame(flame.volume(foot, size), light, 1.0));
-            flame.over(&mut mesh, foot, size, pixel);
+            flame.over(&mut art, foot, size, pixel);
         } else {
             let light = Some(light);
-            Flame { light, ..flame }.mesh(&mut mesh, foot, size, pixel);
+            Flame { light, ..flame }.mesh(&mut art, foot, size, pixel);
         }
-        p.add(mesh);
+        art.paint(p);
     }
 }
 
@@ -1923,7 +1924,8 @@ impl App {
             // Son ombre, sur le siège, du côté opposé au feu.
             let away = -far.normalized() * size * vec2(0.10, 0.05);
             let spread = vec2(0.50, 0.15) * size;
-            shadow(&mut mesh, foot + away, spread, 0.42 * p.life.min(1.0));
+            let mut art = Art::new(&ctx);
+            shadow(&mut art.mesh, foot + away, spread, 0.42 * p.life.min(1.0));
             let ground = foot;
             let foot = foot - vec2(0.0, hop);
             let flame = Flame {
@@ -1950,15 +1952,16 @@ impl App {
                 light: Some(light),
             };
             if solid {
-                flame.behind(&mut mesh, foot, size, pixel);
-                painter.add(std::mem::take(&mut mesh));
+                flame.behind(&mut art, foot, size, pixel);
+                std::mem::replace(&mut art, Art::new(&ctx)).paint(&painter);
                 let shown = (p.life * 9.0).clamp(0.0, 1.0);
                 let volume = flame.volume(foot, size);
                 painter.add(solids.flame(volume, light, shown));
-                flame.over(&mut mesh, foot, size, pixel);
+                flame.over(&mut art, foot, size, pixel);
             } else {
-                flame.mesh(&mut mesh, foot, size, pixel);
+                flame.mesh(&mut art, foot, size, pixel);
             }
+            art.paint(&painter);
             names.push((id, ground, size));
             if is_me && !p.gone {
                 let tip = tr("Te retourner");
@@ -2122,9 +2125,9 @@ impl App {
                 spin: 0.0,
                 light: None,
             };
-            let mut mesh = Mesh::default();
-            flame.mesh(&mut mesh, foot, size, pixel);
-            painter.add(mesh);
+            let mut art = Art::new(&ctx);
+            flame.mesh(&mut art, foot, size, pixel);
+            art.paint(&painter);
             names.push((id, spot, foot));
             if is_me {
                 continue;

@@ -163,6 +163,7 @@ function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { 
   const high = 246 - 14 * shout, arc = (c, w, from, by) => span(11, (i) => { const k = i / 10; return [c - w + 2 * w * k, from + 4 * by * k * (1 - k)]; });
   (one ? (eyeHidden(form.skin) && mood !== 'away' ? [] : [[56, 0, 0, 0, 26]]) : [eyes[0], eyes[1] ?? eyes[0]]).forEach((e, i) => {
     const s = i ? 1 : -1, c = one ? 200 : 200 + s * 62;
+    if (!one && eyesHidden(form.skin)[i]) return;
     if (mood === 'away') return add('ink', 15, arc(c, 40, high + 6, 20));
     if (mood === 'deaf') return add('ink', 16, [[c + s * 34, high - 24], [c - s * 24, high], [c + s * 34, high + 24]]);
     if (typeof e === 'number') return layeredEye(e, add, c, high, s, { x, y, t, level, shout, blink });
@@ -209,15 +210,15 @@ function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { 
   const tall = mixed(open * 54, 66 + 6 * Math.sin(t * 27), shout) * (one ? 0.8 : 1);
   my -= 6 * shout;
   // Une bouche dessinée à part : ce qu'elle ajoute, sous la bouche puis par-dessus.
-  const extras = (under) => worn?.[3] && mood !== 'away' && faceLayers('bouche', worn[3], add, (has) => !has('t') && has('u') === under && !has(tall < (extra === 'grin' ? 40 : 5) ? 'g' : 'r'), (has, points) => {
+  const extras = (under) => worn?.[3] && mood !== 'away' && faceLayers('bouche', worn[3], t, add, (has) => !has('t') && has('u') === under && !has(tall < (extra === 'grin' ? 40 : 5) ? 'g' : 'r'), (has, points, first) => {
     const beat = has('b') ? 1 + on * 0.06 * Math.sin(t * 2.6) : 1, down = has('j') && tall >= 5 ? tall * 0.55 : 0;
-    return { points: points.map(([a, b]) => [200 + a * beat, my + b * beat + down]), alpha: twinkle(has, points, t) };
+    return { points: points.map(([a, b]) => [200 + a * beat, my + b * beat + down]), alpha: twinkle(has, first, t) };
   });
   const middle = (k) => my + smile * (9 - 20 * k * k) - skew * k * 7 + (1 - Math.abs(k)) * 0.5, line = (f, wide, back) => span(17, (i) => { const k = (i / 8 - 1) * (back ? -1 : 1); return [200 + k * wide, f(k)]; });
   // Un contour : le bord du haut, puis celui du bas à rebours.
   const shape = (up, down, wide) => [...line(up, wide), ...line(down, wide, true).slice(1, 16)];
   // Ce qu'elle pose sur les dents du haut, qui la suivent : `gum` et `end`, leurs bords.
-  const onTeeth = (wide, gum, end) => worn?.[3] && faceLayers('bouche', worn[3], add, (has) => has('t'), (has, points) => ({
+  const onTeeth = (wide, gum, end) => worn?.[3] && faceLayers('bouche', worn[3], t, add, (has) => has('t'), (has, points) => ({
     points: points.map(([a, b]) => { const k = a / 45; return [200 + k * wide, gum(k) + Math.max(0, end(k) - gum(k)) * b / 10]; }), alpha: twinkle(has, points, t),
   }));
   extras(true);
@@ -283,10 +284,10 @@ const snoresSvg = (now) => snoreLines(now).map(([width, ink, d]) => `<path fill=
 const twinkle = (has, [[x]], t) => (has('c') ? 1 - clamp(t) * 0.35 * (1 + Math.sin(t * 3.1 + x)) : 1);
 function layeredEye(n, add, c, high, s, { x, y, t, level, shout, blink }) {
   const big = 1 + 0.05 * level + 0.1 * shout, shut = blink ? 0.12 : 1, on = clamp(t);
-  faceLayers('yeux', n, add, () => true, (has, points) => {
+  faceLayers('yeux', n, t, add, () => true, (has, points, first) => {
     const size = big * (has('g') ? 1 + 0.18 * level - 0.3 * shout : 1), side = has('m') ? s : 1, fall = has('y') ? (t * 0.45 + (s > 0 ? 0.5 : 0)) % 1 : 0;
-    const [ox, oy] = has('p') ? [x * 9, y * 9] : [0, 0], alpha = twinkle(has, points, t) * (has('y') ? mixed(1, Math.sin(Math.min(1, fall * 1.15) * Math.PI), on) : 1);
-    return { points: points.map(([a, b]) => [c + (a * side * size + ox) * big, high + (b * size + oy) * shut + on * fall * 34]), alpha };
+    const [ox, oy] = has('p') ? [x * 9, y * 9] : [0, 0], alpha = twinkle(has, first, t) * (has('y') ? mixed(1, Math.sin(Math.min(1, fall * 1.15) * Math.PI), on) : 1);
+    return { points: points.map(([a, b]) => [c + a * side * size + ox, high + (b * size + oy) * shut + on * fall * 34]), alpha };
   });
 }
 // Les yeux qui ont leur propre dessin.
