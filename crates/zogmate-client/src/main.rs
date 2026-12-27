@@ -62,6 +62,8 @@ mod mentions;
 mod motion;
 #[path = "gui/overlay.rs"]
 mod overlay;
+#[path = "gui/parlor.rs"]
+mod parlor;
 #[path = "gui/pictures.rs"]
 mod pictures;
 #[path = "gui/plain.rs"]

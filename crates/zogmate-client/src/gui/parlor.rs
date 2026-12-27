@@ -1,0 +1,538 @@
+//! La salle de poker, en volume : l'image préparée d'avance, la vue qui place
+//! dessus les joueurs, les cartes et les jetons, et de quoi les dessiner.
+
+use super::i18n::{Lang, lang};
+use super::theme;
+use eframe::egui::{self, Color32, Mesh, Pos2, Rect, Shape, Stroke, TextureHandle};
+use egui::{epaint::Vertex, pos2, vec2};
+use std::f32::consts::{PI, TAU};
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex, OnceLock};
+use zogmate_proto::games::{Card, HIDDEN};
+use zogmate_server::scenes;
+
+/// Un point de la salle : à droite, vers le fond, en hauteur.
+pub type Spot = [f32; 3];
+
+#[derive(serde::Deserialize)]
+pub struct Place {
+    #[serde(rename = "siege")]
+    pub seat: Spot,
+    #[serde(rename = "cartes")]
+    pub cards: [f32; 2],
+    #[serde(rename = "mise")]
+    pub bet: [f32; 2],
+    #[serde(rename = "bouton")]
+    pub button: [f32; 2],
+}
+
+#[derive(serde::Deserialize)]
+pub struct Room {
+    #[serde(rename = "taille")]
+    size: [f32; 2],
+    /// Projection vers l'image : largeur, hauteur, éloignement.
+    #[serde(rename = "vue")]
+    camera: [[f32; 4]; 3],
+    #[serde(rename = "feu")]
+    pub fire: Spot,
+    /// Flammes des bougies et ampoules des guirlandes.
+    #[serde(rename = "lueurs")]
+    pub lights: Vec<Spot>,
+    /// Le bord de la table : demi-longueur, demi-largeur et hauteur.
+    #[serde(rename = "table")]
+    edge: Spot,
+    /// Les cinq cartes : largeur d'une carte, écart et ligne.
+    #[serde(rename = "tableau")]
+    pub board: Spot,
+    pub pot: [f32; 2],
+    /// D'où viennent les cartes.
+    #[serde(rename = "paquet")]
+    pub deck: Spot,
+    /// Part de l'image qui doit rester visible.
+    #[serde(rename = "utile")]
+    safe: [f32; 2],
+    /// La première place est la mienne ; les autres suivent, vers la gauche.
+    pub places: Vec<Place>,
+}
+
+/// Hauteur du tapis.
+pub const FELT: f32 = 1.33;
+
+/// Cette zone est trop étroite pour la salle en largeur.
+pub fn is_tall(area: egui::Vec2) -> bool {
+    area.x < area.y * 1.25
+}
+
+/// La salle en largeur, ou en hauteur pour une fenêtre étroite.
+pub fn room(tall: bool) -> &'static Room {
+    #[derive(serde::Deserialize)]
+    struct Both {
+        #[serde(rename = "large")]
+        wide: Room,
+        #[serde(rename = "haut")]
+        tall: Room,
+    }
+    static ROOMS: OnceLock<Both> = OnceLock::new();
+    let both = ROOMS.get_or_init(|| {
+        let plan = scenes::game("salle.json").expect("plan de la salle");
+        serde_json::from_slice(plan).expect("plan de la salle")
+    });
+    if tall { &both.tall } else { &both.wide }
+}
+
+/// Où s'assoient les autres, selon leur nombre : toujours en face et bien répartis.
+pub fn seating(others: usize) -> &'static [usize] {
+    match others {
+        0 => &[],
+        1 => &[4],
+        2 => &[3, 5],
+        3 => &[2, 4, 6],
+        4 => &[2, 3, 5, 6],
+        5 => &[2, 3, 4, 5, 6],
+        6 => &[1, 2, 3, 5, 6, 7],
+        7 => &[1, 2, 3, 4, 5, 6, 7],
+        _ => &[0, 1, 2, 3, 4, 5, 6, 7],
+    }
+}
+
+/// La salle posée dans la fenêtre.
+#[derive(Clone, Copy)]
+pub struct View {
+    pub image: Rect,
+    pub room: &'static Room,
+}
+
+impl View {
+    /// L'image couvre la zone, sans jamais couper les joueurs.
+    pub fn cover(area: Rect, room: &'static Room) -> Self {
+        let ratio = room.size[0] / room.size[1];
+        let wide = (area.width().max(area.height() * ratio))
+            .min(area.width() / room.safe[0])
+            .min(area.height() / room.safe[1] * ratio);
+        let size = vec2(wide, wide / ratio);
+        let spare = area.size() - size;
+        // Trop basse, elle laisse son vide en bas, sous les boutons.
+        let down = if spare.y > 0.0 { 0.0 } else { 0.6 };
+        let image = Rect::from_min_size(area.min + spare * vec2(0.5, down), size);
+        Self { image, room }
+    }
+
+    pub fn at(&self, [x, y, z]: Spot) -> Pos2 {
+        let [u, v, w] = self
+            .room
+            .camera
+            .map(|r| r[0] * x + r[1] * y + r[2] * z + r[3]);
+        self.image.min + vec2(u / w, v / w) * self.image.size()
+    }
+
+    /// Une unité de la salle, à cet endroit de l'écran.
+    pub fn unit(&self, [x, y, z]: Spot) -> f32 {
+        self.at([x + 0.5, y, z]).x - self.at([x - 0.5, y, z]).x
+    }
+
+    /// Un point du tapis.
+    pub fn felt(&self, [x, y]: [f32; 2]) -> Pos2 {
+        self.at([x, y, FELT])
+    }
+
+    fn uv(&self, at: Pos2) -> Pos2 {
+        ((at - self.image.min) / self.image.size()).to_pos2()
+    }
+
+    /// La salle entière, ou sa part de lumière.
+    pub fn ground(&self, p: &egui::Painter, texture: &TextureHandle, tint: Color32) {
+        let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        p.image(texture.id(), self.image, all, tint);
+    }
+
+    /// La table seule, repeinte devant ceux qui sont assis derrière.
+    pub fn table(&self, p: &egui::Painter, texture: &TextureHandle, tint: Color32) {
+        let [a, b, z] = self.room.edge;
+        // Le grand axe suit la largeur ou la profondeur de la salle.
+        let (r, long) = (a.min(b), (a - b).abs());
+        let mut mesh = Mesh::with_texture(texture.id());
+        let mut add = |at: Pos2| {
+            mesh.vertices.push(Vertex {
+                pos: at,
+                uv: self.uv(at),
+                color: tint,
+            });
+        };
+        add(self.at([0.0, 0.0, z]));
+        const STEPS: u32 = 96;
+        for n in 0..STEPS {
+            let (sin, cos) = (n as f32 / STEPS as f32 * TAU).sin_cos();
+            let (dx, dy) = if a > b { (long, 0.0) } else { (0.0, long) };
+            let x = r * cos + dx * cos.signum();
+            let y = r * sin + dy * sin.signum();
+            add(self.at([x, y, z]));
+        }
+        for n in 0..STEPS {
+            mesh.add_triangle(0, 1 + n, 1 + (n + 1) % STEPS);
+        }
+        p.add(mesh);
+    }
+}
+
+/// Les images d'une salle.
+pub struct Scene {
+    pub ground: TextureHandle,
+    pub glow: TextureHandle,
+}
+
+/// Les cartes et les jetons.
+pub struct Kit {
+    cards: TextureHandle,
+    chips: TextureHandle,
+}
+
+enum Slot<T> {
+    Empty,
+    Coming(Receiver<Option<T>>),
+    Ready(Arc<T>),
+}
+
+impl<T: Send + 'static> Slot<T> {
+    /// Ce qui est prêt. Sinon, le prépare sans faire attendre l'affichage.
+    fn get(
+        &mut self,
+        ctx: &egui::Context,
+        make: impl FnOnce(&egui::Context) -> Option<T> + Send + 'static,
+    ) -> Option<Arc<T>> {
+        if let Slot::Empty = self {
+            let (tx, rx) = channel();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(make(&ctx));
+                ctx.request_repaint();
+            });
+            *self = Slot::Coming(rx);
+        }
+        if let Slot::Coming(rx) = self
+            && let Ok(Some(done)) = rx.try_recv()
+        {
+            *self = Slot::Ready(Arc::new(done));
+        }
+        match self {
+            Slot::Ready(t) => Some(t.clone()),
+            _ => None,
+        }
+    }
+}
+
+struct Store {
+    kit: Slot<Kit>,
+    /// La salle en petit, sur la carte du jeu.
+    small: Slot<TextureHandle>,
+    /// La salle en largeur, puis en hauteur.
+    rooms: [Slot<Scene>; 2],
+}
+
+fn store(ctx: &egui::Context) -> Arc<Mutex<Store>> {
+    ctx.data_mut(|d| {
+        let id = egui::Id::new("salle de poker");
+        d.get_temp_mut_or_insert_with(id, || {
+            Arc::new(Mutex::new(Store {
+                kit: Slot::Empty,
+                small: Slot::Empty,
+                rooms: [Slot::Empty, Slot::Empty],
+            }))
+        })
+        .clone()
+    })
+}
+
+/// Rend la mémoire des salles, une fois la partie finie.
+pub fn leave(ctx: &egui::Context) {
+    if let Ok(mut s) = store(ctx).lock()
+        && s.rooms.iter().any(|r| !matches!(r, Slot::Empty))
+    {
+        s.rooms = [Slot::Empty, Slot::Empty];
+    }
+}
+
+fn picture(name: &str) -> Option<image::RgbaImage> {
+    let all = image::load_from_memory(scenes::game(name)?).ok()?;
+    Some(all.to_rgba8())
+}
+
+pub fn scene(ctx: &egui::Context, tall: bool) -> Option<Arc<Scene>> {
+    let store = store(ctx);
+    let mut s = store.lock().ok()?;
+    s.rooms[usize::from(tall)].get(ctx, move |ctx| {
+        let name = if tall { "salle-haut" } else { "salle-large" };
+        let open = |name: &str, light: bool| {
+            let one = picture(name)?;
+            let size = [one.width() as usize, one.height() as usize];
+            // Une lumière s'ajoute à ce qu'elle éclaire : elle ne cache rien.
+            let alpha = if light { 0 } else { 255 };
+            let color = |p: &image::Rgba<u8>| {
+                Color32::from_rgba_premultiplied(p.0[0], p.0[1], p.0[2], alpha)
+            };
+            let image = egui::ColorImage::new(size, one.pixels().map(color).collect());
+            Some(ctx.load_texture("salle", image, egui::TextureOptions::LINEAR))
+        };
+        Some(Scene {
+            ground: open(&format!("{name}.webp"), false)?,
+            glow: open(&format!("{name}-feu.webp"), true)?,
+        })
+    })
+}
+
+fn kit(ctx: &egui::Context) -> Option<Arc<Kit>> {
+    let store = store(ctx);
+    let mut s = store.lock().ok()?;
+    s.kit.get(ctx, |ctx| {
+        let open = |name: &str| {
+            let one = picture(name)?;
+            let size = [one.width() as usize, one.height() as usize];
+            let image = egui::ColorImage::from_rgba_unmultiplied(size, &one);
+            // Les cartes se voient bien plus petites que leur dessin.
+            let fine = egui::TextureOptions {
+                mipmap_mode: Some(egui::TextureFilter::Linear),
+                ..egui::TextureOptions::LINEAR
+            };
+            Some(ctx.load_texture(name, image, fine))
+        };
+        Some(Kit {
+            cards: open("cartes.webp")?,
+            chips: open("jetons.webp")?,
+        })
+    })
+}
+
+/// La salle en petit, qui remplit ce cadre aux coins ronds.
+pub fn backdrop(p: &egui::Painter, rect: Rect, round: f32) {
+    let store = store(p.ctx());
+    let Ok(mut s) = store.lock() else { return };
+    let small = s.small.get(p.ctx(), |ctx| {
+        let one = picture("salle-mini.webp")?;
+        let size = [one.width() as usize, one.height() as usize];
+        let image = egui::ColorImage::from_rgba_unmultiplied(size, &one);
+        Some(ctx.load_texture("salle", image, egui::TextureOptions::LINEAR))
+    });
+    let Some(small) = small else { return };
+    let size = small.size_vec2();
+    let shown = rect.height() / rect.width() * size.x / size.y;
+    let (w, h) = (1f32.min(1.0 / shown), 1f32.min(shown));
+    let uv = Rect::from_center_size(pos2(0.5, 0.5), vec2(w, h));
+    let shape = egui::epaint::RectShape::filled(rect, round, Color32::from_gray(170));
+    p.add(shape.with_texture(small.id(), uv));
+}
+
+/// La planche des cartes : colonnes et rangées (voir `tools/gen-cartes.py`).
+const SHEET: [f32; 2] = [13.0, 6.0];
+/// Une case par rapport à sa carte : elle garde un bord vide autour d'elle.
+const CELL: f32 = 240.0 / 230.0;
+/// Hauteur d'une carte pour une largeur de 1.
+pub const HIGH: f32 = 340.0 / 240.0;
+
+/// La case d'une carte sur la planche.
+fn cell(card: Card, english: bool) -> [u8; 2] {
+    if card == HIDDEN {
+        return [12, 4];
+    }
+    let (rank, suit) = (card / 4, card % 4);
+    match rank {
+        9..=11 if english => [suit * 3 + rank - 9, 4],
+        _ => [rank.min(12), suit],
+    }
+}
+
+/// Une carte. `to` donne l'endroit de chaque point, de -0,5 à 0,5 sur sa largeur
+/// et sa hauteur : la carte suit la perspective de la table.
+pub fn card(p: &egui::Painter, card: Card, lit: bool, to: impl Fn(f32, f32) -> Pos2) {
+    // Le contour de la carte, un peu plus large qu'elle.
+    let outline = |grow: f32| -> Vec<Pos2> {
+        let (rx, ry) = (0.142, 0.142 / HIGH);
+        let corners = [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)];
+        let round = corners.iter().enumerate().flat_map(|(n, (sx, sy))| {
+            (0..=5).map(move |step| {
+                let a = (n as f32 + step as f32 / 5.0) * PI / 2.0;
+                let x = sx * (0.5 - rx) + rx * a.cos();
+                let y = sy * (0.5 - ry) + ry * a.sin();
+                (x * (1.0 + grow), y * (1.0 + grow / HIGH))
+            })
+        });
+        round.map(|(x, y)| to(x, y)).collect()
+    };
+    let high = to(0.0, 0.5).y - to(0.0, -0.5).y;
+    let shade = outline(0.03)
+        .into_iter()
+        .map(|q| q + vec2(0.0, high * 0.045));
+    let dark = Color32::from_black_alpha(80);
+    p.add(Shape::convex_polygon(shade.collect(), dark, Stroke::NONE));
+    if lit {
+        let edge = outline(0.13);
+        p.add(Shape::convex_polygon(edge, theme::HEART, Stroke::NONE));
+    }
+    let Some(kit) = kit(p.ctx()) else {
+        let paper = Color32::from_rgb(0xff, 0xf6, 0xe9);
+        p.add(Shape::convex_polygon(outline(0.0), paper, Stroke::NONE));
+        return;
+    };
+    let [col, row] = cell(card, lang() == Lang::En).map(f32::from);
+    let mut mesh = Mesh::with_texture(kit.cards.id());
+    const N: u32 = 5;
+    for j in 0..=N {
+        for i in 0..=N {
+            let (x, y) = (i as f32 / N as f32, j as f32 / N as f32);
+            mesh.vertices.push(Vertex {
+                pos: to((x - 0.5) * CELL, (y - 0.5) * CELL),
+                uv: pos2((col + x) / SHEET[0], (row + y) / SHEET[1]),
+                color: Color32::WHITE,
+            });
+        }
+    }
+    for j in 0..N {
+        for i in 0..N {
+            let a = j * (N + 1) + i;
+            let b = a + N + 1;
+            mesh.add_triangle(a, a + 1, b);
+            mesh.add_triangle(b, a + 1, b + 1);
+        }
+    }
+    p.add(mesh);
+}
+
+/// Une carte à plat devant les yeux.
+pub fn held(p: &egui::Painter, center: Pos2, w: f32, angle: f32, face: Card, lit: bool) {
+    let (sin, cos) = angle.sin_cos();
+    card(p, face, lit, |x, y| {
+        let (x, y) = (x * w, y * w * HIGH);
+        center + vec2(x * cos - y * sin, x * sin + y * cos)
+    });
+}
+
+/// Une carte posée sur la table, un peu relevée vers nous par `tilt`.
+pub fn laid(
+    p: &egui::Painter,
+    view: &View,
+    [x, y, z]: Spot,
+    (w, angle, tilt): (f32, f32, f32),
+    face: Card,
+    lit: bool,
+) {
+    let ((sin, cos), (up, flat)) = (angle.sin_cos(), tilt.sin_cos());
+    let h = w * HIGH;
+    card(p, face, lit, |u, v| {
+        let (dx, dy) = (u * w * cos - v * h * sin, u * w * sin + v * h * cos);
+        view.at([x + dx, y - dy * flat, z + (h / 2.0 - dy) * up])
+    });
+}
+
+/// Le jeton du donneur, dans la bande des jetons.
+pub const DEALER: usize = 5;
+/// Valeur des jetons, du plus grand au plus petit, et leur case.
+const CHIPS: [(u32, usize); 5] = [(1000, 4), (500, 1), (100, 0), (50, 3), (10, 2)];
+
+/// Un jeton de rayon `r`, vu comme ceux de la table.
+pub fn chip(p: &egui::Painter, center: Pos2, r: f32, which: usize) {
+    let Some(kit) = kit(p.ctx()) else { return };
+    // L'image fait 2,12 rayons de large, aux trois quarts en hauteur.
+    let size = vec2(r * 2.12, r * 1.59);
+    let uv = Rect::from_min_max(
+        pos2(which as f32 / 6.0, 0.0),
+        pos2((which + 1) as f32 / 6.0, 1.0),
+    );
+    let rect = Rect::from_center_size(center, size);
+    p.image(kit.chips.id(), rect, uv, Color32::WHITE);
+}
+
+/// Les jetons qui font cette somme : des piles d'au plus cinq, trois au plus.
+fn piles(mut n: u32) -> Vec<Vec<usize>> {
+    let mut all = vec![];
+    for (value, which) in CHIPS {
+        let count = (n / value).min(9);
+        n -= (n / value) * value;
+        all.extend(std::iter::repeat_n(which, count as usize));
+    }
+    if all.is_empty() {
+        all.push(CHIPS[4].1);
+    }
+    all.truncate(15);
+    all.chunks(5).map(<[usize]>::to_vec).collect()
+}
+
+/// Des jetons empilés, posés ici. `r` : rayon d'un jeton.
+pub fn stacks(p: &egui::Painter, at: Pos2, r: f32, n: u32) {
+    let piles = piles(n);
+    let wide = r * 2.08;
+    let left = at.x - wide * (piles.len() - 1) as f32 / 2.0;
+    for (i, pile) in piles.iter().enumerate() {
+        let foot = pos2(left + i as f32 * wide, at.y);
+        let shade = Rect::from_center_size(foot + vec2(r * 0.18, r * 0.22), vec2(2.3, 1.4) * r);
+        p.add(egui::epaint::EllipseShape::filled(
+            shade.center(),
+            shade.size() / 2.0,
+            Color32::from_black_alpha(70),
+        ));
+        for (k, which) in pile.iter().enumerate() {
+            // Une pile faite à la main n'est jamais bien droite.
+            let off = ((k * 7 + i * 3) % 5) as f32 - 2.0;
+            chip(
+                p,
+                foot + vec2(off * r * 0.025, -(k as f32) * r * 0.245),
+                r,
+                *which,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn everything_at_the_table_stays_in_sight() {
+        for size in [
+            vec2(1160.0, 740.0),
+            vec2(1900.0, 760.0),
+            vec2(980.0, 780.0),
+            vec2(760.0, 700.0),
+            vec2(640.0, 760.0),
+            vec2(380.0, 440.0),
+        ] {
+            let area = Rect::from_min_size(pos2(40.0, 90.0), size);
+            let room = room(is_tall(size));
+            let view = View::cover(area, room);
+            assert_eq!(room.places.len(), 8);
+            for place in &room.places {
+                for at in [place.cards, place.bet, place.button] {
+                    assert!(area.contains(view.felt(at)), "{size:?} {at:?}");
+                }
+            }
+            for i in seating(7) {
+                assert!(area.contains(view.at(room.places[*i].seat)), "{size:?} {i}");
+            }
+            // Le fond est plus loin, donc plus petit et plus haut.
+            let (far, near) = ([0.0, 3.0, FELT], [0.0, -3.0, FELT]);
+            assert!(view.at(far).y < view.at(near).y);
+            assert!(view.unit(far) < view.unit(near));
+        }
+    }
+
+    #[test]
+    fn every_card_has_its_own_picture() {
+        for english in [false, true] {
+            let mut seen: Vec<_> = (0..52).map(|c| cell(c, english)).collect();
+            seen.push(cell(HIDDEN, english));
+            for (i, one) in seen.iter().enumerate() {
+                assert!(f32::from(one[0]) < SHEET[0] && f32::from(one[1]) < SHEET[1]);
+                assert!(!seen[..i].contains(one));
+            }
+        }
+        for name in ["cartes.webp", "jetons.webp", "salle-mini.webp"] {
+            assert!(picture(name).is_some());
+        }
+    }
+
+    #[test]
+    fn chips_add_up() {
+        assert_eq!(piles(0), [[2]]);
+        assert_eq!(piles(160), [[0, 3, 2]]);
+        let big = piles(12_890);
+        assert!(big.len() <= 3 && big.iter().all(|p| p.len() <= 5));
+    }
+}

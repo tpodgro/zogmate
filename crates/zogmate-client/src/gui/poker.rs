@@ -3,192 +3,21 @@
 use super::games::{Seats, act_name};
 use super::i18n::tr;
 use super::theme;
-use super::{App, blaze, emoji, form, look, motion};
-use eframe::egui::{self, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
+use super::{App, blaze, emoji, form, lobby, motion, parlor};
+use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 use form::Btn;
-use std::f32::consts::{PI, TAU};
-use zogmate_proto::games::{Act, Card, HIDDEN, Move, PokerView, RANKS, Status};
+use parlor::{FELT, Spot, View};
+use std::f32::consts::PI;
+use zogmate_proto::games::{Act, HIDDEN, Move, PokerView, RANKS, Status};
 
-/// Le tapis, son liseré et le bois autour.
-pub const FELT: Color32 = Color32::from_rgb(0x1f, 0x5a, 0x49);
-const FELT_LINE: Color32 = Color32::from_rgb(0x2f, 0x78, 0x63);
-const WOOD: Color32 = Color32::from_rgb(0x6b, 0x42, 0x2c);
-const WOOD_DARK: Color32 = Color32::from_rgb(0x44, 0x29, 0x1c);
-const PAPER: Color32 = Color32::from_rgb(0xff, 0xfa, 0xf3);
-const RED: Color32 = Color32::from_rgb(0xd9, 0x26, 0x3a);
-
-/// En dessous de cette largeur de tapis, noms et mises se serrent.
-const TIGHT: f32 = 420.0;
-
-const HEIGHTS: [&str; 13] = [
-    "2", "3", "4", "5", "6", "7", "8", "9", "10", "V", "D", "R", "A",
-];
-const HEIGHTS_EN: [&str; 13] = [
-    "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A",
-];
-
-fn height(card: Card) -> &'static str {
-    let names = if super::i18n::lang() == super::i18n::Lang::En {
-        HEIGHTS_EN
-    } else {
-        HEIGHTS
-    };
-    names[usize::from(card / 4).min(12)]
-}
-
-fn turned(center: Pos2, angle: f32, x: f32, y: f32) -> Pos2 {
-    let (sin, cos) = angle.sin_cos();
-    center + vec2(x * cos - y * sin, x * sin + y * cos)
-}
-
-/// Pique, cœur, carreau ou trèfle, haut de `size`.
-fn suit(p: &egui::Painter, center: Pos2, size: f32, angle: f32, suit: u8, ink: Color32) {
-    let at = |x: f32, y: f32| turned(center, angle, x * size, y * size);
-    let shape = |points: &[(f32, f32)]| {
-        let points = points.iter().map(|(x, y)| at(*x, *y)).collect();
-        p.add(Shape::convex_polygon(points, ink, Stroke::NONE));
-    };
-    let round = |x: f32, y: f32, r: f32| {
-        p.circle_filled(at(x, y), r * size, ink);
-    };
-    match suit {
-        1 => {
-            round(-0.235, -0.17, 0.27);
-            round(0.235, -0.17, 0.27);
-            shape(&[(-0.44, 0.0), (0.0, -0.19), (0.44, 0.0), (0.0, 0.5)]);
-        }
-        2 => shape(&[(0.0, -0.52), (0.39, 0.0), (0.0, 0.52), (-0.39, 0.0)]),
-        0 => {
-            round(-0.225, 0.1, 0.245);
-            round(0.225, 0.1, 0.245);
-            shape(&[(-0.42, -0.05), (0.0, -0.52), (0.42, -0.05), (0.0, 0.16)]);
-            shape(&[(0.0, 0.05), (0.17, 0.5), (-0.17, 0.5)]);
-        }
-        _ => {
-            round(0.0, -0.26, 0.235);
-            round(-0.255, 0.1, 0.235);
-            round(0.255, 0.1, 0.235);
-            round(0.0, 0.0, 0.14);
-            shape(&[(0.0, 0.0), (0.17, 0.5), (-0.17, 0.5)]);
-        }
-    }
-}
-
-/// Un rectangle arrondi, tourné.
-fn slab(
-    p: &egui::Painter,
-    center: Pos2,
-    size: Vec2,
-    radius: f32,
-    angle: f32,
-    fill: Color32,
-    line: Stroke,
-) {
-    let mut points = vec![];
-    let (w, h) = (size.x / 2.0 - radius, size.y / 2.0 - radius);
-    for (n, (sx, sy)) in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)]
-        .into_iter()
-        .enumerate()
-    {
-        for step in 0..=5 {
-            let a = (n as f32 + step as f32 / 5.0) * PI / 2.0;
-            points.push(turned(
-                center,
-                angle,
-                sx * w + radius * a.cos(),
-                sy * h + radius * a.sin(),
-            ));
-        }
-    }
-    p.add(Shape::convex_polygon(points, fill, line));
-}
-
-/// Une carte large de `w`, à l'endroit ou de dos.
-pub fn card(p: &egui::Painter, center: Pos2, w: f32, angle: f32, card: Card, lit: bool) {
-    let size = vec2(w, w * 1.42);
-    let radius = w * 0.15;
-    let shade = Color32::from_black_alpha(60);
-    slab(
-        p,
-        center + vec2(0.0, w * 0.05),
-        size,
-        radius,
-        angle,
-        shade,
-        Stroke::NONE,
-    );
-    if lit {
-        let more = size + Vec2::splat(6.0);
-        slab(
-            p,
-            center,
-            more,
-            radius + 3.0,
-            angle,
-            theme::HEART,
-            Stroke::NONE,
-        );
-    }
-    if card == HIDDEN {
-        slab(p, center, size, radius, angle, PAPER, Stroke::NONE);
-        let inner = size - Vec2::splat(w * 0.14);
-        slab(
-            p,
-            center,
-            inner,
-            radius * 0.7,
-            angle,
-            theme::ORANGE,
-            Stroke::NONE,
-        );
-        blaze::flame(
-            p,
-            center + vec2(0.0, w * 0.08),
-            w * 0.2,
-            1.0,
-            0.0,
-            theme::HEART,
-        );
-        return;
-    }
-    slab(p, center, size, radius, angle, PAPER, Stroke::NONE);
-    let color = card % 4;
-    let ink = if matches!(color, 1 | 2) {
-        RED
-    } else {
-        theme::INK
-    };
-    let font = theme::title_font(w * 0.44);
-    let text = p.layout_no_wrap(height(card).to_string(), font, ink);
-    // En haut à gauche, la valeur ; le signe occupe le bas.
-    let half = text.size() / 2.0;
-    let spot = turned(
-        center,
-        angle,
-        -w * 0.5 + w * 0.09 + half.x.max(w * 0.17),
-        -w * 0.42,
-    );
-    let corner = turned(spot, angle, -half.x, -half.y);
-    p.add(egui::epaint::TextShape::new(corner, text, ink).with_angle(angle));
-    let at = turned(center, angle, w * 0.12, w * 0.24);
-    suit(p, at, w * 0.6, angle, color, ink);
-}
-
-/// Un jeton de poker, vu de dessus.
-pub fn chip(p: &egui::Painter, center: Pos2, r: f32, color: Color32) {
-    p.circle_filled(
-        center + vec2(0.0, r * 0.14),
-        r,
-        Color32::from_black_alpha(70),
-    );
-    p.circle_filled(center, r, color);
-    for n in 0..6 {
-        let a = n as f32 / 6.0 * TAU;
-        let to = |k: f32| center + vec2(a.cos(), a.sin()) * r * k;
-        p.line_segment([to(0.7), to(0.98)], Stroke::new(r * 0.26, PAPER));
-    }
-    p.circle_stroke(center, r * 0.6, Stroke::new((r * 0.1).max(1.0), PAPER));
-}
+/// Le tapis, sous les images de la salle le temps qu'elles arrivent.
+const DUSK: Color32 = Color32::from_rgb(0x24, 0x12, 0x16);
+/// Ce qui porte un texte dans la salle.
+const PLATE: Color32 = Color32::from_rgb(0x17, 0x10, 0x12);
+/// Du milieu d'une flamme à son pied, en rayons.
+const FOOT: f32 = 0.98;
+/// Combien les cartes posées se relèvent vers nous.
+const TILT: f32 = 0.22;
 
 /// Un nombre avec ses séparateurs.
 pub fn amount(n: u32) -> String {
@@ -203,34 +32,52 @@ pub fn amount(n: u32) -> String {
     out
 }
 
-/// Des jetons et leur nombre, centrés ici.
-fn stack(p: &egui::Painter, center: Pos2, n: u32, big: bool) {
-    let (size, r) = if big { (18.0, 10.0) } else { (13.5, 7.5) };
+/// Un nombre dans une pastille sombre, centré ici.
+fn pill(p: &egui::Painter, center: Pos2, n: u32, size: f32) {
     let text = p.layout_no_wrap(amount(n), theme::bold_font(size), Color32::WHITE);
-    let width = text.size().x + r * 2.0 + 20.0;
-    let rect = Rect::from_center_size(center, vec2(width, size + 11.0));
-    p.rect_filled(rect, rect.height() / 2.0, Color32::from_black_alpha(110));
-    chip(p, pos2(rect.left() + r + 5.0, center.y), r, theme::ORANGE);
-    let at = pos2(
-        rect.right() - text.size().x - 10.0,
-        center.y - text.size().y / 2.0,
-    );
-    p.galley(at, text, Color32::WHITE);
+    let rect = Rect::from_center_size(center, text.size() + vec2(size, size * 0.3));
+    let dark = PLATE.gamma_multiply(0.82);
+    p.rect_filled(rect, rect.height() / 2.0, dark);
+    p.galley(center - text.size() / 2.0, text, Color32::WHITE);
+}
+
+/// Des jetons sur le tapis et leur nombre dessous.
+fn bet(p: &egui::Painter, view: &View, at: Pos2, n: u32, big: bool) {
+    let unit = view.unit([0.0, 0.0, FELT]);
+    let k = if big { 1.15 } else { 1.0 };
+    let r = (unit * 0.19).clamp(6.5, 17.0) * k;
+    parlor::stacks(p, at, r, n);
+    let size = (unit * 0.2).clamp(11.5, 17.0) * k;
+    pill(p, at + vec2(0.0, r * 0.75 + size * 0.75), n, size);
 }
 
 /// Autour de la flamme de qui joue : le temps qui lui reste.
 fn countdown(p: &egui::Painter, center: Pos2, r: f32, k: f32) {
-    p.circle_stroke(
-        center,
-        r,
-        Stroke::new(4.0_f32, Color32::from_black_alpha(90)),
-    );
+    let dark = Color32::from_black_alpha(130);
+    p.circle_stroke(center, r, Stroke::new(5.0_f32, dark));
     let ink = if k < 0.25 {
         theme::DANGER
     } else {
         theme::HEART
     };
-    super::games::arc(p, center, r, k, Stroke::new(4.0_f32, ink));
+    super::games::arc(p, center, r, k, Stroke::new(5.0_f32, ink));
+}
+
+/// Un joueur, une fois sa place trouvée à l'écran.
+#[derive(Clone, Copy)]
+struct Chair {
+    /// Son numéro dans la partie, et sa place dans la salle.
+    seat: usize,
+    place: usize,
+    flame: Pos2,
+    r: f32,
+}
+
+impl Chair {
+    /// Assis de l'autre côté : la table cache ses pieds.
+    fn far(self) -> bool {
+        (3..=5).contains(&self.place)
+    }
 }
 
 impl App {
@@ -238,58 +85,108 @@ impl App {
         let all = ui.available_rect_before_wrap();
         let me = seats.me.filter(|i| v.hands.get(*i).is_some());
         let narrow = all.width() < 640.0;
+        let tall = parlor::is_tall(all.size());
         let foot = match me {
             Some(_) if narrow => 128.0,
             Some(_) => 84.0,
-            None => 16.0,
+            None => 10.0,
         };
         let p = ui.painter().with_clip_rect(all);
-        p.rect_filled(all, 0.0, theme::SCENE);
-        // Les joueurs débordent du tapis : il leur faut de la place autour.
-        let hand = if me.is_some() { 70.0 } else { 46.0 };
-        let room = Rect::from_min_max(
-            all.min + vec2(if narrow { 52.0 } else { 84.0 }, 66.0),
-            all.max - vec2(if narrow { 52.0 } else { 84.0 }, foot + hand),
-        );
-        let high = room.height().clamp(150.0, 440.0);
-        let size = vec2(room.width().min(high * 2.3).max(200.0), high);
-        let table = Rect::from_center_size(room.center(), size);
-        let round = high / 2.0;
-        p.rect_filled(
-            table.expand(17.0).translate(vec2(0.0, 7.0)),
-            round + 17.0,
-            Color32::from_black_alpha(80),
-        );
-        p.rect_filled(table.expand(17.0), round + 17.0, WOOD_DARK);
-        p.rect_filled(
-            table.expand(15.0).translate(vec2(0.0, -2.0)),
-            round + 15.0,
-            WOOD,
-        );
-        p.rect_filled(table, round, FELT);
-        let line = Stroke::new(2.0_f32, FELT_LINE);
-        let inner = table.shrink(high * 0.09);
-        p.rect_stroke(inner, inner.height() / 2.0, line, egui::StrokeKind::Inside);
-        self.ui_board(ui, &p, table, v);
+        p.rect_filled(all, 0.0, DUSK);
+        // Mes cartes et mes boutons gardent le bas ; la salle passe dessous.
+        let keep = if tall { foot * 0.75 } else { foot * 0.25 };
+        let view = View::cover(all.with_max_y(all.bottom() - keep), parlor::room(tall));
+        let ctx = ui.ctx().clone();
+        let scene = parlor::scene(&ctx, tall);
+        let time = ui.input(|i| i.time) as f32;
+        let calm = motion::calm();
+        let t = if calm { 0.0 } else { time };
+        // Le feu éclaire toute la pièce, et vacille.
+        let flicker = 0.62 + 0.12 * (t * 9.1).sin() * (t * 3.3).sin() + 0.08 * (t * 5.7).sin();
+        let warm = Color32::WHITE.gamma_multiply(flicker);
+        if let Some(s) = &scene {
+            view.ground(&p, &s.ground, Color32::WHITE);
+            let hearth = view.room.fire;
+            lobby::chimney(&p, view.at(hearth), view.unit(hearth), 0.62, t);
+            view.ground(&p, &s.glow, warm);
+            for (n, at) in view.room.lights.iter().enumerate() {
+                let beat = 0.30 + 0.10 * (t * 2.3 + n as f32 * 1.7).sin();
+                let size = Vec2::splat(view.unit(*at) * 0.55);
+                let gold = Color32::from_rgb(0xff, 0xb8, 0x66);
+                lobby::halo(&p, view.at(*at), size, gold, beat);
+            }
+            if !calm {
+                lobby::animate(&ctx, lobby::REST);
+            }
+        }
 
         let n = v.hands.len();
-        let first = me.unwrap_or(0);
+        let others = n - usize::from(me.is_some());
+        let first = me.map_or(0, |i| i + 1);
+        let chairs: Vec<Chair> = (parlor::seating(others).iter().zip(0..others))
+            .map(|(place, k)| {
+                let at = view.room.places[*place].seat;
+                let r = (view.unit(at) * 0.72).clamp(17.0, 90.0);
+                Chair {
+                    seat: (first + k) % n,
+                    place: *place,
+                    flame: view.at(at) - vec2(0.0, r * FOOT),
+                    r,
+                }
+            })
+            .collect();
         let left = self.play.left();
-        for k in 0..n {
-            let i = (first + k) % n;
-            if Some(i) == me {
-                continue;
-            }
-            let shift = if me.is_some() { 0.0 } else { 0.5 };
-            let angle = PI / 2.0 + TAU * (k as f32 + shift) / n as f32;
-            // Un rectangle arrondi écarte mieux les places qu'une ellipse.
-            let soft = |v: f32| v.signum() * v.abs().powf(0.78);
-            let half = table.size() / 2.0 + Vec2::splat(12.0);
-            let at = table.center() + vec2(soft(angle.cos()) * half.x, soft(angle.sin()) * half.y);
-            self.ui_seat(ui, &p, (at, table), i, v, seats, left);
+        for c in chairs.iter().filter(|c| c.far()) {
+            self.ui_flame(&p, &view, &chairs, *c, v, seats, left);
+        }
+        if let Some(s) = &scene {
+            view.table(&p, &s.ground, Color32::WHITE);
+            view.table(&p, &s.glow, warm);
+        }
+        for c in chairs.iter().filter(|c| !c.far()) {
+            self.ui_flame(&p, &view, &chairs, *c, v, seats, left);
+        }
+        // Du fond vers l'avant : ce qui est plus près passe devant.
+        for c in &chairs {
+            self.ui_hand(ui, &p, &view, *c, v);
+        }
+        self.ui_board(ui, &p, &view, v);
+        for c in &chairs {
+            self.ui_bet(ui, &p, &view, (c.seat, c.place), v);
         }
         if let Some(i) = me {
-            self.ui_mine(ui, &p, table, i, v, seats, left);
+            self.ui_bet(ui, &p, &view, (i, 0), v);
+        }
+        let plates: Vec<Rect> = (chairs.iter())
+            .map(|c| self.ui_plate(ui, &p, *c, v, seats))
+            .collect();
+        for (c, plate) in chairs.iter().zip(plates) {
+            let up = plate.height() * 0.33;
+            let at = if c.far() {
+                plate.center_top() - vec2(0.0, up)
+            } else if tall {
+                // Le voisin du dessus est trop près : on l'écrit à côté.
+                c.flame
+            } else {
+                c.flame - vec2(0.0, c.r * 1.5)
+            };
+            // Sans cacher le voisin d'en face.
+            let within = match c.place {
+                3 => all.with_max_x(plate.right()),
+                5 => all.with_min_x(plate.left()),
+                0..=2 if tall => all.with_max_x(c.flame.x - c.r * 1.1),
+                6.. if tall => all.with_min_x(c.flame.x + c.r * 1.1),
+                _ => all,
+            };
+            self.ui_said(&p, at, within, c.seat, v);
+        }
+        if let Some(i) = me {
+            // Le bas s'assombrit sous mes boutons.
+            let low = view.image.bottom().min(all.bottom());
+            let rise = low.min(all.bottom() - foot) - 70.0;
+            let full = low < all.bottom();
+            dusk(&p, all.with_min_y(rise).with_max_y(low), full);
+            self.ui_mine(ui, &p, &view, (all, foot), i, v, seats, left);
             let low = all.with_min_y(all.bottom() - foot);
             ui.scope_builder(egui::UiBuilder::new().max_rect(low), |ui| {
                 self.ui_moves(ui, i, v, seats, narrow);
@@ -297,94 +194,152 @@ impl App {
         }
     }
 
-    fn ui_board(&self, ui: &egui::Ui, p: &egui::Painter, table: Rect, v: &PokerView) {
-        let w = (table.width() * 0.105)
-            .min(table.height() * 0.24)
-            .clamp(30.0, 62.0);
-        let gap = w * 0.16;
-        let middle = table.center() + vec2(0.0, table.height() * 0.04);
-        let spot = |n: usize| middle + vec2((n as f32 - 2.0) * (w + gap), 0.0);
-        for n in 0..5 {
-            let at = spot(n);
-            let Some(c) = v.board.get(n) else {
-                let empty = Rect::from_center_size(at, vec2(w, w * 1.42));
-                let line = Stroke::new(1.5_f32, FELT_LINE);
-                p.rect_stroke(empty, w * 0.15, line, egui::StrokeKind::Inside);
-                continue;
-            };
+    fn ui_board(&self, ui: &egui::Ui, p: &egui::Painter, view: &View, v: &PokerView) {
+        let [w, gap, y] = view.room.board;
+        for (n, c) in v.board.iter().enumerate().take(5) {
             // Elle arrive du paquet, puis se pose.
             let id = ui.id().with(("tableau", v.number, n));
-            let k = motion::appears(ui.ctx(), id, 0.32).map_or(1.0, motion::glide);
+            let k = motion::appears(ui.ctx(), id, 0.38).map_or(1.0, motion::glide);
             let best = v.over && v.best.contains(c);
-            let lift = if best { -w * 0.14 } else { 0.0 };
-            let from = table.center_top() - vec2(0.0, 10.0);
-            card(
-                p,
-                from.lerp(at + vec2(0.0, lift), k),
-                w,
-                (1.0 - k) * 0.6,
-                *c,
-                best,
-            );
+            let lift = if best { 0.16 } else { 0.0 };
+            let to = [(n as f32 - 2.0) * (w + gap), y, FELT + lift];
+            let at = flight(view.room.deck, to, k);
+            parlor::laid(p, view, at, (w, (1.0 - k) * 0.9, TILT), *c, best);
         }
-        if v.pot > 0 {
-            // À l'étroit, il se glisse entre les cartes et le joueur du haut.
-            let tight = table.width() < TIGHT;
-            let up = if tight { 17.0 } else { 27.0 };
-            stack(p, middle - vec2(0.0, w * 0.71 + up), v.pot, !tight);
+        if v.pot > 0 && !v.over {
+            bet(p, view, view.felt(view.room.pot), v.pot, true);
         }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn ui_seat(
+    fn ui_flame(
         &self,
-        ui: &egui::Ui,
         p: &egui::Painter,
-        (at, table): (Pos2, Rect),
-        i: usize,
+        view: &View,
+        chairs: &[Chair],
+        c: Chair,
         v: &PokerView,
         seats: &Seats,
         left: f32,
     ) {
-        let hand = &v.hands[i];
+        let hand = &v.hands[c.seat];
         let out = matches!(hand.status, Status::Folded | Status::Out);
-        let r = 25.0;
-        let turn = v.turn == Some(i as u8);
-        // Ses cartes, derrière lui, du côté du tapis.
-        let side = if at.x <= table.center().x + 1.0 {
-            1.0
-        } else {
-            -1.0
+        if v.over && hand.won > 0 {
+            let size = Vec2::splat(c.r * 3.2);
+            lobby::halo(p, c.flame, size, theme::HEART, 0.55);
+        }
+        if v.turn == Some(c.seat as u8) {
+            countdown(p, c.flame, c.r * 1.28, left);
+        }
+        let Some((form, color, mood, level)) = seats.sitter(c.seat, out || hand.away) else {
+            return;
         };
-        let shown = hand.cards.first().is_some_and(|c| *c != HIDDEN);
-        let w = if shown { 36.0 } else { 26.0 };
+        // Il regarde celui qui joue, ou le tapis quand c'est son tour.
+        let turn = v.turn.map(usize::from).filter(|t| *t != c.seat);
+        let toward = turn.and_then(|t| chairs.iter().find(|o| o.seat == t));
+        let who = lobby::Sitter {
+            form: &form,
+            color,
+            mood,
+            level,
+            looks: toward.map_or(view.felt(view.room.pot), |o| o.flame),
+            fire: view.at(view.room.fire),
+            seed: c.seat as u32 * 977 + 13,
+        };
+        let foot = c.flame + vec2(0.0, c.r * FOOT);
+        let solid = self.settings.solid_flames;
+        self.lobby.sit(p, &who, foot, c.r / 0.42, solid);
+    }
+
+    /// Ses deux cartes, devant lui sur le tapis.
+    fn ui_hand(&self, ui: &egui::Ui, p: &egui::Painter, view: &View, c: Chair, v: &PokerView) {
+        let hand = &v.hands[c.seat];
+        let out = matches!(hand.status, Status::Folded | Status::Out);
         // Éliminé à l'instant : ses cartes restent le temps de voir pourquoi.
-        if !out || v.over && hand.status == Status::Out {
-            for (n, c) in hand.cards.iter().enumerate() {
-                let x = side * (r + 14.0 + n as f32 * w * 0.62);
-                let id = ui.id().with(("main", v.number, i, n));
-                let k = motion::appears(ui.ctx(), id, 0.30).map_or(1.0, motion::glide);
-                let to = at + vec2(x, -8.0);
-                let best = v.over && hand.won > 0 && v.best.contains(c);
-                let lean = side * (n as f32 * 0.16 - 0.04);
-                card(p, table.center().lerp(to, k), w, lean, *c, best);
-            }
+        if out && !(v.over && hand.status == Status::Out) {
+            return;
         }
-        p.circle_filled(at, r + 5.0, theme::SCENE);
-        if turn {
-            countdown(p, at, r + 6.0, left);
+        let shown = hand.cards.first().is_some_and(|c| *c != HIDDEN);
+        let [x, y] = view.room.places[c.place].cards;
+        let base = view.room.board[0];
+        let w = if shown { base * 0.94 } else { base * 0.66 };
+        for (n, face) in hand.cards.iter().enumerate() {
+            let side = n as f32 * 2.0 - 1.0;
+            let id = ui.id().with(("main", v.number, c.seat, n));
+            let k = motion::appears(ui.ctx(), id, 0.36).map_or(1.0, motion::glide);
+            let best = v.over && hand.won > 0 && v.best.contains(face);
+            let part = if shown { 0.42 } else { 0.30 };
+            let to = [x + side * w * part, y, FELT + n as f32 * 0.02];
+            let lean = -side * 0.09 + (1.0 - k) * 1.2;
+            let at = flight(view.room.deck, to, k);
+            let tilt = if shown { 0.4 } else { TILT };
+            parlor::laid(p, view, at, (w, lean, tilt), *face, best);
         }
-        seats.flame_as(ui, i, at, r, out || hand.away);
-        // Son nom et ses jetons.
-        let tight = table.width() < TIGHT;
-        let wide = if tight { 86.0 } else { 104.0 };
-        let plate = Rect::from_center_size(at + vec2(0.0, r + 20.0), vec2(wide, 38.0));
-        let fill = if turn {
-            theme::HEART
-        } else {
-            Color32::from_rgb(0x17, 0x13, 0x12)
+    }
+
+    /// Sa mise, ou son gain, et le bouton du donneur.
+    fn ui_bet(
+        &self,
+        ui: &egui::Ui,
+        p: &egui::Painter,
+        view: &View,
+        (i, place): (usize, usize),
+        v: &PokerView,
+    ) {
+        let hand = &v.hands[i];
+        let place = &view.room.places[place];
+        if usize::from(v.button) == i {
+            let r = (view.unit([0.0, 0.0, FELT]) * 0.18).clamp(7.0, 16.0);
+            parlor::chip(p, view.felt(place.button), r, parlor::DEALER);
+        }
+        // Les jetons glissent du joueur vers le tapis, ou du pot vers le gagnant.
+        let slide = |key: u32, from: Pos2, to: Pos2| {
+            let id = ui.id().with(("jetons", v.number, v.board.len(), i, key));
+            let k = motion::appears(ui.ctx(), id, 0.34).map_or(1.0, motion::glide);
+            from.lerp(to, k)
         };
-        let ink = if turn { theme::INK } else { Color32::WHITE };
+        let spot = view.felt(place.bet);
+        if hand.won > 0 {
+            // Le gain rejoint son joueur, puis laisse voir les cartes.
+            let id = ui.id().with(("gain", v.number, i));
+            if let Some(k) = motion::appears(ui.ctx(), id, 0.9) {
+                let (from, to) = (view.felt(view.room.pot), view.felt(place.cards));
+                bet(p, view, from.lerp(to, motion::glide(k)), hand.won, true);
+            }
+        } else if hand.bet > 0 && !v.over {
+            let at = slide(hand.bet, view.felt(place.cards), spot);
+            bet(p, view, at, hand.bet, false);
+        }
+    }
+
+    /// Son nom et ses jetons. Rend le cadre qui les porte.
+    fn ui_plate(
+        &self,
+        ui: &egui::Ui,
+        p: &egui::Painter,
+        c: Chair,
+        v: &PokerView,
+        seats: &Seats,
+    ) -> Rect {
+        let hand = &v.hands[c.seat];
+        let out = matches!(hand.status, Status::Folded | Status::Out);
+        let turn = v.turn == Some(c.seat as u8);
+        let size = (c.r * 0.38).clamp(11.5, 15.0);
+        // En face, il est au-dessus de la flamme : la table est dessous.
+        let up = if c.far() { -1.0 } else { 1.0 };
+        let gap = if c.far() { 1.45 } else { 1.02 };
+        let shape = vec2(size * 7.4, size * 2.9);
+        let edge = p.clip_rect().shrink(4.0);
+        let mut center = c.flame + vec2(0.0, up * (c.r * gap + shape.y / 2.0));
+        let half = shape.x / 2.0;
+        center.x = center.x.clamp(edge.left() + half, edge.right() - half);
+        center.y = center.y.max(edge.top() + shape.y / 2.0 + size * 1.9);
+        let plate = Rect::from_center_size(center, shape);
+        let (fill, ink) = if turn {
+            (theme::HEART, theme::INK)
+        } else {
+            (PLATE.gamma_multiply(0.9), Color32::WHITE)
+        };
         let faded = |c: Color32| {
             if out && !turn {
                 c.gamma_multiply(0.55)
@@ -392,53 +347,31 @@ impl App {
                 c
             }
         };
-        p.rect_filled(plate, 13.0, fill);
-        let name = seats.name(i);
-        let font = theme::bold_font(13.0);
-        let wide = emoji::fit(ui, &name, &font, ink, plate.width() - 14.0)
-            .galley
-            .size()
-            .x;
-        let start = pos2(plate.center().x - wide / 2.0, plate.top() + 11.5);
-        emoji::paint_line(ui, start, &name, font, faded(ink), plate.width() - 14.0);
+        p.rect_filled(plate, size, fill);
+        let name = seats.name(c.seat);
+        let font = theme::bold_font(size);
+        let room = plate.width() - size;
+        let wide = emoji::fit(ui, &name, &font, ink, room).galley.size().x;
+        let start = pos2(center.x - wide / 2.0, plate.top() + size * 0.92);
+        emoji::paint_line(ui, start, &name, font, faded(ink), room);
         let chips = match hand.status {
             Status::Out => tr("Éliminé").to_string(),
             _ if hand.away => tr("Absent").to_string(),
             Status::AllIn => tr("Tapis").to_string(),
             _ => amount(hand.chips),
         };
-        let ink = if turn { theme::INK } else { theme::ON_SCENE };
-        let below = plate.center_bottom() - vec2(0.0, 10.5);
-        let font = FontId::proportional(13.0);
-        p.text(below, egui::Align2::CENTER_CENTER, chips, font, faded(ink));
-        self.ui_said(p, at - vec2(0.0, r + 15.0), i, v);
-        let center = table.center();
-        if hand.bet > 0 && !v.over {
-            let to = if tight && at.y < center.y && (at.x - center.x).abs() < 60.0 {
-                at + vec2(side * 76.0, 45.0)
-            } else if tight && at.y < center.y {
-                // Pas la place à côté du nom : la mise se range dessous.
-                pos2(at.x + side * 16.0, plate.bottom() + 15.0)
-            } else if tight {
-                at + vec2(side * 58.0, 26.0)
-            } else {
-                at.lerp(center, 0.4) + vec2(0.0, 12.0)
-            };
-            stack(p, to, hand.bet, false);
-        }
-        if usize::from(v.button) == i {
-            let to = if tight {
-                at + vec2(-side * 25.0, -18.0)
-            } else {
-                at.lerp(center, 0.2) + vec2(-side * 24.0, 22.0)
-            };
-            button(p, to);
-        }
+        let ink = if turn { theme::INK } else { theme::HEART };
+        let below = pos2(center.x, plate.bottom() - size * 0.86);
+        let font = theme::bold_font(size);
+        let middle = egui::Align2::CENTER_CENTER;
+        p.text(below, middle, chips, font, faded(ink));
+        plate
     }
 
     /// Ce que quelqu'un vient de faire, ou de gagner.
-    fn ui_said(&self, p: &egui::Painter, at: Pos2, i: usize, v: &PokerView) {
+    fn ui_said(&self, p: &egui::Painter, at: Pos2, within: Rect, i: usize, v: &PokerView) {
         let hand = &v.hands[i];
+        let quiet = PLATE.gamma_multiply(0.85);
         let (text, fill, ink) = if hand.won > 0 {
             let rank = hand.rank.filter(|_| !v.best.is_empty());
             let rank = rank.and_then(|r| RANKS.get(usize::from(r)));
@@ -448,87 +381,114 @@ impl App {
         } else if v.over && hand.rank.is_some() && hand.status != Status::Folded {
             let rank = hand.rank.and_then(|r| RANKS.get(usize::from(r)));
             let text = rank.map_or("", |r| tr(r)).to_string();
-            (text, Color32::from_black_alpha(150), Color32::WHITE)
+            (text, quiet, Color32::WHITE)
         } else if let Some(last) = hand.last.filter(|_| hand.status != Status::Out && !v.over) {
-            let fill = match last {
-                Move::Raise(_) => theme::ORANGE,
-                _ => Color32::from_black_alpha(150),
-            };
-            let ink = match last {
-                Move::Raise(_) => theme::INK,
-                _ => Color32::WHITE,
-            };
-            (act_name(last), fill, ink)
+            match last {
+                Move::Raise(_) => (act_name(last), theme::ORANGE, theme::INK),
+                _ => (act_name(last), quiet, Color32::WHITE),
+            }
         } else {
             return;
         };
         let text = p.layout_no_wrap(text, theme::bold_font(12.5), ink);
-        let rect = Rect::from_center_size(at, text.size() + vec2(18.0, 8.0));
+        let size = text.size() + vec2(18.0, 8.0);
+        let edge = p.clip_rect().shrink(4.0);
+        let half = size.x / 2.0;
+        let x = at.x.min(within.right() - half).max(within.left() + half);
+        let x = x.clamp(edge.left() + half, edge.right() - half);
+        let rect = Rect::from_center_size(pos2(x, at.y), size);
         p.rect_filled(rect, rect.height() / 2.0, fill);
         p.galley(rect.center() - text.size() / 2.0, text, ink);
     }
 
-    /// Mes deux cartes, en grand, au bord du tapis.
+    /// Mes deux cartes, en main, devant la table.
     #[allow(clippy::too_many_arguments)]
     fn ui_mine(
         &self,
         ui: &egui::Ui,
         p: &egui::Painter,
-        table: Rect,
+        view: &View,
+        (all, foot): (Rect, f32),
         i: usize,
         v: &PokerView,
         seats: &Seats,
         left: f32,
     ) {
         let hand = &v.hands[i];
-        let w = 62.0;
-        let center = table.center_bottom() + vec2(0.0, 12.0);
+        let w = (all.height() * 0.118).clamp(58.0, 96.0);
+        let high = w * parlor::HIGH;
+        let center = pos2(all.center().x, all.bottom() - foot - high / 2.0 + 2.0);
         let gone = hand.status == Status::Folded || hand.status == Status::Out && !v.over;
         for (n, c) in hand.cards.iter().enumerate() {
             let side = n as f32 * 2.0 - 1.0;
             let id = ui.id().with(("main", v.number, i, n));
-            let k = motion::appears(ui.ctx(), id, 0.34).map_or(1.0, motion::glide);
+            let k = motion::appears(ui.ctx(), id, 0.4).map_or(1.0, motion::glide);
             let best = v.over && hand.won > 0 && v.best.contains(c);
-            let to = center + vec2(side * w * 0.44, if gone { 14.0 } else { 0.0 });
-            card(p, table.center().lerp(to, k), w, side * 0.06, *c, best);
+            let drop = if gone { w * 0.2 } else { 0.0 };
+            let to = center + vec2(side * w * 0.47, drop);
+            let size = w * (0.5 + 0.5 * k);
+            let from = view.at(view.room.deck);
+            let lean = side * 0.07 + (1.0 - k);
+            parlor::held(p, from.lerp(to, k), size, lean, *c, best);
         }
         if hand.status == Status::Folded && !hand.cards.is_empty() {
-            let dark = Rect::from_center_size(center + vec2(0.0, 14.0), vec2(w * 2.1, w * 1.62));
-            p.rect_filled(dark, 12.0, theme::SCENE.gamma_multiply(0.62));
+            let under = center + vec2(0.0, w * 0.2);
+            let dark = Rect::from_center_size(under, vec2(w * 2.12, high * 1.08));
+            p.rect_filled(dark, w * 0.16, DUSK.gamma_multiply(0.66));
         }
-        let at = center + vec2(-w - 46.0, 14.0);
-        p.circle_filled(at, 31.0, theme::SCENE);
+        let narrow = all.width() < 640.0;
+        let r = w * if narrow { 0.38 } else { 0.46 };
+        let down = if narrow { high / 2.0 - r } else { high * 0.12 };
+        let at = center + vec2(-w * 1.05 - r - 12.0, down);
+        if v.over && hand.won > 0 {
+            lobby::halo(p, at, Vec2::splat(r * 3.2), theme::HEART, 0.55);
+        }
         if v.turn == Some(i as u8) {
-            countdown(p, at, 32.0, left);
+            countdown(p, at, r * 1.28, left);
         }
-        seats.flame_as(ui, i, at, 26.0, hand.away);
+        if let Some((form, color, mood, level)) = seats.sitter(i, hand.away) {
+            let who = lobby::Sitter {
+                form: &form,
+                color,
+                mood,
+                level,
+                looks: view.felt(view.room.pot),
+                fire: view.at(view.room.fire),
+                seed: 5,
+            };
+            let foot = at + vec2(0.0, r * FOOT);
+            let solid = self.settings.solid_flames;
+            self.lobby.sit(p, &who, foot, r / 0.42, solid);
+        }
         // Mes jetons, et ce que valent mes cartes.
-        let from = center + vec2(w + 18.0, -2.0);
-        let line = egui::Align2::LEFT_CENTER;
-        chip(p, from + vec2(9.0, 0.0), 9.0, theme::ORANGE);
+        let down = match (narrow, hand.rank) {
+            (false, _) => high * 0.02,
+            (true, None) => high / 2.0 - 16.0,
+            (true, Some(_)) => high / 2.0 - 38.0,
+        };
+        let from = center + vec2(w * 1.05 + 10.0, down);
         let text = match hand.status {
             Status::Out => tr("Éliminé").to_string(),
             Status::AllIn => tr("Tapis").to_string(),
             _ => amount(hand.chips),
         };
-        p.text(
-            from + vec2(25.0, 0.0),
-            line,
-            text,
-            theme::title_font(19.0),
-            Color32::WHITE,
-        );
-        if let Some(rank) = hand.rank.and_then(|r| RANKS.get(usize::from(r))) {
-            let font = theme::bold_font(14.0);
-            p.text(from + vec2(0.0, 23.0), line, tr(rank), font, theme::HEART);
+        let chips = p.layout_no_wrap(text, theme::title_font(20.0), Color32::WHITE);
+        let rank = hand.rank.and_then(|r| RANKS.get(usize::from(r)));
+        let font = theme::bold_font(14.0);
+        let rank = rank.map(|r| p.layout_no_wrap(tr(r).to_string(), font, theme::HEART));
+        let wide = (chips.size().x + 34.0).max(rank.as_ref().map_or(0.0, |r| r.size().x));
+        let tall = if rank.is_some() { 56.0 } else { 34.0 };
+        let back = Rect::from_min_size(from - vec2(0.0, 18.0), vec2(wide + 24.0, tall));
+        p.rect_filled(back, 14.0, PLATE.gamma_multiply(0.82));
+        parlor::chip(p, from + vec2(23.0, 0.0), 12.0, 0);
+        let half = vec2(0.0, chips.size().y / 2.0);
+        p.galley(from + vec2(41.0, 0.0) - half, chips, Color32::WHITE);
+        if let Some(rank) = rank {
+            let at = from + vec2(12.0, 24.0);
+            p.galley(at - vec2(0.0, rank.size().y / 2.0), rank, theme::HEART);
         }
-        if hand.bet > 0 && !v.over {
-            stack(p, center - vec2(0.0, w * 0.71 + 17.0), hand.bet, false);
-        } else if hand.won > 0 {
-            self.ui_said(p, center - vec2(0.0, w * 0.71 + 22.0), i, v);
-        }
-        if usize::from(v.button) == i {
-            button(p, center + vec2(-w - 6.0, -22.0));
+        if hand.won > 0 {
+            self.ui_said(p, center - vec2(0.0, high * 0.5 + 18.0), all, i, v);
         }
     }
 
@@ -679,43 +639,47 @@ impl App {
     }
 }
 
-/// Le bouton du donneur.
-fn button(p: &egui::Painter, at: Pos2) {
-    p.circle_filled(at + vec2(0.0, 1.5), 10.0, Color32::from_black_alpha(80));
-    p.circle_filled(at, 10.0, PAPER);
-    let font = theme::title_font(12.0);
-    p.text(at, egui::Align2::CENTER_CENTER, "D", font, theme::INK);
+/// Une carte en vol, du paquet à sa place : elle passe au-dessus de la table.
+fn flight(from: Spot, to: Spot, k: f32) -> Spot {
+    let mut at = [0, 1, 2].map(|i| from[i] + (to[i] - from[i]) * k);
+    at[2] += (k * PI).sin() * 0.8;
+    at
 }
 
-/// Sur la carte du jeu : trois cartes en éventail et quelques jetons.
+/// Un voile qui s'épaissit vers le bas.
+fn dusk(p: &egui::Painter, rect: Rect, full: bool) {
+    let mut mesh = egui::Mesh::default();
+    let low = DUSK.gamma_multiply(if full { 1.0 } else { 0.86 });
+    for (at, color) in [
+        (rect.left_top(), Color32::TRANSPARENT),
+        (rect.right_top(), Color32::TRANSPARENT),
+        (rect.left_bottom(), low),
+        (rect.right_bottom(), low),
+    ] {
+        mesh.colored_vertex(at, color);
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(2, 1, 3);
+    p.add(mesh);
+}
+
+/// Sur la carte du jeu : la salle, trois figures en éventail et des jetons.
 pub fn art(p: &egui::Painter, rect: Rect) {
     let p = &p.with_clip_rect(rect.intersect(p.clip_rect()));
-    p.rect_filled(rect, 20.0, FELT);
     let u = rect.height() / 150.0;
-    let ring = Rect::from_center_size(
-        rect.center() + vec2(0.0, 60.0 * u),
-        vec2(rect.width() * 1.1, 230.0 * u),
-    );
-    p.rect_stroke(
-        ring,
-        115.0 * u,
-        Stroke::new(2.0 * u, FELT_LINE),
-        egui::StrokeKind::Inside,
-    );
-    let at = rect.center() + vec2(0.0, 10.0 * u);
+    p.rect_filled(rect, 20.0, DUSK);
+    parlor::backdrop(p, rect, 20.0);
+    let at = rect.center() + vec2(0.0, 14.0 * u);
+    // Le roi de cœur, la dame de trèfle et l'as de pique.
     for (x, y, angle, c) in [
-        (-44.0, 6.0, -0.24, 48),
-        (0.0, -4.0, 0.0, 49),
-        (44.0, 6.0, 0.24, 47),
+        (-50.0, 8.0, -0.22, 45),
+        (50.0, 8.0, 0.22, 43),
+        (0.0, -4.0, 0.0, 48),
     ] {
-        card(p, at + vec2(x, y) * u, 58.0 * u, angle, c, false);
+        parlor::held(p, at + vec2(x, y) * u, 68.0 * u, angle, c, false);
     }
-    for (x, y, ink) in [
-        (-104.0, 34.0, theme::ORANGE),
-        (-88.0, 46.0, look::rgb(0xf2b84b)),
-        (102.0, 38.0, look::rgb(0x7cc4ff)),
-    ] {
-        chip(p, at + vec2(x, y) * u, 13.0 * u, ink);
+    for (x, n) in [(-122.0, 1660), (122.0, 780)] {
+        parlor::stacks(p, at + vec2(x, 34.0) * u, 13.0 * u, n);
     }
 }
 
@@ -740,9 +704,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cards_and_amounts_read_well() {
-        assert_eq!((height(0), height(33)), ("2", "10"));
-        assert_eq!(height(51), "A");
+    fn amounts_read_well() {
         assert_eq!(amount(950), "950");
         assert_eq!(amount(12_500), "12\u{202f}500");
     }

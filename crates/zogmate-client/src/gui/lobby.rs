@@ -128,7 +128,7 @@ const BOTTOM: f32 = 0.86;
 /// Cadence quand quelqu'un parle.
 const RHYTHM: Duration = Duration::from_millis(16);
 /// Personne ne parle : la bande respire, plus lentement.
-const REST: Duration = Duration::from_millis(33);
+pub const REST: Duration = Duration::from_millis(33);
 /// Derrière une autre fenêtre, un jeu par exemple, dix images par seconde.
 const BEHIND: Duration = Duration::from_millis(100);
 
@@ -1108,6 +1108,91 @@ fn paint_fire(
             );
         }
     }
+}
+
+/// Quelqu'un assis ailleurs qu'au lobby, à une table de jeu par exemple.
+pub struct Sitter<'a> {
+    pub form: &'a Form,
+    pub color: Color32,
+    pub mood: Mood,
+    /// Sa voix, de 0 à 1.
+    pub level: f32,
+    /// Ce qu'il regarde, et d'où vient la lumière la plus chaude.
+    pub looks: Pos2,
+    pub fire: Pos2,
+    /// De quoi le faire cligner des yeux à son rythme.
+    pub seed: u32,
+}
+
+impl Lobby {
+    /// Une flamme en volume, comme au coin du feu. `foot` : là où elle est assise.
+    pub fn sit(&self, p: &egui::Painter, who: &Sitter, foot: Pos2, size: f32, solid: bool) {
+        let calm = super::motion::calm();
+        let time = p.ctx().input(|i| i.time) as f32;
+        let t = if calm { 0.0 } else { time };
+        let middle = foot - vec2(0.0, size * 0.4);
+        let to = (who.looks - middle).normalized();
+        let rhythm = 3.0 + chance(who.seed) * 3.0;
+        let flame = Flame {
+            form: who.form,
+            now: Now {
+                t: t + chance(who.seed ^ 7) * 9.0,
+                level: if calm { 0.0 } else { who.level },
+                pose: Pose::of(who.mood),
+                life: 1.0,
+                lean: 0.0,
+                shock: 0.0,
+                shout: 0.0,
+            },
+            mood: who.mood,
+            color: flame::dimmed(who.color, who.mood),
+            gaze: Gaze {
+                x: to.x,
+                y: to.y,
+                aim: 0.0,
+                blink: !calm && (t + chance(who.seed) * 5.0) % rhythm < 0.15,
+            },
+            back: false,
+            spin: 0.0,
+            light: None,
+        };
+        let light = flame::Light {
+            sky: [1.12, 0.97, 0.90],
+            day: 0.55,
+            fire: (who.fire - middle).normalized(),
+            behind: who.fire.y > middle.y,
+            warm: 0.45,
+            own: 0.25 + 0.4 * who.level.min(1.0),
+        };
+        let pixel = 1.0 / p.ctx().pixels_per_point();
+        let mut mesh = Mesh::default();
+        shadow(&mut mesh, foot, vec2(0.50, 0.15) * size, 0.45);
+        if solid && !self.solids.broken() {
+            flame.behind(&mut mesh, foot, size, pixel);
+            p.add(std::mem::take(&mut mesh));
+            p.add(self.solids.flame(flame.volume(foot, size), light, 1.0));
+            flame.over(&mut mesh, foot, size, pixel);
+        } else {
+            let light = Some(light);
+            Flame { light, ..flame }.mesh(&mut mesh, foot, size, pixel);
+        }
+        p.add(mesh);
+    }
+}
+
+/// Un feu dans une cheminée. `unit` : une unité de la scène, à cet endroit.
+pub fn chimney(p: &egui::Painter, at: Pos2, unit: f32, fire: f32, t: f32) {
+    let mut mesh = Mesh::default();
+    let pixel = 1.0 / p.ctx().pixels_per_point();
+    paint_fire(&mut mesh, at, unit, fire, t, pixel, None);
+    p.add(mesh);
+}
+
+/// Une lueur ronde.
+pub fn halo(p: &egui::Painter, at: Pos2, size: egui::Vec2, color: Color32, strength: f32) {
+    let mut mesh = Mesh::default();
+    glow(&mut mesh, at, size, color, strength);
+    p.add(mesh);
 }
 
 /// Le petit feu d'un serveur : éteint, il ne reste que les bûches.

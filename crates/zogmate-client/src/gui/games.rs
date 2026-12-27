@@ -1,6 +1,7 @@
 //! Les jeux d'un canal : proposer une partie, l'attendre à plusieurs, y jouer,
 //! et voir qui a gagné. Chaque jeu a sa table : `sketch` et `poker`.
 
+use super::flame::{Form, Mood};
 use super::form::{self, Btn};
 use super::i18n::tr;
 use super::theme::{self, pal};
@@ -145,6 +146,17 @@ impl Seats<'_> {
         self.flame_as(ui, i, center, r, away);
     }
 
+    /// Quelqu'un à sa place : sa flamme, son humeur et sa voix.
+    pub fn sitter(&self, i: usize, asleep: bool) -> Option<(Form, Color32, Mood, f32)> {
+        let seat = self.all.get(i)?;
+        let voice = self.voices.get(seat.identity.as_str()).copied();
+        let who = (self.view.clients.values()).find(|c| c.identity == seat.identity);
+        let mood = who.map_or(Mood::Away, |c| lobby::mood_of(c, asleep, voice.is_some()));
+        let form = look::form_of(&seat.name, self.view.face(&seat.identity));
+        let color = look::badge_color(&seat.name, self.view.look(&seat.identity));
+        Some((form, color, mood, voice.unwrap_or(0.0)))
+    }
+
     /// La même, endormie ou non.
     pub fn flame_as(&self, ui: &egui::Ui, i: usize, center: Pos2, r: f32, asleep: bool) {
         let Some(seat) = self.all.get(i) else { return };
@@ -152,7 +164,7 @@ impl Seats<'_> {
         let who = (self.view.clients.values()).find(|c| c.identity == seat.identity);
         let mood = match who {
             Some(c) => lobby::mood_of(c, asleep, voice.is_some()),
-            None => super::flame::Mood::Away,
+            None => Mood::Away,
         };
         let face = self.view.face(&seat.identity);
         look::paint_flame(ui, center, r, &seat.name, face, mood, voice.unwrap_or(0.0));
@@ -400,6 +412,9 @@ impl App {
     /// La partie du canal, annoncée au-dessus du reste quand on ne la voit pas.
     pub(super) fn ui_game_banner(&mut self, ui: &mut egui::Ui) {
         let Some(t) = self.play.table.as_ref().filter(|_| !self.game_shown()) else {
+            if self.play.table.is_none() {
+                super::parlor::leave(ui.ctx());
+            }
             return;
         };
         let kind = t.setup.kind();

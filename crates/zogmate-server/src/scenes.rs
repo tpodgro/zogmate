@@ -104,6 +104,28 @@ pub fn image(name: &str) -> Option<&'static [u8]> {
     layer(place, hour, plan)
 }
 
+macro_rules! game {
+    ($name:literal) => {
+        include_bytes!(concat!("../../../assets/jeux/", $name))
+    };
+}
+
+/// Ce que montre la table de poker : la salle, en large pour une fenêtre et en
+/// haut pour un téléphone, ce que son feu éclaire, les cartes et les jetons.
+pub fn game(name: &str) -> Option<&'static [u8]> {
+    Some(match name {
+        "salle.json" => game!("salle.json"),
+        "salle-large.webp" => game!("salle-large.webp"),
+        "salle-large-feu.webp" => game!("salle-large-feu.webp"),
+        "salle-haut.webp" => game!("salle-haut.webp"),
+        "salle-haut-feu.webp" => game!("salle-haut-feu.webp"),
+        "salle-mini.webp" => game!("salle-mini.webp"),
+        "cartes.webp" => game!("cartes.webp"),
+        "jetons.webp" => game!("jetons.webp"),
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

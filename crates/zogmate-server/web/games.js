@@ -6,7 +6,7 @@
 const G = {
   // Parties ouvertes sur le serveur (`null` : il ne connaît pas les jeux) et celle de mon canal.
   briefs: null, table: null, at: 0, shown: false,
-  said: [], raise: { key: '', to: 0 }, words: null, wordsOpen: false, dealt: new Set(), nodes: null, turn: '',
+  said: [], raise: { key: '', to: 0 }, words: null, wordsOpen: false, nodes: null, turn: '',
   tool: 'brush', ink: 1, width: 12,
 };
 // « Poker » reste tel quel : traduit, il deviendrait l'action de poker quelqu'un.
@@ -141,7 +141,7 @@ function onTable(table) {
   G.table = table; G.at = performance.now();
   if (!table) { G.shown = false; G.words = null; G.nodes = null; renderGame(); return; }
   const seated = table.me !== null, now = stageOf(table), then = before ? stageOf(before) : '';
-  if (!before || before.id !== table.id) { G.said = []; sheet.clear(); G.nodes = null; G.dealt = new Set(); G.raise = { key: '', to: 0 }; }
+  if (!before || before.id !== table.id) { G.said = []; sheet.clear(); G.nodes = null; G.raise = { key: '', to: 0 }; }
   if (!before) { G.shown = seated; if (!seated) beep('share'); }
   if (seated && (!before || before.me === null || (then === 'Waiting' && now !== 'Waiting'))) { G.shown = true; if (phone() && !atHome()) setNav(true); }
   if (now === 'Draw') {
@@ -264,8 +264,6 @@ function tickGame() {
   else {
     const p = t.stage.Poker, up = Math.max(0, p.raise_in - (performance.now() - G.at)), secs = Math.floor(up / 1000), [small, big] = p.blinds;
     sub = up ? tr`Blindes ${small} / ${big}, elles montent dans ${`${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`}` : tr`Blindes ${small} / ${big}, elles montent au prochain coup`;
-    const ring = n.body.querySelector('.pk-ring');
-    if (ring) { ring.querySelector('.k').style.strokeDasharray = `${k * 100} 100`; ring.classList.toggle('hurry', k < 0.25); }
   }
   if (n.sub.textContent !== sub) n.sub.textContent = sub;
 }
@@ -286,6 +284,7 @@ function renderWaiting() {
   const scroll = body.scrollTop;
   body.textContent = '';
   const page = el('div', 'game-page');
+  if (kind === 'Poker') warmParlor();
   page.append(gameArt(kind), el('p', 'muted', GAME_PITCH[kind]), el('h3', '', tr`Joueurs (${t.seats.length} sur ${most})`));
   const chairs = el('div', 'game-chairs');
   t.seats.forEach((seat, i) => {
@@ -534,137 +533,6 @@ function watchPen(canvas) {
 }
 addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && G.shown && drawingNow() && !typing()) { e.preventDefault(); pen.put(['Undo']); } });
 
-// --- Le poker -------------------------------------------------------------------------------------
-const HANDS = [tr('Carte haute'), tr('Paire'), tr('Double paire'), tr('Brelan'), tr('Suite'), tr('Couleur'), tr('Full'), tr('Carré'), tr('Quinte flush'), tr('Quinte flush royale')];
-const HEIGHTS = LANG === 'en' ? ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'] : ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'V', 'D', 'R', 'A'];
-const HIDDEN_CARD = 255;
-// Pique, cœur, carreau, trèfle, dans un carré de côté 1.
-const SUITS = [
-  '<circle cx="-.225" cy=".1" r=".245"/><circle cx=".225" cy=".1" r=".245"/><path d="M-.42-.05 0-.52 .42-.05 0 .16ZM0 .05 .17 .5H-.17Z"/>',
-  '<circle cx="-.235" cy="-.17" r=".27"/><circle cx=".235" cy="-.17" r=".27"/><path d="M-.44 0 0-.19 .44 0 0 .5Z"/>',
-  '<path d="M0-.52 .39 0 0 .52-.39 0Z"/>',
-  '<circle cy="-.26" r=".235"/><circle cx="-.255" cy=".1" r=".235"/><circle cx=".255" cy=".1" r=".235"/><circle r=".14"/><path d="M0 0 .17 .5H-.17Z"/>',
-];
-const SUIT_NAMES = ['♠', '♥', '♦', '♣'];
-function cardSvg(c) {
-  if (c === HIDDEN_CARD) return `<rect width="100" height="142" rx="15" fill="#fffaf3"/><rect x="7" y="7" width="86" height="128" rx="10" fill="#ff502b"/><path transform="translate(26 95) scale(.05)" fill="#ffb45c" d="${ICONS.fire}"/>`;
-  const ink = c % 4 === 1 || c % 4 === 2 ? '#d9263a' : '#141518', h = HEIGHTS[c >> 2];
-  return `<rect width="100" height="142" rx="15" fill="#fffaf3"/><text x="${h.length > 1 ? 34 : 27}" y="45" text-anchor="middle" font-size="44" font-weight="800" fill="${ink}"${h.length > 1 ? ' letter-spacing="-3"' : ''}>${h}</text><g transform="translate(62 95) scale(60)" fill="${ink}">${SUITS[c % 4]}</g>`;
-}
-const chipSvg = (color) => {
-  let marks = '';
-  for (let n = 0; n < 6; n++) marks += `<path d="M7 0H9.8" transform="rotate(${n * 60})"/>`;
-  return `<circle r="10" cy="1.4" fill="#0004"/><circle r="10" fill="${color}"/><g fill="none" stroke="#fffaf3" stroke-width="2.6">${marks}</g><circle r="6" fill="none" stroke="#fffaf3"/>`;
-};
-const chip = (size, color = '#ff502b') => { const s = el('span', 'pk-chip'); s.innerHTML = `<svg viewBox="-10 -10 20 21.4" width="${size}" height="${size}" aria-hidden="true">${chipSvg(color)}</svg>`; return s; };
-function renderPoker() {
-  const t = G.table, v = t.stage.Poker, { body } = G.nodes, me = t.me !== null && v.hands[t.me] ? t.me : null;
-  const W = body.clientWidth, H = body.clientHeight, narrow = W < 640;
-  // Mes boutons restent en place tant que c'est le même tour : la glissière aussi.
-  let felt = body.querySelector('.pk-felt-box');
-  if (!felt) { body.textContent = ''; felt = el('div', 'pk-felt-box'); body.append(felt, el('div', 'pk-moves')); }
-  felt.textContent = '';
-  const foot = me === null ? 16 : narrow ? 128 : 84, hand = me === null ? 46 : 70, sideRoom = narrow ? 52 : 84;
-  const place = (node, x, y, cls = '') => { if (cls) node.className += ' ' + cls; node.style.left = x + 'px'; node.style.top = y + 'px'; felt.append(node); return node; };
-  const roomH = H - 66 - foot - hand, roomW = W - sideRoom * 2, high = Math.max(150, Math.min(440, roomH)), wide = Math.max(200, Math.min(roomW, high * 2.3));
-  const cx = W / 2, cy = 66 + roomH / 2, tight = wide < 420;
-  const cloth = place(el('div', 'pk-felt'), cx, cy); cloth.style.width = wide + 'px'; cloth.style.height = high + 'px'; cloth.style.setProperty('--r', high / 2 + 'px'); cloth.style.setProperty('--in', high * 0.09 + 'px');
-  const dealt = new Set();
-  // Une carte vient du paquet la première fois qu'on la voit.
-  const cardAt = (c, x, y, w, lean, lit, key) => {
-    const node = el('span', 'pk-card' + (lit ? ' lit' : '')); node.style.width = w + 'px'; node.style.rotate = lean + 'rad';
-    node.innerHTML = `<svg viewBox="0 0 100 142">${cardSvg(c)}</svg>`;
-    node.setAttribute('role', 'img'); node.setAttribute('aria-label', c === HIDDEN_CARD ? tr('Carte cachée') : HEIGHTS[c >> 2] + ' ' + SUIT_NAMES[c % 4]);
-    place(node, x, y);
-    const id = `${v.number} ${key}`; dealt.add(id);
-    if (!G.dealt.has(id)) move(node, [{ transform: `translate(${cx - x}px, ${cy - high / 2 - y}px)`, opacity: 0.4 }, { transform: 'none', opacity: 1 }], 320);
-    return node;
-  };
-  const stack = (n, x, y, big) => { const s = el('span', 'pk-stack' + (big ? ' big' : '')); s.append(chip(big ? 20 : 15), amount(n)); return place(s, x, y); };
-  const dealer = (x, y) => place(el('span', 'pk-dealer', 'D'), x, y);
-  const said = (i, x, y) => {
-    const h = v.hands[i]; let text = '', cls = '';
-    if (h.won > 0) { text = (h.rank !== null && v.best.length ? HANDS[h.rank] + '  ' : '') + '+' + amount(h.won); cls = 'won'; }
-    else if (v.over && h.rank !== null && h.status !== 'Folded') text = HANDS[h.rank];
-    else if (h.last && h.status !== 'Out' && !v.over) { if (h.last.Raise !== undefined) { text = tr`Relance à ${amount(h.last.Raise)}`; cls = 'raise'; } else text = { Fold: tr('Se couche'), Check: tr('Parole'), Call: tr('Suit') }[h.last]; }
-    if (text) place(el('span', 'pk-said ' + cls, text), x, y);
-  };
-  const ring = () => { const r = el('span', 'pk-ring'); r.innerHTML = '<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18"/><circle class="k" cx="20" cy="20" r="18" pathLength="100"/></svg>'; return r; };
-  // Le tableau et le pot.
-  const w = Math.max(30, Math.min(62, wide * 0.105, high * 0.24)), my = cy + high * 0.04;
-  for (let n = 0; n < 5; n++) {
-    const x = cx + (n - 2) * w * 1.16, c = v.board[n];
-    if (c === undefined) { place(el('span', 'pk-empty'), x, my).style.width = w + 'px'; continue; }
-    const best = v.over && v.best.includes(c);
-    cardAt(c, x, my - (best ? w * 0.14 : 0), w, 0, best, 'b' + n);
-  }
-  if (v.pot > 0) stack(v.pot, cx, my - w * 0.71 - (tight ? 17 : 27), !tight);
-  // Les autres joueurs, autour d'un rectangle arrondi.
-  const count = v.hands.length, soft = (z) => Math.sign(z) * Math.abs(z) ** 0.78;
-  for (let k = 0; k < count; k++) {
-    const i = ((me ?? 0) + k) % count; if (i === me) continue;
-    const h = v.hands[i], angle = Math.PI / 2 + Math.PI * 2 * (k + (me === null ? 0.5 : 0)) / count;
-    const x = cx + soft(Math.cos(angle)) * (wide / 2 + 12), y = cy + soft(Math.sin(angle)) * (high / 2 + 12), side = x <= cx + 1 ? 1 : -1;
-    const out = h.status === 'Folded' || h.status === 'Out', turn = v.turn === i;
-    // Éliminé à l'instant : ses cartes restent le temps de voir pourquoi.
-    if (!out || (v.over && h.status === 'Out')) {
-      const cw = h.cards.length && h.cards[0] !== HIDDEN_CARD ? 36 : 26;
-      h.cards.forEach((c, n) => cardAt(c, x + side * (39 + n * cw * 0.62), y - 8, cw, side * (n * 0.16 - 0.04), v.over && h.won > 0 && v.best.includes(c), `${i} ${n}`));
-    }
-    const seat = place(el('div', 'pk-seat' + (out ? ' out' : '') + (turn ? ' turn' : '')), x, y);
-    seat.append(gameFace(i, 50, out || h.away)); if (turn) seat.append(ring());
-    const plate = el('div', 'pk-plate' + (tight ? ' tight' : ''));
-    plate.append(el('b', 'clip', seatName(i)), el('span', '', h.status === 'Out' ? tr('Éliminé') : h.away ? tr('Absent') : h.status === 'AllIn' ? tr('Tapis') : amount(h.chips)));
-    seat.append(plate);
-    said(i, x, y - 40);
-    if (h.bet > 0 && !v.over) { if (tight && y < cy && Math.abs(x - cx) < 60) stack(h.bet, x + side * 76, y + 45); else if (tight && y < cy) stack(h.bet, x + side * 16, y + 79); else if (tight) stack(h.bet, x + side * 58, y + 26); else stack(h.bet, x + (cx - x) * 0.4, y + (cy - y) * 0.4 + 12); }
-    if (v.button === i) { if (tight) dealer(x - side * 25, y - 18); else dealer(x + (cx - x) * 0.2 - side * 24, y + (cy - y) * 0.2 + 22); }
-  }
-  // Mes deux cartes, en grand, au bord du tapis.
-  if (me !== null) {
-    const h = v.hands[me], mw = 62, y = cy + high / 2 + 12, gone = h.status === 'Folded' || (h.status === 'Out' && !v.over);
-    h.cards.forEach((c, n) => { const s = n * 2 - 1, node = cardAt(c, cx + s * mw * 0.44, y + (gone ? 14 : 0), mw, s * 0.06, v.over && h.won > 0 && v.best.includes(c), `${me} ${n}`); if (gone) node.classList.add('gone'); });
-    const seat = place(el('div', 'pk-seat mine'), cx - mw - 46, y + 14); seat.append(gameFace(me, 52, h.away)); if (v.turn === me) seat.append(ring());
-    const mineChips = place(el('div', 'pk-chips'), cx + mw + 18, y), line = el('b');
-    line.append(chip(18), h.status === 'Out' ? tr('Éliminé') : h.status === 'AllIn' ? tr('Tapis') : amount(h.chips)); mineChips.append(line);
-    if (h.rank !== null) mineChips.append(el('span', '', HANDS[h.rank]));
-    if (h.bet > 0 && !v.over) stack(h.bet, cx, y - mw * 0.71 - 17); else if (h.won > 0) said(me, cx, y - mw * 0.71 - 22);
-    if (v.button === me) dealer(cx - mw - 6, y - 22);
-  }
-  G.dealt = dealt;
-  renderMoves(v, me, narrow);
-  tickGame();
-}
-function renderMoves(v, me, narrow) {
-  const box = G.nodes.body.querySelector('.pk-moves'), h = me === null ? null : v.hands[me], mine = me !== null && v.turn === me;
-  const [min, max] = v.raise, key = mine && !h.away ? `${v.number} ${v.board.length} ${v.call} ${min} ${narrow}` : '';
-  if (key && G.raise.key === key && box.childElementCount) return;
-  if (!key || G.raise.key !== key) G.raise = { key, to: min };
-  box.textContent = ''; box.className = 'pk-moves' + (narrow ? ' narrow' : ''); box.hidden = me === null;
-  if (me === null) return;
-  const note = (text) => box.append(el('p', '', text));
-  const button = (row, label, cls, what) => { const b = el('button', cls, label); b.type = 'button'; b.onclick = () => act({ Play: typeof what === 'function' ? what() : what }); row.append(b); return b; };
-  if (h.status === 'Out') return note(tr('Tu es éliminé. Tu peux regarder la suite.'));
-  if (h.away) return void button(box, tr('Je suis de retour'), 'primary', 'Check');
-  if (!mine) { if (v.turn !== null) note(tr`C'est à ${seatName(v.turn)} de jouer`); else if (h.status === 'Folded') note(tr("Tu t'es couché.")); return; }
-  const row = el('div', 'pk-buttons');
-  button(row, tr('Se coucher'), '', 'Fold');
-  button(row, !v.call ? tr('Parole') : v.call >= h.chips ? tr`Suivre à tapis : ${amount(v.call)}` : tr`Suivre ${amount(v.call)}`, 'primary', v.call ? 'Call' : 'Check');
-  if (max > 0) {
-    const more = button(row, '', '', () => ({ Raise: G.raise.to })), pick = el('div', 'pk-raise'), slider = el('input'), step = Math.max(1, v.blinds[1]);
-    slider.type = 'range'; slider.min = min; slider.max = max; slider.step = 1; slider.setAttribute('aria-label', tr('Relance'));
-    const quick = [[tr('Pot'), v.pot + v.call * 2 + h.bet], [tr('Tapis'), max]].map(([label, to]) => { const b = el('button', '', label), at = Math.max(min, Math.min(max, to)); b.type = 'button'; b.onclick = () => set(at); return [b, at]; });
-    const set = (to) => {
-      G.raise.to = to; slider.value = to;
-      more.textContent = to === max ? tr('Tapis') : v.call === 0 && h.bet === 0 ? tr`Miser ${amount(to)}` : tr`Relancer à ${amount(to)}`;
-      for (const [b, at] of quick) b.classList.toggle('on', at === to);
-    };
-    slider.oninput = () => { const to = +slider.value; set(to >= max ? max : Math.max(min, Math.min(max, Math.floor(to / step) * step))); };
-    pick.append(slider, ...quick.map(([b]) => b)); set(min);
-    if (narrow) box.append(pick, row); else { row.append(pick); box.append(row); }
-  } else box.append(row);
-}
-
 // --- La fin ------------------------------------------------------------------------------------------
 function renderOver() {
   const t = G.table, { body } = G.nodes, order = t.stage.Over, kind = kindOf(t), pot = stakeOf(t) * t.seats.filter((s) => s.paid).length;
@@ -691,8 +559,7 @@ function renderOver() {
 function gameArt(kind) {
   const box = el('div', 'game-art ' + kind.toLowerCase());
   if (kind === 'Poker') {
-    const card = (x, y, turn, c) => `<g transform="translate(${x} ${y}) rotate(${turn}) scale(.58) translate(-50 -71)">${cardSvg(c)}</g>`, chipAt = (x, y, color) => `<g transform="translate(${x} ${y}) scale(1.3)">${chipSvg(color)}</g>`;
-    box.innerHTML = `<svg viewBox="-150 -75 300 150" aria-hidden="true"><rect x="-240" y="-55" width="480" height="230" rx="115" fill="none" stroke="#2f7863" stroke-width="2"/>${card(-44, 16, -14, 48)}${card(0, 6, 0, 49)}${card(44, 16, 14, 47)}${chipAt(-104, 44, '#ff502b')}${chipAt(-88, 56, '#f2b84b')}${chipAt(102, 48, '#7cc4ff')}</svg>`;
+    const canvas = el('canvas'); canvas.width = 900; canvas.height = 450; box.append(canvas); pokerArt(canvas);
   } else {
     const stroke = (d, color, w = 5) => `<path d="${d}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
     box.innerHTML = `<svg viewBox="-150 -75 300 150" aria-hidden="true"><rect x="-90" y="-53" width="190" height="118" rx="12" fill="#c98f2a"/><rect x="-95" y="-59" width="190" height="118" rx="12" fill="#fff"/><path transform="translate(-34 45) scale(.071)" fill="#ffb45c" d="${ICONS.fire}"/>${stroke('M0-52C8-34 34-18 35 10 36 32 20 42 0 42S-36 32-35 10C-34-18-8-34 0-52Z', '#ff502b')}${stroke('M-11 6V13M11 6V13', '#141518')}${stroke('M-8 24 0 29 8 24', '#141518', 4)}${stroke('M-78 40-66 34-56 42-44 35', '#1f6fd6')}${stroke('M52-34 62-44 72-34 82-44', '#2f8f4e')}</svg>`;
