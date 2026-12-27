@@ -101,7 +101,8 @@ def heard(text, lang):
     if lang == "fr":
         same = {"sont": "son", "sons": "son", "amis": "ami"} | dict.fromkeys(["poque", "poques", "pokes", "poc", "pok", "pock"], "poke")
         words = [same[w] if w in same else re.sub(r"(ees|ee|es|er|ez|e)$", "e", w) for w in words]
-    return "".join(words)
+    # « got a » et « gotta » se prononcent pareil.
+    return "".join(words).replace("gotta", "gota")
 
 
 def clean(audio, rate):
