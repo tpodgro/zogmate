@@ -118,8 +118,13 @@ function paintTag(g, w, x, y, text, size, fill, ink, pad = size, [low, top] = [0
 }
 function paintBet(g, w, view, at, n, big) {
   const unit = view.unit([0, 0, FELT]), k = big ? 1.15 : 1, r = clamp(unit * 0.19, 6.5, 17) * k, size = clamp(unit * 0.2, 11.5, 17) * k;
-  paintStacks(g, at, r, n);
-  paintTag(g, w, at[0], at[1] + r * 0.75 + size * 0.75, amount(n), size, 'rgb(23 16 18 / .82)', '#fff');
+  const tag = (x, y) => paintTag(g, w, x, y, amount(n), size, 'rgb(23 16 18 / .82)', '#fff');
+  if (!big) { paintStacks(g, at, r, n); return tag(at[0], at[1] + r * 0.75 + size * 0.75); }
+  // Le pot écrit sa somme à côté : dessous, il y a les cartes.
+  g.font = bold(size);
+  const chips = chipPiles(n).length * r * 1.04, half = (g.measureText(amount(n)).width + size) / 2;
+  paintStacks(g, [at[0] - half - 2, at[1]], r, n);
+  tag(at[0] + chips + 2, at[1] - r * 0.2);
 }
 function paintCountdown(g, [x, y], r, k) {
   g.lineWidth = 5;

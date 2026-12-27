@@ -41,14 +41,23 @@ fn pill(p: &egui::Painter, center: Pos2, n: u32, size: f32) {
     p.galley(center - text.size() / 2.0, text, Color32::WHITE);
 }
 
-/// Des jetons sur le tapis et leur nombre dessous.
+/// Des jetons sur le tapis et leur nombre.
 fn bet(p: &egui::Painter, view: &View, at: Pos2, n: u32, big: bool) {
     let unit = view.unit([0.0, 0.0, FELT]);
     let k = if big { 1.15 } else { 1.0 };
     let r = (unit * 0.19).clamp(6.5, 17.0) * k;
-    parlor::stacks(p, at, r, n);
     let size = (unit * 0.2).clamp(11.5, 17.0) * k;
-    pill(p, at + vec2(0.0, r * 0.75 + size * 0.75), n, size);
+    if !big {
+        parlor::stacks(p, at, r, n);
+        pill(p, at + vec2(0.0, r * 0.75 + size * 0.75), n, size);
+        return;
+    }
+    // Le pot écrit sa somme à côté : dessous, il y a les cartes.
+    let text = p.layout_no_wrap(amount(n), theme::bold_font(size), Color32::WHITE);
+    let half = (text.size().x + size) / 2.0;
+    parlor::stacks(p, at - vec2(half + 2.0, 0.0), r, n);
+    let chips = parlor::wide(n) * r;
+    pill(p, at + vec2(chips + 2.0, -r * 0.2), n, size);
 }
 
 /// Autour de la flamme de qui joue : le temps qui lui reste.

@@ -454,6 +454,11 @@ fn piles(mut n: u32) -> Vec<Vec<usize>> {
     all.chunks(5).map(<[usize]>::to_vec).collect()
 }
 
+/// La demi-largeur de ces piles, en rayons d'un jeton.
+pub fn wide(n: u32) -> f32 {
+    piles(n).len() as f32 * 1.04
+}
+
 /// Des jetons empilés, posés ici. `r` : rayon d'un jeton.
 pub fn stacks(p: &egui::Painter, at: Pos2, r: f32, n: u32) {
     let piles = piles(n);
