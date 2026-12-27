@@ -196,7 +196,7 @@ complémentaires* puis *Exécuter quand même*.
   animés avec recherche sur GIPHY et collection personnelle, réactions par émoji.
 - **Modifier et supprimer** ses messages, et ceux des autres pour la modération.
 - **Sondages et évènements** : le bouton « + » crée un sondage (2 à 10 réponses,
-  choix multiple, durée) ou un évènement (date, heure, lieu, « Je participe »). Le
+  choix multiple, durée ; un vote est définitif) ou un évènement (date, heure, lieu, « Je participe »). Le
   canal est prévenu quand l'évènement commence.
 - **Taguer quelqu'un** : tape `@` et choisis son pseudo. La personne est prévenue
   par un son et une notification, même si elle est dans un autre canal (sauf si ce

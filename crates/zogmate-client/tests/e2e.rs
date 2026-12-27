@@ -3367,9 +3367,11 @@ fn polls_and_events() {
     };
     vote(&bob, msg.id, &[1]);
     assert_eq!(news(&alice, msg.id).votes[1].names, ["Bob"]);
-    vote(&bob, msg.id, &[0, 1]);
-    let card = news(&alice, msg.id);
-    assert_eq!((card.votes[0].by.len(), card.votes[1].by.len()), (1, 0));
+    // Le vote est définitif : ni changé, ni complété, ni retiré.
+    for again in [&[0u8][..], &[0, 1], &[]] {
+        vote(&bob, msg.id, again);
+        assert!(refusal(&bob).contains("déjà voté"));
+    }
 
     // Seul son auteur le termine, et il ne se modifie pas.
     bob.s.msg(ClientMsg::ClosePoll { id: msg.id });
@@ -3380,7 +3382,8 @@ fn polls_and_events() {
     });
     assert!(refusal(&alice).contains("ne se modifie pas"));
     alice.s.msg(ClientMsg::ClosePoll { id: msg.id });
-    news(&alice, msg.id);
+    let card = news(&alice, msg.id);
+    assert_eq!((card.votes[0].by.len(), card.votes[1].by.len()), (0, 1));
     vote(&alice, msg.id, &[1]);
     assert!(refusal(&alice).contains("terminé"));
 
@@ -3403,6 +3406,8 @@ fn polls_and_events() {
         _ => None,
     });
     assert_eq!(card.votes[0].names, ["Alice"], "celui qui organise vient");
+    // La réponse à un évènement, elle, peut changer.
+    vote(&bob, party, &[2]);
     vote(&bob, party, &[1]);
     for c in [&alice, &bob] {
         hear(c, "rappel", |m| match m {
@@ -3422,7 +3427,7 @@ fn polls_and_events() {
         _ => None,
     });
     let old = &list.iter().find(|(i, _)| *i == msg.id).unwrap().1;
-    assert_eq!(old.votes[0].names, ["Bob"]);
+    assert_eq!(old.votes[1].names, ["Bob"]);
     assert!(list.iter().any(|(i, c)| *i == party && c.voters() == 2));
 }
 

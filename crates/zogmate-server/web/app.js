@@ -86,8 +86,8 @@ const S = {
   tag: '', banner: null, extras: new Map(), pins: new Map(), edited: new Set(), links: new Map(),
   // Messages éphémères ou sensibles, et modes du prochain message.
   marks: new Map(), next: { lifetime: 0, sensitive: false },
-  // Sondages et évènements, par message.
-  cards: new Map(),
+  // Sondages et évènements, par message, et ce que j'ai coché sans avoir encore voté.
+  cards: new Map(), picks: new Map(),
   editing: null, goto: 0, highlight: 0, afterJoin: null,
   muted: false, deafened: false, micOk: false, held: false,
   // Messages plus anciens à charger (`more`), par discussion ; recherche en cours.
@@ -1081,7 +1081,7 @@ function onWelcome(v) {
     S.tab = here();
   }
   S.activity = new Set(); S.extras = new Map(); S.pins = new Map(); S.edited = new Set(); S.links = new Map(); S.marks = new Map();
-  S.cards = new Map();
+  S.cards = new Map(); S.picks = new Map();
   S.tag = ''; S.banner = null; S.editing = null; S.goto = 0;
   S.profiles = new Map(); S.presence = new Map(); S.abouts = new Map(); S.social = false; S.viewers = new Map(); S.rules = v.rules || ''; S.motd = v.motd || '';
   S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.staff = null;
@@ -3611,7 +3611,7 @@ function sendChat(target, text, file, marks = S.next) {
   else send({ Chat: { target, text, file } });
 }
 function dropMessage(id) {
-  S.reactions.delete(id); S.marks.delete(id); S.edited.delete(id); S.cards.delete(id);
+  S.reactions.delete(id); S.marks.delete(id); S.edited.delete(id); S.cards.delete(id); S.picks.delete(id);
   keep.remove(id);
   if (S.links.has(id)) S.links.set(id, null);
   S.find.results = S.find.results.filter((m) => m.id !== id);
@@ -3916,37 +3916,41 @@ function eventWhen(e) {
 }
 const pollLeft = (ends) => tr`encore ${human(Math.max(1, Math.ceil(ends - Date.now() / 1000)))}`;
 const pollClosed = (card) => card.ends > 0 && Date.now() / 1000 >= card.ends;
-// Un clic ajoute, remplace ou retire mon choix.
-function vote(id, card, i) {
-  let mine = card.votes.flatMap((v, k) => (v.by.includes(S.identity) ? [k] : []));
-  if (mine.includes(i)) mine = mine.filter((k) => k !== i);
-  else mine = card.body.Poll && card.body.Poll.multiple ? [...mine, i] : [i];
-  send({ Vote: { id, choices: mine } });
-}
+const myVotes = (card) => card.votes.flatMap((v, k) => (v.by.includes(S.identity) ? [k] : []));
+// Un clic ajoute, remplace ou retire un choix.
+const toggled = (mine, multiple, i) => mine.includes(i) ? mine.filter((k) => k !== i) : multiple ? [...mine, i] : [i];
 const whoVoted = (v) => v.names.join(', ') || tr("Personne pour l'instant");
 function cardView(m, card) {
   const box = el('div', 'zcard'), poll = card.body.Poll, event = card.body.Event;
   if (poll) {
-    const closed = pollClosed(card), total = new Set(card.votes.flatMap((v) => v.by)).size;
-    box.append(el('div', 'zcard-title', poll.question), el('div', 'muted small', closed ? tr('Sondage terminé') : poll.multiple ? tr('Choisis une ou plusieurs réponses') : tr('Choisis une réponse')));
+    // Un vote est définitif : on coche d'abord, puis on vote.
+    const closed = pollClosed(card), voted = myVotes(card).length > 0, open = !closed && !voted;
+    const picks = open ? S.picks.get(m.id) || [] : [], total = new Set(card.votes.flatMap((v) => v.by)).size;
+    box.append(el('div', 'zcard-title', poll.question), el('div', 'muted small', closed ? tr('Sondage terminé') : voted ? tr('Tu as voté') : poll.multiple ? tr('Choisis une ou plusieurs réponses, puis vote. Ton vote sera définitif.') : tr('Choisis une réponse, puis vote. Ton vote sera définitif.')));
     const best = Math.max(...card.votes.map((v) => v.by.length));
     poll.answers.forEach((answer, i) => {
-      const v = card.votes[i], mine = v.by.includes(S.identity), part = total ? v.by.length / total : 0;
+      const v = card.votes[i], mine = picks.includes(i) || v.by.includes(S.identity), part = total ? v.by.length / total : 0;
       const b = el('button', 'zanswer' + (mine ? ' mine' : '') + (closed && total && v.by.length === best ? ' best' : ''));
-      b.type = 'button'; b.disabled = closed; b.title = `${v.by.length} · ${whoVoted(v)}`;
+      b.type = 'button'; b.disabled = !open; b.title = `${v.by.length} · ${whoVoted(v)}`;
       b.setAttribute('aria-pressed', mine);
       const bar = el('i'); bar.style.width = part * 100 + '%';
       b.append(bar, mine ? icon('done', 19, 'accent') : el('span', 'zdot'), el('span', 'grow', answer), el('span', 'zpart', `${Math.round(part * 100)} %`));
-      b.onclick = () => vote(m.id, card, i);
+      b.onclick = () => { S.picks.set(m.id, toggled(picks, poll.multiple, i)); refreshMessage(m.id); };
       box.append(b);
     });
     const foot = el('div', 'zcard-foot muted small');
     foot.append(el('span', '', total ? tr`${total} vote${total > 1 ? 's' : ''}` : tr('Aucun vote')));
     if (card.ends && !closed) { const left = el('span', '', pollLeft(card.ends)); left.dataset.ends = card.ends; left.dataset.id = m.id; foot.append(' · ', left); }
+    foot.append(el('span', 'grow'));
     if (!closed && (m.from_identity === S.identity || mayHere(R.DELETE))) {
       const end = el('button', 'small', tr('Terminer')); end.type = 'button'; end.title = tr('Plus personne ne pourra voter');
       end.onclick = () => send({ ClosePoll: { id: m.id } });
-      foot.append(el('span', 'grow'), end);
+      foot.append(end);
+    }
+    if (open) {
+      const go = el('button', 'small primary', tr('Voter')); go.type = 'button'; go.disabled = !picks.length;
+      go.onclick = () => { S.picks.delete(m.id); refreshMessage(m.id); send({ Vote: { id: m.id, choices: picks } }); };
+      foot.append(go);
     }
     box.append(foot);
   } else if (event) {
@@ -3966,7 +3970,7 @@ function cardView(m, card) {
       const v = card.votes[i], mine = v.by.includes(S.identity);
       const b = el('button', mine ? 'primary' : '', `${label}  ${v.by.length}`); b.type = 'button'; b.title = whoVoted(v);
       b.setAttribute('aria-pressed', mine);
-      b.onclick = () => vote(m.id, card, i);
+      b.onclick = () => send({ Vote: { id: m.id, choices: toggled(myVotes(card), false, i) } });
       row.append(b);
     });
     box.append(row);

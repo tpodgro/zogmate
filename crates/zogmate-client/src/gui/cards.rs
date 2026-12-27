@@ -445,13 +445,12 @@ impl Draft {
 // Affichage
 // ---------------------------------------------------------------------------
 
-/// Mes choix une fois `clicked` cliqué.
-fn toggled(card: &Card, me: &str, clicked: u8) -> Vec<u8> {
-    let mut mine = card.choices_of(me);
+/// Mes choix `mine` une fois `clicked` cliqué.
+fn toggled(mut mine: Vec<u8>, multiple: bool, clicked: u8) -> Vec<u8> {
     if mine.contains(&clicked) {
         mine.retain(|c| *c != clicked);
     } else {
-        if !card.body.multiple() {
+        if !multiple {
             mine.clear();
         }
         mine.push(clicked);
@@ -501,11 +500,24 @@ fn show_poll(
     let p = pal();
     let mut out = None;
     let closed = card.closed(now());
+    let voted = card.locked(me);
+    let open = !closed && !voted;
+    // Ce que j'ai coché sans avoir encore voté.
+    let key = egui::Id::new(("choix-sondage", id));
+    let mut picks: Vec<u8> = if open {
+        ui.data(|d| d.get_temp(key)).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     emoji::paragraph(ui, &poll.question, 15.5, p.strong);
-    let help = match (closed, poll.multiple) {
-        (true, _) => tr("Sondage terminé"),
-        (false, true) => tr("Choisis une ou plusieurs réponses"),
-        (false, false) => tr("Choisis une réponse"),
+    let help = if closed {
+        tr("Sondage terminé")
+    } else if voted {
+        tr("Tu as voté")
+    } else if poll.multiple {
+        tr("Choisis une ou plusieurs réponses, puis vote. Ton vote sera définitif.")
+    } else {
+        tr("Choisis une réponse, puis vote. Ton vote sera définitif.")
     };
     ui.label(RichText::new(help).color(p.dim).size(13.0));
     let total = card.voters();
@@ -515,16 +527,17 @@ fn show_poll(
             continue;
         };
         let n = votes.by.len();
-        let mine = votes.by.iter().any(|b| b == me);
+        let picked = picks.contains(&(i as u8));
+        let mine = picked || votes.by.iter().any(|b| b == me);
         let share = n as f32 / total.max(1) as f32;
         let size = egui::vec2(ui.available_width(), 34.0);
-        let sense = if closed {
-            egui::Sense::hover()
-        } else {
+        let sense = if open {
             egui::Sense::click()
+        } else {
+            egui::Sense::hover()
         };
         let (rect, r) = ui.allocate_exact_size(size, sense);
-        let hot = r.hovered() && !closed;
+        let hot = r.hovered() && open;
         ui.painter()
             .rect_filled(rect, 8.0, if hot { p.hover } else { p.raised });
         // La barre avance en douceur quand un vote arrive.
@@ -546,7 +559,7 @@ fn show_poll(
         let spot = egui::pos2(rect.left() + 18.0, y);
         if mine {
             icons::paint(ui.painter(), icons::DONE, spot, 19.0, p.accent);
-        } else if !closed {
+        } else if open {
             let line = egui::Stroke::new(1.5_f32, p.dim);
             ui.painter().circle_stroke(spot, 7.0, line);
         }
@@ -558,23 +571,21 @@ fn show_poll(
             egui::FontId::proportional(13.0),
             if mine { p.strong } else { p.dim },
         );
-        let left = if closed && !mine { 12.0 } else { 36.0 };
+        let left = if mine || open { 36.0 } else { 12.0 };
         let at = egui::pos2(rect.left() + left, y);
         let font = egui::FontId::proportional(14.0);
         emoji::paint_line(ui, at, answer, font, p.text, right.left() - at.x - 8.0);
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, !closed, answer));
-        let r = if closed {
-            r
-        } else {
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, open, answer));
+        let r = if open {
             r.on_hover_cursor(egui::CursorIcon::PointingHand)
+        } else {
+            r
         };
         let clicked = r.clicked();
         emoji::tip(r, format!("{n} · {}", voters(&votes.names)));
         if clicked {
-            out = Some(ClientMsg::Vote {
-                id,
-                choices: toggled(card, me, i as u8),
-            });
+            picks = toggled(picks, poll.multiple, i as u8);
+            ui.data_mut(|d| d.insert_temp(key, picks.clone()));
         }
     }
     ui.horizontal(|ui| {
@@ -591,14 +602,30 @@ fn show_poll(
             ui.ctx().request_repaint_after(Duration::from_secs(step));
         }
         ui.label(RichText::new(text).color(p.dim).size(13.0));
-        if may_end && !closed {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        if closed {
+            return;
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if open {
+                let ready = !picks.is_empty();
+                let ink = if ready { theme::INK } else { p.dim };
+                let fill = if ready { p.accent } else { p.raised };
+                let button = egui::Button::new(bold(tr("Voter"), 13.0).color(ink));
+                if tinted(ui, ready, fill, button).clicked() {
+                    out = Some(ClientMsg::Vote {
+                        id,
+                        choices: std::mem::take(&mut picks),
+                    });
+                    ui.data_mut(|d| d.remove::<Vec<u8>>(key));
+                }
+            }
+            if may_end {
                 let tip = tr("Plus personne ne pourra voter");
                 if ui.small_button(tr("Terminer")).on_hover_text(tip).clicked() {
                     out = Some(ClientMsg::ClosePoll { id });
                 }
-            });
-        }
+            }
+        });
     });
     out
 }
@@ -691,7 +718,7 @@ fn show_event(
             if clicked {
                 out = Some(ClientMsg::Vote {
                     id,
-                    choices: toggled(card, me, i as u8),
+                    choices: toggled(card.choices_of(me), false, i as u8),
                 });
             }
         }
@@ -720,24 +747,12 @@ fn show_event(
 mod tests {
     use super::*;
 
-    fn card(multiple: bool) -> Card {
-        let body = CardBody::Poll(Poll {
-            question: "?".into(),
-            answers: vec!["a".into(), "b".into(), "c".into()],
-            multiple,
-            duration: 0,
-        });
-        let mut card = Card::new(body, 0);
-        card.vote("moi", "Moi", &[1]);
-        card
-    }
-
     #[test]
-    fn a_click_adds_replaces_or_removes_my_vote() {
-        assert_eq!(toggled(&card(false), "moi", 1), Vec::<u8>::new());
-        assert_eq!(toggled(&card(false), "moi", 2), [2]);
-        assert_eq!(toggled(&card(true), "moi", 2), [1, 2]);
-        assert_eq!(toggled(&card(true), "autre", 0), [0]);
+    fn a_click_adds_replaces_or_removes_a_choice() {
+        assert_eq!(toggled(vec![1], false, 1), Vec::<u8>::new());
+        assert_eq!(toggled(vec![1], false, 2), [2]);
+        assert_eq!(toggled(vec![1], true, 2), [1, 2]);
+        assert_eq!(toggled(vec![], true, 0), [0]);
     }
 
     #[test]

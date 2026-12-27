@@ -2695,7 +2695,7 @@ impl Server {
         self.post(from, target, &text, None, marks, Some(body))
     }
 
-    /// Mes réponses à un sondage ou à un évènement.
+    /// Mes réponses à un sondage (une fois pour toutes) ou à un évènement.
     pub fn vote(&self, actor: ClientId, id: u64, choices: &[u8]) -> Res {
         let mut st = self.lock();
         let Some(a) = st.clients.get_mut(&actor) else {
@@ -2706,6 +2706,9 @@ impl Server {
         let seen = Self::card_place(&st, actor, id)?;
         if st.store.card(id).is_some_and(|c| c.closed(now())) {
             return Err("ce sondage est terminé".into());
+        }
+        if st.store.card(id).is_some_and(|c| c.locked(&identity)) {
+            return Err("tu as déjà voté : un vote est définitif".into());
         }
         let change = |c: &mut Card| c.vote(&identity, &nickname, choices);
         Self::update_card(&mut st, id, &seen, change);
