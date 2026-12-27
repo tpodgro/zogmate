@@ -187,6 +187,12 @@ impl Card {
         }
     }
 
+    /// Cette personne a-t-elle déjà voté à ce sondage ? Un vote est définitif ;
+    /// la réponse à un évènement, elle, peut changer.
+    pub fn locked(&self, identity: &str) -> bool {
+        matches!(self.body, CardBody::Poll(_)) && !self.choices_of(identity).is_empty()
+    }
+
     /// Réponses déjà choisies par cette personne.
     pub fn choices_of(&self, identity: &str) -> Vec<u8> {
         self.votes
@@ -258,6 +264,17 @@ mod tests {
         card.vote("a", "Zoé", &[]);
         assert_eq!(card.votes[1].names, ["Jean"]);
         assert!(!card.closed(4599) && card.closed(4600));
+    }
+
+    #[test]
+    fn a_poll_vote_is_final_but_not_an_event_answer() {
+        let mut card = Card::new(poll(true).sanitized().unwrap(), 0);
+        assert!(!card.locked("a"));
+        card.vote("a", "Zoé", &[2]);
+        assert!(card.locked("a") && !card.locked("b"));
+        let mut party = Card::new(CardBody::Event(Meeting::default()), 0);
+        party.vote("a", "Zoé", &[GOING]);
+        assert!(!party.locked("a"));
     }
 
     #[test]
