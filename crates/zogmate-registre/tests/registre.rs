@@ -784,8 +784,11 @@ fn erasing_an_account_leaves_the_pot_to_the_others() {
     l.act("c", concede(), MONDAY + 90).unwrap();
     assert_eq!(fate(&mut l, "a", claim(), MONDAY + 91), Some(Fate::Won));
     assert_eq!(balance(&mut l, "a"), 200);
+    // Windows ne laisse pas lire un journal ouvert.
+    drop(l);
     let journal = std::fs::read_to_string(dir.journal()).unwrap();
     assert!(!journal.contains("\"b\""), "{journal}");
+    let mut l = dir.ledger();
     l.act("a", Action::Erase, MONDAY + 120).unwrap();
     assert_eq!(balance(&mut l, "c"), 50);
 }

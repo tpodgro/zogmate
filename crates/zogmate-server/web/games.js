@@ -435,13 +435,13 @@ function buildSketch() {
 }
 // Trois colonnes, ou tout empilé : la feuille prend ce qu'elle peut, en gardant ses proportions.
 function laySketch() {
-  const n = G.nodes, box = n.body, W = box.clientWidth - 28, H = box.clientHeight - 14, wide = W >= 700, gap = 12, put = (node, x, y, w, h) => { node.style.cssText = `left:${x + 14}px;top:${y}px;width:${w}px;height:${h}px`; };
+  const n = G.nodes, box = n.body, W = box.clientWidth - 28, H = box.clientHeight - 14, wide = W >= 860 || (W >= 700 && W > H * 1.25), gap = 12, put = (node, x, y, w, h) => { node.style.cssText = `left:${x + 14}px;top:${y}px;width:${w}px;height:${h}px`; };
   box.classList.toggle('wide', wide);
   const left = wide ? Math.min(172, W * 0.22) : 0, right = wide ? Math.min(300, Math.max(180, W * 0.2)) : 0, room = W - (wide ? left + right + gap * 2 : 0);
   box.classList.toggle('snug', room < 500);
   n.tools.style.cssText = `left:14px;top:0;width:${room}px`;
   // Le dessinateur, à l'étroit : la feuille d'abord, sans les joueurs ni le champ.
-  const tight = !wide && !n.tools.hidden, least = tight ? 62 : 130;
+  const tight = !wide && !n.tools.hidden && H < 640, least = tight ? 62 : 130;
   n.people.hidden = tight; if (n.form) n.form.hidden = tight;
   const tools = n.tools.hidden ? 0 : n.tools.offsetHeight + 8, strip = wide || tight ? 0 : 64;
   const tall = wide ? H - tools : Math.max(120, H - strip - tools - least - gap), w = Math.min(room, tall * 4 / 3), h = w * 0.75, x = wide ? left + gap + (room - w) / 2 : (W - w) / 2;

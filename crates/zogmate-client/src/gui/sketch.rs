@@ -287,6 +287,11 @@ pub fn word(ui: &egui::Ui, center: Pos2, room: f32, word: &str, ink: Color32) {
     }
 }
 
+/// Trois colonnes, ou tout empilé quand la feuille y gagne.
+fn in_columns(all: egui::Vec2) -> bool {
+    all.x >= 860.0 || all.x >= 700.0 && all.x > all.y * 1.25
+}
+
 impl App {
     /// La partie de dessin : les joueurs, la feuille, et ce qui se propose.
     pub(super) fn ui_sketch(&mut self, ui: &mut egui::Ui, d: &DrawView, seats: &Seats) {
@@ -295,7 +300,7 @@ impl App {
         let me = seats.me;
         let drawing = me == Some(usize::from(d.artist)) && d.phase == DrawPhase::Drawing;
         let tools = if drawing {
-            self.tools_height(all.width())
+            self.tools_height(all.size())
         } else {
             0.0
         };
@@ -303,7 +308,7 @@ impl App {
         let place = |r: Rect| egui::UiBuilder::new().max_rect(r);
         let ratio = W as f32 / H as f32;
         let (sheet, people, talk);
-        if all.width() >= 780.0 {
+        if in_columns(all.size()) {
             // Trois colonnes : la feuille prend tout ce qu'elle peut.
             let left = 172.0;
             let right = (all.width() * 0.2).clamp(200.0, 300.0);
@@ -328,7 +333,7 @@ impl App {
             talk = all.with_min_y(sheet.bottom() + tools + gap);
         }
         ui.scope_builder(place(people), |ui| {
-            if all.width() >= 780.0 {
+            if in_columns(all.size()) {
                 ui_people(ui, d, seats);
             } else {
                 ui_people_strip(ui, d, seats);
@@ -340,7 +345,7 @@ impl App {
                 pos2(sheet.left().min(all.left()), sheet.bottom()),
                 pos2(all.right(), sheet.bottom() + tools),
             );
-            let low = if all.width() >= 780.0 {
+            let low = if in_columns(all.size()) {
                 low.with_min_x(people.right() + gap)
                     .with_max_x(talk.left() - gap)
             } else {
@@ -351,9 +356,10 @@ impl App {
         ui.scope_builder(place(talk), |ui| self.ui_guesses(ui, d, seats));
     }
 
-    fn tools_height(&self, width: f32) -> f32 {
+    fn tools_height(&self, all: egui::Vec2) -> f32 {
+        let width = all.x;
         // La colonne de la feuille est plus étroite que la page.
-        let room = if width >= 780.0 {
+        let room = if in_columns(all) {
             width - 172.0 - (width * 0.2).clamp(200.0, 300.0) - 24.0
         } else {
             width
