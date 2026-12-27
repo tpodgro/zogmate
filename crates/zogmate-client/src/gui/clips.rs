@@ -4,7 +4,7 @@
 use super::form::{self, Btn};
 use super::i18n::tr;
 use super::icons;
-use super::player::{VideoUi, clock, gain, upload, volume};
+use super::player::{Place, VideoUi, clock, gain, upload, volume};
 use super::theme::{self, bold, pal};
 use super::{App, fmt_size};
 use eframe::egui::{self, Color32, RichText};
@@ -383,7 +383,7 @@ impl App {
         let mut volume = None;
         let open = form::dialog(ctx, "clip", 520.0, &clip.title, &file, |ui| {
             if let Some(player) = player {
-                let asked = player.ui(ui);
+                let asked = player.ui(ui, Place::Dialog);
                 volume = asked.volume;
                 if asked.save {
                     act = Some(Act::Folder);

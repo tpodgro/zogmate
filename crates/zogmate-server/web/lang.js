@@ -624,6 +624,7 @@ const EN = new Map([
   ["Fermer (Échap)", "Close (Esc)"],
   ["Voir sa flamme en grand", "See their flame up close"],
   ["{} (cliquer pour agrandir)", "{} (click to enlarge)"],
+  ["Regarder en grand", "Watch enlarged"],
   ["{} s", "{} s"],
   ["{} min", "{} min"],
   ["{} h", "{} h"],

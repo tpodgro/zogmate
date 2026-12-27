@@ -194,7 +194,8 @@ complémentaires* puis *Exécuter quand même*.
   double clic y entre.
 - **Fichiers** : glisse-les n'importe où dans la fenêtre. Les images s'affichent
   dans la conversation et **les vidéos s'y lisent directement** (MP4 en H.264, avec
-  le son, pause et déplacement), les sons aussi. Tout se télécharge d'un clic.
+  le son, pause et déplacement), en petit, en grand ou en plein écran, les sons
+  aussi. Tout se télécharge d'un clic.
 - **Coller** : une image, des fichiers ou un long texte (au-delà de 8 000
   caractères, envoyé comme document `message.txt`).
 - **Émojis, GIF et réactions** : tous les émojis en couleur avec recherche, GIF

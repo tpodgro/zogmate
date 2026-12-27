@@ -3659,6 +3659,38 @@ function enlarge(file) {
   document.body.append(box);
   box.focus();
 }
+// Une vidéo en grand : c'est le lecteur du tchat qu'on déplace, elle continue donc
+// où elle en est. Il revient à sa place en fermant.
+function enlargeVideo(v, file) {
+  const old = $('enlarged'); if (old) old.remove();
+  const back = document.activeElement, place = el('div', 'video-away');
+  const box = el('div', 'film'), bar = el('div', 'enlarged-bar'), x = el('button', 'ghost sq');
+  box.id = 'enlarged'; box.tabIndex = -1; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', file.name);
+  x.type = 'button'; x.title = tr('Fermer (Échap)'); x.setAttribute('aria-label', x.title); setIcon(x, 'close', 20);
+  bar.append(el('span', 'grow clip', `${file.name} · ${fmtSize(file.size)}`), downloadLink(file), x);
+  // Sa place reste prise dans le fil, qui ne bouge pas.
+  place.style.width = `${v.offsetWidth}px`; place.style.height = `${v.offsetHeight}px`;
+  v.replaceWith(place);
+  box.append(v, bar);
+  const close = () => {
+    removeEventListener('keydown', key, true);
+    // Le message a pu être redessiné ou effacé entre-temps.
+    if (place.isConnected) place.replaceWith(v); else v.pause();
+    box.remove();
+    if (back && back.isConnected) back.focus({ preventScroll: true });
+  };
+  const key = (e) => {
+    if (!box.isConnected) return close();
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+    if (e.key === ' ' && e.target === box) { e.preventDefault(); if (v.paused) v.play().catch(() => {}); else v.pause(); }
+  };
+  addEventListener('keydown', key, true);
+  x.onclick = close;
+  box.onclick = (e) => { if (e.target === box) close(); };
+  document.body.append(box);
+  box.focus();
+  v.play().catch(() => {});
+}
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp'];
 function attachment(file) {
   const url = fileUrl(file);
@@ -3677,8 +3709,11 @@ function attachment(file) {
   if (['video/mp4', 'video/webm'].includes(file.mime)) {
     const v = el('video'); v.src = url; v.controls = true; v.preload = 'metadata'; v.title = file.name;
     v.onloadedmetadata = followChat;
-    const box = el('div', 'video');
-    box.append(v, mediaBar(v, file));
+    const box = el('div', 'video'), bar = mediaBar(v, file), big = el('button', 'ghost');
+    big.type = 'button'; big.title = tr('Regarder en grand'); big.setAttribute('aria-label', big.title); setIcon(big, 'fullscreen', 18);
+    big.onclick = () => enlargeVideo(v, file);
+    bar.lastChild.before(big);
+    box.append(v, bar);
     return box;
   }
   const audioOk = ['audio/mpeg', 'audio/ogg', 'audio/wav', 'audio/flac', 'audio/aac'].includes(file.mime);

@@ -807,6 +807,7 @@ pub static EN: &[(&str, &str)] = &[
     ("La voix est désactivée dans ce canal", "Voice is turned off in this channel"),
     ("Les messages sont désactivés dans ce canal", "Messages are turned off in this channel"),
     ("Lire la vidéo", "Play the video"),
+    ("Regarder en grand", "Watch enlarged"),
     ("Personne au bout de cette touche : rien ne part", "Nobody on this key: nothing is sent"),
     ("Une voix annonce les évènements, comme sur TeamSpeak", "A voice announces events, like on TeamSpeak"),
     ("Volume : clique pour écrire un nombre, ou fais glisser", "Volume: click to type a number, or drag"),
