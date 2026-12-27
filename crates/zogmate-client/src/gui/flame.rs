@@ -1643,6 +1643,7 @@ fn features(form: &Form, mood: Mood, now: Now, gaze: Gaze) -> Vec<Part> {
             let x = 200.0 + k * w * 0.9;
             add(Tint::Ink, 3.0, vec![pos2(x, upper(k)), pos2(x, under(k))]);
         }
+        skin::teeth_layers(shown, &mut add, w * 0.9, &upper, &|k| half(k) - 1.5, t);
         return finish(parts);
     }
     // La langue, posée au fond.
@@ -1674,6 +1675,7 @@ fn features(form: &Form, mood: Mood, now: Now, gaze: Gaze) -> Vec<Part> {
         let under = |k: f32| row(k) + h * bulge(k).powf(0.5);
         teeth.extend(line(&under, w * 0.8, true).into_iter().skip(1).take(15));
         add(Tint::White, 0.0, teeth);
+        skin::teeth_layers(shown, &mut add, w * 0.8, &row, &under, t);
     }
     finish(parts)
 }

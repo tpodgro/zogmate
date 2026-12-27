@@ -481,7 +481,7 @@ pub fn mouth_layers(
     t: f32,
 ) {
     for l in wardrobe(slots::MOUTH, item).iter().flat_map(|i| &i.layers) {
-        if l.has('u') != under || l.has(if open { 'r' } else { 'g' }) {
+        if l.has('t') || l.has('u') != under || l.has(if open { 'r' } else { 'g' }) {
             continue;
         }
         let beat = if l.has('b') {
@@ -495,6 +495,29 @@ pub fn mouth_layers(
             0.0
         };
         let put = |p: &Pos2| c + p.to_vec2() * beat + vec2(0.0, down);
+        add_layer(l, add, twinkle(l, t), l.points.iter().map(put).collect());
+    }
+}
+
+/// Ce qu'une bouche du catalogue pose sur les dents du haut, qui suivent la bouche.
+/// `wide` : leur demi-largeur ; `gum` et `end` : leur haut et leur bas, de -1 à 1.
+pub fn teeth_layers(
+    item: u8,
+    add: &mut impl FnMut(Tint, f32, Vec<Pos2>),
+    wide: f32,
+    gum: &dyn Fn(f32) -> f32,
+    end: &dyn Fn(f32) -> f32,
+    t: f32,
+) {
+    for l in wardrobe(slots::MOUTH, item).iter().flat_map(|i| &i.layers) {
+        if !l.has('t') {
+            continue;
+        }
+        let put = |p: &Pos2| {
+            let k = p.x / 45.0;
+            let y = gum(k) + (end(k) - gum(k)).max(0.0) * p.y / 10.0;
+            pos2(200.0 + k * wide, y)
+        };
         add_layer(l, add, twinkle(l, t), l.points.iter().map(put).collect());
     }
 }
@@ -835,6 +858,26 @@ mod tests {
     }
 
     /// Une barbe prend la couleur choisie, pas ses anneaux, et reste en relief.
+    #[test]
+    fn what_a_mouth_puts_on_its_teeth_stays_under_the_lip() {
+        for name in ["Dent en or", "Bagues"] {
+            let mouths = zogmate_proto::skin::count(slots::MOUTH);
+            let item = (1..=mouths).find(|&n| item_name(slots::MOUTH, n) == name);
+            // Son numéro parmi les bouches du catalogue, après les premières.
+            let drawn = item.unwrap() - MOUTHS.len() as u8;
+            let mut seen = 0;
+            let mut add = |_, _, points: Vec<Pos2>| {
+                seen += points.len();
+                assert!(
+                    points.iter().all(|p| (300.0..=310.0).contains(&p.y)),
+                    "{name}"
+                );
+            };
+            teeth_layers(drawn, &mut add, 40.0, &|_| 300.0, &|_| 310.0, 0.0);
+            assert!(seen > 0, "{name}");
+        }
+    }
+
     #[test]
     fn a_beard_can_be_dyed() {
         let colors = |beard: u8, color: Option<[u8; 3]>| -> Vec<_> {
