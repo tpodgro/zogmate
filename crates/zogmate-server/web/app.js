@@ -402,6 +402,11 @@ const SOUNDS = {
   kicked: [['air', 300, 1400, 0, 130, 0.9], ['wood', 130, 90, 120, 160, 1.6], ['buzz', 98, 73.4, 130, 420, 0.8]],
   micblocked: [['wood', 233.08, 185, 0, 110, 1.3], ['buzz', 185, 185, 110, 260, 0.7]],
   micfreed: [['buzz', 185, 370, 0, 160, 0.6], ['wood', 1244.5, 1244.5, 160, 110, 1.2]],
+  gamenew: [['wood', 587.33, 523.25, 0, 60, 1], ['wood', 440, 392, 80, 60, 1], ['wood', 698.46, 659.25, 150, 60, 1], ['bell', 880, 880, 240, 380, 0.7]],
+  gameturn: [['wood', 1568, 1568, 0, 70, 1.1], ['wood', 1046.5, 1046.5, 120, 160, 1.2]],
+  gamedraw: [['air', 2600, 1400, 0, 180, 0.9], ['air', 1400, 2600, 180, 180, 0.9], ['drop', 700, 1400, 360, 140, 1]],
+  gamefound: [['drop', 330, 990, 0, 110, 1], ['soft', 1318.5, 1318.5, 110, 240, 0.8]],
+  gameover: [['buzz', 392, 392, 0, 110, 0.6], ['buzz', 392, 392, 130, 80, 0.6], ['buzz', 523.25, 523.25, 230, 160, 0.6], ['buzz', 659.25, 659.25, 400, 420, 0.6]],
   error: [['buzz', 155.56, 155.56, 0, 120, 0.9], ['buzz', 116.54, 116.54, 150, 220, 0.9]],
   poke: [['wood', 311.13, 280, 0, 90, 1.5], ['wood', 311.13, 280, 120, 90, 1.5], ['wood', 311.13, 280, 240, 90, 1.5], ['buzz', 740, 1108.7, 380, 240, 0.8]],
 };
@@ -418,7 +423,8 @@ const TIMBRES = {
 // par voix et par langue, une phrase toutes les VOICE_SLOT secondes, dans cet
 // ordre (`voices.rs`, `tools/gen-voix.py`).
 const PHRASES = ['connect', 'disconnect', 'join', 'leave', 'moved', 'mute', 'unmute', 'deafen', 'undeafen', 'share',
-  'friend', 'friendgone', 'online', 'offline', 'shareend', 'lost', 'back', 'request', 'accepted', 'kicked', 'callend', 'missed', 'micblocked', 'micfreed'], VOICE_SLOT = 2;
+  'friend', 'friendgone', 'online', 'offline', 'shareend', 'lost', 'back', 'request', 'accepted', 'kicked', 'callend', 'missed', 'micblocked', 'micfreed',
+  'gamenew', 'gameturn', 'gamedraw', 'gamefound', 'gameover'], VOICE_SLOT = 2;
 // Chaque voix ne parle que sa langue maternelle. Sans choix, ou si la voix choisie
 // n'est pas débloquée : la première, qui est gratuite.
 const VOICES = {

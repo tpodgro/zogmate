@@ -58,6 +58,16 @@ pub enum Sound {
     CallEnd,
     /// Un appel a sonné sans réponse.
     Missed,
+    /// Quelqu'un propose une partie dans mon canal.
+    GameNew,
+    /// Au poker, c'est à moi de jouer.
+    GameTurn,
+    /// À Gribouille, c'est à moi de dessiner.
+    GameDraw,
+    /// À Gribouille, quelqu'un a trouvé le mot.
+    GameFound,
+    /// La partie est finie.
+    GameOver,
     /// Ce que j'ai demandé n'a pas marché.
     Error,
 }
@@ -100,7 +110,7 @@ impl Sound {
         })
     }
 
-    pub const ALL: [Sound; 29] = [
+    pub const ALL: [Sound; 34] = [
         Sound::Connected,
         Sound::Disconnected,
         Sound::Join,
@@ -129,6 +139,11 @@ impl Sound {
         Sound::Ring,
         Sound::CallEnd,
         Sound::Missed,
+        Sound::GameNew,
+        Sound::GameTurn,
+        Sound::GameDraw,
+        Sound::GameFound,
+        Sound::GameOver,
         Sound::Error,
     ];
 
@@ -284,6 +299,36 @@ impl Sound {
                 Layer(Bell, 880.0, 880.0, 380, 420, 0.65),
                 Layer(Bell, 698.46, 698.46, 380, 420, 0.65),
             ],
+            // Des dés qu'on jette, puis une cloche.
+            Sound::GameNew => &[
+                Layer(Wood, 587.33, 523.25, 0, 60, 1.0),
+                Layer(Wood, 440.0, 392.0, 80, 60, 1.0),
+                Layer(Wood, 698.46, 659.25, 150, 60, 1.0),
+                Layer(Bell, 880.0, 880.0, 240, 380, 0.7),
+            ],
+            // Un jeton posé deux fois sur la table.
+            Sound::GameTurn => &[
+                Layer(Wood, 1568.0, 1568.0, 0, 70, 1.1),
+                Layer(Wood, 1046.5, 1046.5, 120, 160, 1.2),
+            ],
+            // Un trait de crayon, puis deux gouttes.
+            Sound::GameDraw => &[
+                Layer(Air, 2600.0, 1400.0, 0, 180, 0.9),
+                Layer(Air, 1400.0, 2600.0, 180, 180, 0.9),
+                Layer(Drop, 700.0, 1400.0, 360, 140, 1.0),
+            ],
+            // Une goutte qui bondit.
+            Sound::GameFound => &[
+                Layer(Drop, 330.0, 990.0, 0, 110, 1.0),
+                Layer(Soft, 1318.5, 1318.5, 110, 240, 0.8),
+            ],
+            // Une petite fanfare.
+            Sound::GameOver => &[
+                Layer(Buzz, 392.0, 392.0, 0, 110, 0.6),
+                Layer(Buzz, 392.0, 392.0, 130, 80, 0.6),
+                Layer(Buzz, 523.25, 523.25, 230, 160, 0.6),
+                Layer(Buzz, 659.25, 659.25, 400, 420, 0.6),
+            ],
             // Deux grognements graves.
             Sound::Error => &[
                 Layer(Buzz, 155.56, 155.56, 0, 120, 0.9),
@@ -321,6 +366,11 @@ impl Sound {
             Sound::Missed => 21,
             Sound::MicBlocked => 22,
             Sound::MicFreed => 23,
+            Sound::GameNew => 24,
+            Sound::GameTurn => 25,
+            Sound::GameDraw => 26,
+            Sound::GameFound => 27,
+            Sound::GameOver => 28,
             _ => return None,
         })
     }

@@ -49,7 +49,7 @@ pub static VOICES: [Voice; 20] = voices!(
 
 /// Chaque enregistrement dit toutes les phrases, une toutes les `SLOT` secondes.
 pub const SLOT: usize = 2;
-pub const PHRASES: usize = 24;
+pub const PHRASES: usize = 29;
 
 /// Les voix qui parlent cette langue.
 pub fn speaking(english: bool) -> impl Iterator<Item = &'static Voice> {

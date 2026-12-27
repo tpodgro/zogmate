@@ -548,6 +548,11 @@ impl App {
                         (Sound::Kicked, tr("Expulsion")),
                         (Sound::MicBlocked, tr("Un modérateur bloque mon micro")),
                         (Sound::MicFreed, tr("Un modérateur débloque mon micro")),
+                        (Sound::GameNew, tr("On propose une partie")),
+                        (Sound::GameTurn, tr("À moi de jouer")),
+                        (Sound::GameDraw, tr("À moi de dessiner")),
+                        (Sound::GameFound, tr("Mot trouvé")),
+                        (Sound::GameOver, tr("Fin de la partie")),
                         (Sound::Error, tr("Erreur")),
                     ] {
                         heard(ui, None, label, sound, &mut changed.preview);

@@ -58,12 +58,14 @@ PHRASES = {
            "Micro coupé.", "Micro activé.", "Son coupé.", "Son, activé.", "Partage d'écran.",
            "Un ami est en ligne.", "Un ami est hors ligne.", "Quelqu'un est en ligne.", "Quelqu'un est hors ligne.",
            "Partage terminé.", "Connexion perdue.", "Connexion rétablie.", "Demande d'ami.", "Demande acceptée.",
-           "Tu as été expulsé.", "Appel terminé.", "Appel manqué.", "Micro bloqué.", "Micro débloqué."],
+           "Tu as été expulsé.", "Appel terminé.", "Appel manqué.", "Micro bloqué.", "Micro débloqué.",
+           "Nouvelle partie.", "À toi de jouer.", "À toi de dessiner.", "Mot trouvé.", "Partie terminée."],
     "en": ["Connected.", "Disconnected.", "Someone joined.", "Someone left.", "Channel switched.",
            "Microphone muted.", "Microphone activated.", "Sound muted.", "Sound resumed.", "Screen sharing started.",
            "A friend is online.", "A friend is offline.", "Someone is online.", "Someone is offline.",
            "Screen sharing stopped.", "Connection lost.", "Connection restored.", "Friend request.", "Request accepted.",
-           "You were kicked.", "Call ended.", "Missed call.", "Microphone blocked.", "Microphone unblocked."],
+           "You were kicked.", "Call ended.", "Missed call.", "Microphone blocked.", "Microphone unblocked.",
+           "New game.", "Your turn.", "Your turn to draw.", "Word found.", "Game over."],
 }
 MODELS = {"fr": "french", "en": "english"}
 OUT = Path(__file__).resolve().parent.parent / "assets" / "voix"
