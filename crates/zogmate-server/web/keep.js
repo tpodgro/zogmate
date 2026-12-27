@@ -432,7 +432,7 @@ function buildKeepMenu(menu, asked) {
   for (const days of KEEP_DAYS) add(days ? 'recent' : 'close', days ? daySpan(days) : tr('Non'), () => {
     if (days !== r.mine && erased(days)) buildKeepMenu(menu, days); else { closeMenu(); if (days !== r.mine) keep.choose(key, days); }
   }, days === r.mine ? 'checked' : '');
-  menu.append(el('hr'), el('div', 'sub muted small', tr("Il faut votre accord à tous les deux, et la durée la plus courte s'applique. Les messages restent sur vos appareils, jamais sur le serveur.")));
+  menu.append(el('hr'), el('div', 'sub muted small', tr("Il faut votre accord à tous les deux, et la durée la plus courte s'applique. Les messages restent sur vos appareils, jamais sur le serveur. Ils y sont chiffrés, images comprises ; après 30 jours, les images sont réduites.")));
 }
 $('keep').onclick = (ev) => openPicker(ev, (menu) => buildKeepMenu(menu));
 setInterval(() => { for (const id of keep.purge()) dropMessage(id); }, 60000);
