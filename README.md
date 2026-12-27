@@ -457,6 +457,14 @@ sonne, il répond, et te voilà dans un appel avec voix, tchat, fichiers et
 partage d'écran. Pendant l'appel, appeler un autre ami l'invite à te
 rejoindre. La conversation va directement de ta machine à la sienne.
 
+Les box et le pare-feu de Windows bloquent d'habitude ce qui vient de
+l'extérieur. Zogmate s'en occupe seul : il ouvre le port si la box l'accepte,
+utilise l'IPv6 s'il y en a, et sinon **perce** un passage. L'application qui
+appelle laisse un mot chiffré à l'autre dans l'annuaire, et les deux s'envoient
+des paquets au même moment : chaque box croit recevoir une réponse et laisse
+passer. Dans ce dernier cas, l'appel met jusqu'à 45 secondes à sonner, et les
+deux applications doivent être à jour.
+
 Pour pouvoir s'appeler, deux amis doivent s'être retrouvés une fois sur un
 même serveur avec la version 0.6 ou plus : leurs applications y échangent la
 clé qui leur permet ensuite de se retrouver sans serveur. Les appels directs
@@ -773,9 +781,12 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   (deux applications sur une même machine), pas encore sur l'annuaire public
   réel ni entre deux box. Un nom ou un ami peut mettre quelques secondes à
   être trouvé, et jusqu'à une minute juste après le démarrage.
-- Appels directs : l'appel est hébergé par celui qui appelle, dont la box doit
-  laisser entrer la connexion (UPnP, comme pour un serveur). Derrière une
-  adresse IP partagée (4G/5G), on peut recevoir un appel mais pas en lancer.
+- Appels directs : le perçage des box a été essayé avec des box simulées sous
+  Linux. Il échoue sans IPv6 quand une des deux connexions change de port à chaque
+  destinataire (4G/5G, certaines entreprises) et que l'autre n'a pas pu ouvrir
+  le sien, ou quand un réseau interdit l'UDP : l'application le dit, et il
+  reste à se retrouver sur un serveur. Quelqu'un qu'un participant invite sans
+  que l'hôte l'ait en ami peut aussi être bloqué par la box de l'hôte.
   Si celui qui a lancé l'appel raccroche, l'appel se termine pour tous.
 - Lecteur vidéo : MP4/MOV en H.264 avec son AAC. Les autres formats (WebM,
   HEVC, AV1) s'ouvrent dans le lecteur du système. Le son est joué en mono.

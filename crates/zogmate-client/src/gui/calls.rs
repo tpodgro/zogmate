@@ -8,6 +8,7 @@
 //! salon puis faire sonner celui de l'ami en lui indiquant où nous rejoindre :
 //! la conversation passe directement d'une machine à l'autre, chiffrée de
 //! bout en bout (TLS 1.3, identités vérifiées des deux côtés).
+//! `zogmate_server::direct` ouvre le passage à travers les box.
 
 use super::App;
 use super::alerts::Alert;
@@ -15,7 +16,7 @@ use super::i18n::tr;
 use super::icons;
 use super::theme::{self, bold, pal};
 use eframe::egui::{self, RichText};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -23,27 +24,23 @@ use zogmate_client::net;
 use zogmate_client::sounds::{Notice, Sound};
 use zogmate_proto::ClientMsg;
 use zogmate_server::config::{ChannelConfig, Config};
-use zogmate_server::names::{self, Published};
+use zogmate_server::direct::{self, Direct};
+use zogmate_server::names::Published;
 use zogmate_server::state::Server;
 
 /// Port préféré du salon (un autre est pris s'il est occupé).
 const LOUNGE_PORT: u16 = 9986;
+/// Au-delà, on explique pourquoi l'appel n'a pas encore sonné.
+const SLOW_CALL: Duration = Duration::from_secs(6);
 /// Durée pendant laquelle un appel entrant sonne.
 const RING_TIME: Duration = Duration::from_secs(40);
-
-pub struct LoungeRun {
-    pub port: u16,
-    /// Adresses où ce salon est joignable (publique, puis locale).
-    pub addrs: Arc<Mutex<Vec<SocketAddr>>>,
-    pub published: Arc<Mutex<Published>>,
-}
 
 #[derive(Clone, Default)]
 enum LoungeState {
     #[default]
     Off,
     Starting,
-    On(Arc<LoungeRun>),
+    On(Arc<Direct>),
     Failed(String),
 }
 
@@ -93,6 +90,9 @@ pub struct Calls {
     /// Dernière tentative de remise, et tentative en cours.
     delivered_at: Option<Instant>,
     delivering: usize,
+    /// Amis qu'on essaie de joindre : nom, début, et si on a prévenu que
+    /// c'était long.
+    dialing: Vec<(String, Instant, bool)>,
 }
 
 /// Issue de la remise d'une demande d'ami : identité de l'ami, remise ou non.
@@ -118,7 +118,7 @@ impl Calls {
         self.state.lock().map(|s| s.clone()).unwrap_or_default()
     }
 
-    pub fn running(&self) -> Option<Arc<LoungeRun>> {
+    pub fn running(&self) -> Option<Arc<Direct>> {
         match self.state() {
             LoungeState::On(r) => Some(r),
             _ => None,
@@ -135,7 +135,14 @@ impl Calls {
                 tf!("Impossible de les activer : {}", super::i18n::te(e)),
             ),
             LoungeState::On(run) => {
-                match run.published.lock().map(|p| p.clone()).unwrap_or_default() {
+                match run.published() {
+                    Published::Ok if run.strict() => (
+                        true,
+                        tr(
+                            "Prêt, mais ta connexion est stricte : un appel peut échouer avec un ami dans le même cas.",
+                        )
+                        .into(),
+                    ),
                     Published::Ok => (true, tr("Prêt : tes amis peuvent t'appeler.").into()),
                     Published::Pending => (false, tr("Annonce à tes amis en cours…").into()),
                     Published::Failed(e) => (
@@ -152,7 +159,7 @@ impl Calls {
 
     /// Adresse du salon vue de ce PC.
     pub fn local_address(&self) -> Option<String> {
-        self.running().map(|r| format!("127.0.0.1:{}", r.port))
+        self.running().map(|r| format!("127.0.0.1:{}", r.port()))
     }
 
     fn start(&mut self, me: (String, String), rendezvous: String, repaint: egui::Context) {
@@ -197,10 +204,9 @@ impl Calls {
                 if !copied {
                     return fail(tr("identité introuvable").into());
                 }
-                let mut cfg = Config {
+                let cfg = Config {
                     name: tf!("Appel de {}", me.1),
                     motd: String::new(),
-                    bind: SocketAddr::from(([0, 0, 0, 0], LOUNGE_PORT)),
                     web: false,
                     announce: false,
                     history_size: 0,
@@ -216,15 +222,12 @@ impl Calls {
                     }],
                     ..Config::default()
                 };
-                let running = match zogmate_server::start(&cfg, &data) {
+                let started = direct::bind(LOUNGE_PORT)
+                    .or_else(|_| direct::bind(0))
+                    .and_then(|socket| direct::start(&cfg, &data, socket, &rendezvous));
+                let (running, run) = match started {
                     Ok(r) => r,
-                    Err(_) => {
-                        cfg.bind.set_port(0);
-                        match zogmate_server::start(&cfg, &data) {
-                            Ok(r) => r,
-                            Err(e) => return fail(format!("{e:#}")),
-                        }
-                    }
+                    Err(e) => return fail(format!("{e:#}")),
                 };
                 let mut s = running.server.settings();
                 if s.name != cfg.name {
@@ -234,31 +237,17 @@ impl Calls {
                 running.server.set_owner(&me.0, &me.1);
                 let admitted = watch.lock().map(|w| w.admitted.clone()).unwrap_or_default();
                 running.server.set_lounge(admitted);
-                let port = running.addr.port();
-                let run = Arc::new(LoungeRun {
-                    port,
-                    addrs: Arc::default(),
-                    published: Arc::default(),
-                });
+                direct::set_current(Some(run.clone()));
                 set(&state, LoungeState::On(run.clone()));
                 repaint.request_repaint();
-                let reach = zogmate_server::host::open(&cfg, &running, true).await;
-                let (addrs, stun) = (run.addrs.clone(), cfg.stun_server.clone());
-                tokio::spawn(names::announce_loop(
-                    names::friend_secret(&rendezvous),
-                    move || {
-                        let found = names::machine_addresses(port, &stun, true);
-                        if let Ok(mut a) = addrs.lock() {
-                            *a = found.clone();
-                        }
-                        found
-                    },
-                    run.published.clone(),
-                ));
                 let watcher = tokio::spawn(watch_lounge(running.server.clone(), watch, repaint));
-                let _ = stop_rx.await;
+                tokio::select! {
+                    _ = stop_rx => {}
+                    () = run.serve(&cfg.stun_server, true) => {}
+                }
                 watcher.abort();
-                zogmate_server::host::close(&running, &reach).await;
+                direct::set_current(None);
+                run.close(&running).await;
                 set(&state, LoungeState::Off);
             });
             rt.shutdown_timeout(Duration::from_millis(500));
@@ -404,6 +393,11 @@ impl App {
             Err(_) => Vec::new(),
         };
 
+        if let Some(run) = self.calls.running() {
+            let keys = self.settings.friends.iter();
+            let keys = keys.map(|f| (f.identity.to_ascii_lowercase(), f.rendezvous.clone()));
+            run.set_friends(keys.collect::<HashMap<_, _>>());
+        }
         self.deliver_friend_requests(ctx);
         let nick = self.settings.nickname.trim().to_string();
         if self.settings.direct_calls && !nick.is_empty() && !self.my_identity.is_empty() {
@@ -426,7 +420,12 @@ impl App {
                 .friends
                 .iter()
                 .find(|f| f.identity.eq_ignore_ascii_case(&ring.identity));
-            let already = self.view.as_ref().is_some_and(|v| v.address == ring.ticket);
+            // Le même appel, quel que soit le chemin pour y aller.
+            let host = |a: &str| a.split_once('@').map(|(h, _)| h.to_string());
+            let already = self
+                .view
+                .as_ref()
+                .is_some_and(|v| host(&v.address).is_some_and(|h| Some(h) == host(&ring.ticket)));
             match friend {
                 Some(friend) if ring.ticket.starts_with("appel:") && !already => {
                     let name = friend.name.clone();
@@ -451,12 +450,34 @@ impl App {
             Some((_, rx)) => rx.try_iter().collect(),
             None => Vec::new(),
         };
+        self.calls
+            .dialing
+            .retain(|(name, ..)| !results.iter().any(|(n, _)| n == name));
+        let slow: Vec<String> = self
+            .calls
+            .dialing
+            .iter_mut()
+            .filter(|(_, since, told)| !told && since.elapsed() > SLOW_CALL)
+            .map(|(name, _, told)| {
+                *told = true;
+                name.clone()
+            })
+            .collect();
+        for name in slow {
+            self.toast(
+                tf!(
+                    "Une box bloque l'appel avec {}. Zogmate ouvre un passage, cela peut prendre 45 secondes…",
+                    name
+                ),
+                false,
+            );
+        }
         for (name, error) in results {
             match error {
                 None => self.toast(tf!("Ça sonne chez {}…", name), false),
                 Some(e) => {
                     self.controls.play(Sound::Error);
-                    self.toast(tf!("{} : {}", name, e), true)
+                    self.toast(tf!("{} : {}", name, super::i18n::te(e)), true)
                 }
             }
         }
@@ -681,15 +702,12 @@ impl App {
             self.settings.nickname.trim().to_string(),
         );
         let ctx = ctx.clone();
+        self.calls.dialing.retain(|(name, ..)| *name != friend.name);
+        self.calls
+            .dialing
+            .push((friend.name.clone(), Instant::now(), false));
         std::thread::spawn(move || {
-            let ticket = ticket_override.unwrap_or_else(|| {
-                let mut addrs = run.addrs.lock().map(|a| a.clone()).unwrap_or_default();
-                if addrs.is_empty() {
-                    addrs =
-                        names::machine_addresses(run.port, &Config::default().stun_server, true);
-                }
-                ticket(&me, &addrs)
-            });
+            let ticket = ticket_override.unwrap_or_else(|| ticket(&me, &run.addresses()));
             let result =
                 zogmate_client::session::ring_blocking(&target, &net::config_dir(), &nick, &ticket);
             let _ = tx.send((friend.name, result.err().map(|e| format!("{e:#}"))));

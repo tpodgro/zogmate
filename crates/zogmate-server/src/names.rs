@@ -236,6 +236,87 @@ impl Directory {
     }
 }
 
+/// Mots gardés dans la boîte d'une personne : au-delà, le plus ancien part.
+/// Six mots pleins tiennent dans une entrée de l'annuaire.
+const KNOCKS: usize = 6;
+
+/// Mot laissé à un ami qu'on n'arrive pas à joindre : il répond en perçant sa
+/// box vers ces adresses (voir [`crate::direct`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Knock {
+    /// Numéro que portent les paquets de cet essai.
+    pub token: [u8; 12],
+    /// Date, en secondes Unix.
+    pub at: u64,
+    pub addrs: Vec<SocketAddr>,
+}
+
+impl Knock {
+    pub fn new(token: [u8; 12], mut addrs: Vec<SocketAddr>) -> Self {
+        addrs.truncate(6);
+        Self {
+            token,
+            at: unix_now(),
+            addrs,
+        }
+    }
+
+    /// Large, car l'heure de deux ordinateurs peut différer.
+    pub fn recent(&self) -> bool {
+        self.at.abs_diff(unix_now()) < 3600
+    }
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+impl Directory {
+    async fn read_knocks(&self, secret: &str) -> (Vec<Knock>, i64) {
+        let signer = SigningKey::from_bytes(&derive("zogmate-signature", secret));
+        let public = signer.verifying_key().to_bytes();
+        let Some(item) = self.dht.get_mutable_most_recent(&public, None).await else {
+            return (Vec::new(), 0);
+        };
+        let knocks = open(&derive("zogmate-chiffrement", secret), item.value())
+            .and_then(|plain| postcard::from_bytes(&plain).ok())
+            .unwrap_or_default();
+        (knocks, item.seq())
+    }
+
+    /// Mots laissés à la personne dont c'est la clé de rendez-vous.
+    pub async fn knocks(&self, rendezvous: &str) -> Result<Vec<Knock>> {
+        self.ready().await?;
+        Ok(self.read_knocks(&knock_secret(rendezvous)).await.0)
+    }
+
+    /// Laisse un mot, à côté de ceux des autres.
+    pub async fn knock(&self, rendezvous: &str, knock: &Knock) -> Result<()> {
+        self.ready().await?;
+        let secret = knock_secret(rendezvous);
+        let (mut knocks, seq) = self.read_knocks(&secret).await;
+        knocks.retain(|k| k.token != knock.token && k.recent());
+        knocks.push(knock.clone());
+        let extra = knocks.len().saturating_sub(KNOCKS);
+        knocks.drain(..extra);
+        let value = seal(
+            &derive("zogmate-chiffrement", &secret),
+            &postcard::to_stdvec(&knocks)?,
+        )?;
+        let signer = SigningKey::from_bytes(&derive("zogmate-signature", &secret));
+        let seq = (seq + 1).max(unix_now() as i64);
+        self.put(MutableItem::new(signer, &value, seq, None)).await
+    }
+}
+
+/// Secret de la boîte où l'on laisse un mot à une personne.
+fn knock_secret(rendezvous: &str) -> String {
+    format!("zogmate-toc:{rendezvous}")
+}
+
 /// Taille utile d'un morceau : une entrée de l'annuaire est limitée à
 /// 1000 octets, chiffrement et en-tête compris.
 const BLOB_CHUNK: usize = 880;
@@ -593,6 +674,17 @@ mod tests {
                     .is_empty()
             );
         });
+    }
+
+    /// Une boîte pleine, avec que des IPv6, tient dans une entrée.
+    #[test]
+    fn a_full_box_of_knocks_fits() {
+        let addr: SocketAddr = "[2001:db8:ffff:ffff:ffff:ffff:ffff:ffff]:65535"
+            .parse()
+            .unwrap();
+        let knocks = vec![Knock::new([255; 12], vec![addr; 9]); KNOCKS];
+        let sealed = seal(&[0; 32], &postcard::to_stdvec(&knocks).unwrap()).unwrap();
+        assert!(sealed.len() < 990, "{}", sealed.len());
     }
 
     /// Un gros compte (favoris, amis) tient en beaucoup de morceaux : il

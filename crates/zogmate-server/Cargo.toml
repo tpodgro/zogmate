@@ -35,6 +35,8 @@ tokio-tungstenite = { version = "0.30.0", default-features = false, features = [
 sha2.workspace = true
 mainline = "8"
 ring = "0.17"
+postcard.workspace = true
+socket2 = "0.6"
 futures-util = "0.3.34"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 

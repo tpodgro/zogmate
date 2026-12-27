@@ -11,6 +11,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use zogmate_server::direct::{self, Direct};
 
 /// Fournisseur crypto *ring* : pur Rust + asm, compile partout sans CMake/NASM.
 #[allow(deprecated)]
@@ -246,6 +247,16 @@ pub fn load_or_create_identity(
 
 /// Se connecte. `dir` : dossier de configuration (identité, serveurs connus).
 pub async fn connect(server: &str, dir: &Path) -> Result<Connected> {
+    connect_from(direct::current(), server, dir).await
+}
+
+/// Comme [`connect`]. Les appels directs partent du salon `lounge`, dont la
+/// prise sait percer les box.
+pub async fn connect_from(
+    lounge: Option<Arc<Direct>>,
+    server: &str,
+    dir: &Path,
+) -> Result<Connected> {
     use zogmate_server::names;
     // Appel direct : salon privé d'un ami, retrouvé grâce à la clé de
     // rendez-vous échangée entre amis (`ami:<clé>:<identité>`), ou désigné
@@ -260,7 +271,8 @@ pub async fn connect(server: &str, dir: &Path) -> Result<Connected> {
         if addrs.is_empty() {
             bail!("injoignable pour l'instant (hors ligne, ou appels directs désactivés)");
         }
-        return connect_identity(addrs, identity, dir).await;
+        let knock = lounge.map(|l| (l, Some(rendezvous.to_string())));
+        return connect_identity(addrs, identity, dir, knock).await;
     }
     if let Some(rest) = server.strip_prefix("appel:") {
         let (identity, list) = rest.split_once('@').context("invitation invalide")?;
@@ -272,11 +284,15 @@ pub async fn connect(server: &str, dir: &Path) -> Result<Connected> {
         if addrs.is_empty() {
             bail!("invitation sans adresse");
         }
-        return connect_identity(addrs, identity, dir).await;
+        let knock = lounge.map(|l| {
+            let rendezvous = l.rendezvous_of(identity);
+            (l, rendezvous)
+        });
+        return connect_identity(addrs, identity, dir, knock).await;
     }
     let Some(code) = names::parse_code(server) else {
         let (key, addr) = resolve(server).await?;
-        return connect_to(&key, addr, dir).await;
+        return connect_to(&key, addr, dir, None).await;
     };
     // Nom de serveur : l'adresse courante vient de l'annuaire décentralisé.
     let key = server_key(server);
@@ -292,7 +308,7 @@ pub async fn connect(server: &str, dir: &Path) -> Result<Connected> {
     }
     // Le code est le début de l'empreinte du certificat : une fausse adresse
     // déposée dans l'annuaire ne trompe personne.
-    connect_any(key, addrs, dir, move |fp| names::code_of(fp) == code)
+    connect_any(key, addrs, dir, None, move |fp| names::code_of(fp) == code)
         .await
         .map_err(|e| match e {
             Mismatch::Wrong => anyhow!("le serveur trouvé n'est pas celui que désigne ce nom"),
@@ -313,9 +329,27 @@ pub async fn probe(server: &str, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-async fn connect_identity(addrs: Vec<SocketAddr>, identity: &str, dir: &Path) -> Result<Connected> {
+/// Mon salon, et la clé de rendez-vous de l'ami à joindre si je la connais.
+type Lounge = (Arc<Direct>, Option<String>);
+
+/// Une box ouverte ou un même réseau répondent avant ce délai ; ensuite, on
+/// demande à l'ami de percer de son côté.
+const KNOCK_AFTER: Duration = Duration::from_secs(1);
+
+async fn connect_identity(
+    mut addrs: Vec<SocketAddr>,
+    identity: &str,
+    dir: &Path,
+    lounge: Option<Lounge>,
+) -> Result<Connected> {
     let wanted = identity.to_ascii_lowercase();
-    connect_any(format!("ami:{wanted}"), addrs, dir, {
+    // Deux maisons ont souvent les mêmes adresses privées : ne pas s'appeler
+    // soi-même.
+    if let Some((l, _)) = &lounge {
+        let mine = l.addresses();
+        addrs.retain(|a| !mine.contains(a));
+    }
+    connect_any(format!("ami:{wanted}"), addrs, dir, lounge, {
         let wanted = wanted.clone();
         move |fp| fp.replace(':', "").to_ascii_lowercase() == wanted
     })
@@ -335,22 +369,66 @@ enum Mismatch {
 }
 
 /// Essaie toutes les adresses en même temps et garde la première connexion
-/// dont le certificat passe `check`.
+/// dont le certificat passe `check`. Avec un salon, on perce en plus un
+/// passage quand les adresses ne répondent pas.
 async fn connect_any(
     key: String,
     addrs: Vec<SocketAddr>,
     dir: &Path,
+    lounge: Option<Lounge>,
     check: impl Fn(&str) -> bool,
 ) -> std::result::Result<Connected, Mismatch> {
     let mut set = tokio::task::JoinSet::new();
-    for addr in addrs {
-        let (key, dir) = (key.clone(), dir.to_path_buf());
-        set.spawn(async move { connect_to(&key, addr, &dir).await });
+    let endpoint = lounge.as_ref().map(|(l, _)| l.endpoint().clone());
+    let attempt = |addr: SocketAddr| {
+        let (key, dir, from) = (key.clone(), dir.to_path_buf(), endpoint.clone());
+        async move { connect_to(&key, addr, &dir, from).await }
+    };
+    for addr in &addrs {
+        set.spawn(attempt(*addr));
     }
     let mut last = Mismatch::Failed(anyhow!("injoignable"));
-    while let Some(done) = set.join_next().await {
+    let friend = lounge
+        .as_ref()
+        .and_then(|(l, rendezvous)| Some((l, rendezvous.as_deref()?)));
+    let mut door: Option<direct::Door> = None;
+    let mut knocked = false;
+    let knock = tokio::time::sleep(KNOCK_AFTER);
+    let give_up = tokio::time::sleep(KNOCK_AFTER + direct::OPENING);
+    tokio::pin!(knock, give_up);
+    loop {
+        let opened = async {
+            match door.as_mut() {
+                Some(d) => d.found().await,
+                None => std::future::pending().await,
+            }
+        };
+        let done = tokio::select! {
+            Some(done) = set.join_next() => done,
+            addr = opened, if knocked => {
+                set.spawn(attempt(addr));
+                continue;
+            }
+            () = &mut knock, if friend.is_some() && !knocked => {
+                door = friend.map(|(l, rendezvous)| l.knock(rendezvous, &addrs));
+                knocked = true;
+                continue;
+            }
+            () = &mut give_up, if friend.is_some() => {
+                if !matches!(last, Mismatch::Wrong) {
+                    last = Mismatch::Failed(blocked(friend.is_some_and(|(l, _)| l.strict())));
+                }
+                break;
+            }
+            else => break,
+        };
         match done {
-            Ok(Ok(c)) if check(&c.fingerprint) => return Ok(c),
+            Ok(Ok(c)) if check(&c.fingerprint) => {
+                if let Some((l, _)) = &lounge {
+                    l.hold(c.conn.remote_address());
+                }
+                return Ok(c);
+            }
             Ok(Ok(c)) => {
                 c.conn.close(0u32.into(), b"mauvaise machine");
                 if c.first_time {
@@ -369,7 +447,29 @@ async fn connect_any(
     Err(last)
 }
 
-async fn connect_to(key: &str, addr: SocketAddr, dir: &Path) -> Result<Connected> {
+/// Aucun passage malgré les essais des deux côtés. `strict` : ma connexion est
+/// de celles qui l'empêchent.
+fn blocked(strict: bool) -> anyhow::Error {
+    if strict {
+        anyhow!(
+            "aucun passage trouvé. Ta connexion bloque les appels directs (4G, entreprise ou \
+             école) : change de réseau, ou retrouvez-vous sur un serveur"
+        )
+    } else {
+        anyhow!(
+            "aucun passage trouvé. Zogmate est fermé chez ton ami, ou sa connexion bloque les \
+             appels directs : retrouvez-vous sur un serveur"
+        )
+    }
+}
+
+/// Se connecte à une adresse, depuis la prise `from` ou une nouvelle.
+async fn connect_to(
+    key: &str,
+    addr: SocketAddr,
+    dir: &Path,
+    from: Option<quinn::Endpoint>,
+) -> Result<Connected> {
     let key = key.to_string();
     let mut known = load_known(dir);
     let expected = known.get(&key).cloned();
@@ -407,10 +507,12 @@ async fn connect_to(key: &str, addr: SocketAddr, dir: &Path) -> Result<Connected
     } else {
         "0.0.0.0:0".parse()?
     };
-    let mut endpoint = quinn::Endpoint::client(bind)?;
-    endpoint.set_default_client_config(cfg);
-
-    let conn = tokio::time::timeout(Duration::from_secs(10), endpoint.connect(addr, "zogmate")?)
+    let endpoint = match from {
+        Some(e) => e,
+        None => quinn::Endpoint::client(bind)?,
+    };
+    let connecting = endpoint.connect_with(cfg, addr, "zogmate")?;
+    let conn = tokio::time::timeout(Duration::from_secs(10), connecting)
         .await
         .map_err(|_| anyhow!("pas de réponse de {key} (serveur éteint ou port UDP bloqué ?)"))?
         .map_err(|e| match e {
