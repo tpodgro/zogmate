@@ -1835,7 +1835,7 @@ function pokeDialog(u) {
 const serverMenu = (ev) => openMenu(ev, serverItems);
 function serverItems(m) {
   m.item(tr('Copier le lien navigateur'), () => copy(GATEWAY ? location.href : location.origin, tr('Lien navigateur copié.')), { icon: 'link' });
-  m.item(tr('Revoir la visite'), startTour, { icon: 'info' });
+  if (!S.settings.sceneHidden) m.item(tr('Revoir la visite'), startTour, { icon: 'info' });
   m.sep();
   m.item(tr('Changer de pseudo…'), renameDialog, { icon: 'edit' });
   m.item(tr('Utiliser une clé de privilège…'), () => dialog(tr('Clé de privilège'), (card, ok) => {
@@ -2093,11 +2093,12 @@ function personRow(name, sub, friend, online, identity = '') {
 function renderPeople() {
   // Au téléphone, membres et infos montent du bas ; ailleurs, ils prennent la
   // place du tchat dans le panneau de droite.
-  if (!phone()) { S.sideScene = S.panel === 'scene'; S.sideInfo = S.panel === 'info' || S.sideScene; }
-  const shown = phone() ? S.peopleOver : S.panel === 'members' || S.sideInfo;
-  $('app').classList.toggle('no-panel', !S.panel);
+  const panel = panelNow();
+  if (!phone()) { S.sideScene = panel === 'scene'; S.sideInfo = panel === 'info' || S.sideScene; }
+  const shown = phone() ? S.peopleOver : panel === 'members' || S.sideInfo;
+  $('app').classList.toggle('no-panel', !panel);
   $('app').classList.toggle('no-people', !shown); $('app').classList.toggle('scene-open', !!S.sideScene && shown);
-  for (const [id, name] of PANELS) { const on = S.panel === name; $(id).classList.toggle('on', on); $(id).setAttribute('aria-pressed', on); }
+  for (const [id, name] of PANELS) { const on = panel === name; $(id).classList.toggle('on', on); $(id).setAttribute('aria-pressed', on); }
   $('people-tabs').hidden = $('people-list').hidden = S.sideInfo;
   $('info').hidden = !S.sideInfo;
   syncScrim();
@@ -2197,15 +2198,27 @@ function renderPeople() {
 }
 // Le panneau de droite : le tchat, les membres ou les infos du canal.
 const PANELS = [['btn-chat', 'chat'], ['btn-people', 'members'], ['btn-info', 'info']];
+// Scène masquée et rien d'autre à montrer : le tchat occupe le centre, et le
+// panneau montre les membres à sa place.
+const filling = () => !!S.settings.sceneHidden && !$('stage').classList.contains('band') && !$('app').classList.contains('gaming');
+const panelNow = () => {
+  // Une scène masquée n'a rien à régler.
+  const panel = S.panel === 'scene' && S.settings.sceneHidden ? 'chat' : S.panel;
+  return panel === 'chat' && !phone() && filling() ? 'members' : panel;
+};
 function openPanel(name, passing = false) {
+  // Le tchat est déjà là : le panneau reste comme il est.
+  if (name === 'chat' && !passing && !phone() && filling()) name = S.panel;
   S.panel = name;
   if (!passing) store.set('panel', name);
   renderPeople(); renderTabs();
-  if (name === 'chat') { if (following) followChat(); seeMessages(); }
+  if (!chatHidden()) { if (following) followChat(); seeMessages(); }
 }
 for (const [id, name] of PANELS) $(id).onclick = () => openPanel(name);
 $('btn-close').onclick = () => openPanel('');
 $('btn-panel').onclick = () => openPanel('chat');
+$('btn-side').onclick = () => openPanel(filling() ? 'members' : 'chat');
+$('btn-scene').onclick = () => setSceneHidden(false);
 // Dans une fenêtre étroite, le panneau passe par-dessus le lobby.
 const slim = () => innerWidth <= 1000 && !phone();
 $('stage').addEventListener('pointerdown', () => { if (slim() && S.panel) openPanel('', true); });
@@ -2224,7 +2237,7 @@ addEventListener('resize', () => {
 // deux, et le bouton « Plus » ouvre une feuille avec toutes les fonctions.
 const atHome = () => phone() && $('app').classList.contains('nav-open');
 // Personne n'a le tchat sous les yeux.
-const chatHidden = () => (phone() ? atHome() : S.panel !== 'chat' && !$('app').classList.contains('reading'));
+const chatHidden = () => (phone() ? atHome() : panelNow() !== 'chat' && !$('app').classList.contains('reading'));
 function showTree(on) { $('app').classList.toggle('channels', on && phone()); }
 $('btn-tree').onclick = () => showTree(true);
 $('btn-untree').onclick = () => showTree(false);
@@ -2333,6 +2346,7 @@ function moreSheet() {
     }
     row('people', tr('Membres et amis'), () => openPeople(waiting ? 'friends' : 'members'), waiting);
     row('info', tr('Infos du canal'), () => openPeople('info'));
+    if (S.settings.sceneHidden && playable()) row('gamepad', gameIn(myChannel()) ? tr('Voir la partie') : tr('Jouer à un jeu'), openGames);
     row('settings', tr('Réglages'), openSettings);
     m.sub(tr('Serveur'), serverItems, { icon: 'tune' });
     m.item(tr('Quitter le serveur'), confirmLeave, { cls: 'danger', icon: 'leave' });
@@ -6274,7 +6288,7 @@ function layScreen() {
 // Sur une autre page, le partage attend dans sa bulle, et reprend sa place au
 // retour. Réduit par la personne elle-même, il y reste.
 let tucked = false;
-const awayFromStage = () => (!$('modal').hidden && !!$('modal').querySelector('.desk')) || ($('app').classList.contains('reading') && viewerPlace !== 'loose');
+const awayFromStage = () => (!$('modal').hidden && !!$('modal').querySelector('.desk')) || ($('app').classList.contains('reading') && !S.settings.sceneHidden && viewerPlace !== 'loose');
 function tuckViewer() {
   if (!S.watching) { tucked = false; return; }
   const away = awayFromStage();
@@ -6294,15 +6308,28 @@ $('btn-aside').onclick = () => { S.centred = false; openPanel('chat'); renderCen
 // Le centre : le lobby, ou le tchat d'un canal textuel.
 function renderCentre() {
   const c = S.channels.get(myChannel()), id = tabChannel(), n = [...S.clients.values()].filter((u) => u.channel === myChannel()).length;
-  const reading = !phone() && !!id && textOnly(id) && !!S.centred;
+  const bare = !!S.settings.sceneHidden, fill = filling(), reading = !phone() && (bare ? fill : !!id && textOnly(id) && !!S.centred);
   if (reading) setWhole(false);
   $('app').classList.toggle('reading', reading);
+  $('app').classList.toggle('tree-home', phone() && fill);
+  if (renderCentre.fill !== fill) { renderCentre.fill = fill; renderPeople(); if (reading && following) followChat(); }
+  setIcon($('btn-side'), fill ? 'people' : 'forum', 20);
+  $('btn-side').title = fill ? tr('Membres et amis') : tr('Ouvrir le tchat');
+  // Un partage proposé dans mon canal, quand la scène n'est pas là pour le dire.
+  const offer = $('share-offer'), waiting = fill && !phone() && c ? proposed([...S.clients.values()].filter((u) => u.channel === myChannel())) : [];
+  offer.hidden = !waiting.length;
+  offer.textContent = '';
+  if (waiting.length) {
+    const many = waiting.length > 1, b = el('button', '', many ? tr('Choisir un stream') : tr('Regarder')); b.type = 'button';
+    b.onclick = (ev) => { if (!many) return watch(waiting[0].id); ev.stopPropagation(); openMenu(ev, stationMenu); };
+    offer.append(icon('screen', 20), el('span', 'grow clip', many ? tr`${waiting.length} personnes partagent leur écran` : tr`${waiting[0].nickname} partage son écran`), b);
+  }
   $('btn-centre').hidden = !(id && textOnly(id)) || S.panel !== 'chat';
   $('btn-game').hidden = !playable();
   $('stage-name').textContent = c ? c.name : '';
   $('stage-topic').textContent = phone() ? S.serverName : (c && c.topic) || tr`${n} personne${n > 1 ? 's' : ''} en vocal`;
   const unread = [...S.unread.values()].reduce((a, b) => a + b, 0);
-  for (const b of [$('btn-chat'), $('btn-panel')]) { b.querySelector('.badge')?.remove(); if (unread && chatHidden()) b.append(el('b', 'badge', String(Math.min(unread, 99)))); }
+  for (const b of [$('btn-chat'), $('btn-panel'), $('btn-side')]) { b.querySelector('.badge')?.remove(); if (unread && chatHidden()) b.append(el('b', 'badge', String(Math.min(unread, 99)))); }
 }
 function dragViewer(handle, move) {
   handle.addEventListener('pointerdown', (e) => {
@@ -6686,6 +6713,7 @@ setIcon($('btn-tree'), 'volume', 22);
 setIcon($('btn-untree'), 'back', 22);
 setIcon($('btn-members'), 'people', 22);
 setIcon($('btn-invite'), 'personAdd', 22);
+setIcon($('btn-scene'), 'fire', 22);
 setIcon($('btn-info'), 'info', 20);
 setIcon($('btn-find'), 'search', 20);
 $('btn-find').onclick = openFinder;

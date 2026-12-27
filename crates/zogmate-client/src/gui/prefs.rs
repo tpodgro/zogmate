@@ -324,6 +324,7 @@ impl App {
         });
         let mut tour = false;
         let playing = self.view.is_some();
+        let (was_hidden, mut hid) = (s.scene_hidden, false);
         let here = self.view.as_ref();
         let locked = here.is_some_and(|v| super::lobby::place_locked(v, v.my_channel()));
         form::group(ui, tr("Application"), |ui| {
@@ -340,8 +341,9 @@ impl App {
                 ui,
                 &mut s.scene_hidden,
                 tr("Masquer la scène du lobby"),
-                tr("Seulement chez toi : les flammes restent, sur un fond uni"),
+                tr("Seulement chez toi : le tchat prend toute la place, les membres à sa droite"),
             );
+            hid |= s.scene_hidden && !was_hidden;
             let hint = if locked {
                 tr("Un admin a verrouillé le lieu de ce canal")
             } else {
@@ -372,15 +374,24 @@ impl App {
                 tr("Flammes en 3D dans le lobby"),
                 tr("Demande un peu plus à la carte graphique"),
             );
-            let hint = if playing {
+            let hidden = s.scene_hidden;
+            let hint = if playing && hidden {
+                tr("Une minute. Réaffiche d'abord la scène")
+            } else if playing {
                 tr("Une minute")
             } else {
                 tr("Une minute. Entre d'abord dans un lobby")
             };
             tour = form::row(ui, tr("Revoir la visite"), hint, 120.0, |ui| {
-                Btn::plain(tr("Lancer")).small().enabled(playing).show(ui)
+                Btn::plain(tr("Lancer"))
+                    .small()
+                    .enabled(playing && !hidden)
+                    .show(ui)
             });
         });
+        if hid {
+            self.leave_scene();
+        }
         if tour {
             self.settings_open = false;
             self.start_tour();

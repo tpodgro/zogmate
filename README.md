@@ -73,8 +73,9 @@ complémentaires* puis *Exécuter quand même*.
   l'heure de ton ordinateur. Les personnes du canal y sont assises en cercle, et
   la vue suit ta souris ou se fait glisser. L'heure et l'icône des réglages, en
   haut à droite, ouvrent les réglages de la scène : lumière, lieu et flammes.
-  On peut aussi masquer la scène, seulement chez soi : les flammes restent, en
-  grille sur un fond uni.
+  On peut aussi masquer la scène, seulement chez soi : le tchat prend alors tout
+  le centre, les membres sa droite, et les partages d'écran comme les jeux
+  s'ouvrent à la place du tchat. Un bouton en haut la fait revenir.
 - **Une personne, une flamme** : chacun a sa silhouette et sa couleur, à choisir
   dans son profil, parmi vingt et une. La flamme est en 3D, éclairée par le
   feu (en 2D si tu préfères). Elle bouge et parle avec la voix, s'emballe quand on

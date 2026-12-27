@@ -517,7 +517,7 @@ impl App {
 
     /// La bannière est-elle déjà montrée dans le panneau de droite ?
     pub(super) fn banner_beside(&self) -> bool {
-        self.side_open() && self.settings.side_tab == 2
+        self.side_open() && self.side_tab() == 2
     }
 
     /// Présentation de ce qu'on lit : canal, serveur, ou personne.
