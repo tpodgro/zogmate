@@ -48,11 +48,22 @@ const ERRORS = {
   bad_request: "Le registre n'a pas accepté cette demande. Vérifie ce que tu as saisi.",
   already_owned: 'Cette personne a déjà cet objet.',
   unknown_item: 'Cet objet est introuvable.',
+  unknown_feedback: 'Ce feedback est introuvable : son auteur a peut-être effacé son compte.',
   unknown_code: 'Ce code est introuvable.',
   not_opened: "Ce compte n'existe pas.",
   unavailable: "Le registre n'a pas pu enregistrer. Le disque du VPS est peut-être plein.",
   network: 'Le panel ne répond pas. Vérifie ta connexion.',
 };
+const TOPICS = { idea: 'Idée', bug: 'Problème', other: 'Autre' };
+// L'état d'un feedback : l'onglet, le bouton qui y mène, et ce qui se dit ensuite.
+const STATUSES = {
+  new: ['À lire'],
+  accepted: ['Acceptés', 'Accepter', 'Feedback accepté'],
+  done: ['Traités', 'Marquer traité', 'Feedback traité'],
+  ignored: ['Ignorés', 'Ignorer', 'Feedback ignoré'],
+};
+// Même barème que `rules.rs` : ce qu'un feedback arrivé là a rapporté en tout.
+const WORTH = { ignored: 0, accepted: 50, done: 150 };
 const number = (n) => n.toLocaleString('fr-FR');
 const count = (n, one, many) => `${number(n)} ${n > 1 ? many : one}`;
 const date = (t) => new Date(t * 1000).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -313,6 +324,42 @@ async function pageAccounts() {
       el('p', { className: 'aide' }, 'Le tag est derrière le pseudo dans Zogmate. Le code de parrainage est dans Réglages, Sparks.')), results];
 }
 
+// --- Feedback
+
+let shelf = 'new';
+function feedbackCard(f) {
+  const move = (status) => {
+    const gain = Math.max(0, WORTH[status] - f.paid);
+    const [, verb, done] = STATUSES[status];
+    const main = status === (f.status === 'accepted' ? 'done' : 'accepted') && f.status !== 'done';
+    return button(gain ? `${verb} (+${gain})` : verb, main ? 'petit principal' : 'petit', async () => {
+      const now = await ask({ judge: { n: f.n, status } });
+      say(now.paid > f.paid ? `${done} : ${count(now.paid - f.paid, 'Spark versé', 'Sparks versés')} à #${f.tag}.` : `${done}.`);
+      await open();
+    });
+  };
+  return el('article', { className: 'carte' },
+    el('div', { className: 'rang' }, el('span', { className: 'etat' }, TOPICS[f.topic]), el('strong', {}, `#${f.tag}`),
+      el('span', { className: 'aide' }, `${moment(f.at)}, version ${f.version || 'inconnue'}, n° ${f.n}`),
+      f.paid > 0 && el('span', { className: 'etat bon' }, `+${number(f.paid)} Sparks`)),
+    el('p', { className: 'propos' }, f.text),
+    el('div', { className: 'rang' }, ['accepted', 'done', 'ignored'].filter((s) => s !== f.status).map(move),
+      button('Voir le compte', 'petit discret', () => { wanted = f.id; location.hash = 'comptes'; })));
+}
+async function pageFeedback() {
+  const { counts, list } = await ask({ feedbacks: shelf });
+  const tabs = Object.entries(STATUSES).map(([key, [name]]) => {
+    const tab = button(`${name} : ${number(counts[key] || 0)}`, 'petit', async () => { shelf = key; await open(); });
+    tab.setAttribute('aria-pressed', key === shelf);
+    return tab;
+  });
+  const hidden = (counts[shelf] || 0) - list.length;
+  return [head('Feedback', `Accepter verse ${WORTH.accepted} Sparks, marquer traité en verse ${WORTH.done - WORTH.accepted} de plus. Ignorer ne verse rien. Chaque gain n'est versé qu'une fois, et changer d'avis ne reprend rien.`),
+    el('div', { className: 'rang onglets', role: 'group', 'aria-label': 'État des feedbacks' }, tabs),
+    ...(list.length ? list.map(feedbackCard) : [el('p', { className: 'carte aide' }, shelf === 'new' ? 'Rien de nouveau à lire.' : 'Aucun feedback ici.')]),
+    hidden > 0 && el('p', { className: 'aide' }, `Les ${number(list.length)} plus récents sont affichés, ${number(hidden)} de plus sont gardés.`)].filter(Boolean);
+}
+
 // --- Sécurité
 
 async function pageSecurity() {
@@ -326,7 +373,7 @@ async function pageSecurity() {
 
 // --- Navigation
 
-const PAGES = { vue: pageOverview, codes: pageCodes, comptes: pageAccounts, securite: pageSecurity };
+const PAGES = { vue: pageOverview, codes: pageCodes, comptes: pageAccounts, feedback: pageFeedback, securite: pageSecurity };
 let turn = 0;
 async function open() {
   const key = PAGES[location.hash.slice(1)] ? location.hash.slice(1) : 'vue';

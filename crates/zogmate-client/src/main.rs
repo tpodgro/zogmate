@@ -34,6 +34,8 @@ mod decor;
 mod emoji;
 #[path = "gui/extras.rs"]
 mod extras;
+#[path = "gui/feedback.rs"]
+mod feedback;
 #[path = "gui/flame.rs"]
 mod flame;
 #[path = "gui/follow.rs"]

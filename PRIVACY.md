@@ -101,9 +101,13 @@ pour compter tes Sparks (voir plus bas) et faire ce que tu lui demandes :
   corriger. Il ne voit ni ton pseudo, ni quand ou avec qui tu parles. Le journal du
   registre garde les dons, avec l'identité des deux personnes. Celle qui reçoit voit
   de qui vient le don.
+  Si tu envoies un feedback (Réglages, Feedback), le registre garde ton texte, son
+  sujet, sa date et la version de l'application, avec ta clé publique d'identité.
+  L'administrateur lit le texte et voit ton tag, puis dit si le feedback est retenu ou
+  traité.
   Refuser les Sparks arrête les envois et garde tes objets. Au même endroit, tu peux
   effacer ton compte Sparks : le registre retire aussitôt ton identité, ton solde,
-  tes objets, tes parrainages et tes codes. Un don reste compté chez l'autre personne,
+  tes objets, tes parrainages, tes codes et tes feedbacks. Un don reste compté chez l'autre personne,
   sans ton identité. Ton compte reste dans les sauvegardes du registre, gardées trente
   jours. Si l'administrateur a corrigé ton compte, ton tag reste dans son
   journal. Les serveurs oublient tes objets à ta prochaine connexion.

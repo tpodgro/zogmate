@@ -6,7 +6,7 @@
 //! contacter, et même quand il est éteint.
 
 use crate::cash::Nets;
-use crate::rules::{First, Item, Quest};
+use crate::rules::{First, Item, Quest, Topic};
 use crate::{hex, unhex};
 use anyhow::{Context, Result, anyhow, ensure};
 use ring::rand::SystemRandom;
@@ -107,6 +107,13 @@ pub enum Action {
         table: String,
         hand: u32,
         nets: Nets,
+    },
+    /// Une idée ou un problème, pour l'administrateur de Zogmate.
+    Feedback {
+        topic: Topic,
+        text: String,
+        /// Version de l'application.
+        version: String,
     },
     /// Efface le compte et tout ce que le registre en sait.
     Erase,

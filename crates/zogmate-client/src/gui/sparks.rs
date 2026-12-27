@@ -107,7 +107,7 @@ fn worker(ctx: egui::Context) -> (mpsc::Sender<Action>, mpsc::Receiver<Reply>) {
 #[derive(Default)]
 pub struct Sparks {
     line: Option<(mpsc::Sender<Action>, mpsc::Receiver<Reply>)>,
-    state: Option<State>,
+    pub(super) state: Option<State>,
     /// Ce que je possède, d'après le dernier reçu.
     owned: Option<Unlocked>,
     read: bool,
@@ -128,6 +128,7 @@ pub struct Sparks {
     sponsor: String,
     gift: String,
     send: Draft,
+    pub(super) feedback: super::feedback::Draft,
     /// Objet essayé dans l'atelier, pas encore débloqué.
     pub trying: Option<Trying>,
     /// Voix achetée à l'instant, à choisir tout de suite.
@@ -198,6 +199,9 @@ fn refusal(code: &str) -> &'static str {
             tr("Cette personne a déjà beaucoup reçu aujourd'hui. Réessaie demain.")
         }
         "pot_closed" => tr("Cette partie ne prend plus de mise."),
+        "feedback_enough" => {
+            tr("Tu as déjà envoyé beaucoup de feedbacks aujourd'hui. Réessaie demain.")
+        }
         "too_many" => tr("Trop de demandes. Réessaie dans une minute."),
         _ => tr("Les Sparks sont injoignables. Réessaie plus tard."),
     }
@@ -560,6 +564,7 @@ impl App {
     pub(super) fn click_sparks(&mut self, action: Action) {
         self.sparks.busy = true;
         self.sparks.message = None;
+        self.sparks.feedback.said = None;
         self.sparks.send.spoke = matches!(action, Action::Send { .. });
         self.ask_sparks(action);
     }
@@ -683,6 +688,7 @@ impl App {
                 | Action::Send { .. }
                 | Action::Stake { .. }
                 | Action::Bring { .. }
+                | Action::Feedback { .. }
                 | Action::Erase
         );
         // Une simple mise à jour du solde ne touche ni au message affiché, ni à
@@ -707,6 +713,8 @@ impl App {
                         self.sparks.state = None;
                         self.sparks.asked.remove(&first);
                     }
+                } else if matches!(action, Action::Feedback { .. }) {
+                    self.sparks.feedback.said = Some((refusal(&code).into(), true));
                 } else if let (Action::Quest(quest), "network") = (&action, code.as_str()) {
                     self.sparks.state = None;
                     self.sparks.quests.retain(|(q, _)| q != quest);
@@ -730,6 +738,7 @@ impl App {
         let gains = answer.state.gains.iter();
         let mut gains: Vec<_> = gains.map(|(g, n)| (*n, reason(*g).to_string())).collect();
         gains.extend(self.new_gifts(&answer.state.received));
+        gains.extend(self.new_rewards(answer.state.feedbacks.as_deref().unwrap_or_default()));
         self.toast_sparks(gains);
         self.wager_answer(&action, answer.state.stake.as_ref(), answer.ticket.as_ref());
         // Première fois : dire ce qui commence, et où le lire en détail.
@@ -760,6 +769,7 @@ impl App {
                 }
             }
             Action::Sponsor(_) => self.sparks.sponsor.clear(),
+            Action::Feedback { .. } => self.sparks.feedback.sent(),
             Action::Send { to, amount } => {
                 let text = tf!("{} Sparks envoyés à {}.", amount, self.name_of(to));
                 self.sparks.message = Some((text, false));
@@ -794,11 +804,12 @@ impl App {
         self.refuse_sparks(true);
         self.settings.sparks_erased = true;
         self.settings.sparks_gift_seen = 0;
+        self.settings.sparks_feedback_seen = 0;
         self.settings.save();
         self.toast(tr("Ton compte Sparks est effacé."), false);
     }
 
-    fn refuse_sparks(&mut self, off: bool) {
+    pub(super) fn refuse_sparks(&mut self, off: bool) {
         self.settings.sparks_off = off;
         self.settings.save();
         self.sparks.message = None;
@@ -1264,7 +1275,7 @@ impl App {
 
     /// La page est ouverte : mon solde se met à jour chaque minute, on a pu me
     /// donner des Sparks.
-    fn refresh_sparks(&mut self) {
+    pub(super) fn refresh_sparks(&mut self) {
         let old = |t: Instant| t.elapsed() >= BEAT;
         if !self.sparks.busy && self.sparks.opened.is_none_or(old) {
             self.sparks.opened = Some(Instant::now());

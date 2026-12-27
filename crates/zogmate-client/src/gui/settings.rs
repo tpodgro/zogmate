@@ -294,6 +294,8 @@ pub struct Settings {
     pub sparks_receipt: Option<zogmate_registre::signed::Receipt>,
     /// Numéro du dernier don reçu qui m'a été annoncé.
     pub sparks_gift_seen: u32,
+    /// Date du dernier gain d'un feedback qui m'a été annoncé.
+    pub sparks_feedback_seen: u64,
     /// Gains uniques déjà reçus, que je ne veux plus voir dans la liste.
     pub sparks_hidden: Vec<String>,
     /// Mon compte a été sauvegardé dans un fichier.
@@ -419,6 +421,7 @@ impl Default for Settings {
             sparks_erased: false,
             sparks_receipt: None,
             sparks_gift_seen: 0,
+            sparks_feedback_seen: 0,
             sparks_hidden: Vec::new(),
             backed_up: false,
             stage_place: Default::default(),

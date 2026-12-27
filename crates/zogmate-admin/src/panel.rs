@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use zogmate_registre::http::{self, Admin, Incoming, Reply, Response};
-use zogmate_registre::rules::{DAY, Tier};
+use zogmate_registre::rules::{DAY, Status, Tier};
 
 const COOKIE: &str = "__Host-zogmate-admin";
 const MAX_NOTE: usize = 120;
@@ -181,6 +181,15 @@ fn tier_name(tier: Tier) -> &'static str {
     }
 }
 
+fn status_name(status: Status) -> &'static str {
+    match status {
+        Status::New => "nouveau",
+        Status::Ignored => "ignoré",
+        Status::Accepted => "accepté",
+        Status::Done => "traité",
+    }
+}
+
 /// Nom d'un objet du catalogue, tel que le journal l'écrit.
 fn item_name((slot, n): (u8, u8)) -> String {
     use zogmate_proto::{pokes, voices};
@@ -224,9 +233,13 @@ fn change(order: &Admin) -> Option<String> {
         Admin::Give { id, item } => format!("#{} : {} donné", who(id), item_name(*item)),
         Admin::Take { id, item } => format!("#{} : {} repris", who(id), item_name(*item)),
         Admin::ClearTier(id) => format!("#{} : palier retiré", who(id)),
-        Admin::List | Admin::Overview | Admin::Prices | Admin::Redeemers(_) | Admin::Find(_) => {
-            return None;
-        }
+        Admin::Judge { n, status } => format!("Feedback n° {n} {}", status_name(*status)),
+        Admin::List
+        | Admin::Overview
+        | Admin::Prices
+        | Admin::Redeemers(_)
+        | Admin::Find(_)
+        | Admin::Feedbacks(_) => return None,
     })
 }
 

@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use zogmate_registre::http::{Answer, Service};
 use zogmate_registre::ledger::{Gain, Ledger, Refusal, State};
 use zogmate_registre::pots::Fate;
-use zogmate_registre::rules::{self, Catalogue, DAY, First, Quest, Tier};
+use zogmate_registre::rules::{
+    self, Catalogue, DAY, FEEDBACK_MAX, First, Quest, Status, Tier, Topic,
+};
 use zogmate_registre::signed::{Action, Request, Seal};
 
 /// Un lundi à minuit (UTC).
@@ -1215,4 +1217,104 @@ fn erasing_an_account_leaves_the_pot_to_the_others() {
     let mut l = dir.ledger();
     l.act("a", Action::Erase, MONDAY + 120).unwrap();
     assert_eq!(balance(&mut l, "c"), 50);
+}
+
+fn feedback(text: &str) -> Action {
+    Action::Feedback {
+        topic: Topic::Idea,
+        text: text.into(),
+        version: "0.30.0".into(),
+    }
+}
+
+#[test]
+fn a_feedback_pays_once_when_accepted_and_again_when_done() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", MONDAY);
+    let state = l
+        .act("a", feedback(" Un thème violet, vite ! "), MONDAY)
+        .unwrap();
+    let mine = &state.feedbacks.unwrap()[0];
+    assert_eq!((mine.n, mine.status, state.balance), (1, Status::New, 0));
+    assert_eq!(mine.excerpt, "Un thème violet, vite !");
+    let mut judge = |status| {
+        l.judge(1, status, MONDAY + 60).unwrap();
+        l.act("a", Action::Open, MONDAY).unwrap().balance
+    };
+    assert_eq!(judge(Status::Ignored), 0);
+    assert_eq!(judge(Status::Accepted), 50);
+    // Un aller-retour ne reprend rien et ne paie pas deux fois.
+    assert_eq!(judge(Status::Ignored), 50);
+    assert_eq!(judge(Status::Accepted), 50);
+    assert_eq!(judge(Status::Done), 150);
+    let again = l.judge(1, Status::Done, MONDAY);
+    assert_eq!(again.unwrap_err(), Refusal::BadRequest);
+    assert!(l.judge(1, Status::New, MONDAY).is_err());
+    assert!(l.judge(2, Status::Done, MONDAY).is_err());
+    // Traité sans passer par « retenu » : les deux gains d'un coup.
+    l.act("a", feedback("Le son grésille"), MONDAY).unwrap();
+    l.judge(2, Status::Done, MONDAY + 90).unwrap();
+    drop(l);
+    let mut l = dir.ledger();
+    let state = open(&mut l, "a", MONDAY);
+    assert_eq!(state.balance, 300);
+    let mine = state.feedbacks.unwrap();
+    assert_eq!(mine[0].gains, [(MONDAY + 90, 150)]);
+    assert_eq!(mine[1].gains, [(MONDAY + 60, 50), (MONDAY + 60, 100)]);
+    let done = l.feedbacks(Status::Done);
+    assert_eq!((done.list.len(), done.counts[&Status::Done]), (2, 2));
+}
+
+#[test]
+fn feedbacks_are_limited_and_never_counted_twice() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    let refused = l.act("a", feedback("Sans compte Sparks"), MONDAY);
+    assert_eq!(refused, Err(Refusal::NotOpened));
+    open(&mut l, "a", MONDAY);
+    let long = "é".repeat(FEEDBACK_MAX + 1);
+    for bad in ["", "   court   ", "avec un \u{7} caractère", &long] {
+        assert_eq!(l.act("a", feedback(bad), MONDAY), Err(Refusal::BadRequest));
+    }
+    for i in 0..5 {
+        l.act("a", feedback(&format!("Mon idée n° {i}")), MONDAY)
+            .unwrap();
+    }
+    // Le même, renvoyé faute de réponse.
+    let state = l.act("a", feedback("Mon idée n° 0"), MONDAY).unwrap();
+    assert_eq!(state.feedbacks.unwrap().len(), 5);
+    let more = l.act("a", feedback("Une de trop"), MONDAY);
+    assert_eq!(more, Err(Refusal::FeedbackEnough));
+    l.act("a", feedback("Une de trop"), MONDAY + DAY).unwrap();
+}
+
+#[test]
+fn erasing_an_account_erases_its_feedbacks() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", MONDAY);
+    open(&mut l, "b", MONDAY);
+    l.act("b", feedback("Une idée de b"), MONDAY).unwrap();
+    l.act("a", feedback("Mon secret à moi"), MONDAY).unwrap();
+    l.judge(2, Status::Accepted, MONDAY).unwrap();
+    l.act("a", Action::Erase, MONDAY).unwrap();
+    assert!(l.judge(2, Status::Done, MONDAY).is_err());
+    // Le numéro effacé ne resservira pas.
+    let state = l.act("b", feedback("Une autre idée"), MONDAY).unwrap();
+    assert_eq!(state.feedbacks.unwrap()[0].n, 3);
+    drop(l);
+    let journal = std::fs::read_to_string(dir.journal()).unwrap();
+    assert!(!journal.contains("secret"), "{journal}");
+    assert!(!journal.contains("\"a\""), "{journal}");
+}
+
+#[test]
+fn the_longest_feedback_fits_in_a_request() {
+    let tim = Person::new();
+    for text in ["🔥", "\"", "\n"] {
+        let text = format!("a{}z", text.repeat(FEEDBACK_MAX - 2));
+        let sent = serde_json::to_vec(&tim.sign(MONDAY, feedback(&text))).unwrap();
+        assert!(sent.len() < 16 * 1024, "{}", sent.len());
+    }
 }

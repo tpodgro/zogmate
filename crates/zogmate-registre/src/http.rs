@@ -6,7 +6,7 @@
 //!   cette machine seulement (voir `zogmate-registre code`).
 
 use crate::ledger::{Ledger, Refusal, State};
-use crate::rules::{Item, Tier};
+use crate::rules::{Item, Status, Tier};
 use crate::signed::{Action, CLOCK_SKEW, Receipt, Request, Seal};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -75,6 +75,13 @@ pub enum Admin {
         uses: u32,
         until: Option<u64>,
         note: String,
+    },
+    /// Feedbacks qui en sont là.
+    Feedbacks(Status),
+    /// Dit ce que devient un feedback, et verse ce qu'il rapporte.
+    Judge {
+        n: u32,
+        status: Status,
     },
 }
 
@@ -271,6 +278,8 @@ impl Service {
             } => ledger
                 .make_gift(amount, uses, until, &note, now)
                 .map(|code| json!({ "code": code })),
+            Admin::Feedbacks(status) => Ok(json!(ledger.feedbacks(status))),
+            Admin::Judge { n, status } => ledger.judge(n, status, now).map(|f| json!(f)),
             Admin::ClearTier(id) => ledger.clear_tier(&id, now).map(|s| json!(s)),
         };
         done.map_or_else(refused, |v| (200, v))

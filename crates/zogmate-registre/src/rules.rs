@@ -58,6 +58,45 @@ pub const SPONSOR_PER_MONTH: usize = 5;
 pub const SEND_DAILY: u32 = 500;
 pub const SEND_DELAY: u64 = 7 * DAY;
 
+/// Un feedback : ce qu'il rapporte quand il est retenu, puis en plus quand il
+/// est traité.
+pub const FEEDBACK_ACCEPTED: u32 = 50;
+pub const FEEDBACK_DONE: u32 = 100;
+/// Feedbacks qu'une personne peut envoyer en un jour, et leur longueur.
+pub const FEEDBACK_DAILY: usize = 5;
+pub const FEEDBACK_MIN: usize = 10;
+pub const FEEDBACK_MAX: usize = 1_500;
+
+/// De quoi parle un feedback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Topic {
+    Idea,
+    Bug,
+    Other,
+}
+
+/// Où en est un feedback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    New,
+    Ignored,
+    Accepted,
+    Done,
+}
+
+impl Status {
+    /// Ce qu'un feedback arrivé là a rapporté en tout.
+    pub fn worth(self) -> u32 {
+        match self {
+            Status::New | Status::Ignored => 0,
+            Status::Accepted => FEEDBACK_ACCEPTED,
+            Status::Done => FEEDBACK_ACCEPTED + FEEDBACK_DONE,
+        }
+    }
+}
+
 /// Gains versés une seule fois.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
