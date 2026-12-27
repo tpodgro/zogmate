@@ -4637,6 +4637,8 @@ fn a_drawing_is_guessed() {
         _ => None,
     });
     play(&bob, Act::Join);
+    // Chacun son tour : l'ordre d'arrivée donne le numéro de place.
+    table(&ana, "deux joueurs", |t| (t.seats.len() == 2).then_some(()));
     play(&zoe, Act::Join);
     table(&ana, "trois joueurs", |t| {
         (t.seats.len() == 3).then_some(())
