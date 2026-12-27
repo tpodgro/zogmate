@@ -1052,7 +1052,7 @@ const opens = (c) => !c.has_password || may(R.NO_PASSWORD) || !!keyFor(c.id);
 function onWelcome(v) {
   S.me = v.your_id;
   S.protocol = v.protocol;
-  keep.on = false;
+  keep.close();
   S.canSearch = v.protocol >= 20;
   // Avant le protocole 22, couper le son y coupe aussi le micro.
   S.deafMutes = v.protocol < 22;
@@ -3457,6 +3457,7 @@ function downloadLink(file, cls = 'btn') {
   const save = el('a', cls);
   save.append(icon('download', 16), tr(' Télécharger'));
   save.href = fileUrl(file) + '&dl=1'; save.download = file.name; save.title = tr`Télécharger ${file.name}`;
+  save.onclick = (e) => { if (shelf.has(file.id)) { e.preventDefault(); shelf.download(file); } };
   return save;
 }
 // Sous un lecteur : volume au pour cent près (molette et flèches comprises) et téléchargement.
@@ -3496,11 +3497,12 @@ function enlarge(file) {
   const old = $('enlarged'); if (old) old.remove();
   const box = el('div'), bar = el('div', 'enlarged-bar'), img = el('img');
   box.id = 'enlarged'; box.tabIndex = -1; box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', file.name);
-  img.src = fileUrl(file); img.alt = file.name; img.draggable = false;
+  img.alt = file.name; img.draggable = false;
   const name = el('span', 'grow clip', `${file.name} · ${fmtSize(file.size)}`), x = el('button', 'ghost sq');
   x.type = 'button'; x.title = tr('Fermer (Échap)'); x.setAttribute('aria-label', x.title); setIcon(x, 'close', 20);
   bar.append(name, downloadLink(file), x);
   box.append(img, bar);
+  shelf.show(img, file, (kept) => { if (kept.reduced) name.textContent = `${file.name} · ${tr('copie réduite')}`; });
   let zoom = 1, px = 0, py = 0, moved = false;
   const fingers = new Map();
   const draw = () => {
@@ -3548,13 +3550,15 @@ function enlarge(file) {
   document.body.append(box);
   box.focus();
 }
+const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp'];
 function attachment(file) {
   const url = fileUrl(file);
-  if (['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp'].includes(file.mime)) {
-    const img = el('img'); img.src = url; img.alt = file.name; img.loading = 'lazy';
+  if (IMAGE_TYPES.includes(file.mime)) {
+    const img = el('img'); img.alt = file.name; img.loading = 'lazy';
     img.title = tr`${file.name} (cliquer pour agrandir)`;
     img.onclick = () => enlarge(file);
     img.onload = followChat;
+    shelf.show(img, file);
     const box = el('div', 'picture'), save = downloadLink(file, 'save');
     save.lastChild.remove();
     save.setAttribute('aria-label', save.title);
@@ -3651,7 +3655,7 @@ function veil(m) {
     const b = el('button', 'veil-file' + (image || video ? ' media' : '')); b.type = 'button'; b.title = tip; b.onclick = show;
     if (image || video) {
       const pic = el(image ? 'img' : 'video');
-      pic.src = fileUrl(m.file); if (image) pic.alt = ''; else { pic.preload = 'metadata'; pic.muted = true; }
+      if (image) { pic.alt = ''; shelf.show(pic, m.file); } else { pic.src = fileUrl(m.file); pic.preload = 'metadata'; pic.muted = true; }
       pic.onload = pic.onloadedmetadata = followChat;
       b.append(pic);
     }

@@ -114,6 +114,8 @@ mod trial;
 mod twitch;
 #[path = "gui/update_ui.rs"]
 mod update_ui;
+#[path = "gui/vault.rs"]
+mod vault;
 #[path = "gui/viewer.rs"]
 mod viewer;
 #[path = "gui/welcome.rs"]
@@ -1153,7 +1155,11 @@ impl App {
                 }
                 match purpose {
                     Some(Purpose::Image(fid)) => {
-                        let state = match pictures::Picture::from_file(&path) {
+                        let picture = match self.shelve(&file) {
+                            Some(source) => pictures::Picture::open(source),
+                            None => pictures::Picture::from_file(&path),
+                        };
+                        let state = match picture {
                             Some(picture) => ImgState::Ready(Box::new(picture)),
                             None => ImgState::Failed,
                         };
@@ -2093,6 +2099,12 @@ impl App {
                 }
             }
         }
+        // Gardée aussi longtemps que son message : le serveur, lui, l'effacera.
+        for f in &new_files {
+            if self.keep.holds(&f.id) {
+                self.ensure_image(f);
+            }
+        }
         if self.settings.auto_download_images {
             for f in new_files {
                 if f.is_image() && f.size <= AUTO_IMAGE_MAX {
@@ -2246,12 +2258,13 @@ impl App {
         if self.images.contains_key(&file.id) || !zogmate_proto::valid_file_id(&file.id) {
             return;
         }
-        let path = Self::cache_path(file);
-        if let Some(picture) = pictures::Picture::from_file(&path) {
+        self.shelve(file);
+        if let Some(picture) = self.copy_of(file).and_then(pictures::Picture::open) {
             self.images
                 .insert(file.id.clone(), ImgState::Ready(Box::new(picture)));
             return;
         }
+        let path = Self::cache_path(file);
         self.images.insert(file.id.clone(), ImgState::Loading);
         self.downloads
             .insert(path.clone(), Purpose::Image(file.id.clone()));
@@ -2271,7 +2284,7 @@ impl App {
             return;
         }
         let path = Self::cache_path(file);
-        if path.exists() {
+        if let Some(path) = self.readable_copy(file) {
             if let Err(e) = open::that(&path) {
                 self.toast(tf!("Impossible d'ouvrir le fichier : {}", e), true);
             }
@@ -2330,14 +2343,19 @@ impl App {
     }
 
     fn save_file(&mut self, file: &FileInfo) {
-        let Some(dest) = rfd::FileDialog::new()
-            .set_file_name(zogmate_proto::sanitize_filename(&file.name))
-            .save_file()
-        else {
+        let copy = self.copy_of(file);
+        let mut name = zogmate_proto::sanitize_filename(&file.name);
+        if let Some(ext) = copy.as_ref().and_then(keep::reduced_ext) {
+            name = PathBuf::from(name)
+                .with_extension(ext)
+                .display()
+                .to_string();
+        }
+        let Some(dest) = rfd::FileDialog::new().set_file_name(name).save_file() else {
             return;
         };
         // Déjà là : inutile de la redemander au serveur.
-        if std::fs::copy(Self::cache_path(file), &dest).is_ok() {
+        if copy.is_some_and(|s| s.copy_to(&dest).is_ok()) {
             mark_from_internet(&dest);
             self.toast(tf!("« {} » enregistré.", file.name), false);
             return;

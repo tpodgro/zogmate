@@ -65,8 +65,15 @@ pour compter tes Sparks (voir plus bas) et faire ce que tu lui demandes :
   plus. La personne qui héberge le serveur peut changer ces durées.
 - **Messages privés** : ils disparaissent quand tu fermes Zogmate, sauf si vous
   choisissez tous les deux de les sauvegarder (1 jour, 7 jours, 30 jours ou 1 an).
-  La durée la plus courte s'applique. Chacun garde alors sa copie, non chiffrée,
-  sur son ordinateur ou dans son navigateur. Le serveur transmet ce choix sans le
+  La durée la plus courte s'applique. Chacun garde alors sa copie, chiffrée,
+  sur son ordinateur ou dans son navigateur. Les images y sont aussi ; quand leur
+  message a plus de 30 jours, il n'en reste qu'une version réduite. Sous Windows,
+  la clé est protégée par ta session : ces copies ne se lisent pas depuis un autre
+  compte ou un autre ordinateur, mais un programme lancé dans ta session le
+  pourrait. Les autres fichiers (vidéos, sons, documents) ne sont pas repris : ceux
+  que tu ouvres restent, non chiffrés, dans le cache de l'application. Une image
+  gardée que tu ouvres avec un autre programme y est copiée en clair jusqu'au
+  prochain lancement. Le serveur transmet ce choix sans le
   retenir. Si l'un de vous arrête, les copies sont effacées des deux côtés, dès que
   l'autre est connecté. Un message éphémère n'est jamais sauvegardé.
 - **Sparks** (tu peux les refuser dans Réglages, Sparks) : pour les compter,

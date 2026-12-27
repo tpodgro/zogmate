@@ -80,7 +80,7 @@ pub(super) fn menu(ui: &mut egui::Ui, f: &FileInfo) -> Option<FileAct> {
 
 impl App {
     pub(super) fn view_image(&mut self, file: &FileInfo) {
-        match Picture::large(&Self::cache_path(file)) {
+        match self.copy_of(file).and_then(Picture::large) {
             Some(picture) => {
                 self.chat.viewer = Some(Viewer {
                     file: file.clone(),
@@ -93,15 +93,18 @@ impl App {
     }
 
     pub(super) fn copy_image(&mut self, file: &FileInfo) {
-        let copied = pictures::load_whole(&Self::cache_path(file)).and_then(|img| {
-            let img = img.into_rgba8();
-            let data = arboard::ImageData {
-                width: img.width() as usize,
-                height: img.height() as usize,
-                bytes: img.into_raw().into(),
-            };
-            arboard::Clipboard::new().ok()?.set_image(data).ok()
-        });
+        let whole = self.copy_of(file);
+        let copied = whole
+            .and_then(|s| pictures::reduced(&s, u32::MAX))
+            .and_then(|img| {
+                let img = img.into_rgba8();
+                let data = arboard::ImageData {
+                    width: img.width() as usize,
+                    height: img.height() as usize,
+                    bytes: img.into_raw().into(),
+                };
+                arboard::Clipboard::new().ok()?.set_image(data).ok()
+            });
         match copied {
             Some(()) => self.toast(tr("Image copiée."), false),
             None => self.toast(tr("Impossible de copier cette image."), true),
@@ -193,7 +196,11 @@ impl App {
                     viewer.file.name,
                     size.x,
                     size.y,
-                    fmt_size(viewer.file.size)
+                    if viewer.picture.reduced {
+                        tr("copie réduite").to_string()
+                    } else {
+                        fmt_size(viewer.file.size)
+                    }
                 );
                 let left = bar.left_center() + egui::vec2(18.0, 0.0);
                 let font = egui::FontId::proportional(13.5);
