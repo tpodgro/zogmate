@@ -425,7 +425,7 @@ impl Web {
                 ("GET", "/info") => {
                     let settings = self.server.settings();
                     let locked = settings.password.as_ref().is_some_and(|p| !p.is_empty());
-                    let online = (!locked).then(|| self.server.snapshot().len());
+                    let online = (!locked).then(|| self.server.visible_count());
                     let body = serde_json::json!({
                         "name": settings.name,
                         "password": locked,

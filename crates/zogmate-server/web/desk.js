@@ -222,16 +222,16 @@ function personMenu(ev, from, chosen) {
   });
 }
 const whereIs = (identity) => `#${tagOf(identity)} · ${personHere(identity) ? tr('Connecté') : tr('Absent')}`;
-function deskPersons(box, list, add, empty) {
+function deskPersons(box, list, add, empty, redraw = () => drawDesk(true)) {
   const g = deskGroup(box);
   list.forEach((p, i) => {
     const x = el('button', 'ghost sq'); x.type = 'button'; x.title = tr('Retirer'); x.setAttribute('aria-label', tr`Retirer ${p.name}`); setIcon(x, 'close', 17);
-    x.onclick = () => { list.splice(i, 1); drawDesk(true); };
+    x.onclick = () => { list.splice(i, 1); redraw(); };
     deskRow(g, (personHere(p.identity) || {}).nickname || p.name, whereIs(p.identity), x, { icon: 'person' });
   });
-  const free = deskPeople().filter((p) => !list.some((q) => q.identity === p.identity));
+  const free = deskPeople().filter((p) => p.identity !== S.identity && !list.some((q) => q.identity === p.identity));
   deskRow(g, list.length ? tr("Ajouter quelqu'un") : tr("Personne pour l'instant"), list.length ? '' : empty,
-    deskButton(add, 'personAdd', (ev) => personMenu(ev, free, (p) => { list.push(p); drawDesk(true); })));
+    deskButton(add, 'personAdd', (ev) => personMenu(ev, free, (p) => { list.push(p); redraw(); })));
 }
 function roleChips(box, order, current, fn) {
   const row = el('div', 'row role-chips');
@@ -481,6 +481,7 @@ async function squareIcon(f) {
 // Qui entre dans un canal, en une ligne.
 function accessSummary(c) {
   const lock = lockOf(c.id), a = S.access.get(c.id), facts = [];
+  if (isHidden(c.id)) facts.push(tr('Invisible pour les autres'));
   facts.push(!lock ? tr('Ouvert à tous') : lock.length ? tr`Privé : ${lock.map(roleName).join(', ')}` : tr('Privé, sur invitation'));
   if (c.has_password) facts.push(tr('mot de passe'));
   if (a && a.admins.length) facts.push(tr`administré par ${a.admins.map((p) => p.name).join(', ')}`);
@@ -496,7 +497,7 @@ function openChannelDesk(c, tab) {
   const room = {
     name: c.name, topic: c.topic || '', about: S.abouts.get(c.id) || '', password: null, limit: c.max_clients || 0,
     text_only: !!extra.text_only, banner: extra.banner ? { image: extra.banner.image, link: extra.banner.link } : null,
-    rule: S.channelRules.get(c.id) || { channel: c.id, quiet: false, lock: null },
+    rule: S.channelRules.get(c.id) || { channel: c.id, quiet: false, lock: null }, hidden: isHidden(c.id),
     silence: { channel: c.id, text: silenceOf(c.id).text, voice: silenceOf(c.id).voice },
     open: S.openChannels.has(c.id), access: S.access.get(c.id) || NO_ACCESS,
   };
@@ -531,6 +532,8 @@ function saveChannel({ channel, now, was }) {
   // Les invités avant le verrou : personne ne reste dehors entre les deux.
   if (!same(now.access, was.access)) send({ SetChannelAccess: { channel, access: now.access } });
   if (!same(now.rule, was.rule)) send({ SetChannelRule: now.rule });
+  // Rouvert à tous, il n'est déjà plus privé.
+  if (now.hidden !== was.hidden && now.rule.lock) send({ HideChannel: { channel, hidden: now.hidden } });
   if (!same(now.silence, was.silence)) send({ SetChannelSilence: now.silence });
   if (now.open !== was.open) send({ SetOpenListen: { channel, open: now.open } });
   if (now.text_only !== was.text_only || !same(now.banner, was.banner)) send({ SetChannelExtra: { channel, text_only: now.text_only, banner: sentBanner(now.banner) } });
@@ -573,11 +576,19 @@ const CHANNEL_PAGES = {
         const b = el('button', 'choice' + (closed === !!lock ? ' on' : '')), t = el('span', 'clip'); b.type = 'button';
         t.append(el('div', 'strong', title), el('div', 'muted small', sub));
         b.append(icon(glyph, 24), t);
-        b.onclick = () => { if (closed !== !!lock) { now.rule.lock = closed ? [] : null; drawDesk(true); } };
+        b.onclick = () => {
+          if (closed === !!lock) return;
+          now.rule.lock = closed ? [] : null; now.hidden = closed && !!S.hidden;
+          // Ceux qui y sont déjà restent, sauf si on les retire.
+          if (!closed) now.access.guests = copyOf(d.was.access.guests);
+          else if (fine()) for (const u of S.clients.values()) if (u.channel === d.channel && u.id !== S.me && !inList([...now.access.admins, ...now.access.guests], u.identity)) now.access.guests.push({ identity: u.identity, name: u.nickname });
+          drawDesk(true);
+        };
         kinds.append(b);
       }
       box.append(kinds);
     }
+    if (lock && S.hidden) deskToggle(deskGroup(box), tr('Invisible pour les autres'), tr("Ils ne voient ni le canal, ni ceux qui y sont, qui leur semblent déconnectés. Ceux qui n'y ont pas droit en sortent."), now.hidden, (on) => { now.hidden = on; }, { redraw: true });
     if (lock) {
       const g = deskGroup(box, tr('Rôles qui entrent'));
       for (const key of roleOrder()) {
@@ -586,7 +597,7 @@ const CHANNEL_PAGES = {
           now.rule.lock = now.rule.lock.filter((k) => k !== key).concat(on ? [key] : []).sort((a, b) => a - b);
         }, { off: admin, icon: 'shield', tint: roleColor(key) });
       }
-      deskNote(box, tr('Les personnes déjà dans le canal y restent.'));
+      if (!now.hidden) deskNote(box, tr('Les personnes déjà dans le canal y restent.'));
     }
     if (fine() && !home) {
       box.append(el('h3', '', tr('Personnes invitées')));

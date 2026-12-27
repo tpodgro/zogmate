@@ -679,6 +679,8 @@ const isHome = (id) => [...S.channels.keys()].sort((a, b) => a - b).find((c) => 
 const myKey = () => { const me = S.clients.get(S.me); return me ? keyOf(me) : 0; };
 // Règles d'un canal : verrou (les rôles qui passent) et « Ne pas déranger ».
 const lockOf = (id) => (S.channelRules.get(id) || {}).lock || null;
+// Privé : ceux qui ne peuvent pas y entrer ne le voient pas (protocole 31).
+const isHidden = (id) => !!S.hidden && S.hidden.has(id);
 const isQuiet = (id) => !!(S.channelRules.get(id) || {}).quiet;
 function lockedOut(id) {
   if (myRank() === 2 || isWelcome(id)) return false;
@@ -808,6 +810,7 @@ function onControl(m) {
     case 'ScreenEnded': if (S.wall.includes(v.sharer)) { unwatch(v.sharer); toast(tr("Tu n'as plus accès au canal de ce partage.")); } break;
     case 'Afk': S.afk = v; renderInfo(); break;
     case 'IdleKick': S.idleKick = v; break;
+    case 'HiddenChannels': S.hidden = new Set(v); renderTree(); renderInfo(); break;
     case 'Asleep': S.asleep = new Set(v); renderTree(); renderMe(); break;
     case 'WhisperTo': whisperReady(v.target || 0); break;
     case 'OpenChannels': S.openChannels = new Set(v.ids); renderTree(); break;
@@ -1136,7 +1139,7 @@ function onWelcome(v) {
   S.tag = ''; S.banner = null; S.editing = null; S.goto = 0;
   S.profiles = new Map(); S.presence = new Map(); S.abouts = new Map(); S.social = false; S.viewers = new Map(); S.rules = v.rules || ''; S.motd = v.motd || '';
   S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.staff = null;
-  S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.afk = { minutes: 0, channel: null }; S.idleKick = null;
+  S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.hidden = null; S.afk = { minutes: 0, channel: null }; S.idleKick = null;
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
   closeCard(); dropGames();
   S.friendRequests = []; S.sentRequests = new Set(); S.talking = new Set(); S.bans = null;
@@ -1270,7 +1273,7 @@ function renderTree() {
       if (open) row.append(icon('hearing', 15, listened ? 'accent' : ''));
       if (silenceOf(c.id).voice) row.append(icon('micOff', 14, '', tr('La voix est désactivée dans ce canal')));
       if (isQuiet(c.id)) row.append(icon('quiet', 14, '', tr("Ne pas déranger : pas de poke venu d'un autre canal")));
-      if (lockOf(c.id)) row.append(icon('locked', 15, lockedOut(c.id) ? 'red' : 'gold', lockedOut(c.id) ? tr("Privé : tu n'as pas le droit d'y entrer") : tr('Privé, mais tu peux y entrer')));
+      if (lockOf(c.id)) row.append(icon('locked', 15, lockedOut(c.id) ? 'red' : 'gold', lockedOut(c.id) ? tr("Privé : tu n'as pas le droit d'y entrer") : isHidden(c.id) ? tr('Privé : les autres ne le voient pas, ni ceux qui y sont') : tr('Privé, mais tu peux y entrer')));
       if (c.has_password) row.append(icon('lock', 14));
       if (phone() && !text && !lockedOut(c.id)) {
         const read = el('button', 'ghost sq chan-chat'); read.type = 'button'; read.title = tr('Lire la discussion'); read.setAttribute('aria-label', tr`Lire la discussion de ${c.name}`);
@@ -1675,6 +1678,7 @@ function channelMenu(c, ev) {
     if (editable && S.social) {
       const rule = S.channelRules.get(c.id) || { channel: c.id, quiet: false, lock: null };
       m.item(tr('Verrouillé'), () => send({ SetChannelRule: { ...rule, lock: rule.lock ? null : defaultLock() } }), { icon: 'locked', checked: !!rule.lock });
+      if (S.hidden && !isHome(c.id)) m.item(tr('Canal privé…'), () => openChannelDesk(c, 'access'), { icon: 'eye', checked: isHidden(c.id) }).title = PRIVATE_TIP;
       m.item(tr('Ne pas déranger'), () => send({ SetChannelRule: { ...rule, quiet: !rule.quiet } }), { icon: 'quiet', checked: rule.quiet });
       const { text: noText, voice } = silenceOf(c.id);
       m.item(tr('Messages interdits'), () => send({ SetChannelSilence: { channel: c.id, text: !noText, voice } }), { icon: 'forum', checked: noText }).title = TEXT_OFF_TIP;
@@ -1975,6 +1979,7 @@ async function postFile(f) {
   if (!res.ok) throw new Error((await res.text()) || String(res.status));
   return res.json();
 }
+const PRIVATE_TIP = tr("Seules les personnes choisies le voient et y entrent. Pour les autres, ni le canal ni ceux qui y sont n'apparaissent : ils semblent déconnectés.");
 function createChannel(parent) {
   dialog(parent ? tr('Créer un sous-canal') : tr('Créer un canal'), (card, ok) => {
     const name = el('input'); name.maxLength = 40; name.placeholder = tr('Par exemple : Jeux');
@@ -1998,11 +2003,22 @@ function createChannel(parent) {
     field(card, tr('Nom'), emojiField(name));
     field(card, tr('Mot de passe (facultatif)'), pw);
     card.append(permLabel, note);
+    const secret = el('input'), secretLabel = el('label', 'check'), guests = [], invited = el('div');
+    secret.type = 'checkbox'; secretLabel.append(secret, tr('Canal privé'));
+    const drawGuests = () => {
+      invited.replaceChildren();
+      if (!secret.checked) return;
+      invited.append(el('div', 'muted small', PRIVATE_TIP));
+      deskPersons(invited, guests, tr('Inviter'), tr('Tu y entres toujours, comme les administrateurs du serveur'), drawGuests);
+    };
+    secret.onchange = drawGuests;
+    if (S.hidden) card.append(secretLabel, invited);
     perm.onchange = show;
     show();
     ok(tr('Créer'), () => {
       if (!name.value.trim()) return false;
       const base = { name: name.value.trim(), parent, password: pw.value || null };
+      if (secret.checked) return void send({ CreatePrivateChannel: { ...base, permanent: perm.checked, text_only: text, guests } });
       send(text ? { CreateTextChannel: base } : { CreateChannel: { ...base, permanent: perm.checked } });
     });
     return name;
@@ -5547,7 +5563,7 @@ function renderInfo() {
       b.onclick = () => openChannelDesk(c);
       box.append(b);
     }
-    for (const [on, glyph, text] of [[c.max_clients && !textOnly(id), 'people', tr`${c.max_clients} places`], [c.has_password, 'lock', tr('Protégé par un mot de passe')], [lockOf(id), 'locked', tr('Verrouillé')], [isQuiet(id), 'quiet', tr('Ne pas déranger')], [silenceOf(id).text, 'forum', tr('Messages interdits')], [silenceOf(id).voice, 'micOff', tr('Voix interdite')], [S.afk.minutes && S.afk.channel === id, 'recent', tr`On y est déplacé après ${S.afk.minutes} min d'inactivité`], [S.openChannels.has(id), 'hearing', tr('Écoute ouverte')]]) {
+    for (const [on, glyph, text] of [[c.max_clients && !textOnly(id), 'people', tr`${c.max_clients} places`], [c.has_password, 'lock', tr('Protégé par un mot de passe')], [lockOf(id), 'locked', isHidden(id) ? tr('Privé, invisible pour les autres') : tr('Verrouillé')], [isQuiet(id), 'quiet', tr('Ne pas déranger')], [silenceOf(id).text, 'forum', tr('Messages interdits')], [silenceOf(id).voice, 'micOff', tr('Voix interdite')], [S.afk.minutes && S.afk.channel === id, 'recent', tr`On y est déplacé après ${S.afk.minutes} min d'inactivité`], [S.openChannels.has(id), 'hearing', tr('Écoute ouverte')]]) {
       if (!on) continue;
       const l = el('div', 'fact muted'); l.append(icon(glyph, 15), el('span', '', text)); box.append(l);
     }

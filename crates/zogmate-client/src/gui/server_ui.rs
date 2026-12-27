@@ -108,6 +108,14 @@ fn person_menu(ui: &mut egui::Ui, label: &str, from: &[Person]) -> Option<Person
     chosen
 }
 
+/// Les invités d'un canal privé qu'on crée.
+pub(super) fn guest_list(app: &App, ui: &mut egui::Ui, v: &ServerView, guests: &mut Vec<Person>) {
+    let mut from = people(app);
+    from.retain(|p| v.my().is_none_or(|me| me.identity != p.identity));
+    let hint = tr("Tu y entres toujours, comme les administrateurs du serveur");
+    person_list(ui, v, guests, &from, tr("Inviter"), hint);
+}
+
 /// Une liste de personnes à compléter ou à vider.
 fn person_list(
     ui: &mut egui::Ui,
@@ -331,7 +339,7 @@ impl App {
             Foot::None => {}
         }
         if let Some(channel) = out.channel {
-            self.open_channel_desk(channel);
+            self.open_channel_desk(channel, false);
         } else if open {
             self.desk = Some(desk);
         }
@@ -1008,6 +1016,9 @@ fn role_combo(ui: &mut egui::Ui, v: &ServerView, salt: &str, role: RoleKey) -> O
 /// Résumé de qui entre dans un canal.
 fn access_summary(v: &ServerView, channel: ChannelId) -> String {
     let mut facts: Vec<String> = Vec::new();
+    if v.hides(channel) {
+        facts.push(tr("Invisible pour les autres").into());
+    }
     match v.lock(channel) {
         Some(keys) if keys.is_empty() => facts.push(tr("Privé, sur invitation").into()),
         Some(keys) => {
@@ -1122,6 +1133,7 @@ struct Room {
     text_only: bool,
     banner: BannerEdit,
     rule: ChannelRule,
+    hidden: bool,
     silence: ChannelSilence,
     open: bool,
     access: Access,
@@ -1138,7 +1150,8 @@ pub struct ChannelEdit {
 }
 
 impl App {
-    pub(super) fn open_channel_desk(&mut self, channel: ChannelId) {
+    /// `access` : à la page de qui peut entrer.
+    pub(super) fn open_channel_desk(&mut self, channel: ChannelId, access: bool) {
         let Some(v) = &self.view else { return };
         let Some(c) = v.channels.get(&channel) else {
             return;
@@ -1153,6 +1166,7 @@ impl App {
             text_only: custom.is_some_and(|c| c.text_only),
             banner: BannerEdit::new(custom.and_then(|c| c.banner.as_ref())),
             rule: v.rule(channel),
+            hidden: v.hides(channel),
             silence: v.silence(channel),
             open: v.open_channels.contains(&channel),
             access: v.access(channel).cloned().unwrap_or_default(),
@@ -1161,7 +1175,7 @@ impl App {
             channel,
             was: room.clone(),
             now: room,
-            tab: GENERAL,
+            tab: if access { ACCESS } else { GENERAL },
             role: Role::Member as RoleKey,
             deleting: false,
         }));
@@ -1296,6 +1310,13 @@ impl App {
         }
         if new.rule != old.rule {
             self.send(ClientMsg::SetChannelRule(new.rule.clone()));
+        }
+        // Rouvert à tous, il n'est déjà plus privé.
+        if new.hidden != old.hidden && new.rule.lock.is_some() {
+            self.send(ClientMsg::HideChannel {
+                channel,
+                hidden: new.hidden,
+            });
         }
         if new.silence != old.silence {
             self.send(ClientMsg::SetChannelSilence(new.silence));
@@ -1432,7 +1453,7 @@ impl App {
                     }
                 });
             }
-            ACCESS => self.access_page(ui, v, channel, now),
+            ACCESS => self.access_page(ui, v, channel, now, &edit.was),
             RIGHTS => rights_page(ui, v, &mut now.access, &mut edit.role),
             _ => {
                 form::note(
@@ -1452,19 +1473,57 @@ impl App {
         }
     }
 
-    fn access_page(&self, ui: &mut egui::Ui, v: &ServerView, channel: ChannelId, now: &mut Room) {
+    fn access_page(
+        &self,
+        ui: &mut egui::Ui,
+        v: &ServerView,
+        channel: ChannelId,
+        now: &mut Room,
+        was: &Room,
+    ) {
         let home = v.is_home(channel);
         let private = now.rule.lock.is_some();
         if !home {
             let hint = tr("Chaque personne du serveur");
             if form::choice(ui, icons::GLOBAL, tr("Tout le monde"), hint, Some(!private)) {
                 now.rule.lock = None;
+                now.hidden = false;
+                now.access.guests = was.access.guests.clone();
             }
             ui.add_space(4.0);
-            let hint = tr("Les autres voient le canal, fermé");
+            let hint = if now.hidden || !private && v.hidden.is_some() {
+                tr("Les autres ne voient pas le canal")
+            } else {
+                tr("Les autres voient le canal, fermé")
+            };
             let label = tr("Certains rôles ou personnes");
             if form::choice(ui, icons::LOCKED, label, hint, Some(private)) && !private {
                 now.rule.lock = Some(Vec::new());
+                now.hidden = v.hidden.is_some();
+                // Ceux qui y sont déjà restent, sauf si on les retire.
+                if v.fine() {
+                    for c in v.clients.values() {
+                        let known = now.access.is_welcome(&c.identity);
+                        if c.channel == channel && c.id != v.me && !known {
+                            now.access.guests.push(Person {
+                                identity: c.identity.clone(),
+                                name: c.nickname.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+            if private && v.hidden.is_some() {
+                form::group(ui, "", |ui| {
+                    form::toggle(
+                        ui,
+                        &mut now.hidden,
+                        tr("Invisible pour les autres"),
+                        tr(
+                            "Ils ne voient ni le canal, ni ceux qui y sont, qui leur semblent déconnectés. Ceux qui n'y ont pas droit en sortent.",
+                        ),
+                    );
+                });
             }
         } else if home {
             form::note(
