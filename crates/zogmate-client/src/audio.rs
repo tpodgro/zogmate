@@ -15,7 +15,7 @@ use crate::dsp::{self, Limiter, Resampler};
 use crate::jitter::{JitterBuffer, Next};
 use crate::link::{Link, discard, tend};
 use crate::opus::{Decoder, Encoder};
-use crate::sounds::Sound;
+use crate::sounds::{Notice, Sound};
 use crate::voice::{Chain, Heard, Lead, Opener, Treatment};
 use anyhow::{Context, Result, anyhow};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -221,6 +221,8 @@ pub struct Controls {
     sfx_bank: crate::sounds::SoundBank,
     /// Voix qui dit les notifications, s'il y en a une.
     sfx_voice: Mutex<Option<crate::announcer::Announcer>>,
+    /// Voix, son ou rien, pour chaque notification, dans l'ordre des phrases.
+    sfx_ways: Mutex<[Notice; Sound::ALL.len()]>,
     sfx_volume_bits: AtomicU32,
     /// Une sortie de serveur est ouverte, ou va l'être : les sons s'y mêlent.
     /// Sinon chacun ouvre la sienne, sur `sfx_device`.
@@ -298,6 +300,7 @@ impl Controls {
             sfx: Mutex::new(Vec::new()),
             sfx_bank: crate::sounds::SoundBank::default(),
             sfx_voice: Mutex::new(None),
+            sfx_ways: Mutex::new([Notice::default(); Sound::ALL.len()]),
             sfx_volume_bits: AtomicU32::new(1f32.to_bits()),
             sfx_mixed: AtomicBool::new(false),
             sfx_device: Mutex::default(),
@@ -356,7 +359,19 @@ impl Controls {
         self.sfx_volume_bits
             .store(v.clamp(0.0, 2.0).to_bits(), Ordering::Relaxed);
     }
-    /// Une voix annonce les évènements qui ont une phrase, à la place du son.
+    /// Comment chaque notification se fait entendre.
+    pub fn set_sfx_ways(&self, way: impl Fn(Sound) -> Notice) {
+        if let Ok(mut ways) = self.sfx_ways.lock() {
+            for sound in Sound::ALL {
+                ways[sound.phrase()] = way(sound);
+            }
+        }
+    }
+    pub fn sfx_way(&self, sound: Sound) -> Notice {
+        let ways = self.sfx_ways.lock().ok();
+        ways.map_or(Notice::default(), |w| w[sound.phrase()])
+    }
+    /// Charge la voix qui dit les notifications réglées sur « Voix ».
     /// `voice` : son identifiant (voir `zogmate_server::voices`).
     pub fn set_sfx_voice(&self, on: bool, voice: &str, english: bool) {
         let Ok(mut now) = self.sfx_voice.lock() else {
@@ -388,6 +403,9 @@ impl Controls {
     }
     /// Ce son doit-il se taire en ce moment ?
     fn silent(&self, sound: Sound) -> bool {
+        if self.sfx_way(sound) == Notice::Off {
+            return true;
+        }
         if sound.is_my_own() {
             return false;
         }
@@ -415,19 +433,22 @@ impl Controls {
     /// Joue un son de notification.
     pub fn play(&self, sound: crate::sounds::Sound) {
         if !self.silent(sound) && !self.too_soon(sound) {
-            self.play_now(sound);
+            self.play_data(self.voiced(sound));
         }
     }
-    /// Joue un son demandé, même à un moment où les notifications se taisent.
-    pub fn play_now(&self, sound: crate::sounds::Sound) {
+    /// Fait écouter une notification telle qu'elle est réglée, même à un moment
+    /// où elles se taisent. Désactivée, on entend son son.
+    pub fn preview(&self, sound: crate::sounds::Sound) {
+        self.play_data(self.ringtone(sound));
+    }
+    fn play_data(&self, data: Arc<[f32]>) {
         let volume = f32::from_bits(self.sfx_volume_bits.load(Ordering::Relaxed));
         if volume <= 0.0 {
             return;
         }
         if !self.sfx_mixed.load(Ordering::Relaxed) {
-            return play_standalone(self.sfx_device(), self.voiced(sound), volume);
+            return play_standalone(self.sfx_device(), data, volume);
         }
-        let data = self.voiced(sound);
         if let Ok(mut q) = self.sfx.lock()
             && q.len() < 8
         {
@@ -459,9 +480,20 @@ impl Controls {
         }
     }
 
-    /// L'évènement dit à voix haute, si on l'a choisi et qu'il a une phrase.
-    /// Sinon, ou si la voix parle déjà, son son.
+    /// Sa phrase ou son son, selon le réglage, même si la voix parle déjà.
+    pub fn ringtone(&self, sound: Sound) -> Arc<[f32]> {
+        let voice = self.sfx_voice.lock().ok();
+        voice
+            .filter(|_| self.sfx_way(sound) == Notice::Voice)
+            .and_then(|v| v.as_ref()?.phrase(sound))
+            .unwrap_or_else(|| self.sfx_bank.get(sound))
+    }
+    /// L'évènement dit à voix haute, si on l'a choisi. Sinon, ou si la voix
+    /// parle déjà, son son.
     fn voiced(&self, sound: crate::sounds::Sound) -> Arc<[f32]> {
+        if self.sfx_way(sound) != Notice::Voice {
+            return self.sfx_bank.get(sound);
+        }
         let voice = self.sfx_voice.lock().ok();
         voice
             .and_then(|mut v| v.as_mut()?.say(sound))
@@ -1933,6 +1965,45 @@ mod tests {
         assert!(!c.silent(Sound::Offline));
         deaf.store(true, Ordering::Relaxed);
         assert!(c.silent(Sound::Offline) && !c.silent(Sound::Kicked));
+    }
+
+    /// Chaque notification suit son réglage : sa phrase, son son, ou rien.
+    #[test]
+    fn each_notice_is_heard_the_chosen_way() {
+        let c = Controls::new(TransmitMode::from_u8(0), -45, 1.0);
+        c.mix_sounds(true);
+        c.set_sfx_voice(true, "", false);
+        let heard = |sound| {
+            c.sfx.lock().unwrap().clear();
+            c.play(sound);
+            c.sfx.lock().unwrap().first().map(|(data, _)| data.clone())
+        };
+        for sound in Sound::ALL {
+            let voice = c.sfx_voice.lock().unwrap().as_ref().unwrap().phrase(sound);
+            for way in [Notice::Off, Notice::Sound] {
+                c.sfx_last.lock().unwrap().clear();
+                c.set_sfx_ways(|s| if s == sound { way } else { Notice::Voice });
+                let expected = (way == Notice::Sound).then(|| c.sfx_bank.get(sound));
+                assert_eq!(heard(sound), expected, "{sound:?} {way:?}");
+            }
+            c.set_sfx_ways(|_| Notice::Voice);
+            assert_eq!(
+                Some(c.ringtone(sound)),
+                voice.or(Some(c.sfx_bank.get(sound)))
+            );
+        }
+        c.sfx_last.lock().unwrap().clear();
+        c.set_sfx_ways(|s| {
+            if s == Sound::Join {
+                Notice::Voice
+            } else {
+                Notice::Sound
+            }
+        });
+        let join = c.ringtone(Sound::Join);
+        assert_ne!(join, c.sfx_bank.get(Sound::Join));
+        assert_eq!(heard(Sound::Join), Some(join));
+        assert_eq!(heard(Sound::Leave), Some(c.sfx_bank.get(Sound::Leave)));
     }
 
     #[test]

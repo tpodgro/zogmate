@@ -8,7 +8,7 @@ use eframe::egui::{self, Color32, RichText};
 use std::sync::atomic::Ordering;
 use zogmate_client::announcer::Announcer;
 use zogmate_client::audio::{self, TransmitMode};
-use zogmate_client::sounds::Sound;
+use zogmate_client::sounds::{Notice, Sound};
 use zogmate_proto::ClientMsg;
 use zogmate_server::voices;
 
@@ -172,7 +172,7 @@ impl App {
         }
         self.voice_tick();
         if let Some(sound) = changed.preview {
-            self.controls.play_now(sound);
+            self.controls.preview(sound);
         }
         if changed.any {
             self.controls.set_sfx_volume(if self.settings.sounds {
@@ -405,8 +405,10 @@ impl App {
             self.settings.save();
         }
         let voice = self.announcer();
+        let s = &self.settings;
+        self.controls.set_sfx_ways(|sound| s.notice(sound));
         self.controls
-            .set_sfx_voice(self.settings.sound_voice, voice.id, voice.english);
+            .set_sfx_voice(s.sounds && s.some_voice(), voice.id, voice.english);
     }
 
     /// Les voix de ma langue : on les écoute toutes, on choisit parmi les siennes.
@@ -415,41 +417,44 @@ impl App {
         let balance = self.sparks_balance();
         let ready = !self.sparks_busy();
         let (mut hear, mut choose, mut buy) = (None, None, None);
-        form::group(ui, tr("Quelle voix"), |ui| {
-            for v in voices::speaking(now.english) {
-                let owned = self.voice_owned(v.id);
-                let price = self.voice_price(v.id);
-                let hint = match (price, balance) {
-                    (Some(p), Some(b)) if b < p => {
-                        format!(
-                            "{}. {}",
-                            tf!("{} Sparks", p),
-                            tf!("Il t'en manque {}.", p - b)
-                        )
-                    }
-                    (Some(p), _) => tf!("{} Sparks", p),
-                    (None, _) => String::new(),
-                };
-                form::row(ui, v.name, &hint, 290.0, |ui| {
-                    if v.id == now.id {
-                        Btn::quiet(tr("Choisie")).small().enabled(false).show(ui);
-                    } else if owned {
-                        if Btn::plain(tr("Choisir")).small().show(ui) {
-                            choose = Some(v.id);
+        // Toujours là, repliée : les réglages dessous ne bougent pas quand on choisit « Voix ».
+        form::fold(ui, "voix", &tf!("Quelle voix : {}", now.name), |ui| {
+            form::group(ui, "", |ui| {
+                for v in voices::speaking(now.english) {
+                    let owned = self.voice_owned(v.id);
+                    let price = self.voice_price(v.id);
+                    let hint = match (price, balance) {
+                        (Some(p), Some(b)) if b < p => {
+                            format!(
+                                "{}. {}",
+                                tf!("{} Sparks", p),
+                                tf!("Il t'en manque {}.", p - b)
+                            )
                         }
-                    } else {
-                        let enough = price.zip(balance).is_some_and(|(p, b)| b >= p);
-                        let button = Btn::main(tr("Débloquer la voix")).small();
-                        if button.enabled(enough && ready).show(ui) {
-                            buy = Some(v.id);
+                        (Some(p), _) => tf!("{} Sparks", p),
+                        (None, _) => String::new(),
+                    };
+                    form::row(ui, v.name, &hint, 290.0, |ui| {
+                        if v.id == now.id {
+                            Btn::quiet(tr("Choisie")).small().enabled(false).show(ui);
+                        } else if owned {
+                            if Btn::plain(tr("Choisir")).small().show(ui) {
+                                choose = Some(v.id);
+                            }
+                        } else {
+                            let enough = price.zip(balance).is_some_and(|(p, b)| b >= p);
+                            let button = Btn::main(tr("Débloquer la voix")).small();
+                            if button.enabled(enough && ready).show(ui) {
+                                buy = Some(v.id);
+                            }
                         }
-                    }
-                    if Btn::plain(tr("Écouter")).small().show(ui) {
-                        hear = Some(v.id);
-                    }
-                });
-            }
-            self.ui_sparks_message(ui);
+                        if Btn::plain(tr("Écouter")).small().show(ui) {
+                            hear = Some(v.id);
+                        }
+                    });
+                }
+                self.ui_sparks_message(ui);
+            });
         });
         if let Some(id) = choose {
             self.settings.sound_speaker = id.into();
@@ -477,30 +482,35 @@ impl App {
                 let slider = egui::Slider::new(&mut s.sound_volume, 0.1..=1.5)
                     .custom_formatter(|v, _| format!("{:.0} %", v * 100.0));
                 changed.any |= form::slide(ui, tr("Volume"), "", slider);
-                changed.any |= form::toggle(
-                    ui,
-                    &mut s.sound_voice,
-                    tr("Une voix annonce les évènements"),
-                    tr("Comme sur TeamSpeak. Les messages et les pokes gardent leur son."),
-                );
+                // Rien de coché quand il y a un peu des deux.
+                let ways = [
+                    (Some(Notice::Voice), tr("Voix")),
+                    (Some(Notice::Sound), tr("Son")),
+                ];
+                let mut all = s.common_notice();
+                let hint = tr("Celles que tu as coupées le restent");
+                if form::pick(ui, tr("Tout annoncer par"), hint, &mut all, &ways) {
+                    s.set_notices(all.unwrap_or_default());
+                    changed.any = true;
+                }
             });
         });
-        if s.sounds && s.sound_voice {
+        if s.sounds {
             self.voices_list(ui, changed);
         }
         let s = &mut self.settings;
         ui.add_enabled_ui(s.sounds, |ui| {
-            form::group(ui, tr("Quels sons"), |ui| {
-                let on = &mut s.sound_presence;
-                let label = tr("Arrivées et départs dans mon canal");
-                changed.any |= heard(ui, Some(on), label, Sound::Join, &mut changed.preview);
-                let on = &mut s.sound_server;
-                let label = tr("Connexions et déconnexions sur tout le serveur");
-                changed.any |= heard(ui, Some(on), label, Sound::Online, &mut changed.preview);
-                let on = &mut s.sound_messages;
-                let label = tr("Nouveaux messages");
-                changed.any |= heard(ui, Some(on), label, Sound::Message, &mut changed.preview);
-            });
+            for (title, sounds) in notices() {
+                form::group(ui, title, |ui| {
+                    for (sound, label) in sounds {
+                        let mut way = s.notice(sound);
+                        if heard(ui, label, sound, &mut way, &mut changed.preview) {
+                            s.notices.insert(sound.key().into(), way);
+                            changed.any = true;
+                        }
+                    }
+                });
+            }
             form::group(ui, tr("Rester silencieux"), |ui| {
                 let label = tr("Quand j'ai coupé le son");
                 changed.any |= form::toggle(ui, &mut s.quiet_deaf, label, "");
@@ -518,42 +528,8 @@ impl App {
             });
             form::note(
                 ui,
-                tr("Ce qui t'arrive à toi s'entend toujours : micro, son, canal et connexion."),
+                tr("Même là, tu entends ce qui t'arrive à toi : micro, son, canal et connexion."),
             );
-            form::fold(ui, "ecouter", tr("Écouter tous les sons"), |ui| {
-                form::group(ui, "", |ui| {
-                    for (sound, label) in [
-                        (Sound::Leave, tr("Départ")),
-                        (Sound::Mention, tr("On me mentionne")),
-                        (Sound::Moved, tr("Changement de canal")),
-                        (Sound::Mute, tr("Micro coupé")),
-                        (Sound::Unmute, tr("Micro ouvert")),
-                        (Sound::Deafen, tr("Son coupé")),
-                        (Sound::Undeafen, tr("Son remis")),
-                        (Sound::ShareStart, tr("Partage d'écran")),
-                        (Sound::ShareStop, tr("Fin d'un partage d'écran")),
-                        (Sound::Friend, tr("Un ami arrive")),
-                        (Sound::FriendGone, tr("Un ami s'en va")),
-                        (Sound::Offline, tr("Quelqu'un quitte le serveur")),
-                        (Sound::Request, tr("Demande d'ami")),
-                        (Sound::Accepted, tr("Demande d'ami acceptée")),
-                        (Sound::Poke, tr("Poke")),
-                        (Sound::Ring, tr("Appel")),
-                        (Sound::Missed, tr("Appel manqué")),
-                        (Sound::CallEnd, tr("Fin d'un appel")),
-                        (Sound::Connected, tr("Connexion")),
-                        (Sound::Disconnected, tr("Déconnexion")),
-                        (Sound::Lost, tr("Connexion perdue")),
-                        (Sound::Back, tr("Connexion rétablie")),
-                        (Sound::Kicked, tr("Expulsion")),
-                        (Sound::MicBlocked, tr("Un modérateur bloque mon micro")),
-                        (Sound::MicFreed, tr("Un modérateur débloque mon micro")),
-                        (Sound::Error, tr("Erreur")),
-                    ] {
-                        heard(ui, None, label, sound, &mut changed.preview);
-                    }
-                });
-            });
         });
     }
 
@@ -796,26 +772,106 @@ impl App {
     }
 }
 
-/// Un son : son bouton d'écoute, et son interrupteur s'il en a un.
+/// Toutes les notifications, rangées comme on les cherche.
+fn notices() -> Vec<(&'static str, Vec<(Sound, &'static str)>)> {
+    vec![
+        (
+            tr("Dans mon canal"),
+            vec![
+                (Sound::Join, tr("Quelqu'un arrive")),
+                (Sound::Leave, tr("Quelqu'un s'en va")),
+                (Sound::ShareStart, tr("Partage d'écran")),
+                (Sound::ShareStop, tr("Fin d'un partage d'écran")),
+                (Sound::Live, tr("Direct sur Twitch")),
+            ],
+        ),
+        (
+            tr("Amis et serveur"),
+            vec![
+                (Sound::Friend, tr("Un ami arrive")),
+                (Sound::FriendGone, tr("Un ami s'en va")),
+                (Sound::Online, tr("Quelqu'un rejoint le serveur")),
+                (Sound::Offline, tr("Quelqu'un quitte le serveur")),
+                (Sound::Request, tr("Demande d'ami")),
+                (Sound::Accepted, tr("Demande d'ami acceptée")),
+            ],
+        ),
+        (
+            tr("Messages et pokes"),
+            vec![
+                (Sound::Message, tr("Nouveau message")),
+                (Sound::Private, tr("Message privé")),
+                (Sound::Mention, tr("On me mentionne")),
+                (Sound::Poke, tr("Poke")),
+            ],
+        ),
+        (
+            tr("Appels"),
+            vec![
+                (Sound::Ring, tr("Appel")),
+                (Sound::Missed, tr("Appel manqué")),
+                (Sound::CallEnd, tr("Fin d'un appel")),
+            ],
+        ),
+        (
+            tr("Jeux"),
+            vec![
+                (Sound::GameNew, tr("On propose une partie")),
+                (Sound::GameTurn, tr("À moi de jouer")),
+                (Sound::GameDraw, tr("À moi de dessiner")),
+                (Sound::GameFound, tr("Mot trouvé")),
+                (Sound::GameOver, tr("Fin de la partie")),
+            ],
+        ),
+        (
+            tr("Mon micro et mon son"),
+            vec![
+                (Sound::Mute, tr("Micro coupé")),
+                (Sound::Unmute, tr("Micro ouvert")),
+                (Sound::Deafen, tr("Son coupé")),
+                (Sound::Undeafen, tr("Son remis")),
+                (Sound::MicBlocked, tr("Un modérateur bloque mon micro")),
+                (Sound::MicFreed, tr("Un modérateur débloque mon micro")),
+            ],
+        ),
+        (
+            tr("Ma connexion"),
+            vec![
+                (Sound::Connected, tr("Connexion")),
+                (Sound::Disconnected, tr("Déconnexion")),
+                (Sound::Moved, tr("Changement de canal")),
+                (Sound::Lost, tr("Connexion perdue")),
+                (Sound::Back, tr("Connexion rétablie")),
+                (Sound::Kicked, tr("Expulsion")),
+                (Sound::Error, tr("Erreur")),
+            ],
+        ),
+    ]
+}
+
+/// Une notification : la voix, le son ou rien, et de quoi l'écouter.
 fn heard(
     ui: &mut egui::Ui,
-    on: Option<&mut bool>,
     label: &str,
     sound: Sound,
+    way: &mut Notice,
     preview: &mut Option<Sound>,
 ) -> bool {
-    form::row(ui, label, "", 120.0, |ui| {
-        let mut moved = false;
-        if let Some(on) = on {
-            let r = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
-                form::switch(ui, *on);
-            });
-            if r.response.clicked() {
-                *on = !*on;
-                moved = true;
+    let ways = [
+        (Notice::Voice, tr("Voix")),
+        (Notice::Sound, tr("Son")),
+        (Notice::Off, tr("Rien")),
+    ];
+    let room = form::segments_room(ui, &ways.map(|w| w.1)) + 50.0;
+    form::row(ui, label, "", room, |ui| {
+        let moved = form::segments(ui, way, &ways);
+        ui.add_enabled_ui(*way != Notice::Off, |ui| {
+            if icons::button(ui, icons::PLAY, tr("Écouter")).clicked() {
+                *preview = Some(sound);
             }
-        }
-        if icons::button(ui, icons::PLAY, tr("Écouter")).clicked() {
+        });
+        // On entend tout de suite ce qu'on vient de choisir.
+        if moved && *way != Notice::Off {
             *preview = Some(sound);
         }
         moved
@@ -879,4 +935,18 @@ fn theme_card(
     );
     r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, name));
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_sound_has_its_setting() {
+        let all: Vec<_> = notices().into_iter().flat_map(|(_, s)| s).collect();
+        assert_eq!(all.len(), Sound::ALL.len());
+        for sound in Sound::ALL {
+            assert!(all.iter().any(|(s, _)| *s == sound), "{sound:?}");
+        }
+    }
 }

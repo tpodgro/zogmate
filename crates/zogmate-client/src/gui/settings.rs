@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use zogmate_client::audio::TransmitMode;
+use zogmate_client::sounds::{Notice, Sound};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Bookmark {
@@ -173,6 +174,9 @@ pub struct Settings {
     pub theme: String,
     pub sounds: bool,
     pub sound_volume: f32,
+    /// Voix, son ou rien, pour chaque notification (`Sound::key`). Celles qui
+    /// n'y sont pas suivent les réglages d'avant : voir [`Settings::notice`].
+    pub notices: BTreeMap<String, Notice>,
     pub sound_presence: bool,
     /// Entendre aussi qui se connecte au serveur ou le quitte, dans les autres
     /// canaux.
@@ -357,6 +361,7 @@ impl Default for Settings {
             theme: "zogmate".into(),
             sounds: true,
             sound_volume: 0.8,
+            notices: BTreeMap::new(),
             sound_presence: true,
             sound_server: true,
             presence_kept: true,
@@ -668,6 +673,51 @@ impl Settings {
         *self = r;
         self.tidy_folders();
         true
+    }
+
+    /// Comment cette notification se fait entendre. Sans choix, comme avant
+    /// qu'on puisse choisir pour chacune.
+    pub fn notice(&self, sound: Sound) -> Notice {
+        use Sound::*;
+        if let Some(way) = self.notices.get(sound.key()) {
+            return *way;
+        }
+        let on = match sound {
+            Join | Leave => self.sound_presence,
+            Online | Offline => self.sound_server,
+            Message | Private | Mention => self.sound_messages,
+            _ => true,
+        };
+        let spoken = !matches!(sound, Message | Private | Mention | Poke | Ring | Error);
+        match (on, self.sound_voice && spoken) {
+            (false, _) => Notice::Off,
+            (true, true) => Notice::Voice,
+            (true, false) => Notice::Sound,
+        }
+    }
+
+    pub fn some_voice(&self) -> bool {
+        let mut all = Sound::ALL.iter();
+        all.any(|s| self.notice(*s) == Notice::Voice)
+    }
+
+    /// Ce que font toutes les notifications actives, si c'est la même chose.
+    pub fn common_notice(&self) -> Option<Notice> {
+        let ways = Sound::ALL.map(|s| self.notice(s));
+        let mut on = ways.into_iter().filter(|w| *w != Notice::Off);
+        let first = on.next()?;
+        on.all(|w| w == first).then_some(first)
+    }
+
+    /// Passe toutes les notifications actives à la voix, ou au son.
+    pub fn set_notices(&mut self, way: Notice) {
+        for sound in Sound::ALL {
+            let now = match self.notice(sound) {
+                Notice::Off => Notice::Off,
+                _ => way,
+            };
+            self.notices.insert(sound.key().into(), now);
+        }
     }
 
     pub fn save(&self) {
@@ -1138,5 +1188,27 @@ mod tests {
         s.use_emoji("👍");
         s.use_emoji("😀");
         assert_eq!(s.recent_emojis, ["😀", "👍"]);
+    }
+
+    /// Mes choix d'avant valent toujours, tant que je n'ai pas choisi mieux.
+    #[test]
+    fn each_notice_starts_as_it_was() {
+        let mut s = Settings::default();
+        assert_eq!(s.common_notice(), Some(Notice::Sound));
+        (s.sound_voice, s.sound_server) = (true, false);
+        assert_eq!(s.notice(Sound::Join), Notice::Voice);
+        assert_eq!(s.notice(Sound::Online), Notice::Off);
+        assert_eq!(s.notice(Sound::Poke), Notice::Sound);
+        assert_eq!(s.common_notice(), None);
+        s.set_notices(Notice::Voice);
+        assert_eq!(s.notice(Sound::Poke), Notice::Voice);
+        assert_eq!(s.notice(Sound::Online), Notice::Off);
+        assert_eq!(s.common_notice(), Some(Notice::Voice));
+        s.notices.insert(Sound::Online.key().into(), Notice::Sound);
+        let text = toml::to_string_pretty(&s).unwrap();
+        let s: Settings = toml::from_str(&text).unwrap();
+        assert_eq!(s.notice(Sound::Online), Notice::Sound);
+        assert_eq!(s.notice(Sound::Poke), Notice::Voice);
+        assert!(s.some_voice());
     }
 }

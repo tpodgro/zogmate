@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use zogmate_client::net;
 use zogmate_client::screen::Source;
 use zogmate_client::share_audio::Hearing;
-use zogmate_client::sounds::Sound;
+use zogmate_client::sounds::{Notice, Sound};
 use zogmate_proto::ClientInfo;
 
 struct PokeBanner {
@@ -242,6 +242,12 @@ impl App {
             return;
         }
         self.controls.play(Sound::Poke);
+        // Laisse finir la phrase, plus longue que le son.
+        let wait = match self.controls.sfx_way(Sound::Poke) {
+            Notice::Voice => 1600,
+            Notice::Sound => 900,
+            Notice::Off => 0,
+        };
         // Le petit mot est lu juste après le son, si l'expéditeur l'a demandé.
         if let Some(voice) = zogmate_client::tts::Voice::from_wire(voice)
             && self.settings.poke_speech
@@ -254,7 +260,7 @@ impl App {
                 voice,
                 super::i18n::lang() == super::i18n::Lang::En,
                 self.settings.sound_volume,
-                Duration::from_millis(900),
+                Duration::from_millis(wait),
             );
         }
         let ctx = self.ctx.clone();

@@ -153,7 +153,7 @@ use tree::DragChannel;
 use zogmate_client::audio::{self, AudioOptions, Controls, TransmitMode};
 use zogmate_client::net;
 use zogmate_client::session::{Command, ConnectParams, Deposit, Event, Session};
-use zogmate_client::sounds::Sound;
+use zogmate_client::sounds::{Notice, Sound};
 use zogmate_proto::rights;
 use zogmate_proto::{
     BanInfo, Banner, ChannelExtra, ChannelId, ChannelInfo, ChatMessage, ChatTarget, ClientId,
@@ -1545,10 +1545,8 @@ impl App {
         let mut renamed: Option<String> = None;
         let mut join_voices = false;
         let controls = &self.controls;
-        let presence = self.settings.sound_presence;
-        // Dans un appel direct, « en ligne » n'a pas de sens : on rejoint l'appel.
-        let elsewhere = self.settings.sound_server && !call;
-        let messages = self.settings.sound_messages;
+        // Sans notification à part pour les amis, un ami compte comme tout le monde.
+        let apart = |s| !call && controls.sfx_way(s) != Notice::Off;
         let focused = self.focused;
         let friends = &self.settings.friends;
         match msg {
@@ -1645,7 +1643,7 @@ impl App {
                     .map(|c| c.nickname.clone())
                     .collect();
                 if !first && !started.is_empty() {
-                    controls.play(Sound::ShareStart);
+                    controls.play(Sound::Live);
                     for name in started {
                         v.info(tf!("{} est en direct sur Twitch : clique sur « TWITCH » à côté de son nom pour regarder", name));
                     }
@@ -1713,8 +1711,9 @@ impl App {
             ServerMsg::ClientJoined(c) => {
                 let friend = friends.iter().any(|f| f.identity == c.identity);
                 let here = c.channel == v.my_channel();
-                if let Some(s) = arrival_sound(friend && !call, here, presence, elsewhere) {
-                    controls.play(s);
+                // Dans un appel direct, « en ligne » n'a pas de sens : on rejoint l'appel.
+                if here || !call {
+                    controls.play(arrival_sound(friend && apart(Sound::Friend), here));
                 }
                 if friend {
                     toast = Some((tf!("{} vient de se connecter.", c.nickname), false));
@@ -1752,8 +1751,9 @@ impl App {
                     }
                     let friend = friends.iter().any(|f| f.identity == c.identity);
                     let here = c.channel == v.my_channel();
-                    if let Some(s) = departure_sound(friend && !call, here, presence, elsewhere) {
-                        controls.play(s);
+                    if here || !call {
+                        let friend = friend && apart(Sound::FriendGone);
+                        controls.play(departure_sound(friend, here));
                     }
                     if here {
                         v.info(tf!("{} est parti ({})", c.nickname, i18n::td(&reason)));
@@ -1798,14 +1798,10 @@ impl App {
                         self.scroll_to_bottom = true;
                         controls.play(Sound::Moved);
                     } else if channel == mine {
-                        if presence {
-                            controls.play(Sound::Join);
-                        }
+                        controls.play(Sound::Join);
                         v.info(tf!("{} a rejoint le canal", name));
                     } else if old == mine {
-                        if presence {
-                            controls.play(Sound::Leave);
-                        }
+                        controls.play(Sound::Leave);
                         v.info(tf!("{} a quitté le canal", name));
                     }
                 }
@@ -1935,16 +1931,15 @@ impl App {
                     mention = Some(text);
                     // « Ne pas déranger » : pas de son venu d'ailleurs.
                     let mine = v.my_channel();
-                    if messages && (tab == ChatTab::Channel(mine) || !v.quiet(mine)) {
+                    if tab == ChatTab::Channel(mine) || !v.quiet(mine) {
                         controls.play(Sound::Mention);
                     }
                 }
-                let messages = messages && !tagged;
                 match m.target.clone() {
                     ChatTarget::Channel(channel) => {
                         // Dans le canal : un son seulement si on regarde ailleurs.
                         let shown = v.tab == ChatTab::Channel(channel);
-                        if !mine && messages && (!focused || !shown) {
+                        if !mine && !tagged && (!focused || !shown) {
                             controls.play(Sound::Message);
                         }
                         let log = v.logs.entry(channel).or_default();
@@ -1956,7 +1951,7 @@ impl App {
                     }
                     ChatTarget::Server => {
                         let shown = v.tab == ChatTab::Server;
-                        if !mine && messages && (!focused || !shown) {
+                        if !mine && !tagged && (!focused || !shown) {
                             controls.play(Sound::Message);
                         }
                         if !mine && !(shown && self.chat.looking) {
@@ -1970,8 +1965,8 @@ impl App {
                         let name = v.nick(other);
                         let shown = v.tab == ChatTab::Dm(other);
                         let unread = !mine && !(shown && self.chat.looking);
-                        if !mine && messages {
-                            controls.play(Sound::Message);
+                        if !mine && !tagged {
+                            controls.play(Sound::Private);
                         }
                         let identity = v
                             .clients
@@ -2055,7 +2050,7 @@ impl App {
                 v.activity.insert(channel);
                 let place = tf!("« {} »", v.channel_name(channel));
                 let text = tf!("{} t'a tagué dans {}", from_name, place);
-                if messages && !v.quiet(v.my_channel()) {
+                if !v.quiet(v.my_channel()) {
                     controls.play(Sound::Mention);
                 }
                 mention = Some(Some((text, id)));
@@ -5415,23 +5410,22 @@ fn file_name(p: &std::path::Path) -> String {
         .unwrap_or_default()
 }
 
-/// Ce qu'on entend quand quelqu'un se connecte au serveur. `here` : il arrive
-/// dans mon canal ; `presence` et `elsewhere` : mes réglages, pour mon canal et
-/// pour le reste du serveur.
-fn arrival_sound(friend: bool, here: bool, presence: bool, elsewhere: bool) -> Option<Sound> {
+/// Ce qu'on entend quand quelqu'un se connecte au serveur. `friend` : un ami, et
+/// je veux une notification à part pour eux ; `here` : il arrive dans mon canal.
+fn arrival_sound(friend: bool, here: bool) -> Sound {
     match (friend, here) {
-        (true, _) => Some(Sound::Friend),
-        (false, true) => presence.then_some(Sound::Join),
-        (false, false) => elsewhere.then_some(Sound::Online),
+        (true, _) => Sound::Friend,
+        (false, true) => Sound::Join,
+        (false, false) => Sound::Online,
     }
 }
 
 /// Et quand il le quitte.
-fn departure_sound(friend: bool, here: bool, presence: bool, elsewhere: bool) -> Option<Sound> {
+fn departure_sound(friend: bool, here: bool) -> Sound {
     match (friend, here) {
-        (true, _) => Some(Sound::FriendGone),
-        (false, true) => presence.then_some(Sound::Leave),
-        (false, false) => elsewhere.then_some(Sound::Offline),
+        (true, _) => Sound::FriendGone,
+        (false, true) => Sound::Leave,
+        (false, false) => Sound::Offline,
     }
 }
 
@@ -6417,17 +6411,11 @@ mod presence_tests {
     fn nobody_comes_or_goes_in_silence() {
         for friend in [true, false] {
             for here in [true, false] {
-                let came = arrival_sound(friend, here, true, true);
-                let gone = departure_sound(friend, here, true, true);
-                assert!(came.is_some() && gone.is_some() && came != gone);
+                assert_ne!(arrival_sound(friend, here), departure_sound(friend, here));
             }
         }
-        assert_eq!(arrival_sound(false, true, true, true), Some(Sound::Join));
-        assert_eq!(arrival_sound(false, false, true, false), None);
-        assert_eq!(departure_sound(false, true, false, true), None);
-        assert_eq!(
-            departure_sound(true, false, false, false),
-            Some(Sound::FriendGone)
-        );
+        assert_eq!(arrival_sound(false, true), Sound::Join);
+        assert_eq!(arrival_sound(false, false), Sound::Online);
+        assert_eq!(departure_sound(true, true), Sound::FriendGone);
     }
 }

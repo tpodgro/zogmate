@@ -1,9 +1,20 @@
 //! Sons de notification, synthétisés au lancement (aucun fichier audio à
 //! embarquer) et mélangés à la sortie voix.
 
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::Duration;
 use zogmate_proto::SAMPLE_RATE;
+
+/// Comment une notification se fait entendre.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Notice {
+    Voice,
+    #[default]
+    Sound,
+    Off,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Sound {
@@ -17,8 +28,10 @@ pub enum Sound {
     Leave,
     /// J'ai changé de canal (ou on m'a déplacé).
     Moved,
-    /// Nouveau message.
+    /// Nouveau message dans un canal.
     Message,
+    /// Nouveau message privé.
+    Private,
     /// On m'a tagué dans un message.
     Mention,
     Mute,
@@ -29,6 +42,8 @@ pub enum Sound {
     ShareStart,
     /// Un partage d'écran de mon canal s'arrête.
     ShareStop,
+    /// Quelqu'un de mon canal passe en direct sur Twitch.
+    Live,
     /// Un ami se connecte au serveur.
     Friend,
     /// Un ami quitte le serveur.
@@ -58,6 +73,16 @@ pub enum Sound {
     CallEnd,
     /// Un appel a sonné sans réponse.
     Missed,
+    /// Quelqu'un propose une partie dans mon canal.
+    GameNew,
+    /// Au poker, c'est à moi de jouer.
+    GameTurn,
+    /// À Gribouille, c'est à moi de dessiner.
+    GameDraw,
+    /// À Gribouille, quelqu'un a trouvé le mot.
+    GameFound,
+    /// La partie est finie.
+    GameOver,
     /// Ce que j'ai demandé n'a pas marché.
     Error,
 }
@@ -100,13 +125,14 @@ impl Sound {
         })
     }
 
-    pub const ALL: [Sound; 29] = [
+    pub const ALL: [Sound; 36] = [
         Sound::Connected,
         Sound::Disconnected,
         Sound::Join,
         Sound::Leave,
         Sound::Moved,
         Sound::Message,
+        Sound::Private,
         Sound::Mention,
         Sound::Mute,
         Sound::Unmute,
@@ -114,6 +140,7 @@ impl Sound {
         Sound::Undeafen,
         Sound::ShareStart,
         Sound::ShareStop,
+        Sound::Live,
         Sound::Friend,
         Sound::FriendGone,
         Sound::Online,
@@ -129,6 +156,11 @@ impl Sound {
         Sound::Ring,
         Sound::CallEnd,
         Sound::Missed,
+        Sound::GameNew,
+        Sound::GameTurn,
+        Sound::GameDraw,
+        Sound::GameFound,
+        Sound::GameOver,
         Sound::Error,
     ];
 
@@ -171,6 +203,12 @@ impl Sound {
                 Layer(Drop, 520.0, 1250.0, 0, 90, 1.0),
                 Layer(Drop, 780.0, 1750.0, 95, 90, 0.7),
             ],
+            // Une goutte grave, puis un mot tout bas.
+            Sound::Private => &[
+                Layer(Drop, 300.0, 700.0, 0, 110, 1.0),
+                Layer(Soft, 587.33, 587.33, 130, 110, 0.8),
+                Layer(Soft, 880.0, 880.0, 250, 260, 0.8),
+            ],
             // La goutte, puis une cloche claire : un message, mais pour moi.
             Sound::Mention => &[
                 Layer(Drop, 520.0, 1250.0, 0, 90, 0.9),
@@ -191,6 +229,12 @@ impl Sound {
                 Layer(Buzz, 220.0, 220.0, 0, 380, 0.55),
                 Layer(Buzz, 329.63, 329.63, 60, 340, 0.5),
                 Layer(Buzz, 440.0, 440.0, 120, 420, 0.5),
+            ],
+            // Un souffle qui s'ouvre sur une antenne.
+            Sound::Live => &[
+                Layer(Air, 700.0, 3000.0, 0, 200, 0.9),
+                Layer(Buzz, 659.25, 659.25, 180, 110, 0.6),
+                Layer(Buzz, 987.77, 987.77, 300, 380, 0.6),
             ],
             // Une petite boîte à musique.
             Sound::Friend => &[
@@ -284,6 +328,36 @@ impl Sound {
                 Layer(Bell, 880.0, 880.0, 380, 420, 0.65),
                 Layer(Bell, 698.46, 698.46, 380, 420, 0.65),
             ],
+            // Des dés qu'on jette, puis une cloche.
+            Sound::GameNew => &[
+                Layer(Wood, 587.33, 523.25, 0, 60, 1.0),
+                Layer(Wood, 440.0, 392.0, 80, 60, 1.0),
+                Layer(Wood, 698.46, 659.25, 150, 60, 1.0),
+                Layer(Bell, 880.0, 880.0, 240, 380, 0.7),
+            ],
+            // Un jeton posé deux fois sur la table.
+            Sound::GameTurn => &[
+                Layer(Wood, 1568.0, 1568.0, 0, 70, 1.1),
+                Layer(Wood, 1046.5, 1046.5, 120, 160, 1.2),
+            ],
+            // Un trait de crayon, puis deux gouttes.
+            Sound::GameDraw => &[
+                Layer(Air, 2600.0, 1400.0, 0, 180, 0.9),
+                Layer(Air, 1400.0, 2600.0, 180, 180, 0.9),
+                Layer(Drop, 700.0, 1400.0, 360, 140, 1.0),
+            ],
+            // Une goutte qui bondit.
+            Sound::GameFound => &[
+                Layer(Drop, 330.0, 990.0, 0, 110, 1.0),
+                Layer(Soft, 1318.5, 1318.5, 110, 240, 0.8),
+            ],
+            // Une petite fanfare.
+            Sound::GameOver => &[
+                Layer(Buzz, 392.0, 392.0, 0, 110, 0.6),
+                Layer(Buzz, 392.0, 392.0, 130, 80, 0.6),
+                Layer(Buzz, 523.25, 523.25, 230, 160, 0.6),
+                Layer(Buzz, 659.25, 659.25, 400, 420, 0.6),
+            ],
             // Deux grognements graves.
             Sound::Error => &[
                 Layer(Buzz, 155.56, 155.56, 0, 120, 0.9),
@@ -293,10 +367,9 @@ impl Sound {
     }
 
     /// Place de la phrase que dit la voix à la place du son, quand on l'a
-    /// choisie (même ordre que `PHRASES` dans `tools/gen-voix.py`). Les autres
-    /// sons n'ont pas de phrase : ils reviennent trop souvent.
-    pub fn phrase(self) -> Option<usize> {
-        Some(match self {
+    /// choisie (même ordre que `PHRASES` dans `tools/gen-voix.py`).
+    pub fn phrase(self) -> usize {
+        match self {
             Sound::Connected => 0,
             Sound::Disconnected => 1,
             Sound::Join => 2,
@@ -321,8 +394,61 @@ impl Sound {
             Sound::Missed => 21,
             Sound::MicBlocked => 22,
             Sound::MicFreed => 23,
-            _ => return None,
-        })
+            Sound::GameNew => 24,
+            Sound::GameTurn => 25,
+            Sound::GameDraw => 26,
+            Sound::GameFound => 27,
+            Sound::GameOver => 28,
+            Sound::Message => 29,
+            Sound::Private => 30,
+            Sound::Mention => 31,
+            Sound::Poke => 32,
+            Sound::Ring => 33,
+            Sound::Live => 34,
+            Sound::Error => 35,
+        }
+    }
+
+    /// Son nom dans les réglages. Le client web a les mêmes.
+    pub fn key(self) -> &'static str {
+        match self {
+            Sound::Connected => "connect",
+            Sound::Disconnected => "disconnect",
+            Sound::Join => "join",
+            Sound::Leave => "leave",
+            Sound::Moved => "moved",
+            Sound::Message => "message",
+            Sound::Private => "private",
+            Sound::Mention => "mention",
+            Sound::Mute => "mute",
+            Sound::Unmute => "unmute",
+            Sound::Deafen => "deafen",
+            Sound::Undeafen => "undeafen",
+            Sound::ShareStart => "share",
+            Sound::ShareStop => "shareend",
+            Sound::Live => "live",
+            Sound::Friend => "friend",
+            Sound::FriendGone => "friendgone",
+            Sound::Online => "online",
+            Sound::Offline => "offline",
+            Sound::Request => "request",
+            Sound::Accepted => "accepted",
+            Sound::Lost => "lost",
+            Sound::Back => "back",
+            Sound::Kicked => "kicked",
+            Sound::MicBlocked => "micblocked",
+            Sound::MicFreed => "micfreed",
+            Sound::Poke => "poke",
+            Sound::Ring => "ring",
+            Sound::CallEnd => "callend",
+            Sound::Missed => "missed",
+            Sound::GameNew => "gamenew",
+            Sound::GameTurn => "gameturn",
+            Sound::GameDraw => "gamedraw",
+            Sound::GameFound => "gamefound",
+            Sound::GameOver => "gameover",
+            Sound::Error => "error",
+        }
     }
 
     /// Calcule les échantillons (mono, 48 kHz).
