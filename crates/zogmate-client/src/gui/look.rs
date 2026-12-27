@@ -7,7 +7,7 @@ use super::sparks::Trying;
 use super::theme::{self, pal};
 use super::{App, ServerView, emoji, form, icons, motion, skin, tinted};
 use eframe::egui::{self, Color32, Pos2, RichText};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
@@ -235,6 +235,27 @@ pub fn waiting_at(ui: &egui::Ui, rect: egui::Rect) {
     mascot(ui, rect.center(), radius, Mood::Calm, Some(0.35), 0.0);
 }
 
+/// Le dessin d'une flamme au repos, et quand on l'a vu pour la dernière fois.
+type Drawn = (f64, egui::Mesh);
+
+/// Un dessin pèse 100 Ko : passé ce temps sans le voir, en secondes, on l'oublie.
+const SEEN: f64 = 5.0;
+
+thread_local! {
+    static DRAWN: RefCell<HashMap<u64, Drawn>> = RefCell::default();
+    /// Dernier rangement de ces dessins.
+    static TIDIED: Cell<f64> = const { Cell::new(0.0) };
+}
+
+/// Oublie les dessins qu'on ne voit plus : la garde-robe en montre des centaines.
+fn tidy(drawn: &mut HashMap<u64, Drawn>, now: f64) {
+    if now - TIDIED.get() > 1.0 {
+        TIDIED.set(now);
+        drawn.retain(|_, (seen, _)| now - *seen < SEEN);
+        drawn.shrink_to(drawn.len() * 2);
+    }
+}
+
 fn paint_with(
     ui: &egui::Ui,
     (center, radius): (Pos2, f32),
@@ -277,9 +298,6 @@ fn paint_with(
         return;
     }
     // Une flamme au repos ne change pas : on garde son dessin.
-    thread_local! {
-        static DRAWN: RefCell<HashMap<u64, egui::Mesh>> = RefCell::default();
-    }
     let mut key = std::hash::DefaultHasher::new();
     (
         name,
@@ -292,11 +310,17 @@ fn paint_with(
         .hash(&mut key);
     (radius.to_bits(), pixel.to_bits()).hash(&mut key);
     let mut mesh = DRAWN.with_borrow_mut(|drawn| {
-        if drawn.len() > 600 {
-            drawn.clear();
-        }
-        let new = || draw(&form_of(name, face), now, Pos2::ZERO);
-        drawn.entry(key.finish()).or_insert_with(new).clone()
+        let time = ui.input(|i| i.time);
+        tidy(drawn, time);
+        let new = || {
+            let mut mesh = draw(&form_of(name, face), now, Pos2::ZERO);
+            mesh.vertices.shrink_to_fit();
+            mesh.indices.shrink_to_fit();
+            (time, mesh)
+        };
+        let (seen, mesh) = drawn.entry(key.finish()).or_insert_with(new);
+        *seen = time;
+        mesh.clone()
     });
     mesh.translate(at.to_vec2());
     ui.painter().add(mesh);
@@ -1148,5 +1172,25 @@ impl App {
         for c in here.filter(|c| c.identity == identity) {
             self.controls.set_blocked(c.id, pokes, whispers);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Un dessin qu'on ne voit plus est oublié, celui qu'on voit reste.
+    #[test]
+    fn unseen_flames_are_forgotten() {
+        let mut drawn = HashMap::new();
+        for n in 0..300 {
+            drawn.insert(n, (100.0, egui::Mesh::default()));
+        }
+        drawn.insert(300, (105.5, egui::Mesh::default()));
+        tidy(&mut drawn, 103.0);
+        assert_eq!(drawn.len(), 301);
+        tidy(&mut drawn, 106.0);
+        assert_eq!(drawn.keys().collect::<Vec<_>>(), [&300]);
+        assert!(drawn.capacity() < 100, "{}", drawn.capacity());
     }
 }

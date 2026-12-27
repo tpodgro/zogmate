@@ -4803,6 +4803,17 @@ fn clips_keep_the_last_moments_of_a_share() {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
+
+    // Regardé à nouveau, puis on quitte le serveur : rien ne reste non plus.
+    bob.s.send(Command::Watch(alice.me));
+    let controls = bob.s.controls.clone();
+    let start = Instant::now();
+    while controls.clips.cut(alice.me).is_err() {
+        assert!(start.elapsed() < Duration::from_secs(10), "pas d'image");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    drop(bob);
+    assert!(controls.clips.cut(alice.me).is_err(), "clip gardé");
 }
 
 /// « / » est réservé dans les noms de canaux.
