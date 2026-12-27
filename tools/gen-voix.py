@@ -59,13 +59,17 @@ PHRASES = {
            "Un ami est en ligne.", "Un ami est hors ligne.", "Quelqu'un est en ligne.", "Quelqu'un est hors ligne.",
            "Partage terminé.", "Connexion perdue.", "Connexion rétablie.", "Demande d'ami.", "Demande acceptée.",
            "Tu as été expulsé.", "Appel terminé.", "Appel manqué.", "Micro bloqué.", "Micro débloqué.",
-           "Nouvelle partie.", "À toi de jouer.", "À toi de dessiner.", "Mot trouvé.", "Partie terminée."],
+           "Nouvelle partie.", "À toi de jouer.", "À toi de dessiner.", "Mot trouvé.", "Partie terminée.",
+           "Nouveau message.", "Message privé.", "On t'a mentionné.", "Tu as un poke.", "Appel entrant.",
+           "En direct sur Twitch.", "Ça n'a pas marché."],
     "en": ["Connected.", "Disconnected.", "Someone joined.", "Someone left.", "Channel switched.",
            "Microphone muted.", "Microphone activated.", "Sound muted.", "Sound resumed.", "Screen sharing started.",
            "A friend is online.", "A friend is offline.", "Someone is online.", "Someone is offline.",
            "Screen sharing stopped.", "Connection lost.", "Connection restored.", "Friend request.", "Request accepted.",
            "You were kicked.", "Call ended.", "Missed call.", "Microphone blocked.", "Microphone unblocked.",
-           "New game.", "Your turn.", "Your turn to draw.", "Word found.", "Game over."],
+           "New game.", "Your turn.", "Your turn to draw.", "Word found.", "Game over.",
+           "New message.", "Private message.", "You were mentioned.", "You got a poke.", "Incoming call.",
+           "Live on Twitch.", "That did not work."],
 }
 MODELS = {"fr": "french", "en": "english"}
 OUT = Path(__file__).resolve().parent.parent / "assets" / "voix"
@@ -95,7 +99,7 @@ def heard(text, lang):
     text = unicodedata.normalize("NFD", text.lower())
     words = re.findall(r"[a-z]+", "".join(c for c in text if not unicodedata.combining(c)))
     if lang == "fr":
-        same = {"sont": "son", "sons": "son", "amis": "ami"}
+        same = {"sont": "son", "sons": "son", "amis": "ami"} | dict.fromkeys(["poque", "poques", "pokes", "poc", "pok", "pock"], "poke")
         words = [same[w] if w in same else re.sub(r"(ees|ee|es|er|ez|e)$", "e", w) for w in words]
     return "".join(words)
 
