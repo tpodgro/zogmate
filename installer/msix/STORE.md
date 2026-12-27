@@ -134,6 +134,7 @@ note, réponds comme ci-dessus.
 **What's new in this version**
 
 > NOTIFICATIONS: choose voice, sound or nothing for each one, and listen before you choose. Games, private messages and Twitch streams now have their own sounds and phrases.
+> SEVEN NEW FRENCH VOICES for the announcements, unlocked with Sparks.
 > WARDROBE: the 29 tools are now in 3D and animated, and almost every hat, pair of glasses and ornament moves.
 > HIDE THE SCENE: chat takes the full width, with members on the right.
 > GAMES: start Scribble (one draws, the others guess) or Texas hold'em poker in your channel, free or with Sparks at stake. Sparks can't be bought or turned into money.
@@ -207,6 +208,7 @@ open source, team chat
 **Nouveautés de cette version**
 
 > LES NOTIFICATIONS : choisis voix, son ou rien pour chacune, et écoute avant de choisir. Les jeux, les messages privés et les directs Twitch ont maintenant leurs propres sons et phrases.
+> SEPT NOUVELLES VOIX FRANÇAISES pour les annonces, à débloquer avec des Sparks.
 > LA GARDE-ROBE : les 29 outils sont en 3D et animés, et presque tous les chapeaux, lunettes et parures bougent.
 > MASQUER LA SCÈNE : le tchat prend toute la largeur, avec les membres à droite.
 > LES JEUX : lance un Gribouille (l'un dessine, les autres devinent) ou un poker Texas hold'em dans ton canal, gratuit ou en misant des Sparks. Les Sparks ne s'achètent pas et ne se changent pas en argent.
