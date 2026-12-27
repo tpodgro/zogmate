@@ -2,7 +2,7 @@
 //! sa matière. Mêmes règles que `skin.js` du client web. Les dessins viennent du
 //! catalogue commun (`assets/accessoires.json`).
 
-use super::flame::{BITE, Extra, Eye, LAUGH, Lock, Mood, Now, ROUND, Tint, dimmed, eye};
+use super::flame::{BITE, Extra, Eye, Gaze, LAUGH, Lock, Mood, Now, ROUND, Tint, dimmed, eye};
 use super::theme::mix;
 use eframe::egui::{Color32, Pos2, Vec2, pos2, vec2};
 use serde::Deserialize;
@@ -282,12 +282,53 @@ struct Layer {
     /// Épaisseur du trait ; zéro remplit la forme.
     width: f32,
     points: Vec<Pos2>,
+    life: Option<Life>,
 }
 
+/// Ce qui fait bouger une couche : le point autour duquel elle vit, son balancement
+/// et sa vitesse, son retard, ce qu'elle gonfle, sa rotation sans fin, puis son
+/// trajet (voir `vit` dans `gen-accessoires.py`).
+type Life = [f32; 9];
+
 impl Layer {
+    /// Ses points à cet instant.
+    fn alive(&self, t: f32, phase: f32, level: f32) -> Vec<Pos2> {
+        let Some([px, py, swing, speed, late, swell, spin, dx, dy]) = self.life else {
+            return self.points.clone();
+        };
+        let about = pos2(px, py);
+        let wave = t.clamp(0.0, 1.0) * (t * speed + phase + late).sin();
+        let angle = swing * wave * (1.0 + level) + spin * t;
+        let (sin, cos) = angle.sin_cos();
+        let (sin, cos) = (sin * (1.0 + swell * wave), cos * (1.0 + swell * wave));
+        let by = vec2(dx, dy) * wave;
+        let put = |p: &Pos2| about + rotated(*p - about, (sin, cos)) + by;
+        self.points.iter().map(put).collect()
+    }
+
+    /// Un éclat dort, puis jaillit : sa force, de 0 à 1.
+    fn flash(&self, t: f32) -> f32 {
+        let first = self.points[0];
+        let wave = (t * 0.9 + first.x * 0.11 + first.y * 0.07).sin();
+        t.clamp(0.0, 1.0) * wave.max(0.0).powi(16)
+    }
+
     fn has(&self, flag: char) -> bool {
         self.flags.contains(flag)
     }
+}
+
+fn rotated(d: Vec2, (sin, cos): (f32, f32)) -> Vec2 {
+    vec2(d.x * cos - d.y * sin, d.x * sin + d.y * cos)
+}
+
+/// Un éclat grandit et tourne sur lui-même.
+fn flashed(points: &[Pos2], k: f32) -> Vec<Pos2> {
+    let sum = points.iter().fold(Vec2::ZERO, |a, p| a + p.to_vec2());
+    let middle = (sum / points.len().max(1) as f32).to_pos2();
+    let turn = (k.sin() * k, k.cos() * k);
+    let put = |p: &Pos2| middle + rotated(*p - middle, turn);
+    points.iter().map(put).collect()
 }
 
 struct Item {
@@ -295,7 +336,17 @@ struct Item {
     layers: Vec<Layer>,
 }
 
-type RawLayers = Vec<(String, String, f32, f32, Vec<f32>)>;
+/// Drapeaux, couleur, opacité, épaisseur, points, et sa vie si elle bouge.
+#[derive(Deserialize)]
+struct RawLayer(
+    String,
+    String,
+    f32,
+    f32,
+    Vec<f32>,
+    #[serde(default)] Option<Life>,
+);
+type RawLayers = Vec<RawLayer>;
 type RawItem = (String, RawLayers);
 type RawMouth = (String, [f32; 4], String, RawLayers);
 /// Une coupe : son nom, la largeur du corps, ses mèches et leurs creux.
@@ -313,17 +364,37 @@ struct Drawings {
     bouche: Vec<RawMouth>,
     coupe: Vec<Cut>,
     gestes: Vec<Gesture>,
+    /// Les lunettes qui cachent les deux yeux, ou le gauche.
+    cache: Vec<u8>,
+    cache_gauche: Vec<u8>,
+    images: Vec<Sheet>,
+    repos: [f32; 2],
     teintes: Vec<Tints>,
 }
 
 /// Comment un outil bouge dans sa main : voir `GESTES` dans `gen-accessoires.py`.
 type Gesture = [f32; 8];
 
+/// Les images d'un outil : ses drapeaux, sa place dans le repère de la flamme, puis
+/// ses colonnes, son nombre d'images et leur cadence. Enfin, sa case sur la planche
+/// des premières images.
+#[derive(Deserialize)]
+pub struct Sheet(pub String, pub [f32; 4], pub [f32; 3], pub [f32; 4]);
+
+/// Les images d'un outil, et la taille de la planche des premières.
+pub fn sheet(tool: u8) -> Option<(&'static Sheet, [f32; 2])> {
+    Some((pick(&WARDROBE.sheets, tool)?, WARDROBE.first))
+}
+
 /// Ce qui se dessine, prêt à peindre : lu à la première tenue.
 #[derive(Default)]
 struct Wardrobe {
     items: [Vec<Item>; SLOTS.len()],
     gestures: Vec<Gesture>,
+    hiding: Vec<u8>,
+    hiding_left: Vec<u8>,
+    sheets: Vec<Sheet>,
+    first: [f32; 2],
     tints: Vec<[(Color32, f32); 3]>,
     /// Le trait de chaque bouche du catalogue, et son détail.
     mouths: Vec<([f32; 4], Extra)>,
@@ -338,12 +409,13 @@ static WARDROBE: LazyLock<Wardrobe> = LazyLock::new(|| {
         let item = |(name, layers): RawItem| Item {
             name,
             layers: (layers.into_iter())
-                .map(|(flags, color, alpha, width, d)| Layer {
+                .map(|RawLayer(flags, color, alpha, width, d, life)| Layer {
                     flags,
                     color: Color32::from_hex(&color).ok(),
                     alpha,
                     width,
                     points: polyline(&d),
+                    life,
                 })
                 .collect(),
         };
@@ -371,6 +443,10 @@ static WARDROBE: LazyLock<Wardrobe> = LazyLock::new(|| {
     Wardrobe {
         items,
         gestures: d.gestes,
+        hiding: d.cache,
+        hiding_left: d.cache_gauche,
+        sheets: d.images,
+        first: d.repos,
         tints: d.teintes.into_iter().map(tints).collect(),
         mouths,
         cuts: d.coupe,
@@ -435,7 +511,7 @@ pub fn layered_eye(
     add: &mut impl FnMut(Tint, f32, Vec<Pos2>),
     c: Pos2,
     s: f32,
-    super::flame::Gaze { x, y, blink, .. }: super::flame::Gaze,
+    Gaze { x, y, blink, .. }: Gaze,
     t: f32,
     level: f32,
     shout: f32,
@@ -463,10 +539,15 @@ pub fn layered_eye(
             alpha *= 1.0 + on * (((fall * 1.15).min(1.0) * PI).sin() - 1.0);
         }
         let put = |p: &Pos2| {
-            let across = (p.x * side * size + look.x) * big;
+            let across = p.x * side * size + look.x;
             c + vec2(across, (p.y * size + look.y) * shut + on * fall * 34.0)
         };
-        add_layer(l, add, alpha, l.points.iter().map(put).collect());
+        add_layer(
+            l,
+            add,
+            alpha,
+            l.alive(t, 0.0, 0.0).iter().map(put).collect(),
+        );
     }
 }
 
@@ -495,7 +576,8 @@ pub fn mouth_layers(
             0.0
         };
         let put = |p: &Pos2| c + p.to_vec2() * beat + vec2(0.0, down);
-        add_layer(l, add, twinkle(l, t), l.points.iter().map(put).collect());
+        let points = l.alive(t, 0.0, 0.0);
+        add_layer(l, add, twinkle(l, t), points.iter().map(put).collect());
     }
 }
 
@@ -518,7 +600,8 @@ pub fn teeth_layers(
             let y = gum(k) + (end(k) - gum(k)).max(0.0) * p.y / 10.0;
             pos2(200.0 + k * wide, y)
         };
-        add_layer(l, add, twinkle(l, t), l.points.iter().map(put).collect());
+        let points = l.alive(t, 0.0, 0.0);
+        add_layer(l, add, twinkle(l, t), points.iter().map(put).collect());
     }
 }
 
@@ -575,7 +658,17 @@ pub struct Piece {
     /// Une lumière : le lieu ne l'assombrit pas.
     pub glow: bool,
     pub hold: Hold,
+    /// Une image à poser sur ces quatre coins, à partir du haut à gauche.
+    pub image: Option<Frame>,
     pub points: Vec<Pos2>,
+}
+
+/// Un moment de la boucle d'un outil.
+#[derive(Clone, Copy)]
+pub struct Frame {
+    pub tool: u8,
+    /// Le rang de l'image, et la part de la suivante. Rien : il ne bouge pas.
+    pub at: Option<f32>,
 }
 
 /// Celle qui porte la tenue.
@@ -591,6 +684,13 @@ pub struct Wearer {
     pub back: bool,
 }
 
+/// Un verre opaque cache-t-il l'œil gauche, et le droit ?
+pub fn eyes_hidden(skin: Skin) -> [bool; 2] {
+    let glasses = skin.get(slots::GLASSES);
+    let both = WARDROBE.hiding.contains(&glasses);
+    [both || WARDROBE.hiding_left.contains(&glasses), both]
+}
+
 /// Le Cyclope garde son œil sous un verre clair ; un verre opaque le cache.
 pub fn eye_hidden(skin: Skin) -> bool {
     let Some(glasses) = wardrobe(slots::GLASSES, skin.get(slots::GLASSES)) else {
@@ -601,8 +701,9 @@ pub fn eye_hidden(skin: Skin) -> bool {
     glass.is_none_or(|l| l.alpha >= 0.3)
 }
 
-/// Les accessoires d'un instant. `gaze` et `aim` : voir `flame::Gaze`.
-pub fn pieces(w: Wearer, when: When, now: Now, gaze: f32, aim: f32) -> Vec<Piece> {
+/// Les accessoires d'un instant.
+pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
+    let (gaze, aim) = (eyes.x, eyes.aim);
     let Now {
         t,
         pose,
@@ -645,7 +746,7 @@ pub fn pieces(w: Wearer, when: When, now: Now, gaze: f32, aim: f32) -> Vec<Piece
                 let up = aim * 9.0 + level * 5.0 + jump + shock * 24.0;
                 by = vec2(gaze * aim * 8.0, pose.sag * 250.0 - up);
                 angle = lean * 0.25
-                    + on * (0.018 * (t * 1.7 + w.phase).sin()
+                    + on * (0.026 * (t * 1.7 + w.phase).sin()
                         + 0.03 * level * (t * 9.4 + w.phase).sin())
                     + 0.07 * shout * (t * 21.0).sin();
             }
@@ -693,6 +794,30 @@ pub fn pieces(w: Wearer, when: When, now: Now, gaze: f32, aim: f32) -> Vec<Piece
             }
         }
         let (sin, cos) = (angle.sin() * size, angle.cos() * size);
+        let images = pick(&WARDROBE.sheets, w.skin.get(slot)).filter(|_| slot == slots::TOOL);
+        if let Some(Sheet(flags, [x, y, wide, high], [_, count, rate], _)) = images {
+            let time = match early || flags.contains('b') {
+                true => When::Behind,
+                false => When::Over,
+            };
+            if time == when {
+                let corners = [(0.0, 0.0), (*wide, 0.0), (*wide, *high), (0.0, *high)];
+                let put = |(a, b)| about + rotated(pos2(x + a, y + b) - about, (sin, cos)) + by;
+                out.push(Piece {
+                    color: Some(Color32::WHITE),
+                    alpha: 1.0,
+                    width: 0.0,
+                    closed: true,
+                    glow: flags.contains('l'),
+                    hold: Hold::Still,
+                    image: Some(Frame {
+                        tool: w.skin.get(slot),
+                        at: (t > 0.0).then(|| (t * rate).rem_euclid(*count)),
+                    }),
+                    points: corners.map(put).to_vec(),
+                });
+            }
+        }
         // La couleur choisie pour la barbe, et la première qu'elle remplace.
         let dye = w
             .skin
@@ -724,7 +849,7 @@ pub fn pieces(w: Wearer, when: When, now: Now, gaze: f32, aim: f32) -> Vec<Piece
             };
             // Une aile bat, une étoile flotte et scintille : voir `gen-accessoires.py`.
             let flap = if l.has('a') {
-                let beat = 0.06 * (t * 2.6 + w.phase).sin() + 0.06 * level * (t * 9.0).sin();
+                let beat = 0.13 * (t * 2.6 + w.phase).sin() + 0.06 * level * (t * 9.0).sin();
                 1.0 + on * beat
             } else {
                 1.0
@@ -741,20 +866,47 @@ pub fn pieces(w: Wearer, when: When, now: Now, gaze: f32, aim: f32) -> Vec<Piece
             } else {
                 0.0
             };
+            let spark = if l.has('e') { l.flash(t) } else { 1.0 };
+            if spark < 0.02 {
+                continue;
+            }
+            // Au cou, on laisse la place à une bouche qui crie.
+            let drop = if l.has('j') { 16.0 * shout } else { 0.0 };
             let mut alpha = l.alpha;
+            if l.has('n') {
+                // L'ombre d'un chapeau qui saute.
+                alpha *= 1.0 - 0.75 * shout;
+            }
             alpha *= twinkle(l, t);
             if l.has('r') {
                 alpha *= 1.0 + on * ((climb * PI).sin() - 1.0);
             }
             let middle = if slot == slots::TOOL { about.x } else { 200.0 };
-            let turned = |d: Vec2, (sin, cos): (f32, f32)| {
-                vec2(d.x * cos - d.y * sin, d.x * sin + d.y * cos)
-            };
             let put = |p: Pos2| {
                 let x = middle + (p.x - middle) * broad * flap;
-                let p = pos2(x, p.y + hover - on * climb * 64.0);
+                let mut p = pos2(x, p.y + hover - on * climb * 64.0);
+                // Des yeux dessinés sur des lunettes regardent, clignent et dorment.
+                if l.has('y') {
+                    let asleep = ((pose.sag - 0.04) / 0.09).clamp(0.0, 1.0);
+                    let shut = if eyes.blink {
+                        0.12
+                    } else {
+                        1.0 - 0.92 * asleep
+                    };
+                    p.y = 248.0 + (p.y - 248.0) * shut;
+                }
+                if l.has('p') {
+                    p += vec2(eyes.x * 8.0, eyes.y * 6.0);
+                }
                 if fixed {
-                    return p;
+                    return p + vec2(0.0, drop);
+                }
+                if slot == slots::BEARD {
+                    // Elle pend du menton : le bas se balance, et ne quitte pas le sol.
+                    let low = (p.y - 300.0).max(0.0);
+                    let sway = on * low * 0.05 * wave(1.7) * (1.0 + level);
+                    let held = ((380.0 - p.y) / 60.0).clamp(0.0, 1.0);
+                    return p + vec2(by.x + sway, by.y * held);
                 }
                 if slot == slots::MATTER {
                     // Elle suit le corps, qui s'affaisse quand on s'endort.
@@ -766,9 +918,9 @@ pub fn pieces(w: Wearer, when: When, now: Now, gaze: f32, aim: f32) -> Vec<Piece
                 let mut d = p - about;
                 if l.has('t') {
                     // Un disque tourne à plat, vu de biais.
-                    d = turned(d, (t * 1.3).sin_cos()) * vec2(1.0, 0.5);
+                    d = rotated(d, (t * 1.3).sin_cos()) * vec2(1.0, 0.5);
                 }
-                about + turned(d, (sin, cos)) + by
+                about + rotated(d, (sin, cos)) + by
             };
             let color = match (l.color, dye) {
                 (Some(own), Some((base, chosen))) if l.has('w') => {
@@ -788,13 +940,18 @@ pub fn pieces(w: Wearer, when: When, now: Now, gaze: f32, aim: f32) -> Vec<Piece
                         true => Hold::Still,
                         false => hold,
                     },
+                    image: None,
                     points,
                 });
             };
-            add(l.points.iter().map(|p| put(*p)).collect());
+            let mut points = l.alive(t, w.phase, level);
+            if l.has('e') {
+                points = flashed(&points, spark);
+            }
+            add(points.iter().map(|p| put(*p)).collect());
             if l.has('m') && !single {
                 let twin = |p: &Pos2| put(pos2(400.0 - p.x, p.y));
-                add(l.points.iter().map(twin).collect());
+                add(points.iter().map(twin).collect());
             }
         }
     }
@@ -845,7 +1002,7 @@ mod tests {
                 back,
             };
             [When::Behind, When::Under, When::Over]
-                .map(|when| pieces(w, when, Now::default(), 0.0, 0.0).len())
+                .map(|when| pieces(w, when, Now::default(), Gaze::default()).len())
         };
         for (slot, name) in [(slots::TRIM, "Papillon"), (slots::BEARD, "Bouc")] {
             assert_ne!(drawn(slot, name, false), [0; 3], "{name}");
@@ -891,8 +1048,8 @@ mod tests {
                 mood: Mood::Calm,
                 back: false,
             };
-            let all =
-                [When::Under, When::Over].map(|when| pieces(w, when, Now::default(), 0.0, 0.0));
+            let all = [When::Under, When::Over]
+                .map(|when| pieces(w, when, Now::default(), Gaze::default()));
             all.into_iter().flatten().map(|p| p.color).collect()
         };
         let gold = Some(Color32::from_rgb(0xf2, 0xb6, 0x3c));

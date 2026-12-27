@@ -132,7 +132,7 @@ function onInked({ fresh, strokes }) {
 function noteGuess(line) { G.said.push(line); if (G.said.length > 200) G.said.shift(); renderGuesses(); }
 function onSaid(v) {
   if (!G.table) return;
-  if (v.Found) { beep('friend'); noteGuess({ found: seatName(v.Found.seat) }); }
+  if (v.Found) { beep('gamefound'); noteGuess({ found: seatName(v.Found.seat) }); }
   else if (v.Near) noteGuess({ near: v.Near.text });
   else if (v.Guess) { const seat = G.table.seats[v.Guess.seat]; if (seat) noteGuess({ name: seat.name, identity: seat.identity, text: v.Guess.text, secret: v.Guess.secret }); }
 }
@@ -142,18 +142,18 @@ function onTable(table) {
   if (!table) { G.shown = false; G.words = null; G.nodes = null; renderGame(); return; }
   const seated = table.me !== null, now = stageOf(table), then = before ? stageOf(before) : '';
   if (!before || before.id !== table.id) { G.said = []; sheet.clear(); G.nodes = null; G.raise = { key: '', to: 0 }; }
-  if (!before) { G.shown = seated; if (!seated) beep('share'); }
+  if (!before) { G.shown = seated; if (!seated) beep('gamenew'); }
   if (seated && (!before || before.me === null || (then === 'Waiting' && now !== 'Waiting'))) { G.shown = true; if (phone() && !atHome()) setNav(true); }
   if (now === 'Draw') {
     const d = table.stage.Draw, old = then === 'Draw' ? before.stage.Draw : null;
     if (!old || old.phase !== d.phase || old.artist !== d.artist || old.round !== d.round) {
-      if (d.phase === 'Choosing') { sheet.clear(); if (table.me === d.artist) beep('mention'); }
+      if (d.phase === 'Choosing') { sheet.clear(); if (table.me === d.artist) beep('gamedraw'); }
       if (d.phase === 'Reveal') noteGuess({ word: d.word });
     }
   } else if (now === 'Poker') {
     const p = table.stage.Poker, old = then === 'Poker' ? before.stage.Poker.turn : null;
-    if (p.turn !== null && p.turn === table.me && old !== p.turn) beep('message');
-  } else if (now === 'Over' && (then === 'Draw' || then === 'Poker')) beep('connect');
+    if (p.turn !== null && p.turn === table.me && old !== p.turn) beep('gameturn');
+  } else if (now === 'Over' && (then === 'Draw' || then === 'Poker')) beep('gameover');
   renderGame();
 }
 // La connexion s'arrête, ou reprend sur un serveur qui dira où on en est.
@@ -192,6 +192,7 @@ function renderGame() {
   $('btn-game').title = t ? tr('Voir la partie') : tr('Jouer à un jeu');
   $('app').classList.toggle('gaming', on);
   box.hidden = !on;
+  renderCentre();
   const banner = $('game-banner');
   banner.hidden = !t || on;
   if (t && !on) {

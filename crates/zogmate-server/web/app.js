@@ -384,12 +384,14 @@ const SOUNDS = {
   leave: [['air', 1500, 320, 0, 240, 0.8], ['soft', 170, 95, 190, 210, 1.3]],
   moved: [['air', 500, 3800, 0, 230, 1], ['wood', 880, 880, 200, 90, 0.6]],
   message: [['drop', 520, 1250, 0, 90, 1], ['drop', 780, 1750, 95, 90, 0.7]],
+  private: [['drop', 300, 700, 0, 110, 1], ['soft', 587.33, 587.33, 130, 110, 0.8], ['soft', 880, 880, 250, 260, 0.8]],
   mention: [['drop', 520, 1250, 0, 90, 0.9], ['bell', 1174.7, 1174.7, 110, 130, 0.7], ['bell', 1760, 1760, 230, 380, 0.8]],
   mute: [['wood', 233.08, 185, 0, 130, 1.3]],
   unmute: [['wood', 932.33, 932.33, 0, 50, 1.2], ['wood', 1244.5, 1244.5, 65, 90, 1.2]],
   deafen: [['soft', 620, 130, 0, 330, 1.1]],
   undeafen: [['soft', 130, 620, 0, 330, 1.1]],
   share: [['buzz', 220, 220, 0, 380, 0.55], ['buzz', 329.63, 329.63, 60, 340, 0.5], ['buzz', 440, 440, 120, 420, 0.5]],
+  live: [['air', 700, 3000, 0, 200, 0.9], ['buzz', 659.25, 659.25, 180, 110, 0.6], ['buzz', 987.77, 987.77, 300, 380, 0.6]],
   friend: [['bell', 1568, 1568, 0, 160, 0.6], ['bell', 1318.5, 1318.5, 110, 160, 0.6], ['bell', 2093, 2093, 220, 420, 0.7]],
   shareend: [['buzz', 440, 440, 0, 120, 0.5], ['buzz', 329.63, 329.63, 110, 120, 0.5], ['buzz', 220, 110, 220, 300, 0.7]],
   friendgone: [['bell', 2093, 2093, 0, 140, 0.6], ['bell', 1318.5, 1318.5, 110, 160, 0.6], ['bell', 1046.5, 1046.5, 220, 420, 0.7]],
@@ -402,6 +404,11 @@ const SOUNDS = {
   kicked: [['air', 300, 1400, 0, 130, 0.9], ['wood', 130, 90, 120, 160, 1.6], ['buzz', 98, 73.4, 130, 420, 0.8]],
   micblocked: [['wood', 233.08, 185, 0, 110, 1.3], ['buzz', 185, 185, 110, 260, 0.7]],
   micfreed: [['buzz', 185, 370, 0, 160, 0.6], ['wood', 1244.5, 1244.5, 160, 110, 1.2]],
+  gamenew: [['wood', 587.33, 523.25, 0, 60, 1], ['wood', 440, 392, 80, 60, 1], ['wood', 698.46, 659.25, 150, 60, 1], ['bell', 880, 880, 240, 380, 0.7]],
+  gameturn: [['wood', 1568, 1568, 0, 70, 1.1], ['wood', 1046.5, 1046.5, 120, 160, 1.2]],
+  gamedraw: [['air', 2600, 1400, 0, 180, 0.9], ['air', 1400, 2600, 180, 180, 0.9], ['drop', 700, 1400, 360, 140, 1]],
+  gamefound: [['drop', 330, 990, 0, 110, 1], ['soft', 1318.5, 1318.5, 110, 240, 0.8]],
+  gameover: [['buzz', 392, 392, 0, 110, 0.6], ['buzz', 392, 392, 130, 80, 0.6], ['buzz', 523.25, 523.25, 230, 160, 0.6], ['buzz', 659.25, 659.25, 400, 420, 0.6]],
   error: [['buzz', 155.56, 155.56, 0, 120, 0.9], ['buzz', 116.54, 116.54, 150, 220, 0.9]],
   poke: [['wood', 311.13, 280, 0, 90, 1.5], ['wood', 311.13, 280, 120, 90, 1.5], ['wood', 311.13, 280, 240, 90, 1.5], ['buzz', 740, 1108.7, 380, 240, 0.8]],
 };
@@ -418,24 +425,26 @@ const TIMBRES = {
 // par voix et par langue, une phrase toutes les VOICE_SLOT secondes, dans cet
 // ordre (`voices.rs`, `tools/gen-voix.py`).
 const PHRASES = ['connect', 'disconnect', 'join', 'leave', 'moved', 'mute', 'unmute', 'deafen', 'undeafen', 'share',
-  'friend', 'friendgone', 'online', 'offline', 'shareend', 'lost', 'back', 'request', 'accepted', 'kicked', 'callend', 'missed', 'micblocked', 'micfreed'], VOICE_SLOT = 2;
+  'friend', 'friendgone', 'online', 'offline', 'shareend', 'lost', 'back', 'request', 'accepted', 'kicked', 'callend', 'missed', 'micblocked', 'micfreed',
+  'gamenew', 'gameturn', 'gamedraw', 'gamefound', 'gameover',
+  'message', 'private', 'mention', 'poke', 'ring', 'live', 'error'], VOICE_SLOT = 2;
 // Chaque voix ne parle que sa langue maternelle. Sans choix, ou si la voix choisie
 // n'est pas débloquée : la première, qui est gratuite.
 const VOICES = {
-  fr: [['robin', 'Robin'], ['sacha', 'Sacha'], ['estelle', 'Estelle'], ['camille', 'Camille'], ['louise', 'Louise'], ['manon', 'Manon'], ['juliette', 'Juliette'], ['charlie', 'Charlie']],
+  fr: [['robin', 'Robin'], ['sacha', 'Sacha'], ['estelle', 'Estelle'], ['camille', 'Camille'], ['louise', 'Louise'], ['manon', 'Manon'], ['juliette', 'Juliette'], ['charlie', 'Charlie'], ['yass', 'Yass'], ['bruno', 'Bruno'], ['momo', 'Momo'], ['toma', 'Toma'], ['lucas', 'Lucas'], ['karim', 'Karim'], ['ludo', 'Ludo']],
   en: [['anna', 'Anna'], ['paul', 'Paul'], ['vera', 'Vera'], ['stuart_bell', 'Stuart'], ['peter_yearsley', 'Peter'], ['alex', 'Alex'], ['alba', 'Alba'], ['eponine', 'Éponine'], ['fantine', 'Fantine'], ['jane', 'Jane'], ['george', 'George'], ['michael', 'Michael']],
 }[LANG];
 const announcer = () => (VOICES.find(([id]) => id === S.settings.soundSpeaker && mayVoice(id)) || VOICES[0])[0];
 const recordings = {}; // voix -> enregistrement, ou sa promesse tant qu'il charge
 let speaking = 0; // fin de la phrase en cours, à l'heure du son
 function loadVoice(id = announcer()) {
-  if (!audio || !S.settings.sounds || !S.settings.soundVoice) return null;
+  if (!audio || !S.settings.sounds) return null;
   recordings[id] ||= fetch(`voix/${id}-${LANG}.mp3`)
     .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.status)))).then((b) => audio.decodeAudioData(b))
     .then((b) => (recordings[id] = b)).catch((e) => { log('voix :', e); delete recordings[id]; });
   return recordings[id];
 }
-// Dit l'évènement. Faux s'il n'a pas de phrase, ou si la voix n'est pas prête ou parle déjà.
+// Dit l'évènement. Faux si la voix ne l'a pas, n'est pas prête ou parle déjà.
 function announce(kind, id = announcer()) {
   const n = PHRASES.indexOf(kind), voice = n < 0 ? null : loadVoice(id);
   if (!(voice instanceof AudioBuffer) || audio.currentTime < speaking || voice.duration < (n + 0.5) * VOICE_SLOT) return false;
@@ -470,6 +479,16 @@ function renderSound(layers, rate) {
   }
   return out;
 }
+// Voix, son ou rien, pour chaque notification. Sans choix : comme avant qu'on
+// puisse choisir pour chacune (`Settings::notice` dans l'application).
+const UNSPOKEN = ['message', 'private', 'mention', 'poke', 'error'];
+function noticeWay(kind) {
+  const s = S.settings, way = (s.notices || {})[kind];
+  if (way) return way;
+  if (s.soundPresence === false && (kind === 'join' || kind === 'leave')) return 'off';
+  if (s.soundServer === false && (kind === 'online' || kind === 'offline')) return 'off';
+  return s.soundVoice && !UNSPOKEN.includes(kind) ? 'voice' : 'sound';
+}
 const soundBuffers = {};
 // Ce qui parle de moi (micro, son, canal, connexion) s'entend toujours.
 const MY_OWN = ['mute', 'unmute', 'deafen', 'undeafen', 'micblocked', 'micfreed', 'moved', 'connect', 'disconnect', 'lost', 'back', 'kicked'];
@@ -488,15 +507,19 @@ function tooSoon(kind) {
   beeped[kind] = now;
   return false;
 }
-// Quelqu'un se connecte au serveur ou le quitte : un ami, une personne de mon canal, ou une autre.
+// Quelqu'un se connecte au serveur ou le quitte : un ami, une personne de mon canal,
+// ou une autre. Sans notification à part pour les amis, un ami compte comme tout le monde.
 function presenceBeep(c, came) {
-  if (S.friends[c.identity]) beep(came ? 'friend' : 'friendgone');
-  else if (c.channel === myChannel()) { if (S.settings.soundPresence !== false) beep(came ? 'join' : 'leave'); }
-  else if (S.settings.soundServer !== false) beep(came ? 'online' : 'offline');
+  const apart = came ? 'friend' : 'friendgone';
+  if (S.friends[c.identity] && noticeWay(apart) !== 'off') beep(apart);
+  else if (c.channel === myChannel()) beep(came ? 'join' : 'leave');
+  else beep(came ? 'online' : 'offline');
 }
 function beep(kind, asked) {
-  if (!S.settings.sounds || (!asked && (silent(kind) || tooSoon(kind)))) return;
-  if (announce(kind)) return;
+  const way = noticeWay(kind);
+  if (!S.settings.sounds || (!asked && (way === 'off' || silent(kind) || tooSoon(kind)))) return;
+  if (asked) speaking = 0;
+  if (way === 'voice' && announce(kind)) return;
   if (!audio || !SOUNDS[kind]) return;
   if (!soundBuffers[kind]) {
     const data = renderSound(SOUNDS[kind], audio.sampleRate);
@@ -789,7 +812,7 @@ function onControl(m) {
       const first = !S.twitch, before = S.live;
       if (first) S.twitch = new Map();
       S.live = new Set(v);
-      if (!first) for (const c of S.clients.values()) if (c.id !== S.me && c.channel === myChannel() && onTwitch(c) && !before.has(twitchOf(c.identity))) { sys(here(), tr`${c.nickname} est en direct sur Twitch : clique sur « TWITCH » à côté de son nom pour regarder`); beep('share'); }
+      if (!first) for (const c of S.clients.values()) if (c.id !== S.me && c.channel === myChannel() && onTwitch(c) && !before.has(twitchOf(c.identity))) { sys(here(), tr`${c.nickname} est en direct sur Twitch : clique sur « TWITCH » à côté de son nom pour regarder`); beep('live'); }
       twitchChanged(); break;
     }
     case 'CustomRoles': S.customRoles = v; renderAll(); break;
@@ -893,8 +916,8 @@ function onControl(m) {
         movedAt = Date.now();
         if (phone()) showTree(false);
         beep('moved');
-      } else if (v.channel === mine) { if (S.settings.soundPresence !== false) beep('join'); sys(here(), tr`${c.nickname} a rejoint le canal`); }
-      else if (old === mine) { if (S.settings.soundPresence !== false) beep('leave'); sys(here(), tr`${c.nickname} a quitté le canal`); }
+      } else if (v.channel === mine) { beep('join'); sys(here(), tr`${c.nickname} a rejoint le canal`); }
+      else if (old === mine) { beep('leave'); sys(here(), tr`${c.nickname} a quitté le canal`); }
       if (S.wall.includes(v.id) && !mayWatch(v.channel)) unwatch(v.id);
       renderAll(); if (v.id === S.me) renderChat(); break;
     }
@@ -1043,7 +1066,7 @@ function onControl(m) {
       const c = S.clients.get(v.from);
       if (!c || !S.settings.pokes || blocks(c, 'pokes')) break;
       beep('poke'); lobby.poke(S.me);
-      if (v.voice && v.message && S.settings.pokeSpeech !== false && S.settings.sounds && !hushed()) setTimeout(() => speakPoke(v.message, v.voice), 900);
+      if (v.voice && v.message && S.settings.pokeSpeech !== false && S.settings.sounds && !hushed()) setTimeout(() => speakPoke(v.message, v.voice), { voice: 1600, sound: 900, off: 0 }[noticeWay('poke')]);
       const text = tr`${c.nickname} t'a poké` + (v.message ? ` : ${v.message}` : ' !');
       toast(text, { long: true, icon: 'poke' });
       sys(here(), text);
@@ -1835,7 +1858,7 @@ function pokeDialog(u) {
 const serverMenu = (ev) => openMenu(ev, serverItems);
 function serverItems(m) {
   m.item(tr('Copier le lien navigateur'), () => copy(GATEWAY ? location.href : location.origin, tr('Lien navigateur copié.')), { icon: 'link' });
-  m.item(tr('Revoir la visite'), startTour, { icon: 'info' });
+  if (!S.settings.sceneHidden) m.item(tr('Revoir la visite'), startTour, { icon: 'info' });
   m.sep();
   m.item(tr('Changer de pseudo…'), renameDialog, { icon: 'edit' });
   m.item(tr('Utiliser une clé de privilège…'), () => dialog(tr('Clé de privilège'), (card, ok) => {
@@ -2093,11 +2116,12 @@ function personRow(name, sub, friend, online, identity = '') {
 function renderPeople() {
   // Au téléphone, membres et infos montent du bas ; ailleurs, ils prennent la
   // place du tchat dans le panneau de droite.
-  if (!phone()) { S.sideScene = S.panel === 'scene'; S.sideInfo = S.panel === 'info' || S.sideScene; }
-  const shown = phone() ? S.peopleOver : S.panel === 'members' || S.sideInfo;
-  $('app').classList.toggle('no-panel', !S.panel);
+  const panel = panelNow();
+  if (!phone()) { S.sideScene = panel === 'scene'; S.sideInfo = panel === 'info' || S.sideScene; }
+  const shown = phone() ? S.peopleOver : panel === 'members' || S.sideInfo;
+  $('app').classList.toggle('no-panel', !panel);
   $('app').classList.toggle('no-people', !shown); $('app').classList.toggle('scene-open', !!S.sideScene && shown);
-  for (const [id, name] of PANELS) { const on = S.panel === name; $(id).classList.toggle('on', on); $(id).setAttribute('aria-pressed', on); }
+  for (const [id, name] of PANELS) { const on = panel === name; $(id).classList.toggle('on', on); $(id).setAttribute('aria-pressed', on); }
   $('people-tabs').hidden = $('people-list').hidden = S.sideInfo;
   $('info').hidden = !S.sideInfo;
   syncScrim();
@@ -2197,15 +2221,27 @@ function renderPeople() {
 }
 // Le panneau de droite : le tchat, les membres ou les infos du canal.
 const PANELS = [['btn-chat', 'chat'], ['btn-people', 'members'], ['btn-info', 'info']];
+// Scène masquée et rien d'autre à montrer : le tchat occupe le centre, et le
+// panneau montre les membres à sa place.
+const filling = () => !!S.settings.sceneHidden && !$('stage').classList.contains('band') && !$('app').classList.contains('gaming');
+const panelNow = () => {
+  // Une scène masquée n'a rien à régler.
+  const panel = S.panel === 'scene' && S.settings.sceneHidden ? 'chat' : S.panel;
+  return panel === 'chat' && !phone() && filling() ? 'members' : panel;
+};
 function openPanel(name, passing = false) {
+  // Le tchat est déjà là : le panneau reste comme il est.
+  if (name === 'chat' && !passing && !phone() && filling()) name = S.panel;
   S.panel = name;
   if (!passing) store.set('panel', name);
   renderPeople(); renderTabs();
-  if (name === 'chat') { if (following) followChat(); seeMessages(); }
+  if (!chatHidden()) { if (following) followChat(); seeMessages(); }
 }
 for (const [id, name] of PANELS) $(id).onclick = () => openPanel(name);
 $('btn-close').onclick = () => openPanel('');
 $('btn-panel').onclick = () => openPanel('chat');
+$('btn-side').onclick = () => openPanel(filling() ? 'members' : 'chat');
+$('btn-scene').onclick = () => setSceneHidden(false);
 // Dans une fenêtre étroite, le panneau passe par-dessus le lobby.
 const slim = () => innerWidth <= 1000 && !phone();
 $('stage').addEventListener('pointerdown', () => { if (slim() && S.panel) openPanel('', true); });
@@ -2224,7 +2260,7 @@ addEventListener('resize', () => {
 // deux, et le bouton « Plus » ouvre une feuille avec toutes les fonctions.
 const atHome = () => phone() && $('app').classList.contains('nav-open');
 // Personne n'a le tchat sous les yeux.
-const chatHidden = () => (phone() ? atHome() : S.panel !== 'chat' && !$('app').classList.contains('reading'));
+const chatHidden = () => (phone() ? atHome() : panelNow() !== 'chat' && !$('app').classList.contains('reading'));
 function showTree(on) { $('app').classList.toggle('channels', on && phone()); }
 $('btn-tree').onclick = () => showTree(true);
 $('btn-untree').onclick = () => showTree(false);
@@ -2333,6 +2369,7 @@ function moreSheet() {
     }
     row('people', tr('Membres et amis'), () => openPeople(waiting ? 'friends' : 'members'), waiting);
     row('info', tr('Infos du canal'), () => openPeople('info'));
+    if (S.settings.sceneHidden && playable()) row('gamepad', gameIn(myChannel()) ? tr('Voir la partie') : tr('Jouer à un jeu'), openGames);
     row('settings', tr('Réglages'), openSettings);
     m.sub(tr('Serveur'), serverItems, { icon: 'tune' });
     m.item(tr('Quitter le serveur'), confirmLeave, { cls: 'danger', icon: 'leave' });
@@ -2492,7 +2529,7 @@ function onChat(msg, live) {
   }
   // Un son seulement si on regarde ailleurs (ou pour un message privé).
   // Un canal lu sans y être reste silencieux.
-  if (!mine && (key[0] !== 'c' || key === here()) && (away || document.hidden || key[0] === 'd')) beep('message');
+  if (!mine && (key[0] !== 'c' || key === here()) && (away || document.hidden || key[0] === 'd')) beep(key[0] === 'd' ? 'private' : 'message');
   renderTabs();
 }
 
@@ -6274,7 +6311,7 @@ function layScreen() {
 // Sur une autre page, le partage attend dans sa bulle, et reprend sa place au
 // retour. Réduit par la personne elle-même, il y reste.
 let tucked = false;
-const awayFromStage = () => (!$('modal').hidden && !!$('modal').querySelector('.desk')) || ($('app').classList.contains('reading') && viewerPlace !== 'loose');
+const awayFromStage = () => (!$('modal').hidden && !!$('modal').querySelector('.desk')) || ($('app').classList.contains('reading') && !S.settings.sceneHidden && viewerPlace !== 'loose');
 function tuckViewer() {
   if (!S.watching) { tucked = false; return; }
   const away = awayFromStage();
@@ -6294,15 +6331,28 @@ $('btn-aside').onclick = () => { S.centred = false; openPanel('chat'); renderCen
 // Le centre : le lobby, ou le tchat d'un canal textuel.
 function renderCentre() {
   const c = S.channels.get(myChannel()), id = tabChannel(), n = [...S.clients.values()].filter((u) => u.channel === myChannel()).length;
-  const reading = !phone() && !!id && textOnly(id) && !!S.centred;
+  const bare = !!S.settings.sceneHidden, fill = filling(), reading = !phone() && (bare ? fill : !!id && textOnly(id) && !!S.centred);
   if (reading) setWhole(false);
   $('app').classList.toggle('reading', reading);
+  $('app').classList.toggle('tree-home', phone() && fill);
+  if (renderCentre.fill !== fill) { renderCentre.fill = fill; renderPeople(); if (reading && following) followChat(); }
+  setIcon($('btn-side'), fill ? 'people' : 'forum', 20);
+  $('btn-side').title = fill ? tr('Membres et amis') : tr('Ouvrir le tchat');
+  // Un partage proposé dans mon canal, quand la scène n'est pas là pour le dire.
+  const offer = $('share-offer'), waiting = fill && !phone() && c ? proposed([...S.clients.values()].filter((u) => u.channel === myChannel())) : [];
+  offer.hidden = !waiting.length;
+  offer.textContent = '';
+  if (waiting.length) {
+    const many = waiting.length > 1, b = el('button', '', many ? tr('Choisir un stream') : tr('Regarder')); b.type = 'button';
+    b.onclick = (ev) => { if (!many) return watch(waiting[0].id); ev.stopPropagation(); openMenu(ev, stationMenu); };
+    offer.append(icon('screen', 20), el('span', 'grow clip', many ? tr`${waiting.length} personnes partagent leur écran` : tr`${waiting[0].nickname} partage son écran`), b);
+  }
   $('btn-centre').hidden = !(id && textOnly(id)) || S.panel !== 'chat';
   $('btn-game').hidden = !playable();
   $('stage-name').textContent = c ? c.name : '';
   $('stage-topic').textContent = phone() ? S.serverName : (c && c.topic) || tr`${n} personne${n > 1 ? 's' : ''} en vocal`;
   const unread = [...S.unread.values()].reduce((a, b) => a + b, 0);
-  for (const b of [$('btn-chat'), $('btn-panel')]) { b.querySelector('.badge')?.remove(); if (unread && chatHidden()) b.append(el('b', 'badge', String(Math.min(unread, 99)))); }
+  for (const b of [$('btn-chat'), $('btn-panel'), $('btn-side')]) { b.querySelector('.badge')?.remove(); if (unread && chatHidden()) b.append(el('b', 'badge', String(Math.min(unread, 99)))); }
 }
 function dragViewer(handle, move) {
   handle.addEventListener('pointerdown', (e) => {
@@ -6686,6 +6736,7 @@ setIcon($('btn-tree'), 'volume', 22);
 setIcon($('btn-untree'), 'back', 22);
 setIcon($('btn-members'), 'people', 22);
 setIcon($('btn-invite'), 'personAdd', 22);
+setIcon($('btn-scene'), 'fire', 22);
 setIcon($('btn-info'), 'info', 20);
 setIcon($('btn-find'), 'search', 20);
 $('btn-find').onclick = openFinder;

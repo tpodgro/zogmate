@@ -9,9 +9,10 @@ Repère : celui de `flame.rs`. Les yeux sont en (138, 246) et (262, 246), la
 bouche vers y = 313, le haut du crâne à y = 128, le pied à y = 368.
 
 Un accessoire est une liste de couches, dans l'ordre où on les peint :
-[drapeaux, couleur, opacité, épaisseur, points]. Une épaisseur nulle remplit la
+[drapeaux, couleur, opacité, épaisseur, points, vie]. Une épaisseur nulle remplit la
 forme. Les points sont un départ puis des courbes de Bézier : x, y, puis
-six nombres par courbe. La couleur « F » est celle de la flamme.
+six nombres par courbe. La couleur « F » est celle de la flamme. La vie, facultative,
+fait bouger la couche : voir `vit`.
 
 Drapeaux : m, la couche a sa jumelle en miroir ; v, un verre (le Cyclope n'en
 porte qu'un, au milieu) ; b, derrière la flamme ; f, invisible de dos ; u, sous
@@ -19,8 +20,14 @@ le visage ; s, posé au pied, sans suivre le visage ; o, trait fermé ; k, dans 
 dos, donc devant la flamme quand on la voit de dos ; l, une lumière, que le lieu
 n'assombrit pas. Trois font vivre un objet : c, il scintille ; d, il flotte ; a,
 il bat comme une aile ; r, il monte et s'efface, comme une bulle ; t, il tourne
-sur lui-même ; q, il ne se voit que de dos ; h, il suit la main. Le générateur ajoute w aux poils
+sur lui-même ; e, il lance un éclat de temps en temps. Enfin : q, il ne se voit que de
+dos ; h, il suit la main ; n, une ombre, qui s'efface quand un cri soulève le chapeau ;
+j, au cou, il descend quand la bouche s'ouvre en grand ; p et y, des yeux dessinés sur
+des lunettes, qui suivent le regard et se ferment. Le générateur ajoute w aux poils
 d'une barbe : ils prennent la couleur choisie. Yeux et bouches ont les leurs.
+
+Les outils sont des images en 3D, rendues d'avance par `gen-outils.py` ; ici, seulement
+la main qui les tient et leurs gestes.
 
 Ne jamais changer l'ordre d'une liste : le numéro voyage entre les membres. Un
 nouvel accessoire se met à la fin.
@@ -150,6 +157,18 @@ def line(color, width, d, flags=""):
     return [flags, color, 1, width, d if isinstance(d, list) else path(d)]
 
 
+def vit(about, *layers, tourne=0, vite=1.8, phase=0, gonfle=0, spin=0, dx=0, dy=0):
+    """Donne une vie à des couches : autour de `about`, elles se balancent de `tourne`
+    degrés, gonflent, glissent, à la vitesse `vite` ; `spin` les fait tourner sans fin."""
+    vie = [*about, round(math.radians(tourne), 4), vite, round(phase, 2), gonfle, spin, dx, dy]
+    return [[*layer[:5], vie] for layer in layers]
+
+
+def eclat(x, y, r, flags="", color=WHITE):
+    """Un éclat, une fois de temps en temps."""
+    return fill(color, star(x, y, r, 0.24, points=4), "le" + flags)
+
+
 # --- Lunettes : le verre de gauche, son jumeau, puis le pont ----------------------------------
 
 def bridge(color, width=9, y=236):
@@ -169,20 +188,26 @@ LUNETTES = [
         fill(WHITE, oval(138, 246, 50), "mv", 0.2),
         line(GOLD, 9, oval(138, 246, 50), "mvo"),
         bridge(GOLD), arm(GOLD),
+        *vit((138, 246), fill(WHITE, "M 108 236 C 112 220 124 210 140 208 C 126 218 118 228 116 242 Z", "v", 0.7), fill(WHITE, "M 232 236 C 236 220 248 210 264 208 C 250 218 242 228 240 242 Z", "", 0.7), dx=5, vite=1.1),
+        eclat(172, 212, 22, "v"), eclat(298, 214, 22),
     ]),
     ("Noires", [
         arm(INK, 13, 222), line(INK, 13, "M 184 218 Q 200 212 216 218"),
         fill(INK, SUN, "mv"),
+        *vit((138, 246),
         fill(WHITE, "M 104 218 L 130 218 L 108 262 C 100 250 97 236 97 224 Z", "v", 0.26),
         fill(WHITE, "M 142 218 L 154 218 L 126 280 C 122 278 118 275 115 272 Z", "v", 0.16),
         fill(WHITE, "M 226 218 L 252 218 L 230 262 C 222 250 219 236 219 224 Z", "", 0.26),
-        fill(WHITE, "M 264 218 L 276 218 L 248 280 C 244 278 240 275 237 272 Z", "", 0.16),
+        fill(WHITE, "M 264 218 L 276 218 L 248 280 C 244 278 240 275 237 272 Z", "", 0.16), dx=7, vite=0.9),
+        eclat(178, 216, 24, "v"), eclat(224, 216, 20),
     ]),
     ("Aviateur", [
         arm(GOLD, 7, 226), line(GOLD, 7, "M 180 222 L 220 222"), line(GOLD, 7, "M 184 238 Q 200 230 216 238"),
         fill("#1f4a4a", PILOT, "mv"),
         fill("#5fa79b", "M 92 224 C 100 212 170 211 183 221 C 186 232 185 243 181 254 C 150 240 116 240 92 250 C 89 240 89 232 92 224 Z", "mv", 0.75),
         line(GOLD, 7, PILOT, "mvo"),
+        *vit((138, 246), fill(WHITE, "M 112 214 L 128 212 L 104 258 C 100 252 97 246 95 240 Z", "v", 0.5), fill(WHITE, "M 236 214 L 252 212 L 228 258 C 224 252 221 246 219 240 Z", "", 0.5), dx=8, vite=0.9),
+        eclat(178, 220, 24, "v"), eclat(302, 220, 20),
     ]),
     ("Carrées", [
         fill(WHITE, SQUARE, "mv", 0.2),
@@ -190,27 +215,29 @@ LUNETTES = [
         line(INK, 14, "M 190 232 L 210 232"), arm(INK, 14, 222),
         fill(CREAM, box(190, 220, 20, 26, 4)),
         line("#cfc8b8", 3, "M 194 229 L 206 227"), line("#cfc8b8", 3, "M 194 239 L 206 237"),
+        *vit((138, 246), fill(WHITE, "M 104 214 L 124 214 L 104 246 Z", "v", 0.6), fill(WHITE, "M 228 214 L 248 214 L 228 246 Z", "", 0.6), dx=6, vite=1),
+        eclat(180, 210, 20, "v"), eclat(304, 210, 20),
     ]),
     ("Cœurs", [
         arm("#b3203f", 9, 224), bridge("#b3203f", 10, 232),
-        fill("#b3203f", heart(138, 246, 62), "mv"),
-        fill("#ff4f73", heart(138, 245, 51), "mv"),
-        fill(WHITE, oval(112, 224, 13, 8, -35), "v", 0.6),
-        fill(WHITE, oval(236, 224, 13, 8, -35), "", 0.6),
+        *vit((138, 246), fill("#b3203f", heart(138, 246, 62), "mv"),
+             fill("#ff4f73", heart(138, 245, 51), "mv"), fill(WHITE, oval(112, 224, 13, 8, -35), "mv", 0.6), gonfle=0.05, vite=5),
+        eclat(176, 216, 20, "v"), eclat(300, 216, 20),
     ]),
     ("Étoiles", [
         arm("#c4801a", 9, 224), bridge("#c4801a", 10, 234),
-        fill("#c4801a", star(138, 250, 68, 0.56), "mv"),
-        fill("#ffd34f", star(138, 250, 55, 0.56), "mv"),
+        *vit((138, 250), fill("#c4801a", star(138, 250, 68, 0.56), "mv"), fill("#ffd34f", star(138, 250, 55, 0.56), "mv"), tourne=8, vite=2.2),
         fill(WHITE, oval(124, 232, 11, 7, -35), "v", 0.7),
         fill(WHITE, oval(248, 232, 11, 7, -35), "", 0.7),
+        eclat(170, 226, 22, "v"), eclat(296, 226, 22),
     ]),
     ("Pixel", [
         fill("#101114", "M 60 212 L 340 212 L 340 230 L 326 230 L 326 248 L 312 248 L 312 266 L 298 266 L 298 280 L 240 280 L 240 266 "
              "L 226 266 L 226 248 L 212 248 L 212 230 L 188 230 L 188 248 L 174 248 L 174 266 L 160 266 L 160 280 L 102 280 L 102 266 "
              "L 88 266 L 88 248 L 74 248 L 74 230 L 60 230 Z"),
-        *[fill(WHITE, f"M {x} {y} L {x+14} {y} L {x+14} {y+14} L {x} {y+14} Z")
-          for a in (102, 240) for x, y in ((a, 230), (a + 14, 244), (a + 28, 230), (a + 28, 258))],
+        *vit((200, 246), *[fill(WHITE, f"M {x} {y} L {x+14} {y} L {x+14} {y+14} L {x} {y+14} Z")
+          for a in (102, 240) for x, y in ((a, 230), (a + 14, 244), (a + 28, 230), (a + 28, 258))], dx=9, vite=1.3),
+        eclat(170, 222, 22), eclat(310, 222, 20),
     ]),
     ("3D", [
         arm(CREAM, 14, 222),
@@ -218,8 +245,9 @@ LUNETTES = [
              "C 186 268 176 292 164 292 L 88 292 C 80 292 75 288 74 280 L 67 212 C 66 204 70 200 78 200 Z"),
         fill("#e8374a", box(92, 214, 88, 62, 10)),
         fill("#23a6d8", box(220, 214, 88, 62, 10)),
-        fill(WHITE, "M 104 220 L 124 220 L 104 254 Z", "", 0.35),
-        fill(WHITE, "M 232 220 L 252 220 L 232 254 Z", "", 0.35),
+        *vit((138, 246), fill(WHITE, "M 104 220 L 124 220 L 104 254 Z", "", 0.35),
+        fill(WHITE, "M 232 220 L 252 220 L 232 254 Z", "", 0.35), dx=9, vite=1),
+        eclat(172, 220, 20), eclat(300, 220, 20),
     ]),
     ("Ski", [
         fill(INK, "M 58 224 C 62 214 70 210 78 210 L 78 272 C 68 272 60 264 57 254 Z", "m"),
@@ -229,23 +257,24 @@ LUNETTES = [
              "C 172 270 150 288 120 288 C 96 288 82 272 80 244 C 78 222 86 207 108 202 Z"),
         fill("#ffb45a", "M 108 202 C 152 193 248 193 292 202 C 306 205 314 212 317 222 C 270 210 130 210 83 222 C 86 212 94 205 108 202 Z"),
         fill("#c93a5a", "M 82 254 C 130 244 270 244 318 254 C 313 276 300 288 280 288 C 250 288 228 270 200 270 C 172 270 150 288 120 288 C 100 288 87 276 82 254 Z", "", 0.6),
-        fill(WHITE, "M 116 208 L 148 204 L 108 268 C 98 262 92 252 91 240 Z", "", 0.4),
-        fill(WHITE, "M 160 204 L 172 203 L 128 276 L 118 274 Z", "", 0.3),
+        *vit((200, 246), fill(WHITE, "M 116 208 L 148 204 L 108 268 C 98 262 92 252 91 240 Z", "", 0.4),
+        fill(WHITE, "M 160 204 L 172 203 L 128 276 L 118 274 Z", "", 0.3), dx=14, vite=0.8),
+        eclat(292, 206, 24), eclat(104, 278, 16),
     ]),
     ("Monocle", [
-        line("#c4963a", 4, "M 100 288 C 70 300 74 330 92 352"),
+        *vit((99, 288), line("#c4963a", 4, "M 99 288 C 86 304 92 328 110 340"), tourne=7, vite=2),
         fill(WHITE, oval(138, 246, 52), "v", 0.24),
         line(GOLD, 11, oval(138, 246, 52), "vo"),
         fill(WHITE, "M 112 214 L 128 208 L 106 262 C 98 250 98 230 112 214 Z", "v", 0.4),
-        fill(GOLD, oval(99, 286, 8)),
+        fill(GOLD, oval(99, 286, 8)), eclat(172, 208, 24, "v"),
     ]),
     ("Pirate", [
         line(INK, 10, "M 64 264 C 120 214 250 172 320 178"),
         fill(INK, "M 92 212 C 118 196 164 196 186 212 C 194 262 172 296 140 298 C 106 296 84 262 92 212 Z", "v"),
         line("#3a3d47", 5, "M 104 222 C 124 212 156 212 175 222", "v"),
-        fill(CREAM, oval(139, 246, 17, 15), "v"),
-        fill(CREAM, box(130, 254, 18, 14, 4), "v"),
-        fill(INK, oval(132, 247, 4.5, 5), "v"), fill(INK, oval(146, 247, 4.5, 5), "v"),
+        *vit((139, 252), fill(CREAM, oval(139, 246, 17, 15), "v"), fill(CREAM, box(130, 254, 18, 14, 4), "v"),
+             fill(INK, oval(132, 247, 4.5, 5), "v"), fill(INK, oval(146, 247, 4.5, 5), "v"), tourne=9, vite=2.4),
+        eclat(174, 214, 16, "v"),
     ]),
     ("Visière", [
         fill("#2b2e38", box(46, 214, 34, 62, 12), "m"),
@@ -276,41 +305,43 @@ LUNETTES = [
         fill("#ffd9e6", "M 88 216 C 116 212 150 214 176 224 C 182 244 168 276 142 278 C 112 280 92 256 90 232 Z", "mv", 0.9),
         fill("#5a2136", "M 88 216 C 116 212 150 214 176 224 C 178 234 176 244 172 252 C 146 236 116 230 91 240 Z", "mv", 0.55),
         *[fill("#ffe08a", oval(x, y, 4), "mv") for x, y in ((74, 200), (86, 204))],
+        eclat(82, 200, 24, "v"), eclat(318, 200, 24),
     ]),
     ("Hippie", [
         arm(GOLD, 7, 236), bridge(GOLD, 7, 240),
         fill("#ff8a3d", oval(138, 248, 46), "mv", 0.9), fill("#ffc65c", "M 94 238 C 100 212 122 202 140 202 C 160 203 178 216 182 238 C 154 226 122 226 94 238 Z", "mv", 0.9),
         fill(WHITE, oval(118, 228, 12, 7, -35), "v", 0.6), fill(WHITE, oval(242, 228, 12, 7, -35), "", 0.6),
-        line(GOLD, 7, oval(138, 248, 46), "mvo"),
+        line(GOLD, 7, oval(138, 248, 46), "mvo"), eclat(170, 214, 20, "v"), eclat(294, 214, 20),
     ]),
     ("Stores", [
         arm("#0f7f8f", 13, 222),
         fill("#12b5c9", box(84, 200, 106, 92, 22), "mv"), line("#12b5c9", 14, "M 186 222 L 214 222"),
-        *[fill(INK, box(96, y, 82, 9, 4), "mv") for y in (213, 230, 247, 264)], fill(WHITE, box(94, 204, 60, 5, 2.5), "mv", 0.5),
+        *[one for i, y in enumerate((213, 230, 247, 264)) for one in vit((138, y), fill(INK, box(96, y, 82, 9, 4), "mv"), dy=2.5, vite=2.4, phase=i * 0.8)], fill(WHITE, box(94, 204, 60, 5, 2.5), "mv", 0.5),
+        eclat(180, 208, 22, "v"), eclat(304, 208, 22),
     ]),
     ("Demi-lune", [
         arm("#8d97ab", 6, 252), line("#8d97ab", 6, "M 186 254 Q 200 244 214 254"),
         fill(WHITE, "M 92 252 L 184 252 C 184 280 164 298 138 298 C 112 298 92 280 92 252 Z", "mv", 0.22),
         line("#8d97ab", 7, "M 92 252 L 184 252 C 184 280 164 298 138 298 C 112 298 92 280 92 252 Z", "mvo"),
-        line(WHITE, 4, "M 108 264 L 122 264", "mv"),
+        *vit((138, 270), line(WHITE, 4, "M 108 264 L 122 264", "mv"), dx=8, vite=1.2), eclat(180, 256, 18, "v"), eclat(304, 256, 18),
     ]),
     ("Natation", [
         line("#e8374a", 14, "M 60 236 L 92 242", "m"), line("#e8374a", 9, "M 180 240 Q 200 232 220 240"),
         fill("#0d2f5e", oval(138, 246, 54, 44, 8), "mv"), fill("#2a8be0", oval(138, 246, 44, 34, 8), "mv"),
-        fill("#8fdcff", "M 98 236 C 108 216 150 212 172 226 C 150 226 118 232 100 250 Z", "mv", 0.85), fill(WHITE, oval(160, 264, 7, 5), "mv", 0.6),
+        fill("#8fdcff", "M 98 236 C 108 216 150 212 172 226 C 150 226 118 232 100 250 Z", "mv", 0.85), *vit((138, 246), fill(WHITE, oval(160, 264, 7, 5), "mv", 0.6), fill(WHITE, oval(146, 270, 3.5), "mv", 0.6), dy=5, dx=3, vite=1.6), eclat(172, 222, 20, "v"), eclat(296, 222, 20),
     ]),
     ("Steampunk", [
         line("#4a2a16", 18, "M 60 226 L 92 238", "m"), fill("#8a5a2a", box(184, 232, 32, 22, 5)),
         fill("#6d3f12", oval(138, 246, 58), "mv"), fill("#c98a3a", oval(138, 246, 51), "mv"), fill("#2a1a10", oval(138, 246, 41), "mv"), fill("#3f8f7a", oval(138, 246, 36), "mv"),
         fill("#a8f0d4", "M 108 236 C 114 218 134 210 152 214 C 134 222 122 236 116 254 C 110 250 107 244 108 236 Z", "mv", 0.8),
-        *[fill("#6d3f12", oval(138 + 46 * math.cos(a), 246 + 46 * math.sin(a), 4), "mv") for a in (math.radians(i * 60 + 30) for i in range(6))],
-        line("#f0c070", 4, "M 98 224 C 108 206 128 198 146 200", "mv"),
+        *vit((138, 246), *[fill("#6d3f12", oval(138 + 46 * math.cos(a), 246 + 46 * math.sin(a), 4), "mv") for a in (math.radians(i * 60 + 30) for i in range(6))], spin=0.7),
+        line("#f0c070", 4, "M 98 224 C 108 206 128 198 146 200", "mv"), eclat(176, 212, 20, "v"), eclat(300, 212, 20),
     ]),
     ("Loup", [
         line("#3a1050", 8, "M 62 226 L 84 230", "m"),
         fill("#5b1a80", "M 200 226 C 168 196 104 188 58 204 C 62 244 82 290 130 296 C 164 298 184 278 200 270 C 216 278 236 298 270 296 C 318 290 338 244 342 204 C 296 188 232 196 200 226 Z"),
         fill("#8a35b8", "M 200 226 C 168 196 104 188 58 204 C 60 214 62 224 66 234 C 104 210 162 214 200 244 C 238 214 296 210 334 234 C 338 224 340 214 342 204 C 296 188 232 196 200 226 Z"),
-        fill(WHITE, oval(138, 248, 34, 26), "m"), fill(INK, oval(140, 248, 15), "m"), fill(WHITE, oval(134, 242, 5), ""), fill(WHITE, oval(254, 242, 5), ""),
+        fill("#2a0b3a", oval(138, 248, 35, 27), "m"), fill(WHITE, oval(138, 248, 34, 26), "my"), fill(INK, oval(138, 248, 15), "mpy"), fill(WHITE, oval(133, 242, 5), "py"), fill(WHITE, oval(257, 242, 5), "py"),
         line(GOLD, 4, oval(138, 248, 37, 29), "mo"), fill(GOLD, star(200, 226, 13, 0.4), "c"), *[fill(GOLD, oval(x, y, 4), "m") for x, y in ((76, 212), (94, 206), (112, 203))],
     ]),
     ("Casque VR", [
@@ -321,14 +352,14 @@ LUNETTES = [
     ]),
     ("Marguerites", [
         arm("#3f7d4c", 9, 226), bridge("#3f7d4c", 9, 238),
-        *[fill(WHITE, move(oval(0, -42, 14, 22), i * 45, (0, 0), (138, 246)), "mv") for i in range(8)],
+        *vit((138, 246), *[fill(WHITE, move(oval(0, -42, 14, 22), i * 45, (0, 0), (138, 246)), "mv") for i in range(8)], spin=0.4),
         fill("#ffc02e", oval(138, 246, 31), "mv"), fill("#e08a12", "M 108 254 C 118 272 158 272 168 254 C 166 270 154 277 138 277 C 122 277 110 270 108 254 Z", "mv", 0.8), fill(WHITE, oval(128, 234, 8, 5, -35), "mv", 0.7),
     ]),
     ("Bandeau ninja", [
-        fill("#8f1622", "M 326 214 C 356 206 378 222 392 244 C 374 238 358 240 346 246 C 360 254 368 268 370 286 C 352 266 336 250 322 240 Z"),
+        *vit((324, 228), fill("#8f1622", "M 326 214 C 356 206 378 222 392 244 C 374 238 358 240 346 246 C 360 254 368 268 370 286 C 352 266 336 250 322 240 Z"), tourne=9, vite=3.2),
         fill("#23262f", "M 60 202 C 140 186 260 186 340 202 C 344 240 338 280 326 296 C 250 306 150 306 74 296 C 62 280 56 240 60 202 Z"),
         fill("#c62a3d", "M 60 202 C 140 186 260 186 340 202 L 341 218 C 260 203 140 203 59 218 Z"),
-        fill(WHITE, "M 96 238 C 122 222 160 232 178 256 C 158 274 112 272 96 238 Z", "m"), fill(INK, oval(142, 252, 13), "m"), fill(WHITE, oval(137, 247, 4), "m"),
+        fill(WHITE, "M 96 238 C 122 222 160 232 178 256 C 158 274 112 272 96 238 Z", "my"), fill(INK, oval(140, 252, 13), "mpy"), fill(WHITE, oval(135, 247, 4), "py"), fill(WHITE, oval(255, 247, 4), "py"),
     ]),
     ("Scanner", [
         fill("#2b2e38", box(46, 208, 36, 66, 12)), fill("#4b5060", box(52, 214, 14, 54, 6)), line("#2b2e38", 12, "M 76 222 L 104 210"),
@@ -344,7 +375,7 @@ LUNETTES = [
     ]),
     ("Éclipse", [
         line("#ffb52e", 6, "M 60 246 L 340 246", "l"),
-        *[fill("#ff7a1f" if i % 2 else "#ffd34f", move(path("M -9 -44 L 0 -74 L 9 -44 Z"), i * 30, (0, 0), (138, 246)), "mvlc") for i in range(12)],
+        *vit((138, 246), *[fill("#ff7a1f" if i % 2 else "#ffd34f", move(path("M -9 -44 L 0 -74 L 9 -44 Z"), i * 30, (0, 0), (138, 246)), "mvl") for i in range(12)], spin=0.5, gonfle=0.05, vite=2.6),
         fill("#ff9a2e", oval(138, 246, 52), "mvl"), fill("#fff2c2", oval(138, 246, 47), "mvl"), fill("#120a1c", oval(141, 247, 42), "mv"),
         fill("#5a2a80", "M 108 262 C 122 284 158 284 174 260 C 168 282 154 289 140 289 C 124 288 112 278 108 262 Z", "mv", 0.7),
         fill(WHITE, star(108, 214, 17, 0.25, points=4), "vlc"), fill(WHITE, star(232, 214, 17, 0.25, points=4), "lc"),
@@ -355,18 +386,23 @@ LUNETTES = [
 
 def devant(*layers):
     """Ce qui est posé sur le devant : de dos, le corps le cache."""
-    return [[f + "f", c, a, w, d] for f, c, a, w, d in layers]
+    return [[f + "f", *reste] for f, *reste in layers]
 
 
 def depasse(*layers):
     """Sur le devant, mais plus haut que le corps : de dos, on le voit dépasser."""
-    return devant(*layers) + [[f + "bq", c, a, w, d] for f, c, a, w, d in layers]
+    return devant(*layers) + [[f + "bq", *reste] for f, *reste in layers]
 
 
 def ombre(y):
     """L'ombre que le bord d'un chapeau pose sur le front."""
-    return fill("#1a0a10", f"M 74 {y-22} C 140 {y-8} 260 {y-8} 326 {y-22} C 318 {y+4} 262 {y+13} 200 {y+13} C 138 {y+13} 82 {y+4} 74 {y-22} Z", "f", 0.26)
+    return fill("#1a0a10", f"M 88 {y-20} C 146 {y-8} 254 {y-8} 312 {y-20} C 304 {y+3} 256 {y+12} 200 {y+12} C 144 {y+12} 96 {y+3} 88 {y-20} Z", "fn", 0.26)
 
+
+# Le bocal du cosmonaute, du sommet jusqu'au col.
+BOCAL = "M 200 30 C 306 30 370 112 370 212 C 370 282 346 326 314 352 L 86 352 C 54 326 30 282 30 212 C 30 112 94 30 200 30 Z"
+# Une note de musique.
+NOTE = "M 6 -2 L 6 -28 L 20 -21 L 20 -14 L 10 -18 L 10 2 C 9 11 -8 13 -9 5 C -9 -2 2 -5 6 -2 Z"
 
 TETE = [
     ("Casquette", [
@@ -377,15 +413,15 @@ TETE = [
         line("#2f4690", 4, "M 142 167 C 142 116 160 70 204 47"), line("#2f4690", 4, "M 280 168 C 280 112 256 66 206 47"),
         fill("#2f4690", oval(204, 47, 15, 8)),
         fill(CREAM, oval(212, 112, 29), "f"),
-        fill(ORANGE, "M 212 135 C 193 135 191 117 201 105 C 204 112 207 112 208 105 C 208 98 213 92 219 88 C 218 100 233 105 233 119 C 233 128 224 135 212 135 Z", "f"),
-        fill("#1c2a5c", "M 142 184 C 220 160 332 164 392 198 C 404 206 398 220 382 217 C 306 200 220 202 154 212 C 134 210 128 192 142 184 Z", "f"),
+        *vit((212, 134), fill(ORANGE, "M 212 135 C 193 135 191 117 201 105 C 204 112 207 112 208 105 C 208 98 213 92 219 88 C 218 100 233 105 233 119 C 233 128 224 135 212 135 Z", "f"), tourne=5, gonfle=0.09, vite=4),
+        *vit((160, 190), fill("#1c2a5c", "M 142 184 C 220 160 332 164 392 198 C 404 206 398 220 382 217 C 306 200 220 202 154 212 C 134 210 128 192 142 184 Z", "f"),
         fill("#4a68c8", "M 142 176 C 220 152 332 158 392 193 C 402 200 396 210 382 207 C 306 190 220 192 154 202 C 134 200 128 184 142 176 Z", "f"),
-        line("#7d97e8", 4, "M 152 182 C 226 164 318 168 376 194", "f"),
+        line("#7d97e8", 4, "M 152 182 C 226 164 318 168 376 194", "f"), tourne=1.6, vite=2),
     ]),
     ("Bonnet", [
         ombre(198),
-        fill("#ddd6c8", oval(200, 36, 33)), fill(CREAM, oval(194, 31, 28)),
-        *[line("#ddd6c8", 4, d) for d in ("M 178 24 L 188 34", "M 200 14 L 200 28", "M 214 30 L 204 40")],
+        *vit((200, 60), fill("#ddd6c8", oval(200, 36, 33)), fill(CREAM, oval(194, 31, 28)),
+        *[line("#ddd6c8", 4, d) for d in ("M 178 24 L 188 34", "M 200 14 L 200 28", "M 214 30 L 204 40")], tourne=13, vite=2.6),
         fill("#2f8a78", "M 74 168 C 66 92 130 54 200 54 C 270 54 334 92 326 168 Z"),
         fill("#43a591", "M 74 168 C 66 92 130 54 200 54 C 158 74 134 112 132 160 Z"),
         fill(CREAM, "M 71 134 C 140 112 260 112 329 134 L 328 152 C 258 130 142 130 72 152 Z"),
@@ -403,6 +439,7 @@ TETE = [
         fill("#8f1538", oval(200, 134, 19, 22), "f"), fill("#e0365a", oval(200, 132, 16, 19), "f"), fill(WHITE, oval(194, 125, 5, 7), "cf", 0.8),
         fill("#2f6fc0", oval(136, 150, 11, 12)), fill("#2f6fc0", oval(264, 150, 11, 12)), *[fill("#9ccbff", oval(x, 146, 4)) for x in (133, 261)],
         *[fill("#e0365a", oval(x, y, 5)) for x, y in ((106, 180), (168, 188), (232, 188), (294, 180))],
+        eclat(200, 38, 26), eclat(66, 76, 20), eclat(334, 76, 20), eclat(268, 146, 14, "f"),
     ]),
     ("Gibus", [
         ombre(196),
@@ -413,6 +450,8 @@ TETE = [
         fill("#1b1c22", "M 46 172 C 46 156 80 154 112 160 C 166 172 234 172 288 160 C 320 154 354 156 354 172 C 350 194 268 204 200 204 C 132 204 50 194 46 172 Z"),
         fill("#363945", "M 46 170 C 46 154 80 152 112 158 C 166 170 234 170 288 158 C 320 152 354 154 354 170 C 340 186 262 193 200 193 C 138 193 60 186 46 170 Z"),
         line("#5a5f70", 4, "M 62 172 C 120 190 280 190 338 172"),
+        *vit((286, 140), fill("#1f8a78", "M 278 150 C 282 110 300 74 330 58 C 332 92 318 128 292 152 Z", "f"), fill("#5fd0c5", "M 284 146 C 290 112 306 84 326 68 C 312 98 302 124 290 148 Z", "f"), tourne=7, vite=2.2),
+        eclat(132, 40, 22), eclat(262, 128, 14, "f"),
     ]),
     ("Fête", [
         ombre(196),
@@ -421,23 +460,24 @@ TETE = [
         *[fill(CREAM, oval(x, y, 9)) for x, y in ((130, 168), (177, 172), (224, 172), (271, 168), (201, 121))], fill("#5fd0c5", oval(160, 121, 8)), fill("#5fd0c5", oval(242, 121, 8)),
         fill("#2c1860", "M 210 8 L 304 184 C 284 190 262 194 240 196 L 203 2 C 206 3 208 5 210 8 Z", "", 0.22), fill(WHITE, "M 192 8 L 96 184 C 108 187 118 190 130 191 L 197 4 C 195 5 193 6 192 8 Z", "", 0.2),
         *[fill("#ffe9a8" if i % 2 else "#ffb52e", oval(104 + i * 16, 187 + 9 * math.sin(math.pi * i / 12), 10)) for i in range(13)],
-        *[fill(c, move(path("M -5 0 C -9 -14 -5 -26 0 -34 C 5 -26 9 -14 5 0 Z"), a, (0, 0), (201, 10)), "d") for c, a in (("#ff6f91", -80), ("#ffd34f", -48), ("#5fd0c5", -16), ("#ff6f91", 16), ("#ffd34f", 48), ("#5fd0c5", 80))],
+        *vit((201, 10), *[fill(c, move(path("M -5 0 C -9 -14 -5 -26 0 -34 C 5 -26 9 -14 5 0 Z"), a, (0, 0), (201, 10))) for c, a in (("#ff6f91", -80), ("#ffd34f", -48), ("#5fd0c5", -16), ("#ff6f91", 16), ("#ffd34f", 48), ("#5fd0c5", 80))], tourne=16, gonfle=0.12, vite=3),
         fill(CREAM, oval(201, 10, 12)),
     ]),
-    ("Cornes", [
+    ("Cornes", vit((108, 180),
         fill("#8f1f2c", "M 78 202 C 48 158 38 104 62 48 C 64 42 72 42 74 49 C 82 96 110 128 152 142 Z", "mb"),
         fill("#c93546", "M 78 202 C 48 158 38 104 64 48 C 62 104 78 146 112 176 Z", "mb"),
         line("#6f1420", 5, "M 58 130 C 72 130 84 124 94 114", "mb"),
-        line("#6f1420", 5, "M 52 96 C 62 98 72 94 80 86", "mb"),
+        line("#6f1420", 5, "M 52 96 C 62 98 72 94 80 86", "mb"), tourne=3, vite=1.7) + [
+        fill("#ff7a34", "M 63 66 C 48 50 54 34 64 20 C 72 34 82 48 63 66 Z", "mblc"),
     ]),
-    ("Oreilles", [
+    ("Oreilles", vit((116, 176),
         fill("F", "M 62 208 C 54 160 56 112 66 66 C 68 56 78 54 86 61 C 118 88 146 114 168 142 Z", "mb"),
-        fill(PINK, "M 78 172 C 72 146 73 116 79 90 C 102 108 122 126 138 144 Z", "mbf"),
-    ]),
+        fill(PINK, "M 78 172 C 72 146 73 116 79 90 C 102 108 122 126 138 144 Z", "mbf"), tourne=5, vite=2.4)),
     ("Auréole", [
-        line("#d99a2b", 13, "M 112 44 C 112 14 288 14 288 44", "b"),
-        line("#ffd96b", 15, "M 112 44 C 112 74 288 74 288 44"),
-        line("#fff2c2", 5, "M 124 52 C 144 66 200 68 236 63"),
+        line("#d99a2b", 13, "M 112 44 C 112 14 288 14 288 44", "bd"),
+        line("#ffd96b", 15, "M 112 44 C 112 74 288 74 288 44", "ld"),
+        *vit((200, 60), line("#fff2c2", 5, "M 134 56 C 154 66 190 68 216 66", "ld"), dx=22, vite=1.2),
+        eclat(120, 40, 22, "d"), eclat(274, 58, 24, "d"),
     ]),
     ("Casque", [
         line("#4a4f60", 20, "M 60 240 C 36 74 364 74 340 240"),
@@ -445,7 +485,8 @@ TETE = [
         fill("#4a4f60", box(40, 194, 44, 98, 20), "m"),
         fill("#2b2e38", box(68, 200, 18, 86, 9), "m"),
         fill(ORANGE, box(34, 206, 24, 74, 12), "m"),
-        fill("#ff8a5f", box(38, 216, 7, 40, 3.5), "m"),
+        *vit((42, 243), fill("#ffd0a8", box(38, 218, 8, 50, 4), "ml"), gonfle=0.3, vite=6),
+        *[fill(c, move(path(NOTE), a, (0, 0), (x, y), 1.1), "lr") for c, a, x, y in (("#ffb52e", -10, 22, 170), ("#8fe3ff", 12, 372, 160), ("#ff8fc7", 6, 336, 96))],
     ]),
     ("Sorcière", [
         ombre(200),
@@ -457,12 +498,13 @@ TETE = [
         fill("#5b4390", "M 28 175 C 34 157 74 157 104 163 C 166 177 234 177 296 163 C 326 157 366 157 372 175 C 354 192 266 201 200 201 C 134 201 46 192 28 175 Z"),
         line("#8468c2", 4, "M 48 177 C 108 196 292 196 352 177"),
         line(GOLD, 9, box(178, 148, 44, 34, 6), "of"), fill("#ffe9a8", star(272, 60, 13, 0.4), "lc"), fill("#ffe9a8", star(140, 128, 9, 0.4), "lc"),
+        eclat(216, 152, 16, "f"),
     ]),
     ("Chef", [
         ombre(196),
-        fill("#d9d2c4", oval(108, 88, 54, 50)), fill("#d9d2c4", oval(292, 88, 54, 50)), fill("#e6dfd2", oval(200, 54, 74, 56)),
-        fill("#fffaf0", oval(104, 82, 50, 44)), fill("#fffaf0", oval(284, 80, 50, 44)), fill("#fffaf0", oval(194, 48, 70, 50)),
-        fill("#fffaf0", "M 84 104 L 316 104 L 312 150 L 88 150 Z"),
+        *vit((120, 130), fill("#d9d2c4", oval(108, 88, 54, 50)), gonfle=0.05, vite=2), *vit((280, 130), fill("#d9d2c4", oval(292, 88, 54, 50)), gonfle=0.05, vite=2, phase=1), *vit((200, 120), fill("#e6dfd2", oval(200, 54, 74, 56)), gonfle=0.05, vite=2, phase=2),
+        *vit((120, 130), fill("#fffaf0", oval(104, 82, 50, 44)), gonfle=0.05, vite=2), *vit((280, 130), fill("#fffaf0", oval(284, 80, 50, 44)), gonfle=0.05, vite=2, phase=1), *vit((200, 120), fill("#fffaf0", oval(194, 48, 70, 50)), gonfle=0.05, vite=2, phase=2),
+        fill("#fffaf0", "M 96 84 L 304 84 L 312 150 L 88 150 Z"),
         line("#d0c8b8", 5, "M 142 92 C 146 106 148 118 148 132"), line("#d0c8b8", 5, "M 200 84 L 200 134"), line("#d0c8b8", 5, "M 258 92 C 254 106 252 118 252 132"),
         fill("#e6dfd2", "M 78 134 C 150 152 250 152 322 134 L 318 186 C 250 202 150 202 82 186 Z"), fill(CREAM, "M 78 134 C 150 152 250 152 322 134 L 319 176 C 250 192 150 192 81 176 Z"),
         line("#cfc6b4", 4, "M 80 146 C 150 164 250 164 320 146"),
@@ -474,21 +516,21 @@ TETE = [
         line("#93202a", 6, "M 310 136 C 298 112 280 98 256 90"), line("#93202a", 5, "M 250 128 C 240 112 226 104 210 102"),
         fill("#ddd6c8", "M 66 176 C 60 152 76 146 92 146 C 160 132 240 132 308 146 C 324 146 340 152 334 176 C 332 200 318 206 304 202 C 240 190 160 190 96 202 C 82 206 68 200 66 176 Z"),
         *[fill("#fffaf0", oval(x, 168 + abs(x - 200) * 0.06, 25, 21)) for x in (92, 128, 164, 200, 236, 272, 308)],
-        fill("#ddd6c8", oval(358, 168, 27)), fill("#fffaf0", oval(354, 163, 23)),
+        *vit((346, 136), fill("#ddd6c8", oval(358, 168, 27)), fill("#fffaf0", oval(354, 163, 23)), tourne=16, vite=2.4),
     ]),
     ("Fleurs", [
         line("#3f7d4c", 9, "M 82 186 C 116 140 284 140 318 186"),
         fill("#5da36a", oval(116, 150, 17, 8, -50)), fill("#5da36a", oval(284, 150, 17, 8, 50)),
         fill("#5da36a", oval(178, 134, 15, 8, 20)), fill("#5da36a", oval(222, 134, 15, 8, -20)),
-        *flower(90, 178, 24, "#ff8fae", turn=10), *flower(310, 178, 24, "#8fb4ff", turn=30),
-        *flower(143, 151, 28, CREAM, turn=0), *flower(257, 151, 28, "#ffc85c", "#b5542a", turn=20),
-        *flower(200, 142, 33, "#ff6f61", turn=-18),
+        *vit((90, 178), *flower(90, 178, 24, "#ff8fae", turn=10), tourne=12, gonfle=0.05, vite=1.8, phase=1.5), *vit((310, 178), *flower(310, 178, 24, "#8fb4ff", turn=30), tourne=12, gonfle=0.05, vite=1.8, phase=5.2),
+        *vit((143, 151), *flower(143, 151, 28, CREAM, turn=0), tourne=12, gonfle=0.05, vite=1.8, phase=2.4), *vit((257, 151), *flower(257, 151, 28, "#ffc85c", "#b5542a", turn=20), tourne=12, gonfle=0.05, vite=1.8, phase=4.3),
+        *vit((200, 142), *flower(200, 142, 33, "#ff6f61", turn=-18), tourne=12, gonfle=0.05, vite=1.8, phase=3.3),
     ]),
     ("Nœud", [
-        fill("#c43f6b", "M 268 150 C 244 112 206 108 196 122 C 188 142 198 178 212 184 C 232 186 256 172 268 150 Z"),
+        *vit((268, 150), fill("#c43f6b", "M 268 150 C 244 112 206 108 196 122 C 188 142 198 178 212 184 C 232 186 256 172 268 150 Z"),
         fill("#c43f6b", "M 268 150 C 292 112 330 108 340 122 C 348 142 338 178 324 184 C 304 186 280 172 268 150 Z"),
         fill("#ea6b94", "M 262 146 C 244 122 214 116 206 126 C 200 140 206 164 216 172 C 232 172 252 162 262 146 Z"),
-        fill("#ea6b94", "M 274 146 C 292 122 322 116 330 126 C 336 140 330 164 320 172 C 304 172 284 162 274 146 Z"),
+        fill("#ea6b94", "M 274 146 C 292 122 322 116 330 126 C 336 140 330 164 320 172 C 304 172 284 162 274 146 Z"), tourne=4, gonfle=0.06, vite=3),
         fill("#a32e56", box(252, 130, 32, 40, 13)), fill("#d9557f", box(257, 134, 17, 26, 8)),
     ]),
     ("Cow-boy", [
@@ -500,7 +542,7 @@ TETE = [
         fill("#6d4425", "M 14 134 C 36 148 70 160 104 166 C 166 178 234 178 296 166 C 330 160 364 148 386 134 C 396 130 402 142 396 152 C 370 196 274 212 200 212 C 126 212 30 196 4 152 C -2 142 4 130 14 134 Z"),
         fill("#a06d3f", "M 14 130 C 36 144 70 157 104 163 C 166 175 234 175 296 163 C 330 157 364 144 386 130 C 396 126 400 134 396 142 C 364 186 274 200 200 200 C 126 200 36 186 4 142 C 0 134 4 126 14 130 Z"),
         line("#c08f5e", 4, "M 24 146 C 74 192 326 192 376 146"),
-        fill("#b98a1e", star(200, 162, 24, 0.5), "f"), fill("#ffe08a", star(200, 161, 17, 0.5), "f"),
+        *vit((200, 162), fill("#b98a1e", star(200, 162, 24, 0.5), "f"), fill("#ffe08a", star(200, 161, 17, 0.5), "f"), tourne=12, vite=2), eclat(212, 150, 20, "f"),
     ]),
     ("Viking", [
         ombre(198),
@@ -514,19 +556,27 @@ TETE = [
         fill("#5e3620", "M 68 162 C 146 140 254 140 332 162 L 330 196 C 254 174 146 174 70 196 Z"), fill("#9a6238", "M 68 162 C 146 140 254 140 332 162 L 331 172 C 254 150 146 150 69 172 Z"),
         *[fill(GOLD, oval(x, 168 + abs(x - 200) ** 2 * 0.00115, 7)) for x in (92, 128, 164, 236, 272, 308)],
         fill("#646b7d", "M 186 160 L 214 160 L 211 214 C 208 222 192 222 189 214 Z", "f"), fill("#b9c1d0", "M 186 160 L 198 160 L 198 220 C 194 220 190 218 189 214 Z", "f"), fill(GOLD, oval(200, 168, 8)),
+        eclat(24, 34, 20), eclat(376, 34, 20), eclat(152, 76, 22), eclat(200, 208, 14, "f"),
     ]),
+    # Un bocal posé au sol, autour de toute la flamme : il ne saute pas avec elle.
     ("Astronaute", [
-        fill("#d5d9e4", box(30, 206, 38, 76, 16), "m"), fill(ORANGE, box(36, 226, 14, 36, 7), "m"),
-        fill("#9fd8ff", "M 200 40 C 306 40 352 122 350 214 C 348 306 290 352 200 352 C 110 352 52 306 50 214 C 48 122 94 40 200 40 Z", "", 0.17),
-        line(CREAM, 15, "M 200 40 C 306 40 352 122 350 214 C 348 306 290 352 200 352 C 110 352 52 306 50 214 C 48 122 94 40 200 40 Z", "o"),
-        line("#b9bfce", 5, "M 60 214 C 62 306 116 342 200 342 C 284 342 338 306 340 214"),
-        fill(WHITE, "M 92 118 C 108 84 136 66 164 60 C 134 86 114 118 104 158 C 92 154 86 134 92 118 Z", "f", 0.5),
-        fill(WHITE, oval(98, 184, 7, 12, 10), "f", 0.45),
-        line("#d5d9e4", 6, "M 292 66 L 316 24"), fill(ORANGE, oval(318, 20, 11), "lc"),
+        fill("#6b7488", "M 74 350 C 120 326 280 326 326 350 L 326 366 L 74 366 Z", "bs"), fill("#2f3646", "M 88 352 C 130 334 270 334 312 352 L 312 366 L 88 366 Z", "bs"),
+        fill("#bfe6ff", BOCAL, "bsl", 0.14),
+        *vit((302, 72), line("#8d97ab", 7, "M 302 72 L 330 20", "s"), fill("#8f2a12", oval(332, 16, 15), "s"), fill(ORANGE, oval(332, 16, 12), "sl"), fill("#ffd0b8", oval(328, 12, 4), "slc"), tourne=9, vite=2.6),
+        fill("#9fd8ff", BOCAL, "s", 0.13),
+        fill("#eaf7ff", "M 300 330 C 344 296 360 252 356 204 C 372 262 352 316 312 346 Z", "sl", 0.3),
+        line("#8fa3bd", 11, BOCAL, "so"), line("#e8f3fb", 6, BOCAL, "so"),
+        *vit((200, 200), fill(WHITE, "M 66 150 C 82 102 114 70 152 56 C 120 88 98 124 88 172 C 74 174 62 166 66 150 Z", "sfl", 0.55), fill(WHITE, oval(74, 204, 8, 14, 6), "sfl", 0.5), tourne=4, vite=1.1),
+        *vit((200, 200), fill(WHITE, "M 176 48 C 190 46 204 46 218 48 C 192 74 172 106 162 140 C 154 140 148 138 144 134 C 150 100 162 70 176 48 Z", "sfl", 0.16), tourne=16, vite=0.8),
+        fill("#8d97ab", box(8, 184, 42, 88, 18), "ms"), fill("#eef1f7", box(11, 184, 34, 82, 16), "ms"), fill("#c23c1a", box(18, 204, 18, 44, 9), "ms"), *vit((26, 226), fill("#ff9a6a", box(21, 208, 11, 34, 5.5), "msl"), gonfle=0.1, vite=3),
+        fill("#7c859a", "M 72 348 C 122 372 278 372 328 348 L 336 374 C 282 402 118 402 64 374 Z", "s"), fill("#e4e9f3", "M 72 344 C 122 368 278 368 328 344 L 334 364 C 280 391 120 391 66 364 Z", "s"),
+        fill(WHITE, "M 72 344 C 122 368 278 368 328 344 L 329 350 C 279 374 121 374 71 350 Z", "s"), line(ORANGE, 5, "M 68 361 C 120 386 280 386 332 361", "s"),
+        *[one for i, (x, y) in enumerate(((112, 365), (156, 372), (244, 372), (288, 365))) for one in [fill("#5b6276", oval(x, y, 7.5), "s"), *vit((x, y), fill("#7dffb0" if i % 2 else "#8fe3ff", oval(x, y, 5), "sl"), gonfle=0.25, vite=3.4, phase=i * 1.6)]],
+        eclat(300, 92, 28, "sf"), eclat(104, 300, 18, "sf"),
     ]),
     ("Licorne", [
-        fill("#ff8fc7", "M 96 190 C 60 150 74 104 118 98 C 100 122 112 146 134 156 Z"), fill("#9f8bff", "M 128 164 C 90 128 104 78 152 74 C 136 100 146 124 168 138 Z"),
-        fill("#8fe3ff", "M 304 190 C 340 150 326 104 282 98 C 300 122 288 146 266 156 Z"), fill("#ffd98a", "M 272 164 C 310 128 296 78 248 74 C 264 100 254 124 232 138 Z"),
+        *vit((124, 172), fill("#ff8fc7", "M 96 190 C 60 150 74 104 118 98 C 100 122 112 146 134 156 Z"), tourne=8, vite=2), *vit((150, 152), fill("#9f8bff", "M 128 164 C 90 128 104 78 152 74 C 136 100 146 124 168 138 Z"), tourne=8, vite=2, phase=0.8),
+        *vit((276, 172), fill("#8fe3ff", "M 304 190 C 340 150 326 104 282 98 C 300 122 288 146 266 156 Z"), tourne=8, vite=2, phase=1.6), *vit((250, 152), fill("#ffd98a", "M 272 164 C 310 128 296 78 248 74 C 264 100 254 124 232 138 Z"), tourne=8, vite=2, phase=2.4),
         *depasse(fill("#f7d774", "M 170 166 L 196 -8 C 198 -16 204 -16 206 -8 L 230 166 C 212 174 188 174 170 166 Z", "l"),
         fill("#fff3bf", "M 170 166 L 196 -8 C 198 -14 201 -15 202 -12 L 192 171 C 184 170 176 169 170 166 Z", "l"),
         *[line("#d79a2b", 5, f"M {201-w} {y+9} Q 200 {y+10} {200+w} {y-7}") for y, w in ((140, 25), (106, 20), (72, 15), (40, 10), (12, 6))]),
@@ -540,6 +590,7 @@ TETE = [
         fill("#8c1524", "M 52 182 C 132 142 268 142 348 182 L 340 206 C 262 172 138 172 60 206 Z"), fill("#c62a3d", "M 52 182 C 132 142 268 142 348 182 L 345 191 C 264 154 136 154 55 191 Z"),
         *depasse(fill("#b47a18", "M 190 146 C 122 128 80 74 76 -10 C 108 54 146 90 194 108 Z", "m"), fill("#ffd15c", "M 190 138 C 130 120 92 76 80 10 C 112 64 148 96 194 110 Z", "m")),
         fill("#b47a18", oval(200, 126, 32), "f"), fill("#ffd15c", oval(200, 125, 27), "f"), fill("#c62a3d", oval(200, 125, 15), "cf"), fill("#ff8a8a", oval(195, 120, 4), "f", 0.8),
+        eclat(82, 4, 20), eclat(318, 4, 20), eclat(150, 74, 18),
     ]),
     ("Glacier", [
         fill("#3f86c9", "M 112 126 L 100 60 L 140 106 L 166 34 L 200 98 L 234 34 L 260 106 L 300 60 L 288 126 Z", "b"),
@@ -550,8 +601,8 @@ TETE = [
         fill(WHITE, star(104, 34, 14, 0.3, points=4), "lcd"), fill(WHITE, star(300, 28, 17, 0.3, points=4), "lcd"), fill(WHITE, star(246, -8, 10, 0.3, points=4), "lcd"),
     ]),
     ("Soleil", [
-        *[fill("#ff8a1f" if i % 2 else "#ffd34f", move(path("M -13 0 C -10 -34 -2 -50 0 -64 C 2 -50 10 -34 13 0 Z" if i % 2 else "M -16 0 C -14 -44 -3 -70 0 -88 C 3 -70 14 -44 16 0 Z"),
-               -78 + i * 19.5, (0, 0), (200 + 132 * math.sin(math.radians(-78 + i * 19.5)), 186 - 132 * math.cos(math.radians(-78 + i * 19.5)))), "blc" if i % 2 else "bl") for i in range(9)],
+        *[one for i in range(9) for one in vit((200, 186), fill("#ff8a1f" if i % 2 else "#ffd34f", move(path("M -13 0 C -10 -34 -2 -50 0 -64 C 2 -50 10 -34 13 0 Z" if i % 2 else "M -16 0 C -14 -44 -3 -66 0 -81 C 3 -66 14 -44 16 0 Z"),
+               -78 + i * 19.5, (0, 0), (200 + 132 * math.sin(math.radians(-78 + i * 19.5)), 186 - 132 * math.cos(math.radians(-78 + i * 19.5)))), "bl"), gonfle=0.03, tourne=2, vite=2.4, phase=(i % 2) * 3.1)],
         line("#ffb52e", 15, "M 66 196 C 58 20 342 20 334 196", "bl"), line("#fff2c2", 5, "M 66 196 C 58 20 342 20 334 196", "bl"),
         fill("#c4801a", "M 104 182 L 98 130 L 142 152 L 200 100 L 258 152 L 302 130 L 296 182 C 240 194 160 194 104 182 Z"),
         fill("#ffd34f", "M 112 174 L 108 144 L 146 164 L 200 114 L 254 164 L 292 144 L 288 174 C 240 185 160 185 112 174 Z", "l"),
@@ -571,7 +622,7 @@ TETE = [
         ombre(186),
         fill("#7c1220", "M 82 176 C 40 168 34 112 92 82 C 160 46 286 52 334 96 C 364 126 344 166 312 176 C 240 160 156 160 82 176 Z"),
         fill("#c62a3d", "M 82 170 C 44 158 42 112 96 84 C 160 52 272 54 322 92 C 260 78 160 92 118 164 Z"),
-        line("#7c1220", 10, "M 208 62 C 206 50 210 42 218 34"),
+        *vit((208, 62), line("#7c1220", 10, "M 208 62 C 206 50 210 42 218 34"), tourne=20, vite=3),
         fill("#5a0c16", "M 80 168 C 156 148 244 148 316 168 L 314 186 C 244 168 156 168 82 186 Z"),
     ]),
     ("Canotier", [
@@ -581,6 +632,7 @@ TETE = [
         fill("#24407e", "M 110 126 C 160 140 240 140 290 126 L 294 164 C 240 178 160 178 106 164 Z"), fill("#3f66b8", "M 110 126 C 160 140 240 140 290 126 L 291 138 C 240 152 160 152 109 138 Z"),
         fill("#c4933c", "M 40 174 C 44 158 80 156 108 160 C 166 172 234 172 292 160 C 320 156 356 158 360 174 C 350 198 266 206 200 206 C 134 206 50 198 40 174 Z"),
         fill("#f2d083", "M 40 171 C 44 155 80 153 108 158 C 166 170 234 170 292 158 C 320 153 356 155 360 171 C 344 188 262 195 200 195 C 138 195 56 188 40 171 Z"), line("#d9ab52", 4, "M 58 174 C 118 190 282 190 342 174"),
+        *vit((288, 150), fill("#24407e", "M 280 140 L 296 144 L 344 200 L 326 202 L 318 214 Z"), fill("#3f66b8", "M 282 134 L 298 136 L 362 176 L 348 184 L 346 196 Z"), tourne=8, vite=2.4),
     ]),
     ("Sombrero", [
         ombre(204),
@@ -588,7 +640,7 @@ TETE = [
         *[line(c, 9, f"M {a} {y} C {a + 26} {y + 10} {374 - a} {y + 10} {400 - a} {y}") for a, y, c in ((130, 142, "#c62a3d"), (133, 126, "#1f8a78"), (137, 110, "#c62a3d"))],
         fill("#8f6418", "M 2 142 C 14 112 34 128 62 146 C 124 180 276 180 338 146 C 366 128 386 112 398 142 C 390 192 290 216 200 216 C 110 216 10 192 2 142 Z"),
         fill("#e8bc5a", "M 6 138 C 16 114 36 128 62 142 C 124 174 276 174 338 142 C 364 128 384 114 394 138 C 376 182 284 203 200 203 C 116 203 24 182 6 138 Z"),
-        line("#c62a3d", 6, "M 18 148 C 66 204 334 204 382 148"), *[fill(CREAM, oval(200 + 178 * math.sin(a), 146 + 58 * math.cos(a), 7)) for a in (math.radians(v) for v in range(-75, 76, 25))],
+        line("#c62a3d", 6, "M 18 148 C 66 204 334 204 382 148"), *[one for a in (math.radians(v) for v in range(-75, 76, 25)) for one in vit((200 + 178 * math.sin(a), 138 + 58 * math.cos(a)), line("#f4f1ea", 2.5, f"M {200 + 178 * math.sin(a)} {144 + 58 * math.cos(a)} L {200 + 178 * math.sin(a)} {156 + 58 * math.cos(a)}"), fill(CREAM, oval(200 + 178 * math.sin(a), 158 + 58 * math.cos(a), 7.5)), tourne=22, vite=2.8, phase=a)],
     ]),
     ("Chantier", [
         ombre(196),
@@ -598,40 +650,42 @@ TETE = [
         fill("#fff6d8", oval(200, 120, 24), "f"), fill("#ffe07a", oval(200, 120, 16), "lcf"),
     ]),
     ("Fez", [
-        fill("#1a0a10", oval(200, 178, 92, 13), "f", 0.26),
+        fill("#1a0a10", oval(200, 178, 92, 13), "fn", 0.26),
         fill("#8c1524", "M 118 172 L 138 56 C 142 44 258 44 262 56 L 282 172 C 240 186 160 186 118 172 Z"), fill("#d0364a", "M 118 172 L 138 56 C 140 50 164 47 184 47 L 174 181 C 152 180 132 177 118 172 Z"), fill("#a81f33", oval(200, 56, 62, 11)),
-        line("#e9a92c", 5, "M 200 54 C 240 46 286 58 292 92"), fill("#e9a92c", "M 284 90 L 300 90 L 306 132 L 280 132 Z"), line("#b47a18", 3, "M 288 104 L 287 130"), line("#b47a18", 3, "M 297 104 L 299 130"), fill("#ffd977", oval(292, 90, 9)),
+        line("#e9a92c", 5, "M 200 54 C 240 46 286 58 292 92"), *vit((292, 90), fill("#e9a92c", "M 284 90 L 300 90 L 306 132 L 280 132 Z"), line("#b47a18", 3, "M 288 104 L 287 130"), line("#b47a18", 3, "M 297 104 L 299 130"), fill("#ffd977", oval(292, 90, 9)), tourne=16, vite=2.6),
     ]),
-    ("Canard", [
+    # Il flotte et bat de l'aile.
+    ("Canard", vit((208, 176),
         fill("#d98a08", "M 128 158 C 126 184 162 194 206 192 C 254 190 292 172 296 128 C 280 138 262 134 250 128 C 214 120 134 122 128 158 Z"), fill("#ffcf33", "M 128 154 C 126 178 160 186 204 184 C 250 182 288 166 296 124 C 280 136 262 132 250 124 C 214 116 134 118 128 154 Z"),
         fill("#ffcf33", oval(158, 92, 44, 42)), fill("#ffe68a", oval(146, 78, 20, 15, -25)), fill("#ff7a1f", "M 120 92 C 100 88 86 96 82 106 C 98 114 116 112 128 106 Z"), line("#c9500a", 3, "M 86 105 C 100 106 112 104 124 100"),
-        fill(INK, oval(144, 88, 7.5, 9)), fill(WHITE, oval(141, 84, 2.8)), fill("#e8a818", "M 190 148 C 204 132 242 132 262 144 C 250 168 210 172 190 148 Z"), line("#ffcf33", 6, "M 158 52 C 160 42 168 36 178 36"),
-    ]),
+        fill(INK, oval(144, 88, 7.5, 9)), fill(WHITE, oval(141, 84, 2.8)), line("#ffcf33", 6, "M 158 52 C 160 42 168 36 178 36"), tourne=3, dy=4, vite=2.2) + vit((192, 148),
+        fill("#e8a818", "M 190 148 C 204 132 242 132 262 144 C 250 168 210 172 190 148 Z"), tourne=13, dy=4, vite=2.2)),
     ("Antennes", [
-        line("#2f8a78", 9, "M 138 150 C 128 110 112 74 86 50", "mb"), line("#2f8a78", 9, "M 138 150 C 128 110 112 74 86 50", "m"),
-        fill("#1f6d5e", oval(82, 44, 21), "md"), fill("#7dffb0", oval(82, 44, 17), "mldc"), fill(WHITE, oval(76, 37, 5), "md", 0.8),
+        *vit((138, 150), line("#2f8a78", 9, "M 138 150 C 128 110 112 74 86 50", "mb"), line("#2f8a78", 9, "M 138 150 C 128 110 112 74 86 50", "m"),
+             fill("#1f6d5e", oval(82, 44, 21), "m"), fill("#7dffb0", oval(82, 44, 17), "ml"), fill(WHITE, oval(76, 37, 5), "mc", 0.8), tourne=9, vite=2.8),
         fill("#1f6d5e", "M 92 176 C 130 134 270 134 308 176 C 306 186 298 188 292 184 C 250 152 150 152 108 184 C 102 188 94 186 92 176 Z"),
     ]),
     ("Oreilles de lapin", [
-        fill("#d9d2c4", "M 118 168 C 82 116 74 24 104 -14 C 114 -26 130 -20 138 -4 C 154 34 162 104 164 150 Z", "b"), fill("#fffaf0", "M 124 164 C 92 112 86 30 108 -4 C 116 -14 126 -10 132 2 C 146 38 154 104 156 148 Z", "b"), fill(PINK, "M 126 140 C 106 98 104 42 114 16 C 122 8 128 24 132 40 C 142 78 146 110 146 134 Z", "bf"),
-        fill("#d9d2c4", "M 282 168 C 306 124 318 84 312 58 C 326 74 344 92 362 92 C 380 88 376 66 366 50 C 342 14 300 -8 276 14 C 254 40 240 104 236 150 Z", "b"), fill("#fffaf0", "M 278 160 C 298 116 306 80 298 42 C 318 56 338 78 360 82 C 366 74 358 52 346 42 C 324 18 296 6 280 22 C 262 46 248 108 244 146 Z", "b"), fill(PINK, "M 264 140 C 278 104 286 70 282 40 C 270 60 256 104 252 138 Z", "bf"),
+        *vit((140, 160), fill("#d9d2c4", "M 118 168 C 82 116 74 24 104 -14 C 114 -26 130 -20 138 -4 C 154 34 162 104 164 150 Z", "b"), fill("#fffaf0", "M 124 164 C 92 112 86 30 108 -4 C 116 -14 126 -10 132 2 C 146 38 154 104 156 148 Z", "b"), fill(PINK, "M 126 140 C 106 98 104 42 114 16 C 122 8 128 24 132 40 C 142 78 146 110 146 134 Z", "bf"), tourne=5, vite=2),
+        *vit((260, 156), fill("#d9d2c4", "M 282 168 C 306 124 318 84 312 58 C 326 74 344 92 362 92 C 380 88 376 66 366 50 C 342 14 300 -8 276 14 C 254 40 240 104 236 150 Z", "b"), fill("#fffaf0", "M 278 160 C 298 116 306 80 298 42 C 318 56 338 78 360 82 C 366 74 358 52 346 42 C 324 18 296 6 280 22 C 262 46 248 108 244 146 Z", "b"), fill(PINK, "M 264 140 C 278 104 286 70 282 40 C 270 60 256 104 252 138 Z", "bf"), tourne=7, vite=2, phase=1.3),
         line("#fffaf0", 13, "M 78 188 C 114 142 286 142 322 188"), line("#d9d2c4", 4, "M 84 192 C 120 150 280 150 316 192"),
     ]),
     ("Bois de cerf", [
-        *[line(c, w, d, "mb") for c, w in (("#5a3517", 19), ("#a0703c", 11)) for d in ("M 142 158 C 128 120 96 108 74 70 C 66 54 64 34 68 14", "M 102 106 C 78 108 56 98 42 78", "M 78 76 C 92 62 100 44 100 24", "M 126 128 C 132 108 134 92 130 76")],
-        fill("#5da36a", oval(176, 148, 18, 9, -20)), fill("#3f7d4c", oval(224, 148, 18, 9, 20)), *[fill("#d8323a", oval(x, y, 9)) for x, y in ((192, 150), (208, 146), (202, 160))], fill(WHITE, oval(205, 143, 2.6)),
+        *vit((140, 160), *[line(c, w, d, "mb") for c, w in (("#5a3517", 19), ("#a0703c", 11)) for d in ("M 142 158 C 128 120 96 108 74 70 C 66 54 64 34 68 14", "M 102 106 C 78 108 56 98 42 78", "M 78 76 C 92 62 100 44 100 24", "M 126 128 C 132 108 134 92 130 76")], tourne=2.5, vite=1.5),
+        *vit((194, 150), fill("#5da36a", oval(176, 148, 18, 9, -20)), tourne=14, vite=2.4), *vit((206, 150), fill("#3f7d4c", oval(224, 148, 18, 9, 20)), tourne=14, vite=2.4, phase=2), *[fill("#d8323a", oval(x, y, 9)) for x, y in ((192, 150), (208, 146), (202, 160))], fill(WHITE, oval(205, 143, 2.6)),
     ]),
     ("Champignon", [
         ombre(198),
         fill("#a81f2b", "M 44 170 C 38 88 116 26 200 26 C 284 26 362 88 356 170 C 352 190 280 200 200 200 C 120 200 48 190 44 170 Z"), fill("#e23a40", "M 44 166 C 40 88 116 28 200 28 C 280 28 352 84 356 160 C 320 178 90 184 44 166 Z"),
-        *[fill("#fff6e8", oval(x, y, rx, ry, a)) for x, y, rx, ry, a in ((202, 74, 34, 26, 0), (112, 106, 22, 25, 30), (292, 112, 22, 26, -30), (166, 142, 18, 15, 0), (244, 148, 15, 12, 0), (70, 154, 11, 15, 20), (332, 158, 9, 13, -20))],
+        *[one for x, y, rx, ry, a in ((202, 74, 34, 26, 0), (112, 106, 22, 25, 30), (292, 112, 22, 26, -30), (166, 142, 18, 15, 0), (244, 148, 15, 12, 0), (70, 154, 11, 15, 20), (332, 158, 9, 13, -20)) for one in vit((x, y), fill("#fff6e8", oval(x, y, rx, ry, a)), gonfle=0.1, vite=2, phase=x / 50)],
+        *[fill("#ffe9b8", oval(x, y, q), "lr", 0.8) for x, y, q in ((70, 60, 5), (150, 20, 4), (262, 14, 5), (338, 66, 4), (206, 10, 3.5))],
         fill("#f0dfc4", "M 52 180 C 120 160 280 160 348 180 C 330 196 270 201 200 201 C 130 201 70 196 52 180 Z"), *[line("#d0b890", 3, f"M {x} {171 + abs(x - 200) * 0.03} L {200 + (x - 200) * 1.05} {198 - abs(x - 200) * 0.05}") for x in range(84, 330, 26)],
     ]),
     ("Mortier", [
         ombre(190),
         fill("#17181d", "M 96 118 L 304 118 L 308 178 C 250 196 150 196 92 178 Z"), fill("#363945", "M 96 118 L 150 118 L 148 188 C 128 186 108 183 92 178 Z"),
         fill("#17181d", "M 200 146 L 30 96 L 200 40 L 370 96 Z"), fill("#363945", "M 200 138 L 34 92 L 200 36 L 366 92 Z"), line("#5a5f70", 3, "M 48 92 L 200 42 L 352 92"),
-        line(GOLD, 5, "M 200 86 C 250 84 300 92 330 108 L 332 152"), fill(GOLD, "M 324 148 L 340 148 L 346 190 L 318 190 Z"), fill(GOLD, oval(332, 148, 9)), fill(GOLD, oval(200, 86, 9, 5)),
+        line(GOLD, 5, "M 200 86 C 250 84 300 92 330 108"), *vit((330, 108), line(GOLD, 5, "M 330 108 L 332 152"), fill(GOLD, "M 324 148 L 340 148 L 346 190 L 318 190 Z"), fill(GOLD, oval(332, 148, 9)), tourne=15, vite=2.4), fill(GOLD, oval(200, 86, 9, 5)),
     ]),
     ("Diadème", [
         line("#9fb6d8", 12, "M 74 190 C 104 132 296 132 326 190"), line("#eef4ff", 5, "M 78 186 C 108 130 292 130 322 186"),
@@ -649,7 +703,7 @@ TETE = [
         line("#b58bff", 13, demi(205, 80, 124, 34, -8), "bld"), line("#ffe0a8", 5, demi(205, 80, 112, 27, -8), "bld"),
         fill("#a8471c", oval(204, 78, 66), "d"), fill("#ff9d4d", oval(200, 74, 60), "ld"), fill("#ffc98a", "M 144 58 C 176 48 224 50 254 62 C 250 50 244 40 236 32 C 210 18 170 18 152 40 Z", "ld", 0.8), fill("#d9662a", "M 142 84 C 174 74 228 78 260 90 C 256 100 252 106 246 112 C 216 100 172 98 148 104 Z", "ld", 0.85), fill("#fff2d8", oval(176, 44, 12, 7, -30), "ld", 0.8),
         line("#b58bff", 13, demi(205, 80, 124, -34, -8), "ld"), line("#ffe0a8", 5, demi(205, 80, 112, -27, -8), "ld"),
-        fill("#8ff0c0", oval(98, 34, 11), "ld"), fill(WHITE, star(300, 22, 17, 0.28, points=4), "lcd"), fill(WHITE, star(82, 144, 13, 0.28, points=4), "lcd"), fill("#ffe9a8", star(316, 138, 12, 0.28, points=4), "lcd"), fill(WHITE, star(140, 2, 10, 0.28, points=4), "lcd"),
+        *vit((205, 80), fill("#8ff0c0", oval(98, 34, 11), "ld"), tourne=34, vite=0.9), fill(WHITE, star(300, 22, 17, 0.28, points=4), "lcd"), fill(WHITE, star(82, 144, 13, 0.28, points=4), "lcd"), fill("#ffe9a8", star(316, 138, 12, 0.28, points=4), "lcd"), fill(WHITE, star(140, 2, 10, 0.28, points=4), "lcd"),
     ]),
 ]
 
@@ -679,13 +733,13 @@ PARURE = [
         line("#cfc8ba", 5, "M 284 318 C 284 334 278 348 270 358", "u"),
     ]),
     ("Papillon", devant(
-        fill("#a81f33", "M 200 356 C 182 336 150 328 138 334 C 132 344 132 370 138 380 C 150 386 182 378 200 358 Z", "ms"),
-        fill(RED, "M 196 354 C 180 340 156 334 145 339 C 141 346 141 364 145 371 C 158 374 182 368 196 356 Z", "ms"),
+        *vit((200, 357), fill("#a81f33", "M 200 356 C 182 336 150 328 138 334 C 132 344 132 370 138 380 C 150 386 182 378 200 358 Z", "ms"),
+        fill(RED, "M 196 354 C 180 340 156 334 145 339 C 141 346 141 364 145 371 C 158 374 182 368 196 356 Z", "ms"), tourne=4, gonfle=0.05, vite=2.6),
         fill("#7d1424", box(187, 341, 26, 32, 10), "s"), fill("#c9404c", box(191, 345, 11, 20, 5), "s"))),
     ("Écharpe", [
-        fill("#c9502f", "M 262 344 L 306 334 C 314 356 316 380 312 404 L 270 408 C 272 386 270 364 262 344 Z", "sf"),
+        *vit((286, 344), fill("#c9502f", "M 262 344 L 306 334 C 314 356 316 380 312 404 L 270 408 C 272 386 270 364 262 344 Z", "sf"),
         *[line("#c9502f", 6, f"M {x} 402 L {x+1} 415", "sf") for x in (276, 288, 300, 308)],
-        fill(CREAM, "M 271 376 L 314 370 L 314 386 L 272 392 Z", "sf"),
+        fill(CREAM, "M 271 376 L 314 370 L 314 386 L 272 392 Z", "sf"), tourne=9, vite=2.1),
         fill("#e8683f", "M 58 316 C 110 346 290 346 342 314 C 350 328 346 346 332 354 C 270 384 130 384 70 354 C 54 346 50 330 58 316 Z", "s"),
         fill(CREAM, "M 120 336 L 142 340 L 140 373 L 116 369 Z", "s"), fill(CREAM, "M 190 343 L 212 343 L 212 377 L 189 377 Z", "s"),
         fill(CREAM, "M 262 339 L 284 334 L 290 366 L 266 371 Z", "s"),
@@ -700,7 +754,7 @@ PARURE = [
         *[fill("#8a3c1c", oval(x, y, r), "m", 0.6) for x, y, r in ((82, 288, 5), (98, 296, 5.5), (114, 290, 4.5), (90, 306, 4.5), (108, 309, 5))],
     ]),
     ("Joues roses", [
-        fill("#ff3f66", oval(98, 300, 25, 15), "m", 0.42),
+        *vit((98, 300), fill("#ff3f66", oval(98, 300, 25, 15), "m", 0.42), gonfle=0.1, vite=2),
         line("#ff8ba2", 4, "M 90 304 L 95 294", "m"), line("#ff8ba2", 4, "M 102 304 L 107 294", "m"),
     ]),
     ("Peintures", [
@@ -709,15 +763,15 @@ PARURE = [
     ("Chaîne en or", [
         line("#b47a18", 13, "M 78 328 C 120 366 280 366 322 328", "s"),
         line("#ffd15c", 8, "M 78 327 C 120 365 280 365 322 327", "s"),
-        fill("#b47a18", oval(200, 370, 25), "sf"), fill("#ffd15c", oval(200, 369, 21), "sf"),
-        fill("#b47a18", "M 189 359 L 212 359 L 212 364 L 198 375 L 212 375 L 212 380 L 188 380 L 188 375 L 202 364 L 189 364 Z", "sf"),
+        *vit((200, 350), fill("#b47a18", oval(200, 370, 25), "sf"), fill("#ffd15c", oval(200, 369, 21), "sf"),
+        fill("#b47a18", "M 189 359 L 212 359 L 212 364 L 198 375 L 212 375 L 212 380 L 188 380 L 188 375 L 202 364 L 189 364 Z", "sf"), tourne=11, vite=2.3), eclat(214, 356, 18, "sf"), eclat(118, 350, 14, "sf"),
     ]),
     ("Hawaï", [
         line("#3f7d4c", 8, "M 80 334 C 122 372 278 372 320 334", "s"),
-        *flower(80, 334, 20, "#ffc85c", "#b5542a", 5, "s"), *flower(320, 334, 20, "#ff8fae", GOLD, 15, "s"),
-        *flower(116, 353, 22, "#ff6f91", GOLD, 25, "s"), *flower(284, 353, 22, "#ffc85c", "#b5542a", 0, "s"),
-        *flower(154, 364, 23, CREAM, GOLD, 40, "s"), *flower(246, 364, 23, CREAM, GOLD, 10, "s"),
-        *flower(200, 368, 24, "#ff6f91", GOLD, -18, "s"),
+        *vit((80, 334), *flower(80, 334, 20, "#ffc85c", "#b5542a", 5, "s"), tourne=12, gonfle=0.05, phase=1.3), *vit((320, 334), *flower(320, 334, 20, "#ff8fae", GOLD, 15, "s"), tourne=12, gonfle=0.05, phase=5.3),
+        *vit((116, 353), *flower(116, 353, 22, "#ff6f91", GOLD, 25, "s"), tourne=12, gonfle=0.05, phase=1.9), *vit((284, 353), *flower(284, 353, 22, "#ffc85c", "#b5542a", 0, "s"), tourne=12, gonfle=0.05, phase=4.7),
+        *vit((154, 364), *flower(154, 364, 23, CREAM, GOLD, 40, "s"), tourne=12, gonfle=0.05, phase=2.6), *vit((246, 364), *flower(246, 364, 23, CREAM, GOLD, 10, "s"), tourne=12, gonfle=0.05, phase=4.1),
+        *vit((200, 368), *flower(200, 368, 24, "#ff6f91", GOLD, -18, "s"), tourne=12, gonfle=0.05, phase=3.3),
     ]),
     ("Cape", [
         # De dos, elle part des épaules et couvre tout.
@@ -762,53 +816,54 @@ PARURE = [
         fill("#ffe9a8", star(384, 268, 11, 0.3, points=4), "slcd"), fill("#ffe9a8", star(8, 262, 9, 0.3, points=4), "slcd"),
     ]),
     ("Cravate", devant(
-        fill("#1f3a78", "M 184 338 L 216 338 L 210 358 L 190 358 Z", "s"), fill("#3f66c8", "M 190 356 L 210 356 L 224 404 L 200 424 L 176 404 Z", "s"), fill("#1f3a78", "M 182 382 L 219 370 L 222 382 L 179 396 Z", "s"), fill("#1f3a78", "M 178 402 L 224 389 L 224 404 L 186 412 Z", "s"),
-        fill("#6f92ea", "M 190 356 L 197 356 L 188 412 L 176 404 Z", "s", 0.7), fill("#fffaf0", "M 200 346 L 152 330 L 164 362 Z", "ms"))),
+        fill("#1f3a78", "M 184 338 L 216 338 L 210 358 L 190 358 Z", "s"), *vit((200, 352), fill("#3f66c8", "M 190 356 L 210 356 L 224 404 L 200 424 L 176 404 Z", "s"), fill("#1f3a78", "M 182 382 L 219 370 L 222 382 L 179 396 Z", "s"), fill("#1f3a78", "M 178 402 L 224 389 L 224 404 L 186 412 Z", "s"),
+        fill("#6f92ea", "M 190 356 L 197 356 L 188 412 L 176 404 Z", "s", 0.7), tourne=7, vite=2), fill("#fffaf0", "M 200 346 L 152 330 L 164 362 Z", "ms"))),
     ("Collier de perles", [
         *[fill(c, oval(200 + 128 * math.sin(a) + o, 318 + 48 * math.cos(a) + o, r), "s") for a in (math.radians(v) for v in range(-78, 79, 12)) for c, r, o in (("#c9bfae", 10.5, 0), ("#fff6ea", 8.5, -1), (WHITE, 2.8, -3.5))],
+        eclat(104, 344, 15, "sf"), eclat(188, 362, 17, "sf"), eclat(286, 348, 15, "sf"),
     ]),
     ("Médaille", devant(
         fill("#1f4fa8", "M 150 336 L 176 340 L 206 386 L 188 394 Z", "s"), fill("#d8323a", "M 250 336 L 224 340 L 194 386 L 212 394 Z", "s"), fill(WHITE, "M 236 338 L 230 339 L 200 385 L 206 388 Z", "s"),
-        fill("#b47a18", oval(200, 402, 27), "s"), fill("#ffd15c", oval(200, 401, 23), "s"), fill("#e9a92c", oval(200, 401, 17), "s"), fill("#fff2c2", star(200, 401, 13, 0.5), "s"), fill(WHITE, star(184, 386, 10, 0.3, points=4), "slc"))),
+        *vit((200, 372), fill("#b47a18", oval(200, 402, 27), "s"), fill("#ffd15c", oval(200, 401, 23), "s"), fill("#e9a92c", oval(200, 401, 17), "s"), fill("#fff2c2", star(200, 401, 13, 0.5), "s"), tourne=10, vite=2.2), eclat(184, 386, 18, "s"))),
     ("Grelot", [
         line("#8c1524", 17, "M 74 326 C 118 366 282 366 326 326", "s"), line("#d0364a", 9, "M 74 324 C 118 363 282 363 326 324", "s"),
-        fill("#b47a18", oval(200, 374, 24), "sf"), fill("#ffd15c", oval(199, 372, 20), "sf"), line("#8a5a10", 5, "M 180 374 L 220 374", "sf"), fill("#5a3a08", oval(200, 384, 5), "sf"), line("#5a3a08", 4, "M 200 384 L 200 395", "sf"), fill(WHITE, oval(191, 362, 6, 4, -30), "sf", 0.8),
+        *vit((200, 352), fill("#b47a18", oval(200, 374, 24), "sf"), fill("#ffd15c", oval(199, 372, 20), "sf"), line("#8a5a10", 5, "M 180 374 L 220 374", "sf"), fill("#5a3a08", oval(200, 384, 5), "sf"), line("#5a3a08", 4, "M 200 384 L 200 395", "sf"), fill(WHITE, oval(191, 362, 6, 4, -30), "sf", 0.8), tourne=17, vite=3.4),
     ]),
     ("Collier à pointes", [
         *[fill("#d9dee8", move(path("M -11 0 L 0 26 L 11 0 Z"), -v * 0.62, (0, 0), (200 + 128 * math.sin(math.radians(v)), 326 + 42 * math.cos(math.radians(v)))), "s") for v in (-66, -44, -22, 0, 22, 44, 66)],
         line("#17181d", 22, "M 74 322 C 118 366 282 366 326 322", "s"), line("#454957", 5, "M 78 316 C 120 357 280 357 322 316", "s"), *[fill("#a9b0c0", oval(200 + 128 * math.sin(math.radians(v)), 316 + 39 * math.cos(math.radians(v)), 6), "s") for v in (-55, -33, -11, 11, 33, 55)],
+        eclat(200, 388, 16, "s"), eclat(116, 366, 14, "s"), eclat(284, 366, 14, "s"),
     ]),
     ("Cicatrice", [
-        line("#8a1f24", 6, "M 318 204 C 314 232 320 262 312 296"), line("#ffd0c4", 2.5, "M 318 206 C 314 232 320 262 312 294"),
-        *[line("#8a1f24", 5, f"M {x - 11} {y - 3} L {x + 11} {y + 3}") for x, y in ((317, 218), (317, 239), (317, 260), (315, 280))],
+        line("#8a1f24", 6, "M 304 262 C 306 282 298 300 284 318"), line("#ffd0c4", 2.5, "M 304 264 C 306 282 298 300 285 316"),
+        *[line("#8a1f24", 5, f"M {x - 11} {y - 5} L {x + 10} {y + 4}") for x, y in ((305, 274), (302, 290), (294, 305))],
     ]),
     ("Joues étoilées", [
-        fill("#c4801a", star(92, 300, 19, 0.5, -10), "m"), fill("#ffd34f", star(92, 300, 14, 0.5, -10), "mlc"), fill("#ffe9a8", star(122, 318, 8, 0.5, 14), "m"), fill("#ffe9a8", star(72, 276, 7, 0.5, 20), "m"),
+        *vit((92, 300), fill("#c4801a", star(92, 300, 19, 0.5, -10), "m"), fill("#ffd34f", star(92, 300, 14, 0.5, -10), "ml"), tourne=14, vite=2), fill("#ffe9a8", star(122, 318, 8, 0.5, 14), "m"), fill("#ffe9a8", star(72, 276, 7, 0.5, 20), "m"),
     ]),
     ("Joues en cœur", [
-        fill("#ff3f66", heart(94, 300, 18, -10), "m"), fill("#ff9ab0", oval(88, 294, 4.5, 3, -30), "m"), fill("#ff3f66", heart(122, 320, 8, 12), "m"),
+        *vit((94, 300), fill("#ff3f66", heart(94, 300, 18, -10), "m"), fill("#ff9ab0", oval(88, 294, 4.5, 3, -30), "m"), gonfle=0.13, vite=4.5), fill("#ff3f66", heart(122, 320, 8, 12), "m"),
     ]),
-    ("Bouée", [
+    ("Bouée", vit((200, 350),
         line("#c9500a", 42, demi(200, 334, 156, 42), "bs"), line("#ffcf33", 34, demi(200, 332, 156, 42), "bs"),
         line("#c9860a", 46, demi(200, 334, 160, -52), "s"), line("#ffcf33", 38, demi(200, 331, 160, -52), "s"), line("#fff0a8", 8, "M 44 330 C 56 352 100 370 160 374", "s"),
         fill("#c9860a", oval(346, 288, 35), "sf"), fill("#ffcf33", oval(345, 285, 31), "sf"), fill("#ff7a1f", "M 364 288 C 384 280 398 288 402 298 C 386 306 370 304 360 300 Z", "sf"), fill(INK, oval(354, 278, 6), "sf"), fill(WHITE, oval(352, 275, 2.2), "sf"),
-        fill("#ff6f91", "M 122 372 L 156 380 L 154 404 L 116 394 Z", "s"), fill("#ff6f91", "M 232 382 L 268 377 L 274 399 L 234 406 Z", "s"),
-    ]),
+        fill("#ff6f91", "M 122 372 L 156 380 L 154 404 L 116 394 Z", "s"), fill("#ff6f91", "M 232 382 L 268 377 L 274 399 L 234 406 Z", "s"), tourne=2.5, dy=3, vite=1.9)),
     ("Lucioles", [
         *[layer for x, y, r in ((46, 214, 8), (356, 190, 9), (30, 306, 6), (372, 300, 7), (92, 120, 6), (310, 104, 7), (200, 352, 6), (72, 356, 7), (330, 360, 6)) for layer in (
             fill("#d9ff5c", oval(x, y, r * 2.4), "slcd", 0.28), fill("#f6ffc2", oval(x, y, r), "slcd"))],
     ]),
     ("Jetpack", [
-        *[fill(c, move(path("M 0 0 C -20 26 -12 50 0 76 C 12 50 20 26 0 0 Z"), 0, (0, 0), (x, y), s), "bsk" + f) for x in (52, 348) for c, y, s, f in (("#ff6a1c", 330, 1, "lc"), ("#ffd34f", 330, 0.66, "l"))],
+        *[one for x in (52, 348) for c, y, s in (("#ff6a1c", 330, 1), ("#ffd34f", 330, 0.66)) for one in vit((x, 330), fill(c, move(path("M 0 0 C -20 26 -12 50 0 76 C 12 50 20 26 0 0 Z"), 0, (0, 0), (x, y), s), "bskl"), gonfle=0.2, tourne=5, vite=11, phase=x / 90 + s)],
         fill("#5b6276", box(18, 200, 66, 126, 28), "mbsk"), fill("#c3cad9", box(22, 202, 34, 118, 17), "mbsk"), fill("#d8323a", "M 20 226 C 20 190 40 172 51 160 C 64 172 84 190 84 226 Z", "mbsk"), fill("#ff7b7b", "M 28 222 C 28 196 42 180 50 172 C 46 190 44 206 44 222 Z", "mbsk"),
         fill("#23262f", box(30, 318, 44, 18, 6), "mbsk"), fill(GOLD, box(20, 268, 64, 11, 4), "mbsk"),
         fill("#5b6276", box(84, 226, 232, 60, 18), "bskq"), fill("#8c95a8", box(150, 210, 100, 92, 20), "bskq"), fill("#7dffb0", oval(200, 256, 14), "bskqlc"),
         line("#4a2a16", 13, "M 84 330 C 128 364 272 364 316 330", "sf"), fill(GOLD, box(182, 344, 36, 26, 7), "sf"), fill("#4a2a16", box(191, 351, 18, 12, 3), "sf"),
     ]),
     ("Ailes de chauve-souris", wings(
-        fill("#1d1426", "M 108 316 C 92 290 78 288 60 304 C 52 276 30 268 6 284 C 2 254 -16 242 -40 248 C -28 212 -32 158 -58 118 C 6 122 76 170 122 246 Z", "mbska"),
+        fill("#1d1426", "M 108 316 C 92 290 78 288 60 304 C 52 276 30 268 6 284 C 2 254 -16 242 -40 248 C -28 212 -32 158 -55 118 C 6 122 76 170 122 246 Z", "mbska"),
         fill("#5a3a80", "M 104 300 C 90 280 76 278 62 288 C 52 266 32 258 12 266 C 6 246 -8 234 -24 232 C -16 200 -20 164 -34 136 C 16 146 72 188 112 252 Z", "mbska"),
-        *[line("#1d1426", 6, d, "mbska") for d in ("M -56 120 C 0 164 62 214 108 272", "M -38 246 C 6 236 60 250 106 280", "M 6 282 C 38 272 74 276 104 292")])),
+        *[line("#1d1426", 6, d, "mbska") for d in ("M -53 120 C 0 164 62 214 108 272", "M -38 246 C 6 236 60 250 106 280", "M 6 282 C 38 272 74 276 104 292")])),
     ("Ailes de fée", wings(
         fill("#35c9b8", "M 108 290 C 74 210 26 120 -20 128 C -52 142 -28 244 20 284 C 50 304 88 304 108 290 Z", "mbska", 0.9), fill("#c9fff2", "M 96 280 C 66 214 24 146 -10 146 C -30 160 -8 236 30 270 C 54 286 80 288 96 280 Z", "mbskal", 0.85),
         fill("#8a6cf0", "M 106 300 C 70 296 14 304 4 334 C 2 364 40 372 66 352 C 88 336 102 320 106 300 Z", "mbska", 0.9), fill("#e4d8ff", "M 92 306 C 64 304 26 312 18 334 C 20 352 42 354 60 342 C 76 330 88 320 92 306 Z", "mbskal", 0.85),
@@ -824,201 +879,27 @@ PARURE = [
 
 # --- Outils : tenus à droite, au pied de la flamme ---------------------------------------------
 
-def turned(turn, about, *layers):
-    return [[f, c, a, w, move(d, turn, about)] for f, c, a, w, d in layers]
-
-
 # La main qui tient un outil, au bord du corps.
 MAIN = (334, 318)
 
 
-def tenu(turn, grip, size, *layers, main=True):
-    """Un outil dessiné droit, dont le point `grip` vient dans la main, penché et
-    à la bonne taille. Les couches « h » suivent la main sans pencher."""
-    by = (MAIN[0] - grip[0], MAIN[1] - grip[1])
-    out = [["s" + f, c, a, w * size, move(d, turn, grip, by, size)] for f, c, a, w, d in layers]
-    if main:
-        out += [fill("#1a0a10", oval(335, 322, 24, 20), "sh", 0.22), fill("F", oval(334, 318, 23, 20), "sh"),
-                fill(WHITE, oval(328, 311, 9, 5, -20), "sh", 0.25), line("#1a0a10", 3, "M 342 310 C 348 312 350 316 350 320", "sh")]
-        out[-1][2] = 0.25
-    return out
-
-
-def vapeur(x, y, color="#e6e9f2"):
-    return [line(color, 6, f"M {x + dx} {y} C {x + dx - 10} {y - 12} {x + dx + 10} {y - 20} {x + dx} {y - 34}", "r") for dx in (-14, 14)]
-
-
-def bras(turn, color, alpha=1):
-    """Un bras de galaxie, en spirale, qui tourne à plat."""
-    d = path("M 334 318 C 342 276 392 272 416 316 C 426 342 414 372 388 388 C 408 354 400 312 372 306 C 354 302 344 312 334 318 Z")
-    return fill(color, move(d, turn, MAIN), "lt", alpha)
-
-
-OUTILS = [
-    ("Guimauve", tenu(
-        16, (300, 344), 0.98,
-        line("#6d4425", 11, "M 300 392 L 300 206"), line("#a97345", 5, "M 298 388 L 298 214"),
-        fill("#e6dccb", box(268, 170, 64, 76, 20)), fill(CREAM, box(270, 170, 52, 72, 18)),
-        fill("#c98a4e", "M 268 208 L 268 190 C 268 176 278 170 290 170 L 312 170 C 324 170 332 178 332 192 L 332 214 C 318 202 312 222 296 212 C 284 204 280 218 268 208 Z"),
-        fill("#8a5530", "M 274 184 C 280 172 320 172 326 186 C 312 194 288 192 274 184 Z", "", 0.7), fill("#ffb52e", "M 300 172 C 284 160 292 146 300 132 C 308 146 318 158 300 172 Z", "lcd"), fill("#fff2c2", "M 300 170 C 293 162 297 154 300 148 C 304 154 308 162 300 170 Z", "lcd"))),
-    ("Micro", tenu(
-        -8, (322, 344), 0.84,
-        fill("#23262f", "M 305 296 L 339 296 L 332 392 C 330 402 314 402 312 392 Z"), fill("#4a4e5c", "M 305 296 L 316 296 L 319 399 C 315 398 313 396 312 392 Z"),
-        fill("#7d8292", oval(322, 258, 38, 40)), fill("#a9aebc", oval(319, 255, 34, 36)), fill("#e2e5ee", oval(310, 242, 17, 16), "", 0.8),
-        *[line("#7d8292", 3.5, d) for d in ("M 287 246 Q 322 262 357 246", "M 285 268 Q 322 284 359 268", "M 306 222 Q 296 258 308 294", "M 338 222 Q 348 258 336 294")],
-        fill("#c23c1a", box(292, 288, 60, 18, 8)), fill(ORANGE, box(292, 288, 60, 11, 5.5)), fill("#7dffb0", oval(322, 322, 4.5), "lc"))),
-    ("Tasse", tenu(
-        0, (276, 336), 0.92,
-        *vapeur(326, 280), line("#1f6d5e", 13, "M 292 310 C 258 306 258 362 296 360"),
-        fill("#2f8a78", "M 284 292 L 370 292 L 366 370 C 364 386 354 392 342 392 L 312 392 C 300 392 290 386 288 370 Z"), fill("#58b8a5", "M 284 292 L 308 292 L 312 391 C 300 391 290 385 288 370 Z"),
-        fill("#e6dccb", oval(327, 292, 45, 12)), fill("#5a3220", oval(327, 293, 37, 8)), fill("#a9703f", oval(318, 292, 14, 3.5)), fill(CREAM, heart(334, 342, 18)))),
-    ("Manette", tenu(
-        -8, (268, 372), 0.92,
-        fill("#23262f", "M 262 316 C 284 306 352 306 374 316 C 396 324 408 388 394 408 C 380 420 364 386 350 380 L 286 380 C 272 386 256 420 242 408 C 228 388 240 324 262 316 Z"),
-        fill("#454b5e", "M 262 312 C 284 302 352 302 374 312 C 396 320 408 380 394 398 C 380 410 364 378 350 372 L 286 372 C 272 378 256 410 242 398 C 228 380 240 320 262 312 Z"),
-        fill("#646c84", "M 262 312 C 284 302 352 302 374 312 C 382 316 388 326 392 338 C 352 320 284 320 244 338 C 248 326 254 316 262 312 Z"),
-        fill(CREAM, box(262, 337, 34, 11, 3)), fill(CREAM, box(273.5, 325.5, 11, 34, 3)),
-        fill(ORANGE, oval(373, 342, 7.5), "c"), fill(TEAL, oval(343, 342, 7.5), "c"), fill(GOLD, oval(358, 328, 7.5), "c"), fill(BLUE, oval(358, 356, 7.5), "c"), fill("#7dffb0", oval(318, 326, 4), "lc"))),
-    ("Marteau", tenu(
-        12, (318, 366), 0.98,
-        fill("#6d4425", box(306, 232, 24, 176, 10)), fill("#a9703f", box(308, 236, 12, 168, 6)), *[line("#3a2013", 5, f"M 307 {y} L 329 {y - 8}") for y in (384, 396)],
-        fill("#646a7a", "M 262 196 L 358 196 C 384 198 394 216 396 240 C 380 228 370 246 352 248 L 262 248 Z"), fill("#a9b0c0", "M 262 196 L 358 196 C 374 198 384 204 389 214 L 262 214 Z"),
-        fill("#4b5060", box(244, 188, 32, 68, 9)), fill("#8c95a8", box(246, 190, 12, 64, 6)), fill(GOLD, box(304, 192, 28, 60, 5)), fill("#ffe9a8", box(307, 196, 7, 52, 3)))),
-    ("Clé à molette", tenu(
-        20, (318, 350), 0.98,
-        fill("#6f788c", box(302, 244, 32, 138, 8)), fill("#a9b1c2", box(305, 248, 10, 130, 5)), fill("#c23c1a", box(301, 300, 34, 76, 9)), fill(ORANGE, box(303, 302, 14, 72, 6)),
-        fill("#6f788c", "M 278 222 C 274 196 286 176 302 170 L 302 212 L 318 222 L 334 212 L 334 170 C 352 176 362 196 358 222 C 354 248 340 262 318 262 C 296 262 282 248 278 222 Z"),
-        fill("#c4cbd8", "M 278 222 C 274 196 286 176 302 170 L 302 184 C 290 196 288 230 302 256 C 288 250 280 238 278 222 Z"), fill(GOLD, oval(318, 238, 9)), fill("#6f788c", oval(318, 392, 21)), fill("#23262f", oval(318, 393, 9)))),
-    ("Baguette", tenu(
-        16, (312, 352), 0.96,
-        line("#38265e", 14, "M 312 394 L 312 236"), line("#8468c2", 5, "M 309 390 L 309 240"), line(CREAM, 14, "M 312 394 L 312 380"),
-        fill("#ffd96b", oval(312, 196, 60), "lc", 0.22), fill("#c4801a", star(312, 200, 54, 0.52)), fill("#ffd96b", star(312, 199, 44, 0.52), "l"), fill("#fff6d8", star(306, 193, 18, 0.52), "l"),
-        *[fill("#fff2c2", star(x, y, r, 0.3, points=4), f"lc{f}") for x, y, r, f in ((374, 168, 15, "d"), (256, 160, 12, "d"), (372, 232, 10, "r"), (254, 232, 9, "r"), (318, 126, 11, "r"))])),
-    ("Guitare", tenu(
-        22, (322, 340), 0.8,
-        fill("#3a2016", box(302, 172, 20, 140, 4)), fill("#23120b", "M 294 130 C 304 122 320 122 330 130 L 326 176 L 298 176 Z"), *[fill(GOLD, oval(x, y, 5)) for x in (290, 334) for y in (140, 158)], *[line("#c9a66b", 2.5, f"M 303 {y} L 321 {y}") for y in (194, 214, 236)],
-        fill("#8f3517", "M 312 288 C 344 282 358 304 350 322 C 346 336 372 350 372 382 C 372 416 344 434 312 434 C 280 434 252 416 252 382 C 252 350 278 336 274 322 C 266 304 280 282 312 288 Z"),
-        fill("#d9622f", "M 312 294 C 340 288 350 306 343 322 C 338 340 364 352 364 382 C 364 410 340 426 312 426 C 284 426 260 410 260 382 C 260 352 286 340 281 322 C 274 306 284 288 312 294 Z"),
-        fill("#f0925a", "M 304 294 C 284 292 276 306 282 322 C 286 340 260 352 260 382 C 260 398 268 410 280 418 C 272 380 298 360 294 330 C 292 312 296 300 304 294 Z"),
-        fill("#23120b", oval(312, 356, 19)), line("#ffd15c", 3, oval(312, 356, 23), "o"), fill("#23120b", box(290, 396, 44, 11, 4)), *[line("#fff2df", 2, f"M {x} 134 L {x} 398") for x in (307, 312, 317)],
-        fill("#8fe3ff", "M 378 300 C 382 280 384 268 384 252 C 394 258 402 264 402 276 C 398 270 394 270 391 270 L 388 300 C 386 308 374 308 378 300 Z", "lr"))),
-    ("Épée", tenu(
-        16, (314, 362), 0.98,
-        fill("#8d97ab", "M 292 336 L 296 178 L 314 142 L 332 178 L 336 336 Z"), fill("#eef1f7", "M 292 336 L 296 178 L 314 142 L 314 336 Z"), fill("#c4cbd8", box(309, 180, 10, 150, 5)),
-        fill("#4a1420", box(304, 344, 20, 48, 6)), *[line(GOLD, 4, f"M 305 {y} L 323 {y - 7}") for y in (362, 374, 386)],
-        fill("#b47a18", "M 262 326 C 276 340 300 334 314 334 C 328 334 352 340 366 326 C 370 344 352 354 314 354 C 276 354 258 344 262 326 Z"), fill("#ffd15c", "M 262 326 C 276 340 300 334 314 334 C 328 334 352 340 366 326 C 364 338 346 344 314 344 C 282 344 264 338 262 326 Z"),
-        fill("#b47a18", oval(314, 400, 14)), fill("#e0365a", oval(314, 400, 8)), fill("#e0365a", oval(314, 344, 9)), fill(WHITE, star(304, 190, 13, 0.25, points=4), "lc"))),
-    ("Ballon", tenu(
-        4, (318, 350), 0.92,
-        line("#e6e9f2", 3.5, "M 318 386 C 340 320 306 270 332 196"), fill("#a3212e", "M 332 178 L 344 202 L 319 201 Z"),
-        fill("#d8323f", "M 332 184 C 280 162 262 112 272 72 C 284 34 314 20 340 22 C 374 24 398 54 396 98 C 392 140 368 174 332 184 Z"), fill("#a3212e", "M 332 184 C 368 174 392 140 396 98 C 398 76 392 56 382 42 C 388 92 372 144 332 184 Z", "", 0.55),
-        fill("#ffb0b0", oval(302, 68, 13, 25, 26), "", 0.85), fill(WHITE, oval(291, 104, 5, 8, 10), "", 0.7))),
-    ("Trident", tenu(
-        10, (320, 344), 0.94,
-        line("#1d4a70", 14, "M 320 408 L 320 186"), line("#5fa8d8", 5, "M 316 404 L 316 194"), fill("#ffd15c", oval(320, 410, 11)),
-        fill("#1f7f92", "M 266 112 L 284 140 L 282 178 C 286 196 300 202 310 202 L 310 124 L 298 124 L 320 76 L 342 124 L 330 124 L 330 202 C 340 202 354 196 358 178 L 356 140 L 374 112 L 386 184 C 382 218 352 230 320 230 C 288 230 258 218 254 184 Z"),
-        fill("#9ff0ee", "M 266 112 L 275 142 L 268 186 C 274 208 294 218 314 220 C 286 226 258 216 254 184 Z"), fill("#9ff0ee", "M 320 76 L 320 214 L 310 202 L 310 124 L 298 124 Z"), fill("#5fd0d8", "M 374 112 L 366 142 L 372 186 C 366 208 346 218 326 220 C 354 226 382 216 386 184 Z"),
-        fill("#ffd15c", oval(320, 228, 17)), fill("#ff6f61", oval(320, 228, 10), "lc"), *[line("#c9f8ff", 4, oval(x, y, r), "olr") for x, y, r in ((392, 150, 8), (250, 122, 6), (384, 230, 5))])),
-    ("Faux", tenu(
-        22, (322, 344), 0.94,
-        line("#2a1c38", 15, "M 322 408 L 322 120", "b"), line("#6a5080", 5, "M 318 404 L 318 126", "b"), *[line("#a9ffcf", 4, f"M 315 {y} L 329 {y - 6}", "lb") for y in (252, 266, 280)],
-        line("#59ffa8", 16, "M 160 160 C 214 116 284 104 336 126", "lcb"), fill("#3d4459", "M 336 88 C 272 62 186 82 142 168 C 200 122 272 116 338 140 Z", "b"), fill("#c3cce0", "M 334 108 C 270 88 194 104 142 168 C 200 122 272 116 338 134 Z", "b"),
-        line("#eafff4", 4, "M 146 165 C 202 122 272 116 334 134", "lcb"), fill("#2a1c38", box(304, 80, 36, 66, 10), "b"), fill("#59ffa8", oval(322, 113, 10), "lcb"), fill("#eafff4", oval(319, 110, 4), "lb"))),
-    ("Sabre néon", tenu(
-        18, (316, 362), 0.98,
-        line("#1fd17a", 46, "M 316 316 L 316 116", "lc"), line("#1fd17a", 34, "M 316 316 L 316 116", "l"), line("#8dffc4", 22, "M 316 316 L 316 116", "lc"), line(WHITE, 11, "M 316 316 L 316 116", "l"),
-        fill("#6f788c", box(300, 318, 32, 88, 7)), fill("#d9dee8", box(303, 321, 9, 82, 4)), fill("#23262f", box(295, 312, 42, 16, 6)), *[fill("#23262f", box(300, y, 32, 7, 2)) for y in (380, 391)], fill("#e0365a", oval(322, 338, 6), "lc"))),
-    ("Sceptre", tenu(
-        8, (318, 344), 0.94,
-        line("#7a4d0d", 17, "M 318 408 L 318 214"), line("#ffd15c", 7, "M 314 404 L 314 220"), fill(GOLD, oval(318, 410, 14)), fill(GOLD, box(296, 282, 44, 14, 7)), fill("#7a1fd0", oval(318, 289, 6), "l"),
-        fill("#c98bff", oval(318, 142, 66), "lc", 0.2),
-        fill("#b47a18", "M 318 226 C 262 216 246 160 266 106 C 272 144 294 172 318 180 C 342 172 364 144 370 106 C 390 160 374 216 318 226 Z"), fill("#ffd15c", "M 318 216 C 276 206 258 168 267 126 C 280 164 298 182 318 190 C 338 182 356 164 369 126 C 378 168 360 206 318 216 Z"),
-        fill("#5a12a8", "M 318 66 L 356 118 L 318 188 L 280 118 Z", "l"), fill("#9b4bf0", "M 318 66 L 318 188 L 280 118 Z", "l"), fill("#e4c4ff", "M 318 66 L 338 118 L 318 126 L 298 118 Z", "lc"), fill("#c98bff", "M 298 118 L 318 126 L 318 188 L 280 118 Z", "l"),
-        *[fill("#fff2c2", star(x, y, r, 0.3, points=4), "lcd") for x, y, r in ((376, 84, 16), (258, 78, 13), (386, 156, 10))])),
-    ("Galaxie", tenu(
-        0, MAIN, 1.0,
-        fill("#7a4bff", oval(334, 318, 104, 58), "l", 0.18), fill("#4a2bb8", oval(334, 318, 84, 45), "l", 0.35),
-        *[bras(a, "#8a5bff", 0.75) for a in (60, 180, 300)], *[bras(a, "#ff7ad9", 0.8) for a in (0, 180)], *[bras(a, "#6fe3ff", 0.75) for a in (90, 270)],
-        fill("#ffd9a0", oval(334, 318, 34, 22), "l", 0.6), fill("#fff6d8", oval(334, 317, 21, 16), "l"), fill(WHITE, oval(332, 315, 11, 9), "lc"),
-        *[fill("#ffffff", oval(334 + r * math.cos(a), 318 + r * math.sin(a), 5.5), "ltc") for r, a in ((62, 0.4), (80, 1.5), (54, 2.6), (88, 3.3), (70, 4.3), (92, 5.4))],
-        *[fill("#ffe9a8", star(x, y, r, 0.28, points=4), "lcd") for x, y, r in ((400, 262, 17), (270, 272, 12), (356, 384, 13))], main=False)),
-    ("Dragonnet", tenu(
-        0, (296, 312), 0.84,
-        fill("#0b5446", "M 320 312 C 340 252 392 222 432 232 C 420 246 420 262 428 274 C 410 274 402 286 404 300 C 386 294 364 306 350 332 Z", "a"), fill("#2ac9a3", "M 334 312 C 352 268 390 244 418 242 C 408 254 408 264 412 270 C 398 272 392 282 392 290 C 376 288 360 300 350 322 Z", "a"),
-        line("#1fa88a", 16, "M 346 372 C 392 394 418 356 396 330", ""), fill("#ffb52e", "M 378 338 L 392 302 L 414 330 Z"),
-        fill("#168a70", "M 288 350 C 286 312 314 300 336 306 C 364 312 374 350 356 380 C 344 398 302 398 292 378 Z"), fill("#2ac9a3", "M 288 350 C 286 318 306 302 328 305 C 306 322 304 360 318 392 C 304 390 296 386 292 378 Z"),
-        fill("#ffe2a0", "M 296 352 C 298 330 318 326 326 342 C 334 362 326 384 312 386 C 300 382 294 368 296 352 Z"), *[line("#e0b768", 3, f"M {a} {y} Q 312 {y + 5} {b} {y}") for a, b, y in ((299, 327, 350), (299, 328, 362), (303, 325, 374))],
-        fill("#0b5446", "M 292 248 C 280 232 280 212 288 200 C 302 210 312 226 314 242 Z"), fill("#0b5446", "M 338 240 C 342 222 352 210 368 204 C 372 222 366 240 356 254 Z"), *[fill("#ffb52e", move(path("M -9 0 L 0 -20 L 9 0 Z"), a, (0, 0), (x, y))) for x, y, a in ((324, 234, 4), (352, 256, 50), (362, 282, 76))],
-        fill("#168a70", "M 266 288 C 262 252 292 232 324 232 C 356 232 374 256 370 288 C 366 318 342 332 314 332 C 284 332 268 316 266 288 Z"), fill("#2ac9a3", "M 266 288 C 262 252 292 232 324 232 C 340 232 352 238 360 248 C 330 242 300 256 296 290 C 294 308 300 322 308 332 C 284 330 268 316 266 288 Z"),
-        fill(WHITE, oval(296, 276, 17, 20)), fill(WHITE, oval(338, 276, 17, 20)), fill(INK, oval(294, 280, 10, 13)), fill(INK, oval(335, 280, 10, 13)), fill(WHITE, oval(290, 273, 4)), fill(WHITE, oval(331, 273, 4)),
-        line("#0b5446", 4, "M 302 312 Q 312 320 324 312"), fill("#ff9a8a", oval(280, 302, 7, 4), "", 0.6), fill("#ff9a8a", oval(352, 302, 7, 4), "", 0.6),
-        fill("#ff6a1f", "M 286 330 C 260 332 240 318 230 292 C 244 300 252 296 254 286 C 272 294 288 308 296 320 Z", "lc"), fill("#ffd34f", "M 288 326 C 268 326 254 316 248 302 C 264 304 280 312 290 320 Z", "lc"),
-        main=False)),
-    ("Parapluie", tenu(
-        10, (318, 344), 0.86,
-        line("#4a2a16", 10, "M 318 130 L 318 396 C 318 420 290 420 290 398"), fill("#23262f", "M 312 60 L 324 60 L 321 90 L 315 90 Z"),
-        fill("#a81f33", "M 200 176 C 206 118 256 78 318 78 C 380 78 430 118 436 176 C 418 160 396 160 378 176 C 360 160 338 160 318 176 C 298 160 276 160 258 176 C 240 160 218 160 200 176 Z"),
-        fill("#e8505f", "M 258 176 C 262 130 284 92 318 78 C 352 92 374 130 378 176 C 360 160 338 160 318 176 C 298 160 276 160 258 176 Z"), fill("#ff8a92", "M 258 176 C 262 130 284 92 318 78 C 298 106 290 140 290 166 C 278 164 268 168 258 176 Z", "", 0.7))),
-    ("Canne à pêche", tenu(
-        24, (316, 372), 0.92,
-        line("#6d4425", 9, "M 316 408 L 314 250"), line("#a97345", 5, "M 314 260 C 312 200 306 150 296 104"), fill("#c98a4e", box(306, 352, 20, 58, 7)), fill("#5b6276", oval(330, 338, 15)), fill("#c3cad9", oval(330, 338, 8)), line("#23262f", 4, "M 330 338 L 346 346"),
-        line("#e6e9f2", 2.5, "M 296 104 C 348 92 390 130 398 196"), fill("#d8323a", oval(399, 200, 11, 12)), fill(WHITE, "M 388 200 L 410 200 C 410 208 405 212 399 212 C 393 212 388 208 388 200 Z"),
-        fill("#3f86c9", "M 380 240 C 388 224 414 224 424 240 L 440 228 L 438 256 L 424 246 C 414 260 388 258 380 240 Z"), fill(INK, oval(392, 238, 3)), line("#e6e9f2", 2.5, "M 399 212 L 384 236"))),
-    ("Livre", tenu(
-        -6, (320, 372), 0.9,
-        fill("#5a2a80", "M 232 262 L 318 278 L 404 262 L 404 376 L 318 394 L 232 376 Z"), fill("#e6dccb", "M 240 254 C 268 250 298 256 318 270 C 338 256 368 250 396 254 L 396 366 C 368 362 338 368 318 382 C 298 368 268 362 240 366 Z"), fill("#fffaf0", "M 240 250 C 268 246 298 252 318 266 L 318 376 C 298 362 268 356 240 360 Z"),
-        *[line("#b8a888", 3.5, f"M 254 {y} C 272 {y - 2} 290 {y + 2} 304 {y + 9}") for y in (274, 292, 310, 328)], *[line("#b8a888", 3.5, f"M 382 {y} C 364 {y - 2} 346 {y + 2} 332 {y + 9}") for y in (274, 292)], fill("#ffb52e", star(358, 324, 17, 0.45), "lc"),
-        fill("#d8323a", "M 312 268 L 324 268 L 324 408 L 318 398 L 312 408 Z"))),
-    ("Pizza", tenu(
-        14, (316, 376), 0.94,
-        fill("#b8762e", "M 228 206 C 284 176 352 176 408 206 C 414 218 410 230 400 232 C 346 208 290 208 236 232 C 226 230 222 218 228 206 Z"), fill("#e0a050", "M 230 204 C 284 178 352 178 406 204 C 406 212 402 216 398 216 C 346 194 290 194 238 216 C 232 214 230 210 230 204 Z"),
-        fill("#ffcf4a", "M 240 230 C 292 208 344 208 396 230 L 320 394 C 317 400 313 400 311 394 Z"), fill("#ffe48a", "M 240 230 C 262 220 284 215 304 213 L 312 390 Z", "", 0.6),
-        *[fill(c, oval(x, y, r - o)) for x, y, r in ((286, 252, 18), (342, 256, 17), (316, 306, 16)) for c, o in (("#a8261c", 0), ("#e04a35", 3.5))], *[fill("#3f8a3a", oval(x, y, 9, 4.5, a)) for x, y, a in ((316, 238, 20), (298, 284, -40), (342, 292, 50), (316, 344, -10))], line("#ffcf4a", 9, "M 288 336 C 290 346 288 354 290 362"))),
-    ("Glace", tenu(
-        8, (318, 372), 0.94,
-        fill("#c98a3a", "M 274 268 L 362 268 L 322 410 C 320 416 316 416 314 410 Z"), *[line("#8f5a1c", 3, d) for d in ("M 284 304 L 342 270", "M 296 344 L 354 304", "M 306 380 L 342 354", "M 352 304 L 296 270", "M 340 344 L 282 304", "M 330 380 L 296 354")],
-        fill("#d9688c", oval(290, 240, 38, 36)), fill("#ff9ab8", oval(286, 235, 33, 30)), fill("#5fb8a0", oval(348, 240, 38, 36)), fill("#9fe8d0", oval(344, 235, 33, 30)), fill("#e6d2a0", oval(318, 194, 40, 38)), fill("#fff2cc", oval(313, 188, 34, 31)),
-        fill("#d8323a", oval(320, 150, 14)), fill(WHITE, oval(315, 145, 4)), line("#3f7d4c", 4, "M 322 138 C 326 126 334 120 344 118"), *[line(c, 5, f"M {x} {y} l".replace(" l", f" L {x + dx} {y + 7}")) for x, y, dx, c in ((296, 182, 5, "#ff6f91"), (322, 206, -5, "#5ad0ff"), (338, 188, 4, "#ffb52e"), (300, 206, 4, "#8a6cf0"))])),
-    ("Lanterne", tenu(
-        0, (320, 262), 0.8,
-        line("#454957", 8, "M 286 292 C 286 244 354 244 354 292"), fill("#ffb52e", oval(320, 344, 74), "lc", 0.22), fill("#23262f", "M 284 290 L 356 290 L 366 308 L 274 308 Z"), fill("#ffdf8a", box(280, 308, 80, 76, 10), "l"),
-        fill("#ff8a1f", "M 320 378 C 298 378 296 354 308 338 C 312 346 316 344 316 334 C 316 326 322 320 328 316 C 326 330 346 336 344 356 C 343 370 334 378 320 378 Z", "l"), fill("#fff6d8", "M 320 378 C 310 376 310 364 318 354 C 326 360 332 374 320 378 Z", "lc"),
-        *[fill("#23262f", box(x, 306, 7, 80, 2)) for x in (278, 355)], fill("#23262f", box(270, 382, 100, 16, 6)), fill("#6f788c", box(274, 384, 60, 5, 2)))),
-    ("Appareil photo", tenu(
-        -6, (276, 366), 0.92,
-        fill("#23262f", box(252, 288, 142, 98, 16)), fill("#c98a4e", box(252, 312, 142, 50, 4)), fill("#a3683a", box(252, 344, 142, 18, 4)), fill("#5b6276", box(296, 272, 54, 24, 7)), fill("#d8323a", box(264, 278, 22, 12, 5)), fill("#fff6d8", box(362, 294, 22, 13, 4), "lc"),
-        fill("#17181d", oval(323, 338, 38)), fill("#8c95a8", oval(323, 338, 32)), fill("#17181d", oval(323, 338, 25)), fill("#3f66c8", oval(323, 338, 17)), fill("#a8c8ff", oval(316, 330, 7, 5, -30)), fill(WHITE, star(372, 300, 26, 0.25, points=4), "lc"))),
-    ("Pinceau", tenu(
-        22, (316, 350), 0.98,
-        fill("#c23c1a", "M 308 400 L 304 252 L 328 252 L 324 400 C 322 412 310 412 308 400 Z"), fill("#ff8a5f", "M 310 398 L 307 254 L 314 254 L 315 402 Z"), fill("#a9b0c0", box(301, 214, 30, 42, 5)), fill("#e2e5ee", box(304, 216, 8, 38, 3)), line("#6f788c", 3, "M 302 242 L 330 242"),
-        fill("#6d4425", "M 302 216 C 288 190 300 158 320 132 C 334 158 346 190 330 216 Z"), fill("#2fb8e0", "M 298 190 C 298 168 308 148 320 132 C 332 152 340 172 338 192 C 330 184 324 202 316 192 C 310 184 304 198 298 190 Z"), fill("#a8ecff", "M 306 178 C 308 166 312 156 318 148 C 316 160 316 170 312 180 Z"),
-        *[fill(c, oval(x, y, r), "dl") for x, y, r, c in ((360, 150, 10, "#ff6f91"), (376, 184, 7, "#ffd34f"), (274, 146, 8, "#7dd06a"))])),
-    ("Drapeau", tenu(
-        6, (300, 356), 0.92,
-        line("#5a3517", 12, "M 300 412 L 300 122"), line("#a0703c", 4, "M 297 408 L 297 126"), fill(GOLD, oval(300, 116, 12)),
-        fill(ORANGE, "M 306 134 C 336 116 366 154 416 132 L 416 224 C 366 246 336 208 306 226 Z"), fill("#ff8a5f", "M 306 134 C 336 116 366 154 416 132 L 416 152 C 366 174 336 136 306 154 Z"),
-        fill(CREAM, "M 362 214 C 338 214 334 192 346 176 C 350 186 354 186 355 176 C 355 168 361 160 369 154 C 368 170 388 176 386 194 C 386 206 376 214 362 214 Z"))),
-    ("Bouclier", tenu(
-        0, (322, 330), 1.0,
-        fill("#5b6276", "M 322 236 C 348 252 376 256 402 252 C 408 326 384 384 322 414 C 260 384 236 326 242 252 C 268 256 296 252 322 236 Z"), fill("#2a5fb0", "M 322 250 C 346 264 368 268 390 266 C 392 324 372 372 322 398 C 272 372 252 324 254 266 C 276 268 298 264 322 250 Z"), fill("#5a92e0", "M 322 250 L 322 398 C 272 372 252 324 254 266 C 276 268 298 264 322 250 Z"),
-        fill("#ffd15c", "M 312 256 L 332 256 L 332 392 L 322 398 L 312 392 Z"), fill("#ffd15c", "M 256 306 L 388 306 L 385 326 L 259 326 Z"), fill("#b47a18", oval(322, 316, 24)), fill("#ffe9a8", oval(320, 314, 18)), *[fill("#d9dee8", oval(x, y, 5)) for x, y in ((254, 262), (390, 262), (322, 404), (262, 344), (382, 344))], main=False)),
-    ("Potion", tenu(
-        8, (318, 300), 0.94,
-        fill("#c98a4e", box(302, 214, 32, 28, 6)), fill("#8f5a2c", box(302, 230, 32, 10, 3)), fill("#c9e8f2", "M 300 238 L 336 238 L 336 282 C 372 296 388 334 376 368 C 368 392 346 402 318 402 C 290 402 268 392 260 368 C 248 334 264 296 300 282 Z", "", 0.9),
-        fill("#b32fe0", "M 266 328 C 288 318 348 338 372 326 C 376 344 374 358 368 370 C 360 386 342 394 318 394 C 294 394 276 386 268 370 C 263 356 262 342 266 328 Z", "l"), fill("#e48aff", "M 266 328 C 288 318 348 338 372 326 L 373 338 C 348 350 288 330 264 342 Z", "l"),
-        *[fill("#f6d0ff", oval(x, y, r), "lr") for x, y, r in ((296, 366, 7), (330, 376, 5), (346, 354, 6), (314, 348, 4))], fill(WHITE, "M 276 326 C 278 310 288 298 300 292 C 294 306 288 318 286 330 Z", "", 0.8), fill("#8a95a8", box(294, 236, 48, 10, 5)))),
-    ("Foudre", tenu(
-        14, (318, 340), 0.96,
-        fill("#1f6fd0", "M 350 92 L 258 266 L 308 262 L 276 410 L 396 214 L 338 220 L 388 92 Z", "l"), fill("#ffe34f", "M 354 104 L 274 256 L 322 252 L 298 370 L 378 226 L 324 232 L 372 104 Z", "l"), fill("#fffbe0", "M 354 104 L 274 256 L 292 254 L 366 108 Z", "lc"),
-        line("#9fe0ff", 5, "M 238 180 L 256 196 L 246 212 L 264 230", "lc"), line("#9fe0ff", 5, "M 408 290 L 392 302 L 404 318 L 388 334", "lc"), fill(WHITE, star(398, 150, 14, 0.28, points=4), "lcd"), fill(WHITE, star(250, 318, 11, 0.28, points=4), "lcd"))),
-    ("Comète", tenu(
-        0, MAIN, 1.15,
-        fill("#3f7dff", "M 346 292 C 300 254 250 244 196 250 C 232 262 240 270 252 280 C 222 282 204 290 188 304 C 224 302 240 310 254 320 C 236 330 228 338 220 354 C 262 336 310 352 346 346 Z", "l", 0.55), fill("#8fe3ff", "M 346 298 C 310 272 274 266 238 270 C 262 280 268 288 276 296 C 256 300 244 306 234 316 C 262 314 270 320 280 328 C 306 330 326 340 346 340 Z", "lc", 0.8),
-        fill("#1f3fb0", oval(346, 318, 35), "l"), fill("#e4faff", oval(346, 318, 29), "l"), fill("#8fd0ff", oval(356, 328, 10, 8), "l"), fill("#8fd0ff", oval(336, 308, 6, 5), "l"), fill("#8fd0ff", oval(340, 332, 4), "l"), fill(WHITE, star(364, 296, 18, 0.28, points=4), "lc"),
-        *[fill("#ffe9a8", star(x, y, r, 0.28, points=4), "lcd") for x, y, r in ((210, 276, 11), (264, 246, 9), (236, 336, 10))], main=False)),
+# Ses couches : une ombre, la main, un reflet et un pli. « h » : elles la suivent sans pencher.
+POING = [
+    fill("#1a0a10", oval(335, 322, 24, 20), "sh", 0.22), fill("F", oval(334, 318, 23, 20), "sh"), fill(WHITE, oval(328, 311, 9, 5, -20), "sh", 0.25),
+    ["sh", "#1a0a10", 0.25, 3, path("M 342 310 C 348 312 350 316 350 320")],
 ]
+# Chacun est modélisé et animé dans `gen-outils.py`, dans le même ordre.
+_NOMS = [
+    "Guimauve", "Micro", "Tasse", "Manette", "Marteau", "Clé à molette", "Baguette", "Guitare", "Épée", "Ballon",
+    "Trident", "Faux", "Sabre néon", "Sceptre", "Galaxie", "Dragonnet", "Parapluie", "Canne à pêche", "Livre",
+    "Pizza", "Glace", "Lanterne", "Appareil photo", "Pinceau", "Drapeau", "Bouclier", "Potion", "Foudre", "Comète",
+]
+# Ceux-là volent tout seuls ou cachent la main ; les autres sont tenus.
+LIBRES = {"Galaxie", "Dragonnet", "Bouclier", "Comète"}
+OUTILS = [(name, [] if name in LIBRES else POING) for name in _NOMS]
+# Passe derrière la flamme : sa lame la traverserait. Éclaire : le lieu ne l'assombrit pas.
+DERRIERE, LUMINEUX = {"Faux"}, {"Sabre néon", "Galaxie", "Foudre", "Comète"}
 
-# --- Matières : ce qui vit sur le corps, entre le front et le menton -----------------------------
 
 def spark(x, y, r, color=WHITE, flags="lc"):
     return fill(color, star(x, y, r, 0.28, points=4), flags)
@@ -1123,6 +1004,7 @@ MATIERES = [
     ("Marbre", [
         *[line("#8a92a8", w, d) for w, d in ((6, "M 96 170 C 118 196 112 214 132 226 C 104 250 112 282 90 306"), (4, "M 112 210 C 96 220 88 234 72 238"), (5, "M 250 142 C 262 164 292 172 300 200 C 306 224 318 236 326 244"), (3.5, "M 300 200 C 290 208 286 214 284 222"), (5, "M 132 364 C 146 344 176 348 190 336"), (4, "M 318 292 C 296 306 290 330 262 352"), (3, "M 158 146 C 168 160 186 164 192 178"))],
         *[line(GOLD, 2.5, d) for d in ("M 100 168 C 122 194 116 212 136 226", "M 254 142 C 266 164 296 172 304 200", "M 314 296 C 292 310 286 332 258 354")], fill(WHITE, SHEEN, "", 0.6),
+        eclat(124, 208, 16), eclat(288, 186, 14), eclat(270, 340, 14),
     ]),
     ("Arc-en-ciel", [
         *[line(c, 11, demi(200, 286, 128 - i * 9.5, 124 - i * 9.5)) for i, c in enumerate(("#ff4a5e", "#ff9a2e", "#ffe04a", "#5fd06a", "#3fa8f0", "#8a5cf0"))],
@@ -1171,7 +1053,7 @@ BARBES = [
         fill(SOMBRE, JOUES + " C 326 322 286 362 200 364 C 114 362 74 322 66 250 Z", "u", 0.2),
         *[line(SOMBRE, 3.2, f"M {x} {y} L {x + (x - 200) * 0.03:.1f} {y + 6}", "u")
           for row, y in enumerate(range(296, 360, 11)) for k in range(-9, 10)
-          for x in [200 + k * 13 + (6 if row % 2 else 0)] if (x - 200) ** 2 / 118 ** 2 + (y - 262) ** 2 / 98 ** 2 < 1 and not (abs(x - 200) < 46 and y < 330)],
+          for x in [200 + k * 13 + (6 if row % 2 else 0)] if (x - 200) ** 2 / 108 ** 2 + (y - 262) ** 2 / 92 ** 2 < 1 and not (abs(x - 200) < 46 and y < 330)],
     ]),
     ("Moustache", moustache("#3a2417", "#6b452c")),
     ("Bouc", [
@@ -1283,18 +1165,18 @@ ROSE = "#ff7fb0"
 BOUCHES = [
     ("Rêveuse", [20, 0.8, 0, 0], "", []),
     ("Chewing-gum", [15, 0.2, 0, 0], "", [fill("#d9487f", oval(6, 12, 34), "rb"), fill(ROSE, oval(5, 11, 30), "rb"), fill(WHITE, oval(-7, -2, 8, 5, -35), "rb", 0.85)]),
-    ("Sucette", [30, 0.6, 0.6, 0], "", [line(CREAM, 7, "M 14 6 L 58 26"), fill("#a81f33", oval(74, 32, 23)), fill("#ff5f7a", oval(73, 31, 19)), line(WHITE, 4.5, "M 73 31 C 78 24 86 30 82 38 C 76 48 60 42 61 29 C 62 18 76 14 86 19")]),
+    ("Sucette", [30, 0.6, 0.6, 0], "", vit((0, 2), line(CREAM, 7, "M 14 6 L 58 26"), fill("#a81f33", oval(74, 32, 23)), fill("#ff5f7a", oval(73, 31, 19)), line(WHITE, 4.5, "M 73 31 C 78 24 86 30 82 38 C 76 48 60 42 61 29 C 62 18 76 14 86 19"), tourne=7, vite=2)),
     ("Dent en or", [45, 0.9, 0, 0.5], "grin", [fill("#ffc42e", "M 2 0 L 8 0 L 14 0 L 20.5 0 L 20.5 10 L 14 10 L 8 10 L 2 10 Z", "t"), fill(WHITE, star(14, 5, 4.9, 0.28, points=4), "tc")]),
     ("Bagues", [45, 0.9, 0, 0.5], "grin", [line("#8c95a8", 3, "M " + " L ".join(f"{x} 5" for x in range(-40, 41, 8)), "t"), *[fill("#5ad0ff", box(x - 4.5, 1, 9, 8, 2), "t") for x in (-31, -11, 11, 31)], *[fill(WHITE, box(x - 2.5, 2.5, 3, 3, 1), "t") for x in (-31, -11, 11, 31)]]),
     ("Vampire", [40, 0.5, 0, 0], "fangs", [fill("#d8102e", "M 22 22 C 28 32 29 40 22 42 C 15 40 16 32 22 22 Z", "r"), fill("#ff8a9a", oval(20, 35, 2.5), "r")]),
-    ("Rose aux dents", [38, 0.7, 0, 0], "", [line("#2f7a42", 6, "M -52 14 C -20 6 24 4 60 -6"), fill("#4fa35c", oval(-30, 20, 14, 7, 24)), fill("#4fa35c", oval(24, -6, 12, 6, -34)), fill("#8f1024", oval(70, -10, 21)), fill("#e02a44", oval(69, -12, 17)), line("#8f1024", 4, "M 60 -14 C 64 -24 78 -22 78 -12 C 78 -4 66 -4 66 -12")]),
-    ("Brin de blé", [30, 0.5, 0.8, 0], "", [line("#c4933c", 5, "M 8 6 C 34 14 58 10 86 -10"), *[fill("#f2c44e", oval(x, y, 10, 5, a)) for x, y, a in ((64, -4, -70), (76, 6, 10), (76, -14, -72), (88, -4, 4), (94, -18, -38))]]),
+    ("Rose aux dents", [38, 0.7, 0, 0], "", vit((0, 8), line("#2f7a42", 6, "M -52 14 C -20 6 24 4 60 -6"), fill("#4fa35c", oval(-30, 20, 14, 7, 24)), fill("#4fa35c", oval(24, -6, 12, 6, -34)), fill("#8f1024", oval(70, -10, 21)), fill("#e02a44", oval(69, -12, 17)), line("#8f1024", 4, "M 60 -14 C 64 -24 78 -22 78 -12 C 78 -4 66 -4 66 -12"), tourne=4, vite=1.8)),
+    ("Brin de blé", [30, 0.5, 0.8, 0], "", vit((8, 6), line("#c4933c", 5, "M 8 6 C 34 14 58 10 86 -10"), *[fill("#f2c44e", oval(x, y, 10, 5, a)) for x, y, a in ((64, -4, -70), (76, 6, 10), (76, -14, -72), (88, -4, 4), (94, -18, -38))], tourne=9, vite=2.2)),
     ("Piercing", [34, 0.6, 0, 0], "", [line("#6f788c", 7, oval(14, 18, 10, 11), "oj"), line("#eef1f7", 3, oval(14, 18, 10, 11), "oj")]),
     ("Moustache de lait", [36, 1, 0, 0], "", [fill("#d5dcea", "M -46 -14 C -38 -30 -14 -32 0 -16 C 14 -32 38 -30 46 -14 C 40 -2 20 -4 0 -1 C -20 -4 -40 -2 -46 -14 Z", "u"), fill(WHITE, "M -43 -15 C -36 -28 -14 -29 0 -14 C 14 -29 36 -28 43 -15 C 34 -8 18 -10 0 -5 C -18 -10 -34 -8 -43 -15 Z", "u")]),
     ("Zigzag", [36, 0, 0, 0], "blank", [line("#141518", 10, "M -40 4 L -27 -8 L -13 8 L 0 -8 L 13 8 L 27 -8 L 40 4", "r")]),
     ("Cousue", [40, 0.7, 0, 0], "", [line("#141518", 5.5, f"M {x - 3} {y - 11} L {x + 3} {y + 11}", "r") for x, y in ((-30, -2), (-15, 5), (0, 7), (15, 5), (30, -2))]),
     ("Bec", [30, 0.2, 0, 0], "blank", [fill("#c9600a", "M -34 7 C -16 34 16 34 34 7 L 0 0 Z", "j"), fill("#ff8f1f", "M -27 7 C -13 25 13 25 27 7 L 0 0 Z", "j"), fill("#c9600a", "M -46 8 C -38 -26 38 -26 46 8 C 24 19 -24 19 -46 8 Z"), fill("#ffb03a", "M -39 3 C -30 -19 30 -19 39 3 C 19 11 -19 11 -39 3 Z"), fill("#c9600a", oval(-7, -5, 2.6)), fill("#c9600a", oval(7, -5, 2.6))]),
-    ("Tétine", [22, 0, 0, 0], "blank", [fill("#1f7f92", box(-38, -18, 76, 42, 21)), fill("#5fd0d8", box(-34, -17, 68, 35, 17)), line("#ff8fae", 7, oval(0, 16, 15, 15), "o"), fill("#ffd34f", oval(0, 2, 12)), fill(WHITE, oval(-4, -2, 3.5))]),
+    ("Tétine", [22, 0, 0, 0], "blank", vit((0, 3), fill("#1f7f92", box(-38, -18, 76, 42, 21)), fill("#5fd0d8", box(-34, -17, 68, 35, 17)), line("#ff8fae", 7, oval(0, 16, 15, 15), "o"), fill("#ffd34f", oval(0, 2, 12)), fill(WHITE, oval(-4, -2, 3.5)), gonfle=0.07, vite=3.4)),
 ]
 
 # --- Yeux : un œil autour de son centre -----------------------------------------------------------
@@ -1308,16 +1190,16 @@ YEUX = [
     ("Ardents", [fill(NOIR, oval(0, 0, 46)), fill("#ff4a12", "M 0 36 C -24 36 -32 16 -24 0 C -20 8 -14 8 -14 -2 C -14 -14 -4 -22 4 -34 C 6 -20 28 -10 27 12 C 26 28 16 36 0 36 Z", "pg"), fill("#ffc23a", "M 0 33 C -14 33 -18 18 -10 8 C -6 14 -2 10 0 0 C 8 8 16 14 14 22 C 12 30 8 33 0 33 Z", "pgc")]),
     ("Diamants", [fill(NOIR, "M -28 -36 L 28 -36 L 50 -8 L 0 46 L -50 -8 Z"), fill("#4ab8f5", "M -23 -28 L 23 -28 L 39 -8 L 0 34 L -39 -8 Z"), fill(WHITE, "M -23 -28 L -4 -28 L -14 -8 L -39 -8 Z"), fill("#c9f0ff", "M -4 -28 L 14 -8 L -14 -8 Z"), fill("#1f86d0", "M -14 -8 L 14 -8 L 0 34 Z"), fill(WHITE, star(24, -24, 13, 0.28, points=4), "c")]),
     ("Lunes", [fill(NOIR, oval(0, 0, 46)), fill("#ffe08a", "M 8 -30 C -14 -30 -30 -14 -28 6 C -26 26 -4 34 16 26 C 2 20 -8 10 -6 -6 C -5 -18 0 -26 8 -30 Z", "pm"), fill(WHITE, star(17, -6, 11, 0.28, points=4), "pc"), fill(WHITE, oval(22, 14, 2.8), "p")]),
-    ("K.O.", [line(NOIR, 17, "M -28 -28 L 28 28"), line(NOIR, 17, "M 28 -28 L -28 28")]),
+    ("K.O.", vit((0, 0), line(NOIR, 17, "M -28 -28 L 28 28"), line(NOIR, 17, "M 28 -28 L -28 28"), tourne=8, vite=3)),
     ("Pièces", [fill(NOIR, oval(0, 0, 47)), fill("#d98f0e", oval(0, 0, 41)), fill("#ffd34f", oval(0, 0, 34)), fill("#d98f0e", star(0, 1, 23, 0.5), "p"), fill(WHITE, oval(-19, -20, 8, 5, -40)), fill(WHITE, star(26, -26, 13, 0.28, points=4), "c")]),
     ("Reptile", [fill(NOIR, oval(0, 0, 46)), fill("#c9500a", oval(0, 0, 40)), fill("#ffb52e", oval(0, 0, 32)), fill("#ffe68a", oval(0, 0, 20, 30), "p"), fill(NUIT, "M 0 -32 C 9 -12 9 12 0 32 C -9 12 -9 -12 0 -32 Z", "pg"), fill(WHITE, oval(-15, -17, 7, 6))]),
-    ("Boutons", [fill(NOIR, oval(0, 0, 46)), fill("#3f66c8", oval(0, 0, 39)), fill("#7d9cf0", oval(-2, -3, 33)), fill("#3f66c8", oval(0, 0, 27)), *[fill(NUIT, oval(x, y, 6)) for x in (-10, 10) for y in (-10, 10)], line(CREAM, 4.5, "M -10 -10 L 10 10"), line(CREAM, 4.5, "M 10 -10 L -10 10")]),
-    ("Arc-en-ciel", [fill(NOIR, oval(0, 0, 47)), *[fill(c, oval(0, 0, r)) for c, r in (("#ff4a5e", 41), ("#ff9a2e", 35), ("#ffe04a", 29), ("#5fd06a", 23))], fill("#3fa8f0", oval(0, 0, 18), "p"), fill(NUIT, oval(0, 0, 13), "pg"), fill(WHITE, oval(-14, -16, 8, 7))]),
+    ("Boutons", [fill(NOIR, oval(0, 0, 46)), fill("#3f66c8", oval(0, 0, 39)), fill("#7d9cf0", oval(-2, -3, 33)), fill("#3f66c8", oval(0, 0, 27)), *vit((0, 0), *[fill(NUIT, oval(x, y, 6)) for x in (-10, 10) for y in (-10, 10)], line(CREAM, 4.5, "M -10 -10 L 10 10"), line(CREAM, 4.5, "M 10 -10 L -10 10"), tourne=16, vite=1.5)]),
+    ("Arc-en-ciel", [fill(NOIR, oval(0, 0, 47)), *[one for c, r in (("#ff4a5e", 41), ("#ff9a2e", 35), ("#ffe04a", 29), ("#5fd06a", 23)) for one in vit((0, 0), fill(c, oval(0, 0, r)), gonfle=0.05, vite=3, phase=r / 6)], fill("#3fa8f0", oval(0, 0, 18), "p"), fill(NUIT, oval(0, 0, 13), "pg"), fill(WHITE, oval(-14, -16, 8, 7))]),
     ("Manga", [fill(NOIR, oval(0, 0, 40, 52)), fill("#1f4fc0", oval(0, 6, 32, 42), "p"), fill("#5ad0ff", "M -28 18 C -20 4 20 4 28 18 C 24 38 12 48 0 48 C -12 48 -24 38 -28 18 Z", "p"), fill(NUIT, oval(0, 0, 15, 20), "pg"), fill(WHITE, oval(-12, -22, 12, 14), "p"), fill(WHITE, oval(13, 20, 6, 7), "p"), line(NOIR, 10, "M 22 -46 C 36 -40 44 -30 50 -20", "m")]),
     ("Larmoyants", [fill(NOIR, oval(0, 0, 47)), fill("#5aa9e6", "M -40 12 C -20 4 20 4 40 12 C 32 34 16 42 0 42 C -16 42 -32 34 -40 12 Z", "", 0.85), fill(WHITE, oval(-13, -14, 15, 16), "p"), fill(WHITE, oval(16, 8, 7), "p"), fill("#3f8fd8", "M 34 30 C 46 46 48 58 36 60 C 24 58 24 46 34 30 Z", "my"), fill("#a8dcff", "M 34 38 C 41 48 42 55 36 56 C 29 55 29 48 34 38 Z", "my")]),
     ("Pixels", [fill(NUIT, "M -24 -44 L 24 -44 L 24 -34 L 34 -34 L 34 -24 L 44 -24 L 44 24 L 34 24 L 34 34 L 24 34 L 24 44 L -24 44 L -24 34 L -34 34 L -34 24 L -44 24 L -44 -24 L -34 -24 L -34 -34 L -24 -34 Z"), fill(WHITE, "M -24 -24 L 0 -24 L 0 0 L -24 0 Z", "p"), fill(WHITE, "M 8 8 L 20 8 L 20 20 L 8 20 Z", "p")]),
     ("Robot", [fill(NUIT, box(-44, -38, 88, 76, 20)), line("#5ad9ff", 5, box(-36, -30, 72, 60, 14), "o"), fill("#5ad9ff", oval(0, 0, 18), "pg"), fill("#e0faff", oval(0, 0, 9), "pc"), line("#5ad9ff", 3, "M -28 16 L 28 16", "c")]),
-    ("Fleuris", [*[fill(NOIR, move(oval(0, -28, 22, 25), i * 72, (0, 0))) for i in range(5)], *[fill("#ff8fae", move(oval(0, -28, 16, 19), i * 72, (0, 0))) for i in range(5)], fill(NOIR, oval(0, 0, 19), "p"), fill("#ffd34f", oval(0, 0, 14), "p"), fill(WHITE, oval(-5, -5, 4), "p")]),
+    ("Fleuris", [*vit((0, 0), *[fill(NOIR, move(oval(0, -28, 22, 25), i * 72, (0, 0))) for i in range(5)], *[fill("#ff8fae", move(oval(0, -28, 16, 19), i * 72, (0, 0))) for i in range(5)], spin=0.4), fill(NOIR, oval(0, 0, 19), "p"), fill("#ffd34f", oval(0, 0, 14), "p"), fill(WHITE, oval(-5, -5, 4), "p")]),
 ]
 
 # --- Coupes : de nouvelles mèches ------------------------------------------------------------------
@@ -1344,6 +1226,17 @@ COUPES = [
 COUVRE = ["Casquette", "Bonnet", "Gibus", "Fête", "Sorcière", "Chef", "Noël", "Cow-boy", "Viking", "Astronaute", "Samouraï",
           "Béret", "Canotier", "Sombrero", "Chantier", "Fez", "Champignon", "Mortier", "Canard", "Orage", "Planète"]
 
+# Les lunettes derrière lesquelles on ne voit pas les yeux : tous les deux, ou le gauche.
+CACHE = ["Noires", "Aviateur", "Cœurs", "Étoiles", "Pixel", "3D", "Ski", "Visière", "Flammèches", "Nébuleuse", "Œil de chat", "Stores", "Natation",
+         "Steampunk", "Loup", "Casque VR", "Marguerites", "Bandeau ninja", "Cristal", "Éclipse"]
+CACHE_GAUCHE = ["Pirate"]
+
+# Les matières dont le motif ondule doucement.
+ONDULE = {"Tigrée", "Léopard", "Pastèque", "Mousse", "Arc-en-ciel"}
+
+# Au cou : ils laissent la place à une bouche qui crie.
+COU = {"Papillon", "Écharpe", "Chaîne en or", "Hawaï", "Cravate", "Collier de perles", "Médaille", "Grelot", "Collier à pointes"}
+
 # Comment chaque outil vit, tenu par sa main : balancement et sa vitesse, geste vif et
 # sa vitesse, trajet en x et en y et sa vitesse, puis rayon de son orbite autour de la
 # flamme (zéro : il reste à sa place).
@@ -1361,7 +1254,7 @@ GESTES = {
     "Ballon": [0.10, 1.1, 0, 1, 0, 7, 1.7, 0],
     "Trident": [0.03, 1.8, 0, 1, 0, 12, 2.2, 0],
     "Faux": [0.04, 1.6, -0.50, 1.2, 0, 3, 1.6, 0],
-    "Sabre néon": [0.05, 2.2, 0.80, 1.9, 0, 4, 2.2, 0],
+    "Sabre néon": [0.05, 2.2, 0.55, 1.9, 0, 4, 2.2, 0],
     "Sceptre": [0.05, 1.4, 0, 1, 0, 8, 1.8, 0],
     "Galaxie": [0, 1, 0, 1, 0, 5, 2.4, 196],
     "Dragonnet": [0.08, 1.9, 0, 1, 7, 16, 1.7, 0],
@@ -1499,15 +1392,19 @@ def tidy(slot, items):
     out = []
     for name, layers in items:
         done = []
-        for flags, color, alpha, width, d in layers:
+        for flags, color, alpha, width, d, *vie in layers:
             # De dos, on ne voit ni lunettes ni moustache ; une écharpe, si.
             if slot not in ("tete", "matiere", "yeux", "bouche") and "s" not in flags and "f" not in flags:
                 flags += "f"
             if slot == "barbe" and color not in PAS_POIL:
                 flags += "w"
+            if slot == "parure" and name in COU and "s" in flags:
+                flags += "j"
+            if name in ONDULE and slot == "matiere" and not vie:
+                vie = [[200, 246, 0, 1.5, round(len(done) * 0.6 % 6.3, 1), 0.012, 0, 2.5, 0]]
             assert len(d) % 6 == 2, name
             num = lambda v: int(v) if v == int(v) else v
-            done.append([flags, color, alpha, width, [num(round(v, 1)) for v in d]])
+            done.append([flags, color, alpha, width, [num(round(v, 1)) for v in d], *([num(v) for v in one] for one in vie)])
         out.append([name, done])
     return out
 
@@ -1528,11 +1425,20 @@ def main():
         while not skin[-1]:
             skin.pop()
         packs.append([name, skin])
+    plan = json.loads((ROOT / "assets/outils/plan.json").read_text(encoding="utf-8"))
+    images = []
+    for name, case in zip(names["outil"], plan["repos"]["cases"]):
+        o = plan["outils"][name]
+        images.append(["b" * (name in DERRIERE) + "l" * (name in LUMINEUX), o["place"], [o["colonnes"], o["images"], o["cadence"]], case])
     dump = lambda v: json.dumps(v, ensure_ascii=False, separators=(",", ":"))
     lines = [f'"niveau_max":{NIVEAU_MAX}', f'"raretes":{json.dumps(RARETES, ensure_ascii=False, separators=(",", ":"))}', f'"niveaux":{json.dumps(NIVEAUX, separators=(",", ":"))}']
     lines += [
         f'"retires":{dump(RETIRES)}',
         f'"couvre":{dump([number("tete", name) for name in COUVRE])}',
+        f'"cache":{dump([number("lunettes", name) for name in CACHE])}',
+        f'"cache_gauche":{dump([number("lunettes", name) for name in CACHE_GAUCHE])}',
+        f'"images":{dump(images)}',
+        f'"repos":{dump(plan["repos"]["taille"])}',
         f'"gestes":{dump([GESTES.get(name, TENU) for name in names["outil"]])}',
         f'"teintes":{dump([TEINTES[name] for name in names["matiere"]])}',
         f'"packs":{dump(packs)}',

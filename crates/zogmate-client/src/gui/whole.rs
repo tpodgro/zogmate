@@ -21,6 +21,8 @@ impl App {
     /// qu'elle est affichée ; `desk` : des réglages sont ouverts par-dessus.
     pub(super) fn ui_whole(&mut self, ctx: &egui::Context, desk: bool) -> bool {
         let there = self.page == Page::Server && self.lobby_open() && !desk;
+        // Sans la scène, il n'y a que les partages à mettre en grand.
+        let there = there && (!self.settings.scene_hidden || self.stage_open());
         let f11 = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F11));
         if !self.whole {
             if !(there && f11) {

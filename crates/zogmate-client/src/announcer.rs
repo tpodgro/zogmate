@@ -40,20 +40,22 @@ impl Announcer {
         self.voice.id == voices::chosen(voice, english).id
     }
 
-    /// La phrase de cet évènement, s'il en a une et que la voix est libre.
+    /// La phrase de cet évènement. Un enregistrement plus ancien ne les a pas toutes.
+    pub fn phrase(&self, sound: Sound) -> Option<Arc<[f32]>> {
+        let phrase = self.phrases.get(sound.phrase())?;
+        (!phrase.is_empty()).then(|| phrase.clone())
+    }
+
+    /// La même, si la voix est libre.
     pub fn say(&mut self, sound: Sound) -> Option<Arc<[f32]>> {
-        let phrase = self.phrases.get(sound.phrase()?)?;
-        // Un enregistrement plus ancien n'a pas toutes les phrases.
-        if phrase.is_empty() {
-            return None;
-        }
+        let phrase = self.phrase(sound)?;
         let now = Instant::now();
         if self.until.is_some_and(|t| now < t) {
             return None;
         }
         let secs = phrase.len() as f32 / SAMPLE_RATE as f32;
         self.until = Some(now + Duration::from_secs_f32(secs));
-        Some(phrase.clone())
+        Some(phrase)
     }
 }
 
@@ -116,14 +118,15 @@ mod tests {
     #[test]
     fn one_phrase_at_a_time() {
         let mut a = Announcer::load("", false).unwrap();
-        assert!(a.say(Sound::Message).is_none());
         assert!(a.say(Sound::Join).is_some());
         assert!(a.say(Sound::Leave).is_none());
+        // Un essai demandé dans les réglages n'attend pas.
+        assert!(a.phrase(Sound::Leave).is_some());
     }
 
     #[test]
     fn spoken_sounds_fill_the_recording() {
-        let mut all: Vec<_> = Sound::ALL.iter().filter_map(|s| s.phrase()).collect();
+        let mut all: Vec<_> = Sound::ALL.iter().map(|s| s.phrase()).collect();
         all.sort();
         assert_eq!(all, (0..PHRASES).collect::<Vec<_>>());
     }

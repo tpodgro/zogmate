@@ -73,8 +73,9 @@ complémentaires* puis *Exécuter quand même*.
   l'heure de ton ordinateur. Les personnes du canal y sont assises en cercle, et
   la vue suit ta souris ou se fait glisser. L'heure et l'icône des réglages, en
   haut à droite, ouvrent les réglages de la scène : lumière, lieu et flammes.
-  On peut aussi masquer la scène, seulement chez soi : les flammes restent, en
-  grille sur un fond uni.
+  On peut aussi masquer la scène, seulement chez soi : le tchat prend alors tout
+  le centre, les membres sa droite, et les partages d'écran comme les jeux
+  s'ouvrent à la place du tchat. Un bouton en haut la fait revenir.
 - **Une personne, une flamme** : chacun a sa silhouette et sa couleur, à choisir
   dans son profil, parmi vingt et une. La flamme est en 3D, éclairée par le
   feu (en 2D si tu préfères). Elle bouge et parle avec la voix, s'emballe quand on
@@ -341,6 +342,9 @@ complémentaires* puis *Exécuter quand même*.
 - **Savoir qui vient et qui part** : un son, ou une voix, quand quelqu'un rejoint
   ou quitte ton canal, et un autre quand un ami ou une autre personne se connecte
   au serveur ou s'en va.
+- **Une voix, un son ou rien** : pour chaque notification (arrivées, messages, pokes,
+  appels, jeux, micro, connexion), dans Réglages, « Sons ». Un bouton fait écouter
+  chacune.
 - **Mises à jour automatiques** : au lancement, Zogmate installe la nouvelle
   version s'il y en a une, puis se relance (version installée sous Windows, réglage
   désactivable). S'il est déjà ouvert, il prévient, laisse quelques secondes pour
@@ -869,7 +873,9 @@ inventés) ; Stuart et Peter ([Voice-Zero](https://github.com/OwenTyme/voice-zer
 CC0) ; Alba (Alba MacKenna, CC-BY 4.0, modifiée) ; Anna, Paul, Vera, Éponine,
 Fantine, Jane, George et Michael
 ([VCTK](https://datashare.ed.ac.uk/handle/10283/3443), université d'Édimbourg,
-CC-BY 4.0, modifiées). `tools/gen-voix.py` les fabrique.
+CC-BY 4.0, modifiées). Yass, Bruno, Momo, Toma, Lucas, Karim et Ludo imitent la
+voix de membres du club de Zogmate, avec leur accord. `tools/gen-voix.py` les
+fabrique.
 
 Le site utilise la police [Rubik](https://github.com/googlefonts/rubik) (SIL Open
 Font License 1.1, texte dans `docs/fonts/LICENSE`).

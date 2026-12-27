@@ -114,6 +114,8 @@ mod style_bar;
 mod thanks;
 #[path = "gui/theme.rs"]
 mod theme;
+#[path = "gui/tools.rs"]
+mod tools;
 #[path = "gui/tour.rs"]
 mod tour;
 #[path = "gui/tray.rs"]
@@ -151,7 +153,7 @@ use tree::DragChannel;
 use zogmate_client::audio::{self, AudioOptions, Controls, TransmitMode};
 use zogmate_client::net;
 use zogmate_client::session::{Command, ConnectParams, Deposit, Event, Session};
-use zogmate_client::sounds::Sound;
+use zogmate_client::sounds::{Notice, Sound};
 use zogmate_proto::rights;
 use zogmate_proto::{
     BanInfo, Banner, ChannelExtra, ChannelId, ChannelInfo, ChatMessage, ChatTarget, ClientId,
@@ -1543,10 +1545,8 @@ impl App {
         let mut renamed: Option<String> = None;
         let mut join_voices = false;
         let controls = &self.controls;
-        let presence = self.settings.sound_presence;
-        // Dans un appel direct, « en ligne » n'a pas de sens : on rejoint l'appel.
-        let elsewhere = self.settings.sound_server && !call;
-        let messages = self.settings.sound_messages;
+        // Sans notification à part pour les amis, un ami compte comme tout le monde.
+        let apart = |s| !call && controls.sfx_way(s) != Notice::Off;
         let focused = self.focused;
         let friends = &self.settings.friends;
         match msg {
@@ -1643,7 +1643,7 @@ impl App {
                     .map(|c| c.nickname.clone())
                     .collect();
                 if !first && !started.is_empty() {
-                    controls.play(Sound::ShareStart);
+                    controls.play(Sound::Live);
                     for name in started {
                         v.info(tf!("{} est en direct sur Twitch : clique sur « TWITCH » à côté de son nom pour regarder", name));
                     }
@@ -1711,8 +1711,9 @@ impl App {
             ServerMsg::ClientJoined(c) => {
                 let friend = friends.iter().any(|f| f.identity == c.identity);
                 let here = c.channel == v.my_channel();
-                if let Some(s) = arrival_sound(friend && !call, here, presence, elsewhere) {
-                    controls.play(s);
+                // Dans un appel direct, « en ligne » n'a pas de sens : on rejoint l'appel.
+                if here || !call {
+                    controls.play(arrival_sound(friend && apart(Sound::Friend), here));
                 }
                 if friend {
                     toast = Some((tf!("{} vient de se connecter.", c.nickname), false));
@@ -1750,8 +1751,9 @@ impl App {
                     }
                     let friend = friends.iter().any(|f| f.identity == c.identity);
                     let here = c.channel == v.my_channel();
-                    if let Some(s) = departure_sound(friend && !call, here, presence, elsewhere) {
-                        controls.play(s);
+                    if here || !call {
+                        let friend = friend && apart(Sound::FriendGone);
+                        controls.play(departure_sound(friend, here));
                     }
                     if here {
                         v.info(tf!("{} est parti ({})", c.nickname, i18n::td(&reason)));
@@ -1796,14 +1798,10 @@ impl App {
                         self.scroll_to_bottom = true;
                         controls.play(Sound::Moved);
                     } else if channel == mine {
-                        if presence {
-                            controls.play(Sound::Join);
-                        }
+                        controls.play(Sound::Join);
                         v.info(tf!("{} a rejoint le canal", name));
                     } else if old == mine {
-                        if presence {
-                            controls.play(Sound::Leave);
-                        }
+                        controls.play(Sound::Leave);
                         v.info(tf!("{} a quitté le canal", name));
                     }
                 }
@@ -1933,16 +1931,15 @@ impl App {
                     mention = Some(text);
                     // « Ne pas déranger » : pas de son venu d'ailleurs.
                     let mine = v.my_channel();
-                    if messages && (tab == ChatTab::Channel(mine) || !v.quiet(mine)) {
+                    if tab == ChatTab::Channel(mine) || !v.quiet(mine) {
                         controls.play(Sound::Mention);
                     }
                 }
-                let messages = messages && !tagged;
                 match m.target.clone() {
                     ChatTarget::Channel(channel) => {
                         // Dans le canal : un son seulement si on regarde ailleurs.
                         let shown = v.tab == ChatTab::Channel(channel);
-                        if !mine && messages && (!focused || !shown) {
+                        if !mine && !tagged && (!focused || !shown) {
                             controls.play(Sound::Message);
                         }
                         let log = v.logs.entry(channel).or_default();
@@ -1954,7 +1951,7 @@ impl App {
                     }
                     ChatTarget::Server => {
                         let shown = v.tab == ChatTab::Server;
-                        if !mine && messages && (!focused || !shown) {
+                        if !mine && !tagged && (!focused || !shown) {
                             controls.play(Sound::Message);
                         }
                         if !mine && !(shown && self.chat.looking) {
@@ -1968,8 +1965,8 @@ impl App {
                         let name = v.nick(other);
                         let shown = v.tab == ChatTab::Dm(other);
                         let unread = !mine && !(shown && self.chat.looking);
-                        if !mine && messages {
-                            controls.play(Sound::Message);
+                        if !mine && !tagged {
+                            controls.play(Sound::Private);
                         }
                         let identity = v
                             .clients
@@ -2053,7 +2050,7 @@ impl App {
                 v.activity.insert(channel);
                 let place = tf!("« {} »", v.channel_name(channel));
                 let text = tf!("{} t'a tagué dans {}", from_name, place);
-                if messages && !v.quiet(v.my_channel()) {
+                if !v.quiet(v.my_channel()) {
                     controls.play(Sound::Mention);
                 }
                 mention = Some(Some((text, id)));
@@ -2532,6 +2529,7 @@ impl eframe::App for App {
             return;
         }
         motion::set_calm(ctx, self.settings.calm);
+        tools::tidy(ctx);
         self.offer_calibration();
         // Le calibrage passe avant un lien d'invitation : on arrive bien réglé.
         if self.calibrate.is_none() && std::mem::take(&mut self.auto_connect) {
@@ -2985,7 +2983,7 @@ impl App {
             .is_some_and(|v| matches!(v.tab, ChatTab::Channel(c) if v.text_only(c)));
         // Un canal textuel mis au centre : inutile de montrer deux fois son tchat.
         let lobby = self.lobby_open();
-        let side = self.side_open() && (lobby || self.settings.side_tab != 0);
+        let side = self.side_open() && (lobby || self.side_tab() != 0);
         // Fenêtre étroite : le panneau de droite prend toute la place du centre.
         let alone = side && self.narrow;
         if side && !alone {
@@ -3016,6 +3014,7 @@ impl App {
                     ui.spacing_mut().item_spacing.y = 6.0;
                     self.ui_trial_banner(ui);
                     self.ui_game_banner(ui);
+                    self.ui_share_offers(ui);
                     self.ui_share_preview(ui);
                 });
                 if !lobby {
@@ -3070,7 +3069,9 @@ impl App {
         let open = self.side_open();
         let game = lobby && self.game_shown();
         let scene = lobby && !self.stage_open() && !game;
-        let games = lobby && !game && self.may_play();
+        let fills = self.chat_fills();
+        let hidden = self.settings.scene_hidden;
+        let games = (lobby || fills) && !game && self.may_play();
         let mut toggle = false;
         let mut aside = false;
         let size = egui::vec2(ui.available_width(), 60.0);
@@ -3079,9 +3080,10 @@ impl App {
         let icon = if text_only { icons::TAG } else { icons::VOLUME };
         let at = egui::pos2(rect.left() + 28.0, y);
         icons::paint(ui.painter(), icon, at, 24.0, theme::ORANGE);
-        let room = rect.width() - if scene { 64.0 } else { 164.0 } - if games { 46.0 } else { 0.0 };
+        let more = f32::from(u8::from(games)) + f32::from(u8::from(hidden));
+        let room = rect.width() - if scene { 64.0 } else { 164.0 } - more * 46.0;
         // Plusieurs streams : la télécommande est au bout du bandeau.
-        let remote = lobby && self.has_remote() && room > 420.0;
+        let remote = (lobby || fills) && self.has_remote() && room > 420.0;
         let room = if remote {
             (room * 0.24).clamp(90.0, 210.0)
         } else {
@@ -3093,9 +3095,7 @@ impl App {
         let font = egui::FontId::proportional(13.0);
         emoji::paint_line(ui, egui::pos2(left, y + 11.0), &sub, font, p.dim, room);
         if remote {
-            let end = rect.right()
-                - if open || scene { 10.0 } else { 62.0 }
-                - if games { 48.0 } else { 0.0 };
+            let end = rect.right() - if open || scene { 10.0 } else { 62.0 } - more * 48.0;
             let bar = rect.with_min_x(left + room + 10.0).with_max_x(end);
             self.ui_remote(ui, bar.shrink2(egui::vec2(0.0, 12.0)), false);
         }
@@ -3107,25 +3107,36 @@ impl App {
         let ui = &mut row;
         // Sur la scène, le tchat s'ouvre dans son coin ; ouvert, il a sa croix.
         if !open && !scene {
-            let r = icons::button_with(ui, icons::FORUM, tr("Ouvrir le tchat"), 40.0, None, false);
-            if unread > 0 {
+            let (icon, tip) = if fills {
+                (icons::PEOPLE, tr("Membres"))
+            } else {
+                (icons::FORUM, tr("Ouvrir le tchat"))
+            };
+            let r = icons::button_with(ui, icon, tip, 40.0, None, false);
+            if unread > 0 && !fills {
                 let at = r.rect.right_top() + egui::vec2(-7.0, 8.0);
                 rail_badge(ui, at, &unread.min(99).to_string(), p.accent);
             }
             tour::mark(ui.ctx(), Spot::Side, r.rect);
             toggle = r.clicked();
         }
-        let mut play = false;
+        let (mut play, mut back) = (false, false);
         if games {
             let tip = tr("Jouer à un jeu");
             play = icons::button_with(ui, icons::GAMEPAD, tip, 40.0, None, false).clicked();
         }
-        if !lobby {
+        if hidden {
+            let tip = tr("Réafficher la scène");
+            back = icons::button_with(ui, icons::FIRE, tip, 40.0, None, false).clicked();
+        } else if !lobby {
             let tip = tr("Remettre ce tchat dans le panneau et revoir le lobby");
             aside = icons::button_with(ui, icons::NEXT, tip, 40.0, None, false).clicked();
         }
         if play {
             self.open_games();
+        }
+        if back {
+            self.show_scene();
         }
         if aside {
             self.chat.centered = false;
@@ -3149,11 +3160,14 @@ impl App {
     /// Panneau de droite : le tchat, les membres, les infos ou la scène.
     fn ui_side(&mut self, ui: &mut egui::Ui) {
         let p = pal();
-        let mut tab = self.settings.side_tab;
+        let before = self.side_tab();
+        let mut tab = before;
+        let fills = self.chat_fills();
         let mut close = false;
         let mut find = false;
         let mut center = false;
         let reading = !self.narrow
+            && !self.settings.scene_hidden
             && (self.view.as_ref())
                 .is_some_and(|v| matches!(v.tab, ChatTab::Channel(c) if v.text_only(c)));
         let can_search = self.view.as_ref().is_some_and(|v| v.can_search);
@@ -3170,6 +3184,10 @@ impl App {
                 (1, icons::PEOPLE, tr("Membres")),
                 (2, icons::INFO, tr("Infos du canal")),
             ] {
+                // Le tchat est déjà au centre.
+                if n == 0 && fills {
+                    continue;
+                }
                 let ink = (tab == n).then_some(p.strong);
                 let r = icons::button_with(ui, icon, tip, 38.0, ink, false);
                 if tab == n {
@@ -3198,7 +3216,7 @@ impl App {
                 }
             });
         });
-        if tab != self.settings.side_tab {
+        if tab != before {
             self.settings.side_tab = tab;
             self.settings.save();
         }
@@ -3216,9 +3234,9 @@ impl App {
         let pad = egui::Margin::symmetric(10, 0);
         egui::Frame::new().inner_margin(pad).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
-            if self.settings.side_tab == lobby::SCENE_TAB {
+            if self.side_tab() == lobby::SCENE_TAB {
                 self.ui_scene(ui);
-            } else if self.settings.side_tab == 0 {
+            } else if self.side_tab() == 0 {
                 self.ui_chat(ui);
             } else {
                 self.ui_members(ui);
@@ -3250,6 +3268,10 @@ impl App {
     /// panneau de droite, qui s'ouvre au besoin.
     fn show_chat(&mut self) {
         if !self.lobby_open() {
+            // Le panneau couvrirait le tchat d'une fenêtre étroite.
+            if self.chat_fills() && self.narrow {
+                self.set_side_open(false);
+            }
             return;
         }
         if !self.side_open() || self.settings.side_tab != 0 {
@@ -3904,7 +3926,7 @@ impl App {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                if self.settings.side_tab == 2 {
+                if self.side_tab() == 2 {
                     self.ui_info(ui, &mut actions, &mut edit);
                     return;
                 }
@@ -5412,23 +5434,22 @@ fn file_name(p: &std::path::Path) -> String {
         .unwrap_or_default()
 }
 
-/// Ce qu'on entend quand quelqu'un se connecte au serveur. `here` : il arrive
-/// dans mon canal ; `presence` et `elsewhere` : mes réglages, pour mon canal et
-/// pour le reste du serveur.
-fn arrival_sound(friend: bool, here: bool, presence: bool, elsewhere: bool) -> Option<Sound> {
+/// Ce qu'on entend quand quelqu'un se connecte au serveur. `friend` : un ami, et
+/// je veux une notification à part pour eux ; `here` : il arrive dans mon canal.
+fn arrival_sound(friend: bool, here: bool) -> Sound {
     match (friend, here) {
-        (true, _) => Some(Sound::Friend),
-        (false, true) => presence.then_some(Sound::Join),
-        (false, false) => elsewhere.then_some(Sound::Online),
+        (true, _) => Sound::Friend,
+        (false, true) => Sound::Join,
+        (false, false) => Sound::Online,
     }
 }
 
 /// Et quand il le quitte.
-fn departure_sound(friend: bool, here: bool, presence: bool, elsewhere: bool) -> Option<Sound> {
+fn departure_sound(friend: bool, here: bool) -> Sound {
     match (friend, here) {
-        (true, _) => Some(Sound::FriendGone),
-        (false, true) => presence.then_some(Sound::Leave),
-        (false, false) => elsewhere.then_some(Sound::Offline),
+        (true, _) => Sound::FriendGone,
+        (false, true) => Sound::Leave,
+        (false, false) => Sound::Offline,
     }
 }
 
@@ -6414,17 +6435,11 @@ mod presence_tests {
     fn nobody_comes_or_goes_in_silence() {
         for friend in [true, false] {
             for here in [true, false] {
-                let came = arrival_sound(friend, here, true, true);
-                let gone = departure_sound(friend, here, true, true);
-                assert!(came.is_some() && gone.is_some() && came != gone);
+                assert_ne!(arrival_sound(friend, here), departure_sound(friend, here));
             }
         }
-        assert_eq!(arrival_sound(false, true, true, true), Some(Sound::Join));
-        assert_eq!(arrival_sound(false, false, true, false), None);
-        assert_eq!(departure_sound(false, true, false, true), None);
-        assert_eq!(
-            departure_sound(true, false, false, false),
-            Some(Sound::FriendGone)
-        );
+        assert_eq!(arrival_sound(false, true), Sound::Join);
+        assert_eq!(arrival_sound(false, false), Sound::Online);
+        assert_eq!(departure_sound(true, true), Sound::FriendGone);
     }
 }

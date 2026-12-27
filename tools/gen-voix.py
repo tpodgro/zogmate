@@ -20,7 +20,8 @@ avoir accepté les conditions de https://huggingface.co/kyutai/pocket-tts et êt
 connecté à Hugging Face.
 
 N'utiliser que des voix dont la licence permet la distribution : ni Cosette ni
-Jean (usage non commercial). Une voix ajoutée ici s'ajoute aussi à `voices.rs`,
+Jean (usage non commercial). Pour celle d'une personne qu'on connaît, il faut son
+accord. Une voix ajoutée ici s'ajoute aussi à `voices.rs`,
 à `VOICES` dans `app.js`, et au README.
 """
 import os, re, subprocess, sys, unicodedata
@@ -28,6 +29,8 @@ from pathlib import Path
 
 SLOT, TAKES = 2.0, 12
 CATALOGUE = "hf://kyutai/tts-voices/"
+# Les voix du club partent d'extraits qui ne sont pas publiés : <VOIX_CLUB>/<voix>.wav.
+CLUB = os.environ.get("VOIX_CLUB")
 VOICES = {
     "robin": ("fr", CATALOGUE + "cml-tts/fr/4482_3103_000063-0001_enhanced.wav"),
     "sacha": ("fr", CATALOGUE + "cml-tts/fr/928_486_000075-0001_enhanced.wav"),
@@ -37,6 +40,7 @@ VOICES = {
     "manon": ("fr", CATALOGUE + "cml-tts/fr/2154_2576_000020-0003_enhanced.wav"),
     "juliette": ("fr", CATALOGUE + "cml-tts/fr/577_394_000070-0001_enhanced.wav"),
     "charlie": ("fr", CATALOGUE + "cml-tts/fr/8128_7016_000047-0002_enhanced.wav"),
+    **{v: ("fr", f"{CLUB}/{v}.wav") for v in ["yass", "bruno", "momo", "toma", "lucas", "karim", "ludo"] if CLUB},
     "anna": ("en", "anna"),
     "vera": ("en", "vera"),
     "paul": ("en", "paul"),
@@ -58,12 +62,18 @@ PHRASES = {
            "Micro coupé.", "Micro activé.", "Son coupé.", "Son, activé.", "Partage d'écran.",
            "Un ami est en ligne.", "Un ami est hors ligne.", "Quelqu'un est en ligne.", "Quelqu'un est hors ligne.",
            "Partage terminé.", "Connexion perdue.", "Connexion rétablie.", "Demande d'ami.", "Demande acceptée.",
-           "Tu as été expulsé.", "Appel terminé.", "Appel manqué.", "Micro bloqué.", "Micro débloqué."],
+           "Tu as été expulsé.", "Appel terminé.", "Appel manqué.", "Micro bloqué.", "Micro débloqué.",
+           "Nouvelle partie.", "À toi de jouer.", "À toi de dessiner.", "Mot trouvé.", "Partie terminée.",
+           "Nouveau message.", "Message privé.", "On t'a mentionné.", "On t'a envoyé un poke.", "Appel entrant.",
+           "En direct sur Twitch.", "Ça n'a pas marché."],
     "en": ["Connected.", "Disconnected.", "Someone joined.", "Someone left.", "Channel switched.",
            "Microphone muted.", "Microphone activated.", "Sound muted.", "Sound resumed.", "Screen sharing started.",
            "A friend is online.", "A friend is offline.", "Someone is online.", "Someone is offline.",
            "Screen sharing stopped.", "Connection lost.", "Connection restored.", "Friend request.", "Request accepted.",
-           "You were kicked.", "Call ended.", "Missed call.", "Microphone blocked.", "Microphone unblocked."],
+           "You were kicked.", "Call ended.", "Missed call.", "Microphone blocked.", "Microphone unblocked.",
+           "New game.", "Your turn.", "Your turn to draw.", "Word found.", "Game over.",
+           "New message.", "Private message.", "You were mentioned.", "You got a poke.", "Incoming call.",
+           "Live on Twitch.", "That did not work."],
 }
 MODELS = {"fr": "french", "en": "english"}
 OUT = Path(__file__).resolve().parent.parent / "assets" / "voix"
@@ -93,9 +103,10 @@ def heard(text, lang):
     text = unicodedata.normalize("NFD", text.lower())
     words = re.findall(r"[a-z]+", "".join(c for c in text if not unicodedata.combining(c)))
     if lang == "fr":
-        same = {"sont": "son", "sons": "son", "amis": "ami"}
+        same = {"sont": "son", "sons": "son", "amis": "ami"} | dict.fromkeys(["poque", "poques", "pokes", "poc", "pok", "pock"], "poke")
         words = [same[w] if w in same else re.sub(r"(ees|ee|es|er|ez|e)$", "e", w) for w in words]
-    return "".join(words)
+    # « got a » et « gotta » se prononcent pareil.
+    return "".join(words).replace("gotta", "gota")
 
 
 def clean(audio, rate):

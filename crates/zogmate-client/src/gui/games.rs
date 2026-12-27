@@ -335,7 +335,7 @@ impl App {
                         }
                     }
                     Said::Found { seat } => {
-                        self.controls.play(Sound::Friend);
+                        self.controls.play(Sound::GameFound);
                         Line::Found(who(seat).map_or(String::new(), |s| s.name))
                     }
                     Said::Near { text } => Line::Near(text),
@@ -365,7 +365,7 @@ impl App {
         if before.is_none() {
             play.shown = seated;
             if !seated {
-                self.controls.play(Sound::ShareStart);
+                self.controls.play(Sound::GameNew);
             }
         }
         let was_me = before.as_ref().is_some_and(|b| b.me.is_some());
@@ -384,7 +384,7 @@ impl App {
                         DrawPhase::Choosing => {
                             play.sheet.clear();
                             if table.me == Some(now.artist) {
-                                self.controls.play(Sound::Mention);
+                                self.controls.play(Sound::GameDraw);
                             }
                         }
                         DrawPhase::Reveal => play.note(Line::Word(now.word.clone())),
@@ -398,11 +398,11 @@ impl App {
                     _ => None,
                 };
                 if now.turn.is_some() && now.turn == table.me && turn != now.turn {
-                    self.controls.play(Sound::Message);
+                    self.controls.play(Sound::GameTurn);
                 }
             }
             (Stage::Over(_), Some(Stage::Draw(_) | Stage::Poker(_))) => {
-                self.controls.play(Sound::Connected);
+                self.controls.play(Sound::GameOver);
             }
             _ => {}
         }
