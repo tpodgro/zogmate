@@ -307,8 +307,9 @@ complémentaires* puis *Exécuter quand même*.
   d'autres amis dans l'appel (voix, tchat, fichiers, écran).
 - **Amis sans compte** : chaque ordinateur a un tag unique, du type
   `TOMAZKI#EUW99`. Ajoute tes amis, vois quand ils se connectent et sur quel
-  serveur tu les as vus pour la dernière fois. Avec son **code ami**, tu ajoutes
-  quelqu'un même s'il est hors ligne et sans serveur commun.
+  serveur tu les as vus pour la dernière fois. Avec son **code ami**, du type
+  `TOMAZKI#EUW99K7QF2`, tu ajoutes quelqu'un que tu n'as jamais croisé sur un
+  serveur, puis tu l'appelles.
 - **Poke** : attire l'attention de quelqu'un (son, bannière, fenêtre qui tremble).
   Le petit mot peut être **lu à voix haute** chez lui, avec la voix que tu choisis.
   Sa flamme réagit avec l'**animation** que tu choisis (sursaut, salto, crêpe, fusée,
@@ -465,10 +466,15 @@ des paquets au même moment : chaque box croit recevoir une réponse et laisse
 passer. Dans ce dernier cas, l'appel met jusqu'à 45 secondes à sonner, et les
 deux applications doivent être à jour.
 
-Pour pouvoir s'appeler, deux amis doivent s'être retrouvés une fois sur un
-même serveur avec la version 0.6 ou plus : leurs applications y échangent la
-clé qui leur permet ensuite de se retrouver sans serveur. Les appels directs
-se désactivent dans les réglages.
+Pas besoin de s'être déjà croisés sur un serveur. Copie ton **code ami** (en
+bas de ta liste d'amis), envoie-le ; l'autre le colle dans « Ajouter », tu
+acceptes, et vous pouvez vous appeler. Le code est ton tag, suivi de cinq
+caractères : `TOMAZKI#EUW99K7QF2`. La demande passe par l'annuaire
+décentralisé, chiffrée et signée, sans connexion directe : elle arrive même si
+une box bloque. Vous n'avez pas besoin d'être là au même moment, à deux heures
+près ; au-delà, elle attend que l'application de l'autre soit ouverte. Les deux
+applications doivent être à jour. Les appels directs se désactivent dans les
+réglages, et les demandes à distance avec eux.
 
 ### Mes appareils
 
@@ -799,9 +805,10 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - Amis : pas de serveur central, donc la présence d'un ami n'est visible que
   sur le serveur où tu es connecté. Hors de là, Zogmate indique le dernier
   serveur où il a été vu. Une demande d'ami se fait entre deux personnes
-  connectées au même serveur, ou avec un code ami (bouton ➕, « Ajouter un
-  ami ») : la demande arrive alors quand les deux applications sont ouvertes
-  et que les appels directs sont activés chez celui qui la reçoit.
+  connectées au même serveur, ou avec un code ami (« Ajouter ») : la demande
+  met alors jusqu'à quelques minutes, et demande que les appels directs soient
+  activés chez les deux. Qui a ton code peut encombrer ta boîte et retarder les
+  demandes des autres, sans pouvoir les lire.
 - Recherche de GIF : elle demande une clé GIPHY, fournie dans les versions
   publiées quand le secret `GIPHY_API_KEY` du dépôt est renseigné, ou saisie
   par chacun dans Réglages, « Tchat et contacts ». Une clé gratuite est limitée

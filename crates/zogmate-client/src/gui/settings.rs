@@ -64,6 +64,22 @@ pub struct Friend {
     pub pending: bool,
 }
 
+/// Quelqu'un que j'ajoute avec son code ami, pas encore retrouvé.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Invite {
+    pub code: String,
+    /// Pseudo écrit devant le code (peut être vide).
+    #[serde(default)]
+    pub name: String,
+}
+
+impl Invite {
+    /// `Pseudo#CODE`, ou `#CODE`.
+    pub fn label(&self) -> String {
+        format!("{}#{}", self.name, self.code)
+    }
+}
+
 impl Friend {
     pub fn tag(&self) -> String {
         zogmate_proto::tag_of(&self.identity)
@@ -207,6 +223,10 @@ pub struct Settings {
     pub quiet_full: bool,
     pub sound_messages: bool,
     pub friends: Vec<Friend>,
+    /// Codes ami saisis dont on cherche encore la personne.
+    pub invites: Vec<Invite>,
+    /// Identités dont j'ai refusé la demande : elle ne revient plus.
+    pub refused: Vec<String>,
     /// Panneau de droite (membres) visible.
     pub show_people: bool,
     /// Accepter les pokes des autres utilisateurs.
@@ -398,6 +418,8 @@ impl Default for Settings {
             quiet_full: true,
             sound_messages: true,
             friends: Vec::new(),
+            invites: Vec::new(),
+            refused: Vec::new(),
             show_people: true,
             accept_pokes: true,
             poke_shake: true,

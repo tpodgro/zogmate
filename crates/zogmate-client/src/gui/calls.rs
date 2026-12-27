@@ -20,12 +20,13 @@ use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use zogmate_client::courier::{self, Courier};
 use zogmate_client::net;
 use zogmate_client::sounds::{Notice, Sound};
 use zogmate_proto::ClientMsg;
 use zogmate_server::config::{ChannelConfig, Config};
 use zogmate_server::direct::{self, Direct};
-use zogmate_server::names::Published;
+use zogmate_server::names::{self, Published};
 use zogmate_server::state::Server;
 
 /// Port préféré du salon (un autre est pris s'il est occupé).
@@ -93,6 +94,10 @@ pub struct Calls {
     /// Amis qu'on essaie de joindre : nom, début, et si on a prévenu que
     /// c'était long.
     dialing: Vec<(String, Instant, bool)>,
+    /// Porte les demandes d'ami quand on n'a aucun serveur en commun.
+    courier: Option<Courier>,
+    /// Amis à qui l'envoi de ma demande a déjà été annoncé à l'écran.
+    told: HashSet<String>,
 }
 
 /// Issue de la remise d'une demande d'ami : identité de l'ami, remise ou non.
@@ -104,6 +109,9 @@ pub struct FriendAsk {
     pub name: String,
     pub rendezvous: String,
 }
+
+/// Demandes refusées retenues, les plus récentes.
+const REFUSED_KEPT: usize = 200;
 
 /// Délai entre deux tentatives de remise des demandes d'ami en attente.
 const DELIVERY_PAUSE: Duration = Duration::from_secs(90);
@@ -399,6 +407,7 @@ impl App {
             run.set_friends(keys.collect::<HashMap<_, _>>());
         }
         self.deliver_friend_requests(ctx);
+        self.courier_tick(ctx);
         let nick = self.settings.nickname.trim().to_string();
         if self.settings.direct_calls && !nick.is_empty() && !self.my_identity.is_empty() {
             self.calls.start(
@@ -412,7 +421,7 @@ impl App {
         for ring in rings {
             if let Some(key) = ring.ticket.strip_prefix(zogmate_proto::FRIEND_TICKET) {
                 let key = key.to_string();
-                self.friend_asked(ring.identity, ring.nickname, key);
+                self.friend_asked(ring.identity, ring.nickname, key, false);
                 continue;
             }
             let friend = self
@@ -483,8 +492,9 @@ impl App {
         }
     }
 
-    /// Une demande d'ami arrive par mon salon privé.
-    fn friend_asked(&mut self, identity: String, name: String, key: String) {
+    /// Une demande d'ami arrive, par mon salon privé ou par l'annuaire.
+    /// `answer` : c'est la réponse à la mienne.
+    fn friend_asked(&mut self, identity: String, name: String, key: String, answer: bool) {
         let valid = key.len() == 40 && key.bytes().all(|b| b.is_ascii_hexdigit());
         if !valid || identity.eq_ignore_ascii_case(&self.my_identity) {
             return;
@@ -495,12 +505,29 @@ impl App {
             .iter_mut()
             .find(|f| f.identity.eq_ignore_ascii_case(&identity))
         {
-            // Déjà ami : la demande confirme simplement sa clé.
+            // Déjà dans mes amis : elle vaut accord, et donne sa clé.
+            let accepted = f.rendezvous.is_empty();
             if f.rendezvous != key || f.pending {
                 f.rendezvous = key;
                 f.pending = false;
                 self.settings.save();
             }
+            if !answer && let Some(courier) = &self.calls.courier {
+                courier.reply(&identity);
+            }
+            if accepted {
+                self.controls.play(Sound::Accepted);
+                self.toast(tf!("{} a accepté ta demande d'ami.", name), false);
+            }
+            return;
+        }
+        if answer
+            || self
+                .settings
+                .refused
+                .iter()
+                .any(|r| r.eq_ignore_ascii_case(&identity))
+        {
             return;
         }
         if self.calls.asks.iter().any(|a| a.identity == identity) || self.calls.asks.len() >= 20 {
@@ -523,12 +550,20 @@ impl App {
         };
         let ask = self.calls.asks.remove(i);
         if !accept {
+            // Sa demande se répète tant qu'elle est sans réponse : on ne la
+            // montre plus.
+            self.settings.refused.push(ask.identity);
+            let extra = self.settings.refused.len().saturating_sub(REFUSED_KEPT);
+            self.settings.refused.drain(..extra);
+            self.settings.save();
             return;
         }
         self.toast(
             tf!("{} fait maintenant partie de tes amis.", ask.name),
             false,
         );
+        // C'est moi qui accepte : rien à annoncer quand la réponse part.
+        self.calls.told.insert(ask.identity.clone());
         self.settings.friends.push(super::settings::Friend {
             identity: ask.identity,
             name: ask.name,
@@ -551,6 +586,7 @@ impl App {
             self.toast(tr("C'est ton propre code ami."), true);
             return;
         }
+        self.settings.refused.retain(|r| *r != code.identity);
         match self
             .settings
             .friends
@@ -587,13 +623,139 @@ impl App {
         self.calls.delivered_at = None;
     }
 
+    /// Ajoute un ami avec son code court (`Pseudo#CODE`), qu'on se soit déjà
+    /// croisés ou non. On le cherche, puis on lui écrit.
+    pub(super) fn invite_by_code(&mut self, name: String, code: String) {
+        if code == names::code_of(&self.my_identity) {
+            self.toast(tr("C'est ton propre code ami."), true);
+            return;
+        }
+        self.settings.refused.retain(|r| names::code_of(r) != code);
+        let same = |identity: &str| names::code_of(identity) == code;
+        // Il m'a déjà demandé : c'est oui.
+        let asked = self.calls.asks.iter().find(|a| same(&a.identity));
+        if let Some(identity) = asked.map(|a| a.identity.clone()) {
+            self.answer_ask(&identity, true);
+            return;
+        }
+        if let Some(f) = self.settings.friends.iter_mut().find(|f| same(&f.identity)) {
+            f.pending |= f.rendezvous.is_empty();
+            let name = f.name.clone();
+            self.toast(tf!("{} est déjà dans tes amis.", name), false);
+        } else {
+            let invite = super::settings::Invite { code, name };
+            self.toast(
+                tf!(
+                    "On cherche {}. Ta demande part dès que son application est ouverte.",
+                    invite.label()
+                ),
+                false,
+            );
+            if !self.settings.invites.iter().any(|i| i.code == invite.code) {
+                self.settings.invites.push(invite);
+            }
+        }
+        self.settings.save();
+        self.await_friends();
+    }
+
+    /// Quelqu'un va sans doute répondre ou m'ajouter : on relève plus souvent.
+    pub(super) fn await_friends(&self) {
+        if let Some(courier) = &self.calls.courier {
+            courier.hurry();
+        }
+    }
+
+    /// Donne ses consignes au facteur et traite ce qu'il rapporte.
+    fn courier_tick(&mut self, ctx: &egui::Context) {
+        if self.my_identity.is_empty() {
+            return;
+        }
+        let courier = match &self.calls.courier {
+            Some(c) => c,
+            None if !self.settings.direct_calls => return,
+            None => {
+                let ctx = ctx.clone();
+                let wake = move || ctx.request_repaint();
+                self.calls
+                    .courier
+                    .insert(Courier::start(net::config_dir(), wake))
+            }
+        };
+        let events = courier.events();
+        for event in events {
+            match event {
+                courier::Event::Found {
+                    code,
+                    identity,
+                    name,
+                } => {
+                    let waiting = self.settings.invites.len();
+                    self.settings.invites.retain(|i| i.code != code);
+                    if self.settings.invites.len() == waiting {
+                        continue;
+                    }
+                    // Entre-temps, il a pu m'ajouter de son côté.
+                    if self.calls.asks.iter().any(|a| a.identity == identity) {
+                        self.answer_ask(&identity, true);
+                    } else if !self.settings.friends.iter().any(|f| f.identity == identity) {
+                        self.settings.friends.push(super::settings::Friend {
+                            identity,
+                            name,
+                            last_server: String::new(),
+                            last_server_name: String::new(),
+                            last_seen: 0,
+                            rendezvous: String::new(),
+                            pending: true,
+                        });
+                    }
+                    self.settings.save();
+                }
+                courier::Event::Sent(identity) => {
+                    let friend = self
+                        .settings
+                        .friends
+                        .iter()
+                        .find(|f| f.identity == identity && f.rendezvous.is_empty());
+                    if let Some(name) = friend.map(|f| f.name.clone())
+                        && self.calls.told.insert(identity)
+                    {
+                        self.toast(tf!("Demande d'ami envoyée à {}.", name), false);
+                    }
+                }
+                courier::Event::Got(l) => {
+                    self.friend_asked(l.from, l.name, l.rendezvous, l.answer);
+                }
+            }
+        }
+        let desk = courier::Desk {
+            on: self.settings.direct_calls,
+            name: self.settings.nickname.trim().to_string(),
+            rendezvous: self.settings.rendezvous.clone(),
+            wanted: self
+                .settings
+                .invites
+                .iter()
+                .map(|i| i.code.clone())
+                .collect(),
+            pending: self
+                .settings
+                .friends
+                .iter()
+                .filter(|f| f.pending)
+                .map(|f| f.identity.clone())
+                .collect(),
+        };
+        if let Some(courier) = &self.calls.courier {
+            courier.set(desk);
+        }
+    }
+
     /// Mon code ami, à donner à quelqu'un pour qu'il m'ajoute.
     pub(super) fn my_friend_code(&self) -> Option<String> {
-        zogmate_client::friendcode::encode(
-            &self.settings.nickname,
-            &self.my_identity,
-            &self.settings.rendezvous,
-        )
+        let nick = self.settings.nickname.trim();
+        (!nick.is_empty() && !self.my_identity.is_empty())
+            .then(|| format!("{nick}#{}", names::code_of(&self.my_identity)))
     }
 
     /// Remet les demandes d'ami en attente à ceux qui sont joignables.
@@ -616,7 +778,9 @@ impl App {
                 f.pending = false;
                 let name = f.name.clone();
                 self.settings.save();
-                self.toast(tf!("Ta demande d'ami est arrivée chez {}.", name), false);
+                if self.calls.told.insert(identity) {
+                    self.toast(tf!("Ta demande d'ami est arrivée chez {}.", name), false);
+                }
             }
         }
         let nick = self.settings.nickname.trim().to_string();
@@ -727,11 +891,22 @@ impl App {
             return;
         };
         if friend.rendezvous.is_empty() {
+            // Demande en attente, ou ami d'une ancienne version : on (re)demande.
+            if let Some(f) = self
+                .settings
+                .friends
+                .iter_mut()
+                .find(|f| f.identity == identity)
+                .filter(|f| !f.pending)
+            {
+                f.pending = true;
+                self.settings.save();
+            }
+            self.await_friends();
             self.toast(
                 tf!(
-                    "Pour appeler {}, il faut se retrouver une fois sur un même serveur avec \
-                     cette version : les deux applications y échangeront la clé qui permet de \
-                     se joindre directement.",
+                    "Tu pourras appeler {} dès que son application aura répondu à ta demande \
+                     d'ami.",
                     friend.name
                 ),
                 false,
