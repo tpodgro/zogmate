@@ -325,7 +325,12 @@ complémentaires* puis *Exécuter quand même*.
   l'icône le rouvre, un clic droit permet de chercher une mise à jour ou de quitter.
 - **Sons discrets** : pas de son de notification quand tu as coupé le son, quand tu
   partages ton écran, ou quand une autre application est en plein écran (Windows).
-  Trois interrupteurs dans Réglages, « Sons ».
+  Les arrivées et les départs s'entendent quand même en jeu et pendant un partage,
+  comme ce qui t'arrive à toi (micro bloqué, connexion perdue). Tout se règle dans
+  Réglages, « Sons ».
+- **Savoir qui vient et qui part** : un son, ou une voix, quand quelqu'un rejoint
+  ou quitte ton canal, et un autre quand un ami ou une autre personne se connecte
+  au serveur ou s'en va.
 - **Mises à jour automatiques** : au lancement, Zogmate installe la nouvelle
   version s'il y en a une, puis se relance (version installée sous Windows, réglage
   désactivable). S'il est déjà ouvert, il prévient, laisse quelques secondes pour

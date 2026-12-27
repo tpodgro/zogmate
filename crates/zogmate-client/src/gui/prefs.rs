@@ -181,7 +181,8 @@ impl App {
             });
             let s = &self.settings;
             self.controls
-                .set_quiet(s.quiet_deaf, s.quiet_live, s.quiet_full);
+                .set_quiet(s.quiet_deaf, s.quiet_live, s.quiet_full, s.presence_kept);
+            self.controls.set_sfx_device(s.output_device.clone());
             self.controls.set_mode(self.settings.mode);
             self.controls
                 .vad_db
@@ -468,7 +469,6 @@ impl App {
     }
 
     fn sounds_page(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
-        let connected = self.view.is_some();
         let s = &mut self.settings;
         form::group(ui, "", |ui| {
             changed.any |= form::toggle(ui, &mut s.sounds, tr("Activer les sons"), "");
@@ -492,24 +492,13 @@ impl App {
             form::group(ui, tr("Quels sons"), |ui| {
                 let on = &mut s.sound_presence;
                 let label = tr("Arrivées et départs dans mon canal");
-                changed.any |= heard(
-                    ui,
-                    Some(on),
-                    label,
-                    Sound::Join,
-                    connected,
-                    &mut changed.preview,
-                );
+                changed.any |= heard(ui, Some(on), label, Sound::Join, &mut changed.preview);
+                let on = &mut s.sound_server;
+                let label = tr("Connexions et déconnexions sur tout le serveur");
+                changed.any |= heard(ui, Some(on), label, Sound::Online, &mut changed.preview);
                 let on = &mut s.sound_messages;
                 let label = tr("Nouveaux messages");
-                changed.any |= heard(
-                    ui,
-                    Some(on),
-                    label,
-                    Sound::Message,
-                    connected,
-                    &mut changed.preview,
-                );
+                changed.any |= heard(ui, Some(on), label, Sound::Message, &mut changed.preview);
             });
             form::group(ui, tr("Rester silencieux"), |ui| {
                 let label = tr("Quand j'ai coupé le son");
@@ -522,10 +511,13 @@ impl App {
                     let hint = tr("Un jeu ou un film par exemple");
                     changed.any |= form::toggle(ui, &mut s.quiet_full, label, hint);
                 }
+                let label = tr("Garder les arrivées et les départs");
+                let hint = tr("On les entend quand même en jeu et pendant un partage");
+                changed.any |= form::toggle(ui, &mut s.presence_kept, label, hint);
             });
             form::note(
                 ui,
-                tr("Couper ou rouvrir ton micro et ton son garde sa confirmation sonore."),
+                tr("Ce qui t'arrive à toi s'entend toujours : micro, son, canal et connexion."),
             );
             form::fold(ui, "ecouter", tr("Écouter tous les sons"), |ui| {
                 form::group(ui, "", |ui| {
@@ -538,23 +530,30 @@ impl App {
                         (Sound::Deafen, tr("Son coupé")),
                         (Sound::Undeafen, tr("Son remis")),
                         (Sound::ShareStart, tr("Partage d'écran")),
+                        (Sound::ShareStop, tr("Fin d'un partage d'écran")),
                         (Sound::Friend, tr("Un ami arrive")),
+                        (Sound::FriendGone, tr("Un ami s'en va")),
+                        (Sound::Offline, tr("Quelqu'un quitte le serveur")),
+                        (Sound::Request, tr("Demande d'ami")),
+                        (Sound::Accepted, tr("Demande d'ami acceptée")),
                         (Sound::Poke, tr("Poke")),
                         (Sound::Ring, tr("Appel")),
+                        (Sound::Missed, tr("Appel manqué")),
+                        (Sound::CallEnd, tr("Fin d'un appel")),
                         (Sound::Connected, tr("Connexion")),
                         (Sound::Disconnected, tr("Déconnexion")),
+                        (Sound::Lost, tr("Connexion perdue")),
+                        (Sound::Back, tr("Connexion rétablie")),
+                        (Sound::Kicked, tr("Expulsion")),
+                        (Sound::MicBlocked, tr("Un modérateur bloque mon micro")),
+                        (Sound::MicFreed, tr("Un modérateur débloque mon micro")),
+                        (Sound::Error, tr("Erreur")),
                     ] {
-                        heard(ui, None, label, sound, connected, &mut changed.preview);
+                        heard(ui, None, label, sound, &mut changed.preview);
                     }
                 });
             });
         });
-        if !connected {
-            form::note(
-                ui,
-                tr("L'écoute fonctionne une fois connecté à un serveur."),
-            );
-        }
     }
 
     pub(super) fn on_voice_page(&self) -> bool {
@@ -802,7 +801,6 @@ fn heard(
     on: Option<&mut bool>,
     label: &str,
     sound: Sound,
-    ready: bool,
     preview: &mut Option<Sound>,
 ) -> bool {
     form::row(ui, label, "", 120.0, |ui| {
@@ -816,11 +814,9 @@ fn heard(
                 moved = true;
             }
         }
-        ui.add_enabled_ui(ready, |ui| {
-            if icons::button(ui, icons::PLAY, tr("Écouter")).clicked() {
-                *preview = Some(sound);
-            }
-        });
+        if icons::button(ui, icons::PLAY, tr("Écouter")).clicked() {
+            *preview = Some(sound);
+        }
         moved
     })
 }

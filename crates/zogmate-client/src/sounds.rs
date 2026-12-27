@@ -2,6 +2,7 @@
 //! embarquer) et mélangés à la sortie voix.
 
 use std::sync::Arc;
+use std::time::Duration;
 use zogmate_proto::SAMPLE_RATE;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -26,25 +27,80 @@ pub enum Sound {
     Undeafen,
     /// Un partage d'écran démarre dans mon canal.
     ShareStart,
-    /// Un ami se connecte ou envoie une demande.
+    /// Un partage d'écran de mon canal s'arrête.
+    ShareStop,
+    /// Un ami se connecte au serveur.
     Friend,
+    /// Un ami quitte le serveur.
+    FriendGone,
+    /// Quelqu'un se connecte au serveur, dans un autre canal que le mien.
+    Online,
+    /// Quelqu'un quitte le serveur depuis un autre canal.
+    Offline,
+    /// On me demande en ami.
+    Request,
+    /// Ma demande d'ami est acceptée.
+    Accepted,
+    /// Connexion coupée : Zogmate essaie de revenir.
+    Lost,
+    /// La connexion est revenue.
+    Back,
+    /// On m'a renvoyé du serveur.
+    Kicked,
+    /// Un modérateur me rend muet, ou me rend la parole.
+    MicBlocked,
+    MicFreed,
     /// Quelqu'un me poke : volontairement insistant.
     Poke,
     /// Appel direct entrant (répété tant que ça sonne).
     Ring,
+    /// Fin d'un appel direct.
+    CallEnd,
+    /// Un appel a sonné sans réponse.
+    Missed,
+    /// Ce que j'ai demandé n'a pas marché.
     Error,
 }
 
 impl Sound {
-    /// Confirme mon propre geste (micro, son) : ce n'est pas une notification.
+    /// Parle de moi (micro, son, canal, connexion) : ce n'est pas une
+    /// notification, on l'entend toujours.
     pub fn is_my_own(self) -> bool {
+        use Sound::*;
         matches!(
             self,
-            Sound::Mute | Sound::Unmute | Sound::Deafen | Sound::Undeafen
+            Mute | Unmute
+                | Deafen
+                | Undeafen
+                | MicBlocked
+                | MicFreed
+                | Moved
+                | Connected
+                | Disconnected
+                | Lost
+                | Back
+                | Kicked
+                | CallEnd
         )
     }
 
-    pub const ALL: [Sound; 16] = [
+    /// Quelqu'un arrive ou s'en va.
+    pub fn is_presence(self) -> bool {
+        use Sound::*;
+        matches!(self, Join | Leave | Online | Offline | Friend | FriendGone)
+    }
+
+    /// Temps minimal avant de rejouer ce son. Quand un serveur redémarre, tout
+    /// le monde y revient d'un coup : un seul son pour la rafale.
+    pub fn pause(self) -> Duration {
+        Duration::from_millis(match self {
+            Sound::Online | Sound::Offline => 4000,
+            _ if self.is_presence() => 500,
+            _ => 0,
+        })
+    }
+
+    pub const ALL: [Sound; 29] = [
         Sound::Connected,
         Sound::Disconnected,
         Sound::Join,
@@ -57,9 +113,22 @@ impl Sound {
         Sound::Deafen,
         Sound::Undeafen,
         Sound::ShareStart,
+        Sound::ShareStop,
         Sound::Friend,
+        Sound::FriendGone,
+        Sound::Online,
+        Sound::Offline,
+        Sound::Request,
+        Sound::Accepted,
+        Sound::Lost,
+        Sound::Back,
+        Sound::Kicked,
+        Sound::MicBlocked,
+        Sound::MicFreed,
         Sound::Poke,
         Sound::Ring,
+        Sound::CallEnd,
+        Sound::Missed,
         Sound::Error,
     ];
 
@@ -129,6 +198,78 @@ impl Sound {
                 Layer(Bell, 1318.5, 1318.5, 110, 160, 0.6),
                 Layer(Bell, 2093.0, 2093.0, 220, 420, 0.7),
             ],
+            // Le même écran qui s'éteint.
+            Sound::ShareStop => &[
+                Layer(Buzz, 440.0, 440.0, 0, 120, 0.5),
+                Layer(Buzz, 329.63, 329.63, 110, 120, 0.5),
+                Layer(Buzz, 220.0, 110.0, 220, 300, 0.7),
+            ],
+            // La boîte à musique se referme.
+            Sound::FriendGone => &[
+                Layer(Bell, 2093.0, 2093.0, 0, 140, 0.6),
+                Layer(Bell, 1318.5, 1318.5, 110, 160, 0.6),
+                Layer(Bell, 1046.5, 1046.5, 220, 420, 0.7),
+            ],
+            // Au loin, deux notes rondes qui montent, ou qui descendent.
+            Sound::Online => &[
+                Layer(Soft, 349.23, 349.23, 0, 150, 0.8),
+                Layer(Soft, 523.25, 523.25, 150, 300, 0.8),
+            ],
+            Sound::Offline => &[
+                Layer(Soft, 523.25, 523.25, 0, 150, 0.8),
+                Layer(Soft, 349.23, 349.23, 150, 300, 0.8),
+            ],
+            // Une question : deux cloches, la seconde plus haute et tenue.
+            Sound::Request => &[
+                Layer(Bell, 987.77, 987.77, 0, 200, 0.7),
+                Layer(Bell, 1480.0, 1480.0, 200, 460, 0.7),
+            ],
+            // La réponse : trois pas, puis une cloche.
+            Sound::Accepted => &[
+                Layer(Wood, 523.25, 523.25, 0, 90, 0.9),
+                Layer(Wood, 659.25, 659.25, 80, 90, 0.9),
+                Layer(Wood, 783.99, 783.99, 160, 90, 0.9),
+                Layer(Bell, 1046.5, 1046.5, 240, 420, 0.8),
+            ],
+            // Un appareil qui perd son courant.
+            Sound::Lost => &[
+                Layer(Buzz, 392.0, 98.0, 0, 520, 0.8),
+                Layer(Soft, 196.0, 65.0, 120, 560, 0.9),
+            ],
+            // Il le retrouve.
+            Sound::Back => &[
+                Layer(Buzz, 98.0, 196.0, 0, 140, 0.8),
+                Layer(Bell, 659.25, 659.25, 130, 160, 0.8),
+                Layer(Bell, 987.77, 987.77, 260, 420, 0.8),
+            ],
+            // Une porte qui claque.
+            Sound::Kicked => &[
+                Layer(Air, 300.0, 1400.0, 0, 130, 0.9),
+                Layer(Wood, 130.0, 90.0, 120, 160, 1.6),
+                Layer(Buzz, 98.0, 73.4, 130, 420, 0.8),
+            ],
+            // Le cran du micro, tenu par quelqu'un d'autre.
+            Sound::MicBlocked => &[
+                Layer(Wood, 233.08, 185.0, 0, 110, 1.3),
+                Layer(Buzz, 185.0, 185.0, 110, 260, 0.7),
+            ],
+            Sound::MicFreed => &[
+                Layer(Buzz, 185.0, 370.0, 0, 160, 0.6),
+                Layer(Wood, 1244.5, 1244.5, 160, 110, 1.2),
+            ],
+            // La tonalité d'une ligne raccrochée.
+            Sound::CallEnd => &[
+                Layer(Soft, 480.0, 480.0, 0, 130, 0.9),
+                Layer(Soft, 480.0, 480.0, 220, 130, 0.9),
+                Layer(Soft, 480.0, 480.0, 440, 130, 0.9),
+            ],
+            // Un bout de sonnerie qui retombe.
+            Sound::Missed => &[
+                Layer(Bell, 880.0, 880.0, 0, 200, 0.65),
+                Layer(Bell, 698.46, 698.46, 0, 200, 0.65),
+                Layer(Bell, 587.33, 587.33, 240, 200, 0.7),
+                Layer(Bell, 440.0, 440.0, 460, 440, 0.8),
+            ],
             // Trois coups francs à la porte, puis un appel : on ne peut pas le rater.
             Sound::Poke => &[
                 Layer(Wood, 311.13, 280.0, 0, 90, 1.5),
@@ -166,6 +307,20 @@ impl Sound {
             Sound::Deafen => 7,
             Sound::Undeafen => 8,
             Sound::ShareStart => 9,
+            Sound::Friend => 10,
+            Sound::FriendGone => 11,
+            Sound::Online => 12,
+            Sound::Offline => 13,
+            Sound::ShareStop => 14,
+            Sound::Lost => 15,
+            Sound::Back => 16,
+            Sound::Request => 17,
+            Sound::Accepted => 18,
+            Sound::Kicked => 19,
+            Sound::CallEnd => 20,
+            Sound::Missed => 21,
+            Sound::MicBlocked => 22,
+            Sound::MicFreed => 23,
             _ => return None,
         })
     }

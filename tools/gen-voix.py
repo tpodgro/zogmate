@@ -5,6 +5,10 @@
   tools/gen-voix.py dire <dossier> [voix…]      dit chaque phrase plusieurs fois
   tools/gen-voix.py choisir <dossier> [voix…]   garde la prise la mieux comprise
 
+Pour ajouter des phrases sans refaire les autres : les mettre à la fin de PHRASES
+et lancer `dire <dossier vide> --depuis=<place de la première>`. `choisir` reprend
+dans l'enregistrement actuel les phrases qui n'ont aucune prise.
+
 Tout se calcule sur le PC. Une phrase de deux mots est parfois mal dite : on en
 fait plusieurs prises, une reconnaissance vocale les écoute, et la meilleure va
 dans assets/voix/<voix>-<langue>.mp3. Une phrase toutes les SLOT secondes, dans
@@ -51,15 +55,21 @@ VOICES = {
 PAUSE = 0.08
 PHRASES = {
     "fr": ["Connecté.", "Déconnecté.", "Quelqu'un arrive.", "Quelqu'un est parti.", "Canal changé.",
-           "Micro coupé.", "Micro activé.", "Son coupé.", "Son, activé.", "Partage d'écran."],
+           "Micro coupé.", "Micro activé.", "Son coupé.", "Son, activé.", "Partage d'écran.",
+           "Un ami est en ligne.", "Un ami est hors ligne.", "Quelqu'un est en ligne.", "Quelqu'un est hors ligne.",
+           "Partage terminé.", "Connexion perdue.", "Connexion rétablie.", "Demande d'ami.", "Demande acceptée.",
+           "Tu as été expulsé.", "Appel terminé.", "Appel manqué.", "Micro bloqué.", "Micro débloqué."],
     "en": ["Connected.", "Disconnected.", "Someone joined.", "Someone left.", "Channel switched.",
-           "Microphone muted.", "Microphone activated.", "Sound muted.", "Sound resumed.", "Screen sharing started."],
+           "Microphone muted.", "Microphone activated.", "Sound muted.", "Sound resumed.", "Screen sharing started.",
+           "A friend is online.", "A friend is offline.", "Someone is online.", "Someone is offline.",
+           "Screen sharing stopped.", "Connection lost.", "Connection restored.", "Friend request.", "Request accepted.",
+           "You were kicked.", "Call ended.", "Missed call.", "Microphone blocked.", "Microphone unblocked."],
 }
 MODELS = {"fr": "french", "en": "english"}
 OUT = Path(__file__).resolve().parent.parent / "assets" / "voix"
 
 
-def say(work, voices):
+def say(work, voices, first=0):
     import soundfile, torch
     from pocket_tts import TTSModel
     for lang, phrases in PHRASES.items():
@@ -67,7 +77,7 @@ def say(work, voices):
         model = TTSModel.load_model(language=MODELS[lang]) if mine else None
         for voice in mine:
             state = model.get_state_for_audio_prompt(VOICES[voice][1])
-            for n, text in enumerate(phrases):
+            for n, text in list(enumerate(phrases))[first:]:
                 for take in range(TAKES):
                     path = work / lang / voice / f"{n}_{take}.wav"
                     if path.exists():
@@ -79,11 +89,12 @@ def say(work, voices):
 
 
 def heard(text, lang):
-    """Ce qu'on entend, sans l'orthographe : « sont activés » vaut « son activé »."""
+    """Ce qu'on entend, sans l'orthographe : « demande d'amis » vaut « demande d'ami »."""
     text = unicodedata.normalize("NFD", text.lower())
     words = re.findall(r"[a-z]+", "".join(c for c in text if not unicodedata.combining(c)))
     if lang == "fr":
-        words = ["son" if w in ("sont", "sons") else re.sub(r"(ees|ee|es|er|ez|e)$", "e", w) for w in words]
+        same = {"sont": "son", "sons": "son", "amis": "ami"}
+        words = [same[w] if w in same else re.sub(r"(ees|ee|es|er|ez|e)$", "e", w) for w in words]
     return "".join(words)
 
 
@@ -121,6 +132,15 @@ def tighten(audio, rate):
     return np.concatenate([audio[:middle], audio[middle + extra:]])
 
 
+def current(voice, lang, n, rate):
+    """La phrase n de l'enregistrement actuel, avec le silence qui la suit."""
+    import numpy as np
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", OUT / f"{voice}-{lang}.mp3", "-ac", "1", "-ar", str(rate),
+                          "-f", "f32le", "-"], check=True, capture_output=True).stdout
+    said = np.frombuffer(raw, "float32")[int(n * SLOT * rate):int((n + 1) * SLOT * rate)]
+    return said if np.abs(said).max(initial=0) > 0.01 else None
+
+
 def choose(work, voices):
     import numpy as np, soundfile
     from faster_whisper import WhisperModel
@@ -131,8 +151,17 @@ def choose(work, voices):
         for lang in [VOICES[voice][0]]:
             phrases, track = PHRASES[lang], None
             for n, text in enumerate(phrases):
-                good = []
-                for path in sorted((work / lang / voice).glob(f"{n}_*.wav")):
+                good, takes = [], sorted((work / lang / voice).glob(f"{n}_*.wav"))
+                if not takes:
+                    rate = soundfile.info(next((work / lang / voice).glob("*.wav"))).samplerate
+                    if (kept := current(voice, lang, n, rate)) is None:
+                        sys.exit(f"{voice} ({lang}) : aucune prise de « {text} »")
+                    if track is None:
+                        track = np.zeros(int(SLOT * rate * len(phrases)))
+                    start = int(n * SLOT * rate)
+                    track[start:start + len(kept)] = kept
+                    continue
+                for path in takes:
                     audio, rate = soundfile.read(path)
                     said = clean(audio, rate)
                     if "," in text and (audio := (said := tighten(said, rate))) is None:
@@ -162,4 +191,9 @@ def choose(work, voices):
 
 if len(sys.argv) < 3 or sys.argv[1] not in ("dire", "choisir"):
     sys.exit(__doc__)
-(say if sys.argv[1] == "dire" else choose)(Path(sys.argv[2]), sys.argv[3:] or list(VOICES))
+since = [int(a.split("=")[1]) for a in sys.argv[3:] if a.startswith("--depuis=")]
+names = [a for a in sys.argv[3:] if not a.startswith("--")] or list(VOICES)
+if sys.argv[1] == "dire":
+    say(Path(sys.argv[2]), names, *since)
+else:
+    choose(Path(sys.argv[2]), names)
