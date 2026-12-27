@@ -55,19 +55,27 @@ fn balance(l: &mut Ledger, id: &str) -> u32 {
     l.act(id, Action::Open, MONDAY).unwrap().balance
 }
 
+fn beat(n: u8, shared: bool, game: bool, people: u8) -> Action {
+    Action::Beat {
+        room: room(n),
+        shared,
+        game,
+        people,
+    }
+}
+
 /// Parle `minutes` minutes, une nouvelle par minute.
 fn talk(l: &mut Ledger, ids: &[(&str, u8)], from: u64, minutes: u64, shared: bool) {
     for m in 0..=minutes {
         for (id, r) in ids {
-            let room = room(*r);
-            l.act(id, Action::Beat { room, shared }, from + m * 60)
+            l.act(id, beat(*r, shared, false, 1), from + m * 60)
                 .unwrap();
         }
     }
 }
 
 #[test]
-fn an_evening_pays_thirty_and_a_day_never_more_than_forty() {
+fn an_evening_pays_thirty_and_a_day_of_voice_forty() {
     let dir = Dir::new();
     let mut l = dir.ledger();
     open(&mut l, "a", MONDAY);
@@ -87,23 +95,14 @@ fn flooding_the_registry_does_not_speed_up_time() {
     let mut l = dir.ledger();
     open(&mut l, "a", MONDAY);
     for i in 0..5_000 {
-        let room = room(1);
-        l.act("a", Action::Beat { room, shared: true }, MONDAY + i / 100)
+        l.act("a", beat(1, true, true, 5), MONDAY + i / 100)
             .unwrap();
     }
     assert_eq!(balance(&mut l, "a"), 0);
     // Deux nouvelles très espacées ne valent pas le temps qui les sépare.
     for h in 1..20 {
-        let room = room(1);
-        l.act(
-            "a",
-            Action::Beat {
-                room,
-                shared: false,
-            },
-            MONDAY + h * 3600,
-        )
-        .unwrap();
+        l.act("a", beat(1, false, true, 5), MONDAY + h * 3600)
+            .unwrap();
     }
     assert_eq!(balance(&mut l, "a"), 0);
 }
@@ -122,7 +121,95 @@ fn four_days_in_a_week_pay_once() {
     for d in 7..10 {
         talk(&mut l, &[("a", 1)], MONDAY + d * DAY, 10, false);
     }
-    assert_eq!(balance(&mut l, "a"), 130);
+    // Avec le palier des dix jours de vocal.
+    assert_eq!(balance(&mut l, "a"), 130 + 50);
+}
+
+#[test]
+fn a_game_and_a_crowd_pay_once_a_day() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", MONDAY);
+    for m in 0..=9 {
+        l.act("a", beat(1, false, true, 5), MONDAY + m * 60)
+            .unwrap();
+    }
+    assert_eq!(balance(&mut l, "a"), 0);
+    // La partie s'arrête, puis quelqu'un part : le temps ne compte plus.
+    l.act("a", beat(1, false, false, 5), MONDAY + 600).unwrap();
+    assert_eq!(balance(&mut l, "a"), 10 + 10);
+    l.act("a", beat(1, false, true, 4), MONDAY + 660).unwrap();
+    assert_eq!(balance(&mut l, "a"), 20);
+    let state = l.act("a", beat(1, false, true, 4), MONDAY + 720).unwrap();
+    assert_eq!(state.gains, vec![(Gain::Game, 10)]);
+    for m in 13..=1_200 {
+        l.act("a", beat(1, true, true, 5), MONDAY + m * 60).unwrap();
+    }
+    let state = open(&mut l, "a", MONDAY);
+    assert_eq!((state.balance, state.today), (60, 60));
+    // Rien n'est perdu, ni versé deux fois, après un redémarrage.
+    drop(l);
+    let mut l = dir.ledger();
+    talk_playing(&mut l, MONDAY + 73_000);
+    assert_eq!(balance(&mut l, "a"), 60);
+    talk_playing(&mut l, MONDAY + DAY);
+    assert_eq!(balance(&mut l, "a"), 60 + 30);
+}
+
+fn talk_playing(l: &mut Ledger, from: u64) {
+    for m in 0..=12 {
+        l.act("a", beat(1, false, true, 5), from + m * 60).unwrap();
+    }
+}
+
+#[test]
+fn voice_days_reach_milestones_once() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", MONDAY);
+    // Un jour sur sept : pas de prime de la semaine, et rien ne presse.
+    for d in 0..30 {
+        talk(&mut l, &[("a", 1)], MONDAY + d * 7 * DAY, 10, false);
+        let n = d as u32 + 1;
+        let bonus = if n >= 30 {
+            200
+        } else {
+            50 * u32::from(n >= 10)
+        };
+        assert_eq!(balance(&mut l, "a"), 10 * n + bonus, "jour {n}");
+    }
+    drop(l);
+    let mut l = dir.ledger();
+    assert_eq!(open(&mut l, "a", MONDAY).days, Some(30));
+    talk(&mut l, &[("a", 1)], MONDAY + 300 * DAY, 10, false);
+    assert_eq!(balance(&mut l, "a"), 310 + 200);
+}
+
+#[test]
+fn an_older_app_only_reads_what_it_knows() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", MONDAY);
+    for first in [First::Flame, First::Win] {
+        l.act("a", Action::First(first), MONDAY).unwrap();
+    }
+    let state = open(&mut l, "a", MONDAY);
+    assert_eq!(state.firsts, vec![First::Flame]);
+    assert!(state.did(First::Win) && !state.did(First::Clip));
+    // La 0.29 n'annonce ni partie, ni nombre : ses nouvelles se lisent encore.
+    let old = format!(r#"{{"beat":{{"room":"{}","shared":false}}}}"#, room(1));
+    let old: Action = serde_json::from_str(&old).unwrap();
+    assert_eq!(old, beat(1, false, false, 0));
+    for d in 0..10 {
+        let start = MONDAY + d * 7 * DAY;
+        for m in 0..10 {
+            l.act("a", old.clone(), start + m * 60).unwrap();
+        }
+        // Le palier est versé, sans le nommer.
+        let state = l.act("a", old.clone(), start + 600).unwrap();
+        assert_eq!(state.gains, vec![(Gain::Voice, 10)]);
+    }
+    assert_eq!(balance(&mut l, "a"), 20 + 30 + 100 + 50);
 }
 
 #[test]

@@ -37,6 +37,13 @@ pub enum Action {
         /// Mon écran est partagé et quelqu'un le regarde.
         #[serde(default)]
         shared: bool,
+        /// Je joue à un jeu de Zogmate, la partie est en cours.
+        #[serde(default)]
+        game: bool,
+        /// Combien nous sommes dans le salon, moi compris, sans dépasser
+        /// `rules::CROWD_PEOPLE`. Zéro : une application d'avant la 0.30.0.
+        #[serde(default)]
+        people: u8,
     },
     First(First),
     /// Code de parrainage reçu d'un ami.
