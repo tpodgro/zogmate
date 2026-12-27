@@ -67,6 +67,9 @@ pub struct ChatUi {
     menu: super::copy::MessageMenu,
     /// Image agrandie par-dessus l'application.
     pub viewer: Option<super::viewer::Viewer>,
+    /// Vidéo à montrer en grand dès qu'elle est prête, et si c'est en plein écran.
+    pub big: Option<zogmate_proto::FileInfo>,
+    pub big_full: bool,
     /// Onglet affiché à l'image précédente.
     shown_tab: Option<ChatTab>,
     /// Le canal textuel lu a pris le centre, à la place du lobby.
@@ -1992,6 +1995,7 @@ impl App {
                 FileAct::System => self.open_file(&file),
                 FileAct::Copy => self.copy_image(&file),
                 FileAct::Play => self.play_video(&file),
+                FileAct::Big => self.play_big(&file),
                 FileAct::Save => self.save_file(&file),
                 FileAct::Volume(v) => {
                     self.settings.media_volume = v;

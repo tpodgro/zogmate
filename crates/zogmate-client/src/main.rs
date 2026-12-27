@@ -1131,6 +1131,7 @@ impl App {
         }
         self.extras.preview = None;
         self.chat.viewer = None;
+        self.chat.big = None;
         self.video = None;
         self.textures.clear();
         self.transfers.clear();
@@ -2481,6 +2482,7 @@ impl App {
         if !zogmate_proto::valid_file_id(&file.id) {
             return;
         }
+        self.chat.big = None;
         if let Some(v) = &self.video
             && v.file_id == file.id
         {
@@ -2497,6 +2499,14 @@ impl App {
             file: file.clone(),
             dest: path,
         });
+    }
+
+    /// Montre une vidéo en grand, et la lance si elle ne joue pas déjà.
+    fn play_big(&mut self, file: &FileInfo) {
+        if self.video.as_ref().is_none_or(|v| v.file_id != file.id) {
+            self.play_video(file);
+        }
+        self.chat.big = Some(file.clone());
     }
 
     fn start_video(&mut self, file: &FileInfo, path: &std::path::Path) {
@@ -2750,6 +2760,7 @@ impl eframe::App for App {
         self.ui_card(ctx);
         self.ui_portrait(ctx);
         self.ui_viewer(ctx);
+        self.ui_video_big(ctx);
         self.ui_finder(ctx);
         self.ui_dialog(ctx);
         self.ui_game_choice(ctx);
@@ -5248,6 +5259,8 @@ enum FileAct {
     Copy,
     /// Lire la vidéo sur place.
     Play,
+    /// La lire en grand, par-dessus l'application.
+    Big,
     Save,
     /// Garder ce volume pour les prochaines lectures.
     Volume(f32),
@@ -5327,7 +5340,10 @@ fn draw_attachment(
         && let Some(v) = playing
         && v.file_id == f.id
     {
-        let asked = v.ui(ui);
+        let asked = v.ui(ui, player::Place::Chat);
+        if asked.big {
+            actions.push((FileAct::Big, f.clone()));
+        }
         if asked.save {
             actions.push((FileAct::Save, f.clone()));
         }
@@ -5382,10 +5398,27 @@ fn draw_attachment(
         if save.on_hover_text(download).clicked() {
             actions.push((FileAct::Save, f.clone()));
         }
+        let corner = corner.translate(egui::vec2(-34.0, 0.0));
+        let big = ui.interact(corner, r.id.with("big"), egui::Sense::click());
+        let tint = if big.hovered() { 255 } else { 170 };
+        icons::paint(
+            ui.painter(),
+            icons::FULLSCREEN,
+            corner.center(),
+            20.0,
+            Color32::from_gray(tint),
+        );
+        if big.on_hover_text(tr("Regarder en grand")).clicked() {
+            actions.push((FileAct::Big, f.clone()));
+        }
         if r.clicked() {
             actions.push((FileAct::Play, f.clone()));
         }
         r.context_menu(|ui| {
+            if icons::item(ui, icons::FULLSCREEN, tr("Regarder en grand")).clicked() {
+                actions.push((FileAct::Big, f.clone()));
+                ui.close();
+            }
             if icons::line(ui, tr("Ouvrir avec le lecteur du système")).clicked() {
                 actions.push((FileAct::System, f.clone()));
                 ui.close();
