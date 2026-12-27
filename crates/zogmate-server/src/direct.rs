@@ -34,7 +34,7 @@ use tokio::sync::{Notify, mpsc, oneshot};
 
 /// Deuxième serveur STUN : secours du premier, et comparaison des deux
 /// réponses pour reconnaître une box qui change de port à chaque destinataire.
-const OTHER_STUN: &str = "stun.cloudflare.com:3478";
+pub const OTHER_STUN: &str = "stun.cloudflare.com:3478";
 /// Relevé de l'adresse publique. Assez souvent pour que la box n'oublie pas
 /// le port associé au salon (certaines l'oublient en 30 secondes).
 const LOOK_AROUND: Duration = Duration::from_secs(25);
@@ -381,8 +381,9 @@ impl Direct {
             .cloned()
     }
 
-    /// Tient le salon joignable, tant qu'on ne l'arrête pas.
-    pub async fn serve(&self, stun: &str, open_port: bool) {
+    /// Tient le salon joignable, tant qu'on ne l'arrête pas. `stun` : serveurs
+    /// qui disent l'adresse publique, dans l'ordre de préférence.
+    pub async fn serve(&self, stun: &[&str], open_port: bool) {
         tokio::join!(
             self.wire.keep_punching(),
             self.announce(stun),
@@ -458,20 +459,29 @@ impl Direct {
         out
     }
 
-    /// Adresse publique du salon. Les deux serveurs ne sont comparés qu'une
-    /// fois par réseau.
-    async fn look(&self, stun: &str, compare: bool) -> Option<SocketAddr> {
-        if !compare && let Some(seen) = self.wire.ask(stun).await {
+    /// Adresse publique du salon, vue par le premier des serveurs `stun` qui
+    /// répond. `compare` : les interroger tous pour reconnaître une box qui
+    /// change de port, une fois par réseau.
+    async fn look(&self, stun: &[&str], compare: bool) -> Option<SocketAddr> {
+        if !compare
+            && let Some(first) = stun.first()
+            && let Some(seen) = self.wire.ask(first).await
+        {
             return Some(seen);
         }
-        let (first, second) = tokio::join!(self.wire.ask(stun), self.wire.ask(OTHER_STUN));
-        if let (Some(a), Some(b)) = (first, second) {
+        let asks = stun.iter().map(|server| self.wire.ask(server));
+        let seen: Vec<SocketAddr> = futures_util::future::join_all(asks)
+            .await
+            .into_iter()
+            .flatten()
+            .collect();
+        if let [a, b, ..] = seen[..] {
             self.strict.store(a.port() != b.port(), Ordering::Relaxed);
         }
-        first.or(second)
+        seen.first().copied()
     }
 
-    async fn announce(&self, stun: &str) {
+    async fn announce(&self, stun: &[&str]) {
         let secret = names::friend_secret(&self.rendezvous);
         let mut last: Option<(Vec<SocketAddr>, Instant)> = None;
         let mut network = None;

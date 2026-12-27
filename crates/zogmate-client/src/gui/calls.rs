@@ -249,9 +249,10 @@ impl Calls {
                 set(&state, LoungeState::On(run.clone()));
                 repaint.request_repaint();
                 let watcher = tokio::spawn(watch_lounge(running.server.clone(), watch, repaint));
+                let stun = [cfg.stun_server.as_str(), direct::OTHER_STUN];
                 tokio::select! {
                     _ = stop_rx => {}
-                    () = run.serve(&cfg.stun_server, true) => {}
+                    () = run.serve(&stun, true) => {}
                 }
                 watcher.abort();
                 direct::set_current(None);
