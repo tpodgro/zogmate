@@ -1,7 +1,7 @@
 //! La partie de chaque canal : qui y joue, qui la gère, et ce que chacun en voit.
 //! Les règles sont dans `games`.
 
-use super::{Channel, ChannelId, Client, Inner, Res, Server, V30, V32};
+use super::{Channel, ChannelId, Client, Inner, Res, Server, V30, V34};
 use crate::games::holdem::{Holdem, Next};
 use crate::games::sketch::{self, Answer, Sketch};
 use crate::store::random_hex;
@@ -234,6 +234,8 @@ impl Game {
             c.missed = 0;
         }
         let mut table = Holdem::cash(&stacks, self.house.blinds());
+        // La table a pu s'arrêter faute de joueurs : les coups continuent de se suivre.
+        table.number = self.hand;
         let next = table.deal(0);
         self.rolling = true;
         self.play = Play::Poker(Box::new(Poker {
@@ -748,7 +750,7 @@ impl Server {
                     return Err(STARTED.into());
                 }
                 // Sa version ne saurait ni apporter ni reprendre ses Sparks.
-                if cash && c.protocol < V32 {
+                if cash && c.protocol < V34 {
                     return Err("mets Zogmate à jour pour jouer en cashgame".into());
                 }
                 if cash && g.closing {
@@ -1007,7 +1009,7 @@ impl Server {
         };
         let me = &c.info.identity;
         let poker = matches!(g.setup, Setup::Poker(_));
-        if poker && c.protocol >= V32 {
+        if poker && c.protocol >= V34 {
             let felt = Box::new(g.felt(me));
             return ServerMsg::Poker(Box::new(g.view(channel, me)), felt);
         }

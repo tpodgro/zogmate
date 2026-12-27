@@ -108,7 +108,7 @@ impl Default for PokerSetup {
     }
 }
 
-/// Ce qui complète les réglages du poker (protocole 32).
+/// Ce qui complète les réglages du poker (protocole 34).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct House {
     /// Recave possible pendant ces premiers niveaux de blindes. Zéro : jamais.
@@ -314,7 +314,7 @@ pub enum Act {
     Play(Move),
     /// Une autre partie avec les mêmes joueurs (gérant).
     Again,
-    // ---- Protocole 32 ----
+    // ---- Protocole 34 ----
     /// Tournoi ou cashgame, et recaves (gérant, avant le début).
     House(House),
     /// Éliminé, je veux revenir. Avec une mise, une place m'est gardée le temps
@@ -477,7 +477,7 @@ pub enum Rebuy {
     Asked,
 }
 
-/// Le reste d'une table de poker, vu par quelqu'un (protocole 32).
+/// Le reste d'une table de poker, vu par quelqu'un (protocole 34).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Felt {
     pub house: House,

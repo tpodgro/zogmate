@@ -211,7 +211,7 @@ const V30: u32 = 30;
 /// Protocole des canaux privés.
 const V31: u32 = 31;
 /// Protocole des recaves et du cashgame.
-const V32: u32 = 32;
+const V34: u32 = 34;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 

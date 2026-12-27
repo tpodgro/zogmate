@@ -262,7 +262,7 @@ function paintPlate(g, W, c, v, tall) {
   g.globalAlpha = c.out && !turn ? 0.55 : 1; g.font = bold(size); g.textBaseline = 'middle'; g.textAlign = 'center';
   const line = (text, ink, dy) => { const cut = clipText(g, text, w - size); g.fillStyle = turn ? DARK : ink; g.fillText(cut, x, y + dy); };
   line(seatName(c.seat), '#fff', -size * 0.5);
-  line(h.status === 'Out' ? outText(c.seat) : h.away ? tr('Absent') : h.status === 'AllIn' ? tr('Tapis') : amount(h.chips), GOLD, size * 0.64);
+  line(h.status === 'Out' ? outText(c.seat) : h.away ? tr('Absent') : h.status === 'AllIn' && !h.chips ? tr('Tapis') : amount(h.chips), GOLD, size * 0.64);
   g.globalAlpha = 1; g.textAlign = 'left';
   const within = c.place === 3 ? [0, x + w / 2] : c.place === 5 ? [x - w / 2, W] : !tall ? undefined : c.place < 3 ? [0, c.flame[0] - c.r * 1.1] : [c.flame[0] + c.r * 1.1, W];
   // Dans la salle en hauteur, le voisin du dessus est trop près : on l'écrit à côté.
@@ -284,7 +284,7 @@ function paintMine(g, W, H, view, foot, self, { mine: [x, y], mw, high }, flame,
   if (h.status === 'Folded' && h.cards.length) { g.fillStyle = 'rgb(36 18 22 / .66)'; g.beginPath(); g.roundRect(x - mw * 1.06, y + mw * 0.2 - high * 0.54, mw * 2.12, high * 1.08, mw * 0.16); g.fill(); }
   flame(self);
   // Mes jetons, et ce que valent mes cartes.
-  const left = x + mw * 1.05 + 10, top = y + (W < 640 ? high / 2 - (h.rank === null ? 16 : 38) : high * 0.02), chips = h.status === 'Out' ? outText(self.seat) : h.status === 'AllIn' ? tr('Tapis') : amount(h.chips), rank = h.rank === null ? '' : HANDS[h.rank];
+  const left = x + mw * 1.05 + 10, top = y + (W < 640 ? high / 2 - (h.rank === null ? 16 : 38) : high * 0.02), chips = h.status === 'Out' ? outText(self.seat) : h.status === 'AllIn' && !h.chips ? tr('Tapis') : amount(h.chips), rank = h.rank === null ? '' : HANDS[h.rank];
   const big = `800 ${W < 420 ? 17 : 20}px Rubik, system-ui, sans-serif`, small = bold(W < 420 ? 12.5 : 14);
   g.textBaseline = 'middle';
   g.font = big; const wide = g.measureText(chips).width + 34; g.font = small;
@@ -375,7 +375,7 @@ function renderMoves(v, me, narrow) {
 // --- L'historique des mains ------------------------------------------------------------------------
 // Ce qui a changé entre deux vues de la table. Mêmes règles que `hands.rs`.
 function noteHand(before, now) {
-  const me = G.table.me, last = G.hands[G.hands.length - 1], fresh = !last || last.number !== now.number;
+  const me = G.table.me, last = G.hands[G.hands.length - 1], fresh = !last || last.number !== now.number || !now.over && last.lines.some((l) => l.won);
   if (before && before.number !== now.number) before = null;
   if (fresh) {
     G.hands.push({ number: now.number, blinds: now.blinds, lines: [] });
@@ -397,7 +397,7 @@ function noteHand(before, now) {
     const shows = i === me ? now.over && !before.over && now.best.length > 0 && is.status !== 'Folded' : seen(is) && !seen(was);
     if (shows && seen(is)) lines.push({ who: seatName(i), text: is.rank === null ? '' : HANDS[is.rank], cards: is.cards });
   });
-  if (now.over && !before.over) now.hands.forEach((h, i) => { if (h.won > 0) lines.push({ who: seatName(i), text: tr`gagne ${amount(h.won)}`, cls: 'green' }); });
+  if (now.over && !before.over) now.hands.forEach((h, i) => { if (h.won > 0) lines.push({ who: seatName(i), text: tr`gagne ${amount(h.won)}`, cls: 'green', won: true }); });
 }
 function renderHands() {
   const n = G.nodes; if (!n) return;

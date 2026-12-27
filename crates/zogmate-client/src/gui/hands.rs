@@ -43,15 +43,16 @@ impl Log {
         name: impl Fn(usize) -> String,
     ) {
         let before = before.filter(|b| b.number == now.number);
-        let known = self.0.back().is_some_and(|h| h.number == now.number);
-        if !known || before.is_none() && now.board.is_empty() && !now.over {
-            if !known {
-                self.0.push_back(Hand {
-                    number: now.number,
-                    blinds: now.blinds,
-                    lines: vec![],
-                });
-            }
+        // Une table qui repart recompte ses coups depuis le premier.
+        let ended = |h: &Hand| h.lines.iter().any(|l| matches!(l, Line::Wins(..)));
+        let same = |h: &Hand| h.number == now.number && (now.over || !ended(h));
+        let known = self.0.back().is_some_and(same);
+        if !known {
+            self.0.push_back(Hand {
+                number: now.number,
+                blinds: now.blinds,
+                lines: vec![],
+            });
             if self.0.len() > KEPT {
                 self.0.pop_front();
             }
@@ -121,7 +122,9 @@ fn show(ui: &mut egui::Ui, line: &Line) {
         let size = vec2(laid.galley.size().x, 20.0);
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
         emoji::paint_line(ui, rect.left_center(), who, font, p.strong, 120.0);
-        ui.label(RichText::new(text).size(14.0).color(ink));
+        if !text.is_empty() {
+            ui.label(RichText::new(text).size(14.0).color(ink));
+        }
     };
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(5.0, 3.0);
@@ -169,7 +172,12 @@ impl App {
             return;
         }
         let p = pal();
-        let size = vec2(300.0, (room.height() * 0.62).clamp(180.0, 460.0));
+        // À l'étroit, la fenêtre laisse voir la table.
+        let size = if room.width() < 760.0 {
+            vec2(230.0, 180.0)
+        } else {
+            vec2(300.0, (room.height() * 0.62).clamp(180.0, 460.0))
+        };
         let corner = room.right_top() + vec2(-size.x - 40.0, 12.0);
         let frame = egui::Frame::new()
             .fill(p.chat)
@@ -299,5 +307,9 @@ mod tests {
                 Line::Wins(who(0), 120),
             ]
         );
+        // Une autre partie recompte depuis le premier coup.
+        (v.over, v.hands[0].won, v.turn) = (false, 0, Some(0));
+        log.see(None, &v, Some(0), name);
+        assert_eq!(log.0.len(), 2);
     }
 }

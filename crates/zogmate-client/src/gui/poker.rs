@@ -385,7 +385,7 @@ impl App {
         let chips = match hand.status {
             Status::Out => self.out(c.seat),
             _ if hand.away => tr("Absent").to_string(),
-            Status::AllIn => tr("Tapis").to_string(),
+            Status::AllIn if hand.chips == 0 => tr("Tapis").to_string(),
             _ => amount(hand.chips),
         };
         let ink = if turn { theme::INK } else { theme::HEART };
@@ -497,7 +497,7 @@ impl App {
         let from = center + vec2(w * 1.05 + 10.0, down);
         let text = match hand.status {
             Status::Out => self.out(i),
-            Status::AllIn => tr("Tapis").to_string(),
+            Status::AllIn if hand.chips == 0 => tr("Tapis").to_string(),
             _ => amount(hand.chips),
         };
         let chips = p.layout_no_wrap(text, theme::title_font(20.0), Color32::WHITE);

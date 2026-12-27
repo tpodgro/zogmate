@@ -88,7 +88,7 @@ pub struct Play {
     pub(super) rules: bool,
     pub(super) history: bool,
     pub(super) log: hands::Log,
-    /// Le serveur connaît les recaves et le cashgame (protocole 32).
+    /// Le serveur connaît les recaves et le cashgame (protocole 34).
     pub(super) recent: bool,
     /// La dernière partie dont ma mise est réglée.
     settled: Option<String>,
@@ -581,6 +581,8 @@ impl App {
             }
             if kind_of_poker(&table) {
                 self.ui_poker_windows(ui.ctx(), &table);
+            }
+            if matches!(table.stage, Stage::Poker(_)) {
                 self.ui_hands(ui.ctx(), room);
             }
             if speaking || self.play.remaining() > 0 {
@@ -886,7 +888,12 @@ impl App {
             return;
         }
         let cash = self.play.felt.house.is_cash();
-        if cash {
+        if cash && paid {
+            // Assis avec des jetons : la suite passe devant.
+            if Btn::plain(tr("Ajouter des jetons")).show(ui) {
+                self.play.caving = true;
+            }
+        } else if cash {
             self.ui_cave(ui, t);
         }
         let missing = t.seats.iter().filter(|s| s.here && !s.paid).count();
