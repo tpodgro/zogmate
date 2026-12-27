@@ -133,14 +133,12 @@ note, réponds comme ci-dessus.
 
 **What's new in this version**
 
+> NOTIFICATIONS: choose voice, sound or nothing for each one, and listen before you choose. Games, private messages and Twitch streams now have their own sounds and phrases.
+> WARDROBE: the 29 tools are now in 3D and animated, and almost every hat, pair of glasses and ornament moves.
+> HIDE THE SCENE: chat takes the full width, with members on the right.
 > GAMES: start Scribble (one draws, the others guess) or Texas hold'em poker in your channel, free or with Sparks at stake. Sparks can't be bought or turned into money.
-> PRIVATE CHANNELS: only the people you choose see them. For everyone else, the people inside look offline.
-> YOUR FLAME: at least ten new items in every category, and a color for your beard. You can also send Sparks to a friend.
-> PRIVATE MESSAGES: saved conversations and their pictures are now encrypted on your computer.
-> SOUNDS: you always hear who comes and goes, even in a game.
-> MEMORY: watching a screen share no longer fills your memory, and everything is freed when you leave.
-> PROFILE: your flame in full next to your wardrobe, and a click on a member's flame opens it in large.
-> AND MORE: hide the lobby scene if you prefer, and Zogmate should no longer close when a 4:3 game changes the screen resolution.
+> PRIVATE CHANNELS: only the people you choose see them.
+> MEMORY: watching a screen share no longer fills your memory.
 
 **Product features**
 
@@ -208,14 +206,12 @@ open source, team chat
 
 **Nouveautés de cette version**
 
+> LES NOTIFICATIONS : choisis voix, son ou rien pour chacune, et écoute avant de choisir. Les jeux, les messages privés et les directs Twitch ont maintenant leurs propres sons et phrases.
+> LA GARDE-ROBE : les 29 outils sont en 3D et animés, et presque tous les chapeaux, lunettes et parures bougent.
+> MASQUER LA SCÈNE : le tchat prend toute la largeur, avec les membres à droite.
 > LES JEUX : lance un Gribouille (l'un dessine, les autres devinent) ou un poker Texas hold'em dans ton canal, gratuit ou en misant des Sparks. Les Sparks ne s'achètent pas et ne se changent pas en argent.
-> LES CANAUX PRIVÉS : seules les personnes choisies les voient. Pour les autres, ceux qui y sont semblent déconnectés.
-> TA FLAMME : au moins dix nouveautés dans chaque catégorie, et une couleur pour ta barbe. Tu peux aussi envoyer des Sparks à un ami.
-> LES MESSAGES PRIVÉS : les conversations sauvegardées et leurs images sont maintenant chiffrées sur ton ordinateur.
-> LES SONS : tu entends toujours qui arrive et qui part, même en jeu.
-> LA MÉMOIRE : regarder un partage d'écran ne remplit plus la mémoire, et tout est rendu quand tu le quittes.
-> TON PROFIL : ta flamme entière à côté de ta garde-robe, et un clic sur la flamme d'un membre l'ouvre en grand.
-> ET AUSSI : tu peux masquer la scène du lobby, et Zogmate ne devrait plus se fermer quand un jeu en 4/3 change la définition de l'écran.
+> LES CANAUX PRIVÉS : seules les personnes choisies les voient.
+> LA MÉMOIRE : regarder un partage d'écran ne remplit plus la mémoire.
 
 **Fonctionnalités**
 
