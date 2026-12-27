@@ -1048,7 +1048,7 @@ impl Ledger {
             gains,
             received: account.received.clone(),
             sending: Some(Sending {
-                from: account.opened + rules::SEND_DELAY,
+                from: rules::send_from(account.opened),
                 left: left(account.sent, day),
             }),
             stake: table.and_then(|t| self.pots.view(id, &t).or_else(|| self.tables.view(id, &t))),
@@ -1388,7 +1388,7 @@ impl Ledger {
             return Err(Refusal::BadRequest);
         }
         let account = &self.accounts[id];
-        if now < account.opened + rules::SEND_DELAY {
+        if now < rules::send_from(account.opened) {
             return Err(Refusal::TooSoon);
         }
         let other = self.accounts.get(&to).ok_or(Refusal::NoAccount)?;

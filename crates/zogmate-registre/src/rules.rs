@@ -57,6 +57,20 @@ pub const SPONSOR_PER_MONTH: usize = 5;
 /// ouvre des comptes à la chaîne pourrait réunir leurs gains sur un seul.
 pub const SEND_DAILY: u32 = 500;
 pub const SEND_DELAY: u64 = 7 * DAY;
+/// Les comptes ouverts avant le 27 décembre 2026 à 20 h (UTC) donnent sans
+/// attendre. Les Sparks venaient d'arriver : le registre ne sait pas depuis quand
+/// ces personnes ont Zogmate. Une date passée : personne ne peut plus en profiter
+/// en ouvrant des comptes.
+pub const SEND_AT_ONCE_BEFORE: u64 = 1_798_401_600;
+
+/// Le moment à partir duquel un compte ouvert à `opened` peut donner.
+pub fn send_from(opened: u64) -> u64 {
+    if opened < SEND_AT_ONCE_BEFORE {
+        opened
+    } else {
+        opened + SEND_DELAY
+    }
+}
 
 /// Un feedback : ce qu'il rapporte quand il est retenu, puis en plus quand il
 /// est traité.
