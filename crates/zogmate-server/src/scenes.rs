@@ -112,6 +112,7 @@ macro_rules! game {
 
 /// Ce que montre la table de poker : la salle, en large pour une fenêtre et en
 /// haut pour un téléphone, ce que son feu éclaire, les cartes et les jetons.
+/// Et les décors de Gribouille : l'atelier et le podium.
 pub fn game(name: &str) -> Option<&'static [u8]> {
     Some(match name {
         "salle.json" => game!("salle.json"),
@@ -122,6 +123,12 @@ pub fn game(name: &str) -> Option<&'static [u8]> {
         "salle-mini.webp" => game!("salle-mini.webp"),
         "cartes.webp" => game!("cartes.webp"),
         "jetons.webp" => game!("jetons.webp"),
+        "atelier.json" => game!("atelier.json"),
+        "atelier.webp" => game!("atelier.webp"),
+        "atelier-feu.webp" => game!("atelier-feu.webp"),
+        "podium.json" => game!("podium.json"),
+        "podium.webp" => game!("podium.webp"),
+        "podium-feu.webp" => game!("podium-feu.webp"),
         _ => return None,
     })
 }

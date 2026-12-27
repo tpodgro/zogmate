@@ -106,7 +106,7 @@ impl App {
         let keep = if tall { foot * 0.75 } else { foot * 0.25 };
         let view = View::cover(all.with_max_y(all.bottom() - keep), parlor::room(tall));
         let ctx = ui.ctx().clone();
-        let scene = parlor::scene(&ctx, tall);
+        let scene = parlor::scene(&ctx, if tall { "salle-haut" } else { "salle-large" });
         let time = ui.input(|i| i.time) as f32;
         let calm = motion::calm();
         let t = if calm { 0.0 } else { time };

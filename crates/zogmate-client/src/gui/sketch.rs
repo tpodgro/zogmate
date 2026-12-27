@@ -397,14 +397,17 @@ impl App {
             ui.painter().text(rect.center(), middle, text, font, ink);
         }
         match d.phase {
-            DrawPhase::Choosing if mine => self.ui_choices(ui, rect, d),
             DrawPhase::Choosing => {
                 let artist = usize::from(d.artist);
-                veil(ui, rect);
-                let r = (rect.height() * 0.14).clamp(24.0, 58.0);
-                seats.flame(ui, artist, rect.center() - vec2(0.0, r * 0.7), r);
-                let text = tf!("{} choisit un mot", seats.name(artist));
-                center_line(ui, rect, r * 1.0, &text, 20.0);
+                let words = mine.then_some(&d.choices[..]);
+                let title = if mine {
+                    tr("À toi de dessiner ! Choisis ton mot").to_string()
+                } else {
+                    tf!("{} choisit un mot", seats.name(artist))
+                };
+                if let Some(n) = self.ui_atelier(ui, rect, (artist, seats), words, &title) {
+                    self.act(Act::Pick(n));
+                }
             }
             DrawPhase::Reveal => ui_reveal(ui, rect, d, seats),
             DrawPhase::Drawing => {
@@ -603,40 +606,6 @@ impl App {
         self.ink(strokes);
     }
 
-    /// Mes trois mots au choix.
-    fn ui_choices(&mut self, ui: &mut egui::Ui, rect: Rect, d: &DrawView) {
-        veil(ui, rect);
-        center_line(
-            ui,
-            rect,
-            -92.0,
-            tr("À toi de dessiner ! Choisis ton mot"),
-            22.0,
-        );
-        let mut picked = None;
-        let width = (rect.width() - 40.0).min(320.0);
-        for (i, word) in d.choices.iter().enumerate() {
-            let at = rect.center() + vec2(0.0, -34.0 + i as f32 * 60.0);
-            let area = Rect::from_center_size(at, vec2(width, 52.0));
-            let r = ui.interact(area, ui.id().with(("mot", i)), egui::Sense::click());
-            r.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, word.as_str())
-            });
-            let painted = motion::painted(ui);
-            blaze::body(ui, &r, (area, 26.0), (Color32::WHITE, theme::HEART));
-            let font = theme::bold_font(19.0);
-            let middle = egui::Align2::CENTER_CENTER;
-            ui.painter().text(at, middle, word, font, theme::INK);
-            motion::press(ui, &r, painted, 0.05);
-            if r.clicked() {
-                picked = Some(i as u8);
-            }
-        }
-        if let Some(n) = picked {
-            self.act(Act::Pick(n));
-        }
-    }
-
     /// Ce que tout le monde propose, et mon champ.
     fn ui_guesses(&mut self, ui: &mut egui::Ui, d: &DrawView, seats: &Seats) {
         let p = pal();
@@ -740,24 +709,6 @@ fn ui_line(ui: &mut egui::Ui, line: &Line) {
         Line::Near(text) => block(ui, &tf!("« {} » : tu y es presque !", text), p.gold),
         Line::Word(word) => block(ui, &tf!("Le mot était : {}", word), p.strong),
     }
-}
-
-fn veil(ui: &egui::Ui, rect: Rect) {
-    let dark = Color32::from_rgba_unmultiplied(0x2b, 0x23, 0x21, 246);
-    ui.painter().rect_filled(rect, 18.0, dark);
-}
-
-fn center_line(ui: &egui::Ui, rect: Rect, down: f32, text: &str, size: f32) {
-    let font = theme::title_font(size);
-    let width = rect.width() - 32.0;
-    let laid = emoji::fit(ui, text, &font, Color32::WHITE, width);
-    let at = rect.center()
-        + vec2(
-            -laid.galley.size().x / 2.0,
-            down - laid.galley.size().y / 2.0,
-        );
-    ui.painter().galley(at, laid.galley.clone(), Color32::WHITE);
-    laid.paint(ui, at);
 }
 
 /// Le mot, et ce que chacun a marqué.

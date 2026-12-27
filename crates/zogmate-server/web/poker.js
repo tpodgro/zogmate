@@ -147,7 +147,7 @@ function seatFlames(chairs, view, t, ratio) {
   const fire = view.at(view.room.feu), list = [];
   for (const c of chairs) {
     const seat = G.table.seats[c.seat], u = seat && personHere(seat.identity); if (!seat) continue;
-    const mood = !u || c.asleep ? 'away' : moodOf(u), level = still() || !u ? 0 : S.levels.get(u.id) || 0, size = c.r * FLAME_SIZE, seed = (hashName(seat.identity) % 997) / 997;
+    const cheer = c.cheer !== undefined && !!u && !c.asleep, mood = !u || c.asleep ? 'away' : cheer ? 'talking' : moodOf(u), level = still() || !u ? 0 : cheer ? c.cheer : S.levels.get(u.id) || 0, size = c.r * FLAME_SIZE, seed = (hashName(seat.identity) % 997) / 997;
     const x = c.flame[0], y = c.flame[1] + c.r * FOOT, my = y - size * 0.4, dir = ([a, b]) => { const n = Math.hypot(a - x, b - my) || 1; return [(a - x) / n, (b - my) / n]; };
     const [gx, gy] = dir(c.looks), [fx, fy] = dir(fire), voice = mood === 'talking' ? 0.16 + 0.84 * level : 0;
     c.paint = {

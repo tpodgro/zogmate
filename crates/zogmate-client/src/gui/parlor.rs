@@ -5,6 +5,7 @@ use super::i18n::{Lang, lang};
 use super::theme;
 use eframe::egui::{self, Color32, Mesh, Pos2, Rect, Shape, Stroke, TextureHandle};
 use egui::{epaint::Vertex, pos2, vec2};
+use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -224,8 +225,8 @@ struct Store {
     kit: Slot<Kit>,
     /// La salle en petit, sur la carte du jeu.
     small: Slot<TextureHandle>,
-    /// La salle en largeur, puis en hauteur.
-    rooms: [Slot<Scene>; 2],
+    /// Les salles et les décors ouverts, par leur nom.
+    scenes: HashMap<&'static str, Slot<Scene>>,
 }
 
 fn store(ctx: &egui::Context) -> Arc<Mutex<Store>> {
@@ -235,7 +236,7 @@ fn store(ctx: &egui::Context) -> Arc<Mutex<Store>> {
             Arc::new(Mutex::new(Store {
                 kit: Slot::Empty,
                 small: Slot::Empty,
-                rooms: [Slot::Empty, Slot::Empty],
+                scenes: HashMap::new(),
             }))
         })
         .clone()
@@ -244,10 +245,8 @@ fn store(ctx: &egui::Context) -> Arc<Mutex<Store>> {
 
 /// Rend la mémoire des salles, une fois la partie finie.
 pub fn leave(ctx: &egui::Context) {
-    if let Ok(mut s) = store(ctx).lock()
-        && s.rooms.iter().any(|r| !matches!(r, Slot::Empty))
-    {
-        s.rooms = [Slot::Empty, Slot::Empty];
+    if let Ok(mut s) = store(ctx).lock() {
+        s.scenes.clear();
     }
 }
 
@@ -256,11 +255,12 @@ fn picture(name: &str) -> Option<image::RgbaImage> {
     Some(all.to_rgba8())
 }
 
-pub fn scene(ctx: &egui::Context, tall: bool) -> Option<Arc<Scene>> {
+/// Une salle ou un décor, d'après le nom de son image.
+pub fn scene(ctx: &egui::Context, name: &'static str) -> Option<Arc<Scene>> {
     let store = store(ctx);
     let mut s = store.lock().ok()?;
-    s.rooms[usize::from(tall)].get(ctx, move |ctx| {
-        let name = if tall { "salle-haut" } else { "salle-large" };
+    let slot = s.scenes.entry(name).or_insert(Slot::Empty);
+    slot.get(ctx, move |ctx| {
         let open = |name: &str, light: bool| {
             let one = picture(name)?;
             let size = [one.width() as usize, one.height() as usize];

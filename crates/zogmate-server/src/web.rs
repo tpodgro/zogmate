@@ -88,6 +88,7 @@ const SPARKS_JS: &str = include_str!("../web/sparks.js");
 const SCENE_JS: &str = include_str!("../web/scene.js");
 const GAMES_JS: &str = include_str!("../web/games.js");
 const POKER_JS: &str = include_str!("../web/poker.js");
+const DECOR_JS: &str = include_str!("../web/decor.js");
 const KEEP_JS: &str = include_str!("../web/keep.js");
 /// Le programme des flammes, le même que dans l'application.
 const FLAME_GLSL: &str = include_str!("../../../assets/flamme.glsl");
@@ -127,6 +128,7 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
         "motion.js" => (JS, FRESH, MOTION_JS.as_bytes()),
         "games.js" => (JS, FRESH, GAMES_JS.as_bytes()),
         "poker.js" => (JS, FRESH, POKER_JS.as_bytes()),
+        "decor.js" => (JS, FRESH, DECOR_JS.as_bytes()),
         "keep.js" => (JS, FRESH, KEEP_JS.as_bytes()),
         "skin.js" => (JS, FRESH, SKIN_JS.as_bytes()),
         "sparks.js" => (JS, FRESH, SPARKS_JS.as_bytes()),
@@ -154,10 +156,10 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
         _ => match name.strip_prefix("voix/") {
             Some(voice) => ("audio/mpeg", DAY, voices::file(voice)?),
             None => match name.strip_prefix("jeux/") {
-                Some("salle.json") => (
+                Some(plan) if plan.ends_with(".json") => (
                     "application/json; charset=utf-8",
                     FRESH,
-                    scenes::game("salle.json")?,
+                    scenes::game(plan)?,
                 ),
                 Some(image) => ("image/webp", DAY, scenes::game(image)?),
                 None => {

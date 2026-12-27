@@ -954,104 +954,47 @@ impl App {
     fn ui_over(&mut self, ui: &mut egui::Ui, t: &Table, order: &[u8], seats: &Seats) {
         let all = ui.available_rect_before_wrap();
         let p = ui.painter().clone();
-        p.rect_filled(all, 0.0, theme::SCENE);
         let host = self.my_identity == t.host;
         let kind = t.setup.kind();
         let order: Vec<usize> = order.iter().map(|i| usize::from(*i)).collect();
-        let born = motion::changed(ui.ctx(), ui.id().with("podium"), &t.id, 0.9);
-        let born = born.or(motion::appears(ui.ctx(), ui.id().with(("fin", &t.id)), 0.9));
-        let k = born.unwrap_or(1.0);
-        let middle = egui::Align2::CENTER_CENTER;
         let Some(first) = order.first() else { return };
-        let win = tf!("{} gagne la partie !", seats.name(*first));
+        self.ui_podium(ui, all, (&t.id, &order), seats, |i| {
+            (kind == Kind::Draw).then(|| tf!("{} points", seats.all[i].score))
+        });
+        let middle = egui::Align2::CENTER_CENTER;
         let title = if seats.me == Some(*first) {
             tr("Tu gagnes la partie !").to_string()
         } else {
-            win
+            tf!("{} gagne la partie !", seats.name(*first))
         };
-        let top = all.top() + (all.height() * 0.06).max(18.0);
-        let font = theme::title_font((all.width() / 18.0).clamp(20.0, 34.0));
+        let font = theme::title_font((all.width() / 26.0).clamp(23.0, 40.0));
         let laid = emoji::fit(ui, &title, &font, Color32::WHITE, all.width() - 40.0);
-        let at = pos2(all.center().x - laid.galley.size().x / 2.0, top);
+        let size = laid.galley.size();
+        let at = pos2(all.center().x - size.x / 2.0, all.top() + 16.0);
+        // Le titre se détache du décor.
+        let shade = at + vec2(0.0, 2.5);
+        let dark = Color32::from_black_alpha(150);
+        p.galley_with_override_text_color(shade, laid.galley.clone(), dark);
         p.galley(at, laid.galley.clone(), Color32::WHITE);
         laid.paint(ui, at);
         if let Some(text) = self.pot_text(t, seats.me == Some(*first)) {
-            let at = pos2(all.center().x, top + 58.0);
+            let at = pos2(all.center().x, at.y + size.y + 14.0);
             p.text(at, middle, text, theme::bold_font(16.0), theme::HEART);
         }
-        // Le podium : le premier au milieu, plus haut que les autres.
-        let foot = all.bottom() - 100.0;
         let rest: Vec<usize> = order.iter().copied().skip(3).collect();
-        let foot = if rest.is_empty() { foot } else { foot - 44.0 };
-        let high = (foot - top - 190.0).clamp(60.0, 190.0);
-        let wide = (all.width() / 3.6).min(168.0);
-        let colors = [theme::ORANGE, look::rgb(0xf2b84b), look::rgb(0x8a4b2a)];
-        for (place, seat) in order.iter().take(3).enumerate() {
-            let x = all.center().x + [0.0, -1.0, 1.0][place] * (wide + 8.0);
-            let rise = motion::glide(((k - 0.15 * (2 - place) as f32) / 0.6).clamp(0.0, 1.0));
-            let h = high * [1.0, 0.68, 0.46][place] * rise;
-            let step =
-                Rect::from_min_max(pos2(x - wide / 2.0, foot - h), pos2(x + wide / 2.0, foot));
-            let round = egui::CornerRadius {
-                nw: 18,
-                ne: 18,
-                sw: 0,
-                se: 0,
-            };
-            p.rect_filled(step, round, colors[place]);
-            let ink = if place == 2 {
-                Color32::WHITE
-            } else {
-                theme::INK
-            };
-            if step.height() > 40.0 {
-                let size = [40.0, 32.0, 26.0][place];
-                p.text(
-                    step.center_top() + vec2(0.0, 12.0 + size * 0.5),
-                    middle,
-                    place + 1,
-                    theme::title_font(size),
-                    ink,
-                );
-            }
-            let r = [44.0, 34.0, 30.0][place];
-            let at = pos2(x, step.top() - r - 34.0);
-            seats.flame(ui, *seat, at, r);
-            if place == 0 && k < 1.0 && !motion::calm() {
-                motion::sparks(&p, at, k, 170.0, 26);
-            }
-            let font = theme::bold_font(15.0);
-            let name = seats.name(*seat);
-            let laid = emoji::fit(ui, &name, &font, Color32::WHITE, wide);
-            let from = pos2(x - laid.galley.size().x / 2.0, step.top() - 17.0);
-            emoji::paint_line(ui, from, &name, font, Color32::WHITE, wide);
-            if kind == Kind::Draw && step.height() > 74.0 {
-                let points = tf!("{} points", seats.all[*seat].score);
-                p.text(
-                    step.center_top() + vec2(0.0, 66.0),
-                    middle,
-                    points,
-                    theme::bold_font(13.5),
-                    ink,
-                );
-            }
-        }
         if !rest.is_empty() {
             let line = |(n, i): (usize, &usize)| match kind {
                 Kind::Draw => format!("{}. {} ({})", n + 4, seats.name(*i), seats.all[*i].score),
                 Kind::Poker => format!("{}. {}", n + 4, seats.name(*i)),
             };
             let text: Vec<String> = rest.iter().enumerate().map(line).collect();
-            let font = FontId::proportional(14.0);
-            let laid = emoji::fit(
-                ui,
-                &text.join("   "),
-                &font,
-                theme::ON_SCENE,
-                all.width() - 40.0,
+            let (font, white) = (FontId::proportional(14.5), Color32::WHITE);
+            let laid = emoji::fit(ui, &text.join("   "), &font, white, all.width() - 40.0);
+            let at = pos2(
+                all.center().x - laid.galley.size().x / 2.0,
+                all.bottom() - 91.0,
             );
-            let at = pos2(all.center().x - laid.galley.size().x / 2.0, foot + 16.0);
-            p.galley(at, laid.galley.clone(), theme::ON_SCENE);
+            p.galley(at, laid.galley.clone(), white);
             laid.paint(ui, at);
         }
         let low =
@@ -1067,7 +1010,7 @@ impl App {
             let font = FontId::proportional(15.0);
             let text = tr("Le gérant de la partie peut en relancer une.");
             ui.painter()
-                .text(low.center(), middle, text, font, theme::ON_SCENE);
+                .text(low.center(), middle, text, font, Color32::WHITE);
         }
     }
 

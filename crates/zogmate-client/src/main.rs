@@ -20,6 +20,8 @@ mod chat;
 mod clips;
 #[path = "gui/copy.rs"]
 mod copy;
+#[path = "gui/decor.rs"]
+mod decor;
 #[path = "gui/emoji.rs"]
 mod emoji;
 #[path = "gui/extras.rs"]

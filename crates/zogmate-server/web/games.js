@@ -284,7 +284,8 @@ function renderWaiting() {
   const scroll = body.scrollTop;
   body.textContent = '';
   const page = el('div', 'game-page');
-  if (kind === 'Poker') warmParlor();
+  if (kind === 'Poker') warmParlor(); else warmDecor('atelier');
+  warmDecor('podium');
   page.append(gameArt(kind), el('p', 'muted', GAME_PITCH[kind]), el('h3', '', tr`Joueurs (${t.seats.length} sur ${most})`));
   const chairs = el('div', 'game-chairs');
   t.seats.forEach((seat, i) => {
@@ -384,11 +385,11 @@ function renderSketch() {
   if (n.overKey !== key) {
     n.overKey = key; over.textContent = ''; over.className = 'sk-over'; over.hidden = d.phase === 'Drawing';
     if (d.phase === 'Choosing') {
-      over.classList.add('veiled');
+      over.classList.add('atelier'); over.append(runDecor('atelier'));
       if (mine) {
         over.append(el('h3', '', tr('À toi de dessiner ! Choisis ton mot')));
-        d.choices.forEach((word, i) => { const b = el('button', 'sk-choice', word); b.type = 'button'; b.onclick = () => act({ Pick: i }); over.append(b); });
-      } else over.append(gameFace(d.artist, 92), el('h3', '', tr`${seatName(d.artist)} choisit un mot`));
+        d.choices.forEach((word, i) => { const b = el('button', 'sk-choice'), text = el('div'); b.type = 'button'; word.split(/\s+/).forEach((part, n) => text.append(n ? ' ' : '', el('span', '', part))); b.append(text); b.onclick = () => act({ Pick: i }); over.append(b); });
+      } else over.append(el('h3', '', tr`${seatName(d.artist)} choisit un mot`));
     } else if (d.phase === 'Reveal') {
       const card = el('div', 'sk-reveal');
       card.append(el('span', '', tr('Le mot était')), el('b', 'word', d.word));
@@ -536,23 +537,24 @@ addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey
 // --- La fin ------------------------------------------------------------------------------------------
 function renderOver() {
   const t = G.table, { body } = G.nodes, order = t.stage.Over, kind = kindOf(t), pot = stakeOf(t) * t.seats.filter((s) => s.paid).length;
-  const first = !body.childElementCount;
-  body.textContent = '';
-  if (!order.length) return;
-  body.append(el('h2', '', order[0] === t.me ? tr('Tu gagnes la partie !') : tr`${seatName(order[0])} gagne la partie !`));
-  if (pot) body.append(el('p', 'pot', tr`Pot : ${pot} Sparks`));
-  const steps = el('div', 'podium');
-  for (const place of [1, 0, 2]) {
-    const i = order[place]; if (i === undefined) { steps.append(el('div')); continue; }
-    const one = el('div', 'podium-one p' + (place + 1)), step = el('div', 'podium-step');
-    step.append(el('b', '', String(place + 1))); if (kind === 'Draw') step.append(el('span', '', tr`${t.seats[i].score} points`));
-    one.append(gameFace(i, [88, 68, 60][place]), el('strong', 'clip', seatName(i)), step); steps.append(one);
-    if (first) { const run = step.animate && !still() && step.animate([{ height: '0px' }, {}], { duration: 540, delay: 130 * (2 - place), easing: GLIDE, fill: 'backwards' }); if (run) run.onfinish = () => run.cancel(); }
-  }
-  body.append(steps);
-  if (order.length > 3) body.append(el('p', 'rest', order.slice(3).map((i, n) => `${n + 4}. ${seatName(i)}${kind === 'Draw' ? ` (${t.seats[i].score})` : ''}`).join('   ')));
-  if (hosting()) { const b = el('button', 'primary big with-icon', ''); b.type = 'button'; b.append(icon('refresh', 20), tr('Rejouer')); b.onclick = () => act('Again'); body.append(b); }
-  else body.append(el('p', '', tr('Le gérant de la partie peut en relancer une.')));
+  if (!order.length) { body.textContent = ''; return; }
+  // Le décor reste en place : lui seul sait où en sont les flammes.
+  let scene = body.querySelector('.decor');
+  if (!scene) { body.textContent = ''; scene = runDecor('podium'); body.append(scene); }
+  while (scene.nextSibling) scene.nextSibling.remove();
+  const head = el('div', 'over-head'), foot = el('div', 'over-foot'), names = el('ol', 'podium-names');
+  head.append(el('h2', '', order[0] === t.me ? tr('Tu gagnes la partie !') : tr`${seatName(order[0])} gagne la partie !`));
+  if (pot) head.append(el('p', 'pot', tr`Pot : ${pot} Sparks`));
+  order.slice(0, 3).forEach((i, place) => {
+    const one = el('li', 'podium-name'); one.dataset.place = place;
+    one.append(el('b', 'clip', seatName(i))); if (kind === 'Draw') one.append(el('span', '', tr`${t.seats[i].score} points`));
+    names.append(one);
+  });
+  if (order.length > 3) foot.append(el('p', 'rest', order.slice(3).map((i, n) => `${n + 4}. ${seatName(i)}${kind === 'Draw' ? ` (${t.seats[i].score})` : ''}`).join('   ')));
+  if (hosting()) { const b = el('button', 'primary big with-icon', ''); b.type = 'button'; b.append(icon('refresh', 20), tr('Rejouer')); b.onclick = () => act('Again'); foot.append(b); }
+  else foot.append(el('p', '', tr('Le gérant de la partie peut en relancer une.')));
+  body.append(head, names, foot);
+  scene.dispatchEvent(new Event('lay'));
 }
 
 // --- Le dessin de chaque jeu ---------------------------------------------------------------------
