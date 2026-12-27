@@ -32,6 +32,7 @@ fn sections() -> Vec<Section<'static>> {
         icon,
         label,
         hint,
+        wide: id == PROFILE,
     };
     let mut all = vec![
         (

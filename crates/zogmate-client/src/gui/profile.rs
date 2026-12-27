@@ -4,15 +4,17 @@
 use super::i18n::tr;
 use super::look::Face;
 use super::theme::{self, pal};
-use super::{
-    Action, App, ChatTab, ImgState, ServerView, avatar, emoji, icons, look, paint_avatar, tinted,
-};
+use super::{Action, App, ChatTab, ImgState, ServerView, emoji, icons, look, paint_avatar, tinted};
 use eframe::egui::{self, RichText};
 use std::time::{Duration, Instant};
 use zogmate_client::audio::Controls;
 use zogmate_proto::{ClientId, ClientMsg, Profile, rights};
 
 const CARD_WIDTH: f32 = 288.0;
+/// Largeur à partir de laquelle mon profil se met en deux colonnes, et ce qui
+/// les sépare.
+const TWO_COLUMNS: f32 = 620.0;
+const GUTTER: f32 = 32.0;
 /// On redemande la présence de la personne affichée à ce rythme.
 const REFRESH: Duration = Duration::from_secs(10);
 
@@ -397,19 +399,52 @@ impl App {
     // -----------------------------------------------------------------------
 
     pub(super) fn ui_profile_settings(&mut self, ui: &mut egui::Ui) {
-        let p = pal();
-        ui.horizontal(|ui| {
-            let nick = self.settings.nickname.clone();
-            avatar(ui, &nick, self.my_face(), 96.0, false);
+        let width = ui.available_width();
+        if width < TWO_COLUMNS {
+            self.ui_flame_preview(ui);
             ui.add_space(8.0);
-            ui.vertical(|ui| {
-                ui.add_space(34.0);
-                emoji::title(ui, &nick, 17.0);
-            });
-        });
-        ui.add_space(6.0);
-        self.ui_look_settings(ui);
-        ui.add_space(10.0);
+            self.ui_look_settings(ui);
+            ui.add_space(10.0);
+            self.ui_about(ui);
+            return;
+        }
+        let side = (width * 0.36).clamp(290.0, 388.0);
+        let (top, view) = (ui.cursor().min, ui.clip_rect().top());
+        // Ma flamme reste en vue pendant que les objets défilent, sans dépasser
+        // le bas de la page. Les hauteurs sont celles de l'image d'avant.
+        let id = egui::Id::new("profil-colonnes");
+        let last: egui::Vec2 = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+        let slide = (view + 20.0 - top.y).min(last.y - last.x).max(0.0);
+        let mut column = |ui: &mut egui::Ui, x: f32, y: f32, width: f32, right: bool| {
+            let room = egui::vec2(width, f32::INFINITY);
+            let area = egui::Rect::from_min_size(top + egui::vec2(x, y), room);
+            let layout = egui::Layout::top_down(egui::Align::Min);
+            let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(layout));
+            ui.set_width(width);
+            if right {
+                self.ui_look_settings(&mut ui);
+            } else {
+                self.ui_flame_preview(&mut ui);
+                ui.add_space(10.0);
+                self.ui_about(&mut ui);
+            }
+            ui.min_rect().height()
+        };
+        let left = column(ui, 0.0, slide, side, false);
+        let start = side + GUTTER;
+        let right = column(ui, start, 0.0, width - start, true);
+        let tall = egui::vec2(left, right);
+        if (tall - last).length() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(id, tall));
+            ui.ctx().request_repaint();
+        }
+        let whole = egui::vec2(width, left.max(right));
+        ui.advance_cursor_after_rect(egui::Rect::from_min_size(top, whole));
+    }
+
+    /// Mon texte, puis ma chaîne.
+    fn ui_about(&mut self, ui: &mut egui::Ui) {
+        let p = pal();
         ui.label(super::bold(tr("À propos de moi"), 13.5));
         let mut draft = self
             .profile
