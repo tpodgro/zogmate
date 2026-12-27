@@ -179,6 +179,10 @@ pub struct Settings {
     pub notices: BTreeMap<String, Notice>,
     /// Alertes à l'écran, et celles que j'ai réglées (`Sound::key`).
     pub alerts: bool,
+    /// Hors de la fenêtre aussi, quand elle est réduite ou en arrière-plan.
+    pub alerts_outside: bool,
+    /// Même par-dessus un jeu en plein écran.
+    pub alerts_full: bool,
     pub alert_choices: BTreeMap<String, bool>,
     pub sound_presence: bool,
     /// Entendre aussi qui se connecte au serveur ou le quitte, dans les autres
@@ -366,6 +370,8 @@ impl Default for Settings {
             sound_volume: 0.8,
             notices: BTreeMap::new(),
             alerts: true,
+            alerts_outside: true,
+            alerts_full: false,
             alert_choices: BTreeMap::new(),
             sound_presence: true,
             sound_server: true,

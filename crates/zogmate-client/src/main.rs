@@ -10,6 +10,8 @@ mod account_ui;
 mod alerts;
 #[path = "gui/blaze.rs"]
 mod blaze;
+#[path = "gui/bubbles.rs"]
+mod bubbles;
 #[path = "gui/calibrate.rs"]
 mod calibrate;
 #[path = "gui/calls.rs"]
@@ -615,6 +617,9 @@ struct Toast {
     go: Option<alerts::Go>,
     /// L'évènement qu'elle annonce.
     alert: Option<alerts::Key>,
+    swipe: bubbles::Swipe,
+    /// Depuis quand elle est montrée hors de la fenêtre.
+    out: Option<Instant>,
     /// Annonce du volume : la suivante la remplace.
     volume: bool,
     error: bool,
@@ -947,6 +952,8 @@ impl App {
             text,
             go: None,
             alert: None,
+            swipe: Default::default(),
+            out: None,
             volume: false,
             error,
             gains: Vec::new(),
@@ -5044,102 +5051,6 @@ impl App {
             egui::FontId::proportional(14.0),
             p.text,
         );
-    }
-
-    fn ui_toasts(&mut self, ctx: &egui::Context) {
-        // Fenêtre réduite, les alertes et les Sparks gagnés attendent qu'on
-        // revienne. Sur un deuxième écran, on les voit : la bulle part toute seule.
-        if ctx.input(|i| i.viewport().minimized == Some(true)) {
-            let waits = |t: &&mut Toast| !t.gains.is_empty() || t.alert.is_some();
-            let held = self.toasts.iter_mut().filter(waits);
-            held.for_each(|t| t.at = Instant::now());
-        }
-        self.drop_read_alerts();
-        self.toasts.retain(|t| t.at.elapsed() < t.life());
-        if self.toasts.is_empty() {
-            return;
-        }
-        let (mut go, mut close) = (None, None);
-        let coin = self.coin();
-        egui::Area::new(egui::Id::new("toasts"))
-            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-14.0, -60.0))
-            .order(egui::Order::Foreground)
-            .show(ctx, |ui| {
-                ui.set_max_width(380.0);
-                for (n, t) in self.toasts.iter().enumerate() {
-                    // Un clic l'enlève, sauf celle qui mène à un message.
-                    let mut closable = |ui: &egui::Ui, rect| {
-                        let id = ui.id().with(("fermer", t.at));
-                        let r = ui.interact(rect, id, egui::Sense::click());
-                        if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                            close = Some(n);
-                        }
-                    };
-                    // Il entre par le bord, et s'efface en y retournant.
-                    let age = t.at.elapsed().as_secs_f32();
-                    let (come, go_away) = (age / 0.34, (t.life().as_secs_f32() - age) / 0.22);
-                    let still = motion::calm() || come >= 1.0 && go_away >= 1.0;
-                    if !still && self.focused {
-                        ctx.request_repaint();
-                    } else if !still {
-                        ctx.request_repaint_after(Duration::from_millis(200));
-                    }
-                    let (come, stay) = match still {
-                        true => (1.0, 1.0),
-                        false => (motion::bounce(come), motion::glide(go_away)),
-                    };
-                    let painted = motion::painted(ui);
-                    let whole = ui.opacity();
-                    ui.multiply_opacity(come.min(1.0) * stay);
-                    if !t.gains.is_empty() {
-                        let rect = sparks::ui_gains(ui, &coin, &t.gains, age);
-                        closable(ui, rect);
-                        ui.set_opacity(whole);
-                        painted.shift(ui, egui::vec2(70.0 * (1.0 - come.min(stay)), 0.0));
-                        continue;
-                    }
-                    let p = pal();
-                    let (icon, tint) = if let Some((sound, _)) = t.alert {
-                        (alerts::icon(sound), p.accent)
-                    } else if t.error {
-                        (icons::INFO, p.red)
-                    } else {
-                        (icons::CHECK, theme::ONLINE)
-                    };
-                    let shown = egui::Frame::new()
-                        .fill(theme::floating())
-                        .corner_radius(18)
-                        .shadow(theme::shadow())
-                        .inner_margin(egui::Margin::symmetric(16, 12))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 10.0;
-                                ui.label(icons::text_sized(icon, "", 18.0, Some(tint)));
-                                emoji::paragraph(ui, &t.text, 15.0, p.strong);
-                            });
-                        });
-                    if t.go.is_some() {
-                        let id = ui.id().with(("aller", t.go));
-                        let r = ui
-                            .interact(shown.response.rect, id, egui::Sense::click())
-                            .on_hover_cursor(egui::CursorIcon::PointingHand);
-                        if r.clicked() {
-                            go = t.go;
-                        }
-                    } else {
-                        closable(ui, shown.response.rect);
-                    }
-                    ui.set_opacity(whole);
-                    painted.shift(ui, egui::vec2(70.0 * (1.0 - come.min(stay)), 0.0));
-                }
-            });
-        if let Some(n) = close {
-            self.toasts.remove(n);
-        }
-        if let Some(id) = go {
-            self.follow_alert(id);
-        }
-        ctx.request_repaint_after(Duration::from_millis(500));
     }
 }
 

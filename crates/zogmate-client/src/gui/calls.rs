@@ -109,6 +109,11 @@ pub struct FriendAsk {
 const DELIVERY_PAUSE: Duration = Duration::from_secs(90);
 
 impl Calls {
+    /// Quelqu'un m'appelle en ce moment.
+    pub fn ringing(&self) -> bool {
+        self.incoming.is_some()
+    }
+
     fn state(&self) -> LoungeState {
         self.state.lock().map(|s| s.clone()).unwrap_or_default()
     }
@@ -424,11 +429,17 @@ impl App {
             let already = self.view.as_ref().is_some_and(|v| v.address == ring.ticket);
             match friend {
                 Some(friend) if ring.ticket.starts_with("appel:") && !already => {
+                    let name = friend.name.clone();
+                    let text = tf!("{} t'appelle", name);
                     self.calls.incoming = Some(Incoming {
-                        name: friend.name.clone(),
+                        name,
                         ticket: ring.ticket,
                         at: Instant::now(),
                     });
+                    // Dans la fenêtre, la carte de l'appel suffit.
+                    if self.alerts_go_out() {
+                        self.alert(Alert::new(Sound::Ring, 0u64, text));
+                    }
                 }
                 _ => self.calls.quiet(),
             }

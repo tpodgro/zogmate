@@ -568,6 +568,7 @@ body[data-theme="clair"] { --i0: #c62828; --i1: #b85c00; --i2: #8a6d00; --i3: #1
 .mentions button { display: flex; align-items: center; gap: 9px; padding: 4px 7px; border: 0; border-radius: 8px; background: none; color: var(--strong); text-align: left; cursor: pointer; }
 .mentions button .small { flex: none; max-width: 92px; }
 .mentions button.sel { background: var(--hover); }
+.toast { touch-action: pan-y; user-select: none; }
 .toast.go { cursor: pointer; }
 .toast.go .ic { color: var(--accent-text); }
 .msg:hover .tools { display: flex; z-index: 2; }
