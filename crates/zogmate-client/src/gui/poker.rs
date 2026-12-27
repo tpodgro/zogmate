@@ -231,6 +231,8 @@ impl App {
         seats: &Seats,
         left: f32,
     ) {
+        // À côté : au-dessus, il y a son nom ou ce qu'il vient de jouer.
+        seats.spot(p, c.seat, c.flame, c.r, true);
         let hand = &v.hands[c.seat];
         let out = matches!(hand.status, Status::Folded | Status::Out);
         if v.over && hand.won > 0 {
@@ -449,6 +451,7 @@ impl App {
         let r = w * if narrow { 0.38 } else { 0.46 };
         let down = if narrow { high / 2.0 - r } else { high * 0.12 };
         let at = center + vec2(-w * 1.05 - r - 12.0, down);
+        seats.spot(p, i, at, r, false);
         if v.over && hand.won > 0 {
             lobby::halo(p, at, Vec2::splat(r * 3.2), theme::HEART, 0.55);
         }

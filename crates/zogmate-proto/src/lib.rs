@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 32;
+pub const PROTOCOL_VERSION: u32 = 33;
 /// Plus ancienne version encore acceptée, celle de Zogmate 0.17. Une version ne
 /// fait qu'ajouter des messages à la fin des énumérations : la 16 les droits
 /// précis des rôles et l'accès réglé canal par canal ; la 17 les icônes des
@@ -1319,6 +1319,9 @@ pub enum ClientMsg {
     },
     /// Règle la force d'entrée des rôles (administrateur).
     SetEntryPowers(Vec<(RoleKey, u8)>),
+    // ---- Protocole 33 ----
+    /// Je réagis dans la partie de mon canal, avec un émoji de `games::CHEERS`.
+    Cheer(String),
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -1625,6 +1628,12 @@ pub enum ServerMsg {
     ChannelGuards(Vec<(ChannelId, u8)>),
     /// Force d'entrée de chaque rôle.
     EntryPowers(Vec<(RoleKey, u8)>),
+    // ---- Protocole 33 ----
+    /// Un joueur réagit : l'émoji s'affiche un moment au-dessus de sa flamme.
+    Cheered {
+        seat: u8,
+        emoji: String,
+    },
 }
 
 // ---------------------------------------------------------------------------

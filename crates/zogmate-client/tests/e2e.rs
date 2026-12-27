@@ -5301,6 +5301,44 @@ fn a_poker_game_ends() {
     });
 }
 
+/// Un joueur réagit devant tout son canal, sans pouvoir le noyer.
+#[test]
+fn players_cheer_without_flooding() {
+    let srv = server("reactions", |_| {});
+    let (ana, bob, zoe) = (join(&srv, "Ana"), join(&srv, "Bob"), join(&srv, "Zoé"));
+    let cheer = |c: &Client, e: &str| c.s.msg(ClientMsg::Cheer(e.into()));
+    let cheered = |c: &Client| {
+        wait(&c.s, "réaction", |ev| match ev {
+            Event::Server(ServerMsg::Cheered { seat, emoji }) => Some((seat, emoji)),
+            _ => None,
+        })
+    };
+    cheer(&ana, "😂");
+    assert!(refusal(&ana).contains("pas de partie"));
+    play(&ana, Act::Open(Setup::new(games::Kind::Poker)));
+    table(&bob, "table", |_| Some(()));
+    play(&bob, Act::Join);
+    table(&zoe, "deux joueurs", |t| (t.seats.len() == 2).then_some(()));
+    // Qui regarde voit les réactions, mais n'a pas de flamme où les poser.
+    cheer(&zoe, "😂");
+    assert!(refusal(&zoe).contains("joues pas"));
+    // La liste est fermée : pas de mot soufflé par un dessin.
+    cheer(&bob, "🍎");
+    assert!(refusal(&bob).contains("invalide"));
+    cheer(&bob, "😂");
+    for c in [&ana, &bob, &zoe] {
+        assert_eq!(cheered(c), (1, "😂".to_string()));
+    }
+    // Le délai est à chacun : Bob attend, Ana non.
+    cheer(&bob, "👏");
+    assert!(refusal(&bob).contains("trop vite"));
+    cheer(&ana, "👍");
+    assert_eq!(cheered(&zoe), (0, "👍".to_string()));
+    std::thread::sleep(Duration::from_millis(games::CHEER_EVERY));
+    cheer(&bob, "🎉");
+    assert_eq!(cheered(&zoe), (1, "🎉".to_string()));
+}
+
 /// Une connexion perdue garde sa place, avec ses cartes, pour qui revient.
 #[test]
 fn a_seat_waits_for_its_player() {

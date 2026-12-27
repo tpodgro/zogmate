@@ -5,7 +5,9 @@ use super::flame::{Form, Mood};
 use super::form::{self, Btn};
 use super::i18n::tr;
 use super::theme::{self, pal};
-use super::{App, ServerView, blaze, emoji, icons, lobby, look, motion, poker, sketch, sparks};
+use super::{
+    App, ServerView, blaze, cheers, emoji, icons, lobby, look, motion, poker, sketch, sparks,
+};
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, pos2, vec2};
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
@@ -76,6 +78,7 @@ pub struct Play {
     settled: Option<String>,
     /// La partie et la mise pour lesquelles mon solde a été redemandé.
     checked: Option<(String, u32)>,
+    pub(super) cheers: cheers::Cheers,
     /// Le canal que j'administre, si c'est le mien.
     manages: Option<zogmate_proto::ChannelId>,
 }
@@ -129,6 +132,8 @@ pub struct Seats<'a> {
     view: &'a ServerView,
     /// Voix en ce moment, par identité.
     voices: HashMap<&'a str, f32>,
+    /// Où les flammes viennent d'être peintes : les réactions s'y posent.
+    pub(super) spots: std::cell::RefCell<Vec<cheers::Spot>>,
 }
 
 impl Seats<'_> {
@@ -342,6 +347,13 @@ impl App {
                 };
                 self.play.note(line);
             }
+            ServerMsg::Cheered { seat, emoji } => {
+                let seats = self.play.table.as_ref().map(|t| &t.seats);
+                let seat = seats.and_then(|s| s.get(usize::from(seat)));
+                if let Some(seat) = seat {
+                    self.play.cheers.hear(&seat.identity, emoji);
+                }
+            }
             _ => {}
         }
     }
@@ -499,6 +511,7 @@ impl App {
                 me: table.me.map(usize::from),
                 view: v,
                 voices,
+                spots: Default::default(),
             };
             // `left` a besoin de la table : une copie légère de ses temps suffit.
             self.play.table = Some(Box::new(Table {
@@ -506,13 +519,15 @@ impl App {
                 stage: Stage::Waiting,
                 ..(*table).clone()
             }));
-            self.ui_strip(ui, &table);
+            self.ui_strip(ui, &table, v);
+            let stage = ui.available_rect_before_wrap();
             match &table.stage {
                 Stage::Waiting => self.ui_waiting(ui, &table, &seats),
                 Stage::Draw(d) => self.ui_sketch(ui, d, &seats),
                 Stage::Poker(p) => self.ui_poker(ui, p, &seats),
                 Stage::Over(order) => self.ui_over(ui, &table, order, &seats),
             }
+            self.play.cheers.show(ui, stage, &seats);
             if speaking || self.play.remaining() > 0 {
                 lobby::animate(ui.ctx(), Duration::from_millis(33));
             }
@@ -522,7 +537,7 @@ impl App {
     }
 
     /// Bandeau du jeu : où on en est, le temps, et comment en sortir.
-    fn ui_strip(&mut self, ui: &mut egui::Ui, t: &Table) {
+    fn ui_strip(&mut self, ui: &mut egui::Ui, t: &Table, v: &ServerView) {
         let p = pal();
         let kind = t.setup.kind();
         let (rect, _) =
@@ -541,7 +556,7 @@ impl App {
         let left = egui::Align2::LEFT_CENTER;
         let mut tools = 1.0;
         let bar = rect
-            .with_min_x(rect.right() - 160.0)
+            .with_min_x(rect.right() - 202.0)
             .shrink2(vec2(12.0, 8.0));
         let line = egui::Layout::right_to_left(egui::Align::Center);
         let mut row = ui.new_child(egui::UiBuilder::new().max_rect(bar).layout(line));
@@ -584,6 +599,12 @@ impl App {
                     tr("Quitter la partie ?")
                 };
                 self.confirm(&r, ask, Act::Leave);
+            }
+        }
+        if t.me.is_some() && cheers::allowed(v) {
+            tools += 1.0;
+            if let Some(emoji) = self.play.cheers.button(&mut row) {
+                self.send(ClientMsg::Cheer(emoji.into()));
             }
         }
         let right = rect.right() - 20.0 - tools * 42.0;
@@ -738,6 +759,7 @@ impl App {
                 ui.painter().rect_filled(rect, 16.0, p.panel);
                 let at = rect.center_top() + vec2(0.0, 42.0);
                 seats.flame(ui, i, at, 26.0 * k.max(0.05));
+                seats.spot(ui.painter(), i, at, 26.0, false);
                 let font = theme::bold_font(13.5);
                 let room = rect.width() - 14.0;
                 let laid = emoji::fit(ui, &seat.name, &font, p.strong, room);

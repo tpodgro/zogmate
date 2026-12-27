@@ -128,6 +128,8 @@ struct Client {
     tx: mpsc::Sender<ServerMsg>,
     origin: Origin,
     chat_tokens: f32,
+    /// Sa dernière réaction dans une partie.
+    cheered: Option<Instant>,
     chat_last: Instant,
     /// Anti-flood général (voir [`Server::allow_action`]).
     act_tokens: f32,
@@ -214,6 +216,8 @@ const V30: u32 = 30;
 const V31: u32 = 31;
 /// Animation de qui se fait poker, force d'entrée des rôles et protection des canaux.
 const V32: u32 = 32;
+/// Protocole des réactions pendant les jeux.
+const V33: u32 = 33;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 
@@ -1489,6 +1493,7 @@ impl Server {
                 tx,
                 origin,
                 chat_tokens: CHAT_BURST,
+                cheered: None,
                 chat_last: now_i,
                 act_tokens: ACTION_BURST,
                 act_last: now_i,

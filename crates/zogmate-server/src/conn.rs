@@ -402,6 +402,7 @@ pub fn dispatch(server: &Server, id: ClientId, mut msg: ClientMsg) -> Result<(),
         } => server.search(id, &text, channel, before),
         ClientMsg::LoadOlder { channel, before } => server.load_older(id, channel, before),
         ClientMsg::Game(act) => server.game(id, act),
+        ClientMsg::Cheer(emoji) => server.cheer(id, emoji),
         ClientMsg::CanH264(can) => {
             server.set_h264(id, can);
             Ok(())

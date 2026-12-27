@@ -795,7 +795,9 @@ fn ui_people(ui: &mut egui::Ui, d: &DrawView, seats: &Seats) {
                 let k = motion::toward(ui.ctx(), ui.id().with(("trouvé", i)), found, 0.3);
                 let fill = theme::mix(p.panel, theme::ONLINE, 0.32 * k);
                 ui.painter().rect_filled(rect, 16.0, fill);
-                seats.flame(ui, i, pos2(rect.left() + 30.0, rect.center().y + 2.0), 18.0);
+                let at = pos2(rect.left() + 30.0, rect.center().y + 2.0);
+                seats.flame(ui, i, at, 18.0);
+                seats.spot(ui.painter(), i, at, 18.0, false);
                 let left = rect.left() + 56.0;
                 let room = rect.width() - 56.0 - 34.0;
                 let ink = if seats.me == Some(i) {
@@ -843,7 +845,9 @@ fn ui_people_strip(ui: &mut egui::Ui, d: &DrawView, seats: &Seats) {
                         p.panel
                     };
                     ui.painter().rect_filled(rect, 14.0, fill);
-                    seats.flame(ui, i, rect.center() - vec2(0.0, 7.0), 15.0);
+                    let at = rect.center() - vec2(0.0, 7.0);
+                    seats.flame(ui, i, at, 15.0);
+                    seats.spot(ui.painter(), i, at, 15.0, false);
                     let score = seats.all[i].score.to_string();
                     let at = rect.center_bottom() - vec2(0.0, 10.0);
                     let font = theme::bold_font(12.0);

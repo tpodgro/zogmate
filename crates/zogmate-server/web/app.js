@@ -1028,6 +1028,7 @@ function onControl(m) {
     case 'Table': onTable(v); break;
     case 'Inked': onInked(v); break;
     case 'Said': onSaid(v); break;
+    case 'Cheered': onCheered(v); break;
     case 'Bans': S.bans = v; deskNews('bans'); break;
     case 'Notice': toast(td(v.message)); break;
     case 'Error': beep('error'); toast(capitalize(td(v.message)), { error: true }); break;
