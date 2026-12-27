@@ -14,6 +14,7 @@ edition = "2024"
 rust-version = "1.85"
 name = "eframe"
 version = "0.32.3"
+publish = false
 authors = ["Emil Ernerfeldt <emil.ernerfeldt@gmail.com>"]
 build = false
 include = [
