@@ -946,7 +946,7 @@ const PREF_PAGES = {
     }
     box.append(grid);
     const l = deskGroup(box, tr('Le lobby')), place = el('select'), calm = (key) => (v) => { setPref(key, v); placeLabel.shown = ''; };
-    deskToggle(l, tr('Masquer la scène du lobby'), tr('Seulement chez toi : les flammes restent, sur un fond uni'), !!S.settings.sceneHidden, setSceneHidden);
+    deskToggle(l, tr('Masquer la scène du lobby'), tr('Seulement chez toi : le tchat prend toute la place, les membres à sa droite'), !!S.settings.sceneHidden, setSceneHidden);
     deskPick(l, tr('Jour et nuit'), tr('La lumière du lobby'), [[0, tr('Ton heure')], [1, tr('Jour')], [2, tr('Nuit')]], S.settings.lobbyLight || 0, calm('lobbyLight'));
     place.setAttribute('aria-label', tr('Lieu, seulement chez toi'));
     for (const [n, label] of [[0, tr('Celui du serveur')], ...PLACES.map(([, name], i) => [i + 1, name])]) { const o = el('option', '', label); o.value = n; place.append(o); }

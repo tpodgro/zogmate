@@ -1033,7 +1033,7 @@ function drawLobby(stamp) {
   if (lobby.w !== w || lobby.h !== h || lobby.ratio !== ratio) { Object.assign(lobby, { w, h, ratio, stale: true, before: null }); canvas.width = Math.round(w * ratio); canvas.height = Math.round(h * ratio); }
   const { here, sum } = lobbyPeople(dt), g = canvas.getContext('2d');
   g.setTransform(ratio, 0, 0, ratio, 0, 0);
-  if (band) drawBand(g, here, w, h, t, dt); else if (S.settings.sceneHidden) drawBare(g, here, sum, w, h, t, dt); else drawScene(g, here, sum, w, h, ratio, t, dt);
+  if (band) drawBand(g, here, w, h, t, dt); else drawScene(g, here, sum, w, h, ratio, t, dt);
   for (const [id, b] of lobby.spots) if (b.seen !== lobby.drawn) { b.remove(); lobby.spots.delete(id); }
 }
 
@@ -1236,49 +1236,28 @@ function drawCell(g, u, x, top, foot, step, tall, size, t, dt) {
 }
 const inOrder = (here) => [...here].sort((a, b) => (a.id === S.me) - (b.id === S.me) || a.nickname.localeCompare(b.nickname));
 
-// Scène masquée : les flammes en grille, les plus grandes possible, sur le fond
-// de la page.
-function drawBare(g, here, sum, w, h, t, dt) {
-  g.clearRect(0, 0, w, h);
-  const list = inOrder(here), n = list.length || 1, waiting = proposed(here), now = performance.now(), names = [];
-  lobby.screen = null;
-  layScreen();
-  $('scene-watch').hidden = !waiting.length;
-  if (waiting.length) {
-    g.font = '400 14px Rubik, sans-serif'; g.textBaseline = 'middle'; g.fillStyle = getComputedStyle(document.body).getPropertyValue('--text');
-    const text = clipText(g, waiting.length > 1 ? tr`${waiting.length} personnes partagent leur écran` : tr`${waiting[0].nickname} partage son écran`, w - 160);
-    g.fillText(text, w / 2 - g.measureText(text).width / 2, 28);
-    layWatch(waiting, w / 2, 62);
-  }
-  const head = waiting.length ? 92 : 58, foot = lobby.whole ? 110 : phone() ? 16 : 58, room = Math.max(60, h - head - foot), wide = w - 28;
-  let per = 1, step = 0, tall = 0, size = 0;
-  for (let k = 1; k <= n; k++) {
-    const a = Math.min(wide / k, 200), b = Math.min(room / Math.ceil(n / k), 200), s = Math.min(b - 56, a * 0.78);
-    // À taille égale, le moins de rangées.
-    if (k === 1 || s >= size) { per = k; step = a; tall = b; size = s; }
-  }
-  size = Math.max(20, size);
-  const rows = Math.ceil(n / per);
-  list.forEach((u, i) => {
-    const row = Math.floor(i / per), inRow = Math.min(per, n - row * per), x = w / 2 + (i % per - (inRow - 1) / 2) * step, top = head + room / 2 + (row - rows / 2) * tall, y = top + tall - 38;
-    names.push([lobby.people.get(u.id), x, y, drawCell(g, u, x, top, y, step, tall, size, t, dt)]);
-  });
-  for (const [,,, plate] of names) plate();
-  for (const [p, x, y] of names) paintBubble(g, p, x, y, size, w, now);
-  for (const [id, p] of lobby.people) if (p.gone) lobby.people.delete(id);
-  lobby.busy = !still() && sum > 0.02;
-}
-// Masque la scène ou la remontre. Sans elle, un partage se regarde au centre.
+// Masque la scène ou la remontre. Sans elle, le tchat prend le centre et les
+// membres sa droite ; un partage ou un jeu s'ouvre à la place du tchat.
 function setSceneHidden(on) {
   S.settings.sceneHidden = on; store.set('settings', S.settings);
+  S.panel = slim() ? '' : 'chat';
+  if (!slim()) store.set('panel', 'chat');
+  S.peopleOver = false;
   applySceneHidden();
+  renderPeople(); renderTabs();
 }
 function applySceneHidden() {
   const on = !!S.settings.sceneHidden;
   $('app').classList.toggle('bare', on);
   placeLabel.shown = '';
-  // Le décor ne sert plus : sa mémoire est rendue.
-  if (on) { journey.old = null; Object.assign(lobby, { ground: null, before: null, around: {}, stale: true }); $('scene-place').replaceChildren(icon('settings', 19)); }
+  // Les petites cartes du lobby restent visibles sans lui.
+  $(on ? 'app' : 'stage').append($('stage-cards'));
+  if (on) {
+    setWhole(false);
+    // Le décor ne sert plus : sa mémoire est rendue.
+    journey.old = null; lobby.people.clear();
+    Object.assign(lobby, { ground: null, before: null, around: {}, stale: true, screen: null });
+  }
   placeViewer();
 }
 
@@ -1349,9 +1328,7 @@ function renderScene(box) {
   const now = forAll ? S.places.get(channel) || 0 : s.lobbyPlace || 0;
   const choose = (n) => { if (forAll) send({ SetPlace: { channel, place: n } }); else set('lobbyPlace')(n); renderInfo(); };
   box.append(el('div', 'info-title strong', tr('Réglages de la scène')));
-  deskToggle(box, tr('Masquer la scène'), tr('Seulement chez toi : les flammes restent, sur un fond uni'), !!s.sceneHidden, (on) => { setSceneHidden(on); renderInfo(); });
-  // Sans décor, ni la lumière, ni le lieu, ni la 3D ne se voient.
-  if (s.sceneHidden) { deskToggle(box, tr('Réduire les animations'), '', !!s.calm, set('calm')); return; }
+  deskToggle(box, tr('Masquer la scène'), tr('Seulement chez toi : le tchat prend toute la place, les membres à sa droite'), !!s.sceneHidden, setSceneHidden);
   box.append(head(tr('Lumière')), sceneSegments(tr('Lumière'), s.lobbyLight || 0, [[0, tr('Ton heure')], [1, tr('Jour')], [2, tr('Nuit')]], set('lobbyLight')), head(tr('Lieu')));
   if (may && !locked) box.append(sceneSegments(tr('Lieu'), forAll, [[false, tr('Pour moi')], [true, tr('Pour tout le canal')]], (v) => { placeForAll = v; }));
   if (forAll && S.lockedPlaces) {

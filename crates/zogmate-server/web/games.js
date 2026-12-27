@@ -192,6 +192,7 @@ function renderGame() {
   $('btn-game').title = t ? tr('Voir la partie') : tr('Jouer à un jeu');
   $('app').classList.toggle('gaming', on);
   box.hidden = !on;
+  renderCentre();
   const banner = $('game-banner');
   banner.hidden = !t || on;
   if (t && !on) {

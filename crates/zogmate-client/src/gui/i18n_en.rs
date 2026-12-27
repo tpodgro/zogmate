@@ -702,6 +702,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Son coupé : n'entend personne", "Deafened: cannot hear anyone"),
     ("Son et micro coupés", "Deafened and muted"),
     ("{} partage son écran", "{} is sharing their screen"),
+    ("{} personnes partagent leur écran", "{} people are sharing their screen"),
     ("Remettre ce tchat dans le panneau et revoir le lobby", "Move this chat back to the panel and show the lobby"),
     ("Lire ce canal au centre, à la place du lobby", "Read this channel in the center, instead of the lobby"),
     ("Afficher en grand, au centre", "Show large, in the center"),
@@ -2170,8 +2171,13 @@ pub static EN: &[(&str, &str)] = &[
     ("Masquer la scène", "Hide the scene"),
     ("Masquer la scène du lobby", "Hide the lobby scene"),
     (
-        "Seulement chez toi : les flammes restent, sur un fond uni",
-        "Only for you: the flames stay, on a plain background",
+        "Seulement chez toi : le tchat prend toute la place, les membres à sa droite",
+        "Only for you: the chat takes all the room, with members on its right",
+    ),
+    ("Réafficher la scène", "Show the scene again"),
+    (
+        "Une minute. Réaffiche d'abord la scène",
+        "One minute. Show the scene again first",
     ),
     ("Tout le monde voit le lieu choisi ici", "Everyone sees the place chosen here"),
     ("Tout le monde verra ce lieu, même ceux qui en ont choisi un autre", "Everyone will see this place, even those who picked another one"),

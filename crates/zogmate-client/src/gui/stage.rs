@@ -1063,23 +1063,48 @@ impl App {
         Some(screen.center())
     }
 
-    /// Pas la place d'un écran au-dessus des flammes, ou pas de scène : un bouton
-    /// suffit. Renvoie combien il y en a.
-    pub(super) fn ui_scene_buttons(
-        &mut self,
-        ui: &mut egui::Ui,
-        room: egui::Rect,
-        width: f32,
-    ) -> usize {
+    /// Pas la place d'un écran au-dessus des flammes : un bouton suffit.
+    pub(super) fn ui_scene_buttons(&mut self, ui: &mut egui::Ui, room: egui::Rect) {
         let (_, waiting) = self.scene_shares();
-        let size = egui::vec2(width, 34.0);
+        let size = egui::vec2(150.0, 34.0);
         for (i, (id, name)) in waiting.iter().take(2).enumerate() {
             let at = room.right_top() - egui::vec2(size.x, -(i as f32) * (size.y + 6.0));
             if self.waiting_tile(ui, egui::Rect::from_min_size(at, size), *id, name) {
                 self.apply(super::Action::Watch(*id));
             }
         }
-        waiting.len().min(2)
+    }
+
+    /// Sans la scène, les partages proposés dans mon canal s'annoncent au-dessus
+    /// du tchat.
+    pub(super) fn ui_share_offers(&mut self, ui: &mut egui::Ui) {
+        if !self.chat_fills() {
+            return;
+        }
+        let (_, waiting) = self.scene_shares();
+        let mut watch = None;
+        let mut all = false;
+        match waiting.as_slice() {
+            [] => return,
+            [(id, name)] => {
+                let text = tf!("{} partage son écran", name);
+                if super::form::banner(ui, icons::SCREEN, &text, tr("Regarder")) {
+                    watch = Some(*id);
+                }
+            }
+            many => {
+                let text = tf!("{} personnes partagent leur écran", many.len());
+                let count = many.len().min(super::remote::MOST);
+                let action = tf!("Regarder les {} à la fois", count);
+                all = super::form::banner(ui, icons::SCREEN, &text, &action);
+            }
+        }
+        if let Some(id) = watch {
+            self.apply(super::Action::Watch(id));
+        } else if all {
+            self.divide(waiting.len().min(super::remote::MOST));
+        }
+        ui.add_space(4.0);
     }
 
     /// Un partage qu'on ne regarde pas encore : qui partage, et de quoi le
@@ -1251,7 +1276,9 @@ impl App {
     /// Les partages au centre, et la bande dessous, qui continue de parler.
     pub(super) fn ui_stage_center(&mut self, ui: &mut egui::Ui, actions: &mut Vec<super::Action>) {
         let all = ui.available_rect_before_wrap();
-        let strip = if all.height() > 360.0 { 104.0 } else { 0.0 };
+        // Qui a masqué la scène ne veut pas de flammes au centre non plus.
+        let band = all.height() > 360.0 && !self.settings.scene_hidden;
+        let strip = if band { 104.0 } else { 0.0 };
         let place = |rect: egui::Rect| egui::UiBuilder::new().max_rect(rect);
         let top = all
             .with_max_y(all.bottom() - strip)

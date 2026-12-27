@@ -2983,7 +2983,7 @@ impl App {
             .is_some_and(|v| matches!(v.tab, ChatTab::Channel(c) if v.text_only(c)));
         // Un canal textuel mis au centre : inutile de montrer deux fois son tchat.
         let lobby = self.lobby_open();
-        let side = self.side_open() && (lobby || self.settings.side_tab != 0);
+        let side = self.side_open() && (lobby || self.side_tab() != 0);
         // Fenêtre étroite : le panneau de droite prend toute la place du centre.
         let alone = side && self.narrow;
         if side && !alone {
@@ -3014,6 +3014,7 @@ impl App {
                     ui.spacing_mut().item_spacing.y = 6.0;
                     self.ui_trial_banner(ui);
                     self.ui_game_banner(ui);
+                    self.ui_share_offers(ui);
                     self.ui_share_preview(ui);
                 });
                 if !lobby {
@@ -3068,7 +3069,9 @@ impl App {
         let open = self.side_open();
         let game = lobby && self.game_shown();
         let scene = lobby && !self.stage_open() && !game;
-        let games = lobby && !game && self.may_play();
+        let fills = self.chat_fills();
+        let hidden = self.settings.scene_hidden;
+        let games = (lobby || fills) && !game && self.may_play();
         let mut toggle = false;
         let mut aside = false;
         let size = egui::vec2(ui.available_width(), 60.0);
@@ -3077,9 +3080,10 @@ impl App {
         let icon = if text_only { icons::TAG } else { icons::VOLUME };
         let at = egui::pos2(rect.left() + 28.0, y);
         icons::paint(ui.painter(), icon, at, 24.0, theme::ORANGE);
-        let room = rect.width() - if scene { 64.0 } else { 164.0 } - if games { 46.0 } else { 0.0 };
+        let more = f32::from(u8::from(games)) + f32::from(u8::from(hidden));
+        let room = rect.width() - if scene { 64.0 } else { 164.0 } - more * 46.0;
         // Plusieurs streams : la télécommande est au bout du bandeau.
-        let remote = lobby && self.has_remote() && room > 420.0;
+        let remote = (lobby || fills) && self.has_remote() && room > 420.0;
         let room = if remote {
             (room * 0.24).clamp(90.0, 210.0)
         } else {
@@ -3091,9 +3095,7 @@ impl App {
         let font = egui::FontId::proportional(13.0);
         emoji::paint_line(ui, egui::pos2(left, y + 11.0), &sub, font, p.dim, room);
         if remote {
-            let end = rect.right()
-                - if open || scene { 10.0 } else { 62.0 }
-                - if games { 48.0 } else { 0.0 };
+            let end = rect.right() - if open || scene { 10.0 } else { 62.0 } - more * 48.0;
             let bar = rect.with_min_x(left + room + 10.0).with_max_x(end);
             self.ui_remote(ui, bar.shrink2(egui::vec2(0.0, 12.0)), false);
         }
@@ -3105,25 +3107,36 @@ impl App {
         let ui = &mut row;
         // Sur la scène, le tchat s'ouvre dans son coin ; ouvert, il a sa croix.
         if !open && !scene {
-            let r = icons::button_with(ui, icons::FORUM, tr("Ouvrir le tchat"), 40.0, None, false);
-            if unread > 0 {
+            let (icon, tip) = if fills {
+                (icons::PEOPLE, tr("Membres"))
+            } else {
+                (icons::FORUM, tr("Ouvrir le tchat"))
+            };
+            let r = icons::button_with(ui, icon, tip, 40.0, None, false);
+            if unread > 0 && !fills {
                 let at = r.rect.right_top() + egui::vec2(-7.0, 8.0);
                 rail_badge(ui, at, &unread.min(99).to_string(), p.accent);
             }
             tour::mark(ui.ctx(), Spot::Side, r.rect);
             toggle = r.clicked();
         }
-        let mut play = false;
+        let (mut play, mut back) = (false, false);
         if games {
             let tip = tr("Jouer à un jeu");
             play = icons::button_with(ui, icons::GAMEPAD, tip, 40.0, None, false).clicked();
         }
-        if !lobby {
+        if hidden {
+            let tip = tr("Réafficher la scène");
+            back = icons::button_with(ui, icons::FIRE, tip, 40.0, None, false).clicked();
+        } else if !lobby {
             let tip = tr("Remettre ce tchat dans le panneau et revoir le lobby");
             aside = icons::button_with(ui, icons::NEXT, tip, 40.0, None, false).clicked();
         }
         if play {
             self.open_games();
+        }
+        if back {
+            self.show_scene();
         }
         if aside {
             self.chat.centered = false;
@@ -3147,11 +3160,14 @@ impl App {
     /// Panneau de droite : le tchat, les membres, les infos ou la scène.
     fn ui_side(&mut self, ui: &mut egui::Ui) {
         let p = pal();
-        let mut tab = self.settings.side_tab;
+        let before = self.side_tab();
+        let mut tab = before;
+        let fills = self.chat_fills();
         let mut close = false;
         let mut find = false;
         let mut center = false;
         let reading = !self.narrow
+            && !self.settings.scene_hidden
             && (self.view.as_ref())
                 .is_some_and(|v| matches!(v.tab, ChatTab::Channel(c) if v.text_only(c)));
         let can_search = self.view.as_ref().is_some_and(|v| v.can_search);
@@ -3168,6 +3184,10 @@ impl App {
                 (1, icons::PEOPLE, tr("Membres")),
                 (2, icons::INFO, tr("Infos du canal")),
             ] {
+                // Le tchat est déjà au centre.
+                if n == 0 && fills {
+                    continue;
+                }
                 let ink = (tab == n).then_some(p.strong);
                 let r = icons::button_with(ui, icon, tip, 38.0, ink, false);
                 if tab == n {
@@ -3196,7 +3216,7 @@ impl App {
                 }
             });
         });
-        if tab != self.settings.side_tab {
+        if tab != before {
             self.settings.side_tab = tab;
             self.settings.save();
         }
@@ -3214,9 +3234,9 @@ impl App {
         let pad = egui::Margin::symmetric(10, 0);
         egui::Frame::new().inner_margin(pad).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
-            if self.settings.side_tab == lobby::SCENE_TAB {
+            if self.side_tab() == lobby::SCENE_TAB {
                 self.ui_scene(ui);
-            } else if self.settings.side_tab == 0 {
+            } else if self.side_tab() == 0 {
                 self.ui_chat(ui);
             } else {
                 self.ui_members(ui);
@@ -3248,6 +3268,10 @@ impl App {
     /// panneau de droite, qui s'ouvre au besoin.
     fn show_chat(&mut self) {
         if !self.lobby_open() {
+            // Le panneau couvrirait le tchat d'une fenêtre étroite.
+            if self.chat_fills() && self.narrow {
+                self.set_side_open(false);
+            }
             return;
         }
         if !self.side_open() || self.settings.side_tab != 0 {
@@ -3902,7 +3926,7 @@ impl App {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                if self.settings.side_tab == 2 {
+                if self.side_tab() == 2 {
                     self.ui_info(ui, &mut actions, &mut edit);
                     return;
                 }
