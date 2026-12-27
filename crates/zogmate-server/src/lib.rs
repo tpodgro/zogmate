@@ -34,21 +34,50 @@ pub struct Running {
     pub web_trusted_cert: bool,
 }
 
+/// Ouvre un port UDP choisi par le système jusqu'à en trouver un dont le
+/// numéro est aussi libre en TCP. Au bout de quelques essais, on garde le
+/// dernier : la voix passe avant le client web.
+fn open_on_both<T>(
+    mut open: impl FnMut() -> Result<(T, SocketAddr)>,
+) -> Result<(T, SocketAddr, Option<std::net::TcpListener>)> {
+    // Les ports écartés restent ouverts, pour que le système en donne d'autres.
+    let mut refused = Vec::new();
+    loop {
+        let (socket, addr) = open()?;
+        match std::net::TcpListener::bind(addr) {
+            Ok(listener) => return Ok((socket, addr, Some(listener))),
+            Err(_) if refused.len() < 15 => refused.push(socket),
+            Err(_) => return Ok((socket, addr, None)),
+        }
+    }
+}
+
 /// Démarre le serveur et renvoie immédiatement (les connexions sont traitées
 /// en tâches de fond).
 pub fn start(cfg: &config::Config, data_dir: &Path) -> Result<Running> {
     let (cert, key) = tls::load_or_generate(data_dir)?;
     let fingerprint = zogmate_proto::fingerprint(&cert);
     let server = Arc::new(Server::new(cfg, data_dir)?);
-    let endpoint =
-        quinn::Endpoint::server(tls::server_config(cert.clone(), key.clone_key())?, cfg.bind)
-            .with_context(|| {
-                format!(
-                    "impossible d'écouter sur {} (un autre serveur Zogmate tourne déjà ?)",
-                    cfg.bind
-                )
-            })?;
-    let addr = endpoint.local_addr()?;
+    let open = || -> Result<(quinn::Endpoint, SocketAddr)> {
+        let config = tls::server_config(cert.clone(), key.clone_key())?;
+        let endpoint = quinn::Endpoint::server(config, cfg.bind).with_context(|| {
+            format!(
+                "impossible d'écouter sur {} (un autre serveur Zogmate tourne déjà ?)",
+                cfg.bind
+            )
+        })?;
+        let addr = endpoint.local_addr()?;
+        Ok((endpoint, addr))
+    };
+    // Port laissé au choix du système : la voix (UDP) et le client web (TCP)
+    // partagent le même numéro, qui doit donc être libre des deux côtés.
+    let shared = cfg.web && cfg.web_port == 0 && cfg.bind.port() == 0;
+    let (endpoint, addr, mut web_listener) = if shared {
+        open_on_both(open)?
+    } else {
+        let (endpoint, addr) = open()?;
+        (endpoint, addr, None)
+    };
     {
         let endpoint = endpoint.clone();
         let server = server.clone();
@@ -135,7 +164,11 @@ pub fn start(cfg: &config::Config, data_dir: &Path) -> Result<Running> {
         };
         let bind = SocketAddr::new(cfg.bind.ip(), port);
         // Le client web est un plus : s'il ne peut pas démarrer, la voix fonctionne quand même.
-        match std::net::TcpListener::bind(bind).and_then(|l| {
+        let listener = match web_listener.take() {
+            Some(l) => Ok(l),
+            None => std::net::TcpListener::bind(bind),
+        };
+        match listener.and_then(|l| {
             l.set_nonblocking(true)?;
             tokio::net::TcpListener::from_std(l)
         }) {
@@ -158,4 +191,34 @@ pub fn start(cfg: &config::Config, data_dir: &Path) -> Result<Running> {
         web_port,
         web_trusted_cert,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_port_taken_in_tcp_is_skipped() {
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let taken = (taken.local_addr().unwrap(), taken);
+        let mut tries = 0;
+        let (_, addr, listener) = open_on_both(|| {
+            tries += 1;
+            if tries == 1 {
+                return Ok((None, taken.0));
+            }
+            let udp = std::net::UdpSocket::bind("127.0.0.1:0")?;
+            let addr = udp.local_addr()?;
+            Ok((Some(udp), addr))
+        })
+        .unwrap();
+        assert!(tries >= 2);
+        assert_ne!(addr, taken.0);
+        assert_eq!(listener.unwrap().local_addr().unwrap(), addr);
+
+        // Aucun port libre des deux côtés : la voix démarre quand même.
+        let (_, addr, listener) = open_on_both(|| Ok(((), taken.0))).unwrap();
+        assert_eq!(addr, taken.0);
+        assert!(listener.is_none());
+    }
 }
