@@ -60,7 +60,7 @@ PHRASES = {
            "Partage terminé.", "Connexion perdue.", "Connexion rétablie.", "Demande d'ami.", "Demande acceptée.",
            "Tu as été expulsé.", "Appel terminé.", "Appel manqué.", "Micro bloqué.", "Micro débloqué.",
            "Nouvelle partie.", "À toi de jouer.", "À toi de dessiner.", "Mot trouvé.", "Partie terminée.",
-           "Nouveau message.", "Message privé.", "On t'a mentionné.", "Tu as un poke.", "Appel entrant.",
+           "Nouveau message.", "Message privé.", "On t'a mentionné.", "On t'a envoyé un poke.", "Appel entrant.",
            "En direct sur Twitch.", "Ça n'a pas marché."],
     "en": ["Connected.", "Disconnected.", "Someone joined.", "Someone left.", "Channel switched.",
            "Microphone muted.", "Microphone activated.", "Sound muted.", "Sound resumed.", "Screen sharing started.",
