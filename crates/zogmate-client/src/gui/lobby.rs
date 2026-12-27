@@ -464,8 +464,7 @@ impl Person {
         };
         let galley = painter.layout_no_wrap(text.clone(), egui::FontId::proportional(14.0), INK);
         let half = galley.size().x / 2.0 + 12.0;
-        let left = area.left() + half + 8.0;
-        let x = foot.x.clamp(left, (area.right() - half - 8.0).max(left));
+        let x = within(foot.x, half + 8.0, area);
         let y = (foot.y - size * 1.05 - 20.0).max(area.top() + 24.0);
         let spot = Rect::from_center_size(pos2(x, y), vec2(half * 2.0, 30.0));
         painter.rect_filled(spot, 15.0, Color32::from_rgb(0xf4, 0xf4, 0xf6));
@@ -2401,10 +2400,7 @@ fn name_plate(
     job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(16.0));
     let galley = painter.layout_job(job);
     let half = (galley.size().x + 2.0 * pad + extra) / 2.0;
-    let x = foot.x.clamp(
-        area.left() + half + gap,
-        (area.right() - half - gap).max(area.left() + half + gap),
-    );
+    let x = within(foot.x, half + gap, area);
     let y = (foot.y + 22.0).min(area.bottom() - 18.0);
     let plate = Rect::from_center_size(pos2(x, y), vec2(half * 2.0, 26.0));
     painter.rect_filled(plate, 13.0, INK.gamma_multiply(0.92 * show));
@@ -2445,9 +2441,24 @@ fn name_plate(
     }
 }
 
+/// Milieu d'une étiquette posée en `x` sans sortir de `area`. `half` : la moitié de
+/// sa largeur, marge comprise. Trop large pour la place, elle part du bord gauche.
+fn within(x: f32, half: f32, area: Rect) -> f32 {
+    let least = area.left() + half;
+    x.clamp(least, (area.right() - half).max(least))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_label_wider_than_the_scene_still_has_a_place() {
+        let area = Rect::from_min_size(pos2(100.0, 0.0), vec2(300.0, 200.0));
+        assert_eq!(within(120.0, 50.0, area), 150.0);
+        assert_eq!(within(390.0, 50.0, area), 350.0);
+        assert_eq!(within(250.0, 210.0, area), 310.0);
+    }
 
     /// Chaque lieu a ses places et s'ouvre à toute heure.
     #[test]

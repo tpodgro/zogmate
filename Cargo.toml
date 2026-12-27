@@ -35,3 +35,6 @@ panic = "abort"
 # Copie corrigée : l'originale claque à plein volume quand un paquet manque.
 [patch.crates-io]
 unsafe-libopus = { path = "vendor/unsafe-libopus" }
+# Copie corrigée : l'originale ferme l'application dès que Windows refuse une
+# image, par exemple quand un jeu change la définition de l'écran.
+eframe = { path = "vendor/eframe" }

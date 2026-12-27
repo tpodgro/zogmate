@@ -188,14 +188,19 @@ fn main() -> eframe::Result {
     if let Some(icon) = app_icon() {
         viewport = viewport.with_icon(icon);
     }
-    eframe::run_native(
+    let end = eframe::run_native(
         WINDOW_TITLE,
         eframe::NativeOptions {
             viewport,
             ..Default::default()
         },
         Box::new(move |cc| Ok(Box::new(App::new(cc, invite)))),
-    )
+    );
+    if let Err(e) = &end {
+        tracing::error!("l'affichage s'est arrêté : {e}");
+        report::mark_crash();
+    }
+    end
 }
 
 // ---------------------------------------------------------------------------

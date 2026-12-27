@@ -90,13 +90,20 @@ pub fn start_log() {
     tracing::info!("Zogmate {} démarre", env!("CARGO_PKG_VERSION"));
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let main = std::thread::current().name() == Some("main");
+        // La version finale s'arrête, quel que soit le fil en cause.
+        let ends = cfg!(panic = "abort") || std::thread::current().name() == Some("main");
         tracing::error!("erreur interne : {info}");
-        if main {
-            let _ = std::fs::write(crash_path(), "");
+        if ends {
+            mark_crash();
         }
         before(info);
     }));
+}
+
+/// Note que l'application s'arrête sur une erreur, pour le dire au prochain
+/// lancement.
+pub fn mark_crash() {
+    let _ = std::fs::write(crash_path(), "");
 }
 
 /// La dernière fois s'est-elle mal terminée ? Ne le dit qu'une fois.
