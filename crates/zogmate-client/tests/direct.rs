@@ -93,8 +93,10 @@ async fn lounge(me: &Person, friend: &Person) -> (zogmate_server::Running, Arc<D
     let friends = [friend.identity.clone()];
     running.server.set_lounge(friends.into_iter().collect());
     let serving = salon.clone();
-    // Pas de serveur STUN ni de box ici : les deux sont sur cette machine.
-    tokio::spawn(async move { serving.serve("127.0.0.1:9", false).await });
+    // Ni serveur STUN ni vraie box : tout reste sur cette machine. Avec son
+    // adresse publique, l'appel pourrait sortir et revenir par le routeur du
+    // réseau, qui en changerait le port.
+    tokio::spawn(async move { serving.serve(&[], false).await });
     for _ in 0..200 {
         if salon.published() == Published::Ok {
             return (running, salon);
