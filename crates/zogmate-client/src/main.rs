@@ -10,6 +10,8 @@ mod account_ui;
 mod alerts;
 #[path = "gui/audience.rs"]
 mod audience;
+#[path = "gui/alive.rs"]
+mod alive;
 #[path = "gui/blaze.rs"]
 mod blaze;
 #[path = "gui/bubbles.rs"]
@@ -861,6 +863,7 @@ impl App {
             settings.ptt_key,
             cc.egui_ctx.clone(),
         );
+        alive::keep(cc);
         let auto_connect = invite.is_some();
         let form_server = invite
             .or_else(|| settings.servers.first().map(|b| b.address.clone()))
@@ -2638,6 +2641,7 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let _drawing = alive::Drawing::start();
         self.tray_tick(ctx);
         if self.update_at_start(ctx) {
             return;
