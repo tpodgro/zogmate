@@ -873,7 +873,9 @@ inventés) ; Stuart et Peter ([Voice-Zero](https://github.com/OwenTyme/voice-zer
 CC0) ; Alba (Alba MacKenna, CC-BY 4.0, modifiée) ; Anna, Paul, Vera, Éponine,
 Fantine, Jane, George et Michael
 ([VCTK](https://datashare.ed.ac.uk/handle/10283/3443), université d'Édimbourg,
-CC-BY 4.0, modifiées). `tools/gen-voix.py` les fabrique.
+CC-BY 4.0, modifiées). Yass, Bruno, Momo, Toma, Lucas, Karim et Ludo imitent la
+voix de membres du club de Zogmate, avec leur accord. `tools/gen-voix.py` les
+fabrique.
 
 Le site utilise la police [Rubik](https://github.com/googlefonts/rubik) (SIL Open
 Font License 1.1, texte dans `docs/fonts/LICENSE`).
