@@ -5,8 +5,7 @@ use super::i18n::tr;
 use super::look::Face;
 use super::theme::{self, pal};
 use super::{
-    Action, App, ChatTab, ImgState, ServerView, avatar, emoji, icons, look, motion, paint_avatar,
-    tinted,
+    Action, App, ChatTab, ImgState, ServerView, emoji, icons, look, motion, paint_avatar, tinted,
 };
 use eframe::egui::{self, RichText};
 use std::time::{Duration, Instant};
