@@ -224,12 +224,12 @@ impl Sound {
                 Layer(Bell, 987.77, 987.77, 0, 200, 0.7),
                 Layer(Bell, 1480.0, 1480.0, 200, 460, 0.7),
             ],
-            // La réponse : un arpège rapide.
+            // La réponse : trois pas, puis une cloche.
             Sound::Accepted => &[
-                Layer(Bell, 1046.5, 1046.5, 0, 90, 0.7),
-                Layer(Bell, 1318.5, 1318.5, 70, 90, 0.7),
-                Layer(Bell, 1568.0, 1568.0, 140, 90, 0.7),
-                Layer(Bell, 2093.0, 2093.0, 210, 380, 0.7),
+                Layer(Wood, 523.25, 523.25, 0, 90, 0.9),
+                Layer(Wood, 659.25, 659.25, 80, 90, 0.9),
+                Layer(Wood, 783.99, 783.99, 160, 90, 0.9),
+                Layer(Bell, 1046.5, 1046.5, 240, 420, 0.8),
             ],
             // Un appareil qui perd son courant.
             Sound::Lost => &[
