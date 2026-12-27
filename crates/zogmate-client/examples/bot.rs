@@ -246,7 +246,9 @@ fn main() {
                     s.msg(ClientMsg::Game(Act::Open(Setup::new(kind))));
                 }
             }
-            Ok(Event::Server(ServerMsg::Table(Some(t)))) if flag("--play") => {
+            Ok(Event::Server(ServerMsg::Table(Some(t)) | ServerMsg::Poker(t, _)))
+                if flag("--play") =>
+            {
                 let seats = value("--seats").and_then(|v| v.parse().ok()).unwrap_or(2);
                 if flag("--stake") {
                     stake(&s, &nick, &t);

@@ -1020,6 +1020,7 @@ function onControl(m) {
     }
     case 'Games': onGames(v); break;
     case 'Table': onTable(v); break;
+    case 'Poker': onTable(v[0], v[1]); break;
     case 'Inked': onInked(v); break;
     case 'Said': onSaid(v); break;
     case 'Bans': S.bans = v; deskNews('bans'); break;

@@ -504,6 +504,7 @@ impl App {
                 | Action::Sponsor(_)
                 | Action::Send { .. }
                 | Action::Stake { .. }
+                | Action::Bring { .. }
                 | Action::Erase
         );
         // Une simple mise à jour du solde ne touche ni au message affiché, ni à
@@ -535,6 +536,8 @@ impl App {
                     self.ask_sparks(Action::Open);
                 } else if clicked || opening {
                     self.sparks.message = Some((refusal(&code).into(), true));
+                } else if matches!(action, Action::Rebuy { .. }) {
+                    self.toast(refusal(&code), true);
                 }
                 return;
             }

@@ -4909,7 +4909,7 @@ fn play(c: &Client, act: Act) {
 /// Attend que la table de cette personne soit comme il faut.
 fn table<T>(c: &Client, what: &str, mut f: impl FnMut(&Table) -> Option<T>) -> T {
     wait(&c.s, what, |ev| match ev {
-        Event::Server(ServerMsg::Table(Some(t))) => f(&t),
+        Event::Server(ServerMsg::Table(Some(t)) | ServerMsg::Poker(t, _)) => f(&t),
         _ => None,
     })
 }
@@ -5052,7 +5052,7 @@ fn a_poker_game_ends() {
         assert!(Instant::now() < end, "la partie ne finit pas");
         for (i, c) in [&ana, &bob].into_iter().enumerate() {
             while let Ok(ev) = c.s.events.try_recv() {
-                let Event::Server(ServerMsg::Table(Some(t))) = ev else {
+                let Event::Server(ServerMsg::Poker(t, _)) = ev else {
                     continue;
                 };
                 match &t.stage {
@@ -5101,7 +5101,7 @@ fn a_seat_waits_for_its_player() {
     table(&ana, "parti", |t| (!t.seats[1].here).then_some(()));
     let bob = connect_as(&srv, "Bob", None, TransmitMode::Continuous);
     let me = wait(&bob, "table retrouvée", |ev| match ev {
-        Event::Server(ServerMsg::Table(Some(t))) => Some(t.me),
+        Event::Server(ServerMsg::Poker(t, _)) => Some(t.me),
         _ => None,
     });
     assert_eq!(me, Some(1));
@@ -5151,7 +5151,10 @@ fn a_game_in_a_hidden_channel_stays_there() {
     let listed = |all: &[ServerMsg]| {
         all.iter().any(|m| match m {
             ServerMsg::Games(l) => !l.is_empty(),
-            ServerMsg::Table(Some(_)) | ServerMsg::Inked { .. } | ServerMsg::Said(_) => true,
+            ServerMsg::Table(Some(_))
+            | ServerMsg::Poker(..)
+            | ServerMsg::Inked { .. }
+            | ServerMsg::Said(_) => true,
             _ => false,
         })
     };

@@ -14,6 +14,8 @@ mod calibrate;
 mod calls;
 #[path = "gui/cards.rs"]
 mod cards;
+#[path = "gui/cash.rs"]
+mod cash;
 #[path = "gui/chat.rs"]
 mod chat;
 #[path = "gui/clips.rs"]
@@ -36,6 +38,8 @@ mod form;
 mod games;
 #[path = "gui/gifs.rs"]
 mod gifs;
+#[path = "gui/hands.rs"]
+mod hands;
 #[path = "gui/history.rs"]
 mod history;
 #[path = "gui/home.rs"]
@@ -1552,6 +1556,7 @@ impl App {
         match msg {
             ServerMsg::Games(_)
             | ServerMsg::Table(_)
+            | ServerMsg::Poker(..)
             | ServerMsg::Inked { .. }
             | ServerMsg::Said(_) => self.hear_game(msg),
             ServerMsg::Welcome { .. } | ServerMsg::Pong { .. } => {}

@@ -3,12 +3,12 @@
 use super::games::{Seats, act_name};
 use super::i18n::tr;
 use super::theme;
-use super::{App, blaze, emoji, form, lobby, motion, parlor};
+use super::{App, blaze, cash, emoji, form, lobby, motion, parlor};
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 use form::Btn;
 use parlor::{FELT, Spot, View};
 use std::f32::consts::PI;
-use zogmate_proto::games::{Act, HIDDEN, Move, PokerView, RANKS, Status};
+use zogmate_proto::games::{Act, HIDDEN, MAX_POKER, Move, PokerView, RANKS, Rebuy, Status, Table};
 
 /// Le tapis, sous les images de la salle le temps qu'elles arrivent.
 const DUSK: Color32 = Color32::from_rgb(0x24, 0x12, 0x16);
@@ -90,14 +90,24 @@ impl Chair {
 }
 
 impl App {
-    pub(super) fn ui_poker(&mut self, ui: &mut egui::Ui, v: &PokerView, seats: &Seats) {
+    pub(super) fn ui_poker(
+        &mut self,
+        ui: &mut egui::Ui,
+        v: &PokerView,
+        seats: &Seats,
+        table: &Table,
+    ) {
         let all = ui.available_rect_before_wrap();
         let me = seats.me.filter(|i| v.hands.get(*i).is_some());
-        let narrow = all.width() < 640.0;
+        // La relance prend sa propre ligne quand tout ne tient pas sur une seule.
+        let narrow = all.width() < 780.0;
+        // Un cashgame se rejoint en cours de route.
+        let joins = me.is_none() && self.play.felt.house.is_cash() && seats.all.len() < MAX_POKER;
         let tall = parlor::is_tall(all.size());
         let foot = match me {
             Some(_) if narrow => 128.0,
             Some(_) => 84.0,
+            None if joins => 84.0,
             None => 10.0,
         };
         let p = ui.painter().with_clip_rect(all);
@@ -198,7 +208,16 @@ impl App {
             self.ui_mine(ui, &p, &view, (all, foot), i, v, seats, left);
             let low = all.with_min_y(all.bottom() - foot);
             ui.scope_builder(egui::UiBuilder::new().max_rect(low), |ui| {
-                self.ui_moves(ui, i, v, seats, narrow);
+                self.ui_moves(ui, i, v, seats, table, narrow);
+            });
+        } else if joins {
+            let center = pos2(all.center().x, all.bottom() - 42.0);
+            let low = Rect::from_center_size(center, vec2(220.0, 48.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(low), |ui| {
+                if Btn::main(tr("Prendre place")).wide().show(ui) {
+                    self.act(Act::Join);
+                    self.play.caving = true;
+                }
             });
         }
     }
@@ -364,7 +383,7 @@ impl App {
         let start = pos2(center.x - wide / 2.0, plate.top() + size * 0.92);
         emoji::paint_line(ui, start, &name, font, faded(ink), room);
         let chips = match hand.status {
-            Status::Out => tr("Éliminé").to_string(),
+            Status::Out => self.out(c.seat),
             _ if hand.away => tr("Absent").to_string(),
             Status::AllIn => tr("Tapis").to_string(),
             _ => amount(hand.chips),
@@ -477,7 +496,7 @@ impl App {
         };
         let from = center + vec2(w * 1.05 + 10.0, down);
         let text = match hand.status {
-            Status::Out => tr("Éliminé").to_string(),
+            Status::Out => self.out(i),
             Status::AllIn => tr("Tapis").to_string(),
             _ => amount(hand.chips),
         };
@@ -501,6 +520,18 @@ impl App {
         }
     }
 
+    /// Ce qu'on écrit à la place des jetons de quelqu'un qui n'en a plus.
+    fn out(&self, i: usize) -> String {
+        let felt = &self.play.felt;
+        let coming = felt.coming.get(i).is_some_and(|n| *n > 0);
+        match (coming, felt.house.is_cash()) {
+            (true, _) => tr("Prochain coup"),
+            (false, true) => tr("Sans jetons"),
+            (false, false) => tr("Éliminé"),
+        }
+        .to_string()
+    }
+
     /// Mes boutons, quand c'est à moi.
     fn ui_moves(
         &mut self,
@@ -508,6 +539,7 @@ impl App {
         i: usize,
         v: &PokerView,
         seats: &Seats,
+        table: &Table,
         narrow: bool,
     ) {
         let hand = &v.hands[i];
@@ -522,10 +554,6 @@ impl App {
             // Une relance choisie ne sert qu'à ce tour, jamais au suivant.
             self.play.raise = Default::default();
         }
-        if hand.status == Status::Out {
-            middle(ui, tr("Tu es éliminé. Tu peux regarder la suite."));
-            return;
-        }
         let low = |height: f32| {
             all.with_min_y(all.bottom() - 14.0 - height)
                 .with_max_y(all.bottom() - 14.0)
@@ -538,6 +566,39 @@ impl App {
             ui.spacing_mut().item_spacing.x = 8.0;
             ui
         };
+        let coming = self.play.felt.coming.get(i).is_some_and(|n| *n > 0);
+        let cash = self.play.felt.house.is_cash();
+        if self.play.felt.may_show {
+            let mut ui = centered(ui, 190.0, low(48.0));
+            if Btn::main(tr("Montrer ma main")).show(&mut ui) {
+                self.act(Act::Show);
+            }
+            return;
+        }
+        if self.play.felt.leaving {
+            middle(ui, tr("Tu quittes la table à la fin du coup."));
+            return;
+        }
+        if hand.status == Status::Out {
+            if coming {
+                middle(ui, tr("Tu joues au prochain coup."));
+            } else if cash {
+                let mut ui = centered(ui, 200.0, low(48.0));
+                if Btn::main(tr("Prendre des jetons")).show(&mut ui) {
+                    self.play.caving = true;
+                }
+            } else if self.play.felt.rebuy != Rebuy::No {
+                let mut ui = centered(ui, 270.0, low(48.0));
+                self.ui_rebuy(&mut ui, table.setup.stake());
+            } else {
+                middle(ui, tr("Tu es éliminé. Tu peux regarder la suite."));
+            }
+            return;
+        }
+        if self.play.felt.last_call {
+            middle(ui, tr("On attend une dernière recave avant de finir."));
+            return;
+        }
         if hand.away {
             let mut ui = centered(ui, 170.0, low(48.0));
             if Btn::main(tr("Je suis de retour")).show(&mut ui) {
@@ -550,6 +611,12 @@ impl App {
                 Some(t) => {
                     let name = seats.name(usize::from(t));
                     middle(ui, &tf!("C'est à {} de jouer", name));
+                }
+                None if cash && v.over && hand.chips < self.play.felt.house.caves().0 => {
+                    let mut ui = centered(ui, 200.0, low(48.0));
+                    if Btn::plain(tr("Ajouter des jetons")).show(&mut ui) {
+                        self.play.caving = true;
+                    }
                 }
                 None if hand.status == Status::Folded => middle(ui, tr("Tu t'es couché.")),
                 None => {}
@@ -576,6 +643,8 @@ impl App {
             if blaze::slider(ui, pick).changed() && *raise != max {
                 *raise = (*raise / step * step).clamp(min, max);
             }
+            // Le montant se lit et s'écrit ici : rien d'autre ne change de largeur.
+            cash::number(ui, raise, min, max);
             for (label, to) in [
                 (tr("Pot"), v.pot + v.call * 2 + hand.bet),
                 (tr("Tapis"), max),
@@ -593,11 +662,11 @@ impl App {
         };
         let more = match (*raise == max, v.call == 0 && hand.bet == 0) {
             (true, _) => tr("Tapis").to_string(),
-            (false, true) => tf!("Miser {}", amount(*raise)),
-            (false, false) => tf!("Relancer à {}", amount(*raise)),
+            (false, true) => tr("Miser").to_string(),
+            (false, false) => tr("Relancer").to_string(),
         };
         let wide = match (can_raise, narrow) {
-            (true, false) => 640.0,
+            (true, false) => 740.0,
             (true, true) => 420.0,
             (false, _) => 270.0,
         };
@@ -639,8 +708,9 @@ impl App {
         }
         if can_raise && narrow {
             let above = row_rect.translate(vec2(0.0, -54.0));
-            let mut ui = centered(ui, 380.0, above);
-            slider(&mut ui, raise, 190.0);
+            let mut ui = centered(ui, 420.0, above);
+            let room = (ui.available_width() - 260.0).clamp(60.0, 170.0);
+            slider(&mut ui, raise, room);
         }
         if let Some(play) = play {
             self.act(Act::Play(play));
