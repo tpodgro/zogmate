@@ -28,6 +28,7 @@ use std::sync::atomic::{
 };
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use zogmate_proto::games::Kind;
 use zogmate_proto::{
     ClientId, FRAME_SAMPLES, MAX_OPUS_PACKET, SAMPLE_RATE, VOICE_FLAG_END, VOICE_FLAG_SHARE,
     VOICE_FLAG_STREAM, VOICE_FLAG_WHISPER, VoiceDown, VoiceUp,
@@ -71,6 +72,12 @@ impl TransmitMode {
         }
     }
 }
+
+/// Silence après lequel un nouveau chuchotement s'annonce encore : pas de son à
+/// chaque phrase d'une même conversation.
+const WHISPER_PAUSE: Duration = Duration::from_secs(5);
+/// Ce que la voix attend derrière ce son, en trames (220 ms).
+const WHISPER_HOLD: usize = 11;
 
 /// Une touche pour chuchoter est tenue, mais il n'y a personne au bout : le
 /// micro se tait.
@@ -155,6 +162,9 @@ impl Whisper {
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
 
+/// Des bruitages déjà calculés, par jeu et par enchaînement.
+type Effects = HashMap<(Kind, Vec<&'static str>), Arc<[f32]>>;
+
 /// Réglages partagés entre l'interface et les threads audio.
 pub struct Controls {
     pub muted: AtomicBool,
@@ -219,6 +229,10 @@ pub struct Controls {
     /// Sons de notification en cours de lecture (échantillons, position).
     sfx: Mutex<Vec<(Arc<[f32]>, usize)>>,
     sfx_bank: crate::sounds::SoundBank,
+    /// Les bruitages des jeux : voulus ou non, et ceux déjà calculés.
+    /// Volume des bruitages des jeux, par-dessus celui des sons. À zéro, coupés.
+    effects_volume_bits: AtomicU32,
+    effects: Mutex<Effects>,
     /// Voix qui dit les notifications, s'il y en a une.
     sfx_voice: Mutex<Option<crate::announcer::Announcer>>,
     /// Voix, son ou rien, pour chaque notification, dans l'ordre des phrases.
@@ -299,6 +313,8 @@ impl Controls {
             stop: AtomicBool::new(false),
             sfx: Mutex::new(Vec::new()),
             sfx_bank: crate::sounds::SoundBank::default(),
+            effects_volume_bits: AtomicU32::new(1.0_f32.to_bits()),
+            effects: Mutex::default(),
             sfx_voice: Mutex::new(None),
             sfx_ways: Mutex::new([Notice::default(); Sound::ALL.len()]),
             sfx_volume_bits: AtomicU32::new(1f32.to_bits()),
@@ -409,7 +425,9 @@ impl Controls {
         if sound.is_my_own() {
             return false;
         }
-        if sound.is_presence() && self.presence_kept.load(Ordering::Relaxed) {
+        // Un chuchotement s'entend même en jeu : le son qui l'annonce aussi.
+        let kept = sound.is_presence() && self.presence_kept.load(Ordering::Relaxed);
+        if kept || sound == Sound::Whisper {
             let deaf = self.quiet.load(Ordering::Relaxed) & QUIET_DEAF != 0;
             return deaf && self.deafened.load(Ordering::Relaxed);
         }
@@ -436,6 +454,15 @@ impl Controls {
             self.play_data(self.voiced(sound));
         }
     }
+    /// Annonce un chuchotement. Faux si on ne l'entendra pas : rien à attendre.
+    fn announce_whisper(&self) -> bool {
+        let volume = f32::from_bits(self.sfx_volume_bits.load(Ordering::Relaxed));
+        if volume <= 0.0 || self.silent(Sound::Whisper) {
+            return false;
+        }
+        self.play(Sound::Whisper);
+        true
+    }
     /// Fait écouter une notification telle qu'elle est réglée, même à un moment
     /// où elles se taisent. Désactivée, on entend son son.
     pub fn preview(&self, sound: crate::sounds::Sound) {
@@ -453,6 +480,51 @@ impl Controls {
             && q.len() < 8
         {
             q.push((data, 0));
+        }
+    }
+    /// Volume des bruitages des jeux, de 0 (coupés) à 1.
+    pub fn set_effects(&self, volume: f32) {
+        let bits = volume.clamp(0.0, 1.0).to_bits();
+        self.effects_volume_bits.store(bits, Ordering::Relaxed);
+    }
+    fn effects_volume(&self) -> f32 {
+        f32::from_bits(self.effects_volume_bits.load(Ordering::Relaxed))
+    }
+    /// Les bruitages des jeux sont-ils coupés ?
+    pub fn effects_muted(&self) -> bool {
+        self.effects_volume() <= 0.0
+    }
+    /// Entend-on les bruitages des jeux en ce moment ?
+    pub fn effects_heard(&self) -> bool {
+        !self.effects_muted() && !self.hushed()
+    }
+    /// Des bruitages de ce jeu, par leurs noms dans `styles.json`, l'un après l'autre.
+    pub fn play_effects(&self, kind: Kind, names: &[&'static str]) {
+        if names.is_empty() || !self.effects_heard() {
+            return;
+        }
+        let key = (kind, names.to_vec());
+        let data = self.effects.lock().ok().map(|mut all| {
+            // Les enchaînements varient peu, mais une soirée est longue.
+            if all.len() > 40 {
+                all.clear();
+            }
+            let made = || crate::styles::of(kind).chain(names).into();
+            all.entry(key).or_insert_with(made).clone()
+        });
+        if let Some(data) = data {
+            let volume = self.effects_volume();
+            self.play_data(if volume < 1.0 {
+                data.iter().map(|v| v * volume).collect()
+            } else {
+                data
+            });
+        }
+    }
+    /// Plus de partie : ses bruitages rendent leur mémoire.
+    pub fn forget_effects(&self) {
+        if let Ok(mut all) = self.effects.lock() {
+            *all = HashMap::new();
         }
     }
     /// Joue un son alors que la sortie du serveur est fermée ou va l'être.
@@ -522,6 +594,18 @@ impl Controls {
                 now.map(|(id, _)| *id).collect()
             },
         )
+    }
+
+    /// Ceux qui se chuchotent, moi compris : à qui je parle, et qui me parle.
+    pub fn aside(&self, me: ClientId) -> HashSet<ClientId> {
+        let mut all = self.whisperers();
+        if self.whispering.load(Ordering::Relaxed) {
+            all.extend(self.whisper.target().filter(|&id| id != NOBODY));
+        }
+        if !all.is_empty() {
+            all.insert(me);
+        }
+        all
     }
 
     /// Ses pokes, ses chuchotements : bloqués ou non.
@@ -663,7 +747,14 @@ impl VoiceRx {
             .or_insert_with(|| Speaker::new(if key.1 { 2 } else { 1 }));
         sp.last_seen = Instant::now();
         if pkt.flags & VOICE_FLAG_WHISPER != 0 {
-            sp.whispered = Some(Instant::now());
+            let before = sp.whispered.replace(Instant::now());
+            // La fin d'un chuchotement dont le début s'est perdu n'annonce rien.
+            if pkt.flags & VOICE_FLAG_END == 0
+                && before.is_none_or(|t| t.elapsed() > WHISPER_PAUSE)
+                && self.controls.announce_whisper()
+            {
+                sp.jitter.hold(WHISPER_HOLD);
+            }
         }
         sp.jitter
             .push(pkt.seq, pkt.opus, pkt.flags & VOICE_FLAG_END != 0);
@@ -2004,6 +2095,79 @@ mod tests {
         assert_ne!(join, c.sfx_bank.get(Sound::Join));
         assert_eq!(heard(Sound::Join), Some(join));
         assert_eq!(heard(Sound::Leave), Some(c.sfx_bank.get(Sound::Leave)));
+    }
+
+    /// Le son vient avant la voix, une fois par conversation, et se coupe.
+    #[test]
+    fn a_whisper_is_announced_before_the_voice() {
+        let controls = Controls::new(TransmitMode::from_u8(0), -45, 1.0);
+        controls.mix_sounds(true);
+        // En jeu et pendant un partage aussi : on entend bien la voix.
+        controls.set_quiet(true, true, true, false);
+        controls.live.store(true, Ordering::Relaxed);
+        let rx = VoiceRx {
+            speakers: Speakers::default(),
+            controls: controls.clone(),
+        };
+        let say = |sender: ClientId, seq, flags| {
+            let opus = &[0u8; 4][..];
+            let up = VoiceUp { seq, flags, opus }.encode();
+            rx.on_datagram(&[&sender.to_le_bytes()[..], &up].concat());
+        };
+        let cues = || controls.sfx.lock().unwrap().len();
+        let next = |id| {
+            let mut all = rx.speakers.lock().unwrap();
+            all.get_mut(&(id, false)).unwrap().jitter.pop()
+        };
+        // Une voix ordinaire ne s'annonce pas et n'attend pas.
+        say(1, 0, 0);
+        say(1, 1, 0);
+        assert_eq!(cues(), 0);
+        assert_ne!(next(1), crate::jitter::Next::Silent);
+        for seq in 0..5 {
+            say(2, seq, VOICE_FLAG_WHISPER);
+        }
+        assert_eq!(cues(), 1);
+        for _ in 0..WHISPER_HOLD {
+            assert_eq!(next(2), crate::jitter::Next::Silent);
+        }
+        assert_ne!(next(2), crate::jitter::Next::Silent);
+        assert_eq!(controls.aside(9), HashSet::from([2, 9]));
+        // La phrase suivante de la même conversation.
+        say(2, 5, VOICE_FLAG_WHISPER | VOICE_FLAG_END);
+        say(2, 6, VOICE_FLAG_WHISPER);
+        assert_eq!(cues(), 1);
+        // Coupé : la voix part tout de suite.
+        controls.set_sfx_ways(|_| Notice::Off);
+        say(3, 0, VOICE_FLAG_WHISPER);
+        say(3, 1, VOICE_FLAG_WHISPER);
+        assert_eq!(cues(), 1);
+        assert_ne!(next(3), crate::jitter::Next::Silent);
+    }
+
+    #[test]
+    fn game_effects_follow_their_setting_and_the_quiet_moments() {
+        let c = Controls::new(TransmitMode::from_u8(0), -45, 1.0);
+        c.mix_sounds(true);
+        let count = || c.sfx.lock().unwrap().len();
+        c.play_effects(Kind::Poker, &["suit"]);
+        c.play_effects(Kind::Poker, &[]);
+        assert_eq!(count(), 1);
+        let loudest = |i: usize| {
+            let q = c.sfx.lock().unwrap();
+            q[i].0.iter().fold(0.0_f32, |m, v| m.max(v.abs()))
+        };
+        c.set_effects(0.5);
+        c.play_effects(Kind::Poker, &["suit"]);
+        assert!((loudest(1) - loudest(0) / 2.0).abs() < 1e-4);
+        c.set_effects(0.0);
+        assert!(c.effects_muted());
+        c.play_effects(Kind::Poker, &["suit"]);
+        c.set_effects(1.0);
+        c.set_quiet(true, true, true, true);
+        c.deafened.store(true, Ordering::Relaxed);
+        c.play_effects(Kind::Poker, &["suit"]);
+        assert_eq!(count(), 2);
     }
 
     #[test]

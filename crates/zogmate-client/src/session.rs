@@ -277,28 +277,30 @@ pub fn ring_blocking(
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    rt.block_on(async {
-        let c = net::connect(server, home).await?;
-        let (mut send, mut recv) = c.conn.open_bi().await?;
-        write_msg(
-            &mut send,
-            &ClientMsg::Ring {
-                nickname: nickname.to_string(),
-                ticket: ticket.to_string(),
-            },
-        )
-        .await?;
-        let answer = tokio::time::timeout(Duration::from_secs(8), read_msg::<ServerMsg>(&mut recv))
-            .await
-            .context("pas de réponse")??;
-        c.conn.close(0u32.into(), b"");
-        let _ = tokio::time::timeout(Duration::from_secs(1), c.endpoint.wait_idle()).await;
-        match answer {
-            Some(ServerMsg::Notice { .. }) => Ok(()),
-            Some(ServerMsg::Rejected { reason }) => bail!("{reason}"),
-            _ => bail!("réponse inattendue"),
-        }
-    })
+    rt.block_on(async { ring(net::connect(server, home).await?, nickname, ticket).await })
+}
+
+/// Fait sonner le salon auquel on vient de se connecter.
+pub async fn ring(c: net::Connected, nickname: &str, ticket: &str) -> Result<()> {
+    let (mut send, mut recv) = c.conn.open_bi().await?;
+    write_msg(
+        &mut send,
+        &ClientMsg::Ring {
+            nickname: nickname.to_string(),
+            ticket: ticket.to_string(),
+        },
+    )
+    .await?;
+    let answer = tokio::time::timeout(Duration::from_secs(8), read_msg::<ServerMsg>(&mut recv))
+        .await
+        .context("pas de réponse")??;
+    c.conn.close(0u32.into(), b"");
+    let _ = tokio::time::timeout(Duration::from_secs(1), c.endpoint.wait_idle()).await;
+    match answer {
+        Some(ServerMsg::Notice { .. }) => Ok(()),
+        Some(ServerMsg::Rejected { reason }) => bail!("{reason}"),
+        _ => bail!("réponse inattendue"),
+    }
 }
 
 #[derive(Clone)]

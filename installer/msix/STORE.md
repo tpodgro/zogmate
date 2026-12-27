@@ -68,7 +68,7 @@ honnêtement :
 - le contenu échangé n'est pas modéré par l'éditeur (chaque serveur a ses
   propres modérateurs) ;
 - pas d'achats, pas de publicité, pas de partage de position ;
-- **jeu d'argent simulé : oui**. Le canal propose un poker (Texas hold'em), gratuit
+- **jeu d'argent simulé : oui**. Le canal propose un poker (Texas hold'em, en tournoi ou en cashgame), gratuit
   ou en misant des Sparks. Les Sparks se gagnent en utilisant l'application : ils ne
   s'achètent pas, ne se revendent pas et ne s'échangent contre aucun argent ni lot ;
 - jeu d'argent réel, mises en argent réel ou en cryptomonnaie : **non**.
@@ -108,7 +108,7 @@ note, réponds comme ci-dessus.
 > Any color, twenty-one shapes and a wardrobe: eyes, mouths, glasses, hats, beards, wings and things to hold. The others see your choice. Some items unlock with Sparks, points you earn by talking, which you can turn off in the settings.
 >
 > SCREEN SHARING AND STREAMS
-> Share a whole screen or a single application, with its sound. A shared screen takes the center and your friends sit in front of it. When several people share, watch them side by side. Twitch streams of your friends open there too.
+> Share a whole screen or a single application, with its sound. A shared screen takes the center and your friends sit in front of it. When several people share, watch them side by side. When a friend is live on Twitch, one click opens their stream in your browser.
 >
 > VOICE
 > Opus at 48 kHz, noise suppression, voice detection or push-to-talk with a global key, volume per person.
@@ -120,7 +120,7 @@ note, réponds comme ci-dessus.
 > Per channel, server-wide or private. Paste images, drop files, play videos in place, color emoji and GIF search.
 >
 > GAMES
-> Start a game in your channel: Scribble, where one draws and the others guess, or Texas hold'em poker, free or with Sparks at stake. Sparks are points you earn in the app: they can't be bought or turned into money.
+> Start a game in your channel: Scribble, where one draws and the others guess, Who Blew It?, where a traitor hides among you, or Texas hold'em poker, free or with Sparks at stake. Sparks are points you earn in the app: they can't be bought or turned into money.
 >
 > FRIENDS AND DIRECT CALLS
 > Add a friend with a friend code, then call them without any server, machine to machine, end-to-end encrypted.
@@ -133,13 +133,13 @@ note, réponds comme ci-dessus.
 
 **What's new in this version**
 
-> NOTIFICATIONS: choose voice, sound or nothing for each one, and listen before you choose. Games, private messages and Twitch streams now have their own sounds and phrases.
-> SEVEN NEW FRENCH VOICES for the announcements, unlocked with Sparks.
-> WARDROBE: the 29 tools are now in 3D and animated, and almost every hat, pair of glasses and ornament moves.
-> HIDE THE SCENE: chat takes the full width, with members on the right.
-> GAMES: start Scribble (one draws, the others guess) or Texas hold'em poker in your channel, free or with Sparks at stake. Sparks can't be bought or turned into money.
-> PRIVATE CHANNELS: only the people you choose see them.
-> MEMORY: watching a screen share no longer fills your memory.
+> WHO BLEW IT?: a new game for 4 to 12 players. A Blower hides among the flames of a mountain lodge and puts them out: talk, vote and unmask them.
+> POKER: cash games and rebuys with Sparks, hand history, rules at hand. Sparks can't be bought or turned into money.
+> GAMES: each has its own look and sounds, and you can react with an emoji.
+> ALERTS on screen for each event, and whispers now stand out in orange.
+> FRIENDS: a short friend code is enough to add and call someone, and calls get through more routers.
+> SCREEN SHARING: stretch mode for 4:3 games, and see who is watching. Videos in the chat open full screen.
+> TWITCH: a friend's stream now opens in your browser.
 
 **Product features**
 
@@ -151,7 +151,7 @@ note, réponds comme ci-dessus.
 - Direct end-to-end encrypted calls between friends
 - Chat with files, images, videos, color emoji and GIFs
 - No account: pair your devices with a one-time code
-- Two games to play in a channel: Scribble and poker
+- Three games to play in a channel: Scribble, Who Blew It? and poker
 - Roles, permissions and moderation tools
 - Friends can join from a web browser, even on a phone
 - Free and open source, no ads
@@ -182,7 +182,7 @@ open source, team chat
 > La couleur que tu veux, vingt et une silhouettes et une garde-robe : yeux, bouches, lunettes, chapeaux, barbes, ailes, objets à tenir. Les autres voient ton choix. Certains objets se débloquent avec des Sparks, des points gagnés en parlant, que tu peux refuser dans les réglages.
 >
 > PARTAGE D'ÉCRAN ET STREAMS
-> Partage un écran entier ou une seule application, avec son audio. L'écran partagé prend le centre et ta bande s'installe devant. Quand plusieurs personnes partagent, regarde-les côte à côte. Les streams Twitch de tes amis s'ouvrent là aussi.
+> Partage un écran entier ou une seule application, avec son audio. L'écran partagé prend le centre et ta bande s'installe devant. Quand plusieurs personnes partagent, regarde-les côte à côte. Quand un ami est en direct sur Twitch, un clic ouvre son stream dans ton navigateur.
 >
 > VOIX
 > Opus 48 kHz, suppression de bruit, détection de la voix ou « appuyer pour parler » avec une touche globale, volume par personne.
@@ -194,7 +194,7 @@ open source, team chat
 > Par canal, global ou privé. Colle des images, dépose des fichiers, lis les vidéos sur place, émojis en couleur et recherche de GIF.
 >
 > JEUX
-> Lance une partie dans ton canal : Gribouille, où l'un dessine et les autres devinent, ou un poker Texas hold'em, gratuit ou en misant des Sparks. Les Sparks sont des points gagnés dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
+> Lance une partie dans ton canal : Gribouille, où l'un dessine et les autres devinent, Qui a soufflé ?, où un traître se cache parmi vous, ou un poker Texas hold'em, gratuit ou en misant des Sparks. Les Sparks sont des points gagnés dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
 >
 > AMIS ET APPELS DIRECTS
 > Ajoute un ami avec son code ami, puis appelle-le sans serveur, d'une machine à l'autre, chiffré de bout en bout.
@@ -207,13 +207,13 @@ open source, team chat
 
 **Nouveautés de cette version**
 
-> LES NOTIFICATIONS : choisis voix, son ou rien pour chacune, et écoute avant de choisir. Les jeux, les messages privés et les directs Twitch ont maintenant leurs propres sons et phrases.
-> SEPT NOUVELLES VOIX FRANÇAISES pour les annonces, à débloquer avec des Sparks.
-> LA GARDE-ROBE : les 29 outils sont en 3D et animés, et presque tous les chapeaux, lunettes et parures bougent.
-> MASQUER LA SCÈNE : le tchat prend toute la largeur, avec les membres à droite.
-> LES JEUX : lance un Gribouille (l'un dessine, les autres devinent) ou un poker Texas hold'em dans ton canal, gratuit ou en misant des Sparks. Les Sparks ne s'achètent pas et ne se changent pas en argent.
-> LES CANAUX PRIVÉS : seules les personnes choisies les voient.
-> LA MÉMOIRE : regarder un partage d'écran ne remplit plus la mémoire.
+> QUI A SOUFFLÉ ? : un nouveau jeu, de 4 à 12 joueurs. Un Souffleur se cache parmi les flammes d'un refuge de montagne et les éteint : parlez, votez, démasquez-le.
+> LE POKER : cashgame et recave en Sparks, historique des mains, règles sous la main. Les Sparks ne s'achètent pas et ne se changent pas en argent.
+> LES JEUX : chacun a son style et ses bruitages, et tu peux réagir d'un émoji.
+> LES ALERTES à l'écran pour chaque évènement, et les chuchotements ressortent en orange.
+> LES AMIS : un code ami court suffit pour ajouter et appeler quelqu'un, et les appels passent plus de box.
+> LE PARTAGE D'ÉCRAN : mode étiré pour les jeux en 4/3, et tu vois qui regarde. Les vidéos du tchat s'ouvrent en plein écran.
+> TWITCH : le stream d'un ami s'ouvre maintenant dans ton navigateur.
 
 **Fonctionnalités**
 
@@ -225,7 +225,7 @@ open source, team chat
 - Appels directs chiffrés de bout en bout entre amis
 - Tchat avec fichiers, images, vidéos, émojis en couleur et GIF
 - Sans compte : appaire tes appareils avec un code à usage unique
-- Deux jeux à lancer dans un canal : Gribouille et le poker
+- Trois jeux à lancer dans un canal : Gribouille, Qui a soufflé ? et le poker
 - Rôles, permissions et outils de modération
 - Tes amis peuvent venir depuis un navigateur, même sur téléphone
 - Libre et gratuit, sans publicité

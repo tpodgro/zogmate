@@ -3,7 +3,7 @@ use super::form::{self, Btn, Page, Section};
 use super::i18n::{self, tr};
 use super::settings::Voicing;
 use super::theme::{self, pal};
-use super::{App, calibrate, icons, profile, sparks, update_ui};
+use super::{App, alerts, calibrate, icons, profile, sparks, update_ui};
 use eframe::egui::{self, Color32, RichText};
 use std::sync::atomic::Ordering;
 use zogmate_client::announcer::Announcer;
@@ -25,6 +25,7 @@ const UPDATES: usize = 9;
 const CONTACTS: usize = 10;
 const REPORT: usize = 11;
 pub const SPARKS: usize = 12;
+const FEEDBACK: usize = 13;
 
 fn sections() -> Vec<Section<'static>> {
     let page = |id, icon, label, hint| Page {
@@ -99,8 +100,8 @@ fn sections() -> Vec<Section<'static>> {
                 page(
                     NOTICES,
                     icons::VOLUME,
-                    tr("Sons"),
-                    tr("Ce qui se signale par un son"),
+                    tr("Sons et alertes"),
+                    tr("Ce qui s'entend et ce qui s'affiche"),
                 ),
                 page(
                     KEYS,
@@ -128,6 +129,12 @@ fn sections() -> Vec<Section<'static>> {
         all[0]
             .1
             .insert(1, page(SPARKS, icons::BOLT, "Sparks", hint));
+        // Le registre des Sparks reçoit aussi les feedbacks.
+        let hint = tr("Une idée, un problème : les meilleurs rapportent des Sparks");
+        let page = page(FEEDBACK, icons::MEGAPHONE, "Feedback", hint);
+        if let Some((_, app)) = all.last_mut() {
+            app.insert(app.len() - 1, page);
+        }
     }
     all
 }
@@ -183,6 +190,7 @@ impl App {
             let s = &self.settings;
             self.controls
                 .set_quiet(s.quiet_deaf, s.quiet_live, s.quiet_full, s.presence_kept);
+            self.controls.set_effects(s.game_loudness());
             self.controls.set_sfx_device(s.output_device.clone());
             self.controls.set_mode(self.settings.mode);
             self.controls
@@ -224,6 +232,7 @@ impl App {
             OVERLAY => self.ui_overlay_settings(ui),
             KEYS => self.ui_keys(ui),
             REPORT => self.ui_report(ui),
+            FEEDBACK => self.ui_feedback(ui),
             SPARKS => self.ui_sparks(ui),
             UPDATES => {
                 let s = &mut self.settings;
@@ -277,6 +286,12 @@ impl App {
                 &mut s.share_audio,
                 tr("Partager aussi le son"),
                 tr("Tout le son du PC, sauf les voix de Zogmate"),
+            );
+            changed.any |= form::toggle(
+                ui,
+                &mut s.share_stretched,
+                tr("Étirer l'image"),
+                tr("Un jeu en 4/3 remplit l'image, sans bandes noires"),
             );
         });
         let more = tr("Choisir la résolution et les images par seconde");
@@ -506,6 +521,42 @@ impl App {
                 }
             });
         });
+        form::group(ui, "", |ui| {
+            let label = tr("Alertes à l'écran");
+            let hint = tr("Une bulle en bas à droite. Un clic mène à ce qu'elle annonce");
+            changed.any |= form::toggle(ui, &mut s.alerts, label, hint);
+            if s.alerts {
+                let label = tr("Même quand Zogmate est réduit");
+                let hint =
+                    tr("Dans un coin de l'écran. Fais-les glisser vers la droite pour les enlever");
+                changed.any |= form::toggle(ui, &mut s.alerts_outside, label, hint);
+            }
+            if cfg!(windows) && s.alerts && s.alerts_outside {
+                let label = tr("Par-dessus une application en plein écran");
+                let hint = tr("Un jeu ou un film par exemple. Sinon, elles attendent ton retour");
+                changed.any |= form::toggle(ui, &mut s.alerts_full, label, hint);
+            }
+        });
+        if s.alerts {
+            form::fold(ui, "alertes", tr("Choisir les alertes"), |ui| {
+                for (title, sounds) in notices() {
+                    let shown = |s: &(Sound, _)| alerts::by_default(s.0).is_some();
+                    let sounds: Vec<_> = sounds.into_iter().filter(shown).collect();
+                    if sounds.is_empty() {
+                        continue;
+                    }
+                    form::group(ui, title, |ui| {
+                        for (sound, label) in sounds {
+                            let mut on = s.alert_choice(sound);
+                            if form::toggle(ui, &mut on, label, "") {
+                                s.alert_choices.insert(sound.key().into(), on);
+                                changed.any = true;
+                            }
+                        }
+                    });
+                }
+            });
+        }
         if s.sounds {
             self.voices_list(ui, changed);
         }
@@ -513,6 +564,15 @@ impl App {
         ui.add_enabled_ui(s.sounds, |ui| {
             for (title, sounds) in notices() {
                 form::group(ui, title, |ui| {
+                    if title == tr("Jeux") {
+                        let label = tr("Bruitages des jeux");
+                        let hint = tr("Le crayon, les cartes, les jetons, pendant la partie");
+                        changed.any |= form::toggle(ui, &mut s.game_sounds, label, hint);
+                        ui.add_enabled_ui(s.game_sounds, |ui| {
+                            let slider = profile::percent(&mut s.game_volume, 1.0);
+                            changed.any |= form::slide(ui, tr("Volume des bruitages"), "", slider);
+                        });
+                    }
                     for (sound, label) in sounds {
                         let mut way = s.notice(sound);
                         if heard(ui, label, sound, &mut way, &mut changed.preview) {
@@ -813,6 +873,7 @@ fn notices() -> Vec<(&'static str, Vec<(Sound, &'static str)>)> {
                 (Sound::Message, tr("Nouveau message")),
                 (Sound::Private, tr("Message privé")),
                 (Sound::Mention, tr("On me mentionne")),
+                (Sound::Whisper, tr("On me chuchote")),
                 (Sound::Poke, tr("Poke")),
             ],
         ),
@@ -873,9 +934,15 @@ fn heard(
         (Notice::Sound, tr("Son")),
         (Notice::Off, tr("Rien")),
     ];
-    let room = form::segments_room(ui, &ways.map(|w| w.1)) + 50.0;
+    let ways = if sound.is_spoken() {
+        &ways[..]
+    } else {
+        &ways[1..]
+    };
+    let names: Vec<_> = ways.iter().map(|w| w.1).collect();
+    let room = form::segments_room(ui, &names) + 50.0;
     form::row(ui, label, "", room, |ui| {
-        let moved = form::segments(ui, way, &ways);
+        let moved = form::segments(ui, way, ways);
         ui.add_enabled_ui(*way != Notice::Off, |ui| {
             if icons::button(ui, icons::PLAY, tr("Écouter")).clicked() {
                 *preview = Some(sound);

@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use zogmate_registre::http::{Answer, Service};
 use zogmate_registre::ledger::{Gain, Ledger, Refusal, State};
 use zogmate_registre::pots::Fate;
-use zogmate_registre::rules::{Catalogue, DAY, First, Tier};
+use zogmate_registre::rules::{
+    self, Catalogue, DAY, FEEDBACK_MAX, First, Quest, SEND_AT_ONCE_BEFORE, Status, Tier, Topic,
+};
 use zogmate_registre::signed::{Action, Request, Seal};
 
 /// Un lundi à minuit (UTC).
@@ -55,19 +57,27 @@ fn balance(l: &mut Ledger, id: &str) -> u32 {
     l.act(id, Action::Open, MONDAY).unwrap().balance
 }
 
+fn beat(n: u8, shared: bool, game: bool, people: u8) -> Action {
+    Action::Beat {
+        room: room(n),
+        shared,
+        game,
+        people,
+    }
+}
+
 /// Parle `minutes` minutes, une nouvelle par minute.
 fn talk(l: &mut Ledger, ids: &[(&str, u8)], from: u64, minutes: u64, shared: bool) {
     for m in 0..=minutes {
         for (id, r) in ids {
-            let room = room(*r);
-            l.act(id, Action::Beat { room, shared }, from + m * 60)
+            l.act(id, beat(*r, shared, false, 1), from + m * 60)
                 .unwrap();
         }
     }
 }
 
 #[test]
-fn an_evening_pays_thirty_and_a_day_never_more_than_forty() {
+fn an_evening_pays_thirty_and_a_day_of_voice_forty() {
     let dir = Dir::new();
     let mut l = dir.ledger();
     open(&mut l, "a", MONDAY);
@@ -87,23 +97,14 @@ fn flooding_the_registry_does_not_speed_up_time() {
     let mut l = dir.ledger();
     open(&mut l, "a", MONDAY);
     for i in 0..5_000 {
-        let room = room(1);
-        l.act("a", Action::Beat { room, shared: true }, MONDAY + i / 100)
+        l.act("a", beat(1, true, true, 5), MONDAY + i / 100)
             .unwrap();
     }
     assert_eq!(balance(&mut l, "a"), 0);
     // Deux nouvelles très espacées ne valent pas le temps qui les sépare.
     for h in 1..20 {
-        let room = room(1);
-        l.act(
-            "a",
-            Action::Beat {
-                room,
-                shared: false,
-            },
-            MONDAY + h * 3600,
-        )
-        .unwrap();
+        l.act("a", beat(1, false, true, 5), MONDAY + h * 3600)
+            .unwrap();
     }
     assert_eq!(balance(&mut l, "a"), 0);
 }
@@ -122,7 +123,137 @@ fn four_days_in_a_week_pay_once() {
     for d in 7..10 {
         talk(&mut l, &[("a", 1)], MONDAY + d * DAY, 10, false);
     }
-    assert_eq!(balance(&mut l, "a"), 130);
+    // Avec le palier des dix jours de vocal.
+    assert_eq!(balance(&mut l, "a"), 130 + 50);
+}
+
+#[test]
+fn a_game_and_a_crowd_pay_once_a_day() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", MONDAY);
+    for m in 0..=9 {
+        l.act("a", beat(1, false, true, 5), MONDAY + m * 60)
+            .unwrap();
+    }
+    assert_eq!(balance(&mut l, "a"), 0);
+    // La partie s'arrête, puis quelqu'un part : le temps ne compte plus.
+    l.act("a", beat(1, false, false, 5), MONDAY + 600).unwrap();
+    assert_eq!(balance(&mut l, "a"), 10 + 10);
+    l.act("a", beat(1, false, true, 4), MONDAY + 660).unwrap();
+    assert_eq!(balance(&mut l, "a"), 20);
+    let state = l.act("a", beat(1, false, true, 4), MONDAY + 720).unwrap();
+    assert_eq!(state.gains, vec![(Gain::Game, 10)]);
+    for m in 13..=1_200 {
+        l.act("a", beat(1, true, true, 5), MONDAY + m * 60).unwrap();
+    }
+    let state = open(&mut l, "a", MONDAY);
+    assert_eq!((state.balance, state.today), (60, 60));
+    // Rien n'est perdu, ni versé deux fois, après un redémarrage.
+    drop(l);
+    let mut l = dir.ledger();
+    talk_playing(&mut l, MONDAY + 73_000);
+    assert_eq!(balance(&mut l, "a"), 60);
+    talk_playing(&mut l, MONDAY + DAY);
+    assert_eq!(balance(&mut l, "a"), 60 + 30);
+}
+
+fn talk_playing(l: &mut Ledger, from: u64) {
+    for m in 0..=12 {
+        l.act("a", beat(1, false, true, 5), from + m * 60).unwrap();
+    }
+}
+
+#[test]
+fn voice_days_reach_milestones_once() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", MONDAY);
+    // Un jour sur sept : pas de prime de la semaine, et rien ne presse.
+    for d in 0..30 {
+        talk(&mut l, &[("a", 1)], MONDAY + d * 7 * DAY, 10, false);
+        let n = d as u32 + 1;
+        let bonus = if n >= 30 {
+            200
+        } else {
+            50 * u32::from(n >= 10)
+        };
+        assert_eq!(balance(&mut l, "a"), 10 * n + bonus, "jour {n}");
+    }
+    drop(l);
+    let mut l = dir.ledger();
+    assert_eq!(open(&mut l, "a", MONDAY).days, Some(30));
+    talk(&mut l, &[("a", 1)], MONDAY + 300 * DAY, 10, false);
+    assert_eq!(balance(&mut l, "a"), 310 + 200);
+}
+
+#[test]
+fn quests_of_the_day_pay_once_and_change_tomorrow() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", MONDAY);
+    let today = rules::quests(MONDAY / DAY);
+    let tomorrow = rules::quests(MONDAY / DAY + 1);
+    for _ in 0..2 {
+        for quest in today.into_iter().chain(tomorrow).chain([Quest::Unknown]) {
+            l.act("a", Action::Quest(quest), MONDAY).unwrap();
+        }
+    }
+    let state = open(&mut l, "a", MONDAY);
+    assert_eq!((state.balance, state.today), (15, 15));
+    assert_eq!(state.daily.unwrap().quests, today.map(|q| (q, true)));
+    drop(l);
+    let mut l = dir.ledger();
+    l.act("a", Action::Quest(today[0]), MONDAY).unwrap();
+    assert_eq!(balance(&mut l, "a"), 15);
+    let next = open(&mut l, "a", MONDAY + DAY).daily.unwrap();
+    assert_eq!(next.quests, tomorrow.map(|q| (q, false)));
+    let state = l.act("a", Action::Quest(tomorrow[1]), MONDAY + DAY);
+    assert_eq!(state.unwrap().gains, vec![(Gain::Quest(tomorrow[1]), 5)]);
+}
+
+#[test]
+fn the_day_shows_what_is_paid_and_what_is_left() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", MONDAY);
+    talk(&mut l, &[("a", 1)], MONDAY, 6, true);
+    let day = open(&mut l, "a", MONDAY + 400).daily.unwrap();
+    assert_eq!((day.voice, day.share), ((false, 360), (false, 360)));
+    talk(&mut l, &[("a", 1)], MONDAY + 420, 30, true);
+    let day = open(&mut l, "a", MONDAY + 3_000).daily.unwrap();
+    assert!(day.voice.0 && day.share.0 && !day.game.0 && !day.crowd.0);
+    assert_eq!((day.blocks, day.week), (1, false));
+    // Le lendemain, tout recommence.
+    let day = open(&mut l, "a", MONDAY + DAY).daily.unwrap();
+    assert_eq!((day.voice, day.blocks), ((false, 0), 0));
+}
+
+#[test]
+fn an_older_app_only_reads_what_it_knows() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", MONDAY);
+    for first in [First::Flame, First::Win] {
+        l.act("a", Action::First(first), MONDAY).unwrap();
+    }
+    let state = open(&mut l, "a", MONDAY);
+    assert_eq!(state.firsts, vec![First::Flame]);
+    assert!(state.did(First::Win) && !state.did(First::Clip));
+    // La 0.29 n'annonce ni partie, ni nombre : ses nouvelles se lisent encore.
+    let old = format!(r#"{{"beat":{{"room":"{}","shared":false}}}}"#, room(1));
+    let old: Action = serde_json::from_str(&old).unwrap();
+    assert_eq!(old, beat(1, false, false, 0));
+    for d in 0..10 {
+        let start = MONDAY + d * 7 * DAY;
+        for m in 0..10 {
+            l.act("a", old.clone(), start + m * 60).unwrap();
+        }
+        // Le palier est versé, sans le nommer.
+        let state = l.act("a", old.clone(), start + 600).unwrap();
+        assert_eq!(state.gains, vec![(Gain::Voice, 10)]);
+    }
+    assert_eq!(balance(&mut l, "a"), 20 + 30 + 100 + 50);
 }
 
 #[test]
@@ -269,9 +400,6 @@ fn sparks_go_from_one_person_to_another() {
             open(&mut l, id, MONDAY);
         }
         l.adjust("a", 300, "", MONDAY).unwrap();
-        // Un compte tout neuf ne donne rien.
-        let early = give(&mut l, "a", "b", 10, week - 1);
-        assert_eq!(early, Err(Refusal::TooSoon));
         for (to, amount, refusal) in [
             ("a", 10, Refusal::BadRequest),
             ("b", 0, Refusal::BadRequest),
@@ -297,6 +425,28 @@ fn sparks_go_from_one_person_to_another() {
     assert_eq!(got, vec![(1, 120), (2, 30)]);
     assert!(state.received.iter().all(|r| r.from == "a"));
     assert_eq!(balance(&mut l, "a"), 150);
+}
+
+#[test]
+fn new_accounts_wait_a_week_and_the_first_ones_do_not() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    let since = SEND_AT_ONCE_BEFORE;
+    for (id, opened) in [("ancien", since - 1), ("nouveau", since)] {
+        open(&mut l, id, opened);
+        l.adjust(id, 100, "", opened).unwrap();
+    }
+    let from = |l: &mut Ledger, id: &str| open(l, id, since).sending.unwrap().from;
+    assert!(from(&mut l, "ancien") <= since);
+    assert_eq!(from(&mut l, "nouveau"), since + 7 * DAY);
+    assert!(give(&mut l, "ancien", "nouveau", 10, since).is_ok());
+    let early = give(&mut l, "nouveau", "ancien", 10, since + 7 * DAY - 1);
+    assert_eq!(early, Err(Refusal::TooSoon));
+    assert!(give(&mut l, "nouveau", "ancien", 10, since + 7 * DAY).is_ok());
+    // Un vieux compte effacé puis rouvert est un nouveau compte.
+    l.act("ancien", Action::Erase, since).unwrap();
+    open(&mut l, "ancien", since);
+    assert_eq!(from(&mut l, "ancien"), since + 7 * DAY);
 }
 
 #[test]
@@ -850,6 +1000,206 @@ fn stakes_come_back_when_the_game_does_not_happen() {
     assert_eq!(balance(&mut l, "a"), 100);
 }
 
+fn rebuy(entry: u8) -> Action {
+    Action::Rebuy {
+        table: TABLE.into(),
+        entry,
+    }
+}
+
+#[test]
+fn a_rebuy_grows_the_pot() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    staked(&mut l, &["a", "b"]);
+    // Pas avant le début, ni en sautant une recave.
+    assert_eq!(l.act("b", rebuy(2), MONDAY), Err(Refusal::PotClosed));
+    l.act("a", playing(2), MONDAY).unwrap();
+    assert_eq!(l.act("b", rebuy(3), MONDAY), Err(Refusal::PotClosed));
+    // Redemander la même ne la paie qu'une fois.
+    for _ in 0..2 {
+        let stake = l.act("b", rebuy(2), MONDAY).unwrap().stake.unwrap();
+        assert_eq!((stake.pot, stake.mine), (150, 100));
+        assert_eq!(balance(&mut l, "b"), 0);
+    }
+    assert_eq!(l.act("b", rebuy(3), MONDAY), Err(Refusal::NotEnough));
+    drop(l);
+    let mut l = dir.ledger();
+    l.act("b", concede(), MONDAY + 60).unwrap();
+    assert_eq!(l.act("b", rebuy(3), MONDAY + 60), Err(Refusal::PotClosed));
+    assert_eq!((balance(&mut l, "a"), balance(&mut l, "b")), (200, 0));
+}
+
+#[test]
+fn a_refund_returns_every_rebuy() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    staked(&mut l, &["a", "b"]);
+    l.act("a", playing(2), MONDAY).unwrap();
+    l.act("b", rebuy(2), MONDAY).unwrap();
+    open(&mut l, "a", MONDAY + 900);
+    assert_eq!((balance(&mut l, "a"), balance(&mut l, "b")), (100, 100));
+}
+
+fn bring(amount: u32, before: u32) -> Action {
+    Action::Bring {
+        table: TABLE.into(),
+        amount,
+        before,
+    }
+}
+
+fn nets(list: &[(&str, i64)]) -> Vec<(String, i64)> {
+    list.iter().map(|(id, n)| (id.to_string(), *n)).collect()
+}
+
+fn books(hand: u32, list: &[(&str, i64)]) -> Action {
+    Action::Books {
+        table: TABLE.into(),
+        hand,
+        nets: nets(list),
+    }
+}
+
+fn cash_out(hand: u32, list: &[(&str, i64)]) -> Action {
+    Action::CashOut {
+        table: TABLE.into(),
+        hand,
+        nets: nets(list),
+    }
+}
+
+/// Des comptes de 100 Sparks, qui en apportent 60 à la même table.
+fn seated(l: &mut Ledger, ids: &[&str]) {
+    for id in ids {
+        open(l, id, MONDAY - 7 * DAY);
+        l.adjust(id, 100, "", MONDAY).unwrap();
+        l.act(id, bring(60, 0), MONDAY).unwrap();
+        assert_eq!(balance(l, id), 40);
+    }
+}
+
+fn has(l: &mut Ledger, all: &[(&str, u32)]) {
+    for (id, sparks) in all {
+        assert_eq!(balance(l, id), *sparks, "{id}");
+    }
+}
+
+#[test]
+fn a_cash_table_pays_what_everyone_confirms() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    seated(&mut l, &["a", "b", "c"]);
+    // Une preuve perdue se redonne sans payer deux fois.
+    let again = l.act("a", bring(60, 0), MONDAY).unwrap().stake.unwrap();
+    assert_eq!((again.mine, again.pot), (60, 60));
+    let one = [("a", 25), ("b", -20), ("c", -5)];
+    l.act("a", books(1, &one), MONDAY + 10).unwrap();
+    // « a » part aussitôt : ses gains attendent l'accord des autres.
+    let leaves = |l: &mut Ledger, now| fate(l, "a", cash_out(1, &one), now);
+    assert_eq!(leaves(&mut l, MONDAY + 11), Some(Fate::Playing));
+    l.act("b", books(1, &one), MONDAY + 12).unwrap();
+    has(&mut l, &[("a", 40)]);
+    l.act("c", books(1, &one), MONDAY + 13).unwrap();
+    assert_eq!(leaves(&mut l, MONDAY + 14), Some(Fate::Cashed));
+    has(&mut l, &[("a", 125), ("b", 40), ("c", 40)]);
+    // La suite se joue sans lui, avec les mêmes comptes, même après un redémarrage.
+    drop(l);
+    let mut l = dir.ledger();
+    let two = [("a", 25), ("b", 35), ("c", -60)];
+    l.act("b", books(2, &two), MONDAY + 20).unwrap();
+    l.act("c", cash_out(2, &two), MONDAY + 21).unwrap();
+    l.act("b", cash_out(2, &two), MONDAY + 22).unwrap();
+    has(&mut l, &[("a", 125), ("b", 135), ("c", 40)]);
+    // « c » se recave : la table compte déjà 60 pour lui.
+    let stake = l.act("c", bring(40, 60), MONDAY + 30).unwrap().stake;
+    assert_eq!(stake.map(|s| (s.mine, s.pot)), Some((100, 40)));
+    l.act("c", cash_out(2, &two), MONDAY + 31).unwrap();
+    has(&mut l, &[("c", 40)]);
+}
+
+#[test]
+fn nobody_takes_the_sparks_of_a_cash_table() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    seated(&mut l, &["a", "b"]);
+    // « a » invente un gain. « b » dit autre chose, puis plus rien n'avance.
+    let lie = [("a", 60), ("b", -60)];
+    l.act("a", cash_out(1, &lie), MONDAY + 10).unwrap();
+    for m in 0..15 {
+        l.act("b", books(1, &[]), MONDAY + 10 + m * 60).unwrap();
+        has(&mut l, &[("a", 40), ("b", 40)]);
+    }
+    // Chacun repart avec ce qui était confirmé.
+    l.act("b", books(1, &[]), MONDAY + 910).unwrap();
+    has(&mut l, &[("a", 100)]);
+    l.act("b", cash_out(0, &[]), MONDAY + 911).unwrap();
+    l.act("b", books(1, &[]), MONDAY + 1900).unwrap();
+    has(&mut l, &[("a", 100), ("b", 100)]);
+}
+
+#[test]
+fn impossible_books_are_ignored() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    seated(&mut l, &["a", "b"]);
+    // Plus que ce qu'il a, des Sparks sortis de nulle part, un inconnu.
+    let wrong: [&[(&str, i64)]; 3] = [
+        &[("a", 61), ("b", -61)],
+        &[("a", 10), ("b", -5)],
+        &[("a", 10), ("z", -10)],
+    ];
+    for (n, list) in wrong.into_iter().enumerate() {
+        for id in ["a", "b"] {
+            l.act(id, books(n as u32 + 1, list), MONDAY).unwrap();
+        }
+    }
+    assert_eq!(l.act("a", bring(0, 60), MONDAY), Err(Refusal::BadRequest));
+    assert_eq!(l.act("a", bring(41, 60), MONDAY), Err(Refusal::NotEnough));
+    assert_eq!(l.act("a", bring(10, 70), MONDAY), Err(Refusal::PotClosed));
+    let stake = l.act("a", books(4, &[]), MONDAY).unwrap().stake;
+    assert_eq!(stake.map(|s| s.pot), Some(60));
+}
+
+#[test]
+fn a_player_who_vanishes_gets_the_rest_back() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    seated(&mut l, &["a", "b", "c"]);
+    let one = [("a", 30), ("b", -30)];
+    for id in ["a", "b", "c"] {
+        l.act(id, books(1, &one), MONDAY).unwrap();
+    }
+    // « b » ne répond plus : les autres continuent, puis il est remboursé.
+    let two = [("a", 20), ("b", -30), ("c", 10)];
+    for m in 1..=15 {
+        for id in ["a", "c"] {
+            l.act(id, books(2, &two), MONDAY + m * 60).unwrap();
+        }
+    }
+    has(&mut l, &[("b", 70)]);
+    l.act("a", cash_out(2, &two), MONDAY + 960).unwrap();
+    l.act("c", cash_out(2, &two), MONDAY + 960).unwrap();
+    has(&mut l, &[("a", 120), ("b", 70), ("c", 110)]);
+}
+
+#[test]
+fn erasing_an_account_keeps_the_cash_table_fair() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    seated(&mut l, &["a", "b", "c"]);
+    let one = [("a", 30), ("b", -30)];
+    for id in ["a", "b", "c"] {
+        l.act(id, books(1, &one), MONDAY).unwrap();
+    }
+    l.act("b", Action::Erase, MONDAY + 5).unwrap();
+    let two = [("a", 35), ("b", -40), ("c", 5)];
+    l.act("a", books(2, &two), MONDAY + 6).unwrap();
+    l.act("c", cash_out(2, &two), MONDAY + 7).unwrap();
+    l.act("a", cash_out(2, &two), MONDAY + 8).unwrap();
+    has(&mut l, &[("a", 135), ("c", 105)]);
+}
+
 #[test]
 fn a_new_account_stakes_what_it_wants() {
     let dir = Dir::new();
@@ -886,4 +1236,104 @@ fn erasing_an_account_leaves_the_pot_to_the_others() {
     let mut l = dir.ledger();
     l.act("a", Action::Erase, MONDAY + 120).unwrap();
     assert_eq!(balance(&mut l, "c"), 50);
+}
+
+fn feedback(text: &str) -> Action {
+    Action::Feedback {
+        topic: Topic::Idea,
+        text: text.into(),
+        version: "0.30.0".into(),
+    }
+}
+
+#[test]
+fn a_feedback_pays_once_when_accepted_and_again_when_done() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", MONDAY);
+    let state = l
+        .act("a", feedback(" Un thème violet, vite ! "), MONDAY)
+        .unwrap();
+    let mine = &state.feedbacks.unwrap()[0];
+    assert_eq!((mine.n, mine.status, state.balance), (1, Status::New, 0));
+    assert_eq!(mine.excerpt, "Un thème violet, vite !");
+    let mut judge = |status| {
+        l.judge(1, status, MONDAY + 60).unwrap();
+        l.act("a", Action::Open, MONDAY).unwrap().balance
+    };
+    assert_eq!(judge(Status::Ignored), 0);
+    assert_eq!(judge(Status::Accepted), 50);
+    // Un aller-retour ne reprend rien et ne paie pas deux fois.
+    assert_eq!(judge(Status::Ignored), 50);
+    assert_eq!(judge(Status::Accepted), 50);
+    assert_eq!(judge(Status::Done), 150);
+    let again = l.judge(1, Status::Done, MONDAY);
+    assert_eq!(again.unwrap_err(), Refusal::BadRequest);
+    assert!(l.judge(1, Status::New, MONDAY).is_err());
+    assert!(l.judge(2, Status::Done, MONDAY).is_err());
+    // Traité sans passer par « retenu » : les deux gains d'un coup.
+    l.act("a", feedback("Le son grésille"), MONDAY).unwrap();
+    l.judge(2, Status::Done, MONDAY + 90).unwrap();
+    drop(l);
+    let mut l = dir.ledger();
+    let state = open(&mut l, "a", MONDAY);
+    assert_eq!(state.balance, 300);
+    let mine = state.feedbacks.unwrap();
+    assert_eq!(mine[0].gains, [(MONDAY + 90, 150)]);
+    assert_eq!(mine[1].gains, [(MONDAY + 60, 50), (MONDAY + 60, 100)]);
+    let done = l.feedbacks(Status::Done);
+    assert_eq!((done.list.len(), done.counts[&Status::Done]), (2, 2));
+}
+
+#[test]
+fn feedbacks_are_limited_and_never_counted_twice() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    let refused = l.act("a", feedback("Sans compte Sparks"), MONDAY);
+    assert_eq!(refused, Err(Refusal::NotOpened));
+    open(&mut l, "a", MONDAY);
+    let long = "é".repeat(FEEDBACK_MAX + 1);
+    for bad in ["", "   court   ", "avec un \u{7} caractère", &long] {
+        assert_eq!(l.act("a", feedback(bad), MONDAY), Err(Refusal::BadRequest));
+    }
+    for i in 0..5 {
+        l.act("a", feedback(&format!("Mon idée n° {i}")), MONDAY)
+            .unwrap();
+    }
+    // Le même, renvoyé faute de réponse.
+    let state = l.act("a", feedback("Mon idée n° 0"), MONDAY).unwrap();
+    assert_eq!(state.feedbacks.unwrap().len(), 5);
+    let more = l.act("a", feedback("Une de trop"), MONDAY);
+    assert_eq!(more, Err(Refusal::FeedbackEnough));
+    l.act("a", feedback("Une de trop"), MONDAY + DAY).unwrap();
+}
+
+#[test]
+fn erasing_an_account_erases_its_feedbacks() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", MONDAY);
+    open(&mut l, "b", MONDAY);
+    l.act("b", feedback("Une idée de b"), MONDAY).unwrap();
+    l.act("a", feedback("Mon secret à moi"), MONDAY).unwrap();
+    l.judge(2, Status::Accepted, MONDAY).unwrap();
+    l.act("a", Action::Erase, MONDAY).unwrap();
+    assert!(l.judge(2, Status::Done, MONDAY).is_err());
+    // Le numéro effacé ne resservira pas.
+    let state = l.act("b", feedback("Une autre idée"), MONDAY).unwrap();
+    assert_eq!(state.feedbacks.unwrap()[0].n, 3);
+    drop(l);
+    let journal = std::fs::read_to_string(dir.journal()).unwrap();
+    assert!(!journal.contains("secret"), "{journal}");
+    assert!(!journal.contains("\"a\""), "{journal}");
+}
+
+#[test]
+fn the_longest_feedback_fits_in_a_request() {
+    let tim = Person::new();
+    for text in ["🔥", "\"", "\n"] {
+        let text = format!("a{}z", text.repeat(FEEDBACK_MAX - 2));
+        let sent = serde_json::to_vec(&tim.sign(MONDAY, feedback(&text))).unwrap();
+        assert!(sent.len() < 16 * 1024, "{}", sent.len());
+    }
 }

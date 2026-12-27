@@ -65,6 +65,8 @@ pub enum Sound {
     /// Un modérateur me rend muet, ou me rend la parole.
     MicBlocked,
     MicFreed,
+    /// Quelqu'un va me chuchoter : juste avant sa voix.
+    Whisper,
     /// Quelqu'un me poke : volontairement insistant.
     Poke,
     /// Appel direct entrant (répété tant que ça sonne).
@@ -115,6 +117,12 @@ impl Sound {
         matches!(self, Join | Leave | Online | Offline | Friend | FriendGone)
     }
 
+    /// La voix sait-elle le dire ? Une phrase ferait attendre qui me chuchote :
+    /// là, c'est un son ou rien.
+    pub fn is_spoken(self) -> bool {
+        self != Sound::Whisper
+    }
+
     /// Temps minimal avant de rejouer ce son. Quand un serveur redémarre, tout
     /// le monde y revient d'un coup : un seul son pour la rafale.
     pub fn pause(self) -> Duration {
@@ -125,7 +133,7 @@ impl Sound {
         })
     }
 
-    pub const ALL: [Sound; 36] = [
+    pub const ALL: [Sound; 37] = [
         Sound::Connected,
         Sound::Disconnected,
         Sound::Join,
@@ -152,6 +160,7 @@ impl Sound {
         Sound::Kicked,
         Sound::MicBlocked,
         Sound::MicFreed,
+        Sound::Whisper,
         Sound::Poke,
         Sound::Ring,
         Sound::CallEnd,
@@ -314,6 +323,11 @@ impl Sound {
                 Layer(Bell, 587.33, 587.33, 240, 200, 0.7),
                 Layer(Bell, 440.0, 440.0, 460, 440, 0.8),
             ],
+            // « Psst » : un souffle bref, puis une note. Court, car la voix l'attend.
+            Sound::Whisper => &[
+                Layer(Air, 4200.0, 2400.0, 0, 110, 1.2),
+                Layer(Bell, 1396.9, 1396.9, 80, 140, 0.8),
+            ],
             // Trois coups francs à la porte, puis un appel : on ne peut pas le rater.
             Sound::Poke => &[
                 Layer(Wood, 311.13, 280.0, 0, 90, 1.5),
@@ -367,7 +381,8 @@ impl Sound {
     }
 
     /// Place de la phrase que dit la voix à la place du son, quand on l'a
-    /// choisie (même ordre que `PHRASES` dans `tools/gen-voix.py`).
+    /// choisie (même ordre que `PHRASES` dans `tools/gen-voix.py`). Ce qui ne se
+    /// dit pas ([`Sound::is_spoken`]) vient après.
     pub fn phrase(self) -> usize {
         match self {
             Sound::Connected => 0,
@@ -406,6 +421,7 @@ impl Sound {
             Sound::Ring => 33,
             Sound::Live => 34,
             Sound::Error => 35,
+            Sound::Whisper => 36,
         }
     }
 
@@ -438,6 +454,7 @@ impl Sound {
             Sound::Kicked => "kicked",
             Sound::MicBlocked => "micblocked",
             Sound::MicFreed => "micfreed",
+            Sound::Whisper => "whisper",
             Sound::Poke => "poke",
             Sound::Ring => "ring",
             Sound::CallEnd => "callend",
@@ -453,52 +470,63 @@ impl Sound {
 
     /// Calcule les échantillons (mono, 48 kHz).
     pub fn render(self) -> Arc<[f32]> {
-        let rate = SAMPLE_RATE as f32;
-        let layers = self.layers();
-        let total_ms = layers.iter().map(|l| l.3 + l.4).max().unwrap_or(0) + 60;
-        let mut out = vec![0f32; (total_ms as f32 / 1000.0 * rate) as usize];
-        for &Layer(timbre, from, to, start_ms, dur_ms, gain) in layers {
-            let start = (start_ms as f32 / 1000.0 * rate) as usize;
-            let len = (dur_ms as f32 / 1000.0 * rate) as usize;
-            let (partials, attack_ms, fall) = timbre.shape();
-            let attack = attack_ms / 1000.0 * rate;
-            let (mut phase, mut seed, mut low, mut band) = (0f32, 0x2545_f491u32, 0f32, 0f32);
-            for i in 0..len.min(out.len() - start) {
-                let t = i as f32 / len as f32;
-                let freq = from * (to / from).powf(t);
-                // L'extinction finit exactement à zéro : pas de clic au bout.
-                let end = ((1.0 - t) / 0.2).min(1.0);
-                let env = (i as f32 / attack).min(1.0) * (-t * fall).exp() * end;
-                let s = if timbre == Timbre::Air {
-                    seed ^= seed << 13;
-                    seed ^= seed >> 17;
-                    seed ^= seed << 5;
-                    let noise = seed as f32 / u32::MAX as f32 * 2.0 - 1.0;
-                    // Filtre passe-bande dont le centre suit `freq`.
-                    let f = 2.0 * (std::f32::consts::PI * freq / rate).sin();
-                    low += f * band;
-                    band += f * (noise - low - 0.35 * band);
-                    // Un souffle enfle puis retombe.
-                    band * 1.5 * (std::f32::consts::PI * t).sin()
-                } else {
-                    phase += freq / rate;
-                    let turn = std::f32::consts::TAU * phase;
-                    // Les harmoniques hautes d'une cloche ou du bois meurent d'abord.
-                    let tone = |&(ratio, amp): &(f32, f32)| {
-                        amp * (turn * ratio).sin() * (-t * fall * (ratio - 1.0) * 0.4).exp()
-                    };
-                    partials.iter().map(tone).sum()
-                };
-                out[start + i] += s * env * gain * 0.1;
-            }
-        }
-        out.into()
+        compose(self.layers()).into()
     }
 }
 
+/// Mélange des matières : les notifications, et les bruitages des jeux
+/// (`styles.rs`). `renderSound` fait de même dans le client web.
+pub(crate) fn compose(layers: &[Layer]) -> Vec<f32> {
+    let rate = SAMPLE_RATE as f32;
+    let total_ms = layers.iter().map(|l| l.3 + l.4).max().unwrap_or(0) + 60;
+    let mut out = vec![0f32; (total_ms as f32 / 1000.0 * rate) as usize];
+    for &Layer(timbre, from, to, start_ms, dur_ms, gain) in layers {
+        let start = (start_ms as f32 / 1000.0 * rate) as usize;
+        let len = (dur_ms as f32 / 1000.0 * rate) as usize;
+        let (partials, attack_ms, fall) = timbre.shape();
+        let attack = attack_ms / 1000.0 * rate;
+        let (mut phase, mut seed, mut low, mut band) = (0f32, 0x2545_f491u32, 0f32, 0f32);
+        // Le papier gratte : sa force change tous les trois millièmes de seconde.
+        let (grain, mut rough) = ((rate * 0.003) as usize, 1f32);
+        for i in 0..len.min(out.len() - start) {
+            let t = i as f32 / len as f32;
+            let freq = from * (to / from).powf(t);
+            // L'extinction finit exactement à zéro : pas de clic au bout.
+            let end = ((1.0 - t) / 0.2).min(1.0);
+            let env = (i as f32 / attack).min(1.0) * (-t * fall).exp() * end;
+            let s = if matches!(timbre, Timbre::Air | Timbre::Paper) {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                let noise = seed as f32 / u32::MAX as f32 * 2.0 - 1.0;
+                // Filtre passe-bande dont le centre suit `freq`.
+                let f = 2.0 * (std::f32::consts::PI * freq / rate).sin();
+                low += f * band;
+                band += f * (noise - low - 0.35 * band);
+                // Un souffle enfle puis retombe.
+                if timbre == Timbre::Paper && i % grain == 0 {
+                    rough = 0.25 + 0.75 * (noise * 0.5 + 0.5);
+                }
+                band * 1.5 * rough * (std::f32::consts::PI * t).sin()
+            } else {
+                phase += freq / rate;
+                let turn = std::f32::consts::TAU * phase;
+                // Les harmoniques hautes d'une cloche ou du bois meurent d'abord.
+                let tone = |&(ratio, amp): &(f32, f32)| {
+                    amp * (turn * ratio).sin() * (-t * fall * (ratio - 1.0) * 0.4).exp()
+                };
+                partials.iter().map(tone).sum()
+            };
+            out[start + i] += s * env * gain * 0.1;
+        }
+    }
+    out
+}
+
 /// Matière d'un son.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Timbre {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Timbre {
     /// Rond et doux.
     Soft,
     /// Cloche : partiels inharmoniques, longue résonance.
@@ -511,6 +539,14 @@ enum Timbre {
     Buzz,
     /// Souffle, sans note.
     Air,
+    /// Jeton d'argile : un claquement sec, sans note claire.
+    Clay,
+    /// Corde pincée, grave et boisée.
+    Pluck,
+    /// Cuivre en sourdine, qui s'ouvre avant de tenir.
+    Brass,
+    /// Papier ou crayon : un souffle qui gratte.
+    Paper,
 }
 
 impl Timbre {
@@ -533,12 +569,29 @@ impl Timbre {
                 1.2,
             ),
             Timbre::Air => (&[], 5.0, 0.5),
+            Timbre::Clay => (
+                &[(1.0, 0.8), (1.47, 0.6), (2.09, 0.5), (2.9, 0.25)],
+                0.4,
+                7.0,
+            ),
+            Timbre::Pluck => (
+                &[(1.0, 1.0), (2.0, 0.5), (3.0, 0.3), (4.0, 0.2), (5.0, 0.12)],
+                1.5,
+                3.5,
+            ),
+            Timbre::Brass => (
+                &[(1.0, 0.7), (2.0, 0.5), (3.0, 0.4), (4.0, 0.22), (5.0, 0.12)],
+                28.0,
+                0.7,
+            ),
+            Timbre::Paper => (&[], 2.0, 0.8),
         }
     }
 }
 
 /// Matière, fréquence de départ et d'arrivée (Hz), début et durée (ms), force.
-struct Layer(Timbre, f32, f32, u32, u32, f32);
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub(crate) struct Layer(pub Timbre, pub f32, pub f32, pub u32, pub u32, pub f32);
 
 /// Bibliothèque des sons, calculée une seule fois.
 pub struct SoundBank {

@@ -7,7 +7,6 @@ use super::i18n::tr;
 use super::icons;
 use super::player;
 use super::theme::{self, bold, pal};
-use super::twitch::{self, TWITCH, is_twitch};
 use super::viewer::Zoom;
 use super::{App, tinted};
 use eframe::egui::{self, Color32, RichText};
@@ -76,7 +75,7 @@ pub(super) fn is_camera(tile: ClientId) -> bool {
 
 /// À qui est cette tuile.
 pub fn owner(tile: ClientId) -> ClientId {
-    tile & !(CAMERA | TWITCH)
+    tile & !CAMERA
 }
 
 /// Place d'une webcam à côté de l'écran, tant qu'on ne l'a pas changée.
@@ -142,7 +141,6 @@ pub struct Stage {
 /// Fenêtre à part des partages : une vraie fenêtre du système, qui va sur
 /// n'importe quel écran.
 struct Opened {
-    title: String,
     /// Sa description ne change plus ensuite, sauf le titre : la répéter
     /// remettrait la fenêtre à sa place de départ.
     builder: egui::ViewportBuilder,
@@ -203,11 +201,6 @@ impl Default for Stage {
 }
 
 impl Stage {
-    /// Titre de la fenêtre à part, si les partages y sont.
-    pub fn window_title(&self) -> Option<&str> {
-        self.window.as_ref().map(|w| w.title.as_str())
-    }
-
     /// Les partages sont montrés en grand, plus dans la bulle.
     pub fn restore(&mut self) {
         self.minimized = false;
@@ -387,6 +380,7 @@ impl App {
             audio: true,
             all_sound: true,
             max_height: self.settings.share_height,
+            stretch: self.settings.share_stretched,
             fps: self.settings.share_fps,
             quality: 70,
             camera,
@@ -624,6 +618,16 @@ impl App {
                     (s.share_height, s.share_fps) = quality;
                     s.save();
                 }
+                if !alone
+                    && form::toggle(
+                        ui,
+                        &mut s.share_stretched,
+                        tr("Étirer l'image"),
+                        tr("Un jeu en 4/3 remplit l'image, sans bandes noires"),
+                    )
+                {
+                    s.save();
+                }
             });
             form::ending(ui, |ui| {
                 let label = if picker.change {
@@ -691,6 +695,7 @@ impl App {
                 audio,
                 all_sound,
                 max_height: self.settings.share_height,
+                stretch: self.settings.share_stretched,
                 fps: self.settings.share_fps,
                 quality: 70,
                 camera,
@@ -722,10 +727,6 @@ impl App {
             self.stage.hidden_cameras.insert(owner(id));
             return;
         }
-        if is_twitch(id) {
-            self.unwatch_twitch(owner(id));
-            return;
-        }
         self.stage.hidden_cameras.remove(&id);
         self.textures.remove(&(id | CAMERA));
         if let Some(v) = &mut self.view {
@@ -748,8 +749,6 @@ impl App {
         let name = name.unwrap_or_default();
         if is_camera(id) {
             tf!("{}, webcam", name)
-        } else if is_twitch(id) {
-            tf!("{} sur Twitch", name)
         } else {
             name
         }
@@ -757,7 +756,8 @@ impl App {
 
     /// Met à jour la texture d'un partage si une nouvelle image est arrivée.
     fn refresh_texture(&mut self, ctx: &egui::Context, id: ClientId) {
-        if is_twitch(id) {
+        // Personne ne voit une fenêtre réduite : l'image suivante attendra.
+        if ctx.input(|i| i.viewport().minimized == Some(true)) {
             return;
         }
         let Some(session) = &self.session else { return };
@@ -817,7 +817,6 @@ impl App {
         if self.view.is_none() {
             self.close_stage_window();
         }
-        let twitch = self.twitch_tiles();
         let Some(v) = &self.view else { return };
         // L'ordre suit ce qu'on regarde : les nouveaux partages à la fin.
         let mut watched: Vec<ClientId> = v.watching.iter().copied().collect();
@@ -826,13 +825,10 @@ impl App {
         let cameras = self.cameras_apart(&watched);
         let hidden = &self.stage.hidden_cameras;
         self.stage.order.retain(|id| {
-            if is_twitch(*id) {
-                return twitch.contains(id);
-            }
             let shown = !is_camera(*id) || cameras.contains(id) && !hidden.contains(&owner(*id));
             watched.contains(&owner(*id)) && shown
         });
-        for id in watched.into_iter().chain(twitch) {
+        for id in watched {
             if !self.stage.order.contains(&id) {
                 self.stage.order.push(id);
             }
@@ -1340,7 +1336,6 @@ impl App {
     /// Les partages regardés, dans leur propre fenêtre du système.
     fn ui_stage_window(&mut self, ctx: &egui::Context) {
         let title = match (self.shares().as_slice(), &self.view) {
-            ([id], Some(_)) if is_twitch(*id) => self.tile_name(*id),
             ([id], Some(v)) => tf!("Partage de {}", v.nick(*id)),
             (all, _) => tf!("{} partages d'écran", all.len()),
         };
@@ -1359,16 +1354,11 @@ impl App {
                 let scale = ctx.pixels_per_point();
                 builder = builder.with_position([p.at[0] as f32 / scale, p.at[1] as f32 / scale]);
             }
-            self.stage.window = Some(Opened {
-                title: String::new(),
-                builder,
-                place,
-            });
+            self.stage.window = Some(Opened { builder, place });
         }
         let Some(opened) = &mut self.stage.window else {
             return;
         };
-        opened.title.clone_from(&title);
         let builder = opened.builder.clone().with_title(&title);
         let place = opened.place.take();
         ctx.show_viewport_immediate(stage_viewport(), builder, |ctx, _| {
@@ -1807,8 +1797,7 @@ impl App {
         let watching = self
             .view
             .as_ref()
-            .is_some_and(|v| v.watching.contains(&owner(id)))
-            || is_twitch(id) && self.twitch_tiles().contains(&id);
+            .is_some_and(|v| v.watching.contains(&owner(id)));
         let leave = |app: &mut Self| {
             app.stage.fullscreen = None;
             // Ouvert depuis toutes les images en plein écran, on y revient.
@@ -1837,10 +1826,10 @@ impl App {
             .show(ctx, |ui| {
                 let rect = ui.max_rect();
                 act = self.stage_tile(ui, rect, id, &name, false, 0.0);
-                if self.settings.stage_glow && !is_twitch(id) {
+                if self.settings.stage_glow {
                     glow(ui.painter(), rect);
                 }
-                if pointer_awake(ui) && !is_twitch(id) {
+                if pointer_awake(ui) {
                     self.ui_remote_over(ui, rect, rect.top() + 8.0);
                 }
             });
@@ -1883,7 +1872,7 @@ impl App {
                     let side = layout == Layout::Focus && i > 0;
                     acts.push((*id, self.stage_tile(ui, rect, *id, &name, side, 4.0)));
                 }
-                if self.settings.stage_glow && !shown.iter().any(|id| is_twitch(*id)) {
+                if self.settings.stage_glow {
                     glow(ui.painter(), area);
                 }
                 if pointer_awake(ui) {
@@ -1923,7 +1912,7 @@ impl App {
     fn ui_floating_camera(&mut self, ctx: &egui::Context, id: ClientId) {
         let tile = id | CAMERA;
         let hidden = self.stage.hidden_cameras.contains(&owner(id));
-        if is_camera(id) || is_twitch(id) || hidden || self.cameras_apart(&[id]).is_empty() {
+        if is_camera(id) || hidden || self.cameras_apart(&[id]).is_empty() {
             return;
         }
         self.refresh_texture(ctx, tile);
@@ -1959,87 +1948,6 @@ impl App {
         }
     }
 
-    /// La tuile d'un stream Twitch : une barre, et le lecteur dessous, que rien
-    /// ne recouvre.
-    fn twitch_tile(
-        &mut self,
-        ui: &mut egui::Ui,
-        rect: egui::Rect,
-        id: ClientId,
-        name: &str,
-        side: bool,
-    ) -> TileAct {
-        let several = self.stage.order.len() > 1;
-        let full = self.stage.fullscreen == Some(id);
-        let mut act = TileAct::None;
-        let painter = ui.painter().clone();
-        let dark = Color32::from_rgb(24, 24, 27);
-        painter.rect_filled(rect, if full { 0.0 } else { 8.0 }, dark);
-        let bar = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 30.0));
-        let sense = if several && !full {
-            egui::Sense::click_and_drag()
-        } else {
-            egui::Sense::click()
-        };
-        let r = ui.interact(bar, ui.id().with(("stage-tile", id)), sense);
-        if several && !full {
-            r.dnd_set_drag_payload(DragTile(id));
-        }
-        if let Some(d) = r.dnd_release_payload::<DragTile>()
-            && d.0 != id
-        {
-            act = TileAct::Dropped(d.0);
-        }
-        let mut row = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(bar.shrink2(egui::vec2(8.0, 3.0)))
-                .layout(egui::Layout::left_to_right(egui::Align::Center)),
-        );
-        row.set_clip_rect(bar.intersect(ui.clip_rect()));
-        row.visuals_mut().override_text_color = Some(Color32::WHITE);
-        let tint = theme::mix(twitch::PURPLE, Color32::WHITE, 0.3);
-        row.label(icons::text_sized(icons::LIVE, "", 14.0, Some(tint)));
-        let layout = egui::Layout::right_to_left(egui::Align::Center);
-        row.with_layout(layout, |ui| {
-            let mut tool = |icon: &str, tip: &str, does: TileAct| {
-                let text = icons::text_sized(icon, "", 14.0, Some(Color32::WHITE));
-                let b = egui::Button::new(text).small();
-                let b = tinted(ui, true, Color32::TRANSPARENT, b);
-                if b.on_hover_text(tip).clicked() {
-                    act = does;
-                }
-            };
-            tool(
-                icons::CLOSE,
-                tr("Ne plus regarder ce stream"),
-                TileAct::Close,
-            );
-            let (icon, tip) = if full {
-                (icons::FULLSCREEN_EXIT, tr("Quitter le plein écran (Échap)"))
-            } else {
-                (icons::FULLSCREEN, tr("Plein écran"))
-            };
-            tool(icon, tip, TileAct::Fullscreen);
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
-            });
-        });
-        let place = rect
-            .with_min_y(bar.bottom())
-            .shrink(if full { 0.0 } else { 3.0 });
-        self.ui_twitch_player(ui, place, owner(id));
-        if matches!(act, TileAct::None) {
-            if r.double_clicked() && several && !full {
-                act = TileAct::Solo;
-            } else if r.clicked() && side {
-                act = TileAct::Front;
-            } else if r.clicked() && several {
-                act = TileAct::Choose;
-            }
-        }
-        act
-    }
-
     /// Une tuile : l'image du partage, son nom et ses commandes au survol.
     fn stage_tile(
         &mut self,
@@ -2050,9 +1958,6 @@ impl App {
         side: bool,
         round: f32,
     ) -> TileAct {
-        if is_twitch(id) {
-            return self.twitch_tile(ui, rect, id, name, side);
-        }
         let p = pal();
         let mut act = TileAct::None;
         let several = self.stage.order.len() > 1 && self.stage.fullscreen.is_none();
@@ -2170,12 +2075,12 @@ impl App {
             .and_then(|m| m.get(&id).copied())
             .unwrap_or(1.0);
 
-        let audience: Vec<String> = self
+        let audience = self
             .view
             .as_ref()
             .filter(|_| !is_camera(id))
-            .and_then(|v| v.audience(id))
-            .map_or(Vec::new(), |a| a.into_iter().map(String::from).collect());
+            .and_then(|v| v.public(id))
+            .map_or(0, |a| a.len());
 
         let mut new_volume = None;
         // Le nom en haut à gauche, qui regarde en haut à droite.
@@ -2223,12 +2128,15 @@ impl App {
             name,
             rect.width() - if small_tile { 48.0 } else { 150.0 },
         );
-        if !audience.is_empty() && !small_tile {
+        if let Some(v) = self.view.as_ref().filter(|_| audience > 0 && !small_tile) {
             let gray = Color32::from_gray(220);
-            let count = audience.len().to_string();
-            let at = plate(true, icons::EYE, gray, &count, 80.0);
-            ui.interact(at, r.id.with("public"), egui::Sense::hover())
-                .on_hover_text(tf!("Regardé par : {}", audience.join(", ")));
+            let at = plate(true, icons::EYE, gray, &audience.to_string(), 80.0);
+            let eye = ui
+                .interact(at, r.id.with("public"), egui::Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if !super::audience::popup(ui, at, eye.clicked(), v, id, "scene") {
+                super::audience::hover(eye, v, id);
+            }
         }
         // En bas à gauche : le clip demandé.
         if let Some(note) = self.clip_note(id).filter(|_| rect.width() >= 220.0) {

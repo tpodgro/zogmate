@@ -102,6 +102,9 @@ struct GlutinWindowContext {
 
     /// Zogmate: textures of frames that could not be painted, for the next one that can.
     pending_textures: egui::TexturesDelta,
+
+    /// Zogmate: frames the graphics card has not finished yet.
+    under_way: UnderWay,
 }
 
 struct Viewport {
@@ -642,6 +645,7 @@ impl GlowWinitRunning<'_> {
             current_gl_context,
             not_current_gl_context,
             pending_textures,
+            under_way,
             ..
         } = &mut *glutin;
 
@@ -658,7 +662,13 @@ impl GlowWinitRunning<'_> {
 
         egui_winit.handle_platform_output(&window, platform_output);
 
-        let clipped_primitives = integration.egui_ctx.tessellate(shapes, pixels_per_point);
+        // Zogmate: nobody sees a minimized window, and nothing slows it down either.
+        let hidden = window.is_minimized() == Some(true) && viewport.actions_requested.is_empty();
+        let clipped_primitives = if hidden {
+            Vec::new()
+        } else {
+            integration.egui_ctx.tessellate(shapes, pixels_per_point)
+        };
 
         // We may need to switch contexts again, because of immediate viewports:
         frame_timer.pause();
@@ -667,7 +677,11 @@ impl GlowWinitRunning<'_> {
 
         let screen_size_in_pixels: [u32; 2] = window.inner_size().into();
 
-        if ready.is_ok() {
+        if hidden {
+            if ready.is_ok() {
+                update_textures(&mut painter, &std::mem::take(pending_textures));
+            }
+        } else if ready.is_ok() {
             if !clear_before_update {
                 painter.clear(screen_size_in_pixels, clear_color);
             }
@@ -720,7 +734,14 @@ impl GlowWinitRunning<'_> {
             frame_timer.pause();
             profiling::scope!("swap_buffers");
             // Zogmate: a frame that could not be shown is no reason to quit.
-            let shown = ready.and_then(|context| gl_surface.swap_buffers(context));
+            let shown = ready.and_then(|context| {
+                if hidden {
+                    return Ok(());
+                }
+                gl_surface.swap_buffers(context)?;
+                under_way.wait(painter.gl());
+                Ok(())
+            });
             frame_timer.resume();
             note_frame(
                 &integration.egui_ctx,
@@ -957,6 +978,64 @@ fn keep_textures(pending: &mut egui::TexturesDelta, newer: egui::TexturesDelta) 
     pending.append(newer);
 }
 
+/// Zogmate: gives textures to the graphics card without painting, and waits until it has them.
+#[expect(unsafe_code)]
+fn update_textures(painter: &mut egui_glow::Painter, textures: &egui::TexturesDelta) {
+    use glow::HasContext as _;
+
+    if textures.is_empty() {
+        return;
+    }
+    for (id, delta) in &textures.set {
+        painter.set_texture(*id, delta);
+    }
+    for id in &textures.free {
+        painter.free_texture(*id);
+    }
+    // SAFETY: the caller made the context current.
+    unsafe { painter.gl().finish() };
+}
+
+/// Zogmate: frames sent to the graphics card and not finished yet.
+///
+/// Each one holds a copy of the textures it changed, 8 MB for a shared screen. When nothing makes
+/// `swap_buffers` wait (a covered window, vsync turned off in the driver's settings), a driver may
+/// queue them faster than the card, busy with a game, gets through them.
+#[derive(Default)]
+struct UnderWay(std::collections::VecDeque<glow::Fence>);
+
+impl UnderWay {
+    /// Frames allowed to wait, for all windows.
+    const MOST: usize = 4;
+    /// A card that is stuck does not stop the application, it only slows it down.
+    const PATIENCE: i32 = 250_000_000;
+
+    /// Call after each frame: waits for the oldest one if there are too many.
+    #[expect(unsafe_code)]
+    fn wait(&mut self, gl: &glow::Context) {
+        use glow::HasContext as _;
+
+        let version = gl.version();
+        let from = if version.is_embedded { (3, 0) } else { (3, 2) };
+        if (version.major, version.minor) < from {
+            return;
+        }
+        // SAFETY: the caller made the context current, and it has fences.
+        unsafe {
+            if let Ok(fence) = gl.fence_sync(glow::SYNC_GPU_COMMANDS_COMPLETE, 0) {
+                self.0.push_back(fence);
+            }
+            while self.0.len() > Self::MOST {
+                let Some(oldest) = self.0.pop_front() else {
+                    break;
+                };
+                gl.client_wait_sync(oldest, glow::SYNC_FLUSH_COMMANDS_BIT, Self::PATIENCE);
+                gl.delete_sync(oldest);
+            }
+        }
+    }
+}
+
 impl GlutinWindowContext {
     #[expect(unsafe_code)]
     unsafe fn new(
@@ -1131,6 +1210,7 @@ impl GlutinWindowContext {
             window_from_viewport,
             focused_viewport: Some(ViewportId::ROOT),
             pending_textures: Default::default(),
+            under_way: Default::default(),
         };
 
         slf.initialize_window(ViewportId::ROOT, event_loop)?;
@@ -1533,8 +1613,6 @@ fn render_immediate_viewport(
 
     // ---------------------------------------------------
 
-    let clipped_primitives = egui_ctx.tessellate(shapes, pixels_per_point);
-
     let mut glutin = glutin.borrow_mut();
 
     let GlutinWindowContext {
@@ -1542,6 +1620,7 @@ fn render_immediate_viewport(
         not_current_gl_context,
         viewports,
         pending_textures,
+        under_way,
         ..
     } = &mut *glutin;
 
@@ -1563,6 +1642,14 @@ fn render_immediate_viewport(
 
     let screen_size_in_pixels: [u32; 2] = window.inner_size().into();
 
+    // Zogmate: see `run_ui_and_paint`.
+    let hidden = window.is_minimized() == Some(true);
+    let clipped_primitives = if hidden {
+        Vec::new()
+    } else {
+        egui_ctx.tessellate(shapes, pixels_per_point)
+    };
+
     let shown = change_gl_context(current_gl_context, not_current_gl_context, gl_surface).and_then(
         |current_gl_context| {
             if !gl_surface.is_current(current_gl_context) {
@@ -1571,6 +1658,11 @@ fn render_immediate_viewport(
                     viewport.ids.this,
                     viewport.builder.title
                 );
+            }
+
+            if hidden {
+                update_textures(&mut painter.borrow_mut(), &std::mem::take(pending_textures));
+                return Ok(());
             }
 
             egui_glow::painter::clear(
@@ -1587,7 +1679,9 @@ fn render_immediate_viewport(
             );
 
             profiling::scope!("swap_buffers");
-            gl_surface.swap_buffers(current_gl_context)
+            gl_surface.swap_buffers(current_gl_context)?;
+            under_way.wait(painter.borrow().gl());
+            Ok(())
         },
     );
     // An immediate viewport is painted along with its parent.

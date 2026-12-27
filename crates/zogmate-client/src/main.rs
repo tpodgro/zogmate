@@ -6,26 +6,44 @@
 mod i18n;
 #[path = "gui/account_ui.rs"]
 mod account_ui;
+#[path = "gui/alerts.rs"]
+mod alerts;
+#[path = "gui/alive.rs"]
+mod alive;
+#[path = "gui/audience.rs"]
+mod audience;
 #[path = "gui/blaze.rs"]
 mod blaze;
+#[path = "gui/bubbles.rs"]
+mod bubbles;
 #[path = "gui/calibrate.rs"]
 mod calibrate;
 #[path = "gui/calls.rs"]
 mod calls;
 #[path = "gui/cards.rs"]
 mod cards;
+#[path = "gui/cash.rs"]
+mod cash;
 #[path = "gui/chat.rs"]
 mod chat;
+#[path = "gui/cheers.rs"]
+mod cheers;
+#[path = "gui/chores.rs"]
+mod chores;
 #[path = "gui/clips.rs"]
 mod clips;
 #[path = "gui/copy.rs"]
 mod copy;
+#[path = "gui/cues.rs"]
+mod cues;
 #[path = "gui/decor.rs"]
 mod decor;
 #[path = "gui/emoji.rs"]
 mod emoji;
 #[path = "gui/extras.rs"]
 mod extras;
+#[path = "gui/feedback.rs"]
+mod feedback;
 #[path = "gui/flame.rs"]
 mod flame;
 #[path = "gui/follow.rs"]
@@ -36,6 +54,8 @@ mod form;
 mod games;
 #[path = "gui/gifs.rs"]
 mod gifs;
+#[path = "gui/hands.rs"]
+mod hands;
 #[path = "gui/history.rs"]
 mod history;
 #[path = "gui/home.rs"]
@@ -58,6 +78,8 @@ mod lobby;
 mod look;
 #[path = "gui/marks.rs"]
 mod marks;
+#[path = "gui/memory.rs"]
+mod memory;
 #[path = "gui/mentions.rs"]
 mod mentions;
 #[path = "gui/motion.rs"]
@@ -72,6 +94,8 @@ mod pictures;
 mod plain;
 #[path = "gui/player.rs"]
 mod player;
+#[path = "gui/poke_ui.rs"]
+mod poke_ui;
 #[path = "gui/poker.rs"]
 mod poker;
 #[path = "gui/portrait.rs"]
@@ -84,6 +108,8 @@ mod profile;
 mod ptt;
 #[path = "gui/raster.rs"]
 mod raster;
+#[path = "gui/refuge.rs"]
+mod refuge;
 #[path = "gui/remote.rs"]
 mod remote;
 #[path = "gui/report.rs"]
@@ -108,6 +134,8 @@ mod sparks;
 mod stage;
 #[path = "gui/stand.rs"]
 mod stand;
+#[path = "gui/startle.rs"]
+mod startle;
 #[path = "gui/style_bar.rs"]
 mod style_bar;
 #[path = "gui/thanks.rs"]
@@ -137,6 +165,7 @@ mod welcome;
 #[path = "gui/whole.rs"]
 mod whole;
 
+use alerts::{Alert, Go};
 use eframe::egui::{self, Color32, RichText};
 use form::Btn;
 use i18n::{te, tr};
@@ -193,6 +222,7 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     report::start_log();
+    twitch::forget_player();
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(WINDOW_TITLE)
@@ -345,6 +375,10 @@ struct ServerView {
     /// Canaux privés, si le serveur connaît le protocole 31 : ceux qui ne peuvent
     /// pas y entrer ne les voient pas.
     hidden: Option<HashSet<ChannelId>>,
+    /// Protection des canaux, si le serveur la connaît (protocole 32).
+    guards: Option<HashMap<ChannelId, u8>>,
+    /// Force d'entrée des rôles.
+    entry_powers: HashMap<zogmate_proto::RoleKey, u8>,
     /// Droits de chaque rôle (vide : serveur d'avant le protocole 16).
     role_rights: HashMap<zogmate_proto::RoleKey, zogmate_proto::rights::Rights>,
     /// Administrateurs, invités et droits propres à chaque canal.
@@ -406,14 +440,8 @@ impl ServerView {
     /// Pseudos de ceux qui regardent le partage de `sharer`, ou `None` si le
     /// serveur est trop ancien pour le dire.
     fn audience(&self, sharer: ClientId) -> Option<Vec<&str>> {
-        let known = self.viewers.get(&sharer)?;
-        let mut names: Vec<&str> = known
-            .iter()
-            .filter_map(|id| self.clients.get(id))
-            .map(|c| c.nickname.as_str())
-            .collect();
-        names.sort_by_key(|n| n.to_lowercase());
-        Some(names)
+        let all = self.public(sharer)?;
+        Some(all.into_iter().map(|c| c.nickname.as_str()).collect())
     }
 
     /// Messages pas encore lus, tous fils confondus.
@@ -595,6 +623,8 @@ enum Dialog {
         message: String,
         /// Voix qui lira le message chez lui (0 = aucune).
         voice: u8,
+        /// Ce que fera sa flamme.
+        chosen: poke_ui::Chosen,
     },
 }
 
@@ -608,8 +638,13 @@ enum Page {
 
 struct Toast {
     text: String,
-    /// Message à montrer quand on clique dessus.
-    go: Option<u64>,
+    /// Où elle mène quand on clique dessus.
+    go: Option<alerts::Go>,
+    /// L'évènement qu'elle annonce.
+    alert: Option<alerts::Key>,
+    swipe: bubbles::Swipe,
+    /// Depuis quand elle est montrée hors de la fenêtre.
+    out: Option<Instant>,
     /// Annonce du volume : la suivante la remplace.
     volume: bool,
     error: bool,
@@ -725,6 +760,7 @@ struct App {
     play: games::Play,
     lobby: lobby::Lobby,
     twitch: twitch::Twitch,
+    memory: memory::Memory,
     /// Appairage et synchronisation des appareils du compte.
     account: account_ui::AccountUi,
     updates: update_ui::UpdateUi,
@@ -813,6 +849,7 @@ impl App {
             settings.quiet_full,
             settings.presence_kept,
         );
+        controls.set_effects(settings.game_loudness());
         controls.set_sfx_device(settings.output_device.clone());
         controls.set_voice_volume(settings.voice_volume);
         calibrate::apply_treatment(&controls, &settings);
@@ -830,6 +867,7 @@ impl App {
             settings.ptt_key,
             cc.egui_ctx.clone(),
         );
+        alive::keep(cc);
         let auto_connect = invite.is_some();
         let form_server = invite
             .or_else(|| settings.servers.first().map(|b| b.address.clone()))
@@ -912,6 +950,7 @@ impl App {
             clips: Default::default(),
             play: Default::default(),
             twitch: Default::default(),
+            memory: Default::default(),
             account: Default::default(),
             updates: Default::default(),
             calibrate: None,
@@ -941,6 +980,9 @@ impl App {
         self.toasts.push(Toast {
             text,
             go: None,
+            alert: None,
+            swipe: Default::default(),
+            out: None,
             volume: false,
             error,
             gains: Vec::new(),
@@ -1077,6 +1119,8 @@ impl App {
     }
 
     fn disconnect(&mut self) {
+        // Ce qu'elles montraient était sur ce serveur.
+        self.toasts.retain(|t| t.go.is_none());
         self.stage.interrupted = None;
         self.stage.missed.clear();
         self.keys.attach(None);
@@ -1095,6 +1139,7 @@ impl App {
         }
         self.extras.preview = None;
         self.chat.viewer = None;
+        self.chat.big = None;
         self.video = None;
         self.textures.clear();
         self.transfers.clear();
@@ -1422,6 +1467,8 @@ impl App {
                 role_keys: HashMap::new(),
                 channel_rules: HashMap::new(),
                 hidden: None,
+                guards: None,
+                entry_powers: HashMap::new(),
                 afk: (0, None),
                 idle_kick: None,
                 asleep: HashSet::new(),
@@ -1451,6 +1498,8 @@ impl App {
             }
             let present: Vec<ClientInfo> = view.clients.values().cloned().collect();
             let before = self.view.replace(view);
+            // Chacun a un nouvel identifiant : les anciennes bulles ne mènent plus nulle part.
+            self.toasts.retain(|t| t.go.is_none());
             self.set_server_icon(icon);
             self.page = Page::Server;
             for c in &present {
@@ -1532,8 +1581,11 @@ impl App {
         let Some(v) = &mut self.view else { return };
         let mut toast: Option<(String, bool)> = None;
         let mut new_files: Vec<FileInfo> = Vec::new();
-        // On m'a tagué : ce qu'il faut afficher si le message est ailleurs.
-        let mut mention: Option<Option<(String, u64)>> = None;
+        // Ce qui arrive, à annoncer à l'écran ; ce qui n'est plus vrai.
+        let mut alerts: Vec<Alert> = Vec::new();
+        let mut stale: Option<alerts::Key> = None;
+        // On m'a tagué : la fenêtre se signale si on est ailleurs.
+        let mut mention = false;
         let mut seen: Option<ClientInfo> = None;
         let mut new_friend: Option<ClientInfo> = None;
         let mut answer: Option<ClientId> = None;
@@ -1552,8 +1604,11 @@ impl App {
         match msg {
             ServerMsg::Games(_)
             | ServerMsg::Table(_)
+            | ServerMsg::Poker(..)
             | ServerMsg::Inked { .. }
-            | ServerMsg::Said(_) => self.hear_game(msg),
+            | ServerMsg::Said(_)
+            | ServerMsg::Cheered { .. }
+            | ServerMsg::Steps(_) => self.hear_game(msg),
             ServerMsg::Welcome { .. } | ServerMsg::Pong { .. } => {}
             // Traités par `handle_chat`.
             ServerMsg::MessageEdited { .. }
@@ -1590,8 +1645,18 @@ impl App {
                 let before = v.muzzled.contains(&v.me);
                 v.muzzled = list.into_iter().collect();
                 match (before, v.muzzled.contains(&v.me)) {
-                    (false, true) => controls.play(Sound::MicBlocked),
-                    (true, false) => controls.play(Sound::MicFreed),
+                    (false, true) => {
+                        controls.play(Sound::MicBlocked);
+                        let text = tr("Un modérateur a bloqué ton micro.");
+                        alerts.push(Alert::new(Sound::MicBlocked, 0u64, text.into()));
+                        stale = Some((Sound::MicFreed, 0));
+                    }
+                    (true, false) => {
+                        controls.play(Sound::MicFreed);
+                        let text = tr("Un modérateur a débloqué ton micro.");
+                        alerts.push(Alert::new(Sound::MicFreed, 0u64, text.into()));
+                        stale = Some((Sound::MicBlocked, 0));
+                    }
                     _ => {}
                 }
             }
@@ -1633,18 +1698,20 @@ impl App {
                 let first = v.twitch.is_none();
                 v.twitch.get_or_insert_default();
                 let before = std::mem::replace(&mut v.twitch_live, list);
-                let started: Vec<String> = v
+                let started: Vec<(ClientId, String)> = v
                     .clients
                     .values()
                     .filter(|c| {
                         c.channel == v.my_channel() && c.id != v.me && v.on_twitch(&c.identity)
                     })
                     .filter(|c| !before.iter().any(|b| v.twitch_of(&c.identity) == Some(b)))
-                    .map(|c| c.nickname.clone())
+                    .map(|c| (c.id, c.nickname.clone()))
                     .collect();
                 if !first && !started.is_empty() {
                     controls.play(Sound::Live);
-                    for name in started {
+                    for (id, name) in started {
+                        let text = tf!("{} est en direct sur Twitch", name);
+                        alerts.push(Alert::new(Sound::Live, id, text).to(Go::Twitch(id)));
                         v.info(tf!("{} est en direct sur Twitch : clique sur « TWITCH » à côté de son nom pour regarder", name));
                     }
                 }
@@ -1696,6 +1763,8 @@ impl App {
             }
             ServerMsg::Afk { minutes, channel } => v.afk = (minutes, channel),
             ServerMsg::IdleKick(minutes) => v.idle_kick = Some(minutes),
+            ServerMsg::ChannelGuards(list) => v.guards = Some(list.into_iter().collect()),
+            ServerMsg::EntryPowers(list) => v.entry_powers = list.into_iter().collect(),
             ServerMsg::HiddenChannels(list) => v.hidden = Some(list.into_iter().collect()),
             ServerMsg::Asleep(list) => v.asleep = list.into_iter().collect(),
             ServerMsg::Rejected { reason } => toast = Some((reason, true)),
@@ -1716,8 +1785,17 @@ impl App {
                     controls.play(arrival_sound(friend && apart(Sound::Friend), here));
                 }
                 if friend {
-                    toast = Some((tf!("{} vient de se connecter.", c.nickname), false));
                     seen = Some(c.clone());
+                }
+                if friend && self.settings.alert(Sound::Friend) {
+                    let text = tf!("{} vient de se connecter.", c.nickname);
+                    alerts.push(Alert::new(Sound::Friend, c.id, text));
+                } else if here {
+                    let text = tf!("{} a rejoint le canal", c.nickname);
+                    alerts.push(Alert::new(Sound::Join, c.id, text));
+                } else if !call {
+                    let text = tf!("{} a rejoint le serveur", c.nickname);
+                    alerts.push(Alert::new(Sound::Online, c.id, text));
                 }
                 // Il revient : sa conversation privée reprend sous son nouvel identifiant.
                 let old = v
@@ -1754,6 +1832,17 @@ impl App {
                     if here || !call {
                         let friend = friend && apart(Sound::FriendGone);
                         controls.play(departure_sound(friend, here));
+                    }
+                    stale = Some((Sound::ShareStart, id.into()));
+                    if friend && self.settings.alert(Sound::FriendGone) {
+                        let text = tf!("{} s'est déconnecté", c.nickname);
+                        alerts.push(Alert::new(Sound::FriendGone, id, text));
+                    } else if here {
+                        let text = tf!("{} a quitté le canal", c.nickname);
+                        alerts.push(Alert::new(Sound::Leave, id, text));
+                    } else if !call {
+                        let text = tf!("{} a quitté le serveur", c.nickname);
+                        alerts.push(Alert::new(Sound::Offline, id, text));
                     }
                     if here {
                         v.info(tf!("{} est parti ({})", c.nickname, i18n::td(&reason)));
@@ -1799,10 +1888,14 @@ impl App {
                         controls.play(Sound::Moved);
                     } else if channel == mine {
                         controls.play(Sound::Join);
-                        v.info(tf!("{} a rejoint le canal", name));
+                        let text = tf!("{} a rejoint le canal", name);
+                        alerts.push(Alert::new(Sound::Join, id, text.clone()));
+                        v.info(text);
                     } else if old == mine {
                         controls.play(Sound::Leave);
-                        v.info(tf!("{} a quitté le canal", name));
+                        let text = tf!("{} a quitté le canal", name);
+                        alerts.push(Alert::new(Sound::Leave, id, text.clone()));
+                        v.info(text);
                     }
                 }
             }
@@ -1837,11 +1930,16 @@ impl App {
                 if !c.sharing {
                     if was_sharing && c.channel == v.my_channel() && c.id != v.me {
                         controls.play(Sound::ShareStop);
+                        let text = tf!("{} ne partage plus son écran", c.nickname);
+                        alerts.push(Alert::new(Sound::ShareStop, c.id, text));
                     }
+                    stale = Some((Sound::ShareStart, c.id.into()));
                     v.watching.remove(&c.id);
                     v.viewers.remove(&c.id);
                 } else if c.channel == v.my_channel() && c.id != v.me && !was_sharing {
                     controls.play(Sound::ShareStart);
+                    let text = tf!("{} partage son écran", c.nickname);
+                    alerts.push(Alert::new(Sound::ShareStart, c.id, text).to(Go::Screen(c.id)));
                     v.info(tf!("{} partage son écran : clique sur « ÉCRAN » à côté de son nom pour regarder", c.nickname));
                     if v.voiced.as_ref().is_some_and(|s| s.contains(&c.id)) {
                         v.info(tf!("Le partage de {} fait aussi entendre les voix de ce canal à ceux qui le regardent d'ailleurs", c.nickname));
@@ -1923,17 +2021,21 @@ impl App {
                         ChatTarget::Server => (ChatTab::Server, Some(tr("Global").to_string())),
                         ChatTarget::Client(_) => (ChatTab::Dm(m.from), None),
                     };
-                    // En privé, l'onglet et son compteur suffisent.
-                    let text = place.filter(|_| v.tab != tab).map(|place| {
+                    // En privé, c'est l'alerte du message privé.
+                    if let Some(place) = place.filter(|_| v.tab != tab || !self.chat.on_screen) {
                         let text = tf!("{} t'a tagué dans {}", m.from_name, place);
-                        (text, m.id)
-                    });
-                    mention = Some(text);
+                        let go = Go::Talk(tab, m.id);
+                        alerts.push(Alert::new(Sound::Mention, m.id, text).to(go));
+                    }
+                    mention = true;
                     // « Ne pas déranger » : pas de son venu d'ailleurs.
                     let mine = v.my_channel();
                     if tab == ChatTab::Channel(mine) || !v.quiet(mine) {
                         controls.play(Sound::Mention);
                     }
+                }
+                if !mine {
+                    alerts.extend(message_alert(v, &m, tagged, self.chat.on_screen));
                 }
                 match m.target.clone() {
                     ChatTarget::Channel(channel) => {
@@ -2053,7 +2155,9 @@ impl App {
                 if !v.quiet(v.my_channel()) {
                     controls.play(Sound::Mention);
                 }
-                mention = Some(Some((text, id)));
+                let go = Go::Talk(ChatTab::Channel(channel), id);
+                alerts.push(Alert::new(Sound::Mention, id, text).to(go));
+                mention = true;
             }
             ServerMsg::Poke {
                 from,
@@ -2064,7 +2168,19 @@ impl App {
                     && !controls.blocked(from).0
                 {
                     poke = Some((c.nickname.clone(), message, voice));
-                    self.lobby.poke(v.me);
+                    // Un serveur plus ancien n'envoie pas `Poked`.
+                    if v.protocol < 32 {
+                        self.lobby.poke(v.me, 0);
+                    }
+                }
+            }
+            ServerMsg::Poked {
+                client,
+                from,
+                style,
+            } => {
+                if client != v.me || !controls.blocked(from).0 {
+                    self.lobby.poke(client, v.poke_style(from, style));
                 }
             }
             ServerMsg::FriendRequest { from, rendezvous } => {
@@ -2077,14 +2193,12 @@ impl App {
                     } else if !v.friend_requests.contains(&from) {
                         v.friend_requests.push(from);
                         controls.play(Sound::Request);
-                        toast = Some((
-                            tf!(
-                                "{}#{} veut t'ajouter en ami : réponds dans la liste d'amis (accueil).",
-                                c.nickname,
-                                zogmate_proto::tag_of(&c.identity)
-                            ),
-                            false,
-                        ));
+                        let text = tf!(
+                            "{}#{} veut t'ajouter en ami : réponds dans la liste d'amis (accueil).",
+                            c.nickname,
+                            zogmate_proto::tag_of(&c.identity)
+                        );
+                        alerts.push(Alert::new(Sound::Request, from, text));
                     }
                 }
             }
@@ -2105,7 +2219,8 @@ impl App {
                 {
                     if accept {
                         controls.play(Sound::Accepted);
-                        toast = Some((tf!("{} a accepté ta demande d'ami.", c.nickname), false));
+                        let text = tf!("{} a accepté ta demande d'ami.", c.nickname);
+                        alerts.push(Alert::new(Sound::Accepted, from, text));
                         new_friend = Some(c.clone());
                     } else {
                         toast = Some((tf!("{} a refusé ta demande d'ami.", c.nickname), false));
@@ -2160,19 +2275,17 @@ impl App {
         if let Some((t, e)) = toast {
             self.toast(t, e);
         }
-        if let Some(elsewhere) = mention {
-            if !focused {
-                self.ctx
-                    .send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
-                        egui::UserAttentionType::Informational,
-                    ));
-            }
-            if let Some((text, id)) = elsewhere {
-                self.toast(text, false);
-                if let Some(t) = self.toasts.last_mut() {
-                    t.go = Some(id);
-                }
-            }
+        if mention && !focused {
+            self.ctx
+                .send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                    egui::UserAttentionType::Informational,
+                ));
+        }
+        if let Some(key) = stale {
+            self.drop_alerts(|k| k == key);
+        }
+        for a in alerts {
+            self.alert(a);
         }
         // Gardée aussi longtemps que son message : le serveur, lui, l'effacera.
         for f in &new_files {
@@ -2377,6 +2490,7 @@ impl App {
         if !zogmate_proto::valid_file_id(&file.id) {
             return;
         }
+        self.chat.big = None;
         if let Some(v) = &self.video
             && v.file_id == file.id
         {
@@ -2393,6 +2507,14 @@ impl App {
             file: file.clone(),
             dest: path,
         });
+    }
+
+    /// Montre une vidéo en grand, et la lance si elle ne joue pas déjà.
+    fn play_big(&mut self, file: &FileInfo) {
+        if self.video.as_ref().is_none_or(|v| v.file_id != file.id) {
+            self.play_video(file);
+        }
+        self.chat.big = Some(file.clone());
     }
 
     fn start_video(&mut self, file: &FileInfo, path: &std::path::Path) {
@@ -2524,6 +2646,7 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let _drawing = alive::Drawing::start();
         self.tray_tick(ctx);
         if self.update_at_start(ctx) {
             return;
@@ -2548,6 +2671,7 @@ impl eframe::App for App {
         }
         // Redevient vrai si la fin de la discussion s'affiche à cette image.
         self.chat.looking = false;
+        self.chat.on_screen = false;
         self.resume_tick(ctx);
         self.share_again_tick();
         self.remote_tick();
@@ -2645,6 +2769,7 @@ impl eframe::App for App {
         self.ui_card(ctx);
         self.ui_portrait(ctx);
         self.ui_viewer(ctx);
+        self.ui_video_big(ctx);
         self.ui_finder(ctx);
         self.ui_dialog(ctx);
         self.ui_game_choice(ctx);
@@ -2663,8 +2788,8 @@ impl eframe::App for App {
         blaze::focus(ctx);
         theme::hand(ctx);
         motion::openings(ctx);
-        self.twitch_tick();
         self.lobby.sweep();
+        self.memory_tick(ctx);
     }
 }
 
@@ -3588,8 +3713,8 @@ impl App {
                                     };
                                     ui.add(
                                         egui::Label::new(
-                                            RichText::new(text).small().color(if active {
-                                                p.strong
+                                            RichText::new(text).size(14.0).color(if active {
+                                                p.accent
                                             } else {
                                                 p.text
                                             }),
@@ -3646,7 +3771,7 @@ impl App {
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = 2.0;
-                                tree::Tree::new(ui, v, &speaking, me_talking, &self.controls, &friends)
+                                tree::Tree::new(ui, v, &speaking, me_talking, &self.controls, &self.lobby, &friends)
                                     .show(ui, None, 0, &mut actions);
                                 // Le vide sous les canaux : clic droit pour créer un
                                 // canal, et dépôt d'un canal pour le mettre à la fin.
@@ -3747,6 +3872,7 @@ impl App {
 
     fn ui_self_bar(&mut self, ui: &mut egui::Ui, me_talking: bool, actions: &mut Vec<Action>) {
         let p = pal();
+        let purse = self.purse();
         let Some(v) = &self.view else { return };
         let muted = self.controls.muted.load(Ordering::Relaxed);
         let deaf = self.controls.deafened.load(Ordering::Relaxed);
@@ -3778,9 +3904,11 @@ impl App {
                 }));
             }
             grab.dnd_set_drag_payload(DragUser(v.me));
-            let width = (ui.available_width() - 48.0).max(40.0);
+            let side = purse.as_ref().map_or(40.0, |s| s.width(ui).max(40.0));
+            let width = (ui.available_width() - side - 8.0).max(40.0);
             ui.allocate_ui(egui::vec2(width, 40.0), |ui| {
                 ui.vertical(|ui| {
+                    ui.set_width(width);
                     ui.spacing_mut().item_spacing.y = 1.0;
                     let font = theme::bold_font(15.0);
                     let r = emoji::line(ui, &nick, font, p.strong, egui::Sense::click())
@@ -3806,24 +3934,37 @@ impl App {
                         .truncate()
                         .sense(egui::Sense::click());
                     let r = ui.add(label).on_hover_text(tf!(
-                        "{}{}\nClique pour copier ton tag et le donner à tes amis",
+                        "{}{}\nClique pour copier ton code ami et le donner à qui veut t'ajouter",
                         nick,
                         tag
                     ));
                     if r.clicked() {
-                        ui.ctx().copy_text(format!("{nick}{tag}"));
-                        actions.push(Action::Toast(tr("Tag copié.").into()));
+                        actions.push(Action::CopyFriendCode);
                     }
                 });
             });
-            // Mes braises : la preuve que ma voix part.
-            let (place, r) = ui.allocate_exact_size(egui::vec2(40.0, 18.0), egui::Sense::hover());
-            let t = ui.input(|i| i.time) as f32;
-            flame::embers(ui.painter(), place, (10, 4), t, level, p.raised);
-            r.on_hover_text(if me_talking {
-                tr("On t'entend")
-            } else {
-                tr("Ta voix ne part pas en ce moment")
+            let embers = |ui: &mut egui::Ui| {
+                // Mes braises : la preuve que ma voix part.
+                let size = egui::vec2(40.0, 18.0);
+                let (place, r) = ui.allocate_exact_size(size, egui::Sense::hover());
+                let t = ui.input(|i| i.time) as f32;
+                flame::embers(ui.painter(), place, (10, 4), t, level, p.raised);
+                r.on_hover_text(if me_talking {
+                    tr("On t'entend")
+                } else {
+                    tr("Ta voix ne part pas en ce moment")
+                });
+            };
+            let Some(purse) = &purse else {
+                embers(ui);
+                return;
+            };
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                if purse.ui(ui) {
+                    actions.push(Action::OpenSparks);
+                }
+                embers(ui);
             });
         });
         ui.add_space(6.0);
@@ -3907,7 +4048,7 @@ impl App {
             .inner_margin(pad)
             .show(ui, |ui| self.ui_self_bar(ui, talking, &mut actions));
         for a in actions {
-            self.apply(a);
+            self.apply_ctx(ui.ctx(), a);
         }
     }
 
@@ -4010,6 +4151,15 @@ impl App {
             self.connect(ctx);
         } else if let Action::Call(identity) = a {
             self.call_friend(ctx, &identity);
+        } else if let Action::CopyFriendCode = a {
+            match self.my_friend_code() {
+                Some(code) => {
+                    ctx.copy_text(code);
+                    self.await_friends();
+                    self.toast(tr("Code ami copié."), false);
+                }
+                None => self.toast(tr("Choisis d'abord un pseudo dans les réglages."), true),
+            }
         } else {
             self.apply(a);
         }
@@ -4122,7 +4272,7 @@ impl App {
             Action::WriteTo(identity) => self.write_to(&identity),
             Action::Send(msg) => self.send(msg),
             Action::Watch(id) => self.tune(id, false),
-            Action::WatchTwitch(id) => self.tune(id | twitch::TWITCH, false),
+            Action::WatchTwitch(id) => self.open_twitch(id),
             Action::WatchBeside(tile) => self.tune(tile, true),
             Action::Kick(id) => {
                 self.dialog = Dialog::Kick {
@@ -4189,10 +4339,17 @@ impl App {
                 self.settings.save();
             }
             Action::AskAddFriend => self.dialog = Dialog::AddFriend(String::new()),
+            Action::DropInvite(code) => {
+                self.settings.invites.retain(|i| i.code != code);
+                self.settings.save();
+            }
             Action::AnswerAsk(identity, accept) => self.answer_ask(&identity, accept),
-            Action::ConnectTo(_) => {}
-            Action::Toast(text) => self.toast(text, false),
+            Action::ConnectTo(_) | Action::CopyFriendCode => {}
             Action::OpenSettings => self.settings_open = true,
+            Action::OpenSparks => {
+                self.settings_open = true;
+                self.settings_tab = prefs::SPARKS;
+            }
             Action::MuteStream => {
                 self.settings.stream_voice = false;
                 self.settings.save();
@@ -4206,6 +4363,7 @@ impl App {
                     client,
                     message: String::new(),
                     voice: self.settings.poke_voice,
+                    chosen: poke_ui::Chosen::new(self.settings.poke_style),
                 }
             }
             Action::Reveal(id) => {
@@ -4231,6 +4389,7 @@ impl App {
             Action::React(id, emoji) => {
                 self.settings.use_emoji(&emoji);
                 self.send(ClientMsg::React { id, emoji });
+                self.sparks_did(sparks::Deed::Quest(zogmate_registre::rules::Quest::React));
             }
             Action::OpenServer => {
                 if self.view.is_some() {
@@ -4340,9 +4499,7 @@ impl App {
             Dialog::RenameFolder { .. } => (tr("Nom du dossier"), ""),
             Dialog::AddFriend(_) => (
                 tr("Ajouter un ami"),
-                tr(
-                    "Son code marche même s'il est hors ligne. Sur le même serveur, son tag suffit.",
-                ),
+                tr("Son code suffit, même si vous n'avez jamais partagé de serveur."),
             ),
             Dialog::EditFavorite {
                 original: Some(_), ..
@@ -4375,6 +4532,7 @@ impl App {
         let mut leave = false;
         let mut pending_action: Option<Action> = None;
         let mut friend_code: Option<zogmate_client::friendcode::FriendCode> = None;
+        let mut invite: Option<(String, String)> = None;
         let mut copied_code = false;
         let mut unlock: Option<(ChannelId, Option<String>)> = None;
         let mut retry = false;
@@ -4681,14 +4839,15 @@ impl App {
                 }
                 Dialog::AddFriend(input) => {
                     let edit =
-                        egui::TextEdit::singleline(input).hint_text(tr("Code ami, ou PSEUDO#TAG"));
+                        egui::TextEdit::singleline(input).hint_text(tr("TOMAZKI#K7QF2M9XTB"));
                     let r = form::field(ui, tr("Son code ami"), "", edit);
                     if first {
                         r.request_focus();
                     }
                     let code = zogmate_client::friendcode::parse(input);
+                    let short = zogmate_server::mailbox::parse_friend_code(input);
                     let tag = input.contains('#') || input.trim().len() == 5;
-                    let valid = code.is_some() || tag;
+                    let valid = code.is_some() || short.is_some() || tag;
                     ui.add_space(8.0);
                     egui::Frame::new()
                         .fill(pal().raised)
@@ -4699,9 +4858,9 @@ impl App {
                             ui.label(bold(tr("Mon code ami"), 14.0));
                             ui.label(
                                 RichText::new(tr(
-                                    "Donne-le à la personne qui veut t'ajouter. Ne le \
-                                         publie pas : qui le possède peut t'envoyer une \
-                                         demande d'ami.",
+                                    "Envoie-le à qui tu veux : il sert à t'envoyer une \
+                                         demande, que tu acceptes ou non. Il ne donne pas \
+                                         ton adresse.",
                                 ))
                                 .color(pal().dim)
                                 .small(),
@@ -4718,7 +4877,6 @@ impl App {
                                     if icons::item(ui, icons::COPY, tr("Copier mon code ami"))
                                         .clicked()
                                     {
-                                        ui.ctx().copy_text(mine);
                                         copied_code = true;
                                     }
                                 }
@@ -4730,6 +4888,26 @@ impl App {
                     if buttons(ui, tr("Envoyer la demande"), valid, &mut keep) || (enter && valid) {
                         if let Some(code) = code {
                             friend_code = Some(code);
+                            keep = false;
+                        } else if let Some(short) = short {
+                            // Sous mes yeux sur ce serveur : la demande est directe.
+                            let here = self.view.as_ref().and_then(|v| {
+                                let mut all = v.clients.values();
+                                all.find(|c| {
+                                    c.id != v.me
+                                        && !self
+                                            .settings
+                                            .friends
+                                            .iter()
+                                            .any(|f| f.identity == c.identity)
+                                        && zogmate_server::names::code_of(&c.identity) == short.1
+                                })
+                                .map(|c| c.id)
+                            });
+                            match here {
+                                Some(id) => pending_action = Some(Action::AddFriend(id)),
+                                None => invite = Some(short),
+                            }
                             keep = false;
                         } else {
                             let wanted = input.trim().to_string();
@@ -4762,8 +4940,8 @@ impl App {
                                     keep = false;
                                 }
                                 None => self.toast(
-                                    tr("Personne avec ce tag n'est connecté au même serveur \
-                                         que toi. Demande-lui son code ami : il fonctionne \
+                                    tr("Ce tag court ne marche que sur le même serveur. \
+                                         Demande-lui son code ami, plus long : il fonctionne \
                                          partout."),
                                     true,
                                 ),
@@ -4817,6 +4995,7 @@ impl App {
                     client,
                     message,
                     voice,
+                    chosen,
                 } => {
                     let hint = tr("Petit mot (facultatif) : « Tu viens ? »");
                     let r = emoji::field(ui, "poke", message, 100, hint);
@@ -4865,15 +5044,32 @@ impl App {
                             .color(pal().dim)
                             .small(),
                         );
-                    if buttons(ui, tr("Poker"), true, &mut keep) || enter {
-                        self.send(ClientMsg::Poke {
-                            client: *client,
-                            message: message.trim().to_string(),
-                            voice: if has_text { *voice } else { 0 },
+                    let styled = self.poke_styles();
+                    let mine = !styled || self.ui_poke_styles(ui, *client, chosen);
+                    if buttons(ui, tr("Poker"), mine, &mut keep) || (enter && mine) {
+                        let (client, style) = (*client, chosen.style);
+                        let message = message.trim().to_string();
+                        let read = *voice;
+                        let voice = if has_text { read } else { 0 };
+                        self.send(if styled {
+                            ClientMsg::PokeWith {
+                                client,
+                                message,
+                                voice,
+                                style,
+                            }
+                        } else {
+                            ClientMsg::Poke {
+                                client,
+                                message,
+                                voice,
+                            }
                         });
-                        if self.settings.poke_voice != *voice {
-                            self.settings.poke_voice = *voice;
-                            self.settings.save();
+                        self.sparks_did(sparks::Deed::Quest(zogmate_registre::rules::Quest::Poke));
+                        let s = &mut self.settings;
+                        if (s.poke_voice, s.poke_style) != (read, style) {
+                            (s.poke_voice, s.poke_style) = (read, style);
+                            s.save();
                         }
                         keep = false;
                     }
@@ -4908,14 +5104,22 @@ impl App {
             self.chat.after_join = Some((link.tag, link.id));
         }
 
-        if let Some(code) = friend_code {
+        if (friend_code.is_some() || invite.is_some()) && !self.settings.direct_calls {
+            // Ce sont eux qui portent la demande et la réponse.
+            self.toast(
+                tr("Active d'abord les appels directs dans les réglages : la demande passe par là."),
+                true,
+            );
+        } else if let Some(code) = friend_code {
             self.add_friend_by_code(code);
+        } else if let Some((name, code)) = invite {
+            self.invite_by_code(name, code);
         }
         if retry {
             self.connect(ctx);
         }
         if copied_code {
-            self.toast(tr("Code ami copié."), false);
+            self.apply_ctx(ctx, Action::CopyFriendCode);
         }
     }
 
@@ -4987,101 +5191,6 @@ impl App {
             p.text,
         );
     }
-
-    fn ui_toasts(&mut self, ctx: &egui::Context) {
-        // Fenêtre réduite, des Sparks gagnés attendent qu'on revienne. Sur un
-        // deuxième écran, on les voit : la bulle part toute seule.
-        if ctx.input(|i| i.viewport().minimized == Some(true)) {
-            let gains = self.toasts.iter_mut().filter(|t| !t.gains.is_empty());
-            gains.for_each(|t| t.at = Instant::now());
-        }
-        self.toasts.retain(|t| t.at.elapsed() < t.life());
-        if self.toasts.is_empty() {
-            return;
-        }
-        let (mut go, mut close) = (None, None);
-        let coin = self.coin();
-        egui::Area::new(egui::Id::new("toasts"))
-            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-14.0, -60.0))
-            .order(egui::Order::Foreground)
-            .show(ctx, |ui| {
-                ui.set_max_width(380.0);
-                for (n, t) in self.toasts.iter().enumerate() {
-                    // Un clic l'enlève, sauf celle qui mène à un message.
-                    let mut closable = |ui: &egui::Ui, rect| {
-                        let id = ui.id().with(("fermer", t.at));
-                        let r = ui.interact(rect, id, egui::Sense::click());
-                        if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                            close = Some(n);
-                        }
-                    };
-                    // Il entre par le bord, et s'efface en y retournant.
-                    let age = t.at.elapsed().as_secs_f32();
-                    let (come, go_away) = (age / 0.34, (t.life().as_secs_f32() - age) / 0.22);
-                    let still = motion::calm() || come >= 1.0 && go_away >= 1.0;
-                    if !still && self.focused {
-                        ctx.request_repaint();
-                    } else if !still {
-                        ctx.request_repaint_after(Duration::from_millis(200));
-                    }
-                    let (come, stay) = match still {
-                        true => (1.0, 1.0),
-                        false => (motion::bounce(come), motion::glide(go_away)),
-                    };
-                    let painted = motion::painted(ui);
-                    let whole = ui.opacity();
-                    ui.multiply_opacity(come.min(1.0) * stay);
-                    if !t.gains.is_empty() {
-                        let rect = sparks::ui_gains(ui, &coin, &t.gains, age);
-                        closable(ui, rect);
-                        ui.set_opacity(whole);
-                        painted.shift(ui, egui::vec2(70.0 * (1.0 - come.min(stay)), 0.0));
-                        continue;
-                    }
-                    let p = pal();
-                    let (icon, tint) = if t.go.is_some() {
-                        (icons::FORUM, p.accent)
-                    } else if t.error {
-                        (icons::INFO, p.red)
-                    } else {
-                        (icons::CHECK, theme::ONLINE)
-                    };
-                    let shown = egui::Frame::new()
-                        .fill(theme::floating())
-                        .corner_radius(18)
-                        .shadow(theme::shadow())
-                        .inner_margin(egui::Margin::symmetric(16, 12))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 10.0;
-                                ui.label(icons::text_sized(icon, "", 18.0, Some(tint)));
-                                emoji::paragraph(ui, &t.text, 15.0, p.strong);
-                            });
-                        });
-                    if t.go.is_some() {
-                        let id = ui.id().with(("aller", t.go));
-                        let r = ui
-                            .interact(shown.response.rect, id, egui::Sense::click())
-                            .on_hover_cursor(egui::CursorIcon::PointingHand);
-                        if r.clicked() {
-                            go = t.go;
-                        }
-                    } else {
-                        closable(ui, shown.response.rect);
-                    }
-                    ui.set_opacity(whole);
-                    painted.shift(ui, egui::vec2(70.0 * (1.0 - come.min(stay)), 0.0));
-                }
-            });
-        if let Some(n) = close {
-            self.toasts.remove(n);
-        }
-        if let Some(id) = go {
-            self.toasts.retain(|t| t.go != Some(id));
-            self.go_to(id);
-        }
-        ctx.request_repaint_after(Duration::from_millis(500));
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -5145,9 +5254,14 @@ enum Action {
     AnswerAsk(String, bool),
     RemoveFriend(String),
     AskAddFriend,
+    /// Copie mon code ami, à donner à qui veut m'ajouter.
+    CopyFriendCode,
+    /// Ne cherche plus la personne de ce code ami.
+    DropInvite(String),
     ConnectTo(String),
-    Toast(String),
     OpenSettings,
+    /// La page Sparks des réglages.
+    OpenSparks,
     /// Micro coupé : mes spectateurs ne m'entendent plus non plus.
     MuteStream,
     Leave,
@@ -5195,6 +5309,8 @@ enum FileAct {
     Copy,
     /// Lire la vidéo sur place.
     Play,
+    /// La lire en grand, par-dessus l'application.
+    Big,
     Save,
     /// Garder ce volume pour les prochaines lectures.
     Volume(f32),
@@ -5274,7 +5390,10 @@ fn draw_attachment(
         && let Some(v) = playing
         && v.file_id == f.id
     {
-        let asked = v.ui(ui);
+        let asked = v.ui(ui, player::Place::Chat);
+        if asked.big {
+            actions.push((FileAct::Big, f.clone()));
+        }
         if asked.save {
             actions.push((FileAct::Save, f.clone()));
         }
@@ -5329,10 +5448,27 @@ fn draw_attachment(
         if save.on_hover_text(download).clicked() {
             actions.push((FileAct::Save, f.clone()));
         }
+        let corner = corner.translate(egui::vec2(-34.0, 0.0));
+        let big = ui.interact(corner, r.id.with("big"), egui::Sense::click());
+        let tint = if big.hovered() { 255 } else { 170 };
+        icons::paint(
+            ui.painter(),
+            icons::FULLSCREEN,
+            corner.center(),
+            20.0,
+            Color32::from_gray(tint),
+        );
+        if big.on_hover_text(tr("Regarder en grand")).clicked() {
+            actions.push((FileAct::Big, f.clone()));
+        }
         if r.clicked() {
             actions.push((FileAct::Play, f.clone()));
         }
         r.context_menu(|ui| {
+            if icons::item(ui, icons::FULLSCREEN, tr("Regarder en grand")).clicked() {
+                actions.push((FileAct::Big, f.clone()));
+                ui.close();
+            }
             if icons::line(ui, tr("Ouvrir avec le lecteur du système")).clicked() {
                 actions.push((FileAct::System, f.clone()));
                 ui.close();
@@ -5432,6 +5568,32 @@ fn file_name(p: &std::path::Path) -> String {
     p.file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default()
+}
+
+/// L'alerte d'un message reçu, s'il n'est pas déjà sous mes yeux. Pendant que je
+/// partage mon écran, elle ne montre pas ce qu'on m'écrit en privé.
+fn message_alert(v: &ServerView, m: &ChatMessage, tagged: bool, shown: bool) -> Option<Alert> {
+    let (tab, sound, who) = match m.target {
+        ChatTarget::Channel(c) => (ChatTab::Channel(c), Sound::Message, u64::from(c)),
+        ChatTarget::Server => (ChatTab::Server, Sound::Message, u64::MAX),
+        ChatTarget::Client(_) => (ChatTab::Dm(m.from), Sound::Private, m.from.into()),
+    };
+    let private = sound == Sound::Private;
+    // Taguer a son alerte à part.
+    if shown && v.tab == tab || tagged && !private {
+        return None;
+    }
+    let place = match m.target {
+        ChatTarget::Channel(c) => tf!("« {} »", v.channel_name(c)),
+        _ => tr("Global").to_string(),
+    };
+    let said: String = chat::excerpt(v, m).chars().take(120).collect();
+    let text = match (private, v.sharing) {
+        (true, true) => tf!("{} t'a écrit en privé", m.from_name),
+        (true, false) => tf!("{} t'a écrit en privé : {}", m.from_name, said),
+        (false, _) => tf!("{} dans {} : {}", m.from_name, place, said),
+    };
+    Some(Alert::new(sound, who, text).to(Go::Talk(tab, m.id)))
 }
 
 /// Ce qu'on entend quand quelqu'un se connecte au serveur. `friend` : un ami, et

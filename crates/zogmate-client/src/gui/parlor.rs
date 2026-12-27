@@ -224,8 +224,10 @@ impl<T: Send + 'static> Slot<T> {
 
 struct Store {
     kit: Slot<Kit>,
-    /// La salle en petit, sur la carte du jeu.
-    small: Slot<TextureHandle>,
+    /// Un lieu en petit, sur la carte de son jeu.
+    small: HashMap<&'static str, Slot<TextureHandle>>,
+    /// La carte du refuge, en entier.
+    chart: Slot<TextureHandle>,
     /// Les salles et les décors ouverts, par leur nom.
     scenes: HashMap<&'static str, Slot<Scene>>,
 }
@@ -236,7 +238,8 @@ fn store(ctx: &egui::Context) -> Arc<Mutex<Store>> {
         d.get_temp_mut_or_insert_with(id, || {
             Arc::new(Mutex::new(Store {
                 kit: Slot::Empty,
-                small: Slot::Empty,
+                small: HashMap::new(),
+                chart: Slot::Empty,
                 scenes: HashMap::new(),
             }))
         })
@@ -249,6 +252,7 @@ pub fn leave(ctx: &egui::Context) {
     if let Ok(mut s) = store(ctx).lock() {
         s.scenes.clear();
         s.kit = Slot::Empty;
+        s.chart = Slot::Empty;
     }
 }
 
@@ -303,16 +307,26 @@ fn kit(ctx: &egui::Context) -> Option<Arc<Kit>> {
     })
 }
 
-/// La salle en petit, qui remplit ce cadre aux coins ronds.
-pub fn backdrop(p: &egui::Painter, rect: Rect, round: f32) {
+fn whole(ctx: &egui::Context, name: &str) -> Option<TextureHandle> {
+    let one = picture(name)?;
+    let size = [one.width() as usize, one.height() as usize];
+    let image = egui::ColorImage::from_rgba_unmultiplied(size, &one);
+    Some(ctx.load_texture(name, image, egui::TextureOptions::LINEAR))
+}
+
+/// La carte du refuge, une fois prête.
+pub fn chart(ctx: &egui::Context) -> Option<Arc<TextureHandle>> {
+    let store = store(ctx);
+    let mut s = store.lock().ok()?;
+    s.chart.get(ctx, |ctx| whole(ctx, "refuge.webp"))
+}
+
+/// Un lieu en petit (`salle-mini.webp`), qui remplit ce cadre aux coins ronds.
+pub fn backdrop(p: &egui::Painter, rect: Rect, round: f32, name: &'static str) {
     let store = store(p.ctx());
     let Ok(mut s) = store.lock() else { return };
-    let small = s.small.get(p.ctx(), |ctx| {
-        let one = picture("salle-mini.webp")?;
-        let size = [one.width() as usize, one.height() as usize];
-        let image = egui::ColorImage::from_rgba_unmultiplied(size, &one);
-        Some(ctx.load_texture("salle", image, egui::TextureOptions::LINEAR))
-    });
+    let slot = s.small.entry(name).or_insert(Slot::Empty);
+    let small = slot.get(p.ctx(), move |ctx| whole(ctx, name));
     let Some(small) = small else { return };
     let size = small.size_vec2();
     let shown = rect.height() / rect.width() * size.x / size.y;

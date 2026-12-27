@@ -133,8 +133,8 @@ Section "$(SEC_Client)" SecClient
   Call RemoveOldCopy
   SetOutPath "$INSTDIR"
   File "${BIN}\zogmate.exe"
-  ; Seulement avec MinGW : ailleurs, elle est dans l'exécutable.
-  File /nonfatal "${BIN}\WebView2Loader.dll"
+  ; Servait au lecteur Twitch, jusqu'à la 0.29.
+  Delete "$INSTDIR\WebView2Loader.dll"
   File /oname=LISEZMOI.txt "..\README.md"
   File /oname=LICENCE-MIT.txt "..\LICENSE-MIT"
   File /oname=LICENCE-APACHE.txt "..\LICENSE-APACHE"

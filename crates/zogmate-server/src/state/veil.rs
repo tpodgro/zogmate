@@ -64,6 +64,7 @@ impl Veil {
                 | ServerMsg::LockedPlaces(_)
                 | ServerMsg::ScreenSizes(_)
                 | ServerMsg::HiddenChannels(_)
+                | ServerMsg::ChannelGuards(_)
                 | ServerMsg::Games(_)
                 | ServerMsg::Afk { .. }
                 | ServerMsg::RoleKeys(_)
@@ -87,7 +88,9 @@ impl Veil {
             ServerMsg::ChannelRules(l) => l.retain(|r| ch(&r.channel)),
             ServerMsg::ChannelSilences(l) => l.retain(|s| ch(&s.channel)),
             ServerMsg::ChannelAccesses(l) => l.retain(|a| ch(&a.channel)),
-            ServerMsg::Places(l) | ServerMsg::ScreenSizes(l) => l.retain(|(id, _)| ch(id)),
+            ServerMsg::Places(l) | ServerMsg::ScreenSizes(l) | ServerMsg::ChannelGuards(l) => {
+                l.retain(|(id, _)| ch(id));
+            }
             ServerMsg::LockedPlaces(l) | ServerMsg::HiddenChannels(l) => l.retain(ch),
             ServerMsg::Games(l) => l.retain(|g| ch(&g.channel)),
             ServerMsg::Afk { channel, .. } => *channel = channel.filter(ch),
@@ -272,6 +275,12 @@ impl Server {
         let kept = out
             .iter()
             .filter_map(|m| veil.sift(st, m).map(Cow::into_owned))
+            .map(
+                |m| match (c.protocol < super::V35).then(|| Self::older_games(&m)) {
+                    Some(Some(older)) => older,
+                    _ => m,
+                },
+            )
             .collect();
         c.veil.replace(veil);
         kept
@@ -316,6 +325,7 @@ impl Server {
             // Même vide, elle dit que ce serveur connaît les jeux.
             (V30, Self::games_msg(st)),
             (V31, Self::hidden_msg(st)),
+            (V32, Self::guards_msg(st)),
         ]);
         out
     }
@@ -432,7 +442,8 @@ impl Server {
             | ClientMsg::SetPlace { channel, .. }
             | ClientMsg::LockPlace { channel, .. }
             | ClientMsg::SetScreenSize { channel, .. }
-            | ClientMsg::HideChannel { channel, .. } => ch(channel),
+            | ClientMsg::HideChannel { channel, .. }
+            | ClientMsg::SetChannelGuard { channel, .. } => ch(channel),
             ClientMsg::SetChannelRule(r) => ch(&mut r.channel),
             ClientMsg::SetChannelSilence(s) => ch(&mut s.channel),
             ClientMsg::SetChannelAccess(a) => ch(&mut a.channel),
@@ -471,6 +482,7 @@ impl Server {
                 ChatTarget::Server => {}
             },
             ClientMsg::Poke { client, .. }
+            | ClientMsg::PokeWith { client, .. }
             | ClientMsg::FriendRequest { client, .. }
             | ClientMsg::FriendAnswer { client, .. } => {
                 if apart(*client) {

@@ -123,7 +123,9 @@ complémentaires* puis *Exécuter quand même*.
 - **Chuchoter** : une à trois touches ensemble par personne, pour autant de personnes
   que tu veux (clic droit, « Touche pour chuchoter… », ou Réglages, « Raccourcis »).
   Tant que tu les tiens, seule cette personne t'entend, même dans un autre canal. Une
-  autre touche répond à la dernière personne qui t'a chuchoté.
+  autre touche répond à la dernière personne qui t'a chuchoté. Pendant ce temps, vos
+  deux pseudos passent à l'orange. Un son annonce un chuchotement juste avant la voix,
+  même en jeu ; il se coupe dans Réglages, « Sons et alertes ».
 - **Écoute ouverte** : un canal marqué « Écoute ouverte » s'écoute depuis un
   autre canal, sans le rejoindre ni y être entendu (pratique pendant un stream).
 - **Reconnexion** : si le serveur redémarre ou si la connexion tombe,
@@ -154,6 +156,9 @@ complémentaires* puis *Exécuter quand même*.
   flottante. Le bouton « − » le réduit en une bulle qui garde l'image en direct,
   comme quand tu vas sur une autre page : un clic la rouvre.
   Celui qui partage peut changer de canal sans couper son partage.
+- **Qui regarde** : passe la souris sur l'œil d'un stream, ou clique dessus, pour voir
+  la liste de ceux qui le regardent. Un œil apparaît aussi à côté de leur nom, dans la
+  liste des canaux et dans le lobby : en couleur, c'est ton stream qu'ils regardent.
 - **Un stream sur un autre écran** : fais glisser la fenêtre du stream hors de
   l'application, ou clique sur « Ouvrir dans une fenêtre à part ». Elle devient
   une vraie fenêtre, avec son plein écran, et se rouvre au même endroit la fois
@@ -180,9 +185,8 @@ complémentaires* puis *Exécuter quand même*.
   Capture…) et dans le navigateur. Sur un téléphone, passe de la caméra selfie à
   celle du dos sans couper le partage.
 - **Streams Twitch** : donne ta chaîne dans ton profil. Quand tu es en direct,
-  « TWITCH » apparaît à côté de ton pseudo et les autres regardent ton stream dans
-  Zogmate, un ou plusieurs à la fois, avec les partages d'écran. C'est le lecteur
-  officiel de Twitch, muet au départ : le serveur ne transporte pas la vidéo.
+  « TWITCH » apparaît à côté de ton pseudo et un clic dessus ouvre ton stream dans
+  le navigateur.
 
 </details>
 
@@ -194,7 +198,8 @@ complémentaires* puis *Exécuter quand même*.
   double clic y entre.
 - **Fichiers** : glisse-les n'importe où dans la fenêtre. Les images s'affichent
   dans la conversation et **les vidéos s'y lisent directement** (MP4 en H.264, avec
-  le son, pause et déplacement), les sons aussi. Tout se télécharge d'un clic.
+  le son, pause et déplacement), en petit, en grand ou en plein écran, les sons
+  aussi. Tout se télécharge d'un clic.
 - **Coller** : une image, des fichiers ou un long texte (au-delà de 8 000
   caractères, envoyé comme document `message.txt`).
 - **Émojis, GIF et réactions** : tous les émojis en couleur avec recherche, GIF
@@ -205,9 +210,20 @@ complémentaires* puis *Exécuter quand même*.
   canal est prévenu quand l'évènement commence.
 - **Jeux** : le bouton manette, en haut du canal, propose une partie. Qui la propose
   la gère. **Gribouille** : chacun dessine un mot à son tour, les autres le devinent
-  (12 joueurs, mots en français ou en anglais, et les tiens). **Poker** : du Texas
-  hold'em jusqu'au dernier joueur (8 joueurs), gratuit, ou en misant des Sparks. On y
-  joue aussi depuis un navigateur ; seules les mises demandent l'application.
+  (12 joueurs, mots en français ou en anglais, et les tiens). **Poker** (8 joueurs) :
+  du Texas hold'em en tournoi, gratuit ou en misant des Sparks, où le dernier en jeu
+  emporte tout ; qui le propose peut permettre la recave jusqu'à un niveau de blindes.
+  Ou en cashgame : un jeton vaut un Spark, les blindes ne montent pas, chacun arrive et
+  repart quand il veut avec ses jetons. Les règles de la partie et l'historique des
+  mains restent à portée de clic, et le gagnant montre sa main s'il le veut.
+  **Qui a soufflé ?** : une nuit dans un refuge (4 à 12 joueurs). Les flammes font leurs
+  corvées pour nourrir le grand feu, un Souffleur caché parmi elles les éteint, et on se
+  réunit pour voter. On n'entend que ceux qui sont près de soi, sauf réglage contraire.
+  On y joue aussi depuis un navigateur ; seuls les Sparks demandent l'application.
+  Chaque jeu a son style (couleurs, titres, motif) et ses bruitages, décrits dans
+  `assets/jeux/styles.json` et partagés par les deux clients. Le bandeau du jeu règle leur volume ou les coupe.
+  Pendant une partie, un joueur peut **réagir** d'un émoji, qui s'affiche au-dessus de sa
+  flamme : une réaction toutes les deux secondes, parmi douze.
 - **Taguer quelqu'un** : tape `@` et choisis son pseudo. La personne est prévenue
   par un son et une notification, même si elle est dans un autre canal (sauf si ce
   canal lui est fermé).
@@ -270,7 +286,7 @@ complémentaires* puis *Exécuter quand même*.
 - **Règles et modération** : règlement à accepter en entrant, rôles (membre,
   modérateur, administrateur), expulsion, bannissement temporaire ou définitif.
   L'administrateur règle tout depuis l'application : nom, accueil, règlement, mot
-  de passe, **nom et couleur des rôles**, **29 droits par rôle**, que chaque canal
+  de passe, **nom et couleur des rôles**, **30 droits par rôle**, que chaque canal
   peut changer chez lui, et des rôles supplémentaires créés en **dupliquant** un
   rôle existant.
 - **Déplacer quelqu'un** : un modérateur le fait glisser sur un canal ; se glisser
@@ -290,10 +306,13 @@ complémentaires* puis *Exécuter quand même*.
   d'autres amis dans l'appel (voix, tchat, fichiers, écran).
 - **Amis sans compte** : chaque ordinateur a un tag unique, du type
   `TOMAZKI#EUW99`. Ajoute tes amis, vois quand ils se connectent et sur quel
-  serveur tu les as vus pour la dernière fois. Avec son **code ami**, tu ajoutes
-  quelqu'un même s'il est hors ligne et sans serveur commun.
+  serveur tu les as vus pour la dernière fois. Avec son **code ami**, du type
+  `TOMAZKI#EUW99K7QF2`, tu ajoutes quelqu'un que tu n'as jamais croisé sur un
+  serveur, puis tu l'appelles.
 - **Poke** : attire l'attention de quelqu'un (son, bannière, fenêtre qui tremble).
   Le petit mot peut être **lu à voix haute** chez lui, avec la voix que tu choisis.
+  Sa flamme réagit avec l'**animation** que tu choisis (sursaut, salto, crêpe, fusée,
+  coup de foudre…) : deux sont gratuites, les autres se débloquent avec des Sparks.
   Réglable par rôle, et chacun peut refuser les pokes ou la lecture. Pas de poke
   vers quelqu'un qui partage son écran.
 - **Bloquer** : un clic droit sur quelqu'un bloque ses pokes, ses chuchotements, ou
@@ -305,10 +324,15 @@ complémentaires* puis *Exécuter quand même*.
   Réglages, Sparks. On peut aussi en miser au poker : celui
   qui propose la partie fixe la mise, sans limite. Le registre garde les mises
   et paie le gagnant quand les autres joueurs ont confirmé, ou ne répondent plus depuis cinq
-  minutes ; si la partie n'a pas lieu ou finit en désaccord, chacun est remboursé. Ce que l'application envoie pour les compter
+  minutes ; si la partie n'a pas lieu ou finit en désaccord, chacun est remboursé. En
+  cashgame, les comptes d'un coup valent quand les joueurs présents ont envoyé les
+  mêmes ; en cas de désaccord, chacun repart avec ce qui était confirmé. Ce que l'application envoie pour les compter
   est décrit dans [PRIVACY.md](PRIVACY.md). Les comptes sont tenus par un petit service à part, `zogmate-registre`
   (installation : `deploy/install-registre.sh`). Un panel web, `zogmate-admin`, crée les
-  codes cadeaux et corrige un compte (`deploy/install-admin.sh`).
+  codes cadeaux, corrige un compte et lit les feedbacks (`deploy/install-admin.sh`).
+- **Feedback** (Réglages) : envoie une idée ou un problème au créateur de Zogmate et
+  suis ce qu'il devient. Retenu, il rapporte 50 Sparks ; traité, 100 de plus. Depuis
+  l'application seulement, avec un compte Sparks.
 - **La même identité sur tous tes appareils** : sans mot de passe à retenir, un code
   d'appairage à usage unique (ou un fichier protégé par mot de passe) transporte
   ton identité sur un autre appareil. Tu y retrouves ton tag, tes rôles, tes amis,
@@ -338,13 +362,18 @@ complémentaires* puis *Exécuter quand même*.
   partages ton écran, ou quand une autre application est en plein écran (Windows).
   Les arrivées et les départs s'entendent quand même en jeu et pendant un partage,
   comme ce qui t'arrive à toi (micro bloqué, connexion perdue). Tout se règle dans
-  Réglages, « Sons ».
+  Réglages, « Sons et alertes ».
 - **Savoir qui vient et qui part** : un son, ou une voix, quand quelqu'un rejoint
   ou quitte ton canal, et un autre quand un ami ou une autre personne se connecte
   au serveur ou s'en va.
 - **Une voix, un son ou rien** : pour chaque notification (arrivées, messages, pokes,
-  appels, jeux, micro, connexion), dans Réglages, « Sons ». Un bouton fait écouter
-  chacune.
+  appels, jeux, micro, connexion), dans Réglages, « Sons et alertes ». Un bouton fait
+  écouter chacune.
+- **Alertes à l'écran** : une bulle pour chaque évènement (message privé, mention,
+  poke, ami, partage d'écran, nouvelle partie, ton tour de jouer). Un clic mène à ce
+  qu'elle annonce, et chacune se coupe au même endroit. Quand Zogmate est réduit ou en
+  arrière-plan, elles s'affichent dans un coin de l'écran. Pour en enlever une, fais-la
+  glisser hors de l'écran ; les autres attendent ton retour.
 - **Mises à jour automatiques** : au lancement, Zogmate installe la nouvelle
   version s'il y en a une, puis se relance (version installée sous Windows, réglage
   désactivable). S'il est déjà ouvert, il prévient, laisse quelques secondes pour
@@ -428,10 +457,23 @@ sonne, il répond, et te voilà dans un appel avec voix, tchat, fichiers et
 partage d'écran. Pendant l'appel, appeler un autre ami l'invite à te
 rejoindre. La conversation va directement de ta machine à la sienne.
 
-Pour pouvoir s'appeler, deux amis doivent s'être retrouvés une fois sur un
-même serveur avec la version 0.6 ou plus : leurs applications y échangent la
-clé qui leur permet ensuite de se retrouver sans serveur. Les appels directs
-se désactivent dans les réglages.
+Les box et le pare-feu de Windows bloquent d'habitude ce qui vient de
+l'extérieur. Zogmate s'en occupe seul : il ouvre le port si la box l'accepte,
+utilise l'IPv6 s'il y en a, et sinon **perce** un passage. L'application qui
+appelle laisse un mot chiffré à l'autre dans l'annuaire, et les deux s'envoient
+des paquets au même moment : chaque box croit recevoir une réponse et laisse
+passer. Dans ce dernier cas, l'appel met jusqu'à 45 secondes à sonner, et les
+deux applications doivent être à jour.
+
+Pas besoin de s'être déjà croisés sur un serveur. Copie ton **code ami** (en
+bas de ta liste d'amis), envoie-le ; l'autre le colle dans « Ajouter », tu
+acceptes, et vous pouvez vous appeler. Le code est ton tag, suivi de cinq
+caractères : `TOMAZKI#EUW99K7QF2`. La demande passe par l'annuaire
+décentralisé, chiffrée et signée, sans connexion directe : elle arrive même si
+une box bloque. Vous n'avez pas besoin d'être là au même moment, à deux heures
+près ; au-delà, elle attend que l'application de l'autre soit ouverte. Les deux
+applications doivent être à jour. Les appels directs se désactivent dans les
+réglages, et les demandes à distance avec eux.
 
 ### Mes appareils
 
@@ -593,7 +635,7 @@ envoyés : copie de temps en temps le dossier `zogmate-data` ailleurs.
 ## Rôles
 
 Tout se règle dans **☰ → Paramètres du serveur**. La page « Droits des rôles »
-donne à chaque rôle 29 droits séparés : entrer dans les canaux, parler, écrire,
+donne à chaque rôle 30 droits séparés : entrer dans les canaux, parler, écrire,
 envoyer des liens, des fichiers ou des messages privés, réagir, partager ou
 regarder un écran, poker, changer de pseudo, déplacer, expulser, rendre muet,
 épingler, donner des rôles, régler le serveur… L'administrateur les a tous.
@@ -601,7 +643,8 @@ regarder un écran, poker, changer de pseudo, déplacer, expulser, rendre muet,
 **Droits d'un canal** : clic droit sur le canal, « Régler le canal… ».
 
 - « Qui peut entrer » : ouvert à tous, ou privé. Un canal privé ne laisse entrer
-  que les rôles et les personnes choisis. Un modérateur qui n'est pas choisi
+  que les rôles et les personnes choisis. « Verrouillé », dans le menu du canal,
+  le ferme à tous d'un clic, modérateurs compris. Un modérateur qui n'est pas choisi
   n'entre pas et ne peut pas changer ce réglage.
 - « Invisible pour les autres », activé d'office sur un canal privé : ceux qui ne
   peuvent pas y entrer ne voient ni le canal, ni ses sous-canaux, ni les personnes
@@ -623,6 +666,13 @@ de celui qui agit dépasse la protection du rôle visé. Par défaut un modérat
 a 50 partout : il peut agir sur les membres mais pas sur un autre modérateur.
 Monte sa force au-dessus de 50 pour le lui permettre. On peut aussi limiter la
 durée des bannissements qu'un rôle peut prononcer.
+
+**Passer outre un canal fermé** : trois droits permettent à un rôle d'« Ignorer les
+verrous », les « mots de passe » ou les « limites de places ». Ils ne suffisent que
+si la **force d'entrée** du rôle (50 au départ) dépasse la **protection du canal**
+(0 au départ, dans « Qui peut entrer »). À 100, seuls les administrateurs passent.
+D'office, un modérateur n'ignore que les limites de places. Qui ne peut pas entrer
+dans un canal ne peut ni le régler, ni y déplacer quelqu'un.
 
 L'administrateur est intouchable : personne ne peut le déplacer, l'expulser ou
 le bannir, et il a toujours tous les droits au niveau le plus élevé.
@@ -736,9 +786,12 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   (deux applications sur une même machine), pas encore sur l'annuaire public
   réel ni entre deux box. Un nom ou un ami peut mettre quelques secondes à
   être trouvé, et jusqu'à une minute juste après le démarrage.
-- Appels directs : l'appel est hébergé par celui qui appelle, dont la box doit
-  laisser entrer la connexion (UPnP, comme pour un serveur). Derrière une
-  adresse IP partagée (4G/5G), on peut recevoir un appel mais pas en lancer.
+- Appels directs : le perçage des box a été essayé avec des box simulées sous
+  Linux. Il échoue sans IPv6 quand une des deux connexions change de port à chaque
+  destinataire (4G/5G, certaines entreprises) et que l'autre n'a pas pu ouvrir
+  le sien, ou quand un réseau interdit l'UDP : l'application le dit, et il
+  reste à se retrouver sur un serveur. Quelqu'un qu'un participant invite sans
+  que l'hôte l'ait en ami peut aussi être bloqué par la box de l'hôte.
   Si celui qui a lancé l'appel raccroche, l'appel se termine pour tous.
 - Lecteur vidéo : MP4/MOV en H.264 avec son AAC. Les autres formats (WebM,
   HEVC, AV1) s'ouvrent dans le lecteur du système. Le son est joué en mono.
@@ -751,9 +804,10 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - Amis : pas de serveur central, donc la présence d'un ami n'est visible que
   sur le serveur où tu es connecté. Hors de là, Zogmate indique le dernier
   serveur où il a été vu. Une demande d'ami se fait entre deux personnes
-  connectées au même serveur, ou avec un code ami (bouton ➕, « Ajouter un
-  ami ») : la demande arrive alors quand les deux applications sont ouvertes
-  et que les appels directs sont activés chez celui qui la reçoit.
+  connectées au même serveur, ou avec un code ami (« Ajouter ») : la demande
+  met alors jusqu'à quelques minutes, et demande que les appels directs soient
+  activés chez les deux. Qui a ton code peut encombrer ta boîte et retarder les
+  demandes des autres, sans pouvoir les lire.
 - Recherche de GIF : elle demande une clé GIPHY, fournie dans les versions
   publiées quand le secret `GIPHY_API_KEY` du dépôt est renseigné, ou saisie
   par chacun dans Réglages, « Tchat et contacts ». Une clé gratuite est limitée
@@ -814,12 +868,9 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   l'application. Une version plus ancienne que la 0.20 montre une webcam
   séparée sous l'écran, dans la même image. Une caméra virtuelle (OBS, Logi
   Capture) doit avoir été démarrée au moins une fois dans son logiciel.
-- Twitch : le lecteur s'affiche dans l'application Windows (il demande WebView2,
-  présent d'origine sous Windows 11) et sur le site ; ailleurs, le stream s'ouvre
-  dans le navigateur. Il s'efface quand un menu passe devant, car Twitch ne veut
-  pas que son lecteur soit recouvert. Un début ou une fin de direct se voit
-  avec quelques minutes de retard. `twitch_lookup = false` dans la configuration
-  du serveur coupe cette vérification.
+- Twitch : un début ou une fin de direct se voit avec quelques minutes de retard.
+  `twitch_lookup = false` dans la configuration du serveur coupe cette
+  vérification.
 - Linux : capture d'écran sous X11 uniquement. macOS : pas de partage d'écran.
 
 ## Feuille de route

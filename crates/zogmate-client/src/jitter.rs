@@ -45,6 +45,9 @@ pub struct JitterBuffer {
     /// Plus petite avance observée, et trames jouées depuis.
     lowest: usize,
     observed: u32,
+    /// Trames à laisser passer avant de jouer, et avance qui en reste.
+    wait: usize,
+    slack: usize,
 }
 
 impl Default for JitterBuffer {
@@ -57,6 +60,8 @@ impl Default for JitterBuffer {
             target: MIN_PREBUFFER,
             lowest: usize::MAX,
             observed: 0,
+            wait: 0,
+            slack: 0,
         }
     }
 }
@@ -83,6 +88,13 @@ impl JitterBuffer {
         }
     }
 
+    /// Retient la suite pendant `frames` trames. Rien n'est perdu ni accéléré :
+    /// l'avance prise se résorbe peu à peu, ou à la prochaine pause.
+    pub fn hold(&mut self, frames: usize) {
+        self.wait = frames;
+        self.slack = frames;
+    }
+
     fn oldest(&self) -> Option<u16> {
         let any = *self.packets.keys().next()?;
         Some(
@@ -103,6 +115,7 @@ impl JitterBuffer {
         self.next_seq = None;
         self.playing = false;
         self.losses = 0;
+        self.slack = 0;
     }
 
     fn observe_again(&mut self) {
@@ -114,7 +127,7 @@ impl JitterBuffer {
     /// elle n'a servi à rien depuis un moment.
     fn should_merge(&mut self) -> bool {
         let depth = self.packets.len();
-        if depth > self.target + EXCESS {
+        if depth > self.target + EXCESS + self.slack {
             return true;
         }
         self.lowest = self.lowest.min(depth);
@@ -125,15 +138,20 @@ impl JitterBuffer {
         let spare = self.lowest > MIN_PREBUFFER;
         self.observe_again();
         self.target = (self.target - 1).max(MIN_PREBUFFER);
+        self.slack = self.slack.saturating_sub(1);
         spare
     }
 
     /// Trame suivante à jouer (appelé toutes les 20 ms).
     pub fn pop(&mut self) -> Next {
+        if self.wait > 0 {
+            self.wait -= 1;
+            return Next::Silent;
+        }
         if !self.playing {
             return Next::Silent;
         }
-        if self.packets.len() > MAX_BUFFERED {
+        if self.packets.len() > MAX_BUFFERED + self.slack {
             while self.packets.len() > self.target {
                 if let Some(old) = self.oldest() {
                     self.packets.remove(&old);
@@ -167,6 +185,7 @@ impl JitterBuffer {
                 if end && self.packets.is_empty() {
                     self.playing = false;
                     self.next_seq = None;
+                    self.slack = 0;
                 }
                 let after = seq.wrapping_add(1);
                 if merge
@@ -311,6 +330,26 @@ mod tests {
             assert_eq!(jb.pop(), frame(n));
             jb.push(n as u16 + 3, &[n + 3], false);
         }
+    }
+
+    /// Retenue le temps d'un son, la phrase est jouée ensuite, entière.
+    #[test]
+    fn a_held_sentence_starts_later_and_loses_nothing() {
+        let mut jb = JitterBuffer::default();
+        jb.hold(11);
+        let mut heard = Vec::new();
+        for n in 0..100u8 {
+            jb.push(n as u16, &[n], n == 99);
+            match jb.pop() {
+                Next::Silent => assert!(n < 11, "{n}"),
+                Next::Frame(d) => heard.push(d[0]),
+                other => panic!("{other:?}"),
+            }
+        }
+        while let Next::Frame(d) = jb.pop() {
+            heard.push(d[0]);
+        }
+        assert_eq!(heard, (0..100).collect::<Vec<_>>());
     }
 
     #[test]

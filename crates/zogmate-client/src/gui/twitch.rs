@@ -1,65 +1,42 @@
-//! Streams Twitch des autres, regardés dans Zogmate comme un partage d'écran.
-//!
-//! L'image vient du lecteur officiel de Twitch : une page web posée sur la
-//! tuile (`web`). Rien ne doit le recouvrir, donc il s'efface dès qu'un menu ou
-//! une fenêtre de Zogmate passe devant.
+//! Streams Twitch des autres : Zogmate dit qui est en direct, et le stream
+//! s'ouvre dans le navigateur.
 
-use super::i18n::{te, tr};
+use super::i18n::tr;
 use super::icons;
 use super::theme::{self, pal};
 use super::{App, tinted};
 use eframe::egui::{self, Color32, RichText};
-use std::collections::{BTreeSet, HashMap, HashSet};
 use zogmate_proto::{ClientId, ClientMsg, twitch_channel};
-
-#[cfg(windows)]
-#[path = "twitch/web.rs"]
-mod web;
-/// Seul Windows a de quoi montrer une page web dans une fenêtre.
-#[cfg(not(windows))]
-#[path = "twitch/none.rs"]
-mod web;
-
-/// Un stream Twitch a sa propre tuile : la personne, plus ce bit.
-pub const TWITCH: ClientId = 1 << 30;
 
 /// Violet de Twitch.
 pub const PURPLE: Color32 = Color32::from_rgb(0x91, 0x46, 0xff);
 
-pub fn is_twitch(tile: ClientId) -> bool {
-    tile & TWITCH != 0
+/// Ouvre une chaîne dans le navigateur. Son nom vient d'un serveur : il est
+/// vérifié avant de faire une adresse.
+fn open_channel(channel: &str) {
+    if let Some(channel) = twitch_channel(channel) {
+        let _ = open::that_detached(format!("https://www.twitch.tv/{channel}"));
+    }
 }
 
-pub fn address(channel: &str) -> String {
-    format!("https://www.twitch.tv/{channel}")
+/// Efface ce que gardait le lecteur intégré, jusqu'à la 0.29 : ses pages, son
+/// cache et ses cookies.
+pub fn forget_player() {
+    let old = zogmate_client::net::config_dir().join("twitch");
+    if old.exists() {
+        std::thread::spawn(move || {
+            if let Err(e) = std::fs::remove_dir_all(&old) {
+                tracing::debug!("ancien lecteur Twitch : {e}");
+            }
+        });
+    }
 }
 
 #[derive(Default)]
 pub struct Twitch {
-    /// Personnes dont je regarde le stream.
-    pub watched: BTreeSet<ClientId>,
-    /// Lecteurs ouverts : chacun avec sa chaîne.
-    players: HashMap<ClientId, (String, web::Player)>,
-    /// Lecteurs montrés pendant cette image.
-    shown: BTreeSet<ClientId>,
     /// Ma chaîne, en cours de saisie dans les réglages.
     draft: Option<String>,
     wrong: bool,
-}
-
-impl Twitch {
-    /// Le stream où l'on vient de cliquer, dans son lecteur.
-    pub(super) fn clicked(&self) -> Option<ClientId> {
-        let mut players = self.players.iter();
-        players.find_map(|(id, (_, p))| p.clicked().then_some(*id))
-    }
-
-    /// Fait taire les lecteurs dont la tuile n'est pas dans `heard`.
-    pub(super) fn listen(&mut self, heard: &HashSet<ClientId>) {
-        for (id, (_, player)) in &mut self.players {
-            player.listen(heard.contains(&(id | TWITCH)));
-        }
-    }
 }
 
 impl super::ServerView {
@@ -76,86 +53,13 @@ impl super::ServerView {
 }
 
 impl App {
-    pub(super) fn unwatch_twitch(&mut self, id: ClientId) {
-        self.twitch.watched.remove(&id);
-        self.twitch.players.remove(&id);
-    }
-
-    /// Tuiles des streams regardés, parmi les personnes encore là.
-    pub(super) fn twitch_tiles(&mut self) -> Vec<ClientId> {
-        let Some(v) = &self.view else {
-            self.twitch.watched.clear();
-            return Vec::new();
-        };
-        self.twitch.watched.retain(|id| {
-            let c = v.clients.get(id);
-            c.is_some_and(|c| v.twitch_of(&c.identity).is_some())
-        });
-        self.twitch.watched.iter().map(|id| id | TWITCH).collect()
-    }
-
-    /// À la fin de chaque image : cache les lecteurs qui n'ont plus de place à
-    /// l'écran, et ferme ceux qu'on ne regarde plus.
-    pub(super) fn twitch_tick(&mut self) {
-        let t = &mut self.twitch;
-        let shown = std::mem::take(&mut t.shown);
-        t.players.retain(|id, _| t.watched.contains(id));
-        for (id, (_, player)) in &mut t.players {
-            if !shown.contains(id) {
-                player.hide();
-            }
+    /// Ouvre le stream de cette personne dans le navigateur.
+    pub(super) fn open_twitch(&self, id: ClientId) {
+        let Some(v) = &self.view else { return };
+        let who = v.clients.get(&id);
+        if let Some(channel) = who.and_then(|c| v.twitch_of(&c.identity)) {
+            open_channel(channel);
         }
-    }
-
-    /// Le lecteur, dans ce rectangle de la fenêtre en cours.
-    pub(super) fn ui_twitch_player(&mut self, ui: &mut egui::Ui, rect: egui::Rect, id: ClientId) {
-        let channel = self.view.as_ref().and_then(|v| {
-            let c = v.clients.get(&id)?;
-            v.twitch_of(&c.identity).map(String::from)
-        });
-        let Some(channel) = channel else { return };
-        let covered = covered(ui, rect);
-        let players = &mut self.twitch.players;
-        if players.get(&id).is_some_and(|(c, _)| *c != channel) {
-            players.remove(&id);
-        }
-        let (_, player) = players
-            .entry(id)
-            .or_insert_with(|| (channel.clone(), web::Player::new(&channel, ui.ctx())));
-        let state = if covered {
-            Ok(false)
-        } else {
-            player.place(
-                self.stage.window_title(),
-                rect * ui.ctx().pixels_per_point(),
-            )
-        };
-        if !covered {
-            self.twitch.shown.insert(id);
-        }
-        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-        inside.set_clip_rect(rect.intersect(ui.clip_rect()));
-        let note = |ui: &mut egui::Ui, text: &str| {
-            ui.label(RichText::new(text).color(Color32::from_gray(170)));
-        };
-        inside.vertical_centered(|ui| {
-            ui.add_space((rect.height() / 2.0 - 30.0).max(6.0));
-            match state {
-                Ok(true) => {}
-                Ok(false) if covered => {
-                    note(ui, tr("Le stream revient dès que rien ne le recouvre"))
-                }
-                Ok(false) => note(ui, tr("Ouverture du stream…")),
-                Err(e) => {
-                    note(ui, &te(&e));
-                    ui.add_space(8.0);
-                    let text = RichText::new(tr("Regarder dans le navigateur")).color(theme::INK);
-                    if tinted(ui, true, PURPLE, egui::Button::new(text)).clicked() {
-                        let _ = open::that(address(&channel));
-                    }
-                }
-            }
-        });
     }
 
     /// Donne ma chaîne au serveur courant, s'il ne l'a pas déjà.
@@ -211,7 +115,9 @@ impl App {
             )
         } else {
             (
-                tr("Quand tu es en direct, les autres peuvent regarder ton stream dans Zogmate."),
+                tr(
+                    "Quand tu es en direct, les autres le voient et ouvrent ton stream dans leur navigateur.",
+                ),
                 p.dim,
             )
         };
@@ -259,20 +165,7 @@ impl App {
             .on_hover_text(tr("Ouvrir la chaîne dans le navigateur"))
             .clicked()
         {
-            let _ = open::that(address(channel));
+            open_channel(channel);
         }
     }
-}
-
-/// Quelque chose de Zogmate passe-t-il devant ce rectangle ?
-fn covered(ui: &egui::Ui, rect: egui::Rect) -> bool {
-    let mine = ui.layer_id();
-    ui.ctx().memory(|m| {
-        let layers: Vec<egui::LayerId> = m.layer_ids().collect();
-        let above = layers.iter().skip_while(|l| **l != mine).skip(1);
-        above.filter(|l| l.order != egui::Order::Debug).any(|l| {
-            let seen = m.areas().is_visible(l);
-            seen && m.area_rect(l.id).is_some_and(|r| r.intersects(rect))
-        })
-    })
 }

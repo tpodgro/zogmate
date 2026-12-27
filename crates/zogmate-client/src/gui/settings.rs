@@ -64,6 +64,22 @@ pub struct Friend {
     pub pending: bool,
 }
 
+/// Quelqu'un que j'ajoute avec son code ami, pas encore retrouvé.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Invite {
+    pub code: String,
+    /// Pseudo écrit devant le code (peut être vide).
+    #[serde(default)]
+    pub name: String,
+}
+
+impl Invite {
+    /// `Pseudo#CODE`, ou `#CODE`.
+    pub fn label(&self) -> String {
+        format!("{}#{}", self.name, self.code)
+    }
+}
+
 impl Friend {
     pub fn tag(&self) -> String {
         zogmate_proto::tag_of(&self.identity)
@@ -133,6 +149,8 @@ pub struct Settings {
     pub shortcuts: std::collections::BTreeMap<String, u32>,
     pub share_height: u32,
     pub share_fps: u32,
+    /// Mode étiré : pas de bandes noires autour d'un jeu en 4/3.
+    pub share_stretched: bool,
     /// Masquer l'aperçu de mon propre partage (il n'est alors plus calculé).
     pub hide_share_preview: bool,
     /// Partager le son avec l'écran (dernier choix).
@@ -177,6 +195,17 @@ pub struct Settings {
     /// Voix, son ou rien, pour chaque notification (`Sound::key`). Celles qui
     /// n'y sont pas suivent les réglages d'avant : voir [`Settings::notice`].
     pub notices: BTreeMap<String, Notice>,
+    /// Les bruitages des jeux : crayon, cartes, jetons.
+    pub game_sounds: bool,
+    /// Leur volume, par-dessus celui des sons. Gardé quand on les coupe.
+    pub game_volume: f32,
+    /// Alertes à l'écran, et celles que j'ai réglées (`Sound::key`).
+    pub alerts: bool,
+    /// Hors de la fenêtre aussi, quand elle est réduite ou en arrière-plan.
+    pub alerts_outside: bool,
+    /// Même par-dessus un jeu en plein écran.
+    pub alerts_full: bool,
+    pub alert_choices: BTreeMap<String, bool>,
     pub sound_presence: bool,
     /// Entendre aussi qui se connecte au serveur ou le quitte, dans les autres
     /// canaux.
@@ -194,6 +223,10 @@ pub struct Settings {
     pub quiet_full: bool,
     pub sound_messages: bool,
     pub friends: Vec<Friend>,
+    /// Codes ami saisis dont on cherche encore la personne.
+    pub invites: Vec<Invite>,
+    /// Identités dont j'ai refusé la demande : elle ne revient plus.
+    pub refused: Vec<String>,
     /// Panneau de droite (membres) visible.
     pub show_people: bool,
     /// Accepter les pokes des autres utilisateurs.
@@ -228,6 +261,8 @@ pub struct Settings {
     pub poke_speech: bool,
     /// Dernière voix choisie pour mes pokes (0 = aucune).
     pub poke_voice: u8,
+    /// Dernière animation choisie pour mes pokes (voir `pokes::STYLES`).
+    pub poke_style: u8,
     /// Volume de toutes les voix d'un coup.
     pub voice_volume: f32,
     /// Amener toutes les voix au même volume.
@@ -288,6 +323,10 @@ pub struct Settings {
     pub sparks_receipt: Option<zogmate_registre::signed::Receipt>,
     /// Numéro du dernier don reçu qui m'a été annoncé.
     pub sparks_gift_seen: u32,
+    /// Date du dernier gain d'un feedback qui m'a été annoncé.
+    pub sparks_feedback_seen: u64,
+    /// Gains uniques déjà reçus, que je ne veux plus voir dans la liste.
+    pub sparks_hidden: Vec<String>,
     /// Mon compte a été sauvegardé dans un fichier.
     pub backed_up: bool,
     /// Personnes dont je bloque les pokes ou les chuchotements, par identité.
@@ -339,6 +378,7 @@ impl Default for Settings {
             shortcuts: Default::default(),
             share_height: 1080,
             share_fps: 15,
+            share_stretched: false,
             hide_share_preview: false,
             share_audio: true,
             share_all_sound: false,
@@ -360,8 +400,14 @@ impl Default for Settings {
             accepted_rules: BTreeMap::new(),
             theme: "zogmate".into(),
             sounds: true,
+            game_sounds: true,
+            game_volume: 1.0,
             sound_volume: 0.8,
             notices: BTreeMap::new(),
+            alerts: true,
+            alerts_outside: true,
+            alerts_full: false,
+            alert_choices: BTreeMap::new(),
             sound_presence: true,
             sound_server: true,
             presence_kept: true,
@@ -372,6 +418,8 @@ impl Default for Settings {
             quiet_full: true,
             sound_messages: true,
             friends: Vec::new(),
+            invites: Vec::new(),
+            refused: Vec::new(),
             show_people: true,
             accept_pokes: true,
             poke_shake: true,
@@ -389,6 +437,7 @@ impl Default for Settings {
             giphy_key: String::new(),
             poke_speech: true,
             poke_voice: 1,
+            poke_style: 0,
             voice_volume: 1.0,
             even_voices: true,
             overlay: Default::default(),
@@ -408,6 +457,8 @@ impl Default for Settings {
             sparks_erased: false,
             sparks_receipt: None,
             sparks_gift_seen: 0,
+            sparks_feedback_seen: 0,
+            sparks_hidden: Vec::new(),
             backed_up: false,
             stage_place: Default::default(),
             screen_size: super::stand::SIZE,
@@ -439,6 +490,34 @@ pub enum Voicing {
 }
 
 impl Settings {
+    /// Ce qu'on entend des bruitages des jeux, de 0 à 1.
+    pub fn game_loudness(&self) -> f32 {
+        if self.game_sounds {
+            self.game_volume.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// Règle les bruitages des jeux. À zéro, ils sont coupés, et le volume d'avant
+    /// attend qu'on les remette.
+    pub fn set_game_loudness(&mut self, volume: f32) {
+        self.game_sounds = volume > 0.0;
+        if self.game_sounds {
+            self.game_volume = volume.min(1.0);
+        }
+    }
+
+    /// Coupe les bruitages des jeux, ou les remet assez fort pour qu'on les entende.
+    pub fn toggle_game_sounds(&mut self) {
+        let muted = self.game_loudness() <= 0.0;
+        self.set_game_loudness(if muted {
+            self.game_volume.max(0.2)
+        } else {
+            0.0
+        });
+    }
+
     /// Zogmate choisit la force contre le bruit.
     pub fn denoise_auto(&self) -> bool {
         self.denoise_auto.unwrap_or(self.denoise_level == 100)
@@ -680,7 +759,10 @@ impl Settings {
     pub fn notice(&self, sound: Sound) -> Notice {
         use Sound::*;
         if let Some(way) = self.notices.get(sound.key()) {
-            return *way;
+            return match way {
+                Notice::Voice if !sound.is_spoken() => Notice::Sound,
+                way => *way,
+            };
         }
         let on = match sound {
             Join | Leave => self.sound_presence,
@@ -688,7 +770,8 @@ impl Settings {
             Message | Private | Mention => self.sound_messages,
             _ => true,
         };
-        let spoken = !matches!(sound, Message | Private | Mention | Poke | Ring | Error);
+        let quiet = matches!(sound, Message | Private | Mention | Poke | Ring | Error);
+        let spoken = sound.is_spoken() && !quiet;
         match (on, self.sound_voice && spoken) {
             (false, _) => Notice::Off,
             (true, true) => Notice::Voice,
@@ -703,8 +786,8 @@ impl Settings {
 
     /// Ce que font toutes les notifications actives, si c'est la même chose.
     pub fn common_notice(&self) -> Option<Notice> {
-        let ways = Sound::ALL.map(|s| self.notice(s));
-        let mut on = ways.into_iter().filter(|w| *w != Notice::Off);
+        let all = Sound::ALL.into_iter().filter(|s| s.is_spoken());
+        let mut on = all.map(|s| self.notice(s)).filter(|w| *w != Notice::Off);
         let first = on.next()?;
         on.all(|w| w == first).then_some(first)
     }
@@ -984,6 +1067,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_muted_game_comes_back_at_its_volume() {
+        let mut s = Settings::default();
+        s.set_game_loudness(0.4);
+        s.toggle_game_sounds();
+        assert_eq!(s.game_loudness(), 0.0);
+        s.toggle_game_sounds();
+        assert_eq!(s.game_loudness(), 0.4);
+        // Glissé jusqu'à zéro, on ne le remet pas inaudible.
+        s.set_game_loudness(0.01);
+        s.set_game_loudness(0.0);
+        s.toggle_game_sounds();
+        assert_eq!(s.game_loudness(), 0.2);
+    }
+
+    #[test]
     fn a_new_calibration_is_offered_once() {
         let load = |text: &str| {
             let mut s: Settings = toml::from_str(text).unwrap();
@@ -1204,6 +1302,7 @@ mod tests {
         assert_eq!(s.notice(Sound::Poke), Notice::Voice);
         assert_eq!(s.notice(Sound::Online), Notice::Off);
         assert_eq!(s.common_notice(), Some(Notice::Voice));
+        assert_eq!(s.notice(Sound::Whisper), Notice::Sound);
         s.notices.insert(Sound::Online.key().into(), Notice::Sound);
         let text = toml::to_string_pretty(&s).unwrap();
         let s: Settings = toml::from_str(&text).unwrap();

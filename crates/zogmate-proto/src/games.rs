@@ -1,8 +1,11 @@
-//! Les jeux d'un canal : un dessin à deviner (« Gribouille ») et un poker.
+//! Les jeux d'un canal : un dessin à deviner (« Gribouille »), un poker, et une
+//! veillée où des Souffleurs se cachent parmi les flammes (« Qui a soufflé ? »,
+//! dans [`crate::refuge`]).
 //!
 //! Le serveur tient la partie. Chacun reçoit sa vue de la table, sans ce qu'il ne
 //! doit pas savoir : le mot à trouver, les cartes des autres.
 
+use crate::refuge::{MAX_FLAMES, MIN_FLAMES, RefugeAct, RefugeSetup, RefugeView};
 use crate::{ChannelId, clean_text};
 use serde::{Deserialize, Serialize};
 
@@ -17,11 +20,43 @@ pub const MAX_STAKE: u32 = 100_000_000;
 /// Jetons donnés à chacun au début d'une partie de poker.
 pub const CHIPS: u32 = 1500;
 
+/// Petite et grosse blindes d'un tournoi, niveau par niveau.
+pub const BLINDS: [(u32, u32); 14] = [
+    (10, 20),
+    (15, 30),
+    (25, 50),
+    (50, 100),
+    (75, 150),
+    (100, 200),
+    (150, 300),
+    (200, 400),
+    (300, 600),
+    (500, 1000),
+    (750, 1500),
+    (1000, 2000),
+    (2000, 4000),
+    (4000, 8000),
+];
+/// Une cave de cashgame, en grosses blindes : la plus petite et la plus grande.
+pub const CAVES: (u32, u32) = (20, 200);
+/// Plus grande petite blinde d'un cashgame, en Sparks.
+pub const MAX_SMALL: u32 = 10_000;
+
 /// Mots ajoutés par celui qui propose la partie.
 pub const MAX_WORDS: usize = 200;
 pub const MAX_WORD: usize = 30;
 /// Longueur d'une proposition.
 pub const MAX_GUESS: usize = 60;
+
+/// Les réactions d'un joueur, au-dessus de sa flamme. La liste est fermée : avec
+/// tous les émojis, le dessinateur montrerait son mot au lieu de le dessiner.
+pub const CHEERS: [&str; 12] = [
+    "😂", "😍", "😮", "😱", "😭", "😡", "🤔", "🙄", "👏", "👍", "👎", "🎉",
+];
+/// Millisecondes entre deux réactions d'une même personne.
+pub const CHEER_EVERY: u64 = 2000;
+/// Millisecondes pendant lesquelles une réaction reste affichée.
+pub const CHEER_SHOWN: u64 = 3000;
 
 /// Taille de la feuille, en points.
 pub const SHEET: (u16, u16) = (1200, 900);
@@ -40,6 +75,8 @@ pub const MAX_POINTS: usize = 256;
 pub enum Kind {
     Draw,
     Poker,
+    // ---- Protocole 35 ----
+    Refuge,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,10 +123,43 @@ impl Default for PokerSetup {
     }
 }
 
+/// Ce qui complète les réglages du poker (protocole 34).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct House {
+    /// Recave possible pendant ces premiers niveaux de blindes. Zéro : jamais.
+    pub rebuy: u8,
+    /// Cashgame : la petite blinde, en Sparks. Zéro : un tournoi.
+    pub cash: u32,
+}
+
+impl House {
+    pub fn sanitize(&mut self) {
+        self.rebuy = self.rebuy.min(BLINDS.len() as u8);
+        self.cash = self.cash.min(MAX_SMALL);
+    }
+
+    pub fn is_cash(&self) -> bool {
+        self.cash > 0
+    }
+
+    /// Blindes d'un cashgame : elles ne montent pas.
+    pub fn blinds(&self) -> (u32, u32) {
+        (self.cash, self.cash * 2)
+    }
+
+    /// Ce qu'on apporte à une table de cashgame, au moins et au plus.
+    pub fn caves(&self) -> (u32, u32) {
+        let big = self.blinds().1;
+        (big * CAVES.0, big * CAVES.1)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Setup {
     Draw(DrawSetup),
     Poker(PokerSetup),
+    // ---- Protocole 35 ----
+    Refuge(RefugeSetup),
 }
 
 impl Setup {
@@ -97,6 +167,7 @@ impl Setup {
         match kind {
             Kind::Draw => Self::Draw(DrawSetup::default()),
             Kind::Poker => Self::Poker(PokerSetup::default()),
+            Kind::Refuge => Self::Refuge(RefugeSetup::default()),
         }
     }
 
@@ -104,12 +175,13 @@ impl Setup {
         match self {
             Self::Draw(_) => Kind::Draw,
             Self::Poker(_) => Kind::Poker,
+            Self::Refuge(_) => Kind::Refuge,
         }
     }
 
     pub fn stake(&self) -> u32 {
         match self {
-            Self::Draw(_) => 0,
+            Self::Draw(_) | Self::Refuge(_) => 0,
             Self::Poker(p) => p.stake,
         }
     }
@@ -118,6 +190,15 @@ impl Setup {
         match self {
             Self::Draw(_) => MAX_ARTISTS,
             Self::Poker(_) => MAX_POKER,
+            Self::Refuge(_) => MAX_FLAMES,
+        }
+    }
+
+    /// Joueurs qu'il faut pour commencer.
+    pub fn least(&self) -> usize {
+        match self {
+            Self::Draw(_) | Self::Poker(_) => 2,
+            Self::Refuge(_) => MIN_FLAMES,
         }
     }
 
@@ -142,6 +223,7 @@ impl Setup {
                 p.seconds = p.seconds.clamp(10, 90);
                 p.level = p.level.clamp(1, 20);
             }
+            Self::Refuge(r) => r.sanitize(),
         }
     }
 }
@@ -261,6 +343,16 @@ pub enum Act {
     Play(Move),
     /// Une autre partie avec les mêmes joueurs (gérant).
     Again,
+    // ---- Protocole 34 ----
+    /// Tournoi ou cashgame, et recaves (gérant, avant le début).
+    House(House),
+    /// Éliminé, je veux revenir. Avec une mise, une place m'est gardée le temps
+    /// que je la dépose.
+    Rebuy,
+    /// J'ai gagné sans montrer mes cartes : je les montre.
+    Show,
+    // ---- Protocole 35 ----
+    Refuge(RefugeAct),
 }
 
 /// Une partie en cours sur le serveur, telle que tout le monde la voit.
@@ -311,6 +403,9 @@ pub enum Stage {
     Poker(PokerView),
     /// Fini : les places, du premier au dernier.
     Over(Vec<u8>),
+    // ---- Protocole 35 ----
+    /// La veillée au refuge, sa fin comprise.
+    Refuge(Box<RefugeView>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -406,6 +501,41 @@ pub struct PokerView {
     pub best: Vec<Card>,
 }
 
+/// Puis-je me recaver ?
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Rebuy {
+    #[default]
+    No,
+    Open,
+    /// On m'attend : il reste à déposer ma mise.
+    Asked,
+}
+
+/// Le reste d'une table de poker, vu par quelqu'un (protocole 34).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Felt {
+    pub house: House,
+    /// Niveau des blindes, à partir de zéro.
+    pub level: u8,
+    /// Mises de chaque place en tournoi : une, plus ses recaves.
+    pub entries: Vec<u8>,
+    pub rebuy: Rebuy,
+    /// La partie attend une dernière recave avant de finir.
+    pub last_call: bool,
+    /// J'ai gagné et mes cartes sont cachées : je peux les montrer.
+    pub may_show: bool,
+    /// Jetons de chaque place qui n'entrent en jeu qu'au prochain coup.
+    pub coming: Vec<u32>,
+    /// Je pars à la fin de ce coup (cashgame).
+    pub leaving: bool,
+    /// Tout ce que j'ai apporté à cette table de cashgame, d'après mes preuves.
+    pub brought: u32,
+    /// Les comptes d'un cashgame après ce nombre de coups : ce que chacun a gagné
+    /// ou perdu depuis son arrivée. Leur somme est nulle.
+    pub hand: u32,
+    pub nets: Vec<(String, i64)>,
+}
+
 /// Ce qui se dit pendant un dessin.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Said {
@@ -456,6 +586,13 @@ mod tests {
         s.sanitize();
         assert_eq!(s.stake(), MAX_STAKE);
         assert!(MAX_STAKE.checked_mul(MAX_POKER as u32).is_some());
+        let mut house = House {
+            rebuy: 99,
+            cash: u32::MAX,
+        };
+        house.sanitize();
+        assert_eq!((house.rebuy, house.cash), (14, MAX_SMALL));
+        assert_eq!(house.caves(), (400_000, 4_000_000));
     }
 
     #[test]

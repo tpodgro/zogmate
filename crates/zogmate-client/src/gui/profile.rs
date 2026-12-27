@@ -59,7 +59,7 @@ impl Presence {
 }
 
 /// Une durée en clair : « 5 min », « 2 h 07 », « 3 j 4 h ».
-fn duration(secs: u64) -> String {
+pub(super) fn duration(secs: u64) -> String {
     match secs {
         0..60 => tr("moins d'une minute").to_string(),
         60..3600 => tf!("{} min", secs / 60),

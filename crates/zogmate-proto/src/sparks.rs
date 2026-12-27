@@ -27,6 +27,11 @@ pub fn unhex(text: &str) -> Option<Vec<u8>> {
 /// Ce que le registre signe devant la preuve d'une mise.
 pub const TICKET: &[u8] = b"zogmate-mise-1\n";
 
+/// Et devant celle d'une recave, ou de ce qu'on apporte à un cashgame. `amount` y
+/// compte tout ce qui a été déposé pour cette partie : la même preuve ne sert pas
+/// deux fois.
+pub const CAVE: &[u8] = b"zogmate-cave-1\n";
+
 /// Une mise déposée auprès du registre pour une partie.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Ticket {

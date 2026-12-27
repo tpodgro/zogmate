@@ -37,20 +37,27 @@ pub enum Fate {
     Lost,
     /// Chacun a retrouvé sa mise.
     Refunded,
+    /// J'ai quitté un cashgame avec `pot` Sparks.
+    Cashed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stake {
     pub table: String,
     pub fate: Fate,
-    /// Tout ce qui est misé, ou l'a été.
+    /// Tout ce qui est misé, ou l'a été. En cashgame, ce qui est à moi.
     pub pot: u32,
+    /// Tout ce que j'ai déposé pour cette partie.
+    #[serde(default)]
+    pub mine: u32,
 }
 
 #[derive(Debug, Clone)]
 struct Player {
     /// Vide : son compte est effacé.
     id: String,
+    /// Mises déposées : une, plus ses recaves.
+    entries: u8,
     conceded: bool,
     last: u64,
     claimed: Option<u64>,
@@ -65,7 +72,8 @@ struct Pot {
 
 impl Pot {
     fn total(&self) -> u32 {
-        self.stake * self.players.len() as u32
+        let entries = self.players.iter().map(|p| u32::from(p.entries));
+        self.stake * entries.sum::<u32>()
     }
 
     fn player(&mut self, id: &str) -> Option<&mut Player> {
@@ -119,7 +127,8 @@ struct Done {
     /// Vide : tout a été rendu.
     to: Option<String>,
     pot: u32,
-    players: Vec<String>,
+    stake: u32,
+    players: Vec<(String, u8)>,
 }
 
 #[derive(Debug, Default)]
@@ -142,11 +151,22 @@ impl Pots {
                 });
                 pot.players.push(Player {
                     id: id.clone(),
+                    entries: 1,
                     conceded: id.is_empty(),
                     last: at,
                     claimed: None,
                 });
                 vec![(id.clone(), -i64::from(*amount))]
+            }
+            Event::Restaked { id, table } => {
+                let Some(pot) = self.live.get_mut(table) else {
+                    return vec![];
+                };
+                let stake = i64::from(pot.stake);
+                if let Some(p) = pot.player(id) {
+                    p.entries += 1;
+                }
+                vec![(id.clone(), -stake)]
             }
             Event::Unstaked { id, table } => {
                 let Some(pot) = self.live.get_mut(table) else {
@@ -180,23 +200,27 @@ impl Pots {
             Event::PotRefunded { table } => {
                 let stake = self.live.get(table).map_or(0, |p| i64::from(p.stake));
                 let back = self.finish(at, table, None).into_iter();
-                back.map(|id| (id, stake)).collect()
+                back.map(|(id, n)| (id, stake * i64::from(n))).collect()
             }
             _ => vec![],
         }
     }
 
-    fn finish(&mut self, at: u64, table: &str, to: Option<String>) -> Vec<String> {
+    fn finish(&mut self, at: u64, table: &str, to: Option<String>) -> Vec<(String, u8)> {
         let Some(pot) = self.live.remove(table) else {
             return vec![];
         };
         let total = pot.total();
-        let players: Vec<String> = pot.players.into_iter().map(|p| p.id).collect();
+        let stake = pot.stake;
+        let players: Vec<(String, u8)> = (pot.players.into_iter())
+            .map(|p| (p.id, p.entries))
+            .collect();
         self.done.retain(|_, d| d.at + REMEMBERED > at);
         let done = Done {
             at,
             to,
             pot: total,
+            stake,
             players: players.clone(),
         };
         self.done.insert(table.to_string(), done);
@@ -251,6 +275,31 @@ impl Pots {
             table: table.to_string(),
             amount,
         }))
+    }
+
+    /// Remet une mise après avoir tout perdu. `entry` : laquelle, à partir de deux.
+    /// La demander deux fois ne la paie qu'une.
+    pub fn rebuy(&self, id: &str, table: &str, entry: u8) -> Result<Option<Event>, Refusal> {
+        let pot = self.live.get(table).filter(|p| p.started.is_some());
+        let pot = pot.ok_or(Refusal::PotClosed)?;
+        let me = pot.players.iter().find(|p| p.id == id && !p.conceded);
+        let me = me.ok_or(Refusal::PotClosed)?;
+        if entry >= 2 && entry == me.entries {
+            return Ok(None);
+        }
+        let fits = pot.total().checked_add(pot.stake).is_some();
+        if me.entries.checked_add(1) != Some(entry) || !fits {
+            return Err(Refusal::PotClosed);
+        }
+        Ok(Some(Event::Restaked {
+            id: id.to_string(),
+            table: table.to_string(),
+        }))
+    }
+
+    /// La mise de cette partie.
+    pub fn price(&self, table: &str) -> u32 {
+        self.live.get(table).map_or(0, |p| p.stake)
     }
 
     /// Reprend sa mise avant le début.
@@ -309,27 +358,28 @@ impl Pots {
 
     /// Où en est la mise de cette personne.
     pub fn view(&self, id: &str, table: &str) -> Option<Stake> {
-        let (fate, pot) = if let Some(pot) = self.live.get(table) {
-            pot.players.iter().find(|p| p.id == id)?;
+        let (fate, pot, mine) = if let Some(pot) = self.live.get(table) {
+            let me = pot.players.iter().find(|p| p.id == id)?;
             let fate = match pot.started {
                 None => Fate::Open,
                 Some(_) => Fate::Playing,
             };
-            (fate, pot.total())
+            (fate, pot.total(), pot.stake * u32::from(me.entries))
         } else {
             let done = self.done.get(table)?;
-            done.players.iter().find(|p| *p == id)?;
+            let (_, entries) = done.players.iter().find(|p| p.0 == id)?;
             let fate = match &done.to {
                 None => Fate::Refunded,
                 Some(to) if to == id => Fate::Won,
                 Some(_) => Fate::Lost,
             };
-            (fate, done.pot)
+            (fate, done.pot, done.stake * u32::from(*entries))
         };
         Some(Stake {
             table: table.to_string(),
             fate,
             pot,
+            mine,
         })
     }
 }

@@ -8,11 +8,11 @@
 use super::skin::{self, Drawn, Eyes, Hold, Skin, When};
 use super::theme::{INK, mix};
 use super::tools::Art;
-use eframe::egui::{self, Color32, Pos2, epaint::Mesh, pos2, vec2};
+use eframe::egui::{self, Color32, Pos2, Vec2, epaint::Mesh, pos2, vec2};
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
-const BASE: f32 = 368.0;
+pub const BASE: f32 = 368.0;
 const CX: f32 = 199.0;
 
 fn lerp(a: f32, b: f32, k: f32) -> f32 {
@@ -328,6 +328,11 @@ impl Form {
         skin::with_locks(&mut self.locks, &mut self.dips, self.skin);
         skin::tuck(&mut self.locks, &mut self.dips, self.skin);
         self
+    }
+
+    /// Ce qui dépasse de son pied, en part de sa taille (voir [`skin::hang`]).
+    pub fn hang(&self, sag: f32) -> f32 {
+        skin::hang(self.skin, sag)
     }
 
     /// Un seul œil, au milieu : le visage Cyclope sans yeux choisis, ou ses yeux.
@@ -999,6 +1004,8 @@ pub struct Volume {
     /// Centre du corps à l'écran, et longueur d'une unité, en points.
     pub center: Pos2,
     pub unit: f32,
+    /// Où vont ses `x` et ses `y` à l'écran.
+    pub axes: [Vec2; 2],
     /// Ce qu'il faut dessiner autour du centre : gauche, bas, droite et haut.
     pub around: [f32; 4],
     /// Couleur du corps ; puis, d'une matière, celles des pointes et du pied, et
@@ -1045,9 +1052,10 @@ impl Flame<'_> {
             floor: floor + 0.02,
             center: at + vec2((CX - 200.0) * u, (middle - BASE) * u),
             unit: BODY * u,
+            axes: [vec2(1.0, 0.0), vec2(0.0, -1.0)],
             around: [-1.2, floor - 0.05, 1.2, 1.0],
-            color: skin::base_color(self.color, self.form.skin, self.mood),
-            ends: skin::ends(self.form.skin, self.mood),
+            color: skin::base_color(self.color, self.form.skin),
+            ends: skin::ends(self.form.skin),
             ..Default::default()
         };
         for (i, m) in bones.tips.iter().take(5).enumerate() {
@@ -1176,7 +1184,7 @@ impl Flame<'_> {
             let sum = p.points.iter().fold(vec2(0.0, 0.0), |a, b| a + b.to_vec2());
             let middle = (sum / p.points.len().max(1) as f32).to_pos2();
             // La couleur de la flamme à cet endroit : une matière la fait varier.
-            let own = || skin::body_color(self.color, self.form.skin, self.mood, middle.y);
+            let own = || skin::body_color(self.color, self.form.skin, middle.y);
             let mut color = p.color.unwrap_or_else(own);
             if let Some(light) = self.light.as_ref().filter(|_| !p.glow) {
                 color = light.on(color, middle, self.now.pose.sag * 150.0);
@@ -1224,14 +1232,14 @@ impl Flame<'_> {
                 let low = self.now.pose.sag * 150.0;
                 let lit = |p: Pos2| {
                     let p = from(p);
-                    let body = skin::body_color(self.color, self.form.skin, self.mood, p.y);
+                    let body = skin::body_color(self.color, self.form.skin, p.y);
                     light.on(body, p, low).gamma_multiply(shown)
                 };
                 fill_lit(&mut art.mesh, &points, lit, feather, 46.0 * u);
             } else if matter {
                 let body = |p: Pos2| {
                     let y = from(p).y;
-                    let body = skin::body_color(self.color, self.form.skin, self.mood, y);
+                    let body = skin::body_color(self.color, self.form.skin, y);
                     body.gamma_multiply(shown)
                 };
                 fill_lit(&mut art.mesh, &points, body, feather, 46.0 * u);
@@ -1895,13 +1903,6 @@ fn stroke(mesh: &mut Mesh, points: &[Pos2], width: f32, color: Color32, feather:
             feather,
         );
     }
-}
-
-/// Le corps s'éteint quand la personne s'est absentée. Micro ou son coupé, le
-/// visage et l'icône le disent déjà : la flamme garde sa couleur.
-pub fn dimmed(color: Color32, mood: Mood) -> Color32 {
-    let k = if mood == Mood::Away { 0.6 } else { 0.0 };
-    mix(color, Color32::from_rgb(0x2a, 0x22, 0x20), k)
 }
 
 /// Braises : une voix se voit partout de la même façon, des points qui

@@ -25,7 +25,11 @@ pour compter tes Sparks (voir plus bas) et faire ce que tu lui demandes :
 - **Appels directs** (désactivables dans les réglages) : l'adresse de ton
   salon privé est déposée de la même façon, chiffrée avec une clé connue de
   tes seuls amis. Un appel va directement de ta machine à celle de ton
-  ami, qui voit donc ton adresse IP.
+  ami, qui voit donc ton adresse IP. Tant qu'ils sont activés, l'application
+  interroge aussi deux serveurs STUN publics (`stun.l.google.com` et
+  `stun.cloudflare.com`), qui voient ton adresse IP, rien d'autre. Si la box
+  d'un ami bloque ton appel, ton adresse lui est laissée dans cette même table,
+  chiffrée avec sa clé.
 - **Mises à jour** (désactivables dans Réglages, Apparence) : au lancement
   puis toutes les six heures, l'application demande à GitHub
   (`api.github.com`) le numéro de la dernière version publiée. GitHub voit
@@ -44,13 +48,16 @@ pour compter tes Sparks (voir plus bas) et faire ce que tu lui demandes :
   envoyée aux serveurs où tu es connecté, et leurs membres la voient. Le
   serveur demande à Twitch si les chaînes de ses membres connectés sont en
   direct ; Twitch voit l'adresse IP du serveur, pas la tienne. Quand tu
-  regardes un stream dans Zogmate, c'est le lecteur de Twitch qui s'ouvre :
-  Twitch voit alors ton adresse IP et peut déposer ses cookies, comme sur son
-  site. Rien n'est chargé tant que tu n'ouvres pas de stream.
-- **Code ami** : il contient ton pseudo, ton identité et la clé qui permet
-  de joindre ton application. Qui le possède peut t'envoyer une demande
-  d'ami et, si tes appels directs sont activés, trouver l'adresse IP de ton
-  application : ne le donne qu'aux personnes que tu veux retrouver.
+  regardes un stream, c'est le site de Twitch qui s'ouvre dans ton navigateur :
+  Zogmate n'en charge rien.
+- **Code ami** : c'est ton pseudo et le début de ton identité. Tant que les
+  appels directs sont activés, l'application dépose dans la même table de
+  hachage une carte signée : ton identité, ton pseudo et de quoi t'écrire,
+  sans ton adresse IP. Qui a ton code peut la lire et t'envoyer une demande,
+  chiffrée pour toi seul. Envoyer une demande, ou en accepter une, donne à
+  l'autre personne la clé qui permet de trouver l'adresse IP de ton
+  application. Les longs codes `Pseudo@…` des versions d'avant contenaient
+  déjà cette clé et restent valables : ne les publie pas.
 - **Voix du poke** : le message est lu par la synthèse vocale de ton
   système, sur ton ordinateur. Rien n'est envoyé à un service en ligne.
 - **Mes appareils** : un code d'appairage ou la synchronisation déposent
@@ -83,22 +90,31 @@ pour compter tes Sparks (voir plus bas) et faire ce que tu lui demandes :
   que l'accueil est terminé, ta clé publique d'identité, une
   nouvelle par minute passée en vocal à plusieurs (avec une empreinte du salon, qui
   change chaque jour et ne donne pas son nom), le fait que ton écran partagé soit
-  regardé, tes premières fois (rejoindre un serveur, ajouter un ami, etc.), tes
+  regardé, que tu joues à un jeu de Zogmate, le nombre de personnes dans le salon
+  (compté jusqu'à cinq), tes défis du jour réussis (poker quelqu'un, réagir à un
+  message, etc., sans dire qui ni quoi), tes premières fois (rejoindre un serveur,
+  ajouter un ami, etc.), tes
   parrainages, tes codes, tes achats, et les Sparks que tu envoies (à qui et combien).
   Jamais tes messages, ta voix, ton pseudo ni l'adresse des serveurs. Le registre voit ton adresse IP pendant la demande et
   ne l'enregistre pas. La liste des objets que tu as débloqués, signée, est
   transmise aux serveurs où tu te connectes, qui la montrent à leurs membres.
   Si tu mises des Sparks au poker, le registre reçoit aussi le numéro de la partie,
   tiré au hasard, ta mise, et si tu as gagné ou perdu : il sait donc quels comptes
-  ont misé dans la même partie. Il ne reçoit ni les cartes, ni le nom du serveur.
+  ont misé dans la même partie. En cashgame, il reçoit après chaque coup ce que chaque
+  compte de la table a gagné ou perdu depuis son arrivée, ce que chacun apporte et ce
+  avec quoi il repart. Il ne reçoit ni les cartes, ni le nom du serveur.
   L'administrateur du registre peut retrouver un compte par son tag ou son code de
   parrainage, voir son solde, ses objets et les codes cadeaux utilisés, et les
   corriger. Il ne voit ni ton pseudo, ni quand ou avec qui tu parles. Le journal du
   registre garde les dons, avec l'identité des deux personnes. Celle qui reçoit voit
   de qui vient le don.
+  Si tu envoies un feedback (Réglages, Feedback), le registre garde ton texte, son
+  sujet, sa date et la version de l'application, avec ta clé publique d'identité.
+  L'administrateur lit le texte et voit ton tag, puis dit si le feedback est retenu ou
+  traité.
   Refuser les Sparks arrête les envois et garde tes objets. Au même endroit, tu peux
   effacer ton compte Sparks : le registre retire aussitôt ton identité, ton solde,
-  tes objets, tes parrainages et tes codes. Un don reste compté chez l'autre personne,
+  tes objets, tes parrainages, tes codes et tes feedbacks. Un don reste compté chez l'autre personne,
   sans ton identité. Ton compte reste dans les sauvegardes du registre, gardées trente
   jours. Si l'administrateur a corrigé ton compte, ton tag reste dans son
   journal. Les serveurs oublient tes objets à ta prochaine connexion.

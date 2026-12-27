@@ -126,8 +126,10 @@ mod tests {
 
     #[test]
     fn spoken_sounds_fill_the_recording() {
-        let mut all: Vec<_> = Sound::ALL.iter().map(|s| s.phrase()).collect();
+        let said = Sound::ALL.iter().filter(|s| s.is_spoken());
+        let mut all: Vec<_> = said.map(|s| s.phrase()).collect();
         all.sort();
         assert_eq!(all, (0..PHRASES).collect::<Vec<_>>());
+        assert!(Sound::Whisper.phrase() >= PHRASES);
     }
 }

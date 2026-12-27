@@ -160,6 +160,7 @@ fn test_camera(push: impl Fn(Frame) -> bool) -> Result<()> {
             width: w as u32,
             height: h as u32,
             bgra,
+            shape: None,
         };
         if !push(frame) {
             break;
@@ -266,6 +267,7 @@ fn to_bgra(data: &[u8], w: usize, h: usize, up: bool, pixels: Pixels) -> Option<
         width: w as u32,
         height: h as u32,
         bgra,
+        shape: None,
     })
 }
 
@@ -612,6 +614,7 @@ mod platform {
                     width: w,
                     height: h,
                     bgra,
+                    shape: None,
                 };
                 if !push(frame) {
                     break;

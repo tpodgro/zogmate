@@ -45,7 +45,15 @@ pub const MUZZLE: Rights = 1 << 26;
 pub const SERVER: Rights = 1 << 27;
 /// Donner des rôles, sans dépasser ses propres droits.
 pub const ROLES: Rights = 1 << 28;
-pub const ALL: Rights = (1 << 29) - 1;
+/// Entrer malgré le verrou d'un canal. Comme [`NO_PASSWORD`] et [`NO_LIMIT`],
+/// il faut aussi une force d'entrée supérieure à la protection du canal.
+pub const NO_LOCK: Rights = 1 << 29;
+pub const ALL: Rights = (1 << 30) - 1;
+
+/// Droits qui passent outre ce qui ferme un canal.
+pub const BYPASS: Rights = NO_PASSWORD | NO_LIMIT | NO_LOCK;
+/// Force d'entrée d'un rôle, tant qu'elle n'est pas réglée.
+pub const ENTRY_POWER: u8 = 50;
 
 /// Droits qui vivent dans [`RolePerms`].
 pub const LEGACY: Rights =
@@ -63,7 +71,9 @@ const BOSS: Rights = SPEAK | WRITE | NO_SILENCE | DELETE | PIN;
 /// Droits d'un membre qui ne sont pas dans [`RolePerms`].
 const MEMBER: Rights =
     ENTER | SPEAK | WRITE | PRIVATE | LINKS | REACT | CARDS | WATCH | WHISPER | LISTEN | NICKNAME;
-const MODERATOR: Rights = MEMBER | TEMPORARY | NO_PASSWORD | NO_LIMIT | NO_SILENCE | PIN | MUZZLE;
+/// Un canal fermé l'est aussi pour les modérateurs : ni [`NO_PASSWORD`] ni
+/// [`NO_LOCK`] ne sont donnés d'office.
+const MODERATOR: Rights = MEMBER | TEMPORARY | NO_LIMIT | NO_SILENCE | PIN | MUZZLE;
 
 fn legacy_fields(p: &mut RolePerms) -> [(Rights, &mut bool); 10] {
     [
@@ -255,7 +265,7 @@ mod tests {
         assert_eq!(member & (ENTER | SPEAK | WRITE), ENTER | SPEAK | WRITE);
         assert_eq!(member & (KICK | PIN | NO_PASSWORD | SERVER), 0);
         let staff = of_role(Role::Moderator, RolePerms::MODERATOR, None);
-        assert_eq!(staff & (PIN | NO_PASSWORD), PIN | NO_PASSWORD);
+        assert_eq!(staff & (PIN | BYPASS), PIN | NO_LIMIT);
         assert_eq!(staff & (CHANNELS | SERVER | ROLES), 0);
         // Gérer les canaux donnait le droit d'épingler.
         let perms = RolePerms {

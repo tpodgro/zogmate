@@ -37,6 +37,8 @@ enum Way {
     Look,
     Join,
     Host,
+    /// Elle vient pour quelqu'un, sans serveur.
+    Friend,
 }
 
 /// Le premier lancement, ou la création d'un serveur plus tard.
@@ -131,6 +133,11 @@ impl Welcome {
             later: false,
             kind: Kind::default(),
         }
+    }
+
+    /// Vient-on pour appeler quelqu'un, sans entrer dans un lobby ?
+    pub fn for_a_friend(&self) -> bool {
+        self.way == Way::Friend
     }
 
     /// Créer un serveur, une fois l'application installée.
@@ -339,6 +346,16 @@ impl App {
                 ) {
                     pick = Some(Way::Host);
                     go = Some(Step::Create);
+                }
+                if form::choice(
+                    ui,
+                    icons::CALL,
+                    tr("J'appelle un ami"),
+                    tr("Échangez vos codes amis et parlez-vous, sans serveur."),
+                    None,
+                ) {
+                    pick = Some(Way::Friend);
+                    go = Some(Step::Mic);
                 }
                 form::ending(ui, |ui| {
                     if Btn::quiet(tr("Essayer le lobby")).show(ui) {
@@ -759,6 +776,7 @@ impl App {
             Way::Join => self.connect(ctx),
             // Son serveur est allumé, il s'y connecte.
             Way::Host => {}
+            Way::Friend => self.dialog = super::Dialog::AddFriend(String::new()),
         }
     }
 

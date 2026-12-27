@@ -15,12 +15,28 @@ pub const BLOCKS: u8 = 4;
 /// Partage d'écran regardé, une fois par jour.
 pub const SHARE: u32 = 10;
 pub const SHARE_SECS: u64 = 600;
+/// Une partie d'un jeu de Zogmate, une fois par jour.
+pub const GAME: u32 = 10;
+pub const GAME_SECS: u64 = 600;
+/// Vocal à cinq ou plus, une fois par jour.
+pub const CROWD: u32 = 10;
+pub const CROWD_SECS: u64 = 600;
+pub const CROWD_PEOPLE: u8 = 5;
 /// Vocal sur quatre jours différents de la semaine (du lundi au dimanche, UTC).
 pub const WEEK: u32 = 30;
 pub const WEEK_DAYS: usize = 4;
 
 /// Ce que l'usage rapporte au plus en un jour.
-pub const DAILY: u32 = FIRST_VOICE + BLOCK * BLOCKS as u32 + SHARE;
+pub const DAILY: u32 =
+    FIRST_VOICE + BLOCK * BLOCKS as u32 + SHARE + GAME + CROWD + QUEST * QUESTS_DAILY as u32;
+
+/// Défis tirés chaque jour, les mêmes pour tout le monde.
+pub const QUEST: u32 = 5;
+pub const QUESTS_DAILY: usize = 3;
+
+/// Jours de vocal, depuis toujours et pas forcément de suite, et ce qu'ils
+/// rapportent une fois atteints.
+pub const MILESTONES: [(u16, u32); 4] = [(10, 50), (30, 150), (100, 400), (365, 1_000)];
 
 /// Au-delà de ce silence, le temps écoulé entre deux nouvelles ne compte pas.
 /// L'application en envoie une par minute.
@@ -41,6 +57,59 @@ pub const SPONSOR_PER_MONTH: usize = 5;
 /// ouvre des comptes à la chaîne pourrait réunir leurs gains sur un seul.
 pub const SEND_DAILY: u32 = 500;
 pub const SEND_DELAY: u64 = 7 * DAY;
+/// Les comptes ouverts avant le 27 décembre 2026 à 20 h (UTC) donnent sans
+/// attendre. Les Sparks venaient d'arriver : le registre ne sait pas depuis quand
+/// ces personnes ont Zogmate. Une date passée : personne ne peut plus en profiter
+/// en ouvrant des comptes.
+pub const SEND_AT_ONCE_BEFORE: u64 = 1_798_401_600;
+
+/// Le moment à partir duquel un compte ouvert à `opened` peut donner.
+pub fn send_from(opened: u64) -> u64 {
+    if opened < SEND_AT_ONCE_BEFORE {
+        opened
+    } else {
+        opened + SEND_DELAY
+    }
+}
+
+/// Un feedback : ce qu'il rapporte quand il est retenu, puis en plus quand il
+/// est traité.
+pub const FEEDBACK_ACCEPTED: u32 = 50;
+pub const FEEDBACK_DONE: u32 = 100;
+/// Feedbacks qu'une personne peut envoyer en un jour, et leur longueur.
+pub const FEEDBACK_DAILY: usize = 5;
+pub const FEEDBACK_MIN: usize = 10;
+pub const FEEDBACK_MAX: usize = 1_500;
+
+/// De quoi parle un feedback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Topic {
+    Idea,
+    Bug,
+    Other,
+}
+
+/// Où en est un feedback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    New,
+    Ignored,
+    Accepted,
+    Done,
+}
+
+impl Status {
+    /// Ce qu'un feedback arrivé là a rapporté en tout.
+    pub fn worth(self) -> u32 {
+        match self {
+            Status::New | Status::Ignored => 0,
+            Status::Accepted => FEEDBACK_ACCEPTED,
+            Status::Done => FEEDBACK_ACCEPTED + FEEDBACK_DONE,
+        }
+    }
+}
 
 /// Gains versés une seule fois.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -52,16 +121,63 @@ pub enum First {
     Call,
     Backup,
     Host,
+    Game,
+    Win,
+    Share,
+    Clip,
 }
 
 impl First {
+    /// Inconnue des applications d'avant la 0.30.0, qui ne liraient pas une
+    /// réponse où elle figure.
+    pub fn recent(self) -> bool {
+        matches!(self, First::Game | First::Win | First::Share | First::Clip)
+    }
+
     pub fn amount(self) -> u32 {
         match self {
             First::Flame | First::Server | First::Friend | First::Call => 20,
-            First::Backup => 30,
+            First::Game | First::Share | First::Clip => 20,
+            First::Backup | First::Win => 30,
             First::Host => 50,
         }
     }
+}
+
+/// Un défi du jour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Quest {
+    Poke,
+    Watch,
+    Win,
+    React,
+    Trio,
+    Clip,
+    Dress,
+    Call,
+    /// Venu d'un registre plus récent que l'application.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Dans l'ordre du tirage : chaque jour mêle des défis rapides et d'autres qui
+/// demandent plus.
+const QUESTS: [Quest; 8] = [
+    Quest::Poke,
+    Quest::Watch,
+    Quest::Win,
+    Quest::React,
+    Quest::Trio,
+    Quest::Clip,
+    Quest::Dress,
+    Quest::Call,
+];
+
+/// Les défis de ce jour, compté depuis 1970.
+pub fn quests(day: u64) -> [Quest; QUESTS_DAILY] {
+    let first = day % QUESTS.len() as u64 * QUESTS_DAILY as u64;
+    std::array::from_fn(|n| QUESTS[(first as usize + n) % QUESTS.len()])
 }
 
 /// Paliers des codes cadeaux, du plus petit au plus grand. Ils ne donnent
@@ -127,19 +243,21 @@ impl Catalogue {
         self.1.get(at).map(Vec::as_slice)
     }
 
-    /// Celui de l'application : les tenues (`assets/accessoires.json`) et les voix.
+    /// Celui de l'application : les tenues (`assets/accessoires.json`), les voix
+    /// et les animations de poke.
     pub fn builtin() -> Self {
         use zogmate_proto::skin::{SLOTS, count, level, pack_items, packs};
-        use zogmate_proto::voices;
+        use zogmate_proto::{pokes, voices};
         let items = (0..SLOTS.len()).flat_map(|slot| (1..=count(slot)).map(move |n| (slot, n)));
         let items = items.filter_map(|(slot, n)| Some(((slot as u8, n), level(slot, n)?)));
         let voices = (1..)
             .zip(voices::SOLD)
             .map(|(n, v)| ((voices::FAMILY, n), v.2));
+        let pokes = pokes::sold().map(|(n, s)| ((pokes::FAMILY, n), s.1));
         let pack = |(_, skin): &(String, Vec<u8>)| {
             pack_items(skin).map(|(slot, n)| (slot as u8, n)).collect()
         };
-        Self::new(items.chain(voices)).with_packs(packs().iter().map(pack).collect())
+        Self::new(items.chain(voices).chain(pokes)).with_packs(packs().iter().map(pack).collect())
     }
 
     pub fn price(&self, item: Item) -> Option<u32> {
@@ -182,6 +300,23 @@ mod tests {
     }
 
     #[test]
+    fn every_quest_comes_back_within_eight_days() {
+        for start in [0, 20_458] {
+            let seen: Vec<Quest> = (start..start + 8).flat_map(quests).collect();
+            for quest in QUESTS {
+                let times = seen.iter().filter(|q| **q == quest).count();
+                assert_eq!(times, QUESTS_DAILY, "{quest:?}");
+            }
+            assert!(
+                (start..start + 8).all(|d| !quests(d).iter().any(|q| quests(d + 1).contains(q)))
+            );
+        }
+        // Un défi inventé plus tard n'empêche pas de lire les autres.
+        let later: Vec<Quest> = serde_json::from_str(r#"["poke","dance"]"#).unwrap();
+        assert_eq!(later, [Quest::Poke, Quest::Unknown]);
+    }
+
+    #[test]
     fn months_follow_the_calendar() {
         assert_eq!(month_of(0), 1970 * 12);
         assert_eq!(month_of(30), 1970 * 12);
@@ -203,6 +338,12 @@ mod tests {
         for n in 1..=zogmate_proto::voices::SOLD.len() as u8 {
             let price = catalogue.price((zogmate_proto::voices::FAMILY, n));
             assert!(price > Some(0));
+        }
+        // Une animation gratuite n'est pas en vente.
+        use zogmate_proto::pokes;
+        for (n, s) in (0..).zip(pokes::STYLES) {
+            let price = catalogue.price((pokes::FAMILY, n));
+            assert_eq!(price.is_some_and(|p| p > 0), s.1 > 0, "{}", s.0);
         }
     }
 }

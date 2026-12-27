@@ -1,6 +1,7 @@
 //! Arborescence des canaux : lignes, personnes, menus et glisser-déposer.
 
 use super::i18n::tr;
+use super::lobby::Lobby;
 use super::look::Stir;
 use super::theme::{self, pal};
 use super::twitch;
@@ -29,9 +30,13 @@ pub struct Tree<'a> {
     pub speaking: &'a HashSet<ClientId>,
     pub me_talking: bool,
     pub controls: &'a Controls,
+    /// Il sait qui sursaute.
+    lobby: &'a Lobby,
     pub friends: &'a HashSet<String>,
     /// Qui me chuchote en ce moment.
     whisperers: HashSet<ClientId>,
+    /// Ceux qui se chuchotent, moi compris.
+    aside: HashSet<ClientId>,
     /// Ceux qui viennent de partir, le temps que leur flamme s'éteigne.
     gone: Vec<Gone>,
     /// La place du fond du canal lu, dessiné sous toutes les lignes.
@@ -50,6 +55,7 @@ impl<'a> Tree<'a> {
         speaking: &'a HashSet<ClientId>,
         me_talking: bool,
         controls: &'a Controls,
+        lobby: &'a Lobby,
         friends: &'a HashSet<String>,
     ) -> Self {
         Self {
@@ -57,8 +63,10 @@ impl<'a> Tree<'a> {
             speaking,
             me_talking,
             controls,
+            lobby,
             friends,
             whisperers: controls.whisperers(),
+            aside: controls.aside(v.me),
             gone: fading(ui.ctx()),
             back: ui.painter().add(egui::Shape::Noop),
         }
@@ -577,6 +585,12 @@ impl<'a> Tree<'a> {
         }
         let y = row.center().y;
         let center = egui::pos2(row.left() + 18.0, y);
+        // Un chuchotement en cours : la ligne des deux personnes se teinte.
+        let aside = self.aside.contains(&c.id);
+        if aside {
+            let fill = theme::mix(p.panel, theme::ORANGE, 0.2).gamma_multiply(fade);
+            ui.painter().rect_filled(row, 12.0, fill);
+        }
         let painter = ui.painter();
         let level = if talking {
             super::lobby::level(self.controls, c.id, is_me)
@@ -590,10 +604,15 @@ impl<'a> Tree<'a> {
         if let Some(k) = came {
             stir.life = motion::glide((k - 0.15) / 0.85).max(0.02);
         }
+        // Un poke la fait sursauter, qu'elle parle ou non.
+        let startle = self.lobby.startled(c.id);
+        let place = (center, 13.0);
         if talking {
-            super::look::paint_flame(ui, center, 13.0, &c.nickname, face, mood, level);
+            let stir = Stir::default().startled(startle);
+            super::look::paint_with(ui, place, &c.nickname, face, mood, Some(level), stir);
         } else {
-            super::look::paint_stirred(ui, (center, 13.0), &c.nickname, face, mood, stir);
+            let stir = stir.startled(startle);
+            super::look::paint_stirred(ui, place, &c.nickname, face, mood, stir);
         }
         if carried {
             painter.circle_filled(center, 13.0, p.panel.gamma_multiply(0.65));
@@ -625,6 +644,13 @@ impl<'a> Tree<'a> {
         if v.asleep.contains(&c.id) && !talking {
             mark(icons::MOON, p.dim);
             states.push(tr("Endormi : inactif depuis plus de 5 minutes"));
+        }
+        // Qui regarde un stream : en couleur si c'est le mien.
+        let eye = v.eye_tip(c.id);
+        if let Some(tip) = &eye {
+            let mine = v.eye_of(c.id) == Some(true);
+            mark(icons::EYE, if mine { p.accent } else { p.dim });
+            states.push(tip);
         }
         if self.whisperers.contains(&c.id)
             || (is_me && self.controls.whispering.load(Ordering::Relaxed))
@@ -689,7 +715,9 @@ impl<'a> Tree<'a> {
             painter.galley(pill.center() - galley.size() / 2.0, galley, Color32::WHITE);
             right -= w + 6.0;
             on_air = Some(pill);
-            states.push(tr("En direct sur Twitch : clique sur TWITCH pour regarder"));
+            states.push(tr(
+                "En direct sur Twitch : clique sur TWITCH pour regarder dans le navigateur",
+            ));
         }
         if talking {
             let place =
@@ -698,8 +726,12 @@ impl<'a> Tree<'a> {
             super::flame::embers(painter, place, (5, 4), t, level, p.hover);
             right -= 28.0;
         }
-        let ink = if talking { p.strong } else { p.text };
-        let font = if is_me {
+        let ink = match (aside, talking) {
+            (true, _) => p.accent,
+            (_, true) => p.strong,
+            _ => p.text,
+        };
+        let font = if is_me || aside {
             bold(14.0)
         } else {
             FontId::proportional(14.0)
@@ -740,7 +772,15 @@ impl<'a> Tree<'a> {
         } else {
             tr("Clic : profil. Double-clic : message privé")
         });
-        let r = emoji::tip(r, tip);
+        // Sur « ÉCRAN », la liste de ceux qui regardent ; ailleurs, la personne.
+        let on_live = live.is_some_and(|w| ui.rect_contains_pointer(w));
+        let watched = v.public(c.id).is_some_and(|a| !a.is_empty());
+        let lists = watched && (is_me || !can_watch);
+        let r = if on_live && watched {
+            super::audience::hover(r, v, c.id)
+        } else {
+            emoji::tip(r, tip)
+        };
         // Je viens de changer de canal : la liste a bougé sous la souris, un clic
         // de trop visait encore le canal.
         if v.moved_at
@@ -759,6 +799,13 @@ impl<'a> Tree<'a> {
         let on = |pill: Option<egui::Rect>| {
             pill.is_some_and(|w| r.interact_pointer_pos().is_some_and(|pos| w.contains(pos)))
         };
+        if let Some(pill) = live.filter(|_| lists) {
+            let clicked = r.clicked() && on(live);
+            super::audience::popup(ui, pill, clicked, v, c.id, "membres");
+            if clicked {
+                return;
+            }
+        }
         if r.clicked() && on(on_air) {
             actions.push(Action::WatchTwitch(c.id));
             return;

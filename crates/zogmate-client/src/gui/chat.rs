@@ -67,6 +67,9 @@ pub struct ChatUi {
     menu: super::copy::MessageMenu,
     /// Image agrandie par-dessus l'application.
     pub viewer: Option<super::viewer::Viewer>,
+    /// Vidéo à montrer en grand dès qu'elle est prête, et si c'est en plein écran.
+    pub big: Option<zogmate_proto::FileInfo>,
+    pub big_full: bool,
     /// Onglet affiché à l'image précédente.
     shown_tab: Option<ChatTab>,
     /// Le canal textuel lu a pris le centre, à la place du lobby.
@@ -76,6 +79,8 @@ pub struct ChatUi {
     fresh: BTreeMap<u64, Option<Instant>>,
     /// À l'image précédente, la fin de la discussion était sous mes yeux.
     pub looking: bool,
+    /// Elle est affichée, même si la fenêtre n'est pas au premier plan.
+    pub on_screen: bool,
 }
 
 impl super::ServerView {
@@ -358,7 +363,7 @@ pub fn quoted(
 }
 
 /// Première ligne d'un message, pour une citation.
-fn excerpt(v: &ServerView, m: &ChatMessage) -> String {
+pub(super) fn excerpt(v: &ServerView, m: &ChatMessage) -> String {
     if v.veiled(m.id) {
         return tr("Contenu sensible").to_string();
     }
@@ -1773,6 +1778,7 @@ impl App {
             let view = shown.inner_rect;
             let below = shown.content_size.y - shown.state.offset.y - view.height();
             chat.looking = focused && below < 40.0;
+            chat.on_screen = true;
             chat.fresh
                 .retain(|_, seen| fresh_strength(seen.map(|at| at.elapsed())) > 0.0);
             // Presque en haut : la suite est demandée au serveur.
@@ -1989,6 +1995,7 @@ impl App {
                 FileAct::System => self.open_file(&file),
                 FileAct::Copy => self.copy_image(&file),
                 FileAct::Play => self.play_video(&file),
+                FileAct::Big => self.play_big(&file),
                 FileAct::Save => self.save_file(&file),
                 FileAct::Volume(v) => {
                     self.settings.media_volume = v;

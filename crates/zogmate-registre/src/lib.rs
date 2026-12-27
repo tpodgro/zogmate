@@ -7,6 +7,8 @@
 //!
 //! * `rules` : barème, prix, parrainage, codes cadeaux.
 //! * `ledger` : les comptes, reconstruits depuis un journal jamais réécrit.
+//! * `pots`, `cash` : les mises d'un tournoi, et les caves d'un cashgame.
+//! * `feedback` : les idées et les problèmes envoyés, et ce qu'ils deviennent.
 //! * `signed` : demandes signées par l'application, reçus signés par le registre.
 //! * `http` : le service, à placer derrière un serveur web qui fournit le HTTPS.
 //!
@@ -14,6 +16,8 @@
 //! prétendre qu'on parle. Le registre mesure le temps avec sa propre horloge et
 //! plafonne les gains : tricher ne rapporte pas plus qu'un usage normal.
 
+pub mod cash;
+pub mod feedback;
 pub mod http;
 pub mod ledger;
 pub mod pots;

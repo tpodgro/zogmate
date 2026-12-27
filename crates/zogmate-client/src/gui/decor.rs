@@ -221,6 +221,8 @@ impl App {
         looks: Pos2,
         cheer: Option<f32>,
     ) {
+        let r = size * 0.42;
+        seats.spot(p, i, foot - vec2(0.0, r), r, false);
         let away = seats.all.get(i).is_some_and(|s| !s.here);
         let Some((form, color, mood, level)) = seats.sitter(i, away) else {
             return;
@@ -338,7 +340,7 @@ impl App {
         let p = ui.painter().with_clip_rect(rect);
         let t = clock(ui);
         let scene = parlor::scene(ui.ctx(), "atelier");
-        paint(&p, (rect, 18.0), image, (scene.as_deref(), plan), t);
+        paint(&p, (rect, 6.0), image, (scene.as_deref(), plan), t);
         let mut looks = match words {
             Some(_) => at(image, [0.5, 0.3]),
             None => at(image, [0.5 + 0.3 * (t * 0.9).sin(), 0.33]),

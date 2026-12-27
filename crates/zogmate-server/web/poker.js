@@ -145,13 +145,14 @@ const flight = (from, to, k) => to.map((v, i) => mixed(from[i], v, k) + (i === 2
 // Les flammes de la table, calculées d'un coup par la carte graphique.
 function seatFlames(chairs, view, t, ratio) {
   const fire = view.at(view.room.feu), list = [];
+  cheerSpots(chairs);
   for (const c of chairs) {
     const seat = G.table.seats[c.seat], u = seat && personHere(seat.identity); if (!seat) continue;
     const cheer = c.cheer !== undefined && !!u && !c.asleep, mood = !u || c.asleep ? 'away' : cheer ? 'talking' : moodOf(u), level = still() || !u ? 0 : cheer ? c.cheer : S.levels.get(u.id) || 0, size = c.r * FLAME_SIZE, seed = (hashName(seat.identity) % 997) / 997;
     const x = c.flame[0], y = c.flame[1] + c.r * FOOT, my = y - size * 0.4, dir = ([a, b]) => { const n = Math.hypot(a - x, b - my) || 1; return [(a - x) / n, (b - my) / n]; };
     const [gx, gy] = dir(c.looks), [fx, fy] = dir(fire), voice = mood === 'talking' ? 0.16 + 0.84 * level : 0;
     c.paint = {
-      x, y, size, mood, form: flameForm(seat.identity, shapeOf(seat.identity), skinFor(seat.identity)), color: dimmed(badgeColor(seat.name, lookOf(seat.identity)), mood),
+      x, y, size, mood, form: flameForm(seat.identity, shapeOf(seat.identity), skinFor(seat.identity)), color: badgeColor(seat.name, lookOf(seat.identity)),
       now: { t: t + seed * 9, level: voice, pose: POSES[mood], life: 1, lean: 0, shock: 0, shout: 0 },
       gaze: { x: gx, y: gy, aim: 0, blink: !still() && (t + seed * 5) % (3 + seed * 3) < 0.15 }, back: false, spin: 0, shown: 1,
       light: { sky: [1.12, 0.97, 0.9], day: 0.55, fx, fy, behind: fire[1] > my, warm: 0.45, own: 0.25 + 0.4 * Math.min(1, voice) },
@@ -182,11 +183,13 @@ function paintSaid(g, w, x, y, h, v, within) {
   if (h.last.Raise !== undefined) paintTag(g, w, x, y, tr`Relance à ${amount(h.last.Raise)}`, 12.5, '#ff502b', DARK, 18, within);
   else paintTag(g, w, x, y, { Fold: tr('Se couche'), Check: tr('Parole'), Call: tr('Suit') }[h.last], 12.5, quiet, '#fff', 18, within);
 }
+// Ce qu'on écrit à la place des jetons de quelqu'un qui n'en a plus.
+const outText = (i) => (G.felt && G.felt.coming[i] > 0 ? tr('Prochain coup') : inCash() ? tr('Sans jetons') : tr('Éliminé'));
 const handOut = (h) => h.status === 'Folded' || h.status === 'Out';
 
 function paintTable(g, W, H, ratio, room, stamp) {
   const t = G.table, v = t.stage.Poker, me = t.me !== null && v.hands[t.me] ? t.me : null, narrow = W < 640, tall = room === parlor.plan.haut;
-  const foot = me === null ? 10 : narrow ? 128 : 84, view = parlorView(W, H - foot * (tall ? 0.75 : 0.25), room), time = still() ? 0 : stamp / 1000, left = t.total ? timeLeft() / t.total : 0;
+  const foot = me === null ? 10 : W < 780 ? 128 : 84, view = parlorView(W, H - foot * (tall ? 0.75 : 0.25), room), time = still() ? 0 : stamp / 1000, left = t.total ? timeLeft() / t.total : 0;
   const name = tall ? 'salle-haut' : 'salle-large', ground = parlorImage(name), light = parlorImage(name + '-feu');
   g.fillStyle = '#241216'; g.fillRect(0, 0, W, H);
   // Le feu éclaire toute la pièce, et vacille.
@@ -260,7 +263,7 @@ function paintPlate(g, W, c, v, tall) {
   g.globalAlpha = c.out && !turn ? 0.55 : 1; g.font = bold(size); g.textBaseline = 'middle'; g.textAlign = 'center';
   const line = (text, ink, dy) => { const cut = clipText(g, text, w - size); g.fillStyle = turn ? DARK : ink; g.fillText(cut, x, y + dy); };
   line(seatName(c.seat), '#fff', -size * 0.5);
-  line(h.status === 'Out' ? tr('Éliminé') : h.away ? tr('Absent') : h.status === 'AllIn' ? tr('Tapis') : amount(h.chips), GOLD, size * 0.64);
+  line(h.status === 'Out' ? outText(c.seat) : h.away ? tr('Absent') : h.status === 'AllIn' && !h.chips ? tr('Tapis') : amount(h.chips), GOLD, size * 0.64);
   g.globalAlpha = 1; g.textAlign = 'left';
   const within = c.place === 3 ? [0, x + w / 2] : c.place === 5 ? [x - w / 2, W] : !tall ? undefined : c.place < 3 ? [0, c.flame[0] - c.r * 1.1] : [c.flame[0] + c.r * 1.1, W];
   // Dans la salle en hauteur, le voisin du dessus est trop près : on l'écrit à côté.
@@ -282,7 +285,7 @@ function paintMine(g, W, H, view, foot, self, { mine: [x, y], mw, high }, flame,
   if (h.status === 'Folded' && h.cards.length) { g.fillStyle = 'rgb(36 18 22 / .66)'; g.beginPath(); g.roundRect(x - mw * 1.06, y + mw * 0.2 - high * 0.54, mw * 2.12, high * 1.08, mw * 0.16); g.fill(); }
   flame(self);
   // Mes jetons, et ce que valent mes cartes.
-  const left = x + mw * 1.05 + 10, top = y + (W < 640 ? high / 2 - (h.rank === null ? 16 : 38) : high * 0.02), chips = h.status === 'Out' ? tr('Éliminé') : h.status === 'AllIn' ? tr('Tapis') : amount(h.chips), rank = h.rank === null ? '' : HANDS[h.rank];
+  const left = x + mw * 1.05 + 10, top = y + (W < 640 ? high / 2 - (h.rank === null ? 16 : 38) : high * 0.02), chips = h.status === 'Out' ? outText(self.seat) : h.status === 'AllIn' && !h.chips ? tr('Tapis') : amount(h.chips), rank = h.rank === null ? '' : HANDS[h.rank];
   const big = `800 ${W < 420 ? 17 : 20}px Rubik, system-ui, sans-serif`, small = bold(W < 420 ? 12.5 : 14);
   g.textBaseline = 'middle';
   g.font = big; const wide = g.measureText(chips).width + 34; g.font = small;
@@ -318,7 +321,8 @@ function renderPoker() {
   const current = `${v.number} `;
   for (const key of parlor.seen.keys()) if (!key.startsWith(current)) parlor.seen.delete(key);
   if (!parlor.running) { parlor.running = true; requestAnimationFrame(drawParlor); }
-  renderMoves(v, me, body.clientWidth < 640);
+  renderMoves(v, me, body.clientWidth < 780);
+  renderHands();
   tickGame();
 }
 function renderMoves(v, me, narrow) {
@@ -329,26 +333,123 @@ function renderMoves(v, me, narrow) {
   box.textContent = ''; box.className = 'pk-moves' + (narrow ? ' narrow' : ''); box.hidden = me === null;
   if (me === null) return;
   const note = (text) => box.append(el('p', '', text));
-  const button = (row, label, cls, what) => { const b = el('button', cls, label); b.type = 'button'; b.onclick = () => act({ Play: typeof what === 'function' ? what() : what }); row.append(b); return b; };
-  if (h.status === 'Out') return note(tr('Tu es éliminé. Tu peux regarder la suite.'));
+  const button = (row, label, cls, what) => { const b = el('button', cls, label); b.type = 'button'; if (what) b.onclick = () => act({ Play: typeof what === 'function' ? what() : what }); row.append(b); return b; };
+  const felt = G.felt || {};
+  if (felt.may_show) return void button(box, tr('Montrer ma main'), 'primary').addEventListener('click', () => act('Show'));
+  if (felt.leaving) return note(tr('Tu quittes la table à la fin du coup.'));
+  if (h.status === 'Out') {
+    if (felt.coming && felt.coming[me] > 0) return note(tr('Tu joues au prochain coup.'));
+    if (inCash()) return note(tr("Les jetons se prennent depuis l'application."));
+    if (felt.rebuy === 'Open' && !stakeOf(G.table)) return void button(box, tr('Se recaver'), 'primary').addEventListener('click', () => act('Rebuy'));
+    if (felt.rebuy === 'Open') return note(tr("Tu peux te recaver depuis l'application."));
+    return note(tr('Tu es éliminé. Tu peux regarder la suite.'));
+  }
+  if (felt.last_call) return note(tr('On attend une dernière recave avant de finir.'));
   if (h.away) return void button(box, tr('Je suis de retour'), 'primary', 'Check');
   if (!mine) { if (v.turn !== null) note(tr`C'est à ${seatName(v.turn)} de jouer`); else if (h.status === 'Folded') note(tr("Tu t'es couché.")); return; }
   const row = el('div', 'pk-buttons');
   button(row, tr('Se coucher'), '', 'Fold');
   button(row, !v.call ? tr('Parole') : v.call >= h.chips ? tr`Suivre à tapis : ${amount(v.call)}` : tr`Suivre ${amount(v.call)}`, 'primary', v.call ? 'Call' : 'Check');
   if (max > 0) {
-    const more = button(row, '', '', () => ({ Raise: G.raise.to })), pick = el('div', 'pk-raise'), slider = el('input'), step = Math.max(1, v.blinds[1]);
+    const more = button(row, '', '', () => ({ Raise: G.raise.to })), pick = el('div', 'pk-raise'), slider = el('input'), typed = el('input'), step = Math.max(1, v.blinds[1]);
     slider.type = 'range'; slider.min = min; slider.max = max; slider.step = 1; slider.setAttribute('aria-label', tr('Relance'));
+    // Le montant se lit et s'écrit dans un champ à part : rien d'autre ne change de largeur.
+    typed.type = 'text'; typed.inputMode = 'numeric'; typed.className = 'pk-sum'; typed.maxLength = 12; typed.autocomplete = 'off'; typed.setAttribute('aria-label', tr('Montant de la relance'));
     const quick = [[tr('Pot'), v.pot + v.call * 2 + h.bet], [tr('Tapis'), max]].map(([label, to]) => { const b = el('button', '', label), at = Math.max(min, Math.min(max, to)); b.type = 'button'; b.onclick = () => set(at); return [b, at]; });
     const set = (to) => {
       G.raise.to = to; slider.value = to;
-      more.textContent = to === max ? tr('Tapis') : v.call === 0 && h.bet === 0 ? tr`Miser ${amount(to)}` : tr`Relancer à ${amount(to)}`;
+      if (document.activeElement !== typed) typed.value = amount(to);
+      more.textContent = to === max ? tr('Tapis') : v.call === 0 && h.bet === 0 ? tr('Miser') : tr('Relancer');
       for (const [b, at] of quick) b.classList.toggle('on', at === to);
     };
     slider.oninput = () => { const to = +slider.value; set(to >= max ? max : Math.max(min, Math.min(max, Math.floor(to / step) * step))); };
-    pick.append(slider, ...quick.map(([b]) => b)); set(min);
+    // Pendant l'écriture, le montant est gardé dans les bornes sans toucher au texte.
+    typed.oninput = () => { const to = parseInt(typed.value.replace(/\D/g, ''), 10); if (to) set(Math.max(min, Math.min(max, to))); };
+    typed.onfocus = () => typed.select();
+    typed.onblur = () => { typed.value = amount(G.raise.to); };
+    typed.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); typed.blur(); more.focus(); } };
+    pick.append(slider, typed, ...quick.map(([b]) => b)); set(min);
     if (narrow) box.append(pick, row); else { row.append(pick); box.append(row); }
   } else box.append(row);
+}
+
+// --- L'historique des mains ------------------------------------------------------------------------
+// Ce qui a changé entre deux vues de la table. Mêmes règles que `hands.rs`.
+function noteHand(before, now) {
+  const me = G.table.me, last = G.hands[G.hands.length - 1], fresh = !last || last.number !== now.number || !now.over && last.lines.some((l) => l.won);
+  if (before && before.number !== now.number) before = null;
+  if (fresh) {
+    G.hands.push({ number: now.number, blinds: now.blinds, lines: [] });
+    if (G.hands.length > 100) G.hands.shift();
+  }
+  const { lines } = G.hands[G.hands.length - 1], seen = (h) => h.cards.length > 0 && h.cards[0] !== HIDDEN_CARD;
+  if (fresh && me !== null && now.hands[me] && now.hands[me].cards.length) lines.push({ text: tr('Tes cartes'), cards: now.hands[me].cards });
+  if (!before) return;
+  now.hands.forEach((is, i) => {
+    const was = before.hands[i], who = seatName(i); if (!was) return;
+    if (is.status === 'AllIn' && was.status === 'Playing') lines.push({ who, text: tr`Tapis : ${amount(was.bet + was.chips)}`, cls: 'hot' });
+    else if (is.status === 'Folded' && was.status !== 'Folded') lines.push({ who, text: tr('Se couche'), cls: 'muted' });
+    else if (is.last && before.turn === i && now.turn !== i) lines.push(is.last.Raise !== undefined ? { who, text: tr`Relance à ${amount(is.last.Raise)}`, cls: 'hot' } : { who, text: is.last === 'Call' ? tr('Suit') : tr('Parole') });
+  });
+  if (now.board.length > before.board.length) lines.push({ text: { 3: 'Flop', 4: 'Turn' }[now.board.length] || 'River', cards: now.board.slice(before.board.length) });
+  now.hands.forEach((is, i) => {
+    const was = before.hands[i]; if (!was) return;
+    // Mes cartes se voient toujours : elles ne comptent qu'à l'abattage.
+    const shows = i === me ? now.over && !before.over && now.best.length > 0 && is.status !== 'Folded' : seen(is) && !seen(was);
+    if (shows && seen(is)) lines.push({ who: seatName(i), text: is.rank === null ? '' : HANDS[is.rank], cards: is.cards });
+  });
+  if (now.over && !before.over) now.hands.forEach((h, i) => { if (h.won > 0) lines.push({ who: seatName(i), text: tr`gagne ${amount(h.won)}`, cls: 'green', won: true }); });
+}
+function renderHands() {
+  const n = G.nodes; if (!n) return;
+  let box = n.body.querySelector('.pk-hands');
+  if (!G.history || n.stage !== 'Poker') { if (box) box.remove(); return; }
+  if (!box) {
+    box = el('section', 'pk-hands'); box.setAttribute('aria-label', tr('Historique des mains'));
+    const head = el('header'), close = el('button', 'ghost sq'), list = el('div'); close.type = 'button'; close.title = tr('Fermer'); close.setAttribute('aria-label', close.title);
+    setIcon(close, 'close', 16); close.onclick = () => { G.history = false; renderHands(); };
+    head.append(el('b', 'grow', tr('Historique des mains')), close); list.setAttribute('role', 'log'); box.append(head, list); n.body.append(box);
+  }
+  const list = box.lastChild, key = G.hands.map((h) => `${h.number}:${h.lines.length}`).join(' ');
+  if (list.dataset.key === key) return;
+  const low = !list.dataset.key || list.scrollHeight - list.scrollTop - list.clientHeight < 60, top = list.scrollTop;
+  list.dataset.key = key; list.textContent = '';
+  if (!G.hands.length) list.append(el('p', 'muted', tr("Les coups joués s'affichent ici.")));
+  for (const h of G.hands) {
+    list.append(el('h4', '', tr`Main ${h.number}, blindes ${h.blinds[0]} / ${h.blinds[1]}`));
+    for (const l of h.lines) {
+      const p = el('p', l.cls || '');
+      if (l.who) p.append(el('b', '', l.who), ' ');
+      p.append(l.text);
+      for (const c of l.cards || []) p.append(' ', el('i', c % 4 === 1 || c % 4 === 2 ? 'red' : '', cardName(c)));
+      list.append(p);
+    }
+  }
+  list.scrollTop = low ? list.scrollHeight : top;
+}
+
+// --- Les règles de la partie -------------------------------------------------------------------------
+const BLINDS = [[10, 20], [15, 30], [25, 50], [50, 100], [75, 150], [100, 200], [150, 300], [200, 400], [300, 600], [500, 1000], [750, 1500], [1000, 2000], [2000, 4000], [4000, 8000]];
+function pokerRules() {
+  const t = G.table, s = setupOf(t), felt = G.felt || { house: { rebuy: 0, cash: 0 }, level: 0, nets: [] }, { cash, rebuy } = felt.house;
+  modal((card, close) => {
+    card.classList.add('pk-rules'); card.dataset.game = 'Poker';
+    const facts = (title, rows) => { const box = el('dl'); for (const [k, v, on] of rows) { const row = el('div', on ? 'on' : ''); row.append(el('dt', '', k), el('dd', '', v)); box.append(row); } card.append(el('h3', '', title), box); };
+    card.append(el('h2', '', tr('Règles de la partie')));
+    if (cash) {
+      facts(tr('Cashgame'), [[tr('Blindes, fixes'), `${cash} / ${cash * 2}`], [tr("Pour s'asseoir"), tr`${amount(cash * 40)} à ${amount(cash * 400)} Sparks`], [tr("Valeur d'un jeton"), tr('1 Spark')], [tr('Temps pour jouer'), `${s.seconds} s`]]);
+      card.append(el('p', 'muted', tr('Chacun arrive, se recave et repart quand il veut, avec ses jetons.')));
+      const nets = felt.nets.map(([id, n]) => [t.seats.find((x) => x.identity === id), n]).filter(([seat]) => seat).sort((a, b) => b[1] - a[1]);
+      if (nets.length) facts(tr('Depuis son arrivée'), nets.map(([seat, n]) => [seat.name, (n > 0 ? '+' : '−') + amount(Math.abs(n))]));
+    } else {
+      const won = s.stake ? [[tr('Pour le vainqueur'), tr`${amount(s.stake * entriesOf(t))} Sparks`], [tr('Mise de chacun'), tr`${amount(s.stake)} Sparks`]] : [[tr('Mise'), tr('Gratuit')]];
+      facts(tr("Ce qu'on gagne"), [...won, [tr('Jetons de départ'), amount(1500)], [tr('Recave'), rebuy ? tr`Jusqu'au niveau ${rebuy}` : tr('Non')], [tr('Temps pour jouer'), `${s.seconds} s`]]);
+      card.append(el('p', 'muted', tr('Le dernier en jeu emporte tout.')));
+      const level = stageOf(t) === 'Poker' ? Math.min(felt.level, BLINDS.length - 1) : -1;
+      facts(tr('Blindes'), [[tr('Elles montent toutes les'), tr`${s.level} min`], ...BLINDS.map(([a, b], i) => [tr`Niveau ${i + 1}`, `${amount(a)} / ${amount(b)}`, i === level])]);
+    }
+    const end = el('div', 'row ending'), ok = el('button', 'primary', tr('Fermer')); ok.type = 'button'; ok.onclick = close; end.append(ok); card.append(end);
+  });
 }
 
 // Sur la carte du jeu : le roi de cœur, la dame de trèfle, l'as de pique et des jetons.

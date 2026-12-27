@@ -93,8 +93,6 @@ struct Shared {
     link: Mutex<Option<UnboundedSender<Command>>>,
     /// Le serveur veut savoir si l'on se sert de l'ordinateur.
     report: AtomicBool,
-    /// Un stream Twitch est ouvert : c'est être là, même sans toucher à rien.
-    watching: AtomicBool,
 }
 
 /// À quoi servira la touche qu'on est en train de choisir.
@@ -325,7 +323,7 @@ fn watch(controls: &Controls, overlay: &Overlay, shared: &Shared, ctx: &egui::Co
         let want = held.step(&keys, ptt::is_down);
         let report = shared.report.load(Ordering::Relaxed)
             && reported.elapsed() > Duration::from_secs(45)
-            && (shared.watching.load(Ordering::Relaxed) || ptt::idle() < Duration::from_secs(45));
+            && ptt::idle() < Duration::from_secs(45);
         if want == last && !report {
             continue;
         }
@@ -372,8 +370,6 @@ impl App {
         }
         let shared = &self.keys.shared;
         shared.report.store(report, Ordering::Relaxed);
-        let watching = !self.twitch.watched.is_empty();
-        shared.watching.store(watching, Ordering::Relaxed);
         shared
             .reply
             .store(self.settings.reply_key, Ordering::Relaxed);

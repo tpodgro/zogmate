@@ -38,7 +38,7 @@ pub async fn handle_connection(server: Arc<Server>, incoming: quinn::Incoming) -
         // elle ne fait pas sonner, elle attend une réponse dans la liste d'amis.
         let result = if server.admits(&identity) || ticket.starts_with(zogmate_proto::FRIEND_TICKET)
         {
-            server.ring(identity, nickname, ticket)
+            server.ring(identity, nickname, ticket, Some(remote))
         } else {
             Err("cette personne n'accepte que les appels de ses amis".to_string())
         };
@@ -283,7 +283,13 @@ pub fn dispatch(server: &Server, id: ClientId, mut msg: ClientMsg) -> Result<(),
             client,
             message,
             voice,
-        } => server.poke(id, client, &message, voice),
+        } => server.poke(id, client, &message, voice, 0),
+        ClientMsg::PokeWith {
+            client,
+            message,
+            voice,
+            style,
+        } => server.poke(id, client, &message, voice, style),
         ClientMsg::SetPrefs { accept_pokes } => {
             server.set_prefs(id, accept_pokes);
             Ok(())
@@ -345,6 +351,10 @@ pub fn dispatch(server: &Server, id: ClientId, mut msg: ClientMsg) -> Result<(),
         ClientMsg::AssignRole { client, role } => server.assign_role(id, client, role),
         ClientMsg::SetChannelRule(rule) => server.set_channel_rule(id, rule),
         ClientMsg::SetChannelSilence(s) => server.set_channel_silence(id, s),
+        ClientMsg::SetChannelGuard { channel, guard } => {
+            server.set_channel_guard(id, channel, guard)
+        }
+        ClientMsg::SetEntryPowers(list) => server.set_entry_powers(id, list),
         ClientMsg::SetRoleRights(list) => server.set_role_rights(id, list),
         ClientMsg::SetChannelAccess(a) => server.set_channel_access(id, a),
         ClientMsg::Muzzle { client, on } => server.muzzle(id, client, on),
@@ -392,6 +402,7 @@ pub fn dispatch(server: &Server, id: ClientId, mut msg: ClientMsg) -> Result<(),
         } => server.search(id, &text, channel, before),
         ClientMsg::LoadOlder { channel, before } => server.load_older(id, channel, before),
         ClientMsg::Game(act) => server.game(id, act),
+        ClientMsg::Cheer(emoji) => server.cheer(id, emoji),
         ClientMsg::CanH264(can) => {
             server.set_h264(id, can);
             Ok(())

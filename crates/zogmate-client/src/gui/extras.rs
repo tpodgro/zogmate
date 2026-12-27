@@ -1,6 +1,7 @@
 //! Compléments de l'interface : amis à gauche, pokes, collage, émojis, GIF,
 //! aperçu du partage d'écran, réglages du serveur, barre de titre.
 
+use super::alerts::Alert;
 use super::emoji;
 use super::form::Btn;
 use super::i18n::tr;
@@ -284,11 +285,21 @@ impl App {
             };
             v.info(text);
         }
-        self.extras.poke = Some(PokeBanner {
-            from,
-            message,
-            at: Instant::now(),
-        });
+        if self.settings.alert(Sound::Poke) {
+            // Hors de la fenêtre, la carte ne se verrait pas.
+            if self.alerts_go_out() {
+                let text = match message.is_empty() {
+                    true => tf!("{} t'a poké", from),
+                    false => tf!("{} t'a poké : {}", from, message),
+                };
+                self.alert(Alert::new(Sound::Poke, 0u64, text));
+            }
+            self.extras.poke = Some(PokeBanner {
+                from,
+                message,
+                at: Instant::now(),
+            });
+        }
         ctx.request_repaint();
     }
 
@@ -355,7 +366,6 @@ impl App {
         let mut heard = self.settings.stream_voice;
         let can_heard = !self.controls.deaf_mutes.load(Ordering::Relaxed);
         let names = self.view.as_ref().and_then(|v| v.audience(v.me));
-        let watched = names.as_ref().map_or(0, Vec::len);
         let audience = names.map(|names| match names.is_empty() {
             true => tr("Personne ne regarde pour l'instant").to_string(),
             false => tf!("Regardé par : {}", names.join(", ")),
@@ -450,10 +460,8 @@ impl App {
                                 let label = tr("Partager les voix de mon canal");
                                 choice(ui, icons::PEOPLE, label, &mut voices);
                             }
-                            if let Some(text) = &audience {
-                                let label = watched.to_string();
-                                let eye = icons::text_sized(icons::EYE, &label, 14.0, Some(p.dim));
-                                ui.label(eye).on_hover_text(text);
+                            if let Some(v) = self.view.as_ref().filter(|_| audience.is_some()) {
+                                super::audience::eye(ui, v, v.me, "apercu", true);
                             }
                         }
                         // Le titre prend ce qui reste, et se coupe au besoin.
@@ -465,8 +473,9 @@ impl App {
                 });
                 if let Some(text) = audience.as_ref().filter(|_| !hidden) {
                     ui.horizontal(|ui| {
-                        let eye = icons::text_sized(icons::EYE, "", 14.0, Some(p.dim));
-                        ui.label(eye);
+                        if let Some(v) = &self.view {
+                            super::audience::eye(ui, v, v.me, "apercu", false);
+                        }
                         emoji::paragraph(ui, text, 13.0, p.dim);
                     });
                 }
@@ -558,7 +567,7 @@ impl App {
                             ui.label(bold(tr("Amis"), 16.0));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if Btn::plain(tr("Ajouter")).icon(icons::ADD).small().ui(ui)
-                                    .on_hover_text(tr("Ajouter un ami avec son tag (PSEUDO#TAG)"))
+                                    .on_hover_text(tr("Ajouter un ami avec son code, même sans serveur commun"))
                                     .clicked()
                                 {
                                     actions.push(Action::AskAddFriend);
@@ -575,9 +584,12 @@ impl App {
                         } else {
                             let nick = self.settings.nickname.trim().to_string();
                             let tag = format!("#{}", zogmate_proto::tag_of(&self.my_identity));
+                            let purse = self.purse();
                             ui.horizontal(|ui| {
                                 avatar(ui, &nick, self.my_face(), 34.0, false);
+                                let side = purse.as_ref().map_or(0.0, |s| s.width(ui) + 8.0);
                                 ui.vertical(|ui| {
+                                    ui.set_max_width((ui.available_width() - side - 80.0).max(40.0));
                                     ui.spacing_mut().item_spacing.y = 0.0;
                                     emoji::title(ui, &nick, 14.0);
                                     ui.label(RichText::new(&tag).color(p.dim).small());
@@ -586,12 +598,14 @@ impl App {
                                     if icons::button(ui, icons::EDIT, tr("Changer de pseudo")).clicked() {
                                         actions.push(Action::Rename);
                                     }
-                                    if icons::button(ui, icons::COPY, tr("Copier ton tag"))
-                                        .on_hover_text(tr("Copier ton tag « pseudo#TAG » pour le donner à tes amis"))
+                                    if icons::button(ui, icons::COPY, tr("Copier mon code ami"))
+                                        .on_hover_text(tr("Copier ton code ami : qui le reçoit peut t'ajouter de n'importe où"))
                                         .clicked()
                                     {
-                                        ui.ctx().copy_text(format!("{nick}{tag}"));
-                                        actions.push(Action::Toast(tr("Tag copié.").into()));
+                                        actions.push(Action::CopyFriendCode);
+                                    }
+                                    if purse.is_some_and(|s| s.ui(ui)) {
+                                        actions.push(Action::OpenSparks);
                                     }
                                 });
                             });
@@ -633,9 +647,31 @@ impl App {
                 actions.push(Action::AnswerAsk(ask.identity.clone(), yes));
             }
         }
-        if self.settings.friends.is_empty() {
+        // Ajoutés avec leur code, pas encore retrouvés.
+        for invite in &self.settings.invites {
+            let r = person_row(
+                ui,
+                &invite.label(),
+                Face::default(),
+                p.dim,
+                tr("Recherche en cours…"),
+                false,
+                Some(false),
+            )
+            .on_hover_text(tr(
+                "Ta demande partira dès que son application, à jour, sera ouverte. Clic droit \
+                 pour annuler.",
+            ));
+            r.context_menu(|ui| {
+                if icons::line(ui, tr("Annuler la demande")).clicked() {
+                    actions.push(Action::DropInvite(invite.code.clone()));
+                    ui.close();
+                }
+            });
+        }
+        if self.settings.friends.is_empty() && self.settings.invites.is_empty() {
             ui.add_space((ui.available_height() / 2.0 - 90.0).max(12.0));
-            let hint = tr("Clique sur quelqu'un dans un lobby pour l'ajouter.");
+            let hint = tr("Échangez vos codes amis, ou clique sur quelqu'un dans un lobby.");
             super::home::nothing(ui, tr("Pas encore d'amis"), hint);
         }
         // En ligne sur ce serveur, puis les autres.
@@ -715,7 +751,9 @@ impl App {
             }
         }
         for (f, _) in online.iter().filter(|(_, c)| c.is_none()) {
-            let sub = if f.last_server_name.is_empty() {
+            let sub = if f.pending && f.rendezvous.is_empty() {
+                tr("Demande envoyée").to_string()
+            } else if f.last_server_name.is_empty() {
                 format!("#{}", f.tag())
             } else {
                 tf!("vu sur {} · {}", f.last_server_name, fmt_time(f.last_seen))

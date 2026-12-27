@@ -1,26 +1,9 @@
-//! Un tournoi de Texas Hold'em sans limite : chacun reçoit les mêmes jetons, les
-//! blindes montent, et le dernier qui en a gagne.
+//! Du Texas Hold'em sans limite. En tournoi, chacun reçoit les mêmes jetons, les
+//! blindes montent, et le dernier qui en a gagne. En cashgame, chacun apporte les
+//! siens et repart quand il veut.
 
 use std::cmp::Reverse;
-use zogmate_proto::games::{Card, Move, Status};
-
-/// Petite et grosse blindes, niveau par niveau.
-const BLINDS: [(u32, u32); 14] = [
-    (10, 20),
-    (15, 30),
-    (25, 50),
-    (50, 100),
-    (75, 150),
-    (100, 200),
-    (150, 300),
-    (200, 400),
-    (300, 600),
-    (500, 1000),
-    (750, 1500),
-    (1000, 2000),
-    (2000, 4000),
-    (4000, 8000),
-];
+use zogmate_proto::games::{BLINDS, Card, Move, Status};
 
 pub fn blinds(level: usize) -> (u32, u32) {
     BLINDS[level.min(BLINDS.len() - 1)]
@@ -42,6 +25,29 @@ pub struct Player {
     pub gone: bool,
     /// Jetons au début du coup, pour départager ceux qui sortent ensemble.
     before: u32,
+    /// Jetons qui entrent en jeu au prochain coup : une recave, ou une arrivée.
+    pub coming: u32,
+    /// Ce que ce coup lui a rapporté ou coûté, une fois fini.
+    pub gain: i64,
+}
+
+impl Player {
+    fn new(chips: u32) -> Self {
+        Self {
+            chips,
+            bet: 0,
+            put: 0,
+            status: Status::Playing,
+            cards: vec![],
+            last: None,
+            won: 0,
+            acted: false,
+            gone: false,
+            before: chips,
+            coming: 0,
+            gain: 0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +74,8 @@ pub struct Holdem {
     pub best: Vec<Card>,
     /// Ceux qui sont sortis, du premier au dernier.
     pub ranking: Vec<usize>,
+    /// Blindes d'un cashgame. Rien : un tournoi.
+    cash: Option<(u32, u32)>,
     deck: Vec<Card>,
     /// Mise à égaler, et plus petite relance.
     current: u32,
@@ -76,20 +84,8 @@ pub struct Holdem {
 
 impl Holdem {
     pub fn new(players: usize, chips: u32) -> Self {
-        let one = Player {
-            chips,
-            bet: 0,
-            put: 0,
-            status: Status::Playing,
-            cards: vec![],
-            last: None,
-            won: 0,
-            acted: false,
-            gone: false,
-            before: chips,
-        };
         Self {
-            players: vec![one; players],
+            players: vec![Player::new(chips); players],
             board: vec![],
             number: 0,
             button: super::below(players),
@@ -99,15 +95,46 @@ impl Holdem {
             over: true,
             best: vec![],
             ranking: vec![],
+            cash: None,
             deck: vec![],
             current: 0,
             step: 0,
         }
     }
 
+    /// Une table de cashgame, où chacun arrive avec ses jetons.
+    pub fn cash(stacks: &[u32], blinds: (u32, u32)) -> Self {
+        let mut table = Self::new(0, 0);
+        table.cash = Some(blinds);
+        table.blinds = blinds;
+        for stack in stacks {
+            table.sit(*stack);
+        }
+        table.button = super::below(stacks.len());
+        table
+    }
+
+    /// Une place de plus, qui joue au prochain coup si elle a des jetons.
+    pub fn sit(&mut self, chips: u32) {
+        let mut one = Player::new(0);
+        (one.status, one.coming) = (Status::Out, chips);
+        self.players.push(one);
+    }
+
+    /// Enlève une place vide, entre deux coups. Les suivantes se décalent.
+    pub fn unseat(&mut self, i: usize) {
+        self.players.remove(i);
+        if i <= self.button {
+            // Le bouton passera au suivant, comme si rien n'avait bougé.
+            let last = self.players.len().saturating_sub(1);
+            self.button = self.button.checked_sub(1).unwrap_or(last);
+        }
+    }
+
+    /// Ceux qui joueront le prochain coup.
     pub fn alive(&self) -> usize {
-        let alive = self.players.iter().filter(|p| p.status != Status::Out);
-        alive.count()
+        let plays = |p: &&Player| p.status != Status::Out || p.coming > 0;
+        self.players.iter().filter(plays).count()
     }
 
     pub fn pot(&self) -> u32 {
@@ -133,12 +160,17 @@ impl Holdem {
     fn deal_from(&mut self, deck: Vec<Card>, level: usize) -> Next {
         self.deck = deck;
         self.number += 1;
-        self.blinds = blinds(level);
+        self.blinds = self.cash.unwrap_or_else(|| blinds(level));
         self.board.clear();
         self.best.clear();
         (self.shown, self.over) = (false, false);
-        for p in &mut self.players {
-            (p.bet, p.put, p.won) = (0, 0, 0);
+        for (i, p) in self.players.iter_mut().enumerate() {
+            if p.coming > 0 {
+                p.chips += std::mem::take(&mut p.coming);
+                p.status = Status::Playing;
+                self.ranking.retain(|out| *out != i);
+            }
+            (p.bet, p.put, p.won, p.gain) = (0, 0, 0, 0);
             (p.acted, p.last, p.before) = (false, None, p.chips);
             p.cards.clear();
             if p.status != Status::Out {
@@ -232,9 +264,11 @@ impl Holdem {
     pub fn leave(&mut self, i: usize) -> Next {
         let p = &mut self.players[i];
         if p.status == Status::Out {
+            (p.gone, p.coming) = (true, 0);
             return self.state();
         }
         p.gone = true;
+        p.coming = 0;
         if self.over {
             self.retire();
             return Next::Over;
@@ -362,6 +396,7 @@ impl Holdem {
         }
         for p in &mut self.players {
             p.chips += p.won;
+            p.gain = i64::from(p.chips) - i64::from(p.before);
         }
         let top = values.iter().flatten().max_by_key(|v| v.0);
         self.best = top.map(|v| v.1.clone()).unwrap_or_default();
@@ -375,8 +410,8 @@ impl Holdem {
             .filter(|i| leaves(&self.players[*i]))
             .collect();
         out.sort_by_key(|i| (!self.players[*i].gone, self.players[*i].before));
-        // Il reste toujours un gagnant.
-        if out.len() == self.alive() {
+        // Un tournoi a toujours un gagnant.
+        if self.cash.is_none() && out.len() == self.alive() {
             out.pop();
         }
         for i in out {
@@ -635,6 +670,82 @@ mod tests {
         // Le dernier ne peut pas sortir.
         t.leave(0);
         assert_eq!(t.alive(), 1);
+    }
+
+    #[test]
+    fn a_rebuy_plays_the_next_hand() {
+        let mut t = table(&[1500, 20, 1500]);
+        let d = deck("2s As Ks 7d Ah Kh 3c 3d 8c 9h 4d Js 5h Qd");
+        t.deal_from(d, 0);
+        // La place 1 a tout mis en petite blinde ou presque, et perd.
+        while !t.over {
+            match t.turn {
+                Some(i) if t.options(i).0 > 0 => t.play(Move::Call).unwrap(),
+                Some(_) => t.play(Move::Check).unwrap(),
+                None => t.street(),
+            };
+        }
+        assert_eq!((t.players[1].status, t.alive()), (Status::Out, 2));
+        assert_eq!(t.ranking, [1]);
+        t.players[1].coming = 1500;
+        assert_eq!(t.alive(), 3);
+        t.deal(0);
+        assert_eq!(t.players[1].cards.len(), 2);
+        assert!(t.ranking.is_empty());
+        assert_eq!(t.players[1].chips + t.players[1].put, 1500);
+    }
+
+    /// Un cashgame où l'on arrive, se recave et repart au hasard : les gains de
+    /// chaque coup s'annulent, et aucun jeton n'apparaît ni ne se perd.
+    #[test]
+    fn a_cash_table_balances() {
+        for _ in 0..60 {
+            let mut t = Holdem::cash(&[40, 100, 400], (1, 2));
+            for _ in 0..80 {
+                if t.alive() < 2 {
+                    break;
+                }
+                let mut next = t.deal(9);
+                assert_eq!(t.blinds, (1, 2));
+                let total: u32 = t.players.iter().map(|p| p.chips + p.put).sum();
+                let goes = super::super::below(t.players.len() * 3);
+                if t.players.get(goes).is_some_and(|p| !p.cards.is_empty()) {
+                    next = t.leave(goes);
+                }
+                while next != Next::Over {
+                    next = match t.turn {
+                        None => t.street(),
+                        Some(i) => {
+                            let (call, (least, most)) = t.options(i);
+                            t.play(match super::super::below(6) {
+                                0 if call > 0 => Move::Fold,
+                                1 if most > 0 => Move::Raise(least),
+                                2 if most > 0 => Move::Raise(most),
+                                _ if call > 0 => Move::Call,
+                                _ => Move::Check,
+                            })
+                            .unwrap()
+                        }
+                    };
+                }
+                assert_eq!(t.players.iter().map(|p| p.gain).sum::<i64>(), 0);
+                let after = |p: &Player| i64::from(p.before) + p.gain;
+                assert_eq!(t.players.iter().map(after).sum::<i64>(), i64::from(total));
+                for i in (0..t.players.len()).rev() {
+                    let p = &t.players[i];
+                    if p.gone {
+                        assert_eq!((p.status, p.chips), (Status::Out, 0));
+                        t.unseat(i);
+                    } else {
+                        assert_eq!(i64::from(p.chips), after(p));
+                    }
+                }
+                if t.players.len() < 5 {
+                    t.sit(80);
+                }
+                assert!(t.button < t.players.len());
+            }
+        }
     }
 
     /// Des centaines de tournois joués au hasard finissent tous, sans créer ni

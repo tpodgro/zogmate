@@ -117,8 +117,8 @@ pub async fn close(running: &Running, reach: &Reach) {
     )
     .await;
     if let Some(m) = &reach.mapping {
-        let (port, web_port, method) = (running.addr.port(), running.web_port, m.method);
-        let _ = tokio::task::spawn_blocking(move || upnp::unmap_port(port, web_port, method)).await;
+        let (port, web_port, m) = (running.addr.port(), running.web_port, m.clone());
+        let _ = tokio::task::spawn_blocking(move || upnp::unmap_port(port, web_port, &m)).await;
     }
 }
 

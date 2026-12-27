@@ -107,14 +107,14 @@ const stage3d = {
     this.size(W, H);
     gl.useProgram(f.p);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.corners); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    list.forEach(({ volume: v, form, mood, color, light, shown }, i) => {
+    list.forEach(({ volume: v, form, color, light, shown }, i) => {
       const c = cells[i], [l, b, r, t] = v.around, sx = 2 / (r - l), sy = 2 / (t - b);
       gl.viewport(c.x, H - c.y - c.h, c.w, c.h);
       gl.uniform4f(f.u_place, -1 - l * sx, -1 - b * sy, sx, sy); gl.uniform4f(f.u_box, l, b, r, t);
       gl.uniform4fv(f.u_tip, v.tips); gl.uniform4fv(f.u_bend, v.bends); gl.uniform4fv(f.u_root, v.roots); gl.uniform1i(f.u_count, v.count);
-      gl.uniform4f(f.u_body, v.body[0], v.body[1], v.body[2], 0); gl.uniform3fv(f.u_color, channels(matterBase(color, form.skin.matiere, mood)).map((n) => n / 255)); gl.uniform3fv(f.u_sky, light.sky);
+      gl.uniform4f(f.u_body, v.body[0], v.body[1], v.body[2], 0); gl.uniform3fv(f.u_color, channels(matterBase(color, form.skin.matiere)).map((n) => n / 255)); gl.uniform3fv(f.u_sky, light.sky);
       gl.uniform3f(f.u_fire, light.fx, -light.fy * 0.6, light.behind ? -0.9 : 0.55); gl.uniform4f(f.u_power, light.day, light.warm, light.own, shown);
-      const [, , tip, strong, foot, deep] = WARDROBE.teintes[form.skin.matiere - 1] || [], shade = (c, k) => [...channels(dimmed(c || color, mood)).map((n) => n / 255), k || 0];
+      const [, , tip, strong, foot, deep] = WARDROBE.teintes[form.skin.matiere - 1] || [], shade = (c, k) => [...channels(c || color).map((n) => n / 255), k || 0];
       gl.uniform4fv(f.u_ends, shade(tip, strong)); gl.uniform4fv(f.u_foot, shade(foot, deep));
       gl.uniform1f(f.u_floor, v.floor); gl.uniform1f(f.u_pixel, 1 / (v.unit * ratio));
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

@@ -56,7 +56,8 @@ pub fn other_app_fullscreen() -> bool {
 fn is_shell(class: &str) -> bool {
     matches!(
         class,
-        "Progman"
+        "#32769"
+            | "Progman"
             | "WorkerW"
             | "Shell_TrayWnd"
             | "Windows.UI.Core.CoreWindow"
@@ -127,12 +128,24 @@ pub fn exclusive() -> bool {
     false
 }
 
-/// Titre de la fenêtre au premier plan.
+/// Titre de la fenêtre au premier plan, vide si c'est une des nôtres : Windows
+/// le demanderait au fil de cette fenêtre, et attendrait sa réponse.
 #[cfg(windows)]
 pub fn title() -> String {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW};
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
+    };
     let mut buf = [0u16; 256];
-    let n = unsafe { GetWindowTextW(GetForegroundWindow(), buf.as_mut_ptr(), buf.len() as i32) };
+    let n = unsafe {
+        let window = GetForegroundWindow();
+        let mut pid = 0;
+        GetWindowThreadProcessId(window, &mut pid);
+        if pid == GetCurrentProcessId() {
+            return String::new();
+        }
+        GetWindowTextW(window, buf.as_mut_ptr(), buf.len() as i32)
+    };
     String::from_utf16_lossy(&buf[..n.max(0) as usize])
 }
 
@@ -147,7 +160,7 @@ mod tests {
 
     #[test]
     fn the_desktop_is_not_a_game() {
-        assert!(is_shell("Progman") && is_shell("WorkerW"));
+        assert!(is_shell("Progman") && is_shell("WorkerW") && is_shell("#32769"));
         assert!(!is_shell("SDL_app") && !is_shell(""));
     }
 }

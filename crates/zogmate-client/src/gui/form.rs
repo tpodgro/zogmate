@@ -838,6 +838,15 @@ pub fn note(ui: &mut egui::Ui, text: &str) {
     ui.add(egui::Label::new(RichText::new(text).color(pal().dim).size(13.5)).wrap());
 }
 
+/// Un cadre plein, avec le liseré du jeu qui se peint.
+pub fn card(p: &egui::Painter, rect: egui::Rect, radius: f32, fill: Color32) {
+    p.rect_filled(rect, radius, fill);
+    if let Some(edge) = pal().edge {
+        let line = egui::Stroke::new(1.5_f32, edge);
+        p.rect_stroke(rect, radius, line, egui::StrokeKind::Inside);
+    }
+}
+
 /// Des lignes qui vont ensemble, dans un même cadre.
 pub fn group<R>(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let p = pal();
@@ -847,6 +856,10 @@ pub fn group<R>(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::
     }
     egui::Frame::new()
         .fill(p.panel)
+        .stroke(
+            p.edge
+                .map_or(egui::Stroke::NONE, |c| egui::Stroke::new(1.5_f32, c)),
+        )
         .corner_radius(16)
         .inner_margin(egui::Margin::symmetric(16, 4))
         .show(ui, |ui| {
@@ -869,6 +882,18 @@ pub fn row<R>(
     row_from(ui, "", Color32::TRANSPARENT, label, hint, room, control)
 }
 
+/// Comme [`row`], mais moins haute : pour une longue liste sans gros boutons.
+pub fn slim<R>(
+    ui: &mut egui::Ui,
+    label: &str,
+    hint: &str,
+    room: f32,
+    control: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let none = Color32::TRANSPARENT;
+    row_sized(ui, ("", none), label, hint, (room, 38.0, 12.0), control)
+}
+
 /// Comme [`row`], avec une icône devant.
 pub fn row_from<R>(
     ui: &mut egui::Ui,
@@ -877,6 +902,19 @@ pub fn row_from<R>(
     label: &str,
     hint: &str,
     room: f32,
+    control: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    row_sized(ui, (icon, tint), label, hint, (room, 56.0, 20.0), control)
+}
+
+/// `room` : place de la commande ; `least` : hauteur minimale ; `air` : vide
+/// au-dessus et au-dessous du texte, ensemble.
+fn row_sized<R>(
+    ui: &mut egui::Ui,
+    (icon, tint): (&str, Color32),
+    label: &str,
+    hint: &str,
+    (room, least, air): (f32, f32, f32),
     control: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
     let p = pal();
@@ -892,7 +930,7 @@ pub fn row_from<R>(
     let sub = (!hint.is_empty()).then(|| lay(hint, 13.5, p.dim));
     let high = title.galley.size().y;
     let text = high + sub.as_ref().map_or(0.0, |s| s.size().y + 2.0);
-    let height = (text + 20.0).max(56.0);
+    let height = (text + air).max(least);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     if !icon.is_empty() {
         let at = egui::pos2(rect.left() + 9.0, rect.center().y);
@@ -914,7 +952,7 @@ pub fn row_from<R>(
     );
     ui.spacing_mut().item_spacing.x = 6.0;
     // Tout ce qui tient dans une ligne a la hauteur d'un bouton : rien ne se décale.
-    ui.spacing_mut().interact_size.y = 36.0;
+    ui.spacing_mut().interact_size.y = least.min(36.0);
     control(&mut ui)
 }
 

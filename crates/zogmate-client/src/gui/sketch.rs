@@ -296,7 +296,7 @@ impl App {
     /// La partie de dessin : les joueurs, la feuille, et ce qui se propose.
     pub(super) fn ui_sketch(&mut self, ui: &mut egui::Ui, d: &DrawView, seats: &Seats) {
         let all = ui.available_rect_before_wrap().shrink2(vec2(14.0, 0.0));
-        let all = all.with_max_y(all.bottom() - 14.0);
+        let all = Rect::from_min_max(all.min + vec2(0.0, 10.0), all.max - vec2(0.0, 14.0));
         let me = seats.me;
         let drawing = me == Some(usize::from(d.artist)) && d.phase == DrawPhase::Drawing;
         let tools = if drawing {
@@ -380,14 +380,11 @@ impl App {
         }
         let texture = self.play.sheet.texture(ui.ctx());
         let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
-        let paper = egui::epaint::RectShape::filled(rect, 18.0, Color32::WHITE);
+        // Une feuille posée sur l'établi, tenue par deux bouts de ruban.
+        let under = rect.translate(vec2(3.0, 5.0));
+        ui.painter().rect_filled(under, 6.0, pal().hover);
+        let paper = egui::epaint::RectShape::filled(rect, 6.0, Color32::WHITE);
         ui.painter().add(paper.with_texture(texture, whole));
-        if pal().chat == Color32::WHITE {
-            // Blanche sur fond blanc : un bord la dessine.
-            let edge = egui::Stroke::new(2.0_f32, pal().raised);
-            let outside = egui::StrokeKind::Outside;
-            ui.painter().rect_stroke(rect, 18.0, edge, outside);
-        }
         let shown = &self.play.sheet;
         if drawing && shown.is_empty() {
             let text = tr("Dessine ici, sans lettres ni chiffres");
@@ -419,6 +416,8 @@ impl App {
                 }
             }
         }
+        tape(ui.painter(), rect.left_top() + vec2(8.0, 6.0), -0.7);
+        tape(ui.painter(), rect.right_top() + vec2(-8.0, 6.0), 0.7);
     }
 
     /// Suit la souris et envoie ce qu'elle trace.
@@ -507,6 +506,11 @@ impl App {
             return;
         }
         for ink in &strokes {
+            match ink {
+                Ink::Fill { .. } => self.effects(&["remplit"]),
+                Ink::Clear => self.effects(&["efface"]),
+                _ => {}
+            }
             self.play.sheet.add(ink.clone());
         }
         self.act(Act::Ink(strokes));
@@ -521,7 +525,7 @@ impl App {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
             let group = |ui: &mut egui::Ui, width: f32, content: &mut dyn FnMut(&mut egui::Ui)| {
                 let (rect, _) = ui.allocate_exact_size(vec2(width, 52.0), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 16.0, p.panel);
+                form::card(ui.painter(), rect, 16.0, p.panel);
                 let inner = rect.shrink2(vec2(6.0, 4.0));
                 let line = egui::Layout::left_to_right(egui::Align::Center);
                 let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(line));
@@ -556,6 +560,10 @@ impl App {
                     }
                     let radius = if on { 7.0 } else { 8.0 + hot };
                     ui.painter().circle_filled(at, radius, look::rgb(*color));
+                    if i == 0 {
+                        // Du blanc sur du papier : un trait le cerne.
+                        ui.painter().circle_stroke(at, radius, (1.5, p.dim));
+                    }
                     if r.clicked() {
                         pen.ink = i as u8;
                     }
@@ -610,7 +618,17 @@ impl App {
     fn ui_guesses(&mut self, ui: &mut egui::Ui, d: &DrawView, seats: &Seats) {
         let p = pal();
         let all = ui.max_rect();
-        ui.painter().rect_filled(all, 18.0, p.panel);
+        form::card(ui.painter(), all, 14.0, p.panel);
+        // Un carnet à spirale : ses trous et ses anneaux dépassent du haut.
+        let rings = ((all.width() - 36.0) / 24.0).floor().max(1.0);
+        for n in 0..=rings as usize {
+            let x = all.left() + 18.0 + n as f32 * (all.width() - 36.0) / rings;
+            let hole = pos2(x, all.top() + 11.0);
+            ui.painter().circle_filled(hole, 3.5, p.hover);
+            let ring = Rect::from_min_max(hole - vec2(1.5, 15.0), hole + vec2(1.5, 1.0));
+            ui.painter().rect_filled(ring, 1.5, p.dim);
+        }
+        let all = all.with_min_y(all.top() + 16.0);
         let me = seats.me;
         let knows = me.is_some_and(|m| m == usize::from(d.artist) || d.found.contains(&(m as u8)));
         let foot = if me.is_some() { 64.0 } else { 0.0 };
@@ -699,7 +717,7 @@ fn ui_line(ui: &mut egui::Ui, line: &Line) {
                     ui,
                     name,
                     theme::bold_font(14.5),
-                    *color,
+                    theme::readable(*color),
                     egui::Sense::hover(),
                 );
                 ui.add(egui::Label::new(RichText::new(text).color(ink).font(small)).wrap());
@@ -709,6 +727,24 @@ fn ui_line(ui: &mut egui::Ui, line: &Line) {
         Line::Near(text) => block(ui, &tf!("« {} » : tu y es presque !", text), p.gold),
         Line::Word(word) => block(ui, &tf!("Le mot était : {}", word), p.strong),
     }
+}
+
+/// Un bout de ruban adhésif, de travers.
+fn tape(p: &egui::Painter, center: Pos2, angle: f32) {
+    let turn = egui::emath::Rot2::from_angle(angle);
+    let corner = |x: f32, y: f32| center + turn * vec2(x, y);
+    let points = vec![
+        corner(-24.0, -8.0),
+        corner(24.0, -8.0),
+        corner(24.0, 8.0),
+        corner(-24.0, 8.0),
+    ];
+    let fill = Color32::from_rgba_unmultiplied(0xf2, 0xb8, 0x4b, 215);
+    p.add(egui::Shape::convex_polygon(
+        points,
+        fill,
+        egui::Stroke::NONE,
+    ));
 }
 
 /// Le mot, et ce que chacun a marqué.
@@ -723,7 +759,8 @@ fn ui_reveal(ui: &egui::Ui, rect: Rect, d: &DrawView, seats: &Seats) {
     let card = Rect::from_center_size(at, size);
     let p = ui.painter();
     p.add(theme::shadow().as_shape(card, 22.0));
-    p.rect_filled(card, 22.0, theme::SCENE);
+    let ink = pal();
+    form::card(p, card, 22.0, ink.panel);
     let middle = egui::Align2::CENTER_CENTER;
     let top = card.center_top();
     let label = FontId::proportional(14.0);
@@ -732,18 +769,18 @@ fn ui_reveal(ui: &egui::Ui, rect: Rect, d: &DrawView, seats: &Seats) {
         middle,
         tr("Le mot était"),
         label,
-        theme::ON_SCENE,
+        ink.dim,
     );
     let font = theme::title_font(if d.word.chars().count() > 16 {
         20.0
     } else {
         27.0
     });
-    p.text(top + vec2(0.0, 52.0), middle, &d.word, font, theme::HEART);
+    p.text(top + vec2(0.0, 52.0), middle, &d.word, font, ink.accent);
     if gains.is_empty() {
         let font = FontId::proportional(15.0);
         let at = top + vec2(0.0, 98.0);
-        p.text(at, middle, tr("Personne n'a trouvé."), font, Color32::WHITE);
+        p.text(at, middle, tr("Personne n'a trouvé."), font, ink.strong);
     }
     for (i, (seat, points)) in gains.iter().take(rows).enumerate() {
         let y = card.top() + 98.0 + i as f32 * 32.0;
@@ -751,18 +788,11 @@ fn ui_reveal(ui: &egui::Ui, rect: Rect, d: &DrawView, seats: &Seats) {
         seats.flame(ui, seat, pos2(card.left() + 32.0, y), 12.0);
         let font = theme::bold_font(15.0);
         let at = pos2(card.left() + 54.0, y);
-        emoji::paint_line(
-            ui,
-            at,
-            &seats.name(seat),
-            font.clone(),
-            Color32::WHITE,
-            180.0,
-        );
+        emoji::paint_line(ui, at, &seats.name(seat), font.clone(), ink.strong, 180.0);
         let right = egui::Align2::RIGHT_CENTER;
         let at = pos2(card.right() - 22.0, y);
         ui.painter()
-            .text(at, right, format!("+{points}"), font, theme::HEART);
+            .text(at, right, format!("+{points}"), font, ink.accent);
     }
 }
 
@@ -794,8 +824,10 @@ fn ui_people(ui: &mut egui::Ui, d: &DrawView, seats: &Seats) {
                 let artist = usize::from(d.artist) == i;
                 let k = motion::toward(ui.ctx(), ui.id().with(("trouvé", i)), found, 0.3);
                 let fill = theme::mix(p.panel, theme::ONLINE, 0.32 * k);
-                ui.painter().rect_filled(rect, 16.0, fill);
-                seats.flame(ui, i, pos2(rect.left() + 30.0, rect.center().y + 2.0), 18.0);
+                form::card(ui.painter(), rect, 16.0, fill);
+                let at = pos2(rect.left() + 30.0, rect.center().y + 2.0);
+                seats.flame(ui, i, at, 18.0);
+                seats.spot(ui.painter(), i, at, 18.0, false);
                 let left = rect.left() + 56.0;
                 let room = rect.width() - 56.0 - 34.0;
                 let ink = if seats.me == Some(i) {
@@ -813,7 +845,7 @@ fn ui_people(ui: &mut egui::Ui, d: &DrawView, seats: &Seats) {
                     .text(at, egui::Align2::LEFT_CENTER, points, font, p.text);
                 let at = pos2(rect.right() - 20.0, rect.center().y);
                 if artist {
-                    icons::paint(ui.painter(), icons::BRUSH, at, 21.0, theme::ORANGE);
+                    icons::paint(ui.painter(), icons::BRUSH, at, 21.0, p.accent);
                 } else if found {
                     icons::paint(ui.painter(), icons::CHECK, at, 21.0, p.green);
                 } else if seats.all[i].score > 0 {
@@ -842,8 +874,10 @@ fn ui_people_strip(ui: &mut egui::Ui, d: &DrawView, seats: &Seats) {
                     } else {
                         p.panel
                     };
-                    ui.painter().rect_filled(rect, 14.0, fill);
-                    seats.flame(ui, i, rect.center() - vec2(0.0, 7.0), 15.0);
+                    form::card(ui.painter(), rect, 14.0, fill);
+                    let at = rect.center() - vec2(0.0, 7.0);
+                    seats.flame(ui, i, at, 15.0);
+                    seats.spot(ui.painter(), i, at, 15.0, false);
                     let score = seats.all[i].score.to_string();
                     let at = rect.center_bottom() - vec2(0.0, 10.0);
                     let font = theme::bold_font(12.0);
@@ -851,7 +885,7 @@ fn ui_people_strip(ui: &mut egui::Ui, d: &DrawView, seats: &Seats) {
                         .text(at, egui::Align2::CENTER_CENTER, score, font, p.strong);
                     if usize::from(d.artist) == i {
                         let at = rect.right_top() + vec2(-11.0, 12.0);
-                        icons::paint(ui.painter(), icons::BRUSH, at, 16.0, theme::ORANGE);
+                        icons::paint(ui.painter(), icons::BRUSH, at, 16.0, p.accent);
                     }
                     r.on_hover_text(seats.name(i));
                 }

@@ -291,9 +291,12 @@ impl App {
             out = Some(Out::Reopen);
         }
         let first = self.welcome.is_some();
+        let lobby = self.welcome.as_ref().is_some_and(|w| !w.for_a_friend());
         form::ending(ui, |ui| {
-            let label = if first {
+            let label = if lobby {
                 tr("Entrer dans le lobby")
+            } else if first {
+                tr("Continuer")
             } else {
                 tr("Terminer")
             };

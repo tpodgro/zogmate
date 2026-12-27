@@ -1,16 +1,19 @@
 //! La partie de chaque canal : qui y joue, qui la gère, et ce que chacun en voit.
 //! Les règles sont dans `games`.
 
-use super::{Channel, ChannelId, Client, Inner, Res, Server, V30};
+use super::{Channel, ChannelId, Client, Inner, Res, Server, V30, V33, V34, V35};
 use crate::games::holdem::{Holdem, Next};
+use crate::games::refuge::Refuge;
 use crate::games::sketch::{self, Answer, Sketch};
 use crate::store::random_hex;
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 use zogmate_proto::games::{
-    Act, Brief, CHIPS, DrawPhase, DrawView, HIDDEN, Hand, Ink, MAX_GUESS, Move, PokerSetup,
-    PokerView, Said, Seat, Setup, Stage, Status, Table,
+    Act, Brief, CHEER_EVERY, CHEERS, CHIPS, DrawPhase, DrawView, Felt, HIDDEN, Hand, House, Ink,
+    Kind, MAX_GUESS, Move, PokerSetup, PokerView, Rebuy, Said, Seat, Setup, Stage, Status, Table,
 };
-use zogmate_proto::{ClientId, ServerMsg, clean_message, sparks};
+use zogmate_proto::refuge::RefugeAct;
+use zogmate_proto::{ClientId, ServerMsg, clean_message, rights, sparks};
 
 /// Une place gardée à qui perd sa connexion, le temps de revenir.
 const GRACE: Duration = Duration::from_secs(180);
@@ -19,8 +22,16 @@ const HURRY: Duration = Duration::from_millis(1200);
 /// Entre deux tours de cartes, à la fin d'un coup, et quand les cartes se montrent.
 const PACE: Duration = Duration::from_millis(900);
 const RUNOUT: Duration = Duration::from_millis(1700);
-const HAND_WON: Duration = Duration::from_millis(3200);
+const HAND_WON: Duration = Duration::from_millis(4500);
 const SHOWDOWN: Duration = Duration::from_millis(7000);
+/// Le délai entre deux réactions, moins ce que le réseau peut resserrer.
+const CHEER_PACE: Duration = Duration::from_millis(CHEER_EVERY - 200);
+/// Des cartes montrées par le gagnant restent au moins ce temps.
+const REVEALED: Duration = Duration::from_millis(4000);
+/// Il ne reste qu'un joueur : le temps laissé aux autres pour se recaver, puis
+/// pour déposer la mise qu'ils ont annoncée.
+const LAST_CALL: Duration = Duration::from_secs(20);
+const PAYING: Duration = Duration::from_secs(45);
 /// Une partie finie ou jamais commencée ne reste pas là pour toujours.
 const FORGOTTEN: Duration = Duration::from_secs(1800);
 
@@ -36,6 +47,14 @@ struct Chair {
     score: u32,
     /// Tours de suite passés sans jouer.
     missed: u8,
+    /// Tournoi : mises déposées, recaves comprises.
+    entries: u8,
+    /// Depuis quand on attend la mise de sa recave.
+    asked: Option<Instant>,
+    /// Cashgame : ses jetons, tant qu'aucun coup ne se joue.
+    stack: u32,
+    /// Cashgame : il s'en va à la fin du coup.
+    leaving: bool,
 }
 
 impl Chair {
@@ -48,10 +67,26 @@ enum Play {
     Waiting,
     Draw(Box<Sketch>),
     Poker(Box<Poker>),
+    /// Sa fin aussi : c'est elle qui dit qui soufflait.
+    Refuge(Box<Refuge>),
     Over(Vec<u8>),
 }
 
+/// Ce que quelqu'un a apporté à un cashgame, et ce qu'il y a gagné ou perdu. Reste
+/// en mémoire s'il s'en va : il peut revenir.
+#[derive(Default, Clone, Copy)]
+struct Account {
+    brought: u32,
+    net: i64,
+}
+
 struct Poker {
+    /// Ses cartes sont montrées par son choix.
+    revealed: Option<usize>,
+    /// On attend une dernière recave avant de finir.
+    last_call: bool,
+    /// Ce coup est entré dans les comptes.
+    booked: bool,
     table: Holdem,
     next: Next,
     level: usize,
@@ -61,6 +96,15 @@ struct Poker {
 pub(super) struct Game {
     id: String,
     setup: Setup,
+    house: House,
+    /// Les comptes d'un cashgame, et le nombre de coups qu'ils couvrent.
+    books: BTreeMap<String, Account>,
+    hand: u32,
+    /// Un cashgame lancé reprend dès qu'on est assez.
+    rolling: bool,
+    /// Fermé à la fin de ce coup, puis tout de suite.
+    closing: bool,
+    closed: bool,
     host: String,
     chairs: Vec<Chair>,
     play: Play,
@@ -76,6 +120,12 @@ impl Game {
         let mut game = Self {
             id: random_hex(32),
             setup,
+            house: House::default(),
+            books: BTreeMap::new(),
+            hand: 0,
+            rolling: false,
+            closing: false,
+            closed: false,
             host: host.info.identity.clone(),
             chairs: vec![],
             play: Play::Waiting,
@@ -97,11 +147,27 @@ impl Game {
             paid: false,
             score: 0,
             missed: 0,
+            entries: 0,
+            asked: None,
+            stack: 0,
+            leaving: false,
         });
+        if let Play::Poker(p) = &mut self.play {
+            p.table.sit(0);
+        }
+    }
+
+    fn is_cash(&self) -> bool {
+        self.house.is_cash() && matches!(self.setup, Setup::Poker(_))
     }
 
     fn seat_of(&self, identity: &str) -> Option<usize> {
         self.chairs.iter().position(|c| c.identity == identity)
+    }
+
+    /// La place de quelqu'un qui joue encore.
+    fn playing(&self, identity: &str) -> Option<usize> {
+        self.seat_of(identity).filter(|i| !self.chairs[*i].left)
     }
 
     fn waiting(&self) -> bool {
@@ -109,7 +175,11 @@ impl Game {
     }
 
     fn running(&self) -> bool {
-        matches!(self.play, Play::Draw(_) | Play::Poker(_))
+        match &self.play {
+            Play::Draw(_) | Play::Poker(_) => true,
+            Play::Refuge(r) => !r.over(),
+            Play::Waiting | Play::Over(_) => false,
+        }
     }
 
     fn here(&self) -> Vec<bool> {
@@ -129,15 +199,23 @@ impl Game {
     }
 
     fn start(&mut self) -> Res {
+        if self.is_cash() {
+            return self.start_cash();
+        }
         self.chairs.retain(Chair::here);
-        if self.chairs.len() < 2 {
-            return Err("il faut être au moins deux pour jouer".into());
+        let least = self.setup.least();
+        if self.chairs.len() < least {
+            return Err(match least {
+                2 => "il faut être au moins deux pour jouer".into(),
+                n => format!("il faut être au moins {n} pour jouer"),
+            });
         }
         if self.setup.stake() > 0 && self.chairs.iter().any(|c| !c.paid) {
             return Err("tout le monde n'a pas encore déposé sa mise".into());
         }
         for c in &mut self.chairs {
             (c.score, c.missed) = (0, 0);
+            (c.entries, c.asked) = (1, None);
         }
         match &self.setup {
             Setup::Draw(d) => {
@@ -149,6 +227,9 @@ impl Game {
                 let mut table = Holdem::new(self.chairs.len(), CHIPS);
                 let next = table.deal(0);
                 self.play = Play::Poker(Box::new(Poker {
+                    revealed: None,
+                    last_call: false,
+                    booked: false,
                     table,
                     next,
                     level: 0,
@@ -156,7 +237,41 @@ impl Game {
                 }));
                 self.pace();
             }
+            Setup::Refuge(r) => {
+                let night = Refuge::new(r.clone(), self.chairs.len(), Instant::now());
+                self.until = night.until;
+                self.play = Play::Refuge(Box::new(night));
+            }
         }
+        Ok(())
+    }
+
+    fn start_cash(&mut self) -> Res {
+        let ready = |c: &&Chair| c.here() && c.stack > 0;
+        if self.chairs.iter().filter(ready).count() < 2 {
+            return Err("il faut au moins deux joueurs avec des jetons".into());
+        }
+        let stacks: Vec<u32> = (self.chairs.iter_mut())
+            .map(|c| std::mem::take(&mut c.stack))
+            .collect();
+        for c in &mut self.chairs {
+            c.missed = 0;
+        }
+        let mut table = Holdem::cash(&stacks, self.house.blinds());
+        // La table a pu s'arrêter faute de joueurs : les coups continuent de se suivre.
+        table.number = self.hand;
+        let next = table.deal(0);
+        self.rolling = true;
+        self.play = Play::Poker(Box::new(Poker {
+            revealed: None,
+            last_call: false,
+            booked: false,
+            table,
+            next,
+            level: 0,
+            level_ends: Instant::now(),
+        }));
+        self.pace();
         Ok(())
     }
 
@@ -211,6 +326,7 @@ impl Game {
 
     /// Combien de temps attendre la suite du coup.
     fn pace(&mut self) {
+        self.book();
         let Play::Poker(p) = &self.play else { return };
         let Setup::Poker(PokerSetup { seconds, .. }) = self.setup else {
             return;
@@ -236,7 +352,7 @@ impl Game {
     fn step_poker(&mut self) {
         let level = match &self.setup {
             Setup::Poker(p) => Duration::from_secs(u64::from(p.level) * 60),
-            Setup::Draw(_) => return,
+            Setup::Draw(_) | Setup::Refuge(_) => return,
         };
         let Play::Poker(p) = &mut self.play else {
             return;
@@ -251,11 +367,16 @@ impl Game {
                 };
                 p.next = p.table.play(play).unwrap_or(p.next);
             }
+            (Next::Over, _) if self.house.is_cash() => {
+                self.next_cash_hand();
+                return;
+            }
             (Next::Over, _) => {
                 if p.table.alive() <= 1 {
-                    self.finish_poker();
+                    self.last_call();
                     return;
                 }
+                (p.revealed, p.last_call) = (None, false);
                 if Instant::now() >= p.level_ends {
                     p.level += 1;
                     p.level_ends = Instant::now() + level;
@@ -265,6 +386,141 @@ impl Game {
             _ => p.next = p.table.street(),
         }
         self.pace();
+    }
+
+    /// Il ne reste qu'un joueur. S'il est encore temps de se recaver, on attend un
+    /// peu les autres.
+    fn last_call(&mut self) {
+        let open = (0..self.chairs.len()).any(|i| self.rebuy(i) == Rebuy::Open);
+        let paying = |c: &Chair| c.here() && c.asked.is_some_and(|a| a.elapsed() < PAYING);
+        let paying = self.chairs.iter().any(paying);
+        let Play::Poker(p) = &mut self.play else {
+            return;
+        };
+        if open && !p.last_call {
+            p.last_call = true;
+            self.wait(LAST_CALL);
+        } else if paying {
+            p.last_call = true;
+            self.wait(Duration::from_secs(5));
+        } else {
+            self.finish_poker();
+        }
+    }
+
+    /// Cette personne peut-elle se recaver ?
+    fn rebuy(&self, i: usize) -> Rebuy {
+        let Play::Poker(p) = &self.play else {
+            return Rebuy::No;
+        };
+        let (c, h) = (&self.chairs[i], &p.table.players[i]);
+        let out = h.status == Status::Out && h.coming == 0 && !h.gone;
+        if self.is_cash() || !c.here() || !out {
+            Rebuy::No
+        } else if c.asked.is_some_and(|a| a.elapsed() < PAYING) {
+            Rebuy::Asked
+        } else if p.level < self.house.rebuy.into() {
+            Rebuy::Open
+        } else {
+            Rebuy::No
+        }
+    }
+
+    /// Les jetons d'une recave entrent en jeu au prochain coup.
+    fn rebought(&mut self, i: usize) {
+        let c = &mut self.chairs[i];
+        (c.entries, c.asked, c.missed) = (c.entries.saturating_add(1), None, 0);
+        if let Play::Poker(p) = &mut self.play {
+            p.table.players[i].coming = CHIPS;
+            if std::mem::take(&mut p.last_call) {
+                self.wait(PACE);
+            }
+        }
+    }
+
+    // -- Cashgame ----------------------------------------------------------
+
+    /// Un coup est fini : chacun voit les mêmes comptes, et ceux qui voulaient
+    /// partir s'en vont.
+    fn book(&mut self) {
+        let cash = self.is_cash();
+        let Play::Poker(p) = &mut self.play else {
+            return;
+        };
+        if !cash || p.next != Next::Over || std::mem::replace(&mut p.booked, true) {
+            return;
+        }
+        self.hand += 1;
+        for (c, h) in self.chairs.iter_mut().zip(&p.table.players) {
+            if h.gain != 0 {
+                self.books.entry(c.identity.clone()).or_default().net += h.gain;
+            }
+            c.left |= c.leaving;
+        }
+    }
+
+    /// Entre deux coups : les places quittées se libèrent, puis on redistribue s'il
+    /// reste assez de monde.
+    fn next_cash_hand(&mut self) {
+        let Play::Poker(p) = &mut self.play else {
+            return;
+        };
+        for i in (0..self.chairs.len()).rev() {
+            if self.chairs[i].left {
+                self.chairs.remove(i);
+                p.table.unseat(i);
+            }
+        }
+        if self.closing || p.table.alive() < 2 {
+            for (c, h) in self.chairs.iter_mut().zip(&p.table.players) {
+                c.stack = h.chips + h.coming;
+            }
+            self.closed = self.closing;
+            self.play = Play::Waiting;
+            self.until = None;
+            return;
+        }
+        (p.revealed, p.booked) = (None, false);
+        p.next = p.table.deal(0);
+        self.pace();
+    }
+
+    /// Ce que quelqu'un apporte entre en jeu au prochain coup.
+    fn bring(&mut self, i: usize, total: u32) -> Res {
+        let c = &mut self.chairs[i];
+        let account = self.books.entry(c.identity.clone()).or_default();
+        let more = total.saturating_sub(account.brought);
+        if more == 0 || more > self.house.caves().1 || c.leaving {
+            return Err("cette mise n'est pas valable".into());
+        }
+        account.brought = total;
+        c.missed = 0;
+        if let Play::Poker(p) = &mut self.play {
+            p.table.players[i].coming += more;
+        } else {
+            c.stack += more;
+            if self.rolling {
+                // Pas encore assez de monde : on attend le prochain.
+                let _ = self.start_cash();
+            }
+        }
+        Ok(())
+    }
+
+    /// Quelqu'un repart avec ses jetons, tout de suite ou à la fin du coup.
+    fn leave_cash(&mut self, i: usize) {
+        let Play::Poker(p) = &mut self.play else {
+            self.chairs.remove(i);
+            return;
+        };
+        let idle = p.table.over || p.table.players[i].status == Status::Out;
+        self.chairs[i].leaving = true;
+        self.chairs[i].left |= idle;
+        let (turn, was) = (p.table.turn, p.next);
+        p.next = p.table.leave(i);
+        if p.next != was || p.table.turn != turn {
+            self.pace();
+        }
     }
 
     fn finish_poker(&mut self) {
@@ -281,6 +537,11 @@ impl Game {
 
     /// Quelqu'un quitte la partie pour de bon.
     fn leave(&mut self, i: usize) {
+        if self.is_cash() {
+            self.leave_cash(i);
+            self.pass_on();
+            return;
+        }
         self.chairs[i].left = true;
         if self.waiting() {
             self.chairs.remove(i);
@@ -293,6 +554,9 @@ impl Game {
             } else if p.next != was || p.table.turn != turn {
                 self.pace();
             }
+        } else if let Play::Refuge(r) = &mut self.play {
+            r.leave(i);
+            self.until = r.until;
         }
         self.check_sketch();
         self.pass_on();
@@ -312,13 +576,16 @@ impl Game {
 
     /// Plus personne n'y joue.
     fn deserted(&self) -> bool {
+        if self.closed {
+            return true;
+        }
         let gone = |c: &Chair| c.left || c.since.is_some_and(|s| s.elapsed() > GRACE);
         self.chairs.iter().all(gone) || !self.running() && self.touched.elapsed() > FORGOTTEN
     }
 
     /// Ce que cette personne voit de la table.
     fn view(&self, channel: ChannelId, identity: &str) -> Table {
-        let me = self.seat_of(identity).filter(|i| !self.chairs[*i].left);
+        let me = self.playing(identity);
         let mut setup = self.setup.clone();
         let mut custom = 0;
         if let Setup::Draw(d) = &mut setup {
@@ -332,6 +599,7 @@ impl Game {
         let stage = match &self.play {
             Play::Waiting => Stage::Waiting,
             Play::Over(order) => Stage::Over(order.clone()),
+            Play::Refuge(r) => Stage::Refuge(Box::new(r.view(me, Instant::now()))),
             Play::Draw(s) => {
                 let knows = s.phase == DrawPhase::Reveal
                     || me.is_some_and(|m| m == s.artist || s.found.contains(&m));
@@ -363,7 +631,7 @@ impl Game {
                         Status::Out => !h.gone,
                         Status::Folded => h.won > 0,
                     };
-                    let seen = me == Some(i) || t.shown && open;
+                    let seen = me == Some(i) || t.shown && open || p.revealed == Some(i);
                     Hand {
                         chips: h.chips,
                         bet: h.bet,
@@ -403,12 +671,12 @@ impl Game {
             setup,
             custom,
             host: self.host.clone(),
-            seats: (self.chairs.iter())
-                .map(|c| Seat {
+            seats: (self.chairs.iter().enumerate())
+                .map(|(i, c)| Seat {
                     identity: c.identity.clone(),
                     name: c.name.clone(),
                     here: c.here(),
-                    paid: c.paid,
+                    paid: c.paid || self.is_cash() && self.stack(i) > 0,
                     score: c.score,
                 })
                 .collect(),
@@ -416,6 +684,52 @@ impl Game {
             stage,
             left: self.until.map_or(0, |(end, _)| left(end)),
             total: self.until.map_or(0, |(_, total)| millis(total)),
+        }
+    }
+
+    /// Les jetons de cette place dans un cashgame, en jeu ou à venir.
+    fn stack(&self, i: usize) -> u32 {
+        match &self.play {
+            Play::Poker(p) => p.table.players[i].chips + p.table.players[i].coming,
+            _ => self.chairs[i].stack,
+        }
+    }
+
+    /// A gagné sans que ses cartes se montrent.
+    fn may_show(&self, i: usize) -> bool {
+        let Play::Poker(p) = &self.play else {
+            return false;
+        };
+        let t = &p.table;
+        let h = &t.players[i];
+        t.over && !t.shown && p.revealed.is_none() && h.won > 0 && !h.cards.is_empty()
+    }
+
+    /// Le reste d'une table de poker, pour cette personne.
+    fn felt(&self, identity: &str) -> Felt {
+        let me = self.seat_of(identity).filter(|i| !self.chairs[*i].left);
+        let cash = self.is_cash();
+        let level = match &self.play {
+            Play::Poker(p) => p.level.min(usize::from(u8::MAX)) as u8,
+            _ => 0,
+        };
+        let coming = |i: usize| match &self.play {
+            Play::Poker(p) => p.table.players[i].coming,
+            _ => self.chairs[i].stack,
+        };
+        let nets = self.books.iter().filter(|(_, a)| a.net != 0);
+        Felt {
+            house: self.house,
+            level,
+            entries: self.chairs.iter().map(|c| c.entries).collect(),
+            rebuy: me.map_or(Rebuy::No, |i| self.rebuy(i)),
+            last_call: matches!(&self.play, Play::Poker(p) if p.last_call),
+            may_show: me.is_some_and(|i| self.may_show(i)),
+            coming: (0..self.chairs.len()).map(coming).collect(),
+            leaving: me.is_some_and(|i| self.chairs[i].leaving),
+            brought: self.books.get(identity).map_or(0, |a| a.brought),
+            hand: if cash { self.hand } else { 0 },
+            nets: nets.map(|(id, a)| (id.clone(), a.net)).collect(),
         }
     }
 }
@@ -448,7 +762,7 @@ impl Server {
         }
         let manages = (st.channels.get(&channel)).is_some_and(|ch: &Channel| ch.managed_by(c));
         let g = st.games.get_mut(&channel).ok_or(NO_GAME)?;
-        let seat = g.seat_of(&me).filter(|i| !g.chairs[*i].left);
+        let seat = g.playing(&me);
         let host = g.host == me;
         g.touched = Instant::now();
         match act {
@@ -457,11 +771,24 @@ impl Server {
                 if seat.is_some() {
                     return Ok(());
                 }
-                if g.setup.stake() > 0 && !g.waiting() || matches!(g.play, Play::Poker(_)) {
+                let cash = g.is_cash();
+                if !cash
+                    && (g.setup.stake() > 0 && !g.waiting()
+                        || matches!(g.play, Play::Poker(_) | Play::Refuge(_)))
+                {
                     return Err(STARTED.into());
                 }
+                // Sa version ne saurait ni apporter ni reprendre ses Sparks.
+                if cash && c.protocol < V34 {
+                    return Err("mets Zogmate à jour pour jouer en cashgame".into());
+                }
+                if cash && g.closing {
+                    return Err("la partie se ferme".into());
+                }
                 // Il revient : il retrouve sa place et ses points.
-                if let Some(i) = g.seat_of(&me) {
+                if cash && g.seat_of(&me).is_some() {
+                    return Err("attends la fin du coup".into());
+                } else if let Some(i) = g.seat_of(&me) {
                     let chair = &mut g.chairs[i];
                     (chair.left, chair.client, chair.since) = (false, Some(id), None);
                 } else if g.chairs.len() >= g.setup.seats() {
@@ -478,7 +805,9 @@ impl Server {
                     return Err(NOT_HOST.into());
                 }
                 let i = g.seat_of(&who).ok_or("cette personne ne joue pas")?;
-                g.leave(i);
+                if !g.chairs[i].left {
+                    g.leave(i);
+                }
             }
             Act::Setup(mut setup) => {
                 if !host {
@@ -488,6 +817,9 @@ impl Server {
                     return Err(STARTED.into());
                 }
                 setup.sanitize();
+                if g.is_cash() && setup.stake() > 0 {
+                    return Err("un cashgame n'a pas de mise de départ".into());
+                }
                 if g.chairs.iter().any(|c| c.paid) && setup.stake() != g.setup.stake() {
                     return Err("des mises sont déjà déposées".into());
                 }
@@ -495,6 +827,27 @@ impl Server {
                     return Err("il y a trop de joueurs pour ce jeu".into());
                 }
                 g.setup = setup;
+            }
+            Act::House(mut house) => {
+                if !host {
+                    return Err(NOT_HOST.into());
+                }
+                let Setup::Poker(p) = &mut g.setup else {
+                    return Err(NO_GAME.into());
+                };
+                if !matches!(g.play, Play::Waiting) {
+                    return Err(STARTED.into());
+                }
+                house.sanitize();
+                let paid =
+                    g.chairs.iter().any(|c| c.paid) || g.books.values().any(|a| a.brought > 0);
+                if paid && house != g.house {
+                    return Err("des mises sont déjà déposées".into());
+                }
+                if house.is_cash() {
+                    p.stake = 0;
+                }
+                g.house = house;
             }
             Act::Start if !host => return Err(NOT_HOST.into()),
             Act::Start if !g.waiting() => return Err(STARTED.into()),
@@ -508,7 +861,7 @@ impl Server {
                 }
                 g.chairs.retain(Chair::here);
                 for c in &mut g.chairs {
-                    (c.score, c.paid) = (0, false);
+                    (c.score, c.paid, c.entries) = (0, false, 0);
                 }
                 g.id = random_hex(32);
                 g.play = Play::Waiting;
@@ -518,18 +871,73 @@ impl Server {
                 if !host && !manages {
                     return Err(NOT_HOST.into());
                 }
-                st.games.remove(&channel);
+                // Un coup de cashgame va à son terme : fermer n'annule pas une perte.
+                if g.is_cash() && matches!(&g.play, Play::Poker(p) if !p.table.over) {
+                    g.closing = true;
+                } else {
+                    st.games.remove(&channel);
+                }
             }
             Act::Ticket { body, signature } => {
                 let seat = seat.ok_or("tu ne joues pas")?;
                 let stake = g.setup.stake();
-                if !g.waiting() || stake == 0 {
+                let wrong = || "cette mise n'est pas valable".to_string();
+                let amount = |kind| ticket(kind, &body, &signature, &g.id, &me);
+                if g.is_cash() {
+                    let total = amount(sparks::CAVE).ok_or_else(wrong)?;
+                    g.bring(seat, total)?;
+                } else if g.waiting() && stake > 0 {
+                    if amount(sparks::TICKET) != Some(stake) {
+                        return Err(wrong());
+                    }
+                    g.chairs[seat].paid = true;
+                } else if g.rebuy(seat) != Rebuy::No && stake > 0 {
+                    let entries = u32::from(g.chairs[seat].entries) + 1;
+                    if amount(sparks::CAVE) != stake.checked_mul(entries) {
+                        return Err(wrong());
+                    }
+                    g.rebought(seat);
+                } else {
                     return Err(STARTED.into());
                 }
-                if !ticket_ok(&body, &signature, &g.id, &me, stake) {
-                    return Err("cette mise n'est pas valable".into());
+            }
+            Act::Rebuy => {
+                let seat = seat.ok_or("tu ne joues pas")?;
+                if g.rebuy(seat) != Rebuy::Open {
+                    return Err("la recave n'est plus possible".into());
                 }
-                g.chairs[seat].paid = true;
+                if g.setup.stake() == 0 {
+                    g.rebought(seat);
+                } else {
+                    g.chairs[seat].asked = Some(Instant::now());
+                }
+            }
+            Act::Show => {
+                let seat = seat.ok_or("tu ne joues pas")?;
+                if !g.may_show(seat) {
+                    return Err("ce n'est pas le moment de montrer ta main".into());
+                }
+                if let Play::Poker(p) = &mut g.play {
+                    p.revealed = Some(seat);
+                }
+                // Le temps de les voir, sans raccourcir une attente plus longue.
+                let left = g.until.map(|(end, _)| end);
+                if left.is_none_or(|end| end < Instant::now() + REVEALED) {
+                    g.wait(REVEALED);
+                }
+            }
+            Act::Refuge(act) => {
+                let Play::Refuge(r) = &mut g.play else {
+                    return Ok(());
+                };
+                // Ses pas partent avec ceux des autres, à leur rythme.
+                let quiet = matches!(act, RefugeAct::Walk { .. });
+                let seat = seat.ok_or("tu ne joues pas")?;
+                let changed = r.act(seat, act, Instant::now())?;
+                g.until = r.until;
+                if quiet || !changed {
+                    return Ok(());
+                }
             }
             Act::Pick(n) => {
                 let Play::Draw(s) = &mut g.play else {
@@ -633,6 +1041,42 @@ impl Server {
         Ok(())
     }
 
+    /// Un joueur réagit d'un émoji. Une réaction à la fois, avec un délai entre
+    /// deux : personne ne peut noyer la table.
+    pub fn cheer(&self, id: ClientId, emoji: String) -> Res {
+        if !CHEERS.contains(&emoji.as_str()) {
+            return Err("réaction invalide".into());
+        }
+        let mut st = self.lock();
+        let c = st.clients.get(&id).ok_or("client inconnu")?;
+        let channel = c.info.channel;
+        if st.rights_in(c, channel) & rights::REACT == 0 {
+            return Err("ton rôle ne permet pas de réagir ici".into());
+        }
+        let g = st.games.get(&channel).ok_or(NO_GAME)?;
+        let seat = (g.seat_of(&c.info.identity).filter(|i| !g.chairs[*i].left))
+            .ok_or("tu ne joues pas")?;
+        if let Play::Refuge(r) = &g.play
+            && !r.may_cheer(seat)
+        {
+            return Err("on ne réagit pas pendant la nuit".into());
+        }
+        if c.cheered.is_some_and(|at| at.elapsed() < CHEER_PACE) {
+            return Err("tu réagis trop vite".into());
+        }
+        if let Some(c) = st.clients.get_mut(&id) {
+            c.cheered = Some(Instant::now());
+        }
+        let msg = ServerMsg::Cheered {
+            seat: seat as u8,
+            emoji,
+        };
+        for c in Self::players_in(&st, channel).filter(|c| c.protocol >= V33) {
+            Self::send_to(c, &msg);
+        }
+        Ok(())
+    }
+
     fn players_in(st: &Inner, channel: ChannelId) -> impl Iterator<Item = &Client> {
         let inside = move |c: &&Client| c.info.channel == channel && c.protocol >= V30;
         st.clients.values().filter(inside)
@@ -640,8 +1084,18 @@ impl Server {
 
     fn table_msg(st: &Inner, c: &Client) -> ServerMsg {
         let channel = c.info.channel;
-        let game = st.games.get(&channel);
-        ServerMsg::Table(game.map(|g| Box::new(g.view(channel, &c.info.identity))))
+        let known = |g: &&Game| c.protocol >= V35 || g.setup.kind() != Kind::Refuge;
+        let Some(g) = st.games.get(&channel).filter(known) else {
+            return ServerMsg::Table(None);
+        };
+        let me = &c.info.identity;
+        let poker = matches!(g.setup, Setup::Poker(_));
+        if poker && c.protocol >= V34 {
+            let felt = Box::new(g.felt(me));
+            return ServerMsg::Poker(Box::new(g.view(channel, me)), felt);
+        }
+        // Une version d'avant le cashgame le prendrait pour un tournoi.
+        ServerMsg::Table((!g.is_cash()).then(|| Box::new(g.view(channel, me))))
     }
 
     /// Envoie la table à chacun de ce canal, comme il doit la voir.
@@ -685,6 +1139,52 @@ impl Server {
             running: g.running(),
         };
         ServerMsg::Games(st.games.iter().map(brief).collect())
+    }
+
+    /// Les parties qu'un client d'avant comprend.
+    pub(super) fn older_games(msg: &ServerMsg) -> Option<ServerMsg> {
+        let ServerMsg::Games(list) = msg else {
+            return None;
+        };
+        let new = |b: &Brief| b.kind == Kind::Refuge;
+        let old = || list.iter().filter(|b| !new(b)).cloned().collect();
+        (list.iter().any(new)).then(|| ServerMsg::Games(old()))
+    }
+
+    /// Envoie à chacun ce qu'il voit bouger dans les refuges. Appelé souvent : un
+    /// client en retard saute un tour, sans rien perdre.
+    pub fn games_steps(&self) {
+        let st = self.lock();
+        for (channel, g) in &st.games {
+            let Play::Refuge(r) = &g.play else { continue };
+            for c in Self::players_in(&st, *channel) {
+                if c.protocol < V35 || c.tx.capacity() < super::CLIENT_QUEUE / 2 {
+                    continue;
+                }
+                if let Some(steps) = r.steps(g.playing(&c.info.identity)) {
+                    let _ = c.tx.try_send(ServerMsg::Steps(steps));
+                }
+            }
+        }
+    }
+
+    /// Dans la partie de ce canal, `listener` entend-il `speaker` ? Une partie peut
+    /// ne laisser passer que les voix proches.
+    pub(super) fn game_hears(
+        st: &Inner,
+        channel: ChannelId,
+        listener: &Client,
+        speaker: &Client,
+    ) -> bool {
+        let Some(g) = st.games.get(&channel) else {
+            return true;
+        };
+        let Play::Refuge(r) = &g.play else {
+            return true;
+        };
+        // D'un autre canal, on écoute sans jouer.
+        let seat = |c: &Client| (c.info.channel == channel).then(|| g.playing(&c.info.identity));
+        r.hears(seat(listener).flatten(), seat(speaker).flatten())
     }
 
     /// Dit à tous quelles parties sont ouvertes, si cela a changé.
@@ -771,7 +1271,8 @@ impl Server {
         for (channel, g) in &mut st.games {
             let mut moved = false;
             // Parti depuis trop longtemps : sa place ne lui est plus gardée.
-            let late = |c: &Chair| !c.left && c.since.is_some_and(|s| s.elapsed() > GRACE);
+            let late =
+                |c: &Chair| !c.left && !c.leaving && c.since.is_some_and(|s| s.elapsed() > GRACE);
             while let Some(i) = g.chairs.iter().position(late) {
                 g.leave(i);
                 moved = true;
@@ -779,7 +1280,11 @@ impl Server {
             let host = g.host.clone();
             g.pass_on();
             moved |= host != g.host;
-            if g.until.is_some_and(|(end, _)| now >= end) {
+            let here = g.here();
+            if let Play::Refuge(r) = &mut g.play {
+                moved |= r.tick(now, &here);
+                g.until = r.until;
+            } else if g.until.is_some_and(|(end, _)| now >= end) {
                 moved = true;
                 match &mut g.play {
                     Play::Draw(s) => match s.phase {
@@ -815,20 +1320,40 @@ impl Server {
     }
 }
 
-/// La preuve d'une mise vient-elle du registre, pour cette partie, cette
-/// personne et ce montant ?
-fn ticket_ok(body: &str, signature: &str, table: &str, identity: &str, stake: u32) -> bool {
-    let (Some(key), Some(signature)) = (sparks::key(), sparks::unhex(signature)) else {
-        return false;
-    };
-    let text = [sparks::TICKET, body.as_bytes()].concat();
-    let signed = ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+/// Le montant que prouve ce billet, s'il vient du registre, pour cette partie et
+/// cette personne. `kind` : ce que le registre signe devant.
+fn ticket(kind: &[u8], body: &str, signature: &str, table: &str, identity: &str) -> Option<u32> {
+    let (key, signature) = (sparks::key()?, sparks::unhex(signature)?);
+    let text = [kind, body.as_bytes()].concat();
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
         .verify(&text, &signature)
-        .is_ok();
-    let wanted = sparks::Ticket {
-        table: table.into(),
-        identity: identity.into(),
-        amount: stake,
-    };
-    signed && serde_json::from_str::<sparks::Ticket>(body).is_ok_and(|t| t == wanted)
+        .ok()?;
+    let ticket: sparks::Ticket = serde_json::from_str(body).ok()?;
+    let mine = ticket.table == table && ticket.identity == identity;
+    mine.then_some(ticket.amount)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Un client d'avant le refuge ne reçoit jamais un jeu qu'il ne sait pas lire.
+    #[test]
+    fn older_clients_never_hear_of_the_refuge() {
+        let brief = |kind, channel| Brief {
+            channel,
+            kind,
+            host: "Ana".into(),
+            players: 4,
+            running: false,
+        };
+        let old = vec![brief(Kind::Draw, 1), brief(Kind::Poker, 3)];
+        assert!(Server::older_games(&ServerMsg::Games(old.clone())).is_none());
+        let mut all = old.clone();
+        all.insert(1, brief(Kind::Refuge, 2));
+        match Server::older_games(&ServerMsg::Games(all)) {
+            Some(ServerMsg::Games(list)) => assert_eq!(list, old),
+            m => panic!("{m:?}"),
+        }
+    }
 }

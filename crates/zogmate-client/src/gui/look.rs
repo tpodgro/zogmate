@@ -3,7 +3,8 @@
 
 use super::flame::{self, Flame, Form, Gaze, Mood, Now, Pose};
 use super::i18n::tr;
-use super::sparks::Trying;
+use super::sparks::{Deed, Trying};
+use super::startle::{self, Startle};
 use super::theme::{self, pal};
 use super::tools::Art;
 use super::{App, ServerView, emoji, form, icons, motion, skin, tinted};
@@ -13,6 +14,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
 use zogmate_proto::{ClientMsg, Look, NO_ROLE_ICON, RoleKey, skin as slots};
+use zogmate_registre::rules::Quest;
 
 /// Ce qui représente une personne : sa flamme.
 #[derive(Clone, Copy, Default)]
@@ -101,6 +103,8 @@ pub struct Stir {
     pub shock: f32,
     /// Une pose de passage, entre deux humeurs.
     pub pose: Option<Pose>,
+    /// L'animation d'un poke.
+    pub startle: Option<Startle>,
 }
 
 impl Default for Stir {
@@ -110,11 +114,19 @@ impl Default for Stir {
             gaze: Gaze::default(),
             shock: 0.0,
             pose: None,
+            startle: None,
         }
     }
 }
 
 impl Stir {
+    /// L'animation d'un poke s'ajoute à ce qui la fait déjà bouger.
+    pub fn startled(mut self, startle: Option<Startle>) -> Self {
+        self.shock = startle.map_or(self.shock, |s| self.shock.max(s.shock));
+        self.startle = startle.map(Startle::small);
+        self
+    }
+
     /// On la survole (`hot`, de 0 à 1) : ses mèches se dressent un instant, et ses
     /// yeux suivent la souris.
     pub fn watching(ui: &egui::Ui, center: Pos2, hot: f32) -> Self {
@@ -150,7 +162,8 @@ impl Stir {
 
     fn still(&self) -> bool {
         let Gaze { x, y, .. } = self.gaze;
-        self.life == 1.0 && self.shock == 0.0 && self.pose.is_none() && x == 0.0 && y == 0.0
+        let at_ease = self.pose.is_none() && self.startle.is_none();
+        self.life == 1.0 && self.shock == 0.0 && at_ease && x == 0.0 && y == 0.0
     }
 }
 
@@ -204,7 +217,7 @@ pub fn mascot(ui: &egui::Ui, center: Pos2, radius: f32, mood: Mood, level: Optio
             }
         },
         mood,
-        color: flame::dimmed(theme::ORANGE, mood),
+        color: theme::ORANGE,
         gaze: stir.gaze,
         back: false,
         spin: 0.0,
@@ -267,13 +280,13 @@ pub fn paint_with(
     voice: Option<f32>,
     stir: Stir,
 ) {
-    let u = radius / 180.0;
-    let (at, size) = (center + egui::vec2(0.0, 184.0 * u), 400.0 * u);
+    let (at, size) = startle::standing(center, radius);
     let pixel = 1.0 / ui.ctx().pixels_per_point();
-    let color = flame::dimmed(badge_color(name, face.look), mood);
+    let color = badge_color(name, face.look);
+    let startle = stir.startle.unwrap_or_default();
     let draw = |form: &Form, now: Now, at: Pos2| {
         let mut art = Art::new(ui.ctx());
-        let flame = Flame {
+        let mut flame = Flame {
             form,
             now,
             mood,
@@ -283,19 +296,23 @@ pub fn paint_with(
             spin: 0.0,
             light: None,
         };
+        startle.turn(&mut flame);
         flame.mesh(&mut art, at, size, pixel);
+        startle.bend(&mut art, at, size);
         art
     };
     let mut now = Now {
         pose: stir.pose.unwrap_or(Pose::of(mood)),
         life: stir.life,
         shock: stir.shock,
+        lean: startle.lean,
         ..Default::default()
     };
     if let Some(level) = voice {
         now.level = level;
         now.t = ui.input(|i| i.time) as f32;
         draw(&form_of(name, face), now, at).paint(ui.painter());
+        startle.paint(ui.painter(), at, size);
         super::lobby::animate(ui.ctx(), Duration::from_millis(33));
         return;
     }
@@ -939,6 +956,7 @@ impl App {
     fn look_chosen(&mut self) {
         self.settings.look_set = true;
         self.profile.look_changed = Some(Instant::now());
+        self.sparks_did(Deed::Quest(Quest::Dress));
     }
 
     /// L'atelier : une page par partie de la tenue.

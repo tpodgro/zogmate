@@ -35,6 +35,12 @@ tokio-tungstenite = { version = "0.30.0", default-features = false, features = [
 sha2.workspace = true
 mainline = "8"
 ring = "0.17"
+postcard.workspace = true
+socket2 = "0.6"
+webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["ring", "std"] }
+pki-types = { package = "rustls-pki-types", version = "1" }
+# Déjà là par l'annuaire (mainline) : chiffre le courrier des demandes d'ami.
+curve25519-dalek = "5"
 futures-util = "0.3.34"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 

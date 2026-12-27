@@ -27,8 +27,9 @@ const RIGHTS = [
     [R.CREATE, tr('Créer un canal temporaire'), tr("Il disparaît quand il est vide. Qui le crée en est l'administrateur")],
     [R.TEMPORARY, tr('Régler les canaux temporaires des autres'), tr('Les modifier et les supprimer')],
     [R.CHANNELS, tr('Gérer tous les canaux'), tr('Créer, régler, déplacer et supprimer les canaux permanents où son rôle peut entrer')],
-    [R.NO_PASSWORD, tr('Entrer sans mot de passe'), tr('Dans les canaux protégés. Un canal privé reste fermé')],
-    [R.NO_LIMIT, tr('Entrer dans un canal plein'), ''],
+    [R.NO_LOCK, tr('Ignorer les verrous'), tr('Entrer dans un canal verrouillé ou privé, et le voir')],
+    [R.NO_PASSWORD, tr('Ignorer les mots de passe'), tr('Entrer dans un canal protégé sans le donner')],
+    [R.NO_LIMIT, tr('Ignorer les limites de places'), tr('Entrer dans un canal plein')],
     [R.NO_SILENCE, tr('Écrire là où les messages sont interdits'), ''],
   ]],
   [tr('Modération'), [
@@ -44,6 +45,9 @@ const RIGHTS = [
     [R.ROLES, tr('Donner des rôles'), tr("Seulement des rôles qui n'ont pas plus de droits que le sien")],
   ]],
 ];
+
+// Ceux qui passent outre ce qui ferme un canal.
+const BYPASS = R.NO_LOCK | R.NO_PASSWORD | R.NO_LIMIT;
 
 // --- La fenêtre ----------------------------------------------------------------
 // { title, sections, tab, page(box, tab), dirty(), ready(), save(), cancel() }
@@ -257,6 +261,7 @@ function showServerDesk(settings) {
     settings, banner: S.banner ? { image: S.banner.image, link: S.banner.link } : null, roles: S.customRoles, icons: Object.fromEntries(S.roleIcons),
     afk: { minutes: S.afk.minutes || 30, on: S.afk.minutes > 0 && S.channels.has(S.afk.channel), channel: S.channels.has(S.afk.channel) ? S.afk.channel : null },
     kick: { minutes: S.idleKick || 60, on: S.idleKick > 0 },
+    entry: S.guards ? Object.fromEntries(S.entryPowers) : null,
     rights: Object.fromEntries(fine() ? roleOrder().map((k) => [k, rightsOf(k)]) : []),
   });
   const d = {
@@ -296,6 +301,7 @@ function saveServer(d) {
   if (!same(now.afk, was.afk)) send({ SetAfk: { minutes: now.afk.on ? now.afk.minutes : 0, channel: now.afk.channel } });
   if (!same(now.kick, was.kick)) send({ SetIdleKick: now.kick.on ? now.kick.minutes : 0 });
   if (!same(now.rights, was.rights)) send({ SetRoleRights: Object.entries(now.rights).map(([k, r]) => [+k, r]) });
+  if (now.entry && !same(now.entry, was.entry)) send({ SetEntryPowers: Object.entries(now.entry).map(([k, p]) => [+k, p]) });
 }
 // Les rôles du brouillon, du plus au moins important : [numéro, nom, couleur].
 function SERVER_ROLES(d) {
@@ -376,6 +382,7 @@ const SERVER_PAGES = {
         const from = key === 2 ? { style: s.roles[1], perms: s.moderator } : { style, perms };
         now.roles.push(copyOf({ id, base: rank ? 'Moderator' : 'Member', style: { ...from.style, name: [...tr`${from.style.name} (copie)`].slice(0, 24).join('') }, perms: from.perms }));
         if (fine()) now.rights[id] = now.rights[key === 2 ? 1 : key];
+        if (now.entry) now.entry[id] = now.entry[key === 2 ? 1 : key] ?? ENTRY_POWER;
         const from2 = now.icons[key === 2 ? 1 : key]; if (from2) now.icons[id] = from2;
         d.role = id; drawDesk();
       });
@@ -403,14 +410,14 @@ const SERVER_PAGES = {
     }
     if (custom) {
       const x = el('button', 'ghost sq danger'); x.type = 'button'; x.title = tr('Supprimer ce rôle'); x.setAttribute('aria-label', x.title); setIcon(x, 'delete', 18);
-      x.onclick = () => { now.roles = now.roles.filter((r) => r !== custom); delete now.rights[key]; delete now.icons[key]; d.role = rank; drawDesk(); };
+      x.onclick = () => { now.roles = now.roles.filter((r) => r !== custom); delete now.rights[key]; if (now.entry) delete now.entry[key]; delete now.icons[key]; d.role = rank; drawDesk(); };
       side.append(x);
     }
     deskRow(head, tr('Nom et couleur'), about, side, { wide: true });
     if (key === 2) return deskNote(box, tr('Un administrateur a tous les droits, entre dans tous les canaux et reste intouchable.'));
     const mine = () => (key in now.rights ? now.rights[key] : baseRights(rank, perms));
     for (const [title, list] of RIGHTS) {
-      const shown = list.filter(([bit]) => fine() || bit & LEGACY);
+      const shown = list.filter(([bit]) => (fine() || bit & LEGACY) && (now.entry || bit !== R.NO_LOCK));
       if (!shown.length) continue;
       const g = deskGroup(box, title);
       for (const [bit, name2, hint] of shown) {
@@ -418,13 +425,14 @@ const SERVER_PAGES = {
           const next = on ? mine() | bit : mine() & ~bit;
           if (fine()) now.rights[key] = next;
           for (const [f, b] of Object.entries(PERM_BITS)) perms[f] = !!(next & b);
-        }, { redraw: !!(bit & (R.KICK | R.BAN | R.MOVE | R.MUZZLE)) });
+        }, { redraw: !!(bit & (R.KICK | R.BAN | R.MOVE | R.MUZZLE | BYPASS)) });
       }
     }
     const p = deskGroup(box, tr('Force et protection'));
     for (const [need, name2, hint, f] of [[0, tr('Protection'), tr("Force qu'il faut dépasser pour agir sur ce rôle"), 'protection'], [R.KICK | R.MUZZLE, tr("Force d'expulsion"), '', 'kick_power'], [R.BAN, tr('Force de bannissement'), '', 'ban_power'], [R.MOVE, tr('Force de déplacement'), '', 'move_power']]) {
       if (!need || mine() & need) deskSlide(p, name2, hint, perms[f], [0, 100], '', (v) => { perms[f] = v; if (f === 'protection') style.protection = v; });
     }
+    if (now.entry && mine() & BYPASS) deskSlide(p, tr("Force d'entrée"), tr('Doit dépasser la protection du canal pour ignorer ce qui le ferme'), now.entry[key] ?? ENTRY_POWER, [0, 100], '', (v) => { now.entry[key] = v; });
     if (mine() & R.BAN) deskNumber(p, tr("Durée maximale d'un bannissement"), tr('0 : sans limite, bannissement définitif compris'), perms.max_ban_hours, [0, 87600], tr('h'), tr('sans limite'), (v) => { perms.max_ban_hours = v; });
     deskNote(box, tr('Un rôle agit sur ceux dont la protection est plus basse que sa force. Avec une force de 50, un modérateur agit sur les membres (0) mais pas sur un autre modérateur (50).'));
     if (fine()) deskNote(box, tr('Un canal peut changer ces droits chez lui : clic droit sur le canal, « Régler le canal ».'));
@@ -478,6 +486,16 @@ async function squareIcon(f) {
   const blob = await new Promise((done) => canvas.toBlob(done, 'image/png'));
   return new File([blob], 'icone.png', { type: 'image/png' });
 }
+// Les rôles qui ignorent quelque chose dans un canal de cette protection.
+function overriders(guard) {
+  const names = [];
+  for (const key of roleOrder()) {
+    if (key === 2) continue;
+    const what = [[R.NO_LOCK, tr('verrou')], [R.NO_PASSWORD, tr('mot de passe')], [R.NO_LIMIT, tr('limite de places')]].filter(([right]) => overrides(key, guard, right));
+    if (what.length) names.push(`${roleName(key)} (${what.map((w) => w[1]).join(', ')})`);
+  }
+  return names.length ? tr`Passent outre ici : ${names.join(' ; ')}.` : tr('Aucun rôle ne passe outre ici, sauf les administrateurs.');
+}
 // Qui entre dans un canal, en une ligne.
 function accessSummary(c) {
   const lock = lockOf(c.id), a = S.access.get(c.id), facts = [];
@@ -497,7 +515,7 @@ function openChannelDesk(c, tab) {
   const room = {
     name: c.name, topic: c.topic || '', about: S.abouts.get(c.id) || '', password: null, limit: c.max_clients || 0,
     text_only: !!extra.text_only, banner: extra.banner ? { image: extra.banner.image, link: extra.banner.link } : null,
-    rule: S.channelRules.get(c.id) || { channel: c.id, quiet: false, lock: null }, hidden: isHidden(c.id),
+    rule: S.channelRules.get(c.id) || { channel: c.id, quiet: false, lock: null }, hidden: isHidden(c.id), guard: S.guards ? guardOf(c.id) : null,
     silence: { channel: c.id, text: silenceOf(c.id).text, voice: silenceOf(c.id).voice },
     open: S.openChannels.has(c.id), access: S.access.get(c.id) || NO_ACCESS,
   };
@@ -534,6 +552,7 @@ function saveChannel({ channel, now, was }) {
   if (!same(now.rule, was.rule)) send({ SetChannelRule: now.rule });
   // Rouvert à tous, il n'est déjà plus privé.
   if (now.hidden !== was.hidden && now.rule.lock) send({ HideChannel: { channel, hidden: now.hidden } });
+  if (now.guard !== was.guard) send({ SetChannelGuard: { channel, guard: now.guard } });
   if (!same(now.silence, was.silence)) send({ SetChannelSilence: now.silence });
   if (now.open !== was.open) send({ SetOpenListen: { channel, open: now.open } });
   if (now.text_only !== was.text_only || !same(now.banner, was.banner)) send({ SetChannelExtra: { channel, text_only: now.text_only, banner: sentBanner(now.banner) } });
@@ -612,6 +631,11 @@ const CHANNEL_PAGES = {
       deskRow(g, c.has_password ? tr('Ce canal est protégé') : tr('Aucun mot de passe'), tr('Demandé une fois à chaque personne qui entre'),
         deskButton(c.has_password ? tr('Changer ou retirer') : tr('En mettre un'), '', () => { now.password = ''; drawDesk(true); }));
     }
+    if (now.guard !== null) {
+      const p = deskGroup(box, tr('Force et protection')), note = el('div', 'muted small desk-note', overriders(now.guard));
+      deskSlide(p, tr('Protection du canal'), tr("Force d'entrée à dépasser pour ignorer le verrou, le mot de passe ou la limite"), now.guard, [0, 100], '', (v) => { now.guard = v; note.textContent = overriders(v); });
+      box.append(note);
+    }
     if (fine() && !home) {
       box.append(el('h3', '', tr('Personnes exclues')));
       deskPersons(box, now.access.banned, tr('Exclure'), tr("Une personne exclue n'entre jamais, même avec le mot de passe"));
@@ -651,7 +675,7 @@ const PREF_SECTIONS = () => [
   ]],
   [tr('Application'), [
     ['look', 'palette', tr('Apparence'), tr('Les couleurs et la langue')],
-    ['sounds', 'volume', tr('Sons'), tr('Ce qui se signale par un son')],
+    ['sounds', 'volume', tr('Sons et alertes'), tr("Ce qui s'entend et ce qui s'affiche")],
     ['pokes', 'poke', tr('Pokes'), tr('Qui peut te déranger, et comment')],
     ...(phone() ? [] : [['keys', 'key', tr('Raccourcis'), tr('Quand cette page est au premier plan')]]),
     ['report', 'info', tr('Signaler un problème'), tr('Un rapport à relire, puis à transmettre toi-même')],
@@ -679,12 +703,12 @@ const setPref = (key, value) => { S.settings[key] = value; store.set('settings',
 const NOTICES = [
   [tr('Dans mon canal'), [['join', tr("Quelqu'un arrive")], ['leave', tr("Quelqu'un s'en va")], ['share', tr("Partage d'écran")], ['shareend', tr("Fin d'un partage d'écran")], ['live', tr('Direct sur Twitch')]]],
   [tr('Amis et serveur'), [['friend', tr('Un ami arrive')], ['friendgone', tr("Un ami s'en va")], ['online', tr("Quelqu'un rejoint le serveur")], ['offline', tr("Quelqu'un quitte le serveur")], ['request', tr("Demande d'ami")], ['accepted', tr("Demande d'ami acceptée")]]],
-  [tr('Messages et pokes'), [['message', tr('Nouveau message')], ['private', tr('Message privé')], ['mention', tr('On me mentionne')], ['poke', 'Poke']]],
+  [tr('Messages et pokes'), [['message', tr('Nouveau message')], ['private', tr('Message privé')], ['mention', tr('On me mentionne')], ['whisper', tr('On me chuchote')], ['poke', 'Poke']]],
   [tr('Jeux'), [['gamenew', tr('On propose une partie')], ['gameturn', tr('À moi de jouer')], ['gamedraw', tr('À moi de dessiner')], ['gamefound', tr('Mot trouvé')], ['gameover', tr('Fin de la partie')]]],
   [tr('Mon micro et mon son'), [['mute', tr('Micro coupé')], ['unmute', tr('Micro ouvert')], ['deafen', tr('Son coupé')], ['undeafen', tr('Son remis')], ['micblocked', tr('Un modérateur bloque mon micro')], ['micfreed', tr('Un modérateur débloque mon micro')]]],
   [tr('Ma connexion'), [['connect', tr('Connexion')], ['disconnect', tr('Déconnexion')], ['moved', tr('Changement de canal')], ['lost', tr('Connexion perdue')], ['back', tr('Connexion rétablie')], ['kicked', tr('Expulsion')], ['error', tr('Erreur')]]],
 ];
-let voicesOpen = false; // la liste des voix, d'un affichage à l'autre
+let voicesOpen = false, alertsOpen = false; // les listes dépliées, d'un affichage à l'autre
 const setNotices = (ways) => setPref('notices', { ...S.settings.notices, ...ways });
 async function hearNotice(kind) { await startAudio(); if (noticeWay(kind) === 'voice') await loadVoice(); beep(kind, true); }
 // Mon apparence : s'applique aussitôt, et part une fois le choix posé.
@@ -892,7 +916,7 @@ const PREF_PAGES = {
     lookPage(box, me.nickname);
     deskText(box, tr('À propos de moi'), '', next.about, 190, 3, '', (v) => { next.about = v; });
     if (S.twitch) {
-      box.append(el('h3', '', tr('Ma chaîne Twitch')), el('div', 'muted small', tr('Quand tu es en direct, les autres peuvent regarder ton stream dans Zogmate.')));
+      box.append(el('h3', '', tr('Ma chaîne Twitch')), el('div', 'muted small', tr('Quand tu es en direct, les autres le voient et ouvrent ton stream dans leur navigateur.')));
       const input = el('input'); input.maxLength = 80; input.value = next.twitch; input.placeholder = tr('Nom ou adresse de la chaîne'); input.setAttribute('aria-label', tr('Ma chaîne Twitch')); input.spellcheck = false;
       input.oninput = () => { next.twitch = input.value; deskFoot(); };
       box.append(input);
@@ -934,6 +958,7 @@ const PREF_PAGES = {
     const g = deskGroup(box), set = (key) => (v) => { setPref(key, v); if (share) share.worker.postMessage({ opts: shareOpts() }); };
     deskPick(g, tr('Résolution'), tr('Écran : sa taille réelle, plus nette mais plus lourde'), [[720, '720p'], [1080, '1080p'], [1440, '1440p'], [0, tr('Écran')]], S.settings.shareHeight, set('shareHeight'));
     deskPick(g, tr('Images par seconde'), tr("Plus il y en a, plus c'est fluide et plus il faut de débit"), [[10, '10'], [15, '15'], [30, '30']], S.settings.shareFps, set('shareFps'));
+    deskToggle(g, tr("Étirer l'image"), tr("Un jeu en 4/3 remplit l'image, sans bandes noires"), !!S.settings.shareStretched, set('shareStretched'));
   },
   look(box) {
     box.append(el('h3', '', tr('Thème')));
@@ -973,9 +998,22 @@ const PREF_PAGES = {
   sounds(box) {
     const s = S.settings, g = deskGroup(box);
     deskToggle(g, tr('Activer les sons'), '', s.sounds, (on) => setPref('sounds', on), { redraw: true });
-    const kinds = NOTICES.flatMap(([, list]) => list.map(([kind]) => kind)), on = kinds.filter((kind) => noticeWay(kind) !== 'off');
+    const kinds = NOTICES.flatMap(([, list]) => list.map(([kind]) => kind)).filter((kind) => !SOUND_ONLY.includes(kind)), on = kinds.filter((kind) => noticeWay(kind) !== 'off');
     const common = on.length && on.every((kind) => noticeWay(kind) === noticeWay(on[0])) ? noticeWay(on[0]) : '';
     if (s.sounds) deskPick(g, tr('Tout annoncer par'), tr('Celles que tu as coupées le restent'), [['voice', tr('Voix')], ['sound', tr('Son')]], common, (way) => { setNotices(Object.fromEntries(kinds.map((kind) => [kind, on.includes(kind) ? way : 'off']))); drawDesk(true); });
+    deskToggle(deskGroup(box), tr("Alertes à l'écran"), tr("Une bulle dans un coin de la page. Un clic mène à ce qu'elle annonce"), s.alerts !== false, (on) => setPref('alerts', on), { redraw: true });
+    if (s.alerts !== false) {
+      const fold = el('details', 'voices');
+      fold.append(el('summary', '', tr('Choisir les alertes')));
+      fold.open = alertsOpen; fold.ontoggle = () => { alertsOpen = fold.open; };
+      box.append(fold);
+      for (const [title, all] of NOTICES) {
+        const list = all.filter(([kind]) => ALERTS[kind]);
+        if (!list.length) continue;
+        const w = deskGroup(fold, title);
+        for (const [kind, name] of list) deskToggle(w, name, '', alertChoice(kind), (on) => setPref('alertChoices', { ...s.alertChoices, [kind]: on }));
+      }
+    }
     if (s.sounds) {
       // On les écoute toutes, on choisit parmi les siennes. Toujours là, repliée : les
       // réglages dessous ne bougent pas quand on choisit « Voix ».
@@ -994,8 +1032,10 @@ const PREF_PAGES = {
     }
     for (const [title, list] of s.sounds ? NOTICES : []) {
       const w = deskGroup(box, title);
+      if (title === tr('Jeux')) deskToggle(w, tr('Bruitages des jeux'), tr('Le crayon, les cartes, les jetons, pendant la partie'), s.gameSounds !== false, (on) => { setPref('gameSounds', on); drawDesk(true); });
+      if (title === tr('Jeux') && s.gameSounds !== false) deskSlide(w, tr('Volume des bruitages'), '', s.gameVolume ?? 100, [0, 100], ' %', (v) => setPref('gameVolume', v));
       for (const [kind, name] of list) {
-        const row = deskPick(w, name, '', [['voice', tr('Voix')], ['sound', tr('Son')], ['off', tr('Rien')]], noticeWay(kind), (way) => {
+        const row = deskPick(w, name, '', [['voice', tr('Voix')], ['sound', tr('Son')], ['off', tr('Rien')]].slice(SOUND_ONLY.includes(kind) ? 1 : 0), noticeWay(kind), (way) => {
           setNotices({ [kind]: way });
           if (way !== 'off') hearNotice(kind);
           drawDesk(true);

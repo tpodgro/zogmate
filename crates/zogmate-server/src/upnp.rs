@@ -39,6 +39,8 @@ pub struct Mapping {
     /// Adresse publique annoncée par la box.
     pub external_ip: Option<IpAddr>,
     pub local_ip: IpAddr,
+    /// Port UDP ouvert côté Internet.
+    pub port: u16,
     /// Le port TCP (accès navigateur) a aussi été ouvert.
     pub tcp: bool,
 }
@@ -135,6 +137,42 @@ fn upnp_search(local: IpAddr, target: Option<Ipv4Addr>) -> Result<igd_next::Gate
     igd_next::search_gateway(opts).map_err(|e| e.to_string())
 }
 
+/// Port UDP à demander côté Internet.
+#[derive(Debug, Clone, Copy)]
+struct Wanted {
+    port: u16,
+    /// Un autre numéro convient si celui-ci est pris : on ne l'enlève pas à
+    /// l'appareil qui s'en sert.
+    or_any: bool,
+}
+
+/// Ouvre `wanted` vers `port` et renvoie le numéro obtenu.
+fn upnp_open(
+    gw: &igd_next::Gateway,
+    port: u16,
+    local: IpAddr,
+    wanted: Wanted,
+) -> Result<u16, String> {
+    const UDP: PortMappingProtocol = PortMappingProtocol::UDP;
+    if !wanted.or_any {
+        return upnp_add(gw, UDP, port, local).map(|()| port);
+    }
+    let target = SocketAddr::new(local, port);
+    let add = |lease| gw.add_port(UDP, wanted.port, target, lease, "Zogmate");
+    let done = match add(LEASE_SECS) {
+        Err(AddPortError::OnlyPermanentLeasesSupported) => add(0),
+        other => other,
+    };
+    match done {
+        Ok(()) => Ok(wanted.port),
+        Err(AddPortError::PortInUse) => gw
+            .add_any_port(UDP, target, LEASE_SECS, "Zogmate")
+            .or_else(|_| gw.add_any_port(UDP, target, 0, "Zogmate"))
+            .map_err(|e| e.to_string()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 fn upnp_add(
     gw: &igd_next::Gateway,
     proto: PortMappingProtocol,
@@ -163,15 +201,17 @@ fn upnp_map(
     target: Option<Ipv4Addr>,
     port: u16,
     tcp_port: Option<u16>,
+    wanted: Wanted,
 ) -> Result<Mapping, String> {
     let gw = upnp_search(local, target)?;
-    upnp_add(&gw, PortMappingProtocol::UDP, port, local)
+    let outside = upnp_open(&gw, port, local, wanted)
         .map_err(|e| format!("la box a refusé l'ouverture du port ({e})"))?;
     let tcp = tcp_port.is_some_and(|p| upnp_add(&gw, PortMappingProtocol::TCP, p, local).is_ok());
     Ok(Mapping {
         method: Method::Upnp,
         external_ip: gw.get_external_ip().ok(),
         local_ip: local,
+        port: outside,
         tcp,
     })
 }
@@ -201,16 +241,13 @@ fn natpmp_request(gw: Ipv4Addr, req: &[u8], want: usize) -> Option<Vec<u8>> {
     None
 }
 
-fn natpmp_add(gw: Ipv4Addr, tcp: bool, port: u16, lifetime: u32) -> bool {
+/// Demande `outside` vers `port` et renvoie le numéro que la box a donné.
+fn natpmp_add(gw: Ipv4Addr, tcp: bool, port: u16, outside: u16, lifetime: u32) -> Option<u16> {
     let mut req = vec![0u8, if tcp { 2 } else { 1 }, 0, 0];
     req.extend_from_slice(&port.to_be_bytes());
-    req.extend_from_slice(&port.to_be_bytes());
+    req.extend_from_slice(&outside.to_be_bytes());
     req.extend_from_slice(&lifetime.to_be_bytes());
-    match natpmp_request(gw, &req, 16) {
-        // La box peut attribuer un autre port externe : inutilisable pour nous.
-        Some(r) => lifetime == 0 || u16::from_be_bytes([r[10], r[11]]) == port,
-        None => false,
-    }
+    natpmp_request(gw, &req, 16).map(|r| u16::from_be_bytes([r[10], r[11]]))
 }
 
 fn natpmp_map(
@@ -218,17 +255,20 @@ fn natpmp_map(
     gw: Ipv4Addr,
     port: u16,
     tcp_port: Option<u16>,
+    wanted: Wanted,
 ) -> Result<Mapping, String> {
-    if !natpmp_add(gw, false, port, LEASE_SECS) {
-        return Err("pas de réponse NAT-PMP".into());
-    }
-    let tcp = tcp_port.is_some_and(|p| natpmp_add(gw, true, p, LEASE_SECS));
+    // La box peut attribuer un autre numéro que celui demandé.
+    let outside = natpmp_add(gw, false, port, wanted.port, LEASE_SECS)
+        .filter(|got| wanted.or_any || *got == wanted.port)
+        .ok_or("pas de réponse NAT-PMP")?;
+    let tcp = tcp_port.is_some_and(|p| natpmp_add(gw, true, p, p, LEASE_SECS) == Some(p));
     let external_ip = natpmp_request(gw, &[0, 0], 12)
         .map(|r| IpAddr::V4(Ipv4Addr::new(r[8], r[9], r[10], r[11])));
     Ok(Mapping {
         method: Method::NatPmp,
         external_ip,
         local_ip: local,
+        port: outside,
         tcp,
     })
 }
@@ -236,24 +276,43 @@ fn natpmp_map(
 /// Tente d'ouvrir le port UDP (et le port TCP du client web s'il est donné).
 /// Bloquant : quelques secondes au plus.
 pub fn map_port(port: u16, tcp_port: Option<u16>) -> Result<Mapping, String> {
+    let wanted = Wanted {
+        port,
+        or_any: false,
+    };
+    map(port, tcp_port, wanted)
+}
+
+/// Ouvre le port UDP d'un salon d'appels, de préférence sous le numéro
+/// `outside`. S'il est pris (un autre PC de la maison), la box en donne un
+/// autre : l'annuaire dira lequel aux amis. Bloquant.
+pub fn map_lounge(port: u16, outside: u16) -> Result<Mapping, String> {
+    let wanted = Wanted {
+        port: outside,
+        or_any: true,
+    };
+    map(port, None, wanted)
+}
+
+fn map(port: u16, tcp_port: Option<u16>, wanted: Wanted) -> Result<Mapping, String> {
     let local = local_ip_towards("1.1.1.1:53".parse().unwrap()).ok_or("pas de réseau")?;
     let IpAddr::V4(local4) = local else {
         return Err("réseau IPv6 seul".into());
     };
     let mut errors = Vec::new();
-    match upnp_map(local, None, port, tcp_port) {
+    match upnp_map(local, None, port, tcp_port, wanted) {
         Ok(m) => return Ok(m),
         Err(e) => errors.push(format!("UPnP : {e}")),
     }
     let gateways = gateway_candidates(local4);
     for gw in &gateways {
-        match upnp_map(local, Some(*gw), port, tcp_port) {
+        match upnp_map(local, Some(*gw), port, tcp_port, wanted) {
             Ok(m) => return Ok(m),
             Err(e) => errors.push(format!("UPnP direct {gw} : {e}")),
         }
     }
     for gw in &gateways {
-        match natpmp_map(local, *gw, port, tcp_port) {
+        match natpmp_map(local, *gw, port, tcp_port, wanted) {
             Ok(m) => return Ok(m),
             Err(e) => errors.push(format!("NAT-PMP {gw} : {e}")),
         }
@@ -291,13 +350,13 @@ pub async fn keep_alive(port: u16, tcp_port: Option<u16>, mut mapped: bool) {
     }
 }
 
-/// Retire les redirections à l'arrêt du serveur.
-pub fn unmap_port(port: u16, tcp_port: Option<u16>, method: Method) {
+/// Retire les redirections à l'arrêt du serveur qui écoute sur `port`.
+pub fn unmap_port(port: u16, tcp_port: Option<u16>, mapping: &Mapping) {
     let Some(local) = local_ip_towards("1.1.1.1:53".parse().unwrap()) else {
         return;
     };
     let IpAddr::V4(local4) = local else { return };
-    match method {
+    match mapping.method {
         Method::Upnp => {
             let gw = upnp_search(local, None).ok().or_else(|| {
                 gateway_candidates(local4)
@@ -305,7 +364,7 @@ pub fn unmap_port(port: u16, tcp_port: Option<u16>, method: Method) {
                     .find_map(|g| upnp_search(local, Some(g)).ok())
             });
             if let Some(gw) = gw {
-                let _ = gw.remove_port(PortMappingProtocol::UDP, port);
+                let _ = gw.remove_port(PortMappingProtocol::UDP, mapping.port);
                 if let Some(p) = tcp_port {
                     let _ = gw.remove_port(PortMappingProtocol::TCP, p);
                 }
@@ -313,9 +372,9 @@ pub fn unmap_port(port: u16, tcp_port: Option<u16>, method: Method) {
         }
         Method::NatPmp => {
             for gw in gateway_candidates(local4) {
-                natpmp_add(gw, false, port, 0);
+                natpmp_add(gw, false, port, 0, 0);
                 if let Some(p) = tcp_port {
-                    natpmp_add(gw, true, p, 0);
+                    natpmp_add(gw, true, p, 0, 0);
                 }
             }
         }
@@ -335,22 +394,48 @@ pub fn public_ip(stun_server: &str) -> Option<IpAddr> {
         .ok()?;
     let mut txid = [0u8; 12];
     getrandom::fill(&mut txid).ok()?;
-    let mut req = vec![0x00, 0x01, 0x00, 0x00, 0x21, 0x12, 0xA4, 0x42];
-    req.extend_from_slice(&txid);
+    let req = stun_packet(STUN_REQUEST, &txid);
     for _ in 0..2 {
         sock.send_to(&req, addr).ok()?;
         let mut buf = [0u8; 512];
         if let Ok((n, _)) = sock.recv_from(&mut buf)
-            && let Some(ip) = parse_stun(&buf[..n], &txid)
+            && let Some(seen) = parse_stun(&buf[..n], &txid)
         {
-            return Some(ip);
+            return Some(seen.ip());
         }
     }
     None
 }
 
-fn parse_stun(msg: &[u8], txid: &[u8; 12]) -> Option<IpAddr> {
-    if msg.len() < 20 || msg[0..2] != [0x01, 0x01] || &msg[8..20] != txid {
+const STUN_COOKIE: [u8; 4] = [0x21, 0x12, 0xA4, 0x42];
+pub(crate) const STUN_REQUEST: u16 = 0x0001;
+pub(crate) const STUN_ANSWER: u16 = 0x0101;
+/// Message STUN sans réponse attendue : sert à percer une box.
+pub(crate) const STUN_INDICATION: u16 = 0x0011;
+
+/// Message STUN sans attribut.
+pub(crate) fn stun_packet(kind: u16, txid: &[u8; 12]) -> [u8; 20] {
+    let mut out = [0u8; 20];
+    out[..2].copy_from_slice(&kind.to_be_bytes());
+    out[4..8].copy_from_slice(&STUN_COOKIE);
+    out[8..].copy_from_slice(txid);
+    out
+}
+
+/// Type et numéro d'un message STUN ; `None` si c'est autre chose. Un paquet
+/// QUIC ne peut pas être pris pour un message STUN : ses deux premiers bits ne
+/// sont jamais nuls.
+pub(crate) fn stun_head(msg: &[u8]) -> Option<(u16, [u8; 12])> {
+    if msg.len() < 20 || msg[0] & 0xC0 != 0 || msg[4..8] != STUN_COOKIE {
+        return None;
+    }
+    let txid = msg[8..20].try_into().ok()?;
+    Some((u16::from_be_bytes([msg[0], msg[1]]), txid))
+}
+
+/// Adresse et port annoncés par un serveur STUN.
+pub(crate) fn parse_stun(msg: &[u8], txid: &[u8; 12]) -> Option<SocketAddr> {
+    if stun_head(msg)? != (STUN_ANSWER, *txid) {
         return None;
     }
     let mut i = 20;
@@ -360,12 +445,9 @@ fn parse_stun(msg: &[u8], txid: &[u8; 12]) -> Option<IpAddr> {
         let val = msg.get(i + 4..i + 4 + len)?;
         // XOR-MAPPED-ADDRESS, IPv4.
         if ty == 0x0020 && len >= 8 && val[1] == 0x01 {
-            return Some(IpAddr::V4(Ipv4Addr::new(
-                val[4] ^ 0x21,
-                val[5] ^ 0x12,
-                val[6] ^ 0xA4,
-                val[7] ^ 0x42,
-            )));
+            let ip = Ipv4Addr::new(val[4] ^ 0x21, val[5] ^ 0x12, val[6] ^ 0xA4, val[7] ^ 0x42);
+            let port = u16::from_be_bytes([val[2] ^ 0x21, val[3] ^ 0x12]);
+            return Some(SocketAddr::new(ip.into(), port));
         }
         i += 4 + len.div_ceil(4) * 4;
     }
@@ -401,8 +483,20 @@ Destination réseau    Masque réseau  Adr. passerelle   Adr. interface Métriqu
         msg.extend_from_slice(&[203 ^ 0x21, 0x12, 113 ^ 0xA4, 9 ^ 0x42]);
         assert_eq!(
             parse_stun(&msg, &txid),
-            Some(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 9)))
+            Some(SocketAddr::from(([203, 0, 113, 9], 0x2112)))
         );
+    }
+
+    #[test]
+    fn stun_and_quic_are_told_apart() {
+        let txid = [7u8; 12];
+        let mut packet = stun_packet(STUN_INDICATION, &txid);
+        assert_eq!(stun_head(&packet), Some((STUN_INDICATION, txid)));
+        // En-têtes QUIC, court puis long.
+        for first in [0x40, 0xC0] {
+            packet[0] = first;
+            assert_eq!(stun_head(&packet), None);
+        }
     }
 
     #[test]

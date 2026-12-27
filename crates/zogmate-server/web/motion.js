@@ -298,7 +298,7 @@ function kindle(av, mood, dir, name, ms, late = 0) {
     const k = clamp((at / ms - late) / (1 - late)), life = dir > 0 ? 1 - (1 - k) ** 3 : 1 - k;
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, canvas.width, canvas.height); g.setTransform(dots, 0, 0, dots, edge * dots, edge * dots);
     // Le même cadre que `flameSvg`.
-    paintFlame(g, size * 0.497, size * 1.011, size * 1.111, { form, now: { t: 0, life: Math.max(0.02, life), level: 0, pose: POSES[mood] }, mood, color: dimmed(color, mood), gaze: {} });
+    paintFlame(g, size * 0.497, size * 1.011, size * 1.111, { form, now: { t: 0, life: Math.max(0.02, life), level: 0, pose: POSES[mood] }, mood, color, gaze: {} });
     if (canvas.isConnected) requestAnimationFrame(draw);
   };
   draw();

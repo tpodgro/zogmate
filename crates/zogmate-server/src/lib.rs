@@ -3,10 +3,12 @@
 pub mod backup;
 pub mod config;
 mod conn;
+pub mod direct;
 pub mod games;
 pub mod gateway;
 pub mod host;
 pub mod link;
+pub mod mailbox;
 pub mod names;
 pub mod scenes;
 pub mod state;
@@ -56,11 +58,30 @@ fn open_on_both<T>(
 /// Démarre le serveur et renvoie immédiatement (les connexions sont traitées
 /// en tâches de fond).
 pub fn start(cfg: &config::Config, data_dir: &Path) -> Result<Running> {
+    start_on(cfg, data_dir, None)
+}
+
+/// Comme [`start`], sur une prise UDP déjà ouverte s'il y en a une.
+fn start_on(
+    cfg: &config::Config,
+    data_dir: &Path,
+    socket: Option<Arc<dyn quinn::AsyncUdpSocket>>,
+) -> Result<Running> {
     let (cert, key) = tls::load_or_generate(data_dir)?;
     let fingerprint = zogmate_proto::fingerprint(&cert);
     let server = Arc::new(Server::new(cfg, data_dir)?);
     let open = || -> Result<(quinn::Endpoint, SocketAddr)> {
         let config = tls::server_config(cert.clone(), key.clone_key())?;
+        if let Some(socket) = &socket {
+            let endpoint = quinn::Endpoint::new_with_abstract_socket(
+                quinn::EndpointConfig::default(),
+                Some(config),
+                socket.clone(),
+                Arc::new(quinn::TokioRuntime),
+            )?;
+            let addr = endpoint.local_addr()?;
+            return Ok((endpoint, addr));
+        }
         let endpoint = quinn::Endpoint::server(config, cfg.bind).with_context(|| {
             format!(
                 "impossible d'écouter sur {} (un autre serveur Zogmate tourne déjà ?)",
@@ -134,6 +155,21 @@ pub fn start(cfg: &config::Config, data_dir: &Path) -> Result<Running> {
                 tick.tick().await;
                 match server.upgrade() {
                     Some(server) => server.games_tick(),
+                    None => return,
+                }
+            }
+        });
+    }
+    {
+        // Les pas de ceux qui se promènent au refuge.
+        let server = Arc::downgrade(&server);
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_millis(80));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tick.tick().await;
+                match server.upgrade() {
+                    Some(server) => server.games_steps(),
                     None => return,
                 }
             }
