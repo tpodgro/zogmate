@@ -510,6 +510,17 @@ impl App {
             let label = tr("Alertes à l'écran");
             let hint = tr("Une bulle en bas à droite. Un clic mène à ce qu'elle annonce");
             changed.any |= form::toggle(ui, &mut s.alerts, label, hint);
+            if s.alerts {
+                let label = tr("Même quand Zogmate est réduit");
+                let hint =
+                    tr("Dans un coin de l'écran. Fais-les glisser vers la droite pour les enlever");
+                changed.any |= form::toggle(ui, &mut s.alerts_outside, label, hint);
+            }
+            if cfg!(windows) && s.alerts && s.alerts_outside {
+                let label = tr("Par-dessus une application en plein écran");
+                let hint = tr("Un jeu ou un film par exemple. Sinon, elles attendent ton retour");
+                changed.any |= form::toggle(ui, &mut s.alerts_full, label, hint);
+            }
         });
         if s.alerts {
             form::fold(ui, "alertes", tr("Choisir les alertes"), |ui| {

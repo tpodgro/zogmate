@@ -54,13 +54,12 @@ pub(super) fn by_default(sound: Sound) -> Option<bool> {
     use Sound::*;
     match sound {
         Join | ShareStart | Live | Friend | Request | Accepted | Message | Private | Mention
-        | Poke | Missed | GameNew | GameTurn | GameDraw | GameOver | MicBlocked | MicFreed => {
-            Some(true)
-        }
+        | Poke | Ring | Missed | GameNew | GameTurn | GameDraw | GameOver | MicBlocked
+        | MicFreed => Some(true),
         // Fréquents, et rarement attendus.
         Leave | ShareStop | FriendGone | Online | Offline | GameFound => Some(false),
         Connected | Disconnected | Moved | Mute | Unmute | Deafen | Undeafen | Lost | Back
-        | Kicked | Ring | CallEnd | Error => None,
+        | Kicked | CallEnd | Error => None,
     }
 }
 
@@ -77,7 +76,7 @@ pub(super) fn icon(sound: Sound) -> &'static str {
         Private => icons::MAIL,
         Message | Mention => icons::FORUM,
         Poke => icons::POKE,
-        Missed => icons::CALL,
+        Ring | Missed => icons::CALL,
         GameNew | GameTurn | GameDraw | GameFound | GameOver => icons::GAMEPAD,
         MicBlocked => icons::MIC_OFF,
         MicFreed => icons::MIC,
@@ -120,6 +119,8 @@ impl App {
             text: a.text,
             go: a.go,
             alert: Some(a.key),
+            swipe: Default::default(),
+            out: None,
             volume: false,
             error: false,
             gains: Vec::new(),
@@ -181,6 +182,8 @@ mod tests {
             text: String::new(),
             go: None,
             alert,
+            swipe: Default::default(),
+            out: None,
             volume: false,
             error: false,
             gains: Vec::new(),

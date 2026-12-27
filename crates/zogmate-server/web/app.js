@@ -362,11 +362,14 @@ function toast(text, opts = {}) {
   // Le même message deux fois de suite ne s'affiche qu'une fois.
   for (const old of [...$('toasts').children]) if (old.textContent === text) old.remove();
   const t = el('div', 'toast' + (opts.error ? ' error' : opts.go ? ' go' : ''));
+  swipeAway(t);
   if (opts.go) t.onclick = () => { t.remove(); opts.go(); };
   t.append(icon(opts.icon || (opts.error ? 'info' : 'check'), 17), el('span', '', text));
   if (opts.detail) t.title = opts.detail; // le message technique, pour qui en a besoin
   $('toasts').append(t);
   const gone = () => {
+    // Sous la souris ou le doigt, elle ne part pas toute seule.
+    if (t.matches(':hover') || t.classList.contains('held')) { setTimeout(gone, 1000); return; }
     const run = move(t, [{ opacity: 1 }, { opacity: 0, translate: '0 6px' }], NORMAL);
     if (run) run.onfinish = () => t.remove(); else t.remove();
   };
@@ -374,6 +377,36 @@ function toast(text, opts = {}) {
   // Une alerte attend qu'on revienne sur la page.
   if (opts.wait && document.hidden) document.addEventListener('visibilitychange', leave, { once: true }); else leave();
   return t;
+}
+// Glissée assez loin ou assez vite d'un côté, une bulle s'en va ; sinon elle revient.
+function swipeAway(t) {
+  let from = null, x = 0, last = 0, at = 0, speed = 0;
+  t.addEventListener('pointerdown', (e) => { if (e.button === 0) { from = last = e.clientX; at = e.timeStamp; x = speed = 0; } });
+  t.addEventListener('pointermove', (e) => {
+    if (from === null) return;
+    x = e.clientX - from;
+    if (!t.classList.contains('held')) {
+      if (Math.abs(x) < 6) return;
+      t.classList.add('held'); t.setPointerCapture(e.pointerId);
+    }
+    if (e.timeStamp > at) speed = (e.clientX - last) / (e.timeStamp - at);
+    last = e.clientX; at = e.timeStamp;
+    t.style.translate = x + 'px 0'; t.style.opacity = Math.max(0.2, 1 - Math.abs(x) / 400);
+  });
+  const drop = (e) => {
+    if (from === null) return;
+    from = null;
+    if (!t.classList.contains('held')) return;
+    const side = Math.sign(x), quick = e.timeStamp - at < 100 && Math.abs(speed) > 0.4;
+    const away = e.type === 'pointerup' && (quick ? Math.sign(speed) === side : Math.abs(x) > 90);
+    const run = move(t, [{ translate: x + 'px 0', opacity: t.style.opacity }, away ? { translate: side * innerWidth + 'px 0', opacity: 0 } : { translate: '0 0', opacity: 1 }], NORMAL);
+    t.style.translate = t.style.opacity = '';
+    if (away && run) run.onfinish = () => t.remove(); else if (away) t.remove();
+    // Le clic qui suit un glissement n'ouvre rien.
+    setTimeout(() => t.classList.remove('held'));
+  };
+  t.addEventListener('pointerup', drop); t.addEventListener('pointercancel', drop);
+  t.addEventListener('click', (e) => { if (t.classList.contains('held')) e.stopImmediatePropagation(); }, true);
 }
 // Alertes à l'écran : chaque évènement a sa bulle, qui mène à ce qu'elle annonce
 // (`alerts.rs` dans l'application). Faux : seulement si on l'a demandée.
