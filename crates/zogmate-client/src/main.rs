@@ -1081,6 +1081,7 @@ impl App {
         self.rules_due = None;
         self.overlay.forget();
         self.play.leave();
+        parlor::leave(&self.ctx);
         self.view = None;
         self.connecting = false;
         self.pending_host_connect = None;

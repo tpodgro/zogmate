@@ -20,6 +20,7 @@ mod opus;
 pub mod screen;
 pub mod session;
 pub mod share_audio;
+mod shelf;
 pub mod sounds;
 mod tone;
 pub mod tts;

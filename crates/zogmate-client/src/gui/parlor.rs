@@ -243,10 +243,11 @@ fn store(ctx: &egui::Context) -> Arc<Mutex<Store>> {
     })
 }
 
-/// Rend la mémoire des salles, une fois la partie finie.
+/// Rend la mémoire des salles et des cartes, une fois la partie finie.
 pub fn leave(ctx: &egui::Context) {
     if let Ok(mut s) = store(ctx).lock() {
         s.scenes.clear();
+        s.kit = Slot::Empty;
     }
 }
 

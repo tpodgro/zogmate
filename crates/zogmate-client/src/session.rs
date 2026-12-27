@@ -1201,10 +1201,11 @@ async fn watch_stream(
     let tape = controls.clips.start(sharer);
     let mut reader = None;
     while let Ok(Some((raw, key))) = read_screen_frame_raw(&mut stream).await {
-        controls.clips.see(&tape, &raw, key);
         let video = screen_frame_h264(&raw);
         // Décodage hors du thread réseau.
+        let watched = tape.clone();
         let decoded = tokio::task::spawn_blocking(move || {
+            watched.see(raw.clone(), key);
             let decoded = decode_screen_frame(&raw).and_then(|(f, pane)| {
                 if video {
                     screen::decode_video(&mut reader, &f, pane)

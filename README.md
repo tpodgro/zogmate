@@ -171,7 +171,8 @@ complémentaires* puis *Exécuter quand même*.
   et la voix de celui qui partage y sont, pas celles des autres. Tu la revois et tu
   l'envoies dans le tchat. L'application range les clips dans `Vidéos/Zogmate` ; le
   navigateur te propose de les télécharger. Compte 10 à 15 Mo pour 30 secondes
-  de jeu, en 1080p au plus.
+  de jeu, en 1080p au plus. Dans l'application, ces 90 secondes attendent dans des
+  fichiers temporaires qui s'effacent seuls, pas en mémoire.
 - **Webcam** : jointe à ton écran ou partagée seule. Superposée, elle se pose dans
   le coin de ton choix. Séparée, chacun la place, l'agrandit ou la masque de son
   côté. Dans l'application Windows (caméras virtuelles comprises : OBS, Logi
