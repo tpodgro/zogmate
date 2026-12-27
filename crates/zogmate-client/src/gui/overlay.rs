@@ -776,10 +776,13 @@ fn run(shared: &Shared) {
                 w.hide();
             }
         } else {
-            if zogmate_client::front::exclusive()
-                && let Ok(mut game) = shared.hidden_by.lock()
-            {
-                *game = Some(zogmate_client::front::title()).filter(|t| !t.is_empty());
+            if zogmate_client::front::exclusive() {
+                // Lu avant de prendre le verrou, que les réglages attendent :
+                // demander un titre peut attendre une fenêtre.
+                let title = zogmate_client::front::title();
+                if let Ok(mut game) = shared.hidden_by.lock() {
+                    *game = Some(title).filter(|t| !t.is_empty());
+                }
             }
             if window.is_none() {
                 window = imp::Window::open();

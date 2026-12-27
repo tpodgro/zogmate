@@ -6,6 +6,8 @@
 mod i18n;
 #[path = "gui/account_ui.rs"]
 mod account_ui;
+#[path = "gui/alive.rs"]
+mod alive;
 #[path = "gui/blaze.rs"]
 mod blaze;
 #[path = "gui/calibrate.rs"]
@@ -830,6 +832,7 @@ impl App {
             settings.ptt_key,
             cc.egui_ctx.clone(),
         );
+        alive::keep(cc);
         let auto_connect = invite.is_some();
         let form_server = invite
             .or_else(|| settings.servers.first().map(|b| b.address.clone()))
@@ -2524,6 +2527,7 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let _drawing = alive::Drawing::start();
         self.tray_tick(ctx);
         if self.update_at_start(ctx) {
             return;

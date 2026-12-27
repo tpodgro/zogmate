@@ -127,12 +127,24 @@ pub fn exclusive() -> bool {
     false
 }
 
-/// Titre de la fenêtre au premier plan.
+/// Titre de la fenêtre au premier plan, vide si c'est une des nôtres : Windows
+/// le demanderait au fil de cette fenêtre, et attendrait sa réponse.
 #[cfg(windows)]
 pub fn title() -> String {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW};
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
+    };
     let mut buf = [0u16; 256];
-    let n = unsafe { GetWindowTextW(GetForegroundWindow(), buf.as_mut_ptr(), buf.len() as i32) };
+    let n = unsafe {
+        let window = GetForegroundWindow();
+        let mut pid = 0;
+        GetWindowThreadProcessId(window, &mut pid);
+        if pid == GetCurrentProcessId() {
+            return String::new();
+        }
+        GetWindowTextW(window, buf.as_mut_ptr(), buf.len() as i32)
+    };
     String::from_utf16_lossy(&buf[..n.max(0) as usize])
 }
 
