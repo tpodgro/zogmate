@@ -32,8 +32,10 @@ pub const PROTOCOL_VERSION: u32 = 32;
 /// la tenue de chaque flamme ; la 26 la déconnexion des personnes inactives ; la 27 les preuves
 /// d'objets débloqués ; la 28 la scène verrouillée et la taille de l'écran de chaque canal ; la 29 les
 /// personnes endormies ; la 30 les jeux d'un canal ; la 31 les canaux privés ; la 32 l'animation
-/// de qui se fait poker. Le serveur n'envoie à un client que ce qu'il comprend, et un client refusé par un serveur plus ancien se reconnecte avec la
-/// version d'avant.
+/// de qui se fait poker, la force d'entrée des rôles et la protection des canaux ; la 33 les
+/// réactions pendant les jeux ; la 34 les recaves et le cashgame au poker ; la 35 le jeu « Qui a
+/// soufflé ? ». Le serveur n'envoie à un client que ce qu'il comprend, et un client refusé par un
+/// serveur plus ancien se reconnecte avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 15;
 /// Minutes d'inactivité avant que la flamme de quelqu'un s'endorme.
 pub const SLEEP_MINUTES: u64 = 5;
@@ -1309,6 +1311,14 @@ pub enum ClientMsg {
         voice: u8,
         style: u8,
     },
+    /// Protection d'un canal (0 à 100) : un rôle qui ignore les verrous, les mots
+    /// de passe ou les limites n'y passe que si sa force d'entrée la dépasse.
+    SetChannelGuard {
+        channel: ChannelId,
+        guard: u8,
+    },
+    /// Règle la force d'entrée des rôles (administrateur).
+    SetEntryPowers(Vec<(RoleKey, u8)>),
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -1611,6 +1621,10 @@ pub enum ServerMsg {
         from: ClientId,
         style: u8,
     },
+    /// Canaux protégés, avec leur protection (liste complète, sans les zéros).
+    ChannelGuards(Vec<(ChannelId, u8)>),
+    /// Force d'entrée de chaque rôle.
+    EntryPowers(Vec<(RoleKey, u8)>),
 }
 
 // ---------------------------------------------------------------------------

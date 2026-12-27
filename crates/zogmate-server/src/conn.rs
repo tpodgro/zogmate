@@ -351,6 +351,10 @@ pub fn dispatch(server: &Server, id: ClientId, mut msg: ClientMsg) -> Result<(),
         ClientMsg::AssignRole { client, role } => server.assign_role(id, client, role),
         ClientMsg::SetChannelRule(rule) => server.set_channel_rule(id, rule),
         ClientMsg::SetChannelSilence(s) => server.set_channel_silence(id, s),
+        ClientMsg::SetChannelGuard { channel, guard } => {
+            server.set_channel_guard(id, channel, guard)
+        }
+        ClientMsg::SetEntryPowers(list) => server.set_entry_powers(id, list),
         ClientMsg::SetRoleRights(list) => server.set_role_rights(id, list),
         ClientMsg::SetChannelAccess(a) => server.set_channel_access(id, a),
         ClientMsg::Muzzle { client, on } => server.muzzle(id, client, on),

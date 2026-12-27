@@ -32,6 +32,8 @@ struct Draft {
     banner: BannerEdit,
     extra: Extra,
     rights: BTreeMap<RoleKey, Rights>,
+    /// Force d'entrée des rôles, si le serveur la connaît.
+    entry: Option<BTreeMap<RoleKey, u8>>,
 }
 
 pub struct ServerEdit {
@@ -190,6 +192,8 @@ impl App {
             banner: BannerEdit::new(v.banner.as_ref()),
             extra: Extra::new(v),
             rights: keys.into_iter().map(|k| (k, v.rights_of(k))).collect(),
+            entry: (v.guards.is_some())
+                .then(|| v.entry_powers.iter().map(|(k, p)| (*k, *p)).collect()),
         };
         self.desk = Some(Box::new(ServerEdit {
             was: draft.clone(),
@@ -413,6 +417,12 @@ impl App {
             let list = new.rights.iter().map(|(k, r)| (*k, *r)).collect();
             self.send(ClientMsg::SetRoleRights(list));
         }
+        if new.entry != old.entry
+            && let Some(entry) = &new.entry
+        {
+            let list = entry.iter().map(|(k, p)| (*k, *p)).collect();
+            self.send(ClientMsg::SetEntryPowers(list));
+        }
     }
 
     fn server_page(&self, ui: &mut egui::Ui, tab: usize, desk: &mut ServerEdit, out: &mut Asked) {
@@ -583,6 +593,7 @@ impl App {
             settings,
             extra,
             rights: all,
+            entry,
             ..
         } = &mut desk.now;
         let fine = !all.is_empty();
@@ -681,7 +692,9 @@ impl App {
                     form::group(ui, title, |ui| {
                         for (bit, label, hint) in list {
                             // Un serveur plus ancien ne connaît que dix droits.
-                            if !fine && bit & rights::LEGACY == 0 {
+                            if !fine && bit & rights::LEGACY == 0
+                                || entry.is_none() && bit == rights::NO_LOCK
+                            {
                                 continue;
                             }
                             let mut on = mine & bit != 0;
@@ -697,7 +710,10 @@ impl App {
                         all.insert(key, mine);
                     }
                 }
-                powers(ui, perms, mine);
+                let power = entry
+                    .as_mut()
+                    .map(|e| e.entry(key).or_insert(rights::ENTRY_POWER));
+                powers(ui, perms, power, mine);
                 style.protection = perms.protection;
             }
         }
@@ -744,6 +760,15 @@ impl App {
                     rights.unwrap_or_else(|| rights::of_role(base, perms, None)),
                 );
             }
+            if let Some(entry) = entry {
+                let from = if admin {
+                    Role::Moderator as RoleKey
+                } else {
+                    from
+                };
+                let power = entry.get(&from).copied();
+                entry.insert(id, power.unwrap_or(rights::ENTRY_POWER));
+            }
             desk.role = id;
         } else if remove {
             x.roles.retain(|r| r.id != key);
@@ -751,6 +776,9 @@ impl App {
                 icons.remove(&key);
             }
             all.remove(&key);
+            if let Some(entry) = entry {
+                entry.remove(&key);
+            }
             desk.role = base as RoleKey;
         }
         if fine {
@@ -932,7 +960,7 @@ fn role_head(
 }
 
 /// Force et protection d'un rôle.
-fn powers(ui: &mut egui::Ui, perms: &mut RolePerms, mine: Rights) {
+fn powers(ui: &mut egui::Ui, perms: &mut RolePerms, entry: Option<&mut u8>, mine: Rights) {
     let p = pal();
     form::group(ui, tr("Force et protection"), |ui| {
         type Power = fn(&mut RolePerms) -> &mut u8;
@@ -965,6 +993,16 @@ fn powers(ui: &mut egui::Ui, perms: &mut RolePerms, mine: Rights) {
                     egui::Slider::new(field(perms), 0..=MAX_POWER),
                 );
             }
+        }
+        if let Some(entry) = entry
+            && mine & rights::BYPASS != 0
+        {
+            form::slide(
+                ui,
+                tr("Force d'entrée"),
+                tr("Doit dépasser la protection du canal pour ignorer ce qui le ferme"),
+                egui::Slider::new(entry, 0..=MAX_POWER),
+            );
         }
         if mine & rights::BAN != 0 {
             let hint = tr("0 : sans limite, bannissement définitif compris");
@@ -1135,6 +1173,8 @@ struct Room {
     banner: BannerEdit,
     rule: ChannelRule,
     hidden: bool,
+    /// Protection du canal, si le serveur la connaît.
+    guard: Option<u8>,
     silence: ChannelSilence,
     open: bool,
     access: Access,
@@ -1168,6 +1208,7 @@ impl App {
             banner: BannerEdit::new(custom.and_then(|c| c.banner.as_ref())),
             rule: v.rule(channel),
             hidden: v.hides(channel),
+            guard: v.guards.is_some().then(|| v.guard(channel)),
             silence: v.silence(channel),
             open: v.open_channels.contains(&channel),
             access: v.access(channel).cloned().unwrap_or_default(),
@@ -1319,6 +1360,11 @@ impl App {
                 channel,
                 hidden: new.hidden,
             });
+        }
+        if new.guard != old.guard
+            && let Some(guard) = new.guard
+        {
+            self.send(ClientMsg::SetChannelGuard { channel, guard });
         }
         if new.silence != old.silence {
             self.send(ClientMsg::SetChannelSilence(new.silence));
@@ -1604,6 +1650,19 @@ impl App {
                 }
             }
         });
+        if let Some(guard) = &mut now.guard {
+            form::group(ui, tr("Force et protection"), |ui| {
+                form::slide(
+                    ui,
+                    tr("Protection du canal"),
+                    tr(
+                        "Force d'entrée à dépasser pour ignorer le verrou, le mot de passe ou la limite",
+                    ),
+                    egui::Slider::new(guard, 0..=MAX_POWER),
+                );
+            });
+            form::note(ui, &overriders(v, *guard));
+        }
         if v.fine() && !home {
             ui.add_space(8.0);
             ui.label(bold(tr("Personnes exclues"), 14.5));
@@ -1616,6 +1675,34 @@ impl App {
                 tr("Une personne exclue n'entre jamais, même avec le mot de passe"),
             );
         }
+    }
+}
+
+/// Les rôles qui ignorent quelque chose dans un canal de cette protection.
+fn overriders(v: &ServerView, guard: u8) -> String {
+    let mut names = Vec::new();
+    for key in v.role_order() {
+        if key == Role::Admin as RoleKey {
+            continue;
+        }
+        let mut what = Vec::new();
+        for (right, name) in [
+            (rights::NO_LOCK, tr("verrou")),
+            (rights::NO_PASSWORD, tr("mot de passe")),
+            (rights::NO_LIMIT, tr("limite de places")),
+        ] {
+            if v.overrides(key, guard, right) {
+                what.push(name);
+            }
+        }
+        if !what.is_empty() {
+            names.push(format!("{} ({})", v.role_name(key), what.join(", ")));
+        }
+    }
+    if names.is_empty() {
+        tr("Aucun rôle ne passe outre ici, sauf les administrateurs.").into()
+    } else {
+        tf!("Passent outre ici : {}.", names.join(" ; "))
     }
 }
 

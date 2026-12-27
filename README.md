@@ -270,7 +270,7 @@ complémentaires* puis *Exécuter quand même*.
 - **Règles et modération** : règlement à accepter en entrant, rôles (membre,
   modérateur, administrateur), expulsion, bannissement temporaire ou définitif.
   L'administrateur règle tout depuis l'application : nom, accueil, règlement, mot
-  de passe, **nom et couleur des rôles**, **29 droits par rôle**, que chaque canal
+  de passe, **nom et couleur des rôles**, **30 droits par rôle**, que chaque canal
   peut changer chez lui, et des rôles supplémentaires créés en **dupliquant** un
   rôle existant.
 - **Déplacer quelqu'un** : un modérateur le fait glisser sur un canal ; se glisser
@@ -595,7 +595,7 @@ envoyés : copie de temps en temps le dossier `zogmate-data` ailleurs.
 ## Rôles
 
 Tout se règle dans **☰ → Paramètres du serveur**. La page « Droits des rôles »
-donne à chaque rôle 29 droits séparés : entrer dans les canaux, parler, écrire,
+donne à chaque rôle 30 droits séparés : entrer dans les canaux, parler, écrire,
 envoyer des liens, des fichiers ou des messages privés, réagir, partager ou
 regarder un écran, poker, changer de pseudo, déplacer, expulser, rendre muet,
 épingler, donner des rôles, régler le serveur… L'administrateur les a tous.
@@ -603,7 +603,8 @@ regarder un écran, poker, changer de pseudo, déplacer, expulser, rendre muet,
 **Droits d'un canal** : clic droit sur le canal, « Régler le canal… ».
 
 - « Qui peut entrer » : ouvert à tous, ou privé. Un canal privé ne laisse entrer
-  que les rôles et les personnes choisis. Un modérateur qui n'est pas choisi
+  que les rôles et les personnes choisis. « Verrouillé », dans le menu du canal,
+  le ferme à tous d'un clic, modérateurs compris. Un modérateur qui n'est pas choisi
   n'entre pas et ne peut pas changer ce réglage.
 - « Invisible pour les autres », activé d'office sur un canal privé : ceux qui ne
   peuvent pas y entrer ne voient ni le canal, ni ses sous-canaux, ni les personnes
@@ -625,6 +626,13 @@ de celui qui agit dépasse la protection du rôle visé. Par défaut un modérat
 a 50 partout : il peut agir sur les membres mais pas sur un autre modérateur.
 Monte sa force au-dessus de 50 pour le lui permettre. On peut aussi limiter la
 durée des bannissements qu'un rôle peut prononcer.
+
+**Passer outre un canal fermé** : trois droits permettent à un rôle d'« Ignorer les
+verrous », les « mots de passe » ou les « limites de places ». Ils ne suffisent que
+si la **force d'entrée** du rôle (50 au départ) dépasse la **protection du canal**
+(0 au départ, dans « Qui peut entrer »). À 100, seuls les administrateurs passent.
+D'office, un modérateur n'ignore que les limites de places. Qui ne peut pas entrer
+dans un canal ne peut ni le régler, ni y déplacer quelqu'un.
 
 L'administrateur est intouchable : personne ne peut le déplacer, l'expulser ou
 le bannir, et il a toujours tous les droits au niveau le plus élevé.
