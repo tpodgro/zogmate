@@ -5,6 +5,7 @@ pub mod announcer;
 pub mod audio;
 pub mod camera;
 pub mod clip;
+pub mod courier;
 mod dsp;
 #[cfg(windows)]
 mod duplicate;

@@ -3806,13 +3806,12 @@ impl App {
                         .truncate()
                         .sense(egui::Sense::click());
                     let r = ui.add(label).on_hover_text(tf!(
-                        "{}{}\nClique pour copier ton tag et le donner à tes amis",
+                        "{}{}\nClique pour copier ton code ami et le donner à qui veut t'ajouter",
                         nick,
                         tag
                     ));
                     if r.clicked() {
-                        ui.ctx().copy_text(format!("{nick}{tag}"));
-                        actions.push(Action::Toast(tr("Tag copié.").into()));
+                        actions.push(Action::CopyFriendCode);
                     }
                 });
             });
@@ -3907,7 +3906,7 @@ impl App {
             .inner_margin(pad)
             .show(ui, |ui| self.ui_self_bar(ui, talking, &mut actions));
         for a in actions {
-            self.apply(a);
+            self.apply_ctx(ui.ctx(), a);
         }
     }
 
@@ -4010,6 +4009,15 @@ impl App {
             self.connect(ctx);
         } else if let Action::Call(identity) = a {
             self.call_friend(ctx, &identity);
+        } else if let Action::CopyFriendCode = a {
+            match self.my_friend_code() {
+                Some(code) => {
+                    ctx.copy_text(code);
+                    self.await_friends();
+                    self.toast(tr("Code ami copié."), false);
+                }
+                None => self.toast(tr("Choisis d'abord un pseudo dans les réglages."), true),
+            }
         } else {
             self.apply(a);
         }
@@ -4189,9 +4197,12 @@ impl App {
                 self.settings.save();
             }
             Action::AskAddFriend => self.dialog = Dialog::AddFriend(String::new()),
+            Action::DropInvite(code) => {
+                self.settings.invites.retain(|i| i.code != code);
+                self.settings.save();
+            }
             Action::AnswerAsk(identity, accept) => self.answer_ask(&identity, accept),
-            Action::ConnectTo(_) => {}
-            Action::Toast(text) => self.toast(text, false),
+            Action::ConnectTo(_) | Action::CopyFriendCode => {}
             Action::OpenSettings => self.settings_open = true,
             Action::MuteStream => {
                 self.settings.stream_voice = false;
@@ -4340,9 +4351,7 @@ impl App {
             Dialog::RenameFolder { .. } => (tr("Nom du dossier"), ""),
             Dialog::AddFriend(_) => (
                 tr("Ajouter un ami"),
-                tr(
-                    "Son code marche même s'il est hors ligne. Sur le même serveur, son tag suffit.",
-                ),
+                tr("Son code suffit, même si vous n'avez jamais partagé de serveur."),
             ),
             Dialog::EditFavorite {
                 original: Some(_), ..
@@ -4375,6 +4384,7 @@ impl App {
         let mut leave = false;
         let mut pending_action: Option<Action> = None;
         let mut friend_code: Option<zogmate_client::friendcode::FriendCode> = None;
+        let mut invite: Option<(String, String)> = None;
         let mut copied_code = false;
         let mut unlock: Option<(ChannelId, Option<String>)> = None;
         let mut retry = false;
@@ -4681,14 +4691,15 @@ impl App {
                 }
                 Dialog::AddFriend(input) => {
                     let edit =
-                        egui::TextEdit::singleline(input).hint_text(tr("Code ami, ou PSEUDO#TAG"));
+                        egui::TextEdit::singleline(input).hint_text(tr("TOMAZKI#K7QF2M9XTB"));
                     let r = form::field(ui, tr("Son code ami"), "", edit);
                     if first {
                         r.request_focus();
                     }
                     let code = zogmate_client::friendcode::parse(input);
+                    let short = zogmate_server::mailbox::parse_friend_code(input);
                     let tag = input.contains('#') || input.trim().len() == 5;
-                    let valid = code.is_some() || tag;
+                    let valid = code.is_some() || short.is_some() || tag;
                     ui.add_space(8.0);
                     egui::Frame::new()
                         .fill(pal().raised)
@@ -4699,9 +4710,9 @@ impl App {
                             ui.label(bold(tr("Mon code ami"), 14.0));
                             ui.label(
                                 RichText::new(tr(
-                                    "Donne-le à la personne qui veut t'ajouter. Ne le \
-                                         publie pas : qui le possède peut t'envoyer une \
-                                         demande d'ami.",
+                                    "Envoie-le à qui tu veux : il sert à t'envoyer une \
+                                         demande, que tu acceptes ou non. Il ne donne pas \
+                                         ton adresse.",
                                 ))
                                 .color(pal().dim)
                                 .small(),
@@ -4718,7 +4729,6 @@ impl App {
                                     if icons::item(ui, icons::COPY, tr("Copier mon code ami"))
                                         .clicked()
                                     {
-                                        ui.ctx().copy_text(mine);
                                         copied_code = true;
                                     }
                                 }
@@ -4730,6 +4740,26 @@ impl App {
                     if buttons(ui, tr("Envoyer la demande"), valid, &mut keep) || (enter && valid) {
                         if let Some(code) = code {
                             friend_code = Some(code);
+                            keep = false;
+                        } else if let Some(short) = short {
+                            // Sous mes yeux sur ce serveur : la demande est directe.
+                            let here = self.view.as_ref().and_then(|v| {
+                                let mut all = v.clients.values();
+                                all.find(|c| {
+                                    c.id != v.me
+                                        && !self
+                                            .settings
+                                            .friends
+                                            .iter()
+                                            .any(|f| f.identity == c.identity)
+                                        && zogmate_server::names::code_of(&c.identity) == short.1
+                                })
+                                .map(|c| c.id)
+                            });
+                            match here {
+                                Some(id) => pending_action = Some(Action::AddFriend(id)),
+                                None => invite = Some(short),
+                            }
                             keep = false;
                         } else {
                             let wanted = input.trim().to_string();
@@ -4762,8 +4792,8 @@ impl App {
                                     keep = false;
                                 }
                                 None => self.toast(
-                                    tr("Personne avec ce tag n'est connecté au même serveur \
-                                         que toi. Demande-lui son code ami : il fonctionne \
+                                    tr("Ce tag court ne marche que sur le même serveur. \
+                                         Demande-lui son code ami, plus long : il fonctionne \
                                          partout."),
                                     true,
                                 ),
@@ -4908,14 +4938,22 @@ impl App {
             self.chat.after_join = Some((link.tag, link.id));
         }
 
-        if let Some(code) = friend_code {
+        if (friend_code.is_some() || invite.is_some()) && !self.settings.direct_calls {
+            // Ce sont eux qui portent la demande et la réponse.
+            self.toast(
+                tr("Active d'abord les appels directs dans les réglages : la demande passe par là."),
+                true,
+            );
+        } else if let Some(code) = friend_code {
             self.add_friend_by_code(code);
+        } else if let Some((name, code)) = invite {
+            self.invite_by_code(name, code);
         }
         if retry {
             self.connect(ctx);
         }
         if copied_code {
-            self.toast(tr("Code ami copié."), false);
+            self.apply_ctx(ctx, Action::CopyFriendCode);
         }
     }
 
@@ -5145,8 +5183,11 @@ enum Action {
     AnswerAsk(String, bool),
     RemoveFriend(String),
     AskAddFriend,
+    /// Copie mon code ami, à donner à qui veut m'ajouter.
+    CopyFriendCode,
+    /// Ne cherche plus la personne de ce code ami.
+    DropInvite(String),
     ConnectTo(String),
-    Toast(String),
     OpenSettings,
     /// Micro coupé : mes spectateurs ne m'entendent plus non plus.
     MuteStream,

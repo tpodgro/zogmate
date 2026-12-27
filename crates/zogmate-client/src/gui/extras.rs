@@ -558,7 +558,7 @@ impl App {
                             ui.label(bold(tr("Amis"), 16.0));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if Btn::plain(tr("Ajouter")).icon(icons::ADD).small().ui(ui)
-                                    .on_hover_text(tr("Ajouter un ami avec son tag (PSEUDO#TAG)"))
+                                    .on_hover_text(tr("Ajouter un ami avec son code, même sans serveur commun"))
                                     .clicked()
                                 {
                                     actions.push(Action::AskAddFriend);
@@ -586,12 +586,11 @@ impl App {
                                     if icons::button(ui, icons::EDIT, tr("Changer de pseudo")).clicked() {
                                         actions.push(Action::Rename);
                                     }
-                                    if icons::button(ui, icons::COPY, tr("Copier ton tag"))
-                                        .on_hover_text(tr("Copier ton tag « pseudo#TAG » pour le donner à tes amis"))
+                                    if icons::button(ui, icons::COPY, tr("Copier mon code ami"))
+                                        .on_hover_text(tr("Copier ton code ami : qui le reçoit peut t'ajouter de n'importe où"))
                                         .clicked()
                                     {
-                                        ui.ctx().copy_text(format!("{nick}{tag}"));
-                                        actions.push(Action::Toast(tr("Tag copié.").into()));
+                                        actions.push(Action::CopyFriendCode);
                                     }
                                 });
                             });
@@ -633,9 +632,31 @@ impl App {
                 actions.push(Action::AnswerAsk(ask.identity.clone(), yes));
             }
         }
-        if self.settings.friends.is_empty() {
+        // Ajoutés avec leur code, pas encore retrouvés.
+        for invite in &self.settings.invites {
+            let r = person_row(
+                ui,
+                &invite.label(),
+                Face::default(),
+                p.dim,
+                tr("Recherche en cours…"),
+                false,
+                Some(false),
+            )
+            .on_hover_text(tr(
+                "Ta demande partira dès que son application, à jour, sera ouverte. Clic droit \
+                 pour annuler.",
+            ));
+            r.context_menu(|ui| {
+                if icons::line(ui, tr("Annuler la demande")).clicked() {
+                    actions.push(Action::DropInvite(invite.code.clone()));
+                    ui.close();
+                }
+            });
+        }
+        if self.settings.friends.is_empty() && self.settings.invites.is_empty() {
             ui.add_space((ui.available_height() / 2.0 - 90.0).max(12.0));
-            let hint = tr("Clique sur quelqu'un dans un lobby pour l'ajouter.");
+            let hint = tr("Échangez vos codes amis, ou clique sur quelqu'un dans un lobby.");
             super::home::nothing(ui, tr("Pas encore d'amis"), hint);
         }
         // En ligne sur ce serveur, puis les autres.
@@ -715,7 +736,9 @@ impl App {
             }
         }
         for (f, _) in online.iter().filter(|(_, c)| c.is_none()) {
-            let sub = if f.last_server_name.is_empty() {
+            let sub = if f.pending && f.rendezvous.is_empty() {
+                tr("Demande envoyée").to_string()
+            } else if f.last_server_name.is_empty() {
                 format!("#{}", f.tag())
             } else {
                 tf!("vu sur {} · {}", f.last_server_name, fmt_time(f.last_seen))

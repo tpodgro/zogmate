@@ -7,6 +7,7 @@ pub mod games;
 pub mod gateway;
 pub mod host;
 pub mod link;
+pub mod mailbox;
 pub mod names;
 pub mod scenes;
 pub mod state;

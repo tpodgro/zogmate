@@ -47,10 +47,14 @@ pour compter tes Sparks (voir plus bas) et faire ce que tu lui demandes :
   regardes un stream dans Zogmate, c'est le lecteur de Twitch qui s'ouvre :
   Twitch voit alors ton adresse IP et peut déposer ses cookies, comme sur son
   site. Rien n'est chargé tant que tu n'ouvres pas de stream.
-- **Code ami** : il contient ton pseudo, ton identité et la clé qui permet
-  de joindre ton application. Qui le possède peut t'envoyer une demande
-  d'ami et, si tes appels directs sont activés, trouver l'adresse IP de ton
-  application : ne le donne qu'aux personnes que tu veux retrouver.
+- **Code ami** : c'est ton pseudo et le début de ton identité. Tant que les
+  appels directs sont activés, l'application dépose dans la même table de
+  hachage une carte signée : ton identité, ton pseudo et de quoi t'écrire,
+  sans ton adresse IP. Qui a ton code peut la lire et t'envoyer une demande,
+  chiffrée pour toi seul. Envoyer une demande, ou en accepter une, donne à
+  l'autre personne la clé qui permet de trouver l'adresse IP de ton
+  application. Les longs codes `Pseudo@…` des versions d'avant contenaient
+  déjà cette clé et restent valables : ne les publie pas.
 - **Voix du poke** : le message est lu par la synthèse vocale de ton
   système, sur ton ordinateur. Rien n'est envoyé à un service en ligne.
 - **Mes appareils** : un code d'appairage ou la synchronisation déposent
