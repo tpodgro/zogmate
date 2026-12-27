@@ -1,7 +1,12 @@
 //! Thèmes de l'interface : palettes, style egui et polices du système.
 
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, RichText, Stroke};
+use std::cell::Cell;
+use std::sync::Arc;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use zogmate_client::styles;
+use zogmate_proto::games::Kind;
 
 pub struct Theme {
     pub id: &'static str,
@@ -24,6 +29,10 @@ pub struct Theme {
     pub green: Color32,
     pub red: Color32,
     pub gold: Color32,
+    /// Famille de ses titres.
+    pub title: &'static str,
+    /// Le liseré de ses cadres. Seuls les jeux en ont un.
+    pub edge: Option<Color32>,
 }
 
 const fn rgb(v: u32) -> Color32 {
@@ -47,11 +56,17 @@ pub fn danger_soft() -> Color32 {
 
 /// Fond du choix retenu, sans couleur.
 pub fn firm() -> Color32 {
+    if in_game() {
+        return mix(pal().hover, pal().strong, 0.12);
+    }
     rgb(if pal().dark { 0x4a4b54 } else { 0xc6c6cf })
 }
 
 /// Trait d'une commande vide.
 pub fn outline() -> Color32 {
+    if in_game() {
+        return pal().dim;
+    }
     rgb(if pal().dark { 0x8a8c97 } else { 0x6d6f7a })
 }
 
@@ -62,6 +77,9 @@ pub fn page() -> Color32 {
 
 /// Menus et cartes posés par-dessus le reste.
 pub fn floating() -> Color32 {
+    if in_game() {
+        return pal().panel;
+    }
     rgb(if pal().dark { 0x26272c } else { 0xffffff })
 }
 
@@ -107,6 +125,8 @@ pub const THEMES: [Theme; 2] = [
         green: rgb(0x6fe0a0),
         red: rgb(0xffa8b8),
         gold: rgb(0xf2b84b),
+        title: "title",
+        edge: None,
     },
     Theme {
         id: "clair",
@@ -125,6 +145,8 @@ pub const THEMES: [Theme; 2] = [
         green: rgb(0x0f5932),
         red: rgb(0x980f32),
         gold: rgb(0x7a5200),
+        title: "title",
+        edge: None,
     },
 ];
 
@@ -133,9 +155,74 @@ pub const SYSTEM: &str = "systeme";
 
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
 
-/// Palette du thème actif.
+thread_local! {
+    /// Le jeu qui se peint en ce moment, avec ses couleurs à lui.
+    static GAME: Cell<Option<&'static Theme>> = const { Cell::new(None) };
+}
+
+/// Palette du thème actif, ou celle du jeu qui se peint.
 pub fn pal() -> &'static Theme {
-    &THEMES[CURRENT.load(Ordering::Relaxed) % THEMES.len()]
+    let app = &THEMES[CURRENT.load(Ordering::Relaxed) % THEMES.len()];
+    GAME.get().unwrap_or(app)
+}
+
+pub fn in_game() -> bool {
+    GAME.get().is_some()
+}
+
+/// Le thème d'un jeu, d'après son style.
+fn game(kind: Kind) -> &'static Theme {
+    static GAMES: [OnceLock<Theme>; 2] = [const { OnceLock::new() }; 2];
+    GAMES[kind as usize].get_or_init(|| {
+        let style = styles::of(kind);
+        let c = |name: &str| rgb(style.color(name));
+        Theme {
+            id: "jeu",
+            name: "",
+            dark: style.dark,
+            rail: c("rail"),
+            panel: c("panel"),
+            chat: c("chat"),
+            raised: c("raised"),
+            hover: c("hover"),
+            line: c("line"),
+            text: c("text"),
+            strong: c("strong"),
+            dim: c("dim"),
+            accent: c("accent"),
+            green: c("green"),
+            red: c("red"),
+            gold: c("gold"),
+            title: &style.font,
+            edge: Some(c("edge")),
+        }
+    })
+}
+
+/// Tant qu'elle existe, tout se peint dans le style d'un jeu : commandes, bulles et
+/// fenêtres comprises. Le thème de l'application revient ensuite.
+pub struct Dressed {
+    ctx: egui::Context,
+    app: Arc<egui::Style>,
+    before: Option<&'static Theme>,
+}
+
+pub fn dress(ctx: &egui::Context, kind: Kind) -> Dressed {
+    let app = ctx.style();
+    let before = GAME.replace(Some(game(kind)));
+    ctx.set_visuals(visuals(pal()));
+    Dressed {
+        ctx: ctx.clone(),
+        app,
+        before,
+    }
+}
+
+impl Drop for Dressed {
+    fn drop(&mut self) {
+        GAME.set(self.before);
+        self.ctx.set_style(self.app.clone());
+    }
 }
 
 /// Rang du thème à montrer. Un thème d'une ancienne version devient « Sombre ».
@@ -227,7 +314,7 @@ pub fn bold_font(size: f32) -> FontId {
 }
 
 pub fn title_font(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("title".into()))
+    FontId::new(size, FontFamily::Name(pal().title.into()))
 }
 
 /// Titre d'une section de page.
@@ -287,7 +374,28 @@ pub fn bold(text: impl Into<String>, size: f32) -> RichText {
 
 pub fn apply(ctx: &egui::Context, id: &str) {
     CURRENT.store(index_of(ctx, id), Ordering::Relaxed);
-    let p = pal();
+    ctx.set_visuals(visuals(pal()));
+    ctx.style_mut(|s| {
+        s.spacing.item_spacing = egui::vec2(8.0, 6.0);
+        s.spacing.button_padding = egui::vec2(14.0, 8.0);
+        s.spacing.menu_margin = egui::Margin::same(6);
+        s.spacing.window_margin = egui::Margin::same(14);
+        s.spacing.scroll.bar_width = 6.0;
+        s.spacing.scroll.floating = true;
+        s.interaction.selectable_labels = false;
+        for (style, font) in s.text_styles.iter_mut() {
+            font.size = match style {
+                egui::TextStyle::Heading => 20.0,
+                egui::TextStyle::Small => 13.0,
+                egui::TextStyle::Monospace => 13.0,
+                _ => 14.5,
+            };
+        }
+    });
+}
+
+/// Le style egui de cette palette.
+fn visuals(p: &Theme) -> egui::Visuals {
     let mut v = if p.dark {
         egui::Visuals::dark()
     } else {
@@ -337,24 +445,7 @@ pub fn apply(ctx: &egui::Context, id: &str) {
     w.open.weak_bg_fill = p.hover;
     w.open.bg_stroke = Stroke::NONE;
     w.open.corner_radius = radius;
-    ctx.set_visuals(v);
-    ctx.style_mut(|s| {
-        s.spacing.item_spacing = egui::vec2(8.0, 6.0);
-        s.spacing.button_padding = egui::vec2(14.0, 8.0);
-        s.spacing.menu_margin = egui::Margin::same(6);
-        s.spacing.window_margin = egui::Margin::same(14);
-        s.spacing.scroll.bar_width = 6.0;
-        s.spacing.scroll.floating = true;
-        s.interaction.selectable_labels = false;
-        for (style, font) in s.text_styles.iter_mut() {
-            font.size = match style {
-                egui::TextStyle::Heading => 20.0,
-                egui::TextStyle::Small => 13.0,
-                egui::TextStyle::Monospace => 13.0,
-                _ => 14.5,
-            };
-        }
-    });
+    v
 }
 
 /// Rubik, la police de la marque. Celle du système prend le relais pour les
@@ -388,12 +479,23 @@ pub fn install_fonts(ctx: &egui::Context) {
     add("rubik", egui::FontData::from_static(regular));
     add("rubik-medium", egui::FontData::from_static(medium));
     add("rubik-bold", egui::FontData::from_static(heavy));
+    // Les titres de chaque jeu (`assets/jeux/styles.json`).
+    let draw = include_bytes!("../../../../assets/polices/Atelier.ttf");
+    let poker = include_bytes!("../../../../assets/polices/Salle.ttf");
+    add("atelier", egui::FontData::from_static(draw));
+    add("salle", egui::FontData::from_static(poker));
     for (family, first) in [
         (FontFamily::Proportional, "rubik"),
         (FontFamily::Name("bold".into()), "rubik-medium"),
         (FontFamily::Name("title".into()), "rubik-bold"),
+        (FontFamily::Name("atelier".into()), "atelier"),
+        (FontFamily::Name("salle".into()), "salle"),
     ] {
         let mut list = vec![first.to_string()];
+        if matches!(first, "atelier" | "salle") {
+            // Un pseudo peut porter une lettre que ces polices n'ont pas.
+            list.push("rubik-bold".into());
+        }
         list.extend(after.iter().cloned());
         fonts.families.insert(family, list);
     }
@@ -440,6 +542,25 @@ pub fn token(t: zogmate_proto::syntax::Token) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Un jeu garde son style le temps de se peindre, puis rend le sien à l'application.
+    #[test]
+    fn a_game_gives_the_theme_back() {
+        let ctx = egui::Context::default();
+        apply(&ctx, "zogmate");
+        {
+            let _style = dress(&ctx, Kind::Draw);
+            assert!(!pal().dark && pal().title == "atelier");
+            assert_eq!(ctx.style().visuals.panel_fill, pal().chat);
+            {
+                let _card = dress(&ctx, Kind::Poker);
+                assert!(pal().dark && pal().title == "salle");
+            }
+            assert_eq!(pal().title, "atelier");
+        }
+        assert_eq!(pal().id, "zogmate");
+        assert_eq!(ctx.style().visuals.panel_fill, pal().chat);
+    }
 
     /// Encre sur les fonds colorés, texte courant et texte discret :
     /// tout se lit, dans chaque thème.

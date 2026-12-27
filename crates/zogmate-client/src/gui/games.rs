@@ -6,17 +6,19 @@ use super::form::{self, Btn};
 use super::i18n::tr;
 use super::theme::{self, pal};
 use super::{
-    App, ServerView, blaze, cheers, emoji, icons, lobby, look, motion, poker, sketch, sparks,
+    App, ServerView, blaze, cash, cheers, cues, emoji, hands, icons, lobby, look, motion, poker,
+    profile, sketch, sparks,
 };
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, pos2, vec2};
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
-use zogmate_client::sounds::Sound;
+use zogmate_client::sounds::{Notice, Sound};
+use zogmate_client::styles;
 use zogmate_proto::games::{
-    Act, Brief, DrawPhase, DrawSetup, Kind, MAX_STAKE, MAX_WORDS, Move, PokerSetup, Said, Seat,
-    Setup, Stage, Status, Table,
+    Act, Brief, DrawPhase, DrawSetup, Felt, House, Kind, MAX_STAKE, MAX_WORDS, Move, PokerSetup,
+    Rebuy, Said, Seat, Setup, Stage, Status, Table,
 };
 use zogmate_proto::{ClientMsg, ServerMsg};
 use zogmate_registre::pots::Fate;
@@ -39,6 +41,8 @@ pub enum Line {
 const LINES: usize = 200;
 /// Des nouvelles au registre, tant qu'une mise est en jeu.
 const BEAT: Duration = Duration::from_secs(60);
+/// Une recave sans réponse se redemande, sans se payer deux fois.
+const RETRY: Duration = Duration::from_secs(8);
 /// Le gagnant insiste jusqu'à ce que le pot soit réglé.
 const CLAIM: Duration = Duration::from_secs(20);
 
@@ -56,7 +60,7 @@ struct Wager {
 
 #[derive(Default)]
 pub struct Play {
-    table: Option<Box<Table>>,
+    pub(super) table: Option<Box<Table>>,
     /// Quand cette vue de la table est arrivée.
     at: Option<Instant>,
     /// La partie occupe le centre.
@@ -74,6 +78,22 @@ pub struct Play {
     /// Mots ajoutés, pendant qu'ils s'écrivent.
     words: Option<String>,
     wager: Option<Wager>,
+    /// Le reste de la table de poker : recaves, cashgame.
+    pub(super) felt: Felt,
+    /// Mes Sparks en cashgame, et la dernière table qui me les a rendus.
+    pub(super) cash: Option<cash::Session>,
+    pub(super) cashed: Option<String>,
+    /// Jetons que je m'apprête à prendre.
+    pub(super) cave: Option<u32>,
+    /// Fenêtres ouvertes par-dessus la table : jetons, règles, historique.
+    pub(super) caving: bool,
+    pub(super) rules: bool,
+    pub(super) history: bool,
+    /// La dernière seconde qu'on a entendue passer.
+    ticked: u32,
+    pub(super) log: hands::Log,
+    /// Le serveur connaît les recaves et le cashgame (protocole 34).
+    pub(super) recent: bool,
     /// La dernière partie dont ma mise est réglée.
     settled: Option<String>,
     /// La partie et la mise pour lesquelles mon solde a été redemandé.
@@ -110,11 +130,19 @@ impl Play {
 
     /// La connexion s'arrête : la table disparaît, ma mise reste suivie.
     pub fn leave(&mut self) {
-        let wager = self.wager.take();
+        let (wager, cash) = (self.wager.take(), self.cash.take());
         *self = Self {
             wager,
+            cash,
             ..Self::default()
         };
+    }
+
+    /// Mises déposées pour ce tournoi, recaves comprises.
+    pub fn entries(&self, t: &Table) -> u32 {
+        let of = |i: usize| self.felt.entries.get(i).map_or(1, |n| u32::from(*n).max(1));
+        let paid = t.seats.iter().enumerate().filter(|(_, s)| s.paid);
+        paid.map(|(i, _)| of(i)).sum()
     }
 
     fn note(&mut self, line: Line) {
@@ -221,7 +249,7 @@ fn pitch(kind: Kind) -> &'static str {
             tr("Chacun dessine un mot à son tour. Les autres le devinent, le plus vite possible.")
         }
         Kind::Poker => {
-            tr("Texas hold'em, jusqu'au dernier joueur. Gratuit, ou en misant des Sparks.")
+            tr("Texas hold'em, en tournoi ou en cashgame. Gratuit, ou en misant des Sparks.")
         }
     }
 }
@@ -306,6 +334,25 @@ impl App {
         self.play.shown && self.play.table.is_some()
     }
 
+    /// Je joue avec quelqu'un, la partie est en cours.
+    pub(super) fn gaming(&self) -> bool {
+        self.play.table.as_deref().is_some_and(|t| {
+            t.me.is_some()
+                && t.seats.len() > 1
+                && !matches!(t.stage, Stage::Waiting | Stage::Over(_))
+        })
+    }
+
+    /// La partie est finie, et je suis premier.
+    pub(super) fn game_won(&self) -> bool {
+        self.play.table.as_deref().is_some_and(|t| match &t.stage {
+            Stage::Over(order) => {
+                order.len() > 1 && t.me.is_some() && order.first().copied() == t.me
+            }
+            _ => false,
+        })
+    }
+
     /// Ce que le serveur dit des jeux.
     pub(super) fn hear_game(&mut self, msg: ServerMsg) {
         match msg {
@@ -314,7 +361,14 @@ impl App {
                     v.briefs = Some(list);
                 }
             }
-            ServerMsg::Table(table) => self.see_table(table),
+            ServerMsg::Table(table) => {
+                self.play.recent = false;
+                self.see_table(table, Felt::default());
+            }
+            ServerMsg::Poker(table, felt) => {
+                self.play.recent = true;
+                self.see_table(Some(table), *felt);
+            }
             ServerMsg::Inked { fresh, strokes } => {
                 if fresh {
                     self.play.sheet.clear();
@@ -340,10 +394,15 @@ impl App {
                         }
                     }
                     Said::Found { seat } => {
-                        self.controls.play(Sound::GameFound);
+                        let me = self.play.table.as_ref().and_then(|t| t.me);
+                        let mine = me == Some(seat);
+                        self.news(Sound::GameFound, if mine { "trouve_moi" } else { "trouve" });
                         Line::Found(who(seat).map_or(String::new(), |s| s.name))
                     }
-                    Said::Near { text } => Line::Near(text),
+                    Said::Near { text } => {
+                        self.effects(&["presque"]);
+                        Line::Near(text)
+                    }
                 };
                 self.play.note(line);
             }
@@ -358,13 +417,52 @@ impl App {
         }
     }
 
-    fn see_table(&mut self, table: Option<Box<Table>>) {
+    /// Voit-on la partie en ce moment ? On n'entend ses bruitages que devant elle.
+    fn at_table(&self) -> bool {
+        self.game_shown() && self.lobby_open()
+    }
+
+    /// Des bruitages du jeu en cours, l'un après l'autre.
+    pub(super) fn effects(&self, names: &[&'static str]) {
+        if let Some(t) = self.play.table.as_ref().filter(|_| self.at_table()) {
+            self.controls.play_effects(t.setup.kind(), names);
+        }
+    }
+
+    /// Le bruitage du jeu remplace-t-il cette notification ? Une voix qui l'annonce
+    /// passe devant lui, et une notification coupée le reste.
+    fn effect_for(&self, sound: Sound) -> bool {
+        self.at_table()
+            && self.controls.effects_heard()
+            && self.controls.sfx_way(sound) == Notice::Sound
+    }
+
+    fn news(&self, sound: Sound, effect: &'static str) {
+        if self.effect_for(sound) {
+            self.effects(&[effect]);
+        } else {
+            self.call(sound);
+        }
+    }
+
+    /// Une notification de la partie. Qui a coupé le jeu et l'a sous les yeux n'en
+    /// entend plus rien ; dans une autre fenêtre, elle le prévient encore.
+    fn call(&self, sound: Sound) {
+        if !(self.controls.effects_muted() && self.focused && self.at_table()) {
+            self.controls.play(sound);
+        }
+    }
+
+    fn see_table(&mut self, table: Option<Box<Table>>, felt: Felt) {
+        let then = std::mem::replace(&mut self.play.felt, felt);
         let play = &mut self.play;
         let before = play.table.take();
         play.at = Some(Instant::now());
         let Some(table) = table else {
             play.shown = false;
             play.words = None;
+            (play.rules, play.caving) = (false, false);
+            self.controls.forget_effects();
             return;
         };
         let seated = table.me.is_some();
@@ -373,6 +471,9 @@ impl App {
             play.said.clear();
             play.sheet.clear();
             play.turn = None;
+            play.log = Default::default();
+            play.cave = None;
+            (play.rules, play.caving) = (false, false);
         }
         if before.is_none() {
             play.shown = seated;
@@ -385,6 +486,8 @@ impl App {
         if seated && (!was_me || was_waiting && table.stage != Stage::Waiting) {
             play.shown = true;
         }
+        // Ce qui m'appelle : une notification, ou le bruitage du jeu à sa place.
+        let mut call = None;
         match (&table.stage, before.as_ref().map(|b| &b.stage)) {
             (Stage::Draw(now), then) => {
                 let phase = match then {
@@ -396,7 +499,7 @@ impl App {
                         DrawPhase::Choosing => {
                             play.sheet.clear();
                             if table.me == Some(now.artist) {
-                                self.controls.play(Sound::GameDraw);
+                                call = Some(Sound::GameDraw);
                             }
                         }
                         DrawPhase::Reveal => play.note(Line::Word(now.word.clone())),
@@ -405,20 +508,38 @@ impl App {
                 }
             }
             (Stage::Poker(now), then) => {
+                let was = match then {
+                    Some(Stage::Poker(p)) => Some(p),
+                    _ => None,
+                };
+                let name = |i: usize| table.seats.get(i).map_or(String::new(), |s| s.name.clone());
+                let me = table.me.map(usize::from);
+                play.log.see(was, now, me, name);
                 let turn = match then {
                     Some(Stage::Poker(p)) => p.turn,
                     _ => None,
                 };
                 if now.turn.is_some() && now.turn == table.me && turn != now.turn {
-                    self.controls.play(Sound::GameTurn);
+                    call = Some(Sound::GameTurn);
                 }
             }
             (Stage::Over(_), Some(Stage::Draw(_) | Stage::Poker(_))) => {
-                self.controls.play(Sound::GameOver);
+                call = Some(Sound::GameOver);
             }
             _ => {}
         }
+        let same = before.as_ref().filter(|b| b.id == table.id);
+        let mut cues = same.map_or(vec![], |b| {
+            cues::heard((b, &then), (&table, &self.play.felt))
+        });
         self.play.table = Some(table);
+        if let Some(sound) = call
+            && !(self.effect_for(sound) && !cues.is_empty())
+        {
+            self.call(sound);
+            cues.retain(|c| !matches!(*c, "a_toi" | "victoire" | "fin"));
+        }
+        self.effects(&cues);
     }
 
     /// La partie du canal, annoncée au-dessus du reste quand on ne la voit pas.
@@ -486,6 +607,17 @@ impl App {
         let Some(table) = self.play.table.take() else {
             return;
         };
+        let secs = self.play.remaining().div_ceil(1000);
+        if secs != self.play.ticked {
+            self.play.ticked = secs;
+            if (1..=cues::LAST).contains(&secs) && cues::hurries(&table) {
+                self.controls.play_effects(table.setup.kind(), &["tic"]);
+            }
+        }
+        // Le jeu apporte ses couleurs et ses titres, jusque dans ses fenêtres.
+        let _style = theme::dress(ui.ctx(), table.setup.kind());
+        *ui.visuals_mut() = ui.ctx().style().visuals.clone();
+        ground(ui, table.setup.kind(), &table.stage);
         let mine = table.channel;
         let boss = self.view.as_ref().is_some_and(|v| v.manages(mine));
         self.play.manages = boss.then_some(mine);
@@ -520,14 +652,20 @@ impl App {
                 ..(*table).clone()
             }));
             self.ui_strip(ui, &table, v);
-            let stage = ui.available_rect_before_wrap();
+            let room = ui.available_rect_before_wrap();
             match &table.stage {
                 Stage::Waiting => self.ui_waiting(ui, &table, &seats),
                 Stage::Draw(d) => self.ui_sketch(ui, d, &seats),
-                Stage::Poker(p) => self.ui_poker(ui, p, &seats),
+                Stage::Poker(p) => self.ui_poker(ui, p, &seats, &table),
                 Stage::Over(order) => self.ui_over(ui, &table, order, &seats),
             }
-            self.play.cheers.show(ui, stage, &seats);
+            self.play.cheers.show(ui, room, &seats);
+            if kind_of_poker(&table) {
+                self.ui_poker_windows(ui.ctx(), &table);
+            }
+            if matches!(table.stage, Stage::Poker(_)) {
+                self.ui_hands(ui.ctx(), room);
+            }
             if speaking || self.play.remaining() > 0 {
                 lobby::animate(ui.ctx(), Duration::from_millis(33));
             }
@@ -544,19 +682,23 @@ impl App {
             ui.allocate_exact_size(vec2(ui.available_width(), 58.0), egui::Sense::hover());
         let y = rect.center().y;
         let painter = ui.painter().clone();
+        let style = styles::of(kind);
+        painter.rect_filled(rect, 0.0, look::rgb(style.color("strip")));
+        let edge = Stroke::new(2.0_f32, p.edge.unwrap_or(p.line));
+        painter.hline(rect.x_range(), rect.bottom() - 1.0, edge);
         icons::paint(
             &painter,
             icon(kind),
             pos2(rect.left() + 28.0, y),
             24.0,
-            theme::ORANGE,
+            p.accent,
         );
         let host = self.my_identity == t.host;
         let mine = self.view_manages(t.channel);
         let left = egui::Align2::LEFT_CENTER;
-        let mut tools = 1.0;
+        let mut tools = 2.0;
         let bar = rect
-            .with_min_x(rect.right() - 202.0)
+            .with_min_x(rect.right() - 340.0)
             .shrink2(vec2(12.0, 8.0));
         let line = egui::Layout::right_to_left(egui::Align::Center);
         let mut row = ui.new_child(egui::UiBuilder::new().max_rect(bar).layout(line));
@@ -565,6 +707,15 @@ impl App {
         if icons::button_with(&mut row, icons::MINIMIZE, tip, 40.0, None, false).clicked() {
             self.play.shown = false;
         }
+        let glyph = if self.controls.effects_muted() {
+            icons::VOLUME_OFF
+        } else {
+            icons::VOLUME
+        };
+        let r = icons::button_with(&mut row, glyph, tr("Son du jeu"), 40.0, None, false);
+        egui::Popup::menu(&r)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| self.ui_loudness(ui));
         if host || mine {
             tools += 1.0;
             let r = icons::button_with(
@@ -593,7 +744,9 @@ impl App {
                 }
             } else {
                 let lost = matches!(&t.stage, Stage::Poker(_)) && t.setup.stake() > 0;
-                let ask = if lost {
+                let ask = if self.play.felt.house.is_cash() {
+                    tr("Quitter la table ? Tu repars avec tes jetons, ce coup-ci est abandonné.")
+                } else if lost {
                     tr("Quitter la partie ? Ta mise sera perdue.")
                 } else {
                     tr("Quitter la partie ?")
@@ -607,6 +760,18 @@ impl App {
                 self.send(ClientMsg::Cheer(emoji.into()));
             }
         }
+        if kind == Kind::Poker {
+            tools += 2.0;
+            let tip = tr("Historique des mains");
+            let on = self.play.history;
+            if icons::button_with(&mut row, icons::RECENT, tip, 40.0, None, on).clicked() {
+                self.play.history = !on;
+            }
+            let tip = tr("Règles de la partie");
+            if icons::button_with(&mut row, icons::INFO, tip, 40.0, None, false).clicked() {
+                self.play.rules = true;
+            }
+        }
         let right = rect.right() - 20.0 - tools * 42.0;
         let mut end = right;
         if t.total > 0 && !matches!(t.stage, Stage::Poker(_)) {
@@ -616,7 +781,7 @@ impl App {
             let at = pos2(right - 22.0, y);
             painter.circle_stroke(at, 17.0, Stroke::new(4.0_f32, p.raised));
             let hurry = secs <= 10;
-            let ink = if hurry { theme::DANGER } else { theme::ORANGE };
+            let ink = if hurry { p.red } else { p.accent };
             arc(&painter, at, 17.0, k, Stroke::new(4.0_f32, ink));
             let beat = motion::changed(ui.ctx(), ui.id().with("seconde"), secs, 0.3);
             let grown = if hurry { motion::pop(beat, 0.18) } else { 1.0 };
@@ -632,6 +797,9 @@ impl App {
             Stage::Draw(d) => {
                 let Setup::Draw(s) = &t.setup else { return };
                 tf!("Manche {} sur {}", d.round, s.rounds)
+            }
+            Stage::Poker(v) if self.play.felt.house.is_cash() => {
+                tf!("Cashgame, blindes {} / {}", v.blinds.0, v.blinds.1)
             }
             Stage::Poker(v) => poker::blinds(v, v.raise_in.saturating_sub(self.play.age())),
         };
@@ -670,6 +838,45 @@ impl App {
         self.play.manages == Some(channel)
     }
 
+    /// Le son du jeu : l'icône le coupe ou le remet, le curseur règle son volume.
+    fn ui_loudness(&mut self, ui: &mut egui::Ui) {
+        let p = pal();
+        let mut volume = self.settings.game_loudness();
+        ui.horizontal(|ui| {
+            let (glyph, tip, ink) = if volume > 0.0 {
+                (icons::VOLUME, tr("Couper le son du jeu"), p.text)
+            } else {
+                (icons::VOLUME_OFF, tr("Remettre le son du jeu"), p.red)
+            };
+            let toggled = icons::button_with(ui, glyph, tip, 36.0, Some(ink), false).clicked();
+            if toggled {
+                self.settings.toggle_game_sounds();
+                volume = self.settings.game_loudness();
+            }
+            ui.spacing_mut().slider_width = 150.0;
+            ui.visuals_mut().widgets.inactive.bg_fill = theme::mix(p.hover, p.strong, 0.12);
+            let r = ui
+                .add(profile::percent(&mut volume, 1.0).show_value(false))
+                .on_hover_text(tr("Volume du jeu, pour toi seulement"));
+            let shown = egui::RichText::new(format!("{:.0} %", volume * 100.0));
+            ui.add_sized(
+                [44.0, 20.0],
+                egui::Label::new(shown.color(p.dim).size(13.0)),
+            );
+            if r.changed() {
+                self.settings.set_game_loudness(volume);
+            }
+            if toggled || r.changed() {
+                self.controls.set_effects(volume);
+            }
+            // Réglé : on enregistre, et on fait entendre ce que ça donne.
+            if toggled || r.drag_stopped() || r.changed() && !r.dragged() {
+                self.settings.save();
+                self.effects(&["rejoint"]);
+            }
+        });
+    }
+
     /// Un second clic, sur une petite bulle, pour ce qui ne se rattrape pas.
     fn confirm(&self, r: &egui::Response, question: &str, act: Act) {
         egui::Popup::menu(r).show(|ui| {
@@ -698,6 +905,16 @@ impl App {
     fn ui_waiting(&mut self, ui: &mut egui::Ui, t: &Table, seats: &Seats) {
         let host = self.my_identity == t.host;
         let kind = t.setup.kind();
+        // Le motif du jeu s'arrête aux bords de la colonne : rien ne gêne la lecture.
+        let room = ui.available_rect_before_wrap();
+        let wide = (room.width() - 24.0).min(668.0);
+        let column = Rect::from_center_size(room.center(), vec2(wide, room.height()));
+        let p = pal();
+        ui.painter().rect_filled(column, 0.0, p.chat);
+        let edge = Stroke::new(1.5_f32, p.edge.unwrap_or(p.line));
+        for x in [column.left(), column.right()] {
+            ui.painter().vline(x, column.y_range(), edge);
+        }
         form::sheet(ui, "salle-attente", 620.0, |ui| {
             ui.spacing_mut().item_spacing.y = 10.0;
             let (rect, _) =
@@ -712,7 +929,7 @@ impl App {
                     Setup::Poker(s) => self.ui_poker_setup(ui, s.clone(), t),
                 }
             } else {
-                ui_summary(ui, t);
+                ui_summary(ui, t, self.play.felt.house);
             }
             ui.add_space(16.0);
         });
@@ -720,7 +937,8 @@ impl App {
 
     /// Les places : une flamme par joueur, puis les places libres.
     fn ui_chairs(&self, ui: &mut egui::Ui, t: &Table, seats: &Seats, host: bool) {
-        let staked = t.setup.stake() > 0;
+        let cash = self.play.felt.house.is_cash();
+        let staked = t.setup.stake() > 0 || cash;
         let title = tf!("Joueurs ({} sur {})", t.seats.len(), t.setup.seats());
         ui.add_space(4.0);
         ui.label(theme::title(title));
@@ -737,7 +955,7 @@ impl App {
                 let (rect, r) = ui.allocate_exact_size(size, egui::Sense::hover());
                 let Some(seat) = t.seats.get(i) else {
                     // La prochaine place s'allume pour qui la prendra.
-                    let line = Stroke::new(1.5_f32, p.raised);
+                    let line = Stroke::new(1.5_f32, p.dim);
                     let inside = egui::StrokeKind::Inside;
                     ui.painter().rect_stroke(rect, 16.0, line, inside);
                     icons::paint(ui.painter(), icons::ADD, rect.center(), 24.0, p.dim);
@@ -756,7 +974,7 @@ impl App {
                 let id = ui.id().with(("place", &seat.identity));
                 let born = motion::appears(ui.ctx(), id, motion::AMPLE);
                 let k = born.map_or(1.0, motion::bounce);
-                ui.painter().rect_filled(rect, 16.0, p.panel);
+                form::card(ui.painter(), rect, 16.0, p.panel);
                 let at = rect.center_top() + vec2(0.0, 42.0);
                 seats.flame(ui, i, at, 26.0 * k.max(0.05));
                 seats.spot(ui.painter(), i, at, 26.0, false);
@@ -771,10 +989,14 @@ impl App {
                     icons::paint(ui.painter(), icons::STAR, at, 16.0, p.gold);
                 }
                 if staked {
-                    let (text, ink) = if seat.paid {
-                        (tr("Mise déposée"), p.green)
-                    } else {
-                        (tr("Sans mise"), p.dim)
+                    let (text, ink) = match (cash, seat.paid) {
+                        (true, true) => {
+                            let n = self.play.stack(t, i);
+                            (tf!("{} jetons", poker::amount(n)), p.green)
+                        }
+                        (true, false) => (tr("Sans jetons").to_string(), p.dim),
+                        (false, true) => (tr("Mise déposée").to_string(), p.green),
+                        (false, false) => (tr("Sans mise").to_string(), p.dim),
                     };
                     let at = pos2(rect.center().x, rect.top() + 106.0);
                     let font = FontId::proportional(12.5);
@@ -815,6 +1037,15 @@ impl App {
             }
             return;
         }
+        let cash = self.play.felt.house.is_cash();
+        if cash && paid {
+            // Assis avec des jetons : la suite passe devant.
+            if Btn::plain(tr("Ajouter des jetons")).show(ui) {
+                self.play.caving = true;
+            }
+        } else if cash {
+            self.ui_cave(ui, t);
+        }
         let missing = t.seats.iter().filter(|s| s.here && !s.paid).count();
         if stake > 0 && !paid {
             let coin = self.coin();
@@ -850,6 +1081,16 @@ impl App {
         if !host {
             let name = t.seats.iter().find(|s| s.identity == t.host);
             let name = name.map_or(String::new(), |s| s.name.clone());
+            if cash {
+                form::note(
+                    ui,
+                    &tf!(
+                        "{} lancera la table dès que deux joueurs auront des jetons. On peut aussi arriver plus tard.",
+                        name
+                    ),
+                );
+                return;
+            }
             form::note(
                 ui,
                 &tf!("{} lancera la partie quand tout le monde sera prêt.", name),
@@ -857,7 +1098,8 @@ impl App {
             return;
         }
         let here = t.seats.iter().filter(|s| s.here).count();
-        let ready = here >= 2 && (stake == 0 || missing == 0);
+        let funded = t.seats.iter().filter(|s| s.here && s.paid).count();
+        let ready = here >= 2 && (stake == 0 || missing == 0) && (!cash || funded >= 2);
         if Btn::main(tr("Commencer"))
             .big()
             .wide()
@@ -873,6 +1115,8 @@ impl App {
                     "Il faut être au moins deux. Tout le canal voit ta partie et peut la rejoindre.",
                 ),
             );
+        } else if cash && funded < 2 {
+            form::note(ui, tr("On commence dès que deux joueurs ont des jetons."));
         } else if stake > 0 && missing > 0 {
             form::note(ui, tr("On commence quand chacun a déposé sa mise."));
         }
@@ -930,8 +1174,42 @@ impl App {
     fn ui_poker_setup(&mut self, ui: &mut egui::Ui, s: PokerSetup, t: &Table) {
         let mut new = s.clone();
         let locked = t.seats.iter().any(|s| s.paid);
+        let before = self.play.felt.house;
+        let mut house = before;
+        // Un serveur d'avant le cashgame ne connaît ni lui, ni les recaves.
+        let recent = self.play.recent;
         form::group(ui, tr("Réglages"), |ui| {
-            if sparks::live() {
+            if recent && sparks::live() {
+                ui.add_enabled_ui(!locked, |ui| {
+                    let modes = [(false, tr("Tournoi")), (true, tr("Cashgame"))];
+                    let modes = modes.map(|(on, l)| (on, l.to_string()));
+                    let mut cash = house.is_cash();
+                    let hint = if cash {
+                        tr("Chacun apporte ses Sparks et repart quand il veut avec ses jetons.")
+                    } else {
+                        tr("Mêmes jetons pour tous, le dernier en jeu emporte tout.")
+                    };
+                    pills(ui, tr("Mode"), hint, &mut cash, &modes);
+                    if cash != house.is_cash() {
+                        house = House {
+                            cash: u32::from(cash),
+                            ..House::default()
+                        };
+                    }
+                    if cash {
+                        let blinds = [1u32, 2, 5, 10, 25];
+                        let blinds = blinds.map(|n| (n, format!("{n} / {}", n * 2)));
+                        let (least, most) = house.caves();
+                        let hint = tf!(
+                            "On s'assoit avec {} à {} Sparks",
+                            poker::amount(least),
+                            poker::amount(most)
+                        );
+                        pills(ui, tr("Blindes"), &hint, &mut house.cash, &blinds);
+                    }
+                });
+            }
+            if sparks::live() && !house.is_cash() {
                 let free = |n: u32| {
                     if n == 0 {
                         tr("Gratuit").to_string()
@@ -961,11 +1239,32 @@ impl App {
             }
             let times = [15u8, 30, 60].map(|n| (n, format!("{n} s")));
             pills(ui, tr("Temps pour jouer"), "", &mut new.seconds, &times);
+            if house.is_cash() {
+                return;
+            }
             let paces = [(2u8, tr("Courte")), (4, tr("Normale")), (8, tr("Longue"))];
             let paces = paces.map(|(n, l)| (n, l.to_string()));
             let hint = tf!("Les blindes montent toutes les {} minutes", new.level);
             pills(ui, tr("Partie"), &hint, &mut new.level, &paces);
+            if recent {
+                let until = |n: u8| (n, tf!("{} niveaux", n));
+                let rebuys = [(0u8, tr("Non").to_string()), until(2), until(4), until(6)];
+                let hint = match house.rebuy {
+                    0 => tr("Éliminé, on ne revient pas.").to_string(),
+                    n => tf!(
+                        "Éliminé, on peut remettre sa mise pendant les {} premières minutes environ",
+                        u32::from(n) * u32::from(new.level)
+                    ),
+                };
+                ui.add_enabled_ui(!locked, |ui| {
+                    pills(ui, tr("Recave"), &hint, &mut house.rebuy, &rebuys);
+                });
+            }
         });
+        if house != before {
+            self.act(Act::House(house));
+            return;
+        }
         if new != s {
             self.act(Act::Setup(Setup::Poker(new)));
         }
@@ -1038,8 +1337,7 @@ impl App {
 
     /// Ce que devient le pot, sous le nom du gagnant.
     fn pot_text(&self, t: &Table, won: bool) -> Option<String> {
-        let paid = t.seats.iter().filter(|s| s.paid).count() as u32;
-        let pot = t.setup.stake() * paid;
+        let pot = t.setup.stake().saturating_mul(self.play.entries(t));
         if pot == 0 {
             return None;
         }
@@ -1080,7 +1378,10 @@ impl App {
                 won: false,
             });
         }
+        self.cash_tick();
         let away = self.view.is_none();
+        let table = self.play.table.as_deref();
+        let felt = &self.play.felt;
         let Some(w) = &mut self.play.wager else {
             return;
         };
@@ -1103,7 +1404,17 @@ impl App {
                     ),
                     Stage::Poker(p) => {
                         w.started = true;
+                        let coming = felt.coming.get(me).is_some_and(|n| *n > 0);
                         match p.hands.get(me).map(|h| h.status) {
+                            // Je me recave : la table m'attend.
+                            Some(Status::Out) if felt.rebuy == Rebuy::Asked => {
+                                let entry = felt.entries.get(me).map_or(1, |n| *n) + 1;
+                                (Action::Rebuy { table: id, entry }, RETRY)
+                            }
+                            // Tant que je peux revenir, je n'ai pas perdu.
+                            Some(Status::Out) if felt.rebuy == Rebuy::Open || coming => {
+                                (Action::Playing { table: id, players }, BEAT)
+                            }
                             Some(Status::Out) => (Action::Concede { table: id }, BEAT),
                             _ => (Action::Playing { table: id, players }, BEAT),
                         }
@@ -1133,14 +1444,21 @@ impl App {
         stake: Option<&zogmate_registre::pots::Stake>,
         ticket: Option<&zogmate_registre::signed::Receipt>,
     ) {
-        if let (Action::Stake { table, .. }, Some(ticket)) = (action, ticket) {
-            self.play.wager = Some(Wager {
-                table: table.clone(),
-                pot: 0,
-                said: None,
-                started: false,
-                won: false,
-            });
+        self.cash_answer(action, stake);
+        if let (
+            Action::Stake { table, .. } | Action::Rebuy { table, .. } | Action::Bring { table, .. },
+            Some(ticket),
+        ) = (action, ticket)
+        {
+            if matches!(action, Action::Stake { .. }) {
+                self.play.wager = Some(Wager {
+                    table: table.clone(),
+                    pot: 0,
+                    said: None,
+                    started: false,
+                    won: false,
+                });
+            }
             if self.play.table.as_ref().is_some_and(|t| t.id == *table) {
                 self.act(Act::Ticket {
                     body: ticket.body.clone(),
@@ -1152,6 +1470,7 @@ impl App {
             Action::Stake { table, .. }
             | Action::Unstake { table }
             | Action::Playing { table, .. }
+            | Action::Rebuy { table, .. }
             | Action::Concede { table }
             | Action::Claim { table } => table,
             _ => return,
@@ -1166,7 +1485,7 @@ impl App {
         };
         w.pot = stake.pot;
         match stake.fate {
-            Fate::Open | Fate::Playing => {}
+            Fate::Open | Fate::Playing | Fate::Cashed => {}
             Fate::Won => {
                 let pot = w.pot;
                 self.play.settle();
@@ -1188,14 +1507,42 @@ impl App {
     }
 }
 
+/// Le fond du jeu et son motif, sous une salle d'attente ou une feuille. La table de
+/// poker et le podium ont leur décor.
+fn ground(ui: &egui::Ui, kind: Kind, stage: &Stage) {
+    let rect = ui.available_rect_before_wrap();
+    ui.painter().rect_filled(rect, 0.0, pal().chat);
+    if !matches!(stage, Stage::Waiting | Stage::Draw(_)) {
+        return;
+    }
+    let motif = &styles::of(kind).pattern;
+    let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let line = Stroke::new(motif.width, look::rgb(motif.color()));
+    let [w, h] = motif.step;
+    for row in 0..(rect.height() / h).ceil() as usize {
+        for col in 0..(rect.width() / w).ceil() as usize {
+            let corner = rect.min + vec2(col as f32 * w, row as f32 * h);
+            for shape in &motif.shapes {
+                let points = shape.iter().map(|[x, y]| corner + vec2(*x, *y));
+                p.add(egui::Shape::line(points.collect(), line));
+            }
+        }
+    }
+}
+
+fn kind_of_poker(t: &Table) -> bool {
+    t.setup.kind() == Kind::Poker
+}
+
 /// Un jeu à choisir : son dessin, son nom, ce qu'on y fait.
 fn choice_card(ui: &mut egui::Ui, kind: Kind, width: f32) -> bool {
+    let _style = theme::dress(ui.ctx(), kind);
     let p = pal();
     let (rect, r) = ui.allocate_exact_size(vec2(width, 262.0), egui::Sense::click());
     r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name(kind)));
     let painted = motion::painted(ui);
-    let fill = if r.has_focus() { p.hover } else { p.raised };
-    blaze::body(ui, &r, (rect, 22.0), (fill, p.hover));
+    let fill = if r.has_focus() { p.raised } else { p.panel };
+    blaze::body(ui, &r, (rect, 22.0), (fill, p.raised));
     let top = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(width - 16.0, 140.0));
     art(ui.painter(), top, kind);
     let at = pos2(rect.left() + 18.0, top.bottom() + 24.0);
@@ -1236,7 +1583,7 @@ fn pills<T: PartialEq + Clone>(
 }
 
 /// Les réglages, pour qui ne les choisit pas.
-fn ui_summary(ui: &mut egui::Ui, t: &Table) {
+fn ui_summary(ui: &mut egui::Ui, t: &Table, house: House) {
     let mut tags = vec![];
     match &t.setup {
         Setup::Draw(d) => {
@@ -1254,7 +1601,16 @@ fn ui_summary(ui: &mut egui::Ui, t: &Table) {
                 tags.push(tf!("{} mots ajoutés", t.custom));
             }
         }
+        Setup::Poker(s) if house.is_cash() => {
+            let (small, big) = house.blinds();
+            tags.push(tr("Cashgame").to_string());
+            tags.push(tf!("Blindes {} / {}", small, big));
+            tags.push(tf!("{} s pour jouer", s.seconds));
+        }
         Setup::Poker(s) => {
+            if house.rebuy > 0 {
+                tags.push(tf!("Recave jusqu'au niveau {}", house.rebuy));
+            }
             tags.push(match s.stake {
                 0 => tr("Gratuit").to_string(),
                 n => tf!("Mise : {} Sparks", n),

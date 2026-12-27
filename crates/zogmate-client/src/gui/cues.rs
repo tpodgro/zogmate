@@ -1,0 +1,318 @@
+//! Les bruitages d'un jeu : ce qui vient de se passer à la table, en comparant ce
+//! qu'on voyait et ce qu'on voit. `web/styles.js` fait la même chose, avec les mêmes
+//! noms, ceux de `assets/jeux/styles.json`.
+
+use zogmate_proto::games::{
+    Card, DrawPhase, DrawView, Felt, HIDDEN, Move, PokerView, Stage, Status, Table,
+};
+
+/// Les dernières secondes s'entendent.
+pub const LAST: u32 = 5;
+
+/// Une table, avec ce que le poker y ajoute.
+pub type Seen<'a> = (&'a Table, &'a Felt);
+
+/// Ce qu'on entend en passant d'une vue à l'autre, dans l'ordre.
+pub fn heard((before, then): Seen, (now, felt): Seen) -> Vec<&'static str> {
+    let me = now.me.map(usize::from);
+    let started = before.stage == Stage::Waiting && now.stage != Stage::Waiting;
+    let mut out = vec![];
+    if started {
+        out.push("debut");
+    }
+    match (&before.stage, &now.stage) {
+        (Stage::Waiting, Stage::Waiting) => {
+            if now.seats.len() > before.seats.len() {
+                out.push("rejoint");
+            } else if now.seats.len() < before.seats.len() {
+                out.push("quitte");
+            }
+            let paid = |t: &Table| t.seats.iter().filter(|s| s.paid).count();
+            if paid(now) > paid(before) || felt.brought > then.brought {
+                out.push("jetons");
+            }
+        }
+        (Stage::Over(_), Stage::Over(_)) => {}
+        (_, Stage::Over(order)) => {
+            let won = me.is_some() && order.first().map(|i| usize::from(*i)) == me;
+            out.push(if won { "victoire" } else { "fin" });
+        }
+        (Stage::Draw(b), Stage::Draw(n)) => draw(Some(b), n, me, &mut out),
+        (_, Stage::Draw(n)) => draw(None, n, me, &mut out),
+        (Stage::Poker(b), Stage::Poker(n)) => {
+            let sum = |f: &Felt| f.coming.iter().sum::<u32>();
+            if felt.brought > then.brought || sum(felt) > sum(then) {
+                out.push("jetons");
+            }
+            poker(b, n, me, &mut out);
+        }
+        (_, Stage::Poker(n)) => {
+            out.push("distribue");
+            if n.turn.is_some() && n.turn == now.me {
+                out.push("a_toi");
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+fn draw(before: Option<&DrawView>, now: &DrawView, me: Option<usize>, out: &mut Vec<&str>) {
+    let same = |b: &&DrawView| (b.round, b.artist, b.phase) == (now.round, now.artist, now.phase);
+    let Some(before) = before.filter(same) else {
+        let mine = me == Some(usize::from(now.artist));
+        out.push(match now.phase {
+            DrawPhase::Choosing if mine => "a_toi",
+            DrawPhase::Choosing => "choisit",
+            DrawPhase::Drawing => "crayon",
+            DrawPhase::Reveal if now.gains.is_empty() => "personne",
+            DrawPhase::Reveal => "reponse",
+        });
+        return;
+    };
+    // Une lettre s'est dévoilée. Quand je trouve, c'est tout le mot.
+    let blanks = |d: &DrawView| d.word.chars().filter(|c| *c == '_').count();
+    let knows = me.is_some_and(|m| now.found.contains(&(m as u8)));
+    if now.phase == DrawPhase::Drawing && !knows && blanks(now) < blanks(before) {
+        out.push("indice");
+    }
+}
+
+fn poker(before: &PokerView, now: &PokerView, me: Option<usize>, out: &mut Vec<&str>) {
+    let mine = |v: &PokerView| me.is_some_and(|m| v.turn == Some(m as u8));
+    if now.number != before.number {
+        if now.blinds.0 > before.blinds.0 {
+            out.push("blindes");
+        }
+        out.push("distribue");
+        if mine(now) {
+            out.push("a_toi");
+        }
+        return;
+    }
+    // Ce que vient de faire celui dont c'était le tour.
+    let actor = before.turn.filter(|t| now.turn != Some(*t) || now.over);
+    if let Some(i) = actor.map(usize::from)
+        && let (Some(was), Some(is)) = (before.hands.get(i), now.hands.get(i))
+    {
+        let act = match (is.status, is.last) {
+            (Status::Folded, _) if was.status != Status::Folded => Some("couche"),
+            (Status::AllIn, _) if was.status == Status::Playing => Some("tapis"),
+            (_, Some(Move::Check)) => Some("parole"),
+            (_, Some(Move::Call)) => Some("suit"),
+            (_, Some(Move::Raise(_))) => Some("relance"),
+            _ => None,
+        };
+        out.extend(act);
+    }
+    let more = now.board.len().saturating_sub(before.board.len());
+    if more > 0 {
+        out.push(if more >= 3 { "flop" } else { "carte" });
+    }
+    let open = |cards: &[Card]| cards.first().is_some_and(|c| *c != HIDDEN);
+    let shown = (before.hands.iter().zip(&now.hands).enumerate())
+        .any(|(i, (was, is))| Some(i) != me && open(&is.cards) && !open(&was.cards));
+    if shown {
+        out.push("montre");
+    }
+    if now.over && !before.over {
+        let won = me.and_then(|m| now.hands.get(m)).is_some_and(|h| h.won > 0);
+        out.push(if won { "gagne" } else { "ramasse" });
+    }
+    let gone =
+        |v: &PokerView| me.and_then(|m| v.hands.get(m)).map(|h| h.status) == Some(Status::Out);
+    if gone(now) && !gone(before) {
+        out.push("elimine");
+    }
+    if mine(now) && !mine(before) {
+        out.push("a_toi");
+    }
+}
+
+/// Le temps presse-t-il pour moi : qui dessine ou devine, qui doit jouer.
+pub fn hurries(t: &Table) -> bool {
+    match &t.stage {
+        Stage::Draw(d) => d.phase == DrawPhase::Drawing,
+        Stage::Poker(p) => p.turn.is_some() && p.turn == t.me,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zogmate_client::styles;
+    use zogmate_proto::games::{Hand, Kind, Seat, Setup};
+
+    fn seat(name: &str) -> Seat {
+        Seat {
+            identity: name.into(),
+            name: name.into(),
+            here: true,
+            paid: false,
+            score: 0,
+        }
+    }
+
+    fn table(kind: Kind, me: u8, stage: Stage) -> Table {
+        Table {
+            id: "t".into(),
+            channel: 1,
+            setup: Setup::new(kind),
+            custom: 0,
+            host: "Ana".into(),
+            seats: vec![seat("Ana"), seat("Bob")],
+            me: Some(me),
+            stage,
+            left: 0,
+            total: 0,
+        }
+    }
+
+    fn drawing(phase: DrawPhase, word: &str) -> DrawView {
+        DrawView {
+            phase,
+            round: 1,
+            artist: 0,
+            word: word.into(),
+            choices: vec![],
+            found: vec![],
+            gains: vec![],
+        }
+    }
+
+    fn hand(chips: u32) -> Hand {
+        Hand {
+            chips,
+            bet: 0,
+            status: Status::Playing,
+            cards: vec![HIDDEN, HIDDEN],
+            last: None,
+            won: 0,
+            rank: None,
+            away: false,
+        }
+    }
+
+    fn play(turn: Option<u8>) -> PokerView {
+        PokerView {
+            number: 1,
+            button: 0,
+            blinds: (10, 20),
+            raise_in: 0,
+            board: vec![],
+            pot: 30,
+            hands: vec![hand(1500), hand(1500)],
+            turn,
+            call: 0,
+            raise: (0, 0),
+            over: false,
+            best: vec![],
+        }
+    }
+
+    /// Ce qu'on entend entre ces deux moments, sans rien inventer quand rien ne bouge.
+    fn between(kind: Kind, me: u8, before: Stage, now: Stage) -> Vec<&'static str> {
+        let felt = Felt::default();
+        let (before, now) = (table(kind, me, before), table(kind, me, now));
+        let out = heard((&before, &felt), (&now, &felt));
+        for name in &out {
+            assert!(styles::of(kind).render(name).is_some(), "{name}");
+        }
+        assert!(heard((&now, &felt), (&now, &felt)).is_empty());
+        out
+    }
+
+    #[test]
+    fn a_drawing_is_heard_from_start_to_end() {
+        let of = |me, a, b| between(Kind::Draw, me, a, b);
+        let choosing = || Stage::Draw(drawing(DrawPhase::Choosing, ""));
+        let word = |w: &str| Stage::Draw(drawing(DrawPhase::Drawing, w));
+        assert_eq!(of(0, Stage::Waiting, choosing()), ["debut", "a_toi"]);
+        assert_eq!(of(1, Stage::Waiting, choosing()), ["debut", "choisit"]);
+        assert_eq!(of(1, choosing(), word("____")), ["crayon"]);
+        assert_eq!(of(1, word("____"), word("_h__")), ["indice"]);
+        // J'ai trouvé : le mot entier s'affiche, ce n'est pas un indice.
+        let mut found = drawing(DrawPhase::Drawing, "chat");
+        found.found = vec![1];
+        assert!(of(1, word("_h__"), Stage::Draw(found.clone())).is_empty());
+        found.phase = DrawPhase::Reveal;
+        let nobody = of(1, word("chat"), Stage::Draw(found.clone()));
+        assert_eq!(nobody, ["personne"]);
+        found.gains = vec![(1, 90)];
+        assert_eq!(of(1, word("chat"), Stage::Draw(found)), ["reponse"]);
+        assert_eq!(of(1, word("chat"), Stage::Over(vec![1, 0])), ["victoire"]);
+        assert_eq!(of(0, word("chat"), Stage::Over(vec![1, 0])), ["fin"]);
+    }
+
+    #[test]
+    fn every_poker_move_has_its_sound() {
+        let of =
+            |a: PokerView, b: PokerView| between(Kind::Poker, 1, Stage::Poker(a), Stage::Poker(b));
+        let after = |change: &dyn Fn(&mut PokerView)| {
+            let mut now = play(Some(1));
+            change(&mut now);
+            of(play(Some(0)), now)
+        };
+        let last = |act| after(&|p: &mut PokerView| p.hands[0].last = Some(act));
+        assert_eq!(last(Move::Check), ["parole", "a_toi"]);
+        assert_eq!(last(Move::Call), ["suit", "a_toi"]);
+        assert_eq!(last(Move::Raise(60)), ["relance", "a_toi"]);
+        let all_in = after(&|p| p.hands[0].status = Status::AllIn);
+        assert_eq!(all_in, ["tapis", "a_toi"]);
+        let folds = after(&|p| {
+            p.hands[0].status = Status::Folded;
+            (p.turn, p.over, p.hands[1].won) = (None, true, 30);
+        });
+        assert_eq!(folds, ["couche", "gagne"]);
+        let flop = after(&|p| {
+            p.hands[0].last = Some(Move::Check);
+            p.board = vec![1, 2, 3];
+        });
+        assert_eq!(flop, ["parole", "flop", "a_toi"]);
+
+        let mut now = play(None);
+        now.board = vec![1];
+        assert_eq!(of(play(None), now), ["carte"]);
+        let mut now = play(None);
+        (now.over, now.hands[0].won) = (true, 30);
+        now.hands[0].cards = vec![1, 2];
+        now.hands[1].status = Status::Out;
+        assert_eq!(of(play(None), now), ["montre", "ramasse", "elimine"]);
+        let mut now = play(Some(1));
+        (now.number, now.blinds) = (2, (15, 30));
+        assert_eq!(of(play(None), now), ["blindes", "distribue", "a_toi"]);
+    }
+
+    #[test]
+    fn the_waiting_room_hears_who_comes_and_pays() {
+        let felt = Felt::default();
+        let room = || table(Kind::Poker, 0, Stage::Waiting);
+        let (alone, mut paid) = (
+            Table {
+                seats: vec![seat("Ana")],
+                ..room()
+            },
+            room(),
+        );
+        assert_eq!(heard((&alone, &felt), (&room(), &felt)), ["rejoint"]);
+        assert_eq!(heard((&room(), &felt), (&alone, &felt)), ["quitte"]);
+        paid.seats[1].paid = true;
+        assert_eq!(heard((&room(), &felt), (&paid, &felt)), ["jetons"]);
+    }
+
+    #[test]
+    fn effects_played_by_hand_exist() {
+        for name in [
+            "trouve",
+            "trouve_moi",
+            "presque",
+            "remplit",
+            "efface",
+            "tic",
+        ] {
+            assert!(styles::of(Kind::Draw).render(name).is_some(), "{name}");
+        }
+        assert!(styles::of(Kind::Poker).render("tic").is_some());
+    }
+}

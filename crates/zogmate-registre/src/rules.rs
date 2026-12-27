@@ -15,12 +15,28 @@ pub const BLOCKS: u8 = 4;
 /// Partage d'écran regardé, une fois par jour.
 pub const SHARE: u32 = 10;
 pub const SHARE_SECS: u64 = 600;
+/// Une partie d'un jeu de Zogmate, une fois par jour.
+pub const GAME: u32 = 10;
+pub const GAME_SECS: u64 = 600;
+/// Vocal à cinq ou plus, une fois par jour.
+pub const CROWD: u32 = 10;
+pub const CROWD_SECS: u64 = 600;
+pub const CROWD_PEOPLE: u8 = 5;
 /// Vocal sur quatre jours différents de la semaine (du lundi au dimanche, UTC).
 pub const WEEK: u32 = 30;
 pub const WEEK_DAYS: usize = 4;
 
 /// Ce que l'usage rapporte au plus en un jour.
-pub const DAILY: u32 = FIRST_VOICE + BLOCK * BLOCKS as u32 + SHARE;
+pub const DAILY: u32 =
+    FIRST_VOICE + BLOCK * BLOCKS as u32 + SHARE + GAME + CROWD + QUEST * QUESTS_DAILY as u32;
+
+/// Défis tirés chaque jour, les mêmes pour tout le monde.
+pub const QUEST: u32 = 5;
+pub const QUESTS_DAILY: usize = 3;
+
+/// Jours de vocal, depuis toujours et pas forcément de suite, et ce qu'ils
+/// rapportent une fois atteints.
+pub const MILESTONES: [(u16, u32); 4] = [(10, 50), (30, 150), (100, 400), (365, 1_000)];
 
 /// Au-delà de ce silence, le temps écoulé entre deux nouvelles ne compte pas.
 /// L'application en envoie une par minute.
@@ -52,16 +68,63 @@ pub enum First {
     Call,
     Backup,
     Host,
+    Game,
+    Win,
+    Share,
+    Clip,
 }
 
 impl First {
+    /// Inconnue des applications d'avant la 0.30.0, qui ne liraient pas une
+    /// réponse où elle figure.
+    pub fn recent(self) -> bool {
+        matches!(self, First::Game | First::Win | First::Share | First::Clip)
+    }
+
     pub fn amount(self) -> u32 {
         match self {
             First::Flame | First::Server | First::Friend | First::Call => 20,
-            First::Backup => 30,
+            First::Game | First::Share | First::Clip => 20,
+            First::Backup | First::Win => 30,
             First::Host => 50,
         }
     }
+}
+
+/// Un défi du jour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Quest {
+    Poke,
+    Watch,
+    Win,
+    React,
+    Trio,
+    Clip,
+    Dress,
+    Call,
+    /// Venu d'un registre plus récent que l'application.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Dans l'ordre du tirage : chaque jour mêle des défis rapides et d'autres qui
+/// demandent plus.
+const QUESTS: [Quest; 8] = [
+    Quest::Poke,
+    Quest::Watch,
+    Quest::Win,
+    Quest::React,
+    Quest::Trio,
+    Quest::Clip,
+    Quest::Dress,
+    Quest::Call,
+];
+
+/// Les défis de ce jour, compté depuis 1970.
+pub fn quests(day: u64) -> [Quest; QUESTS_DAILY] {
+    let first = day % QUESTS.len() as u64 * QUESTS_DAILY as u64;
+    std::array::from_fn(|n| QUESTS[(first as usize + n) % QUESTS.len()])
 }
 
 /// Paliers des codes cadeaux, du plus petit au plus grand. Ils ne donnent
@@ -181,6 +244,23 @@ mod tests {
         assert_eq!(week_of(0), week_of(3));
         assert_ne!(week_of(3), week_of(4));
         assert_eq!(week_of(4), week_of(10));
+    }
+
+    #[test]
+    fn every_quest_comes_back_within_eight_days() {
+        for start in [0, 20_458] {
+            let seen: Vec<Quest> = (start..start + 8).flat_map(quests).collect();
+            for quest in QUESTS {
+                let times = seen.iter().filter(|q| **q == quest).count();
+                assert_eq!(times, QUESTS_DAILY, "{quest:?}");
+            }
+            assert!(
+                (start..start + 8).all(|d| !quests(d).iter().any(|q| quests(d + 1).contains(q)))
+            );
+        }
+        // Un défi inventé plus tard n'empêche pas de lire les autres.
+        let later: Vec<Quest> = serde_json::from_str(r#"["poke","dance"]"#).unwrap();
+        assert_eq!(later, [Quest::Poke, Quest::Unknown]);
     }
 
     #[test]

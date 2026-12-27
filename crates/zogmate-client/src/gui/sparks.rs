@@ -5,18 +5,18 @@
 use super::form::{self, Btn};
 use super::i18n::tr;
 use super::theme::{self, pal};
-use super::{App, ServerView, icons, motion};
+use super::{App, ServerView, icons, motion, profile};
 use eframe::egui::{self, RichText};
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{OnceLock, mpsc};
 use std::time::{Duration, Instant};
 use zogmate_client::net;
 use zogmate_proto::sparks::{Proof, earned};
 use zogmate_proto::{ClientId, ClientMsg, pokes, skin as slots, voices};
 use zogmate_registre::http::Answer;
-use zogmate_registre::ledger::{Gain, Received, State};
-use zogmate_registre::rules::{self, First, Tier};
+use zogmate_registre::ledger::{Daily, Gain, Received, State};
+use zogmate_registre::rules::{self, First, Quest, Tier};
 use zogmate_registre::signed::{Action, Receipt, Request, Unlocked};
 
 const URL: &str = "https://api.zogmate.com/sparks/v1";
@@ -116,6 +116,10 @@ pub struct Sparks {
     beat: Option<Instant>,
     opened: Option<Instant>,
     asked: HashSet<First>,
+    /// Fait depuis le lancement, et quel jour.
+    did: HashMap<Deed, u64>,
+    /// Défis annoncés au registre, et pour quel jour.
+    quests: HashSet<(Quest, u64)>,
     /// J'ai cliqué pour effacer mon compte, il reste à confirmer.
     erasing: bool,
     /// Une demande faite d'un clic attend sa réponse.
@@ -209,16 +213,50 @@ fn reason(gain: Gain) -> &'static str {
         Gain::Sponsor => tr("ton filleul est resté"),
         Gain::Sponsored => tr("tu as été parrainé"),
         Gain::Code(_) => tr("code cadeau"),
+        Gain::Game => tr("tu as joué avec quelqu'un"),
+        Gain::Crowd => tr("du vocal à cinq ou plus"),
+        Gain::Days(_) => tr("un palier de jours de vocal"),
+        Gain::Quest(quest) => quest_name(quest),
     }
 }
 
-const FIRSTS: [First; 6] = [
+fn quest_name(quest: Quest) -> &'static str {
+    match quest {
+        Quest::Poke => tr("Poker quelqu'un"),
+        Quest::Watch => tr("Regarder l'écran de quelqu'un"),
+        Quest::Win => tr("Gagner une partie"),
+        Quest::React => tr("Réagir à un message"),
+        Quest::Trio => tr("Être trois en vocal"),
+        Quest::Clip => tr("Enregistrer un clip"),
+        Quest::Dress => tr("Changer l'apparence de ta flamme"),
+        Quest::Call => tr("Passer un appel"),
+        Quest::Unknown => tr("Un nouveau défi : mets Zogmate à jour"),
+    }
+}
+
+/// Quelque chose qui rapporte, et qui ne se voit qu'au moment où je le fais.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Deed {
+    First(First),
+    Quest(Quest),
+}
+
+/// Jour en cours, compté depuis 1970 (UTC), comme le registre.
+fn today() -> u64 {
+    zogmate_registre::now() / rules::DAY
+}
+
+const FIRSTS: [First; 10] = [
     First::Flame,
     First::Server,
     First::Friend,
     First::Call,
     First::Backup,
     First::Host,
+    First::Share,
+    First::Game,
+    First::Win,
+    First::Clip,
 ];
 
 fn first_name(first: First) -> &'static str {
@@ -229,6 +267,10 @@ fn first_name(first: First) -> &'static str {
         First::Call => tr("Passer un appel"),
         First::Backup => tr("Sauvegarder ton compte dans un fichier"),
         First::Host => tr("Réunir trois personnes sur ton serveur"),
+        First::Share => tr("Montrer ton écran à quelqu'un"),
+        First::Game => tr("Jouer à un jeu de Zogmate"),
+        First::Win => tr("Gagner une partie"),
+        First::Clip => tr("Enregistrer un clip"),
     }
 }
 
@@ -302,6 +344,77 @@ pub fn paint_price(ui: &egui::Ui, coin: &egui::TextureHandle, right: egui::Pos2,
 
 pub fn paint_coin(ui: &egui::Ui, coin: &egui::TextureHandle, center: egui::Pos2, size: f32) {
     paint_coin_turned(ui, coin, center, size, 1.0);
+}
+
+/// Une ligne qui rapporte `amount`, cochée quand c'est reçu. `hide` : la croix
+/// d'un gain reçu a sa place. Rend `true` si on clique dessus.
+fn paid(ui: &mut egui::Ui, label: &str, hint: &str, amount: u32, done: bool, hide: bool) -> bool {
+    let p = pal();
+    let mut gone = false;
+    form::slim(ui, label, hint, 130.0, |ui| {
+        if hide && done {
+            gone = icons::button(ui, icons::CLOSE, tr("Masquer")).clicked();
+        } else if hide {
+            ui.allocate_exact_size(egui::Vec2::splat(28.0), egui::Sense::hover());
+        }
+        let size = egui::Vec2::splat(20.0);
+        let (at, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        if done {
+            icons::paint(ui.painter(), icons::CHECK, at.center(), 19.0, p.green);
+        }
+        let ink = if done { p.dim } else { p.strong };
+        ui.label(theme::bold(format!("+{amount}"), 14.5).color(ink));
+    });
+    gone
+}
+
+/// Mon solde, à côté de ma flamme : la pièce et le nombre. Un clic ouvre la page
+/// Sparks.
+pub struct Purse {
+    coin: egui::TextureHandle,
+    balance: u32,
+}
+
+impl Purse {
+    const HEIGHT: f32 = 20.0;
+
+    fn text(&self, ui: &egui::Ui) -> std::sync::Arc<egui::Galley> {
+        let text = match self.balance {
+            // Au-delà, le nom n'aurait plus de place. L'infobulle dit tout.
+            100_000.. => format!("{}k", self.balance / 1_000),
+            n => n.to_string(),
+        };
+        let font = theme::bold_font(13.5);
+        ui.painter().layout_no_wrap(text, font, pal().strong)
+    }
+
+    pub fn width(&self, ui: &egui::Ui) -> f32 {
+        self.text(ui).size().x + 30.0
+    }
+
+    /// Rend `true` quand on clique dessus.
+    pub fn ui(&self, ui: &mut egui::Ui) -> bool {
+        let p = pal();
+        let text = self.text(ui);
+        let size = egui::vec2(self.width(ui), Self::HEIGHT);
+        let (at, r) = ui.allocate_exact_size(size, egui::Sense::click());
+        let tip = tf!(
+            "{} Sparks. Clique pour voir comment en gagner",
+            self.balance
+        );
+        let r = r
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(tip);
+        let fill = p
+            .raised
+            .gamma_multiply(if r.hovered() { 1.0 } else { 0.55 });
+        ui.painter().rect_filled(at, Self::HEIGHT / 2.0, fill);
+        let coin = at.left_center() + egui::vec2(11.0, 0.0);
+        paint_coin(ui, &self.coin, coin, 16.0);
+        let left = egui::pos2(at.left() + 22.0, at.center().y - text.size().y / 2.0);
+        ui.painter().galley(left, text, p.strong);
+        r.clicked()
+    }
 }
 
 /// `turn` : 1 de face, 0 par la tranche.
@@ -424,6 +537,13 @@ impl App {
         state.filter(|_| on).map(|s| s.balance)
     }
 
+    /// Mon solde, à montrer. Rien tant qu'il n'est pas connu.
+    pub(super) fn purse(&mut self) -> Option<Purse> {
+        let balance = self.sparks_balance()?;
+        let coin = self.coin();
+        Some(Purse { coin, balance })
+    }
+
     /// Une demande faite d'un clic attend sa réponse.
     pub(super) fn sparks_busy(&self) -> bool {
         self.sparks.busy
@@ -476,7 +596,7 @@ impl App {
             self.ask_sparks(Action::Open);
         }
         if let Some(state) = &self.sparks.state {
-            let missing = FIRSTS.into_iter().filter(|f| !state.firsts.contains(f));
+            let missing = FIRSTS.into_iter().filter(|f| !state.did(*f));
             let new: Vec<First> = missing
                 .filter(|f| !self.sparks.asked.contains(f) && self.has_done(*f))
                 .collect();
@@ -485,6 +605,7 @@ impl App {
                 self.ask_sparks(Action::First(first));
             }
         }
+        self.quests_tick();
         self.wager_tick();
         if due(self.sparks.beat, BEAT)
             && let Some(beat) = self.voice_beat()
@@ -492,6 +613,63 @@ impl App {
             self.sparks.beat = Some(Instant::now());
             self.ask_sparks(beat);
             ctx.request_repaint_after(BEAT);
+        }
+    }
+
+    /// Annonce les défis du jour que je viens de réussir.
+    fn quests_tick(&mut self) {
+        let Some(daily) = self.sparks.state.as_ref().and_then(|s| s.daily.as_ref()) else {
+            return;
+        };
+        let day = today();
+        if daily.day != day {
+            // Minuit est passé : les défis ont changé.
+            self.refresh_sparks();
+            return;
+        }
+        let left = daily.quests.iter().filter(|(_, done)| !done);
+        let new: Vec<Quest> = left
+            .map(|(q, _)| *q)
+            .filter(|q| !self.sparks.quests.contains(&(*q, day)) && self.quest_done(*q, day))
+            .collect();
+        for quest in new {
+            self.sparks.quests.insert((quest, day));
+            self.ask_sparks(Action::Quest(quest));
+        }
+    }
+
+    fn quest_done(&self, quest: Quest, day: u64) -> bool {
+        if self.sparks.did.get(&Deed::Quest(quest)) == Some(&day) {
+            return true;
+        }
+        let Some(v) = self.view.as_ref().filter(|_| self.trial.is_none()) else {
+            return false;
+        };
+        match quest {
+            Quest::Watch => !v.watching.is_empty(),
+            Quest::Win => self.game_won(),
+            Quest::Trio => self.company() >= 3 && !self.in_call(),
+            Quest::Call => self.in_call() && v.clients.len() >= 2,
+            _ => false,
+        }
+    }
+
+    /// Combien nous sommes dans mon salon, moi compris. Zéro : je suis seul, ou en
+    /// AFK.
+    fn company(&self) -> usize {
+        let Some(v) = self.view.as_ref().filter(|_| self.trial.is_none()) else {
+            return 0;
+        };
+        let Some(mine) = v.my().map(|c| c.channel) else {
+            return 0;
+        };
+        // Une personne dont la connexion vient de tomber peut y être deux fois.
+        let here = v.clients.values().filter(|c| c.channel == mine);
+        let here = here.map(|c| &c.identity).collect::<HashSet<_>>().len();
+        if v.afk.1 == Some(mine) || here < 2 {
+            0
+        } else {
+            here
         }
     }
 
@@ -504,6 +682,7 @@ impl App {
                 | Action::Sponsor(_)
                 | Action::Send { .. }
                 | Action::Stake { .. }
+                | Action::Bring { .. }
                 | Action::Erase
         );
         // Une simple mise à jour du solde ne touche ni au message affiché, ni à
@@ -528,6 +707,9 @@ impl App {
                         self.sparks.state = None;
                         self.sparks.asked.remove(&first);
                     }
+                } else if let (Action::Quest(quest), "network") = (&action, code.as_str()) {
+                    self.sparks.state = None;
+                    self.sparks.quests.retain(|(q, _)| q != quest);
                 } else if matches!(action, Action::Send { .. }) && code == "network" {
                     // Le don est peut-être parti : le solde le dira.
                     let text = tr("Pas de réponse. Vérifie ton solde avant de recommencer.");
@@ -535,6 +717,8 @@ impl App {
                     self.ask_sparks(Action::Open);
                 } else if clicked || opening {
                     self.sparks.message = Some((refusal(&code).into(), true));
+                } else if matches!(action, Action::Rebuy { .. }) {
+                    self.toast(refusal(&code), true);
                 }
                 return;
             }
@@ -719,25 +903,38 @@ impl App {
     fn voice_beat(&self) -> Option<Action> {
         let v = self.view.as_ref().filter(|_| self.trial.is_none())?;
         let mine = v.my()?.channel;
-        let company = |c: &&zogmate_proto::ClientInfo| c.id != v.me && c.channel == mine;
-        if v.afk.1 == Some(mine) || !v.clients.values().any(|c| company(&c)) {
+        let people = self.company();
+        if people == 0 {
             return None;
         }
         // Le registre voit que deux personnes sont ensemble, pas où.
-        let day = zogmate_registre::now() / rules::DAY;
+        let day = today();
         let place = format!("{}|{mine}|{day}", v.fingerprint);
         let room = zogmate_registre::hex(&Sha256::digest(place));
-        let watched = v.viewers.get(&v.me).is_some_and(|w| !w.is_empty());
         Some(Action::Beat {
             room,
-            shared: v.sharing && watched,
+            shared: self.watched(),
+            game: self.gaming(),
+            people: people.min(rules::CROWD_PEOPLE.into()) as u8,
         })
+    }
+
+    /// Je partage mon écran, et quelqu'un le regarde.
+    fn watched(&self) -> bool {
+        let v = self.view.as_ref();
+        v.is_some_and(|v| v.sharing && v.viewers.get(&v.me).is_some_and(|w| !w.is_empty()))
+    }
+
+    /// Je viens de faire ceci : c'est peut-être une première fois, ou un défi.
+    pub(super) fn sparks_did(&mut self, deed: Deed) {
+        self.sparks.did.insert(deed, today());
     }
 
     fn has_done(&self, first: First) -> bool {
         let s = &self.settings;
         let v = self.view.as_ref().filter(|_| self.trial.is_none());
         match first {
+            _ if self.sparks.did.contains_key(&Deed::First(first)) => true,
             First::Flame => s.look_set || s.skin_set || s.shape != 0,
             First::Server => v.is_some() && !self.in_call(),
             First::Friend => !s.friends.is_empty(),
@@ -746,6 +943,10 @@ impl App {
             First::Host => v.is_some_and(|v| {
                 v.clients.len() >= 3 && !self.in_call() && self.hosted_running(&v.address).is_some()
             }),
+            First::Share => v.is_some() && self.watched(),
+            First::Game => v.is_some() && self.gaming(),
+            First::Win => v.is_some() && self.game_won(),
+            First::Clip => false,
         }
     }
 
@@ -852,9 +1053,149 @@ impl App {
         }
     }
 
+    /// Ce qui rapporte chaque jour, et chaque semaine : ce qui est fait, où j'en
+    /// suis, et quand ça recommence.
+    fn ui_daily(&self, ui: &mut egui::Ui, state: Option<&State>) {
+        let now = zogmate_registre::now();
+        let day = now / rules::DAY;
+        let daily = state.and_then(|s| s.daily.as_ref());
+        let daily = daily.filter(|d| d.day == day);
+        let left = profile::duration(rules::DAY - now % rules::DAY);
+        let title = tf!("Chaque jour · nouveaux défis dans {}", left);
+        form::group(ui, &title, |ui| {
+            // Dix minutes : où j'en suis, tant que ce n'est pas payé.
+            let timed = |ui: &mut egui::Ui,
+                         label: &str,
+                         hint: &str,
+                         secs: u64,
+                         amount: u32,
+                         of: fn(&Daily) -> (bool, u32)| {
+                let (done, spent) = daily.map_or((false, 0), of);
+                let spent = u64::from(spent).min(secs) / 60;
+                let hint = if done || spent == 0 {
+                    hint.to_string()
+                } else {
+                    format!("{hint} · {}", tf!("{} min sur {}", spent, secs / 60))
+                };
+                paid(ui, label, &hint, amount, done, false);
+            };
+            let hint = tr("Dix minutes avec quelqu'un");
+            let (secs, n) = (rules::FIRST_VOICE_SECS, rules::FIRST_VOICE);
+            timed(ui, tr("Premier vocal"), hint, secs, n, |d| d.voice);
+            let blocks = daily.map_or(0, |d| d.blocks);
+            let hint = match daily {
+                Some(_) => tf!(
+                    "Chaque demi-heure avec quelqu'un : {} sur {}",
+                    blocks,
+                    rules::BLOCKS
+                ),
+                None => tr("Chaque demi-heure avec quelqu'un, quatre fois par jour").to_string(),
+            };
+            let done = blocks >= rules::BLOCKS;
+            paid(ui, tr("Rester en vocal"), &hint, rules::BLOCK, done, false);
+            let hint = tr("Dix minutes regardées par quelqu'un");
+            let (secs, n) = (rules::SHARE_SECS, rules::SHARE);
+            timed(ui, tr("Partager ton écran"), hint, secs, n, |d| d.share);
+            let hint = tr("Dix minutes à un jeu de Zogmate");
+            let (secs, n) = (rules::GAME_SECS, rules::GAME);
+            timed(ui, tr("Jouer ensemble"), hint, secs, n, |d| d.game);
+            let hint = tf!("Dix minutes de vocal à {} ou plus", rules::CROWD_PEOPLE);
+            let (secs, n) = (rules::CROWD_SECS, rules::CROWD);
+            timed(ui, tr("Venir en bande"), &hint, secs, n, |d| d.crowd);
+            for (quest, done) in daily.iter().flat_map(|d| &d.quests) {
+                let hint = tr("Défi du jour");
+                paid(ui, quest_name(*quest), hint, rules::QUEST, *done, false);
+            }
+        });
+        // La semaine commence le lundi.
+        let monday = (rules::week_of(day) + 1) * 7 - 3;
+        let left = profile::duration(monday * rules::DAY - now);
+        let title = tf!("Chaque semaine · recommence dans {}", left);
+        form::group(ui, &title, |ui| {
+            let week = state.map_or(0, |s| s.week.min(rules::WEEK_DAYS));
+            let hint = tf!(
+                "Du vocal {} jours différents : {} pour l'instant",
+                rules::WEEK_DAYS,
+                week
+            );
+            let done = daily.is_some_and(|d| d.week);
+            let label = tr("Revenir dans la semaine");
+            paid(ui, label, &hint, rules::WEEK, done, false);
+        });
+    }
+
+    /// Ce qui ne rapporte qu'une fois. Un gain reçu se masque, comme une
+    /// notification.
+    fn ui_once(&mut self, ui: &mut egui::Ui, state: Option<&State>) {
+        let days = state.and_then(|s| s.days);
+        let mut lines: Vec<(String, String, String, u32, bool)> = FIRSTS
+            .into_iter()
+            .map(|first| {
+                let done = state.is_some_and(|s| s.did(first));
+                let name = first_name(first).to_string();
+                (
+                    format!("{first:?}"),
+                    name,
+                    String::new(),
+                    first.amount(),
+                    done,
+                )
+            })
+            .collect();
+        for (n, amount) in rules::MILESTONES {
+            let done = days.is_some_and(|d| d >= n);
+            let hint = match days {
+                Some(d) if !done => tf!("Tu en es à {}", d),
+                _ => String::new(),
+            };
+            let name = tf!("{} jours de vocal", n);
+            lines.push((format!("Days{n}"), name, hint, amount, done));
+            if !done {
+                // Le palier suivant attend son tour.
+                break;
+            }
+        }
+        // D'abord ce que je viens de réussir, puis ce qui reste à faire.
+        lines.sort_by_key(|l| !l.4);
+        let hidden = &self.settings.sparks_hidden;
+        let (gone, shown): (Vec<_>, Vec<_>) = lines
+            .into_iter()
+            .partition(|l| l.4 && hidden.contains(&l.0));
+        let mut hide: Vec<String> = Vec::new();
+        let mut again = false;
+        form::group(ui, tr("Une seule fois"), |ui| {
+            for (key, name, hint, amount, done) in &shown {
+                if paid(ui, name, hint, *amount, *done, true) {
+                    hide.push(key.clone());
+                }
+            }
+            let done = shown.iter().filter(|l| l.4);
+            let many = done.clone().count() > 1;
+            if !many && gone.is_empty() {
+                return;
+            }
+            ui.horizontal(|ui| {
+                ui.set_min_height(44.0);
+                if many && Btn::plain(tr("Masquer les gains reçus")).small().show(ui) {
+                    hide.extend(done.map(|l| l.0.clone()));
+                }
+                if !gone.is_empty() {
+                    let label = tf!("Revoir les gains masqués ({})", gone.len());
+                    again = Btn::quiet(&label).small().show(ui);
+                }
+            });
+        });
+        if again {
+            self.settings.sparks_hidden.clear();
+        }
+        if again || !hide.is_empty() {
+            self.settings.sparks_hidden.extend(hide);
+            self.settings.save();
+        }
+    }
+
     /// La page « Sparks » des réglages.
     pub(super) fn ui_sparks(&mut self, ui: &mut egui::Ui) {
-        let p = pal();
         let ctx = &self.ctx;
         let bytes = include_bytes!("../../../../assets/sparks-96.png");
         let big = &mut self.sparks.big;
@@ -895,7 +1236,7 @@ impl App {
         let mut now = on;
         form::group(ui, "", |ui| {
             let hint = tr(
-                "Pour les compter, Zogmate envoie à son registre l'identité de ton compte, tes minutes de vocal à plusieurs et tes parrainages. Jamais tes messages, ta voix, ni le nom des serveurs.",
+                "Pour les compter, Zogmate envoie à son registre l'identité de ton compte, tes minutes de vocal à plusieurs, si tu y joues ou partages ton écran, et tes parrainages. Jamais tes messages, ta voix, ni le nom des serveurs.",
             );
             form::toggle(ui, &mut now, tr("Gagner des Sparks"), hint);
         });
@@ -909,53 +1250,8 @@ impl App {
         if all {
             form::note(ui, tr("Tous les objets sont à toi, ceux à venir aussi."));
         }
-        form::group(ui, tr("Chaque jour"), |ui| {
-            let mut line = |label: &str, hint: &str, amount: &str| {
-                form::row(ui, label, hint, 130.0, |ui| {
-                    ui.label(theme::bold(amount, 14.5));
-                });
-            };
-            line(
-                tr("Premier vocal"),
-                tr("Dix minutes avec quelqu'un"),
-                &format!("+{}", rules::FIRST_VOICE),
-            );
-            line(
-                tr("Rester en vocal"),
-                tr("Chaque demi-heure avec quelqu'un, quatre fois par jour"),
-                &format!("+{}", rules::BLOCK),
-            );
-            line(
-                tr("Partager ton écran"),
-                tr("Dix minutes regardées par quelqu'un"),
-                &format!("+{}", rules::SHARE),
-            );
-            let week = state.as_ref().map_or(0, |s| s.week.min(rules::WEEK_DAYS));
-            line(
-                tr("Revenir dans la semaine"),
-                &tf!(
-                    "Du vocal {} jours différents : {} pour l'instant",
-                    rules::WEEK_DAYS,
-                    week
-                ),
-                &format!("+{}", rules::WEEK),
-            );
-        });
-        form::group(ui, tr("Une seule fois"), |ui| {
-            for first in FIRSTS {
-                let done = state.as_ref().is_some_and(|s| s.firsts.contains(&first));
-                form::row(ui, first_name(first), "", 130.0, |ui| {
-                    if done {
-                        let size = egui::Vec2::splat(20.0);
-                        let (at, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                        icons::paint(ui.painter(), icons::CHECK, at.center(), 19.0, p.green);
-                    }
-                    let ink = if done { p.dim } else { p.strong };
-                    let amount = format!("+{}", first.amount());
-                    ui.label(theme::bold(&amount, 14.5).color(ink));
-                });
-            }
-        });
+        self.ui_daily(ui, state.as_ref());
+        self.ui_once(ui, state.as_ref());
         if let Some(state) = state {
             self.ui_sponsor(ui, &state);
             self.ui_gift(ui, &state);

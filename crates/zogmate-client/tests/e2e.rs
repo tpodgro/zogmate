@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 use zogmate_client::audio::{AudioOptions, Controls, TransmitMode};
 use zogmate_client::screen::{ShareOptions, Source};
 use zogmate_client::session::{self, Command, ConnectParams, Deposit, Event, Session};
-use zogmate_proto::games::{self, Act, DrawPhase, Ink, Move, Said, Setup, Stage, Table};
+use zogmate_proto::games::{
+    self, Act, DrawPhase, Felt, House, Ink, Move, Rebuy, Said, Setup, Stage, Table,
+};
 use zogmate_proto::{
     ChannelRule, ChannelSilence, ChatTarget, ClientId, ClientMsg, CustomRole, Marks, Role,
     ServerMsg,
@@ -5126,7 +5128,7 @@ fn play(c: &Client, act: Act) {
 /// Attend que la table de cette personne soit comme il faut.
 fn table<T>(c: &Client, what: &str, mut f: impl FnMut(&Table) -> Option<T>) -> T {
     wait(&c.s, what, |ev| match ev {
-        Event::Server(ServerMsg::Table(Some(t))) => f(&t),
+        Event::Server(ServerMsg::Table(Some(t)) | ServerMsg::Poker(t, _)) => f(&t),
         _ => None,
     })
 }
@@ -5269,7 +5271,7 @@ fn a_poker_game_ends() {
         assert!(Instant::now() < end, "la partie ne finit pas");
         for (i, c) in [&ana, &bob].into_iter().enumerate() {
             while let Ok(ev) = c.s.events.try_recv() {
-                let Event::Server(ServerMsg::Table(Some(t))) = ev else {
+                let Event::Server(ServerMsg::Poker(t, _)) = ev else {
                     continue;
                 };
                 match &t.stage {
@@ -5339,6 +5341,95 @@ fn players_cheer_without_flooding() {
     assert_eq!(cheered(&zoe), (1, "🎉".to_string()));
 }
 
+/// La table de poker, avec ce qu'elle a en plus des autres jeux.
+fn felt<T>(c: &Client, what: &str, mut f: impl FnMut(&Table, &Felt) -> Option<T>) -> T {
+    wait(&c.s, what, |ev| match ev {
+        Event::Server(ServerMsg::Poker(t, felt)) => f(&t, &felt),
+        _ => None,
+    })
+}
+
+/// Le vainqueur d'un coup sans abattage garde ses cartes cachées, et peut les
+/// montrer.
+#[test]
+fn a_winner_shows_the_hand() {
+    let srv = server("montre", |_| {});
+    let (ana, bob) = (join(&srv, "Ana"), join(&srv, "Bob"));
+    play(&ana, Act::Open(Setup::new(games::Kind::Poker)));
+    table(&bob, "table", |_| Some(()));
+    play(&bob, Act::Join);
+    table(&ana, "deux joueurs", |t| (t.seats.len() == 2).then_some(()));
+    play(&ana, Act::Start);
+    let poker = |t: &Table| match &t.stage {
+        Stage::Poker(p) => Some(p.clone()),
+        _ => None,
+    };
+    let turn = table(&ana, "départ", |t| poker(t)?.turn);
+    let players = [&ana, &bob];
+    let (loser, winner) = (players[usize::from(turn)], players[1 - usize::from(turn)]);
+    play(loser, Act::Play(Move::Fold));
+    felt(winner, "le choix de montrer", |_, f| {
+        f.may_show.then_some(())
+    });
+    let seen = felt(loser, "coup fini", |t, f| {
+        let p = poker(t)?;
+        assert!(!f.may_show);
+        p.over.then(|| p.hands[1 - usize::from(turn)].cards.clone())
+    });
+    assert_eq!(seen, [games::HIDDEN; 2]);
+    // Seul le vainqueur décide.
+    play(loser, Act::Show);
+    play(winner, Act::Show);
+    felt(loser, "main montrée", |t, _| {
+        let cards = &poker(t)?.hands[1 - usize::from(turn)].cards;
+        cards.iter().all(|c| *c < 52).then_some(())
+    });
+}
+
+/// Un joueur éliminé se recave : la partie l'attend, puis reprend.
+#[test]
+fn a_player_rebuys() {
+    let srv = server("recave", |_| {});
+    let (ana, bob) = (join(&srv, "Ana"), join(&srv, "Bob"));
+    play(&ana, Act::Open(Setup::new(games::Kind::Poker)));
+    table(&bob, "table", |_| Some(()));
+    play(&bob, Act::Join);
+    table(&ana, "deux joueurs", |t| (t.seats.len() == 2).then_some(()));
+    play(&bob, Act::House(House { rebuy: 9, cash: 0 }));
+    play(&ana, Act::House(House { rebuy: 3, cash: 0 }));
+    felt(&bob, "recave permise", |_, f| {
+        assert_ne!(f.house.rebuy, 9);
+        (f.house.rebuy == 3).then_some(())
+    });
+    play(&ana, Act::Start);
+    let end = Instant::now() + Duration::from_secs(90);
+    let mut back = false;
+    while !back {
+        assert!(Instant::now() < end, "personne ne s'est recavé");
+        for (i, c) in [&ana, &bob].into_iter().enumerate() {
+            while let Ok(ev) = c.s.events.try_recv() {
+                let Event::Server(ServerMsg::Poker(t, f)) = ev else {
+                    continue;
+                };
+                let Stage::Poker(p) = &t.stage else { continue };
+                if f.rebuy == Rebuy::Open {
+                    play(c, Act::Rebuy);
+                }
+                if f.entries.iter().sum::<u8>() == 3 && !p.over {
+                    let chips: u32 = p.hands.iter().map(|h| h.chips).sum();
+                    assert_eq!(chips + p.pot, 3 * games::CHIPS);
+                    back = true;
+                }
+                if p.turn == Some(i as u8) && !back {
+                    let all = Move::Raise(p.raise.1);
+                    play(c, Act::Play(if p.raise.1 > 0 { all } else { Move::Call }));
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// Une connexion perdue garde sa place, avec ses cartes, pour qui revient.
 #[test]
 fn a_seat_waits_for_its_player() {
@@ -5356,7 +5447,7 @@ fn a_seat_waits_for_its_player() {
     table(&ana, "parti", |t| (!t.seats[1].here).then_some(()));
     let bob = connect_as(&srv, "Bob", None, TransmitMode::Continuous);
     let me = wait(&bob, "table retrouvée", |ev| match ev {
-        Event::Server(ServerMsg::Table(Some(t))) => Some(t.me),
+        Event::Server(ServerMsg::Poker(t, _)) => Some(t.me),
         _ => None,
     });
     assert_eq!(me, Some(1));
@@ -5406,7 +5497,10 @@ fn a_game_in_a_hidden_channel_stays_there() {
     let listed = |all: &[ServerMsg]| {
         all.iter().any(|m| match m {
             ServerMsg::Games(l) => !l.is_empty(),
-            ServerMsg::Table(Some(_)) | ServerMsg::Inked { .. } | ServerMsg::Said(_) => true,
+            ServerMsg::Table(Some(_))
+            | ServerMsg::Poker(..)
+            | ServerMsg::Inked { .. }
+            | ServerMsg::Said(_) => true,
             _ => false,
         })
     };

@@ -83,14 +83,19 @@ pour compter tes Sparks (voir plus bas) et faire ce que tu lui demandes :
   que l'accueil est terminé, ta clé publique d'identité, une
   nouvelle par minute passée en vocal à plusieurs (avec une empreinte du salon, qui
   change chaque jour et ne donne pas son nom), le fait que ton écran partagé soit
-  regardé, tes premières fois (rejoindre un serveur, ajouter un ami, etc.), tes
+  regardé, que tu joues à un jeu de Zogmate, le nombre de personnes dans le salon
+  (compté jusqu'à cinq), tes défis du jour réussis (poker quelqu'un, réagir à un
+  message, etc., sans dire qui ni quoi), tes premières fois (rejoindre un serveur,
+  ajouter un ami, etc.), tes
   parrainages, tes codes, tes achats, et les Sparks que tu envoies (à qui et combien).
   Jamais tes messages, ta voix, ton pseudo ni l'adresse des serveurs. Le registre voit ton adresse IP pendant la demande et
   ne l'enregistre pas. La liste des objets que tu as débloqués, signée, est
   transmise aux serveurs où tu te connectes, qui la montrent à leurs membres.
   Si tu mises des Sparks au poker, le registre reçoit aussi le numéro de la partie,
   tiré au hasard, ta mise, et si tu as gagné ou perdu : il sait donc quels comptes
-  ont misé dans la même partie. Il ne reçoit ni les cartes, ni le nom du serveur.
+  ont misé dans la même partie. En cashgame, il reçoit après chaque coup ce que chaque
+  compte de la table a gagné ou perdu depuis son arrivée, ce que chacun apporte et ce
+  avec quoi il repart. Il ne reçoit ni les cartes, ni le nom du serveur.
   L'administrateur du registre peut retrouver un compte par son tag ou son code de
   parrainage, voir son solde, ses objets et les codes cadeaux utilisés, et les
   corriger. Il ne voit ni ton pseudo, ni quand ou avec qui tu parles. Le journal du

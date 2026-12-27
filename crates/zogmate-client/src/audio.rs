@@ -28,6 +28,7 @@ use std::sync::atomic::{
 };
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use zogmate_proto::games::Kind;
 use zogmate_proto::{
     ClientId, FRAME_SAMPLES, MAX_OPUS_PACKET, SAMPLE_RATE, VOICE_FLAG_END, VOICE_FLAG_SHARE,
     VOICE_FLAG_STREAM, VOICE_FLAG_WHISPER, VoiceDown, VoiceUp,
@@ -155,6 +156,9 @@ impl Whisper {
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
 
+/// Des bruitages déjà calculés, par jeu et par enchaînement.
+type Effects = HashMap<(Kind, Vec<&'static str>), Arc<[f32]>>;
+
 /// Réglages partagés entre l'interface et les threads audio.
 pub struct Controls {
     pub muted: AtomicBool,
@@ -219,6 +223,10 @@ pub struct Controls {
     /// Sons de notification en cours de lecture (échantillons, position).
     sfx: Mutex<Vec<(Arc<[f32]>, usize)>>,
     sfx_bank: crate::sounds::SoundBank,
+    /// Les bruitages des jeux : voulus ou non, et ceux déjà calculés.
+    /// Volume des bruitages des jeux, par-dessus celui des sons. À zéro, coupés.
+    effects_volume_bits: AtomicU32,
+    effects: Mutex<Effects>,
     /// Voix qui dit les notifications, s'il y en a une.
     sfx_voice: Mutex<Option<crate::announcer::Announcer>>,
     /// Voix, son ou rien, pour chaque notification, dans l'ordre des phrases.
@@ -299,6 +307,8 @@ impl Controls {
             stop: AtomicBool::new(false),
             sfx: Mutex::new(Vec::new()),
             sfx_bank: crate::sounds::SoundBank::default(),
+            effects_volume_bits: AtomicU32::new(1.0_f32.to_bits()),
+            effects: Mutex::default(),
             sfx_voice: Mutex::new(None),
             sfx_ways: Mutex::new([Notice::default(); Sound::ALL.len()]),
             sfx_volume_bits: AtomicU32::new(1f32.to_bits()),
@@ -453,6 +463,51 @@ impl Controls {
             && q.len() < 8
         {
             q.push((data, 0));
+        }
+    }
+    /// Volume des bruitages des jeux, de 0 (coupés) à 1.
+    pub fn set_effects(&self, volume: f32) {
+        let bits = volume.clamp(0.0, 1.0).to_bits();
+        self.effects_volume_bits.store(bits, Ordering::Relaxed);
+    }
+    fn effects_volume(&self) -> f32 {
+        f32::from_bits(self.effects_volume_bits.load(Ordering::Relaxed))
+    }
+    /// Les bruitages des jeux sont-ils coupés ?
+    pub fn effects_muted(&self) -> bool {
+        self.effects_volume() <= 0.0
+    }
+    /// Entend-on les bruitages des jeux en ce moment ?
+    pub fn effects_heard(&self) -> bool {
+        !self.effects_muted() && !self.hushed()
+    }
+    /// Des bruitages de ce jeu, par leurs noms dans `styles.json`, l'un après l'autre.
+    pub fn play_effects(&self, kind: Kind, names: &[&'static str]) {
+        if names.is_empty() || !self.effects_heard() {
+            return;
+        }
+        let key = (kind, names.to_vec());
+        let data = self.effects.lock().ok().map(|mut all| {
+            // Les enchaînements varient peu, mais une soirée est longue.
+            if all.len() > 40 {
+                all.clear();
+            }
+            let made = || crate::styles::of(kind).chain(names).into();
+            all.entry(key).or_insert_with(made).clone()
+        });
+        if let Some(data) = data {
+            let volume = self.effects_volume();
+            self.play_data(if volume < 1.0 {
+                data.iter().map(|v| v * volume).collect()
+            } else {
+                data
+            });
+        }
+    }
+    /// Plus de partie : ses bruitages rendent leur mémoire.
+    pub fn forget_effects(&self) {
+        if let Ok(mut all) = self.effects.lock() {
+            *all = HashMap::new();
         }
     }
     /// Joue un son alors que la sortie du serveur est fermée ou va l'être.
@@ -2004,6 +2059,31 @@ mod tests {
         assert_ne!(join, c.sfx_bank.get(Sound::Join));
         assert_eq!(heard(Sound::Join), Some(join));
         assert_eq!(heard(Sound::Leave), Some(c.sfx_bank.get(Sound::Leave)));
+    }
+
+    #[test]
+    fn game_effects_follow_their_setting_and_the_quiet_moments() {
+        let c = Controls::new(TransmitMode::from_u8(0), -45, 1.0);
+        c.mix_sounds(true);
+        let count = || c.sfx.lock().unwrap().len();
+        c.play_effects(Kind::Poker, &["suit"]);
+        c.play_effects(Kind::Poker, &[]);
+        assert_eq!(count(), 1);
+        let loudest = |i: usize| {
+            let q = c.sfx.lock().unwrap();
+            q[i].0.iter().fold(0.0_f32, |m, v| m.max(v.abs()))
+        };
+        c.set_effects(0.5);
+        c.play_effects(Kind::Poker, &["suit"]);
+        assert!((loudest(1) - loudest(0) / 2.0).abs() < 1e-4);
+        c.set_effects(0.0);
+        assert!(c.effects_muted());
+        c.play_effects(Kind::Poker, &["suit"]);
+        c.set_effects(1.0);
+        c.set_quiet(true, true, true, true);
+        c.deafened.store(true, Ordering::Relaxed);
+        c.play_effects(Kind::Poker, &["suit"]);
+        assert_eq!(count(), 2);
     }
 
     #[test]

@@ -9,7 +9,7 @@ use zogmate_client::screen::{CameraOptions, CameraPlace, CameraSize, ShareOption
 use zogmate_client::session::{Command, ConnectParams, Event, Session};
 use zogmate_proto::card::{CardBody, Meeting, Poll};
 use zogmate_proto::games::{
-    Act, CHEER_EVERY, CHEERS, DrawPhase, Ink, Kind, Move, Setup, Stage, Table,
+    Act, CHEER_EVERY, CHEERS, DrawPhase, Felt, Ink, Kind, Move, Setup, Stage, Table,
 };
 use zogmate_proto::{ChatTarget, ClientMsg, ServerMsg};
 use zogmate_registre::http::Answer;
@@ -258,7 +258,15 @@ fn main() {
                     s.msg(ClientMsg::Game(Act::Open(Setup::new(kind))));
                 }
             }
-            Ok(Event::Server(ServerMsg::Table(Some(t)))) if flag("--play") => {
+            Ok(Event::Server(ServerMsg::Poker(t, felt)))
+                if flag("--play") && felt.house.is_cash() =>
+            {
+                cash(&s, &nick, &t, &felt);
+                play(&s, &t, usize::MAX, flag("--bold"));
+            }
+            Ok(Event::Server(ServerMsg::Table(Some(t)) | ServerMsg::Poker(t, _)))
+                if flag("--play") =>
+            {
                 let seats = value("--seats").and_then(|v| v.parse().ok()).unwrap_or(2);
                 if flag("--stake") {
                     stake(&s, &nick, &t);
@@ -364,6 +372,37 @@ fn stake(s: &Session, nick: &str, t: &Table) {
             signature: ticket.signature,
         }));
     }
+}
+
+/// Prend cinquante grosses blindes, et tient le registre au courant des comptes.
+fn cash(s: &Session, nick: &str, t: &Table, felt: &Felt) {
+    if t.me.is_none() {
+        s.msg(ClientMsg::Game(Act::Join));
+        return;
+    }
+    let table = t.id.clone();
+    if felt.brought > 0 {
+        let over = matches!(&t.stage, Stage::Poker(p) if p.over);
+        if over && felt.hand > 0 {
+            let nets = felt.nets.clone();
+            let hand = felt.hand;
+            ask(nick, Action::Books { table, hand, nets });
+        }
+        return;
+    }
+    let bring = Action::Bring {
+        table,
+        amount: felt.house.blinds().1 * 50,
+        before: 0,
+    };
+    let Some(ticket) = ask(nick, bring).and_then(|a| a.ticket) else {
+        println!("cave refusée");
+        return;
+    };
+    s.msg(ClientMsg::Game(Act::Ticket {
+        body: ticket.body,
+        signature: ticket.signature,
+    }));
 }
 
 /// Joue sans réfléchir, avec le temps d'une personne.

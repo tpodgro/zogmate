@@ -22,6 +22,7 @@ pub mod session;
 pub mod share_audio;
 mod shelf;
 pub mod sounds;
+pub mod styles;
 mod tone;
 pub mod tts;
 pub mod update;

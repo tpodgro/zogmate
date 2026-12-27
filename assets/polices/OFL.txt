@@ -1,4 +1,6 @@
 Copyright 2015 The Rubik Project Authors (https://github.com/googlefonts/rubik)
+Atelier: Copyright 2020 The Grandstander Project Authors (https://github.com/Etcetera-Type-Co/Grandstander), renamed subset
+Salle: Copyright (c) 2010, 2011 by vernon adams (vern@newtypography.co.uk), with Reserved Font Name Corben, renamed subset
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

@@ -8,19 +8,26 @@ const G = {
   briefs: null, table: null, at: 0, shown: false,
   said: [], raise: { key: '', to: 0 }, words: null, wordsOpen: false, nodes: null, turn: '',
   tool: 'brush', ink: 1, width: 12,
+  // Le reste d'une table de poker (recaves, cashgame), et l'historique des mains.
+  felt: null, hands: [], history: false,
 };
 // « Poker » reste tel quel : traduit, il deviendrait l'action de poker quelqu'un.
 const GAME_NAMES = { Draw: tr('Gribouille'), Poker: 'Poker' };
 const GAME_ICONS = { Draw: 'brush', Poker: 'cards' };
 const GAME_PITCH = {
   Draw: tr('Chacun dessine un mot à son tour. Les autres le devinent, le plus vite possible.'),
-  Poker: tr("Texas hold'em, jusqu'au dernier joueur. Gratuit, ou en misant des Sparks."),
+  Poker: tr("Texas hold'em, en tournoi ou en cashgame. Gratuit, ou en misant des Sparks."),
 };
 const act = (what) => send({ Game: what });
 const kindOf = (t) => Object.keys(t.setup)[0];
 const setupOf = (t) => t.setup[kindOf(t)];
 const stageOf = (t) => (typeof t.stage === 'string' ? t.stage : Object.keys(t.stage)[0]);
 const stakeOf = (t) => setupOf(t).stake || 0;
+const inCash = () => !!G.felt && G.felt.house.cash > 0;
+// Mises déposées pour ce tournoi, recaves comprises.
+const entriesOf = (t) => t.seats.reduce((n, s, i) => n + (s.paid ? Math.max(1, (G.felt && G.felt.entries[i]) || 1) : 0), 0);
+// Les jetons d'une place, avec ceux qui arrivent.
+const stackOf = (t, i) => (stageOf(t) === 'Poker' ? t.stage.Poker.hands[i].chips : 0) + (G.felt ? G.felt.coming[i] || 0 : 0);
 const seatName = (i) => (G.table.seats[i] || {}).name || '';
 const hosting = () => !!G.table && G.table.host === S.identity;
 const playable = () => !!G.briefs && S.afk.channel !== myChannel();
@@ -132,28 +139,34 @@ function onInked({ fresh, strokes }) {
 function noteGuess(line) { G.said.push(line); if (G.said.length > 200) G.said.shift(); renderGuesses(); }
 function onSaid(v) {
   if (!G.table) return;
-  if (v.Found) { beep('gamefound'); noteGuess({ found: seatName(v.Found.seat) }); }
-  else if (v.Near) noteGuess({ near: v.Near.text });
+  if (v.Found) { gameNews('gamefound', v.Found.seat === G.table.me ? 'trouve_moi' : 'trouve'); noteGuess({ found: seatName(v.Found.seat) }); }
+  else if (v.Near) { gameEffect('presque'); noteGuess({ near: v.Near.text }); }
   else if (v.Guess) { const seat = G.table.seats[v.Guess.seat]; if (seat) noteGuess({ name: seat.name, identity: seat.identity, text: v.Guess.text, secret: v.Guess.secret }); }
 }
-function onTable(table) {
-  const before = G.table;
+function onTable(table, felt = null) {
+  const before = G.table, feltBefore = G.felt;
+  G.felt = felt;
   G.table = table; G.at = performance.now();
   if (!table) { G.shown = false; G.words = null; G.nodes = null; renderGame(); return; }
   const seated = table.me !== null, now = stageOf(table), then = before ? stageOf(before) : '';
-  if (!before || before.id !== table.id) { G.said = []; sheet.clear(); G.nodes = null; G.raise = { key: '', to: 0 }; }
+  if (!before || before.id !== table.id) { G.said = []; sheet.clear(); G.nodes = null; G.raise = { key: '', to: 0 }; G.hands = []; }
   if (!before) { G.shown = seated; if (!seated) beep('gamenew'); }
   if (seated && (!before || before.me === null || (then === 'Waiting' && now !== 'Waiting'))) { G.shown = true; if (phone() && !atHome()) setNav(true); }
+  let call = ''; // ce qui m'appelle : une notification, ou le bruitage du jeu à sa place
   if (now === 'Draw') {
     const d = table.stage.Draw, old = then === 'Draw' ? before.stage.Draw : null;
     if (!old || old.phase !== d.phase || old.artist !== d.artist || old.round !== d.round) {
-      if (d.phase === 'Choosing') { sheet.clear(); if (table.me === d.artist) beep('gamedraw'); }
+      if (d.phase === 'Choosing') { sheet.clear(); if (table.me === d.artist) call = 'gamedraw'; }
       if (d.phase === 'Reveal') noteGuess({ word: d.word });
     }
   } else if (now === 'Poker') {
     const p = table.stage.Poker, old = then === 'Poker' ? before.stage.Poker.turn : null;
-    if (p.turn !== null && p.turn === table.me && old !== p.turn) beep('gameturn');
-  } else if (now === 'Over' && (then === 'Draw' || then === 'Poker')) beep('gameover');
+    noteHand(then === 'Poker' ? before.stage.Poker : null, p);
+    if (p.turn !== null && p.turn === table.me && old !== p.turn) call = 'gameturn';
+  } else if (now === 'Over' && (then === 'Draw' || then === 'Poker')) call = 'gameover';
+  let cues = before && before.id === table.id ? heardBetween(before, feltBefore, table, felt) : [];
+  if (call && !(effectFor(call) && cues.length)) { gameCall(call); cues = cues.filter((c) => !['a_toi', 'victoire', 'fin'].includes(c)); }
+  gameEffect(...cues);
   renderGame();
 }
 // La connexion s'arrête, ou reprend sur un serveur qui dira où on en est.
@@ -167,7 +180,7 @@ function openGames() {
     card.append(el('h2', '', tr('À quoi on joue ?')), el('p', 'muted', tr("La partie s'ouvre dans ton canal et tu la gères. Tu règles tout avant de commencer.")));
     const row = el('div', 'game-cards');
     for (const kind of ['Draw', 'Poker']) {
-      const b = el('button', 'game-card'); b.type = 'button';
+      const b = el('button', 'game-card'); b.type = 'button'; b.dataset.game = kind;
       b.append(gameArt(kind), el('b', '', GAME_NAMES[kind]), el('span', '', GAME_PITCH[kind]));
       b.onclick = () => {
         close();
@@ -182,7 +195,7 @@ function openGames() {
 function hideGame() { G.shown = false; renderGame(); }
 // Une question avant ce qui ne se rattrape pas.
 function askGame(question, what) {
-  dialog(question, (card, done) => { done(tr('Oui'), () => act(what)); });
+  dialog(question, (card, done) => { card.dataset.game = kindOf(G.table); done(tr('Oui'), () => act(what)); });
 }
 
 // --- Le cadre : le bandeau, puis la table -----------------------------------------------------------
@@ -203,6 +216,7 @@ function renderGame() {
     banner.append(icon(GAME_ICONS[kind], 20), el('span', 'grow clip', text), b);
   }
   if (!on) { box.textContent = ''; G.nodes = null; return; }
+  box.dataset.game = kindOf(t);
   const stage = stageOf(t);
   if (!G.nodes || G.nodes.stage !== stage || !G.nodes.body.isConnected) {
     box.textContent = '';
@@ -242,19 +256,43 @@ function renderStrip() {
   if (t.me !== null && mayHere(R.REACT)) strip.append(cheerButton());
   const tool = (glyph, tip, fn) => { const b = el('button', 'ghost sq'); b.type = 'button'; b.title = tip; b.setAttribute('aria-label', tip); setIcon(b, glyph, 20); b.onclick = fn; strip.append(b); };
   if (t.me !== null) {
-    tool('leave', tr('Quitter la partie'), () => (stage === 'Waiting' ? act('Leave') : askGame(stage === 'Poker' && stakeOf(t) > 0 ? tr('Quitter la partie ? Ta mise sera perdue.') : tr('Quitter la partie ?'), 'Leave')));
+    tool('leave', tr('Quitter la partie'), () => (stage === 'Waiting' ? act('Leave') : askGame(inCash() ? tr('Quitter la table ? Tu repars avec tes jetons, ce coup-ci est abandonné.') : stage === 'Poker' && stakeOf(t) > 0 ? tr('Quitter la partie ? Ta mise sera perdue.') : tr('Quitter la partie ?'), 'Leave')));
   }
   if (hosting() || managesChannel(t.channel)) tool('close', tr('Fermer la partie'), () => askGame(tr('Fermer la partie pour tout le monde ?'), 'Close'));
+  if (kind === 'Poker') { tool('info', tr('Règles de la partie'), pokerRules); tool('recent', tr('Historique des mains'), () => { G.history = !G.history; renderHands(); }); }
+  tool(gameVolume() > 0 ? 'volume' : 'volumeOff', tr('Son du jeu'), (e) => openMenu(e, (m) => m.node(gameVolumeRow())));
   tool('minimize', tr('Revoir le lobby, la partie continue'), hideGame);
   tickGame();
+}
+// Le son du jeu : l'icône le coupe ou le remet, le curseur règle son volume.
+function gameVolumeRow() {
+  const row = el('div', 'slider'), mute = el('button', 'ghost sq'), vol = el('input'), shown = el('span', 'muted small');
+  const draw = () => {
+    const now = gameVolume(), tip = now > 0 ? tr('Couper le son du jeu') : tr('Remettre le son du jeu');
+    vol.value = now; shown.textContent = now + ' %';
+    setIcon(mute, now > 0 ? 'volume' : 'volumeOff', 18);
+    mute.classList.toggle('off', now === 0); mute.title = tip; mute.setAttribute('aria-label', tip);
+    renderStrip();
+  };
+  mute.type = 'button'; vol.type = 'range'; vol.min = 0; vol.max = 100;
+  vol.title = tr('Volume du jeu, pour toi seulement'); vol.setAttribute('aria-label', tr('Volume du jeu, pour toi seulement'));
+  vol.oninput = () => { setGameVolume(+vol.value); draw(); };
+  // Réglé : on fait entendre ce que ça donne.
+  vol.onchange = () => gameEffect('rejoint');
+  mute.onclick = (e) => { e.stopPropagation(); setGameVolume(gameVolume() > 0 ? 0 : Math.max(20, S.settings.gameVolume ?? 100)); draw(); gameEffect('rejoint'); };
+  draw();
+  row.append(mute, vol, shown);
+  return row;
 }
 // Ce qui suit l'horloge, entre deux nouvelles du serveur.
 function tickGame() {
   const t = G.table, n = G.nodes;
   if (!t || !n || !G.shown) return;
   const left = timeLeft(), k = t.total ? left / t.total : 0, stage = stageOf(t);
+  const secs = Math.ceil(left / 1000);
+  if (secs !== G.ticked) { G.ticked = secs; if (secs >= 1 && secs <= LAST_SECONDS && hurries(t)) gameEffect('tic'); }
   if (n.clock) {
-    const secs = Math.ceil(left / 1000), label = n.clock.lastChild;
+    const label = n.clock.lastChild;
     n.clock.querySelector('.k').style.strokeDasharray = `${k * 100} 100`;
     n.clock.classList.toggle('hurry', secs <= 10);
     if (label.textContent !== String(secs)) { label.textContent = secs; if (secs <= 10) pop(n.clock, 1.18, 300); }
@@ -265,7 +303,7 @@ function tickGame() {
   else if (stage === 'Draw') sub = tr`Manche ${t.stage.Draw.round} sur ${setupOf(t).rounds}`;
   else {
     const p = t.stage.Poker, up = Math.max(0, p.raise_in - (performance.now() - G.at)), secs = Math.floor(up / 1000), [small, big] = p.blinds;
-    sub = up ? tr`Blindes ${small} / ${big}, elles montent dans ${`${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`}` : tr`Blindes ${small} / ${big}, elles montent au prochain coup`;
+    sub = inCash() ? tr`Cashgame, blindes ${small} / ${big}` : up ? tr`Blindes ${small} / ${big}, elles montent dans ${`${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`}` : tr`Blindes ${small} / ${big}, elles montent au prochain coup`;
   }
   if (n.sub.textContent !== sub) n.sub.textContent = sub;
 }
@@ -281,7 +319,7 @@ function gameFace(i, size, asleep = false) {
 
 // --- La salle d'attente -------------------------------------------------------------------------
 function renderWaiting() {
-  const t = G.table, { body } = G.nodes, kind = kindOf(t), stake = stakeOf(t), host = hosting(), most = kind === 'Draw' ? 12 : 8;
+  const t = G.table, { body } = G.nodes, kind = kindOf(t), stake = stakeOf(t), cash = inCash(), host = hosting(), most = kind === 'Draw' ? 12 : 8;
   const writing = body.contains(document.activeElement) && document.activeElement.tagName === 'TEXTAREA' ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
   const scroll = body.scrollTop;
   body.textContent = '';
@@ -294,7 +332,8 @@ function renderWaiting() {
     const c = el('div', 'game-chair'); c.dataset.seat = i;
     c.append(gameFace(i, 52), el('b', 'clip', seat.name));
     if (seat.identity === t.host) c.append(icon('star', 16, 'gold game-host', tr('Gère la partie')));
-    if (stake) c.append(el('span', seat.paid ? 'paid' : 'muted', seat.paid ? tr('Mise déposée') : tr('Sans mise')));
+    if (cash) c.append(el('span', seat.paid ? 'paid' : 'muted', seat.paid ? tr`${amount(stackOf(t, i))} jetons` : tr('Sans jetons')));
+    else if (stake) c.append(el('span', seat.paid ? 'paid' : 'muted', seat.paid ? tr('Mise déposée') : tr('Sans mise')));
     if (host && seat.identity !== S.identity) {
       const b = el('button', 'ghost sq game-remove'); b.type = 'button'; b.title = tr('Enlever de la partie'); b.setAttribute('aria-label', `${b.title} : ${seat.name}`);
       setIcon(b, 'close', 15); b.onclick = () => act({ Remove: seat.identity }); c.append(b);
@@ -302,7 +341,7 @@ function renderWaiting() {
     chairs.append(c);
   });
   if (t.seats.length < most) {
-    const free = el(t.me === null && !stake ? 'button' : 'div', 'game-chair free');
+    const free = el(t.me === null && !stake && !cash ? 'button' : 'div', 'game-chair free');
     if (free.tagName === 'BUTTON') { free.type = 'button'; free.title = tr('Rejoindre la partie'); free.setAttribute('aria-label', free.title); free.onclick = () => act('Join'); }
     free.append(icon('add', 24)); chairs.append(free);
   }
@@ -310,11 +349,13 @@ function renderWaiting() {
   const main = (label, on, fn) => { const b = el('button', 'primary big', label); b.type = 'button'; b.disabled = !on; b.onclick = fn; page.append(b); };
   const note = (text) => page.append(el('p', 'muted', text));
   const here = t.seats.filter((s) => s.here), missing = here.filter((s) => !s.paid).length;
-  if (stake && (t.me === null || !t.seats[t.me].paid)) note(tr("Cette partie se joue avec des Sparks : la mise se dépose depuis l'application. Ici, tu peux la regarder."));
+  if (cash) note(tr("Le cashgame se joue avec des Sparks : les jetons se prennent depuis l'application. Ici, tu peux le regarder."));
+  else if (stake && (t.me === null || !t.seats[t.me].paid)) note(tr("Cette partie se joue avec des Sparks : la mise se dépose depuis l'application. Ici, tu peux la regarder."));
   else if (t.me === null) { const full = t.seats.length >= most; main(full ? tr('La table est pleine') : tr('Rejoindre la partie'), !full, () => act('Join')); }
   else if (!host) { const boss = t.seats.find((s) => s.identity === t.host); note(tr`${boss ? boss.name : ''} lancera la partie quand tout le monde sera prêt.`); }
   if (host) {
-    if (!stake) main(tr('Commencer'), here.length >= 2, () => act('Start'));
+    if (cash) main(tr('Commencer'), t.seats.filter((s) => s.here && s.paid).length >= 2, () => act('Start'));
+    else if (!stake) main(tr('Commencer'), here.length >= 2, () => act('Start'));
     if (here.length < 2) note(tr('Il faut être au moins deux. Tout le canal voit ta partie et peut la rejoindre.'));
     else if (stake && missing) note(tr('On commence quand chacun a déposé sa mise.'));
     page.append(gameSetup(t, kind));
@@ -322,7 +363,8 @@ function renderWaiting() {
     const s = setupOf(t), tags = el('div', 'game-tags');
     const all = kind === 'Draw'
       ? [tr`${s.rounds} manches`, tr`${s.seconds} s par dessin`, s.english ? tr('Mots en anglais') : tr('Mots en français'), t.custom ? tr`${t.custom} mots ajoutés` : '']
-      : [stake ? tr`Mise : ${stake} Sparks` : tr('Gratuit'), tr`${s.seconds} s pour jouer`, tr`Blindes toutes les ${s.level} min`];
+      : cash ? [tr('Cashgame'), tr`Blindes ${G.felt.house.cash} / ${G.felt.house.cash * 2}`, tr`${s.seconds} s pour jouer`]
+      : [G.felt && G.felt.house.rebuy ? tr`Recave jusqu'au niveau ${G.felt.house.rebuy}` : '', stake ? tr`Mise : ${stake} Sparks` : tr('Gratuit'), tr`${s.seconds} s pour jouer`, tr`Blindes toutes les ${s.level} min`];
     for (const text of all) if (text) tags.append(el('span', '', text));
     page.append(tags);
   }
@@ -333,11 +375,11 @@ function renderWaiting() {
 function gameSetup(t, kind) {
   const s = setupOf(t), box = el('div', 'game-setup');
   const change = (more) => act({ Setup: { [kind]: { ...s, ...more } } });
-  const pills = (label, hint, key, choices) => {
+  const pills = (label, hint, key, choices, now = s[key], pick = (value) => change({ [key]: value })) => {
     const row = el('div', 'game-pills'); row.setAttribute('role', 'group'); row.setAttribute('aria-label', label);
     for (const [value, text] of choices) {
-      const b = el('button', s[key] === value ? 'on' : '', text); b.type = 'button'; b.setAttribute('aria-pressed', s[key] === value);
-      b.onclick = () => change({ [key]: value }); row.append(b);
+      const b = el('button', now === value ? 'on' : '', text); b.type = 'button'; b.setAttribute('aria-pressed', now === value);
+      b.onclick = () => pick(value); row.append(b);
     }
     box.append(el('b', '', label)); if (hint) box.append(el('span', 'muted small', hint)); box.append(row);
   };
@@ -357,7 +399,12 @@ function gameSetup(t, kind) {
     box.append(fold);
   } else {
     pills(tr('Temps pour jouer'), '', 'seconds', secs([15, 30, 60]));
+    if (inCash()) return box;
     pills(tr('Partie'), tr`Les blindes montent toutes les ${s.level} minutes`, 'level', [[2, tr('Courte')], [4, tr('Normale')], [8, tr('Longue')]]);
+    if (G.felt && !t.seats.some((x) => x.paid)) {
+      const n = G.felt.house.rebuy;
+      pills(tr('Recave'), n ? tr`Éliminé, on peut remettre sa mise pendant les ${n * s.level} premières minutes environ` : tr('Éliminé, on ne revient pas.'), '', [[0, tr('Non')], ...[2, 4, 6].map((v) => [v, tr`${v} niveaux`])], n, (rebuy) => act({ House: { ...G.felt.house, rebuy } }));
+    }
   }
   return box;
 }
@@ -438,7 +485,7 @@ function buildSketch() {
 }
 // Trois colonnes, ou tout empilé : la feuille prend ce qu'elle peut, en gardant ses proportions.
 function laySketch() {
-  const n = G.nodes, box = n.body, W = box.clientWidth - 28, H = box.clientHeight - 14, wide = W >= 860 || (W >= 700 && W > H * 1.25), gap = 12, put = (node, x, y, w, h) => { node.style.cssText = `left:${x + 14}px;top:${y}px;width:${w}px;height:${h}px`; };
+  const n = G.nodes, box = n.body, W = box.clientWidth - 28, H = box.clientHeight - 24, wide = W >= 860 || (W >= 700 && W > H * 1.25), gap = 12, put = (node, x, y, w, h) => { node.style.cssText = `left:${x + 14}px;top:${y + 10}px;width:${w}px;height:${h}px`; };
   box.classList.toggle('wide', wide);
   const left = wide ? Math.min(172, W * 0.22) : 0, right = wide ? Math.min(300, Math.max(180, W * 0.2)) : 0, room = W - (wide ? left + right + gap * 2 : 0);
   box.classList.toggle('snug', room < 500);
@@ -449,7 +496,7 @@ function laySketch() {
   const tools = n.tools.hidden ? 0 : n.tools.offsetHeight + 8, strip = wide || tight ? 0 : 64;
   const tall = wide ? H - tools : Math.max(120, H - strip - tools - least - gap), w = Math.min(room, tall * 4 / 3), h = w * 0.75, x = wide ? left + gap + (room - w) / 2 : (W - w) / 2;
   put(n.wrap, x, strip, w, h);
-  n.tools.style.left = (wide ? left + gap : 0) + 14 + 'px'; n.tools.style.top = strip + h + 8 + 'px';
+  n.tools.style.left = (wide ? left + gap : 0) + 14 + 'px'; n.tools.style.top = strip + h + 18 + 'px';
   if (wide) { put(n.people, 0, 0, x - gap, H); put(n.talk, x + w + gap, 0, W - x - w - gap, H); } else { put(n.people, 0, 0, W, 58); const top = strip + h + tools + gap; put(n.talk, 0, top, W, Math.max(56, H - top)); }
 }
 function renderGuesses() {
@@ -463,7 +510,7 @@ function renderGuesses() {
     if (l.found !== undefined) { p.className = 'found'; p.textContent = tr`${l.found} a trouvé !`; }
     else if (l.near !== undefined) { p.className = 'near'; p.textContent = tr`« ${l.near} » : tu y es presque !`; }
     else if (l.word !== undefined) { p.className = 'word'; p.textContent = tr`Le mot était : ${l.word}`; }
-    else { const who = el('b', '', l.name); who.style.color = nameColor(l.name, lookOf(l.identity)); p.append(who, ' ' + l.text); if (l.secret) p.className = 'secret'; }
+    else { const who = el('b', '', l.name); who.style.color = nameColor(l.name, lookOf(l.identity), !GAME_STYLES[kindOf(G.table)].sombre); p.append(who, ' ' + l.text); if (l.secret) p.className = 'secret'; }
     list.append(p);
   }
   if (low) list.scrollTop = list.scrollHeight;
@@ -498,6 +545,7 @@ const pen = {
   put(strokes) {
     if (!drawingNow()) return;
     for (const ink of strokes) sheet.add(ink);
+    if (strokes.some((s) => s.Fill)) gameEffect('remplit'); else if (strokes.includes('Clear')) gameEffect('efface');
     act({ Ink: strokes });
     if (G.nodes && G.nodes.canvas) { sheet.show(G.nodes.canvas); G.nodes.hint.hidden = !!sheet.strokes.length; }
   },
@@ -538,7 +586,7 @@ addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey
 
 // --- La fin ------------------------------------------------------------------------------------------
 function renderOver() {
-  const t = G.table, { body } = G.nodes, order = t.stage.Over, kind = kindOf(t), pot = stakeOf(t) * t.seats.filter((s) => s.paid).length;
+  const t = G.table, { body } = G.nodes, order = t.stage.Over, kind = kindOf(t), pot = stakeOf(t) * entriesOf(t);
   if (!order.length) { body.textContent = ''; return; }
   // Le décor reste en place : lui seul sait où en sont les flammes.
   let scene = body.querySelector('.decor');

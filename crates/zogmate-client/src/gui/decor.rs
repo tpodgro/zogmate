@@ -340,7 +340,7 @@ impl App {
         let p = ui.painter().with_clip_rect(rect);
         let t = clock(ui);
         let scene = parlor::scene(ui.ctx(), "atelier");
-        paint(&p, (rect, 18.0), image, (scene.as_deref(), plan), t);
+        paint(&p, (rect, 6.0), image, (scene.as_deref(), plan), t);
         let mut looks = match words {
             Some(_) => at(image, [0.5, 0.3]),
             None => at(image, [0.5 + 0.3 * (t * 0.9).sin(), 0.33]),

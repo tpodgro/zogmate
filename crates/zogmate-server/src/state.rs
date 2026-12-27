@@ -218,6 +218,8 @@ const V31: u32 = 31;
 const V32: u32 = 32;
 /// Protocole des réactions pendant les jeux.
 const V33: u32 = 33;
+/// Protocole des recaves et du cashgame.
+const V34: u32 = 34;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 
