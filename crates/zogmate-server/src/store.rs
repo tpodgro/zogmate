@@ -67,6 +67,9 @@ pub struct LayoutChannel {
     pub quiet: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lock: Option<Vec<RoleKey>>,
+    /// Privé : invisible à ceux qui ne peuvent pas entrer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_text: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

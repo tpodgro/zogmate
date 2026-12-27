@@ -334,6 +334,8 @@ impl<'a> Tree<'a> {
             hint.push('\n');
             hint.push_str(if v.locked_out(ch.id) {
                 tr("Canal privé : tu n'as pas le droit d'y entrer")
+            } else if v.hides(ch.id) {
+                tr("Canal privé : les autres ne le voient pas, ni ceux qui y sont")
             } else {
                 tr("Canal privé, où tu peux entrer")
             });

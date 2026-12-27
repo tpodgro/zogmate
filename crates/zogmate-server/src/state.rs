@@ -17,10 +17,13 @@ use zogmate_proto::rights::{self, Access, ChannelAccess, Rights};
 use zogmate_proto::sparks::Proof;
 use zogmate_proto::{
     BanInfo, Banner, BannerRef, ChannelExtra, ChannelId, ChannelInfo, ChannelRule, ChannelSilence,
-    ChatMessage, ChatTarget, ClientId, ClientInfo, CustomRole, FIRST_CUSTOM_ROLE, Look, MAX_CHAT,
-    MAX_SEARCH, Marks, Permissions, Profile, Role, RoleKey, RolePerms, ScreenStreamHeader,
-    ServerMsg, ServerSettings, StreamResponse, TwitchLink, VoiceUp, ct_eq, sanitize_name,
+    ChatMessage, ChatTarget, ClientId, ClientInfo, ClientMsg, CustomRole, FIRST_CUSTOM_ROLE, Look,
+    MAX_CHAT, MAX_SEARCH, Marks, Permissions, Profile, Role, RoleKey, RolePerms,
+    ScreenStreamHeader, ServerMsg, ServerSettings, StreamResponse, TwitchLink, VoiceUp, ct_eq,
+    sanitize_name,
 };
+
+mod veil;
 
 /// File d'envoi bornée par client : un client trop lent est déconnecté au
 /// lieu de faire grossir la mémoire du serveur.
@@ -161,6 +164,8 @@ struct Client {
     active: Instant,
     /// Inactive depuis assez longtemps pour que sa flamme dorme.
     asleep: bool,
+    /// Canaux et personnes qui lui sont cachés (voir `veil.rs`).
+    veil: std::cell::RefCell<veil::Veil>,
 }
 
 impl Client {
@@ -199,6 +204,8 @@ const V27: u32 = 27;
 const V28: u32 = 28;
 /// Première version à montrer les personnes endormies.
 const V29: u32 = 29;
+/// Protocole des canaux privés.
+const V30: u32 = 30;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 
@@ -251,6 +258,9 @@ struct Channel {
     /// Verrouillé : les seuls rôles qui peuvent entrer, avec les
     /// administrateurs.
     lock: Option<Vec<RoleKey>>,
+    /// Privé : ceux qui ne peuvent pas entrer ne le voient pas, ni qui s'y
+    /// trouve. Toujours verrouillé.
+    hidden: bool,
     /// Pas de messages, sauf de l'équipe.
     no_text: bool,
     /// Pas de voix.
@@ -457,7 +467,8 @@ impl Server {
                         screen_size: ch.screen_size,
                         screen_moved: None,
                         quiet: ch.quiet,
-                        lock: ch.lock.clone(),
+                        lock: ch.lock.clone().or(ch.hidden.then(Vec::new)),
+                        hidden: ch.hidden,
                         no_text: ch.no_text,
                         no_voice: ch.no_voice,
                         afk: ch.afk,
@@ -511,6 +522,7 @@ impl Server {
                     screen_moved: None,
                     quiet: false,
                     lock: None,
+                    hidden: false,
                     no_text: false,
                     no_voice: false,
                     afk: false,
@@ -556,6 +568,7 @@ impl Server {
                     screen_moved: None,
                     quiet: false,
                     lock: None,
+                    hidden: false,
                     no_text: false,
                     no_voice: false,
                     afk: false,
@@ -885,22 +898,16 @@ impl Server {
         for id in shares {
             Self::stop_share_locked(st, id);
         }
-        let Inner {
-            clients, channels, ..
-        } = &mut *st;
-        for c in clients.values_mut() {
-            let lost: Vec<ChannelId> = c
-                .reading
-                .iter()
-                .copied()
-                .filter(|id| {
-                    *id != c.info.channel
-                        && !channels
-                            .get(id)
-                            .is_some_and(|ch| ch.lets_in(c) && ch.trusts(c))
-                })
-                .collect();
-            for channel in lost {
+        let mut lost: Vec<(ClientId, ChannelId)> = Vec::new();
+        for c in st.clients.values() {
+            let read = c.reading.iter().copied().filter(|id| {
+                *id != c.info.channel
+                    && !(st.opens(c, *id) && st.channels.get(id).is_some_and(|ch| ch.trusts(c)))
+            });
+            lost.extend(read.map(|channel| (c.info.id, channel)));
+        }
+        for (id, channel) in lost {
+            if let Some(c) = st.clients.get_mut(&id) {
                 c.reading.remove(&channel);
                 c.unlocked.remove(&channel);
                 Self::send_to(c, &ServerMsg::ReadEnded { channel });
@@ -1197,8 +1204,12 @@ impl Server {
         if ch.access == access {
             return Ok(());
         }
-        ch.access = access;
+        let inside = Self::private_guests_locked(&st, channel);
+        if let Some(ch) = st.channels.get_mut(&channel) {
+            ch.access = access;
+        }
         self.keep_manager_locked(&mut st, actor, channel);
+        self.dismiss_locked(&mut st, channel, inside);
         Self::broadcast_since(&st, V16, &Self::accesses_msg(&st));
         self.enforce_locked(&mut st);
         if st.channels.get(&channel).is_some_and(|c| c.info.permanent) {
@@ -1414,6 +1425,7 @@ impl Server {
                 since: now_i,
                 active: now_i,
                 asleep: false,
+                veil: Default::default(),
             },
         );
 
@@ -1438,7 +1450,7 @@ impl Server {
             Self::broadcast_since(&st, V16, &Self::muzzled_msg(&st));
         }
         let default = st.default_channel;
-        let mut out = vec![welcome, ServerMsg::Cards(Vec::new()), self.extras_msg(&st)];
+        let mut out = vec![welcome, ServerMsg::Cards(Vec::new()), Self::extras_msg(&st)];
         let pins = st.store.pins(store::GLOBAL).into_iter().map(short_pin);
         let pins: Vec<ChatMessage> = pins.collect();
         out.extend(Self::traits_msgs(&st, &pins));
@@ -1450,57 +1462,30 @@ impl Server {
             out.extend(Self::older_msgs(&st, None, None));
         }
         out.extend(Self::history_msgs(&st, default));
-        out.push(Self::open_channels_msg(&st));
-        for c in st.clients.values() {
-            if let Some(ch) = c.listening {
-                out.push(ServerMsg::Listening {
-                    client: c.info.id,
-                    channel: Some(ch),
-                });
-            }
-        }
         let profiles: Vec<Profile> = st.store.profiles().cloned().collect();
         out.extend(
             profiles
                 .chunks(100)
                 .map(|p| ServerMsg::Profiles(p.to_vec())),
         );
-        for c in st.channels.values().filter(|c| !c.about.is_empty()) {
-            out.push(ServerMsg::ChannelAbout {
-                channel: c.info.id,
-                about: c.about.clone(),
-            });
-        }
         out.push(ServerMsg::CustomRoles(st.store.custom_roles().to_vec()));
-        let keys = st.clients.values().filter(|c| c.key >= FIRST_CUSTOM_ROLE);
-        out.push(ServerMsg::RoleKeys(
-            keys.map(|c| (c.info.id, c.key)).collect(),
-        ));
-        out.push(Self::rules_msg(&st));
-        out.push(Self::afk_msg(&st));
-        out.push(Self::silences_msg(&st));
-        out.extend(st.clients.values().filter_map(Self::viewers_msg));
         if protocol >= V16 {
             out.push(self.role_rights_msg(&st));
-            out.push(Self::accesses_msg(&st));
-            out.push(Self::muzzled_msg(&st));
         }
         if protocol >= V17 {
             out.push(ServerMsg::RoleIcons(st.store.role_icons()));
             let looks: Vec<Look> = st.store.looks().cloned().collect();
             out.extend(looks.chunks(200).map(|l| ServerMsg::Looks(l.to_vec())));
         }
-        if protocol >= V18 {
-            out.push(Self::voiced_shares_msg(&st));
-        }
+        // Même vides, ces listes disent ce que le serveur connaît.
+        let scenery = Self::scenery(&st).into_iter();
+        out.extend(scenery.filter(|(v, _)| protocol >= *v).map(|(_, m)| m));
         if protocol >= V19 {
             let links = st.store.twitch().map(|(identity, channel)| TwitchLink {
                 identity: identity.into(),
                 channel: channel.into(),
             });
             let links: Vec<TwitchLink> = links.collect();
-            // Même vide, elle dit que ce serveur connaît Twitch.
-            out.push(ServerMsg::TwitchLive(st.twitch_live.clone()));
             out.extend(links.chunks(200).map(|l| ServerMsg::Twitch(l.to_vec())));
         }
         if protocol >= V26 {
@@ -1508,8 +1493,6 @@ impl Server {
             out.push(ServerMsg::IdleKick(st.store.idle_kick()));
         }
         if protocol >= V21 {
-            // Même vide, elle dit que ce serveur connaît les lieux.
-            out.push(Self::places_msg(&st));
             let shapes: Vec<(String, u8)> =
                 st.store.shapes().map(|(i, s)| (i.to_string(), s)).collect();
             out.extend(shapes.chunks(500).map(|l| ServerMsg::Shapes(l.to_vec())));
@@ -1526,19 +1509,9 @@ impl Server {
             let proofs: Vec<Proof> = st.store.proofs().cloned().collect();
             out.extend(proofs.chunks(40).map(|l| ServerMsg::Receipts(l.to_vec())));
         }
-        if protocol >= V28 {
-            // Même vide, elle dit que ce serveur sait verrouiller un lieu.
-            out.push(Self::locked_places_msg(&st));
-            let sized = st.channels.values().filter(|c| c.screen_size != 0);
-            let sizes = sized.map(|c| (c.info.id, c.screen_size)).collect();
-            out.push(ServerMsg::ScreenSizes(sizes));
-        }
-        if protocol >= V29 {
-            out.push(Self::asleep_msg(&st));
-        }
         // En dernier : le client sait alors tout du serveur.
         out.push(ServerMsg::Described { reserved: [0; 2] });
-        Ok((id, out))
+        Ok((id, Self::veil_welcome(&st, id, out)))
     }
 
     pub fn unregister(&self, id: ClientId, reason: &str) {
@@ -1580,9 +1553,7 @@ impl Server {
 
     /// Envoie aux clients qui comprennent au moins ce protocole.
     fn broadcast_since(st: &Inner, protocol: u32, msg: &ServerMsg) {
-        for c in st.clients.values().filter(|c| c.protocol >= protocol) {
-            Self::send_to(c, msg);
-        }
+        Self::announce(st, protocol, msg);
     }
 
     /// Arrête l'écoute de ceux qui n'ont plus le droit d'écouter leur canal
@@ -1597,7 +1568,7 @@ impl Server {
                         || !st
                             .channels
                             .get(&l)
-                            .is_some_and(|ch| Self::may_listen(ch, c))
+                            .is_some_and(|ch| Self::may_listen(ch, c) && st.shows(c, l))
                 })
             })
             .map(|c| c.info.id)
@@ -1666,7 +1637,7 @@ impl Server {
             if !st.channels.get(&ch).is_some_and(|c| c.open) {
                 return Err("ce canal n'est pas en écoute ouverte".into());
             }
-            if !st.channels.get(&ch).is_some_and(|c| c.lets_in(me)) {
+            if !st.opens(me, ch) {
                 return Err(LOCKED.into());
             }
             if !st
@@ -1808,10 +1779,7 @@ impl Server {
     /// Peut-il lire ce canal, là, sans rien demander ?
     fn may_read(st: &Inner, c: &Client, channel: ChannelId) -> bool {
         c.sees(channel)
-            || st
-                .channels
-                .get(&channel)
-                .is_some_and(|ch| ch.lets_in(c) && ch.trusts(c))
+            || st.opens(c, channel) && st.channels.get(&channel).is_some_and(|ch| ch.trusts(c))
     }
 
     /// Envoie les messages d'avant `before`.
@@ -2104,7 +2072,7 @@ impl Server {
         let Some(ch) = st.channels.get(&channel) else {
             return Err("canal inconnu".into());
         };
-        let lets_in = st.clients.get(&id).is_some_and(|c| ch.lets_in(c));
+        let lets_in = st.clients.get(&id).is_some_and(|c| st.opens(c, channel));
         let needs_password =
             ch.password.is_some() && !st.clients.get(&id).is_some_and(|c| ch.trusts(c));
         if !lets_in && !st.sees(id, channel) {
@@ -2172,7 +2140,7 @@ impl Server {
         // le contrôle de mot de passe mute `st` et ne peut donc pas garder une
         // référence au canal en même temps.
         let max_clients = ch.info.max_clients;
-        let lets_in = st.clients.get(&id).is_some_and(|c| ch.lets_in(c));
+        let lets_in = st.clients.get(&id).is_some_and(|c| st.opens(c, channel));
         let welcome = st
             .clients
             .get(&id)
@@ -2244,7 +2212,7 @@ impl Server {
         password: Option<String>,
         permanent: bool,
     ) -> Res {
-        self.create(id, name, parent, password, permanent, false)
+        self.create(id, name, parent, password, permanent, false, None)
     }
 
     /// Crée un canal textuel. Personne n'y entre : il est toujours permanent.
@@ -2255,9 +2223,36 @@ impl Server {
         parent: Option<ChannelId>,
         password: Option<String>,
     ) -> Res {
-        self.create(id, name, parent, password, true, true)
+        self.create(id, name, parent, password, true, true, None)
     }
 
+    /// Crée un canal privé : `guests`, l'auteur et les administrateurs du
+    /// serveur le voient et y entrent. Il l'est dès sa naissance : personne
+    /// d'autre n'en apprend l'existence.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_private_channel(
+        &self,
+        id: ClientId,
+        name: &str,
+        parent: Option<ChannelId>,
+        password: Option<String>,
+        permanent: bool,
+        text_only: bool,
+        guests: Vec<rights::Person>,
+    ) -> Res {
+        let permanent = permanent || text_only;
+        self.create(
+            id,
+            name,
+            parent,
+            password,
+            permanent,
+            text_only,
+            Some(guests),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn create(
         &self,
         id: ClientId,
@@ -2266,6 +2261,7 @@ impl Server {
         password: Option<String>,
         permanent: bool,
         text_only: bool,
+        guests: Option<Vec<rights::Person>>,
     ) -> Res {
         let Some(name) = clean_channel_name(name) else {
             return Err("nom de canal invalide (le « / » n'est pas autorisé)".into());
@@ -2281,7 +2277,17 @@ impl Server {
         if permanent && !actor.may(rights::CHANNELS) {
             return Err("ton rôle ne peut pas créer de canal permanent".into());
         }
-        let owner = (!permanent).then(|| Self::person(actor));
+        let hidden = guests.is_some();
+        // Un canal temporaire appartient à qui l'a créé. Un canal privé aussi,
+        // sauf si son auteur y entre déjà partout.
+        let owner =
+            (!permanent || hidden && actor.info.role != Role::Admin).then(|| Self::person(actor));
+        let mut access = Access {
+            admins: owner.into_iter().collect(),
+            guests: guests.unwrap_or_default(),
+            ..Access::default()
+        };
+        access.sanitize(|_| false);
         if st.channels.len() >= 2000 {
             return Err("trop de canaux".into());
         }
@@ -2315,11 +2321,10 @@ impl Server {
                 .max()
                 .unwrap_or(0),
         };
-        Self::broadcast_locked(&st, &ServerMsg::ChannelCreated(info.clone()));
         st.channels.insert(
             new_id,
             Channel {
-                info,
+                info: info.clone(),
                 password: password.clone(),
                 open: false,
                 text_only,
@@ -2330,20 +2335,23 @@ impl Server {
                 screen_size: 0,
                 screen_moved: None,
                 quiet: false,
-                lock: None,
+                lock: hidden.then(Vec::new),
+                hidden,
                 no_text: false,
                 no_voice: false,
                 afk: false,
-                // Un canal temporaire appartient à qui l'a créé.
-                access: Access {
-                    admins: owner.into_iter().collect(),
-                    ..Access::default()
-                },
+                access,
             },
         );
+        Self::cover_new_locked(&st, new_id);
+        Self::broadcast_locked(&st, &ServerMsg::ChannelCreated(info));
+        if hidden {
+            Self::broadcast_locked(&st, &Self::rules_msg(&st));
+            Self::broadcast_since(&st, V30, &Self::hidden_msg(&st));
+        }
         Self::broadcast_since(&st, V16, &Self::accesses_msg(&st));
         if text_only {
-            Self::broadcast_locked(&st, &self.extras_msg(&st));
+            Self::broadcast_locked(&st, &Self::extras_msg(&st));
         }
         if permanent {
             let parent_name = parent
@@ -2454,6 +2462,7 @@ impl Server {
                     screen_size: ch.screen_size,
                     quiet: ch.quiet,
                     lock: ch.lock.clone(),
+                    hidden: ch.hidden,
                     no_text: ch.no_text,
                     no_voice: ch.no_voice,
                     afk: ch.afk,
@@ -2567,6 +2576,10 @@ impl Server {
             }
             cur = c.info.parent;
         }
+        let home = st.is_within(st.default_channel, channel);
+        if home && parent.is_some_and(|p| st.is_private(p)) {
+            return Err("le canal d'accueil ne peut pas aller dans un canal privé".into());
+        }
         if st.channels.values().any(|c| {
             c.info.id != channel && c.info.parent == parent && c.info.name.to_lowercase() == name
         }) {
@@ -2597,6 +2610,8 @@ impl Server {
         }
         let new_key = Self::channel_key(&st, channel);
         st.store.rename_channel(&old_key, &new_key);
+        // Entré dans un canal privé, il se ferme à ceux qui ne le voient plus.
+        self.enforce_locked(&mut st);
         Self::save_layout_locked(&mut st);
         Ok(())
     }
@@ -2886,7 +2901,7 @@ impl Server {
                     let away: Vec<&Client> = st
                         .clients
                         .values()
-                        .filter(|c| !c.sees(ch) && place.lets_in(c))
+                        .filter(|c| !c.sees(ch) && st.opens(c, ch))
                         .filter(|c| place.trusts(c))
                         .collect();
                     let names: Vec<&str> = away.iter().map(|c| c.info.nickname.as_str()).collect();
@@ -2910,7 +2925,7 @@ impl Server {
                 for c in st.clients.values().filter(|c| {
                     !c.sees(ch)
                         && place.is_some_and(|p| {
-                            p.lets_in(c) && (p.password.is_none() || c.unlocked.contains(&ch))
+                            st.opens(c, ch) && (p.password.is_none() || c.unlocked.contains(&ch))
                         })
                 }) {
                     Self::send_to(c, &ServerMsg::Activity { channel: ch });
@@ -3194,7 +3209,7 @@ impl Server {
     // Personnalisation
     // -----------------------------------------------------------------------
 
-    fn extras_msg(&self, st: &Inner) -> ServerMsg {
+    fn extras_msg(st: &Inner) -> ServerMsg {
         ServerMsg::Extras {
             tag: st.store.tag().to_string(),
             banner: st.store.banner(),
@@ -3282,7 +3297,7 @@ impl Server {
         };
         ch.text_only = text_only;
         let permanent = ch.info.permanent;
-        Self::broadcast_locked(&st, &self.extras_msg(&st));
+        Self::broadcast_locked(&st, &Self::extras_msg(&st));
         if permanent {
             Self::save_layout_locked(&mut st);
         }
@@ -3458,12 +3473,19 @@ impl Server {
         if ch.quiet == rule.quiet && ch.lock == lock {
             return Ok(());
         }
-        ch.quiet = rule.quiet;
-        ch.lock = lock;
         let permanent = ch.info.permanent;
-        Self::broadcast_locked(&st, &Self::rules_msg(&st));
+        let inside = Self::private_guests_locked(&st, channel);
+        if let Some(ch) = st.channels.get_mut(&channel) {
+            ch.quiet = rule.quiet;
+            ch.lock = lock;
+            // Ouvert à tous, un canal n'a plus rien de privé.
+            ch.hidden &= ch.lock.is_some();
+        }
         self.keep_manager_locked(&mut st, actor, channel);
+        self.dismiss_locked(&mut st, channel, inside);
+        Self::broadcast_locked(&st, &Self::rules_msg(&st));
         Self::broadcast_since(&st, V16, &Self::accesses_msg(&st));
+        Self::broadcast_since(&st, V30, &Self::hidden_msg(&st));
         // Ceux qui sont dedans restent ; ceux qui lisaient ou écoutaient de
         // l'extérieur s'arrêtent là s'ils ne peuvent plus entrer.
         self.enforce_locked(&mut st);
@@ -3497,6 +3519,9 @@ impl Server {
                     Some(c) if c.text_only || !c.info.permanent => {
                         return Err("le canal AFK doit être un canal vocal permanent".into());
                     }
+                    Some(_) if st.is_private(ch) => {
+                        return Err("le canal AFK ne peut pas être privé".into());
+                    }
                     Some(_) => {}
                 }
             }
@@ -3504,7 +3529,7 @@ impl Server {
         let named = |st: &Inner| {
             st.channels
                 .values()
-                .find(|c| c.info.name == NAME && c.info.permanent && !c.text_only)
+                .find(|c| c.info.name == NAME && c.info.permanent && !c.text_only && !c.hidden)
                 .map(|c| c.info.id)
         };
         let mut channel = channel;
@@ -3647,7 +3672,7 @@ impl Server {
             return Ok(());
         }
         st.store.set_banner(banner);
-        Self::broadcast_locked(&st, &self.extras_msg(&st));
+        Self::broadcast_locked(&st, &Self::extras_msg(&st));
         Ok(())
     }
 
@@ -3901,6 +3926,11 @@ impl Server {
             if let Some(c) = whisper.and_then(|w| st.clients.get(&w))
                 && c.info.id != from
                 && !c.info.deafened
+                // L'un des deux est dans un canal privé que l'autre ne voit pas.
+                && st
+                    .clients
+                    .get(&from)
+                    .is_some_and(|me| st.meets(me, c) && st.meets(c, me))
             {
                 c.link.send_voice(&packet);
             }
@@ -4216,7 +4246,7 @@ impl Server {
         }
         if let (Some(a), Some(ch)) = (st.clients.get(&actor), st.channels.get(&channel))
             && channel != st.default_channel
-            && !ch.lets_in(a)
+            && !(ch.lets_in(a) && st.shows(a, channel))
         {
             return Err(LOCKED.into());
         }
@@ -4648,9 +4678,11 @@ impl Server {
         if viewer.info.channel == channel || viewer.listening == Some(channel) {
             return true;
         }
-        st.channels
-            .get(&channel)
-            .is_some_and(|ch| ch.lets_in(viewer) && ch.trusts(viewer))
+        st.opens(viewer, channel)
+            && st
+                .channels
+                .get(&channel)
+                .is_some_and(|ch| ch.trusts(viewer))
     }
 
     /// Retire les spectateurs qui n'ont plus accès au canal d'un partage.
@@ -4758,9 +4790,7 @@ impl Server {
     }
 
     fn broadcast_locked(st: &Inner, msg: &ServerMsg) {
-        for c in st.clients.values() {
-            Self::send_to(c, msg);
-        }
+        Self::announce(st, 0, msg);
     }
 
     /// Envoie un message à un seul client.

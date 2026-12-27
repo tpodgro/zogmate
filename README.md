@@ -580,6 +580,11 @@ regarder un écran, poker, changer de pseudo, déplacer, expulser, rendre muet,
 - « Qui peut entrer » : ouvert à tous, ou privé. Un canal privé ne laisse entrer
   que les rôles et les personnes choisis. Un modérateur qui n'est pas choisi
   n'entre pas et ne peut pas changer ce réglage.
+- « Invisible pour les autres », activé d'office sur un canal privé : ceux qui ne
+  peuvent pas y entrer ne voient ni le canal, ni ses sous-canaux, ni les personnes
+  qui y sont. Elles leur semblent déconnectées, et ne peuvent pas leur écrire en
+  privé tant qu'elles y restent. Les administrateurs du serveur voient tout. On
+  peut aussi cocher « Canal privé » dès la création du canal et choisir les invités.
 - « Droits des rôles » : ce que chaque rôle peut faire dans ce canal, quand
   c'est différent du reste du serveur.
 - « Administrateurs » : des personnes qui règlent ce canal et décident qui y
@@ -742,6 +747,8 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - Les droits précis, les canaux privés avec invités et exclus, les
   administrateurs de canal et « Rendre muet » demandent un serveur 0.18 ou plus
   récent.
+- Rendre un canal privé invisible demande un serveur 0.29 ou plus récent. Une
+  application plus ancienne n'en voit rien non plus : c'est le serveur qui trie.
 - L'icône des rôles et la couleur de la flamme demandent un serveur
   0.19 ou plus récent. Le réglage du micro, les blocages, le halo et la
   reconnexion marchent avec tous les serveurs.

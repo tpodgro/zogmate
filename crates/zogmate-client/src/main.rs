@@ -319,6 +319,9 @@ struct ServerView {
     /// Dernier changement de canal de ma part.
     moved_at: Option<Instant>,
     silences: HashMap<ChannelId, zogmate_proto::ChannelSilence>,
+    /// Canaux privés, si le serveur connaît le protocole 30 : ceux qui ne peuvent
+    /// pas y entrer ne les voient pas.
+    hidden: Option<HashSet<ChannelId>>,
     /// Droits de chaque rôle (vide : serveur d'avant le protocole 16).
     role_rights: HashMap<zogmate_proto::RoleKey, zogmate_proto::rights::Rights>,
     /// Administrateurs, invités et droits propres à chaque canal.
@@ -518,6 +521,9 @@ enum Dialog {
         password: String,
         permanent: bool,
         text_only: bool,
+        /// Invisible pour ceux qui n'y sont pas invités.
+        private: bool,
+        guests: Vec<rights::Person>,
     },
     ChannelPassword {
         channel: ChannelId,
@@ -1366,6 +1372,7 @@ impl App {
                 custom_roles: Vec::new(),
                 role_keys: HashMap::new(),
                 channel_rules: HashMap::new(),
+                hidden: None,
                 afk: (0, None),
                 idle_kick: None,
                 asleep: HashSet::new(),
@@ -1623,6 +1630,7 @@ impl App {
             }
             ServerMsg::Afk { minutes, channel } => v.afk = (minutes, channel),
             ServerMsg::IdleKick(minutes) => v.idle_kick = Some(minutes),
+            ServerMsg::HiddenChannels(list) => v.hidden = Some(list.into_iter().collect()),
             ServerMsg::Asleep(list) => v.asleep = list.into_iter().collect(),
             ServerMsg::Rejected { reason } => toast = Some((reason, true)),
             ServerMsg::ChannelCreated(c) | ServerMsg::ChannelUpdated(c) => {
@@ -3262,6 +3270,8 @@ impl App {
                 password: String::new(),
                 permanent: v_admin,
                 text_only: false,
+                private: false,
+                guests: Vec::new(),
             };
             ui.close();
         }
@@ -3944,6 +3954,8 @@ impl App {
                     password: String::new(),
                     permanent: admin,
                     text_only: false,
+                    private: false,
+                    guests: Vec::new(),
                 }
             }
             Action::DeleteChannel(ch) => self.dialog = Dialog::DeleteChannel(ch),
@@ -3955,11 +3967,12 @@ impl App {
                     password: String::new(),
                     permanent: admin,
                     text_only: false,
+                    private: false,
+                    guests: Vec::new(),
                 }
             }
-            Action::EditChannel(ch) => {
-                self.open_channel_desk(ch);
-            }
+            Action::EditChannel(ch) => self.open_channel_desk(ch, false),
+            Action::EditAccess(ch) => self.open_channel_desk(ch, true),
             Action::MoveChannel {
                 channel,
                 parent,
@@ -4272,6 +4285,8 @@ impl App {
                     password,
                     permanent,
                     text_only,
+                    private,
+                    guests,
                 } => {
                     if admin {
                         let kinds = [(false, tr("Vocal")), (true, tr("Textuel"))];
@@ -4295,11 +4310,26 @@ impl App {
                     } else if !*text_only {
                         form::note(ui, tr("Il disparaît quand il est vide."));
                     }
+                    if let Some(v) = self.view.as_ref().filter(|v| v.hidden.is_some()) {
+                        form::toggle(ui, private, tr("Canal privé"), tr(rules::PRIVATE_TIP));
+                        if *private {
+                            server_ui::guest_list(self, ui, v, guests);
+                        }
+                    }
                     let valid = !name.trim().is_empty();
                     if buttons(ui, tr("Créer le canal"), valid, &mut keep) || (enter && valid) {
                         let name = name.trim().to_string();
                         let password = Some(password.clone()).filter(|p| !p.is_empty());
-                        self.send(if *text_only {
+                        self.send(if *private {
+                            ClientMsg::CreatePrivateChannel {
+                                name,
+                                parent: *parent,
+                                password,
+                                permanent: *permanent,
+                                text_only: *text_only,
+                                guests: guests.clone(),
+                            }
+                        } else if *text_only {
                             ClientMsg::CreateTextChannel {
                                 name,
                                 parent: *parent,
@@ -4953,6 +4983,8 @@ enum Action {
     CreateSub(ChannelId),
     CreateRoot,
     EditChannel(ChannelId),
+    /// Ses réglages, à la page de qui peut entrer.
+    EditAccess(ChannelId),
     MoveChannel {
         channel: ChannelId,
         parent: Option<ChannelId>,

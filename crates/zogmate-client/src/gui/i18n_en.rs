@@ -2120,6 +2120,15 @@ pub static EN: &[(&str, &str)] = &[
     ("Le langage, l'interface et la police", "The language, the interface and the font"),
     ("Voir", "View"),
     ("Toutes les licences", "All licences"),
+    ("Seules les personnes choisies le voient et y entrent. Pour les autres, ni le canal ni ceux qui y sont n'apparaissent : ils semblent déconnectés.", "Only the people you choose can see it and enter. For everyone else, neither the channel nor the people in it show up: they look offline."),
+    ("Ils ne voient ni le canal, ni ceux qui y sont, qui leur semblent déconnectés. Ceux qui n'y ont pas droit en sortent.", "They see neither the channel nor the people in it, who look offline to them. Anyone not allowed in is moved out."),
+    ("Canal privé…", "Private channel…"),
+    ("Canal privé", "Private channel"),
+    ("Invisible pour les autres", "Invisible to others"),
+    ("Privé, invisible pour les autres", "Private, invisible to others"),
+    ("Tu y entres toujours, comme les administrateurs du serveur", "You can always enter, like the server administrators"),
+    ("Les autres ne voient pas le canal", "Others don't see the channel"),
+    ("Canal privé : les autres ne le voient pas, ni ceux qui y sont", "Private channel: others can't see it, or the people in it"),
 ];
 
 #[rustfmt::skip]
@@ -2184,4 +2193,8 @@ pub static EN_DYN: &[(&str, &str)] = &[
     ("ce serveur est trop ancien pour faire des clips", "this server is too old to make clips"),
     ("ce partage vient de commencer, réessaie dans un instant", "this share has just started, try again in a moment"),
     ("ce partage est terminé", "this share is over"),
+    ("cette personne ne te voit pas tant que tu es dans un canal privé où elle ne peut pas entrer : elle ne pourrait pas te répondre", "this person can't see you while you are in a private channel they can't enter: they couldn't reply"),
+    ("le canal d'accueil ne peut pas être privé : on y arrive en se connectant", "the welcome channel can't be private: people arrive there when they connect"),
+    ("le canal d'accueil ne peut pas aller dans un canal privé", "the welcome channel can't go inside a private channel"),
+    ("le canal AFK ne peut pas être privé", "the AFK channel can't be private"),
 ];
