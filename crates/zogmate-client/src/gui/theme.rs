@@ -172,7 +172,7 @@ pub fn in_game() -> bool {
 
 /// Le thème d'un jeu, d'après son style.
 fn game(kind: Kind) -> &'static Theme {
-    static GAMES: [OnceLock<Theme>; 2] = [const { OnceLock::new() }; 2];
+    static GAMES: [OnceLock<Theme>; 3] = [const { OnceLock::new() }; 3];
     GAMES[kind as usize].get_or_init(|| {
         let style = styles::of(kind);
         let c = |name: &str| rgb(style.color(name));
@@ -555,6 +555,10 @@ mod tests {
             {
                 let _card = dress(&ctx, Kind::Poker);
                 assert!(pal().dark && pal().title == "salle");
+            }
+            {
+                let _night = dress(&ctx, Kind::Refuge);
+                assert!(pal().dark && pal().title == "title");
             }
             assert_eq!(pal().title, "atelier");
         }
