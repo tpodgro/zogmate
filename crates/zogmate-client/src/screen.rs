@@ -21,6 +21,9 @@ pub struct Frame {
     pub width: u32,
     pub height: u32,
     pub bgra: Vec<u8>,
+    /// Les proportions sous lesquelles elle est vue, si l'écran l'étire (jeu en
+    /// 4/3 étiré).
+    pub shape: Option<(u32, u32)>,
 }
 
 /// Ce qui est partagé.
@@ -176,6 +179,7 @@ pub fn thumbnail(f: &Frame, max_w: u32) -> Frame {
         width: w as u32,
         height: h as u32,
         bgra,
+        shape: f.shape,
     }
 }
 
@@ -286,6 +290,7 @@ pub fn test_pattern(w: u32, h: u32, t: u32) -> Frame {
         width: w,
         height: h,
         bgra,
+        shape: None,
     }
 }
 
@@ -293,7 +298,7 @@ pub fn test_pattern(w: u32, h: u32, t: u32) -> Frame {
 mod platform {
     use super::{Frame, Gone, Source, SourceInfo};
     use crate::duplicate::Duplicate;
-    use crate::front;
+    use crate::{front, panel};
     use anyhow::{Context, Result, bail};
     use std::ptr::null_mut;
     use std::time::{Duration, Instant};
@@ -625,13 +630,14 @@ mod platform {
             }
         }
 
-        fn frame(&self) -> Frame {
+        fn frame(&self, shape: Option<(u32, u32)>) -> Frame {
             let len = (self.w * self.h * 4) as usize;
             let bgra = unsafe { std::slice::from_raw_parts(self.bits, len).to_vec() };
             Frame {
                 width: self.w as u32,
                 height: self.h as u32,
                 bgra,
+                shape,
             }
         }
     }
@@ -661,14 +667,29 @@ mod platform {
         surface: Surface,
         /// Dernière image d'une fenêtre (réutilisée quand elle est réduite).
         last: Option<Frame>,
-        /// Taille de l'écran partagé pour GDI.
+        /// Taille de l'écran partagé pour GDI, et quand on l'a demandée.
         size: (i32, i32),
+        sized: Instant,
         gpu: Gpu,
+        /// Comment l'écran montre une image de cette taille.
+        shape: Option<Shape>,
     }
 
     /// Entre deux essais de copie par la carte graphique, ou deux questions à
     /// Windows sur le plein écran.
     const AGAIN: Duration = Duration::from_millis(500);
+
+    /// Entre deux questions à Windows sur la forme de l'écran, tant que la
+    /// définition ne change pas.
+    const SHAPE_AGAIN: Duration = Duration::from_secs(3);
+
+    /// Réponse de `panel::shape`, et pour quoi elle vaut.
+    struct Shape {
+        at: Instant,
+        screen: ScreenName,
+        size: (i32, i32),
+        seen: Option<(u32, u32)>,
+    }
 
     /// Copie de l'écran par la carte graphique, seulement quand GDI ne voit rien.
     #[derive(Default)]
@@ -750,6 +771,7 @@ mod platform {
             width,
             height,
             bgra: [0, 0, 0, 255].repeat((width * height) as usize),
+            shape: None,
         }
     }
 
@@ -763,8 +785,16 @@ mod platform {
     /// L'écran que cette fenêtre remplit, si elle est devant : une image de
     /// l'écran ne montre alors rien d'autre qu'elle.
     fn screen_filled_by(hwnd: HWND) -> Option<ScreenName> {
+        if unsafe { GetForegroundWindow() } != hwnd {
+            return None;
+        }
+        screen_covered_by(hwnd)
+    }
+
+    /// L'écran que cette fenêtre remplit, même si une autre est devant.
+    fn screen_covered_by(hwnd: HWND) -> Option<ScreenName> {
         unsafe {
-            if GetForegroundWindow() != hwnd || !front::covers_screen(hwnd) {
+            if !front::covers_screen(hwnd) {
                 return None;
             }
             let mut info: MONITORINFOEXW = std::mem::zeroed();
@@ -845,7 +875,9 @@ mod platform {
                         surface,
                         last: None,
                         size: (w, h),
+                        sized: Instant::now(),
                         gpu: Gpu::default(),
+                        shape: None,
                     }),
                     Err(e) => {
                         ReleaseDC(null_mut(), screen_dc);
@@ -882,6 +914,27 @@ mod platform {
             }
         }
 
+        /// Les proportions à donner à l'image de la surface, qui remplit cet
+        /// écran, s'il l'étire.
+        fn shape(&mut self, screen: &ScreenName) -> Option<(u32, u32)> {
+            let size = (self.surface.w, self.surface.h);
+            if let Some(s) = &self.shape
+                && s.screen == *screen
+                && s.size == size
+                && s.at.elapsed() < SHAPE_AGAIN
+            {
+                return s.seen;
+            }
+            let seen = panel::shape(screen, (size.0 as u32, size.1 as u32));
+            self.shape = Some(Shape {
+                at: Instant::now(),
+                screen: *screen,
+                size,
+                seen,
+            });
+            seen
+        }
+
         /// Met dans la surface l'image de cet écran vue par la carte graphique,
         /// avec le curseur. Faux : il faut s'en passer cette fois.
         fn draw_gpu(&mut self, name: &ScreenName) -> bool {
@@ -914,7 +967,19 @@ mod platform {
                 && self.gpu.needed()
                 && self.draw_gpu(&name)
             {
-                return Ok(self.surface.frame());
+                let shape = self.shape(&name);
+                return Ok(self.surface.frame(shape));
+            }
+            // Un jeu change la définition de l'écran sans prévenir : garder
+            // l'ancienne laisserait du noir autour de l'image.
+            if let Some(name) = self.screen
+                && self.sized.elapsed() > AGAIN
+            {
+                self.sized = Instant::now();
+                if let Some((r, _)) = monitors().into_iter().find(|(_, n)| *n == name) {
+                    self.origin = (r.left, r.top);
+                    self.size = (r.right - r.left, r.bottom - r.top);
+                }
             }
             if self.size != (self.surface.w, self.surface.h) {
                 self.surface = Surface::new(self.screen_dc, self.size.0, self.size.1)?;
@@ -941,7 +1006,8 @@ mod platform {
                 self.draw_cursor(self.origin);
                 GdiFlush();
             }
-            Ok(self.surface.frame())
+            let shape = self.screen.and_then(|name| self.shape(&name));
+            Ok(self.surface.frame(shape))
         }
 
         fn window_frame(&mut self) -> Result<Frame> {
@@ -972,7 +1038,8 @@ mod platform {
                         // dans l'image.
                         && screen_filled_by(self.hwnd).is_some()
                     {
-                        let frame = self.surface.frame();
+                        let shape = self.shape(&name);
+                        let frame = self.surface.frame(shape);
                         self.last = Some(frame.clone());
                         return Ok(frame);
                     }
@@ -1024,7 +1091,8 @@ mod platform {
                 }
                 GdiFlush();
             }
-            let frame = self.surface.frame();
+            let shape = screen_covered_by(self.hwnd).and_then(|name| self.shape(&name));
+            let frame = self.surface.frame(shape);
             self.last = Some(frame.clone());
             Ok(frame)
         }
@@ -1451,6 +1519,7 @@ mod platform {
                 width: w as u32,
                 height: h as u32,
                 bgra,
+                shape: None,
             };
             if self.window.is_some() {
                 self.last = Some(frame.clone());
@@ -1776,16 +1845,17 @@ impl Encoder {
             bail!("image capturée invalide");
         }
         // Réduction éventuelle (toujours à des dimensions paires, ≤ 65535).
-        let (mut w, mut h) = (frame.width, frame.height);
+        // L'écran étire l'image : on l'élargit pareil, pour que tous ceux qui
+        // regardent la voient comme le joueur, quelle que soit leur version.
+        let (sw, sh) = frame.shape.unwrap_or((frame.width, frame.height));
+        let mut h = frame.height;
         let max_h = if self.opts.max_height == 0 {
             4320
         } else {
             self.opts.max_height
         };
-        if h > max_h {
-            w = (w as u64 * max_h as u64 / h as u64) as u32;
-            h = max_h;
-        }
+        h = h.min(max_h);
+        let mut w = (h as u64 * sw as u64 / sh.max(1) as u64) as u32;
         w = (w & !1).clamp(2, 16384);
         h = (h & !1).clamp(2, 16384);
         let pixels: &mut [u8] = if (w, h) != (frame.width, frame.height) {
@@ -2270,6 +2340,7 @@ mod tests {
             width: 160,
             height: 90,
             bgra: [0, 0, 255, 255].repeat(160 * 90),
+            shape: None,
         });
         let mut enc = Encoder::new(ShareOptions::default());
         let camera = CameraOptions {
@@ -2282,6 +2353,7 @@ mod tests {
             width: 640,
             height: 350,
             bgra: [255, 0, 0, 255].repeat(640 * 350),
+            shape: None,
         };
         let (f, _) = enc.encode(blue.clone(), true).unwrap().unwrap();
         let mut view = ScreenView::default();
@@ -2362,11 +2434,13 @@ mod tests {
             width: 160,
             height: 90,
             bgra: [0, 255, 0, 255].repeat(160 * 90),
+            shape: None,
         });
         let blue = Frame {
             width: 640,
             height: 350,
             bgra: [255, 0, 0, 255].repeat(640 * 350),
+            shape: None,
         };
         let (f, key) = enc.encode(blue, false).unwrap().unwrap();
         assert!(!key && f.rects.iter().all(|r| r.y >= 384));
@@ -2444,6 +2518,33 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!((f.width, f.height), (320, 180));
+    }
+
+    /// Un jeu en 1280 × 960 étiré sur un écran 16/9 arrive en 16/9, bords
+    /// compris, sans bandes.
+    #[test]
+    fn a_stretched_game_fills_the_view() {
+        for (max_height, size) in [(1080, (1706, 960)), (720, (1280, 720))] {
+            let mut enc = Encoder::new(ShareOptions {
+                max_height,
+                ..Default::default()
+            });
+            let frame = Frame {
+                width: 1280,
+                height: 960,
+                bgra: [40, 90, 200, 255].repeat(1280 * 960),
+                shape: Some((1920, 1080)),
+            };
+            let (f, _) = enc.encode(frame, false).unwrap().unwrap();
+            assert_eq!((f.width, f.height), size);
+            let mut view = ScreenView::default();
+            view.apply(decode(&f, None).unwrap());
+            let row = size.0 as usize * 4;
+            let middle = &view.rgba[row * (size.1 as usize / 2)..][..row];
+            for px in [&middle[..4], &middle[row - 4..]] {
+                assert!(px[0] > 180 && px[2] < 60, "bord noir : {px:?}");
+            }
+        }
     }
 
     #[test]
