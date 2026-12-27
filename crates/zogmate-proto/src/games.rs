@@ -1,8 +1,11 @@
-//! Les jeux d'un canal : un dessin à deviner (« Gribouille ») et un poker.
+//! Les jeux d'un canal : un dessin à deviner (« Gribouille »), un poker, et une
+//! veillée où des Souffleurs se cachent parmi les flammes (« Qui a soufflé ? »,
+//! dans [`crate::refuge`]).
 //!
 //! Le serveur tient la partie. Chacun reçoit sa vue de la table, sans ce qu'il ne
 //! doit pas savoir : le mot à trouver, les cartes des autres.
 
+use crate::refuge::{MAX_FLAMES, MIN_FLAMES, RefugeAct, RefugeSetup, RefugeView};
 use crate::{ChannelId, clean_text};
 use serde::{Deserialize, Serialize};
 
@@ -40,6 +43,8 @@ pub const MAX_POINTS: usize = 256;
 pub enum Kind {
     Draw,
     Poker,
+    // ---- Protocole 32 ----
+    Refuge,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +95,8 @@ impl Default for PokerSetup {
 pub enum Setup {
     Draw(DrawSetup),
     Poker(PokerSetup),
+    // ---- Protocole 32 ----
+    Refuge(RefugeSetup),
 }
 
 impl Setup {
@@ -97,6 +104,7 @@ impl Setup {
         match kind {
             Kind::Draw => Self::Draw(DrawSetup::default()),
             Kind::Poker => Self::Poker(PokerSetup::default()),
+            Kind::Refuge => Self::Refuge(RefugeSetup::default()),
         }
     }
 
@@ -104,12 +112,13 @@ impl Setup {
         match self {
             Self::Draw(_) => Kind::Draw,
             Self::Poker(_) => Kind::Poker,
+            Self::Refuge(_) => Kind::Refuge,
         }
     }
 
     pub fn stake(&self) -> u32 {
         match self {
-            Self::Draw(_) => 0,
+            Self::Draw(_) | Self::Refuge(_) => 0,
             Self::Poker(p) => p.stake,
         }
     }
@@ -118,6 +127,15 @@ impl Setup {
         match self {
             Self::Draw(_) => MAX_ARTISTS,
             Self::Poker(_) => MAX_POKER,
+            Self::Refuge(_) => MAX_FLAMES,
+        }
+    }
+
+    /// Joueurs qu'il faut pour commencer.
+    pub fn least(&self) -> usize {
+        match self {
+            Self::Draw(_) | Self::Poker(_) => 2,
+            Self::Refuge(_) => MIN_FLAMES,
         }
     }
 
@@ -142,6 +160,7 @@ impl Setup {
                 p.seconds = p.seconds.clamp(10, 90);
                 p.level = p.level.clamp(1, 20);
             }
+            Self::Refuge(r) => r.sanitize(),
         }
     }
 }
@@ -261,6 +280,8 @@ pub enum Act {
     Play(Move),
     /// Une autre partie avec les mêmes joueurs (gérant).
     Again,
+    // ---- Protocole 32 ----
+    Refuge(RefugeAct),
 }
 
 /// Une partie en cours sur le serveur, telle que tout le monde la voit.
@@ -311,6 +332,9 @@ pub enum Stage {
     Poker(PokerView),
     /// Fini : les places, du premier au dernier.
     Over(Vec<u8>),
+    // ---- Protocole 32 ----
+    /// La veillée au refuge, sa fin comprise.
+    Refuge(Box<RefugeView>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

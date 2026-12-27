@@ -677,7 +677,7 @@ pub fn art(p: &egui::Painter, rect: Rect) {
     let p = &p.with_clip_rect(rect.intersect(p.clip_rect()));
     let u = rect.height() / 150.0;
     p.rect_filled(rect, 20.0, DUSK);
-    parlor::backdrop(p, rect, 20.0);
+    parlor::backdrop(p, rect, 20.0, "salle-mini.webp");
     let at = rect.center() + vec2(0.0, 14.0 * u);
     // Le roi de cœur, la dame de trèfle et l'as de pique.
     for (x, y, angle, c) in [

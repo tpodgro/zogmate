@@ -1,5 +1,5 @@
 // Les jeux d'un canal : proposer une partie, l'attendre, y jouer. Les mêmes
-// tables que dans l'application (`gui/games.rs`, `sketch.rs`, `poker.rs`), avec
+// tables que dans l'application (`gui/games.rs`, `sketch.rs`, `poker.rs`, `refuge.rs`), avec
 // les mêmes proportions. On ne mise des Sparks que depuis l'application.
 'use strict';
 
@@ -10,12 +10,19 @@ const G = {
   tool: 'brush', ink: 1, width: 12,
 };
 // « Poker » reste tel quel : traduit, il deviendrait l'action de poker quelqu'un.
-const GAME_NAMES = { Draw: tr('Gribouille'), Poker: 'Poker' };
-const GAME_ICONS = { Draw: 'brush', Poker: 'cards' };
+const GAME_NAMES = { Draw: tr('Gribouille'), Poker: 'Poker', Refuge: tr('Qui a soufflé ?') };
+const GAME_ICONS = { Draw: 'brush', Poker: 'cards', Refuge: 'moon' };
 const GAME_PITCH = {
   Draw: tr('Chacun dessine un mot à son tour. Les autres le devinent, le plus vite possible.'),
   Poker: tr("Texas hold'em, jusqu'au dernier joueur. Gratuit, ou en misant des Sparks."),
+  Refuge: tr('Une nuit au refuge. Un Souffleur se cache parmi les flammes et les éteint : démasquez-le.'),
 };
+const GAME_STARTS = {
+  Draw: { rounds: 3, seconds: 80, english: LANG === 'en', words: [], only_mine: false },
+  Poker: { stake: 0, seconds: 30, level: 4 },
+  Refuge: { blowers: 0, chores: 5, talk: 90, breath: 25, voices: 'Near', reveal: true },
+};
+const GAME_LEAST = { Draw: 2, Poker: 2, Refuge: 4 }, GAME_MOST = { Draw: 12, Poker: 8, Refuge: 12 };
 const act = (what) => send({ Game: what });
 const kindOf = (t) => Object.keys(t.setup)[0];
 const setupOf = (t) => t.setup[kindOf(t)];
@@ -139,9 +146,11 @@ function onSaid(v) {
 function onTable(table) {
   const before = G.table;
   G.table = table; G.at = performance.now();
+  // Une nouvelle partie part d'une carte vide.
+  if (table && before && stageOf(before) === 'Refuge' && stageOf(table) !== 'Refuge') forgetNight();
   if (!table) { G.shown = false; G.words = null; G.nodes = null; renderGame(); return; }
   const seated = table.me !== null, now = stageOf(table), then = before ? stageOf(before) : '';
-  if (!before || before.id !== table.id) { G.said = []; sheet.clear(); G.nodes = null; G.raise = { key: '', to: 0 }; }
+  if (!before || before.id !== table.id) { G.said = []; sheet.clear(); forgetNight(); G.nodes = null; G.raise = { key: '', to: 0 }; }
   if (!before) { G.shown = seated; if (!seated) beep('gamenew'); }
   if (seated && (!before || before.me === null || (then === 'Waiting' && now !== 'Waiting'))) { G.shown = true; if (phone() && !atHome()) setNav(true); }
   if (now === 'Draw') {
@@ -153,7 +162,8 @@ function onTable(table) {
   } else if (now === 'Poker') {
     const p = table.stage.Poker, old = then === 'Poker' ? before.stage.Poker.turn : null;
     if (p.turn !== null && p.turn === table.me && old !== p.turn) beep('gameturn');
-  } else if (now === 'Over' && (then === 'Draw' || then === 'Poker')) beep('gameover');
+  } else if (now === 'Refuge') refugeNews(table.stage.Refuge, then === 'Refuge' ? before.stage.Refuge : null, table.me);
+  else if (now === 'Over' && (then === 'Draw' || then === 'Poker')) beep('gameover');
   renderGame();
 }
 // La connexion s'arrête, ou reprend sur un serveur qui dira où on en est.
@@ -166,13 +176,11 @@ function openGames() {
     card.classList.add('game-choice');
     card.append(el('h2', '', tr('À quoi on joue ?')), el('p', 'muted', tr("La partie s'ouvre dans ton canal et tu la gères. Tu règles tout avant de commencer.")));
     const row = el('div', 'game-cards');
-    for (const kind of ['Draw', 'Poker']) {
+    // Le refuge est venu avec le protocole 34.
+    for (const kind of S.protocol >= 34 ? ['Refuge', 'Draw', 'Poker'] : ['Draw', 'Poker']) {
       const b = el('button', 'game-card'); b.type = 'button';
       b.append(gameArt(kind), el('b', '', GAME_NAMES[kind]), el('span', '', GAME_PITCH[kind]));
-      b.onclick = () => {
-        close();
-        act({ Open: kind === 'Draw' ? { Draw: { rounds: 3, seconds: 80, english: LANG === 'en', words: [], only_mine: false } } : { Poker: { stake: 0, seconds: 30, level: 4 } } });
-      };
+      b.onclick = () => { close(); act({ Open: { [kind]: GAME_STARTS[kind] } }); };
       row.append(b);
     }
     const end = el('div', 'row ending'), no = el('button', '', tr('Annuler')); no.type = 'button'; no.onclick = close;
@@ -214,6 +222,7 @@ function renderGame() {
   if (stage === 'Waiting') renderWaiting();
   else if (stage === 'Draw') renderSketch();
   else if (stage === 'Poker') renderPoker();
+  else if (stage === 'Refuge') renderRefuge();
   else renderOver();
 }
 const timeLeft = () => Math.max(0, G.table.left - (performance.now() - G.at));
@@ -241,7 +250,7 @@ function renderStrip() {
   }
   const tool = (glyph, tip, fn) => { const b = el('button', 'ghost sq'); b.type = 'button'; b.title = tip; b.setAttribute('aria-label', tip); setIcon(b, glyph, 20); b.onclick = fn; strip.append(b); };
   if (t.me !== null) {
-    tool('leave', tr('Quitter la partie'), () => (stage === 'Waiting' ? act('Leave') : askGame(stage === 'Poker' && stakeOf(t) > 0 ? tr('Quitter la partie ? Ta mise sera perdue.') : tr('Quitter la partie ?'), 'Leave')));
+    tool('leave', tr('Quitter la partie'), () => (stage === 'Waiting' || (stage === 'Refuge' && t.stage.Refuge.phase === 'Over') ? act('Leave') : askGame(stage === 'Poker' && stakeOf(t) > 0 ? tr('Quitter la partie ? Ta mise sera perdue.') : tr('Quitter la partie ?'), 'Leave')));
   }
   if (hosting() || managesChannel(t.channel)) tool('close', tr('Fermer la partie'), () => askGame(tr('Fermer la partie pour tout le monde ?'), 'Close'));
   tool('minimize', tr('Revoir le lobby, la partie continue'), hideGame);
@@ -262,6 +271,7 @@ function tickGame() {
   if (stage === 'Waiting') sub = tr('On attend les joueurs');
   else if (stage === 'Over') sub = tr('La partie est finie');
   else if (stage === 'Draw') sub = tr`Manche ${t.stage.Draw.round} sur ${setupOf(t).rounds}`;
+  else if (stage === 'Refuge') sub = refugeState(t.stage.Refuge);
   else {
     const p = t.stage.Poker, up = Math.max(0, p.raise_in - (performance.now() - G.at)), secs = Math.floor(up / 1000), [small, big] = p.blinds;
     sub = up ? tr`Blindes ${small} / ${big}, elles montent dans ${`${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`}` : tr`Blindes ${small} / ${big}, elles montent au prochain coup`;
@@ -280,13 +290,12 @@ function gameFace(i, size, asleep = false) {
 
 // --- La salle d'attente -------------------------------------------------------------------------
 function renderWaiting() {
-  const t = G.table, { body } = G.nodes, kind = kindOf(t), stake = stakeOf(t), host = hosting(), most = kind === 'Draw' ? 12 : 8;
+  const t = G.table, { body } = G.nodes, kind = kindOf(t), stake = stakeOf(t), host = hosting(), most = GAME_MOST[kind], least = GAME_LEAST[kind];
   const writing = body.contains(document.activeElement) && document.activeElement.tagName === 'TEXTAREA' ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
   const scroll = body.scrollTop;
   body.textContent = '';
   const page = el('div', 'game-page');
-  if (kind === 'Poker') warmParlor(); else warmDecor('atelier');
-  warmDecor('podium');
+  if (kind === 'Refuge') warmRefuge(); else { if (kind === 'Poker') warmParlor(); else warmDecor('atelier'); warmDecor('podium'); }
   page.append(gameArt(kind), el('p', 'muted', GAME_PITCH[kind]), el('h3', '', tr`Joueurs (${t.seats.length} sur ${most})`));
   const chairs = el('div', 'game-chairs');
   t.seats.forEach((seat, i) => {
@@ -313,18 +322,21 @@ function renderWaiting() {
   else if (t.me === null) { const full = t.seats.length >= most; main(full ? tr('La table est pleine') : tr('Rejoindre la partie'), !full, () => act('Join')); }
   else if (!host) { const boss = t.seats.find((s) => s.identity === t.host); note(tr`${boss ? boss.name : ''} lancera la partie quand tout le monde sera prêt.`); }
   if (host) {
-    if (!stake) main(tr('Commencer'), here.length >= 2, () => act('Start'));
-    if (here.length < 2) note(tr('Il faut être au moins deux. Tout le canal voit ta partie et peut la rejoindre.'));
+    if (!stake) main(tr('Commencer'), here.length >= least, () => act('Start'));
+    if (here.length < least && least > 2) note(tr`Il faut être au moins ${least}. Tout le canal voit ta partie et peut la rejoindre.`);
+    else if (here.length < least) note(tr('Il faut être au moins deux. Tout le canal voit ta partie et peut la rejoindre.'));
     else if (stake && missing) note(tr('On commence quand chacun a déposé sa mise.'));
     page.append(gameSetup(t, kind));
   } else {
     const s = setupOf(t), tags = el('div', 'game-tags');
     const all = kind === 'Draw'
       ? [tr`${s.rounds} manches`, tr`${s.seconds} s par dessin`, s.english ? tr('Mots en anglais') : tr('Mots en français'), t.custom ? tr`${t.custom} mots ajoutés` : '']
+      : kind === 'Refuge' ? [{ Near: tr('Voix de près'), Meetings: tr('Voix aux réunions'), Always: tr('Voix toujours ouvertes') }[s.voices], tr`Souffleurs : ${blowersFor(s, Math.max(4, t.seats.length))}`, tr`${s.chores} corvées chacun`, tr`${s.talk} s pour voter`]
       : [stake ? tr`Mise : ${stake} Sparks` : tr('Gratuit'), tr`${s.seconds} s pour jouer`, tr`Blindes toutes les ${s.level} min`];
     for (const text of all) if (text) tags.append(el('span', '', text));
     page.append(tags);
   }
+  if (kind === 'Refuge') page.append(refugeRules());
   body.append(page);
   body.scrollTop = scroll;
   if (writing) { const area = body.querySelector('textarea'); if (area) { area.focus(); area.setSelectionRange(...writing); } }
@@ -354,6 +366,14 @@ function gameSetup(t, kind) {
     only.append(tick, tr("Ne jouer qu'avec mes mots"));
     fold.append(el('summary', '', tr('Ajouter mes mots')), area, only, el('span', 'muted small', tr('À partir de dix mots')));
     box.append(fold);
+  } else if (kind === 'Refuge') {
+    const plain = (list) => list.map((n) => [n, String(n)]);
+    pills(tr('Voix'), VOICE_HINTS[s.voices], 'voices', [['Near', tr('De près')], ['Meetings', tr('Aux réunions')], ['Always', tr('Toujours')]]);
+    pills(tr('Souffleurs'), tr("Jamais plus d'un pour trois flammes"), 'blowers', [[0, tr`Auto (${blowersFor({ blowers: 0 }, Math.max(4, t.seats.length))})`], ...plain([1, 2, 3])]);
+    pills(tr('Corvées par flamme'), '', 'chores', plain([3, 5, 7]));
+    pills(tr('Temps pour voter'), '', 'talk', secs([45, 90, 150]));
+    pills(tr('Entre deux souffles'), '', 'breath', secs([15, 25, 40]));
+    pills(tr('Révéler les rôles'), tr('Après un vote, dit si la personne chassée soufflait'), 'reveal', [[true, tr('Oui')], [false, tr('Non')]]);
   } else {
     pills(tr('Temps pour jouer'), '', 'seconds', secs([15, 30, 60]));
     pills(tr('Partie'), tr`Les blindes montent toutes les ${s.level} minutes`, 'level', [[2, tr('Courte')], [4, tr('Normale')], [8, tr('Longue')]]);
@@ -563,6 +583,8 @@ function gameArt(kind) {
   const box = el('div', 'game-art ' + kind.toLowerCase());
   if (kind === 'Poker') {
     const canvas = el('canvas'); canvas.width = 900; canvas.height = 450; box.append(canvas); pokerArt(canvas);
+  } else if (kind === 'Refuge') {
+    const canvas = el('canvas'); canvas.width = 900; canvas.height = 450; box.append(canvas); refugeArt(canvas);
   } else {
     const stroke = (d, color, w = 5) => `<path d="${d}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
     box.innerHTML = `<svg viewBox="-150 -75 300 150" aria-hidden="true"><rect x="-90" y="-53" width="190" height="118" rx="12" fill="#c98f2a"/><rect x="-95" y="-59" width="190" height="118" rx="12" fill="#fff"/><path transform="translate(-34 45) scale(.071)" fill="#ffb45c" d="${ICONS.fire}"/>${stroke('M0-52C8-34 34-18 35 10 36 32 20 42 0 42S-36 32-35 10C-34-18-8-34 0-52Z', '#ff502b')}${stroke('M-11 6V13M11 6V13', '#141518')}${stroke('M-8 24 0 29 8 24', '#141518', 4)}${stroke('M-78 40-66 34-56 42-44 35', '#1f6fd6')}${stroke('M52-34 62-44 72-34 82-44', '#2f8f4e')}</svg>`;
@@ -572,4 +594,4 @@ function gameArt(kind) {
 
 setIcon($('btn-game'), 'gamepad', 22);
 $('btn-game').onclick = openGames;
-new ResizeObserver(() => { if (!G.table || !G.shown || !G.nodes) return; const s = G.nodes.stage; if (s === 'Draw') laySketch(); else if (s === 'Poker') renderPoker(); }).observe($('game'));
+new ResizeObserver(() => { if (!G.table || !G.shown || !G.nodes) return; const s = G.nodes.stage; if (s === 'Draw') laySketch(); else if (s === 'Poker') renderPoker(); else if (s === 'Refuge') renderRefuge(); }).observe($('game'));

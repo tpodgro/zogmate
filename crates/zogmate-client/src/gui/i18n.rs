@@ -68,6 +68,12 @@ fn table() -> &'static HashMap<&'static str, &'static str> {
     TABLE.get_or_init(|| en::EN.iter().copied().collect())
 }
 
+/// Ce texte a-t-il son anglais ?
+#[cfg(test)]
+pub fn en_for_tests(text: &str) -> bool {
+    table().contains_key(text)
+}
+
 /// Texte dans la langue de l'interface.
 pub fn tr(text: &'static str) -> &'static str {
     match lang() {

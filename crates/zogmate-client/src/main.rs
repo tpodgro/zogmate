@@ -16,6 +16,8 @@ mod calls;
 mod cards;
 #[path = "gui/chat.rs"]
 mod chat;
+#[path = "gui/chores.rs"]
+mod chores;
 #[path = "gui/clips.rs"]
 mod clips;
 #[path = "gui/copy.rs"]
@@ -84,6 +86,8 @@ mod profile;
 mod ptt;
 #[path = "gui/raster.rs"]
 mod raster;
+#[path = "gui/refuge.rs"]
+mod refuge;
 #[path = "gui/remote.rs"]
 mod remote;
 #[path = "gui/report.rs"]
@@ -1553,7 +1557,8 @@ impl App {
             ServerMsg::Games(_)
             | ServerMsg::Table(_)
             | ServerMsg::Inked { .. }
-            | ServerMsg::Said(_) => self.hear_game(msg),
+            | ServerMsg::Said(_)
+            | ServerMsg::Steps(_) => self.hear_game(msg),
             ServerMsg::Welcome { .. } | ServerMsg::Pong { .. } => {}
             // Traités par `handle_chat`.
             ServerMsg::MessageEdited { .. }
