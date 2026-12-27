@@ -944,7 +944,8 @@ impl App {
     /// Où sont les partages en ce moment.
     pub(super) fn stage_place(&self) -> Place {
         match self.settings.stage_place {
-            Place::Scene if self.stage.raised => Place::Center,
+            // Sans scène, pas d'écran dans le lobby : les partages vont au centre.
+            Place::Scene if self.stage.raised || self.settings.scene_hidden => Place::Center,
             place => place,
         }
     }
@@ -1062,16 +1063,23 @@ impl App {
         Some(screen.center())
     }
 
-    /// Pas la place d'un écran au-dessus des flammes : un bouton suffit.
-    pub(super) fn ui_scene_buttons(&mut self, ui: &mut egui::Ui, room: egui::Rect) {
+    /// Pas la place d'un écran au-dessus des flammes, ou pas de scène : un bouton
+    /// suffit. Renvoie combien il y en a.
+    pub(super) fn ui_scene_buttons(
+        &mut self,
+        ui: &mut egui::Ui,
+        room: egui::Rect,
+        width: f32,
+    ) -> usize {
         let (_, waiting) = self.scene_shares();
-        let size = egui::vec2(150.0, 34.0);
+        let size = egui::vec2(width, 34.0);
         for (i, (id, name)) in waiting.iter().take(2).enumerate() {
             let at = room.right_top() - egui::vec2(size.x, -(i as f32) * (size.y + 6.0));
             if self.waiting_tile(ui, egui::Rect::from_min_size(at, size), *id, name) {
                 self.apply(super::Action::Watch(*id));
             }
         }
+        waiting.len().min(2)
     }
 
     /// Un partage qu'on ne regarde pas encore : qui partage, et de quoi le
@@ -1640,6 +1648,9 @@ impl App {
                     (Place::Center, icons::TV, tr("Afficher en grand, au centre")),
                     (Place::Scene, icons::FIRE, tr("Sur l'écran du lobby")),
                 ] {
+                    if place == Place::Scene && self.settings.scene_hidden {
+                        continue;
+                    }
                     let on = self.stage_place() == place;
                     if icons::button_with(ui, icon, tip, 30.0, None, on).clicked() && !on {
                         self.set_stage_place(place);

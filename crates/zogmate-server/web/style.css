@@ -115,7 +115,9 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
 .spot:hover { background: none; } .spot:active { transform: none; }
 #scene-place { position: absolute; right: 14px; top: 14px; display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 11px 0 10px; background: rgb(20 21 24 / .82); color: #c5c7cf; font-size: 14px; }
 #scene-place b { color: #fff; font-variant-numeric: tabular-nums; } #scene-place .ic:last-child { margin-left: 4px; } #scene-place:hover { background: #2d2e34; color: #fff; } .scene-open #scene-place { background: #2d2e34; } .scene-open #scene-place .ic:last-child { color: #ff8a5c; }
-#stage.band #scene-place { display: none; }
+#stage.band #scene-place, :is(#app.bare, #stage.band) .spot.mine { display: none; }
+/* Scène masquée : le fond de la page, et les réglages sans l'heure. */
+#app.bare #stage { background: var(--chat); } #app.bare #scene-place { padding: 0 10px; } #app.bare #scene-place .ic { margin: 0; }
 /* Dans le coin de la scène : le tchat, quand son panneau est fermé, et le plein écran. */
 #scene-tools { position: absolute; right: 14px; bottom: 14px; display: flex; gap: 8px; }
 #scene-tools button, #whole-close { position: relative; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; background: rgb(20 21 24 / .82); color: #c5c7cf; }

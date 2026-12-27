@@ -6102,14 +6102,16 @@ function renderAudience() {
 // À sa place au centre, au-dessus de la bande ; ou dans une fenêtre qu'on
 // déplace par sa barre et qu'on agrandit par son coin.
 let viewerRect = store.get('viewerRect', null), viewerPlace = store.get('viewerPlace', 'scene');
-// `scene` : sur l'écran du lobby ; `centre` : à sa place, en grand ; `loose` : fenêtre.
+// `scene` : sur l'écran du lobby, ou au centre si la scène est masquée ; `centre` : à sa place, en grand ; `loose` : fenêtre.
 function placeViewer() {
-  const box = $('viewer'), loose = viewerPlace === 'loose' && !phone(), scene = viewerPlace === 'scene' && !phone(), docked = !box.hidden && !loose && !scene;
+  const box = $('viewer'), loose = viewerPlace === 'loose' && !phone(), bare = !!S.settings.sceneHidden, scene = viewerPlace === 'scene' && !phone() && !bare, docked = !box.hidden && !loose && !scene;
   box.classList.toggle('loose', loose);
   box.classList.toggle('inscene', scene);
   $('stage').classList.toggle('band', docked);
-  $('viewer-dock').title = loose ? tr("Sur l'écran du lobby") : tr('Fenêtre flottante');
-  setIcon($('viewer-dock'), loose ? 'fire' : 'floating', 19);
+  $('viewer-dock').title = loose ? (bare ? tr('À sa place, au centre') : tr("Sur l'écran du lobby")) : tr('Fenêtre flottante');
+  setIcon($('viewer-dock'), loose ? (bare ? 'tv' : 'fire') : 'floating', 19);
+  // Sans scène, il est déjà au centre.
+  $('viewer-big').hidden = bare;
   $('viewer-big').title = docked ? tr("Sur l'écran du lobby") : tr('Afficher en grand, au centre');
   setIcon($('viewer-big'), docked ? 'fire' : 'tv', 19);
   renderCentre();
@@ -6528,6 +6530,7 @@ function onBinary(data) {
 
 // --- Démarrage ---------------------------------------------------------------------------------
 applyTheme();
+applySceneHidden();
 setIcon($('btn-menu'), 'menu');
 setIcon($('btn-settings'), 'settings', 22);
 setIcon($('btn-quit'), 'leave', 22);

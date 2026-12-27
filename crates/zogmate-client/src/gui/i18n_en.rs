@@ -2011,6 +2011,12 @@ pub static EN: &[(&str, &str)] = &[
     ("Pour moi", "For me"),
     ("Pour tout le canal", "For the whole channel"),
     ("Verrouiller la scène", "Lock the scene"),
+    ("Masquer la scène", "Hide the scene"),
+    ("Masquer la scène du lobby", "Hide the lobby scene"),
+    (
+        "Seulement chez toi : les flammes restent, sur un fond uni",
+        "Only for you: the flames stay, on a plain background",
+    ),
     ("Tout le monde voit le lieu choisi ici", "Everyone sees the place chosen here"),
     ("Tout le monde verra ce lieu, même ceux qui en ont choisi un autre", "Everyone will see this place, even those who picked another one"),
     ("Un admin a choisi ce lieu pour tout le canal.", "An admin chose this place for the whole channel."),
