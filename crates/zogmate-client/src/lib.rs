@@ -17,6 +17,7 @@ mod link;
 pub mod mic;
 pub mod net;
 mod opus;
+mod panel;
 pub mod screen;
 pub mod session;
 pub mod share_audio;

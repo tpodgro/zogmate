@@ -123,6 +123,11 @@ pub static EN: &[(&str, &str)] = &[
     ("Résolution", "Resolution"),
     ("Native", "Native"),
     ("Images par seconde", "Frames per second"),
+    ("Étirer l'image", "Stretch the picture"),
+    (
+        "Un jeu en 4/3 remplit l'image, sans bandes noires",
+        "A 4:3 game fills the picture, without black bars",
+    ),
     ("Chat", "Chat"),
     ("Afficher automatiquement les images", "Show images automatically"),
     ("Accepter les pokes", "Accept pokes"),

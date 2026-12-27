@@ -958,6 +958,7 @@ const PREF_PAGES = {
     const g = deskGroup(box), set = (key) => (v) => { setPref(key, v); if (share) share.worker.postMessage({ opts: shareOpts() }); };
     deskPick(g, tr('Résolution'), tr('Écran : sa taille réelle, plus nette mais plus lourde'), [[720, '720p'], [1080, '1080p'], [1440, '1440p'], [0, tr('Écran')]], S.settings.shareHeight, set('shareHeight'));
     deskPick(g, tr('Images par seconde'), tr("Plus il y en a, plus c'est fluide et plus il faut de débit"), [[10, '10'], [15, '15'], [30, '30']], S.settings.shareFps, set('shareFps'));
+    deskToggle(g, tr("Étirer l'image"), tr("Un jeu en 4/3 remplit l'image, sans bandes noires"), !!S.settings.shareStretched, set('shareStretched'));
   },
   look(box) {
     box.append(el('h3', '', tr('Thème')));

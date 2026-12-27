@@ -287,6 +287,12 @@ impl App {
                 tr("Partager aussi le son"),
                 tr("Tout le son du PC, sauf les voix de Zogmate"),
             );
+            changed.any |= form::toggle(
+                ui,
+                &mut s.share_stretched,
+                tr("Étirer l'image"),
+                tr("Un jeu en 4/3 remplit l'image, sans bandes noires"),
+            );
         });
         let more = tr("Choisir la résolution et les images par seconde");
         form::fold(ui, "qualite", more, |ui| {
