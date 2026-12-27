@@ -715,7 +715,9 @@ impl<'a> Tree<'a> {
             painter.galley(pill.center() - galley.size() / 2.0, galley, Color32::WHITE);
             right -= w + 6.0;
             on_air = Some(pill);
-            states.push(tr("En direct sur Twitch : clique sur TWITCH pour regarder"));
+            states.push(tr(
+                "En direct sur Twitch : clique sur TWITCH pour regarder dans le navigateur",
+            ));
         }
         if talking {
             let place =

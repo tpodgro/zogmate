@@ -916,7 +916,7 @@ const PREF_PAGES = {
     lookPage(box, me.nickname);
     deskText(box, tr('À propos de moi'), '', next.about, 190, 3, '', (v) => { next.about = v; });
     if (S.twitch) {
-      box.append(el('h3', '', tr('Ma chaîne Twitch')), el('div', 'muted small', tr('Quand tu es en direct, les autres peuvent regarder ton stream dans Zogmate.')));
+      box.append(el('h3', '', tr('Ma chaîne Twitch')), el('div', 'muted small', tr('Quand tu es en direct, les autres le voient et ouvrent ton stream dans leur navigateur.')));
       const input = el('input'); input.maxLength = 80; input.value = next.twitch; input.placeholder = tr('Nom ou adresse de la chaîne'); input.setAttribute('aria-label', tr('Ma chaîne Twitch')); input.spellcheck = false;
       input.oninput = () => { next.twitch = input.value; deskFoot(); };
       box.append(input);

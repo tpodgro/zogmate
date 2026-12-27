@@ -108,7 +108,7 @@ note, réponds comme ci-dessus.
 > Any color, twenty-one shapes and a wardrobe: eyes, mouths, glasses, hats, beards, wings and things to hold. The others see your choice. Some items unlock with Sparks, points you earn by talking, which you can turn off in the settings.
 >
 > SCREEN SHARING AND STREAMS
-> Share a whole screen or a single application, with its sound. A shared screen takes the center and your friends sit in front of it. When several people share, watch them side by side. Twitch streams of your friends open there too.
+> Share a whole screen or a single application, with its sound. A shared screen takes the center and your friends sit in front of it. When several people share, watch them side by side. When a friend is live on Twitch, one click opens their stream in your browser.
 >
 > VOICE
 > Opus at 48 kHz, noise suppression, voice detection or push-to-talk with a global key, volume per person.
@@ -182,7 +182,7 @@ open source, team chat
 > La couleur que tu veux, vingt et une silhouettes et une garde-robe : yeux, bouches, lunettes, chapeaux, barbes, ailes, objets à tenir. Les autres voient ton choix. Certains objets se débloquent avec des Sparks, des points gagnés en parlant, que tu peux refuser dans les réglages.
 >
 > PARTAGE D'ÉCRAN ET STREAMS
-> Partage un écran entier ou une seule application, avec son audio. L'écran partagé prend le centre et ta bande s'installe devant. Quand plusieurs personnes partagent, regarde-les côte à côte. Les streams Twitch de tes amis s'ouvrent là aussi.
+> Partage un écran entier ou une seule application, avec son audio. L'écran partagé prend le centre et ta bande s'installe devant. Quand plusieurs personnes partagent, regarde-les côte à côte. Quand un ami est en direct sur Twitch, un clic ouvre son stream dans ton navigateur.
 >
 > VOIX
 > Opus 48 kHz, suppression de bruit, détection de la voix ou « appuyer pour parler » avec une touche globale, volume par personne.

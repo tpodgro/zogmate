@@ -6,7 +6,6 @@ use super::i18n::tr;
 use super::icons;
 use super::stage::{CAMERA, Layout, tile_rects};
 use super::theme::{self, pal};
-use super::twitch::{self, TWITCH, is_twitch};
 use super::{App, motion};
 use eframe::egui::{self, Color32};
 use std::collections::HashSet;
@@ -21,7 +20,7 @@ const GAP: f32 = 6.0;
 /// Largeur de l'écran du lobby où plusieurs images se voient bien.
 const ROOMY: f32 = 640.0;
 
-/// Ce qu'on peut regarder : un partage d'écran ou un stream Twitch.
+/// Ce qu'on peut regarder : le partage d'une personne.
 #[derive(Clone)]
 pub struct Station {
     pub tile: ClientId,
@@ -91,8 +90,8 @@ enum Press {
 }
 
 impl App {
-    /// Les chaînes, toujours dans le même ordre : celles de mon canal, celles
-    /// des autres canaux, puis Twitch.
+    /// Les chaînes, toujours dans le même ordre : celles de mon canal, puis
+    /// celles des autres canaux.
     pub(super) fn stations(&self) -> Vec<Station> {
         let Some(v) = &self.view else {
             return Vec::new();
@@ -100,19 +99,11 @@ impl App {
         let mine = v.my_channel();
         let mut all: Vec<_> = v.clients.values().filter(|c| c.id != v.me).collect();
         all.sort_by_key(|c| (c.channel != mine, c.nickname.to_lowercase(), c.id));
-        let shares = all
-            .iter()
+        all.iter()
             .filter(|c| v.watching.contains(&c.id) || c.sharing && v.may_watch(c.channel))
-            .map(|c| c.id);
-        let streams = all
-            .iter()
-            .filter(|c| self.twitch.watched.contains(&c.id) || v.on_twitch(&c.identity))
-            .map(|c| c.id | TWITCH);
-        shares
-            .chain(streams)
-            .map(|tile| Station {
-                tile,
-                name: self.tile_name(tile),
+            .map(|c| Station {
+                tile: c.id,
+                name: self.tile_name(c.id),
             })
             .collect()
     }
@@ -181,9 +172,7 @@ impl App {
     fn set_wall(&mut self, wall: &[ClientId]) {
         let old = self.shares();
         for id in wall.iter().filter(|id| !old.contains(id)) {
-            if is_twitch(*id) {
-                self.twitch.watched.insert(*id & !TWITCH);
-            } else if self.view.as_mut().is_some_and(|v| v.watching.insert(*id)) {
+            if self.view.as_mut().is_some_and(|v| v.watching.insert(*id)) {
                 self.cmd(Command::Watch(*id));
             }
         }
@@ -214,10 +203,6 @@ impl App {
 
     /// À chaque image : dit au son quels streams on entend.
     pub(super) fn remote_tick(&mut self) {
-        // On a cliqué dans un lecteur Twitch : c'est lui qu'on veut entendre.
-        if let Some(id) = self.twitch.clicked() {
-            self.choose(id | TWITCH);
-        }
         let wall = self.shares();
         if wall.len() < 2 {
             self.stage.raised = false;
@@ -225,7 +210,6 @@ impl App {
             self.stage.all_sounds = false;
         }
         let heard = audible(&wall, self.chosen(), self.stage.all_sounds);
-        self.twitch.listen(&heard);
         if let Ok(mut h) = self.controls.heard_shares.lock()
             && *h != heard
         {
@@ -469,7 +453,6 @@ fn chip(
     over: bool,
 ) -> egui::Response {
     let p = pal();
-    let live = is_twitch(station.tile);
     let ink = match (on, over) {
         (true, _) => theme::INK,
         (false, true) => Color32::WHITE,
@@ -487,13 +470,8 @@ fn chip(
     let lit = if on { Color32::WHITE } else { p.accent };
     let fill = theme::mix(rest, lit, hot * 0.25);
     ui.painter().rect_filled(rect, CHIP / 2.0, fill);
-    if chosen || live && !on {
-        let color = if chosen { p.strong } else { twitch::PURPLE };
-        let color = if chosen && over {
-            Color32::WHITE
-        } else {
-            color
-        };
+    if chosen {
+        let color = if over { Color32::WHITE } else { p.strong };
         let ring = egui::Stroke::new(2.0_f32, color);
         let inside = egui::StrokeKind::Inside;
         ui.painter().rect_stroke(rect, CHIP / 2.0, ring, inside);
@@ -591,14 +569,8 @@ mod tests {
 
     #[test]
     fn only_the_chosen_stream_is_heard() {
-        let live = 2 | TWITCH;
-        assert_eq!(audible(&[1, live, 3], Some(3), false), HashSet::from([3]));
-        // Un stream Twitch fait taire les partages, et l'inverse.
-        assert_eq!(
-            audible(&[1, live], Some(live), false),
-            HashSet::from([live])
-        );
-        assert_eq!(audible(&[1, live], Some(1), true), HashSet::from([1, live]));
+        assert_eq!(audible(&[1, 2, 3], Some(3), false), HashSet::from([3]));
+        assert_eq!(audible(&[1, 2], Some(1), true), HashSet::from([1, 2]));
         assert!(audible(&[], None, false).is_empty());
     }
 }
