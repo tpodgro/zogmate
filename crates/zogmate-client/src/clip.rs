@@ -207,17 +207,23 @@ impl Tapes {
         *lock(&self.hushed)
     }
 
-    pub(crate) fn start(&self, sharer: ClientId) -> Arc<Watched> {
+    /// Garde ce partage jusqu'à ce qu'on lâche ce qui est rendu.
+    pub(crate) fn start(&self, sharer: ClientId) -> Taping<'_> {
         let tape: Arc<Watched> = Arc::default();
         lock(&self.tapes).insert(sharer, tape.clone());
-        tape
+        Taping {
+            tapes: self,
+            sharer,
+            tape,
+        }
     }
 
-    /// Oublie ce partage, sauf si on le regarde à nouveau depuis.
-    pub(crate) fn end(&self, sharer: ClientId, tape: &Arc<Watched>) {
-        let mut tapes = lock(&self.tapes);
-        if tapes.get(&sharer).is_some_and(|t| Arc::ptr_eq(t, tape)) {
-            tapes.remove(&sharer);
+    /// On ne regarde plus ce partage : tout est rendu aussitôt, sans attendre que le
+    /// serveur ferme son flux.
+    pub(crate) fn forget(&self, sharer: ClientId) {
+        let tape = lock(&self.tapes).remove(&sharer);
+        if let Some(tape) = tape {
+            *lock(&tape.tape) = Tape::default();
         }
     }
 
@@ -245,6 +251,24 @@ impl Tapes {
         let tape = lock(&self.tapes).get(&sharer).cloned();
         let tape = tape.context("ce partage est terminé")?;
         lock(&tape.tape).cut(Instant::now())
+    }
+}
+
+/// Tant qu'on tient cette valeur, un partage est gardé. La lâcher l'oublie, même si
+/// c'est la connexion qui coupe : sans partage, aucun clip ne reste.
+pub(crate) struct Taping<'a> {
+    tapes: &'a Tapes,
+    sharer: ClientId,
+    pub tape: Arc<Watched>,
+}
+
+impl Drop for Taping<'_> {
+    fn drop(&mut self) {
+        let mut tapes = lock(&self.tapes.tapes);
+        // Sauf si on le regarde à nouveau depuis.
+        if (tapes.get(&self.sharer)).is_some_and(|t| Arc::ptr_eq(t, &self.tape)) {
+            tapes.remove(&self.sharer);
+        }
     }
 }
 
@@ -1299,6 +1323,37 @@ mod tests {
             let n = ((*at - t0).as_millis() / 20) as i16;
             assert_eq!(k.read().unwrap()[..2], n.to_le_bytes());
         }
+    }
+
+    /// Quitter un partage rend tout, de quelque façon qu'on le quitte.
+    #[test]
+    fn nothing_is_kept_without_a_share() {
+        let tapes = Tapes::default();
+        let film = |taping: &Taping| {
+            taping.tape.see(Bytes::from(vec![7; 1 << 20]), true);
+            let tape = lock(&taping.tape.tape);
+            let Kept::Disk { file, .. } = &tape.shots[0].raw else {
+                panic!("resté en mémoire")
+            };
+            Arc::downgrade(file)
+        };
+        // Le flux s'arrête, ou la connexion coupe.
+        let taping = tapes.start(1);
+        let file = film(&taping);
+        assert!(tapes.cut(1).is_ok());
+        drop(taping);
+        assert!(tapes.cut(1).is_err() && file.upgrade().is_none());
+        // On ferme le partage alors que son flux vit encore un instant.
+        let taping = tapes.start(1);
+        film(&taping);
+        tapes.forget(1);
+        assert!(tapes.cut(1).is_err() && tapes.ears().is_empty());
+        assert!(lock(&taping.tape.tape).shots.is_empty());
+        // Regardé à nouveau : la fin de l'ancien flux n'efface pas le nouveau.
+        let again = tapes.start(1);
+        let file = film(&again);
+        drop(taping);
+        assert!(tapes.cut(1).is_ok() && file.upgrade().is_some());
     }
 
     #[test]

@@ -560,6 +560,7 @@ async fn run(
                 Some(Command::Unwatch(client)) => {
                     let _ = out_tx.send(ClientMsg::ScreenWatch { client, watch: false });
                     ctx.screens.lock().unwrap().remove(&client);
+                    controls.clips.forget(client);
                 }
             },
         }
@@ -1198,12 +1199,13 @@ async fn watch_stream(
     // La dernière image reste affichée si ce flux en remplace un autre.
     ctx.screens.lock().unwrap().entry(sharer).or_default();
     let began = Instant::now();
-    let tape = controls.clips.start(sharer);
+    // Lâché de quelque façon qu'on sorte d'ici, coupure comprise.
+    let taping = controls.clips.start(sharer);
     let mut reader = None;
     while let Ok(Some((raw, key))) = read_screen_frame_raw(&mut stream).await {
         let video = screen_frame_h264(&raw);
         // Décodage hors du thread réseau.
-        let watched = tape.clone();
+        let watched = taping.tape.clone();
         let decoded = tokio::task::spawn_blocking(move || {
             watched.see(raw.clone(), key);
             let decoded = decode_screen_frame(&raw).and_then(|(f, pane)| {
@@ -1263,7 +1265,7 @@ async fn watch_stream(
         }
         (ctx.notify)();
     }
-    controls.clips.end(sharer, &tape);
+    drop(taping);
     ctx.screens.lock().unwrap().remove(&sharer);
     ctx.emit(Event::ScreenEnded { sharer });
 }

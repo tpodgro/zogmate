@@ -1290,6 +1290,7 @@ impl App {
                     v.watching.remove(&sharer);
                 }
                 self.textures.remove(&sharer);
+                self.textures.remove(&(sharer | stage::CAMERA));
             }
             Event::Disconnected { reason, lost } => {
                 // Un départ voulu ou une expulsion citent des pseudos.
@@ -1689,6 +1690,7 @@ impl App {
             ServerMsg::ScreenEnded { sharer } => {
                 v.watching.remove(&sharer);
                 self.textures.remove(&sharer);
+                self.textures.remove(&(sharer | stage::CAMERA));
             }
             ServerMsg::Afk { minutes, channel } => v.afk = (minutes, channel),
             ServerMsg::IdleKick(minutes) => v.idle_kick = Some(minutes),
