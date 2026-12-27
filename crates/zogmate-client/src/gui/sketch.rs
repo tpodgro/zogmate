@@ -760,7 +760,7 @@ fn ui_reveal(ui: &egui::Ui, rect: Rect, d: &DrawView, seats: &Seats) {
     let k = k.map_or(1.0, motion::glide);
     let mut gains = d.gains.clone();
     gains.sort_by_key(|g| std::cmp::Reverse(g.1));
-    let rows = gains.len().min(6).max(1);
+    let rows = gains.len().clamp(1, 6);
     let size = vec2((rect.width() - 24.0).min(330.0), 96.0 + rows as f32 * 32.0);
     let at = rect.center() + vec2(0.0, 24.0 * (1.0 - k));
     let card = Rect::from_center_size(at, size);

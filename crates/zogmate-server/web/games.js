@@ -9,7 +9,7 @@ const G = {
   said: [], raise: { key: '', to: 0 }, words: null, wordsOpen: false, dealt: new Set(), nodes: null, turn: '',
   tool: 'brush', ink: 1, width: 12,
 };
-// « Poker » n'est pas traduit : c'est le même mot, et `tr` en ferait un « poke ».
+// « Poker » reste tel quel : traduit, il deviendrait l'action de poker quelqu'un.
 const GAME_NAMES = { Draw: tr('Gribouille'), Poker: 'Poker' };
 const GAME_ICONS = { Draw: 'brush', Poker: 'cards' };
 const GAME_PITCH = {

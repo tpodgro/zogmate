@@ -39,7 +39,7 @@ pub struct Player {
     /// A joué depuis la dernière vraie relance : il peut suivre, pas relancer.
     acted: bool,
     /// Parti pour de bon : ses jetons quittent la table à la fin du coup.
-    gone: bool,
+    pub gone: bool,
     /// Jetons au début du coup, pour départager ceux qui sortent ensemble.
     before: u32,
 }

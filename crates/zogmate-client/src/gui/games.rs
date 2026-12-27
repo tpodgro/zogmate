@@ -935,7 +935,7 @@ impl App {
         let order: Vec<usize> = order.iter().map(|i| usize::from(*i)).collect();
         let born = motion::changed(ui.ctx(), ui.id().with("podium"), &t.id, 0.9);
         let born = born.or(motion::appears(ui.ctx(), ui.id().with(("fin", &t.id)), 0.9));
-        let k = born.map_or(1.0, |k| k);
+        let k = born.unwrap_or(1.0);
         let middle = egui::Align2::CENTER_CENTER;
         let Some(first) = order.first() else { return };
         let win = tf!("{} gagne la partie !", seats.name(*first));

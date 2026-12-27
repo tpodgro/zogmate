@@ -4672,7 +4672,7 @@ fn a_drawing_is_guessed() {
         Event::Server(ServerMsg::Inked { strokes, .. }) if !strokes.is_empty() => Some(strokes),
         _ => None,
     };
-    assert_eq!(wait(&bob.s, "trait", inked), [line.clone()]);
+    assert_eq!(wait(&bob.s, "trait", inked), std::slice::from_ref(&line));
     // Qui arrive en route voit la feuille entière.
     let max = join(&srv, "Max");
     assert_eq!(wait(&max.s, "feuille", inked), [line]);
@@ -4689,9 +4689,10 @@ fn a_drawing_is_guessed() {
         wait(&ana.s, "aparté", found),
         Said::Guess { secret: true, .. }
     ));
-    play(&zoe, Act::Guess("zogmoh".into()));
+    let short = word[..word.len() - 1].to_lowercase();
+    play(&zoe, Act::Guess(short.clone()));
     match wait(&zoe.s, "à une lettre près", found) {
-        Said::Guess { text, secret, .. } => assert_eq!((&text[..], secret), ("zogmoh", false)),
+        Said::Guess { text, secret, .. } => assert_eq!((text, secret), (short, false)),
         s => panic!("{s:?}"),
     }
     assert!(matches!(wait(&zoe.s, "presque", found), Said::Near { .. }));
