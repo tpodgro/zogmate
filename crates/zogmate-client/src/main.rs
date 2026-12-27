@@ -780,7 +780,9 @@ impl App {
             settings.quiet_deaf,
             settings.quiet_live,
             settings.quiet_full,
+            settings.presence_kept,
         );
+        controls.set_sfx_device(settings.output_device.clone());
         controls.set_voice_volume(settings.voice_volume);
         calibrate::apply_treatment(&controls, &settings);
         controls
@@ -1029,10 +1031,15 @@ impl App {
     /// Quitte le serveur, avec le son qui le dit. Pour passer d'un serveur à
     /// un autre, `disconnect` suffit : l'arrivée a déjà le sien.
     fn leave_server(&mut self) {
+        self.leave_with(Sound::Disconnected);
+    }
+
+    fn leave_with(&mut self, sound: Sound) {
         // Une coupure a déjà fait entendre le sien.
         if self.view.is_some() && self.resume.is_none() {
-            let device = self.settings.output_device.clone();
-            self.controls.play_apart(device, Sound::Disconnected);
+            let call = self.in_call();
+            self.controls
+                .play_apart(if call { Sound::CallEnd } else { sound });
         }
         self.disconnect();
     }
@@ -1205,6 +1212,7 @@ impl App {
                 if let Some(e) = error {
                     tracing::warn!("partage arrêté : {e}");
                     let e = te(&e);
+                    self.controls.play(Sound::ShareStop);
                     self.toast(tf!("Partage d'écran arrêté : {}", e), true);
                 }
             }
@@ -1260,7 +1268,14 @@ impl App {
                     return;
                 }
                 let was_connected = self.view.is_some();
-                self.leave_server();
+                if !was_connected && !reason.is_empty() {
+                    self.controls.play_apart(Sound::Error);
+                }
+                self.leave_with(match lost {
+                    true => Sound::Lost,
+                    false if reason.is_empty() => Sound::Disconnected,
+                    false => Sound::Kicked,
+                });
                 if !was_connected && reason.contains("mot de passe incorrect") {
                     // Le texte tapé reste, il suffit de le corriger.
                     self.dialog = Dialog::ServerPassword(self.form_password.clone());
@@ -1402,7 +1417,10 @@ impl App {
                 self.exchange_keys(c);
                 self.restore_volume(c.id, &c.identity);
             }
-            self.controls.play(Sound::Connected);
+            // Revenu d'une coupure, ou arrivé.
+            let back = self.resume.is_some() && before.is_some();
+            self.controls
+                .play(if back { Sound::Back } else { Sound::Connected });
             if !self.settings.accept_pokes {
                 self.send(ClientMsg::SetPrefs {
                     accept_pokes: false,
@@ -1469,6 +1487,7 @@ impl App {
             }
             _ => {}
         }
+        let call = self.in_call();
         let Some(v) = &mut self.view else { return };
         let mut toast: Option<(String, bool)> = None;
         let mut new_files: Vec<FileInfo> = Vec::new();
@@ -1486,6 +1505,8 @@ impl App {
         let mut join_voices = false;
         let controls = &self.controls;
         let presence = self.settings.sound_presence;
+        // Dans un appel direct, « en ligne » n'a pas de sens : on rejoint l'appel.
+        let elsewhere = self.settings.sound_server && !call;
         let messages = self.settings.sound_messages;
         let focused = self.focused;
         let friends = &self.settings.friends;
@@ -1522,7 +1543,15 @@ impl App {
             ServerMsg::ChannelAccesses(list) => {
                 v.accesses = list.into_iter().map(|a| (a.channel, a.access)).collect();
             }
-            ServerMsg::Muzzled(list) => v.muzzled = list.into_iter().collect(),
+            ServerMsg::Muzzled(list) => {
+                let before = v.muzzled.contains(&v.me);
+                v.muzzled = list.into_iter().collect();
+                match (before, v.muzzled.contains(&v.me)) {
+                    (false, true) => controls.play(Sound::MicBlocked),
+                    (true, false) => controls.play(Sound::MicFreed),
+                    _ => {}
+                }
+            }
             ServerMsg::Staff(list) => v.staff = Some(list),
             ServerMsg::RoleIcons(list) => {
                 v.role_icons = list.into_iter().collect();
@@ -1635,12 +1664,14 @@ impl App {
                 v.forget(id);
             }
             ServerMsg::ClientJoined(c) => {
-                if friends.iter().any(|f| f.identity == c.identity) {
-                    controls.play(Sound::Friend);
+                let friend = friends.iter().any(|f| f.identity == c.identity);
+                let here = c.channel == v.my_channel();
+                if let Some(s) = arrival_sound(friend && !call, here, presence, elsewhere) {
+                    controls.play(s);
+                }
+                if friend {
                     toast = Some((tf!("{} vient de se connecter.", c.nickname), false));
                     seen = Some(c.clone());
-                } else if c.channel == v.my_channel() && presence {
-                    controls.play(Sound::Join);
                 }
                 // Il revient : sa conversation privée reprend sous son nouvel identifiant.
                 let old = v
@@ -1672,10 +1703,12 @@ impl App {
                         let who = (c.identity.clone(), Instant::now());
                         self.stage.missed.push(who);
                     }
-                    if c.channel == v.my_channel() {
-                        if presence {
-                            controls.play(Sound::Leave);
-                        }
+                    let friend = friends.iter().any(|f| f.identity == c.identity);
+                    let here = c.channel == v.my_channel();
+                    if let Some(s) = departure_sound(friend && !call, here, presence, elsewhere) {
+                        controls.play(s);
+                    }
+                    if here {
                         v.info(tf!("{} est parti ({})", c.nickname, i18n::td(&reason)));
                     }
                     if let Some(dm) = v.dms.get_mut(&id) {
@@ -1759,6 +1792,9 @@ impl App {
                     }
                 }
                 if !c.sharing {
+                    if was_sharing && c.channel == v.my_channel() && c.id != v.me {
+                        controls.play(Sound::ShareStop);
+                    }
                     v.watching.remove(&c.id);
                     v.viewers.remove(&c.id);
                 } else if c.channel == v.my_channel() && c.id != v.me && !was_sharing {
@@ -1916,7 +1952,10 @@ impl App {
             }
             ServerMsg::Bans(b) => v.bans = Some(b),
             ServerMsg::Notice { message } => toast = Some((message, false)),
-            ServerMsg::Error { message } => toast = Some((capitalize(&i18n::td(&message)), true)),
+            ServerMsg::Error { message } => {
+                controls.play(Sound::Error);
+                toast = Some((capitalize(&i18n::td(&message)), true));
+            }
             ServerMsg::ServerInfo {
                 name,
                 motd,
@@ -1995,7 +2034,7 @@ impl App {
                         seen = Some(c.clone());
                     } else if !v.friend_requests.contains(&from) {
                         v.friend_requests.push(from);
-                        controls.play(Sound::Friend);
+                        controls.play(Sound::Request);
                         toast = Some((
                             tf!(
                                 "{}#{} veut t'ajouter en ami : réponds dans la liste d'amis (accueil).",
@@ -2023,7 +2062,7 @@ impl App {
                     && let Some(c) = v.clients.get(&from)
                 {
                     if accept {
-                        controls.play(Sound::Friend);
+                        controls.play(Sound::Accepted);
                         toast = Some((tf!("{} a accepté ta demande d'ami.", c.nickname), false));
                         new_friend = Some(c.clone());
                     } else {
@@ -5269,6 +5308,26 @@ fn file_name(p: &std::path::Path) -> String {
         .unwrap_or_default()
 }
 
+/// Ce qu'on entend quand quelqu'un se connecte au serveur. `here` : il arrive
+/// dans mon canal ; `presence` et `elsewhere` : mes réglages, pour mon canal et
+/// pour le reste du serveur.
+fn arrival_sound(friend: bool, here: bool, presence: bool, elsewhere: bool) -> Option<Sound> {
+    match (friend, here) {
+        (true, _) => Some(Sound::Friend),
+        (false, true) => presence.then_some(Sound::Join),
+        (false, false) => elsewhere.then_some(Sound::Online),
+    }
+}
+
+/// Et quand il le quitte.
+fn departure_sound(friend: bool, here: bool, presence: bool, elsewhere: bool) -> Option<Sound> {
+    match (friend, here) {
+        (true, _) => Some(Sound::FriendGone),
+        (false, true) => presence.then_some(Sound::Leave),
+        (false, false) => elsewhere.then_some(Sound::Offline),
+    }
+}
+
 fn capitalize(s: &str) -> String {
     let mut c = s.chars();
     match c.next() {
@@ -6238,6 +6297,30 @@ mod tests {
         assert!(
             heights.iter().all(|h| (h - 210.0).abs() < 2.0),
             "{heights:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod presence_tests {
+    use super::*;
+
+    /// Chaque arrivée et chaque départ a son son, où que soit la personne.
+    #[test]
+    fn nobody_comes_or_goes_in_silence() {
+        for friend in [true, false] {
+            for here in [true, false] {
+                let came = arrival_sound(friend, here, true, true);
+                let gone = departure_sound(friend, here, true, true);
+                assert!(came.is_some() && gone.is_some() && came != gone);
+            }
+        }
+        assert_eq!(arrival_sound(false, true, true, true), Some(Sound::Join));
+        assert_eq!(arrival_sound(false, false, true, false), None);
+        assert_eq!(departure_sound(false, true, false, true), None);
+        assert_eq!(
+            departure_sound(true, false, false, false),
+            Some(Sound::FriendGone)
         );
     }
 }

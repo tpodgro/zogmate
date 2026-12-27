@@ -121,8 +121,7 @@ impl App {
             if self.in_call() || self.hosted_at(&place.server).is_some() {
                 return false;
             }
-            self.controls
-                .play_apart(self.settings.output_device.clone(), Sound::Disconnected);
+            self.controls.play_apart(Sound::Lost);
             self.resume = Some(Resume {
                 place,
                 since: Instant::now(),

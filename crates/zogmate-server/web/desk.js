@@ -664,7 +664,7 @@ function openSettings(tab) {
   openDesk(d);
 }
 const setPref = (key, value) => { S.settings[key] = value; store.set('settings', S.settings); if (key === 'calm') tellCalm(); };
-const SOUND_TESTS = [['join', tr('arrivée')], ['leave', tr('départ')], ['moved', tr('changement de canal')], ['message', 'message'], ['mention', tr('tag')], ['mute', tr('micro coupé')], ['unmute', tr('micro activé')], ['deafen', tr('son coupé')], ['undeafen', tr('son activé')], ['share', tr("partage d'écran")], ['friend', tr('ami')], ['poke', 'poke'], ['connect', tr('connexion')], ['disconnect', tr('déconnexion')]];
+const SOUND_TESTS = [['join', tr('arrivée')], ['leave', tr('départ')], ['moved', tr('changement de canal')], ['message', 'message'], ['mention', tr('tag')], ['mute', tr('micro coupé')], ['unmute', tr('micro activé')], ['deafen', tr('son coupé')], ['undeafen', tr('son activé')], ['share', tr("partage d'écran")], ['shareend', tr('fin de partage')], ['friend', tr('ami en ligne')], ['friendgone', tr('ami hors ligne')], ['online', tr('connexion ailleurs')], ['offline', tr('déconnexion ailleurs')], ['request', tr("demande d'ami")], ['accepted', tr('demande acceptée')], ['poke', 'poke'], ['connect', tr('connexion')], ['disconnect', tr('déconnexion')], ['lost', tr('connexion perdue')], ['back', tr('connexion rétablie')], ['kicked', tr('expulsion')], ['micblocked', tr('micro bloqué')], ['micfreed', tr('micro débloqué')], ['error', tr('erreur')]];
 // Mon apparence : s'applique aussitôt, et part une fois le choix posé.
 let lookTimer = 0;
 function lookPage(box, nick) {
@@ -935,10 +935,14 @@ const PREF_PAGES = {
         deskRow(list, name, mine ? '' : tr("À débloquer dans l'application"), set, { off: !mine });
       }
     }
+    const w = deskGroup(box, tr('Quels sons'));
+    deskToggle(w, tr('Arrivées et départs dans mon canal'), '', s.soundPresence !== false, (on) => setPref('soundPresence', on), { off: !s.sounds });
+    deskToggle(w, tr('Connexions et déconnexions sur tout le serveur'), '', s.soundServer !== false, (on) => setPref('soundServer', on), { off: !s.sounds });
     const q = deskGroup(box, tr('Aucun son de notification'));
     deskToggle(q, tr("Quand j'ai coupé le son"), '', s.quietDeaf !== false, (on) => setPref('quietDeaf', on), { off: !s.sounds });
     if (canShare()) deskToggle(q, tr('Quand je partage mon écran'), tr('Tes spectateurs ne les entendent pas non plus'), s.quietLive !== false, (on) => setPref('quietLive', on), { off: !s.sounds });
-    deskNote(box, tr('Couper ou rouvrir ton micro et ton son garde sa confirmation sonore.'));
+    if (canShare()) deskToggle(q, tr('Garder les arrivées et les départs'), tr('On les entend quand même pendant ton partage'), s.presenceKept !== false, (on) => setPref('presenceKept', on), { off: !s.sounds });
+    deskNote(box, tr("Ce qui t'arrive à toi s'entend toujours : micro, son, canal et connexion."));
     box.append(el('h3', '', tr('Écouter chaque son')));
     const listen = el('div', 'sound-tests');
     for (const [kind, name] of SOUND_TESTS) { const b = el('button', 'small', name); b.type = 'button'; b.onclick = () => beep(kind, true); listen.append(b); }

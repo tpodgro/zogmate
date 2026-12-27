@@ -326,6 +326,22 @@ struct ShareHandle {
     change: Arc<Mutex<Option<ShareOptions>>>,
 }
 
+/// Tant qu'on est sur un serveur, les sons passent par sa sortie audio.
+struct MixedSounds(Arc<Controls>);
+
+impl MixedSounds {
+    fn new(controls: Arc<Controls>) -> Self {
+        controls.mix_sounds(true);
+        Self(controls)
+    }
+}
+
+impl Drop for MixedSounds {
+    fn drop(&mut self) {
+        self.0.mix_sounds(false);
+    }
+}
+
 async fn run(
     params: ConnectParams,
     mut cmd_rx: mpsc::UnboundedReceiver<Command>,
@@ -379,19 +395,21 @@ async fn run(
         }
         break (conn, endpoint, fingerprint, first_time, send, recv, welcome);
     };
+    let controls = params.controls.clone();
+    let _sounds = MixedSounds::new(controls.clone());
     ctx.emit(Event::Connected {
         fingerprint,
         first_time,
     });
     ctx.emit(Event::Server(welcome));
 
-    let controls = params.controls.clone();
     controls.whisper.reset();
     let teller = ctx.clone();
     let tell = move |e| teller.emit(Event::AudioError(e));
     let audio = match audio::start(params.audio, params.controls.clone(), conn.clone(), tell) {
         Ok(a) => Some(a),
         Err(e) => {
+            controls.mix_sounds(false);
             ctx.emit(Event::AudioError(format!("{e:#}")));
             None
         }

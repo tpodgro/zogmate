@@ -43,6 +43,10 @@ impl Announcer {
     /// La phrase de cet évènement, s'il en a une et que la voix est libre.
     pub fn say(&mut self, sound: Sound) -> Option<Arc<[f32]>> {
         let phrase = self.phrases.get(sound.phrase()?)?;
+        // Un enregistrement plus ancien n'a pas toutes les phrases.
+        if phrase.is_empty() {
+            return None;
+        }
         let now = Instant::now();
         if self.until.is_some_and(|t| now < t) {
             return None;

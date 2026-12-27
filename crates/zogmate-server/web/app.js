@@ -387,6 +387,18 @@ const SOUNDS = {
   undeafen: [['soft', 130, 620, 0, 330, 1.1]],
   share: [['buzz', 220, 220, 0, 380, 0.55], ['buzz', 329.63, 329.63, 60, 340, 0.5], ['buzz', 440, 440, 120, 420, 0.5]],
   friend: [['bell', 1568, 1568, 0, 160, 0.6], ['bell', 1318.5, 1318.5, 110, 160, 0.6], ['bell', 2093, 2093, 220, 420, 0.7]],
+  shareend: [['buzz', 440, 440, 0, 120, 0.5], ['buzz', 329.63, 329.63, 110, 120, 0.5], ['buzz', 220, 110, 220, 300, 0.7]],
+  friendgone: [['bell', 2093, 2093, 0, 140, 0.6], ['bell', 1318.5, 1318.5, 110, 160, 0.6], ['bell', 1046.5, 1046.5, 220, 420, 0.7]],
+  online: [['soft', 349.23, 349.23, 0, 150, 0.8], ['soft', 523.25, 523.25, 150, 300, 0.8]],
+  offline: [['soft', 523.25, 523.25, 0, 150, 0.8], ['soft', 349.23, 349.23, 150, 300, 0.8]],
+  request: [['bell', 987.77, 987.77, 0, 200, 0.7], ['bell', 1480, 1480, 200, 460, 0.7]],
+  accepted: [['bell', 1046.5, 1046.5, 0, 90, 0.7], ['bell', 1318.5, 1318.5, 70, 90, 0.7], ['bell', 1568, 1568, 140, 90, 0.7], ['bell', 2093, 2093, 210, 380, 0.7]],
+  lost: [['buzz', 392, 98, 0, 520, 0.8], ['soft', 196, 65, 120, 560, 0.9]],
+  back: [['buzz', 98, 196, 0, 140, 0.8], ['bell', 659.25, 659.25, 130, 160, 0.8], ['bell', 987.77, 987.77, 260, 420, 0.8]],
+  kicked: [['air', 300, 1400, 0, 130, 0.9], ['wood', 130, 90, 120, 160, 1.6], ['buzz', 98, 73.4, 130, 420, 0.8]],
+  micblocked: [['wood', 233.08, 185, 0, 110, 1.3], ['buzz', 185, 185, 110, 260, 0.7]],
+  micfreed: [['buzz', 185, 370, 0, 160, 0.6], ['wood', 1244.5, 1244.5, 160, 110, 1.2]],
+  error: [['buzz', 155.56, 155.56, 0, 120, 0.9], ['buzz', 116.54, 116.54, 150, 220, 0.9]],
   poke: [['wood', 311.13, 280, 0, 90, 1.5], ['wood', 311.13, 280, 120, 90, 1.5], ['wood', 311.13, 280, 240, 90, 1.5], ['buzz', 740, 1108.7, 380, 240, 0.8]],
 };
 // Partiels [rapport, force], montée en ms, vitesse d'extinction.
@@ -401,7 +413,8 @@ const TIMBRES = {
 // Ce que dit la voix à la place du son, quand on l'a choisie : un enregistrement
 // par voix et par langue, une phrase toutes les VOICE_SLOT secondes, dans cet
 // ordre (`voices.rs`, `tools/gen-voix.py`).
-const PHRASES = ['connect', 'disconnect', 'join', 'leave', 'moved', 'mute', 'unmute', 'deafen', 'undeafen', 'share'], VOICE_SLOT = 2;
+const PHRASES = ['connect', 'disconnect', 'join', 'leave', 'moved', 'mute', 'unmute', 'deafen', 'undeafen', 'share',
+  'friend', 'friendgone', 'online', 'offline', 'shareend', 'lost', 'back', 'request', 'accepted', 'kicked', 'callend', 'missed', 'micblocked', 'micfreed'], VOICE_SLOT = 2;
 // Chaque voix ne parle que sa langue maternelle. Sans choix, ou si la voix choisie
 // n'est pas débloquée : la première, qui est gratuite.
 const VOICES = {
@@ -421,7 +434,7 @@ function loadVoice(id = announcer()) {
 // Dit l'évènement. Faux s'il n'a pas de phrase, ou si la voix n'est pas prête ou parle déjà.
 function announce(kind, id = announcer()) {
   const n = PHRASES.indexOf(kind), voice = n < 0 ? null : loadVoice(id);
-  if (!(voice instanceof AudioBuffer) || audio.currentTime < speaking) return false;
+  if (!(voice instanceof AudioBuffer) || audio.currentTime < speaking || voice.duration < (n + 0.5) * VOICE_SLOT) return false;
   const src = audio.createBufferSource();
   src.buffer = voice; src.connect(exit);
   src.start(0, n * VOICE_SLOT, VOICE_SLOT);
@@ -454,12 +467,31 @@ function renderSound(layers, rate) {
   return out;
 }
 const soundBuffers = {};
-// Mes propres gestes (micro, son) gardent leur confirmation.
-const MY_OWN = ['mute', 'unmute', 'deafen', 'undeafen'];
+// Ce qui parle de moi (micro, son, canal, connexion) s'entend toujours.
+const MY_OWN = ['mute', 'unmute', 'deafen', 'undeafen', 'micblocked', 'micfreed', 'moved', 'connect', 'disconnect', 'lost', 'back', 'kicked'];
+const PRESENCE = ['join', 'leave', 'online', 'offline', 'friend', 'friendgone'];
 // Moments sans notification : son coupé, ou pendant que je partage mon écran.
-const hushed = () => (S.deafened && S.settings.quietDeaf !== false) || (!!share && share.live && S.settings.quietLive !== false);
+const deafQuiet = () => S.deafened && S.settings.quietDeaf !== false;
+const hushed = () => deafQuiet() || (!!share && share.live && S.settings.quietLive !== false);
+// Les arrivées et les départs s'entendent même pendant mon partage, sauf réglage contraire.
+const silent = (kind) => !MY_OWN.includes(kind) && (PRESENCE.includes(kind) && S.settings.presenceKept !== false ? deafQuiet() : hushed());
+// Quand un serveur redémarre, tout le monde y revient d'un coup : un son suffit.
+const PAUSES = { online: 4000, offline: 4000, join: 500, leave: 500, friend: 500, friendgone: 500 }, beeped = {};
+function tooSoon(kind) {
+  const now = performance.now();
+  if (!PAUSES[kind]) return false;
+  if (now - (beeped[kind] ?? -1e9) < PAUSES[kind]) return true;
+  beeped[kind] = now;
+  return false;
+}
+// Quelqu'un se connecte au serveur ou le quitte : un ami, une personne de mon canal, ou une autre.
+function presenceBeep(c, came) {
+  if (S.friends[c.identity]) beep(came ? 'friend' : 'friendgone');
+  else if (c.channel === myChannel()) { if (S.settings.soundPresence !== false) beep(came ? 'join' : 'leave'); }
+  else if (S.settings.soundServer !== false) beep(came ? 'online' : 'offline');
+}
 function beep(kind, asked) {
-  if (!S.settings.sounds || (!asked && !MY_OWN.includes(kind) && hushed())) return;
+  if (!S.settings.sounds || (!asked && (silent(kind) || tooSoon(kind)))) return;
   if (announce(kind)) return;
   if (!audio || !SOUNDS[kind]) return;
   if (!soundBuffers[kind]) {
@@ -532,7 +564,7 @@ function lost() {
   const channel = me && S.channels.get(me.channel);
   if (!S.resume) {
     S.resume = { attempt: 0, since: Date.now(), channel: channel ? channel.name : null };
-    beep('disconnect');
+    beep('lost');
     toast(tr('Connexion perdue, reconnexion en cours…'), { error: true });
   }
   const r = S.resume;
@@ -547,9 +579,10 @@ function lost() {
   }, RETRY_DELAYS[Math.min(r.attempt++, RETRY_DELAYS.length - 1)]);
 }
 
-function leave(reason) {
+function leave(reason, sound = 'disconnect') {
   // Une connexion perdue a déjà fait entendre le sien.
-  if (!$('app').hidden && !S.resume) beep('disconnect');
+  if (!$('app').hidden && !S.resume) beep(sound);
+  else if ($('app').hidden && reason) beep('error');
   S.closing = true;
   if (S.resume) { clearTimeout(S.resume.timer); S.resume = null; }
   if (S.ws) { try { S.ws.close(); } catch { /* déjà fermé */ } }
@@ -757,7 +790,12 @@ function onControl(m) {
     case 'RoleKeys': for (const [id, key] of v) S.roleKeys.set(id, key); renderAll(); break;
     case 'RoleRights': S.rights = new Map(v); renderAll(); renderTabs(); refreshTools(); break;
     case 'ChannelAccesses': S.access = new Map(v.map((x) => [x.channel, x.access])); renderAll(); renderTabs(); refreshTools(); deskNews('channels'); break;
-    case 'Muzzled': S.muzzled = new Set(v); renderTree(); renderVoiceStatus(); break;
+    case 'Muzzled': {
+      const before = S.muzzled.has(S.me);
+      S.muzzled = new Set(v);
+      if (before !== S.muzzled.has(S.me)) beep(before ? 'micfreed' : 'micblocked');
+      renderTree(); renderVoiceStatus(); break;
+    }
     case 'Staff': S.staff = v; deskNews('staff'); break;
     case 'Settings': showServerDesk(v); break;
     case 'ChannelRules': S.channelRules = new Map(v.map((r) => [r.channel, r])); renderTree(); renderInfo(); break;
@@ -787,15 +825,16 @@ function onControl(m) {
         leave(tried ? tr("Ce mot de passe n'est pas le bon.") : tr('Ce serveur demande un mot de passe.'));
         askServerPassword(); $('password').focus(); break;
       }
-      leave(v.reason ? tr`Déconnecté : ${td(v.reason)}` : tr('Déconnecté.')); break;
+      leave(v.reason ? tr`Déconnecté : ${td(v.reason)}` : tr('Déconnecté.'), 'kicked'); break;
     case 'ChannelCreated': case 'ChannelUpdated': S.channels.set(v.id, v); renderTree(); renderTabs(); renderPeople(); break;
     case 'ChannelDeleted': S.channels.delete(v.id); S.activity.delete(v.id); forgetChannel(v.id); renderTree(); renderTabs(); break;
     case 'ClientJoined': {
       arrived(v.id);
+      presenceBeep(v, true);
       if (S.friends[v.identity]) {
-        beep('friend'); toast(tr`${v.nickname} vient de se connecter.`);
+        toast(tr`${v.nickname} vient de se connecter.`);
         noteFriend(v);
-      } else if (v.channel === myChannel()) beep('join');
+      }
       // Il revient : sa conversation privée reprend sous son nouvel identifiant.
       const old = S.dms.find((k) => S.dmMeta.get(k)?.identity === v.identity && k !== 'd' + v.id && !S.clients.has(+k.slice(1)));
       const key = 'd' + v.id;
@@ -816,7 +855,8 @@ function onControl(m) {
       S.clients.delete(v.id);
       if (c) {
         departed(c);
-        if (c.channel === myChannel() && v.id !== S.me) { beep('leave'); sys(here(), tr`${c.nickname} est parti (${td(v.reason)})`); }
+        if (v.id !== S.me) presenceBeep(c, false);
+        if (c.channel === myChannel() && v.id !== S.me) { sys(here(), tr`${c.nickname} est parti (${td(v.reason)})`); }
         if (S.dms.includes('d' + v.id)) sys('d' + v.id, tr`${c.nickname} s'est déconnecté`);
       }
       S.friendRequests = S.friendRequests.filter((id) => id !== v.id);
@@ -846,8 +886,8 @@ function onControl(m) {
         movedAt = Date.now();
         if (phone()) showTree(false);
         beep('moved');
-      } else if (v.channel === mine) { beep('join'); sys(here(), tr`${c.nickname} a rejoint le canal`); }
-      else if (old === mine) { beep('leave'); sys(here(), tr`${c.nickname} a quitté le canal`); }
+      } else if (v.channel === mine) { if (S.settings.soundPresence !== false) beep('join'); sys(here(), tr`${c.nickname} a rejoint le canal`); }
+      else if (old === mine) { if (S.settings.soundPresence !== false) beep('leave'); sys(here(), tr`${c.nickname} a quitté le canal`); }
       if (S.wall.includes(v.id) && !mayWatch(v.channel)) unwatch(v.id);
       renderAll(); if (v.id === S.me) renderChat(); break;
     }
@@ -873,8 +913,11 @@ function onControl(m) {
           renderMe();
         }
       }
-      if (v.id === S.me && share && share.live && old && old.sharing && !v.sharing) { stopShare(); toast(tr('Ton partage d\'écran a été arrêté par le serveur.'), { error: true }); }
-      if (old && old.sharing && !v.sharing) unwatch(v.id);
+      if (v.id === S.me && share && share.live && old && old.sharing && !v.sharing) { stopShare(); beep('shareend'); toast(tr('Ton partage d\'écran a été arrêté par le serveur.'), { error: true }); }
+      if (old && old.sharing && !v.sharing) {
+        if (v.channel === myChannel() && v.id !== S.me) beep('shareend');
+        unwatch(v.id);
+      }
       if (old && !old.sharing && v.sharing && v.channel === myChannel() && v.id !== S.me) {
         beep('share');
         sys(here(), tr`${v.nickname} partage son écran : clique sur « ÉCRAN » à côté de son nom pour regarder`);
@@ -947,7 +990,7 @@ function onControl(m) {
     }
     case 'Bans': S.bans = v; deskNews('bans'); break;
     case 'Notice': toast(td(v.message)); break;
-    case 'Error': toast(capitalize(td(v.message)), { error: true }); break;
+    case 'Error': beep('error'); toast(capitalize(td(v.message)), { error: true }); break;
     case 'Pong': break;
     case 'ServerInfo': {
       S.serverName = v.name; S.roles = v.roles; S.icon = v.icon || null;
@@ -1005,7 +1048,7 @@ function onControl(m) {
       if (S.friends[c.identity]) { send({ FriendAnswer: { client: c.id, accept: true } }); break; }
       if (S.friendRequests.includes(c.id)) break;
       S.friendRequests.push(c.id);
-      beep('friend');
+      beep('request');
       toast(tr`${c.nickname}#${tagOf(c.identity)} veut t'ajouter en ami : réponds dans l'onglet « Amis ».`);
       renderPeople();
       break;
@@ -1014,7 +1057,7 @@ function onControl(m) {
       const c = S.clients.get(v.from);
       // On ignore les réponses à des demandes qu'on n'a pas envoyées.
       if (!c || !S.sentRequests.delete(v.from)) break;
-      if (v.accept) { beep('friend'); noteFriend(c, true); toast(tr`${c.nickname} a accepté ta demande d'ami.`); }
+      if (v.accept) { beep('accepted'); noteFriend(c, true); toast(tr`${c.nickname} a accepté ta demande d'ami.`); }
       else toast(tr`${c.nickname} a refusé ta demande d'ami.`);
       renderAll();
       break;
@@ -1118,6 +1161,7 @@ function onWelcome(v) {
     if (back && back.id !== me.channel && opens(back)) {
       send({ JoinChannel: { channel: back.id, password: keyFor(back.id) } });
     }
+    beep('back');
     toast(tr('Connexion rétablie.'));
     return;
   }

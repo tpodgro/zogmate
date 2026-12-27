@@ -357,6 +357,7 @@ impl App {
             if inc.at.elapsed() > RING_TIME {
                 let name = inc.name.clone();
                 self.calls.incoming = None;
+                self.controls.play(Sound::Missed);
                 self.toast(tf!("Appel manqué de {}.", name), false);
             }
             ctx.request_repaint_after(Duration::from_millis(300));
@@ -438,7 +439,10 @@ impl App {
         for (name, error) in results {
             match error {
                 None => self.toast(tf!("Ça sonne chez {}…", name), false),
-                Some(e) => self.toast(tf!("{} : {}", name, e), true),
+                Some(e) => {
+                    self.controls.play(Sound::Error);
+                    self.toast(tf!("{} : {}", name, e), true)
+                }
             }
         }
     }
@@ -466,7 +470,7 @@ impl App {
         if self.calls.asks.iter().any(|a| a.identity == identity) || self.calls.asks.len() >= 20 {
             return;
         }
-        self.controls.play(Sound::Friend);
+        self.controls.play(Sound::Request);
         self.toast(tf!("{} veut t'ajouter en ami.", name), false);
         self.calls.asks.push(FriendAsk {
             identity,

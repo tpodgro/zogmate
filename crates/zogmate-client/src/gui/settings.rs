@@ -174,6 +174,11 @@ pub struct Settings {
     pub sounds: bool,
     pub sound_volume: f32,
     pub sound_presence: bool,
+    /// Entendre aussi qui se connecte au serveur ou le quitte, dans les autres
+    /// canaux.
+    pub sound_server: bool,
+    /// Les arrivées et les départs passent outre `quiet_live` et `quiet_full`.
+    pub presence_kept: bool,
     /// Une voix annonce les évènements, comme sur TeamSpeak.
     pub sound_voice: bool,
     /// Laquelle (vide : celle qui va avec la langue).
@@ -349,6 +354,8 @@ impl Default for Settings {
             sounds: true,
             sound_volume: 0.8,
             sound_presence: true,
+            sound_server: true,
+            presence_kept: true,
             sound_voice: false,
             sound_speaker: String::new(),
             quiet_deaf: true,

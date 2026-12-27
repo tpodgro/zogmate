@@ -222,6 +222,14 @@ pub struct Controls {
     /// Voix qui dit les notifications, s'il y en a une.
     sfx_voice: Mutex<Option<crate::announcer::Announcer>>,
     sfx_volume_bits: AtomicU32,
+    /// Une sortie de serveur est ouverte, ou va l'être : les sons s'y mêlent.
+    /// Sinon chacun ouvre la sienne, sur `sfx_device`.
+    sfx_mixed: AtomicBool,
+    sfx_device: Mutex<Option<String>>,
+    /// Dernière fois qu'on a entendu les sons qui demandent une pause.
+    sfx_last: Mutex<HashMap<Sound, Instant>>,
+    /// Les arrivées et les départs s'entendent même pendant un partage ou un jeu.
+    presence_kept: AtomicBool,
     /// Quand se taire (voir `QUIET_*`).
     quiet: AtomicU8,
     /// Je partage mon écran.
@@ -291,6 +299,10 @@ impl Controls {
             sfx_bank: crate::sounds::SoundBank::default(),
             sfx_voice: Mutex::new(None),
             sfx_volume_bits: AtomicU32::new(1f32.to_bits()),
+            sfx_mixed: AtomicBool::new(false),
+            sfx_device: Mutex::default(),
+            sfx_last: Mutex::default(),
+            presence_kept: AtomicBool::new(true),
             quiet: AtomicU8::new(0),
             live: AtomicBool::new(false),
             treatment: Treatment::default(),
@@ -358,7 +370,10 @@ impl Controls {
     }
     /// Choisit quand les sons se taisent : son coupé, pendant un partage
     /// d'écran, pendant qu'une autre application est en plein écran.
-    pub fn set_quiet(&self, deaf: bool, live: bool, full: bool) {
+    /// `presence` : entendre quand même les arrivées et les départs pendant un
+    /// partage ou un plein écran.
+    pub fn set_quiet(&self, deaf: bool, live: bool, full: bool, presence: bool) {
+        self.presence_kept.store(presence, Ordering::Relaxed);
         let bits = (u8::from(deaf) * QUIET_DEAF)
             | (u8::from(live) * QUIET_LIVE)
             | (u8::from(full) * QUIET_FULL);
@@ -371,9 +386,35 @@ impl Controls {
             || quiet & QUIET_LIVE != 0 && self.live.load(Ordering::Relaxed)
             || quiet & QUIET_FULL != 0 && crate::front::busy()
     }
-    /// Joue un son de notification (audible une fois connecté à un serveur).
+    /// Ce son doit-il se taire en ce moment ?
+    fn silent(&self, sound: Sound) -> bool {
+        if sound.is_my_own() {
+            return false;
+        }
+        if sound.is_presence() && self.presence_kept.load(Ordering::Relaxed) {
+            let deaf = self.quiet.load(Ordering::Relaxed) & QUIET_DEAF != 0;
+            return deaf && self.deafened.load(Ordering::Relaxed);
+        }
+        self.hushed()
+    }
+    /// Vrai si ce son vient déjà d'être joué et demande une pause.
+    fn too_soon(&self, sound: Sound) -> bool {
+        let pause = sound.pause();
+        if pause.is_zero() {
+            return false;
+        }
+        let Ok(mut last) = self.sfx_last.lock() else {
+            return false;
+        };
+        if last.get(&sound).is_some_and(|t| t.elapsed() < pause) {
+            return true;
+        }
+        last.insert(sound, Instant::now());
+        false
+    }
+    /// Joue un son de notification.
     pub fn play(&self, sound: crate::sounds::Sound) {
-        if sound.is_my_own() || !self.hushed() {
+        if !self.silent(sound) && !self.too_soon(sound) {
             self.play_now(sound);
         }
     }
@@ -383,6 +424,9 @@ impl Controls {
         if volume <= 0.0 {
             return;
         }
+        if !self.sfx_mixed.load(Ordering::Relaxed) {
+            return play_standalone(self.sfx_device(), self.voiced(sound), volume);
+        }
         let data = self.voiced(sound);
         if let Ok(mut q) = self.sfx.lock()
             && q.len() < 8
@@ -391,10 +435,27 @@ impl Controls {
         }
     }
     /// Joue un son alors que la sortie du serveur est fermée ou va l'être.
-    pub fn play_apart(&self, device: Option<String>, sound: crate::sounds::Sound) {
+    pub fn play_apart(&self, sound: crate::sounds::Sound) {
         let volume = f32::from_bits(self.sfx_volume_bits.load(Ordering::Relaxed));
-        if volume > 0.0 && !self.hushed() {
-            play_standalone(device, self.voiced(sound), volume);
+        if volume > 0.0 && !self.silent(sound) {
+            play_standalone(self.sfx_device(), self.voiced(sound), volume);
+        }
+    }
+    /// La sortie choisie, pour les sons joués hors d'un serveur.
+    pub fn set_sfx_device(&self, device: Option<String>) {
+        if let Ok(mut d) = self.sfx_device.lock() {
+            *d = device;
+        }
+    }
+    fn sfx_device(&self) -> Option<String> {
+        self.sfx_device.lock().ok().and_then(|d| d.clone())
+    }
+    /// Une sortie de serveur s'ouvre ou se ferme. Rien ne doit rester en
+    /// attente pour la suivante.
+    pub(crate) fn mix_sounds(&self, on: bool) {
+        self.sfx_mixed.store(on, Ordering::Relaxed);
+        if !on && let Ok(mut q) = self.sfx.lock() {
+            q.clear();
         }
     }
 
@@ -1855,5 +1916,37 @@ mod tests {
                 assert!(sides.iter().all(|s| s.abs() < 0.95));
             }
         }
+    }
+
+    #[test]
+    fn arrivals_are_heard_in_a_game_but_messages_wait() {
+        let c = Controls::new(TransmitMode::from_u8(0), -45, 1.0);
+        let (deaf, live) = (&c.deafened, &c.live);
+        c.set_quiet(true, true, true, true);
+        live.store(true, Ordering::Relaxed);
+        assert!(!c.silent(Sound::Join) && !c.silent(Sound::FriendGone));
+        assert!(!c.silent(Sound::Lost) && c.silent(Sound::Message));
+        c.set_quiet(true, true, true, false);
+        assert!(c.silent(Sound::Join) && !c.silent(Sound::Mute));
+        // Son coupé : les arrivées se taisent aussi, pas ce qui parle de moi.
+        c.set_quiet(true, false, false, true);
+        assert!(!c.silent(Sound::Offline));
+        deaf.store(true, Ordering::Relaxed);
+        assert!(c.silent(Sound::Offline) && !c.silent(Sound::Kicked));
+    }
+
+    #[test]
+    fn a_crowd_makes_one_sound_and_nothing_waits_for_the_next_server() {
+        let c = Controls::new(TransmitMode::from_u8(0), -45, 1.0);
+        c.mix_sounds(true);
+        for _ in 0..5 {
+            c.play(Sound::Online);
+        }
+        c.play(Sound::Offline);
+        c.play(Sound::Message);
+        c.play(Sound::Message);
+        assert_eq!(c.sfx.lock().unwrap().len(), 4);
+        c.mix_sounds(false);
+        assert!(c.sfx.lock().unwrap().is_empty());
     }
 }
