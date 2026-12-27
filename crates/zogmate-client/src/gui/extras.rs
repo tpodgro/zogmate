@@ -575,9 +575,12 @@ impl App {
                         } else {
                             let nick = self.settings.nickname.trim().to_string();
                             let tag = format!("#{}", zogmate_proto::tag_of(&self.my_identity));
+                            let purse = self.purse();
                             ui.horizontal(|ui| {
                                 avatar(ui, &nick, self.my_face(), 34.0, false);
+                                let side = purse.as_ref().map_or(0.0, |s| s.width(ui) + 8.0);
                                 ui.vertical(|ui| {
+                                    ui.set_max_width((ui.available_width() - side - 80.0).max(40.0));
                                     ui.spacing_mut().item_spacing.y = 0.0;
                                     emoji::title(ui, &nick, 14.0);
                                     ui.label(RichText::new(&tag).color(p.dim).small());
@@ -592,6 +595,9 @@ impl App {
                                     {
                                         ui.ctx().copy_text(format!("{nick}{tag}"));
                                         actions.push(Action::Toast(tr("Tag copié.").into()));
+                                    }
+                                    if purse.is_some_and(|s| s.ui(ui)) {
+                                        actions.push(Action::OpenSparks);
                                     }
                                 });
                             });

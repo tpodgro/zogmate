@@ -2255,6 +2255,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Dix minutes à un jeu de Zogmate", "Ten minutes in a Zogmate game"),
     ("Venir en bande", "Bring the gang"),
     ("Dix minutes de vocal à {} ou plus", "Ten minutes of voice chat with {} people or more"),
+    ("{} Sparks. Clique pour voir comment en gagner", "{} Sparks. Click to see how to earn more"),
     ("Au fil des jours", "Over time"),
     ("{} jours de vocal", "{} days of voice chat"),
     ("Tu en es à {}", "You are at {}"),

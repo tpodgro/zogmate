@@ -317,6 +317,55 @@ fn paint_coin(ui: &egui::Ui, coin: &egui::TextureHandle, center: egui::Pos2, siz
     paint_coin_turned(ui, coin, center, size, 1.0);
 }
 
+/// Mon solde, à côté de ma flamme : la pièce et le nombre. Un clic ouvre la page
+/// Sparks.
+pub struct Purse {
+    coin: egui::TextureHandle,
+    balance: u32,
+}
+
+impl Purse {
+    const HEIGHT: f32 = 20.0;
+
+    fn text(&self, ui: &egui::Ui) -> std::sync::Arc<egui::Galley> {
+        let text = match self.balance {
+            // Au-delà, le nom n'aurait plus de place. L'infobulle dit tout.
+            100_000.. => format!("{}k", self.balance / 1_000),
+            n => n.to_string(),
+        };
+        let font = theme::bold_font(13.5);
+        ui.painter().layout_no_wrap(text, font, pal().strong)
+    }
+
+    pub fn width(&self, ui: &egui::Ui) -> f32 {
+        self.text(ui).size().x + 30.0
+    }
+
+    /// Rend `true` quand on clique dessus.
+    pub fn ui(&self, ui: &mut egui::Ui) -> bool {
+        let p = pal();
+        let text = self.text(ui);
+        let size = egui::vec2(self.width(ui), Self::HEIGHT);
+        let (at, r) = ui.allocate_exact_size(size, egui::Sense::click());
+        let tip = tf!(
+            "{} Sparks. Clique pour voir comment en gagner",
+            self.balance
+        );
+        let r = r
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(tip);
+        let fill = p
+            .raised
+            .gamma_multiply(if r.hovered() { 1.0 } else { 0.55 });
+        ui.painter().rect_filled(at, Self::HEIGHT / 2.0, fill);
+        let coin = at.left_center() + egui::vec2(11.0, 0.0);
+        paint_coin(ui, &self.coin, coin, 16.0);
+        let left = egui::pos2(at.left() + 22.0, at.center().y - text.size().y / 2.0);
+        ui.painter().galley(left, text, p.strong);
+        r.clicked()
+    }
+}
+
 /// `turn` : 1 de face, 0 par la tranche.
 fn paint_coin_turned(
     ui: &egui::Ui,
@@ -422,6 +471,13 @@ impl App {
         let state = self.sparks.state.as_ref();
         let on = !self.settings.sparks_off;
         state.filter(|_| on).map(|s| s.balance)
+    }
+
+    /// Mon solde, à montrer. Rien tant qu'il n'est pas connu.
+    pub(super) fn purse(&mut self) -> Option<Purse> {
+        let balance = self.sparks_balance()?;
+        let coin = self.coin();
+        Some(Purse { coin, balance })
     }
 
     /// Une demande faite d'un clic attend sa réponse.
