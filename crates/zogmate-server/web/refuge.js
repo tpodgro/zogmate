@@ -418,7 +418,8 @@ function renderMeeting(t, v, n) {
     page.append(el('h2', '', title), el('p', '', sub));
     t.seats.forEach((seat, i) => {
       const dead = gone(v, i) && v.chased !== i, card = el(may && !dead ? 'button' : 'div', 'rf-vote' + (dead ? ' out' : '') + (night.choice === i || v.chased === i ? ' on' : '')), foot = el('span', '');
-      if (card.tagName === 'BUTTON') { card.type = 'button'; card.dataset.seat = i; card.setAttribute('aria-pressed', night.choice === i); card.onclick = () => { night.choice = i; renderRefuge(); }; }
+      card.dataset.seat = i;
+      if (card.tagName === 'BUTTON') { card.type = 'button'; card.setAttribute('aria-pressed', night.choice === i); card.onclick = () => { night.choice = i; renderRefuge(); }; }
       if (verdict) for (const [from, to] of v.ballots) { if (to === i) { const a = gameFace(from, 20); a.title = name(from); foot.append(a); } }
       if (!verdict) { foot.textContent = dead ? tr('Éteint') : v.voted.includes(i) ? tr('A voté') : ''; foot.className = dead ? '' : 'green'; }
       card.append(face(i, dead), el('b', 'clip' + (blows(v, i) ? ' danger' : ''), seat.name), foot);

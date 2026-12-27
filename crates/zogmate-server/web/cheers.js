@@ -68,11 +68,11 @@ function followCheers() {
 
 // Où est la flamme de cette place, dans le cadre du jeu ; rien si on ne la voit pas.
 function cheerSpot(seat, frame) {
-  const face = G.nodes.body.querySelector(`[data-seat="${seat}"] .avatar`);
+  const face = G.nodes.body.querySelector(`[data-seat="${seat}"] :is(.avatar, .rf-face)`);
   if (face) {
     const r = face.getBoundingClientRect(), list = face.closest('.sk-people, .game-body').getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
     if (!r.width || x < list.left || x > list.right || y < list.top || y > list.bottom) return null;
-    return { x: x - frame.left, y: y - frame.top, r: r.width / 2 };
+    return { x: x - frame.left, y: y - frame.top, r: Math.min(r.width, r.height) / 2 };
   }
   const canvas = G.nodes.body.querySelector('.pk-room, .game-body > .decor'), spot = cheers.spots.get(seat);
   if (!canvas || !spot) return null;
