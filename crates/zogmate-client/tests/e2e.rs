@@ -3646,6 +3646,196 @@ fn private_channels_and_their_own_admins() {
     assert!(kept[0].access.rights(0, "", rights::SPEAK) == rights::SPEAK);
 }
 
+/// Un canal fermé arrête aussi les modérateurs. Leur rôle ne passe outre que
+/// s'il en a le droit et si sa force d'entrée dépasse la protection du canal.
+#[test]
+fn closed_channels_stop_moderators() {
+    use zogmate_proto::rights;
+    let srv = server("canal-ferme", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let mia = join(&srv, "Mia");
+    become_admin(&srv, &alice);
+    set_role(&alice, &mia, Role::Moderator);
+    let (home, other) = (alice.channel, alice.channel + 1);
+    let edit = |c: &Client, password: Option<&str>, max_clients| {
+        c.s.msg(ClientMsg::EditChannel {
+            channel: other,
+            name: "Coffre".into(),
+            topic: String::new(),
+            password: password.map(Into::into),
+            keep_password: false,
+            max_clients,
+        });
+    };
+    let edited = || {
+        hear(&mia, "canal réglé", |m| match m {
+            ServerMsg::ChannelUpdated(c) if c.id == other => Some(()),
+            _ => None,
+        })
+    };
+    let enter = |c: &Client, channel, password: Option<&str>| {
+        c.s.msg(ClientMsg::JoinChannel {
+            channel,
+            password: password.map(Into::into),
+        })
+    };
+    let arrives = |who: &Client| {
+        let id = who.me;
+        hear(who, "arrivée", |m| match m {
+            ServerMsg::ClientMoved { id: i, channel } if i == id => Some(channel),
+            _ => None,
+        })
+    };
+    let come_and_go = |c: &Client| {
+        enter(c, other, None);
+        assert_eq!(arrives(c), other);
+        enter(c, home, None);
+        assert_eq!(arrives(c), home);
+    };
+    // Règle les droits, la force d'entrée du modérateur et la protection.
+    let allow = |bits: u32, power: u8, guard: u8| {
+        let mine = rights::of_role(Role::Moderator, zogmate_proto::RolePerms::MODERATOR, None);
+        let mine = mine & !rights::BYPASS | bits;
+        alice.s.msg(ClientMsg::SetChannelGuard {
+            channel: other,
+            guard,
+        });
+        alice.s.msg(ClientMsg::SetEntryPowers(vec![(1, power)]));
+        alice.s.msg(ClientMsg::SetRoleRights(vec![(1, mine)]));
+        // `SetEntryPowers` annonce aussi les droits : on attend les bons.
+        hear(&mia, "droits", |m| match m {
+            ServerMsg::RoleRights(r) => r.contains(&(1, mine)).then_some(()),
+            _ => None,
+        });
+        std::thread::sleep(Duration::from_millis(100));
+    };
+
+    // Mot de passe : d'office, la modératrice le donne comme tout le monde. Sans
+    // lui, elle ne règle pas le canal et n'y envoie personne.
+    edit(&alice, Some("secret"), None);
+    edited();
+    enter(&mia, other, None);
+    assert!(refusal(&mia).contains("mot de passe"));
+    mia.s.msg(ClientMsg::Move {
+        client: bob.me,
+        channel: other,
+    });
+    assert!(refusal(&mia).contains("mot de passe"));
+    // Force égale à la protection : ça ne suffit pas. Au-dessus, si.
+    allow(rights::NO_PASSWORD, 50, 50);
+    enter(&mia, other, None);
+    assert!(refusal(&mia).contains("mot de passe"));
+    allow(rights::NO_PASSWORD, 51, 50);
+    come_and_go(&mia);
+
+    // Verrou : le droit sur les mots de passe n'y fait rien. Elle a déjà donné
+    // la preuve qu'elle entre, le mot de passe ne compte plus.
+    edit(&alice, None, None);
+    alice.s.msg(ClientMsg::SetChannelRule(ChannelRule {
+        channel: other,
+        quiet: false,
+        lock: Some(Vec::new()),
+    }));
+    allow(rights::NO_PASSWORD, 100, 0);
+    enter(&mia, other, None);
+    assert!(refusal(&mia).contains("verrouillé"));
+    allow(rights::NO_LOCK, 50, 50);
+    enter(&mia, other, None);
+    assert!(refusal(&mia).contains("verrouillé"));
+    allow(rights::NO_LOCK, 51, 50);
+    come_and_go(&mia);
+    alice.s.msg(ClientMsg::SetChannelRule(ChannelRule {
+        channel: other,
+        quiet: false,
+        lock: None,
+    }));
+
+    // Limite de places.
+    edit(&alice, None, Some(1));
+    std::thread::sleep(Duration::from_millis(200));
+    enter(&bob, other, None);
+    assert_eq!(arrives(&bob), other);
+    allow(0, 100, 0);
+    enter(&mia, other, None);
+    assert!(refusal(&mia).contains("plein"));
+    allow(rights::NO_LIMIT, 10, 10);
+    enter(&mia, other, None);
+    assert!(refusal(&mia).contains("plein"));
+    allow(rights::NO_LIMIT, 11, 10);
+    come_and_go(&mia);
+
+    // Une modératrice ne règle ni l'un ni l'autre, et tout est gardé.
+    mia.s.msg(ClientMsg::SetEntryPowers(vec![(1, 100)]));
+    refusal(&mia);
+    mia.s.msg(ClientMsg::SetChannelGuard {
+        channel: other,
+        guard: 0,
+    });
+    refusal(&mia);
+    drop((alice.s, bob.s, mia.s));
+    std::thread::sleep(Duration::from_millis(300));
+    let srv = restart(srv);
+    let dave = join(&srv, "Dave");
+    let powers = |m| match m {
+        ServerMsg::EntryPowers(p) => Some(p),
+        _ => None,
+    };
+    assert_eq!(hear(&dave, "forces", powers), [(0, 50), (1, 11)]);
+    let guards = |m| match m {
+        ServerMsg::ChannelGuards(g) => Some(g),
+        _ => None,
+    };
+    assert_eq!(hear(&dave, "protections", guards), [(other, 10)]);
+}
+
+/// Un modérateur règle les canaux temporaires des autres, sauf ceux dont il n'a
+/// pas le mot de passe : il lui suffirait de l'enlever.
+#[test]
+fn a_password_protects_the_settings_too() {
+    let srv = server("canal-temporaire", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let mia = join(&srv, "Mia");
+    become_admin(&srv, &alice);
+    set_role(&alice, &mia, Role::Moderator);
+    bob.s.msg(ClientMsg::CreateChannel {
+        name: "Chez Bob".into(),
+        parent: None,
+        password: Some("secret".into()),
+        permanent: false,
+    });
+    let channel = hear(&mia, "canal", |m| match m {
+        ServerMsg::ChannelCreated(c) => Some(c.id),
+        _ => None,
+    });
+    let open = || {
+        mia.s.msg(ClientMsg::EditChannel {
+            channel,
+            name: "Ouvert".into(),
+            topic: String::new(),
+            password: None,
+            keep_password: false,
+            max_clients: None,
+        })
+    };
+    open();
+    assert!(refusal(&mia).contains("régler ce canal"));
+    mia.s.msg(ClientMsg::JoinChannel {
+        channel,
+        password: Some("secret".into()),
+    });
+    hear(&mia, "arrivée", |m| match m {
+        ServerMsg::ClientMoved { id, .. } if id == mia.me => Some(()),
+        _ => None,
+    });
+    open();
+    hear(&bob, "canal ouvert", |m| match m {
+        ServerMsg::ChannelUpdated(c) if c.name == "Ouvert" && !c.has_password => Some(()),
+        _ => None,
+    });
+}
+
 /// Tout ce qui arrive à `c` pendant `ms`, pour vérifier qu'une chose n'y est pas.
 fn overheard(c: &Client, ms: u64) -> Vec<ServerMsg> {
     std::thread::sleep(Duration::from_millis(ms));

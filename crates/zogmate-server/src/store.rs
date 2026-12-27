@@ -85,6 +85,9 @@ pub struct LayoutChannel {
     /// Ce lieu s'impose à tout le monde.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub place_locked: bool,
+    /// Protection face aux rôles qui ignorent verrou, mot de passe ou limite.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub guard: u8,
     /// Taille de l'écran du lobby, en pour cent (0 = au choix de chacun).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub screen_size: u8,
@@ -144,6 +147,11 @@ struct Persist {
     custom_roles: Vec<CustomRole>,
     /// Droits réglés à part de `RolePerms`, par rôle.
     rights: BTreeMap<RoleKey, Rights>,
+    /// Force d'entrée des rôles où elle a été réglée.
+    entry_powers: BTreeMap<RoleKey, u8>,
+    /// Les modérateurs n'ignorent plus d'office les mots de passe : le droit a
+    /// été retiré, une fois, des réglages enregistrés avant.
+    passwords_hold: bool,
     /// Icônes des rôles qui n'ont pas celle d'origine.
     role_icons: BTreeMap<RoleKey, String>,
     /// Minutes d'inactivité avant le déplacement (0 = jamais).
@@ -195,6 +203,23 @@ struct HistoryLine {
     edited: bool,
 }
 
+impl Persist {
+    /// Avant le protocole 32, les modérateurs avaient d'office le droit d'ignorer
+    /// les mots de passe, et enregistrer n'importe quel droit le notait ici.
+    fn hold_passwords(&mut self) {
+        if std::mem::replace(&mut self.passwords_hold, true) {
+            return;
+        }
+        for (key, rights) in &mut self.rights {
+            let staff = *key == Role::Moderator as RoleKey
+                || (self.custom_roles.iter()).any(|r| r.id == *key && r.base == Role::Moderator);
+            if staff {
+                *rights &= !zogmate_proto::rights::NO_PASSWORD;
+            }
+        }
+    }
+}
+
 pub struct Store {
     dir: PathBuf,
     persist: Persist,
@@ -221,6 +246,7 @@ impl Store {
         if persist.tag.is_empty() {
             persist.tag = random_hex(4);
         }
+        persist.hold_passwords();
 
         // Historique : on recharge, on ne garde que les N derniers messages par
         // canal, et on réécrit le fichier pour qu'il ne grossisse pas sans fin.
@@ -355,6 +381,9 @@ impl Store {
             .rights
             .retain(|k, _| *k < zogmate_proto::FIRST_CUSTOM_ROLE || left.contains(k));
         self.persist
+            .entry_powers
+            .retain(|k, _| *k < zogmate_proto::FIRST_CUSTOM_ROLE || left.contains(k));
+        self.persist
             .role_icons
             .retain(|k, _| *k < zogmate_proto::FIRST_CUSTOM_ROLE || left.contains(k));
         self.persist.roles.retain(|_, e| {
@@ -372,6 +401,17 @@ impl Store {
 
     pub fn set_rights(&mut self, list: &[(RoleKey, Rights)]) {
         self.persist.rights.extend(list.iter().copied());
+        self.save();
+    }
+
+    /// Force d'entrée d'un rôle, réglée ou d'office.
+    pub fn entry_power(&self, key: RoleKey) -> u8 {
+        let set = self.persist.entry_powers.get(&key).copied();
+        set.unwrap_or(zogmate_proto::rights::ENTRY_POWER)
+    }
+
+    pub fn set_entry_powers(&mut self, list: &[(RoleKey, u8)]) {
+        self.persist.entry_powers.extend(list.iter().copied());
         self.save();
     }
 
@@ -1207,4 +1247,26 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     )?;
     std::fs::rename(&tmp, path)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zogmate_proto::rights::{NO_LIMIT, NO_PASSWORD};
+
+    /// Le droit d'ignorer les mots de passe est retiré une fois aux modérateurs.
+    /// Rendu ensuite par un administrateur, il reste.
+    #[test]
+    fn moderators_lose_the_old_password_right_once() {
+        let both = NO_PASSWORD | NO_LIMIT;
+        let mut old: Persist =
+            serde_json::from_str(&format!(r#"{{"rights":{{"0":{both},"1":{both}}}}}"#)).unwrap();
+        old.hold_passwords();
+        assert_eq!((old.rights[&0], old.rights[&1]), (both, NO_LIMIT));
+        old.rights.insert(1, both);
+        let text = serde_json::to_string(&old).unwrap();
+        let mut again: Persist = serde_json::from_str(&text).unwrap();
+        again.hold_passwords();
+        assert_eq!(again.rights[&1], both);
+    }
 }

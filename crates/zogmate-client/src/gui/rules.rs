@@ -129,6 +129,27 @@ impl ServerView {
         self.hidden.as_ref().is_some_and(|h| h.contains(&channel))
     }
 
+    /// Protection d'un canal face aux rôles qui ignorent ce qui le ferme.
+    pub fn guard(&self, channel: ChannelId) -> u8 {
+        let guards = self.guards.as_ref();
+        guards.and_then(|g| g.get(&channel)).copied().unwrap_or(0)
+    }
+
+    /// Ce rôle ignore-t-il ce qui ferme un canal de cette protection ? `right` :
+    /// un de [`rights::BYPASS`].
+    pub fn overrides(&self, key: RoleKey, guard: u8, right: Rights) -> bool {
+        let power = self.entry_powers.get(&key).copied();
+        key == Role::Admin as RoleKey
+            || self.rights_of(key) & right != 0
+                // Avant le protocole 32, le droit suffisait.
+                && (self.guards.is_none()
+                    || Permissions::overcomes(power.unwrap_or(rights::ENTRY_POWER), guard))
+    }
+
+    fn bypassed(&self, channel: ChannelId, right: Rights) -> bool {
+        self.overrides(self.my_key(), self.guard(channel), right)
+    }
+
     /// Le serveur règle chaque droit à part (protocole 16).
     pub fn fine(&self) -> bool {
         !self.role_rights.is_empty()
@@ -200,7 +221,10 @@ impl ServerView {
         };
         self.my_role() == Role::Admin
             || self.is_boss(channel, self.my_identity())
-            || self.may(right) && !(self.fine() && self.locked_out(channel))
+            || self.may(right)
+                && !(self.fine() && self.locked_out(channel))
+                // Sans son mot de passe, il suffirait sinon de l'enlever.
+                && !(self.guards.is_some() && self.wants_password(channel))
     }
 
     /// Cette personne administre-t-elle ce canal ?
@@ -231,7 +255,7 @@ impl ServerView {
     /// Mot de passe à demander avant d'entrer dans ce canal ?
     pub fn wants_password(&self, channel: ChannelId) -> bool {
         self.channels.get(&channel).is_some_and(|c| c.has_password)
-            && !self.may(rights::NO_PASSWORD)
+            && !self.bypassed(channel, rights::NO_PASSWORD)
             && !self.unlocked.contains(&channel)
             && !self
                 .access(channel)
@@ -252,7 +276,9 @@ impl ServerView {
             }
         }
         match self.lock(channel) {
-            Some(keys) => !keys.contains(&self.my_key()),
+            Some(keys) => {
+                !keys.contains(&self.my_key()) && !self.bypassed(channel, rights::NO_LOCK)
+            }
             None => !self.may(rights::ENTER) && self.my_channel() != channel,
         }
     }
@@ -294,16 +320,16 @@ impl ServerView {
         }
     }
 
-    /// Rôles qui passent un verrou posé en un clic : les modérateurs, et moi.
+    /// Rôles qui passent un verrou posé en un clic : aucun, pas même les
+    /// modérateurs. Qui le pose devient administrateur du canal s'il le faut ;
+    /// un serveur d'avant le protocole 16 ne sait pas le faire, son rôle passe.
     pub fn default_lock(&self) -> Vec<RoleKey> {
-        let mut keys = vec![Role::Moderator as RoleKey];
-        let customs = self.custom_roles.iter();
-        keys.extend(customs.filter(|r| r.base == Role::Moderator).map(|r| r.id));
         let mine = self.my_key();
-        if mine != Role::Admin as RoleKey && !keys.contains(&mine) {
-            keys.push(mine);
+        if self.fine() || mine == Role::Admin as RoleKey {
+            Vec::new()
+        } else {
+            vec![mine]
         }
-        keys
     }
 
     pub fn rule(&self, channel: ChannelId) -> ChannelRule {
@@ -339,7 +365,7 @@ impl ServerView {
         let locked = rule.lock.is_some();
         if icons::check(ui, icons::LOCKED, tr("Verrouillé"), locked)
             .on_hover_text(tr(
-                "Plus personne ne peut entrer, sauf les rôles et les personnes choisis dans « Régler le canal ». \
+                "Plus personne ne peut entrer, même les modérateurs, sauf les rôles et les personnes choisis dans « Régler le canal ». \
                  Ceux qui y sont déjà restent.",
             ))
             .clicked()
@@ -471,11 +497,20 @@ pub fn catalog() -> Vec<Rubric> {
                     ),
                 ),
                 (
-                    NO_PASSWORD,
-                    tr("Entrer sans mot de passe"),
-                    tr("Dans les canaux protégés. Un canal privé reste fermé"),
+                    NO_LOCK,
+                    tr("Ignorer les verrous"),
+                    tr("Entrer dans un canal verrouillé ou privé, et le voir"),
                 ),
-                (NO_LIMIT, tr("Entrer dans un canal plein"), ""),
+                (
+                    NO_PASSWORD,
+                    tr("Ignorer les mots de passe"),
+                    tr("Entrer dans un canal protégé sans le donner"),
+                ),
+                (
+                    NO_LIMIT,
+                    tr("Ignorer les limites de places"),
+                    tr("Entrer dans un canal plein"),
+                ),
                 (
                     NO_SILENCE,
                     tr("Écrire là où les messages sont interdits"),

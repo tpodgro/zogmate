@@ -105,7 +105,7 @@ const S = {
   customRoles: [], roleKeys: new Map(), channelRules: new Map(), afk: { minutes: 0, channel: null }, idleKick: null, asleep: new Set(),
   profile: Object.assign({ set: false, about: '' }, store.get('profile', {})),
   // Droits par rôle, accès de chaque canal, personnes rendues muettes, équipe.
-  rights: new Map(), access: new Map(), muzzled: new Set(), staff: null,
+  guards: null, entryPowers: new Map(), rights: new Map(), access: new Map(), muzzled: new Set(), staff: null,
   friendRequests: [], sentRequests: new Set(), talking: new Set(),
   silences: new Map(), wall: [], watching: 0, pingAt: 0, dragUser: 0, dragChannel: 0, bans: null,
   reactions: new Map(),
@@ -650,7 +650,7 @@ const canKick = (u) => !!S.perms.kick && overcomes(S.perms.kick_power, u);
 const canBan = (u) => !!S.perms.ban && overcomes(S.perms.ban_power, u);
 const canMuzzle = (u) => fine() && u.id !== S.me && may(R.MUZZLE) && overcomes(S.perms.kick_power, u);
 // Droits : les mêmes bits que `rights.rs`.
-const R = { ENTER: 1, SPEAK: 2, WRITE: 4, GLOBAL: 8, PRIVATE: 16, UPLOAD: 32, LINKS: 64, REACT: 128, CARDS: 256, SHARE: 512, WATCH: 1024, WHISPER: 2048, LISTEN: 4096, POKE: 8192, NICKNAME: 1 << 14, CREATE: 1 << 15, CHANNELS: 1 << 16, TEMPORARY: 1 << 17, NO_PASSWORD: 1 << 18, NO_LIMIT: 1 << 19, NO_SILENCE: 1 << 20, MOVE: 1 << 21, KICK: 1 << 22, BAN: 1 << 23, DELETE: 1 << 24, PIN: 1 << 25, MUZZLE: 1 << 26, SERVER: 1 << 27, ROLES: 1 << 28, ALL: (1 << 29) - 1 };
+const R = { ENTER: 1, SPEAK: 2, WRITE: 4, GLOBAL: 8, PRIVATE: 16, UPLOAD: 32, LINKS: 64, REACT: 128, CARDS: 256, SHARE: 512, WATCH: 1024, WHISPER: 2048, LISTEN: 4096, POKE: 8192, NICKNAME: 1 << 14, CREATE: 1 << 15, CHANNELS: 1 << 16, TEMPORARY: 1 << 17, NO_PASSWORD: 1 << 18, NO_LIMIT: 1 << 19, NO_SILENCE: 1 << 20, MOVE: 1 << 21, KICK: 1 << 22, BAN: 1 << 23, DELETE: 1 << 24, PIN: 1 << 25, MUZZLE: 1 << 26, SERVER: 1 << 27, ROLES: 1 << 28, NO_LOCK: 1 << 29, ALL: (1 << 30) - 1 };
 // Ceux qui se règlent aussi avec les réglages du serveur.
 const PERM_BITS = { global_chat: R.GLOBAL, upload: R.UPLOAD, screen_share: R.SHARE, poke: R.POKE, create_channels: R.CREATE, manage_channels: R.CHANNELS, move_users: R.MOVE, kick: R.KICK, ban: R.BAN, delete_messages: R.DELETE };
 const LEGACY = Object.values(PERM_BITS).reduce((a, b) => a | b, 0);
@@ -663,7 +663,7 @@ function baseRights(rank, perms) {
   let r = 0;
   for (const [f, bit] of Object.entries(PERM_BITS)) if (perms[f]) r |= bit;
   let rest = R.ENTER | R.SPEAK | R.WRITE | R.PRIVATE | R.LINKS | R.REACT | R.CARDS | R.WATCH | R.WHISPER | R.LISTEN | R.NICKNAME;
-  if (rank === 1) rest |= R.TEMPORARY | R.NO_PASSWORD | R.NO_LIMIT | R.NO_SILENCE | R.MUZZLE;
+  if (rank === 1) rest |= R.TEMPORARY | R.NO_LIMIT | R.NO_SILENCE | R.MUZZLE;
   if (r & (R.DELETE | R.CHANNELS)) rest |= R.PIN;
   if (r & R.CHANNELS) rest |= R.NO_SILENCE;
   return r | rest;
@@ -672,6 +672,12 @@ function baseRights(rank, perms) {
 const fine = () => S.rights.size > 0;
 const rightsOf = (key) => S.rights.get(key) ?? baseRights(myRank(), S.perms);
 const may = (right) => !!(rightsOf(myKey()) & right);
+// Protection d'un canal (protocole 32) : un rôle n'ignore le verrou, le mot de
+// passe ou la limite que si sa force d'entrée la dépasse.
+const ENTRY_POWER = 50;
+const guardOf = (id) => (S.guards && S.guards.get(id)) || 0;
+const overrides = (key, guard, right) => key === 2 || (!!(rightsOf(key) & right) && (!S.guards || (S.entryPowers.get(key) ?? ENTRY_POWER) > guard));
+const bypassed = (id, right) => overrides(myKey(), guardOf(id), right);
 const inList = (list, identity) => list.some((p) => p.identity === identity);
 const isBoss = (id, identity) => !!S.access.get(id) && inList(S.access.get(id).admins, identity);
 // Administrateur du canal ou invité : entre sans condition.
@@ -689,7 +695,7 @@ const mayHere = (right) => (tabChannel() ? mayIn(tabChannel(), right) : may(righ
 const manages = () => may(R.CHANNELS);
 function managesChannel(id) {
   const c = S.channels.get(id);
-  return !!c && (myRank() === 2 || isBoss(id, S.identity) || (may(c.permanent ? R.CHANNELS : R.CHANNELS | R.TEMPORARY) && !(fine() && lockedOut(id))));
+  return !!c && (myRank() === 2 || isBoss(id, S.identity) || (may(c.permanent ? R.CHANNELS : R.CHANNELS | R.TEMPORARY) && !(fine() && lockedOut(id)) && !(S.guards && needsPassword(c))));
 }
 const mayCreate = () => may(R.CREATE | R.CHANNELS);
 // Donner ou retirer ce rôle : il ne doit rien avoir de plus que le mien.
@@ -708,7 +714,7 @@ const isQuiet = (id) => !!(S.channelRules.get(id) || {}).quiet;
 function lockedOut(id) {
   if (myRank() === 2 || isWelcome(id)) return false;
   if (S.access.get(id) && inList(S.access.get(id).banned, S.identity)) return true;
-  return lockOf(id) ? !lockOf(id).includes(myKey()) : !may(R.ENTER) && id !== myChannel();
+  return lockOf(id) ? !lockOf(id).includes(myKey()) && !bypassed(id, R.NO_LOCK) : !may(R.ENTER) && id !== myChannel();
 }
 // Canaux où les messages ou la voix sont interdits.
 const NO_SILENCE = { text: false, voice: false };
@@ -740,12 +746,10 @@ function mayWatch(id) {
   return !!c && !lockedOut(id) && !needsPassword(c);
 }
 const LOCKED = tr("Ce canal est privé : tu n'as pas le droit d'y entrer.");
-// Un verrou posé en un clic laisse passer les modérateurs, et moi.
-const defaultLock = () => {
-  const keys = [1, ...S.customRoles.filter((r) => r.base === 'Moderator').map((r) => r.id)], mine = myKey();
-  if (mine !== 2 && !keys.includes(mine)) keys.push(mine);
-  return keys;
-};
+// Un verrou posé en un clic ne laisse passer aucun rôle, pas même les
+// modérateurs. Qui le pose devient administrateur du canal s'il le faut (un
+// serveur d'avant le protocole 16 ne sait pas le faire : son rôle passe).
+const defaultLock = () => (fine() || myKey() === 2 ? [] : [myKey()]);
 // Pourquoi cette personne ne peut pas être pokée en ce moment.
 const noPoke = (u) => (u.sharing ? tr('Cette personne partage son écran : pas de poke pendant un stream')
   : u.channel !== myChannel() && isQuiet(u.channel) ? tr('Cette personne est dans un canal « Ne pas déranger » : seuls ceux qui y sont peuvent la poker') : '');
@@ -833,6 +837,8 @@ function onControl(m) {
     case 'ScreenEnded': if (S.wall.includes(v.sharer)) { unwatch(v.sharer); toast(tr("Tu n'as plus accès au canal de ce partage.")); } break;
     case 'Afk': S.afk = v; renderInfo(); break;
     case 'IdleKick': S.idleKick = v; break;
+    case 'ChannelGuards': S.guards = new Map(v); renderTree(); renderInfo(); break;
+    case 'EntryPowers': S.entryPowers = new Map(v); renderTree(); renderInfo(); break;
     case 'HiddenChannels': S.hidden = new Set(v); renderTree(); renderInfo(); break;
     case 'Asleep': S.asleep = new Set(v); renderTree(); renderMe(); break;
     case 'WhisperTo': whisperReady(v.target || 0); break;
@@ -1125,7 +1131,7 @@ function answerFriend(id, accept) {
 
 // Mots de passe de canaux donnés pendant cette visite, pour y revenir seul.
 const keyFor = (id) => S.keys.get((S.channels.get(id) || {}).name) || null;
-const opens = (c) => !c.has_password || may(R.NO_PASSWORD) || !!keyFor(c.id);
+const opens = (c) => !c.has_password || bypassed(c.id, R.NO_PASSWORD) || !!keyFor(c.id);
 function onWelcome(v) {
   S.me = v.your_id;
   S.protocol = v.protocol;
@@ -1161,7 +1167,7 @@ function onWelcome(v) {
   S.cards = new Map(); S.picks = new Map();
   S.tag = ''; S.banner = null; S.editing = null; S.goto = 0;
   S.profiles = new Map(); S.presence = new Map(); S.abouts = new Map(); S.social = false; S.viewers = new Map(); S.rules = v.rules || ''; S.motd = v.motd || '';
-  S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.staff = null;
+  S.guards = null; S.entryPowers = new Map(); S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.staff = null;
   S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.hidden = null; S.afk = { minutes: 0, channel: null }; S.idleKick = null;
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
   closeCard(); dropGames();
@@ -1516,7 +1522,7 @@ $('tree').addEventListener('contextmenu', (ev) => {
   if (mayCreate()) openMenu(ev, (m) => m.item(tr('Créer un canal…'), () => createChannel(null), { icon: 'add' }));
 });
 
-const needsPassword = (c) => c.has_password && !may(R.NO_PASSWORD) && !S.unlocked.has(c.id) && !isWelcome(c.id);
+const needsPassword = (c) => c.has_password && !bypassed(c.id, R.NO_PASSWORD) && !S.unlocked.has(c.id) && !isWelcome(c.id);
 function askPassword(c, label, fn) {
   dialog(tr('Canal protégé'), (card, ok) => {
     card.append(el('div', 'muted', tr`« ${c.name} » demande un mot de passe.`));

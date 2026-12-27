@@ -345,6 +345,10 @@ struct ServerView {
     /// Canaux privés, si le serveur connaît le protocole 31 : ceux qui ne peuvent
     /// pas y entrer ne les voient pas.
     hidden: Option<HashSet<ChannelId>>,
+    /// Protection des canaux, si le serveur la connaît (protocole 32).
+    guards: Option<HashMap<ChannelId, u8>>,
+    /// Force d'entrée des rôles.
+    entry_powers: HashMap<zogmate_proto::RoleKey, u8>,
     /// Droits de chaque rôle (vide : serveur d'avant le protocole 16).
     role_rights: HashMap<zogmate_proto::RoleKey, zogmate_proto::rights::Rights>,
     /// Administrateurs, invités et droits propres à chaque canal.
@@ -1422,6 +1426,8 @@ impl App {
                 role_keys: HashMap::new(),
                 channel_rules: HashMap::new(),
                 hidden: None,
+                guards: None,
+                entry_powers: HashMap::new(),
                 afk: (0, None),
                 idle_kick: None,
                 asleep: HashSet::new(),
@@ -1696,6 +1702,8 @@ impl App {
             }
             ServerMsg::Afk { minutes, channel } => v.afk = (minutes, channel),
             ServerMsg::IdleKick(minutes) => v.idle_kick = Some(minutes),
+            ServerMsg::ChannelGuards(list) => v.guards = Some(list.into_iter().collect()),
+            ServerMsg::EntryPowers(list) => v.entry_powers = list.into_iter().collect(),
             ServerMsg::HiddenChannels(list) => v.hidden = Some(list.into_iter().collect()),
             ServerMsg::Asleep(list) => v.asleep = list.into_iter().collect(),
             ServerMsg::Rejected { reason } => toast = Some((reason, true)),
