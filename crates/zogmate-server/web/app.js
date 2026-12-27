@@ -431,7 +431,7 @@ const PHRASES = ['connect', 'disconnect', 'join', 'leave', 'moved', 'mute', 'unm
 // Chaque voix ne parle que sa langue maternelle. Sans choix, ou si la voix choisie
 // n'est pas débloquée : la première, qui est gratuite.
 const VOICES = {
-  fr: [['robin', 'Robin'], ['sacha', 'Sacha'], ['estelle', 'Estelle'], ['camille', 'Camille'], ['louise', 'Louise'], ['manon', 'Manon'], ['juliette', 'Juliette'], ['charlie', 'Charlie']],
+  fr: [['robin', 'Robin'], ['sacha', 'Sacha'], ['estelle', 'Estelle'], ['camille', 'Camille'], ['louise', 'Louise'], ['manon', 'Manon'], ['juliette', 'Juliette'], ['charlie', 'Charlie'], ['yass', 'Yass'], ['bruno', 'Bruno'], ['momo', 'Momo'], ['toma', 'Toma'], ['lucas', 'Lucas'], ['karim', 'Karim'], ['ludo', 'Ludo']],
   en: [['anna', 'Anna'], ['paul', 'Paul'], ['vera', 'Vera'], ['stuart_bell', 'Stuart'], ['peter_yearsley', 'Peter'], ['alex', 'Alex'], ['alba', 'Alba'], ['eponine', 'Éponine'], ['fantine', 'Fantine'], ['jane', 'Jane'], ['george', 'George'], ['michael', 'Michael']],
 }[LANG];
 const announcer = () => (VOICES.find(([id]) => id === S.settings.soundSpeaker && mayVoice(id)) || VOICES[0])[0];

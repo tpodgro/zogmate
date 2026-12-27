@@ -20,7 +20,8 @@ avoir accepté les conditions de https://huggingface.co/kyutai/pocket-tts et êt
 connecté à Hugging Face.
 
 N'utiliser que des voix dont la licence permet la distribution : ni Cosette ni
-Jean (usage non commercial). Une voix ajoutée ici s'ajoute aussi à `voices.rs`,
+Jean (usage non commercial). Pour celle d'une personne qu'on connaît, il faut son
+accord. Une voix ajoutée ici s'ajoute aussi à `voices.rs`,
 à `VOICES` dans `app.js`, et au README.
 """
 import os, re, subprocess, sys, unicodedata
@@ -28,6 +29,8 @@ from pathlib import Path
 
 SLOT, TAKES = 2.0, 12
 CATALOGUE = "hf://kyutai/tts-voices/"
+# Les voix du club partent d'extraits qui ne sont pas publiés : <VOIX_CLUB>/<voix>.wav.
+CLUB = os.environ.get("VOIX_CLUB")
 VOICES = {
     "robin": ("fr", CATALOGUE + "cml-tts/fr/4482_3103_000063-0001_enhanced.wav"),
     "sacha": ("fr", CATALOGUE + "cml-tts/fr/928_486_000075-0001_enhanced.wav"),
@@ -37,6 +40,7 @@ VOICES = {
     "manon": ("fr", CATALOGUE + "cml-tts/fr/2154_2576_000020-0003_enhanced.wav"),
     "juliette": ("fr", CATALOGUE + "cml-tts/fr/577_394_000070-0001_enhanced.wav"),
     "charlie": ("fr", CATALOGUE + "cml-tts/fr/8128_7016_000047-0002_enhanced.wav"),
+    **{v: ("fr", f"{CLUB}/{v}.wav") for v in ["yass", "bruno", "momo", "toma", "lucas", "karim", "ludo"] if CLUB},
     "anna": ("en", "anna"),
     "vera": ("en", "vera"),
     "paul": ("en", "paul"),

@@ -24,7 +24,7 @@ macro_rules! voices {
 }
 
 /// La première de chaque langue est celle qu'on entend sans avoir choisi.
-pub static VOICES: [Voice; 20] = voices!(
+pub static VOICES: [Voice; 27] = voices!(
     "robin" "fr" "Robin",
     "sacha" "fr" "Sacha",
     "estelle" "fr" "Estelle",
@@ -33,6 +33,13 @@ pub static VOICES: [Voice; 20] = voices!(
     "manon" "fr" "Manon",
     "juliette" "fr" "Juliette",
     "charlie" "fr" "Charlie",
+    "yass" "fr" "Yass",
+    "bruno" "fr" "Bruno",
+    "momo" "fr" "Momo",
+    "toma" "fr" "Toma",
+    "lucas" "fr" "Lucas",
+    "karim" "fr" "Karim",
+    "ludo" "fr" "Ludo",
     "anna" "en" "Anna",
     "paul" "en" "Paul",
     "vera" "en" "Vera",

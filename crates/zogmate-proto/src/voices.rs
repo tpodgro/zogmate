@@ -25,6 +25,14 @@ pub const SOLD: &[(&str, &str, u8)] = &[
     ("jane", "Jane", 2),
     ("george", "George", 2),
     ("michael", "Michael", 2),
+    // Françaises, celles du club.
+    ("yass", "Yass", 2),
+    ("bruno", "Bruno", 2),
+    ("momo", "Momo", 2),
+    ("toma", "Toma", 2),
+    ("lucas", "Lucas", 2),
+    ("karim", "Karim", 2),
+    ("ludo", "Ludo", 2),
 ];
 
 /// Le numéro d'une voix, à partir de 1. Rien si elle est gratuite.
