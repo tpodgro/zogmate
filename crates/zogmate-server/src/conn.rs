@@ -38,7 +38,7 @@ pub async fn handle_connection(server: Arc<Server>, incoming: quinn::Incoming) -
         // elle ne fait pas sonner, elle attend une réponse dans la liste d'amis.
         let result = if server.admits(&identity) || ticket.starts_with(zogmate_proto::FRIEND_TICKET)
         {
-            server.ring(identity, nickname, ticket)
+            server.ring(identity, nickname, ticket, Some(remote))
         } else {
             Err("cette personne n'accepte que les appels de ses amis".to_string())
         };

@@ -751,8 +751,16 @@ impl Server {
         }
     }
 
-    /// Un ami fait sonner le salon (sans y entrer).
-    pub fn ring(&self, identity: String, nickname: &str, ticket: &str) -> Res {
+    /// Un ami fait sonner le salon (sans y entrer). `from` : l'adresse d'où il
+    /// nous a joints. S'il invite chez lui, c'est par là qu'on est sûr de le
+    /// retrouver, sa box étant déjà ouverte pour nous.
+    pub fn ring(
+        &self,
+        identity: String,
+        nickname: &str,
+        ticket: &str,
+        from: Option<std::net::SocketAddr>,
+    ) -> Res {
         if self
             .lounge
             .read()
@@ -765,13 +773,25 @@ impl Server {
         if ticket.len() > 600 || nickname.is_empty() {
             return Err("appel invalide".into());
         }
+        let ticket = match (ticket.strip_prefix(&format!("appel:{identity}@")), from) {
+            (Some(list), Some(from)) => {
+                let from = std::net::SocketAddr::new(from.ip().to_canonical(), from.port());
+                let others = list.split(',').filter(|a| *a != from.to_string());
+                let all: Vec<String> = [from.to_string()]
+                    .into_iter()
+                    .chain(others.map(str::to_string))
+                    .collect();
+                format!("appel:{identity}@{}", all.join(","))
+            }
+            _ => ticket.to_string(),
+        };
         let mut rings = self.rings.lock().unwrap_or_else(|e| e.into_inner());
         rings.retain(|r| r.identity != identity);
         if rings.len() < 20 {
             rings.push(Ring {
                 identity,
                 nickname,
-                ticket: ticket.to_string(),
+                ticket,
             });
         }
         Ok(())

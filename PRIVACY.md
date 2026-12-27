@@ -25,7 +25,11 @@ pour compter tes Sparks (voir plus bas) et faire ce que tu lui demandes :
 - **Appels directs** (désactivables dans les réglages) : l'adresse de ton
   salon privé est déposée de la même façon, chiffrée avec une clé connue de
   tes seuls amis. Un appel va directement de ta machine à celle de ton
-  ami, qui voit donc ton adresse IP.
+  ami, qui voit donc ton adresse IP. Tant qu'ils sont activés, l'application
+  interroge aussi deux serveurs STUN publics (`stun.l.google.com` et
+  `stun.cloudflare.com`), qui voient ton adresse IP, rien d'autre. Si la box
+  d'un ami bloque ton appel, ton adresse lui est laissée dans cette même table,
+  chiffrée avec sa clé.
 - **Mises à jour** (désactivables dans Réglages, Apparence) : au lancement
   puis toutes les six heures, l'application demande à GitHub
   (`api.github.com`) le numéro de la dernière version publiée. GitHub voit
