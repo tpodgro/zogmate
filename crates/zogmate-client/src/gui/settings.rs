@@ -275,6 +275,8 @@ pub struct Settings {
     pub sparks_erased: bool,
     /// Dernier reçu du registre : ce que j'ai débloqué, signé.
     pub sparks_receipt: Option<zogmate_registre::signed::Receipt>,
+    /// Numéro du dernier don reçu qui m'a été annoncé.
+    pub sparks_gift_seen: u32,
     /// Mon compte a été sauvegardé dans un fichier.
     pub backed_up: bool,
     /// Personnes dont je bloque les pokes ou les chuchotements, par identité.
@@ -390,6 +392,7 @@ impl Default for Settings {
             sparks_off: false,
             sparks_erased: false,
             sparks_receipt: None,
+            sparks_gift_seen: 0,
             backed_up: false,
             stage_place: Default::default(),
             screen_size: super::stand::SIZE,

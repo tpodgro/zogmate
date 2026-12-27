@@ -44,6 +44,11 @@ pub enum Action {
     Pack(u8),
     /// Code cadeau.
     Redeem(String),
+    /// Donne mes Sparks à quelqu'un, désigné par son identité.
+    Send {
+        to: String,
+        amount: u32,
+    },
     /// Efface le compte et tout ce que le registre en sait.
     Erase,
 }

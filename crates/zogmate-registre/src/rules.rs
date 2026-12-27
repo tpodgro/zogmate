@@ -36,6 +36,12 @@ pub const SPONSOR_DELAY: u64 = 7 * DAY;
 /// Parrainages récompensés par mois, pour le parrain.
 pub const SPONSOR_PER_MONTH: usize = 5;
 
+/// Dons entre personnes : ce qu'on peut envoyer, et recevoir, au plus en un
+/// jour, et combien de temps après son arrivée. Sans ces limites, quelqu'un qui
+/// ouvre des comptes à la chaîne pourrait réunir leurs gains sur un seul.
+pub const SEND_DAILY: u32 = 500;
+pub const SEND_DELAY: u64 = 7 * DAY;
+
 /// Gains versés une seule fois.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -104,11 +104,18 @@ enum Event {
         code: String,
         amount: u32,
     },
+    /// Don d'une personne à une autre.
+    Sent {
+        from: String,
+        to: String,
+        amount: u32,
+    },
 }
 
 impl Event {
     /// Ce qu'il reste d'un mouvement une fois ce compte effacé. Un code utilisé
-    /// et un filleul parrainé le restent, sans dire par qui.
+    /// et un filleul parrainé le restent, sans dire par qui. Un don reste compté
+    /// chez l'autre personne.
     fn without(self, gone: &str) -> Option<Event> {
         match self {
             Event::Sponsored { id, by } if by == gone && id != gone => {
@@ -118,6 +125,12 @@ impl Event {
             Event::CodeUsed { id, code } | Event::GiftUsed { id, code, .. } if id == gone => {
                 let id = String::new();
                 Some(Event::CodeUsed { id, code })
+            }
+            Event::Sent { from, to, amount } => {
+                let keep = |id: String| if id == gone { String::new() } else { id };
+                let (from, to) = (keep(from), keep(to));
+                let known = !(from.is_empty() && to.is_empty());
+                known.then_some(Event::Sent { from, to, amount })
             }
             Event::Opened { ref id, .. }
             | Event::Earned { ref id, .. }
@@ -179,6 +192,25 @@ struct Account {
     together: BTreeSet<u64>,
     /// Parrainages récompensés, par mois.
     sponsored: BTreeMap<u64, usize>,
+    /// Dernier jour où j'ai donné, et reçu, et combien ce jour-là.
+    sent: (u64, u32),
+    got: (u64, u32),
+    /// Derniers dons reçus, du plus ancien au plus récent.
+    received: Vec<Received>,
+}
+
+/// Ce qui reste d'une limite du jour, d'après le dernier jour compté.
+fn left(counted: (u64, u32), day: u64) -> u32 {
+    let used = if counted.0 == day { counted.1 } else { 0 };
+    rules::SEND_DAILY.saturating_sub(used)
+}
+
+/// Ajoute `amount` au compte du jour.
+fn count(counted: &mut (u64, u32), day: u64, amount: u32) {
+    if counted.0 != day {
+        *counted = (day, 0);
+    }
+    counted.1 = counted.1.saturating_add(amount);
 }
 
 impl Account {
@@ -310,8 +342,38 @@ pub enum Refusal {
     TierReached,
     AlreadySponsored,
     TooLateForSponsor,
+    /// La personne à qui je donne n'a pas de compte.
+    NoAccount,
+    /// Mon compte est trop récent pour donner.
+    TooSoon,
+    /// Limite du jour atteinte, pour moi ou pour l'autre.
+    SentEnough,
+    ReceivedEnough,
     /// Le disque a refusé l'écriture : rien n'a été compté.
     Unavailable,
+}
+
+/// Un don reçu.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Received {
+    /// Numéro du don, à partir de 1 : l'application annonce les nouveaux.
+    pub n: u32,
+    pub at: u64,
+    /// Identité. Vide si cette personne a effacé son compte.
+    pub from: String,
+    pub amount: u32,
+}
+
+/// Dons gardés en mémoire pour chaque personne.
+const RECEIVED: usize = 20;
+
+/// Ce que je peux donner.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sending {
+    /// À partir de quand (secondes Unix).
+    pub from: u64,
+    /// Encore aujourd'hui, quel que soit mon solde.
+    pub left: u32,
 }
 
 /// Vide après l'effacement du compte.
@@ -330,6 +392,12 @@ pub struct State {
     pub week: usize,
     /// Gains de cette opération.
     pub gains: Vec<(Gain, u32)>,
+    /// Derniers dons reçus, du plus ancien au plus récent.
+    #[serde(default)]
+    pub received: Vec<Received>,
+    /// Rien : ce registre est d'avant les dons.
+    #[serde(default)]
+    pub sending: Option<Sending>,
 }
 
 pub struct Ledger {
@@ -568,6 +636,27 @@ impl Ledger {
                 self.totals.entry(day).or_default().earned += u64::from(*amount);
                 self.count_use(at, id, code);
             }
+            Event::Sent { from, to, amount } => {
+                // Un nom vide : ce compte a été effacé depuis.
+                if let Some(account) = self.accounts.get_mut(from) {
+                    account.balance = account.balance.saturating_sub(*amount);
+                    count(&mut account.sent, day, *amount);
+                }
+                if let Some(account) = self.accounts.get_mut(to) {
+                    account.balance = account.balance.saturating_add(*amount);
+                    count(&mut account.got, day, *amount);
+                    let n = account.received.last().map_or(1, |r| r.n + 1);
+                    account.received.push(Received {
+                        n,
+                        at,
+                        from: from.clone(),
+                        amount: *amount,
+                    });
+                    if account.received.len() > RECEIVED {
+                        account.received.remove(0);
+                    }
+                }
+            }
         }
     }
 
@@ -616,6 +705,7 @@ impl Ledger {
             Action::Buy(item) => self.buy(id, item)?,
             Action::Pack(n) => self.buy_pack(id, n)?,
             Action::Redeem(code) => self.redeem(id, &code, now)?,
+            Action::Send { to, amount } => self.send(id, to, amount, now)?,
             Action::Erase => vec![],
         };
         let gains = events
@@ -645,6 +735,11 @@ impl Ledger {
             today: account.days.get(&day).map_or(0, Today::earned),
             week: account.voice_days(day),
             gains,
+            received: account.received.clone(),
+            sending: Some(Sending {
+                from: account.opened + rules::SEND_DELAY,
+                left: left(account.sent, day),
+            }),
         })
     }
 
@@ -865,6 +960,29 @@ impl Ledger {
                 amount,
             },
         ])
+    }
+
+    fn send(&self, id: &str, to: String, amount: u32, now: u64) -> Result<Vec<Event>, Refusal> {
+        if amount == 0 || to == id {
+            return Err(Refusal::BadRequest);
+        }
+        let account = &self.accounts[id];
+        if now < account.opened + rules::SEND_DELAY {
+            return Err(Refusal::TooSoon);
+        }
+        let other = self.accounts.get(&to).ok_or(Refusal::NoAccount)?;
+        if account.balance < amount {
+            return Err(Refusal::NotEnough);
+        }
+        let day = now / DAY;
+        if left(account.sent, day) < amount {
+            return Err(Refusal::SentEnough);
+        }
+        if left(other.got, day) < amount {
+            return Err(Refusal::ReceivedEnough);
+        }
+        let from = id.to_string();
+        Ok(vec![Event::Sent { from, to, amount }])
     }
 
     /// Crée un code cadeau. Il n'est montré qu'ici : le journal n'en garde que

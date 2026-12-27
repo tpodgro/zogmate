@@ -253,6 +253,101 @@ fn a_pack_costs_less_and_comes_whole() {
     assert_eq!((balance(&mut l, "a"), balance(&mut l, "b")), (250, 220));
 }
 
+fn give(l: &mut Ledger, from: &str, to: &str, amount: u32, now: u64) -> Result<State, Refusal> {
+    let to = to.to_string();
+    l.act(from, Action::Send { to, amount }, now)
+}
+
+#[test]
+fn sparks_go_from_one_person_to_another() {
+    let dir = Dir::new();
+    let week = MONDAY + 7 * DAY;
+    {
+        let mut l = dir.ledger();
+        for id in ["a", "b"] {
+            open(&mut l, id, MONDAY);
+        }
+        l.adjust("a", 300, "", MONDAY).unwrap();
+        // Un compte tout neuf ne donne rien.
+        let early = give(&mut l, "a", "b", 10, week - 1);
+        assert_eq!(early, Err(Refusal::TooSoon));
+        for (to, amount, refusal) in [
+            ("a", 10, Refusal::BadRequest),
+            ("b", 0, Refusal::BadRequest),
+            ("b", 301, Refusal::NotEnough),
+            ("b", u32::MAX, Refusal::NotEnough),
+            ("personne", 10, Refusal::NoAccount),
+            ("", 10, Refusal::NoAccount),
+        ] {
+            assert_eq!(give(&mut l, "a", to, amount, week), Err(refusal));
+        }
+        assert!(!l.is_open("personne") && !l.is_open(""));
+        let state = give(&mut l, "a", "b", 120, week).unwrap();
+        assert_eq!((state.balance, state.sending.unwrap().left), (180, 380));
+        assert!(state.gains.is_empty() && state.received.is_empty());
+        give(&mut l, "a", "b", 30, week + 5).unwrap();
+        // Un don ne crée pas de Sparks.
+        assert_eq!(l.overview(week).held, 300);
+    }
+    let mut l = dir.ledger();
+    let state = open(&mut l, "b", week);
+    assert_eq!(state.balance, 150);
+    let got: Vec<_> = state.received.iter().map(|r| (r.n, r.amount)).collect();
+    assert_eq!(got, vec![(1, 120), (2, 30)]);
+    assert!(state.received.iter().all(|r| r.from == "a"));
+    assert_eq!(balance(&mut l, "a"), 150);
+}
+
+#[test]
+fn gifts_have_a_daily_limit_on_both_sides() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    let ids = ["a", "b", "c"];
+    for id in ids {
+        open(&mut l, id, MONDAY);
+        l.adjust(id, 2_000, "", MONDAY).unwrap();
+    }
+    let day = MONDAY + 7 * DAY;
+    give(&mut l, "a", "c", 400, day).unwrap();
+    // « a » a donné 400, « c » a reçu 400.
+    let a = give(&mut l, "a", "b", 101, day);
+    assert_eq!(a, Err(Refusal::SentEnough));
+    let b = give(&mut l, "b", "c", 101, day);
+    assert_eq!(b, Err(Refusal::ReceivedEnough));
+    assert_eq!(give(&mut l, "a", "b", 100, day).unwrap().balance, 1_500);
+    // Le lendemain, tout le monde repart de zéro.
+    drop(l);
+    let mut l = dir.ledger();
+    assert_eq!(give(&mut l, "b", "c", 1, day), Ok(open(&mut l, "b", day)));
+    give(&mut l, "b", "c", 500, day + DAY).unwrap();
+}
+
+#[test]
+fn a_gift_stays_when_the_other_account_is_erased() {
+    let dir = Dir::new();
+    let day = MONDAY + 7 * DAY;
+    let mut l = dir.ledger();
+    for id in ["donneur", "receveur"] {
+        open(&mut l, id, MONDAY);
+    }
+    l.adjust("donneur", 100, "", MONDAY).unwrap();
+    give(&mut l, "donneur", "receveur", 60, day).unwrap();
+    l.act("donneur", Action::Erase, day).unwrap();
+    let state = open(&mut l, "receveur", day);
+    assert_eq!((state.balance, state.received[0].from.as_str()), (60, ""));
+    give(&mut l, "receveur", "donneur", 5, day).unwrap_err();
+    // Et dans l'autre sens : ce qui a été donné ne revient pas.
+    open(&mut l, "donneur", day);
+    give(&mut l, "receveur", "donneur", 20, day).unwrap();
+    l.act("donneur", Action::Erase, day).unwrap();
+    assert_eq!(balance(&mut l, "receveur"), 40);
+    // Les deux effacés, il ne reste rien du don.
+    l.act("receveur", Action::Erase, day).unwrap();
+    drop(l);
+    let text = std::fs::read_to_string(dir.journal()).unwrap();
+    assert!(!text.contains("sent"), "{text}");
+}
+
 #[test]
 fn an_erased_account_leaves_no_trace() {
     let dir = Dir::new();
