@@ -5439,7 +5439,13 @@ function profileView(identity, fallback) {
   if (u) face.append(el('span', 'presence on'));
   const body = el('div', 'profile-body');
   const top = el('div', 'profile-top');
-  top.append(face);
+  // Sa flamme s'ouvre en grand : une icône le dit au survol.
+  const open = el('button', 'flame-open'), hint = el('span', 'flame-hint');
+  open.type = 'button'; open.title = tr('Voir sa flamme en grand'); open.setAttribute('aria-label', open.title);
+  hint.append(icon('fullscreen', 30));
+  open.append(face, hint);
+  open.onclick = () => { closeCard(); showFlame(identity, name); };
+  top.append(open);
   if (u && keyOf(u)) {
     const role = el('span', 'role'), badge = roleIcon(keyOf(u), 15);
     if (badge) role.append(badge);
@@ -5496,6 +5502,61 @@ function profileView(identity, fallback) {
   body.append(row);
   return view;
 }
+
+// La flamme de quelqu'un en grand, vivante : elle parle avec sa voix et suit la
+// souris des yeux. Un clic n'importe où la referme.
+function showFlame(identity, name) {
+  const old = $('enlarged'); if (old) old.remove();
+  const back = document.activeElement;
+  const box = el('div', 'portrait'), bar = el('div', 'enlarged-bar'), x = el('button', 'ghost sq');
+  box.id = 'enlarged'; box.tabIndex = -1; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', name);
+  x.type = 'button'; x.title = tr('Fermer (Échap)'); x.setAttribute('aria-label', x.title); setIcon(x, 'close', 20);
+  bar.append(el('span', 'grow'), x);
+  const gaze = { x: 0, y: 0 }, canvas = portraitFlame(identity, name, gaze);
+  const who = el('div', 'portrait-name'); who.append(el('div', 'strong clip', name), el('div', 'small', '#' + tagOf(identity)));
+  box.append(canvas, who, bar);
+  const close = () => { removeEventListener('keydown', key, true); box.remove(); if (back && back.isConnected) back.focus({ preventScroll: true }); };
+  const key = (e) => {
+    if (!box.isConnected) return removeEventListener('keydown', key, true);
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+    // Un seul bouton : le clavier ne sort pas de la fenêtre.
+    if (e.key === 'Tab') { e.preventDefault(); x.focus(); }
+  };
+  addEventListener('keydown', key, true);
+  box.onclick = close;
+  box.onpointermove = (e) => {
+    const r = canvas.getBoundingClientRect(), dx = (e.clientX - r.left - r.width / 2) / (r.width / 4), dy = (e.clientY - r.top - r.height * 0.55) / (r.width / 4), far = Math.max(1, Math.hypot(dx, dy));
+    gaze.x = dx / far; gaze.y = dy / far;
+  };
+  document.body.append(box);
+  box.focus();
+}
+// Son dessin, refait à chaque image : une tenue changée pendant ce temps se voit.
+function portraitFlame(identity, name, gaze) {
+  const canvas = el('canvas'), g = canvas.getContext('2d'), eyes = { x: 0, y: 0 };
+  canvas.setAttribute('aria-hidden', 'true');
+  let form = null, made = '', drawn = '';
+  const draw = () => {
+    if (!canvas.isConnected) return;
+    requestAnimationFrame(draw);
+    const u = personHere(identity), key = identity || name, shape = shapeOf(identity), skin = skinFor(identity), color = badgeColor(name, lookOf(identity));
+    const calm = still(), talks = !!u && S.talking.has(u.id), mood = talks ? 'talking' : 'calm', dots = Math.min(2, devicePixelRatio || 1), W = canvas.clientWidth, H = canvas.clientHeight;
+    if (made !== [key, shape, skin].join('|')) { form = flameForm(key, shape, skin); made = [key, shape, skin].join('|'); }
+    // Sans animation, on ne la refait que si elle a changé.
+    const now = [made, color, mood, W, H, dots].join('|');
+    if (calm && now === drawn) return;
+    drawn = now;
+    for (const k of ['x', 'y']) eyes[k] = calm ? 0 : eyes[k] + (gaze[k] - eyes[k]) * 0.15;
+    canvas.width = Math.round(W * dots); canvas.height = Math.round(H * dots);
+    g.scale(dots, dots);
+    const unit = H / PORTRAIT.high;
+    paintFlame(g, W / 2, PORTRAIT.foot * unit, PORTRAIT.size * unit, { form, now: { t: calm ? 0 : performance.now() / 1000, life: 1, level: talks && !calm ? Math.max(0.12, S.levels.get(u.id) || 0) : 0, pose: POSES[mood] }, mood, color, gaze: eyes });
+  };
+  requestAnimationFrame(draw);
+  return canvas;
+}
+// Le cadre, en rayons de flamme : même le plus grand objet y tient entier.
+const PORTRAIT = { high: 3.3, foot: 1.75 + 184 / 180, size: 400 / 180 };
 
 // Donne mon texte au serveur, s'il ne l'a pas déjà.
 function sendProfile() {

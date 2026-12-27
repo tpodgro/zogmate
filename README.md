@@ -86,8 +86,8 @@ complémentaires* puis *Exécuter quand même*.
   cher. La barbe se teint de la couleur qu'on veut, gratuitement. Tout le monde voit la
   tenue, dans l'application comme dans le navigateur.
 - **Profils** : une flamme et un petit texte par personne. Un clic sur quelqu'un
-  ouvre sa carte, avec son temps de connexion et d'inactivité. Ton pseudo prend
-  la couleur de ta flamme, et chaque rôle a son icône.
+  ouvre sa carte, avec son temps de connexion et d'inactivité. Un clic sur sa
+  flamme la montre en grand. Ton pseudo prend la couleur de ta flamme, et chaque rôle a son icône.
 - **Apparence** : sombre, claire, ou comme Windows.
 - **Visite guidée** : elle démarre quand tu crées ton premier serveur, et se
   propose à tes invités.

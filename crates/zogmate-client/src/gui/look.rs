@@ -235,7 +235,8 @@ pub fn waiting_at(ui: &egui::Ui, rect: egui::Rect) {
     mascot(ui, rect.center(), radius, Mood::Calm, Some(0.35), 0.0);
 }
 
-fn paint_with(
+/// Le dessin de toutes les autres. `voice` l'anime, même à zéro.
+pub fn paint_with(
     ui: &egui::Ui,
     (center, radius): (Pos2, f32),
     name: &str,
