@@ -31,6 +31,18 @@ pub enum Gain {
     Sponsor,
     Sponsored,
     Code(Tier),
+    Game,
+    Crowd,
+    /// Ce nombre de jours de vocal, depuis toujours.
+    Days(u16),
+}
+
+impl Gain {
+    /// Inconnu des applications d'avant la 0.30.0, qui ne liraient pas une
+    /// réponse où il figure.
+    fn recent(self) -> bool {
+        matches!(self, Gain::Game | Gain::Crowd | Gain::Days(_))
+    }
 }
 
 /// Un mouvement du journal.
@@ -207,6 +219,8 @@ struct Today {
     voice: bool,
     blocks: u8,
     share: bool,
+    game: bool,
+    crowd: bool,
 }
 
 impl Today {
@@ -214,6 +228,8 @@ impl Today {
         u32::from(self.voice) * rules::FIRST_VOICE
             + u32::from(self.blocks) * rules::BLOCK
             + u32::from(self.share) * rules::SHARE
+            + u32::from(self.game) * rules::GAME
+            + u32::from(self.crowd) * rules::CROWD
     }
 }
 
@@ -231,6 +247,9 @@ struct Account {
     corrections: Vec<Correction>,
     /// Gains du jour, pour les jours récents seulement.
     days: BTreeMap<u64, Today>,
+    /// Jours de vocal depuis toujours, et paliers déjà versés.
+    voice_total: u16,
+    milestones: BTreeSet<u16>,
     /// Dernière semaine récompensée.
     week: Option<u64>,
     sponsor: Option<String>,
@@ -275,9 +294,13 @@ struct Presence {
     last: u64,
     room: String,
     shared: bool,
+    game: bool,
+    crowd: bool,
     day: u64,
     voice_secs: u64,
     share_secs: u64,
+    game_secs: u64,
+    crowd_secs: u64,
     together_secs: u64,
 }
 
@@ -433,6 +456,12 @@ pub struct State {
     /// Jours de vocal déjà passés avec son parrain.
     pub together: usize,
     pub firsts: Vec<First>,
+    /// Celles que les applications d'avant la 0.30.0 ne connaissent pas.
+    #[serde(default)]
+    pub more_firsts: Vec<First>,
+    /// Jours de vocal depuis toujours. Rien : ce registre est plus ancien.
+    #[serde(default)]
+    pub days: Option<u16>,
     pub tier: Option<Tier>,
     /// Gagné aujourd'hui par l'usage, sur `rules::DAILY`.
     pub today: u32,
@@ -449,6 +478,12 @@ pub struct State {
     /// Ma mise dans la partie dont parlait la demande.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stake: Option<Stake>,
+}
+
+impl State {
+    pub fn did(&self, first: First) -> bool {
+        self.firsts.contains(&first) || self.more_firsts.contains(&first)
+    }
 }
 
 pub struct Ledger {
@@ -601,16 +636,24 @@ impl Ledger {
                 account.balance = account.balance.saturating_add(*amount);
                 self.totals.entry(day).or_default().earned += u64::from(*amount);
                 match gain {
-                    Gain::Voice | Gain::Block | Gain::Share => {
+                    Gain::Voice | Gain::Block | Gain::Share | Gain::Game | Gain::Crowd => {
+                        if *gain == Gain::Voice {
+                            account.voice_total = account.voice_total.saturating_add(1);
+                        }
                         account.days.retain(|d, _| d + 7 > day);
                         let today = account.days.entry(day).or_default();
                         match gain {
                             Gain::Voice => today.voice = true,
                             Gain::Block => today.blocks += 1,
+                            Gain::Game => today.game = true,
+                            Gain::Crowd => today.crowd = true,
                             _ => today.share = true,
                         }
                     }
                     Gain::Week => account.week = Some(rules::week_of(day)),
+                    Gain::Days(days) => {
+                        account.milestones.insert(*days);
+                    }
                     Gain::First(first) => {
                         account.firsts.insert(*first);
                     }
@@ -774,9 +817,18 @@ impl Ledger {
             | Action::Claim { table } => Some(table.clone()),
             _ => None,
         };
+        let old = matches!(action, Action::Beat { people: 0, .. });
         let events = match action {
             Action::Open => self.open_account(id),
-            Action::Beat { room, shared } => self.beat(id, room, shared, now)?,
+            Action::Beat {
+                room,
+                shared,
+                game,
+                people,
+            } => {
+                let crowd = people >= rules::CROWD_PEOPLE;
+                self.beat(id, room, [shared, game, crowd], now)?
+            }
             Action::First(first) => self.first(id, first),
             Action::Sponsor(code) => self.sponsor(id, &code, now)?,
             Action::Buy(item) => self.buy(id, item)?,
@@ -800,7 +852,7 @@ impl Ledger {
                     id: who,
                     gain,
                     amount,
-                } if who == id => Some((*gain, *amount)),
+                } if who == id && !(old && gain.recent()) => Some((*gain, *amount)),
                 // L'application 0.24.0 ne lirait pas un gain inconnu, et elle
                 // écrit « code cadeau » quel que soit le palier.
                 Event::GiftUsed { amount, .. } => Some((Gain::Code(Tier::Alpha), *amount)),
@@ -811,12 +863,15 @@ impl Ledger {
         self.settle_pots(now);
         let account = &self.accounts[id];
         let day = now / DAY;
+        let (more_firsts, known) = account.firsts.iter().partition(|f| f.recent());
         Ok(State {
             balance: account.balance,
             sponsor_code: account.code.clone(),
             sponsored: account.sponsor.is_some(),
             together: account.together.len().min(rules::SPONSOR_DAYS),
-            firsts: account.firsts.iter().copied().collect(),
+            firsts: known,
+            more_firsts,
+            days: Some(account.voice_total),
             tier: account.tier,
             today: account.days.get(&day).map_or(0, Today::earned),
             week: account.voice_days(day),
@@ -866,7 +921,7 @@ impl Ledger {
         &mut self,
         id: &str,
         room: String,
-        shared: bool,
+        [shared, game, crowd]: [bool; 3],
         now: u64,
     ) -> Result<Vec<Event>, Refusal> {
         if room.len() != 64 || !room.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -883,20 +938,29 @@ impl Ledger {
         let p = self.presence.entry(id.to_string()).or_default();
         if p.day != day {
             (p.voice_secs, p.share_secs, p.together_secs) = (0, 0, 0);
+            (p.game_secs, p.crowd_secs) = (0, 0);
             p.day = day;
         }
         let gap = now.saturating_sub(p.last);
         if gap <= rules::BEAT_GAP {
             p.voice_secs += gap;
-            // Un partage ne compte qu'entre deux nouvelles qui l'annoncent.
+            // Un partage, une partie ou une bande ne comptent qu'entre deux
+            // nouvelles qui les annoncent.
             if shared && p.shared {
                 p.share_secs += gap;
+            }
+            if game && p.game {
+                p.game_secs += gap;
+            }
+            if crowd && p.crowd {
+                p.crowd_secs += gap;
             }
             if with_sponsor && p.room == room {
                 p.together_secs += gap;
             }
         }
         (p.last, p.room, p.shared) = (now, room, shared);
+        (p.game, p.crowd) = (game, crowd);
 
         let today = account.days.get(&day).cloned().unwrap_or_default();
         let mut events = vec![];
@@ -913,6 +977,12 @@ impl Ledger {
             if account.voice_days(day) + 1 >= rules::WEEK_DAYS && account.week != Some(week) {
                 earn(id, Gain::Week, rules::WEEK);
             }
+            let total = account.voice_total.saturating_add(1);
+            for (days, amount) in rules::MILESTONES {
+                if total >= days && !account.milestones.contains(&days) {
+                    earn(id, Gain::Days(days), amount);
+                }
+            }
         }
         let blocks = (p.voice_secs / rules::BLOCK_SECS).min(rules::BLOCKS as u64) as u8;
         for _ in today.blocks..blocks {
@@ -920,6 +990,12 @@ impl Ledger {
         }
         if !today.share && p.share_secs >= rules::SHARE_SECS {
             earn(id, Gain::Share, rules::SHARE);
+        }
+        if !today.game && p.game_secs >= rules::GAME_SECS {
+            earn(id, Gain::Game, rules::GAME);
+        }
+        if !today.crowd && p.crowd_secs >= rules::CROWD_SECS {
+            earn(id, Gain::Crowd, rules::CROWD);
         }
         if let Some(sponsor) = &account.sponsor
             && p.together_secs >= rules::SPONSOR_SECS

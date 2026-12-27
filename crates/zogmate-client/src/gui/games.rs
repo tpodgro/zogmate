@@ -301,6 +301,25 @@ impl App {
         self.play.shown && self.play.table.is_some()
     }
 
+    /// Je joue avec quelqu'un, la partie est en cours.
+    pub(super) fn gaming(&self) -> bool {
+        self.play.table.as_deref().is_some_and(|t| {
+            t.me.is_some()
+                && t.seats.len() > 1
+                && !matches!(t.stage, Stage::Waiting | Stage::Over(_))
+        })
+    }
+
+    /// La partie est finie, et je suis premier.
+    pub(super) fn game_won(&self) -> bool {
+        self.play.table.as_deref().is_some_and(|t| match &t.stage {
+            Stage::Over(order) => {
+                order.len() > 1 && t.me.is_some() && order.first().copied() == t.me
+            }
+            _ => false,
+        })
+    }
+
     /// Ce que le serveur dit des jeux.
     pub(super) fn hear_game(&mut self, msg: ServerMsg) {
         match msg {

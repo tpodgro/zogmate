@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use zogmate_client::clip::{self, Cut};
 use zogmate_client::video::Player;
 use zogmate_proto::{ClientId, FileInfo, sanitize_filename};
+use zogmate_registre::rules::First;
 
 /// Un clip dure au moins cela, en secondes.
 const SHORTEST: f64 = 1.0;
@@ -251,9 +252,11 @@ impl App {
     pub(super) fn ui_clips(&mut self, ctx: &egui::Context) {
         let mut failed = None;
         let clips = &mut self.clips;
+        let mut saved = false;
         clips.making.retain(|m| match m.done.try_recv() {
             Err(mpsc::TryRecvError::Empty) => true,
             Ok(Ok(())) => {
+                saved = true;
                 clips.kept = Some((m.sharer, Instant::now()));
                 clips.ready = Some(Ready {
                     path: m.path.clone(),
@@ -269,6 +272,9 @@ impl App {
             }
             Err(mpsc::TryRecvError::Disconnected) => false,
         });
+        if saved {
+            self.sparks_did(First::Clip);
+        }
         if let Some(e) = failed {
             self.toast(tf!("Pas de clip : {}", super::te(&e)), true);
         }
