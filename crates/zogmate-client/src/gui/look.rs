@@ -256,7 +256,8 @@ fn tidy(drawn: &mut HashMap<u64, Drawn>, now: f64) {
     }
 }
 
-fn paint_with(
+/// Le dessin de toutes les autres. `voice` l'anime, même à zéro.
+pub fn paint_with(
     ui: &egui::Ui,
     (center, radius): (Pos2, f32),
     name: &str,

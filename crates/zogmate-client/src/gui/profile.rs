@@ -4,7 +4,10 @@
 use super::i18n::tr;
 use super::look::Face;
 use super::theme::{self, pal};
-use super::{Action, App, ChatTab, ImgState, ServerView, emoji, icons, look, paint_avatar, tinted};
+use super::{
+    Action, App, ChatTab, ImgState, ServerView, avatar, emoji, icons, look, motion, paint_avatar,
+    tinted,
+};
 use eframe::egui::{self, RichText};
 use std::time::{Duration, Instant};
 use zogmate_client::audio::Controls;
@@ -33,6 +36,8 @@ pub struct ProfileUi {
     asked: Option<Instant>,
     /// Texte en cours de modification dans les réglages.
     draft: Option<String>,
+    /// La personne dont la flamme est montrée en grand.
+    pub(super) portrait: Option<super::portrait::Portrait>,
     /// Mon apparence vient de changer : elle part une fois le choix posé.
     pub(super) look_changed: Option<Instant>,
 }
@@ -243,6 +248,28 @@ impl App {
         let center = egui::pos2(band.left() + 54.0, band.bottom() + 6.0);
         ui.painter().circle_filled(center, 44.0, p.raised);
         paint_avatar(ui, center, 40.0, name, v.face(identity));
+        // Sa flamme s'ouvre en grand : une icône le dit au survol.
+        let tip = tr("Voir sa flamme en grand");
+        let spot = egui::Rect::from_center_size(center, egui::Vec2::splat(88.0));
+        let open = ui
+            .interact(spot, ui.id().with("portrait"), egui::Sense::click())
+            .on_hover_text(tip);
+        open.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+        let lit = motion::toward(
+            ui.ctx(),
+            open.id.with("survol"),
+            open.hovered() || open.has_focus(),
+            motion::QUICK,
+        );
+        if lit > 0.0 {
+            let veil = egui::Color32::from_black_alpha((150.0 * lit) as u8);
+            ui.painter().circle_filled(center, 44.0, veil);
+            let ink = egui::Color32::WHITE.gamma_multiply(lit);
+            icons::paint(ui.painter(), icons::FULLSCREEN, center, 30.0, ink);
+        }
+        if open.clicked() {
+            actions.push(Action::ShowFlame(identity.into(), name.into()));
+        }
         if here.is_some() {
             let dot = center + egui::vec2(29.0, 29.0);
             ui.painter().circle_filled(dot, 9.0, p.raised);
