@@ -538,6 +538,8 @@ body[data-theme="clair"] { --i0: #c62828; --i1: #b85c00; --i2: #8a6d00; --i3: #1
 :is(.style-bar, .style-menu) .ink { width: 28px; height: 28px; padding: 0; border: 0; background: radial-gradient(circle, currentColor 0 9px, transparent 10px); cursor: pointer; }
 :is(.style-bar, .style-menu) .ink:hover { transform: scale(1.18); }
 #enlarged { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: #000d; outline: none; touch-action: none; overflow: hidden; }
+#enlarged.portrait { background: #000000f0; place-content: center; gap: 4px; cursor: zoom-out; } .portrait > canvas { --high: min(560px, calc(100dvh - 170px), 78vw); height: var(--high); width: calc(var(--high) * 1.2425); max-width: 100vw; animation: opens .18s cubic-bezier(.3, 1.5, .5, 1); }
+.portrait .enlarged-bar { background: none; } .portrait-name { max-width: 90vw; text-align: center; color: #fff; } .portrait-name .strong { font-size: 24px; line-height: 1.3; color: #fff; } .portrait-name .small { color: #ffffffb3; }
 #enlarged > img { max-width: calc(100vw - 32px); max-height: calc(100dvh - 116px); min-width: min(160px, 60vw); object-fit: contain; user-select: none; }
 .enlarged-bar { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: #0009; color: #fff; }
 .enlarged-bar .ghost { color: #fff; }
@@ -784,6 +786,9 @@ html.phone #login { overflow-y: auto; align-items: safe center; } html.phone #lo
 .profile-body { padding: 0 18px 18px; display: flex; flex-direction: column; gap: 8px; }
 .profile-top { display: flex; justify-content: space-between; align-items: flex-end; margin-top: -54px; }
 .profile-top .avatar { margin-bottom: 4px; }
+.flame-open { position: relative; flex: none; min-height: 0; padding: 0; margin: 0 0 4px; border-radius: 50%; background: none; line-height: 0; cursor: pointer; } .flame-open:is(:hover, :active) { background: none; }
+.profile-top .flame-open .avatar { margin: 0; } .flame-hint { position: absolute; inset: -4px; z-index: 2; display: grid; place-items: center; border-radius: 50%; background: #0009; color: #fff; opacity: 0; } .flame-open:is(:hover, :focus-visible) .flame-hint { opacity: 1; }
+@media (hover: none) { .flame-open:not(:focus-visible) .flame-hint { opacity: 0; } }
 .profile-top .presence { width: 14px; height: 14px; right: 4px; bottom: 4px; box-shadow: 0 0 0 4px var(--float); }
 .profile .role { font-size: 13px; font-weight: 700; padding: 3px 10px; border-radius: 11px; background: color-mix(in srgb, currentColor 16%, transparent); margin-bottom: 4px; }
 .profile-name { font-size: 20px; line-height: 1.2; font-weight: 700; }

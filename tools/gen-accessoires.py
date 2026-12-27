@@ -1275,15 +1275,17 @@ BARBES = [
 # --- Bouches : la bouche de base, puis ce qu'on y ajoute ------------------------------------------
 # Demi-largeur, sourire, travers, ouverture au repos ; le détail de `flame.rs` ; les
 # couches, autour du milieu de la bouche. Drapeaux : r, seulement bouche fermée ; g,
-# seulement ouverte ; j, suit la lèvre du bas ; u, sous la bouche ; b, bat ; c, scintille.
+# seulement ouverte ; j, suit la lèvre du bas ; u, sous la bouche ; b, bat ; c, scintille ;
+# t, posée sur les dents du haut : x de -45 à 45 d'un coin à l'autre, y de 0 (la gencive)
+# à 10 (le bas des dents).
 
 ROSE = "#ff7fb0"
 BOUCHES = [
     ("Rêveuse", [20, 0.8, 0, 0], "", []),
     ("Chewing-gum", [15, 0.2, 0, 0], "", [fill("#d9487f", oval(6, 12, 34), "rb"), fill(ROSE, oval(5, 11, 30), "rb"), fill(WHITE, oval(-7, -2, 8, 5, -35), "rb", 0.85)]),
     ("Sucette", [30, 0.6, 0.6, 0], "", [line(CREAM, 7, "M 14 6 L 58 26"), fill("#a81f33", oval(74, 32, 23)), fill("#ff5f7a", oval(73, 31, 19)), line(WHITE, 4.5, "M 73 31 C 78 24 86 30 82 38 C 76 48 60 42 61 29 C 62 18 76 14 86 19")]),
-    ("Dent en or", [45, 0.9, 0, 0.5], "grin", [fill("#ffc42e", "M 3 -2 L 19 -3 L 18 11 L 3 12 Z", "r"), fill(WHITE, star(17, -4, 12, 0.28, points=4), "rc"), fill("#ffc42e", box(4, -16, 13, 12, 3), "g")]),
-    ("Bagues", [45, 0.9, 0, 0.5], "grin", [line("#8c95a8", 3.5, "M -38 -1 C -20 9 20 9 38 -1", "r"), *[fill("#5ad0ff", box(x - 4.5, y - 4.5, 9, 9, 2.5), "r") for x, y in ((-28, 2), (-10, 6), (10, 6), (28, 2))], *[fill(WHITE, box(x - 2, y - 3, 3, 3, 1), "r") for x, y in ((-28, 2), (-10, 6), (10, 6), (28, 2))]]),
+    ("Dent en or", [45, 0.9, 0, 0.5], "grin", [fill("#ffc42e", "M 2 0 L 8 0 L 14 0 L 20.5 0 L 20.5 10 L 14 10 L 8 10 L 2 10 Z", "t"), fill(WHITE, star(14, 5, 4.9, 0.28, points=4), "tc")]),
+    ("Bagues", [45, 0.9, 0, 0.5], "grin", [line("#8c95a8", 3, "M " + " L ".join(f"{x} 5" for x in range(-40, 41, 8)), "t"), *[fill("#5ad0ff", box(x - 4.5, 1, 9, 8, 2), "t") for x in (-31, -11, 11, 31)], *[fill(WHITE, box(x - 2.5, 2.5, 3, 3, 1), "t") for x in (-31, -11, 11, 31)]]),
     ("Vampire", [40, 0.5, 0, 0], "fangs", [fill("#d8102e", "M 22 22 C 28 32 29 40 22 42 C 15 40 16 32 22 22 Z", "r"), fill("#ff8a9a", oval(20, 35, 2.5), "r")]),
     ("Rose aux dents", [38, 0.7, 0, 0], "", [line("#2f7a42", 6, "M -52 14 C -20 6 24 4 60 -6"), fill("#4fa35c", oval(-30, 20, 14, 7, 24)), fill("#4fa35c", oval(24, -6, 12, 6, -34)), fill("#8f1024", oval(70, -10, 21)), fill("#e02a44", oval(69, -12, 17)), line("#8f1024", 4, "M 60 -14 C 64 -24 78 -22 78 -12 C 78 -4 66 -4 66 -12")]),
     ("Brin de blé", [30, 0.5, 0.8, 0], "", [line("#c4933c", 5, "M 8 6 C 34 14 58 10 86 -10"), *[fill("#f2c44e", oval(x, y, 10, 5, a)) for x, y, a in ((64, -4, -70), (76, 6, 10), (76, -14, -72), (88, -4, 4), (94, -18, -38))]]),

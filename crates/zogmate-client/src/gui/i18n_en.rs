@@ -1009,6 +1009,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Image copiée.", "Image copied."),
     ("Impossible de copier cette image.", "This image can't be copied."),
     ("Fermer (Échap)", "Close (Esc)"),
+    ("Voir sa flamme en grand", "See their flame up close"),
     ("{} (cliquer pour agrandir)", "{} (click to enlarge)"),
     ("Mise en forme", "Formatting"),
     ("0 : sans limite, bannissement définitif compris", "0: no limit, permanent bans included"),

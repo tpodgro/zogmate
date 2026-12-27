@@ -74,6 +74,8 @@ mod plain;
 mod player;
 #[path = "gui/poker.rs"]
 mod poker;
+#[path = "gui/portrait.rs"]
+mod portrait;
 #[path = "gui/prefs.rs"]
 mod prefs;
 #[path = "gui/profile.rs"]
@@ -1081,6 +1083,7 @@ impl App {
         self.rules_due = None;
         self.overlay.forget();
         self.play.leave();
+        parlor::leave(&self.ctx);
         self.view = None;
         self.connecting = false;
         self.pending_host_connect = None;
@@ -1289,6 +1292,7 @@ impl App {
                     v.watching.remove(&sharer);
                 }
                 self.textures.remove(&sharer);
+                self.textures.remove(&(sharer | stage::CAMERA));
             }
             Event::Disconnected { reason, lost } => {
                 // Un départ voulu ou une expulsion citent des pseudos.
@@ -1688,6 +1692,7 @@ impl App {
             ServerMsg::ScreenEnded { sharer } => {
                 v.watching.remove(&sharer);
                 self.textures.remove(&sharer);
+                self.textures.remove(&(sharer | stage::CAMERA));
             }
             ServerMsg::Afk { minutes, channel } => v.afk = (minutes, channel),
             ServerMsg::IdleKick(minutes) => v.idle_kick = Some(minutes),
@@ -2640,6 +2645,7 @@ impl eframe::App for App {
         }
         extras::friend_shield(ctx);
         self.ui_card(ctx);
+        self.ui_portrait(ctx);
         self.ui_viewer(ctx);
         self.ui_finder(ctx);
         self.ui_dialog(ctx);
@@ -4172,6 +4178,7 @@ impl App {
             Action::Leave if self.trial.is_some() => self.end_trial(),
             Action::Leave => self.dialog = Dialog::ConfirmLeave,
             Action::Call(_) => {}
+            Action::ShowFlame(identity, name) => self.show_flame(identity, name),
             Action::AskPoke(client) => {
                 self.dialog = Dialog::Poke {
                     client,
@@ -5123,6 +5130,8 @@ enum Action {
     MuteStream,
     Leave,
     AskPoke(ClientId),
+    /// Montre la flamme de quelqu'un en grand : son identité, son pseudo.
+    ShowFlame(String, String),
     /// Appelle un ami directement, ou l'invite dans l'appel en cours.
     Call(String),
     DeleteMessage(u64),

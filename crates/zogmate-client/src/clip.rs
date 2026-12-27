@@ -1,7 +1,8 @@
 //! Clips : les derniers instants d'un partage regardé, gardés dans une vidéo.
 //!
-//! Tant qu'on regarde un partage, ses images restent en mémoire telles qu'elles
-//! sont arrivées, avec le son du partage et la voix de celui qui partage. Un clip
+//! Tant qu'on regarde un partage, ses images sont gardées telles qu'elles sont
+//! arrivées, avec le son du partage et la voix de celui qui partage, dans des
+//! fichiers qui s'effacent seuls (voir `shelf.rs`). Un clip
 //! les recopie dans un fichier MP4 (H.264 et AAC) sans les encoder à nouveau, sauf
 //! quand il commence entre deux images complètes, que le partage est en JPEG, que sa
 //! taille change ou que la webcam est à part.
@@ -9,6 +10,7 @@
 use crate::dsp::Limiter;
 use crate::h264;
 use crate::screen::{self, ScreenView};
+use crate::shelf::{Kept, Shelf};
 use anyhow::{Context, Result, anyhow, bail};
 use bytes::Bytes;
 use fast_image_resize as fir;
@@ -27,7 +29,7 @@ pub const WHOLE: Duration = Duration::from_secs(90);
 /// Un clip qui commence à moins de cela d'une image complète part d'elle : il est
 /// alors copié sans rien encoder.
 const SNAP: Duration = Duration::from_millis(150);
-/// Mémoire prise au plus par un partage regardé.
+/// Place prise au plus par un partage regardé.
 const MAX_BYTES: usize = 200 << 20;
 /// Au-delà sans image complète, on ne garde plus rien jusqu'à la prochaine : le
 /// serveur, trop ancien, n'en demande pas.
@@ -42,12 +44,14 @@ const LONGEST: usize = 1920;
 /// Écart à partir duquel le son est recalé sur l'horloge.
 const DRIFT: i64 = RATE as i64 / 5;
 
-type Stereo = Arc<[i16]>;
+/// Le son attend en mémoire, et part sur le disque par secondes entières : le fil du
+/// son, lui, n'attend jamais le disque.
+const BLOCK: usize = 50;
 
 #[derive(Clone)]
 struct Shot {
     at: Instant,
-    raw: Bytes,
+    raw: Kept,
     key: bool,
 }
 
@@ -58,13 +62,15 @@ pub struct Tape {
     shots: VecDeque<Shot>,
     bytes: usize,
     /// Une trame stéréo de 20 ms à chaque fois.
-    sound: VecDeque<(Instant, Stereo)>,
+    sound: VecDeque<(Instant, Kept)>,
+    /// Combien, à la fin, attendent encore en mémoire.
+    fresh: usize,
     /// Trop d'images depuis la dernière complète.
     lost: bool,
 }
 
 impl Tape {
-    fn see(&mut self, at: Instant, raw: Bytes, key: bool) {
+    fn see(&mut self, at: Instant, raw: Kept, key: bool) {
         if key {
             self.lost = false;
         } else if self.shots.is_empty() {
@@ -94,10 +100,33 @@ impl Tape {
         keys.position(|s| s.key).map(|i| i + 1)
     }
 
-    fn hear(&mut self, at: Instant, frame: Stereo) {
-        self.sound.push_back((at, frame));
+    fn hear(&mut self, at: Instant, frame: &[i16]) {
+        let bytes: Vec<u8> = frame.iter().flat_map(|s| s.to_le_bytes()).collect();
+        self.sound.push_back((at, Bytes::from(bytes).into()));
+        self.fresh += 1;
         while self.sound.front().is_some_and(|(t, _)| at - *t > WHOLE) {
             self.sound.pop_front();
+        }
+        self.fresh = self.fresh.min(self.sound.len());
+    }
+
+    /// Le son à ranger, s'il y en a assez.
+    fn loose(&self) -> Option<Vec<(Instant, Kept)>> {
+        let from = self.sound.len() - self.fresh;
+        (self.fresh >= BLOCK).then(|| self.sound.range(from..).cloned().collect())
+    }
+
+    /// Ce son est rangé. Entre-temps, il a pu en arriver, ou en partir du début.
+    fn stored(&mut self, block: Vec<(Instant, Kept)>) {
+        let mut block = block.into_iter().peekable();
+        let from = self.sound.len() - self.fresh;
+        for (at, kept) in self.sound.range_mut(from..) {
+            while block.next_if(|(t, _)| t < at).is_some() {}
+            let Some((_, new)) = block.next_if(|(t, _)| t == at) else {
+                break;
+            };
+            *kept = new;
+            self.fresh -= 1;
         }
     }
 
@@ -122,10 +151,43 @@ impl Tape {
     }
 }
 
+/// Un partage regardé : ce qu'on en garde, et où. Le disque a son propre verrou, que
+/// le fil du son ne prend jamais.
+#[derive(Default)]
+pub(crate) struct Watched {
+    tape: Mutex<Tape>,
+    shelf: Mutex<Shelf>,
+}
+
+impl Watched {
+    /// Garde une image. Écrit sur le disque : à appeler hors du fil du réseau.
+    pub fn see(&self, raw: Bytes, key: bool) {
+        self.see_at(Instant::now(), raw, key);
+    }
+
+    fn see_at(&self, at: Instant, raw: Bytes, key: bool) {
+        let mut shelf = lock(&self.shelf);
+        let raw = shelf.put(raw);
+        let loose = {
+            let mut tape = lock(&self.tape);
+            tape.see(at, raw, key);
+            tape.loose()
+        };
+        if let Some(mut block) = loose {
+            for (_, kept) in &mut block {
+                if let Kept::Memory(bytes) = kept {
+                    *kept = shelf.put(std::mem::take(bytes));
+                }
+            }
+            lock(&self.tape).stored(block);
+        }
+    }
+}
+
 /// Les partages regardés en ce moment.
 #[derive(Default)]
 pub struct Tapes {
-    tapes: Mutex<HashMap<ClientId, Arc<Mutex<Tape>>>>,
+    tapes: Mutex<HashMap<ClientId, Arc<Watched>>>,
     /// Partage dont on choisit un clip : son direct se tait pendant ce temps.
     hushed: Mutex<Option<ClientId>>,
 }
@@ -145,22 +207,24 @@ impl Tapes {
         *lock(&self.hushed)
     }
 
-    pub(crate) fn start(&self, sharer: ClientId) -> Arc<Mutex<Tape>> {
-        let tape: Arc<Mutex<Tape>> = Arc::default();
+    /// Garde ce partage jusqu'à ce qu'on lâche ce qui est rendu.
+    pub(crate) fn start(&self, sharer: ClientId) -> Taping<'_> {
+        let tape: Arc<Watched> = Arc::default();
         lock(&self.tapes).insert(sharer, tape.clone());
-        tape
-    }
-
-    /// Oublie ce partage, sauf si on le regarde à nouveau depuis.
-    pub(crate) fn end(&self, sharer: ClientId, tape: &Arc<Mutex<Tape>>) {
-        let mut tapes = lock(&self.tapes);
-        if tapes.get(&sharer).is_some_and(|t| Arc::ptr_eq(t, tape)) {
-            tapes.remove(&sharer);
+        Taping {
+            tapes: self,
+            sharer,
+            tape,
         }
     }
 
-    pub(crate) fn see(&self, tape: &Mutex<Tape>, raw: &Bytes, key: bool) {
-        lock(tape).see(Instant::now(), raw.clone(), key);
+    /// On ne regarde plus ce partage : tout est rendu aussitôt, sans attendre que le
+    /// serveur ferme son flux.
+    pub(crate) fn forget(&self, sharer: ClientId) {
+        let tape = lock(&self.tapes).remove(&sharer);
+        if let Some(tape) = tape {
+            *lock(&tape.tape) = Tape::default();
+        }
     }
 
     /// De quoi réunir une trame de son pour chaque partage regardé.
@@ -178,7 +242,7 @@ impl Tapes {
         let now = Instant::now();
         for ear in ears {
             let frame = ear.mix.map(|s| (s.clamp(-1.0, 1.0) * 32767.0) as i16);
-            lock(&ear.tape).hear(now, Arc::new(frame));
+            lock(&ear.tape.tape).hear(now, &frame);
         }
     }
 
@@ -186,14 +250,32 @@ impl Tapes {
     pub fn cut(&self, sharer: ClientId) -> Result<Cut> {
         let tape = lock(&self.tapes).get(&sharer).cloned();
         let tape = tape.context("ce partage est terminé")?;
-        lock(&tape).cut(Instant::now())
+        lock(&tape.tape).cut(Instant::now())
+    }
+}
+
+/// Tant qu'on tient cette valeur, un partage est gardé. La lâcher l'oublie, même si
+/// c'est la connexion qui coupe : sans partage, aucun clip ne reste.
+pub(crate) struct Taping<'a> {
+    tapes: &'a Tapes,
+    sharer: ClientId,
+    pub tape: Arc<Watched>,
+}
+
+impl Drop for Taping<'_> {
+    fn drop(&mut self) {
+        let mut tapes = lock(&self.tapes.tapes);
+        // Sauf si on le regarde à nouveau depuis.
+        if (tapes.get(&self.sharer)).is_some_and(|t| Arc::ptr_eq(t, &self.tape)) {
+            tapes.remove(&self.sharer);
+        }
     }
 }
 
 /// Une trame de son en préparation pour un partage.
 pub(crate) struct Ear {
     pub sharer: ClientId,
-    tape: Arc<Mutex<Tape>>,
+    tape: Arc<Watched>,
     mix: [f32; FRAME_SAMPLES * 2],
 }
 
@@ -208,12 +290,12 @@ impl Ear {
     }
 }
 
-/// Un extrait, encore en mémoire.
+/// Un extrait, pas encore enregistré.
 pub struct Cut {
     start: Instant,
     end: Instant,
     shots: Vec<Shot>,
-    sound: Vec<(Instant, Stereo)>,
+    sound: Vec<(Instant, Kept)>,
 }
 
 /// Une image du fichier : son moment, ses octets, et si elle est complète.
@@ -298,10 +380,14 @@ impl Cut {
     fn copy(&self) -> Result<Option<Picture>> {
         let mut picture: Option<Picture> = None;
         for shot in &self.shots {
-            if shot.at < self.start || !screen_frame_h264(&shot.raw) {
+            if shot.at < self.start {
                 return Ok(None);
             }
-            let (frame, pane) = decode_screen_frame(&shot.raw)?;
+            let raw = shot.raw.read()?;
+            if !screen_frame_h264(&raw) {
+                return Ok(None);
+            }
+            let (frame, pane) = decode_screen_frame(&raw)?;
             let [rect] = &frame.rects[..] else {
                 bail!("image H.264 incomplète");
             };
@@ -334,7 +420,7 @@ impl Cut {
     /// fait à part, sur plusieurs cœurs.
     fn redraw(&self) -> Result<Picture> {
         let first = self.shots.first().context("aucune image à enregistrer")?;
-        let (frame, pane) = decode_screen_frame(&first.raw)?;
+        let (frame, pane) = decode_screen_frame(&first.raw.read()?)?;
         let screen = pane.map_or((frame.width, frame.height), |p| p.screen);
         let size = Canvas::room([screen.0 as usize, screen.1 as usize]);
         let shots = self.shots.iter().enumerate();
@@ -392,16 +478,17 @@ impl Cut {
             let early = shot.at < self.start && next.is_some_and(|n| n.at <= self.start);
             let at = self.ticks(shot.at);
             let millis = at * 1000 / CLOCK;
+            let raw = shot.raw.read()?;
             let ready = if early {
                 None
             } else {
-                plain.read(&mut reader, &shot.raw, size)?
+                plain.read(&mut reader, &raw, size)?
             };
             let encoded = match ready {
                 Some(false) => continue,
                 Some(true) => coder.encode_planes(plain.image(size), false, millis)?,
                 None => {
-                    if !show(&mut view, &mut reader, &shot.raw, !early)? || early {
+                    if !show(&mut view, &mut reader, &raw, !early)? || early {
                         continue;
                     }
                     canvas.draw(&view)?;
@@ -442,7 +529,11 @@ impl Cut {
             };
             let pos = next.filter(|n| (n - due).abs() < DRIFT).unwrap_or(due);
             next = Some(pos + FRAME_SAMPLES as i64);
-            for (i, side) in frame.as_chunks::<2>().0.iter().enumerate() {
+            // Le disque ne répond plus : un silence plutôt que pas de clip.
+            let Ok(frame) = frame.read() else { continue };
+            for (i, side) in frame.as_chunks::<4>().0.iter().enumerate() {
+                let [l, l2, r, r2] = *side;
+                let side = [i16::from_le_bytes([l, l2]), i16::from_le_bytes([r, r2])];
                 let to = usize::try_from(pos + i as i64).ok();
                 if let Some(to) = to.filter(|to| *to < frames) {
                     mix[to * 2] = side[0] as f32 / 32768.0;
@@ -531,7 +622,8 @@ impl Reel {
         if seen {
             self.shown = Instant::now();
         }
-        let shown = show(&mut self.view, &mut self.reader, &shot.raw, seen);
+        let raw = shot.raw.read().map_err(Into::into);
+        let shown = raw.and_then(|raw| show(&mut self.view, &mut self.reader, &raw, seen));
         if let Err(e) = shown {
             tracing::debug!("image d'un clip : {e:#}");
         }
@@ -930,7 +1022,7 @@ mod tests {
 
     /// Filme `frames` images de la mire à 10 par seconde, complètes toutes les
     /// `every` images, avec un son.
-    fn film(tape: &mut Tape, t0: Instant, coder: &mut Screen, frames: u32, every: u32) -> Instant {
+    fn film(tape: &Watched, t0: Instant, coder: &mut Screen, frames: u32, every: u32) -> Instant {
         for i in 0..frames {
             let at = t0 + ms(i as u64 * 100);
             let frame = test_pattern(640, 360, i);
@@ -939,16 +1031,16 @@ mod tests {
                 let tone = std::array::from_fn::<i16, { FRAME_SAMPLES * 2 }, _>(|n| {
                     (((n / 2) as f32 * 0.0576).sin() * 8000.0) as i16
                 });
-                tape.hear(at + ms(k * 20), Arc::new(tone));
+                lock(&tape.tape).hear(at + ms(k * 20), &tone);
             }
         }
         t0 + ms(frames as u64 * 100)
     }
 
-    fn push(tape: &mut Tape, coder: &mut Screen, frame: Frame, at: Instant, key: bool) {
+    fn push(tape: &Watched, coder: &mut Screen, frame: Frame, at: Instant, key: bool) {
         if let Some((frame, key)) = coder.encode(frame, key).unwrap() {
             let raw = encode_screen_frame(&frame, key, coder.is_video(), coder.pane()).unwrap();
-            tape.see(at, raw, key);
+            tape.see_at(at, raw, key);
         }
     }
 
@@ -1005,10 +1097,11 @@ mod tests {
 
     #[test]
     fn a_clip_keeps_the_last_moments_as_they_came() {
-        let mut tape = Tape::default();
-        let end = film(&mut tape, clock(), &mut coder(true), 420, 60);
-        assert!(tape.shots.len() <= 420, "{} images", tape.shots.len());
-        let all = tape.cut(end).unwrap();
+        let tape = Watched::default();
+        let end = film(&tape, clock(), &mut coder(true), 420, 60);
+        let shots = lock(&tape.tape).shots.len();
+        assert!(shots <= 420, "{shots} images");
+        let all = lock(&tape.tape).cut(end).unwrap();
         assert!((all.seconds() - 42.0).abs() < 0.01, "{}", all.seconds());
         // Une image complète est juste à côté : le clip part d'elle.
         let cut = all.trim(12.1, 42.0);
@@ -1034,9 +1127,9 @@ mod tests {
     /// l'aperçu montre la même chose.
     #[test]
     fn a_clip_starts_where_asked() {
-        let mut tape = Tape::default();
-        let end = film(&mut tape, clock(), &mut coder(true), 150, 60);
-        let all = Arc::new(tape.cut(end).unwrap());
+        let tape = Watched::default();
+        let end = film(&tape, clock(), &mut coder(true), 150, 60);
+        let all = Arc::new(lock(&tape.tape).cut(end).unwrap());
         let mut reel = Reel::new(all.clone());
         let mut seen = |seconds: f64| {
             while reel.step(seconds) {}
@@ -1058,9 +1151,9 @@ mod tests {
 
     #[test]
     fn a_clip_of_jpeg_images_is_encoded() {
-        let mut tape = Tape::default();
-        let end = film(&mut tape, clock(), &mut coder(false), 40, 20);
-        let cut = tape.cut(end).unwrap();
+        let tape = Watched::default();
+        let end = film(&tape, clock(), &mut coder(false), 40, 20);
+        let cut = lock(&tape.tape).cut(end).unwrap();
         assert!(cut.copy().unwrap().is_none());
         let path = out("jpeg.mp4");
         cut.save(&path).unwrap();
@@ -1073,18 +1166,12 @@ mod tests {
     /// montre bien ce qui était à l'écran.
     #[test]
     fn a_still_screen_makes_a_full_clip() {
-        let (mut tape, mut coder) = (Tape::default(), coder(true));
+        let (tape, mut coder) = (Watched::default(), coder(true));
         let t0 = clock();
-        film(&mut tape, t0, &mut coder, 5, 100);
+        film(&tape, t0, &mut coder, 5, 100);
         let later = t0 + Duration::from_secs(300);
-        push(
-            &mut tape,
-            &mut coder,
-            test_pattern(640, 360, 20),
-            later,
-            false,
-        );
-        let cut = tape.cut(later + ms(2000)).unwrap();
+        push(&tape, &mut coder, test_pattern(640, 360, 20), later, false);
+        let cut = lock(&tape.tape).cut(later + ms(2000)).unwrap();
         let path = out("immobile.mp4");
         cut.save(&path).unwrap();
         let (long, _, count, _, images) = read(&path);
@@ -1099,7 +1186,7 @@ mod tests {
     /// Un direct lourd donne un clip bien plus léger, même s'il pouvait être copié.
     #[test]
     fn a_heavy_share_makes_a_light_clip() {
-        let (mut tape, mut coder) = (Tape::default(), coder(true));
+        let (tape, mut coder) = (Watched::default(), coder(true));
         let t0 = clock();
         let (w, h) = (640, 360);
         for i in 0..90 {
@@ -1115,9 +1202,9 @@ mod tests {
                     .iter_mut()
                     .for_each(|c| *c = c.saturating_add(grain));
             }
-            push(&mut tape, &mut coder, frame, t0 + ms(i as u64 * 33), i == 0);
+            push(&tape, &mut coder, frame, t0 + ms(i as u64 * 33), i == 0);
         }
-        let cut = tape.cut(t0 + ms(90 * 33)).unwrap();
+        let cut = lock(&tape.tape).cut(t0 + ms(90 * 33)).unwrap();
         let weigh = |p: &Picture| p.samples.iter().map(|(_, s, _)| s.len()).sum::<usize>();
         let copied = cut.copy().unwrap().expect("les images tiennent ensemble");
         assert!(!cut.light(&copied));
@@ -1133,12 +1220,12 @@ mod tests {
     /// Un partage plus grand que le 1080p est réduit, sans rien déplacer ni teinter.
     #[test]
     fn a_large_share_is_scaled_down() {
-        let (mut tape, mut coder) = (Tape::default(), coder(true));
+        let (tape, mut coder) = (Watched::default(), coder(true));
         let t0 = clock();
         let frame = test_pattern(2560, 1440, 3);
         let wanted = frame.bgra.clone();
-        push(&mut tape, &mut coder, frame, t0, true);
-        let cut = tape.cut(t0 + ms(500)).unwrap();
+        push(&tape, &mut coder, frame, t0, true);
+        let cut = lock(&tape.tape).cut(t0 + ms(500)).unwrap();
         let picture = cut.redraw().unwrap();
         assert_eq!(picture.size, (1920, 1080));
         let path = out("grand.mp4");
@@ -1154,20 +1241,14 @@ mod tests {
 
     #[test]
     fn a_new_size_fits_in_the_same_video() {
-        let (mut tape, mut coder) = (Tape::default(), coder(true));
+        let (tape, mut coder) = (Watched::default(), coder(true));
         let t0 = clock();
-        let end = film(&mut tape, t0, &mut coder, 10, 100);
+        let end = film(&tape, t0, &mut coder, 10, 100);
         for i in 0..10 {
             let frame = test_pattern(300, 500, i);
-            push(
-                &mut tape,
-                &mut coder,
-                frame,
-                end + ms(i as u64 * 100),
-                i == 0,
-            );
+            push(&tape, &mut coder, frame, end + ms(i as u64 * 100), i == 0);
         }
-        let cut = tape.cut(end + ms(1000)).unwrap();
+        let cut = lock(&tape.tape).cut(end + ms(1000)).unwrap();
         assert!(cut.copy().unwrap().is_none());
         let path = out("taille.mp4");
         cut.save(&path).unwrap();
@@ -1203,18 +1284,76 @@ mod tests {
         let t0 = clock();
         let raw = Bytes::from(vec![0; 1 << 20]);
         let at = |i: u64| t0 + ms(i * 10);
-        tape.see(at(0), raw.clone(), true);
+        tape.see(at(0), raw.clone().into(), true);
         for i in 1..100 {
-            tape.see(at(i), raw.clone(), false);
+            tape.see(at(i), raw.clone().into(), false);
         }
         assert!(tape.lost && tape.shots.is_empty() && tape.bytes == 0);
         assert!(tape.cut(at(100)).is_err());
         for i in 100..1000 {
-            tape.see(at(i), raw.clone(), i % 50 == 0);
+            tape.see(at(i), raw.clone().into(), i % 50 == 0);
         }
         assert!(tape.shots[0].key && !tape.lost);
         assert_eq!(tape.bytes, tape.shots.len() << 20);
         assert!(tape.bytes <= MAX_BYTES);
+    }
+
+    /// Tout part sur le disque, sauf la dernière seconde de son.
+    #[test]
+    fn a_watched_share_leaves_the_memory() {
+        let tape = Watched::default();
+        let t0 = clock();
+        let raw = Bytes::from(vec![7; 10 << 10]);
+        let frame = |k: u64| [k as i16; FRAME_SAMPLES * 2];
+        for i in 0..3000u64 {
+            let at = t0 + ms(i * 40);
+            tape.see_at(at, raw.clone(), i % 100 == 0);
+            for k in [i * 2, i * 2 + 1] {
+                lock(&tape.tape).hear(t0 + ms(k * 20), &frame(k));
+            }
+        }
+        let kept = lock(&tape.tape);
+        let here = |k: &Kept| matches!(k, Kept::Memory(_));
+        assert_eq!(kept.shots.iter().filter(|s| here(&s.raw)).count(), 0);
+        let sound = kept.sound.iter().filter(|(_, k)| here(k)).count();
+        assert!(sound < BLOCK + 2 && sound == kept.fresh, "{sound} trames");
+        assert_eq!(kept.shots[0].raw.read().unwrap(), raw);
+        // Chaque trame est restée à sa place.
+        for (at, k) in &kept.sound {
+            let n = ((*at - t0).as_millis() / 20) as i16;
+            assert_eq!(k.read().unwrap()[..2], n.to_le_bytes());
+        }
+    }
+
+    /// Quitter un partage rend tout, de quelque façon qu'on le quitte.
+    #[test]
+    fn nothing_is_kept_without_a_share() {
+        let tapes = Tapes::default();
+        let film = |taping: &Taping| {
+            taping.tape.see(Bytes::from(vec![7; 1 << 20]), true);
+            let tape = lock(&taping.tape.tape);
+            let Kept::Disk { file, .. } = &tape.shots[0].raw else {
+                panic!("resté en mémoire")
+            };
+            Arc::downgrade(file)
+        };
+        // Le flux s'arrête, ou la connexion coupe.
+        let taping = tapes.start(1);
+        let file = film(&taping);
+        assert!(tapes.cut(1).is_ok());
+        drop(taping);
+        assert!(tapes.cut(1).is_err() && file.upgrade().is_none());
+        // On ferme le partage alors que son flux vit encore un instant.
+        let taping = tapes.start(1);
+        film(&taping);
+        tapes.forget(1);
+        assert!(tapes.cut(1).is_err() && tapes.ears().is_empty());
+        assert!(lock(&taping.tape.tape).shots.is_empty());
+        // Regardé à nouveau : la fin de l'ancien flux n'efface pas le nouveau.
+        let again = tapes.start(1);
+        let file = film(&again);
+        drop(taping);
+        assert!(tapes.cut(1).is_ok() && file.upgrade().is_some());
     }
 
     #[test]

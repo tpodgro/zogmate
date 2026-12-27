@@ -73,12 +73,11 @@ honnêtement :
   s'achètent pas, ne se revendent pas et ne s'échangent contre aucun argent ni lot ;
 - jeu d'argent réel, mises en argent réel ou en cryptomonnaie : **non**.
 
-**À refaire avant d'envoyer la première version avec le poker** : le questionnaire
-déjà rempli ne parle pas de jeu d'argent simulé. Dans Partner Center, ouvre
-« Age ratings », refais le questionnaire avec les réponses ci-dessus, puis envoie la
-version. Le poker fait passer la note à **PEGI 18** en Europe, et à une note pour
-adultes ou grands adolescents ailleurs. Une note qui ne correspond pas au contenu
-peut faire refuser ou retirer l'application (règles 11.11 du Store).
+**Constaté avec la 0.29.0 (décembre 2026)** : pour le type « Social or
+Communication », le questionnaire ne pose aucune question sur les jeux d'argent
+simulés. Les réponses déjà données restent exactes et la note n'a pas changé. La
+fiche annonce le poker. Si Microsoft ajoute la question ou demande une nouvelle
+note, réponds comme ci-dessus.
 
 ## Justification de la capacité `runFullTrust`
 
@@ -139,6 +138,8 @@ peut faire refuser ou retirer l'application (règles 11.11 du Store).
 > YOUR FLAME: at least ten new items in every category, and a color for your beard. You can also send Sparks to a friend.
 > PRIVATE MESSAGES: saved conversations and their pictures are now encrypted on your computer.
 > SOUNDS: you always hear who comes and goes, even in a game.
+> MEMORY: watching a screen share no longer fills your memory, and everything is freed when you leave.
+> PROFILE: your flame in full next to your wardrobe, and a click on a member's flame opens it in large.
 > AND MORE: hide the lobby scene if you prefer, and Zogmate should no longer close when a 4:3 game changes the screen resolution.
 
 **Product features**
@@ -212,6 +213,8 @@ open source, team chat
 > TA FLAMME : au moins dix nouveautés dans chaque catégorie, et une couleur pour ta barbe. Tu peux aussi envoyer des Sparks à un ami.
 > LES MESSAGES PRIVÉS : les conversations sauvegardées et leurs images sont maintenant chiffrées sur ton ordinateur.
 > LES SONS : tu entends toujours qui arrive et qui part, même en jeu.
+> LA MÉMOIRE : regarder un partage d'écran ne remplit plus la mémoire, et tout est rendu quand tu le quittes.
+> TON PROFIL : ta flamme entière à côté de ta garde-robe, et un clic sur la flamme d'un membre l'ouvre en grand.
 > ET AUSSI : tu peux masquer la scène du lobby, et Zogmate ne devrait plus se fermer quand un jeu en 4/3 change la définition de l'écran.
 
 **Fonctionnalités**

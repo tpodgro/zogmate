@@ -761,8 +761,24 @@ impl App {
             .fill(p.panel)
             .corner_radius(16)
             .inner_margin(egui::Margin::symmetric(14, 8));
+        let mut buttons = |ui: &mut egui::Ui| {
+            let enough = |(_, price): (Trying, u32)| balance.is_some_and(|b| b >= price);
+            if trying.is_some_and(enough) {
+                let label = match trying {
+                    Some((Trying::Pack(_), _)) => tr("Débloquer le pack"),
+                    _ => tr("Débloquer l'objet"),
+                };
+                let button = Btn::main(label).enabled(!self.sparks.busy);
+                buy = button.small().show(ui);
+            }
+            if trying.is_some() {
+                leave = Btn::quiet(tr("Enlever")).small().show(ui);
+            }
+        };
         frame.show(ui, |ui| {
             ui.set_width(ui.available_width());
+            // À l'étroit, les boutons passent sous le texte.
+            let narrow = ui.available_width() < 420.0;
             ui.horizontal(|ui| {
                 let size = egui::Vec2::splat(30.0);
                 let (at, _) = ui.allocate_exact_size(size, egui::Sense::hover());
@@ -792,22 +808,14 @@ impl App {
                     };
                     form::note(ui, &hint);
                 });
-                let right = egui::Layout::right_to_left(egui::Align::Center);
-                ui.with_layout(right, |ui| {
-                    let enough = |(_, price): (Trying, u32)| balance.is_some_and(|b| b >= price);
-                    if trying.is_some_and(enough) {
-                        let label = match trying {
-                            Some((Trying::Pack(_), _)) => tr("Débloquer le pack"),
-                            _ => tr("Débloquer l'objet"),
-                        };
-                        let button = Btn::main(label).enabled(!self.sparks.busy);
-                        buy = button.small().show(ui);
-                    }
-                    if trying.is_some() {
-                        leave = Btn::quiet(tr("Enlever")).small().show(ui);
-                    }
-                });
+                if !narrow {
+                    let right = egui::Layout::right_to_left(egui::Align::Center);
+                    ui.with_layout(right, &mut buttons);
+                }
             });
+            if narrow && trying.is_some() {
+                ui.horizontal_wrapped(&mut buttons);
+            }
             self.ui_sparks_message(ui);
         });
         if let (true, Some((trying, _))) = (buy, trying) {

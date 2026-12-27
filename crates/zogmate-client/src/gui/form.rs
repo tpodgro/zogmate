@@ -15,6 +15,8 @@ pub struct Page {
     pub label: &'static str,
     /// Phrase sous le titre de la page.
     pub hint: &'static str,
+    /// Deux colonnes : la page prend plus de largeur que les autres.
+    pub wide: bool,
 }
 
 pub type Section<'a> = (&'a str, Vec<Page>);
@@ -31,6 +33,9 @@ pub enum Foot {
 
 /// Côté de la croix qui ferme une page de réglages.
 const CROSS: f32 = 40.0;
+
+/// Largeur la plus grande d'une page en deux colonnes.
+const WIDE: f32 = 1100.0;
 
 /// Page de réglages : les rubriques prennent la place des canaux, la page
 /// occupe le centre. `content` reçoit la rubrique à montrer, ou `None` pour le
@@ -99,10 +104,15 @@ pub fn window(
             if slim {
                 ui.add_space(CROSS + gap);
             }
-            let width = if slim {
-                700.0
+            let most = if page.is_some_and(|p| p.wide) {
+                WIDE
             } else {
-                (whole.width() - 2.0 * (CROSS + gap + 4.0)).min(700.0)
+                700.0
+            };
+            let width = if slim {
+                most
+            } else {
+                (whole.width() - 2.0 * (CROSS + gap + 4.0)).min(most)
             };
             sheet(ui, (id, *tab), width, |ui| {
                 if let Some(page) = page {

@@ -86,8 +86,8 @@ complémentaires* puis *Exécuter quand même*.
   cher. La barbe se teint de la couleur qu'on veut, gratuitement. Tout le monde voit la
   tenue, dans l'application comme dans le navigateur.
 - **Profils** : une flamme et un petit texte par personne. Un clic sur quelqu'un
-  ouvre sa carte, avec son temps de connexion et d'inactivité. Ton pseudo prend
-  la couleur de ta flamme, et chaque rôle a son icône.
+  ouvre sa carte, avec son temps de connexion et d'inactivité. Un clic sur sa
+  flamme la montre en grand. Ton pseudo prend la couleur de ta flamme, et chaque rôle a son icône.
 - **Apparence** : sombre, claire, ou comme Windows.
 - **Visite guidée** : elle démarre quand tu crées ton premier serveur, et se
   propose à tes invités.
@@ -171,7 +171,8 @@ complémentaires* puis *Exécuter quand même*.
   et la voix de celui qui partage y sont, pas celles des autres. Tu la revois et tu
   l'envoies dans le tchat. L'application range les clips dans `Vidéos/Zogmate` ; le
   navigateur te propose de les télécharger. Compte 10 à 15 Mo pour 30 secondes
-  de jeu, en 1080p au plus.
+  de jeu, en 1080p au plus. Dans l'application, ces 90 secondes attendent dans des
+  fichiers temporaires qui s'effacent seuls, pas en mémoire.
 - **Webcam** : jointe à ton écran ou partagée seule. Superposée, elle se pose dans
   le coin de ton choix. Séparée, chacun la place, l'agrandit ou la masque de son
   côté. Dans l'application Windows (caméras virtuelles comprises : OBS, Logi

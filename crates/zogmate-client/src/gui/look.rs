@@ -7,7 +7,7 @@ use super::sparks::Trying;
 use super::theme::{self, pal};
 use super::{App, ServerView, emoji, form, icons, motion, skin, tinted};
 use eframe::egui::{self, Color32, Pos2, RichText};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
@@ -235,7 +235,29 @@ pub fn waiting_at(ui: &egui::Ui, rect: egui::Rect) {
     mascot(ui, rect.center(), radius, Mood::Calm, Some(0.35), 0.0);
 }
 
-fn paint_with(
+/// Le dessin d'une flamme au repos, et quand on l'a vu pour la dernière fois.
+type Drawn = (f64, egui::Mesh);
+
+/// Un dessin pèse 100 Ko : passé ce temps sans le voir, en secondes, on l'oublie.
+const SEEN: f64 = 5.0;
+
+thread_local! {
+    static DRAWN: RefCell<HashMap<u64, Drawn>> = RefCell::default();
+    /// Dernier rangement de ces dessins.
+    static TIDIED: Cell<f64> = const { Cell::new(0.0) };
+}
+
+/// Oublie les dessins qu'on ne voit plus : la garde-robe en montre des centaines.
+fn tidy(drawn: &mut HashMap<u64, Drawn>, now: f64) {
+    if now - TIDIED.get() > 1.0 {
+        TIDIED.set(now);
+        drawn.retain(|_, (seen, _)| now - *seen < SEEN);
+        drawn.shrink_to(drawn.len() * 2);
+    }
+}
+
+/// Le dessin de toutes les autres. `voice` l'anime, même à zéro.
+pub fn paint_with(
     ui: &egui::Ui,
     (center, radius): (Pos2, f32),
     name: &str,
@@ -277,9 +299,6 @@ fn paint_with(
         return;
     }
     // Une flamme au repos ne change pas : on garde son dessin.
-    thread_local! {
-        static DRAWN: RefCell<HashMap<u64, egui::Mesh>> = RefCell::default();
-    }
     let mut key = std::hash::DefaultHasher::new();
     (
         name,
@@ -292,15 +311,30 @@ fn paint_with(
         .hash(&mut key);
     (radius.to_bits(), pixel.to_bits()).hash(&mut key);
     let mut mesh = DRAWN.with_borrow_mut(|drawn| {
-        if drawn.len() > 600 {
-            drawn.clear();
-        }
-        let new = || draw(&form_of(name, face), now, Pos2::ZERO);
-        drawn.entry(key.finish()).or_insert_with(new).clone()
+        let time = ui.input(|i| i.time);
+        tidy(drawn, time);
+        let new = || {
+            let mut mesh = draw(&form_of(name, face), now, Pos2::ZERO);
+            mesh.vertices.shrink_to_fit();
+            mesh.indices.shrink_to_fit();
+            (time, mesh)
+        };
+        let (seen, mesh) = drawn.entry(key.finish()).or_insert_with(new);
+        *seen = time;
+        mesh.clone()
     });
     mesh.translate(at.to_vec2());
     ui.painter().add(mesh);
 }
+
+/// Ce qu'une flamme habillée occupe autour de son centre, en rayons : de chaque
+/// côté et au-dessus, puis en dessous. Le plus grand objet du catalogue y tient.
+const REACH: egui::Vec2 = egui::vec2(2.05, 1.75);
+const BELOW: f32 = 1.55;
+/// Rayon le plus grand de ma flamme dans l'atelier.
+const BIG: f32 = 100.0;
+/// Quand ma tenue a changé pour la dernière fois.
+const CHOSEN: &str = "atelier-choix";
 
 /// Ma flamme telle que l'atelier la montre : silhouette et visage, puis tenue.
 type Outfit = (u8, Vec<u8>);
@@ -787,7 +821,7 @@ impl App {
         let mut changed = false;
         ui.label(theme::title(tr("Ma flamme")));
         form::note(ui, tr("Sa couleur est aussi celle de ton pseudo."));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let now = badge_color(&nick, Some(look));
             for c in FLAMES {
                 if swatch(ui, c, now == c).clicked() {
@@ -808,7 +842,10 @@ impl App {
             look.name = look.badge;
         }
         ui.add_space(6.0);
-        changed |= self.ui_wardrobe(ui);
+        if changed {
+            self.look_chosen();
+        }
+        self.ui_wardrobe(ui);
         if self.view.as_ref().is_some_and(|v| v.looks.is_none()) {
             ui.label(
                 RichText::new(tr(
@@ -818,64 +855,100 @@ impl App {
                 .small(),
             );
         }
-        if changed {
-            self.settings.look_set = true;
-            self.profile.look_changed = Some(Instant::now());
-        }
     }
 
-    /// L'atelier : ma flamme en grand, puis une page par partie. Vrai si elle a changé.
-    fn ui_wardrobe(&mut self, ui: &mut egui::Ui) -> bool {
+    /// Ma flamme en grand et entière, mon pseudo, puis les Sparks pour l'habiller.
+    pub(super) fn ui_flame_preview(&mut self, ui: &mut egui::Ui) {
         let nick = self.settings.nickname.clone();
-        let look = self.settings.look.clone();
-        let key = self.my_identity.clone();
         let before: Outfit = (self.settings.shape, self.settings.skin.clone());
         let mut now = before.clone();
         let mut trying = self.sparks.trying;
-        let moved = egui::Id::new("atelier-choix");
-        ui.horizontal(|ui| {
-            let size = egui::vec2(170.0, 176.0);
+        let frame = egui::Frame::new()
+            .fill(pal().panel)
+            .corner_radius(20)
+            .inner_margin(egui::Margin::same(14));
+        frame.show(ui, |ui| {
+            let width = ui.available_width();
+            ui.set_width(width);
+            // Un outil peut passer sur les marges, pas sortir du cadre.
+            let radius = ((width + 28.0) / (2.0 * REACH.x)).min(BIG);
+            let size = egui::vec2(width, (REACH.y + BELOW) * radius);
             let (rect, r) = ui.allocate_exact_size(size, egui::Sense::hover());
             let shown = trying.map(|t| t.on(&now.1));
             let face = Face {
-                look: Some(&look),
-                key: &key,
+                look: Some(&self.settings.look),
+                key: &self.my_identity,
                 shape: now.0,
                 skin: shown.as_deref().unwrap_or(&now.1),
             };
             // Elle vit toujours ; elle parle un moment après un choix, ou survolée.
             let time = ui.input(|i| i.time);
-            let chosen: Option<f64> = ui.data(|d| d.get_temp(moved));
+            let chosen: Option<f64> = ui.data(|d| d.get_temp(egui::Id::new(CHOSEN)));
             let fresh = chosen.is_some_and(|at| time - at < 3.0);
             let (mood, level) = if fresh || r.hovered() {
                 (Mood::Talking, 0.6)
             } else {
                 (Mood::Calm, 0.0)
             };
-            let at = rect.center() + egui::vec2(0.0, 10.0);
-            paint_moving(ui, (at, 72.0), &nick, face, mood, Some(level));
-            ui.add_space(8.0);
-            ui.vertical(|ui| {
-                ui.add_space(56.0);
-                if form::Btn::plain(tr("Au hasard")).show(ui) {
+            let at = rect.center_top() + egui::vec2(0.0, REACH.y * radius);
+            paint_moving(ui, (at, radius), &nick, face, mood, Some(level));
+            ui.vertical_centered(|ui| emoji::title(ui, &nick, 19.0));
+            ui.add_space(2.0);
+            ui.columns(2, |halves| {
+                let random = form::Btn::plain(tr("Au hasard")).small().wide();
+                if random.show(&mut halves[0]) {
                     now = surprise(|slot, item| self.owns(slot, item));
                     trying = None;
                 }
-                ui.add_space(4.0);
                 // Une coupe est une silhouette, pas un habit.
                 let cut = now.1.get(slots::CUT).copied().unwrap_or(0);
                 let stripped = wearing(&[], slots::CUT, cut);
                 let bare = now.1 == stripped;
-                if (form::Btn::quiet(tr("Tout enlever")).enabled(!bare)).show(ui) {
+                let strip = form::Btn::quiet(tr("Tout enlever")).small().wide();
+                if strip.enabled(!bare).show(&mut halves[1]) {
                     now.1 = stripped;
                     trying = None;
                 }
             });
         });
+        self.wear(ui, before, now, trying);
         self.ui_buy(ui);
-        // La barre a pu l'enlever.
-        trying = trying.and(self.sparks.trying);
-        let picked = self.sparks.trying;
+    }
+
+    /// Garde ce qui vient d'être choisi ou essayé. Vrai si ma flamme a changé.
+    fn wear(&mut self, ui: &egui::Ui, before: Outfit, now: Outfit, trying: Option<Trying>) -> bool {
+        let tried = trying != self.sparks.trying;
+        if now != before || tried && trying.is_some() {
+            let time = ui.input(|i| i.time);
+            ui.data_mut(|d| d.insert_temp(egui::Id::new(CHOSEN), time));
+        }
+        if tried {
+            self.sparks.message = None;
+            self.sparks.trying = trying;
+        }
+        if now == before {
+            return false;
+        }
+        self.settings.skin_set |= now.1 != before.1;
+        (self.settings.shape, self.settings.skin) = now;
+        self.look_chosen();
+        true
+    }
+
+    /// Mon apparence a changé : elle part une fois le choix posé.
+    fn look_chosen(&mut self) {
+        self.settings.look_set = true;
+        self.profile.look_changed = Some(Instant::now());
+    }
+
+    /// L'atelier : une page par partie de la tenue.
+    fn ui_wardrobe(&mut self, ui: &mut egui::Ui) {
+        let nick = self.settings.nickname.clone();
+        let look = self.settings.look.clone();
+        let key = self.my_identity.clone();
+        let before: Outfit = (self.settings.shape, self.settings.skin.clone());
+        let mut now = before.clone();
+        let mut trying = self.sparks.trying;
         let id = egui::Id::new("atelier-page");
         let mut page = ui.data(|d| d.get_temp(id)).unwrap_or(0_usize);
         ui.horizontal_wrapped(|ui| {
@@ -1025,20 +1098,7 @@ impl App {
                 tr("Ce serveur est trop ancien pour montrer ta tenue aux autres."),
             );
         }
-        if now != before || trying != picked && trying.is_some() {
-            let time = ui.input(|i| i.time);
-            ui.data_mut(|d| d.insert_temp(moved, time));
-        }
-        if trying != picked {
-            self.sparks.message = None;
-            self.sparks.trying = trying;
-        }
-        if now == before {
-            return false;
-        }
-        self.settings.skin_set |= now.1 != before.1;
-        (self.settings.shape, self.settings.skin) = now;
-        true
+        self.wear(ui, before, now, trying);
     }
 
     /// Enregistre et envoie mon apparence une fois le choix posé.
@@ -1147,6 +1207,70 @@ impl App {
         let here = self.view.iter().flat_map(|v| v.clients.values());
         for c in here.filter(|c| c.identity == identity) {
             self.controls.set_blocked(c.id, pokes, whispers);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Un dessin qu'on ne voit plus est oublié, celui qu'on voit reste.
+    #[test]
+    fn unseen_flames_are_forgotten() {
+        let mut drawn = HashMap::new();
+        for n in 0..300 {
+            drawn.insert(n, (100.0, egui::Mesh::default()));
+        }
+        drawn.insert(300, (105.5, egui::Mesh::default()));
+        tidy(&mut drawn, 103.0);
+        assert_eq!(drawn.len(), 301);
+        tidy(&mut drawn, 106.0);
+        assert_eq!(drawn.keys().collect::<Vec<_>>(), [&300]);
+        assert!(drawn.capacity() < 100, "{}", drawn.capacity());
+    }
+
+    /// Ma flamme n'est jamais coupée dans l'atelier : chaque objet tient dans le
+    /// cadre, sur les silhouettes les plus hautes et les plus larges.
+    #[test]
+    fn every_item_fits_the_preview() {
+        let check = |shape: u8, slot: usize, item: u8| {
+            let form = Form::new("moi", shape).dressed(&wearing(&[], slot, item));
+            for step in 0..8 {
+                let now = Now {
+                    t: step as f32 * 0.73,
+                    level: 0.6,
+                    ..Default::default()
+                };
+                let flame = Flame {
+                    form: &form,
+                    now,
+                    mood: Mood::Calm,
+                    color: Color32::RED,
+                    gaze: Gaze::default(),
+                    back: false,
+                    spin: 0.0,
+                    light: None,
+                };
+                let mut mesh = egui::Mesh::default();
+                flame.mesh(&mut mesh, egui::pos2(0.0, 184.0), 400.0, 1.0);
+                for v in mesh.vertices.iter().filter(|v| v.color.a() > 20) {
+                    let at = v.pos / 180.0;
+                    let inside = at.x.abs() <= REACH.x && -at.y <= REACH.y && at.y <= BELOW;
+                    let name = skin::item_name(slot, item);
+                    assert!(inside, "{name} sur la silhouette {shape} : {at:?}");
+                }
+            }
+        };
+        for shape in 1..=zogmate_proto::SHAPES {
+            check(shape, slots::HEAD, 0);
+        }
+        for slot in 0..slots::SLOTS.len() {
+            for item in 1..=slots::count(slot) {
+                for shape in [1, 8, 9] {
+                    check(shape, slot, item);
+                }
+            }
         }
     }
 }

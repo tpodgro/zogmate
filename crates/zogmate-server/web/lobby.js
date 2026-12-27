@@ -209,13 +209,17 @@ function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { 
   const tall = mixed(open * 54, 66 + 6 * Math.sin(t * 27), shout) * (one ? 0.8 : 1);
   my -= 6 * shout;
   // Une bouche dessinée à part : ce qu'elle ajoute, sous la bouche puis par-dessus.
-  const extras = (under) => worn?.[3] && mood !== 'away' && faceLayers('bouche', worn[3], add, (has) => has('u') === under && !has(tall < (extra === 'grin' ? 40 : 5) ? 'g' : 'r'), (has, points) => {
+  const extras = (under) => worn?.[3] && mood !== 'away' && faceLayers('bouche', worn[3], add, (has) => !has('t') && has('u') === under && !has(tall < (extra === 'grin' ? 40 : 5) ? 'g' : 'r'), (has, points) => {
     const beat = has('b') ? 1 + on * 0.06 * Math.sin(t * 2.6) : 1, down = has('j') && tall >= 5 ? tall * 0.55 : 0;
     return { points: points.map(([a, b]) => [200 + a * beat, my + b * beat + down]), alpha: twinkle(has, points, t) };
   });
   const middle = (k) => my + smile * (9 - 20 * k * k) - skew * k * 7 + (1 - Math.abs(k)) * 0.5, line = (f, wide, back) => span(17, (i) => { const k = (i / 8 - 1) * (back ? -1 : 1); return [200 + k * wide, f(k)]; });
   // Un contour : le bord du haut, puis celui du bas à rebours.
   const shape = (up, down, wide) => [...line(up, wide), ...line(down, wide, true).slice(1, 16)];
+  // Ce qu'elle pose sur les dents du haut, qui la suivent : `gum` et `end`, leurs bords.
+  const onTeeth = (wide, gum, end) => worn?.[3] && faceLayers('bouche', worn[3], add, (has) => has('t'), (has, points) => ({
+    points: points.map(([a, b]) => { const k = a / 45; return [200 + k * wide, gum(k) + Math.max(0, end(k) - gum(k)) * b / 10]; }), alpha: twinkle(has, points, t),
+  }));
   extras(true);
   const done = () => { extras(false); return parts; };
   if (tall < 5) {
@@ -245,6 +249,7 @@ function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { 
     add('white', 0, shape(upper, under, w * 0.9));
     add('ink', 3, line((k) => (upper(k) + under(k)) / 2, w * 0.86));
     for (const k of [-0.5, 0, 0.5]) add('ink', 3, [[200 + k * w * 0.9, upper(k)], [200 + k * w * 0.9, under(k)]]);
+    onTeeth(w * 0.9, upper, (k) => (upper(k) + under(k)) / 2 - 1.5);
     return done();
   }
   // La langue, posée au fond.
@@ -253,7 +258,7 @@ function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { 
   // Les dents : deux crocs, ou une rangée quand la bouche est grande.
   if (extra === 'fangs') for (const k of [-0.5, 0.5]) { const a = 200 + k * w, b = top(k) + 3; add('white', 0, [[a - 8, b], [a + 8, b], [a, b + Math.min(20, tall * 0.36)]]); }
   else if (extra === 'rabbit') { const b = top(0) + 4, h = Math.min(24, tall * 0.42); for (const a of [186, 201]) add('white', 0, [[a, b], [a + 13, b], [a + 13, b + h], [a, b + h]]); }
-  else if (tall > 30) { const h = Math.min(13, (tall - 30) * 0.5), row = (k) => top(k * 0.8) + 4.5; add('white', 0, shape(row, (k) => row(k) + h * Math.sqrt(bulge(k)), w * 0.8)); }
+  else if (tall > 30) { const h = Math.min(13, (tall - 30) * 0.5), row = (k) => top(k * 0.8) + 4.5, under = (k) => row(k) + h * Math.sqrt(bulge(k)); add('white', 0, shape(row, under, w * 0.8)); onTeeth(w * 0.8, row, under); }
   return done();
 }
 // Trois Z qui montent en grandissant au-dessus d'un dormeur, comme `snores` dans

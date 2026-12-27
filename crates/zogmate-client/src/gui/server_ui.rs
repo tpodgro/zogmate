@@ -224,6 +224,7 @@ impl App {
             icon,
             label,
             hint,
+            wide: false,
         };
         let mut sections: Vec<Section> = Vec::new();
         if v.may(rights::SERVER) {
@@ -1195,6 +1196,7 @@ impl App {
             icon,
             label,
             hint,
+            wide: false,
         };
         let mut sections: Vec<Section> = vec![(
             tr("Canal"),
