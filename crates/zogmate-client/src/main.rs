@@ -6,6 +6,8 @@
 mod i18n;
 #[path = "gui/account_ui.rs"]
 mod account_ui;
+#[path = "gui/audience.rs"]
+mod audience;
 #[path = "gui/blaze.rs"]
 mod blaze;
 #[path = "gui/calibrate.rs"]
@@ -406,14 +408,8 @@ impl ServerView {
     /// Pseudos de ceux qui regardent le partage de `sharer`, ou `None` si le
     /// serveur est trop ancien pour le dire.
     fn audience(&self, sharer: ClientId) -> Option<Vec<&str>> {
-        let known = self.viewers.get(&sharer)?;
-        let mut names: Vec<&str> = known
-            .iter()
-            .filter_map(|id| self.clients.get(id))
-            .map(|c| c.nickname.as_str())
-            .collect();
-        names.sort_by_key(|n| n.to_lowercase());
-        Some(names)
+        let all = self.public(sharer)?;
+        Some(all.into_iter().map(|c| c.nickname.as_str()).collect())
     }
 
     /// Messages pas encore lus, tous fils confondus.

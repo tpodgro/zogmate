@@ -355,7 +355,6 @@ impl App {
         let mut heard = self.settings.stream_voice;
         let can_heard = !self.controls.deaf_mutes.load(Ordering::Relaxed);
         let names = self.view.as_ref().and_then(|v| v.audience(v.me));
-        let watched = names.as_ref().map_or(0, Vec::len);
         let audience = names.map(|names| match names.is_empty() {
             true => tr("Personne ne regarde pour l'instant").to_string(),
             false => tf!("Regardé par : {}", names.join(", ")),
@@ -450,10 +449,8 @@ impl App {
                                 let label = tr("Partager les voix de mon canal");
                                 choice(ui, icons::PEOPLE, label, &mut voices);
                             }
-                            if let Some(text) = &audience {
-                                let label = watched.to_string();
-                                let eye = icons::text_sized(icons::EYE, &label, 14.0, Some(p.dim));
-                                ui.label(eye).on_hover_text(text);
+                            if let Some(v) = self.view.as_ref().filter(|_| audience.is_some()) {
+                                super::audience::eye(ui, v, v.me, "apercu", true);
                             }
                         }
                         // Le titre prend ce qui reste, et se coupe au besoin.
@@ -465,8 +462,9 @@ impl App {
                 });
                 if let Some(text) = audience.as_ref().filter(|_| !hidden) {
                     ui.horizontal(|ui| {
-                        let eye = icons::text_sized(icons::EYE, "", 14.0, Some(p.dim));
-                        ui.label(eye);
+                        if let Some(v) = &self.view {
+                            super::audience::eye(ui, v, v.me, "apercu", false);
+                        }
                         emoji::paragraph(ui, text, 13.0, p.dim);
                     });
                 }

@@ -154,6 +154,9 @@ complémentaires* puis *Exécuter quand même*.
   flottante. Le bouton « − » le réduit en une bulle qui garde l'image en direct,
   comme quand tu vas sur une autre page : un clic la rouvre.
   Celui qui partage peut changer de canal sans couper son partage.
+- **Qui regarde** : passe la souris sur l'œil d'un stream, ou clique dessus, pour voir
+  la liste de ceux qui le regardent. Un œil apparaît aussi à côté de leur nom, dans la
+  liste des canaux et dans le lobby : en couleur, c'est ton stream qu'ils regardent.
 - **Un stream sur un autre écran** : fais glisser la fenêtre du stream hors de
   l'application, ou clique sur « Ouvrir dans une fenêtre à part ». Elle devient
   une vraie fenêtre, avec son plein écran, et se rouvre au même endroit la fois

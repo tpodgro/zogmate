@@ -1990,7 +1990,17 @@ impl App {
             let name = if id == v.me { tr("Toi") } else { &p.name };
             let muzzled = v.muzzled.contains(&id);
             name_plate(
-                &painter, area, foot, name, p.mood, p.talking, muzzled, p.smooth, t, show,
+                &painter,
+                area,
+                foot,
+                name,
+                p.mood,
+                p.talking,
+                muzzled,
+                v.eye_of(id),
+                p.smooth,
+                t,
+                show,
             );
             moving |= p.speech(&painter, area, foot, size);
         }
@@ -2254,6 +2264,7 @@ impl App {
                 mood,
                 voice.is_some(),
                 muzzled,
+                v.eye_of(c.id),
                 level,
                 t,
                 1.0,
@@ -2328,6 +2339,7 @@ fn name_plate(
     mood: Mood,
     talking: bool,
     muzzled: bool,
+    eye: Option<bool>,
     level: f32,
     t: f32,
     show: f32,
@@ -2347,6 +2359,10 @@ fn name_plate(
         Mood::Away => marks.push(icons::MOON),
         _ if muzzled => marks.push(icons::MIC_OFF),
         _ => {}
+    }
+    // Il regarde un stream : en couleur si c'est le mien.
+    if eye.is_some() {
+        marks.push(icons::EYE);
     }
     if tight {
         marks.truncate(1);
@@ -2387,6 +2403,11 @@ fn name_plate(
     for m in marks {
         let tint = if m == icons::MOON {
             Color32::from_rgb(0x8f, 0xa3, 0xd9)
+        } else if m == icons::EYE {
+            match eye {
+                Some(true) => ORANGE,
+                _ => Color32::from_gray(200),
+            }
         } else {
             Color32::from_rgb(0xff, 0xa8, 0xb8)
         };

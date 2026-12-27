@@ -1366,6 +1366,7 @@ function userRow(u, c, current) {
     const live = el('button', 'badge-live' + (S.wall.includes(u.id) ? ' watching' : ''), watched.length ? tr`ÉCRAN · ${watched.length}` : tr('ÉCRAN'));
     if (watched.length) live.title = tr`Regardé par : ${watched.join(', ')}`;
     if (!isMe && mayWatch(u.channel)) live.onclick = (ev) => { ev.stopPropagation(); watch(u.id, ev.ctrlKey || ev.metaKey); };
+    else if (watched.length) live.onclick = (ev) => audienceMenu(ev, u.id);
     state.append(live);
   }
   if (onTwitch(u)) {
@@ -1379,6 +1380,7 @@ function userRow(u, c, current) {
   if (u.role !== 'Admin' && isBoss(c.id, u.identity)) state.append(icon('key', 15, 'gold', tr('Administrateur de ce canal')));
   const badge = roleIcon(keyOf(u), 16); if (badge) state.append(badge);
   if (S.asleep.has(u.id) && !S.talking.has(u.id)) state.append(icon('moon', 16, 'muted', tr('Endormi : inactif depuis plus de 5 minutes')));
+  const eye = eyeOf(u.id); if (eye) state.append(icon('eye', 16, eye.mine ? 'accent' : 'muted', eye.tip));
   if (isWhispering(u.id)) state.append(icon('whisper', 16, 'accent', tr('Chuchote en ce moment')));
   if (S.muzzled.has(u.id)) state.append(icon('micOff', 16, 'gold', tr("Rendu muet par un modérateur : personne ne l'entend")));
   else if (u.muted) state.append(icon('micOff', 16, 'red', tr('Micro coupé')));
@@ -6265,7 +6267,34 @@ function tellVoiced(c) {
   if (c && c.sharing && c.id !== S.me && c.channel === myChannel()) sys(here(), tr`Le partage de ${c.nickname} fait aussi entendre les voix de ce canal à ceux qui le regardent d'ailleurs`);
 }
 // Pseudos de ceux qui regardent le partage de `id`.
-const audience = (id) => !S.clients.get(id)?.sharing ? [] : (S.viewers.get(id) || []).map((v) => S.clients.get(v)?.nickname).filter(Boolean).sort((a, b) => a.localeCompare(b));
+const audience = (id) => publicOf(id).map((c) => c.nickname);
+const publicOf = (id) => !S.clients.get(id)?.sharing ? [] : (S.viewers.get(id) || []).map((v) => S.clients.get(v)).filter(Boolean).sort((a, b) => a.nickname.localeCompare(b.nickname));
+// La liste de ceux qui regardent, ouverte d'un clic. Ceux d'un autre canal que
+// celui du partage disent lequel.
+function audienceMenu(ev, id) {
+  ev.preventDefault(); ev.stopPropagation();
+  const all = publicOf(id), home = S.clients.get(id)?.channel;
+  openMenu(ev, (m) => {
+    m.title(!all.length ? tr('Personne ne regarde pour le moment') : all.length === 1 ? tr('1 personne regarde') : tr`${all.length} personnes regardent`);
+    for (const c of all) {
+      const line = el('div', 'watcher'), who = el('div', 'grow');
+      who.append(el('div', 'clip', c.nickname));
+      if (c.channel !== home) who.append(el('div', 'clip muted small', S.channels.get(c.channel)?.name || ''));
+      line.append(avatar(c.nickname, 26, c.identity, c), who);
+      m.node(line);
+    }
+  });
+}
+// Les partages que `id` regarde, le mien en premier.
+const watchedBy = (id) => [...S.viewers].filter(([s, all]) => all.includes(id) && S.clients.get(s)?.sharing).map(([s]) => S.clients.get(s)).sort((a, b) => (b.id === S.me) - (a.id === S.me) || a.nickname.localeCompare(b.nickname));
+// `mine` : c'est mon stream ; l'œil est alors en couleur.
+function eyeOf(id) {
+  const all = watchedBy(id);
+  if (!all.length) return null;
+  const mine = all[0].id === S.me, others = all.slice(mine ? 1 : 0).map((c) => c.nickname).join(', ');
+  return { mine, tip: !mine ? tr`Regarde le stream de ${others}` : others ? tr`Regarde ton stream, et celui de ${others}` : tr('Regarde ton stream') };
+}
+$('viewer-audience').onclick = (ev) => audienceMenu(ev, S.watching);
 function renderAudience() {
   const names = audience(S.watching), box = $('viewer-audience');
   box.hidden = !names.length;
