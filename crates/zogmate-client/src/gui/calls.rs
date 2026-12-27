@@ -19,7 +19,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use zogmate_client::net;
-use zogmate_client::sounds::Sound;
+use zogmate_client::sounds::{Notice, Sound};
 use zogmate_proto::ClientMsg;
 use zogmate_server::config::{ChannelConfig, Config};
 use zogmate_server::names::{self, Published};
@@ -59,7 +59,7 @@ struct Watch {
     /// Identités admises : mes amis et moi.
     admitted: HashSet<String>,
     /// Sortie audio et volume de la sonnerie (`None` : sons coupés).
-    sound: Option<(Option<String>, f32)>,
+    sound: Option<(Arc<[f32]>, Option<String>, f32)>,
     /// Appels reçus, pas encore montrés par l'interface.
     rings: Vec<zogmate_server::state::Ring>,
     /// Une sonnerie est en cours : (début, dernier son joué).
@@ -312,8 +312,8 @@ async fn watch_lounge(server: Arc<Server>, watch: Arc<Mutex<Watch>>, repaint: eg
                 repaint.request_repaint();
             } else if last.is_none_or(|t| t.elapsed() > Duration::from_millis(2600)) {
                 w.ringing = Some((since, Some(Instant::now())));
-                if let Some((device, volume)) = w.sound.clone() {
-                    zogmate_client::audio::play_standalone(device, Sound::Ring.render(), volume);
+                if let Some((data, device, volume)) = w.sound.clone() {
+                    zogmate_client::audio::play_standalone(device, data, volume);
                 }
             }
         }
@@ -380,8 +380,10 @@ impl App {
             .map(|f| f.identity.to_ascii_lowercase())
             .chain([self.my_identity.to_ascii_lowercase()])
             .collect();
-        let sound = self.settings.sounds.then(|| {
+        let ring = self.settings.sounds && self.settings.notice(Sound::Ring) != Notice::Off;
+        let sound = ring.then(|| {
             (
+                self.controls.ringtone(Sound::Ring),
                 self.settings.output_device.clone(),
                 self.settings.sound_volume,
             )

@@ -341,6 +341,9 @@ complémentaires* puis *Exécuter quand même*.
 - **Savoir qui vient et qui part** : un son, ou une voix, quand quelqu'un rejoint
   ou quitte ton canal, et un autre quand un ami ou une autre personne se connecte
   au serveur ou s'en va.
+- **Une voix, un son ou rien** : pour chaque notification (arrivées, messages, pokes,
+  appels, jeux, micro, connexion), dans Réglages, « Sons ». Un bouton fait écouter
+  chacune.
 - **Mises à jour automatiques** : au lancement, Zogmate installe la nouvelle
   version s'il y en a une, puis se relance (version installée sous Windows, réglage
   désactivable). S'il est déjà ouvert, il prévient, laisse quelques secondes pour

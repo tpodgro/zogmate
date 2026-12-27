@@ -384,12 +384,14 @@ const SOUNDS = {
   leave: [['air', 1500, 320, 0, 240, 0.8], ['soft', 170, 95, 190, 210, 1.3]],
   moved: [['air', 500, 3800, 0, 230, 1], ['wood', 880, 880, 200, 90, 0.6]],
   message: [['drop', 520, 1250, 0, 90, 1], ['drop', 780, 1750, 95, 90, 0.7]],
+  private: [['drop', 300, 700, 0, 110, 1], ['soft', 587.33, 587.33, 130, 110, 0.8], ['soft', 880, 880, 250, 260, 0.8]],
   mention: [['drop', 520, 1250, 0, 90, 0.9], ['bell', 1174.7, 1174.7, 110, 130, 0.7], ['bell', 1760, 1760, 230, 380, 0.8]],
   mute: [['wood', 233.08, 185, 0, 130, 1.3]],
   unmute: [['wood', 932.33, 932.33, 0, 50, 1.2], ['wood', 1244.5, 1244.5, 65, 90, 1.2]],
   deafen: [['soft', 620, 130, 0, 330, 1.1]],
   undeafen: [['soft', 130, 620, 0, 330, 1.1]],
   share: [['buzz', 220, 220, 0, 380, 0.55], ['buzz', 329.63, 329.63, 60, 340, 0.5], ['buzz', 440, 440, 120, 420, 0.5]],
+  live: [['air', 700, 3000, 0, 200, 0.9], ['buzz', 659.25, 659.25, 180, 110, 0.6], ['buzz', 987.77, 987.77, 300, 380, 0.6]],
   friend: [['bell', 1568, 1568, 0, 160, 0.6], ['bell', 1318.5, 1318.5, 110, 160, 0.6], ['bell', 2093, 2093, 220, 420, 0.7]],
   shareend: [['buzz', 440, 440, 0, 120, 0.5], ['buzz', 329.63, 329.63, 110, 120, 0.5], ['buzz', 220, 110, 220, 300, 0.7]],
   friendgone: [['bell', 2093, 2093, 0, 140, 0.6], ['bell', 1318.5, 1318.5, 110, 160, 0.6], ['bell', 1046.5, 1046.5, 220, 420, 0.7]],
@@ -424,7 +426,8 @@ const TIMBRES = {
 // ordre (`voices.rs`, `tools/gen-voix.py`).
 const PHRASES = ['connect', 'disconnect', 'join', 'leave', 'moved', 'mute', 'unmute', 'deafen', 'undeafen', 'share',
   'friend', 'friendgone', 'online', 'offline', 'shareend', 'lost', 'back', 'request', 'accepted', 'kicked', 'callend', 'missed', 'micblocked', 'micfreed',
-  'gamenew', 'gameturn', 'gamedraw', 'gamefound', 'gameover'], VOICE_SLOT = 2;
+  'gamenew', 'gameturn', 'gamedraw', 'gamefound', 'gameover',
+  'message', 'private', 'mention', 'poke', 'ring', 'live', 'error'], VOICE_SLOT = 2;
 // Chaque voix ne parle que sa langue maternelle. Sans choix, ou si la voix choisie
 // n'est pas débloquée : la première, qui est gratuite.
 const VOICES = {
@@ -435,13 +438,13 @@ const announcer = () => (VOICES.find(([id]) => id === S.settings.soundSpeaker &&
 const recordings = {}; // voix -> enregistrement, ou sa promesse tant qu'il charge
 let speaking = 0; // fin de la phrase en cours, à l'heure du son
 function loadVoice(id = announcer()) {
-  if (!audio || !S.settings.sounds || !S.settings.soundVoice) return null;
+  if (!audio || !S.settings.sounds) return null;
   recordings[id] ||= fetch(`voix/${id}-${LANG}.mp3`)
     .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.status)))).then((b) => audio.decodeAudioData(b))
     .then((b) => (recordings[id] = b)).catch((e) => { log('voix :', e); delete recordings[id]; });
   return recordings[id];
 }
-// Dit l'évènement. Faux s'il n'a pas de phrase, ou si la voix n'est pas prête ou parle déjà.
+// Dit l'évènement. Faux si la voix ne l'a pas, n'est pas prête ou parle déjà.
 function announce(kind, id = announcer()) {
   const n = PHRASES.indexOf(kind), voice = n < 0 ? null : loadVoice(id);
   if (!(voice instanceof AudioBuffer) || audio.currentTime < speaking || voice.duration < (n + 0.5) * VOICE_SLOT) return false;
@@ -476,6 +479,17 @@ function renderSound(layers, rate) {
   }
   return out;
 }
+// Voix, son ou rien, pour chaque notification. Sans choix : comme avant qu'on
+// puisse choisir pour chacune (`Settings::notice` dans l'application).
+const UNSPOKEN = ['message', 'private', 'mention', 'poke', 'error'];
+function noticeWay(kind) {
+  const s = S.settings, way = (s.notices || {})[kind];
+  if (way) return way;
+  if (s.soundPresence === false && (kind === 'join' || kind === 'leave')) return 'off';
+  if (s.soundServer === false && (kind === 'online' || kind === 'offline')) return 'off';
+  return s.soundVoice && !UNSPOKEN.includes(kind) ? 'voice' : 'sound';
+}
+const someVoice = () => PHRASES.some((kind) => SOUNDS[kind] && noticeWay(kind) === 'voice');
 const soundBuffers = {};
 // Ce qui parle de moi (micro, son, canal, connexion) s'entend toujours.
 const MY_OWN = ['mute', 'unmute', 'deafen', 'undeafen', 'micblocked', 'micfreed', 'moved', 'connect', 'disconnect', 'lost', 'back', 'kicked'];
@@ -494,15 +508,19 @@ function tooSoon(kind) {
   beeped[kind] = now;
   return false;
 }
-// Quelqu'un se connecte au serveur ou le quitte : un ami, une personne de mon canal, ou une autre.
+// Quelqu'un se connecte au serveur ou le quitte : un ami, une personne de mon canal,
+// ou une autre. Sans notification à part pour les amis, un ami compte comme tout le monde.
 function presenceBeep(c, came) {
-  if (S.friends[c.identity]) beep(came ? 'friend' : 'friendgone');
-  else if (c.channel === myChannel()) { if (S.settings.soundPresence !== false) beep(came ? 'join' : 'leave'); }
-  else if (S.settings.soundServer !== false) beep(came ? 'online' : 'offline');
+  const apart = came ? 'friend' : 'friendgone';
+  if (S.friends[c.identity] && noticeWay(apart) !== 'off') beep(apart);
+  else if (c.channel === myChannel()) beep(came ? 'join' : 'leave');
+  else beep(came ? 'online' : 'offline');
 }
 function beep(kind, asked) {
-  if (!S.settings.sounds || (!asked && (silent(kind) || tooSoon(kind)))) return;
-  if (announce(kind)) return;
+  const way = noticeWay(kind);
+  if (!S.settings.sounds || (!asked && (way === 'off' || silent(kind) || tooSoon(kind)))) return;
+  if (asked) speaking = 0;
+  if (way === 'voice' && announce(kind)) return;
   if (!audio || !SOUNDS[kind]) return;
   if (!soundBuffers[kind]) {
     const data = renderSound(SOUNDS[kind], audio.sampleRate);
@@ -795,7 +813,7 @@ function onControl(m) {
       const first = !S.twitch, before = S.live;
       if (first) S.twitch = new Map();
       S.live = new Set(v);
-      if (!first) for (const c of S.clients.values()) if (c.id !== S.me && c.channel === myChannel() && onTwitch(c) && !before.has(twitchOf(c.identity))) { sys(here(), tr`${c.nickname} est en direct sur Twitch : clique sur « TWITCH » à côté de son nom pour regarder`); beep('share'); }
+      if (!first) for (const c of S.clients.values()) if (c.id !== S.me && c.channel === myChannel() && onTwitch(c) && !before.has(twitchOf(c.identity))) { sys(here(), tr`${c.nickname} est en direct sur Twitch : clique sur « TWITCH » à côté de son nom pour regarder`); beep('live'); }
       twitchChanged(); break;
     }
     case 'CustomRoles': S.customRoles = v; renderAll(); break;
@@ -899,8 +917,8 @@ function onControl(m) {
         movedAt = Date.now();
         if (phone()) showTree(false);
         beep('moved');
-      } else if (v.channel === mine) { if (S.settings.soundPresence !== false) beep('join'); sys(here(), tr`${c.nickname} a rejoint le canal`); }
-      else if (old === mine) { if (S.settings.soundPresence !== false) beep('leave'); sys(here(), tr`${c.nickname} a quitté le canal`); }
+      } else if (v.channel === mine) { beep('join'); sys(here(), tr`${c.nickname} a rejoint le canal`); }
+      else if (old === mine) { beep('leave'); sys(here(), tr`${c.nickname} a quitté le canal`); }
       if (S.wall.includes(v.id) && !mayWatch(v.channel)) unwatch(v.id);
       renderAll(); if (v.id === S.me) renderChat(); break;
     }
@@ -1049,7 +1067,7 @@ function onControl(m) {
       const c = S.clients.get(v.from);
       if (!c || !S.settings.pokes || blocks(c, 'pokes')) break;
       beep('poke'); lobby.poke(S.me);
-      if (v.voice && v.message && S.settings.pokeSpeech !== false && S.settings.sounds && !hushed()) setTimeout(() => speakPoke(v.message, v.voice), 900);
+      if (v.voice && v.message && S.settings.pokeSpeech !== false && S.settings.sounds && !hushed()) setTimeout(() => speakPoke(v.message, v.voice), { voice: 1600, sound: 900, off: 0 }[noticeWay('poke')]);
       const text = tr`${c.nickname} t'a poké` + (v.message ? ` : ${v.message}` : ' !');
       toast(text, { long: true, icon: 'poke' });
       sys(here(), text);
@@ -2498,7 +2516,7 @@ function onChat(msg, live) {
   }
   // Un son seulement si on regarde ailleurs (ou pour un message privé).
   // Un canal lu sans y être reste silencieux.
-  if (!mine && (key[0] !== 'c' || key === here()) && (away || document.hidden || key[0] === 'd')) beep('message');
+  if (!mine && (key[0] !== 'c' || key === here()) && (away || document.hidden || key[0] === 'd')) beep(key[0] === 'd' ? 'private' : 'message');
   renderTabs();
 }
 

@@ -1,9 +1,20 @@
 //! Sons de notification, synthétisés au lancement (aucun fichier audio à
 //! embarquer) et mélangés à la sortie voix.
 
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::Duration;
 use zogmate_proto::SAMPLE_RATE;
+
+/// Comment une notification se fait entendre.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Notice {
+    Voice,
+    #[default]
+    Sound,
+    Off,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Sound {
@@ -17,8 +28,10 @@ pub enum Sound {
     Leave,
     /// J'ai changé de canal (ou on m'a déplacé).
     Moved,
-    /// Nouveau message.
+    /// Nouveau message dans un canal.
     Message,
+    /// Nouveau message privé.
+    Private,
     /// On m'a tagué dans un message.
     Mention,
     Mute,
@@ -29,6 +42,8 @@ pub enum Sound {
     ShareStart,
     /// Un partage d'écran de mon canal s'arrête.
     ShareStop,
+    /// Quelqu'un de mon canal passe en direct sur Twitch.
+    Live,
     /// Un ami se connecte au serveur.
     Friend,
     /// Un ami quitte le serveur.
@@ -110,13 +125,14 @@ impl Sound {
         })
     }
 
-    pub const ALL: [Sound; 34] = [
+    pub const ALL: [Sound; 36] = [
         Sound::Connected,
         Sound::Disconnected,
         Sound::Join,
         Sound::Leave,
         Sound::Moved,
         Sound::Message,
+        Sound::Private,
         Sound::Mention,
         Sound::Mute,
         Sound::Unmute,
@@ -124,6 +140,7 @@ impl Sound {
         Sound::Undeafen,
         Sound::ShareStart,
         Sound::ShareStop,
+        Sound::Live,
         Sound::Friend,
         Sound::FriendGone,
         Sound::Online,
@@ -186,6 +203,12 @@ impl Sound {
                 Layer(Drop, 520.0, 1250.0, 0, 90, 1.0),
                 Layer(Drop, 780.0, 1750.0, 95, 90, 0.7),
             ],
+            // Une goutte grave, puis un mot tout bas.
+            Sound::Private => &[
+                Layer(Drop, 300.0, 700.0, 0, 110, 1.0),
+                Layer(Soft, 587.33, 587.33, 130, 110, 0.8),
+                Layer(Soft, 880.0, 880.0, 250, 260, 0.8),
+            ],
             // La goutte, puis une cloche claire : un message, mais pour moi.
             Sound::Mention => &[
                 Layer(Drop, 520.0, 1250.0, 0, 90, 0.9),
@@ -206,6 +229,12 @@ impl Sound {
                 Layer(Buzz, 220.0, 220.0, 0, 380, 0.55),
                 Layer(Buzz, 329.63, 329.63, 60, 340, 0.5),
                 Layer(Buzz, 440.0, 440.0, 120, 420, 0.5),
+            ],
+            // Un souffle qui s'ouvre sur une antenne.
+            Sound::Live => &[
+                Layer(Air, 700.0, 3000.0, 0, 200, 0.9),
+                Layer(Buzz, 659.25, 659.25, 180, 110, 0.6),
+                Layer(Buzz, 987.77, 987.77, 300, 380, 0.6),
             ],
             // Une petite boîte à musique.
             Sound::Friend => &[
@@ -338,10 +367,9 @@ impl Sound {
     }
 
     /// Place de la phrase que dit la voix à la place du son, quand on l'a
-    /// choisie (même ordre que `PHRASES` dans `tools/gen-voix.py`). Les autres
-    /// sons n'ont pas de phrase : ils reviennent trop souvent.
-    pub fn phrase(self) -> Option<usize> {
-        Some(match self {
+    /// choisie (même ordre que `PHRASES` dans `tools/gen-voix.py`).
+    pub fn phrase(self) -> usize {
+        match self {
             Sound::Connected => 0,
             Sound::Disconnected => 1,
             Sound::Join => 2,
@@ -371,8 +399,56 @@ impl Sound {
             Sound::GameDraw => 26,
             Sound::GameFound => 27,
             Sound::GameOver => 28,
-            _ => return None,
-        })
+            Sound::Message => 29,
+            Sound::Private => 30,
+            Sound::Mention => 31,
+            Sound::Poke => 32,
+            Sound::Ring => 33,
+            Sound::Live => 34,
+            Sound::Error => 35,
+        }
+    }
+
+    /// Son nom dans les réglages. Le client web a les mêmes.
+    pub fn key(self) -> &'static str {
+        match self {
+            Sound::Connected => "connect",
+            Sound::Disconnected => "disconnect",
+            Sound::Join => "join",
+            Sound::Leave => "leave",
+            Sound::Moved => "moved",
+            Sound::Message => "message",
+            Sound::Private => "private",
+            Sound::Mention => "mention",
+            Sound::Mute => "mute",
+            Sound::Unmute => "unmute",
+            Sound::Deafen => "deafen",
+            Sound::Undeafen => "undeafen",
+            Sound::ShareStart => "share",
+            Sound::ShareStop => "shareend",
+            Sound::Live => "live",
+            Sound::Friend => "friend",
+            Sound::FriendGone => "friendgone",
+            Sound::Online => "online",
+            Sound::Offline => "offline",
+            Sound::Request => "request",
+            Sound::Accepted => "accepted",
+            Sound::Lost => "lost",
+            Sound::Back => "back",
+            Sound::Kicked => "kicked",
+            Sound::MicBlocked => "micblocked",
+            Sound::MicFreed => "micfreed",
+            Sound::Poke => "poke",
+            Sound::Ring => "ring",
+            Sound::CallEnd => "callend",
+            Sound::Missed => "missed",
+            Sound::GameNew => "gamenew",
+            Sound::GameTurn => "gameturn",
+            Sound::GameDraw => "gamedraw",
+            Sound::GameFound => "gamefound",
+            Sound::GameOver => "gameover",
+            Sound::Error => "error",
+        }
     }
 
     /// Calcule les échantillons (mono, 48 kHz).
