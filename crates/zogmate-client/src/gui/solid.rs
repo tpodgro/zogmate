@@ -3,7 +3,7 @@
 //! aussi (`assets/feu.glsl`).
 
 use super::flame::{Light, Volume};
-use eframe::egui::{self, Rect, pos2};
+use eframe::egui::{self, Rect};
 use eframe::egui_glow::{self, glow};
 use glow::HasContext as _;
 use std::sync::{Arc, Mutex};
@@ -13,11 +13,12 @@ const FIRE: &str = include_str!("../../../../assets/feu.glsl");
 
 const VERTEX: &str = "
 attribute vec2 a_at;
-uniform vec4 u_place, u_box;
+uniform vec2 u_place;
+uniform vec4 u_axes, u_box;
 varying vec2 v_at;
 void main() {
   v_at = mix(u_box.xy, u_box.zw, a_at);
-  gl_Position = vec4(u_place.xy + v_at * u_place.zw, 0.0, 1.0);
+  gl_Position = vec4(u_place + v_at.x * u_axes.xy + v_at.y * u_axes.zw, 0.0, 1.0);
 }";
 
 struct Program {
@@ -53,10 +54,17 @@ impl Solids {
     /// Une flamme à dessiner, dans l'ordre où on l'ajoute.
     pub fn flame(&self, v: Volume, light: Light, shown: f32) -> egui::PaintCallback {
         let [left, low, right, high] = v.around;
-        let at = |x: f32, y: f32| pos2(v.center.x + x * v.unit, v.center.y - y * v.unit);
-        let rect = Rect::from_min_max(at(left, high), at(right, low));
+        let [across, up] = v.axes;
+        let at = |x: f32, y: f32| v.center + (across * x + up * y) * v.unit;
+        let corners = [
+            at(left, high),
+            at(right, high),
+            at(left, low),
+            at(right, low),
+        ];
+        let rect = Rect::from_points(&corners);
         self.callback(rect, move |gl, programs, info| unsafe {
-            draw(gl, &programs.flame, info, &v, &light, shown);
+            draw(gl, &programs.flame, (info, rect), &v, &light, shown);
         })
     }
 
@@ -67,7 +75,8 @@ impl Solids {
             unsafe {
                 gl.use_program(Some(p.program));
                 let at = |name: &str| gl.get_uniform_location(p.program, name);
-                gl.uniform_4_f32(at("u_place").as_ref(), 0.0, -1.0, 1.0, 2.0);
+                gl.uniform_2_f32(at("u_place").as_ref(), 0.0, -1.0);
+                gl.uniform_4_f32(at("u_axes").as_ref(), 1.0, 0.0, 0.0, 2.0);
                 gl.uniform_4_f32(at("u_box").as_ref(), -1.0, 0.0, 1.0, 1.0);
                 gl.uniform_1_f32(at("u_time").as_ref(), time);
                 gl.uniform_1_f32(at("u_force").as_ref(), force);
@@ -177,14 +186,14 @@ unsafe fn prepare(gl: &glow::Context, source: &str, main: &str) -> Result<Progra
 unsafe fn draw(
     gl: &glow::Context,
     p: &Program,
-    info: &egui::PaintCallbackInfo,
+    (info, rect): (&egui::PaintCallbackInfo, Rect),
     v: &Volume,
     light: &Light,
     shown: f32,
 ) {
-    let [left, low, right, high] = v.around;
-    let (sx, sy) = (2.0 / (right - left), 2.0 / (high - low));
-    let place = [-1.0 - left * sx, -1.0 - low * sy, sx, sy];
+    let scale = egui::vec2(2.0, -2.0) / rect.size();
+    let place = (v.center - rect.center()) * scale;
+    let [across, up] = v.axes.map(|axis| axis * v.unit * scale);
     let (depth, rise) = if light.behind {
         (-0.9, 0.6)
     } else {
@@ -201,7 +210,8 @@ unsafe fn draw(
         let three = |name: &str, [a, b, c]: [f32; 3]| {
             gl.uniform_3_f32(at(name).as_ref(), a, b, c);
         };
-        four("u_place", place);
+        gl.uniform_2_f32(at("u_place").as_ref(), place.x, place.y);
+        four("u_axes", [across.x, across.y, up.x, up.y]);
         four("u_box", v.around);
         gl.uniform_4_f32_slice(at("u_tip").as_ref(), v.tips.as_flattened());
         gl.uniform_4_f32_slice(at("u_bend").as_ref(), v.bends.as_flattened());

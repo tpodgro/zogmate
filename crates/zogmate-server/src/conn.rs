@@ -283,7 +283,13 @@ pub fn dispatch(server: &Server, id: ClientId, mut msg: ClientMsg) -> Result<(),
             client,
             message,
             voice,
-        } => server.poke(id, client, &message, voice),
+        } => server.poke(id, client, &message, voice, 0),
+        ClientMsg::PokeWith {
+            client,
+            message,
+            voice,
+            style,
+        } => server.poke(id, client, &message, voice, style),
         ClientMsg::SetPrefs { accept_pokes } => {
             server.set_prefs(id, accept_pokes);
             Ok(())

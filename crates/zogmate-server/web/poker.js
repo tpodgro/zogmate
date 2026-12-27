@@ -151,7 +151,7 @@ function seatFlames(chairs, view, t, ratio) {
     const x = c.flame[0], y = c.flame[1] + c.r * FOOT, my = y - size * 0.4, dir = ([a, b]) => { const n = Math.hypot(a - x, b - my) || 1; return [(a - x) / n, (b - my) / n]; };
     const [gx, gy] = dir(c.looks), [fx, fy] = dir(fire), voice = mood === 'talking' ? 0.16 + 0.84 * level : 0;
     c.paint = {
-      x, y, size, mood, form: flameForm(seat.identity, shapeOf(seat.identity), skinFor(seat.identity)), color: dimmed(badgeColor(seat.name, lookOf(seat.identity)), mood),
+      x, y, size, mood, form: flameForm(seat.identity, shapeOf(seat.identity), skinFor(seat.identity)), color: badgeColor(seat.name, lookOf(seat.identity)),
       now: { t: t + seed * 9, level: voice, pose: POSES[mood], life: 1, lean: 0, shock: 0, shout: 0 },
       gaze: { x: gx, y: gy, aim: 0, blink: !still() && (t + seed * 5) % (3 + seed * 3) < 0.15 }, back: false, spin: 0, shown: 1,
       light: { sky: [1.12, 0.97, 0.9], day: 0.55, fx, fy, behind: fire[1] > my, warm: 0.45, own: 0.25 + 0.4 * Math.min(1, voice) },

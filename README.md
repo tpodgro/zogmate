@@ -294,6 +294,8 @@ complémentaires* puis *Exécuter quand même*.
   quelqu'un même s'il est hors ligne et sans serveur commun.
 - **Poke** : attire l'attention de quelqu'un (son, bannière, fenêtre qui tremble).
   Le petit mot peut être **lu à voix haute** chez lui, avec la voix que tu choisis.
+  Sa flamme réagit avec l'**animation** que tu choisis (sursaut, salto, crêpe, fusée,
+  coup de foudre…) : deux sont gratuites, les autres se débloquent avec des Sparks.
   Réglable par rôle, et chacun peut refuser les pokes ou la lecture. Pas de poke
   vers quelqu'un qui partage son écran.
 - **Bloquer** : un clic droit sur quelqu'un bloque ses pokes, ses chuchotements, ou
