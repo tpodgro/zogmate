@@ -432,7 +432,7 @@ const BLINDS = [[10, 20], [15, 30], [25, 50], [50, 100], [75, 150], [100, 200], 
 function pokerRules() {
   const t = G.table, s = setupOf(t), felt = G.felt || { house: { rebuy: 0, cash: 0 }, level: 0, nets: [] }, { cash, rebuy } = felt.house;
   modal((card, close) => {
-    card.classList.add('pk-rules');
+    card.classList.add('pk-rules'); card.dataset.game = 'Poker';
     const facts = (title, rows) => { const box = el('dl'); for (const [k, v, on] of rows) { const row = el('div', on ? 'on' : ''); row.append(el('dt', '', k), el('dd', '', v)); box.append(row); } card.append(el('h3', '', title), box); };
     card.append(el('h2', '', tr('Règles de la partie')));
     if (cash) {

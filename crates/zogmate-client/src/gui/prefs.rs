@@ -183,6 +183,7 @@ impl App {
             let s = &self.settings;
             self.controls
                 .set_quiet(s.quiet_deaf, s.quiet_live, s.quiet_full, s.presence_kept);
+            self.controls.set_effects(s.game_sounds);
             self.controls.set_sfx_device(s.output_device.clone());
             self.controls.set_mode(self.settings.mode);
             self.controls
@@ -513,6 +514,11 @@ impl App {
         ui.add_enabled_ui(s.sounds, |ui| {
             for (title, sounds) in notices() {
                 form::group(ui, title, |ui| {
+                    if title == tr("Jeux") {
+                        let label = tr("Bruitages des jeux");
+                        let hint = tr("Le crayon, les cartes, les jetons, pendant la partie");
+                        changed.any |= form::toggle(ui, &mut s.game_sounds, label, hint);
+                    }
                     for (sound, label) in sounds {
                         let mut way = s.notice(sound);
                         if heard(ui, label, sound, &mut way, &mut changed.preview) {

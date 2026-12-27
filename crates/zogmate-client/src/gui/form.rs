@@ -838,6 +838,15 @@ pub fn note(ui: &mut egui::Ui, text: &str) {
     ui.add(egui::Label::new(RichText::new(text).color(pal().dim).size(13.5)).wrap());
 }
 
+/// Un cadre plein, avec le liseré du jeu qui se peint.
+pub fn card(p: &egui::Painter, rect: egui::Rect, radius: f32, fill: Color32) {
+    p.rect_filled(rect, radius, fill);
+    if let Some(edge) = pal().edge {
+        let line = egui::Stroke::new(1.5_f32, edge);
+        p.rect_stroke(rect, radius, line, egui::StrokeKind::Inside);
+    }
+}
+
 /// Des lignes qui vont ensemble, dans un même cadre.
 pub fn group<R>(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let p = pal();
@@ -847,6 +856,10 @@ pub fn group<R>(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::
     }
     egui::Frame::new()
         .fill(p.panel)
+        .stroke(
+            p.edge
+                .map_or(egui::Stroke::NONE, |c| egui::Stroke::new(1.5_f32, c)),
+        )
         .corner_radius(16)
         .inner_margin(egui::Margin::symmetric(16, 4))
         .show(ui, |ui| {

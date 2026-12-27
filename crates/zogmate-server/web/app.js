@@ -306,8 +306,8 @@ function visible(color) {
 }
 // Une couleur choisie par quelqu'un, éclaircie ou assombrie juste assez pour se
 // lire sur le fond de mon thème : même règle que `theme.rs`.
-function readable(color) {
-  const light = isLight(), back = light ? 0.9 : 0.012, to = light ? 0 : 255;
+function readable(color, light = isLight()) {
+  const back = light ? 0.9 : 0.012, to = light ? 0 : 255;
   for (let i = 0; i <= 10; i++) {
     const c = toward(color, to, i * 0.08), l = luminance(c);
     if ((Math.max(l, back) + 0.05) / (Math.min(l, back) + 0.05) >= 3.5) return hex(c);
@@ -320,7 +320,7 @@ function cleanMark(text) {
   return /^[^\x00-\x7f\p{L}\p{N}]+$/u.test(text) && utf8.encode(text).length <= 32 ? text : [...text].slice(0, 2).join('').trim();
 }
 // Le pseudo a la couleur de la flamme, lisible sur mon thème.
-const nameColor = (name, look = {}) => readable(parseInt(badgeColor(name, look).slice(1), 16));
+const nameColor = (name, look = {}, light = isLight()) => readable(parseInt(badgeColor(name, look).slice(1), 16), light);
 // Image du serveur dans la barre de gauche (ou ses initiales).
 function renderServerIcon() {
   const rail = $('rail-server');
@@ -420,6 +420,11 @@ const TIMBRES = {
   drop: [[[1, 1]], 4, 1.5],
   buzz: [[[1, 0.6], [3, 0.35], [5, 0.22], [7, 0.15], [9, 0.1]], 10, 1.2],
   air: [[], 5, 0.5],
+  // Celles des jeux (`styles.js`) : jeton d'argile, corde pincée, cuivre, papier ou crayon.
+  clay: [[[1, 0.8], [1.47, 0.6], [2.09, 0.5], [2.9, 0.25]], 0.4, 7],
+  pluck: [[[1, 1], [2, 0.5], [3, 0.3], [4, 0.2], [5, 0.12]], 1.5, 3.5],
+  brass: [[[1, 0.7], [2, 0.5], [3, 0.4], [4, 0.22], [5, 0.12]], 28, 0.7],
+  paper: [[], 2, 0.8],
 };
 // Ce que dit la voix à la place du son, quand on l'a choisie : un enregistrement
 // par voix et par langue, une phrase toutes les VOICE_SLOT secondes, dans cet
@@ -460,16 +465,19 @@ function renderSound(layers, rate) {
   for (const [timbre, from, to, startMs, durMs, gain] of layers) {
     const [partials, attackMs, fall] = TIMBRES[timbre];
     const start = Math.round((startMs / 1000) * rate), len = Math.round((durMs / 1000) * rate), attack = (attackMs / 1000) * rate;
-    let phase = 0, low = 0, band = 0;
+    let phase = 0, low = 0, band = 0, rough = 1;
+    const grain = Math.floor(rate * 0.003);
     for (let i = 0; i < len && start + i < out.length; i++) {
       const t = i / len, freq = from * (to / from) ** t;
       const env = Math.min(1, i / attack) * Math.exp(-t * fall) * Math.min(1, (1 - t) / 0.2);
       let v = 0;
-      if (timbre === 'air') {
-        const f = 2 * Math.sin((Math.PI * freq) / rate);
+      if (timbre === 'air' || timbre === 'paper') {
+        const noise = Math.random() * 2 - 1, f = 2 * Math.sin((Math.PI * freq) / rate);
         low += f * band;
-        band += f * (Math.random() * 2 - 1 - low - 0.35 * band);
-        v = band * 1.5 * Math.sin(Math.PI * t);
+        band += f * (noise - low - 0.35 * band);
+        // Le papier gratte : sa force change tous les trois millièmes de seconde.
+        if (timbre === 'paper' && i % grain === 0) rough = 0.25 + 0.75 * (noise * 0.5 + 0.5);
+        v = band * 1.5 * rough * Math.sin(Math.PI * t);
       } else {
         phase += freq / rate;
         for (const [ratio, amp] of partials) v += amp * Math.sin(2 * Math.PI * phase * ratio) * Math.exp(-t * fall * (ratio - 1) * 0.4);
@@ -1887,7 +1895,7 @@ function modal(build, closable = true) {
   const card = $('modal-card');
   card.textContent = '';
   $('modal').dataset.locked = closable ? '0' : '1';
-  card.className = 'card';
+  card.className = 'card'; delete card.dataset.game;
   desk = null;
   build(card, () => { $('modal').hidden = true; desk = null; });
   $('modal').hidden = false;

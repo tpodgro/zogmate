@@ -212,6 +212,8 @@ complémentaires* puis *Exécuter quand même*.
   repart quand il veut avec ses jetons. Les règles de la partie et l'historique des
   mains restent à portée de clic, et le gagnant montre sa main s'il le veut. On y joue
   aussi depuis un navigateur ; seuls les Sparks demandent l'application.
+  Chaque jeu a son style (couleurs, titres, motif) et ses bruitages, décrits dans
+  `assets/jeux/styles.json` et partagés par les deux clients. Le bandeau du jeu les coupe.
 - **Taguer quelqu'un** : tape `@` et choisis son pseudo. La personne est prévenue
   par un son et une notification, même si elle est dans un autre canal (sauf si ce
   canal lui est fermé).

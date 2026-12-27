@@ -177,6 +177,8 @@ pub struct Settings {
     /// Voix, son ou rien, pour chaque notification (`Sound::key`). Celles qui
     /// n'y sont pas suivent les réglages d'avant : voir [`Settings::notice`].
     pub notices: BTreeMap<String, Notice>,
+    /// Les bruitages des jeux : crayon, cartes, jetons.
+    pub game_sounds: bool,
     pub sound_presence: bool,
     /// Entendre aussi qui se connecte au serveur ou le quitte, dans les autres
     /// canaux.
@@ -360,6 +362,7 @@ impl Default for Settings {
             accepted_rules: BTreeMap::new(),
             theme: "zogmate".into(),
             sounds: true,
+            game_sounds: true,
             sound_volume: 0.8,
             notices: BTreeMap::new(),
             sound_presence: true,

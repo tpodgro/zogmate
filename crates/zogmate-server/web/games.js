@@ -139,30 +139,34 @@ function onInked({ fresh, strokes }) {
 function noteGuess(line) { G.said.push(line); if (G.said.length > 200) G.said.shift(); renderGuesses(); }
 function onSaid(v) {
   if (!G.table) return;
-  if (v.Found) { beep('gamefound'); noteGuess({ found: seatName(v.Found.seat) }); }
-  else if (v.Near) noteGuess({ near: v.Near.text });
+  if (v.Found) { gameNews('gamefound', v.Found.seat === G.table.me ? 'trouve_moi' : 'trouve'); noteGuess({ found: seatName(v.Found.seat) }); }
+  else if (v.Near) { gameEffect('presque'); noteGuess({ near: v.Near.text }); }
   else if (v.Guess) { const seat = G.table.seats[v.Guess.seat]; if (seat) noteGuess({ name: seat.name, identity: seat.identity, text: v.Guess.text, secret: v.Guess.secret }); }
 }
 function onTable(table, felt = null) {
+  const before = G.table, feltBefore = G.felt;
   G.felt = felt;
-  const before = G.table;
   G.table = table; G.at = performance.now();
   if (!table) { G.shown = false; G.words = null; G.nodes = null; renderGame(); return; }
   const seated = table.me !== null, now = stageOf(table), then = before ? stageOf(before) : '';
   if (!before || before.id !== table.id) { G.said = []; sheet.clear(); G.nodes = null; G.raise = { key: '', to: 0 }; G.hands = []; }
   if (!before) { G.shown = seated; if (!seated) beep('gamenew'); }
   if (seated && (!before || before.me === null || (then === 'Waiting' && now !== 'Waiting'))) { G.shown = true; if (phone() && !atHome()) setNav(true); }
+  let call = ''; // ce qui m'appelle : une notification, ou le bruitage du jeu à sa place
   if (now === 'Draw') {
     const d = table.stage.Draw, old = then === 'Draw' ? before.stage.Draw : null;
     if (!old || old.phase !== d.phase || old.artist !== d.artist || old.round !== d.round) {
-      if (d.phase === 'Choosing') { sheet.clear(); if (table.me === d.artist) beep('gamedraw'); }
+      if (d.phase === 'Choosing') { sheet.clear(); if (table.me === d.artist) call = 'gamedraw'; }
       if (d.phase === 'Reveal') noteGuess({ word: d.word });
     }
   } else if (now === 'Poker') {
     const p = table.stage.Poker, old = then === 'Poker' ? before.stage.Poker.turn : null;
     noteHand(then === 'Poker' ? before.stage.Poker : null, p);
-    if (p.turn !== null && p.turn === table.me && old !== p.turn) beep('gameturn');
-  } else if (now === 'Over' && (then === 'Draw' || then === 'Poker')) beep('gameover');
+    if (p.turn !== null && p.turn === table.me && old !== p.turn) call = 'gameturn';
+  } else if (now === 'Over' && (then === 'Draw' || then === 'Poker')) call = 'gameover';
+  let cues = before && before.id === table.id ? heardBetween(before, feltBefore, table, felt) : [];
+  if (call && !(effectFor(call) && cues.length)) { beep(call); cues = cues.filter((c) => !['a_toi', 'victoire', 'fin'].includes(c)); }
+  gameEffect(...cues);
   renderGame();
 }
 // La connexion s'arrête, ou reprend sur un serveur qui dira où on en est.
@@ -176,7 +180,7 @@ function openGames() {
     card.append(el('h2', '', tr('À quoi on joue ?')), el('p', 'muted', tr("La partie s'ouvre dans ton canal et tu la gères. Tu règles tout avant de commencer.")));
     const row = el('div', 'game-cards');
     for (const kind of ['Draw', 'Poker']) {
-      const b = el('button', 'game-card'); b.type = 'button';
+      const b = el('button', 'game-card'); b.type = 'button'; b.dataset.game = kind;
       b.append(gameArt(kind), el('b', '', GAME_NAMES[kind]), el('span', '', GAME_PITCH[kind]));
       b.onclick = () => {
         close();
@@ -191,7 +195,7 @@ function openGames() {
 function hideGame() { G.shown = false; renderGame(); }
 // Une question avant ce qui ne se rattrape pas.
 function askGame(question, what) {
-  dialog(question, (card, done) => { done(tr('Oui'), () => act(what)); });
+  dialog(question, (card, done) => { card.dataset.game = kindOf(G.table); done(tr('Oui'), () => act(what)); });
 }
 
 // --- Le cadre : le bandeau, puis la table -----------------------------------------------------------
@@ -212,6 +216,7 @@ function renderGame() {
     banner.append(icon(GAME_ICONS[kind], 20), el('span', 'grow clip', text), b);
   }
   if (!on) { box.textContent = ''; G.nodes = null; return; }
+  box.dataset.game = kindOf(t);
   const stage = stageOf(t);
   if (!G.nodes || G.nodes.stage !== stage || !G.nodes.body.isConnected) {
     box.textContent = '';
@@ -254,6 +259,8 @@ function renderStrip() {
   }
   if (hosting() || managesChannel(t.channel)) tool('close', tr('Fermer la partie'), () => askGame(tr('Fermer la partie pour tout le monde ?'), 'Close'));
   if (kind === 'Poker') { tool('info', tr('Règles de la partie'), pokerRules); tool('recent', tr('Historique des mains'), () => { G.history = !G.history; renderHands(); }); }
+  const heard = S.settings.gameSounds !== false;
+  tool(heard ? 'volume' : 'volumeOff', heard ? tr('Couper les bruitages du jeu') : tr('Remettre les bruitages du jeu'), () => { setPref('gameSounds', !heard); renderStrip(); });
   tool('minimize', tr('Revoir le lobby, la partie continue'), hideGame);
   tickGame();
 }
@@ -262,8 +269,10 @@ function tickGame() {
   const t = G.table, n = G.nodes;
   if (!t || !n || !G.shown) return;
   const left = timeLeft(), k = t.total ? left / t.total : 0, stage = stageOf(t);
+  const secs = Math.ceil(left / 1000);
+  if (secs !== G.ticked) { G.ticked = secs; if (secs >= 1 && secs <= LAST_SECONDS && hurries(t)) gameEffect('tic'); }
   if (n.clock) {
-    const secs = Math.ceil(left / 1000), label = n.clock.lastChild;
+    const label = n.clock.lastChild;
     n.clock.querySelector('.k').style.strokeDasharray = `${k * 100} 100`;
     n.clock.classList.toggle('hurry', secs <= 10);
     if (label.textContent !== String(secs)) { label.textContent = secs; if (secs <= 10) pop(n.clock, 1.18, 300); }
@@ -456,7 +465,7 @@ function buildSketch() {
 }
 // Trois colonnes, ou tout empilé : la feuille prend ce qu'elle peut, en gardant ses proportions.
 function laySketch() {
-  const n = G.nodes, box = n.body, W = box.clientWidth - 28, H = box.clientHeight - 14, wide = W >= 860 || (W >= 700 && W > H * 1.25), gap = 12, put = (node, x, y, w, h) => { node.style.cssText = `left:${x + 14}px;top:${y}px;width:${w}px;height:${h}px`; };
+  const n = G.nodes, box = n.body, W = box.clientWidth - 28, H = box.clientHeight - 24, wide = W >= 860 || (W >= 700 && W > H * 1.25), gap = 12, put = (node, x, y, w, h) => { node.style.cssText = `left:${x + 14}px;top:${y + 10}px;width:${w}px;height:${h}px`; };
   box.classList.toggle('wide', wide);
   const left = wide ? Math.min(172, W * 0.22) : 0, right = wide ? Math.min(300, Math.max(180, W * 0.2)) : 0, room = W - (wide ? left + right + gap * 2 : 0);
   box.classList.toggle('snug', room < 500);
@@ -467,7 +476,7 @@ function laySketch() {
   const tools = n.tools.hidden ? 0 : n.tools.offsetHeight + 8, strip = wide || tight ? 0 : 64;
   const tall = wide ? H - tools : Math.max(120, H - strip - tools - least - gap), w = Math.min(room, tall * 4 / 3), h = w * 0.75, x = wide ? left + gap + (room - w) / 2 : (W - w) / 2;
   put(n.wrap, x, strip, w, h);
-  n.tools.style.left = (wide ? left + gap : 0) + 14 + 'px'; n.tools.style.top = strip + h + 8 + 'px';
+  n.tools.style.left = (wide ? left + gap : 0) + 14 + 'px'; n.tools.style.top = strip + h + 18 + 'px';
   if (wide) { put(n.people, 0, 0, x - gap, H); put(n.talk, x + w + gap, 0, W - x - w - gap, H); } else { put(n.people, 0, 0, W, 58); const top = strip + h + tools + gap; put(n.talk, 0, top, W, Math.max(56, H - top)); }
 }
 function renderGuesses() {
@@ -481,7 +490,7 @@ function renderGuesses() {
     if (l.found !== undefined) { p.className = 'found'; p.textContent = tr`${l.found} a trouvé !`; }
     else if (l.near !== undefined) { p.className = 'near'; p.textContent = tr`« ${l.near} » : tu y es presque !`; }
     else if (l.word !== undefined) { p.className = 'word'; p.textContent = tr`Le mot était : ${l.word}`; }
-    else { const who = el('b', '', l.name); who.style.color = nameColor(l.name, lookOf(l.identity)); p.append(who, ' ' + l.text); if (l.secret) p.className = 'secret'; }
+    else { const who = el('b', '', l.name); who.style.color = nameColor(l.name, lookOf(l.identity), !GAME_STYLES[kindOf(G.table)].sombre); p.append(who, ' ' + l.text); if (l.secret) p.className = 'secret'; }
     list.append(p);
   }
   if (low) list.scrollTop = list.scrollHeight;
@@ -516,6 +525,7 @@ const pen = {
   put(strokes) {
     if (!drawingNow()) return;
     for (const ink of strokes) sheet.add(ink);
+    if (strokes.some((s) => s.Fill)) gameEffect('remplit'); else if (strokes.includes('Clear')) gameEffect('efface');
     act({ Ink: strokes });
     if (G.nodes && G.nodes.canvas) { sheet.show(G.nodes.canvas); G.nodes.hint.hidden = !!sheet.strokes.length; }
   },

@@ -2,6 +2,9 @@
    l'application (`theme.rs`). `-solid` porte un texte `--on-accent` ou `--red`. */
 @font-face { font-family: Rubik; src: url(rubik.woff2) format("woff2"); font-weight: 300 900; font-display: swap; }
 @font-face { font-family: Rubik; src: url(rubik-ext.woff2) format("woff2"); font-weight: 300 900; font-display: swap; unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+/* Les titres de Gribouille et du poker (`styles.js`). */
+@font-face { font-family: Zogmate-atelier; src: url(atelier.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: Zogmate-salle; src: url(salle.woff2) format("woff2"); font-display: swap; }
 :root, [data-theme="zogmate"] {
   --page: #0e0f11; --rail: #141518; --panel: #1b1c20; --chat: #222327; --raised: #2d2e34; --hover: #393a42; --strongest: #4a4b54;
   --line: #303137; --text: #dcdde2; --strong: #ffffff; --dim: #a5a7b0; --float: #26272c; --field: #141518;
@@ -998,15 +1001,17 @@ input:not([type=checkbox]):not([type=range]):not([type=color]):focus-visible, te
 .sk-player .grow { display: grid; line-height: 1.3; } .sk-player b { font-size: 14.5px; color: var(--strong); } .sk-player.me b { color: var(--accent-text); } .sk-player .grow span { font-size: 13.5px; } .sk-player > i { font-style: normal; font-size: 13px; font-weight: 700; color: var(--dim); } .sk-player em { display: none; font-style: normal; }
 .game-body:not(.wide) .sk-people { flex-direction: row; overflow: auto hidden; scrollbar-width: none; }
 .game-body:not(.wide) .sk-player { position: relative; flex-direction: column; justify-content: center; gap: 4px; width: 58px; height: 58px; padding: 0; border-radius: 14px; } .game-body:not(.wide) .sk-player :is(.grow, i) { display: none; } .game-body:not(.wide) .sk-player em { display: block; font-size: 12px; line-height: 15px; font-weight: 700; color: var(--strong); } .game-body:not(.wide) .sk-player .avatar { --size: 25px !important; } .game-body:not(.wide) .sk-player > .ic { position: absolute; right: 2px; top: 2px; scale: .75; }
-.sk-sheet { border-radius: 18px; background: #fff; overflow: hidden; } [data-theme=clair] .sk-sheet { box-shadow: 0 0 0 2px var(--raised); } .sk-sheet canvas { display: block; width: 100%; height: 100%; } .sk-sheet.drawing canvas { cursor: crosshair; touch-action: none; }
+.sk-sheet { border-radius: 6px; background: #fff; box-shadow: 3px 5px 0 var(--hover); } .sk-sheet > :is(canvas, .sk-over) { border-radius: 6px; }
+/* Deux bouts de ruban tiennent la feuille. */
+.sk-sheet::before, .sk-sheet::after { content: ""; position: absolute; z-index: 1; top: -2px; left: -16px; width: 48px; height: 16px; background: #f2b84bd7; rotate: -40deg; pointer-events: none; } .sk-sheet::after { left: auto; right: -16px; rotate: 40deg; } .sk-sheet canvas { display: block; width: 100%; height: 100%; } .sk-sheet.drawing canvas { cursor: crosshair; touch-action: none; }
 .sk-hint { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; color: #6d6f7a; font-size: 16px; text-align: center; pointer-events: none; }
 .sk-tip { position: absolute; translate: -50% -50%; border-radius: 50%; box-shadow: 0 0 0 1.5px #141518, 0 0 0 3px #fff; pointer-events: none; }
 .sk-over { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 12px; } .sk-over h3 { margin: 4px 0 6px; font-size: clamp(17px, 2.4vw, 22px); line-height: 1.25; text-align: center; color: #fff; }
 .decor { position: absolute; inset: 0; width: 100%; height: 100%; display: block; } .sk-over.atelier { justify-content: flex-start; padding: 0; overflow: hidden; border-radius: inherit; }
 .sk-over.atelier h3 { position: relative; margin: clamp(6px, 1.6%, 14px) 12px 0; padding: 6px 18px 7px; border-radius: 99px; background: rgb(36 16 25 / .82); font-weight: 800; }
 .sk-choice { position: absolute; visibility: hidden; min-height: 0; padding: 0; border-radius: 6px; background: none; color: #141518; font-weight: 700; line-height: 1.15; text-align: center; text-wrap: balance; white-space: normal; } .sk-choice span { white-space: nowrap; } .sk-choice:is(:hover, :active) { background: none; } .sk-choice:focus-visible { outline: 3px solid #ff502b; outline-offset: 2px; }
-.sk-reveal { width: min(330px, 100%); max-height: 100%; overflow-y: auto; padding: 14px 20px 18px; border-radius: 22px; background: #2b2321; color: #fff; text-align: center; box-shadow: var(--shadow-big); } .sk-reveal > span { font-size: 14px; color: #c9b8b0; } .sk-reveal .word { display: block; margin-bottom: 8px; font-size: 26px; line-height: 1.25; color: #ffb45c; overflow-wrap: anywhere; } .sk-reveal p { margin: 4px 0; }
-.sk-reveal > div { display: flex; align-items: center; gap: 10px; height: 32px; text-align: left; } .sk-reveal em { font-style: normal; font-weight: 700; color: #ffb45c; }
+.sk-reveal { width: min(330px, 100%); max-height: 100%; overflow-y: auto; padding: 14px 20px 18px; border-radius: 22px; background: var(--panel); color: var(--strong); border: 1.5px solid var(--edge); text-align: center; box-shadow: var(--shadow-big); } .sk-reveal > span { font-size: 14px; color: var(--dim); } .sk-reveal .word { display: block; margin-bottom: 8px; font: 26px/1.25 var(--title); color: var(--accent-text); overflow-wrap: anywhere; } .sk-reveal p { margin: 4px 0; }
+.sk-reveal > div { display: flex; align-items: center; gap: 10px; height: 32px; text-align: left; } .sk-reveal em { font-style: normal; font-weight: 700; color: var(--accent-text); }
 .sk-tools { display: flex; flex-wrap: wrap; gap: 6px; } .sk-tools > div { display: flex; align-items: center; justify-content: space-evenly; height: 52px; padding: 4px 6px; border-radius: 16px; background: var(--panel); }
 .sk-tools button { display: grid; place-items: center; min-height: 0; padding: 0; width: 42px; height: 42px; flex: none; } .sk-tools i { display: block; border-radius: 50%; background: var(--dim); } .sk-tools .on i { background: var(--strong); }
 .sk-tools .sk-inks { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); flex: 1 1 250px; max-width: 420px; padding: 4px; } .sk-inks button { width: 100%; height: 22px; border-radius: 8px; } .sk-inks i { width: 17px; height: 17px; box-shadow: 0 0 0 1px rgb(128 128 128 / .35); } .sk-inks button.on { background: none; } .sk-inks button.on i { width: 14px; height: 14px; box-shadow: 0 0 0 2px var(--panel), 0 0 0 4.5px var(--strong); }
@@ -1032,6 +1037,21 @@ input:not([type=checkbox]):not([type=range]):not([type=color]):focus-visible, te
 .pk-hands h4 { margin: 14px 0 4px; font-size: 13px; color: var(--dim); } .pk-hands p { margin: 3px 0; font-size: 14px; overflow-wrap: anywhere; } .pk-hands p b { color: var(--strong); } .pk-hands .hot { color: var(--accent-text); } .pk-hands .green { color: var(--green); }
 .pk-hands i { display: inline-block; padding: 0 5px; border-radius: 5px; background: #fff6e9; color: #141518; font-style: normal; font-size: 13px; font-weight: 700; } .pk-hands i.red { color: #c81e33; }
 .pk-rules dl { margin: 6px 0 0; padding: 6px 14px; border-radius: 14px; background: var(--panel); } .pk-rules dl div { display: flex; justify-content: space-between; gap: 14px; padding: 5px 0; } .pk-rules dt, .pk-rules dd { margin: 0; } .pk-rules dd { color: var(--strong); font-weight: 600; text-align: right; } .pk-rules .on :is(dt, dd) { color: var(--accent-text); font-weight: 700; } .pk-rules h3 { margin: 16px 0 0; }
+
+/* Le style de chaque jeu : ses couleurs arrivent par `data-game` (`styles.js`), et
+   ses cadres ont un liseré. */
+#game[data-game] { background: var(--chat); color: var(--text); } .card[data-game], .game-card[data-game] { color: var(--text); }
+#game .game-strip { background: var(--strip); border-bottom: 2px solid var(--edge); } #game .game-strip .accent { color: var(--accent-text); }
+#game .game-names b, .game-card b, #game .sk-over h3, #game .over-head h2, .card[data-game] h2 { font-family: var(--title); font-weight: 400; } #game .game-names b { font-size: 18px; }
+#game .game-clock .k { stroke: var(--accent-text); } #game .hurry .k { stroke: var(--red) !important; }
+#game .game-body:is(.waiting, .draw) { background: var(--chat) var(--motif); }
+#game .game-page { width: min(668px, 100%); min-height: 100%; margin: 0 auto; padding: 14px 24px 28px; background: var(--chat); border: solid var(--edge); border-width: 0 1.5px; } html.phone #game .game-page { padding: 12px 14px 24px; border: 0; }
+#game :is(.game-chair:not(.free), .game-setup, .sk-player, .sk-tools > div, .sk-talk) { box-shadow: inset 0 0 0 1.5px var(--edge); } #game .game-chair.free { box-shadow: inset 0 0 0 1.5px var(--dim); }
+.game-card { background: var(--panel); box-shadow: inset 0 0 0 1.5px var(--edge); } .game-card:hover { background: var(--raised); } .game-card b { color: var(--strong); }
+#game .sk-player .accent { color: var(--accent-text); } #game .sk-lines .near { color: var(--gold); }
+/* Un carnet à spirale : des trous et des anneaux qui dépassent du haut. */
+#game .sk-talk { overflow: visible; border-radius: 14px; } #game .sk-lines { margin-top: 18px; }
+#game .sk-talk::before { content: ""; position: absolute; z-index: 1; left: 8px; right: 8px; top: -4px; height: 19px; pointer-events: none; background: radial-gradient(circle at 50% 15px, var(--hover) 3.5px, #0000 4px) 0 0 / 24px 19px round, linear-gradient(90deg, #0000 10.5px, var(--dim) 10.5px 13.5px, #0000 13.5px) 0 0 / 24px 100% round; }
 
 /* La fin : le podium est dessiné par `decor.js`. */
 .game-body.over { background: #241019; } .over-head, .over-foot { position: absolute; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 0 16px; text-align: center; } .over-head { top: 0; padding-top: clamp(10px, 2.4%, 22px); padding-bottom: 34px; background: linear-gradient(#241019e6, #24101900); } .over-foot { bottom: 0; padding-top: 26px; padding-bottom: 18px; gap: 10px; background: linear-gradient(#24101900, #241019e6 60%); } .over-head > *, .over-foot > * { margin: 0; max-width: 100%; }

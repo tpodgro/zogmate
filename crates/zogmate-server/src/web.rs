@@ -86,6 +86,13 @@ const WARDROBE_JS: &str = concat!(
 const SPARKS_JS: &str = include_str!("../web/sparks.js");
 /// Le décor en relief et les flammes en volume.
 const SCENE_JS: &str = include_str!("../web/scene.js");
+/// Le style de chaque jeu, le même que dans l'application, et de quoi l'appliquer.
+const STYLES_JS: &str = concat!(
+    "const GAME_STYLES = ",
+    include_str!("../../../assets/jeux/styles.json"),
+    ";\n",
+    include_str!("../web/styles.js"),
+);
 const GAMES_JS: &str = include_str!("../web/games.js");
 const POKER_JS: &str = include_str!("../web/poker.js");
 const DECOR_JS: &str = include_str!("../web/decor.js");
@@ -102,6 +109,9 @@ const TOUR_JS: &str = include_str!("../web/tour.js");
 const ICON_PNG: &[u8] = include_bytes!("../web/icon.png");
 /// Rubik, d'un seul fichier pour toutes les graisses ; les lettres rares à part.
 const FONT: &[u8] = include_bytes!("../../../assets/polices/Rubik-Variable.woff2");
+/// Les titres de Gribouille et du poker.
+const FONT_DRAW: &[u8] = include_bytes!("../../../assets/polices/Atelier.woff2");
+const FONT_POKER: &[u8] = include_bytes!("../../../assets/polices/Salle.woff2");
 const FONT_EXT: &[u8] = include_bytes!("../../../assets/polices/Rubik-Variable-ext.woff2");
 
 /// Changement d'adresse du client web (passerelle seulement).
@@ -126,6 +136,7 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
         "lobby.js" => (JS, FRESH, LOBBY_JS.as_bytes()),
         "scene.js" => (JS, FRESH, SCENE_JS.as_bytes()),
         "motion.js" => (JS, FRESH, MOTION_JS.as_bytes()),
+        "styles.js" => (JS, FRESH, STYLES_JS.as_bytes()),
         "games.js" => (JS, FRESH, GAMES_JS.as_bytes()),
         "poker.js" => (JS, FRESH, POKER_JS.as_bytes()),
         "decor.js" => (JS, FRESH, DECOR_JS.as_bytes()),
@@ -147,6 +158,8 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
         "passage.js" => (JS, FRESH, PASSAGE_JS.as_bytes()),
         "icon.png" | "favicon.ico" => ("image/png", DAY, ICON_PNG),
         "rubik.woff2" => ("font/woff2", MONTH, FONT),
+        "atelier.woff2" => ("font/woff2", MONTH, FONT_DRAW),
+        "salle.woff2" => ("font/woff2", MONTH, FONT_POKER),
         "rubik-ext.woff2" => ("font/woff2", MONTH, FONT_EXT),
         "lieux/places.json" => (
             "application/json; charset=utf-8",

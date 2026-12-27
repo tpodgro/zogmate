@@ -6,14 +6,16 @@ use super::form::{self, Btn};
 use super::i18n::tr;
 use super::theme::{self, pal};
 use super::{
-    App, ServerView, blaze, cash, emoji, hands, icons, lobby, look, motion, poker, sketch, sparks,
+    App, ServerView, blaze, cash, cues, emoji, hands, icons, lobby, look, motion, poker, sketch,
+    sparks,
 };
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, pos2, vec2};
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
-use zogmate_client::sounds::Sound;
+use zogmate_client::sounds::{Notice, Sound};
+use zogmate_client::styles;
 use zogmate_proto::games::{
     Act, Brief, DrawPhase, DrawSetup, Felt, House, Kind, MAX_STAKE, MAX_WORDS, Move, PokerSetup,
     Rebuy, Said, Seat, Setup, Stage, Status, Table,
@@ -87,6 +89,8 @@ pub struct Play {
     pub(super) caving: bool,
     pub(super) rules: bool,
     pub(super) history: bool,
+    /// La dernière seconde qu'on a entendue passer.
+    ticked: u32,
     pub(super) log: hands::Log,
     /// Le serveur connaît les recaves et le cashgame (protocole 34).
     pub(super) recent: bool,
@@ -356,13 +360,11 @@ impl App {
             }
             ServerMsg::Table(table) => {
                 self.play.recent = false;
-                self.play.felt = Felt::default();
-                self.see_table(table);
+                self.see_table(table, Felt::default());
             }
             ServerMsg::Poker(table, felt) => {
                 self.play.recent = true;
-                self.play.felt = *felt;
-                self.see_table(Some(table));
+                self.see_table(Some(table), *felt);
             }
             ServerMsg::Inked { fresh, strokes } => {
                 if fresh {
@@ -389,10 +391,15 @@ impl App {
                         }
                     }
                     Said::Found { seat } => {
-                        self.controls.play(Sound::GameFound);
+                        let me = self.play.table.as_ref().and_then(|t| t.me);
+                        let mine = me == Some(seat);
+                        self.news(Sound::GameFound, if mine { "trouve_moi" } else { "trouve" });
                         Line::Found(who(seat).map_or(String::new(), |s| s.name))
                     }
-                    Said::Near { text } => Line::Near(text),
+                    Said::Near { text } => {
+                        self.effects(&["presque"]);
+                        Line::Near(text)
+                    }
                 };
                 self.play.note(line);
             }
@@ -400,7 +407,36 @@ impl App {
         }
     }
 
-    fn see_table(&mut self, table: Option<Box<Table>>) {
+    /// Voit-on la partie en ce moment ? On n'entend ses bruitages que devant elle.
+    fn at_table(&self) -> bool {
+        self.game_shown() && self.lobby_open()
+    }
+
+    /// Des bruitages du jeu en cours, l'un après l'autre.
+    pub(super) fn effects(&self, names: &[&'static str]) {
+        if let Some(t) = self.play.table.as_ref().filter(|_| self.at_table()) {
+            self.controls.play_effects(t.setup.kind(), names);
+        }
+    }
+
+    /// Le bruitage du jeu remplace-t-il cette notification ? Une voix qui l'annonce
+    /// passe devant lui, et une notification coupée le reste.
+    fn effect_for(&self, sound: Sound) -> bool {
+        self.at_table()
+            && self.controls.effects_heard()
+            && self.controls.sfx_way(sound) == Notice::Sound
+    }
+
+    fn news(&self, sound: Sound, effect: &'static str) {
+        if self.effect_for(sound) {
+            self.effects(&[effect]);
+        } else {
+            self.controls.play(sound);
+        }
+    }
+
+    fn see_table(&mut self, table: Option<Box<Table>>, felt: Felt) {
+        let then = std::mem::replace(&mut self.play.felt, felt);
         let play = &mut self.play;
         let before = play.table.take();
         play.at = Some(Instant::now());
@@ -408,6 +444,7 @@ impl App {
             play.shown = false;
             play.words = None;
             (play.rules, play.caving) = (false, false);
+            self.controls.forget_effects();
             return;
         };
         let seated = table.me.is_some();
@@ -431,6 +468,8 @@ impl App {
         if seated && (!was_me || was_waiting && table.stage != Stage::Waiting) {
             play.shown = true;
         }
+        // Ce qui m'appelle : une notification, ou le bruitage du jeu à sa place.
+        let mut call = None;
         match (&table.stage, before.as_ref().map(|b| &b.stage)) {
             (Stage::Draw(now), then) => {
                 let phase = match then {
@@ -442,7 +481,7 @@ impl App {
                         DrawPhase::Choosing => {
                             play.sheet.clear();
                             if table.me == Some(now.artist) {
-                                self.controls.play(Sound::GameDraw);
+                                call = Some(Sound::GameDraw);
                             }
                         }
                         DrawPhase::Reveal => play.note(Line::Word(now.word.clone())),
@@ -463,15 +502,26 @@ impl App {
                     _ => None,
                 };
                 if now.turn.is_some() && now.turn == table.me && turn != now.turn {
-                    self.controls.play(Sound::GameTurn);
+                    call = Some(Sound::GameTurn);
                 }
             }
             (Stage::Over(_), Some(Stage::Draw(_) | Stage::Poker(_))) => {
-                self.controls.play(Sound::GameOver);
+                call = Some(Sound::GameOver);
             }
             _ => {}
         }
+        let same = before.as_ref().filter(|b| b.id == table.id);
+        let mut cues = same.map_or(vec![], |b| {
+            cues::heard((b, &then), (&table, &self.play.felt))
+        });
         self.play.table = Some(table);
+        if let Some(sound) = call
+            && !(self.effect_for(sound) && !cues.is_empty())
+        {
+            self.controls.play(sound);
+            cues.retain(|c| !matches!(*c, "a_toi" | "victoire" | "fin"));
+        }
+        self.effects(&cues);
     }
 
     /// La partie du canal, annoncée au-dessus du reste quand on ne la voit pas.
@@ -539,6 +589,17 @@ impl App {
         let Some(table) = self.play.table.take() else {
             return;
         };
+        let secs = self.play.remaining().div_ceil(1000);
+        if secs != self.play.ticked {
+            self.play.ticked = secs;
+            if (1..=cues::LAST).contains(&secs) && cues::hurries(&table) {
+                self.controls.play_effects(table.setup.kind(), &["tic"]);
+            }
+        }
+        // Le jeu apporte ses couleurs et ses titres, jusque dans ses fenêtres.
+        let _style = theme::dress(ui.ctx(), table.setup.kind());
+        *ui.visuals_mut() = ui.ctx().style().visuals.clone();
+        ground(ui, table.setup.kind(), &table.stage);
         let mine = table.channel;
         let boss = self.view.as_ref().is_some_and(|v| v.manages(mine));
         self.play.manages = boss.then_some(mine);
@@ -601,19 +662,23 @@ impl App {
             ui.allocate_exact_size(vec2(ui.available_width(), 58.0), egui::Sense::hover());
         let y = rect.center().y;
         let painter = ui.painter().clone();
+        let style = styles::of(kind);
+        painter.rect_filled(rect, 0.0, look::rgb(style.color("strip")));
+        let edge = Stroke::new(2.0_f32, p.edge.unwrap_or(p.line));
+        painter.hline(rect.x_range(), rect.bottom() - 1.0, edge);
         icons::paint(
             &painter,
             icon(kind),
             pos2(rect.left() + 28.0, y),
             24.0,
-            theme::ORANGE,
+            p.accent,
         );
         let host = self.my_identity == t.host;
         let mine = self.view_manages(t.channel);
         let left = egui::Align2::LEFT_CENTER;
-        let mut tools = 1.0;
+        let mut tools = 2.0;
         let bar = rect
-            .with_min_x(rect.right() - 250.0)
+            .with_min_x(rect.right() - 295.0)
             .shrink2(vec2(12.0, 8.0));
         let line = egui::Layout::right_to_left(egui::Align::Center);
         let mut row = ui.new_child(egui::UiBuilder::new().max_rect(bar).layout(line));
@@ -621,6 +686,17 @@ impl App {
         let tip = tr("Revoir le lobby, la partie continue");
         if icons::button_with(&mut row, icons::MINIMIZE, tip, 40.0, None, false).clicked() {
             self.play.shown = false;
+        }
+        let on = self.settings.game_sounds;
+        let (glyph, tip) = if on {
+            (icons::VOLUME, tr("Couper les bruitages du jeu"))
+        } else {
+            (icons::VOLUME_OFF, tr("Remettre les bruitages du jeu"))
+        };
+        if icons::button_with(&mut row, glyph, tip, 40.0, None, false).clicked() {
+            self.settings.game_sounds = !on;
+            self.controls.set_effects(!on);
+            self.settings.save();
         }
         if host || mine {
             tools += 1.0;
@@ -681,7 +757,7 @@ impl App {
             let at = pos2(right - 22.0, y);
             painter.circle_stroke(at, 17.0, Stroke::new(4.0_f32, p.raised));
             let hurry = secs <= 10;
-            let ink = if hurry { theme::DANGER } else { theme::ORANGE };
+            let ink = if hurry { p.red } else { p.accent };
             arc(&painter, at, 17.0, k, Stroke::new(4.0_f32, ink));
             let beat = motion::changed(ui.ctx(), ui.id().with("seconde"), secs, 0.3);
             let grown = if hurry { motion::pop(beat, 0.18) } else { 1.0 };
@@ -766,6 +842,16 @@ impl App {
     fn ui_waiting(&mut self, ui: &mut egui::Ui, t: &Table, seats: &Seats) {
         let host = self.my_identity == t.host;
         let kind = t.setup.kind();
+        // Le motif du jeu s'arrête aux bords de la colonne : rien ne gêne la lecture.
+        let room = ui.available_rect_before_wrap();
+        let wide = (room.width() - 24.0).min(668.0);
+        let column = Rect::from_center_size(room.center(), vec2(wide, room.height()));
+        let p = pal();
+        ui.painter().rect_filled(column, 0.0, p.chat);
+        let edge = Stroke::new(1.5_f32, p.edge.unwrap_or(p.line));
+        for x in [column.left(), column.right()] {
+            ui.painter().vline(x, column.y_range(), edge);
+        }
         form::sheet(ui, "salle-attente", 620.0, |ui| {
             ui.spacing_mut().item_spacing.y = 10.0;
             let (rect, _) =
@@ -806,7 +892,7 @@ impl App {
                 let (rect, r) = ui.allocate_exact_size(size, egui::Sense::hover());
                 let Some(seat) = t.seats.get(i) else {
                     // La prochaine place s'allume pour qui la prendra.
-                    let line = Stroke::new(1.5_f32, p.raised);
+                    let line = Stroke::new(1.5_f32, p.dim);
                     let inside = egui::StrokeKind::Inside;
                     ui.painter().rect_stroke(rect, 16.0, line, inside);
                     icons::paint(ui.painter(), icons::ADD, rect.center(), 24.0, p.dim);
@@ -825,7 +911,7 @@ impl App {
                 let id = ui.id().with(("place", &seat.identity));
                 let born = motion::appears(ui.ctx(), id, motion::AMPLE);
                 let k = born.map_or(1.0, motion::bounce);
-                ui.painter().rect_filled(rect, 16.0, p.panel);
+                form::card(ui.painter(), rect, 16.0, p.panel);
                 let at = rect.center_top() + vec2(0.0, 42.0);
                 seats.flame(ui, i, at, 26.0 * k.max(0.05));
                 let font = theme::bold_font(13.5);
@@ -1357,18 +1443,42 @@ impl App {
     }
 }
 
+/// Le fond du jeu et son motif, sous une salle d'attente ou une feuille. La table de
+/// poker et le podium ont leur décor.
+fn ground(ui: &egui::Ui, kind: Kind, stage: &Stage) {
+    let rect = ui.available_rect_before_wrap();
+    ui.painter().rect_filled(rect, 0.0, pal().chat);
+    if !matches!(stage, Stage::Waiting | Stage::Draw(_)) {
+        return;
+    }
+    let motif = &styles::of(kind).pattern;
+    let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let line = Stroke::new(motif.width, look::rgb(motif.color()));
+    let [w, h] = motif.step;
+    for row in 0..(rect.height() / h).ceil() as usize {
+        for col in 0..(rect.width() / w).ceil() as usize {
+            let corner = rect.min + vec2(col as f32 * w, row as f32 * h);
+            for shape in &motif.shapes {
+                let points = shape.iter().map(|[x, y]| corner + vec2(*x, *y));
+                p.add(egui::Shape::line(points.collect(), line));
+            }
+        }
+    }
+}
+
 fn kind_of_poker(t: &Table) -> bool {
     t.setup.kind() == Kind::Poker
 }
 
 /// Un jeu à choisir : son dessin, son nom, ce qu'on y fait.
 fn choice_card(ui: &mut egui::Ui, kind: Kind, width: f32) -> bool {
+    let _style = theme::dress(ui.ctx(), kind);
     let p = pal();
     let (rect, r) = ui.allocate_exact_size(vec2(width, 262.0), egui::Sense::click());
     r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name(kind)));
     let painted = motion::painted(ui);
-    let fill = if r.has_focus() { p.hover } else { p.raised };
-    blaze::body(ui, &r, (rect, 22.0), (fill, p.hover));
+    let fill = if r.has_focus() { p.raised } else { p.panel };
+    blaze::body(ui, &r, (rect, 22.0), (fill, p.raised));
     let top = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(width - 16.0, 140.0));
     art(ui.painter(), top, kind);
     let at = pos2(rect.left() + 18.0, top.bottom() + 24.0);

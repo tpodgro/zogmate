@@ -1,0 +1,139 @@
+// Le style de chaque jeu (`assets/jeux/styles.json`, lu aussi par `styles.rs`) : ses
+// couleurs prennent la place de celles du thème sous `data-game`, et ses bruitages
+// suivent ce qui change à la table, comme `gui/cues.rs`.
+'use strict';
+
+// Les mêmes rôles que les couleurs du thème, et ceux qui s'en déduisent.
+const GAME_VARS = {
+  rail: ['rail', 'field'], panel: ['panel', 'float'], chat: ['chat', 'on-ink'], raised: ['raised'], hover: ['hover', 'strongest', 'off'],
+  line: ['line'], text: ['text'], strong: ['strong', 'on'], dim: ['dim'], accent: ['accent-text', 'focus'],
+  green: ['green-text'], red: ['red'], gold: ['gold'], edge: ['edge'], strip: ['strip'],
+};
+function motifImage({ couleur, trait, pas: [w, h], formes }) {
+  // Ce qui dépasse d'un côté revient de l'autre.
+  const lines = formes.map((points) => `<polyline points="${points.join(' ')}"/>`).join('');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><g fill="none" stroke="${couleur}" stroke-width="${trait}" stroke-linejoin="round">${lines}</g></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
+{
+  const sheet = document.createElement('style');
+  sheet.textContent = Object.entries(GAME_STYLES).map(([kind, style]) => {
+    const vars = Object.entries(style.couleurs).flatMap(([name, color]) => GAME_VARS[name].map((v) => `--${v}: ${color}`));
+    const title = style.police === 'title' ? 'Rubik' : `Zogmate-${style.police}, Rubik`;
+    vars.push(`--title: ${title}, system-ui, sans-serif`, `--motif: ${motifImage(style.motif)}`, `color-scheme: ${style.sombre ? 'dark' : 'light'}`);
+    return `[data-game="${kind}"] { ${vars.join('; ')}; }`;
+  }).join('\n');
+  document.head.append(sheet);
+}
+
+// --- Les bruitages ---------------------------------------------------------------------------------
+const EFFECT_PEAK = 0.26, effectBuffers = {};
+// Les murs renvoient le son, de plus en plus sourd (`echo` dans `styles.rs`).
+function echoSound(dry, [wet, size], rate) {
+  const tail = Math.floor(0.45 * size * rate), out = new Float32Array(dry.length + tail);
+  out.set(dry);
+  const source = out.slice();
+  for (const ms of [29.7, 37.1, 41.1, 53.3]) {
+    const line = new Float32Array(Math.floor((ms * size / 1000) * rate));
+    for (let i = 0, at = 0, dull = 0; i < out.length; i++) {
+      const back = line[at];
+      dull += 0.35 * (back - dull);
+      line[at] = source[i] + dull * 0.72;
+      at = (at + 1) % line.length;
+      out[i] += back * wet * Math.min(1, (out.length - i) / tail);
+    }
+  }
+  return out;
+}
+function renderEffect(kind, name, rate) {
+  const { sons, salle } = GAME_STYLES[kind], { force, couches } = sons[name], out = echoSound(renderSound(couches, rate), salle, rate);
+  let peak = 1e-6;
+  for (const v of out) peak = Math.max(peak, Math.abs(v));
+  const gain = EFFECT_PEAK * force / peak;
+  return out.map((v) => v * gain);
+}
+const effectsHeard = () => !!audio && S.settings.sounds && S.settings.gameSounds !== false && !hushed();
+// Des bruitages l'un après l'autre, chacun un peu avant la fin du précédent.
+function playEffects(kind, names) {
+  if (!effectsHeard()) return;
+  let at = audio.currentTime;
+  for (const name of names) {
+    const { couches } = GAME_STYLES[kind].sons[name], key = `${kind} ${name}`;
+    if (!effectBuffers[key]) {
+      const data = renderEffect(kind, name, audio.sampleRate);
+      effectBuffers[key] = audio.createBuffer(1, data.length, audio.sampleRate);
+      effectBuffers[key].copyToChannel(data, 0);
+    }
+    const src = audio.createBufferSource();
+    src.buffer = effectBuffers[key]; src.connect(exit); src.start(at);
+    at += Math.min(0.6 * Math.max(...couches.map((l) => l[3] + l[4])), 420) / 1000;
+  }
+}
+// Un bruitage du jeu, si on a la partie sous les yeux.
+const gameEffect = (...names) => { if (G.table && G.shown) playEffects(kindOf(G.table), names); };
+// Le bruitage du jeu remplace-t-il cette notification ? Une voix qui l'annonce passe
+// devant lui, et une notification coupée le reste.
+const effectFor = (notice) => !!G.table && G.shown && effectsHeard() && noticeWay(notice) === 'sound';
+function gameNews(notice, effect) { if (effectFor(notice)) gameEffect(effect); else beep(notice); }
+
+// --- Ce qui vient de se passer à la table ------------------------------------------------------------
+// Les dernières secondes s'entendent.
+const LAST_SECONDS = 5;
+// Ce qu'on entend en passant d'une vue à l'autre, dans l'ordre.
+function heardBetween(before, then, now, felt) {
+  const was = stageOf(before), is = stageOf(now), { me } = now, out = [], brought = (f) => (f ? f.brought : 0);
+  if (was === 'Waiting' && is !== 'Waiting') out.push('debut');
+  if (is === 'Waiting') {
+    if (was !== 'Waiting') return out;
+    const more = now.seats.length - before.seats.length, paid = (t) => t.seats.filter((s) => s.paid).length;
+    if (more) out.push(more > 0 ? 'rejoint' : 'quitte');
+    if (kindOf(now) === 'Poker' && (paid(now) > paid(before) || brought(felt) > brought(then))) out.push('jetons');
+  } else if (is === 'Over') {
+    if (was !== 'Over') out.push(me !== null && now.stage.Over[0] === me ? 'victoire' : 'fin');
+  } else if (is === 'Draw') drawCues(was === 'Draw' ? before.stage.Draw : null, now.stage.Draw, me, out);
+  else if (is === 'Poker' && was === 'Poker') {
+    const coming = (f) => (f ? f.coming.reduce((a, b) => a + b, 0) : 0);
+    if (brought(felt) > brought(then) || coming(felt) > coming(then)) out.push('jetons');
+    pokerCues(before.stage.Poker, now.stage.Poker, me, out);
+  } else if (is === 'Poker') { out.push('distribue'); if (me !== null && now.stage.Poker.turn === me) out.push('a_toi'); }
+  return out;
+}
+function drawCues(before, now, me, out) {
+  if (!before || before.round !== now.round || before.artist !== now.artist || before.phase !== now.phase) {
+    out.push(now.phase === 'Choosing' ? (me === now.artist ? 'a_toi' : 'choisit') : now.phase === 'Drawing' ? 'crayon' : now.gains.length ? 'reponse' : 'personne');
+    return;
+  }
+  // Une lettre s'est dévoilée. Quand je trouve, c'est tout le mot.
+  const blanks = (d) => d.word.split('_').length;
+  if (now.phase === 'Drawing' && !now.found.includes(me) && blanks(now) < blanks(before)) out.push('indice');
+}
+function pokerCues(before, now, me, out) {
+  const mine = (v) => me !== null && v.turn === me;
+  if (now.number !== before.number) {
+    if (now.blinds[0] > before.blinds[0]) out.push('blindes');
+    out.push('distribue');
+    if (mine(now)) out.push('a_toi');
+    return;
+  }
+  // Ce que vient de faire celui dont c'était le tour.
+  if (before.turn !== null && (now.turn !== before.turn || now.over)) {
+    const was = before.hands[before.turn], is = now.hands[before.turn];
+    if (was && is) {
+      if (is.status === 'Folded' && was.status !== 'Folded') out.push('couche');
+      else if (is.status === 'AllIn' && was.status === 'Playing') out.push('tapis');
+      else if (is.last && is.last !== 'Fold') out.push(is.last.Raise !== undefined ? 'relance' : is.last === 'Call' ? 'suit' : 'parole');
+    }
+  }
+  const more = now.board.length - before.board.length, open = (h) => h.cards.length > 0 && h.cards[0] !== 255;
+  if (more > 0) out.push(more >= 3 ? 'flop' : 'carte');
+  if (now.hands.some((h, i) => i !== me && before.hands[i] && open(h) && !open(before.hands[i]))) out.push('montre');
+  if (now.over && !before.over) out.push(me !== null && now.hands[me] && now.hands[me].won > 0 ? 'gagne' : 'ramasse');
+  const gone = (v) => me !== null && !!v.hands[me] && v.hands[me].status === 'Out';
+  if (gone(now) && !gone(before)) out.push('elimine');
+  if (mine(now) && !mine(before)) out.push('a_toi');
+}
+// Le temps presse-t-il pour moi : qui dessine ou devine, qui doit jouer.
+function hurries(t) {
+  const stage = stageOf(t);
+  return stage === 'Draw' ? t.stage.Draw.phase === 'Drawing' : stage === 'Poker' && t.me !== null && t.stage.Poker.turn === t.me;
+}

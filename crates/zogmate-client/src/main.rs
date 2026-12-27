@@ -22,6 +22,8 @@ mod chat;
 mod clips;
 #[path = "gui/copy.rs"]
 mod copy;
+#[path = "gui/cues.rs"]
+mod cues;
 #[path = "gui/decor.rs"]
 mod decor;
 #[path = "gui/emoji.rs"]
@@ -817,6 +819,7 @@ impl App {
             settings.quiet_full,
             settings.presence_kept,
         );
+        controls.set_effects(settings.game_sounds);
         controls.set_sfx_device(settings.output_device.clone());
         controls.set_voice_volume(settings.voice_volume);
         calibrate::apply_treatment(&controls, &settings);
