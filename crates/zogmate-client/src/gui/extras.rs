@@ -284,11 +284,13 @@ impl App {
             };
             v.info(text);
         }
-        self.extras.poke = Some(PokeBanner {
-            from,
-            message,
-            at: Instant::now(),
-        });
+        if self.settings.alert(Sound::Poke) {
+            self.extras.poke = Some(PokeBanner {
+                from,
+                message,
+                at: Instant::now(),
+            });
+        }
         ctx.request_repaint();
     }
 

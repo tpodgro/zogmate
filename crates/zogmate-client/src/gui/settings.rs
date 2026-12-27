@@ -177,6 +177,9 @@ pub struct Settings {
     /// Voix, son ou rien, pour chaque notification (`Sound::key`). Celles qui
     /// n'y sont pas suivent les réglages d'avant : voir [`Settings::notice`].
     pub notices: BTreeMap<String, Notice>,
+    /// Alertes à l'écran, et celles que j'ai réglées (`Sound::key`).
+    pub alerts: bool,
+    pub alert_choices: BTreeMap<String, bool>,
     pub sound_presence: bool,
     /// Entendre aussi qui se connecte au serveur ou le quitte, dans les autres
     /// canaux.
@@ -362,6 +365,8 @@ impl Default for Settings {
             sounds: true,
             sound_volume: 0.8,
             notices: BTreeMap::new(),
+            alerts: true,
+            alert_choices: BTreeMap::new(),
             sound_presence: true,
             sound_server: true,
             presence_kept: true,

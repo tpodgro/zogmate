@@ -10,6 +10,7 @@
 //! bout en bout (TLS 1.3, identités vérifiées des deux côtés).
 
 use super::App;
+use super::alerts::Alert;
 use super::i18n::tr;
 use super::icons;
 use super::theme::{self, bold, pal};
@@ -358,7 +359,8 @@ impl App {
                 let name = inc.name.clone();
                 self.calls.incoming = None;
                 self.controls.play(Sound::Missed);
-                self.toast(tf!("Appel manqué de {}.", name), false);
+                let text = tf!("Appel manqué de {}.", name);
+                self.alert(Alert::new(Sound::Missed, 0u64, text));
             }
             ctx.request_repaint_after(Duration::from_millis(300));
         }
@@ -473,7 +475,8 @@ impl App {
             return;
         }
         self.controls.play(Sound::Request);
-        self.toast(tf!("{} veut t'ajouter en ami.", name), false);
+        let text = tf!("{} veut t'ajouter en ami.", name);
+        self.alert(Alert::new(Sound::Request, 0u64, text));
         self.calls.asks.push(FriendAsk {
             identity,
             name,

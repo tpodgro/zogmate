@@ -3,7 +3,7 @@ use super::form::{self, Btn, Page, Section};
 use super::i18n::{self, tr};
 use super::settings::Voicing;
 use super::theme::{self, pal};
-use super::{App, calibrate, icons, profile, sparks, update_ui};
+use super::{App, alerts, calibrate, icons, profile, sparks, update_ui};
 use eframe::egui::{self, Color32, RichText};
 use std::sync::atomic::Ordering;
 use zogmate_client::announcer::Announcer;
@@ -99,8 +99,8 @@ fn sections() -> Vec<Section<'static>> {
                 page(
                     NOTICES,
                     icons::VOLUME,
-                    tr("Sons"),
-                    tr("Ce qui se signale par un son"),
+                    tr("Sons et alertes"),
+                    tr("Ce qui s'entend et ce qui s'affiche"),
                 ),
                 page(
                     KEYS,
@@ -506,6 +506,31 @@ impl App {
                 }
             });
         });
+        form::group(ui, "", |ui| {
+            let label = tr("Alertes à l'écran");
+            let hint = tr("Une bulle en bas à droite. Un clic mène à ce qu'elle annonce");
+            changed.any |= form::toggle(ui, &mut s.alerts, label, hint);
+        });
+        if s.alerts {
+            form::fold(ui, "alertes", tr("Choisir les alertes"), |ui| {
+                for (title, sounds) in notices() {
+                    let shown = |s: &(Sound, _)| alerts::by_default(s.0).is_some();
+                    let sounds: Vec<_> = sounds.into_iter().filter(shown).collect();
+                    if sounds.is_empty() {
+                        continue;
+                    }
+                    form::group(ui, title, |ui| {
+                        for (sound, label) in sounds {
+                            let mut on = s.alert_choice(sound);
+                            if form::toggle(ui, &mut on, label, "") {
+                                s.alert_choices.insert(sound.key().into(), on);
+                                changed.any = true;
+                            }
+                        }
+                    });
+                }
+            });
+        }
         if s.sounds {
             self.voices_list(ui, changed);
         }

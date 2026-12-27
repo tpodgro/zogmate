@@ -6,6 +6,8 @@
 mod i18n;
 #[path = "gui/account_ui.rs"]
 mod account_ui;
+#[path = "gui/alerts.rs"]
+mod alerts;
 #[path = "gui/blaze.rs"]
 mod blaze;
 #[path = "gui/calibrate.rs"]
@@ -137,6 +139,7 @@ mod welcome;
 #[path = "gui/whole.rs"]
 mod whole;
 
+use alerts::{Alert, Go};
 use eframe::egui::{self, Color32, RichText};
 use form::Btn;
 use i18n::{te, tr};
@@ -608,8 +611,10 @@ enum Page {
 
 struct Toast {
     text: String,
-    /// Message à montrer quand on clique dessus.
-    go: Option<u64>,
+    /// Où elle mène quand on clique dessus.
+    go: Option<alerts::Go>,
+    /// L'évènement qu'elle annonce.
+    alert: Option<alerts::Key>,
     /// Annonce du volume : la suivante la remplace.
     volume: bool,
     error: bool,
@@ -941,6 +946,7 @@ impl App {
         self.toasts.push(Toast {
             text,
             go: None,
+            alert: None,
             volume: false,
             error,
             gains: Vec::new(),
@@ -1077,6 +1083,8 @@ impl App {
     }
 
     fn disconnect(&mut self) {
+        // Ce qu'elles montraient était sur ce serveur.
+        self.toasts.retain(|t| t.go.is_none());
         self.stage.interrupted = None;
         self.stage.missed.clear();
         self.keys.attach(None);
@@ -1451,6 +1459,8 @@ impl App {
             }
             let present: Vec<ClientInfo> = view.clients.values().cloned().collect();
             let before = self.view.replace(view);
+            // Chacun a un nouvel identifiant : les anciennes bulles ne mènent plus nulle part.
+            self.toasts.retain(|t| t.go.is_none());
             self.set_server_icon(icon);
             self.page = Page::Server;
             for c in &present {
@@ -1532,8 +1542,11 @@ impl App {
         let Some(v) = &mut self.view else { return };
         let mut toast: Option<(String, bool)> = None;
         let mut new_files: Vec<FileInfo> = Vec::new();
-        // On m'a tagué : ce qu'il faut afficher si le message est ailleurs.
-        let mut mention: Option<Option<(String, u64)>> = None;
+        // Ce qui arrive, à annoncer à l'écran ; ce qui n'est plus vrai.
+        let mut alerts: Vec<Alert> = Vec::new();
+        let mut stale: Option<alerts::Key> = None;
+        // On m'a tagué : la fenêtre se signale si on est ailleurs.
+        let mut mention = false;
         let mut seen: Option<ClientInfo> = None;
         let mut new_friend: Option<ClientInfo> = None;
         let mut answer: Option<ClientId> = None;
@@ -1590,8 +1603,18 @@ impl App {
                 let before = v.muzzled.contains(&v.me);
                 v.muzzled = list.into_iter().collect();
                 match (before, v.muzzled.contains(&v.me)) {
-                    (false, true) => controls.play(Sound::MicBlocked),
-                    (true, false) => controls.play(Sound::MicFreed),
+                    (false, true) => {
+                        controls.play(Sound::MicBlocked);
+                        let text = tr("Un modérateur a bloqué ton micro.");
+                        alerts.push(Alert::new(Sound::MicBlocked, 0u64, text.into()));
+                        stale = Some((Sound::MicFreed, 0));
+                    }
+                    (true, false) => {
+                        controls.play(Sound::MicFreed);
+                        let text = tr("Un modérateur a débloqué ton micro.");
+                        alerts.push(Alert::new(Sound::MicFreed, 0u64, text.into()));
+                        stale = Some((Sound::MicBlocked, 0));
+                    }
                     _ => {}
                 }
             }
@@ -1633,18 +1656,20 @@ impl App {
                 let first = v.twitch.is_none();
                 v.twitch.get_or_insert_default();
                 let before = std::mem::replace(&mut v.twitch_live, list);
-                let started: Vec<String> = v
+                let started: Vec<(ClientId, String)> = v
                     .clients
                     .values()
                     .filter(|c| {
                         c.channel == v.my_channel() && c.id != v.me && v.on_twitch(&c.identity)
                     })
                     .filter(|c| !before.iter().any(|b| v.twitch_of(&c.identity) == Some(b)))
-                    .map(|c| c.nickname.clone())
+                    .map(|c| (c.id, c.nickname.clone()))
                     .collect();
                 if !first && !started.is_empty() {
                     controls.play(Sound::Live);
-                    for name in started {
+                    for (id, name) in started {
+                        let text = tf!("{} est en direct sur Twitch", name);
+                        alerts.push(Alert::new(Sound::Live, id, text).to(Go::Twitch(id)));
                         v.info(tf!("{} est en direct sur Twitch : clique sur « TWITCH » à côté de son nom pour regarder", name));
                     }
                 }
@@ -1716,8 +1741,17 @@ impl App {
                     controls.play(arrival_sound(friend && apart(Sound::Friend), here));
                 }
                 if friend {
-                    toast = Some((tf!("{} vient de se connecter.", c.nickname), false));
                     seen = Some(c.clone());
+                }
+                if friend && self.settings.alert(Sound::Friend) {
+                    let text = tf!("{} vient de se connecter.", c.nickname);
+                    alerts.push(Alert::new(Sound::Friend, c.id, text));
+                } else if here {
+                    let text = tf!("{} a rejoint le canal", c.nickname);
+                    alerts.push(Alert::new(Sound::Join, c.id, text));
+                } else if !call {
+                    let text = tf!("{} a rejoint le serveur", c.nickname);
+                    alerts.push(Alert::new(Sound::Online, c.id, text));
                 }
                 // Il revient : sa conversation privée reprend sous son nouvel identifiant.
                 let old = v
@@ -1754,6 +1788,17 @@ impl App {
                     if here || !call {
                         let friend = friend && apart(Sound::FriendGone);
                         controls.play(departure_sound(friend, here));
+                    }
+                    stale = Some((Sound::ShareStart, id.into()));
+                    if friend && self.settings.alert(Sound::FriendGone) {
+                        let text = tf!("{} s'est déconnecté", c.nickname);
+                        alerts.push(Alert::new(Sound::FriendGone, id, text));
+                    } else if here {
+                        let text = tf!("{} a quitté le canal", c.nickname);
+                        alerts.push(Alert::new(Sound::Leave, id, text));
+                    } else if !call {
+                        let text = tf!("{} a quitté le serveur", c.nickname);
+                        alerts.push(Alert::new(Sound::Offline, id, text));
                     }
                     if here {
                         v.info(tf!("{} est parti ({})", c.nickname, i18n::td(&reason)));
@@ -1799,10 +1844,14 @@ impl App {
                         controls.play(Sound::Moved);
                     } else if channel == mine {
                         controls.play(Sound::Join);
-                        v.info(tf!("{} a rejoint le canal", name));
+                        let text = tf!("{} a rejoint le canal", name);
+                        alerts.push(Alert::new(Sound::Join, id, text.clone()));
+                        v.info(text);
                     } else if old == mine {
                         controls.play(Sound::Leave);
-                        v.info(tf!("{} a quitté le canal", name));
+                        let text = tf!("{} a quitté le canal", name);
+                        alerts.push(Alert::new(Sound::Leave, id, text.clone()));
+                        v.info(text);
                     }
                 }
             }
@@ -1837,11 +1886,16 @@ impl App {
                 if !c.sharing {
                     if was_sharing && c.channel == v.my_channel() && c.id != v.me {
                         controls.play(Sound::ShareStop);
+                        let text = tf!("{} ne partage plus son écran", c.nickname);
+                        alerts.push(Alert::new(Sound::ShareStop, c.id, text));
                     }
+                    stale = Some((Sound::ShareStart, c.id.into()));
                     v.watching.remove(&c.id);
                     v.viewers.remove(&c.id);
                 } else if c.channel == v.my_channel() && c.id != v.me && !was_sharing {
                     controls.play(Sound::ShareStart);
+                    let text = tf!("{} partage son écran", c.nickname);
+                    alerts.push(Alert::new(Sound::ShareStart, c.id, text).to(Go::Screen(c.id)));
                     v.info(tf!("{} partage son écran : clique sur « ÉCRAN » à côté de son nom pour regarder", c.nickname));
                     if v.voiced.as_ref().is_some_and(|s| s.contains(&c.id)) {
                         v.info(tf!("Le partage de {} fait aussi entendre les voix de ce canal à ceux qui le regardent d'ailleurs", c.nickname));
@@ -1923,17 +1977,21 @@ impl App {
                         ChatTarget::Server => (ChatTab::Server, Some(tr("Global").to_string())),
                         ChatTarget::Client(_) => (ChatTab::Dm(m.from), None),
                     };
-                    // En privé, l'onglet et son compteur suffisent.
-                    let text = place.filter(|_| v.tab != tab).map(|place| {
+                    // En privé, c'est l'alerte du message privé.
+                    if let Some(place) = place.filter(|_| v.tab != tab || !self.chat.on_screen) {
                         let text = tf!("{} t'a tagué dans {}", m.from_name, place);
-                        (text, m.id)
-                    });
-                    mention = Some(text);
+                        let go = Go::Talk(tab, m.id);
+                        alerts.push(Alert::new(Sound::Mention, m.id, text).to(go));
+                    }
+                    mention = true;
                     // « Ne pas déranger » : pas de son venu d'ailleurs.
                     let mine = v.my_channel();
                     if tab == ChatTab::Channel(mine) || !v.quiet(mine) {
                         controls.play(Sound::Mention);
                     }
+                }
+                if !mine {
+                    alerts.extend(message_alert(v, &m, tagged, self.chat.on_screen));
                 }
                 match m.target.clone() {
                     ChatTarget::Channel(channel) => {
@@ -2053,7 +2111,9 @@ impl App {
                 if !v.quiet(v.my_channel()) {
                     controls.play(Sound::Mention);
                 }
-                mention = Some(Some((text, id)));
+                let go = Go::Talk(ChatTab::Channel(channel), id);
+                alerts.push(Alert::new(Sound::Mention, id, text).to(go));
+                mention = true;
             }
             ServerMsg::Poke {
                 from,
@@ -2077,14 +2137,12 @@ impl App {
                     } else if !v.friend_requests.contains(&from) {
                         v.friend_requests.push(from);
                         controls.play(Sound::Request);
-                        toast = Some((
-                            tf!(
-                                "{}#{} veut t'ajouter en ami : réponds dans la liste d'amis (accueil).",
-                                c.nickname,
-                                zogmate_proto::tag_of(&c.identity)
-                            ),
-                            false,
-                        ));
+                        let text = tf!(
+                            "{}#{} veut t'ajouter en ami : réponds dans la liste d'amis (accueil).",
+                            c.nickname,
+                            zogmate_proto::tag_of(&c.identity)
+                        );
+                        alerts.push(Alert::new(Sound::Request, from, text));
                     }
                 }
             }
@@ -2105,7 +2163,8 @@ impl App {
                 {
                     if accept {
                         controls.play(Sound::Accepted);
-                        toast = Some((tf!("{} a accepté ta demande d'ami.", c.nickname), false));
+                        let text = tf!("{} a accepté ta demande d'ami.", c.nickname);
+                        alerts.push(Alert::new(Sound::Accepted, from, text));
                         new_friend = Some(c.clone());
                     } else {
                         toast = Some((tf!("{} a refusé ta demande d'ami.", c.nickname), false));
@@ -2160,19 +2219,17 @@ impl App {
         if let Some((t, e)) = toast {
             self.toast(t, e);
         }
-        if let Some(elsewhere) = mention {
-            if !focused {
-                self.ctx
-                    .send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
-                        egui::UserAttentionType::Informational,
-                    ));
-            }
-            if let Some((text, id)) = elsewhere {
-                self.toast(text, false);
-                if let Some(t) = self.toasts.last_mut() {
-                    t.go = Some(id);
-                }
-            }
+        if mention && !focused {
+            self.ctx
+                .send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                    egui::UserAttentionType::Informational,
+                ));
+        }
+        if let Some(key) = stale {
+            self.drop_alerts(|k| k == key);
+        }
+        for a in alerts {
+            self.alert(a);
         }
         // Gardée aussi longtemps que son message : le serveur, lui, l'effacera.
         for f in &new_files {
@@ -2548,6 +2605,7 @@ impl eframe::App for App {
         }
         // Redevient vrai si la fin de la discussion s'affiche à cette image.
         self.chat.looking = false;
+        self.chat.on_screen = false;
         self.resume_tick(ctx);
         self.share_again_tick();
         self.remote_tick();
@@ -4989,12 +5047,14 @@ impl App {
     }
 
     fn ui_toasts(&mut self, ctx: &egui::Context) {
-        // Fenêtre réduite, des Sparks gagnés attendent qu'on revienne. Sur un
-        // deuxième écran, on les voit : la bulle part toute seule.
+        // Fenêtre réduite, les alertes et les Sparks gagnés attendent qu'on
+        // revienne. Sur un deuxième écran, on les voit : la bulle part toute seule.
         if ctx.input(|i| i.viewport().minimized == Some(true)) {
-            let gains = self.toasts.iter_mut().filter(|t| !t.gains.is_empty());
-            gains.for_each(|t| t.at = Instant::now());
+            let waits = |t: &&mut Toast| !t.gains.is_empty() || t.alert.is_some();
+            let held = self.toasts.iter_mut().filter(waits);
+            held.for_each(|t| t.at = Instant::now());
         }
+        self.drop_read_alerts();
         self.toasts.retain(|t| t.at.elapsed() < t.life());
         if self.toasts.is_empty() {
             return;
@@ -5039,8 +5099,8 @@ impl App {
                         continue;
                     }
                     let p = pal();
-                    let (icon, tint) = if t.go.is_some() {
-                        (icons::FORUM, p.accent)
+                    let (icon, tint) = if let Some((sound, _)) = t.alert {
+                        (alerts::icon(sound), p.accent)
                     } else if t.error {
                         (icons::INFO, p.red)
                     } else {
@@ -5077,8 +5137,7 @@ impl App {
             self.toasts.remove(n);
         }
         if let Some(id) = go {
-            self.toasts.retain(|t| t.go != Some(id));
-            self.go_to(id);
+            self.follow_alert(id);
         }
         ctx.request_repaint_after(Duration::from_millis(500));
     }
@@ -5432,6 +5491,32 @@ fn file_name(p: &std::path::Path) -> String {
     p.file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default()
+}
+
+/// L'alerte d'un message reçu, s'il n'est pas déjà sous mes yeux. Pendant que je
+/// partage mon écran, elle ne montre pas ce qu'on m'écrit en privé.
+fn message_alert(v: &ServerView, m: &ChatMessage, tagged: bool, shown: bool) -> Option<Alert> {
+    let (tab, sound, who) = match m.target {
+        ChatTarget::Channel(c) => (ChatTab::Channel(c), Sound::Message, u64::from(c)),
+        ChatTarget::Server => (ChatTab::Server, Sound::Message, u64::MAX),
+        ChatTarget::Client(_) => (ChatTab::Dm(m.from), Sound::Private, m.from.into()),
+    };
+    let private = sound == Sound::Private;
+    // Taguer a son alerte à part.
+    if shown && v.tab == tab || tagged && !private {
+        return None;
+    }
+    let place = match m.target {
+        ChatTarget::Channel(c) => tf!("« {} »", v.channel_name(c)),
+        _ => tr("Global").to_string(),
+    };
+    let said: String = chat::excerpt(v, m).chars().take(120).collect();
+    let text = match (private, v.sharing) {
+        (true, true) => tf!("{} t'a écrit en privé", m.from_name),
+        (true, false) => tf!("{} t'a écrit en privé : {}", m.from_name, said),
+        (false, _) => tf!("{} dans {} : {}", m.from_name, place, said),
+    };
+    Some(Alert::new(sound, who, text).to(Go::Talk(tab, m.id)))
 }
 
 /// Ce qu'on entend quand quelqu'un se connecte au serveur. `friend` : un ami, et

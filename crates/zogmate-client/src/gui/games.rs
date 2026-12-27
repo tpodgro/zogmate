@@ -1,6 +1,7 @@
 //! Les jeux d'un canal : proposer une partie, l'attendre à plusieurs, y jouer,
 //! et voir qui a gagné. Chaque jeu a sa table : `sketch` et `poker`.
 
+use super::alerts::{Alert, Go};
 use super::flame::{Form, Mood};
 use super::form::{self, Btn};
 use super::i18n::tr;
@@ -195,6 +196,11 @@ pub fn act_name(act: Move) -> String {
     }
 }
 
+fn about_game(sound: Sound) -> bool {
+    use Sound::*;
+    matches!(sound, GameNew | GameTurn | GameDraw | GameFound | GameOver)
+}
+
 pub fn name(kind: Kind) -> &'static str {
     match kind {
         Kind::Draw => tr("Gribouille"),
@@ -336,7 +342,12 @@ impl App {
                     }
                     Said::Found { seat } => {
                         self.controls.play(Sound::GameFound);
-                        Line::Found(who(seat).map_or(String::new(), |s| s.name))
+                        let name = who(seat).map_or(String::new(), |s| s.name);
+                        if !self.game_on_screen() {
+                            let text = tf!("{} a trouvé le mot", name);
+                            self.alert(Alert::new(Sound::GameFound, 0u64, text).to(Go::Game));
+                        }
+                        Line::Found(name)
                     }
                     Said::Near { text } => Line::Near(text),
                 };
@@ -353,9 +364,12 @@ impl App {
         let Some(table) = table else {
             play.shown = false;
             play.words = None;
+            self.drop_alerts(|(sound, _)| about_game(sound));
             return;
         };
         let seated = table.me.is_some();
+        let kind = table.setup.kind();
+        let mut news: Option<(Sound, String)> = None;
         let new = before.as_ref().is_none_or(|b| b.id != table.id);
         if new {
             play.said.clear();
@@ -366,6 +380,15 @@ impl App {
             play.shown = seated;
             if !seated {
                 self.controls.play(Sound::GameNew);
+                let text = match table.stage {
+                    Stage::Waiting => {
+                        let host = table.seats.iter().find(|s| s.identity == table.host);
+                        let host = host.map_or("", |s| s.name.as_str());
+                        tf!("{} propose une partie : {}", host, name(kind))
+                    }
+                    _ => tf!("Partie en cours : {}", name(kind)),
+                };
+                news = Some((Sound::GameNew, text));
             }
         }
         let was_me = before.as_ref().is_some_and(|b| b.me.is_some());
@@ -385,6 +408,8 @@ impl App {
                             play.sheet.clear();
                             if table.me == Some(now.artist) {
                                 self.controls.play(Sound::GameDraw);
+                                let text = tf!("{} : à toi de dessiner", name(kind));
+                                news = Some((Sound::GameDraw, text));
                             }
                         }
                         DrawPhase::Reveal => play.note(Line::Word(now.word.clone())),
@@ -399,14 +424,39 @@ impl App {
                 };
                 if now.turn.is_some() && now.turn == table.me && turn != now.turn {
                     self.controls.play(Sound::GameTurn);
+                    let text = tf!("{} : à toi de jouer", name(kind));
+                    news = Some((Sound::GameTurn, text));
                 }
             }
             (Stage::Over(_), Some(Stage::Draw(_) | Stage::Poker(_))) => {
                 self.controls.play(Sound::GameOver);
+                let text = tf!("Partie terminée : {}", name(kind));
+                news = Some((Sound::GameOver, text));
             }
             _ => {}
         }
+        // Mon tour est passé, ou la partie a commencé : on ne l'annonce plus.
+        let (turn, draw) = match &table.stage {
+            Stage::Poker(p) => (p.turn.is_some() && p.turn == table.me, false),
+            Stage::Draw(d) => (
+                false,
+                d.phase == DrawPhase::Choosing && table.me == Some(d.artist),
+            ),
+            _ => (false, false),
+        };
+        let waiting = table.stage == Stage::Waiting && !seated;
         self.play.table = Some(table);
+        self.drop_alerts(|(sound, _)| match sound {
+            Sound::GameNew => !waiting,
+            Sound::GameTurn => !turn,
+            Sound::GameDraw => !draw,
+            _ => false,
+        });
+        if let Some((sound, text)) = news
+            && !self.game_on_screen()
+        {
+            self.alert(Alert::new(sound, 0u64, text).to(Go::Game));
+        }
     }
 
     /// La partie du canal, annoncée au-dessus du reste quand on ne la voit pas.

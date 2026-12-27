@@ -651,7 +651,7 @@ const PREF_SECTIONS = () => [
   ]],
   [tr('Application'), [
     ['look', 'palette', tr('Apparence'), tr('Les couleurs et la langue')],
-    ['sounds', 'volume', tr('Sons'), tr('Ce qui se signale par un son')],
+    ['sounds', 'volume', tr('Sons et alertes'), tr("Ce qui s'entend et ce qui s'affiche")],
     ['pokes', 'poke', tr('Pokes'), tr('Qui peut te déranger, et comment')],
     ...(phone() ? [] : [['keys', 'key', tr('Raccourcis'), tr('Quand cette page est au premier plan')]]),
     ['report', 'info', tr('Signaler un problème'), tr('Un rapport à relire, puis à transmettre toi-même')],
@@ -684,7 +684,7 @@ const NOTICES = [
   [tr('Mon micro et mon son'), [['mute', tr('Micro coupé')], ['unmute', tr('Micro ouvert')], ['deafen', tr('Son coupé')], ['undeafen', tr('Son remis')], ['micblocked', tr('Un modérateur bloque mon micro')], ['micfreed', tr('Un modérateur débloque mon micro')]]],
   [tr('Ma connexion'), [['connect', tr('Connexion')], ['disconnect', tr('Déconnexion')], ['moved', tr('Changement de canal')], ['lost', tr('Connexion perdue')], ['back', tr('Connexion rétablie')], ['kicked', tr('Expulsion')], ['error', tr('Erreur')]]],
 ];
-let voicesOpen = false; // la liste des voix, d'un affichage à l'autre
+let voicesOpen = false, alertsOpen = false; // les listes dépliées, d'un affichage à l'autre
 const setNotices = (ways) => setPref('notices', { ...S.settings.notices, ...ways });
 async function hearNotice(kind) { await startAudio(); if (noticeWay(kind) === 'voice') await loadVoice(); beep(kind, true); }
 // Mon apparence : s'applique aussitôt, et part une fois le choix posé.
@@ -976,6 +976,19 @@ const PREF_PAGES = {
     const kinds = NOTICES.flatMap(([, list]) => list.map(([kind]) => kind)), on = kinds.filter((kind) => noticeWay(kind) !== 'off');
     const common = on.length && on.every((kind) => noticeWay(kind) === noticeWay(on[0])) ? noticeWay(on[0]) : '';
     if (s.sounds) deskPick(g, tr('Tout annoncer par'), tr('Celles que tu as coupées le restent'), [['voice', tr('Voix')], ['sound', tr('Son')]], common, (way) => { setNotices(Object.fromEntries(kinds.map((kind) => [kind, on.includes(kind) ? way : 'off']))); drawDesk(true); });
+    deskToggle(deskGroup(box), tr("Alertes à l'écran"), tr("Une bulle dans un coin de la page. Un clic mène à ce qu'elle annonce"), s.alerts !== false, (on) => setPref('alerts', on), { redraw: true });
+    if (s.alerts !== false) {
+      const fold = el('details', 'voices');
+      fold.append(el('summary', '', tr('Choisir les alertes')));
+      fold.open = alertsOpen; fold.ontoggle = () => { alertsOpen = fold.open; };
+      box.append(fold);
+      for (const [title, all] of NOTICES) {
+        const list = all.filter(([kind]) => ALERTS[kind]);
+        if (!list.length) continue;
+        const w = deskGroup(fold, title);
+        for (const [kind, name] of list) deskToggle(w, name, '', alertChoice(kind), (on) => setPref('alertChoices', { ...s.alertChoices, [kind]: on }));
+      }
+    }
     if (s.sounds) {
       // On les écoute toutes, on choisit parmi les siennes. Toujours là, repliée : les
       // réglages dessous ne bougent pas quand on choisit « Voix ».

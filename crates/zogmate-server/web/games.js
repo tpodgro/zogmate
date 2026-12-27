@@ -132,28 +132,38 @@ function onInked({ fresh, strokes }) {
 function noteGuess(line) { G.said.push(line); if (G.said.length > 200) G.said.shift(); renderGuesses(); }
 function onSaid(v) {
   if (!G.table) return;
-  if (v.Found) { beep('gamefound'); noteGuess({ found: seatName(v.Found.seat) }); }
+  if (v.Found) { beep('gamefound'); alertGame('gamefound', tr`${seatName(v.Found.seat)} a trouvé le mot`); noteGuess({ found: seatName(v.Found.seat) }); }
   else if (v.Near) noteGuess({ near: v.Near.text });
   else if (v.Guess) { const seat = G.table.seats[v.Guess.seat]; if (seat) noteGuess({ name: seat.name, identity: seat.identity, text: v.Guess.text, secret: v.Guess.secret }); }
 }
+// Inutile quand la partie est sous les yeux.
+function alertGame(kind, text) { if (!G.shown) alertOf(kind, '', text, { go: openGames }); }
+const hostName = (t) => (t.seats.find((s) => s.identity === t.host) || { name: '' }).name;
 function onTable(table) {
   const before = G.table;
   G.table = table; G.at = performance.now();
-  if (!table) { G.shown = false; G.words = null; G.nodes = null; renderGame(); return; }
+  if (!table) { dropAlerts((d) => d.alert.startsWith('game')); G.shown = false; G.words = null; G.nodes = null; renderGame(); return; }
   const seated = table.me !== null, now = stageOf(table), then = before ? stageOf(before) : '';
+  const game = GAME_NAMES[kindOf(table)];
+  let news = null;
   if (!before || before.id !== table.id) { G.said = []; sheet.clear(); G.nodes = null; G.raise = { key: '', to: 0 }; }
-  if (!before) { G.shown = seated; if (!seated) beep('gamenew'); }
+  if (!before) { G.shown = seated; if (!seated) { beep('gamenew'); news = ['gamenew', now === 'Waiting' ? tr`${hostName(table)} propose une partie : ${game}` : tr`Partie en cours : ${game}`]; } }
   if (seated && (!before || before.me === null || (then === 'Waiting' && now !== 'Waiting'))) { G.shown = true; if (phone() && !atHome()) setNav(true); }
   if (now === 'Draw') {
     const d = table.stage.Draw, old = then === 'Draw' ? before.stage.Draw : null;
     if (!old || old.phase !== d.phase || old.artist !== d.artist || old.round !== d.round) {
-      if (d.phase === 'Choosing') { sheet.clear(); if (table.me === d.artist) beep('gamedraw'); }
+      if (d.phase === 'Choosing') { sheet.clear(); if (table.me === d.artist) { beep('gamedraw'); news = ['gamedraw', tr`${game} : à toi de dessiner`]; } }
       if (d.phase === 'Reveal') noteGuess({ word: d.word });
     }
   } else if (now === 'Poker') {
     const p = table.stage.Poker, old = then === 'Poker' ? before.stage.Poker.turn : null;
-    if (p.turn !== null && p.turn === table.me && old !== p.turn) beep('gameturn');
-  } else if (now === 'Over' && (then === 'Draw' || then === 'Poker')) beep('gameover');
+    if (p.turn !== null && p.turn === table.me && old !== p.turn) { beep('gameturn'); news = ['gameturn', tr`${game} : à toi de jouer`]; }
+  } else if (now === 'Over' && (then === 'Draw' || then === 'Poker')) { beep('gameover'); news = ['gameover', tr`Partie terminée : ${game}`]; }
+  // Mon tour est passé, ou la partie a commencé : on ne l'annonce plus.
+  const turn = now === 'Poker' && table.stage.Poker.turn !== null && table.stage.Poker.turn === table.me;
+  const draw = now === 'Draw' && table.stage.Draw.phase === 'Choosing' && table.stage.Draw.artist === table.me;
+  dropAlerts(({ alert }) => (alert === 'gamenew' && (seated || now !== 'Waiting')) || (alert === 'gameturn' && !turn) || (alert === 'gamedraw' && !draw));
+  if (news) alertGame(...news);
   renderGame();
 }
 // La connexion s'arrête, ou reprend sur un serveur qui dira où on en est.

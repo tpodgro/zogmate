@@ -362,7 +362,7 @@ function toast(text, opts = {}) {
   // Le même message deux fois de suite ne s'affiche qu'une fois.
   for (const old of [...$('toasts').children]) if (old.textContent === text) old.remove();
   const t = el('div', 'toast' + (opts.error ? ' error' : opts.go ? ' go' : ''));
-  if (opts.go) t.onclick = () => { t.remove(); goTo(opts.go); };
+  if (opts.go) t.onclick = () => { t.remove(); opts.go(); };
   t.append(icon(opts.icon || (opts.error ? 'info' : 'check'), 17), el('span', '', text));
   if (opts.detail) t.title = opts.detail; // le message technique, pour qui en a besoin
   $('toasts').append(t);
@@ -370,8 +370,35 @@ function toast(text, opts = {}) {
     const run = move(t, [{ opacity: 1 }, { opacity: 0, translate: '0 6px' }], NORMAL);
     if (run) run.onfinish = () => t.remove(); else t.remove();
   };
-  setTimeout(gone, opts.long ? 12000 : opts.error ? 8000 : 5000);
+  const leave = () => setTimeout(gone, opts.long ? 12000 : opts.error || opts.go ? 8000 : 5000);
+  // Une alerte attend qu'on revienne sur la page.
+  if (opts.wait && document.hidden) document.addEventListener('visibilitychange', leave, { once: true }); else leave();
+  return t;
 }
+// Alertes à l'écran : chaque évènement a sa bulle, qui mène à ce qu'elle annonce
+// (`alerts.rs` dans l'application). Faux : seulement si on l'a demandée.
+const ALERTS = {
+  join: ['person', true], leave: ['person', false], share: ['screen', true], shareend: ['screen', false], live: ['live', true],
+  friend: ['person', true], friendgone: ['person', false], online: ['person', false], offline: ['person', false], request: ['person', true], accepted: ['person', true],
+  message: ['forum', true], private: ['mail', true], mention: ['forum', true], poke: ['poke', true],
+  gamenew: ['gamepad', true], gameturn: ['gamepad', true], gamedraw: ['gamepad', true], gamefound: ['gamepad', false], gameover: ['gamepad', true],
+  micblocked: ['mic', true], micfreed: ['mic', true],
+}, MOST_ALERTS = 5;
+const alertChoice = (kind) => !!ALERTS[kind] && ((S.settings.alertChoices || {})[kind] ?? ALERTS[kind][1]);
+const alerting = (kind) => S.settings.alerts !== false && alertChoice(kind);
+const shownAlerts = () => [...$('toasts').children].filter((t) => t.dataset.alert);
+// `who` : une nouvelle alerte remplace celle du même évènement pour la même personne.
+function alertOf(kind, who, text, opts = {}) {
+  if (!alerting(kind)) return;
+  dropAlert(kind, who);
+  for (const old of shownAlerts().slice(0, 1 - MOST_ALERTS)) old.remove();
+  const t = toast(text, { icon: ALERTS[kind][0], wait: true, ...opts });
+  Object.assign(t.dataset, { alert: kind, who, tab: opts.tab || '', message: opts.message || '' });
+}
+function dropAlerts(stale) { for (const t of shownAlerts()) if (stale(t.dataset)) t.remove(); }
+const dropAlert = (kind, who) => dropAlerts((d) => d.alert === kind && d.who === String(who));
+// Une alerte qui mène à un message, tant qu'on ne l'a pas lu.
+const toMessage = (tab, id) => ({ tab, message: id, go: () => (id ? goTo(id) : selectTab(tab)) });
 
 let exit = null; // là où tout le son sort
 let audio = null; // AudioContext, créé au premier clic (exigence des navigateurs)
@@ -615,6 +642,7 @@ function leave(reason, sound = 'disconnect') {
   if (S.ws) { try { S.ws.close(); } catch { /* déjà fermé */ } }
   S.ws = null; S.canShare = false;
   stopShare(); stopMic(); missed = [];
+  dropAlerts(() => true);
   for (const id of [...peers.keys()]) dropPeer(id);
   closeViewer();
   closeMenu(); closeCard();
@@ -812,7 +840,7 @@ function onControl(m) {
       const first = !S.twitch, before = S.live;
       if (first) S.twitch = new Map();
       S.live = new Set(v);
-      if (!first) for (const c of S.clients.values()) if (c.id !== S.me && c.channel === myChannel() && onTwitch(c) && !before.has(twitchOf(c.identity))) { sys(here(), tr`${c.nickname} est en direct sur Twitch : clique sur « TWITCH » à côté de son nom pour regarder`); beep('live'); }
+      if (!first) for (const c of S.clients.values()) if (c.id !== S.me && c.channel === myChannel() && onTwitch(c) && !before.has(twitchOf(c.identity))) { sys(here(), tr`${c.nickname} est en direct sur Twitch : clique sur « TWITCH » à côté de son nom pour regarder`); beep('live'); alertOf('live', c.id, tr`${c.nickname} est en direct sur Twitch`, { go: () => { const u = S.clients.get(c.id); if (u) watchTwitch(u); } }); }
       twitchChanged(); break;
     }
     case 'CustomRoles': S.customRoles = v; renderAll(); break;
@@ -822,7 +850,11 @@ function onControl(m) {
     case 'Muzzled': {
       const before = S.muzzled.has(S.me);
       S.muzzled = new Set(v);
-      if (before !== S.muzzled.has(S.me)) beep(before ? 'micfreed' : 'micblocked');
+      if (before !== S.muzzled.has(S.me)) {
+        beep(before ? 'micfreed' : 'micblocked');
+        dropAlert(before ? 'micblocked' : 'micfreed', '');
+        alertOf(before ? 'micfreed' : 'micblocked', '', before ? tr('Un modérateur a débloqué ton micro.') : tr('Un modérateur a bloqué ton micro.'));
+      }
       renderTree(); renderVoiceStatus(); break;
     }
     case 'Staff': S.staff = v; deskNews('staff'); break;
@@ -861,10 +893,10 @@ function onControl(m) {
     case 'ClientJoined': {
       arrived(v.id);
       presenceBeep(v, true);
-      if (S.friends[v.identity]) {
-        toast(tr`${v.nickname} vient de se connecter.`);
-        noteFriend(v);
-      }
+      if (S.friends[v.identity] && alerting('friend')) alertOf('friend', v.id, tr`${v.nickname} vient de se connecter.`);
+      else if (v.channel === myChannel()) alertOf('join', v.id, tr`${v.nickname} a rejoint le canal`);
+      else alertOf('online', v.id, tr`${v.nickname} a rejoint le serveur`);
+      if (S.friends[v.identity]) noteFriend(v);
       // Il revient : sa conversation privée reprend sous son nouvel identifiant.
       const old = S.dms.find((k) => S.dmMeta.get(k)?.identity === v.identity && k !== 'd' + v.id && !S.clients.has(+k.slice(1)));
       const key = 'd' + v.id;
@@ -886,6 +918,11 @@ function onControl(m) {
       if (c) {
         departed(c);
         if (v.id !== S.me) presenceBeep(c, false);
+        dropAlert('share', v.id);
+        if (v.id === S.me) { /* c'est moi qui pars */ }
+        else if (S.friends[c.identity] && alerting('friendgone')) alertOf('friendgone', v.id, tr`${c.nickname} s'est déconnecté`);
+        else if (c.channel === myChannel()) alertOf('leave', v.id, tr`${c.nickname} a quitté le canal`);
+        else alertOf('offline', v.id, tr`${c.nickname} a quitté le serveur`);
         if (c.channel === myChannel() && v.id !== S.me) { sys(here(), tr`${c.nickname} est parti (${td(v.reason)})`); }
         if (S.dms.includes('d' + v.id)) sys('d' + v.id, tr`${c.nickname} s'est déconnecté`);
       }
@@ -916,8 +953,8 @@ function onControl(m) {
         movedAt = Date.now();
         if (phone()) showTree(false);
         beep('moved');
-      } else if (v.channel === mine) { beep('join'); sys(here(), tr`${c.nickname} a rejoint le canal`); }
-      else if (old === mine) { beep('leave'); sys(here(), tr`${c.nickname} a quitté le canal`); }
+      } else if (v.channel === mine) { beep('join'); const text = tr`${c.nickname} a rejoint le canal`; alertOf('join', c.id, text); sys(here(), text); }
+      else if (old === mine) { beep('leave'); const text = tr`${c.nickname} a quitté le canal`; alertOf('leave', c.id, text); sys(here(), text); }
       if (S.wall.includes(v.id) && !mayWatch(v.channel)) unwatch(v.id);
       renderAll(); if (v.id === S.me) renderChat(); break;
     }
@@ -945,11 +982,13 @@ function onControl(m) {
       }
       if (v.id === S.me && share && share.live && old && old.sharing && !v.sharing) { stopShare(); beep('shareend'); toast(tr('Ton partage d\'écran a été arrêté par le serveur.'), { error: true }); }
       if (old && old.sharing && !v.sharing) {
-        if (v.channel === myChannel() && v.id !== S.me) beep('shareend');
+        dropAlert('share', v.id);
+        if (v.channel === myChannel() && v.id !== S.me) { beep('shareend'); alertOf('shareend', v.id, tr`${v.nickname} ne partage plus son écran`); }
         unwatch(v.id);
       }
       if (old && !old.sharing && v.sharing && v.channel === myChannel() && v.id !== S.me) {
         beep('share');
+        alertOf('share', v.id, tr`${v.nickname} partage son écran`, { go: () => { const u = S.clients.get(v.id); if (u && u.sharing && mayWatch(u.channel)) watch(u.id); } });
         sys(here(), tr`${v.nickname} partage son écran : clique sur « ÉCRAN » à côté de son nom pour regarder`);
       }
       renderAll(); break;
@@ -1049,7 +1088,7 @@ function onControl(m) {
     }
     case 'Mentioned':
       S.activity.add(v.channel); renderTree();
-      noticeMention(v.from_name, `« ${channelName(v.channel)} »`, v.id);
+      noticeMention(v.from_name, `« ${channelName(v.channel)} »`, 'c' + v.channel, v.id);
       if (!isQuiet(myChannel())) beep('mention');
       break;
     case 'Cards':
@@ -1068,7 +1107,7 @@ function onControl(m) {
       beep('poke'); lobby.poke(S.me);
       if (v.voice && v.message && S.settings.pokeSpeech !== false && S.settings.sounds && !hushed()) setTimeout(() => speakPoke(v.message, v.voice), { voice: 1600, sound: 900, off: 0 }[noticeWay('poke')]);
       const text = tr`${c.nickname} t'a poké` + (v.message ? ` : ${v.message}` : ' !');
-      toast(text, { long: true, icon: 'poke' });
+      alertOf('poke', c.id, text, { long: true });
       sys(here(), text);
       if (!still()) { document.body.classList.remove('wizz'); void document.body.offsetWidth; document.body.classList.add('wizz'); }
       if (document.hidden) document.title = tr`${c.nickname} t'a poké`;
@@ -1083,7 +1122,7 @@ function onControl(m) {
       if (S.friendRequests.includes(c.id)) break;
       S.friendRequests.push(c.id);
       beep('request');
-      toast(tr`${c.nickname}#${tagOf(c.identity)} veut t'ajouter en ami : réponds dans l'onglet « Amis ».`);
+      alertOf('request', c.id, tr`${c.nickname}#${tagOf(c.identity)} veut t'ajouter en ami : réponds dans l'onglet « Amis ».`);
       renderPeople();
       break;
     }
@@ -1091,7 +1130,7 @@ function onControl(m) {
       const c = S.clients.get(v.from);
       // On ignore les réponses à des demandes qu'on n'a pas envoyées.
       if (!c || !S.sentRequests.delete(v.from)) break;
-      if (v.accept) { beep('accepted'); noteFriend(c, true); toast(tr`${c.nickname} a accepté ta demande d'ami.`); }
+      if (v.accept) { beep('accepted'); noteFriend(c, true); alertOf('accepted', c.id, tr`${c.nickname} a accepté ta demande d'ami.`); }
       else toast(tr`${c.nickname} a refusé ta demande d'ami.`);
       renderAll();
       break;
@@ -1165,6 +1204,7 @@ function onWelcome(v) {
   S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.hidden = null; S.afk = { minutes: 0, channel: null }; S.idleKick = null;
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
   closeCard(); dropGames();
+  dropAlerts(() => true); // chacun a un nouvel identifiant
   S.friendRequests = []; S.sentRequests = new Set(); S.talking = new Set(); S.bans = null;
   if (resumed) {
     // Les onglets ouverts reprennent, avec le mot de passe déjà donné.
@@ -2522,11 +2562,13 @@ function onChat(msg, live) {
   if (key === S.tab) seeMessages();
   // Tagué : un son à part, même si le message est sous les yeux.
   if (!mine && mentionsMe(msg.text)) {
-    if (away && key[0] !== 'd') noticeMention(msg.from_name, key === 's' ? tr('Global') : `« ${channelName(+key.slice(1))} »`, msg.id);
+    if (away && key[0] !== 'd') noticeMention(msg.from_name, key === 's' ? tr('Global') : `« ${channelName(+key.slice(1))} »`, key, msg.id);
+    else if (away) alertMessage(key, msg);
     if (key === here() || !isQuiet(myChannel())) beep('mention');
     renderTabs();
     return;
   }
+  if (!mine && away) alertMessage(key, msg);
   // Un son seulement si on regarde ailleurs (ou pour un message privé).
   // Un canal lu sans y être reste silencieux.
   if (!mine && (key[0] !== 'c' || key === here()) && (away || document.hidden || key[0] === 'd')) beep(key[0] === 'd' ? 'private' : 'message');
@@ -2919,6 +2961,7 @@ function lookingAtEnd() {
 }
 function seeMessages() {
   if (!chatVisible()) return;
+  dropAlerts((d) => d.tab === S.tab);
   const box = $('messages'), view = box.getBoundingClientRect();
   if (S.fresh.size) for (const row of box.querySelectorAll('.msg.fresh:not(.seen)')) {
     const r = row.getBoundingClientRect();
@@ -3348,7 +3391,16 @@ function tagged(parent, text) {
   }
   parent.append(text.slice(last));
 }
-const noticeMention = (who, place, id) => toast(tr`${who} t'a tagué dans ${place}`, { go: id, icon: 'forum', long: true });
+const noticeMention = (who, place, key, id) => alertOf('mention', id, tr`${who} t'a tagué dans ${place}`, { ...toMessage(key, id), long: true });
+// Pendant que je partage mon écran, l'alerte ne montre pas ce qu'on m'écrit en privé.
+function alertMessage(key, msg) {
+  const said = veiled(msg.id) ? tr('Contenu sensible') : plainText(msg.text).split(/\s+/).filter(Boolean).join(' ') || (msg.file ? msg.file.name : '');
+  const short = [...said].slice(0, 120).join(''), who = msg.from_name;
+  if (key[0] !== 'd') {
+    const place = key === 's' ? tr('Global') : `« ${channelName(+key.slice(1))} »`;
+    alertOf('message', key, tr`${who} dans ${place} : ${short}`, toMessage(key, msg.id));
+  } else alertOf('private', key, share && share.live ? tr`${who} t'a écrit en privé` : tr`${who} t'a écrit en privé : ${short}`, toMessage(key, msg.id));
+}
 
 // Le texte modifié et sa sélection : mêmes règles que `style_bar.rs` de l'application.
 function restyle(text, a, b, act) {
@@ -3726,6 +3778,7 @@ function sendChat(target, text, file, marks = S.next) {
 function dropMessage(id) {
   S.reactions.delete(id); S.marks.delete(id); S.edited.delete(id); S.cards.delete(id); S.picks.delete(id);
   keep.remove(id);
+  dropAlerts((d) => d.message === String(id));
   if (S.links.has(id)) S.links.set(id, null);
   S.find.results = S.find.results.filter((m) => m.id !== id);
   if (!$('modal').hidden) renderFound();

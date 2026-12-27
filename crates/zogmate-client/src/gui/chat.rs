@@ -76,6 +76,8 @@ pub struct ChatUi {
     fresh: BTreeMap<u64, Option<Instant>>,
     /// À l'image précédente, la fin de la discussion était sous mes yeux.
     pub looking: bool,
+    /// Elle est affichée, même si la fenêtre n'est pas au premier plan.
+    pub on_screen: bool,
 }
 
 impl super::ServerView {
@@ -358,7 +360,7 @@ pub fn quoted(
 }
 
 /// Première ligne d'un message, pour une citation.
-fn excerpt(v: &ServerView, m: &ChatMessage) -> String {
+pub(super) fn excerpt(v: &ServerView, m: &ChatMessage) -> String {
     if v.veiled(m.id) {
         return tr("Contenu sensible").to_string();
     }
@@ -1773,6 +1775,7 @@ impl App {
             let view = shown.inner_rect;
             let below = shown.content_size.y - shown.state.offset.y - view.height();
             chat.looking = focused && below < 40.0;
+            chat.on_screen = true;
             chat.fresh
                 .retain(|_, seen| fresh_strength(seen.map(|at| at.elapsed())) > 0.0);
             // Presque en haut : la suite est demandée au serveur.
