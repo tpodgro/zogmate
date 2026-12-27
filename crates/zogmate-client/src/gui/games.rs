@@ -108,6 +108,11 @@ pub struct Play {
 }
 
 impl Play {
+    /// Une partie est-elle ouverte dans le canal ?
+    pub(super) fn at_table(&self) -> bool {
+        self.table.is_some()
+    }
+
     /// Part du temps qui reste, de 0 à 1.
     pub(super) fn left(&self) -> f32 {
         let total = self.table.as_ref().map_or(0, |t| t.total);

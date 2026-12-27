@@ -708,6 +708,7 @@ impl Studio {
                 look::paint_flame(ui, rect.center(), radius, &p.name, face, mood(p), 0.4);
             };
             let out = self.ctx.run(input, |ctx| {
+                super::tools::tidy(ctx);
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
                     .show(ctx, |ui| {
