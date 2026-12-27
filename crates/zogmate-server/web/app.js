@@ -6607,7 +6607,8 @@ function onBinary(data) {
 
 // --- Démarrage ---------------------------------------------------------------------------------
 applyTheme();
-applySceneHidden();
+// Quand toute la page est chargée : les jeux, dessinés au même endroit, viennent après.
+addEventListener('DOMContentLoaded', applySceneHidden);
 setIcon($('btn-menu'), 'menu');
 setIcon($('btn-settings'), 'settings', 22);
 setIcon($('btn-quit'), 'leave', 22);
