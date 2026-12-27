@@ -2010,7 +2010,18 @@ impl App {
             let at = foot + vec2(0.0, plate_drop(&p.form, size, p.pose.sag));
             let aside = aside.contains(&id);
             name_plate(
-                &painter, area, at, name, p.mood, p.talking, muzzled, aside, p.smooth, t, show,
+                &painter,
+                area,
+                at,
+                name,
+                p.mood,
+                p.talking,
+                muzzled,
+                aside,
+                v.eye_of(id),
+                p.smooth,
+                t,
+                show,
             );
             moving |= p.speech(&painter, area, foot, size);
         }
@@ -2282,6 +2293,7 @@ impl App {
                 voice.is_some(),
                 muzzled,
                 aside.contains(&c.id),
+                v.eye_of(c.id),
                 level,
                 t,
                 1.0,
@@ -2359,6 +2371,7 @@ fn name_plate(
     talking: bool,
     muzzled: bool,
     aside: bool,
+    eye: Option<bool>,
     level: f32,
     t: f32,
     show: f32,
@@ -2381,6 +2394,10 @@ fn name_plate(
     }
     if aside {
         marks.insert(0, icons::WHISPER);
+    }
+    // Il regarde un stream : en couleur si c'est le mien.
+    if eye.is_some() {
+        marks.push(icons::EYE);
     }
     if tight {
         marks.truncate(1);
@@ -2428,6 +2445,11 @@ fn name_plate(
             INK
         } else if m == icons::MOON {
             Color32::from_rgb(0x8f, 0xa3, 0xd9)
+        } else if m == icons::EYE {
+            match eye {
+                Some(true) => ORANGE,
+                _ => Color32::from_gray(200),
+            }
         } else {
             Color32::from_rgb(0xff, 0xa8, 0xb8)
         };

@@ -746,10 +746,12 @@ function clipText(g, text, room) {
 const plateDrop = (form, size, sag = 0) => 21 + size * Math.max(0.06, hangOf(form.skin, sag));
 // Le nom sous la flamme, avec ses braises quand la personne parle. `y` : son milieu.
 // `aside` : elle et moi nous chuchotons, tout le cartouche passe à l'orange.
-function namePlate(g, box, x, y, name, mood, talking, muzzled, level, t, show, aside) {
+function namePlate(g, box, x, y, name, mood, talking, muzzled, eye, level, t, show, aside) {
   const tight = box.w < 100, dots = talking && !tight && !aside;
   let marks = mood === 'mute' ? ['micOff'] : mood === 'deaf' ? ['headsetOff'] : mood === 'away' ? ['moon'] : muzzled ? ['micOff'] : [];
   if (aside) marks = ['whisper', ...marks];
+  // Il regarde un stream : en couleur si c'est le mien.
+  if (eye) marks.push('eye');
   if (tight) marks = marks.slice(0, 1);
   const extra = marks.length * 20 + (dots ? 24 : 0), pad = tight ? 8 : 12, gap = tight ? 2 : 6;
   g.font = '500 14px Rubik, sans-serif'; g.textBaseline = 'middle';
@@ -763,7 +765,7 @@ function namePlate(g, box, x, y, name, mood, talking, muzzled, level, t, show, a
   g.fillStyle = aside ? '#141518' : '#fff'; g.fillText(text, left, cy + 1);
   left += wide + 6;
   if (dots) { paintEmbers(g, left, cy - 8, 16, 16, 4, 4, t, level, '#3b3c44'); left += 24; }
-  for (const m of marks) { paintIcon(g, m, left + 7, cy, 15, aside ? '#141518' : m === 'moon' ? '#8fa3d9' : '#ffa8b8'); left += 20; }
+  for (const m of marks) { paintIcon(g, m, left + 7, cy, 15, aside ? '#141518' : m === 'moon' ? '#8fa3d9' : m !== 'eye' ? '#ffa8b8' : eye.mine ? '#ff502b' : '#c8c8c8'); left += 20; }
   g.globalAlpha = 1;
 }
 
@@ -1327,7 +1329,7 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
   for (const [id, p] of lobby.people) if (p.gone && p.life <= 0.02) lobby.people.delete(id);
   // Noms et bulles, jamais cachés par un voisin.
   for (const [id, p, x, y, size] of names) {
-    namePlate(g, { x: 0, y: 0, w, h }, x, y + plateDrop(p.form, size, p.pose.sag), id === S.me ? tr('Toi') : p.name, p.mood, S.talking.has(id), S.muzzled.has(id), p.smooth, t, clamp(p.life), !!S.aside?.has(id));
+    namePlate(g, { x: 0, y: 0, w, h }, x, y + plateDrop(p.form, size, p.pose.sag), id === S.me ? tr('Toi') : p.name, p.mood, S.talking.has(id), S.muzzled.has(id), eyeOf(id), p.smooth, t, clamp(p.life), !!S.aside?.has(id));
     paintBubble(g, p, x, y, size, w, now);
   }
   if (journey.old) paintJourney(g, now, voyage, w, h);
@@ -1357,7 +1359,7 @@ function drawCell(g, u, x, top, foot, step, tall, size, t, dt) {
   startlePaint(g, x, foot, big, s);
   lobbySpot(u, x - step / 2, top, step, tall);
   // Son nom vient après toutes les flammes : aucune ne doit le cacher.
-  return () => namePlate(g, { x: x - step / 2, y: top, w: step, h: tall }, x, foot + plateDrop(p.form, size, p.pose.sag), u.id === S.me ? tr('Toi') : u.nickname, p.mood, S.talking.has(u.id), S.muzzled.has(u.id), p.smooth, t, 1, !!S.aside?.has(u.id));
+  return () => namePlate(g, { x: x - step / 2, y: top, w: step, h: tall }, x, foot + plateDrop(p.form, size, p.pose.sag), u.id === S.me ? tr('Toi') : u.nickname, p.mood, S.talking.has(u.id), S.muzzled.has(u.id), eyeOf(u.id), p.smooth, t, 1, !!S.aside?.has(u.id));
 }
 const inOrder = (here) => [...here].sort((a, b) => (a.id === S.me) - (b.id === S.me) || a.nickname.localeCompare(b.nickname));
 

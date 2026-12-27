@@ -2182,12 +2182,12 @@ impl App {
             .and_then(|m| m.get(&id).copied())
             .unwrap_or(1.0);
 
-        let audience: Vec<String> = self
+        let audience = self
             .view
             .as_ref()
             .filter(|_| !is_camera(id))
-            .and_then(|v| v.audience(id))
-            .map_or(Vec::new(), |a| a.into_iter().map(String::from).collect());
+            .and_then(|v| v.public(id))
+            .map_or(0, |a| a.len());
 
         let mut new_volume = None;
         // Le nom en haut à gauche, qui regarde en haut à droite.
@@ -2235,12 +2235,15 @@ impl App {
             name,
             rect.width() - if small_tile { 48.0 } else { 150.0 },
         );
-        if !audience.is_empty() && !small_tile {
+        if let Some(v) = self.view.as_ref().filter(|_| audience > 0 && !small_tile) {
             let gray = Color32::from_gray(220);
-            let count = audience.len().to_string();
-            let at = plate(true, icons::EYE, gray, &count, 80.0);
-            ui.interact(at, r.id.with("public"), egui::Sense::hover())
-                .on_hover_text(tf!("Regardé par : {}", audience.join(", ")));
+            let at = plate(true, icons::EYE, gray, &audience.to_string(), 80.0);
+            let eye = ui
+                .interact(at, r.id.with("public"), egui::Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if !super::audience::popup(ui, at, eye.clicked(), v, id, "scene") {
+                super::audience::hover(eye, v, id);
+            }
         }
         // En bas à gauche : le clip demandé.
         if let Some(note) = self.clip_note(id).filter(|_| rect.width() >= 220.0) {

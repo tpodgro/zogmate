@@ -377,7 +377,7 @@ label.marks-row { display: flex; flex-direction: row; align-items: center; gap: 
 #viewer:not(.loose) #viewer-grip { display: none; } #viewer:not(.loose) .viewer-bar { position: relative; z-index: 1; flex: none; display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 4px 6px 4px 14px; background: var(--rail); cursor: move; touch-action: none; user-select: none; }
 #viewer[hidden] { display: none; }
 .viewer-bar { position: relative; z-index: 1; flex: none; display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 5px 6px 5px 12px; background: var(--raised); cursor: move; touch-action: none; user-select: none; }
-#viewer-audience { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; color: var(--dim); } #viewer-audience[hidden] { display: none; }
+#viewer-audience { display: flex; align-items: center; justify-content: flex-start; gap: 5px; min-width: 0; flex: 0 1 auto; margin-right: auto; color: var(--dim); font-weight: 400; } #viewer-audience:hover { color: var(--strong); } #viewer-audience[hidden] { display: none; }
 #viewer-grip { position: absolute; right: 0; bottom: 0; width: 20px; height: 20px; cursor: nwse-resize; touch-action: none; }
 #viewer-grip::after { content: ""; position: absolute; right: 4px; bottom: 4px; width: 9px; height: 9px; border: solid #fffa; border-width: 0 2px 2px 0; border-radius: 0 0 3px; }
 /* Webcam envoyée à part du partage. */
@@ -479,6 +479,7 @@ html.phone .clip-stage { height: clamp(140px, 30vh, 320px); } html.phone .clip-r
 .menu button > .ic:first-child { color: var(--dim); }
 .menu button.danger > .ic:first-child { color: inherit; }
 .menu button.danger { color: var(--red); } .menu button.danger:hover { background: var(--red-solid); color: var(--red); }
+.menu .watcher { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 4px 11px; color: var(--strong); } .menu .watcher .grow { min-width: 0; }
 .menu hr { height: 8px; border: 0; margin: 0; }
 .menu .slider { display: flex; align-items: center; gap: 8px; padding: 4px 11px; font-size: 13px; }
 .menu .slider input { flex: 1; min-width: 0; } .menu .slider .small { width: 42px; text-align: right; }

@@ -645,6 +645,13 @@ impl<'a> Tree<'a> {
             mark(icons::MOON, p.dim);
             states.push(tr("Endormi : inactif depuis plus de 5 minutes"));
         }
+        // Qui regarde un stream : en couleur si c'est le mien.
+        let eye = v.eye_tip(c.id);
+        if let Some(tip) = &eye {
+            let mine = v.eye_of(c.id) == Some(true);
+            mark(icons::EYE, if mine { p.accent } else { p.dim });
+            states.push(tip);
+        }
         if self.whisperers.contains(&c.id)
             || (is_me && self.controls.whispering.load(Ordering::Relaxed))
         {
@@ -763,7 +770,15 @@ impl<'a> Tree<'a> {
         } else {
             tr("Clic : profil. Double-clic : message privé")
         });
-        let r = emoji::tip(r, tip);
+        // Sur « ÉCRAN », la liste de ceux qui regardent ; ailleurs, la personne.
+        let on_live = live.is_some_and(|w| ui.rect_contains_pointer(w));
+        let watched = v.public(c.id).is_some_and(|a| !a.is_empty());
+        let lists = watched && (is_me || !can_watch);
+        let r = if on_live && watched {
+            super::audience::hover(r, v, c.id)
+        } else {
+            emoji::tip(r, tip)
+        };
         // Je viens de changer de canal : la liste a bougé sous la souris, un clic
         // de trop visait encore le canal.
         if v.moved_at
@@ -782,6 +797,13 @@ impl<'a> Tree<'a> {
         let on = |pill: Option<egui::Rect>| {
             pill.is_some_and(|w| r.interact_pointer_pos().is_some_and(|pos| w.contains(pos)))
         };
+        if let Some(pill) = live.filter(|_| lists) {
+            let clicked = r.clicked() && on(live);
+            super::audience::popup(ui, pill, clicked, v, c.id, "membres");
+            if clicked {
+                return;
+            }
+        }
         if r.clicked() && on(on_air) {
             actions.push(Action::WatchTwitch(c.id));
             return;
