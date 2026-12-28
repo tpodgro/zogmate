@@ -777,6 +777,11 @@ const myKey = () => { const me = S.clients.get(S.me); return me ? keyOf(me) : 0;
 const lockOf = (id) => (S.channelRules.get(id) || {}).lock || null;
 // Privé : ceux qui ne peuvent pas y entrer ne le voient pas (protocole 31).
 const isHidden = (id) => !!S.hidden && S.hidden.has(id);
+// Pourquoi je ne peux pas chuchoter à cette personne (vide : je peux). Un serveur
+// d'avant le protocole 36 laisse tout passer.
+const noWhisper = (u) => (!S.noWhispers || u.channel === myChannel() ? ''
+  : isQuiet(u.channel) ? tr`${u.nickname} est dans un canal « Ne pas déranger »`
+  : S.noWhispers.has(u.channel) ? tr`${u.nickname} est dans un canal sans chuchotements` : '');
 const isQuiet = (id) => !!(S.channelRules.get(id) || {}).quiet;
 function lockedOut(id) {
   if (myRank() === 2 || isWelcome(id)) return false;
@@ -910,9 +915,11 @@ function onControl(m) {
     case 'IdleKick': S.idleKick = v; break;
     case 'ChannelGuards': S.guards = new Map(v); renderTree(); renderInfo(); break;
     case 'EntryPowers': S.entryPowers = new Map(v); renderTree(); renderInfo(); break;
+    case 'NoWhispers': S.noWhispers = new Set(v); renderTree(); renderInfo(); renderVoiceStatus(); break;
     case 'HiddenChannels': S.hidden = new Set(v); renderTree(); renderInfo(); break;
     case 'Asleep': S.asleep = new Set(v); renderTree(); renderMe(); break;
     case 'WhisperTo': whisperReady(v.target || 0); break;
+    case 'WhisperAway': whisperReady(awayId(v.identity)); break;
     case 'OpenChannels': S.openChannels = new Set(v.ids); renderTree(); break;
     case 'VoicedShares': {
       const first = !S.voiced, old = S.voiced || new Set();
@@ -1247,7 +1254,7 @@ function onWelcome(v) {
   S.tag = ''; S.banner = null; S.editing = null; S.goto = 0;
   S.profiles = new Map(); S.presence = new Map(); S.abouts = new Map(); S.social = false; S.viewers = new Map(); S.rules = v.rules || ''; S.motd = v.motd || '';
   S.guards = null; S.entryPowers = new Map(); S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.staff = null;
-  S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.carriers = new Set(); S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.hidden = null; S.afk = { minutes: 0, channel: null }; S.idleKick = null;
+  S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.carriers = new Set(); S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.hidden = null; S.noWhispers = null; S.afk = { minutes: 0, channel: null }; S.idleKick = null;
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
   closeCard(); dropGames();
   dropAlerts(() => true); // chacun a un nouvel identifiant
@@ -4776,12 +4783,21 @@ function dropPeer(id) {
 // La voix ne part qu'une fois la personne confirmée par le serveur : ses
 // premiers mots iraient sinon à la personne d'avant.
 const whisper = { held: 0, asked: 0, ready: 0, pending: 0 };
+// Ceux qu'on ne voit pas ici, absents ou dans un canal privé : leur rang donne un
+// numéro, à partir de -2. Le serveur ne dit pas s'ils sont là. -1 : personne.
+const unseen = [];
+function awayId(identity) {
+  if (!unseen.includes(identity)) unseen.push(identity);
+  return -2 - unseen.indexOf(identity);
+}
+const awayIdentity = (id) => unseen[-2 - id];
 function askWhisper(id) {
-  if (id < 0) return;
-  if (whisper.asked === id) return;
+  if (id === -1) return;
+  // Quelqu'un qu'on ne voit pas a pu arriver depuis : on redemande.
+  if (whisper.asked === id && id > 0) return;
   whisper.asked = id;
   whisper.pending++;
-  send({ SetWhisper: { target: id || null } });
+  send(id < 0 ? { SetWhisperAway: { identity: awayIdentity(id) } } : { SetWhisper: { target: id || null } });
   // Un serveur plus ancien ne répond pas : on lui laisse le temps.
 }
 function whisperReady(id) {
@@ -4848,7 +4864,7 @@ function whisperTarget(combo) {
   for (const [identity, k] of Object.entries(S.whisperKeys)) {
     if (k.key !== combo) continue;
     const u = personHere(identity);
-    return u && u.id !== S.me ? u.id : -1;
+    return u ? (u.id !== S.me ? u.id : -1) : S.noWhispers ? awayId(identity) : -1;
   }
   return S.clients.has(S.lastWhisper) ? S.lastWhisper : -1;
 }
@@ -4887,7 +4903,7 @@ function whisperKeyDialog(u) {
   });
 }
 const isWhispering = (id) => (S.whispersIn.get(id) || 0) > Date.now() - 600;
-const iWhisper = () => talking && whispering && whisper.held > 0;
+const iWhisper = () => talking && whispering && whisper.held !== 0;
 // Ceux qui se chuchotent, moi compris : leurs pseudos passent à l'orange.
 function markAside() {
   const now = new Set([...S.whispersIn.keys()].filter(isWhispering));
@@ -4913,11 +4929,16 @@ function renderVoiceStatus() {
   box.textContent = '';
   const to = S.clients.get(whisper.held);
   if (to) {
-    const line = el('div', 'vs-line on');
-    line.append(icon('whisper', 16, 'accent'), el('span', 'grow clip', tr`Tu chuchotes à ${to.nickname}`));
+    const shut = noWhisper(to), line = el('div', shut ? 'vs-line' : 'vs-line on');
+    line.append(icon('whisper', 16, shut ? 'dim' : 'accent'), el('span', 'grow clip', shut || tr`Tu chuchotes à ${to.nickname}`));
     box.append(line);
   }
-  if (whisper.held < 0) {
+  if (whisper.held < -1) {
+    const line = el('div', 'vs-line on'), name = (S.whisperKeys[awayIdentity(whisper.held)] || {}).name || '?';
+    line.append(icon('whisper', 16, 'accent'), el('span', 'grow clip', tr`${name} n'apparaît pas ici, mais t'entend peut-être`));
+    box.append(line);
+  }
+  if (whisper.held === -1) {
     const line = el('div', 'vs-line');
     line.append(icon('whisper', 16, 'dim'), el('span', 'grow clip', tr('Personne au bout de cette touche : rien ne part')));
     box.append(line);
@@ -5248,7 +5269,7 @@ function onMicFrame(frame, rms) {
   // Chuchoter passe avant le reste : la voix ne va qu'à la personne choisie.
   // Personne au bout de la touche : rien ne part, surtout pas vers le canal.
   const aimed = whisper.held !== 0;
-  let hushed = whisper.held > 0 && !whisper.pending && whisper.ready === whisper.held;
+  let hushed = aimed && whisper.held !== -1 && !whisper.pending && whisper.ready === whisper.held;
   // Micro coupé pendant un partage : la voix ne va plus qu'aux spectateurs.
   let streamed = S.muted && !aimed && onAir();
   const shut = S.muted && !streamed;
@@ -5884,7 +5905,7 @@ function renderInfo() {
       b.onclick = () => openChannelDesk(c);
       box.append(b);
     }
-    for (const [on, glyph, text] of [[c.max_clients && !textOnly(id), 'people', tr`${c.max_clients} places`], [c.has_password, 'lock', tr('Protégé par un mot de passe')], [lockOf(id), 'locked', isHidden(id) ? tr('Privé, invisible pour les autres') : tr('Verrouillé')], [isQuiet(id), 'quiet', tr('Ne pas déranger')], [silenceOf(id).text, 'forum', tr('Messages interdits')], [silenceOf(id).voice, 'micOff', tr('Voix interdite')], [S.afk.minutes && S.afk.channel === id, 'recent', tr`On y est déplacé après ${S.afk.minutes} min d'inactivité`], [S.openChannels.has(id), 'hearing', tr('Écoute ouverte')]]) {
+    for (const [on, glyph, text] of [[c.max_clients && !textOnly(id), 'people', tr`${c.max_clients} places`], [c.has_password, 'lock', tr('Protégé par un mot de passe')], [lockOf(id), 'locked', isHidden(id) ? tr('Privé, invisible pour les autres') : tr('Verrouillé')], [isQuiet(id), 'quiet', tr('Ne pas déranger')], [S.noWhispers && !isQuiet(id) && S.noWhispers.has(id), 'whisper', tr("Pas de chuchotements venus d'un autre canal")], [silenceOf(id).text, 'forum', tr('Messages interdits')], [silenceOf(id).voice, 'micOff', tr('Voix interdite')], [S.afk.minutes && S.afk.channel === id, 'recent', tr`On y est déplacé après ${S.afk.minutes} min d'inactivité`], [S.openChannels.has(id), 'hearing', tr('Écoute ouverte')]]) {
       if (!on) continue;
       const l = el('div', 'fact muted'); l.append(icon(glyph, 15), el('span', '', text)); box.append(l);
     }

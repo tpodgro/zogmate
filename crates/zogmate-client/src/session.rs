@@ -475,6 +475,9 @@ async fn run(
                 Some(Ok(Some(ServerMsg::WhisperTo { target }))) => {
                     controls.whisper.answered(target.unwrap_or(0));
                 }
+                Some(Ok(Some(ServerMsg::WhisperAway { identity }))) => {
+                    controls.whisper.answered(controls.whisper.away(&identity));
+                }
                 Some(Ok(Some(m))) => ctx.emit(Event::Server(m)),
                 _ => break (close_reason(&conn), !dismissed(&conn)),
             },
@@ -482,7 +485,11 @@ async fn run(
                 None | Some(Command::Disconnect) => break (String::new(), false),
                 Some(Command::Send(m)) => { let _ = out_tx.send(m); }
                 Some(Command::Whisper(target)) => {
-                    let _ = out_tx.send(ClientMsg::SetWhisper { target });
+                    let away = target.and_then(|id| controls.whisper.away_identity(id));
+                    let _ = out_tx.send(match away {
+                        Some(identity) => ClientMsg::SetWhisperAway { identity },
+                        None => ClientMsg::SetWhisper { target },
+                    });
                 }
                 Some(Command::SendFile { target, path, text, marks }) => {
                     let id = ctx.next_transfer.fetch_add(1, Ordering::Relaxed);

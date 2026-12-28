@@ -222,6 +222,8 @@ const V33: u32 = 33;
 const V34: u32 = 34;
 /// Protocole du refuge (« Qui a soufflé ? »).
 const V35: u32 = 35;
+/// Protocole des chuchotements réglés canal par canal.
+const V36: u32 = 36;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 
@@ -269,7 +271,7 @@ struct Channel {
     /// quand elle a bougé.
     screen_size: u8,
     screen_moved: Option<Instant>,
-    /// « Ne pas déranger » : pas de poke venu d'un autre canal.
+    /// « Ne pas déranger » : ni poke, ni chuchotement venu d'un autre canal.
     quiet: bool,
     /// Verrouillé : les seuls rôles qui peuvent entrer, avec les
     /// administrateurs.
@@ -284,6 +286,9 @@ struct Channel {
     no_text: bool,
     /// Pas de voix.
     no_voice: bool,
+    /// Pas de chuchotements venus d'un autre canal. « Ne pas déranger » les
+    /// refuse aussi.
+    no_whispers: bool,
     /// Canal où vont les personnes inactives.
     afk: bool,
     /// Administrateurs du canal, invités, exclus, et droits changés ici.
@@ -503,6 +508,7 @@ impl Server {
                         guard: ch.guard.min(zogmate_proto::MAX_POWER),
                         no_text: ch.no_text,
                         no_voice: ch.no_voice,
+                        no_whispers: ch.no_whispers,
                         afk: ch.afk,
                         access: ch.access.clone(),
                     },
@@ -558,6 +564,7 @@ impl Server {
                     guard: 0,
                     no_text: false,
                     no_voice: false,
+                    no_whispers: false,
                     afk: false,
                     access: Access::default(),
                 },
@@ -605,6 +612,7 @@ impl Server {
                     guard: 0,
                     no_text: false,
                     no_voice: false,
+                    no_whispers: false,
                     afk: false,
                     access: Access::default(),
                 },
@@ -1725,13 +1733,57 @@ impl Server {
     /// Choisit à qui vont mes chuchotements.
     pub fn set_whisper(&self, id: ClientId, target: Option<ClientId>) -> Res {
         let mut st = self.lock();
-        let known = target.filter(|&t| t != id && st.clients.contains_key(&t));
+        // Là où on ne peut pas lui chuchoter, sa voix ne part même pas.
+        let known = target.filter(|t| {
+            let (Some(me), Some(to)) = (st.clients.get(&id), st.clients.get(t)) else {
+                return false;
+            };
+            *t != id && st.hears_whisper(to, me)
+        });
         // Une réponse à chaque demande, même si la personne vient de partir :
         // le client attend de savoir à qui va sa voix.
         let target = known;
         if let Some(c) = st.clients.get_mut(&id) {
             c.whisper = target;
             Self::send_to(c, &ServerMsg::WhisperTo { target });
+        }
+        Ok(())
+    }
+
+    /// Choisit à qui vont mes chuchotements, quand je ne vois pas cette personne.
+    /// La réponse ne dit pas si elle est là.
+    pub fn set_whisper_away(&self, id: ClientId, identity: String) -> Res {
+        let mut st = self.lock();
+        let mut all = st.clients.values();
+        let there = all.find(|c| c.info.identity == identity && c.info.id != id);
+        let there = there.map(|c| c.info.id);
+        if let Some(c) = st.clients.get_mut(&id) {
+            c.whisper = there;
+            Self::send_to(c, &ServerMsg::WhisperAway { identity });
+        }
+        Ok(())
+    }
+
+    fn no_whispers_msg(st: &Inner) -> ServerMsg {
+        let shut = st.channels.values().filter(|c| c.no_whispers);
+        ServerMsg::NoWhispers(shut.map(|c| c.info.id).collect())
+    }
+
+    /// Permet ou non de chuchoter, d'un autre canal, aux personnes de celui-ci.
+    pub fn set_channel_whispers(&self, id: ClientId, channel: ChannelId, allowed: bool) -> Res {
+        let mut st = self.lock();
+        st.check_manager(id, channel)?;
+        let Some(ch) = st.channels.get_mut(&channel) else {
+            return Ok(());
+        };
+        if ch.no_whispers != allowed {
+            return Ok(());
+        }
+        ch.no_whispers = !allowed;
+        let permanent = ch.info.permanent;
+        Self::broadcast_since(&st, V36, &Self::no_whispers_msg(&st));
+        if permanent {
+            Self::save_layout_locked(&mut st);
         }
         Ok(())
     }
@@ -2476,6 +2528,7 @@ impl Server {
                 guard: 0,
                 no_text: false,
                 no_voice: false,
+                no_whispers: false,
                 afk: false,
                 access,
             },
@@ -2607,6 +2660,7 @@ impl Server {
                     guard: ch.guard,
                     no_text: ch.no_text,
                     no_voice: ch.no_voice,
+                    no_whispers: ch.no_whispers,
                     afk: ch.afk,
                     access: ch.access.clone(),
                 });
@@ -4089,15 +4143,10 @@ impl Server {
             if let Some(c) = whisper.and_then(|w| st.clients.get(&w))
                 && c.info.id != from
                 && !c.info.deafened
-                // L'un des deux est dans un canal privé que l'autre ne voit pas.
-                && st
-                    .clients
-                    .get(&from)
-                    .is_some_and(|me| {
-                        st.meets(me, c)
-                            && st.meets(c, me)
-                            && (c.info.channel != ch || Self::game_hears(&st, ch, c, me))
-                    })
+                && st.clients.get(&from).is_some_and(|me| {
+                    st.hears_whisper(c, me)
+                        && (c.info.channel != ch || Self::game_hears(&st, ch, c, me))
+                })
             {
                 c.link.send_voice(&packet);
             }

@@ -126,6 +126,8 @@ complémentaires* puis *Exécuter quand même*.
   autre touche répond à la dernière personne qui t'a chuchoté. Pendant ce temps, vos
   deux pseudos passent à l'orange. Un son annonce un chuchotement juste avant la voix,
   même en jeu ; il se coupe dans Réglages, « Sons et alertes ».
+  On peut aussi chuchoter à quelqu'un qui est dans un canal privé : rien ne dit s'il
+  est là, sauf s'il répond.
 - **Écoute ouverte** : un canal marqué « Écoute ouverte » s'écoute depuis un
   autre canal, sans le rejoindre ni y être entendu (pratique pendant un stream).
 - **Reconnexion** : si le serveur redémarre ou si la connexion tombe,
@@ -270,7 +272,8 @@ complémentaires* puis *Exécuter quand même*.
 - **Un serveur à ton image** : bannières avec lien pour le serveur ou un canal,
   description par canal, émojis dans les noms de canaux, les sujets et les
   pseudos. Le pseudo se change sans se reconnecter.
-- **Règles par canal** : « Ne pas déranger » refuse les pokes venus d'ailleurs,
+- **Règles par canal** : « Ne pas déranger » refuse les pokes et les chuchotements
+  venus d'ailleurs, « Chuchotements » les coupe seuls,
   « Privé » ne laisse plus entrer que les rôles et les personnes choisis,
   « Messages interdits » réserve l'écriture à ceux qui gèrent les canaux, et
   « Voix interdite » coupe les micros (les chuchotements passent).

@@ -297,6 +297,10 @@ pub fn dispatch(server: &Server, id: ClientId, mut msg: ClientMsg) -> Result<(),
         ClientMsg::DeleteMessage { id: message } => server.delete_message(id, message),
         ClientMsg::React { id: message, emoji } => server.react(id, message, &emoji),
         ClientMsg::SetWhisper { target } => server.set_whisper(id, target),
+        ClientMsg::SetWhisperAway { identity } => server.set_whisper_away(id, identity),
+        ClientMsg::SetChannelWhispers { channel, allowed } => {
+            server.set_channel_whispers(id, channel, allowed)
+        }
         ClientMsg::SetOpenListen { channel, open } => server.set_open_listen(id, channel, open),
         ClientMsg::Listen { channel } => server.listen(id, channel),
         ClientMsg::EditMessage { id: message, text } => server.edit_message(id, message, &text),

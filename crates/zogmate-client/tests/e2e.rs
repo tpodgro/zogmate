@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
-use zogmate_client::audio::{AudioOptions, Controls, TransmitMode};
+use zogmate_client::audio::{self, AudioOptions, Controls, TransmitMode};
 use zogmate_client::screen::{ShareOptions, Source};
 use zogmate_client::session::{self, Command, ConnectParams, Deposit, Event, Session};
 use zogmate_proto::games::{
@@ -4159,6 +4159,138 @@ fn hidden_channels_and_the_people_inside() {
     };
     assert!(names("Bob") && names("Alice"));
     assert!(!names("Carol") && !names("Mia"));
+}
+
+/// On chuchote à quelqu'un dans un canal privé sans apprendre s'il est là. Le
+/// canal peut le refuser, et « Ne pas déranger » le refuse toujours.
+#[test]
+fn whispers_reach_a_hidden_channel_unless_it_refuses() {
+    let srv = server("chuchote-cache", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let carol = join(&srv, "Carol");
+    become_admin(&srv, &alice);
+    alice.s.controls.muted.store(true, Ordering::Relaxed);
+    let home = alice.channel;
+    alice.s.msg(ClientMsg::CreatePrivateChannel {
+        name: "Cachette".into(),
+        parent: None,
+        password: None,
+        permanent: true,
+        text_only: false,
+        guests: vec![person(&bob, "Bob")],
+    });
+    let den = hear(&bob, "canal privé", |m| match m {
+        ServerMsg::ChannelCreated(c) if c.name == "Cachette" => Some(c.id),
+        _ => None,
+    });
+    let enter = |c: &Client, channel| {
+        c.s.msg(ClientMsg::JoinChannel {
+            channel,
+            password: None,
+        })
+    };
+    enter(&bob, den);
+    hear(&carol, "Bob parti", |m| match m {
+        ServerMsg::ClientLeft { id, .. } if id == bob.me => Some(()),
+        _ => None,
+    });
+    let press = |c: &Client, id| {
+        session::whisper(&c.s.controls, &c.s.sender(), Some(id));
+        c.s.controls.whisper.want(id);
+        std::thread::sleep(Duration::from_millis(300));
+    };
+    let heard = |c: &Client| received_during(c, 400) > 5;
+    let rule = |quiet| {
+        alice.s.msg(ClientMsg::SetChannelRule(ChannelRule {
+            channel: den,
+            quiet,
+            lock: Some(Vec::new()),
+        }));
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    let whispers = |allowed| {
+        alice.s.msg(ClientMsg::SetChannelWhispers {
+            channel: den,
+            allowed,
+        });
+        std::thread::sleep(Duration::from_millis(200));
+    };
+
+    // Bob ne peut pas se trahir : personne ne l'a appelé.
+    press(&bob, carol.me);
+    assert_eq!(received_during(&carol, 400), 0, "Carol ne l'a pas appelé");
+    bob.s.controls.whisper.want(audio::NOBODY);
+
+    // Carol le vise par son identité ; il l'entend, elle n'en sait rien.
+    overheard(&carol, 200);
+    let to_bob = carol.s.controls.whisper.away(&person(&bob, "Bob").identity);
+    press(&carol, to_bob);
+    assert!(heard(&bob), "Bob entend Carol");
+    assert_eq!(bob.s.controls.whisper.last_in(), carol.me);
+    assert_eq!(received_during(&alice, 300), 0, "lui seul");
+    let seen = overheard(&carol, 200);
+    assert!(seen.is_empty(), "{seen:?}");
+    // Un absent donne la même chose : sa voix part, sans rien apprendre.
+    let nobody = carol.s.controls.whisper.away("personne");
+    press(&carol, nobody);
+    assert!(carol.s.controls.whispering.load(Ordering::Relaxed));
+    assert_eq!(received_during(&bob, 300), 0);
+    let seen = overheard(&carol, 200);
+    assert!(seen.is_empty(), "{seen:?}");
+
+    // Appelé, Bob peut répondre.
+    press(&carol, to_bob);
+    press(&bob, carol.me);
+    assert!(heard(&carol), "Carol entend la réponse");
+    bob.s.controls.whisper.want(audio::NOBODY);
+
+    // Le canal refuse les chuchotements, puis « Ne pas déranger » seul.
+    carol.s.msg(ClientMsg::SetChannelWhispers {
+        channel: den,
+        allowed: false,
+    });
+    assert!(heard(&bob), "Carol ne règle pas ce canal");
+    whispers(false);
+    assert_eq!(received_during(&bob, 400), 0, "chuchotements coupés");
+    assert!(carol.s.controls.whispering.load(Ordering::Relaxed));
+    whispers(true);
+    assert!(heard(&bob), "de nouveau permis");
+    rule(true);
+    assert_eq!(received_during(&bob, 400), 0, "ne pas déranger");
+    rule(false);
+    assert!(heard(&bob));
+    carol.s.controls.whisper.want(audio::NOBODY);
+
+    // Dans un canal que tout le monde voit, « Ne pas déranger » bloque aussi, et
+    // la voix ne part même pas ; entre voisins, on se chuchote toujours.
+    alice.s.msg(ClientMsg::SetChannelRule(ChannelRule {
+        channel: home,
+        quiet: true,
+        lock: None,
+    }));
+    std::thread::sleep(Duration::from_millis(200));
+    alice.s.controls.muted.store(false, Ordering::Relaxed);
+    press(&bob, alice.me);
+    assert!(!bob.s.controls.whispering.load(Ordering::Relaxed));
+    assert_eq!(received_during(&alice, 300), 0, "Alice est tranquille");
+    press(&carol, alice.me);
+    assert!(heard(&alice), "sa voisine peut");
+
+    // Gardé après un redémarrage.
+    whispers(false);
+    drop((alice.s, bob.s, carol.s));
+    std::thread::sleep(Duration::from_millis(300));
+    let srv = restart(srv);
+    let list = |nick: &str| {
+        let c = join(&srv, nick);
+        hear(&c, "canaux sans chuchotements", |m| match m {
+            ServerMsg::NoWhispers(l) => Some(l.len()),
+            _ => None,
+        })
+    };
+    assert_eq!(list("Bob"), 1);
+    assert_eq!(list("Carol"), 0, "elle ne sait rien du canal");
 }
 
 /// Chaque droit retiré à un rôle est refusé par le serveur, pas seulement

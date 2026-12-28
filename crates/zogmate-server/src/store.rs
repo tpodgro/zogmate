@@ -74,6 +74,9 @@ pub struct LayoutChannel {
     pub no_text: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_voice: bool,
+    /// Pas de chuchotements venus d'un autre canal.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_whispers: bool,
     /// Canal des personnes inactives.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub afk: bool,
