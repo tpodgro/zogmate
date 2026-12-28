@@ -101,6 +101,11 @@ impl App {
     }
 
     pub(super) fn ui_toasts(&mut self, ctx: &egui::Context) {
+        self.ui_corner(ctx);
+        self.lobby.perched.clear();
+    }
+
+    fn ui_corner(&mut self, ctx: &egui::Context) {
         if self.toasts.is_empty() {
             return;
         }
@@ -115,13 +120,18 @@ impl App {
             if t.waits() && (hidden || !outside && minimized) {
                 t.at = Instant::now();
             }
+            // Vue dans la scène, elle ne recommence pas son temps ailleurs.
+            if t.alert.is_some_and(|key| self.lobby.perched.contains(&key)) {
+                t.out = Some(t.at);
+            }
             t.tick(outside, hidden, away);
         }
         self.drop_read_alerts();
         // Sans bulles au dehors, la carte du poke ou de l'appel suffit.
         let (poked, called) = (self.extras.poked(), self.calls.ringing());
+        let on_scene = (self.lobby.perched.iter()).any(|(sound, _)| *sound == Sound::Poke);
         self.drop_alerts(|(sound, _)| match sound {
-            Sound::Poke => !outside && poked,
+            Sound::Poke => poked && (!outside || on_scene),
             Sound::Ring => !outside || !called,
             _ => false,
         });
@@ -136,7 +146,9 @@ impl App {
             }
             return;
         }
-        let all: Vec<usize> = (0..self.toasts.len()).collect();
+        let all: Vec<usize> = (0..self.toasts.len())
+            .filter(|n| !self.on_scene(*n))
+            .collect();
         let shown = egui::Area::new(egui::Id::new("toasts"))
             .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-14.0, -60.0))
             .order(egui::Order::Foreground)
@@ -150,10 +162,15 @@ impl App {
         }
     }
 
+    /// La scène montre cette bulle au-dessus d'une flamme.
+    fn on_scene(&self, n: usize) -> bool {
+        self.toasts[n].alert.is_some_and(|key| self.perched(key))
+    }
+
     /// Les bulles dans leur propre fenêtre, dans un coin de l'écran.
     fn ui_outside(&mut self, ctx: &egui::Context) {
         let list: Vec<usize> = (0..self.toasts.len())
-            .filter(|n| !self.toasts[*n].missed)
+            .filter(|n| !self.toasts[*n].missed && !self.on_scene(*n))
             .collect();
         if list.is_empty() {
             return;

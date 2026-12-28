@@ -17,13 +17,27 @@ use zogmate_client::net;
 use zogmate_client::screen::Source;
 use zogmate_client::share_audio::Hearing;
 use zogmate_client::sounds::{Notice, Sound};
-use zogmate_proto::ClientInfo;
+use zogmate_proto::{ClientId, ClientInfo};
 
 struct PokeBanner {
+    /// Rien si le poke vient d'un autre serveur.
+    who: Option<ClientId>,
     from: String,
     message: String,
     at: Instant,
 }
+
+impl PokeBanner {
+    fn text(&self) -> String {
+        match self.message.is_empty() {
+            true => tf!("{} t'a poké", self.from),
+            false => tf!("{} t'a poké : {}", self.from, self.message),
+        }
+    }
+}
+
+/// Le temps de lire un poke.
+const POKE_LIFE: Duration = Duration::from_secs(12);
 
 #[derive(Default)]
 pub struct Extras {
@@ -48,6 +62,25 @@ pub struct Extras {
 impl Extras {
     pub fn poked(&self) -> bool {
         self.poke.is_some()
+    }
+
+    /// Le poke à montrer dans la scène : de qui, son texte, son âge et ce qui lui reste, en
+    /// secondes.
+    pub(super) fn poke_note(&self) -> Option<(ClientId, String, f32, f32)> {
+        let b = self.poke.as_ref()?;
+        let age = b.at.elapsed();
+        let left = POKE_LIFE.saturating_sub(age);
+        Some((b.who?, b.text(), age.as_secs_f32(), left.as_secs_f32()))
+    }
+
+    pub(super) fn drop_poke(&mut self) {
+        self.poke = None;
+    }
+
+    pub(super) fn hold_poke(&mut self, more: Duration) {
+        if let Some(b) = &mut self.poke {
+            b.at = (b.at + more).min(Instant::now());
+        }
     }
 }
 
@@ -238,7 +271,13 @@ impl App {
     // Poke
     // -----------------------------------------------------------------------
 
-    pub(super) fn receive_poke(&mut self, from: String, message: String, voice: u8) {
+    pub(super) fn receive_poke(
+        &mut self,
+        who: Option<ClientId>,
+        from: String,
+        message: String,
+        voice: u8,
+    ) {
         if !self.settings.accept_pokes {
             return;
         }
@@ -277,36 +316,37 @@ impl App {
                 self.extras.shake = Some((Instant::now(), rect.min));
             }
         }
+        let banner = PokeBanner {
+            who,
+            from,
+            message,
+            at: Instant::now(),
+        };
+        let text = banner.text();
         if let Some(v) = &mut self.view {
-            let text = if message.is_empty() {
-                tf!("{} t'a poké", from)
-            } else {
-                tf!("{} t'a poké : {}", from, message)
-            };
-            v.info(text);
+            v.info(text.clone());
         }
         if self.settings.alert(Sound::Poke) {
             // La carte, dans la fenêtre, permet de répondre.
             if self.alerts_go_out() {
-                let text = match message.is_empty() {
-                    true => tf!("{} t'a poké", from),
-                    false => tf!("{} t'a poké : {}", from, message),
-                };
                 self.alert(Alert::new(Sound::Poke, 0u64, text));
             }
-            self.extras.poke = Some(PokeBanner {
-                from,
-                message,
-                at: Instant::now(),
-            });
+            self.extras.poke = Some(banner);
         }
         ctx.request_repaint();
     }
 
     pub(super) fn ui_poke_banner(&mut self, ctx: &egui::Context) {
         let Some(b) = &self.extras.poke else { return };
-        if b.at.elapsed() > Duration::from_secs(12) {
+        if b.at.elapsed() > POKE_LIFE {
             self.extras.poke = None;
+            return;
+        }
+        ctx.request_repaint_after(Duration::from_millis(500));
+        // La scène le montre au-dessus d'une flamme.
+        if b.who
+            .is_some_and(|who| self.perched((Sound::Poke, who.into())))
+        {
             return;
         }
         let title = tf!("{} t'a poké", b.from);
@@ -314,7 +354,6 @@ impl App {
         if close {
             self.extras.poke = None;
         }
-        ctx.request_repaint_after(Duration::from_millis(500));
     }
 
     // -----------------------------------------------------------------------

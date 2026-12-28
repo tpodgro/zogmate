@@ -664,7 +664,9 @@ impl App {
         });
         form::group(ui, "", |ui| {
             let label = tr("Alertes à l'écran");
-            let hint = tr("Une bulle en bas à droite. Un clic mène à ce qu'elle annonce");
+            let hint = tr(
+                "Une bulle en bas à droite, ou au-dessus de la flamme dans le lobby. Un clic mène à ce qu'elle annonce",
+            );
             changed.any |= form::toggle(ui, &mut s.alerts, label, hint);
             if s.alerts {
                 let label = tr("Hors de Zogmate, sur le bureau");
