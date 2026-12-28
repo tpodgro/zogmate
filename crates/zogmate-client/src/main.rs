@@ -358,6 +358,8 @@ struct ServerView {
     /// Partages qui emportent les voix de leur canal, si le serveur connaît le
     /// protocole 18.
     voiced: Option<HashSet<ClientId>>,
+    /// Ceux qui, on me l'a dit, emportent ma voix avec leur partage.
+    carriers: HashSet<ClientId>,
     /// Chaînes Twitch par identité, si le serveur connaît le protocole 19.
     twitch: Option<HashMap<String, String>>,
     /// Celles qui sont en direct.
@@ -442,6 +444,16 @@ impl ServerView {
                 let around = self.clients.values().filter(|c| c.channel == s.channel);
                 around.map(|c| (c.id, s.id))
             })
+            .collect()
+    }
+
+    /// Qui, dans mon canal, partage son écran avec les voix du canal.
+    fn carriers(&self) -> HashSet<ClientId> {
+        let mine = self.my_channel();
+        let with = self.voiced.iter().flatten();
+        with.filter_map(|id| self.clients.get(id))
+            .filter(|c| c.sharing && c.channel == mine && c.id != self.me)
+            .map(|c| c.id)
             .collect()
     }
 
@@ -1499,6 +1511,7 @@ impl App {
                 locked_places: None,
                 screen_sizes: None,
                 voiced: None,
+                carriers: HashSet::new(),
                 twitch: None,
                 twitch_live: Vec::new(),
                 role_icons: HashMap::new(),
@@ -2278,6 +2291,7 @@ impl App {
         for a in alerts {
             self.alert(a);
         }
+        self.tell_carriers();
         // Gardée aussi longtemps que son message : le serveur, lui, l'effacera.
         for f in &new_files {
             if self.keep.holds(&f.id) {
@@ -3263,16 +3277,6 @@ impl App {
         }
     }
 
-    /// Qui, dans mon canal, partage son écran avec les voix du canal.
-    fn carried_by(&self) -> Option<&str> {
-        let v = self.view.as_ref()?;
-        let mine = v.my_channel();
-        let with = v.voiced.as_ref()?.iter();
-        with.filter_map(|id| v.clients.get(id))
-            .find(|c| c.sharing && c.channel == mine && c.id != v.me)
-            .map(|c| c.nickname.as_str())
-    }
-
     /// Panneau de droite : le tchat, les membres, les infos ou la scène.
     fn ui_side(&mut self, ui: &mut egui::Ui) {
         let p = pal();
@@ -3820,7 +3824,12 @@ impl App {
         } else {
             (icons::MIC, tr("Couper le micro"))
         };
-        let tip = self.with_shortcut(tip, keys::Act::Mute);
+        let mut tip = self.with_shortcut(tip, keys::Act::Mute);
+        // L'alerte est passée : le micro le rappelle à qui le survole.
+        for name in v.carriers.iter().filter_map(|id| v.clients.get(id)) {
+            tip += "\n";
+            tip += &tf!("Les spectateurs de {} t'entendent aussi.", name.nickname);
+        }
         // Je parle, micro coupé : le bouton appelle une fois, puis se tait.
         let call = egui::Id::new("micro-appelle");
         if self.controls.unheard.swap(false, Ordering::Relaxed) && muted {
@@ -3975,22 +3984,6 @@ impl App {
                     if Btn::plain(tr("Couper aussi pour eux")).small().show(ui) {
                         actions.push(Action::MuteStream);
                     }
-                });
-            ui.add_space(6.0);
-        }
-        // Un stream emporte aussi ma voix ailleurs : il faut le savoir.
-        if let Some(name) = self.carried_by() {
-            egui::Frame::new()
-                .fill(p.rail)
-                .corner_radius(12)
-                .inner_margin(egui::Margin::symmetric(10, 8))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.label(icons::text_sized(icons::PEOPLE, "", 16.0, Some(p.accent)));
-                        let text = tf!("Les spectateurs de {} t'entendent aussi.", name);
-                        ui.add(egui::Label::new(RichText::new(text).size(13.0)).wrap());
-                    });
                 });
             ui.add_space(6.0);
         }
