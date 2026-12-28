@@ -78,14 +78,21 @@ const FAMILIES: [&str; skin::SLOTS.len()] = [
 ];
 
 /// Tous les objets, avec les noms de l'application : `[[famille, numéro], nom,
-/// nom de la famille]`.
+/// nom de la famille]`. Puis les packs, dans l'ordre de leurs numéros : `[nom, objets]`.
 static GOODS: LazyLock<String> = LazyLock::new(|| {
     let worn = (0..skin::SLOTS.len()).flat_map(|s| (1..=skin::count(s)).map(move |n| (s as u8, n)));
     let voices = (1..).zip(voices::SOLD).map(|(n, _)| (voices::FAMILY, n));
     let pokes = pokes::sold().map(|(n, _)| (pokes::FAMILY, n));
     let all = worn.chain(voices).chain(pokes);
     let named = all.filter_map(|i| known(i).map(|(family, name)| (i, name, family)));
-    json!(named.collect::<Vec<_>>()).to_string()
+    let packs = skin::packs()
+        .iter()
+        .map(|(name, worn)| (name, skin::pack_items(worn).collect::<Vec<_>>()));
+    json!({
+        "items": named.collect::<Vec<_>>(),
+        "packs": packs.collect::<Vec<_>>(),
+    })
+    .to_string()
 });
 
 /// Une ligne du journal du panel. Jamais un code cadeau, ni une clé.
@@ -254,6 +261,12 @@ fn change(order: &Admin) -> Option<String> {
             format!("#{} : {change:+} Sparks{}", who(id), because(note.trim()))
         }
         Admin::Give { id, item } => format!("#{} : {} donné", who(id), item_name(*item)),
+        Admin::GivePack { id, pack } => {
+            let at = usize::from(*pack).checked_sub(1);
+            let pack = at.and_then(|at| skin::packs().get(at));
+            let name = pack.map_or("inconnu", |(name, _)| name);
+            format!("#{} : Pack « {name} » donné", who(id))
+        }
         Admin::Take { id, item } => format!("#{} : {} repris", who(id), item_name(*item)),
         Admin::ClearTier(id) => format!("#{} : palier retiré", who(id)),
         Admin::Judge { n, status } => format!("Feedback n° {n} {}", status_name(*status)),

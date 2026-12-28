@@ -523,6 +523,34 @@ fn a_pack_costs_less_and_comes_whole() {
     assert_eq!((balance(&mut l, "a"), balance(&mut l, "b")), (250, 220));
 }
 
+#[test]
+fn a_given_pack_brings_what_is_missing() {
+    let dir = Dir::new();
+    {
+        let mut l = dir.ledger();
+        open(&mut l, "a", MONDAY);
+        l.give("a", (1, 2), MONDAY).unwrap();
+        // (1, 1) est gratuit et (1, 2) déjà là : seul (2, 1) est offert.
+        let sheet = l.give_pack("a", 1, MONDAY).unwrap();
+        assert_eq!((sheet.items, sheet.balance), (vec![(1, 2), (2, 1)], 0));
+        for n in [1, 3] {
+            assert_eq!(
+                l.give_pack("a", n, MONDAY).err(),
+                Some(Refusal::AlreadyOwned)
+            );
+        }
+        for n in [0, 4] {
+            assert_eq!(
+                l.give_pack("a", n, MONDAY).err(),
+                Some(Refusal::UnknownItem)
+            );
+        }
+        assert_eq!(l.give_pack("b", 1, MONDAY).err(), Some(Refusal::NotOpened));
+    }
+    let l = dir.ledger();
+    assert_eq!(l.unlocked("a").items, vec![(1, 2), (2, 1)]);
+}
+
 fn give(l: &mut Ledger, from: &str, to: &str, amount: u32, now: u64) -> Result<State, Refusal> {
     let to = to.to_string();
     l.act(from, Action::Send { to, amount }, now)
