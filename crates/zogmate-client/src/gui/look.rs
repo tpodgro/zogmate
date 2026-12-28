@@ -1073,6 +1073,15 @@ impl App {
                 {
                     now.1 = dyed;
                 }
+                if slot == slots::MATTER {
+                    form::note(
+                        ui,
+                        tr(
+                            "Une matière remplace la couleur de ta flamme : la changer n'a plus d'effet sur elle. Cette couleur reste celle de ton pseudo et de la bannière de ton profil.",
+                        ),
+                    );
+                    ui.add_space(4.0);
+                }
                 // Un visage d'avant se défait en éléments dès qu'on en touche un.
                 let part = matches!(slot, slots::EYES | slots::MOUTH | slots::TRIM);
                 let (shape, skin) = if part {
