@@ -647,7 +647,8 @@ impl App {
     /// La partie du canal, annoncée au-dessus du reste quand on ne la voit pas.
     pub(super) fn ui_game_banner(&mut self, ui: &mut egui::Ui) {
         let Some(t) = self.play.table.as_ref().filter(|_| !self.game_shown()) else {
-            if self.play.table.is_none() {
+            // Le choix d'un jeu montre des cartes : on les garde tant qu'il est ouvert.
+            if self.play.table.is_none() && !self.play.choosing {
                 super::parlor::leave(ui.ctx());
             }
             return;
