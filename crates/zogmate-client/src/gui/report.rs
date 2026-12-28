@@ -80,7 +80,11 @@ impl<'a> MakeWriter<'a> for Journal {
 pub fn start_log() {
     let journal = Journal(Mutex::new(Journal::open(&log_path())));
     let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-        tracing_subscriber::EnvFilter::new("warn,mainline=off,zogmate=info,zogmate_client=info")
+        // Sans IPv6, chaque essai vers l'adresse IPv6 d'un ami échoue, sans
+        // conséquence : ces lignes noyaient le reste du rapport.
+        tracing_subscriber::EnvFilter::new(
+            "warn,mainline=off,quinn_udp=error,zogmate=info,zogmate_client=info",
+        )
     });
     tracing_subscriber::fmt()
         .with_env_filter(filter)
