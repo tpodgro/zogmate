@@ -2,6 +2,7 @@
 //! boucle (voir `tools/gen-outils.py`), et de quoi peindre une flamme avec elles.
 
 use super::parlor::Slot;
+use super::raster;
 use super::skin::{self, Frame, Sheet};
 use eframe::egui::{self, Color32, Mesh, Pos2, Rect, TextureHandle, Vec2, pos2, vec2};
 use std::collections::HashMap;
@@ -14,6 +15,10 @@ const SEEN: f64 = 5.0;
 
 /// Sous cette taille, en pixels, une flamme se contente de la première image.
 const FINE: f32 = 90.0;
+
+/// Un dessin plus grand, en pixels de côté, garde ses formes : le peindre à l'avance
+/// prendrait plus de temps et de place que de le renvoyer.
+const SMALL: f32 = 240.0;
 
 /// Les images déjà ouvertes.
 #[derive(Default)]
@@ -191,11 +196,37 @@ impl Art {
             .for_each(|v| v.pos = to(v.pos));
     }
 
-    pub fn shrink_to_fit(&mut self) {
-        for mesh in self.under.iter_mut().chain([&mut self.mesh]) {
-            mesh.vertices.shrink_to_fit();
-            mesh.indices.shrink_to_fit();
+    /// Le même dessin, ses formes peintes une fois pour toutes. Une petite flamme
+    /// habillée compte des milliers de points, à renvoyer sinon à chaque image : la
+    /// garde-robe en montre trente. `pixel` : sa taille, en points. Se déplace
+    /// ensuite d'un nombre entier de pixels.
+    pub fn painted(mut self, pixel: f32) -> Self {
+        let Some(ctx) = self.ctx.clone() else {
+            return self;
+        };
+        if !self.mesh.is_empty() {
+            self.under.push(std::mem::take(&mut self.mesh));
         }
+        for mesh in &mut self.under {
+            let bounds = mesh.calc_bounds();
+            let plain = mesh.texture_id == egui::TextureId::default();
+            if !plain || !bounds.is_positive() || bounds.size().max_elem() > SMALL * pixel {
+                mesh.vertices.shrink_to_fit();
+                mesh.indices.shrink_to_fit();
+                continue;
+            }
+            let area = Rect::from_min_max(
+                (bounds.min / pixel).floor() * pixel,
+                (bounds.max / pixel).ceil() * pixel,
+            );
+            let image = raster::flat(std::mem::take(mesh), area, 1.0 / pixel);
+            let texture = ctx.load_texture("flamme", image, egui::TextureOptions::LINEAR);
+            mesh.texture_id = texture.id();
+            let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            mesh.add_rect_with_uv(area, whole, Color32::WHITE);
+            self.held.push(texture);
+        }
+        self
     }
 
     #[cfg(test)]
@@ -356,6 +387,52 @@ mod tests {
         }
         assert!(shown.0.len() <= 6, "{}", shown.0.len());
         assert_eq!(all.image(5).pixels, [Color32::TRANSPARENT, Color32::RED]);
+    }
+
+    /// Peinte d'avance, une petite flamme habillée est la même, à toutes les échelles
+    /// de Windows, et ne coûte presque plus rien à renvoyer.
+    #[test]
+    fn a_small_flame_painted_ahead_looks_the_same() {
+        use crate::flame::{Flame, Form, Gaze, Mood, Now};
+        for ppp in [1.0f32, 1.25, 1.5] {
+            let ctx = egui::Context::default();
+            // Un pack : chapeau, barbe, parure, sans outil à charger.
+            let form = Form::new("quelqu'un", 2).dressed(&[1, 1, 2, 3, 4]);
+            let flame = Flame {
+                form: &form,
+                now: Now::default(),
+                mood: Mood::Calm,
+                color: Color32::from_rgb(0xff, 0x50, 0x20),
+                gaze: Gaze::default(),
+                back: false,
+                spin: 0.0,
+                light: None,
+            };
+            let mut art = Art::new(&ctx);
+            let out = ctx.run(egui::RawInput::default(), |_| {});
+            let mut raster = raster::Raster::default();
+            raster.update(&out.textures_delta);
+            flame.mesh(&mut art, Pos2::ZERO, 60.0, 1.0 / ppp);
+            let ahead = art.clone().painted(1.0 / ppp);
+            let out = ctx.run(egui::RawInput::default(), |_| {});
+            raster.update(&out.textures_delta);
+            assert!(art.vertices().count() > 300);
+            assert_eq!(ahead.vertices().count(), 4);
+            let area = Rect::from_center_size(pos2(0.0, -16.0), vec2(160.0, 160.0));
+            let look = |art: Art| {
+                let all = art.under.into_iter().chain([art.mesh]);
+                let shapes = all.map(|mesh| egui::ClippedPrimitive {
+                    clip_rect: area,
+                    primitive: egui::epaint::Primitive::Mesh(mesh),
+                });
+                raster.paint(&shapes.collect::<Vec<_>>(), area, ppp).pixels
+            };
+            let (now, then) = (look(ahead), look(art));
+            assert!(now.iter().filter(|p| p[3] > 200).count() > 500);
+            for (a, b) in now.iter().flatten().zip(then.iter().flatten()) {
+                assert!(a.abs_diff(*b) <= 2, "{ppp} {a} {b}");
+            }
+        }
     }
 
     /// Une boucle qu'on ne voit plus rend sa mémoire ; celle qu'on voit reste.

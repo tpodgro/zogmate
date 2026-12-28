@@ -252,7 +252,8 @@ pub fn waiting_at(ui: &egui::Ui, rect: egui::Rect) {
 /// Le dessin d'une flamme au repos, et quand on l'a vu pour la dernière fois.
 type Drawn = (f64, Art);
 
-/// Un dessin pèse 100 Ko : passé ce temps sans le voir, en secondes, on l'oublie.
+/// Un dessin prend quelques dizaines de Ko : passé ce temps sans le voir, en secondes,
+/// on l'oublie.
 const SEEN: f64 = 5.0;
 
 thread_local! {
@@ -332,15 +333,15 @@ pub fn paint_with(
         let time = ui.input(|i| i.time);
         tidy(drawn, time);
         let new = || {
-            let mut art = draw(&form_of(name, face), now, Pos2::ZERO);
-            art.shrink_to_fit();
-            (time, art)
+            let art = draw(&form_of(name, face), now, Pos2::ZERO);
+            (time, art.painted(pixel))
         };
         let (seen, art) = drawn.entry(key.finish()).or_insert_with(new);
         *seen = time;
         art.clone()
     });
-    art.translate(at.to_vec2());
+    // Au pixel près : le dessin reste net.
+    art.translate((at.to_vec2() / pixel).round() * pixel);
     art.paint(ui.painter());
 }
 

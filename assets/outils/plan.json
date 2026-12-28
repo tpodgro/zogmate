@@ -7,31 +7,31 @@
     108.89,
     270.0
    ],
-   "colonnes": 8,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 12,
+   "images": 48,
+   "cadence": 22
   },
   "Micro": {
    "place": [
-    266.67,
+    265.56,
     206.67,
-    113.33,
+    114.44,
     160.0
    ],
-   "colonnes": 6,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 8,
+   "images": 48,
+   "cadence": 22
   },
   "Tasse": {
    "place": [
     307.78,
-    200.0,
+    198.89,
     115.56,
-    177.78
+    178.89
    ],
-   "colonnes": 6,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 8,
+   "images": 48,
+   "cadence": 22
   },
   "Manette": {
    "place": [
@@ -40,9 +40,9 @@
     160.0,
     114.44
    ],
-   "colonnes": 4,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 6,
+   "images": 48,
+   "cadence": 22
   },
   "Marteau": {
    "place": [
@@ -51,9 +51,9 @@
     164.44,
     226.67
    ],
-   "colonnes": 6,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 8,
+   "images": 48,
+   "cadence": 22
   },
   "Clé à molette": {
    "place": [
@@ -62,9 +62,9 @@
     132.22,
     235.56
    ],
-   "colonnes": 6,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 8,
+   "images": 48,
+   "cadence": 22
   },
   "Baguette": {
    "place": [
@@ -73,9 +73,9 @@
     155.56,
     254.44
    ],
-   "colonnes": 6,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 8,
+   "images": 48,
+   "cadence": 22
   },
   "Guitare": {
    "place": [
@@ -84,9 +84,9 @@
     165.56,
     242.22
    ],
-   "colonnes": 6,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 8,
+   "images": 48,
+   "cadence": 22
   },
   "Épée": {
    "place": [
@@ -95,9 +95,9 @@
     115.56,
     264.44
    ],
-   "colonnes": 8,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 12,
+   "images": 48,
+   "cadence": 22
   },
   "Ballon": {
    "place": [
@@ -106,20 +106,20 @@
     157.78,
     347.78
    ],
-   "colonnes": 8,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 12,
+   "images": 48,
+   "cadence": 22
   },
   "Trident": {
    "place": [
     278.89,
     61.11,
-    177.78,
+    178.89,
     326.67
    ],
-   "colonnes": 6,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 8,
+   "images": 48,
+   "cadence": 22
   },
   "Faux": {
    "place": [
@@ -128,9 +128,9 @@
     207.78,
     322.22
    ],
-   "colonnes": 6,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 8,
+   "images": 48,
+   "cadence": 22
   },
   "Sabre néon": {
    "place": [
@@ -139,9 +139,9 @@
     140.0,
     312.22
    ],
-   "colonnes": 8,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 12,
+   "images": 48,
+   "cadence": 22
   },
   "Sceptre": {
    "place": [
@@ -150,9 +150,9 @@
     155.56,
     343.33
    ],
-   "colonnes": 8,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 12,
+   "images": 48,
+   "cadence": 22
   },
   "Galaxie": {
    "place": [
@@ -161,9 +161,9 @@
     207.78,
     160.0
    ],
-   "colonnes": 4,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 6,
+   "images": 48,
+   "cadence": 22
   },
   "Dragonnet": {
    "place": [
@@ -172,9 +172,9 @@
     192.22,
     173.33
    ],
-   "colonnes": 4,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 6,
+   "images": 48,
+   "cadence": 22
   },
   "Parapluie": {
    "place": [
@@ -183,9 +183,9 @@
     203.33,
     300.0
    ],
-   "colonnes": 6,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 8,
+   "images": 48,
+   "cadence": 22
   },
   "Canne à pêche": {
    "place": [
@@ -194,20 +194,20 @@
     177.78,
     270.0
    ],
-   "colonnes": 6,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 8,
+   "images": 48,
+   "cadence": 22
   },
   "Pizza": {
    "place": [
     287.78,
-    86.67,
+    85.56,
     171.11,
-    252.22
+    253.33
    ],
-   "colonnes": 6,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 8,
+   "images": 48,
+   "cadence": 22
   },
   "Livre": {
    "place": [
@@ -216,20 +216,20 @@
     171.11,
     153.33
    ],
-   "colonnes": 4,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 6,
+   "images": 48,
+   "cadence": 22
   },
   "Lanterne": {
    "place": [
-    270.0,
+    268.89,
     301.11,
-    127.78,
+    130.0,
     140.0
    ],
-   "colonnes": 6,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 8,
+   "images": 48,
+   "cadence": 22
   },
   "Glace": {
    "place": [
@@ -238,9 +238,9 @@
     124.44,
     283.33
    ],
-   "colonnes": 8,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 12,
+   "images": 48,
+   "cadence": 22
   },
   "Pinceau": {
    "place": [
@@ -249,9 +249,9 @@
     143.33,
     258.89
    ],
-   "colonnes": 6,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 8,
+   "images": 48,
+   "cadence": 22
   },
   "Appareil photo": {
    "place": [
@@ -260,9 +260,9 @@
     168.89,
     128.89
    ],
-   "colonnes": 4,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 6,
+   "images": 48,
+   "cadence": 22
   },
   "Bouclier": {
    "place": [
@@ -271,9 +271,9 @@
     165.56,
     181.11
    ],
-   "colonnes": 6,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 8,
+   "images": 48,
+   "cadence": 22
   },
   "Drapeau": {
    "place": [
@@ -282,9 +282,9 @@
     143.33,
     283.33
    ],
-   "colonnes": 6,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 8,
+   "images": 48,
+   "cadence": 22
   },
   "Potion": {
    "place": [
@@ -293,31 +293,31 @@
     112.22,
     220.0
    ],
-   "colonnes": 6,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 8,
+   "images": 48,
+   "cadence": 22
   },
   "Foudre": {
    "place": [
-    266.67,
+    264.44,
     84.44,
-    200.0,
+    202.22,
     300.0
    ],
-   "colonnes": 6,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 8,
+   "images": 48,
+   "cadence": 22
   },
   "Comète": {
    "place": [
-    176.67,
+    175.56,
     248.89,
-    221.11,
+    222.22,
     118.89
    ],
-   "colonnes": 4,
-   "images": 24,
-   "cadence": 11
+   "colonnes": 6,
+   "images": 48,
+   "cadence": 22
   }
  },
  "repos": {
@@ -345,7 +345,7 @@
     80
    ],
    [
-    327,
+    329,
     403,
     72,
     51
@@ -444,7 +444,7 @@
     465,
     162,
     77,
-    113
+    114
    ],
    [
     2,
@@ -455,11 +455,11 @@
    [
     83,
     403,
-    57,
+    58,
     63
    ],
    [
-    144,
+    145,
     403,
     76,
     58
@@ -491,13 +491,13 @@
    [
     494,
     2,
-    90,
+    91,
     135
    ],
    [
-    224,
+    225,
     403,
-    99,
+    100,
     53
    ]
   ]

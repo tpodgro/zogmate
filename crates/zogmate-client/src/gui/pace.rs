@@ -58,10 +58,11 @@ impl Cost {
         let Some(spent) = spent else { return };
         let since = self.since.unwrap_or((now, spent));
         self.since = Some(since);
-        if now - since.0 < MEASURE {
+        // Une image seule, après un long repos, coûte toujours plus cher.
+        if now - since.0 < MEASURE || self.pictures < 20 {
             return;
         }
-        let one = (spent.saturating_sub(since.1)).as_secs_f64() / f64::from(self.pictures.max(1));
+        let one = spent.saturating_sub(since.1).as_secs_f64() / f64::from(self.pictures);
         if one > SHARE * REST.as_secs_f64() {
             self.heavy = Some(now);
         }
@@ -265,8 +266,8 @@ mod tests {
     fn costly_pictures_are_noticed() {
         let start = Instant::now();
         let mut cost = Cost::default();
+        let mut spent = Duration::ZERO;
         let mut run = |from: u64, each: Duration| {
-            let mut spent = Duration::from_secs(from);
             for second in from..from + 5 {
                 cost.note(start + Duration::from_secs(second), Some(spent));
                 cost.pictures += 30;
