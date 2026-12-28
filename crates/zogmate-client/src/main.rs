@@ -649,6 +649,8 @@ struct Toast {
     swipe: bubbles::Swipe,
     /// Depuis quand elle est montrée hors de la fenêtre.
     out: Option<Instant>,
+    /// Passée pendant que je n'étais pas devant Zogmate : elle revient avec moi.
+    missed: bool,
     /// Annonce du volume : la suivante la remplace.
     volume: bool,
     error: bool,
@@ -992,6 +994,7 @@ impl App {
             alert: None,
             swipe: Default::default(),
             out: None,
+            missed: false,
             volume: false,
             error,
             gains: Vec::new(),

@@ -1,5 +1,5 @@
-//! Les bulles : en bas à droite de la fenêtre ou, quand elle est réduite ou en
-//! arrière-plan, dans un coin de l'écran. On les jette en les faisant glisser
+//! Les bulles : dans un coin de l'écran, par-dessus les autres fenêtres, ou en bas
+//! à droite de celle de Zogmate si on préfère. On les jette en les faisant glisser
 //! hors de l'écran.
 
 use super::theme::{self, pal};
@@ -18,6 +18,8 @@ const QUICK: f32 = 600.0;
 const GONE: f32 = WIDE + 40.0;
 /// Autour des bulles, dans leur propre fenêtre.
 const PAD: f32 = 12.0;
+/// Taille de leur fenêtre avant de les avoir dessinées.
+const FIRST: egui::Vec2 = egui::vec2(WIDE + 2.0 * PAD, 80.0);
 
 /// Le geste qui jette une bulle.
 #[derive(Default)]
@@ -61,9 +63,27 @@ impl Swipe {
 }
 
 impl Toast {
-    /// Elle attend qu'on revienne, si on n'est pas devant la fenêtre.
+    /// Si on n'est pas devant Zogmate, elle attend qu'on revienne.
     fn waits(&self) -> bool {
         self.alert.is_some() || !self.gains.is_empty()
+    }
+
+    /// Une image de plus. `outside` : elle est sur le bureau ; `hidden` : un jeu en
+    /// plein écran l'y cache ; `away` : je ne suis pas devant Zogmate.
+    fn tick(&mut self, outside: bool, hidden: bool, away: bool) {
+        let now = Instant::now();
+        if self.missed && !away {
+            (self.missed, self.out, self.at) = (false, None, now);
+        }
+        if outside && !hidden {
+            let since = *self.out.get_or_insert(now);
+            self.missed |= away && self.waits() && since.elapsed() >= self.life();
+        }
+    }
+
+    fn over(&self, outside: bool) -> bool {
+        let since = self.out.filter(|_| outside).unwrap_or(self.at);
+        !self.missed && since.elapsed() >= self.life()
     }
 }
 
@@ -75,47 +95,52 @@ struct Shown {
 }
 
 impl App {
-    /// Les alertes s'affichent-elles hors de la fenêtre en ce moment ?
+    /// Les bulles s'affichent-elles hors de la fenêtre en ce moment ?
     pub(super) fn alerts_go_out(&self) -> bool {
-        self.settings.alerts_outside && !self.focused
+        self.settings.alerts_outside && (place::free() || !self.focused)
     }
 
     pub(super) fn ui_toasts(&mut self, ctx: &egui::Context) {
-        let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
-        let outside = self.alerts_go_out();
-        // Les alertes et les Sparks gagnés attendent qu'on revienne. Sur un
-        // deuxième écran, on les voit : sans bulles au dehors, elles passent.
-        if minimized || outside {
-            let held = self.toasts.iter_mut().filter(|t| t.waits());
-            held.for_each(|t| t.at = Instant::now());
-        }
-        self.drop_read_alerts();
-        // La carte du poke ou de l'appel prend le relais dans la fenêtre.
-        let (poked, called) = (self.extras.poked(), self.calls.ringing());
-        let here = !outside;
-        self.drop_alerts(|(sound, _)| match sound {
-            Sound::Poke => here && poked,
-            Sound::Ring => here || !called,
-            _ => false,
-        });
-        self.toasts
-            .retain(|t| t.at.elapsed() < t.life() && !t.swipe.done());
-        if outside {
-            self.ui_outside(ctx);
-        }
-        let inside: Vec<usize> = (0..self.toasts.len())
-            .filter(|n| !outside || !self.toasts[*n].waits())
-            .collect();
-        if !self.toasts.is_empty() {
-            ctx.request_repaint_after(Duration::from_millis(500));
-        }
-        if inside.is_empty() {
+        if self.toasts.is_empty() {
             return;
         }
+        use zogmate_client::front;
+        let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
+        let (outside, away) = (self.alerts_go_out(), !self.focused);
+        let full = self.settings.alerts_full;
+        let hidden = outside && (front::exclusive() || !full && front::busy());
+        for t in &mut self.toasts {
+            // Les alertes et les Sparks gagnés attendent qu'on puisse les voir. Sur
+            // un deuxième écran, on les voit : sans bulles au dehors, elles passent.
+            if t.waits() && (hidden || !outside && minimized) {
+                t.at = Instant::now();
+            }
+            t.tick(outside, hidden, away);
+        }
+        self.drop_read_alerts();
+        // Sans bulles au dehors, la carte du poke ou de l'appel suffit.
+        let (poked, called) = (self.extras.poked(), self.calls.ringing());
+        self.drop_alerts(|(sound, _)| match sound {
+            Sound::Poke => !outside && poked,
+            Sound::Ring => !outside || !called,
+            _ => false,
+        });
+        self.toasts.retain(|t| !t.over(outside) && !t.swipe.done());
+        if self.toasts.is_empty() {
+            return;
+        }
+        ctx.request_repaint_after(Duration::from_millis(500));
+        if outside {
+            if !hidden {
+                self.ui_outside(ctx);
+            }
+            return;
+        }
+        let all: Vec<usize> = (0..self.toasts.len()).collect();
         let shown = egui::Area::new(egui::Id::new("toasts"))
             .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-14.0, -60.0))
             .order(egui::Order::Foreground)
-            .show(ctx, |ui| self.bubbles(ui, &inside, false))
+            .show(ctx, |ui| self.bubbles(ui, &all, false))
             .inner;
         if let Some(n) = shown.clicked {
             match self.toasts[n].go {
@@ -127,21 +152,15 @@ impl App {
 
     /// Les bulles dans leur propre fenêtre, dans un coin de l'écran.
     fn ui_outside(&mut self, ctx: &egui::Context) {
-        use zogmate_client::front;
-        let hidden = front::exclusive() || !self.settings.alerts_full && front::busy();
-        if hidden {
-            return;
-        }
-        let mut list = Vec::new();
-        for (n, t) in self.toasts.iter_mut().enumerate() {
-            let life = t.life();
-            if t.waits() && t.out.get_or_insert_with(Instant::now).elapsed() < life {
-                list.push(n);
-            }
-        }
+        let list: Vec<usize> = (0..self.toasts.len())
+            .filter(|n| !self.toasts[*n].missed)
+            .collect();
         if list.is_empty() {
             return;
         }
+        // Devant Zogmate, sur le même écran que lui ; sinon, sur le principal.
+        let near = ctx.input(|i| i.viewport().outer_rect.filter(|_| i.focused));
+        let near = near.map(|r| r.center() * ctx.pixels_per_point());
         let title = place::title();
         let builder = egui::ViewportBuilder::default()
             .with_title(&title)
@@ -152,7 +171,12 @@ impl App {
             .with_taskbar(false)
             .with_active(false)
             .with_window_level(egui::WindowLevel::AlwaysOnTop)
-            .with_inner_size([WIDE + 2.0 * PAD, 80.0]);
+            .with_inner_size(FIRST);
+        // Tout de suite au bon endroit, avant de connaître sa vraie taille.
+        let builder = match corner(ctx, near) {
+            Some(c) => builder.with_position(c / ctx.pixels_per_point() - FIRST),
+            None => builder,
+        };
         let id = egui::ViewportId::from_hash_of("alertes");
         let shown = ctx.show_viewport_immediate(id, builder, |ctx, _| {
             let shown = egui::Area::new(egui::Id::new("toasts"))
@@ -165,7 +189,7 @@ impl App {
             let high: f32 = all.fold(0.0, |h, r| h + r.height() + 6.0) - 6.0 + 2.0 * PAD;
             let size = egui::vec2(WIDE + 2.0 * PAD, high.ceil().max(40.0));
             let scale = ctx.pixels_per_point();
-            if let Some(corner) = corner(ctx) {
+            if let Some(corner) = corner(ctx, near) {
                 let at = egui::pos2(corner.x / scale, corner.y / scale) - size;
                 let now = ctx.input(|i| i.viewport().clone());
                 if now
@@ -184,10 +208,12 @@ impl App {
             shown
         });
         if let Some(n) = shown.clicked {
-            let go = self.toasts[n].go;
-            self.toasts.remove(n);
-            self.come_forward(ctx);
-            if let Some(go) = go {
+            let t = self.toasts.remove(n);
+            // Un simple message (« Profil enregistré ») ne mène nulle part.
+            if t.waits() {
+                self.come_forward(ctx);
+            }
+            if let Some(go) = t.go {
                 self.follow_alert(go);
             }
         }
@@ -286,11 +312,17 @@ fn bubble(ui: &mut egui::Ui, t: &Toast, outside: bool) -> egui::Rect {
     shown.response.rect
 }
 
-/// Le bas à droite de l'écran principal, au-dessus de la barre des tâches, en
-/// pixels.
-fn corner(ctx: &egui::Context) -> Option<egui::Pos2> {
+/// Le bas à droite de l'écran où se trouve `near`, ou de l'écran principal,
+/// au-dessus de la barre des tâches. Tout est en pixels.
+fn corner(ctx: &egui::Context, near: Option<egui::Pos2>) -> Option<egui::Pos2> {
     let screens = super::overlay::screen_rects(ctx.pixels_per_point());
-    let [_, _, right, bottom] = *screens.first()?;
+    let holds = |s: &&[i32; 4]| {
+        near.is_some_and(|p| {
+            let [left, top, right, bottom] = s.map(|v| v as f32);
+            (left..right).contains(&p.x) && (top..bottom).contains(&p.y)
+        })
+    };
+    let [_, _, right, bottom] = *screens.iter().find(holds).or(screens.first())?;
     Some(egui::pos2(right as f32, bottom as f32))
 }
 
@@ -303,6 +335,11 @@ mod place {
         CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, RGN_OR, SetWindowRgn,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+    /// Leur fenêtre se place où on veut, sans prendre la main sur Zogmate.
+    pub fn free() -> bool {
+        true
+    }
 
     /// Un titre à nous, pour retrouver cette fenêtre.
     pub fn title() -> String {
@@ -346,6 +383,12 @@ mod place {
 mod place {
     use eframe::egui;
 
+    /// Ailleurs que sous Windows, leur fenêtre prendrait le clavier pendant qu'on
+    /// écrit : elles ne sortent que si on n'est pas devant Zogmate.
+    pub fn free() -> bool {
+        false
+    }
+
     pub fn title() -> String {
         "Zogmate alertes".into()
     }
@@ -361,6 +404,48 @@ mod tests {
         for _ in 0..200 {
             s.step(0.016);
         }
+    }
+
+    fn toast(alert: Option<alerts::Key>) -> Toast {
+        Toast {
+            text: String::new(),
+            go: None,
+            alert,
+            swipe: Swipe::default(),
+            out: None,
+            missed: false,
+            volume: false,
+            error: false,
+            gains: Vec::new(),
+            at: Instant::now(),
+        }
+    }
+
+    #[test]
+    fn what_i_missed_comes_back_with_me() {
+        let long_ago = Instant::now() - Duration::from_secs(60);
+        let mut t = toast(Some((Sound::Private, 1)));
+        t.tick(true, false, true);
+        assert!(t.out.is_some() && !t.over(true));
+        // Elle a fait son temps sans moi : elle attend, puis revient.
+        t.out = Some(long_ago);
+        t.tick(true, false, true);
+        assert!(t.missed && !t.over(true));
+        t.tick(true, false, false);
+        assert!(!t.missed && !t.over(true));
+        // Vue, elle s'en va.
+        t.out = Some(long_ago);
+        t.tick(true, false, false);
+        assert!(t.over(true));
+        // Un simple message n'attend personne.
+        let mut t = toast(None);
+        t.out = Some(long_ago);
+        t.tick(true, false, true);
+        assert!(t.over(true));
+        // Cachée par un jeu, elle n'a pas commencé son temps.
+        let mut t = toast(Some((Sound::Private, 1)));
+        t.tick(true, true, true);
+        assert!(t.out.is_none() && !t.over(true));
     }
 
     #[test]

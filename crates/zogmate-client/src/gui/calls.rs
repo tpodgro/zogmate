@@ -445,7 +445,7 @@ impl App {
                         ticket: ring.ticket,
                         at: Instant::now(),
                     });
-                    // Dans la fenêtre, la carte de l'appel suffit.
+                    // La carte, dans la fenêtre, permet de décrocher.
                     if self.alerts_go_out() {
                         self.alert(Alert::new(Sound::Ring, 0u64, text));
                     }

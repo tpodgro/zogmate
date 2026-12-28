@@ -286,7 +286,7 @@ impl App {
             v.info(text);
         }
         if self.settings.alert(Sound::Poke) {
-            // Hors de la fenêtre, la carte ne se verrait pas.
+            // La carte, dans la fenêtre, permet de répondre.
             if self.alerts_go_out() {
                 let text = match message.is_empty() {
                     true => tf!("{} t'a poké", from),

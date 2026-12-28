@@ -1032,6 +1032,7 @@ impl App {
                 alert: None,
                 swipe: Default::default(),
                 out: None,
+                missed: false,
                 volume: false,
                 error: false,
                 gains: Vec::new(),
@@ -1045,7 +1046,7 @@ impl App {
                 None => toast.gains.push((n, why)),
             }
         }
-        toast.at = Instant::now();
+        (toast.at, toast.out, toast.missed) = (Instant::now(), None, false);
         self.toasts.push(toast);
     }
 
