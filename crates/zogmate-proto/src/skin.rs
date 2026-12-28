@@ -42,6 +42,8 @@ struct Levels {
     niveaux: HashMap<String, Vec<u8>>,
     /// Objets qu'on garde sans plus les proposer.
     retires: HashMap<String, Vec<u8>>,
+    /// Objets qui ne se vendent pas : ils se gagnent pendant leur saison.
+    saisons: HashMap<String, Vec<u8>>,
     /// Chapeaux qui rangent les mèches dessous.
     couvre: Vec<u8>,
     /// Une tenue entière, sous un nom.
@@ -58,6 +60,7 @@ struct Catalog {
     levels: [Vec<u8>; SLOTS.len()],
     rarities: Vec<(String, String)>,
     retired: [Vec<u8>; SLOTS.len()],
+    seasonal: [Vec<u8>; SLOTS.len()],
     covering: Vec<u8>,
     packs: Vec<(String, Vec<u8>)>,
     faces: Vec<[u8; 3]>,
@@ -73,6 +76,7 @@ static READ: LazyLock<Catalog> = LazyLock::new(|| {
         levels: SLOTS.map(|slot| all.niveaux.remove(slot).unwrap_or_default()),
         rarities: all.raretes,
         retired: SLOTS.map(|slot| all.retires.remove(slot).unwrap_or_default()),
+        seasonal: SLOTS.map(|slot| all.saisons.remove(slot).unwrap_or_default()),
         covering: all.couvre,
         packs: all.packs,
         faces: all.visages,
@@ -102,6 +106,11 @@ pub fn rarity(level: u8) -> Option<(&'static str, &'static str)> {
 pub fn offered(slot: usize, item: u8) -> bool {
     let retired = READ.retired.get(slot).is_some_and(|r| r.contains(&item));
     !retired && level(slot, item).is_some_and(|l| l <= READ.highest)
+}
+
+/// Cet objet ne se vend pas : il se gagne pendant sa saison.
+pub fn seasonal(slot: usize, item: u8) -> bool {
+    READ.seasonal.get(slot).is_some_and(|s| s.contains(&item))
 }
 
 /// Ce chapeau couvre-t-il la tête, mèches comprises ?
@@ -179,7 +188,8 @@ mod tests {
     #[test]
     fn packs_hold_known_items() {
         assert!(packs().iter().all(|(name, skin)| {
-            !name.is_empty() && pack_items(skin).all(|(slot, n)| offered(slot, n))
+            !name.is_empty()
+                && pack_items(skin).all(|(slot, n)| offered(slot, n) && !seasonal(slot, n))
         }));
         let free = |skin: &[u8]| pack_items(skin).all(|(slot, n)| level(slot, n) == Some(0));
         assert!(packs().iter().any(|(_, skin)| free(skin)));

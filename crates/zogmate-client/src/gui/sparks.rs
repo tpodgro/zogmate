@@ -156,6 +156,14 @@ pub enum Trying {
     Pack(u8),
 }
 
+/// Comment avoir un objet qui n'est pas à moi.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Cost {
+    Sparks(u32),
+    /// Il ne se vend pas : il se gagne pendant sa saison.
+    Season,
+}
+
 impl Trying {
     /// Cette tenue, avec ce que j'essaie.
     pub fn on(self, skin: &[u8]) -> Vec<u8> {
@@ -279,6 +287,7 @@ fn first_name(first: First) -> &'static str {
 }
 
 /// L'annonce d'un gain, en bas de la fenêtre, avec une croix : un clic l'enlève.
+/// Une ligne à zéro est un objet, ou des étoiles.
 /// `age` : depuis combien de secondes ils sont là. La pièce tourne une fois sur
 /// elle-même pendant que le compte monte. Rend la place qu'elle prend.
 pub fn ui_gains(
@@ -308,9 +317,13 @@ pub fn ui_gains(
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let total: u32 = gains.iter().map(|(n, _)| n).sum();
                 let shown = (total as f32 * motion::glide(k)).round() as u32;
-                ui.label(theme::bold(tf!("+{} Sparks", shown), 17.0));
+                let title = match total {
+                    0 => tr("Ta saison avance").to_string(),
+                    _ => tf!("+{} Sparks", shown),
+                };
+                ui.label(theme::bold(title, 17.0));
                 for (n, why) in gains {
-                    let line = if gains.len() > 1 {
+                    let line = if gains.len() > 1 && *n > 0 {
                         format!("{} (+{n})", super::capitalize(why))
                     } else {
                         super::capitalize(why)
@@ -526,11 +539,15 @@ impl App {
     }
 
     /// Ce que coûte ce que j'essaie, s'il n'est pas déjà à moi.
-    fn trying_price(&self, trying: Trying) -> Option<u32> {
+    pub(super) fn trying_price(&self, trying: Trying) -> Option<Cost> {
         match trying {
-            Trying::Pack(n) => self.pack_price(n),
+            Trying::Pack(n) => self.pack_price(n).map(Cost::Sparks),
             Trying::Item(slot, n) if self.owns(slot, n) => None,
-            Trying::Item(slot, n) => slots::level(slot, n).and_then(rules::price),
+            Trying::Item(slot, n) if slots::seasonal(slot, n) => Some(Cost::Season),
+            Trying::Item(slot, n) => {
+                let price = slots::level(slot, n).and_then(rules::price);
+                price.map(Cost::Sparks)
+            }
         }
     }
 
@@ -739,6 +756,12 @@ impl App {
         let mut gains: Vec<_> = gains.map(|(g, n)| (*n, reason(*g).to_string())).collect();
         gains.extend(self.new_gifts(&answer.state.received));
         gains.extend(self.new_rewards(answer.state.feedbacks.as_deref().unwrap_or_default()));
+        if let Some(season) = &answer.state.season {
+            let before = self.sparks.state.as_ref().and_then(|s| s.season.clone());
+            gains.extend(super::season::new_weeklies(before.as_ref(), season));
+            let fresh = self.settings.sparks_receipt.is_none();
+            gains.extend(self.new_tiers(season, fresh));
+        }
         self.toast_sparks(gains);
         self.wager_answer(&action, answer.state.stake.as_ref(), answer.ticket.as_ref());
         // Première fois : dire ce qui commence, et où le lire en détail.
@@ -788,8 +811,10 @@ impl App {
             self.settings.save();
             self.send_proof();
         }
-        // L'objet essayé est à moi : je le porte.
-        if let Some(trying) = self.sparks.trying
+        // L'objet essayé est acheté : je le porte. Gagné autrement, il attend que
+        // je le choisisse.
+        if matches!(action, Action::Buy(_) | Action::Pack(_))
+            && let Some(trying) = self.sparks.trying
             && self.trying_price(trying).is_none()
         {
             self.sparks.trying = None;
@@ -805,6 +830,7 @@ impl App {
         self.settings.sparks_erased = true;
         self.settings.sparks_gift_seen = 0;
         self.settings.sparks_feedback_seen = 0;
+        self.settings.sparks_season_seen = (0, 0);
         self.settings.save();
         self.toast(tr("Ton compte Sparks est effacé."), false);
     }
@@ -990,7 +1016,10 @@ impl App {
             .corner_radius(16)
             .inner_margin(egui::Margin::symmetric(14, 8));
         let mut buttons = |ui: &mut egui::Ui| {
-            let enough = |(_, price): (Trying, u32)| balance.is_some_and(|b| b >= price);
+            let enough = |(_, cost): (Trying, Cost)| match cost {
+                Cost::Sparks(price) => balance.is_some_and(|b| b >= price),
+                Cost::Season => false,
+            };
             if trying.is_some_and(enough) {
                 let label = match trying {
                     Some((Trying::Pack(_), _)) => tr("Débloquer le pack"),
@@ -1014,7 +1043,10 @@ impl App {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     let title = match (trying, balance) {
-                        (Some((t, price)), _) => tf!("{} : {} Sparks", tr(t.name()), price),
+                        (Some((t, Cost::Season)), _) => tr(t.name()).to_string(),
+                        (Some((t, Cost::Sparks(price))), _) => {
+                            tf!("{} : {} Sparks", tr(t.name()), price)
+                        }
                         (None, Some(b)) => tf!("{} Sparks", b),
                         (None, None) => "Sparks".to_string(),
                     };
@@ -1027,9 +1059,12 @@ impl App {
                         _ if !on => {
                             tr("Pour en gagner, réactive-les dans Réglages, Sparks.").to_string()
                         }
+                        (Some((_, Cost::Season)), _) => {
+                            tr("Il se gagne pendant sa saison, dans Réglages, Sparks.").to_string()
+                        }
                         (_, None) => tr("Je demande ton solde…").to_string(),
                         (None, _) => tr("Clique sur un objet pour l'essayer.").to_string(),
-                        (Some((.., price)), Some(b)) if b < price => {
+                        (Some((_, Cost::Sparks(price))), Some(b)) if b < price => {
                             tf!("Il t'en manque {}.", price - b)
                         }
                         (_, Some(b)) => tf!("Tu en as {}.", b),
@@ -1117,7 +1152,10 @@ impl App {
             let (secs, n) = (rules::CROWD_SECS, rules::CROWD);
             timed(ui, tr("Venir en bande"), &hint, secs, n, |d| d.crowd);
             for (quest, done) in daily.iter().flat_map(|d| &d.quests) {
-                let hint = tr("Défi du jour");
+                let hint = match state.and_then(|s| s.season.as_ref()) {
+                    Some(_) => tr("Défi du jour, avec une étoile pour ta saison"),
+                    None => tr("Défi du jour"),
+                };
                 paid(ui, quest_name(*quest), hint, rules::QUEST, *done, false);
             }
         });
@@ -1259,6 +1297,9 @@ impl App {
         }
         if let Some(state) = &state {
             self.refresh_sparks();
+            if let Some(season) = &state.season {
+                self.ui_season(ui, season);
+            }
             self.ui_send(ui, state);
         }
         if all {

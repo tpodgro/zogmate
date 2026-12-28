@@ -3,10 +3,11 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use zogmate_registre::http::{Answer, Service};
-use zogmate_registre::ledger::{Gain, Ledger, Refusal, State};
+use zogmate_registre::ledger::{Gain, Ledger, Refusal, Reward, State};
 use zogmate_registre::pots::Fate;
 use zogmate_registre::rules::{
-    self, Catalogue, DAY, FEEDBACK_MAX, First, Quest, SEND_AT_ONCE_BEFORE, Status, Tier, Topic,
+    self, Catalogue, DAY, FEEDBACK_MAX, First, Prize, Quest, SEND_AT_ONCE_BEFORE, Status, Tier,
+    Topic, Weekly,
 };
 use zogmate_registre::signed::{Action, Request, Seal};
 
@@ -254,6 +255,143 @@ fn an_older_app_only_reads_what_it_knows() {
         assert_eq!(state.gains, vec![(Gain::Voice, 10)]);
     }
     assert_eq!(balance(&mut l, "a"), 20 + 30 + 100 + 50);
+}
+
+/// Le premier lundi de la première saison.
+const SEASON: u64 = 20_822 * DAY;
+
+/// Réussit les trois défis de ce jour.
+fn challenges(l: &mut Ledger, id: &str, now: u64) -> State {
+    let quests = rules::quests(now / DAY);
+    let mut last = None;
+    for quest in quests {
+        last = Some(l.act(id, Action::Quest(quest), now).unwrap());
+    }
+    last.unwrap()
+}
+
+#[test]
+fn a_season_starts_on_its_day() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", SEASON - DAY);
+    assert_eq!(challenges(&mut l, "a", SEASON - 1).season, None);
+    // Ce qui est gagné la veille ne compte pas.
+    let season = open(&mut l, "a", SEASON).season.unwrap();
+    assert_eq!((season.n, season.stars), (0, 0));
+    assert_eq!((season.weekly.len(), season.rewards.len()), (4, 12));
+    let season = challenges(&mut l, "a", SEASON).season.unwrap();
+    // Trois défis du jour, et peut-être celui de la journée parfaite.
+    let perfect = rules::weeklies(rules::SEASON_FIRST_WEEK).contains(&Weekly::Perfect);
+    assert_eq!(season.stars, 3 + if perfect { 5 } else { 0 });
+    // Le même défi, deux fois : une seule étoile.
+    assert_eq!(challenges(&mut l, "a", SEASON).season.unwrap(), season);
+}
+
+#[test]
+fn weekly_quests_pay_once_and_come_back() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", SEASON);
+    let paid = |s: &State, q: Weekly| {
+        let season = s.season.as_ref().unwrap();
+        season.weekly.iter().find(|w| w.0 == q).copied()
+    };
+    // Une semaine avec le défi « trois jours », l'une des deux premières.
+    let start = (0..2).map(|w| SEASON + w * 7 * DAY);
+    let start = start
+        .into_iter()
+        .find(|t| rules::weeklies(rules::week_of(t / DAY)).contains(&Weekly::Days))
+        .unwrap();
+    for d in 0..3 {
+        talk(&mut l, &[("a", 1)], start + d * DAY, 10, false);
+        let state = open(&mut l, "a", start + d * DAY + 700);
+        let n = d as u32 + 1;
+        assert_eq!(
+            paid(&state, Weekly::Days),
+            Some((Weekly::Days, n, 3, n == 3))
+        );
+        let stars = if n == 3 { rules::STARS_WEEKLY } else { 0 };
+        assert_eq!(state.season.unwrap().stars, stars);
+    }
+    // Le lendemain, rien de plus ; deux semaines après, il recommence.
+    talk(&mut l, &[("a", 1)], start + 3 * DAY, 10, false);
+    let state = open(&mut l, "a", start + 3 * DAY + 700);
+    assert_eq!(state.season.unwrap().stars, rules::STARS_WEEKLY);
+    let state = open(&mut l, "a", start + 14 * DAY);
+    assert_eq!(
+        paid(&state, Weekly::Days),
+        Some((Weekly::Days, 0, 3, false))
+    );
+}
+
+#[test]
+fn tiers_give_sparks_and_items_once() {
+    let dir = Dir::new();
+    let mut l = Ledger::open(&dir.journal(), Catalogue::builtin()).unwrap();
+    open(&mut l, "a", SEASON);
+    let Prize::Item(first) = rules::prizes(0)[1] else {
+        panic!("le deuxième palier est un objet")
+    };
+    let Prize::Item(second) = rules::prizes(0)[3] else {
+        panic!("le quatrième palier est un objet")
+    };
+    // Le deuxième objet est déjà à moi : il devient la moitié de son prix.
+    l.give("a", second, SEASON).unwrap();
+    let mut state = open(&mut l, "a", SEASON);
+    let planned = state.season.as_ref().unwrap().rewards[3].clone();
+    assert_eq!((planned.item, planned.got), (None, false));
+    for d in 0..40 {
+        state = challenges(&mut l, "a", SEASON + d * DAY);
+    }
+    let season = state.season.clone().unwrap();
+    let tiers = (season.stars / rules::TIER_STARS).min(12) as usize;
+    assert!((4..12).contains(&tiers), "{tiers}");
+    for (n, reward) in season.rewards.iter().enumerate() {
+        assert_eq!(reward.got, n < tiers);
+    }
+    assert_eq!(season.rewards[1].item, Some(first));
+    assert_eq!(
+        season.rewards[3],
+        Reward {
+            got: true,
+            ..planned.clone()
+        }
+    );
+    assert!(l.unlocked("a").items.contains(&first));
+    let won: u32 = season.rewards[..tiers].iter().map(|r| r.amount).sum();
+    assert_eq!(state.balance, 40 * 3 * rules::QUEST + won);
+    // Tout se retrouve après un redémarrage, sans rien verser deux fois.
+    drop(l);
+    let mut l = Ledger::open(&dir.journal(), Catalogue::builtin()).unwrap();
+    let again = open(&mut l, "a", SEASON + 39 * DAY);
+    assert_eq!((again.balance, again.season), (state.balance, state.season));
+    // La saison suivante repart de zéro, et les objets restent.
+    let next = open(&mut l, "a", rules::season_end(0) * DAY);
+    let season = next.season.unwrap();
+    assert_eq!((season.n, season.stars), (1, 0));
+    assert!(season.rewards.iter().all(|r| !r.got));
+    assert!(l.unlocked("a").items.contains(&first));
+    // Effacer le compte efface aussi sa saison.
+    l.act("a", Action::Erase, SEASON).unwrap();
+    assert!(
+        !std::fs::read_to_string(dir.journal())
+            .unwrap()
+            .contains("\"a\"")
+    );
+}
+
+#[test]
+fn a_seasonal_item_is_not_for_sale() {
+    let dir = Dir::new();
+    let mut l = Ledger::open(&dir.journal(), Catalogue::builtin()).unwrap();
+    open(&mut l, "a", SEASON);
+    l.adjust("a", 50_000, "", SEASON).unwrap();
+    let Prize::Item(last) = rules::prizes(0)[11] else {
+        panic!("le dernier palier est un objet")
+    };
+    let refused = l.act("a", Action::Buy(last), SEASON);
+    assert_eq!(refused, Err(Refusal::UnknownItem));
 }
 
 #[test]
