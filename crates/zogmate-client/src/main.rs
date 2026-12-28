@@ -539,6 +539,17 @@ impl ServerView {
             .map(|c| c.name.clone())
             .unwrap_or_default()
     }
+    /// Son chemin, de canal en sous-canal.
+    fn channel_path(&self, id: ChannelId) -> String {
+        let mut parts = Vec::new();
+        let mut next = self.channels.get(&id);
+        while let Some(c) = next.filter(|_| parts.len() < 16) {
+            parts.push(c.name.as_str());
+            next = c.parent.and_then(|p| self.channels.get(&p));
+        }
+        parts.reverse();
+        parts.join("/")
+    }
     fn nick(&self, id: ClientId) -> String {
         self.clients
             .get(&id)
@@ -3544,6 +3555,29 @@ impl App {
         }
     }
 
+    /// Replie ou déplie des canaux, et s'en souvient pour ce serveur.
+    fn fold(&mut self, channels: &[ChannelId], fold: bool) {
+        let Some(v) = &self.view else { return };
+        let here = self.settings.folded.entry(v.fingerprint.clone());
+        let folded = here.or_default();
+        let before = folded.clone();
+        for ch in channels {
+            let path = v.channel_path(*ch);
+            if fold {
+                folded.insert(path);
+            } else {
+                folded.remove(&path);
+            }
+        }
+        let changed = *folded != before;
+        if folded.is_empty() {
+            self.settings.folded.remove(&v.fingerprint);
+        }
+        if changed {
+            self.settings.save();
+        }
+    }
+
     fn ui_tree(&mut self, ctx: &egui::Context) {
         let p = pal();
         let speaking = self
@@ -3770,6 +3804,7 @@ impl App {
                             .show(ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = 2.0;
                                 tree::Tree::new(ui, v, &speaking, me_talking, &self.controls, &self.lobby, &friends)
+                                    .folding(self.settings.folded.get(&v.fingerprint))
                                     .show(ui, None, 0, &mut actions);
                                 // Le vide sous les canaux : clic droit pour créer un
                                 // canal, et dépôt d'un canal pour le mettre à la fin.
@@ -4211,7 +4246,18 @@ impl App {
             Action::OpenLink(link) => self.open_link(link),
             Action::CopyLink(id) => self.copy_link(id),
             Action::Games => self.open_games(),
+            Action::Fold(ch, fold) => self.fold(&[ch], fold),
+            Action::FoldAll(fold) => {
+                let all: Vec<ChannelId> = self
+                    .view
+                    .iter()
+                    .flat_map(|v| v.channels.keys().copied())
+                    .collect();
+                self.fold(&all, fold);
+            }
             Action::CreateSub(parent) => {
+                // Le nouveau canal doit se voir.
+                self.fold(&[parent], false);
                 let admin = self.view.as_ref().is_some_and(|v| v.may(rights::CHANNELS));
                 self.dialog = Dialog::CreateChannel {
                     parent: Some(parent),
@@ -5208,6 +5254,9 @@ enum Action {
     /// Propose un jeu dans mon canal, ou montre celui qui s'y joue.
     Games,
     CreateSub(ChannelId),
+    /// Replie un canal, ou le déplie.
+    Fold(ChannelId, bool),
+    FoldAll(bool),
     CreateRoot,
     EditChannel(ChannelId),
     /// Ses réglages, à la page de qui peut entrer.

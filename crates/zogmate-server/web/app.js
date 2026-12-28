@@ -1345,6 +1345,17 @@ function keepFocus(box) {
   const on = document.activeElement, key = box.contains(on) && on.dataset.focus;
   return () => { if (key) { const again = [...box.querySelectorAll('[data-focus]')].find((n) => n.dataset.focus === key); if (again) again.focus({ preventScroll: true }); } };
 }
+// Canaux repliés, par serveur. On retient leur chemin : leur numéro change quand
+// le serveur redémarre.
+const channelPath = (c) => { const names = []; for (; c && names.length < 16; c = S.channels.get(c.parent)) names.unshift(c.name); return names.join('/'); };
+const foldedHere = () => new Set(store.get('folded', {})[TARGET]);
+function foldChannels(channels, fold) {
+  const all = store.get('folded', {}), here = foldedHere();
+  for (const c of channels) { if (fold) here.add(channelPath(c)); else here.delete(channelPath(c)); }
+  if (here.size) all[TARGET] = [...here]; else delete all[TARGET];
+  store.set('folded', all);
+  renderTree();
+}
 let treeDirty = false;
 function renderTree() {
   // Pas de reconstruction pendant un glisser-déposer : elle l'interromprait.
@@ -1361,23 +1372,40 @@ function renderTree() {
   }
   const byName = (a, b) => a.nickname.toLowerCase().localeCompare(b.nickname.toLowerCase());
   const users = [...S.clients.values()].sort(byName);
+  const folded = foldedHere();
+  // Un canal et tous ses sous-canaux.
+  const family = (id, depth = 0) => [id, ...(depth > 12 ? [] : (byParent.get(id) || []).flatMap((c) => family(c.id, depth + 1)))];
+  const isNews = (id) => S.activity.has(id) || S.unread.has('c' + id);
   const add = (parent, depth) => {
     if (depth > 12) return;
     for (const c of byParent.get(parent) || []) {
       const members = users.filter((u) => u.channel === c.id);
       const current = c.id === mine, text = textOnly(c.id);
-      const news = S.activity.has(c.id) || S.unread.has('c' + c.id);
+      // Replié, il répond pour tout ce qu'il cache.
+      const fold = folded.has(channelPath(c)), hidden = fold ? family(c.id) : [c.id];
+      const tucked = fold ? users.filter((u) => hidden.includes(u.channel)).length : 0;
+      const news = hidden.some(isNews);
+      const foldable = byParent.has(c.id) || members.length > 0 || users.some((u) => S.listening.get(u.id) === c.id);
       // Le bloc réunit le canal et ses occupants : on peut déposer quelqu'un n'importe où dessus.
       const block = el('div', 'chan-block' + (current ? ' mine' : ''));
       block.dataset.ch = c.id;
       block.style.marginLeft = depth * 14 + 'px';
       const label = el('span', 'grow clip', c.name);
       focusable(label, 'c' + c.id);
-      const row = el('div', 'chan' + (current ? ' current' : '') + (S.tab === 'c' + c.id ? ' read' : '') + (news ? ' news' : ''));
+      const row = el('div', 'chan' + (current ? ' current' : '') + (S.tab === 'c' + c.id ? ' read' : '') + (news ? ' news' : '') + (fold && hidden.includes(mine) ? ' within' : ''));
       row.dataset.ch = row.dataset.slide = c.id;
       const open = S.openChannels.has(c.id);
       const listened = S.listening.get(S.me) === c.id;
-      row.append(icon(text ? 'tag' : 'volume', 18), label);
+      const chevron = el(foldable ? 'button' : 'span', 'chan-fold' + (fold ? '' : ' open'));
+      if (foldable) {
+        chevron.type = 'button'; chevron.title = fold ? tr('Déplier') : tr('Replier');
+        chevron.setAttribute('aria-label', fold ? tr`Déplier « ${c.name} »` : tr`Replier « ${c.name} »`);
+        chevron.setAttribute('aria-expanded', String(!fold));
+        chevron.dataset.focus = 'fold' + c.id;
+        chevron.append(icon('next', 14));
+        chevron.onclick = (ev) => { ev.stopPropagation(); foldChannels([c], !fold); };
+      }
+      row.append(chevron, icon(text ? 'tag' : 'volume', 18), label);
       if (current) label.setAttribute('aria-current', 'true');
       if (open) row.append(icon('hearing', 15, listened ? 'accent' : ''));
       if (silenceOf(c.id).voice) row.append(icon('micOff', 14, '', tr('La voix est désactivée dans ce canal')));
@@ -1404,6 +1432,13 @@ function renderTree() {
       }
       const game = gameIn(c.id);
       if (game) row.append(icon(GAME_ICONS[game.kind], 16, 'accent', tr`Jeu en cours : ${GAME_NAMES[game.kind]} (${game.players} joueurs)`));
+      // Les places disent déjà combien ils sont, sauf dans les sous-canaux.
+      if (tucked && !(c.max_clients && !text && tucked === members.length)) {
+        const count = el('span', 'count tucked');
+        count.title = tr`Personnes ici, sous-canaux compris : ${tucked}`;
+        count.append(icon('people', 15), String(tucked));
+        row.append(count);
+      }
       if (c.max_clients && !text) row.append(el('span', 'count', `${members.length}/${c.max_clients}`));
       row.title = (c.topic ? c.topic + '\n' : '')
         + (text ? tr('Canal textuel : clique pour le lire et y écrire')
@@ -1414,10 +1449,10 @@ function renderTree() {
       row.oncontextmenu = (ev) => { ev.preventDefault(); ev.stopPropagation(); channelMenu(c, ev); };
       if (manages()) dragChannel(row, c);
       block.append(row);
-      const gone = [...leaving.values()].filter((u) => u.channel === c.id).map((u) => ({ ...u, left: true }));
-      for (const u of [...members, ...gone].sort(byName)) block.append(u.left ? goneRow(u) : userRow(u, c, current || listened));
+      const gone = [...leaving.values()].filter((u) => !fold && u.channel === c.id).map((u) => ({ ...u, left: true }));
+      for (const u of [...(fold ? [] : members), ...gone].sort(byName)) block.append(u.left ? goneRow(u) : userRow(u, c, current || listened));
       // Ceux qui écoutent ce canal depuis le leur.
-      for (const u of users.filter((x) => S.listening.get(x.id) === c.id)) {
+      for (const u of users.filter((x) => !fold && S.listening.get(x.id) === c.id)) {
         const l = el('div', 'user listener');
         l.append(icon('hearing', 14), el('span', 'name grow clip', u.nickname));
         const from = S.channels.get(u.channel);
@@ -1426,7 +1461,7 @@ function renderTree() {
         block.append(l);
       }
       tree.append(block);
-      add(c.id, depth + 1);
+      if (!fold) add(c.id, depth + 1);
     }
   };
   add(0, 0);
@@ -1781,6 +1816,11 @@ function channelMenu(c, ev) {
       else m.item(tr('Écouter ce canal'), () => send({ Listen: { channel: c.id } }), { icon: 'hearing' });
     }
     if (current && playable()) m.item(gameIn(c.id) ? tr('Voir la partie') : tr('Jouer à un jeu'), openGames, { icon: 'gamepad' });
+    m.sep();
+    const fold = !foldedHere().has(channelPath(c));
+    m.item(fold ? tr('Replier') : tr('Déplier'), () => foldChannels([c], fold), { icon: fold ? 'folder' : 'folderOpen' });
+    m.item(tr('Tout replier'), () => foldChannels([...S.channels.values()], true), { icon: 'folder' });
+    m.item(tr('Tout déplier'), () => foldChannels([...S.channels.values()], false), { icon: 'folderOpen' });
     const editable = managesChannel(c.id);
     if (editable || mayCreate()) m.sep();
     if (editable && !text) {
@@ -1796,7 +1836,7 @@ function channelMenu(c, ev) {
       if (!text) m.item(tr('Voix interdite'), () => send({ SetChannelSilence: { channel: c.id, text: noText, voice: !voice } }), { icon: 'micOff', checked: voice }).title = VOICE_OFF_TIP;
     }
     if (editable) m.item(tr('Régler le canal…'), () => openChannelDesk(c), { icon: 'edit' });
-    if (mayCreate()) m.item(tr('Créer un sous-canal…'), () => createChannel(c.id), { icon: 'add' });
+    if (mayCreate()) m.item(tr('Créer un sous-canal…'), () => { foldChannels([c], false); createChannel(c.id); }, { icon: 'add' });
     if (editable && (manages() || !c.permanent)) m.item(tr('Supprimer le canal'), () => send({ DeleteChannel: { channel: c.id } }), { icon: 'delete', cls: 'danger' });
   });
 }

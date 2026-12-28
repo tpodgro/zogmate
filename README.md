@@ -267,6 +267,10 @@ complémentaires* puis *Exécuter quand même*.
   canaux temporaires. Survole un canal pour y entrer (flèche) ou le régler (« ⋯ »,
   ou clic droit), clic droit dans le vide pour en créer un, et un administrateur
   les réorganise en les faisant glisser.
+- **Canaux repliés** : le chevron à gauche d'un canal cache ses sous-canaux et ceux
+  qui y sont. Leur nombre reste affiché, et un point signale les nouveaux messages.
+  « Tout replier » et « Tout déplier » sont dans son menu. Chacun a son
+  rangement, gardé d'une connexion à l'autre.
 - **Un serveur à ton image** : bannières avec lien pour le serveur ou un canal,
   description par canal, émojis dans les noms de canaux, les sujets et les
   pseudos. Le pseudo se change sans se reconnecter.
