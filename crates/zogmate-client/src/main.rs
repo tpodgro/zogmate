@@ -387,6 +387,8 @@ struct ServerView {
     marks: HashMap<u64, marks::Known>,
     /// Dernier changement de canal de ma part.
     moved_at: Option<Instant>,
+    /// Qui est sur le point d'être déplacé, et par qui.
+    moved_by: Option<(ClientId, String)>,
     silences: HashMap<ChannelId, zogmate_proto::ChannelSilence>,
     /// Canaux privés, si le serveur connaît le protocole 31 : ceux qui ne peuvent
     /// pas y entrer ne les voient pas.
@@ -585,6 +587,16 @@ impl ServerView {
             .get(&id)
             .map(|c| c.nickname.clone())
             .unwrap_or_else(|| "?".into())
+    }
+}
+
+/// Ce que dit le canal d'une personne qui quitte le serveur.
+fn gone_text(name: &str, reason: &str) -> String {
+    let why = i18n::td(reason);
+    if reason.starts_with("expulsé par ") || reason.starts_with("banni par ") {
+        tf!("{} a été {}", name, why)
+    } else {
+        tf!("{} est parti ({})", name, why)
     }
 }
 
@@ -1523,6 +1535,7 @@ impl App {
                 cards: HashMap::new(),
                 marks: HashMap::new(),
                 moved_at: None,
+                moved_by: None,
                 silences: HashMap::new(),
                 role_rights: HashMap::new(),
                 accesses: HashMap::new(),
@@ -1896,7 +1909,7 @@ impl App {
                         controls.play(Sound::Leave);
                         let text = tf!("{} a quitté le canal", c.nickname);
                         alerts.push(Alert::new(Sound::Leave, id, text));
-                        v.info(tf!("{} est parti ({})", c.nickname, i18n::td(&reason)));
+                        v.info(gone_text(&c.nickname, &reason));
                     }
                     if let Some(dm) = v.dms.get_mut(&id) {
                         dm.lines
@@ -1912,6 +1925,8 @@ impl App {
             ServerMsg::ClientMoved { id, channel } => {
                 let mine = v.my_channel();
                 let name = v.nick(id);
+                let by = v.moved_by.take().filter(|(who, _)| *who == id);
+                let by = by.map(|(_, by)| by);
                 let bot = v.clients.get(&id).is_some_and(|c| v.is_bot(c));
                 if let Some(c) = v.clients.get_mut(&id) {
                     let old = c.channel;
@@ -1942,16 +1957,51 @@ impl App {
                         // Il n'est montré dans aucun canal : rien à annoncer.
                     } else if channel == mine {
                         controls.play(Sound::Join);
-                        let text = tf!("{} a rejoint le canal", name);
+                        let text = match by.as_deref() {
+                            None => tf!("{} a rejoint le canal", name),
+                            Some("") => tf!("{} a été déplacé ici", name),
+                            Some(by) => tf!("{} a été déplacé ici par {}", name, by),
+                        };
                         alerts.push(Alert::new(Sound::Join, id, text.clone()));
                         v.info(text);
                     } else if old == mine {
                         controls.play(Sound::Leave);
-                        let text = tf!("{} a quitté le canal", name);
+                        let to = v.channels.get(&channel).map(|c| c.name.clone());
+                        let to = to.unwrap_or_default();
+                        let text = match by.as_deref() {
+                            None => tf!("{} a quitté le canal", name),
+                            Some("") => tf!("{} a été déplacé vers « {} »", name, to),
+                            Some(by) => {
+                                tf!("{} a été déplacé vers « {} » par {}", name, to, by)
+                            }
+                        };
                         alerts.push(Alert::new(Sound::Leave, id, text.clone()));
                         v.info(text);
                     }
                 }
+            }
+            ServerMsg::MovedBy { client, from, by } => {
+                if client == v.me {
+                    let name = |id| v.channels.get(&id).map(|c| c.name.clone());
+                    let to = name(v.my_channel()).unwrap_or_default();
+                    let text = match name(from) {
+                        Some(from) => tf!("{} t'a déplacé de « {} » vers « {} »", by, from, to),
+                        None => tf!("{} t'a déplacé vers « {} »", by, to),
+                    };
+                    v.info(text.clone());
+                    toast = Some((text, false));
+                } else {
+                    v.moved_by = Some((client, by));
+                }
+            }
+            ServerMsg::MuzzledBy { client, by, on } => {
+                let name = v.nick(client);
+                v.info(match (on, by.as_str()) {
+                    (true, "") => tf!("{} a été rendu muet", name),
+                    (true, by) => tf!("{} a été rendu muet par {}", name, by),
+                    (false, "") => tf!("{} a retrouvé la parole", name),
+                    (false, by) => tf!("{} a rendu la parole à {}", by, name),
+                });
             }
             ServerMsg::ClientState {
                 id,

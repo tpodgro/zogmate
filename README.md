@@ -304,6 +304,8 @@ complémentaires* puis *Exécuter quand même*.
   son rôle. [Écrire son premier bot](bots/README.md).
 - **Déplacer quelqu'un** : un modérateur le fait glisser sur un canal ; se glisser
   soi-même revient à changer de canal.
+- **Qui a fait quoi** : le tchat du canal dit qui a déplacé, expulsé, banni ou rendu
+  muet quelqu'un. Celui qu'on déplace voit qui l'a fait, d'où il vient et où il est.
 
 </details>
 

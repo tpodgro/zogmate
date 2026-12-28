@@ -3934,6 +3934,132 @@ fn overheard(c: &Client, ms: u64) -> Vec<ServerMsg> {
         .collect()
 }
 
+/// Chacun sait qui l'a déplacé, et ceux des deux canaux aussi. Rien n'en
+/// transparaît pour qui ne voit pas le canal, ou pas l'auteur.
+#[test]
+fn a_move_tells_who_did_it() {
+    let srv = server("qui-deplace", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let carol = join(&srv, "Carol");
+    become_admin(&srv, &alice);
+    let home = alice.channel;
+    let open = |name: &str, ask: ClientMsg| {
+        alice.s.msg(ask);
+        hear(&alice, name, |m| match m {
+            ServerMsg::ChannelCreated(c) if c.name == name => Some(c.id),
+            _ => None,
+        })
+    };
+    let games = open(
+        "Arcade",
+        ClientMsg::CreateChannel {
+            name: "Arcade".into(),
+            parent: None,
+            password: None,
+            permanent: true,
+        },
+    );
+    let den = open(
+        "Cachette",
+        ClientMsg::CreatePrivateChannel {
+            name: "Cachette".into(),
+            parent: None,
+            password: None,
+            permanent: true,
+            text_only: false,
+            guests: vec![person(&bob, "Bob")],
+        },
+    );
+    let send = |channel| {
+        alice.s.msg(ClientMsg::Move {
+            client: bob.me,
+            channel,
+        })
+    };
+    // Dans l'ordre : l'annonce, le déplacement et l'historique.
+    let order = |c: &Client| -> Vec<String> {
+        let all = overheard(c, 300).into_iter();
+        all.filter_map(|m| match m {
+            ServerMsg::MovedBy { client, from, by } if client == bob.me => {
+                Some(format!("{from} par {by}"))
+            }
+            ServerMsg::ClientMoved { id, channel } if id == bob.me => Some(format!("va {channel}")),
+            ServerMsg::History { .. } => Some("historique".into()),
+            ServerMsg::ClientLeft { id, .. } if id == bob.me => Some("parti".into()),
+            ServerMsg::ClientJoined(i) if i.id == bob.me => Some("arrive".into()),
+            _ => None,
+        })
+        .collect()
+    };
+    for c in [&bob, &carol] {
+        overheard(c, 300);
+    }
+
+    send(games);
+    let (by, went) = (format!("{home} par Alice"), format!("va {games}"));
+    assert_eq!(order(&bob), [went.as_str(), "historique", by.as_str()]);
+    assert_eq!(order(&carol), [by, went]);
+
+    // Y aller soi-même n'a pas d'auteur.
+    bob.s.msg(ClientMsg::JoinChannel {
+        channel: home,
+        password: None,
+    });
+    assert_eq!(order(&carol), [format!("va {home}")]);
+    order(&bob);
+
+    // Vers un canal que Carol ne voit pas : il est seulement parti.
+    send(den);
+    assert_eq!(order(&carol), ["parti"]);
+    send(home);
+    assert_eq!(order(&carol), ["arrive"]);
+    order(&bob);
+
+    // Alice est cachée : Carol apprend le déplacement, pas son nom. Bob, si.
+    alice.s.msg(ClientMsg::JoinChannel {
+        channel: den,
+        password: None,
+    });
+    order(&carol);
+    send(games);
+    assert_eq!(
+        order(&carol),
+        [format!("{home} par "), format!("va {games}")]
+    );
+    assert!(order(&bob).contains(&format!("{home} par Alice")));
+    send(home);
+    order(&carol);
+
+    // Rendu muet : ceux du canal savent par qui, s'ils le voient.
+    let muted = |c: &Client| {
+        hear(c, "rendu muet", |m| match m {
+            ServerMsg::MuzzledBy { client, by, on } if client == bob.me => Some((by, on)),
+            _ => None,
+        })
+    };
+    let muzzle = |on| alice.s.msg(ClientMsg::Muzzle { client: bob.me, on });
+    muzzle(true);
+    assert_eq!(muted(&carol), (String::new(), true));
+    alice.s.msg(ClientMsg::JoinChannel {
+        channel: home,
+        password: None,
+    });
+    muzzle(false);
+    assert_eq!(muted(&carol), ("Alice".into(), false));
+
+    // Expulsé : la raison dit par qui.
+    alice.s.msg(ClientMsg::Kick {
+        client: bob.me,
+        reason: "du calme".into(),
+    });
+    let reason = hear(&carol, "expulsion", |m| match m {
+        ServerMsg::ClientLeft { id, reason } if id == bob.me => Some(reason),
+        _ => None,
+    });
+    assert_eq!(reason, "expulsé par Alice : du calme");
+}
+
 /// Un canal privé et ceux qui y sont n'existent pas pour les autres : ni à leur
 /// arrivée, ni pendant, ni en devinant leurs numéros.
 #[test]

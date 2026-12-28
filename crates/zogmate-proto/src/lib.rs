@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 36;
+pub const PROTOCOL_VERSION: u32 = 37;
 /// Plus ancienne version encore acceptée, celle de Zogmate 0.17. Une version ne
 /// fait qu'ajouter des messages à la fin des énumérations : la 16 les droits
 /// précis des rôles et l'accès réglé canal par canal ; la 17 les icônes des
@@ -35,8 +35,9 @@ pub const PROTOCOL_VERSION: u32 = 36;
 /// de qui se fait poker, la force d'entrée des rôles et la protection des canaux ; la 33 les
 /// réactions pendant les jeux ; la 34 les recaves et le cashgame au poker ; la 35 le jeu « Qui a
 /// soufflé ? » ; la 36 les bots, et les chuchotements réglés canal par canal, ou vers quelqu'un
-/// qu'on ne voit pas. Le serveur n'envoie à un client que ce qu'il comprend, et un client refusé
-/// par un serveur plus ancien se reconnecte avec la version d'avant.
+/// qu'on ne voit pas ; la 37 qui déplace quelqu'un ou le rend muet. Le serveur n'envoie à un client
+/// que ce qu'il comprend, et un client refusé par un serveur plus ancien se reconnecte avec la
+/// version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 15;
 /// Minutes d'inactivité avant que la flamme de quelqu'un s'endorme.
 pub const SLEEP_MINUTES: u64 = 5;
@@ -1694,6 +1695,22 @@ pub enum ServerMsg {
     /// personne est là, ni si elle l'entendra.
     WhisperAway {
         identity: String,
+    },
+    // ---- Protocole 37 ----
+    /// Quelqu'un d'autre a déplacé `client`. Ceux de l'ancien et du nouveau canal
+    /// l'apprennent juste avant son `ClientMoved`, `client` lui-même après
+    /// l'historique du canal où il arrive. `by` est vide pour qui ne voit pas
+    /// l'auteur.
+    MovedBy {
+        client: ClientId,
+        from: ChannelId,
+        by: String,
+    },
+    /// `by` a rendu `client` muet, ou lui a rendu la parole. Pour ceux de son canal.
+    MuzzledBy {
+        client: ClientId,
+        by: String,
+        on: bool,
     },
 }
 
