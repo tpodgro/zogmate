@@ -151,6 +151,7 @@ complémentaires* puis *Exécuter quand même*.
 - **Zapper d'un stream à l'autre** : dès que deux personnes partagent, elles
   deviennent des chaînes numérotées en haut du lobby. Un clic change de stream, comme
   les touches Page suivante et Page précédente, et les chiffres en plein écran.
+  Quand elles ne tiennent pas toutes, des flèches font défiler la rangée.
 - **Multiplex** : 1, 2, 3 ou 4 streams à la fois, dans l'application comme dans le
   navigateur, aussi en plein écran. On entend celui qu'on choisit, ou tous.
   Ctrl + clic sur une chaîne l'ajoute à côté. Dans l'application : grille, colonnes,
