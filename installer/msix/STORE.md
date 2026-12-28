@@ -140,15 +140,14 @@ nouvelle note, réponds comme ci-dessus.
 
 > THE SEASON IS OPEN until March 28: daily and weekly challenges earn stars that unlock Sparks and exclusive items. Free, nothing to buy.
 > CALLS between friends ring right away. During a call you stay on your server, muted, and come back when you hang up. You hear it ring, and Zogmate tells you if your friend declines. Both of you need this version.
-> UPDATES: "Check for updates" installs the new version and restarts Zogmate. It waits until your call, share or game is over.
-> LIGHTER: Zogmate uses less memory, and the lobby stays smooth even when you are in another window.
-> CHANNELS: fold a channel to hide its sub-channels and the people in it.
-> WHISPERS also reach someone in a private channel, unless the channel refuses them.
-> WORKSHOP: try an item with one click, and confirm to wear it.
-> GRIBOUILLE: dark mode, and turns from 10 seconds to 15 minutes.
-> GAMES: their sounds no longer depend on your notification settings.
+> WHISPERS: a sound or a voice tells you when your whisper cannot be heard.
+> CHANNELS: the chat says who moved, kicked, banned or muted someone.
+> SERVERS you join stay in the left bar until you remove them.
+> SPARKS: choose your own daily limits for sending and playing.
+> MICROPHONE: if it stays silent when you come back to a server, Zogmate reopens it.
 > FRIENDS: a request stays pending until your friend answers, and you can cancel it.
 > BOTS: server admins can add their own. They have their own section, and a click on a bot shows its commands.
+> LIGHTER: Zogmate uses less memory, and the lobby stays smooth even when you are in another window.
 > LICENCE: Zogmate is now under AGPL-3.0. Still free, still open source.
 
 **Product features**
@@ -219,15 +218,14 @@ open source, team chat
 
 > LA SAISON EST OUVERTE jusqu'au 28 mars : les défis du jour et de la semaine donnent des étoiles, qui débloquent des Sparks et des objets exclusifs. C'est gratuit, il n'y a rien à acheter.
 > LES APPELS entre amis sonnent aussitôt. Pendant l'appel, tu restes sur ton serveur, micro et son coupés, et tu y reviens en raccrochant. Tu entends que ça sonne, et Zogmate te dit si ton ami refuse. Il faut cette version des deux côtés.
-> LES MISES À JOUR : « Rechercher une mise à jour » l'installe et relance Zogmate. Il attend la fin de ton appel, de ton partage ou de ta partie.
-> PLUS LÉGER : Zogmate prend moins de mémoire, et le lobby reste fluide même quand tu es dans une autre fenêtre.
-> LES CANAUX se replient, avec leurs sous-canaux et ceux qui y sont.
-> LES CHUCHOTEMENTS atteignent aussi quelqu'un dans un canal privé, sauf si le canal les refuse.
-> L'ATELIER : un clic essaie un objet, et tu valides pour le porter.
-> GRIBOUILLE : un mode sombre, et des tours de 10 secondes à 15 minutes.
-> LES JEUX : leurs sons ne dépendent plus de tes réglages de notifications.
+> LES CHUCHOTEMENTS : un son ou une voix te prévient quand on ne peut pas t'entendre.
+> LES CANAUX : le tchat dit qui a déplacé, expulsé, banni ou rendu muet quelqu'un.
+> LES SERVEURS que tu rejoins restent dans la barre de gauche jusqu'à ce que tu les retires.
+> LES SPARKS : choisis tes propres limites d'envoi et de jeu par jour.
+> LE MICRO : s'il reste muet à ton retour sur un serveur, Zogmate le rouvre.
 > LES AMIS : une demande reste en attente jusqu'à la réponse de ton ami, et tu peux l'annuler.
 > LES BOTS : l'administrateur d'un serveur peut ajouter les siens. Ils ont leur propre section, et un clic sur un bot montre ses commandes.
+> PLUS LÉGER : Zogmate prend moins de mémoire, et le lobby reste fluide même quand tu es dans une autre fenêtre.
 > LA LICENCE : Zogmate passe sous AGPL-3.0. Toujours gratuit, toujours ouvert.
 
 **Fonctionnalités**
