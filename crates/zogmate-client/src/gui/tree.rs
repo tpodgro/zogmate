@@ -612,6 +612,9 @@ impl<'a> Tree<'a> {
                 actions.push(Action::EditChannel(ch.id));
                 ui.close();
             }
+            if v.developer {
+                super::copy_id(ui, ch.id);
+            }
             if create && icons::item(ui, icons::ADD, tr("Créer un sous-canal")).clicked() {
                 actions.push(Action::CreateSub(ch.id));
                 ui.close();
@@ -848,6 +851,16 @@ impl<'a> Tree<'a> {
             painter.galley(pill.center() - galley.size() / 2.0, galley, ink);
             right -= w + 6.0;
             live = Some(pill);
+        }
+        if v.bot_ids.contains(&c.identity) {
+            let galley = painter.layout_no_wrap(tr("BOT").into(), bold(11.0), Color32::PLACEHOLDER);
+            let w = galley.size().x + 14.0;
+            let pill =
+                egui::Rect::from_min_size(egui::pos2(right - w, y - 9.0), egui::vec2(w, 18.0));
+            painter.rect_filled(pill, 9.0, p.hover);
+            painter.galley(pill.center() - galley.size() / 2.0, galley, p.strong);
+            right -= w + 6.0;
+            states.push(tr("Un programme, ajouté par un administrateur"));
         }
         let mut on_air = None;
         if v.on_twitch(&c.identity) {

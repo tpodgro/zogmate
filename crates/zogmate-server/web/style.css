@@ -211,6 +211,7 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
 .ic.red { color: var(--red); } .ic.gold { color: var(--gold); }
 .badge-live { font-size: 13px; font-weight: 700; color: #141518; background: #ff8a5c; border-radius: 99px; min-height: 0; padding: 0 8px; line-height: 19px; }
 .badge-live:hover { background: #ffa07a; }
+.badge-bot { font-size: 12px; font-weight: 700; color: var(--strong); background: var(--strongest); border-radius: 99px; padding: 0 7px; line-height: 18px; margin-left: 6px; }
 .badge-live.watching, .badge-live.watching:hover { background: var(--strongest); color: var(--strong); }
 /* Une flamme, ou l'image de la personne. L'anneau orange : elle parle. */
 .avatar { position: relative; display: inline-block; flex: none; width: var(--size, 32px); height: var(--size, 32px); border-radius: 50%; line-height: 0; user-select: none; }

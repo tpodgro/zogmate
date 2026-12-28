@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod backup;
+mod bots;
 pub mod config;
 mod conn;
 pub mod direct;

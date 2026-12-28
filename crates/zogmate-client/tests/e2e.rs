@@ -5758,3 +5758,309 @@ fn public_api_shows_activity_but_nothing_private() {
         }
     });
 }
+
+/// Un bot connecté au serveur de test.
+struct TestBot {
+    ws: tokio_tungstenite::WebSocketStream<tokio_rustls::client::TlsStream<tokio::net::TcpStream>>,
+}
+
+impl TestBot {
+    async fn open(srv: &TestServer, token: &str) -> Self {
+        use futures_util::SinkExt;
+        let port = srv.web_port.expect("client web actif par défaut");
+        let provider = zogmate_client::net::crypto_provider();
+        let tls = rustls::ClientConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(NoVerify(provider)))
+            .with_no_client_auth();
+        let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+        let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port));
+        let tls = tokio_rustls::TlsConnector::from(Arc::new(tls))
+            .connect(name, tcp.await.unwrap())
+            .await
+            .unwrap();
+        let url = format!("wss://localhost:{port}/api/v1/bot");
+        let (mut ws, _) = tokio_tungstenite::client_async(url, tls).await.unwrap();
+        let hello = serde_json::json!({ "token": token }).to_string();
+        ws.send(hello.into()).await.unwrap();
+        Self { ws }
+    }
+
+    async fn ask(&mut self, ask: serde_json::Value) {
+        use futures_util::SinkExt;
+        self.ws.send(ask.to_string().into()).await.unwrap();
+    }
+
+    async fn next(&mut self) -> serde_json::Value {
+        use futures_util::StreamExt;
+        loop {
+            let msg = tokio::time::timeout(Duration::from_secs(10), self.ws.next());
+            let msg = msg.await.expect("délai dépassé : bot").unwrap().unwrap();
+            if msg.is_text() {
+                return serde_json::from_str(msg.to_text().unwrap()).unwrap();
+            }
+        }
+    }
+
+    /// Le prochain évènement de ce type, et tous ceux d'avant.
+    async fn until(&mut self, kind: &str) -> (serde_json::Value, Vec<serde_json::Value>) {
+        let mut before = Vec::new();
+        loop {
+            let event = self.next().await;
+            if event["type"] == kind {
+                return (event, before);
+            }
+            before.push(event);
+        }
+    }
+}
+
+fn create_bot(c: &Client, name: &str) -> (String, String) {
+    c.s.msg(ClientMsg::SaveBot {
+        identity: None,
+        name: name.into(),
+        reads_all: false,
+    });
+    hear(c, "jeton du bot", |m| match m {
+        ServerMsg::BotToken { identity, token } => Some((identity, token)),
+        _ => None,
+    })
+}
+
+/// Un bot entre avec son jeton, répond, et ne reçoit que ce qui le regarde.
+#[test]
+fn a_bot_answers_and_hears_only_its_share() {
+    use serde_json::json;
+    let srv = server("bot", |c| {
+        // Un bot ne prend la place de personne.
+        c.max_clients = 2;
+        c.max_connections_per_ip = 2;
+    });
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    bob.s.msg(ClientMsg::ListBots);
+    let refused = |c: &Client| {
+        hear(c, "refus", |m| match m {
+            ServerMsg::Error { message } => Some(message),
+            _ => None,
+        })
+    };
+    assert!(refused(&bob).contains("administrateur"));
+    become_admin(&srv, &alice);
+    let (identity, token) = create_bot(&alice, "Robot");
+    let home = alice.channel;
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        // Un mauvais jeton n'entre pas, et ne doit pas insister.
+        let mut wrong = TestBot::open(&srv, "zogbot_faux").await;
+        let event = wrong.next().await;
+        assert_eq!(
+            (&event["type"], &event["retry"]),
+            (&json!("closed"), &json!(false))
+        );
+
+        let mut bot = TestBot::open(&srv, &token).await;
+        let ready = bot.next().await;
+        assert_eq!(ready["type"], "ready");
+        assert_eq!(ready["bot"]["name"], "Robot");
+        assert_eq!(ready["members"].as_array().unwrap().len(), 3);
+        let id = ready["bot"]["id"].as_u64().unwrap() as ClientId;
+        assert!(srv.server.is_bot(id));
+        assert_eq!(srv.server.visible_count(), 2);
+        // Tout le monde sait que c'en est un.
+        hear(&bob, "badge", |m| match m {
+            ServerMsg::BotIdentities(l) => (l == [identity.clone()]).then_some(()),
+            _ => None,
+        });
+
+        // Sans « Lire tous les messages », il ignore les conversations.
+        say(&alice, "entre nous");
+        say(&alice, "!ping");
+        let (event, before) = bot.until("message").await;
+        assert_eq!(event["text"], "!ping");
+        assert_eq!(event["place"], json!({ "channel": home }));
+        assert_eq!(event["author"]["name"], "Alice");
+        assert_eq!(event["author"]["bot"], false);
+        assert!(!format!("{before:?}").contains("entre nous"));
+        say(&alice, "dis, @Robot, tu es là ?");
+        assert_eq!(
+            bot.until("message").await.0["text"],
+            "dis, @Robot, tu es là ?"
+        );
+
+        // Il répond ; on lui confirme, et son message lui revient à part.
+        let place = event["place"].clone();
+        bot.ask(json!({ "type": "send", "place": place, "text": "pong", "ref": "a" }))
+            .await;
+        let (sent, _) = bot.until("sent").await;
+        assert_eq!(sent["text"], "pong");
+        assert_eq!(sent["author"]["bot"], true);
+        hear(&bob, "réponse du bot", |m| match m {
+            ServerMsg::Chat(m) => (m.text == "pong" && m.from == id).then_some(()),
+            _ => None,
+        });
+
+        // Un message privé se répond par la même place.
+        bob.s.msg(ClientMsg::Chat {
+            target: ChatTarget::Client(id),
+            text: "secret".into(),
+            file: None,
+        });
+        let (event, _) = bot.until("message").await;
+        assert_eq!(event["place"], json!({ "member": bob.me }));
+
+        // Ses droits sont ceux d'un membre, et une demande illisible ne le
+        // déconnecte pas.
+        bot.ask(json!({ "type": "kick", "member": bob.me, "ref": 1 }))
+            .await;
+        assert_eq!(bot.until("error").await.0["ref"], 1);
+        bot.ask(json!({ "type": "inconnu", "ref": 2 })).await;
+        assert_eq!(bot.until("error").await.0["ref"], 2);
+
+        // On ne le bannit pas : ce serait bannir l'adresse où il tourne.
+        alice.s.msg(ClientMsg::Ban {
+            client: id,
+            reason: String::new(),
+            minutes: None,
+        });
+        assert!(refused(&alice).contains("bot"));
+
+        // La même place, prise par une seconde connexion, sans « (2) ».
+        let mut again = TestBot::open(&srv, &token).await;
+        assert_eq!(again.next().await["bot"]["name"], "Robot");
+        assert_eq!(bot.until("closed").await.0["retry"], false);
+
+        // « Lire tous les messages » le fait revenir avec tout le tchat.
+        alice.s.msg(ClientMsg::SaveBot {
+            identity: Some(identity.clone()),
+            name: "Robot".into(),
+            reads_all: true,
+        });
+        assert_eq!(again.until("closed").await.0["retry"], true);
+        let mut bot = TestBot::open(&srv, &token).await;
+        assert_eq!(bot.next().await["bot"]["reads_all"], true);
+        say(&alice, "à tous");
+        assert_eq!(bot.until("message").await.0["text"], "à tous");
+
+        // Un nouveau jeton rend l'ancien inutile ; supprimé, il n'entre plus.
+        alice.s.msg(ClientMsg::RenewBot {
+            identity: identity.clone(),
+        });
+        let fresh = hear(&alice, "nouveau jeton", |m| match m {
+            ServerMsg::BotToken { token, .. } => Some(token),
+            _ => None,
+        });
+        bot.until("closed").await;
+        let mut old = TestBot::open(&srv, &token).await;
+        assert_eq!(old.next().await["retry"], false);
+        let mut bot = TestBot::open(&srv, &fresh).await;
+        let id = bot.next().await["bot"]["id"].as_u64().unwrap() as ClientId;
+        // Expulsé, il ne revient pas de lui-même.
+        alice.s.msg(ClientMsg::Kick {
+            client: id,
+            reason: String::new(),
+        });
+        assert_eq!(bot.until("closed").await.0["retry"], false);
+        let mut bot = TestBot::open(&srv, &fresh).await;
+        assert_eq!(bot.next().await["type"], "ready");
+        alice.s.msg(ClientMsg::RemoveBot { identity });
+        bot.until("closed").await;
+        let mut gone = TestBot::open(&srv, &fresh).await;
+        assert_eq!(gone.next().await["retry"], false);
+    });
+    // Le jeton n'est écrit nulle part en clair.
+    let saved = std::fs::read_to_string(srv.dir.join("data/server-state.json")).unwrap();
+    assert!(!saved.contains("zogbot_"));
+}
+
+/// Un canal privé n'existe pas pour un bot, même s'il lit tout, tant qu'on ne
+/// l'y invite pas.
+#[test]
+fn a_bot_learns_nothing_of_a_private_channel() {
+    use serde_json::json;
+    use zogmate_proto::rights::{Access, ChannelAccess, Person};
+    let srv = server("bot-prive", |_| {});
+    let alice = join(&srv, "Alice");
+    become_admin(&srv, &alice);
+    let (identity, token) = create_bot(&alice, "Robot");
+    alice.s.msg(ClientMsg::SaveBot {
+        identity: Some(identity.clone()),
+        name: "Robot".into(),
+        reads_all: true,
+    });
+    alice.s.msg(ClientMsg::CreatePrivateChannel {
+        name: "Cachette".into(),
+        parent: None,
+        password: None,
+        permanent: true,
+        text_only: true,
+        guests: Vec::new(),
+    });
+    let den = hear(&alice, "canal privé", |m| match m {
+        ServerMsg::ChannelCreated(c) if c.name == "Cachette" => Some(c.id),
+        _ => None,
+    });
+    alice.s.msg(ClientMsg::ReadChannel {
+        channel: den,
+        open: true,
+        password: None,
+    });
+    let whisper = |text: &str| {
+        alice.s.msg(ClientMsg::Chat {
+            target: ChatTarget::Channel(den),
+            text: text.into(),
+            file: None,
+        });
+        hear(&alice, "écho", |m| match m {
+            ServerMsg::Chat(m) => (m.text == text).then_some(()),
+            _ => None,
+        });
+    };
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let mut bot = TestBot::open(&srv, &token).await;
+        let ready = bot.next().await;
+        assert!(!ready.to_string().contains("Cachette"));
+        whisper("!mot de passe @Robot");
+        bot.ask(json!({ "type": "send", "place": { "channel": den }, "text": "toc", "ref": 1 }))
+            .await;
+        assert_eq!(bot.until("error").await.0["ref"], 1);
+        say(&alice, "au grand jour");
+        let (event, before) = bot.until("message").await;
+        assert_eq!(event["text"], "au grand jour");
+        let before = format!("{before:?}");
+        assert!(
+            !before.contains("Cachette") && !before.contains("mot de passe"),
+            "{before}"
+        );
+
+        // Invité, il le découvre et peut y lire et y écrire.
+        alice.s.msg(ClientMsg::SetChannelAccess(ChannelAccess {
+            channel: den,
+            access: Access {
+                guests: vec![Person {
+                    identity,
+                    name: "Robot".into(),
+                }],
+                ..Access::default()
+            },
+        }));
+        let (event, _) = bot.until("channel_created").await;
+        assert_eq!(event["channel"]["name"], "Cachette");
+        assert_eq!(event["channel"]["locked"], false);
+        whisper("bienvenue");
+        assert_eq!(bot.until("message").await.0["text"], "bienvenue");
+        bot.ask(json!({ "type": "send", "place": { "channel": den }, "text": "merci" }))
+            .await;
+        assert_eq!(bot.until("sent").await.0["text"], "merci");
+
+        // Il n'est jamais « inactif » : les personnes sont déconnectées, pas lui.
+        srv.server.kick_idle(Duration::ZERO);
+        assert_eq!(bot.until("member_left").await.0["name"], "Alice");
+        bot.ask(json!({ "type": "send", "place": "global", "text": "seul", "ref": 2 }))
+            .await;
+        assert_eq!(bot.until("ok").await.0["ref"], 2);
+    });
+}

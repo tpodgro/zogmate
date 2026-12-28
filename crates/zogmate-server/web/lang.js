@@ -2065,9 +2065,17 @@ const EN = new Map([
   ["Fendre du bois", "Split wood"],
   ["Déblayer la neige", "Shovel the snow"],
   ["On se déplace en gardant le doigt appuyé là où l'on veut aller.", "Move by holding your finger where you want to go."],
+  ["BOT", "BOT"],
+  ["Un programme, ajouté par un administrateur", "A program, added by an administrator"],
 ]);
 // Messages du serveur dont une partie change.
 const EN_DYN = [
+  ["seul un administrateur peut gérer les bots", "only an administrator can manage bots"],
+  ["ce bot n'existe plus", "this bot no longer exists"],
+  ["nom de bot invalide", "invalid bot name"],
+  ["un bot porte déjà ce nom", "a bot already has this name"],
+  ["pas plus de {} bots par serveur", "no more than {} bots per server"],
+  ["un bot ne se bannit pas : un administrateur peut le supprimer", "a bot can't be banned: an administrator can delete it"],
   ["inactivité de {} min", "inactive for {} min"],
   ["Tu as été déplacé dans « {} » après {} min d'inactivité.", "You were moved to \"{}\" after {} min of inactivity."],
   ["{} partage son écran : pas de poke pendant un stream", "{} is sharing their screen: no pokes during a stream"],

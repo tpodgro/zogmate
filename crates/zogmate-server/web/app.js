@@ -106,7 +106,7 @@ const S = {
   customRoles: [], roleKeys: new Map(), channelRules: new Map(), afk: { minutes: 0, channel: null }, idleKick: null, asleep: new Set(),
   profile: Object.assign({ set: false, about: '' }, store.get('profile', {})),
   // Droits par rôle, accès de chaque canal, personnes rendues muettes, équipe.
-  guards: null, entryPowers: new Map(), rights: new Map(), access: new Map(), muzzled: new Set(), staff: null,
+  guards: null, entryPowers: new Map(), rights: new Map(), access: new Map(), muzzled: new Set(), botIds: new Set(), staff: null,
   friendRequests: [], sentRequests: new Set(), talking: new Set(),
   silences: new Map(), wall: [], watching: 0, pingAt: 0, dragUser: 0, dragChannel: 0, bans: null,
   reactions: new Map(),
@@ -900,6 +900,7 @@ function onControl(m) {
       }
       renderTree(); renderVoiceStatus(); break;
     }
+    case 'BotIdentities': S.botIds = new Set(v); renderAll(); break;
     case 'Staff': S.staff = v; deskNews('staff'); break;
     case 'Settings': showServerDesk(v); break;
     case 'ChannelRules': S.channelRules = new Map(v.map((r) => [r.channel, r])); renderTree(); renderInfo(); break;
@@ -1246,7 +1247,7 @@ function onWelcome(v) {
   S.cards = new Map(); S.picks = new Map();
   S.tag = ''; S.banner = null; S.editing = null; S.goto = 0;
   S.profiles = new Map(); S.presence = new Map(); S.abouts = new Map(); S.social = false; S.viewers = new Map(); S.rules = v.rules || ''; S.motd = v.motd || '';
-  S.guards = null; S.entryPowers = new Map(); S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.staff = null;
+  S.guards = null; S.entryPowers = new Map(); S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.botIds = new Set(); S.staff = null;
   S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.carriers = new Set(); S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.hidden = null; S.afk = { minutes: 0, channel: null }; S.idleKick = null;
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
   closeCard(); dropGames();
@@ -1474,6 +1475,12 @@ function renderTree() {
   $('server-count').textContent = tr`${n} connecté${n > 1 ? 's' : ''}` + (role > 0 ? ` · ${roleName(role).toLowerCase()}` : '');
 }
 
+function botBadge() {
+  const badge = el('span', 'badge-bot', tr('BOT'));
+  badge.title = tr('Un programme, ajouté par un administrateur');
+  return badge;
+}
+
 function userRow(u, c, current) {
   const isMe = u.id === S.me;
   const movable = isMe || canMove(u);
@@ -1490,6 +1497,7 @@ function userRow(u, c, current) {
     else if (watched.length) live.onclick = (ev) => audienceMenu(ev, u.id);
     state.append(live);
   }
+  if (S.botIds.has(u.identity)) state.append(botBadge());
   if (onTwitch(u)) {
     const live = el('button', 'badge-live twitch', 'TWITCH');
     live.title = tr('En direct sur Twitch : clique pour regarder dans un autre onglet');
@@ -4072,7 +4080,9 @@ function messageRow(m, grouped) {
     const who = el('span', 'who', m.from_name);
     who.style.color = nameColor(m.from_name, lookOf(m.from_identity));
     if (m.from_identity) { who.classList.add('open'); who.onclick = (e) => { e.stopPropagation(); showCard(m.from_identity, m.from_name, who); }; }
-    head.append(who, el('span', 'when', fmtTime(m.time)));
+    head.append(who);
+    if (S.botIds.has(m.from_identity)) head.append(botBadge());
+    head.append(el('span', 'when', fmtTime(m.time)));
     content.append(head);
   }
   const editing = m.id && S.editing === m.id;

@@ -404,7 +404,7 @@ impl Server {
     /// Personnes que n'importe qui voit en arrivant.
     pub fn visible_count(&self) -> usize {
         let st = self.lock();
-        let all = st.clients.values();
+        let all = st.clients.values().filter(|c| !c.bot);
         all.filter(|c| !st.is_private(c.info.channel)).count()
     }
 

@@ -121,6 +121,16 @@ struct SavedProfile {
 /// Profils gardés : au-delà, les plus anciens sont oubliés.
 const MAX_PROFILES: usize = 400;
 
+/// Un bot. Son jeton n'est gardé que par son empreinte.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedBot {
+    pub identity: String,
+    pub name: String,
+    pub token_hash: String,
+    #[serde(default)]
+    pub reads_all: bool,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Persist {
@@ -162,6 +172,7 @@ struct Persist {
     marks: BTreeMap<u64, Mark>,
     /// Sondages et évènements, par message.
     cards: BTreeMap<u64, SavedCard>,
+    bots: Vec<SavedBot>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -476,6 +487,37 @@ impl Store {
                 },
             );
         }
+        self.save();
+    }
+
+    // ---- Bots ----
+
+    pub fn bots(&self) -> &[SavedBot] {
+        &self.persist.bots
+    }
+
+    pub fn bot(&self, identity: &str) -> Option<&SavedBot> {
+        self.persist.bots.iter().find(|b| b.identity == identity)
+    }
+
+    /// Ajoute ce bot, ou remplace celui qui a la même identité.
+    pub fn save_bot(&mut self, bot: SavedBot) {
+        // L'équipe affiche le nom noté avec le rôle.
+        if let Some(entry) = self.persist.roles.get_mut(&bot.identity) {
+            entry.nickname = bot.name.clone();
+        }
+        let bots = &mut self.persist.bots;
+        match bots.iter_mut().find(|b| b.identity == bot.identity) {
+            Some(b) => *b = bot,
+            None => bots.push(bot),
+        }
+        self.save();
+    }
+
+    /// Retire ce bot, et son rôle avec lui.
+    pub fn remove_bot(&mut self, identity: &str) {
+        self.persist.bots.retain(|b| b.identity != identity);
+        self.persist.roles.remove(identity);
         self.save();
     }
 

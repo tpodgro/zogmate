@@ -295,6 +295,10 @@ complémentaires* puis *Exécuter quand même*.
   de passe, **nom et couleur des rôles**, **30 droits par rôle**, que chaque canal
   peut changer chez lui, et des rôles supplémentaires créés en **dupliquant** un
   rôle existant.
+- **Bots** : active le mode Développeur (**Réglages › Développeur**), puis crée un
+  bot dans les réglages de ton serveur. C'est un petit programme à toi, qui reçoit
+  ce qui se passe et peut écrire, réagir ou déplacer quelqu'un, avec les droits de
+  son rôle. [Écrire son premier bot](bots/README.md).
 - **Déplacer quelqu'un** : un modérateur le fait glisser sur un canal ; se glisser
   soi-même revient à changer de canal.
 
