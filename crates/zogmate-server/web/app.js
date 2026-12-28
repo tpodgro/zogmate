@@ -472,6 +472,7 @@ const SOUNDS = {
   gameover: [['buzz', 392, 392, 0, 110, 0.6], ['buzz', 392, 392, 130, 80, 0.6], ['buzz', 523.25, 523.25, 230, 160, 0.6], ['buzz', 659.25, 659.25, 400, 420, 0.6]],
   error: [['buzz', 155.56, 155.56, 0, 120, 0.9], ['buzz', 116.54, 116.54, 150, 220, 0.9]],
   whisper: [['air', 4200, 2400, 0, 110, 1.2], ['bell', 1396.9, 1396.9, 80, 140, 0.8]],
+  whisperfailed: [['air', 3600, 700, 0, 150, 1.2], ['soft', 311.13, 293.66, 140, 110, 1.1], ['soft', 220, 196, 270, 230, 1.2]],
   poke: [['wood', 311.13, 280, 0, 90, 1.5], ['wood', 311.13, 280, 120, 90, 1.5], ['wood', 311.13, 280, 240, 90, 1.5], ['buzz', 740, 1108.7, 380, 240, 0.8]],
 };
 // Partiels [rapport, force], montée en ms, vitesse d'extinction.
@@ -494,7 +495,7 @@ const TIMBRES = {
 const PHRASES = ['connect', 'disconnect', 'join', 'leave', 'moved', 'mute', 'unmute', 'deafen', 'undeafen', 'share',
   'friend', 'friendgone', 'online', 'offline', 'shareend', 'lost', 'back', 'request', 'accepted', 'kicked', 'callend', 'missed', 'micblocked', 'micfreed',
   'gamenew', 'gameturn', 'gamedraw', 'gamefound', 'gameover',
-  'message', 'private', 'mention', 'poke', 'ring', 'live', 'error'], VOICE_SLOT = 2;
+  'message', 'private', 'mention', 'poke', 'ring', 'live', 'error', 'whisperfailed'], VOICE_SLOT = 2;
 // Chaque voix ne parle que sa langue maternelle. Sans choix, ou si la voix choisie
 // n'est pas débloquée : la première, qui est gratuite.
 const VOICES = {
@@ -564,7 +565,7 @@ function noticeWay(kind) {
 }
 const soundBuffers = {};
 // Ce qui parle de moi (micro, son, canal, connexion) s'entend toujours.
-const MY_OWN = ['mute', 'unmute', 'deafen', 'undeafen', 'micblocked', 'micfreed', 'moved', 'connect', 'disconnect', 'lost', 'back', 'kicked'];
+const MY_OWN = ['mute', 'unmute', 'deafen', 'undeafen', 'micblocked', 'micfreed', 'moved', 'connect', 'disconnect', 'lost', 'back', 'kicked', 'whisperfailed'];
 const PRESENCE = ['join', 'leave'];
 // Moments sans notification : son coupé, ou pendant que je partage mon écran.
 const deafQuiet = () => S.deafened && S.settings.quietDeaf !== false;
@@ -779,7 +780,8 @@ const lockOf = (id) => (S.channelRules.get(id) || {}).lock || null;
 const isHidden = (id) => !!S.hidden && S.hidden.has(id);
 // Pourquoi je ne peux pas chuchoter à cette personne (vide : je peux). Un serveur
 // d'avant le protocole 36 laisse tout passer.
-const noWhisper = (u) => (!S.noWhispers || u.channel === myChannel() ? ''
+const noWhisper = (u) => (u.deafened ? tr`${u.nickname} a coupé son son et ne t'entend pas`
+  : !S.noWhispers || u.channel === myChannel() ? ''
   : isQuiet(u.channel) ? tr`${u.nickname} est dans un canal « Ne pas déranger »`
   : S.noWhispers.has(u.channel) ? tr`${u.nickname} est dans un canal sans chuchotements` : '');
 const isQuiet = (id) => !!(S.channelRules.get(id) || {}).quiet;
@@ -908,7 +910,7 @@ function onControl(m) {
     case 'BotIdentities': S.botIds = new Set(v); renderAll(); break;
     case 'Staff': S.staff = v; deskNews('staff'); break;
     case 'Settings': showServerDesk(v); break;
-    case 'ChannelRules': S.channelRules = new Map(v.map((r) => [r.channel, r])); renderTree(); renderInfo(); break;
+    case 'ChannelRules': S.channelRules = new Map(v.map((r) => [r.channel, r])); renderTree(); renderInfo(); renderVoiceStatus(); break;
     case 'ChannelSilences': S.silences = new Map(v.map((x) => [x.channel, x])); renderNext(); renderTree(); renderInfo(); renderTabs(); refreshTools(); break;
     case 'Viewers': S.viewers.set(v.sharer, v.viewers); if (v.sharer === S.me) shareWatched(); renderAudience(); renderTree(); break;
     case 'ScreenEnded': if (S.wall.includes(v.sharer)) { unwatch(v.sharer); toast(tr("Tu n'as plus accès au canal de ce partage.")); } break;
@@ -1002,11 +1004,11 @@ function onControl(m) {
       else if (v.channel === mine) { beep('join'); const text = tr`${c.nickname} a rejoint le canal`; alertOf('join', c.id, text); sys(here(), text); }
       else if (old === mine) { beep('leave'); const text = tr`${c.nickname} a quitté le canal`; alertOf('leave', c.id, text); sys(here(), text); }
       if (S.wall.includes(v.id) && !mayWatch(v.channel)) unwatch(v.id);
-      renderAll(); if (v.id === S.me) renderChat(); break;
+      renderAll(); renderVoiceStatus(); if (v.id === S.me) renderChat(); break;
     }
     case 'ClientState': {
       const c = S.clients.get(v.id);
-      if (c) { c.muted = v.muted; c.deafened = v.deafened; renderTree(); if (v.id === S.me) renderMe(); }
+      if (c) { c.muted = v.muted; c.deafened = v.deafened; renderTree(); if (v.id === S.me) renderMe(); if (v.id === whisper.held) renderVoiceStatus(); }
       break;
     }
     case 'ClientUpdated': {
@@ -4846,7 +4848,7 @@ function dropPeer(id) {
 // --- Chuchotement : la voix ne va qu'à une personne, tant que la touche est tenue ---------
 // La voix ne part qu'une fois la personne confirmée par le serveur : ses
 // premiers mots iraient sinon à la personne d'avant.
-const whisper = { held: 0, asked: 0, ready: 0, pending: 0 };
+const whisper = { held: 0, asked: 0, ready: 0, pending: 0, failed: false };
 // Ceux qu'on ne voit pas ici, absents ou dans un canal privé : leur rang donne un
 // numéro, à partir de -2. Le serveur ne dit pas s'ils sont là. -1 : personne.
 const unseen = [];
@@ -4987,7 +4989,15 @@ function announceWhisper(p) {
   beep('whisper');
   p.play.port.postMessage({ hold: Math.round(WHISPER_HOLD * audio.sampleRate) });
 }
+// Le dit une fois par appui, ou dès que la personne cesse d'entendre. Quand on ne
+// la voit pas, on n'en sait rien : on se tait.
+function warnWhisper() {
+  const to = S.clients.get(whisper.held), failed = whisper.held === -1 || !!to && !!noWhisper(to);
+  if (failed && !whisper.failed) beep('whisperfailed');
+  whisper.failed = failed;
+}
 function renderVoiceStatus() {
+  warnWhisper();
   const box = $('voice-status');
   if (!box) return;
   box.textContent = '';
@@ -5656,7 +5666,7 @@ addEventListener('blur', () => setPtt(false));
 // de ses touches l'arrête, sans jamais passer à celui d'une autre personne.
 const keysDown = new Map();
 let hushKey = '';
-const setHeld = (id) => { if (whisper.held !== id) { whisper.held = id; if (id) askWhisper(id); renderVoiceStatus(); markAside(); } };
+const setHeld = (id) => { if (whisper.held !== id) { whisper.held = id; whisper.failed = false; if (id) askWhisper(id); renderVoiceStatus(); markAside(); } };
 const heldKeys = (combo) => { const names = [...keysDown.values()]; return comboParts(combo).every((k) => names.includes(k)); };
 function letGo() { if (hushKey && !heldKeys(hushKey)) { hushKey = ''; setHeld(0); } }
 addEventListener('keydown', (e) => {

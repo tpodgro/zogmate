@@ -62,6 +62,8 @@ pub enum Sound {
     MicFreed,
     /// Quelqu'un va me chuchoter : juste avant sa voix.
     Whisper,
+    /// Je tiens la touche pour chuchoter, mais la personne ne m'entendra pas.
+    WhisperFailed,
     /// Quelqu'un me poke : volontairement insistant.
     Poke,
     /// Appel direct entrant (répété tant que ça sonne).
@@ -103,6 +105,7 @@ impl Sound {
                 | Back
                 | Kicked
                 | CallEnd
+                | WhisperFailed
         )
     }
 
@@ -133,7 +136,7 @@ impl Sound {
         })
     }
 
-    pub const ALL: [Sound; 34] = [
+    pub const ALL: [Sound; 35] = [
         Sound::Connected,
         Sound::Disconnected,
         Sound::Join,
@@ -158,6 +161,7 @@ impl Sound {
         Sound::MicBlocked,
         Sound::MicFreed,
         Sound::Whisper,
+        Sound::WhisperFailed,
         Sound::Poke,
         Sound::Ring,
         Sound::CallEnd,
@@ -311,6 +315,12 @@ impl Sound {
                 Layer(Air, 4200.0, 2400.0, 0, 110, 1.2),
                 Layer(Bell, 1396.9, 1396.9, 80, 140, 0.8),
             ],
+            // Le « psst » qui se cogne : le souffle retombe, puis deux notes sourdes.
+            Sound::WhisperFailed => &[
+                Layer(Air, 3600.0, 700.0, 0, 150, 1.2),
+                Layer(Soft, 311.13, 293.66, 140, 110, 1.1),
+                Layer(Soft, 220.0, 196.0, 270, 230, 1.2),
+            ],
             // Trois coups francs à la porte, puis un appel : on ne peut pas le rater.
             Sound::Poke => &[
                 Layer(Wood, 311.13, 280.0, 0, 90, 1.5),
@@ -364,7 +374,7 @@ impl Sound {
     }
 
     /// Nombre de places que donne [`Sound::phrase`].
-    pub const PLACES: usize = 38;
+    pub const PLACES: usize = 39;
 
     /// Place de la phrase que dit la voix à la place du son, quand on l'a
     /// choisie (même ordre que `PHRASES` dans `tools/gen-voix.py`). Ce qui ne se
@@ -404,8 +414,9 @@ impl Sound {
             Sound::Ring => 33,
             Sound::Live => 34,
             Sound::Error => 35,
-            Sound::Whisper => 36,
-            Sound::Gift => 37,
+            Sound::WhisperFailed => 36,
+            Sound::Whisper => 37,
+            Sound::Gift => 38,
         }
     }
 
@@ -436,6 +447,7 @@ impl Sound {
             Sound::MicBlocked => "micblocked",
             Sound::MicFreed => "micfreed",
             Sound::Whisper => "whisper",
+            Sound::WhisperFailed => "whisperfailed",
             Sound::Poke => "poke",
             Sound::Ring => "ring",
             Sound::CallEnd => "callend",

@@ -405,6 +405,8 @@ const EN = new Map([
   ["Administrateur de ce canal", "Administrator of this channel"],
   ["Chuchote en ce moment", "Whispering right now"],
   ["On me chuchote", "Someone whispers to me"],
+  ["Chuchotement impossible", "Whisper unavailable"],
+  ["{} a coupé son son et ne t'entend pas", "{} turned their sound off and can't hear you"],
   ["Rendu muet par un modérateur : personne ne l'entend", "Muted by a moderator: nobody can hear them"],
   ["Son coupé : n'entend personne", "Deafened: cannot hear anyone"],
   ["\nClique sur ÉCRAN pour regarder son partage", "\nClick SCREEN to watch their share"],

@@ -113,6 +113,9 @@ impl ServerView {
 
     /// Pourquoi on ne peut pas chuchoter à cette personne en ce moment.
     pub fn no_whisper(&self, c: &ClientInfo) -> Option<String> {
+        if c.deafened {
+            return Some(tf!("{} a coupé son son et ne t'entend pas", c.nickname));
+        }
         // Un serveur d'avant le protocole 36 laisse tout passer.
         let shut = self.no_whispers.as_ref()?;
         if c.channel == self.my_channel() {

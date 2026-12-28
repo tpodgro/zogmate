@@ -1038,6 +1038,7 @@ fn notices() -> Vec<(&'static str, Vec<(Sound, &'static str)>)> {
                 (Sound::Private, tr("Message privé")),
                 (Sound::Mention, tr("On me mentionne")),
                 (Sound::Whisper, tr("On me chuchote")),
+                (Sound::WhisperFailed, tr("Chuchotement impossible")),
                 (Sound::Poke, tr("Poke")),
             ],
         ),

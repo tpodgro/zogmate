@@ -126,6 +126,8 @@ complémentaires* puis *Exécuter quand même*.
   autre touche répond à la dernière personne qui t'a chuchoté. Pendant ce temps, vos
   deux pseudos passent à l'orange. Un son annonce un chuchotement juste avant la voix,
   même en jeu ; il se coupe dans Réglages, « Sons et alertes ».
+  Un autre son, ou une voix, prévient quand ton chuchotement ne peut pas arriver :
+  la personne a coupé son son, ou son canal refuse les chuchotements.
   On peut aussi chuchoter à quelqu'un qui est dans un canal privé : rien ne dit s'il
   est là, sauf s'il répond.
 - **Écoute ouverte** : un canal marqué « Écoute ouverte » s'écoute depuis un

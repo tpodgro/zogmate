@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
 use zogmate_client::audio::{self, Controls, TransmitMode};
 use zogmate_client::session::{self, Command, Session};
+use zogmate_client::sounds::Sound;
 use zogmate_proto::{ClientId, ClientMsg};
 
 /// Hauteur d'une ligne de réglage : celle de ses boutons, pour centrer le texte.
@@ -86,6 +87,9 @@ struct Shared {
     reply: AtomicU32,
     /// Touches pour chuchoter, et à qui. Les premières l'emportent.
     whisper: Mutex<Vec<(u32, ClientId)>>,
+    /// Ceux qui n'entendraient pas mon chuchotement en ce moment. Rien hors d'un
+    /// serveur, ou pendant qu'on choisit une touche.
+    deaf: Mutex<Option<HashSet<ClientId>>>,
     /// Raccourcis des fonctions, et leur rang dans [`Act::ALL`] plus un.
     acts: Mutex<Vec<(u32, u32)>>,
     /// Fonctions demandées, que l'interface doit encore exécuter.
@@ -93,6 +97,18 @@ struct Shared {
     link: Mutex<Option<UnboundedSender<Command>>>,
     /// Le serveur veut savoir si l'on se sert de l'ordinateur.
     report: AtomicBool,
+}
+
+impl Shared {
+    /// Chuchoter à cette personne ne servirait à rien. Quand on ne la voit pas, le
+    /// serveur ne dit pas si elle est là : on n'en sait rien, et on se tait.
+    fn fails(&self, want: ClientId) -> bool {
+        let deaf = self.deaf.lock();
+        deaf.is_ok_and(|d| {
+            d.as_ref()
+                .is_some_and(|d| want == audio::NOBODY || d.contains(&want))
+        })
+    }
 }
 
 /// À quoi servira la touche qu'on est en train de choisir.
@@ -289,6 +305,7 @@ fn watch(controls: &Controls, overlay: &Overlay, shared: &Shared, ctx: &egui::Co
     let mut held_acts = Held::default();
     let mut held = Held::default();
     let mut reported = Instant::now();
+    let mut failed = false;
     loop {
         std::thread::sleep(Duration::from_millis(10));
         let ptt = shared.ptt.load(Ordering::Relaxed);
@@ -321,6 +338,12 @@ fn watch(controls: &Controls, overlay: &Overlay, shared: &Shared, ctx: &egui::Co
             ctx.request_repaint();
         }
         let want = held.step(&keys, ptt::is_down);
+        // Le dit une fois par appui, ou dès que la personne cesse d'entendre.
+        let fails = shared.fails(want);
+        if fails && (want != last || !failed) {
+            controls.play(Sound::WhisperFailed);
+        }
+        failed = fails;
         let report = shared.report.load(Ordering::Relaxed)
             && reported.elapsed() > Duration::from_secs(45)
             && ptt::idle() < Duration::from_secs(45);
@@ -356,8 +379,13 @@ impl App {
         ptt::feed(ctx);
         let mut keys: Vec<(u32, ClientId)> = Vec::new();
         let mut report = false;
+        let mut deaf = None;
         if let Some(v) = &self.view {
             report = true;
+            if !self.keys.capturing() {
+                let shut = v.clients.values().filter(|c| v.no_whisper(c).is_some());
+                deaf = Some(shut.map(|c| c.id).collect());
+            }
             for k in &self.settings.whisper_keys {
                 let there = v
                     .clients
@@ -380,6 +408,11 @@ impl App {
         shared
             .reply
             .store(self.settings.reply_key, Ordering::Relaxed);
+        if let Ok(mut known) = self.keys.shared.deaf.lock()
+            && *known != deaf
+        {
+            *known = deaf;
+        }
         if let Ok(mut known) = self.keys.shared.whisper.lock()
             && *known != keys
         {
@@ -732,6 +765,18 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_known_failure_is_announced() {
+        let shared = Shared::default();
+        let away = Controls::new(TransmitMode::Vad, -45, 1.0).whisper.away("x");
+        // Hors d'un serveur, une touche ne dit rien.
+        assert!(!shared.fails(audio::NOBODY));
+        *shared.deaf.lock().unwrap() = Some(HashSet::from([4]));
+        assert!(shared.fails(4) && shared.fails(audio::NOBODY));
+        // Ni sans touche, ni pour qui entend, ni pour qui on ne voit pas.
+        assert!(!shared.fails(0) && !shared.fails(5) && !shared.fails(away));
+    }
 
     #[test]
     fn a_key_believed_held_is_not_chosen() {

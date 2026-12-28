@@ -63,7 +63,7 @@ pub(super) fn by_default(sound: Sound) -> Option<bool> {
         Join | Leave | ShareStart | ShareStop | Live | Accepted | Message | GameFound
         | GameOver => Some(false),
         Connected | Disconnected | Moved | Mute | Unmute | Deafen | Undeafen | Lost | Back
-        | Whisper | Kicked | CallEnd | Error => None,
+        | Whisper | WhisperFailed | Kicked | CallEnd | Error => None,
     }
 }
 
