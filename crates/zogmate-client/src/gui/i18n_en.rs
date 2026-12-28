@@ -109,7 +109,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Sons et alertes", "Sounds and alerts"),
     ("Alertes à l'écran", "On-screen alerts"),
     ("Quelle voix", "Which voice"),
-    ("Une bulle en bas à droite. Un clic mène à ce qu'elle annonce", "A bubble at the bottom right. Click it to go to what it announces"),
+    ("Une bulle en bas à droite, ou au-dessus de la flamme dans le lobby. Un clic mène à ce qu'elle annonce", "A bubble at the bottom right, or above the flame in the lobby. Click it to go to what it announces"),
     ("Hors de Zogmate, sur le bureau", "Outside Zogmate, on the desktop"),
     ("En bas à droite de l'écran, même quand Zogmate est réduit. Glisse-les vers la droite pour les enlever", "At the bottom right of the screen, even when Zogmate is minimized. Swipe them to the right to dismiss them"),
     ("Par-dessus une application en plein écran", "On top of a full-screen app"),

@@ -1252,7 +1252,7 @@ const EN = new Map([
   ["Les couleurs", "Colors"],
   ["Sons et alertes", "Sounds and alerts"],
   ["Alertes à l'écran", "On-screen alerts"],
-  ["Une bulle dans un coin de la page. Un clic mène à ce qu'elle annonce", "A bubble in a corner of the page. Click it to go to what it announces"],
+  ["Une bulle dans un coin de la page, ou au-dessus de la flamme dans le lobby. Un clic mène à ce qu'elle annonce", "A bubble in a corner of the page, or above the flame in the lobby. Click it to go to what it announces"],
   ["Choisir les alertes", "Choose the alerts"],
   ["Un modérateur a bloqué ton micro.", "A moderator blocked your mic."],
   ["Un modérateur a débloqué ton micro.", "A moderator unblocked your mic."],

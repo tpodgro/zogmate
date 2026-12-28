@@ -96,6 +96,8 @@ mod overlay;
 mod pace;
 #[path = "gui/parlor.rs"]
 mod parlor;
+#[path = "gui/perch.rs"]
+mod perch;
 #[path = "gui/pictures.rs"]
 mod pictures;
 #[path = "gui/plain.rs"]
@@ -1684,7 +1686,7 @@ impl App {
         let mut answer: Option<ClientId> = None;
         let mut server_settings: Option<ServerSettings> = None;
         let mut new_icon: Option<Option<FileInfo>> = None;
-        let mut poke: Option<(String, String, u8)> = None;
+        let mut poke: Option<(ClientId, String, String, u8)> = None;
         // Canal lu d'un double clic : y être suffit, l'onglet se referme.
         let mut close_reading = false;
         let mut renamed: Option<String> = None;
@@ -2282,7 +2284,7 @@ impl App {
                 if let Some(c) = v.clients.get(&from)
                     && !controls.blocked(from).0
                 {
-                    poke = Some((c.nickname.clone(), message, voice));
+                    poke = Some((from, c.nickname.clone(), message, voice));
                     // Un serveur plus ancien n'envoie pas `Poked`.
                     if v.protocol < 32 {
                         self.lobby.poke(v.me, 0);
@@ -2384,8 +2386,8 @@ impl App {
         if let Some(icon) = new_icon {
             self.set_server_icon(icon);
         }
-        if let Some((name, message, voice)) = poke {
-            self.receive_poke(name, message, voice);
+        if let Some((who, name, message, voice)) = poke {
+            self.receive_poke(Some(who), name, message, voice);
         }
         if let Some((t, e)) = toast {
             self.toast(t, e);

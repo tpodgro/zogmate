@@ -5,6 +5,7 @@
 use super::flame::{self, Flame, Form, Gaze, Mood, Now, Pose};
 use super::i18n::tr;
 use super::parlor::Slot;
+use super::perch::Head;
 use super::startle::{self, Startle};
 use super::theme::{self, INK, ORANGE, bold_font, mix};
 use super::tools::Art;
@@ -634,6 +635,8 @@ pub struct Lobby {
     quiet: f32,
     /// Qui l'on regarde, et depuis quand.
     heard: Option<(ClientId, Instant)>,
+    /// Les alertes montrées au-dessus d'une flamme, à cette image.
+    pub(super) perched: Vec<super::alerts::Key>,
     /// Heure choisie à la main, sinon celle de l'ordinateur.
     pub hour: Option<f32>,
     last: Option<Instant>,
@@ -2050,6 +2053,7 @@ impl App {
 
         // Noms et bulles, jamais cachés par un voisin.
         let aside = self.controls.aside(v.me);
+        let mut heads = Vec::new();
         for (id, foot, size) in names {
             let Some(p) = lobby.people.get_mut(&id) else {
                 continue;
@@ -2073,8 +2077,18 @@ impl App {
                 t,
                 show,
             );
-            moving |= p.speech(&painter, area, foot, size);
+            let speaks = p.speech(&painter, area, foot, size);
+            moving |= speaks;
+            if !p.gone {
+                // Ce qu'elle dit dans le canal reste lisible, juste en dessous.
+                let up = size * 1.05 + if speaks { 38.0 } else { 0.0 };
+                heads.push(Head {
+                    who: id,
+                    at: foot - vec2(0.0, up),
+                });
+            }
         }
+        self.ui_perched(ui, area, &heads);
         if !self.whole {
             self.ui_scene_button(ui, area, hour);
             self.ui_scene_corner(ui, area);

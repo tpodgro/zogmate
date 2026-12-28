@@ -593,6 +593,10 @@ body[data-theme="clair"] { --i0: #c62828; --i1: #b85c00; --i2: #8a6d00; --i3: #1
 .toast { touch-action: pan-y; user-select: none; }
 .toast.go { cursor: pointer; }
 .toast.go .ic { color: var(--accent-text); }
+/* Au-dessus d'une flamme du lobby : `perchAlerts` lui donne sa place. */
+#toasts .perched { position: fixed; width: max-content; max-width: min(300px, calc(100vw - 16px)); box-shadow: 0 8px 24px #0006; }
+.perched::after { content: ""; position: absolute; left: var(--tip); bottom: -8px; border: solid #0000; border-width: 8px 8px 0; border-top-color: var(--float); translate: -50% 0; }
+.toast.perched .ic { color: var(--accent-text); }
 .msg:hover .tools { display: flex; z-index: 2; }
 .msg .tools button { width: 30px; min-width: 0; height: 28px; display: grid; place-items: center; background: transparent; border: 0; color: color-mix(in srgb, var(--dim), var(--text) 45%); padding: 0; border-radius: 6px; cursor: pointer; }
 .msg .tools button:hover { background: var(--hover); color: var(--strong); }
