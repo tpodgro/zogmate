@@ -181,10 +181,10 @@ pub fn quests(day: u64) -> [Quest; QUESTS_DAILY] {
 }
 
 /// Une saison dure treize semaines, du lundi au dimanche (UTC). La première
-/// commence le lundi 4 janvier 2027 ; les quatre thèmes se suivent ensuite sans
+/// commence le lundi 28 décembre 2026 ; les quatre thèmes se suivent ensuite sans
 /// interruption, une fois par an ou presque.
 pub const SEASON_WEEKS: u64 = 13;
-pub const SEASON_FIRST_WEEK: u64 = 2_975;
+pub const SEASON_FIRST_WEEK: u64 = 2_974;
 
 /// Étoiles d'un défi du jour, puis d'un défi de la semaine.
 pub const STARS_DAILY: u32 = 1;
@@ -467,10 +467,10 @@ mod tests {
 
     #[test]
     fn seasons_follow_each_other() {
-        // Lundi 4 janvier 2027, puis lundi 5 avril.
-        assert_eq!((season(20_821), season(20_822)), (None, Some(0)));
-        assert_eq!(season_end(0), 20_913);
-        assert_eq!((season(20_912), season(20_913)), (Some(0), Some(1)));
+        // Lundi 28 décembre 2026, puis lundi 29 mars.
+        assert_eq!((season(20_814), season(20_815)), (None, Some(0)));
+        assert_eq!(season_end(0), 20_906);
+        assert_eq!((season(20_905), season(20_906)), (Some(0), Some(1)));
         // Chaque défi revient une semaine sur deux.
         let two: std::collections::BTreeSet<_> = (7..9).flat_map(weeklies).collect();
         assert_eq!(two.len(), WEEKLY.len());

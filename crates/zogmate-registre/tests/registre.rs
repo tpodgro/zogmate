@@ -258,7 +258,7 @@ fn an_older_app_only_reads_what_it_knows() {
 }
 
 /// Le premier lundi de la première saison.
-const SEASON: u64 = 20_822 * DAY;
+const SEASON: u64 = 20_815 * DAY;
 
 /// Réussit les trois défis de ce jour.
 fn challenges(l: &mut Ledger, id: &str, now: u64) -> State {
