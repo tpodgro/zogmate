@@ -111,7 +111,9 @@ export class Faceit {
       return this.#ask(path, retries - 1);
     }
     console.error('FACEIT :', path, 'code', res.status);
-    if (res.status === 401 || res.status === 403) {
+    // Une clé inconnue donne un code 400 et « invalid_token », pas un 401.
+    const { error } = await res.json().catch(() => ({}));
+    if (res.status === 401 || res.status === 403 || error === 'invalid_token') {
       throw new FaceitError('FACEIT refuse la clé du bot : il faut vérifier FACEIT_API_KEY.');
     }
     if (res.status === 429) throw new FaceitError('Trop de demandes à FACEIT, réessaie dans une minute.');

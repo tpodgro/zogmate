@@ -27,7 +27,8 @@ function setup(names = [], answer = {}) {
     const path = url.replace('https://open.faceit.com/data/v4', '');
     asked.push(path);
     const status = answer.statuses?.shift() ?? (pages[path] ? 200 : 404);
-    return new Response(status === 200 ? JSON.stringify(pages[path]) : '{}', { status });
+    const body = status === 200 ? pages[path] : status === 400 ? { error: 'invalid_token' } : {};
+    return new Response(JSON.stringify(body), { status });
   };
   const faceit = new Faceit('clé', { fetch, now: () => NOW, wait: async () => {} });
   return { asked, run: commands(faceit, async () => names, () => NOW) };
@@ -66,6 +67,7 @@ test('erreurs lisibles', async () => {
   await assert.rejects(setup().run.elo(from('Bob'), ['a/b']), /Donne un pseudo/);
   await assert.rejects(setup().run.elo(from('Bob'), ['Vieux']), /n'a pas CS2/);
   await assert.rejects(setup(['Zoe'], { statuses: [401] }).run.club(), (e) => e instanceof FaceitError && /clé/.test(e.message));
+  await assert.rejects(setup([], { statuses: [400] }).run.elo(from('Zoe'), []), /refuse la clé/);
   assert.match(await setup([], { statuses: [429] }).run.match(from('Bob'), ['Zoe']), /Victoire/);
   assert.match(await setup().run.match(from('Bob'), ['Max']), /pas de match/);
 });
