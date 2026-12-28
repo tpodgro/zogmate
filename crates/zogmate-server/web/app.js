@@ -504,7 +504,7 @@ const VOICES = {
 }[LANG];
 const announcer = () => (VOICES.find(([id]) => id === S.settings.soundSpeaker && mayVoice(id)) || VOICES[0])[0];
 const recordings = {}; // voix -> enregistrement, ou sa promesse tant qu'il charge
-let speaking = 0; // fin de la phrase en cours, à l'heure du son
+let spoken = []; // la phrase en cours, puis celle qui attend, à l'heure du son
 function loadVoice(id = announcer()) {
   if (!audio || !S.settings.sounds) return null;
   recordings[id] ||= fetch(`voix/${id}-${LANG}.mp3`)
@@ -512,14 +512,34 @@ function loadVoice(id = announcer()) {
     .then((b) => (recordings[id] = b)).catch((e) => { log('voix :', e); delete recordings[id]; });
   return recordings[id];
 }
-// Dit l'évènement. Faux si la voix ne l'a pas, n'est pas prête ou parle déjà.
-function announce(kind, id = announcer()) {
+// Où commence et finit une phrase dans son enregistrement, sans le silence autour.
+function phraseAt(voice, n) {
+  const data = voice.getChannelData(0), loud = (i) => Math.abs(data[i]) > 0.001;
+  const first = Math.round(n * VOICE_SLOT * voice.sampleRate);
+  let from = first, to = Math.min(data.length, Math.round(first + VOICE_SLOT * voice.sampleRate));
+  while (to > first && !loud(to - 1)) to--;
+  while (from < to && !loud(from)) from++;
+  return [from / voice.sampleRate, (to - from) / voice.sampleRate];
+}
+// Dit l'évènement. Faux si la voix ne l'a pas ou n'est pas prête. Si elle parle déjà,
+// il attend son tour, à la place de celui qui attendait ; un essai (`asked`) n'attend pas.
+function announce(kind, id = announcer(), asked = false) {
   const n = PHRASES.indexOf(kind), voice = n < 0 ? null : loadVoice(id);
-  if (!(voice instanceof AudioBuffer) || audio.currentTime < speaking || voice.duration < (n + 0.5) * VOICE_SLOT) return false;
+  if (!(voice instanceof AudioBuffer) || voice.duration < (n + 0.5) * VOICE_SLOT) return false;
+  const now = audio.currentTime;
+  spoken = spoken.filter((p) => {
+    if (p.end <= now) return false;
+    if (!asked && p.at <= now) return true;
+    p.src.stop();
+    return false;
+  });
+  const [current] = spoken;
+  if (current && current.kind === kind) return true;
+  const [from, length] = phraseAt(voice, n), at = current ? current.end : now;
   const src = audio.createBufferSource();
   src.buffer = voice; src.connect(exit);
-  src.start(0, n * VOICE_SLOT, VOICE_SLOT);
-  speaking = audio.currentTime + 1;
+  src.start(at, from, length);
+  spoken.push({ kind, src, at, end: at + length });
   return true;
 }
 function renderSound(layers, rate) {
@@ -585,8 +605,7 @@ function tooSoon(kind) {
 function beep(kind, asked) {
   const way = noticeWay(kind);
   if (!S.settings.sounds || (!asked && (way === 'off' || silent(kind) || tooSoon(kind)))) return;
-  if (asked) speaking = 0;
-  if (way === 'voice' && announce(kind)) return;
+  if (way === 'voice' && announce(kind, undefined, asked)) return;
   if (!audio || !SOUNDS[kind]) return;
   if (!soundBuffers[kind]) {
     const data = renderSound(SOUNDS[kind], audio.sampleRate);
