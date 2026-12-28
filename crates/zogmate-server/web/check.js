@@ -42,7 +42,8 @@ function micWorks() {
 // Ouvre le micro et rend la parole : à l'entrée, et dès que le micro revient.
 async function openMic() {
   if (!(await startMic())) return false;
-  if (!S.deafened) S.muted = false;
+  // Son coupé : le micro attend qu'il revienne.
+  if (S.deafened) S.mutedBefore = false; else S.muted = false;
   pushState(); offerCalibration();
   return true;
 }

@@ -191,16 +191,34 @@ type Wake = Arc<dyn Fn() + Send + Sync>;
 type Effects = HashMap<(Kind, Vec<&'static str>), Arc<[f32]>>;
 
 /// Un son en cours, où il en est, et son volume s'il a le sien. Sinon, il suit celui
-/// des notifications.
-type Playing = (Arc<[f32]>, usize, Option<f32>);
+/// des notifications. Vrai si c'est une phrase : elles se disent l'une après l'autre.
+type Playing = (Arc<[f32]>, usize, Option<f32>, bool);
+
+/// Une phrase arrive pendant que la voix parle : elle attend son tour, à la place de
+/// celle qui attendait déjà. Faux si la voix est justement en train de la dire.
+fn takes_turn<T>(line: &mut Vec<T>, phrase: impl Fn(&T) -> Option<bool>) -> bool {
+    let mut current = None;
+    line.retain(|p| match phrase(p) {
+        Some(same) if current.is_none() => {
+            current = Some(same);
+            true
+        }
+        Some(_) => false,
+        None => true,
+    });
+    current != Some(true)
+}
 
 /// Réglages partagés entre l'interface et les threads audio.
 pub struct Controls {
     pub muted: AtomicBool,
     pub deafened: AtomicBool,
-    /// Le serveur date d'avant le protocole 22 : couper le son y coupe aussi
-    /// le micro.
-    pub deaf_mutes: AtomicBool,
+    /// Le micro était déjà coupé quand j'ai coupé le son : il le reste quand
+    /// le son revient.
+    muted_before: AtomicBool,
+    /// Le serveur date d'avant le protocole 22 : micro coupé, mes spectateurs
+    /// ne m'y entendent pas.
+    pub no_on_air: AtomicBool,
     /// Je partage mon écran et mes spectateurs m'entendent même micro coupé.
     pub on_air: AtomicBool,
     /// Je viens de parler micro coupé : l'interface me le signale, puis l'efface.
@@ -257,6 +275,8 @@ pub struct Controls {
     pub stop: AtomicBool,
     /// Sons de notification en cours de lecture (échantillons, position).
     sfx: Mutex<Vec<Playing>>,
+    /// Phrases dites hors d'un serveur : celle en cours, puis celle qui attend.
+    sfx_apart: Arc<Mutex<Vec<Arc<[f32]>>>>,
     sfx_bank: crate::sounds::SoundBank,
     /// Les bruitages des jeux : voulus ou non, et ceux déjà calculés.
     /// Volume des bruitages des jeux, à part de celui des sons. À zéro, coupés.
@@ -311,7 +331,8 @@ impl Controls {
         Arc::new(Self {
             muted: AtomicBool::new(false),
             deafened: AtomicBool::new(false),
-            deaf_mutes: AtomicBool::new(false),
+            muted_before: AtomicBool::new(false),
+            no_on_air: AtomicBool::new(false),
             on_air: AtomicBool::new(false),
             to_viewers: AtomicBool::new(false),
             catching_up: AtomicBool::new(false),
@@ -344,6 +365,7 @@ impl Controls {
             lost_frames: AtomicU64::new(0),
             stop: AtomicBool::new(false),
             sfx: Mutex::new(Vec::new()),
+            sfx_apart: Arc::default(),
             sfx_bank: crate::sounds::SoundBank::default(),
             effects_volume_bits: AtomicU32::new(1.0_f32.to_bits()),
             effects: Mutex::default(),
@@ -379,24 +401,37 @@ impl Controls {
     pub fn set_mode(&self, m: TransmitMode) {
         self.mode.store(m.to_u8(), Ordering::Relaxed);
     }
-    /// Coupe ou réactive le micro, sans toucher au son.
+    /// Coupe ou réactive le micro. Le réactiver rend aussi le son.
     pub fn toggle_muted(&self) {
         let now = !self.muted.load(Ordering::Relaxed);
         self.play(if now { Sound::Mute } else { Sound::Unmute });
         self.muted.store(now, Ordering::Relaxed);
-        if !now && self.deaf_mutes.load(Ordering::Relaxed) {
+        if !now {
             self.deafened.store(false, Ordering::Relaxed);
         }
     }
 
-    /// Coupe ou réactive le son, sans toucher au micro.
+    /// Coupe le son et le micro, ou rend le son et remet le micro comme il était.
     pub fn toggle_deafened(&self) {
         let now = !self.deafened.load(Ordering::Relaxed);
         self.play(if now { Sound::Deafen } else { Sound::Undeafen });
-        self.deafened.store(now, Ordering::Relaxed);
-        if self.deaf_mutes.load(Ordering::Relaxed) {
-            self.muted.store(now, Ordering::Relaxed);
+        self.set_cut(self.mic_cut(), now);
+    }
+
+    /// Le micro est-il coupé pour lui-même, et pas seulement avec le son ?
+    pub fn mic_cut(&self) -> bool {
+        if self.deafened.load(Ordering::Relaxed) {
+            self.muted_before.load(Ordering::Relaxed)
+        } else {
+            self.muted.load(Ordering::Relaxed)
         }
+    }
+
+    /// `mic` : le micro est coupé pour lui-même. Le son coupé le coupe aussi.
+    pub fn set_cut(&self, mic: bool, sound: bool) {
+        self.muted_before.store(mic, Ordering::Relaxed);
+        self.muted.store(mic || sound, Ordering::Relaxed);
+        self.deafened.store(sound, Ordering::Relaxed);
     }
 
     pub fn volume(&self) -> f32 {
@@ -483,7 +518,8 @@ impl Controls {
     /// Joue un son de notification.
     pub fn play(&self, sound: crate::sounds::Sound) {
         if !self.silent(sound) && !self.too_soon(sound) {
-            self.play_data(self.voiced(sound));
+            let (data, spoken) = self.voiced(sound);
+            self.play_at(data, None, spoken);
         }
     }
     /// Annonce un chuchotement. Faux si on ne l'entendra pas : rien à attendre.
@@ -498,25 +534,57 @@ impl Controls {
     /// Fait écouter une notification telle qu'elle est réglée, même à un moment
     /// où elles se taisent. Désactivée, on entend son son.
     pub fn preview(&self, sound: crate::sounds::Sound) {
-        self.play_data(self.ringtone(sound));
+        // Sur un serveur, un essai n'attend pas que la voix ait fini.
+        if let Ok(mut q) = self.sfx.lock() {
+            q.retain(|p| !p.3);
+        }
+        let (data, spoken) = self.voiced(sound);
+        self.play_at(data, None, spoken);
     }
-    fn play_data(&self, data: Arc<[f32]>) {
-        self.play_at(data, None);
-    }
-    fn play_at(&self, data: Arc<[f32]>, own: Option<f32>) {
+    fn play_at(&self, data: Arc<[f32]>, own: Option<f32>, spoken: bool) {
         let notices = || f32::from_bits(self.sfx_volume_bits.load(Ordering::Relaxed));
         let volume = own.unwrap_or_else(notices);
         if volume <= 0.0 {
             return;
         }
         if !self.sfx_mixed.load(Ordering::Relaxed) {
-            return play_standalone(self.sfx_device(), data, volume);
+            return self.play_alone(data, volume, spoken);
         }
         if let Ok(mut q) = self.sfx.lock()
+            && (!spoken || takes_turn(&mut q, |p| p.3.then(|| Arc::ptr_eq(&p.0, &data))))
             && q.len() < 8
         {
-            q.push((data, 0, own));
+            q.push((data, 0, own, spoken));
         }
+    }
+    /// Joue sur une sortie à part. Les phrases s'y suivent aussi.
+    fn play_alone(&self, data: Arc<[f32]>, volume: f32, spoken: bool) {
+        let device = self.sfx_device();
+        if !spoken {
+            return play_standalone(device, data, volume);
+        }
+        let Ok(mut line) = self.sfx_apart.lock() else {
+            return;
+        };
+        let talking = !line.is_empty();
+        if !takes_turn(&mut line, |p| Some(Arc::ptr_eq(p, &data))) {
+            return;
+        }
+        line.push(data);
+        if talking {
+            return;
+        }
+        drop(line);
+        let line = self.sfx_apart.clone();
+        std::thread::spawn(move || {
+            let first = || line.lock().ok()?.first().cloned();
+            while let Some(phrase) = first() {
+                standalone(&device, &phrase, volume);
+                if let Ok(mut l) = line.lock() {
+                    l.remove(0);
+                }
+            }
+        });
     }
     /// Volume des bruitages des jeux, de 0 (coupés) à 1.
     pub fn set_effects(&self, volume: f32) {
@@ -552,7 +620,7 @@ impl Controls {
             all.entry(key).or_insert_with(made).clone()
         });
         if let Some(data) = data {
-            self.play_at(data, Some(EFFECTS_FULL * self.effects_volume()));
+            self.play_at(data, Some(EFFECTS_FULL * self.effects_volume()), false);
         }
     }
     /// Plus de partie : ses bruitages rendent leur mémoire.
@@ -565,7 +633,12 @@ impl Controls {
     pub fn play_apart(&self, sound: crate::sounds::Sound) {
         let volume = f32::from_bits(self.sfx_volume_bits.load(Ordering::Relaxed));
         if volume > 0.0 && !self.silent(sound) {
-            play_standalone(self.sfx_device(), self.voiced(sound), volume);
+            // La sortie du serveur se ferme : ce qu'elle disait s'arrête là.
+            if let Ok(mut q) = self.sfx.lock() {
+                q.retain(|p| !p.3);
+            }
+            let (data, spoken) = self.voiced(sound);
+            self.play_alone(data, volume, spoken);
         }
     }
     /// La sortie choisie, pour les sons joués hors d'un serveur.
@@ -586,24 +659,21 @@ impl Controls {
         }
     }
 
-    /// Sa phrase ou son son, selon le réglage, même si la voix parle déjà.
+    /// Sa phrase ou son son, selon le réglage.
     pub fn ringtone(&self, sound: Sound) -> Arc<[f32]> {
-        let voice = self.sfx_voice.lock().ok();
-        voice
-            .filter(|_| self.sfx_way(sound) == Notice::Voice)
-            .and_then(|v| v.as_ref()?.phrase(sound))
-            .unwrap_or_else(|| self.sfx_bank.get(sound))
+        self.voiced(sound).0
     }
-    /// L'évènement dit à voix haute, si on l'a choisi. Sinon, ou si la voix
-    /// parle déjà, son son.
-    fn voiced(&self, sound: crate::sounds::Sound) -> Arc<[f32]> {
-        if self.sfx_way(sound) != Notice::Voice {
-            return self.sfx_bank.get(sound);
-        }
+    /// L'évènement dit à voix haute (vrai), si on l'a choisi et que la voix l'a.
+    /// Sinon, son son (faux).
+    fn voiced(&self, sound: Sound) -> (Arc<[f32]>, bool) {
         let voice = self.sfx_voice.lock().ok();
-        voice
-            .and_then(|mut v| v.as_mut()?.say(sound))
-            .unwrap_or_else(|| self.sfx_bank.get(sound))
+        let phrase = voice
+            .filter(|_| self.sfx_way(sound) == Notice::Voice)
+            .and_then(|v| v.as_ref()?.phrase(sound));
+        match phrase {
+            Some(phrase) => (phrase, true),
+            None => (self.sfx_bank.get(sound), false),
+        }
     }
 
     /// Bloque les pokes et les chuchotements de quelqu'un.
@@ -652,14 +722,19 @@ impl Controls {
     fn mix_sfx(&self, mix: &mut [f32]) {
         let vol = f32::from_bits(self.sfx_volume_bits.load(Ordering::Relaxed));
         let Ok(mut q) = self.sfx.lock() else { return };
-        for (data, pos, own) in q.iter_mut() {
+        let mut talking = false;
+        for (data, pos, own, spoken) in q.iter_mut() {
+            // La phrase suivante attend la fin de celle-ci.
+            if *spoken && std::mem::replace(&mut talking, true) {
+                continue;
+            }
             let vol = own.unwrap_or(vol);
             for (sides, s) in mix.chunks_mut(2).zip(&data[*pos..]) {
                 sides.iter_mut().for_each(|m| *m += s * vol);
             }
             *pos = (*pos + mix.len() / 2).min(data.len());
         }
-        q.retain(|(data, pos, _)| *pos < data.len());
+        q.retain(|(data, pos, ..)| *pos < data.len());
     }
     /// Volume que j'ai choisi pour cette personne.
     pub fn user_volume(&self, id: ClientId) -> f32 {
@@ -1154,36 +1229,39 @@ const EFFECTS_FULL: f32 = 0.8;
 /// Joue un son sans être connecté à un serveur (appel entrant, par exemple) :
 /// ouvre brièvement la sortie audio, puis la referme.
 pub fn play_standalone(device: Option<String>, data: Arc<[f32]>, volume: f32) {
-    std::thread::spawn(move || {
-        let run = || -> Result<()> {
-            use cpal::traits::StreamTrait;
-            let device = find_device(false, &device)?;
-            let (stream, mut prod, rate, needs) = open_output(&device)?;
-            stream.play()?;
-            if data.is_empty() {
-                return Ok(());
-            }
-            let step = SAMPLE_RATE as f64 / rate as f64;
-            let total = (data.len() as f64 / step) as usize;
-            let mut i = 0;
-            while i < total && !needs.link.lost() {
-                while i < total {
-                    let s = data[((i as f64 * step) as usize).min(data.len() - 1)];
-                    if !prod.push(&[s * volume.clamp(0.0, 1.5) * LEVEL], 1) {
-                        break;
-                    }
-                    i += 1;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            // Laisse le tampon se vider avant de fermer la sortie.
-            std::thread::sleep(Duration::from_millis(600));
-            Ok(())
-        };
-        if let Err(e) = run() {
-            tracing::debug!("son hors connexion : {e:#}");
+    std::thread::spawn(move || standalone(&device, &data, volume));
+}
+
+/// Le même, qui ne rend la main qu'à la fin.
+fn standalone(device: &Option<String>, data: &[f32], volume: f32) {
+    let run = || -> Result<()> {
+        use cpal::traits::StreamTrait;
+        let device = find_device(false, device)?;
+        let (stream, mut prod, rate, needs) = open_output(&device)?;
+        stream.play()?;
+        if data.is_empty() {
+            return Ok(());
         }
-    });
+        let step = SAMPLE_RATE as f64 / rate as f64;
+        let total = (data.len() as f64 / step) as usize;
+        let mut i = 0;
+        while i < total && !needs.link.lost() {
+            while i < total {
+                let s = data[((i as f64 * step) as usize).min(data.len() - 1)];
+                if !prod.push(&[s * volume.clamp(0.0, 1.5) * LEVEL], 1) {
+                    break;
+                }
+                i += 1;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // Laisse le tampon se vider avant de fermer la sortie.
+        std::thread::sleep(Duration::from_millis(600));
+        Ok(())
+    };
+    if let Err(e) = run() {
+        tracing::debug!("son hors connexion : {e:#}");
+    }
 }
 
 /// Ce que la carte son réclame, mesuré pendant la lecture.
@@ -2083,6 +2161,35 @@ mod tests {
         }
     }
 
+    /// Couper le son coupe le micro, et le rendre remet le micro comme il était.
+    #[test]
+    fn cutting_the_sound_cuts_the_mic() {
+        let c = Controls::new(TransmitMode::from_u8(0), -45, 1.0);
+        let now = || {
+            let read = |b: &AtomicBool| b.load(Ordering::Relaxed);
+            (read(&c.muted), read(&c.deafened))
+        };
+        c.toggle_deafened();
+        assert_eq!(now(), (true, true));
+        c.toggle_deafened();
+        assert_eq!(now(), (false, false));
+        // Déjà coupé : il ne se rouvre pas avec le son.
+        c.toggle_muted();
+        c.toggle_deafened();
+        assert!(c.mic_cut());
+        c.toggle_deafened();
+        assert_eq!(now(), (true, false));
+        // Réactiver le micro rend aussi le son.
+        c.toggle_deafened();
+        c.toggle_muted();
+        assert_eq!(now(), (false, false));
+        // Repris après un redémarrage.
+        c.set_cut(false, true);
+        assert_eq!(now(), (true, true));
+        c.toggle_deafened();
+        assert_eq!(now(), (false, false));
+    }
+
     #[test]
     fn arrivals_are_heard_in_a_game_but_messages_wait() {
         let c = Controls::new(TransmitMode::from_u8(0), -45, 1.0);
@@ -2235,5 +2342,54 @@ mod tests {
         assert_eq!(c.sfx.lock().unwrap().len(), 4);
         c.mix_sounds(false);
         assert!(c.sfx.lock().unwrap().is_empty());
+    }
+
+    /// Des actions très rapides : la voix ne se double jamais d'un bip ni d'elle-même,
+    /// et finit sur la dernière.
+    #[test]
+    fn quick_actions_keep_to_the_voice() {
+        let c = Controls::new(TransmitMode::from_u8(0), -45, 1.0);
+        c.mix_sounds(true);
+        c.set_sfx_voice(true, "", false);
+        c.set_sfx_ways(|_| Notice::Voice);
+        let phrase = |s| c.ringtone(s);
+        let line = || -> Vec<_> {
+            let q = c.sfx.lock().unwrap();
+            q.iter().map(|(data, ..)| data.clone()).collect()
+        };
+        for _ in 0..5 {
+            c.play(Sound::Mute);
+            c.play(Sound::Unmute);
+        }
+        let (mute, unmute) = (phrase(Sound::Mute), phrase(Sound::Unmute));
+        assert_eq!(line(), [mute.clone(), unmute.clone()]);
+        // Ce qui sort : la première phrase, puis la seconde, sans se recouvrir.
+        let mut out = Vec::new();
+        while !line().is_empty() {
+            let mut mix = [0f32; FRAME_SAMPLES * 2];
+            c.mix_sfx(&mut mix);
+            out.extend(mix.chunks(2).map(|s| s[0]));
+        }
+        let second = mute.len().div_ceil(FRAME_SAMPLES) * FRAME_SAMPLES;
+        assert_eq!(out[..mute.len()], mute[..]);
+        assert!(out[mute.len()..second].iter().all(|s| *s == 0.0));
+        assert_eq!(out[second..second + unmute.len()], unmute[..]);
+        // Revenu à ce que la voix est en train de dire : rien à ajouter.
+        c.play(Sound::Mute);
+        c.play(Sound::Unmute);
+        c.play(Sound::Mute);
+        assert_eq!(line(), std::slice::from_ref(&mute));
+        // Un son choisi s'entend toujours tout de suite, et un essai n'attend pas.
+        c.set_sfx_ways(|s| {
+            if s == Sound::Poke {
+                Notice::Sound
+            } else {
+                Notice::Voice
+            }
+        });
+        c.play(Sound::Poke);
+        assert_eq!(line(), [mute, phrase(Sound::Poke)]);
+        c.preview(Sound::Unmute);
+        assert_eq!(line(), [phrase(Sound::Poke), unmute]);
     }
 }
