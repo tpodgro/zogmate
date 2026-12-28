@@ -12,6 +12,7 @@
 
 use super::App;
 use super::alerts::Alert;
+use super::dial::{self, Crossing, Dial};
 use super::i18n::tr;
 use super::icons;
 use super::theme::{self, bold, pal};
@@ -33,6 +34,8 @@ use zogmate_server::state::Server;
 const LOUNGE_PORT: u16 = 9986;
 /// Au-delà, on explique pourquoi l'appel n'a pas encore sonné.
 const SLOW_CALL: Duration = Duration::from_secs(6);
+/// Temps laissé à l'ami que j'appelle et qui m'appelle pour me rejoindre.
+const CROSSING_TIME: Duration = Duration::from_secs(4);
 /// Durée pendant laquelle un appel entrant sonne.
 const RING_TIME: Duration = Duration::from_secs(40);
 
@@ -46,6 +49,7 @@ enum LoungeState {
 }
 
 struct Incoming {
+    identity: String,
     name: String,
     ticket: String,
     at: Instant,
@@ -65,8 +69,8 @@ struct Watch {
     ringing: Option<(Instant, Option<Instant>)>,
 }
 
-/// Issue d'une sonnerie envoyée : nom de l'ami, erreur éventuelle.
-type RingResult = (String, Option<String>);
+/// Issue d'une sonnerie envoyée : numéro de l'appel, erreur éventuelle.
+type RingResult = (u64, Option<String>);
 
 #[derive(Default)]
 pub struct Calls {
@@ -76,7 +80,7 @@ pub struct Calls {
     thread: Option<std::thread::JoinHandle<()>>,
     polled: Option<Instant>,
     incoming: Option<Incoming>,
-    /// Résultats des sonneries envoyées : (nom de l'ami, erreur éventuelle).
+    /// Résultats des sonneries envoyées.
     results: Option<(
         std::sync::mpsc::Sender<RingResult>,
         std::sync::mpsc::Receiver<RingResult>,
@@ -91,9 +95,15 @@ pub struct Calls {
     /// Dernière tentative de remise, et tentative en cours.
     delivered_at: Option<Instant>,
     delivering: usize,
-    /// Amis qu'on essaie de joindre : nom, début, et si on a prévenu que
-    /// c'était long.
-    dialing: Vec<(String, Instant, bool)>,
+    /// Appels que je passe, jusqu'à la réponse.
+    dials: Vec<Dial>,
+    /// Numéro du dernier appel passé.
+    dialed: u64,
+    /// Appels reçus d'un ami qui attend peut-être encore : identité,
+    /// invitation, date.
+    heard: Vec<(String, String, Instant)>,
+    /// Raccrochages en route : rappeler aussitôt les annule.
+    farewells: Vec<(String, dial::Phase)>,
     /// Porte les demandes d'ami quand on n'a aucun serveur en commun.
     courier: Option<Courier>,
     /// Amis à qui l'envoi de ma demande a déjà été annoncé à l'écran.
@@ -295,9 +305,7 @@ async fn watch_lounge(server: Arc<Server>, watch: Arc<Mutex<Watch>>, repaint: eg
             server.set_lounge(admitted.clone());
         }
         // Une demande d'ami ne fait pas sonner : elle attend dans la liste d'amis.
-        let call = rings
-            .iter()
-            .any(|r| !r.ticket.starts_with(zogmate_proto::FRIEND_TICKET));
+        let call = rings.iter().any(|r| r.ticket.starts_with("appel:"));
         if !rings.is_empty() {
             w.rings.extend(rings);
             w.rings.truncate(20);
@@ -355,15 +363,197 @@ impl App {
         })
     }
 
+    /// L'appel où je suis, ou que je suis en train de rejoindre : mon salon,
+    /// ou la personne qui l'héberge.
+    fn call_place(&self) -> Option<String> {
+        let address = match &self.view {
+            Some(v) => &v.address,
+            None if self.connecting => &self.form_server,
+            None => return None,
+        };
+        let mine = Some(address) == self.calls.local_address().as_ref();
+        (mine || address.starts_with("appel:")).then(|| dial::host(address).to_string())
+    }
+
+    /// Cet ami est-il déjà dans le même appel que moi ?
+    fn on_call_with(&self, identity: &str) -> bool {
+        let Some(place) = self.call_place() else {
+            return false;
+        };
+        place.eq_ignore_ascii_case(&format!("appel:{identity}"))
+            || self.view.as_ref().is_some_and(|v| {
+                let mut there = v.clients.values();
+                there.any(|c| c.identity.eq_ignore_ascii_case(identity))
+            })
+    }
+
+    /// Suis-je seul dans mon salon ? Sinon, je ne laisse pas les autres.
+    fn waiting_alone(&self) -> bool {
+        self.call_place() == self.calls.local_address()
+            && self.view.as_ref().is_none_or(|v| v.clients.len() < 2)
+    }
+
+    /// Raccroche chez un ami que j'ai fait sonner et que je n'attends plus.
+    fn stop_ringing(&mut self, identity: &str) {
+        let mut friends = self.settings.friends.iter();
+        let Some(friend) = friends.find(|f| f.identity.eq_ignore_ascii_case(identity)) else {
+            return;
+        };
+        let target = format!("ami:{}:{}", friend.rendezvous, friend.identity);
+        let nick = self.settings.nickname.trim().to_string();
+        let phase = dial::Phase::default();
+        self.calls.farewells.retain(|(who, _)| who != identity);
+        self.calls
+            .farewells
+            .push((identity.to_string(), phase.clone()));
+        std::thread::spawn(move || {
+            let home = net::config_dir();
+            let ticket = zogmate_proto::HANGUP_TICKET;
+            let _ =
+                zogmate_client::session::ring_if(&target, &home, &nick, ticket, || phase.send());
+        });
+    }
+
+    /// Suit mes appels : réponse, attente trop longue, abandon.
+    fn dials_tick(&mut self, ctx: &egui::Context) {
+        let results: Vec<RingResult> = match &self.calls.results {
+            Some((_, rx)) => rx.try_iter().collect(),
+            None => Vec::new(),
+        };
+        for (id, error) in results {
+            // Un appel abandonné n'a plus rien à dire.
+            let Some(i) = self.calls.dials.iter().position(|d| d.id == id) else {
+                continue;
+            };
+            let Some(e) = error else {
+                self.calls.dials[i].rung = Some(Instant::now());
+                let name = self.calls.dials[i].name.clone();
+                self.toast(tf!("Ça sonne chez {}…", name), false);
+                continue;
+            };
+            tracing::info!("appel non abouti : {e}");
+            let dial = self.calls.dials.remove(i);
+            match dial.theirs {
+                Some((ticket, _)) if self.waiting_alone() => self.join_call(ctx, ticket),
+                _ => {
+                    self.controls.play(Sound::Error);
+                    self.toast(tf!("{} : {}", dial.name, super::i18n::te(e)), true);
+                }
+            }
+        }
+        // Il devait venir, et ne vient pas : j'y vais.
+        let late = |d: &Dial| {
+            d.theirs
+                .as_ref()
+                .is_some_and(|(_, at)| at.elapsed() > CROSSING_TIME)
+        };
+        if self.waiting_alone()
+            && let Some(i) = self.calls.dials.iter().position(late)
+            && !self.on_call_with(&self.calls.dials[i].identity)
+            && let Some((ticket, _)) = self.calls.dials.remove(i).theirs
+        {
+            self.join_call(ctx, ticket);
+        }
+        let place = self.call_place();
+        for dial in std::mem::take(&mut self.calls.dials) {
+            if self.on_call_with(&dial.identity) {
+                dial.phase.drop_it();
+            } else if place.as_ref() != Some(&dial.place) {
+                // Je suis parti sans attendre.
+                if !dial.phase.drop_it() {
+                    self.stop_ringing(&dial.identity);
+                }
+            } else if dial.rung.is_some_and(|t| t.elapsed() > RING_TIME) {
+                self.toast(tf!("{} ne répond pas.", dial.name), false);
+            } else {
+                self.calls.dials.push(dial);
+            }
+        }
+        let mut slow = Vec::new();
+        for d in &mut self.calls.dials {
+            if !d.told && d.rung.is_none() && d.at.elapsed() > SLOW_CALL {
+                d.told = true;
+                slow.push(d.name.clone());
+            }
+        }
+        for name in slow {
+            self.toast(
+                tf!(
+                    "Une box bloque l'appel avec {}. Zogmate ouvre un passage, cela peut prendre 45 secondes…",
+                    name
+                ),
+                false,
+            );
+        }
+    }
+
+    /// L'appel entrant s'arrête sans réponse.
+    fn missed_call(&mut self) {
+        let Some(inc) = self.calls.incoming.take() else {
+            return;
+        };
+        self.controls.play(Sound::Missed);
+        let text = tf!("Appel manqué de {}.", inc.name);
+        self.alert(Alert::new(Sound::Missed, 0u64, text));
+    }
+
+    /// Un ami appelle.
+    fn called(&mut self, ctx: &egui::Context, identity: String, ticket: String) {
+        let friend = self
+            .settings
+            .friends
+            .iter()
+            .find(|f| f.identity.eq_ignore_ascii_case(&identity));
+        let Some(name) = friend.map(|f| f.name.clone()) else {
+            return;
+        };
+        let host = dial::host(&ticket).to_string();
+        // Le même appel, quel que soit le chemin pour y aller.
+        if self.on_call_with(&identity) || self.call_place().as_ref() == Some(&host) {
+            return;
+        }
+        self.calls.heard.retain(|(who, ..)| *who != identity);
+        self.calls
+            .heard
+            .push((identity.clone(), ticket.clone(), Instant::now()));
+        // Il m'appelle pendant que je l'appelle : un seul des deux appels reste.
+        let his_own = host.eq_ignore_ascii_case(&format!("appel:{identity}"));
+        if his_own
+            && self.waiting_alone()
+            && let Some(i) = self
+                .calls
+                .dials
+                .iter()
+                .position(|d| d.identity.eq_ignore_ascii_case(&identity))
+        {
+            let dropped = self.calls.dials[i].phase.drop_it();
+            match dial::crossing(dropped, &self.my_identity, &identity) {
+                Crossing::Join => {
+                    self.calls.dials.remove(i);
+                    self.join_call(ctx, ticket);
+                }
+                Crossing::Stay => self.calls.dials[i].theirs = Some((ticket, Instant::now())),
+            }
+            return;
+        }
+        let text = tf!("{} t'appelle", name);
+        self.calls.incoming = Some(Incoming {
+            identity,
+            name,
+            ticket,
+            at: Instant::now(),
+        });
+        // La carte, dans la fenêtre, permet de décrocher.
+        if self.alerts_go_out() {
+            self.alert(Alert::new(Sound::Ring, 0u64, text));
+        }
+    }
+
     pub(super) fn calls_tick(&mut self, ctx: &egui::Context) {
         // Appel entrant : la sonnerie est jouée par le fil du salon.
         if let Some(inc) = &self.calls.incoming {
             if inc.at.elapsed() > RING_TIME {
-                let name = inc.name.clone();
-                self.calls.incoming = None;
-                self.controls.play(Sound::Missed);
-                let text = tf!("Appel manqué de {}.", name);
-                self.alert(Alert::new(Sound::Missed, 0u64, text));
+                self.missed_call();
             }
             ctx.request_repaint_after(Duration::from_millis(300));
         }
@@ -425,71 +615,25 @@ impl App {
                 self.friend_asked(ring.identity, ring.nickname, key, false);
                 continue;
             }
-            let friend = self
-                .settings
-                .friends
-                .iter()
-                .find(|f| f.identity.eq_ignore_ascii_case(&ring.identity));
-            // Le même appel, quel que soit le chemin pour y aller.
-            let host = |a: &str| a.split_once('@').map(|(h, _)| h.to_string());
-            let already = self
-                .view
-                .as_ref()
-                .is_some_and(|v| host(&v.address).is_some_and(|h| Some(h) == host(&ring.ticket)));
-            match friend {
-                Some(friend) if ring.ticket.starts_with("appel:") && !already => {
-                    let name = friend.name.clone();
-                    let text = tf!("{} t'appelle", name);
-                    self.calls.incoming = Some(Incoming {
-                        name,
-                        ticket: ring.ticket,
-                        at: Instant::now(),
-                    });
-                    // La carte, dans la fenêtre, permet de décrocher.
-                    if self.alerts_go_out() {
-                        self.alert(Alert::new(Sound::Ring, 0u64, text));
-                    }
+            if ring.ticket.starts_with("appel:") {
+                self.called(ctx, ring.identity, ring.ticket);
+            } else if ring.ticket == zogmate_proto::HANGUP_TICKET {
+                self.calls.heard.retain(|(who, ..)| *who != ring.identity);
+                let incoming = self.calls.incoming.as_ref();
+                if incoming.is_some_and(|i| i.identity.eq_ignore_ascii_case(&ring.identity)) {
+                    self.missed_call();
                 }
-                _ => self.calls.quiet(),
             }
+        }
+        self.dials_tick(ctx);
+        // Retrouvés autrement : son appel n'a plus lieu d'être.
+        if let Some(inc) = &self.calls.incoming
+            && self.on_call_with(&inc.identity)
+        {
+            self.calls.incoming = None;
         }
         if self.calls.incoming.is_none() {
             self.calls.quiet();
-        }
-        let results: Vec<(String, Option<String>)> = match &self.calls.results {
-            Some((_, rx)) => rx.try_iter().collect(),
-            None => Vec::new(),
-        };
-        self.calls
-            .dialing
-            .retain(|(name, ..)| !results.iter().any(|(n, _)| n == name));
-        let slow: Vec<String> = self
-            .calls
-            .dialing
-            .iter_mut()
-            .filter(|(_, since, told)| !told && since.elapsed() > SLOW_CALL)
-            .map(|(name, _, told)| {
-                *told = true;
-                name.clone()
-            })
-            .collect();
-        for name in slow {
-            self.toast(
-                tf!(
-                    "Une box bloque l'appel avec {}. Zogmate ouvre un passage, cela peut prendre 45 secondes…",
-                    name
-                ),
-                false,
-            );
-        }
-        for (name, error) in results {
-            match error {
-                None => self.toast(tf!("Ça sonne chez {}…", name), false),
-                Some(e) => {
-                    self.controls.play(Sound::Error);
-                    self.toast(tf!("{} : {}", name, super::i18n::te(e)), true)
-                }
-            }
         }
     }
 
@@ -867,15 +1011,33 @@ impl App {
             self.settings.nickname.trim().to_string(),
         );
         let ctx = ctx.clone();
-        self.calls.dialing.retain(|(name, ..)| *name != friend.name);
-        self.calls
-            .dialing
-            .push((friend.name.clone(), Instant::now(), false));
+        self.calls.farewells.retain(|(who, farewell)| {
+            let same = who.eq_ignore_ascii_case(&friend.identity);
+            if same {
+                farewell.drop_it();
+            }
+            !same
+        });
+        self.calls.dialed += 1;
+        let id = self.calls.dialed;
+        let phase = dial::Phase::default();
+        self.calls.dials.push(Dial {
+            id,
+            identity: friend.identity.clone(),
+            name: friend.name.clone(),
+            place: self.call_place().unwrap_or_default(),
+            at: Instant::now(),
+            told: false,
+            rung: None,
+            theirs: None,
+            phase: phase.clone(),
+        });
         std::thread::spawn(move || {
             let ticket = ticket_override.unwrap_or_else(|| ticket(&me, &run.addresses()));
+            let home = net::config_dir();
             let result =
-                zogmate_client::session::ring_blocking(&target, &net::config_dir(), &nick, &ticket);
-            let _ = tx.send((friend.name, result.err().map(|e| format!("{e:#}"))));
+                zogmate_client::session::ring_if(&target, &home, &nick, &ticket, || phase.send());
+            let _ = tx.send((id, result.err().map(|e| format!("{e:#}"))));
             ctx.request_repaint();
         });
     }
@@ -912,6 +1074,30 @@ impl App {
                 ),
                 false,
             );
+            return;
+        }
+        // Il m'appelle déjà : appeler, c'est décrocher.
+        let incoming = self.calls.incoming.as_ref();
+        if incoming.is_some_and(|i| i.identity.eq_ignore_ascii_case(identity)) {
+            self.answer_call(ctx);
+            return;
+        }
+        if self.on_call_with(identity) {
+            return;
+        }
+        // Appel refusé ou pas entendu, mais il attend encore : je le rejoins.
+        self.calls.heard.retain(|(.., at)| at.elapsed() < RING_TIME);
+        let mut heard = self.calls.heard.iter();
+        let waiting = heard.position(|(who, ..)| who.eq_ignore_ascii_case(identity));
+        if !self.in_call()
+            && let Some(i) = waiting
+        {
+            let (_, ticket, _) = self.calls.heard.remove(i);
+            self.join_call(ctx, ticket);
+            return;
+        }
+        if self.calls.dials.iter().any(|d| d.identity == identity) {
+            self.toast(tf!("Appel de {}…", friend.name), false);
             return;
         }
         let Some(local) = self.calls.local_address() else {
@@ -951,10 +1137,23 @@ impl App {
         let Some(inc) = self.calls.incoming.take() else {
             return;
         };
-        if self.view.is_some() {
+        self.calls.heard.retain(|(who, ..)| *who != inc.identity);
+        // Lui aussi, je l'appelais peut-être : je viens, plus la peine.
+        self.calls.dials.retain(|d| {
+            let same = d.identity.eq_ignore_ascii_case(&inc.identity);
+            if same {
+                d.phase.drop_it();
+            }
+            !same
+        });
+        self.join_call(ctx, inc.ticket);
+    }
+
+    fn join_call(&mut self, ctx: &egui::Context, ticket: String) {
+        if self.view.is_some() || self.connecting {
             self.disconnect();
         }
-        self.form_server = inc.ticket;
+        self.form_server = ticket;
         self.form_password.clear();
         self.connect(ctx);
     }
@@ -966,8 +1165,7 @@ impl App {
         let p = pal();
         let busy = self.view.is_some();
         let (mut answer, mut refuse) = (false, false);
-        let friend = self.settings.friends.iter().find(|f| f.name == inc.name);
-        let identity = friend.map_or("", |f| f.identity.as_str());
+        let identity = inc.identity.as_str();
         let face = super::look::Face {
             key: identity,
             ..Default::default()

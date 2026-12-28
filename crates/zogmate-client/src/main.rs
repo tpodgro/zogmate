@@ -38,6 +38,8 @@ mod copy;
 mod cues;
 #[path = "gui/decor.rs"]
 mod decor;
+#[path = "gui/dial.rs"]
+mod dial;
 #[path = "gui/emoji.rs"]
 mod emoji;
 #[path = "gui/extras.rs"]

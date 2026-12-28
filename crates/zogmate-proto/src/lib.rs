@@ -70,6 +70,8 @@ pub const POKE_VOICES: u8 = 4;
 /// Début du billet d'une demande d'ami envoyée sans serveur commun :
 /// `ami:<clé de rendez-vous de l'expéditeur>`.
 pub const FRIEND_TICKET: &str = "ami:";
+/// Billet par lequel celui qui appelait raccroche avant la réponse.
+pub const HANGUP_TICKET: &str = "fin:";
 /// Identifiant ALPN négocié pendant la poignée de main TLS. Il ne change
 /// plus : la version se négocie dans `Hello`.
 pub const ALPN: &[u8] = b"zogmate/8";

@@ -274,10 +274,30 @@ pub fn ring_blocking(
     nickname: &str,
     ticket: &str,
 ) -> Result<()> {
+    ring_if(server, home, nickname, ticket, || true)
+}
+
+/// Comme [`ring_blocking`], mais demande `still` une fois l'ami joint, juste
+/// avant de sonner : l'appel a pu être abandonné entre-temps.
+pub fn ring_if(
+    server: &str,
+    home: &std::path::Path,
+    nickname: &str,
+    ticket: &str,
+    still: impl FnOnce() -> bool,
+) -> Result<()> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    rt.block_on(async { ring(net::connect(server, home).await?, nickname, ticket).await })
+    rt.block_on(async {
+        let c = net::connect(server, home).await?;
+        if !still() {
+            c.conn.close(0u32.into(), b"");
+            let _ = tokio::time::timeout(Duration::from_secs(1), c.endpoint.wait_idle()).await;
+            return Ok(());
+        }
+        ring(c, nickname, ticket).await
+    })
 }
 
 /// Fait sonner le salon auquel on vient de se connecter.
