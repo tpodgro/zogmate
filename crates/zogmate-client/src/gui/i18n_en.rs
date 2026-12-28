@@ -2475,6 +2475,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Le langage, l'interface et la police", "The language, the interface and the font"),
     ("Voir", "View"),
     ("Toutes les licences", "All licences"),
+    ("Code source", "Source code"),
     // Jeux
     ("Remplir", "Fill"),
     ("Blanc : la gomme", "White: the eraser"),

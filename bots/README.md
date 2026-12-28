@@ -125,3 +125,8 @@ Ajoute un `ref` de ton choix pour recevoir `ok`, ou pour savoir quelle demande a
 
 Au clic droit sur un canal ou une personne, le mode Développeur ajoute « Copier
 l'identifiant ».
+
+## Licence
+
+Ce dossier est sous licence MIT ([texte](LICENSE)), contrairement au reste de Zogmate :
+reprends ce code dans ton bot, même s'il n'est pas public.

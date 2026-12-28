@@ -1397,6 +1397,7 @@ const EN = new Map([
   ["Rejoindre le serveur depuis ton navigateur", "Join the server from your browser"],
   ["Rejoindre", "Join"],
   ["Ton identité est liée à ce navigateur : aucun compte à créer.", "Your identity is tied to this browser: no account to create."],
+  ["Code source", "Source code"],
   ["Maintenir pour parler", "Hold to talk"],
   ["Bienvenue sur Zogmate !", "Welcome to Zogmate!"],
   ["Escouade 1", "Squad 1"],

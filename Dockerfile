@@ -11,6 +11,7 @@ RUN mkdir -p /data && chown 10001:10001 /data
 
 FROM scratch
 COPY --from=build /src/target/release/zogmate-server /zogmate-server
+COPY LICENSE /LICENSE
 COPY --from=build --chown=10001:10001 /data /data
 WORKDIR /data
 VOLUME /data

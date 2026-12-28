@@ -63,6 +63,9 @@ impl App {
                 if Btn::plain(tr("Toutes les licences")).show(ui) {
                     let _ = open::that(FULL_LIST);
                 }
+                if Btn::plain(tr("Code source")).show(ui) {
+                    let _ = open::that(env!("CARGO_PKG_REPOSITORY"));
+                }
             });
         });
         self.thanks = open && !close;

@@ -94,7 +94,7 @@ input[type=color] { min-height: 0; }
 #login .card { align-items: stretch; text-align: center; border-radius: 26px; padding: 32px; box-shadow: none; }
 #login img { align-self: center; border-radius: 22px; }
 #login h1 { margin: 0; font-size: 28px; line-height: 34px; font-weight: 700; letter-spacing: -.01em; text-wrap: balance; overflow-wrap: anywhere; color: var(--strong); }
-#login-ways { display: flex; flex-direction: column; gap: 12px; } #login-form.ways > :not(#login-face, h1, #login-server, #login-ways, #login-error) { display: none; } #login-form:not(.ways) #login-ways { display: none; }
+#login-ways { display: flex; flex-direction: column; gap: 12px; } #login-form.ways > :not(#login-face, h1, #login-server, #login-ways, #login-error, #login-source) { display: none; } #login-source { margin: 0; } #login-source a { color: inherit; } #login-form:not(.ways) #login-ways { display: none; }
 #login-face { align-self: center; display: grid; place-items: center; width: 84px; height: 84px; border-radius: 26px; color: #141518; font-size: 30px; font-weight: 700; } #login-face:has(img) { background: none !important; }
 #login-ways a { display: flex; align-items: center; justify-content: center; gap: 9px; min-height: 52px; border-radius: 99px; background: var(--raised); color: var(--strong); font-weight: 500; font-size: 16px; text-decoration: none; transition: background .12s, transform .12s; }
 #login-ways a:hover { background: var(--hover); } #login-ways a:active { transform: scale(.96); }
