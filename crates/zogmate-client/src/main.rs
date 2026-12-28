@@ -1150,6 +1150,8 @@ impl App {
         // Ce qu'elles montraient était sur ce serveur.
         self.toasts.retain(|t| t.go.is_none());
         self.stage.interrupted = None;
+        // La session part avec son dernier évènement : personne d'autre ne le dira.
+        self.stage.unshare();
         self.stage.missed.clear();
         self.keys.attach(None);
         self.resume = None;
@@ -1318,8 +1320,7 @@ impl App {
                     v.sharing = false;
                     self.controls.live.store(false, Ordering::Relaxed);
                 }
-                self.stage.sharing = None;
-                self.stage.next_sharing = None;
+                self.stage.unshare();
                 if let Some(e) = error {
                     tracing::warn!("partage arrêté : {e}");
                     let e = te(&e);
@@ -4395,6 +4396,8 @@ impl App {
                 let Some(v) = &self.view else { return };
                 if v.sharing {
                     self.cmd(Command::StopShare);
+                    // Sans attendre que la capture ait fini de se fermer.
+                    self.stage.unshare();
                 } else {
                     self.open_share_picker();
                 }
