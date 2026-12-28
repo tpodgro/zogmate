@@ -5,7 +5,7 @@
 //! Et si la fenêtre se bloque vraiment, le journal dit quand et combien de
 //! temps : Windows ne le note pas toujours, et n'en donne pas la raison.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
 /// L'interface est en train d'être calculée.
 static DRAWING: AtomicBool = AtomicBool::new(false);
@@ -32,9 +32,16 @@ pub use imp::keep;
 #[cfg(not(windows))]
 pub fn keep(_cc: &eframe::CreationContext<'_>) {}
 
+/// La fenêtre de Zogmate pour Windows, zéro tant qu'elle n'existe pas.
+static WINDOW: AtomicIsize = AtomicIsize::new(0);
+
+pub fn window() -> isize {
+    WINDOW.load(Ordering::Relaxed)
+}
+
 #[cfg(windows)]
 mod imp {
-    use super::{DRAWING, Ordering};
+    use super::{DRAWING, Ordering, WINDOW};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use std::cell::Cell;
     use std::ptr::{null, null_mut};
@@ -62,6 +69,7 @@ mod imp {
             return;
         };
         let window = handle.hwnd.get();
+        WINDOW.store(window, Ordering::Relaxed);
         redraw_in_menus(window as HWND);
         let thread = std::thread::Builder::new().name("zog-veille".into());
         if let Err(e) = thread.spawn(move || watch(window as HWND)) {

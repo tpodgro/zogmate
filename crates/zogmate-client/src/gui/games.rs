@@ -7,8 +7,8 @@ use super::form::{self, Btn};
 use super::i18n::tr;
 use super::theme::{self, pal};
 use super::{
-    App, ServerView, blaze, cash, cheers, cues, emoji, hands, icons, lobby, look, motion, poker,
-    profile, refuge, sketch, sparks,
+    App, ServerView, blaze, cash, cheers, cues, emoji, hands, icons, lobby, look, motion, pace,
+    poker, profile, refuge, sketch, sparks,
 };
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, pos2, vec2};
 use std::collections::HashMap;
@@ -786,7 +786,7 @@ impl App {
                 self.ui_hands(ui.ctx(), room);
             }
             if speaking || self.play.remaining() > 0 {
-                lobby::animate(ui.ctx(), Duration::from_millis(33));
+                pace::animate(ui.ctx(), pace::REST);
             }
         }
         self.view = view;

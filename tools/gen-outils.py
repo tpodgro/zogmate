@@ -34,7 +34,7 @@ path, star, oval, box2, heart, move = ACC.path, ACC.star, ACC.oval, ACC.box, ACC
 MAIN = ACC.MAIN
 INK, CREAM, WHITE, ORANGE, GOLD, TEAL, BLUE = ACC.INK, ACC.CREAM, ACC.WHITE, ACC.ORANGE, ACC.GOLD, ACC.TEAL, ACC.BLUE
 
-IMAGES, CADENCE = 24, 11
+IMAGES, CADENCE = 48, 22
 # Pixels par unité du repère, et le cadre rendu avant d'être rogné : x, y, largeur, hauteur.
 FIN = 0.9
 CADRE = (60, -60, 480, 560)
@@ -1318,10 +1318,10 @@ def foudre(m, p):
         i = round(k * IMAGES)
         lueur.scale = (1.2 + 0.14 * onde(k, 4),) * 3
         for q, (o, (a, b)) in enumerate(zip(arcs, ancres)):
-            rnd = random.Random(i // 2 * 10 + q)
+            rnd = random.Random(i * 12 // IMAGES * 10 + q)
             pts = [(a[0] + (b[0] - a[0]) * j / 6 + rnd.uniform(-9, 9), a[1] + (b[1] - a[1]) * j / 6 + rnd.uniform(-3, 3), 30) for j in range(7)]
             retube(o, p, pts, (0.2, 1, 1, 1, 1, 0.8, 0.2))
-            o.hide_render = (i // 2 + q) % 3 == 0
+            o.hide_render = (i * 12 // IMAGES + q) % 3 == 0
         eclat.anime(k)
     return 14, (318, 340), 0.96, anime
 

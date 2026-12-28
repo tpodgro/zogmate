@@ -24,6 +24,10 @@ Au même endroit, deux limites sur ce qui part à la carte graphique :
   davantage quand un jeu occupe la carte, et chacune garde une copie des textures
   qu'elle a changées : 8 Mo pour un écran partagé.
 
+Et une sur la planche des lettres : elle fait 4096 points de large, et non 16384.
+egui double sa hauteur dès qu'une grande lettre n'y tient plus, et la garde en double,
+en mémoire et sur la carte : 32 Mo pour quelques lignes de texte.
+
 Les passages modifiés portent la mention « Zogmate ». Les versions 0.33 et 0.34
 d'eframe ont le même défaut : cette copie pourra disparaître quand une version
 corrigée sera publiée.

@@ -760,6 +760,48 @@ fn flatten(curve: &Curve, steps: usize, out: &mut Vec<Pos2>) {
     }
 }
 
+/// Le même tracé avec moins de points : aucun de ceux qu'on retire n'était à plus de
+/// `slack` du trait qui reste. En petit, un dessin détaillé en a dix par pixel.
+fn thinned(points: Vec<Pos2>, closed: bool, slack: f32) -> Vec<Pos2> {
+    let n = points.len();
+    if n < 5 {
+        return points;
+    }
+    let mut kept = vec![false; n];
+    // Un contour se coupe en deux : son début, et ce qui en est le plus loin.
+    let from_start = |i: &usize| points[*i].distance_sq(points[0]);
+    let far = |a: &usize, b: &usize| from_start(a).total_cmp(&from_start(b));
+    let half = if closed {
+        (1..n).max_by(far).unwrap_or(n - 1)
+    } else {
+        n - 1
+    };
+    let end = if closed { n } else { n - 1 };
+    let mut left = vec![(0, half), (half, end)];
+    while let Some((a, b)) = left.pop() {
+        kept[a % n] = true;
+        kept[b % n] = true;
+        let (from, to) = (points[a % n], points[b % n]);
+        let along = to - from;
+        let long = along.length_sq().max(1e-9);
+        let off = |i: usize| {
+            let k = ((points[i] - from).dot(along) / long).clamp(0.0, 1.0);
+            points[i].distance_sq(from + along * k)
+        };
+        let worst = (a + 1..b).map(|i| (off(i), i));
+        if let Some((off, i)) = worst.max_by(|p, q| p.0.total_cmp(&q.0))
+            && off > slack * slack
+        {
+            left.push((a, i));
+            left.push((i, b));
+        }
+    }
+    let mut kept = kept.into_iter();
+    let mut points = points;
+    points.retain(|_| kept.next().unwrap_or(true));
+    points
+}
+
 /// Remplit un contour quelconque, bord adouci compris. egui ne sait remplir que
 /// des formes sans creux.
 pub fn fill(mesh: &mut Mesh, points: &[Pos2], color: Color32, feather: f32) {
@@ -1196,10 +1238,15 @@ impl Flame<'_> {
             let color = color.gamma_multiply(p.alpha * open);
             let grown = |q: &Pos2| place(pos2(200.0, 270.0).lerp(*q, open), p.hold);
             let points: Vec<Pos2> = p.points.iter().map(grown).collect();
-            let mesh = &mut art.mesh;
             if let (Some(frame), [a, b, c, d]) = (p.image, &points[..]) {
                 art.image(frame, [*a, *b, *c, *d], color, 400.0 * u);
-            } else if p.width > 0.0 {
+                continue;
+            }
+            // Le catalogue est dessiné pour une grande flamme.
+            let line = p.width > 0.0;
+            let points = thinned(points, p.closed || !line, feather * 0.2);
+            let mesh = &mut art.mesh;
+            if line {
                 ribbon(mesh, &points, p.width * u * open, color, feather, p.closed);
             } else {
                 fill(mesh, &points, color, feather);
@@ -2025,6 +2072,30 @@ mod tests {
     }
 
     /// Une même personne garde sa flamme, deux voisines n'ont pas la même.
+    /// Un dessin en petit perd des points, jamais sa forme.
+    #[test]
+    fn a_small_drawing_keeps_its_shape_with_fewer_points() {
+        let circle = |n: usize| -> Vec<Pos2> {
+            let at =
+                |i: usize| pos2(50.0, 50.0) + 10.0 * egui::Vec2::angled(i as f32 / n as f32 * TAU);
+            (0..n).map(at).collect()
+        };
+        let few = thinned(circle(400), true, 0.1);
+        assert!((12..60).contains(&few.len()), "{}", few.len());
+        for (i, a) in few.iter().enumerate() {
+            let middle = a.lerp(few[(i + 1) % few.len()], 0.5);
+            assert!(middle.distance(pos2(50.0, 50.0)) > 9.85, "{middle}");
+        }
+        // Un trait garde ses deux bouts, un angle franc reste, et une forme écrasée
+        // ne casse rien.
+        let line: Vec<Pos2> = (0..20)
+            .map(|i| pos2(i as f32, (i as f32 - 9.0).max(0.0)))
+            .collect();
+        let ends = [pos2(0.0, 0.0), pos2(9.0, 0.0), pos2(19.0, 10.0)];
+        assert_eq!(thinned(line, false, 0.1), ends);
+        assert!(!thinned(vec![pos2(3.0, 3.0); 9], true, 0.1).is_empty());
+    }
+
     #[test]
     fn a_flame_belongs_to_someone() {
         assert_eq!(Form::new("abc", 3), Form::new("abc", 3));

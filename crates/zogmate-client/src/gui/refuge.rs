@@ -5,7 +5,7 @@ use super::chores::{self, Doing, Task};
 use super::form::{self, Btn};
 use super::games::Seats;
 use super::i18n::tr;
-use super::{App, blaze, emoji, icons, lobby, look, motion, parlor, theme};
+use super::{App, blaze, emoji, icons, lobby, look, motion, pace, parlor, theme};
 use crate::flame::Mood;
 use eframe::egui::{self, Align2, Color32, FontId, Key, Mesh, Pos2, Rect, Stroke, pos2, vec2};
 use std::collections::HashMap;
@@ -218,7 +218,7 @@ impl App {
 
     fn ui_night(&mut self, ui: &mut egui::Ui, all: Rect, v: &RefugeView, seats: &Seats) {
         let ctx = ui.ctx().clone();
-        lobby::animate(&ctx, Duration::from_millis(16));
+        pace::animate(&ctx, pace::LIVELY);
         let time = ui.input(|i| i.time);
         let dt = ui.input(|i| i.stable_dt).min(0.1);
         let me = seats.me;
@@ -994,7 +994,7 @@ impl App {
     fn ui_roles(&self, ui: &egui::Ui, all: Rect, t: &Table, v: &RefugeView, seats: &Seats) {
         let p = ui.painter().with_clip_rect(all);
         self.paint_dusk(&p, all);
-        lobby::animate(ui.ctx(), lobby::REST);
+        pace::animate(ui.ctx(), pace::REST);
         let me = seats.me;
         let blower = me.is_some_and(|m| v.blowers.contains(&(m as u8)));
         let (title, text, ink) = match (me, blower) {
@@ -1078,7 +1078,7 @@ impl App {
     fn ui_meeting(&mut self, ui: &mut egui::Ui, all: Rect, v: &RefugeView, seats: &Seats) {
         let p = ui.painter().with_clip_rect(all);
         self.paint_dusk(&p, all);
-        lobby::animate(ui.ctx(), lobby::REST);
+        pace::animate(ui.ctx(), pace::REST);
         let name = |i: Option<u8>| i.map_or(String::new(), |i| seats.name(usize::from(i)));
         let me = seats.me.map(|m| m as u8);
         let verdict = v.phase == RefugePhase::Verdict;
@@ -1273,7 +1273,7 @@ impl App {
     fn ui_dawn(&mut self, ui: &mut egui::Ui, all: Rect, t: &Table, v: &RefugeView, seats: &Seats) {
         let p = ui.painter().with_clip_rect(all);
         self.paint_dusk(&p, all);
-        lobby::animate(ui.ctx(), lobby::REST);
+        pace::animate(ui.ctx(), pace::REST);
         let Some(ending) = v.ending else { return };
         let won = ending.flames_won();
         let (title, ink) = if won {

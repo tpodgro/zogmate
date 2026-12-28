@@ -268,7 +268,10 @@ impl App {
     // -----------------------------------------------------------------------
 
     pub(super) fn ui_welcome(&mut self, ctx: &egui::Context) {
-        let Some(w) = &mut self.welcome else { return };
+        let Some(w) = &mut self.welcome else {
+            self.wordmark = None;
+            return;
+        };
         let first = !std::mem::replace(&mut w.shown, true);
         let (step, way, invited, later) = (w.step, w.way, w.invited, w.later);
         let address = target(&self.form_server);
@@ -281,7 +284,18 @@ impl App {
         let mut end = false;
         let mut leave = false;
         let mut mic = None;
-        let mark = self.wordmark[if pal().dark { 1 } else { 0 }].clone();
+        let dark = pal().dark;
+        if self.wordmark.as_ref().is_none_or(|(d, _)| *d != dark) {
+            let bytes: &[u8] = if dark {
+                include_bytes!("../../../../assets/zogmate-logo-sombre.png")
+            } else {
+                include_bytes!("../../../../assets/zogmate-logo.png")
+            };
+            self.wordmark = Some((dark, super::drawing(ctx, "wordmark", bytes)));
+        }
+        let Some((_, mark)) = self.wordmark.clone() else {
+            return;
+        };
         let failed = matches!(checked, Checked::Failed(_));
         // Après l'invitation : le micro, sauf quand il est déjà réglé.
         form::alone(ctx, &mark, |ui| match step {
