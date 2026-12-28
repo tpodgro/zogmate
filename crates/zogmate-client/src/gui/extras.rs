@@ -407,7 +407,7 @@ impl App {
         // Réservé au canal, personne n'écoute d'ailleurs.
         let can_voice = self.can_voice_share() && reach != Some(Reach::Channel);
         let mut heard = self.settings.stream_voice;
-        let can_heard = !self.controls.deaf_mutes.load(Ordering::Relaxed);
+        let can_heard = !self.controls.no_on_air.load(Ordering::Relaxed);
         let names = self.view.as_ref().and_then(|v| v.audience(v.me));
         let audience = names.map(|names| match names.is_empty() {
             true => tr("Personne ne regarde pour l'instant").to_string(),

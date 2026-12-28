@@ -90,7 +90,7 @@ const S = {
   // Sondages et évènements, par message, et ce que j'ai coché sans avoir encore voté.
   cards: new Map(), picks: new Map(),
   editing: null, goto: 0, highlight: 0, afterJoin: null,
-  muted: false, deafened: false, micOk: false, held: false,
+  muted: false, deafened: false, mutedBefore: false, micOk: false, held: false,
   // Messages plus anciens à charger (`more`), par discussion ; recherche en cours.
   older: new Map(), canSearch: false, find: { text: '', here: false, sent: null, results: [], more: false },
   settings: Object.assign({ mode: 'vad', threshold: -45, pttKey: 'F9', volume: 100, voices: 100, shareVolume: 100, shareHeight: 1080, shareFps: 15, sounds: true, pokes: true, theme: 'zogmate' }, store.get('settings', {})),
@@ -504,7 +504,7 @@ const VOICES = {
 }[LANG];
 const announcer = () => (VOICES.find(([id]) => id === S.settings.soundSpeaker && mayVoice(id)) || VOICES[0])[0];
 const recordings = {}; // voix -> enregistrement, ou sa promesse tant qu'il charge
-let speaking = 0; // fin de la phrase en cours, à l'heure du son
+let spoken = []; // la phrase en cours, puis celle qui attend, à l'heure du son
 function loadVoice(id = announcer()) {
   if (!audio || !S.settings.sounds) return null;
   recordings[id] ||= fetch(`voix/${id}-${LANG}.mp3`)
@@ -512,14 +512,34 @@ function loadVoice(id = announcer()) {
     .then((b) => (recordings[id] = b)).catch((e) => { log('voix :', e); delete recordings[id]; });
   return recordings[id];
 }
-// Dit l'évènement. Faux si la voix ne l'a pas, n'est pas prête ou parle déjà.
-function announce(kind, id = announcer()) {
+// Où commence et finit une phrase dans son enregistrement, sans le silence autour.
+function phraseAt(voice, n) {
+  const data = voice.getChannelData(0), loud = (i) => Math.abs(data[i]) > 0.001;
+  const first = Math.round(n * VOICE_SLOT * voice.sampleRate);
+  let from = first, to = Math.min(data.length, Math.round(first + VOICE_SLOT * voice.sampleRate));
+  while (to > first && !loud(to - 1)) to--;
+  while (from < to && !loud(from)) from++;
+  return [from / voice.sampleRate, (to - from) / voice.sampleRate];
+}
+// Dit l'évènement. Faux si la voix ne l'a pas ou n'est pas prête. Si elle parle déjà,
+// il attend son tour, à la place de celui qui attendait ; un essai (`asked`) n'attend pas.
+function announce(kind, id = announcer(), asked = false) {
   const n = PHRASES.indexOf(kind), voice = n < 0 ? null : loadVoice(id);
-  if (!(voice instanceof AudioBuffer) || audio.currentTime < speaking || voice.duration < (n + 0.5) * VOICE_SLOT) return false;
+  if (!(voice instanceof AudioBuffer) || voice.duration < (n + 0.5) * VOICE_SLOT) return false;
+  const now = audio.currentTime;
+  spoken = spoken.filter((p) => {
+    if (p.end <= now) return false;
+    if (!asked && p.at <= now) return true;
+    p.src.stop();
+    return false;
+  });
+  const [current] = spoken;
+  if (current && current.kind === kind) return true;
+  const [from, length] = phraseAt(voice, n), at = current ? current.end : now;
   const src = audio.createBufferSource();
   src.buffer = voice; src.connect(exit);
-  src.start(0, n * VOICE_SLOT, VOICE_SLOT);
-  speaking = audio.currentTime + 1;
+  src.start(at, from, length);
+  spoken.push({ kind, src, at, end: at + length });
   return true;
 }
 function renderSound(layers, rate) {
@@ -585,8 +605,7 @@ function tooSoon(kind) {
 function beep(kind, asked) {
   const way = noticeWay(kind);
   if (!S.settings.sounds || (!asked && (way === 'off' || silent(kind) || tooSoon(kind)))) return;
-  if (asked) speaking = 0;
-  if (way === 'voice' && announce(kind)) return;
+  if (way === 'voice' && announce(kind, undefined, asked)) return;
   if (!audio || !SOUNDS[kind]) return;
   if (!soundBuffers[kind]) {
     const data = renderSound(SOUNDS[kind], audio.sampleRate);
@@ -1295,8 +1314,8 @@ function onWelcome(v) {
   S.protocol = v.protocol;
   keep.close();
   S.canSearch = v.protocol >= 20;
-  // Avant le protocole 22, couper le son y coupe aussi le micro.
-  S.deafMutes = v.protocol < 22;
+  // Avant le protocole 22, mes spectateurs ne m'entendent pas micro coupé.
+  S.noOnAir = v.protocol < 22;
   // Le visage au choix est venu avec le protocole 23.
   S.faces = v.protocol >= 23;
   // Et la tenue avec le 25.
@@ -5714,7 +5733,7 @@ function renderButtons() {
   micBtn.title = [withShortcut(S.muted ? tr('Réactiver le micro') : tr('Couper le micro'), 'mute'), ...[...S.carriers].map(carriedBy)].join('\n');
   micBtn.classList.toggle('off', S.muted);
   setIcon(deaf, S.deafened ? 'headsetOff' : 'headset', 20);
-  deaf.title = withShortcut(S.deafened ? tr('Réactiver le son') : S.deafMutes ? tr('Couper le son (et le micro)') : tr('Couper le son'), 'deafen');
+  deaf.title = withShortcut(S.deafened ? tr('Réactiver le son') : tr('Couper le son (et le micro)'), 'deafen');
   deaf.classList.toggle('off', S.deafened);
   renderShare();
   const mic2 = $('btn-mic2');
@@ -5731,7 +5750,7 @@ function renderButtons() {
 }
 
 // Micro coupé, ma voix part encore à ceux qui regardent mon partage.
-const onAir = () => !!share && !!share.live && S.settings.streamVoice !== false && !S.deafMutes;
+const onAir = () => !!share && !!share.live && S.settings.streamVoice !== false && !S.noOnAir;
 $('on-air-off').onclick = () => { S.settings.streamVoice = false; store.set('settings', S.settings); renderButtons(); };
 
 function pushState() {
@@ -5744,13 +5763,15 @@ $('btn-mic').onclick = async () => {
     if (!(await startMic())) return;
     S.muted = false;
   } else S.muted = !S.muted;
-  if (S.deafMutes && !S.muted && S.deafened) S.deafened = false;
+  // Réactiver le micro rend aussi le son.
+  if (!S.muted) S.deafened = false;
   beep(S.muted ? 'mute' : 'unmute');
   pushState();
 };
+// Couper le son coupe aussi le micro. Quand le son revient, le micro redevient comme il était.
 $('btn-deaf').onclick = () => {
   S.deafened = !S.deafened;
-  if (S.deafMutes) { if (S.deafened) S.muted = true; else if (mic) S.muted = false; }
+  if (S.deafened) { S.mutedBefore = S.muted; S.muted = true; } else S.muted = S.mutedBefore || !mic;
   pushState();
   beep(S.deafened ? 'deafen' : 'undeafen');
 };
@@ -6448,7 +6469,7 @@ function shareMenu(ev) {
         send({ ShareVoices: carries() });
       }, { checked: carries(), icon: 'hearing' }).title = S.reaches && isClosed(myChannel()) ? tr("Ceux qui ne peuvent pas entrer ici n'entendent que toi") : tr("Les personnes de ton canal, elles, t'entendent déjà. Elles sont prévenues que leur voix part aussi.");
     }
-    if (!S.deafMutes) m.item(tr("Mes spectateurs m'entendent toujours"), () => { S.settings.streamVoice = S.settings.streamVoice === false; store.set('settings', S.settings); renderButtons(); }, { checked: S.settings.streamVoice !== false, icon: 'mic' }).title = tr('Même quand mon micro est coupé dans le canal');
+    if (!S.noOnAir) m.item(tr("Mes spectateurs m'entendent toujours"), () => { S.settings.streamVoice = S.settings.streamVoice === false; store.set('settings', S.settings); renderButtons(); }, { checked: S.settings.streamVoice !== false, icon: 'mic' }).title = tr('Même quand mon micro est coupé dans le canal');
     const set = (key, value) => { S.settings[key] = value; store.set('settings', S.settings); if (share) share.worker.postMessage({ opts: shareOpts() }); };
     m.sep();
     for (const [h, name] of [[720, tr('720p, légère')], [1080, '1080p'], [1440, '1440p'], [0, tr("Taille réelle de l'écran")]]) m.item(name, () => set('shareHeight', h), { checked: S.settings.shareHeight === h });

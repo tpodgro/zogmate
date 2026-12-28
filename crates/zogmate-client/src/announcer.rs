@@ -5,7 +5,6 @@
 use crate::dsp::Resampler;
 use crate::sounds::Sound;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 use symphonia::core::audio::SampleBuffer;
 use symphonia::core::formats::FormatOptions;
 use symphonia::core::io::MediaSourceStream;
@@ -15,8 +14,6 @@ use zogmate_server::voices::{self, PHRASES, SLOT, Voice};
 pub struct Announcer {
     voice: &'static Voice,
     phrases: Vec<Arc<[f32]>>,
-    /// Fin de la phrase en cours : une seule à la fois.
-    until: Option<Instant>,
 }
 
 impl Announcer {
@@ -28,11 +25,7 @@ impl Announcer {
         };
         let slot = SLOT * SAMPLE_RATE as usize;
         let phrases = all.chunks(slot).take(PHRASES).map(trim).collect();
-        Some(Self {
-            voice,
-            phrases,
-            until: None,
-        })
+        Some(Self { voice, phrases })
     }
 
     /// Est-ce déjà la voix demandée ?
@@ -44,18 +37,6 @@ impl Announcer {
     pub fn phrase(&self, sound: Sound) -> Option<Arc<[f32]>> {
         let phrase = self.phrases.get(sound.phrase())?;
         (!phrase.is_empty()).then(|| phrase.clone())
-    }
-
-    /// La même, si la voix est libre.
-    pub fn say(&mut self, sound: Sound) -> Option<Arc<[f32]>> {
-        let phrase = self.phrase(sound)?;
-        let now = Instant::now();
-        if self.until.is_some_and(|t| now < t) {
-            return None;
-        }
-        let secs = phrase.len() as f32 / SAMPLE_RATE as f32;
-        self.until = Some(now + Duration::from_secs_f32(secs));
-        Some(phrase)
     }
 }
 
@@ -113,15 +94,6 @@ mod tests {
                 assert!((0.15..0.9).contains(&peak), "{} {n} crête {peak}", v.id);
             }
         }
-    }
-
-    #[test]
-    fn one_phrase_at_a_time() {
-        let mut a = Announcer::load("", false).unwrap();
-        assert!(a.say(Sound::Join).is_some());
-        assert!(a.say(Sound::Leave).is_none());
-        // Un essai demandé dans les réglages n'attend pas.
-        assert!(a.phrase(Sound::Leave).is_some());
     }
 
     #[test]

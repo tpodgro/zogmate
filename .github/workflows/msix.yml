@@ -41,6 +41,9 @@ jobs:
         run: |
           $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           installer/msix/build.ps1 -Version $v -Out dist/Zogmate-Store.msix
+      - name: Raccourci du bureau
+        shell: pwsh
+        run: installer/msix/check.ps1 -Package dist/Zogmate-Store.msix
       - uses: actions/upload-artifact@v4
         with:
           name: msix

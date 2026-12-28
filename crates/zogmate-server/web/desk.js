@@ -1169,7 +1169,7 @@ const PREF_PAGES = {
       fold.prepend(el('summary', '', tr`Quelle voix : ${VOICES.find(([id]) => id === now)[1]}`));
       fold.open = voicesOpen; fold.ontoggle = () => { voicesOpen = fold.open; };
       box.append(fold);
-      const hear = async (id) => { await startAudio(); await loadVoice(id); speaking = 0; announce('join', id); };
+      const hear = async (id) => { await startAudio(); await loadVoice(id); announce('join', id, true); };
       for (const [id, name] of VOICES) {
         const mine = mayVoice(id), set = el('div', 'row');
         const pick = deskButton(id === now ? tr('Choisie') : tr('Choisir'), '', () => { setPref('soundSpeaker', id); hear(id); drawDesk(true); });
