@@ -264,6 +264,8 @@ const V39: u32 = 39;
 const POKE_WINDOW: Duration = Duration::from_secs(60);
 /// Protocole des partages montrés à tout le serveur, ou à leur seul canal.
 const V40: u32 = 40;
+/// Protocole des bannissements d'un canal.
+const V41: u32 = 41;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 
@@ -333,6 +335,8 @@ struct Channel {
     afk: bool,
     /// Administrateurs du canal, invités, et droits changés ici.
     access: Access,
+    /// Personnes bannies d'ici, pour un temps ou pour toujours.
+    bans: Vec<BanInfo>,
     /// Identités qui ont donné le mot de passe actuel, ou étaient là quand il a
     /// été posé : on ne le leur redemande pas après une coupure.
     known: BTreeSet<String>,
@@ -358,13 +362,27 @@ impl Channel {
 
     /// Peut-il entrer, mot de passe mis à part ?
     fn lets_in(&self, c: &Client) -> bool {
-        if c.info.role == Role::Admin || self.access.is_welcome(&c.info.identity) {
+        let id = &c.info.identity;
+        if c.info.role == Role::Admin || self.access.is_admin(id) {
+            return true;
+        }
+        if self.ban_on(id).is_some() {
+            return false;
+        }
+        if self.access.is_welcome(id) {
             return true;
         }
         match &self.lock {
             Some(keys) => keys.contains(&c.key) || self.bypassed(c, rights::NO_LOCK),
             None => c.may(rights::ENTER),
         }
+    }
+
+    /// Le bannissement en cours de cette personne, ici.
+    fn ban_on(&self, identity: &str) -> Option<&BanInfo> {
+        self.bans
+            .iter()
+            .find(|b| b.identity.as_deref() == Some(identity) && crate::store::in_force(b))
     }
 
     /// Peut-il entrer sans donner le mot de passe ?
@@ -485,6 +503,29 @@ const NO_LINKS: &str = "ton rôle ne permet pas d'envoyer de lien ici";
 const NO_TEXT: &str = "les messages sont désactivés dans ce canal";
 const LOCKED: &str = "ce canal est verrouillé : tu n'as pas le droit d'y entrer";
 
+fn ban_reason(reason: &str) -> String {
+    let short: String = reason.chars().take(200).collect();
+    short.trim().to_string()
+}
+
+/// Ce que lit une personne bannie de `place`.
+fn banned_text(place: &str, ban: &BanInfo) -> String {
+    let left = ban.until.map(|u| match u.saturating_sub(now()) {
+        s @ 0..60 => format!(" (encore {} s)", s.max(1)),
+        s @ 60..3600 => format!(" (encore {} min)", s.div_ceil(60)),
+        s @ 3600..172_800 => format!(" (encore {} h)", s.div_ceil(3600)),
+        s => format!(" (encore {} j)", s.div_ceil(86_400)),
+    });
+    let reason = match ban.reason.as_str() {
+        "" => "sans motif",
+        r => r,
+    };
+    format!(
+        "tu es banni de {place}{} : {reason}",
+        left.unwrap_or_default()
+    )
+}
+
 pub struct Server {
     /// Réglages modifiables à chaud par un administrateur.
     settings: std::sync::RwLock<ServerSettings>,
@@ -578,6 +619,7 @@ impl Server {
                             banned: Vec::new(),
                             ..ch.access.clone()
                         },
+                        bans: ch.bans.clone(),
                         known: ch.known.clone(),
                     },
                 );
@@ -635,6 +677,7 @@ impl Server {
                     no_whispers: false,
                     afk: false,
                     access: Access::default(),
+                    bans: Vec::new(),
                     known: BTreeSet::new(),
                 },
             );
@@ -684,6 +727,7 @@ impl Server {
                     no_whispers: false,
                     afk: false,
                     access: Access::default(),
+                    bans: Vec::new(),
                     known: BTreeSet::new(),
                 },
             );
@@ -1341,11 +1385,22 @@ impl Server {
         ServerMsg::ChannelAccesses(
             st.channels
                 .values()
-                .filter(|c| !c.access.is_empty())
-                .map(|c| ChannelAccess {
-                    channel: c.info.id,
-                    access: c.access.clone(),
+                .map(|c| {
+                    let on = c.bans.iter().filter(|b| crate::store::in_force(b));
+                    let banned = on.filter_map(|b| {
+                        Some(rights::Person {
+                            identity: b.identity.clone()?,
+                            name: b.nickname.clone(),
+                        })
+                    });
+                    let access = Access {
+                        banned: banned.collect(),
+                        ..c.access.clone()
+                    };
+                    let channel = c.info.id;
+                    ChannelAccess { channel, access }
                 })
+                .filter(|a| !a.access.is_empty())
                 .collect(),
         )
     }
@@ -1353,13 +1408,18 @@ impl Server {
     /// Règle les administrateurs, les invités et les droits d'un canal.
     ///
     /// Une application d'avant y met aussi des personnes exclues. Exclure ne
-    /// dure pas : elles sortent une fois, et rien n'en est retenu.
+    /// dure pas : elles sortent une fois, et rien n'en est retenu. Bannir passe par
+    /// [`Self::ban_from_channel`].
     pub fn set_channel_access(&self, actor: ClientId, wanted: ChannelAccess) -> Res {
         let channel = wanted.channel;
         let mut access = wanted.access;
         let mut st = self.lock();
         st.check_manager(actor, channel)?;
-        let expelled = std::mem::take(&mut access.banned);
+        let mut expelled = std::mem::take(&mut access.banned);
+        // Les bannis reviennent tels quels de ce qu'on lui a envoyé.
+        if let Some(ch) = st.channels.get(&channel) {
+            expelled.retain(|p| ch.ban_on(&p.identity).is_none());
+        }
         access.sanitize(|k| k <= Role::Moderator as RoleKey || st.store.custom_role(k).is_some());
         if channel == st.default_channel && !expelled.is_empty() {
             return Err("personne ne peut être exclu du canal d'accueil".into());
@@ -1430,6 +1490,135 @@ impl Server {
             .collect();
         for id in out {
             let _ = self.join_locked(st, id, home, None, true, Some(actor));
+        }
+    }
+
+    /// Bannit quelqu'un d'un canal, pour `seconds` ou pour toujours. Un nouveau
+    /// bannissement remplace celui qu'il avait.
+    pub fn ban_from_channel(
+        &self,
+        actor: ClientId,
+        channel: ChannelId,
+        person: rights::Person,
+        reason: &str,
+        seconds: Option<u32>,
+    ) -> Res {
+        let mut st = self.lock();
+        st.check_manager(actor, channel)?;
+        if channel == st.default_channel {
+            return Err("personne ne peut être banni du canal d'accueil".into());
+        }
+        if !rights::valid_identity(&person.identity) {
+            return Err("utilisateur inconnu".into());
+        }
+        let (Some(a), Some(ch)) = (st.clients.get(&actor), st.channels.get(&channel)) else {
+            return Ok(());
+        };
+        if a.info.identity == person.identity {
+            return Err("tu ne peux pas te bannir toi-même".into());
+        }
+        if st.store.key_of(&person.identity) == Role::Admin as RoleKey {
+            return Err("un administrateur est intouchable".into());
+        }
+        if ch.access.is_admin(&person.identity) {
+            return Err("cette personne administre ce canal : retire-lui d'abord ce rôle".into());
+        }
+        let others = ch.bans.iter();
+        let mut bans: Vec<BanInfo> = others
+            .filter(|b| crate::store::in_force(b))
+            .filter(|b| b.identity.as_ref() != Some(&person.identity))
+            .cloned()
+            .collect();
+        if bans.len() >= rights::MAX_PEOPLE {
+            return Err("trop de personnes sont déjà bannies de ce canal".into());
+        }
+        let ban = BanInfo {
+            identity: Some(person.identity.clone()),
+            ip: None,
+            nickname: sanitize_name(&person.name, 32).unwrap_or_else(|| "?".into()),
+            reason: ban_reason(reason),
+            by: a.info.nickname.clone(),
+            until: seconds.map(|s| now() + u64::from(s.max(1))),
+        };
+        let text = banned_text("ce canal", &ban);
+        bans.push(ban);
+        // Il sort d'abord : ceux qui restent le voient partir ailleurs.
+        let inside: Vec<ClientId> = st
+            .clients
+            .values()
+            .filter(|c| c.info.channel == channel && c.info.identity == person.identity)
+            .map(|c| c.info.id)
+            .collect();
+        self.expel_locked(&mut st, actor, channel, &[person]);
+        for c in inside.iter().filter_map(|id| st.clients.get(id)) {
+            let message = text.clone();
+            Self::send_to(c, &ServerMsg::Error { message });
+        }
+        if let Some(ch) = st.channels.get_mut(&channel) {
+            ch.bans = bans;
+        }
+        self.bans_changed(&mut st, &[channel]);
+        Ok(())
+    }
+
+    pub fn unban_from_channel(&self, actor: ClientId, channel: ChannelId, identity: &str) -> Res {
+        let mut st = self.lock();
+        st.check_manager(actor, channel)?;
+        if let Some(ch) = st.channels.get_mut(&channel) {
+            ch.bans.retain(|b| b.identity.as_deref() != Some(identity));
+        }
+        self.bans_changed(&mut st, &[channel]);
+        Ok(())
+    }
+
+    pub fn list_channel_bans(&self, actor: ClientId, channel: ChannelId) -> Res {
+        let st = self.lock();
+        st.check_manager(actor, channel)?;
+        if let (Some(a), Some(ch)) = (st.clients.get(&actor), st.channels.get(&channel)) {
+            Self::send_to(a, &Self::channel_bans_msg(ch));
+        }
+        Ok(())
+    }
+
+    fn channel_bans_msg(ch: &Channel) -> ServerMsg {
+        let on = ch.bans.iter().filter(|b| crate::store::in_force(b));
+        ServerMsg::ChannelBans {
+            channel: ch.info.id,
+            bans: on.cloned().collect(),
+        }
+    }
+
+    /// Rouvre les canaux à ceux dont le bannissement vient de se terminer.
+    pub fn end_channel_bans(&self) {
+        let mut st = self.lock();
+        let mut ended = Vec::new();
+        for ch in st.channels.values_mut() {
+            let before = ch.bans.len();
+            ch.bans.retain(crate::store::in_force);
+            if ch.bans.len() != before {
+                ended.push(ch.info.id);
+            }
+        }
+        if !ended.is_empty() {
+            self.bans_changed(&mut st, &ended);
+        }
+    }
+
+    /// Dit à tous qui est banni, et à ceux qui règlent ces canaux pourquoi.
+    fn bans_changed(&self, st: &mut Inner, channels: &[ChannelId]) {
+        Self::broadcast_since(st, V16, &Self::accesses_msg(st));
+        self.enforce_locked(st);
+        let mut kept = false;
+        for ch in channels.iter().filter_map(|id| st.channels.get(id)) {
+            kept |= ch.info.permanent;
+            let msg = Self::channel_bans_msg(ch);
+            let bosses = st.clients.values().filter(|c| ch.managed_by(c));
+            for c in bosses.filter(|c| c.protocol >= V41) {
+                Self::send_to(c, &msg);
+            }
+        }
+        if kept {
+            Self::save_layout_locked(st);
         }
     }
 
@@ -1565,11 +1754,7 @@ impl Server {
         // l'adresse où il tourne.
         let bot = st.store.bot(&identity).is_some();
         if !bot && let Some(ban) = st.store.find_ban(&identity, &origin) {
-            let until = match ban.until {
-                Some(u) => format!(" (encore {} min)", u.saturating_sub(now()) / 60 + 1),
-                None => String::new(),
-            };
-            return Err(format!("tu es banni de ce serveur{until} : {}", ban.reason));
+            return Err(banned_text("ce serveur", &ban));
         }
         let settings = self.settings();
         let people = st.clients.values().filter(|c| !c.bot).count() as u32;
@@ -2461,7 +2646,9 @@ impl Server {
             let inside = st.clients.get(&id).map(|c| c.info.channel) == Some(channel);
             let home = channel == st.default_channel;
             if !inside && !home && !lets_in {
-                return Err(LOCKED.into());
+                let me = st.clients.get(&id).filter(|c| st.shows(c, channel));
+                let ban = me.and_then(|c| ch.ban_on(&c.info.identity));
+                return Err(ban.map_or(LOCKED.into(), |b| banned_text("ce canal", b)));
             }
             if needs_password {
                 Self::check_channel_password(st, id, channel, password)?;
@@ -2697,6 +2884,7 @@ impl Server {
                 no_whispers: false,
                 afk: false,
                 access,
+                bans: Vec::new(),
                 known: BTreeSet::new(),
             },
         );
@@ -2834,6 +3022,7 @@ impl Server {
                     no_whispers: ch.no_whispers,
                     afk: ch.afk,
                     access: ch.access.clone(),
+                    bans: ch.bans.clone(),
                     known: ch.known.clone(),
                 });
                 todo.push((Some(id), Some(layout.len() - 1)));
@@ -4588,7 +4777,7 @@ impl Server {
         actor: ClientId,
         target: ClientId,
         reason: &str,
-        minutes: Option<u32>,
+        seconds: Option<u64>,
     ) -> Res {
         let mut st = self.lock();
         let by = self.check_power(&st, actor, target, |p| (p.ban, p.ban_power))?;
@@ -4605,17 +4794,10 @@ impl Server {
             .get(&actor)
             .map(|a| self.permissions_for(a.key).max_ban_hours)
             .unwrap_or(0);
-        if limit > 0 {
-            let too_long = match minutes {
-                None => true,
-                Some(m) => m as u64 > limit as u64 * 60,
-            };
-            if too_long {
-                return Err(format!("ton rôle ne peut pas bannir plus de {limit} h"));
-            }
+        if limit > 0 && seconds.is_none_or(|s| s > u64::from(limit) * 3600) {
+            return Err(format!("ton rôle ne peut pas bannir plus de {limit} h"));
         }
-        let reason: String = reason.chars().take(200).collect();
-        let reason = reason.trim().to_string();
+        let reason = ban_reason(reason);
         let Some(t) = st.clients.get_mut(&target) else {
             return Ok(());
         };
@@ -4635,7 +4817,7 @@ impl Server {
             nickname: t.info.nickname.clone(),
             reason,
             by,
-            until: minutes.map(|m| now() + m as u64 * 60),
+            until: seconds.map(|s| now() + s.max(1)),
         };
         st.store.add_ban(ban);
         // Déconnecte toutes les sessions de cette personne (même identité, ou
@@ -4676,6 +4858,22 @@ impl Server {
         Ok(())
     }
 
+    pub fn lift_ban(&self, actor: ClientId, ban: &BanInfo) -> Res {
+        let mut st = self.lock();
+        let Some(a) = st.clients.get(&actor) else {
+            return Ok(());
+        };
+        if !a.may(rights::BAN) {
+            return Err("permission refusée".into());
+        }
+        st.store.lift_ban(ban);
+        if let Some(a) = st.clients.get(&actor) {
+            Self::send_to(a, &ServerMsg::Bans(st.store.bans()));
+        }
+        Ok(())
+    }
+
+    /// Celle des applications d'avant le protocole 41.
     pub fn unban(&self, actor: ClientId, index: u32) -> Res {
         let mut st = self.lock();
         let Some(a) = st.clients.get(&actor) else {
@@ -4684,7 +4882,8 @@ impl Server {
         if !a.may(rights::BAN) {
             return Err("permission refusée".into());
         }
-        if !st.store.remove_ban(index as usize) {
+        let ban = st.store.bans().into_iter().nth(index as usize);
+        if !ban.is_some_and(|b| st.store.lift_ban(&b)) {
             return Err("bannissement introuvable".into());
         }
         if let Some(a) = st.clients.get(&actor) {
@@ -4716,6 +4915,15 @@ impl Server {
             if !ch.trusts(a) {
                 return Err("ce canal demande un mot de passe : entre-le d'abord".into());
             }
+        }
+        // Bannir du canal veut dire que personne ne l'y ramène.
+        if let (Some(t), Some(ch)) = (st.clients.get(&target), st.channels.get(&channel))
+            && ch.ban_on(&t.info.identity).is_some()
+            && !ch.lets_in(t)
+        {
+            return Err(
+                "cette personne est bannie de ce canal : lève d'abord son bannissement, dans ses réglages".into(),
+            );
         }
         self.join_locked(&mut st, target, channel, None, true, Some(actor))
     }

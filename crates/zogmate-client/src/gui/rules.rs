@@ -299,11 +299,15 @@ impl ServerView {
             return false;
         }
         if let Some(a) = self.access(channel) {
-            if a.is_welcome(self.my_identity()) {
+            let me = self.my_identity();
+            if a.is_admin(me) {
                 return false;
             }
-            if a.is_banned(self.my_identity()) {
+            if a.is_banned(me) {
                 return true;
+            }
+            if a.is_welcome(me) {
+                return false;
             }
         }
         match self.lock(channel) {
@@ -314,20 +318,20 @@ impl ServerView {
         }
     }
 
-    /// Suis-je exclu de ce canal, moi en particulier ?
+    /// Suis-je banni de ce canal, moi en particulier ?
     pub fn banned_from(&self, channel: ChannelId) -> bool {
         let me = self.my_identity();
         self.my_role() != Role::Admin
             && self
                 .access(channel)
-                .is_some_and(|a| a.is_banned(me) && !a.is_welcome(me))
+                .is_some_and(|a| a.is_banned(me) && !a.is_admin(me))
     }
 
-    /// Pourquoi [`Self::locked_out`] : le canal est fermé, j'en suis exclu, ou
+    /// Pourquoi [`Self::locked_out`] : le canal est fermé, j'en suis banni, ou
     /// c'est mon rôle qui n'entre nulle part.
     pub fn why_locked_out(&self, channel: ChannelId) -> &'static str {
         if self.banned_from(channel) {
-            tr("Tu es exclu de ce canal")
+            tr("Tu es banni de ce canal")
         } else if self.lock(channel).is_some() {
             tr(LOCKED)
         } else {

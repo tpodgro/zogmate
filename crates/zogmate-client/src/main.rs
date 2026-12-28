@@ -14,6 +14,8 @@ mod alive;
 mod aside;
 #[path = "gui/audience.rs"]
 mod audience;
+#[path = "gui/ban.rs"]
+mod ban;
 #[path = "gui/blaze.rs"]
 mod blaze;
 #[path = "gui/bubbles.rs"]
@@ -317,6 +319,8 @@ struct ServerView {
     watching: HashSet<ClientId>,
     sharing: bool,
     bans: Option<Vec<BanInfo>>,
+    /// Personnes bannies des canaux que je règle, une fois demandées.
+    channel_bans: HashMap<ChannelId, Vec<BanInfo>>,
     /// Adresse saisie pour se connecter (favoris, liens d'invitation).
     address: String,
     web_port: u16,
@@ -686,9 +690,9 @@ enum Dialog {
         reason: String,
     },
     Ban {
-        client: ClientId,
+        who: ban::Target,
         reason: String,
-        minutes: Option<u32>,
+        time: ban::Span,
     },
     DeleteChannel(ChannelId),
     /// Le serveur demande un mot de passe.
@@ -1539,6 +1543,7 @@ impl App {
                 watching: HashSet::new(),
                 sharing: false,
                 bans: None,
+                channel_bans: HashMap::new(),
                 address: address.clone(),
                 web_port,
                 friend_requests: Vec::new(),
@@ -2250,6 +2255,9 @@ impl App {
                 }
             }
             ServerMsg::Bans(b) => v.bans = Some(b),
+            ServerMsg::ChannelBans { channel, bans } => {
+                v.channel_bans.insert(channel, bans);
+            }
             ServerMsg::Notice { message } => toast = Some((message, false)),
             ServerMsg::Error { message } if message == zogmate_proto::WRONG_CHANNEL_PASSWORD => {
                 self.refused_password();
@@ -4491,11 +4499,11 @@ impl App {
                     reason: String::new(),
                 }
             }
-            Action::Ban(id) => {
+            Action::Ban(who) => {
                 self.dialog = Dialog::Ban {
-                    client: id,
+                    who,
                     reason: String::new(),
-                    minutes: Some(60),
+                    time: ban::Span::default(),
                 }
             }
             Action::Move(id, ch) => self.send(ClientMsg::Move {
@@ -4676,27 +4684,7 @@ impl App {
                 let hint = tf!("{} quitte le serveur, mais peut revenir.", nick);
                 return (tf!("Expulser {} ?", nick), hint);
             }
-            Dialog::Ban {
-                client, minutes, ..
-            } => {
-                let nick = self.nick_of(*client);
-                let hint = match minutes {
-                    Some(60) => tf!(
-                        "{} quitte le serveur et ne peut plus revenir avant une heure.",
-                        nick
-                    ),
-                    Some(1440) => tf!(
-                        "{} quitte le serveur et ne peut plus revenir avant demain.",
-                        nick
-                    ),
-                    Some(_) => tf!(
-                        "{} quitte le serveur et ne peut plus revenir avant une semaine.",
-                        nick
-                    ),
-                    None => tf!("{} quitte le serveur et ne peut plus revenir.", nick),
-                };
-                return (tf!("Bannir {} ?", nick), hint);
-            }
+            Dialog::Ban { who, time, .. } => return self.ban_title(who, *time),
             Dialog::DeleteChannel(c) => {
                 let name = self.view.as_ref().map(|v| v.channel_name(*c));
                 return (
@@ -4757,6 +4745,7 @@ impl App {
         let (title, hint) = self.dialog_title(&dialog);
         let width = match &dialog {
             Dialog::Rules { .. } => 520.0,
+            Dialog::Ban { .. } => 500.0,
             _ => 440.0,
         };
         let open = form::dialog(ctx, "dialog", width, &title, &hint, |ui| {
@@ -4945,22 +4934,12 @@ impl App {
                         keep = false;
                     }
                 }
-                Dialog::Ban {
-                    client,
-                    reason,
-                    minutes,
-                } => {
-                    let nick = self.nick_of(*client);
+                Dialog::Ban { who, reason, time } => {
+                    let nick = self.ban_nick(who);
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 7.0;
                         ui.label(bold(tr("Pour combien de temps"), 14.0));
-                        let times = [
-                            (Some(60), tr("1 heure")),
-                            (Some(1440), tr("1 jour")),
-                            (Some(10080), tr("1 semaine")),
-                            (None, tr("Toujours")),
-                        ];
-                        form::segments(ui, minutes, &times);
+                        time.pick(ui);
                     });
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 7.0;
@@ -4970,11 +4949,7 @@ impl App {
                     let label = tf!("Bannir {}", nick);
                     let ok = form::Btn::danger(&label).icon(icons::BLOCK);
                     if finish(ui, ok, &mut keep) {
-                        self.send(ClientMsg::Ban {
-                            client: *client,
-                            reason: reason.clone(),
-                            minutes: *minutes,
-                        });
+                        self.send_ban(who, reason, *time);
                         keep = false;
                     }
                 }
@@ -5453,7 +5428,7 @@ enum Action {
     WatchBeside(ClientId),
     WatchTwitch(ClientId),
     Kick(ClientId),
-    Ban(ClientId),
+    Ban(ban::Target),
     Move(ClientId, ChannelId),
     SetRole(ClientId, zogmate_proto::RoleKey),
     /// Verrou et « Ne pas déranger » d'un canal.
@@ -6634,8 +6609,8 @@ fn user_items(
         actions.push(Action::Kick(c.id));
         ui.close();
     }
-    if can_ban(v, c) && icons::danger(ui, icons::BLOCK, tr("Bannir")).clicked() {
-        actions.push(Action::Ban(c.id));
+    if can_ban(v, c) && icons::danger(ui, icons::BLOCK, tr("Bannir du serveur…")).clicked() {
+        actions.push(Action::Ban(ban::Target::Server(c.id)));
         ui.close();
     }
 }
@@ -6717,6 +6692,7 @@ fn channel_menu(ui: &mut egui::Ui, v: &ServerView, c: &ClientInfo, actions: &mut
     let set =
         |change: &dyn Fn(&mut zogmate_proto::rights::Access, zogmate_proto::rights::Person)| {
             let mut access = v.access(channel).cloned().unwrap_or_default();
+            access.banned.clear();
             for list in [&mut access.admins, &mut access.guests] {
                 list.retain(|p| p.identity != c.identity);
             }
@@ -6755,6 +6731,26 @@ fn channel_menu(ui: &mut egui::Ui, v: &ServerView, c: &ClientInfo, actions: &mut
         .clicked()
     {
         actions.push(Action::Move(c.id, home));
+        ui.close();
+    }
+    if home.is_some()
+        && !boss
+        && v.bans_from_channels()
+        && icons::danger(
+            ui,
+            icons::BLOCK,
+            &tf!("Bannir de « {} »…", v.channel_name(channel)),
+        )
+        .on_hover_text(tr(
+            "La personne sort du canal et n'y revient pas, pour un temps ou pour toujours",
+        ))
+        .clicked()
+    {
+        let person = zogmate_proto::rights::Person {
+            identity: c.identity.clone(),
+            name: c.nickname.clone(),
+        };
+        actions.push(Action::Ban(ban::Target::Channel(channel, person)));
         ui.close();
     }
 }

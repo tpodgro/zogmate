@@ -108,7 +108,7 @@ const S = {
   // Droits par rôle, accès de chaque canal, personnes rendues muettes, équipe.
   guards: null, entryPowers: new Map(), rights: new Map(), access: new Map(), muzzled: new Set(), botIds: new Set(), staff: null,
   friendRequests: [], sentRequests: new Set(), talking: new Set(),
-  silences: new Map(), wall: [], watching: 0, pingAt: 0, dragUser: 0, dragChannel: 0, bans: null,
+  silences: new Map(), wall: [], watching: 0, pingAt: 0, dragUser: 0, dragChannel: 0, bans: null, channelBans: new Map(),
   reactions: new Map(),
   // Écoute ouverte : canaux ouverts, et qui écoute quoi. Chuchotement : à qui.
   openChannels: new Set(), listening: new Map(), whispersIn: new Map(), lastWhisper: 0, aside: new Set(), keys: new Map(),
@@ -786,10 +786,12 @@ const noWhisper = (u) => (u.deafened ? tr`${u.nickname} a coupé son son et ne t
   : isQuiet(u.channel) ? tr`${u.nickname} est dans un canal « Ne pas déranger »`
   : S.noWhispers.has(u.channel) ? tr`${u.nickname} est dans un canal sans chuchotements` : '');
 const isQuiet = (id) => !!(S.channelRules.get(id) || {}).quiet;
-const bannedFrom = (id) => myRank() !== 2 && !isWelcome(id) && !!S.access.get(id) && inList(S.access.get(id).banned, S.identity);
+const bannedFrom = (id) => { const a = S.access.get(id); return myRank() !== 2 && !!a && !inList(a.admins, S.identity) && inList(a.banned, S.identity); };
+// Ce serveur sait bannir d'un canal, et à la seconde près (protocole 41).
+const bansFromChannels = () => S.protocol >= 41;
 function lockedOut(id) {
-  if (myRank() === 2 || isWelcome(id)) return false;
   if (bannedFrom(id)) return true;
+  if (myRank() === 2 || isWelcome(id)) return false;
   return lockOf(id) ? !lockOf(id).includes(myKey()) && !bypassed(id, R.NO_LOCK) : !may(R.ENTER) && id !== myChannel();
 }
 // Canaux où les messages ou la voix sont interdits.
@@ -1190,6 +1192,7 @@ function onControl(m) {
     case 'Steps': onSteps(v); break;
     case 'Recess': onRecess(v); break;
     case 'Bans': S.bans = v; deskNews('bans'); break;
+    case 'ChannelBans': S.channelBans.set(v.channel, v.bans); if (!desk || !desk.banning) deskNews('access'); break;
     case 'Notice': toast(td(v.message)); break;
     case 'Error': if (v.message === WRONG_PASSWORD) { refusedPassword(); break; } beep('error'); toast(capitalize(td(v.message)), { error: true }); break;
     case 'Pong': break;
@@ -1339,7 +1342,7 @@ function onWelcome(v) {
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
   closeCard(); dropGames();
   dropAlerts(() => true); // chacun a un nouvel identifiant
-  S.friendRequests = []; S.sentRequests = new Set(); S.talking = new Set(); S.bans = null;
+  S.friendRequests = []; S.sentRequests = new Set(); S.talking = new Set(); S.bans = null; S.channelBans = new Map();
   if (resumed) {
     // Les onglets ouverts reprennent, avec le mot de passe déjà donné.
     S.opened = S.opened.filter((id) => S.channels.has(id) && opens(S.channels.get(id)) && !lockedOut(id));
@@ -1776,7 +1779,7 @@ function askPassword(c, label, fn) {
 function joinChannel(c) {
   if (c.id === myChannel()) return;
   if (textOnly(c.id)) return readChannel(c);
-  if (lockedOut(c.id)) return toast(bannedFrom(c.id) ? tr('Tu es exclu de ce canal') : LOCKED, { error: true });
+  if (lockedOut(c.id)) return toast(bannedFrom(c.id) ? tr('Tu es banni de ce canal') : LOCKED, { error: true });
   knock(c, false, keyFor(c.id));
 }
 // Demande à entrer dans un canal, ou à le lire. Le serveur accepte sans mot de
@@ -1843,7 +1846,7 @@ function readChannel(c) {
   if (!c) return;
   const key = 'c' + c.id;
   if (reads(c.id)) return selectTab(key);
-  if (lockedOut(c.id)) return toast(bannedFrom(c.id) ? tr('Tu es exclu de ce canal') : LOCKED, { error: true });
+  if (lockedOut(c.id)) return toast(bannedFrom(c.id) ? tr('Tu es banni de ce canal') : LOCKED, { error: true });
   const open = (password) => {
     S.activity.delete(c.id);
     S.opened.push(c.id);
@@ -2014,6 +2017,7 @@ function channelItems(m, u) {
   if (!fine() || !managesChannel(id) || u.id === S.me || u.role === 'Admin') return;
   const change = (list) => {
     const access = JSON.parse(JSON.stringify(S.access.get(id) || NO_ACCESS));
+    access.banned = [];
     for (const k of ['admins', 'guests']) access[k] = access[k].filter((p) => p.identity !== u.identity);
     if (list) access[list].push({ identity: u.identity, name: u.nickname });
     send({ SetChannelAccess: { channel: id, access } });
@@ -2022,6 +2026,7 @@ function channelItems(m, u) {
   m.item(tr('Administrateur de ce canal'), () => change(boss ? '' : 'admins'), { icon: 'crown', checked: boss }).title = tr('Règle ce canal et choisit qui y entre, sans aucun droit sur le reste du serveur');
   const home = homeChannel();
   if (!boss && home !== id) m.item(tr`Exclure de « ${channelName(id)} »`, () => send({ Move: { client: u.id, channel: home } }), { icon: 'leave', cls: 'danger' }).title = tr('La personne sort du canal, une fois : elle peut y revenir');
+  if (!boss && home !== id && bansFromChannels()) m.item(tr`Bannir de « ${channelName(id)} »…`, () => banDialog(u.nickname, { channel: id, identity: u.identity }), { icon: 'block', cls: 'danger' }).title = tr("La personne sort du canal et n'y revient pas, pour un temps ou pour toujours");
 }
 const blocks = (u, what) => !!(u && (S.blocked[u.identity] || {})[what]);
 function setBlock(identity, name, change) {
@@ -2066,7 +2071,7 @@ function userMenu(u, ev) {
       m.item(on ? tr('Rendre la parole') : tr('Rendre muet'), () => send({ Muzzle: { client: u.id, on: !on } }), { icon: on ? 'mic' : 'micOff' }).title = tr("Plus personne ne l'entend, sur tout le serveur");
     }
     if (canKick(u)) m.item(tr('Expulser…'), () => kickDialog(u), { icon: 'leave', cls: 'danger' });
-    if (canBan(u)) m.item(tr('Bannir…'), () => banDialog(u), { icon: 'block', cls: 'danger' });
+    if (canBan(u)) m.item(tr('Bannir du serveur…'), () => banDialog(u.nickname, { client: u.id }), { icon: 'block', cls: 'danger' });
     channelItems(m, u);
   });
 }
@@ -2361,21 +2366,33 @@ function kickDialog(u) {
   });
 }
 
-function banDialog(u) {
-  dialog(tr`Bannir ${u.nickname}`, (card, ok) => {
+// Une durée à écrire : un nombre et son unité, ou toujours (rien).
+function banTime() {
+  let unit = 3600;
+  const row = el('div', 'row ban-time'), count = el('input');
+  count.type = 'number'; count.min = 1; count.max = 9999; count.value = 1; count.inputMode = 'numeric'; count.setAttribute('aria-label', tr('Durée'));
+  row.append(el('span', 'muted', tr('Durée')), count);
+  for (const [n, label] of [[1, tr('Secondes')], [60, tr('Minutes')], [3600, tr('Heures')], [86400, tr('Jours')], [0, tr('Toujours')]]) {
+    const b = el('button', 'ghost' + (n === unit ? ' on' : ''), label);
+    b.type = 'button';
+    b.onclick = () => { unit = n; count.disabled = !n; for (const x of row.querySelectorAll('button')) x.classList.toggle('on', x === b); };
+    row.append(b);
+  }
+  return { row, seconds: () => (unit ? Math.max(1, Math.min(9999, Math.round(+count.value) || 1)) * unit : null) };
+}
+// Bannir du serveur (`client`) ou d'un canal (`channel` et `identity`).
+function banDialog(name, { client, channel, identity }) {
+  dialog(channel ? tr`Bannir ${name} de « ${channelName(channel)} »` : tr`Bannir ${name}`, (card, ok) => {
     const reason = el('input'); reason.maxLength = 200;
     const l = el('label', '', tr('Motif')); l.append(emojiField(reason));
-    let minutes = 60;
-    const row = el('div', 'row');
-    row.append(el('span', 'muted', tr('Durée')));
-    for (const [m, label] of [[60, tr('1 heure')], [1440, tr('1 jour')], [10080, tr('1 semaine')], [null, tr('Définitif')]]) {
-      const b = el('button', 'ghost' + (m === minutes ? ' on' : ''), label);
-      b.type = 'button';
-      b.onclick = () => { minutes = m; for (const x of row.querySelectorAll('button')) x.classList.toggle('on', x === b); };
-      row.append(b);
-    }
-    card.append(l, row);
-    ok(tr('Bannir'), () => send({ Ban: { client: u.id, reason: reason.value, minutes } }));
+    const time = banTime();
+    card.append(l, time.row);
+    ok(tr('Bannir'), () => {
+      const seconds = time.seconds(), why = reason.value;
+      if (channel) return void send({ BanFromChannel: { channel, person: { identity, name }, reason: why, seconds } });
+      // Un serveur plus ancien compte en minutes.
+      send(bansFromChannels() ? { BanFor: { client, reason: why, seconds } } : { Ban: { client, reason: why, minutes: seconds && Math.ceil(seconds / 60) } });
+    });
     return reason;
   });
 }

@@ -82,6 +82,9 @@ pub struct LayoutChannel {
     pub afk: bool,
     #[serde(default, skip_serializing_if = "Access::is_empty")]
     pub access: Access,
+    /// Personnes bannies de ce canal.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bans: Vec<BanInfo>,
     /// Identités à qui le mot de passe n'est plus demandé.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub known: BTreeSet<String>,
@@ -97,6 +100,11 @@ pub struct LayoutChannel {
     /// Taille de l'écran du lobby, en pour cent (0 = au choix de chacun).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub screen_size: u8,
+}
+
+/// Ce bannissement dure-t-il encore ?
+pub fn in_force(b: &BanInfo) -> bool {
+    b.until.is_none_or(|u| u > now())
 }
 
 fn is_zero(n: &u8) -> bool {
@@ -542,9 +550,8 @@ impl Store {
     // ---- Bannissements ----
 
     pub fn find_ban(&mut self, identity: &str, origin: &Origin) -> Option<BanInfo> {
-        let t = now();
         let before = self.persist.bans.len();
-        self.persist.bans.retain(|b| b.until.is_none_or(|u| u > t));
+        self.persist.bans.retain(in_force);
         if self.persist.bans.len() != before {
             self.save();
         }
@@ -564,18 +571,19 @@ impl Store {
         self.save();
     }
 
+    /// Bannissements encore en cours.
     pub fn bans(&self) -> Vec<BanInfo> {
-        self.persist.bans.clone()
+        let all = self.persist.bans.iter();
+        all.filter(|b| in_force(b)).cloned().collect()
     }
 
-    pub fn remove_ban(&mut self, index: usize) -> bool {
-        if index < self.persist.bans.len() {
-            self.persist.bans.remove(index);
+    pub fn lift_ban(&mut self, ban: &BanInfo) -> bool {
+        let at = self.persist.bans.iter().position(|b| b == ban);
+        if let Some(i) = at {
+            self.persist.bans.remove(i);
             self.save();
-            true
-        } else {
-            false
         }
+        at.is_some()
     }
 
     // ---- Canaux créés par les administrateurs ----

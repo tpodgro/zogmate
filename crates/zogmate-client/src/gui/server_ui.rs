@@ -6,7 +6,7 @@ use super::i18n::{self, tr};
 use super::prefs::POKE_LIMITS;
 use super::rules::{self, Extra};
 use super::theme::{self, bold, pal};
-use super::{App, ServerView, emoji, extras, fmt_time, icons, look};
+use super::{Action, App, ServerView, emoji, extras, icons, look};
 use eframe::egui::{self, Color32, RichText};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -916,6 +916,8 @@ struct Asked {
     pick_icon: bool,
     pick_banner: bool,
     send: Vec<ClientMsg>,
+    /// Quelqu'un à bannir du canal affiché.
+    ban: Option<Person>,
     /// Le jeton montré a été noté.
     forget_token: bool,
     /// Passer aux réglages de ce canal.
@@ -1321,30 +1323,12 @@ fn bans_page(ui: &mut egui::Ui, v: &ServerView, out: &mut Asked) {
         return;
     }
     form::group(ui, "", |ui| {
-        for (i, b) in bans.iter().enumerate() {
-            let until = match b.until {
-                Some(u) => tf!("jusqu'au {}", fmt_time(u)),
-                None => tr("définitif").into(),
-            };
-            let reason = if b.reason.is_empty() {
-                tr("sans motif")
+        if let Some(i) = super::ban::list(ui, bans) {
+            out.send.push(if v.bans_from_channels() {
+                ClientMsg::LiftBan(bans[i].clone())
             } else {
-                &b.reason
-            };
-            let hint = tf!("{}, par {} ({})", reason, b.by, until);
-            form::row_from(
-                ui,
-                icons::BLOCK,
-                pal().red,
-                &b.nickname,
-                &hint,
-                160.0,
-                |ui| {
-                    if Btn::plain(tr("Laisser revenir")).small().show(ui) {
-                        out.send.push(ClientMsg::Unban { index: i as u32 });
-                    }
-                },
-            );
+                ClientMsg::Unban { index: i as u32 }
+            });
         }
     });
 }
@@ -1413,8 +1397,13 @@ impl App {
             guard: v.guards.is_some().then(|| v.guard(channel)),
             silence: v.silence(channel),
             open: v.open_channels.contains(&channel),
-            access: v.access(channel).cloned().unwrap_or_default(),
+            // Les bannis ont leur propre liste, tenue par le serveur.
+            access: Access {
+                banned: Vec::new(),
+                ..v.access(channel).cloned().unwrap_or_default()
+            },
         };
+        let asks = v.bans_from_channels();
         self.room = Some(Box::new(ChannelEdit {
             channel,
             was: room.clone(),
@@ -1423,6 +1412,9 @@ impl App {
             role: Role::Member as RoleKey,
             deleting: false,
         }));
+        if asks {
+            self.send(ClientMsg::ListChannelBans { channel });
+        }
     }
 
     pub(super) fn ui_channel_desk(&mut self, ctx: &egui::Context) {
@@ -1506,6 +1498,10 @@ impl App {
             },
         );
         edit.tab = tab;
+        if let Some(p) = out.ban {
+            let who = super::ban::Target::Channel(edit.channel, p);
+            self.apply(Action::Ban(who));
+        }
         for m in out.send {
             open &= !matches!(m, ClientMsg::DeleteChannel { .. });
             self.send(m);
@@ -1719,7 +1715,7 @@ impl App {
                     }
                 });
             }
-            ACCESS => self.access_page(ui, v, channel, now, &edit.was),
+            ACCESS => self.access_page(ui, v, channel, now, &edit.was, out),
             RIGHTS => rights_page(ui, v, &mut now.access, &mut edit.role),
             _ => {
                 form::note(
@@ -1739,6 +1735,7 @@ impl App {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn access_page(
         &self,
         ui: &mut egui::Ui,
@@ -1746,6 +1743,7 @@ impl App {
         channel: ChannelId,
         now: &mut Room,
         was: &Room,
+        out: &mut Asked,
     ) {
         let home = v.is_home(channel);
         let private = now.rule.lock.is_some();
@@ -1880,6 +1878,37 @@ impl App {
                 );
             });
             form::note(ui, &overriders(v, *guard));
+        }
+        if v.bans_from_channels() && !home {
+            ui.add_space(8.0);
+            ui.label(bold(tr("Personnes bannies de ce canal"), 14.5));
+            let bans = v.channel_bans.get(&channel);
+            let bans = bans.map(Vec::as_slice).unwrap_or_default();
+            form::group(ui, "", |ui| {
+                let lifted = super::ban::list(ui, bans).and_then(|i| bans[i].identity.clone());
+                if let Some(identity) = lifted {
+                    out.send
+                        .push(ClientMsg::UnbanFromChannel { channel, identity });
+                }
+                let (label, hint) = if bans.is_empty() {
+                    let hint = tr("Une personne bannie n'entre pas, même invitée");
+                    (tr("Personne pour l'instant"), hint)
+                } else {
+                    (tr("Bannir quelqu'un d'autre"), "")
+                };
+                form::row(ui, label, hint, 190.0, |ui| {
+                    let mut free = from.clone();
+                    free.retain(|p| {
+                        let known = bans
+                            .iter()
+                            .any(|b| b.identity.as_ref() == Some(&p.identity));
+                        !known && v.my().is_none_or(|me| me.identity != p.identity)
+                    });
+                    if let Some(p) = person_menu(ui, tr("Bannir…"), &free) {
+                        out.ban = Some(p);
+                    }
+                });
+            });
         }
     }
 }

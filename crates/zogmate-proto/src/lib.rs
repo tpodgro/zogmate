@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 40;
+pub const PROTOCOL_VERSION: u32 = 41;
 /// Plus ancienne version encore acceptée, celle de Zogmate 0.17. Une version ne
 /// fait qu'ajouter des messages à la fin des énumérations : la 16 les droits
 /// précis des rôles et l'accès réglé canal par canal ; la 17 les icônes des
@@ -37,7 +37,8 @@ pub const PROTOCOL_VERSION: u32 = 40;
 /// soufflé ? » ; la 36 les bots, et les chuchotements réglés canal par canal, ou vers quelqu'un
 /// qu'on ne voit pas ; la 37 qui déplace quelqu'un ou le rend muet ; la 38 la limite
 /// de pokes ; la 39 la pause des jeux ; la 40 les partages d'écran montrés à tout le serveur, ou
-/// seulement à son canal. Le serveur n'envoie à un client que ce qu'il comprend, et un client
+/// seulement à son canal ; la 41 les bannissements d'un canal, et leur durée à la seconde près.
+/// Le serveur n'envoie à un client que ce qu'il comprend, et un client
 /// refusé par un serveur plus ancien se reconnecte avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 15;
 /// Minutes d'inactivité avant que la flamme de quelqu'un s'endorme.
@@ -1400,6 +1401,31 @@ pub enum ClientMsg {
         reach: Reach,
         channel: ChannelId,
     },
+    // ---- Protocole 41 ----
+    /// Bannit du serveur pour `seconds`, ou pour toujours.
+    BanFor {
+        client: ClientId,
+        reason: String,
+        seconds: Option<u32>,
+    },
+    /// Lève ce bannissement du serveur, tel que `Bans` l'a donné : un rang
+    /// change dès qu'un autre se termine.
+    LiftBan(BanInfo),
+    /// Bannit quelqu'un d'un canal, présent ou non (qui règle le canal).
+    BanFromChannel {
+        channel: ChannelId,
+        person: rights::Person,
+        reason: String,
+        seconds: Option<u32>,
+    },
+    UnbanFromChannel {
+        channel: ChannelId,
+        identity: String,
+    },
+    /// La réponse, `ChannelBans`, revient ensuite à chaque changement.
+    ListChannelBans {
+        channel: ChannelId,
+    },
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -1765,6 +1791,13 @@ pub enum ServerMsg {
     ShareReaches {
         open: Vec<OpenShare>,
         narrow: Vec<ClientId>,
+    },
+    // ---- Protocole 41 ----
+    /// Personnes bannies d'un canal, pour ceux qui le règlent. Les autres savent
+    /// seulement qui l'est, par `Access::banned`.
+    ChannelBans {
+        channel: ChannelId,
+        bans: Vec<BanInfo>,
     },
 }
 

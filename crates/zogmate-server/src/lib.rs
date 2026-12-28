@@ -141,6 +141,7 @@ fn start_on(
                 match server.upgrade() {
                     Some(server) => {
                         server.erase_expired();
+                        server.end_channel_bans();
                         server.announce_events();
                     }
                     None => return,
