@@ -97,6 +97,10 @@ enum Ask {
     DeleteChannel {
         channel: ChannelId,
     },
+    /// Le texte de sa fiche, celle qui s'ouvre quand on clique sur lui.
+    Profile {
+        about: String,
+    },
 }
 
 impl From<Ask> for ClientMsg {
@@ -136,6 +140,10 @@ impl From<Ask> for ClientMsg {
                 permanent,
             },
             Ask::DeleteChannel { channel } => ClientMsg::DeleteChannel { channel },
+            Ask::Profile { about } => ClientMsg::SetProfile {
+                avatar: None,
+                about,
+            },
         }
     }
 }

@@ -117,4 +117,6 @@ export class Bot extends EventEmitter {
   reply(message, text) { return this.send(message.place, text); }
   react(message, emoji) { return this.ask('react', { message: message.id, emoji }); }
   delete(message) { return this.ask('delete', { message: message.id }); }
+  /** Le texte de sa fiche, qui s'ouvre d'un clic sur lui. */
+  profile(about) { return this.ask('profile', { about }); }
 }
