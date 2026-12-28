@@ -115,9 +115,39 @@ fn make_room(toasts: &mut Vec<Toast>, key: Key) {
 impl App {
     /// Affiche une alerte, si elle est voulue.
     pub(super) fn alert(&mut self, a: Alert) {
-        if !self.settings.alert(a.key.0) {
+        if self.settings.alert(a.key.0) {
+            self.show_alert(a);
+        }
+    }
+
+    /// Un stream emporte aussi ma voix ailleurs : on me le dit, même sans alertes.
+    /// La bulle prend la place de celle du partage, et part avec lui.
+    pub(super) fn tell_carriers(&mut self) {
+        let Some(v) = &mut self.view else { return };
+        let now = v.carriers();
+        if now == v.carriers {
             return;
         }
+        let before = std::mem::replace(&mut v.carriers, now.clone());
+        let new = now.difference(&before).filter_map(|id| v.clients.get(id));
+        let new: Vec<Alert> = new
+            .map(|c| {
+                let text = tf!("Les spectateurs de {} t'entendent aussi.", c.nickname);
+                Alert::new(Sound::ShareStart, c.id, text).to(Go::Screen(c.id))
+            })
+            .collect();
+        self.drop_alerts(|(sound, who)| {
+            sound == Sound::ShareStart
+                && before
+                    .iter()
+                    .any(|id| u64::from(*id) == who && !now.contains(id))
+        });
+        for a in new {
+            self.show_alert(a);
+        }
+    }
+
+    fn show_alert(&mut self, a: Alert) {
         make_room(&mut self.toasts, a.key);
         self.toasts.push(Toast {
             text: a.text,
