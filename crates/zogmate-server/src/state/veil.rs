@@ -73,6 +73,7 @@ impl Veil {
                 | ServerMsg::VoicedShares(_)
                 | ServerMsg::Asleep(_)
                 | ServerMsg::Viewers { .. }
+                | ServerMsg::ShareReaches { .. }
                 | ServerMsg::TwitchLive(_)
         ) {
             return Some(msg);
@@ -104,6 +105,8 @@ impl Veil {
                 l.retain(who);
             }
             ServerMsg::Viewers { viewers, .. } => viewers.retain(who),
+            // Montrés à tout le serveur, les autres partages se disent à tous.
+            ServerMsg::ShareReaches { narrow, .. } => narrow.retain(who),
             ServerMsg::TwitchLive(l) => {
                 let away: Vec<&str> = st
                     .store
@@ -149,6 +152,12 @@ impl Inner {
     pub(super) fn shows(&self, c: &Client, id: ChannelId) -> bool {
         self.lineage(id)
             .all(|ch| !ch.hidden || ch.lets_in(c) || self.is_within(c.info.channel, ch.info.id))
+    }
+
+    /// Ce canal est-il privé, verrouillé ou protégé par un mot de passe ?
+    pub(super) fn is_closed(&self, id: ChannelId) -> bool {
+        let shut = |ch: &Channel| ch.lock.is_some() || ch.password.is_some();
+        self.channels.get(&id).is_some_and(shut) || self.is_private(id)
     }
 
     /// Peut-elle y entrer, mot de passe mis à part ?
@@ -354,6 +363,8 @@ impl Server {
             (V32, Self::guards_msg(st)),
             // Même vide, elle dit que ce serveur sait régler les chuchotements.
             (V36, Self::no_whispers_msg(st)),
+            // Même vide, elle dit que ce serveur sait à qui montrer un partage.
+            (V40, Self::share_reaches_msg(st)),
         ]);
         out
     }
@@ -500,8 +511,13 @@ impl Server {
             | ClientMsg::SetRole { client, .. }
             | ClientMsg::AssignRole { client, .. }
             | ClientMsg::Muzzle { client, .. }
-            | ClientMsg::GetPresence { client }
-            | ClientMsg::ScreenWatch { client, .. } => who(client),
+            | ClientMsg::GetPresence { client } => who(client),
+            // Un partage montré à tout le serveur se regarde sans voir son auteur.
+            ClientMsg::ScreenWatch { client, .. } => {
+                if !st.clients.get(client).is_some_and(Client::shows_all) {
+                    who(client);
+                }
+            }
             ClientMsg::Chat { target, .. }
             | ClientMsg::ChatMarked { target, .. }
             | ClientMsg::ChatCard { target, .. } => match target {

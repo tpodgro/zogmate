@@ -13,7 +13,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-use zogmate_proto::{CameraPane, ScreenFrame, ScreenRect};
+use zogmate_proto::{CameraPane, ChannelId, Reach, ScreenFrame, ScreenRect};
 
 /// Image capturée, en BGRA 8 bits (ordre natif de Windows et de X11).
 #[derive(Clone)]
@@ -106,6 +106,9 @@ pub struct ShareOptions {
     /// Qualité JPEG (1-100).
     pub quality: u8,
     pub camera: Option<CameraOptions>,
+    /// À qui le montrer, et le canal où ce choix a été fait. Rien : le serveur
+    /// ne connaît pas ce choix.
+    pub reach: Option<(Reach, ChannelId)>,
 }
 
 impl ShareOptions {
@@ -128,6 +131,7 @@ impl Default for ShareOptions {
             fps: 15,
             quality: 70,
             camera: None,
+            reach: None,
         }
     }
 }

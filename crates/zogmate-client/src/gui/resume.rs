@@ -189,7 +189,7 @@ impl App {
         let back: Vec<ClientId> = v
             .clients
             .values()
-            .filter(|c| c.sharing && c.id != v.me && v.may_watch(c.channel))
+            .filter(|c| c.sharing && c.id != v.me && v.may_watch(c))
             .filter(|c| self.stage.missed.iter().any(|(who, _)| *who == c.identity))
             .map(|c| c.id)
             .collect();
@@ -210,6 +210,7 @@ impl App {
             self.stage.interrupted = None;
         }
         if let Some(i) = self.stage.interrupted.take_if(|i| i.channel == here) {
+            let reach = self.reach_here(i.sharing.reach);
             self.cmd(Command::StartShare(ShareOptions {
                 source: i.sharing.source,
                 audio: i.sharing.sound,
@@ -219,6 +220,7 @@ impl App {
                 fps: self.settings.share_fps,
                 quality: 70,
                 camera: i.sharing.camera,
+                reach,
             }));
             self.stage.sharing = Some(i.sharing);
             self.toast(tr("Ton partage d'écran a repris."), false);

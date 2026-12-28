@@ -377,9 +377,10 @@ impl ServerView {
         })
     }
 
-    /// Puis-je regarder les partages d'écran de ce canal ? Depuis un autre
-    /// canal, il faut avoir de quoi y entrer.
-    pub fn may_watch(&self, channel: ChannelId) -> bool {
+    /// Puis-je regarder les partages d'écran de ce canal, quand leur auteur n'a
+    /// pas choisi à qui les montrer ? D'un autre canal, il faut avoir de quoi y
+    /// entrer.
+    pub fn may_visit(&self, channel: ChannelId) -> bool {
         self.may_in(channel, rights::WATCH)
             && (self.my_channel() == channel
                 || self.listening.get(&self.me) == Some(&channel)

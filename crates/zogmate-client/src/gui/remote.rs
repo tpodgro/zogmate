@@ -91,7 +91,8 @@ enum Press {
 
 impl App {
     /// Les chaînes, toujours dans le même ordre : celles de mon canal, puis
-    /// celles des autres canaux.
+    /// celles des autres canaux, et celles qu'on montre à tous d'un canal que je
+    /// ne vois pas.
     pub(super) fn stations(&self) -> Vec<Station> {
         let Some(v) = &self.view else {
             return Vec::new();
@@ -99,11 +100,16 @@ impl App {
         let mine = v.my_channel();
         let mut all: Vec<_> = v.clients.values().filter(|c| c.id != v.me).collect();
         all.sort_by_key(|c| (c.channel != mine, c.nickname.to_lowercase(), c.id));
-        all.iter()
-            .filter(|c| v.watching.contains(&c.id) || c.sharing && v.may_watch(c.channel))
-            .map(|c| Station {
-                tile: c.id,
-                name: self.tile_name(c.id),
+        let seen = all
+            .iter()
+            .filter(|c| v.watching.contains(&c.id) || c.sharing && v.may_watch(c))
+            .map(|c| c.id);
+        let may = v.may(zogmate_proto::rights::WATCH);
+        let unseen = v.unseen_shares().filter(|_| may).map(|s| s.sharer);
+        seen.chain(unseen)
+            .map(|id| Station {
+                tile: id,
+                name: self.tile_name(id),
             })
             .collect()
     }

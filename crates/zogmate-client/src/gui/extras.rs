@@ -17,7 +17,7 @@ use zogmate_client::net;
 use zogmate_client::screen::Source;
 use zogmate_client::share_audio::Hearing;
 use zogmate_client::sounds::{Notice, Sound};
-use zogmate_proto::ClientInfo;
+use zogmate_proto::{ClientInfo, Reach};
 
 struct PokeBanner {
     from: String,
@@ -362,7 +362,11 @@ impl App {
         let mut change = false;
         let mut all_sound = false;
         let mut voices = self.settings.share_voices;
-        let can_voice = self.can_voice_share();
+        let aimed = self.view.as_ref().is_some_and(|v| v.reaches.is_some());
+        let shown_to = self.stage.sharing.as_ref().filter(|_| aimed);
+        let mut reach = shown_to.map(|s| s.reach);
+        // Réservé au canal, personne n'écoute d'ailleurs.
+        let can_voice = self.can_voice_share() && reach != Some(Reach::Channel);
         let mut heard = self.settings.stream_voice;
         let can_heard = !self.controls.deaf_mutes.load(Ordering::Relaxed);
         let names = self.view.as_ref().and_then(|v| v.audience(v.me));
@@ -456,6 +460,12 @@ impl App {
                                 let label = tr("Mes spectateurs m'entendent toujours");
                                 choice(ui, icons::MIC, label, &mut heard);
                             }
+                            if let Some(to) = &mut reach {
+                                let mut only = *to == Reach::Channel;
+                                let label = tr("Montrer à mon canal seulement");
+                                choice(ui, icons::LOCKED, label, &mut only);
+                                *to = if only { Reach::Channel } else { Reach::Server };
+                            }
                             if can_voice {
                                 let label = tr("Partager les voix de mon canal");
                                 choice(ui, icons::PEOPLE, label, &mut voices);
@@ -488,9 +498,12 @@ impl App {
                             && super::plain(ui, tr("Partager tout le son de l'ordinateur")).clicked();
                     });
                 }
-                if can_voice && !hidden {
+                if let (Some(to), Some(v), false) = (&mut reach, &self.view, hidden) {
+                    super::reach::choice(ui, v, to);
+                }
+                if let (true, Some(v), false) = (can_voice, &self.view, hidden) {
                     let label = tr("Partager les voix de mon canal");
-                    let hint = tr("Ceux qui regardent d'un autre canal vous entendent");
+                    let hint = super::reach::voices_hint(v, reach);
                     super::form::toggle(ui, &mut voices, label, hint);
                 }
                 if can_heard && !hidden {
@@ -530,6 +543,9 @@ impl App {
             });
         ui.add_space(6.0);
         self.set_share_voices(voices);
+        if let Some(reach) = reach {
+            self.set_share_reach(reach);
+        }
         if heard != self.settings.stream_voice {
             self.settings.stream_voice = heard;
             self.settings.save();

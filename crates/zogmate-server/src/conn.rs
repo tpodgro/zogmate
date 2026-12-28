@@ -11,7 +11,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 use zogmate_proto::{
     ClientId, ClientMsg, FileInfo, MAX_CLIENT_FRAME, MAX_HELLO_FRAME, MIN_PROTOCOL_VERSION, Marks,
-    PROTOCOL_VERSION, ServerMsg, StreamRequest, StreamResponse, read_msg_limit,
+    PROTOCOL_VERSION, Reach, ServerMsg, StreamRequest, StreamResponse, read_msg_limit,
     read_screen_frame_raw, sanitize_filename, write_msg,
 };
 
@@ -392,6 +392,7 @@ pub fn dispatch(server: &Server, id: ClientId, mut msg: ClientMsg) -> Result<(),
             forget,
         } => server.keep_private(id, client, days, forget),
         ClientMsg::ShareVoices(on) => server.set_share_voices(id, on),
+        ClientMsg::SetShareReach { reach, channel } => server.set_share_reach(id, reach, channel),
         ClientMsg::SetAfk { minutes, channel } => server.set_afk(id, minutes, channel),
         ClientMsg::SetIdleKick(minutes) => server.set_idle_kick(id, minutes),
         // `touch` a déjà noté l'activité.
@@ -449,7 +450,10 @@ async fn handle_stream(
             upload(&server, id, &mut send, &mut recv, name, size, mime).await
         }
         StreamRequest::Download { file_id } => download(&server, &mut send, &file_id).await,
-        StreamRequest::ScreenShare => return screen_share(server, id, send, recv).await,
+        StreamRequest::ScreenShare => return screen_share(server, id, None, send, recv).await,
+        StreamRequest::ScreenShareTo { reach, channel } => {
+            return screen_share(server, id, Some((reach, channel)), send, recv).await;
+        }
     };
     if let Err(message) = result {
         let _ = write_msg(&mut send, &StreamResponse::Error { message }).await;
@@ -592,11 +596,12 @@ async fn download(
 async fn screen_share(
     server: Arc<Server>,
     id: ClientId,
+    reach: Option<(Reach, zogmate_proto::ChannelId)>,
     mut send: quinn::SendStream,
     mut recv: quinn::RecvStream,
 ) -> Result<()> {
     let (ctrl_tx, mut ctrl_rx) = mpsc::channel::<StreamResponse>(16);
-    let generation = match server.start_share(id, ctrl_tx) {
+    let generation = match server.start_share(id, reach, ctrl_tx) {
         Ok(g) => g,
         Err(message) => {
             write_msg(&mut send, &StreamResponse::Error { message }).await?;

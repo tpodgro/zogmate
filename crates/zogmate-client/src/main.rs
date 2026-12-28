@@ -116,6 +116,8 @@ mod profile;
 mod ptt;
 #[path = "gui/raster.rs"]
 mod raster;
+#[path = "gui/reach.rs"]
+mod reach;
 #[path = "gui/refuge.rs"]
 mod refuge;
 #[path = "gui/remote.rs"]
@@ -364,6 +366,8 @@ struct ServerView {
     /// Partages qui emportent les voix de leur canal, si le serveur connaît le
     /// protocole 18.
     voiced: Option<HashSet<ClientId>>,
+    /// À qui se montrent les partages, si le serveur connaît le protocole 40.
+    reaches: Option<reach::Reaches>,
     /// Ceux qui, on me l'a dit, emportent ma voix avec leur partage.
     carriers: HashSet<ClientId>,
     /// Chaînes Twitch par identité, si le serveur connaît le protocole 19.
@@ -464,6 +468,12 @@ impl ServerView {
                 let around = self.clients.values().filter(|c| c.channel == s.channel);
                 around.map(|c| (c.id, s.id))
             })
+            // De quelqu'un que je ne vois pas, je n'entends que son partage.
+            .chain(
+                self.unseen_shares()
+                    .filter(|s| self.watching.contains(&s.sharer))
+                    .map(|s| (s.sharer, s.sharer)),
+            )
             .collect()
     }
 
@@ -473,6 +483,7 @@ impl ServerView {
         let with = self.voiced.iter().flatten();
         with.filter_map(|id| self.clients.get(id))
             .filter(|c| c.sharing && c.channel == mine && c.id != self.me)
+            .filter(|c| self.reach_of(c.id) != Some(zogmate_proto::Reach::Channel))
             .map(|c| c.id)
             .collect()
     }
@@ -585,7 +596,9 @@ impl ServerView {
     fn nick(&self, id: ClientId) -> String {
         self.clients
             .get(&id)
-            .map(|c| c.nickname.clone())
+            .map(|c| &c.nickname)
+            .or_else(|| self.unseen_share(id).map(|s| &s.nickname))
+            .cloned()
             .unwrap_or_else(|| "?".into())
     }
 }
@@ -1569,6 +1582,7 @@ impl App {
                 locked_places: None,
                 screen_sizes: None,
                 voiced: None,
+                reaches: None,
                 carriers: HashSet::new(),
                 twitch: None,
                 twitch_live: Vec::new(),
@@ -1682,6 +1696,7 @@ impl App {
         let mut close_reading = false;
         let mut renamed: Option<String> = None;
         let mut join_voices = false;
+        let mut reaches = None;
         let controls = &self.controls;
         let focused = self.focused;
         let friends = &self.settings.friends;
@@ -1766,11 +1781,15 @@ impl App {
                 let names: Vec<String> = new
                     .filter_map(|id| v.clients.get(id))
                     .filter(|c| c.sharing && c.channel == mine && c.id != v.me)
+                    .filter(|c| v.reach_of(c.id) != Some(zogmate_proto::Reach::Channel))
                     .map(|c| c.nickname.clone())
                     .collect();
                 for name in names {
                     v.info(tf!("Le partage de {} fait aussi entendre les voix de ce canal à ceux qui le regardent d'ailleurs", name));
                 }
+            }
+            ServerMsg::ShareReaches { open, narrow } => {
+                reaches = Some(reach::Reaches::new(open, narrow));
             }
             ServerMsg::Twitch(list) => {
                 let all = v.twitch.get_or_insert_default();
@@ -1903,7 +1922,7 @@ impl App {
                 v.listening.remove(&id);
                 if let Some(c) = v.clients.remove(&id) {
                     tree::note_gone(&self.ctx, c.clone());
-                    if v.watching.contains(&id) {
+                    if v.watching.contains(&id) && v.unseen_share(id).is_none() {
                         let who = (c.identity.clone(), Instant::now());
                         self.stage.missed.push(who);
                     }
@@ -1919,7 +1938,10 @@ impl App {
                             .push(Line::Info(tf!("{} s'est déconnecté", c.nickname)));
                     }
                 }
-                v.watching.remove(&id);
+                // Montré à tout le serveur, son partage se regarde sans le voir.
+                if v.unseen_share(id).is_none() {
+                    v.watching.remove(&id);
+                }
                 v.viewers.remove(&id);
                 v.presence.remove(&id);
                 v.friend_requests.retain(|r| *r != id);
@@ -2048,7 +2070,13 @@ impl App {
                     let text = tf!("{} partage son écran", c.nickname);
                     alerts.push(Alert::new(Sound::ShareStart, c.id, text).to(Go::Screen(c.id)));
                     v.info(tf!("{} partage son écran : clique sur « ÉCRAN » à côté de son nom pour regarder", c.nickname));
-                    if v.voiced.as_ref().is_some_and(|s| s.contains(&c.id)) {
+                    let reach = v.reach_of(c.id);
+                    if reach == Some(zogmate_proto::Reach::Server) && v.is_closed(c.channel) {
+                        v.info(reach::opened_text(&c.nickname));
+                    }
+                    if reach != Some(zogmate_proto::Reach::Channel)
+                        && v.voiced.as_ref().is_some_and(|s| s.contains(&c.id))
+                    {
                         v.info(tf!("Le partage de {} fait aussi entendre les voix de ce canal à ceux qui le regardent d'ailleurs", c.nickname));
                     }
                 }
@@ -2365,6 +2393,9 @@ impl App {
                 open: false,
                 password: None,
             });
+        }
+        if let Some(now) = reaches {
+            self.reaches_changed(now);
         }
         if join_voices {
             self.send(ClientMsg::ShareVoices(true));
@@ -6493,14 +6524,14 @@ fn user_items(
         ui.close();
     }
     if c.sharing
-        && v.may_watch(c.channel)
+        && v.may_watch(c)
         && icons::item(ui, icons::EYE, tr("Regarder son écran")).clicked()
     {
         actions.push(Action::Watch(c.id));
         ui.close();
     }
     if c.sharing
-        && v.may_watch(c.channel)
+        && v.may_watch(c)
         && !v.watching.is_empty()
         && !v.watching.contains(&c.id)
         && icons::item(ui, icons::ADD, tr("Regarder à côté")).clicked()

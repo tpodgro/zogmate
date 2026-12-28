@@ -11,6 +11,9 @@ pub const WEB_SCREEN: u8 = 2;
 pub const WEB_SHARE: u8 = 3;
 pub const SHARE_STOP: u8 = 0;
 pub const SHARE_START: u8 = 1;
+/// Le même, suivi de `1` pour tout le serveur ou `0` pour le seul canal, puis du
+/// numéro du canal où ce choix a été fait (protocole 40).
+pub const SHARE_START_TO: u8 = 6;
 /// La page sait partager et jouer le son des partages ; le serveur répond de même.
 pub const SHARE_HELLO: u8 = 2;
 /// Le serveur demande une image complète.
